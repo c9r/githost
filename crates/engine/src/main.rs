@@ -141,6 +141,10 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
             let tags = header(&req, "x-githost-tags").unwrap_or("").to_owned();
             upload_pack(cfg, &repo, &body, v2, &tags, req);
         }
+        "repack" => match repack(cfg, &repo, &body) {
+            Ok(v) => respond_json(req, 200, &v),
+            Err(e) => respond_json(req, 500, &serde_json::json!({"error": e.to_string()})),
+        },
         "log" | "commits" | "tree" | "blob" | "diff" | "merge" => match api::handle(cfg, &repo, &action, &body) {
             api::Out::Json(status, v) => respond_json(req, status, &v),
             api::Out::Bytes(data, oid) => {
@@ -904,6 +908,12 @@ fn write_pack(db: &gix::odb::Handle, spec: &FetchSpec, shallow: Option<&Shallow>
         counts.retain(|c| seen.insert(c.id));
     }
 
+    write_counts(db, counts, out)
+}
+
+/// Write counted objects as a pack: entries and deltas copied from the stored packs, a delta
+/// whose base isn't in the set sent as its base object (never thin).
+fn write_counts(db: &gix::odb::Handle, counts: Vec<gix_pack::data::output::Count>, out: &mut dyn Write) -> Res<()> {
     let num = counts.len() as u32;
     let entries = gix_pack::data::output::entry::iter_from_counts(
         counts,
@@ -938,6 +948,64 @@ fn write_pack_between(db: &gix::odb::Handle, wants: &[ObjectId], common: &[Objec
         tags: Vec::new(),
     };
     write_pack(db, &spec, None, out)
+}
+
+#[derive(serde::Deserialize)]
+struct RepackReq {
+    /// Every live pack, in order.
+    packs: Vec<String>,
+    /// The packs to merge (the rest are kept).
+    merge: Vec<String>,
+    /// Key for the merged pack.
+    key: String,
+}
+
+/// Geometric repack step: merge `merge` into one pack under `key`, holding each object once
+/// and none that a kept pack holds, so the live packs never overlap. Stored in R2 through the
+/// gateway (never in this response) and recorded in the cache. → `{key, objects, bytes}`
+/// (`objects: 0` when every object is already in a kept pack: nothing is stored).
+fn repack(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<serde_json::Value> {
+    use gix_pack::data::output::count::objects::ObjectExpansion::AsIs;
+    let r: RepackReq = serde_json::from_slice(body)?;
+    if !valid_key(&r.key, repo) || r.merge.iter().any(|k| !r.packs.contains(k)) {
+        return Err("invalid repack request".into());
+    }
+    let t = std::time::Instant::now();
+    ensure_packs(cfg, repo, &r.packs)?;
+    let pack_dir = objects_dir(cfg, repo).join("pack");
+    let idx = |k: &String| -> Res<gix_pack::index::File> {
+        let name = std::fs::read_to_string(marker(cfg, repo, k))?;
+        Ok(gix_pack::index::File::at(pack_dir.join(format!("pack-{}.idx", name.trim())), gix::hash::Kind::Sha1)?)
+    };
+    let kept: Vec<gix_pack::index::File> = r.packs.iter().filter(|k| !r.merge.contains(k)).map(idx).collect::<Res<_>>()?;
+    let mut ids = HashSet::new();
+    for k in &r.merge {
+        for e in idx(k)?.iter() {
+            if !kept.iter().any(|f| f.lookup(&e.oid).is_some()) {
+                ids.insert(e.oid);
+            }
+        }
+    }
+    if ids.is_empty() {
+        return Ok(serde_json::json!({"key": r.key, "objects": 0, "bytes": 0}));
+    }
+    let db = odb(cfg, repo)?;
+    let counts = count(&db, ids.into_iter().collect(), AsIs)?;
+    let tmp = cfg.data.join("tmp");
+    std::fs::create_dir_all(&tmp)?;
+    let path = tmp.join(format!("repack-{}.pack", r.key.replace('/', "_")));
+    let _cleanup = RemoveOnDrop(path.clone());
+    {
+        let mut file = std::io::BufWriter::with_capacity(1 << 20, std::fs::File::create(&path)?);
+        write_counts(&db, counts, &mut file)?;
+        file.flush()?;
+    }
+    let bytes = std::fs::metadata(&path)?.len();
+    upload(cfg, &r.key, &path)?;
+    let o = index_into(cfg, repo, &mut BufReader::with_capacity(1 << 20, std::fs::File::open(&path)?))?;
+    record(cfg, repo, &r.key, &o)?;
+    eprintln!("repack {repo}: {} packs into {} objects, {bytes} bytes, in {:?}", r.merge.len(), o.index.num_objects, t.elapsed());
+    Ok(serde_json::json!({"key": r.key, "objects": o.index.num_objects, "bytes": bytes}))
 }
 
 fn parse_oids(list: &[String]) -> Vec<ObjectId> {

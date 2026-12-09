@@ -54,3 +54,26 @@ export function readPack(env: Env, key: string, offset: number, length: number):
 export async function deletePacks(env: Env, keys: string[]): Promise<void> {
   if (keys.length) await env.PACKS.delete(keys.map(packKey));
 }
+
+/**
+ * Geometric repack plan: the index of the first pack to merge (every pack from there on is
+ * merged into one), or null if none is due. A repack is due when there are more than
+ * MAX_STREAM_PACKS packs, or a pack overlaps earlier ones (duplicates > 0). The merged suffix
+ * is the smallest that leaves at most MAX_STREAM_PACKS - 1 packs, takes in every overlapping
+ * pack, and leaves each kept pack at least twice the size of everything after it, so big old
+ * packs are rarely rewritten (as `git repack --geometric=2`).
+ */
+export function repackPlan(packs: { bytes: number; duplicates: number }[], max = MAX_STREAM_PACKS): number | null {
+  const n = packs.length;
+  const firstDup = packs.findIndex((p) => p.duplicates > 0);
+  if (n <= max && firstDup < 0) return null;
+  let from = Math.min(n - 1, max - 1, firstDup < 0 ? n : firstDup);
+  let tail = packs.slice(from).reduce((a, p) => a + p.bytes, 0);
+  while (from > 0 && packs[from - 1].bytes < 2 * tail) {
+    from--;
+    tail += packs[from].bytes;
+  }
+  // Merging one pack only helps if it overlaps earlier packs.
+  if (n - from < 2 && packs[from].duplicates === 0) return null;
+  return from;
+}

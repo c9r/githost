@@ -55,6 +55,16 @@ Advertised capabilities: `report-status delete-refs no-thin atomic ofs-delta sid
 
 A pack is one R2 object, `packs/<key>`. The engine writes it through the gateway's `/internal/packs` routes. A pack of at most 64 MiB (`PART`) goes in a single `PUT`. A larger one goes as a multipart upload that the engine drives, one part of at most 64 MiB per request. Every internal request makes exactly one R2 call. Readers make one ranged `get` per pack and read the body through a BYOB reader in 1 MiB `readAtLeast` steps: R2 bodies arrive in small chunks, and handing each through a JS stream costs more than the bytes. Packs are deleted in one batched `delete`.
 
+## Repack (geometric)
+
+A repository keeps at most 8 live packs that don't overlap, so a streamed clone reads at most 8. After a push or merge adds a pack, the Repo DO checks `repackPlan` (`src/packstore.ts`). A repack is due when there are more than 8 packs, or when a pack may overlap earlier ones (`duplicates > 0`). The plan merges the smallest suffix that:
+
+- leaves at most 7 packs;
+- includes every overlapping pack;
+- leaves the last kept pack at least twice the size of the merged result (`git repack --geometric=2`).
+
+The DO sets an alarm, and the alarm calls the engine's `POST /repos/<repo>/repack` with `{packs, merge, key}`. The engine writes one pack of the merged packs' objects, leaving out those a kept pack holds, so the result overlaps nothing. It stores the pack in R2 through `/internal/packs` and records it in its cache, then returns `{key, objects, bytes}`. The DO swaps the pack list in one transaction: merged rows out, the new row in with `duplicates = 0`. It skips the swap if the list lost a merged pack meanwhile. Merged packs move to `pack_garbage` and leave R2 after 15 minutes, in one batched `delete` from a later alarm, so a clone already streaming them finishes. Each alarm makes a bounded number of subrequests: the Registry flush, one engine call and one R2 delete.
+
 ## Subrequest budget (`src/budget.ts`)
 
 Every request runs against a budget of 16 subrequests. `budgeted(env, budget, kinds)` wraps each binding:
@@ -80,7 +90,7 @@ Both protocol v0/v1 and v2 are served. With `Git-Protocol: version=2`, `info/ref
 
 - **Streamed in the Worker:** full clones (`done`, no `have`, no shallow, deepen or filter) when no pack holds duplicates and there are at most 8 packs. Invariant: the streamed path never emits an object twice. Any pack that might overlap another (`duplicates > 0`, counted by the engine or marked by the DO) sends the clone to the engine, which writes each object once. The Worker sends `NAK` (v0) or `packfile` (v2), then every stored pack back to back as one pack: a header with the summed count, each pack minus its own header and trailer, and a new SHA-1 trailer computed as bytes pass (`PackConcat` in `crates/wire`, via wasm). Framing is side-band-64k. Nothing is inflated and memory stays constant. This is valid because stored packs are self-contained (`no-thin`) and OFS_DELTA offsets are relative.
 - **Engine:** everything else, at `POST /repos/<repo>/upload-pack` with headers `x-githost-packs`, `x-githost-tags` (`tag:peeled,...` for include-tag) and `x-githost-protocol` (`0` or `2`). The engine answers stateless negotiation (v0 `multi_ack_detailed`; v2 `acknowledgments`/`ready`) and computes the shallow boundary for `deepen N`, `deepen-relative` and `deepen-since`, sending the `shallow`/`unshallow` lines in v0 or the `shallow-info` section in v2. It walks commits from the wants, hiding the common commits or cutting at the boundary. It counts objects with `gix-pack`: boundary commits with full trees, other commits as additions against their parents, tags as they are. It then applies the filter (`blob:none`, `blob:limit=<n>[kmg]`, `tree:0`; objects wanted explicitly are always sent), adds tags for include-tag, copies entries and deltas from the stored packs, and streams the pack in side-band-64k.
-- **Not yet:** `deepen-not`, other filters, push-aligned incremental fetches in the Worker, repacking in the engine (which would clear duplicates).
+- **Not yet:** `deepen-not`, other filters, push-aligned incremental fetches in the Worker.
 
 ## Engine interface
 
@@ -88,6 +98,7 @@ The gateway reaches the engine at `ENGINE_URL` with `x-githost-secret: INTERNAL_
 
 - `GET /health`
 - `POST /repos/<repo>/receive-pack` with headers `x-githost-key`, `x-githost-skip`, `x-githost-packs` and `x-githost-tips`, and the raw receive-pack body → `{error, stored, objects, bytes, duplicates, tips: [{oid, kind, peeled}]}`
+- `POST /repos/<repo>/repack` with `{packs, merge, key}` → `{key, objects, bytes}`, the merged pack stored in R2
 - `POST /repos/<repo>/commit` and `/discard` with header `x-githost-key`: publish or drop a staged pack
 - `POST /repos/<repo>/upload-pack` with header `x-githost-packs: key,...` and the client's request body → the upload-pack response, streamed
 

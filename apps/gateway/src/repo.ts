@@ -2,6 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import { type Env, registry } from "./env";
 import type { IndexedReview, Kind, RepoSummaryRow } from "./registry";
 import { ZERO_ID } from "./wire";
+import { deletePacks, repackPlan } from "./packstore";
 
 export type RefRow = {
   name: string;
@@ -95,6 +96,9 @@ export const reviewRef = (id: number) => `refs/reviews/${id}`;
  * reviews (an outbox: `index_sent` tracks the events the index has, `reviews.dirty` the reviews;
  * an alarm retries).
  */
+/** How long a merged pack stays in R2 after a repack, for fetches that listed it. */
+const PACK_GRACE_MS = 15 * 60_000;
+
 export class Repo extends DurableObject<Env> {
   private sql: SqlStorage;
 
@@ -124,6 +128,7 @@ export class Repo extends DurableObject<Env> {
         agent TEXT NOT NULL,
         at INTEGER NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS pack_garbage (key TEXT PRIMARY KEY, at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS events (
         seq INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -283,6 +288,68 @@ export class Repo extends DurableObject<Env> {
 
   async alarm(): Promise<void> {
     await this.flush();
+    await this.repack();
+    await this.collectPacks();
+  }
+
+  // ---- packs: geometric repack (charter: bounded subrequests; PLAN.md "Bounded subrequests") ----
+
+  private async scheduleRepack(): Promise<void> {
+    if (repackPlan(this.packList()) === null) return;
+    const at = await this.ctx.storage.getAlarm();
+    if (at === null || at > Date.now()) await this.ctx.storage.setAlarm(Date.now());
+  }
+
+  /**
+   * One geometric step: the engine merges the newest packs into one (objects held by kept packs
+   * left out), stores it in R2, and the pack list swaps in one transaction. The merged packs'
+   * R2 objects are deleted later (collectPacks), so a clone already streaming them finishes.
+   * A failure throws, and the alarm retries.
+   */
+  private async repack(): Promise<void> {
+    const packs = this.packList();
+    const from = repackPlan(packs);
+    const repo = this.meta("name");
+    if (from === null || !repo) return;
+    const merge = packs.slice(from).map((p) => p.key);
+    const key = `${repo}/${Date.now()}-${crypto.randomUUID()}.pack`;
+    const res = await fetch(`${this.env.ENGINE_URL}/repos/${repo}/repack`, {
+      method: "POST",
+      headers: { "x-githost-secret": this.env.INTERNAL_SECRET ?? "", "content-type": "application/json" },
+      body: JSON.stringify({ packs: packs.map((p) => p.key), merge, key }),
+    });
+    if (!res.ok) throw new Error(`repack: engine ${res.status}: ${await res.text()}`);
+    const out = (await res.json()) as { objects: number; bytes: number };
+    const now = Date.now();
+    const swapped = this.ctx.storage.transactionSync(() => {
+      const live = new Set(this.packList().map((p) => p.key));
+      if (!merge.every((k) => live.has(k))) return false;
+      for (const k of merge) {
+        this.sql.exec("DELETE FROM packs WHERE key = ?", k);
+        this.sql.exec("INSERT OR REPLACE INTO pack_garbage (key, at) VALUES (?, ?)", k, now);
+      }
+      // Objects kept packs hold were left out, so it overlaps none of them.
+      if (out.objects) this.insertPack(key, out.objects, out.bytes, 0, "githost");
+      return true;
+    });
+    if (!swapped || !out.objects) this.sql.exec("INSERT OR REPLACE INTO pack_garbage (key, at) VALUES (?, ?)", key, now);
+    await this.scheduleRepack();
+    const at = await this.ctx.storage.getAlarm();
+    if (at === null) await this.ctx.storage.setAlarm(now + PACK_GRACE_MS);
+  }
+
+  /** Delete merged packs from R2 once no fetch can still be reading them: one batched call. */
+  private async collectPacks(): Promise<void> {
+    const due = this.sql
+      .exec<{ key: string }>("SELECT key FROM pack_garbage WHERE at <= ? ORDER BY at LIMIT 1000", Date.now() - PACK_GRACE_MS)
+      .toArray()
+      .map((r) => r.key);
+    if (due.length) {
+      await deletePacks(this.env, due);
+      for (const k of due) this.sql.exec("DELETE FROM pack_garbage WHERE key = ?", k);
+    }
+    const next = this.sql.exec<{ at: number }>("SELECT min(at) AS at FROM pack_garbage").toArray()[0]?.at;
+    if (next != null && (await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(next + PACK_GRACE_MS);
   }
 
   /** This repository's own event log (the Registry index merges these across repositories). */
@@ -315,7 +382,13 @@ export class Repo extends DurableObject<Env> {
    * other pack was recorded since, the two may share objects, so the new one is marked as
    * possibly holding duplicates (the streamed clone path then stays off until a repack).
    */
-  addPack(key: string, objects: number, bytes: number, duplicates: number, agent: string, known?: string[]): void {
+  /** Record a pack stored in R2 (RPC), and schedule a repack if the live packs need one. */
+  async addPack(key: string, objects: number, bytes: number, duplicates: number, agent: string, known?: string[]): Promise<void> {
+    this.insertPack(key, objects, bytes, duplicates, agent, known);
+    await this.scheduleRepack();
+  }
+
+  private insertPack(key: string, objects: number, bytes: number, duplicates: number, agent: string, known?: string[]): void {
     if (known) {
       const seen = new Set(known);
       const keys = this.sql.exec<{ key: string }>("SELECT key FROM packs").toArray();
@@ -380,7 +453,7 @@ export class Repo extends DurableObject<Env> {
       // The pushed pack becomes visible with the first ref that needs it, in the same
       // transaction; a push whose updates are all refused leaves no pack behind.
       if (pack && results.some((r) => !r.error)) {
-        this.addPack(pack.key, pack.objects, pack.bytes, pack.duplicates, pack.agent, pack.known);
+        this.insertPack(pack.key, pack.objects, pack.bytes, pack.duplicates, pack.agent, pack.known);
       }
       updates.forEach((u, i) => {
         if (!results[i].error) this.apply(a, u, "push", now);
@@ -388,6 +461,7 @@ export class Repo extends DurableObject<Env> {
       return results;
     });
     await this.flush();
+    if (pack) await this.scheduleRepack();
     return out;
   }
 
