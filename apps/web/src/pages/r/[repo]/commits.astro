@@ -4,12 +4,20 @@ import RepoTabs from "../../../components/RepoTabs.astro";
 import Layout from "../../../layouts/Layout.astro";
 import { refName, repoPath } from "../../../lib/format";
 import { load } from "../../../lib/page";
+import { ApiError } from "../../../lib/api";
 
 const name = Astro.params.repo!;
 const ref = Astro.url.searchParams.get("ref") ?? undefined;
 const after = Astro.url.searchParams.get("after") ?? undefined;
 const PAGE = 50;
-const data = await load(Astro, () => Promise.all([Astro.locals.api.refs(name), Astro.locals.api.commits(name, { ref, after, limit: PAGE })]));
+// An empty repository has no default branch to list: show the empty state, not a 404.
+const data = await load(Astro, () => Promise.all([
+  Astro.locals.api.refs(name),
+  Astro.locals.api.commits(name, { ref, after, limit: PAGE }).catch((e) => {
+    if (!ref && e instanceof ApiError && e.status === 404) return [];
+    throw e;
+  }),
+]));
 if (data instanceof Response) return data;
 const [refs, commits] = data;
 const branches = refs.filter((r) => r.name.startsWith("refs/heads/") || r.name.startsWith("refs/tags/"));
@@ -29,7 +37,7 @@ const next = commits.length === PAGE ? `${repoPath(name)}/commits?${new URLSearc
         <button class="btn" type="submit">Show history</button>
       </form>
     )}
-    {commits.length === 0 ? <p class="empty">No commits{after ? " after this point" : ""}.</p> : <CommitTable repo={name} commits={commits} caption={`History of ${shown}, newest first`} />}
+    {commits.length === 0 ? <p class="empty">{branches.length === 0 ? "No commits yet: nothing has been pushed to this repository." : `No commits${after ? " after this point" : ""}.`}</p> : <CommitTable repo={name} commits={commits} caption={`History of ${shown}, newest first`} />}
     <nav class="pager" aria-label="Pages">
       {after && <a class="btn" href={`${repoPath(name)}/commits${ref ? `?ref=${encodeURIComponent(ref)}` : ""}`}>Newest</a>}
       {next && <a class="btn" href={next}>Older</a>}

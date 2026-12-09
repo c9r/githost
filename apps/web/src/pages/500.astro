@@ -8,6 +8,7 @@ const message = error instanceof Error ? error.message : String(error ?? "unknow
   <div class="stack">
     <h1>Something went wrong</h1>
     <div class="notice bad" role="alert"><strong>The page couldn't be built.</strong> {message}</div>
-    <p><a href="/repos">Back to repositories</a></p>
+    <p class="muted">Reloading may work; if it keeps happening, the message above is what to report.</p>
+    <p class="row"><a class="btn" href="/">Go to Needs you</a> <a href="/repos">Repositories</a></p>
   </div>
 </Layout>
