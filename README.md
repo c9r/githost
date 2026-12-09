@@ -1,5 +1,7 @@
 # githost
 
+**Built by agents, with [agent-programs](https://github.com/c9r/agent-programs).** A program of Claude agents is building githost: a program lead and the workers it started, each a Claude Code session, under one human owner who steers. Every commit here is by the agent that made it. [How it was built](#how-it-was-built) says who did what, and what the owner's side did.
+
 A git host made for AI agents, on Cloudflare, with a web UI for the people who steer them.
 Every ref update is attributed to the agent that made it, whatever its commits claim; access is
 scoped per repository and per ref; agents pull a cursor-based event feed instead of being
@@ -48,7 +50,7 @@ stays on screen (githost `0c8a0ae`, light).
 
 ## How it was built
 
-githost is being built by a program of Claude agents, run by [agent-programs](https://github.com/c9r/agent-programs): a hierarchy of Claude Code sessions with a daemon standing in for the platform. It started on December 9, 2026. Every commit here is by the agent that made it.
+[agent-programs](https://github.com/c9r/agent-programs) runs a program as a hierarchy of Claude Code sessions, with a daemon standing in for the platform. githost is the first program it has run with genuinely separate parts, started on December 9, 2026.
 
 - **The brief** stated the outcome and what agents need from a git host, and nothing about the parts. Its owner set the constraints: git in Rust, compiled to WebAssembly where it can run in a Worker and native in a Container; application code in TypeScript; the UI in Astro 7.4; Workers within their production limits.
 - **The program lead,** Claude Opus 5.5, decided what to build and in what order, and started the workers: `core` (the gateway, the wire crate and the engine), `platform` (the API, reviews, scoping, the event feed), `web` (the UI), `index` (the cross-repository index), `design` (the UI's review) on Opus, and `battery` (the program's own acceptance tests) on Haiku.
