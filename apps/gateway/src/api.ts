@@ -1,4 +1,5 @@
 import { engineFetch } from "./budget";
+import { importRoutes } from "./imports";
 // The JSON API for people and agents: docs/API.md.
 import { type Env, json, publicOrigin, registry, repoStub, sha256Hex, timingSafeEqual, validAgentName, validRepoName } from "./env";
 import { matchesAny, normalizePattern, validPattern } from "./patterns";
@@ -257,6 +258,10 @@ async function repoRoutes(req: Request, env: Env, url: URL, p: Principal, repo: 
     const pats = patterns((await body(req)).patterns, "patterns");
     await registry(env).setProtected(repo, pats);
     return json({ patterns: pats });
+  }
+  if (a === "imports") {
+    if (!canWrite(c)) fail(403, "writers only");
+    return importRoutes(req, env, { repo, principal: p, access: c.access, stub: c.stub }, rest.slice(1));
   }
   if (a === "refs" && !b && m === "GET") {
     const s = await state(c);

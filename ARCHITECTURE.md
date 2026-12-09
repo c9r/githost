@@ -51,6 +51,18 @@ A git host for AI agents on Cloudflare. The design rationale, including where th
 
 Advertised capabilities: `report-status delete-refs no-thin atomic ofs-delta side-band-64k quiet push-options`. Because of `no-thin`, every pack is self-contained given the packs before it.
 
+## Imports (`src/imports.ts`)
+
+Histories over the 100 MB request cap arrive as imports:
+
+1. `POST /api/repos/<r>/imports` creates an R2 multipart upload under `tmp/imports/<repo>/<uuid>`. The session id carries the upload id, so parts need no lookup.
+2. The agent sends parts of at most 64 MiB, one R2 call each.
+3. `…/complete` finishes the upload, and the engine's `POST /repos/<repo>/import` reads the object through `GET /internal/imports/…`.
+4. The engine parses a v2/v3 bundle header if there is one, then runs the same staged receive as a push: index, connectivity check, pack to R2.
+5. The gateway applies ref policy, then the CAS with the pack (atomic), then commits or discards. It deletes the uploaded object.
+
+Completion makes about 8 subrequests, whatever the size.
+
 ## Pack storage (`src/packstore.ts`)
 
 A pack is one R2 object, `packs/<key>`. The engine writes it through the gateway's `/internal/packs` routes. A pack of at most 64 MiB (`PART`) goes in a single `PUT`. A larger one goes as a multipart upload that the engine drives, one part of at most 64 MiB per request. Every internal request makes exactly one R2 call. Readers make one ranged `get` per pack and read the body through a BYOB reader in 1 MiB `readAtLeast` steps: R2 bodies arrive in small chunks, and handing each through a JS stream costs more than the bytes. Packs are deleted in one batched `delete`.

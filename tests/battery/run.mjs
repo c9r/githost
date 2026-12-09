@@ -10,7 +10,7 @@
 // Exit status is 0 only if every check passes.
 
 import { execFile, spawn } from 'node:child_process';
-import { appendFileSync, cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
@@ -28,6 +28,9 @@ const BASE = `http://127.0.0.1:${PORT}`;
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const KEEP = process.env.BATTERY_KEEP === '1';
 const SKIP_LARGE = process.env.BATTERY_SKIP_LARGE === '1';
+// Strict: the server enforces production's 100 MB request cap (STRICT=1), so the single large
+// push is skipped; the large repository still arrives, through the imports API.
+const STRICT = process.env.BATTERY_STRICT === '1';
 const LARGE_MB = Number(process.env.BATTERY_LARGE_MB ?? 300);
 const CONC = Number(process.env.BATTERY_CONCURRENCY ?? 5);
 const ROUNDS = 3;
@@ -782,6 +785,58 @@ async function generateLarge(dir, targetMb) {
   return gen;
 }
 
+// Imports (docs/AGENTS.md, "Large pushes"): the large repository as a bundle, uploaded in
+// parts of at most partSize through the API, then completed; clone and fsck the result.
+async function importPhase(S, tmp) {
+  if (SKIP_LARGE) {
+    info('import skipped (BATTERY_SKIP_LARGE=1)');
+    return;
+  }
+  const { src, gen } = need(S.large, 'generated large repo');
+  const w = need(S.agents.writer, 'writer agent');
+  const auth = { authorization: `Bearer ${w.token}` };
+  let repo;
+  await check('import: create repo', async () => {
+    repo = await createRepo('imported', { writers: [w.name], readers: [] });
+  });
+  const bundle = path.join(tmp, 'large.bundle');
+  await check(`import: upload a ${gen.mb.toFixed(0)} MB bundle in parts and complete it (timed)`, async () => {
+    // The bundle carries refs/heads/main; the import creates it from the bundle's refs.
+    await gitOk(['update-ref', 'refs/heads/main', 'HEAD'], { cwd: src });
+    await gitOk(['bundle', 'create', bundle, 'refs/heads/main'], { cwd: src, timeout: LONG });
+    const data = readFileSync(bundle);
+    const t0 = performance.now();
+    const api = `${BASE}/api/repos/${need(repo, 'repo').name}/imports`;
+    const start = await fetch(api, { method: 'POST', headers: auth });
+    if (start.status !== 201) throw new Error(`start: HTTP ${start.status} ${oneLine(await start.text())}`);
+    const { id, partSize } = await start.json();
+    const parts = [];
+    for (let n = 1, at = 0; at < data.length; n++, at += partSize) {
+      const r = await fetch(`${api}/${id}/parts/${n}`, { method: 'PUT', headers: auth, body: data.subarray(at, at + partSize) });
+      if (!r.ok) throw new Error(`part ${n}: HTTP ${r.status} ${oneLine(await r.text())}`);
+      parts.push(await r.json());
+    }
+    const done = await fetch(`${api}/${id}/complete`, {
+      method: 'POST',
+      headers: { ...auth, 'content-type': 'application/json' },
+      body: JSON.stringify({ parts }),
+    });
+    const out = await done.text();
+    expect(done.ok, `complete: HTTP ${done.status} ${oneLine(out)}`);
+    const s = (performance.now() - t0) / 1000;
+    info(`import: ${parts.length} parts, ${s.toFixed(1)} s, ${(gen.mb / s).toFixed(1)} MB/s`);
+  });
+  await check('import: the log attributes the import to the agent', async () => {
+    expectJson(normLog(await getLog(need(repo, 'repo').name)), [[w.name, 'refs/heads/main', Z, gen.head]], 'log');
+  });
+  const clone = path.join(tmp, 'imported-clone');
+  await check('import: clone the imported repo and fsck it', async () => {
+    await gitOk(['clone', '-q', authUrl(repo.url, w.name, w.token), clone], { timeout: LONG });
+    await gitOk(['fsck', '--full'], { cwd: clone, timeout: LONG });
+    expectEq(await rev(clone, 'origin/main'), gen.head, 'commit');
+  });
+}
+
 async function largePhase(S, tmp) {
   if (SKIP_LARGE) {
     info('large repo skipped (BATTERY_SKIP_LARGE=1)');
@@ -796,7 +851,12 @@ async function largePhase(S, tmp) {
 
   const gen = await check(`large: generate ~${LARGE_MB} MB repo with history and deltas`, () => generateLarge(src, LARGE_MB));
   need(gen, 'generated repo');
+  S.large = { src, gen };
   const mb = gen.mb.toFixed(0);
+  if (STRICT) {
+    info('single large push skipped (BATTERY_STRICT=1: over the 100 MB request cap); see the import phase');
+    return;
+  }
 
   await check(`large: push ${mb} MB, ${gen.commits} commits (timed)`, async () => {
     await gitOk(['remote', 'add', 'origin', wUrl], { cwd: src });
@@ -868,6 +928,7 @@ async function main() {
     await phase('duplicates', () => duplicatesPhase(S, tmp));
     await phase('many pushes', () => manyPushesPhase(S, tmp));
     await phase('large', () => largePhase(S, tmp));
+    await phase('import', () => importPhase(S, tmp));
   } finally {
     if (SERVER) await stopServer(SERVER);
     if (KEEP) info(`kept ${tmp}`);

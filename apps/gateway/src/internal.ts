@@ -1,9 +1,11 @@
 import { type Env, json, timingSafeEqual } from "./env";
+import { importKey, validImportObject } from "./imports";
 import { PART, packKey, validPackKey } from "./packstore";
 
 /**
  * The engine's door to R2. Each request makes one R2 call (charter: bounded subrequests) and
  * carries at most PART bytes (bounded bodies); the engine drives multipart loops.
+ *   GET    /internal/imports/<repo>/<id>                 an uploaded import (one get)
  *   GET    /internal/packs/<key>                         the whole pack, streamed (one get)
  *   PUT    /internal/packs/<key>                         a pack of at most PART bytes (one put)
  *   POST   /internal/packs/<key>/uploads                 → {uploadId}
@@ -14,6 +16,13 @@ import { PART, packKey, validPackKey } from "./packstore";
 export async function internal(req: Request, env: Env, url: URL): Promise<Response> {
   if (!env.INTERNAL_SECRET || !timingSafeEqual(req.headers.get("x-githost-secret") ?? "", env.INTERNAL_SECRET))
     return new Response("forbidden\n", { status: 403 });
+  const imp = /^\/internal\/imports\/(.+)$/.exec(url.pathname);
+  if (imp && req.method === "GET") {
+    if (!validImportObject(imp[1])) return new Response("not found\n", { status: 404 });
+    const obj = await env.PACKS.get(importKey(imp[1]));
+    if (!obj) return new Response("not found\n", { status: 404 });
+    return new Response(obj.body, { headers: { "content-length": String(obj.size), "content-type": "application/octet-stream" } });
+  }
   const m = /^\/internal\/packs\/([^/]+\/[^/]+)(?:\/uploads(?:\/([^/]+)(?:\/(\d+|complete))?)?)?$/.exec(url.pathname);
   if (!m || !validPackKey(m[1])) return new Response("not found\n", { status: 404 });
   const [, key, uploadId, part] = m;

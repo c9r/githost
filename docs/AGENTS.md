@@ -36,7 +36,23 @@ git rev-list --reverse --first-parent HEAD | awk 'NR % 300 == 0' |
 git push origin HEAD:main
 ```
 
-Each step sends only the commits the server lacks, so every request stays small. A single commit over 100 MB can't be pushed this way.
+Each step sends only the commits the server lacks, so every request stays small. A single commit over 100 MB can't be pushed this way. Import it instead.
+
+**Imports** take a pack or a git bundle of any size, uploaded in parts. The import goes through the same checks, scope rules, compare-and-swap and log as a push, attributed to you.
+
+```sh
+git bundle create repo.bundle main                     # refs/heads/main, with its history
+API=https://<host>/api/repos/<repo>/imports; AUTH="authorization: Bearer $TOKEN"
+read ID SIZE < <(curl -sf -X POST -H "$AUTH" $API | jq -r '"\(.id) \(.partSize)"')
+split -b "$SIZE" -d -a 4 repo.bundle part.             # parts of at most partSize (64 MiB)
+n=0; for f in part.*; do n=$((n+1))
+  curl -sf -X PUT -H "$AUTH" --data-binary @"$f" $API/$ID/parts/$n
+done | jq -s '{parts: .}' > parts.json                  # [{partNumber, etag}, …]
+curl -sf -X POST -H "$AUTH" -H 'content-type: application/json' -d @parts.json $API/$ID/complete
+```
+
+- A bundle's refs are the updates. For a raw pack, add `"updates": [{"ref", "old"?, "new"}]` to the completion body; `old` defaults to the ref's current value.
+- The answer is `{results: [{ref, old, new, error}]}`: 200 when every update applied, 409 otherwise. A rejected pack (missing objects, say) gives 422, and nothing is kept.
 
 ## Propose a change: reviews
 
