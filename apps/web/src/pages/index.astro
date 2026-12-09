@@ -6,7 +6,7 @@ import Time from "../components/Time.astro";
 import Who from "../components/Who.astro";
 import Layout from "../layouts/Layout.astro";
 import type { EventPage, GitEvent, IndexedReview, Kind, ReviewDetail } from "../lib/api";
-import { plural, refName, repoPath, reviewPath } from "../lib/format";
+import { agentPath, commitPath, plural, refName, repoPath, reviewPath } from "../lib/format";
 import { SEEN_COOKIE, flash } from "../lib/page";
 
 const { api, me } = Astro.locals;
@@ -66,6 +66,12 @@ const verbs: Record<GitEvent["type"], [string, string]> = {
   "review.verdict": ["verdict", "verdicts"],
   "review.merged": ["merge", "merges"],
 };
+/** Where the agent's latest event happened: the review, or the commit a ref now points at. */
+function latestLink(e: GitEvent) {
+  if ("review" in e && e.review !== undefined) return { href: reviewPath(e.repo, e.review), text: e.type === "review.opened" ? e.title : `review ${e.review}` };
+  if (e.type === "ref.updated" && !/^0+$/.test(e.new)) return { href: commitPath(e.repo, e.new), text: refName(e.ref) };
+  return null;
+}
 const summary = [...byAgent].map(([agent, g]) => {
   const counts = new Map<GitEvent["type"], number>();
   for (const e of g.events) counts.set(e.type, (counts.get(e.type) ?? 0) + 1);
@@ -75,6 +81,7 @@ const summary = [...byAgent].map(([agent, g]) => {
     last: Math.max(...g.events.map((e) => e.at)),
     repos: [...new Set(g.events.map((e) => e.repo))],
     what: [...counts].map(([t, n]) => `${n} ${verbs[t][n === 1 ? 0 : 1]}`).join(", "),
+    latest: latestLink(g.events.reduce((x, e) => (e.at >= x.at ? e : x))),
   };
 }).sort((a, b) => b.last - a.last);
 const back = "/";
@@ -195,8 +202,8 @@ const rebaseNote = (r: Row) => `This conflicts with ${refName(r.target)}${r.conf
         <ul class="list">
           {summary.map((a) => (
             <li class="event">
-              <div class="what"><Who name={a.agent} kind={a.kind as Kind} /> <span>{a.what}</span> <span class="muted">in {a.repos.map((r, i) => <>{i > 0 && ", "}<a href={repoPath(r)}>{r}</a></>)}</span></div>
-              <div class="when">last <Time at={a.last} /></div>
+              <div class="what"><Who name={a.agent} kind={a.kind as Kind} /> <a href={agentPath(a.agent)}>{a.what}</a> <span class="muted">in {a.repos.map((r, i) => <>{i > 0 && ", "}<a href={repoPath(r)}>{r}</a></>)}</span>{a.latest && <div class="small muted">latest: <a href={a.latest.href}>{a.latest.text}</a></div>}</div>
+              <div class="when"><Time at={a.last} /></div>
             </li>
           ))}
         </ul>

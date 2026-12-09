@@ -188,6 +188,17 @@ try {
     });
   }
 
+  await check("an empty repository's pages show empty states, not errors, and are axe-clean", async () => {
+    await api("POST", "/acceptance/repos", { body: { name: "blank", writers: ["builder"], readers: [] } });
+    for (const [path, text] of [["/r/blank", "git push"], ["/r/blank/commits", "No commits yet"], ["/r/blank/tree", "empty"], ["/r/blank/log", "No ref updates"], ["/r/blank/reviews", "No reviews"]]) {
+      const r = await b.get(path);
+      expect(r.status === 200, `${path}: status ${r.status}`);
+      expect(r.html.includes(text), `${path}: missing "${text}"`);
+      const v = await audit(path, r.html);
+      expect(v.length === 0, `${path}: ${v.join("\n    ")}`);
+    }
+  });
+
   await check("a page not visible to you is 404", async () => {
     const r = await b.get("/r/nope");
     expect(r.status === 404, `status ${r.status}`);
@@ -207,12 +218,12 @@ try {
   });
 
   await check("reject, then approve, through the UI", async () => {
-    let r = await b.post(page, { action: "verdict", verdict: "reject" });
+    let r = await b.post(page, { action: "reject" });
     expect(outcome(r).get("failed")?.includes("Say what to change"), `a reject without a reason was accepted: ${r.location}`);
     r = await b.post(page, { action: "verdict", verdict: "reject", body: "Not yet." });
     expect(outcome(r).get("done"), `reject failed: ${r.location}`);
     expect((await api("GET", `/api/repos/atlas/reviews/${r1.id}`)).state === "rejected", "not rejected");
-    r = await b.post(page, { action: "verdict", verdict: "approve" });
+    r = await b.post(page, { action: "approve" });
     expect(outcome(r).get("done"), `approve failed: ${r.location}`);
     expect((await api("GET", `/api/repos/atlas/reviews/${r1.id}`)).state === "approved", "not approved");
   });

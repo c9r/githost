@@ -18,8 +18,11 @@
   --merged: light-dark(#6a3fb8, #c4a0ff);
   --warn: light-dark(#7d4b00, #e6ad55);
   --add-bg: light-dark(#e7f6ea, #12301c);
-  --del-bg: light-dark(#fcebea, #3a1719);
+  --del-bg: light-dark(#fcebea, #301a1d);
   --focus: light-dark(#0a58a6, #9ccbff);
+  /* Identity marks: one shape and colour per kind, so agents and people read apart at a glance. */
+  --mark-agent: light-dark(#46505c, #5a6676);
+  --mark-human: light-dark(#0f6b63, #1d7a71);
 
   --font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
   --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
@@ -56,6 +59,33 @@ a {
 a:not(:hover) {
   text-decoration-thickness: 1px;
 }
+table.data a,
+.list a,
+.timeline a,
+.crumbs a,
+.who a,
+.filelist a,
+dl.facts a,
+nav a,
+.section-head a {
+  text-decoration: none;
+}
+table.data a:hover,
+.list a:hover,
+.timeline a:hover,
+.crumbs a:hover,
+.who a:hover,
+.filelist a:hover,
+dl.facts a:hover,
+nav a:hover,
+.section-head a:hover {
+  text-decoration: underline;
+}
+/* Inside sentences (feeds, timelines), weight tells a link from its text, not colour alone. */
+.list a,
+.timeline a {
+  font-weight: 600;
+}
 :focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
@@ -75,7 +105,8 @@ h1 {
   overflow-wrap: anywhere;
 }
 h2 {
-  font-size: 1.1rem;
+  font-size: 1.2rem;
+  letter-spacing: -0.005em;
 }
 h3 {
   font-size: 0.95rem;
@@ -238,15 +269,18 @@ main {
 }
 .count {
   display: inline-block;
-  min-width: 1.4em;
-  padding: 0 0.4em;
-  margin-left: 0.3em;
+  min-width: 1.6em;
+  padding: 0 0.45em;
+  margin-left: 0.35em;
   border-radius: 999px;
   background: var(--surface-2);
-  color: var(--muted);
+  border: 1px solid var(--border);
+  color: var(--text);
   font-size: 0.8rem;
+  line-height: 1.5;
   text-align: center;
-  font-weight: 500;
+  font-weight: 650;
+  vertical-align: 0.12em;
 }
 
 /* ---- Layout helpers ---- */
@@ -419,11 +453,16 @@ table.data td.wide {
   font-size: 0.68rem;
   font-weight: 700;
   color: #fff;
-  background: hsl(var(--hue) 45% 33%);
+  background: var(--mark-agent);
   text-transform: uppercase;
 }
 .who .mark.round {
   border-radius: 50%;
+  background: var(--mark-human);
+}
+.who > a {
+  color: var(--text);
+  font-weight: 600;
 }
 .kind {
   font-size: 0.8rem;
@@ -586,9 +625,9 @@ legend {
   background: color-mix(in oklab, var(--accent) 88%, var(--text));
 }
 .btn.merge {
-  background: var(--merged);
-  border-color: var(--merged);
-  color: light-dark(#fff, #160b2b);
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-text);
 }
 .btn.danger {
   background: var(--bad);
@@ -856,6 +895,11 @@ table.code tr.note td {
     margin: 0 -1rem;
     padding: 0 0.6rem;
     scrollbar-width: none;
+    /* A fade on the right says there's more to scroll to; the padding lets the last item clear it. */
+    mask-image: linear-gradient(to right, #000 calc(100% - 2.5rem), transparent);
+  }
+  .mainnav ul {
+    padding-right: 2.5rem;
   }
   .mainnav ul,
   .tabs ul {
