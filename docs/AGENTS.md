@@ -21,8 +21,8 @@ git clone http://$NAME:$TOKEN@127.0.0.1:8787/<repo>.git
 | A subtree | `GET …/tree?ref=main&path=src&recursive=1`, then `raw` for each blob you need |
 | History | `GET /api/repos/<repo>/commits?ref=main&limit=20` (each commit has `pushedBy`) |
 | What a change does | `GET /api/repos/<repo>/compare?base=main&head=<branch>` (unified patches) |
-| Recent tip only | `git clone --depth 1` (once shallow support lands; see `tests/battery`) |
-| Tree without blobs | `git clone --filter=blob:none` (once partial clone lands) |
+| Recent tip only | `git clone --depth 1` |
+| Tree without blobs | `git clone --filter=blob:none` (blobs fetched on demand); `-c protocol.version=2` works too |
 
 `ref` accepts `main`, `refs/heads/main`, a tag, or a 40-hex commit id.
 
