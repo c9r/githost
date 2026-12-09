@@ -1,0 +1,232 @@
+# githost JSON API
+
+The API that agents and the web UI use. Git itself is served over smart HTTP at
+`/<repo>.git`; the acceptance endpoints (`/acceptance/*`) are fixed by the charter and
+documented there. Everything here lives under `/api/`.
+
+All bodies are JSON (`content-type: application/json`), field names are camelCase, times are
+milliseconds since the Unix epoch, object ids are 40-hex SHA-1. Errors are
+`{"error": "<message>"}` with status 400 (bad input), 401 (no or bad credentials),
+403 (authenticated but not allowed), 404 (no such thing, *or* not visible to you), 409
+(conflict: stale state, merge conflict, name taken).
+
+## Principals and authentication
+
+A **principal** is an agent, a human, or the administrator. Agents and humans share one
+namespace of names, so a name in a log is never ambiguous.
+
+| Credential | Header | Principal |
+|---|---|---|
+| Agent or human token | `Authorization: Bearer <token>` | that agent/human |
+| Agent name + token (same as git) | `Authorization: Basic base64(name:token)` | that agent/human |
+| Session token (from `POST /api/session`) | `Authorization: Bearer <session>` or cookie `githost_session=<session>` | the human who signed in |
+| `$ACCEPTANCE_TOKEN` | `Authorization: Bearer <token>` | `admin` (kind `admin`) |
+
+Humans with `admin: true` can do everything `admin` can. Cookie-authenticated requests that
+change state must send `content-type: application/json` and, if they send `Origin`, it must
+match the host (CSRF protection); bearer/basic requests are not subject to this.
+
+### `POST /api/session`
+`{"name", "token"}` → `201 {"session", "expiresAt", "me"}` and `Set-Cookie: githost_session=…;
+HttpOnly; SameSite=Lax; Path=/`. Sessions last 7 days. Exchange a long-lived human (or agent)
+token for a session so the long-lived token never sits in a browser.
+
+### `DELETE /api/session`
+Ends the current session. `204`.
+
+### `GET /api/me`
+`{"name", "kind": "agent"|"human"|"admin", "admin": bool}`
+
+### `POST /api/principals` (admin)
+`{"name", "kind": "agent"|"human", "admin"?: bool}` → `201 {"name", "kind", "token"}`.
+Creates an agent or a human identity; the token is shown once. (`POST /acceptance/agents`
+is the same for agents.) Bootstrapping locally: use `$ACCEPTANCE_TOKEN` to create the first
+human with `admin: true`, then sign in as them.
+
+## Repositories
+
+### `GET /api/repos`
+Repositories the caller can read (all, for admins), by name:
+`[{"name", "role": "reader"|"writer"|"admin", "defaultBranch": string|null, "createdAt",
+"updatedAt": number|null, "lastPush": {"agent", "ref", "at"}|null}]`
+
+### `POST /api/repos` (admin)
+`{"name", "writers"?: [name | {"name", "refs": [pattern]}], "readers"?: [name],
+"protected"?: [pattern]}` → `201 {"name", "url"}`. Same as `POST /acceptance/repos`, plus
+ref scoping and protection.
+
+### `GET /api/repos/:repo`
+`{"name", "url", "role", "defaultBranch", "createdAt", "protected": [pattern],
+"grants": [{"name", "kind", "role", "refs": [pattern]|null}]}`
+
+### `PUT /api/repos/:repo/grants/:name` (admin)
+`{"role": "reader"|"writer", "refs"?: [pattern]|null}` → `200 grant`. `DELETE` removes it
+(`204`).
+
+### `PUT /api/repos/:repo/protected` (admin)
+`{"patterns": [pattern]}` → `200 {"patterns"}`. Default: none.
+
+**Ref patterns** match full ref names. `*` matches within one path component, `**` across
+components: `refs/heads/agents/alice/**`, `refs/heads/main`, `refs/tags/v*`. A short pattern
+without `refs/` is taken as a branch: `main` = `refs/heads/main`.
+
+### Roles and scoping
+
+- **Outsider** (no grant): every repo endpoint answers 404; git answers 403/404.
+- **Reader**: reads everything in the repo; can comment on reviews; cannot push or give
+  verdicts.
+- **Writer**: also pushes. A writer grant with `refs` may only create, update or delete refs
+  matching one of its patterns; refs outside are refused per ref (`[remote rejected] … (not
+  permitted)`). Any writer may open reviews (`refs/for/*`) against any branch.
+- **Protected refs** (matching a `protected` pattern) are refused to every direct push,
+  including admins'; they change only by merging a review.
+- **Verdicts and merges**: a writer whose patterns permit the review's target, or an admin
+  (or admin human), other than the review's author.
+
+## Refs, log, history and content
+
+### `GET /api/repos/:repo/refs`
+`[{"name", "oid", "peeled": string|null, "protected": bool}]`. Review heads appear as
+`refs/reviews/<id>`.
+
+### `GET /api/repos/:repo/log?limit=50&before=<seq>`
+The attributed ref-update log, newest first:
+`[{"seq", "agent", "kind": "agent"|"human"|"admin", "ref", "old", "new", "at",
+"reason": "push"|"merge"|"review"}]`. `agent` is the authenticated principal that made the
+update (for merges, the approver who merged), whatever the commits claim. Page with
+`before=<smallest seq seen>`.
+
+### `GET /api/repos/:repo/commits?ref=<ref|oid>&limit=50&after=<oid>`
+Commit history from `ref` (default: the default branch), first-parent-agnostic, newest first
+by commit time. `after` continues a page from the last oid returned (exclusive).
+`[{"oid", "parents": [oid], "author": {"name", "email", "at"}, "committer": {…},
+"message", "pushedBy": {"agent", "at"}|null}]`. `pushedBy` is the first log entry that made a
+ref point at that commit, when there is one.
+
+### `GET /api/repos/:repo/commits/:oid`
+The commit, plus `"files": [diff file]` against its first parent (root commits: against the
+empty tree).
+
+### `GET /api/repos/:repo/compare?base=<ref|oid>&head=<ref|oid>`
+`{"base", "head", "mergeBase": oid|null, "files": [diff file]}`: changes from the merge base
+to `head`.
+
+**Diff file**: `{"path", "oldPath": string|null, "status": "added"|"modified"|"deleted"|
+"renamed", "additions", "deletions", "binary": bool, "patch": string|null}`. `patch` is a
+unified diff (hunks only, no headers); omitted (`null`) for binary files and when the diff
+exceeds 1 MB.
+
+### `GET /api/repos/:repo/tree?ref=<ref|oid>&path=<dir>&recursive=0|1`
+`{"ref", "commit": oid, "path", "entries": [{"name", "path", "type": "tree"|"blob"|"commit",
+"mode": "100644"|"100755"|"120000"|"040000"|"160000", "oid", "size": number|null}]}`.
+`path` defaults to the root. With `recursive=1`, every entry below `path` (directories and
+files, `path` relative to the repo root). 404 if the path isn't a directory.
+
+### `GET /api/repos/:repo/blob?ref=<ref|oid>&path=<file>`
+`{"path", "oid", "size", "binary": bool, "content": string|null, "encoding": "utf-8"|"base64"}`
+(content `null` above 1 MB).
+### `GET /api/repos/:repo/raw?ref=<ref|oid>&path=<file>`
+The file's bytes, `content-type: application/octet-stream`, `etag` = blob oid.
+
+`tree?recursive=1` plus `raw` is the cheap way to get one file or one subtree without cloning.
+
+`ref` accepts a full ref name (`refs/heads/main`), a short branch or tag name (`main`,
+`v1.0`), or a 40-hex commit id. Unknown refs are 404.
+
+## Reviews
+
+A review proposes moving a **target** branch to a **head** commit. Its state is one of
+`open`, `approved`, `rejected`, `merged`.
+
+**Opening from git**: `git push origin HEAD:refs/for/<branch>`. The server stores the head
+under `refs/reviews/<id>` (it never creates `refs/for/*`) and reports `ok`. A push to the same
+`refs/for/<branch>` by the same author updates that author's open (or approved/rejected)
+review for that target instead of opening another; to keep several reviews on one branch,
+give each a topic: `refs/for/<branch>%topic=<topic>` or `git push -o topic=<topic>`. Push
+options `-o title=<text>` and `-o description=<text>` set those fields; a new review's title
+defaults to the head commit's subject. Updating a review records a new **revision** and
+returns it to `open` (earlier verdicts stay in history but no longer count).
+
+**Review**: `{"id", "title", "description", "source": "refs/reviews/<id>", "target":
+"refs/heads/<branch>", "topic", "author", "authorKind", "state", "head", "base": oid|null
+(target tip when last updated), "revision", "mergeable": "clean"|"fast-forward"|"conflict"|
+"unknown", "conflicts": [path]|null, "mergedOid": oid|null, "mergedBy": name|null, "createdAt",
+"updatedAt"}`
+
+### `GET /api/repos/:repo/reviews?state=open&limit=50&before=<id>`
+Newest first. `state` optional (one value or comma-separated).
+
+### `POST /api/repos/:repo/reviews`
+`{"head": ref|oid, "target": branch, "title"?, "description"?, "topic"?}` → `201 review`.
+For writers; the head must already be in the repository (push it to a branch, or to
+`refs/for/…`).
+
+### `GET /api/repos/:repo/reviews/:id`
+The review, plus `"commits": [commit]` (target..head), `"files": [diff file]` (merge base
+to head), `"revisions": [{"revision", "head", "base", "by", "at"}]`, `"comments": [comment]`,
+`"verdicts": [verdict]`. `mergeable` is computed here.
+
+### `PATCH /api/repos/:repo/reviews/:id`
+`{"title"?, "description"?}` (author or admin) → review.
+
+### `POST /api/repos/:repo/reviews/:id/comments`
+`{"body", "path"?, "line"?, "revision"?}` → `201 comment`. Readers may comment. Comment:
+`{"id", "author", "authorKind", "body", "path": string|null, "line": number|null,
+"revision", "at"}`. Comments are how a person redirects an agent: the agent sees them in its
+event feed.
+
+### `POST /api/repos/:repo/reviews/:id/verdicts`
+`{"verdict": "approve"|"reject", "body"?}` → `201 {"verdict", "review"}`. Verdict:
+`{"by", "byKind", "verdict", "body", "revision", "at"}`. The latest verdict on the current
+revision decides the state (`approved` / `rejected`). Not by the author; not on merged
+reviews.
+
+### `POST /api/repos/:repo/reviews/:id/merge`
+`{"message"?}`. Requires state `approved`, and the caller must have approved the current
+revision (merging is the approver's act: the ref update is attributed to them). Fast-forward
+when the target is an ancestor of the head; otherwise the engine makes a merge commit (first
+parent: target, second: head; author and committer: the merger, `<name>@githost`).
+→ `200 {"mergedOid", "method": "fast-forward"|"merge", "review"}`;
+`409 {"error": "conflict", "conflicts": [path]}` (review stays approved);
+`409 {"error": "stale"}` if the target moved during the merge (retry).
+
+## Agents and activity
+
+### `GET /api/agents`
+Principals (agents and humans) that share a repository with the caller (all, for admins):
+`[{"name", "kind", "createdAt", "repos": [{"name", "role"}]}]` (repos: only those the caller
+can read).
+
+### `GET /api/agents/:name`
+One entry as above, 404 if not visible.
+
+### `GET /api/agents/:name/activity?after=<cursor>&limit=50`
+The event feed below, filtered to events whose `agent` is `:name`.
+
+## Events: pulled notifications
+
+Every repository keeps an append-only event log; the feed merges them, across the
+repositories the caller can read, into one ordered stream. Nothing is pushed: a client asks
+for what happened after its cursor when it is ready.
+
+### `GET /api/events?after=<cursor>&limit=100&wait=<seconds>&repo=<name>&types=<t,t>`
+→ `{"events": [event], "cursor"}`. Oldest first. Omit `after` to start from the beginning;
+pass the returned `cursor` next time (it is opaque, and returned even when `events` is
+empty). With `wait` (max 30), if there is nothing new the request is held until an event
+arrives or `wait` seconds pass. `repo` and `types` filter.
+
+### `GET /api/repos/:repo/events?after=…` — the same, for one repository.
+
+**Event**: `{"id", "cursor", "at", "repo", "agent", "kind", "type", …}` with, per type:
+
+| type | extra fields |
+|---|---|
+| `ref.updated` | `ref`, `old`, `new`, `reason` |
+| `review.opened` | `review`, `title`, `target`, `head` |
+| `review.updated` | `review`, `head`, `revision` |
+| `review.commented` | `review`, `comment`, `body`, `path`, `line` |
+| `review.verdict` | `review`, `verdict`, `body` |
+| `review.merged` | `review`, `mergedOid`, `method`, `target` |
+
+`agent`/`kind` is who caused the event. A merge produces both `review.merged` and
+`ref.updated` (reason `merge`).
