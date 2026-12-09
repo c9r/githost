@@ -1,0 +1,87 @@
+---
+import Badge from "../../../components/Badge.astro";
+import LogTable from "../../../components/LogTable.astro";
+import Oid from "../../../components/Oid.astro";
+import RepoTabs from "../../../components/RepoTabs.astro";
+import Who from "../../../components/Who.astro";
+import Layout from "../../../layouts/Layout.astro";
+import { commitPath, refName, repoPath, treePath } from "../../../lib/format";
+import { load } from "../../../lib/page";
+
+const name = Astro.params.repo!;
+const { api } = Astro.locals;
+const data = await load(Astro, () => Promise.all([api.repo(name), api.refs(name), api.log(name, { limit: 15 }), api.reviews(name, { state: "open,approved" })]));
+if (data instanceof Response) return data;
+const [repo, refs, log, reviews] = data;
+const branches = refs.filter((r) => r.name.startsWith("refs/heads/"));
+const tags = refs.filter((r) => r.name.startsWith("refs/tags/"));
+const sortedGrants = [...repo.grants].sort((a, b) => (a.role === b.role ? a.name.localeCompare(b.name) : a.role === "writer" ? -1 : 1));
+---
+<Layout title={repo.name} section="repos" crumbs={[{ label: "Repositories", href: "/" }, { label: repo.name }]}>
+  <div class="pagehead"><h1>{repo.name}</h1><Badge value={repo.role} label={`you: ${repo.role}`} plain /></div>
+  <RepoTabs repo={name} current="overview" openReviews={reviews.length} />
+  <div class="cols">
+    <div class="stack-lg">
+      <section aria-labelledby="branches-h">
+        <div class="section-head"><h2 id="branches-h">Branches <span class="count">{branches.length}</span></h2></div>
+        {branches.length === 0 ? <p class="empty">No branches yet. Push to <code>{repo.url}</code> to create one.</p> : (
+          <div class="table-wrap">
+            <table class="data">
+              <thead><tr><th scope="col">Branch</th><th scope="col">Tip</th><th scope="col">Protection</th><th scope="col"><span class="sr-only">Links</span></th></tr></thead>
+              <tbody>
+                {branches.map((b) => (
+                  <tr>
+                    <th scope="row"><span class="ref">{refName(b.name)}</span>{repo.defaultBranch === b.name && <span class="muted small"> default</span>}</th>
+                    <td><Oid oid={b.oid} href={commitPath(name, b.oid)} /></td>
+                    <td>{b.protected ? <Badge value="review" label="merge by review only" /> : <span class="muted">direct push</span>}</td>
+                    <td class="nowrap small"><a href={`${repoPath(name)}/commits?ref=${encodeURIComponent(b.name)}`}>history<span class="sr-only"> of {refName(b.name)}</span></a> · <a href={treePath(name, b.name)}>files<span class="sr-only"> on {refName(b.name)}</span></a></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+      <section aria-labelledby="log-h" class="stack">
+        <div class="section-head"><h2 id="log-h">Who changed what</h2><a class="small" href={`${repoPath(name)}/log`}>Full ref log</a></div>
+        {log.length === 0 ? <p class="empty">No ref updates yet.</p> : <LogTable repo={name} entries={log} caption="Latest ref updates, attributed to the identity that made them" />}
+      </section>
+    </div>
+    <aside class="stack-lg" aria-label="About this repository">
+      <section class="panel panel-pad stack" aria-labelledby="about-h">
+        <h2 id="about-h">About</h2>
+        <dl class="facts">
+          <dt>Clone</dt><dd><code>{repo.url}</code></dd>
+          <dt>Default</dt><dd>{repo.defaultBranch ? <span class="ref">{refName(repo.defaultBranch)}</span> : "none yet"}</dd>
+          <dt>Protected</dt><dd>{repo.protected.length ? repo.protected.map((p) => <span class="ref">{p}</span>) : "nothing"}</dd>
+          <dt>Tags</dt><dd>{tags.length}</dd>
+        </dl>
+      </section>
+      <section class="panel panel-pad stack" aria-labelledby="access-h">
+        <h2 id="access-h">Who has access</h2>
+        {sortedGrants.length === 0 ? <p class="muted">Only administrators.</p> : (
+          <ul class="grants">
+            {sortedGrants.map((g) => (
+              <li>
+                <Who name={g.name} kind={g.kind} /> <Badge value={g.role} plain />
+                {g.refs && <div class="small muted">limited to {g.refs.map((p) => <span class="ref">{p}</span>)}</div>}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+      {reviews.length > 0 && (
+        <section class="panel panel-pad stack" aria-labelledby="pending-h">
+          <h2 id="pending-h">Waiting on review</h2>
+          <ul class="grants">
+            {reviews.map((r) => <li><a href={`${repoPath(name)}/reviews/${r.id}`}>{r.title}</a> <Badge value={r.state} /> <div class="small muted">by <Who name={r.author} kind={r.authorKind} link={false} /> into <span class="ref">{refName(r.target)}</span></div></li>)}
+          </ul>
+        </section>
+      )}
+    </aside>
+  </div>
+</Layout>
+<style>
+  .grants { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.55rem; }
+  .facts .ref + .ref { margin-left: 0.3rem; }
+</style>

@@ -1,0 +1,17 @@
+/// <reference types="astro/client" />
+
+declare namespace Cloudflare {
+  interface Env {
+    /** The gateway, whose /api/* is the JSON API (docs/API.md). */
+    API: Fetcher;
+    ASSETS: Fetcher;
+  }
+}
+
+declare namespace App {
+  interface Locals {
+    session: string | null;
+    me: import("./lib/api").Me | null;
+    api: import("./lib/api").Api;
+  }
+}

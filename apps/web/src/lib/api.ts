@@ -1,0 +1,233 @@
+// Typed client for the gateway's JSON API (docs/API.md). The UI reads and writes only through
+// this. On the server it goes through the API service binding with the signed-in person's
+// session as a bearer token; in the browser (islands) it uses same-origin fetch and the cookie.
+import { env } from "cloudflare:workers";
+
+export type Kind = "agent" | "human" | "admin";
+export type Role = "reader" | "writer" | "admin";
+
+export interface Me { name: string; kind: Kind; admin: boolean }
+export interface Session { session: string; expiresAt: number; me: Me }
+
+export interface RepoSummary {
+  name: string;
+  role: Role;
+  defaultBranch: string | null;
+  createdAt: number;
+  updatedAt: number | null;
+  lastPush: { agent: string; ref: string; at: number } | null;
+}
+export interface Grant { name: string; kind: Kind; role: Role; refs: string[] | null }
+export interface RepoDetail {
+  name: string;
+  url: string;
+  role: Role;
+  defaultBranch: string | null;
+  createdAt: number;
+  protected: string[];
+  grants: Grant[];
+}
+export interface Ref { name: string; oid: string; peeled: string | null; protected: boolean }
+export interface LogEntry {
+  seq: number;
+  agent: string;
+  kind: Kind;
+  ref: string;
+  old: string;
+  new: string;
+  at: number;
+  reason: "push" | "merge" | "review";
+}
+export interface Signature { name: string; email: string; at: number }
+export interface Commit {
+  oid: string;
+  parents: string[];
+  author: Signature;
+  committer: Signature;
+  message: string;
+  pushedBy: { agent: string; at: number } | null;
+}
+export interface DiffFile {
+  path: string;
+  oldPath: string | null;
+  status: "added" | "modified" | "deleted" | "renamed";
+  additions: number;
+  deletions: number;
+  binary: boolean;
+  patch: string | null;
+}
+export interface CommitDetail extends Commit { files: DiffFile[] }
+export interface TreeEntry {
+  name: string;
+  path: string;
+  type: "tree" | "blob" | "commit";
+  mode: string;
+  oid: string;
+  size: number | null;
+}
+export interface Tree { ref: string; commit: string; path: string; entries: TreeEntry[] }
+export interface Blob {
+  path: string;
+  oid: string;
+  size: number;
+  binary: boolean;
+  content: string | null;
+  encoding: "utf-8" | "base64";
+}
+
+export type ReviewState = "open" | "approved" | "rejected" | "merged";
+export type Mergeable = "clean" | "fast-forward" | "conflict" | "unknown";
+export interface Review {
+  id: number | string;
+  title: string;
+  description: string;
+  source: string;
+  target: string;
+  topic: string | null;
+  author: string;
+  authorKind: Kind;
+  state: ReviewState;
+  head: string;
+  base: string | null;
+  revision: number;
+  mergeable: Mergeable;
+  conflicts: string[] | null;
+  mergedOid: string | null;
+  mergedBy: string | null;
+  createdAt: number;
+  updatedAt: number;
+}
+export interface Comment {
+  id: number | string;
+  author: string;
+  authorKind: Kind;
+  body: string;
+  path: string | null;
+  line: number | null;
+  revision: number;
+  at: number;
+}
+export interface Verdict {
+  by: string;
+  byKind: Kind;
+  verdict: "approve" | "reject";
+  body: string | null;
+  revision: number;
+  at: number;
+}
+export interface Revision { revision: number; head: string; base: string | null; by: string; at: number }
+export interface ReviewDetail extends Review {
+  commits: Commit[];
+  files: DiffFile[];
+  revisions: Revision[];
+  comments: Comment[];
+  verdicts: Verdict[];
+}
+export interface Principal { name: string; kind: Kind; createdAt: number; repos: { name: string; role: Role }[] }
+
+interface EventBase { id: string | number; cursor: string; at: number; repo: string; agent: string; kind: Kind }
+export type GitEvent = EventBase &
+  (
+    | { type: "ref.updated"; ref: string; old: string; new: string; reason: LogEntry["reason"] }
+    | { type: "review.opened"; review: Review["id"]; title: string; target: string; head: string }
+    | { type: "review.updated"; review: Review["id"]; head: string; revision: number }
+    | { type: "review.commented"; review: Review["id"]; comment: Comment["id"]; body: string; path: string | null; line: number | null }
+    | { type: "review.verdict"; review: Review["id"]; verdict: Verdict["verdict"]; body: string | null }
+    | { type: "review.merged"; review: Review["id"]; mergedOid: string; method: "fast-forward" | "merge"; target: string }
+  );
+export interface EventPage { events: GitEvent[]; cursor: string }
+
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+    readonly body: Record<string, unknown> = {},
+  ) {
+    super(message);
+  }
+}
+
+type Query = Record<string, string | number | undefined | null>;
+
+function qs(q: Query = {}): string {
+  const p = new URLSearchParams();
+  for (const [k, v] of Object.entries(q)) if (v !== undefined && v !== null && v !== "") p.set(k, String(v));
+  const s = p.toString();
+  return s ? `?${s}` : "";
+}
+
+const seg = encodeURIComponent;
+
+/** A client acting as whoever holds `session` (or nobody). */
+export function api(session?: string | null) {
+  async function call<T>(method: string, path: string, query?: Query, body?: unknown): Promise<T> {
+    const headers = new Headers({ accept: "application/json" });
+    if (session) headers.set("authorization", `Bearer ${session}`);
+    if (body !== undefined) headers.set("content-type", "application/json");
+    const req = new Request(`http://gateway/api${path}${qs(query)}`, {
+      method,
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    let res: Response;
+    try {
+      res = await env.API.fetch(req);
+    } catch (e) {
+      throw new ApiError(502, `the API is unreachable (${(e as Error).message})`);
+    }
+    if (res.status === 204) return undefined as T;
+    const text = await res.text();
+    let data: unknown = null;
+    try {
+      data = text ? JSON.parse(text) : null;
+    } catch {
+      /* not JSON */
+    }
+    if (!res.ok) {
+      const obj = (data && typeof data === "object" ? data : {}) as Record<string, unknown>;
+      throw new ApiError(res.status, typeof obj.error === "string" ? obj.error : `HTTP ${res.status}`, obj);
+    }
+    return data as T;
+  }
+
+  const repo = (r: string) => `/repos/${seg(r)}`;
+  return {
+    signIn: (name: string, token: string) => call<Session>("POST", "/session", undefined, { name, token }),
+    signOut: () => call<void>("DELETE", "/session"),
+    me: () => call<Me>("GET", "/me"),
+
+    repos: () => call<RepoSummary[]>("GET", "/repos"),
+    repo: (r: string) => call<RepoDetail>("GET", repo(r)),
+    refs: (r: string) => call<Ref[]>("GET", `${repo(r)}/refs`),
+    log: (r: string, q: { limit?: number; before?: number } = {}) => call<LogEntry[]>("GET", `${repo(r)}/log`, q),
+    commits: (r: string, q: { ref?: string; limit?: number; after?: string } = {}) =>
+      call<Commit[]>("GET", `${repo(r)}/commits`, q),
+    commit: (r: string, oid: string) => call<CommitDetail>("GET", `${repo(r)}/commits/${seg(oid)}`),
+    tree: (r: string, q: { ref?: string; path?: string }) => call<Tree>("GET", `${repo(r)}/tree`, q),
+    blob: (r: string, q: { ref?: string; path: string }) => call<Blob>("GET", `${repo(r)}/blob`, q),
+
+    reviews: (r: string, q: { state?: string; limit?: number; before?: string } = {}) =>
+      call<Review[]>("GET", `${repo(r)}/reviews`, q),
+    review: (r: string, id: string) => call<ReviewDetail>("GET", `${repo(r)}/reviews/${seg(id)}`),
+    comment: (r: string, id: string, c: { body: string; path?: string; line?: number }) =>
+      call<Comment>("POST", `${repo(r)}/reviews/${seg(id)}/comments`, undefined, c),
+    verdict: (r: string, id: string, v: { verdict: "approve" | "reject"; body?: string }) =>
+      call<{ verdict: Verdict; review: Review }>("POST", `${repo(r)}/reviews/${seg(id)}/verdicts`, undefined, v),
+    merge: (r: string, id: string, message?: string) =>
+      call<{ mergedOid: string; method: string; review: Review }>(
+        "POST",
+        `${repo(r)}/reviews/${seg(id)}/merge`,
+        undefined,
+        message ? { message } : {},
+      ),
+
+    agents: () => call<Principal[]>("GET", "/agents"),
+    agent: (name: string) => call<Principal>("GET", `/agents/${seg(name)}`),
+    activity: (name: string, q: { after?: string; limit?: number; last?: number } = {}) =>
+      call<EventPage>("GET", `/agents/${seg(name)}/activity`, q),
+    events: (q: { after?: string; limit?: number; last?: number; repo?: string; types?: string } = {}) =>
+      call<EventPage>("GET", "/events", q),
+  };
+}
+
+export type Api = ReturnType<typeof api>;

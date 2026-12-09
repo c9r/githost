@@ -1,0 +1,9 @@
+{
+  // A stand-in for the gateway's JSON API, used by the UI's tests (and for designing pages
+  // without a running host). Named like the gateway so the UI's API service binding reaches it.
+  "name": "githost-gateway",
+  "main": "api.js",
+  "compatibility_date": "2026-12-01",
+  // Like the gateway: everything outside /api goes to the UI.
+  "services": [{ "binding": "WEB", "service": "githost-web" }]
+}

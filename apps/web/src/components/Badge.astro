@@ -1,0 +1,5 @@
+---
+interface Props { value: string; label?: string; plain?: boolean }
+const { value, label, plain = false } = Astro.props;
+---
+<span class:list={["badge", value, { plain }]}>{label ?? value.replace("-", " ")}</span>

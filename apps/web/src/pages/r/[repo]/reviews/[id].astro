@@ -1,0 +1,223 @@
+---
+import Badge from "../../../../components/Badge.astro";
+import CommitTable from "../../../../components/CommitTable.astro";
+import Diff from "../../../../components/Diff.astro";
+import Oid from "../../../../components/Oid.astro";
+import Time from "../../../../components/Time.astro";
+import Who from "../../../../components/Who.astro";
+import Layout from "../../../../layouts/Layout.astro";
+import { ApiError } from "../../../../lib/api";
+import { commitPath, plural, refName, repoPath, reviewPath } from "../../../../lib/format";
+import { flash, load } from "../../../../lib/page";
+
+const name = Astro.params.repo!;
+const id = Astro.params.id!;
+const { api, me } = Astro.locals;
+const here = reviewPath(name, id);
+
+// Actions: plain HTML forms posting back here (they work without JavaScript), then
+// redirect so a reload never repeats them.
+if (Astro.request.method === "POST") {
+  const form = await Astro.request.formData();
+  const action = String(form.get("action") ?? "");
+  const body = String(form.get("body") ?? "").trim();
+  let done = "";
+  try {
+    if (action === "comment") {
+      if (!body) throw new ApiError(400, "A comment needs some text.");
+      const path = String(form.get("path") ?? "").trim();
+      const line = Number(form.get("line"));
+      await api.comment(name, id, { body, ...(path ? { path } : {}), ...(path && line > 0 ? { line } : {}) });
+      done = "Comment posted. The author sees it in their event feed.";
+    } else if (action === "verdict") {
+      const verdict = String(form.get("verdict"));
+      if (verdict !== "approve" && verdict !== "reject") throw new ApiError(400, "Choose approve or reject.");
+      await api.verdict(name, id, { verdict, ...(body ? { body } : {}) });
+      done = verdict === "approve" ? "Approved." : "Rejected. The author sees your note in their event feed.";
+    } else if (action === "merge") {
+      const r = await api.merge(name, id, body || undefined);
+      done = `Merged (${r.method}) as ${r.mergedOid.slice(0, 8)}.`;
+    } else {
+      throw new ApiError(400, "Unknown action.");
+    }
+  } catch (e) {
+    if (!(e instanceof ApiError) || e.status >= 500) throw e;
+    let msg = e.message;
+    if (e.status === 403) msg = `You aren't allowed to do that here (${e.message}).`;
+    if (e.status === 409 && Array.isArray(e.body.conflicts)) msg = `The merge conflicts in ${(e.body.conflicts as string[]).join(", ")}. Ask the author to rebase onto the target.`;
+    if (e.status === 409 && e.message === "stale") msg = "The target branch moved while merging. Try again.";
+    return Astro.redirect(`${here}?${new URLSearchParams({ failed: msg })}#decide`, 303);
+  }
+  return Astro.redirect(`${here}?${new URLSearchParams({ done })}`, 303);
+}
+
+const data = await load(Astro, () => Promise.all([api.review(name, id), api.repo(name)]));
+if (data instanceof Response) return data;
+const [r, repo] = data;
+const note = flash(Astro.url);
+
+const current = r.verdicts.filter((v) => v.revision === r.revision);
+const latestBy = new Map(current.map((v) => [v.by, v]));
+const iApproved = me ? latestBy.get(me.name)?.verdict === "approve" : false;
+const isAuthor = me?.name === r.author;
+const privileged = !!me && (me.admin || me.kind === "admin" || repo.role === "admin" || repo.role === "writer");
+const canDecide = privileged && !isAuthor && r.state !== "merged";
+const canMerge = canDecide && r.state === "approved" && iApproved && r.mergeable !== "conflict";
+const whyNoMerge =
+  r.state === "merged" ? null
+  : isAuthor ? "Authors can't decide their own review."
+  : !privileged ? "Only writers to the target and administrators can approve and merge."
+  : r.state !== "approved" ? "Approve the current revision first."
+  : !iApproved ? "Merging is the approver's act: approve the current revision yourself to merge it."
+  : r.mergeable === "conflict" ? "It conflicts with the target. Comment to ask the author to rebase."
+  : null;
+
+type Item =
+  | { k: "rev"; at: number; rev: (typeof r.revisions)[number] }
+  | { k: "comment"; at: number; c: (typeof r.comments)[number] }
+  | { k: "verdict"; at: number; v: (typeof r.verdicts)[number] };
+const timeline: Item[] = [
+  ...r.revisions.map((rev) => ({ k: "rev" as const, at: rev.at, rev })),
+  ...r.comments.filter((c) => !c.path).map((c) => ({ k: "comment" as const, at: c.at, c })),
+  ...r.verdicts.map((v) => ({ k: "verdict" as const, at: v.at, v })),
+].sort((a, b) => a.at - b.at);
+const lineComments = r.comments.filter((c) => c.path);
+---
+<Layout title={`${r.title} · review #${r.id}`} section="reviews" crumbs={[{ label: "Repositories", href: "/" }, { label: name, href: repoPath(name) }, { label: "Reviews", href: `${repoPath(name)}/reviews` }, { label: `#${r.id}` }]}>
+  <div class="stack-lg">
+    <header class="stack">
+      <div class="row"><h1>{r.title}</h1><span class="muted">#{r.id}</span></div>
+      <p class="row">
+        <Badge value={r.state} />
+        <span><Who name={r.author} kind={r.authorKind} showKind /> wants to move <span class="ref">{refName(r.target)}</span> to <Oid oid={r.head} href={commitPath(name, r.head)} /></span>
+        <span class="muted">revision {r.revision} · opened <Time at={r.createdAt} /> · updated <Time at={r.updatedAt} /></span>
+      </p>
+      {note && <div class:list={["notice", note.kind]} role={note.kind === "bad" ? "alert" : "status"}><strong>{note.kind === "ok" ? "Done." : "Not done."}</strong> {note.text}</div>}
+      <nav aria-label="Sections of this review" class="small">
+        <a href="#conversation">Conversation</a> · <a href="#commits">{plural(r.commits.length, "commit")}</a> · <a href="#changes">{plural(r.files.length, "changed file")}</a> · <a href="#decide">Decide</a>
+      </nav>
+    </header>
+
+    <div class="cols">
+      <div class="stack-lg">
+        <section id="conversation" aria-labelledby="conv-h" class="stack">
+          <h2 id="conv-h">Conversation</h2>
+          {r.description ? <div class="panel panel-pad prose">{r.description}</div> : <p class="muted">The author gave no description.</p>}
+          <ol class="timeline">
+            {timeline.map((it) =>
+              it.k === "rev" ? (
+                <li>
+                  <span class="small"><Who name={it.rev.by} /> pushed revision {it.rev.revision}: <Oid oid={it.rev.head} href={commitPath(name, it.rev.head)} />{it.rev.base && <> on <Oid oid={it.rev.base} /></>} <span class="muted"><Time at={it.rev.at} /></span></span>
+                </li>
+              ) : it.k === "comment" ? (
+                <li>
+                  <span class="small"><Who name={it.c.author} kind={it.c.authorKind} /> commented <span class="muted">on revision {it.c.revision}, <Time at={it.c.at} /></span></span>
+                  <div class="card prose">{it.c.body}</div>
+                </li>
+              ) : (
+                <li class={`v-${it.v.verdict}`}>
+                  <span class="small"><Who name={it.v.by} kind={it.v.byKind} /> <Badge value={it.v.verdict === "approve" ? "approved" : "rejected"} /> revision {it.v.revision}{it.v.revision !== r.revision && <span class="muted"> (superseded)</span>} <span class="muted"><Time at={it.v.at} /></span></span>
+                  {it.v.body && <div class="card prose">{it.v.body}</div>}
+                </li>
+              ),
+            )}
+          </ol>
+          {r.state !== "merged" && (
+            <form method="post" class="stack panel panel-pad" aria-labelledby="comment-h">
+              <h3 id="comment-h">Comment</h3>
+              <p class="hint">Comments are how you redirect the author: they show up in its event feed.</p>
+              <input type="hidden" name="action" value="comment" />
+              <div class="field">
+                <label for="comment-body">Your comment</label>
+                <textarea id="comment-body" name="body" required></textarea>
+              </div>
+              <details>
+                <summary class="small">Attach to a file and line</summary>
+                <div class="row" style="margin-top:0.5rem">
+                  <div class="field" style="flex:2 1 14rem">
+                    <label for="comment-path">File</label>
+                    <select id="comment-path" name="path"><option value="">Whole review</option>{r.files.map((f) => <option value={f.path}>{f.path}</option>)}</select>
+                  </div>
+                  <div class="field" style="flex:1 1 6rem">
+                    <label for="comment-line">Line <span class="hint">(new side)</span></label>
+                    <input id="comment-line" name="line" type="number" min="1" inputmode="numeric" />
+                  </div>
+                </div>
+              </details>
+              <div><button class="btn" type="submit">Post comment</button></div>
+            </form>
+          )}
+        </section>
+
+        <section id="commits" aria-labelledby="commits-h" class="stack">
+          <h2 id="commits-h">Commits</h2>
+          {r.commits.length === 0 ? <p class="empty">No commits beyond the target.</p> : <CommitTable repo={name} commits={r.commits} caption={`Commits on the review not yet on ${refName(r.target)}`} />}
+        </section>
+
+        <section id="changes" aria-labelledby="changes-h" class="stack">
+          <h2 id="changes-h">Changes</h2>
+          {r.files.length === 0 ? <p class="empty">No file changes.</p> : <Diff files={r.files} comments={lineComments} />}
+        </section>
+      </div>
+
+      <aside class="stack-lg" aria-label="Status and decision">
+        <section class="panel panel-pad stack" aria-labelledby="status-h">
+          <h2 id="status-h">Status</h2>
+          <dl class="facts">
+            <dt>State</dt><dd><Badge value={r.state} /></dd>
+            <dt>Merge</dt><dd>
+              {r.state === "merged" ? <>by <Who name={r.mergedBy ?? "unknown"} /> as <Oid oid={r.mergedOid} href={r.mergedOid ? commitPath(name, r.mergedOid) : undefined} /></>
+                : <Badge value={r.mergeable} label={{ clean: "merges cleanly", "fast-forward": "fast-forward", conflict: "has conflicts", unknown: "not yet checked" }[r.mergeable]} />}
+            </dd>
+            <dt>Target</dt><dd><span class="ref">{refName(r.target)}</span> {r.base && <>at <Oid oid={r.base} href={commitPath(name, r.base)} /></>}</dd>
+            {r.topic && <><dt>Topic</dt><dd>{r.topic}</dd></>}
+            <dt>Verdicts</dt><dd>{current.length === 0 ? <span class="muted">none on revision {r.revision}</span> : [...latestBy.values()].map((v) => <div><Who name={v.by} kind={v.byKind} /> {v.verdict === "approve" ? "approved" : "rejected"}</div>)}</dd>
+          </dl>
+          {r.mergeable === "conflict" && r.conflicts && r.conflicts.length > 0 && (
+            <div class="notice bad"><strong>Conflicts</strong><ul class="mono small">{r.conflicts.map((p) => <li>{p}</li>)}</ul></div>
+          )}
+        </section>
+
+        <section id="decide" class="panel panel-pad stack" aria-labelledby="decide-h">
+          <h2 id="decide-h">Decide</h2>
+          {r.state === "merged" ? <p class="muted">This review is merged. Nothing left to decide.</p> : canDecide ? (
+            <form method="post" class="stack">
+              <input type="hidden" name="action" value="verdict" />
+              <fieldset>
+                <legend>Verdict on revision {r.revision}</legend>
+                <label class="choice"><input type="radio" name="verdict" value="approve" required checked={r.state !== "rejected"} /> Approve</label>
+                <label class="choice"><input type="radio" name="verdict" value="reject" /> Reject</label>
+              </fieldset>
+              <div class="field">
+                <label for="verdict-body">Note <span class="hint">(optional; say what to change if rejecting)</span></label>
+                <textarea id="verdict-body" name="body"></textarea>
+              </div>
+              <div><button class="btn primary" type="submit">Submit verdict</button></div>
+            </form>
+          ) : <p class="muted">{whyNoMerge}</p>}
+          {r.state !== "merged" && (
+            <form method="post" class="stack merge">
+              <input type="hidden" name="action" value="merge" />
+              <h3>Merge into <span class="ref">{refName(r.target)}</span></h3>
+              {canMerge ? (
+                <>
+                  <div class="field">
+                    <label for="merge-msg">Merge message <span class="hint">(optional; used only if a merge commit is needed)</span></label>
+                    <input id="merge-msg" name="body" type="text" />
+                  </div>
+                  <div><button class="btn merge" type="submit">Merge</button></div>
+                  <p class="hint">The ref update is attributed to you.</p>
+                </>
+              ) : <p class="hint" id="merge-why">{whyNoMerge}</p>}
+            </form>
+          )}
+        </section>
+      </aside>
+    </div>
+  </div>
+</Layout>
+<style>
+  .merge { border-top: 1px solid var(--border); padding-top: 1rem; }
+  details summary { cursor: pointer; color: var(--accent); min-height: 24px; }
+  .notice ul { margin: 0.35rem 0 0; padding-left: 1.1rem; }
+</style>

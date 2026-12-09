@@ -1,0 +1,51 @@
+---
+import Badge from "../../components/Badge.astro";
+import Time from "../../components/Time.astro";
+import Who from "../../components/Who.astro";
+import ActivityFeed from "../../islands/ActivityFeed.tsx";
+import Layout from "../../layouts/Layout.astro";
+import { repoPath } from "../../lib/format";
+import { latest } from "../../lib/feed";
+import { load } from "../../lib/page";
+
+const name = Astro.params.name!;
+const { api } = Astro.locals;
+const data = await load(Astro, () => Promise.all([api.agent(name), latest((q) => api.activity(name, q), 50)]));
+if (data instanceof Response) return data;
+const [p, feed] = data;
+const counts = new Map<string, number>();
+for (const e of feed.events) counts.set(e.type, (counts.get(e.type) ?? 0) + 1);
+const label: Record<string, string> = {
+  "ref.updated": "ref updates",
+  "review.opened": "reviews opened",
+  "review.updated": "revisions",
+  "review.commented": "comments",
+  "review.verdict": "verdicts",
+  "review.merged": "merges",
+};
+---
+<Layout title={name} section="agents" crumbs={[{ label: "Agents", href: "/agents" }, { label: name }]}>
+  <div class="pagehead"><h1><Who name={p.name} kind={p.kind} link={false} /></h1><span class="kind">{p.kind}</span><span class="sub">since <Time at={p.createdAt} /></span></div>
+  <div class="cols">
+    <section aria-labelledby="act-h" class="stack">
+      <h2 id="act-h">Activity</h2>
+      <ActivityFeed client:visible initial={feed.events} cursor={feed.cursor} agent={name} />
+    </section>
+    <aside class="stack-lg" aria-label="Summary">
+      <section class="panel panel-pad stack" aria-labelledby="repos-h">
+        <h2 id="repos-h">Access</h2>
+        {p.repos.length === 0 ? <p class="muted">No repositories you can see.</p> : <ul class="plain">{p.repos.map((r) => <li><a href={repoPath(r.name)}>{r.name}</a> <Badge value={r.role} plain /></li>)}</ul>}
+      </section>
+      <section class="panel panel-pad stack" aria-labelledby="sum-h">
+        <h2 id="sum-h">Recent work</h2>
+        {counts.size === 0 ? <p class="muted">Nothing recorded yet.</p> : (
+          <dl class="facts">{[...counts].map(([t, n]) => <><dt>{label[t] ?? t}</dt><dd>{n}</dd></>)}</dl>
+        )}
+        <p class="hint">Over the latest {feed.events.length} events.</p>
+      </section>
+    </aside>
+  </div>
+</Layout>
+<style>
+  .plain { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.4rem; }
+</style>

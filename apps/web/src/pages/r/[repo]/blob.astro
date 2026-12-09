@@ -1,0 +1,34 @@
+---
+import RepoTabs from "../../../components/RepoTabs.astro";
+import Layout from "../../../layouts/Layout.astro";
+import { bytes, refName, repoPath, treePath } from "../../../lib/format";
+import { load } from "../../../lib/page";
+
+const name = Astro.params.repo!;
+const ref = Astro.url.searchParams.get("ref") ?? "";
+const path = Astro.url.searchParams.get("path") ?? "";
+if (!path) return Astro.redirect(treePath(name, ref), 303);
+const blob = await load(Astro, () => Astro.locals.api.blob(name, { ref: ref || undefined, path }));
+if (blob instanceof Response) return blob;
+const parts = path.split("/");
+const lines = !blob.binary && blob.content !== null && blob.encoding === "utf-8" ? blob.content.replace(/\n$/, "").split("\n") : null;
+const raw = `/api/repos/${encodeURIComponent(name)}/raw?${new URLSearchParams({ ref, path })}`;
+---
+<Layout title={`${parts.at(-1)} · ${name}`} section="repos" crumbs={[{ label: "Repositories", href: "/" }, { label: name, href: repoPath(name) }, { label: "Files", href: treePath(name, ref) }, { label: parts.at(-1)! }]}>
+  <div class="pagehead"><h1 class="mono">{parts.at(-1)}</h1><span class="sub">at <span class="ref">{refName(ref)}</span> · {bytes(blob.size)}</span></div>
+  <RepoTabs repo={name} current="files" />
+  <div class="stack">
+    <nav aria-label="Path" class="mono">
+      <a href={treePath(name, ref)}>{name}</a>
+      {parts.map((p, i) => <> / {i === parts.length - 1 ? <span aria-current="page">{p}</span> : <a href={treePath(name, ref, parts.slice(0, i + 1).join("/"))}>{p}</a>}</>)}
+    </nav>
+    <section class="file" aria-label={`Contents of ${path}`}>
+      <header><h2 class="sr-only">Contents</h2><span class="small muted">{lines ? `${lines.length} lines` : ""}</span><a class="small" href={raw}>Raw bytes</a></header>
+      <div class="body" tabindex="0" role="region" aria-label="File contents, scrollable">
+        {lines ? (
+          <table class="code"><tbody>{lines.map((l, i) => <tr id={`L${i + 1}`}><td class="ln">{i + 1}</td><td>{l}</td></tr>)}</tbody></table>
+        ) : <p class="panel-pad muted">{blob.binary ? "Binary file, not shown." : "File too large to show here."} Use the raw link to download it.</p>}
+      </div>
+    </section>
+  </div>
+</Layout>

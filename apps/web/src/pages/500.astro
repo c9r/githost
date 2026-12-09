@@ -1,0 +1,13 @@
+---
+import Layout from "../layouts/Layout.astro";
+interface Props { error: unknown }
+const { error } = Astro.props;
+const message = error instanceof Error ? error.message : String(error ?? "unknown error");
+---
+<Layout title="Something went wrong">
+  <div class="stack">
+    <h1>Something went wrong</h1>
+    <div class="notice bad" role="alert"><strong>The page couldn't be built.</strong> {message}</div>
+    <p><a href="/">Back to repositories</a></p>
+  </div>
+</Layout>

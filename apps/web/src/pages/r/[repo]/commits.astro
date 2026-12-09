@@ -1,0 +1,41 @@
+---
+import CommitTable from "../../../components/CommitTable.astro";
+import RepoTabs from "../../../components/RepoTabs.astro";
+import Layout from "../../../layouts/Layout.astro";
+import { refName, repoPath } from "../../../lib/format";
+import { load } from "../../../lib/page";
+
+const name = Astro.params.repo!;
+const ref = Astro.url.searchParams.get("ref") ?? undefined;
+const after = Astro.url.searchParams.get("after") ?? undefined;
+const PAGE = 50;
+const data = await load(Astro, () => Promise.all([Astro.locals.api.refs(name), Astro.locals.api.commits(name, { ref, after, limit: PAGE })]));
+if (data instanceof Response) return data;
+const [refs, commits] = data;
+const branches = refs.filter((r) => r.name.startsWith("refs/heads/") || r.name.startsWith("refs/tags/"));
+const shown = ref ? refName(ref) : "the default branch";
+const next = commits.length === PAGE ? `${repoPath(name)}/commits?${new URLSearchParams({ ...(ref ? { ref } : {}), after: commits.at(-1)!.oid })}` : null;
+---
+<Layout title={`Commits · ${name}`} section="repos" crumbs={[{ label: "Repositories", href: "/" }, { label: name, href: repoPath(name) }, { label: "Commits" }]}>
+  <div class="pagehead"><h1>Commits</h1><span class="sub">on {shown}</span></div>
+  <RepoTabs repo={name} current="commits" />
+  <div class="stack">
+    {branches.length > 0 && (
+      <form method="get" class="row refpick">
+        <label for="ref">Branch or tag</label>
+        <select id="ref" name="ref">
+          {branches.map((b) => <option value={b.name} selected={b.name === ref || (!!ref && refName(b.name) === ref)}>{refName(b.name)}</option>)}
+        </select>
+        <button class="btn" type="submit">Show history</button>
+      </form>
+    )}
+    {commits.length === 0 ? <p class="empty">No commits{after ? " after this point" : ""}.</p> : <CommitTable repo={name} commits={commits} caption={`History of ${shown}, newest first`} />}
+    <nav class="pager" aria-label="Pages">
+      {after && <a class="btn" href={`${repoPath(name)}/commits${ref ? `?ref=${encodeURIComponent(ref)}` : ""}`}>Newest</a>}
+      {next && <a class="btn" href={next}>Older</a>}
+    </nav>
+  </div>
+</Layout>
+<style>
+  .refpick select { width: auto; min-width: 12rem; }
+</style>

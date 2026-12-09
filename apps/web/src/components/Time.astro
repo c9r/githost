@@ -1,0 +1,6 @@
+---
+import { absolute, iso, relative } from "../lib/format";
+interface Props { at: number }
+const { at } = Astro.props;
+---
+<time datetime={iso(at)} title={absolute(at)}>{relative(at)}</time>

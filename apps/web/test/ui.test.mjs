@@ -1,0 +1,272 @@
+// UI tests: build the Astro Worker, run it in workerd (wrangler dev) against a mock of the JSON
+// API (test/mock), drive it with a real Chrome, and require every page to be axe-clean
+// (WCAG 2.2 A/AA plus best practices) in both light and dark themes.
+//
+// Chrome: $CHROME_PATH, else the usual install locations. Without one, the browser tests skip.
+import { execFileSync, spawn } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { after, before, describe, test } from "node:test";
+import assert from "node:assert/strict";
+import { fileURLToPath } from "node:url";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const app = join(here, "..");
+const require = createRequire(import.meta.url);
+
+function findChrome() {
+  const candidates = [
+    process.env.CHROME_PATH,
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+    "/Applications/Chromium.app/Contents/MacOS/Chromium",
+    "/usr/bin/google-chrome",
+    "/usr/bin/google-chrome-stable",
+    "/usr/bin/chromium",
+    "/usr/bin/chromium-browser",
+  ];
+  return candidates.find((p) => p && existsSync(p));
+}
+
+const freePort = () =>
+  new Promise((resolve) => {
+    const s = createServer().listen(0, "127.0.0.1", () => {
+      const { port } = s.address();
+      s.close(() => resolve(port));
+    });
+  });
+
+const PAGES = [
+  ["/signin", "Sign in"],
+  ["/", "Repositories"],
+  ["/reviews", "Reviews"],
+  ["/agents", "Agents and people"],
+  ["/agents/builder-1", "builder-1"],
+  ["/activity", "Activity"],
+  ["/r/atlas", "atlas"],
+  ["/r/empty-repo", "empty-repo"],
+  ["/r/atlas/log", "Ref log"],
+  ["/r/atlas/commits", "Commits"],
+  [`/r/atlas/commit/${"a1".repeat(20)}`, "parse: split on commas outside quotes"],
+  ["/r/atlas/tree?ref=refs/heads/main", "Files"],
+  ["/r/atlas/tree?ref=refs/heads/main&path=src", "Files"],
+  ["/r/atlas/blob?ref=refs/heads/main&path=README.md", "README.md"],
+  ["/r/atlas/reviews", "Reviews"],
+  ["/r/atlas/reviews/3", "Quote-aware CSV parsing"],
+  ["/r/atlas/reviews/2", "Document the parse API"],
+  ["/r/atlas/reviews/1", "Initial parser"],
+  ["/r/nope", "Not found"],
+];
+
+const chromePath = findChrome();
+let server;
+let base;
+let browser;
+let browserError = "no Chrome found (set CHROME_PATH)";
+
+before(async () => {
+  const state = join(tmpdir(), `githost-web-test-${process.pid}`);
+  execFileSync(process.execPath, [join(app, "node_modules/astro/bin/astro.mjs"), "build", "--silent"], {
+    cwd: app,
+    env: { ...process.env, ASTRO_TELEMETRY_DISABLED: "1" },
+    stdio: ["ignore", "inherit", "inherit"],
+  });
+  const port = await freePort();
+  base = `http://127.0.0.1:${port}`;
+  server = spawn(
+    process.execPath,
+    [
+      join(app, "node_modules/wrangler/bin/wrangler.js"), "dev",
+      "-c", join(here, "mock/wrangler.jsonc"),
+      "-c", join(app, "dist/server/wrangler.json"),
+      "--ip", "127.0.0.1", "--port", String(port),
+      "--persist-to", join(state, "wrangler"),
+      "--show-interactive-dev-session=false",
+    ],
+    {
+      cwd: app,
+      env: { ...process.env, WRANGLER_SEND_METRICS: "false", WRANGLER_LOG_PATH: join(state, "logs"), XDG_CONFIG_HOME: join(state, "config") },
+      stdio: ["ignore", "pipe", "pipe"],
+    },
+  );
+  let out = "";
+  server.stdout.on("data", (d) => (out += d));
+  server.stderr.on("data", (d) => (out += d));
+  const deadline = Date.now() + 60_000;
+  for (;;) {
+    try {
+      const res = await fetch(`${base}/signin`);
+      if (res.ok) break;
+    } catch {}
+    if (Date.now() > deadline || server.exitCode !== null) throw new Error(`wrangler dev didn't come up:\n${out}`);
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  if (chromePath) {
+    const { chromium } = require("playwright-core");
+    try {
+      browser = await chromium.launch({ executablePath: chromePath, headless: true });
+    } catch (e) {
+      // Some sandboxes (macOS Seatbelt) forbid Chromium's mach-port rendezvous. Say so; the
+      // jsdom audit below still runs. Set REQUIRE_BROWSER=1 to make this fatal.
+      if (process.env.REQUIRE_BROWSER) throw e;
+      browserError = String(e.message).split("\n")[0];
+      console.warn(`warning: Chrome would not start, skipping in-browser checks: ${browserError}`);
+    }
+  }
+});
+
+after(async () => {
+  await browser?.close();
+  server?.kill("SIGTERM");
+});
+
+describe("server rendering", () => {
+  test("signed-out requests redirect to sign-in", async () => {
+    const res = await fetch(`${base}/r/atlas`, { redirect: "manual" });
+    assert.equal(res.status, 303);
+    assert.equal(res.headers.get("location"), "/signin?next=%2Fr%2Fatlas");
+  });
+
+  test("a bad token is refused, a good one sets an HttpOnly session cookie", async () => {
+    const form = (token) => new URLSearchParams({ name: "ada", token });
+    const headers = { origin: base, "content-type": "application/x-www-form-urlencoded" };
+    const bad = await fetch(`${base}/signin`, { method: "POST", body: form("nope"), headers, redirect: "manual" });
+    assert.equal(bad.status, 401);
+    assert.match(await bad.text(), /don&#39;t match|don't match/);
+    const ok = await fetch(`${base}/signin?next=/reviews`, { method: "POST", body: form("secret"), headers, redirect: "manual" });
+    assert.equal(ok.status, 303);
+    assert.equal(ok.headers.get("location"), "/reviews");
+    assert.match(ok.headers.get("set-cookie") ?? "", /githost_session=s-ada;.*HttpOnly/i);
+  });
+
+  test("sign-in never redirects off-site", async () => {
+    const headers = { origin: base, "content-type": "application/x-www-form-urlencoded" };
+    const res = await fetch(`${base}/signin?next=//evil.example/`, { method: "POST", body: new URLSearchParams({ name: "ada", token: "secret" }), headers, redirect: "manual" });
+    assert.equal(res.headers.get("location"), "/");
+  });
+
+  test("cross-origin form posts are refused", async () => {
+    const res = await fetch(`${base}/r/atlas/reviews/2`, {
+      method: "POST",
+      body: new URLSearchParams({ action: "merge" }),
+      headers: { origin: "http://evil.example", "content-type": "application/x-www-form-urlencoded", cookie: "githost_session=s-ada" },
+      redirect: "manual",
+    });
+    assert.equal(res.status, 403);
+  });
+
+  test("review actions post, then redirect with the outcome", async () => {
+    const post = (id, body) =>
+      fetch(`${base}/r/atlas/reviews/${id}`, {
+        method: "POST",
+        body: new URLSearchParams(body),
+        headers: { origin: base, "content-type": "application/x-www-form-urlencoded", cookie: "githost_session=s-ada" },
+        redirect: "manual",
+      });
+    const outcome = (res) => new URL(res.headers.get("location"), base).searchParams;
+    const c = await post(3, { action: "comment", body: "Please add a test." });
+    assert.equal(c.status, 303);
+    assert.match(outcome(c).get("done"), /^Comment posted/);
+    const m = await post(3, { action: "merge" });
+    assert.match(outcome(m).get("failed"), /conflicts in src\/parse\.ts/);
+    const ok = await post(2, { action: "merge" });
+    assert.match(outcome(ok).get("done"), /^Merged \(fast-forward\)/);
+    const page = await fetch(`${base}${ok.headers.get("location")}`, { headers: { cookie: "githost_session=s-ada" } });
+    const html = await page.text();
+    assert.match(html, /role="status"/);
+    assert.match(html, /Merged \(fast-forward\) as cccccccc/);
+  });
+});
+
+describe("axe in jsdom (structure, names, ARIA; no layout, so contrast is checked in contrast.test.mjs)", () => {
+  const axeSource = readFileSync(require.resolve("axe-core/axe.min.js"), "utf8");
+  test("every page is axe-clean", async () => {
+    const { JSDOM, VirtualConsole } = require("jsdom");
+    const failures = [];
+    for (const [path, heading] of PAGES) {
+      const res = await fetch(base + path, { headers: { cookie: "githost_session=s-ada" } });
+      const html = await res.text();
+      const dom = new JSDOM(html, { url: base + path, runScripts: "outside-only", pretendToBeVisual: true, virtualConsole: new VirtualConsole() });
+      const { window } = dom;
+      const h1 = window.document.querySelector("h1")?.textContent?.trim() ?? "";
+      if (!h1.includes(heading)) failures.push(`${path}: h1 is "${h1}", expected "${heading}"`);
+      window.document.querySelectorAll("details").forEach((d) => (d.open = true));
+      window.eval(axeSource);
+      const result = await window.axe.run(window.document, {
+        runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"] },
+        rules: { "color-contrast": { enabled: false } },
+      });
+      for (const v of result.violations)
+        failures.push(`${path} ${v.id} (${v.impact}): ${v.help}\n    ${v.nodes.slice(0, 3).map((n) => n.target.join(" ") + " — " + n.failureSummary.replace(/\n/g, " ")).join("\n    ")}`);
+      window.close();
+    }
+    assert.deepEqual(failures, [], `\n${failures.join("\n")}`);
+  });
+});
+
+describe("in a browser", () => {
+  const axeSource = readFileSync(require.resolve("axe-core/axe.min.js"), "utf8");
+
+  async function signedIn(colorScheme) {
+    const ctx = await browser.newContext({ colorScheme, viewport: { width: 1280, height: 900 } });
+    const url = new URL(base);
+    await ctx.addCookies([{ name: "githost_session", value: "s-ada", domain: url.hostname, path: "/", httpOnly: true }]);
+    return ctx;
+  }
+
+  for (const scheme of ["light", "dark"]) {
+    test(`every page is axe-clean (${scheme})`, async (t) => {
+      if (!browser) return t.skip(browserError);
+      const ctx = await signedIn(scheme);
+      const page = await ctx.newPage();
+      const failures = [];
+      for (const [path, heading] of PAGES) {
+        await page.goto(base + path, { waitUntil: "networkidle" });
+        const h1 = (await page.locator("h1").first().innerText()).trim();
+        if (!h1.includes(heading)) failures.push(`${path}: h1 is "${h1}", expected "${heading}"`);
+        // Open collapsed content so it's audited too.
+        await page.evaluate(() => document.querySelectorAll("details").forEach((d) => (d.open = true)));
+        await page.addScriptTag({ content: axeSource });
+        const result = await page.evaluate(() =>
+          // eslint-disable-next-line no-undef
+          axe.run(document, { runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"] } }),
+        );
+        for (const v of result.violations)
+          failures.push(`${path} [${scheme}] ${v.id} (${v.impact}): ${v.help}\n    ${v.nodes.slice(0, 3).map((n) => n.target.join(" ") + " — " + n.failureSummary.replace(/\n/g, " ")).join("\n    ")}`);
+      }
+      await ctx.close();
+      assert.deepEqual(failures, [], `\n${failures.join("\n")}`);
+    });
+  }
+
+  test("keyboard: the first Tab reaches a visible skip link that moves focus to the content", async (t) => {
+    if (!browser) return t.skip(browserError);
+    const ctx = await signedIn("light");
+    const page = await ctx.newPage();
+    await page.goto(`${base}/r/atlas`);
+    await page.keyboard.press("Tab");
+    const skip = page.locator("a.skip");
+    assert.equal(await skip.evaluate((el) => el === document.activeElement), true);
+    const box = await skip.boundingBox();
+    assert.ok(box && box.y >= 0, "skip link is on screen when focused");
+    const outline = await skip.evaluate((el) => getComputedStyle(el).outlineStyle);
+    assert.notEqual(outline, "none", "focus is visible");
+    await page.keyboard.press("Enter");
+    assert.equal(await page.evaluate(() => document.activeElement?.id), "main");
+    await ctx.close();
+  });
+
+  test("the activity island hydrates and polls the events API", async (t) => {
+    if (!browser) return t.skip(browserError);
+    const ctx = await signedIn("light");
+    const page = await ctx.newPage();
+    const polled = page.waitForRequest((r) => r.url().includes("/api/events?") && r.url().includes("after="));
+    await page.goto(`${base}/activity`);
+    await polled;
+    await page.getByRole("button", { name: "Pause updates" }).click();
+    assert.equal(await page.getByRole("button", { name: "Resume updates" }).getAttribute("aria-pressed"), "true");
+    await ctx.close();
+  });
+});

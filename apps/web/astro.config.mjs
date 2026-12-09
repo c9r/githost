@@ -9,5 +9,4 @@ export default defineConfig({
   integrations: [react()],
   session: false,
   security: { checkOrigin: true },
-  build: { inlineStylesheets: "always" },
 });

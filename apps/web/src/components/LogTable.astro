@@ -1,0 +1,28 @@
+---
+import type { LogEntry } from "../lib/api";
+import { commitPath, describeUpdate, refName } from "../lib/format";
+import Badge from "./Badge.astro";
+import Oid from "./Oid.astro";
+import Time from "./Time.astro";
+import Who from "./Who.astro";
+interface Props { repo: string; entries: LogEntry[]; caption: string }
+const { repo, entries, caption } = Astro.props;
+---
+<div class="table-wrap">
+  <table class="data">
+    <caption>{caption}</caption>
+    <thead><tr><th scope="col" class="num">#</th><th scope="col">Who</th><th scope="col">Ref</th><th scope="col">Change</th><th scope="col">How</th><th scope="col">When</th></tr></thead>
+    <tbody>
+      {entries.map((l) => (
+        <tr>
+          <td class="num muted">{l.seq}</td>
+          <td><Who name={l.agent} kind={l.kind} /></td>
+          <td><span class="ref">{refName(l.ref)}</span></td>
+          <td class="nowrap">{describeUpdate(l.old, l.new)} <Oid oid={l.old} /> → <Oid oid={l.new} href={describeUpdate(l.old, l.new) === "deleted" ? undefined : commitPath(repo, l.new)} /></td>
+          <td><Badge value={l.reason} /></td>
+          <td class="nowrap muted"><Time at={l.at} /></td>
+        </tr>
+      ))}
+    </tbody>
+  </table>
+</div>

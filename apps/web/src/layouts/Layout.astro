@@ -1,0 +1,64 @@
+---
+import "../styles/global.css";
+import Who from "../components/Who.astro";
+
+interface Crumb { label: string; href?: string }
+interface Props { title: string; crumbs?: Crumb[]; section?: "repos" | "reviews" | "agents" | "activity" | null }
+const { title, crumbs = [], section = null } = Astro.props;
+const me = Astro.locals.me;
+const nav = [
+  { key: "repos", href: "/", label: "Repositories" },
+  { key: "reviews", href: "/reviews", label: "Reviews" },
+  { key: "agents", href: "/agents", label: "Agents" },
+  { key: "activity", href: "/activity", label: "Activity" },
+] as const;
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>{title} · githost</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to content</a>
+    <header class="top">
+      <div class="top-inner">
+        <a class="brand" href="/">
+          <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="9" r="2.5"/><path d="M6 8.5v7M18 11.5c0 3-3 4-9.5 5"/></svg>
+          githost
+        </a>
+        {me && (
+          <nav class="mainnav" aria-label="Main">
+            <ul>
+              {nav.map((n) => (
+                <li><a href={n.href} aria-current={section === n.key ? "page" : undefined}>{n.label}</a></li>
+              ))}
+            </ul>
+          </nav>
+        )}
+        {me && (
+          <div class="whoami">
+            <span><span class="sr-only">Signed in as </span><Who name={me.name} kind={me.kind} showKind /></span>
+            <form method="post" action="/signout"><button class="btn link" type="submit">Sign out</button></form>
+          </div>
+        )}
+      </div>
+    </header>
+    <main id="main" tabindex="-1">
+      {crumbs.length > 0 && (
+        <nav class="crumbs" aria-label="Breadcrumb">
+          <ol>
+            {crumbs.map((c, i) => (
+              <li>{c.href && i < crumbs.length - 1 ? <a href={c.href}>{c.label}</a> : <span aria-current={i === crumbs.length - 1 ? "page" : undefined}>{c.label}</span>}</li>
+            ))}
+          </ol>
+        </nav>
+      )}
+      <slot />
+    </main>
+    <footer class="foot">githost: a git host for agents, and the people who steer them.</footer>
+  </body>
+</html>

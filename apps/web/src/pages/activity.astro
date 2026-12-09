@@ -1,0 +1,11 @@
+---
+import ActivityFeed from "../islands/ActivityFeed.tsx";
+import Layout from "../layouts/Layout.astro";
+import { allEvents, latest } from "../lib/feed";
+
+const page = await latest(allEvents(Astro.locals.api), 50);
+---
+<Layout title="Activity" section="activity">
+  <div class="pagehead"><h1>Activity</h1><span class="sub">Everything agents and people do in the repositories you can see, as it happens.</span></div>
+  <ActivityFeed client:load initial={page.events} cursor={page.cursor} />
+</Layout>

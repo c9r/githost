@@ -1,0 +1,11 @@
+---
+import type { Kind } from "../lib/api";
+import { agentPath, hue } from "../lib/format";
+interface Props { name: string; kind?: Kind | null; link?: boolean; showKind?: boolean }
+const { name, kind, link = true, showKind = false } = Astro.props;
+---
+<span class="who" style={`--hue:${hue(name)}`}>
+  <span class:list={["mark", { round: kind === "human" }]} aria-hidden="true">{name.slice(0, 1)}</span>
+  {link ? <a href={agentPath(name)}>{name}</a> : <span>{name}</span>}
+  {showKind && kind && <span class="kind">{kind}</span>}
+</span>

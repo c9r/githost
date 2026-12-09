@@ -1,0 +1,22 @@
+import type { AstroGlobal } from "astro";
+import { ApiError } from "./api";
+
+/** Run API loads; a 404 (or "not visible to you") renders the not-found page. */
+export async function load<T>(Astro: AstroGlobal, fn: () => Promise<T>): Promise<T | Response> {
+  try {
+    return await fn();
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 404) return Astro.rewrite("/404");
+    if (e instanceof ApiError && e.status === 401) return Astro.redirect("/signin", 303);
+    throw e;
+  }
+}
+
+/** The result of a form POST, carried across the redirect in the query string. */
+export function flash(url: URL): { kind: "ok" | "bad"; text: string } | null {
+  const ok = url.searchParams.get("done");
+  const bad = url.searchParams.get("failed");
+  if (bad) return { kind: "bad", text: bad };
+  if (ok) return { kind: "ok", text: ok };
+  return null;
+}

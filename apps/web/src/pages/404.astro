@@ -1,0 +1,11 @@
+---
+import Layout from "../layouts/Layout.astro";
+Astro.response.status = 404;
+---
+<Layout title="Not found">
+  <div class="stack">
+    <h1>Not found</h1>
+    <p class="muted">There's nothing here, or it isn't visible to you.</p>
+    <p><a href="/">Back to repositories</a></p>
+  </div>
+</Layout>

@@ -1,0 +1,19 @@
+---
+import RepoTabs from "../../../../components/RepoTabs.astro";
+import ReviewTable from "../../../../components/ReviewTable.astro";
+import StateFilter from "../../../../components/StateFilter.astro";
+import Layout from "../../../../layouts/Layout.astro";
+import { repoPath } from "../../../../lib/format";
+import { load } from "../../../../lib/page";
+
+const name = Astro.params.repo!;
+const state = Astro.url.searchParams.get("state") ?? "open,approved";
+const reviews = await load(Astro, () => Astro.locals.api.reviews(name, { state: state === "all" ? undefined : state, limit: 100 }));
+if (reviews instanceof Response) return reviews;
+---
+<Layout title={`Reviews · ${name}`} section="repos" crumbs={[{ label: "Repositories", href: "/" }, { label: name, href: repoPath(name) }, { label: "Reviews" }]}>
+  <div class="pagehead"><h1>Reviews</h1><span class="sub">Open one with <code>git push origin HEAD:refs/for/&lt;branch&gt;</code></span></div>
+  <RepoTabs repo={name} current="reviews" />
+  <StateFilter base={`${repoPath(name)}/reviews`} current={state} />
+  {reviews.length === 0 ? <p class="empty">No reviews in this state.</p> : <ReviewTable reviews={reviews} repo={name} caption={`${reviews.length} reviews, newest first`} />}
+</Layout>

@@ -1,0 +1,31 @@
+---
+import type { Review } from "../lib/api";
+import { refName, repoPath, reviewPath } from "../lib/format";
+import Badge from "./Badge.astro";
+import Time from "./Time.astro";
+import Who from "./Who.astro";
+interface Props { reviews: (Review & { repo?: string })[]; repo?: string; caption: string }
+const { reviews, repo, caption } = Astro.props;
+---
+<div class="table-wrap">
+  <table class="data">
+    <caption>{caption}</caption>
+    <thead><tr><th scope="col">Review</th>{!repo && <th scope="col">Repository</th>}<th scope="col">State</th><th scope="col">Merge</th><th scope="col">Author</th><th scope="col">Into</th><th scope="col">Updated</th></tr></thead>
+    <tbody>
+      {reviews.map((r) => {
+        const rp = repo ?? r.repo!;
+        return (
+          <tr>
+            <th scope="row"><a href={reviewPath(rp, r.id)}>{r.title}</a> <span class="muted small">#{r.id}{r.revision > 1 ? ` · rev ${r.revision}` : ""}</span></th>
+            {!repo && <td><a href={repoPath(rp)}>{rp}</a></td>}
+            <td><Badge value={r.state} /></td>
+            <td>{r.state === "merged" ? <span class="muted">done</span> : <Badge value={r.mergeable} label={r.mergeable === "conflict" ? "conflicts" : r.mergeable} />}</td>
+            <td><Who name={r.author} kind={r.authorKind} /></td>
+            <td><span class="ref">{refName(r.target)}</span></td>
+            <td class="nowrap muted"><Time at={r.updatedAt} /></td>
+          </tr>
+        );
+      })}
+    </tbody>
+  </table>
+</div>

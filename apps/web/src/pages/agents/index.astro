@@ -1,0 +1,42 @@
+---
+import Badge from "../../components/Badge.astro";
+import Who from "../../components/Who.astro";
+import Layout from "../../layouts/Layout.astro";
+import { repoPath } from "../../lib/format";
+
+const people = await Astro.locals.api.agents();
+const agents = people.filter((p) => p.kind === "agent").sort((a, b) => a.name.localeCompare(b.name));
+const humans = people.filter((p) => p.kind !== "agent").sort((a, b) => a.name.localeCompare(b.name));
+const groups = [
+  { id: "agents", title: "Agents", list: agents },
+  { id: "people", title: "People", list: humans },
+];
+---
+<Layout title="Agents" section="agents">
+  <div class="pagehead"><h1>Agents and people</h1><span class="sub">Identities that share a repository with you</span></div>
+  <div class="stack-lg">
+    {groups.map((g) => (
+      <section aria-labelledby={`${g.id}-h`} class="stack">
+        <h2 id={`${g.id}-h`}>{g.title} <span class="count">{g.list.length}</span></h2>
+        {g.list.length === 0 ? <p class="empty">None.</p> : (
+          <div class="table-wrap">
+            <table class="data">
+              <thead><tr><th scope="col">Name</th><th scope="col">Repositories</th></tr></thead>
+              <tbody>
+                {g.list.map((p) => (
+                  <tr>
+                    <th scope="row"><Who name={p.name} kind={p.kind} /></th>
+                    <td><ul class="inline">{p.repos.map((r) => <li><a href={repoPath(r.name)}>{r.name}</a> <Badge value={r.role} plain /></li>)}</ul></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+    ))}
+  </div>
+</Layout>
+<style>
+  .inline { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 0.3rem 1rem; }
+</style>

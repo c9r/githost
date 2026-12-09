@@ -1,0 +1,35 @@
+---
+import Diff from "../../../../components/Diff.astro";
+import Oid from "../../../../components/Oid.astro";
+import Time from "../../../../components/Time.astro";
+import Who from "../../../../components/Who.astro";
+import Layout from "../../../../layouts/Layout.astro";
+import { bodyOf, commitPath, repoPath, short, subject, treePath } from "../../../../lib/format";
+import { load } from "../../../../lib/page";
+
+const name = Astro.params.repo!;
+const oid = Astro.params.oid!;
+const c = await load(Astro, () => Astro.locals.api.commit(name, oid));
+if (c instanceof Response) return c;
+const body = bodyOf(c.message);
+---
+<Layout title={`${subject(c.message)} · ${short(c.oid)}`} section="repos" crumbs={[{ label: "Repositories", href: "/" }, { label: name, href: repoPath(name) }, { label: "Commits", href: `${repoPath(name)}/commits` }, { label: short(c.oid) }]}>
+  <div class="stack-lg">
+    <div class="stack">
+      <h1>{subject(c.message) || "(no message)"}</h1>
+      {body && <pre class="message panel panel-pad">{body}</pre>}
+      <dl class="facts panel panel-pad">
+        <dt>Pushed by</dt><dd>{c.pushedBy ? <span class="row"><Who name={c.pushedBy.agent} /> <span class="muted"><Time at={c.pushedBy.at} /></span> <span class="small muted">verified by the host</span></span> : <span class="muted">not recorded (arrived with another push or a merge)</span>}</dd>
+        <dt>Author</dt><dd>{c.author.name} <span class="muted">&lt;{c.author.email}&gt;</span>, <Time at={c.author.at} /> <span class="small muted">as the commit claims</span></dd>
+        {(c.committer.name !== c.author.name || c.committer.email !== c.author.email) && <><dt>Committer</dt><dd>{c.committer.name} <span class="muted">&lt;{c.committer.email}&gt;</span></dd></>}
+        <dt>Commit</dt><dd class="mono">{c.oid}</dd>
+        <dt>{c.parents.length > 1 ? "Parents" : "Parent"}</dt><dd>{c.parents.length === 0 ? "none (root commit)" : c.parents.map((p, i) => <>{i > 0 && ", "}<Oid oid={p} href={commitPath(name, p)} /></>)}</dd>
+        <dt>Files</dt><dd><a href={treePath(name, c.oid)}>Browse the tree at this commit</a></dd>
+      </dl>
+    </div>
+    <section aria-labelledby="changes-h" class="stack">
+      <h2 id="changes-h">Changes{c.parents.length > 1 ? " against the first parent" : ""}</h2>
+      {c.files.length === 0 ? <p class="empty">No file changes.</p> : <Diff files={c.files} />}
+    </section>
+  </div>
+</Layout>

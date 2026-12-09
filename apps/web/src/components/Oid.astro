@@ -1,0 +1,6 @@
+---
+import { short } from "../lib/format";
+interface Props { oid: string | null | undefined; href?: string }
+const { oid, href } = Astro.props;
+---
+{oid ? (href ? <a class="mono" href={href} title={oid}>{short(oid)}</a> : <span class="mono" title={oid}>{short(oid)}</span>) : <span class="muted">none</span>}
