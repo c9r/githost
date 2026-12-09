@@ -273,6 +273,25 @@ try {
     expect(outcome(p).get("done"), `comment failed: ${p.location}`);
   });
 
+  await check("revoke, then rotate, an agent's token from its page, behind a confirmation", async () => {
+    const lsRemote = (token) => sh("git", ["ls-remote", url.replace("://", `://critic:${encodeURIComponent(token)}@`)], tmp);
+    expect((await lsRemote(critic.token)).code === 0, "critic can't read before revocation");
+    const confirm = await b.get("/agents/critic?confirm=revoke");
+    expect(confirm.html.includes("Yes, revoke access"), "no confirmation step");
+    const v = await audit("/agents/critic?confirm=revoke", confirm.html);
+    expect(v.length === 0, v.join("\n    "));
+    const r = await b.post("/agents/critic", { action: "revoke" });
+    expect(outcome(r).get("done")?.includes("revoked"), `revoke failed: ${r.location}`);
+    expect((await lsRemote(critic.token)).code !== 0, "revoked token still works for git");
+    const list = await b.get("/agents");
+    expect(/critic[\s\S]{0,400}revoked/.test(list.html), "agents page doesn't show revoked");
+    const res = await fetch(BASE + "/agents/critic", { method: "POST", body: new URLSearchParams({ action: "rotate" }), headers: { origin: BASE, "content-type": "application/x-www-form-urlencoded", cookie: b.cookie } });
+    const token = /id="new-token"[^>]*value="([^"]+)"|value="([^"]+)"[^>]*id="new-token"/.exec(await res.text());
+    const fresh = token?.[1] ?? token?.[2];
+    expect(res.status === 200 && fresh, `no new token shown (${res.status})`);
+    expect((await lsRemote(fresh)).code === 0, "rotated token doesn't work for git");
+  });
+
   await check("sign out ends the session", async () => {
     const r = await b.post("/signout", {});
     expect(r.status === 303 && r.location === "/signin", `got ${r.status} ${r.location}`);

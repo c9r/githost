@@ -46,6 +46,9 @@ const PAGES = [
   ["/agents", "Agents and people"],
   ["/agents/builder-1", "builder-1"],
   ["/activity", "Activity"],
+  ["/agents/builder-1?confirm=rotate", "builder-1"],
+  ["/agents/builder-1?confirm=revoke", "builder-1"],
+  ["/agents/old-bot", "old-bot"],
   ["/r/atlas", "atlas"],
   ["/r/empty-repo", "empty-repo"],
   ["/r/atlas/log", "Ref log"],
@@ -131,6 +134,20 @@ describe("server rendering", () => {
     assert.match(section("await-h"), /Speed up quoting[\s\S]*Approve<span class="sr-only"[^>]*> Speed up quoting/);
     assert.match(section("blocked-h"), /Quote-aware CSV parsing[\s\S]*src\/parse\.ts[\s\S]*Ask to rebase/);
     assert.match(section("since-h"), /builder-1/);
+  });
+
+  test("tokens: rotate and revoke only after a confirmation step; a new token is shown once, never in a URL", async () => {
+    const get = (path) => fetch(`${base}${path}`, { headers: { cookie: "githost_session=s-ada" } }).then((r) => r.text());
+    assert.doesNotMatch(await get("/agents/builder-1"), /name="action" value="(rotate|revoke)"/);
+    assert.match(await get("/agents/builder-1?confirm=revoke"), /Yes, revoke access/);
+    const post = (action) => fetch(`${base}/agents/builder-1`, { method: "POST", body: new URLSearchParams({ action }), headers: { origin: base, "content-type": "application/x-www-form-urlencoded", cookie: "githost_session=s-ada" }, redirect: "manual" });
+    const rotated = await post("rotate");
+    assert.equal(rotated.status, 200);
+    assert.match(await rotated.text(), /value="ghat_rotated_token"/);
+    const revoked = await post("revoke");
+    assert.equal(revoked.status, 303);
+    assert.match(new URL(revoked.headers.get("location"), base).searchParams.get("done"), /revoked/);
+    assert.match(await get("/agents/old-bot"), /Issue a new token/);
   });
 
   test("signed-out requests redirect to sign-in", async () => {

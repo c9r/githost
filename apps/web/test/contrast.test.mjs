@@ -46,6 +46,7 @@ for (const theme of ["light", "dark"]) {
     need(t["accent-text"], t.accent, 4.5, "primary button text");
     need(t["accent-text"], mix(t.accent, 0.88, t.text), 4.5, "primary button text (hover)");
     need(theme === "light" ? hex("#ffffff") : hex("#160b2b"), t.merged, 4.5, "merge button text");
+    need(theme === "light" ? hex("#ffffff") : hex("#2a0709"), t.bad, 4.5, "danger button text");
     for (const c of ["accent", "ok", "bad", "merged", "warn", "muted"]) {
       need(t[c], mix(t[c], 0.1, t.surface), 4.5, `${c} badge`);
       need(t.text, mix(t[c], 0.07, t.surface), 4.5, `text on ${c} notice`);

@@ -567,6 +567,11 @@ legend {
   border-color: var(--merged);
   color: light-dark(#fff, #160b2b);
 }
+.btn.danger {
+  background: var(--bad);
+  border-color: var(--bad);
+  color: light-dark(#fff, #2a0709);
+}
 .btn.link {
   border: 0;
   background: none;

@@ -62,6 +62,7 @@ const principals = [
   { name: "builder-1", kind: "agent", createdAt: now - 80 * H, repos: [{ name: "atlas", role: "writer" }] },
   { name: "reviewer-2", kind: "agent", createdAt: now - 70 * H, repos: [{ name: "atlas", role: "reader" }] },
   { name: "writer-bot", kind: "agent", createdAt: now - 60 * H, repos: [{ name: "atlas", role: "writer" }] },
+  { name: "old-bot", kind: "agent", createdAt: now - 99 * H, repos: [{ name: "atlas", role: "writer" }], revoked: true },
 ];
 
 const detail = (r) => ({
@@ -101,6 +102,11 @@ export default {
     if (p === "/me") return json(me);
     if (p === "/repos") return json(repos);
     if (p === "/agents") return json(principals);
+    let t;
+    if ((t = /^\/principals\/([^/]+)\/token$/.exec(p))) {
+      if (req.method === "POST") return json({ name: decodeURIComponent(t[1]), token: "ghat_rotated_token" }, 201);
+      if (req.method === "DELETE") return new Response(null, { status: 204 });
+    }
     let m;
     if ((m = /^\/agents\/([^/]+)$/.exec(p))) {
       const a = principals.find((x) => x.name === decodeURIComponent(m[1]));

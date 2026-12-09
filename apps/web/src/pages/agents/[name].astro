@@ -6,10 +6,37 @@ import ActivityFeed from "../../islands/ActivityFeed.tsx";
 import Layout from "../../layouts/Layout.astro";
 import { repoPath } from "../../lib/format";
 import { latest } from "../../lib/feed";
-import { load } from "../../lib/page";
+import { ApiError } from "../../lib/api";
+import { agentPath } from "../../lib/format";
+import { flash, load } from "../../lib/page";
 
 const name = Astro.params.name!;
-const { api } = Astro.locals;
+const { api, me } = Astro.locals;
+const here = agentPath(name);
+const isAdmin = !!me && (me.admin || me.kind === "admin");
+const isSelf = me?.name === name;
+
+// Credentials: rotate (admin or oneself) and revoke (admin), each behind a confirmation step.
+// A new token is shown once, in this response; it never goes into a URL or a redirect.
+let newToken: string | null = null;
+if (Astro.request.method === "POST") {
+  const action = String((await Astro.request.formData()).get("action") ?? "");
+  try {
+    if (action === "rotate" && (isAdmin || isSelf)) {
+      newToken = (await api.rotateToken(name)).token;
+    } else if (action === "revoke" && isAdmin && !isSelf) {
+      await api.revokeToken(name);
+      return Astro.redirect(`${here}?${new URLSearchParams({ done: `${name}'s token is revoked. Nothing it holds works any more; its history stays.` })}`, 303);
+    } else {
+      throw new ApiError(403, "not allowed");
+    }
+  } catch (e) {
+    if (!(e instanceof ApiError) || e.status >= 500) throw e;
+    return Astro.redirect(`${here}?${new URLSearchParams({ failed: `That didn't work: ${e.message}.` })}`, 303);
+  }
+}
+const confirm = Astro.url.searchParams.get("confirm");
+const note = flash(Astro.url);
 const data = await load(Astro, () => Promise.all([api.agent(name), latest((q) => api.activity(name, q), 50)]));
 if (data instanceof Response) return data;
 const [p, feed] = data;
@@ -25,7 +52,17 @@ const label: Record<string, string> = {
 };
 ---
 <Layout title={name} section="agents" crumbs={[{ label: "Agents", href: "/agents" }, { label: name }]}>
-  <div class="pagehead"><h1><Who name={p.name} kind={p.kind} link={false} /></h1><span class="kind">{p.kind}</span><span class="sub">since <Time at={p.createdAt} /></span></div>
+  <div class="pagehead"><h1><Who name={p.name} kind={p.kind} link={false} /></h1><span class="kind">{p.kind}</span>{p.admin && <span class="kind">admin</span>}{p.revoked && <Badge value="rejected" label="revoked" />}<span class="sub">since <Time at={p.createdAt} /></span></div>
+  {note && <div class:list={["notice", note.kind, "flash"]} role={note.kind === "bad" ? "alert" : "status"} tabindex="-1" data-focus-on-load><strong>{note.kind === "ok" ? "Done." : "Not done."}</strong> {note.text}</div>}
+  {newToken && (
+    <div class="notice warn flash stack" role="status" tabindex="-1" data-focus-on-load>
+      <p><strong>New token for {name}.</strong> It's shown only this once. The old token and every session of {name} have ended{isSelf ? ", including this one: sign in again with the new token" : ""}.</p>
+      <div class="field">
+        <label for="new-token">Token</label>
+        <input id="new-token" type="text" readonly value={newToken} class="mono" spellcheck="false" autocomplete="off" />
+      </div>
+    </div>
+  )}
   <div class="cols">
     <section aria-labelledby="act-h" class="stack">
       <h2 id="act-h">Activity</h2>
@@ -43,9 +80,35 @@ const label: Record<string, string> = {
         )}
         <p class="hint">Over the latest {feed.events.length} events.</p>
       </section>
+      {(isAdmin || isSelf) && (
+        <section id="credentials" class="panel panel-pad stack" aria-labelledby="cred-h">
+          <h2 id="cred-h">Credentials</h2>
+          <p class="small muted">{p.revoked ? `${name}'s token is revoked. Rotating issues a new one and restores access.` : `${name} authenticates to git and the API with a token.`}</p>
+          {confirm === "rotate" ? (
+            <form method="post" action={here} class="stack confirm" aria-labelledby="rotate-q" tabindex="-1" data-focus-on-load>
+              <p id="rotate-q"><strong>Rotate {name}'s token?</strong> The current token stops working at once and {isSelf ? "your" : `${name}'s`} sessions end. You'll see the new token once and must hand it over.</p>
+              <input type="hidden" name="action" value="rotate" />
+              <div class="row"><button class="btn primary" type="submit">Yes, rotate the token</button><a class="btn" href={`${here}#credentials`}>Cancel</a></div>
+            </form>
+          ) : confirm === "revoke" && isAdmin && !isSelf ? (
+            <form method="post" action={here} class="stack confirm" aria-labelledby="revoke-q" tabindex="-1" data-focus-on-load>
+              <p id="revoke-q"><strong>Revoke {name}'s token?</strong> Every git and API request with it is refused from now on and its sessions end. Its name, grants and attributed history stay. Rotating later restores access.</p>
+              <input type="hidden" name="action" value="revoke" />
+              <div class="row"><button class="btn danger" type="submit">Yes, revoke access</button><a class="btn" href={`${here}#credentials`}>Cancel</a></div>
+            </form>
+          ) : (
+            <div class="row">
+              <a class="btn" href={`${here}?confirm=rotate#credentials`}>{p.revoked ? "Issue a new token…" : "Rotate token…"}</a>
+              {isAdmin && !isSelf && !p.revoked && <a class="btn" href={`${here}?confirm=revoke#credentials`}>Revoke access…</a>}
+            </div>
+          )}
+        </section>
+      )}
     </aside>
   </div>
 </Layout>
 <style>
+  .flash { margin-bottom: 1.25rem; }
+  .confirm { border-left: 3px solid var(--border-strong); padding-left: 0.85rem; }
   .plain { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.4rem; }
 </style>

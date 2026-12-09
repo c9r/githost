@@ -123,7 +123,14 @@ export interface ReviewDetail extends Review {
   comments: Comment[];
   verdicts: Verdict[];
 }
-export interface Principal { name: string; kind: Kind; createdAt: number; repos: { name: string; role: Role }[] }
+export interface Principal {
+  name: string;
+  kind: Kind;
+  createdAt: number;
+  repos: { name: string; role: Role }[];
+  revoked?: boolean;
+  admin?: boolean;
+}
 
 interface EventBase { id: string | number; cursor: string; at: number; repo: string; agent: string; kind: Kind }
 export type GitEvent = EventBase &
@@ -222,6 +229,10 @@ export function api(session?: string | null) {
       ),
 
     agents: () => call<Principal[]>("GET", "/agents"),
+    /** Rotate: a new token, the old one and every session end at once (admin, or oneself). */
+    rotateToken: (name: string) => call<{ name: string; token: string }>("POST", `/principals/${seg(name)}/token`),
+    /** Revoke: no token works for `name` any more; its history stays (admin). */
+    revokeToken: (name: string) => call<void>("DELETE", `/principals/${seg(name)}/token`),
     agent: (name: string) => call<Principal>("GET", `/agents/${seg(name)}`),
     activity: (name: string, q: { after?: string; limit?: number; last?: number } = {}) =>
       call<EventPage>("GET", `/agents/${seg(name)}/activity`, q),

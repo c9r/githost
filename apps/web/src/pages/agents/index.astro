@@ -25,7 +25,7 @@ const groups = [
               <tbody>
                 {g.list.map((p) => (
                   <tr>
-                    <th scope="row"><Who name={p.name} kind={p.kind} /></th>
+                    <th scope="row"><Who name={p.name} kind={p.kind} />{p.revoked && <> <Badge value="rejected" label="revoked" /></>}{p.admin && <> <span class="kind">admin</span></>}</th>
                     <td><ul class="inline">{p.repos.map((r) => <li><a href={repoPath(r.name)}>{r.name}</a> <Badge value={r.role} plain /></li>)}</ul></td>
                   </tr>
                 ))}
