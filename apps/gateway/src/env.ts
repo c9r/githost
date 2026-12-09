@@ -13,6 +13,8 @@ export interface Env {
   ENGINE_URL: string;
   /** Identifies this serve run, so its readiness probe can't be answered by another process. */
   RUN_ID?: string;
+  /** "enforce": fail a request past the subrequest budget (src/budget.ts); otherwise only count. */
+  SUBREQUEST_BUDGET?: string;
   /** The web UI Worker (apps/web). Optional so the gateway runs without it. */
   WEB?: Fetcher;
 }

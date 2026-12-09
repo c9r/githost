@@ -1,3 +1,4 @@
+import { engineFetch } from "./budget";
 // The JSON API for people and agents: docs/API.md.
 import { type Env, json, registry, repoStub, sha256Hex, timingSafeEqual, validAgentName, validRepoName } from "./env";
 import { SEGMENT, segKey } from "./packstore";
@@ -90,7 +91,7 @@ const patterns = (v: unknown, field: string): string[] =>
 // ---- engine ----
 
 async function engine(env: Env, repo: string, action: string, packs: string[], payload: Record<string, unknown>): Promise<Response> {
-  return fetch(`${env.ENGINE_URL}/repos/${repo}/${action}`, {
+  return engineFetch(env, `${env.ENGINE_URL}/repos/${repo}/${action}`, {
     method: "POST",
     headers: { "x-githost-secret": env.INTERNAL_SECRET ?? "", "content-type": "application/json" },
     body: JSON.stringify({ ...payload, packs }),
