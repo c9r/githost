@@ -1,4 +1,5 @@
 import { engineFetch } from "./budget";
+import { capped, isStrict, MAX_REQUEST_BODY, PUSH_TOO_LARGE } from "./limits";
 // Git smart HTTP (protocol v0/v1): info/refs, git-upload-pack, git-receive-pack.
 import { type Env, repoStub, json } from "./env";
 import { deletePacks, MAX_STREAM_PACKS, readPack } from "./packstore";
@@ -108,7 +109,14 @@ export async function uploadPack(env: Env, repo: string, req: Request): Promise<
     body,
   });
   if (!res.ok) return new Response(`engine: ${await res.text()}`, { status: res.status === 400 ? 400 : 500 });
-  return result(res.body, "engine");
+  const key = res.headers.get("x-githost-pack-key");
+  if (!key) return result(res.body, "engine");
+  // The engine stored the pack in R2 (bounded bodies); its response is the protocol lines
+  // before the pack. One get streams the pack in side-band, then the temporary object goes.
+  const head = new Uint8Array(await res.arrayBuffer());
+  const bytes = Number(res.headers.get("x-githost-pack-bytes"));
+  const max = Number(res.headers.get("x-githost-sideband") ?? 0);
+  return result(enginePack(env, key, bytes, max, head), "engine");
 }
 
 interface EngineReceive {
@@ -131,7 +139,13 @@ export async function receivePack(
 ): Promise<Response> {
   // One branch is read here for the command list; the other goes to the engine untouched, so
   // the pack never passes through JS chunk by chunk.
-  const [head, whole] = requestBody(req).tee();
+  // Strict mode: the 100 MB request cap production enforces, for declared and chunked bodies.
+  const strict = isStrict(env);
+  const tooLarge = () => new Response(PUSH_TOO_LARGE, { status: 413, headers: { "content-type": "text/plain" } });
+  if (strict && Number(req.headers.get("content-length") ?? 0) > MAX_REQUEST_BODY) return tooLarge();
+  const [head, raw] = requestBody(req).tee();
+  const cap = strict ? capped(raw, MAX_REQUEST_BODY, "push") : null;
+  const whole = cap?.body ?? raw;
   const reader = head.getReader();
   let buf = new Uint8Array(0);
   let cmds: Commands | null = null;
@@ -180,6 +194,7 @@ export async function receivePack(
   } catch (e) {
     checked = { error: `engine unavailable: ${(e as Error).message}`, stored: false, objects: 0, bytes: 0, tips: [] };
   }
+  if (cap?.over()) return tooLarge();
   if (checked.error) {
     return respond(checked.error, cmds.commands.map((c) => ({ ref: c.ref, error: "unpacker error" })));
   }
@@ -261,6 +276,34 @@ export async function receivePack(
 export { json };
 
 /** NAK (v0) or `packfile` (v2), then every stored pack as one pack: summed header, segment bodies, new SHA-1 trailer. */
+/** Protocol lines, then a pack the engine stored under `key`, framed in side-band; then delete it. */
+function enginePack(env: Env, key: string, bytes: number, max: number, head: Uint8Array): ReadableStream<Uint8Array> {
+  let pack: ReadableStreamDefaultReader<Uint8Array> | null = null;
+  const drop = () => deletePacks(env, [key]).catch(() => {});
+  return new ReadableStream<Uint8Array>(
+    {
+      start(c) {
+        c.enqueue(head);
+      },
+      async pull(c) {
+        pack ??= readPack(env, key, 0, bytes).getReader();
+        const { done, value } = await pack.read();
+        if (value) c.enqueue(sideband(value, max));
+        if (done) {
+          if (max) c.enqueue(new TextEncoder().encode("0000"));
+          c.close();
+          await drop();
+        }
+      },
+      async cancel() {
+        await pack?.cancel();
+        await drop();
+      },
+    },
+    { highWaterMark: 1 },
+  );
+}
+
 function streamPacks(env: Env, packs: PackRow[], objects: number, max: number, first: string): ReadableStream<Uint8Array> {
   const concat = new PackConcat(objects);
   let i = 0;

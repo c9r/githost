@@ -2,6 +2,7 @@ import { type Env, json, publicOrigin, registry, repoStub, sha256Hex, timingSafe
 import { api } from "./api";
 import { infoRefs, receivePack, uploadPack, wantsV2 } from "./git";
 import { PART, packKey, validPackKey } from "./packstore";
+import { BodyTooLarge, isStrict, MAX_REQUEST_BODY } from "./limits";
 import { type BindingKind, budgeted, newBudget, runWith, SubrequestBudgetExceeded } from "./budget";
 
 export { Registry } from "./registry";
@@ -185,11 +186,14 @@ export default {
     const bounded = !/^\/(internal|acceptance)\//.test(path) && !/^\/[^/]+?(\.git)?\/(info\/refs|git-upload-pack|git-receive-pack)$/.test(path);
     const budget = newBudget(bounded ? "enforce" : rawEnv.SUBREQUEST_BUDGET);
     budget.label = `${req.method} ${new URL(req.url).pathname}`;
+    if (isStrict(rawEnv) && Number(req.headers.get("content-length") ?? 0) > MAX_REQUEST_BODY)
+      return new Response(`request body exceeds ${MAX_REQUEST_BODY} bytes\n`, { status: 413 });
     const env = budgeted(rawEnv, budget, BINDINGS);
     let res: Response;
     try {
       res = await runWith(budget, () => route(req, env));
     } catch (e) {
+      if (e instanceof BodyTooLarge) return new Response(`${e.message}\n`, { status: 502 });
       if (!(e instanceof SubrequestBudgetExceeded)) throw e;
       console.error(`${req.method} ${new URL(req.url).pathname}: ${e.message}: ${budget.log.join(", ")}`);
       res = new Response(`${e.message}\n`, { status: 500 });

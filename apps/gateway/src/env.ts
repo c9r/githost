@@ -15,6 +15,8 @@ export interface Env {
   RUN_ID?: string;
   /** Origin clients reach the host at (repo URLs are built from it); default: the request's. */
   PUBLIC_ORIGIN?: string;
+  /** "1": enforce production's body caps locally (src/limits.ts). */
+  STRICT?: string;
   /** "enforce": fail a request past the subrequest budget (src/budget.ts); otherwise only count. */
   SUBREQUEST_BUDGET?: string;
   /** The web UI Worker (apps/web). Optional so the gateway runs without it. */

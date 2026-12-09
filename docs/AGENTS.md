@@ -26,6 +26,18 @@ git clone http://$NAME:$TOKEN@127.0.0.1:8787/<repo>.git
 
 `ref` accepts `main`, `refs/heads/main`, a tag, or a 40-hex commit id.
 
+## Large pushes
+
+One push is one HTTP request, and a request carries at most 100 MB. A larger push is refused with HTTP 413 and nothing is stored. Push the history in steps instead, oldest first, a few hundred commits at a time:
+
+```sh
+git rev-list --reverse --first-parent HEAD | awk 'NR % 300 == 0' |
+  while read c; do git push origin "$c:refs/heads/main"; done
+git push origin HEAD:main
+```
+
+Each step sends only the commits the server lacks, so every request stays small. A single commit over 100 MB can't be pushed this way.
+
 ## Propose a change: reviews
 
 ```sh

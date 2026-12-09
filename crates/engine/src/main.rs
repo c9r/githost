@@ -13,7 +13,7 @@ use std::collections::HashSet;
 use std::io::{BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Arc, Mutex};
 use std::thread;
 
 mod api;
@@ -545,72 +545,6 @@ fn receive(cfg: &Cfg, repo: &str, r: ReceiveReq, body: &mut dyn Read) -> Res<Rec
             std::fs::remove_dir_all(&stage).ok();
             Err(e)
         }
-    }
-}
-
-/// A `Read` over chunks produced by another thread, so responses stream as packs are written.
-struct ChanReader {
-    rx: mpsc::Receiver<Vec<u8>>,
-    cur: Vec<u8>,
-    pos: usize,
-}
-
-impl Read for ChanReader {
-    fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
-        while self.pos >= self.cur.len() {
-            match self.rx.recv() {
-                Ok(c) => {
-                    self.cur = c;
-                    self.pos = 0;
-                }
-                Err(_) => return Ok(0),
-            }
-        }
-        let n = out.len().min(self.cur.len() - self.pos);
-        out[..n].copy_from_slice(&self.cur[self.pos..self.pos + n]);
-        self.pos += n;
-        Ok(n)
-    }
-}
-
-/// Writes pack bytes as side-band packets (or raw) into the response channel.
-struct BandWriter {
-    tx: mpsc::SyncSender<Vec<u8>>,
-    max: usize,
-    buf: Vec<u8>,
-}
-
-impl BandWriter {
-    fn send_buf(&mut self) -> std::io::Result<()> {
-        if self.buf.is_empty() {
-            return Ok(());
-        }
-        let data = std::mem::take(&mut self.buf);
-        let out = if self.max == 0 {
-            data
-        } else {
-            let mut out = Vec::with_capacity(data.len() + data.len() / self.max * 5 + 5);
-            githost_wire::push_sideband(&mut out, 1, &data, self.max);
-            out
-        };
-        self.tx.send(out).map_err(|_| std::io::Error::new(std::io::ErrorKind::BrokenPipe, "client gone"))
-    }
-    fn send_raw(&mut self, data: Vec<u8>) -> std::io::Result<()> {
-        self.send_buf()?;
-        self.tx.send(data).map_err(|_| std::io::Error::new(std::io::ErrorKind::BrokenPipe, "client gone"))
-    }
-}
-
-impl Write for BandWriter {
-    fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
-        self.buf.extend_from_slice(data);
-        if self.buf.len() >= (if self.max == 0 { 1 << 16 } else { self.max * 4 }) {
-            self.send_buf()?;
-        }
-        Ok(data.len())
-    }
-    fn flush(&mut self) -> std::io::Result<()> {
-        self.send_buf()
     }
 }
 
@@ -1168,30 +1102,42 @@ fn upload_pack(cfg: &Cfg, repo: &str, body: &[u8], v2: bool, tags: &str, req: ti
         return;
     }
 
-    let (tx, rx) = mpsc::sync_channel::<Vec<u8>>(16);
-    let mut w = BandWriter { tx, max, buf: Vec::new() };
-    let generator = thread::spawn(move || {
-        if w.send_raw(head).is_err() {
-            return;
+    // The pack goes to R2 (bounded bodies: a pack never crosses the Container boundary in a
+    // response); this response carries the protocol lines before it, and the pack's key and
+    // size in headers. The gateway streams the pack from R2 in side-band and deletes it.
+    let key = format!("{repo}/fetch-{}.pack", unique_id());
+    let tmp = cfg.data.join("tmp");
+    let path = tmp.join(key.replace('/', "_"));
+    let _cleanup = RemoveOnDrop(path.clone());
+    let made = (|| -> Res<u64> {
+        std::fs::create_dir_all(&tmp)?;
+        let mut file = std::io::BufWriter::with_capacity(1 << 20, std::fs::File::create(&path)?);
+        write_pack(&db, &spec, shallow.as_ref(), &mut file)?;
+        file.flush()?;
+        drop(file);
+        upload(cfg, &key, &path)?;
+        Ok(std::fs::metadata(&path)?.len())
+    })();
+    match made {
+        Ok(bytes) => {
+            let h = |n: &str, v: &str| tiny_http::Header::from_bytes(n, v).unwrap();
+            let res = tiny_http::Response::from_data(head)
+                .with_header(ctype)
+                .with_header(h("x-githost-pack-key", &key))
+                .with_header(h("x-githost-pack-bytes", &bytes.to_string()))
+                .with_header(h("x-githost-sideband", &max.to_string()));
+            req.respond(res).ok();
         }
-        let result = write_pack(&db, &spec, shallow.as_ref(), &mut w).and_then(|()| Ok(w.flush()?));
-        match result {
-            Ok(()) => {
-                if max != 0 {
-                    w.send_raw(githost_wire::FLUSH.to_vec()).ok();
-                }
-            }
-            Err(e) => {
-                eprintln!("engine: upload-pack: {e}");
-                if max != 0 {
-                    let mut out = Vec::new();
-                    githost_wire::push_sideband(&mut out, 3, format!("githost: {e}\n").as_bytes(), max);
-                    w.send_raw(out).ok();
-                }
-            }
+        Err(e) => {
+            eprintln!("engine: upload-pack: {e}");
+            fail(req, 500, e.to_string());
         }
-    });
-    let reader = ChanReader { rx, cur: Vec::new(), pos: 0 };
-    req.respond(tiny_http::Response::new(200.into(), vec![ctype], reader, None, None)).ok();
-    generator.join().ok();
+    }
+}
+
+/// A process-unique id for temporary keys: time, pid and a counter.
+fn unique_id() -> String {
+    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
+    format!("{t:x}-{:x}-{:x}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
 }
