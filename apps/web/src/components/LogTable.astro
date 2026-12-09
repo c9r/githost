@@ -8,7 +8,7 @@ import Who from "./Who.astro";
 interface Props { repo: string; entries: LogEntry[]; caption: string }
 const { repo, entries, caption } = Astro.props;
 ---
-<div class="table-wrap">
+<div class="table-wrap cards">
   <table class="data">
     <caption>{caption}</caption>
     <thead><tr><th scope="col" class="num">#</th><th scope="col">Who</th><th scope="col">Ref</th><th scope="col">Change</th><th scope="col">How</th><th scope="col">When</th></tr></thead>

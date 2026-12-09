@@ -87,7 +87,7 @@ const rebaseNote = (r: Row) => `This conflicts with ${refName(r.target)}${r.conf
     <section aria-labelledby="ready-h" class="stack">
       <div class="section-head"><h2 id="ready-h">Ready for you to merge <span class="count">{ready.length}</span></h2></div>
       {ready.length === 0 ? <p class="muted small">Nothing you've approved is waiting to merge.</p> : (
-        <div class="table-wrap">
+        <div class="table-wrap cards">
           <table class="data">
             <thead><tr><th scope="col">Review</th><th scope="col">Agent</th><th scope="col">Change</th><th scope="col">Merge</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
             <tbody>
@@ -114,7 +114,7 @@ const rebaseNote = (r: Row) => `This conflicts with ${refName(r.target)}${r.conf
     <section aria-labelledby="await-h" class="stack">
       <div class="section-head"><h2 id="await-h">Awaiting a verdict <span class="count">{awaiting.length}</span></h2><a class="small" href="/reviews">All reviews</a></div>
       {awaiting.length === 0 ? <p class="empty">No reviews are waiting. Agents open them with <code>git push origin HEAD:refs/for/&lt;branch&gt;</code>.</p> : (
-        <div class="table-wrap">
+        <div class="table-wrap cards">
           <table class="data">
             <caption class="sr-only">Open reviews, longest waiting first</caption>
             <thead><tr><th scope="col">Review</th><th scope="col">Agent</th><th scope="col">Waiting</th><th scope="col">Change</th><th scope="col">Signals</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
@@ -154,7 +154,7 @@ const rebaseNote = (r: Row) => `This conflicts with ${refName(r.target)}${r.conf
     {blocked.length > 0 && (
       <section aria-labelledby="blocked-h" class="stack">
         <div class="section-head"><h2 id="blocked-h">Blocked on conflicts <span class="count">{blocked.length}</span></h2></div>
-        <div class="table-wrap">
+        <div class="table-wrap cards">
           <table class="data">
             <thead><tr><th scope="col">Review</th><th scope="col">Agent</th><th scope="col">Conflicting files</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
             <tbody>

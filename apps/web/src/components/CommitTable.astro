@@ -7,7 +7,7 @@ import Who from "./Who.astro";
 interface Props { repo: string; commits: Commit[]; caption: string }
 const { repo, commits, caption } = Astro.props;
 ---
-<div class="table-wrap">
+<div class="table-wrap cards">
   <table class="data">
     <caption>{caption}</caption>
     <thead><tr><th scope="col">Commit</th><th scope="col">Message</th><th scope="col">Authored by <span class="hint">(claimed)</span></th><th scope="col">Pushed by <span class="hint">(verified)</span></th><th scope="col">When</th></tr></thead>
@@ -15,9 +15,9 @@ const { repo, commits, caption } = Astro.props;
       {commits.map((c) => (
         <tr>
           <td><Oid oid={c.oid} href={commitPath(repo, c.oid)} /></td>
-          <td class="truncate"><a href={commitPath(repo, c.oid)}>{subject(c.message) || "(no message)"}</a></td>
-          <td class="nowrap"><span title={c.author.email}>{c.author.name}</span></td>
-          <td>{c.pushedBy ? <Who name={c.pushedBy.agent} /> : <span class="muted">not recorded</span>}</td>
+          <td class="wide"><a class="truncate" href={commitPath(repo, c.oid)} title={subject(c.message)}>{subject(c.message) || "(no message)"}</a></td>
+          <td class="nowrap" data-label="authored by"><span title={c.author.email}>{c.author.name}</span></td>
+          <td data-label="pushed by">{c.pushedBy ? <Who name={c.pushedBy.agent} /> : <span class="muted">not recorded</span>}</td>
           <td class="nowrap muted"><Time at={c.author.at} /></td>
         </tr>
       ))}

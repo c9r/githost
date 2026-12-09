@@ -1,4 +1,6 @@
-// `pnpm demo:seed <workdir>`: seed a running githost (BASE, ACCEPTANCE_TOKEN) with realistic data for UI review and screenshots: four agents, a human admin, two repos, reviews in every state.
+// `pnpm demo:seed <workdir>`: seed a running githost (BASE, ACCEPTANCE_TOKEN) with realistic data for UI review and screenshots:
+// agents with long names and a lot of activity, a revoked agent, a human admin and a human reader, three repos (one empty),
+// reviews in every state (open with comments, approved waiting to merge, rejected, conflicting, merged). Writes <workdir>/seed.json.
 import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -50,4 +52,54 @@ await api("POST", `/api/repos/atlas/reviews/${t.readme.id}/merge`, {}, human.tok
 const L = join(WORK, "ledger"); git(WORK, "clone", "-q", url("ledger", builder), L); git(L, "checkout", "-q", "-b", "agents/builder-7/init");
 commit(L, builder, "Start the ledger schema", { "schema.sql": "create table entries (id integer primary key, amount integer not null);\n" }, day(6));
 git(L, "push", "-q", "origin", "HEAD");
+
+// ---- Breadth for UI review: volume, long names, an approved review waiting to merge, a
+// revoked agent, an empty repository, a binary file and a deep tree. ----
+const migrator = await mk("migration-planner-for-legacy-billing-v2");
+await api("PUT", "/api/repos/atlas/grants/migration-planner-for-legacy-billing-v2", { role: "writer" });
+const sam = await mk("reviewer-sam", "human");
+await api("PUT", "/api/repos/atlas/grants/reviewer-sam", { role: "reader" });
+// builder-7 does a lot: 60 commits on its own branch in ledger, pushed in 12 steps.
+const areas = ["schema", "importer", "reconcile", "currency", "audit", "export"];
+const verbs = ["Add", "Fix", "Refactor", "Test", "Speed up", "Document"];
+for (let p = 0; p < 12; p++) {
+  for (let i = 0; i < 5; i++) {
+    const n = p * 5 + i, area = areas[n % areas.length];
+    commit(L, builder, `${verbs[(n * 7) % verbs.length]} ${area} step ${n + 1}${n % 9 === 0 ? `\n\nWhy: the ${area} path double-counted reversed entries when two imports overlapped.\nResult: totals match the bank statement for the November fixtures.` : ""}`,
+      { [`src/${area}/step${n}.sql`]: `-- ${area} step ${n + 1}\nselect ${n};\n` }, `2026-12-07T${String(8 + (n % 12)).padStart(2, "0")}:${String(n % 60).padStart(2, "0")}:00Z`);
+  }
+  git(L, "push", "-q", "origin", "HEAD");
+}
+git(L, "push", "-q", "origin", "HEAD:refs/heads/agents/builder-7/currency-rounding-for-multi-ledger-reconciliation");
+// A deep tree, a long path and a binary file in atlas, by the long-named agent, with a body.
+git(A, "checkout", "-q", "main"); git(A, "fetch", "-q", "origin"); git(A, "reset", "-q", "--hard", "origin/main");
+git(A, "remote", "set-url", "origin", url("atlas", migrator));
+write(A, { "assets/marker.png": Buffer.from("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d4944415478da63f8ffff3f0005fe02fea7d6a0480000000049454e44ae426082", "hex") });
+commit(A, migrator, "Move legacy billing region lookups into atlas\n\nThe billing service resolved regions with its own copy of the gazetteer. This moves the\nlookup behind atlas's forward geocoder so both stay in step.\n\nRefs: MIGRATE-212", {
+  "src/integrations/legacy-billing/region-lookup/resolve-billing-region-from-postal-address.ts": "import { forward } from \"../../../geocode\";\n\n// Resolve the billing region for a postal address.\nexport async function resolveBillingRegion(address: string): Promise<string | null> {\n  const place = await forward(address, new Map());\n  return place ? place.name.split(\",\").at(-1)!.trim() : null;\n}\n",
+  "src/integrations/legacy-billing/README.md": "# Legacy billing\n\nAdapters kept until billing v2 ships.\n",
+}, day(8, 15));
+git(A, "push", "-q", "origin", "HEAD:refs/heads/agents/migration/billing-regions");
+await review(migrator, "main", { "src/integrations/legacy-billing/region-lookup/resolve-billing-region-from-postal-address.ts": "export async function resolveBillingRegion(address: string): Promise<string | null> {\n  return address.trim() ? \"EU-WEST\" : null;\n}\n" },
+  "Route every legacy billing region lookup through the atlas forward geocoder instead of the billing service's private gazetteer copy",
+  "Route every legacy billing region lookup through the atlas forward geocoder instead of the billing service's private gazetteer copy",
+  "One gazetteer instead of two.", "billing-regions");
+// Approved by rhea, not merged: shows in "Ready for you to merge".
+const open2 = await api("GET", "/api/repos/atlas/reviews?state=open"); const t2 = Object.fromEntries((open2.reviews ?? open2).map(r => [r.topic, r]));
+await api("PATCH", `/api/repos/atlas/reviews/${t2["billing-regions"].id}`, { description: "Why: two gazetteers drifted; invoices for 31 addresses landed in the wrong region last month.\n\nWhat: billing calls atlas; the private copy is deleted in a follow-up.\n\nRisk: atlas latency now sits on the invoice path (p99 12 ms in staging)." });
+await api("POST", `/api/repos/atlas/reviews/${t2["billing-regions"].id}/verdicts`, { verdict: "approve", body: "Good: the drift explains the misrouted invoices." }, human.token);
+await api("POST", `/api/repos/atlas/reviews/${t.reverse.id}/comments`, { body: "Also: return the distance to the matched place so callers can decide whether to trust it." }, sam.token);
+// A revoked agent, with history that stays attributed.
+const intern = await mk("intern-bot");
+await api("PUT", "/api/repos/atlas/grants/intern-bot", { role: "writer" });
+git(A, "remote", "set-url", "origin", url("atlas", intern));
+commit(A, intern, "Try a faster tile cache", { "src/tiles.ts": "export const TILE_CACHE = 4096;\n" }, day(8, 16));
+git(A, "push", "-q", "origin", "HEAD:refs/heads/agents/intern-bot/tiles");
+await api("DELETE", "/api/principals/intern-bot/token");
+// An empty repository with a long name: no branches, no reviews, no log.
+await api("POST", "/api/repos", { name: "quarterly-close-reconciliation-and-audit-trail", writers: ["builder-7", "migration-planner-for-legacy-billing-v2"], readers: ["auditor"] });
+// Compute mergeability for every open review so lists show it.
+for (const r of (await api("GET", "/api/repos/atlas/reviews?state=open,approved,rejected")).reviews ?? []) await api("GET", `/api/repos/atlas/reviews/${r.id}`);
+const all = await api("GET", "/api/repos/atlas/reviews"); const byTopic = Object.fromEntries((all.reviews ?? all).map(r => [r.topic, r.id]));
+writeFileSync(join(WORK, "seed.json"), JSON.stringify({ human: human.name, token: human.token, reviews: byTopic }, null, 2));
 console.log("SEEDED", human.name, human.token);
