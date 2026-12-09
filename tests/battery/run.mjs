@@ -101,12 +101,12 @@ function need(v, what) {
 
 let GIT_ENV = {};
 
-function git(args, { cwd, timeout = 180_000 } = {}) {
+function git(args, { cwd, timeout = 180_000, env: extraEnv } = {}) {
   return new Promise((resolve) => {
     execFile(
       'git',
       ['-c', 'credential.helper=', '-c', 'commit.gpgsign=false', ...args],
-      { cwd, env: GIT_ENV, timeout, maxBuffer: 64 << 20, encoding: 'utf8' },
+      { cwd, env: { ...GIT_ENV, ...(extraEnv ?? {}) }, timeout, maxBuffer: 64 << 20, encoding: 'utf8' },
       (err, stdout, stderr) => {
         if (!err) return resolve({ code: 0, stdout, stderr });
         const code = typeof err.code === 'number' ? err.code : 1;
@@ -375,6 +375,39 @@ async function writerPhase(S, tmp) {
   await check('writer: delete branch feature', async () => {
     await gitOk(['push', '-q', 'origin', '--delete', 'feature'], { cwd: A });
     expect(!('refs/heads/feature' in (await lsRemote(wUrl))), 'feature still advertised after delete');
+  });
+}
+
+// ---------------------------------------------------------------- protocol v2, shallow, filter
+
+// These check what the server does, not just whether the client exits 0.
+async function cheapClonePhase(S, tmp) {
+  const w = need(S.agents.writer, 'writer agent');
+  const repo = need(S.repos.main, 'main repo');
+  const wUrl = authUrl(repo.url, w.name, w.token);
+  const sh = need(S.mainShas, 'writer shas');
+
+  await check('protocol: ls-remote negotiates v2 (packet trace shows version 2)', async () => {
+    const r = await git(['-c', 'protocol.version=2', 'ls-remote', wUrl], { env: { GIT_TRACE_PACKET: '1' } });
+    expect(r.code === 0, `ls-remote exited ${r.code}: ${oneLine(r.stderr)}`);
+    expect(/<\s*version 2/.test(r.stderr), 'no "version 2" in the packet trace: server did not advertise v2');
+  });
+
+  await check('shallow: clone --depth 1 is shallow with exactly one commit', async () => {
+    const d = path.join(tmp, 'shallow');
+    await gitOk(['clone', '-q', '--depth', '1', wUrl, d]);
+    expectEq(await gitOk(['rev-parse', '--is-shallow-repository'], { cwd: d }), 'true', 'is-shallow-repository');
+    expectEq(await gitOk(['rev-list', '--count', 'origin/main'], { cwd: d }), '1', 'commits reachable from origin/main');
+    expectEq(await rev(d, 'origin/main'), sh.main2, 'tip of origin/main');
+  });
+
+  await check('filter: clone --filter=blob:none omits blobs (server honoured the filter)', async () => {
+    const d = path.join(tmp, 'filtered');
+    await gitOk(['clone', '-q', '--filter=blob:none', '--no-checkout', wUrl, d]);
+    const r = await git(['rev-list', '--objects', '--missing=print', '--all'], { cwd: d });
+    expect(r.code === 0, `rev-list exited ${r.code}: ${oneLine(r.stderr)}`);
+    const missing = r.stdout.split('\n').filter((l) => l.startsWith('?'));
+    expect(missing.length >= 2, `expected missing blobs, found ${missing.length}: server ignored the filter`);
   });
 }
 
@@ -714,6 +747,7 @@ async function main() {
     }
     await phase('setup', () => setup(S));
     await phase('writer', () => writerPhase(S, tmp));
+    await phase('protocol, shallow, filter', () => cheapClonePhase(S, tmp));
     await phase('reader', () => readerPhase(S, tmp));
     await phase('refusals', () => refusalPhase(S, tmp));
     await phase('log', () => logPhase(S));
