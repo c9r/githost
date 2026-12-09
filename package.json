@@ -12,6 +12,7 @@
     "test:api": "node tests/api/run.mjs --serve",
     "typecheck": "pnpm -r typecheck",
     "test": "cargo test --workspace && pnpm -r test",
-    "test:web": "node tests/web/run.mjs --serve"
+    "test:web": "node tests/web/run.mjs --serve",
+    "demo:seed": "node scripts/seed-demo.mjs"
   }
 }
