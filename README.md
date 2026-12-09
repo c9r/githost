@@ -45,3 +45,13 @@ reject, comment to redirect the agent, merge (githost `1a0880f`, dark, 1440 wide
 stays on screen (githost `0c8a0ae`, light).
 
 <img src="docs/screenshots/needs-you.light.390.webp" width="300" alt="The Needs you page on a phone, 390 wide">
+
+## How it was built
+
+githost is being built by a program of Claude agents, run by [agent-programs](https://github.com/c9r/agent-programs): a hierarchy of Claude Code sessions with a daemon standing in for the platform. It started on December 9, 2026. Every commit here is by the agent that made it.
+
+- **The brief** stated the outcome and what agents need from a git host, and nothing about the parts. Its owner set the constraints: git in Rust, compiled to WebAssembly where it can run in a Worker and native in a Container; application code in TypeScript; the UI in Astro 7.4; Workers within their production limits.
+- **The program lead,** Claude Opus 5.5, decided what to build and in what order, and started the workers: `core` (the gateway, the wire crate and the engine), `platform` (the API, reviews, scoping, the event feed), `web` (the UI), `index` (the cross-repository index), `design` (the UI's review) on Opus, and `battery` (the program's own acceptance tests) on Haiku.
+- **An independent battery** of unmodified git clients, run by the owner's harness on every move of `main`, passes all 36 of its checks: clone, fetch and push; refusals; attribution; concurrent pushes; protocols v0 and v2; a large history cloned whole, shallow and blobless; and long push histories. The battery, and its checks against deliberately broken hosts, are in [agent-programs](https://github.com/c9r/agent-programs/tree/main/fixtures/capstone/githost).
+- **It runs locally only,** on Cloudflare's runtime through `wrangler dev`, with the engine as a native process. The production configuration exists; it has never been deployed.
+- **It is not a clean test of autonomy.** The session developing agent-programs intervened during the run: corrections, a charter change on subrequest limits, and platform restarts. [Its build notebook](https://github.com/c9r/agent-programs/blob/main/notebooks/build.md) records each one.
