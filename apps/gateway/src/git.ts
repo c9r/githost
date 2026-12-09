@@ -4,7 +4,7 @@ import { capped, isStrict, MAX_REQUEST_BODY, PUSH_TOO_LARGE } from "./limits";
 import { type Env, repoStub, json } from "./env";
 import { deletePacks, MAX_STREAM_PACKS, readPack } from "./packstore";
 import type { Update } from "./repo";
-import { advertise, advertiseV2, lsRefs, v2Request, PackConcat, pkt, receiveCommands, reportStatus, sideband, uploadRequest, validRefName, ZERO_ID, type Commands } from "./wire";
+import { advertise, advertiseV2, lsRefs, v2Request, PackConcat, pkt, reportStatus, sideband, uploadRequest, validRefName, ZERO_ID, type Commands } from "./wire";
 import type { PackRow } from "./repo";
 import { propose } from "./api";
 import { pushPolicy, reviewTarget } from "./policy";
@@ -128,6 +128,8 @@ interface EngineReceive {
   tips: { oid: string; kind: string; peeled: string | null }[];
   /** Every commit in the pack. */
   commits?: string[];
+  /** The command list, parsed by the engine. */
+  commands?: Commands;
 }
 
 export async function receivePack(
@@ -137,46 +139,20 @@ export async function receivePack(
   req: Request,
   who?: { principal: Principal; access: Access },
 ): Promise<Response> {
-  // One branch is read here for the command list; the other goes to the engine untouched, so
-  // the pack never passes through JS chunk by chunk.
+  // The body goes to the engine untouched, a native pipe: the engine parses the command list
+  // (crates/wire, natively) and returns it. Reading it here would put every chunk of the pack
+  // through JS: git sends large pushes chunked in small pieces, and per-chunk cost dominated.
   // Strict mode: the 100 MB request cap production enforces, for declared and chunked bodies.
   const strict = isStrict(env);
   const tooLarge = () => new Response(PUSH_TOO_LARGE, { status: 413, headers: { "content-type": "text/plain" } });
   if (strict && Number(req.headers.get("content-length") ?? 0) > MAX_REQUEST_BODY) return tooLarge();
-  const [head, raw] = requestBody(req).tee();
+  const raw = requestBody(req);
   const cap = strict ? capped(raw, MAX_REQUEST_BODY, "push") : null;
   const whole = cap?.body ?? raw;
-  const reader = head.getReader();
-  let buf = new Uint8Array(0);
-  let cmds: Commands | null = null;
-  while (!cmds) {
-    const { done, value } = await reader.read();
-    if (value) {
-      const next = new Uint8Array(buf.length + value.length);
-      next.set(buf);
-      next.set(value, buf.length);
-      buf = next;
-    }
-    try {
-      cmds = receiveCommands(buf);
-    } catch (e) {
-      return new Response(`bad request: ${(e as Error).message}`, { status: 400 });
-    }
-    if (!cmds && done) return new Response("bad request: truncated commands", { status: 400 });
-    if (buf.length > 1 << 20 && !cmds) return new Response("bad request: command list too long", { status: 400 });
-  }
-  await reader.cancel();
-  const caps = new Set(cmds.capabilities);
-  const sideband = caps.has("side-band-64k") ? 65515 : caps.has("side-band") ? 995 : 0;
-  const respond = (unpackError: string | null, results: { ref: string; error: string | null }[]) => {
-    const body = caps.has("report-status") ? reportStatus({ unpack_error: unpackError, results, sideband }) : new Uint8Array();
-    return new Response(body, { headers: noCache("application/x-git-receive-pack-result") });
-  };
 
   const stub = repoStub(env, repo);
   const state = await stub.state();
   const key = `${repo}/${Date.now()}-${crypto.randomUUID()}.pack`;
-  const tips = [...new Set(cmds.commands.map((c) => c.new).filter((n) => n !== ZERO_ID))];
   let checked: EngineReceive;
   try {
     const res = await engineFetch(env, `${env.ENGINE_URL}/repos/${repo}/receive-pack`, {
@@ -184,17 +160,26 @@ export async function receivePack(
       headers: {
         ...engineHeaders(env),
         "x-githost-key": key,
-        "x-githost-skip": String(cmds.consumed),
+        "x-githost-parse": "1",
         "x-githost-packs": state.packs.join(","),
-        "x-githost-tips": tips.join(","),
       },
       body: whole,
     });
+    if (res.status === 400) return new Response(`bad request: ${((await res.json()) as { error: string }).error}`, { status: 400 });
     checked = (await res.json()) as EngineReceive;
   } catch (e) {
-    checked = { error: `engine unavailable: ${(e as Error).message}`, stored: false, objects: 0, bytes: 0, tips: [] };
+    if (cap?.over()) return tooLarge();
+    return new Response(`engine unavailable: ${(e as Error).message}\n`, { status: 502 });
   }
   if (cap?.over()) return tooLarge();
+  const cmds = checked.commands;
+  if (!cmds) return new Response(`receive failed: ${checked.error ?? "no command list"}\n`, { status: 500 });
+  const caps = new Set(cmds.capabilities);
+  const sideband = caps.has("side-band-64k") ? 65515 : caps.has("side-band") ? 995 : 0;
+  const respond = (unpackError: string | null, results: { ref: string; error: string | null }[]) => {
+    const body = caps.has("report-status") ? reportStatus({ unpack_error: unpackError, results, sideband }) : new Uint8Array();
+    return new Response(body, { headers: noCache("application/x-git-receive-pack-result") });
+  };
   if (checked.error) {
     return respond(checked.error, cmds.commands.map((c) => ({ ref: c.ref, error: "unpacker error" })));
   }
