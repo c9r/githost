@@ -1,0 +1,6 @@
+# Context for crates/engine/Dockerfile (the repository root): Rust sources only.
+*
+!Cargo.toml
+!Cargo.lock
+!crates/
+crates/**/target

@@ -3,6 +3,7 @@ import { type Env, registry } from "./env";
 import type { IndexedReview, Kind, RepoSummaryRow } from "./registry";
 import { ZERO_ID } from "./wire";
 import { deletePacks, repackPlan } from "./packstore";
+import { engineFetch } from "./budget";
 
 export type RefRow = {
   name: string;
@@ -328,7 +329,7 @@ export class Repo extends DurableObject<Env> {
     if (from === null || !repo) return;
     const merge = packs.slice(from).map((p) => p.key);
     const key = `${repo}/${Date.now()}-${crypto.randomUUID()}.pack`;
-    const res = await fetch(`${this.env.ENGINE_URL}/repos/${repo}/repack`, {
+    const res = await engineFetch(this.env, `${this.env.ENGINE_URL}/repos/${repo}/repack`, {
       method: "POST",
       headers: { "x-githost-secret": this.env.INTERNAL_SECRET ?? "", "content-type": "application/json" },
       body: JSON.stringify({ packs: packs.map((p) => p.key), merge, key }),

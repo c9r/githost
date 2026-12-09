@@ -58,10 +58,22 @@ function patchGlobalFetch() {
 }
 
 /** A fetch to the engine, counted against the request's budget (one subrequest). */
+/**
+ * A request to the engine: in production through the ENGINE Container binding (the instance
+ * for the repository in the path; counted as a DO call by the budgeted binding), locally to
+ * ENGINE_URL (counted here). One subrequest either way.
+ */
 export async function engineFetch(env: object, url: string, init?: RequestInit): Promise<Response> {
-  const b = budgets.get(env) ?? als.getStore();
-  b?.spend(`engine ${new URL(url).pathname}`);
-  const res = await rawFetch(url, init);
+  const ns = (env as { ENGINE?: DurableObjectNamespace }).ENGINE;
+  let res: Response;
+  if (ns) {
+    const repo = /^\/repos\/([^/]+)\//.exec(new URL(url).pathname)?.[1] ?? "default";
+    res = await ns.get(ns.idFromName(repo)).fetch(new Request(url, init));
+  } else {
+    const b = budgets.get(env) ?? als.getStore();
+    b?.spend(`engine ${new URL(url).pathname}`);
+    res = await rawFetch(url, init);
+  }
   // Strict mode: a Container's outgoing body is capped (bounded bodies).
   const len = Number(res.headers.get("content-length") ?? 0);
   if (isStrict(env) && len > MAX_OUTGOING_BODY) {

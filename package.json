@@ -9,6 +9,7 @@
     "postinstall": "cargo fetch --locked",
     "build": "node scripts/build.mjs",
     "acceptance:serve": "node scripts/serve.mjs",
+    "deploy:dry-run": "node scripts/deploy-dry-run.mjs",
     "test:api": "node tests/api/run.mjs --serve",
     "typecheck": "pnpm -r typecheck",
     "test": "cargo test --workspace && pnpm -r test",
