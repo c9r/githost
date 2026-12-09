@@ -32,6 +32,7 @@ const commits = [
 const reviewBase = { description: "", topic: null, authorKind: "agent", base: oid(0xa0), mergedOid: null, mergedBy: null, conflicts: null };
 const reviews = [
   { ...reviewBase, id: 3, title: "Quote-aware CSV parsing", description: "Fixes splitting inside quoted fields.\nAdds splitOutsideQuotes.", source: "refs/reviews/3", target: "refs/heads/main", author: "builder-1", state: "open", head: oid(0xa1), revision: 2, mergeable: "conflict", conflicts: ["src/parse.ts"], createdAt: now - 5 * H, updatedAt: now - 2 * H },
+  { ...reviewBase, id: 4, title: "Speed up quoting", source: "refs/reviews/4", target: "refs/heads/main", author: "writer-bot", state: "open", head: oid(0xb4), revision: 1, mergeable: "clean", createdAt: now - 3 * H, updatedAt: now - 3 * H },
   { ...reviewBase, id: 2, title: "Document the parse API", source: "refs/reviews/2", target: "refs/heads/main", author: "writer-bot", state: "approved", head: oid(0xb2), revision: 1, mergeable: "fast-forward", createdAt: now - 8 * H, updatedAt: now - 6 * H },
   { ...reviewBase, id: 1, title: "Initial parser", source: "refs/reviews/1", target: "refs/heads/main", author: "builder-1", state: "merged", head: oid(0xa0), revision: 1, mergeable: "clean", mergedOid: oid(0xa0), mergedBy: "ada", createdAt: now - 30 * H, updatedAt: now - 25 * H },
 ];

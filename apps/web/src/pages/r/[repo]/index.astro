@@ -17,7 +17,7 @@ const branches = refs.filter((r) => r.name.startsWith("refs/heads/"));
 const tags = refs.filter((r) => r.name.startsWith("refs/tags/"));
 const sortedGrants = [...repo.grants].sort((a, b) => (a.role === b.role ? a.name.localeCompare(b.name) : a.role === "writer" ? -1 : 1));
 ---
-<Layout title={repo.name} section="repos" crumbs={[{ label: "Repositories", href: "/" }, { label: repo.name }]}>
+<Layout title={repo.name} section="repos" crumbs={[{ label: "Repositories", href: "/repos" }, { label: repo.name }]}>
   <div class="pagehead"><h1>{repo.name}</h1><Badge value={repo.role} label={`you: ${repo.role}`} plain /></div>
   <RepoTabs repo={name} current="overview" openReviews={reviews.length} />
   <div class="cols">

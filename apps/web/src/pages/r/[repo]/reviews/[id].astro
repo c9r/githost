@@ -21,6 +21,11 @@ if (Astro.request.method === "POST") {
   const form = await Astro.request.formData();
   const action = String(form.get("action") ?? "");
   const body = String(form.get("body") ?? "").trim();
+  // Forms elsewhere (the "Needs you" page) act on this review and come back to where they were.
+  const ret = String(form.get("return") ?? "");
+  const back = ret.startsWith("/") && !ret.startsWith("//") ? ret : here;
+  const sep = back.includes("?") ? "&" : "?";
+  const label = `“${String(form.get("title") ?? `review ${id}`)}”`;
   let done = "";
   try {
     if (action === "comment") {
@@ -46,9 +51,11 @@ if (Astro.request.method === "POST") {
     if (e.status === 403) msg = `You aren't allowed to do that here (${e.message}).`;
     if (e.status === 409 && Array.isArray(e.body.conflicts)) msg = `The merge conflicts in ${(e.body.conflicts as string[]).join(", ")}. Ask the author to rebase onto the target.`;
     if (e.status === 409 && e.message === "stale") msg = "The target branch moved while merging. Try again.";
-    return Astro.redirect(`${here}?${new URLSearchParams({ failed: msg })}`, 303);
+    if (back !== here) msg = `${label}: ${msg}`;
+    return Astro.redirect(`${back}${sep}${new URLSearchParams({ failed: msg })}`, 303);
   }
-  return Astro.redirect(`${here}?${new URLSearchParams({ done })}`, 303);
+  if (back !== here) done = `${label}: ${done}`;
+  return Astro.redirect(`${back}${sep}${new URLSearchParams({ done })}`, 303);
 }
 
 const data = await load(Astro, () => Promise.all([api.review(name, id), api.repo(name)]));
@@ -83,7 +90,7 @@ const timeline: Item[] = [
 ].sort((a, b) => a.at - b.at);
 const lineComments = r.comments.filter((c) => c.path);
 ---
-<Layout title={`${r.title} · review #${r.id}`} section="reviews" crumbs={[{ label: "Repositories", href: "/" }, { label: name, href: repoPath(name) }, { label: "Reviews", href: `${repoPath(name)}/reviews` }, { label: `#${r.id}` }]}>
+<Layout title={`${r.title} · review #${r.id}`} section="reviews" crumbs={[{ label: "Repositories", href: "/repos" }, { label: name, href: repoPath(name) }, { label: "Reviews", href: `${repoPath(name)}/reviews` }, { label: `#${r.id}` }]}>
   <div class="stack-lg">
     <header class="stack">
       <div class="row"><h1>{r.title}</h1><span class="muted">#{r.id}</span></div>

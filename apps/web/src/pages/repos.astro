@@ -1,0 +1,48 @@
+---
+import Badge from "../components/Badge.astro";
+import EventItem from "../components/EventItem.astro";
+import Time from "../components/Time.astro";
+import Who from "../components/Who.astro";
+import Layout from "../layouts/Layout.astro";
+import type { EventPage, RepoSummary } from "../lib/api";
+import { refName, repoPath } from "../lib/format";
+
+const { api } = Astro.locals;
+const [repos, recent] = await Promise.all([
+  api.repos(),
+  api.events({ last: 12 }).catch((): EventPage => ({ events: [], cursor: "" })),
+]);
+const sorted = [...repos].sort((a: RepoSummary, b: RepoSummary) => (b.updatedAt ?? b.createdAt) - (a.updatedAt ?? a.createdAt));
+const latest = recent.events.slice(-12).reverse();
+---
+<Layout title="Repositories" section="repos">
+  <div class="pagehead"><h1>Repositories</h1><span class="sub">{repos.length} visible to you</span></div>
+  <div class="cols">
+    <section aria-labelledby="repos-h">
+      <h2 id="repos-h" class="sr-only">All repositories</h2>
+      {sorted.length === 0 ? (
+        <p class="empty">No repositories yet. An administrator creates them through the API.</p>
+      ) : (
+        <div class="table-wrap">
+          <table class="data">
+            <thead><tr><th scope="col">Name</th><th scope="col">Your access</th><th scope="col">Default branch</th><th scope="col">Last push</th></tr></thead>
+            <tbody>
+              {sorted.map((r) => (
+                <tr>
+                  <th scope="row"><a href={repoPath(r.name)}>{r.name}</a></th>
+                  <td><Badge value={r.role} plain /></td>
+                  <td>{r.defaultBranch ? <span class="ref">{refName(r.defaultBranch)}</span> : <span class="muted">empty</span>}</td>
+                  <td>{r.lastPush ? <span class="row"><Who name={r.lastPush.agent} /> <span class="ref">{refName(r.lastPush.ref)}</span> <span class="muted"><Time at={r.lastPush.at} /></span></span> : <span class="muted">never</span>}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+    <section aria-labelledby="recent-h">
+      <div class="section-head"><h2 id="recent-h">Recent activity</h2><a href="/activity" class="small">Live feed</a></div>
+      {latest.length === 0 ? <p class="empty">Nothing has happened yet.</p> : <ol class="list">{latest.map((e) => <EventItem e={e} />)}</ol>}
+    </section>
+  </div>
+</Layout>

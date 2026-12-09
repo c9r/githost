@@ -3,11 +3,12 @@ import "../styles/global.css";
 import Who from "../components/Who.astro";
 
 interface Crumb { label: string; href?: string }
-interface Props { title: string; crumbs?: Crumb[]; section?: "repos" | "reviews" | "agents" | "activity" | null }
+interface Props { title: string; crumbs?: Crumb[]; section?: "home" | "repos" | "reviews" | "agents" | "activity" | null }
 const { title, crumbs = [], section = null } = Astro.props;
 const me = Astro.locals.me;
 const nav = [
-  { key: "repos", href: "/", label: "Repositories" },
+  { key: "home", href: "/", label: "Needs you" },
+  { key: "repos", href: "/repos", label: "Repositories" },
   { key: "reviews", href: "/reviews", label: "Reviews" },
   { key: "agents", href: "/agents", label: "Agents" },
   { key: "activity", href: "/activity", label: "Activity" },

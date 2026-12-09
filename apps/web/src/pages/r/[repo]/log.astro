@@ -12,7 +12,7 @@ const log = await load(Astro, () => Astro.locals.api.log(name, { limit: PAGE, be
 if (log instanceof Response) return log;
 const oldest = log.length ? Math.min(...log.map((l) => l.seq)) : null;
 ---
-<Layout title={`Ref log · ${name}`} section="repos" crumbs={[{ label: "Repositories", href: "/" }, { label: name, href: repoPath(name) }, { label: "Ref log" }]}>
+<Layout title={`Ref log · ${name}`} section="repos" crumbs={[{ label: "Repositories", href: "/repos" }, { label: name, href: repoPath(name) }, { label: "Ref log" }]}>
   <div class="pagehead"><h1>Ref log</h1><span class="sub">Every ref update, attributed to the identity that made it, whatever its commits claim.</span></div>
   <RepoTabs repo={name} current="log" />
   {log.length === 0 ? <p class="empty">No ref updates{before ? " before this point" : " yet"}.</p> : <LogTable repo={name} entries={log} caption={before ? `Updates before #${before}` : "Newest updates first"} />}

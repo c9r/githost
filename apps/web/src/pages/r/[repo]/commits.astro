@@ -16,7 +16,7 @@ const branches = refs.filter((r) => r.name.startsWith("refs/heads/") || r.name.s
 const shown = ref ? refName(ref) : "the default branch";
 const next = commits.length === PAGE ? `${repoPath(name)}/commits?${new URLSearchParams({ ...(ref ? { ref } : {}), after: commits.at(-1)!.oid })}` : null;
 ---
-<Layout title={`Commits · ${name}`} section="repos" crumbs={[{ label: "Repositories", href: "/" }, { label: name, href: repoPath(name) }, { label: "Commits" }]}>
+<Layout title={`Commits · ${name}`} section="repos" crumbs={[{ label: "Repositories", href: "/repos" }, { label: name, href: repoPath(name) }, { label: "Commits" }]}>
   <div class="pagehead"><h1>Commits</h1><span class="sub">on {shown}</span></div>
   <RepoTabs repo={name} current="commits" />
   <div class="stack">

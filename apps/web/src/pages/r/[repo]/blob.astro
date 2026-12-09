@@ -14,7 +14,7 @@ const parts = path.split("/");
 const lines = !blob.binary && blob.content !== null && blob.encoding === "utf-8" ? blob.content.replace(/\n$/, "").split("\n") : null;
 const raw = `/api/repos/${encodeURIComponent(name)}/raw?${new URLSearchParams({ ref, path })}`;
 ---
-<Layout title={`${parts.at(-1)} · ${name}`} section="repos" crumbs={[{ label: "Repositories", href: "/" }, { label: name, href: repoPath(name) }, { label: "Files", href: treePath(name, ref) }, { label: parts.at(-1)! }]}>
+<Layout title={`${parts.at(-1)} · ${name}`} section="repos" crumbs={[{ label: "Repositories", href: "/repos" }, { label: name, href: repoPath(name) }, { label: "Files", href: treePath(name, ref) }, { label: parts.at(-1)! }]}>
   <div class="pagehead"><h1 class="mono">{parts.at(-1)}</h1><span class="sub">at <span class="ref">{refName(ref)}</span> · {bytes(blob.size)}</span></div>
   <RepoTabs repo={name} current="files" />
   <div class="stack">

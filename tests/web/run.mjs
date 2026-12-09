@@ -163,7 +163,8 @@ try {
   });
 
   const pages = [
-    ["/", ["atlas", "builder"]],
+    ["/", ["Needs you", "Describe the parser", "Approve"]],
+    ["/repos", ["atlas", "builder"]],
     ["/reviews", ["Describe the parser"]],
     ["/agents", ["builder", "critic"]],
     ["/agents/builder", ["opened review"]],
@@ -237,6 +238,29 @@ try {
     expect(/conflict/i.test(shown.html) && shown.html.includes("README.md"), `conflict not shown (${m.location})`);
     const v = await audit(p2, shown.html);
     expect(v.length === 0, v.join("\n    "));
+  });
+
+  await check("the front page shows the conflicting review as blocked, and asks for a rebase in one click", async () => {
+    const home = await b.get("/");
+    const blocked = home.html.split('id="blocked-h"')[1]?.split("</section>")[0] ?? "";
+    expect(blocked.includes(r2.title) && blocked.includes("README.md"), "not listed under blocked");
+    const v = await audit("/", home.html);
+    expect(v.length === 0, v.join("\n    "));
+    const r = await b.post(`/r/atlas/reviews/${r2.id}`, { action: "comment", return: "/", title: r2.title, body: "This conflicts with main in README.md. Please rebase onto main and push a new revision." });
+    expect(r.location.startsWith("/?") && outcome(r).get("done"), `got ${r.location}`);
+    const d = await api("GET", `/api/repos/atlas/reviews/${r2.id}`);
+    expect(d.comments.some((c) => c.author === "ada" && c.body.startsWith("This conflicts")), "rebase request not posted");
+  });
+
+  await check("mark as seen empties 'since you last looked'", async () => {
+    const home = await b.get("/");
+    const cursor = /name="cursor" value="([^"]*)"/.exec(home.html)?.[1];
+    expect(cursor, "no mark-as-seen form");
+    await fetch(BASE + "/seen", { method: "POST", body: new URLSearchParams({ cursor }), headers: { origin: BASE, "content-type": "application/x-www-form-urlencoded", cookie: `${b.cookie}` }, redirect: "manual" }).then((r) => {
+      const c = /githost_seen=([^;]*)/.exec(r.headers.get("set-cookie") ?? "")?.[1];
+      expect(r.status === 303 && c, `got ${r.status}`);
+      return fetch(BASE + "/", { headers: { cookie: `${b.cookie}; githost_seen=${c}` } });
+    }).then(async (r) => expect((await r.text()).includes("Nothing new since you last looked"), "still shows old activity"));
   });
 
   await check("a reader agent can sign in, read and comment, but isn't offered a verdict", async () => {

@@ -26,7 +26,7 @@ const parts = path ? path.split("/") : [];
 const entries = tree ? [...tree.entries].sort((a, b) => (a.type === b.type ? a.name.localeCompare(b.name) : a.type === "tree" ? -1 : 1)) : [];
 const parent = parts.slice(0, -1).join("/");
 ---
-<Layout title={`${path || "Files"} · ${name}`} section="repos" crumbs={[{ label: "Repositories", href: "/" }, { label: name, href: repoPath(name) }, { label: "Files" }]}>
+<Layout title={`${path || "Files"} · ${name}`} section="repos" crumbs={[{ label: "Repositories", href: "/repos" }, { label: name, href: repoPath(name) }, { label: "Files" }]}>
   <div class="pagehead"><h1>Files</h1>{tree && <span class="sub">at <span class="ref">{refName(ref)}</span> · <Oid oid={tree.commit} href={commitPath(name, tree.commit)} /></span>}</div>
   <RepoTabs repo={name} current="files" />
   {!tree ? <p class="empty">This repository is empty.</p> : (

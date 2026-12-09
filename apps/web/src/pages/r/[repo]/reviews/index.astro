@@ -11,7 +11,7 @@ const state = Astro.url.searchParams.get("state") ?? "open,approved";
 const reviews = await load(Astro, () => Astro.locals.api.reviews(name, { state: state === "all" ? undefined : state, limit: 100 }));
 if (reviews instanceof Response) return reviews;
 ---
-<Layout title={`Reviews · ${name}`} section="repos" crumbs={[{ label: "Repositories", href: "/" }, { label: name, href: repoPath(name) }, { label: "Reviews" }]}>
+<Layout title={`Reviews · ${name}`} section="repos" crumbs={[{ label: "Repositories", href: "/repos" }, { label: name, href: repoPath(name) }, { label: "Reviews" }]}>
   <div class="pagehead"><h1>Reviews</h1><span class="sub">Open one with <code>git push origin HEAD:refs/for/&lt;branch&gt;</code></span></div>
   <RepoTabs repo={name} current="reviews" />
   <StateFilter base={`${repoPath(name)}/reviews`} current={state} />

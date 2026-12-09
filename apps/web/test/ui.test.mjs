@@ -40,7 +40,8 @@ const freePort = () =>
 
 const PAGES = [
   ["/signin", "Sign in"],
-  ["/", "Repositories"],
+  ["/", "Needs you"],
+  ["/repos", "Repositories"],
   ["/reviews", "Reviews"],
   ["/agents", "Agents and people"],
   ["/agents/builder-1", "builder-1"],
@@ -123,6 +124,15 @@ after(async () => {
 });
 
 describe("server rendering", () => {
+  test("the front page sorts reviews into ready, awaiting and blocked, with one-click actions", async () => {
+    const html = await (await fetch(`${base}/`, { headers: { cookie: "githost_session=s-ada" } })).text();
+    const section = (id) => html.split(`id="${id}"`)[1]?.split("</section>")[0] ?? "";
+    assert.match(section("ready-h"), /Document the parse API[\s\S]*Merge<span class="sr-only"[^>]*> Document the parse API/);
+    assert.match(section("await-h"), /Speed up quoting[\s\S]*Approve<span class="sr-only"[^>]*> Speed up quoting/);
+    assert.match(section("blocked-h"), /Quote-aware CSV parsing[\s\S]*src\/parse\.ts[\s\S]*Ask to rebase/);
+    assert.match(section("since-h"), /builder-1/);
+  });
+
   test("signed-out requests redirect to sign-in", async () => {
     const res = await fetch(`${base}/r/atlas`, { redirect: "manual" });
     assert.equal(res.status, 303);
@@ -173,6 +183,11 @@ describe("server rendering", () => {
     assert.match(outcome(m).get("failed"), /conflicts in src\/parse\.ts/);
     const ok = await post(2, { action: "merge" });
     assert.match(outcome(ok).get("done"), /^Merged \(fast-forward\)/);
+    const inline = await post(4, { action: "verdict", verdict: "approve", return: "/", title: "Speed up quoting" });
+    assert.equal(inline.headers.get("location").split("?")[0], "/");
+    assert.match(outcome(inline).get("done"), /^“Speed up quoting”: Approved/);
+    const offsite = await post(4, { action: "verdict", verdict: "approve", return: "//evil.example/" });
+    assert.match(offsite.headers.get("location"), /^\/r\/atlas\/reviews\/4\?/);
     const page = await fetch(`${base}${ok.headers.get("location")}`, { headers: { cookie: "githost_session=s-ada" } });
     const html = await page.text();
     assert.match(html, /role="status"/);

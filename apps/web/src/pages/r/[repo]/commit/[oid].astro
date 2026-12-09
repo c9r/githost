@@ -13,7 +13,7 @@ const c = await load(Astro, () => Astro.locals.api.commit(name, oid));
 if (c instanceof Response) return c;
 const body = bodyOf(c.message);
 ---
-<Layout title={`${subject(c.message)} · ${short(c.oid)}`} section="repos" crumbs={[{ label: "Repositories", href: "/" }, { label: name, href: repoPath(name) }, { label: "Commits", href: `${repoPath(name)}/commits` }, { label: short(c.oid) }]}>
+<Layout title={`${subject(c.message)} · ${short(c.oid)}`} section="repos" crumbs={[{ label: "Repositories", href: "/repos" }, { label: name, href: repoPath(name) }, { label: "Commits", href: `${repoPath(name)}/commits` }, { label: short(c.oid) }]}>
   <div class="stack-lg">
     <div class="stack">
       <h1>{subject(c.message) || "(no message)"}</h1>

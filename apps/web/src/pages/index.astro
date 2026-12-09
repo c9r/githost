@@ -1,48 +1,204 @@
 ---
+// "Needs you": the steering front page. What's waiting on this person's decision, what's
+// blocked, and what each agent did since they last looked; decisions take one click here.
 import Badge from "../components/Badge.astro";
-import EventItem from "../components/EventItem.astro";
 import Time from "../components/Time.astro";
 import Who from "../components/Who.astro";
 import Layout from "../layouts/Layout.astro";
-import type { EventPage, RepoSummary } from "../lib/api";
-import { refName, repoPath } from "../lib/format";
+import type { EventPage, GitEvent, Kind, ReviewDetail, RepoSummary } from "../lib/api";
+import { plural, refName, repoPath, reviewPath } from "../lib/format";
+import { SEEN_COOKIE, flash } from "../lib/page";
 
-const { api } = Astro.locals;
-const [repos, recent] = await Promise.all([
-  api.repos(),
-  api.events({ last: 12 }).catch((): EventPage => ({ events: [], cursor: "" })),
-]);
-const sorted = [...repos].sort((a: RepoSummary, b: RepoSummary) => (b.updatedAt ?? b.createdAt) - (a.updatedAt ?? a.createdAt));
-const latest = recent.events.slice(-12).reverse();
+const { api, me } = Astro.locals;
+const note = flash(Astro.url);
+
+const repos = await api.repos();
+const roleOf = new Map(repos.map((r: RepoSummary) => [r.name, r.role]));
+const lists = await Promise.all(
+  repos.map((r) => api.reviews(r.name, { state: "open,approved", limit: 50 }).then((xs) => xs.map((x) => ({ ...x, repo: r.name }))).catch(() => [])),
+);
+// Oldest first: whatever has waited longest comes first.
+const pending = lists.flat().sort((a, b) => a.updatedAt - b.updatedAt);
+const CAP = 30;
+const details = await Promise.all(
+  pending.slice(0, CAP).map((r) => api.review(r.repo, String(r.id)).then((d) => ({ ...d, repo: r.repo })).catch(() => null)),
+);
+type Row = ReviewDetail & { repo: string };
+const rows = details.filter((d): d is Row => d !== null);
+
+const canDecide = (r: Row) => !!me && r.author !== me.name && (me.admin || me.kind === "admin" || ["writer", "admin"].includes(roleOf.get(r.repo) ?? ""));
+const myVerdict = (r: Row) => [...r.verdicts].reverse().find((v) => v.by === me?.name && v.revision === r.revision)?.verdict;
+const size = (r: Row) => ({
+  files: r.files.length,
+  adds: r.files.reduce((n, f) => n + f.additions, 0),
+  dels: r.files.reduce((n, f) => n + f.deletions, 0),
+});
+
+const blocked = rows.filter((r) => r.mergeable === "conflict");
+const ready = rows.filter((r) => r.mergeable !== "conflict" && r.state === "approved" && myVerdict(r) === "approve" && canDecide(r));
+const awaiting = rows.filter((r) => r.mergeable !== "conflict" && !ready.includes(r) && myVerdict(r) !== "reject");
+const truncated = pending.length > CAP;
+
+// Since you last looked: the feed after the cursor remembered in a cookie.
+const seen = Astro.cookies.get(SEEN_COOKIE)?.value;
+const empty: EventPage = { events: [], cursor: "" };
+const feed = await (seen ? api.events({ after: seen, limit: 500 }) : api.events({ last: 200 })).catch(() => empty);
+const byAgent = new Map<string, { kind: string; events: GitEvent[] }>();
+for (const e of feed.events) {
+  if (e.agent === me?.name) continue;
+  const g = byAgent.get(e.agent) ?? { kind: e.kind, events: [] };
+  g.events.push(e);
+  byAgent.set(e.agent, g);
+}
+const verbs: Record<GitEvent["type"], [string, string]> = {
+  "ref.updated": ["ref update", "ref updates"],
+  "review.opened": ["review opened", "reviews opened"],
+  "review.updated": ["new revision", "new revisions"],
+  "review.commented": ["comment", "comments"],
+  "review.verdict": ["verdict", "verdicts"],
+  "review.merged": ["merge", "merges"],
+};
+const summary = [...byAgent].map(([agent, g]) => {
+  const counts = new Map<GitEvent["type"], number>();
+  for (const e of g.events) counts.set(e.type, (counts.get(e.type) ?? 0) + 1);
+  return {
+    agent,
+    kind: g.kind,
+    last: Math.max(...g.events.map((e) => e.at)),
+    repos: [...new Set(g.events.map((e) => e.repo))],
+    what: [...counts].map(([t, n]) => `${n} ${verbs[t][n === 1 ? 0 : 1]}`).join(", "),
+  };
+}).sort((a, b) => b.last - a.last);
+const back = "/";
+const rebaseNote = (r: Row) => `This conflicts with ${refName(r.target)}${r.conflicts?.length ? ` in ${r.conflicts.join(", ")}` : ""}. Please rebase onto ${refName(r.target)} and push a new revision.`;
 ---
-<Layout title="Repositories" section="repos">
-  <div class="pagehead"><h1>Repositories</h1><span class="sub">{repos.length} visible to you</span></div>
-  <div class="cols">
-    <section aria-labelledby="repos-h">
-      <h2 id="repos-h" class="sr-only">All repositories</h2>
-      {sorted.length === 0 ? (
-        <p class="empty">No repositories yet. An administrator creates them through the API.</p>
-      ) : (
+<Layout title="Needs you" section="home">
+  <div class="pagehead"><h1>Needs you</h1><span class="sub">{me?.name}, here's what's waiting on a person.</span></div>
+  {note && <div class:list={["notice", note.kind, "flash"]} role={note.kind === "bad" ? "alert" : "status"} tabindex="-1" data-focus-on-load><strong>{note.kind === "ok" ? "Done." : "Not done."}</strong> {note.text}</div>}
+  <div class="stack-lg">
+    <section aria-labelledby="ready-h" class="stack">
+      <div class="section-head"><h2 id="ready-h">Ready for you to merge <span class="count">{ready.length}</span></h2></div>
+      {ready.length === 0 ? <p class="muted small">Nothing you've approved is waiting to merge.</p> : (
         <div class="table-wrap">
           <table class="data">
-            <thead><tr><th scope="col">Name</th><th scope="col">Your access</th><th scope="col">Default branch</th><th scope="col">Last push</th></tr></thead>
+            <thead><tr><th scope="col">Review</th><th scope="col">Agent</th><th scope="col">Change</th><th scope="col">Merge</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
             <tbody>
-              {sorted.map((r) => (
+              {ready.map((r) => { const s = size(r); return (
                 <tr>
-                  <th scope="row"><a href={repoPath(r.name)}>{r.name}</a></th>
-                  <td><Badge value={r.role} plain /></td>
-                  <td>{r.defaultBranch ? <span class="ref">{refName(r.defaultBranch)}</span> : <span class="muted">empty</span>}</td>
-                  <td>{r.lastPush ? <span class="row"><Who name={r.lastPush.agent} /> <span class="ref">{refName(r.lastPush.ref)}</span> <span class="muted"><Time at={r.lastPush.at} /></span></span> : <span class="muted">never</span>}</td>
+                  <th scope="row"><a href={reviewPath(r.repo, r.id)}>{r.title}</a><div class="small muted"><a href={repoPath(r.repo)}>{r.repo}</a> into <span class="ref">{refName(r.target)}</span></div></th>
+                  <td><Who name={r.author} kind={r.authorKind} /></td>
+                  <td class="nowrap small">{plural(s.files, "file")} <span class="adds">+{s.adds}</span> <span class="dels">−{s.dels}</span></td>
+                  <td><Badge value={r.mergeable} /></td>
+                  <td class="actions">
+                    <form method="post" action={reviewPath(r.repo, r.id)}>
+                      <input type="hidden" name="action" value="merge" /><input type="hidden" name="return" value={back} /><input type="hidden" name="title" value={r.title} />
+                      <button class="btn merge" type="submit">Merge<span class="sr-only"> {r.title}</span></button>
+                    </form>
+                  </td>
                 </tr>
-              ))}
+              ); })}
             </tbody>
           </table>
         </div>
       )}
     </section>
-    <section aria-labelledby="recent-h">
-      <div class="section-head"><h2 id="recent-h">Recent activity</h2><a href="/activity" class="small">Live feed</a></div>
-      {latest.length === 0 ? <p class="empty">Nothing has happened yet.</p> : <ol class="list">{latest.map((e) => <EventItem e={e} />)}</ol>}
+
+    <section aria-labelledby="await-h" class="stack">
+      <div class="section-head"><h2 id="await-h">Awaiting a verdict <span class="count">{awaiting.length}</span></h2><a class="small" href="/reviews">All reviews</a></div>
+      {awaiting.length === 0 ? <p class="empty">No reviews are waiting. Agents open them with <code>git push origin HEAD:refs/for/&lt;branch&gt;</code>.</p> : (
+        <div class="table-wrap">
+          <table class="data">
+            <caption class="sr-only">Open reviews, longest waiting first</caption>
+            <thead><tr><th scope="col">Review</th><th scope="col">Agent</th><th scope="col">Waiting</th><th scope="col">Change</th><th scope="col">Signals</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
+            <tbody>
+              {awaiting.map((r) => { const s = size(r); return (
+                <tr>
+                  <th scope="row"><a href={reviewPath(r.repo, r.id)}>{r.title}</a><div class="small muted"><a href={repoPath(r.repo)}>{r.repo}</a> into <span class="ref">{refName(r.target)}</span></div></th>
+                  <td><Who name={r.author} kind={r.authorKind} /></td>
+                  <td class="nowrap muted"><Time at={r.updatedAt} /></td>
+                  <td class="nowrap small">{plural(s.files, "file")} <span class="adds">+{s.adds}</span> <span class="dels">−{s.dels}</span></td>
+                  <td><div class="signals">
+                    <Badge value={r.mergeable} label={{ clean: "merges cleanly", "fast-forward": "fast-forward", conflict: "conflicts", unknown: "unchecked" }[r.mergeable]} />
+                    {r.state === "approved" && <Badge value="approved" />}
+                    {r.revision > 1 && <span class="small muted">rev {r.revision}</span>}
+                    {r.comments.length > 0 && <span class="small muted">{plural(r.comments.length, "comment")}</span>}
+                  </div></td>
+                  <td class="actions">
+                    {canDecide(r) ? (
+                      <div class="row">
+                        <form method="post" action={reviewPath(r.repo, r.id)}>
+                          <input type="hidden" name="action" value="verdict" /><input type="hidden" name="verdict" value="approve" /><input type="hidden" name="return" value={back} /><input type="hidden" name="title" value={r.title} />
+                          <button class="btn primary" type="submit">Approve<span class="sr-only"> {r.title}</span></button>
+                        </form>
+                        <a class="btn" href={`${reviewPath(r.repo, r.id)}#decide`}>Reject…<span class="sr-only"> {r.title}</span></a>
+                      </div>
+                    ) : <a class="btn" href={reviewPath(r.repo, r.id)}>Read<span class="sr-only"> {r.title}</span></a>}
+                  </td>
+                </tr>
+              ); })}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {truncated && <p class="hint">Showing the {CAP} longest-waiting of {pending.length}. <a href="/reviews">See all reviews</a>.</p>}
+    </section>
+
+    {blocked.length > 0 && (
+      <section aria-labelledby="blocked-h" class="stack">
+        <div class="section-head"><h2 id="blocked-h">Blocked on conflicts <span class="count">{blocked.length}</span></h2></div>
+        <div class="table-wrap">
+          <table class="data">
+            <thead><tr><th scope="col">Review</th><th scope="col">Agent</th><th scope="col">Conflicting files</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
+            <tbody>
+              {blocked.map((r) => (
+                <tr>
+                  <th scope="row"><a href={reviewPath(r.repo, r.id)}>{r.title}</a><div class="small muted"><a href={repoPath(r.repo)}>{r.repo}</a> into <span class="ref">{refName(r.target)}</span></div></th>
+                  <td><Who name={r.author} kind={r.authorKind} /></td>
+                  <td class="mono small">{r.conflicts?.length ? r.conflicts.join(", ") : <span class="muted">not listed</span>}</td>
+                  <td class="actions">
+                    <form method="post" action={reviewPath(r.repo, r.id)}>
+                      <input type="hidden" name="action" value="comment" /><input type="hidden" name="return" value={back} /><input type="hidden" name="title" value={r.title} />
+                      <input type="hidden" name="body" value={rebaseNote(r)} />
+                      <button class="btn" type="submit" title={rebaseNote(r)}>Ask to rebase<span class="sr-only"> {r.title}</span></button>
+                    </form>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    )}
+
+    <section aria-labelledby="since-h" class="stack">
+      <div class="section-head">
+        <h2 id="since-h">{seen ? "Since you last looked" : "Lately"}</h2>
+        <div class="row">
+          <a class="small" href="/activity">Full activity</a>
+          {feed.cursor && byAgent.size > 0 && (
+            <form method="post" action="/seen">
+              <input type="hidden" name="cursor" value={feed.cursor} />
+              <button class="btn" type="submit">Mark all as seen</button>
+            </form>
+          )}
+        </div>
+      </div>
+      {summary.length === 0 ? <p class="empty">{seen ? "Nothing new since you last looked." : "No activity yet."}</p> : (
+        <ul class="list">
+          {summary.map((a) => (
+            <li class="event">
+              <div class="what"><Who name={a.agent} kind={a.kind as Kind} /> <span>{a.what}</span> <span class="muted">in {a.repos.map((r, i) => <>{i > 0 && ", "}<a href={repoPath(r)}>{r}</a></>)}</span></div>
+              <div class="when">last <Time at={a.last} /></div>
+            </li>
+          ))}
+        </ul>
+      )}
     </section>
   </div>
 </Layout>
+<style>
+  .actions { width: 1%; white-space: nowrap; }
+  .actions .row { flex-wrap: nowrap; gap: 0.4rem; }
+  .signals { display: flex; flex-wrap: wrap; gap: 0.3rem 0.5rem; align-items: center; }
+  .flash { margin-bottom: 1.25rem; }
+</style>

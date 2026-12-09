@@ -20,3 +20,6 @@ export function flash(url: URL): { kind: "ok" | "bad"; text: string } | null {
   if (ok) return { kind: "ok", text: ok };
   return null;
 }
+
+/** Remembers, per browser, the event cursor up to which the person has looked. */
+export const SEEN_COOKIE = "githost_seen";
