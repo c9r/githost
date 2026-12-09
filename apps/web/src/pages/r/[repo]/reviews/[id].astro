@@ -63,6 +63,14 @@ const data = await load(Astro, () => Promise.all([api.review(name, id), api.repo
 if (data instanceof Response) return data;
 const [r, repo] = data;
 const note = flash(Astro.url);
+// Once merged, target..head is empty; show what the review changed, from the base it was last
+// reviewed against (one bounded call).
+const lastBase = r.revisions.at(-1)?.base ?? r.base;
+const files = r.state === "merged" && r.files.length === 0 && lastBase
+  ? await api.compare(name, { base: lastBase, head: r.head }).then((c) => c.files).catch(() => r.files)
+  : r.files;
+const conflicted = r.mergeable === "conflict" && r.state !== "merged";
+const rebaseNote = `This conflicts with ${refName(r.target)}${r.conflicts?.length ? ` in ${r.conflicts.join(", ")}` : ""}. Please rebase onto ${refName(r.target)} and push a new revision.`;
 
 const current = r.verdicts.filter((v) => v.revision === r.revision);
 const latestBy = new Map(current.map((v) => [v.by, v]));
@@ -97,7 +105,10 @@ const lineComments = r.comments.filter((c) => c.path);
       <div class="row"><h1>{r.title}</h1><span class="muted">#{r.id}</span></div>
       <p class="row">
         <Badge value={r.state} />
-        <span><Who name={r.author} kind={r.authorKind} showKind /> wants to move <span class="ref">{refName(r.target)}</span> to <Oid oid={r.head} href={commitPath(name, r.head)} /></span>
+        {r.state === "merged"
+          ? <span><Who name={r.author} kind={r.authorKind} showKind />'s change is in <span class="ref">{refName(r.target)}</span>, merged by <Who name={r.mergedBy ?? "unknown"} /> as <Oid oid={r.mergedOid} href={r.mergedOid ? commitPath(name, r.mergedOid) : undefined} /></span>
+          : <span><Who name={r.author} kind={r.authorKind} showKind /> wants to move <span class="ref">{refName(r.target)}</span> to <Oid oid={r.head} href={commitPath(name, r.head)} /></span>}
+        {conflicted && <Badge value="conflict" label={`conflicts${r.conflicts?.length ? ` in ${r.conflicts.join(", ")}` : ""}`} />}
         <span class="muted">revision {r.revision} · opened <Time at={r.createdAt} /> · updated <Time at={r.updatedAt} /></span>
       </p>
       {r.state !== "merged" && (
@@ -107,6 +118,14 @@ const lineComments = r.comments.filter((c) => c.path);
               <input type="hidden" name="action" value="merge" />
               <button class="btn merge" type="submit">Merge into {refName(r.target)}</button>
             </form>
+          ) : conflicted ? (
+            <>
+              <form method="post">
+                <input type="hidden" name="action" value="comment" /><input type="hidden" name="body" value={rebaseNote} />
+                <button class="btn primary" type="submit" title={rebaseNote}>Ask {r.author} to rebase</button>
+              </form>
+              {canDecide && <a class="btn" href="#decide">Reject…</a>}
+            </>
           ) : canDecide && !iApproved ? (
             <>
               <form method="post">
@@ -117,12 +136,12 @@ const lineComments = r.comments.filter((c) => c.path);
             </>
           ) : null}
           <a class="btn" href="#comment-h">Comment…</a>
-          <span class="hint">{canMerge ? `You approved revision ${r.revision}; merging updates ${refName(r.target)} as you.` : canDecide && !iApproved ? "Or comment to redirect the author." : whyNoMerge}</span>
+          <span class="hint">{conflicted ? `It can't merge until the author rebases onto ${refName(r.target)}.` : canMerge ? `You approved revision ${r.revision}; merging updates ${refName(r.target)} as you.` : canDecide && !iApproved ? "Or comment to redirect the author." : whyNoMerge}</span>
         </div>
       )}
       {note && <div class:list={["notice", note.kind]} role={note.kind === "bad" ? "alert" : "status"} tabindex="-1" data-focus-on-load><strong>{note.kind === "ok" ? "Done." : "Not done."}</strong> {note.text}</div>}
       <nav aria-label="Sections of this review" class="small">
-        <a href="#conversation">Conversation</a> · <a href="#commits">{plural(r.commits.length, "commit")}</a> · <a href="#changes">{plural(r.files.length, "changed file")}</a> · <a href="#decide">Decide</a>
+        <a href="#conversation">Conversation</a> · <a href="#commits">{plural(r.commits.length, "commit")}</a> · <a href="#changes">{plural(files.length, "changed file")}</a> · <a href="#decide">Decide</a>
       </nav>
     </header>
 
@@ -179,12 +198,12 @@ const lineComments = r.comments.filter((c) => c.path);
 
         <section id="commits" aria-labelledby="commits-h" class="stack">
           <h2 id="commits-h">Commits</h2>
-          {r.commits.length === 0 ? <p class="empty">No commits beyond the target.</p> : <CommitTable repo={name} commits={r.commits} caption={`Commits on the review not yet on ${refName(r.target)}`} />}
+          {r.commits.length === 0 ? <p class="empty">{r.state === "merged" ? <>Merged: its commits are in the history of <span class="ref">{refName(r.target)}</span>.</> : "No commits beyond the target."}</p> : <CommitTable repo={name} commits={r.commits} caption={`Commits on the review not yet on ${refName(r.target)}`} />}
         </section>
 
         <section id="changes" aria-labelledby="changes-h" class="stack">
           <h2 id="changes-h">Changes</h2>
-          {r.files.length === 0 ? <p class="empty">No file changes.</p> : <Diff files={r.files} comments={lineComments} />}
+          {files.length === 0 ? <p class="empty">No file changes.</p> : <Diff files={files} comments={lineComments} />}
         </section>
       </div>
 

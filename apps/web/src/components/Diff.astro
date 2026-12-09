@@ -48,7 +48,7 @@ const status = { added: "added", modified: "modified", deleted: "deleted", renam
                       <td>{l.text}</td>
                     </tr>
                     {notesFor(f.path, l.new).map((c) => (
-                      <tr class="note"><td colspan="4"><Who name={c.author} kind={c.authorKind} /> <span class="muted">on line {c.line}, <Time at={c.at} /></span><p class="prose">{c.body}</p></td></tr>
+                      <tr class="note"><td colspan="4"><div><Who name={c.author} kind={c.authorKind} /> <span class="muted">on line {c.line}, <Time at={c.at} /></span><p class="prose">{c.body}</p></div></td></tr>
                     ))}
                   </>
                 ),

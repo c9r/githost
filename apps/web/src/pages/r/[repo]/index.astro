@@ -5,7 +5,7 @@ import Oid from "../../../components/Oid.astro";
 import RepoTabs from "../../../components/RepoTabs.astro";
 import Who from "../../../components/Who.astro";
 import Layout from "../../../layouts/Layout.astro";
-import { commitPath, refName, repoPath, treePath } from "../../../lib/format";
+import { cloneUrl, commitPath, refName, repoPath, treePath } from "../../../lib/format";
 import { load } from "../../../lib/page";
 
 const name = Astro.params.repo!;
@@ -15,6 +15,7 @@ if (data instanceof Response) return data;
 const [repo, refs, log, reviews] = data;
 const branches = refs.filter((r) => r.name.startsWith("refs/heads/"));
 const tags = refs.filter((r) => r.name.startsWith("refs/tags/"));
+const url = cloneUrl(repo.url, Astro.url.origin);
 const sortedGrants = [...repo.grants].sort((a, b) => (a.role === b.role ? a.name.localeCompare(b.name) : a.role === "writer" ? -1 : 1));
 ---
 <Layout title={repo.name} section="repos" crumbs={[{ label: "Repositories", href: "/repos" }, { label: repo.name }]}>
@@ -24,8 +25,8 @@ const sortedGrants = [...repo.grants].sort((a, b) => (a.role === b.role ? a.name
     <div class="stack-lg">
       <section aria-labelledby="branches-h">
         <div class="section-head"><h2 id="branches-h">Branches <span class="count">{branches.length}</span></h2></div>
-        {branches.length === 0 ? <p class="empty">No branches yet. Push to <code>{repo.url}</code> to create one.</p> : (
-          <div class="table-wrap">
+        {branches.length === 0 ? <div class="empty stack"><p>No branches yet. A writer creates the first one by pushing:</p><pre class="cmd"><code>git push {url} HEAD:main</code></pre></div> : (
+          <div class="table-wrap cards">
             <table class="data">
               <thead><tr><th scope="col">Branch</th><th scope="col">Tip</th><th scope="col">Protection</th><th scope="col"><span class="sr-only">Links</span></th></tr></thead>
               <tbody>
@@ -51,7 +52,7 @@ const sortedGrants = [...repo.grants].sort((a, b) => (a.role === b.role ? a.name
       <section class="panel panel-pad stack" aria-labelledby="about-h">
         <h2 id="about-h">About</h2>
         <dl class="facts">
-          <dt>Clone</dt><dd><code>{repo.url}</code></dd>
+          <dt>Clone</dt><dd><code>{url}</code></dd>
           <dt>Default</dt><dd>{repo.defaultBranch ? <span class="ref">{refName(repo.defaultBranch)}</span> : "none yet"}</dd>
           <dt>Protected</dt><dd>{repo.protected.length ? repo.protected.map((p) => <span class="ref">{p}</span>) : "nothing"}</dd>
           <dt>Tags</dt><dd>{tags.length}</dd>

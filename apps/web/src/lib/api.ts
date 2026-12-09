@@ -236,6 +236,8 @@ export function api(session?: string | null, budget?: Budget) {
     /** Reviews across every repository the caller reads: one page (limit ≤ 100), `cursor` for the next. */
     reviewIndex: (q: { state?: string; order?: "recent" | "waiting"; limit?: number; after?: string; repo?: string } = {}) =>
       call<ReviewPage>("GET", "/reviews", q),
+    compare: (r: string, q: { base: string; head: string }) =>
+      call<{ base: string; head: string; mergeBase: string | null; files: DiffFile[] }>("GET", `${repo(r)}/compare`, q),
     review: (r: string, id: string) => call<ReviewDetail>("GET", `${repo(r)}/reviews/${seg(id)}`),
     comment: (r: string, id: string, c: { body: string; path?: string; line?: number }) =>
       call<Comment>("POST", `${repo(r)}/reviews/${seg(id)}/comments`, undefined, c),

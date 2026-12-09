@@ -23,6 +23,7 @@ const args = process.argv.slice(2);
 const opt = (k) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : undefined; };
 const flag = (k) => args.includes(k);
 const CHECK = flag("--check");
+const PREPARE = flag("--prepare");
 const ONLY = opt("--only")?.split(",");
 const THEMES = ["light", "dark"];
 const WIDTHS = [1440, 390];
@@ -71,7 +72,7 @@ function shots(s) {
   ];
 }
 
-if (!CHECK && !commandExists("ap-shoot")) {
+if (!CHECK && !PREPARE && !commandExists("ap-shoot")) {
   console.log("ap-shoot is not on PATH; nothing shot. The shot list (review ids come from the seed):\n");
   for (const s of shots({ human: "<human>", reviews: new Proxy({}, { get: (_, k) => `<${String(k)}>` }), commits: new Proxy({}, { get: (_, k) => `<${String(k)}>` }) }))
     console.log(`${s.id.padEnd(22)} ${s.path}${s.auth === false ? "   (signed out)" : ""}`);
@@ -92,7 +93,7 @@ try {
     const port = await freePort();
     BASE = `http://127.0.0.1:${port}`;
     server = spawn(process.execPath, [join(root, "scripts/serve.mjs")], { cwd: root, env: { ...process.env, PORT: String(port), ACCEPTANCE_TOKEN: TOKEN }, stdio: ["ignore", "pipe", "pipe"] });
-    server.stderr.resume();
+    server.stderr.pipe(process.stderr);
     await new Promise((ok, bad) => {
       createInterface({ input: server.stdout }).on("line", (l) => l.includes("ready") && ok());
       server.on("exit", (c) => bad(new Error(`serve exited (${c})`)));
@@ -119,7 +120,18 @@ try {
     if (res.status !== want) { bad++; console.error(`FAIL ${s.id}: ${s.path} -> ${res.status}, expected ${want}`); }
     else if (CHECK) console.error(`ok   ${s.id}`);
   }
-  if (CHECK) { console.error(bad ? `${bad} of ${list.length} failed` : `all ${list.length} pages answer as expected`); process.exitCode = bad ? 1 : 0; }
+  if (PREPARE) {
+    // For a screenshot tool driven from outside (the program's MCP browser): write the plan and
+    // the README, then keep the host up until this process is stopped.
+    mkdirSync(out, { recursive: true });
+    const plan = { base: BASE, cookie, out, shots: list.flatMap((s) => THEMES.flatMap((theme) => WIDTHS.map((width) => ({ id: s.id, url: BASE + s.path, auth: s.auth !== false, dark: theme === "dark", width, file: join(out, `${s.id}.${theme}.${width}.png`) })))) };
+    // The plan holds a session cookie: keep it out of the repository.
+    const planFile = join(tmpdir(), `githost-shots-plan-${process.pid}.json`);
+    writeFileSync(planFile, JSON.stringify(plan, null, 2));
+    writeReadme(out, list, sha, dirty);
+    console.log(`PREPARED ${planFile} (${plan.shots.length} shots); serving ${BASE} until stopped`);
+    if (server) await new Promise(() => {});
+  } else if (CHECK) { console.error(bad ? `${bad} of ${list.length} failed` : `all ${list.length} pages answer as expected`); process.exitCode = bad ? 1 : 0; }
   else {
     mkdirSync(out, { recursive: true });
     for (const s of list) for (const theme of THEMES) for (const width of WIDTHS) {

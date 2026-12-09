@@ -19,7 +19,7 @@ const groups = [
       <section aria-labelledby={`${g.id}-h`} class="stack">
         <h2 id={`${g.id}-h`}>{g.title} <span class="count">{g.list.length}</span></h2>
         {g.list.length === 0 ? <p class="empty">None.</p> : (
-          <div class="table-wrap">
+          <div class="table-wrap cards">
             <table class="data">
               <thead><tr><th scope="col">Name</th><th scope="col">Repositories</th></tr></thead>
               <tbody>

@@ -78,7 +78,7 @@ const label: Record<string, string> = {
         {counts.size === 0 ? <p class="muted">Nothing recorded yet.</p> : (
           <dl class="facts">{[...counts].map(([t, n]) => <><dt>{label[t] ?? t}</dt><dd>{n}</dd></>)}</dl>
         )}
-        <p class="hint">Over the latest {feed.events.length} events.</p>
+        <p class="hint">Over the latest {feed.events.length === 1 ? "event" : `${feed.events.length} events`}.</p>
       </section>
       {(isAdmin || isSelf) && (
         <section id="credentials" class="panel panel-pad stack" aria-labelledby="cred-h">
