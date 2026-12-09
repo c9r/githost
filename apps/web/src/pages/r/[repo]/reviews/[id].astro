@@ -46,7 +46,7 @@ if (Astro.request.method === "POST") {
     if (e.status === 403) msg = `You aren't allowed to do that here (${e.message}).`;
     if (e.status === 409 && Array.isArray(e.body.conflicts)) msg = `The merge conflicts in ${(e.body.conflicts as string[]).join(", ")}. Ask the author to rebase onto the target.`;
     if (e.status === 409 && e.message === "stale") msg = "The target branch moved while merging. Try again.";
-    return Astro.redirect(`${here}?${new URLSearchParams({ failed: msg })}#decide`, 303);
+    return Astro.redirect(`${here}?${new URLSearchParams({ failed: msg })}`, 303);
   }
   return Astro.redirect(`${here}?${new URLSearchParams({ done })}`, 303);
 }
@@ -92,7 +92,7 @@ const lineComments = r.comments.filter((c) => c.path);
         <span><Who name={r.author} kind={r.authorKind} showKind /> wants to move <span class="ref">{refName(r.target)}</span> to <Oid oid={r.head} href={commitPath(name, r.head)} /></span>
         <span class="muted">revision {r.revision} · opened <Time at={r.createdAt} /> · updated <Time at={r.updatedAt} /></span>
       </p>
-      {note && <div class:list={["notice", note.kind]} role={note.kind === "bad" ? "alert" : "status"}><strong>{note.kind === "ok" ? "Done." : "Not done."}</strong> {note.text}</div>}
+      {note && <div class:list={["notice", note.kind]} role={note.kind === "bad" ? "alert" : "status"} tabindex="-1" data-focus-on-load><strong>{note.kind === "ok" ? "Done." : "Not done."}</strong> {note.text}</div>}
       <nav aria-label="Sections of this review" class="small">
         <a href="#conversation">Conversation</a> · <a href="#commits">{plural(r.commits.length, "commit")}</a> · <a href="#changes">{plural(r.files.length, "changed file")}</a> · <a href="#decide">Decide</a>
       </nav>

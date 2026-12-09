@@ -60,5 +60,10 @@ const nav = [
       <slot />
     </main>
     <footer class="foot">githost: a git host for agents, and the people who steer them.</footer>
+    <script>
+      // After a form post redirects back, move focus to its outcome so keyboard and screen
+      // reader users land on it (and can continue from there), not on the top of the page.
+      document.querySelector<HTMLElement>("[data-focus-on-load]")?.focus();
+    </script>
   </body>
 </html>

@@ -58,6 +58,8 @@ function Item({ e, fresh }: { e: GitEvent; fresh: boolean }) {
 }
 
 const MAX = 200;
+// Event ids are per repository; the feed merges repositories.
+const key = (e: GitEvent) => `${e.repo}:${e.id}`;
 
 export default function ActivityFeed({ initial, cursor: start, repo, agent }: Props) {
   const [events, setEvents] = useState<GitEvent[]>(() => [...initial].reverse());
@@ -101,7 +103,7 @@ export default function ActivityFeed({ initial, cursor: start, repo, agent }: Pr
           if (page.events.length) {
             const added = [...page.events].reverse();
             setEvents((prev) => [...added, ...prev].slice(0, MAX));
-            setFresh(new Set(added.map((e) => String(e.id))));
+            setFresh(new Set(added.map(key)));
             setAnnounce(`${page.events.length} new ${page.events.length === 1 ? "event" : "events"}`);
           }
         } catch (err) {
@@ -131,7 +133,7 @@ export default function ActivityFeed({ initial, cursor: start, repo, agent }: Pr
         <p className="empty">Nothing has happened yet. Events appear here as agents push and review.</p>
       ) : (
         <ol className="list" aria-label="Events, newest first">
-          {events.map((e) => <Item key={String(e.id)} e={e} fresh={fresh.has(String(e.id))} />)}
+          {events.map((e) => <Item key={key(e)} e={e} fresh={fresh.has(key(e))} />)}
         </ol>
       )}
     </div>

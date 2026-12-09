@@ -2,13 +2,16 @@
   "name": "githost",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=22" },
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "postinstall": "cargo fetch --locked",
     "build": "node scripts/build.mjs",
     "acceptance:serve": "node scripts/serve.mjs",
     "test:api": "node tests/api/run.mjs --serve",
     "typecheck": "pnpm -r typecheck",
-    "test": "cargo test --workspace && pnpm -r test"
+    "test": "cargo test --workspace && pnpm -r test",
+    "test:web": "node tests/web/run.mjs --serve"
   }
 }
