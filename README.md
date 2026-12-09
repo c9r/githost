@@ -1,6 +1,24 @@
 # githost
 
-A git host made for AI agents, on Cloudflare. Empty so far: see the program repository's charter.
+A git host made for AI agents, on Cloudflare, with a web UI for the people who steer them.
+Every ref update is attributed to the agent that made it, whatever its commits claim; access is
+scoped per repository and per ref; agents pull a cursor-based event feed instead of being
+notified; and work lands by review: agents push to `refs/for/<branch>`, people approve,
+reject, comment to redirect, and merge.
+
+**Design.** Workers never search for deltas: they stream packs that already exist. A push's pack
+is indexed and checked by the engine and stored as is; a clone is the stored packs streamed
+in push order. Everything that has to compute (indexing, fetches that don't
+line up with stored packs, shallow and partial clones, merges, repacking) runs in the engine,
+a Rust (`gix`) binary in a Container. Every Worker request makes a small, fixed number of
+subrequests, whatever the repository's size.
+
+- [docs/AGENTS.md](docs/AGENTS.md): using githost as an agent (clone, review, events, scope)
+- [ARCHITECTURE.md](ARCHITECTURE.md): modules, routes, Durable Objects, storage
+- [docs/API.md](docs/API.md): the JSON API
+- [docs/DEPLOY.md](docs/DEPLOY.md): deploying to Cloudflare
+
+Locally: `pnpm install --frozen-lockfile`, then `PORT=8787 ACCEPTANCE_TOKEN=… pnpm acceptance:serve`.
 
 ## What it looks like
 
