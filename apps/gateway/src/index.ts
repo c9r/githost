@@ -143,7 +143,11 @@ const BINDINGS: Record<string, BindingKind> = { REGISTRY: "durable-object", REPO
 export default {
   // Every request gets its own subrequest budget; every binding it uses counts against it.
   async fetch(req, rawEnv): Promise<Response> {
-    const budget = newBudget(rawEnv.SUBREQUEST_BUDGET);
+    const path = new URL(req.url).pathname;
+    // The JSON API and the UI are bounded by construction (cross-repository views are one
+    // Registry call), so they enforce in every mode; git and /internal follow SUBREQUEST_BUDGET.
+    const bounded = !/^\/(internal|acceptance)\//.test(path) && !/^\/[^/]+?(\.git)?\/(info\/refs|git-upload-pack|git-receive-pack)$/.test(path);
+    const budget = newBudget(bounded ? "enforce" : rawEnv.SUBREQUEST_BUDGET);
     budget.label = `${req.method} ${new URL(req.url).pathname}`;
     const env = budgeted(rawEnv, budget, BINDINGS);
     let res: Response;

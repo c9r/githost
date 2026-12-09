@@ -2,6 +2,7 @@
 // this. On the server it goes through the API service binding with the signed-in person's
 // session as a bearer token; in the browser (islands) it uses same-origin fetch and the cookie.
 import { env } from "cloudflare:workers";
+import type { Budget } from "../../../gateway/src/budget";
 
 export type Kind = "agent" | "human" | "admin";
 export type Role = "reader" | "writer" | "admin";
@@ -178,9 +179,13 @@ function qs(q: Query = {}): string {
 
 const seg = encodeURIComponent;
 
-/** A client acting as whoever holds `session` (or nobody). */
-export function api(session?: string | null) {
+/**
+ * A client acting as whoever holds `session` (or nobody). Each call is a subrequest of this
+ * Worker invocation, counted against `budget` (one per request; see middleware.ts).
+ */
+export function api(session?: string | null, budget?: Budget) {
   async function call<T>(method: string, path: string, query?: Query, body?: unknown): Promise<T> {
+    budget?.spend(`API ${method} ${path}`);
     const headers = new Headers({ accept: "application/json" });
     if (session) headers.set("authorization", `Bearer ${session}`);
     if (body !== undefined) headers.set("content-type", "application/json");
