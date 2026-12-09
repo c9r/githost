@@ -5,39 +5,47 @@ import Badge from "../components/Badge.astro";
 import Time from "../components/Time.astro";
 import Who from "../components/Who.astro";
 import Layout from "../layouts/Layout.astro";
-import type { EventPage, GitEvent, Kind, ReviewDetail, RepoSummary } from "../lib/api";
+import type { EventPage, GitEvent, IndexedReview, Kind, ReviewDetail } from "../lib/api";
 import { plural, refName, repoPath, reviewPath } from "../lib/format";
 import { SEEN_COOKIE, flash } from "../lib/page";
 
 const { api, me } = Astro.locals;
 const note = flash(Astro.url);
 
-const repos = await api.repos();
-const roleOf = new Map(repos.map((r: RepoSummary) => [r.name, r.role]));
-const lists = await Promise.all(
-  repos.map((r) => api.reviews(r.name, { state: "open,approved", limit: 50 }).then((xs) => xs.map((x) => ({ ...x, repo: r.name }))).catch(() => [])),
-);
-// Oldest first: whatever has waited longest comes first.
-const pending = lists.flat().sort((a, b) => a.updatedAt - b.updatedAt);
+// One call: the cross-repository review index, longest waiting first, capped.
 const CAP = 30;
-const details = await Promise.all(
-  pending.slice(0, CAP).map((r) => api.review(r.repo, String(r.id)).then((d) => ({ ...d, repo: r.repo })).catch(() => null)),
+const page = await api.reviewIndex({ state: "open,approved", order: "waiting", limit: CAP });
+const pending = page.reviews;
+// Mergeability and size are indexed once a review page computed them. Check a few unknown
+// ones here (a fixed number, so the page's cost doesn't grow with the backlog).
+const CHECK = 3;
+const checked = new Map(
+  (
+    await Promise.all(
+      pending
+        .filter((r) => r.mergeable === "unknown" || !r.size)
+        .slice(0, CHECK)
+        .map((r) => api.review(r.repo, String(r.id)).then((d) => [`${r.repo}/${r.id}`, d] as const).catch(() => null)),
+    )
+  ).filter((x): x is readonly [string, ReviewDetail] => x !== null),
 );
-type Row = ReviewDetail & { repo: string };
-const rows = details.filter((d): d is Row => d !== null);
+type Row = IndexedReview;
+const rows: Row[] = pending.map((r) => {
+  const d = checked.get(`${r.repo}/${r.id}`);
+  if (!d || d.head !== r.head) return r;
+  const size = { files: d.files.length, additions: d.files.reduce((n, f) => n + f.additions, 0), deletions: d.files.reduce((n, f) => n + f.deletions, 0) };
+  return { ...r, mergeable: d.mergeable, conflicts: d.conflicts, size };
+});
+const roleOf = new Map(pending.map((r) => [r.repo, r.role]));
 
 const canDecide = (r: Row) => !!me && r.author !== me.name && (me.admin || me.kind === "admin" || ["writer", "admin"].includes(roleOf.get(r.repo) ?? ""));
 const myVerdict = (r: Row) => [...r.verdicts].reverse().find((v) => v.by === me?.name && v.revision === r.revision)?.verdict;
-const size = (r: Row) => ({
-  files: r.files.length,
-  adds: r.files.reduce((n, f) => n + f.additions, 0),
-  dels: r.files.reduce((n, f) => n + f.deletions, 0),
-});
+const size = (r: Row) => r.size && { files: r.size.files, adds: r.size.additions, dels: r.size.deletions };
 
 const blocked = rows.filter((r) => r.mergeable === "conflict");
 const ready = rows.filter((r) => r.mergeable !== "conflict" && r.state === "approved" && myVerdict(r) === "approve" && canDecide(r));
 const awaiting = rows.filter((r) => r.mergeable !== "conflict" && !ready.includes(r) && myVerdict(r) !== "reject");
-const truncated = pending.length > CAP;
+const truncated = page.cursor !== null;
 
 // Since you last looked: the feed after the cursor remembered in a cookie.
 const seen = Astro.cookies.get(SEEN_COOKIE)?.value;
@@ -87,7 +95,7 @@ const rebaseNote = (r: Row) => `This conflicts with ${refName(r.target)}${r.conf
                 <tr>
                   <th scope="row"><a href={reviewPath(r.repo, r.id)}>{r.title}</a><div class="small muted"><a href={repoPath(r.repo)}>{r.repo}</a> into <span class="ref">{refName(r.target)}</span></div></th>
                   <td><Who name={r.author} kind={r.authorKind} /></td>
-                  <td class="nowrap small">{plural(s.files, "file")} <span class="adds">+{s.adds}</span> <span class="dels">−{s.dels}</span></td>
+                  <td class="nowrap small">{s ? <>{plural(s.files, "file")} <span class="adds">+{s.adds}</span> <span class="dels">−{s.dels}</span></> : <span class="muted">not yet sized</span>}</td>
                   <td><Badge value={r.mergeable} /></td>
                   <td class="actions">
                     <form method="post" action={reviewPath(r.repo, r.id)}>
@@ -116,12 +124,12 @@ const rebaseNote = (r: Row) => `This conflicts with ${refName(r.target)}${r.conf
                   <th scope="row"><a href={reviewPath(r.repo, r.id)}>{r.title}</a><div class="small muted"><a href={repoPath(r.repo)}>{r.repo}</a> into <span class="ref">{refName(r.target)}</span></div></th>
                   <td><Who name={r.author} kind={r.authorKind} /></td>
                   <td class="nowrap muted"><Time at={r.updatedAt} /></td>
-                  <td class="nowrap small">{plural(s.files, "file")} <span class="adds">+{s.adds}</span> <span class="dels">−{s.dels}</span></td>
+                  <td class="nowrap small">{s ? <>{plural(s.files, "file")} <span class="adds">+{s.adds}</span> <span class="dels">−{s.dels}</span></> : <span class="muted">not yet sized</span>}</td>
                   <td><div class="signals">
                     <Badge value={r.mergeable} label={{ clean: "merges cleanly", "fast-forward": "fast-forward", conflict: "conflicts", unknown: "unchecked" }[r.mergeable]} />
                     {r.state === "approved" && <Badge value="approved" />}
                     {r.revision > 1 && <span class="small muted">rev {r.revision}</span>}
-                    {r.comments.length > 0 && <span class="small muted">{plural(r.comments.length, "comment")}</span>}
+                    {r.commentCount > 0 && <span class="small muted">{plural(r.commentCount, "comment")}</span>}
                   </div></td>
                   <td class="actions">
                     {canDecide(r) ? (
@@ -140,7 +148,7 @@ const rebaseNote = (r: Row) => `This conflicts with ${refName(r.target)}${r.conf
           </table>
         </div>
       )}
-      {truncated && <p class="hint">Showing the {CAP} longest-waiting of {pending.length}. <a href="/reviews">See all reviews</a>.</p>}
+      {truncated && <p class="hint">Showing the {CAP} longest-waiting. <a href="/reviews">See all reviews</a>.</p>}
     </section>
 
     {blocked.length > 0 && (

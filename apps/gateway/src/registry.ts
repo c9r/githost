@@ -1,5 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import type { Env } from "./env";
+import type { FeedEvent, ReviewRow } from "./repo";
 
 export type Role = "reader" | "writer";
 export type Kind = "agent" | "human" | "admin";
@@ -72,6 +73,198 @@ export class Registry extends DurableObject<Env> {
       }
     }
     this.sql.exec("CREATE INDEX IF NOT EXISTS agents_token ON agents(token_hash)");
+    // The cross-repository index (PLAN.md, "Bounded subrequests"): each Repo DO writes its
+    // changes here in the request that made them, so every cross-repo view is one call.
+    this.sql.exec(`
+      CREATE INDEX IF NOT EXISTS grants_agent ON grants(agent, repo);
+      CREATE TABLE IF NOT EXISTS events (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+        repo TEXT NOT NULL,
+        repo_seq INTEGER NOT NULL,
+        type TEXT NOT NULL,
+        agent TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        at INTEGER NOT NULL,
+        data TEXT NOT NULL,
+        UNIQUE (repo, repo_seq)
+      );
+      CREATE INDEX IF NOT EXISTS events_repo ON events(repo, seq);
+      CREATE INDEX IF NOT EXISTS events_agent ON events(agent, seq);
+      CREATE TABLE IF NOT EXISTS repo_index (
+        repo TEXT PRIMARY KEY,
+        head TEXT,
+        refs INTEGER NOT NULL DEFAULT 0,
+        updated_at INTEGER,
+        last_push TEXT,
+        open_reviews INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE TABLE IF NOT EXISTS review_index (
+        repo TEXT NOT NULL,
+        id INTEGER NOT NULL,
+        state TEXT NOT NULL,
+        updated_at INTEGER NOT NULL,
+        data TEXT NOT NULL,
+        PRIMARY KEY (repo, id)
+      );
+      CREATE INDEX IF NOT EXISTS review_index_state ON review_index(state, updated_at);
+    `);
+  }
+
+  // ---- the cross-repository index ----
+
+  /** Repositories `p` reads, as SQL over `repo` (admins: all). */
+  private scope(p: Principal, col = "repo"): { sql: string; args: string[] } {
+    return p.admin ? { sql: "1", args: [] } : { sql: `${col} IN (SELECT repo FROM grants WHERE agent = ?)`, args: [p.name] };
+  }
+
+  /** One Repo DO's changes: new events (idempotent by repoSeq), its summary, changed reviews. */
+  index(repo: string, u: { events: FeedEvent[]; summary: RepoSummaryRow; reviews: IndexedReview[] }): void {
+    let added = 0;
+    this.ctx.storage.transactionSync(() => {
+      for (const e of u.events)
+        added += this.sql.exec(
+          "INSERT OR IGNORE INTO events (repo, repo_seq, type, agent, kind, at, data) VALUES (?, ?, ?, ?, ?, ?, ?)",
+          repo, e.repoSeq, e.type, e.agent, e.kind, e.at, JSON.stringify(e.data),
+        ).rowsWritten;
+      const s = u.summary;
+      this.sql.exec(
+        "INSERT OR REPLACE INTO repo_index (repo, head, refs, updated_at, last_push, open_reviews) VALUES (?, ?, ?, ?, ?, ?)",
+        repo, s.head, s.refs, s.updatedAt, s.lastPush ? JSON.stringify(s.lastPush) : null, s.openReviews,
+      );
+      for (const r of u.reviews)
+        this.sql.exec(
+          "INSERT OR REPLACE INTO review_index (repo, id, state, updated_at, data) VALUES (?, ?, ?, ?, ?)",
+          repo, r.id, r.state, r.updatedAt, JSON.stringify(r),
+        );
+    });
+    if (added) {
+      const w = [...this.waiters];
+      this.waiters.clear();
+      for (const f of w) f();
+    }
+  }
+
+  /** `GET /api/repos`: one page of visible repositories with their summaries, by name. */
+  repoPage(p: Principal, after: string, limit: number): RepoListItem[] {
+    const sc = this.scope(p, "r.name");
+    const role = p.admin ? "'admin'" : "(SELECT role FROM grants g WHERE g.repo = r.name AND g.agent = ?)";
+    return this.sql
+      .exec<{ name: string; role: Role | "admin"; created_at: number; head: string | null; refs: number | null; updated_at: number | null; last_push: string | null; open_reviews: number | null }>(
+        `SELECT r.name, ${role} AS role, r.created_at, i.head, i.refs, i.updated_at, i.last_push, i.open_reviews
+         FROM repos r LEFT JOIN repo_index i ON i.repo = r.name
+         WHERE r.name > ? AND ${sc.sql} ORDER BY r.name LIMIT ?`,
+        ...(p.admin ? [] : [p.name]), after, ...sc.args, limit,
+      )
+      .toArray()
+      .map((r) => ({
+        name: r.name,
+        role: r.role,
+        createdAt: r.created_at,
+        defaultBranch: r.head,
+        refs: r.refs ?? 0,
+        openReviews: r.open_reviews ?? 0,
+        updatedAt: r.updated_at,
+        lastPush: r.last_push ? (JSON.parse(r.last_push) as RepoSummaryRow["lastPush"]) : null,
+      }));
+  }
+
+  /**
+   * `GET /api/reviews`: one page of reviews in visible repositories. `order` "recent" is newest
+   * update first, "waiting" oldest first. The cursor is opaque: `<updatedAt>:<id>:<repo>`.
+   */
+  reviewPage(p: Principal, q: { states: string[] | null; repo: string | null; order: "recent" | "waiting"; after: string | null; limit: number }) {
+    const sc = this.scope(p);
+    const where = [sc.sql];
+    const args: (string | number)[] = [...sc.args];
+    if (q.states) {
+      where.push("state IN (SELECT value FROM json_each(?))");
+      args.push(JSON.stringify(q.states));
+    }
+    if (q.repo) {
+      where.push("repo = ?");
+      args.push(q.repo);
+    }
+    const op = q.order === "waiting" ? ">" : "<";
+    if (q.after) {
+      const m = /^(\d+):(\d+):(.*)$/.exec(q.after);
+      if (m) {
+        where.push(`(updated_at, id, repo) ${op} (?, ?, ?)`);
+        args.push(Number(m[1]), Number(m[2]), m[3]);
+      }
+    }
+    const dir = q.order === "waiting" ? "ASC" : "DESC";
+    const role = p.admin ? "'admin'" : "(SELECT role FROM grants g WHERE g.repo = review_index.repo AND g.agent = ?)";
+    const rows = this.sql
+      .exec<{ repo: string; id: number; updated_at: number; data: string; role: string }>(
+        `SELECT repo, id, updated_at, data, ${role} AS role FROM review_index WHERE ${where.join(" AND ")}
+         ORDER BY updated_at ${dir}, id ${dir}, repo ${dir} LIMIT ?`,
+        ...(p.admin ? [] : [p.name]), ...args, q.limit + 1,
+      )
+      .toArray();
+    const more = rows.length > q.limit;
+    const page = rows.slice(0, q.limit);
+    const last = page[page.length - 1];
+    return {
+      reviews: page.map((r) => ({ ...(JSON.parse(r.data) as IndexedReview), source: `refs/reviews/${r.id}`, repo: r.repo, role: r.role })),
+      cursor: more && last ? `${last.updated_at}:${last.id}:${last.repo}` : null,
+    };
+  }
+
+  private waiters = new Set<() => void>();
+
+  private eventQuery(p: Principal, q: EventQuery): { events: OutEvent[]; cursor: string } {
+    const sc = this.scope(p);
+    const where = ["seq > ?", sc.sql];
+    const args: (string | number)[] = [q.after, ...sc.args];
+    if (q.repo) {
+      where.push("repo = ?");
+      args.push(q.repo);
+    }
+    if (q.agent) {
+      where.push("agent = ?");
+      args.push(q.agent);
+    }
+    if (q.types?.length) {
+      where.push("type IN (SELECT value FROM json_each(?))");
+      args.push(JSON.stringify(q.types));
+    }
+    args.push(q.last ?? q.limit);
+    const rows = this.sql
+      .exec<EventRow>(
+        `SELECT seq, repo, type, agent, kind, at, data FROM events WHERE ${where.join(" AND ")} ORDER BY seq ${q.last ? "DESC" : ""} LIMIT ?`,
+        ...args,
+      )
+      .toArray();
+    if (q.last) rows.reverse();
+    // With `last`, or no match, the cursor is the head: everything up to it has been
+    // considered, so filtered readers never rescan.
+    const cursor = !q.last && rows.length ? rows[rows.length - 1].seq : Math.max(q.after, this.latestSeq());
+    return { events: rows.map(outEvent), cursor: String(cursor) };
+  }
+
+  private latestSeq(): number {
+    return this.sql.exec<{ s: number | null }>("SELECT MAX(seq) AS s FROM events").one().s ?? 0;
+  }
+
+  /** The event feed, filtered to repositories `p` reads. Long-polls here, inside the DO. */
+  async events(p: Principal, q: EventQuery): Promise<{ events: OutEvent[]; cursor: string }> {
+    const deadline = Date.now() + Math.min(q.wait ?? 0, 30) * 1000;
+    for (;;) {
+      const res = this.eventQuery(p, q);
+      if (q.last) return res;
+      const remaining = deadline - Date.now();
+      if (res.events.length || remaining <= 0) return res;
+      q = { ...q, after: Number(res.cursor) };
+      await new Promise<void>((resolve) => {
+        const done = () => {
+          clearTimeout(t);
+          this.waiters.delete(done);
+          resolve();
+        };
+        const t = setTimeout(done, remaining);
+        this.waiters.add(done);
+      });
+    }
   }
 
   /** False if the name is taken. */
@@ -183,22 +376,6 @@ export class Registry extends DurableObject<Env> {
     return { authenticated: true, repoExists, role, principal, access };
   }
 
-  /** Repositories `p` can read, with its role. */
-  visibleRepos(p: Principal): { name: string; role: Role | "admin"; createdAt: number }[] {
-    if (p.admin)
-      return this.sql
-        .exec<{ name: string; created_at: number }>("SELECT name, created_at FROM repos ORDER BY name")
-        .toArray()
-        .map((r) => ({ name: r.name, role: "admin", createdAt: r.created_at }));
-    return this.sql
-      .exec<{ name: string; role: Role; created_at: number }>(
-        "SELECT r.name, g.role, r.created_at FROM grants g JOIN repos r ON r.name = g.repo WHERE g.agent = ? ORDER BY r.name",
-        p.name,
-      )
-      .toArray()
-      .map((r) => ({ name: r.name, role: r.role, createdAt: r.created_at }));
-  }
-
   repoInfo(repo: string): {
     createdAt: number;
     protected: string[];
@@ -232,27 +409,96 @@ export class Registry extends DurableObject<Env> {
     return true;
   }
 
-  /** Principals sharing a readable repository with `p` (all, for admins), with those repos. */
-  principals(p: Principal): { name: string; kind: string; admin: boolean; revoked: boolean; createdAt: number; repos: { name: string; role: Role }[] }[] {
-    const visible = new Set(this.visibleRepos(p).map((r) => r.name));
-    const all = this.sql
-      .exec<{ name: string; kind: string; created_at: number; admin: number; revoked: number }>(
-        "SELECT name, kind, created_at, admin, revoked FROM agents ORDER BY name",
+  /**
+   * Principals sharing a readable repository with `p` (all, for admins), with those repos, by
+   * name, one page at a time. Administrators act everywhere, so everyone sees them.
+   */
+  principals(p: Principal, after = "", limit = 500, only: string | null = null): PrincipalItem[] {
+    const sc = this.scope(p, "g.repo");
+    const visible = p.admin
+      ? "1"
+      : "(a.admin = 1 OR a.name = ? OR EXISTS (SELECT 1 FROM grants g WHERE g.agent = a.name AND g.repo IN (SELECT repo FROM grants WHERE agent = ?)))";
+    const rows = this.sql
+      .exec<{ name: string; kind: string; created_at: number; admin: number; revoked: number; repos: string }>(
+        `SELECT a.name, a.kind, a.created_at, a.admin, a.revoked,
+           (SELECT json_group_array(json_object('name', g.repo, 'role', g.role)) FROM (SELECT * FROM grants g WHERE g.agent = a.name AND ${sc.sql} ORDER BY g.repo) g) AS repos
+         FROM agents a WHERE a.name > ? ${only === null ? "" : "AND a.name = ?"} AND ${visible} ORDER BY a.name LIMIT ?`,
+        ...sc.args, after, ...(only === null ? [] : [only]), ...(p.admin ? [] : [p.name, p.name]), limit,
       )
       .toArray();
-    const grants = this.sql.exec<{ repo: string; agent: string; role: Role }>("SELECT repo, agent, role FROM grants ORDER BY repo").toArray();
-    return all
-      .map((a) => ({
-        name: a.name,
-        kind: a.kind,
-        admin: !!a.admin,
-        revoked: !!a.revoked,
-        createdAt: a.created_at,
-        repos: grants.filter((g) => g.agent === a.name && visible.has(g.repo)).map((g) => ({ name: g.repo, role: g.role })),
-      }))
-      // Administrators act in every repository, so everyone can see them.
-      .filter((a) => p.admin || a.admin || a.name === p.name || a.repos.length > 0);
+    return rows.map((a) => ({
+      name: a.name,
+      kind: a.kind,
+      admin: !!a.admin,
+      revoked: !!a.revoked,
+      createdAt: a.created_at,
+      repos: JSON.parse(a.repos) as { name: string; role: Role }[],
+    }));
   }
+}
+
+export interface RepoSummaryRow {
+  head: string | null;
+  refs: number;
+  updatedAt: number | null;
+  lastPush: { agent: string; ref: string; at: number } | null;
+  openReviews: number;
+}
+
+export type RepoListItem = Omit<RepoSummaryRow, "head" | "lastPush"> & {
+  name: string;
+  role: Role | "admin";
+  createdAt: number;
+  defaultBranch: string | null;
+  lastPush: RepoSummaryRow["lastPush"];
+};
+
+/** A review as the index holds it: the row, the latest verdict per reviewer on the current
+ * revision, and the last known mergeability and size (null until something computed them). */
+export type IndexedReview = ReviewRow & {
+  verdicts: { by: string; byKind: string; verdict: "approve" | "reject"; revision: number; at: number }[];
+  commentCount: number;
+  mergeable: string;
+  conflicts: string[] | null;
+  size: { files: number; additions: number; deletions: number } | null;
+};
+
+export interface PrincipalItem {
+  name: string;
+  kind: string;
+  admin: boolean;
+  revoked: boolean;
+  createdAt: number;
+  repos: { name: string; role: Role }[];
+}
+
+export interface EventQuery {
+  after: number;
+  limit: number;
+  repo?: string | null;
+  agent?: string | null;
+  types?: string[] | null;
+  /** The newest `last` matching events (oldest first) instead of paging from `after`. */
+  last?: number | null;
+  /** Long-poll: seconds to hold the request if nothing matches yet. */
+  wait?: number;
+}
+
+type EventRow = { seq: number; repo: string; type: string; agent: string; kind: string; at: number; data: string };
+
+export interface OutEvent {
+  id: number;
+  cursor: string;
+  at: number;
+  repo: string;
+  agent: string;
+  kind: string;
+  type: string;
+  [k: string]: unknown;
+}
+
+function outEvent(r: EventRow): OutEvent {
+  return { ...(JSON.parse(r.data) as Record<string, unknown>), id: r.seq, cursor: String(r.seq), at: r.at, repo: r.repo, agent: r.agent, kind: r.kind, type: r.type };
 }
 
 function timingSafeEqualHex(a: string, b: string): boolean {

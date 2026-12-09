@@ -16,6 +16,10 @@ export interface RepoSummary {
   createdAt: number;
   updatedAt: number | null;
   lastPush: { agent: string; ref: string; at: number } | null;
+  /** Refs, not counting review refs. */
+  refs: number;
+  /** Reviews open or approved. */
+  openReviews: number;
 }
 export interface Grant { name: string; kind: Kind; role: Role; refs: string[] | null }
 export interface RepoDetail {
@@ -123,6 +127,15 @@ export interface ReviewDetail extends Review {
   comments: Comment[];
   verdicts: Verdict[];
 }
+/** A review in the cross-repository index (`GET /api/reviews`). */
+export interface IndexedReview extends Review {
+  repo: string;
+  role?: Role;
+  verdicts: Omit<Verdict, "body">[];
+  commentCount: number;
+  size: { files: number; additions: number; deletions: number } | null;
+}
+export interface ReviewPage { reviews: IndexedReview[]; cursor: string | null }
 export interface Principal {
   name: string;
   kind: Kind;
@@ -215,6 +228,9 @@ export function api(session?: string | null) {
 
     reviews: (r: string, q: { state?: string; limit?: number; before?: string } = {}) =>
       call<Review[]>("GET", `${repo(r)}/reviews`, q),
+    /** Reviews across every repository the caller reads: one page (limit ≤ 100), `cursor` for the next. */
+    reviewIndex: (q: { state?: string; order?: "recent" | "waiting"; limit?: number; after?: string; repo?: string } = {}) =>
+      call<ReviewPage>("GET", "/reviews", q),
     review: (r: string, id: string) => call<ReviewDetail>("GET", `${repo(r)}/reviews/${seg(id)}`),
     comment: (r: string, id: string, c: { body: string; path?: string; line?: number }) =>
       call<Comment>("POST", `${repo(r)}/reviews/${seg(id)}/comments`, undefined, c),

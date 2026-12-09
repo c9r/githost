@@ -236,6 +236,83 @@ async function main() {
     expect(!ags.some((x) => x.name === olga.name), "outsider hidden");
   });
 
+  // Charter: every Worker invocation makes a small, fixed number of subrequests. The gateway
+  // reports its count in x-githost-subrequests (and fails past its budget in tests).
+  const BUDGET = 16;
+  const views = (who) => [
+    ["/api/repos", who],
+    ["/api/events?last=200", who],
+    ["/api/events?limit=500", who],
+    ["/api/agents", who],
+    [`/api/agents/${alice.name}`, who],
+    [`/api/agents/${alice.name}/activity?last=50`, who],
+    ["/api/reviews?state=open,approved&order=waiting&limit=30", who],
+  ];
+  const cost = async (path, auth) => {
+    const r = await call("GET", path, { auth });
+    expect(r.status === 200, `${path} → ${r.status} ${r.text.slice(0, 200)}`);
+    const n = r.headers.get("x-githost-subrequests");
+    if (n !== null) expect(Number(n) <= BUDGET, `${path}: ${n} subrequests, budget ${BUDGET}`);
+    return n === null ? null : Number(n);
+  };
+  const session = (await ok("POST", "/api/session", { auth: null, body: { name: hana.name, token: hana.token } })).session;
+  const ui = (path) => call("GET", path, { auth: null, headers: { cookie: `githost_session=${session}` } });
+  const before = {};
+  for (const [path, who] of views(rita)) before[path] = await cost(path, bearer(who));
+  await check("cross-repository views stay within the subrequest budget at 60 repositories", async () => {
+    const N = 60;
+    const others = [];
+    for (let i = 0; i < 20; i++) others.push(await mk(`scale-agent-${i}`));
+    const w = join(tmp, "scale");
+    await git(tmp, "init", "-q", "-b", "main", w);
+    writeFileSync(join(w, "f.txt"), "one\n");
+    await git(w, "add", ".");
+    await git(w, "commit", "-qm", "base");
+    writeFileSync(join(w, "f.txt"), "two\n");
+    await git(w, "commit", "-qam", "change");
+    for (let i = 0; i < N; i++) {
+      const name = `scale-${R}-${String(i).padStart(2, "0")}`;
+      await ok("POST", "/api/repos", { body: { name, writers: [alice.name, others[i % 20].name], readers: [rita.name] } });
+      await git(w, "push", "-q", remote(name, alice), "HEAD~1:refs/heads/main");
+      await git(w, "push", "-q", "-o", `title=Scale ${i}`, remote(name, others[i % 20]), "HEAD:refs/for/main");
+    }
+    const rs = await ok("GET", "/api/repos", { auth: bearer(rita) });
+    expect(rs.filter((r) => r.name.startsWith(`scale-${R}`)).length === N, `rita sees ${rs.length} repos`);
+    const one = rs.find((r) => r.name === `scale-${R}-07`);
+    eq([one.defaultBranch, one.refs, one.openReviews, one.lastPush?.agent], ["refs/heads/main", 1, 1, alice.name], "indexed summary");
+    // Every view costs the same with 60 repositories as with one.
+    for (const [path, who] of views(rita)) {
+      const n = await cost(path, bearer(who));
+      if (n !== null && before[path] !== null) expect(n <= before[path], `${path}: ${before[path]} subrequests with 1 repo, ${n} with ${N}`);
+    }
+    for (const [path] of views(hana)) await cost(path, bearer(hana));
+    // The review index pages with a cursor, capped.
+    let seen = 0;
+    let after = "";
+    for (let i = 0; i < 20; i++) {
+      const page = await ok("GET", `/api/reviews?state=open&order=waiting&limit=25${after ? `&after=${encodeURIComponent(after)}` : ""}`, { auth: bearer(rita) });
+      expect(page.reviews.length <= 25, "page cap");
+      seen += page.reviews.filter((r) => r.repo.startsWith(`scale-${R}`)).length;
+      if (!page.cursor) break;
+      after = page.cursor;
+    }
+    eq(seen, N, "reviews across pages");
+    const capped = await call("GET", "/api/repos?limit=10", { auth: bearer(rita) });
+    expect(capped.json.length === 10 && /rel="next"/.test(capped.headers.get("link") ?? ""), "repos page and Link");
+    // Outsiders see none of it.
+    const o = await ok("GET", "/api/reviews?state=all", { auth: bearer(olga) });
+    eq(o.reviews.length, 0, "outsider reviews");
+    const oe = await ok("GET", "/api/events?last=100", { auth: bearer(olga) });
+    eq(oe.events.length, 0, "outsider events");
+    // The UI's pages: each is one gateway invocation that forwards to the web Worker.
+    for (const path of ["/", "/reviews", "/repos", "/activity", "/agents"]) {
+      const r = await ui(path);
+      expect(r.status === 200, `UI ${path} → ${r.status}`);
+      const n = r.headers.get("x-githost-subrequests");
+      if (n !== null) expect(Number(n) <= BUDGET, `UI ${path}: ${n} subrequests`);
+    }
+  });
+
   if (server) process.kill(-server.pid, "SIGTERM");
   rmSync(tmp, { recursive: true, force: true });
   console.log(failures ? `${failures} failed` : "all passed");

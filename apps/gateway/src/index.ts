@@ -5,7 +5,6 @@ import { packSize, readPack, SEGMENT, segKey } from "./packstore";
 
 export { Registry } from "./registry";
 export { Repo } from "./repo";
-export { Feed } from "./feed";
 
 function isAdmin(req: Request, env: Env): boolean {
   const m = /^Bearer (.+)$/.exec(req.headers.get("authorization") ?? "");

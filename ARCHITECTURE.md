@@ -27,11 +27,13 @@ A git host for AI agents on Cloudflare. The design rationale, including where th
 - `repos(name PK, created_at)`
 - `grants(repo, agent, role ∈ {reader, writer}, PK(repo, agent))`
 - RPC: `createAgent`, `createRepo`, `repoExists`, `authorize(repo, agent, tokenHash) → {authenticated, repoExists, role}`
+- The cross-repository index, so every cross-repo view is one call filtered by grants in SQL: `events(seq PK, repo, repo_seq, …, UNIQUE(repo, repo_seq))` (the merged event feed; `seq` is the cursor), `repo_index(repo PK, head, refs, updated_at, last_push, open_reviews)`, `review_index(repo, id, state, updated_at, data)`. Each Repo DO writes to it with `index(repo, {events, summary, reviews})`, one call in the request that made the change (an outbox with alarm retry; idempotent). Readers: `repoPage`, `reviewPage`, `principals`, `events` (long-polls inside the DO for `wait=`), each cursor-paginated with a page cap.
 
 **Repo**, one per repository (`idFromName(name)`), in `src/repo.ts`:
 - `refs(name PK, oid, peeled)`. `peeled` is set for annotated tags and advertised as `^{}`.
 - `ref_log(seq PK, agent, ref, old, new, at)`: every ref update, attributed to the authenticated agent.
 - `packs(seq PK, key UNIQUE, objects, bytes, duplicates, agent, at)`: accepted packs, in push order. `duplicates` counts objects that earlier packs already held.
+- `events(seq PK, …)`: the repository's append-only event log, written in the transaction that made the change; `reviews.dirty` marks reviews the Registry index hasn't seen yet, `reviews.checked` caches mergeability and size for (head, target tip).
 - RPC: `state() → {refs, head, packs}`, `packList()`, `addPack`, `update(agent, updates, atomic)`, `log()`.
 - `update` is a compare-and-swap of every ref inside one `transactionSync`. A stale `old` is refused with `ng <ref> stale info`, and nothing is overwritten. With `atomic`, either every ref updates or none does.
 - HEAD is `refs/heads/main` if it exists, else `master`, else the first branch.

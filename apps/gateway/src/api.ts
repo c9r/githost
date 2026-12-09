@@ -1,14 +1,15 @@
 // The JSON API for people and agents: docs/API.md.
-import { type Env, feedStub, json, registry, repoStub, sha256Hex, timingSafeEqual, validAgentName, validRepoName } from "./env";
-import type { FeedQuery } from "./feed";
+import { type Env, json, registry, repoStub, sha256Hex, timingSafeEqual, validAgentName, validRepoName } from "./env";
 import { SEGMENT, segKey } from "./packstore";
 import { matchesAny, normalizePattern, validPattern } from "./patterns";
-import type { Access, Principal, WriterSpec } from "./registry";
+import type { Access, EventQuery, Principal, WriterSpec } from "./registry";
 import { type Actor, type ReviewRow, reviewRef } from "./repo";
 
 const ADMIN: Principal = { name: "admin", kind: "admin", admin: true };
 const COOKIE = "githost_session";
 const HEX40 = /^[0-9a-f]{40}$/;
+/** Page cap for name-keyed lists (`/api/repos`, `/api/agents`). */
+const PAGE = 500;
 
 class HttpError extends Error {
   constructor(
@@ -329,7 +330,7 @@ async function repoRoutes(req: Request, env: Env, url: URL, p: Principal, repo: 
     }
     return json({ path: path.replace(/^\/+|\/+$/g, ""), oid: oidHdr, size: data.length, binary, content, encoding });
   }
-  if (a === "events" && !b && m === "GET") return events(env, url, [repo], null);
+  if (a === "events" && !b && m === "GET") return events(env, url, p, repo, null);
 
   if (a === "reviews") {
     if (!b && m === "GET") {
@@ -367,9 +368,22 @@ async function repoRoutes(req: Request, env: Env, url: URL, p: Principal, repo: 
       const tip = s.refs.find((x) => x.name === rv.target)?.oid;
       const [commits, diff, mg] = await Promise.all([
         engineJson<Commit[]>(env, repo, "log", s.packs, { start: [rv.head], hide: tip ? [tip] : [], limit: 250 }).then((x) => withPushedBy(c, x)),
-        engineJson<{ files: unknown[] }>(env, repo, "diff", s.packs, { base: tip ?? null, head: rv.head }),
+        engineJson<{ files: { additions: number; deletions: number }[] }>(env, repo, "diff", s.packs, { base: tip ?? null, head: rv.head }),
         mergeability(c, rv),
       ]);
+      // Remember what this cost to compute, so the cross-repository index can show it.
+      if (rv.state !== "merged" && mg.mergeable !== "unknown")
+        await c.stub.noteCheck(id, {
+          head: rv.head,
+          tip: tip ?? "0".repeat(40),
+          mergeable: mg.mergeable,
+          conflicts: mg.conflicts,
+          size: {
+            files: diff.files.length,
+            additions: diff.files.reduce((n, f) => n + (f.additions ?? 0), 0),
+            deletions: diff.files.reduce((n, f) => n + (f.deletions ?? 0), 0),
+          },
+        });
       return json({ ...reviewOut(rv, mg), commits, files: diff.files, revisions: r!.revisions, comments: r!.comments, verdicts: r!.verdicts });
     }
     if (!d && m === "PATCH") {
@@ -440,26 +454,33 @@ async function merge(req: Request, c: Ctx, id: number): Promise<Response> {
   return json({ mergedOid: merged, method: method === "up-to-date" ? "fast-forward" : method, review: reviewOut(res.review!) });
 }
 
-async function events(env: Env, url: URL, repos: string[] | null, agent: string | null): Promise<Response> {
+/** One Registry call, filtered there to what `p` reads; `wait` long-polls inside the DO. */
+async function events(env: Env, url: URL, p: Principal, repo: string | null, agent: string | null): Promise<Response> {
   const q = url.searchParams;
   const after = q.get("after");
   const filterRepo = q.get("repo");
-  let rs = repos;
-  if (filterRepo) rs = rs === null || rs.includes(filterRepo) ? [filterRepo] : [];
-  const fq: FeedQuery = {
+  if (repo && filterRepo && filterRepo !== repo) return json({ events: [], cursor: after ?? "0" });
+  const fq: EventQuery = {
     after: after ? intParam(after, 0, Number.MAX_SAFE_INTEGER) : 0,
     limit: intParam(q.get("limit"), 100, 1000) || 100,
-    repos: rs,
+    repo: repo ?? filterRepo,
     agent,
     types: q.get("types")?.split(",").filter(Boolean) ?? null,
     wait: intParam(q.get("wait"), 0, 30),
     last: q.get("last") ? intParam(q.get("last"), 0, 1000) || null : null,
   };
-  return json(await feedStub(env).read(fq));
+  return json(await registry(env).events(p, fq));
 }
 
-async function visibleRepoNames(env: Env, p: Principal): Promise<string[] | null> {
-  return p.admin ? null : (await registry(env).visibleRepos(p)).map((r) => r.name);
+/** A page of a list keyed by name: `?after=<name>&limit=`, and a `Link: rel="next"` when full. */
+function namePage<T extends { name: string }>(url: URL, rows: T[], limit: number): Response {
+  const res = json(rows);
+  if (rows.length === limit) {
+    const next = new URL(url);
+    next.searchParams.set("after", rows[rows.length - 1].name);
+    res.headers.set("link", `<${next.pathname}${next.search}>; rel="next"`);
+  }
+  return res;
 }
 
 async function route(req: Request, env: Env, url: URL): Promise<Response> {
@@ -531,15 +552,8 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
 
   if (parts[0] === "repos") {
     if (parts.length === 1 && m === "GET") {
-      const repos = await registry(env).visibleRepos(p);
-      const out = await Promise.all(
-        repos.map(async (r) => {
-          const stub = repoStub(env, r.name);
-          const [s, sum] = await Promise.all([stub.state(), stub.summary()]);
-          return { ...r, defaultBranch: s.head, ...sum };
-        }),
-      );
-      return json(out);
+      const limit = intParam(url.searchParams.get("limit"), PAGE, PAGE) || PAGE;
+      return namePage(url, await registry(env).repoPage(p, url.searchParams.get("after") ?? "", limit), limit);
     }
     if (parts.length === 1 && m === "POST") {
       if (!p.admin) fail(403, "administrators only");
@@ -563,15 +577,35 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     if (parts.length >= 2) return repoRoutes(req, env, url, p, parts[1], parts.slice(2));
   }
 
-  if (parts[0] === "events" && parts.length === 1 && m === "GET") return events(env, url, await visibleRepoNames(env, p), null);
+  if (parts[0] === "events" && parts.length === 1 && m === "GET") return events(env, url, p, null, null);
+
+  if (parts[0] === "reviews" && parts.length === 1 && m === "GET") {
+    const q = url.searchParams;
+    const st = q.get("state");
+    const order = q.get("order") ?? "recent";
+    if (order !== "recent" && order !== "waiting") fail(400, "order must be recent or waiting");
+    return json(
+      await registry(env).reviewPage(p, {
+        states: st && st !== "all" ? st.split(",") : null,
+        repo: q.get("repo"),
+        order: order as "recent" | "waiting",
+        after: q.get("after"),
+        limit: intParam(q.get("limit"), 50, 100) || 50,
+      }),
+    );
+  }
 
   if (parts[0] === "agents" && m === "GET") {
-    const all = await registry(env).principals(p);
-    if (parts.length === 1) return json(all);
-    const one = all.find((x) => x.name === parts[1]);
+    if (parts.length === 1) {
+      const limit = intParam(url.searchParams.get("limit"), PAGE, PAGE) || PAGE;
+      return namePage(url, await registry(env).principals(p, url.searchParams.get("after") ?? "", limit), limit);
+    }
+    // Activity is the feed filtered by agent: visibility comes from the repositories, so an
+    // unknown or invisible name just has no events.
+    if (parts[2] === "activity" && parts.length === 3) return events(env, url, p, null, parts[1]);
+    const [one] = await registry(env).principals(p, "", 1, parts[1]);
     if (!one) fail(404, "not found");
     if (parts.length === 2) return json(one);
-    if (parts[2] === "activity" && parts.length === 3) return events(env, url, await visibleRepoNames(env, p), parts[1]);
   }
   return fail(404, "not found");
 }

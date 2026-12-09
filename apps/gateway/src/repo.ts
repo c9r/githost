@@ -1,6 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
-import { type Env, feedStub } from "./env";
-import type { Kind } from "./registry";
+import { type Env, registry } from "./env";
+import type { IndexedReview, Kind, RepoSummaryRow } from "./registry";
 import { ZERO_ID } from "./wire";
 
 export type RefRow = {
@@ -75,6 +75,14 @@ export interface FeedEvent {
 const REVIEW_COLS = `id, title, description, target, topic, author, author_kind AS authorKind, state, head, base, revision,
   merged_oid AS mergedOid, merged_by AS mergedBy, created_at AS createdAt, updated_at AS updatedAt`;
 
+export type Check = {
+  head: string;
+  tip: string;
+  mergeable: string;
+  conflicts: string[] | null;
+  size: { files: number; additions: number; deletions: number } | null;
+};
+
 export const reviewRef = (id: number) => `refs/reviews/${id}`;
 
 /**
@@ -82,8 +90,10 @@ export const reviewRef = (id: number) => `refs/reviews/${id}`;
  * and the repository's append-only event log.
  * Ref updates are compare-and-swap inside one synchronous transaction, so concurrent pushes
  * serialize here and a stale `old` is refused rather than overwritten.
- * Events are written in the same transaction as the change they describe, then forwarded to
- * the Feed (an outbox: `feed_sent` tracks what the Feed has; an alarm retries).
+ * Events are written in the same transaction as the change they describe, then written to the
+ * Registry's cross-repository index in one call, with the repository's summary and any changed
+ * reviews (an outbox: `index_sent` tracks the events the index has, `reviews.dirty` the reviews;
+ * an alarm retries).
  */
 export class Repo extends DurableObject<Env> {
   private sql: SqlStorage;
@@ -174,6 +184,10 @@ export class Repo extends DurableObject<Env> {
     for (const stmt of [
       "ALTER TABLE ref_log ADD COLUMN kind TEXT NOT NULL DEFAULT 'agent'",
       "ALTER TABLE ref_log ADD COLUMN reason TEXT NOT NULL DEFAULT 'push'",
+      // Nonzero (a change count) while the Registry's index lacks this review's latest state.
+      "ALTER TABLE reviews ADD COLUMN dirty INTEGER NOT NULL DEFAULT 1",
+      // Last computed mergeability and size: {head, tip, mergeable, conflicts, size}.
+      "ALTER TABLE reviews ADD COLUMN checked TEXT",
     ]) {
       try {
         this.sql.exec(stmt);
@@ -199,37 +213,79 @@ export class Repo extends DurableObject<Env> {
     this.sql.exec("INSERT INTO events (type, agent, kind, at, data) VALUES (?, ?, ?, ?, ?)", type, a.name, a.kind, at, JSON.stringify(data));
   }
 
-  /** Forward unsent events to the Feed. Idempotent; retried by alarm on failure. */
+  /** Write unsent events, the summary and dirty reviews to the Registry index, in one call. */
   private async flush(): Promise<void> {
     const repo = this.meta("name");
     if (!repo) return;
-    const sent = Number(this.meta("feed_sent") ?? 0);
+    const sent = Number(this.meta("index_sent") ?? 0);
     const rows = this.sql
       .exec<{ seq: number; type: string; agent: string; kind: Kind; at: number; data: string }>(
         "SELECT seq, type, agent, kind, at, data FROM events WHERE seq > ? ORDER BY seq LIMIT 500",
         sent,
       )
       .toArray();
-    if (!rows.length) return;
+    const dirty = this.sql.exec<{ id: number; dirty: number }>("SELECT id, dirty FROM reviews WHERE dirty > 0 ORDER BY id LIMIT 100").toArray();
+    const reviews = dirty.map((d) => this.indexed(d.id)!);
     try {
-      await feedStub(this.env).append(
-        repo,
-        rows.map((r) => ({ repoSeq: r.seq, type: r.type, agent: r.agent, kind: r.kind, at: r.at, data: JSON.parse(r.data) })),
-      );
-      const last = rows[rows.length - 1].seq;
-      if (last > Number(this.meta("feed_sent") ?? 0)) this.setMeta("feed_sent", String(last));
-      if (rows.length === 500) await this.flush();
+      await registry(this.env).index(repo, {
+        events: rows.map((r) => ({ repoSeq: r.seq, type: r.type, agent: r.agent, kind: r.kind, at: r.at, data: JSON.parse(r.data) })),
+        summary: this.summary(),
+        reviews,
+      });
+      if (rows.length) {
+        const last = rows[rows.length - 1].seq;
+        if (last > Number(this.meta("index_sent") ?? 0)) this.setMeta("index_sent", String(last));
+      }
+      // Only clear what we sent, and only if it hasn't changed since.
+      for (const d of dirty) this.sql.exec("UPDATE reviews SET dirty = 0 WHERE id = ? AND dirty = ?", d.id, d.dirty);
+      if (rows.length === 500 || dirty.length === 100) await this.ctx.storage.setAlarm(Date.now());
     } catch (e) {
-      console.error(`feed append failed: ${(e as Error).message}`);
+      console.error(`index write failed: ${(e as Error).message}`);
       await this.ctx.storage.setAlarm(Date.now() + 2000);
     }
+  }
+
+  /** A review as the Registry indexes it. */
+  private indexed(id: number): IndexedReview | null {
+    const r = this.review(id);
+    if (!r) return null;
+    const verdicts = this.sql
+      .exec<{ by: string; byKind: string; verdict: "approve" | "reject"; revision: number; at: number }>(
+        `SELECT by, by_kind AS byKind, verdict, revision, at FROM verdicts v WHERE review = ? AND revision = ?
+         AND id = (SELECT MAX(id) FROM verdicts w WHERE w.review = v.review AND w.by = v.by AND w.revision = v.revision) ORDER BY id`,
+        id,
+        r.revision,
+      )
+      .toArray();
+    const raw = this.sql.exec<{ checked: string | null }>("SELECT checked FROM reviews WHERE id = ?", id).one().checked;
+    const c = raw ? (JSON.parse(raw) as Check) : null;
+    const tip = this.cur(r.target);
+    const fresh = c && c.head === r.head && c.tip === tip && r.state !== "merged";
+    const commentCount = this.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM comments WHERE review = ?", id).one().n;
+    return {
+      ...r,
+      verdicts,
+      commentCount,
+      mergeable: fresh ? c.mergeable : "unknown",
+      conflicts: fresh ? c.conflicts : null,
+      size: c && c.head === r.head && c.tip === tip ? c.size : null,
+    };
+  }
+
+  /** Record a review's mergeability and size, computed for (head, tip) by the review page. */
+  async noteCheck(id: number, c: Check): Promise<void> {
+    const r = this.review(id);
+    if (!r || r.head !== c.head || this.cur(r.target) !== c.tip) return;
+    const raw = JSON.stringify(c);
+    const n = this.sql.exec("UPDATE reviews SET checked = ?, dirty = dirty + 1 WHERE id = ? AND (checked IS NULL OR checked != ?)", raw, id, raw).rowsWritten;
+    if (n) await this.flush();
   }
 
   async alarm(): Promise<void> {
     await this.flush();
   }
 
-  /** This repository's own event log (the Feed merges these across repositories). */
+  /** This repository's own event log (the Registry index merges these across repositories). */
   events(after: number, limit: number): FeedEvent[] {
     return this.sql
       .exec<{ seq: number; type: string; agent: string; kind: Kind; at: number; data: string }>(
@@ -294,6 +350,8 @@ export class Repo extends DurableObject<Env> {
       reason,
     );
     this.emit(a, "ref.updated", { ref: u.ref, old: u.old, new: u.new, reason }, now);
+    // Their mergeability was computed against the old tip.
+    this.sql.exec("UPDATE reviews SET dirty = dirty + 1 WHERE target = ? AND state != 'merged'", u.ref);
   }
 
   /**
@@ -349,11 +407,13 @@ export class Repo extends DurableObject<Env> {
       .toArray();
   }
 
-  summary(): { updatedAt: number | null; lastPush: { agent: string; ref: string; at: number } | null } {
+  summary(): RepoSummaryRow {
     const r = this.sql
       .exec<{ agent: string; ref: string; at: number }>("SELECT agent, ref, at FROM ref_log WHERE reason != 'review' ORDER BY seq DESC LIMIT 1")
       .toArray()[0];
-    return { updatedAt: r?.at ?? null, lastPush: r ?? null };
+    const refs = this.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM refs WHERE name NOT LIKE 'refs/reviews/%'").one().n;
+    const openReviews = this.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM reviews WHERE state IN ('open', 'approved')").one().n;
+    return { head: this.state().head, refs, updatedAt: r?.at ?? null, lastPush: r ?? null, openReviews };
   }
 
   /** For each oid, the first log entry that made a ref point at it. */
@@ -401,7 +461,7 @@ export class Repo extends DurableObject<Env> {
         if (r.head !== p.head) {
           const revision = r.revision + 1;
           this.sql.exec(
-            "UPDATE reviews SET head = ?, base = ?, revision = ?, state = 'open', updated_at = ?, description = COALESCE(?, description) WHERE id = ?",
+            "UPDATE reviews SET head = ?, base = ?, revision = ?, state = 'open', updated_at = ?, description = COALESCE(?, description), dirty = dirty + 1 WHERE id = ?",
             p.head,
             baseOrNull,
             revision,
@@ -464,14 +524,15 @@ export class Repo extends DurableObject<Env> {
     };
   }
 
-  patchReview(id: number, title: string | null, description: string | null): ReviewRow | null {
+  async patchReview(id: number, title: string | null, description: string | null): Promise<ReviewRow | null> {
     this.sql.exec(
-      "UPDATE reviews SET title = COALESCE(?, title), description = COALESCE(?, description), updated_at = ? WHERE id = ?",
+      "UPDATE reviews SET title = COALESCE(?, title), description = COALESCE(?, description), updated_at = ?, dirty = dirty + 1 WHERE id = ?",
       title,
       description,
       Date.now(),
       id,
     );
+    await this.flush();
     return this.review(id);
   }
 
@@ -493,7 +554,7 @@ export class Repo extends DurableObject<Env> {
         now,
       );
       const cid = this.sql.exec<{ id: number }>("SELECT last_insert_rowid() AS id").one().id;
-      this.sql.exec("UPDATE reviews SET updated_at = ? WHERE id = ?", now, id);
+      this.sql.exec("UPDATE reviews SET updated_at = ?, dirty = dirty + 1 WHERE id = ?", now, id);
       this.emit(a, "review.commented", { review: id, comment: cid, body: c.body, path: c.path, line: c.line }, now);
       return { id: cid, author: a.name, authorKind: a.kind, body: c.body, path: c.path, line: c.line, revision, at: now };
     });
@@ -517,7 +578,7 @@ export class Repo extends DurableObject<Env> {
         r.revision,
         now,
       );
-      this.sql.exec("UPDATE reviews SET state = ?, updated_at = ? WHERE id = ?", verdict === "approve" ? "approved" : "rejected", now, id);
+      this.sql.exec("UPDATE reviews SET state = ?, updated_at = ?, dirty = dirty + 1 WHERE id = ?", verdict === "approve" ? "approved" : "rejected", now, id);
       this.emit(a, "review.verdict", { review: id, verdict, body, revision: r.revision }, now);
       return {
         verdict: { by: a.name, byKind: a.kind, verdict, body, revision: r.revision, at: now },
@@ -553,7 +614,7 @@ export class Repo extends DurableObject<Env> {
       if (this.cur(r.target) !== m.old) return { error: "stale" as const, review: r };
       const now = Date.now();
       if (m.merged !== m.old) this.apply(a, { ref: r.target, old: m.old, new: m.merged }, "merge", now);
-      this.sql.exec("UPDATE reviews SET state = 'merged', merged_oid = ?, merged_by = ?, updated_at = ? WHERE id = ?", m.merged, a.name, now, id);
+      this.sql.exec("UPDATE reviews SET state = 'merged', merged_oid = ?, merged_by = ?, updated_at = ?, dirty = dirty + 1 WHERE id = ?", m.merged, a.name, now, id);
       this.emit(a, "review.merged", { review: id, mergedOid: m.merged, method: m.method, target: r.target }, now);
       return { error: null, review: this.review(id) };
     });

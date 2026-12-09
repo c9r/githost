@@ -1,11 +1,9 @@
 import type { Registry } from "./registry";
 import type { Repo } from "./repo";
-import type { Feed } from "./feed";
 
 export interface Env {
   REGISTRY: DurableObjectNamespace<Registry>;
   REPO: DurableObjectNamespace<Repo>;
-  FEED: DurableObjectNamespace<Feed>;
   PACKS: R2Bucket;
   /** Bearer token for /acceptance/* (administrator). */
   ACCEPTANCE_TOKEN?: string;
@@ -21,10 +19,6 @@ export interface Env {
 
 export function registry(env: Env) {
   return env.REGISTRY.get(env.REGISTRY.idFromName("registry"));
-}
-
-export function feedStub(env: Env) {
-  return env.FEED.get(env.FEED.idFromName("feed"));
 }
 
 export function repoStub(env: Env, name: string) {

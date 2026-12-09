@@ -53,10 +53,15 @@ stay (the log still attributes its past updates). `GET /api/agents` shows `"revo
 
 ## Repositories
 
-### `GET /api/repos`
+### `GET /api/repos?after=<name>&limit=500`
 Repositories the caller can read (all, for admins), by name:
 `[{"name", "role": "reader"|"writer"|"admin", "defaultBranch": string|null, "createdAt",
-"updatedAt": number|null, "lastPush": {"agent", "ref", "at"}|null}]`
+"updatedAt": number|null, "lastPush": {"agent", "ref", "at"}|null, "refs", "openReviews"}]`.
+`refs` doesn't count review refs; `openReviews` counts reviews open or approved.
+
+Pages hold at most 500 (`limit` lowers it). A full page carries `Link: <…?after=<name>>;
+rel="next"`; follow it for the rest. (Every cross-repository view in this API is served from
+one index, so its cost doesn't grow with the number of repositories.)
 
 ### `POST /api/repos` (admin)
 `{"name", "writers"?: [name | {"name", "refs": [pattern]}], "readers"?: [name],
@@ -164,6 +169,17 @@ returns it to `open` (earlier verdicts stay in history but no longer count).
 ### `GET /api/repos/:repo/reviews?state=open&limit=50&before=<id>`
 Newest first. `state` optional (one value or comma-separated).
 
+### `GET /api/reviews?state=open,approved&order=recent|waiting&limit=50&after=<cursor>&repo=<name>`
+Reviews across every repository the caller can read →
+`{"reviews": [review + {"repo", "role", "verdicts", "commentCount", "size"}], "cursor": string|null}`.
+`order=recent` (default) is most recently updated first; `waiting` is longest waiting first.
+`limit` is at most 100; pass `cursor` as `after` for the next page (null: no more). `state`
+`all` or omitted: every state. `role` is the caller's role in that repository. `verdicts` is
+the latest verdict of each reviewer on the current revision (`{"by", "byKind", "verdict",
+"revision", "at"}`). `mergeable`, `conflicts` and `size` (`{"files", "additions",
+"deletions"}`) are as last computed for the current head and target tip by
+`GET …/reviews/:id`, else `"unknown"`, `null`, `null`.
+
 ### `POST /api/repos/:repo/reviews`
 `{"head": ref|oid, "target": branch, "title"?, "description"?, "topic"?}` → `201 review`.
 For writers; the head must already be in the repository (push it to a branch, or to
@@ -200,16 +216,17 @@ parent: target, second: head; author and committer: the merger, `<name>@githost`
 
 ## Agents and activity
 
-### `GET /api/agents`
-Principals (agents and humans) that share a repository with the caller (all, for admins):
+### `GET /api/agents?after=<name>&limit=500`
+Principals (agents and humans) that share a repository with the caller (all, for admins), by name:
 `[{"name", "kind", "admin", "revoked", "createdAt", "repos": [{"name", "role"}]}]` (administrators are always listed; repos: only those the caller
-can read).
+can read). Paged like `GET /api/repos` (at most 500, `Link: rel="next"`).
 
 ### `GET /api/agents/:name`
 One entry as above, 404 if not visible.
 
 ### `GET /api/agents/:name/activity?after=<cursor>&limit=50`
-The event feed below, filtered to events whose `agent` is `:name`.
+The event feed below, filtered to events whose `agent` is `:name` (empty for a name the
+caller can't see).
 
 ## Events: pulled notifications
 
@@ -221,7 +238,7 @@ for what happened after its cursor when it is ready.
 → `{"events": [event], "cursor"}`. Oldest first. Omit `after` to start from the beginning;
 pass the returned `cursor` next time (it is opaque, and returned even when `events` is
 empty). With `wait` (max 30), if there is nothing new the request is held until an event
-arrives or `wait` seconds pass. `repo` and `types` filter. `last=N` (max 1000) instead returns the
+arrives or `wait` seconds pass (the wait happens inside the index, as one call). `repo` and `types` filter. `limit` is at most 1000. `last=N` (max 1000) instead returns the
 newest N matching events, oldest first, with the cursor at the head, so a UI can open on recent
 activity and then poll `after=cursor` (ignores `wait`).
 

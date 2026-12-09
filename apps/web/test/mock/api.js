@@ -102,6 +102,18 @@ export default {
     if (p === "/me") return json(me);
     if (p === "/repos") return json(repos);
     if (p === "/agents") return json(principals);
+    if (p === "/reviews") {
+      const states = q.get("state") && q.get("state") !== "all" ? q.get("state").split(",") : null;
+      const list = reviews
+        .filter((r) => !states || states.includes(r.state))
+        .map((r) => {
+          const d = detail(r);
+          const size = { files: d.files.length, additions: d.files.reduce((n, f) => n + f.additions, 0), deletions: d.files.reduce((n, f) => n + f.deletions, 0) };
+          return { ...r, repo: "atlas", role: "admin", verdicts: d.verdicts.filter((v) => v.revision === r.revision), commentCount: d.comments.length, size };
+        })
+        .sort((a, b) => (q.get("order") === "waiting" ? a.updatedAt - b.updatedAt : b.updatedAt - a.updatedAt));
+      return json({ reviews: list, cursor: null });
+    }
     let t;
     if ((t = /^\/principals\/([^/]+)\/token$/.exec(p))) {
       if (req.method === "POST") return json({ name: decodeURIComponent(t[1]), token: "ghat_rotated_token" }, 201);
