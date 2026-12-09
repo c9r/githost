@@ -6,7 +6,7 @@
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { createServer } from "node:net";
-import { mkdirSync, mkdtempSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
@@ -17,7 +17,18 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const port = Number(process.env.PORT || 8787);
 const token = process.env.ACCEPTANCE_TOKEN ?? "";
 if (!token) console.error("warning: ACCEPTANCE_TOKEN is not set; /acceptance/* will refuse every request");
+// A state directory serve made itself is removed when serve stops: each run stores whole
+// repositories, and runs left behind fill the disk. One passed in is the caller's, and kept.
+const ownState = !process.env.GITHOST_STATE_DIR;
 const state = process.env.GITHOST_STATE_DIR || mkdtempSync(join(tmpdir(), "githost-"));
+const removeState = () => {
+  if (!ownState) return;
+  try {
+    rmSync(state, { recursive: true, force: true, maxRetries: 3 });
+  } catch (e) {
+    log(`could not remove ${state}: ${e.message}`);
+  }
+};
 mkdirSync(state, { recursive: true });
 const secret = randomBytes(32).toString("hex");
 const log = (s) => process.stderr.write(`[serve] ${s}\n`);
@@ -41,6 +52,7 @@ async function shutdown(code) {
   while (children.some((c) => c.exitCode === null && c.signalCode === null) && Date.now() < deadline)
     await new Promise((r) => setTimeout(r, 100));
   for (const c of children) killGroup(c, "SIGKILL");
+  removeState();
   process.exit(code);
 }
 process.on("SIGINT", () => shutdown(130));
@@ -49,6 +61,7 @@ process.on("SIGHUP", () => shutdown(129));
 // Last resort (an uncaught error, process.exit elsewhere): no group outlives serve.
 process.on("exit", () => {
   for (const c of children) killGroup(c, "SIGKILL");
+  if (!stopping) removeState();
 });
 
 /** Forward a child's output to stderr, never letting it say "ready" before we do. */

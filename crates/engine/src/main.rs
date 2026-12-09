@@ -91,16 +91,33 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
         let list = |name: &'static str| -> Vec<String> {
             header(&req, name).unwrap_or("").split(',').filter(|k| !k.is_empty()).map(str::to_owned).collect()
         };
-        let r = ReceiveReq {
+        let mut r = ReceiveReq {
             key: header(&req, "x-githost-key").unwrap_or("").to_owned(),
             skip: header(&req, "x-githost-skip").and_then(|v| v.parse().ok()).unwrap_or(0),
             packs: list("x-githost-packs"),
             tips: list("x-githost-tips"),
         };
+        // x-githost-parse: the body opens with the command list; parse it here (its new values
+        // are the tips) and return it, so the gateway passes the request body through untouched.
+        let mut commands = None;
+        if header(&req, "x-githost-parse") == Some("1") {
+            match read_commands(req.as_reader()) {
+                Ok(c) => {
+                    r.tips = c.commands.iter().map(|c| c.new.clone()).filter(|n| n.bytes().any(|b| b != b'0')).collect();
+                    r.tips.sort();
+                    r.tips.dedup();
+                    commands = Some(c);
+                }
+                Err(e) => return respond_json(req, 400, &serde_json::json!({"error": e.to_string()})),
+            }
+        }
         let res = receive(cfg, &repo, r, req.as_reader());
         match res {
-            Ok(r) => respond_json(req, 200, &r),
-            Err(e) => respond_json(req, 200, &ReceiveRes { error: Some(e.to_string()), ..Default::default() }),
+            Ok(mut r) => {
+                r.commands = commands;
+                respond_json(req, 200, &r)
+            }
+            Err(e) => respond_json(req, 200, &ReceiveRes { error: Some(chain(&*e)), commands, ..Default::default() }),
         }
         return;
     }
@@ -398,6 +415,46 @@ struct ReceiveRes {
     tips: Vec<TipInfo>,
     /// Every commit in the pack, for per-commit attribution.
     commits: Vec<String>,
+    /// The command list, when the engine parsed it (`parse`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    commands: Option<githost_wire::Commands>,
+}
+
+/// Read the command list that opens a receive-pack body, pkt-line by pkt-line, so nothing past
+/// it is consumed.
+/// An error with its causes, for messages that name the underlying failure.
+fn chain(e: &(dyn std::error::Error + 'static)) -> String {
+    let mut s = e.to_string();
+    let mut cur = e.source();
+    while let Some(c) = cur {
+        s.push_str(": ");
+        s.push_str(&c.to_string());
+        cur = c.source();
+    }
+    s
+}
+
+fn read_commands(body: &mut dyn Read) -> Res<githost_wire::Commands> {
+    let mut buf = Vec::new();
+    loop {
+        let mut len = [0u8; 4];
+        body.read_exact(&mut len)?;
+        buf.extend_from_slice(&len);
+        let n = usize::from_str_radix(std::str::from_utf8(&len)?, 16)?;
+        if n > 4 {
+            let at = buf.len();
+            buf.resize(at + n - 4, 0);
+            body.read_exact(&mut buf[at..])?;
+        }
+        if buf.len() > 1 << 20 {
+            return Err("command list too long".into());
+        }
+        match githost_wire::receive_commands(&buf) {
+            Ok(c) => return Ok(c),
+            Err(githost_wire::Error::Incomplete) => continue,
+            Err(e) => return Err(e.to_string().into()),
+        }
+    }
 }
 
 #[derive(Serialize)]
