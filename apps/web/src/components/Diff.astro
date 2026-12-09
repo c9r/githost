@@ -30,7 +30,7 @@ const status = { added: "added", modified: "modified", deleted: "deleted", renam
         <span class="small"><span class="adds">+{f.additions}</span> <span class="dels">−{f.deletions}</span></span>
       </header>
       {fileNotes(f.path).map((c) => <div class="panel-pad small"><Who name={c.author} kind={c.authorKind} /> <span class="muted"><Time at={c.at} /></span><p class="prose">{c.body}</p></div>)}
-      <div class="body" tabindex="0" role="region" aria-label={`Diff of ${f.path}`}>
+      <div class="body" {...(f.binary || f.patch === null ? {} : { tabindex: "0", role: "region", "aria-label": `Diff of ${f.path}, scrollable` })}>
         {f.binary ? <p class="panel-pad muted">Binary file, not shown.</p> : f.patch === null ? <p class="panel-pad muted">Diff too large to show.</p> : (
           <table class="code">
             <caption class="sr-only">Changes to {f.path}</caption>
