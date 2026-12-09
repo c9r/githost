@@ -125,7 +125,7 @@ export default {
   async fetch(req, env): Promise<Response> {
     const url = new URL(req.url);
     const path = url.pathname;
-    if (path === "/healthz") return new Response("ok\n");
+    if (path === "/healthz") return new Response(`ok ${env.RUN_ID ?? ""}\n`);
     if (path.startsWith("/acceptance/")) return acceptance(req, env, url);
     if (path.startsWith("/internal/")) return internal(req, env, url);
     const m = /^\/([^/]+?)(?:\.git)?\/(info\/refs|git-upload-pack|git-receive-pack)$/.exec(path);

@@ -11,6 +11,8 @@ export interface Env {
   INTERNAL_SECRET?: string;
   /** Where the engine listens (locally a native process; in production the Container). */
   ENGINE_URL: string;
+  /** Identifies this serve run, so its readiness probe can't be answered by another process. */
+  RUN_ID?: string;
   /** The web UI Worker (apps/web). Optional so the gateway runs without it. */
   WEB?: Fetcher;
 }

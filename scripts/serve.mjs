@@ -5,6 +5,7 @@
 // GITHOST_STATE_DIR (default: a fresh temporary directory per run).
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import { createServer } from "node:net";
 import { mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -33,6 +34,18 @@ process.on("SIGTERM", () => shutdown(143));
 function forward(stream, prefix) {
   createInterface({ input: stream }).on("line", (l) => process.stderr.write(`${prefix} ${l.replace(/ready/gi, "up")}\n`));
 }
+
+// Refuse to start if the port is taken: otherwise whatever holds it would answer our
+// readiness probe and we would print "ready" for a host that isn't ours.
+await new Promise((resolve) => {
+  const probe = createServer();
+  probe.once("error", (e) => {
+    console.error(`error: 127.0.0.1:${port} is not available (${e.code ?? e.message})`);
+    process.exit(1);
+  });
+  probe.listen(port, "127.0.0.1", () => probe.close(resolve));
+});
+const runId = randomBytes(16).toString("hex");
 
 log(`building (state in ${state})`);
 build();
@@ -70,6 +83,7 @@ const wrangler = spawn(
     "--var", `ACCEPTANCE_TOKEN:${token}`,
     "--var", `INTERNAL_SECRET:${secret}`,
     "--var", `ENGINE_URL:http://${engineAddr}`,
+    "--var", `RUN_ID:${runId}`,
   ],
   {
     cwd: join(root, "apps/gateway"),
@@ -89,8 +103,9 @@ forward(wrangler.stderr, "[gateway]");
 
 for (;;) {
   try {
+    // Only our own gateway knows this run's id.
     const res = await fetch(`http://127.0.0.1:${port}/healthz`);
-    if (res.ok) break;
+    if (res.ok && (await res.text()).includes(runId)) break;
   } catch {}
   await new Promise((r) => setTimeout(r, 200));
 }
