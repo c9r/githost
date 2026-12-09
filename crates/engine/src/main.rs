@@ -10,7 +10,7 @@
 //!   upload-pack request -> the upload-pack response (negotiation lines and side-band pack).
 
 use std::collections::HashSet;
-use std::io::{BufReader, Read, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
@@ -103,6 +103,14 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
             Err(e) => respond_json(req, 200, &ReceiveRes { error: Some(e.to_string()), ..Default::default() }),
         }
         return;
+    }
+    if action == "import" {
+        let mut body = Vec::new();
+        let res = req.as_reader().read_to_end(&mut body).map_err(Into::into).and_then(|_| import(cfg, &repo, &body));
+        return match res {
+            Ok(v) => respond_json(req, 200, &v),
+            Err(e) => respond_json(req, 200, &serde_json::json!({"error": e.to_string(), "stored": false, "objects": 0, "bytes": 0, "tips": [], "refs": []})),
+        };
     }
     if action == "commit" || action == "discard" {
         let key = header(&req, "x-githost-key").unwrap_or("").to_owned();
@@ -894,6 +902,63 @@ fn write_pack_between(db: &gix::odb::Handle, wants: &[ObjectId], common: &[Objec
         tags: Vec::new(),
     };
     write_pack(db, &spec, None, out)
+}
+
+#[derive(serde::Deserialize)]
+struct ImportReq {
+    /// The uploaded object, `<repo>/<id>`, read through GET /internal/imports/<object>.
+    object: String,
+    /// Key to store the imported pack under.
+    key: String,
+    packs: Vec<String>,
+    /// Ref values the import must provide (besides a bundle's own refs).
+    tips: Vec<String>,
+}
+
+/// Ingest an uploaded pack or git bundle (v2 or v3) like a push: stage, index, check
+/// connectivity, store the pack in R2. A bundle's refs come back as `refs` for the gateway's
+/// CAS. → ReceiveRes fields plus `refs: [{ref, oid}]`.
+fn import(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<serde_json::Value> {
+    let r: ImportReq = serde_json::from_slice(body)?;
+    if !r.object.strip_prefix(repo).is_some_and(|o| o.starts_with('/')) {
+        return Err("invalid import object".into());
+    }
+    let resp = ureq::get(format!("{}/internal/imports/{}", cfg.gateway, r.object))
+        .header("x-githost-secret", &cfg.secret)
+        .call()?;
+    let mut reader = BufReader::with_capacity(1 << 20, resp.into_body().into_reader());
+    let mut refs = Vec::new();
+    let mut tips = r.tips.clone();
+    if reader.fill_buf()?.starts_with(b"# v") {
+        let mut line = String::new();
+        reader.read_line(&mut line)?;
+        if line != "# v2 git bundle\n" && line != "# v3 git bundle\n" {
+            return Err(format!("unsupported bundle: {}", line.trim()).into());
+        }
+        loop {
+            line.clear();
+            if reader.read_line(&mut line)? == 0 {
+                return Err("truncated bundle header".into());
+            }
+            let l = line.trim_end_matches('\n');
+            if l.is_empty() {
+                break;
+            }
+            if l.starts_with('@') || l.starts_with('-') {
+                continue; // capabilities; prerequisites are checked with the pack's connectivity
+            }
+            let (oid, name) = l.split_once(' ').ok_or("bad bundle ref line")?;
+            ObjectId::from_hex(oid.as_bytes())?;
+            if name != "HEAD" {
+                tips.push(oid.to_owned());
+                refs.push(serde_json::json!({"ref": name, "oid": oid}));
+            }
+        }
+    }
+    let res = receive(cfg, repo, ReceiveReq { key: r.key, skip: 0, packs: r.packs, tips }, &mut reader)?;
+    let mut v = serde_json::to_value(&res)?;
+    v["refs"] = serde_json::Value::Array(refs);
+    Ok(v)
 }
 
 #[derive(serde::Deserialize)]
