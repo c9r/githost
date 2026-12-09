@@ -361,7 +361,7 @@ fn merge(cfg: &Cfg, repo: &str, g: gix::Repository, o: &Value) -> Res<Out> {
     let commit = g.new_commit_as(who, who, message, tree, [ours, theirs])?.id;
     let db = super::odb(cfg, repo)?;
     let mut pack = Vec::new();
-    super::write_pack(&db, &[commit.to_string()], &[ours, theirs], &mut pack)?;
+    super::write_pack_between(&db, &[commit.into()], &[ours.into(), theirs.into()], &mut pack)?;
     use base64::Engine as _;
     Ok(Out::Json(
         200,

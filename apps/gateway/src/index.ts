@@ -1,6 +1,6 @@
 import { type Env, json, registry, repoStub, sha256Hex, timingSafeEqual, validAgentName, validRepoName } from "./env";
 import { api } from "./api";
-import { infoRefs, receivePack, uploadPack } from "./git";
+import { infoRefs, receivePack, uploadPack, wantsV2 } from "./git";
 import { packSize, readPack, SEGMENT, segKey } from "./packstore";
 
 export { Registry } from "./registry";
@@ -97,7 +97,7 @@ async function git(req: Request, env: Env, url: URL, repo: string, rest: string)
   const write = service === "git-receive-pack";
   if (write && auth.role !== "writer") return new Response("forbidden: read-only access\n", { status: 403 });
 
-  if (rest === "info/refs") return infoRefs(env, repo, service);
+  if (rest === "info/refs") return infoRefs(env, repo, service, wantsV2(req));
   if (write) return receivePack(env, repo, creds.name, req, auth.principal && auth.access ? { principal: auth.principal, access: auth.access } : undefined);
   return uploadPack(env, repo, req);
 }

@@ -121,7 +121,9 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
                 respond_json(req, 500, &serde_json::json!({"error": e.to_string()}));
                 return;
             }
-            upload_pack(cfg, &repo, &body, req);
+            let v2 = header(&req, "x-githost-protocol") == Some("2");
+            let tags = header(&req, "x-githost-tags").unwrap_or("").to_owned();
+            upload_pack(cfg, &repo, &body, v2, &tags, req);
         }
         "log" | "commits" | "tree" | "blob" | "diff" | "merge" => match api::handle(cfg, &repo, &action, &body) {
             api::Out::Json(status, v) => respond_json(req, status, &v),
@@ -489,139 +491,312 @@ impl Write for BandWriter {
     }
 }
 
-fn upload_pack(cfg: &Cfg, repo: &str, body: &[u8], req: tiny_http::Request) {
-    let parsed = match githost_wire::upload_request(body) {
-        Ok(p) => p,
-        Err(e) => {
-            respond_json(req, 400, &serde_json::json!({"error": e.to_string()}));
-            return;
-        }
-    };
-    let db = match odb(cfg, repo) {
-        Ok(db) => db,
-        Err(e) => {
-            respond_json(req, 500, &serde_json::json!({"error": e.to_string()}));
-            return;
-        }
-    };
-    let caps: HashSet<&str> = parsed.capabilities.iter().map(String::as_str).collect();
-    let detailed = caps.contains("multi_ack_detailed");
-    let multi = detailed || caps.contains("multi_ack");
-    let max = if caps.contains("side-band-64k") {
-        githost_wire::SIDEBAND_64K_MAX
-    } else if caps.contains("side-band") {
-        githost_wire::SIDEBAND_MAX
-    } else {
-        0
-    };
-
-    // Negotiation (stateless: each request carries everything the client wants us to know).
-    let mut head = Vec::new();
-    let mut common = Vec::new();
-    for h in &parsed.haves {
-        let Ok(id) = ObjectId::from_hex(h.as_bytes()) else { continue };
-        if db.exists(&id) {
-            common.push(id);
-            if detailed {
-                githost_wire::push_pkt(&mut head, format!("ACK {id} common\n").as_bytes());
-            } else if multi {
-                githost_wire::push_pkt(&mut head, format!("ACK {id} continue\n").as_bytes());
-            } else if common.len() == 1 {
-                githost_wire::push_pkt(&mut head, format!("ACK {id}\n").as_bytes());
-            }
-        }
-    }
-    let ctype = tiny_http::Header::from_bytes("content-type", "application/x-git-upload-pack-result").unwrap();
-    if !parsed.done {
-        if common.is_empty() || multi {
-            githost_wire::push_pkt(&mut head, b"NAK\n");
-        }
-        req.respond(tiny_http::Response::from_data(head).with_header(ctype)).ok();
-        return;
-    }
-    match common.last() {
-        Some(last) if multi => githost_wire::push_pkt(&mut head, format!("ACK {last}\n").as_bytes()),
-        Some(_) => {}
-        None => githost_wire::push_pkt(&mut head, b"NAK\n"),
-    }
-
-    let (tx, rx) = mpsc::sync_channel::<Vec<u8>>(16);
-    let wants = parsed.wants.clone();
-    let mut w = BandWriter { tx, max, buf: Vec::new() };
-    let generator = thread::spawn(move || {
-        if w.send_raw(head).is_err() {
-            return;
-        }
-        let result = write_pack(&db, &wants, &common, &mut w).and_then(|()| Ok(w.flush()?));
-        match result {
-            Ok(()) => {
-                if max != 0 {
-                    w.send_raw(githost_wire::FLUSH.to_vec()).ok();
-                }
-            }
-            Err(e) => {
-                eprintln!("engine: upload-pack: {e}");
-                if max != 0 {
-                    let mut out = Vec::new();
-                    githost_wire::push_sideband(&mut out, 3, format!("githost: {e}\n").as_bytes(), max);
-                    w.send_raw(out).ok();
-                }
-            }
-        }
-    });
-    let reader = ChanReader { rx, cur: Vec::new(), pos: 0 };
-    req.respond(tiny_http::Response::new(200.into(), vec![ctype], reader, None, None)).ok();
-    generator.join().ok();
+#[derive(Clone, Copy, PartialEq)]
+enum Filter {
+    None,
+    BlobNone,
+    BlobLimit(u64),
+    /// `tree:0`: commits and tags only.
+    TreeNone,
 }
 
-/// Write a pack with everything reachable from `wants` that isn't reachable from `common`.
-fn write_pack(db: &gix::odb::Handle, wants: &[String], common: &[ObjectId], out: &mut dyn Write) -> Res<()> {
+fn parse_filter(f: Option<&str>) -> Res<Filter> {
+    let Some(f) = f else { return Ok(Filter::None) };
+    if f == "blob:none" {
+        return Ok(Filter::BlobNone);
+    }
+    if f == "tree:0" {
+        return Ok(Filter::TreeNone);
+    }
+    if let Some(n) = f.strip_prefix("blob:limit=") {
+        let (num, mul) = match n.as_bytes().last() {
+            Some(b'k') => (&n[..n.len() - 1], 1024),
+            Some(b'm') => (&n[..n.len() - 1], 1024 * 1024),
+            Some(b'g') => (&n[..n.len() - 1], 1024 * 1024 * 1024),
+            _ => (n, 1),
+        };
+        return Ok(Filter::BlobLimit(num.parse::<u64>()? * mul));
+    }
+    Err(format!("unsupported filter {f:?}").into())
+}
+
+#[derive(Clone, Copy)]
+enum Deepen {
+    /// Commits within this many generations of the wants.
+    Depth(u32),
+    /// This many generations past the client's current shallow boundary.
+    Relative(u32),
+    /// Commits made at or after this time (seconds since the epoch).
+    Since(i64),
+}
+
+/// What a fetch asks for, independent of protocol version.
+struct FetchSpec {
+    wants: Vec<ObjectId>,
+    common: Vec<ObjectId>,
+    client_shallow: HashSet<ObjectId>,
+    deepen: Option<Deepen>,
+    filter: Filter,
+    /// Annotated tags (tag, peeled) the server has, for `include-tag`.
+    tags: Vec<(ObjectId, ObjectId)>,
+}
+
+/// Shallow boundary for `deepen <depth>`: which commits to send, which of them are cut off
+/// from their parents, and the shallow/unshallow lines for the client.
+struct Shallow {
+    commits: Vec<ObjectId>,
+    boundary: HashSet<ObjectId>,
+    shallow: Vec<ObjectId>,
+    unshallow: Vec<ObjectId>,
+}
+
+fn peel_to_commit(db: &gix::odb::Handle, mut id: ObjectId, buf: &mut Vec<u8>) -> Res<Option<ObjectId>> {
+    loop {
+        let o = db.find(&id, buf).map_err(|_| format!("not our ref {id}"))?;
+        match o.kind {
+            Kind::Tag => id = o.decode()?.into_tag().ok_or("bad tag")?.target(),
+            Kind::Commit => return Ok(Some(id)),
+            _ => return Ok(None),
+        }
+    }
+}
+
+fn commit_parents(db: &gix::odb::Handle, id: &ObjectId, buf: &mut Vec<u8>) -> Res<Vec<ObjectId>> {
+    let c = db.find(id, buf)?.decode()?.into_commit().ok_or("not a commit")?;
+    Ok(c.parents().collect())
+}
+
+fn commit_time(db: &gix::odb::Handle, id: &ObjectId, buf: &mut Vec<u8>) -> Res<i64> {
+    let c = db.find(id, buf)?.decode()?.into_commit().ok_or("not a commit")?;
+    Ok(c.committer()?.seconds())
+}
+
+/// Breadth-first from `starts` (generation 1); commits at generation `limit` are not expanded.
+fn generations(db: &gix::odb::Handle, starts: &[ObjectId], limit: u32, buf: &mut Vec<u8>) -> Res<Vec<(ObjectId, u32)>> {
+    let mut best: std::collections::HashMap<ObjectId, u32> = Default::default();
+    let mut queue: std::collections::VecDeque<(ObjectId, u32)> = starts.iter().map(|c| (*c, 1)).collect();
+    let mut order = Vec::new();
+    while let Some((id, d)) = queue.pop_front() {
+        match best.get(&id) {
+            Some(&old) if old <= d => continue,
+            Some(_) => {}
+            None => order.push(id),
+        }
+        best.insert(id, d);
+        if d < limit {
+            for p in commit_parents(db, &id, buf)? {
+                queue.push_back((p, d + 1));
+            }
+        }
+    }
+    Ok(order.into_iter().map(|id| (id, best[&id])).collect())
+}
+
+/// Commits to send for a deepening fetch, the new shallow boundary among them, and the
+/// shallow/unshallow lines for the client.
+fn shallow_walk(db: &gix::odb::Handle, spec: &FetchSpec, deepen: Deepen) -> Res<Shallow> {
     let mut buf = Vec::new();
-    let mut inputs: Vec<ObjectId> = Vec::new();
+    let mut tips = Vec::new();
+    for w in &spec.wants {
+        if let Some(c) = peel_to_commit(db, *w, &mut buf)? {
+            tips.push(c);
+        }
+    }
+    let mut commits = Vec::new();
+    let mut boundary = HashSet::new();
+    match deepen {
+        Deepen::Depth(n) => {
+            for (id, d) in generations(db, &tips, n, &mut buf)? {
+                if d >= n && !commit_parents(db, &id, &mut buf)?.is_empty() {
+                    boundary.insert(id);
+                }
+                commits.push(id);
+            }
+        }
+        Deepen::Relative(n) => {
+            // The new boundary lies n generations past the client's shallow commits.
+            let shallow: Vec<ObjectId> = spec.client_shallow.iter().copied().collect();
+            let stop: HashSet<ObjectId> = generations(db, &shallow, n + 1, &mut buf)?
+                .into_iter()
+                .filter(|&(_, d)| d > n)
+                .map(|(id, _)| id)
+                .collect();
+            let mut seen = HashSet::new();
+            let mut queue: std::collections::VecDeque<ObjectId> = tips.into_iter().collect();
+            while let Some(id) = queue.pop_front() {
+                if !seen.insert(id) {
+                    continue;
+                }
+                commits.push(id);
+                let parents = commit_parents(db, &id, &mut buf)?;
+                if stop.contains(&id) {
+                    if !parents.is_empty() {
+                        boundary.insert(id);
+                    }
+                    continue;
+                }
+                queue.extend(parents);
+            }
+        }
+        Deepen::Since(t) => {
+            let mut seen = HashSet::new();
+            let mut queue: std::collections::VecDeque<ObjectId> = tips.iter().copied().collect();
+            while let Some(id) = queue.pop_front() {
+                if !seen.insert(id) {
+                    continue;
+                }
+                commits.push(id);
+                let mut cut = false;
+                for p in commit_parents(db, &id, &mut buf)? {
+                    if commit_time(db, &p, &mut buf)? >= t {
+                        queue.push_back(p);
+                    } else {
+                        cut = true;
+                    }
+                }
+                if cut {
+                    boundary.insert(id);
+                }
+            }
+        }
+    }
+    let mut out = Shallow { commits, boundary, shallow: Vec::new(), unshallow: Vec::new() };
+    for id in &out.commits {
+        if out.boundary.contains(id) {
+            if !spec.client_shallow.contains(id) {
+                out.shallow.push(*id);
+            }
+        } else if spec.client_shallow.contains(id) {
+            out.unshallow.push(*id);
+        }
+    }
+    Ok(out)
+}
+
+fn count(
+    db: &gix::odb::Handle,
+    ids: Vec<ObjectId>,
+    mode: gix_pack::data::output::count::objects::ObjectExpansion,
+) -> Res<Vec<gix_pack::data::output::Count>> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let (counts, _) = gix_pack::data::output::count::objects(
+        db.clone(),
+        Box::new(ids.into_iter().map(Ok)),
+        &gix::progress::Discard,
+        &AtomicBool::new(false),
+        gix_pack::data::output::count::objects::Options { thread_limit: None, chunk_size: 50, input_object_expansion: mode },
+    )?;
+    Ok(counts)
+}
+
+/// Write a pack with everything reachable from the wants that the client lacks, cut at the
+/// shallow boundary and thinned by the filter.
+fn write_pack(db: &gix::odb::Handle, spec: &FetchSpec, shallow: Option<&Shallow>, out: &mut dyn Write) -> Res<()> {
+    use gix_pack::data::output::count::objects::ObjectExpansion::*;
+    let mut buf = Vec::new();
+    // Wanted tags and blobs are sent as they are; wanted trees with their contents; commits
+    // through the walk below.
+    let mut explicit: HashSet<ObjectId> = HashSet::new();
+    let mut as_is: Vec<ObjectId> = Vec::new();
+    let mut trees: Vec<ObjectId> = Vec::new();
     let mut commit_tips = Vec::new();
-    for w in wants {
-        let mut id = ObjectId::from_hex(w.as_bytes())?;
+    for w in &spec.wants {
+        let mut id = *w;
         loop {
             let o = db.find(&id, &mut buf).map_err(|_| format!("not our ref {id}"))?;
             match o.kind {
                 Kind::Tag => {
-                    inputs.push(id);
+                    as_is.push(id);
                     id = o.decode()?.into_tag().ok_or("bad tag")?.target();
                 }
                 Kind::Commit => {
                     commit_tips.push(id);
                     break;
                 }
-                _ => {
-                    inputs.push(id);
+                Kind::Tree => {
+                    explicit.insert(id);
+                    trees.push(id);
+                    break;
+                }
+                Kind::Blob => {
+                    explicit.insert(id);
+                    as_is.push(id);
                     break;
                 }
             }
         }
     }
-    // Hide only commits: the walk can't start from other kinds.
-    let hidden: Vec<ObjectId> = common
-        .iter()
-        .filter(|id| db.find(id, &mut buf).map(|o| o.kind == Kind::Commit).unwrap_or(false))
-        .copied()
-        .collect();
-    let walk = gix::traverse::commit::Simple::new(commit_tips, db.clone()).hide(hidden)?;
-    for info in walk {
-        inputs.push(info?.id);
+    let (full, additions): (Vec<ObjectId>, Vec<ObjectId>) = match shallow {
+        Some(sh) => sh.commits.iter().copied().partition(|c| sh.boundary.contains(c)),
+        None => {
+            // Hide only commits: the walk can't start from other kinds.
+            let hidden: Vec<ObjectId> = spec
+                .common
+                .iter()
+                .filter(|id| db.find(id, &mut buf).map(|o| o.kind == Kind::Commit).unwrap_or(false))
+                .copied()
+                .collect();
+            let mut commits = Vec::new();
+            for info in gix::traverse::commit::Simple::new(commit_tips, db.clone()).hide(hidden)? {
+                commits.push(info?.id);
+            }
+            (Vec::new(), commits)
+        }
+    };
+    let mut counts = count(db, full.into_iter().chain(trees).collect(), TreeContents)?;
+    counts.extend(count(db, additions, TreeAdditionsComparedToAncestor)?);
+    counts.extend(count(db, as_is, AsIs)?);
+    let mut seen = HashSet::new();
+    counts.retain(|c| seen.insert(c.id));
+    if shallow.is_some() {
+        // Additions against a boundary commit push its parents; they must not be sent.
+        let sh = shallow.unwrap();
+        let sent: HashSet<ObjectId> = sh.commits.iter().copied().collect();
+        let mut drop = HashSet::new();
+        for c in &sh.boundary {
+            for p in commit_parents(db, c, &mut buf)? {
+                if !sent.contains(&p) {
+                    drop.insert(p);
+                }
+            }
+        }
+        counts.retain(|c| !drop.contains(&c.id));
+    }
+    if spec.filter != Filter::None {
+        use gix::objs::FindHeader;
+        let mut keep = Vec::with_capacity(counts.len());
+        for c in counts {
+            if explicit.contains(&c.id) {
+                keep.push(c);
+                continue;
+            }
+            let h = db.try_header(&c.id)?.ok_or("missing object")?;
+            let ok = match (spec.filter, h.kind) {
+                (Filter::BlobNone, Kind::Blob) => false,
+                (Filter::BlobLimit(n), Kind::Blob) => h.size < n,
+                (Filter::TreeNone, Kind::Blob | Kind::Tree) => false,
+                _ => true,
+            };
+            if ok {
+                keep.push(c);
+            }
+        }
+        counts = keep;
+    }
+    if !spec.tags.is_empty() {
+        let tags: Vec<ObjectId> = spec
+            .tags
+            .iter()
+            .filter(|(tag, peeled)| seen.contains(peeled) && !seen.contains(tag))
+            .map(|(tag, _)| *tag)
+            .collect();
+        counts.extend(count(db, tags, AsIs)?);
+        let mut seen = HashSet::new();
+        counts.retain(|c| seen.insert(c.id));
     }
 
-    let interrupt = AtomicBool::new(false);
-    let (counts, _) = gix_pack::data::output::count::objects(
-        db.clone(),
-        Box::new(inputs.into_iter().map(Ok)),
-        &gix::progress::Discard,
-        &interrupt,
-        gix_pack::data::output::count::objects::Options {
-            thread_limit: None,
-            chunk_size: 50,
-            input_object_expansion: gix_pack::data::output::count::objects::ObjectExpansion::TreeAdditionsComparedToAncestor,
-        },
-    )?;
     let num = counts.len() as u32;
     let entries = gix_pack::data::output::entry::iter_from_counts(
         counts,
@@ -643,4 +818,193 @@ fn write_pack(db: &gix::odb::Handle, wants: &[String], common: &[ObjectId], out:
         r?;
     }
     Ok(())
+}
+
+/// A plain pack: everything reachable from `wants` that isn't reachable from `common`.
+fn write_pack_between(db: &gix::odb::Handle, wants: &[ObjectId], common: &[ObjectId], out: &mut dyn Write) -> Res<()> {
+    let spec = FetchSpec {
+        wants: wants.to_vec(),
+        common: common.to_vec(),
+        client_shallow: HashSet::new(),
+        deepen: None,
+        filter: Filter::None,
+        tags: Vec::new(),
+    };
+    write_pack(db, &spec, None, out)
+}
+
+fn parse_oids(list: &[String]) -> Vec<ObjectId> {
+    list.iter().filter_map(|h| ObjectId::from_hex(h.as_bytes()).ok()).collect()
+}
+
+/// Serve one stateless upload-pack round, protocol v0/v1 or v2 (`v2`: the request is the
+/// arguments of a v2 `fetch`). `tags` lists the server's annotated tags for `include-tag`.
+fn upload_pack(cfg: &Cfg, repo: &str, body: &[u8], v2: bool, tags: &str, req: tiny_http::Request) {
+    let fail = |req: tiny_http::Request, status: u16, e: String| respond_json(req, status, &serde_json::json!({"error": e}));
+    let parsed = if v2 {
+        githost_wire::v2_request(body).and_then(|r| githost_wire::upload_request_v2(&r.args))
+    } else {
+        githost_wire::upload_request(body)
+    };
+    let parsed = match parsed {
+        Ok(p) => p,
+        Err(e) => return fail(req, 400, e.to_string()),
+    };
+    let db = match odb(cfg, repo) {
+        Ok(db) => db,
+        Err(e) => return fail(req, 500, e.to_string()),
+    };
+    let caps: HashSet<&str> = parsed.capabilities.iter().map(String::as_str).collect();
+    let detailed = caps.contains("multi_ack_detailed");
+    let multi = detailed || caps.contains("multi_ack");
+    let max = if v2 || caps.contains("side-band-64k") {
+        githost_wire::SIDEBAND_64K_MAX
+    } else if caps.contains("side-band") {
+        githost_wire::SIDEBAND_MAX
+    } else {
+        0
+    };
+    let relative = parsed.deepen_relative || caps.contains("deepen-relative");
+    let deepen = match parsed.deepen.as_deref() {
+        None => None,
+        Some(d) => {
+            let n = d.strip_prefix("deepen ").and_then(|n| n.parse::<u32>().ok()).filter(|&n| n > 0);
+            let t = d.strip_prefix("deepen-since ").and_then(|t| t.parse::<i64>().ok());
+            match (n, t) {
+                (Some(n), _) if relative => Some(Deepen::Relative(n)),
+                (Some(n), _) => Some(Deepen::Depth(n)),
+                (_, Some(t)) => Some(Deepen::Since(t)),
+                _ => return fail(req, 400, format!("unsupported {d:?}")),
+            }
+        }
+    };
+    let filter = match parse_filter(parsed.filter.as_deref()) {
+        Ok(f) => f,
+        Err(e) => return fail(req, 400, e.to_string()),
+    };
+    let tags = if caps.contains("include-tag") {
+        tags.split(',')
+            .filter_map(|p| p.split_once(':'))
+            .filter_map(|(t, p)| Some((ObjectId::from_hex(t.as_bytes()).ok()?, ObjectId::from_hex(p.as_bytes()).ok()?)))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let spec = FetchSpec {
+        wants: parse_oids(&parsed.wants),
+        common: parse_oids(&parsed.haves).into_iter().filter(|id| db.exists(id)).collect(),
+        client_shallow: parse_oids(&parsed.shallow).into_iter().collect(),
+        deepen,
+        filter,
+        tags,
+    };
+    let shallow = match spec.deepen {
+        Some(d) => match shallow_walk(&db, &spec, d) {
+            Ok(s) => Some(s),
+            Err(e) => return fail(req, 500, e.to_string()),
+        },
+        None => None,
+    };
+    let shallow_lines = |out: &mut Vec<u8>| {
+        if let Some(sh) = &shallow {
+            for id in &sh.shallow {
+                githost_wire::push_pkt(out, format!("shallow {id}\n").as_bytes());
+            }
+            for id in &sh.unshallow {
+                githost_wire::push_pkt(out, format!("unshallow {id}\n").as_bytes());
+            }
+        }
+    };
+
+    let mut head = Vec::new();
+    let send_pack;
+    if v2 {
+        if !parsed.done {
+            githost_wire::push_pkt(&mut head, b"acknowledgments\n");
+            for id in &spec.common {
+                githost_wire::push_pkt(&mut head, format!("ACK {id}\n").as_bytes());
+            }
+            if spec.common.is_empty() {
+                githost_wire::push_pkt(&mut head, b"NAK\n");
+                head.extend_from_slice(githost_wire::FLUSH);
+            } else {
+                githost_wire::push_pkt(&mut head, b"ready\n");
+                head.extend_from_slice(b"0001");
+            }
+        }
+        send_pack = parsed.done || !spec.common.is_empty();
+        if send_pack {
+            if shallow.is_some() {
+                githost_wire::push_pkt(&mut head, b"shallow-info\n");
+                shallow_lines(&mut head);
+                head.extend_from_slice(b"0001");
+            }
+            githost_wire::push_pkt(&mut head, b"packfile\n");
+        }
+    } else {
+        // Stateless v0: every round repeats the shallow section when deepening, and a request
+        // without a negotiation section (wants and deepen only) gets nothing else.
+        if shallow.is_some() {
+            shallow_lines(&mut head);
+            head.extend_from_slice(githost_wire::FLUSH);
+        }
+        if !parsed.negotiating {
+            let ctype = tiny_http::Header::from_bytes("content-type", "application/x-git-upload-pack-result").unwrap();
+            req.respond(tiny_http::Response::from_data(head).with_header(ctype)).ok();
+            return;
+        }
+        for (i, id) in spec.common.iter().enumerate() {
+            if detailed {
+                githost_wire::push_pkt(&mut head, format!("ACK {id} common\n").as_bytes());
+            } else if multi {
+                githost_wire::push_pkt(&mut head, format!("ACK {id} continue\n").as_bytes());
+            } else if i == 0 {
+                githost_wire::push_pkt(&mut head, format!("ACK {id}\n").as_bytes());
+            }
+        }
+        send_pack = parsed.done;
+        if !parsed.done {
+            if spec.common.is_empty() || multi {
+                githost_wire::push_pkt(&mut head, b"NAK\n");
+            }
+        } else {
+            match spec.common.last() {
+                Some(last) if multi => githost_wire::push_pkt(&mut head, format!("ACK {last}\n").as_bytes()),
+                Some(_) => {}
+                None => githost_wire::push_pkt(&mut head, b"NAK\n"),
+            }
+        }
+    }
+    let ctype = tiny_http::Header::from_bytes("content-type", "application/x-git-upload-pack-result").unwrap();
+    if !send_pack {
+        req.respond(tiny_http::Response::from_data(head).with_header(ctype)).ok();
+        return;
+    }
+
+    let (tx, rx) = mpsc::sync_channel::<Vec<u8>>(16);
+    let mut w = BandWriter { tx, max, buf: Vec::new() };
+    let generator = thread::spawn(move || {
+        if w.send_raw(head).is_err() {
+            return;
+        }
+        let result = write_pack(&db, &spec, shallow.as_ref(), &mut w).and_then(|()| Ok(w.flush()?));
+        match result {
+            Ok(()) => {
+                if max != 0 {
+                    w.send_raw(githost_wire::FLUSH.to_vec()).ok();
+                }
+            }
+            Err(e) => {
+                eprintln!("engine: upload-pack: {e}");
+                if max != 0 {
+                    let mut out = Vec::new();
+                    githost_wire::push_sideband(&mut out, 3, format!("githost: {e}\n").as_bytes(), max);
+                    w.send_raw(out).ok();
+                }
+            }
+        }
+    });
+    let reader = ChanReader { rx, cur: Vec::new(), pos: 0 };
+    req.respond(tiny_http::Response::new(200.into(), vec![ctype], reader, None, None)).ok();
+    generator.join().ok();
 }

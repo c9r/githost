@@ -11,6 +11,10 @@ interface WireExports {
   wire_report_status(ptr: number, len: number): bigint;
   wire_valid_ref_name(ptr: number, len: number): number;
   wire_upload_request(ptr: number, len: number): bigint;
+  wire_upload_request_v2(ptr: number, len: number): bigint;
+  wire_v2_request(ptr: number, len: number): bigint;
+  wire_ls_refs(ptr: number, len: number): bigint;
+  wire_advertise_v2(ptr: number, len: number): bigint;
   wire_concat_new(objects: number, out: number): number;
   wire_concat_update(h: number, ptr: number, len: number): void;
   wire_concat_finish(h: number, out: number): void;
@@ -101,10 +105,32 @@ export interface UploadRequest {
   filter: string | null;
 }
 
-export function uploadRequest(buf: Uint8Array): UploadRequest {
-  const res = JSON.parse(dec.decode(call(wasm.wire_upload_request, buf))) as { ok?: UploadRequest; error?: string };
+/** Parse an upload-pack request: v0/v1, or the arguments of a v2 `fetch`. */
+export function uploadRequest(buf: Uint8Array, v2 = false): UploadRequest {
+  const fn = v2 ? wasm.wire_upload_request_v2 : wasm.wire_upload_request;
+  const res = JSON.parse(dec.decode(call(fn, buf))) as { ok?: UploadRequest; error?: string };
   if (!res.ok) throw new Error(res.error);
   return res.ok;
+}
+
+export interface V2Request {
+  command: string;
+  capabilities: string[];
+  args: string[];
+}
+
+export function v2Request(buf: Uint8Array): V2Request {
+  const res = JSON.parse(dec.decode(call(wasm.wire_v2_request, buf))) as { ok?: V2Request; error?: string };
+  if (!res.ok) throw new Error(res.error);
+  return res.ok;
+}
+
+export function lsRefs(r: { refs: AdvertisedRef[]; head: string | null; args: string[] }): Uint8Array {
+  return call(wasm.wire_ls_refs, enc.encode(JSON.stringify(r)));
+}
+
+export function advertiseV2(agent: string): Uint8Array {
+  return call(wasm.wire_advertise_v2, enc.encode(agent));
 }
 
 /** Stored packs streamed as one (crates/wire PackConcat): header first, segment bodies, then trailer. */

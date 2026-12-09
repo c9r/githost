@@ -2,7 +2,7 @@
 import { type Env, repoStub, json } from "./env";
 import { readPack } from "./packstore";
 import type { Update } from "./repo";
-import { advertise, PackConcat, pkt, receiveCommands, reportStatus, sideband, uploadRequest, validRefName, ZERO_ID, type Commands } from "./wire";
+import { advertise, advertiseV2, lsRefs, v2Request, PackConcat, pkt, receiveCommands, reportStatus, sideband, uploadRequest, validRefName, ZERO_ID, type Commands } from "./wire";
 import type { PackRow } from "./repo";
 import { propose } from "./api";
 import { pushPolicy, reviewTarget } from "./policy";
@@ -17,6 +17,11 @@ const UPLOAD_CAPS = [
   "no-progress",
   "allow-tip-sha1-in-want",
   "allow-reachable-sha1-in-want",
+  "shallow",
+  "deepen-since",
+  "deepen-relative",
+  "filter",
+  "include-tag",
   AGENT,
 ];
 const RECEIVE_CAPS = ["report-status", "delete-refs", "no-thin", "atomic", "ofs-delta", "side-band-64k", "quiet", "push-options", AGENT];
@@ -25,7 +30,16 @@ function noCache(contentType: string): HeadersInit {
   return { "content-type": contentType, "cache-control": "no-cache" };
 }
 
-export async function infoRefs(env: Env, repo: string, service: string): Promise<Response> {
+/** Whether the client asked for protocol v2 (`Git-Protocol: version=2`). */
+export function wantsV2(req: Request): boolean {
+  return (req.headers.get("git-protocol") ?? "").split(":").includes("version=2");
+}
+
+export async function infoRefs(env: Env, repo: string, service: string, v2 = false): Promise<Response> {
+  if (v2 && service === "git-upload-pack") {
+    // v2 over HTTP: the capability advertisement, with no `# service` line (as git http-backend).
+    return new Response(advertiseV2(AGENT), { headers: noCache(`application/x-${service}-advertisement`) });
+  }
   const state = await repoStub(env, repo).state();
   const body = advertise({
     service,
@@ -50,9 +64,20 @@ function engineHeaders(env: Env): Record<string, string> {
 export async function uploadPack(env: Env, repo: string, req: Request): Promise<Response> {
   const body = new Uint8Array(await new Response(requestBody(req)).arrayBuffer());
   const stub = repoStub(env, repo);
+  const v2 = wantsV2(req);
+  const result = (b: BodyInit | null, path: string) =>
+    new Response(b, { headers: { ...noCache("application/x-git-upload-pack-result"), "x-githost-path": path } });
   let parsed;
   try {
-    parsed = uploadRequest(body);
+    if (v2) {
+      const cmd = v2Request(body);
+      if (cmd.command === "ls-refs") {
+        const state = await stub.state();
+        return result(lsRefs({ refs: state.refs, head: state.head, args: cmd.args }), "ls-refs");
+      }
+      if (cmd.command !== "fetch") return new Response(`unknown command ${cmd.command}\n`, { status: 400 });
+    }
+    parsed = uploadRequest(body, v2);
   } catch (e) {
     return new Response(`bad request: ${(e as Error).message}`, { status: 400 });
   }
@@ -62,22 +87,25 @@ export async function uploadPack(env: Env, repo: string, req: Request): Promise<
     const objects = packs.reduce((a, p) => a + p.objects, 0);
     if (packs.length && packs.every((p) => p.duplicates === 0) && objects < 2 ** 32) {
       const caps = new Set(parsed.capabilities);
-      const max = caps.has("side-band-64k") ? 65515 : caps.has("side-band") ? 995 : 0;
-      return new Response(streamPacks(env, packs, objects, max), {
-        headers: { ...noCache("application/x-git-upload-pack-result"), "x-githost-path": "stream" },
-      });
+      const max = v2 || caps.has("side-band-64k") ? 65515 : caps.has("side-band") ? 995 : 0;
+      // A clone wants every ref, so include-tag adds nothing the stream lacks.
+      return result(streamPacks(env, packs, objects, max, v2 ? "packfile\n" : "NAK\n"), "stream");
     }
   }
   const state = await stub.state();
+  const tags = state.refs.filter((r) => r.peeled).map((r) => `${r.oid}:${r.peeled}`);
   const res = await fetch(`${env.ENGINE_URL}/repos/${repo}/upload-pack`, {
     method: "POST",
-    headers: { ...engineHeaders(env), "x-githost-packs": state.packs.join(",") },
+    headers: {
+      ...engineHeaders(env),
+      "x-githost-packs": state.packs.join(","),
+      "x-githost-tags": tags.join(","),
+      "x-githost-protocol": v2 ? "2" : "0",
+    },
     body,
   });
-  if (!res.ok) return new Response(`engine: ${await res.text()}`, { status: 500 });
-  return new Response(res.body, {
-    headers: { ...noCache("application/x-git-upload-pack-result"), "x-githost-path": "engine" },
-  });
+  if (!res.ok) return new Response(`engine: ${await res.text()}`, { status: res.status === 400 ? 400 : 500 });
+  return result(res.body, "engine");
 }
 
 interface EngineReceive {
@@ -204,15 +232,15 @@ export async function receivePack(
 
 export { json };
 
-/** NAK, then every stored pack as one pack: summed header, segment bodies, new SHA-1 trailer. */
-function streamPacks(env: Env, packs: PackRow[], objects: number, max: number): ReadableStream<Uint8Array> {
+/** NAK (v0) or `packfile` (v2), then every stored pack as one pack: summed header, segment bodies, new SHA-1 trailer. */
+function streamPacks(env: Env, packs: PackRow[], objects: number, max: number, first: string): ReadableStream<Uint8Array> {
   const concat = new PackConcat(objects);
   let i = 0;
   let cur: ReadableStreamDefaultReader<Uint8Array> | null = null;
   return new ReadableStream<Uint8Array>(
     {
       start(c) {
-        c.enqueue(pkt("NAK\n"));
+        c.enqueue(pkt(first));
         c.enqueue(sideband(concat.header, max));
       },
       async pull(c) {

@@ -284,16 +284,31 @@ pub struct UploadRequest {
     pub capabilities: Vec<String>,
     pub done: bool,
     pub shallow: Vec<String>,
+    /// `deepen <n>`, `deepen-since <t>` or `deepen-not <ref>`.
     pub deepen: Option<String>,
+    /// Depth counts from the client's shallow boundary (`deepen-relative`).
+    #[serde(default)]
+    pub deepen_relative: bool,
     pub filter: Option<String>,
+    /// Whether the request has a negotiation section (a flush after the wants, or `done`).
+    /// A stateless v0 request that only carries wants and `deepen` gets just the shallow list.
+    #[serde(default)]
+    pub negotiating: bool,
 }
 
 pub fn upload_request(buf: &[u8]) -> Result<UploadRequest, Error> {
     let mut req = UploadRequest::default();
     let mut pos = 0;
+    let mut flushes = 0;
     while pos < buf.len() {
         let (p, n) = decode(&buf[pos..])?;
         pos += n;
+        if p == Pkt::Flush {
+            flushes += 1;
+            if flushes >= 2 {
+                req.negotiating = true;
+            }
+        }
         let Pkt::Data(d) = p else { continue };
         let line = std::str::from_utf8(chomp(d)).map_err(|_| Error::Invalid("not UTF-8".into()))?;
         if let Some(rest) = line.strip_prefix("want ") {
@@ -311,17 +326,140 @@ pub fn upload_request(buf: &[u8]) -> Result<UploadRequest, Error> {
             }
         } else if let Some(oid) = line.strip_prefix("shallow ") {
             req.shallow.push(oid.into());
+        } else if line == "deepen-relative" {
+            req.deepen_relative = true;
         } else if line.starts_with("deepen") {
             req.deepen = Some(line.into());
         } else if let Some(f) = line.strip_prefix("filter ") {
             req.filter = Some(f.into());
         } else if line == "done" {
             req.done = true;
+            req.negotiating = true;
         } else {
             return Err(Error::Invalid(format!("unexpected {line:?}")));
         }
     }
     Ok(req)
+}
+
+/// A protocol v2 request: `command=<name>`, capability lines, then (after a delim) arguments.
+#[derive(Debug, Default, Serialize, Deserialize)]
+pub struct V2Request {
+    pub command: String,
+    pub capabilities: Vec<String>,
+    pub args: Vec<String>,
+}
+
+pub fn v2_request(buf: &[u8]) -> Result<V2Request, Error> {
+    let mut req = V2Request::default();
+    let mut pos = 0;
+    let mut in_args = false;
+    while pos < buf.len() {
+        let (p, n) = decode(&buf[pos..])?;
+        pos += n;
+        match p {
+            Pkt::Delim => in_args = true,
+            Pkt::Flush => break,
+            Pkt::ResponseEnd => {}
+            Pkt::Data(d) => {
+                let line = String::from_utf8_lossy(chomp(d)).into_owned();
+                if in_args {
+                    req.args.push(line);
+                } else if let Some(c) = line.strip_prefix("command=") {
+                    req.command = c.to_owned();
+                } else {
+                    req.capabilities.push(line);
+                }
+            }
+        }
+    }
+    Ok(req)
+}
+
+/// The arguments of a v2 `fetch`, in the same shape as a v0 request. Flag arguments
+/// (`ofs-delta`, `include-tag`, `no-progress`, `thin-pack`, ...) land in `capabilities`.
+pub fn upload_request_v2(args: &[String]) -> Result<UploadRequest, Error> {
+    let mut req = UploadRequest { negotiating: true, ..Default::default() };
+    for line in args {
+        let line = line.as_str();
+        if let Some(oid) = line.strip_prefix("want ") {
+            if !is_oid(oid) {
+                return Err(Error::Invalid(format!("bad want {oid:?}")));
+            }
+            req.wants.push(oid.into());
+        } else if let Some(oid) = line.strip_prefix("have ") {
+            if is_oid(oid) {
+                req.haves.push(oid.into());
+            }
+        } else if let Some(oid) = line.strip_prefix("shallow ") {
+            req.shallow.push(oid.into());
+        } else if line == "deepen-relative" {
+            req.deepen_relative = true;
+        } else if line.starts_with("deepen") {
+            req.deepen = Some(line.into());
+        } else if let Some(f) = line.strip_prefix("filter ") {
+            req.filter = Some(f.into());
+        } else if line == "done" {
+            req.done = true;
+        } else if line.starts_with("want-ref ") || line.starts_with("packfile-uris ") {
+            return Err(Error::Invalid(format!("unsupported: {line}")));
+        } else {
+            req.capabilities.push(line.into());
+        }
+    }
+    Ok(req)
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct LsRefs {
+    pub refs: Vec<AdvertisedRef>,
+    #[serde(default)]
+    pub head: Option<String>,
+    /// The `ls-refs` arguments: `peel`, `symrefs`, `unborn`, `ref-prefix <p>`.
+    pub args: Vec<String>,
+}
+
+/// The response to a v2 `ls-refs`.
+pub fn ls_refs(r: &LsRefs) -> Vec<u8> {
+    let peel = r.args.iter().any(|a| a == "peel");
+    let symrefs = r.args.iter().any(|a| a == "symrefs");
+    let prefixes: Vec<&str> = r.args.iter().filter_map(|a| a.strip_prefix("ref-prefix ")).collect();
+    let wanted = |name: &str| prefixes.is_empty() || prefixes.iter().any(|p| name.starts_with(p));
+    let mut out = Vec::new();
+    if wanted("HEAD") {
+        if let Some(h) = &r.head {
+            if let Some(target) = r.refs.iter().find(|x| &x.name == h) {
+                let mut line = format!("{} HEAD", target.oid);
+                if symrefs {
+                    line.push_str(&format!(" symref-target:{h}"));
+                }
+                line.push('\n');
+                push_pkt(&mut out, line.as_bytes());
+            }
+        }
+    }
+    for x in r.refs.iter().filter(|x| wanted(&x.name)) {
+        let mut line = format!("{} {}", x.oid, x.name);
+        if peel {
+            if let Some(p) = &x.peeled {
+                line.push_str(&format!(" peeled:{p}"));
+            }
+        }
+        line.push('\n');
+        push_pkt(&mut out, line.as_bytes());
+    }
+    out.extend_from_slice(FLUSH);
+    out
+}
+
+/// The v2 capability advertisement (body of `GET info/refs` with `Git-Protocol: version=2`).
+pub fn advertise_v2(agent: &str) -> Vec<u8> {
+    let mut out = Vec::new();
+    for line in ["version 2", agent, "ls-refs", "fetch=shallow filter", "server-option", "object-format=sha1"] {
+        push_pkt(&mut out, format!("{line}\n").as_bytes());
+    }
+    out.extend_from_slice(FLUSH);
+    out
 }
 
 /// Header of a version-2 pack holding `objects` objects.
@@ -437,6 +575,34 @@ pub mod wasm {
         ret(json(upload_request(buf).map_err(|e| e.to_string())))
     }
 
+    /// v2 request bytes in; JSON `{ok: V2Request}` or `{error}` out.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn wire_v2_request(ptr: *const u8, len: usize) -> u64 {
+        let buf = unsafe { input(ptr, len) };
+        ret(json(v2_request(buf).map_err(|e| e.to_string())))
+    }
+
+    /// v2 `fetch` request bytes in; JSON `{ok: UploadRequest}` or `{error}` out.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn wire_upload_request_v2(ptr: *const u8, len: usize) -> u64 {
+        let buf = unsafe { input(ptr, len) };
+        ret(json(v2_request(buf).and_then(|r| upload_request_v2(&r.args)).map_err(|e| e.to_string())))
+    }
+
+    /// JSON `LsRefs` in; pkt-line bytes out (empty on bad input).
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn wire_ls_refs(ptr: *const u8, len: usize) -> u64 {
+        let buf = unsafe { input(ptr, len) };
+        ret(serde_json::from_slice::<LsRefs>(buf).map(|r| ls_refs(&r)).unwrap_or_default())
+    }
+
+    /// Agent string in (e.g. `agent=githost/0.1`); v2 capability advertisement out.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn wire_advertise_v2(ptr: *const u8, len: usize) -> u64 {
+        let buf = unsafe { input(ptr, len) };
+        ret(advertise_v2(&String::from_utf8_lossy(buf)))
+    }
+
     /// Start a [`PackConcat`]; returns a handle. The 12-byte header is written to `out`.
     ///
     /// # Safety
@@ -482,6 +648,24 @@ mod tests {
         assert_eq!(c.capabilities, ["report-status", "side-band-64k"]);
         assert_eq!(&b[c.consumed..], b"PACK");
         assert_eq!(receive_commands(&b[..10]).unwrap_err(), Error::Incomplete);
+    }
+
+    #[test]
+    fn v2_fetch() {
+        let mut b = Vec::new();
+        push_pkt(&mut b, b"command=fetch\n");
+        push_pkt(&mut b, b"agent=git/2.50\n");
+        b.extend_from_slice(b"0001");
+        push_pkt(&mut b, format!("want {}\n", "a".repeat(40)).as_bytes());
+        push_pkt(&mut b, b"deepen 1\n");
+        push_pkt(&mut b, b"ofs-delta\n");
+        push_pkt(&mut b, b"done\n");
+        b.extend_from_slice(FLUSH);
+        let r = v2_request(&b).unwrap();
+        assert_eq!(r.command, "fetch");
+        let u = upload_request_v2(&r.args).unwrap();
+        assert!(u.done && u.wants.len() == 1 && u.deepen.as_deref() == Some("deepen 1"));
+        assert_eq!(u.capabilities, ["ofs-delta"]);
     }
 
     #[test]
