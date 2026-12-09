@@ -115,8 +115,10 @@ update (for merges, the approver who merged), whatever the commits claim. Page w
 Commit history from `ref` (default: the default branch), first-parent-agnostic, newest first
 by commit time. `after` continues a page from the last oid returned (exclusive).
 `[{"oid", "parents": [oid], "author": {"name", "email", "at"}, "committer": {…},
-"message", "pushedBy": {"agent", "at"}|null}]`. `pushedBy` is the first log entry that made a
-ref point at that commit, when there is one.
+"message", "pushedBy": {"agent", "at", "seq"}|null}]`. `pushedBy` is the push or merge that
+brought the commit into the repository, recorded for every commit in each accepted pack, not
+only the tips. `seq` is that push's entry in the ref log, or null for a push that opened a
+review. Commits from before this was recorded fall back to the first ref update to them.
 
 ### `GET /api/repos/:repo/commits/:oid`
 The commit, plus `"files": [diff file]` against its first parent (root commits: against the

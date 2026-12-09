@@ -118,6 +118,8 @@ interface EngineReceive {
   bytes: number;
   duplicates?: number;
   tips: { oid: string; kind: string; peeled: string | null }[];
+  /** Every commit in the pack. */
+  commits?: string[];
 }
 
 export async function receivePack(
@@ -183,7 +185,7 @@ export async function receivePack(
   }
   // A stored pack is staged: recorded only with a ref update or review that needs it.
   const pack = checked.stored
-    ? { key, objects: checked.objects, bytes: checked.bytes, duplicates: checked.duplicates ?? 1, agent, known: state.packs }
+    ? { key, objects: checked.objects, bytes: checked.bytes, duplicates: checked.duplicates ?? 1, agent, known: state.packs, commits: checked.commits ?? [] }
     : undefined;
   let kept = false;
   const settle = async () => {
@@ -225,7 +227,7 @@ export async function receivePack(
   }
   if (pack && !kept && reviews.length && who && !(atomic && updates.some((u) => results.get(u.ref)))) {
     // Reviews read the pushed objects; record the pack before opening them.
-    await stub.addPack(pack.key, pack.objects, pack.bytes, pack.duplicates, pack.agent, pack.known);
+    await stub.addPack(pack.key, pack.objects, pack.bytes, pack.duplicates, pack.agent, pack.known, pack.commits);
     kept = true;
   }
   // Pushes to refs/for/<branch> open or update reviews; refs/for/* itself is never created.

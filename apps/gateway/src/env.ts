@@ -13,6 +13,8 @@ export interface Env {
   ENGINE_URL: string;
   /** Identifies this serve run, so its readiness probe can't be answered by another process. */
   RUN_ID?: string;
+  /** Origin clients reach the host at (repo URLs are built from it); default: the request's. */
+  PUBLIC_ORIGIN?: string;
   /** "enforce": fail a request past the subrequest budget (src/budget.ts); otherwise only count. */
   SUBREQUEST_BUDGET?: string;
   /** The web UI Worker (apps/web). Optional so the gateway runs without it. */
@@ -49,4 +51,9 @@ export function timingSafeEqual(a: string, b: string): boolean {
   const eb = new TextEncoder().encode(b);
   if (ea.length !== eb.length) return false;
   return crypto.subtle.timingSafeEqual(ea, eb);
+}
+
+/** The origin repo URLs are built from: PUBLIC_ORIGIN, or the request's own origin. */
+export function publicOrigin(env: Env, url: URL): string {
+  return env.PUBLIC_ORIGIN?.replace(/\/+$/, "") || url.origin;
 }

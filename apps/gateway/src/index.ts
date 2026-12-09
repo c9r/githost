@@ -1,4 +1,4 @@
-import { type Env, json, registry, repoStub, sha256Hex, timingSafeEqual, validAgentName, validRepoName } from "./env";
+import { type Env, json, publicOrigin, registry, repoStub, sha256Hex, timingSafeEqual, validAgentName, validRepoName } from "./env";
 import { api } from "./api";
 import { infoRefs, receivePack, uploadPack, wantsV2 } from "./git";
 import { PART, packKey, validPackKey } from "./packstore";
@@ -47,7 +47,7 @@ async function acceptance(req: Request, env: Env, url: URL): Promise<Response> {
     if (typeof name !== "string" || !validRepoName(name)) return json({ error: "invalid name" }, 400);
     if (!isNameList(writers) || !isNameList(readers)) return json({ error: "writers and readers must be lists of names" }, 400);
     if (!(await registry(env).createRepo(name, writers, readers))) return json({ error: "repo exists" }, 409);
-    return json({ url: `${url.origin}/${name}.git` }, 201);
+    return json({ url: `${publicOrigin(env, url)}/${name}.git` }, 201);
   }
   const m = /^\/acceptance\/repos\/([^/]+)\/log$/.exec(path);
   if (req.method === "GET" && m) {

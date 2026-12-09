@@ -84,6 +84,7 @@ const wrangler = spawn(
     "--var", `INTERNAL_SECRET:${secret}`,
     "--var", `ENGINE_URL:http://${engineAddr}`,
     "--var", `RUN_ID:${runId}`,
+    "--var", `PUBLIC_ORIGIN:${process.env.PUBLIC_ORIGIN ?? `http://127.0.0.1:${port}`}`,
     "--var", `SUBREQUEST_BUDGET:${process.env.SUBREQUEST_BUDGET ?? "enforce"}`,
   ],
   {

@@ -388,6 +388,8 @@ struct ReceiveRes {
     duplicates: u32,
     /// Per tip: object kind and, for tags, the peeled target.
     tips: Vec<TipInfo>,
+    /// Every commit in the pack, for per-commit attribution.
+    commits: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -430,6 +432,7 @@ fn receive(cfg: &Cfg, repo: &str, r: ReceiveReq, body: &mut dyn Read) -> Res<Rec
     }
     let t1 = t0.elapsed();
     let mut duplicates = 0u32;
+    let mut commits = Vec::new();
     let checked = (|| -> Res<Vec<TipInfo>> {
         // `live`: every accepted pack. `new`: the staged pack alone (self-contained: no-thin).
         let live = odb(cfg, repo)?;
@@ -461,6 +464,7 @@ fn receive(cfg: &Cfg, repo: &str, r: ReceiveReq, body: &mut dyn Read) -> Res<Rec
                 match obj.kind {
                     Kind::Blob => {}
                     Kind::Commit => {
+                        commits.push(e.oid.to_string());
                         let c = obj.decode()?.into_commit().ok_or("bad commit")?;
                         missing(&c.tree())?;
                         for p in c.parents() {
@@ -525,6 +529,7 @@ fn receive(cfg: &Cfg, repo: &str, r: ReceiveReq, body: &mut dyn Read) -> Res<Rec
             }
             eprintln!("receive {repo}: stored {} bytes in {:?} ({duplicates} duplicates)", res.bytes, t.elapsed());
             res.stored = true;
+            res.commits = std::mem::take(&mut commits);
             res.tips = tips;
             res.duplicates = duplicates;
             Ok(res)

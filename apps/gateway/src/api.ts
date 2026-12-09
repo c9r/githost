@@ -1,6 +1,6 @@
 import { engineFetch } from "./budget";
 // The JSON API for people and agents: docs/API.md.
-import { type Env, json, registry, repoStub, sha256Hex, timingSafeEqual, validAgentName, validRepoName } from "./env";
+import { type Env, json, publicOrigin, registry, repoStub, sha256Hex, timingSafeEqual, validAgentName, validRepoName } from "./env";
 import { matchesAny, normalizePattern, validPattern } from "./patterns";
 import type { Access, EventQuery, Principal, WriterSpec } from "./registry";
 import { type Actor, type ReviewRow, reviewRef } from "./repo";
@@ -216,8 +216,8 @@ export async function propose(
 type EnginePack = { key: string; objects: number; bytes: number };
 
 /** Record an engine-made pack like a pushed one. It may repeat objects (duplicates = 1). */
-async function storeEnginePack(c: Ctx, pack: EnginePack): Promise<void> {
-  if (pack.objects) await c.stub.addPack(pack.key, pack.objects, pack.bytes, 1, c.p.name);
+async function storeEnginePack(c: Ctx, pack: EnginePack, commits: string[]): Promise<void> {
+  if (pack.objects) await c.stub.addPack(pack.key, pack.objects, pack.bytes, 1, c.p.name, undefined, commits);
 }
 
 // ---- routes ----
@@ -232,7 +232,7 @@ async function repoRoutes(req: Request, env: Env, url: URL, p: Principal, repo: 
     const info = (await registry(env).repoInfo(repo))!;
     return json({
       name: repo,
-      url: `${url.origin}/${repo}.git`,
+      url: `${publicOrigin(env, url)}/${repo}.git`,
       role: c.access.role,
       defaultBranch: (await state(c)).head,
       createdAt: info.createdAt,
@@ -441,7 +441,7 @@ async function merge(req: Request, c: Ctx, id: number): Promise<Response> {
       email: `${c.p.name}@githost`,
     });
     if (out.method === "conflict") fail(409, "conflict", { conflicts: out.conflicts });
-    if (out.pack) await storeEnginePack(c, out.pack);
+    if (out.pack) await storeEnginePack(c, out.pack, out.oid ? [out.oid] : []);
     merged = out.oid!;
     method = out.method as typeof method;
   }
@@ -569,7 +569,7 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
       );
       const prot = v.protected === undefined ? [] : patterns(v.protected, "protected");
       if (!(await registry(env).createRepo(name, ws, readers as string[], prot))) fail(409, "repo exists");
-      return json({ name, url: `${url.origin}/${name}.git` }, 201);
+      return json({ name, url: `${publicOrigin(env, url)}/${name}.git` }, 201);
     }
     if (parts.length >= 2) return repoRoutes(req, env, url, p, parts[1], parts.slice(2));
   }
