@@ -622,6 +622,53 @@ async function duplicatesPhase(S, tmp) {
   });
 }
 
+// Many small pushes: each adds a pack. Clones and fetches must keep working (and, with the
+// server's subrequest budget enforced, stay within it) however many packs a repo has.
+const MANY_PUSHES = 220;
+async function manyPushesPhase(S, tmp) {
+  const w = need(S.agents.writer, 'writer agent');
+  let url;
+  await check('many pushes: create repo', async () => {
+    const repo = await createRepo('many', { writers: [w.name], readers: [] });
+    S.repos.many = repo;
+    url = authUrl(repo.url, w.name, w.token);
+  });
+  const src = path.join(tmp, 'many-src');
+  const early = path.join(tmp, 'many-early');
+  await check(`many pushes: ${MANY_PUSHES} sequential pushes of one commit each`, async () => {
+    await gitOk(['clone', '-q', need(url, 'many url'), src]);
+    await gitOk(['checkout', '-q', '-b', 'main'], { cwd: src });
+    const t0 = performance.now();
+    for (let i = 0; i < MANY_PUSHES; i++) {
+      await commitFile(src, `f${i % 17}.txt`, `push ${i}\n`, `push ${i}`);
+      await gitOk(['push', '-q', 'origin', 'main'], { cwd: src });
+      if (i === 9) await gitOk(['clone', '-q', url, early]);
+    }
+    info(`${MANY_PUSHES} pushes: ${((performance.now() - t0) / MANY_PUSHES).toFixed(0)} ms each`);
+  });
+  const head = async () => (await gitOk(['rev-parse', 'HEAD'], { cwd: src })).trim();
+  for (const v of ['2', '0']) {
+    await check(`many pushes: protocol v${v} clone is complete and passes fsck --strict (timed)`, async () => {
+      const d = path.join(tmp, `many-clone-v${v}`);
+      const t0 = performance.now();
+      await gitOk(['-c', `protocol.version=${v}`, '-c', 'fetch.fsckObjects=true', 'clone', '-q', url, d]);
+      info(`clone after ${MANY_PUSHES} pushes (v${v}): ${(performance.now() - t0).toFixed(0)} ms`);
+      await gitOk(['fsck', '--full', '--strict'], { cwd: d });
+      const got = (await gitOk(['rev-parse', 'origin/main'], { cwd: d })).trim();
+      expect(got === (await head()), `clone has ${got}`);
+    });
+  }
+  await check('many pushes: an early clone fetches the rest', async () => {
+    await gitOk(['-c', 'fetch.fsckObjects=true', 'fetch', '-q'], { cwd: early });
+    const got = (await gitOk(['rev-parse', 'origin/main'], { cwd: early })).trim();
+    expect(got === (await head()), `fetch has ${got}`);
+  });
+  await check('many pushes: the log has every update', async () => {
+    const log = await getLog(need(S.repos.many, 'many repo').name);
+    expect(log.length === MANY_PUSHES, `log has ${log.length} entries`);
+  });
+}
+
 function xorshift(seed) {
   let s = seed >>> 0 || 1;
   return () => {
@@ -819,6 +866,7 @@ async function main() {
     await phase('log', () => logPhase(S));
     await phase('concurrency', () => concurrencyPhase(S, tmp));
     await phase('duplicates', () => duplicatesPhase(S, tmp));
+    await phase('many pushes', () => manyPushesPhase(S, tmp));
     await phase('large', () => largePhase(S, tmp));
   } finally {
     if (SERVER) await stopServer(SERVER);

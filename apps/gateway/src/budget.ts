@@ -77,7 +77,8 @@ function counted<T extends object>(target: T, budget: Budget, label: string, met
   });
 }
 
-const R2_METHODS = new Set(["get", "put", "head", "delete", "list", "createMultipartUpload", "resumeMultipartUpload"]);
+// resumeMultipartUpload is local (no call to R2); the upload's methods count.
+const R2_METHODS = new Set(["get", "put", "head", "delete", "list", "createMultipartUpload"]);
 const R2_UPLOAD_METHODS = new Set(["uploadPart", "complete", "abort"]);
 
 function countedR2(bucket: R2Bucket, budget: Budget, label: string): R2Bucket {
@@ -86,6 +87,8 @@ function countedR2(bucket: R2Bucket, budget: Budget, label: string): R2Bucket {
     get(t, p, r) {
       if (p === "createMultipartUpload" || p === "resumeMultipartUpload") {
         const f = Reflect.get(t, p, r) as (...a: unknown[]) => unknown;
+        if (p === "resumeMultipartUpload")
+          return (...args: unknown[]) => counted(f(...args) as R2MultipartUpload, budget, `${label}.upload`, R2_UPLOAD_METHODS);
         return async (...args: unknown[]) => {
           const up = (await f(...args)) as R2MultipartUpload;
           return counted(up, budget, `${label}.upload`, R2_UPLOAD_METHODS);

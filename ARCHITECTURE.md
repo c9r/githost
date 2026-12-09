@@ -18,7 +18,10 @@ A git host for AI agents on Cloudflare. The design rationale, including where th
 - `GET /healthz`
 - `/acceptance/*`: admin, `Authorization: Bearer $ACCEPTANCE_TOKEN`. `POST agents {name}` → `{name, token}`. `POST repos {name, writers, readers}` → `{url}` (`<origin>/<name>.git`). `GET repos/<name>/log`.
 - `/<repo>[.git]/info/refs?service=git-upload-pack|git-receive-pack`, `POST /<repo>[.git]/git-upload-pack`, `POST /<repo>[.git]/git-receive-pack`: HTTP Basic (agent name and token). The gateway answers 401 with `WWW-Authenticate` when credentials are missing or wrong. Authenticated agents without a grant get 403 (404 if the repo doesn't exist), and readers who try receive-pack get 403.
-- `GET /internal/packs/<key>` streams a stored pack to the engine, and `PUT /internal/packs/<key>/<n>` stores one segment (header `x-githost-secret`).
+- `/internal/packs/<key>` (header `x-githost-secret`), the engine's door to R2, one R2 call per request:
+  - `GET` streams a pack;
+  - `PUT` stores a pack of at most 64 MiB;
+  - `POST …/uploads`, `PUT …/uploads/<id>/<n>`, `POST …/uploads/<id>/complete` and `DELETE …/uploads/<id>` run a multipart upload.
 
 ## Durable Objects (SQLite storage)
 
@@ -41,24 +44,41 @@ A git host for AI agents on Cloudflare. The design rationale, including where th
 ## Push (receive-pack)
 
 1. The gateway tees the request body. It parses the command list from one branch (wire, wasm) and pipes the other, untouched, to the engine: `POST /repos/<repo>/receive-pack`, with headers `x-githost-key`, `-skip` (command bytes), `-packs` and `-tips`. The pack never passes through JS chunk by chunk.
-2. The engine spools the pack to disk and indexes it into a staging directory (`<repo>/staging/<key>`), which no fetch reads. It checks the pack: every object the pack references must exist, and so must every new tip. Every accepted pack passed this check, so the check never walks older history. It counts `duplicates`, the objects the live store already holds. A pack made only of duplicates is dropped (`stored: false`). Otherwise the engine writes it to R2 as segments, through the gateway's `PUT /internal/packs/<key>/<n>`, and keeps it staged. It returns `{stored, objects, bytes, duplicates, tips: [{oid, kind, peeled}]}`. A pack that fails is deleted, and the client gets `unpack <error>`.
+2. The engine spools the pack to disk and indexes it into a staging directory (`<repo>/staging/<key>`), which no fetch reads. It checks the pack: every object the pack references must exist, and so must every new tip. Every accepted pack passed this check, so the check never walks older history. It counts `duplicates`, the objects the live store already holds. A pack made only of duplicates is dropped (`stored: false`). Otherwise the engine writes it to R2 as one object, through the gateway's `/internal/packs` routes, and keeps it staged. It returns `{stored, objects, bytes, duplicates, tips: [{oid, kind, peeled}]}`. A pack that fails is deleted, and the client gets `unpack <error>`.
 3. The gateway checks the ref names (and that branches point to commits), then runs the CAS in the Repo DO. The pack row is inserted in the same transaction, and only if at least one update succeeds (or a review is opened for the push). The DO marks the pack `duplicates >= 1` if any pack was recorded after the snapshot the engine checked against (`known`), because two concurrent pushes may carry the same objects.
-4. The gateway then tells the engine `POST /repos/<repo>/commit`, which moves the pack into the live cache, or `/discard`, which deletes it. On discard the gateway also deletes the R2 segments. A pack whose ref updates were all refused is never visible to a fetch.
+4. The gateway then tells the engine `POST /repos/<repo>/commit`, which moves the pack into the live cache, or `/discard`, which deletes it. On discard the gateway also deletes the R2 object. A pack whose ref updates were all refused is never visible to a fetch.
 5. The response is report-status, over side-band when the client negotiated it.
 
 Advertised capabilities: `report-status delete-refs no-thin atomic ofs-delta side-band-64k quiet push-options`. Because of `no-thin`, every pack is self-contained given the packs before it.
 
 ## Pack storage (`src/packstore.ts`)
 
-A pack is stored in R2 as fixed 16 MiB segments, `packs/<key>/<n>`, each written with a single `put` (the last one may be shorter). The engine writes them. Readers take any byte range and read each segment range whole (`arrayBuffer()`), then emit it in 1 MiB slices.
+A pack is one R2 object, `packs/<key>`. The engine writes it through the gateway's `/internal/packs` routes. A pack of at most 64 MiB (`PART`) goes in a single `PUT`. A larger one goes as a multipart upload that the engine drives, one part of at most 64 MiB per request. Every internal request makes exactly one R2 call. Readers make one ranged `get` per pack and read the body through a BYOB reader in 1 MiB `readAtLeast` steps: R2 bodies arrive in small chunks, and handing each through a JS stream costs more than the bytes. Packs are deleted in one batched `delete`.
 
-Measured locally: Miniflare's multipart uploads were about 50× slower than single puts, both writing and reading back. Pushing R2's 4 KiB body chunks through a JS stream one at a time cost about 17 s per 256 MB, against 0.2 s when segments are read whole. `wrangler dev`'s proxy adds about 200 µs per request chunk: git uploads 276 MB in 0.8 s to a plain sink, but takes about 7 s through it.
+## Subrequest budget (`src/budget.ts`)
+
+Every request runs against a budget of 16 subrequests. `budgeted(env, budget, kinds)` wraps each binding:
+
+- Durable Object stub calls, R2 operations (including multipart parts), service bindings, and engine fetches (`engineFetch`) each count one.
+- Stray global `fetch`es are counted through AsyncLocalStorage.
+- Bindings are classified explicitly, because RPC stubs answer every property name. An unlisted binding counts every call.
+
+Every response carries `x-githost-subrequests`; subrequests made while a body streams are counted after that header is sent. With `SUBREQUEST_BUDGET=enforce`, which is serve.mjs's default, a request past the budget fails with a 500. Any other value only counts, and warns once when a request crosses the budget.
+
+Per path:
+
+| Path | Subrequests |
+|---|---|
+| `info/refs` | Registry 1 + Repo 1 |
+| Streamed clone | Registry 1 + Repo 1 + one R2 `get` per pack, at most 8 (`MAX_STREAM_PACKS`); past that the engine serves the clone |
+| Engine fetch | Registry 1 + Repo 1 + engine 1 |
+| Push | Registry 1 + Repo 2 + engine 2 (+ 1 R2 batch delete if refused) |
 
 ## Fetch (upload-pack)
 
 Both protocol v0/v1 and v2 are served. With `Git-Protocol: version=2`, `info/refs` returns the v2 capability advertisement: `ls-refs` and `fetch=shallow filter`. The gateway answers `ls-refs` itself, from the Repo DO, through wire. A v2 `fetch` takes the same paths as a v0 request. v0 advertises `multi_ack_detailed side-band-64k side-band ofs-delta no-progress shallow deepen-since deepen-relative filter include-tag allow-tip-sha1-in-want allow-reachable-sha1-in-want`. Responses carry `x-githost-path: stream|engine|ls-refs`.
 
-- **Streamed in the Worker:** full clones (`done`, no `have`, no shallow, deepen or filter) when no pack holds duplicates. Invariant: the streamed path never emits an object twice. Any pack that might overlap another (`duplicates > 0`, counted by the engine or marked by the DO) sends the clone to the engine, which writes each object once. The Worker sends `NAK` (v0) or `packfile` (v2), then every stored pack back to back as one pack: a header with the summed count, each pack minus its own header and trailer, and a new SHA-1 trailer computed as bytes pass (`PackConcat` in `crates/wire`, via wasm). Framing is side-band-64k. Nothing is inflated and memory stays constant. This is valid because stored packs are self-contained (`no-thin`) and OFS_DELTA offsets are relative.
+- **Streamed in the Worker:** full clones (`done`, no `have`, no shallow, deepen or filter) when no pack holds duplicates and there are at most 8 packs. Invariant: the streamed path never emits an object twice. Any pack that might overlap another (`duplicates > 0`, counted by the engine or marked by the DO) sends the clone to the engine, which writes each object once. The Worker sends `NAK` (v0) or `packfile` (v2), then every stored pack back to back as one pack: a header with the summed count, each pack minus its own header and trailer, and a new SHA-1 trailer computed as bytes pass (`PackConcat` in `crates/wire`, via wasm). Framing is side-band-64k. Nothing is inflated and memory stays constant. This is valid because stored packs are self-contained (`no-thin`) and OFS_DELTA offsets are relative.
 - **Engine:** everything else, at `POST /repos/<repo>/upload-pack` with headers `x-githost-packs`, `x-githost-tags` (`tag:peeled,...` for include-tag) and `x-githost-protocol` (`0` or `2`). The engine answers stateless negotiation (v0 `multi_ack_detailed`; v2 `acknowledgments`/`ready`) and computes the shallow boundary for `deepen N`, `deepen-relative` and `deepen-since`, sending the `shallow`/`unshallow` lines in v0 or the `shallow-info` section in v2. It walks commits from the wants, hiding the common commits or cutting at the boundary. It counts objects with `gix-pack`: boundary commits with full trees, other commits as additions against their parents, tags as they are. It then applies the filter (`blob:none`, `blob:limit=<n>[kmg]`, `tree:0`; objects wanted explicitly are always sent), adds tags for include-tag, copies entries and deltas from the stored packs, and streams the pack in side-band-64k.
 - **Not yet:** `deepen-not`, other filters, push-aligned incremental fetches in the Worker, repacking in the engine (which would clear duplicates).
 

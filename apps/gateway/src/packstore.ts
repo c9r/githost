@@ -1,69 +1,56 @@
-// Packs in R2, stored as fixed-size segments: `packs/<key>/<n>` (n = 0, 1, ...), each a
-// single put of SEGMENT bytes (the last may be shorter). The engine writes them, after it has
-// indexed and checked a pushed pack, through PUT /internal/packs/<key>/<n>. Segments avoid
-// multipart uploads and let readers fetch any byte range of a pack.
+// Packs in R2: one object per pack, `packs/<key>`. The engine writes them through the
+// gateway's /internal/packs routes: a single put when the pack fits in one request (PART), or a
+// multipart upload, one part of at most PART bytes per request, with the engine driving the
+// loop. Every read here is one R2 get, whatever the pack's size (charter: bounded subrequests).
 import type { Env } from "./env";
 
-export const SEGMENT = 16 << 20;
+/** Most packs a streamed clone reads (one R2 get each); the engine repacks to stay under. */
+export const MAX_STREAM_PACKS = 8;
 
-export const segKey = (key: string, n: number) => `packs/${key}/${n}`;
+/** Most bytes one Worker request carries to R2: a single put, or one multipart part. */
+export const PART = 64 << 20;
 
-/** Segment sizes of a stored pack, in order. */
-async function segments(env: Env, key: string): Promise<number[]> {
-  const sizes: number[] = [];
-  let cursor: string | undefined;
-  do {
-    const page = await env.PACKS.list({ prefix: `packs/${key}/`, cursor });
-    for (const o of page.objects) sizes[Number(o.key.slice(o.key.lastIndexOf("/") + 1))] = o.size;
-    cursor = page.truncated ? page.cursor : undefined;
-  } while (cursor);
-  return sizes;
-}
+export const packKey = (key: string) => `packs/${key}`;
 
-export async function packSize(env: Env, key: string): Promise<number | null> {
-  const s = await segments(env, key);
-  return s.length ? s.reduce((a, b) => a + b, 0) : null;
-}
+/** Pack keys are `<repo>/<id>.pack`. */
+export const validPackKey = (key: string) => /^[^/]+\/[A-Za-z0-9-]+\.pack$/.test(key);
 
-/** Largest chunk readPack emits. */
+/** Chunk size readPack emits. */
 const SLICE = 1 << 20;
 
 /**
- * Stream bytes [offset, offset + length) of a stored pack (segments all SEGMENT long but the last).
- * Each segment range is read whole and emitted in 1 MiB slices: R2 body streams arrive in 4 KiB
- * chunks, and passing those through a JS stream one by one costs far more than the bytes.
+ * Stream bytes [offset, offset + length) of a stored pack with one ranged get. The body is read
+ * through a BYOB reader in 1 MiB `readAtLeast` steps: R2 bodies arrive in small chunks, and
+ * handing those through a JS stream one at a time costs far more than the bytes.
  */
 export function readPack(env: Env, key: string, offset: number, length: number): ReadableStream<Uint8Array> {
-  let pos = offset;
-  const end = offset + length;
-  let buf: Uint8Array | null = null;
-  let at = 0;
+  let reader: ReadableStreamBYOBReader | null = null;
+  let left = length;
   return new ReadableStream<Uint8Array>(
     {
-      async pull(controller) {
-        if (!buf || at >= buf.length) {
-          if (pos >= end) return controller.close();
-          const n = Math.floor(pos / SEGMENT);
-          const within = pos - n * SEGMENT;
-          const len = Math.min(SEGMENT - within, end - pos);
-          const range = within === 0 && len === SEGMENT ? undefined : { offset: within, length: len };
-          const obj = await env.PACKS.get(segKey(key, n), range ? { range } : undefined);
-          if (!obj) return controller.error(new Error(`missing pack segment ${key}/${n}`));
-          buf = new Uint8Array(await obj.arrayBuffer());
-          if (buf.length !== len) return controller.error(new Error(`short pack segment ${key}/${n}`));
-          at = 0;
-          pos += len;
+      async pull(c) {
+        if (left <= 0) return c.close();
+        if (!reader) {
+          const obj = await env.PACKS.get(packKey(key), { range: { offset, length } });
+          if (!obj) return c.error(new Error(`missing pack ${key}`));
+          reader = obj.body.getReader({ mode: "byob" });
         }
-        const slice = buf.subarray(at, at + SLICE);
-        at += slice.length;
-        controller.enqueue(slice);
+        const want = Math.min(SLICE, left);
+        const { value, done } = await reader.readAtLeast(want, new Uint8Array(want));
+        if (done || !value?.byteLength) return c.error(new Error(`short pack ${key}`));
+        left -= value.byteLength;
+        c.enqueue(value);
+        if (left <= 0) c.close();
+      },
+      async cancel() {
+        await reader?.cancel();
       },
     },
     { highWaterMark: 0 },
   );
 }
 
-export async function deletePack(env: Env, key: string): Promise<void> {
-  const s = await segments(env, key);
-  if (s.length) await env.PACKS.delete(s.map((_, n) => segKey(key, n)));
+/** Delete packs in one batched call (R2 takes up to 1000 keys). */
+export async function deletePacks(env: Env, keys: string[]): Promise<void> {
+  if (keys.length) await env.PACKS.delete(keys.map(packKey));
 }
