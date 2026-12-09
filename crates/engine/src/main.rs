@@ -185,7 +185,8 @@ fn staging(cfg: &Cfg, repo: &str, key: &str) -> PathBuf {
 
 /// Make a staged pack visible: move it into the repository's pack directory and mark its key.
 fn commit_staged(cfg: &Cfg, repo: &str, key: &str) -> Res<()> {
-    let dir = staging(cfg, repo, key);
+    let stage = staging(cfg, repo, key);
+    let dir = stage.join("objects/pack");
     let pack_dir = objects_dir(cfg, repo).join("pack");
     std::fs::create_dir_all(&pack_dir)?;
     if dir.exists() && !marker(cfg, repo, key).exists() {
@@ -205,7 +206,7 @@ fn commit_staged(cfg: &Cfg, repo: &str, key: &str) -> Res<()> {
             std::fs::write(m, n)?;
         }
     }
-    std::fs::remove_dir_all(&dir).ok();
+    std::fs::remove_dir_all(&stage).ok();
     Ok(())
 }
 
@@ -294,6 +295,7 @@ pub(crate) fn upload(cfg: &Cfg, key: &str, path: &Path) -> Res<()> {
             let len = left.min(PART);
             file.read_exact(&mut buf[..len])?;
             left -= len;
+            let tp = std::time::Instant::now();
             let part: serde_json::Value = serde_json::from_str(
                 &ureq::put(format!("{up}/{n}"))
                     .header("x-githost-secret", &cfg.secret)
@@ -301,12 +303,15 @@ pub(crate) fn upload(cfg: &Cfg, key: &str, path: &Path) -> Res<()> {
                     .body_mut()
                     .read_to_string()?,
             )?;
+            eprintln!("upload {key}: part {n} ({len} bytes) in {:?}", tp.elapsed());
             parts.push(part);
         }
         Ok(parts)
     })();
     match parts {
         Ok(parts) => {
+            let tc = std::time::Instant::now();
+            let _done = RunOnDrop(move || eprintln!("upload: complete in {:?}", tc.elapsed()));
             ureq::post(format!("{up}/complete"))
                 .header("x-githost-secret", &cfg.secret)
                 .header("content-type", "application/json")
@@ -317,6 +322,13 @@ pub(crate) fn upload(cfg: &Cfg, key: &str, path: &Path) -> Res<()> {
             ureq::delete(&up).header("x-githost-secret", &cfg.secret).call().ok();
             Err(e)
         }
+    }
+}
+
+struct RunOnDrop<F: FnMut()>(F);
+impl<F: FnMut()> Drop for RunOnDrop<F> {
+    fn drop(&mut self) {
+        (self.0)()
     }
 }
 
@@ -388,6 +400,7 @@ struct TipInfo {
 fn receive(cfg: &Cfg, repo: &str, r: ReceiveReq, body: &mut dyn Read) -> Res<ReceiveRes> {
     let t0 = std::time::Instant::now();
     ensure_packs(cfg, repo, &r.packs)?;
+    eprintln!("receive {repo}: ensure {:?}", t0.elapsed());
     let mut body = BufReader::with_capacity(1 << 20, body);
     std::io::copy(&mut (&mut body).take(r.skip), &mut std::io::sink())?;
     let mut header = Vec::with_capacity(12);
@@ -400,23 +413,14 @@ fn receive(cfg: &Cfg, repo: &str, r: ReceiveReq, body: &mut dyn Read) -> Res<Rec
         if !valid_key(&r.key, repo) {
             return Err("invalid pack key".into());
         }
-        // Spool to disk first: the client's upload never waits on indexing.
-        let tmp = cfg.data.join("tmp");
-        std::fs::create_dir_all(&tmp)?;
-        let tmp_path = tmp.join(format!("{}.pack", r.key.replace('/', "_")));
-        let _cleanup = RemoveOnDrop(tmp_path.clone());
-        let ts = std::time::Instant::now();
-        {
-            let mut file = std::io::BufWriter::with_capacity(1 << 20, std::fs::File::create(&tmp_path)?);
-            file.write_all(&header)?;
-            std::io::copy(&mut body, &mut file)?;
-            file.flush()?;
-        }
-        eprintln!("receive {repo}: spooled in {:?}", ts.elapsed());
-        let mut reader = BufReader::with_capacity(1 << 20, std::fs::File::open(&tmp_path)?);
+        // Indexed straight from the request: indexing keeps up with the upload, so the pack is
+        // written once and hashed once, while it arrives.
+        let mut reader = BufReader::with_capacity(1 << 20, std::io::Cursor::new(header).chain(&mut body));
         let stage = staging(cfg, repo, &r.key);
         std::fs::create_dir_all(stage.join("objects/pack"))?;
+        let ti = std::time::Instant::now();
         let o = index_in(&stage.join("objects/pack"), &mut reader)?;
+        eprintln!("receive {repo}: received and indexed in {:?}", ti.elapsed());
         res.objects = o.index.num_objects;
         new_pack = Some((r.key.clone(), o));
     }
