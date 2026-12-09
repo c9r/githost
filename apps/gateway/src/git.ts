@@ -1,6 +1,6 @@
 // Git smart HTTP (protocol v0/v1): info/refs, git-upload-pack, git-receive-pack.
 import { type Env, repoStub, json } from "./env";
-import { readPack } from "./packstore";
+import { deletePack, readPack } from "./packstore";
 import type { Update } from "./repo";
 import { advertise, advertiseV2, lsRefs, v2Request, PackConcat, pkt, receiveCommands, reportStatus, sideband, uploadRequest, validRefName, ZERO_ID, type Commands } from "./wire";
 import type { PackRow } from "./repo";
@@ -178,7 +178,20 @@ export async function receivePack(
   if (checked.error) {
     return respond(checked.error, cmds.commands.map((c) => ({ ref: c.ref, error: "unpacker error" })));
   }
-  if (checked.stored) await stub.addPack(key, checked.objects, checked.bytes, checked.duplicates ?? 1, agent);
+  // A stored pack is staged: recorded only with a ref update or review that needs it.
+  const pack = checked.stored
+    ? { key, objects: checked.objects, bytes: checked.bytes, duplicates: checked.duplicates ?? 1, agent, known: state.packs }
+    : undefined;
+  let kept = false;
+  const settle = async () => {
+    if (!pack) return;
+    const action = kept ? "commit" : "discard";
+    await fetch(`${env.ENGINE_URL}/repos/${repo}/${action}`, {
+      method: "POST",
+      headers: { ...engineHeaders(env), "x-githost-key": key },
+    }).catch(() => {});
+    if (!kept) await deletePack(env, key).catch(() => {});
+  };
 
   const tipInfo = new Map(checked.tips.map((t) => [t.oid, t]));
   const results = new Map<string, string | null>();
@@ -199,10 +212,19 @@ export async function receivePack(
   }
   const atomic = caps.has("atomic");
   if (atomic && results.size) {
+    await settle();
     return respond(null, cmds.commands.map((c) => ({ ref: c.ref, error: results.get(c.ref) ?? "atomic push failed" })));
   }
   const actor = who ? { repo, name: who.principal.name, kind: who.principal.kind } : { repo, name: agent, kind: "agent" as const };
-  for (const r of await stub.update(actor, updates, atomic)) results.set(r.ref, r.error);
+  for (const r of await stub.update(actor, updates, atomic, pack)) {
+    results.set(r.ref, r.error);
+    if (!r.error) kept = true;
+  }
+  if (pack && !kept && reviews.length && who && !(atomic && updates.some((u) => results.get(u.ref)))) {
+    // Reviews read the pushed objects; record the pack before opening them.
+    await stub.addPack(pack.key, pack.objects, pack.bytes, pack.duplicates, pack.agent, pack.known);
+    kept = true;
+  }
   // Pushes to refs/for/<branch> open or update reviews; refs/for/* itself is never created.
   if (who && !(atomic && updates.some((u) => results.get(u.ref)))) {
     const opts = new Map<string, string>();
@@ -227,6 +249,7 @@ export async function receivePack(
       }
     }
   }
+  await settle();
   return respond(null, cmds.commands.map((c) => ({ ref: c.ref, error: results.get(c.ref) ?? null })));
 }
 

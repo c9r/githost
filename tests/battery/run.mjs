@@ -10,7 +10,7 @@
 // Exit status is 0 only if every check passes.
 
 import { execFile, spawn } from 'node:child_process';
-import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
@@ -556,6 +556,72 @@ async function concurrencyPhase(S, tmp) {
 
 // ---------------------------------------------------------------- large repo
 
+// ---------------------------------------------------------------- duplicate objects
+
+// The same objects arriving in more than one push must never reach a client twice
+// ("The same object ... appears twice in the pack"), and a push whose updates are all
+// refused must leave nothing behind.
+async function duplicatesPhase(S, tmp) {
+  const w = need(S.agents.writer, 'writer agent');
+  let url;
+  await check('duplicates: create repo', async () => {
+    const repo = await createRepo('dups', { writers: [w.name], readers: [] });
+    S.repos.dups = repo;
+    url = authUrl(repo.url, w.name, w.token);
+  });
+  const src = path.join(tmp, 'dups-src');
+
+  await check('duplicates: an atomic push refused by the server updates nothing', async () => {
+    await gitOk(['clone', '-q', need(url, 'dups url'), src]);
+    await gitOk(['checkout', '-q', '-b', 'main'], { cwd: src });
+    await commitFile(src, 'a.txt', 'one\n', 'c1');
+    await gitOk(['push', '-q', 'origin', 'main'], { cwd: src });
+    await commitFile(src, 'b.txt', 'two\n', 'c2');
+    await gitOk(['tag', '-a', 'tg', '-m', 'tg'], { cwd: src });
+    // A branch may only point to a commit: the server refuses refs/heads/bad, so --atomic
+    // refuses refs/heads/a too.
+    const r = await git(['push', '--atomic', 'origin', 'HEAD:refs/heads/a', 'tg:refs/heads/bad'], { cwd: src });
+    expect(r.code !== 0, 'push of a tag to refs/heads/bad was accepted');
+    const refs = await lsRemote(url);
+    expect(!refs['refs/heads/a'] && !refs['refs/heads/bad'], `refused refs exist: ${Object.keys(refs).join(' ')}`);
+  });
+
+  await check('duplicates: the same objects pushed again to other refs', async () => {
+    // Same tips as the refused push (the commit and the tag), so git sends an identical pack.
+    await gitOk(['push', '-q', 'origin', 'HEAD:refs/heads/b', 'refs/tags/tg'], { cwd: src });
+  });
+
+  await check('duplicates: identical objects pushed concurrently to two refs', async () => {
+    await commitFile(src, 'c.txt', 'three\n', 'c3');
+    const src2 = path.join(tmp, 'dups-src2');
+    cpSync(src, src2, { recursive: true });
+    const [p, q] = await Promise.all([
+      git(['push', '-q', 'origin', 'HEAD:refs/heads/p'], { cwd: src }),
+      git(['push', '-q', 'origin', 'HEAD:refs/heads/q'], { cwd: src2 }),
+    ]);
+    expect(p.code === 0 && q.code === 0, `pushes exited ${p.code}, ${q.code}: ${oneLine(p.stderr + q.stderr)}`);
+  });
+
+  for (const v of ['2', '0']) {
+    await check(`duplicates: protocol v${v} clone has every object once and passes fsck --strict`, async () => {
+      const d = path.join(tmp, `dups-clone-v${v}`);
+      await gitOk(['-c', `protocol.version=${v}`, '-c', 'fetch.fsckObjects=true', 'clone', '-q', url, d]);
+      await gitOk(['fsck', '--full', '--strict'], { cwd: d });
+      const branches = (await gitOk(['for-each-ref', '--format=%(refname)', 'refs/remotes/origin/'], { cwd: d }))
+        .split('\n')
+        .filter((r) => r !== 'refs/remotes/origin/HEAD')
+        .sort();
+      const want = ['b', 'main', 'p', 'q'].map((b) => `refs/remotes/origin/${b}`);
+      expectJson(branches, want, 'remote branches');
+    });
+  }
+
+  await check('duplicates: the log has no entry for the refused push', async () => {
+    const refs = (await getLog(need(S.repos.dups, 'dups repo').name)).map((e) => e.ref);
+    expect(!refs.includes('refs/heads/a') && !refs.includes('refs/heads/bad'), `log: ${refs.join(' ')}`);
+  });
+}
+
 function xorshift(seed) {
   let s = seed >>> 0 || 1;
   return () => {
@@ -752,6 +818,7 @@ async function main() {
     await phase('refusals', () => refusalPhase(S, tmp));
     await phase('log', () => logPhase(S));
     await phase('concurrency', () => concurrencyPhase(S, tmp));
+    await phase('duplicates', () => duplicatesPhase(S, tmp));
     await phase('large', () => largePhase(S, tmp));
   } finally {
     if (SERVER) await stopServer(SERVER);

@@ -19,7 +19,7 @@ use std::thread;
 mod api;
 
 use gix::ObjectId;
-use gix::objs::{Exists, FindExt, Kind};
+use gix::objs::{Exists, Find, FindExt, Kind};
 use serde::Serialize;
 
 type Res<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
@@ -104,6 +104,22 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
         }
         return;
     }
+    if action == "commit" || action == "discard" {
+        let key = header(&req, "x-githost-key").unwrap_or("").to_owned();
+        if !valid_key(&key, &repo) {
+            return respond_json(req, 400, &serde_json::json!({"error": "invalid pack key"}));
+        }
+        let res = if action == "commit" {
+            commit_staged(cfg, &repo, &key)
+        } else {
+            std::fs::remove_dir_all(staging(cfg, &repo, &key)).ok();
+            Ok(())
+        };
+        return match res {
+            Ok(()) => respond_json(req, 200, &serde_json::json!({"ok": true})),
+            Err(e) => respond_json(req, 500, &serde_json::json!({"error": e.to_string()})),
+        };
+    }
     let mut body = Vec::new();
     if let Err(e) = req.as_reader().read_to_end(&mut body) {
         respond_json(req, 400, &serde_json::json!({"error": e.to_string()}));
@@ -162,6 +178,37 @@ fn odb(cfg: &Cfg, repo: &str) -> Res<gix::odb::Handle> {
     Ok(h)
 }
 
+/// Where a pushed pack waits, invisible to fetches, until the gateway keeps or discards it.
+fn staging(cfg: &Cfg, repo: &str, key: &str) -> PathBuf {
+    cfg.data.join(repo).join("staging").join(key.replace('/', "_"))
+}
+
+/// Make a staged pack visible: move it into the repository's pack directory and mark its key.
+fn commit_staged(cfg: &Cfg, repo: &str, key: &str) -> Res<()> {
+    let dir = staging(cfg, repo, key);
+    let pack_dir = objects_dir(cfg, repo).join("pack");
+    std::fs::create_dir_all(&pack_dir)?;
+    if dir.exists() && !marker(cfg, repo, key).exists() {
+        let mut name = None;
+        // .pack before .idx, so a reader never sees an index without its pack.
+        let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)?.filter_map(|e| e.ok().map(|e| e.path())).collect();
+        files.sort_by_key(|p| p.extension().is_some_and(|e| e == "idx"));
+        for f in files {
+            if f.extension().is_some_and(|e| e == "pack") {
+                name = f.file_stem().map(|s| s.to_string_lossy().trim_start_matches("pack-").to_owned());
+            }
+            std::fs::rename(&f, pack_dir.join(f.file_name().ok_or("bad name")?))?;
+        }
+        if let Some(n) = name {
+            let m = marker(cfg, repo, key);
+            std::fs::create_dir_all(m.parent().unwrap())?;
+            std::fs::write(m, n)?;
+        }
+    }
+    std::fs::remove_dir_all(&dir).ok();
+    Ok(())
+}
+
 /// Marker recording that the pack stored under `key` is in the cache.
 fn marker(cfg: &Cfg, repo: &str, key: &str) -> PathBuf {
     cfg.data.join(repo).join("keys").join(key.replace('/', "_"))
@@ -169,7 +216,12 @@ fn marker(cfg: &Cfg, repo: &str, key: &str) -> PathBuf {
 
 /// Index a pack read from `reader` into the repository's cache directory.
 fn index_into(cfg: &Cfg, repo: &str, reader: &mut dyn std::io::BufRead) -> Res<gix_pack::bundle::write::Outcome> {
-    let pack_dir = objects_dir(cfg, repo).join("pack");
+    index_in(&objects_dir(cfg, repo).join("pack"), reader)
+}
+
+/// Index a pack into `pack_dir` (written as `pack-<checksum>.{pack,idx}`).
+fn index_in(pack_dir: &Path, reader: &mut dyn std::io::BufRead) -> Res<gix_pack::bundle::write::Outcome> {
+    let pack_dir = pack_dir.to_path_buf();
     std::fs::create_dir_all(&pack_dir)?;
     let outcome = gix_pack::Bundle::write_to_directory(
         reader,
@@ -326,33 +378,35 @@ fn receive(cfg: &Cfg, repo: &str, r: ReceiveReq, body: &mut dyn Read) -> Res<Rec
         }
         eprintln!("receive {repo}: spooled in {:?}", ts.elapsed());
         let mut reader = BufReader::with_capacity(1 << 20, std::fs::File::open(&tmp_path)?);
-        let o = index_into(cfg, repo, &mut reader)?;
+        let stage = staging(cfg, repo, &r.key);
+        std::fs::create_dir_all(stage.join("objects/pack"))?;
+        let o = index_in(&stage.join("objects/pack"), &mut reader)?;
         res.objects = o.index.num_objects;
         new_pack = Some((r.key.clone(), o));
     }
     let t1 = t0.elapsed();
     let mut duplicates = 0u32;
     let checked = (|| -> Res<Vec<TipInfo>> {
-        let db = odb(cfg, repo)?;
+        // `live`: every accepted pack. `new`: the staged pack alone (self-contained: no-thin).
+        let live = odb(cfg, repo)?;
+        let new = match &new_pack {
+            Some(_) => Some(gix::odb::at(staging(cfg, repo, &r.key).join("objects"), gix::hash::Kind::Sha1)?),
+            None => None,
+        };
+        let exists = |id: &gix::oid| live.exists(id) || new.as_ref().is_some_and(|n| n.exists(id));
         let mut buf = Vec::new();
-        if let Some((_, o)) = &new_pack {
+        if let (Some((_, o)), Some(new)) = (&new_pack, &new) {
             let idx_path = o.index_path.as_ref().ok_or("no index path")?;
             let idx = gix_pack::index::File::at(idx_path, gix::hash::Kind::Sha1)?;
-            let mut others = Vec::new();
-            for entry in std::fs::read_dir(idx_path.parent().ok_or("no pack dir")?)? {
-                let p = entry?.path();
-                if p.extension().is_some_and(|e| e == "idx") && &p != idx_path {
-                    others.push(gix_pack::index::File::at(&p, gix::hash::Kind::Sha1)?);
-                }
-            }
             let missing = |id: &gix::oid| -> Res<()> {
-                if db.exists(id) { Ok(()) } else { Err(format!("missing object {id}").into()) }
+                if exists(id) { Ok(()) } else { Err(format!("missing object {id}").into()) }
             };
             for e in idx.iter() {
-                if others.iter().any(|o| o.lookup(&e.oid).is_some()) {
+                // Counted against the live store, so a byte-identical repeat push counts fully.
+                if live.exists(&e.oid) {
                     duplicates += 1;
                 }
-                let obj = db.find(&e.oid, &mut buf)?;
+                let obj = new.find(&e.oid, &mut buf)?;
                 match obj.kind {
                     Kind::Blob => {}
                     Kind::Commit => {
@@ -380,17 +434,24 @@ fn receive(cfg: &Cfg, repo: &str, r: ReceiveReq, body: &mut dyn Read) -> Res<Rec
         let mut tips = Vec::new();
         for tip in &r.tips {
             let id = ObjectId::from_hex(tip.as_bytes())?;
-            let obj = db.find(&id, &mut buf).map_err(|_| format!("missing object {id}"))?;
-            let kind = obj.kind;
+            let find = |id: &gix::oid, buf: &mut Vec<u8>| -> Res<(Kind, Option<ObjectId>)> {
+                let o = match live.try_find(id, buf)? {
+                    Some(o) => o,
+                    None => new.as_ref().and_then(|n| n.try_find(id, buf).ok().flatten()).ok_or_else(|| format!("missing object {id}"))?,
+                };
+                let target = if o.kind == Kind::Tag { Some(o.decode()?.into_tag().ok_or("bad tag")?.target()) } else { None };
+                Ok((o.kind, target))
+            };
+            let (kind, mut target) = find(&id, &mut buf)?;
             let mut peeled = None;
             if kind == Kind::Tag {
-                let mut cur = obj.decode()?.into_tag().ok_or("bad tag")?.target();
+                let mut cur = target.take().ok_or("bad tag")?;
                 loop {
-                    let o = db.find(&cur, &mut buf)?;
-                    if o.kind != Kind::Tag {
+                    let (k, t) = find(&cur, &mut buf)?;
+                    if k != Kind::Tag {
                         break;
                     }
-                    cur = o.decode()?.into_tag().ok_or("bad tag")?.target();
+                    cur = t.ok_or("bad tag")?;
                 }
                 peeled = Some(cur.to_string());
             }
@@ -399,27 +460,33 @@ fn receive(cfg: &Cfg, repo: &str, r: ReceiveReq, body: &mut dyn Read) -> Res<Rec
         Ok(tips)
     })();
     eprintln!("receive {repo}: {} objects, index {:?}, check {:?}", res.objects, t1, t0.elapsed() - t1);
+    let stage = staging(cfg, repo, &r.key);
     match (checked, new_pack) {
-        (Ok(tips), np) => {
-            if let Some((key, o)) = np {
-                let data = o.data_path.as_ref().ok_or("no pack path")?;
-                res.bytes = std::fs::metadata(data)?.len();
-                let t = std::time::Instant::now();
-                upload(cfg, &key, data)?;
-                eprintln!("receive {repo}: stored {} bytes in {:?}", res.bytes, t.elapsed());
-                record(cfg, repo, &key, &o)?;
-                res.stored = true;
+        (Ok(tips), Some((key, o))) if duplicates < o.index.num_objects => {
+            // New objects: store in R2; the pack stays staged until the gateway keeps it
+            // (POST .../commit) or refuses every update (POST .../discard).
+            let data = o.data_path.as_ref().ok_or("no pack path")?;
+            res.bytes = std::fs::metadata(data)?.len();
+            let t = std::time::Instant::now();
+            if let Err(e) = upload(cfg, &key, data) {
+                std::fs::remove_dir_all(&stage).ok();
+                return Err(e);
             }
+            eprintln!("receive {repo}: stored {} bytes in {:?} ({duplicates} duplicates)", res.bytes, t.elapsed());
+            res.stored = true;
             res.tips = tips;
             res.duplicates = duplicates;
             Ok(res)
         }
-        (Err(e), np) => {
-            if let Some((_, o)) = np {
-                for p in [&o.index_path, &o.data_path].into_iter().flatten() {
-                    std::fs::remove_file(p).ok();
-                }
-            }
+        (Ok(tips), _) => {
+            // Nothing new (no pack, or every object already stored): keep nothing.
+            std::fs::remove_dir_all(&stage).ok();
+            res.tips = tips;
+            res.duplicates = duplicates;
+            Ok(res)
+        }
+        (Err(e), _) => {
+            std::fs::remove_dir_all(&stage).ok();
             Err(e)
         }
     }

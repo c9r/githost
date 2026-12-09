@@ -17,6 +17,9 @@ export interface Update {
   peeled?: string | null;
 }
 
+/** A pushed pack waiting to be recorded with the ref updates that need it. */
+export type NewPack = { key: string; objects: number; bytes: number; duplicates: number; agent: string; known: string[] };
+
 export type PackRow = {
   key: string;
   objects: number;
@@ -251,7 +254,17 @@ export class Repo extends DurableObject<Env> {
     return { refs, head, packs };
   }
 
-  addPack(key: string, objects: number, bytes: number, duplicates: number, agent: string): void {
+  /**
+   * Record an accepted pack. `known` lists the packs the engine checked it against: if any
+   * other pack was recorded since, the two may share objects, so the new one is marked as
+   * possibly holding duplicates (the streamed clone path then stays off until a repack).
+   */
+  addPack(key: string, objects: number, bytes: number, duplicates: number, agent: string, known?: string[]): void {
+    if (known) {
+      const seen = new Set(known);
+      const keys = this.sql.exec<{ key: string }>("SELECT key FROM packs").toArray();
+      if (keys.some((p) => !seen.has(p.key))) duplicates = Math.max(duplicates, 1);
+    }
     this.sql.exec(
       "INSERT INTO packs (key, objects, bytes, duplicates, agent, at) VALUES (?, ?, ?, ?, ?, ?)",
       key, objects, bytes, duplicates, agent, Date.now(),
@@ -287,7 +300,12 @@ export class Repo extends DurableObject<Env> {
    * Compare-and-swap each ref; with `atomic`, all succeed or none do. Returns an error per ref or null.
    * `actor` may be a bare agent name (attributed as an agent; no event is emitted without a repo).
    */
-  async update(actor: string | Actor, updates: Update[], atomic: boolean): Promise<{ ref: string; error: string | null }[]> {
+  async update(
+    actor: string | Actor,
+    updates: Update[],
+    atomic: boolean,
+    pack?: NewPack,
+  ): Promise<{ ref: string; error: string | null }[]> {
     const a: Actor = typeof actor === "string" ? { repo: this.meta("name") ?? "", name: actor, kind: "agent" } : actor;
     const out = this.ctx.storage.transactionSync(() => {
       const results = updates.map((u) => {
@@ -301,6 +319,11 @@ export class Repo extends DurableObject<Env> {
         return results.map((r) => ({ ref: r.ref, error: r.error ?? "atomic push failed" }));
       }
       const now = Date.now();
+      // The pushed pack becomes visible with the first ref that needs it, in the same
+      // transaction; a push whose updates are all refused leaves no pack behind.
+      if (pack && results.some((r) => !r.error)) {
+        this.addPack(pack.key, pack.objects, pack.bytes, pack.duplicates, pack.agent, pack.known);
+      }
       updates.forEach((u, i) => {
         if (!results[i].error) this.apply(a, u, "push", now);
       });
