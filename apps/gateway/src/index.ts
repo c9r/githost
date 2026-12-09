@@ -1,7 +1,7 @@
 import { type Env, json, registry, repoStub, sha256Hex, timingSafeEqual, validAgentName, validRepoName } from "./env";
 import { api } from "./api";
 import { infoRefs, receivePack, uploadPack, wantsV2 } from "./git";
-import { packSize, readPack, SEGMENT, segKey } from "./packstore";
+import { PART, packKey, validPackKey } from "./packstore";
 import { type BindingKind, budgeted, newBudget, runWith, SubrequestBudgetExceeded } from "./budget";
 
 export { Registry } from "./registry";
@@ -102,23 +102,59 @@ async function git(req: Request, env: Env, url: URL, repo: string, rest: string)
   return uploadPack(env, repo, req);
 }
 
+/**
+ * The engine's door to R2. Each request makes one R2 call (charter: bounded subrequests) and
+ * carries at most PART bytes (bounded bodies); the engine drives multipart loops.
+ *   GET    /internal/packs/<key>                         the whole pack, streamed (one get)
+ *   PUT    /internal/packs/<key>                         a pack of at most PART bytes (one put)
+ *   POST   /internal/packs/<key>/uploads                 → {uploadId}
+ *   PUT    /internal/packs/<key>/uploads/<id>/<n>        part n (1-based, at most PART) → {partNumber, etag}
+ *   POST   /internal/packs/<key>/uploads/<id>/complete   [{partNumber, etag}] → 201
+ *   DELETE /internal/packs/<key>/uploads/<id>            abort
+ */
 async function internal(req: Request, env: Env, url: URL): Promise<Response> {
   if (!env.INTERNAL_SECRET || !timingSafeEqual(req.headers.get("x-githost-secret") ?? "", env.INTERNAL_SECRET))
     return new Response("forbidden\n", { status: 403 });
-  const seg = /^\/internal\/packs\/([^/]+\/[A-Za-z0-9-]+\.pack)\/(\d+)$/.exec(url.pathname);
-  if (req.method === "PUT" && seg && req.body) {
+  const m = /^\/internal\/packs\/([^/]+\/[^/]+)(?:\/uploads(?:\/([^/]+)(?:\/(\d+|complete))?)?)?$/.exec(url.pathname);
+  if (!m || !validPackKey(m[1])) return new Response("not found\n", { status: 404 });
+  const [, key, uploadId, part] = m;
+  const isUpload = url.pathname.includes("/uploads");
+  const sized = (): number | Response => {
     const len = Number(req.headers.get("content-length"));
-    if (!(len > 0 && len <= SEGMENT)) return new Response("segment length required\n", { status: 411 });
-    await env.PACKS.put(segKey(seg[1], Number(seg[2])), req.body);
+    return req.body && len > 0 && len <= PART ? len : new Response(`body of 1..${PART} bytes with a length required\n`, { status: 411 });
+  };
+  if (!isUpload && req.method === "GET") {
+    const obj = await env.PACKS.get(packKey(key));
+    if (!obj) return new Response("not found\n", { status: 404 });
+    return new Response(obj.body, { headers: { "content-length": String(obj.size), "content-type": "application/octet-stream" } });
+  }
+  if (!isUpload && req.method === "PUT") {
+    const len = sized();
+    if (len instanceof Response) return len;
+    await env.PACKS.put(packKey(key), req.body);
     return new Response(null, { status: 201 });
   }
-  const m = /^\/internal\/packs\/(.+\.pack)$/.exec(url.pathname);
-  if (req.method === "GET" && m) {
-    const size = await packSize(env, m[1]);
-    if (size === null) return new Response("not found\n", { status: 404 });
-    return new Response(readPack(env, m[1], 0, size), {
-      headers: { "content-length": String(size), "content-type": "application/octet-stream" },
-    });
+  if (isUpload && !uploadId && req.method === "POST") {
+    const up = await env.PACKS.createMultipartUpload(packKey(key));
+    return json({ uploadId: up.uploadId }, 201);
+  }
+  if (uploadId) {
+    const up = env.PACKS.resumeMultipartUpload(packKey(key), uploadId);
+    if (part && part !== "complete" && req.method === "PUT") {
+      const len = sized();
+      if (len instanceof Response) return len;
+      const p = await up.uploadPart(Number(part), req.body!);
+      return json({ partNumber: p.partNumber, etag: p.etag });
+    }
+    if (part === "complete" && req.method === "POST") {
+      const parts = (await req.json()) as R2UploadedPart[];
+      await up.complete(parts);
+      return new Response(null, { status: 201 });
+    }
+    if (!part && req.method === "DELETE") {
+      await up.abort();
+      return new Response(null, { status: 204 });
+    }
   }
   return new Response("not found\n", { status: 404 });
 }

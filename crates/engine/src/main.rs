@@ -255,33 +255,69 @@ fn fetch_and_index(cfg: &Cfg, repo: &str, key: &str) -> Res<gix_pack::bundle::wr
     index_into(cfg, repo, &mut BufReader::with_capacity(1 << 20, std::fs::File::open(&tmp_path)?))
 }
 
-/// Size of the R2 segments a pack is stored in (must match the gateway's packstore SEGMENT).
-const SEGMENT: usize = 16 << 20;
+/// Most bytes one request to the gateway carries (a single put, or one multipart part). Must
+/// match the gateway's packstore PART.
+const PART: usize = 64 << 20;
 
-/// Store a pack file in R2 through the gateway, as `packs/<key>/<n>` segments.
-fn upload(cfg: &Cfg, key: &str, path: &Path) -> Res<()> {
+/// Store a pack file in R2 as one object, `packs/<key>`, through the gateway: a single put if
+/// it fits in one request, otherwise a multipart upload this loop drives, one part per request.
+pub(crate) fn upload(cfg: &Cfg, key: &str, path: &Path) -> Res<()> {
+    let base = format!("{}/internal/packs/{}", cfg.gateway, key);
+    let size = std::fs::metadata(path)?.len() as usize;
     let mut file = std::fs::File::open(path)?;
-    let mut buf = vec![0u8; SEGMENT];
-    for n in 0.. {
-        let mut len = 0;
-        while len < SEGMENT {
-            let r = file.read(&mut buf[len..])?;
-            if r == 0 {
+    let mut buf = vec![0u8; size.min(PART)];
+    if size <= PART {
+        file.read_exact(&mut buf)?;
+        ureq::put(&base).header("x-githost-secret", &cfg.secret).send(&buf[..])?;
+        return Ok(());
+    }
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Started {
+        upload_id: String,
+    }
+    let started: Started = serde_json::from_str(
+        &ureq::post(format!("{base}/uploads"))
+            .header("x-githost-secret", &cfg.secret)
+            .send_empty()?
+            .body_mut()
+            .read_to_string()?,
+    )?;
+    let up = format!("{base}/uploads/{}", started.upload_id);
+    let parts = (|| -> Res<Vec<serde_json::Value>> {
+        let mut parts = Vec::new();
+        let mut left = size;
+        for n in 1.. {
+            if left == 0 {
                 break;
             }
-            len += r;
+            let len = left.min(PART);
+            file.read_exact(&mut buf[..len])?;
+            left -= len;
+            let part: serde_json::Value = serde_json::from_str(
+                &ureq::put(format!("{up}/{n}"))
+                    .header("x-githost-secret", &cfg.secret)
+                    .send(&buf[..len])?
+                    .body_mut()
+                    .read_to_string()?,
+            )?;
+            parts.push(part);
         }
-        if len == 0 {
-            break;
+        Ok(parts)
+    })();
+    match parts {
+        Ok(parts) => {
+            ureq::post(format!("{up}/complete"))
+                .header("x-githost-secret", &cfg.secret)
+                .header("content-type", "application/json")
+                .send(&serde_json::to_vec(&parts)?[..])?;
+            Ok(())
         }
-        ureq::put(format!("{}/internal/packs/{}/{}", cfg.gateway, key, n))
-            .header("x-githost-secret", &cfg.secret)
-            .send(&buf[..len])?;
-        if len < SEGMENT {
-            break;
+        Err(e) => {
+            ureq::delete(&up).header("x-githost-secret", &cfg.secret).call().ok();
+            Err(e)
         }
     }
-    Ok(())
 }
 
 struct RemoveOnDrop(PathBuf);

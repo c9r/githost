@@ -84,7 +84,7 @@ const wrangler = spawn(
     "--var", `INTERNAL_SECRET:${secret}`,
     "--var", `ENGINE_URL:http://${engineAddr}`,
     "--var", `RUN_ID:${runId}`,
-    "--var", `SUBREQUEST_BUDGET:${process.env.SUBREQUEST_BUDGET ?? "count"}`,
+    "--var", `SUBREQUEST_BUDGET:${process.env.SUBREQUEST_BUDGET ?? "enforce"}`,
   ],
   {
     cwd: join(root, "apps/gateway"),

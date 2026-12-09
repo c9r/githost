@@ -1,7 +1,6 @@
 import { engineFetch } from "./budget";
 // The JSON API for people and agents: docs/API.md.
 import { type Env, json, registry, repoStub, sha256Hex, timingSafeEqual, validAgentName, validRepoName } from "./env";
-import { SEGMENT, segKey } from "./packstore";
 import { matchesAny, normalizePattern, validPattern } from "./patterns";
 import type { Access, EventQuery, Principal, WriterSpec } from "./registry";
 import { type Actor, type ReviewRow, reviewRef } from "./repo";
@@ -213,16 +212,12 @@ export async function propose(
   return c.stub.propose(actor(c), { target: r.target, topic: r.topic, head: r.head, title, description: r.description, reason: r.reason });
 }
 
-/** Store a pack made by the engine (a merge) like a pushed one. */
-async function storeEnginePack(c: Ctx, b64: string): Promise<void> {
-  const bytes = Uint8Array.from(atob(b64), (ch) => ch.charCodeAt(0));
-  const objects = new DataView(bytes.buffer).getUint32(8);
-  if (!objects) return;
-  const key = `${c.repo}/${Date.now()}-${crypto.randomUUID()}.pack`;
-  for (let n = 0; n * SEGMENT < bytes.length || n === 0; n++)
-    await c.env.PACKS.put(segKey(key, n), bytes.subarray(n * SEGMENT, (n + 1) * SEGMENT));
-  // May repeat objects from earlier packs (1 = "may contain duplicates").
-  await c.stub.addPack(key, objects, bytes.length, 1, c.p.name);
+/** A pack the engine made (a merge) and already stored in R2 under `key`. */
+type EnginePack = { key: string; objects: number; bytes: number };
+
+/** Record an engine-made pack like a pushed one. It may repeat objects (duplicates = 1). */
+async function storeEnginePack(c: Ctx, pack: EnginePack): Promise<void> {
+  if (pack.objects) await c.stub.addPack(pack.key, pack.objects, pack.bytes, 1, c.p.name);
 }
 
 // ---- routes ----
@@ -437,7 +432,8 @@ async function merge(req: Request, c: Ctx, id: number): Promise<Response> {
   } else {
     const branch = rv.target.replace(/^refs\/heads\//, "");
     const message = optStr((v as Record<string, unknown>).message, "message") ?? `Merge review #${id}: ${rv.title}\n\nInto ${branch}, approved by ${c.p.name}.\n`;
-    const out = await engineJson<{ method: string; oid: string | null; conflicts: string[]; pack?: string }>(c.env, c.repo, "merge", s.packs, {
+    const out = await engineJson<{ method: string; oid: string | null; conflicts: string[]; pack?: EnginePack | null }>(c.env, c.repo, "merge", s.packs, {
+      key: `${c.repo}/${Date.now()}-${crypto.randomUUID()}.pack`,
       ours: tip,
       theirs: rv.head,
       message,

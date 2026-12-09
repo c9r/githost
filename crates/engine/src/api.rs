@@ -314,7 +314,8 @@ fn diff(g: &gix::Repository, o: &Value) -> Res<Out> {
     Ok(Out::Json(200, json!({"mergeBase": mb.map(|m| m.to_string()), "files": files})))
 }
 
-/// `{ours, theirs, dryRun, message, name, email}` → `{method, oid, conflicts, pack (base64)}`.
+/// `{key, ours, theirs, dryRun, message, name, email}` → `{method, oid, conflicts, pack: {key, objects, bytes}}`;
+/// the pack is stored in R2 under `key`.
 /// method: "up-to-date" (theirs already in ours), "fast-forward", "merge", or "conflict".
 fn merge(cfg: &Cfg, repo: &str, g: gix::Repository, o: &Value) -> Res<Out> {
     let ours = oid(o, "ours")?;
@@ -359,13 +360,29 @@ fn merge(cfg: &Cfg, repo: &str, g: gix::Repository, o: &Value) -> Res<Out> {
     let time = gix::date::Time::new(now, 0).to_string();
     let who = gix::actor::SignatureRef { name: name.into(), email: email.into(), time: &time };
     let commit = g.new_commit_as(who, who, message, tree, [ours, theirs])?.id;
+    let key = o.get("key").and_then(Value::as_str).ok_or("key required")?;
+    if !super::valid_key(key, repo) {
+        return Err("invalid pack key".into());
+    }
+    // The new objects go to R2 as a pack (never in this response: bounded bodies), and into
+    // the cache under the same key, so the cache matches the gateway's pack list.
     let db = super::odb(cfg, repo)?;
-    let mut pack = Vec::new();
-    super::write_pack_between(&db, &[commit.into()], &[ours.into(), theirs.into()], &mut pack)?;
-    use base64::Engine as _;
+    let tmp = cfg.data.join("tmp");
+    std::fs::create_dir_all(&tmp)?;
+    let path = tmp.join(format!("merge-{}.pack", key.replace('/', "_")));
+    let _cleanup = super::RemoveOnDrop(path.clone());
+    {
+        let mut file = std::io::BufWriter::new(std::fs::File::create(&path)?);
+        super::write_pack_between(&db, &[commit.into()], &[ours.into(), theirs.into()], &mut file)?;
+        std::io::Write::flush(&mut file)?;
+    }
+    let bytes = std::fs::metadata(&path)?.len();
+    super::upload(cfg, key, &path)?;
+    let indexed = super::index_into(cfg, repo, &mut std::io::BufReader::new(std::fs::File::open(&path)?))?;
+    super::record(cfg, repo, key, &indexed)?;
     Ok(Out::Json(
         200,
         json!({"method": "merge", "oid": commit.to_string(), "conflicts": [],
-            "pack": base64::engine::general_purpose::STANDARD.encode(&pack)}),
+            "pack": {"key": key, "objects": indexed.index.num_objects, "bytes": bytes}}),
     ))
 }

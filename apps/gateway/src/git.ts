@@ -1,7 +1,7 @@
 import { engineFetch } from "./budget";
 // Git smart HTTP (protocol v0/v1): info/refs, git-upload-pack, git-receive-pack.
 import { type Env, repoStub, json } from "./env";
-import { deletePack, readPack } from "./packstore";
+import { deletePacks, MAX_STREAM_PACKS, readPack } from "./packstore";
 import type { Update } from "./repo";
 import { advertise, advertiseV2, lsRefs, v2Request, PackConcat, pkt, receiveCommands, reportStatus, sideband, uploadRequest, validRefName, ZERO_ID, type Commands } from "./wire";
 import type { PackRow } from "./repo";
@@ -86,7 +86,9 @@ export async function uploadPack(env: Env, repo: string, req: Request): Promise<
   if (parsed.done && !parsed.haves.length && !parsed.shallow.length && !parsed.deepen && !parsed.filter) {
     const packs = await stub.packList();
     const objects = packs.reduce((a, p) => a + p.objects, 0);
-    if (packs.length && packs.every((p) => p.duplicates === 0) && objects < 2 ** 32) {
+    // At most MAX_STREAM_PACKS R2 gets (bounded subrequests); past that a repack is due and
+    // the engine serves the clone in one subrequest.
+    if (packs.length && packs.length <= MAX_STREAM_PACKS && packs.every((p) => p.duplicates === 0) && objects < 2 ** 32) {
       const caps = new Set(parsed.capabilities);
       const max = v2 || caps.has("side-band-64k") ? 65515 : caps.has("side-band") ? 995 : 0;
       // A clone wants every ref, so include-tag adds nothing the stream lacks.
@@ -191,7 +193,7 @@ export async function receivePack(
       method: "POST",
       headers: { ...engineHeaders(env), "x-githost-key": key },
     }).catch(() => {});
-    if (!kept) await deletePack(env, key).catch(() => {});
+    if (!kept) await deletePacks(env, [key]).catch(() => {});
   };
 
   const tipInfo = new Map(checked.tips.map((t) => [t.oid, t]));
