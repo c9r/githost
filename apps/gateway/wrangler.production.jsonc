@@ -1,0 +1,50 @@
+// Production configuration for the gateway Worker (docs/DEPLOY.md). Local development and
+// tests use wrangler.jsonc, where the engine is a native process at ENGINE_URL; here it is
+// the ENGINE Container binding. Nothing deploys without the owner's approval (charter).
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "githost-gateway",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  // Placeholder: the owner's domain. The web UI and git share it.
+  "routes": [{ "pattern": "git.example.com", "custom_domain": true }],
+  "durable_objects": {
+    "bindings": [
+      { "name": "REGISTRY", "class_name": "Registry" },
+      { "name": "REPO", "class_name": "Repo" },
+      { "name": "ENGINE", "class_name": "Engine" }
+    ]
+  },
+  // Declarative exports (a fresh deployment, so no migration history). The three Durable
+  // Object classes keep their state in SQLite; Engine also drives its container.
+  "exports": {
+    "Registry": { "type": "durable-object", "storage": "sqlite" },
+    "Repo": { "type": "durable-object", "storage": "sqlite" },
+    "Engine": { "type": "durable-object", "storage": "sqlite" }
+  },
+  // The engine: one container per repository, started by the Engine Durable Object
+  // (src/container.ts) as instance type standard-2 (1 vCPU, 6 GiB, 12 GB disk): enough for
+  // delta resolution and repacks.
+  "containers": [
+    {
+      "class_name": "Engine",
+      "scheduling_policy": "durable_object",
+      "images": { "engine": { "dockerfile": "../../crates/engine/Dockerfile", "build_context": "../.." } }
+    }
+  ],
+  "services": [{ "binding": "WEB", "service": "githost-web" }],
+  // Pack objects under packs/, temporary fetch packs under tmp/ (lifecycle rule: docs/DEPLOY.md).
+  "r2_buckets": [{ "binding": "PACKS", "bucket_name": "githost-packs" }],
+  "rules": [{ "type": "CompiledWasm", "globs": ["**/*.wasm"], "fallthrough": true }],
+  "vars": {
+    // Built into request URLs only; with ENGINE bound, requests go through the binding.
+    "ENGINE_URL": "http://engine",
+    // Placeholder: must match the route above.
+    "PUBLIC_ORIGIN": "https://git.example.com",
+    // Production enforces Cloudflare's own limit; the header still reports the count.
+    "SUBREQUEST_BUDGET": "count"
+  },
+  // Secrets (wrangler secret put): ACCEPTANCE_TOKEN, INTERNAL_SECRET.
+  "observability": { "enabled": true }
+}

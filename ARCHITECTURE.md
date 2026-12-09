@@ -98,7 +98,7 @@ Both protocol v0/v1 and v2 are served. With `Git-Protocol: version=2`, `info/ref
 
 ## Engine interface
 
-The gateway reaches the engine at `ENGINE_URL` with `x-githost-secret: INTERNAL_SECRET`. Locally that is a loopback port that `serve.mjs` passes in with `--var`. In production it would be the Container binding, behind the same `fetch` interface. The engine holds no authority: its disk cache (`<state>/engine/<repo>/objects/pack`, plus `keys/` markers and `staging/`) can be rebuilt from R2 at any time.
+The gateway reaches the engine at `ENGINE_URL` with `x-githost-secret: INTERNAL_SECRET`. Locally that is a loopback port that `serve.mjs` passes in with `--var`. In production it is the `ENGINE` Container binding (`src/container.ts`, `wrangler.production.jsonc`): one container per repository, started by the `Engine` Durable Object with `ctx.container`. It serves the same HTTP interface, and `engineFetch` in `src/budget.ts` picks the binding when it exists. The container has no internet access; its `--gateway` is `http://gateway.internal`, which `interceptOutboundHttp` routes to the `EngineEgress` entrypoint, serving `/internal/packs` with the Worker's R2 binding. See `docs/DEPLOY.md`. The engine holds no authority: its disk cache (`<state>/engine/<repo>/objects/pack`, plus `keys/` markers and `staging/`) can be rebuilt from R2 at any time.
 
 - `GET /health`
 - `POST /repos/<repo>/receive-pack` with headers `x-githost-key`, `x-githost-skip`, `x-githost-packs` and `x-githost-tips`, and the raw receive-pack body → `{error, stored, objects, bytes, duplicates, tips: [{oid, kind, peeled}]}`
