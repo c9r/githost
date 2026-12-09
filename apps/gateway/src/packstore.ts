@@ -10,7 +10,12 @@ export const MAX_STREAM_PACKS = 8;
 /** Most bytes one Worker request carries to R2: a single put, or one multipart part. */
 export const PART = 64 << 20;
 
-export const packKey = (key: string) => `packs/${key}`;
+/**
+ * The R2 key of a pack. Temporary fetch packs (`<repo>/fetch-<id>.pack`, written by the engine
+ * for one response) live under `tmp/`, where an R2 lifecycle rule expires any a failed
+ * response left behind (docs/DEPLOY.md).
+ */
+export const packKey = (key: string) => (/\/fetch-[^/]*$/.test(key) ? `tmp/${key}` : `packs/${key}`);
 
 /** Pack keys are `<repo>/<id>.pack`. */
 export const validPackKey = (key: string) => /^[^/]+\/[A-Za-z0-9-]+\.pack$/.test(key);

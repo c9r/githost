@@ -9,8 +9,10 @@ export interface Env {
   ACCEPTANCE_TOKEN?: string;
   /** Shared secret between the gateway and the engine. */
   INTERNAL_SECRET?: string;
-  /** Where the engine listens (locally a native process; in production the Container). */
+  /** Where the engine listens locally (a native process). Unused when ENGINE is bound. */
   ENGINE_URL: string;
+  /** Production: the engine as a Container, one instance per repository (src/container.ts). */
+  ENGINE?: DurableObjectNamespace<import("./container").Engine>;
   /** Identifies this serve run, so its readiness probe can't be answered by another process. */
   RUN_ID?: string;
   /** Origin clients reach the host at (repo URLs are built from it); default: the request's. */
