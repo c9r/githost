@@ -16,6 +16,8 @@ use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 
+mod api;
+
 use gix::ObjectId;
 use gix::objs::{Exists, FindExt, Kind};
 use serde::Serialize;
@@ -121,6 +123,13 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
             }
             upload_pack(cfg, &repo, &body, req);
         }
+        "log" | "commits" | "tree" | "blob" | "diff" | "merge" => match api::handle(cfg, &repo, &action, &body) {
+            api::Out::Json(status, v) => respond_json(req, status, &v),
+            api::Out::Bytes(data, oid) => {
+                let h = tiny_http::Header::from_bytes("x-githost-oid", oid).unwrap();
+                req.respond(tiny_http::Response::from_data(data).with_header(h)).ok();
+            }
+        },
         _ => respond_json(req, 404, &serde_json::json!({"error": "not found"})),
     }
 }

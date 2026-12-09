@@ -43,6 +43,8 @@ export interface Command {
 export interface Commands {
   commands: Command[];
   capabilities: string[];
+  /** Push options (`git push -o`). */
+  options?: string[];
   consumed: number;
 }
 

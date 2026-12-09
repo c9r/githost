@@ -4,6 +4,9 @@ import { readPack } from "./packstore";
 import type { Update } from "./repo";
 import { advertise, PackConcat, pkt, receiveCommands, reportStatus, sideband, uploadRequest, validRefName, ZERO_ID, type Commands } from "./wire";
 import type { PackRow } from "./repo";
+import { propose } from "./api";
+import { pushPolicy, reviewTarget } from "./policy";
+import type { Access, Principal } from "./registry";
 
 const AGENT = "agent=githost/0.1";
 const UPLOAD_CAPS = [
@@ -86,7 +89,13 @@ interface EngineReceive {
   tips: { oid: string; kind: string; peeled: string | null }[];
 }
 
-export async function receivePack(env: Env, repo: string, agent: string, req: Request): Promise<Response> {
+export async function receivePack(
+  env: Env,
+  repo: string,
+  agent: string,
+  req: Request,
+  who?: { principal: Principal; access: Access },
+): Promise<Response> {
   // One branch is read here for the command list; the other goes to the engine untouched, so
   // the pack never passes through JS chunk by chunk.
   const [head, whole] = requestBody(req).tee();
@@ -147,21 +156,49 @@ export async function receivePack(env: Env, repo: string, agent: string, req: Re
   const results = new Map<string, string | null>();
   const updates: Update[] = [];
   const seen = new Set<string>();
+  const reviews: typeof cmds.commands = [];
   for (const c of cmds.commands) {
     let error: string | null = null;
     if (!validRefName(c.ref)) error = "funny refname";
     else if (c.new !== ZERO_ID && c.ref.startsWith("refs/heads/") && tipInfo.get(c.new)?.kind !== "commit")
       error = "branch must point to a commit";
     else if (seen.has(c.ref)) error = "duplicate ref";
+    else if (who) error = pushPolicy(c, who.access, tipInfo.get(c.new)?.kind);
     seen.add(c.ref);
     if (error) results.set(c.ref, error);
+    else if (reviewTarget(c.ref)) reviews.push(c);
     else updates.push({ ref: c.ref, old: c.old, new: c.new, peeled: tipInfo.get(c.new)?.peeled ?? null });
   }
   const atomic = caps.has("atomic");
   if (atomic && results.size) {
     return respond(null, cmds.commands.map((c) => ({ ref: c.ref, error: results.get(c.ref) ?? "atomic push failed" })));
   }
-  for (const r of await stub.update(agent, updates, atomic)) results.set(r.ref, r.error);
+  const actor = who ? { repo, name: who.principal.name, kind: who.principal.kind } : { repo, name: agent, kind: "agent" as const };
+  for (const r of await stub.update(actor, updates, atomic)) results.set(r.ref, r.error);
+  // Pushes to refs/for/<branch> open or update reviews; refs/for/* itself is never created.
+  if (who && !(atomic && updates.some((u) => results.get(u.ref)))) {
+    const opts = new Map<string, string>();
+    for (const o of cmds.options ?? []) {
+      const i = o.indexOf("=");
+      if (i > 0) opts.set(o.slice(0, i), o.slice(i + 1));
+    }
+    for (const c of reviews) {
+      const t = reviewTarget(c.ref)!;
+      try {
+        await propose(env, repo, who.principal, {
+          target: t.target,
+          topic: t.topic ?? opts.get("topic") ?? "",
+          head: c.new,
+          title: opts.get("title") ?? null,
+          description: opts.get("description") ?? null,
+          reason: "push",
+        });
+        results.set(c.ref, null);
+      } catch (e) {
+        results.set(c.ref, `review failed: ${(e as Error).message}`);
+      }
+    }
+  }
   return respond(null, cmds.commands.map((c) => ({ ref: c.ref, error: results.get(c.ref) ?? null })));
 }
 

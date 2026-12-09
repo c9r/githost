@@ -1,0 +1,371 @@
+//! Reads for the product API (history, trees, blobs, diffs) and review merges.
+//! The gateway resolves refs and sends commit ids; this module only reads objects, except
+//! `merge`, which writes a merge commit and returns the new objects as a pack for the gateway
+//! to store like any pushed pack.
+
+use std::path::PathBuf;
+
+use gix::ObjectId;
+use gix::bstr::ByteSlice;
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use super::{Cfg, Res, ensure_packs, objects_dir};
+
+#[derive(Deserialize)]
+pub struct Req {
+    #[serde(default)]
+    packs: Vec<String>,
+    #[serde(flatten)]
+    op: Value,
+}
+
+/// Status and body: JSON or raw bytes.
+pub enum Out {
+    Json(u16, Value),
+    Bytes(Vec<u8>, String),
+}
+
+pub fn handle(cfg: &Cfg, repo: &str, action: &str, body: &[u8]) -> Out {
+    match (|| -> Res<Out> {
+        let r: Req = serde_json::from_slice(body)?;
+        ensure_packs(cfg, repo, &r.packs)?;
+        let g = open(cfg, repo)?;
+        let o = &r.op;
+        Ok(match action {
+            "log" => Out::Json(200, log(&g, o)?),
+            "commits" => Out::Json(200, commits(&g, o)?),
+            "tree" => tree(&g, o)?,
+            "blob" => blob(&g, o)?,
+            "diff" => diff(&g, o)?,
+            "merge" => merge(cfg, repo, g, o)?,
+            _ => Out::Json(404, json!({"error": "not found"})),
+        })
+    })() {
+        Ok(o) => o,
+        Err(e) => Out::Json(500, json!({"error": e.to_string()})),
+    }
+}
+
+fn not_found(what: &str) -> Out {
+    Out::Json(404, json!({"error": format!("{what} not found")}))
+}
+
+/// The cache is objects only; give it the minimum around them to open as a bare repository.
+fn open(cfg: &Cfg, repo: &str) -> Res<gix::Repository> {
+    let objects = objects_dir(cfg, repo);
+    let dir: PathBuf = objects.parent().ok_or("bad path")?.to_owned();
+    std::fs::create_dir_all(objects.join("pack"))?;
+    std::fs::create_dir_all(dir.join("refs/heads"))?;
+    std::fs::create_dir_all(dir.join("refs/tags"))?;
+    if !dir.join("HEAD").exists() {
+        std::fs::write(dir.join("HEAD"), "ref: refs/heads/main\n")?;
+    }
+    if !dir.join("config").exists() {
+        std::fs::write(dir.join("config"), "[core]\n\trepositoryformatversion = 0\n\tbare = true\n")?;
+    }
+    let mut r = gix::open_opts(&dir, gix::open::Options::isolated())?;
+    r.object_cache_size_if_unset(64 << 20);
+    Ok(r)
+}
+
+fn oid(v: &Value, key: &str) -> Res<ObjectId> {
+    let s = v.get(key).and_then(Value::as_str).ok_or_else(|| format!("missing {key}"))?;
+    Ok(ObjectId::from_hex(s.as_bytes())?)
+}
+
+fn oids(v: &Value, key: &str) -> Res<Vec<ObjectId>> {
+    match v.get(key).and_then(Value::as_array) {
+        None => Ok(vec![]),
+        Some(a) => a
+            .iter()
+            .map(|x| Ok(ObjectId::from_hex(x.as_str().ok_or("bad oid")?.as_bytes())?))
+            .collect(),
+    }
+}
+
+fn sig(s: gix::actor::SignatureRef<'_>) -> Value {
+    let t = s.time().map(|t| t.seconds).unwrap_or(0);
+    json!({"name": s.name.to_str_lossy(), "email": s.email.to_str_lossy(), "at": t * 1000})
+}
+
+fn commit_json(c: &gix::Commit<'_>) -> Res<Value> {
+    let d = c.decode()?;
+    Ok(json!({
+        "oid": c.id.to_string(),
+        "tree": d.tree().to_string(),
+        "parents": d.parents().map(|p| p.to_string()).collect::<Vec<_>>(),
+        "author": sig(d.author()?),
+        "committer": sig(d.committer()?),
+        "message": d.message.to_str_lossy(),
+    }))
+}
+
+/// History from `start` (minus everything reachable from `hide`), newest first by commit time,
+/// skipping through `after` (exclusive), at most `limit`.
+fn log(g: &gix::Repository, o: &Value) -> Res<Value> {
+    let start = oids(o, "start")?;
+    let hide = oids(o, "hide")?;
+    let limit = o.get("limit").and_then(Value::as_u64).unwrap_or(50).min(1000) as usize;
+    let after = o.get("after").and_then(Value::as_str).map(str::to_owned);
+    let walk = g
+        .rev_walk(start)
+        .sorting(gix::revision::walk::Sorting::ByCommitTime(Default::default()))
+        .with_hidden(hide)
+        .all()?;
+    let mut skipping = after.is_some();
+    let mut out = Vec::new();
+    for info in walk {
+        let info = info?;
+        if skipping {
+            if Some(info.id.to_string()) == after {
+                skipping = false;
+            }
+            continue;
+        }
+        out.push(commit_json(&g.find_commit(info.id)?)?);
+        if out.len() >= limit {
+            break;
+        }
+    }
+    Ok(Value::Array(out))
+}
+
+fn commits(g: &gix::Repository, o: &Value) -> Res<Value> {
+    let mut out = Vec::new();
+    for id in oids(o, "oids")? {
+        out.push(match g.find_commit(id) {
+            Ok(c) => commit_json(&c)?,
+            Err(_) => Value::Null,
+        });
+    }
+    Ok(Value::Array(out))
+}
+
+fn mode_str(m: gix::objs::tree::EntryMode) -> String {
+    format!("{:06o}", m.value())
+}
+
+fn kind_str(m: gix::objs::tree::EntryMode) -> &'static str {
+    if m.is_tree() {
+        "tree"
+    } else if m.is_commit() {
+        "commit"
+    } else {
+        "blob"
+    }
+}
+
+fn clean_path(o: &Value) -> String {
+    o.get("path").and_then(Value::as_str).unwrap_or("").trim_matches('/').to_owned()
+}
+
+fn tree_at<'r>(g: &'r gix::Repository, commit: ObjectId, path: &str) -> Res<Option<gix::Tree<'r>>> {
+    let root = g.find_commit(commit)?.tree()?;
+    if path.is_empty() {
+        return Ok(Some(root));
+    }
+    match root.lookup_entry_by_path(path)? {
+        Some(e) if e.mode().is_tree() => Ok(Some(g.find_tree(e.object_id())?)),
+        _ => Ok(None),
+    }
+}
+
+fn tree(g: &gix::Repository, o: &Value) -> Res<Out> {
+    let commit = oid(o, "commit")?;
+    let path = clean_path(o);
+    let recursive = o.get("recursive").and_then(Value::as_bool).unwrap_or(false);
+    let Some(t) = tree_at(g, commit, &path)? else { return Ok(not_found("directory")) };
+    let mut entries = Vec::new();
+    let mut stack = vec![(path.clone(), t.id)];
+    while let Some((dir, id)) = stack.pop() {
+        let t = g.find_tree(id)?;
+        for e in t.decode()?.entries.iter() {
+            let name = e.filename.to_str_lossy().into_owned();
+            let p = if dir.is_empty() { name.clone() } else { format!("{dir}/{name}") };
+            let size = if e.mode.is_blob() || e.mode.is_link() {
+                g.find_header(e.oid).ok().map(|h| h.size())
+            } else {
+                None
+            };
+            if recursive && e.mode.is_tree() {
+                stack.push((p.clone(), e.oid.to_owned()));
+            }
+            entries.push(json!({"name": name, "path": p, "type": kind_str(e.mode), "mode": mode_str(e.mode),
+                "oid": e.oid.to_string(), "size": size}));
+            if entries.len() > 100_000 {
+                return Err("tree too large".into());
+            }
+        }
+    }
+    if recursive {
+        entries.sort_by(|a, b| a["path"].as_str().cmp(&b["path"].as_str()));
+    }
+    Ok(Out::Json(200, json!({"commit": commit.to_string(), "path": path, "entries": entries})))
+}
+
+fn blob(g: &gix::Repository, o: &Value) -> Res<Out> {
+    let commit = oid(o, "commit")?;
+    let path = clean_path(o);
+    let root = g.find_commit(commit)?.tree()?;
+    let Some(e) = root.lookup_entry_by_path(&path)? else { return Ok(not_found("file")) };
+    if !(e.mode().is_blob() || e.mode().is_link()) {
+        return Ok(not_found("file"));
+    }
+    let b = g.find_blob(e.object_id())?;
+    Ok(Out::Bytes(b.data.clone(), e.object_id().to_string()))
+}
+
+const PATCH_LIMIT: usize = 1 << 20;
+
+fn is_binary(d: &[u8]) -> bool {
+    d[..d.len().min(8000)].contains(&0)
+}
+
+fn blob_data(g: &gix::Repository, id: &gix::oid, mode: gix::objs::tree::EntryMode) -> Vec<u8> {
+    if mode.is_commit() || id.is_null() {
+        return Vec::new();
+    }
+    g.find_blob(id).map(|b| b.data.clone()).unwrap_or_default()
+}
+
+fn file_diff(path: String, old_path: Option<String>, status: &str, old: &[u8], new: &[u8]) -> Value {
+    use gix::diff::blob::{
+        Algorithm, InternedInput, UnifiedDiff, diff_with_slider_heuristics,
+        unified_diff::{ConsumeBinaryHunk, ContextSize},
+    };
+    if is_binary(old) || is_binary(new) {
+        return json!({"path": path, "oldPath": old_path, "status": status, "additions": 0, "deletions": 0,
+            "binary": true, "patch": null});
+    }
+    let input = InternedInput::new(old, new);
+    let d = diff_with_slider_heuristics(Algorithm::Histogram, &input);
+    let patch = if old.len() + new.len() > 4 * PATCH_LIMIT {
+        None
+    } else {
+        UnifiedDiff::new(&d, &input, ConsumeBinaryHunk::new(String::new(), "\n"), ContextSize::symmetrical(3))
+            .consume()
+            .ok()
+            .filter(|p| p.len() <= PATCH_LIMIT)
+    };
+    json!({"path": path, "oldPath": old_path, "status": status, "additions": d.count_additions(),
+        "deletions": d.count_removals(), "binary": false, "patch": patch})
+}
+
+fn diff_trees(g: &gix::Repository, old: Option<ObjectId>, new: ObjectId) -> Res<Vec<Value>> {
+    use gix::object::tree::diff::ChangeDetached as C;
+    let old_tree = match old {
+        Some(id) => Some(g.find_tree(id)?),
+        None => None,
+    };
+    let new_tree = g.find_tree(new)?;
+    let mut files = Vec::new();
+    for c in g.diff_tree_to_tree(old_tree.as_ref(), Some(&new_tree), None)? {
+        if c.entry_mode().is_tree() {
+            continue;
+        }
+        let v = match c {
+            C::Addition { location, entry_mode, id, .. } => {
+                file_diff(location.to_string(), None, "added", &[], &blob_data(g, &id, entry_mode))
+            }
+            C::Deletion { location, entry_mode, id, .. } => {
+                file_diff(location.to_string(), None, "deleted", &blob_data(g, &id, entry_mode), &[])
+            }
+            C::Modification { location, previous_entry_mode, previous_id, entry_mode, id, .. } => file_diff(
+                location.to_string(),
+                None,
+                "modified",
+                &blob_data(g, &previous_id, previous_entry_mode),
+                &blob_data(g, &id, entry_mode),
+            ),
+            C::Rewrite { source_location, source_entry_mode, source_id, entry_mode, id, location, copy, .. } => {
+                file_diff(
+                    location.to_string(),
+                    Some(source_location.to_string()),
+                    if copy { "added" } else { "renamed" },
+                    &blob_data(g, &source_id, source_entry_mode),
+                    &blob_data(g, &id, entry_mode),
+                )
+            }
+        };
+        files.push(v);
+    }
+    files.sort_by(|a, b| a["path"].as_str().cmp(&b["path"].as_str()));
+    Ok(files)
+}
+
+/// `{head, base?}`: with `base`, diff from merge-base(base, head) to head; otherwise from head's
+/// first parent (or the empty tree).
+fn diff(g: &gix::Repository, o: &Value) -> Res<Out> {
+    let head = oid(o, "head")?;
+    let hc = g.find_commit(head)?;
+    let (from, mb) = if o.get("base").is_some_and(|b| !b.is_null()) {
+        let base = oid(o, "base")?;
+        let mb = g.merge_base(base, head).ok().flatten().map(|i| i.detach());
+        (mb, mb)
+    } else {
+        (hc.parent_ids().next().map(|p| p.detach()), None)
+    };
+    let old_tree = match from {
+        Some(c) => Some(g.find_commit(c)?.tree_id()?.detach()),
+        None => None,
+    };
+    let files = diff_trees(g, old_tree, hc.tree_id()?.detach())?;
+    Ok(Out::Json(200, json!({"mergeBase": mb.map(|m| m.to_string()), "files": files})))
+}
+
+/// `{ours, theirs, dryRun, message, name, email}` → `{method, oid, conflicts, pack (base64)}`.
+/// method: "up-to-date" (theirs already in ours), "fast-forward", "merge", or "conflict".
+fn merge(cfg: &Cfg, repo: &str, g: gix::Repository, o: &Value) -> Res<Out> {
+    let ours = oid(o, "ours")?;
+    let theirs = oid(o, "theirs")?;
+    let dry = o.get("dryRun").and_then(Value::as_bool).unwrap_or(false);
+    let mb = g.merge_base(ours, theirs).ok().flatten().map(|i| i.detach());
+    if mb == Some(theirs) {
+        return Ok(Out::Json(200, json!({"method": "up-to-date", "oid": ours.to_string(), "conflicts": []})));
+    }
+    if mb == Some(ours) {
+        return Ok(Out::Json(200, json!({"method": "fast-forward", "oid": theirs.to_string(), "conflicts": []})));
+    }
+    let g = if dry { g.with_object_memory() } else { g };
+    let opts: gix::merge::commit::Options = g.tree_merge_options()?.into();
+    let labels = gix::merge::blob::builtin_driver::text::Labels {
+        ancestor: Some("base".into()),
+        current: Some("target".into()),
+        other: Some("review".into()),
+    };
+    let mut out = g.merge_commits(ours, theirs, labels, opts.with_allow_missing_merge_base(true))?;
+    let how = gix::merge::tree::TreatAsUnresolved::git();
+    if out.tree_merge.has_unresolved_conflicts(how) {
+        let mut paths: Vec<String> = out
+            .tree_merge
+            .conflicts
+            .iter()
+            .filter(|c| c.is_unresolved(how))
+            .map(|c| c.ours.location().to_string())
+            .collect();
+        paths.sort();
+        paths.dedup();
+        return Ok(Out::Json(200, json!({"method": "conflict", "oid": null, "conflicts": paths})));
+    }
+    if dry {
+        return Ok(Out::Json(200, json!({"method": "merge", "oid": null, "conflicts": []})));
+    }
+    let tree = out.tree_merge.tree.write()?.detach();
+    let name = o.get("name").and_then(Value::as_str).unwrap_or("githost");
+    let email = o.get("email").and_then(Value::as_str).unwrap_or("githost@githost");
+    let message = o.get("message").and_then(Value::as_str).unwrap_or("Merge");
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_secs() as i64;
+    let time = gix::date::Time::new(now, 0).to_string();
+    let who = gix::actor::SignatureRef { name: name.into(), email: email.into(), time: &time };
+    let commit = g.new_commit_as(who, who, message, tree, [ours, theirs])?.id;
+    let db = super::odb(cfg, repo)?;
+    let mut pack = Vec::new();
+    super::write_pack(&db, &[commit.to_string()], &[ours, theirs], &mut pack)?;
+    use base64::Engine as _;
+    Ok(Out::Json(
+        200,
+        json!({"method": "merge", "oid": commit.to_string(), "conflicts": [],
+            "pack": base64::engine::general_purpose::STANDARD.encode(&pack)}),
+    ))
+}

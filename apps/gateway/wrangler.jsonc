@@ -7,10 +7,14 @@
   "durable_objects": {
     "bindings": [
       { "name": "REGISTRY", "class_name": "Registry" },
-      { "name": "REPO", "class_name": "Repo" }
+      { "name": "REPO", "class_name": "Repo" },
+      { "name": "FEED", "class_name": "Feed" }
     ]
   },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Registry", "Repo"] }],
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["Registry", "Repo"] },
+    { "tag": "v2", "new_sqlite_classes": ["Feed"] }
+  ],
   // The web UI (apps/web) serves every path that isn't git, /api, /acceptance or /internal.
   "services": [{ "binding": "WEB", "service": "githost-web" }],
   "r2_buckets": [{ "binding": "PACKS", "bucket_name": "githost-packs" }],

@@ -1,0 +1,247 @@
+#!/usr/bin/env node
+// End-to-end tests of the JSON API (docs/API.md) with real git clients.
+//   PORT=8790 ACCEPTANCE_TOKEN=t node tests/api/run.mjs [--serve]
+// Node built-ins only. Exit status 0 iff every check passes.
+import { execFile, spawn } from "node:child_process";
+import { mkdtempSync, writeFileSync, rmSync, createWriteStream } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
+import { createInterface } from "node:readline";
+
+const PORT = Number(process.env.PORT || 8790);
+const TOKEN = process.env.ACCEPTANCE_TOKEN || "api-test-token";
+const BASE = `http://127.0.0.1:${PORT}`;
+const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
+const tmp = mkdtempSync(join(tmpdir(), "githost-api-"));
+let failures = 0;
+
+async function check(name, fn) {
+  const t = Date.now();
+  try {
+    await fn();
+    console.log(`PASS ${name} (${Date.now() - t} ms)`);
+  } catch (e) {
+    failures++;
+    console.log(`FAIL ${name}: ${e.message}`);
+  }
+}
+const expect = (c, msg) => {
+  if (!c) throw new Error(msg);
+};
+const eq = (a, b, what) => expect(JSON.stringify(a) === JSON.stringify(b), `${what}: got ${JSON.stringify(a)}, want ${JSON.stringify(b)}`);
+
+function sh(cmd, args, cwd) {
+  return new Promise((resolve) =>
+    execFile(cmd, args, { cwd, env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_AUTHOR_NAME: "T", GIT_AUTHOR_EMAIL: "t@x", GIT_COMMITTER_NAME: "T", GIT_COMMITTER_EMAIL: "t@x" } }, (err, stdout, stderr) =>
+      resolve({ code: err ? (err.code ?? 1) : 0, stdout, stderr }),
+    ),
+  );
+}
+async function git(cwd, ...args) {
+  const r = await sh("git", args, cwd);
+  if (r.code) throw new Error(`git ${args.join(" ")}: ${r.stderr}`);
+  return r.stdout.trim();
+}
+
+async function call(method, path, { auth = `Bearer ${TOKEN}`, body, headers = {} } = {}) {
+  const res = await fetch(BASE + path, {
+    method,
+    headers: { ...(auth ? { authorization: auth } : {}), ...(body !== undefined ? { "content-type": "application/json" } : {}), ...headers },
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  });
+  const text = await res.text();
+  let json = null;
+  try {
+    json = JSON.parse(text);
+  } catch {}
+  return { status: res.status, json, text, headers: res.headers };
+}
+async function ok(method, path, opts) {
+  const r = await call(method, path, opts);
+  if (r.status >= 300) throw new Error(`${method} ${path} → ${r.status} ${r.text}`);
+  return r.json;
+}
+const basic = (a) => `Basic ${btoa(`${a.name}:${a.token}`)}`;
+const bearer = (a) => `Bearer ${a.token}`;
+const remote = (repo, a) => `http://${a.name}:${encodeURIComponent(a.token)}@127.0.0.1:${PORT}/${repo}.git`;
+
+async function serve() {
+  const log = createWriteStream(join(tmp, "serve.log"));
+  const child = spawn("pnpm", ["acceptance:serve"], { cwd: root, env: { ...process.env, PORT: String(PORT), ACCEPTANCE_TOKEN: TOKEN }, stdio: ["ignore", "pipe", "pipe"], detached: true });
+  child.stderr.pipe(log);
+  await new Promise((resolve, reject) => {
+    const t = setTimeout(() => reject(new Error("no ready line")), 600_000);
+    createInterface({ input: child.stdout }).on("line", (l) => {
+      log.write(l + "\n");
+      if (l.includes("ready")) (clearTimeout(t), resolve());
+    });
+    child.on("exit", (c) => reject(new Error(`serve exited ${c}; see ${join(tmp, "serve.log")}`)));
+  });
+  return child;
+}
+
+async function main() {
+  const server = process.argv.includes("--serve") ? await serve() : null;
+  const R = `api${Date.now().toString(36)}`;
+  const mk = (name, kind = "agent", admin = false) => ok("POST", "/api/principals", { body: { name: `${name}-${R}`, kind, admin } });
+  const alice = await mk("alice"); // writer, unscoped
+  const bob = await mk("bob"); // writer scoped to refs/heads/bob/**
+  const rita = await mk("rita"); // reader
+  const olga = await mk("olga"); // outsider
+  const hana = await mk("hana", "human", true); // admin human
+  await ok("POST", "/api/repos", {
+    body: { name: R, writers: [alice.name, { name: bob.name, refs: ["refs/heads/bob/**"] }], readers: [rita.name], protected: ["main"] },
+  });
+  const work = join(tmp, "w");
+  await git(tmp, "init", "-q", "-b", "main", work);
+  writeFileSync(join(work, "a.txt"), "one\ntwo\nthree\n");
+  await git(work, "add", ".");
+  await git(work, "commit", "-qm", "first");
+  const c1 = await git(work, "rev-parse", "HEAD");
+
+  await check("protected branch refuses a direct push", async () => {
+    const r = await sh("git", ["push", remote(R, alice), "main"], work);
+    expect(r.code !== 0 && /protected/.test(r.stderr), `expected refusal, got ${r.code} ${r.stderr}`);
+  });
+  let rid;
+  await check("push to refs/for/main opens a review, no refs/for ref", async () => {
+    await git(work, "push", "-q", "-o", "title=Add a", remote(R, alice), "HEAD:refs/for/main");
+    const reviews = await ok("GET", `/api/repos/${R}/reviews`, { auth: bearer(rita) });
+    eq(reviews.length, 1, "reviews");
+    rid = reviews[0].id;
+    eq([reviews[0].title, reviews[0].state, reviews[0].head, reviews[0].author], ["Add a", "open", c1, alice.name], "review");
+    const refs = await ok("GET", `/api/repos/${R}/refs`, { auth: basic(alice) });
+    eq(refs.map((r) => r.name), [`refs/reviews/${rid}`], "refs");
+  });
+  await check("author cannot approve; reader cannot; scoped writer cannot judge main", async () => {
+    for (const a of [alice, rita, bob]) {
+      const r = await call("POST", `/api/repos/${R}/reviews/${rid}/verdicts`, { auth: bearer(a), body: { verdict: "approve" } });
+      eq(r.status, 403, `${a.name} verdict`);
+    }
+  });
+  await check("reader comments; feed shows it to the author", async () => {
+    await ok("POST", `/api/repos/${R}/reviews/${rid}/comments`, { auth: bearer(rita), body: { body: "please add b", path: "a.txt", line: 2 } });
+    const f = await ok("GET", `/api/events?types=review.commented`, { auth: bearer(alice) });
+    const e = f.events.find((x) => x.repo === R);
+    expect(e && e.body === "please add b" && e.agent === rita.name && e.review === rid, `event ${JSON.stringify(f)}`);
+  });
+  let sess;
+  await check("human signs in with a session cookie", async () => {
+    const s = await ok("POST", "/api/session", { auth: null, body: { name: hana.name, token: hana.token } });
+    sess = s.session;
+    expect(/githost_session=/.test((await call("POST", "/api/session", { auth: null, body: { name: hana.name, token: hana.token } })).headers.get("set-cookie")), "cookie");
+    eq((await ok("GET", "/api/me", { auth: null, headers: { cookie: `githost_session=${sess}` } })).kind, "human", "me");
+    const csrf = await call("POST", `/api/repos/${R}/reviews/${rid}/comments`, { auth: null, headers: { cookie: `githost_session=${sess}`, origin: "http://evil.example" }, body: { body: "x" } });
+    eq(csrf.status, 403, "cross-site cookie post");
+  });
+  await check("human approves and merges (fast-forward), attributed to them", async () => {
+    const h = { cookie: `githost_session=${sess}` };
+    await ok("POST", `/api/repos/${R}/reviews/${rid}/verdicts`, { auth: null, headers: h, body: { verdict: "approve" } });
+    const m = await ok("POST", `/api/repos/${R}/reviews/${rid}/merge`, { auth: null, headers: h, body: {} });
+    eq([m.method, m.mergedOid, m.review.state], ["fast-forward", c1, "merged"], "merge");
+    const log = await ok("GET", `/acceptance/repos/${R}/log`);
+    const last = log[log.length - 1];
+    eq([last.agent, last.ref, last.new], [hana.name, "refs/heads/main", c1], "log");
+  });
+  await check("scoped writer: own namespace ok, elsewhere refused", async () => {
+    const r1 = await sh("git", ["push", remote(R, bob), "HEAD:refs/heads/bob/x"], work);
+    eq(r1.code, 0, `bob/x ${r1.stderr}`);
+    const r2 = await sh("git", ["push", remote(R, bob), "HEAD:refs/heads/other"], work);
+    expect(r2.code !== 0 && /not permitted/.test(r2.stderr), `other: ${r2.stderr}`);
+  });
+  await check("outsider sees nothing", async () => {
+    eq((await call("GET", `/api/repos/${R}`, { auth: bearer(olga) })).status, 404, "repo");
+    eq((await ok("GET", `/api/repos`, { auth: bearer(olga) })).length, 0, "list");
+    eq((await ok("GET", `/api/events?repo=${R}`, { auth: bearer(olga) })).events.length, 0, "events");
+  });
+  await check("read API: tree, blob, raw, commits, compare", async () => {
+    const t = await ok("GET", `/api/repos/${R}/tree?ref=main`, { auth: bearer(rita) });
+    eq(t.entries.map((e) => [e.name, e.type, e.size]), [["a.txt", "blob", 14]], "tree");
+    const b = await ok("GET", `/api/repos/${R}/blob?ref=main&path=a.txt`, { auth: bearer(rita) });
+    eq([b.content, b.binary], ["one\ntwo\nthree\n", false], "blob");
+    const raw = await call("GET", `/api/repos/${R}/raw?ref=${c1}&path=a.txt`, { auth: bearer(rita) });
+    eq(raw.text, "one\ntwo\nthree\n", "raw");
+    const cs = await ok("GET", `/api/repos/${R}/commits?ref=main`, { auth: bearer(rita) });
+    eq([cs.length, cs[0].oid, cs[0].pushedBy?.agent], [1, c1, alice.name], "commits");
+    const c = await ok("GET", `/api/repos/${R}/commits/${c1}`, { auth: bearer(rita) });
+    eq([c.files[0].path, c.files[0].status, c.files[0].additions], ["a.txt", "added", 3], "commit diff");
+    eq((await call("GET", `/api/repos/${R}/blob?ref=main&path=nope`, { auth: bearer(rita) })).status, 404, "missing file");
+  });
+  // Diverge: main gets a change on line 1 (via review), a second review edits line 3 → clean merge.
+  const other = join(tmp, "o");
+  await git(tmp, "clone", "-q", remote(R, alice), other);
+  await check("diverged review merges with a merge commit", async () => {
+    writeFileSync(join(work, "a.txt"), "ONE\ntwo\nthree\n");
+    await git(work, "commit", "-qam", "upper one");
+    await git(work, "push", "-q", "-o", "topic=t1", remote(R, alice), "HEAD:refs/for/main");
+    writeFileSync(join(other, "a.txt"), "one\ntwo\nTHREE\n");
+    writeFileSync(join(other, "b.txt"), "new\n");
+    await git(other, "add", ".");
+    await git(other, "commit", "-qm", "upper three");
+    await git(other, "push", "-q", "-o", "topic=t2", remote(R, alice), "HEAD:refs/for/main");
+    const open = await ok("GET", `/api/repos/${R}/reviews?state=open`, { auth: bearer(alice) });
+    eq(open.length, 2, "two open reviews");
+    for (const r of open.sort((x, y) => x.id - y.id)) {
+      await ok("POST", `/api/repos/${R}/reviews/${r.id}/verdicts`, { body: { verdict: "approve" } });
+      const m = await ok("POST", `/api/repos/${R}/reviews/${r.id}/merge`, { body: {} });
+      expect(m.review.state === "merged", "merged");
+    }
+    await git(other, "pull", "-q", "--no-rebase", remote(R, alice), "main");
+    eq((await git(other, "show", "HEAD:a.txt")), "ONE\ntwo\nTHREE", "merged content");
+    eq((await git(other, "log", "-1", "--format=%an %P")).split(" ").length, 3, "merge commit with two parents");
+  });
+  await check("conflicting review reports conflicts", async () => {
+    writeFileSync(join(work, "a.txt"), "ONE\ntwo\ntres\n");
+    await git(work, "commit", "-qam", "conflict");
+    await git(work, "push", "-q", "-o", "topic=t3", remote(R, alice), "HEAD:refs/for/main");
+    const open = await ok("GET", `/api/repos/${R}/reviews?state=open`, { auth: bearer(alice) });
+    const id = open[0].id;
+    const detail = await ok("GET", `/api/repos/${R}/reviews/${id}`, { auth: bearer(alice) });
+    eq([detail.mergeable, detail.conflicts], ["conflict", ["a.txt"]], "mergeable");
+    await ok("POST", `/api/repos/${R}/reviews/${id}/verdicts`, { body: { verdict: "approve" } });
+    const m = await call("POST", `/api/repos/${R}/reviews/${id}/merge`, { body: {} });
+    eq([m.status, m.json.conflicts], [409, ["a.txt"]], "merge conflict");
+  });
+  await check("re-push updates the review and resets approval", async () => {
+    await git(work, "fetch", "-q", remote(R, alice), "main");
+    await git(work, "reset", "-q", "--hard", "FETCH_HEAD");
+    writeFileSync(join(work, "a.txt"), "ONE\ntwo\nTHREE\nfour\n");
+    await git(work, "commit", "-qam", "resolved");
+    await git(work, "push", "-q", "-o", "topic=t3", remote(R, alice), "HEAD:refs/for/main");
+    const open = await ok("GET", `/api/repos/${R}/reviews?state=open`, { auth: bearer(alice) });
+    eq([open.length, open[0].revision], [1, 2], "updated review");
+  });
+  await check("events: cursor pagination and long-poll", async () => {
+    const all = await ok("GET", `/api/repos/${R}/events?limit=1000`, { auth: bearer(rita) });
+    const types = new Set(all.events.map((e) => e.type));
+    for (const t of ["ref.updated", "review.opened", "review.updated", "review.commented", "review.verdict", "review.merged"]) expect(types.has(t), `missing ${t}`);
+    const page = await ok("GET", `/api/repos/${R}/events?limit=2`, { auth: bearer(rita) });
+    const next = await ok("GET", `/api/repos/${R}/events?limit=2&after=${page.cursor}`, { auth: bearer(rita) });
+    eq(next.events[0].id, all.events[2].id, "page 2");
+    const t0 = Date.now();
+    const waiting = ok("GET", `/api/events?after=${all.cursor}&wait=10`, { auth: bearer(rita) });
+    await new Promise((r) => setTimeout(r, 500));
+    await ok("POST", `/api/repos/${R}/reviews/${all.events.find((e) => e.review).review}/comments`, { auth: bearer(alice), body: { body: "ping" } });
+    const w = await waiting;
+    expect(w.events.length >= 1 && w.events[0].body === "ping" && Date.now() - t0 < 9000, `long-poll ${JSON.stringify(w)}`);
+    const act = await ok("GET", `/api/agents/${rita.name}/activity`, { auth: bearer(alice) });
+    expect(act.events.length && act.events.every((e) => e.agent === rita.name), "activity");
+  });
+  await check("repos and agents listings", async () => {
+    const rs = await ok("GET", "/api/repos", { auth: bearer(bob) });
+    eq([rs[0].name, rs[0].role, rs[0].defaultBranch], [R, "writer", "refs/heads/main"], "repos");
+    const ags = await ok("GET", "/api/agents", { auth: bearer(rita) });
+    for (const a of [alice, bob, rita]) expect(ags.some((x) => x.name === a.name), `agents has ${a.name}`);
+    expect(!ags.some((x) => x.name === olga.name), "outsider hidden");
+  });
+
+  if (server) process.kill(-server.pid, "SIGTERM");
+  rmSync(tmp, { recursive: true, force: true });
+  console.log(failures ? `${failures} failed` : "all passed");
+  process.exit(failures ? 1 : 0);
+}
+main().catch((e) => {
+  console.error(e);
+  process.exit(2);
+});

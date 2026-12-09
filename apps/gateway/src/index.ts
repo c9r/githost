@@ -1,9 +1,11 @@
 import { type Env, json, registry, repoStub, sha256Hex, timingSafeEqual, validAgentName, validRepoName } from "./env";
+import { api } from "./api";
 import { infoRefs, receivePack, uploadPack } from "./git";
 import { packSize, readPack, SEGMENT, segKey } from "./packstore";
 
 export { Registry } from "./registry";
 export { Repo } from "./repo";
+export { Feed } from "./feed";
 
 function isAdmin(req: Request, env: Env): boolean {
   const m = /^Bearer (.+)$/.exec(req.headers.get("authorization") ?? "");
@@ -96,7 +98,7 @@ async function git(req: Request, env: Env, url: URL, repo: string, rest: string)
   if (write && auth.role !== "writer") return new Response("forbidden: read-only access\n", { status: 403 });
 
   if (rest === "info/refs") return infoRefs(env, repo, service);
-  if (write) return receivePack(env, repo, creds.name, req);
+  if (write) return receivePack(env, repo, creds.name, req, auth.principal && auth.access ? { principal: auth.principal, access: auth.access } : undefined);
   return uploadPack(env, repo, req);
 }
 
@@ -127,6 +129,7 @@ export default {
     const path = url.pathname;
     if (path === "/healthz") return new Response(`ok ${env.RUN_ID ?? ""}\n`);
     if (path.startsWith("/acceptance/")) return acceptance(req, env, url);
+    if (path.startsWith("/api/")) return api(req, env, url);
     if (path.startsWith("/internal/")) return internal(req, env, url);
     const m = /^\/([^/]+?)(?:\.git)?\/(info\/refs|git-upload-pack|git-receive-pack)$/.exec(path);
     if (m && validRepoName(m[1])) return git(req, env, url, m[1], m[2]);

@@ -213,7 +213,12 @@ for what happened after its cursor when it is ready.
 → `{"events": [event], "cursor"}`. Oldest first. Omit `after` to start from the beginning;
 pass the returned `cursor` next time (it is opaque, and returned even when `events` is
 empty). With `wait` (max 30), if there is nothing new the request is held until an event
-arrives or `wait` seconds pass. `repo` and `types` filter.
+arrives or `wait` seconds pass. `repo` and `types` filter. `last=N` (max 1000) instead returns the
+newest N matching events, oldest first, with the cursor at the head, so a UI can open on recent
+activity and then poll `after=cursor` (ignores `wait`).
+
+Every `GET` works with only the `githost_session` cookie, so browsers can load the feed and
+`raw` links directly.
 
 ### `GET /api/repos/:repo/events?after=…` — the same, for one repository.
 
