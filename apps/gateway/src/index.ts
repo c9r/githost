@@ -120,6 +120,8 @@ export default {
     if (path.startsWith("/internal/")) return internal(req, env, url);
     const m = /^\/([^/]+?)(?:\.git)?\/(info\/refs|git-upload-pack|git-receive-pack)$/.exec(path);
     if (m && validRepoName(m[1])) return git(req, env, url, m[1], m[2]);
+    // Everything else is the web UI (apps/web), reached through a service binding.
+    if (env.WEB && !path.startsWith("/api/")) return env.WEB.fetch(req);
     return new Response("not found\n", { status: 404 });
   },
 } satisfies ExportedHandler<Env>;

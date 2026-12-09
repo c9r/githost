@@ -1,4 +1,5 @@
-// Build the native engine and the wire crate for wasm, and stage the wasm for the gateway.
+// Build the native engine and the wire crate for wasm, stage the wasm for the gateway, and
+// build the web UI (apps/web, Astro) into apps/web/dist.
 import { execFileSync } from "node:child_process";
 import { copyFileSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -15,6 +16,11 @@ export function build() {
     join(root, "target/wasm32-unknown-unknown/release/githost_wire.wasm"),
     join(root, "apps/gateway/build/wire.wasm"),
   );
+  execFileSync(process.execPath, [join(root, "apps/web/node_modules/astro/bin/astro.mjs"), "build", "--silent"], {
+    cwd: join(root, "apps/web"),
+    env: { ...process.env, ASTRO_TELEMETRY_DISABLED: "1" },
+    stdio: ["ignore", process.stderr, process.stderr],
+  });
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) build();

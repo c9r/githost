@@ -11,6 +11,8 @@
     ]
   },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Registry", "Repo"] }],
+  // The web UI (apps/web) serves every path that isn't git, /api, /acceptance or /internal.
+  "services": [{ "binding": "WEB", "service": "githost-web" }],
   "r2_buckets": [{ "binding": "PACKS", "bucket_name": "githost-packs" }],
   "rules": [{ "type": "CompiledWasm", "globs": ["**/*.wasm"], "fallthrough": true }],
   // Set at dev time with --var (see scripts/serve.mjs); secrets in production.

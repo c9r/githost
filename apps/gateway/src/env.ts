@@ -11,6 +11,8 @@ export interface Env {
   INTERNAL_SECRET?: string;
   /** Where the engine listens (locally a native process; in production the Container). */
   ENGINE_URL: string;
+  /** The web UI Worker (apps/web). Optional so the gateway runs without it. */
+  WEB?: Fetcher;
 }
 
 export function registry(env: Env) {

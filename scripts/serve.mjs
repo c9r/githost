@@ -60,6 +60,9 @@ const wrangler = spawn(
   [
     join(root, "apps/gateway/node_modules/wrangler/bin/wrangler.js"),
     "dev",
+    // The gateway is the primary Worker; the web UI runs beside it, reached by service binding.
+    "-c", "wrangler.jsonc",
+    "-c", join(root, "apps/web/dist/server/wrangler.json"),
     "--ip", "127.0.0.1",
     "--port", String(port),
     "--persist-to", join(state, "wrangler"),
