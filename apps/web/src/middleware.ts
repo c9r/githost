@@ -1,4 +1,5 @@
 import { defineMiddleware } from "astro:middleware";
+import { BUDGET, Budget } from "../../gateway/src/budget";
 import { ApiError, api } from "./lib/api";
 
 export const SESSION_COOKIE = "githost_session";
@@ -7,7 +8,11 @@ const PUBLIC = new Set(["/signin"]);
 export const onRequest = defineMiddleware(async (ctx, next) => {
   const session = ctx.cookies.get(SESSION_COOKIE)?.value ?? null;
   ctx.locals.session = session;
-  ctx.locals.api = api(session);
+  // Charter: a small, fixed number of subrequests per invocation. Every page's API calls count
+  // here, and past the budget the page fails (in every mode: no UI page needs more).
+  const budget = new Budget(BUDGET, true);
+  budget.label = `UI ${ctx.url.pathname}`;
+  ctx.locals.api = api(session, budget);
   ctx.locals.me = null;
   const path = ctx.url.pathname;
   const isPublic = PUBLIC.has(path) || path.startsWith("/_astro/") || path === "/favicon.svg";
@@ -25,6 +30,7 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
     return ctx.redirect(`/signin${back === "/" ? "" : `?next=${encodeURIComponent(back)}`}`, 303);
   }
   const res = await next();
+  res.headers.set("x-githost-web-subrequests", String(budget.used));
   res.headers.set("x-content-type-options", "nosniff");
   res.headers.set("referrer-policy", "same-origin");
   res.headers.set("x-frame-options", "DENY");

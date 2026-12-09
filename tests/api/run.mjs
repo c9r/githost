@@ -252,8 +252,8 @@ async function main() {
     const r = await call("GET", path, { auth });
     expect(r.status === 200, `${path} → ${r.status} ${r.text.slice(0, 200)}`);
     const n = r.headers.get("x-githost-subrequests");
-    if (n !== null) expect(Number(n) <= BUDGET, `${path}: ${n} subrequests, budget ${BUDGET}`);
-    return n === null ? null : Number(n);
+    expect(n !== null && Number(n) <= BUDGET, `${path}: ${n} subrequests, budget ${BUDGET}`);
+    return Number(n);
   };
   const session = (await ok("POST", "/api/session", { auth: null, body: { name: hana.name, token: hana.token } })).session;
   const ui = (path) => call("GET", path, { auth: null, headers: { cookie: `githost_session=${session}` } });
@@ -283,7 +283,7 @@ async function main() {
     // Every view costs the same with 60 repositories as with one.
     for (const [path, who] of views(rita)) {
       const n = await cost(path, bearer(who));
-      if (n !== null && before[path] !== null) expect(n <= before[path], `${path}: ${before[path]} subrequests with 1 repo, ${n} with ${N}`);
+      expect(n <= before[path], `${path}: ${before[path]} subrequests with 1 repo, ${n} with ${N}`);
     }
     for (const [path] of views(hana)) await cost(path, bearer(hana));
     // The review index pages with a cursor, capped.
@@ -308,8 +308,10 @@ async function main() {
     for (const path of ["/", "/reviews", "/repos", "/activity", "/agents"]) {
       const r = await ui(path);
       expect(r.status === 200, `UI ${path} → ${r.status}`);
-      const n = r.headers.get("x-githost-subrequests");
-      if (n !== null) expect(Number(n) <= BUDGET, `UI ${path}: ${n} subrequests`);
+      for (const h of ["x-githost-subrequests", "x-githost-web-subrequests"]) {
+        const n = r.headers.get(h);
+        expect(n !== null && Number(n) <= BUDGET, `UI ${path}: ${h} ${n}`);
+      }
     }
   });
 

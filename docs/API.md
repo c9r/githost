@@ -61,7 +61,9 @@ Repositories the caller can read (all, for admins), by name:
 
 Pages hold at most 500 (`limit` lowers it). A full page carries `Link: <…?after=<name>>;
 rel="next"`; follow it for the rest. (Every cross-repository view in this API is served from
-one index, so its cost doesn't grow with the number of repositories.)
+one index, so its cost doesn't grow with the number of repositories. `/api/*` and the UI
+enforce the per-invocation subrequest budget in every mode; responses carry
+`x-githost-subrequests`, and UI pages also `x-githost-web-subrequests`, the web Worker's own.)
 
 ### `POST /api/repos` (admin)
 `{"name", "writers"?: [name | {"name", "refs": [pattern]}], "readers"?: [name],
