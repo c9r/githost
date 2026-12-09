@@ -1,15 +1,17 @@
 #!/usr/bin/env node
-// `node scripts/ui-shots.mjs [--base URL --seed FILE] [--out DIR] [--check] [--only id,id]`
+// `node scripts/ui-shots.mjs --shoot [--executable PATH] [--out DIR] [--only id,id] [--base URL --seed FILE]`
+// `node scripts/ui-shots.mjs --check [...]`
 //
 // Screenshot every page and state of the web UI, in light and dark, at 1440 and 390 wide,
-// full page, into <program>/ui-review/<githost-sha>/ with a README index.
+// full page, into <program>/ui-review/<githost-sha>/ with a README index, then refresh the
+// README's images in docs/screenshots/ (WebP) and their captions.
 //
-// By default it serves githost (scripts/serve.mjs on a free port), seeds it (scripts/seed-demo.mjs),
-// signs the seeded human admin in through POST /api/session, and calls `ap-shoot` for every
-// shot. With --base and --seed it uses a host that is already running and seeded.
+// It serves githost (scripts/serve.mjs on a free port), seeds it (scripts/seed-demo.mjs),
+// signs the seeded human admin in through POST /api/session, and drives Chrome through
+// playwright-core: the installed Google Chrome by default, or any Chromium with --executable.
+// With --base and --seed it uses a host that is already running and seeded.
 // --check does everything except shooting: it fetches every URL with the session cookie and
-// checks its status, so the list is known good before the first shoot.
-// Without `ap-shoot` on PATH (and without --check), it prints the shot list and exits 0.
+// checks its status. With neither flag it prints the shot list.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
@@ -23,7 +25,8 @@ const args = process.argv.slice(2);
 const opt = (k) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : undefined; };
 const flag = (k) => args.includes(k);
 const CHECK = flag("--check");
-const PREPARE = flag("--prepare");
+const SHOOT = flag("--shoot");
+const EXECUTABLE = opt("--executable");
 const ONLY = opt("--only")?.split(",");
 const THEMES = ["light", "dark"];
 const WIDTHS = [1440, 390];
@@ -72,8 +75,8 @@ function shots(s) {
   ];
 }
 
-if (!CHECK && !PREPARE && !commandExists("ap-shoot")) {
-  console.log("ap-shoot is not on PATH; nothing shot. The shot list (review ids come from the seed):\n");
+if (!CHECK && !SHOOT) {
+  console.log("Pass --shoot to shoot or --check to check. The shot list (review ids come from the seed):\n");
   for (const s of shots({ human: "<human>", reviews: new Proxy({}, { get: (_, k) => `<${String(k)}>` }), commits: new Proxy({}, { get: (_, k) => `<${String(k)}>` }) }))
     console.log(`${s.id.padEnd(22)} ${s.path}${s.auth === false ? "   (signed out)" : ""}`);
   console.log(`\n${THEMES.length} themes x ${WIDTHS.length} widths, full page.`);
@@ -86,7 +89,7 @@ const out = resolve(opt("--out") ?? join(process.env.PROGRAM_DIR ?? join(root, "
 const TOKEN = process.env.ACCEPTANCE_TOKEN || `shots-${process.pid}`;
 let BASE = opt("--base");
 let seedFile = opt("--seed");
-let server;
+let server, browser;
 
 try {
   if (!BASE) {
@@ -98,12 +101,18 @@ try {
       createInterface({ input: server.stdout }).on("line", (l) => l.includes("ready") && ok());
       server.on("exit", (c) => bad(new Error(`serve exited (${c})`)));
     });
+    // Just after "ready" the first requests can be cancelled while the web worker connects: warm up first.
+    for (let i = 0; i < 30; i++) {
+      if (await fetch(`${BASE}/signin`).then((r) => r.ok, () => false)) break;
+      await new Promise((ok) => setTimeout(ok, 500));
+    }
+    await new Promise((ok) => setTimeout(ok, 2000));
     console.error(`serving ${BASE}`);
   }
   if (!seedFile) {
     const work = mkdtempSync(join(tmpdir(), "githost-shots-"));
     const r = spawnSync(process.execPath, [join(root, "scripts/seed-demo.mjs"), work], { env: { ...process.env, BASE, ACCEPTANCE_TOKEN: TOKEN }, encoding: "utf8" });
-    if (r.status !== 0) throw new Error(`seed failed:\n${r.stderr}`);
+    if (r.status !== 0) throw new Error(`seed failed:\n${r.stdout.split("\n").slice(-6).join("\n")}\n${r.stderr.replace(/^.*xcrun_db.*\n/gm, "")}`);
     seedFile = join(work, "seed.json");
     console.error("seeded");
   }
@@ -120,33 +129,64 @@ try {
     if (res.status !== want) { bad++; console.error(`FAIL ${s.id}: ${s.path} -> ${res.status}, expected ${want}`); }
     else if (CHECK) console.error(`ok   ${s.id}`);
   }
-  if (PREPARE) {
-    // For a screenshot tool driven from outside (the program's MCP browser): write the plan and
-    // the README, then keep the host up until this process is stopped.
-    mkdirSync(out, { recursive: true });
-    const plan = { base: BASE, cookie, out, shots: list.flatMap((s) => THEMES.flatMap((theme) => WIDTHS.map((width) => ({ id: s.id, url: BASE + s.path, auth: s.auth !== false, dark: theme === "dark", width, file: join(out, `${s.id}.${theme}.${width}.png`) })))) };
-    // The plan holds a session cookie: keep it out of the repository.
-    const planFile = join(tmpdir(), `githost-shots-plan-${process.pid}.json`);
-    writeFileSync(planFile, JSON.stringify(plan, null, 2));
-    writeReadme(out, list, sha, dirty);
-    console.log(`PREPARED ${planFile} (${plan.shots.length} shots); serving ${BASE} until stopped`);
-    if (server) await new Promise(() => {});
-  } else if (CHECK) { console.error(bad ? `${bad} of ${list.length} failed` : `all ${list.length} pages answer as expected`); process.exitCode = bad ? 1 : 0; }
+  if (CHECK) { console.error(bad ? `${bad} of ${list.length} failed` : `all ${list.length} pages answer as expected`); process.exitCode = bad ? 1 : 0; }
   else {
     mkdirSync(out, { recursive: true });
-    for (const s of list) for (const theme of THEMES) for (const width of WIDTHS) {
-      const file = join(out, `${s.id}.${theme}.${width}.png`);
-      const a = ["--url", BASE + s.path, "--out", file, "--theme", theme, "--width", String(width), "--full-page"];
-      if (s.auth !== false) a.push("--cookie", cookie);
-      const r = spawnSync("ap-shoot", a, { encoding: "utf8" });
-      if (r.status !== 0) { bad++; console.error(`FAIL shoot ${s.id} ${theme} ${width}: ${r.stderr || r.stdout}`); }
+    const { chromium } = await import("playwright-core");
+    browser = await chromium.launch(EXECUTABLE ? { executablePath: EXECUTABLE } : { channel: "chrome" });
+    for (const theme of THEMES) for (const width of WIDTHS) {
+      const ctx = await browser.newContext({ viewport: { width, height: width < 600 ? 844 : 900 }, colorScheme: theme, reducedMotion: "reduce" });
+      for (const s of list) {
+        await ctx.clearCookies();
+        if (s.auth !== false) await ctx.addCookies([{ name: "githost_session", value: session.session, url: BASE }]);
+        const page = await ctx.newPage();
+        const res = await page.goto(BASE + s.path, { waitUntil: "load" });
+        await page.evaluate(() => document.fonts.ready);
+        if (res?.status() !== (s.status ?? 200)) { bad++; console.error(`FAIL ${s.id} ${theme} ${width}: ${res?.status()}`); }
+        await page.screenshot({ path: join(out, `${s.id}.${theme}.${width}.png`), fullPage: true, animations: "disabled", caret: "hide" });
+        await page.close();
+      }
+      await ctx.close();
+      console.error(`shot ${theme} ${width}`);
     }
     writeReadme(out, list, sha, dirty);
     console.error(`${list.length * THEMES.length * WIDTHS.length} shots in ${out}${bad ? `, ${bad} failed` : ""}`);
+    if (!ONLY) await readmeImages(out, sha);
     process.exitCode = bad ? 1 : 0;
   }
 } finally {
+  await browser?.close();
   server?.kill("SIGTERM");
+}
+
+/** The README's three images, as WebP (Chrome's canvas encodes them; no image library needed), and their captions' SHAs. */
+async function readmeImages(dir, sha) {
+  const page = await browser.newPage();
+  const webp = async (from, to, maxHeight) => {
+    const b64 = readFileSync(join(dir, from)).toString("base64");
+    const url = await page.evaluate(async ({ b64, maxHeight }) => {
+      const img = new Image();
+      img.src = `data:image/png;base64,${b64}`;
+      await img.decode();
+      const c = document.createElement("canvas");
+      c.width = img.width;
+      c.height = Math.min(img.height, maxHeight ?? img.height);
+      c.getContext("2d").drawImage(img, 0, 0);
+      return c.toDataURL("image/webp", 0.85);
+    }, { b64, maxHeight });
+    writeFileSync(join(root, "docs/screenshots", to), Buffer.from(url.slice(url.indexOf(",") + 1), "base64"));
+  };
+  await webp("needs-you.light.1440.png", "needs-you.light.1440.webp");
+  await webp("review-approved.dark.1440.png", "review.dark.1440.webp", 1100);
+  await webp("needs-you.light.390.png", "needs-you.light.390.webp");
+  await page.close();
+  const readme = join(root, "README.md");
+  const text = readFileSync(readme, "utf8");
+  const [before, rest] = [text.slice(0, text.indexOf("## What it looks like")), text.slice(text.indexOf("## What it looks like"))];
+  const end = rest.indexOf("\n## ", 1);
+  const section = rest.slice(0, end).replace(/\n> \*\*Earlier build\.\*\*[^]*?\n\n/, "\n").replace(/githost `[0-9a-f]{7,12}`/g, `githost \`${sha.slice(0, 7)}\``);
+  writeFileSync(readme, before + section + rest.slice(end));
+  console.error("README images and captions refreshed");
 }
 
 function writeReadme(dir, list, sha, dirty) {
@@ -166,10 +206,6 @@ async function findCommits(seed, cookie) {
   const [migration] = await get(`/api/repos/atlas/commits?ref=${encodeURIComponent("agents/migration/billing-regions")}&limit=1`);
   const merged = (await get(`/api/repos/atlas/reviews/${seed.reviews.readme}`)).mergedOid;
   return { migration: migration.oid, merged };
-}
-
-function commandExists(cmd) {
-  return spawnSync("sh", ["-c", `command -v ${cmd}`]).status === 0;
 }
 
 function freePort() {
