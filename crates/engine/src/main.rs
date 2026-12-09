@@ -450,6 +450,13 @@ fn receive(cfg: &Cfg, repo: &str, r: ReceiveReq, body: &mut dyn Read) -> Res<Rec
                 if live.exists(&e.oid) {
                     duplicates += 1;
                 }
+                // Blobs reference nothing: read the kind from the header and skip inflating them.
+                {
+                    use gix::objs::FindHeader;
+                    if new.try_header(&e.oid)?.ok_or("missing object")?.kind == Kind::Blob {
+                        continue;
+                    }
+                }
                 let obj = new.find(&e.oid, &mut buf)?;
                 match obj.kind {
                     Kind::Blob => {}
