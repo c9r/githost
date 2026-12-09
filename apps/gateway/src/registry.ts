@@ -218,18 +218,22 @@ export class Registry extends DurableObject<Env> {
   }
 
   /** Principals sharing a readable repository with `p` (all, for admins), with those repos. */
-  principals(p: Principal): { name: string; kind: string; createdAt: number; repos: { name: string; role: Role }[] }[] {
+  principals(p: Principal): { name: string; kind: string; admin: boolean; createdAt: number; repos: { name: string; role: Role }[] }[] {
     const visible = new Set(this.visibleRepos(p).map((r) => r.name));
-    const all = this.sql.exec<{ name: string; kind: string; created_at: number }>("SELECT name, kind, created_at FROM agents ORDER BY name").toArray();
+    const all = this.sql
+      .exec<{ name: string; kind: string; created_at: number; admin: number }>("SELECT name, kind, created_at, admin FROM agents ORDER BY name")
+      .toArray();
     const grants = this.sql.exec<{ repo: string; agent: string; role: Role }>("SELECT repo, agent, role FROM grants ORDER BY repo").toArray();
     return all
       .map((a) => ({
         name: a.name,
         kind: a.kind,
+        admin: !!a.admin,
         createdAt: a.created_at,
         repos: grants.filter((g) => g.agent === a.name && visible.has(g.repo)).map((g) => ({ name: g.repo, role: g.role })),
       }))
-      .filter((a) => p.admin || a.name === p.name || a.repos.length > 0);
+      // Administrators act in every repository, so everyone can see them.
+      .filter((a) => p.admin || a.admin || a.name === p.name || a.repos.length > 0);
   }
 }
 

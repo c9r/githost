@@ -1,0 +1,117 @@
+// Unit and API tests in the Workers runtime (no engine: everything here avoids object reads).
+import { SELF, env } from "cloudflare:test";
+import { describe, expect, it } from "vitest";
+import { repoStub } from "../src/env";
+import { matchesAny } from "../src/patterns";
+import { pushPolicy, reviewTarget } from "../src/policy";
+import type { Access } from "../src/registry";
+
+const ADMIN = { authorization: "Bearer test-admin" };
+const A = "a".repeat(40);
+const B = "b".repeat(40);
+
+async function call(method: string, path: string, body?: unknown, headers: Record<string, string> = ADMIN) {
+  const res = await SELF.fetch(`http://h${path}`, {
+    method,
+    headers: { ...headers, ...(body !== undefined ? { "content-type": "application/json" } : {}) },
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  });
+  const text = await res.text();
+  return { status: res.status, json: text ? JSON.parse(text) : null, headers: res.headers };
+}
+
+async function principal(name: string, kind = "agent", admin = false) {
+  const r = await call("POST", "/api/principals", { name, kind, admin });
+  expect(r.status).toBe(201);
+  return { name, token: r.json.token as string, auth: { authorization: `Bearer ${r.json.token}` } };
+}
+
+describe("patterns and push policy", () => {
+  it("matches * within a component and ** across", () => {
+    expect(matchesAny("refs/heads/agents/x/y", ["refs/heads/agents/**"])).toBe(true);
+    expect(matchesAny("refs/heads/agents/x/y", ["refs/heads/agents/*"])).toBe(false);
+    expect(matchesAny("refs/heads/main", ["main"])).toBe(true);
+    expect(matchesAny("refs/tags/v1.2", ["refs/tags/v*"])).toBe(true);
+    expect(matchesAny("refs/heads/mainx", ["main"])).toBe(false);
+  });
+  it("parses review refs", () => {
+    expect(reviewTarget("refs/for/main")).toEqual({ target: "refs/heads/main", topic: null });
+    expect(reviewTarget("refs/for/feat/x%topic=t1")).toEqual({ target: "refs/heads/feat/x", topic: "t1" });
+    expect(reviewTarget("refs/heads/main")).toBeNull();
+  });
+  it("enforces scope and protection", () => {
+    const acc: Access = { exists: true, role: "writer", refs: ["refs/heads/bob/**"], protected: ["refs/heads/main"] };
+    expect(pushPolicy({ ref: "refs/heads/bob/x", new: A }, acc, "commit")).toBeNull();
+    expect(pushPolicy({ ref: "refs/heads/other", new: A }, acc, "commit")).toMatch(/not permitted/);
+    const admin: Access = { ...acc, role: "admin", refs: null };
+    expect(pushPolicy({ ref: "refs/heads/main", new: A }, admin, "commit")).toMatch(/protected/);
+    expect(pushPolicy({ ref: "refs/for/main", new: A }, acc, "commit")).toBeNull();
+    expect(pushPolicy({ ref: "refs/reviews/1", new: A }, admin, "commit")).toMatch(/managed/);
+  });
+});
+
+describe("API", () => {
+  it("authenticates, scopes visibility, and runs a review through verdicts and events", async () => {
+    expect((await call("GET", "/api/me", undefined, {})).status).toBe(401);
+    const alice = await principal("alice");
+    const rita = await principal("rita");
+    const olga = await principal("olga");
+    const hana = await principal("hana", "human", true);
+    expect((await call("POST", "/api/principals", { name: "alice" })).status).toBe(409);
+    expect((await call("POST", "/api/repos", { name: "r1", writers: [alice.name], readers: [rita.name], protected: ["main"] })).status).toBe(201);
+
+    expect((await call("GET", "/api/me", undefined, rita.auth)).json).toEqual({ name: "rita", kind: "agent", admin: false });
+    expect((await call("GET", "/api/repos", undefined, olga.auth)).json).toEqual([]);
+    expect((await call("GET", "/api/repos/r1", undefined, olga.auth)).status).toBe(404);
+    expect((await call("GET", "/api/repos/r1", undefined, rita.auth)).json.protected).toEqual(["refs/heads/main"]);
+    expect((await call("PUT", "/api/repos/r1/protected", { patterns: [] }, alice.auth)).status).toBe(403);
+
+    // Open a review as alice directly in the repo's DO (a push would need the engine).
+    const stub = repoStub(env, "r1");
+    const { review } = await stub.propose(
+      { repo: "r1", name: "alice", kind: "agent" },
+      { target: "refs/heads/main", topic: "", head: A, title: "t", description: null, reason: "push" },
+    );
+    const again = await stub.propose(
+      { repo: "r1", name: "alice", kind: "agent" },
+      { target: "refs/heads/main", topic: "", head: B, title: "t", description: null, reason: "push" },
+    );
+    expect(again.created).toBe(false);
+    expect(again.review.revision).toBe(2);
+    const refs = (await call("GET", "/api/repos/r1/refs", undefined, rita.auth)).json;
+    expect(refs).toEqual([{ name: `refs/reviews/${review.id}`, oid: B, peeled: null, protected: false }]);
+
+    const v = `/api/repos/r1/reviews/${review.id}/verdicts`;
+    expect((await call("POST", v, { verdict: "approve" }, alice.auth)).status).toBe(403);
+    expect((await call("POST", v, { verdict: "approve" }, rita.auth)).status).toBe(403);
+    expect((await call("POST", `/api/repos/r1/reviews/${review.id}/comments`, { body: "redo it" }, rita.auth)).status).toBe(201);
+
+    // A human signs in; the cookie works for GET and same-origin JSON POST, not cross-site.
+    const s = await call("POST", "/api/session", { name: "hana", token: hana.token }, {});
+    expect(s.status).toBe(201);
+    expect(s.headers.get("set-cookie")).toMatch(/githost_session=.*HttpOnly/);
+    const cookie = { cookie: `githost_session=${s.json.session}` };
+    expect((await call("GET", "/api/me", undefined, cookie)).json.kind).toBe("human");
+    expect((await call("POST", v, { verdict: "reject" }, { ...cookie, origin: "http://evil" })).status).toBe(403);
+    const rej = await call("POST", v, { verdict: "reject", body: "no" }, cookie);
+    expect(rej.status).toBe(201);
+    expect(rej.json.review.state).toBe("rejected");
+    expect((await call("POST", `/api/repos/r1/reviews/${review.id}/merge`, {}, cookie)).status).toBe(409);
+
+    // Events: everything, in order; last=N; cursor; outsiders see none.
+    const all = (await call("GET", "/api/events", undefined, rita.auth)).json;
+    expect(all.events.map((e: { type: string }) => e.type)).toEqual([
+      "ref.updated", "review.opened", "ref.updated", "review.updated", "review.commented", "review.verdict",
+    ]);
+    const last2 = (await call("GET", "/api/events?last=2", undefined, rita.auth)).json;
+    expect(last2.events.map((e: { type: string }) => e.type)).toEqual(["review.commented", "review.verdict"]);
+    expect(last2.cursor).toBe(all.cursor);
+    expect((await call("GET", `/api/events?after=${all.cursor}`, undefined, rita.auth)).json.events).toEqual([]);
+    expect((await call("GET", "/api/events", undefined, olga.auth)).json.events).toEqual([]);
+    const act = (await call("GET", "/api/agents/hana/activity", undefined, rita.auth)).json;
+    expect(act.events.map((e: { type: string; verdict: string }) => [e.type, e.verdict])).toEqual([["review.verdict", "reject"]]);
+
+    await call("DELETE", "/api/session", undefined, cookie);
+    expect((await call("GET", "/api/me", undefined, cookie)).status).toBe(401);
+  });
+});

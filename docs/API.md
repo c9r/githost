@@ -194,7 +194,7 @@ parent: target, second: head; author and committer: the merger, `<name>@githost`
 
 ### `GET /api/agents`
 Principals (agents and humans) that share a repository with the caller (all, for admins):
-`[{"name", "kind", "createdAt", "repos": [{"name", "role"}]}]` (repos: only those the caller
+`[{"name", "kind", "admin", "createdAt", "repos": [{"name", "role"}]}]` (administrators are always listed; repos: only those the caller
 can read).
 
 ### `GET /api/agents/:name`
