@@ -23,12 +23,33 @@ const secret = randomBytes(32).toString("hex");
 const log = (s) => process.stderr.write(`[serve] ${s}\n`);
 const children = [];
 
-function shutdown(code) {
-  for (const c of children) if (c.exitCode === null) c.kill("SIGTERM");
+// Each child runs in its own process group (spawned detached), so stopping it stops what it
+// started too (wrangler's workerd); otherwise those outlive serve and keep holding the port.
+const killGroup = (c, sig) => {
+  try {
+    process.kill(-c.pid, sig);
+  } catch {
+    // already gone
+  }
+};
+let stopping = false;
+async function shutdown(code) {
+  if (stopping) return;
+  stopping = true;
+  for (const c of children) killGroup(c, "SIGTERM");
+  const deadline = Date.now() + 5000;
+  while (children.some((c) => c.exitCode === null && c.signalCode === null) && Date.now() < deadline)
+    await new Promise((r) => setTimeout(r, 100));
+  for (const c of children) killGroup(c, "SIGKILL");
   process.exit(code);
 }
 process.on("SIGINT", () => shutdown(130));
 process.on("SIGTERM", () => shutdown(143));
+process.on("SIGHUP", () => shutdown(129));
+// Last resort (an uncaught error, process.exit elsewhere): no group outlives serve.
+process.on("exit", () => {
+  for (const c of children) killGroup(c, "SIGKILL");
+});
 
 /** Forward a child's output to stderr, never letting it say "ready" before we do. */
 function forward(stream, prefix) {
@@ -53,7 +74,7 @@ build();
 const engine = spawn(
   join(root, "target/release/githost-engine"),
   ["--listen", "127.0.0.1:0", "--data", join(state, "engine"), "--gateway", `http://127.0.0.1:${port}`],
-  { env: { ...process.env, GITHOST_INTERNAL_SECRET: secret }, stdio: ["ignore", "pipe", "pipe"] },
+  { env: { ...process.env, GITHOST_INTERNAL_SECRET: secret }, stdio: ["ignore", "pipe", "pipe"], detached: true },
 );
 children.push(engine);
 engine.on("exit", (c) => (log(`engine exited (${c})`), shutdown(1)));
@@ -97,6 +118,7 @@ const wrangler = spawn(
       XDG_CONFIG_HOME: join(state, "config"),
     },
     stdio: ["ignore", "pipe", "pipe"],
+    detached: true,
   },
 );
 children.push(wrangler);
@@ -104,12 +126,24 @@ wrangler.on("exit", (c) => (log(`wrangler exited (${c})`), shutdown(1)));
 forward(wrangler.stdout, "[gateway]");
 forward(wrangler.stderr, "[gateway]");
 
-for (;;) {
-  try {
-    // Only our own gateway knows this run's id.
-    const res = await fetch(`http://127.0.0.1:${port}/healthz`);
-    if (res.ok && (await res.text()).includes(runId)) break;
-  } catch {}
-  await new Promise((r) => setTimeout(r, 200));
-}
+// Ready when our own gateway answers (only it knows this run's id), and a page request has
+// gone through it to the web UI's service binding and back: that binding connects after the
+// gateway itself starts answering.
+const until = async (probe) => {
+  for (;;) {
+    try {
+      if (await probe()) return;
+    } catch {}
+    await new Promise((r) => setTimeout(r, 200));
+  }
+};
+await until(async () => {
+  const res = await fetch(`http://127.0.0.1:${port}/healthz`);
+  return res.ok && (await res.text()).includes(runId);
+});
+await until(async () => {
+  const res = await fetch(`http://127.0.0.1:${port}/signin`, { redirect: "manual" });
+  const html = await res.text();
+  return res.status < 500 && /<html/i.test(html);
+});
 console.log(`githost ready on http://127.0.0.1:${port}`);
