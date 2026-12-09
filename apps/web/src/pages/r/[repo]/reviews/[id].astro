@@ -37,6 +37,7 @@ if (Astro.request.method === "POST") {
     } else if (action === "verdict") {
       const verdict = String(form.get("verdict"));
       if (verdict !== "approve" && verdict !== "reject") throw new ApiError(400, "Choose approve or reject.");
+      if (verdict === "reject" && !body) throw new ApiError(400, "Say what to change when you reject: the author reads your note and pushes a new revision.");
       await api.verdict(name, id, { verdict, ...(body ? { body } : {}) });
       done = verdict === "approve" ? "Approved." : "Rejected. The author sees your note in their event feed.";
     } else if (action === "merge") {
@@ -99,6 +100,26 @@ const lineComments = r.comments.filter((c) => c.path);
         <span><Who name={r.author} kind={r.authorKind} showKind /> wants to move <span class="ref">{refName(r.target)}</span> to <Oid oid={r.head} href={commitPath(name, r.head)} /></span>
         <span class="muted">revision {r.revision} · opened <Time at={r.createdAt} /> · updated <Time at={r.updatedAt} /></span>
       </p>
+      {r.state !== "merged" && (
+        <div class="row strip">
+          {canMerge ? (
+            <form method="post">
+              <input type="hidden" name="action" value="merge" />
+              <button class="btn merge" type="submit">Merge into {refName(r.target)}</button>
+            </form>
+          ) : canDecide && !iApproved ? (
+            <>
+              <form method="post">
+                <input type="hidden" name="action" value="verdict" /><input type="hidden" name="verdict" value="approve" />
+                <button class="btn primary" type="submit">Approve revision {r.revision}</button>
+              </form>
+              <a class="btn" href="#decide">Reject…</a>
+            </>
+          ) : null}
+          <a class="btn" href="#comment-h">Comment…</a>
+          <span class="hint">{canMerge ? `You approved revision ${r.revision}; merging updates ${refName(r.target)} as you.` : canDecide && !iApproved ? "Or comment to redirect the author." : whyNoMerge}</span>
+        </div>
+      )}
       {note && <div class:list={["notice", note.kind]} role={note.kind === "bad" ? "alert" : "status"} tabindex="-1" data-focus-on-load><strong>{note.kind === "ok" ? "Done." : "Not done."}</strong> {note.text}</div>}
       <nav aria-label="Sections of this review" class="small">
         <a href="#conversation">Conversation</a> · <a href="#commits">{plural(r.commits.length, "commit")}</a> · <a href="#changes">{plural(r.files.length, "changed file")}</a> · <a href="#decide">Decide</a>
@@ -190,20 +211,18 @@ const lineComments = r.comments.filter((c) => c.path);
           {r.state === "merged" ? <p class="muted">This review is merged. Nothing left to decide.</p> : canDecide ? (
             <form method="post" class="stack">
               <input type="hidden" name="action" value="verdict" />
-              <fieldset>
-                <legend>Verdict on revision {r.revision}</legend>
-                <label class="choice"><input type="radio" name="verdict" value="approve" required checked={r.state !== "rejected"} /> Approve</label>
-                <label class="choice"><input type="radio" name="verdict" value="reject" /> Reject</label>
-              </fieldset>
               <div class="field">
-                <label for="verdict-body">Note <span class="hint">(optional; say what to change if rejecting)</span></label>
+                <label for="verdict-body">Verdict on revision {r.revision} <span class="hint">(a note is optional to approve, required to reject: say what to change)</span></label>
                 <textarea id="verdict-body" name="body"></textarea>
               </div>
-              <div><button class="btn primary" type="submit">Submit verdict</button></div>
+              <div class="row">
+                <button class="btn primary" type="submit" name="verdict" value="approve">Approve</button>
+                <button class="btn danger-outline" type="submit" name="verdict" value="reject">Reject</button>
+              </div>
             </form>
           ) : <p class="muted">{whyNoMerge}</p>}
           {r.state !== "merged" && (
-            <form method="post" class="stack merge">
+            <form method="post" class="stack merge-box">
               <input type="hidden" name="action" value="merge" />
               <h3>Merge into <span class="ref">{refName(r.target)}</span></h3>
               {canMerge ? (
@@ -224,7 +243,9 @@ const lineComments = r.comments.filter((c) => c.path);
   </div>
 </Layout>
 <style>
-  .merge { border-top: 1px solid var(--border); padding-top: 1rem; }
+  .strip { gap: 0.5rem; }
+  .strip .hint { flex: 1 1 16rem; }
+  .merge-box { border-top: 1px solid var(--border); padding-top: 1rem; }
   details summary { cursor: pointer; color: var(--accent); min-height: 24px; }
   .notice ul { margin: 0.35rem 0 0; padding-left: 1.1rem; }
 </style>

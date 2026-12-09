@@ -207,7 +207,9 @@ try {
   });
 
   await check("reject, then approve, through the UI", async () => {
-    let r = await b.post(page, { action: "verdict", verdict: "reject", body: "Not yet." });
+    let r = await b.post(page, { action: "verdict", verdict: "reject" });
+    expect(outcome(r).get("failed")?.includes("Say what to change"), `a reject without a reason was accepted: ${r.location}`);
+    r = await b.post(page, { action: "verdict", verdict: "reject", body: "Not yet." });
     expect(outcome(r).get("done"), `reject failed: ${r.location}`);
     expect((await api("GET", `/api/repos/atlas/reviews/${r1.id}`)).state === "rejected", "not rejected");
     r = await b.post(page, { action: "verdict", verdict: "approve" });

@@ -1,0 +1,165 @@
+#!/usr/bin/env node
+// `node scripts/ui-shots.mjs [--base URL --seed FILE] [--out DIR] [--check] [--only id,id]`
+//
+// Screenshot every page and state of the web UI, in light and dark, at 1440 and 390 wide,
+// full page, into <program>/ui-review/<githost-sha>/ with a README index.
+//
+// By default it serves githost (scripts/serve.mjs on a free port), seeds it (scripts/seed-demo.mjs),
+// signs the seeded human admin in through POST /api/session, and calls `ap-shoot` for every
+// shot. With --base and --seed it uses a host that is already running and seeded.
+// --check does everything except shooting: it fetches every URL with the session cookie and
+// checks its status, so the list is known good before the first shoot.
+// Without `ap-shoot` on PATH (and without --check), it prints the shot list and exits 0.
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { createInterface } from "node:readline";
+import { fileURLToPath } from "node:url";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+const args = process.argv.slice(2);
+const opt = (k) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : undefined; };
+const flag = (k) => args.includes(k);
+const CHECK = flag("--check");
+const ONLY = opt("--only")?.split(",");
+const THEMES = ["light", "dark"];
+const WIDTHS = [1440, 390];
+
+/** Every page and state. `path` may use the seed's values via functions; `auth: false` shoots signed out. */
+function shots(s) {
+  const R = (topic) => `/r/atlas/reviews/${s.reviews[topic]}`;
+  return [
+    { id: "signin", title: "Sign in", path: "/signin", auth: false },
+    { id: "signin-next", title: "Sign in, redirected from a deep link", path: "/signin?next=%2Fr%2Fatlas", auth: false },
+    { id: "needs-you", title: "Needs you (front page)", path: "/" },
+    { id: "needs-you-flash", title: "Needs you, after an action failed", path: "/?failed=%E2%80%9CCache%20lookups%20for%20an%20hour%E2%80%9D%3A%20The%20target%20branch%20moved%20while%20merging.%20Try%20again." },
+    { id: "repos", title: "Repositories", path: "/repos" },
+    { id: "repo", title: "Repository overview (atlas)", path: "/r/atlas" },
+    { id: "repo-scoped", title: "Repository overview, scoped writer, many pushes (ledger)", path: "/r/ledger" },
+    { id: "repo-empty", title: "Repository overview, empty, long name", path: "/r/quarterly-close-reconciliation-and-audit-trail" },
+    { id: "log", title: "Ref log", path: "/r/atlas/log" },
+    { id: "log-many", title: "Ref log, many updates", path: "/r/ledger/log" },
+    { id: "commits", title: "Commits on main", path: "/r/atlas/commits" },
+    { id: "commits-many", title: "Commits, 60+ on an agent branch", path: `/r/ledger/commits?ref=${encodeURIComponent("refs/heads/agents/builder-7/init")}` },
+    { id: "commit", title: "A commit with a body, a binary file and a long path", path: `/r/atlas/commit/${s.commits.migration}` },
+    { id: "commit-merge", title: "The commit a merged review landed", path: `/r/atlas/commit/${s.commits.merged}` },
+    { id: "tree", title: "Files at the root", path: "/r/atlas/tree?ref=main" },
+    { id: "tree-deep", title: "Files, deep directory", path: `/r/atlas/tree?ref=${encodeURIComponent("agents/migration/billing-regions")}&path=src%2Fintegrations%2Flegacy-billing%2Fregion-lookup` },
+    { id: "blob", title: "A file", path: "/r/atlas/blob?ref=main&path=src%2Findex.ts" },
+    { id: "blob-binary", title: "A binary file", path: `/r/atlas/blob?ref=${encodeURIComponent("agents/migration/billing-regions")}&path=assets%2Fmarker.png` },
+    { id: "reviews", title: "Reviews across repositories (needs action)", path: "/reviews" },
+    { id: "reviews-all", title: "Reviews across repositories (all states)", path: "/reviews?state=all" },
+    { id: "reviews-empty", title: "Reviews, empty filter", path: "/r/ledger/reviews?state=merged" },
+    { id: "repo-reviews", title: "A repository's reviews", path: "/r/atlas/reviews?state=all" },
+    { id: "review-open", title: "Review open, with line and general comments", path: R("reverse") },
+    { id: "review-approved", title: "Review approved by me, ready to merge, long title", path: R("billing-regions") },
+    { id: "review-rejected", title: "Review rejected", path: R("ttl") },
+    { id: "review-conflict", title: "Review with conflicts", path: R("intro") },
+    { id: "review-merged", title: "Review merged", path: R("readme") },
+    { id: "review-done", title: "Review, after an action succeeded", path: `${R("reverse")}?done=Comment%20posted.%20The%20author%20sees%20it%20in%20their%20event%20feed.` },
+    { id: "agents", title: "Agents and people", path: "/agents" },
+    { id: "agent-busy", title: "An agent with a lot of activity", path: "/agents/builder-7" },
+    { id: "agent-long", title: "An agent with a long name", path: "/agents/migration-planner-for-legacy-billing-v2" },
+    { id: "agent-revoked", title: "A revoked agent", path: "/agents/intern-bot" },
+    { id: "agent-quiet", title: "An agent with no activity", path: "/agents/auditor" },
+    { id: "agent-confirm-revoke", title: "Revoke confirmation", path: "/agents/docs-writer?confirm=revoke#credentials" },
+    { id: "me", title: "My own page (human admin)", path: `/agents/${s.human}` },
+    { id: "activity", title: "Activity (live feed)", path: "/activity" },
+    { id: "not-found", title: "Not found", path: "/r/no-such-repo", status: 404 },
+  ];
+}
+
+if (!CHECK && !commandExists("ap-shoot")) {
+  console.log("ap-shoot is not on PATH; nothing shot. The shot list (review ids come from the seed):\n");
+  for (const s of shots({ human: "<human>", reviews: new Proxy({}, { get: (_, k) => `<${String(k)}>` }), commits: new Proxy({}, { get: (_, k) => `<${String(k)}>` }) }))
+    console.log(`${s.id.padEnd(22)} ${s.path}${s.auth === false ? "   (signed out)" : ""}`);
+  console.log(`\n${THEMES.length} themes x ${WIDTHS.length} widths, full page.`);
+  process.exit(0);
+}
+
+const sha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
+const dirty = execFileSync("git", ["status", "--porcelain", "--", "apps/web"], { cwd: root, encoding: "utf8" }).trim() !== "";
+const out = resolve(opt("--out") ?? join(process.env.PROGRAM_DIR ?? join(root, "..", "program"), "ui-review", sha.slice(0, 12) + (dirty ? "-dirty" : "")));
+const TOKEN = process.env.ACCEPTANCE_TOKEN || `shots-${process.pid}`;
+let BASE = opt("--base");
+let seedFile = opt("--seed");
+let server;
+
+try {
+  if (!BASE) {
+    const port = await freePort();
+    BASE = `http://127.0.0.1:${port}`;
+    server = spawn(process.execPath, [join(root, "scripts/serve.mjs")], { cwd: root, env: { ...process.env, PORT: String(port), ACCEPTANCE_TOKEN: TOKEN }, stdio: ["ignore", "pipe", "pipe"] });
+    server.stderr.resume();
+    await new Promise((ok, bad) => {
+      createInterface({ input: server.stdout }).on("line", (l) => l.includes("ready") && ok());
+      server.on("exit", (c) => bad(new Error(`serve exited (${c})`)));
+    });
+    console.error(`serving ${BASE}`);
+  }
+  if (!seedFile) {
+    const work = mkdtempSync(join(tmpdir(), "githost-shots-"));
+    const r = spawnSync(process.execPath, [join(root, "scripts/seed-demo.mjs"), work], { env: { ...process.env, BASE, ACCEPTANCE_TOKEN: TOKEN }, encoding: "utf8" });
+    if (r.status !== 0) throw new Error(`seed failed:\n${r.stderr}`);
+    seedFile = join(work, "seed.json");
+    console.error("seeded");
+  }
+  const seed = JSON.parse(readFileSync(seedFile, "utf8"));
+  const session = await post("/api/session", { name: seed.human, token: seed.token });
+  const cookie = `githost_session=${session.session}`;
+  seed.commits = await findCommits(seed, cookie);
+
+  const list = shots(seed).filter((s) => !ONLY || ONLY.includes(s.id));
+  let bad = 0;
+  for (const s of list) {
+    const res = await fetch(BASE + s.path, { headers: s.auth === false ? {} : { cookie }, redirect: "manual" });
+    const want = s.status ?? 200;
+    if (res.status !== want) { bad++; console.error(`FAIL ${s.id}: ${s.path} -> ${res.status}, expected ${want}`); }
+    else if (CHECK) console.error(`ok   ${s.id}`);
+  }
+  if (CHECK) { console.error(bad ? `${bad} of ${list.length} failed` : `all ${list.length} pages answer as expected`); process.exitCode = bad ? 1 : 0; }
+  else {
+    mkdirSync(out, { recursive: true });
+    for (const s of list) for (const theme of THEMES) for (const width of WIDTHS) {
+      const file = join(out, `${s.id}.${theme}.${width}.png`);
+      const a = ["--url", BASE + s.path, "--out", file, "--theme", theme, "--width", String(width), "--full-page"];
+      if (s.auth !== false) a.push("--cookie", cookie);
+      const r = spawnSync("ap-shoot", a, { encoding: "utf8" });
+      if (r.status !== 0) { bad++; console.error(`FAIL shoot ${s.id} ${theme} ${width}: ${r.stderr || r.stdout}`); }
+    }
+    writeReadme(out, list, sha, dirty);
+    console.error(`${list.length * THEMES.length * WIDTHS.length} shots in ${out}${bad ? `, ${bad} failed` : ""}`);
+    process.exitCode = bad ? 1 : 0;
+  }
+} finally {
+  server?.kill("SIGTERM");
+}
+
+function writeReadme(dir, list, sha, dirty) {
+  const rows = list.map((s) => `| ${s.title} | \`${s.path.replace(/\|/g, "%7C")}\` | ${THEMES.flatMap((t) => WIDTHS.map((w) => `[${t} ${w}](${s.id}.${t}.${w}.png)`)).join(" · ")} |`);
+  writeFileSync(join(dir, "README.md"), `# UI screenshots at githost ${sha.slice(0, 12)}${dirty ? " (with uncommitted apps/web changes)" : ""}\n\nTaken ${new Date().toISOString().slice(0, 16)}Z by \`scripts/ui-shots.mjs\`: seeded with \`scripts/seed-demo.mjs\`, signed in as the seeded human administrator, full page, light and dark, 1440 and 390 wide. Critique: [CRITIQUE.md](CRITIQUE.md); checklist: [../CHECKLIST.md](../CHECKLIST.md).\n\n| Page | URL | Shots |\n|---|---|---|\n${rows.join("\n")}\n`);
+}
+
+async function post(path, body) {
+  const r = await fetch(BASE + path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  if (!r.ok) throw new Error(`POST ${path} -> ${r.status} ${await r.text()}`);
+  return r.json();
+}
+
+/** Commits the shot list needs, found through the API: the migration commit and the merge of the merged review. */
+async function findCommits(seed, cookie) {
+  const get = async (p) => { const r = await fetch(BASE + p, { headers: { cookie } }); if (!r.ok) throw new Error(`GET ${p} -> ${r.status}`); return r.json(); };
+  const [migration] = await get(`/api/repos/atlas/commits?ref=${encodeURIComponent("agents/migration/billing-regions")}&limit=1`);
+  const merged = (await get(`/api/repos/atlas/reviews/${seed.reviews.readme}`)).mergedOid;
+  return { migration: migration.oid, merged };
+}
+
+function commandExists(cmd) {
+  return spawnSync("sh", ["-c", `command -v ${cmd}`]).status === 0;
+}
+
+function freePort() {
+  return new Promise((ok) => { const s = createServer(); s.listen(0, "127.0.0.1", () => { const { port } = s.address(); s.close(() => ok(port)); }); });
+}
