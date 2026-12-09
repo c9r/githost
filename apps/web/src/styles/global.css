@@ -343,6 +343,11 @@ table.data th.num {
 .nowrap {
   white-space: nowrap;
 }
+/* A cell that gives way: the column takes the remaining width, and what's inside truncates. */
+table.data td.wide {
+  width: 100%;
+  max-width: 0;
+}
 /* Table cells ignore max-width; truncate a block inside the cell instead. */
 .truncate {
   display: block;
@@ -394,7 +399,16 @@ table.data th.num {
   align-items: center;
   gap: 0.35rem;
   font-weight: 550;
-  white-space: nowrap;
+  min-width: 0;
+  max-width: 100%;
+}
+/* Long agent names wrap rather than run into the next column. */
+.who > a,
+.who > span:not(.mark) {
+  overflow-wrap: anywhere;
+}
+.who .mark {
+  flex-shrink: 0;
 }
 .who .mark {
   display: inline-grid;
@@ -476,7 +490,7 @@ table.data th.num {
   border: 1px solid var(--border);
   border-radius: 4px;
   padding: 0 0.35em;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 /* ---- Forms ---- */
@@ -728,6 +742,12 @@ table.code tr.hunk td {
   padding-top: 0.2rem;
   padding-bottom: 0.2rem;
 }
+/* Keep a line comment in view while the code scrolls sideways under it. */
+table.code tr.note td > div {
+  position: sticky;
+  left: 0.75rem;
+  max-width: min(60ch, calc(100vw - 4rem));
+}
 table.code tr.note td {
   white-space: normal;
   font-family: var(--font);
@@ -911,4 +931,19 @@ table.code tr.note td {
     flex-basis: 100%;
     padding-top: 0.25rem;
   }
+}
+
+pre.cmd {
+  margin: 0;
+  padding: 0.5rem 0.75rem;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  text-align: left;
+  overflow-x: auto;
+  color: var(--text);
+}
+.empty pre.cmd {
+  display: inline-block;
+  max-width: 100%;
 }

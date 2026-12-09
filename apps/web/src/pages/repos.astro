@@ -10,29 +10,30 @@ import { refName, repoPath } from "../lib/format";
 const { api } = Astro.locals;
 const [repos, recent] = await Promise.all([
   api.repos(),
-  api.events({ last: 12 }).catch((): EventPage => ({ events: [], cursor: "" })),
+  api.events({ last: 8 }).catch((): EventPage => ({ events: [], cursor: "" })),
 ]);
 const sorted = [...repos].sort((a: RepoSummary, b: RepoSummary) => (b.updatedAt ?? b.createdAt) - (a.updatedAt ?? a.createdAt));
-const latest = recent.events.slice(-12).reverse();
+const latest = recent.events.slice(-8).reverse();
 ---
 <Layout title="Repositories" section="repos">
-  <div class="pagehead"><h1>Repositories</h1><span class="sub">{repos.length} visible to you</span></div>
-  <div class="cols">
+  <div class="pagehead"><h1>Repositories</h1><span class="sub">{repos.length} visible to you, most recently pushed first</span></div>
+  <div class="stack-lg">
     <section aria-labelledby="repos-h">
       <h2 id="repos-h" class="sr-only">All repositories</h2>
       {sorted.length === 0 ? (
         <p class="empty">No repositories yet. An administrator creates them through the API.</p>
       ) : (
-        <div class="table-wrap">
+        <div class="table-wrap cards">
           <table class="data">
-            <thead><tr><th scope="col">Name</th><th scope="col">Your access</th><th scope="col">Default branch</th><th scope="col">Last push</th></tr></thead>
+            <thead><tr><th scope="col">Name</th><th scope="col">Last push</th><th scope="col">Default branch</th><th scope="col" class="num">Open reviews</th><th scope="col">Your access</th></tr></thead>
             <tbody>
               {sorted.map((r) => (
                 <tr>
                   <th scope="row"><a href={repoPath(r.name)}>{r.name}</a></th>
+                  <td data-label="last push">{r.lastPush ? <span class="row tight"><Who name={r.lastPush.agent} /> <span>to <span class="ref">{refName(r.lastPush.ref)}</span></span> <span class="muted"><Time at={r.lastPush.at} /></span></span> : <span class="muted">never pushed</span>}</td>
+                  <td data-label="default">{r.defaultBranch ? <span class="ref">{refName(r.defaultBranch)}</span> : <span class="muted">none yet</span>}</td>
+                  <td class="num" data-label="open reviews">{r.openReviews > 0 ? <a href={`${repoPath(r.name)}/reviews`}>{r.openReviews}</a> : <span class="muted">0</span>}</td>
                   <td><Badge value={r.role} plain /></td>
-                  <td>{r.defaultBranch ? <span class="ref">{refName(r.defaultBranch)}</span> : <span class="muted">empty</span>}</td>
-                  <td>{r.lastPush ? <span class="row"><Who name={r.lastPush.agent} /> <span class="ref">{refName(r.lastPush.ref)}</span> <span class="muted"><Time at={r.lastPush.at} /></span></span> : <span class="muted">never</span>}</td>
                 </tr>
               ))}
             </tbody>
@@ -40,9 +41,12 @@ const latest = recent.events.slice(-12).reverse();
         </div>
       )}
     </section>
-    <section aria-labelledby="recent-h">
+    <section aria-labelledby="recent-h" class="stack">
       <div class="section-head"><h2 id="recent-h">Recent activity</h2><a href="/activity" class="small">Live feed</a></div>
       {latest.length === 0 ? <p class="empty">Nothing has happened yet.</p> : <ol class="list">{latest.map((e) => <EventItem e={e} />)}</ol>}
     </section>
   </div>
 </Layout>
+<style>
+  .tight { gap: 0.25rem 0.5rem; }
+</style>

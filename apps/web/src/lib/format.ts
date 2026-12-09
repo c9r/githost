@@ -52,6 +52,16 @@ export function describeUpdate(old: string, neu: string): "created" | "deleted" 
   return "updated";
 }
 
+/** The API names clone URLs by the host it was reached on (an internal binding for the UI); show this site's origin. */
+export function cloneUrl(url: string, origin: string): string {
+  try {
+    const u = new URL(url);
+    return origin + u.pathname;
+  } catch {
+    return url;
+  }
+}
+
 export const repoPath = (repo: string) => `/r/${encodeURIComponent(repo)}`;
 export const agentPath = (name: string) => `/agents/${encodeURIComponent(name)}`;
 export const commitPath = (repo: string, oid: string) => `${repoPath(repo)}/commit/${oid}`;

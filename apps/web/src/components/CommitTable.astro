@@ -17,7 +17,7 @@ const { repo, commits, caption } = Astro.props;
           <td><Oid oid={c.oid} href={commitPath(repo, c.oid)} /></td>
           <td class="wide"><a class="truncate" href={commitPath(repo, c.oid)} title={subject(c.message)}>{subject(c.message) || "(no message)"}</a></td>
           <td class="nowrap" data-label="authored by"><span title={c.author.email}>{c.author.name}</span></td>
-          <td data-label="pushed by">{c.pushedBy ? <Who name={c.pushedBy.agent} /> : <span class="muted">not recorded</span>}</td>
+          <td data-label="pushed by">{c.pushedBy ? <Who name={c.pushedBy.agent} /> : <span class="muted" title="This commit arrived in the same push as a newer one; the ref log names who pushed it.">within a push</span>}</td>
           <td class="nowrap muted"><Time at={c.author.at} /></td>
         </tr>
       ))}
