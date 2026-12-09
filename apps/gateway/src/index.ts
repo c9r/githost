@@ -2,6 +2,7 @@ import { type Env, json, registry, repoStub, sha256Hex, timingSafeEqual, validAg
 import { api } from "./api";
 import { infoRefs, receivePack, uploadPack, wantsV2 } from "./git";
 import { packSize, readPack, SEGMENT, segKey } from "./packstore";
+import { type BindingKind, budgeted, newBudget, runWith, SubrequestBudgetExceeded } from "./budget";
 
 export { Registry } from "./registry";
 export { Repo } from "./repo";
@@ -122,8 +123,7 @@ async function internal(req: Request, env: Env, url: URL): Promise<Response> {
   return new Response("not found\n", { status: 404 });
 }
 
-export default {
-  async fetch(req, env): Promise<Response> {
+async function route(req: Request, env: Env): Promise<Response> {
     const url = new URL(req.url);
     const path = url.pathname;
     if (path === "/healthz") return new Response(`ok ${env.RUN_ID ?? ""}\n`);
@@ -135,5 +135,30 @@ export default {
     // Everything else is the web UI (apps/web), reached through a service binding.
     if (env.WEB && !path.startsWith("/api/")) return env.WEB.fetch(req);
     return new Response("not found\n", { status: 404 });
+}
+
+/** How src/budget.ts counts each binding; any other object binding counts every call. */
+const BINDINGS: Record<string, BindingKind> = { REGISTRY: "durable-object", REPO: "durable-object", PACKS: "r2", WEB: "service" };
+
+export default {
+  // Every request gets its own subrequest budget; every binding it uses counts against it.
+  async fetch(req, rawEnv): Promise<Response> {
+    const budget = newBudget(rawEnv.SUBREQUEST_BUDGET);
+    budget.label = `${req.method} ${new URL(req.url).pathname}`;
+    const env = budgeted(rawEnv, budget, BINDINGS);
+    let res: Response;
+    try {
+      res = await runWith(budget, () => route(req, env));
+    } catch (e) {
+      if (!(e instanceof SubrequestBudgetExceeded)) throw e;
+      console.error(`${req.method} ${new URL(req.url).pathname}: ${e.message}: ${budget.log.join(", ")}`);
+      res = new Response(`${e.message}\n`, { status: 500 });
+    }
+    // Subrequests made while a streamed body is read are counted (and enforced) but come
+    // after this header.
+    if (res.status === 101 || res.webSocket) return res;
+    const out = new Response(res.body, res);
+    out.headers.set("x-githost-subrequests", String(budget.used));
+    return out;
   },
 } satisfies ExportedHandler<Env>;

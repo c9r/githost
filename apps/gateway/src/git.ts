@@ -1,3 +1,4 @@
+import { engineFetch } from "./budget";
 // Git smart HTTP (protocol v0/v1): info/refs, git-upload-pack, git-receive-pack.
 import { type Env, repoStub, json } from "./env";
 import { deletePack, readPack } from "./packstore";
@@ -94,7 +95,7 @@ export async function uploadPack(env: Env, repo: string, req: Request): Promise<
   }
   const state = await stub.state();
   const tags = state.refs.filter((r) => r.peeled).map((r) => `${r.oid}:${r.peeled}`);
-  const res = await fetch(`${env.ENGINE_URL}/repos/${repo}/upload-pack`, {
+  const res = await engineFetch(env, `${env.ENGINE_URL}/repos/${repo}/upload-pack`, {
     method: "POST",
     headers: {
       ...engineHeaders(env),
@@ -160,7 +161,7 @@ export async function receivePack(
   const tips = [...new Set(cmds.commands.map((c) => c.new).filter((n) => n !== ZERO_ID))];
   let checked: EngineReceive;
   try {
-    const res = await fetch(`${env.ENGINE_URL}/repos/${repo}/receive-pack`, {
+    const res = await engineFetch(env, `${env.ENGINE_URL}/repos/${repo}/receive-pack`, {
       method: "POST",
       headers: {
         ...engineHeaders(env),
@@ -186,7 +187,7 @@ export async function receivePack(
   const settle = async () => {
     if (!pack) return;
     const action = kept ? "commit" : "discard";
-    await fetch(`${env.ENGINE_URL}/repos/${repo}/${action}`, {
+    await engineFetch(env, `${env.ENGINE_URL}/repos/${repo}/${action}`, {
       method: "POST",
       headers: { ...engineHeaders(env), "x-githost-key": key },
     }).catch(() => {});
