@@ -1,0 +1,18 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "githost-gateway",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "durable_objects": {
+    "bindings": [
+      { "name": "REGISTRY", "class_name": "Registry" },
+      { "name": "REPO", "class_name": "Repo" }
+    ]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Registry", "Repo"] }],
+  "r2_buckets": [{ "binding": "PACKS", "bucket_name": "githost-packs" }],
+  "rules": [{ "type": "CompiledWasm", "globs": ["**/*.wasm"], "fallthrough": true }],
+  // Set at dev time with --var (see scripts/serve.mjs); secrets in production.
+  "vars": { "ENGINE_URL": "http://127.0.0.1:8788" }
+}

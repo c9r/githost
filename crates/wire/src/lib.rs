@@ -1,0 +1,424 @@
+//! Git wire format: pkt-lines, ref advertisements, receive-pack commands, report-status.
+//!
+//! Pure Rust, no I/O. Built natively for the engine and for `wasm32-unknown-unknown`
+//! for the gateway Worker, where [`wasm`] exposes a tiny C ABI (JSON in, bytes out).
+
+use serde::{Deserialize, Serialize};
+
+pub const ZERO_ID: &str = "0000000000000000000000000000000000000000";
+pub const FLUSH: &[u8] = b"0000";
+/// Largest payload of one side-band-64k packet (65520 minus 4 length bytes, minus 1 band byte).
+pub const SIDEBAND_64K_MAX: usize = 65515;
+pub const SIDEBAND_MAX: usize = 995;
+
+/// Encode one pkt-line.
+pub fn pkt(data: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(data.len() + 4);
+    push_pkt(&mut out, data);
+    out
+}
+
+pub fn push_pkt(out: &mut Vec<u8>, data: &[u8]) {
+    out.extend_from_slice(format!("{:04x}", data.len() + 4).as_bytes());
+    out.extend_from_slice(data);
+}
+
+/// Frame `data` as side-band packets on `band`, appending to `out`.
+pub fn push_sideband(out: &mut Vec<u8>, band: u8, data: &[u8], max: usize) {
+    for chunk in data.chunks(max) {
+        out.extend_from_slice(format!("{:04x}", chunk.len() + 5).as_bytes());
+        out.push(band);
+        out.extend_from_slice(chunk);
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Pkt<'a> {
+    Data(&'a [u8]),
+    Flush,
+    Delim,
+    ResponseEnd,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Error {
+    /// More bytes are needed to finish the current packet.
+    Incomplete,
+    Invalid(String),
+}
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Error::Incomplete => f.write_str("incomplete pkt-line"),
+            Error::Invalid(m) => write!(f, "invalid pkt-line: {m}"),
+        }
+    }
+}
+impl std::error::Error for Error {}
+
+/// Decode the pkt-line at the start of `buf`; returns the packet and the bytes it used.
+pub fn decode(buf: &[u8]) -> Result<(Pkt<'_>, usize), Error> {
+    if buf.len() < 4 {
+        return Err(Error::Incomplete);
+    }
+    let hex = std::str::from_utf8(&buf[..4]).map_err(|_| Error::Invalid("length".into()))?;
+    let len = usize::from_str_radix(hex, 16).map_err(|_| Error::Invalid(format!("length {hex:?}")))?;
+    match len {
+        0 => Ok((Pkt::Flush, 4)),
+        1 => Ok((Pkt::Delim, 4)),
+        2 => Ok((Pkt::ResponseEnd, 4)),
+        3 => Err(Error::Invalid("length 3".into())),
+        n if n > 65520 => Err(Error::Invalid("too long".into())),
+        n if buf.len() < n => Err(Error::Incomplete),
+        n => Ok((Pkt::Data(&buf[4..n]), n)),
+    }
+}
+
+/// Strip one trailing LF, as git does for text packets.
+pub fn chomp(line: &[u8]) -> &[u8] {
+    line.strip_suffix(b"\n").unwrap_or(line)
+}
+
+pub fn is_oid(s: &str) -> bool {
+    s.len() == 40 && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+/// A conservative subset of `git check-ref-format` for refs a client may update.
+pub fn valid_ref_name(name: &str) -> bool {
+    name.starts_with("refs/")
+        && name.len() < 1024
+        && !name.ends_with('/')
+        && !name.ends_with(".lock")
+        && !name.ends_with('.')
+        && !name.contains("..")
+        && !name.contains("//")
+        && !name.contains("@{")
+        && !name.split('/').any(|c| c.is_empty() || c.starts_with('.'))
+        && name.bytes().all(|b| b > 0x20 && b != 0x7f && !b"~^:?*[\\".contains(&b))
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Command {
+    pub old: String,
+    pub new: String,
+    #[serde(rename = "ref")]
+    pub name: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Commands {
+    pub commands: Vec<Command>,
+    pub capabilities: Vec<String>,
+    /// Push options (`git push -o`), sent after the commands when `push-options` was negotiated.
+    #[serde(default)]
+    pub options: Vec<String>,
+    /// Bytes of the request used by the command list (including its flush); the pack follows.
+    pub consumed: usize,
+}
+
+/// Parse the command list that opens a receive-pack request.
+/// `Err(Incomplete)` means the caller should read more of the body and try again.
+pub fn receive_commands(buf: &[u8]) -> Result<Commands, Error> {
+    let mut pos = 0;
+    let mut commands = Vec::new();
+    let mut capabilities = Vec::new();
+    loop {
+        let (p, n) = decode(&buf[pos..])?;
+        pos += n;
+        let line = match p {
+            Pkt::Flush => break,
+            Pkt::Data(d) => chomp(d),
+            _ => return Err(Error::Invalid("unexpected special packet".into())),
+        };
+        let line = if commands.is_empty() {
+            match line.iter().position(|&b| b == 0) {
+                Some(nul) => {
+                    let caps = String::from_utf8_lossy(&line[nul + 1..]);
+                    capabilities = caps.split(' ').filter(|c| !c.is_empty()).map(str::to_owned).collect();
+                    &line[..nul]
+                }
+                None => line,
+            }
+        } else {
+            line
+        };
+        let line = std::str::from_utf8(line).map_err(|_| Error::Invalid("command not UTF-8".into()))?;
+        if line.starts_with("shallow ") || line.starts_with("push-cert") {
+            return Err(Error::Invalid(format!("unsupported: {line}")));
+        }
+        let mut parts = line.splitn(3, ' ');
+        let (old, new, name) = match (parts.next(), parts.next(), parts.next()) {
+            (Some(o), Some(n), Some(r)) if is_oid(o) && is_oid(n) => (o, n, r),
+            _ => return Err(Error::Invalid(format!("bad command {line:?}"))),
+        };
+        commands.push(Command { old: old.into(), new: new.into(), name: name.into() });
+    }
+    let mut options = Vec::new();
+    if capabilities.iter().any(|c| c == "push-options") {
+        loop {
+            let (p, n) = decode(&buf[pos..])?;
+            pos += n;
+            match p {
+                Pkt::Flush => break,
+                Pkt::Data(d) => options.push(String::from_utf8_lossy(chomp(d)).into_owned()),
+                _ => return Err(Error::Invalid("unexpected special packet".into())),
+            }
+        }
+    }
+    Ok(Commands { commands, capabilities, options, consumed: pos })
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct AdvertisedRef {
+    pub name: String,
+    pub oid: String,
+    /// For annotated tags: the object the tag finally points to.
+    #[serde(default)]
+    pub peeled: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Advertisement {
+    /// `git-upload-pack` or `git-receive-pack`.
+    pub service: String,
+    pub refs: Vec<AdvertisedRef>,
+    /// Target of HEAD, if it resolves to an existing ref.
+    #[serde(default)]
+    pub head: Option<String>,
+    pub capabilities: Vec<String>,
+}
+
+/// The body of `GET info/refs?service=...` for the smart HTTP protocol (v0).
+pub fn advertise(a: &Advertisement) -> Vec<u8> {
+    let mut out = Vec::new();
+    push_pkt(&mut out, format!("# service={}\n", a.service).as_bytes());
+    out.extend_from_slice(FLUSH);
+    let mut caps = a.capabilities.join(" ");
+    let head = a.head.as_ref().and_then(|h| a.refs.iter().find(|r| &r.name == h).map(|r| (h, r)));
+    if let Some((h, _)) = head {
+        if a.service == "git-upload-pack" {
+            caps = format!("{caps} symref=HEAD:{h}");
+        }
+    }
+    let mut lines: Vec<(String, String)> = Vec::new();
+    if a.service == "git-upload-pack" {
+        if let Some((_, r)) = head {
+            lines.push((r.oid.clone(), "HEAD".into()));
+        }
+    }
+    for r in &a.refs {
+        lines.push((r.oid.clone(), r.name.clone()));
+        if a.service == "git-upload-pack" {
+            if let Some(p) = &r.peeled {
+                lines.push((p.clone(), format!("{}^{{}}", r.name)));
+            }
+        }
+    }
+    if lines.is_empty() {
+        push_pkt(&mut out, format!("{ZERO_ID} capabilities^{{}}\0{caps}\n").as_bytes());
+    }
+    for (i, (oid, name)) in lines.iter().enumerate() {
+        if i == 0 {
+            push_pkt(&mut out, format!("{oid} {name}\0{caps}\n").as_bytes());
+        } else {
+            push_pkt(&mut out, format!("{oid} {name}\n").as_bytes());
+        }
+    }
+    out.extend_from_slice(FLUSH);
+    out
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct RefResult {
+    #[serde(rename = "ref")]
+    pub name: String,
+    /// `None` for success, otherwise the reason it was refused.
+    #[serde(default)]
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct ReportStatus {
+    /// `None` if the pack unpacked, otherwise the reason it didn't.
+    #[serde(default)]
+    pub unpack_error: Option<String>,
+    pub results: Vec<RefResult>,
+    /// 0 for none, otherwise the max side-band payload (995 or 65515).
+    #[serde(default)]
+    pub sideband: usize,
+}
+
+/// The receive-pack response for the `report-status` capability.
+pub fn report_status(r: &ReportStatus) -> Vec<u8> {
+    let mut body = Vec::new();
+    match &r.unpack_error {
+        None => push_pkt(&mut body, b"unpack ok\n"),
+        Some(e) => push_pkt(&mut body, format!("unpack {}\n", one_line(e)).as_bytes()),
+    }
+    for res in &r.results {
+        match &res.error {
+            None => push_pkt(&mut body, format!("ok {}\n", res.name).as_bytes()),
+            Some(e) => push_pkt(&mut body, format!("ng {} {}\n", res.name, one_line(e)).as_bytes()),
+        }
+    }
+    body.extend_from_slice(FLUSH);
+    if r.sideband == 0 {
+        return body;
+    }
+    let mut out = Vec::new();
+    push_sideband(&mut out, 1, &body, r.sideband);
+    out.extend_from_slice(FLUSH);
+    out
+}
+
+fn one_line(s: &str) -> String {
+    s.replace(['\n', '\r'], " ")
+}
+
+/// Parsed `git-upload-pack` request (protocol v0/v1, stateless).
+#[derive(Debug, Default, Serialize, Deserialize)]
+pub struct UploadRequest {
+    pub wants: Vec<String>,
+    pub haves: Vec<String>,
+    pub capabilities: Vec<String>,
+    pub done: bool,
+    pub shallow: Vec<String>,
+    pub deepen: Option<String>,
+    pub filter: Option<String>,
+}
+
+pub fn upload_request(buf: &[u8]) -> Result<UploadRequest, Error> {
+    let mut req = UploadRequest::default();
+    let mut pos = 0;
+    while pos < buf.len() {
+        let (p, n) = decode(&buf[pos..])?;
+        pos += n;
+        let Pkt::Data(d) = p else { continue };
+        let line = std::str::from_utf8(chomp(d)).map_err(|_| Error::Invalid("not UTF-8".into()))?;
+        if let Some(rest) = line.strip_prefix("want ") {
+            let (oid, caps) = rest.split_once(' ').unwrap_or((rest, ""));
+            if !is_oid(oid) {
+                return Err(Error::Invalid(format!("bad want {oid:?}")));
+            }
+            if req.wants.is_empty() {
+                req.capabilities = caps.split(' ').filter(|c| !c.is_empty()).map(str::to_owned).collect();
+            }
+            req.wants.push(oid.into());
+        } else if let Some(oid) = line.strip_prefix("have ") {
+            if is_oid(oid) {
+                req.haves.push(oid.into());
+            }
+        } else if let Some(oid) = line.strip_prefix("shallow ") {
+            req.shallow.push(oid.into());
+        } else if line.starts_with("deepen") {
+            req.deepen = Some(line.into());
+        } else if let Some(f) = line.strip_prefix("filter ") {
+            req.filter = Some(f.into());
+        } else if line == "done" {
+            req.done = true;
+        } else {
+            return Err(Error::Invalid(format!("unexpected {line:?}")));
+        }
+    }
+    Ok(req)
+}
+
+#[cfg(target_arch = "wasm32")]
+pub mod wasm {
+    //! C ABI for the gateway: `wire_alloc` a buffer, write input, call a function, read the
+    //! result at `ptr = ret >> 32`, `len = ret & 0xffffffff`, then `wire_free` it.
+    use super::*;
+
+    #[unsafe(no_mangle)]
+    pub extern "C" fn wire_alloc(len: usize) -> *mut u8 {
+        let mut v = Vec::<u8>::with_capacity(len.max(1));
+        let p = v.as_mut_ptr();
+        std::mem::forget(v);
+        p
+    }
+
+    /// # Safety
+    /// `ptr`/`cap` must come from `wire_alloc` or a returned result.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn wire_free(ptr: *mut u8, cap: usize) {
+        unsafe { drop(Vec::from_raw_parts(ptr, 0, cap.max(1))) }
+    }
+
+    fn ret(mut v: Vec<u8>) -> u64 {
+        v.shrink_to_fit();
+        let (p, l) = (v.as_mut_ptr() as u64, v.len() as u64);
+        std::mem::forget(v);
+        (p << 32) | l
+    }
+
+    unsafe fn input<'a>(ptr: *const u8, len: usize) -> &'a [u8] {
+        unsafe { std::slice::from_raw_parts(ptr, len) }
+    }
+
+    fn json<T: Serialize>(r: Result<T, String>) -> Vec<u8> {
+        let v = match r {
+            Ok(v) => serde_json::json!({ "ok": v }),
+            Err(e) => serde_json::json!({ "error": e }),
+        };
+        serde_json::to_vec(&v).unwrap()
+    }
+
+    /// Bytes in; JSON `{ok: Commands}` or `{error}` out. `{"error":"incomplete"}` asks for more input.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn wire_receive_commands(ptr: *const u8, len: usize) -> u64 {
+        let buf = unsafe { input(ptr, len) };
+        ret(json(receive_commands(buf).map_err(|e| match e {
+            Error::Incomplete => "incomplete".to_string(),
+            e => e.to_string(),
+        })))
+    }
+
+    /// JSON `Advertisement` in; pkt-line bytes out (empty on bad input).
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn wire_advertise(ptr: *const u8, len: usize) -> u64 {
+        let buf = unsafe { input(ptr, len) };
+        ret(serde_json::from_slice::<Advertisement>(buf).map(|a| advertise(&a)).unwrap_or_default())
+    }
+
+    /// JSON `ReportStatus` in; pkt-line bytes out (empty on bad input).
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn wire_report_status(ptr: *const u8, len: usize) -> u64 {
+        let buf = unsafe { input(ptr, len) };
+        ret(serde_json::from_slice::<ReportStatus>(buf).map(|r| report_status(&r)).unwrap_or_default())
+    }
+
+    /// Ref name in (UTF-8); 1 if a client may update it, else 0.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn wire_valid_ref_name(ptr: *const u8, len: usize) -> u32 {
+        let buf = unsafe { input(ptr, len) };
+        std::str::from_utf8(buf).map(valid_ref_name).unwrap_or(false) as u32
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn commands_roundtrip() {
+        let mut b = Vec::new();
+        push_pkt(&mut b, format!("{ZERO_ID} {} refs/heads/main\0report-status side-band-64k\n", "a".repeat(40)).as_bytes());
+        push_pkt(&mut b, format!("{} {ZERO_ID} refs/heads/x\n", "b".repeat(40)).as_bytes());
+        b.extend_from_slice(FLUSH);
+        b.extend_from_slice(b"PACK");
+        let c = receive_commands(&b).unwrap();
+        assert_eq!(c.commands.len(), 2);
+        assert_eq!(c.capabilities, ["report-status", "side-band-64k"]);
+        assert_eq!(&b[c.consumed..], b"PACK");
+        assert_eq!(receive_commands(&b[..10]).unwrap_err(), Error::Incomplete);
+    }
+
+    #[test]
+    fn ref_names() {
+        assert!(valid_ref_name("refs/heads/feature/x-1"));
+        for bad in ["HEAD", "refs/heads/a..b", "refs/heads/.x", "refs/heads/x.lock", "refs/heads/a b", "refs/heads/"] {
+            assert!(!valid_ref_name(bad), "{bad}");
+        }
+    }
+}

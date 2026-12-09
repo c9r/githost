@@ -1,0 +1,125 @@
+import { type Env, json, registry, repoStub, sha256Hex, timingSafeEqual, validAgentName, validRepoName } from "./env";
+import { infoRefs, receivePack, uploadPack } from "./git";
+
+export { Registry } from "./registry";
+export { Repo } from "./repo";
+
+function isAdmin(req: Request, env: Env): boolean {
+  const m = /^Bearer (.+)$/.exec(req.headers.get("authorization") ?? "");
+  return !!m && !!env.ACCEPTANCE_TOKEN && timingSafeEqual(m[1], env.ACCEPTANCE_TOKEN);
+}
+
+function newToken(): string {
+  const b = crypto.getRandomValues(new Uint8Array(32));
+  return "ghat_" + btoa(String.fromCharCode(...b)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+async function readJson(req: Request): Promise<Record<string, unknown> | null> {
+  try {
+    const v = await req.json();
+    return v && typeof v === "object" ? (v as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
+const isNameList = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === "string");
+
+async function acceptance(req: Request, env: Env, url: URL): Promise<Response> {
+  if (!isAdmin(req, env)) return json({ error: "unauthorized" }, 401);
+  const path = url.pathname;
+  if (req.method === "POST" && path === "/acceptance/agents") {
+    const body = await readJson(req);
+    const name = body?.name;
+    if (typeof name !== "string" || !validAgentName(name)) return json({ error: "invalid name" }, 400);
+    const token = newToken();
+    if (!(await registry(env).createAgent(name, await sha256Hex(token)))) return json({ error: "agent exists" }, 409);
+    return json({ name, token }, 201);
+  }
+  if (req.method === "POST" && path === "/acceptance/repos") {
+    const body = await readJson(req);
+    const name = body?.name;
+    const writers = body?.writers ?? [];
+    const readers = body?.readers ?? [];
+    if (typeof name !== "string" || !validRepoName(name)) return json({ error: "invalid name" }, 400);
+    if (!isNameList(writers) || !isNameList(readers)) return json({ error: "writers and readers must be lists of names" }, 400);
+    if (!(await registry(env).createRepo(name, writers, readers))) return json({ error: "repo exists" }, 409);
+    return json({ url: `${url.origin}/${name}.git` }, 201);
+  }
+  const m = /^\/acceptance\/repos\/([^/]+)\/log$/.exec(path);
+  if (req.method === "GET" && m) {
+    const name = decodeURIComponent(m[1]);
+    if (!validRepoName(name) || !(await registry(env).repoExists(name))) return json({ error: "not found" }, 404);
+    return json(await repoStub(env, name).log());
+  }
+  return json({ error: "not found" }, 404);
+}
+
+function basicAuth(req: Request): { name: string; token: string } | null {
+  const m = /^Basic (.+)$/i.exec(req.headers.get("authorization") ?? "");
+  if (!m) return null;
+  let decoded: string;
+  try {
+    decoded = atob(m[1]);
+  } catch {
+    return null;
+  }
+  const i = decoded.indexOf(":");
+  if (i < 0) return null;
+  return { name: decoded.slice(0, i), token: decoded.slice(i + 1) };
+}
+
+const challenge = () =>
+  new Response("authentication required\n", {
+    status: 401,
+    headers: { "www-authenticate": 'Basic realm="githost", charset="UTF-8"' },
+  });
+
+async function git(req: Request, env: Env, url: URL, repo: string, rest: string): Promise<Response> {
+  let service: string | null = null;
+  if (rest === "info/refs" && req.method === "GET") {
+    service = url.searchParams.get("service");
+    if (service !== "git-upload-pack" && service !== "git-receive-pack")
+      return new Response("only the smart HTTP protocol is supported\n", { status: 403 });
+  } else if ((rest === "git-upload-pack" || rest === "git-receive-pack") && req.method === "POST") {
+    service = rest;
+  } else {
+    return new Response("not found\n", { status: 404 });
+  }
+  const creds = basicAuth(req);
+  if (!creds) return challenge();
+  const auth = await registry(env).authorize(repo, creds.name, await sha256Hex(creds.token));
+  if (!auth.authenticated) return challenge();
+  if (!auth.role) return new Response(auth.repoExists ? "forbidden\n" : "repository not found\n", { status: auth.repoExists ? 403 : 404 });
+  const write = service === "git-receive-pack";
+  if (write && auth.role !== "writer") return new Response("forbidden: read-only access\n", { status: 403 });
+
+  if (rest === "info/refs") return infoRefs(env, repo, service);
+  if (write) return receivePack(env, repo, creds.name, req);
+  return uploadPack(env, repo, req);
+}
+
+async function internal(req: Request, env: Env, url: URL): Promise<Response> {
+  if (!env.INTERNAL_SECRET || !timingSafeEqual(req.headers.get("x-githost-secret") ?? "", env.INTERNAL_SECRET))
+    return new Response("forbidden\n", { status: 403 });
+  const m = /^\/internal\/packs\/(.+\.pack)$/.exec(url.pathname);
+  if (req.method === "GET" && m) {
+    const obj = await env.PACKS.get(`packs/${m[1]}`);
+    if (!obj) return new Response("not found\n", { status: 404 });
+    return new Response(obj.body, { headers: { "content-length": String(obj.size), "content-type": "application/octet-stream" } });
+  }
+  return new Response("not found\n", { status: 404 });
+}
+
+export default {
+  async fetch(req, env): Promise<Response> {
+    const url = new URL(req.url);
+    const path = url.pathname;
+    if (path === "/healthz") return new Response("ok\n");
+    if (path.startsWith("/acceptance/")) return acceptance(req, env, url);
+    if (path.startsWith("/internal/")) return internal(req, env, url);
+    const m = /^\/([^/]+?)(?:\.git)?\/(info\/refs|git-upload-pack|git-receive-pack)$/.exec(path);
+    if (m && validRepoName(m[1])) return git(req, env, url, m[1], m[2]);
+    return new Response("not found\n", { status: 404 });
+  },
+} satisfies ExportedHandler<Env>;

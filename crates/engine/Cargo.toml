@@ -1,0 +1,15 @@
+[package]
+name = "githost-engine"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+gix = { version = "0.91", default-features = false, features = ["sha1", "max-performance", "parallel", "revision", "pack-cache-lru-dynamic"] }
+gix-pack = { version = "0.78", default-features = false, features = ["generate", "streaming-input", "parallel", "sha1", "pack-cache-lru-dynamic", "object-cache-dynamic"] }
+tiny_http = "0.12"
+ureq = { version = "3", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+gix-parallel = "0.50"
+githost-wire = { path = "../wire" }

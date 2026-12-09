@@ -1,0 +1,46 @@
+import type { Registry } from "./registry";
+import type { Repo } from "./repo";
+
+export interface Env {
+  REGISTRY: DurableObjectNamespace<Registry>;
+  REPO: DurableObjectNamespace<Repo>;
+  PACKS: R2Bucket;
+  /** Bearer token for /acceptance/* (administrator). */
+  ACCEPTANCE_TOKEN?: string;
+  /** Shared secret between the gateway and the engine. */
+  INTERNAL_SECRET?: string;
+  /** Where the engine listens (locally a native process; in production the Container). */
+  ENGINE_URL: string;
+}
+
+export function registry(env: Env) {
+  return env.REGISTRY.get(env.REGISTRY.idFromName("registry"));
+}
+
+export function repoStub(env: Env, name: string) {
+  return env.REPO.get(env.REPO.idFromName(name));
+}
+
+export function validRepoName(name: string): boolean {
+  return /^[A-Za-z0-9_-][A-Za-z0-9._-]{0,99}$/.test(name) && !name.endsWith(".git");
+}
+
+export function validAgentName(name: string): boolean {
+  return /^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$/.test(name);
+}
+
+export async function sha256Hex(s: string): Promise<string> {
+  const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s));
+  return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+export function json(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+}
+
+export function timingSafeEqual(a: string, b: string): boolean {
+  const ea = new TextEncoder().encode(a);
+  const eb = new TextEncoder().encode(b);
+  if (ea.length !== eb.length) return false;
+  return crypto.subtle.timingSafeEqual(ea, eb);
+}

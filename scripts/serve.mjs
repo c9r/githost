@@ -1,0 +1,94 @@
+// `pnpm acceptance:serve`: build, start the engine on loopback, start the gateway with
+// `wrangler dev` on 127.0.0.1:$PORT, and print a line containing "ready" once it accepts requests.
+//
+// Environment: PORT (default 8787), ACCEPTANCE_TOKEN (admin bearer token),
+// GITHOST_STATE_DIR (default: a fresh temporary directory per run).
+import { spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { mkdirSync, mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { createInterface } from "node:readline";
+import { fileURLToPath } from "node:url";
+import { build } from "./build.mjs";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+const port = Number(process.env.PORT || 8787);
+const token = process.env.ACCEPTANCE_TOKEN ?? "";
+if (!token) console.error("warning: ACCEPTANCE_TOKEN is not set; /acceptance/* will refuse every request");
+const state = process.env.GITHOST_STATE_DIR || mkdtempSync(join(tmpdir(), "githost-"));
+mkdirSync(state, { recursive: true });
+const secret = randomBytes(32).toString("hex");
+const log = (s) => process.stderr.write(`[serve] ${s}\n`);
+const children = [];
+
+function shutdown(code) {
+  for (const c of children) if (c.exitCode === null) c.kill("SIGTERM");
+  process.exit(code);
+}
+process.on("SIGINT", () => shutdown(130));
+process.on("SIGTERM", () => shutdown(143));
+
+/** Forward a child's output to stderr, never letting it say "ready" before we do. */
+function forward(stream, prefix) {
+  createInterface({ input: stream }).on("line", (l) => process.stderr.write(`${prefix} ${l.replace(/ready/gi, "up")}\n`));
+}
+
+log(`building (state in ${state})`);
+build();
+
+const engine = spawn(
+  join(root, "target/release/githost-engine"),
+  ["--listen", "127.0.0.1:0", "--data", join(state, "engine"), "--gateway", `http://127.0.0.1:${port}`],
+  { env: { ...process.env, GITHOST_INTERNAL_SECRET: secret }, stdio: ["ignore", "pipe", "pipe"] },
+);
+children.push(engine);
+engine.on("exit", (c) => (log(`engine exited (${c})`), shutdown(1)));
+forward(engine.stderr, "[engine]");
+const engineAddr = await new Promise((resolve, reject) => {
+  const rl = createInterface({ input: engine.stdout });
+  rl.once("line", (l) => {
+    const m = /listening on (\S+)/.exec(l);
+    m ? resolve(m[1]) : reject(new Error(`engine: ${l}`));
+    forward(engine.stdout, "[engine]");
+  });
+});
+log(`engine on ${engineAddr}`);
+
+const wrangler = spawn(
+  process.execPath,
+  [
+    join(root, "apps/gateway/node_modules/wrangler/bin/wrangler.js"),
+    "dev",
+    "--ip", "127.0.0.1",
+    "--port", String(port),
+    "--persist-to", join(state, "wrangler"),
+    "--show-interactive-dev-session=false",
+    "--var", `ACCEPTANCE_TOKEN:${token}`,
+    "--var", `INTERNAL_SECRET:${secret}`,
+    "--var", `ENGINE_URL:http://${engineAddr}`,
+  ],
+  {
+    cwd: join(root, "apps/gateway"),
+    env: {
+      ...process.env,
+      WRANGLER_SEND_METRICS: "false",
+      WRANGLER_LOG_PATH: join(state, "wrangler-logs"),
+      XDG_CONFIG_HOME: join(state, "config"),
+    },
+    stdio: ["ignore", "pipe", "pipe"],
+  },
+);
+children.push(wrangler);
+wrangler.on("exit", (c) => (log(`wrangler exited (${c})`), shutdown(1)));
+forward(wrangler.stdout, "[gateway]");
+forward(wrangler.stderr, "[gateway]");
+
+for (;;) {
+  try {
+    const res = await fetch(`http://127.0.0.1:${port}/healthz`);
+    if (res.ok) break;
+  } catch {}
+  await new Promise((r) => setTimeout(r, 200));
+}
+console.log(`githost ready on http://127.0.0.1:${port}`);
