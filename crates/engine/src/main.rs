@@ -18,7 +18,7 @@ use std::thread;
 
 use gix::ObjectId;
 use gix::objs::{Exists, FindExt, Kind};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 type Res<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
@@ -85,21 +85,29 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
             return;
         }
     };
+    if action == "receive-pack" {
+        let list = |name: &'static str| -> Vec<String> {
+            header(&req, name).unwrap_or("").split(',').filter(|k| !k.is_empty()).map(str::to_owned).collect()
+        };
+        let r = ReceiveReq {
+            key: header(&req, "x-githost-key").unwrap_or("").to_owned(),
+            skip: header(&req, "x-githost-skip").and_then(|v| v.parse().ok()).unwrap_or(0),
+            packs: list("x-githost-packs"),
+            tips: list("x-githost-tips"),
+        };
+        let res = receive(cfg, &repo, r, req.as_reader());
+        match res {
+            Ok(r) => respond_json(req, 200, &r),
+            Err(e) => respond_json(req, 200, &ReceiveRes { error: Some(e.to_string()), ..Default::default() }),
+        }
+        return;
+    }
     let mut body = Vec::new();
     if let Err(e) = req.as_reader().read_to_end(&mut body) {
         respond_json(req, 400, &serde_json::json!({"error": e.to_string()}));
         return;
     }
     match action.as_str() {
-        "receive" => {
-            let res = serde_json::from_slice::<ReceiveReq>(&body)
-                .map_err(|e| e.into())
-                .and_then(|r| receive(cfg, &repo, r));
-            match res {
-                Ok(r) => respond_json(req, 200, &r),
-                Err(e) => respond_json(req, 200, &ReceiveRes { error: Some(e.to_string()), ..Default::default() }),
-            }
-        }
         "upload-pack" => {
             let keys: Vec<String> = header(&req, "x-githost-packs")
                 .unwrap_or("")
@@ -115,6 +123,13 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
         }
         _ => respond_json(req, 404, &serde_json::json!({"error": "not found"})),
     }
+}
+
+/// Pack keys look like `<repo>/<name>.pack`, with a URL- and path-safe name.
+fn valid_key(key: &str, repo: &str) -> bool {
+    key.strip_prefix(repo).and_then(|k| k.strip_prefix('/')).and_then(|k| k.strip_suffix(".pack")).is_some_and(|n| {
+        !n.is_empty() && n.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    })
 }
 
 fn valid_repo(name: &str) -> bool {
@@ -141,16 +156,12 @@ fn marker(cfg: &Cfg, repo: &str, key: &str) -> PathBuf {
     cfg.data.join(repo).join("keys").join(key.replace('/', "_"))
 }
 
-/// Download the pack stored under `key` from the gateway and index it into the cache.
-fn fetch_and_index(cfg: &Cfg, repo: &str, key: &str) -> Res<gix_pack::bundle::write::Outcome> {
+/// Index a pack read from `reader` into the repository's cache directory.
+fn index_into(cfg: &Cfg, repo: &str, reader: &mut dyn std::io::BufRead) -> Res<gix_pack::bundle::write::Outcome> {
     let pack_dir = objects_dir(cfg, repo).join("pack");
     std::fs::create_dir_all(&pack_dir)?;
-    let resp = ureq::get(format!("{}/internal/packs/{}", cfg.gateway, key))
-        .header("x-githost-secret", &cfg.secret)
-        .call()?;
-    let mut reader = BufReader::with_capacity(1 << 20, resp.into_body().into_reader());
     let outcome = gix_pack::Bundle::write_to_directory(
-        &mut reader,
+        reader,
         Some(&pack_dir),
         &mut gix::progress::Discard,
         &AtomicBool::new(false),
@@ -162,6 +173,59 @@ fn fetch_and_index(cfg: &Cfg, repo: &str, key: &str) -> Res<gix_pack::bundle::wr
         std::fs::remove_file(keep).ok();
     }
     Ok(outcome)
+}
+
+/// Download the pack stored under `key` from the gateway and index it into the cache.
+fn fetch_and_index(cfg: &Cfg, repo: &str, key: &str) -> Res<gix_pack::bundle::write::Outcome> {
+    let tmp = cfg.data.join("tmp");
+    std::fs::create_dir_all(&tmp)?;
+    let tmp_path = tmp.join(format!("{}-{}.pack", std::process::id(), key.replace('/', "_")));
+    let _cleanup = RemoveOnDrop(tmp_path.clone());
+    let resp = ureq::get(format!("{}/internal/packs/{}", cfg.gateway, key))
+        .header("x-githost-secret", &cfg.secret)
+        .call()?;
+    {
+        let mut file = std::io::BufWriter::with_capacity(1 << 20, std::fs::File::create(&tmp_path)?);
+        std::io::copy(&mut resp.into_body().into_reader(), &mut file)?;
+        file.flush()?;
+    }
+    index_into(cfg, repo, &mut BufReader::with_capacity(1 << 20, std::fs::File::open(&tmp_path)?))
+}
+
+/// Size of the R2 segments a pack is stored in (must match the gateway's packstore SEGMENT).
+const SEGMENT: usize = 16 << 20;
+
+/// Store a pack file in R2 through the gateway, as `packs/<key>/<n>` segments.
+fn upload(cfg: &Cfg, key: &str, path: &Path) -> Res<()> {
+    let mut file = std::fs::File::open(path)?;
+    let mut buf = vec![0u8; SEGMENT];
+    for n in 0.. {
+        let mut len = 0;
+        while len < SEGMENT {
+            let r = file.read(&mut buf[len..])?;
+            if r == 0 {
+                break;
+            }
+            len += r;
+        }
+        if len == 0 {
+            break;
+        }
+        ureq::put(format!("{}/internal/packs/{}/{}", cfg.gateway, key, n))
+            .header("x-githost-secret", &cfg.secret)
+            .send(&buf[..len])?;
+        if len < SEGMENT {
+            break;
+        }
+    }
+    Ok(())
+}
+
+struct RemoveOnDrop(PathBuf);
+impl Drop for RemoveOnDrop {
+    fn drop(&mut self) {
+        std::fs::remove_file(&self.0).ok();
+    }
 }
 
 fn record(cfg: &Cfg, repo: &str, key: &str, o: &gix_pack::bundle::write::Outcome) -> Res<()> {
@@ -186,12 +250,12 @@ fn ensure_packs(cfg: &Cfg, repo: &str, keys: &[String]) -> Res<()> {
     Ok(())
 }
 
-#[derive(Deserialize)]
 struct ReceiveReq {
-    /// Key of the pushed pack in the gateway's store, if the push carried objects.
-    pack: Option<String>,
+    /// Key to store the pushed pack under in R2.
+    key: String,
+    /// Bytes of the body before the pack (the command list, parsed by the gateway).
+    skip: u64,
     /// Keys of the packs accepted before this one.
-    #[serde(default)]
     packs: Vec<String>,
     /// New ref values to check (excluding deletions).
     tips: Vec<String>,
@@ -200,7 +264,13 @@ struct ReceiveReq {
 #[derive(Serialize, Default)]
 struct ReceiveRes {
     error: Option<String>,
+    /// Whether a pack was stored (pushes of deletions or known objects carry none).
+    stored: bool,
     objects: u32,
+    bytes: u64,
+    /// Objects of the new pack that earlier packs already hold. Packs with none can be streamed
+    /// back to back as one clone pack without duplicate entries.
+    duplicates: u32,
     /// Per tip: object kind and, for tags, the peeled target.
     tips: Vec<TipInfo>,
 }
@@ -212,28 +282,65 @@ struct TipInfo {
     peeled: Option<String>,
 }
 
-/// Index a pushed pack, then check that it is connected: every object it references exists,
-/// and so does every new tip. Every accepted pack passed this check, so objects already in the
-/// cache have complete closures and the walk can stop at them.
-fn receive(cfg: &Cfg, repo: &str, r: ReceiveReq) -> Res<ReceiveRes> {
+/// Index a pushed pack straight from the request, then check that it is connected: every
+/// object it references exists, and so does every new tip. Every accepted pack passed this
+/// check, so objects already in the cache have complete closures and the check never walks
+/// older history. Only then is the pack stored in R2.
+fn receive(cfg: &Cfg, repo: &str, r: ReceiveReq, body: &mut dyn Read) -> Res<ReceiveRes> {
+    let t0 = std::time::Instant::now();
     ensure_packs(cfg, repo, &r.packs)?;
+    let mut body = BufReader::with_capacity(1 << 20, body);
+    std::io::copy(&mut (&mut body).take(r.skip), &mut std::io::sink())?;
+    let mut header = Vec::with_capacity(12);
+    (&mut body).take(12).read_to_end(&mut header)?;
     let mut res = ReceiveRes::default();
     let mut new_pack = None;
-    if let Some(key) = &r.pack {
-        let o = fetch_and_index(cfg, repo, key)?;
+    if header.len() == 12 && u32::from_be_bytes(header[8..12].try_into()?) == 0 {
+        std::io::copy(&mut body, &mut std::io::sink())?;
+    } else if !header.is_empty() {
+        if !valid_key(&r.key, repo) {
+            return Err("invalid pack key".into());
+        }
+        // Spool to disk first: the client's upload never waits on indexing.
+        let tmp = cfg.data.join("tmp");
+        std::fs::create_dir_all(&tmp)?;
+        let tmp_path = tmp.join(format!("{}.pack", r.key.replace('/', "_")));
+        let _cleanup = RemoveOnDrop(tmp_path.clone());
+        let ts = std::time::Instant::now();
+        {
+            let mut file = std::io::BufWriter::with_capacity(1 << 20, std::fs::File::create(&tmp_path)?);
+            file.write_all(&header)?;
+            std::io::copy(&mut body, &mut file)?;
+            file.flush()?;
+        }
+        eprintln!("receive {repo}: spooled in {:?}", ts.elapsed());
+        let mut reader = BufReader::with_capacity(1 << 20, std::fs::File::open(&tmp_path)?);
+        let o = index_into(cfg, repo, &mut reader)?;
         res.objects = o.index.num_objects;
-        new_pack = Some((key.clone(), o));
+        new_pack = Some((r.key.clone(), o));
     }
+    let t1 = t0.elapsed();
+    let mut duplicates = 0u32;
     let checked = (|| -> Res<Vec<TipInfo>> {
         let db = odb(cfg, repo)?;
         let mut buf = Vec::new();
         if let Some((_, o)) = &new_pack {
             let idx_path = o.index_path.as_ref().ok_or("no index path")?;
             let idx = gix_pack::index::File::at(idx_path, gix::hash::Kind::Sha1)?;
+            let mut others = Vec::new();
+            for entry in std::fs::read_dir(idx_path.parent().ok_or("no pack dir")?)? {
+                let p = entry?.path();
+                if p.extension().is_some_and(|e| e == "idx") && &p != idx_path {
+                    others.push(gix_pack::index::File::at(&p, gix::hash::Kind::Sha1)?);
+                }
+            }
             let missing = |id: &gix::oid| -> Res<()> {
                 if db.exists(id) { Ok(()) } else { Err(format!("missing object {id}").into()) }
             };
             for e in idx.iter() {
+                if others.iter().any(|o| o.lookup(&e.oid).is_some()) {
+                    duplicates += 1;
+                }
                 let obj = db.find(&e.oid, &mut buf)?;
                 match obj.kind {
                     Kind::Blob => {}
@@ -280,12 +387,20 @@ fn receive(cfg: &Cfg, repo: &str, r: ReceiveReq) -> Res<ReceiveRes> {
         }
         Ok(tips)
     })();
+    eprintln!("receive {repo}: {} objects, index {:?}, check {:?}", res.objects, t1, t0.elapsed() - t1);
     match (checked, new_pack) {
         (Ok(tips), np) => {
             if let Some((key, o)) = np {
+                let data = o.data_path.as_ref().ok_or("no pack path")?;
+                res.bytes = std::fs::metadata(data)?.len();
+                let t = std::time::Instant::now();
+                upload(cfg, &key, data)?;
+                eprintln!("receive {repo}: stored {} bytes in {:?}", res.bytes, t.elapsed());
                 record(cfg, repo, &key, &o)?;
+                res.stored = true;
             }
             res.tips = tips;
+            res.duplicates = duplicates;
             Ok(res)
         }
         (Err(e), np) => {
@@ -520,6 +635,3 @@ fn write_pack(db: &gix::odb::Handle, wants: &[String], common: &[ObjectId], out:
     }
     Ok(())
 }
-
-#[allow(dead_code)]
-fn _assert_path(_: &Path) {}

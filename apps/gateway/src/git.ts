@@ -1,7 +1,9 @@
 // Git smart HTTP (protocol v0/v1): info/refs, git-upload-pack, git-receive-pack.
 import { type Env, repoStub, json } from "./env";
+import { readPack } from "./packstore";
 import type { Update } from "./repo";
-import { advertise, receiveCommands, reportStatus, validRefName, ZERO_ID, type Commands } from "./wire";
+import { advertise, PackConcat, pkt, receiveCommands, reportStatus, sideband, uploadRequest, validRefName, ZERO_ID, type Commands } from "./wire";
+import type { PackRow } from "./repo";
 
 const AGENT = "agent=githost/0.1";
 const UPLOAD_CAPS = [
@@ -15,8 +17,6 @@ const UPLOAD_CAPS = [
   AGENT,
 ];
 const RECEIVE_CAPS = ["report-status", "delete-refs", "no-thin", "atomic", "ofs-delta", "side-band-64k", "quiet", "push-options", AGENT];
-
-const PART_SIZE = 8 << 20;
 
 function noCache(contentType: string): HeadersInit {
   return { "content-type": contentType, "cache-control": "no-cache" };
@@ -46,91 +46,51 @@ function engineHeaders(env: Env): Record<string, string> {
 
 export async function uploadPack(env: Env, repo: string, req: Request): Promise<Response> {
   const body = new Uint8Array(await new Response(requestBody(req)).arrayBuffer());
-  const state = await repoStub(env, repo).state();
+  const stub = repoStub(env, repo);
+  let parsed;
+  try {
+    parsed = uploadRequest(body);
+  } catch (e) {
+    return new Response(`bad request: ${(e as Error).message}`, { status: 400 });
+  }
+  // Full clones never need delta search: stream the stored packs back to back (PLAN.md).
+  if (parsed.done && !parsed.haves.length && !parsed.shallow.length && !parsed.deepen && !parsed.filter) {
+    const packs = await stub.packList();
+    const objects = packs.reduce((a, p) => a + p.objects, 0);
+    if (packs.length && packs.every((p) => p.duplicates === 0) && objects < 2 ** 32) {
+      const caps = new Set(parsed.capabilities);
+      const max = caps.has("side-band-64k") ? 65515 : caps.has("side-band") ? 995 : 0;
+      return new Response(streamPacks(env, packs, objects, max), {
+        headers: { ...noCache("application/x-git-upload-pack-result"), "x-githost-path": "stream" },
+      });
+    }
+  }
+  const state = await stub.state();
   const res = await fetch(`${env.ENGINE_URL}/repos/${repo}/upload-pack`, {
     method: "POST",
     headers: { ...engineHeaders(env), "x-githost-packs": state.packs.join(",") },
     body,
   });
   if (!res.ok) return new Response(`engine: ${await res.text()}`, { status: 500 });
-  return new Response(res.body, { headers: noCache("application/x-git-upload-pack-result") });
-}
-
-function concat(chunks: Uint8Array[], total: number): Uint8Array {
-  const out = new Uint8Array(total);
-  let o = 0;
-  for (const c of chunks) {
-    out.set(c, o);
-    o += c.length;
-  }
-  return out;
-}
-
-/**
- * Stream the rest of the request (the pack) to R2 without inflating it: one put for small
- * packs, a multipart upload in fixed-size parts otherwise. Returns bytes stored and the
- * object count from the pack header, or null if the pack is empty.
- */
-async function storePack(
-  env: Env,
-  key: string,
-  first: Uint8Array,
-  reader: ReadableStreamDefaultReader<Uint8Array>,
-): Promise<{ bytes: number; objects: number } | null> {
-  let chunks: Uint8Array[] = first.length ? [first] : [];
-  let buffered = first.length;
-  let total = 0;
-  let header: Uint8Array | null = null;
-  let upload: R2MultipartUpload | null = null;
-  const parts: R2UploadedPart[] = [];
-  try {
-    for (;;) {
-      if (!header && buffered >= 12) {
-        header = concat(chunks, buffered).slice(0, 12);
-        if (new TextDecoder().decode(header.subarray(0, 4)) !== "PACK") throw new Error("not a pack");
-      }
-      while (buffered >= PART_SIZE) {
-        const all = concat(chunks, buffered);
-        upload ??= await env.PACKS.createMultipartUpload(key);
-        parts.push(await upload.uploadPart(parts.length + 1, all.subarray(0, PART_SIZE)));
-        total += PART_SIZE;
-        chunks = [all.subarray(PART_SIZE)];
-        buffered -= PART_SIZE;
-      }
-      const { done, value } = await reader.read();
-      if (done) break;
-      chunks.push(value);
-      buffered += value.length;
-    }
-    if (!header) {
-      if (buffered === 0) return null;
-      throw new Error("truncated pack");
-    }
-    const objects = new DataView(header.buffer, header.byteOffset).getUint32(8);
-    if (objects === 0 && !upload) return null;
-    const rest = concat(chunks, buffered);
-    total += rest.length;
-    if (upload) {
-      if (rest.length) parts.push(await upload.uploadPart(parts.length + 1, rest));
-      await upload.complete(parts);
-    } else {
-      await env.PACKS.put(key, rest);
-    }
-    return { bytes: total, objects };
-  } catch (e) {
-    if (upload) await upload.abort().catch(() => {});
-    throw e;
-  }
+  return new Response(res.body, {
+    headers: { ...noCache("application/x-git-upload-pack-result"), "x-githost-path": "engine" },
+  });
 }
 
 interface EngineReceive {
   error: string | null;
+  stored: boolean;
   objects: number;
+  bytes: number;
+  duplicates?: number;
   tips: { oid: string; kind: string; peeled: string | null }[];
 }
 
 export async function receivePack(env: Env, repo: string, agent: string, req: Request): Promise<Response> {
-  const reader = requestBody(req).getReader();
+  // One branch is read here for the command list; the other goes to the engine untouched, so
+  // the pack never passes through JS chunk by chunk.
+  const [head, whole] = requestBody(req).tee();
+  const reader = head.getReader();
   let buf = new Uint8Array(0);
   let cmds: Commands | null = null;
   while (!cmds) {
@@ -149,6 +109,7 @@ export async function receivePack(env: Env, repo: string, agent: string, req: Re
     if (!cmds && done) return new Response("bad request: truncated commands", { status: 400 });
     if (buf.length > 1 << 20 && !cmds) return new Response("bad request: command list too long", { status: 400 });
   }
+  await reader.cancel();
   const caps = new Set(cmds.capabilities);
   const sideband = caps.has("side-band-64k") ? 65515 : caps.has("side-band") ? 995 : 0;
   const respond = (unpackError: string | null, results: { ref: string; error: string | null }[]) => {
@@ -159,31 +120,28 @@ export async function receivePack(env: Env, repo: string, agent: string, req: Re
   const stub = repoStub(env, repo);
   const state = await stub.state();
   const key = `${repo}/${Date.now()}-${crypto.randomUUID()}.pack`;
-  let stored: { bytes: number; objects: number } | null;
-  try {
-    stored = await storePack(env, `packs/${key}`, buf.subarray(cmds.consumed), reader);
-  } catch (e) {
-    const msg = (e as Error).message;
-    return respond(msg, cmds.commands.map((c) => ({ ref: c.ref, error: "unpacker error" })));
-  }
-
   const tips = [...new Set(cmds.commands.map((c) => c.new).filter((n) => n !== ZERO_ID))];
   let checked: EngineReceive;
   try {
-    const res = await fetch(`${env.ENGINE_URL}/repos/${repo}/receive`, {
+    const res = await fetch(`${env.ENGINE_URL}/repos/${repo}/receive-pack`, {
       method: "POST",
-      headers: { ...engineHeaders(env), "content-type": "application/json" },
-      body: JSON.stringify({ pack: stored ? key : null, packs: state.packs, tips }),
+      headers: {
+        ...engineHeaders(env),
+        "x-githost-key": key,
+        "x-githost-skip": String(cmds.consumed),
+        "x-githost-packs": state.packs.join(","),
+        "x-githost-tips": tips.join(","),
+      },
+      body: whole,
     });
     checked = (await res.json()) as EngineReceive;
   } catch (e) {
-    checked = { error: `engine unavailable: ${(e as Error).message}`, objects: 0, tips: [] };
+    checked = { error: `engine unavailable: ${(e as Error).message}`, stored: false, objects: 0, bytes: 0, tips: [] };
   }
   if (checked.error) {
-    if (stored) await env.PACKS.delete(`packs/${key}`);
     return respond(checked.error, cmds.commands.map((c) => ({ ref: c.ref, error: "unpacker error" })));
   }
-  if (stored) await stub.addPack(key, stored.objects, stored.bytes, agent);
+  if (checked.stored) await stub.addPack(key, checked.objects, checked.bytes, checked.duplicates ?? 1, agent);
 
   const tipInfo = new Map(checked.tips.map((t) => [t.oid, t]));
   const results = new Map<string, string | null>();
@@ -208,3 +166,43 @@ export async function receivePack(env: Env, repo: string, agent: string, req: Re
 }
 
 export { json };
+
+/** NAK, then every stored pack as one pack: summed header, segment bodies, new SHA-1 trailer. */
+function streamPacks(env: Env, packs: PackRow[], objects: number, max: number): ReadableStream<Uint8Array> {
+  const concat = new PackConcat(objects);
+  let i = 0;
+  let cur: ReadableStreamDefaultReader<Uint8Array> | null = null;
+  return new ReadableStream<Uint8Array>(
+    {
+      start(c) {
+        c.enqueue(pkt("NAK\n"));
+        c.enqueue(sideband(concat.header, max));
+      },
+      async pull(c) {
+        for (;;) {
+          if (!cur) {
+            const p = packs[i++];
+            if (!p) {
+              c.enqueue(sideband(concat.finish(), max));
+              if (max) c.enqueue(new TextEncoder().encode("0000"));
+              return c.close();
+            }
+            cur = readPack(env, p.key, 12, p.bytes - 32).getReader();
+          }
+          const { done, value } = await cur.read();
+          if (done) {
+            cur = null;
+            continue;
+          }
+          concat.update(value);
+          c.enqueue(sideband(value, max));
+          return;
+        }
+      },
+      async cancel() {
+        await cur?.cancel();
+      },
+    },
+    { highWaterMark: 1 },
+  );
+}

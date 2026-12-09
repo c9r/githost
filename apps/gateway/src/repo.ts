@@ -16,6 +16,14 @@ export interface Update {
   peeled?: string | null;
 }
 
+export type PackRow = {
+  key: string;
+  objects: number;
+  bytes: number;
+  /** Objects earlier packs already hold; packs with none can be streamed back to back. */
+  duplicates: number;
+};
+
 export type LogEntry = {
   agent: string;
   ref: string;
@@ -53,6 +61,7 @@ export class Repo extends DurableObject<Env> {
         key TEXT NOT NULL UNIQUE,
         objects INTEGER NOT NULL,
         bytes INTEGER NOT NULL,
+        duplicates INTEGER NOT NULL DEFAULT 1,
         agent TEXT NOT NULL,
         at INTEGER NOT NULL
       );
@@ -70,8 +79,15 @@ export class Repo extends DurableObject<Env> {
     return { refs, head, packs };
   }
 
-  addPack(key: string, objects: number, bytes: number, agent: string): void {
-    this.sql.exec("INSERT INTO packs (key, objects, bytes, agent, at) VALUES (?, ?, ?, ?, ?)", key, objects, bytes, agent, Date.now());
+  addPack(key: string, objects: number, bytes: number, duplicates: number, agent: string): void {
+    this.sql.exec(
+      "INSERT INTO packs (key, objects, bytes, duplicates, agent, at) VALUES (?, ?, ?, ?, ?, ?)",
+      key, objects, bytes, duplicates, agent, Date.now(),
+    );
+  }
+
+  packList(): PackRow[] {
+    return this.sql.exec<PackRow>("SELECT key, objects, bytes, duplicates FROM packs ORDER BY seq").toArray();
   }
 
   /** Compare-and-swap each ref; with `atomic`, all succeed or none do. Returns an error per ref or null. */

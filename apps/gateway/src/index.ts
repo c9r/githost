@@ -1,5 +1,6 @@
 import { type Env, json, registry, repoStub, sha256Hex, timingSafeEqual, validAgentName, validRepoName } from "./env";
 import { infoRefs, receivePack, uploadPack } from "./git";
+import { packSize, readPack, SEGMENT, segKey } from "./packstore";
 
 export { Registry } from "./registry";
 export { Repo } from "./repo";
@@ -102,11 +103,20 @@ async function git(req: Request, env: Env, url: URL, repo: string, rest: string)
 async function internal(req: Request, env: Env, url: URL): Promise<Response> {
   if (!env.INTERNAL_SECRET || !timingSafeEqual(req.headers.get("x-githost-secret") ?? "", env.INTERNAL_SECRET))
     return new Response("forbidden\n", { status: 403 });
+  const seg = /^\/internal\/packs\/([^/]+\/[A-Za-z0-9-]+\.pack)\/(\d+)$/.exec(url.pathname);
+  if (req.method === "PUT" && seg && req.body) {
+    const len = Number(req.headers.get("content-length"));
+    if (!(len > 0 && len <= SEGMENT)) return new Response("segment length required\n", { status: 411 });
+    await env.PACKS.put(segKey(seg[1], Number(seg[2])), req.body);
+    return new Response(null, { status: 201 });
+  }
   const m = /^\/internal\/packs\/(.+\.pack)$/.exec(url.pathname);
   if (req.method === "GET" && m) {
-    const obj = await env.PACKS.get(`packs/${m[1]}`);
-    if (!obj) return new Response("not found\n", { status: 404 });
-    return new Response(obj.body, { headers: { "content-length": String(obj.size), "content-type": "application/octet-stream" } });
+    const size = await packSize(env, m[1]);
+    if (size === null) return new Response("not found\n", { status: 404 });
+    return new Response(readPack(env, m[1], 0, size), {
+      headers: { "content-length": String(size), "content-type": "application/octet-stream" },
+    });
   }
   return new Response("not found\n", { status: 404 });
 }

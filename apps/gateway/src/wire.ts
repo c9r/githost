@@ -10,6 +10,10 @@ interface WireExports {
   wire_advertise(ptr: number, len: number): bigint;
   wire_report_status(ptr: number, len: number): bigint;
   wire_valid_ref_name(ptr: number, len: number): number;
+  wire_upload_request(ptr: number, len: number): bigint;
+  wire_concat_new(objects: number, out: number): number;
+  wire_concat_update(h: number, ptr: number, len: number): void;
+  wire_concat_finish(h: number, out: number): void;
 }
 
 const wasm = new WebAssembly.Instance(wasmModule, {}).exports as unknown as WireExports;
@@ -83,4 +87,73 @@ export function validRefName(name: string): boolean {
   const ok = wasm.wire_valid_ref_name(ptr, input.length) === 1;
   wasm.wire_free(ptr, input.length);
   return ok;
+}
+
+export interface UploadRequest {
+  wants: string[];
+  haves: string[];
+  capabilities: string[];
+  done: boolean;
+  shallow: string[];
+  deepen: string | null;
+  filter: string | null;
+}
+
+export function uploadRequest(buf: Uint8Array): UploadRequest {
+  const res = JSON.parse(dec.decode(call(wasm.wire_upload_request, buf))) as { ok?: UploadRequest; error?: string };
+  if (!res.ok) throw new Error(res.error);
+  return res.ok;
+}
+
+/** Stored packs streamed as one (crates/wire PackConcat): header first, segment bodies, then trailer. */
+export class PackConcat {
+  private h: number;
+  readonly header: Uint8Array;
+
+  constructor(objects: number) {
+    const out = wasm.wire_alloc(12);
+    this.h = wasm.wire_concat_new(objects, out);
+    this.header = new Uint8Array(wasm.memory.buffer, out, 12).slice();
+    wasm.wire_free(out, 12);
+  }
+
+  update(data: Uint8Array): void {
+    const ptr = wasm.wire_alloc(data.length);
+    new Uint8Array(wasm.memory.buffer, ptr, data.length).set(data);
+    wasm.wire_concat_update(this.h, ptr, data.length);
+    wasm.wire_free(ptr, data.length);
+  }
+
+  finish(): Uint8Array {
+    const out = wasm.wire_alloc(20);
+    wasm.wire_concat_finish(this.h, out);
+    const t = new Uint8Array(wasm.memory.buffer, out, 20).slice();
+    wasm.wire_free(out, 20);
+    return t;
+  }
+}
+
+/** One pkt-line. */
+export function pkt(text: string): Uint8Array {
+  const body = enc.encode(text);
+  const out = new Uint8Array(body.length + 4);
+  out.set(enc.encode((body.length + 4).toString(16).padStart(4, "0")));
+  out.set(body, 4);
+  return out;
+}
+
+/** Frame data as side-band packets on band 1 (`max` 0: no framing). */
+export function sideband(data: Uint8Array, max: number): Uint8Array {
+  if (!max) return data;
+  const n = Math.ceil(data.length / max);
+  const out = new Uint8Array(data.length + n * 5);
+  let o = 0;
+  for (let i = 0; i < data.length; i += max) {
+    const chunk = data.subarray(i, i + max);
+    out.set(enc.encode((chunk.length + 5).toString(16).padStart(4, "0")), o);
+    out[o + 4] = 1;
+    out.set(chunk, o + 5);
+    o += chunk.length + 5;
+  }
+  return out;
 }

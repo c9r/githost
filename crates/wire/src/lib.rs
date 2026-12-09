@@ -324,6 +324,41 @@ pub fn upload_request(buf: &[u8]) -> Result<UploadRequest, Error> {
     Ok(req)
 }
 
+/// Header of a version-2 pack holding `objects` objects.
+pub fn pack_header(objects: u32) -> [u8; 12] {
+    let mut h = *b"PACK\0\0\0\x02\0\0\0\0";
+    h[8..].copy_from_slice(&objects.to_be_bytes());
+    h
+}
+
+/// Several stored packs streamed as one: each segment's 12-byte header and 20-byte trailer are
+/// dropped, one header with the summed count goes first, and a new trailer is hashed as bytes pass.
+/// Valid because stored packs are self-contained (`no-thin`) and OFS_DELTA offsets are relative.
+pub struct PackConcat {
+    hash: sha1::Sha1,
+}
+
+impl PackConcat {
+    /// Starts the stream; returns the header to send first.
+    pub fn new(objects: u32) -> (Self, [u8; 12]) {
+        use sha1::Digest;
+        let header = pack_header(objects);
+        let mut hash = sha1::Sha1::new();
+        hash.update(header);
+        (PackConcat { hash }, header)
+    }
+    /// Feed segment bytes (without their own header and trailer) as they are sent.
+    pub fn update(&mut self, data: &[u8]) {
+        use sha1::Digest;
+        self.hash.update(data);
+    }
+    /// The trailer to send last.
+    pub fn finish(self) -> [u8; 20] {
+        use sha1::Digest;
+        self.hash.finalize().into()
+    }
+}
+
 #[cfg(target_arch = "wasm32")]
 pub mod wasm {
     //! C ABI for the gateway: `wire_alloc` a buffer, write input, call a function, read the
@@ -394,6 +429,41 @@ pub mod wasm {
         let buf = unsafe { input(ptr, len) };
         std::str::from_utf8(buf).map(valid_ref_name).unwrap_or(false) as u32
     }
+
+    /// Upload-pack request bytes in; JSON `{ok: UploadRequest}` or `{error}` out.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn wire_upload_request(ptr: *const u8, len: usize) -> u64 {
+        let buf = unsafe { input(ptr, len) };
+        ret(json(upload_request(buf).map_err(|e| e.to_string())))
+    }
+
+    /// Start a [`PackConcat`]; returns a handle. The 12-byte header is written to `out`.
+    ///
+    /// # Safety
+    /// `out` must point to 12 writable bytes.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn wire_concat_new(objects: u32, out: *mut u8) -> *mut PackConcat {
+        let (c, header) = PackConcat::new(objects);
+        unsafe { std::ptr::copy_nonoverlapping(header.as_ptr(), out, 12) };
+        Box::into_raw(Box::new(c))
+    }
+
+    /// # Safety
+    /// `h` must come from `wire_concat_new` and not be finished.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn wire_concat_update(h: *mut PackConcat, ptr: *const u8, len: usize) {
+        unsafe { (*h).update(input(ptr, len)) }
+    }
+
+    /// Consume the handle and write the 20-byte trailer to `out`.
+    ///
+    /// # Safety
+    /// `h` from `wire_concat_new`; `out` 20 writable bytes.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn wire_concat_finish(h: *mut PackConcat, out: *mut u8) {
+        let t = unsafe { Box::from_raw(h) }.finish();
+        unsafe { std::ptr::copy_nonoverlapping(t.as_ptr(), out, 20) };
+    }
 }
 
 #[cfg(test)]
@@ -412,6 +482,13 @@ mod tests {
         assert_eq!(c.capabilities, ["report-status", "side-band-64k"]);
         assert_eq!(&b[c.consumed..], b"PACK");
         assert_eq!(receive_commands(&b[..10]).unwrap_err(), Error::Incomplete);
+    }
+
+    #[test]
+    fn concat_header() {
+        let (c, h) = PackConcat::new(3);
+        assert_eq!(&h, b"PACK\0\0\0\x02\0\0\0\x03");
+        assert_eq!(c.finish().len(), 20);
     }
 
     #[test]
