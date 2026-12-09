@@ -19,7 +19,16 @@ export interface Update {
 }
 
 /** A pushed pack waiting to be recorded with the ref updates that need it. */
-export type NewPack = { key: string; objects: number; bytes: number; duplicates: number; agent: string; known: string[] };
+export type NewPack = {
+  key: string;
+  objects: number;
+  bytes: number;
+  duplicates: number;
+  agent: string;
+  known: string[];
+  /** Commits the pack brings in, attributed to the push that brought them (first one wins). */
+  commits?: string[];
+};
 
 export type PackRow = {
   key: string;
@@ -126,6 +135,12 @@ export class Repo extends DurableObject<Env> {
         bytes INTEGER NOT NULL,
         duplicates INTEGER NOT NULL DEFAULT 1,
         agent TEXT NOT NULL,
+        at INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS commit_pushes (
+        oid TEXT PRIMARY KEY,
+        agent TEXT NOT NULL,
+        seq INTEGER,
         at INTEGER NOT NULL
       );
       CREATE TABLE IF NOT EXISTS pack_garbage (key TEXT PRIMARY KEY, at INTEGER NOT NULL);
@@ -383,9 +398,26 @@ export class Repo extends DurableObject<Env> {
    * possibly holding duplicates (the streamed clone path then stays off until a repack).
    */
   /** Record a pack stored in R2 (RPC), and schedule a repack if the live packs need one. */
-  async addPack(key: string, objects: number, bytes: number, duplicates: number, agent: string, known?: string[]): Promise<void> {
-    this.insertPack(key, objects, bytes, duplicates, agent, known);
+  async addPack(
+    key: string,
+    objects: number,
+    bytes: number,
+    duplicates: number,
+    agent: string,
+    known?: string[],
+    commits?: string[],
+  ): Promise<void> {
+    this.ctx.storage.transactionSync(() => {
+      this.insertPack(key, objects, bytes, duplicates, agent, known);
+      this.recordCommits(commits ?? [], agent, null, Date.now());
+    });
     await this.scheduleRepack();
+  }
+
+  /** Attribute commits to the push or merge that brought them in; the first one keeps them. */
+  private recordCommits(oids: string[], agent: string, seq: number | null, at: number): void {
+    for (const oid of oids)
+      this.sql.exec("INSERT OR IGNORE INTO commit_pushes (oid, agent, seq, at) VALUES (?, ?, ?, ?)", oid, agent, seq, at);
   }
 
   private insertPack(key: string, objects: number, bytes: number, duplicates: number, agent: string, known?: string[]): void {
@@ -458,6 +490,10 @@ export class Repo extends DurableObject<Env> {
       updates.forEach((u, i) => {
         if (!results[i].error) this.apply(a, u, "push", now);
       });
+      if (pack?.commits?.length && results.some((r) => !r.error)) {
+        const seq = this.sql.exec<{ seq: number }>("SELECT max(seq) AS seq FROM ref_log").one().seq;
+        this.recordCommits(pack.commits, a.name, seq, now);
+      }
       return results;
     });
     await this.flush();
@@ -491,10 +527,17 @@ export class Repo extends DurableObject<Env> {
   }
 
   /** For each oid, the first log entry that made a ref point at it. */
-  pushedBy(oids: string[]): Record<string, { agent: string; at: number }> {
-    const out: Record<string, { agent: string; at: number }> = {};
+  /**
+   * For each commit, the push or merge that brought it in: its agent, its ref-log `seq` (null
+   * for a push that opened a review) and time. Falls back to the first ref update to the commit.
+   */
+  pushedBy(oids: string[]): Record<string, { agent: string; at: number; seq: number | null }> {
+    type By = { agent: string; at: number; seq: number | null };
+    const out: Record<string, By> = {};
     for (const oid of oids) {
-      const r = this.sql.exec<{ agent: string; at: number }>("SELECT agent, at FROM ref_log WHERE new = ? ORDER BY seq LIMIT 1", oid).toArray()[0];
+      const r =
+        this.sql.exec<By>("SELECT agent, at, seq FROM commit_pushes WHERE oid = ?", oid).toArray()[0] ??
+        this.sql.exec<By>("SELECT agent, at, seq FROM ref_log WHERE new = ? ORDER BY seq LIMIT 1", oid).toArray()[0];
       if (r) out[oid] = r;
     }
     return out;
