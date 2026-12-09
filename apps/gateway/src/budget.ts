@@ -8,6 +8,7 @@
 // counted too, through AsyncLocalStorage.
 
 import { AsyncLocalStorage } from "node:async_hooks";
+import { BodyTooLarge, isStrict, MAX_OUTGOING_BODY } from "./limits";
 
 export const BUDGET = 16;
 
@@ -57,10 +58,17 @@ function patchGlobalFetch() {
 }
 
 /** A fetch to the engine, counted against the request's budget (one subrequest). */
-export function engineFetch(env: object, url: string, init?: RequestInit): Promise<Response> {
+export async function engineFetch(env: object, url: string, init?: RequestInit): Promise<Response> {
   const b = budgets.get(env) ?? als.getStore();
   b?.spend(`engine ${new URL(url).pathname}`);
-  return rawFetch(url, init);
+  const res = await rawFetch(url, init);
+  // Strict mode: a Container's outgoing body is capped (bounded bodies).
+  const len = Number(res.headers.get("content-length") ?? 0);
+  if (isStrict(env) && len > MAX_OUTGOING_BODY) {
+    await res.body?.cancel();
+    throw new BodyTooLarge(`engine response for ${new URL(url).pathname}`, MAX_OUTGOING_BODY);
+  }
+  return res;
 }
 
 function counted<T extends object>(target: T, budget: Budget, label: string, methods: Set<string> | null): T {
