@@ -514,6 +514,21 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     return json({ name, kind, admin: v.admin === true, token }, 201);
   }
 
+  if (parts[0] === "principals" && parts.length === 3 && parts[2] === "token") {
+    const name = parts[1];
+    if (m === "POST") {
+      if (!p.admin && p.name !== name) fail(403, "administrators, or the principal itself");
+      const token = newToken();
+      if (!(await registry(env).setToken(name, await sha256Hex(token)))) fail(404, "not found");
+      return json({ name, token }, 201);
+    }
+    if (m === "DELETE") {
+      if (!p.admin) fail(403, "administrators only");
+      if (!(await registry(env).revoke(name))) fail(404, "not found");
+      return new Response(null, { status: 204 });
+    }
+  }
+
   if (parts[0] === "repos") {
     if (parts.length === 1 && m === "GET") {
       const repos = await registry(env).visibleRepos(p);

@@ -111,6 +111,20 @@ describe("API", () => {
     const act = (await call("GET", "/api/agents/hana/activity", undefined, rita.auth)).json;
     expect(act.events.map((e: { type: string; verdict: string }) => [e.type, e.verdict])).toEqual([["review.verdict", "reject"]]);
 
+    // Rotation and revocation.
+    expect((await call("POST", "/api/principals/rita/token", undefined, olga.auth)).status).toBe(403);
+    const rot = await call("POST", "/api/principals/rita/token", undefined, rita.auth);
+    expect(rot.status).toBe(201);
+    expect((await call("GET", "/api/me", undefined, rita.auth)).status).toBe(401);
+    const rita2 = { authorization: `Bearer ${rot.json.token}` };
+    expect((await call("GET", "/api/me", undefined, rita2)).status).toBe(200);
+    expect((await call("DELETE", "/api/principals/rita/token", undefined, rita2)).status).toBe(403);
+    expect((await call("DELETE", "/api/principals/rita/token")).status).toBe(204);
+    expect((await call("GET", "/api/me", undefined, rita2)).status).toBe(401);
+    const listed = (await call("GET", "/api/agents")).json.find((a: { name: string }) => a.name === "rita");
+    expect(listed.revoked).toBe(true);
+    expect((await call("DELETE", "/api/principals/nobody/token")).status).toBe(404);
+
     await call("DELETE", "/api/session", undefined, cookie);
     expect((await call("GET", "/api/me", undefined, cookie)).status).toBe(401);
   });

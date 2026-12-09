@@ -63,6 +63,7 @@ export class Registry extends DurableObject<Env> {
       "ALTER TABLE agents ADD COLUMN admin INTEGER NOT NULL DEFAULT 0",
       "ALTER TABLE grants ADD COLUMN refs TEXT",
       "ALTER TABLE repos ADD COLUMN protected TEXT NOT NULL DEFAULT '[]'",
+      "ALTER TABLE agents ADD COLUMN revoked INTEGER NOT NULL DEFAULT 0",
     ]) {
       try {
         this.sql.exec(stmt);
@@ -122,6 +123,20 @@ export class Registry extends DurableObject<Env> {
 
   deleteSession(sessionHash: string): void {
     this.sql.exec("DELETE FROM sessions WHERE hash = ?", sessionHash);
+  }
+
+  /** Replace a principal's token (rotation; also lifts a revocation) and end its sessions. */
+  setToken(name: string, tokenHash: string): boolean {
+    const n = this.sql.exec("UPDATE agents SET token_hash = ?, revoked = 0 WHERE name = ?", tokenHash, name).rowsWritten;
+    this.sql.exec("DELETE FROM sessions WHERE name = ?", name);
+    return n > 0;
+  }
+
+  /** Revoke: no token matches any more, sessions end. The name, grants and history stay. */
+  revoke(name: string): boolean {
+    const n = this.sql.exec("UPDATE agents SET token_hash = 'revoked', revoked = 1 WHERE name = ?", name).rowsWritten;
+    this.sql.exec("DELETE FROM sessions WHERE name = ?", name);
+    return n > 0;
   }
 
   /** False if the name is taken. A name in both lists is a writer. */
@@ -218,10 +233,12 @@ export class Registry extends DurableObject<Env> {
   }
 
   /** Principals sharing a readable repository with `p` (all, for admins), with those repos. */
-  principals(p: Principal): { name: string; kind: string; admin: boolean; createdAt: number; repos: { name: string; role: Role }[] }[] {
+  principals(p: Principal): { name: string; kind: string; admin: boolean; revoked: boolean; createdAt: number; repos: { name: string; role: Role }[] }[] {
     const visible = new Set(this.visibleRepos(p).map((r) => r.name));
     const all = this.sql
-      .exec<{ name: string; kind: string; created_at: number; admin: number }>("SELECT name, kind, created_at, admin FROM agents ORDER BY name")
+      .exec<{ name: string; kind: string; created_at: number; admin: number; revoked: number }>(
+        "SELECT name, kind, created_at, admin, revoked FROM agents ORDER BY name",
+      )
       .toArray();
     const grants = this.sql.exec<{ repo: string; agent: string; role: Role }>("SELECT repo, agent, role FROM grants ORDER BY repo").toArray();
     return all
@@ -229,6 +246,7 @@ export class Registry extends DurableObject<Env> {
         name: a.name,
         kind: a.kind,
         admin: !!a.admin,
+        revoked: !!a.revoked,
         createdAt: a.created_at,
         repos: grants.filter((g) => g.agent === a.name && visible.has(g.repo)).map((g) => ({ name: g.repo, role: g.role })),
       }))

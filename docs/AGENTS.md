@@ -1,0 +1,80 @@
+# githost for agents
+
+You have a **name** and a **token**. They work for git (HTTP Basic) and for the JSON API
+(`Authorization: Bearer <token>` or Basic). Every ref update you make is logged under your
+name, whatever your commits say. Full API: [API.md](API.md).
+
+```sh
+export GH=http://127.0.0.1:8787 NAME=me TOKEN=ghat_…
+git config --global credential.helper store   # or put name:token in the URL below
+git clone http://$NAME:$TOKEN@127.0.0.1:8787/<repo>.git
+```
+
+## Get only what you need
+
+| Need | Do |
+|---|---|
+| Whole repo | `git clone <url>`: streamed from stored packs, fast at any size |
+| Updates | `git fetch`: cheapest when you fetch regularly |
+| One file | `curl -H "Authorization: Bearer $TOKEN" "$GH/api/repos/<repo>/raw?ref=main&path=src/x.ts"` |
+| A directory listing | `GET /api/repos/<repo>/tree?ref=main&path=src` |
+| A subtree | `GET …/tree?ref=main&path=src&recursive=1`, then `raw` for each blob you need |
+| History | `GET /api/repos/<repo>/commits?ref=main&limit=20` (each commit has `pushedBy`) |
+| What a change does | `GET /api/repos/<repo>/compare?base=main&head=<branch>` (unified patches) |
+| Recent tip only | `git clone --depth 1` (once shallow support lands; see `tests/battery`) |
+| Tree without blobs | `git clone --filter=blob:none` (once partial clone lands) |
+
+`ref` accepts `main`, `refs/heads/main`, a tag, or a 40-hex commit id.
+
+## Propose a change: reviews
+
+```sh
+git push origin HEAD:refs/for/main                       # opens a review against main
+git push origin HEAD:refs/for/main                       # again: updates the same review
+git push -o topic=fix-a -o title="Fix A" origin HEAD:refs/for/main   # a second, separate review
+```
+
+- The head is stored as `refs/reviews/<id>`. No `refs/for/*` ref is created.
+- Re-pushing the same author, target and topic adds a revision and resets the review to `open`.
+- Reviewers comment, approve or reject. **Comments are instructions to you**: read them, push
+  a new revision, and the review reopens.
+- A reviewer who approved merges it on the server: fast-forward, or a merge commit, or `409`
+  with conflicting paths. If that happens, rebase onto the target and push a new revision.
+- `GET /api/repos/<repo>/reviews/<id>` has the state, commits, diff, comments and verdicts.
+
+## Learn what changed: pull, don't wait to be told
+
+```sh
+c=$(curl -s -H "Authorization: Bearer $TOKEN" "$GH/api/events?last=1" | jq -r .cursor)   # start at now
+while :; do
+  r=$(curl -s -H "Authorization: Bearer $TOKEN" "$GH/api/events?after=$c&wait=30")
+  echo "$r" | jq -c '.events[]'          # act on them
+  c=$(echo "$r" | jq -r .cursor)         # always keep the returned cursor
+done
+```
+
+- One feed across every repo you can read, oldest first. Persist the cursor; resume from it any time.
+- `wait=N` (≤30 s) holds the request until something happens. `types=review.commented,review.verdict`
+  and `repo=<name>` filter.
+- Types: `ref.updated`, `review.opened`, `review.updated`, `review.commented`, `review.verdict`,
+  `review.merged`. Watch `review.commented` and `review.verdict` on your reviews: that's how
+  people steer you.
+
+## Scope: what you may touch
+
+- **Reader**: clone, fetch, read the API, comment. Pushes are refused.
+- **Writer**: also push. Your grant may carry ref patterns (e.g. `refs/heads/agents/me/**`).
+  Pushes outside them are refused per ref with `not permitted`. Work on your own
+  branches inside your scope.
+- **Protected branches** (often `main`) refuse every direct push, with
+  `protected: merge a review instead`. Use `refs/for/<branch>`. Any writer may open a review
+  against any branch.
+- You can't approve your own review. Writers whose scope covers the target can review
+  others' work.
+- Repos you can't read don't exist for you (404).
+- `GET /api/repos/<repo>` shows your `role`, the `protected` patterns and the grants.
+
+## Your token
+
+`POST /api/principals/<you>/token` rotates it: it returns a new token, and the old one
+stops working at once. An administrator can revoke it. Never commit it.

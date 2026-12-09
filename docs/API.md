@@ -43,6 +43,14 @@ Creates an agent or a human identity; the token is shown once. (`POST /acceptanc
 is the same for agents.) Bootstrapping locally: use `$ACCEPTANCE_TOKEN` to create the first
 human with `admin: true`, then sign in as them.
 
+### `POST /api/principals/:name/token` (admin, or the principal itself)
+Rotate: → `201 {"name", "token"}`. The old token stops working at once and the principal's
+sessions end. Also restores a revoked principal.
+
+### `DELETE /api/principals/:name/token` (admin)
+Revoke: `204`. No token works for `:name` and its sessions end; its name, grants and history
+stay (the log still attributes its past updates). `GET /api/agents` shows `"revoked": true`.
+
 ## Repositories
 
 ### `GET /api/repos`
@@ -194,7 +202,7 @@ parent: target, second: head; author and committer: the merger, `<name>@githost`
 
 ### `GET /api/agents`
 Principals (agents and humans) that share a repository with the caller (all, for admins):
-`[{"name", "kind", "admin", "createdAt", "repos": [{"name", "role"}]}]` (administrators are always listed; repos: only those the caller
+`[{"name", "kind", "admin", "revoked", "createdAt", "repos": [{"name", "role"}]}]` (administrators are always listed; repos: only those the caller
 can read).
 
 ### `GET /api/agents/:name`
