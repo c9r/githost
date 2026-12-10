@@ -290,7 +290,29 @@ pub(crate) fn file_diff(path: String, old_path: Option<String>, status: &str, ol
         "deletions": d.count_removals(), "binary": false, "patch": patch})
 }
 
-pub(crate) fn diff_trees(g: &gix::Repository, old: Option<ObjectId>, new: ObjectId, mut hl: Option<&mut super::code::DiffHl>) -> Res<Vec<Value>> {
+/// A tree diff, sorted by path. With `range` (offset, count), only those files are built (patches,
+/// `hl`): the change list itself is cheap, so memory and work follow the page, not the change.
+/// With `stats`, every file's additions and deletions are summed without keeping their patches.
+/// → (files, total files, Some((additions, deletions)) with `stats`).
+pub(crate) struct Paged {
+    pub(crate) files: Vec<Value>,
+    pub(crate) total: usize,
+    pub(crate) stats: Option<(u64, u64)>,
+}
+
+#[cfg(test)]
+pub(crate) fn diff_trees(g: &gix::Repository, old: Option<ObjectId>, new: ObjectId, hl: Option<&mut super::code::DiffHl>) -> Res<Vec<Value>> {
+    Ok(diff_paged(g, old, new, None, false, hl)?.files)
+}
+
+pub(crate) fn diff_paged(
+    g: &gix::Repository,
+    old: Option<ObjectId>,
+    new: ObjectId,
+    range: Option<(usize, usize)>,
+    stats: bool,
+    mut hl: Option<&mut super::code::DiffHl>,
+) -> Res<Paged> {
     use gix::object::tree::diff::ChangeDetached as C;
     let old_tree = match old {
         Some(id) => Some(g.find_tree(id)?),
@@ -298,9 +320,15 @@ pub(crate) fn diff_trees(g: &gix::Repository, old: Option<ObjectId>, new: Object
     };
     let new_tree = g.find_tree(new)?;
     let null = ObjectId::null(g.object_hash());
+    let mut changes: Vec<C> = g.diff_tree_to_tree(old_tree.as_ref(), Some(&new_tree), None)?.into_iter().filter(|c| !c.entry_mode().is_tree()).collect();
+    changes.sort_by(|a, b| a.location().cmp(b.location()));
+    let total = changes.len();
+    let (from_i, count) = range.unwrap_or((0, total));
     let mut files = Vec::new();
-    for c in g.diff_tree_to_tree(old_tree.as_ref(), Some(&new_tree), None)? {
-        if c.entry_mode().is_tree() {
+    let (mut adds, mut dels) = (0u64, 0u64);
+    for (i, c) in changes.into_iter().enumerate() {
+        let wanted = i >= from_i && i < from_i.saturating_add(count);
+        if !wanted && !stats {
             continue;
         }
         // (path, old path, status, old blob, new blob)
@@ -321,17 +349,25 @@ pub(crate) fn diff_trees(g: &gix::Repository, old: Option<ObjectId>, new: Object
         let od = if oid.is_null() { Vec::new() } else { blob_data(g, &oid, omode) };
         let nd = if nid.is_null() { Vec::new() } else { blob_data(g, &nid, nmode) };
         let mut v = file_diff(path.clone(), from.clone(), status, &od, &nd);
+        adds += v["additions"].as_u64().unwrap_or(0);
+        dels += v["deletions"].as_u64().unwrap_or(0);
+        if !wanted {
+            continue;
+        }
         if let Some(h) = hl.as_deref_mut() {
             h.annotate(&mut v, from.as_deref().unwrap_or(&path), &path, (&oid, &od), (&nid, &nd));
         }
         files.push(v);
     }
-    files.sort_by(|a, b| a["path"].as_str().cmp(&b["path"].as_str()));
-    Ok(files)
+    Ok(Paged { files, total, stats: stats.then_some((adds, dels)) })
 }
 
-/// `{head, base?, hl?}`: with `base`, diff from merge-base(base, head) to head; otherwise from
-/// head's first parent (or the empty tree). `hl` (default false): each file's `hl`, per-line
+/// Most files one `diff` call builds (GitHub's per_page limit for a pull request's files).
+const MAX_DIFF_PAGE: u64 = 100;
+
+/// `{head, base?, hl?, page?, perPage?, stats?}`: with `base`, diff from merge-base(base, head) to
+/// head; otherwise from head's first parent (or the empty tree). → `{mergeBase, files, totalFiles,
+/// additions?, deletions?}`: `files` only the page asked for (all without `perPage`), sums with `stats`. `hl` (default false): each file's `hl`, per-line
 /// highlighting tokens as compare's files[] carry them (code.rs DiffHl: its cache and budget).
 pub(crate) fn diff(cfg: &Cfg, g: &gix::Repository, o: &Value) -> Res<Out> {
     let head = oid(o, "head")?;
@@ -348,8 +384,18 @@ pub(crate) fn diff(cfg: &Cfg, g: &gix::Repository, o: &Value) -> Res<Out> {
         None => None,
     };
     let mut hl = o.get("hl").and_then(Value::as_bool).unwrap_or(false).then(|| super::code::DiffHl::new(cfg));
-    let files = diff_trees(g, old_tree, hc.tree_id()?.detach(), hl.as_mut())?;
-    Ok(Out::Json(200, json!({"mergeBase": mb.map(|m| m.to_string()), "files": files})))
+    // `perPage` (≤ 100; 0: no files) and `page` (from 1): only that page's files are built.
+    let per_page = o.get("perPage").and_then(Value::as_u64).map(|n| n.min(MAX_DIFF_PAGE) as usize);
+    let page = o.get("page").and_then(Value::as_u64).unwrap_or(1).max(1) as usize;
+    let range = per_page.map(|pp| ((page - 1).saturating_mul(pp), pp));
+    let stats = o.get("stats").and_then(Value::as_bool).unwrap_or(false);
+    let d = diff_paged(g, old_tree, hc.tree_id()?.detach(), range, stats, hl.as_mut())?;
+    let mut v = json!({"mergeBase": mb.map(|m| m.to_string()), "files": d.files, "totalFiles": d.total});
+    if let Some((a, del)) = d.stats {
+        v["additions"] = json!(a);
+        v["deletions"] = json!(del);
+    }
+    Ok(Out::Json(200, v))
 }
 
 /// `{key, ours, theirs, method?, fastForward?, dryRun, message, name, email, author?: {name, email}}`
