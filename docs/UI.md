@@ -354,6 +354,83 @@ Tabs (UnderlineNav) that don't fit scroll sideways: the Layout script scrolls th
 view and sets `data-more="start|end|both"`, which fades the side that has more. The header's icon
 buttons mark the page you're on with `aria-current="page"` (the bell on /notifications).
 
+## Budget: subrequests per page
+
+The charter: every Worker invocation makes a small, fixed number of subrequests, whatever the
+data. Each API call a page makes is one (the web Worker reaches the gateway over a service
+binding), and the middleware counts them all and puts the total in `x-githost-web-subrequests`
+on every response, redirects included. The `Budget` it uses enforces the gateway's `BUDGET`
+(16): past it, the page fails.
+
+- **The shell costs 2**: who's signed in and the unread count (middleware, in parallel). It must
+  not add calls. The repository header takes `detail` (and `openPulls`) from the page, so it
+  costs nothing; a page that doesn't pass them pays 2 more. A new piece of the shell that needs
+  data takes it from the page or from `Astro.locals`, never from a call of its own.
+- **No count may grow with data.** Pages read one API page of a list (the API's own cap), never
+  a loop over repositories, items or pages. Data a page needs per item comes batched in the
+  list's answer, or isn't shown.
+- **The audit** (`tests/web/budget.mjs`, run by test:web) reads the header on every request
+  tests/web makes and fails when a response lacks it, a page file has no ceiling (an unaudited
+  page), a page is never requested, a request exceeds its page's ceiling, or a URL costs more
+  after the worst-case seeding (105 repositories, more than a page lists; 105 issues; a 60-comment
+  pull request timeline notifying the viewer; a 120-commit branch) than before it. A new page
+  adds its ceiling there, measured: test:web prints the table.
+
+Each page's ceiling (the shell's 2 included), measured at the worst case:
+
+| page (`apps/web/src/pages/`) | ceiling |
+|---|---|
+| `-/ui.astro` | 2 |
+| `404.astro` | 2 |
+| `500.astro` | 2 |
+| `[org].astro` | 5 |
+| `[owner]/[repo]/actions/index.astro` | 6 |
+| `[owner]/[repo]/actions/jobs/[id].astro` | 7 |
+| `[owner]/[repo]/actions/runs/[id].astro` | 7 |
+| `[owner]/[repo]/actions/runs/[id]/job/[job].ts` | 2 |
+| `[owner]/[repo]/actions/workflows/[file].ts` | 2 |
+| `[owner]/[repo]/blame.astro` | 6 |
+| `[owner]/[repo]/blob.astro` | 6 |
+| `[owner]/[repo]/commit/[oid].astro` | 7 |
+| `[owner]/[repo]/commits.astro` | 8 |
+| `[owner]/[repo]/compare.astro` | 7 |
+| `[owner]/[repo]/index.astro` | 7 |
+| `[owner]/[repo]/issues/[n].astro` | 10 |
+| `[owner]/[repo]/issues/index.astro` | 10 |
+| `[owner]/[repo]/issues/new.astro` | 7 |
+| `[owner]/[repo]/log.astro` | 5 |
+| `[owner]/[repo]/pull/[n]/commits.astro` | 6 |
+| `[owner]/[repo]/pull/[n]/files.astro` | 8 |
+| `[owner]/[repo]/pull/[n]/index.astro` | 15 |
+| `[owner]/[repo]/pulls/index.astro` | 6 |
+| `[owner]/[repo]/reviews/[id].astro` | 2 |
+| `[owner]/[repo]/reviews/index.astro` | 2 |
+| `[owner]/[repo]/runs/[id].ts` | 3 |
+| `[owner]/[repo]/settings/access.astro` | 4 |
+| `[owner]/[repo]/settings/branches.astro` | 4 |
+| `[owner]/[repo]/settings/index.astro` | 4 |
+| `[owner]/[repo]/tree.astro` | 6 |
+| `activity.astro` | 3 |
+| `agents/[name].astro` | 5 |
+| `agents/index.astro` | 3 |
+| `index.astro` | 6 |
+| `notifications/index.astro` | 4 |
+| `orgs/[org]/people.astro` | 5 |
+| `orgs/[org]/teams/index.astro` | 4 |
+| `orgs/index.astro` | 3 |
+| `pulls.astro` | 3 |
+| `r/[...path].ts` | 2 |
+| `repos.astro` | 4 |
+| `reviews.astro` | 2 |
+| `search/index.astro` | 3 |
+| `seen.ts` | 2 |
+| `settings/agents.astro` | 2 |
+| `settings/index.astro` | 2 |
+| `settings/profile.astro` | 3 |
+| `settings/tokens.astro` | 4 |
+| `signin.astro` | 1 |
+| `signout.astro` | 3 |
+
 ## Checking your page
 
 `node scripts/ui-shots.mjs --shoot --only <ids>` shoots light and dark at 1440 and 390 through
