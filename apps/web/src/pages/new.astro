@@ -19,6 +19,7 @@ if (!me || me.kind === "admin") return Astro.rewrite("/404");
 const orgs = (await loadMyOrgs(api)).filter((o) => o.role === "owner").map((o) => o.org);
 let owner = Astro.url.searchParams.get("owner") ?? me.name;
 let name = "";
+let description = "";
 let visibility: "private" | "public" = "private";
 let formError: string | null = null;
 
@@ -27,12 +28,13 @@ if (Astro.request.method === "POST") {
   owner = String(form.get("owner") ?? me.name);
   name = String(form.get("name") ?? "").trim();
   visibility = form.get("visibility") === "public" ? "public" : "private";
+  description = String(form.get("description") ?? "").trim();
   if (!name) formError = "Give the repository a name.";
   else if (!/^[A-Za-z0-9._-]+$/.test(name)) formError = "A name is letters, digits, “.”, “-” and “_” only.";
   else if (owner !== me.name && !orgs.includes(owner)) formError = "You can create repositories only for yourself or an organization you own.";
   else {
     try {
-      const full = await createRepo(api, owner === me.name ? null : owner, name, visibility);
+      const full = await createRepo(api, owner === me.name ? null : owner, name, visibility, description);
       return Astro.redirect(repoPath(full), 303);
     } catch (e) {
       if (!(e instanceof ApiError) || e.status >= 500) throw e;
@@ -64,6 +66,10 @@ if (!owners.includes(owner)) owner = me.name;
         </div>
       </div>
       <span class="hint" id="repo-name-hint">Letters, digits, “.”, “-” and “_”. It's part of the clone URL.</span>
+      <div class="field">
+        <label for="repo-description">Description <span class="muted">(optional)</span></label>
+        <input id="repo-description" name="description" type="text" maxlength="350" value={description} />
+      </div>
       <fieldset>
         <legend>Visibility</legend>
         <label class="choice"><input type="radio" name="visibility" value="private" checked={visibility === "private"} /> <strong>Private</strong> <span class="hint">Only the people, agents and teams you add can see it.</span></label>
