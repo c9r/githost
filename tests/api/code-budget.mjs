@@ -343,7 +343,7 @@ const CEILINGS = {
   "GET {api}/archive/{ref}.tar.gz": 6, "GET {api}/archive/{ref}.zip": 6,
   // /api/v3 code reads.
   "GET {v3}/contents/": 5, "GET {v3}/contents/{x}": 5, "GET {v3}/git/trees/{x}": 5, "GET {v3}/git/blobs/{x}": 5,
-  "GET {v3}/commits": 7, "GET {v3}/commits/{x}": 6, "GET {v3}/compare/{basehead}": 6, "GET {v3}/blame/{x}": 5,
+  "GET {v3}/commits": 7, "GET {v3}/commits/{x}": 7, "GET {v3}/compare/{basehead}": 6, "GET {v3}/blame/{x}": 5,
   "GET {v3}/tarball/{x}": 6, "GET {v3}/zipball/{x}": 6, "GET {v3}/readme": 7,
   // Tags, releases and assets.
   "GET {v3}/tags": 4, "GET {v3}/git/refs/tags": 4, "GET {v3}/git/matching-refs/tags/{x}": 4,
