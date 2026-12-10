@@ -38,7 +38,7 @@ pub fn handle(cfg: &Cfg, repo: &str, action: &str, body: &[u8]) -> Out {
             "commits" => Out::Json(200, commits(&g, o)?),
             "tree" => tree(&g, o)?,
             "blob" => blob(&g, o)?,
-            "highlight" => highlight(&g, o)?,
+            "highlight" => highlight(cfg, &g, o)?,
             "diff" => diff(&g, o)?,
             "merge" => merge(cfg, repo, g, o)?,
             "mergeability" => mergeability(g, o)?,
@@ -224,7 +224,7 @@ fn blob(g: &gix::Repository, o: &Value) -> Res<Out> {
 
 /// `{commit, path}` → `{oid, language, lines}`: the file as highlighted HTML lines
 /// (see `highlight.rs`), or `language: null, lines: null` when it isn't highlighted.
-fn highlight(g: &gix::Repository, o: &Value) -> Res<Out> {
+fn highlight(cfg: &Cfg, g: &gix::Repository, o: &Value) -> Res<Out> {
     let commit = oid(o, "commit")?;
     let path = clean_path(o);
     let root = g.find_commit(commit)?.tree()?;
@@ -232,12 +232,26 @@ fn highlight(g: &gix::Repository, o: &Value) -> Res<Out> {
     if !e.mode().is_blob() {
         return Ok(not_found("file"));
     }
-    let b = g.find_blob(e.object_id())?;
+    let id = e.object_id();
+    // The grammar depends on the file name, so the cache key is the blob and the name's extension.
+    let ext: String = path.rsplit('/').next().unwrap_or("").chars().filter(|c| c.is_ascii_alphanumeric() || *c == '.').collect();
+    let cache = cfg.data.join("cache").join("highlight").join(format!("{id}-{ext}.json"));
+    if let Ok(v) = std::fs::read(&cache).map_err(|_| ()).and_then(|b| serde_json::from_slice::<Value>(&b).map_err(|_| ())) {
+        return Ok(Out::Json(200, v));
+    }
+    let b = g.find_blob(id)?;
     let (language, lines) = match super::highlight::highlight(&path, &b.data) {
         Some((l, lines)) => (Some(l), Some(lines)),
         None => (None, None),
     };
-    Ok(Out::Json(200, json!({"oid": e.object_id().to_string(), "language": language, "lines": lines})))
+    let v = json!({"oid": id.to_string(), "language": language, "lines": lines});
+    if let Some(dir) = cache.parent() {
+        let tmp = dir.join(format!(".{}", super::unique_id()));
+        if std::fs::create_dir_all(dir).is_ok() && std::fs::write(&tmp, serde_json::to_vec(&v)?).is_ok() {
+            std::fs::rename(&tmp, &cache).ok();
+        }
+    }
+    Ok(Out::Json(200, v))
 }
 
 const PATCH_LIMIT: usize = 1 << 20;
