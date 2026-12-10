@@ -770,8 +770,9 @@ the acceptance ones are `acceptance/<name>`, cloned at `/<name>.git`. The fine-g
 endpoints (`/api/v3/user/tokens`, above) go through the same router, as do CI's, search's, and
 code's tags, releases and forks tables (written against `v3mount.ts`'s context, which the router
 builds for them). A pattern's last segment `*name` captures the rest of the path, slashes and all
-(`/repos/:owner/:repo/git/ref/tags/*rest`). Collab's issues and pull requests are still mounted
-ahead of the table, as `collabV3`, until they move onto `routes`.
+(`/repos/:owner/:repo/git/ref/tags/*rest`). Collab's issues, labels, milestones, assignees and
+pull requests are in the table too (`issues/v3.ts` maps the router's context onto the handlers'
+`CollabCtx`), and `/api/repos/:repo/…` serves the same handlers as an alias.
 
 ### Using Octokit and gh
 

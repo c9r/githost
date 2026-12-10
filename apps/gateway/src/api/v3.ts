@@ -18,7 +18,7 @@ import { routes as releasesRoutes } from "../releases/routes";
 import { routes as forksRoutes } from "../forks/routes";
 import type { Decision, RepoPolicy, Subject } from "../auth/can";
 import { credential } from "../auth/credentials";
-import { collabV3 } from "../api";
+import { routes as collabRoutes } from "../issues/v3";
 import { routes as ciRoutes } from "../ci/api";
 import { searchApi } from "../search/api";
 import type { SearchEnv } from "../search/seam";
@@ -144,7 +144,17 @@ function codeRoutes(table: CodeRoute[]): Route[] {
   }));
 }
 
-export const ROUTES: Route[] = [...platformRoutes, ...hookRoutes, ...notificationRoutes, ...ciRoutes, ...searchRoutes, ...codeRoutes(releasesRoutes), ...codeRoutes(forksRoutes)];
+export const ROUTES: Route[] = [
+  ...platformRoutes,
+  ...hookRoutes,
+  ...notificationRoutes,
+  ...ciRoutes,
+  ...searchRoutes,
+  ...codeRoutes(releasesRoutes),
+  ...codeRoutes(forksRoutes),
+  // Issues, labels, milestones, assignees and pull requests (issues/v3.ts).
+  ...collabRoutes,
+];
 
 /** Match `path` (after /api/v3, no trailing slash) to a route; `allowed` lists methods for a 405. */
 export function matchRoute(routes: Route[], method: string, path: string): { route: Route; params: Record<string, string> } | { allowed: string[] } | null {
@@ -204,10 +214,6 @@ const publicCtx = (c: Pick<V3Ctx, "env" | "req" | "url" | "origin" | "params">):
 /** Every /api/v3 path. */
 export async function v3(req: Request, env: Env, url: URL): Promise<Response> {
   const path = url.pathname.slice("/api/v3".length).replace(/\/+$/, "") || "/";
-  // Collab's issues and pull requests (api.ts collabV3: authorize(), then can() per handler),
-  // mounted as they are until collab moves issueRoutes/pullRoutes onto `routes`.
-  const collab = await collabV3(req, env, url);
-  if (collab) return collab;
   const m = matchRoute(ROUTES, req.method, path);
   if (!m) return ghError(404, "Not Found");
   if (!("route" in m))
