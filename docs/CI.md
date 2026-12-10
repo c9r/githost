@@ -207,6 +207,7 @@ Each job gets a token of its own, as on GitHub: `${{ secrets.GITHUB_TOKEN }}` an
   live there), `actions` and `metadata`. GitHub's other scopes (`packages`, `id-token`,
   `deployments`, ...) grant nothing here; no job token can reach secrets, webhooks or
   administration.
+- A pull request from a fork gets it **read-only**, whatever `permissions:` asks (see [Secrets](#secrets)).
 - It works only while the job runs: refused once the job completes, is cancelled, or a newer
   attempt starts, and after 24 hours in any case. It is masked in every log byte.
 - Use it as `Authorization: Bearer <token>`, or with git over HTTP as Basic with any user name
