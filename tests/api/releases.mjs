@@ -1,0 +1,168 @@
+// Tags and releases (docs/API.md, "Tags and releases"), GitHub v3 shapes under /api/v3.
+// Called from run.mjs with its helpers; real git makes the history.
+import { createHash } from "node:crypto";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+export async function run(t) {
+  const { check, expect, eq, ok, call, git, tmp, mk, bearer, basic, remote, BASE, R } = t;
+  const alice = await mk("rel-alice");
+  const bob = await mk("rel-bob"); // writer scoped to refs/heads/bob/**
+  const rita = await mk("rel-rita"); // reader
+  const olga = await mk("rel-olga"); // outsider
+  const repo = `rel-${R}`;
+  await ok("POST", "/api/repos", { body: { name: repo, writers: [alice.name, { name: bob.name, refs: ["refs/heads/bob/**"] }], readers: [rita.name] } });
+  const V = `/api/v3/repos/acceptance/${repo}`;
+  const work = join(tmp, "rel");
+  await git(tmp, "init", "-q", "-b", "main", work);
+  writeFileSync(join(work, "a.txt"), "a\n");
+  await git(work, "add", ".");
+  await git(work, "commit", "-qm", "first");
+  const c1 = await git(work, "rev-parse", "HEAD");
+  await git(work, "tag", "v0.1");
+  await git(work, "tag", "-a", "v0.2", "-m", "Second tag\n\nWith a body.");
+  const tagOid = await git(work, "rev-parse", "v0.2");
+  await git(work, "push", "-q", remote(repo, alice), "main", "v0.1", "v0.2");
+  const as = (a) => ({ auth: bearer(a) });
+  const cost = (r) => Number(r.headers.get("x-githost-subrequests"));
+
+  await check("v3 tags: names, peeled commit, urls; readers yes, outsiders 404", async () => {
+    const r = await call("GET", `${V}/tags`, as(rita));
+    eq(r.status, 200, "status");
+    eq(r.json.map((x) => [x.name, x.commit.sha]), [["v0.2", c1], ["v0.1", c1]], "tags");
+    expect(r.json[0].tarball_url.endsWith(`${V}/tarball/v0.2`), `tarball_url ${r.json[0].tarball_url}`);
+    expect(cost(r) <= 4, `tags cost ${cost(r)}`);
+    eq((await call("GET", `${V}/tags`, as(olga))).status, 404, "outsider");
+    const p = await call("GET", `${V}/tags?per_page=1`, as(rita));
+    eq(p.json.map((x) => x.name), ["v0.2"], "page 1");
+    expect(/rel="next"/.test(p.headers.get("link") ?? ""), "next link");
+  });
+
+  await check("v3 git refs and annotated tag object", async () => {
+    const refs = await ok("GET", `${V}/git/refs/tags`, as(rita));
+    eq(refs.map((x) => [x.ref, x.object.type]), [["refs/tags/v0.1", "commit"], ["refs/tags/v0.2", "tag"]], "refs");
+    eq(refs[1].object.sha, tagOid, "annotated ref points to the tag object");
+    const one = await ok("GET", `${V}/git/ref/tags/v0.2`, as(rita));
+    eq(one.ref, "refs/tags/v0.2", "single ref");
+    eq((await call("GET", `${V}/git/ref/tags/nope`, as(rita))).status, 404, "missing ref");
+    eq((await ok("GET", `${V}/git/matching-refs/tags/v0.`, as(rita))).length, 2, "matching");
+    const tag = await ok("GET", `${V}/git/tags/${tagOid}`, as(rita));
+    eq([tag.tag, tag.sha, tag.object.sha, tag.object.type, tag.tagger.name], ["v0.2", tagOid, c1, "commit", "T"], "tag");
+    expect(tag.message.startsWith("Second tag\n\nWith a body."), `message ${JSON.stringify(tag.message)}`);
+    expect(/^\d{4}-\d\d-\d\dT/.test(tag.tagger.date), "ISO date");
+    eq(tag.verification.verified, false, "unsigned");
+    eq((await call("GET", `${V}/git/tags/${c1}`, as(rita))).status, 404, "a commit is not a tag");
+  });
+
+  let rel;
+  await check("create a release: tag made from target_commitish, attributed and logged", async () => {
+    const r = await call("POST", `${V}/releases`, { ...as(alice), body: { tag_name: "v1.0", target_commitish: "main", name: "One", body: "notes" } });
+    eq(r.status, 201, `status ${r.text}`);
+    rel = r.json;
+    eq([rel.tag_name, rel.name, rel.body, rel.draft, rel.prerelease, rel.author.login, rel.author.type], ["v1.0", "One", "notes", false, false, alice.name, "Bot"], "release");
+    expect(rel.published_at && rel.created_at, "times");
+    expect(r.headers.get("location") === rel.url, "location");
+    expect(cost(r) <= 8, `create cost ${cost(r)}`);
+    const tag = await ok("GET", `${V}/git/ref/tags/v1.0`, as(rita));
+    eq(tag.object.sha, c1, "tag created at main");
+    const log = await ok("GET", `/acceptance/repos/${repo}/log`);
+    const last = log[log.length - 1];
+    eq([last.agent, last.ref, last.old, last.new], [alice.name, "refs/tags/v1.0", "0".repeat(40), c1], "log");
+    const ev = await ok("GET", `/api/events?repo=${repo}&types=release.created,release.published`, as(rita));
+    eq(ev.events.map((e) => e.type), ["release.created", "release.published"], "events");
+  });
+
+  await check("releases: refusals (reader, outsider, scoped writer's new tag, duplicate tag, bad target)", async () => {
+    eq((await call("POST", `${V}/releases`, { ...as(rita), body: { tag_name: "v9" } })).status, 403, "reader");
+    eq((await call("POST", `${V}/releases`, { ...as(olga), body: { tag_name: "v9" } })).status, 404, "outsider");
+    const b = await call("POST", `${V}/releases`, { ...as(bob), body: { tag_name: "v9" } });
+    eq(b.status, 403, `scoped writer creating a tag outside scope: ${b.text}`);
+    const d = await call("POST", `${V}/releases`, { ...as(alice), body: { tag_name: "v1.0" } });
+    eq([d.status, d.json.errors?.[0]?.code], [422, "already_exists"], "duplicate");
+    const t = await call("POST", `${V}/releases`, { ...as(alice), body: { tag_name: "v9", target_commitish: "nope" } });
+    eq(t.status, 422, "bad target");
+    eq((await call("POST", `${V}/releases`, { ...as(alice), body: { tag_name: "bad..tag" } })).status, 422, "bad tag name");
+    // A scoped writer may still release an existing tag.
+    const e = await call("POST", `${V}/releases`, { ...as(bob), body: { tag_name: "v0.1", name: "old" } });
+    eq(e.status, 201, `release of an existing tag: ${e.text}`);
+  });
+
+  await check("drafts, prereleases, latest, by tag, publish creates the tag", async () => {
+    const draft = await ok("POST", `${V}/releases`, { ...as(alice), body: { tag_name: "v2.0", draft: true } });
+    eq([draft.draft, draft.published_at], [true, null], "draft");
+    eq((await call("GET", `${V}/git/ref/tags/v2.0`, as(rita))).status, 404, "no tag for a draft");
+    await ok("POST", `${V}/releases`, { ...as(alice), body: { tag_name: "v1.1-rc", prerelease: true } });
+    const seen = (await ok("GET", `${V}/releases`, as(rita))).map((r) => r.tag_name);
+    expect(!seen.includes("v2.0") && seen.includes("v1.1-rc"), `reader sees ${seen}`);
+    expect((await ok("GET", `${V}/releases`, as(alice))).some((r) => r.tag_name === "v2.0"), "writer sees the draft");
+    eq((await call("GET", `${V}/releases/${draft.id}`, as(rita))).status, 404, "reader can't get the draft");
+    eq((await ok("GET", `${V}/releases/latest`, as(rita))).tag_name, "v0.1", "latest (newest full release)");
+    eq((await ok("GET", `${V}/releases/tags/v1.0`, as(rita))).id, rel.id, "by tag");
+    const pub = await ok("PATCH", `${V}/releases/${draft.id}`, { ...as(alice), body: { draft: false, name: "Two" } });
+    eq([pub.draft, pub.name, !!pub.published_at], [false, "Two", true], "published");
+    eq((await ok("GET", `${V}/git/ref/tags/v2.0`, as(rita))).object.sha, c1, "publishing made the tag");
+    eq((await ok("GET", `${V}/releases/latest`, as(rita))).tag_name, "v2.0", "latest after publish");
+    eq((await call("PATCH", `${V}/releases/${draft.id}`, { ...as(rita), body: { name: "x" } })).status, 403, "reader patch");
+  });
+
+  let asset;
+  await check("assets: upload (one put), list, download (API and browser URL), counts, refusals", async () => {
+    const r = await call("POST", `${V}/releases/${rel.id}/assets?name=hello%20world.txt&label=Greeting`, {
+      ...as(alice),
+      headers: { "content-type": "text/plain" },
+      raw: "hello world\n",
+    });
+    eq(r.status, 201, `upload ${r.text}`);
+    asset = r.json;
+    eq([asset.name, asset.label, asset.size, asset.state, asset.content_type, asset.uploader.login], ["hello.world.txt", "Greeting", 12, "uploaded", "text/plain", alice.name], "asset");
+    expect(cost(r) <= 6, `upload cost ${cost(r)}`);
+    const dup = await call("POST", `${V}/releases/${rel.id}/assets?name=hello.world.txt`, { ...as(alice), raw: "x" });
+    eq(dup.status, 422, "duplicate name");
+    eq((await call("POST", `${V}/releases/${rel.id}/assets?name=r.txt`, { ...as(rita), raw: "x" })).status, 403, "reader upload");
+    eq((await ok("GET", `${V}/releases/${rel.id}/assets`, as(rita))).map((a) => a.id), [asset.id], "list");
+    const dl = await fetch(BASE + `${V}/releases/assets/${asset.id}`, { headers: { authorization: bearer(rita), accept: "application/octet-stream" } });
+    eq([dl.status, await dl.text()], [200, "hello world\n"], "API download");
+    expect(Number(dl.headers.get("x-githost-subrequests")) <= 5, "download cost");
+    const br = await fetch(asset.browser_download_url, { headers: { authorization: basic(rita) } });
+    eq([br.status, await br.text(), br.headers.get("content-type")], [200, "hello world\n", "text/plain"], "browser download");
+    eq((await fetch(asset.browser_download_url, { headers: { authorization: basic(olga) } })).status, 404, "outsider download");
+    eq((await fetch(asset.browser_download_url)).status, 401, "anonymous download");
+    eq((await ok("GET", `${V}/releases/assets/${asset.id}`, as(rita))).download_count, 2, "download count");
+    const p = await ok("PATCH", `${V}/releases/assets/${asset.id}`, { ...as(alice), body: { label: "Hi" } });
+    eq(p.label, "Hi", "patched label");
+  });
+
+  await check("assets: multipart upload over one part, streamed back intact", async () => {
+    // 5 MiB parts (R2's minimum) keep the test quick; the default is 64 MiB.
+    const PART = 5 << 20;
+    const big = Buffer.alloc(2 * PART + 4321);
+    for (let i = 0; i < big.length; i += 4096) big.writeUInt32LE(i, i);
+    const want = createHash("sha256").update(big).digest("hex");
+    const s = await ok("POST", `${V}/releases/${rel.id}/assets/uploads?name=big.bin&size=${big.length}&part_size=${PART}`, { ...as(alice), headers: { "content-type": "application/octet-stream" } });
+    eq([s.state, s.part_size, s.parts], ["starter", PART, 3], "started");
+    const parts = [];
+    for (let n = 1; n <= s.parts; n++) {
+      const chunk = big.subarray((n - 1) * PART, n * PART);
+      const r = await call("PUT", s.parts_url.replace("{part_number}", n).replace(BASE, ""), { ...as(alice), raw: chunk });
+      eq(r.status, 200, `part ${n}: ${r.text}`);
+      expect(cost(r) <= 5, `part cost ${cost(r)}`);
+      parts.push(r.json);
+    }
+    // Not downloadable until complete.
+    eq((await fetch(BASE + `${V}/releases/assets/${s.id}`, { headers: { authorization: bearer(alice), accept: "application/octet-stream" } })).status, 404, "starter");
+    const done = await ok("POST", s.complete_url.replace(BASE, ""), { ...as(alice), body: { parts } });
+    eq([done.state, done.size], ["uploaded", big.length], "completed");
+    const dl = await fetch(BASE + `${V}/releases/assets/${s.id}`, { headers: { authorization: bearer(rita), accept: "application/octet-stream" } });
+    const got = createHash("sha256").update(Buffer.from(await dl.arrayBuffer())).digest("hex");
+    eq(got, want, "sha256 of the download");
+  });
+
+  await check("delete an asset, then the release (its tag stays)", async () => {
+    eq((await call("DELETE", `${V}/releases/assets/${asset.id}`, as(rita))).status, 403, "reader delete");
+    eq((await call("DELETE", `${V}/releases/assets/${asset.id}`, as(alice))).status, 204, "delete asset");
+    eq((await fetch(asset.browser_download_url, { headers: { authorization: basic(rita) } })).status, 404, "gone");
+    eq((await call("DELETE", `${V}/releases/${rel.id}`, as(alice))).status, 204, "delete release");
+    eq((await call("GET", `${V}/releases/${rel.id}`, as(alice))).status, 404, "release gone");
+    eq((await ok("GET", `${V}/git/ref/tags/v1.0`, as(rita))).object.sha, c1, "tag kept");
+  });
+}

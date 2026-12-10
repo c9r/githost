@@ -562,8 +562,78 @@ Every `GET` works with only the `githost_session` cookie, so browsers can load t
 | `review.merged` | `review`, `mergedOid`, `method`, `target` |
 | `issues`, `pull_request`, `issue_comment`, `pull_request_review`, `pull_request_review_comment`, `label`, `milestone`, `reaction` | `action`, `number`, `title`, `pull`, `notify`, and per action (see "Issues and pull requests") |
 
+| `release.created` / `release.published` / `release.updated` | `release`, `tag`, `name`, `draft`, `prerelease` |
+| `release.deleted` | `release`, `tag` |
+| `release.asset_uploaded` / `release.asset_deleted` | `release`, `asset`, `name` (and `size`) |
+
 `agent`/`kind` is who caused the event. A merge produces both `review.merged` and
-`ref.updated` (reason `merge`).
+`ref.updated` (reason `merge`). A release that creates its tag produces `ref.updated` (reason
+`release`) too.
+
+## GitHub v3: tags and releases
+
+GitHub's REST v3 shapes, at `/api/v3` (GHES's base path, so `gh` with `GH_HOST` and Octokit
+with `baseUrl: "<host>/api/v3"` work). Unlike the rest of this file: snake_case fields, ISO 8601
+times, errors as `{"message", "documentation_url", "errors"?}` (422 for validation, with
+`errors: [{resource, field, code}]`), pagination by `per_page` (≤ 100, default 30) and `page`
+with `Link` headers. Credentials as above (Bearer, `token <t>`, Basic, or the session cookie).
+`{owner}` is accepted and ignored until namespaces land (repositories are flat names; use
+`acceptance`). Reads need read access; writes need write access. A repository you can't read is
+404.
+
+### Tags
+- `GET /api/v3/repos/{owner}/{repo}/tags` → `[{name, commit: {sha, url}, zipball_url, tarball_url, node_id}]`,
+  by name, descending. `commit.sha` is the commit an annotated tag points to.
+- `GET …/git/refs/tags` and `…/git/matching-refs/tags/{prefix}` → `[{ref, node_id, url, object: {sha, type, url}}]`
+  (by name). `object.type` is `tag` for annotated tags (`sha` is the tag object), `commit` otherwise.
+  `…/git/refs/tags/{name}` returns the one ref if it exists, otherwise the refs under it (404 if none);
+  `…/git/ref/tags/{name}` returns exactly one or 404.
+- `GET …/git/tags/{sha}` → an annotated tag object: `{node_id, tag, sha, url, message, tagger: {name, email, date}, object: {sha, type, url}, verification}`.
+  `verification.verified` is always false (signatures aren't checked; `reason` is `unsigned` or `unknown_key`).
+
+### Releases
+A release belongs to a tag (one release per tag). Its **author is the authenticated principal**,
+never commit metadata (`author.type` is `Bot` for agents, `User` for people; `author.kind` is
+ours: `agent`, `human` or `admin`).
+
+- `GET …/releases` → newest first. Drafts appear only to writers.
+- `POST …/releases` `{tag_name, target_commitish?, name?, body?, draft?, prerelease?}` → 201, `Location`.
+  If the tag doesn't exist and the release isn't a draft, the tag is created at `target_commitish`
+  (a branch, tag or commit id; default: the default branch), in the same transaction as the
+  release: compare-and-swap, logged in the ref log and `/acceptance/repos/<r>/log`, attributed to
+  the caller, subject to the caller's ref scope and protected patterns (403 otherwise; a scoped
+  agent can still release a tag that exists). Errors: 422 `already_exists` (tag has a release),
+  422 `invalid` (bad tag name or target), 409 (the tag appeared concurrently; retry).
+- `GET …/releases/{id}`, `GET …/releases/latest` (newest non-draft, non-prerelease),
+  `GET …/releases/tags/{tag}` (published only).
+- `PATCH …/releases/{id}` any of the create fields. `draft: false` publishes (sets `published_at`,
+  creates the tag if missing, as above).
+- `DELETE …/releases/{id}` → 204. Deletes its assets; the tag stays.
+
+**Release**: `{url, html_url, assets_url, upload_url, tarball_url, zipball_url, id, node_id, tag_name, target_commitish, name, body, draft, prerelease, created_at, published_at, author, assets}`.
+
+### Release assets
+Bytes live in R2 (`assets/<repo>/<release>/<asset>`); a request never holds them in memory.
+
+- `POST …/releases/{id}/assets?name=&label=` with the bytes as the body (`Content-Type` is kept;
+  `Content-Length` required, at most 100 MB, one R2 put) → 201 asset. This is `upload_url`.
+  Names outside `[A-Za-z0-9._+@~-]` have those characters replaced by `.`; a name already
+  uploaded on the release is 422 `already_exists`. At most 1000 assets per release.
+- Larger assets (ours; GitHub has no equivalent): `POST …/releases/{id}/assets/uploads?name=&label=&size=&part_size=`
+  → 201 `{…asset (state "starter"), part_size, parts, parts_url, complete_url}` (`part_size`: 5 MiB..64 MiB,
+  default 64 MiB). `PUT parts_url` (`…/releases/assets/{asset}/parts/{n}`, n from 1) with each part
+  (every part but the last exactly `part_size`) → `{part_number, etag}`; then
+  `POST complete_url` (`…/releases/assets/{asset}/complete`) `{parts: [{part_number, etag}]}` → the asset,
+  state `uploaded`. Each request is one R2 call. Until complete, the asset isn't downloadable; an
+  upload to the same name starts over.
+- `GET …/releases/{id}/assets` → the release's assets.
+- `GET …/releases/assets/{asset}` → the asset as JSON; with `Accept: application/octet-stream`, its
+  bytes (200, streamed from one R2 get; GitHub redirects, we answer directly).
+- `GET /{owner}/{repo}/releases/download/{tag}/{name}` (`browser_download_url`): the bytes, with
+  any credential above (browsers: the session cookie). Downloads count in `download_count`.
+- `PATCH …/releases/assets/{asset}` `{name?, label?}`, `DELETE …/releases/assets/{asset}` → 204.
+
+**Asset**: `{url, browser_download_url, id, node_id, name, label, state, content_type, size, download_count, created_at, updated_at, uploader}`.
 
 ## Development only: the demo seed's clock
 
