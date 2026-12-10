@@ -49,6 +49,7 @@
   gap: var(--space-1);
 }
 .sections a {
+  position: relative;
   display: inline-flex;
   align-items: center;
   min-height: var(--control-md);
@@ -65,7 +66,6 @@
 .sections a[aria-current="page"] {
   font-weight: var(--fw-semibold);
   background: var(--bg-selected);
-  box-shadow: inset 0 -2px 0 var(--fg-accent);
 }
 
 .app-header-tools {
@@ -92,12 +92,11 @@
   cursor: pointer;
   font: inherit;
 }
-/* The header button for the page you are on (the bell on /notifications): the section links'
-   neutral selected style, not the attention colour, which would read as an alert. */
+/* The header button for the page you are on (the bell on /notifications): the sections' selected
+   tint, and the shared flat current-item bar (components.css), not an outline. */
 .icon-btn[aria-current="page"] {
   background: var(--bg-selected);
   color: var(--fg-default);
-  box-shadow: inset 0 -2px 0 var(--fg-accent);
 }
 .icon-btn:hover {
   background: var(--bg-hover);
