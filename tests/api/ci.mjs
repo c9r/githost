@@ -42,11 +42,55 @@ export async function ciChecks(t) {
   const V3 = `/api/v3/repos/acceptance/${R}`;
   const seen = []; // every API response body, to prove no secret value ever comes back
   const BUDGET_API = 10;
+  // The subrequest audit: every CI request's count (main's counter, x-githost-subrequests), the
+  // most seen per route. The header must be there; the ceilings are asserted per route below.
+  const costs = new Map();
+  const routeOf = (method, path) =>
+    `${method} ${path
+      .split("?")[0]
+      .replace(V3, "{repo}")
+      .replace(`acceptance/${R}`, "{repo}")
+      .replace(/\/commits\/[^/]+/, "/commits/{ref}")
+      .replace(/\/statuses\/[0-9a-f]{40}$/, "/statuses/{sha}")
+      .replace(/\/secrets\/(?!public-key)[^/]+/, "/secrets/{name}")
+      .replace(/\/workflows\/[^/]*\.[a-z]+/, "/workflows/{file}")
+      .replace(/\/\d+(?=\/|$)/g, "/{n}")}`;
+  // Each route's fixed ceiling: what it was measured at, at the worst cases below (a 256-job
+  // run, 1 MiB live part, 50 artifacts, cancel and re-run of every job). Why each is fixed:
+  // the table in the program repo, projects/ci/notebooks/gateway.md. A route not listed fails.
+  const CEILINGS = {
+    "GET {repo}/actions/runs": 4, "GET {repo}/actions/runs/{n}": 4, "GET {repo}/actions/runs/{n}/jobs": 4,
+    "GET {repo}/actions/runs/{n}/attempts/{n}/jobs": 4, "GET {repo}/actions/runs/{n}/artifacts": 4, "GET {repo}/actions/runs/{n}/logs": 5,
+    "GET {repo}/actions/jobs/{n}": 4, "GET {repo}/actions/jobs/{n}/logs": 5, "GET {repo}/actions/jobs/{n}/logs/live": 5, "GET {repo}/actions/jobs/{n}/summary": 5,
+    "GET {repo}/actions/workflows": 4, "GET {repo}/actions/workflows/{n}": 4, "GET {repo}/actions/workflows/{file}": 4, "GET {repo}/actions/workflows/{file}/runs": 4,
+    "GET {repo}/actions/artifacts": 4, "GET {repo}/actions/artifacts/{n}": 4, "GET {repo}/actions/artifacts/{n}/zip": 5, "GET {repo}/actions/artifacts/{n}/tar": 3,
+    "DELETE {repo}/actions/artifacts/{n}": 5, "DELETE {repo}/actions/runs": 1,
+    "GET {repo}/actions/events": 4, "GET {repo}/actions/commit-states": 4,
+    "GET {repo}/actions/secrets": 4, "GET {repo}/actions/secrets/public-key": 4, "GET {repo}/actions/secrets/{name}": 4,
+    "PUT {repo}/actions/secrets/{name}": 4, "DELETE {repo}/actions/secrets/{name}": 4,
+    "POST {repo}/actions/workflows/{file}/dispatches": 6, "POST {repo}/actions/runs/{n}/rerun": 6, "POST {repo}/actions/runs/{n}/rerun-failed-jobs": 6,
+    "POST {repo}/actions/runs/{n}/cancel": 5,
+    "POST {repo}/check-runs": 4, "PATCH {repo}/check-runs/{n}": 4, "GET {repo}/check-runs/{n}": 4,
+    "GET {repo}/commits/{ref}/check-runs": 4, "GET {repo}/commits/{ref}/check-suites": 4, "GET {repo}/commits/{ref}/status": 4, "GET {repo}/commits/{ref}/statuses": 4,
+    "POST {repo}/statuses/{sha}": 4,
+    "POST /internal/ci/runs": 1, "POST /internal/ci/jobs/{repo}/{n}": 1, "POST /internal/ci/logs/{repo}/{n}/{n}": 2, "PUT /internal/ci/logs/{repo}/{n}": 3,
+    "PUT /internal/ci/summaries/{repo}/{n}": 2, "POST /internal/ci/artifacts/{repo}/{n}": 2, "PUT /internal/ci/artifacts/{repo}/{n}/{n}/parts/{n}": 1,
+    "POST /internal/ci/artifacts/{repo}/{n}/{n}/complete": 3, "POST /internal/ci/artifacts/{repo}/{n}/{n}/abort": 2,
+    "GET /internal/ci/artifacts/{repo}/runs/{n}": 1, "GET /internal/ci/artifacts/{repo}/zip/{n}": 2,
+    "GET /{repo}/actions": 1, "GET /{repo}/actions/runs/{n}": 1, "GET /{repo}/actions/jobs/{n}": 1,
+    "GET /{repo}/actions (web)": 6, "GET /{repo}/actions/runs/{n} (web)": 7, "GET /{repo}/actions/jobs/{n} (web)": 7,
+  };
+  const cost = (method, path, res, header = "x-githost-subrequests") => {
+    const h = res.headers.get(header);
+    expect(h !== null && /^\d+$/.test(h), `${method} ${path}: no ${header} header`);
+    const k = `${routeOf(method, path)}${header === "x-githost-subrequests" ? "" : " (web)"}`;
+    costs.set(k, Math.max(costs.get(k) ?? 0, Number(h)));
+    return Number(h);
+  };
   const api = async (method, path, who, body, status) => {
     const r = await call(method, V3 + path, { auth: who ? bearer(who) : "", body });
     seen.push(r.text);
-    const n = Number(r.headers.get("x-githost-subrequests"));
-    expect(n <= BUDGET_API, `${method} ${path}: ${n} subrequests`);
+    const n = cost(method, V3 + path, r);
     if (status !== undefined) expect(r.status === status, `${method} ${path} → ${r.status} ${r.text}, want ${status}`);
     return r;
   };
@@ -58,7 +102,7 @@ export async function ciChecks(t) {
     });
     const text = await res.text();
     if (status !== undefined) expect(res.status === status, `${method} ${path} → ${res.status} ${text}, want ${status}`);
-    expect(Number(res.headers.get("x-githost-subrequests")) <= 4, `${path}: ${res.headers.get("x-githost-subrequests")} subrequests (contract: ≤ 4)`);
+    expect(cost(method, path, res) <= 4, `${path}: ${res.headers.get("x-githost-subrequests")} subrequests (contract: ≤ 4)`);
     try {
       return JSON.parse(text);
     } catch {
@@ -187,7 +231,7 @@ export async function ciChecks(t) {
   await check("ci: a run's logs as a ZIP (jobs with a whole log)", async () => {
     const res = await fetch(`${BASE}${V3}/actions/runs/${reg.runId}/logs`, { headers: { authorization: bearer(rita) } });
     expect(res.status === 200 && res.headers.get("content-type") === "application/zip", `zip ${res.status}`);
-    expect(Number(res.headers.get("x-githost-subrequests")) <= BUDGET_API, "zip subrequests");
+    expect(cost("GET", `${V3}/actions/runs/${reg.runId}/logs`, res) <= BUDGET_API, "zip subrequests");
     const file = join(tmp, "run-logs.zip");
     writeFileSync(file, Buffer.from(await res.arrayBuffer()));
     const list = await sh("unzip", ["-Z1", file]);
@@ -312,7 +356,7 @@ export async function ciChecks(t) {
       for (const [i, p] of parts.entries()) {
         const res = await fetch(`${BASE}${A}/${job}/${id}/parts/${i + 1}`, { method: "PUT", headers: { "x-githost-secret": runner.secret, "x-githost-upload-id": uploadId }, body: p });
         expect(res.status === 200, `part ${i + 1}: ${res.status}`);
-        expect(Number(res.headers.get("x-githost-subrequests")) <= 4, "part subrequests");
+        expect(cost("PUT", `${A}/${job}/${id}/parts/${i + 1}`, res) <= 4, "part subrequests");
         out.push(await res.json());
       }
       return out;
@@ -336,6 +380,7 @@ export async function ciChecks(t) {
     await internal("POST", `${A}/${job}/${gone.artifactId}/abort`, { uploadId: gone.uploadId }, { status: 200 });
     eq((await internal("GET", `${A}/runs/${reg3.runId}`, undefined, { status: 200 })).artifacts, [{ id: c.artifactId, name: "bin", size: bytes.length, digest: `sha256:${"0".repeat(64)}` }], "runner's list");
     const z = await fetch(`${BASE}${A}/zip/${c.artifactId}`, { headers: { "x-githost-secret": runner.secret } });
+    expect(cost("GET", `${A}/zip/${c.artifactId}`, z) <= 4, "runner's download subrequests");
     expect(z.status === 200 && Buffer.from(await z.arrayBuffer()).equals(bytes), "runner's download");
 
     // The API.
@@ -351,7 +396,7 @@ export async function ciChecks(t) {
     await api("GET", `/actions/artifacts/${c.artifactId}`, olga, undefined, 404);
     const dl = await fetch(`${BASE}${V3}/actions/artifacts/${c.artifactId}/zip`, { headers: { authorization: bearer(rita) } });
     expect(dl.status === 200 && dl.headers.get("content-type") === "application/zip" && /filename="bin.zip"/.test(dl.headers.get("content-disposition") ?? ""), `zip ${dl.status}`);
-    expect(Number(dl.headers.get("x-githost-subrequests")) <= BUDGET_API, "zip subrequests");
+    expect(cost("GET", `${V3}/actions/artifacts/${c.artifactId}/zip`, dl) <= BUDGET_API, "zip subrequests");
     expect(Buffer.from(await dl.arrayBuffer()).equals(bytes), "zip bytes");
     await api("GET", `/actions/artifacts/${c.artifactId}/tar`, rita, undefined, 404);
 
@@ -379,6 +424,66 @@ export async function ciChecks(t) {
     // A previous attempt's job may not write.
     await internal("PUT", `/internal/ci/summaries/acceptance/${R}/${reg.jobIds.build}`, undefined, { raw: "late", status: 409 });
     await internal("POST", `${A}/${reg.jobIds.build}`, { name: "late", size: 4 }, { status: 409 });
+  });
+
+  await check("ci: subrequests at the worst cases: a 256-job run, a 1 MiB live part, 50 artifacts, cancel and re-run of every job, the Actions pages", async () => {
+    // A run with MAX_JOBS (256) jobs, as a large matrix registers it.
+    await api("POST", "/actions/workflows/ci.yml/dispatches", alice, { ref: "main" }, 204);
+    const d = runner.dispatches.findLast((x) => x.event === "workflow_dispatch" && !x.rerun);
+    const matrix = Array.from({ length: 256 }, (_, i) => ({ key: `m${i}`, name: `matrix (${i})`, needs: [] }));
+    const big = await internal("POST", "/internal/ci/runs", {
+      dispatchId: d.dispatchId, repo: d.repo, workflowPath: ".github/workflows/ci.yml", workflowName: "CI", sha: c1, ref: d.ref, event: d.event, actor: d.actor, jobs: matrix,
+    }, { status: 201 });
+    const ids = Object.values(big.jobIds);
+    eq(ids.length, 256, "256 jobs");
+    const J = (id) => `/internal/ci/jobs/acceptance/${R}/${id}`;
+    const L = (id) => `/internal/ci/logs/acceptance/${R}/${id}`;
+    const now = () => new Date().toISOString();
+    for (const id of ids) await internal("POST", J(id), { status: "in_progress", startedAt: now(), steps: [] }, { status: 200 });
+    // A max-size live part (1 MiB), read back whole and as the live tail.
+    await internal("POST", `${L(ids[0])}/0`, undefined, { raw: `${"x".repeat((1 << 20) - 1)}\n`, status: 200 });
+    await api("GET", `/actions/jobs/${ids[0]}/logs/live`, rita, undefined, 200);
+    await api("GET", `/actions/jobs/${ids[0]}/logs/live?after=0`, rita, undefined, 200);
+    // 50 artifacts on one job, listed per run and per repository.
+    const A = `/internal/ci/artifacts/acceptance/${R}/${ids[1]}`;
+    for (let i = 0; i < 50; i++) {
+      const c = await internal("POST", A, { name: `a${i}`, size: 1 }, { status: 201 });
+      const res = await fetch(`${BASE}${A}/${c.artifactId}/parts/1`, { method: "PUT", headers: { "x-githost-secret": runner.secret, "x-githost-upload-id": c.uploadId }, body: "x" });
+      expect(cost("PUT", `${A}/${c.artifactId}/parts/1`, res) <= 4 && res.status === 200, `part ${res.status}`);
+      await internal("POST", `${A}/${c.artifactId}/complete`, { uploadId: c.uploadId, parts: [await res.json()] }, { status: 200 });
+    }
+    eq((await api("GET", `/actions/runs/${big.runId}/artifacts?per_page=100`, rita, undefined, 200)).json.total_count, 50, "50 artifacts");
+    await api("GET", "/actions/artifacts?per_page=100", rita, undefined, 200);
+    // Reads over the big run.
+    await api("GET", `/actions/runs/${big.runId}`, rita, undefined, 200);
+    await api("GET", `/actions/runs/${big.runId}/jobs?per_page=100&page=3`, rita, undefined, 200);
+    await api("GET", "/actions/runs?per_page=100", rita, undefined, 200);
+    await api("GET", `/commits/${c1}/check-runs?per_page=100`, rita, undefined, 200);
+    await api("GET", `/commits/${c1}/check-suites`, rita, undefined, 200);
+    await api("GET", `/commits/${c1}/status`, rita, undefined, 200);
+    await api("GET", `/commits/${c1}/statuses?per_page=100`, rita, undefined, 200);
+    await api("GET", `/actions/runs/${big.runId}/logs`, rita, undefined, 422); // > LOG_ZIP_JOBS jobs: read per job
+    // The Actions pages over it, as a signed-in human reader: the gateway's and the web Worker's counts.
+    const hu = await ok("POST", "/api/users", { body: { login: `ci-hu-${stamp}` } });
+    await ok("PUT", `/api/repos/${R}/grants/${hu.name}`, { body: { role: "read" } });
+    const { session } = await ok("POST", "/api/session", { auth: null, body: { name: hu.name, token: hu.token } });
+    for (const page of [`/acceptance/${R}/actions`, `/acceptance/${R}/actions/runs/${big.runId}`, `/acceptance/${R}/actions/jobs/${ids[0]}`]) {
+      const r = await call("GET", page, { auth: null, headers: { cookie: `githost_session=${session}` } });
+      expect(r.status === 200, `${page} → ${r.status}`);
+      cost("GET", page, r);
+      cost("GET", page, r, "x-githost-web-subrequests");
+    }
+    // Cancel cascades to 256 jobs in progress; the runner reports them; then re-run every job.
+    await api("POST", `/actions/runs/${big.runId}/cancel`, alice, undefined, 202);
+    for (const id of ids) await internal("POST", J(id), { status: "completed", conclusion: "cancelled", completedAt: now(), steps: [] }, { status: 200 });
+    eq((await api("GET", `/actions/runs/${big.runId}`, rita, undefined, 200)).json.conclusion, "cancelled", "cancelled");
+    await api("POST", `/actions/runs/${big.runId}/rerun`, alice, undefined, 201);
+
+    // Every CI route seen so far, against its ceiling (the table in the program repo's
+    // projects/ci/notebooks/gateway.md says why each is fixed). A new route fails here until it's audited.
+    const table = [...costs].sort(([a], [b]) => a.localeCompare(b));
+    console.log(`ci subrequests (most seen per route):\n${table.map(([k, n]) => `  ${String(n).padStart(2)}  ${k}`).join("\n")}`);
+    for (const [k, n] of table) expect(k in CEILINGS && n <= CEILINGS[k], `${k}: ${n} subrequests, ceiling ${CEILINGS[k] ?? "none: audit the route"}`);
   });
 
   await check("ci: concurrency groups: one running, one pending, newer pending replaces older, cancel-in-progress, job groups, deadlock", async () => {
