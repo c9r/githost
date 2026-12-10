@@ -184,6 +184,8 @@ const wrangler = spawn(
     // Demo seeding only (scripts/ui-shots.mjs): lets PUT /api/dev/clock set the time (apps/gateway/src/devclock.ts).
     "--var", `DEV_CLOCK:${process.env.GITHOST_DEV_CLOCK === "1" ? "1" : "0"}`,
     "--var", `SUBREQUEST_BUDGET:${process.env.SUBREQUEST_BUDGET ?? "enforce"}`,
+    // Webhook retry delays (seconds, comma-separated); tests shorten them.
+    ...(process.env.HOOK_BACKOFF ? ["--var", `HOOK_BACKOFF:${process.env.HOOK_BACKOFF}`] : []),
   ],
   {
     cwd: join(root, "apps/gateway"),

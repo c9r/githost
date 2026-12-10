@@ -17,6 +17,14 @@ import { type SearchEnv, type SearchMessage, withCtx } from "./search/seam";
 export { Registry } from "./registry";
 export { Repo } from "./repo";
 export { Account } from "./accounts/account";
+export { Index } from "./events/index-do";
+export { Inbox } from "./events/inbox";
+import { notifyConsumer, notifyDeliverConsumer } from "./events/notify";
+import { deliveryConsumer, hooksConsumer } from "./hooks/deliver";
+import { indexConsumer, Q, router } from "./events/queue";
+import { ciConsumer } from "./ci/consumer";
+import { collabConsumer } from "./pulls/consumer";
+import type { QueueBody } from "./events/emit";
 export { Engine, EngineEgress } from "./container";
 export { Search } from "./search/do";
 export { Runner, RunnerEgress } from "./ci/runner";
@@ -142,17 +150,44 @@ async function route(req: Request, env: Env): Promise<Response> {
 }
 
 /** How src/budget.ts counts each binding; any other object binding counts every call. */
+// Queue producers are listed as services: every send and sendBatch counts one.
 const BINDINGS: Record<string, BindingKind> = {
   REGISTRY: "durable-object",
   REPO: "durable-object",
   ACCOUNT: "durable-object",
+  INDEX: "durable-object",
+  INBOX: "durable-object",
   ENGINE: "durable-object",
   RUNNER: "durable-object",
   SEARCH: "durable-object",
   PACKS: "r2",
   WEB: "service",
-  // A queue producer: every send is a subrequest.
+  EVENTS: "service",
+  INDEX_QUEUE: "service",
+  CI_QUEUE: "service",
+  COLLAB_QUEUE: "service",
+  NOTIFY_QUEUE: "service",
+  NOTIFY_DELIVER: "service",
+  HOOKS_QUEUE: "service",
+  HOOK_DELIVERIES: "service",
   SEARCH_INDEX: "service",
+};
+
+/** The search stream's consumer (src/search/consumer.ts) takes the router's `push` envelopes as they are. */
+const searchConsumer: Consumer = (batch, env) => consume(batch as unknown as MessageBatch<SearchMessage>, env as SearchEnv);
+
+/** Each queue's consumer (src/events/queue.ts). */
+type Consumer = (batch: MessageBatch<QueueBody>, env: Env) => Promise<void>;
+const CONSUMERS: Record<string, Consumer> = {
+  [Q.events]: router,
+  [Q.index]: indexConsumer,
+  [Q.ci]: ciConsumer,
+  [Q.collab]: collabConsumer,
+  [Q.notify]: notifyConsumer,
+  [Q.notifyDeliver]: notifyDeliverConsumer as unknown as Consumer,
+  [Q.hooks]: hooksConsumer,
+  [Q.hookDeliveries]: deliveryConsumer as unknown as Consumer,
+  [Q.search]: searchConsumer,
 };
 
 export default {
@@ -183,11 +218,24 @@ export default {
     out.headers.set("x-githost-subrequests", String(budget.used));
     return out;
   },
-  // The search queue's consumer (src/search/consumer.ts), under the same budget, enforced.
+
+  // Queue consumers run under the same counter as fetch, always enforced: their cost is fixed
+  // by construction (bounded batches), so a design that would grow fails here first.
   async queue(batch, rawEnv): Promise<void> {
+    const handler = CONSUMERS[batch.queue.replace(/-preview$/, "")];
+    if (!handler) {
+      console.error(`queue ${batch.queue}: no consumer`);
+      batch.retryAll({ delaySeconds: 60 });
+      return;
+    }
     const budget = newBudget("enforce");
-    budget.label = `queue ${batch.queue}`;
-    const env = budgeted(rawEnv, budget, BINDINGS) as SearchEnv;
-    await runWith(budget, () => consume(batch as MessageBatch<SearchMessage>, env));
+    budget.label = `queue ${batch.queue} (${batch.messages.length})`;
+    const env = budgeted(rawEnv, budget, BINDINGS);
+    try {
+      await runWith(budget, () => handler(batch as MessageBatch<QueueBody>, env));
+    } catch (e) {
+      console.error(`queue ${batch.queue}: ${(e as Error).message}${e instanceof SubrequestBudgetExceeded ? `: ${budget.log.join(", ")}` : ""}`);
+      throw e;
+    }
   },
-} satisfies ExportedHandler<Env, SearchMessage>;
+} satisfies ExportedHandler<Env, QueueBody>;

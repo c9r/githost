@@ -1,10 +1,10 @@
 import { engineFetch } from "./budget";
-import { enqueueIndex } from "./search/seam";
 import { importRoutes } from "./imports";
 // The JSON API for people and agents: docs/API.md.
-import { accountStub, type Env, json, publicOrigin, registry, repoStub, sha256Hex } from "./env";
+import { accountStub, type Env, indexStub, json, publicOrigin, registry, repoStub, sha256Hex } from "./env";
 import { matchesAny, normalizePattern, validPattern } from "./patterns";
-import type { EventQuery, Kind, Principal } from "./registry";
+import type { Kind, Principal } from "./registry";
+import type { EventQuery } from "./events/index-do";
 import { type Action, isRole, type Role, ROLES } from "./auth/actions";
 import { type Authenticated, type Authorized, authenticate, authorize, kindOf, legacyRole } from "./auth/authorize";
 import { SESSION_COOKIE } from "./auth/credentials";
@@ -288,14 +288,13 @@ async function repoRoutes(req: Request, env: Env, url: URL, name: string, rest: 
     const v = await body(req);
     if (v.visibility !== "private" && v.visibility !== "public") fail(400, "visibility must be private or public");
     if (c.ref.owner.toLowerCase() === ACCEPTANCE_ORG && v.visibility === "public") fail(422, "acceptance repositories are always private");
-    await c.stub.setVisibility(v.visibility as "private" | "public");
+    await c.stub.setVisibility(v.visibility as "private" | "public", actor(c));
     return json({ name: c.repo, full_name: c.ref.full, visibility: v.visibility });
   }
   if (a === "grants" && b && (m === "PUT" || m === "DELETE")) {
     need(c, "members:admin");
     if (m === "DELETE") {
-      await c.stub.removeCollaborator(b);
-      await registry(env).indexGrant(c.repo, b, null);
+      await c.stub.removeCollaborator(b, actor(c));
       return new Response(null, { status: 204 });
     }
     const v = await body(req);
@@ -303,8 +302,7 @@ async function repoRoutes(req: Request, env: Env, url: URL, name: string, rest: 
     const refs = v.refs === undefined || v.refs === null ? null : patterns(v.refs, "refs");
     const [acct] = await registry(env).accounts([b]);
     if (!acct || acct.type === "Organization") fail(404, "no such user or agent");
-    await c.stub.setCollaborator({ login: acct!.login, type: acct!.type, role, refs });
-    await registry(env).indexGrant(c.repo, acct!.login, legacyRole(role));
+    await c.stub.setCollaborator({ login: acct!.login, type: acct!.type, role, refs }, actor(c));
     return json({ name: acct!.login, role: legacyRole(role), permission: role, refs });
   }
   if (a === "teams" && b && !d && (m === "PUT" || m === "DELETE")) {
@@ -312,13 +310,13 @@ async function repoRoutes(req: Request, env: Env, url: URL, name: string, rest: 
     if (c.auth.policy!.ownerType !== "Organization") fail(422, "only organization repositories have team grants");
     if (!validTeamSlug(b)) fail(404, "no such team");
     const role = m === "DELETE" ? null : parseRole((await body(req)).role);
-    await c.stub.setTeamGrant(b, role);
+    await c.stub.setTeamGrant(b, role, actor(c));
     return role ? json({ slug: b, permission: role }) : new Response(null, { status: 204 });
   }
   if (a === "protected" && !b && m === "PUT") {
     need(c, "settings:write");
     const pats = patterns((await body(req)).patterns, "patterns");
-    await c.stub.setProtected(pats);
+    await c.stub.setProtected(pats, actor(c));
     return json({ patterns: pats });
   }
   if (a === "imports") {
@@ -547,8 +545,6 @@ async function merge(req: Request, c: Ctx, id: number): Promise<Response> {
   const res = await c.stub.merge(actor(c), id, { head: rv.head, old: tip ?? "0".repeat(40), merged, method });
   if (res.error === "stale") fail(409, "stale");
   if (res.error) fail(409, "review changed; approve the current revision");
-  // Search: a merge into the default branch moves it like a push does.
-  if (rv.target === s.head || !s.head) await enqueueIndex(c.env, c.repo);
   return json({ mergedOid: merged, method: method === "up-to-date" ? "fast-forward" : method, review: reviewOut(res.review!) });
 }
 
@@ -567,7 +563,7 @@ async function events(env: Env, url: URL, p: Principal, repo: string | null, age
     wait: intParam(q.get("wait"), 0, 30),
     last: q.get("last") ? intParam(q.get("last"), 0, 1000) || null : null,
   };
-  return json(await registry(env).events(p, fq));
+  return json(await indexStub(env).events({ name: p.name, admin: p.admin }, fq));
 }
 
 /** A page of a list keyed by name: `?after=<name>&limit=`, and a `Link: rel="next"` when full. */
@@ -664,7 +660,7 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
   if (parts[0] === "repos" && parts.length === 1) {
     if (m === "GET") {
       const limit = intParam(url.searchParams.get("limit"), PAGE, PAGE) || PAGE;
-      return namePage(url, await registry(env).repoPage(p, url.searchParams.get("after") ?? "", limit), limit);
+      return namePage(url, await indexStub(env).repoPage({ name: p.name, admin: p.admin }, url.searchParams.get("after") ?? "", limit), limit);
     }
     if (m === "POST") {
       const v = await body(req);
@@ -716,7 +712,8 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     const order = q.get("order") ?? "recent";
     if (order !== "recent" && order !== "waiting") fail(400, "order must be recent or waiting");
     return json(
-      await registry(env).reviewPage(p, {
+      await indexStub(env).reviewPage({ name: p.name, admin: p.admin }, {
+        kind: q.get("kind"),
         states: st && st !== "all" ? st.split(",") : null,
         repo: q.get("repo"),
         order: order as "recent" | "waiting",

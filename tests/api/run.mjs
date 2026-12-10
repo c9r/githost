@@ -13,6 +13,8 @@ import { ciChecks } from "./ci.mjs";
 import { collab } from "./collab.mjs";
 import { pullsEngine } from "./pulls-engine.mjs";
 import { v3Checks } from "./v3.mjs";
+import { createServer } from "node:http";
+import { createHmac } from "node:crypto";
 
 const PORT = Number(process.env.PORT || 8790);
 const TOKEN = process.env.ACCEPTANCE_TOKEN || "api-test-token";
@@ -67,13 +69,28 @@ async function ok(method, path, opts) {
   if (r.status >= 300) throw new Error(`${method} ${path} → ${r.status} ${r.text}`);
   return r.json;
 }
+// Cross-repository views (/api/events, /api/repos, /api/reviews) read the index, which queues
+// feed after the write returns: poll until it has caught up (MODEL.md §5; lag is reported).
+const lags = {};
+async function until(f, okf, what = "index") {
+  const t = Date.now();
+  for (;;) {
+    const v = await f();
+    if (okf(v)) {
+      (lags[what] ??= []).push(Date.now() - t);
+      return v;
+    }
+    if (Date.now() - t > 15_000) throw new Error(`${what}: not caught up after 15 s: ${JSON.stringify(v).slice(0, 300)}`);
+    await new Promise((r) => setTimeout(r, 25));
+  }
+}
 const basic = (a) => `Basic ${btoa(`${a.name}:${a.token}`)}`;
 const bearer = (a) => `Bearer ${a.token}`;
 const remote = (repo, a) => `http://${a.name}:${encodeURIComponent(a.token)}@127.0.0.1:${PORT}/${repo}.git`;
 
 async function serve() {
   const log = createWriteStream(join(tmp, "serve.log"));
-  const child = spawn("pnpm", ["acceptance:serve"], { cwd: root, env: { ...process.env, PORT: String(PORT), ACCEPTANCE_TOKEN: TOKEN }, stdio: ["ignore", "pipe", "pipe"], detached: true });
+  const child = spawn("pnpm", ["acceptance:serve"], { cwd: root, env: { ...process.env, PORT: String(PORT), ACCEPTANCE_TOKEN: TOKEN, HOOK_BACKOFF: "1,1,1,1,1" }, stdio: ["ignore", "pipe", "pipe"], detached: true });
   child.stderr.pipe(log);
   await new Promise((resolve, reject) => {
     const t = setTimeout(() => reject(new Error("no ready line")), 600_000);
@@ -135,7 +152,7 @@ async function main() {
   });
   await check("reader comments; feed shows it to the author", async () => {
     await ok("POST", `/api/repos/${R}/reviews/${rid}/comments`, { auth: bearer(rita), body: { body: "please add b", path: "a.txt", line: 2 } });
-    const f = await ok("GET", `/api/events?types=review.commented`, { auth: bearer(alice) });
+    const f = await until(() => ok("GET", `/api/events?types=review.commented`, { auth: bearer(alice) }), (f) => f.events.some((x) => x.repo === R));
     const e = f.events.find((x) => x.repo === R);
     expect(e && e.body === "please add b" && e.agent === rita.name && e.review === rid, `event ${JSON.stringify(f)}`);
   });
@@ -236,7 +253,8 @@ async function main() {
     eq([open.length, open[0].revision], [1, 2], "updated review");
   });
   await check("events: cursor pagination and long-poll", async () => {
-    const all = await ok("GET", `/api/repos/${R}/events?limit=1000`, { auth: bearer(rita) });
+    const want = ["ref.updated", "review.opened", "review.updated", "review.commented", "review.verdict", "review.merged"];
+    const all = await until(() => ok("GET", `/api/repos/${R}/events?limit=1000`, { auth: bearer(rita) }), (a) => want.every((t) => a.events.some((e) => e.type === t)));
     const types = new Set(all.events.map((e) => e.type));
     for (const t of ["ref.updated", "review.opened", "review.updated", "review.commented", "review.verdict", "review.merged"]) expect(types.has(t), `missing ${t}`);
     const page = await ok("GET", `/api/repos/${R}/events?limit=2`, { auth: bearer(rita) });
@@ -251,8 +269,66 @@ async function main() {
     const act = await ok("GET", `/api/agents/${rita.name}/activity`, { auth: bearer(alice) });
     expect(act.events.length && act.events.every((e) => e.agent === rita.name), "activity");
   });
+  await check("webhooks: ping, signed push, 5xx retried with the same delivery id, log, redeliver", async () => {
+    // A loopback receiver: answers 500 to the first push, 200 to everything else.
+    const got = [];
+    let failed = false;
+    const srv = createServer((req, res) => {
+      let body = "";
+      req.on("data", (c) => (body += c));
+      req.on("end", () => {
+        const fail = req.headers["x-github-event"] === "push" && !failed;
+        if (fail) failed = true;
+        got.push({ headers: req.headers, body, status: fail ? 500 : 200 });
+        res.writeHead(fail ? 500 : 200, { "content-type": "text/plain" });
+        res.end(fail ? "try later" : "ok");
+      });
+    });
+    await new Promise((r) => srv.listen(0, "127.0.0.1", r));
+    try {
+      const url = `http://127.0.0.1:${srv.address().port}/hook`;
+      const H = `/api/v3/repos/acceptance/${R}/hooks`;
+      eq((await call("GET", H, { auth: bearer(rita) })).status, 404, "reader can't see hooks");
+      // Hooks need admin on the repository (can("hooks:admin")), as on GitHub; alice is its writer.
+      const wst = (await call("POST", H, { auth: bearer(alice), body: { name: "web", config: { url } } })).status;
+      expect(wst === 403 || wst === 404, `writer can't add hooks: ${wst}`);
+      await ok("PUT", `/api/repos/${R}/grants/${alice.name}`, { body: { role: "admin" } });
+      const hook = await ok("POST", H, { auth: bearer(alice), body: { name: "web", events: ["push"], config: { url, content_type: "json", secret: "hush" } } });
+      const sig = (b) => "sha256=" + createHmac("sha256", "hush").update(b).digest("hex");
+      const waitFor = (f, what) => until(async () => got.filter(f), (xs) => xs.length > 0, what);
+      const [ping] = await waitFor((g) => g.headers["x-github-event"] === "ping", "ping delivery");
+      eq([ping.headers["x-hub-signature-256"], JSON.parse(ping.body).hook_id], [sig(ping.body), hook.id], "ping");
+      const t0 = Date.now();
+      await git(work, "push", "-q", remote(R, alice), "HEAD:refs/heads/hooked");
+      const pushes = await until(async () => got.filter((g) => g.headers["x-github-event"] === "push"), (xs) => xs.length >= 2, "push retried");
+      const [first, second] = pushes;
+      const p = JSON.parse(second.body);
+      eq([first.status, second.status, first.headers["x-github-delivery"] === second.headers["x-github-delivery"]], [500, 200, true], "retried with the same id");
+      eq([p.ref, p.created, p.sender.login, p.repository.full_name, second.headers["x-hub-signature-256"]], ["refs/heads/hooked", true, alice.name, `acceptance/${R}`, sig(second.body)], "push payload");
+      console.log(`INFO webhook: push to first delivery ${pushes[0] && Date.now() - t0} ms (incl. 1 s retry)`);
+      // The receiver answers before the attempt is recorded: poll the log until it has it.
+      const log = await until(() => ok("GET", `${H}/${hook.id}/deliveries`, { auth: bearer(alice) }), (l) => l.length >= 3, "delivery logged");
+      eq(log.slice(0, 3).map((d) => [d.event, d.status_code]), [["push", 200], ["push", 500], ["ping", 200]], "delivery log");
+      await ok("POST", `${H}/${hook.id}/deliveries/${log[0].id}/attempts`, { auth: bearer(alice) });
+      await until(async () => got.filter((g) => g.headers["x-github-event"] === "push"), (xs) => xs.length >= 3, "redelivery");
+      const again = await until(() => ok("GET", `${H}/${hook.id}/deliveries`, { auth: bearer(alice) }), (l) => l[0].redelivery === true, "redelivery logged");
+      eq([again[0].guid, again[0].status_code], [log[0].guid, 200], "redelivered");
+    } finally {
+      srv.close();
+      await call("PUT", `/api/repos/${R}/grants/${alice.name}`, { body: { role: "write" } });
+    }
+  });
+  await check("notifications: the review author's inbox has the reader's comment; mark read", async () => {
+    const list = await until(() => ok("GET", "/api/v3/notifications", { auth: bearer(alice) }), (l) => l.some((t) => t.repository.full_name === `acceptance/${R}`), "inbox");
+    const t = list.find((t) => t.repository.full_name === `acceptance/${R}`);
+    eq([["author", "comment"].includes(t.reason), t.unread, t.subject.type], [true, true, "PullRequest"], `thread (reason ${t.reason})`);
+    const n = (await ok("GET", "/api/v3/notifications/count", { auth: bearer(alice) })).unread;
+    expect(n >= 1, `count ${n}`);
+    eq((await call("PATCH", `/api/v3/notifications/threads/${t.id}`, { auth: bearer(alice) })).status, 205, "mark read");
+    eq((await ok("GET", "/api/v3/notifications/count", { auth: bearer(alice) })).unread, n - 1, "count after read");
+  });
   await check("repos and agents listings", async () => {
-    const rs = await ok("GET", "/api/repos", { auth: bearer(bob) });
+    const rs = await until(() => ok("GET", "/api/repos", { auth: bearer(bob) }), (rs) => rs[0]?.defaultBranch === "refs/heads/main");
     eq([rs[0].name, rs[0].role, rs[0].defaultBranch], [R, "writer", "refs/heads/main"], "repos");
     const ags = await ok("GET", "/api/agents", { auth: bearer(rita) });
     for (const a of [alice, bob, rita]) expect(ags.some((x) => x.name === a.name), `agents has ${a.name}`);
@@ -420,7 +496,10 @@ async function main() {
       await git(w, "push", "-q", remote(name, alice), "HEAD~1:refs/heads/main");
       await git(w, "push", "-q", "-o", `title=Scale ${i}`, remote(name, others[i % 20]), "HEAD:refs/for/main");
     }
-    const rs = await ok("GET", "/api/repos", { auth: bearer(rita) });
+    const rs = await until(
+      () => ok("GET", "/api/repos", { auth: bearer(rita) }),
+      (rs) => rs.filter((r) => r.name.startsWith(`scale-${R}`) && r.openReviews === 1 && r.refs === 1).length === N,
+    );
     expect(rs.filter((r) => r.name.startsWith(`scale-${R}`)).length === N, `rita sees ${rs.length} repos`);
     const one = rs.find((r) => r.name === `scale-${R}-07`);
     eq([one.defaultBranch, one.refs, one.openReviews, one.lastPush?.agent], ["refs/heads/main", 1, 1, alice.name], "indexed summary");
@@ -431,6 +510,7 @@ async function main() {
     }
     for (const [path] of views(hana)) await cost(path, bearer(hana));
     // The review index pages with a cursor, capped.
+    await until(() => ok("GET", `/api/reviews?state=open&repo=scale-${R}-${N - 1}`, { auth: bearer(rita) }), (p) => p.reviews.length === 1);
     let seen = 0;
     let after = "";
     for (let i = 0; i < 20; i++) {
@@ -560,6 +640,10 @@ async function main() {
 
   if (server) process.kill(-server.pid, "SIGTERM");
   rmSync(tmp, { recursive: true, force: true });
+  for (const [what, xs] of Object.entries(lags)) {
+    xs.sort((a, b) => a - b);
+    console.log(`lag ${what} (ms, write returned → visible): n=${xs.length} median=${xs[xs.length >> 1]} max=${xs[xs.length - 1]}`);
+  }
   console.log(failures ? `${failures} failed` : "all passed");
   process.exit(failures ? 1 : 0);
 }
