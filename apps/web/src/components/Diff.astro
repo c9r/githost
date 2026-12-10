@@ -11,7 +11,7 @@ const adds = files.reduce((s, f) => s + f.additions, 0);
 const dels = files.reduce((s, f) => s + f.deletions, 0);
 const notesFor = (path: string, line: number | null) => (line === null ? [] : comments.filter((c) => c.path === path && c.line === line));
 const fileNotes = (path: string) => comments.filter((c) => c.path === path && c.line === null);
-const status = { added: "added", modified: "modified", deleted: "deleted", renamed: "renamed" } as const;
+const status = { added: "added", modified: "modified", deleted: "deleted", renamed: "renamed", copied: "copied" } as const;
 ---
 <div class="stack">
   <p class="muted small">{plural(files.length, "file")} changed, <span class="adds">{adds}<span class="sr-only"> lines added</span></span> <span aria-hidden="true">+</span> / <span class="dels">{dels}<span class="sr-only"> lines removed</span></span> <span aria-hidden="true">−</span></p>

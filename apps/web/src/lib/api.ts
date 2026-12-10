@@ -67,13 +67,38 @@ export interface Commit {
 export interface DiffFile {
   path: string;
   oldPath: string | null;
-  status: "added" | "modified" | "deleted" | "renamed";
+  status: "added" | "modified" | "deleted" | "renamed" | "copied";
   additions: number;
   deletions: number;
   binary: boolean;
   patch: string | null;
 }
 export interface CommitDetail extends Commit { files: DiffFile[] }
+/** History by path: one page, and the cursor for the next (from the Link header). */
+export interface HistoryPage { commits: Commit[]; next: string | null }
+export interface Blame {
+  ref: string;
+  commit: string;
+  path: string;
+  lines: number;
+  ranges: { start: number; lines: number; commit: string; origStart: number; origPath: string }[];
+  commits: Record<string, Commit & { pushedBy?: undefined }>;
+}
+export interface Compare {
+  base: string;
+  head: string;
+  baseRef: string;
+  headRef: string;
+  mergeBase: string | null;
+  status: "identical" | "ahead" | "behind" | "diverged";
+  aheadBy: number;
+  behindBy: number;
+  totalCommits: number;
+  commits: Commit[];
+  files: DiffFile[] | null;
+  filesTruncated: boolean;
+  totalFiles: number | null;
+}
 export interface TreeEntry {
   name: string;
   path: string;
@@ -480,8 +505,14 @@ export function api(session?: string | null, budget?: Budget) {
     /** Reviews across every repository the caller reads: one page (limit ≤ 100), `cursor` for the next. */
     reviewIndex: (q: { state?: string; order?: "recent" | "waiting"; limit?: number; after?: string; repo?: string } = {}) =>
       call<ReviewPage>("GET", "/reviews", q),
-    compare: (r: string, q: { base: string; head: string }) =>
-      call<{ base: string; head: string; mergeBase: string | null; files: DiffFile[] }>("GET", `${repo(r)}/compare`, q),
+    compare: (r: string, q: { base: string; head: string; page?: number }) => call<Compare>("GET", `${repo(r)}/compare`, q),
+    /** History of a file or directory; `next` is the cursor for the following page. */
+    history: async (r: string, q: { ref?: string; path: string; limit?: number; cursor?: string }): Promise<HistoryPage> => {
+      const { data, headers } = await send<Commit[]>("GET", `${repo(r)}/commits`, q);
+      const link = /<([^>]+)>;\s*rel="next"/.exec(headers.get("link") ?? "")?.[1];
+      return { commits: data, next: link ? new URL(link, "http://x").searchParams.get("cursor") : null };
+    },
+    blame: (r: string, q: { ref?: string; path: string; ranges?: string }) => call<Blame>("GET", `${repo(r)}/blame`, q),
     review: (r: string, id: string) => call<ReviewDetail>("GET", `${repo(r)}/reviews/${seg(id)}`),
     comment: (r: string, id: string, c: { body: string; path?: string; line?: number }) =>
       call<Comment>("POST", `${repo(r)}/reviews/${seg(id)}/comments`, undefined, c),

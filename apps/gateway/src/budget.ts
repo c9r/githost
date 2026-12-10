@@ -67,7 +67,10 @@ export async function engineFetch(env: object, url: string, init?: RequestInit):
   const ns = (env as { ENGINE?: DurableObjectNamespace }).ENGINE;
   let res: Response;
   if (ns) {
-    const repo = /^\/repos\/([^/]+)\//.exec(new URL(url).pathname)?.[1] ?? "default";
+    // The instance for the repository: in the path (`/repos/<repo>/…`), or for `/engine/<area>/…`
+    // calls, whose body names it, in the `x-githost-repo` header.
+    const repo =
+      /^\/repos\/([^/]+)\//.exec(new URL(url).pathname)?.[1] ?? new Headers(init?.headers).get("x-githost-repo") ?? "default";
     res = await ns.get(ns.idFromName(repo)).fetch(new Request(url, init));
   } else {
     const b = budgets.get(env) ?? als.getStore();
