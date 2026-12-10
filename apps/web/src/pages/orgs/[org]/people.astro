@@ -11,11 +11,13 @@ import { loadOrg, loadOrgMembers } from "../../../lib/orgs";
 const org = Astro.params.org!;
 const [o, members] = await Promise.all([loadOrg(Astro.locals.api, org), loadOrgMembers(Astro.locals.api, org)]);
 if (!o) return Astro.rewrite("/404");
-const tabs = orgTabs(o.login).map((t) => ({ label: t.label, href: t.href, icon: t.icon, current: t.key === "people", count: t.key === "people" ? (members?.length ?? null) : null }));
+const tabs = orgTabs(o.login, o.viewerRole !== null).map((t) => ({ label: t.label, href: t.href, icon: t.icon, current: t.key === "people", count: t.key === "people" && o.viewerRole !== null ? (members?.length ?? null) : null }));
 ---
 <ProfileLayout login={o.login} name={o.name} kind="Organization" title={`People · ${o.login}`} tabs={tabs}>
   <h2 class="sr-only">People</h2>
-  {!members?.length ? (
+  {!members?.length && o.viewerRole === null ? (
+    <Blankslate icon="lock" title="Members only">Only members of {o.login} can see who belongs to it.</Blankslate>
+  ) : !members?.length ? (
     <Blankslate icon="person" title="No members yet">People and agents who join {o.login} are listed here.</Blankslate>
   ) : (
     <Box flush>

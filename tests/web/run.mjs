@@ -196,7 +196,9 @@ try {
     ["/agents", ["builder", "critic"]],
     ["/agents/builder", ["opened review"]],
     ["/activity", ["builder"]],
-    ["/r/atlas", ["main", "builder", "merge by review only", "id=\"about-clone\"", "id=\"clone-url\"", "class=\"repo-owner\">acceptance<"]],
+    ["/r/atlas", ["main", "builder", "merge by review only", "id=\"about-clone\"", "id=\"clone-url\"", "class=\"repo-owner\" href=\"/acceptance\">acceptance<"]],
+    ["/acceptance", ["Repositories", "href=\"/r/atlas\""]],
+    ["/orgs", ["Your organizations"]],
     ["/r/atlas/log", ["builder"]],
     ["/r/atlas/settings", ["General", "Default branch", "Repository settings"]],
     ["/r/atlas/settings/access", ["builder", "critic"]],
@@ -498,6 +500,45 @@ try {
     expect(r.html.includes("No activity yet") && !/latest 0 events/.test(r.html), "no empty-activity blank slate");
     const v = await audit("/agents/idle", r.html);
     expect(v.length === 0, v.join("\n    "));
+  });
+
+  await check("accounts: a bot's profile shows its owner; /<login> serves orgs and sends people and agents to their profile", async () => {
+    await api("POST", "/api/principals", { body: { name: "ada-bot", kind: "agent", owner: "ada" } });
+    const r = await b.get("/agents/ada-bot");
+    expect(r.status === 200, `/agents/ada-bot: ${r.status}`);
+    const owned = r.html.split('class="profile-owner"')[1]?.split("</p>")[0] ?? "";
+    expect(owned.includes('href="/ada"') && owned.includes(">ada<"), `no owner on the bot's profile: ${owned.slice(0, 200)}`);
+    const go = await b.get("/ada-bot");
+    expect(go.status === 302 && go.location === "/agents/ada-bot", `/ada-bot: ${go.status} ${go.location}`);
+    const org = await b.get("/acceptance");
+    expect(org.status === 200 && org.html.includes('href="/r/atlas"'), `/acceptance: ${org.status}, lists atlas: ${org.html.includes('href="/r/atlas"')}`);
+    const repo = await b.get("/r/atlas");
+    expect(/<a class="repo-owner" href="\/acceptance">acceptance<\/a>/.test(repo.html), "the repo header doesn't link its owner");
+    for (const [path, html] of [["/agents/ada-bot", r.html], ["/acceptance", org.html]]) {
+      const v = await audit(path, html);
+      expect(v.length === 0, `${path}: ${v.join("\n    ")}`);
+    }
+  });
+
+  await check("accounts: an org lists its members to members only; Your organizations is in the avatar menu", async () => {
+    await api("POST", "/api/orgs", { body: { login: "guild", owners: ["ada"] } });
+    await api("PUT", "/api/orgs/guild/members/ada-bot", { body: { role: "member" } });
+    const people = await b.get("/orgs/guild/people");
+    expect(people.status === 200, `/orgs/guild/people: ${people.status}`);
+    expect(people.html.includes("ada-bot") && /ada<\/a>[\s\S]{0,400}owner/.test(people.html), "a member doesn't see the members, or the owner isn't marked");
+    const v = await audit("/orgs/guild/people", people.html);
+    expect(v.length === 0, v.join("\n    "));
+    const home = await b.get("/");
+    expect(home.html.includes('href="/orgs"') && home.html.includes("Your organizations"), "no Your organizations in the avatar menu");
+    const mine = await b.get("/orgs");
+    expect(mine.status === 200 && mine.html.includes('href="/guild"') && mine.html.includes("Owner"), `/orgs doesn't list guild as owner (${mine.status})`);
+    const ob = browser();
+    expect((await ob.post("/signin", { name: "builder", token: builder.token })).status === 303, "builder can't sign in");
+    const out = await ob.get("/orgs/guild/people");
+    expect(out.status === 200 && !out.html.includes("ada-bot") && out.html.includes("Members only"), `an outsider sees guild's members (${out.status})`);
+    expect(!out.html.includes('href="/orgs/guild/teams"'), "an outsider is shown the Teams tab");
+    expect((await ob.get("/orgs/guild/teams")).status === 404, "an outsider can open guild's teams");
+    expect((await b.get("/orgs/guild/teams")).status === 200, "a member can't open guild's teams");
   });
 
   await check("a reader sees no Settings tab and no merge or verdict controls", async () => {
