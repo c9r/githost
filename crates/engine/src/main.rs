@@ -18,6 +18,7 @@ use std::thread;
 
 mod api;
 mod merge;
+mod review;
 
 use gix::ObjectId;
 use gix::objs::{Exists, Find, FindExt, Kind};
