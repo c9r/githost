@@ -3,25 +3,32 @@ import Pagination from "../../../components/Pagination.astro";
 import PageHeader from "../../../components/PageHeader.astro";
 import CommitTable from "../../../components/CommitTable.astro";
 import Layout from "../../../layouts/Layout.astro";
-import { commitsPath, refName } from "../../../lib/format";
+import { commitsPath, refName, treePath } from "../../../lib/format";
 import { load } from "../../../lib/page";
 import { ApiError } from "../../../lib/api";
 
 const name = Astro.params.repo!;
 const ref = Astro.url.searchParams.get("ref") ?? undefined;
 const after = Astro.url.searchParams.get("after") ?? undefined;
+// History of a file or directory: pages follow the API's cursor (bounded walks).
+const path = (Astro.url.searchParams.get("path") ?? "").replace(/^\/+|\/+$/g, "") || undefined;
+const cursor = Astro.url.searchParams.get("cursor") ?? undefined;
 const PAGE = 50;
 // An empty repository has no default branch to list: show the empty state, not a 404.
 const data = await load(Astro, () => Promise.all([
   Astro.locals.api.refs(name),
   Astro.locals.api.repo(name),
-  Astro.locals.api.commits(name, { ref, after, limit: PAGE }).catch((e) => {
-    if (!ref && e instanceof ApiError && e.status === 404) return [];
+  (path
+    ? Astro.locals.api.history(name, { ref, path, cursor, limit: PAGE })
+    : Astro.locals.api.commits(name, { ref, after, limit: PAGE }).then((commits) => ({ commits, next: null as string | null }))
+  ).catch((e) => {
+    if (!ref && e instanceof ApiError && e.status === 404) return { commits: [], next: null };
     throw e;
   }),
 ]));
 if (data instanceof Response) return data;
-const [refs, repo, commits] = data;
+const [refs, repo, page] = data;
+const commits = page.commits;
 // Each commit's checks, rolled up (one call; none shown if it fails).
 const checks = await Astro.locals.api.ci.commitStates(name, commits.map((c) => c.oid)).catch(() => null);
 // The ref the history shows: the one asked for, else the default branch (so the picker marks it).
@@ -29,13 +36,17 @@ const current = ref ?? (repo.defaultBranch ? `refs/heads/${refName(repo.defaultB
 const isCurrent = (full: string) => !!current && (full === current || refName(full) === current || full === `refs/heads/${current}`);
 const branches = refs.filter((r) => r.name.startsWith("refs/heads/") || r.name.startsWith("refs/tags/"));
 const shown = ref ? refName(ref) : repo.defaultBranch ? refName(repo.defaultBranch) : "the default branch";
-const next = commits.length === PAGE ? commitsPath(name, { ref, after: commits.at(-1)!.oid }) : null;
+const next = path
+  ? page.next ? commitsPath(name, { ref, path, cursor: page.next }) : null
+  : commits.length === PAGE ? commitsPath(name, { ref, after: commits.at(-1)!.oid }) : null;
+const paged = !!(after || cursor);
 ---
-<Layout title={`Commits · ${name}`} repo={{ name, tab: "code", code: "commits" }}>
-  <PageHeader title="Commits"><Fragment slot="description">on {shown}</Fragment></PageHeader>
+<Layout title={`${path ? `History of ${path}` : "Commits"} · ${name}`} repo={{ name, tab: "code", code: "commits" }}>
+  <PageHeader title={path ? `History of ${path}` : "Commits"}><Fragment slot="description">on {shown}{path && <> · <a href={commitsPath(name, { ref })}>all commits</a> · <a href={treePath(name, ref ?? "", path)}>browse</a></>}</Fragment></PageHeader>
   <div class="stack">
     {branches.length > 0 && (
       <form method="get" class="row refpick">
+        {path && <input type="hidden" name="path" value={path} />}
         <label for="ref">Branch or tag</label>
         <select id="ref" name="ref">
           {branches.map((b) => <option value={b.name} selected={isCurrent(b.name)}>{refName(b.name)}</option>)}
@@ -43,8 +54,8 @@ const next = commits.length === PAGE ? commitsPath(name, { ref, after: commits.a
         <button class="btn" type="submit">Show history</button>
       </form>
     )}
-    {commits.length === 0 ? <p class="empty">{branches.length === 0 ? "No commits yet: nothing has been pushed to this repository." : `No commits${after ? " after this point" : ""}.`}</p> : <CommitTable repo={name} commits={commits} checks={checks} caption={`History of ${shown}, newest first`} />}
-    <Pagination label="Commit pages" newest={after ? commitsPath(name, { ref }) : undefined} older={next ?? undefined} />
+    {commits.length === 0 ? <p class="empty">{branches.length === 0 ? "No commits yet: nothing has been pushed to this repository." : path && next ? "No changes to this path in this stretch of history; look further back." : `No commits${path ? ` change ${path}` : ""}${paged ? " after this point" : ""}.`}</p> : <CommitTable repo={name} commits={commits} checks={checks} caption={path ? `Commits that changed ${path} on ${shown}, newest first` : `History of ${shown}, newest first`} />}
+    <Pagination label="Commit pages" newest={paged ? commitsPath(name, { ref, path }) : undefined} older={next ?? undefined} />
   </div>
 </Layout>
 <style>

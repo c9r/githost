@@ -109,10 +109,12 @@ export const activityPath = () => "/activity";
 /** Target: `/<owner>/<repo>/commit/<sha>`. */
 export const commitPath = (repo: string, oid: string) => `${repoPath(repo)}/commit/${oid}`;
 /** Target: `/<owner>/<repo>/commits/<ref>`. */
-export function commitsPath(repo: string, q: { ref?: string | null; after?: string | null } = {}): string {
+export function commitsPath(repo: string, q: { ref?: string | null; after?: string | null; path?: string | null; cursor?: string | null } = {}): string {
   const p = new URLSearchParams();
   if (q.ref) p.set("ref", q.ref);
+  if (q.path) p.set("path", q.path);
   if (q.after) p.set("after", q.after);
+  if (q.cursor) p.set("cursor", q.cursor);
   const s = p.toString();
   return `${repoPath(repo)}/commits${s ? `?${s}` : ""}`;
 }
@@ -221,4 +223,24 @@ export function middleRef(name: string, max = 28): string {
   const keep = max - 1;
   const head = Math.ceil(keep / 2);
   return `${name.slice(0, head)}…${name.slice(name.length - (keep - head))}`;
+}
+/** Target: `/<owner>/<repo>/blame/<ref>/<path>`. */
+export function blamePath(repo: string, ref: string, path: string): string {
+  return `${repoPath(repo)}/blame?${new URLSearchParams({ ref, path })}`;
+}
+/** Target: `/<owner>/<repo>/compare/<base>...<head>`. */
+export function comparePath(repo: string, base?: string | null, head?: string | null): string {
+  const q = new URLSearchParams();
+  if (base) q.set("base", base);
+  if (head) q.set("head", head);
+  const s = q.toString();
+  return `${repoPath(repo)}/compare${s ? `?${s}` : ""}`;
+}
+/** A download of the tree at `ref` (the gateway streams it; the session cookie authenticates). */
+export function archivePath(repo: string, ref: string, format: "tar.gz" | "zip"): string {
+  return `/api/repos/${seg(repo)}/archive/${seg(ref)}.${format}`;
+}
+/** The raw bytes of a file at `ref`. */
+export function rawPath(repo: string, ref: string, path: string): string {
+  return `/api/repos/${seg(repo)}/raw?${new URLSearchParams({ ref, path })}`;
 }

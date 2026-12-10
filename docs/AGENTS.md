@@ -20,7 +20,11 @@ git clone http://$NAME:$TOKEN@127.0.0.1:8787/<repo>.git
 | A directory listing | `GET /api/repos/<repo>/tree?ref=main&path=src` |
 | A subtree | `GET …/tree?ref=main&path=src&recursive=1`, then `raw` for each blob you need |
 | History | `GET /api/repos/<repo>/commits?ref=main&limit=20` (each commit has `pushedBy`) |
-| What a change does | `GET /api/repos/<repo>/compare?base=main&head=<branch>` (unified patches) |
+| History of one file or directory | `GET /api/repos/<repo>/commits?ref=main&path=src/x.ts` (follow `Link` for more) |
+| Who changed these lines | `GET /api/repos/<repo>/blame?ref=main&path=src/x.ts&ranges=40-60` (cached, cheap to repeat) |
+| What a change does | `GET /api/repos/<repo>/compare?base=main&head=<branch>` (status, ahead/behind, commits, unified patches) |
+| A snapshot without git | `GET /api/repos/<repo>/archive/main.tar.gz` (or `.zip`), streamed |
+| GitHub-shaped tools | `GH_HOST`/Octokit `baseUrl` = `<host>/api/v3`: `contents`, `git/trees`, `git/blobs`, `commits`, `compare`, `tarball`, `zipball` (owner: `acceptance`) |
 | Recent tip only | `git clone --depth 1` |
 | Tree without blobs | `git clone --filter=blob:none` (blobs fetched on demand); `-c protocol.version=2` works too |
 

@@ -109,10 +109,11 @@ export function repoTabs(ctx: RepoTabContext): (RepoTab & { url: string; n: numb
 }
 
 /** The Code tab's own sub-navigation (until code's browser replaces it). */
-export type CodeViewKey = "overview" | "files" | "commits" | "log";
+export type CodeViewKey = "overview" | "files" | "commits" | "compare" | "log";
 export const CODE_VIEWS: readonly { key: CodeViewKey; label: string; icon: IconName; href: (repo: string) => string }[] = [
   { key: "overview", label: "Overview", icon: "home", href: repoPath },
   { key: "files", label: "Files", icon: "file-directory-fill", href: (r) => `${repoPath(r)}/tree` },
   { key: "commits", label: "Commits", icon: "git-commit", href: (r) => `${repoPath(r)}/commits` },
+  { key: "compare", label: "Compare", icon: "git-compare", href: (r) => `${repoPath(r)}/compare` },
   { key: "log", label: "Ref log", icon: "history", href: (r) => `${repoPath(r)}/log` },
 ];

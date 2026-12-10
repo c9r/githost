@@ -1,0 +1,344 @@
+// GitHub v3-shaped code endpoints (docs/API.md, "GitHub-shaped API: code"): contents, git trees
+// and blobs, commits (history by path, Link-paginated), a commit, compare, tarball and zipball.
+// Mounted by platform's /api/v3 router (api/v3.ts, through `codeRoutes()`). Each request: authorize()
+// (at most 3 DO calls, in parallel) + Repo 1 (state) + engine 1, plus Repo 1 (pushedBy) where
+// commits are listed, plus R2 1 for archives.
+import { publicOrigin } from "../env";
+import { ghFail as v3fail } from "../api/v3";
+import { type Route, type V3Ctx, v3json } from "../v3mount";
+
+const V3_BASE = "/api/v3";
+import { type ArchiveFormat, archiveResponse } from "./archive";
+import { codeEngine, codeJson, EngineError, type RepoState, resolveRef, shortRef } from "./engine";
+import { type Commit, parseRanges, withPushedBy } from "./routes";
+
+const HEX40 = /^[0-9a-f]{40}$/;
+
+type Sig = { name: string; email: string; at: number };
+type EngineCommit = Commit & { author: Sig; committer: Sig; tree: string };
+type EngineFile = {
+  path: string;
+  oldPath: string | null;
+  status: string;
+  additions: number;
+  deletions: number;
+  changes: number;
+  binary: boolean;
+  patch: string | null;
+  sha: string;
+};
+
+const iso = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
+
+function links(c: V3Ctx) {
+  const origin = publicOrigin(c.env, c.url);
+  return {
+    api: `${origin}${V3_BASE}/repos/${c.repo.full}`,
+    html: `${origin}/r/${c.repo.handle.split("/").map(encodeURIComponent).join("/")}`,
+  };
+}
+
+async function engineCall<T>(c: V3Ctx, s: RepoState, action: string, payload: Record<string, unknown>): Promise<T> {
+  try {
+    return await codeJson<T>(c.env, c.repo.key, action, s.packs, payload);
+  } catch (e) {
+    if (e instanceof EngineError) return v3fail(e.status === 404 ? 404 : e.status >= 500 ? 502 : 422, e.status === 404 ? "Not Found" : e.message);
+    throw e;
+  }
+}
+
+function resolve(s: RepoState, ref: string | null): { ref: string; oid: string } {
+  if (!ref && !s.head) return v3fail(409, "Git Repository is empty.");
+  return resolveRef(s, ref || null) ?? v3fail(404, `No commit found for the ref ${ref}`);
+}
+
+function commitOut(c: V3Ctx, x: EngineCommit & { pushedBy?: unknown }) {
+  const l = links(c);
+  const person = (p: Sig) => ({ name: p.name, email: p.email, date: iso(p.at) });
+  return {
+    sha: x.oid,
+    node_id: x.oid,
+    commit: {
+      author: person(x.author),
+      committer: person(x.committer),
+      message: x.message.replace(/\n$/, ""),
+      tree: { sha: x.tree, url: `${l.api}/git/trees/${x.tree}` },
+      url: `${l.api}/git/commits/${x.oid}`,
+      comment_count: 0,
+      verification: { verified: false, reason: "unsigned", signature: null, payload: null, verified_at: null },
+    },
+    url: `${l.api}/commits/${x.oid}`,
+    html_url: `${l.html}/commit/${x.oid}`,
+    comments_url: `${l.api}/commits/${x.oid}/comments`,
+    author: null,
+    committer: null,
+    parents: x.parents.map((p) => ({ sha: p, url: `${l.api}/commits/${p}`, html_url: `${l.html}/commit/${p}` })),
+    // Ours: who pushed it (the authenticated principal), beside who authored it.
+    pushed_by: x.pushedBy ?? null,
+  };
+}
+
+/** Engine commits (no tree field after withPushedBy) keep their tree: attribute separately. */
+async function commitsOut(c: V3Ctx, commits: EngineCommit[]) {
+  const by = await withPushedBy(c, commits);
+  return commits.map((x, i) => commitOut(c, { ...x, pushedBy: by[i].pushedBy }));
+}
+
+function fileOut(c: V3Ctx, head: string, f: EngineFile) {
+  const l = links(c);
+  const p = encodeURIComponent(f.path).replace(/%2F/g, "/");
+  return {
+    sha: f.sha,
+    filename: f.path,
+    status: f.status === "deleted" ? "removed" : f.status,
+    additions: f.additions,
+    deletions: f.deletions,
+    changes: f.changes,
+    blob_url: `${l.html}/blob?ref=${head}&path=${encodeURIComponent(f.path)}`,
+    raw_url: `${origin(c)}/api/repos/${encodeURIComponent(c.repo.handle)}/raw?ref=${head}&path=${encodeURIComponent(f.path)}`,
+    contents_url: `${l.api}/contents/${p}?ref=${head}`,
+    ...(f.patch !== null ? { patch: f.patch } : {}),
+    ...(f.oldPath ? { previous_filename: f.oldPath } : {}),
+  };
+}
+const origin = (c: V3Ctx) => publicOrigin(c.env, c.url);
+
+function contentEntry(c: V3Ctx, ref: string, e: { name: string; path: string; type: string; oid: string; size: number | null; mode?: string }) {
+  const l = links(c);
+  const type = e.type === "tree" ? "dir" : e.type === "commit" ? "submodule" : e.mode === "120000" ? "symlink" : "file";
+  const p = encodeURIComponent(e.path).replace(/%2F/g, "/");
+  const self = `${l.api}/contents/${p}?ref=${encodeURIComponent(ref)}`;
+  const git = `${l.api}/git/${type === "dir" ? "trees" : "blobs"}/${e.oid}`;
+  const html = `${l.html}/${type === "dir" ? "tree" : "blob"}?ref=${encodeURIComponent(ref)}&path=${encodeURIComponent(e.path)}`;
+  const download = type === "file" || type === "symlink" ? `${origin(c)}/api/repos/${encodeURIComponent(c.repo.handle)}/raw?ref=${encodeURIComponent(ref)}&path=${encodeURIComponent(e.path)}` : null;
+  return {
+    type,
+    size: type === "dir" || type === "submodule" ? 0 : (e.size ?? 0),
+    name: e.name,
+    path: e.path,
+    sha: e.oid,
+    url: self,
+    git_url: type === "submodule" ? null : git,
+    html_url: html,
+    download_url: download,
+    _links: { self, git: type === "submodule" ? null : git, html },
+  };
+}
+
+const wantsRaw = (req: Request) => /application\/vnd\.github(\.v3)?\.raw/.test(req.headers.get("accept") ?? "");
+
+/** `?per_page` (≤100, default 30) and `?page` (1-based). */
+function paging(url: URL) {
+  const n = (k: string, d: number) => {
+    const v = url.searchParams.get(k);
+    const x = v === null ? d : Number(v);
+    return Number.isInteger(x) && x > 0 ? x : v3fail(422, `${k} must be a positive integer`);
+  };
+  return { perPage: Math.min(n("per_page", 30), 100), page: n("page", 1) };
+}
+
+async function contents(c: V3Ctx): Promise<Response> {
+  const s = await c.stub.state();
+  const r = resolve(s, c.url.searchParams.get("ref"));
+  const path = c.params.path.replace(/^\/+|\/+$/g, "");
+  if (wantsRaw(c.req) && path) {
+    const res = await codeEngine(c.env, c.repo.key, "blob", s.packs, { commit: r.oid, path });
+    if (res.ok) {
+      const oid = res.headers.get("x-githost-oid") ?? "";
+      return new Response(res.body, { headers: { "content-type": "application/vnd.github.raw; charset=utf-8", etag: `"${oid}"` } });
+    }
+    await res.body?.cancel();
+    if (res.status !== 404) v3fail(502, "engine error");
+    // Not a file: a directory answers with its listing, as GitHub does.
+  }
+  const v = await engineCall<{
+    type: string;
+    name: string;
+    path: string;
+    oid: string;
+    mode?: string;
+    size?: number;
+    content?: string;
+    target?: string;
+    entries?: { name: string; path: string; type: string; oid: string; size: number | null; mode: string }[];
+  }>(c, s, "contents", { commit: r.oid, path });
+  if (v.type === "dir") return v3json(v.entries!.map((e) => contentEntry(c, r.ref, e)));
+  const base = contentEntry(c, r.ref, { name: v.name, path: v.path, type: v.type === "submodule" ? "commit" : "blob", oid: v.oid, size: v.size ?? 0, mode: v.mode });
+  if (v.type === "submodule") return v3json({ ...base, submodule_git_url: null });
+  if (v.type === "symlink") return v3json({ ...base, target: v.target ?? "" });
+  return v3json({
+    ...base,
+    // Past 1 MB, GitHub sends no content ("none"); fetch it raw or as a git blob.
+    content: v.content ?? "",
+    encoding: v.content === undefined ? "none" : "base64",
+  });
+}
+
+async function gitTree(c: V3Ctx): Promise<Response> {
+  const s = await c.stub.state();
+  const sha = c.params.sha;
+  const oid = HEX40.test(sha) ? sha : resolve(s, sha).oid;
+  const rec = c.url.searchParams.get("recursive");
+  const t = await engineCall<{ sha: string; truncated: boolean; tree: { path: string; mode: string; type: string; oid: string; size: number | null }[] }>(
+    c,
+    s,
+    "object",
+    { oid, kind: "tree", recursive: rec !== null && rec !== "0" && rec !== "false" },
+  );
+  const l = links(c);
+  return v3json({
+    sha: t.sha,
+    url: `${l.api}/git/trees/${t.sha}`,
+    tree: t.tree.map((e) => ({
+      path: e.path,
+      mode: e.mode === "040000" ? "040000" : e.mode,
+      type: e.type,
+      sha: e.oid,
+      ...(e.type === "blob" ? { size: e.size ?? 0, url: `${l.api}/git/blobs/${e.oid}` } : e.type === "tree" ? { url: `${l.api}/git/trees/${e.oid}` } : {}),
+    })),
+    truncated: t.truncated,
+  });
+}
+
+async function gitBlob(c: V3Ctx): Promise<Response> {
+  const sha = c.params.sha;
+  if (!HEX40.test(sha)) v3fail(404, "Not Found");
+  const s = await c.stub.state();
+  const b = await engineCall<{ sha: string; size: number; content: string }>(c, s, "object", { oid: sha, kind: "blob" });
+  if (wantsRaw(c.req)) {
+    const bin = atob(b.content);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return new Response(out, { headers: { "content-type": "application/vnd.github.raw" } });
+  }
+  return v3json({ sha: b.sha, node_id: b.sha, size: b.size, url: `${links(c).api}/git/blobs/${b.sha}`, content: b.content, encoding: "base64" });
+}
+
+async function listCommits(c: V3Ctx): Promise<Response> {
+  const s = await c.stub.state();
+  const q = c.url.searchParams;
+  if (!s.head && !q.get("sha")) return v3json([]);
+  const r = resolve(s, q.get("sha"));
+  const { perPage, page } = paging(c.url);
+  const cursor = q.get("cursor");
+  // Pages past the first follow the cursor in the Link header (bounded: the engine resumes the
+  // walk where it stopped); a bare `page=N` skips N-1 pages within one bounded walk.
+  const h = await engineCall<{ commits: EngineCommit[]; next: string | null; skipped: number }>(c, s, "history", {
+    start: [r.oid],
+    path: q.get("path") ?? "",
+    limit: perPage,
+    ...(cursor !== null ? { cursor } : { skip: (page - 1) * perPage }),
+  });
+  if (h.skipped > 0 && h.next) v3fail(422, "page is too deep for one request; follow the Link header's next URL instead");
+  const headers: Record<string, string> = {};
+  if (h.next && h.commits.length === perPage) {
+    const next = new URL(c.url);
+    next.searchParams.set("cursor", h.next);
+    next.searchParams.set("page", String(page + 1));
+    headers.link = `<${next.href}>; rel="next"`;
+  } else if (h.next && h.commits.length < perPage) {
+    // The walk hit its per-request cap before filling the page: more may follow.
+    const next = new URL(c.url);
+    next.searchParams.set("cursor", h.next);
+    headers.link = `<${next.href}>; rel="next"`;
+  }
+  return v3json(await commitsOut(c, h.commits), 200, headers);
+}
+
+async function oneCommit(c: V3Ctx): Promise<Response> {
+  const s = await c.stub.state();
+  const r = resolve(s, c.params.ref);
+  const x = await engineCall<EngineCommit & { files: EngineFile[]; stats: unknown }>(c, s, "commit", { oid: r.oid });
+  const [out] = await commitsOut(c, [x]);
+  return v3json({ ...out, stats: x.stats, files: x.files.map((f) => fileOut(c, x.oid, f)) });
+}
+
+async function compare(c: V3Ctx): Promise<Response> {
+  const m = /^(.+?)(\.\.\.?)(.+)$/.exec(c.params.basehead) ?? v3fail(404, "Not Found");
+  // `owner:branch` names the branch in a fork on GitHub; repositories are flat here.
+  const strip = (x: string) => x.replace(/^[^:]+:/, "");
+  const s = await c.stub.state();
+  const base = resolve(s, strip(m![1]));
+  const head = resolve(s, strip(m![3]));
+  const { perPage, page } = { perPage: Math.min(Number(c.url.searchParams.get("per_page")) || 250, 250), page: Number(c.url.searchParams.get("page")) || 1 };
+  const v = await engineCall<{
+    mergeBase: string | null;
+    status: string;
+    aheadBy: number;
+    behindBy: number;
+    totalCommits: number;
+    commits: EngineCommit[];
+    files: EngineFile[] | null;
+  }>(c, s, "compare", { base: base.oid, head: head.oid, page, perPage });
+  if (!v.mergeBase && base.oid !== head.oid) v3fail(404, `No common ancestor between ${m![1]} and ${m![3]}.`);
+  const l = links(c);
+  // One more engine call would fetch the base commits; the list carries the merge base, so
+  // base_commit and merge_base_commit are given as {sha, url} only when not in the page.
+  const commits = await commitsOut(c, v.commits);
+  const headers: Record<string, string> = {};
+  if (page * perPage < v.totalCommits) {
+    const next = new URL(c.url);
+    next.searchParams.set("page", String(page + 1));
+    next.searchParams.set("per_page", String(perPage));
+    headers.link = `<${next.href}>; rel="next"`;
+  }
+  return v3json(
+    {
+      url: `${l.api}/compare/${c.params.basehead}`,
+      html_url: `${l.html}/compare/${c.params.basehead}`,
+      permalink_url: `${l.api}/compare/${base.oid}...${head.oid}`,
+      diff_url: `${l.html}/compare/${c.params.basehead}.diff`,
+      patch_url: `${l.html}/compare/${c.params.basehead}.patch`,
+      base_commit: { sha: base.oid, url: `${l.api}/commits/${base.oid}` },
+      merge_base_commit: v.mergeBase ? { sha: v.mergeBase, url: `${l.api}/commits/${v.mergeBase}` } : null,
+      status: v.status,
+      ahead_by: v.aheadBy,
+      behind_by: v.behindBy,
+      total_commits: v.totalCommits,
+      commits,
+      ...(v.files ? { files: v.files.map((f) => fileOut(c, head.oid, f)) } : {}),
+    },
+    200,
+    headers,
+  );
+}
+
+function archive(format: ArchiveFormat) {
+  return async (c: V3Ctx): Promise<Response> => {
+    const s = await c.stub.state();
+    const r = resolve(s, c.params.ref || null);
+    try {
+      return await archiveResponse(c.env, c.repo.key, s.packs, r.oid, format, `${c.repo.owner}-${c.repo.name}-${shortRef(r.ref, r.oid)}`, c.req.method);
+    } catch (e) {
+      if (e instanceof EngineError) return v3fail(e.status === 404 ? 404 : 502, e.message);
+      throw e;
+    }
+  };
+}
+
+async function blame(c: V3Ctx): Promise<Response> {
+  // Ours (GitHub has blame only in GraphQL): `/repos/{o}/{r}/blame/{path}?ref=&ranges=1-10`.
+  const s = await c.stub.state();
+  const r = resolve(s, c.url.searchParams.get("ref"));
+  const path = c.params.path.replace(/^\/+|\/+$/g, "") || v3fail(422, "path is required");
+  let ranges: [number, number][] | null;
+  try {
+    ranges = parseRanges(c.url.searchParams.get("ranges"));
+  } catch (e) {
+    return v3fail(422, (e as Error).message);
+  }
+  return v3json({ ref: r.ref, ...(await engineCall<Record<string, unknown>>(c, s, "blame", { commit: r.oid, path, ranges })) });
+}
+
+const R = "/repos/:owner/:repo";
+export const codeRoutes: Route[] = [
+  { method: "GET", pattern: `${R}/contents/*path`, action: "contents:read", handler: contents },
+  { method: "GET", pattern: `${R}/git/trees/:sha`, action: "contents:read", handler: gitTree },
+  { method: "GET", pattern: `${R}/git/blobs/:sha`, action: "contents:read", handler: gitBlob },
+  { method: "GET", pattern: `${R}/commits`, action: "contents:read", handler: listCommits },
+  { method: "GET", pattern: `${R}/commits/*ref`, action: "contents:read", handler: oneCommit },
+  { method: "GET", pattern: `${R}/compare/*basehead`, action: "contents:read", handler: compare },
+  { method: "GET", pattern: `${R}/tarball/*ref`, action: "contents:read", handler: archive("tar.gz") },
+  { method: "GET", pattern: `${R}/zipball/*ref`, action: "contents:read", handler: archive("zip") },
+  { method: "GET", pattern: `${R}/blame/*path`, action: "contents:read", handler: blame },
+];

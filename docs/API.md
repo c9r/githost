@@ -244,18 +244,47 @@ brought the commit into the repository, recorded for every commit in each accept
 only the tips. `seq` is that push's entry in the ref log, or null for a push that opened a
 review. Commits from before this was recorded fall back to the first ref update to them.
 
+### `GET /api/repos/:repo/commits?ref=<ref|oid>&path=<path>&limit=50&cursor=<cursor>`
+History of a file or directory: the same commit objects, newest first, listing a commit when
+`path`'s entry differs from every parent's (git's default history simplification: when it
+matches a parent, only that parent's line is followed, as `git log -- <path>`). Renames aren't
+followed. Each request walks at most 20,000 commits. When there is more, the response has a
+`Link: <…&cursor=…>; rel="next"` header: follow it. A page can be short, or even empty, and
+still have a next link, when the walk stopped at the cap before filling it.
+
 ### `GET /api/repos/:repo/commits/:oid`
 The commit, plus `"files": [diff file]` against its first parent (root commits: against the
-empty tree).
+empty tree, at most 300 files), `"stats": {"additions", "deletions", "total"}`,
+`"filesTruncated": bool`, `"totalFiles"`.
 
-### `GET /api/repos/:repo/compare?base=<ref|oid>&head=<ref|oid>`
-`{"base", "head", "mergeBase": oid|null, "files": [diff file]}`: changes from the merge base
-to `head`.
+### `GET /api/repos/:repo/compare?base=<ref|oid>&head=<ref|oid>&page=1&per_page=250`
+`{"base", "head", "baseRef", "headRef", "mergeBase": oid|null, "status": "identical"|"ahead"|
+"behind"|"diverged", "aheadBy", "behindBy", "countsCapped": bool, "totalCommits", "page",
+"perPage", "commits": [commit], "files": [diff file]|null, "filesTruncated": bool,
+"totalFiles"}`. `commits` are the commits in `head` not in `base`, oldest first, one page of at
+most 250 (as GitHub). `files` are the changes from the merge base to `head`, sorted by path:
+at most 300, on page 1 only (`null` on later pages). `aheadBy` and `behindBy` stop counting at
+100,000 (`countsCapped`).
 
 **Diff file**: `{"path", "oldPath": string|null, "status": "added"|"modified"|"deleted"|
-"renamed", "additions", "deletions", "binary": bool, "patch": string|null}`. `patch` is a
-unified diff (hunks only, no headers); omitted (`null`) for binary files and when the diff
-exceeds 1 MB.
+"renamed"|"copied", "additions", "deletions", "changes", "binary": bool, "patch": string|null,
+"sha": blob oid}`. `patch` is a unified diff (hunks only, no headers); omitted (`null`) for
+binary files and when the diff exceeds 1 MB. Pull requests (collab) carry the same shape.
+
+### `GET /api/repos/:repo/blame?ref=<ref|oid>&path=<file>&ranges=<a-b,c-d>`
+Who last changed each line of `path` at `ref`: `{"ref", "commit", "path", "lines",
+"ranges": [{"start", "lines", "commit", "origStart", "origPath"}], "commits": {oid: commit},
+"cached": bool, "stats": {"commitsTraversed", "blobsDiffed", "ms"}}`. Every line (or every
+line of `ranges`, 1-based and inclusive) is in exactly one range. `origStart` and `origPath`
+are where the lines were in `commit`, following renames. Each commit appears once in
+`commits`. Results are cached by (commit, path, ranges), so a repeat costs nothing in the
+engine. 404 if `path` isn't a file at `ref`.
+
+### `GET /api/repos/:repo/archive/<ref>.tar.gz` and `…/archive/<ref>.zip`
+The tree at `ref` as an archive, every path under `<repo>-<ref>/` (a commit id is shortened
+to 7 hex; a ref with `/` in it is written `%2F`). `content-disposition: attachment`. The engine
+builds it once per (tree, prefix) and stores it in R2 for at least 12 hours.
+`x-githost-archive-cached: true` says this one was reused.
 
 ### `GET /api/repos/:repo/tree?ref=<ref|oid>&path=<dir>&recursive=0|1`
 `{"ref", "commit": oid, "path", "entries": [{"name", "path", "type": "tree"|"blob"|"commit",
@@ -280,7 +309,64 @@ for binary files, files over 128 KiB, and languages without a grammar. Cached by
 `tree?recursive=1` plus `raw` is the cheap way to get one file or one subtree without cloning.
 
 `ref` accepts a full ref name (`refs/heads/main`), a short branch or tag name (`main`,
-`v1.0`), or a 40-hex commit id. Unknown refs are 404.
+`v1.0`), a 40-hex commit id, or an abbreviated id that a ref points to. Unknown refs are 404.
+Expressions such as `main~1` aren't resolved.
+
+Each of these requests makes at most 7 subrequests: authorize() (three Durable Object calls in
+parallel: the caller's account, the Repo DO's policy, the owner's account), the Repo DO's state,
+one engine call, the Repo DO again for `pushedBy` where commits are listed, and one R2 get for
+archives (two engine calls and two gets if a stored archive expired: 9).
+
+## GitHub-shaped code API (`/api/v3`)
+
+GitHub's v3 REST shapes, mounted at `/api/v3` (GitHub Enterprise's base path: `gh` with
+`GH_HOST`, or Octokit with `baseUrl: "<host>/api/v3"`). Credentials: `Authorization: Bearer
+<token>`, `Authorization: token <token>` (gh's form) or HTTP Basic. `{owner}` is accepted and
+ignored until namespaces land: use `acceptance`. Errors are `{"message", "documentation_url"}`.
+401 without credentials, 404 for repositories and paths you can't read. Our addition on commit
+objects: `pushed_by` (`{agent, at, seq}`: who pushed it). Subrequests as above.
+
+### `GET /api/v3/repos/{owner}/{repo}/contents/{path}?ref=<ref>`
+A directory: `[{"type": "file"|"dir"|"symlink"|"submodule", "size", "name", "path", "sha",
+"url", "git_url", "html_url", "download_url", "_links"}]`. A file: the same fields plus
+`"content"` (base64) and `"encoding": "base64"`. Above 1 MB, `"content": ""` and
+`"encoding": "none"` (fetch it raw). Symlinks have `"target"`. With
+`Accept: application/vnd.github.raw` (or `.raw+json`), a file's bytes.
+
+### `GET /api/v3/repos/{owner}/{repo}/git/trees/{sha}?recursive=1`
+`{"sha", "url", "tree": [{"path", "mode", "type": "blob"|"tree"|"commit", "sha", "size"?,
+"url"?}], "truncated"}`. `sha` is a tree, commit, or ref name. Truncated past 100,000
+entries.
+
+### `GET /api/v3/repos/{owner}/{repo}/git/blobs/{sha}`
+`{"sha", "node_id", "size", "url", "content", "encoding": "base64"}`. 422 above 64 MiB (fetch
+it raw). `Accept: application/vnd.github.raw` returns the bytes.
+
+### `GET /api/v3/repos/{owner}/{repo}/commits?sha=<ref>&path=<path>&per_page=30&page=1`
+GitHub commit objects, newest first, filtered by `path` as in history by path above.
+`per_page` is at most 100. Follow the `Link: rel="next"` header: it carries a cursor, so each
+page costs the same. A bare `page=N` works while it lies within one request's walk, and is
+422 beyond that.
+
+### `GET /api/v3/repos/{owner}/{repo}/commits/{ref}`
+One commit with `"stats"` and `"files"`: GitHub's file shape, `{"sha", "filename", "status":
+"added"|"removed"|"modified"|"renamed"|"copied", "additions", "deletions", "changes",
+"blob_url", "raw_url", "contents_url", "patch"?, "previous_filename"?}`, at most 300.
+
+### `GET /api/v3/repos/{owner}/{repo}/compare/{base}...{head}?page=1&per_page=250`
+`{"url", "html_url", "permalink_url", "diff_url", "patch_url", "base_commit": {"sha", "url"},
+"merge_base_commit": {"sha", "url"}, "status", "ahead_by", "behind_by", "total_commits",
+"commits": [commit], "files": [file]}`. Commits are oldest first, ≤250 a page, with Link
+paging. Files are on page 1 only (≤300). `base_commit` and `merge_base_commit` carry only
+`sha` and `url`. `owner:branch` is accepted, and the owner ignored. 404 when there is no common
+ancestor.
+
+### `GET /api/v3/repos/{owner}/{repo}/tarball/{ref}` and `…/zipball/{ref}`
+The archive itself (200, streamed: no redirect as on github.com, so clients needn't follow
+one), as the archive endpoint above. `ref` defaults to the default branch.
+
+### `GET /api/v3/repos/{owner}/{repo}/blame/{path}?ref=&ranges=` (our addition)
+The blame above. GitHub offers blame only through GraphQL.
 
 ## Reviews
 
