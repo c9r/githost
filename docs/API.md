@@ -1454,6 +1454,14 @@ What `actions/upload-artifact` stored (`docs/CI.md`, *Artifacts*). An artifact: 
 
 Artifacts expire after their `retention-days` (1..90, default 90): the repository's alarm deletes their zips and lists them as expired.
 
+### Caches
+What `actions/cache` saved (`docs/CI.md`, *Caches*). A cache: `id, ref (the scope: refs/heads/<b>, refs/tags/<t> or refs/pull/<n>/head), key, version, size_in_bytes, created_at, last_accessed_at`. Reads need read access; DELETE needs write; the usage policy needs maintain (tokens: `administration: write`).
+- `GET …/actions/caches?ref=<ref>&key=<prefix>&sort=created_at|last_accessed_at|size_in_bytes&direction=asc|desc` → `{"total_count", "actions_caches": [cache]}`. Default sort `last_accessed_at`, `desc`. Paged.
+- `DELETE …/actions/caches?key=<key>&ref=<ref>` → `{"total_count", "actions_caches": [cache]}`: the entries with that key (in that ref, if given), at most 1,000. 404 if none.
+- `DELETE …/actions/caches/:cache_id` → 204.
+- `GET …/actions/cache/usage` → `{full_name, active_caches_size_in_bytes, active_caches_count}` (uploads in progress count toward the size: they hold their space).
+- `GET …/actions/cache/usage-policy` → `{repo_cache_size_limit_in_gb, repo_cache_size_limit_in_bytes}`; `PATCH` with either (bytes is ours, for limits under a GB; 1 byte..10 GiB) → 204. Default 10 GiB. A lower limit takes effect at the next save, which evicts down to it.
+
 ### CI events (ours, for now)
 - `GET …/actions/events?after=<seq>` → `[{seq, type, action, actor, at, payload}]`, oldest first, 100 at most: `workflow_run` (`requested`, `in_progress`, `completed`), `workflow_job` (`queued`, `in_progress`, `completed`), `check_run` (`created`, `completed`), `check_suite` (`completed`), `status`, with GitHub's webhook payloads. They move to the repository event feed and webhooks when those carry them.
 
