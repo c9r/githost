@@ -290,6 +290,10 @@ and the run shows it is waiting for a runner; past that the run fails saying no 
   next ask takes the place.
 - A run whose runner stops reporting for 10 minutes is ended: its unfinished jobs fail with
   "Runner stopped reporting", or end `cancelled` if a cancel was pending.
+- **A failed run notifies** (reason `ci_activity`, in `GET /api/v3/notifications`) whoever
+  triggered it, even though they are the actor, and for a pull request also its author. The
+  thread's subject is the run's check suite: "<workflow> #<n> failed on <branch>" (or `#<PR>`;
+  "timed out" for a run that did). Successful and cancelled runs notify nobody.
 
 ### Logs
 
@@ -303,6 +307,12 @@ to 8 jobs.
 
 Write-only, per repository: GitHub's sealed-box protocol (`actions/secrets/public-key`, then
 `encrypted_value`), or a plain `value` over HTTPS. Values go only to the runner for the run.
+
+**Pull requests from forks get no secrets**, as on GitHub: a pull request whose head is in
+another repository runs code its author controls, so its run sees an empty `secrets` context
+(and, once job tokens land, a read-only `GITHUB_TOKEN`). Pull requests from a branch of the same
+repository get the secrets as usual. Agents that need secrets for a fork's change: push it to a
+branch here (a writer can) and open the pull request from that.
 
 ### Limits
 

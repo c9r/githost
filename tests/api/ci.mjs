@@ -476,6 +476,9 @@ export async function ciChecks(t) {
   }
   const E = `e2e${stamp}`;
   await ok("POST", "/api/repos", { body: { name: E, writers: [alice.name], readers: [rita.name] } });
+  const NT = `nt${stamp}`; // failure notifications: two writers
+  const bob = await mk("ci-bob");
+  await ok("POST", "/api/repos", { body: { name: NT, writers: [alice.name, bob.name], readers: [rita.name] } });
   const real = spawn(bin, ["--listen", "127.0.0.1:0", "--data", join(tmp, "runner"), "--gateway", BASE], {
     env: { ...process.env, GITHOST_INTERNAL_SECRET: runner.secret },
     stdio: ["ignore", "pipe", "inherit"],
@@ -488,7 +491,7 @@ export async function ciChecks(t) {
       });
       real.once("exit", (c) => reject(new Error(`runner exited ${c}`)));
     });
-    runner.forward = (v) => (typeof v.repo === "string" && v.repo === `acceptance/${E}` ? `http://${addr}` : null);
+    runner.forward = (v) => (typeof v.repo === "string" && (v.repo === `acceptance/${E}` || v.repo === `acceptance/${NT}`) ? `http://${addr}` : null);
     await check("ci: end to end with the real runner: dispatch, jobs, masked logs, checks", async () => {
       const w = join(tmp, "e2e");
       await git(tmp, "init", "-q", "-b", "main", w);
@@ -639,6 +642,48 @@ export async function ciChecks(t) {
       expect(log.text.includes(`pr ${pr.number} pr-feature into main`), `PR context in the log: ${log.text.slice(0, 1200)}`);
       const checks = (await ok("GET", `${A}/commits/${sha}/check-runs?check_name=review`, { auth: bearer(rita) })).check_runs;
       eq(checks.map((c) => [c.name, c.conclusion]), [["review", "success"]], "check run on the PR head");
+    });
+
+    await check("ci: end to end: a failed run notifies whoever triggered it, and a pull request's author", async () => {
+      const A = `/api/v3/repos/acceptance/${NT}`;
+      const w = join(tmp, "nt");
+      await git(tmp, "init", "-q", "-b", "main", w);
+      mkdirSync(join(w, ".github/workflows"), { recursive: true });
+      writeFileSync(join(w, ".github/workflows/fail.yml"), ["name: Fail", "on: [push, pull_request]", "jobs:", "  f:", "    runs-on: ubuntu-latest", "    steps:", "      - run: exit 1", ""].join("\n"));
+      await git(w, "add", ".");
+      await git(w, "commit", "-qm", "failing workflow");
+      await git(w, "push", "-q", remote(NT, alice), "main");
+      const inbox = async (who, re) => {
+        let ts = [];
+        for (const t0 = Date.now(); Date.now() - t0 < 180_000; await new Promise((r) => setTimeout(r, 500))) {
+          ts = (await ok("GET", "/api/v3/notifications?all=true", { auth: bearer(who) })).filter((t) => t.repository.full_name === `acceptance/${NT}` && re.test(t.subject.title));
+          if (ts.length) return ts;
+        }
+        throw new Error(`no notification ${re} for ${who.name}`);
+      };
+      const [mine] = await inbox(alice, /^Fail #\d+ failed on main$/);
+      eq([mine.reason, mine.subject.type], ["ci_activity", "CheckSuite"], "alice hears that her push's run failed");
+
+      // Alice opens a pull request; bob pushes a commit to it; that run fails: bob (who pushed) and alice (the author) hear.
+      await git(w, "checkout", "-q", "-b", "topic");
+      writeFileSync(join(w, "a.txt"), "a\n");
+      await git(w, "add", ".");
+      await git(w, "commit", "-qm", "a");
+      await git(w, "push", "-q", remote(NT, alice), "topic");
+      const pr = await ok("POST", `${A}/pulls`, { auth: bearer(alice), body: { title: "Topic", head: "topic", base: "main" } });
+      writeFileSync(join(w, "b.txt"), "b\n");
+      await git(w, "add", ".");
+      await git(w, "commit", "-qm", "b");
+      await git(w, "push", "-q", remote(NT, bob), "topic");
+      const sha = await git(w, "rev-parse", "HEAD");
+      const title = new RegExp(`^Fail #\\d+ failed on #${pr.number}$`);
+      const [b] = await inbox(bob, title);
+      const [a] = await inbox(alice, title);
+      eq([b.reason, a.reason], ["ci_activity", "ci_activity"], "both, as ci_activity");
+      const run = (await ok("GET", `${A}/actions/runs?event=pull_request&head_sha=${sha}`, { auth: bearer(rita) })).workflow_runs[0];
+      eq([run.conclusion, run.triggering_actor.login], ["failure", bob.name], "bob's push ran it");
+      const ritas = (await ok("GET", "/api/v3/notifications?all=true", { auth: bearer(rita) })).filter((t) => t.repository.full_name === `acceptance/${NT}`);
+      eq(ritas.length, 0, "a reader who did nothing hears nothing");
     });
 
     await check("ci: end to end with the real runner: a newer run cancels the one in progress in its concurrency group", async () => {

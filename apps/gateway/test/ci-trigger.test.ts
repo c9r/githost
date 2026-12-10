@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { Budget, budgeted } from "../src/budget";
 import { repoStub } from "../src/env";
 import { CiStore, type Dispatch } from "../src/ci/store";
-import { ciConsumer, dispatchFor, type Envelope, MAX_REPOS } from "../src/ci/trigger";
+import { ciConsumer, dispatchFor, type Envelope, fromFork, MAX_REPOS } from "../src/ci/trigger";
 import type { Repo } from "../src/repo";
 
 const A = "a".repeat(40);
@@ -52,6 +52,20 @@ async function due(full: string, send: (d: Dispatch) => Promise<string | null> =
   );
   return sent;
 }
+
+describe("fork pull requests", () => {
+  it("a head in another repository is a fork: event payloads mark it, REST names another repository", () => {
+    expect(fromFork("acceptance/x", undefined)).toBe(false);
+    expect(fromFork("acceptance/x", null)).toBe(false);
+    expect(fromFork("acceptance/x", { full_name: "Acceptance/X" })).toBe(false);
+    expect(fromFork("acceptance/x", { full_name: "acceptance/x", fork: true })).toBe(true);
+    expect(fromFork("acceptance/x", { full_name: "mallory/x" })).toBe(true);
+    const ev = pr("acceptance/x", "e", "opened");
+    (ev.payload.pull_request as { head: Record<string, unknown> }).head.repo = { full_name: "mallory/x", fork: true };
+    expect(dispatchFor(ev)?.pr?.fork).toBe(true);
+    expect(dispatchFor(pr("acceptance/x", "e", "opened"))?.pr && "fork" in dispatchFor(pr("acceptance/x", "e", "opened"))!.pr!).toBe(false);
+  });
+});
 
 describe("dispatchFor", () => {
   it("push to a branch or tag runs; deletions and other refs don't", () => {

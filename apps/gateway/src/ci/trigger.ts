@@ -48,7 +48,7 @@ export function dispatchFor(ev: Envelope): NewDispatch | null {
   if (ev.type === "pull_request") {
     if (!ev.action || !PR_ACTIONS.has(ev.action)) return null;
     const pr = p.pull_request as
-      | { number?: unknown; head?: { ref?: unknown; sha?: unknown }; base?: { ref?: unknown; sha?: unknown } }
+      | { number?: unknown; head?: { ref?: unknown; sha?: unknown; repo?: { full_name?: unknown; fork?: unknown } | null }; base?: { ref?: unknown; sha?: unknown } }
       | undefined;
     const number = Number(pr?.number ?? p.number);
     const head = pr?.head;
@@ -65,10 +65,25 @@ export function dispatchFor(ev: Envelope): NewDispatch | null {
       ref: `refs/pull/${number}/head`,
       actor: ev.actor.login,
       // head.ref is a branch, or refs/reviews/<n> for a PR opened by pushing to refs/for/*.
-      pr: { number, baseRef: short(base.ref), baseSha: (base.sha as string | null) ?? ZERO, headRef: short(head.ref), action: ev.action },
+      pr: {
+        number, baseRef: short(base.ref), baseSha: (base.sha as string | null) ?? ZERO, headRef: short(head.ref), action: ev.action,
+        // A head in another repository (a fork) runs without secrets and with a read-only token.
+        ...(fromFork(ev.repo.full_name, head.repo) ? { fork: true } : {}),
+      },
     };
   }
   return null;
+}
+
+/**
+ * Is a pull request's head in another repository? Event payloads (collab) leave head.repo out
+ * for a head in the same repository and give {full_name, fork: true} for a fork; GitHub's REST
+ * shape always has it, so a full_name other than the base's counts too.
+ */
+export function fromFork(base: string, repo: { full_name?: unknown; fork?: unknown } | null | undefined): boolean {
+  if (!repo) return false;
+  if (repo.fork === true) return true;
+  return typeof repo.full_name === "string" && repo.full_name.toLowerCase() !== base.toLowerCase();
 }
 
 /** The `ci` queue consumer. */
