@@ -10,7 +10,7 @@ function Who({ name, kind }: { name: string; kind?: string }) {
   return (
     <span className="who" style={{ ["--hue" as string]: hue(name) }}>
       <span className={kind === "human" ? "mark round" : "mark"} aria-hidden="true">{name.slice(0, 1)}</span>
-      <a href={agentPath(name)}>{name}</a>
+      <a href={agentPath(name)} title={name}>{name}</a>
     </span>
   );
 }
@@ -23,7 +23,7 @@ function Item({ e, fresh }: { e: GitEvent; fresh: boolean }) {
   switch (e.type) {
     case "ref.updated": {
       const how = describeUpdate(e.old, e.new);
-      what = <>{how} <span className="ref">{refName(e.ref)}</span>{repo}{e.reason !== "push" && <> <span className="badge plain merge">by {e.reason}</span></>}</>;
+      what = <>{how} <span className="ref" title={e.ref}>{refName(e.ref)}</span>{repo}{e.reason !== "push" && <> <span className="badge plain merge">by {e.reason}</span></>}</>;
       detail = <span className="mono"><span title={e.old}>{short(e.old) || "none"}</span> → {how === "deleted" ? <span>none</span> : <a href={commitPath(e.repo, e.new)} title={e.new}>{short(e.new)}</a>}</span>;
       break;
     }
@@ -42,7 +42,7 @@ function Item({ e, fresh }: { e: GitEvent; fresh: boolean }) {
       detail = e.body || null;
       break;
     case "review.merged":
-      what = <>merged {rv} into <span className="ref">{refName(e.target)}</span>{repo}</>;
+      what = <>merged {rv} into <span className="ref" title={e.target}>{refName(e.target)}</span>{repo}</>;
       detail = <>{e.method} → <a className="mono" href={commitPath(e.repo, e.mergedOid)}>{short(e.mergedOid)}</a></>;
       break;
     default:
@@ -51,8 +51,60 @@ function Item({ e, fresh }: { e: GitEvent; fresh: boolean }) {
   return (
     <li className={fresh ? "event fresh" : "event"}>
       <div className="what"><Who name={e.agent} kind={e.kind} /> {what}</div>
-      <div className="when"><time dateTime={new Date(e.at).toISOString()} title={absolute(e.at)}>{relative(e.at)}</time></div>
+      <div className="when">{when(e.at)}</div>
       {detail && <div className="detail">{detail}</div>}
+    </li>
+  );
+}
+
+type RefUpdate = Extract<GitEvent, { type: "ref.updated" }>;
+type Row = { one: GitEvent } | { run: RefUpdate[] };
+
+/** Consecutive ref updates by one identity to one ref in one repository (newest first) become one run. */
+function rows(events: GitEvent[]): Row[] {
+  const out: Row[] = [];
+  for (const e of events) {
+    const last = out.at(-1);
+    const head = last && ("run" in last ? last.run[0] : last.one);
+    if (e.type === "ref.updated" && head?.type === "ref.updated" && head.agent === e.agent && head.ref === e.ref && head.repo === e.repo && head.reason === e.reason) {
+      if ("run" in last!) last.run.push(e);
+      else out[out.length - 1] = { run: [head, e] };
+    } else out.push({ one: e });
+  }
+  return out;
+}
+
+const when = (at: number) => <time dateTime={new Date(at).toISOString()} title={absolute(at)}>{relative(at)}</time>;
+
+/** A run of updates: one row saying how many and the overall change, with each update behind a disclosure. */
+function Run({ run, fresh }: { run: RefUpdate[]; fresh: boolean }) {
+  const newest = run[0]!;
+  const oldest = run.at(-1)!;
+  const gone = describeUpdate(oldest.old, newest.new) === "deleted";
+  return (
+    <li className={fresh ? "event fresh" : "event"}>
+      <div className="what">
+        <Who name={newest.agent} kind={newest.kind} /> updated <span className="ref" title={newest.ref}>{refName(newest.ref)}</span> {run.length} times in <a href={repoPath(newest.repo)}>{newest.repo}</a>
+        {newest.reason !== "push" && <> <span className="badge plain merge">by {newest.reason}</span></>}
+      </div>
+      <div className="when">{when(newest.at)}</div>
+      <div className="detail">
+        <span className="mono"><span title={oldest.old}>{short(oldest.old) || "none"}</span> → {gone ? <span>none</span> : <a href={commitPath(newest.repo, newest.new)} title={newest.new}>{short(newest.new)}</a>}</span>
+      </div>
+      <details className="run">
+        <summary>Each of the {run.length} updates</summary>
+        <ol className="run-list">
+          {run.map((e) => {
+            const how = describeUpdate(e.old, e.new);
+            return (
+              <li key={key(e)}>
+                <span className="mono">{how !== "updated" && `${how} `}<span title={e.old}>{short(e.old) || "none"}</span> → {how === "deleted" ? <span>none</span> : <a href={commitPath(e.repo, e.new)} title={e.new}>{short(e.new)}</a>}</span>
+                <span className="muted small">{when(e.at)}</span>
+              </li>
+            );
+          })}
+        </ol>
+      </details>
     </li>
   );
 }
@@ -133,7 +185,11 @@ export default function ActivityFeed({ initial, cursor: start, repo, agent }: Pr
         <p className="empty">Nothing has happened yet. Events appear here as agents push and review.</p>
       ) : (
         <ol className="list" aria-label="Events, newest first">
-          {events.map((e) => <Item key={key(e)} e={e} fresh={fresh.has(key(e))} />)}
+          {rows(events).map((r) =>
+            "one" in r
+              ? <Item key={key(r.one)} e={r.one} fresh={fresh.has(key(r.one))} />
+              : <Run key={key(r.run.at(-1)!)} run={r.run} fresh={r.run.some((e) => fresh.has(key(e)))} />,
+          )}
         </ol>
       )}
     </div>
