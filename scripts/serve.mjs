@@ -27,7 +27,7 @@ const state = process.env.GITHOST_STATE_DIR || mkdtempSync(join(tmpdir(), "githo
 const removeState = () => {
   if (!ownState) return;
   try {
-    rmSync(state, { recursive: true, force: true, maxRetries: 3 });
+    rmSync(state, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   } catch (e) {
     log(`could not remove ${state}: ${e.message}`);
   }
@@ -46,6 +46,31 @@ const killGroup = (c, sig) => {
     // already gone
   }
 };
+/** Is any process of the child's group still alive (the engine; wrangler and its workerd)? */
+const groupAlive = (c) => {
+  try {
+    process.kill(-c.pid, 0);
+    return true;
+  } catch (e) {
+    return e.code === "EPERM";
+  }
+};
+const anyAlive = () => children.some(groupAlive);
+/**
+ * Wait (at most `ms`) until no child's group has a process left. The state directory is removed
+ * only after this: removing it while the engine or workerd still writes leaves the files they
+ * write next behind (engine/r<id>/objects/pack/…, wrangler/…).
+ */
+async function groupsGone(ms) {
+  const deadline = Date.now() + ms;
+  while (anyAlive() && Date.now() < deadline) await new Promise((r) => setTimeout(r, 50));
+}
+/** The same, blocking: for the exit handler, which can't wait on timers. */
+function groupsGoneSync(ms) {
+  const deadline = Date.now() + ms;
+  const nap = new Int32Array(new SharedArrayBuffer(4));
+  while (anyAlive() && Date.now() < deadline) Atomics.wait(nap, 0, 0, 20);
+}
 let stopping = false;
 let front; // scripts/front.mjs's server on $PORT, once started
 async function shutdown(code) {
@@ -55,11 +80,13 @@ async function shutdown(code) {
   front?.close();
   front?.closeAllConnections();
   stopBuilds();
+  // Whole groups, not only the direct children: wrangler's workerd outlives wrangler's node
+  // otherwise. A caller that stops serve gives it ~10 s (tests/battery): 5 + 2 + the removal.
   for (const c of children) killGroup(c, "SIGTERM");
-  const deadline = Date.now() + 5000;
-  while (children.some((c) => c.exitCode === null && c.signalCode === null) && Date.now() < deadline)
-    await new Promise((r) => setTimeout(r, 100));
+  await groupsGone(5000);
   for (const c of children) killGroup(c, "SIGKILL");
+  await groupsGone(2000);
+  if (anyAlive()) log("a child process outlived SIGKILL; removing the state anyway");
   removeState();
   process.exit(code);
 }
@@ -73,6 +100,7 @@ process.on("SIGHUP", () => shutdown(129));
 process.on("exit", () => {
   stopBuilds();
   for (const c of children) killGroup(c, "SIGKILL");
+  groupsGoneSync(2000);
   removeState();
 });
 // A closed stdout or stderr (the caller is gone) must not stop serve before it has cleaned up.
