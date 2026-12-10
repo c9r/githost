@@ -23,10 +23,10 @@ import {
   validTeamSlug,
 } from "./accounts/names";
 import { parseToken } from "./accounts/tokens";
-import { tokenRoutes } from "./api/tokens";
 import { orgRoutes } from "./api/orgs";
 import { body, csrf, fail, HttpError, intParam, optStr, parseRole, patterns, str } from "./api/http";
 import { type MergeMethod, type ReviewRow, reviewRef } from "./repo";
+import { permissionsOf } from "./api/permissions";
 const HEX40 = /^[0-9a-f]{40}$/;
 /** Page cap for name-keyed lists (`/api/repos`, `/api/agents`). */
 const PAGE = 500;
@@ -205,6 +205,7 @@ async function repoRoutes(req: Request, env: Env, url: URL, name: string, rest: 
       url: `${publicOrigin(env, url)}${gitPath(c.ref)}`,
       role: legacyRole(c.auth.role()),
       permission: c.auth.role(),
+      permissions: permissionsOf(c.auth.role()),
       defaultBranch: (await state(c)).head,
       createdAt: info.createdAt,
       protected: info.protected,
@@ -256,7 +257,9 @@ async function repoRoutes(req: Request, env: Env, url: URL, name: string, rest: 
   }
   if (a === "refs" && !b && m === "GET") {
     const s = await state(c);
-    return json(s.refs.map((r) => ({ ...r, protected: matchesAny(r.name, c.auth.policy!.protected) })));
+    return json(
+      s.refs.map((r) => ({ ...r, protected: matchesAny(r.name, c.auth.policy!.protected), viewerCanPush: c.auth.can("contents:write", r.name).ok })),
+    );
   }
   if (a === "log" && !b && m === "GET") {
     const before = q.get("before");
@@ -532,7 +535,6 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
 
   // Per-repository routes authorize themselves (one round of at most 3 DO calls).
   if (parts[0] === "repos" && parts.length >= 2) return repoRoutes(req, env, url, parts[1], parts.slice(2));
-  if (parts[0] === "v3") return v3(req, env, url, parts.slice(1));
 
   const auth = await authenticate(env, req);
   if (!auth.principal) return json({ error: "authentication required" }, 401);
@@ -661,20 +663,6 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     if (parts.length === 2) return json(one);
   }
   return fail(404, "not found");
-}
-
-/** `/api/v3/*`: GitHub-shaped errors (`{message}`). The v3 router (plat-api) absorbs this. */
-async function v3(req: Request, env: Env, url: URL, parts: string[]): Promise<Response> {
-  try {
-    const auth = await authenticate(env, req);
-    if (auth.badCredentials) fail(401, "Bad credentials");
-    csrf(req, url, auth);
-    const res = await tokenRoutes(req, env, auth, parts);
-    return res ?? fail(404, "Not Found");
-  } catch (e) {
-    if (e instanceof HttpError) return json({ message: e.message, documentation_url: "https://github.com/githost/docs/API.md", ...e.extra }, e.status);
-    throw e;
-  }
 }
 
 function me(p: Principal) {
