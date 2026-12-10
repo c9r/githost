@@ -145,6 +145,8 @@ export interface Review {
   updatedAt: number;
   /** Who must act next (collab): the author, the reviewers, a merger, or nobody. */
   waitingOn?: { kind: "author" | "reviewers" | "merger" | "nobody"; logins: string[] } | null;
+  /** The head's checks (collab, from the Repo DO's gate): overall state and the failing ones; a failing required check puts the review on its author. */
+  checks?: { state: "failing" | "pending" | "passing" | null; failing: { name: string; required: boolean; url?: string | null }[] } | null;
 }
 export interface Comment {
   id: number | string;
