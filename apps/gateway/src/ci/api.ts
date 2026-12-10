@@ -9,12 +9,13 @@
 import type { Env } from "../env";
 import { linkHeader, paging as v3paging, type V3Ctx } from "../api/v3";
 import { artifactRoutes } from "./artifacts";
+import { cacheRoutes } from "./cache";
 import { liveKey, logKey } from "./names";
 import { cancelRun, trySend } from "./runner";
 import { type ZipEntry, zipStream } from "./zip";
 import { CHECK_CONCLUSIONS, type CiError, type Dispatch, isErr, MAX_SECRET_BYTES, MAX_VARIABLE_BYTES, STATUS_STATES } from "./store";
 
-export type CiAction = "checks:read" | "checks:write" | "actions:read" | "actions:write" | "secrets:write";
+export type CiAction = "checks:read" | "checks:write" | "actions:read" | "actions:write" | "secrets:write" | "settings:write";
 
 /** What CI's handlers read of the router's context (api/v3.ts). */
 export type CiCtx = Pick<V3Ctx, "env" | "req" | "url" | "origin" | "params" | "subject" | "repo" | "key">;
@@ -487,6 +488,8 @@ const table: Route[] = [
   { method: "GET", pattern: `${R}/actions/commit-states`, action: "checks:read", handler: one("commitStates", shaList) },
   // Artifacts and job summaries (artifacts.ts)
   ...artifactRoutes({ op, idParam, paging, page, jsonRes, fail }, R),
+  // Caches (cache.ts)
+  ...cacheRoutes({ op, idParam, paging, page, jsonRes, fail }, R),
   // Ours: CI's events, until platform's outbox carries them to /repos/:o/:r/events and webhooks.
   {
     method: "GET",
