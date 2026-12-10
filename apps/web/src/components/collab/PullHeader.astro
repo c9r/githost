@@ -1,0 +1,70 @@
+---
+/**
+ * The top of every pull request page: title and number, state, one sentence saying who wants
+ * what merged where (or who merged it), who it waits on, the outcome of the last form post, and
+ * the Conversation / Commits / Files changed tabs.
+ *
+ * @example <PullHeader repo={name} pull={pull} tab="conversation" />
+ */
+import type { Pull } from "../../lib/collab";
+import { kindOf, ms, names } from "../../lib/collab";
+import { commitPath, plural, pullCommitsPath, pullFilesPath, pullPath } from "../../lib/format";
+import Button from "../Button.astro";
+import Flash from "../Flash.astro";
+import Oid from "../Oid.astro";
+import Ref from "../Ref.astro";
+import Time from "../Time.astro";
+import UnderlineNav from "../UnderlineNav.astro";
+import Who from "../Who.astro";
+import IssueState from "./IssueState.astro";
+interface Props {
+  repo: string;
+  pull: Pull;
+  tab: "conversation" | "commits" | "files";
+  note?: { kind: "ok" | "bad"; text: string } | null;
+  /** Show an Edit button (the title and description), to the author and triagers. */
+  editHref?: string;
+  /** Counts the page knows better than the pull's own fields (e.g. after loading the list). */
+  commits?: number | null;
+  files?: number | null;
+}
+const { repo, pull, tab, note, editHref } = Astro.props;
+const commits = Astro.props.commits ?? pull.commits;
+const files = Astro.props.files ?? pull.changed_files;
+const n = pull.number;
+const w = pull.waiting_on;
+const open = pull.state === "open" && !pull.merged;
+const waitLine = !open || !w || w.kind === "nobody" ? null
+  : w.kind === "author" ? `Waiting on ${pull.user.login}, the author`
+  : w.kind === "reviewers" ? (w.logins.length ? `Waiting on a review from ${names(w.logins)}` : "Waiting on a review")
+  : w.logins.length ? `Ready to merge: waiting on ${names(w.logins)} to merge` : "Ready to merge";
+const count = commits && commits > 0 ? `${plural(commits, "commit")} ` : "";
+---
+<header class="pull-header stack">
+  <div class="title-row">
+    <h1 class="pull-title">{pull.title} <span class="muted num">#{n}</span></h1>
+    {editHref && <Button size="sm" href={editHref}>Edit</Button>}
+  </div>
+  <p class="pull-meta">
+    <IssueState state={pull.state} pull={pull} />
+    {pull.merged ? (
+      <span><Who name={pull.merged_by?.login ?? pull.user.login} kind={kindOf(pull.merged_by ?? pull.user)} showKind /> merged {count}into <Ref name={pull.base.ref} /> from <Ref name={pull.head.ref} />{pull.merge_commit_sha && <> as <Oid oid={pull.merge_commit_sha} href={commitPath(repo, pull.merge_commit_sha)} /></>} <Time at={ms(pull.merged_at)} /></span>
+    ) : (
+      <span><Who name={pull.user.login} kind={kindOf(pull.user)} showKind /> {pull.state === "open" ? "wants to merge" : "proposed merging"} {count}into <Ref name={pull.base.ref} /> from <Ref name={pull.head.ref} /></span>
+    )}
+  </p>
+  {waitLine && <p class:list={["waiting", { "waiting-author": w?.kind === "author" }]}>{waitLine}.</p>}
+  {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
+  <UnderlineNav label="Pull request" items={[
+    { label: "Conversation", href: pullPath(repo, n), icon: "comment", count: pull.comments + pull.review_comments || null, countLabel: "comments", current: tab === "conversation" },
+    { label: "Commits", href: pullCommitsPath(repo, n), icon: "git-commit", count: commits ?? null, countLabel: "commits", current: tab === "commits" },
+    { label: "Files changed", href: pullFilesPath(repo, n), icon: "file-diff", count: files ?? null, countLabel: "files", current: tab === "files" },
+  ]} />
+</header>
+<style>
+  .title-row { display: flex; gap: var(--space-3); justify-content: space-between; align-items: flex-start; flex-wrap: wrap; }
+  .pull-title { margin: 0; font-size: var(--text-xl); font-weight: var(--fw-normal); overflow-wrap: anywhere; min-width: 0; flex: 1 1 20rem; }
+  .pull-meta { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; margin: 0; color: var(--fg-muted); font-size: var(--text-sm); }
+  .waiting { margin: 0; font-size: var(--text-sm); font-weight: var(--fw-semibold); }
+  .waiting-author { color: var(--fg-attention); }
+</style>

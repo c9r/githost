@@ -1,0 +1,59 @@
+---
+/**
+ * One event in an issue's or pull request's timeline, as a sentence with its actor (mark and
+ * kind) and time: labelled, assigned, closed, reopened, renamed, milestoned, review requested,
+ * merged, pushed.
+ *
+ * @example <EventRow repo={name} e={event} />
+ */
+import type { IssueEvent } from "../../lib/collab";
+import { kindOf, ms } from "../../lib/collab";
+import { commitPath } from "../../lib/format";
+import Icon from "../Icon.astro";
+import type { IconName } from "../icons";
+import Oid from "../Oid.astro";
+import Time from "../Time.astro";
+import Who from "../Who.astro";
+import IssueLabel from "./IssueLabel.astro";
+interface Props { repo: string; e: IssueEvent; milestones?: Map<number, string>; pull?: boolean }
+const { repo, e, milestones, pull = false } = Astro.props;
+const icons: Record<string, IconName> = {
+  labeled: "tag", unlabeled: "tag", assigned: "person", unassigned: "person", closed: "issue-closed", reopened: "issue-reopened",
+  renamed: "pencil", milestoned: "milestone", demilestoned: "milestone", review_requested: "eye", review_request_removed: "eye",
+  merged: "git-merge", head_ref_force_pushed: "git-commit", locked: "lock", unlocked: "unlock", ready_for_review: "eye", convert_to_draft: "git-pull-request-draft",
+};
+const ev = e.event === "edited" && e.rename ? "renamed" : pull && e.event === "closed" && e.commit_id ? "merged" : e.event;
+const msTitle = e.milestone ? (e.milestone.title ?? milestones?.get(e.milestone.number) ?? `milestone ${e.milestone.number}`) : "";
+const known = ev in icons;
+---
+{known && (
+  <li class="ev" id={`event-${e.id}`}>
+    <span class="ev-icon" aria-hidden="true"><Icon name={icons[ev]!} /></span>
+    <p class="ev-text">
+      {e.actor ? <Who name={e.actor.login} kind={kindOf(e.actor)} size={16} showKind /> : <span>Someone</span>}{" "}
+      {ev === "labeled" && <>added the <IssueLabel label={e.label!} /> label</>}
+      {ev === "unlabeled" && <>removed the <IssueLabel label={e.label!} /> label</>}
+      {ev === "assigned" && e.assignee && (e.actor && e.assignee.login === e.actor.login ? <>self-assigned this</> : <>assigned <Who name={e.assignee.login} kind={kindOf(e.assignee)} size={16} /></>)}
+      {ev === "unassigned" && e.assignee && <>unassigned <Who name={e.assignee.login} kind={kindOf(e.assignee)} size={16} /></>}
+      {ev === "closed" && <>closed this{e.state_reason === "not_planned" ? " as not planned" : e.state_reason === "completed" ? " as completed" : ""}{e.commit_id && <> in <Oid oid={e.commit_id} href={commitPath(repo, e.commit_id)} /></>}</>}
+      {ev === "reopened" && <>reopened this</>}
+      {ev === "renamed" && <>changed the title from <del>{e.rename?.from}</del>{e.rename?.to && <> to <ins>{e.rename.to}</ins></>}</>}
+      {ev === "milestoned" && <>added this to the <strong>{msTitle}</strong> milestone</>}
+      {ev === "demilestoned" && <>removed this from the <strong>{msTitle}</strong> milestone</>}
+      {ev === "review_requested" && e.requested_reviewer && <>requested a review from <Who name={e.requested_reviewer.login} kind={kindOf(e.requested_reviewer)} size={16} /></>}
+      {ev === "review_request_removed" && e.requested_reviewer && <>removed the review request for <Who name={e.requested_reviewer.login} kind={kindOf(e.requested_reviewer)} size={16} /></>}
+      {ev === "merged" && <>merged this{e.commit_id && <> as <Oid oid={e.commit_id} href={commitPath(repo, e.commit_id)} /></>}</>}
+      {ev === "head_ref_force_pushed" && <>pushed{e.commit_id && <> <Oid oid={e.commit_id} href={commitPath(repo, e.commit_id)} /></>}</>}
+      {ev === "locked" && <>locked the conversation</>}
+      {ev === "unlocked" && <>unlocked the conversation</>}
+      {ev === "ready_for_review" && <>marked this ready for review</>}
+      {ev === "convert_to_draft" && <>marked this as a draft</>}
+      {" "}<span class="muted"><Time at={ms(e.created_at)} /></span>
+    </p>
+  </li>
+)}
+<style>
+  .ev { display: flex; gap: var(--space-2); align-items: flex-start; padding: var(--space-1) 0 var(--space-1) var(--space-4); font-size: var(--text-sm); }
+  .ev-icon { display: inline-flex; align-items: center; justify-content: center; width: 1.75rem; height: 1.75rem; border-radius: var(--radius-full); background: var(--bg-subtle); border: 1px solid var(--border-default); color: var(--fg-muted); flex-shrink: 0; }
+  .ev-text { margin: 0; padding-top: 0.2rem; min-width: 0; overflow-wrap: anywhere; }
+</style>

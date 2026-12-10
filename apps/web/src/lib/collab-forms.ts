@@ -1,0 +1,158 @@
+// The form posts that issue and pull request pages share: comment, react, close / reopen, edit
+// the title and text, labels, assignees, milestone. Each page posts back to itself, then
+// redirects (303) with `done=` or `failed=` so a reload never repeats an action.
+import { ApiError, type Api } from "./api";
+import type { ReactionContent } from "./collab";
+import { REACTIONS } from "./collab";
+
+export type Outcome = { done: string; anchor?: string };
+
+/** Run one shared action on issue (or pull request) `n`. Returns null if `action` isn't one of them. */
+export async function issueAction(api: Api, repo: string, n: string, form: FormData, noun: "issue" | "pull request"): Promise<Outcome | null> {
+  const action = String(form.get("action") ?? "");
+  const body = String(form.get("body") ?? "").trim();
+  switch (action) {
+    case "comment": {
+      if (!body) throw new ApiError(422, "A comment needs some text.");
+      const c = await api.issueComment(repo, n, body);
+      return { done: "Comment posted.", anchor: `issuecomment-${c.id}` };
+    }
+    case "close":
+    case "close-not-planned": {
+      const reason = action === "close-not-planned" || String(form.get("reason") ?? "") === "not_planned" ? "not_planned" : "completed";
+      if (body) await api.issueComment(repo, n, body);
+      await api.updateIssue(repo, n, { state: "closed", ...(noun === "issue" ? { state_reason: reason } : {}) });
+      return { done: noun === "issue" ? (reason === "not_planned" ? "Closed as not planned." : "Closed as completed.") : "Closed without merging." };
+    }
+    case "reopen": {
+      if (body) await api.issueComment(repo, n, body);
+      await api.updateIssue(repo, n, { state: "open" });
+      return { done: "Reopened." };
+    }
+    case "edit": {
+      const title = String(form.get("title") ?? "").trim();
+      if (!title) throw new ApiError(422, "The title can't be empty.");
+      await api.updateIssue(repo, n, { title, body: String(form.get("body") ?? "") });
+      return { done: "Saved." };
+    }
+    case "react": {
+      const content = String(form.get("content") ?? "") as ReactionContent;
+      if (!REACTIONS.some((r) => r.content === content)) throw new ApiError(422, "Unknown reaction.");
+      const [kind, id] = String(form.get("target") ?? "").split(":");
+      if (!id) throw new ApiError(422, "Nothing to react to.");
+      await api.react(repo, kind === "comment" ? { comment: id } : kind === "review-comment" ? { reviewComment: id } : { issue: id }, content);
+      const anchor = String(form.get("anchor") ?? "");
+      return { done: "Reaction added.", anchor: /^[\w-]+$/.test(anchor) ? anchor : undefined };
+    }
+    case "labels": {
+      const labels = form.getAll("label").map(String).filter(Boolean);
+      const extra = String(form.get("new_label") ?? "").trim();
+      if (extra && !labels.includes(extra)) labels.push(extra);
+      await api.updateIssue(repo, n, { labels });
+      return { done: labels.length ? `Labels set: ${labels.join(", ")}.` : "Labels cleared." };
+    }
+    case "assignees": {
+      const assignees = form.getAll("assignee").map(String).filter(Boolean);
+      await api.updateIssue(repo, n, { assignees });
+      return { done: assignees.length ? `Assigned to ${assignees.join(", ")}.` : "No one is assigned now." };
+    }
+    case "milestone": {
+      const m = String(form.get("milestone") ?? "");
+      await api.updateIssue(repo, n, { milestone: m ? Number(m) : null });
+      return { done: m ? "Milestone set." : "Milestone removed." };
+    }
+    default:
+      return null;
+  }
+}
+
+const METHODS = ["merge", "squash", "rebase"] as const;
+
+/**
+ * The pull request actions: review (comment, approve, request changes), merge with a method,
+ * line comments, replies, applying a suggestion. Also the action names the "Needs you" page
+ * posts (approve, reject, verdict, merge). Returns null if `action` isn't one of them.
+ */
+export async function pullAction(api: Api, repo: string, n: string, form: FormData): Promise<Outcome | null> {
+  let action = String(form.get("action") ?? "");
+  const body = String(form.get("body") ?? "").trim();
+  let event = String(form.get("event") ?? "").toUpperCase();
+  if (action === "approve") (action = "review"), (event = "APPROVE");
+  if (action === "reject") (action = "review"), (event = "REQUEST_CHANGES");
+  if (action === "verdict") (action = "review"), (event = String(form.get("verdict")) === "reject" ? "REQUEST_CHANGES" : "APPROVE");
+  switch (action) {
+    case "review": {
+      if (event !== "APPROVE" && event !== "REQUEST_CHANGES" && event !== "COMMENT") throw new ApiError(422, "Choose comment, approve or request changes.");
+      if (event === "REQUEST_CHANGES" && !body) throw new ApiError(422, "Say what to change when you request changes: the author reads your note and pushes again.");
+      if (event === "COMMENT" && !body) throw new ApiError(422, "A review comment needs some text.");
+      const head = String(form.get("head") ?? "");
+      const r = await api.submitReview(repo, n, { event, ...(body ? { body } : {}), ...(/^[0-9a-f]{40}$/.test(head) ? { commit_id: head } : {}) });
+      return {
+        done: event === "APPROVE" ? "Approved." : event === "REQUEST_CHANGES" ? "Changes requested. The author sees your note in their event feed." : "Review comment posted.",
+        anchor: `pullrequestreview-${r.id}`,
+      };
+    }
+    case "merge": {
+      const m = String(form.get("method") ?? "merge");
+      const method = (METHODS as readonly string[]).includes(m) ? (m as (typeof METHODS)[number]) : "merge";
+      const title = String(form.get("commit_title") ?? "").trim();
+      const message = String(form.get("commit_message") ?? body).trim();
+      const sha = String(form.get("head") ?? "");
+      const r = await api.mergePull(repo, n, { merge_method: method, ...(title ? { commit_title: title } : {}), ...(message ? { commit_message: message } : {}), ...(/^[0-9a-f]{40}$/.test(sha) ? { sha } : {}) });
+      // The "Needs you" page's quick merge doesn't say the base; ask (one call) to say where it went.
+      const into = String(form.get("base") ?? "") || (await api.pull(repo, n).then((p) => p.base.ref).catch(() => ""));
+      const how = method === "squash" ? ", squashed into one commit" : method === "rebase" ? ", rebased" : "";
+      return { done: `Merged${into ? ` into ${into}` : ""} as ${r.sha.slice(0, 8)}${how}.` };
+    }
+    case "line-comment": {
+      if (!body) throw new ApiError(422, "A comment needs some text.");
+      const path = String(form.get("path") ?? "");
+      const line = Number(form.get("line"));
+      const side = String(form.get("side")) === "LEFT" ? "LEFT" : "RIGHT";
+      const head = String(form.get("head") ?? "");
+      if (!path || !(line > 0)) throw new ApiError(422, "Choose a line to comment on.");
+      const c = await api.reviewComment(repo, n, { body, path, line, side, ...(/^[0-9a-f]{40}$/.test(head) ? { commit_id: head } : {}) });
+      return { done: `Commented on ${path}:${line}.`, anchor: `discussion_r${c.id}` };
+    }
+    case "reply": {
+      if (!body) throw new ApiError(422, "A reply needs some text.");
+      const id = String(form.get("comment") ?? "");
+      const c = await api.replyReviewComment(repo, n, id, body);
+      return { done: "Reply posted.", anchor: `discussion_r${c.id}` };
+    }
+    case "apply": {
+      const id = String(form.get("comment") ?? "");
+      const r = await api.applySuggestions(repo, n, [id]);
+      return { done: `Suggestion applied as ${String(r.sha ?? "").slice(0, 8)}: the pull request has a new head.` };
+    }
+    default:
+      return null;
+  }
+}
+
+/** A refused merge, in words: conflicts listed, the base moving, the head moving. */
+export function mergeFailure(e: unknown): string {
+  if (e instanceof ApiError && Array.isArray(e.body.conflicts) && e.body.conflicts.length)
+    return `The merge conflicts in ${(e.body.conflicts as string[]).join(", ")}. Ask the author to rebase onto the base branch.`;
+  if (e instanceof ApiError && e.status === 409 && /head/i.test(e.message)) return "Someone pushed to the pull request while you were looking. Review the new head, then merge.";
+  if (e instanceof ApiError && e.status === 409) return "The base branch moved while merging. Try again.";
+  return failure(e);
+}
+
+/** A user-facing sentence for a refused action. */
+export function failure(e: unknown): string {
+  if (!(e instanceof ApiError)) throw e;
+  if (e.status >= 500) throw e;
+  if (e.status === 403) return `You aren't allowed to do that here (${e.message}).`;
+  if (e.status === 404) return "It isn't there any more, or you can't see it.";
+  return e.message.endsWith(".") ? e.message : `${e.message}.`;
+}
+
+/** The redirect after a post: back to `here` with the outcome, and to an anchor if given. */
+export function after(here: string, r: { done?: string; failed?: string; anchor?: string }): string {
+  const q = new URLSearchParams();
+  if (r.failed) q.set("failed", r.failed);
+  else if (r.done) q.set("done", r.done);
+  const sep = here.includes("?") ? "&" : "?";
+  return `${here}${sep}${q}${r.anchor && !r.failed ? `#${r.anchor}` : ""}`;
+}

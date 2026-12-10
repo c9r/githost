@@ -1,0 +1,46 @@
+---
+/**
+ * Submit a review of the current head: a comment, an approval, or a request for changes. Approve
+ * and request changes are offered only to whoever may review (never the author); everyone who may
+ * comment can leave a review comment. When the verdicts are withheld, a line says why.
+ *
+ * @example <ReviewForm pull={pull} can={can} />
+ */
+import type { Abilities, Pull } from "../../lib/collab";
+import { short } from "../../lib/format";
+interface Props { pull: Pull; can: Abilities; id?: string }
+const { pull, can, id = "review" } = Astro.props;
+const open = pull.state === "open" && !pull.merged;
+---
+{open && can.can_comment.ok && (
+  <section class="review-form" aria-labelledby={`${id}-h`} id={id}>
+    <h2 id={`${id}-h`} class="rf-title">Review changes</h2>
+    <form method="post" class="stack">
+      <input type="hidden" name="action" value="review" />
+      <input type="hidden" name="head" value={pull.head.sha} />
+      <div class="field">
+        <label for={`${id}-body`}>Your review of <span class="mono">{short(pull.head.sha)}</span></label>
+        <textarea id={`${id}-body`} name="body" rows="4" aria-describedby={`${id}-hint`}></textarea>
+        <span class="hint" id={`${id}-hint`}>Requesting changes needs a note saying what to change; the author reads it in their event feed.</span>
+      </div>
+      <fieldset class="stack-sm">
+        <legend>Verdict</legend>
+        <label class="choice"><input type="radio" name="event" value="COMMENT" checked />Comment <span class="hint">feedback without a verdict</span></label>
+        {can.can_review.ok && (
+          <>
+            <label class="choice"><input type="radio" name="event" value="APPROVE" />Approve <span class="hint">ready to merge at this head</span></label>
+            <label class="choice"><input type="radio" name="event" value="REQUEST_CHANGES" />Request changes <span class="hint">must be addressed before merging</span></label>
+          </>
+        )}
+      </fieldset>
+      {!can.can_review.ok && <p class="hint">{can.can_review.why}</p>}
+      <div><button type="submit" class="btn btn-primary">Submit review</button></div>
+    </form>
+  </section>
+)}
+<style>
+  .review-form { border: 1px solid var(--border-default); border-radius: var(--radius-md); padding: var(--space-3) var(--space-4); background: var(--bg-canvas); display: flex; flex-direction: column; gap: var(--space-3); }
+  .rf-title { font-size: var(--text-md); margin: 0; }
+  .review-form p { margin: 0; }
+  .review-form .choice { flex-wrap: wrap; }
+</style>

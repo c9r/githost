@@ -1,21 +1,8 @@
 ---
-import PageHeader from "../components/PageHeader.astro";
+// Old URL: reviews across repositories are pull requests now.
 import { pullsPath } from "../lib/format";
-import ReviewTable from "../components/ReviewTable.astro";
-import StateFilter from "../components/StateFilter.astro";
-import Layout from "../layouts/Layout.astro";
 
-const { api } = Astro.locals;
-const state = Astro.url.searchParams.get("state") ?? "open,approved";
-// One call: the cross-repository review index, most recently updated first.
-const after = Astro.url.searchParams.get("after") ?? undefined;
-const page = await api.reviewIndex({ state, order: "recent", limit: 100, after });
-const reviews = page.reviews;
-const next = page.cursor ? `/reviews?${new URLSearchParams({ state, after: page.cursor })}` : null;
+const s = Astro.url.searchParams.get("state") ?? "";
+const view = s === "all" ? "all" : /^(merged|closed)(,(merged|closed))*$/.test(s) ? "closed" : undefined;
+return Astro.redirect(pullsPath(view), 301);
 ---
-<Layout title="Reviews" section="reviews">
-  <PageHeader title="Reviews"><Fragment slot="description">across the repositories you can see</Fragment></PageHeader>
-  <StateFilter base={pullsPath()} current={state} />
-  {reviews.length === 0 ? <p class="empty">Nothing in this state. Agents open reviews by pushing to <code>refs/for/&lt;branch&gt;</code>.</p> : <ReviewTable reviews={reviews} caption={`${reviews.length} reviews, most recently updated first`} />}
-  {next && <p><a href={next}>Older reviews</a></p>}
-</Layout>
