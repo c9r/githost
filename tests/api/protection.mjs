@@ -159,6 +159,35 @@ export async function protection(t, c) {
     eq([p.mergeable_state, reasons(p), p.merge_blockers[0]?.scope], ["clean", ["author"], "you"], "author's view");
   });
 
+  await check("protection: a failing required check puts the pull on its author (waiting_on, the review index's checks); a passing re-run hands it back", async () => {
+    const pr = await branchPr("wc1", "wc1.txt");
+    const sha = pr.head.sha;
+    const waiting = async () => (await ok("GET", `${V3}/pulls/${pr.number}`, { auth: bearer(rita) })).waiting_on;
+    const row = (want) =>
+      t.until(
+        () => ok("GET", `/api/reviews?state=open&repo=${R}`, { auth: bearer(rita) }),
+        (page) => want(page.reviews.find((x) => x.id === pr.number)),
+        "review index checks",
+      ).then((page) => page.reviews.find((x) => x.id === pr.number));
+    eq((await waiting()).kind, "reviewers", "before any check");
+    await status(walt, sha, "gate/ci", "failure");
+    await status(walt, sha, "other/lint", "pending");
+    eq(await waiting(), { kind: "author", logins: [alice.name] }, "required check failing");
+    let r = await row((x) => x?.checks?.state === "failing");
+    eq([r.waitingOn?.kind, r.checks.failing.map((f) => [f.name, f.required])], ["author", [["gate/ci", true]]], `index row ${JSON.stringify(r.checks)}`);
+    // A non-required failure doesn't hand the pull to its author.
+    await status(walt, sha, "gate/ci", "success");
+    await ok("POST", `${V3}/statuses/${sha}`, { auth: bearer(walt), body: { context: "other/lint", state: "failure", target_url: "https://ci.example/lint/1" } });
+    eq((await waiting()).kind, "reviewers", "required check passes");
+    r = await row((x) => x?.checks?.state === "failing" && x.checks.failing[0]?.name === "other/lint");
+    eq([r.waitingOn?.kind, r.checks.failing], ["reviewers", [{ name: "other/lint", required: false, url: "https://ci.example/lint/1" }]], `index row ${JSON.stringify(r.checks)}`);
+    await status(walt, sha, "other/lint", "success");
+    r = await row((x) => x?.checks?.state === "passing");
+    eq([r.checks.failing, r.waitingOn?.kind], [[], "reviewers"], "all passing");
+    await ok("PATCH", api(`/pulls/${pr.number}`), { auth: bearer(alice), body: { state: "closed" } });
+    await git(work, "checkout", "-q", "g2"); // where the next check left off
+  });
+
   await check("protection: dismiss_stale_reviews false keeps approvals across pushes; failing non-required checks are unstable", async () => {
     writeFileSync(join(work, "g2.txt"), "g2 v2\n");
     await git(work, "checkout", "-q", "g2");
