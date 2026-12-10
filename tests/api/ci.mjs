@@ -1,7 +1,9 @@
 // CI's API checks (docs/API.md, "Actions, checks and statuses"), run from run.mjs. The fake
 // runner (fake-runner.mjs) receives dispatches; these checks then play the runner's side of the
 // contract through /internal/ci/* with the secret it learned.
-import { mkdirSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { createInterface } from "node:readline";
 import { dirname, join } from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -277,4 +279,81 @@ export async function ciChecks(t) {
       expect(types.has(k), `event ${k}`);
     for (const text of seen) expect(!text.includes(SECRET_VALUE) && !text.includes(SEALED_VALUE), "a response carried a secret value");
   });
+
+  // End to end with the real runner (crates/runner), when it is built: the fake runner forwards
+  // dispatches for e2e repositories to a runner this test starts with the gateway's secret.
+  const bin = join(gw, "../../target/release/githost-runner");
+  if (!existsSync(bin) || !runner.secret) {
+    console.log(`SKIP ci: end to end (no ${bin})`);
+    return;
+  }
+  const E = `e2e${stamp}`;
+  await ok("POST", "/api/repos", { body: { name: E, writers: [alice.name], readers: [rita.name] } });
+  const real = spawn(bin, ["--listen", "127.0.0.1:0", "--data", join(tmp, "runner"), "--gateway", BASE], {
+    env: { ...process.env, GITHOST_INTERNAL_SECRET: runner.secret },
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+  try {
+    const addr = await new Promise((resolve, reject) => {
+      createInterface({ input: real.stdout }).once("line", (l) => {
+        const m = /listening on (\S+)/.exec(l);
+        m ? resolve(m[1]) : reject(new Error(`runner: ${l}`));
+      });
+      real.once("exit", (c) => reject(new Error(`runner exited ${c}`)));
+    });
+    runner.forward = (v) => (typeof v.repo === "string" && v.repo === `acceptance/${E}` ? `http://${addr}` : null);
+    await check("ci: end to end with the real runner: dispatch, jobs, masked logs, checks", async () => {
+      const w = join(tmp, "e2e");
+      await git(tmp, "init", "-q", "-b", "main", w);
+      mkdirSync(join(w, ".github/workflows"), { recursive: true });
+      writeFileSync(
+        join(w, ".github/workflows/e2e.yml"),
+        [
+          "name: E2E",
+          "on: [workflow_dispatch]",
+          "jobs:",
+          "  hello:",
+          "    runs-on: ubuntu-latest",
+          "    steps:",
+          "      - run: echo \"hello from e2e\"",
+          "      - run: echo \"token=${{ secrets.E2E_TOKEN }}\"",
+          "  after:",
+          "    needs: hello",
+          "    runs-on: ubuntu-latest",
+          "    steps:",
+          "      - run: exit 3",
+          "",
+        ].join("\n"),
+      );
+      await git(w, "add", ".");
+      await git(w, "commit", "-qm", "e2e");
+      await git(w, "push", "-q", remote(E, alice), "main");
+      const sha = await git(w, "rev-parse", "HEAD");
+      const A = `/api/v3/repos/acceptance/${E}`;
+      const TOKEN_VALUE = "e2e-token-value-never-in-logs";
+      await ok("PUT", `${A}/actions/secrets/E2E_TOKEN`, { auth: bearer(alice), body: { value: TOKEN_VALUE } });
+      const d = await call("POST", `${A}/actions/workflows/e2e.yml/dispatches`, { auth: bearer(alice), body: { ref: "main" } });
+      eq(d.status, 204, `dispatch ${d.text}`);
+      let run;
+      for (const t0 = Date.now(); Date.now() - t0 < 180_000; await new Promise((r) => setTimeout(r, 500))) {
+        run = (await ok("GET", `${A}/actions/runs`, { auth: bearer(rita) })).workflow_runs[0];
+        if (run?.status === "completed") break;
+      }
+      expect(run?.status === "completed", `run did not complete: ${JSON.stringify(run)}`);
+      eq([run.name, run.head_sha, run.conclusion], ["E2E", sha, "failure"], "run");
+      const jobs = (await ok("GET", `${A}/actions/runs/${run.id}/jobs`, { auth: bearer(rita) })).jobs;
+      eq(jobs.map((j) => [j.name, j.conclusion]).sort(), [["after", "failure"], ["hello", "success"]], "jobs");
+      const hello = jobs.find((j) => j.name === "hello");
+      expect(hello.steps.length === 2 && hello.steps.every((s) => s.conclusion === "success"), `steps ${JSON.stringify(hello.steps)}`);
+      const log = await call("GET", `${A}/actions/jobs/${hello.id}/logs`, { auth: bearer(rita) });
+      expect(log.status === 200 && log.text.includes("hello from e2e"), `log: ${log.status} ${log.text.slice(0, 500)}`);
+      expect(!log.text.includes(TOKEN_VALUE) && log.text.includes("token=***"), `secret masked: ${log.text.slice(0, 800)}`);
+      const checks = (await ok("GET", `${A}/commits/${sha}/check-runs`, { auth: bearer(rita) })).check_runs;
+      eq(checks.map((c) => [c.name, c.conclusion]).sort(), [["after", "failure"], ["hello", "success"]], "check runs");
+      eq((await ok("GET", `${A}/commits/main/check-suites`, { auth: bearer(rita) })).check_suites[0].conclusion, "failure", "suite");
+    });
+  } finally {
+    runner.forward = null;
+    real.kill("SIGTERM");
+  }
 }
