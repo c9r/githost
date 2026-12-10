@@ -104,18 +104,21 @@ describe("API", () => {
     expect(rej.json.review.state).toBe("rejected");
     expect((await call("POST", `/api/repos/r1/reviews/${review.id}/merge`, {}, cookie)).status).toBe(409);
 
-    // Events: everything, in order; last=N; cursor; outsiders see none.
-    const all = (await call("GET", "/api/events", undefined, rita.auth)).json;
+    // Events: everything, in order; last=N; cursor; outsiders see none. The legacy types only:
+    // the same actions also emit GitHub-named events (pull_request, pull_request_review, ...).
+    const legacy = "types=ref.updated,review.opened,review.updated,review.commented,review.verdict,review.merged";
+    const all = (await call("GET", `/api/events?${legacy}`, undefined, rita.auth)).json;
     expect(all.events.map((e: { type: string }) => e.type)).toEqual([
       "ref.updated", "review.opened", "ref.updated", "review.updated", "review.commented", "review.verdict",
     ]);
-    const last2 = (await call("GET", "/api/events?last=2", undefined, rita.auth)).json;
+    const last2 = (await call("GET", `/api/events?last=2&${legacy}`, undefined, rita.auth)).json;
     expect(last2.events.map((e: { type: string }) => e.type)).toEqual(["review.commented", "review.verdict"]);
-    expect(last2.cursor).toBe(all.cursor);
-    expect((await call("GET", `/api/events?after=${all.cursor}`, undefined, rita.auth)).json.events).toEqual([]);
+    // last=N puts the cursor at the feed's head, so nothing matching is newer than either cursor.
+    expect((await call("GET", `/api/events?after=${last2.cursor}&${legacy}`, undefined, rita.auth)).json.events).toEqual([]);
+    expect((await call("GET", `/api/events?after=${all.cursor}&${legacy}`, undefined, rita.auth)).json.events).toEqual([]);
     expect((await call("GET", "/api/events", undefined, olga.auth)).json.events).toEqual([]);
     const act = (await call("GET", "/api/agents/hana/activity", undefined, rita.auth)).json;
-    expect(act.events.map((e: { type: string; verdict: string }) => [e.type, e.verdict])).toEqual([["review.verdict", "reject"]]);
+    expect(act.events.filter((e: { type: string }) => e.type.startsWith("review.")).map((e: { type: string; verdict: string }) => [e.type, e.verdict])).toEqual([["review.verdict", "reject"]]);
 
     // Rotation and revocation.
     expect((await call("POST", "/api/principals/rita/token", undefined, olga.auth)).status).toBe(403);
