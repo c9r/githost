@@ -1,6 +1,7 @@
 import { type Env, json, timingSafeEqual } from "./env";
 import { importKey, validImportObject } from "./imports";
 import { PART, packKey, validPackKey } from "./packstore";
+import { ciInternal } from "./ci/internal";
 
 /**
  * The engine's door to R2. Each request makes one R2 call (charter: bounded subrequests) and
@@ -16,6 +17,7 @@ import { PART, packKey, validPackKey } from "./packstore";
 export async function internal(req: Request, env: Env, url: URL): Promise<Response> {
   if (!env.INTERNAL_SECRET || !timingSafeEqual(req.headers.get("x-githost-secret") ?? "", env.INTERNAL_SECRET))
     return new Response("forbidden\n", { status: 403 });
+  if (url.pathname.startsWith("/internal/ci/")) return ciInternal(req, env, url); // the CI runner's door
   const imp = /^\/internal\/imports\/(.+)$/.exec(url.pathname);
   if (imp && req.method === "GET") {
     if (!validImportObject(imp[1])) return new Response("not found\n", { status: 404 });

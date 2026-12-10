@@ -1,0 +1,244 @@
+// CI's API checks (docs/API.md, "Actions, checks and statuses"), run from run.mjs. The fake
+// runner (fake-runner.mjs) receives dispatches; these checks then play the runner's side of the
+// contract through /internal/ci/* with the secret it learned.
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+const SECRET_VALUE = "s3cr3t-value-that-must-never-come-back";
+
+export async function ciChecks(t) {
+  const { BASE, call, ok, check, expect, eq, git, sh, remote, basic, bearer, tmp, mk, runner, R: stamp } = t;
+  const R = `ci${stamp}`;
+  const alice = await mk("ci-alice"); // writer
+  const rita = await mk("ci-rita"); // reader
+  const olga = await mk("ci-olga"); // outsider
+  await ok("POST", "/api/repos", { body: { name: R, writers: [alice.name], readers: [rita.name] } });
+  const work = join(tmp, "ci");
+  await git(tmp, "init", "-q", "-b", "main", work);
+  mkdirSync(join(work, ".github/workflows"), { recursive: true });
+  writeFileSync(join(work, ".github/workflows/ci.yml"), "name: CI\non: [push, workflow_dispatch]\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo hi\n");
+  await git(work, "add", ".");
+  await git(work, "commit", "-qm", "ci");
+  await git(work, "push", "-q", remote(R, alice), "main");
+  const c1 = await git(work, "rev-parse", "HEAD");
+
+  const V3 = `/api/v3/repos/acceptance/${R}`;
+  const seen = []; // every API response body, to prove no secret value ever comes back
+  const BUDGET_API = 10;
+  const api = async (method, path, who, body, status) => {
+    const r = await call(method, V3 + path, { auth: who ? bearer(who) : "", body });
+    seen.push(r.text);
+    const n = Number(r.headers.get("x-githost-subrequests"));
+    expect(n <= BUDGET_API, `${method} ${path}: ${n} subrequests`);
+    if (status !== undefined) expect(r.status === status, `${method} ${path} → ${r.status} ${r.text}, want ${status}`);
+    return r;
+  };
+  const internal = async (method, path, body, { raw, status } = {}) => {
+    const res = await fetch(BASE + path, {
+      method,
+      headers: { "x-githost-secret": runner.secret ?? "", ...(raw === undefined ? { "content-type": "application/json" } : {}) },
+      body: raw ?? (body === undefined ? undefined : JSON.stringify(body)),
+    });
+    const text = await res.text();
+    if (status !== undefined) expect(res.status === status, `${method} ${path} → ${res.status} ${text}, want ${status}`);
+    expect(Number(res.headers.get("x-githost-subrequests")) <= 4, `${path}: ${res.headers.get("x-githost-subrequests")} subrequests (contract: ≤ 4)`);
+    try {
+      return JSON.parse(text);
+    } catch {
+      return text;
+    }
+  };
+
+  await check("ci: reads need a grant; writes need write access", async () => {
+    eq((await call("GET", `${V3}/actions/runs`, { auth: "" })).status, 401, "anonymous");
+    await api("GET", "/actions/runs", olga, undefined, 404);
+    const r = await api("GET", "/actions/runs", rita, undefined, 200);
+    eq(r.json, { total_count: 0, workflow_runs: [] }, "no runs yet");
+    await api("POST", "/actions/workflows/ci.yml/dispatches", rita, { ref: "main" }, 403);
+    await api("PUT", "/actions/secrets/TOKEN", rita, { value: "x" }, 403);
+    await api("POST", `/statuses/${c1}`, rita, { state: "success" }, 403);
+    await api("POST", "/check-runs", rita, { name: "x", head_sha: c1 }, 403);
+    await api("DELETE", "/actions/runs", alice, undefined, 405);
+  });
+
+  await check("ci: secrets are write-only", async () => {
+    await api("PUT", "/actions/secrets/deploy_token", alice, { value: SECRET_VALUE }, 201);
+    await api("PUT", "/actions/secrets/DEPLOY_TOKEN", alice, { value: SECRET_VALUE }, 204);
+    await api("PUT", "/actions/secrets/GITHUB_X", alice, { value: "x" }, 422);
+    await api("PUT", "/actions/secrets/OTHER", alice, { encrypted_value: "abc", key_id: "1" }, 422);
+    const l = await api("GET", "/actions/secrets", alice, undefined, 200);
+    eq(l.json.total_count, 1, "secrets");
+    eq(Object.keys(l.json.secrets[0]).sort(), ["created_at", "name", "updated_at"], "secret fields");
+    eq(l.json.secrets[0].name, "DEPLOY_TOKEN", "name");
+    eq((await api("GET", "/actions/secrets/DEPLOY_TOKEN", alice, undefined, 200)).json.name, "DEPLOY_TOKEN", "one");
+    await api("PUT", "/actions/secrets/GONE", alice, { value: "x" }, 201);
+    await api("DELETE", "/actions/secrets/GONE", alice, undefined, 204);
+    await api("DELETE", "/actions/secrets/GONE", alice, undefined, 404);
+  });
+
+  let d1, reg;
+  await check("ci: workflow_dispatch reaches the runner; the runner registers a run and gets the secrets", async () => {
+    await api("POST", "/actions/workflows/nope.txt/dispatches", alice, { ref: "main" }, 404);
+    await api("POST", "/actions/workflows/ci.yml/dispatches", alice, { ref: "no-such-branch" }, 422);
+    await api("POST", "/actions/workflows/ci.yml/dispatches", alice, { ref: "main", inputs: { level: "2" } }, 204);
+    d1 = runner.dispatches.at(-1);
+    expect(d1 && runner.secret, "runner got a dispatch with the secret");
+    eq([d1.repo, d1.event, d1.sha, d1.ref, d1.actor, d1.workflow, d1.inputs], [`acceptance/${R}`, "workflow_dispatch", c1, "refs/heads/main", alice.name, ".github/workflows/ci.yml", { level: "2" }], "dispatch");
+    expect(typeof d1.dispatchId === "string" && d1.dispatchId.length > 8, "dispatchId");
+    const bad = await fetch(`${BASE}/internal/ci/runs`, { method: "POST", headers: { "x-githost-secret": "wrong" }, body: "{}" });
+    eq(bad.status, 403, "wrong secret");
+    reg = await internal("POST", "/internal/ci/runs", {
+      dispatchId: d1.dispatchId, repo: d1.repo, workflowPath: ".github/workflows/ci.yml", workflowName: "CI", sha: c1, ref: d1.ref,
+      event: d1.event, actor: d1.actor, jobs: [{ key: "build", name: "build", needs: [] }, { key: "test", name: "test", needs: ["build"] }],
+    }, { status: 201 });
+    eq([reg.runNumber, reg.attempt, reg.cancelled, reg.secrets], [1, 1, false, { DEPLOY_TOKEN: SECRET_VALUE }], "registration");
+    expect(reg.jobIds.build && reg.jobIds.test, "job ids");
+    const runs = await api("GET", "/actions/runs", rita, undefined, 200);
+    eq(runs.json.total_count, 1, "one run");
+    const run = runs.json.workflow_runs[0];
+    eq([run.id, run.name, run.status, run.conclusion, run.event, run.head_sha, run.head_branch, run.run_number, run.actor.login, run.path],
+      [reg.runId, "CI", "queued", null, "workflow_dispatch", c1, "main", 1, alice.name, ".github/workflows/ci.yml"], "run");
+    expect(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(run.created_at), `ISO time ${run.created_at}`);
+    const wf = await api("GET", "/actions/workflows", rita, undefined, 200);
+    eq(wf.json.workflows.map((w) => [w.name, w.path, w.state]), [["CI", ".github/workflows/ci.yml", "active"]], "workflows");
+    eq((await api("GET", `/actions/workflows/ci.yml/runs`, rita, undefined, 200)).json.total_count, 1, "runs by workflow file");
+    eq((await api("GET", `/actions/workflows/${wf.json.workflows[0].id}`, rita, undefined, 200)).json.name, "CI", "workflow by id");
+  });
+
+  const J = (id) => `/internal/ci/jobs/acceptance/${R}/${id}`;
+  const L = (id, seq) => `/internal/ci/logs/acceptance/${R}/${id}${seq === undefined ? "" : `/${seq}`}`;
+  const now = () => new Date().toISOString();
+  await check("ci: job updates move the run; live log parts read back while it runs", async () => {
+    const b = reg.jobIds.build;
+    eq(await internal("POST", J(b), { status: "in_progress", startedAt: now(), steps: [{ number: 1, name: "echo", status: "in_progress", startedAt: now() }] }, { status: 200 }), { cancel: false }, "update reply");
+    eq((await api("GET", `/actions/runs/${reg.runId}`, rita, undefined, 200)).json.status, "in_progress", "run in progress");
+    eq(await internal("POST", L(b, 0), undefined, { raw: "line one\n", status: 200 }), { cancel: false }, "part 0");
+    await internal("POST", L(b, 1), undefined, { raw: "line two\n", status: 200 });
+    await internal("POST", L(b, 2), undefined, { raw: "x".repeat((1 << 20) + 1), status: 413 });
+    const whole = await call("GET", `${V3}/actions/jobs/${b}/logs`, { auth: bearer(rita) });
+    eq([whole.status, whole.text, whole.headers.get("x-githost-log-complete")], [200, "line one\nline two\n", "false"], "live log via /logs");
+    expect(/logs\/live\?after=2>; rel="next"/.test(whole.headers.get("link") ?? ""), `link ${whole.headers.get("link")}`);
+    const live = await api("GET", `/actions/jobs/${b}/logs/live?after=1`, rita, undefined, 200);
+    eq([live.json.text, live.json.next, live.json.complete, live.json.parts], ["line two\n", 2, false, 2], "live page");
+    const job = (await api("GET", `/actions/jobs/${b}`, rita, undefined, 200)).json;
+    eq([job.name, job.status, job.run_id, job.run_attempt, job.steps[0].name, job.steps[0].status, job.workflow_name], ["build", "in_progress", reg.runId, 1, "echo", "in_progress", "CI"], "job");
+  });
+
+  await check("ci: whole log, completion, conclusions; jobs are check runs", async () => {
+    const b = reg.jobIds.build;
+    const log = "line one\nline two\ndone\n";
+    eq(await internal("PUT", L(b), undefined, { raw: log, status: 201 }), { cancel: false, store: true }, "whole log");
+    await internal("POST", J(b), { status: "completed", conclusion: "success", completedAt: now(), steps: [{ number: 1, name: "echo", status: "completed", conclusion: "success" }] }, { status: 200 });
+    const whole = await call("GET", `${V3}/actions/jobs/${b}/logs`, { auth: bearer(rita) });
+    eq([whole.status, whole.text, whole.headers.get("x-githost-log-complete")], [200, log, "true"], "stored log");
+    eq((await api("GET", `/actions/runs/${reg.runId}`, rita, undefined, 200)).json.status, "in_progress", "test still queued");
+    const t = reg.jobIds.test;
+    await internal("POST", J(t), { status: "in_progress", steps: [] }, { status: 200 });
+    await internal("POST", J(t), { status: "completed", conclusion: "failure", steps: [] }, { status: 200 });
+    await internal("POST", J(t), { status: "completed", conclusion: "succes", steps: [] }, { status: 400 });
+    const run = (await api("GET", `/actions/runs/${reg.runId}`, rita, undefined, 200)).json;
+    eq([run.status, run.conclusion], ["completed", "failure"], "run concluded");
+    const checks = (await api("GET", "/commits/main/check-runs", rita, undefined, 200)).json;
+    eq(checks.check_runs.map((c) => [c.name, c.status, c.conclusion, c.app.slug]).sort(), [["build", "completed", "success", "github-actions"], ["test", "completed", "failure", "github-actions"]], "check runs");
+    const suites = (await api("GET", `/commits/${c1}/check-suites`, rita, undefined, 200)).json;
+    eq(suites.check_suites.map((s) => [s.status, s.conclusion, s.workflow_run_id, s.latest_check_runs_count]), [["completed", "failure", reg.runId, 2]], "suite");
+    eq((await api("GET", `/check-runs/${b}`, rita, undefined, 200)).json.check_suite.id, run.check_suite_id, "check run's suite");
+  });
+
+  await check("ci: commit statuses, latest per context, combined", async () => {
+    eq((await api("GET", "/commits/main/status", rita, undefined, 200)).json.state, "pending", "no statuses: pending");
+    await api("POST", `/statuses/${c1}`, alice, { state: "pending", context: "lint", description: "running" }, 201);
+    const s = (await api("POST", `/statuses/${c1}`, alice, { state: "success", context: "lint", target_url: "https://example.com/1" }, 201)).json;
+    eq([s.state, s.context, s.creator.login, s.target_url], ["success", "lint", alice.name, "https://example.com/1"], "status");
+    await api("POST", `/statuses/${c1}`, alice, { state: "nope" }, 422);
+    eq((await api("GET", "/commits/main/status", rita, undefined, 200)).json.state, "success", "combined success");
+    await api("POST", `/statuses/${c1}`, alice, { state: "error", context: "e2e" }, 201);
+    const comb = (await api("GET", `/commits/${c1}/status`, rita, undefined, 200)).json;
+    eq([comb.state, comb.total_count, comb.sha, comb.statuses.map((x) => x.context)], ["failure", 2, c1, ["e2e", "lint"]], "combined");
+    const list = await api("GET", "/commits/main/statuses?per_page=2", rita, undefined, 200);
+    eq(list.json.map((x) => [x.context, x.state]), [["e2e", "error"], ["lint", "success"]], "statuses newest first");
+    expect(/rel="next"/.test(list.headers.get("link") ?? ""), "statuses Link");
+  });
+
+  await check("ci: agents post their own check runs", async () => {
+    const c = (await api("POST", "/check-runs", alice, { name: "review-bot", head_sha: c1, status: "in_progress", output: { title: "Looking", summary: "…" } }, 201)).json;
+    eq([c.name, c.status, c.conclusion, c.app.slug, c.creator.login, c.output.title], ["review-bot", "in_progress", null, alice.name, alice.name, "Looking"], "created");
+    const u = (await api("PATCH", `/check-runs/${c.id}`, alice, { conclusion: "success" }, 200)).json;
+    eq([u.status, u.conclusion, typeof u.completed_at], ["completed", "success", "string"], "completed");
+    await api("PATCH", `/check-runs/${reg.jobIds.build}`, alice, { conclusion: "success" }, 403);
+    await api("POST", "/check-runs", alice, { name: "x", head_sha: "nope" }, 422);
+    const all = (await api("GET", `/commits/${c1}/check-runs?check_name=review-bot`, rita, undefined, 200)).json;
+    eq(all.check_runs.map((x) => x.id), [c.id], "by name");
+    eq((await api("GET", `/commits/${c1}/check-suites`, rita, undefined, 200)).json.total_count, 2, "a suite for the agent");
+  });
+
+  let reg2;
+  await check("ci: re-run failed jobs: a new attempt, passing jobs carried over", async () => {
+    await api("POST", `/actions/runs/${reg.runId}/rerun-failed-jobs`, rita, undefined, 403);
+    await api("POST", `/actions/runs/${reg.runId}/rerun-failed-jobs`, alice, undefined, 201);
+    const d = runner.dispatches.at(-1);
+    eq([d.rerun, d.workflow, d.sha, d.event, d.inputs], [{ runId: reg.runId, jobs: ["test"] }, ".github/workflows/ci.yml", c1, "workflow_dispatch", { level: "2" }], "re-run dispatch");
+    eq((await api("GET", `/actions/runs/${reg.runId}`, rita, undefined, 200)).json.status, "queued", "queued for re-run");
+    reg2 = await internal("POST", "/internal/ci/runs", {
+      dispatchId: d.dispatchId, repo: d.repo, workflowPath: ".github/workflows/ci.yml", workflowName: "CI", sha: c1, ref: d.ref,
+      event: d.event, actor: d.actor, runId: reg.runId, jobs: [{ key: "build", name: "build", needs: [] }, { key: "test", name: "test", needs: ["build"] }],
+    }, { status: 201 });
+    eq([reg2.runId, reg2.runNumber, reg2.attempt], [reg.runId, 1, 2], "attempt 2");
+    const jobs = (await api("GET", `/actions/runs/${reg.runId}/jobs`, rita, undefined, 200)).json;
+    eq(jobs.jobs.map((j) => [j.name, j.status, j.conclusion, j.run_attempt]), [["build", "completed", "success", 2], ["test", "queued", null, 2]], "latest jobs");
+    eq((await api("GET", `/actions/runs/${reg.runId}/jobs?filter=all`, rita, undefined, 200)).json.total_count, 4, "all attempts");
+    eq((await api("GET", `/actions/runs/${reg.runId}/attempts/1/jobs`, rita, undefined, 200)).json.total_count, 2, "attempt 1");
+    // The carried-over job's log is the first attempt's.
+    eq((await call("GET", `${V3}/actions/jobs/${reg2.jobIds.build}/logs`, { auth: bearer(rita) })).text, "line one\nline two\ndone\n", "carried log");
+    eq(await internal("POST", J(reg.jobIds.test), { status: "in_progress", steps: [] }), { cancel: true }, "old attempt told to stop");
+    const run = (await api("GET", `/actions/runs/${reg.runId}`, rita, undefined, 200)).json;
+    eq([run.run_attempt, run.status, run.triggering_actor.login, run.previous_attempt_url?.endsWith("/attempts/1")], [2, "queued", alice.name, true], "run attempt 2");
+  });
+
+  await check("ci: cancel reaches the runner and its next callback", async () => {
+    await api("POST", `/actions/runs/${reg.runId}/cancel`, alice, undefined, 202);
+    eq(runner.cancels.at(-1), { runId: reg.runId }, "runner /cancel");
+    const t = reg2.jobIds.test;
+    eq(await internal("POST", J(t), { status: "in_progress", steps: [] }), { cancel: true }, "callback says cancel");
+    eq(await internal("POST", L(t, 0), undefined, { raw: "bye\n" }), { cancel: true }, "log part says cancel");
+    await internal("POST", J(t), { status: "completed", conclusion: "cancelled", steps: [] });
+    const run = (await api("GET", `/actions/runs/${reg.runId}`, rita, undefined, 200)).json;
+    eq([run.status, run.conclusion], ["completed", "cancelled"], "cancelled");
+    await api("POST", `/actions/runs/${reg.runId}/cancel`, alice, undefined, 409);
+    await api("POST", `/actions/runs/${reg.runId}/rerun`, alice, undefined, 201);
+    eq(runner.dispatches.at(-1).rerun, { runId: reg.runId }, "whole re-run");
+  });
+
+  await check("ci: runner's read-only git door", async () => {
+    const h = `x-githost-secret: ${runner.secret}`;
+    const r = await sh("git", ["-c", `http.extraHeader=${h}`, "ls-remote", `${BASE}/internal/ci/git/acceptance/${R}`]);
+    expect(r.code === 0 && r.stdout.includes(c1), `ls-remote: ${r.stderr}`);
+    const clone = join(tmp, "ci-clone");
+    const c = await sh("git", ["-c", `http.extraHeader=${h}`, "clone", "-q", `${BASE}/internal/ci/git/acceptance/${R}`, clone]);
+    expect(c.code === 0, `clone: ${c.stderr}`);
+    const p = await sh("git", ["-c", `http.extraHeader=${h}`, "push", `${BASE}/internal/ci/git/acceptance/${R}`, "main:refs/heads/x"], clone);
+    expect(p.code !== 0, "push through the runner's door is refused");
+    eq((await fetch(`${BASE}/internal/ci/git/acceptance/${R}/info/refs?service=git-upload-pack`)).status, 403, "no secret");
+  });
+
+  await check("ci: lists page with Link headers; events recorded; no secret value in any response", async () => {
+    await api("POST", "/actions/workflows/ci.yml/dispatches", alice, { ref: "main" }, 204);
+    const d = runner.dispatches.at(-1);
+    await internal("POST", "/internal/ci/runs", {
+      dispatchId: d.dispatchId, repo: d.repo, workflowPath: ".github/workflows/ci.yml", workflowName: "CI", sha: c1, ref: d.ref,
+      event: d.event, actor: d.actor, jobs: [{ key: "build", name: "build" }],
+    }, { status: 201 });
+    const p1 = await api("GET", "/actions/runs?per_page=1", rita, undefined, 200);
+    eq([p1.json.total_count, p1.json.workflow_runs[0].run_number], [2, 2], "newest first");
+    expect(/page=2>; rel="next"/.test(p1.headers.get("link") ?? ""), `link ${p1.headers.get("link")}`);
+    const p2 = await api("GET", "/actions/runs?per_page=1&page=2", rita, undefined, 200);
+    eq(p2.json.workflow_runs[0].run_number, 1, "page 2");
+    eq((await api("GET", "/actions/runs?status=cancelled", rita, undefined, 200)).json.total_count, 0, "filter by conclusion (re-run is queued)");
+    eq((await api("GET", `/actions/runs?actor=${alice.name}&branch=main&event=workflow_dispatch`, rita, undefined, 200)).json.total_count, 2, "filters");
+    const ev = (await api("GET", "/actions/events", rita, undefined, 200)).json;
+    const types = new Set(ev.map((e) => `${e.type}.${e.action}`));
+    for (const k of ["workflow_run.requested", "workflow_run.completed", "workflow_job.queued", "workflow_job.completed", "check_run.created", "check_suite.completed", "status.null"])
+      expect(types.has(k), `event ${k}`);
+    for (const text of seen) expect(!text.includes(SECRET_VALUE), "a response carried a secret value");
+  });
+}

@@ -4,6 +4,7 @@ import type { IndexedReview, Kind, RepoSummaryRow } from "./registry";
 import { ZERO_ID } from "./wire";
 import { deletePacks, repackPlan } from "./packstore";
 import { engineFetch } from "./budget";
+import { ciAlarm, ciOp } from "./ci/store";
 
 export type RefRow = {
   name: string;
@@ -304,7 +305,13 @@ export class Repo extends DurableObject<Env> {
     if (n) await this.flush();
   }
 
+  /** CI's state (runs, jobs, checks, statuses, secrets): one delegating method into ci/store.ts. */
+  async ci(op: string, args: Record<string, unknown>): Promise<unknown> {
+    return ciOp(this.ctx.storage, this.env, op, args);
+  }
+
   async alarm(): Promise<void> {
+    await ciAlarm(this.ctx.storage, this.env).catch((e) => console.error(`ci watchdog: ${(e as Error).message}`));
     await this.flush();
     await this.repack();
     await this.collectPacks();
