@@ -107,3 +107,12 @@ describe("can", () => {
     expect(can(narrow, orgRepo(), "contents:write", "refs/heads/dev").ok).toBe(false);
   });
 });
+
+describe("anonymous", () => {
+  it("reads public repositories and does nothing else", () => {
+    const pub = orgRepo({ visibility: "public" });
+    expect(can(anon, pub, "contents:read").ok).toBe(true);
+    expect(can(anon, pub, "pulls:write")).toMatchObject({ ok: false, status: 401 });
+    expect(can(anon, pub, "issues:write")).toMatchObject({ ok: false, status: 401 });
+  });
+});

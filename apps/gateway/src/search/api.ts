@@ -5,7 +5,7 @@ import { engineFetch } from "../budget";
 import { json, publicOrigin } from "../env";
 import type { Manifest } from "./do";
 import { OWNER, parseQuery } from "./query";
-import { type SearchEnv, canRead, caller, readableRepos, searchStub } from "./seam";
+import { type SearchEnv, canReadAll, caller, readableRepos, searchStub } from "./seam";
 
 /** Repositories one request searches without `repo:`; past that, `incomplete_results`. */
 export const MAX_REPOS = 50;
@@ -68,7 +68,7 @@ export async function searchApi(req: Request, env: SearchEnv, url: URL): Promise
   if (parsed.repos) {
     const names = [...new Set(parsed.repos)];
     if (names.length > MAX_REPO_QUALIFIERS) return invalid(`at most ${MAX_REPO_QUALIFIERS} repo: qualifiers`);
-    const ok = await Promise.all(names.map((n) => (n.startsWith("\0") ? false : canRead(env, p, n))));
+    const ok = await canReadAll(env, req, names.map((n) => (n.startsWith("\0") ? "" : n)));
     if (ok.some((x) => !x))
       return invalid("Validation Failed", [{ message: "The listed users and repositories cannot be searched either because the resources do not exist or you do not have permission to view them.", resource: "Search", field: "q", code: "invalid" }]);
     repos = names;
@@ -175,7 +175,7 @@ async function indexStatus(req: Request, env: SearchEnv, repo: string): Promise<
   const p = await caller(req, env);
   if (!p) return json({ message: "Requires authentication" }, 401);
   const name = repo.startsWith(`${OWNER}/`) ? repo.slice(OWNER.length + 1) : repo;
-  if (!(await canRead(env, p, name))) return json({ message: "Not Found" }, 404);
+  if (!(await canReadAll(env, req, [name]))[0]) return json({ message: "Not Found" }, 404);
   const m = (await searchStub(env).manifest(name)) as Manifest | null;
   return json({
     repository: `${OWNER}/${name}`,

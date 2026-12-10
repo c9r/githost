@@ -3,6 +3,13 @@ import type { Env } from "./env";
 import type { FeedEvent, ReviewRow } from "./repo";
 
 export type Role = "reader" | "writer";
+
+export type AccountRef = {
+  id: number;
+  login: string;
+  type: "User" | "Bot" | "Organization";
+  owner: string | null;
+};
 export type Kind = "agent" | "human" | "admin";
 
 export interface Principal {
@@ -12,23 +19,11 @@ export interface Principal {
   admin: boolean;
 }
 
-export interface Access {
-  exists: boolean;
-  /** "admin" for administrators (they read and write everything, except protected refs). */
-  role: Role | "admin" | null;
-  /** Writer scoping: ref patterns this principal may update, or null for any ref. */
-  refs: string[] | null;
-  protected: string[];
-}
-
 export type WriterSpec = string | { name: string; refs?: string[] | null };
 
-const SESSION_MS = 7 * 24 * 3600 * 1000;
-
 /**
- * Singleton (idFromName("registry")): principals (agents and humans) with hashed tokens,
- * sessions, repositories, grants (with ref scoping), protected ref patterns.
- * Tokens are 256-bit random values, so a single SHA-256 is the right hash (no KDF needed).
+ * Singleton (idFromName("registry")): name lookups (accounts and repositories, with numeric
+ * ids) and, until the Index DO takes it, the cross-repository index.
  */
 export class Registry extends DurableObject<Env> {
   private sql: SqlStorage;
@@ -36,43 +31,40 @@ export class Registry extends DurableObject<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     this.sql = ctx.storage.sql;
+    // Name lookups (MODEL.md §1): used on create and in directory listings, never on the git
+    // or per-repository API path. Credentials live in Account DOs, access in Repo DOs.
     this.sql.exec(`
-      CREATE TABLE IF NOT EXISTS agents (
-        name TEXT PRIMARY KEY,
-        token_hash TEXT NOT NULL,
+      CREATE TABLE IF NOT EXISTS accounts (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        login_lc TEXT NOT NULL UNIQUE,
+        login TEXT NOT NULL,
+        type TEXT NOT NULL,
+        owner TEXT,
+        site_admin INTEGER NOT NULL DEFAULT 0,
+        revoked INTEGER NOT NULL DEFAULT 0,
         created_at INTEGER NOT NULL
       );
       CREATE TABLE IF NOT EXISTS repos (
-        name TEXT PRIMARY KEY,
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        full_name_lc TEXT NOT NULL UNIQUE,
+        owner TEXT NOT NULL,
+        name TEXT NOT NULL,
+        handle TEXT NOT NULL UNIQUE,
         created_at INTEGER NOT NULL
       );
+      -- The index's copy of direct grants, by repository handle, for filtering cross-repo views
+      -- (the Index DO replaces it). Roles in the old names: reader, writer, admin.
       CREATE TABLE IF NOT EXISTS grants (
-        repo TEXT NOT NULL REFERENCES repos(name),
+        repo TEXT NOT NULL,
         agent TEXT NOT NULL,
-        role TEXT NOT NULL CHECK (role IN ('reader', 'writer')),
+        role TEXT NOT NULL,
         PRIMARY KEY (repo, agent)
       );
-      CREATE TABLE IF NOT EXISTS sessions (
-        hash TEXT PRIMARY KEY,
-        name TEXT NOT NULL,
-        expires INTEGER NOT NULL
-      );
+      INSERT OR IGNORE INTO accounts (login_lc, login, type, created_at) VALUES ('acceptance', 'acceptance', 'Organization', 0);
+      CREATE VIEW IF NOT EXISTS agents AS
+        SELECT login AS name, CASE type WHEN 'Bot' THEN 'agent' ELSE 'human' END AS kind, site_admin AS admin, revoked, created_at
+        FROM accounts WHERE type != 'Organization';
     `);
-    // Columns added after the first schema.
-    for (const stmt of [
-      "ALTER TABLE agents ADD COLUMN kind TEXT NOT NULL DEFAULT 'agent'",
-      "ALTER TABLE agents ADD COLUMN admin INTEGER NOT NULL DEFAULT 0",
-      "ALTER TABLE grants ADD COLUMN refs TEXT",
-      "ALTER TABLE repos ADD COLUMN protected TEXT NOT NULL DEFAULT '[]'",
-      "ALTER TABLE agents ADD COLUMN revoked INTEGER NOT NULL DEFAULT 0",
-    ]) {
-      try {
-        this.sql.exec(stmt);
-      } catch {
-        // already there
-      }
-    }
-    this.sql.exec("CREATE INDEX IF NOT EXISTS agents_token ON agents(token_hash)");
     // The cross-repository index (PLAN.md, "Bounded subrequests"): each Repo DO writes its
     // changes here in the request that made them, so every cross-repo view is one call.
     this.sql.exec(`
@@ -146,13 +138,13 @@ export class Registry extends DurableObject<Env> {
 
   /** `GET /api/repos`: one page of visible repositories with their summaries, by name. */
   repoPage(p: Principal, after: string, limit: number): RepoListItem[] {
-    const sc = this.scope(p, "r.name");
-    const role = p.admin ? "'admin'" : "(SELECT role FROM grants g WHERE g.repo = r.name AND g.agent = ?)";
+    const sc = this.scope(p, "r.handle");
+    const role = p.admin ? "'admin'" : "(SELECT role FROM grants g WHERE g.repo = r.handle AND g.agent = ?)";
     return this.sql
       .exec<{ name: string; role: Role | "admin"; created_at: number; head: string | null; refs: number | null; updated_at: number | null; last_push: string | null; open_reviews: number | null }>(
-        `SELECT r.name, ${role} AS role, r.created_at, i.head, i.refs, i.updated_at, i.last_push, i.open_reviews
-         FROM repos r LEFT JOIN repo_index i ON i.repo = r.name
-         WHERE r.name > ? AND ${sc.sql} ORDER BY r.name LIMIT ?`,
+        `SELECT r.handle AS name, ${role} AS role, r.created_at, i.head, i.refs, i.updated_at, i.last_push, i.open_reviews
+         FROM repos r LEFT JOIN repo_index i ON i.repo = r.handle
+         WHERE r.handle > ? AND ${sc.sql} ORDER BY r.handle LIMIT ?`,
         ...(p.admin ? [] : [p.name]), after, ...sc.args, limit,
       )
       .toArray()
@@ -267,168 +259,67 @@ export class Registry extends DurableObject<Env> {
     }
   }
 
-  /** False if the name is taken. */
-  createAgent(name: string, tokenHash: string): boolean {
-    return this.createPrincipal(name, tokenHash, "agent", false);
+  // ---- name lookups ----
+
+  /** Claim a login (case-insensitive); its numeric id, or null if taken. */
+  createAccount(a: { login: string; type: "User" | "Bot" | "Organization"; owner?: string | null; siteAdmin?: boolean }): number | null {
+    if (this.sql.exec("SELECT 1 FROM accounts WHERE login_lc = ?", a.login.toLowerCase()).toArray().length) return null;
+    return this.sql
+      .exec<{ id: number }>(
+        "INSERT INTO accounts (login_lc, login, type, owner, site_admin, created_at) VALUES (?, ?, ?, ?, ?, ?) RETURNING id",
+        a.login.toLowerCase(), a.login, a.type, a.owner ?? null, a.siteAdmin ? 1 : 0, Date.now(),
+      )
+      .one().id;
   }
 
-  createPrincipal(name: string, tokenHash: string, kind: "agent" | "human", admin: boolean): boolean {
-    if (name === "admin" || this.sql.exec("SELECT 1 FROM agents WHERE name = ?", name).toArray().length) return false;
-    this.sql.exec(
-      "INSERT INTO agents (name, token_hash, created_at, kind, admin) VALUES (?, ?, ?, ?, ?)",
-      name,
-      tokenHash,
-      Date.now(),
-      kind,
-      admin ? 1 : 0,
-    );
-    return true;
-  }
-
-  private principalRow(where: string, v: string): Principal | null {
-    const r = this.sql
-      .exec<{ name: string; kind: "agent" | "human"; admin: number }>(`SELECT name, kind, admin FROM agents WHERE ${where} = ?`, v)
-      .toArray()[0];
-    return r ? { name: r.name, kind: r.kind, admin: !!r.admin } : null;
-  }
-
-  /** A bearer token: an agent's or human's own token, or a session. */
-  byToken(tokenHash: string): Principal | null {
-    const p = this.principalRow("token_hash", tokenHash);
-    if (p) return p;
-    const s = this.sql.exec<{ name: string; expires: number }>("SELECT name, expires FROM sessions WHERE hash = ?", tokenHash).toArray()[0];
-    if (!s || s.expires < Date.now()) return null;
-    return this.principalRow("name", s.name);
-  }
-
-  byNameAndToken(name: string, tokenHash: string): Principal | null {
-    const row = this.sql.exec<{ token_hash: string }>("SELECT token_hash FROM agents WHERE name = ?", name).toArray()[0];
-    if (!row || !timingSafeEqualHex(row.token_hash, tokenHash)) return null;
-    return this.principalRow("name", name);
-  }
-
-  createSession(sessionHash: string, name: string): number {
-    const expires = Date.now() + SESSION_MS;
-    this.sql.exec("DELETE FROM sessions WHERE expires < ?", Date.now());
-    this.sql.exec("INSERT INTO sessions VALUES (?, ?, ?)", sessionHash, name, expires);
-    return expires;
-  }
-
-  deleteSession(sessionHash: string): void {
-    this.sql.exec("DELETE FROM sessions WHERE hash = ?", sessionHash);
-  }
-
-  /** Replace a principal's token (rotation; also lifts a revocation) and end its sessions. */
-  setToken(name: string, tokenHash: string): boolean {
-    const n = this.sql.exec("UPDATE agents SET token_hash = ?, revoked = 0 WHERE name = ?", tokenHash, name).rowsWritten;
-    this.sql.exec("DELETE FROM sessions WHERE name = ?", name);
-    return n > 0;
-  }
-
-  /** Revoke: no token matches any more, sessions end. The name, grants and history stay. */
-  revoke(name: string): boolean {
-    const n = this.sql.exec("UPDATE agents SET token_hash = 'revoked', revoked = 1 WHERE name = ?", name).rowsWritten;
-    this.sql.exec("DELETE FROM sessions WHERE name = ?", name);
-    return n > 0;
-  }
-
-  /** False if the name is taken. A name in both lists is a writer. */
-  createRepo(name: string, writers: WriterSpec[], readers: string[], protectedRefs: string[] = []): boolean {
-    if (this.sql.exec("SELECT 1 FROM repos WHERE name = ?", name).toArray().length) return false;
-    this.ctx.storage.transactionSync(() => {
-      this.sql.exec("INSERT INTO repos (name, created_at, protected) VALUES (?, ?, ?)", name, Date.now(), JSON.stringify(protectedRefs));
-      for (const r of readers) this.sql.exec("INSERT OR REPLACE INTO grants (repo, agent, role, refs) VALUES (?, ?, 'reader', NULL)", name, r);
-      for (const w of writers) {
-        const n = typeof w === "string" ? w : w.name;
-        const refs = typeof w === "string" || !w.refs ? null : JSON.stringify(w.refs);
-        this.sql.exec("INSERT OR REPLACE INTO grants (repo, agent, role, refs) VALUES (?, ?, 'writer', ?)", name, n, refs);
-      }
-    });
-    return true;
-  }
-
-  repoExists(name: string): boolean {
-    return this.sql.exec("SELECT 1 FROM repos WHERE name = ?", name).toArray().length > 0;
-  }
-
-  access(repo: string, p: Principal): Access {
-    const r = this.sql.exec<{ protected: string }>("SELECT protected FROM repos WHERE name = ?", repo).toArray()[0];
-    if (!r) return { exists: false, role: null, refs: null, protected: [] };
-    const prot = JSON.parse(r.protected) as string[];
-    if (p.admin) return { exists: true, role: "admin", refs: null, protected: prot };
-    const g = this.sql
-      .exec<{ role: Role; refs: string | null }>("SELECT role, refs FROM grants WHERE repo = ? AND agent = ?", repo, p.name)
-      .toArray()[0];
-    return { exists: true, role: g?.role ?? null, refs: g?.refs ? (JSON.parse(g.refs) as string[]) : null, protected: prot };
-  }
-
-  /** Authenticate an agent (Basic credentials) and find its access to a repository. */
-  authorize(
-    repo: string,
-    agent: string,
-    tokenHash: string,
-  ): { authenticated: boolean; repoExists: boolean; role: Role | null; principal: Principal | null; access: Access | null } {
-    const principal = this.byNameAndToken(agent, tokenHash);
-    const repoExists = this.repoExists(repo);
-    if (!principal || !repoExists) return { authenticated: !!principal, repoExists, role: null, principal, access: null };
-    const access = this.access(repo, principal);
-    const role = access.role === "admin" ? "writer" : access.role;
-    return { authenticated: true, repoExists, role, principal, access };
+  /** Accounts by login (any case), as created; unknown logins are left out. At most 1000. */
+  accounts(logins: string[]): AccountRef[] {
+    return this.sql
+      .exec<AccountRef>(
+        "SELECT id, login, type, owner FROM accounts WHERE login_lc IN (SELECT lower(value) FROM json_each(?))",
+        JSON.stringify(logins.slice(0, 1000)),
+      )
+      .toArray();
   }
 
   /**
-   * The credential's principal and its grant on `repo`, in one call (auth/authorize.ts).
-   * `cred`: a Basic login and token hash, a bearer/session token hash, or null (anonymous).
+   * Claim `owner/name` for a new repository and record its direct grants in the index's copy.
+   * Returns its id and the owner's account, or why not.
    */
-  authContext(
-    repo: string,
-    cred: { login: string | null; hash: string } | null,
-  ): { principal: Principal | null; exists: boolean; grant: { role: Role; refs: string[] | null } | null; protected: string[] } {
-    const principal = !cred ? null : cred.login !== null ? this.byNameAndToken(cred.login, cred.hash) : this.byToken(cred.hash);
-    const r = this.sql.exec<{ protected: string }>("SELECT protected FROM repos WHERE name = ?", repo).toArray()[0];
-    if (!r) return { principal, exists: false, grant: null, protected: [] };
-    const g = principal
-      ? this.sql.exec<{ role: Role; refs: string | null }>("SELECT role, refs FROM grants WHERE repo = ? AND agent = ?", repo, principal.name).toArray()[0]
-      : undefined;
-    return {
-      principal,
-      exists: true,
-      grant: g ? { role: g.role, refs: g.refs ? (JSON.parse(g.refs) as string[]) : null } : null,
-      protected: JSON.parse(r.protected) as string[],
-    };
+  createRepo(
+    owner: string,
+    name: string,
+    handle: string,
+    grants: { login: string; role: string }[],
+  ): { id: number; owner: AccountRef; grantees: AccountRef[] } | { error: "exists" | "no owner" } {
+    const [o] = this.accounts([owner]);
+    if (!o) return { error: "no owner" };
+    const full = `${o.login}/${name}`.toLowerCase();
+    if (this.sql.exec("SELECT 1 FROM repos WHERE full_name_lc = ? OR handle = ?", full, handle).toArray().length) return { error: "exists" };
+    const id = this.ctx.storage.transactionSync(() => {
+      const id = this.sql
+        .exec<{ id: number }>(
+          "INSERT INTO repos (full_name_lc, owner, name, handle, created_at) VALUES (?, ?, ?, ?, ?) RETURNING id",
+          full, o.login, name, handle, Date.now(),
+        )
+        .one().id;
+      for (const g of grants) this.sql.exec("INSERT OR REPLACE INTO grants (repo, agent, role) VALUES (?, ?, ?)", handle, g.login, g.role);
+      // Owners see their own repositories in listings (org owners: through the Index DO, later).
+      if (o.type !== "Organization") this.sql.exec("INSERT OR REPLACE INTO grants (repo, agent, role) VALUES (?, ?, 'admin')", handle, o.login);
+      return id;
+    });
+    return { id, owner: o, grantees: this.accounts(grants.map((g) => g.login)) };
   }
 
-  repoInfo(repo: string): {
-    createdAt: number;
-    protected: string[];
-    grants: { name: string; kind: string; role: Role; refs: string[] | null }[];
-  } | null {
-    const r = this.sql.exec<{ created_at: number; protected: string }>("SELECT created_at, protected FROM repos WHERE name = ?", repo).toArray()[0];
-    if (!r) return null;
-    const grants = this.sql
-      .exec<{ name: string; kind: string | null; role: Role; refs: string | null }>(
-        "SELECT g.agent AS name, a.kind, g.role, g.refs FROM grants g LEFT JOIN agents a ON a.name = g.agent WHERE g.repo = ? ORDER BY g.agent",
-        repo,
-      )
-      .toArray()
-      .map((g) => ({ name: g.name, kind: g.kind ?? "agent", role: g.role, refs: g.refs ? (JSON.parse(g.refs) as string[]) : null }));
-    return { createdAt: r.created_at, protected: JSON.parse(r.protected) as string[], grants };
+  /** Update the index's copy of one direct grant (role null: removed). */
+  indexGrant(handle: string, login: string, role: string | null): void {
+    if (role) this.sql.exec("INSERT OR REPLACE INTO grants (repo, agent, role) VALUES (?, ?, ?)", handle, login, role);
+    else this.sql.exec("DELETE FROM grants WHERE repo = ? AND agent = ?", handle, login);
   }
 
-  setGrant(repo: string, name: string, role: Role, refs: string[] | null): boolean {
-    if (!this.repoExists(repo)) return false;
-    this.sql.exec("INSERT OR REPLACE INTO grants (repo, agent, role, refs) VALUES (?, ?, ?, ?)", repo, name, role, refs ? JSON.stringify(refs) : null);
-    return true;
-  }
-
-  deleteGrant(repo: string, name: string): void {
-    this.sql.exec("DELETE FROM grants WHERE repo = ? AND agent = ?", repo, name);
-  }
-
-  setProtected(repo: string, patterns: string[]): boolean {
-    if (!this.repoExists(repo)) return false;
-    this.sql.exec("UPDATE repos SET protected = ? WHERE name = ?", JSON.stringify(patterns), repo);
-    return true;
+  /** Mark an account's credentials revoked (or live again) for listings. */
+  setRevoked(login: string, revoked: boolean): boolean {
+    return this.sql.exec("UPDATE accounts SET revoked = ? WHERE login_lc = ?", revoked ? 1 : 0, login.toLowerCase()).rowsWritten > 0;
   }
 
   /**
@@ -521,11 +412,4 @@ export interface OutEvent {
 
 function outEvent(r: EventRow): OutEvent {
   return { ...(JSON.parse(r.data) as Record<string, unknown>), id: r.seq, cursor: String(r.seq), at: r.at, repo: r.repo, agent: r.agent, kind: r.kind, type: r.type };
-}
-
-function timingSafeEqualHex(a: string, b: string): boolean {
-  if (a.length !== b.length) return false;
-  let d = 0;
-  for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i);
-  return d === 0;
 }

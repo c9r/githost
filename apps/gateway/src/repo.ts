@@ -9,6 +9,23 @@ import { migrateCollab } from "./issues/schema";
 import * as issues from "./issues/store";
 import { type Result, StoreError } from "./issues/store";
 import * as pulls from "./pulls/store";
+import {
+  ACCESS_SCHEMA,
+  type AccessInfo,
+  accessInfo,
+  type Collaborator,
+  initAccess,
+  policyFor,
+  removeCollaborator,
+  type RepoMeta,
+  type RepoPolicyPart,
+  setCollaborator,
+  setProtected,
+  setTeamGrant,
+  setVisibility,
+} from "./repo/access";
+import type { Role } from "./auth/actions";
+import { storageKey } from "./accounts/names";
 
 export type RefRow = {
   name: string;
@@ -223,6 +240,7 @@ export class Repo extends DurableObject<Env> {
       }
     }
     this.sql.exec("CREATE INDEX IF NOT EXISTS ref_log_new ON ref_log(new)");
+    this.sql.exec(ACCESS_SCHEMA);
     migrateCollab(ctx.storage);
   }
 
@@ -247,6 +265,52 @@ export class Repo extends DurableObject<Env> {
     }
     await this.flush();
     return out;
+  }
+
+  // ---- access (platform: repo/access.ts) ----
+
+  /** Create the repository: its access table, and the names it goes by. False if it exists. */
+  initRepo(m: RepoMeta, handle: string, collaborators: Collaborator[]): boolean {
+    return this.ctx.storage.transactionSync(() => {
+      if (!initAccess(this.sql, m, collaborators)) return false;
+      this.setMeta("name", handle);
+      this.setMeta("key", storageKey(m.id));
+      return true;
+    });
+  }
+
+  /** The access table as `login` needs it for can() (null: no such repository). */
+  policy(login: string | null): RepoPolicyPart | null {
+    return policyFor(this.sql, login);
+  }
+
+  accessInfo(): AccessInfo | null {
+    return accessInfo(this.sql);
+  }
+
+  setCollaborator(c: Collaborator): Role | null {
+    return setCollaborator(this.sql, c);
+  }
+
+  removeCollaborator(login: string): Role | null {
+    return removeCollaborator(this.sql, login);
+  }
+
+  setTeamGrant(slug: string, role: Role | null): void {
+    setTeamGrant(this.sql, slug, role);
+  }
+
+  setProtected(patterns: string[]): void {
+    setProtected(this.sql, patterns);
+  }
+
+  setVisibility(v: "private" | "public"): void {
+    setVisibility(this.sql, v);
+  }
+
+  /** The acceptance log, or null if the repository doesn't exist. */
+  logIfExists(): LogEntry[] | null {
+    return this.sql.exec("SELECT 1 FROM access_meta").toArray().length ? this.log() : null;
   }
 
   // ---- events ----
@@ -363,7 +427,7 @@ export class Repo extends DurableObject<Env> {
   private async repack(): Promise<void> {
     const packs = this.packList();
     const from = repackPlan(packs);
-    const repo = this.meta("name");
+    const repo = this.meta("key");
     if (from === null || !repo) return;
     const merge = packs.slice(from).map((p) => p.key);
     const key = `${repo}/${Date.now()}-${crypto.randomUUID()}.pack`;
@@ -420,7 +484,7 @@ export class Repo extends DurableObject<Env> {
 
   // ---- refs and packs ----
 
-  state(): { refs: RefRow[]; head: string | null; packs: string[] } {
+  state(): { refs: RefRow[]; head: string | null; packs: string[]; key: string | null } {
     // refs/pull/<n>/head is every pull request's head, as on GitHub; derived, never stored.
     const refs = this.sql
       .exec<RefRow>(
@@ -433,7 +497,7 @@ export class Repo extends DurableObject<Env> {
       refs.find((r) => r.name.startsWith("refs/heads/"))?.name ??
       null;
     const packs = this.sql.exec<{ key: string }>("SELECT key FROM packs ORDER BY seq").toArray().map((p) => p.key);
-    return { refs, head, packs };
+    return { refs, head, packs, key: this.meta("key") };
   }
 
   /**
