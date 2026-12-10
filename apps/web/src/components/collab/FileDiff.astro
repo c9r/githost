@@ -7,7 +7,8 @@
  * @example <FileDiff file={f} index={0} threads={byFile.get(f.filename)} here={url} can={can} head={pull.head.sha} />
  */
 import type { Abilities, PullFile } from "../../lib/collab";
-import { parsePatch } from "../../lib/diff";
+import { parsePatch, tokenLookup, type Tokens } from "../../lib/diff";
+import Hl from "../Hl.astro";
 import type { Thread } from "../../lib/threads";
 import Label from "../Label.astro";
 import ReviewThread from "./ReviewThread.astro";
@@ -25,6 +26,8 @@ interface Props {
 }
 const { file: f, index, threads, here, can, head, author, open } = Astro.props;
 const lines = f.patch ? parsePatch(f.patch) : [];
+// Highlighting (the Files tab asks for hl=1): per line, plain text when absent or not matching.
+const tok = tokenLookup(lines, f.hl);
 const at = (side: "LEFT" | "RIGHT", line: number | null) => (line === null ? [] : threads.filter((t) => !t.outdated && t.side === side && t.line === line));
 const placed = new Set<number>();
 for (const l of lines) if (l.t !== "hunk" && l.t !== "meta") for (const t of [...at("RIGHT", l.new), ...at("LEFT", l.old)]) placed.add(t.id);
@@ -33,6 +36,7 @@ const textAt = (side: "LEFT" | "RIGHT", line: number) => {
   const l = lines.find((x) => x.t !== "hunk" && x.t !== "meta" && (side === "RIGHT" ? x.new === line : x.old === line && x.t === "del"));
   return l && "text" in l ? [l.text] : undefined;
 };
+const tokensAt = (side: "LEFT" | "RIGHT", line: number, text: string): Tokens | null => tok.line(side === "LEFT" ? "old" : "new", line, text);
 const sep = here.includes("?") ? "&" : "?";
 const link = (side: "LEFT" | "RIGHT", line: number) => `${here}${sep}line=${index}:${side}:${line}#f${index}-${side}${line}`;
 const status = { added: "added", removed: "deleted", modified: "modified", renamed: "renamed", copied: "copied", changed: "changed", unchanged: "unchanged" }[f.status];
@@ -46,16 +50,16 @@ const cols = 4;
   </header>
   {elsewhere.length > 0 && (
     <div class="elsewhere stack-sm">
-      {elsewhere.map((t) => <ReviewThread thread={t} canReply={can.can_comment} canApply={can.can_apply_suggestion} context head={head} author={author} />)}
+      {elsewhere.map((t) => <ReviewThread thread={t} canReply={can.can_comment} canApply={can.can_apply_suggestion} context tokensAt={tokensAt} head={head} author={author} />)}
     </div>
   )}
   <div class="body" {...(f.patch ? { tabindex: "0", role: "region", "aria-label": `Diff of ${f.filename}, scrollable` } : {})}>
     {!f.patch ? <p class="panel-pad muted">{f.changes === 0 ? "No content changes." : "Binary file, or a diff too large to show."}</p> : (
-      <table class="code">
+      <table class:list={["code", f.hl && "hl"]}>
         <caption class="sr-only">Changes to {f.filename}</caption>
         <thead class="sr-only"><tr><th scope="col">Old line</th><th scope="col">New line</th><th scope="col">Change</th><th scope="col">Content</th></tr></thead>
         <tbody>
-          {lines.map((l) => {
+          {lines.map((l, i) => {
             if (l.t === "hunk" || l.t === "meta") return <tr class="hunk"><td colspan={cols}>{l.text}</td></tr>;
             const side = l.t === "del" ? "LEFT" : "RIGHT";
             const num = side === "LEFT" ? l.old! : l.new!;
@@ -67,9 +71,9 @@ const cols = 4;
                   <td class="ln">{side === "LEFT" && can.can_comment.ok ? <a href={link(side, num)} aria-label={`Comment on old line ${num} of ${f.filename}`}><span aria-hidden="true" class="plus">+</span>{num}</a> : (l.old ?? "")}</td>
                   <td class="ln">{side === "RIGHT" && can.can_comment.ok ? <a href={link(side, num)} aria-label={`Comment on new line ${num} of ${f.filename}`}><span aria-hidden="true" class="plus">+</span>{num}</a> : (l.new ?? "")}</td>
                   <td class="mk">{l.t === "add" ? <><span aria-hidden="true">+</span><span class="sr-only">added</span></> : l.t === "del" ? <><span aria-hidden="true">−</span><span class="sr-only">removed</span></> : ""}</td>
-                  <td>{l.text}</td>
+                  <td><Hl tokens={tok.at(i)} text={l.text} /></td>
                 </tr>
-                {here_.map((t) => <tr class="note"><td colspan={cols}><ReviewThread thread={t} canReply={can.can_comment} canApply={can.can_apply_suggestion} original={textAt(t.side, t.line!)} head={head} author={author} /></td></tr>)}
+                {here_.map((t) => <tr class="note"><td colspan={cols}><ReviewThread thread={t} canReply={can.can_comment} canApply={can.can_apply_suggestion} original={textAt(t.side, t.line!)} tokensAt={tokensAt} head={head} author={author} /></td></tr>)}
                 {isOpen && (
                   <tr class="note"><td colspan={cols}>
                     <form method="post" class="stack-sm line-form" action={here}>
