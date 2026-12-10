@@ -87,6 +87,12 @@ export function startFront({ port, upstream, ready = Promise.resolve(), spoolDir
     socket.on("error", () => s.destroy());
   });
   server.on("clientError", (_e, socket) => socket.destroy());
+  // Node's 5 s default closes idle client sockets sooner than workerd did before the front:
+  // a client that blocks its event loop (a synchronous `git` call between fetches) can't see the
+  // close and reuses the socket, and its next request gets ECONNRESET. Keep them as long as
+  // workerd-style servers do.
+  server.keepAliveTimeout = 65_000;
+  server.headersTimeout = 66_000;
   return new Promise((resolve, reject) => {
     server.once("error", reject);
     server.listen(port, "127.0.0.1", () => {
