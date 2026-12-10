@@ -108,7 +108,7 @@ export function feedRow(ev: RepoEvent): { type: string; data: Record<string, unk
 export function legacyRole(r: string | null): "reader" | "writer" | "admin" | null {
   if (!r) return null;
   if (r === "admin") return "admin";
-  return r === "read" || r === "triage" || r === "reader" ? "reader" : "writer";
+  return r === "read" || r === "pull" || r === "triage" || r === "reader" ? "reader" : "writer";
 }
 
 /** A handle's owner, lowercased: `owner/name`, or the acceptance org for a bare name. */
