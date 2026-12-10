@@ -16,7 +16,7 @@ const wrangler = (cwd, args) =>
     stdio: "inherit",
   });
 
-build();
+await build();
 wrangler(join(root, "apps/gateway"), [
   "deploy", "--dry-run", "--containers-rollout=none", "-c", "wrangler.production.jsonc", "--outdir", join(out, "gateway"),
 ]);
