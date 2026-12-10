@@ -148,9 +148,11 @@ async function main() {
     expect(r.code !== 0 && /protected/.test(r.stderr), `expected refusal, got ${r.code} ${r.stderr}`);
   });
   if (server && process.env.GITHOST_DEV_CLOCK !== "1")
-    await check("the demo seed's clock is off unless serve was asked for it", async () => {
+    await check("the dev hooks (demo clock, R2 listing) are off unless serve was asked for them", async () => {
       const r = await call("PUT", "/api/dev/clock", { body: { at: "2020-01-01T00:00:00Z" } });
       expect(r.status === 404, `PUT /api/dev/clock: ${r.status} ${r.text}`);
+      const l = await call("GET", "/api/dev/r2?prefix=ci/");
+      expect(l.status === 404, `GET /api/dev/r2: ${l.status} ${l.text}`);
     });
   let rid;
   await check("push to refs/for/main opens a review, no refs/for ref", async () => {
