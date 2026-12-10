@@ -2,15 +2,17 @@
 /**
  * The merge box of an open pull request: what reviews say (approved by…, changes requested by…,
  * no review yet), whether it merges (clean or the conflicting paths; nothing at all on a closed or
- * merged one), and, for whoever may merge, the method (merge commit, squash, rebase) and the
+ * merged one), every other blocker the base's protection rule raises (required checks failing or
+ * pending, each linked to its run; behind the base), and, for whoever may merge, the method (merge commit, squash, rebase) and the
  * commit message. Without the right to merge, one line says why. A merged pull request shows who
  * merged it, as what.
  *
  * @example <MergeBox repo={name} pull={pull} reviews={latest} can={can.can_merge} />
  */
-import type { Can, Pull, PullReview } from "../../lib/collab";
-import { kindOf } from "../../lib/collab";
-import { commitPath } from "../../lib/format";
+import type { CheckRun, CommitStatus } from "../../lib/api";
+import type { Blocker, Can, Pull, PullReview } from "../../lib/collab";
+import { blockerChecks, kindOf } from "../../lib/collab";
+import { commitPath, jobPath } from "../../lib/format";
 import Icon from "../Icon.astro";
 import Oid from "../Oid.astro";
 import Who from "../Who.astro";
@@ -23,8 +25,28 @@ interface Props {
   protectedBase: boolean;
   /** Offer "Ask the author to rebase" on a conflict. */
   canComment?: boolean;
+  /** The head's check runs and statuses, to link a required check to its run. */
+  checks?: CheckRun[];
+  statuses?: CommitStatus[];
 }
-const { repo, pull, reviews, can, protectedBase, canComment = false } = Astro.props;
+const { repo, pull, reviews, can, protectedBase, canComment = false, checks = [], statuses = [] } = Astro.props;
+const blockers = (pull.merge_blockers ?? []).filter((b) => b.scope === "pull");
+const reviewBlock = blockers.filter((b) => b.rule === "required_pull_request_reviews");
+const needMore = reviewBlock.find((b) => b.reason === "approval required");
+// Shown in their own rows: approvals (above), draft and conflict (below). Everything else from
+// the rule gets a row of its own: required checks, behind, and any rule this page doesn't know yet.
+const others = blockers.filter((b) => !["required_pull_request_reviews", "draft", "conflict"].includes(b.rule));
+// Where a check's name leads: its job (a workflow's), its details URL, its status's target; else the Checks box.
+const safe = (u: string | null | undefined) => (u && (u.startsWith("/") || /^https?:\/\//.test(u)) ? u : null);
+const runs = new Map([...checks].sort((a, b) => a.id - b.id).map((c) => [c.name, c.workflow_run_id ? jobPath(repo, c.id) : safe(c.details_url)]));
+const hrefOf = (name: string) => runs.get(name) ?? safe(statuses.find((x) => x.context === name)?.target_url) ?? (checks.length || statuses.length ? "#checks" : null);
+const sha7 = pull.head.sha.slice(0, 7);
+const rowOf = (b: Blocker) =>
+  b.rule === "required_status_checks"
+    ? { cls: b.reason === "checks failing" ? "bad" : "wait", icon: b.reason === "checks failing" ? "x-circle" : "clock", lead: b.reason === "checks failing" ? (blockerChecks(b).length === 1 ? "Required check failing" : "Required checks failing") : "Waiting for required checks", names: blockerChecks(b), tail: b.reason === "checks failing" ? `${pull.user.login} fixes and pushes.` : "" }
+    : b.rule === "strict"
+      ? { cls: "wait", icon: "alert", lead: "", names: [], tail: `Behind ${pull.base.ref}: ${b.hint}.` }
+      : { cls: "wait", icon: "alert", lead: "", names: [], tail: `${b.reason[0].toUpperCase()}${b.reason.slice(1)}: ${b.hint}.` };
 const approved = reviews.filter((r) => r.state === "APPROVED");
 const changes = reviews.filter((r) => r.state === "CHANGES_REQUESTED");
 const conflict = pull.mergeable === false;
@@ -60,14 +82,27 @@ const title = `Merge pull request #${pull.number} from ${pull.head.ref}`;
   <section class="merge-box" aria-labelledby="merge-h" id="merge">
     <h2 id="merge-h" class="mb-title">Merge</h2>
     <ul class="mb-checks">
-      <li class:list={[approved.length && !changes.length ? "ok" : changes.length ? "bad" : "wait"]}>
-        <Icon name={changes.length ? "x-circle" : approved.length ? "check-circle" : "clock"} />
+      <li class:list={[approved.length && !changes.length && !needMore ? "ok" : changes.length ? "bad" : "wait"]}>
+        <Icon name={changes.length ? "x-circle" : approved.length && !needMore ? "check-circle" : "clock"} />
         <span>
           {changes.length > 0 && <>Changes requested by {changes.map((r, i) => <>{i > 0 && ", "}<Who name={r.user.login} kind={kindOf(r.user)} size={16} /></>)}. </>}
           {approved.length > 0 && <>Approved by {approved.map((r, i) => <>{i > 0 && ", "}<Who name={r.user.login} kind={kindOf(r.user)} size={16} /></>)} at the current head.</>}
-          {approved.length === 0 && changes.length === 0 && <>No approval at the current head{protectedBase ? <>; <span class="ref">{pull.base.ref}</span> is protected and needs one</> : ""}.</>}
+          {approved.length === 0 && changes.length === 0 && !needMore && <>No approval at the current head{protectedBase ? <>; <span class="ref">{pull.base.ref}</span> is protected and needs one</> : ""}.</>}
+          {needMore && <>{approved.length === 0 && changes.length === 0 && "No approval at the current head; "}{needMore.hint}.</>}
         </span>
       </li>
+      {others.map((b) => {
+        const r = rowOf(b);
+        return (
+          <li class={r.cls} data-blocker={b.rule}>
+            <Icon name={r.icon} />
+            <span>
+              {r.lead && <>{r.lead} at <span class="mono">{sha7}</span>: {r.names.map((n, i) => { const h = hrefOf(n); return <>{i > 0 && ", "}{h ? <a href={h} class="mono">{n}</a> : <span class="mono">{n}</span>}</>; })}. </>}
+              {r.tail}
+            </span>
+          </li>
+        );
+      })}
       {pull.draft && <li class="wait"><Icon name="git-pull-request" /><span>It's a draft: it can't be merged until it's marked ready.</span></li>}
       {conflict ? (
         <li class="bad"><Icon name="alert" /><span>Conflicts with <span class="ref">{pull.base.ref}</span>{pull.conflicts?.length ? <> in <span class="mono">{pull.conflicts.join(", ")}</span></> : ""}. The author needs to rebase onto {pull.base.ref} and push.</span></li>

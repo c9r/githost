@@ -90,7 +90,9 @@ export interface Pull {
   draft: boolean;
   merged: boolean;
   mergeable: boolean | null;
-  mergeable_state: "clean" | "dirty" | "draft" | "unknown";
+  mergeable_state: "clean" | "dirty" | "draft" | "blocked" | "behind" | "unstable" | "unknown";
+  /** What stands between it and its merge under the base's protection rule, in order (open pulls only). */
+  merge_blockers?: Blocker[];
   merged_at: string | null;
   merged_by: User | null;
   merge_commit_sha: string | null;
@@ -223,6 +225,18 @@ export const kindOf = (u: User | null | undefined): Kind | "User" | "Bot" => (u?
 export const ms = (iso: string | null | undefined) => (iso ? Date.parse(iso) : 0);
 
 export interface Can { ok: boolean; why: string }
+
+/** One thing blocking a merge (the gateway's pulls/gate.ts). scope pull: blocks everyone; you: only the viewer. */
+export interface Blocker { rule: string; reason: string; hint: string; scope: "pull" | "you" }
+
+/** The required checks a checks blocker names (its hint reads "… at <sha7>: a, b; fix and push"). */
+export function blockerChecks(b: Blocker): string[] {
+  const m = /^[^:]*: ([^;]+)/.exec(b.hint);
+  return m ? m[1].split(", ").map((x) => x.trim()).filter(Boolean) : [];
+}
+
+/** Required checks fail at the head: the author's move, whatever the reviews say. */
+export const checksFailing = (p: { merge_blockers?: Blocker[] }) => !!p.merge_blockers?.some((b) => b.rule === "required_status_checks" && b.reason === "checks failing");
 export type Abilities = Record<Ability, Can>;
 
 const yes: Can = { ok: true, why: "" };

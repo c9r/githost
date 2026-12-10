@@ -7,7 +7,7 @@
  * @example <PullHeader repo={name} pull={pull} tab="conversation" />
  */
 import type { Pull } from "../../lib/collab";
-import { kindOf, ms, names } from "../../lib/collab";
+import { checksFailing, kindOf, ms, names } from "../../lib/collab";
 import { commitPath, plural, pullCommitsPath, pullFilesPath, pullPath } from "../../lib/format";
 import Button from "../Button.astro";
 import Flash from "../Flash.astro";
@@ -32,10 +32,12 @@ const { repo, pull, tab, note, editHref } = Astro.props;
 const commits = Astro.props.commits ?? pull.commits;
 const files = Astro.props.files ?? pull.changed_files;
 const n = pull.number;
-const w = pull.waiting_on;
 const open = pull.state === "open" && !pull.merged;
+// While required checks fail it's the author's move, whatever the reviews say (the API's
+// waiting_on agrees once it knows about checks; until then the blockers decide here).
+const w = open && checksFailing(pull) ? { kind: "author" as const, logins: [pull.user.login] } : pull.waiting_on;
 const waitLine = !open || !w || w.kind === "nobody" ? null
-  : w.kind === "author" ? `Waiting on ${pull.user.login}, the author`
+  : w.kind === "author" ? `Waiting on ${pull.user.login}, the author${checksFailing(pull) ? ": required checks are failing" : ""}`
   : w.kind === "reviewers" ? (w.logins.length ? `Waiting on a review from ${names(w.logins)}` : "Waiting on a review")
   : w.logins.length ? `Ready to merge: waiting on ${names(w.logins)} to merge` : "Ready to merge";
 const count = commits && commits > 0 ? `${plural(commits, "commit")} ` : "";
