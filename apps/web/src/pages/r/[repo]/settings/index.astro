@@ -1,0 +1,29 @@
+---
+// Repository settings, general: read-only for now (what the API says). Platform's endpoints will
+// make it editable. Shown only to who may change settings (lib/can.ts).
+import Label from "../../../../components/Label.astro";
+import PageHeader from "../../../../components/PageHeader.astro";
+import Ref from "../../../../components/Ref.astro";
+import SettingsLayout from "../../../../layouts/SettingsLayout.astro";
+import { viewerCan } from "../../../../lib/can";
+import { cloneUrl } from "../../../../lib/format";
+import { load } from "../../../../lib/page";
+
+const name = Astro.params.repo!;
+const repo = await load(Astro, () => Astro.locals.api.repo(name));
+if (repo instanceof Response) return repo;
+if (!viewerCan(repo, "settings:write")) return Astro.rewrite("/404");
+const url = cloneUrl(repo.url, Astro.url.origin);
+const visibility = (repo as { visibility?: string }).visibility ?? "private";
+---
+<SettingsLayout title="General" repo={{ name, detail: repo }} current="general">
+  <PageHeader title="General" description="The repository itself. Read-only here for now: change settings through the API (docs/API.md)." />
+  <div class="box box-body">
+    <dl class="facts">
+      <dt>Name</dt><dd>{repo.name}</dd>
+      <dt>Visibility</dt><dd><Label>{visibility === "public" ? "Public" : "Private"}</Label> <span class="muted">{visibility === "public" ? "anyone can read it" : "only identities with access can read it"}</span></dd>
+      <dt>Default branch</dt><dd>{repo.defaultBranch ? <Ref name={repo.defaultBranch} /> : <span class="muted">none yet: the first push to a branch sets it</span>}</dd>
+      <dt>Clone URL</dt><dd><code>{url}</code></dd>
+    </dl>
+  </div>
+</SettingsLayout>
