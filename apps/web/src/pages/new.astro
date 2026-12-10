@@ -1,0 +1,83 @@
+---
+// Create a repository (GitHub's /new): an owner (you, or an organization you own), a name and a
+// visibility. POST /user/repos or /orgs/:org/repos; on success, the new repository's page. The API
+// decides who may create where: its refusal (403, or 422 for a taken or invalid name) is shown
+// on the form, with what was typed kept.
+import Box from "../components/Box.astro";
+import Button from "../components/Button.astro";
+import Flash from "../components/Flash.astro";
+import PageHeader from "../components/PageHeader.astro";
+import Layout from "../layouts/Layout.astro";
+import { ApiError } from "../lib/api";
+import { newRepoPath, repoPath } from "../lib/format";
+import { loadMyOrgs } from "../lib/orgs";
+import { createRepo } from "../lib/users";
+
+const { api, me } = Astro.locals;
+if (!me || me.kind === "admin") return Astro.rewrite("/404");
+
+const orgs = (await loadMyOrgs(api)).filter((o) => o.role === "owner").map((o) => o.org);
+let owner = Astro.url.searchParams.get("owner") ?? me.name;
+let name = "";
+let visibility: "private" | "public" = "private";
+let formError: string | null = null;
+
+if (Astro.request.method === "POST") {
+  const form = await Astro.request.formData();
+  owner = String(form.get("owner") ?? me.name);
+  name = String(form.get("name") ?? "").trim();
+  visibility = form.get("visibility") === "public" ? "public" : "private";
+  if (!name) formError = "Give the repository a name.";
+  else if (!/^[A-Za-z0-9._-]+$/.test(name)) formError = "A name is letters, digits, “.”, “-” and “_” only.";
+  else if (owner !== me.name && !orgs.includes(owner)) formError = "You can create repositories only for yourself or an organization you own.";
+  else {
+    try {
+      const full = await createRepo(api, owner === me.name ? null : owner, name, visibility);
+      return Astro.redirect(repoPath(full), 303);
+    } catch (e) {
+      if (!(e instanceof ApiError) || e.status >= 500) throw e;
+      formError = e.status === 422 ? `${owner}/${name} can't be created: ${e.message}.` : `That wasn't allowed: ${e.message}.`;
+    }
+  }
+}
+const owners = [me.name, ...orgs];
+if (!owners.includes(owner)) owner = me.name;
+---
+<Layout title="New repository" crumbs={[{ label: "New repository" }]}>
+  <PageHeader title="Create a new repository">
+    <Fragment slot="description">A repository holds a project's files and their history. Agents and people you add can clone and push to it.</Fragment>
+  </PageHeader>
+  <Box>
+    <form method="post" action={newRepoPath()} class="stack new-repo">
+      {formError && <Flash variant="danger" title="Not yet." focus>{formError}</Flash>}
+      <div class="new-repo-name">
+        <div class="field">
+          <label for="repo-owner">Owner</label>
+          <select id="repo-owner" name="owner">
+            {owners.map((o) => <option value={o} selected={o === owner}>{o}</option>)}
+          </select>
+        </div>
+        <span class="new-repo-slash" aria-hidden="true">/</span>
+        <div class="field">
+          <label for="repo-name">Repository name</label>
+          <input id="repo-name" name="name" type="text" required maxlength="100" autocomplete="off" spellcheck="false" value={name} pattern="[A-Za-z0-9._\-]+" aria-describedby="repo-name-hint" />
+        </div>
+      </div>
+      <span class="hint" id="repo-name-hint">Letters, digits, “.”, “-” and “_”. It's part of the clone URL.</span>
+      <fieldset>
+        <legend>Visibility</legend>
+        <label class="choice"><input type="radio" name="visibility" value="private" checked={visibility === "private"} /> <strong>Private</strong> <span class="hint">Only the people, agents and teams you add can see it.</span></label>
+        <label class="choice"><input type="radio" name="visibility" value="public" checked={visibility === "public"} /> <strong>Public</strong> <span class="hint">Anyone signed in can see and clone it; only those you add can push.</span></label>
+      </fieldset>
+      <div class="row">
+        <Button type="submit" variant="primary">Create repository</Button>
+      </div>
+    </form>
+  </Box>
+</Layout>
+<style>
+  .new-repo-name { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space-2); }
+  .new-repo-name .field { min-width: 0; }
+  .new-repo-name .field:last-child { flex: 1 1 14rem; }
+  .new-repo-slash { font-size: var(--text-lg); padding-bottom: var(--space-1); }
+</style>

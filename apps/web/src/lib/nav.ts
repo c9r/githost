@@ -14,6 +14,7 @@ import {
   orgPath,
   orgPeoplePath,
   yourOrgsPath,
+  newRepoPath,
   profilePath,
   pullsPath,
   repoActionsPath,
@@ -54,11 +55,12 @@ export interface MenuLink {
 /** The "+" menu. Empty until a create page exists; the header hides the button while it is. */
 export function createMenu(me: Me): MenuLink[] {
   const all: MenuLink[] = [
-    { label: "New repository", href: "/new", icon: "repo", enabled: false },
+    { label: "New repository", href: newRepoPath(), icon: "repo", enabled: true },
     { label: "New agent", href: `${settingsPath("agents")}?new=1`, icon: "cpu", enabled: FEATURES.userAgents },
     { label: "New organization", href: "/organizations/new", icon: "organization", enabled: false },
   ];
-  return all.filter((l) => l.enabled && (me.admin || l.href !== "/new"));
+  // The administrator token owns nothing: people and agents create repositories (POST /user/repos).
+  return all.filter((l) => l.enabled && (l.href !== newRepoPath() || me.kind !== "admin"));
 }
 
 /** The avatar menu, after the "signed in as" header. Sign out is a form, rendered separately. */
@@ -147,7 +149,7 @@ export const FEATURES = {
  * ways. Adding a top-level page? Add it here, and tell plat-accounts to reserve it. (`-`, for
  * /-/ui, can't be a login anyway: logins start with a letter or digit.)
  */
-export const TOP_LEVEL = ["-", "404", "500", "activity", "agents", "notifications", "orgs", "pulls", "r", "repos", "reviews", "search", "seen", "settings", "signin", "signout"] as const;
+export const TOP_LEVEL = ["-", "404", "500", "activity", "agents", "notifications", "orgs", "pulls", "r", "repos", "reviews", "new", "search", "seen", "settings", "signin", "signout"] as const;
 
 /** A profile's tabs (people and agents): Overview, Repositories, Activity. */
 export type ProfileTabKey = "overview" | "repositories" | "activity";

@@ -137,6 +137,12 @@ The server still decides: hiding a control is a courtesy, never the check.
   Flash, never in a URL; Revoke goes through Confirm (`?confirm=revoke&id=`). `?for=<agent>` does
   the same for an agent you own (`/api/v3/users/:agent/tokens`); the API's refusal is a 404. `<SettingsLayout title repo={{ name, detail }}
   current="access">`. On phones the side nav becomes a scrolling row above the content.
+- **New repository** (`/new`, `newRepoPath(owner?)`, the "+" menu's first entry): owner (you,
+  or an organization you own, from `/api/v3/user/orgs`), name, private or public; `createRepo`
+  in `lib/users.ts` posts to `/user/repos` or `/orgs/:org/repos`, then 303 to the repository.
+  The API's 422 (a taken or invalid name) and 403 become a Flash on the form, with what was typed
+  kept. Hidden from the administrator token, which owns nothing. No description field: the API
+  takes none yet.
 - **Danger zone** (General): an `h2` "Danger zone" above a `<Box flush danger>` of rows (what, why, an
   `outline-danger` button), shown only when `viewerCan(repo, "administration:write")`. The button
   links to `?confirm=delete`; the Confirm puts a "type owner/name" input in its `fields` slot and
@@ -183,6 +189,7 @@ sample (repo, pull, issue, commit, run, job, workflow).
 | `profilePath(login)` (= `agentPath`) | `/agents/<login>` | `/<login>` (users, bots, orgs) |
 | `orgPath`, `teamPath`, `orgPeoplePath`, `yourOrgsPath` | `/<org>` (people and agents redirect to their profile), `/orgs/<org>/teams`, `/orgs/<org>/people`, `/orgs` | same (GitHub: `/settings/organizations` for the last) |
 | `settingsPath(section?)` | — | `/settings[/profile\|tokens\|agents]` |
+| `newRepoPath(owner?)` | `/new[?owner=]` | same |
 | `notificationsPath()` | `/notifications` | same |
 | `searchPath(q?, type?)` | `/search?q=` | same |
 | `reposPath()`, `pullsPath()`, `agentsPath()`, `activityPath()` | `/repos`, `/reviews`, `/agents`, `/activity` | dashboard lists |
