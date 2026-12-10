@@ -153,7 +153,9 @@ function refreshOne(sql: SqlStorage, id: number): boolean {
  * same transaction). Open pull requests whose head is `sha` get their checks and waitingOn
  * recomputed; those that changed are marked for the index (the Repo DO's flush sends them).
  * Emits nothing (CI's own event is the attributed write) and leaves updated_at alone. Bounded:
- * at most 20 pull requests per sha. Returns the numbers that changed.
+ * at most 20 pull requests per sha. Returns the numbers that changed. Never throws: it runs
+ * inside CI's transaction, and a pulls error must not roll back (and so stall) the CI write; the
+ * row then catches up on the next change.
  */
 export function headChecksChanged(sql: SqlStorage, sha: string): number[] {
   let ids: number[];
@@ -165,8 +167,16 @@ export function headChecksChanged(sql: SqlStorage, sha: string): number[] {
   } catch {
     return []; // no pull tables yet
   }
-  const changed = ids.filter((id) => refreshOne(sql, id));
-  for (const id of changed) sql.exec("UPDATE reviews SET dirty = dirty + 1 WHERE id = ?", id);
+  const changed: number[] = [];
+  for (const id of ids) {
+    try {
+      if (!refreshOne(sql, id)) continue;
+      sql.exec("UPDATE reviews SET dirty = dirty + 1 WHERE id = ?", id);
+      changed.push(id);
+    } catch (e) {
+      console.error(`pulls: headChecksChanged(${sha}) #${id}: ${(e as Error).message}`);
+    }
+  }
   return changed;
 }
 
