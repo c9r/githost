@@ -9,6 +9,7 @@ import Who from "../../../../components/Who.astro";
 import Comment from "../../../../components/collab/Comment.astro";
 import Composer from "../../../../components/collab/Composer.astro";
 import EventRow from "../../../../components/collab/EventRow.astro";
+import Facts from "../../../../components/collab/Facts.astro";
 import IssueState from "../../../../components/collab/IssueState.astro";
 import Sidebar from "../../../../components/collab/Sidebar.astro";
 import Layout from "../../../../layouts/Layout.astro";
@@ -67,6 +68,7 @@ const editing = Astro.url.searchParams.get("edit") === "1" && can.can_edit.ok;
             <IssueState state={issue.state} reason={issue.state_reason} />
             <span><Who name={issue.user.login} kind={kindOf(issue.user)} showKind /> opened this <Time at={ms(issue.created_at)} /> · {plural(issue.comments, "comment")}</span>
           </p>
+          <Facts repo={name} issue={issue} />
           <div class="btn-group title-actions">
             {can.can_edit.ok && <Button size="sm" href={`${here}?edit=1`}>Edit</Button>}
             <Button size="sm" variant="primary" href={newIssuePath(name)}>New issue</Button>
@@ -97,12 +99,14 @@ const editing = Astro.url.searchParams.get("edit") === "1" && can.can_edit.ok;
 <style>
   /* Title, then state and author, then the actions: on a phone in that order; wider, the actions sit
      top right, beside the title. */
-  .title-row { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-areas: "title" "meta" "actions"; gap: var(--space-3); padding-bottom: var(--space-3); border-bottom: 1px solid var(--border-default); }
+  .title-row { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-areas: "title" "meta" "facts" "actions"; gap: var(--space-3); padding-bottom: var(--space-3); border-bottom: 1px solid var(--border-default); }
   @media (min-width: 34rem) {
-    .title-row { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "title actions" "meta meta"; }
+    .title-row { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "title actions" "meta meta" "facts facts"; }
   }
   .issue-title { grid-area: title; margin: 0; font-size: var(--text-xl); font-weight: var(--fw-normal); overflow-wrap: anywhere; min-width: 0; }
   .title-actions { grid-area: actions; align-self: start; }
+  /* The facts row (shown only where the sidebar drops below) takes its own grid row. */
+  .title-row :global(.facts) { grid-area: facts; }
   .title-row .issue-meta { grid-area: meta; padding-bottom: 0; border-bottom: 0; }
   .issue-title .num { font-weight: var(--fw-normal); }
   .issue-meta { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; margin: 0; color: var(--fg-muted); font-size: var(--text-sm); padding-bottom: var(--space-3); border-bottom: 1px solid var(--border-default); }
