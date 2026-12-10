@@ -43,6 +43,8 @@ export interface Env {
   SUBREQUEST_BUDGET?: string;
   /** "1": local demo seeding may set the clock (src/devclock.ts). Never set in production. */
   DEV_CLOCK?: string;
+  /** "1": queue invocations log their subrequests for test:api's audit (tests/api/audit.mjs). */
+  AUDIT?: string;
   /** CI: where the runner listens locally (a native process, scripts/serve.mjs). Unused when RUNNER is bound. */
   RUNNER_URL?: string;
   /** CI, production: the runner as a Container, one instance per dispatch (src/ci/runner.ts). */

@@ -6,6 +6,8 @@
 //   --serve, the final checks always run).
 //   Parts, in run order: see PARTS. Without --shard or --skip, every part, in order.
 // Node built-ins only. Exit status 0 iff every check passes.
+import { collabAuditCheck, record } from "./audit.mjs";
+import { collabAudit } from "./collab-audit.mjs";
 import { execFile, spawn } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, writeFileSync, rmSync, createWriteStream } from "node:fs";
 import { tmpdir } from "node:os";
@@ -123,6 +125,7 @@ async function call(method, path, { auth = `Bearer ${TOKEN}`, body, raw, headers
   try {
     json = JSON.parse(text);
   } catch {}
+  record(method, path, res.headers); // collab's subrequest audit (tests/api/audit.mjs)
   return { status: res.status, json, text, headers: res.headers };
 }
 async function ok(method, path, opts) {
@@ -151,7 +154,7 @@ const remote = (repo, a) => `http://${a.name}:${encodeURIComponent(a.token)}@127
 
 async function serve() {
   const log = createWriteStream(join(tmp, "serve.log"));
-  const child = spawn("pnpm", ["acceptance:serve"], { cwd: root, env: { ...process.env, PORT: String(PORT), ACCEPTANCE_TOKEN: TOKEN, HOOK_BACKOFF: "1,1,1,1,1" }, stdio: ["ignore", "pipe", "pipe"], detached: true });
+  const child = spawn("pnpm", ["acceptance:serve"], { cwd: root, env: { ...process.env, PORT: String(PORT), ACCEPTANCE_TOKEN: TOKEN, HOOK_BACKOFF: "1,1,1,1,1", GITHOST_AUDIT: "1" }, stdio: ["ignore", "pipe", "pipe"], detached: true });
   serverPid = child.pid;
   child.stderr.pipe(log);
   await new Promise((resolve, reject) => {
@@ -706,6 +709,7 @@ async function main() {
       failures++;
       console.log(`FAIL protection setup: ${e.message}`);
     });
+    await collabAudit(t);
   } // part "collab"
   const helpers = { check, expect, eq, ok, call, git, sh, tmp, mk, bearer, basic, remote, BASE, R };
   if (part("releases")) await (await import("./releases.mjs")).run(helpers);
@@ -1078,6 +1082,9 @@ async function main() {
       await new Promise((r) => setTimeout(r, 1000));
       expect(!existsSync(state), `${state} came back after serve stopped (a child still writing)`);
     });
+  // Collab's audit: every collab route any part called, and the collab queue's jobs from serve's
+  // log (so it needs the host this run started, and runs before tmp goes).
+  if (part("collab") && server) await collabAuditCheck(t, readFileSync(join(tmp, "serve.log"), "utf8"));
   rmSync(tmp, { recursive: true, force: true });
   await auditCheck({ check, expect });
   for (const [what, xs] of Object.entries(lags)) {
