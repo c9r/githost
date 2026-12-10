@@ -482,6 +482,87 @@ fn read_commands(body: &mut dyn Read) -> Res<githost_wire::Commands> {
     }
 }
 
+/// What a pack's commits, trees and tags point to, and its commits.
+struct Found {
+    /// Every object referenced from inside the pack, sorted and deduplicated.
+    refs: Vec<ObjectId>,
+    commits: Vec<String>,
+}
+
+/// Decode every object of a pack once, in parallel, walking its delta trees (each base is
+/// inflated once and each delta applied once, however deep the chains), and collect what the
+/// commits, trees and tags reference. Blobs reference nothing. Cost grows with the pack, not
+/// with objects × chain depth, as looking objects up one by one did.
+fn references(idx_path: &Path, data_path: &Path) -> Res<Found> {
+    let idx = gix_pack::index::File::at(idx_path, gix::hash::Kind::Sha1)?;
+    let pack = gix_pack::data::File::at(data_path, gix::hash::Kind::Sha1)?;
+    let refs = Arc::new(Mutex::new(Vec::<ObjectId>::new()));
+    let commits = Arc::new(Mutex::new(Vec::<String>::new()));
+    let failed = Arc::new(Mutex::new(None::<String>));
+    let processor = {
+        let (refs, commits, failed) = (refs.clone(), commits.clone(), failed.clone());
+        let mut local = Vec::<ObjectId>::new();
+        move |kind: Kind, data: &[u8], entry: &gix_pack::index::Entry, _: &dyn gix::progress::Progress| {
+            local.clear();
+            let decoded = gix::objs::ObjectRef::from_bytes(data, kind, gix::hash::Kind::Sha1);
+            match (kind, decoded) {
+                (Kind::Blob, _) => return Ok(()),
+                (Kind::Commit, Ok(gix::objs::ObjectRef::Commit(c))) => {
+                    local.push(c.tree());
+                    local.extend(c.parents());
+                    commits.lock().unwrap().push(entry.oid.to_string());
+                }
+                (Kind::Tree, Ok(gix::objs::ObjectRef::Tree(t))) => {
+                    local.extend(t.entries.iter().filter(|e| !e.mode.is_commit()).map(|e| e.oid.to_owned()));
+                }
+                (Kind::Tag, Ok(gix::objs::ObjectRef::Tag(t))) => local.push(t.target()),
+                _ => {
+                    failed.lock().unwrap().get_or_insert_with(|| format!("bad {kind} {}", entry.oid));
+                    return Ok(());
+                }
+            }
+            refs.lock().unwrap().extend_from_slice(&local);
+            Ok(())
+        }
+    };
+    idx.traverse(
+        &pack,
+        &mut gix::progress::Discard,
+        &AtomicBool::new(false),
+        processor,
+        gix_pack::index::traverse::Options {
+            traversal: gix_pack::index::traverse::Algorithm::DeltaTreeLookup,
+            thread_limit: None,
+            // Indexing this pack just hashed every object and checked the pack's trailer.
+            check: gix_pack::index::traverse::SafetyCheck::SkipFileAndObjectChecksumVerification,
+            alloc_limit_bytes: None,
+            make_pack_lookup_cache: || gix_pack::cache::Never,
+        },
+    )
+    .map_err(|e| e.to_string())?;
+    if let Some(e) = failed.lock().unwrap().take() {
+        return Err(e.into());
+    }
+    let mut refs = std::mem::take(&mut *refs.lock().unwrap());
+    refs.sort_unstable();
+    refs.dedup();
+    let commits = std::mem::take(&mut *commits.lock().unwrap());
+    Ok(Found { refs, commits })
+}
+
+/// The indexes of every live (accepted) pack of a repository.
+fn live_indexes(cfg: &Cfg, repo: &str) -> Res<Vec<gix_pack::index::File>> {
+    let dir = objects_dir(cfg, repo).join("pack");
+    let mut out = Vec::new();
+    for e in std::fs::read_dir(&dir)? {
+        let p = e?.path();
+        if p.extension().is_some_and(|x| x == "idx") {
+            out.push(gix_pack::index::File::at(&p, gix::hash::Kind::Sha1)?);
+        }
+    }
+    Ok(out)
+}
+
 #[derive(Serialize)]
 struct TipInfo {
     oid: String,
@@ -530,52 +611,34 @@ fn receive(cfg: &Cfg, repo: &str, r: ReceiveReq, body: &mut dyn Read) -> Res<Rec
             Some(_) => Some(gix::odb::at(staging(cfg, repo, &r.key).join("objects"), gix::hash::Kind::Sha1)?),
             None => None,
         };
-        let exists = |id: &gix::oid| live.exists(id) || new.as_ref().is_some_and(|n| n.exists(id));
-        let mut buf = Vec::new();
-        if let (Some((_, o)), Some(new)) = (&new_pack, &new) {
+        if let Some((_, o)) = &new_pack {
             let idx_path = o.index_path.as_ref().ok_or("no index path")?;
+            let data_path = o.data_path.as_ref().ok_or("no pack path")?;
+            let tc = std::time::Instant::now();
+            let found = references(idx_path, data_path)?;
+            commits = found.commits;
+            // Existence is answered by the pack indexes themselves (binary search), not through
+            // an object database: a miss there rescans the pack directory, once per object.
             let idx = gix_pack::index::File::at(idx_path, gix::hash::Kind::Sha1)?;
-            let missing = |id: &gix::oid| -> Res<()> {
-                if exists(id) { Ok(()) } else { Err(format!("missing object {id}").into()) }
-            };
-            for e in idx.iter() {
-                // Counted against the live store, so a byte-identical repeat push counts fully.
-                if live.exists(&e.oid) {
-                    duplicates += 1;
-                }
-                // Blobs reference nothing: read the kind from the header and skip inflating them.
-                {
-                    use gix::objs::FindHeader;
-                    if new.try_header(&e.oid)?.ok_or("missing object")?.kind == Kind::Blob {
-                        continue;
-                    }
-                }
-                let obj = new.find(&e.oid, &mut buf)?;
-                match obj.kind {
-                    Kind::Blob => {}
-                    Kind::Commit => {
-                        commits.push(e.oid.to_string());
-                        let c = obj.decode()?.into_commit().ok_or("bad commit")?;
-                        missing(&c.tree())?;
-                        for p in c.parents() {
-                            missing(&p)?;
-                        }
-                    }
-                    Kind::Tree => {
-                        let t = obj.decode()?.into_tree().ok_or("bad tree")?;
-                        for entry in t.entries {
-                            if !entry.mode.is_commit() {
-                                missing(entry.oid)?;
-                            }
-                        }
-                    }
-                    Kind::Tag => {
-                        let t = obj.decode()?.into_tag().ok_or("bad tag")?;
-                        missing(&t.target())?;
-                    }
+            let live_idx = live_indexes(cfg, repo)?;
+            let in_live = |id: &gix::oid| live_idx.iter().any(|i| i.lookup(id).is_some());
+            for id in &found.refs {
+                if idx.lookup(id).is_none() && !in_live(id) {
+                    return Err(format!("missing object {id}").into());
                 }
             }
+            // Counted against the live store, so a byte-identical repeat push counts fully.
+            if !live_idx.is_empty() {
+                duplicates = idx.iter().filter(|e| in_live(&e.oid)).count() as u32;
+            }
+            eprintln!(
+                "receive {repo}: traversed {} objects, {} references, in {:?}",
+                idx.num_objects(),
+                found.refs.len(),
+                tc.elapsed()
+            );
         }
+        let mut buf = Vec::new();
         let mut tips = Vec::new();
         for tip in &r.tips {
             let id = ObjectId::from_hex(tip.as_bytes())?;
