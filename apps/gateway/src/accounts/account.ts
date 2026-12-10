@@ -109,8 +109,11 @@ export class Account extends DurableObject<Env> {
       CREATE TABLE IF NOT EXISTS teams (
         slug TEXT PRIMARY KEY,
         name TEXT NOT NULL,
-        created_at INTEGER NOT NULL
+        created_at INTEGER NOT NULL,
+        tid INTEGER
       );
+      -- Counters (next_team: teams.tid, never reused even after a team is deleted).
+      CREATE TABLE IF NOT EXISTS counters (k TEXT PRIMARY KEY, v INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS team_members (
         slug TEXT NOT NULL,
         login_lc TEXT NOT NULL,
@@ -135,6 +138,14 @@ export class Account extends DurableObject<Env> {
       );
       CREATE INDEX IF NOT EXISTS team_repos_repo ON team_repos(repo_lc);
     `);
+    // teams.tid: the team's id, never reused (Repo DOs' team grants and can() match by it).
+    try {
+      this.sql.exec("SELECT tid FROM teams LIMIT 0");
+    } catch {
+      this.sql.exec("ALTER TABLE teams ADD COLUMN tid INTEGER");
+      for (const t of this.sql.exec<{ slug: string }>("SELECT slug FROM teams ORDER BY created_at, slug").toArray())
+        this.sql.exec("UPDATE teams SET tid = ? WHERE slug = ?", this.nextTeamId(), t.slug);
+    }
   }
 
   private info(): AccountInfo | null {
@@ -275,7 +286,11 @@ export class Account extends DurableObject<Env> {
       const lc = login.toLowerCase();
       const m = this.sql.exec<{ role: "member" | "owner" }>("SELECT role FROM members WHERE login_lc = ?", lc).toArray()[0];
       if (m) {
-        const teams = this.sql.exec<{ slug: string }>("SELECT slug FROM team_members WHERE login_lc = ? ORDER BY slug", lc).toArray().map((t) => t.slug);
+        // By team id (can() matches grants by id, not slug).
+        const teams = this.sql
+          .exec<{ tid: number }>("SELECT t.tid FROM team_members m JOIN teams t ON t.slug = m.slug WHERE m.login_lc = ? ORDER BY t.tid", lc)
+          .toArray()
+          .map((t) => String(t.tid));
         membership = { role: m.role, teams };
       }
     }
@@ -358,7 +373,11 @@ export class Account extends DurableObject<Env> {
   }
 
   private team(slug: string): { id: number; slug: string; name: string } | null {
-    return this.sql.exec<{ id: number; slug: string; name: string }>("SELECT rowid AS id, slug, name FROM teams WHERE slug = ?", slug).toArray()[0] ?? null;
+    return this.sql.exec<{ id: number; slug: string; name: string }>("SELECT tid AS id, slug, name FROM teams WHERE slug = ?", slug).toArray()[0] ?? null;
+  }
+
+  private nextTeamId(): number {
+    return this.sql.exec<{ v: number }>("INSERT INTO counters (k, v) VALUES ('next_team', 1) ON CONFLICT (k) DO UPDATE SET v = v + 1 RETURNING v").one().v;
   }
 
   members(after: string, limit: number): { login: string; role: "member" | "owner" }[] {
@@ -370,7 +389,7 @@ export class Account extends DurableObject<Env> {
 
   createTeam(slug: string, name: string, by: EventActor = SYSTEM): Promise<boolean> {
     return this.change(by, () => {
-      const made = this.sql.exec("INSERT OR IGNORE INTO teams (slug, name, created_at) VALUES (?, ?, ?)", slug, name, Date.now()).rowsWritten > 0;
+      const made = !this.team(slug) && this.sql.exec("INSERT INTO teams (slug, name, created_at, tid) VALUES (?, ?, ?, ?)", slug, name, Date.now(), this.nextTeamId()).rowsWritten > 0;
       return { out: made, events: made ? [{ type: "team", action: "created", payload: { team: this.team(slug) } }] : [] };
     });
   }
@@ -443,16 +462,20 @@ export class Account extends DurableObject<Env> {
 
   // ---- team repositories (orgs) ----
 
-  /** Record (or, with null, forget) a team's grant on `repo` (owner/name). */
-  recordTeamRepo(slug: string, repo: string, role: Role | null): "ok" | "no team" {
+  /**
+   * Record (or, with null, forget) a team's grant on `repo` (owner/name). Returns the team's id
+   * for the Repo DO's grant (null when removing a grant of a team that is gone), or "no team".
+   */
+  recordTeamRepo(slug: string, repo: string, role: Role | null): { id: number | null } | "no team" {
     this.org();
+    const t = this.team(slug);
     if (!role) {
       this.sql.exec("DELETE FROM team_repos WHERE slug = ? AND repo_lc = ?", slug, repo.toLowerCase());
-      return "ok";
+      return { id: t?.id ?? null };
     }
-    if (!this.sql.exec("SELECT 1 FROM teams WHERE slug = ?", slug).toArray().length) return "no team";
+    if (!t) return "no team";
     this.sql.exec("INSERT OR REPLACE INTO team_repos (slug, repo_lc, repo, role) VALUES (?, ?, ?, ?)", slug, repo.toLowerCase(), repo, role);
-    return "ok";
+    return { id: t.id };
   }
 
   teamRepos(slug: string, after: string, limit: number): { repo: string; role: Role }[] | null {

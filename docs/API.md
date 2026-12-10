@@ -85,7 +85,7 @@ agents and repositories; its base role is `none`.
 | `GET /api/orgs/:org/members?after=&limit=` | members | `[{"login", "role"}]` |
 | `PUT /api/orgs/:org/members/:login` `{"role": "member"\|"owner"}`, `DELETE` | owners | users and agents can be members |
 | `GET/POST /api/orgs/:org/teams` `{"name", "slug"?}` | members / owners | `[{"slug", "name", "members"}]` |
-| `DELETE /api/orgs/:org/teams/:slug` | owners | |
+| `DELETE /api/orgs/:org/teams/:slug` | owners | Its members and repository grants go with it. Teams have ids that are never reused, so a team made later under the same slug starts with no grants. |
 | `GET /api/orgs/:org/teams/:slug/members`, `PUT`/`DELETE …/members/:login` | members / owners | members of the org only |
 | `GET /api/orgs/:org/teams/:slug/repos?after=&limit=` | members | `[{"repo": "owner/name", "role"}]`, by name |
 
