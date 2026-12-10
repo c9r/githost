@@ -46,6 +46,7 @@ const Z = 'ZERO'; // marker for the all-zero object id in log entries
 let passed = 0;
 let failed = 0;
 let SERVER = null;
+let STOPPING = false; // set when we stop serve ourselves, so its exit is not a failure
 
 const oneLine = (s, max = 400) => {
   const t = String(s).replace(/\s+/g, ' ').trim();
@@ -256,6 +257,7 @@ function startServer(logPath) {
 }
 
 function stopServer(child) {
+  STOPPING = true;
   return new Promise((resolve) => {
     if (child.exitCode !== null || child.signalCode !== null) return resolve();
     const killGroup = (sig) => {
@@ -928,6 +930,20 @@ async function main() {
       const logPath = path.join(tmp, 'serve.log');
       await check('serve: pnpm acceptance:serve prints ready', async () => {
         SERVER = await startServer(logPath);
+      });
+      if (!SERVER) {
+        // Nothing else may run: whatever holds the port isn't the host under test, and a
+        // stale server could pass checks for it. The log goes with the temp dir, so show it.
+        let tail = '';
+        try {
+          tail = readFileSync(logPath, 'utf8').trimEnd().split('\n').slice(-20).join('\n');
+        } catch {}
+        console.log(`--- last lines of serve.log ---\n${tail}\n---`);
+        throw new Error('acceptance:serve did not start; no checks run against this port');
+      }
+      // Serve must stay up for the whole run: an early exit is a failure, whatever follows.
+      SERVER.on('exit', (code, signal) => {
+        if (!STOPPING) report(false, 'serve: acceptance:serve stays up for the whole run', 0, `exited early (code ${code}, signal ${signal})`);
       });
     }
     await phase('setup', () => setup(S));
