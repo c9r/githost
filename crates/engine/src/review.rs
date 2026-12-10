@@ -41,6 +41,28 @@ fn file_at(
     }
 }
 
+/// Lines `start..=end` (1-based) of `path` in `commit`, without the last line's ending; None if
+/// the file or the range isn't there.
+pub fn lines_at(
+    g: &gix::Repository,
+    commit: ObjectId,
+    path: &str,
+    start: usize,
+    end: usize,
+) -> Res<Option<String>> {
+    let Some((data, _)) = file_at(g, Some(commit), path)? else {
+        return Ok(None);
+    };
+    let lines: Vec<&[u8]> = data.split_inclusive(|b| *b == b'\n').collect();
+    if start == 0 || end < start || end > lines.len() {
+        return Ok(None);
+    }
+    let text = lines[start - 1..end].concat();
+    let text = text.strip_suffix(b"\n").unwrap_or(&text);
+    let text = text.strip_suffix(b"\r").unwrap_or(text);
+    Ok(Some(String::from_utf8_lossy(text).into_owned()))
+}
+
 /// The unified diff of one file with 3 lines of context, as `git diff` and the diff API show it:
 /// hunks only, no file headers. None for binary files.
 pub fn unified(old: &[u8], new: &[u8]) -> Option<String> {
@@ -469,6 +491,17 @@ mod tests {
             r.git(&["show", "-s", "--format=%B", &c.to_string()]),
             "Apply suggestions from code review\n\nCo-authored-by: rita <rita@githost>"
         );
+        // The lines a suggestion was written against, read from its commit.
+        assert_eq!(
+            lines_at(&g, head, "f.txt", 2, 3).unwrap().as_deref(),
+            Some("2\n3")
+        );
+        assert_eq!(
+            lines_at(&g, head, "f.txt", 4, 5).unwrap(),
+            None,
+            "past the end"
+        );
+        assert_eq!(lines_at(&g, head, "nope", 1, 1).unwrap(), None);
         // Outdated, overlapping, missing.
         let out = apply(
             &g,
