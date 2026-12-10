@@ -313,6 +313,8 @@ fn fetch_and_index(cfg: &Cfg, repo: &str, key: &str) -> Res<gix_pack::bundle::wr
 /// Most bytes one request to the gateway carries (a single put, or one multipart part). Must
 /// match the gateway's packstore PART.
 const PART: usize = 64 << 20;
+/// Parts uploaded at once by `upload_to` (engine memory: one PART buffer each).
+const UPLOADERS: usize = 3;
 
 /// Store a pack file in R2 as one object, `packs/<key>`, through the gateway: a single put if
 /// it fits in one request, otherwise a multipart upload this loop drives, one part per request.
@@ -326,8 +328,8 @@ pub(crate) fn upload_to(cfg: &Cfg, base: &str, key: &str, path: &Path) -> Res<()
     let base = base.to_owned();
     let size = std::fs::metadata(path)?.len() as usize;
     let mut file = std::fs::File::open(path)?;
-    let mut buf = vec![0u8; size.min(PART)];
     if size <= PART {
+        let mut buf = vec![0u8; size];
         file.read_exact(&mut buf)?;
         ureq::put(&base).header("x-githost-secret", &cfg.secret).send(&buf[..])?;
         return Ok(());
@@ -345,29 +347,56 @@ pub(crate) fn upload_to(cfg: &Cfg, base: &str, key: &str, path: &Path) -> Res<()
             .read_to_string()?,
     )?;
     let up = format!("{base}/uploads/{}", started.upload_id);
-    let parts = (|| -> Res<Vec<serde_json::Value>> {
-        let mut parts = Vec::new();
-        let mut left = size;
-        for n in 1.. {
-            if left == 0 {
-                break;
-            }
-            let len = left.min(PART);
-            file.read_exact(&mut buf[..len])?;
-            left -= len;
-            let tp = std::time::Instant::now();
-            let part: serde_json::Value = serde_json::from_str(
-                &ureq::put(format!("{up}/{n}"))
-                    .header("x-githost-secret", &cfg.secret)
-                    .send(&buf[..len])?
-                    .body_mut()
-                    .read_to_string()?,
-            )?;
-            eprintln!("upload {key}: part {n} ({len} bytes) in {:?}", tp.elapsed());
-            parts.push(part);
+    // Parts go up UPLOADERS at a time, one request each (one R2 call per gateway request). Each
+    // thread reads its own part from the file; the gateway streams each to R2 unbuffered.
+    let count = size.div_ceil(PART);
+    let next = std::sync::atomic::AtomicUsize::new(1);
+    let done = std::sync::Mutex::new(Vec::<(usize, serde_json::Value)>::with_capacity(count));
+    let failed = std::sync::Mutex::new(None::<String>);
+    std::thread::scope(|s| {
+        for _ in 0..UPLOADERS.min(count) {
+            s.spawn(|| {
+                let mut buf = Vec::new();
+                loop {
+                    let n = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    if n > count || failed.lock().unwrap().is_some() {
+                        return;
+                    }
+                    let r = (|| -> Res<serde_json::Value> {
+                        let off = (n - 1) * PART;
+                        let len = (size - off).min(PART);
+                        buf.resize(len, 0);
+                        std::os::unix::fs::FileExt::read_exact_at(&file, &mut buf, off as u64)?;
+                        let tp = std::time::Instant::now();
+                        let v = serde_json::from_str(
+                            &ureq::put(format!("{up}/{n}"))
+                                .header("x-githost-secret", &cfg.secret)
+                                .send(&buf[..])?
+                                .body_mut()
+                                .read_to_string()?,
+                        )?;
+                        eprintln!("upload {key}: part {n} ({len} bytes) in {:?}", tp.elapsed());
+                        Ok(v)
+                    })();
+                    match r {
+                        Ok(v) => done.lock().unwrap().push((n, v)),
+                        Err(e) => {
+                            failed.lock().unwrap().get_or_insert(e.to_string());
+                            return;
+                        }
+                    }
+                }
+            });
         }
-        Ok(parts)
-    })();
+    });
+    let parts: Res<Vec<serde_json::Value>> = match failed.into_inner().unwrap() {
+        Some(e) => Err(e.into()),
+        None => {
+            let mut d = done.into_inner().unwrap();
+            d.sort_by_key(|(n, _)| *n);
+            Ok(d.into_iter().map(|(_, v)| v).collect())
+        }
+    };
     match parts {
         Ok(parts) => {
             let tc = std::time::Instant::now();
