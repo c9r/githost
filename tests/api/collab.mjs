@@ -534,5 +534,48 @@ export async function collab(t) {
     eq(again, [lc(bob.name)], "not asked again for the same head");
   });
 
+  await check("collab: CODEOWNERS: an @org/team owner is met by a team member's approval, not another member's", async () => {
+    // An org (base role write) with two members; only mo is in its team "core", which owns everything.
+    const uma = await ok("POST", "/api/users", { body: { login: `cuma-${R}` } });
+    const mo = await ok("POST", "/api/users", { body: { login: `cmo-${R}` } });
+    const ned = await ok("POST", "/api/users", { body: { login: `cned-${R}` } });
+    const org = `corg-${R}`;
+    await ok("POST", "/api/orgs", { auth: bearer(uma), body: { login: org, baseRole: "write" } });
+    for (const m of [mo, ned]) await ok("PUT", `/api/orgs/${org}/members/${m.name}`, { auth: bearer(uma), body: { role: "member" } });
+    await ok("POST", `/api/orgs/${org}/teams`, { auth: bearer(uma), body: { name: "Core" } });
+    await ok("PUT", `/api/orgs/${org}/teams/core/members/${mo.name}`, { auth: bearer(uma) });
+    await ok("POST", "/api/repos", { auth: bearer(uma), body: { owner: org, name: "svc" } });
+    const full = `${org}/svc`;
+    const va = (p) => `/api/v3/repos/${full}${p}`;
+    const tw = join(tmp, "collab-team");
+    await git(tmp, "init", "-q", "-b", "main", tw);
+    writeFileSync(join(tw, "CODEOWNERS"), `* @${org}/core\n`);
+    await git(tw, "add", ".");
+    await git(tw, "commit", "-qm", "first");
+    await git(tw, "push", "-q", remote(full, uma), "main");
+    await ok("PUT", va("/branches/main/protection"), {
+      auth: bearer(uma),
+      body: { required_pull_request_reviews: { required_approving_review_count: 1, require_code_owner_reviews: true }, required_status_checks: null, enforce_admins: true, restrictions: null },
+    });
+    await git(tw, "checkout", "-q", "-b", "t1");
+    writeFileSync(join(tw, "x.txt"), "x\n");
+    await git(tw, "add", ".");
+    await git(tw, "commit", "-qm", "t1");
+    await git(tw, "push", "-q", remote(full, uma), "t1");
+    const pr = await ok("POST", va("/pulls"), { auth: bearer(uma), body: { title: "t1", head: "t1", base: "main" } });
+    const owner = async () => {
+      const p = await ok("GET", va(`/pulls/${pr.number}`), { auth: bearer(uma) });
+      return [(p.merge_blockers ?? []).find((b) => b.rule === "require_code_owner_reviews")?.reason ?? null, p.code_owners?.sets?.map((x) => x.owners)];
+    };
+    eq(await owner(), ["code owner review required", [[`${org}/core`.toLowerCase()]]], "owned by the team");
+    // ned's approval meets the review count, not the team's set.
+    await ok("POST", va(`/pulls/${pr.number}/reviews`), { auth: bearer(ned), body: { event: "APPROVE" } });
+    eq((await owner())[0], "code owner review required", "a non-member's approval");
+    await ok("POST", va(`/pulls/${pr.number}/reviews`), { auth: bearer(mo), body: { event: "APPROVE" } });
+    eq((await owner())[0], null, "a team member's approval");
+    const m = await call("PUT", va(`/pulls/${pr.number}/merge`), { auth: bearer(uma), body: {} });
+    eq(m.status, 200, `merges ${m.text}`);
+  });
+
   return { R, alice, walt, rita, olga, work, api, n1 };
 }
