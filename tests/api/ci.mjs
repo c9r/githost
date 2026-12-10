@@ -497,6 +497,77 @@ export async function ciChecks(t) {
     expect(!seen.some((t) => t.includes(a.token)), "the token never comes back from the API");
   });
 
+  await check("ci: a job token works only on its own repository, within its permissions, while the job runs; its pushes start no workflows", async () => {
+    const JR = `jt${stamp}`;
+    await ok("POST", "/api/repos", { body: { name: JR, writers: [alice.name], readers: [rita.name] } });
+    const host = new URL(BASE).host;
+    const asJob = (tok, repo) => `http://x-access-token:${encodeURIComponent(tok)}@${host}/${repo}.git`;
+    const w = join(tmp, "jt");
+    await git(tmp, "init", "-q", "-b", "main", w);
+    mkdirSync(join(w, ".github/workflows"), { recursive: true });
+    writeFileSync(join(w, ".github/workflows/p.yml"), "name: P\non: push\njobs:\n  p:\n    runs-on: x\n    steps: [{run: echo}]\n");
+    await git(w, "add", ".");
+    await git(w, "commit", "-qm", "p");
+    const dispatchesFor = (from) => runner.dispatches.slice(from).filter((d) => d.repo === `acceptance/${JR}` && d.event === "push");
+    // Control: a person's push starts the push workflow.
+    let n0 = runner.dispatches.length;
+    await git(w, "push", "-q", remote(JR, alice), "main");
+    for (const t0 = Date.now(); Date.now() - t0 < 30_000 && !dispatchesFor(n0).length; ) await new Promise((r) => setTimeout(r, 250));
+    eq(dispatchesFor(n0).length, 1, "alice's push dispatched the push workflow");
+    const sha = await git(w, "rev-parse", "HEAD");
+
+    const r = await internal("POST", "/internal/ci/runs", {
+      dispatchId: `jt-${stamp}`, repo: `acceptance/${JR}`, workflowPath: ".github/workflows/p.yml", workflowName: "P", sha, ref: "refs/heads/main", event: "push", actor: alice.name,
+      jobs: [{ key: "w", name: "w", permissions: { contents: "write", checks: "read", metadata: "read" } }, { key: "r", name: "r" }],
+    }, { status: 201 });
+    const JT = (id) => `/internal/ci/jobs/acceptance/${JR}/${id}`;
+    const tw = (await internal("POST", JT(r.jobIds.w), { status: "in_progress", steps: [] }, { status: 200 })).token;
+    const tr = (await internal("POST", JT(r.jobIds.r), { status: "in_progress", steps: [] }, { status: 200 })).token;
+    expect(tw && tr, "tokens");
+    const A = `/api/v3/repos/acceptance/${JR}`;
+    const as = (tok, method, path, body) => call(method, path, { auth: `Bearer ${tok}`, body });
+
+    // While the job runs: its own repository, as github-actions, within its permissions.
+    eq((await as(tw, "GET", A)).status, 200, "reads its repository");
+    eq((await call("GET", A, { auth: `token ${tw}` })).status, 200, "as `token`");
+    eq((await as(tw, "GET", `${A}/commits/${sha}/check-runs`)).status, 200, "checks: read");
+    eq((await as(tw, "GET", "/api/v3/user")).status, 401, "not an account: /user refuses it");
+    await git(w, "switch", "-q", "-c", "bot");
+    writeFileSync(join(w, "bot.txt"), "from the job\n");
+    await git(w, "add", ".");
+    await git(w, "commit", "-qm", "bot");
+    n0 = runner.dispatches.length;
+    const pushed = await sh("git", ["push", "-q", asJob(tw, JR), "bot"], w);
+    expect(pushed.code === 0, `push with the job token (contents: write): ${pushed.stderr}`);
+    const log = await call("GET", `/acceptance/repos/${JR}/log`, { auth: `Bearer ${process.env.ACCEPTANCE_TOKEN || "api-test-token"}` });
+    eq(log.json.at(-1).agent + " " + log.json.at(-1).ref, "github-actions refs/heads/bot", "the ref log attributes it to github-actions");
+
+    // Beyond its permissions: refused.
+    const ro = await sh("git", ["push", "-q", asJob(tr, JR), "bot:refs/heads/ro"], w);
+    expect(ro.code !== 0, "a contents: read token can't push");
+    eq((await as(tw, "POST", `${A}/check-runs`, { name: "x", head_sha: sha })).status, 403, "checks: read can't create a check run");
+    eq((await as(tw, "POST", `${A}/statuses/${sha}`, { state: "success", context: "x" })).status, 403, "nor a commit status");
+    eq((await as(tr, "PUT", `${A}/actions/secrets/X`, { value: "x" })).status, 403, "never secrets");
+
+    // Another repository: as if it didn't exist.
+    eq((await as(tw, "GET", `/api/v3/repos/acceptance/${R}`)).status, 404, "another repository");
+    const other = await sh("git", ["ls-remote", asJob(tw, R)], w);
+    expect(other.code !== 0, "git refuses another repository");
+
+    // Its pushes started no workflow (GitHub's rule against loops).
+    await new Promise((res) => setTimeout(res, 3000));
+    eq(dispatchesFor(n0).length, 0, "the job token's push dispatched nothing");
+
+    // Once the job completes: refused (401); the other job's still works until it does.
+    await internal("POST", JT(r.jobIds.w), { status: "completed", conclusion: "success", steps: [] }, { status: 200 });
+    eq((await as(tw, "GET", A)).status, 401, "refused after the job completed");
+    const late = await sh("git", ["push", "-q", asJob(tw, JR), "bot:refs/heads/late"], w);
+    expect(late.code !== 0, "git refuses it too");
+    eq((await as(tr, "GET", A)).status, 200, "the running job's token still works");
+    await internal("POST", JT(r.jobIds.r), { status: "completed", conclusion: "success", steps: [] }, { status: 200 });
+    eq((await as(tr, "GET", A)).status, 401, "and stops with its job");
+  });
+
   // End to end with the real runner (crates/runner), when it is built: the fake runner forwards
   // dispatches for e2e repositories to a runner this test starts with the gateway's secret.
   const bin = join(gw, "../../target/release/githost-runner");
@@ -812,6 +883,48 @@ export async function ciChecks(t) {
         await git(w, "checkout", "-q", "main");
         await call("DELETE", `${A}/branches/main/protection`);
       }
+    });
+
+    await check("ci: end to end with the real runner: a step uses its GITHUB_TOKEN against the API, within its permissions", async () => {
+      const A = `/api/v3/repos/acceptance/${E}`;
+      const w = join(tmp, "e2e-tok");
+      await git(tmp, "init", "-q", "-b", "tok", w);
+      mkdirSync(join(w, ".github/workflows"), { recursive: true });
+      const auth = '-H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}"';
+      writeFileSync(
+        join(w, ".github/workflows/tok.yml"),
+        [
+          "name: Tok",
+          "on: [workflow_dispatch]",
+          "permissions:",
+          "  contents: read",
+          "jobs:",
+          "  api:",
+          "    runs-on: ubuntu-latest",
+          "    steps:",
+          "      - run: |",
+          `          curl -sf ${auth} "$GITHUB_API_URL/repos/\${{ github.repository }}" | grep -q '"full_name"' && echo api-ok`,
+          "      - run: |",
+          `          echo "secrets=$(curl -s -o /dev/null -w '%{http_code}' -X PUT ${auth} -d '{\"value\":\"x\"}' "$GITHUB_API_URL/repos/\${{ github.repository }}/actions/secrets/X")"`,
+          "      - run: echo \"token=${{ github.token }}\"",
+          "",
+        ].join("\n"),
+      );
+      await git(w, "add", ".");
+      await git(w, "commit", "-qm", "tok");
+      await git(w, "push", "-q", remote(E, alice), "tok");
+      eq((await call("POST", `${A}/actions/workflows/tok.yml/dispatches`, { auth: bearer(alice), body: { ref: "tok" } })).status, 204, "dispatch");
+      let run;
+      for (const t0 = Date.now(); Date.now() - t0 < 120_000; await new Promise((r) => setTimeout(r, 500))) {
+        run = (await ok("GET", `${A}/actions/workflows/tok.yml/runs`, { auth: bearer(rita) })).workflow_runs[0];
+        if (run?.status === "completed") break;
+      }
+      const job = (await ok("GET", `${A}/actions/runs/${run.id}/jobs`, { auth: bearer(rita) })).jobs[0];
+      const log = (await call("GET", `${A}/actions/jobs/${job.id}/logs`, { auth: bearer(rita) })).text;
+      eq(run.conclusion, "success", `run: ${log.slice(0, 2000)}`);
+      expect(log.includes("api-ok"), `the step read its repository with the token: ${log.slice(0, 2000)}`);
+      expect(log.includes("secrets=403"), `and was refused beyond its permissions: ${log.slice(0, 2000)}`);
+      expect(log.includes("token=***") && !/ghs_[A-Za-z0-9_-]{20}/.test(log), "the token is masked");
     });
   } finally {
     runner.forward = null;
