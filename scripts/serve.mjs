@@ -63,11 +63,16 @@ process.on("SIGINT", () => shutdown(130));
 process.on("SIGTERM", () => shutdown(143));
 process.on("SIGHUP", () => shutdown(129));
 // Last resort (an uncaught error, process.exit elsewhere): no group outlives serve.
+// Removing the state here too, not only at the end of shutdown(): a caller that stops serve and
+// exits closes our stderr, the next log line throws EPIPE, and serve exits mid-shutdown; every
+// test:api and test:web run left its state directory behind that way.
 process.on("exit", () => {
   stopBuilds();
   for (const c of children) killGroup(c, "SIGKILL");
-  if (!stopping) removeState();
+  removeState();
 });
+// A closed stdout or stderr (the caller is gone) must not stop serve before it has cleaned up.
+for (const s of [process.stdout, process.stderr]) s.on("error", () => {});
 
 /** Forward a child's output to stderr, never letting it say "ready" before we do. */
 function forward(stream, prefix) {
