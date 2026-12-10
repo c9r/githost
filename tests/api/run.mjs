@@ -456,6 +456,18 @@ async function main() {
   const helpers = { check, expect, eq, ok, call, git, sh, tmp, mk, bearer, basic, remote, BASE, R };
   await (await import("./releases.mjs")).run(helpers);
   await (await import("./forks.mjs")).run(helpers);
+  // Needs the demo clock, so it serves its own host on PORT+1 (tests/api/forks-gc.mjs).
+  if (server)
+    await check("forks: the parent's repack and collection keep packs a fork lists (own host, demo clock)", async () => {
+      const r = await new Promise((resolve) => {
+        const c = spawn(process.execPath, [join(root, "tests/api/forks-gc.mjs"), "--serve"], { cwd: root, env: { ...process.env, PORT: String(PORT + 1), ACCEPTANCE_TOKEN: TOKEN }, stdio: ["ignore", "pipe", "pipe"] });
+        let out = "";
+        c.stdout.on("data", (d) => (out += d));
+        c.stderr.on("data", (d) => (out += d));
+        c.on("exit", (code) => resolve({ code, out }));
+      });
+      expect(r.code === 0, `forks-gc.mjs exited ${r.code}:\n${r.out.split("\n").filter((l) => /PASS|FAIL|Error/.test(l)).join("\n")}`);
+    });
 
   if (server) process.kill(-server.pid, "SIGTERM");
   rmSync(tmp, { recursive: true, force: true });

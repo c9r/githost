@@ -1045,6 +1045,23 @@ function collabOp(db: pulls.PullDb, a: Actor, o: CollabOp, now: number): unknown
     return { parent: this.meta("parent"), network: this.meta("network") };
   }
 
+  /** For operators and tests: parent, network, live packs and packs awaiting collection. */
+  networkInfo(): { parent: string | null; network: string | null; packs: string[]; garbage: string[] } {
+    return {
+      ...this.forkInfo(),
+      packs: this.packList().map((p) => p.key),
+      garbage: this.sql.exec<{ key: string }>("SELECT key FROM pack_garbage ORDER BY at LIMIT 1000").toArray().map((r) => r.key),
+    };
+  }
+
+  /** Ledger: who holds each of `keys` (at most 1000). */
+  packHolders(keys: string[]): Record<string, string[]> {
+    const out: Record<string, string[]> = {};
+    for (const k of keys.slice(0, 1000))
+      out[k] = this.sql.exec<{ repo: string }>("SELECT repo FROM pack_holders WHERE key = ? ORDER BY repo", k).toArray().map((r) => r.repo);
+    return out;
+  }
+
   // The network ledger: only on the DO named ledgerName(network). `pack_holders` says which
   // repositories list each shared pack; a pack is deleted from R2 when its last holder lets go.
 
