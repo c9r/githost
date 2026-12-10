@@ -32,7 +32,9 @@ import {
   setVisibility,
 } from "./repo/access";
 import type { Role } from "./auth/actions";
-import { storageKey } from "./accounts/names";
+import { parseRepo, storageKey } from "./accounts/names";
+import { kindOf } from "./auth/authorize";
+import { type Owners, ownersToRequest } from "./pulls/owners";
 import { FORK_SCHEMA, ledgerName } from "./forks/store";
 import { type NewRelease, type Release, type ReleasePatch, type Which, ReleaseStore } from "./releases/store";
 import { type Base as ShapeBase, releaseJson } from "./releases/shape";
@@ -127,6 +129,8 @@ export type Check = {
   size: { files: number; additions: number; deletions: number } | null;
   /** Per merge method (pulls/routes.ts live()): {merge, squash, rebase}: {state, conflicts}. */
   methods?: Record<string, { state: string; conflicts: string[]; conflictCommit?: string | null }> | null;
+  /** Code owners for (head, tip) (pulls/owners.ts), when the engine was asked. */
+  owners?: Owners | null;
 };
 
 export const reviewRef = pulls.reviewRef;
@@ -593,12 +597,39 @@ export class Repo extends DurableObject<Env> {
     };
   }
 
-  /** Record a review's mergeability and size, computed for (head, tip) by the review page. */
+  /**
+   * Record a review's mergeability and size, computed for (head, tip) by the review page; or only
+   * its code owners (collab's queue consumer: `c.methods` absent), kept beside what's there. Code
+   * owners known for a head for the first time are asked for a review (attributed to the author).
+   */
   async noteCheck(id: number, c: Check): Promise<void> {
     const r = this.review(id);
     if (!r || r.head !== c.head || this.cur(r.target) !== c.tip) return;
-    const raw = JSON.stringify(c);
+    const old = this.sql.exec<{ checked: string | null }>("SELECT checked FROM reviews WHERE id = ?", id).one().checked;
+    const prev = old ? (JSON.parse(old) as Check) : null;
+    const same = prev?.head === c.head && prev?.tip === c.tip;
+    // An owners-only note keeps the mergeability already known for this (head, tip), and the other way round.
+    const next: Check = c.methods === undefined && same ? { ...prev!, owners: c.owners } : { ...c, owners: c.owners ?? (same ? prev?.owners : undefined) };
+    const raw = JSON.stringify(next);
     const n = this.sql.exec("UPDATE reviews SET checked = ?, dirty = dirty + 1 WHERE id = ? AND (checked IS NULL OR checked != ?)", raw, id, raw).rowsWritten;
+    const firstForHead = next.owners && !(prev?.head === c.head && prev?.owners);
+    if (firstForHead && r.state !== "merged" && r.state !== "closed") {
+      const want = ownersToRequest(next.owners!, r.author, pulls.requestedReviewers(this.sql, id).map((x) => x.login));
+      // Only owners who can review: direct collaborators with write access or more.
+      const who = want.length
+        ? this.sql
+            .exec<{ login: string; type: string }>(
+              `SELECT login, type FROM collaborators WHERE role IN ('write', 'maintain', 'admin') AND login_lc IN (${want.map(() => "?").join(", ")})`,
+              ...want,
+            )
+            .toArray()
+        : [];
+      const full = repoIdentity(this.sql)?.full_name;
+      if (who.length && full) {
+        const author: Actor = { repo: parseRepo(full)?.handle ?? full, name: r.author, kind: r.authorKind };
+        await this.tx((db, now) => pulls.requestReviewers(db, author, id, who.map((w) => ({ login: w.login, kind: kindOf(w.type) })), false, now));
+      }
+    }
     if (n) {
       touchState(this.sql);
       await this.flush();
@@ -1433,7 +1464,7 @@ export type CollabOp =
   | { op: "deleteMilestone"; n: number }
   | { op: "openPull"; pull: pulls.Open }
   | { op: "updatePull"; n: number; patch: issues.IssuePatch; base: string | null }
-  | { op: "review"; n: number; event: pulls.ReviewEvent; body: string; commitId: string | null; comments: pulls.LineComment[] }
+  | { op: "review"; n: number; event: pulls.ReviewEvent; body: string; commitId: string | null; comments: pulls.LineComment[]; teams?: string[] }
   | { op: "editReview"; n: number; id: number; body: string }
   | { op: "dismissReview"; n: number; id: number; message: string }
   | { op: "lineComment"; n: number; comment: pulls.LineComment }
