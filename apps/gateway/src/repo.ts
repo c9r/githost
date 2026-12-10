@@ -372,14 +372,21 @@ export class Repo extends DurableObject<Env> {
   /**
    * Delete the repository: every row this DO holds (refs, log, packs list, issues, pulls, access)
    * and its alarm, so a repository made later under the same name starts empty (the schema is
-   * made again at once). The pack objects in R2 stay under their r<id>/ prefix (ids are never
-   * reused) until a sweep removes them.
+   * made again at once). Its R2 packs are queued for the pack-garbage alarm. The engine's disk
+   * cache for r<id> stays (no eviction route yet; ids are never reused, so it is only disk).
    */
   async deleteRepo(): Promise<boolean> {
     if (!readMeta(this.sql)) return false;
+    // Its packs go to the usual garbage collection (fetches may still be reading them): the
+    // alarm deletes them after the grace period, up to 1000 keys per R2 call. Few, as repack
+    // keeps the pack list short.
+    const keys = this.sql.exec<{ key: string }>("SELECT key FROM packs UNION SELECT key FROM pack_garbage").toArray().map((r) => r.key);
     await this.ctx.storage.deleteAlarm();
     await this.ctx.storage.deleteAll();
     this.schema();
+    const now = Date.now();
+    for (const k of keys) this.sql.exec("INSERT OR REPLACE INTO pack_garbage (key, at) VALUES (?, ?)", k, now);
+    if (keys.length) await this.ctx.storage.setAlarm(now + PACK_GRACE_MS);
     return true;
   }
 
