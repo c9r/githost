@@ -14,7 +14,7 @@ import Time from "../../../../../components/Time.astro";
 import Who from "../../../../../components/Who.astro";
 import Layout from "../../../../../layouts/Layout.astro";
 import { ApiError, type CiJob } from "../../../../../lib/api";
-import { actionsPath, ciApiPath, ciState, ciWord, commitPath, jobPath, ms, runPath, span } from "../../../../../lib/format";
+import { actionsPath, ciApiPath, ciState, ciWord, commitPath, duration, jobPath, ms, runPath, span } from "../../../../../lib/format";
 import { flash, load } from "../../../../../lib/page";
 
 const name = Astro.params.repo!;
@@ -102,6 +102,11 @@ const started = ms(run.run_started_at);
         <dt>Attempt</dt><dd>{attempt ?? run.run_attempt}{run.run_attempt > 1 && <span class="muted"> of {run.run_attempt}: {Array.from({ length: run.run_attempt }, (_, i) => i + 1).map((n, i) => <>{i > 0 && ", "}{n === (attempt ?? run.run_attempt) ? <span aria-current="page">#{n}</span> : <a href={n === run.run_attempt ? here : runPath(name, id, n)}>#{n}</a>}</>)}</span>}</dd>
         {!live && <><dt>Logs</dt><dd><a href={`${ciApiPath(name)}/actions/runs/${run.id}/logs`} download>Download all logs (ZIP)</a></dd></>}
       </dl>
+      {run.waiting_for_runner && (
+        <Flash variant="attention" title="Waiting for a runner.">
+          No runner has taken this run yet (tried {run.waiting_for_runner.tries} {run.waiting_for_runner.tries === 1 ? "time" : "times"}{run.waiting_for_runner.last_error ? `; last answer: ${run.waiting_for_runner.last_error}` : ""}). githost keeps trying{run.waiting_for_runner.next_try_at ? `, next in ${duration(Math.max(0, Date.parse(run.waiting_for_runner.next_try_at) - Date.now())) || "a moment"}` : ""}; it runs as soon as one is up.
+        </Flash>
+      )}
       {live && <p class="small muted">This run is still going. <a href={here}>Reload</a> to see its jobs move on.</p>}
     </div>
     <section aria-labelledby="jobs-h" class="stack">
