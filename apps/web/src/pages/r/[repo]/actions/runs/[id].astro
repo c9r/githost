@@ -15,6 +15,7 @@ import Who from "../../../../../components/Who.astro";
 import Layout from "../../../../../layouts/Layout.astro";
 import { ApiError, type CiJob } from "../../../../../lib/api";
 import { actionsPath, ciApiPath, ciState, ciWord, commitPath, duration, jobPath, ms, runPath, span } from "../../../../../lib/format";
+import { viewerCan } from "../../../../../lib/can";
 import { flash, load } from "../../../../../lib/page";
 
 const name = Astro.params.repo!;
@@ -50,7 +51,7 @@ const jobs = jobsRes.jobs;
 const note = flash(Astro.url);
 
 const st = ciState(run.status, run.conclusion);
-const writer = !!me && (me.admin || repo.role === "writer" || repo.role === "admin");
+const writer = !!me && viewerCan(repo, "actions:write");
 const live = run.status !== "completed";
 const failed = jobs.some((j) => j.conclusion === "failure" || j.conclusion === "cancelled" || j.conclusion === "timed_out");
 
