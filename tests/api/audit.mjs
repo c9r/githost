@@ -54,6 +54,9 @@ export function queueCosts(log) {
 // Each route's ceiling: the most it can make at the worst cases collabAudit() drives (the table
 // in model.md says why each is fixed). v3 and legacy share handlers; both are listed.
 export const CEILINGS = {
+  // Auto-merge (collab-engine's #35): enable/disable, one Repo DO call each plus pullOr404 and auth.
+  "PUT {repo}/pulls/{n}/auto-merge": 7, "DELETE {repo}/pulls/{n}/auto-merge": 5,
+  "PUT {v3}/pulls/{n}/auto-merge": 7, "DELETE {v3}/pulls/{n}/auto-merge": 5,
   // POST pulls: 6 from a branch here; 12 from a fork (the fork's auth, its pack adopted by the engine, the open).
   "DELETE {repo}/branches/{branch}/protection": 2, "DELETE {repo}/issues/{n}/assignees": 5,
   "DELETE {repo}/issues/{n}/labels/{name}": 5, "DELETE {repo}/issues/{n}/reactions/{id}": 4,
@@ -117,6 +120,9 @@ export const QUEUE_CEILINGS = {
   // and per incoming fork, FORK_LINKS_ON_DELETE (5) each: 10 by construction. test:api measures 5
   // (one of each kind, three repositories); the ceiling is the code's bound, not driven.
   "repository.deleted": 10,
+  // One due pull per message: job 1 + authorizeAs 3 + mergePullNow ≤ 8 + autoMergeMissed ≤ 1 (collab-engine);
+  // test:api measures 9. #51 lowers mergePullNow to ≤ 6 and this to 10.
+  "collab.auto_merge": 13,
   // A public repository's issue naming others: one Repo DO call per target, at most MAX_FOREIGN_REFS (3).
   "collab.cross_reference_out": 3,
 };
@@ -124,6 +130,7 @@ export const QUEUE_CEILINGS = {
 // Every collab route (issues/routes.ts, pulls/routes.ts, pulls/protection.ts, api.ts's review
 // routes, issues timeline/events): each must be measured, under /api/repos or /api/v3.
 export const ROUTES = [
+  "PUT /pulls/{n}/auto-merge", "DELETE /pulls/{n}/auto-merge",
   "GET /assignees", "GET /assignees/{login}",
   "GET /branches/{branch}/protection", "PUT /branches/{branch}/protection", "DELETE /branches/{branch}/protection", "GET /rules/branches/{branch}", "PUT /protected",
   "GET /issues", "POST /issues", "GET /issues/{n}", "PATCH /issues/{n}",
