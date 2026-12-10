@@ -10,7 +10,7 @@
 
 import { type Env, publicOrigin, repoStub } from "../env";
 import type { Kind, Principal } from "../registry";
-import { parseRepo, type RepoName, repoName, repoRef } from "../accounts/names";
+import { parseRepo, type RepoName, repoName, repoRef, storageKey } from "../accounts/names";
 import type { Action } from "../auth/actions";
 import { ANONYMOUS, type Authenticated, type Authorized, authenticate, authorize, decide } from "../auth/authorize";
 import type { Route as CodeRoute } from "../v3mount";
@@ -58,6 +58,8 @@ export interface V3Ctx {
   repo: ReturnType<typeof repoStub>;
   /** Repository routes: the repository's names (owner, name, full, handle); null elsewhere. */
   full: RepoName | null;
+  /** Repository routes: the storage key, `r<id>` (R2 prefixes, the engine, the index); null elsewhere. */
+  key: string | null;
 }
 
 export interface Route {
@@ -194,6 +196,7 @@ const publicCtx = (c: Pick<V3Ctx, "env" | "req" | "url" | "origin" | "params">):
   can: noRepo,
   repo: undefined as never,
   full: null,
+  key: null,
 });
 
 /** Every /api/v3 path. */
@@ -243,6 +246,7 @@ export async function v3(req: Request, env: Env, url: URL): Promise<Response> {
       can: (action, ref) => decide(auth.subject, auth.policy, action, ref),
       repo: repoStub(env, rn.full),
       full: rn,
+      key: auth.policy ? storageKey(auth.policy.id) : null,
     });
   } catch (e) {
     if (e instanceof GhError) return ghError(e.status, e.message, e.extra);
