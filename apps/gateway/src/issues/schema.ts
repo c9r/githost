@@ -103,6 +103,8 @@ const COLUMNS = [
   "ALTER TABLE reviews ADD COLUMN merge_method TEXT",
   // Who the pull request waits on, as JSON {kind, logins}; kept current by refreshWaiting.
   "ALTER TABLE reviews ADD COLUMN waiting_on TEXT",
+  // The head's checks as JSON (pulls/checks.ts HeadChecks); kept current with waiting_on.
+  "ALTER TABLE reviews ADD COLUMN checks TEXT",
   // Review comments (comments with a path).
   "ALTER TABLE comments ADD COLUMN side TEXT",
   "ALTER TABLE comments ADD COLUMN start_line INTEGER",
@@ -127,6 +129,7 @@ const COLUMNS = [
 
 const INDEXES = `
   CREATE INDEX IF NOT EXISTS reviews_head_ref ON reviews(head_ref) WHERE head_ref IS NOT NULL;
+  CREATE INDEX IF NOT EXISTS reviews_head ON reviews(head);
   CREATE INDEX IF NOT EXISTS comments_review ON comments(review, id);
   CREATE INDEX IF NOT EXISTS verdicts_review ON verdicts(review, id);
 `;

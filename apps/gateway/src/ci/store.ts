@@ -14,6 +14,7 @@ import { artifactOp, expireArtifacts, nextExpiry } from "./artifacts";
 import { CONCURRENCY_SCHEMA, acquireForRun, concurrencyOp, jobCancelled, registeredAgain, sweepConcurrency } from "./concurrency";
 import type { NotifySpec } from "../events/emit";
 import { emit } from "./events";
+import { headChecksChanged } from "../pulls/store";
 import { b64, newKeyPair, sealOpen, unb64 } from "./sealed";
 import { type Base, type CheckRow, type RunRow, type StatusRow, type SuiteRow, type WorkflowRow, baseFor, checkRun, checkSuite, job, run, status as statusShape, workflow } from "./shape";
 
@@ -577,6 +578,8 @@ export class CiStore {
   /** Recompute a run's status and conclusion from its current attempt's jobs; emit changes. */
   private settle(runId: number, now: number): void {
     const r = this.runRow(runId)!;
+    // Every job change ends here: the pull requests at this sha recompute their checks (collab).
+    headChecksChanged(this.sql, r.sha);
     const jobs = this.sql
       .exec<{ status: string; conclusion: string | null; carried: number }>(
         "SELECT status, conclusion, log_job IS NOT NULL AS carried FROM ci_checks WHERE run_id = ? AND attempt = ?",
@@ -898,6 +901,7 @@ export class CiStore {
       const id = this.sql.exec<{ id: number }>("SELECT last_insert_rowid() AS id").one().id;
       const out = statusShape(this.b, this.statusRow(id)!);
       emit(this.sql, { type: "status", action: null, actor: by, payload: { sha, ...out, name: this.repo } }, now);
+      headChecksChanged(this.sql, sha);
       return out;
     });
   }
@@ -1041,6 +1045,7 @@ export class CiStore {
       const out = checkRun(this.b, this.checkRow(id)!);
       emit(this.sql, { type: "check_run", action: "created", actor: by, payload: { check_run: out } }, now);
       if (c.status === "completed") emit(this.sql, { type: "check_run", action: "completed", actor: by, payload: { check_run: out } }, now);
+      headChecksChanged(this.sql, c.head_sha);
       return out;
     });
   }
@@ -1070,6 +1075,7 @@ export class CiStore {
       this.sql.exec("UPDATE ci_suites SET updated_at = ? WHERE id = ?", now, c.suite_id);
       const out = checkRun(this.b, this.checkRow(id)!);
       if (status === "completed" && c.status !== "completed") emit(this.sql, { type: "check_run", action: "completed", actor: by, payload: { check_run: out } }, now);
+      headChecksChanged(this.sql, c.head_sha);
       return out;
     });
   }
