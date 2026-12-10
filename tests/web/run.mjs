@@ -229,6 +229,7 @@ try {
       const r = await until(() => b.get(path), (x) => x.status === 200 && texts.every((t) => x.html.includes(t)), path).catch(() => b.get(path));
       expect(r.status === 200, `status ${r.status} ${r.location ?? ""}`);
       for (const t of texts) expect(r.html.includes(t), `missing "${t}"`);
+      expect(!/\x1b|\[1;31m/.test(r.html), "a terminal escape reached the page");
       const v = await audit(path, r.html);
       expect(v.length === 0, v.join("\n    "));
     });
@@ -280,7 +281,7 @@ try {
     const buildLog = `${t(60)} ##[group]Run make\n${t(60)} make\n${t(60)} ##[endgroup]\n${t(59)} compiled 12 files\n`;
     await internal("PUT", L(done.jobIds.build), undefined, buildLog);
     await internal("POST", J(done.jobIds.build), { status: "completed", conclusion: "success", startedAt: t(60), completedAt: t(50), steps: [{ number: 1, name: "Build it", status: "completed", conclusion: "success", startedAt: t(60), completedAt: t(50) }] });
-    const testLog = `${t(49)} ##[group]Run make test\n${t(49)} make test\n${t(49)} ##[endgroup]\n${t(48)} FAIL parser_test: quoted comma\n${t(47)} ##[error]Process completed with exit code 2.\n`;
+    const testLog = `${t(49)} ##[group]Run make test\n${t(49)} make test\n${t(49)} ##[endgroup]\n${t(48)} \x1b[1;31mFAIL\x1b[0m parser_test: quoted comma\n${t(47)} ##[error]Process completed with exit code 2.\n`;
     await internal("PUT", L(done.jobIds.test), undefined, testLog);
     await internal("POST", J(done.jobIds.test), { status: "completed", conclusion: "failure", startedAt: t(49), completedAt: t(40), steps: [{ number: 1, name: "Run the tests", status: "completed", conclusion: "failure", startedAt: t(49), completedAt: t(40) }] });
     const live = await dispatch();
@@ -296,8 +297,8 @@ try {
     ["/acceptance/atlas/actions?status=failure", ["CI #1"]],
     [`/acceptance/atlas/actions/runs/${ci.done.runId}`, ["CI #1", "Re-run failed jobs", "needs build", "Download all logs", `/actions/runs/${ci.done.runId}"`, `gh run view ${ci.done.runId} -R `]],
     [`/acceptance/atlas/actions/runs/${ci.live.runId}`, ["CI #2", "Cancel run"]],
-    [`/acceptance/atlas/actions/jobs/${ci.done.jobIds.test}`, ["Run the tests", "FAIL parser_test: quoted comma", "Process completed with exit code 2.", "View the raw log"]],
-    [`/acceptance/atlas/actions/jobs/${ci.live.jobIds.build}`, ["compiling 3 of 12", "Live: new output appears", "astro-island"]],
+    [`/acceptance/atlas/actions/jobs/${ci.done.jobIds.test}`, ["Run the tests", '<span class="a-red a-b">FAIL</span> parser_test: quoted comma', "Process completed with exit code 2.", "View the raw log"]],
+    [`/acceptance/atlas/actions/jobs/${ci.live.jobIds.build}`, ["compiling 3 of 12", "Still running.", "astro-island"]],
     [`/acceptance/atlas/commit/${ci.main}`, ["Checks", "lint-by-agent", "No findings", "test"]],
     // The second run's jobs are the latest of each name: still running.
     ["/acceptance/atlas/commits", ["checks running"]],
@@ -311,6 +312,7 @@ try {
       const r = await b.get(path);
       expect(r.status === 200, `status ${r.status} ${r.location ?? ""}`);
       for (const t of texts) expect(r.html.includes(t), `missing "${t}"`);
+      expect(!/\x1b|\[1;31m/.test(r.html), "a terminal escape reached the page");
       const v = await audit(path, r.html);
       expect(v.length === 0, v.join("\n    "));
     });

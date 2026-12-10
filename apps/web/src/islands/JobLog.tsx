@@ -2,12 +2,12 @@
 // JavaScript); while the job runs it hydrates and tails the log: GET …/logs/live?after=<part>
 // (same origin, session cookie) every couple of seconds, and the job itself less often for its
 // steps' states, until the log is whole. Each poll is one request to the gateway.
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ICONS } from "../components/icons";
 import { lookOf } from "../components/states";
 import type { CiJob, CiLivePage } from "../lib/api";
 import { ciState, ciWord, span } from "../lib/format";
-import { type LogLine, type LogSection, lines as split, sections } from "../lib/joblog";
+import { type LogLine, type LogSection, type Sgr, lines as split, sections, type Span } from "../lib/joblog";
 
 interface Props {
   /** `/api/v3/repos/<owner>/<name>/actions/jobs/<id>`. */
@@ -43,6 +43,11 @@ function stepState(s: LogSection, jobDone: boolean, last: boolean): string {
 /** A step opens by itself when it failed or is running. */
 const opensItself = (state: string) => state === "failure" || state === "in_progress" || state === "timed_out" || state === "cancelled";
 
+function Text({ l }: { l: LogLine }) {
+  if (!l.spans) return <>{l.text}</>;
+  return <>{l.spans.map((x: Span, i: number) => (x.c ? <span key={i} className={x.c}>{x.text}</span> : x.text))}</>;
+}
+
 function Lines({ lines }: { lines: LogLine[] }) {
   return (
     <table className="code log">
@@ -50,7 +55,7 @@ function Lines({ lines }: { lines: LogLine[] }) {
         {lines.map((l) => (
           <tr key={l.n} id={`L${l.n}`} className={l.group ? "group" : l.level ?? undefined}>
             <td className="ln"><a href={`#L${l.n}`} aria-label={`Line ${l.n}`} tabIndex={-1}>{l.n}</a></td>
-            <td>{l.level === "error" ? <><span className="sr-only">Error: </span>{l.text}</> : l.level === "warning" ? <><span className="sr-only">Warning: </span>{l.text}</> : l.text}</td>
+            <td>{l.level === "error" ? <span className="sr-only">Error: </span> : l.level === "warning" ? <span className="sr-only">Warning: </span> : null}<Text l={l} /></td>
           </tr>
         ))}
       </tbody>
@@ -87,6 +92,7 @@ function Section({ s, state, job, open, onToggle }: { s: LogSection; state: stri
 export default function JobLog({ api, job: initialJob, text, complete: initialComplete, next: initialNext }: Props) {
   const first = split(text);
   const [all, setAll] = useState<LogLine[]>(first.lines);
+  const sgr = useRef<Sgr>(first.st);
   const [job, setJob] = useState(initialJob);
   const [complete, setComplete] = useState(initialComplete);
   const [note, setNote] = useState("");
@@ -96,6 +102,39 @@ export default function JobLog({ api, job: initialJob, text, complete: initialCo
   const secs = sections(all, job.steps);
   // Which sections the reader opened or closed: their choice sticks; others follow the state.
   const [chosen, setChosen] = useState<Record<number, boolean>>({});
+  // Rendered on the server (and without JavaScript) the page can't tail: it says so until hydrated.
+  const [hydrated, setHydrated] = useState(false);
+  // The tail follows new lines while the reader is at the bottom of the page; scrolled up, it
+  // stays put and offers "Jump to latest".
+  const following = useRef(true);
+  const [away, setAway] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    setHydrated(true);
+    if (initialComplete) return;
+    const atBottom = () => window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 48;
+    const onScroll = () => {
+      following.current = atBottom();
+      setAway(!following.current);
+    };
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
+  }, [initialComplete]);
+
+  useLayoutEffect(() => {
+    if (!hydrated || initialComplete || !following.current) return;
+    window.scrollTo({ top: document.documentElement.scrollHeight, behavior: "instant" });
+  }, [all.length, hydrated, initialComplete]);
+
+  const jump = () => {
+    following.current = true;
+    setAway(false);
+    const last = root.current?.querySelectorAll("tr[id^='L']");
+    const el = last?.[last.length - 1] as HTMLElement | undefined;
+    window.scrollTo({ top: document.documentElement.scrollHeight, behavior: "instant" });
+    el?.querySelector("a")?.focus({ preventScroll: true });
+  };
 
   useEffect(() => {
     if (initialComplete) return;
@@ -108,8 +147,9 @@ export default function JobLog({ api, job: initialJob, text, complete: initialCo
         if (res.ok) {
           const p = (await res.json()) as CiLivePage;
           if (p.text) {
-            const got = split(rest.current + p.text, 0);
+            const got = split(rest.current + p.text, 0, sgr.current);
             rest.current = got.rest;
+            sgr.current = got.st;
             setAll((prev) => {
               const base = prev.length ? prev[prev.length - 1].n + 1 : 1;
               return prev.concat(got.lines.map((l, i) => ({ ...l, n: base + i })));
@@ -118,7 +158,7 @@ export default function JobLog({ api, job: initialJob, text, complete: initialCo
           next.current = p.next;
           if (p.complete) {
             if (rest.current) {
-              const tail = split(`${rest.current}\n`, 0).lines;
+              const tail = split(`${rest.current}\n`, 0, sgr.current).lines;
               rest.current = "";
               setAll((prev) => prev.concat(tail.map((l, i) => ({ ...l, n: (prev.at(-1)?.n ?? 0) + 1 + i }))));
             }
@@ -147,9 +187,17 @@ export default function JobLog({ api, job: initialJob, text, complete: initialCo
   }, [api, initialComplete]);
 
   return (
-    <div className="job-log stack">
+    <div className="job-log stack" ref={root}>
       <div className="job-log-bar small muted">
-        <span role="status" aria-live="polite">{complete ? note || "Log complete." : "Live: new output appears as the job runs."}</span>
+        <span role="status" aria-live="polite">
+          {complete ? (
+            note || "Log complete."
+          ) : hydrated ? (
+            "Live: new output appears as the job runs."
+          ) : (
+            <>Still running. <a href="">Reload</a> for more of its log.</>
+          )}
+        </span>
       </div>
       {secs.length === 0 ? (
         <p className="empty">{done ? "This job wrote no log." : "Waiting for the runner to start this job."}</p>
@@ -159,6 +207,11 @@ export default function JobLog({ api, job: initialJob, text, complete: initialCo
           const open = chosen[s.key] ?? opensItself(state);
           return <Section key={s.key} s={s} state={state} job={job} open={open} onToggle={(o) => o !== open && setChosen((c) => ({ ...c, [s.key]: o }))} />;
         })
+      )}
+      {hydrated && !complete && away && (
+        <div className="jump-latest">
+          <button type="button" className="btn btn-sm" onClick={jump}>Jump to latest</button>
+        </div>
       )}
     </div>
   );
