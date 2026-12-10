@@ -252,6 +252,8 @@ export async function v3Checks(t) {
     eq((await asUma.rest.teams.addOrUpdateMembershipForUserInOrg({ org, team_slug: "platform-team", username: olga.name })).data.state, "active", "team member");
     eq(await status(asUma.rest.teams.addOrUpdateMembershipForUserInOrg({ org, team_slug: "platform-team", username: alice.name })), 422, "non-member can't join a team");
     eq((await asMo.rest.teams.listMembersInOrg({ org, team_slug: "platform-team" })).data.map((u) => u.login), [olga.name], "team members");
+    eq((await asMo.rest.teams.getMembershipForUserInOrg({ org, team_slug: "platform-team", username: olga.name })).data.state, "active", "team membership");
+    eq(await status(asMo.rest.teams.getMembershipForUserInOrg({ org, team_slug: "platform-team", username: mo.name })), 404, "not on the team");
     eq((await asUma.rest.teams.addOrUpdateRepoPermissionsInOrg({ org, team_slug: "platform-team", owner: org, repo: "a2", permission: "push" })).status, 204, "team repo grant");
     eq((await asOlga.rest.repos.get({ owner: org, repo: "a2" })).data.permissions.push, true, "push through the team");
     // Leaving: the team grant goes with the membership.
