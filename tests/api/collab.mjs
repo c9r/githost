@@ -273,6 +273,12 @@ export async function collab(t) {
     const closed = await ok("GET", api(`/reviews/${o.number}`), { auth: bearer(rita) });
     eq(closed.state, "closed", "review state closed");
     eq((await ok("PATCH", api(`/pulls/${o.number}`), { auth: bearer(alice), body: { state: "open" } })).state, "open", "reopen");
+    // Squash: one commit on main, authored by the PR's author, committed by the merger.
+    await ok("POST", api(`/pulls/${o.number}/reviews`), { auth: bearer(walt), body: { event: "APPROVE" } });
+    const sq = await call("PUT", api(`/pulls/${o.number}/merge`), { auth: bearer(walt), body: { merge_method: "squash", commit_title: "Add c (squashed)" } });
+    eq([sq.status, sq.json.merge_method], [200, "squash"], `squash ${sq.text}`);
+    const [top] = await ok("GET", `/api/repos/${R}/commits?ref=main&limit=1`, { auth: bearer(rita) });
+    eq([top.oid, top.parents.length, top.message.split("\n")[0], top.author.name, top.committer.name], [sq.json.sha, 1, "Add c (squashed)", alice.name, walt.name], "squash commit");
     // Subrequest budget on the expensive ones.
     for (const [mth, path] of [["GET", api(`/pulls/${o.number}`)], ["GET", api(`/pulls/${o.number}/files`)], ["GET", api("/pulls?state=all&per_page=100")]]) {
       const r = await call(mth, path, { auth: bearer(walt) });
