@@ -3,12 +3,15 @@
 // never rendered, so nothing in the shell leads to a dead end. A stream that ships a page flips
 // its entry to enabled (or makes it conditional) here, in the same landing. docs/UI.md, "Adding a
 // repository tab".
-import type { Me, Role } from "./api";
+import type { Me, RepoPermissions, Role } from "./api";
+import { viewerCan } from "./can";
 import {
   activityPath,
   agentsPath,
   dashboardPath,
   notificationsPath,
+  orgPath,
+  orgPeoplePath,
   profilePath,
   pullsPath,
   repoActionsPath,
@@ -18,6 +21,7 @@ import {
   repoSettingsPath,
   reposPath,
   settingsPath,
+  teamPath,
 } from "./format";
 import type { IconName } from "../components/icons";
 
@@ -70,6 +74,7 @@ export function avatarMenu(me: Me): MenuLink[] {
 export interface RepoTabContext {
   name: string;
   role: Role | string | null;
+  permissions?: RepoPermissions | null;
   openPulls?: number | null;
   openIssues?: number | null;
 }
@@ -95,7 +100,7 @@ export const REPO_TABS: readonly RepoTab[] = [
   { key: "issues", label: "Issues", icon: "issue-opened", href: repoIssuesPath, count: (c) => c.openIssues, enabled: false },
   { key: "pulls", label: "Pull requests", icon: "git-pull-request", href: repoPullsPath, count: (c) => c.openPulls, enabled: true },
   { key: "actions", label: "Actions", icon: "play", href: repoActionsPath, enabled: false },
-  { key: "settings", label: "Settings", icon: "gear", href: repoSettingsPath, enabled: (c) => c.role === "admin" },
+  { key: "settings", label: "Settings", icon: "gear", href: (r) => repoSettingsPath(r), enabled: (c) => viewerCan(c, "settings:write") },
 ];
 
 export function repoTabs(ctx: RepoTabContext): (RepoTab & { url: string; n: number | null })[] {
@@ -114,3 +119,56 @@ export const CODE_VIEWS: readonly { key: CodeViewKey; label: string; icon: IconN
   { key: "commits", label: "Commits", icon: "git-commit", href: (r) => `${repoPath(r)}/commits` },
   { key: "log", label: "Ref log", icon: "history", href: (r) => `${repoPath(r)}/log` },
 ];
+
+/**
+ * Features whose pages exist but whose data comes from an API that may not be there yet. A
+ * disabled feature's pages answer 404 and nothing links to them. Platform flips `orgs` when
+ * `GET /api/v3/orgs/:org` (and members, teams) land.
+ */
+export const FEATURES = {
+  orgs: false,
+} as const;
+
+/** A profile's tabs (people and agents): Overview, Repositories, Activity. */
+export type ProfileTabKey = "overview" | "repositories" | "activity";
+export const PROFILE_TABS: readonly { key: ProfileTabKey; label: string; icon: IconName }[] = [
+  { key: "overview", label: "Overview", icon: "book" },
+  { key: "repositories", label: "Repositories", icon: "repo" },
+  { key: "activity", label: "Activity", icon: "pulse" },
+];
+
+/** An organization's tabs. */
+export type OrgTabKey = "overview" | "people" | "teams";
+export function orgTabs(org: string): { key: OrgTabKey; label: string; icon: IconName; href: string }[] {
+  return [
+    { key: "overview", label: "Overview", icon: "repo", href: orgPath(org) },
+    { key: "people", label: "People", icon: "person", href: orgPeoplePath(org) },
+    { key: "teams", label: "Teams", icon: "people", href: teamPath(org) },
+  ];
+}
+
+/** Settings side navigation: one group per scope; entries show only when their page exists. */
+export interface SettingsLink {
+  key: string;
+  label: string;
+  icon: IconName;
+  href: string;
+  enabled: boolean;
+}
+export function userSettingsNav(): SettingsLink[] {
+  const all: SettingsLink[] = [
+    { key: "profile", label: "Profile", icon: "person", href: settingsPath("profile"), enabled: false },
+    { key: "tokens", label: "Tokens", icon: "key", href: settingsPath("tokens"), enabled: false },
+    { key: "agents", label: "Agents", icon: "cpu", href: settingsPath("agents"), enabled: false },
+  ];
+  return all.filter((l) => l.enabled);
+}
+export type RepoSettingsKey = "general" | "access" | "branches";
+export function repoSettingsNav(repo: string): (SettingsLink & { key: RepoSettingsKey })[] {
+  const all: (SettingsLink & { key: RepoSettingsKey })[] = [
+    { key: "general", label: "General", icon: "gear", href: repoSettingsPath(repo), enabled: true },
+    { key: "access", label: "Access", icon: "people", href: repoSettingsPath(repo, "access"), enabled: true },
+    { key: "branches", label: "Branches", icon: "git-branch", href: repoSettingsPath(repo, "branches"), enabled: true },
+  ];
+  return all.filter((l) => l.enabled);
+}

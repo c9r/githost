@@ -79,6 +79,42 @@ Pass `repo` to Layout:
    load it in a single bounded call).
 4. Add the page to `scripts/ui-shots.mjs` and to the page list in `tests/web/run.mjs` (axe).
 
+## Permissions: `lib/can.ts`
+
+UI controls show only what the viewer may do, and **pages never compare roles themselves**. Ask
+the one helper:
+
+```ts
+import { viewerCan, viewerCanPushRef } from "../lib/can";
+if (!viewerCan(repo, "settings:write")) return Astro.rewrite("/404");
+{viewerCan(repo, "pulls:merge") && <Button …>Merge</Button>}
+{viewerCanPushRef(repo, ref) && …}
+```
+
+`viewerCan(repo, action)` reads `repo.permissions` (`{admin, maintain, push, triage, pull}`, sent
+by `/api/repos/:repo` and `/api/v3/repos/:o/:r`) and falls back to `repo.role` while a server
+doesn't send them. Actions and the permission each needs are the `NEEDS` map in `can.ts`; add an
+action there rather than testing a role in a page. `viewerCanPushRef` uses the ref's
+`viewerCanPush` (v3: `viewer_can_push`) and falls back to `contents:write`. The server still
+decides: hiding a control is a courtesy, never the check.
+
+## Profiles, organizations, settings
+
+- **`layouts/ProfileLayout.astro`**: identity pages. Left column: a large mark (square for agents
+  and bots, round for people), name, kind, owner (bots), and a `facts` slot (a `dl.facts`); main
+  column: UnderlineNav from `PROFILE_TABS` (Overview, Repositories, Activity: `?tab=`, built with
+  `profileTabPath`). `/agents/<name>` uses it. An empty feed is a Blankslate "No activity yet";
+  an admin's or owner's Repositories tab says "All repositories".
+- **Organizations**: `/<org>`, `/orgs/<org>/people`, `/orgs/<org>/teams` render on ProfileLayout
+  with `orgTabs(org)`, fed by `lib/orgs.ts` (reads `/api/v3/orgs/:org`). Off until the API
+  exists: `FEATURES.orgs` in `nav.ts` is `false`, so they are 404 and nothing links to them. When
+  platform lands orgs, flip the flag and add the pages to the tests.
+- **`layouts/SettingsLayout.astro`**: a side nav plus content. Repository settings
+  (`repoSettingsNav`: General, Access, Branches at `/r/<name>/settings[/access\|/branches]`,
+  `repoSettingsPath(repo, section?)`) and your settings (`userSettingsNav`: Profile, Tokens,
+  Agents; disabled until their pages exist). `<SettingsLayout title repo={{ name, detail }}
+  current="access">`. On phones the side nav becomes a scrolling row above the content.
+
 ## URLs
 
 Build every link with the helpers in `apps/web/src/lib/format.ts`; never write a path by hand.
@@ -97,7 +133,7 @@ When repositories move to `owner/name`, only these change.
 | `pullPath(repo, n)` (= `reviewPath`) | `/r/<name>/reviews/<n>` | `/<owner>/<repo>/pull/<n>` |
 | `repoIssuesPath`, `issuePath` | — | `/<owner>/<repo>/issues[/<n>]` |
 | `repoActionsPath` | — | `/<owner>/<repo>/actions` |
-| `repoSettingsPath` | `/r/<name>/settings` | `/<owner>/<repo>/settings` |
+| `repoSettingsPath(repo, section?)` | `/r/<name>/settings[/access\|/branches]` | `/<owner>/<repo>/settings` |
 | `profilePath(login)` (= `agentPath`) | `/agents/<login>` | `/<login>` (users, bots, orgs) |
 | `orgPath`, `teamPath`, `orgPeoplePath` | — | `/<org>`, `/orgs/<org>/teams[/<slug>]`, `/orgs/<org>/people` |
 | `settingsPath(section?)` | — | `/settings[/profile\|tokens\|agents]` |

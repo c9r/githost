@@ -44,7 +44,7 @@ const owner = typeof ext?.owner === "string" ? ext.owner : (ext?.owner?.login ??
 const short = slash > 0 ? name.slice(slash + 1) : name;
 const visibility = ext?.visibility ?? "private";
 const role = detail?.role ?? null;
-const tabs = repoTabs({ name, role, openPulls });
+const tabs = repoTabs({ name, role, permissions: detail?.permissions, openPulls });
 const url = detail ? cloneUrl(detail.url, Astro.url.origin) : null;
 const Title = primary ? "h1" : "p";
 ---

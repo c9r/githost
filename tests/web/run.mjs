@@ -171,7 +171,11 @@ try {
     ["/activity", ["builder"]],
     ["/r/atlas", ["main", "builder", "merge by review only"]],
     ["/r/atlas/log", ["builder"]],
-    ["/r/atlas/settings", ["Branch protection", "builder"]],
+    ["/r/atlas/settings", ["General", "Default branch", "Repository settings"]],
+    ["/r/atlas/settings/access", ["builder", "critic"]],
+    ["/r/atlas/settings/branches", ["Branch protection", "refs/heads/main"]],
+    ["/agents/builder?tab=repositories", ["atlas"]],
+    ["/agents/builder?tab=activity", ["opened review"]],
     ["/-/ui", ["Component library", "Yes, revoke access", "migration-planner-for-legacy-billing-v2", "agents/…/billing-regions"]],
     ["/r/atlas/commits", ["Initial commit", "Builder Bot"]],
     [`/r/atlas/commit/${commits[0].oid}`, ["Initial commit"]],
@@ -234,12 +238,30 @@ try {
     expect(/aria-current="page"[^>]*>(?:(?!<\/a>)[\s\S])*>Code</.test(tabs), "Code tab not current");
   });
 
-  await check("repository settings is read-only, lists access and protection, and is axe-clean", async () => {
-    const r = await b.get("/r/atlas/settings");
+  await check("repository settings: General, Access, Branches on a side nav, read-only, axe-clean", async () => {
+    for (const [path, current, texts] of [
+      ["/r/atlas/settings", "General", ["Default branch"]],
+      ["/r/atlas/settings/access", "Access", ["builder", "critic"]],
+      ["/r/atlas/settings/branches", "Branches", ["refs/heads/main"]],
+    ]) {
+      const r = await b.get(path);
+      expect(r.status === 200, `${path}: status ${r.status}`);
+      for (const t of texts) expect(r.html.includes(t), `${path}: missing "${t}"`);
+      const nav = r.html.split('aria-label="Repository settings"')[1]?.split("</nav>")[0] ?? "";
+      for (const t of ["General", "Access", "Branches"]) expect(nav.includes(t), `${path}: side nav lacks ${t}`);
+      expect(new RegExp(`aria-current="page"[^>]*>(?:(?!</a>)[\\s\\S])*${current}`).test(nav), `${path}: ${current} not current`);
+      expect(!/<form[^>]*method="post"/i.test(r.html.split('id="main"')[1] ?? ""), `${path}: settings page has a form`);
+      const v = await audit(path, r.html);
+      expect(v.length === 0, `${path}: ${v.join("\n    ")}`);
+    }
+  });
+
+  await check("a profile with no activity shows a blank slate, never \"latest 0 events\"", async () => {
+    await api("POST", "/acceptance/agents", { body: { name: "idle" } });
+    const r = await b.get("/agents/idle");
     expect(r.status === 200, `status ${r.status}`);
-    for (const t of ["Access", "Branch protection", "builder", "critic", "refs/heads/main"]) expect(r.html.includes(t), `missing "${t}"`);
-    expect(!/<form[^>]*method="post"/i.test(r.html.split('id="main"')[1] ?? ""), "settings page has a form");
-    const v = await audit("/r/atlas/settings", r.html);
+    expect(r.html.includes("No activity yet") && !/latest 0 events/.test(r.html), "no empty-activity blank slate");
+    const v = await audit("/agents/idle", r.html);
     expect(v.length === 0, v.join("\n    "));
   });
 

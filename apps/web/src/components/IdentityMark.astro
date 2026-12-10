@@ -12,8 +12,8 @@ export type MarkKind = "agent" | "human" | "admin" | "User" | "Bot" | "Organizat
 interface Props {
   name: string;
   kind?: MarkKind;
-  /** px: 16, 20 (default; inline with 14px text), 24, 32 (header), 48 or 64 (profile). */
-  size?: 16 | 20 | 24 | 32 | 48 | 64;
+  /** px: 16, 20 (default; inline with 14px text), 24, 32 (header), 48, 64 or 96 (profile). */
+  size?: 16 | 20 | 24 | 32 | 48 | 64 | 96;
   class?: string;
 }
 const { name, kind, size = 20, class: cls } = Astro.props;
