@@ -313,6 +313,8 @@ export async function collab(t) {
     eq([one.status, one.json.number], [200, made.json.number], "get");
     const alias = await ok("GET", api(`/issues/${made.json.number}`), { auth: bearer(rita) });
     eq([alias.number, alias.title], [made.json.number, "via v3"], "old path is an alias");
+    // html_url: the repository's page at /<owner>/<name> (repoHtmlUrl), on both paths.
+    eq([new URL(one.json.html_url).pathname, new URL(alias.html_url).pathname], [`/acceptance/${R}/issues/${made.json.number}`, `/acceptance/${R}/issues/${made.json.number}`], "html_url");
     const pg = await call("GET", v3("/issues?state=all&per_page=1"), { auth: bearer(rita) });
     const link = pg.headers.get("link") ?? "";
     expect(pg.status === 200 && pg.json.length === 1 && link.includes(`/api/v3/repos/acceptance/${R}/issues?`) && link.includes('rel="next"'), `link: ${link}`);
