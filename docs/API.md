@@ -389,7 +389,9 @@ options `-o title=<text>` and `-o description=<text>` set those fields; a new re
 defaults to the head commit's subject. Updating a review records a new **revision** and
 returns it to `open` (earlier verdicts stay in history but no longer count; as pull request
 reviews their state becomes `DISMISSED`). A push never updates a closed or merged review: it
-opens a new one.
+opens a new one. One push may carry at most **20** `refs/for` refs; a push with more is refused whole,
+before anything changes (`too many refs/for refs: N, at most 20 per push`): push them in
+batches. A push's reviews open together or not at all.
 
 **Review**: `{"id", "title", "description", "source": "refs/reviews/<id>", "target":
 "refs/heads/<branch>", "topic", "author", "authorKind", "state", "head", "base": oid|null

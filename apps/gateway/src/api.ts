@@ -177,6 +177,25 @@ async function commitSubject(c: Ctx, oid: string): Promise<string | null> {
   }
 }
 
+/**
+ * First lines of commits `oids` (at most a push's refs/for refs), in one engine call: oid →
+ * subject, missing for commits it can't read. Never throws: a review then gets a default title.
+ */
+export async function commitSubjects(env: Env, repo: RepoRef, packs: string[], oids: string[]): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  if (!oids.length) return out;
+  try {
+    const commits = await engineJson<(Commit | null)[]>(env, repo.key, "commits", packs, { oids });
+    commits.forEach((c, i) => {
+      const s = c?.message.split("\n")[0].slice(0, 200);
+      if (s) out.set(oids[i], s);
+    });
+  } catch {
+    // default titles
+  }
+  return out;
+}
+
 /** Open or update a review; shared by `POST …/reviews` and pushes to `refs/for/*`. */
 export async function propose(
   env: Env,
