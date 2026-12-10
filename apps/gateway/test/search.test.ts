@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { links } from "../src/search/api";
-import { target } from "../src/search/message";
+import { target, work } from "../src/search/message";
+import { mentionsIn } from "../src/search/issues";
+import { COMMIT_FIELDS, dateRange, ISSUE_FIELDS, numRange, parseMeta, REPO_FIELDS } from "../src/search/metaquery";
 import { parseQuery, terms } from "../src/search/query";
 
 describe("code search query", () => {
@@ -49,8 +51,56 @@ describe("search queue messages", () => {
     expect(target(push("refs/heads/topic", { default_branch: "main" }))).toBeNull();
     expect(target(push("refs/heads/main", { default_branch: "main", after: "0".repeat(40) }))).toBeNull();
     expect(target(push("refs/tags/v1"))).toBeNull();
-    expect(target({ ...push("refs/heads/main"), type: "issues" })).toBeNull();
+    expect(target({ ...push("refs/heads/main"), type: "milestone" })).toBeNull();
+    expect(target({ ...push("refs/heads/main"), type: "repository", action: "privatized" })).toBeNull();
     expect(target(null)).toBeNull();
     expect(target({ nope: 1 })).toBeNull();
+  });
+  it("turns issue and pull request events into an issue walk, and a created repository into an index", () => {
+    const ev = (type: string, action: string | null = null) => ({ type, action, at: "2026-12-10T09:00:00.000Z", repo: { full_name: "acceptance/atlas" }, payload: { number: 3 } });
+    for (const t of ["issues", "issue_comment", "pull_request", "label"]) expect(work(ev(t, "opened"))).toEqual({ repo: "atlas", kind: "issues" });
+    expect(work({ ...ev("issues"), repo: { full_name: "octo/atlas" } })).toEqual({ repo: "octo/atlas", kind: "issues" });
+    expect(work(ev("repository", "created"))).toEqual({ repo: "atlas", at: Date.parse("2026-12-10T09:00:00.000Z") });
+    expect(work({ repo: "atlas", kind: "commits" })).toEqual({ repo: "atlas", kind: "commits" });
+  });
+});
+
+describe("repository and commit queries", () => {
+  it("quotes free text for FTS5 and scopes in:", () => {
+    expect(parseMeta(`parser "x"y in:name`, REPO_FIELDS, ["name", "description"]).match).toBe(`{name} : "parser"* AND {name} : """x""y"*`);
+    expect(parseMeta("fix NOT", COMMIT_FIELDS, []).match).toBe(`"fix"* AND "NOT"*`);
+  });
+  it("reads GitHub's date ranges", () => {
+    const d = Date.parse("2024-01-01");
+    expect(dateRange(">2024-01-01")).toEqual({ lo: d + 86_400_000, hi: null });
+    expect(dateRange(">=2024-01-01")).toEqual({ lo: d, hi: null });
+    expect(dateRange("<2024-01-01")).toEqual({ lo: null, hi: d });
+    expect(dateRange("2024-01-01..*")).toEqual({ lo: d, hi: null });
+    expect(dateRange("2024-01-01")).toEqual({ lo: d, hi: d + 86_400_000 });
+  });
+  it("collects commit qualifiers and refuses what it can't read", () => {
+    const q = parseMeta("fix author-email:A@x.org merge:false hash:abc12 committer-date:<2030-01-01 repo:acceptance/r", COMMIT_FIELDS, []);
+    expect(q.eq).toEqual({ author_email: ["a@x.org"], sha: ["abc12"] });
+    expect(q.merge).toBe(false);
+    expect(q.repos).toEqual(["r"]);
+    expect(q.ranges.committer_date).toEqual({ lo: null, hi: Date.parse("2030-01-01") });
+    expect(parseMeta("x merge:maybe pushed:soon", REPO_FIELDS, []).invalid).toEqual(["merge:maybe", "pushed:soon"]);
+  });
+  it("collects issue qualifiers", () => {
+    const q = parseMeta("crash is:pr is:merged author:Ann involves:bob label:bug label:\"good first\" no:assignee comments:>2 in:title,comments", ISSUE_FIELDS, ["title", "body", "comments"]);
+    expect(q.is).toEqual(["pr", "merged"]);
+    expect(q.no).toEqual(["assignee"]);
+    expect(q.people).toEqual([{ roles: ["author"], login: "ann" }, { roles: null, login: "bob" }]);
+    expect(q.labels).toEqual(["bug", "good first"]);
+    expect(q.nums.comments).toEqual({ lo: 3, hi: null });
+    expect(q.match).toBe(`{title comments} : "crash"*`);
+    expect(parseMeta("is:maybe no:milestone comments:lots", ISSUE_FIELDS, []).invalid).toEqual(["is:maybe", "no:milestone", "comments:lots"]);
+  });
+  it("reads number ranges and mentions", () => {
+    expect(numRange("3")).toEqual({ lo: 3, hi: 4 });
+    expect(numRange("<=3")).toEqual({ lo: null, hi: 4 });
+    expect(numRange("1..*")).toEqual({ lo: 1, hi: null });
+    expect(numRange("x")).toBeNull();
+    expect(mentionsIn("hi @Ann-x1, cc @bob. not a@b.c or `@`")).toEqual(["ann-x1", "bob"]);
   });
 });

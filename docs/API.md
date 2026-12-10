@@ -887,8 +887,10 @@ As [GitHub's `/search/code`](https://docs.github.com/rest/search/search#search-c
   `fragment`, and `line` (1-based, our addition).
 - **Paging:** `per_page` ≤ 100; only the first 1000 results are available (422 past that).
   `Link` has `prev`, `next`, `last` and `first` as GitHub's.
-- **Cost:** 4 subrequests whatever the number of repositories: Registry 2, the Search DO 1
-  (every manifest in one call), the engine 1.
+- **Cost:** 4 subrequests whatever the number of repositories: the caller's Account DO and the
+  Registry (which repositories they read), the Search DO 1 (every manifest in one call), the
+  engine 1. With `repo:`, the access check is platform's authorizeAll instead (1 + named
+  repositories + their owners, in parallel: 3 for one repository), so 5 for one repository.
 
 ### `GET /api/v3/search/index/:repo` (our addition)
 
@@ -983,3 +985,58 @@ Artifacts and summaries, each call at most 3 subrequests whatever the size:
 - `GET /internal/ci/artifacts/:owner/:repo/runs/:run_id` → `{"artifacts": [{"id", "name", "size", "digest"}]}`: per name, the newest of any attempt, for download-artifact.
 - `GET /internal/ci/artifacts/:owner/:repo/zip/:id` → the zip, streamed.
 - `PUT /internal/ci/summaries/:owner/:repo/:job_id` (markdown, at most 1 MiB, content-length required) → 201; stored at `ci/summaries/<owner>/<repo>/<job>`.
+
+### `GET /api/v3/search/repositories?q=<query>&sort=updated&order=desc&page=1&per_page=30`
+
+As [GitHub's `/search/repositories`](https://docs.github.com/rest/search/search#search-repositories):
+`{total_count, incomplete_results, items: [{name, full_name, private, visibility, owner, html_url, url, description, default_branch, created_at, updated_at, pushed_at, fork, score}]}`.
+Words match repository names (and descriptions, once repositories have them), as whole words or
+prefixes. Qualifiers: `in:name`, `in:description`, `org:acceptance`/`user:acceptance`,
+`repo:<name>`, `pushed:` and `created:` with GitHub's date syntax (`>2026-01-01`, `>=`, `<`,
+`<=`, `2026-01-01..2026-02-01`, `2026-01-01`). Qualifiers alone are a valid query
+(`q=org:acceptance`). `sort=updated` orders by last push; otherwise best match. A repository is
+searchable a few seconds after it's created, even before anything is pushed.
+
+### `GET /api/v3/search/commits?q=<query>&sort=author-date|committer-date&order=desc`
+
+As [GitHub's `/search/commits`](https://docs.github.com/rest/search/search#search-commits):
+items have `sha`, `html_url`, `commit: {author: {name, email, date}, committer: {…}, message, comment_count}`,
+`parents: [{sha, url, html_url}]`, `repository`, `score` (`author`/`committer` accounts are
+`null`: commits carry git identities, not githost accounts). Searches the commits reachable
+from each repository's default branch, indexed shortly after each push there. Words match the
+message. Qualifiers: `repo:`, `org:`/`user:`, `author:`/`committer:` (name or email),
+`author-name:`, `author-email:`, `committer-name:`, `committer-email:`, `author-date:`,
+`committer-date:` (date syntax as above), `merge:true|false`, `hash:<prefix>`. A query needs a
+word or a qualifier. Commits a force push removes from the default branch stay searchable until
+the repository is reindexed.
+
+Both answer in 3 subrequests: the caller's Account DO and the Registry (which repositories they
+read; at most 500, past that `incomplete_results`) and the Search DO 1. `repo:` (at most 5) must
+name readable repositories (422 otherwise), as for code; the access check then costs 1 + named
+repositories + owners instead of 2.
+
+### `GET /api/v3/search/issues?q=<query>&sort=created|updated|comments&order=desc`
+
+As [GitHub's `/search/issues`](https://docs.github.com/rest/search/search#search-issues-and-pull-requests):
+items are issue objects (`number`, `title`, `body`, `state`, `state_reason`, `user`, `labels`,
+`assignee(s)`, `comments`, `created_at`, `updated_at`, `closed_at`, `html_url`, `url`,
+`repository_url`; pull requests add `draft` and `pull_request: {url, html_url, diff_url,
+patch_url, merged_at}`), plus `repository` and `score`. Words match titles, bodies and comments
+(the last 32 KB of a thread's comments). Qualifiers: `is:issue|pr|open|closed|merged|unmerged|draft`,
+`type:issue|pr`, `state:open|closed`, `author:`, `assignee:`, `mentions:` (an `@login` in the
+title, body or a comment), `commenter:`, `involves:` (any of those), `label:` (repeat for
+all of several), `no:label|assignee`, `in:title|body|comments`, `comments:` (`>3`, `1..5`),
+`created:`, `updated:`, `closed:`, `merged:` (date syntax as above), `repo:`, `org:`/`user:`.
+Without `is:issue` or `is:pr` it answers both (GitHub now asks for one; we don't).
+
+Issues need `issues:read` on their repository and pull requests `pulls:read`, each checked per
+repository. Subrequests: 3 with `is:issue` or `is:pr`, 5 for both (one readable-repositories
+call per permission); `repo:` uses one access check per named repository instead. A change is
+searchable about 10 seconds after it's made: each issue or pull request event reaches search
+through the events queue, and the consumer reads the changed documents from the repository in pages of 100.
+
+### `POST /api/v3/search/reindex?after=<name>` (administrators)
+
+Queues up to 50 repositories (by name, after `after`) for indexing: code, repository row,
+commits, and a full pass over issues and pull requests. `202 {queued: [names], next}`; call again with `after=<next>` until `next` is null.
+For repositories that existed before search did.

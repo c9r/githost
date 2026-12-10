@@ -39,6 +39,7 @@ import type { PreparedDelivery } from "./hooks/deliver";
 
 /** Who changes access when no caller is named (the acceptance administrator, migrations). */
 const SYSTEM: Actor = { repo: "", name: "admin", kind: "admin" };
+import { searchDocs } from "./issues/search";
 
 export type RefRow = {
   name: string;
@@ -648,6 +649,11 @@ export class Repo extends DurableObject<Env> {
     }
     const next = this.sql.exec<{ at: number }>("SELECT min(at) AS at FROM pack_garbage").toArray()[0]?.at;
     if (next != null && (await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(next + PACK_GRACE_MS);
+  }
+
+  /** A page of issue and pull request search documents (src/issues/search.ts), read-only. */
+  searchIssues(afterSeq: number, afterNumber: number | null) {
+    return searchDocs(this.sql, afterSeq, afterNumber);
   }
 
   // ---- refs and packs ----

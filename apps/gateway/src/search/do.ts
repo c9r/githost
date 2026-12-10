@@ -1,4 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
+import type { IssueDoc } from "../issues/search";
+import { ISSUE_SCHEMA, searchIssues, upsertIssues } from "./issues";
+import { addCommits, type EngineCommit, META_SCHEMA, type RepoRow, type Search as MetaSearch, searchCommits, searchRepos, upsertRepo } from "./meta";
 
 /** One index segment, as the engine reports it. `key` is the full R2 key, `search/<repo>/<name>.seg`. */
 export interface Segment {
@@ -40,6 +43,8 @@ export class Search extends DurableObject {
       );
       CREATE TABLE IF NOT EXISTS garbage (key TEXT PRIMARY KEY, at INTEGER NOT NULL);
     `);
+    this.sql.exec(META_SCHEMA);
+    this.sql.exec(ISSUE_SCHEMA);
   }
 
   private row(r: { repo: string; indexed: string; segments: string; updated_at: number; stats: string | null }): Manifest {
@@ -60,6 +65,22 @@ export class Search extends DurableObject {
       )
       .toArray()
       .map((r) => this.row(r));
+  }
+
+  /**
+   * For a query: the manifests of `repos`, and which of the rest are known to be empty (created,
+   * nothing pushed), so only repositories really waiting for their index are reported.
+   */
+  codeIndex(repos: string[]): { manifests: Manifest[]; empty: string[] } {
+    if (!repos.length) return { manifests: [], empty: [] };
+    const empty = this.sql
+      .exec<{ repo: string }>(
+        `SELECT repo FROM repos WHERE pushed_at IS NULL AND repo IN (${repos.map(() => "?").join(",")})`,
+        ...repos,
+      )
+      .toArray()
+      .map((r) => r.repo);
+    return { manifests: this.manifests(repos), empty };
   }
 
   /**
@@ -92,5 +113,74 @@ export class Search extends DurableObject {
       for (const k of garbage) this.sql.exec("DELETE FROM garbage WHERE key = ?", k);
       return { swapped, indexed: swapped ? next.indexed : cur, garbage };
     });
+  }
+
+  // ---- repositories and commits (src/search/meta.ts) ----
+
+  upsertRepo(row: RepoRow): void {
+    upsertRepo(this.sql, row);
+  }
+
+  /** Where `repo`'s commit walk stands. */
+  commitWalk(repo: string): { indexedTip: string | null; walkTip: string | null; cursor: string | null } {
+    const r = this.sql.exec<{ indexed_tip: string | null; walk_tip: string | null; cursor: string | null }>("SELECT * FROM commit_walk WHERE repo = ?", repo).toArray()[0];
+    return { indexedTip: r?.indexed_tip ?? null, walkTip: r?.walk_tip ?? null, cursor: r?.cursor ?? null };
+  }
+
+  /**
+   * One page of the walk from `walkTip`. The walk is done when the page wasn't full (history
+   * ended) or added nothing (it reached commits already indexed); then `walkTip` is indexed.
+   */
+  addCommitPage(repo: string, walkTip: string, commits: EngineCommit[], full: boolean): { done: boolean; cursor: string | null; added: number } {
+    return this.ctx.storage.transactionSync(() => {
+      const added = addCommits(this.sql, repo, commits);
+      const done = !full || added === 0;
+      const cursor = done ? null : (commits.at(-1)?.oid ?? null);
+      this.sql.exec(
+        `INSERT INTO commit_walk (repo, indexed_tip, walk_tip, cursor) VALUES (?, ?, ?, ?)
+         ON CONFLICT (repo) DO UPDATE SET indexed_tip = COALESCE(excluded.indexed_tip, indexed_tip), walk_tip = excluded.walk_tip, cursor = excluded.cursor`,
+        repo, done ? walkTip : null, done ? null : walkTip, cursor,
+      );
+      return { done, cursor, added };
+    });
+  }
+
+  // ---- issues and pull requests (src/search/issues.ts) ----
+
+  /** Where `repo`'s issue feed stands: the Repo DO event seq, and a full pass's next number (null: none). */
+  issueWalk(repo: string): { seq: number; number: number | null } {
+    const r = this.sql.exec<{ seq: number; number: number | null }>("SELECT seq, number FROM issue_walk WHERE repo = ?", repo).toArray()[0];
+    return r ?? { seq: 0, number: 0 };
+  }
+
+  /** Store a page of documents and move the cursor, if it is still where the page started (CAS). */
+  addIssuePage(repo: string, from: { seq: number; number: number | null }, docs: IssueDoc[], to: { seq: number; number: number | null }): boolean {
+    return this.ctx.storage.transactionSync(() => {
+      const cur = this.issueWalk(repo);
+      if (cur.seq !== from.seq || cur.number !== from.number) return false;
+      upsertIssues(this.sql, repo, docs);
+      this.sql.exec(
+        "INSERT INTO issue_walk (repo, seq, number) VALUES (?, ?, ?) ON CONFLICT (repo) DO UPDATE SET seq = excluded.seq, number = excluded.number",
+        repo, to.seq, to.number,
+      );
+      return true;
+    });
+  }
+
+  /** Start a full pass over `repo`'s issues (backfill). */
+  restartIssues(repo: string): void {
+    this.sql.exec("INSERT INTO issue_walk (repo, seq, number) VALUES (?, 0, 0) ON CONFLICT (repo) DO UPDATE SET number = 0", repo);
+  }
+
+  searchIssues(s: MetaSearch) {
+    return searchIssues(this.sql, s);
+  }
+
+  searchRepos(s: MetaSearch) {
+    return searchRepos(this.sql, s);
+  }
+
+  searchCommits(s: MetaSearch) {
+    return searchCommits(this.sql, s);
   }
 }

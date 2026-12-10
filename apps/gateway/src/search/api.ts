@@ -4,8 +4,9 @@
 import { engineFetch } from "../budget";
 import { json, publicOrigin } from "../env";
 import type { Manifest } from "./do";
+import { metaApi } from "./metaapi";
 import { OWNER, parseQuery } from "./query";
-import { type SearchEnv, canReadAll, caller, readableRepos, searchStub } from "./seam";
+import { type SearchEnv, canRepos, readableNames, searchStub } from "./seam";
 
 /** Repositories one request searches without `repo:`; past that, `incomplete_results`. */
 export const MAX_REPOS = 50;
@@ -29,10 +30,10 @@ export interface EngineQueryResult {
   }[];
 }
 
-const invalid = (message: string, errors: unknown[] = []) =>
+export const invalid = (message: string, errors: unknown[] = []) =>
   json({ message, errors, documentation_url: DOCS, status: "422" }, 422);
 
-function intParam(v: string | null, def: number): number | null {
+export function intParam(v: string | null, def: number): number | null {
   if (v === null || v === "") return def;
   const n = Number(v);
   return Number.isInteger(n) && n >= 1 ? n : null;
@@ -42,11 +43,10 @@ export async function searchApi(req: Request, env: SearchEnv, url: URL): Promise
   const path = url.pathname.replace(/\/+$/, "");
   const ix = /^\/api\/v3\/search\/index\/([^/]+)$/.exec(path);
   if (ix && req.method === "GET") return indexStatus(req, env, decodeURIComponent(ix[1]));
+  if (["/api/v3/search/repositories", "/api/v3/search/commits", "/api/v3/search/issues", "/api/v3/search/reindex"].includes(path))
+    return metaApi(req, env, url, path.slice("/api/v3/search/".length) as "repositories" | "commits" | "issues" | "reindex");
   if (path !== "/api/v3/search/code") return json({ message: "Not Found", documentation_url: DOCS }, 404);
   if (req.method !== "GET" && req.method !== "HEAD") return json({ message: "Method Not Allowed" }, 405);
-  const p = await caller(req, env);
-  if (!p) return json({ message: "Requires authentication", documentation_url: DOCS }, 401);
-
   const sp = url.searchParams;
   const q = sp.get("q") ?? "";
   const page = intParam(sp.get("page"), 1);
@@ -68,24 +68,33 @@ export async function searchApi(req: Request, env: SearchEnv, url: URL): Promise
   if (parsed.repos) {
     const names = [...new Set(parsed.repos)];
     if (names.length > MAX_REPO_QUALIFIERS) return invalid(`at most ${MAX_REPO_QUALIFIERS} repo: qualifiers`);
-    const ok = await canReadAll(env, req, names.map((n) => (n.startsWith("\0") ? "" : n)));
-    if (ok.some((x) => !x))
+    const a = await canRepos(env, req, names, "contents:read");
+    if (a.anonymous) return json({ message: "Requires authentication", documentation_url: DOCS }, 401);
+    if (!a.ok)
       return invalid("Validation Failed", [{ message: "The listed users and repositories cannot be searched either because the resources do not exist or you do not have permission to view them.", resource: "Search", field: "q", code: "invalid" }]);
     repos = names;
   } else {
-    repos = await readableRepos(env, p, MAX_REPOS + 1);
+    const r = await readableNames(env, req, MAX_REPOS + 1, "contents:read");
+    if (r.anonymous) return json({ message: "Requires authentication", documentation_url: DOCS }, 401);
+    repos = r.names;
     more = repos.length > MAX_REPOS;
     repos = repos.slice(0, MAX_REPOS);
   }
 
-  const all = repos.length ? ((await searchStub(env).manifests(repos)) as Manifest[]) : [];
+  const idx = repos.length ? ((await searchStub(env).codeIndex(repos)) as { manifests: Manifest[]; empty: string[] }) : { manifests: [], empty: [] };
+  const all = idx.manifests;
   // The engine knows a repository by its storage key (`r<id>`), the middle of its segment keys.
   const engineKey = (m: Manifest) => /^search\/([^/]+)\//.exec(m.segments[0]?.key ?? "")?.[1] ?? null;
   const manifests = all.filter((m) => engineKey(m) !== null);
   const handleOf = new Map(manifests.map((m) => [engineKey(m)!, m.repo]));
+  // Readable repositories with code but no index yet (named in the answer, our addition).
+  const known = new Set([...all.map((m) => m.repo), ...idx.empty]);
+  const unindexed = repos.filter((r) => !known.has(r));
   let result: EngineQueryResult = { total_count: 0, incomplete_results: false, items: [] };
-  if (manifests.length) {
-    const res = await engineFetch(env, `${env.ENGINE_URL}/repos/${encodeURIComponent(engineKey(manifests[0])!)}/search/query`, {
+  {
+    // Always asked, even with nothing indexed, so an unreadable query is a 422 either way.
+    const at = manifests.length ? engineKey(manifests[0])! : "r0";
+    const res = await engineFetch(env, `${env.ENGINE_URL}/repos/${encodeURIComponent(at)}/search/query`, {
       method: "POST",
       headers: { "x-githost-secret": env.INTERNAL_SECRET ?? "", "content-type": "application/json" },
       body: JSON.stringify({
@@ -110,7 +119,8 @@ export async function searchApi(req: Request, env: SearchEnv, url: URL): Promise
     total_count: result.total_count,
     // Also incomplete when some readable repositories weren't searched (past MAX_REPOS), or
     // when a named repository has no index yet.
-    incomplete_results: result.incomplete_results || more || manifests.length < repos.length,
+    incomplete_results: result.incomplete_results || more || unindexed.length > 0,
+    ...(unindexed.length ? { unindexed: unindexed.map((r) => `${OWNER}/${r}`) } : {}),
     items: result.items.map((it) => {
       const api = `${origin}/api/v3/repos/${OWNER}/${encodeURIComponent(it.repo)}`;
       const ref = commits.get(it.repo) ?? "";
@@ -177,10 +187,10 @@ export function links(url: URL, page: number, per: number, total: number): strin
  * Registry 2 + Search DO 1.
  */
 async function indexStatus(req: Request, env: SearchEnv, repo: string): Promise<Response> {
-  const p = await caller(req, env);
-  if (!p) return json({ message: "Requires authentication" }, 401);
   const name = repo.startsWith(`${OWNER}/`) ? repo.slice(OWNER.length + 1) : repo;
-  if (!(await canReadAll(env, req, [name]))[0]) return json({ message: "Not Found" }, 404);
+  const a = await canRepos(env, req, [name], "contents:read");
+  if (a.anonymous) return json({ message: "Requires authentication" }, 401);
+  if (!a.ok) return json({ message: "Not Found" }, 404);
   const m = (await searchStub(env).manifest(name)) as Manifest | null;
   return json({
     repository: `${OWNER}/${name}`,

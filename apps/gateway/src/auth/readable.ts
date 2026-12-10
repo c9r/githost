@@ -1,0 +1,56 @@
+// readableRepos(): the repositories the caller of `req` may `action` on, a page at a time, for
+// cross-repository views (search). Bounded: the credential check and one Index DO call.
+// First version (search-gateway): an adapter over the Registry's repository list, with can()
+// decided per row from the row's role. platform's increment 2 moves its inside onto the Account
+// or Index DO; the signature stays (platform-lead, 2026-12-10).
+import { parseRepo } from "../accounts/names";
+import { type Env, indexStub } from "../env";
+import type { Action, Role } from "./actions";
+import { ACCEPTANCE_ORG, authenticate } from "./authorize";
+import { can, type RepoPolicy, type Subject } from "./can";
+
+export const MAX_READABLE_PAGE = 500;
+
+export interface ReadablePage {
+  subject: Subject;
+  /** `owner/name`, by name, with the caller's role on each. */
+  repos: { full_name: string; role: Role }[];
+  /** Pass as `after` for the next page; null when this page wasn't full. */
+  next: string | null;
+}
+
+const ROLES: Role[] = ["read", "triage", "write", "maintain", "admin"];
+/** The index's grant role: GitHub's names, or the old reader/writer. */
+const toRole = (r: string | null): Role | null =>
+  r === "writer" ? "write" : r === "reader" ? "read" : ROLES.includes(r as Role) ? (r as Role) : null;
+
+export async function readableRepos(env: Env, req: Request, opts: { action?: Action; after?: string; limit?: number } = {}): Promise<ReadablePage> {
+  const action = opts.action ?? "metadata:read";
+  const limit = Math.max(1, Math.min(opts.limit ?? MAX_READABLE_PAGE, MAX_READABLE_PAGE));
+  const after = (opts.after ?? "").replace(new RegExp(`^${ACCEPTANCE_ORG}/`, "i"), "");
+  const auth = await authenticate(env, req);
+  const p = auth.principal;
+  const subject = auth.subject;
+  if (!p || subject.type === "Anonymous") return { subject, repos: [], next: null };
+  const rows = await indexStub(env).repoPage({ name: p.name, admin: p.admin }, after, limit);
+  const repos: ReadablePage["repos"] = [];
+  for (const r of rows) {
+    const role = toRole(r.role);
+    const repo = parseRepo(r.name);
+    if (!repo) continue;
+    const policy: RepoPolicy = {
+      id: 0,
+      owner: repo.owner,
+      ownerType: repo.owner.toLowerCase() === ACCEPTANCE_ORG ? "Organization" : "User",
+      name: repo.name,
+      visibility: "private",
+      baseRole: null,
+      collaborators: role ? { [subject.login.toLowerCase()]: { role, refs: null } } : {},
+      teams: {},
+      protected: [],
+    };
+    const d = can(subject, policy, action);
+    if (d.ok) repos.push({ full_name: repo.full, role: d.role });
+  }
+  return { subject, repos, next: rows.length === limit ? rows[rows.length - 1].name : null };
+}

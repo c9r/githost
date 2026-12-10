@@ -1,11 +1,12 @@
-// The seam between search and the platform. Today: platform's authenticate/authorizeAll and the
-// Registry's index for listing, our
-// own SEARCH_INDEX queue. When platform's `authorize`/`can()`, the /api/v3 router and the
-// events → `search` queue land (projects/platform/MODEL.md), only this file changes.
+// The seam between search and the platform: who is calling, which repositories they may search
+// (platform's authorize()/can() and readableRepos(), MODEL.md §2), and the search queue
+// (fed by platform's events router, src/events/queue.ts).
 import { AsyncLocalStorage } from "node:async_hooks";
 import { parseRepo } from "../accounts/names";
-import { authenticate, authorizeAll } from "../auth/authorize";
-import { type Env, indexStub, registry } from "../env";
+import type { Action } from "../auth/actions";
+import { ACCEPTANCE_ORG, authenticate, authorizeAll } from "../auth/authorize";
+import { readableRepos } from "../auth/readable";
+import type { Env } from "../env";
 import type { Principal } from "../registry";
 import type { Search } from "./do";
 import type { SearchMessage } from "./message";
@@ -38,25 +39,51 @@ export async function caller(req: Request, env: Env): Promise<Principal | null> 
   return (await authenticate(env, req)).principal;
 }
 
-/** Repositories searched without `repo:`: the first `limit` the caller reads, by name (one Registry call). */
-export async function readableRepos(env: Env, p: Principal, limit: number): Promise<string[]> {
-  return (await indexStub(env).repoPage({ name: p.name, admin: p.admin }, "", limit)).map((r) => r.name);
+/** The Repo DO's name for a repository handle (`<name>` for acceptance, else `owner/name`). */
+export const repoFullName = (handle: string): string => parseRepo(handle)?.full ?? handle;
+
+/**
+ * Repositories searched without `repo:`: the first `limit` (by name, after `after`) on which the
+ * caller of `req` may `action`, decided by can() (platform's auth/readable.ts). Credential check
+ * + one Index DO call. Names without the owner (today's one-segment repositories).
+ */
+export async function readableNames(env: Env, req: Request, limit: number, action: Action, after = ""): Promise<{ anonymous: boolean; names: string[] }> {
+  const page = await readableRepos(env, req, { action, after, limit });
+  return { anonymous: page.subject.type === "Anonymous", names: page.repos.map((r) => r.full_name.slice(ACCEPTANCE_ORG.length + 1)) };
+}
+
+/** authorizeAll() for the handles that parse; null for the ones that don't (another owner's, malformed). */
+export async function authorizeHandles(env: Env, req: Request, repos: string[]) {
+  const names = repos.map((n) => (n.startsWith("\0") ? null : parseRepo(n)));
+  const valid = names.filter((n) => n !== null);
+  const auth = valid.length ? await authorizeAll(env, req, valid) : [];
+  const subject = auth[0]?.subject ?? (await authenticate(env, req)).subject;
+  let i = 0;
+  return { all: names.map((n) => (n ? auth[i++] : null)), anonymous: subject.type === "Anonymous" };
 }
 
 /**
- * Which of `repos` (handles: `<name>` for acceptance, else `owner/name`) the caller may read:
- * platform's authorizeAll, 1 + repos + owners Durable Object calls in parallel.
+ * Whether the caller of `req` may `action` on each of `repos` (at most a few): platform's
+ * authorizeAll() + can(), 1 + repos + owners Durable Object calls in parallel. `anonymous` when
+ * no credential verified.
  */
-export async function canReadAll(env: Env, req: Request, repos: string[]): Promise<boolean[]> {
-  const names = repos.map((r) => parseRepo(r));
-  const valid = names.filter((n) => n !== null);
-  const auth = valid.length ? await authorizeAll(env, req, valid) : [];
-  let i = 0;
-  return names.map((n) => (n ? auth[i++].can("contents:read").ok : false));
+export async function canRepos(env: Env, req: Request, repos: string[], action: Action): Promise<{ anonymous: boolean; ok: boolean }> {
+  const { all, anonymous } = await authorizeHandles(env, req, repos);
+  return { anonymous, ok: all.every((a) => a !== null && a.can(action).ok) };
 }
 
-/** The Repo DO's name for a repository handle. */
-export const repoFullName = (handle: string): string => parseRepo(handle)?.full ?? handle;
+/**
+ * Like canRepos for several actions, one authorize() per repository: which of `repos` each
+ * action allows, and whether every repository allows at least one of them.
+ */
+export async function canReposEach(
+  env: Env, req: Request, repos: string[], actions: Action[],
+): Promise<{ anonymous: boolean; ok: boolean; allowed: Map<Action, string[]> }> {
+  const { all, anonymous } = await authorizeHandles(env, req, repos);
+  const allowed = new Map<Action, string[]>(actions.map((act) => [act, repos.filter((_, i) => all[i]?.can(act).ok)]));
+  const ok = repos.every((_, i) => actions.some((act) => all[i]?.can(act).ok));
+  return { anonymous, ok, allowed };
+}
 
 /**
  * After a push or merge that moved the default branch: ask for the repository to be (re)indexed,
@@ -67,7 +94,7 @@ export const repoFullName = (handle: string): string => parseRepo(handle)?.full 
 export async function enqueueIndex(env: Env, repo: string): Promise<void> {
   const q = (env as SearchEnv).SEARCH_INDEX;
   if (!q) return;
-  const sent = q.send({ repo }, { delaySeconds: INDEX_DELAY_S }).catch((e: Error) => console.error(`search: enqueue ${repo}: ${e.message}`));
+  const sent = q.send({ repo, at: Date.now() }, { delaySeconds: INDEX_DELAY_S }).catch((e: Error) => console.error(`search: enqueue ${repo}: ${e.message}`));
   const ctx = requestCtx.getStore();
   if (ctx) ctx.waitUntil(sent);
   else await sent;

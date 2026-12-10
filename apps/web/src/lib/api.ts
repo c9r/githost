@@ -190,6 +190,8 @@ export const SHOWN_TYPES = "ref.updated,review.opened,review.updated,review.comm
 export interface CodeSearch {
   total_count: number;
   incomplete_results: boolean;
+  /** Ours: readable repositories with code whose index isn't built yet. */
+  unindexed?: string[];
   items: {
     name: string;
     path: string;
@@ -267,6 +269,32 @@ export interface CommitStatus { id: number; context: string; state: "success" | 
 /** A commit's checks rolled up (`actions/commit-states`, ours). */
 export interface CommitCheckState { state: "success" | "failure" | "pending" | "neutral"; total: number; failing: number; pending: number }
 export interface CombinedStatus { state: "success" | "failure" | "pending"; total_count: number; statuses: CommitStatus[] }
+export interface SearchRepo { name: string; full_name: string; html_url: string; description: string | null; default_branch: string | null; pushed_at: string | null; created_at: string | null; score: number }
+export interface SearchCommit {
+  sha: string;
+  html_url: string;
+  commit: { message: string; author: { name: string; email: string; date: string }; committer: { name: string; email: string; date: string } };
+  parents: { sha: string }[];
+  repository: { name: string; full_name: string };
+  score: number;
+}
+export interface SearchIssue {
+  number: number;
+  title: string;
+  state: "open" | "closed";
+  state_reason: string | null;
+  user: { login: string } | null;
+  labels: { name: string; color: string }[];
+  comments: number;
+  created_at: string;
+  updated_at: string;
+  closed_at: string | null;
+  draft?: boolean;
+  pull_request?: { merged_at: string | null };
+  repository: { name: string; full_name: string };
+  score: number;
+}
+export interface SearchPage<T> { total_count: number; incomplete_results: boolean; items: T[] }
 
 export class ApiError extends Error {
   constructor(
@@ -431,6 +459,9 @@ export function api(session?: string | null, budget?: Budget) {
     /** Code search (`GET /api/v3/search/code`), with text matches. */
     searchCode: (q: { q: string; page?: number; per_page?: number }) =>
       call<CodeSearch>("GET", "/v3/search/code", q, undefined, "application/vnd.github.text-match+json"),
+    searchRepos: (q: { q: string; page?: number; per_page?: number; sort?: string }) => call<SearchPage<SearchRepo>>("GET", "/v3/search/repositories", q),
+    searchCommits: (q: { q: string; page?: number; per_page?: number; sort?: string }) => call<SearchPage<SearchCommit>>("GET", "/v3/search/commits", q),
+    searchIssues: (q: { q: string; page?: number; per_page?: number; sort?: string }) => call<SearchPage<SearchIssue>>("GET", "/v3/search/issues", q),
     repo: (r: string) => call<RepoDetail>("GET", repo(r)),
     refs: (r: string) => call<Ref[]>("GET", `${repo(r)}/refs`),
     log: (r: string, q: { limit?: number; before?: number } = {}) => call<LogEntry[]>("GET", `${repo(r)}/log`, q),
