@@ -21,6 +21,7 @@ pub struct Req {
 }
 
 /// Status and body: JSON or raw bytes.
+#[derive(Debug)]
 pub enum Out {
     Json(u16, Value),
     Bytes(Vec<u8>, String),
@@ -39,6 +40,9 @@ pub fn handle(cfg: &Cfg, repo: &str, action: &str, body: &[u8]) -> Out {
             "blob" => blob(&g, o)?,
             "diff" => diff(&g, o)?,
             "merge" => merge(cfg, repo, g, o)?,
+            "mergeability" => mergeability(g, o)?,
+            "hunks" => hunks(&g, o)?,
+            "suggest" => suggest(cfg, repo, g, o)?,
             _ => Out::Json(404, json!({"error": "not found"})),
         })
     })() {
@@ -353,29 +357,152 @@ fn merge(cfg: &Cfg, repo: &str, g: gix::Repository, o: &Value) -> Res<Out> {
             Some(c) => (method, c, commits),
         },
     };
+    let pack = store_pack(cfg, repo, o, commit, &[ours, theirs])?;
+    Ok(Out::Json(
+        200,
+        json!({"method": method.as_str(), "oid": commit.to_string(), "conflicts": [], "commits": commits, "pack": pack}),
+    ))
+}
+
+/// Store the objects reachable from `tip` and not from `common` as a pack: in R2 under the
+/// request's `key` (never in a response: bounded bodies), and in the cache under the same key, so
+/// the cache matches the gateway's pack list. → `{key, objects, bytes}`.
+fn store_pack(cfg: &Cfg, repo: &str, o: &Value, tip: ObjectId, common: &[ObjectId]) -> Res<Value> {
     let key = o.get("key").and_then(Value::as_str).ok_or("key required")?;
     if !super::valid_key(key, repo) {
         return Err("invalid pack key".into());
     }
-    // The new objects go to R2 as a pack (never in this response: bounded bodies), and into
-    // the cache under the same key, so the cache matches the gateway's pack list.
     let db = super::odb(cfg, repo)?;
     let tmp = cfg.data.join("tmp");
     std::fs::create_dir_all(&tmp)?;
-    let path = tmp.join(format!("merge-{}.pack", key.replace('/', "_")));
+    let path = tmp.join(format!("new-{}.pack", key.replace('/', "_")));
     let _cleanup = super::RemoveOnDrop(path.clone());
     {
         let mut file = std::io::BufWriter::new(std::fs::File::create(&path)?);
-        super::write_pack_between(&db, &[commit], &[ours, theirs], &mut file)?;
+        super::write_pack_between(&db, &[tip], common, &mut file)?;
         std::io::Write::flush(&mut file)?;
     }
     let bytes = std::fs::metadata(&path)?.len();
     super::upload(cfg, key, &path)?;
     let indexed = super::index_into(cfg, repo, &mut std::io::BufReader::new(std::fs::File::open(&path)?))?;
     super::record(cfg, repo, key, &indexed)?;
-    Ok(Out::Json(
-        200,
-        json!({"method": method.as_str(), "oid": commit.to_string(), "conflicts": [], "commits": commits,
-            "pack": {"key": key, "objects": indexed.index.num_objects, "bytes": bytes}}),
-    ))
+    Ok(json!({"key": key, "objects": indexed.index.num_objects, "bytes": bytes}))
+}
+
+/// `{ours, theirs, methods?}` → `{<method>: {state, conflicts, conflictCommit?}}` for each method
+/// (default all three): what merging theirs into ours by that method would do, nothing written.
+/// state: "up-to-date", "fast-forward", "clean" or "conflict". Squash conflicts exactly when a
+/// merge does (same merged tree), so they share one tree merge.
+pub(crate) fn mergeability(g: gix::Repository, o: &Value) -> Res<Out> {
+    use super::merge::{Method, Opts, Outcome, Who, run};
+    let ours = oid(o, "ours")?;
+    let theirs = oid(o, "theirs")?;
+    let methods: Vec<Method> = match o.get("methods").and_then(Value::as_array) {
+        None => vec![Method::Merge, Method::Squash, Method::Rebase],
+        Some(a) => a.iter().map(|m| Method::parse(m.as_str())).collect::<Res<_>>()?,
+    };
+    let g = g.with_object_memory();
+    let opts = |method| Opts {
+        method,
+        fast_forward: true,
+        message: String::new(),
+        merger: Who { name: "githost".into(), email: "githost@githost".into() },
+        author: None,
+        now: 0,
+        write: false,
+    };
+    let state = |out: Outcome| match out {
+        Outcome::UpToDate => json!({"state": "up-to-date", "conflicts": []}),
+        Outcome::FastForward(_) => json!({"state": "fast-forward", "conflicts": []}),
+        Outcome::Created { .. } => json!({"state": "clean", "conflicts": []}),
+        Outcome::Conflict { paths, commit } => {
+            json!({"state": "conflict", "conflicts": paths, "conflictCommit": commit.map(|c| c.to_string())})
+        }
+    };
+    let mut res = serde_json::Map::new();
+    let mut merged: Option<Value> = None;
+    for m in methods {
+        let v = match m {
+            Method::Merge | Method::Squash => {
+                let v = match &merged {
+                    Some(v) => v.clone(),
+                    None => {
+                        let v = state(run(&g, ours, theirs, &opts(Method::Merge))?);
+                        merged = Some(v.clone());
+                        v
+                    }
+                };
+                // A squash never fast-forwards: it makes a commit with the head's tree.
+                if m == Method::Squash && v["state"] == "fast-forward" { json!({"state": "clean", "conflicts": []}) } else { v }
+            }
+            Method::Rebase => state(run(&g, ours, theirs, &opts(Method::Rebase))?),
+        };
+        res.insert(m.as_str().into(), v);
+    }
+    Ok(Out::Json(200, Value::Object(res)))
+}
+
+/// `{base?, head, comments: [{path, line, side?}]}` → `[{diffHunk, position} | null]`: GitHub's
+/// diff_hunk and position for each comment on the diff base..head (null: line not in the diff).
+fn hunks(g: &gix::Repository, o: &Value) -> Res<Out> {
+    use super::review::{Side, hunk};
+    let head = oid(o, "head")?;
+    let base = if o.get("base").is_some_and(|b| !b.is_null()) { Some(oid(o, "base")?) } else { None };
+    let comments = o.get("comments").and_then(Value::as_array).ok_or("comments required")?;
+    if comments.len() > 300 {
+        return Err("at most 300 comments".into());
+    }
+    let mut out = Vec::with_capacity(comments.len());
+    for c in comments {
+        let path = c.get("path").and_then(Value::as_str).ok_or("path required")?.trim_matches('/');
+        let line = c.get("line").and_then(Value::as_u64).ok_or("line required")? as u32;
+        let side = Side::parse(c.get("side").and_then(Value::as_str))?;
+        out.push(match hunk(g, base, head, path, line, side)? {
+            Some((h, p)) => json!({"diffHunk": h, "position": p}),
+            None => Value::Null,
+        });
+    }
+    Ok(Out::Json(200, Value::Array(out)))
+}
+
+/// `{key, head, edits: [{path, startLine, endLine, replacement, expected?}], message?, name, email,
+/// coAuthors?: [{name, email}]}` → `{oid, pack}`, or `{error: "conflict", path, reason}` (409) when a
+/// suggestion no longer applies to the head. One commit on head; author and committer: name/email.
+fn suggest(cfg: &Cfg, repo: &str, g: gix::Repository, o: &Value) -> Res<Out> {
+    use super::review::{Applied, Edit, Who, apply};
+    let head = oid(o, "head")?;
+    let s = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).map(str::to_owned);
+    let edits = o.get("edits").and_then(Value::as_array).ok_or("edits required")?;
+    if edits.is_empty() || edits.len() > 100 {
+        return Err("1 to 100 edits".into());
+    }
+    let edits = edits
+        .iter()
+        .map(|e| {
+            let n = |k: &str| e.get(k).and_then(Value::as_u64).map(|n| n as usize).ok_or_else(|| format!("{k} required"));
+            let start = n("startLine")?;
+            Ok(Edit {
+                path: s(e, "path").ok_or("path required")?.trim_matches('/').to_owned(),
+                start,
+                end: e.get("endLine").and_then(Value::as_u64).map(|n| n as usize).unwrap_or(start),
+                replacement: s(e, "replacement").ok_or("replacement required")?,
+                expected: s(e, "expected"),
+            })
+        })
+        .collect::<Res<Vec<_>>>()?;
+    let by = Who { name: s(o, "name").unwrap_or("githost".into()), email: s(o, "email").unwrap_or("githost@githost".into()) };
+    let co: Vec<Who> = o
+        .get("coAuthors")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(|c| Some(Who { name: s(c, "name")?, email: s(c, "email")? })).collect())
+        .unwrap_or_default();
+    let message = s(o, "message").unwrap_or("Apply suggestions from code review".into());
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_secs() as i64;
+    match apply(&g, head, &edits, &message, &by, &co, now)? {
+        Applied::Conflict { path, reason } => Ok(Out::Json(409, json!({"error": "conflict", "path": path, "reason": reason}))),
+        Applied::Commit(c) => {
+            let pack = store_pack(cfg, repo, o, c, &[head])?;
+            Ok(Out::Json(200, json!({"oid": c.to_string(), "pack": pack})))
+        }
+    }
 }

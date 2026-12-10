@@ -320,13 +320,13 @@ fn rebase(g: &gix::Repository, ours: ObjectId, theirs: ObjectId, o: &Opts) -> Re
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::path::{Path, PathBuf};
     use std::process::Command;
 
-    struct Repo {
-        dir: PathBuf,
+    pub(crate) struct Repo {
+        pub(crate) dir: PathBuf,
     }
 
     impl Drop for Repo {
@@ -336,7 +336,7 @@ mod tests {
     }
 
     impl Repo {
-        fn new(name: &str) -> Repo {
+        pub(crate) fn new(name: &str) -> Repo {
             let dir =
                 std::env::temp_dir().join(format!("githost-merge-{name}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&dir);
@@ -345,7 +345,7 @@ mod tests {
             r.git(&["init", "-q", "-b", "main"]);
             r
         }
-        fn git(&self, args: &[&str]) -> String {
+        pub(crate) fn git(&self, args: &[&str]) -> String {
             let out = Command::new("git")
                 .args(args)
                 .current_dir(&self.dir)
@@ -364,26 +364,26 @@ mod tests {
             );
             String::from_utf8(out.stdout).unwrap().trim().to_owned()
         }
-        fn write(&self, path: &str, content: &str) {
+        pub(crate) fn write(&self, path: &str, content: &str) {
             let p: &Path = &self.dir.join(path);
             std::fs::write(p, content).unwrap();
         }
-        fn commit(&self, path: &str, content: &str, msg: &str) -> ObjectId {
+        pub(crate) fn commit(&self, path: &str, content: &str, msg: &str) -> ObjectId {
             self.write(path, content);
             self.git(&["add", "-A"]);
             self.git(&["commit", "-q", "-m", msg]);
             self.head()
         }
-        fn head(&self) -> ObjectId {
+        pub(crate) fn head(&self) -> ObjectId {
             ObjectId::from_hex(self.git(&["rev-parse", "HEAD"]).as_bytes()).unwrap()
         }
-        fn open(&self) -> gix::Repository {
+        pub(crate) fn open(&self) -> gix::Repository {
             gix::open_opts(&self.dir, gix::open::Options::isolated()).unwrap()
         }
-        fn show(&self, rev: &str) -> String {
+        pub(crate) fn show(&self, rev: &str) -> String {
             self.git(&["show", "-s", "--format=%an|%cn|%P|%s", rev])
         }
-        fn file(&self, rev: ObjectId, path: &str) -> String {
+        pub(crate) fn file(&self, rev: ObjectId, path: &str) -> String {
             self.git(&["show", &format!("{rev}:{path}")])
         }
     }
