@@ -132,6 +132,49 @@ fn generate(dir: &Path, scale: usize) {
     std::fs::write(dir.join(".git/bench-scale"), scale.to_string()).unwrap();
 }
 
+/// Heap accounting for the test binary: live and peak bytes allocated, so a phase's heap peak
+/// can be told apart from RSS (which also counts mmapped segment and pack pages, file-backed
+/// and reclaimable).
+struct Counting;
+static LIVE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static PEAK: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+// SAFETY: forwards to the system allocator; only counts.
+unsafe impl std::alloc::GlobalAlloc for Counting {
+    unsafe fn alloc(&self, l: std::alloc::Layout) -> *mut u8 {
+        let p = unsafe { std::alloc::System.alloc(l) };
+        if !p.is_null() {
+            let now = LIVE.fetch_add(l.size(), std::sync::atomic::Ordering::Relaxed) + l.size();
+            PEAK.fetch_max(now, std::sync::atomic::Ordering::Relaxed);
+        }
+        p
+    }
+    unsafe fn dealloc(&self, p: *mut u8, l: std::alloc::Layout) {
+        unsafe { std::alloc::System.dealloc(p, l) };
+        LIVE.fetch_sub(l.size(), std::sync::atomic::Ordering::Relaxed);
+    }
+    unsafe fn realloc(&self, p: *mut u8, l: std::alloc::Layout, new: usize) -> *mut u8 {
+        let q = unsafe { std::alloc::System.realloc(p, l, new) };
+        if !q.is_null() {
+            if new >= l.size() {
+                let now = LIVE.fetch_add(new - l.size(), std::sync::atomic::Ordering::Relaxed) + new - l.size();
+                PEAK.fetch_max(now, std::sync::atomic::Ordering::Relaxed);
+            } else {
+                LIVE.fetch_sub(l.size() - new, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
+        q
+    }
+}
+#[global_allocator]
+static ALLOC: Counting = Counting;
+
+/// Peak heap since the last call, in MB; resets the peak to the live size.
+fn heap_peak_mb() -> f64 {
+    use std::sync::atomic::Ordering::Relaxed;
+    let p = PEAK.swap(LIVE.load(Relaxed), Relaxed);
+    p as f64 / 1048576.0
+}
+
 /// Peak resident set size of this process so far (getrusage; bytes on macOS, KiB on Linux).
 fn rss_mb() -> f64 {
     let mut u: libc::rusage = unsafe { std::mem::zeroed() };
@@ -166,7 +209,7 @@ fn search_bench() {
     std::fs::create_dir_all(&scratch).unwrap();
     let head = ObjectId::from_hex(git(&dir, &["rev-parse", "HEAD"]).as_bytes()).unwrap();
     let db = gix::odb::at(dir.join(".git/objects"), gix::hash::Kind::Sha1).unwrap();
-    println!("scale {scale}; peak rss at start: {:.0} MB", rss_mb());
+    println!("scale {scale}; peak rss at start: {:.0} MB, heap {:.0} MB", rss_mb(), heap_peak_mb());
 
     // Full build.
     let full_path = scratch.join("full.seg");
@@ -176,13 +219,14 @@ fn search_bench() {
     let full = Arc::new(Segment::open(&full_path).unwrap());
     let text: usize = (0..full.docs.len()).map(|i| full.content(i).len()).sum();
     println!(
-        "full build: {} docs ({} path-only), {:.1} MB text, {t_full:?}, segment {:.1} MB ({:.2}× text); peak rss {:.0} MB",
+        "full build: {} docs ({} path-only), {:.1} MB text, {t_full:?}, segment {:.1} MB ({:.2}× text); peak rss {:.0} MB, peak heap {:.1} MB",
         b.docs,
         b.skipped,
         text as f64 / 1048576.0,
         mb(b.bytes),
         b.bytes as f64 / text as f64,
-        rss_mb()
+        rss_mb(),
+        heap_peak_mb()
     );
 
     // Incremental: one more 6-file push, with a rare word.
@@ -199,7 +243,7 @@ fn search_bench() {
     let t_incr = t.elapsed();
     git(&dir, &["reset", "-q", "--hard", &head.to_string()]);
     let k = merge_count(&[b.bytes, bi.bytes]);
-    println!("incremental (6-file push): {} docs, {} bytes, {t_incr:?}, merge count {k}; peak rss {:.0} MB", bi.docs, bi.bytes, rss_mb());
+    println!("incremental (6-file push): {} docs, {} bytes, {t_incr:?}, merge count {k}; peak rss {:.0} MB, peak heap {:.1} MB", bi.docs, bi.bytes, rss_mb(), heap_peak_mb());
     let incr = Arc::new(Segment::open(&incr_path).unwrap());
     let segs = vec![full.clone(), incr.clone()];
 
@@ -230,13 +274,13 @@ fn search_bench() {
             last["total_count"], last["incomplete_results"], median(times)
         );
     }
-    println!("peak rss after queries: {:.0} MB", rss_mb());
+    println!("peak rss after queries: {:.0} MB, peak heap during queries {:.1} MB", rss_mb(), heap_peak_mb());
 
     // Merge the two (postings merged, content copied through).
     let merged_path = scratch.join("merged.seg");
     let t = Instant::now();
     let bytes = merge_to(&segs, false, &scratch, &merged_path).unwrap();
-    println!("merge of both: {:.1} MB in {:?}; peak rss {:.0} MB", mb(bytes), t.elapsed(), rss_mb());
+    println!("merge of both: {:.1} MB in {:?}; peak rss {:.0} MB, peak heap {:.1} MB", mb(bytes), t.elapsed(), rss_mb(), heap_peak_mb());
     drop(repos);
     drop(segs);
     std::fs::remove_dir_all(&scratch).ok();
