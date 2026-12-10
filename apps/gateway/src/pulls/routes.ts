@@ -101,7 +101,8 @@ async function engine<T>(c: CollabCtx, action: string, packs: string[], payload:
 }
 
 type Commit = { oid: string; parents: string[]; author: { name: string; email: string; at: number }; committer: { name: string; email: string; at: number }; message: string };
-type DiffFile = { path: string; oldPath: string | null; status: string; additions: number; deletions: number; binary: boolean; patch: string | null };
+/** `hl` (engine diff with hl): per patch line `[[class, text], …]` or null, as compare's files[] carry it. */
+type DiffFile = { path: string; oldPath: string | null; status: string; additions: number; deletions: number; binary: boolean; patch: string | null; hl?: unknown[] | null };
 
 type MethodState = { state: "up-to-date" | "fast-forward" | "clean" | "conflict"; conflicts: string[]; conflictCommit?: string | null };
 type Mergeability = { merge: MethodState; squash: MethodState; rebase: MethodState };
@@ -219,6 +220,7 @@ function fileJson(c: CollabCtx, head: string, f: DiffFile) {
     contents_url: `${c.apiBase}/blob?ref=${head}&path=${encodeURIComponent(f.path)}`,
     ...(f.patch !== null && !f.binary ? { patch: f.patch } : {}),
     ...(f.oldPath && f.oldPath !== f.path ? { previous_filename: f.oldPath } : {}),
+    ...(f.hl && f.patch !== null && !f.binary ? { hl: f.hl } : {}),
   };
 }
 
@@ -540,7 +542,10 @@ export const pullRoutes: Route[] = [
       const d = await pullOr404(c, int(c.params.number, "pull request"));
       const s = await c.stub.state();
       const tip = d.pull.state === "merged" ? d.pull.base : (s.refs.find((r) => r.name === d.pull.target)?.oid ?? null);
-      const diff = await engine<{ files: DiffFile[] }>(c, "diff", s.packs, { base: tip, head: d.pull.head });
+      // `?hl=1` (ours, /api only; /api/v3 stays GitHub's shape): each file's highlighting tokens,
+      // from the engine's DiffHl (its cache, and its per-call budget: past it, files go plain).
+      const hl = c.url.searchParams.get("hl") === "1" && !c.apiBase.includes("/api/v3/");
+      const diff = await engine<{ files: DiffFile[] }>(c, "diff", s.packs, { base: tip, head: d.pull.head, hl });
       const pg = paging(c.url);
       return page(c.url, diff.files.slice((pg.page - 1) * pg.perPage, pg.page * pg.perPage).map((f) => fileJson(c, d.pull.head, f)), diff.files.length, pg);
     },

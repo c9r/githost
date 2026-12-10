@@ -60,7 +60,7 @@ pub fn handle(cfg: &Cfg, action: &str, body: &[u8]) -> Out {
         Ok(match action {
             "tree" => api::tree(&g, o)?,
             "blob" => api::blob(&g, o)?,
-            "diff" => api::diff(&g, o)?,
+            "diff" => api::diff(cfg, &g, o)?,
             "commits" => Out::Json(200, api::commits(&g, o)?),
             "log" => match o.get("path").and_then(Value::as_str) {
                 Some(_) => Out::Json(200, history(&g, o)?),
@@ -272,6 +272,18 @@ impl DiffHl {
         DiffHl { cache: cfg.data.join("cache").join("hl-tokens"), budget: HL_BUDGET }
     }
 
+    /// Set `v["hl"]` (see [`patch_hl`]) for a file diff whose old side is `old` at `old_path` and
+    /// new side `new` at `path`, when its patch has any highlighted line.
+    pub(crate) fn annotate(&mut self, v: &mut Value, old_path: &str, path: &str, old: (&gix::oid, &[u8]), new: (&gix::oid, &[u8])) {
+        let Some(patch) = v["patch"].as_str().map(str::to_owned) else { return };
+        let ol = self.lines(old_path, old.0, old.1);
+        let nl = self.lines(path, new.0, new.1);
+        let x = patch_hl(&patch, ol.as_deref(), nl.as_deref());
+        if !x.is_null() {
+            v["hl"] = x;
+        }
+    }
+
     /// One blob's lines as `[[class, text], …]` (class "t-<kind>" or "" for plain), or None.
     fn lines(&mut self, path: &str, id: &gix::oid, data: &[u8]) -> Option<Vec<Value>> {
         if id.is_null() || data.is_empty() || data.len() > highlight::MAX_BYTES {
@@ -384,13 +396,8 @@ pub(crate) fn changed_files(g: &gix::Repository, old: Option<ObjectId>, new: Obj
         };
         let (od, nd) = (api::blob_data(g, &oid, omode), api::blob_data(g, &nid, nmode));
         let mut v = api::file_diff(path.clone(), from.clone(), status, &od, &nd);
-        if let (Some(h), Some(patch)) = (hl.as_deref_mut(), v["patch"].as_str()) {
-            let ol = h.lines(from.as_deref().unwrap_or(&path), &oid, &od);
-            let nl = h.lines(&path, &nid, &nd);
-            let x = patch_hl(patch, ol.as_deref(), nl.as_deref());
-            if !x.is_null() {
-                v["hl"] = x;
-            }
+        if let Some(h) = hl.as_deref_mut() {
+            h.annotate(&mut v, from.as_deref().unwrap_or(&path), &path, (&oid, &od), (&nid, &nd));
         }
         let changes = v["additions"].as_u64().unwrap_or(0) + v["deletions"].as_u64().unwrap_or(0);
         // A deletion's sha is the removed blob's, as before.
@@ -816,6 +823,31 @@ mod tests {
         // Tokens that don't spell the line are dropped, and a file with none has no hl.
         assert!(patch_hl("@@ -1 +1 @@\n-x\n+y\n", Some(&old), Some(&new)).is_null());
         assert!(patch_hl(patch, None, None).is_null());
+    }
+
+    #[test]
+    fn pull_diff_carries_hl_within_the_budget() {
+        let r = crate::merge::tests::Repo::new("diff-hl");
+        let a = r.commit("a.rs", "fn main() {\n    let x = 1;\n}\n", "one");
+        let b = r.commit("a.rs", "fn main() {\n    let x = 2;\n}\n", "two");
+        let g = r.open();
+        let tree = |c: ObjectId| g.find_commit(c).unwrap().tree_id().unwrap().detach();
+        let cache = std::env::temp_dir().join(format!("githost-diff-hl-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&cache);
+        // Without hl: no tokens. With it: the changed lines carry tokens that spell them.
+        let plain = api::diff_trees(&g, Some(tree(a)), tree(b), None).unwrap();
+        assert!(plain[0].get("hl").is_none());
+        let mut hl = DiffHl { cache: cache.clone(), budget: HL_BUDGET };
+        let files = api::diff_trees(&g, Some(tree(a)), tree(b), Some(&mut hl)).unwrap();
+        let lines = files[0]["hl"].as_array().expect("hl");
+        let added = files[0]["patch"].as_str().unwrap().split('\n').position(|l| l.starts_with('+')).unwrap();
+        let spelled: String = lines[added].as_array().unwrap().iter().filter_map(|t| t[1].as_str()).collect();
+        assert_eq!(spelled, "    let x = 2;");
+        // A spent budget highlights nothing new (cached blobs stay free): a fresh cache, no hl.
+        let mut spent = DiffHl { cache: cache.join("other"), budget: 0 };
+        let files = api::diff_trees(&g, Some(tree(a)), tree(b), Some(&mut spent)).unwrap();
+        assert!(files[0].get("hl").is_none());
+        let _ = std::fs::remove_dir_all(&cache);
     }
 
     #[test]
