@@ -1,7 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import type { Env } from "../env";
 import type { ReviewRow } from "../repo";
-import { handleOf, type QueueBody, type RepoEvent, type StateMessage } from "./emit";
+import { handleOf, isOrgEvent, type OrgEvent, type QueueBody, type RepoEvent, type StateMessage } from "./emit";
 
 /**
  * The cross-repository index (MODEL.md §5, `index` consumer): a singleton DO
@@ -171,6 +171,7 @@ export class Index extends DurableObject<Env> {
     this.ctx.storage.transactionSync(() => {
       for (const b of bodies) {
         if (b.type === "githost.state") this.applyState(b as StateMessage);
+        else if (isOrgEvent(b)) this.applyOrgEvent(b);
         else added += this.applyEvent(b as RepoEvent);
       }
     });
@@ -180,6 +181,11 @@ export class Index extends DurableObject<Env> {
       for (const f of w) f();
     }
     return { added };
+  }
+
+  /** Membership, teams and base roles from an organization's Account DO (list queries use them). */
+  private applyOrgEvent(_ev: OrgEvent): void {
+    // Stored by the org-facts follow-up (events.md); accepted and ignored until then.
   }
 
   private ensureRepo(repo: string): void {

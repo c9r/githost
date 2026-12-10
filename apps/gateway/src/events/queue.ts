@@ -12,7 +12,7 @@ import type { Env } from "../env";
 import { indexStub, registry, repoStub } from "../env";
 import { legacyRole } from "./index-do";
 import { INDEX_DELAY_S } from "../search/seam";
-import { handleOf, byteSize, MAX_BATCH_BYTES, MAX_BATCH_MESSAGES, type QueueBody, type RepoEvent } from "./emit";
+import { handleOf, isOrgEvent, isRepoEvent, byteSize, MAX_BATCH_BYTES, MAX_BATCH_MESSAGES, type QueueBody, type RepoEvent } from "./emit";
 
 /** Queue names (wrangler.jsonc). */
 export const Q = {
@@ -30,7 +30,6 @@ export const Q = {
 /** A queue producer binding (search's lives in its SearchEnv). */
 type Route = { binding: string; wants: (b: QueueBody) => boolean; delaySeconds?: number };
 
-const isEvent = (b: QueueBody): b is RepoEvent => b.type !== "githost.state";
 
 /** Downstream queues and what each one gets (the envelope, unchanged). */
 export const ROUTES: Route[] = [
@@ -39,9 +38,9 @@ export const ROUTES: Route[] = [
   // Collab syncs fork pull requests: pushes whose Repo DO named the outgoing ones (collab's
   // extension field, filled in the push's transaction), so the router needs no lookup.
   { binding: "COLLAB_QUEUE", wants: (b) => b.type === "push" && (((b as RepoEvent).payload as { outgoing_pulls?: unknown[] }).outgoing_pulls?.length ?? 0) > 0 },
-  { binding: "NOTIFY_QUEUE", wants: (b) => isEvent(b) && !!b.notify?.participants.length },
+  { binding: "NOTIFY_QUEUE", wants: (b) => isRepoEvent(b) && !!b.notify?.participants.length },
   // Webhooks get GitHub's types; our legacy `review.*` types (the feed's) stay internal.
-  { binding: "HOOKS_QUEUE", wants: (b) => isEvent(b) && !b.type.includes(".") },
+  { binding: "HOOKS_QUEUE", wants: (b) => isRepoEvent(b) && !b.type.includes(".") },
   // Search indexes the default branch: pushes that move it (merges included).
   // Delayed INDEX_DELAY_S (search/seam.ts), so a burst of pushes coalesces into one run.
   {
@@ -80,7 +79,8 @@ export async function router(batch: MessageBatch<QueueBody>, env: Env): Promise<
   for (const r of ROUTES) {
     const q = (env as unknown as Record<string, Queue | undefined>)[r.binding];
     if (!q) continue;
-    const bodies = msgs.map((m) => m.body).filter(r.wants);
+    // Org events (membership, teams, base role) are the index's alone.
+    const bodies = msgs.map((m) => m.body).filter((b) => (r.binding === "INDEX_QUEUE" || !isOrgEvent(b)) && r.wants(b));
     if (bodies.length) await q.sendBatch(bodies.map((body) => ({ body, contentType: "json" as const })), r.delaySeconds ? { delaySeconds: r.delaySeconds } : undefined);
   }
 }
@@ -94,7 +94,7 @@ export async function indexConsumer(batch: MessageBatch<QueueBody>, env: Env): P
   let refetched = 0;
   for (const m of batch.messages) {
     const b = m.body;
-    if (isEvent(b) && (b.payload as { truncated?: boolean }).truncated) {
+    if (isRepoEvent(b) && (b.payload as { truncated?: boolean }).truncated) {
       if (refetched >= REFETCH) {
         m.retry({ delaySeconds: 1 });
         continue;
@@ -116,7 +116,7 @@ export async function indexConsumer(batch: MessageBatch<QueueBody>, env: Env): P
 
 /** Direct grants a `repository` created or `member` event sets, by repository handle and old role names. */
 function grantChanges(b: QueueBody): { repo: string; login: string; role: string | null; seq: number }[] {
-  if (!isEvent(b)) return [];
+  if (!isRepoEvent(b)) return [];
   const repo = handleOf(b.repo.full_name);
   const p = b.payload as { collaborators?: { login: string; role: string }[]; member?: { login?: string }; role?: string | null };
   if (b.type === "repository" && b.action === "created")

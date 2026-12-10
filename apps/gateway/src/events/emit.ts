@@ -1,7 +1,8 @@
 // Events and the outbox (program repository, projects/platform/MODEL.md §5).
 //
 // Every Repo DO state change appends a `RepoEvent` with `emit(sql, ev)` inside the transaction
-// that made the change. After the transaction, `Outbox.flush()` sends what is unsent to the
+// that made the change; an organization's Account DO does the same for membership and teams
+// (`setOrgIdentity` once, then `emit`; its envelopes have `repo: null` and `organization`). After the transaction, `Outbox.flush()` sends what is unsent to the
 // `events` queue with one `sendBatch` (at most 100 messages, under 256 KB), marks it sent, and
 // an alarm retries anything left. Delivery is at least once: every consumer is idempotent on `id`.
 
@@ -64,7 +65,23 @@ export interface StateMessage {
   reviews: { id: number; kind: string; state: string; updated_at: number; data: unknown }[];
 }
 
-export type QueueBody = RepoEvent | StateMessage;
+/** An organization, as org events (from its Account DO) name it. */
+export interface OrgRef {
+  id: number;
+  login: string;
+}
+
+/**
+ * An event from an organization's Account DO (membership, teams, base role): the same
+ * envelope with `repo: null` and `organization`. The router gives these to `index` only.
+ */
+export type OrgEvent = Omit<RepoEvent, "repo" | "notify"> & { repo: null; organization: OrgRef };
+
+export type QueueBody = RepoEvent | OrgEvent | StateMessage;
+
+/** A repository's event (not an org event, not a state message). */
+export const isRepoEvent = (b: QueueBody): b is RepoEvent => b.type !== "githost.state" && (b as RepoEvent).repo !== null;
+export const isOrgEvent = (b: QueueBody): b is OrgEvent => b.type !== "githost.state" && (b as OrgEvent).repo === null;
 
 /** Queue limits: a message is at most 128 KB, a sendBatch at most 100 messages and 256 KB. */
 export const MAX_MESSAGE = 120_000;
@@ -125,6 +142,26 @@ export function repoIdentity(sql: SqlStorage): RepoRef | null {
 /** The name the index, `/api/*` and the UI use: `<name>` for acceptance repositories. */
 export const handleOf = (fullName: string): string => (fullName.toLowerCase().startsWith("acceptance/") ? fullName.slice("acceptance/".length) : fullName);
 
+/** The organization an Account DO's events come from (instead of a repository). Set once. */
+export function setOrgIdentity(sql: SqlStorage, o: OrgRef): void {
+  setMeta(sql, "org_id", String(o.id));
+  setMeta(sql, "org_login", o.login);
+}
+
+export function orgIdentity(sql: SqlStorage): OrgRef | null {
+  const login = getMeta(sql, "org_login");
+  return login ? { id: Number(getMeta(sql, "org_id") ?? 0), login } : null;
+}
+
+/** Where this DO's events come from: a repository, or an organization. */
+type Source = { repo: RepoRef } | { org: OrgRef };
+const sourceOf = (sql: SqlStorage): Source | null => {
+  const repo = repoIdentity(sql);
+  if (repo) return { repo };
+  const org = orgIdentity(sql);
+  return org ? { org } : null;
+};
+
 /** Mark the index's view of this repository stale: the next flush sends a state message. */
 export function touchState(sql: SqlStorage): void {
   setMeta(sql, "state_dirty", String(Number(getMeta(sql, "state_dirty") ?? 0) + 1));
@@ -147,13 +184,15 @@ export function emit(sql: SqlStorage, ev: NewEvent): number {
 
 type Row = { seq: number; type: string; action: string | null; actor: string; at: number; payload: string; notify: string | null };
 
-const eventId = (repo: RepoRef, seq: number) => `${repo.id || repo.full_name}:${seq}`;
+const eventId = (src: Source, seq: number) => ("repo" in src ? `${src.repo.id || src.repo.full_name}:${seq}` : `org:${src.org.id || src.org.login}:${seq}`);
 
-function envelope(repo: RepoRef, r: Row): RepoEvent {
+function envelope(src: Source, r: Row): RepoEvent | OrgEvent {
+  if ("org" in src)
+    return { seq: r.seq, id: eventId(src, r.seq), repo: null, organization: src.org, type: r.type, action: r.action, actor: JSON.parse(r.actor), at: new Date(r.at).toISOString(), payload: JSON.parse(r.payload) };
   const ev: RepoEvent = {
     seq: r.seq,
-    id: eventId(repo, r.seq),
-    repo,
+    id: eventId(src, r.seq),
+    repo: src.repo,
     type: r.type,
     action: r.action,
     actor: JSON.parse(r.actor),
@@ -168,14 +207,14 @@ function envelope(repo: RepoRef, r: Row): RepoEvent {
 export function storedEvent(sql: SqlStorage, seq: number): RepoEvent | null {
   const repo = repoIdentity(sql);
   const r = sql.exec<Row>("SELECT seq, type, action, actor, at, payload, notify FROM repo_events WHERE seq = ?", seq).toArray()[0];
-  return repo && r ? envelope(repo, r) : null;
+  return repo && r ? (envelope({ repo }, r) as RepoEvent) : null;
 }
 
 /** Fit an envelope in one queue message: past the cap the payload is `{truncated: true}`. */
-function fit(ev: RepoEvent): RepoEvent {
+function fit(ev: RepoEvent | OrgEvent): RepoEvent | OrgEvent {
   if (byteSize(ev) <= MAX_MESSAGE) return ev;
-  const small: RepoEvent = { ...ev, payload: { truncated: true } };
-  if (ev.notify && byteSize(small) > MAX_MESSAGE) delete small.notify;
+  const small = { ...ev, payload: { truncated: true } } as RepoEvent | OrgEvent;
+  if ("notify" in small && small.notify && byteSize(small) > MAX_MESSAGE) delete small.notify;
   return small;
 }
 
@@ -183,12 +222,12 @@ export interface OutboxHost {
   sql: SqlStorage;
   queue: Queue | undefined;
   storage: DurableObjectStorage;
-  /** The repository's summary and changed reviews for the index, or null for none. */
+  /** The repository's summary and changed reviews for the index, or null for none (Account DOs). */
   state(): { summary: unknown; reviews: StateMessage["reviews"]; clear: (sent: number[]) => boolean } | null;
 }
 
 /**
- * The Repo DO's outbox. `flush()` is what a request awaits after its transaction: it coalesces
+ * A DO's outbox (Repo DOs; Account DOs pass `state: () => null`). `flush()` is what a request awaits after its transaction: it coalesces
  * concurrent callers, so a request's events are queued before it answers, with one sendBatch.
  */
 export class Outbox {
@@ -224,8 +263,8 @@ export class Outbox {
   /** Send one batch. True if unsent events remain. */
   private async once(): Promise<boolean> {
     const { sql, queue } = this.h;
-    const repo = repoIdentity(sql);
-    if (!repo || !queue) return false;
+    const src = sourceOf(sql);
+    if (!src || !queue) return false;
     const rows = sql
       .exec<Row>("SELECT seq, type, action, actor, at, payload, notify FROM repo_events WHERE sent = 0 ORDER BY seq LIMIT ?", MAX_BATCH_MESSAGES - 1)
       .toArray();
@@ -236,7 +275,7 @@ export class Outbox {
     let bytes = 0;
     let sentThrough = 0;
     for (const r of rows) {
-      const ev = fit(envelope(repo, r));
+      const ev = fit(envelope(src, r));
       const n = byteSize(ev);
       if (bytes + n > MAX_BATCH_BYTES) break;
       bodies.push(ev);
@@ -246,11 +285,13 @@ export class Outbox {
     const more = sentThrough !== (rows[rows.length - 1]?.seq ?? 0) || rows.length === MAX_BATCH_MESSAGES - 1;
     let st: ReturnType<OutboxHost["state"]> = null;
     const sentReviews: number[] = [];
-    if (dirty) {
+    if (dirty && "org" in src) setMeta(sql, "state_dirty", "0"); // org events carry no state
+    if (dirty && "repo" in src) {
+      const repo = src.repo;
       st = this.h.state();
       if (st) {
         const v = Number(getMeta(sql, "state_v") ?? 0) + 1;
-        const msg: StateMessage = { type: "githost.state", id: `${eventId(repo, sentThrough)}:state:${v}`, repo, v, summary: st.summary, reviews: [] };
+        const msg: StateMessage = { type: "githost.state", id: `${eventId(src, sentThrough)}:state:${v}`, repo, v, summary: st.summary, reviews: [] };
         // Reviews go in as long as the message stays under the cap; the rest stay dirty.
         let size = byteSize(msg);
         const room = Math.min(MAX_MESSAGE, MAX_BATCH_BYTES - bytes);

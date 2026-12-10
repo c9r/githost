@@ -5,7 +5,7 @@ import worker from "../src/index";
 import { repoStub } from "../src/env";
 import type { Env } from "../src/env";
 import type { QueueBody, RepoEvent } from "../src/events/emit";
-import { fitting, ROUTES } from "../src/events/queue";
+import { fitting, ROUTES, router } from "../src/events/queue";
 import { backoff, DEFAULT_BACKOFF, deliveryConsumer, sign } from "../src/hooks/deliver";
 import type { DeliveryMessage } from "../src/hooks/store";
 
@@ -75,6 +75,25 @@ describe("webhook signatures", () => {
 });
 
 describe("queues", () => {
+  it("org events (repo null) go to the index only", async () => {
+    const sent: Record<string, unknown[]> = {};
+    const q = (name: string) => ({ sendBatch: async (xs: { body: unknown }[]) => void (sent[name] = [...(sent[name] ?? []), ...xs.map((x) => x.body)]) });
+    const e = { INDEX_QUEUE: q("index"), CI_QUEUE: q("ci"), COLLAB_QUEUE: q("collab"), NOTIFY_QUEUE: q("notify"), HOOKS_QUEUE: q("hooks"), SEARCH_INDEX: q("search") } as unknown as Env;
+    const org = {
+      seq: 1, id: "org:7:1", repo: null, organization: { id: 7, login: "acme" }, type: "membership", action: "added",
+      actor: { id: 0, login: "o", type: "User" }, at: new Date().toISOString(), payload: { scope: "team", member: { login: "m" }, team: { slug: "t" } },
+    } as unknown as QueueBody;
+    const push = {
+      seq: 1, id: "1:1", repo: { id: 1, full_name: "acme/r", visibility: "private" }, type: "push", action: null,
+      actor: { id: 0, login: "o", type: "User" }, at: new Date().toISOString(), payload: { ref: "refs/heads/main", default_branch: "main", deleted: false },
+    } as unknown as QueueBody;
+    await router(fakeBatch("githost-events", [fakeMessage(org, 1), fakeMessage(push, 1)]) as unknown as MessageBatch<QueueBody>, e);
+    expect(sent.index).toEqual([org, push]);
+    expect(sent.hooks).toEqual([push]);
+    expect(sent.ci).toEqual([push]);
+    expect(sent.search).toEqual([push]);
+  });
+
   it("collab gets only pushes that name outgoing fork pull requests", () => {
     const wants = ROUTES.find((r) => r.binding === "COLLAB_QUEUE")!.wants;
     const push = (payload: Record<string, unknown>) => ({ type: "push", payload }) as unknown as QueueBody;
