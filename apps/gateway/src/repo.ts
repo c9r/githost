@@ -1404,6 +1404,11 @@ export class Repo extends DurableObject<Env> {
     return this.rel.get(w, drafts);
   }
 
+  /** The published releases of these tags (the Tags page). */
+  releasesForTags(tags: string[]) {
+    return this.rel.forTags(tags);
+  }
+
   /**
    * Create a release, or (`id`) change one. `tag`, when given, creates the release's tag in the
    * same transaction: compare-and-swap from ZERO_ID, logged and attributed like a push.

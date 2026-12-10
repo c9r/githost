@@ -1,0 +1,67 @@
+---
+/**
+ * Code → Releases: a page of releases, newest first (drafts too, for writers), each with its
+ * notes rendered by the engine's markdown and its assets. One API call (GitHub's list, as
+ * html+json, so `body_html` comes with it).
+ */
+import Label from "../../../../components/Label.astro";
+import PageHeader from "../../../../components/PageHeader.astro";
+import Pagination from "../../../../components/Pagination.astro";
+import Time from "../../../../components/Time.astro";
+import Who from "../../../../components/Who.astro";
+import Layout from "../../../../layouts/Layout.astro";
+import { plural, releasePath, releasesPath, repoParam, tagsPath } from "../../../../lib/format";
+import { load } from "../../../../lib/page";
+
+const name = repoParam(Astro.params);
+const pageNo = Math.max(1, Number.parseInt(Astro.url.searchParams.get("page") ?? "1", 10) || 1);
+const data = await load(Astro, () => Astro.locals.api.releases(name, { page: pageNo, per_page: 10 }));
+if (data instanceof Response) return data;
+const { items, next, prev } = data;
+const at = (p: number) => (p === 1 ? releasesPath(name) : `${releasesPath(name)}?page=${p}`);
+// The latest: the newest published, non-prerelease release (GitHub's "Latest"), if it's on this page.
+const latest = pageNo === 1 ? items.find((r) => !r.draft && !r.prerelease)?.id : undefined;
+---
+<Layout title={`Releases · ${name}`} repo={{ name, tab: "code", code: "releases" }}>
+  <PageHeader title="Releases"><Fragment slot="description">Newest first · <a href={tagsPath(name)}>Tags</a></Fragment></PageHeader>
+  {items.length === 0 ? (
+    <div class="empty stack"><p>No releases yet. A writer publishes one with <code>POST /api/v3/repos/…/releases</code> (docs/AGENTS.md, "Ship a release").</p></div>
+  ) : (
+    <ol class="releases stack-lg">
+      {items.map((r) => (
+        <li>
+          <article class="panel release" aria-labelledby={`rel-${r.id}`}>
+            <header class="panel-pad rel-head">
+              <h2 id={`rel-${r.id}`}><a href={releasePath(name, r.tag_name)}>{r.name || r.tag_name}</a></h2>
+              <span class="rel-badges">
+                {r.id === latest && <Label size="sm" class="latest">Latest</Label>}
+                {r.draft && <Label size="sm">Draft</Label>}
+                {r.prerelease && <Label size="sm">Pre-release</Label>}
+              </span>
+              <p class="small muted rel-meta">
+                <span class="ref">{r.tag_name}</span>
+                <Who name={r.author.login} kind={r.author.kind ?? r.author.type} size={16} />
+                {r.published_at ? <>released <Time at={Date.parse(r.published_at)} /></> : <>drafted <Time at={Date.parse(r.created_at)} /></>}
+              </p>
+            </header>
+            {r.body_html ? <div class="markdown panel-pad rel-body" set:html={r.body_html} /> : <p class="panel-pad muted small">No release notes.</p>}
+            <footer class="panel-pad small rel-foot">
+              <a href={`${releasePath(name, r.tag_name)}#assets`}>{plural(r.assets.length + 2, "asset")}</a>
+              <span class="muted"> (including the source code archives)</span>
+            </footer>
+          </article>
+        </li>
+      ))}
+    </ol>
+  )}
+  <Pagination label="Release pages" newest={pageNo > 2 ? at(1) : undefined} newer={prev ? at(prev) : undefined} older={next ? at(next) : undefined} />
+</Layout>
+<style>
+  .releases { list-style: none; margin: 0; padding: 0; }
+  .rel-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-1) var(--space-3); border-bottom: 1px solid var(--border-muted); }
+  .rel-head h2 { margin: 0; font-size: var(--fs-lg, 1.25rem); overflow-wrap: anywhere; }
+  .rel-badges { display: inline-flex; gap: var(--space-1); align-items: center; }
+  .rel-meta { grid-column: 1 / -1; margin: 0; display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
+  .rel-body { overflow-wrap: anywhere; }
+  .rel-foot { border-top: 1px solid var(--border-muted); }
+</style>
