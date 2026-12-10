@@ -47,6 +47,8 @@ export interface Env {
   RUNNER_URL?: string;
   /** CI, production: the runner as a Container, one instance per dispatch (src/ci/runner.ts). */
   RUNNER?: DurableObjectNamespace<import("./ci/runner").Runner>;
+  /** Secret: keys that sign jobs' GITHUB_TOKENs, JSON [{kid, key (base64, ≥ 32 bytes)}]; the first signs (src/auth/jobtoken.ts). */
+  JOB_TOKEN_KEYS?: string;
   /** The web UI Worker (apps/web). Optional so the gateway runs without it. */
   WEB?: Fetcher;
 }
