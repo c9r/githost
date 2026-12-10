@@ -1,43 +1,205 @@
 ---
-// Repository settings, access: who holds a grant, their role and ref limits. Read-only for now.
-import { repoParam } from "../../../../lib/format";
+// Repository settings, access: direct collaborators (people and agents), each with a role and,
+// for writers, the refs their pushes are limited to (`ref_patterns`: the agent scoping), and the
+// teams granted it. Repository admins (viewerCan "members:admin") add, change and remove;
+// maintainers see it read-only. Removal goes through Confirm. lib/access.ts knows the API.
+import { repoParam, repoSettingsPath } from "../../../../lib/format";
 import Blankslate from "../../../../components/Blankslate.astro";
+import Box from "../../../../components/Box.astro";
+import Button from "../../../../components/Button.astro";
+import Confirm from "../../../../components/Confirm.astro";
 import DataTable from "../../../../components/DataTable.astro";
+import Flash from "../../../../components/Flash.astro";
 import Label from "../../../../components/Label.astro";
 import PageHeader from "../../../../components/PageHeader.astro";
 import Who from "../../../../components/Who.astro";
 import SettingsLayout from "../../../../layouts/SettingsLayout.astro";
+import { ApiError } from "../../../../lib/api";
 import { viewerCan } from "../../../../lib/can";
-import { load } from "../../../../lib/page";
+import { load, flash } from "../../../../lib/page";
+import { PERMISSIONS, fullName, listCollaborators, listRepoTeams, parsePatterns, permissionLabel, removeCollaborator, removeRepoTeam, setCollaborator, setRepoTeam, toPermission, type Permission } from "../../../../lib/access";
+import { loadMyOrgs, loadOrgTeams } from "../../../../lib/orgs";
 
 const name = repoParam(Astro.params);
-const repo = await load(Astro, () => Astro.locals.api.repo(name));
+const { api } = Astro.locals;
+const repo = await load(Astro, () => api.repo(name));
 if (repo instanceof Response) return repo;
 if (!viewerCan(repo, "settings:write")) return Astro.rewrite("/404");
-const order: Record<string, number> = { admin: 0, maintain: 1, writer: 2, write: 2, triage: 3, reader: 4, read: 4 };
-const grants = [...repo.grants].sort((a, b) => (order[a.role] ?? 9) - (order[b.role] ?? 9) || a.name.localeCompare(b.name));
-const pushes = (role: string) => viewerCan({ role }, "contents:write");
+const manage = viewerCan(repo, "members:admin");
+const here = repoSettingsPath(name, "access");
+const withQ = (q: Record<string, string>) => `${here}?${new URLSearchParams(q)}`;
+const owner = fullName(name).split("/")[0]!;
+const ownsOrg = manage && (await loadMyOrgs(api)).some((o) => o.org === owner && o.role === "owner");
+
+let formError: string | null = null;
+let failed = "";
+let typed = { login: "", permission: "push" as Permission, patterns: "" };
+if (Astro.request.method === "POST" && manage) {
+  const form = await Astro.request.formData();
+  const action = String(form.get("action") ?? "");
+  const login = String(form.get("login") ?? "").trim();
+  const permission = toPermission(String(form.get("permission") ?? "push"));
+  const patterns = String(form.get("patterns") ?? "");
+  typed = { login, permission, patterns };
+  failed = action;
+  try {
+    if (action === "add" || action === "change") {
+      if (!login) formError = "Name the person or agent.";
+      else {
+        await setCollaborator(api, name, login, permission, parsePatterns(patterns));
+        return Astro.redirect(withQ({ done: action === "add" ? `${login} can now reach the repository as ${permissionLabel(permission)}.` : `${login} is now ${permissionLabel(permission)}.` }), 303);
+      }
+    } else if (action === "remove") {
+      await removeCollaborator(api, name, login);
+      return Astro.redirect(withQ({ done: `${login} no longer has direct access.` }), 303);
+    } else if (action === "add-team") {
+      const team = String(form.get("team") ?? "");
+      await setRepoTeam(api, name, team, permission);
+      return Astro.redirect(withQ({ done: `The ${team} team now has ${permissionLabel(permission)}.` }), 303);
+    } else if (action === "remove-team") {
+      const team = String(form.get("team") ?? "");
+      await removeRepoTeam(api, name, team);
+      return Astro.redirect(withQ({ done: `The ${team} team no longer has access.` }), 303);
+    }
+  } catch (e) {
+    if (!(e instanceof ApiError) || e.status >= 500) throw e;
+    if (action === "add" || action === "change") formError = `That didn't work: ${e.message}.`;
+    else return Astro.redirect(withQ({ failed: `That didn't work: ${e.message}.` }), 303);
+  }
+}
+
+const order: Record<Permission, number> = { admin: 0, maintain: 1, push: 2, triage: 3, pull: 4 };
+const [collaborators, teams] = await Promise.all([listCollaborators(api, name), listRepoTeams(api, name)]);
+collaborators.sort((a, b) => order[a.permission] - order[b.permission] || a.login.localeCompare(b.login));
+const orgTeams = ownsOrg ? ((await loadOrgTeams(api, owner)) ?? []).filter((t) => !teams.some((g) => g.slug === t.slug)) : [];
+
+const q = Astro.url.searchParams;
+const editing = manage ? collaborators.find((c) => c.login === (formError && failed === "change" ? typed.login : q.get("edit"))) : undefined;
+const adding = manage && !editing && (q.get("add") === "1" || (formError !== null && failed === "add"));
+const removing = manage && q.get("confirm") === "remove" ? collaborators.find((c) => c.login === q.get("login")) : undefined;
+const removingTeam = ownsOrg && q.get("confirm") === "remove-team" ? teams.find((t) => t.slug === q.get("team")) : undefined;
+const formFor = editing ?? (adding ? null : undefined);
+const values = editing && !formError ? { login: editing.login, permission: editing.permission, patterns: editing.refPatterns?.join("\n") ?? "" } : typed;
+const note = flash(Astro.url);
+const writes = (p: Permission) => order[p] <= order.push;
 ---
 <SettingsLayout title="Access" repo={{ name, detail: repo }} current="access">
-  <PageHeader title="Access" description="Administrators can do everything. Writers push, limited to the refs shown when a grant names any; readers clone, fetch and comment." />
-  {grants.length === 0 ? (
-    <Blankslate icon="people" title="Only administrators">No agent or person has been granted access to this repository.</Blankslate>
-  ) : (
-    <DataTable caption={`Identities with access to ${repo.name}`} captionHidden>
-      <thead><tr><th scope="col">Who</th><th scope="col">Kind</th><th scope="col">Role</th><th scope="col">Limited to refs</th></tr></thead>
-      <tbody>
-        {grants.map((g) => (
-          <tr>
-            <th scope="row" class="clip"><Who name={g.name} kind={g.kind} /></th>
-            <td data-label="kind" class="muted">{g.kind === "human" ? "person" : g.kind}</td>
-            <td><Label size="sm">{g.role}</Label></td>
-            <td data-label="refs">{g.refs?.length ? g.refs.map((p) => <span class="ref" title={p}>{p}</span>) : <span class="muted">{pushes(g.role) ? "any ref" : "n/a"}</span>}</td>
-          </tr>
-        ))}
-      </tbody>
-    </DataTable>
-  )}
+  <PageHeader title="Access" description="Administrators can do everything. Writers push, limited to the refs shown when a grant names any; readers clone, fetch and comment.">
+    {manage && formFor === undefined && <Button slot="actions" variant="primary" href={withQ({ add: "1" })}>Add people or agents</Button>}
+  </PageHeader>
+  <div class="stack-lg">
+    {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
+
+    {formFor !== undefined && (
+      <Box title={editing ? `Change ${editing.login}'s access` : "Add people or agents"} level={2} id="grant">
+        <form method="post" action={here} class="stack">
+          {formError && <Flash variant="danger" title="Not yet." focus>{formError}</Flash>}
+          {editing ? (
+            <input type="hidden" name="login" value={editing.login} />
+          ) : (
+            <div class="field">
+              <label for="grant-login">Login</label>
+              <input id="grant-login" name="login" type="text" required autocomplete="off" spellcheck="false" value={values.login} aria-describedby="grant-login-hint" />
+              <span class="hint" id="grant-login-hint">A person's or an agent's login.</span>
+            </div>
+          )}
+          <div class="field">
+            <label for="grant-permission">Role</label>
+            <select id="grant-permission" name="permission">
+              {PERMISSIONS.map((p) => <option value={p.key} selected={p.key === values.permission}>{p.label}: {p.hint}</option>)}
+            </select>
+          </div>
+          <div class="field">
+            <label for="grant-patterns">Limit pushes to refs</label>
+            <textarea id="grant-patterns" name="patterns" class="mono" rows="2" placeholder="refs/heads/agent/*" aria-describedby="grant-patterns-hint">{values.patterns}</textarea>
+            <span class="hint" id="grant-patterns-hint">One pattern per line, for Write and above: how an agent is kept to its own branches. Empty: every ref.</span>
+          </div>
+          <div class="row">
+            <Button type="submit" variant="primary" name="action" value={editing ? "change" : "add"}>{editing ? "Save" : "Add"}</Button>
+            <Button href={here}>Cancel</Button>
+          </div>
+        </form>
+      </Box>
+    )}
+
+    {removing && (
+      <Confirm id="remove" title={`Remove ${removing.login}?`} action={here} value="remove" confirm="Yes, remove access" cancel={here}>
+        {removing.login} loses direct access at once: git and the API alike. Access through a team, the organization or a public repository stays.
+        <input slot="fields" type="hidden" name="login" value={removing.login} />
+      </Confirm>
+    )}
+    {removingTeam && (
+      <Confirm id="remove-team" title={`Remove the ${removingTeam.name} team?`} action={here} value="remove-team" confirm="Yes, remove the team" cancel={here}>
+        Its members lose what the team gave them here at once; their other access stays.
+        <input slot="fields" type="hidden" name="team" value={removingTeam.slug} />
+      </Confirm>
+    )}
+
+    <section aria-labelledby="direct-h" class="stack-sm">
+      <h2 id="direct-h">People and agents</h2>
+      {collaborators.length === 0 ? (
+        <Blankslate icon="people" title="Only administrators" level={3}>No agent or person has been given access to this repository directly.</Blankslate>
+      ) : (
+        <DataTable caption={`People and agents with direct access to ${repo.name}`} captionHidden>
+          <thead><tr><th scope="col">Who</th><th scope="col">Role</th><th scope="col">Limited to refs</th>{manage && <th scope="col"><span class="sr-only">Actions</span></th>}</tr></thead>
+          <tbody>
+            {collaborators.map((c) => (
+              <tr>
+                <th scope="row" class="clip"><Who name={c.login} kind={c.type} showKind /></th>
+                <td data-label="role"><Label size="sm">{permissionLabel(c.permission)}</Label></td>
+                <td data-label="refs">{c.refPatterns?.length ? <>limited to {c.refPatterns.map((p) => <span class="ref" title={p}>{p}</span>)}</> : <span class="muted">{writes(c.permission) ? "any ref" : "n/a"}</span>}</td>
+                {manage && (
+                  <td class="actions">
+                    <Button size="sm" href={`${withQ({ edit: c.login })}#grant`} aria-label={`Change ${c.login}'s access`}>Change…</Button>
+                    <Button size="sm" variant="outline-danger" href={`${withQ({ confirm: "remove", login: c.login })}#remove`} aria-label={`Remove ${c.login}`}>Remove…</Button>
+                  </td>
+                )}
+              </tr>
+            ))}
+          </tbody>
+        </DataTable>
+      )}
+    </section>
+
+    {(teams.length > 0 || ownsOrg) && (
+      <section aria-labelledby="teams-h" class="stack-sm">
+        <h2 id="teams-h">Teams</h2>
+        {teams.length === 0 ? (
+          <p class="muted">No team of {owner} has been granted this repository.</p>
+        ) : (
+          <DataTable caption={`Teams with access to ${repo.name}`} captionHidden>
+            <thead><tr><th scope="col">Team</th><th scope="col">Role</th>{ownsOrg && <th scope="col"><span class="sr-only">Actions</span></th>}</tr></thead>
+            <tbody>
+              {teams.map((t) => (
+                <tr>
+                  <th scope="row">{t.name}</th>
+                  <td data-label="role"><Label size="sm">{permissionLabel(t.permission)}</Label></td>
+                  {ownsOrg && <td class="actions"><Button size="sm" variant="outline-danger" href={`${withQ({ confirm: "remove-team", team: t.slug })}#remove-team`} aria-label={`Remove the ${t.name} team`}>Remove…</Button></td>}
+                </tr>
+              ))}
+            </tbody>
+          </DataTable>
+        )}
+        {orgTeams.length > 0 && (
+          <form method="post" action={here} class="row team-add">
+            <div class="field">
+              <label for="team-slug">Team</label>
+              <select id="team-slug" name="team">{orgTeams.map((t) => <option value={t.slug}>{t.name}</option>)}</select>
+            </div>
+            <div class="field">
+              <label for="team-permission">Role</label>
+              <select id="team-permission" name="permission">{PERMISSIONS.map((p) => <option value={p.key} selected={p.key === "push"}>{p.label}</option>)}</select>
+            </div>
+            <Button type="submit" name="action" value="add-team">Add team</Button>
+          </form>
+        )}
+      </section>
+    )}
+  </div>
 </SettingsLayout>
 <style>
-  .ref + .ref { margin-left: var(--space-1); }
+  .ref { margin-left: var(--space-1); }
+  .actions { white-space: nowrap; text-align: right; }
+  .actions > :global(* + *) { margin-left: var(--space-1); }
+  .team-add { align-items: flex-end; flex-wrap: wrap; }
 </style>
