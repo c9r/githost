@@ -47,3 +47,7 @@ const at = (p: number) => (p === 1 ? tagsPath(name) : `${tagsPath(name)}?page=${
     </>
   )}
 </Layout>
+<style>
+  /* Links in the cells are at least 24px tall (WCAG target size), also on the phone cards. */
+  td :global(a), th :global(a) { display: inline-block; min-height: 1.5rem; line-height: 1.5rem; }
+</style>
