@@ -419,6 +419,31 @@ async function main() {
     eq(await git(clone, "rev-parse", "HEAD"), await git(work, "rev-parse", "HEAD"), "owner clones without .git");
   });
 
+  await check("memberships, team repositories, and deleting a repository (its name reusable, empty again)", async () => {
+    const quinn = await ok("POST", "/api/users", { body: { login: `quinn-${R}` } });
+    const ray = await ok("POST", "/api/users", { body: { login: `ray-${R}` } });
+    const org = `qorg-${R}`;
+    await ok("POST", "/api/orgs", { auth: bearer(quinn), body: { login: org } });
+    await ok("PUT", `/api/orgs/${org}/members/${ray.name}`, { auth: bearer(quinn), body: { role: "member" } });
+    eq(await ok("GET", "/api/me/orgs", { auth: bearer(ray) }), [{ org, role: "member" }], "member's orgs");
+    const made = await ok("POST", "/api/repos", { auth: bearer(quinn), body: { owner: org, name: "tmp" } });
+    const enc = encodeURIComponent(made.full_name);
+    await ok("POST", `/api/orgs/${org}/teams`, { auth: bearer(quinn), body: { name: "Ops" } });
+    await ok("PUT", `/api/repos/${enc}/teams/ops`, { auth: bearer(quinn), body: { role: "write" } });
+    eq(await ok("GET", `/api/orgs/${org}/teams/ops/repos`, { auth: bearer(ray) }), [{ repo: made.full_name, role: "write" }], "team repos");
+    const remote = `http://${quinn.name}:${encodeURIComponent(quinn.token)}@127.0.0.1:${PORT}${new URL(made.url).pathname}`;
+    await git(work, "push", "-q", remote, "HEAD:refs/heads/main");
+    eq((await call("DELETE", `/api/repos/${enc}`, { auth: bearer(ray) })).status, 403, "a reader can't delete");
+    eq((await call("DELETE", `/api/repos/${enc}`, { auth: bearer(quinn) })).status, 204, "owner deletes");
+    eq((await call("GET", `/api/repos/${enc}`, { auth: bearer(quinn) })).status, 404, "gone");
+    eq((await sh("git", ["ls-remote", remote], work)).code !== 0, true, "gone over git");
+    eq(await ok("GET", `/api/orgs/${org}/teams/ops/repos`, { auth: bearer(ray) }), [], "left the team's list");
+    await ok("POST", "/api/repos", { auth: bearer(quinn), body: { owner: org, name: "tmp" } });
+    eq(await git(work, "ls-remote", remote), "", "a new repository of that name starts empty");
+    await ok("DELETE", `/api/orgs/${org}/members/${ray.name}`, { auth: bearer(quinn) });
+    eq(await ok("GET", "/api/me/orgs", { auth: bearer(ray) }), [], "left the org");
+  });
+
   await check("fine-grained tokens: permissions, repositories, refs, revocation", async () => {
     const tess = await ok("POST", "/api/users", { body: { login: `tess-${R}` } });
     const own = await ok("POST", "/api/repos", { auth: bearer(tess), body: { owner: tess.name, name: "notes" } });
