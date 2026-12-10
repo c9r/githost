@@ -67,7 +67,7 @@ export function avatarMenu(me: Me): MenuLink[] {
     { label: "Your repositories", href: reposPath(), icon: "repo", enabled: true },
     { label: "Your organizations", href: yourOrgsPath(), icon: "organization", enabled: FEATURES.orgs },
     { label: "Notifications", href: notificationsPath(), icon: "bell", enabled: true },
-    { label: "Settings", href: settingsPath(), icon: "gear", enabled: false },
+    { label: "Settings", href: settingsPath(), icon: "gear", enabled: true },
   ];
   return all.filter((l) => l.enabled);
 }
@@ -143,7 +143,7 @@ export const FEATURES = {
  * ways. Adding a top-level page? Add it here, and tell plat-accounts to reserve it. (`-`, for
  * /-/ui, can't be a login anyway: logins start with a letter or digit.)
  */
-export const TOP_LEVEL = ["-", "404", "500", "activity", "agents", "notifications", "orgs", "pulls", "r", "repos", "reviews", "search", "seen", "signin", "signout"] as const;
+export const TOP_LEVEL = ["-", "404", "500", "activity", "agents", "notifications", "orgs", "pulls", "r", "repos", "reviews", "search", "seen", "settings", "signin", "signout"] as const;
 
 /** A profile's tabs (people and agents): Overview, Repositories, Activity. */
 export type ProfileTabKey = "overview" | "repositories" | "activity";
@@ -175,8 +175,8 @@ export interface SettingsLink {
 }
 export function userSettingsNav(): SettingsLink[] {
   const all: SettingsLink[] = [
-    { key: "profile", label: "Profile", icon: "person", href: settingsPath("profile"), enabled: false },
-    { key: "tokens", label: "Tokens", icon: "key", href: settingsPath("tokens"), enabled: false },
+    { key: "profile", label: "Profile", icon: "person", href: settingsPath("profile"), enabled: true },
+    { key: "tokens", label: "Tokens", icon: "key", href: settingsPath("tokens"), enabled: true },
     { key: "agents", label: "Agents", icon: "cpu", href: settingsPath("agents"), enabled: false },
   ];
   return all.filter((l) => l.enabled);
