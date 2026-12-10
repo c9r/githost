@@ -103,6 +103,12 @@ const current: SectionKey | null = section === "reviews" ? "pulls" : section;
         });
       }
 
+      // Rendered Markdown: a code block or table that scrolls sideways takes focus, so keyboard
+      // users can scroll it (axe scrollable-region-focusable). Engine HTML carries no tabindex.
+      for (const el of document.querySelectorAll<HTMLElement>(".markdown pre, .markdown table")) {
+        if (el.scrollWidth > el.clientWidth) el.tabIndex = 0;
+      }
+
       // Read-only values to copy select whole on focus.
       for (const i of document.querySelectorAll<HTMLInputElement>("input[data-select-all]")) i.addEventListener("focus", () => i.select());
 
