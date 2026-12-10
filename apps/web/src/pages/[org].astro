@@ -20,7 +20,7 @@ if (!o) {
   if (account && account.type !== "Organization") return Astro.redirect(profilePath(account.login), 302);
   return Astro.rewrite("/404");
 }
-const tabs = orgTabs(o.login, o.viewerRole !== null).map((t) => ({ label: t.label, href: t.href, icon: t.icon, current: t.key === "overview" }));
+const tabs = orgTabs(o.login, o.viewerRole).map((t) => ({ label: t.label, href: t.href, icon: t.icon, current: t.key === "overview" }));
 /** Repository pages route acceptance's repositories by name, the rest by owner/name. */
 const href = (fullName: string, name: string) => repoPath(fullName.startsWith("acceptance/") ? name : fullName);
 const roles = { none: "No access", read: "Read", write: "Write", admin: "Admin" } as const;
