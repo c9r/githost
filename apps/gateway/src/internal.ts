@@ -1,7 +1,7 @@
 import { type Env, json, timingSafeEqual } from "./env";
 import { importKey, validImportObject } from "./imports";
 import { ciInternal } from "./ci/internal";
-import { PART, packKey as storedPackKey, validPackKey } from "./packstore";
+import { PART, packKey as storedPackKey, sliced, validPackKey } from "./packstore";
 
 /** Search segment keys, after `search/`: `<repo>/<name>.seg`. */
 const validSegmentKey = (key: string) => /^[^/]+\/[A-Za-z0-9-]+\.seg$/.test(key);
@@ -28,7 +28,7 @@ export async function internal(req: Request, env: Env, url: URL): Promise<Respon
     if (!validImportObject(imp[1])) return new Response("not found\n", { status: 404 });
     const obj = await env.PACKS.get(importKey(imp[1]));
     if (!obj) return new Response("not found\n", { status: 404 });
-    return new Response(obj.body, { headers: { "content-length": String(obj.size), "content-type": "application/octet-stream" } });
+    return new Response(sliced(obj.body), { headers: { "content-length": String(obj.size), "content-type": "application/octet-stream" } });
   }
   const m = /^\/internal\/(packs|search)\/([^/]+\/[^/]+)(?:\/uploads(?:\/([^/]+)(?:\/(\d+|complete))?)?)?$/.exec(url.pathname);
   if (!m) return new Response("not found\n", { status: 404 });
@@ -43,7 +43,7 @@ export async function internal(req: Request, env: Env, url: URL): Promise<Respon
   if (!isUpload && req.method === "GET") {
     const obj = await env.PACKS.get(packKey(key));
     if (!obj) return new Response("not found\n", { status: 404 });
-    return new Response(obj.body, { headers: { "content-length": String(obj.size), "content-type": "application/octet-stream" } });
+    return new Response(sliced(obj.body), { headers: { "content-length": String(obj.size), "content-type": "application/octet-stream" } });
   }
   if (!isUpload && req.method === "PUT") {
     const len = sized();
