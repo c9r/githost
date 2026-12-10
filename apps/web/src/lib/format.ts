@@ -63,9 +63,9 @@ export function cloneUrl(url: string, origin: string): string {
 }
 
 // ---- URLs. Every link in the UI is built here, so moving to GitHub's scheme is one change.
-// Today's routes are what these return; the target scheme (docs/UI.md, "URLs") is in each
-// comment. `repo` is the repository's full name as the API gives it: `name` today,
-// `owner/name` once platform's namespaces land.
+// Routes, GitHub's scheme (docs/UI.md, "URLs"). `repo` is the repository's handle as the API
+// gives it: `name` for acceptance's repositories, `owner/name` for everyone else's. Its pages
+// live at `/<owner>/<repo>` (pages/[owner]/[repo]); `/r/<name>` redirects there.
 
 const seg = (s: string) => encodeURIComponent(s);
 /** Encode each path segment of an `owner/name`, keeping the slash between them. */
@@ -73,8 +73,12 @@ const repoSeg = (repo: string) => repo.split("/").map(seg).join("/");
 
 /** Target: `/` (the dashboard). */
 export const dashboardPath = () => "/";
-/** Target: `/<owner>/<repo>`. */
-export const repoPath = (repo: string) => `/r/${repoSeg(repo)}`;
+/** The built-in org that owns the acceptance repositories, whose handles are bare names. */
+export const ACCEPTANCE = "acceptance";
+/** `/<owner>/<repo>`. A bare name is acceptance's. */
+export const repoPath = (repo: string) => `/${repoSeg(repo.includes("/") ? repo : `${ACCEPTANCE}/${repo}`)}`;
+/** The repository handle a `/<owner>/<repo>/…` page is for: the API's name for it. */
+export const repoParam = (p: Record<string, string | undefined>) => (p.owner === ACCEPTANCE ? p.repo! : `${p.owner}/${p.repo}`);
 /** Target: `/<login>` (users, agents and orgs share one namespace). */
 export const profilePath = (login: string) => `/agents/${seg(login)}`;
 /** A profile's tab, GitHub-style: `?tab=repositories`, `?tab=activity` (overview has none). */
