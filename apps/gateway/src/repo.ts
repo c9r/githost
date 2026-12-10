@@ -819,76 +819,6 @@ export class Repo extends DurableObject<Env> {
   async collab(a: Actor, op: CollabOp): Promise<Result<unknown>> {
     return this.tx((db, now) => collabOp(db, a, op, now));
   }
-}
-
-export type CollabOp =
-  | { op: "createIssue"; title: string; body: string; labels: string[] | null; assignees: issues.Who[] | null; milestone: number | null }
-  | { op: "updateIssue"; n: number; patch: issues.IssuePatch }
-  | { op: "labels"; n: number; names: string[]; mode: "add" | "set" | "remove" }
-  | { op: "assignees"; n: number; who: issues.Who[]; mode: "add" | "set" | "remove" }
-  | { op: "lock"; n: number; locked: boolean; reason: string | null }
-  | { op: "comment"; n: number; body: string }
-  | { op: "editComment"; id: number; body: string }
-  | { op: "deleteComment"; id: number }
-  | { op: "react"; subject: "issue" | "comment"; id: number; content: issues.Reaction }
-  | { op: "unreact"; subject: "issue" | "comment"; id: number; reaction: number; admin: boolean }
-  | { op: "saveLabel"; old: string | null; name?: string; color?: string; description?: string | null }
-  | { op: "deleteLabel"; name: string }
-  | { op: "saveMilestone"; n: number | null; title?: string; description?: string | null; state?: "open" | "closed"; dueOn?: number | null }
-  | { op: "deleteMilestone"; n: number }
-  | { op: "openPull"; pull: pulls.Open }
-  | { op: "updatePull"; n: number; patch: issues.IssuePatch; base: string | null }
-  | { op: "review"; n: number; event: pulls.ReviewEvent; body: string; commitId: string | null; comments: pulls.LineComment[] }
-  | { op: "editReview"; n: number; id: number; body: string }
-  | { op: "dismissReview"; n: number; id: number; message: string }
-  | { op: "lineComment"; n: number; comment: pulls.LineComment }
-  | { op: "reviewers"; n: number; who: { login: string; kind: Kind }[]; remove: boolean };
-
-function collabOp(db: pulls.PullDb, a: Actor, o: CollabOp, now: number): unknown {
-  switch (o.op) {
-    case "createIssue":
-      return issues.createIssue(db, a, o, now);
-    case "updateIssue":
-      return issues.updateIssue(db, a, o.n, o.patch, now);
-    case "labels":
-      return issues.labelIssue(db, a, o.n, o.names, o.mode, now);
-    case "assignees":
-      return issues.assignIssue(db, a, o.n, o.who, o.mode, now);
-    case "lock":
-      return issues.setLock(db, a, o.n, o.locked, o.reason, now);
-    case "comment":
-      return issues.addComment(db, a, o.n, o.body, now);
-    case "editComment":
-      return issues.editComment(db, a, o.id, o.body, now);
-    case "deleteComment":
-      return issues.deleteComment(db, a, o.id, now);
-    case "react":
-      return issues.react(db, a, o.subject, o.id, o.content, now);
-    case "unreact":
-      return issues.unreact(db, a, o.subject, o.id, o.reaction, o.admin, now);
-    case "saveLabel":
-      return issues.saveLabel(db, a, o.old, o, now);
-    case "deleteLabel":
-      return issues.deleteLabel(db, a, o.name, now);
-    case "saveMilestone":
-      return issues.saveMilestone(db, a, o.n, o, now);
-    case "deleteMilestone":
-      return issues.deleteMilestone(db, a, o.n, now);
-    case "openPull":
-      return pulls.openPull(db, a, o.pull, now);
-    case "updatePull":
-      return pulls.updatePull(db, a, o.n, o.patch, o.base, now);
-    case "review":
-      return pulls.submitReview(db, a, o.n, o, now);
-    case "editReview":
-      return pulls.editReview(db, a, o.n, o.id, o.body, now);
-    case "dismissReview":
-      return pulls.dismissReview(db, a, o.n, o.id, o.message, now);
-    case "lineComment":
-      return pulls.addLineComment(db, a, o.n, o.comment, now);
-    case "reviewers":
-      return pulls.requestReviewers(db, a, o.n, o.who, o.remove, now);
-  }
 
   // ---- releases (code-releases; tables and queries in releases/store.ts) ----
 
@@ -1086,5 +1016,75 @@ function collabOp(db: pulls.PullDb, a: Actor, o: CollabOp, now: number): unknown
       return out;
     });
     await deletePacks(this.env, free);
+  }
+}
+
+export type CollabOp =
+  | { op: "createIssue"; title: string; body: string; labels: string[] | null; assignees: issues.Who[] | null; milestone: number | null }
+  | { op: "updateIssue"; n: number; patch: issues.IssuePatch }
+  | { op: "labels"; n: number; names: string[]; mode: "add" | "set" | "remove" }
+  | { op: "assignees"; n: number; who: issues.Who[]; mode: "add" | "set" | "remove" }
+  | { op: "lock"; n: number; locked: boolean; reason: string | null }
+  | { op: "comment"; n: number; body: string }
+  | { op: "editComment"; id: number; body: string }
+  | { op: "deleteComment"; id: number }
+  | { op: "react"; subject: "issue" | "comment"; id: number; content: issues.Reaction }
+  | { op: "unreact"; subject: "issue" | "comment"; id: number; reaction: number; admin: boolean }
+  | { op: "saveLabel"; old: string | null; name?: string; color?: string; description?: string | null }
+  | { op: "deleteLabel"; name: string }
+  | { op: "saveMilestone"; n: number | null; title?: string; description?: string | null; state?: "open" | "closed"; dueOn?: number | null }
+  | { op: "deleteMilestone"; n: number }
+  | { op: "openPull"; pull: pulls.Open }
+  | { op: "updatePull"; n: number; patch: issues.IssuePatch; base: string | null }
+  | { op: "review"; n: number; event: pulls.ReviewEvent; body: string; commitId: string | null; comments: pulls.LineComment[] }
+  | { op: "editReview"; n: number; id: number; body: string }
+  | { op: "dismissReview"; n: number; id: number; message: string }
+  | { op: "lineComment"; n: number; comment: pulls.LineComment }
+  | { op: "reviewers"; n: number; who: { login: string; kind: Kind }[]; remove: boolean };
+
+function collabOp(db: pulls.PullDb, a: Actor, o: CollabOp, now: number): unknown {
+  switch (o.op) {
+    case "createIssue":
+      return issues.createIssue(db, a, o, now);
+    case "updateIssue":
+      return issues.updateIssue(db, a, o.n, o.patch, now);
+    case "labels":
+      return issues.labelIssue(db, a, o.n, o.names, o.mode, now);
+    case "assignees":
+      return issues.assignIssue(db, a, o.n, o.who, o.mode, now);
+    case "lock":
+      return issues.setLock(db, a, o.n, o.locked, o.reason, now);
+    case "comment":
+      return issues.addComment(db, a, o.n, o.body, now);
+    case "editComment":
+      return issues.editComment(db, a, o.id, o.body, now);
+    case "deleteComment":
+      return issues.deleteComment(db, a, o.id, now);
+    case "react":
+      return issues.react(db, a, o.subject, o.id, o.content, now);
+    case "unreact":
+      return issues.unreact(db, a, o.subject, o.id, o.reaction, o.admin, now);
+    case "saveLabel":
+      return issues.saveLabel(db, a, o.old, o, now);
+    case "deleteLabel":
+      return issues.deleteLabel(db, a, o.name, now);
+    case "saveMilestone":
+      return issues.saveMilestone(db, a, o.n, o, now);
+    case "deleteMilestone":
+      return issues.deleteMilestone(db, a, o.n, now);
+    case "openPull":
+      return pulls.openPull(db, a, o.pull, now);
+    case "updatePull":
+      return pulls.updatePull(db, a, o.n, o.patch, o.base, now);
+    case "review":
+      return pulls.submitReview(db, a, o.n, o, now);
+    case "editReview":
+      return pulls.editReview(db, a, o.n, o.id, o.body, now);
+    case "dismissReview":
+      return pulls.dismissReview(db, a, o.n, o.id, o.message, now);
+    case "lineComment":
+      return pulls.addLineComment(db, a, o.n, o.comment, now);
+    case "reviewers":
+      return pulls.requestReviewers(db, a, o.n, o.who, o.remove, now);
   }
 }
