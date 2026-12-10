@@ -436,10 +436,15 @@ table.data td.wide {
   min-width: 0;
   max-width: 100%;
 }
-/* Long agent names wrap rather than run into the next column. */
-.who > a,
+/* Long names: a linked name ends in an ellipsis (full name in its title); a bare one (a heading) wraps. */
 .who > span:not(.mark) {
   overflow-wrap: anywhere;
+}
+.who > a {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .who .mark {
   flex-shrink: 0;
@@ -529,7 +534,45 @@ table.data td.wide {
   border: 1px solid var(--border);
   border-radius: 4px;
   padding: 0 0.35em;
-  overflow-wrap: anywhere;
+  /* One line, ellipsis past the width it's given; the full ref is in its title. */
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+}
+/* In tables and feeds, a name or ref gets a fair share of the row, never all of it. */
+table.data .who > a,
+table.data .ref,
+.event .who > a,
+.event .ref {
+  max-width: 16rem;
+}
+
+/* A run of updates to one ref, collapsed into one feed row. */
+.event details.run {
+  grid-column: 1 / -1;
+  font-size: 0.88rem;
+}
+.event details.run summary {
+  cursor: pointer;
+  color: var(--muted);
+  width: fit-content;
+}
+.run-list {
+  list-style: none;
+  margin: 0.35rem 0 0;
+  padding: 0 0 0 0.9rem;
+  border-left: 2px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+.run-list li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 0.75rem;
 }
 
 /* ---- Forms ---- */
@@ -924,6 +967,11 @@ table.code tr.note td {
   }
   .truncate {
     white-space: normal;
+  }
+  /* Keep a feed row's verb and object on the name's line. */
+  .event .who > a,
+  .event .ref {
+    max-width: 10.5rem;
   }
   /* Tables marked .cards become one card per row: every column visible, nothing off-screen. */
   .cards {
