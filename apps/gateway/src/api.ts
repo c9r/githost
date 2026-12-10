@@ -4,7 +4,9 @@ import { importRoutes } from "./imports";
 // The JSON API for people and agents: docs/API.md.
 import { type Env, json, publicOrigin, registry, repoStub, sha256Hex, timingSafeEqual, validAgentName, validRepoName } from "./env";
 import { matchesAny, normalizePattern, validPattern } from "./patterns";
-import type { Access, EventQuery, Principal, WriterSpec } from "./registry";
+import type { EventQuery, Kind, Principal, WriterSpec } from "./registry";
+import type { Action } from "./auth/actions";
+import { ACCEPTANCE_ORG, type Authorized, authorize, legacyRole } from "./auth/authorize";
 import { type Actor, type MergeMethod, type ReviewRow, reviewRef } from "./repo";
 
 const ADMIN: Principal = { name: "admin", kind: "admin", admin: true };
@@ -113,16 +115,16 @@ interface Ctx {
   env: Env;
   p: Principal;
   repo: string;
-  access: Access;
+  auth: Authorized;
   stub: ReturnType<typeof repoStub>;
   state?: Awaited<ReturnType<ReturnType<typeof repoStub>["state"]>>;
 }
 
-async function repoCtx(env: Env, p: Principal, repo: string): Promise<Ctx> {
+async function repoCtx(env: Env, req: Request, p: Principal, repo: string): Promise<Ctx> {
   if (!validRepoName(repo)) fail(404, "repository not found");
-  const access = await registry(env).access(repo, p);
-  if (!access.exists || !access.role) fail(404, "repository not found");
-  return { env, p, repo, access, stub: repoStub(env, repo) };
+  const auth = await authorize(env, req, ACCEPTANCE_ORG, repo);
+  if (!auth.can("metadata:read").ok) fail(404, "repository not found");
+  return { env, p, repo, auth, stub: repoStub(env, repo) };
 }
 
 async function state(c: Ctx) {
@@ -146,13 +148,17 @@ async function resolve(c: Ctx, ref: string | null): Promise<{ ref: string; oid: 
 }
 
 const actor = (c: Ctx): Actor => ({ repo: c.repo, name: c.p.name, kind: c.p.kind });
-const canWrite = (c: Ctx) => c.access.role === "writer" || c.access.role === "admin";
+const canWrite = (c: Ctx) => c.auth.can("contents:write").ok;
+/** Refuse with can()'s reason and hint. */
+const need = (c: Ctx, action: Action, ref?: string): void => {
+  const d = c.auth.can(action, ref);
+  if (!d.ok) fail(d.status === 401 ? 401 : d.status, d.reason, d.hint ? { hint: d.hint } : {});
+};
 
 /** Verdicts and merges: admins, or writers whose scope covers the target; never the author. */
 function canJudge(c: Ctx, r: ReviewRow): boolean {
   if (r.author === c.p.name) return false;
-  if (c.access.role === "admin") return true;
-  return c.access.role === "writer" && (!c.access.refs || matchesAny(r.target, c.access.refs));
+  return c.auth.can("pulls:review", r.target).ok;
 }
 
 interface Commit {
@@ -206,12 +212,12 @@ async function commitSubject(c: Ctx, oid: string): Promise<string | null> {
 export async function propose(
   env: Env,
   repo: string,
-  p: Principal,
+  who: { name: string; kind: Kind },
   r: { target: string; topic: string; head: string; title: string | null; description: string | null; reason: "push" | "api" },
 ) {
-  const c: Ctx = { env, p, repo, access: { exists: true, role: "writer", refs: null, protected: [] }, stub: repoStub(env, repo) };
+  const c = { env, repo, stub: repoStub(env, repo) } as Ctx;
   const title = r.title ?? (await commitSubject(c, r.head)) ?? `Review for ${r.target.replace(/^refs\/heads\//, "")}`;
-  return c.stub.propose(actor(c), { target: r.target, topic: r.topic, head: r.head, title, description: r.description, reason: r.reason });
+  return c.stub.propose({ repo, ...who }, { target: r.target, topic: r.topic, head: r.head, title, description: r.description, reason: r.reason });
 }
 
 /** A pack the engine made (a merge) and already stored in R2 under `key`. */
@@ -225,7 +231,7 @@ async function storeEnginePack(c: Ctx, pack: EnginePack, commits: string[]): Pro
 // ---- routes ----
 
 async function repoRoutes(req: Request, env: Env, url: URL, p: Principal, repo: string, rest: string[]): Promise<Response> {
-  const c = await repoCtx(env, p, repo);
+  const c = await repoCtx(env, req, p, repo);
   const q = url.searchParams;
   const m = req.method;
   const [a, b, d] = rest;
@@ -235,7 +241,8 @@ async function repoRoutes(req: Request, env: Env, url: URL, p: Principal, repo: 
     return json({
       name: repo,
       url: `${publicOrigin(env, url)}/${repo}.git`,
-      role: c.access.role,
+      role: legacyRole(c.auth.role()),
+      permission: c.auth.role(),
       defaultBranch: (await state(c)).head,
       createdAt: info.createdAt,
       protected: info.protected,
@@ -243,7 +250,7 @@ async function repoRoutes(req: Request, env: Env, url: URL, p: Principal, repo: 
     });
   }
   if (a === "grants" && b && (m === "PUT" || m === "DELETE")) {
-    if (!p.admin) fail(403, "administrators only");
+    need(c, "members:admin");
     if (m === "DELETE") {
       await registry(env).deleteGrant(repo, b);
       return new Response(null, { status: 204 });
@@ -255,18 +262,18 @@ async function repoRoutes(req: Request, env: Env, url: URL, p: Principal, repo: 
     return json({ name: b, role: v.role, refs });
   }
   if (a === "protected" && !b && m === "PUT") {
-    if (!p.admin) fail(403, "administrators only");
+    need(c, "settings:write");
     const pats = patterns((await body(req)).patterns, "patterns");
     await registry(env).setProtected(repo, pats);
     return json({ patterns: pats });
   }
   if (a === "imports") {
     if (!canWrite(c)) fail(403, "writers only");
-    return importRoutes(req, env, { repo, principal: p, access: c.access, stub: c.stub }, rest.slice(1));
+    return importRoutes(req, env, { repo, auth: c.auth, stub: c.stub }, rest.slice(1));
   }
   if (a === "refs" && !b && m === "GET") {
     const s = await state(c);
-    return json(s.refs.map((r) => ({ ...r, protected: matchesAny(r.name, c.access.protected) })));
+    return json(s.refs.map((r) => ({ ...r, protected: matchesAny(r.name, c.auth.policy!.protected) })));
   }
   if (a === "log" && !b && m === "GET") {
     const before = q.get("before");
@@ -350,7 +357,7 @@ async function repoRoutes(req: Request, env: Env, url: URL, p: Principal, repo: 
       const v = await body(req);
       const head = await resolve(c, str(v.head, "head", 1000));
       const target = normalizePattern(str(v.target, "target", 1000));
-      const { review } = await propose(env, repo, p, {
+      const { review } = await propose(env, repo, c.auth.actor, {
         target,
         topic: optStr(v.topic, "topic", 200) ?? "",
         head: head.oid,
@@ -428,7 +435,8 @@ async function merge(req: Request, c: Ctx, id: number): Promise<Response> {
   const r = await c.stub.getReview(id);
   if (!r) fail(404, "review not found");
   const rv = r!.review;
-  if (!canJudge(c, rv)) fail(403, "not permitted for this target");
+  if (rv.author === c.p.name) fail(403, "authors cannot merge their own review");
+  need(c, "pulls:merge", rv.target);
   if (rv.state !== "approved") fail(409, `review is ${rv.state}, not approved`);
   if (!(await c.stub.approvedBy(id, c.p.name))) fail(403, "approve the current revision before merging");
   const s = await state(c);

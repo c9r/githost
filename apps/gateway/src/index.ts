@@ -4,6 +4,7 @@ import { infoRefs, receivePack, uploadPack, wantsV2 } from "./git";
 import { devClock } from "./devclock";
 import { internal } from "./internal";
 import { ciV3 } from "./ci/shim";
+import { ACCEPTANCE_ORG, authorize } from "./auth/authorize";
 import { BodyTooLarge, isStrict, MAX_REQUEST_BODY } from "./limits";
 import { type BindingKind, budgeted, newBudget, runWith, SubrequestBudgetExceeded } from "./budget";
 import { searchApi } from "./search/api";
@@ -67,20 +68,6 @@ async function acceptance(req: Request, env: Env, url: URL): Promise<Response> {
   return json({ error: "not found" }, 404);
 }
 
-function basicAuth(req: Request): { name: string; token: string } | null {
-  const m = /^Basic (.+)$/i.exec(req.headers.get("authorization") ?? "");
-  if (!m) return null;
-  let decoded: string;
-  try {
-    decoded = atob(m[1]);
-  } catch {
-    return null;
-  }
-  const i = decoded.indexOf(":");
-  if (i < 0) return null;
-  return { name: decoded.slice(0, i), token: decoded.slice(i + 1) };
-}
-
 const challenge = () =>
   new Response("authentication required\n", {
     status: 401,
@@ -98,16 +85,20 @@ async function git(req: Request, env: Env, url: URL, repo: string, rest: string)
   } else {
     return new Response("not found\n", { status: 404 });
   }
-  const creds = basicAuth(req);
-  if (!creds) return challenge();
-  const auth = await registry(env).authorize(repo, creds.name, await sha256Hex(creds.token));
-  if (!auth.authenticated) return challenge();
-  if (!auth.role) return new Response(auth.repoExists ? "forbidden\n" : "repository not found\n", { status: auth.repoExists ? 403 : 404 });
+  const auth = await authorize(env, req, ACCEPTANCE_ORG, repo);
+  // Git sends credentials only when challenged, so every refusal to an anonymous or
+  // unverified caller is a challenge.
+  if (auth.badCredentials || auth.subject.type === "Anonymous") return challenge();
   const write = service === "git-receive-pack";
-  if (write && auth.role !== "writer") return new Response("forbidden: read-only access\n", { status: 403 });
+  const d = auth.can(write ? "contents:write" : "contents:read");
+  if (!d.ok) {
+    if (d.status === 401) return challenge();
+    const msg = d.status === 404 ? "repository not found" : d.reason.startsWith("forbidden") ? d.reason : `forbidden: ${d.reason}`;
+    return new Response(`${msg}${d.hint ? ` (${d.hint})` : ""}\n`, { status: d.status });
+  }
 
   if (rest === "info/refs") return infoRefs(env, repo, service, wantsV2(req));
-  if (write) return receivePack(env, repo, creds.name, req, auth.principal && auth.access ? { principal: auth.principal, access: auth.access } : undefined);
+  if (write) return receivePack(env, repo, req, auth);
   return uploadPack(env, repo, req);
 }
 

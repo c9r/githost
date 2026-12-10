@@ -9,7 +9,7 @@ import { advertise, advertiseV2, lsRefs, v2Request, PackConcat, pkt, reportStatu
 import type { PackRow } from "./repo";
 import { propose } from "./api";
 import { pushPolicy, reviewTarget } from "./policy";
-import type { Access, Principal } from "./registry";
+import type { Authorized } from "./auth/authorize";
 
 const AGENT = "agent=githost/0.1";
 const UPLOAD_CAPS = [
@@ -136,10 +136,10 @@ interface EngineReceive {
 export async function receivePack(
   env: Env,
   repo: string,
-  agent: string,
   req: Request,
-  who?: { principal: Principal; access: Access },
+  auth: Authorized,
 ): Promise<Response> {
+  const agent = auth.actor.name;
   // The body goes to the engine untouched, a native pipe: the engine parses the command list
   // (crates/wire, natively) and returns it. Reading it here would put every chunk of the pack
   // through JS: git sends large pushes chunked in small pieces, and per-chunk cost dominated.
@@ -210,7 +210,7 @@ export async function receivePack(
     else if (c.new !== ZERO_ID && c.ref.startsWith("refs/heads/") && tipInfo.get(c.new)?.kind !== "commit")
       error = "branch must point to a commit";
     else if (seen.has(c.ref)) error = "duplicate ref";
-    else if (who) error = pushPolicy(c, who.access, tipInfo.get(c.new)?.kind);
+    else error = pushPolicy(c, auth, tipInfo.get(c.new)?.kind);
     seen.add(c.ref);
     if (error) results.set(c.ref, error);
     else if (reviewTarget(c.ref)) reviews.push(c);
@@ -221,18 +221,18 @@ export async function receivePack(
     await settle();
     return respond(null, cmds.commands.map((c) => ({ ref: c.ref, error: results.get(c.ref) ?? "atomic push failed" })));
   }
-  const actor = who ? { repo, name: who.principal.name, kind: who.principal.kind } : { repo, name: agent, kind: "agent" as const };
+  const actor = { repo, ...auth.actor };
   for (const r of await stub.update(actor, updates, atomic, pack)) {
     results.set(r.ref, r.error);
     if (!r.error) kept = true;
   }
-  if (pack && !kept && reviews.length && who && !(atomic && updates.some((u) => results.get(u.ref)))) {
+  if (pack && !kept && reviews.length && !(atomic && updates.some((u) => results.get(u.ref)))) {
     // Reviews read the pushed objects; record the pack before opening them.
     await stub.addPack(pack.key, pack.objects, pack.bytes, pack.duplicates, pack.agent, pack.known, pack.commits);
     kept = true;
   }
   // Pushes to refs/for/<branch> open or update reviews; refs/for/* itself is never created.
-  if (who && !(atomic && updates.some((u) => results.get(u.ref)))) {
+  if (!(atomic && updates.some((u) => results.get(u.ref)))) {
     const opts = new Map<string, string>();
     for (const o of cmds.options ?? []) {
       const i = o.indexOf("=");
@@ -241,7 +241,7 @@ export async function receivePack(
     for (const c of reviews) {
       const t = reviewTarget(c.ref)!;
       try {
-        await propose(env, repo, who.principal, {
+        await propose(env, repo, auth.actor, {
           target: t.target,
           topic: t.topic ?? opts.get("topic") ?? "",
           head: c.new,

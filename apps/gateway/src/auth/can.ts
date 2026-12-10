@@ -1,0 +1,146 @@
+// can(): who may do what to a repository (MODEL.md §2). Pure and synchronous: no I/O. The
+// caller loads the Subject and the RepoPolicy once per request (auth/authorize.ts).
+import { matchesAny } from "../patterns";
+import { ACTIONS, type Action, type ActionRule, maxRole, rank, type Role } from "./actions";
+
+export type { Action, Role } from "./actions";
+
+export interface TokenLimits {
+  id: string;
+  /** Fine-grained permissions by GitHub name: `{contents: "write", issues: "read"}`. */
+  permissions: Record<string, "read" | "write">;
+  /** `owner/name` list (any case), or every repository the account can reach. */
+  repositories: string[] | "all";
+  expiresAt: number | null;
+  /** Ref patterns narrowing writes further (our addition), or null. */
+  refs?: string[] | null;
+}
+
+/** Who is asking, from the credential (Account DO). */
+export interface Subject {
+  id: number;
+  login: string;
+  type: "User" | "Bot" | "Anonymous";
+  siteAdmin: boolean;
+  /** A Bot's owner login. */
+  owner: string | null;
+  /** Memberships; only the repository owner's org needs to be loaded. Keyed by org login (any case). */
+  orgs: Record<string, { role: "member" | "owner"; teams: string[] }>;
+  /** null: a session or full-access credential. */
+  token: TokenLimits | null;
+}
+
+/** The repository's access table (Repo DO), plus the owner org's base role. */
+export interface RepoPolicy {
+  id: number;
+  owner: string;
+  ownerType: "User" | "Organization";
+  name: string;
+  visibility: "private" | "public";
+  /** The owner org's base role for its members (null: none, or a user-owned repo). */
+  baseRole: Role | null;
+  /** Direct grants, by login lowercased. */
+  collaborators: Record<string, { role: Role; refs: string[] | null }>;
+  /** Team grants, by team slug. */
+  teams: Record<string, Role>;
+  /** Protected ref patterns. */
+  protected: string[];
+  /** When the owner is a Bot: the Bot's owner login, who administers it (our addition). */
+  botOwner?: string | null;
+}
+
+export type Decision =
+  | { ok: true; role: Role }
+  | { ok: false; status: 401 | 403 | 404; reason: string; hint?: string };
+
+const lc = (s: string) => s.toLowerCase();
+
+function orgMembership(s: Subject, owner: string) {
+  const want = lc(owner);
+  for (const [k, v] of Object.entries(s.orgs)) if (lc(k) === want) return v;
+  return null;
+}
+
+/** The highest role from every source except the direct collaborator grant. */
+function inheritedRole(s: Subject, r: RepoPolicy): Role | null {
+  if (s.siteAdmin) return "admin";
+  if (s.type === "Anonymous") return r.visibility === "public" ? "read" : null;
+  const me = lc(s.login);
+  if (me === lc(r.owner)) return "admin";
+  if (r.botOwner && me === lc(r.botOwner)) return "admin";
+  let role: Role | null = r.visibility === "public" ? "read" : null;
+  if (r.ownerType === "Organization") {
+    const m = orgMembership(s, r.owner);
+    if (m?.role === "owner") return "admin";
+    if (m) {
+      role = maxRole(role, r.baseRole);
+      for (const t of m.teams) role = maxRole(role, r.teams[t] ?? null);
+    }
+  }
+  return role;
+}
+
+/** The subject's role on the repository: the highest of every source (MODEL.md §2), or null. */
+export function roleOf(s: Subject, r: RepoPolicy): Role | null {
+  const direct = s.type === "Anonymous" ? null : (r.collaborators[lc(s.login)]?.role ?? null);
+  return maxRole(inheritedRole(s, r), direct);
+}
+
+/**
+ * Ref pattern lists that limit the subject's writes; a ref must match every one. The
+ * collaborator grant's patterns apply unless another source already gives write without
+ * them; a token's patterns always narrow further.
+ */
+export function refScopes(s: Subject, r: RepoPolicy): string[][] {
+  const out: string[][] = [];
+  const g = s.type === "Anonymous" ? undefined : r.collaborators[lc(s.login)];
+  if (g?.refs && rank(inheritedRole(s, r)) < rank("write")) out.push(g.refs);
+  if (s.token?.refs) out.push(s.token.refs);
+  return out;
+}
+
+function tokenCoversRepo(t: TokenLimits, r: RepoPolicy): boolean {
+  if (t.repositories === "all") return true;
+  const full = lc(`${r.owner}/${r.name}`);
+  return t.repositories.some((x) => lc(x) === full);
+}
+
+const deny = (status: 401 | 403 | 404, reason: string, hint?: string): Decision => (hint ? { ok: false, status, reason, hint } : { ok: false, status, reason });
+
+/** May `s` do `action` on `r` (at `ref`, for actions that name one)? */
+export function can(s: Subject, r: RepoPolicy, action: Action, ref?: string): Decision {
+  const rule: ActionRule = ACTIONS[action];
+  if (!rule) return deny(403, `unknown action ${action}`);
+  const role = roleOf(s, r);
+  if (!role) return s.type === "Anonymous" ? deny(401, "authentication required") : deny(404, "repository not found");
+  if (s.token) {
+    if (s.token.expiresAt !== null && s.token.expiresAt <= Date.now()) return deny(401, "token expired");
+    if (!tokenCoversRepo(s.token, r)) return deny(404, "repository not found", "this token is not granted this repository");
+    for (const [perm, level] of rule.token) {
+      const have = s.token.permissions[perm];
+      if (!have || (level === "write" && have !== "write"))
+        return deny(403, `token lacks ${perm}:${level}`, `create a token with ${perm}: ${level} for ${r.owner}/${r.name}`);
+    }
+  }
+  if (rank(role) < rank(rule.min)) {
+    const ro = rank(role) < rank("write") && rank(rule.min) >= rank("write");
+    return deny(403, ro ? "forbidden: read-only access" : `${action} needs the ${rule.min} role (you have ${role})`, ro ? "open a review or ask an admin for write access" : undefined);
+  }
+  if (!rule.ref) return { ok: true, role };
+  // Without a ref this is the coarse check (may the subject do it to some ref?); callers
+  // check each ref they touch again.
+  if (ref === undefined) return { ok: true, role };
+  if (rule.ref === "write") {
+    // Review refs: any writer may propose a change to any branch (policy.ts validates the ref).
+    if (ref.startsWith("refs/for/")) return { ok: true, role };
+    if (ref.startsWith("refs/reviews/")) return deny(403, "refs/reviews/* is managed by the server");
+  }
+  const outside = refScopes(s, r).find((scope) => !matchesAny(ref, scope));
+  if (outside)
+    return deny(403, "not permitted: outside this agent's ref scope", `push to ${outside.join(" or ")}, or open a review (git push origin HEAD:refs/for/<branch>)`);
+  if (rule.ref === "write" && matchesAny(ref, r.protected)) {
+    const short = ref.replace(/^refs\/heads\//, "");
+    return deny(403, `protected: merge a review instead (git push origin HEAD:refs/for/${short})`, `git push origin HEAD:refs/for/${short}`);
+  }
+  return { ok: true, role };
+}

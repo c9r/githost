@@ -18,7 +18,7 @@ import { engineFetch } from "./budget";
 import { type Env, json } from "./env";
 import { deletePacks, PART } from "./packstore";
 import { pushPolicy, reviewTarget } from "./policy";
-import type { Access, Principal } from "./registry";
+import type { Authorized } from "./auth/authorize";
 import type { repoStub } from "./env";
 import type { Update } from "./repo";
 import { validRefName, ZERO_ID } from "./wire";
@@ -28,7 +28,7 @@ export const importKey = (object: string) => `tmp/imports/${object}`;
 /** `<repo>/<uuid>`, as /internal/imports/<object> takes it. */
 export const validImportObject = (o: string) => /^[^/]+\/[0-9a-f-]{36}$/.test(o);
 
-type Who = { repo: string; principal: Principal; access: Access; stub: ReturnType<typeof repoStub> };
+type Who = { repo: string; auth: Authorized; stub: ReturnType<typeof repoStub> };
 
 const err = (status: number, error: string) => json({ error }, status);
 const HEX40 = /^[0-9a-f]{40}$/;
@@ -122,7 +122,7 @@ export async function importRoutes(req: Request, env: Env, who: Who, rest: strin
       else if (reviewTarget(u.ref)) e = "imports update refs directly; push to refs/for/* for review";
       else if (u.ref.startsWith("refs/heads/") && tipInfo.get(u.new)?.kind !== "commit") e = "branch must point to a commit";
       else if (seen.has(u.ref)) e = "duplicate ref";
-      else e = pushPolicy(u, who.access, tipInfo.get(u.new)?.kind);
+      else e = pushPolicy(u, who.auth, tipInfo.get(u.new)?.kind);
       seen.add(u.ref);
       if (e) errors.set(u.ref, e);
     }
@@ -134,7 +134,7 @@ export async function importRoutes(req: Request, env: Env, who: Who, rest: strin
           objects: checked.objects,
           bytes: checked.bytes,
           duplicates: checked.duplicates ?? 1,
-          agent: who.principal.name,
+          agent: who.auth.actor.name,
           known: state.packs,
           commits: checked.commits ?? [],
         }
@@ -144,7 +144,7 @@ export async function importRoutes(req: Request, env: Env, who: Who, rest: strin
       results = wanted.map((u) => ({ ref: u.ref, error: errors.get(u.ref) ?? "import refused" }));
     } else {
       const updates: Update[] = wanted.map((u) => ({ ...u, peeled: tipInfo.get(u.new)?.peeled ?? null }));
-      const actor = { repo: who.repo, name: who.principal.name, kind: who.principal.kind };
+      const actor = { repo: who.repo, ...who.auth.actor };
       results = await who.stub.update(actor, updates, true, pack);
     }
     const kept = !!pack && results.some((r) => !r.error);
