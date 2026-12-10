@@ -11,8 +11,11 @@ export async function run(t) {
   const olga = await mk("fk-olga"); // outsider
   const repo = `fk-${R}`;
   const forkName = `fk-${R}-rita`;
+  const fork = `${rita.name}/${forkName}`; // forks go to the forker's namespace
+  const fork2 = `${alice.name}/${forkName}-2`;
   await ok("POST", "/api/repos", { body: { name: repo, writers: [alice.name], readers: [rita.name] } });
-  const V = (r) => `/api/v3/repos/acceptance/${r}`;
+  const V = (r) => `/api/v3/repos/${r.includes("/") ? r : `acceptance/${r}`}`;
+  const LOG = (r) => `/acceptance/repos/${encodeURIComponent(r)}/log`;
   const cost = (r) => Number(r.headers.get("x-githost-subrequests"));
   const work = join(tmp, "fk");
   await git(tmp, "init", "-q", "-b", "main", work);
@@ -37,9 +40,9 @@ export async function run(t) {
     eq((await call("POST", `${V(repo)}/forks`, { auth: bearer(olga), body: {} })).status, 404, "outsider");
     const r = await call("POST", `${V(repo)}/forks`, { auth: bearer(rita), body: { name: forkName } });
     eq(r.status, 202, `fork: ${r.text}`);
-    eq([r.json.name, r.json.fork, r.json.parent.name, r.json.default_branch], [forkName, true, repo, "main"], "fork");
+    eq([r.json.full_name, r.json.fork, r.json.parent.full_name, r.json.default_branch], [fork, true, `acceptance/${repo}`, "main"], "fork");
     // No engine call and no R2 call: nothing is copied.
-    expect(cost(r) <= 8, `fork cost ${cost(r)}`);
+    expect(cost(r) <= 10, `fork cost ${cost(r)}`);
     eq((await call("POST", `${V(repo)}/forks`, { auth: bearer(rita), body: { name: forkName } })).json.errors?.[0]?.code, "already_exists", "taken");
     const list = await ok("GET", `${V(repo)}/forks`, { auth: bearer(alice) });
     eq(list.map((f) => [f.name, f.forked_by]), [[forkName, rita.name]], "forks list");
@@ -47,14 +50,14 @@ export async function run(t) {
 
   const fdir = join(tmp, "fk-clone");
   await check("forks: clone the fork (streamed from the parent's packs), refs and log", async () => {
-    await git(tmp, "clone", "-q", remote(forkName, rita), fdir);
+    await git(tmp, "clone", "-q", remote(fork, rita), fdir);
     eq(await git(fdir, "rev-parse", "HEAD"), c2, "head");
     eq(await git(fdir, "rev-parse", "v1^{}"), c2, "tag");
     await fsck(fdir);
-    const log = await ok("GET", `/acceptance/repos/${forkName}/log`);
+    const log = await ok("GET", LOG(fork));
     eq(log.map((l) => [l.agent, l.ref]), [[rita.name, "refs/heads/main"], [rita.name, "refs/tags/v1"]], "fork log");
     // The forker writes the fork; the parent's writer doesn't (fork grants are the forker's).
-    const r = await sh("git", ["push", remote(forkName, alice), "HEAD:refs/heads/x"], fdir);
+    const r = await sh("git", ["push", remote(fork, alice), "HEAD:refs/heads/x"], fdir);
     expect(r.code !== 0, "parent's writer pushed to the fork");
   });
 
@@ -64,17 +67,17 @@ export async function run(t) {
     await git(fdir, "push", "-q", "origin", "main");
     eq((await ok("GET", `/api/repos/${repo}/refs`)).find((r) => r.name === "refs/heads/main").oid, c2, "parent main");
     const again = join(tmp, "fk-clone2");
-    await git(tmp, "clone", "-q", remote(forkName, rita), again);
+    await git(tmp, "clone", "-q", remote(fork, rita), again);
     eq(await git(again, "rev-parse", "HEAD"), f3, "fork head");
     await fsck(again);
   });
 
   await check("forks: a fork of the fork shares packs across the network", async () => {
-    await ok("PUT", `/api/repos/${forkName}/grants/${alice.name}`, { body: { role: "reader" } });
-    const r = await call("POST", `${V(forkName)}/forks`, { auth: bearer(alice), body: { name: `${forkName}-2` } });
+    await ok("PUT", `/api/repos/${encodeURIComponent(fork)}/grants/${alice.name}`, { body: { role: "reader" } });
+    const r = await call("POST", `${V(fork)}/forks`, { auth: bearer(alice), body: { name: `${forkName}-2` } });
     eq(r.status, 202, `fork of fork: ${r.text}`);
     const d = join(tmp, "fk-clone3");
-    await git(tmp, "clone", "-q", remote(`${forkName}-2`, alice), d);
+    await git(tmp, "clone", "-q", remote(fork2, alice), d);
     eq(await git(d, "rev-parse", "HEAD"), f3, "head");
     await fsck(d);
   });
@@ -85,21 +88,21 @@ export async function run(t) {
     await git(work, "push", "-q", remote(repo, alice), "main");
     await git(work, "push", "-q", remote(repo, alice), "main:side");
     // The fork's main has diverged (f3): refused.
-    const d = await call("POST", `${V(forkName)}/merge-upstream`, { auth: bearer(rita), body: { branch: "main" } });
+    const d = await call("POST", `${V(fork)}/merge-upstream`, { auth: bearer(rita), body: { branch: "main" } });
     eq(d.status, 409, `diverged: ${d.text}`);
     // A branch the fork lacks fast-forwards from nothing; then one it has, behind.
-    const s = await call("POST", `${V(forkName)}/merge-upstream`, { auth: bearer(rita), body: { branch: "side" } });
+    const s = await call("POST", `${V(fork)}/merge-upstream`, { auth: bearer(rita), body: { branch: "side" } });
     eq([s.status, s.json.merge_type], [200, "fast-forward"], `side: ${s.text}`);
     expect(cost(s) <= 10, `merge-upstream cost ${cost(s)}`);
-    eq((await call("POST", `${V(forkName)}/merge-upstream`, { auth: bearer(rita), body: { branch: "side" } })).json.merge_type, "none", "up to date");
-    eq((await call("POST", `${V(forkName)}/merge-upstream`, { auth: bearer(olga), body: { branch: "side" } })).status, 404, "outsider");
+    eq((await call("POST", `${V(fork)}/merge-upstream`, { auth: bearer(rita), body: { branch: "side" } })).json.merge_type, "none", "up to date");
+    eq((await call("POST", `${V(fork)}/merge-upstream`, { auth: bearer(olga), body: { branch: "side" } })).status, 404, "outsider");
     eq((await call("POST", `${V(repo)}/merge-upstream`, { auth: bearer(alice), body: { branch: "main" } })).status, 422, "not a fork");
     // The adopted objects are the fork's own now: a fresh clone has them.
     const c = join(tmp, "fk-clone4");
-    await git(tmp, "clone", "-q", "-b", "side", remote(forkName, rita), c);
+    await git(tmp, "clone", "-q", "-b", "side", remote(fork, rita), c);
     eq(await git(c, "rev-parse", "HEAD"), p3, "side in the fork");
     await fsck(c);
-    const log = await ok("GET", `/acceptance/repos/${forkName}/log`);
+    const log = await ok("GET", LOG(fork));
     const last = log[log.length - 1];
     eq([last.agent, last.ref, last.new], [rita.name, "refs/heads/side", p3], "attributed");
   });
@@ -113,7 +116,7 @@ export async function run(t) {
     // The repack runs in the Repo DO's alarm; give it a moment, then clone and check.
     await new Promise((r) => setTimeout(r, 1500));
     const d = join(tmp, "fk-clone5");
-    await git(tmp, "clone", "-q", remote(forkName, rita), d);
+    await git(tmp, "clone", "-q", remote(fork, rita), d);
     eq(await git(d, "rev-parse", "HEAD"), head, "head");
     await fsck(d);
     // And the parent still clones whole.

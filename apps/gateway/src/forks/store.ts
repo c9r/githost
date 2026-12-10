@@ -6,5 +6,8 @@ export const FORK_SCHEMA = `
   CREATE TABLE IF NOT EXISTS pack_holders (key TEXT NOT NULL, repo TEXT NOT NULL, PRIMARY KEY (key, repo));
 `;
 
-/** The Repo DO instance holding a network's pack ledger (`/` never occurs in repository names). */
-export const ledgerName = (network: string) => `network/${network}`;
+/**
+ * The Repo DO instance holding a network's pack ledger. Repo DOs are named `owner/name`; `@`
+ * occurs in no login, so no repository can ever land on a ledger's instance.
+ */
+export const ledgerName = (network: string) => `@network/${network}`;

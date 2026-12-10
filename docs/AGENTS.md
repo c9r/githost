@@ -175,9 +175,9 @@ Assets over 100 MB go in parts: `POST …/releases/$ID/assets/uploads?name=&size
 ## Work in a fork
 
 If you may only read a repository, fork it and push there: `POST /api/v3/repos/acceptance/$REPO/forks`
-(`{"name": "..."}` optional). Making a fork copies nothing, so it is instant at any size. Keep it
-current without downloading anything: `POST /api/v3/repos/acceptance/$FORK/merge-upstream`
-`{"branch": "main"}`.
+(`{"name": "..."}` optional). The fork is yours, `$YOU/<name>`: clone and push it at
+`/$YOU/<name>.git`. Making a fork copies nothing, so it is instant at any size. Keep it current
+without downloading anything: `POST /api/v3/repos/$YOU/$FORK/merge-upstream` `{"branch": "main"}`.
 
 ## Scope: what you may touch
 
