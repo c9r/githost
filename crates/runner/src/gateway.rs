@@ -223,6 +223,33 @@ struct ArtifactList {
     artifacts: Vec<ArtifactInfo>,
 }
 
+/// The cache entry a lookup found (`POST /internal/ci/caches/<repo>/<jobId>/lookup`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CacheHit {
+    pub id: u64,
+    pub key: String,
+    pub scope: String,
+    pub size: u64,
+    /// The primary key matched exactly (not a restore key's prefix).
+    pub exact: bool,
+}
+
+#[derive(Debug, Deserialize)]
+struct CacheLookup {
+    hit: Option<CacheHit>,
+}
+
+/// A reserved cache entry (`POST /internal/ci/caches/<repo>/<jobId>`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CacheReserved {
+    pub cache_id: u64,
+    pub scope: String,
+    pub upload_id: String,
+    pub part_size: u64,
+}
+
 /// What the runner needs from the gateway. HTTP in production; tests may substitute.
 pub trait Gateway: Send + Sync {
     fn artifact_create(&self, repo: &str, job_id: u64, a: &ArtifactCreate) -> Res<ArtifactCreated>;
@@ -233,6 +260,15 @@ pub trait Gateway: Send + Sync {
     fn artifacts(&self, repo: &str, run_id: u64) -> Res<Vec<ArtifactInfo>>;
     /// Stream artifact `id`'s zip into `dest`.
     fn artifact_download(&self, repo: &str, id: u64, dest: &std::path::Path) -> Res<u64>;
+    /// actions/cache: the entry `keys` (primary, then restore-key prefixes) find for this job.
+    fn cache_lookup(&self, repo: &str, job_id: u64, keys: &[String], version: &str) -> Res<Option<CacheHit>>;
+    /// Stream cache entry `id`'s archive into `dest`.
+    fn cache_download(&self, repo: &str, job_id: u64, id: u64, dest: &std::path::Path) -> Res<u64>;
+    /// Reserve an entry of `size` bytes in this job's own scope (refused: the gateway's reason).
+    fn cache_reserve(&self, repo: &str, job_id: u64, key: &str, version: &str, size: u64) -> Res<CacheReserved>;
+    fn cache_part(&self, repo: &str, job_id: u64, id: u64, upload_id: &str, part: u32, bytes: &[u8]) -> Res<UploadedPart>;
+    fn cache_complete(&self, repo: &str, job_id: u64, id: u64, upload_id: &str, parts: &[UploadedPart]) -> Res<()>;
+    fn cache_abort(&self, repo: &str, job_id: u64, id: u64, upload_id: &str) -> Res<()>;
     /// Store job `job_id`'s step summary (markdown, already masked, ≤ 1 MiB).
     fn summary(&self, repo: &str, job_id: u64, markdown: &[u8]) -> Res<()>;
     /// Hold (with `req`) or ask again about (without) a concurrency group for run or job `id`;
@@ -392,6 +428,69 @@ impl Gateway for Http {
             self.agent.post(&url).header("x-githost-secret", &self.secret).send_json(&body)?.body_mut().read_json::<ConcurrencyState>()
         })?;
         Ok(s.state)
+    }
+
+    fn cache_lookup(&self, repo: &str, job_id: u64, keys: &[String], version: &str) -> Res<Option<CacheHit>> {
+        let url = format!("{}/internal/ci/caches/{repo}/{job_id}/lookup", self.base);
+        let body = serde_json::json!({"keys": keys, "version": version});
+        let l: CacheLookup = self.retry("looking up the cache", || {
+            self.agent.post(&url).header("x-githost-secret", &self.secret).send_json(&body)?.body_mut().read_json::<CacheLookup>()
+        })?;
+        Ok(l.hit)
+    }
+
+    fn cache_download(&self, repo: &str, job_id: u64, id: u64, dest: &std::path::Path) -> Res<u64> {
+        let url = format!("{}/internal/ci/caches/{repo}/{job_id}/{id}", self.base);
+        self.retry("downloading the cache", || {
+            let resp = self.agent.get(&url).header("x-githost-secret", &self.secret).call()?;
+            let mut f = std::fs::File::create(dest).map_err(ureq::Error::Io)?;
+            std::io::copy(&mut resp.into_body().into_reader(), &mut f).map_err(ureq::Error::Io)
+        })
+    }
+
+    fn cache_reserve(&self, repo: &str, job_id: u64, key: &str, version: &str, size: u64) -> Res<CacheReserved> {
+        let url = format!("{}/internal/ci/caches/{repo}/{job_id}", self.base);
+        let body = serde_json::json!({"key": key, "version": version, "size": size});
+        let mut resp = self
+            .agent
+            .post(&url)
+            .config()
+            .http_status_as_error(false)
+            .build()
+            .header("x-githost-secret", &self.secret)
+            .send_json(&body)
+            .map_err(|e| format!("reserving the cache entry: {e}"))?;
+        if resp.status().is_success() {
+            return Ok(resp.body_mut().read_json::<CacheReserved>()?);
+        }
+        let msg = resp.body_mut().read_json::<serde_json::Value>().ok().and_then(|v| v["error"].as_str().map(str::to_string));
+        Err(format!("the gateway refused the cache entry ({}): {}", resp.status().as_u16(), msg.unwrap_or_default()).into())
+    }
+
+    fn cache_part(&self, repo: &str, job_id: u64, id: u64, upload_id: &str, part: u32, bytes: &[u8]) -> Res<UploadedPart> {
+        let url = format!("{}/internal/ci/caches/{repo}/{job_id}/{id}/parts/{part}", self.base);
+        self.retry("uploading a cache part", || {
+            self.agent
+                .put(&url)
+                .header("x-githost-secret", &self.secret)
+                .header("x-githost-upload-id", upload_id)
+                .header("content-type", "application/octet-stream")
+                .send(bytes)?
+                .body_mut()
+                .read_json::<UploadedPart>()
+        })
+    }
+
+    fn cache_complete(&self, repo: &str, job_id: u64, id: u64, upload_id: &str, parts: &[UploadedPart]) -> Res<()> {
+        let url = format!("{}/internal/ci/caches/{repo}/{job_id}/{id}/complete", self.base);
+        let body = serde_json::json!({"uploadId": upload_id, "parts": parts});
+        self.retry("completing the cache entry", || self.agent.post(&url).header("x-githost-secret", &self.secret).send_json(&body).map(|_| ()))
+    }
+
+    fn cache_abort(&self, repo: &str, job_id: u64, id: u64, upload_id: &str) -> Res<()> {
+        let url = format!("{}/internal/ci/caches/{repo}/{job_id}/{id}/abort", self.base);
+        let body = serde_json::json!({"uploadId": upload_id});
+        self.retry("abandoning the cache entry", || self.agent.post(&url).header("x-githost-secret", &self.secret).send_json(&body).map(|_| ()))
     }
 
     fn summary(&self, repo: &str, job_id: u64, markdown: &[u8]) -> Res<()> {

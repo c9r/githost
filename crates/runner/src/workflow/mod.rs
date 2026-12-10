@@ -897,6 +897,10 @@ pub enum Builtin {
     Checkout,
     Upload,
     Download,
+    /// actions/cache: restore now, save after the job if it succeeds.
+    Cache,
+    CacheRestore,
+    CacheSave,
 }
 
 pub fn builtin(action: &str) -> Option<Builtin> {
@@ -905,6 +909,9 @@ pub fn builtin(action: &str) -> Option<Builtin> {
         "actions/checkout" => Some(Builtin::Checkout),
         "actions/upload-artifact" => Some(Builtin::Upload),
         "actions/download-artifact" => Some(Builtin::Download),
+        "actions/cache" => Some(Builtin::Cache),
+        "actions/cache/restore" => Some(Builtin::CacheRestore),
+        "actions/cache/save" => Some(Builtin::CacheSave),
         _ => None,
     }
 }
