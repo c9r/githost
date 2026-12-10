@@ -1084,6 +1084,25 @@ collaborator. Ours: `role_name` (the five-role name) and `protected_refs` (patte
 `metadata:read`; 404 otherwise. Subrequests: 3 (the Repo DO twice and the owner's Registry
 id, in parallel), plus `authorize()`'s.
 
+### Repository administration
+
+The router checks each route's action with `can()` first: `metadata:read` for the reads, and
+`members:admin` (repository admins) for the changes. Anyone who can't read the repository gets
+404. Changes go through the Repo DO with the caller as the actor, so its `member` and
+`repository` events reach the index and webhooks.
+
+| Endpoint | Needs | Answer |
+|---|---|---|
+| `PATCH /api/v3/repos/:owner/:repo` `{private?, visibility?}` | `members:admin` | the repository. Renaming and other fields: 422. `acceptance` repositories stay private. 4 subrequests. |
+| `DELETE /api/v3/repos/:owner/:repo` | `members:admin` | 204: the repository, its packs and its index entries go. 403 for `acceptance` repositories. 503 with `Retry-After` while its events are still being sent. |
+| `GET /api/v3/repos/:owner/:repo/collaborators` | `metadata:read` | direct collaborators, by login (at most 500), with `permissions`, `role_name` and our `ref_patterns`. 2 subrequests. |
+| `GET /api/v3/repos/:owner/:repo/collaborators/:username` | `metadata:read` | 204 if they can read the repository from any source, else 404. 3 subrequests. |
+| `GET /api/v3/repos/:owner/:repo/collaborators/:username/permission` | `metadata:read` | `{permission: "admin"\|"write"\|"read"\|"none", role_name, user}`: their role from every source (`roleOf()`): direct, owner, org owner, base role, teams, public. 3 subrequests. |
+| `PUT /api/v3/repos/:owner/:repo/collaborators/:username` `{permission?, ref_patterns?}` | `members:admin` | 201 with GitHub's invitation shape (`accepted: true`: added at once) when new; 204 when changed. `permission` defaults to `push`. Ours: `ref_patterns` (a list, or null for every ref) limits their writes to matching refs. 2 subrequests. |
+| `DELETE /api/v3/repos/:owner/:repo/collaborators/:username` | `members:admin` | 204. 1 subrequest. |
+| `GET /api/v3/repos/:owner/:repo/teams` | `metadata:read` | the teams granted it: `{id, slug, name, permission, role_name, permissions, ...}`. 4 subrequests. |
+| `GET /api/v3/repos/:owner/:repo/events` | `metadata:read` | GitHub's events, newest first, at most 300: `PushEvent`, `CreateEvent`, `DeleteEvent`, and `<Type>Event` for the rest (`PullRequestEvent`, `IssuesEvent`, `ReleaseEvent`, `WorkflowRunEvent`, ...). Ours: `githost`, the feed row as `/api/events` has it. 2 subrequests. |
+
 ## Code search (`/api/v3`, GitHub's shapes)
 
 Code search follows GitHub's REST API, not the conventions above: it lives under `/api/v3`
