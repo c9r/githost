@@ -1352,6 +1352,37 @@ async function codeReads({ alice, rita, olga }) {
     eq(Object.values((await ok("GET", `${A}/blame?ref=main&path=a.txt`, as)).commits).every((c) => c.account === null), true, "blame: no account");
     eq((await call("GET", `${A}/branches`, { auth: bearer(olga) })).status, 404, "outsider branches");
   });
+  await check("v3 code reads revalidate: 304 for If-None-Match without the engine, a new ETag once the ref moves", async () => {
+    const reval = async (path, headers = {}) => {
+      const a = await call("GET", path, { ...as, headers });
+      eq(a.status, 200, `${path} first`);
+      const etag = a.headers.get("etag");
+      expect(etag, `${path}: ETag`);
+      const b = await call("GET", path, { ...as, headers: { ...headers, "if-none-match": etag } });
+      eq(b.status, 304, `${path} revalidated`);
+      expect(sub(b) < sub(a), `${path}: 304 costs ${sub(b)}, the 200 ${sub(a)}`);
+      return etag;
+    };
+    const tree = await ok("GET", `${V}/git/trees/main`, as);
+    const blob = tree.tree.find((e) => e.path === "a.txt").sha;
+    for (const p of [`${V}/contents/a.txt?ref=main`, `${V}/git/trees/main`, `${V}/git/trees/${tree.sha}`, `${V}/git/blobs/${blob}`, `${V}/commits/main`, `${V}/compare/feat...main`, `${V}/readme?ref=docs`]) await reval(p);
+    // By sha: auth only (no Repo state).
+    const bt = await call("GET", `${V}/git/blobs/${blob}`, as);
+    eq((await call("GET", `${V}/git/blobs/${blob}`, { ...as, headers: { "if-none-match": bt.headers.get("etag") } })).headers.get("x-githost-subrequests"), String(sub(bt) - 2), "blob 304: auth only");
+    // The Accept header is part of the version: raw and JSON don't share a validator.
+    const json = await reval(`${V}/contents/a.txt?ref=main`);
+    const raw = await call("GET", `${V}/contents/a.txt?ref=main`, { ...as, headers: { accept: "application/vnd.github.raw+json", "if-none-match": json } });
+    eq(raw.status, 200, "raw with the JSON ETag");
+    // Another reader gets their own validator.
+    eq((await call("GET", `${V}/contents/a.txt?ref=main`, { auth: bearer(alice), headers: { "if-none-match": json } })).status, 200, "another caller");
+    // The ref moves: the old ETag no longer matches.
+    put("a.txt", "moved\n");
+    await commit("c6 moves main");
+    await git(w, "push", "-q", remote(R, alice), "main");
+    const moved = await call("GET", `${V}/contents/a.txt?ref=main`, { ...as, headers: { "if-none-match": json } });
+    eq(moved.status, 200, "after a push");
+    expect(moved.headers.get("etag") && moved.headers.get("etag") !== json, "a new ETag");
+  });
 }
 
 main().catch((e) => {
