@@ -219,6 +219,13 @@ export async function collab(t) {
     const ch = await ok("POST", api(`/pulls/${n}/reviews`), { auth: bearer(walt), body: { event: "REQUEST_CHANGES", body: "rename" } });
     eq(ch.state, "CHANGES_REQUESTED", "changes requested");
     eq((await ok("GET", api(`/pulls/${n}`), { auth: bearer(rita) })).waiting_on, { kind: "author", logins: [alice.name] }, "waiting on author");
+    // The author answers in words: it's the reviewers' turn again, even with changes requested.
+    await new Promise((res) => setTimeout(res, 5));
+    await ok("POST", api(`/issues/${n}/comments`), { auth: bearer(alice), body: { body: "the name is right; see the spec" } });
+    eq((await ok("GET", api(`/pulls/${n}`), { auth: bearer(rita) })).waiting_on, { kind: "reviewers", logins: [walt.name] }, "author replied");
+    await new Promise((res) => setTimeout(res, 5));
+    await ok("POST", api(`/issues/${n}/comments`), { auth: bearer(walt), body: { body: "fair" } });
+    eq((await ok("GET", api(`/pulls/${n}`), { auth: bearer(rita) })).waiting_on.kind, "author", "reviewer spoke last");
     const dis = await ok("PUT", api(`/pulls/${n}/reviews/${ch.id}/dismissals`), { auth: bearer(walt), body: { message: "fine" } });
     eq(dis.state, "DISMISSED", "dismissed");
     const ap = await ok("POST", api(`/pulls/${n}/reviews`), { auth: bearer(walt), body: { event: "APPROVE", commit_id: pr.head.sha } });

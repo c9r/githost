@@ -185,11 +185,14 @@ opens a new one.
 "unknown", "conflicts": [path]|null, "mergedOid": oid|null, "mergedBy": name|null, "createdAt",
 "updatedAt", "waitingOn": {"kind", "logins"}|null}`
 
-`waitingOn` says who must act next: `author` (changes requested, a conflict, or a reviewer
-commented or reviewed since the last push), `reviewers` (a push followed the last review, or no
-review yet; `logins` are the requested reviewers, else earlier reviewers), `merger` (approved
-and not known to conflict; `logins` are the approvers, who may merge), `nobody` (merged or
-closed). It is stored with the review, so `GET /api/reviews` carries it too.
+`waitingOn` says who must act next, by turn-taking: whoever spoke last waits for the other side.
+The author speaks by pushing or commenting; anyone else by commenting or reviewing. So:
+`merger` when approved and not known to conflict (`logins` are the approvers, who may merge);
+`author` on a conflict, or when someone else commented or reviewed after the author's last push
+or comment (including a change request); `reviewers` when the author pushed or replied after
+that (even if changes are still requested, since agents often answer in words) or nobody has
+spoken yet, with `logins` the reviewers who spoke in that last round plus anyone whose review is
+requested; `nobody` when merged or closed. It is stored with the review, so `GET /api/reviews` carries it too.
 
 ### `GET /api/repos/:repo/reviews?state=open&limit=50&before=<id>`
 Newest first. `state` optional (one value or comma-separated).
