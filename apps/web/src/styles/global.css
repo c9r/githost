@@ -887,19 +887,22 @@ table.code tr.note td {
   .whoami .kind {
     display: none;
   }
-  /* The main nav takes its own row and scrolls sideways rather than wrapping into three. */
+  /* The main nav takes its own row, and all five sections fit in it: nothing hides off-screen. */
   .mainnav {
     order: 3;
     flex-basis: 100%;
-    overflow-x: auto;
-    margin: 0 -1rem;
-    padding: 0 0.6rem;
-    scrollbar-width: none;
-    /* A fade on the right says there's more to scroll to; the padding lets the last item clear it. */
-    mask-image: linear-gradient(to right, #000 calc(100% - 2.5rem), transparent);
+    margin: 0 -0.5rem;
   }
   .mainnav ul {
-    padding-right: 2.5rem;
+    justify-content: space-between;
+    gap: 0;
+  }
+  .mainnav a {
+    padding: 0.45rem 0.4rem;
+    font-size: 0.875rem;
+    min-height: 44px;
+    display: inline-flex;
+    align-items: center;
   }
   .mainnav ul,
   .tabs ul {
