@@ -95,6 +95,8 @@ export interface Pull {
   merged: boolean;
   mergeable: boolean | null;
   mergeable_state: "clean" | "dirty" | "draft" | "blocked" | "behind" | "unstable" | "unknown";
+  /** The head's checks, required ones first in `failing` (list items and GET pull). */
+  checks?: { state: "failing" | "pending" | "passing"; failing: { name: string; required: boolean; url: string | null }[] } | null;
   /** What stands between it and its merge under the base's protection rule, in order (open pulls only). */
   merge_blockers?: Blocker[];
   merged_at: string | null;

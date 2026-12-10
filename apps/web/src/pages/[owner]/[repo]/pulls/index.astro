@@ -43,7 +43,12 @@ const at = (s: string, page?: number) => repoPullsPath(name, { state: s === "ope
 const waits = (p: Pull) => {
   const w = p.waiting_on;
   if (p.state !== "open" || !w || w.kind === "nobody") return null;
-  if (w.kind === "author") return { text: `Waiting on ${p.user.login}`, attention: true };
+  if (w.kind === "author") {
+    // Why: a failing required check names itself (linked to its run); else it's the author's move.
+    const f = p.checks?.failing.find((c) => c.required);
+    const url = f?.url && (f.url.startsWith("/") || /^https?:\/\//.test(f.url)) ? f.url : null;
+    return { text: `Waiting on ${p.user.login}`, attention: true, check: f ? { name: f.name, url } : null };
+  }
   if (w.kind === "reviewers") return { text: w.logins.length ? `Waiting on review: ${names(w.logins)}` : "Waiting on review", attention: false };
   return { text: w.logins.length ? `Ready: ${names(w.logins)} can merge` : "Ready to merge", attention: false };
 };
@@ -85,7 +90,7 @@ const waits = (p: Pull) => {
                       {p.review_state === "approved" && <StateLabel state="approved" size="sm" />}
                       {p.review_state === "rejected" && <StateLabel state="rejected" label="changes requested" size="sm" />}
                       {p.mergeable === false && <StateLabel state="conflict" label="conflicts" size="sm" />}
-                      {w && <span class:list={["wait", { attention: w.attention }]}>{w.text}</span>}
+                      {w && <span class:list={["wait", { attention: w.attention }]}>{w.text}{"check" in w && w.check && <>: required check {w.check.url ? <a href={w.check.url} class="mono">{w.check.name}</a> : <span class="mono">{w.check.name}</span>} failing</>}</span>}
                     </p>
                   )}
                 </div>

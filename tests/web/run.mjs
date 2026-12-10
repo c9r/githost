@@ -888,6 +888,11 @@ try {
     expect(box.split("needs 1 more approving review").length === 2, "the missing approval isn't listed exactly once (the reason line repeats it?)");
     const head = r.html.split('class="pull-header')[1]?.split("</header>")[0] ?? "";
     expect(head.includes("Waiting on builder, the author") && !head.includes("Waiting on a review"), "the headline doesn't wait on the author");
+    const list = await until(() => b.get(path.replace(/\/pull\/\d+$/, "/pulls")), (x) => x.html.includes("required check"), "pulls list");
+    const row = list.html.split("Say what it is")[1]?.split("</li>")[0] ?? "";
+    expect(row.includes("Waiting on builder") && /required check <a href="\/acceptance\/gated\/runs\/\d+"[^>]*>gate<\/a> failing/.test(row), "the pulls list doesn't say the required check gate is failing, linked");
+    const lv = await audit(path.replace(/\/pull\/\d+$/, "/pulls"), list.html);
+    expect(lv.length === 0, lv.join("\n    "));
     const v = await audit(path, r.html);
     expect(v.length === 0, v.join("\n    "));
   });
