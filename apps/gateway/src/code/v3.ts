@@ -12,6 +12,7 @@ const V3_BASE = "/api/v3";
 import { type ArchiveFormat, archiveResponse } from "./archive";
 import { codeEngine, codeJson, EngineError, type RepoState, resolveRef, shortRef } from "./engine";
 import { type Commit, parseRanges, withPushedBy } from "./routes";
+import { commitPeople, type Person } from "../pulls/people";
 
 const HEX40 = /^[0-9a-f]{40}$/;
 
@@ -53,7 +54,7 @@ function resolve(s: RepoState, ref: string | null): { ref: string; oid: string }
   return resolveRef(s, ref || null) ?? v3fail(404, `No commit found for the ref ${ref}`);
 }
 
-function commitOut(c: V3Ctx, x: EngineCommit & { pushedBy?: unknown }) {
+function commitOut(c: V3Ctx, x: EngineCommit & { pushedBy?: unknown }, people: (email: string) => Person = () => null) {
   const l = links(c);
   const person = (p: Sig) => ({ name: p.name, email: p.email, date: iso(p.at) });
   return {
@@ -71,8 +72,8 @@ function commitOut(c: V3Ctx, x: EngineCommit & { pushedBy?: unknown }) {
     url: `${l.api}/commits/${x.oid}`,
     html_url: `${l.html}/commit/${x.oid}`,
     comments_url: `${l.api}/commits/${x.oid}/comments`,
-    author: null,
-    committer: null,
+    author: people(x.author.email),
+    committer: people(x.committer.email),
     parents: x.parents.map((p) => ({ sha: p, url: `${l.api}/commits/${p}`, html_url: `${l.html}/commit/${p}` })),
     // Ours: who pushed it (the authenticated principal), beside who authored it.
     pushed_by: x.pushedBy ?? null,
@@ -81,8 +82,12 @@ function commitOut(c: V3Ctx, x: EngineCommit & { pushedBy?: unknown }) {
 
 /** Engine commits (no tree field after withPushedBy) keep their tree: attribute separately. */
 async function commitsOut(c: V3Ctx, commits: EngineCommit[]) {
-  const by = await withPushedBy(c, commits);
-  return commits.map((x, i) => commitOut(c, { ...x, pushedBy: by[i].pushedBy }));
+  // GitHub's author/committer accounts from noreply emails (pulls/people.ts): Registry 1, in parallel.
+  const [by, people] = await Promise.all([
+    withPushedBy(c, commits),
+    commitPeople(c.env, publicOrigin(c.env, c.url), commits.flatMap((x) => [x.author.email, x.committer.email])),
+  ]);
+  return commits.map((x, i) => commitOut(c, { ...x, pushedBy: by[i].pushedBy }, people));
 }
 
 function fileOut(c: V3Ctx, head: string, f: EngineFile) {
