@@ -4,6 +4,7 @@
 // at most 2 messages (wrangler.jsonc), so an invocation makes at most 10 of its 16.
 import { budgetOf, engineFetch } from "../budget";
 import { repoStub } from "../env";
+import { repoFullName } from "./seam";
 import type { Manifest, Segment } from "./do";
 import { type SearchMessage, target } from "./message";
 import { type SearchEnv, searchStub } from "./seam";
@@ -23,11 +24,11 @@ export type IndexOutcome = "current" | "empty" | "indexed" | "raced";
 /** Index `repo` at its current default-branch tip, if the index isn't there already. */
 export async function indexRepo(env: SearchEnv, repo: string): Promise<IndexOutcome> {
   const search = searchStub(env);
-  const [m, st] = await Promise.all([search.manifest(repo) as Promise<Manifest | null>, repoStub(env, repo).state()]);
+  const [m, st] = await Promise.all([search.manifest(repo) as Promise<Manifest | null>, repoStub(env, repoFullName(repo)).state()]);
   const tip = st.head ? st.refs.find((r) => r.name === st.head)?.oid : undefined;
   if (!tip) return "empty";
   if (m?.indexed === tip) return "current";
-  const res = await engineFetch(env, `${env.ENGINE_URL}/repos/${encodeURIComponent(repo)}/search/index`, {
+  const res = await engineFetch(env, `${env.ENGINE_URL}/repos/${encodeURIComponent(st.key ?? repo)}/search/index`, {
     method: "POST",
     headers: { "x-githost-secret": env.INTERNAL_SECRET ?? "", "content-type": "application/json" },
     body: JSON.stringify({

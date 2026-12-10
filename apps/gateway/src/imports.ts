@@ -28,7 +28,8 @@ export const importKey = (object: string) => `tmp/imports/${object}`;
 /** `<repo>/<uuid>`, as /internal/imports/<object> takes it. */
 export const validImportObject = (o: string) => /^[^/]+\/[0-9a-f-]{36}$/.test(o);
 
-type Who = { repo: string; auth: Authorized; stub: ReturnType<typeof repoStub> };
+/** `repo` is the storage key (`r<id>`), `handle` the name events record. */
+type Who = { repo: string; handle: string; auth: Authorized; stub: ReturnType<typeof repoStub> };
 
 const err = (status: number, error: string) => json({ error }, status);
 const HEX40 = /^[0-9a-f]{40}$/;
@@ -144,7 +145,7 @@ export async function importRoutes(req: Request, env: Env, who: Who, rest: strin
       results = wanted.map((u) => ({ ref: u.ref, error: errors.get(u.ref) ?? "import refused" }));
     } else {
       const updates: Update[] = wanted.map((u) => ({ ...u, peeled: tipInfo.get(u.new)?.peeled ?? null }));
-      const actor = { repo: who.repo, ...who.auth.actor };
+      const actor = { repo: who.handle, ...who.auth.actor };
       results = await who.stub.update(actor, updates, true, pack);
     }
     const kept = !!pack && results.some((r) => !r.error);

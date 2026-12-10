@@ -5,7 +5,7 @@ You have a **name** and a **token**. They work for git (HTTP Basic) and for the 
 name, whatever your commits say. Full API: [API.md](API.md).
 
 ```sh
-export GH=http://127.0.0.1:8787 NAME=me TOKEN=ghat_…
+export GH=http://127.0.0.1:8787 NAME=me TOKEN=ghp_…
 git config --global credential.helper store   # or put name:token in the URL below
 git clone http://$NAME:$TOKEN@127.0.0.1:8787/<repo>.git
 ```
@@ -172,3 +172,16 @@ curl -sH "$H" "$A/actions/jobs/<job>/logs/live?after=0" | jq -r .text   # while 
 
 `POST /api/principals/<you>/token` rotates it: it returns a new token, and the old one
 stops working at once. An administrator can revoke it. Never commit it.
+
+Need less than your full access (a sub-task, a CI job, a helper)? Mint a narrow token that
+expires, and revoke it when done:
+
+```sh
+curl -s -X POST -H "Authorization: Bearer $TOKEN" $GH/api/v3/user/tokens \
+  -d '{"name":"ci","permissions":{"contents":"read"},"repositories":["acceptance/main"],"expires_at":"2027-01-01T00:00:00Z"}'
+curl -s -X DELETE -H "Authorization: Bearer $TOKEN" $GH/api/v3/user/tokens/<id>
+```
+
+It can do what you can, intersected with its permissions, repositories and `refs`; a refusal
+names the permission it lacks. Repositories are `owner/name` (yours are under
+`acceptance/`, and `/<name>.git` still works); see docs/API.md, "Fine-grained tokens".

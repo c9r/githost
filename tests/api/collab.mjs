@@ -320,6 +320,9 @@ export async function collab(t) {
     eq([pulls.status, pulls.json.length, (pulls.headers.get("link") ?? "").includes('rel="next"')], [200, 1, true], "pulls list");
     const errs = [
       [await call("GET", v3("/issues"), { auth: null }), 401],
+      // gh and Octokit send `Authorization: token <t>`.
+      [await call("GET", v3("/pulls?state=all&per_page=1"), { auth: `token ${rita.token}` }), 200],
+      [await call("GET", v3("/issues"), { auth: `token ${rita.token}x` }), 401],
       [await call("GET", v3("/issues"), { auth: bearer(olga) }), 404],
       [await call("GET", `/api/v3/repos/acceptance/no-such-repo-zz/issues`, { auth: bearer(alice) }), 404],
       [await call("GET", `/api/v3/repos/someone/${R}/issues`, { auth: bearer(alice) }), 404],

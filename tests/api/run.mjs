@@ -303,6 +303,73 @@ async function main() {
 
   // Charter: every Worker invocation makes a small, fixed number of subrequests. The gateway
   // reports its count in x-githost-subrequests (and fails past its budget in tests).
+  await check("orgs, teams and base roles grant access to owner/name repos over git and the API", async () => {
+    const uma = await ok("POST", "/api/users", { body: { login: `uma-${R}` } });
+    const mo = await ok("POST", "/api/users", { body: { login: `mo-${R}` } });
+    const org = `org-${R}`;
+    await ok("POST", "/api/orgs", { auth: bearer(uma), body: { login: org, baseRole: "none" } });
+    await ok("PUT", `/api/orgs/${org}/members/${mo.name}`, { auth: bearer(uma), body: { role: "member" } });
+    eq((await call("PUT", `/api/orgs/${org}/members/${olga.name}`, { auth: bearer(mo), body: {} })).status, 403, "member can't add members");
+    const made = await ok("POST", "/api/repos", { auth: bearer(uma), body: { owner: org, name: "svc" } });
+    eq([made.full_name, new URL(made.url).pathname], [`${org}/svc`, `/${org}/svc.git`], "owner/name");
+    const enc = encodeURIComponent(`${org}/svc`);
+    eq((await call("GET", `/api/repos/${enc}`, { auth: bearer(mo) })).status, 404, "member with base role none");
+    await ok("PATCH", `/api/orgs/${org}`, { auth: bearer(uma), body: { baseRole: "read" } });
+    eq((await ok("GET", `/api/repos/${enc}`, { auth: bearer(mo) })).permission, "read", "base role read");
+    const moRemote = `http://${mo.name}:${encodeURIComponent(mo.token)}@127.0.0.1:${PORT}/${org}/svc.git`;
+    const r1 = await sh("git", ["push", moRemote, "HEAD:refs/heads/main"], work);
+    expect(r1.code !== 0 && /read-only/.test(r1.stderr), `reader push: ${r1.stderr}`);
+    await ok("POST", `/api/orgs/${org}/teams`, { auth: bearer(uma), body: { name: "Core" } });
+    await ok("PUT", `/api/orgs/${org}/teams/core/members/${mo.name}`, { auth: bearer(uma) });
+    await ok("PUT", `/api/repos/${enc}/teams/core`, { auth: bearer(uma), body: { role: "maintain" } });
+    eq((await ok("GET", `/api/repos/${enc}`, { auth: bearer(mo) })).permission, "maintain", "team grant");
+    await git(work, "push", "-q", moRemote, "HEAD:refs/heads/main");
+    const log = await ok("GET", `/api/repos/${enc}/log`, { auth: bearer(uma) });
+    eq([log[0].agent, log[0].ref], [mo.name, "refs/heads/main"], "attributed");
+    const clone = join(tmp, "svc");
+    await git(tmp, "clone", "-q", `http://${uma.name}:${encodeURIComponent(uma.token)}@127.0.0.1:${PORT}/${org}/svc`, clone);
+    eq(await git(clone, "rev-parse", "HEAD"), await git(work, "rev-parse", "HEAD"), "owner clones without .git");
+  });
+
+  await check("fine-grained tokens: permissions, repositories, refs, revocation", async () => {
+    const tess = await ok("POST", "/api/users", { body: { login: `tess-${R}` } });
+    const own = await ok("POST", "/api/repos", { auth: bearer(tess), body: { owner: tess.name, name: "notes" } });
+    const other = await ok("POST", "/api/repos", { auth: bearer(tess), body: { owner: tess.name, name: "other" } });
+    const mint = (body) => ok("POST", "/api/v3/user/tokens", { auth: `token ${tess.token}`, body });
+    const ro = await mint({ name: "ro", permissions: { contents: "read" }, repositories: [own.full_name] });
+    expect(/^ghp_[A-Za-z0-9_-]{43}/.test(ro.token) && ro.token.endsWith(tess.name) && ro.expires_at, `format ${JSON.stringify(ro)}`);
+    const remote = (t, repo) => `http://${tess.name}:${encodeURIComponent(t)}@127.0.0.1:${PORT}${new URL(repo.url).pathname}`;
+    await git(work, "push", "-q", remote(tess.token, own), "HEAD:refs/heads/main");
+    eq((await sh("git", ["ls-remote", remote(ro.token, own)], work)).code, 0, "read with a read token");
+    const push = await sh("git", ["push", remote(ro.token, own), "HEAD:refs/heads/x"], work);
+    expect(push.code !== 0 && /contents:write/.test(push.stderr), `read token push: ${push.stderr}`);
+    eq((await sh("git", ["ls-remote", remote(ro.token, other)], work)).code !== 0, true, "token not granted other repo");
+    eq((await call("GET", `/api/repos/${encodeURIComponent(other.full_name)}`, { auth: bearer(ro) })).status, 404, "API: other repo hidden");
+    eq((await call("POST", "/api/v3/user/tokens", { auth: bearer(ro), body: { permissions: {} } })).status, 403, "tokens can't mint tokens");
+    const scoped = await mint({ name: "bot-branches", permissions: { contents: "write" }, repositories: "all", refs: ["refs/heads/bot/**"] });
+    await git(work, "push", "-q", remote(scoped.token, own), "HEAD:refs/heads/bot/a");
+    const out = await sh("git", ["push", remote(scoped.token, own), "HEAD:refs/heads/feature"], work);
+    expect(out.code !== 0 && /not permitted/.test(out.stderr), `token refs: ${out.stderr}`);
+    const list = await ok("GET", "/api/v3/user/tokens", { auth: bearer(tess) });
+    expect(list.some((t) => t.id === ro.id && t.last_used_at) && !list.some((t) => t.token), `list ${JSON.stringify(list)}`);
+    await ok("DELETE", `/api/v3/user/tokens/${ro.id}`, { auth: bearer(tess) });
+    eq((await call("GET", "/api/me", { auth: bearer(ro) })).status, 401, "revoked");
+    const olgas = (await ok("GET", "/api/v3/user/tokens", { auth: bearer(olga) })).map((t) => t.id);
+    expect(!olgas.includes(ro.id) && !olgas.includes(scoped.id), "others' tokens unseen");
+    eq((await call("GET", `/api/v3/users/${tess.name}/tokens`, { auth: bearer(olga) })).status, 404, "someone else's tokens");
+  });
+
+  await check("public repositories: anonymous clone, no anonymous writes", async () => {
+    const pat = await ok("POST", "/api/users", { body: { login: `pat-${R}` } });
+    const pub = await ok("POST", "/api/repos", { auth: bearer(pat), body: { owner: pat.name, name: "open", visibility: "public" } });
+    await git(work, "push", "-q", `http://${pat.name}:${encodeURIComponent(pat.token)}@127.0.0.1:${PORT}/${pat.name}/open.git`, "HEAD:refs/heads/main");
+    const anon = join(tmp, "anon");
+    await git(tmp, "clone", "-q", pub.url, anon);
+    eq((await call("GET", `/api/repos/${encodeURIComponent(pub.full_name)}/tree?ref=main`, { auth: null })).status, 200, "anonymous API read");
+    eq((await call("GET", `/api/repos/${R}`, { auth: null })).status, 401, "private repo, anonymous");
+    eq((await sh("git", ["push", pub.url, "HEAD:refs/heads/x"], anon)).code !== 0, true, "anonymous push refused");
+  });
+
   const BUDGET = 16;
   const views = (who) => [
     ["/api/repos", who],

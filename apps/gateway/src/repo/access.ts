@@ -1,0 +1,144 @@
+// The Repo DO's access table (MODEL.md §2): collaborators (role and ref patterns), team
+// grants, protected refs, visibility. Platform owns this section of the Repo DO; other
+// streams ask authorize()/can() rather than reading it.
+import type { Role } from "../auth/actions";
+import type { RepoPolicy } from "../auth/can";
+
+export interface RepoMeta {
+  id: number;
+  owner: string;
+  ownerType: "User" | "Organization" | "Bot";
+  name: string;
+  visibility: "private" | "public";
+  protected: string[];
+  createdAt: number;
+}
+
+export interface Collaborator {
+  login: string;
+  type: string;
+  role: Role;
+  refs: string[] | null;
+}
+
+export interface AccessInfo extends RepoMeta {
+  collaborators: Collaborator[];
+  teams: { slug: string; role: Role }[];
+}
+
+/** Policy without the owner's part (base role, Bot owner), which authorize() adds. */
+export type RepoPolicyPart = Omit<RepoPolicy, "baseRole" | "botOwner">;
+
+export const ACCESS_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS access_meta (
+    id INTEGER NOT NULL,
+    owner TEXT NOT NULL,
+    owner_type TEXT NOT NULL,
+    name TEXT NOT NULL,
+    visibility TEXT NOT NULL DEFAULT 'private',
+    protected TEXT NOT NULL DEFAULT '[]',
+    created_at INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS collaborators (
+    login_lc TEXT PRIMARY KEY,
+    login TEXT NOT NULL,
+    type TEXT NOT NULL,
+    role TEXT NOT NULL,
+    refs TEXT
+  );
+  CREATE TABLE IF NOT EXISTS team_grants (
+    slug TEXT PRIMARY KEY,
+    role TEXT NOT NULL
+  );
+`;
+
+type Row = Record<string, SqlStorageValue>;
+
+export function readMeta(sql: SqlStorage): RepoMeta | null {
+  const r = sql.exec<Row>("SELECT * FROM access_meta LIMIT 1").toArray()[0];
+  if (!r) return null;
+  return {
+    id: r.id as number,
+    owner: r.owner as string,
+    ownerType: r.owner_type as RepoMeta["ownerType"],
+    name: r.name as string,
+    visibility: r.visibility as RepoMeta["visibility"],
+    protected: JSON.parse(r.protected as string),
+    createdAt: r.created_at as number,
+  };
+}
+
+export function initAccess(sql: SqlStorage, m: RepoMeta, collaborators: Collaborator[]): boolean {
+  if (readMeta(sql)) return false;
+  sql.exec(
+    "INSERT INTO access_meta (id, owner, owner_type, name, visibility, protected, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+    m.id, m.owner, m.ownerType, m.name, m.visibility, JSON.stringify(m.protected), m.createdAt,
+  );
+  for (const c of collaborators) setCollaborator(sql, c);
+  return true;
+}
+
+/** The policy as `login` needs it: only their own collaborator row is loaded (bounded). */
+export function policyFor(sql: SqlStorage, login: string | null): RepoPolicyPart | null {
+  const m = readMeta(sql);
+  if (!m) return null;
+  const collaborators: RepoPolicy["collaborators"] = {};
+  if (login) {
+    const c = sql.exec<Row>("SELECT role, refs FROM collaborators WHERE login_lc = ?", login.toLowerCase()).toArray()[0];
+    if (c) collaborators[login.toLowerCase()] = { role: c.role as Role, refs: c.refs ? JSON.parse(c.refs as string) : null };
+  }
+  const teams: Record<string, Role> = {};
+  for (const t of sql.exec<{ slug: string; role: Role }>("SELECT slug, role FROM team_grants LIMIT 500")) teams[t.slug] = t.role;
+  return {
+    id: m.id,
+    owner: m.owner,
+    ownerType: m.ownerType === "Organization" ? "Organization" : "User",
+    name: m.name,
+    visibility: m.visibility,
+    collaborators,
+    teams,
+    protected: m.protected,
+  };
+}
+
+export function accessInfo(sql: SqlStorage): AccessInfo | null {
+  const m = readMeta(sql);
+  if (!m) return null;
+  const collaborators = sql
+    .exec<Row>("SELECT login, type, role, refs FROM collaborators ORDER BY login_lc LIMIT 500")
+    .toArray()
+    .map((c) => ({ login: c.login as string, type: c.type as string, role: c.role as Role, refs: c.refs ? (JSON.parse(c.refs as string) as string[]) : null }));
+  const teams = sql.exec<{ slug: string; role: Role }>("SELECT slug, role FROM team_grants ORDER BY slug LIMIT 500").toArray();
+  return { ...m, collaborators, teams };
+}
+
+/** Add or change a collaborator; returns the previous role, or null if new. */
+export function setCollaborator(sql: SqlStorage, c: Collaborator): Role | null {
+  const lc = c.login.toLowerCase();
+  const prev = sql.exec<{ role: Role }>("SELECT role FROM collaborators WHERE login_lc = ?", lc).toArray()[0]?.role ?? null;
+  sql.exec(
+    "INSERT OR REPLACE INTO collaborators (login_lc, login, type, role, refs) VALUES (?, ?, ?, ?, ?)",
+    lc, c.login, c.type, c.role, c.refs ? JSON.stringify(c.refs) : null,
+  );
+  return prev;
+}
+
+export function removeCollaborator(sql: SqlStorage, login: string): Role | null {
+  const lc = login.toLowerCase();
+  const prev = sql.exec<{ role: Role }>("SELECT role FROM collaborators WHERE login_lc = ?", lc).toArray()[0]?.role ?? null;
+  sql.exec("DELETE FROM collaborators WHERE login_lc = ?", lc);
+  return prev;
+}
+
+export function setTeamGrant(sql: SqlStorage, slug: string, role: Role | null): void {
+  if (role) sql.exec("INSERT OR REPLACE INTO team_grants (slug, role) VALUES (?, ?)", slug, role);
+  else sql.exec("DELETE FROM team_grants WHERE slug = ?", slug);
+}
+
+export function setProtected(sql: SqlStorage, patterns: string[]): void {
+  sql.exec("UPDATE access_meta SET protected = ?", JSON.stringify(patterns));
+}
+
+export function setVisibility(sql: SqlStorage, v: "private" | "public"): void {
+  sql.exec("UPDATE access_meta SET visibility = ?", v);
+}

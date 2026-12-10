@@ -1,0 +1,69 @@
+// Logins and repository names (MODEL.md §1).
+
+/** GitHub's login rule: 1–39 characters, starting with a letter or digit. */
+const LOGIN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,38}$/;
+/** Agents made by `POST /acceptance/agents` keep the rule the acceptance interface had. */
+const ACCEPTANCE_LOGIN = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$/;
+
+/** Top-level paths of the UI and the API: no account may take them. */
+export const RESERVED = new Set(
+  "api acceptance-admin settings notifications orgs login logout signin signout new explore search admin internal healthz assets _astro r repos agents activity reviews"
+    .split(" "),
+);
+
+/** The built-in org that owns acceptance agents and repositories. */
+export const ACCEPTANCE_ORG = "acceptance";
+
+export const validLogin = (s: string): boolean => LOGIN.test(s) && !RESERVED.has(s.toLowerCase());
+export const validAcceptanceLogin = (s: string): boolean => ACCEPTANCE_LOGIN.test(s) && !RESERVED.has(s.toLowerCase());
+
+export function validRepoName(name: string): boolean {
+  return /^[A-Za-z0-9_-][A-Za-z0-9._-]{0,99}$/.test(name) && !name.endsWith(".git");
+}
+
+export const validTeamSlug = (s: string): boolean => /^[a-z0-9][a-z0-9_-]{0,99}$/.test(s);
+
+export const slugify = (name: string): string =>
+  name.toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 100);
+
+/**
+ * A repository named by the old one-segment form or `owner/name`. The one-segment form means
+ * `acceptance/<name>` (the URLs the acceptance interface fixed).
+ */
+export interface RepoName {
+  owner: string;
+  name: string;
+  /** `owner/name`, as created. */
+  full: string;
+  /** The name the old `/api/*`, the index and the UI use: `<name>` for acceptance repos. */
+  handle: string;
+}
+
+export function repoName(owner: string, name: string): RepoName {
+  const full = `${owner}/${name}`;
+  return { owner, name, full, handle: owner.toLowerCase() === ACCEPTANCE_ORG ? name : full };
+}
+
+/** `x` or `owner/x` → the repository, or null if malformed. */
+export function parseRepo(s: string): RepoName | null {
+  const i = s.indexOf("/");
+  if (i < 0) return validRepoName(s) ? repoName(ACCEPTANCE_ORG, s) : null;
+  const owner = s.slice(0, i);
+  const name = s.slice(i + 1);
+  if (!(LOGIN.test(owner) || ACCEPTANCE_LOGIN.test(owner)) || !validRepoName(name)) return null;
+  return repoName(owner, name);
+}
+
+/** The Repo DO's name: the full name, lowercased. */
+export const repoKey = (r: RepoName): string => r.full.toLowerCase();
+
+/** Where the engine and R2 keep a repository's packs: its numeric id, so renames don't move bytes. */
+export const storageKey = (id: number): string => `r${id}`;
+
+/** A repository that exists: its names, its id and where its packs are kept. */
+export interface RepoRef extends RepoName {
+  id: number;
+  key: string;
+}
+
+export const repoRef = (r: RepoName, id: number): RepoRef => ({ ...r, id, key: storageKey(id) });

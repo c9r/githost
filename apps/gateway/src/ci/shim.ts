@@ -1,17 +1,13 @@
-// Mounts CI's `routes` at /api/v3 with today's authentication and grants, until platform's
-// router (api/v3.ts: `authorize` once, `can(action)`, then the handler) is on main. Then this
-// file goes and index.ts's one line for it with it.
-//
-// Today's grants map onto the actions as platform's table will: readers get *:read, writers
-// and administrators get *:write too. Subrequests: Registry 2 (who, and their grant).
+// Mounts CI's `routes` at /api/v3 behind authorize() and can(action), until platform's
+// router (api/v3.ts) is on main. Then this file goes and index.ts's one line for it with it.
+// Subrequests: authorize()'s 3 parallel DO calls.
 
-import { authenticate } from "../api";
-import { type Env, registry } from "../env";
-import { ApiError, type CiAction, errorResponse, matchRoute } from "./api";
+import { parseRepo } from "../accounts/names";
+import { authorize } from "../auth/authorize";
+import type { Env } from "../env";
+import { ApiError, errorResponse, matchRoute } from "./api";
 import { repoDoName } from "./names";
 import { repoStub } from "../env";
-
-const READ: CiAction[] = ["checks:read", "actions:read"];
 
 /** A response for /api/v3 paths CI serves, or null for every other path. */
 export async function ciV3(req: Request, env: Env, url: URL): Promise<Response | null> {
@@ -20,21 +16,24 @@ export async function ciV3(req: Request, env: Env, url: URL): Promise<Response |
   if (!("route" in m)) return errorResponse(405, `Method not allowed; use ${m.allowed.join(", ")}`);
   const { route, params } = m;
   try {
-    const a = await authenticate(req, env);
-    if (!a) return errorResponse(401, "Requires authentication");
+    const doName = repoDoName(params.owner, params.repo);
+    const rn = doName && parseRepo(doName);
+    if (!rn) return errorResponse(404, "Not Found");
+    const a = await authorize(env, req, rn);
+    if (a.badCredentials) return errorResponse(401, "Bad credentials");
     if (a.viaCookie && req.method !== "GET" && req.method !== "HEAD") {
       const origin = req.headers.get("origin");
       if (!(req.headers.get("content-type") ?? "").startsWith("application/json") || (origin && origin !== url.origin))
         return errorResponse(403, "cross-site request refused");
     }
-    const doName = repoDoName(params.owner, params.repo);
-    if (!doName) return errorResponse(404, "Not Found");
-    const access = await registry(env).access(doName, a.p);
-    if (!access.exists || !access.role) return errorResponse(404, "Not Found");
-    const write = access.role === "writer" || access.role === "admin";
-    if (!READ.includes(route.action) && !write) return errorResponse(403, "Resource not accessible by integration: this needs write access to the repository");
-    const subject = { login: a.p.name, type: a.p.kind === "agent" ? "Bot" : "User" };
-    return await route.handler({ env, req, url, params, subject, repo: repoStub(env, doName) });
+    const d = a.can(route.action);
+    if (!d.ok) {
+      if (d.status === 401) return errorResponse(401, "Requires authentication");
+      if (d.status === 404) return errorResponse(404, "Not Found");
+      return errorResponse(403, `Resource not accessible by integration: ${d.reason}`);
+    }
+    const subject = { login: a.subject.login, type: a.subject.type };
+    return await route.handler({ env, req, url, params, subject, repo: repoStub(env, rn.full) });
   } catch (e) {
     if (e instanceof ApiError) return errorResponse(e.status, e.message);
     console.error(e);

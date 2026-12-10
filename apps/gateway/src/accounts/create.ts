@@ -1,0 +1,57 @@
+// Creating accounts and repositories: claim the name in the Registry, then set up the Durable
+// Object. Two calls each (three for a repository with grants), whatever the program's size.
+import type { Role } from "../auth/actions";
+import { legacyRole } from "../auth/authorize";
+import { accountStub, type Env, registry, repoStub } from "../env";
+import type { Collaborator } from "../repo/access";
+import type { AccountType } from "./account";
+import { ACCEPTANCE_ORG, repoName, type RepoRef, repoRef } from "./names";
+
+export async function createAccount(
+  env: Env,
+  a: { login: string; type: AccountType; name?: string; owner?: string | null; siteAdmin?: boolean; baseRole?: Role | null },
+): Promise<number | null> {
+  const id = await registry(env).createAccount({ login: a.login, type: a.type, owner: a.owner ?? null, siteAdmin: a.siteAdmin });
+  if (id === null) return null;
+  await accountStub(env, a.login).create({ ...a, id });
+  return id;
+}
+
+/** The built-in org's Account DO, made on first use (its Registry row exists from the start). */
+export async function ensureAcceptanceOrg(env: Env): Promise<void> {
+  await accountStub(env, ACCEPTANCE_ORG).create({ id: 1, login: ACCEPTANCE_ORG, type: "Organization", name: "Acceptance", baseRole: null });
+}
+
+export interface NewGrant {
+  login: string;
+  role: Role;
+  refs: string[] | null;
+}
+
+export async function createRepo(
+  env: Env,
+  owner: string,
+  name: string,
+  o: { grants: NewGrant[]; visibility?: "private" | "public"; protected?: string[] },
+): Promise<RepoRef | "exists" | "no owner"> {
+  const handle = repoName(owner, name).handle;
+  const r = await registry(env).createRepo(owner, name, handle, o.grants.map((g) => ({ login: g.login, role: legacyRole(g.role)! })));
+  if ("error" in r) return r.error;
+  const rn = repoRef(repoName(r.owner.login, name), r.id);
+  const types = new Map(r.grantees.map((a) => [a.login.toLowerCase(), a.type]));
+  const collaborators: Collaborator[] = o.grants.map((g) => ({ ...g, type: types.get(g.login.toLowerCase()) ?? "Bot" }));
+  await repoStub(env, rn.full).initRepo(
+    {
+      id: r.id,
+      owner: r.owner.login,
+      ownerType: r.owner.type,
+      name,
+      visibility: o.visibility ?? "private",
+      protected: o.protected ?? [],
+      createdAt: Date.now(),
+    },
+    rn.handle,
+    collaborators,
+  );
+  return rn;
+}

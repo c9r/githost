@@ -10,6 +10,7 @@ import type { PackRow } from "./repo";
 import { propose } from "./api";
 import { pushPolicy, reviewTarget } from "./policy";
 import type { Authorized } from "./auth/authorize";
+import type { RepoRef } from "./accounts/names";
 
 const AGENT = "agent=githost/0.1";
 const UPLOAD_CAPS = [
@@ -38,12 +39,12 @@ export function wantsV2(req: Request): boolean {
   return (req.headers.get("git-protocol") ?? "").split(":").includes("version=2");
 }
 
-export async function infoRefs(env: Env, repo: string, service: string, v2 = false): Promise<Response> {
+export async function infoRefs(env: Env, repo: RepoRef, service: string, v2 = false): Promise<Response> {
   if (v2 && service === "git-upload-pack") {
     // v2 over HTTP: the capability advertisement, with no `# service` line (as git http-backend).
     return new Response(advertiseV2(AGENT), { headers: noCache(`application/x-${service}-advertisement`) });
   }
-  const state = await repoStub(env, repo).state();
+  const state = await repoStub(env, repo.full).state();
   const body = advertise({
     service,
     refs: state.refs,
@@ -64,9 +65,9 @@ function engineHeaders(env: Env): Record<string, string> {
   return { "x-githost-secret": env.INTERNAL_SECRET ?? "" };
 }
 
-export async function uploadPack(env: Env, repo: string, req: Request): Promise<Response> {
+export async function uploadPack(env: Env, repo: RepoRef, req: Request): Promise<Response> {
   const body = new Uint8Array(await new Response(requestBody(req)).arrayBuffer());
-  const stub = repoStub(env, repo);
+  const stub = repoStub(env, repo.full);
   const v2 = wantsV2(req);
   const result = (b: BodyInit | null, path: string) =>
     new Response(b, { headers: { ...noCache("application/x-git-upload-pack-result"), "x-githost-path": path } });
@@ -99,7 +100,7 @@ export async function uploadPack(env: Env, repo: string, req: Request): Promise<
   }
   const state = await stub.state();
   const tags = state.refs.filter((r) => r.peeled).map((r) => `${r.oid}:${r.peeled}`);
-  const res = await engineFetch(env, `${env.ENGINE_URL}/repos/${repo}/upload-pack`, {
+  const res = await engineFetch(env, `${env.ENGINE_URL}/repos/${repo.key}/upload-pack`, {
     method: "POST",
     headers: {
       ...engineHeaders(env),
@@ -135,7 +136,7 @@ interface EngineReceive {
 
 export async function receivePack(
   env: Env,
-  repo: string,
+  repo: RepoRef,
   req: Request,
   auth: Authorized,
 ): Promise<Response> {
@@ -151,12 +152,12 @@ export async function receivePack(
   const cap = strict ? capped(raw, MAX_REQUEST_BODY, "push") : null;
   const whole = cap?.body ?? raw;
 
-  const stub = repoStub(env, repo);
+  const stub = repoStub(env, repo.full);
   const state = await stub.state();
-  const key = `${repo}/${Date.now()}-${crypto.randomUUID()}.pack`;
+  const key = `${repo.key}/${Date.now()}-${crypto.randomUUID()}.pack`;
   let checked: EngineReceive;
   try {
-    const res = await engineFetch(env, `${env.ENGINE_URL}/repos/${repo}/receive-pack`, {
+    const res = await engineFetch(env, `${env.ENGINE_URL}/repos/${repo.key}/receive-pack`, {
       method: "POST",
       headers: {
         ...engineHeaders(env),
@@ -192,7 +193,7 @@ export async function receivePack(
   const settle = async () => {
     if (!pack) return;
     const action = kept ? "commit" : "discard";
-    await engineFetch(env, `${env.ENGINE_URL}/repos/${repo}/${action}`, {
+    await engineFetch(env, `${env.ENGINE_URL}/repos/${repo.key}/${action}`, {
       method: "POST",
       headers: { ...engineHeaders(env), "x-githost-key": key },
     }).catch(() => {});
@@ -221,7 +222,7 @@ export async function receivePack(
     await settle();
     return respond(null, cmds.commands.map((c) => ({ ref: c.ref, error: results.get(c.ref) ?? "atomic push failed" })));
   }
-  const actor = { repo, ...auth.actor };
+  const actor = { repo: repo.handle, ...auth.actor };
   for (const r of await stub.update(actor, updates, atomic, pack)) {
     results.set(r.ref, r.error);
     if (!r.error) kept = true;
@@ -258,7 +259,7 @@ export async function receivePack(
   await settle();
   // Search: a push that moved the default branch (or made the first branch) gets it indexed.
   if (updates.some((u) => !results.get(u.ref) && u.ref.startsWith("refs/heads/") && (state.head === null || u.ref === state.head)))
-    await enqueueIndex(env, repo);
+    await enqueueIndex(env, repo.handle);
   return respond(null, cmds.commands.map((c) => ({ ref: c.ref, error: results.get(c.ref) ?? null })));
 }
 

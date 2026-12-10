@@ -8,7 +8,8 @@
     "bindings": [
       { "name": "REGISTRY", "class_name": "Registry" },
       { "name": "REPO", "class_name": "Repo" },
-      { "name": "SEARCH", "class_name": "Search" }
+      { "name": "SEARCH", "class_name": "Search" },
+      { "name": "ACCOUNT", "class_name": "Account" }
     ]
   },
   "migrations": [
@@ -16,7 +17,9 @@
     { "tag": "v2", "new_sqlite_classes": ["Feed"] },
     // The Feed's events moved into the Registry's cross-repository index.
     { "tag": "v3", "deleted_classes": ["Feed"] },
-    { "tag": "v4", "new_sqlite_classes": ["Search"] }
+    { "tag": "v4", "new_sqlite_classes": ["Search"] },
+    // Accounts (users, bots, orgs) moved out of the Registry (MODEL.md §1).
+    { "tag": "v5", "new_sqlite_classes": ["Account"] }
   ],
   // Search: a push that moves a default branch enqueues {repo}; the consumer indexes it
   // (src/search/consumer.ts). Batches of at most 2 keep an invocation within 10 subrequests.

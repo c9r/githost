@@ -10,7 +10,7 @@ describe("subrequest budget", () => {
     const e = budgeted(env as unknown as Env, b, { REGISTRY: "durable-object", PACKS: "r2" });
     const stub = e.REGISTRY.get(e.REGISTRY.idFromName("registry"));
     expect(b.used).toBe(0);
-    await stub.repoExists("nope");
+    await stub.accounts(["nope"]);
     await e.PACKS.head("nothing");
     expect(b.used).toBe(2);
   });

@@ -15,17 +15,19 @@
       { "name": "REPO", "class_name": "Repo" },
       { "name": "ENGINE", "class_name": "Engine" },
       { "name": "SEARCH", "class_name": "Search" },
-      { "name": "RUNNER", "class_name": "Runner" }
+      { "name": "RUNNER", "class_name": "Runner" },
+      { "name": "ACCOUNT", "class_name": "Account" }
     ]
   },
-  // Declarative exports (a fresh deployment, so no migration history). The three Durable
+  // Declarative exports (a fresh deployment, so no migration history). The Durable
   // Object classes keep their state in SQLite; Engine also drives its container.
   "exports": {
     "Registry": { "type": "durable-object", "storage": "sqlite" },
     "Repo": { "type": "durable-object", "storage": "sqlite" },
     "Engine": { "type": "durable-object", "storage": "sqlite" },
     "Search": { "type": "durable-object", "storage": "sqlite" },
-    "Runner": { "type": "durable-object", "storage": "sqlite" }
+    "Runner": { "type": "durable-object", "storage": "sqlite" },
+    "Account": { "type": "durable-object", "storage": "sqlite" }
   },
   // The engine: one container per repository, started by the Engine Durable Object
   // (src/container.ts) as instance type standard-2 (1 vCPU, 6 GiB, 12 GB disk): enough for
