@@ -266,8 +266,16 @@ snake_case fields, ISO 8601 times, and users as `{"login", "id", "node_id", "typ
 stable hash of the login until accounts get numeric ids). Errors are `{"message",
 "documentation_url", …}`.
 
-They live under `/api/repos/:repo/` today and will be mounted at
-`/api/v3/repos/:owner/:name/` when the v3 router lands (same handlers, same shapes).
+They live at GitHub's paths, `/api/v3/repos/:owner/:name/{issues,pulls,labels,milestones,assignees}…`,
+where `:owner` is `acceptance` for the acceptance repositories (a GitHub client pointed at
+`<origin>/api/v3` works as is). `/api/repos/:repo/…` is an alias for the same handlers, and the
+URLs in a response (`url`, `Link`, …) follow the path the request used. Status codes are GitHub's:
+`201` on create, `204` on a delete/lock with no body, `401` without credentials, `404` for a
+repository you can't read (or that doesn't exist, or another owner), `403` for an action your
+role doesn't allow (`message` says which, from platform's can()), `405` for a method the path
+doesn't take or a merge that can't happen, `409` for a stale `sha` on merge, and `422` for
+invalid input. Readers may open issues and comment, as on GitHub; triage (labels, assignees,
+milestones, others' issues) needs the triage role or above.
 
 **Paging:** `?page=1&per_page=30` (`per_page` at most 100), with GitHub's `Link` header
 (`rel="next"`, `"last"`, `"first"`, `"prev"`).

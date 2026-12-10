@@ -298,5 +298,38 @@ export async function collab(t) {
     }
   });
 
+  await check("collab: /api/v3/repos/:owner/:name serves the same, with GitHub's errors and Link", async () => {
+    const v3 = (p) => `/api/v3/repos/acceptance/${R}${p}`;
+    const made = await call("POST", v3("/issues"), { auth: bearer(alice), body: { title: "via v3", body: "hi" } });
+    eq([made.status, made.json.title, made.json.url.includes(`/api/v3/repos/acceptance/${R}/issues/`)], [201, "via v3", true], `create ${made.text}`);
+    const one = await call("GET", v3(`/issues/${made.json.number}`), { auth: bearer(rita) });
+    eq([one.status, one.json.number], [200, made.json.number], "get");
+    const alias = await ok("GET", api(`/issues/${made.json.number}`), { auth: bearer(rita) });
+    eq([alias.number, alias.title], [made.json.number, "via v3"], "old path is an alias");
+    const pg = await call("GET", v3("/issues?state=all&per_page=1"), { auth: bearer(rita) });
+    const link = pg.headers.get("link") ?? "";
+    expect(pg.status === 200 && pg.json.length === 1 && link.includes(`/api/v3/repos/acceptance/${R}/issues?`) && link.includes('rel="next"'), `link: ${link}`);
+    const pulls = await call("GET", v3("/pulls?state=all&per_page=1"), { auth: bearer(rita) });
+    eq([pulls.status, pulls.json.length, (pulls.headers.get("link") ?? "").includes('rel="next"')], [200, 1, true], "pulls list");
+    const errs = [
+      [await call("GET", v3("/issues"), { auth: null }), 401],
+      [await call("GET", v3("/issues"), { auth: bearer(olga) }), 404],
+      [await call("GET", `/api/v3/repos/acceptance/no-such-repo-zz/issues`, { auth: bearer(alice) }), 404],
+      [await call("GET", `/api/v3/repos/someone/${R}/issues`, { auth: bearer(alice) }), 404],
+      [await call("GET", v3("/issues/999999"), { auth: bearer(rita) }), 404],
+      [await call("POST", v3("/issues"), { auth: bearer(rita), body: { title: "a reader may open an issue" } }), 201],
+      [await call("PATCH", v3(`/issues/${made.json.number}`), { auth: bearer(rita), body: { title: "not hers" } }), 403],
+      [await call("POST", v3("/issues"), { auth: bearer(olga), body: { title: "no" } }), 404],
+      [await call("POST", v3("/issues"), { auth: bearer(alice), body: { body: "no title" } }), 422],
+      [await call("DELETE", v3(`/issues/${made.json.number}`), { auth: bearer(alice) }), 405],
+      [await call("PUT", v3(`/issues/${made.json.number}/lock`), { auth: bearer(alice) }), 204],
+      [await call("GET", v3("/pulls/999999"), { auth: bearer(rita) }), 404],
+    ];
+    for (const [r, want] of errs) {
+      expect(r.status === want, `want ${want}, got ${r.status} ${r.text}`);
+      if (want >= 400) expect(typeof r.json?.message === "string", `GitHub error body: ${r.text}`);
+    }
+  });
+
   return { R, alice, walt, rita, olga, work, api, n1 };
 }
