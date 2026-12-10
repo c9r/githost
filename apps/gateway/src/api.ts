@@ -411,7 +411,8 @@ async function repoRoutes(req: Request, env: Env, url: URL, name: string, rest: 
       const tip = s.refs.find((x) => x.name === rv.target)?.oid;
       const [commits, diff, mg] = await Promise.all([
         engineJson<Commit[]>(env, repo, "log", s.packs, { start: [rv.head], hide: tip ? [tip] : [], limit: 250 }).then((x) => withPushedBy(c, x)),
-        engineJson<{ files: { additions: number; deletions: number }[] }>(env, repo, "diff", s.packs, { base: tip ?? null, head: rv.head }),
+        // The first 100 files and the sums: bounded whatever the review's size (totalFiles says how many).
+        engineJson<{ files: unknown[]; totalFiles: number; additions: number; deletions: number }>(env, repo, "diff", s.packs, { base: tip ?? null, head: rv.head, perPage: 100, stats: true }),
         mergeability(c, rv),
       ]);
       // Remember what this cost to compute, so the cross-repository index can show it.
@@ -422,12 +423,12 @@ async function repoRoutes(req: Request, env: Env, url: URL, name: string, rest: 
           mergeable: mg.mergeable,
           conflicts: mg.conflicts,
           size: {
-            files: diff.files.length,
-            additions: diff.files.reduce((n, f) => n + (f.additions ?? 0), 0),
-            deletions: diff.files.reduce((n, f) => n + (f.deletions ?? 0), 0),
+            files: diff.totalFiles,
+            additions: diff.additions,
+            deletions: diff.deletions,
           },
         });
-      return json({ ...reviewOut(rv, mg), commits, files: diff.files, revisions: r!.revisions, comments: r!.comments, verdicts: r!.verdicts });
+      return json({ ...reviewOut(rv, mg), commits, files: diff.files, totalFiles: diff.totalFiles, revisions: r!.revisions, comments: r!.comments, verdicts: r!.verdicts });
     }
     if (!d && m === "PATCH") {
       const r = await c.stub.getReview(id);

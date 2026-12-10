@@ -101,6 +101,8 @@ async function engine<T>(c: CollabCtx, action: string, packs: string[], payload:
 }
 
 type Commit = { oid: string; parents: string[]; author: { name: string; email: string; at: number }; committer: { name: string; email: string; at: number }; message: string };
+/** The engine diff's sums (`stats`, `perPage: 0`): no files, whatever the pull request's size. */
+type DiffStats = { totalFiles: number; additions: number; deletions: number };
 /** `hl` (engine diff with hl): per patch line `[[class, text], …]` or null, as compare's files[] carry it. */
 type DiffFile = { path: string; oldPath: string | null; status: string; additions: number; deletions: number; binary: boolean; patch: string | null; hl?: unknown[] | null };
 
@@ -161,7 +163,8 @@ async function live(c: CollabCtx, v: View): Promise<Settled> {
   const wantOwners = !!d.codeOwnersRequired || !known;
   const [m, diff, log] = await Promise.all([
     tip ? engine<WithOwners>(c, "mergeability", s.packs, { ours: tip, theirs: p.head, owners: wantOwners }).then(ownersOf).catch(() => null) : null,
-    engine<{ files: DiffFile[] }>(c, "diff", s.packs, { base: tip, head: p.head }),
+    // Only the sums (stats, no files): the engine's answer doesn't grow with the pull request.
+    engine<DiffStats>(c, "diff", s.packs, { base: tip, head: p.head, perPage: 0, stats: true }),
     engine<Commit[]>(c, "log", s.packs, { start: [p.head], hide: tip ? [tip] : [], limit: 250 }),
   ]);
   const ff: MethodState = { state: "fast-forward", conflicts: [] };
@@ -170,9 +173,9 @@ async function live(c: CollabCtx, v: View): Promise<Settled> {
   const mergeable = !methods ? "unknown" : methods.merge.state === "conflict" ? "conflict" : methods.merge.state === "clean" ? "clean" : "fast-forward";
   const conflicts = methods?.merge.state === "conflict" ? methods.merge.conflicts : null;
   const size = {
-    files: diff.files.length,
-    additions: diff.files.reduce((n, f) => n + (f.additions ?? 0), 0),
-    deletions: diff.files.reduce((n, f) => n + (f.deletions ?? 0), 0),
+    files: diff.totalFiles,
+    additions: diff.additions,
+    deletions: diff.deletions,
   };
   // Note the check, then GitHub's mergeable_state and what blocks the merge, from the base's
   // protection rule (pulls/gate.ts, in the Repo DO): draft, dirty, blocked, behind, unstable,
@@ -545,9 +548,11 @@ export const pullRoutes: Route[] = [
       // `?hl=1` (ours, /api only; /api/v3 stays GitHub's shape): each file's highlighting tokens,
       // from the engine's DiffHl (its cache, and its per-call budget: past it, files go plain).
       const hl = c.url.searchParams.get("hl") === "1" && !c.apiBase.includes("/api/v3/");
-      const diff = await engine<{ files: DiffFile[] }>(c, "diff", s.packs, { base: tip, head: d.pull.head, hl });
+      // The engine builds only this page's files (≤ 100), so the answer and this Worker's memory
+      // follow the page, not the pull request; totalFiles gives the Link header.
       const pg = paging(c.url);
-      return page(c.url, diff.files.slice((pg.page - 1) * pg.perPage, pg.page * pg.perPage).map((f) => fileJson(c, d.pull.head, f)), diff.files.length, pg);
+      const diff = await engine<{ files: DiffFile[]; totalFiles: number }>(c, "diff", s.packs, { base: tip, head: d.pull.head, hl, page: pg.page, perPage: pg.perPage });
+      return page(c.url, diff.files.map((f) => fileJson(c, d.pull.head, f)), diff.totalFiles, pg);
     },
   },
   {

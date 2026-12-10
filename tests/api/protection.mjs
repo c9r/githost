@@ -504,4 +504,25 @@ export async function protection(t, c) {
     expect((await ok("GET", `${V3}/pulls/${pr.number}/files?hl=1`, { auth: bearer(rita) })).every((x) => !("hl" in x)), "v3: no hl");
     await ok("PATCH", api(`/pulls/${pr.number}`), { auth: bearer(alice), body: { state: "closed" } });
   });
+
+  await check("pulls: a 120-file pull request's files page in the engine: 100 then 20, Link to the next page, sizes from the engine's sums", async () => {
+    await git(work, "fetch", "-q", remote(R, alice), "main");
+    await git(work, "checkout", "-q", "-B", "many", "FETCH_HEAD");
+    for (let i = 0; i < 120; i++) writeFileSync(join(work, `many-${String(i).padStart(3, "0")}.txt`), `${i}\n`);
+    await git(work, "add", ".");
+    await git(work, "commit", "-qm", "120 files");
+    await git(work, "push", "-q", remote(R, alice), "many");
+    const pr = await ok("POST", api("/pulls"), { auth: bearer(alice), body: { title: "Many files", head: "many", base: "main" } });
+    const r1 = await call("GET", api(`/pulls/${pr.number}/files?per_page=100`), { auth: bearer(rita) });
+    eq([r1.status, r1.json.length, r1.json[0].filename, r1.json[99].filename], [200, 100, "many-000.txt", "many-099.txt"], "page 1");
+    budget(r1, "GET pull files page 1");
+    expect(/[?&]page=2[^>]*>; rel="next"/.test(r1.headers.get("link") ?? ""), `link ${r1.headers.get("link")}`);
+    const r2 = await ok("GET", api(`/pulls/${pr.number}/files?per_page=100&page=2`), { auth: bearer(rita) });
+    eq([r2.length, r2[19].filename], [20, "many-119.txt"], "page 2");
+    eq((await ok("GET", api(`/pulls/${pr.number}/files?per_page=100&page=3`), { auth: bearer(rita) })).length, 0, "past the end");
+    const p = await ok("GET", `${V3}/pulls/${pr.number}`, { auth: bearer(rita) });
+    eq([p.changed_files, p.additions, p.deletions], [120, 120, 0], "sizes from the engine's sums");
+    await ok("PATCH", api(`/pulls/${pr.number}`), { auth: bearer(alice), body: { state: "closed" } });
+    await git(work, "checkout", "-q", "--detach");
+  });
 }
