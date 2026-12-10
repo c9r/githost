@@ -5,6 +5,7 @@ import type { Kind } from "../registry";
 import type { Actor, Reason, ReviewRow, Update } from "../repo";
 import { ZERO_ID } from "../wire";
 import { type Blocker, gate, type Methods, ruleFor, type Who } from "./gate";
+import { type HeadChecks, headChecks, requiredFailing } from "./checks";
 import {
   type CommentData,
   type Db,
@@ -63,18 +64,20 @@ export type WaitingOn = { kind: "author" | "reviewers" | "merger" | "nobody"; lo
 
 /**
  * nobody: closed or merged. merger: approved and not known to conflict (logins: the approvers,
- * who may merge). author: changes requested, a conflict, or a reviewer spoke since the last
- * push. reviewers: otherwise (logins: requested reviewers, else earlier reviewers).
+ * who may merge). author: a required check failing at the head, changes requested, a conflict,
+ * or a reviewer spoke since the last push. reviewers: otherwise (logins: requested reviewers, else earlier reviewers).
  */
-export function waitingOn(sql: SqlStorage, n: number): WaitingOn | null {
+export function waitingOn(sql: SqlStorage, n: number, checks?: HeadChecks): WaitingOn | null {
   const r = sql
-    .exec<{ state: string; author: string; revision: number; head: string; checked: string | null }>(
-      "SELECT state, author, revision, head, checked FROM reviews WHERE id = ?",
+    .exec<{ state: string; author: string; revision: number; head: string; target: string; checked: string | null }>(
+      "SELECT state, author, revision, head, target, checked FROM reviews WHERE id = ?",
       n,
     )
     .toArray()[0];
   if (!r) return null;
   if (r.state === "merged" || r.state === "closed") return { kind: "nobody", logins: [] };
+  // A required check failing at the head: the author owes a fix, whatever the reviews say.
+  if (requiredFailing(checks !== undefined ? checks : headChecks(sql, r.head, r.target))) return { kind: "author", logins: [r.author] };
   const conflict = r.checked ? (JSON.parse(r.checked) as { head: string; mergeable: string }) : null;
   const conflicted = conflict?.head === r.head && conflict.mergeable === "conflict";
   if (r.state === "approved") {
@@ -124,12 +127,47 @@ export function waitingOn(sql: SqlStorage, n: number): WaitingOn | null {
   return { kind: "reviewers", logins: [...logins].sort() };
 }
 
-/** Recompute `waiting_on` for reviews the index hasn't seen yet (dirty): bounded, in-DO. */
+/** Recompute `waiting_on` and `checks` for reviews the index hasn't seen yet (dirty): bounded, in-DO. */
 export function refreshWaiting(sql: SqlStorage): void {
-  for (const { id } of sql.exec<{ id: number }>("SELECT id FROM reviews WHERE dirty > 0 ORDER BY id LIMIT 100").toArray()) {
-    const w = waitingOn(sql, id);
-    if (w) sql.exec("UPDATE reviews SET waiting_on = ? WHERE id = ? AND (waiting_on IS NULL OR waiting_on != ?)", JSON.stringify(w), id, JSON.stringify(w));
+  for (const { id } of sql.exec<{ id: number }>("SELECT id FROM reviews WHERE dirty > 0 ORDER BY id LIMIT 100").toArray()) refreshOne(sql, id);
+}
+
+/** Store review `id`'s current checks and waitingOn; true if either changed. */
+function refreshOne(sql: SqlStorage, id: number): boolean {
+  const r = sql.exec<{ head: string; target: string; state: string }>("SELECT head, target, state FROM reviews WHERE id = ?", id).toArray()[0];
+  if (!r) return false;
+  const c = r.state === "merged" || r.state === "closed" ? null : headChecks(sql, r.head, r.target);
+  const w = waitingOn(sql, id, c);
+  const cj = c ? JSON.stringify(c) : null;
+  const wj = w ? JSON.stringify(w) : null;
+  return (
+    sql.exec(
+      "UPDATE reviews SET waiting_on = ?, checks = ? WHERE id = ? AND (waiting_on IS NOT ? OR checks IS NOT ?)",
+      wj, cj, id, wj, cj,
+    ).rowsWritten > 0
+  );
+}
+
+/**
+ * CI's hook: a check run, job or commit status at `sha` changed (ci/store.ts calls this inside the
+ * same transaction). Open pull requests whose head is `sha` get their checks and waitingOn
+ * recomputed; those that changed are marked for the index (the Repo DO's flush sends them).
+ * Emits nothing (CI's own event is the attributed write) and leaves updated_at alone. Bounded:
+ * at most 20 pull requests per sha. Returns the numbers that changed.
+ */
+export function headChecksChanged(sql: SqlStorage, sha: string): number[] {
+  let ids: number[];
+  try {
+    ids = sql
+      .exec<{ id: number }>("SELECT id FROM reviews WHERE head = ? AND state NOT IN ('merged', 'closed') ORDER BY id LIMIT 20", sha)
+      .toArray()
+      .map((x) => x.id);
+  } catch {
+    return []; // no pull tables yet
   }
+  const changed = ids.filter((id) => refreshOne(sql, id));
+  for (const id of changed) sql.exec("UPDATE reviews SET dirty = dirty + 1 WHERE id = ?", id);
+  return changed;
 }
 
 // ---- requested reviewers ----
