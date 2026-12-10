@@ -65,6 +65,10 @@ describe("dispatchFor", () => {
         actor: "bob",
         pr: { number: 7, baseRef: "main", baseSha: A, headRef: "feature", action },
       });
+    const fresh = pr("acceptance/x", "e", "opened");
+    (fresh.payload.pull_request as { base: { sha: unknown }; head: { ref: string } }).base.sha = null;
+    (fresh.payload.pull_request as { head: { ref: string } }).head.ref = "refs/reviews/3";
+    expect(dispatchFor(fresh)?.pr).toEqual({ number: 7, baseRef: "main", baseSha: Z, headRef: "refs/reviews/3", action: "opened" });
     for (const action of ["closed", "edited", "labeled"]) expect(dispatchFor(pr("acceptance/x", "e", action))).toBeNull();
     expect(dispatchFor({ ...push("acceptance/x", "e"), type: "issues" })).toBeNull();
   });
@@ -77,6 +81,10 @@ describe("ciConsumer", () => {
     const run = runner();
     await ciConsumer(b, env, run.send);
     expect(run.sent.map((d) => [d.event, d.sha, d.pr?.action ?? null])).toEqual([["push", B, null], ["pull_request", B, "opened"]]);
+    // A flat name (today's acceptance repos) reaches the runner as owner/name.
+    const flat = runner();
+    await ciConsumer(batch([push(r.split("/")[1], `${r}:flat`)]).b, env, flat.send);
+    expect(flat.sent[0].repo).toBe(r);
     expect(log.acked.sort()).toEqual([0, 1, 2, 3]);
     expect(log.retried).toEqual([]);
   });

@@ -12,7 +12,7 @@
 // same run.
 
 import { type Env, repoStub } from "../env";
-import { repoDoName, splitRepo } from "./names";
+import { fullName, repoDoName, splitRepo } from "./names";
 import { dispatch as sendDispatch, RunnerUnavailable } from "./runner";
 import type { Dispatch } from "./store";
 
@@ -55,7 +55,8 @@ export function dispatchFor(ev: Envelope): NewDispatch | null {
     const head = pr?.head;
     const base = pr?.base;
     if (!Number.isInteger(number) || typeof head?.sha !== "string" || !/^[0-9a-f]{40}$/.test(head.sha) || typeof head.ref !== "string") return null;
-    if (typeof base?.ref !== "string" || typeof base.sha !== "string") return null;
+    // base.sha is null when the base branch doesn't exist yet (collab): the zero id then.
+    if (typeof base?.ref !== "string" || !(base.sha === null || (typeof base.sha === "string" && /^[0-9a-f]{40}$/.test(base.sha)))) return null;
     const short = (r: string) => r.replace(/^refs\/heads\//, "");
     return {
       repo: ev.repo.full_name,
@@ -64,7 +65,8 @@ export function dispatchFor(ev: Envelope): NewDispatch | null {
       // GitHub runs PR workflows at refs/pull/<n>/merge; we run the head commit, named so.
       ref: `refs/pull/${number}/head`,
       actor: ev.actor.login,
-      pr: { number, baseRef: short(base.ref), baseSha: base.sha, headRef: short(head.ref), action: ev.action },
+      // head.ref is a branch, or refs/reviews/<n> for a PR opened by pushing to refs/for/*.
+      pr: { number, baseRef: short(base.ref), baseSha: (base.sha as string | null) ?? ZERO, headRef: short(head.ref), action: ev.action },
     };
   }
   return null;
@@ -82,10 +84,12 @@ export async function ciConsumer(batch: MessageBatch<unknown>, env: Env, send: S
     const d = ev && typeof ev === "object" && typeof ev.id === "string" && ev.repo?.full_name ? dispatchFor(ev) : null;
     const r = d && splitRepo(d.repo);
     const doName = r && repoDoName(r.owner, r.name);
-    if (!d || !doName) {
+    if (!d || !r || !doName) {
       msg.ack();
       continue;
     }
+    // The runner's paths are owner/name; today's envelopes may name acceptance repos flat.
+    d.repo = fullName(r.owner, r.name);
     if (taken >= MAX_DISPATCHES) {
       msg.retry({ delaySeconds: 1 });
       continue;
