@@ -67,7 +67,11 @@ agents.) Bootstrapping locally: use `$ACCEPTANCE_TOKEN` to create the first huma
 Logins follow GitHub's rule. Names the site uses at the top level (the API, the UI's pages, and GitHub's own top-level paths such as `pulls`, `issues`, `settings` and `user`) are reserved, so `/<owner>/<repo>` never collides with them (`400`). The list is `RESERVED` in apps/gateway/src/accounts/names.ts.
 
 **Tokens** look like GitHub's: `ghp_` + 43 characters + the account's login (sessions:
-`ghs_…`). The login on the end routes the token to its account with no lookup.
+`gho_…`). The login on the end routes the token to its account with no lookup. A job's
+`GITHUB_TOKEN` is `ghs_…` (docs/CI.md): signed rather than stored, it acts as `github-actions`
+with the write role on its own repository only, capped by the job's `permissions:`. It is
+accepted as Bearer, `token`, or Basic with any username, and refused (401) once the job has
+finished. On account endpoints such as `/user` it is refused.
 
 ### `POST /api/principals/:name/token` (admin, or the principal itself)
 Rotate: → `201 {"name", "token"}`. The old token stops working at once and the principal's
