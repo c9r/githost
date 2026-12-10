@@ -28,6 +28,7 @@ import { randomBytes } from "node:crypto";
 
 const SPOOL_AT = 8 << 20;
 export const LOCAL_MAX_BODY = 4 * 1024 ** 3;
+const READY_WAIT = 10 * 60_000;
 // Hop-by-hop headers (RFC 9110 7.6.1) and those the front settles itself.
 const HOP = new Set(["connection", "keep-alive", "proxy-connection", "transfer-encoding", "te", "trailer", "upgrade", "expect", "content-length"]);
 
@@ -35,7 +36,13 @@ const HOP = new Set(["connection", "keep-alive", "proxy-connection", "transfer-e
  * Listen on 127.0.0.1:`port` and forward to 127.0.0.1:`upstream()` (a function: the gateway's
  * port is known only once wrangler is started). Resolves with the server once listening.
  */
-export function startFront({ port, upstream, spoolDir, log, maxBody = LOCAL_MAX_BODY }) {
+export function startFront({ port, upstream, ready = Promise.resolve(), spoolDir, log, maxBody = LOCAL_MAX_BODY }) {
+  // Until the gateway is up, requests wait for it (up to READY_WAIT) instead of failing: a
+  // client may start as soon as $PORT accepts connections, before serve prints "ready".
+  let up = false;
+  ready.then(() => (up = true));
+  const whenReady = () =>
+    up ? Promise.resolve(true) : Promise.race([ready.then(() => true), new Promise((r) => setTimeout(() => r(false), READY_WAIT).unref())]);
   const agent = new http.Agent({ keepAlive: true, maxSockets: Infinity });
   const server = http.createServer({ requestTimeout: 0 }, (req, res) => {
     const headers = {};
@@ -47,8 +54,9 @@ export function startFront({ port, upstream, spoolDir, log, maxBody = LOCAL_MAX_
     };
     const hasBody = req.headers["transfer-encoding"] !== undefined || Number(req.headers["content-length"] ?? 0) > 0;
     if (Number(req.headers["content-length"] ?? 0) > maxBody) return fail(413, `request body exceeds ${maxBody} bytes\n`);
-    receive(req, spoolDir, maxBody, (err, body) => {
+    receive(req, spoolDir, maxBody, async (err, body) => {
       if (err) return fail(err.status ?? 400, err.message + "\n");
+      if (!(await whenReady())) return (body.done(), fail(503, "gateway not up yet\n"));
       if (hasBody) headers["content-length"] = String(body.size);
       const up = http.request({ host: "127.0.0.1", port: upstream(), method: req.method, path: req.url, headers, agent }, (r) => {
         const out = {};
@@ -66,7 +74,8 @@ export function startFront({ port, upstream, spoolDir, log, maxBody = LOCAL_MAX_
     });
   });
   // WebSocket and other upgrades: a plain tunnel.
-  server.on("upgrade", (req, socket, head) => {
+  server.on("upgrade", async (req, socket, head) => {
+    if (!(await whenReady())) return socket.destroy();
     const s = net.connect(upstream(), "127.0.0.1", () => {
       const lines = [`${req.method} ${req.url} HTTP/1.1`];
       for (let i = 0; i < req.rawHeaders.length; i += 2) lines.push(`${req.rawHeaders[i]}: ${req.rawHeaders[i + 1]}`);
