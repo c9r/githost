@@ -42,7 +42,7 @@ const PAGES = [
   ["/signin", "Sign in"],
   ["/", "Needs you"],
   ["/repos", "Repositories"],
-  ["/reviews", "Reviews"],
+  ["/pulls", "Pull requests"],
   ["/agents", "Agents and people"],
   ["/agents/builder-1", "builder-1"],
   ["/activity", "Activity"],
@@ -57,10 +57,18 @@ const PAGES = [
   ["/r/atlas/tree?ref=refs/heads/main", "Files"],
   ["/r/atlas/tree?ref=refs/heads/main&path=src", "Files"],
   ["/r/atlas/blob?ref=refs/heads/main&path=README.md", "README.md"],
-  ["/r/atlas/reviews", "Reviews"],
-  ["/r/atlas/reviews/3", "Quote-aware CSV parsing"],
-  ["/r/atlas/reviews/2", "Document the parse API"],
-  ["/r/atlas/reviews/1", "Initial parser"],
+  ["/r/atlas/pulls", "Pull requests"],
+  ["/r/atlas/pulls?state=all", "Pull requests"],
+  ["/r/atlas/pull/3", "Quote-aware CSV parsing"],
+  ["/r/atlas/pull/3/files", "Quote-aware CSV parsing"],
+  ["/r/atlas/pull/3/commits", "Quote-aware CSV parsing"],
+  ["/r/atlas/pull/2", "Document the parse API"],
+  ["/r/atlas/pull/1", "Initial parser"],
+  ["/r/atlas/issues", "Issues"],
+  ["/r/atlas/issues?state=closed", "Issues"],
+  ["/r/atlas/issues/new", "New issue"],
+  ["/r/atlas/issues/5", "Empty input crashes parse()"],
+  ["/r/empty-repo/issues", "Issues"],
   ["/r/nope", "Not found"],
 ];
 
@@ -107,7 +115,17 @@ before(async () => {
     if (Date.now() > deadline || server.exitCode !== null) throw new Error(`wrangler dev didn't come up:\n${out}`);
     await new Promise((r) => setTimeout(r, 250));
   }
-  if (chromePath) {
+  if (process.env.PROGRAM_BROWSER && process.env.UI_TEST_PROGRAM_BROWSER) {
+    // Opt-in (UI_TEST_PROGRAM_BROWSER=1): the platform browser, a DevTools endpoint that reaches
+    // loopback, so no local Chrome is needed.
+    const { chromium } = require("playwright-core");
+    try {
+      browser = await chromium.connectOverCDP(process.env.PROGRAM_BROWSER);
+    } catch (e) {
+      if (process.env.REQUIRE_BROWSER) throw e;
+      browserError = `PROGRAM_BROWSER: ${String(e.message).split("\n")[0]}`;
+    }
+  } else if (chromePath) {
     const { chromium } = require("playwright-core");
     try {
       browser = await chromium.launch({ executablePath: chromePath, headless: true });
@@ -175,7 +193,7 @@ describe("server rendering", () => {
   });
 
   test("cross-origin form posts are refused", async () => {
-    const res = await fetch(`${base}/r/atlas/reviews/2`, {
+    const res = await fetch(`${base}/r/atlas/pull/2`, {
       method: "POST",
       body: new URLSearchParams({ action: "merge" }),
       headers: { origin: "http://evil.example", "content-type": "application/x-www-form-urlencoded", cookie: "githost_session=s-ada" },
@@ -186,7 +204,7 @@ describe("server rendering", () => {
 
   test("review actions post, then redirect with the outcome", async () => {
     const post = (id, body) =>
-      fetch(`${base}/r/atlas/reviews/${id}`, {
+      fetch(`${base}/r/atlas/pull/${id}`, {
         method: "POST",
         body: new URLSearchParams(body),
         headers: { origin: base, "content-type": "application/x-www-form-urlencoded", cookie: "githost_session=s-ada" },
@@ -199,16 +217,16 @@ describe("server rendering", () => {
     const m = await post(3, { action: "merge" });
     assert.match(outcome(m).get("failed"), /conflicts in src\/parse\.ts/);
     const ok = await post(2, { action: "merge" });
-    assert.match(outcome(ok).get("done"), /^Merged into main as [0-9a-f]{8}, a fast-forward\./);
+    assert.match(outcome(ok).get("done"), /^Merged into main as [0-9a-f]{8}\./);
     const inline = await post(4, { action: "verdict", verdict: "approve", return: "/", title: "Speed up quoting" });
     assert.equal(inline.headers.get("location").split("?")[0], "/");
     assert.match(outcome(inline).get("done"), /^“Speed up quoting”: Approved/);
     const offsite = await post(4, { action: "verdict", verdict: "approve", return: "//evil.example/" });
-    assert.match(offsite.headers.get("location"), /^\/r\/atlas\/reviews\/4\?/);
+    assert.match(offsite.headers.get("location"), /^\/r\/atlas\/pull\/4\?/);
     const page = await fetch(`${base}${ok.headers.get("location")}`, { headers: { cookie: "githost_session=s-ada" } });
     const html = await page.text();
     assert.match(html, /role="status"/);
-    assert.match(html, /Merged into main as cccccccc, a fast-forward\./);
+    assert.match(html, /Merged into main as cccccccc\./);
   });
 });
 
@@ -255,7 +273,8 @@ describe("in a browser", () => {
       const page = await ctx.newPage();
       const failures = [];
       for (const [path, heading] of PAGES) {
-        await page.goto(base + path, { waitUntil: "networkidle" });
+        // "load", not "networkidle": the activity island long-polls, so the network is never idle.
+        await page.goto(base + path, { waitUntil: "load" });
         const h1 = (await page.locator("h1").first().innerText()).trim();
         if (!h1.includes(heading)) failures.push(`${path}: h1 is "${h1}", expected "${heading}"`);
         // Open collapsed content so it's audited too.
