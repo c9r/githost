@@ -1,0 +1,118 @@
+// `/api/v3/notifications`: GitHub's notifications API over the caller's Inbox DO (one call per
+// request), plus our `GET /notifications/count` → `{unread}` for the UI shell.
+
+import { ghFail, ghJson, type Route, type V3Ctx } from "../api/v3";
+import { linkNext, perPage } from "./paging";
+import { repositoryObject } from "../hooks/store";
+import type { Thread } from "./inbox";
+import { inboxStub } from "./notify";
+
+const iso = (ms: number | null) => (ms === null ? null : new Date(ms).toISOString());
+
+function threadOut(c: V3Ctx, t: Thread) {
+  const [owner, name] = t.repo.full_name.includes("/") ? t.repo.full_name.split("/", 2) : ["acceptance", t.repo.full_name];
+  const url = `${c.origin}/api/v3/notifications/threads/${t.id}`;
+  return {
+    id: String(t.id),
+    repository: repositoryObject(t.repo.id, owner, name, t.repo.visibility, c.origin),
+    subject: {
+      title: t.subject.title,
+      url: t.subject.url.startsWith("/") ? `${c.origin}${t.subject.url}` : t.subject.url,
+      latest_comment_url: null,
+      type: t.subject.type,
+    },
+    reason: t.reason,
+    unread: t.unread,
+    updated_at: iso(t.updated_at),
+    last_read_at: iso(t.last_read_at),
+    url,
+    subscription_url: `${url}/subscription`,
+  };
+}
+
+const bool = (v: string | null) => v === "true" || v === "1";
+
+function time(v: string | null, field: string): number | null {
+  if (v === null) return null;
+  const t = Date.parse(v);
+  return Number.isNaN(t) ? ghFail(422, `${field} must be an ISO 8601 time`) : t;
+}
+
+async function list(c: V3Ctx, repo: string | null): Promise<Response> {
+  const q = c.url.searchParams;
+  const n = perPage(c.url, 50);
+  const page = Math.max(1, Number(q.get("page") ?? 1) || 1);
+  const rows = (await inboxStub(c.env, c.subject.login).list({
+    all: bool(q.get("all")),
+    participating: bool(q.get("participating")),
+    since: time(q.get("since"), "since"),
+    before: time(q.get("before"), "before"),
+    repo,
+    perPage: n,
+    page,
+  })) as Thread[];
+  return ghJson(
+    rows.map((t) => threadOut(c, t)),
+    200,
+    rows.length === n ? linkNext(c.url, "page", String(page + 1)) : {},
+  );
+}
+
+async function markAll(c: V3Ctx, repo: string | null): Promise<Response> {
+  let v: Record<string, unknown> = {};
+  if (c.req.headers.get("content-length") !== "0") {
+    try {
+      v = ((await c.req.json()) ?? {}) as Record<string, unknown>;
+    } catch {
+      v = {};
+    }
+  }
+  const at = typeof v.last_read_at === "string" ? time(v.last_read_at, "last_read_at")! : Date.now();
+  await inboxStub(c.env, c.subject.login).markAllRead(at, repo);
+  return ghJson({ message: "Notifications marked as read." }, 202);
+}
+
+const threadId = (c: V3Ctx) => {
+  const n = Number(c.params.thread_id);
+  return Number.isInteger(n) && n > 0 ? n : ghFail(404, "Not Found");
+};
+
+export const routes: Route[] = [
+  { method: "GET", pattern: "/notifications", action: "user", handler: (c) => list(c, null) },
+  { method: "PUT", pattern: "/notifications", action: "user", handler: (c) => markAll(c, null) },
+  {
+    method: "GET",
+    pattern: "/notifications/count",
+    action: "user",
+    handler: async (c) => ghJson(await inboxStub(c.env, c.subject.login).count()),
+  },
+  {
+    method: "GET",
+    pattern: "/notifications/threads/:thread_id",
+    action: "user",
+    handler: async (c) => {
+      const t = (await inboxStub(c.env, c.subject.login).get(threadId(c))) as Thread | null;
+      return t ? ghJson(threadOut(c, t)) : ghFail(404, "Not Found");
+    },
+  },
+  {
+    method: "PATCH",
+    pattern: "/notifications/threads/:thread_id",
+    action: "user",
+    handler: async (c) => {
+      if (!(await inboxStub(c.env, c.subject.login).markRead(threadId(c)))) ghFail(404, "Not Found");
+      return new Response(null, { status: 205 });
+    },
+  },
+  {
+    method: "DELETE",
+    pattern: "/notifications/threads/:thread_id",
+    action: "user",
+    handler: async (c) => {
+      await inboxStub(c.env, c.subject.login).done(threadId(c));
+      return new Response(null, { status: 204 });
+    },
+  },
+  { method: "GET", pattern: "/repos/:owner/:repo/notifications", action: "metadata:read", handler: (c) => list(c, c.full!.full) },
+  { method: "PUT", pattern: "/repos/:owner/:repo/notifications", action: "metadata:read", handler: (c) => markAll(c, c.full!.full) },
+];

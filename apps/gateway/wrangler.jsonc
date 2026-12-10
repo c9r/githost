@@ -9,7 +9,9 @@
       { "name": "REGISTRY", "class_name": "Registry" },
       { "name": "REPO", "class_name": "Repo" },
       { "name": "SEARCH", "class_name": "Search" },
-      { "name": "ACCOUNT", "class_name": "Account" }
+      { "name": "ACCOUNT", "class_name": "Account" },
+      { "name": "INDEX", "class_name": "Index" },
+      { "name": "INBOX", "class_name": "Inbox" }
     ]
   },
   "migrations": [
@@ -19,13 +21,45 @@
     { "tag": "v3", "deleted_classes": ["Feed"] },
     { "tag": "v4", "new_sqlite_classes": ["Search"] },
     // Accounts (users, bots, orgs) moved out of the Registry (MODEL.md §1).
-    { "tag": "v5", "new_sqlite_classes": ["Account"] }
+    { "tag": "v5", "new_sqlite_classes": ["Account"] },
+    // The cross-repository index, fed by the `index` queue (src/events/index-do.ts).
+    { "tag": "v6", "new_sqlite_classes": ["Index"] },
+    // Notification inboxes, one per account, until the Account DO holds them.
+    { "tag": "v7", "new_sqlite_classes": ["Inbox"] }
   ],
-  // Search: a push that moves a default branch enqueues {repo}; the consumer indexes it
-  // (src/search/consumer.ts). Batches of at most 2 keep an invocation within 10 subrequests.
+  // Events (MODEL.md §5, src/events/queue.ts): Repo DOs send to githost-events; the router fans
+  // out with one sendBatch per downstream queue. Batches are bounded so every consumer's
+  // subrequests are too. max_batch_timeout 0: deliver as soon as anything is there.
   "queues": {
-    "producers": [{ "binding": "SEARCH_INDEX", "queue": "githost-search" }],
-    "consumers": [{ "queue": "githost-search", "max_batch_size": 2, "max_batch_timeout": 1, "max_retries": 10 }]
+    "producers": [
+      { "binding": "EVENTS", "queue": "githost-events" },
+      { "binding": "INDEX_QUEUE", "queue": "githost-index" },
+      { "binding": "CI_QUEUE", "queue": "githost-ci" },
+      { "binding": "COLLAB_QUEUE", "queue": "githost-collab" },
+      { "binding": "NOTIFY_QUEUE", "queue": "githost-notify" },
+      { "binding": "NOTIFY_DELIVER", "queue": "githost-notify-deliver" },
+      { "binding": "HOOKS_QUEUE", "queue": "githost-hooks" },
+      { "binding": "HOOK_DELIVERIES", "queue": "githost-hook-deliveries" },
+      // Search (owned by the search stream): the router sends it `push` envelopes.
+      { "binding": "SEARCH_INDEX", "queue": "githost-search" }
+    ],
+    "consumers": [
+      { "queue": "githost-events", "max_batch_size": 50, "max_batch_timeout": 0, "max_retries": 10, "dead_letter_queue": "githost-dead" },
+      { "queue": "githost-index", "max_batch_size": 100, "max_batch_timeout": 0, "max_retries": 10, "dead_letter_queue": "githost-dead" },
+      // Owned by the ci stream (src/ci/consumer.ts).
+      { "queue": "githost-ci", "max_batch_size": 10, "max_batch_timeout": 0, "max_retries": 5, "dead_letter_queue": "githost-dead" },
+      // collab (src/pulls/consumer.ts): pushes to branches with outgoing fork pull requests.
+      { "queue": "githost-collab", "max_batch_size": 1, "max_batch_timeout": 0, "max_retries": 10, "dead_letter_queue": "githost-dead" },
+      // Notifications: ≤ 10 events → ≤ 500 deliveries (6 subrequests); deliveries: one inbox call each.
+      { "queue": "githost-notify", "max_batch_size": 10, "max_batch_timeout": 0, "max_retries": 10, "dead_letter_queue": "githost-dead" },
+      { "queue": "githost-notify-deliver", "max_batch_size": 10, "max_batch_timeout": 0, "max_retries": 10, "dead_letter_queue": "githost-dead" },
+      // Webhooks: ≤ 5 events (one Repo DO call per repository) → deliveries; each delivery is
+      // build + fetch + record, 4 per batch. Retries carry their own backoff (src/hooks/deliver.ts).
+      { "queue": "githost-hooks", "max_batch_size": 5, "max_batch_timeout": 0, "max_retries": 10, "dead_letter_queue": "githost-dead" },
+      { "queue": "githost-hook-deliveries", "max_batch_size": 4, "max_batch_timeout": 0, "max_retries": 10, "dead_letter_queue": "githost-dead" },
+      // Search (src/search/consumer.ts): batches of at most 2 keep an invocation within 10 subrequests.
+      { "queue": "githost-search", "max_batch_size": 2, "max_batch_timeout": 1, "max_retries": 10 }
+    ]
   },
   // The web UI (apps/web) serves every path that isn't git, /api, /acceptance or /internal.
   "services": [{ "binding": "WEB", "service": "githost-web" }],
