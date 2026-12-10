@@ -95,7 +95,7 @@ try {
   if (!BASE) {
     const port = await freePort();
     BASE = `http://127.0.0.1:${port}`;
-    server = spawn(process.execPath, [join(root, "scripts/serve.mjs")], { cwd: root, env: { ...process.env, PORT: String(port), ACCEPTANCE_TOKEN: TOKEN }, stdio: ["ignore", "pipe", "pipe"] });
+    server = spawn(process.execPath, [join(root, "scripts/serve.mjs")], { cwd: root, env: { ...process.env, PORT: String(port), ACCEPTANCE_TOKEN: TOKEN, GITHOST_DEV_CLOCK: "1" }, stdio: ["ignore", "pipe", "pipe"] });
     server.stderr.pipe(process.stderr);
     await new Promise((ok, bad) => {
       createInterface({ input: server.stdout }).on("line", (l) => l.includes("ready") && ok());

@@ -21,6 +21,8 @@ export interface Env {
   STRICT?: string;
   /** "enforce": fail a request past the subrequest budget (src/budget.ts); otherwise only count. */
   SUBREQUEST_BUDGET?: string;
+  /** "1": local demo seeding may set the clock (src/devclock.ts). Never set in production. */
+  DEV_CLOCK?: string;
   /** The web UI Worker (apps/web). Optional so the gateway runs without it. */
   WEB?: Fetcher;
 }

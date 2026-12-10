@@ -1,0 +1,46 @@
+// A settable clock for local demo seeding only (scripts/seed-demo.mjs), so seeded events carry
+// times spread over days instead of all reading "just now".
+//
+// Off unless the gateway runs with DEV_CLOCK=1, which only scripts/serve.mjs sets, and only when
+// GITHOST_DEV_CLOCK=1 is in its environment (scripts/ui-shots.mjs does that). Production config
+// never sets it, and acceptance:serve leaves it off. When off, PUT /api/dev/clock is a 404 and
+// Date.now is untouched.
+//
+// PUT /api/dev/clock {"at": "<ISO time>"} (administrator bearer token) makes Date.now read `at`
+// from that moment on, advancing in real time; {"at": null} goes back to the real clock. It moves
+// a process-wide offset: locally the gateway and its Durable Objects share one isolate, so every
+// timestamp the host records (events, ref log, reviews, comments) follows it. Seeding is serial;
+// concurrent requests would all see the same shifted clock.
+
+import { type Env, json } from "./env";
+
+const realNow = Date.now.bind(Date);
+let offset = 0;
+let installed = false;
+
+export const devClockEnabled = (env: Env): boolean => env.DEV_CLOCK === "1";
+
+export async function devClock(req: Request, env: Env, isAdmin: boolean): Promise<Response> {
+  if (!devClockEnabled(env)) return json({ error: "not found" }, 404);
+  if (!isAdmin) return json({ error: "unauthorized" }, 401);
+  if (req.method === "GET") return json({ now: new Date(Date.now()).toISOString(), offsetMs: offset });
+  if (req.method !== "PUT") return json({ error: "method not allowed" }, 405);
+  let at: unknown;
+  try {
+    at = ((await req.json()) as { at?: unknown })?.at;
+  } catch {
+    return json({ error: "body must be JSON: {\"at\": ISO time | null}" }, 400);
+  }
+  if (at === null) {
+    offset = 0;
+  } else {
+    const t = typeof at === "string" ? Date.parse(at) : NaN;
+    if (Number.isNaN(t)) return json({ error: "at must be an ISO time or null" }, 400);
+    offset = t - realNow();
+  }
+  if (!installed) {
+    installed = true;
+    Date.now = () => realNow() + offset;
+  }
+  return json({ now: new Date(Date.now()).toISOString(), offsetMs: offset });
+}
