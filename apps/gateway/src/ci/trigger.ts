@@ -92,10 +92,12 @@ export function dispatchFor(ev: Envelope): NewDispatch | null {
 
 /**
  * Is a pull request's head in another repository? Event payloads (collab) leave head.repo out
- * for a head in the same repository and give {full_name, fork: true} for a fork; GitHub's REST
- * shape always has it, so a full_name other than the base's counts too.
+ * for a head in the same repository, give {full_name, fork: true} for a fork, and null for a
+ * fork that has since been deleted (GitHub's "unknown repository"): still a fork's code. GitHub's
+ * REST shape always has it, so a full_name other than the base's counts too.
  */
 export function fromFork(base: string, repo: { full_name?: unknown; fork?: unknown } | null | undefined): boolean {
+  if (repo === null) return true;
   if (!repo) return false;
   if (repo.fork === true) return true;
   return typeof repo.full_name === "string" && repo.full_name.toLowerCase() !== base.toLowerCase();
