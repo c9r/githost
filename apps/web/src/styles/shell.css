@@ -338,6 +338,7 @@ summary::-webkit-details-marker {
   padding: 0;
 }
 .nav-list a {
+  position: relative;
   display: flex;
   align-items: center;
   gap: var(--space-2);
@@ -357,7 +358,17 @@ summary::-webkit-details-marker {
 .nav-list a[aria-current="page"] {
   background: var(--bg-selected);
   font-weight: var(--fw-semibold);
-  box-shadow: inset 3px 0 0 var(--fg-accent);
+}
+/* The current-item bar (components.css), vertical: a flat border, not an inset shadow. */
+.nav-list a[aria-current="page"]::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: var(--space-1);
+  bottom: var(--space-1);
+  border-left: 3px solid var(--border-current);
+  border-radius: 2px;
+  pointer-events: none;
 }
 
 /* The current section, beside the brand, while the sections are in the drawer. */

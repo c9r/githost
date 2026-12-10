@@ -10,6 +10,10 @@ export interface OwnedAgent {
   owner: string | null;
   createdAt: number | null;
   revoked: boolean;
+  /** Repositories it holds a grant on, when the API says. */
+  reposCount: number | null;
+  /** Its last ref update anywhere, when the API says. */
+  pushedAt: number | null;
 }
 
 type Json = Record<string, unknown>;
@@ -23,6 +27,10 @@ function agent(a: Json): OwnedAgent {
     owner: typeof owner === "string" ? owner : str(owner?.login),
     createdAt: typeof a.created_at === "string" ? Date.parse(a.created_at) : null,
     revoked: a.revoked === true,
+    // Asked of platform (2026-12-10): what it reaches and when it last pushed, in the list itself.
+    // Optional until GET /user/agents carries them; then the row shows them.
+    reposCount: typeof a.repos_count === "number" ? a.repos_count : null,
+    pushedAt: typeof a.pushed_at === "string" ? Date.parse(a.pushed_at) : null,
   };
 }
 
