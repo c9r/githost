@@ -614,7 +614,7 @@ ours: `agent`, `human` or `admin`).
 **Release**: `{url, html_url, assets_url, upload_url, tarball_url, zipball_url, id, node_id, tag_name, target_commitish, name, body, draft, prerelease, created_at, published_at, author, assets}`.
 
 ### Release assets
-Bytes live in R2 (`assets/<repo>/<release>/<asset>`); a request never holds them in memory.
+Bytes live in R2 (`assets/r<repo id>/<release>/<asset>`: renames move nothing); a request never holds them in memory.
 
 - `POST …/releases/{id}/assets?name=&label=` with the bytes as the body (`Content-Type` is kept;
   `Content-Length` required, at most 100 MB, one R2 put) → 201 asset. This is `upload_url`.
@@ -639,16 +639,22 @@ Bytes live in R2 (`assets/<repo>/<release>/<asset>`); a request never holds them
 ## GitHub v3: forks
 
 A fork **shares its parent's packs** in R2: nothing is copied when it is made, its own pushes
-add packs under its own name, and a per-network ledger keeps shared packs alive while any
-repository of the network lists them (design: program repository,
-`projects/code/notebooks/releases-forks.md`). Clone, fetch and push work as on any repository.
+add packs under its own storage key, and a per-network ledger keeps shared packs alive while any
+repository of the network lists them. The ledger knows repositories by storage key (`r<id>`),
+so renames don't disturb it (design: program repository,
+`projects/code/notebooks/releases-forks.md`). Clone, fetch and push work as on any repository,
+at `/<owner>/<name>.git`.
 
-- `POST /api/v3/repos/{owner}/{repo}/forks` `{name?, default_branch_only?}` (read access) → 202,
-  the new repository `{name, full_name, fork: true, parent, source, default_branch, clone_url, …}`.
-  `name` defaults to `<repo>-<you>` (it becomes `<you>/<repo>` when namespaces land); a taken
-  name is 422 `already_exists`. The fork gets the parent's branches and tags (or only the default
-  branch), logged in its ref log as made by you (reason `fork`), and you as its only writer.
-  Seven subrequests, none of them to the engine or R2.
+- `POST /api/v3/repos/{owner}/{repo}/forks` `{organization?, name?, default_branch_only?}` (read
+  access) → 202, the new repository `{id, name, full_name, fork: true, parent, source,
+  default_branch, clone_url, …}`. The fork is `<organization or you>/<name>`; `name` defaults to
+  the parent's (to `<repo>-<you>` when forking into the parent's own owner). As for creating a
+  repository: site administrators fork anywhere, people into their own account, org owners into
+  their org (403 otherwise; in an org you become the fork's admin). A taken name is 422
+  `already_exists`; an unknown organization 422. The fork gets the parent's branches and tags (or
+  only the default branch), logged in its ref log as made by you (reason `fork`), and the parent's
+  visibility (acceptance repositories are always private). At most 10 subrequests, none of them
+  to the engine or R2.
 - `GET /api/v3/repos/{owner}/{repo}/forks` → the forks made from this repository, newest first
   (`forked_by` is ours).
 - `POST /api/v3/repos/{owner}/{fork}/merge-upstream` `{branch}` (write access to the branch) →

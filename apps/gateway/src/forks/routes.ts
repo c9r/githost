@@ -1,36 +1,43 @@
 // Forks, GitHub v3-shaped (docs/API.md, "Forks"). code-releases.
 //
 // A fork shares its parent's packs in R2: its pack list starts as the parent's, registered with
-// the network's ledger so neither side's repack deletes what the other still lists. Creating
-// one is a fixed 7 subrequests: authenticate, access, name check, parent snapshot, ledger,
-// fork init, registry.
-import { type Env, json, publicOrigin, registry, repoStub, validRepoName } from "../env";
-import type { Principal } from "../registry";
+// the network's ledger so neither side's repack deletes what the other still lists. The ledger
+// names repositories by storage key (`r<id>`), which renames don't change. Creating a fork is a
+// fixed number of subrequests: authorize (3), the owner check (≤1), the parent snapshot, the
+// Registry claim and the new Repo DO (createRepo, 2), the ledger, and the fork's init: ≤10.
+import { type Env, accountStub, json, publicOrigin, repoStub } from "../env";
 import { ghError, type Route, type V3Ctx } from "../v3mount";
-import { ACCEPTANCE_ORG, authorize } from "../auth/authorize";
+import { authorize } from "../auth/authorize";
+import { createRepo, type NewGrant } from "../accounts/create";
+import { ACCEPTANCE_ORG, parseRepo, type RepoRef, storageKey, validAcceptanceLogin, validLogin, validRepoName } from "../accounts/names";
 import { adopt } from "./adopt";
 import { ledgerName } from "./store";
 
-function repoOut(env: Env, url: URL, owner: string, name: string, extra: Record<string, unknown> = {}) {
+function repoOut(env: Env, url: URL, full: string, extra: Record<string, unknown> = {}) {
   const origin = publicOrigin(env, url);
+  const [owner, name] = full.split("/");
   return {
-    id: 0,
-    node_id: btoa(`R_${name}`),
+    node_id: btoa(`R_${full}`),
     name,
-    full_name: `${owner}/${name}`,
-    owner: { login: owner, type: "Organization" },
+    full_name: full,
+    owner: { login: owner },
     private: true,
-    html_url: `${origin}/${owner}/${name}`,
-    url: `${origin}/api/v3/repos/${owner}/${name}`,
-    clone_url: `${origin}/${name}.git`,
-    forks_url: `${origin}/api/v3/repos/${owner}/${name}/forks`,
+    html_url: `${origin}/${full}`,
+    url: `${origin}/api/v3/repos/${full}`,
+    clone_url: `${origin}/${full}.git`,
+    forks_url: `${origin}/api/v3/repos/${full}/forks`,
     ...extra,
   };
 }
 
-/** Default name for p's fork of `repo` (becomes `<p>/<repo>` once namespaces land). */
-const defaultName = (repo: string, p: Principal) => `${repo}-${p.name}`.slice(0, 100);
+const invalid = (field: string, code = "invalid", message?: string) =>
+  ghError(422, "Validation Failed", { errors: [{ resource: "Repository", field, code, ...(message ? { message } : {}) }] });
 
+/**
+ * `POST /repos/{o}/{r}/forks {organization?, name?, default_branch_only?}`: the fork is
+ * `<organization or you>/<name or the parent's name>`. As for creating a repository: site
+ * administrators fork anywhere, people into their own namespace, org owners into their org.
+ */
 async function createFork(c: V3Ctx): Promise<Response> {
   let v: Record<string, unknown> = {};
   if (c.req.headers.get("content-length") !== "0" && c.req.body) {
@@ -41,35 +48,43 @@ async function createFork(c: V3Ctx): Promise<Response> {
       // GitHub accepts an empty body
     }
   }
-  const name = typeof v.name === "string" && v.name ? v.name : defaultName(c.repo, c.principal);
-  if (!validRepoName(name)) return ghError(422, "Validation Failed", { errors: [{ resource: "Repository", field: "name", code: "invalid" }] });
-  const reg = registry(c.env);
-  if (await reg.repoExists(name))
-    return ghError(422, "Validation Failed", { errors: [{ resource: "Repository", field: "name", code: "already_exists", message: `name already exists; pass {"name": ...}` }] });
-  const snap = await c.stub.forkSnapshot(name, c.principal.name, v.default_branch_only === true);
-  const fork = repoStub(c.env, name);
-  await repoStub(c.env, ledgerName(snap.network)).borrowPacks(
-    c.repo,
-    name,
-    snap.packs.map((p) => p.key),
-  );
-  const actor = { repo: name, name: c.principal.name, kind: c.principal.kind };
-  // On failure, let go of the borrowed packs again, or the ledger would keep them forever.
-  const undo = () => repoStub(c.env, ledgerName(snap.network)).releasePacks(name, snap.packs.map((p) => p.key));
-  if (!(await fork.initFork(actor, { parent: c.repo, network: snap.network, refs: snap.refs, packs: snap.packs }))) {
-    await undo();
-    return ghError(409, "a repository by that name is being created; pick another name");
+  const s = c.auth.subject;
+  const login = s.type === "Anonymous" || s.id === 0 ? null : s.login; // the built-in admin has no namespace
+  const owner = typeof v.organization === "string" && v.organization ? v.organization : (login ?? c.repo.owner);
+  if (!(validLogin(owner) || validAcceptanceLogin(owner))) return invalid("organization");
+  if (!s.siteAdmin && owner.toLowerCase() !== login?.toLowerCase()) {
+    const view = await accountStub(c.env, owner).ownerView(login);
+    if (view?.membership?.role !== "owner") return ghError(403, "you can fork into your own account, or an organization you own");
   }
-  if (!(await reg.createRepo(name, c.principal.admin ? [] : [c.principal.name], []))) {
-    await undo();
-    return ghError(409, "the name was taken meanwhile; pick another name");
+  const sameOwner = owner.toLowerCase() === c.repo.owner.toLowerCase();
+  const name = typeof v.name === "string" && v.name ? v.name : sameOwner ? `${c.repo.name}-${c.auth.actor.name}`.slice(0, 100) : c.repo.name;
+  if (!validRepoName(name)) return invalid("name");
+  const full = `${owner}/${name}`;
+  // Claim the name first (Registry, then the new Repo DO), so a taken name records nothing.
+  // The forker administers a fork made into an org; in their own namespace they own it already.
+  const grants: NewGrant[] = login && owner.toLowerCase() !== login.toLowerCase() ? [{ login, role: "admin", refs: null }] : [];
+  const visibility = owner.toLowerCase() === ACCEPTANCE_ORG ? "private" : (c.auth.policy?.visibility ?? "private");
+  const made = await createRepo(c.env, owner, name, { grants, visibility });
+  if (made === "exists") return invalid("name", "already_exists", `${full} already exists; pass {"name": ...}`);
+  if (made === "no owner") return invalid("organization", "invalid", `no account ${owner}`);
+  const fork = made as RepoRef;
+  const snap = await c.stub.forkSnapshot(fork.full, c.auth.actor.name, v.default_branch_only === true);
+  const keys = snap.packs.map((p) => p.key);
+  const ledger = repoStub(c.env, ledgerName(snap.network));
+  await ledger.borrowPacks(c.repo.key, fork.key, keys);
+  const actor = { repo: fork.handle, name: c.auth.actor.name, kind: c.auth.actor.kind };
+  if (!(await repoStub(c.env, fork.full).initFork(actor, { parent: c.repo.full, network: snap.network, refs: snap.refs, packs: snap.packs }))) {
+    // On failure, let go of the borrowed packs again, or the ledger would keep them forever.
+    await ledger.releasePacks(fork.key, keys);
+    return ghError(409, `${fork.full} was set up meanwhile; pick another name`);
   }
-  const parent = repoOut(c.env, c.url, c.params.owner, c.repo);
-  const body = repoOut(c.env, c.url, c.params.owner, name, {
+  const parent = repoOut(c.env, c.url, c.repo.full);
+  const body = repoOut(c.env, c.url, fork.full, {
+    id: fork.id,
     fork: true,
     default_branch: (snap.head ?? "refs/heads/main").replace(/^refs\/heads\//, ""),
-    parent,
-    source: parent,
+    parent: { ...parent, id: c.repo.id },
+    source: { ...parent, id: c.repo.id },
   });
   return json(body, 202);
 }
@@ -79,7 +94,7 @@ async function listForks(c: V3Ctx): Promise<Response> {
   const page = Math.max(Number(c.url.searchParams.get("page") ?? 1) || 1, 1);
   const rows = await c.stub.listForks(per + 1, (page - 1) * per);
   const res = json(
-    rows.slice(0, per).map((f) => repoOut(c.env, c.url, c.params.owner, f.name, { fork: true, created_at: new Date(f.at).toISOString(), forked_by: f.by })),
+    rows.slice(0, per).map((f) => repoOut(c.env, c.url, f.name, { fork: true, created_at: new Date(f.at).toISOString(), forked_by: f.by })),
   );
   if (rows.length > per) {
     const u = new URL(c.url);
@@ -109,33 +124,34 @@ async function mergeUpstream(c: V3Ctx): Promise<Response> {
   if (!d.ok) return ghError(d.status, d.reason, d.hint ? { hint: d.hint } : {});
   const { parent } = await c.stub.forkInfo();
   if (!parent) return ghError(422, "this repository is not a fork");
-  const pa = await authorize(c.env, c.req, ACCEPTANCE_ORG, parent);
-  if (!pa.can("contents:read").ok) return ghError(404, "the parent repository is not visible to you");
-  const [ps, fs] = await Promise.all([repoStub(c.env, parent).state(), c.stub.state()]);
+  const prn = parseRepo(parent);
+  const pa = prn ? await authorize(c.env, c.req, prn) : null;
+  if (!prn || !pa?.policy || !pa.can("contents:read").ok) return ghError(404, "the parent repository is not visible to you");
+  const [ps, fs] = await Promise.all([repoStub(c.env, prn.full).state(), c.stub.state()]);
   const up = ps.refs.find((r) => r.name === ref)?.oid;
   if (!up) return ghError(422, `the parent has no branch ${branch}`);
   const cur = fs.refs.find((r) => r.name === ref)?.oid ?? null;
-  const out = { base_branch: `${c.params.owner}:${branch}` };
+  const out = { base_branch: `${pa.policy.owner}:${branch}` };
   if (cur === up) return json({ message: "This branch is not behind the upstream", merge_type: "none", ...out });
   const a = await adopt(c.env, {
-    target: c.repo,
+    target: c.repo.key,
     targetPacks: fs.packs,
-    source: parent,
+    source: storageKey(pa.policy.id),
     sourcePacks: ps.packs,
     head: up,
     have: fs.refs.filter((r) => !r.name.startsWith("refs/reviews/")).map((r) => r.oid),
     ancestor: cur ?? undefined,
-    agent: c.principal.name,
+    agent: c.auth.actor.name,
   });
   if (!a.fastForward) return ghError(409, `${branch} has diverged from the upstream; merge it locally and push`);
-  const actor = { repo: c.repo, name: c.principal.name, kind: c.principal.kind };
+  const actor = { repo: c.repo.handle, name: c.auth.actor.name, kind: c.auth.actor.kind };
   const [r] = await c.stub.update(actor, [{ ref, old: cur ?? "0".repeat(40), new: up }], true, a.pack ?? undefined);
   if (r.error) {
     // Keep the engine's cache and the pack list in step (forks/adopt.ts).
     if (a.pack) await c.stub.addPack(a.pack.key, a.pack.objects, a.pack.bytes, a.pack.duplicates, a.pack.agent, a.pack.known, a.pack.commits);
     return ghError(409, `${branch} moved meanwhile; retry`);
   }
-  return json({ message: `Successfully fetched and fast-forwarded from upstream ${parent}:${branch}`, merge_type: "fast-forward", ...out });
+  return json({ message: `Successfully fetched and fast-forwarded from upstream ${pa.policy.owner}/${pa.policy.name}:${branch}`, merge_type: "fast-forward", ...out });
 }
 
 /**

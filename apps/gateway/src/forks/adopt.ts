@@ -15,7 +15,8 @@ export interface Adopted {
 
 /**
  * Bring everything reachable from `head` in `source` (live packs `sourcePacks`) that the target
- * lacks (bounded by its tips `have`) into `target`, stored in R2 under the target's name.
+ * lacks (bounded by its tips `have`) into `target`, stored in R2 under the target's key.
+ * `target` and `source` are storage keys (`r<id>`, RepoRef.key), as the engine and R2 name them.
  */
 export async function adopt(
   env: Env,

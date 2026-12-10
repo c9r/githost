@@ -96,9 +96,10 @@ async function main() {
   const alice = await mk("alice");
   const rita = await mk("rita");
   const parent = `gcp-${R}`;
-  const fork = `gcf-${R}`;
+  const forkName = `gcf-${R}`;
+  const fork = `${rita.name}/${forkName}`; // forks go to the forker's namespace
   await ok("POST", "/api/repos", { body: { name: parent, writers: [alice.name], readers: [rita.name] } });
-  const net = (r) => ok("GET", `/api/v3/repos/acceptance/${r}/forks/network`);
+  const net = (r) => ok("GET", `/api/v3/repos/${r.includes("/") ? r : `acceptance/${r}`}/forks/network`);
   const work = join(tmp, "w");
   await git(tmp, "init", "-q", "-b", "main", work);
   const push = async (i) => {
@@ -119,9 +120,12 @@ async function main() {
     await check("a parent's repack and collection keep the packs its fork lists", async () => {
       await push(0);
       const [shared] = (await net(parent)).packs;
-      await ok("POST", `/api/v3/repos/acceptance/${parent}/forks`, { auth: `Bearer ${rita.token}`, body: { name: fork } });
-      eq((await net(fork)).packs, [shared], "the fork lists the parent's pack");
-      eq((await net(parent)).holders[shared], [fork, parent], "ledger holders");
+      await ok("POST", `/api/v3/repos/acceptance/${parent}/forks`, { auth: `Bearer ${rita.token}`, body: { name: forkName } });
+      const fk = await net(fork);
+      eq(fk.packs, [shared], "the fork lists the parent's pack");
+      // The ledger names holders by storage key (r<id>), which renames don't change.
+      const pk = (await net(parent)).key;
+      eq([...(await net(parent)).holders[shared]].sort(), [fk.key, pk].sort(), "ledger holders");
 
       // Repack the parent with the clock 20 minutes behind: 9 more packs make 10 > 8.
       await ok("PUT", "/api/dev/clock", { body: { at: new Date(Date.now() - 20 * 60_000).toISOString() } });
@@ -141,7 +145,7 @@ async function main() {
       await fsckClone(parent, alice, "parent");
       // The parent let go; the fork still holds the shared pack, and nobody holds the others.
       const h = (await net(fork)).holders;
-      eq(h[shared], [fork], "shared pack held by the fork alone");
+      eq(h[shared], [fk.key], "shared pack held by the fork alone");
       const p = await net(parent);
       for (const k of doomed) expect(!(k in p.holders) || p.holders[k].length === 0, `${k} still held`);
     });
