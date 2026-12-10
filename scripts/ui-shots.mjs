@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// `node scripts/ui-shots.mjs --shoot [--executable PATH] [--out DIR] [--only id,id] [--base URL --seed FILE]`
+// `node scripts/ui-shots.mjs --shoot [--states] [--executable PATH] [--out DIR] [--only id,id] [--base URL --seed FILE]`
 // `node scripts/ui-shots.mjs --check [...]`
 //
 // Screenshot every page and state of the web UI, in light and dark, at 1440 and 390 wide,
@@ -12,6 +12,8 @@
 // With --base and --seed it uses a host that is already running and seeded.
 // --check does everything except shooting: it fetches every URL with the session cookie and
 // checks its status. With neither flag it prints the shot list.
+// A whole shoot (no --only) also crops every interaction state (STATE_TARGETS: rest, hover, focus,
+// active, at 2x) into states/; --states shoots those alone.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
@@ -30,8 +32,28 @@ const CHECK = flag("--check");
 const SHOOT = flag("--shoot");
 const EXECUTABLE = opt("--executable");
 const ONLY = opt("--only")?.split(",");
+// --states: only the interaction-state crops (STATE_TARGETS), not the pages.
+const STATES_ONLY = flag("--states");
 const THEMES = ["light", "dark"];
 const WIDTHS = [1440, 390];
+// Interaction-state targets (see stateShots below).
+const STATE_TARGETS = [
+  { id: "underline-nav-current", title: "UnderlineNav, the current tab (the reference for selected)", path: "/acceptance/atlas", frame: "nav.underline-nav", el: 'nav.underline-nav a[aria-current="page"]' },
+  { id: "underline-nav-other", title: "UnderlineNav, another tab", path: "/acceptance/atlas", frame: "nav.underline-nav", el: 'nav.underline-nav a:not([aria-current])' },
+  { id: "header-section-current", title: "Header section, current (Repositories)", path: "/acceptance/atlas", frame: "nav.sections", el: 'nav.sections a[aria-current="page"]', ref: "underline-nav-current" },
+  { id: "header-section-other", title: "Header section, another", path: "/acceptance/atlas", frame: "nav.sections", el: 'nav.sections a:not([aria-current])' },
+  { id: "bell-current", title: "Notifications bell, on /notifications", path: "/notifications", frame: ".icon-btn.notif", pad: 16, el: ".icon-btn.notif", ref: "underline-nav-current" },
+  { id: "bell", title: "Notifications bell, elsewhere", path: "/acceptance/atlas", frame: ".icon-btn.notif", pad: 16, el: ".icon-btn.notif" },
+  { id: "subnav-current", title: "SubNav, the current item", path: "/acceptance/atlas/issues", frame: "nav.subnav", el: 'nav.subnav a[aria-current="page"]', ref: "underline-nav-current" },
+  { id: "subnav-other", title: "SubNav, another item", path: "/acceptance/atlas/issues", frame: "nav.subnav", el: 'nav.subnav a:not([aria-current])' },
+  { id: "settings-nav-current", title: "Settings side nav, the current item", path: "/settings/tokens", frame: ".settings-nav", el: '.settings-nav a[aria-current="page"]', ref: "underline-nav-current" },
+  { id: "settings-nav-other", title: "Settings side nav, another item", path: "/settings/tokens", frame: ".settings-nav", el: '.settings-nav a:not([aria-current])' },
+  { id: "button-primary", title: "Primary button", path: "/settings/tokens", frame: ".page-header-actions .btn-primary", pad: 16, el: ".page-header-actions .btn-primary" },
+  { id: "button", title: "Button (filter menu toggle)", path: "/acceptance/atlas/issues", frame: "details.menu > summary.btn", pad: 16, el: "details.menu > summary.btn" },
+  { id: "menu-item", title: "Menu item, in the open account menu", path: "/acceptance/atlas", open: ".avatar-menu > summary", frame: ".avatar-menu .menu-panel", pad: 12, el: ".avatar-menu .menu-list a" },
+  { id: "table-row", title: "Table row (commits)", path: "/acceptance/atlas/commits", frame: "table.data tbody tr", pad: 4, el: "table.data tbody tr a[href*='/commit/']", rowHover: true },
+];
+const STATES = ["rest", "hover", "focus", "active"];
 
 /** The merge banner, worded as the review page words it after a merge. */
 const banner = (s) => `Merged into main as ${s.merged.oid.slice(0, 8)}${s.merged.method === "fast-forward" ? ", a fast-forward" : ""}.`;
@@ -227,7 +249,7 @@ try {
   seed.commits = await findCommits(seed, cookie);
   if (!ONLY || ONLY.some((id) => id.startsWith("search"))) await waitForIndex(cookie);
 
-  const list = shots(seed).filter((s) => !ONLY || ONLY.includes(s.id));
+  const list = STATES_ONLY ? [] : shots(seed).filter((s) => !ONLY || ONLY.includes(s.id));
   let bad = 0;
   for (const s of list) {
     const res = await fetch(BASE + s.path, { headers: s.auth === false ? {} : { cookie }, redirect: "manual" });
@@ -315,9 +337,12 @@ try {
       await ctx.close();
       console.error(`shot ${theme} ${width}`);
     }
-    writeReadme(out, list, sha, dirty);
-    console.error(`${list.length * THEMES.length * WIDTHS.length} shots in ${out}${bad ? `, ${bad} failed` : ""}`);
-    if (!ONLY) await readmeImages(out, sha);
+    if (list.length) {
+      writeReadme(out, list, sha, dirty);
+      console.error(`${list.length * THEMES.length * WIDTHS.length} shots in ${out}${bad ? `, ${bad} failed` : ""}`);
+    }
+    if (!ONLY && !STATES_ONLY) await readmeImages(out, sha);
+    if (!ONLY || STATES_ONLY) bad += await stateShots(out, session.session, sha);
     process.exitCode = bad ? 1 : 0;
   }
 } finally {
@@ -325,6 +350,94 @@ try {
   server?.kill("SIGTERM");
   runner?.close();
   removeWork();
+}
+
+/**
+ * Interaction states, cropped at 2x: each target in rest, hover, keyboard focus and active (mouse
+ * held down), light and dark, at 1440. `frame` is the crop (the target with its siblings, so a
+ * selected item is seen beside unselected ones); `el` is the one put in each state. `ref` names
+ * the system's reference for the role, to compare against (underline-nav's current tab for every
+ * "selected" mark). Writes states/<id>.<state>.<theme>.png and a sheet per target,
+ * states/<id>.png (states across, light above dark), and states/README.md.
+ */
+
+async function stateShots(dir, sessionId, sha) {
+  const sdir = join(dir, "states");
+  mkdirSync(sdir, { recursive: true });
+  let bad = 0;
+  const done = [];
+  for (const theme of THEMES) {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2, colorScheme: theme, reducedMotion: "reduce" });
+    await ctx.addCookies([{ name: "githost_session", value: sessionId, url: BASE }]);
+    for (const t of STATE_TARGETS) for (const state of STATES) {
+      const page = await ctx.newPage();
+      try {
+        await page.goto(BASE + t.path, { waitUntil: "load" });
+        await page.evaluate(() => document.fonts.ready);
+        await page.mouse.move(1439, 899);
+        if (t.open) await page.locator(t.open).first().click();
+        const el = page.locator(t.el).first();
+        // A row's state is the row's: hover the row itself, focus and press its link.
+        const target = t.rowHover && state === "hover" ? page.locator(t.frame).first() : el;
+        if (!(await el.isVisible())) throw new Error(`${t.el} isn't visible`);
+        await el.scrollIntoViewIfNeeded();
+        if (state === "hover") await target.hover();
+        if (state === "focus") { await page.keyboard.press("Shift"); await el.focus(); }
+        if (state === "active") { await el.hover(); await page.mouse.down(); }
+        await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
+        const box = await page.locator(t.frame).first().boundingBox();
+        const pad = t.pad ?? 8;
+        const clip = { x: Math.max(0, box.x - pad), y: Math.max(0, box.y - pad), width: Math.min(1440, box.width + 2 * pad), height: box.height + 2 * pad };
+        await page.screenshot({ path: join(sdir, `${t.id}.${state}.${theme}.png`), clip, animations: "disabled", caret: "hide" });
+        done.push(`${t.id}.${state}.${theme}`);
+      } catch (e) {
+        bad++;
+        console.error(`FAIL state ${t.id} ${state} ${theme}: ${e.message.split("\n")[0]}`);
+      } finally {
+        await page.close();
+      }
+    }
+    await ctx.close();
+  }
+  // A sheet per target: states across, light above dark, each labelled.
+  const page = await browser.newPage();
+  for (const t of STATE_TARGETS) {
+    const cells = THEMES.map((theme) => STATES.map((state) => {
+      const f = join(sdir, `${t.id}.${state}.${theme}.png`);
+      return done.includes(`${t.id}.${state}.${theme}`) ? { label: `${state} · ${theme}`, b64: readFileSync(f).toString("base64") } : null;
+    }));
+    const url = await page.evaluate(async (cells) => {
+      const rows = [];
+      for (const row of cells) rows.push(await Promise.all(row.map(async (c) => {
+        if (!c) return null;
+        const img = new Image();
+        img.src = `data:image/png;base64,${c.b64}`;
+        await img.decode();
+        return { img, label: c.label };
+      })));
+      const gap = 16, lh = 28;
+      const w = Math.max(1, ...rows.flat().filter(Boolean).map((c) => c.img.width));
+      const h = Math.max(1, ...rows.flat().filter(Boolean).map((c) => c.img.height));
+      const c = document.createElement("canvas");
+      c.width = gap + (w + gap) * rows[0].length;
+      c.height = gap + (h + lh + gap) * rows.length;
+      const g = c.getContext("2d");
+      g.fillStyle = "#888"; g.fillRect(0, 0, c.width, c.height);
+      g.font = "20px sans-serif";
+      rows.forEach((row, i) => row.forEach((cell, j) => {
+        const x = gap + j * (w + gap), y = gap + i * (h + lh + gap);
+        g.fillStyle = "#fff"; g.fillText(cell ? cell.label : "missing", x, y + 20);
+        if (cell) g.drawImage(cell.img, x, y + lh);
+      }));
+      return c.toDataURL("image/png");
+    }, cells);
+    writeFileSync(join(sdir, `${t.id}.png`), Buffer.from(url.slice(url.indexOf(",") + 1), "base64"));
+  }
+  await page.close();
+  const rows = STATE_TARGETS.map((t) => `| ${t.title} | \`${t.path}\` | ${t.ref ? `compare [${t.ref}](${t.ref}.png)` : ""} | [sheet](${t.id}.png) · ${THEMES.flatMap((th) => STATES.map((st) => `[${st} ${th}](${t.id}.${st}.${th}.png)`)).join(" · ")} |`);
+  writeFileSync(join(sdir, "README.md"), `# Interaction states at githost ${sha.slice(0, 12)}\n\nTaken ${new Date().toISOString().slice(0, 16)}Z by \`scripts/ui-shots.mjs\` (\`--states\` for these alone): 1440 wide at 2x, light and dark; each target at rest, hovered, keyboard-focused and active (mouse held down), cropped to its frame. The sheets put the states across, light above dark. Check each against [CHECKLIST.md](../../CHECKLIST.md) "States".\n\n| Target | Page | Reference | Crops |\n|---|---|---|---|\n${rows.join("\n")}\n`);
+  console.error(`${done.length} state crops in ${sdir}${bad ? `, ${bad} failed` : ""}`);
+  return bad;
 }
 
 /** The README's three images, as WebP (Chrome's canvas encodes them; no image library needed), and their captions' SHAs. */
