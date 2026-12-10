@@ -47,7 +47,8 @@ export async function seedCi({ base, admin, human, runner }) {
   async function run(workflow, name, ref, jobs, m, event = "workflow_dispatch") {
     await clock(m);
     await req("POST", `${V3}/actions/workflows/${workflow}/dispatches`, { headers: bearer(human.token), body: { ref } });
-    const d = runner.dispatches.at(-1);
+    // Pushes dispatch too (through the events queue, at any moment): pick this one by kind.
+    const d = runner.dispatches.findLast((x) => x.event === "workflow_dispatch" && x.workflow === `.github/workflows/${workflow}` && !x.rerun);
     return internal("POST", "/internal/ci/runs", {
       dispatchId: d.dispatchId, repo: d.repo, workflowPath: `.github/workflows/${workflow}`, workflowName: name, sha: d.sha, ref: d.ref, event, actor: d.actor, jobs,
     });
@@ -137,7 +138,7 @@ export async function seedCi({ base, admin, human, runner }) {
   await failRun(bad, 3 * 60 - 1);
   await clock(2 * 60);
   await req("POST", `${V3}/actions/runs/${bad.runId}/rerun-failed-jobs`, { headers: bearer(human.token) });
-  const rd = runner.dispatches.at(-1);
+  const rd = runner.dispatches.findLast((x) => x.rerun?.runId === bad.runId);
   const bad2 = await internal("POST", "/internal/ci/runs", {
     dispatchId: rd.dispatchId, repo: rd.repo, workflowPath: ".github/workflows/ci.yml", workflowName: "CI", sha: rd.sha, ref: rd.ref, event: rd.event, actor: rd.actor, runId: bad.runId, jobs: CI_JOBS,
   });
