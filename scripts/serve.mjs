@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
-import { build } from "./build.mjs";
+import { all, buildNative, buildWasm, buildWeb, lock, stopBuilds } from "./build.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const port = Number(process.env.PORT || 8787);
@@ -48,6 +48,7 @@ let stopping = false;
 async function shutdown(code) {
   if (stopping) return;
   stopping = true;
+  stopBuilds();
   for (const c of children) killGroup(c, "SIGTERM");
   const deadline = Date.now() + 5000;
   while (children.some((c) => c.exitCode === null && c.signalCode === null) && Date.now() < deadline)
@@ -61,6 +62,7 @@ process.on("SIGTERM", () => shutdown(143));
 process.on("SIGHUP", () => shutdown(129));
 // Last resort (an uncaught error, process.exit elsewhere): no group outlives serve.
 process.on("exit", () => {
+  stopBuilds();
   for (const c of children) killGroup(c, "SIGKILL");
   if (!stopping) removeState();
 });
@@ -82,52 +84,81 @@ await new Promise((resolve) => {
 });
 const runId = randomBytes(16).toString("hex");
 
-log(`building (state in ${state})`);
-build();
-
-const engine = spawn(
-  join(root, "target/release/githost-engine"),
-  ["--listen", "127.0.0.1:0", "--data", join(state, "engine"), "--gateway", `http://127.0.0.1:${port}`],
-  { env: { ...process.env, GITHOST_INTERNAL_SECRET: secret }, stdio: ["ignore", "pipe", "pipe"], detached: true },
-);
-children.push(engine);
-engine.on("exit", (c) => (log(`engine exited (${c})`), shutdown(1)));
-forward(engine.stderr, "[engine]");
-const engineAddr = await new Promise((resolve, reject) => {
-  const rl = createInterface({ input: engine.stdout });
-  rl.once("line", (l) => {
-    const m = /listening on (\S+)/.exec(l);
-    m ? resolve(m[1]) : reject(new Error(`engine: ${l}`));
-    forward(engine.stdout, "[engine]");
-  });
-});
-log(`engine on ${engineAddr}`);
-
+// The engine's and runner's ports are chosen here, before anything is built, so the gateway can
+// start (it needs their URLs) while they are still building. A port is free when we pick it; if
+// something takes it before the engine binds, the engine exits and so does serve.
+// Both are held open until both are picked, so they differ.
+const freePorts = async (n) => {
+  const servers = await Promise.all(
+    Array.from({ length: n }, () => new Promise((resolve, reject) => {
+      const s = createServer();
+      s.once("error", reject);
+      s.listen(0, "127.0.0.1", () => resolve(s));
+    })),
+  );
+  const ports = servers.map((s) => s.address().port);
+  await Promise.all(servers.map((s) => new Promise((r) => s.close(r))));
+  return ports;
+};
 // The CI runner (crates/runner): another native process on loopback, standing in for the
 // Runner Container. RUNNER_URL in the environment means someone else's runner (a test's fake):
 // then none is started here.
-let runnerUrl = process.env.RUNNER_URL ?? "";
-if (!runnerUrl) {
-  const runner = spawn(
-    join(root, "target/release/githost-runner"),
-    ["--listen", "127.0.0.1:0", "--data", join(state, "runner"), "--gateway", `http://127.0.0.1:${port}`],
+const ownRunner = !process.env.RUNNER_URL;
+const [enginePort, runnerPort] = await freePorts(2);
+const engineAddr = `127.0.0.1:${enginePort}`;
+const runnerAddr = ownRunner ? `127.0.0.1:${runnerPort}` : "";
+const runnerUrl = ownRunner ? `http://${runnerAddr}` : process.env.RUNNER_URL;
+
+/** Start a native service on `addr`; resolves once it says it is listening. */
+function startNative(name, bin, addr, data) {
+  const c = spawn(
+    join(root, "target/release", bin),
+    ["--listen", addr, "--data", join(state, data), "--gateway", `http://127.0.0.1:${port}`],
     { env: { ...process.env, GITHOST_INTERNAL_SECRET: secret }, stdio: ["ignore", "pipe", "pipe"], detached: true },
   );
-  children.push(runner);
-  runner.on("exit", (c) => (log(`runner exited (${c})`), shutdown(1)));
-  forward(runner.stderr, "[runner]");
-  const runnerAddr = await new Promise((resolve, reject) => {
-    const rl = createInterface({ input: runner.stdout });
-    rl.once("line", (l) => {
-      const m = /listening on (\S+)/.exec(l);
-      m ? resolve(m[1]) : reject(new Error(`runner: ${l}`));
-      forward(runner.stdout, "[runner]");
+  children.push(c);
+  c.on("exit", (code) => (log(`${name} exited (${code})`), shutdown(1)));
+  forward(c.stderr, `[${name}]`);
+  return new Promise((resolve, reject) => {
+    createInterface({ input: c.stdout }).once("line", (l) => {
+      /listening on (\S+)/.test(l) ? resolve() : reject(new Error(`${name}: ${l}`));
+      forward(c.stdout, `[${name}]`);
     });
   });
-  runnerUrl = `http://${runnerAddr}`;
 }
-log(`runner on ${runnerUrl}`);
 
+const t0 = performance.now();
+const since = () => `${((performance.now() - t0) / 1000).toFixed(1)}s`;
+log(`building (state in ${state})`);
+// Build the native services and the Workers in parallel; start each side as soon as its build is
+// done. Nothing is "ready" until the end of this file, whatever starts first.
+const unlock = await lock();
+let buildError;
+try {
+  await all([
+    buildNative().then(async () => {
+      await all([
+        startNative("engine", "githost-engine", engineAddr, "engine"),
+        ownRunner && startNative("runner", "githost-runner", runnerAddr, "runner"),
+      ]);
+      log(`engine on ${engineAddr}, runner on ${runnerUrl} (${since()})`);
+    }),
+    all([buildWasm(), buildWeb()]).then(() => {
+      log(`starting the gateway (${since()})`);
+      startWrangler();
+    }),
+  ]);
+} catch (e) {
+  buildError = e;
+} finally {
+  unlock();
+}
+if (buildError) {
+  log(`failed: ${buildError.message}`);
+  await shutdown(1);
+}
+
+function startWrangler() {
 const wrangler = spawn(
   process.execPath,
   [
@@ -138,6 +169,9 @@ const wrangler = spawn(
     "-c", join(root, "apps/web/dist/server/wrangler.json"),
     "--ip", "127.0.0.1",
     "--port", String(port),
+    // The devtools inspector otherwise defaults to 9229, which wrangler checks is free and binds
+    // later: any other wrangler on the machine racing for it fails this start. 0: workerd picks.
+    "--inspector-port", "0",
     "--persist-to", join(state, "wrangler"),
     "--show-interactive-dev-session=false",
     "--var", `ACCEPTANCE_TOKEN:${token}`,
@@ -158,6 +192,10 @@ const wrangler = spawn(
       WRANGLER_SEND_METRICS: "false",
       WRANGLER_LOG_PATH: join(state, "wrangler-logs"),
       XDG_CONFIG_HOME: join(state, "config"),
+      // No network after install: the banner's npm update check and miniflare's fetch of the
+      // `Request.cf` object from workers.cloudflare.com are both off (a placeholder cf is used).
+      WRANGLER_HIDE_BANNER: "true",
+      CLOUDFLARE_CF_FETCH_ENABLED: "false",
     },
     stdio: ["ignore", "pipe", "pipe"],
     detached: true,
@@ -167,6 +205,8 @@ children.push(wrangler);
 wrangler.on("exit", (c) => (log(`wrangler exited (${c})`), shutdown(1)));
 forward(wrangler.stdout, "[gateway]");
 forward(wrangler.stderr, "[gateway]");
+return wrangler;
+}
 
 // Ready when our own gateway answers (only it knows this run's id), and a page request has
 // gone through it to the web UI's service binding and back: that binding connects after the
