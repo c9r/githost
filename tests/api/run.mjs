@@ -328,6 +328,7 @@ async function main() {
       const p = JSON.parse(second.body);
       eq([first.status, second.status, first.headers["x-github-delivery"] === second.headers["x-github-delivery"]], [500, 200, true], "retried with the same id");
       eq([p.ref, p.created, p.sender.login, p.repository.full_name, second.headers["x-hub-signature-256"]], ["refs/heads/hooked", true, alice.name, `acceptance/${R}`, sig(second.body)], "push payload");
+      eq(new URL(p.repository.html_url).pathname, `/acceptance/${R}`, "repository.html_url is GitHub's /<owner>/<name>");
       console.log(`INFO webhook: push to first delivery ${pushes[0] && Date.now() - t0} ms (incl. 1 s retry)`);
       // The receiver answers before the attempt is recorded: poll the log until it has it.
       const log = await until(() => ok("GET", `${H}/${hook.id}/deliveries`, { auth: bearer(alice) }), (l) => l.length >= 3, "delivery logged");
