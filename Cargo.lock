@@ -416,6 +416,7 @@ dependencies = [
  "gix-parallel",
  "libc",
  "memchr",
+ "memmap2",
  "regex",
  "regex-syntax",
  "serde",

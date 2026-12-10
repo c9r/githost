@@ -386,7 +386,7 @@ impl<F: FnMut()> Drop for RunOnDrop<F> {
     }
 }
 
-struct RemoveOnDrop(PathBuf);
+pub(crate) struct RemoveOnDrop(pub(crate) PathBuf);
 impl Drop for RemoveOnDrop {
     fn drop(&mut self) {
         std::fs::remove_file(&self.0).ok();
