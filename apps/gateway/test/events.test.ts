@@ -168,8 +168,8 @@ describe("queues", () => {
     expect(wants(xref("public"))).toBe(true);
     expect(wants(xref("private"))).toBe(false);
     const del = (payload: Record<string, unknown>) => ({ type: "repository", action: "deleted", repo: { visibility: "private" }, payload }) as unknown as QueueBody;
-    expect(wants(del({ outgoing_pulls: [{ base: "o/r", number: 1 }] }))).toBe(true);
-    expect(wants(del({ incoming_forks: ["o/f"] }))).toBe(true);
+    expect(wants(del({ fork_links: { outgoing_pulls: [{ base: "o/r", base_key: "r1", number: 1 }], incoming_forks: [], truncated: false } }))).toBe(true);
+    expect(wants(del({ fork_links: { outgoing_pulls: [], incoming_forks: [{ repo: "o/f", key: "r2" }], truncated: true } }))).toBe(true);
     expect(wants(del({}))).toBe(false);
   });
 

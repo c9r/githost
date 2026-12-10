@@ -63,12 +63,12 @@ async function openFromFork(c: CollabCtx, f: { repo: RepoName; ref: string }, p:
   const n = unwrap<number>(
     await c.stub.openForkPull(
       c.actor,
-      { title: p.title, body: p.body, target: p.target, topic: "", headRef: f.ref, head: src.head!, draft: p.draft, headRepo: f.repo.handle, headKey: src.key },
+      { title: p.title, body: p.body, target: p.target, topic: "", headRef: f.ref, head: src.head!, draft: p.draft, headRepo: f.repo.handle, headKey: src.key ?? storageKey(fa.policy!.id) },
       src.network,
       a.pack,
     ),
   );
-  await fork.linkPull(f.ref, c.repo, n);
+  await fork.linkPull(f.ref, c.repo, c.key, n);
   return reply(pullJson(c, (await c.stub.pull(n))!), 201, { location: `${c.apiBase}/pulls/${n}` });
 }
 const ZERO = "0".repeat(40);
@@ -482,7 +482,17 @@ export const pullRoutes: Route[] = [
       const n = int(c.params.number, "pull request");
       const d = await pullOr404(c, n);
       const l = await live(c, d);
-      const cur = (await c.stub.pull(n)) ?? d;
+      let cur = (await c.stub.pull(n)) ?? d;
+      // From a fork: is it still there (by storage key)? If not, the pull request keeps its head
+      // as "unknown repository" (pulls/forks.ts). 1 subrequest, 2 more the first time it's gone.
+      if (cur.pull.headRepo && cur.pull.headKey && !cur.pull.headGone) {
+        const rn = parseRepo(cur.pull.headRepo);
+        const now = rn ? await repoStub(c.env, rn.full).storageKeyHere() : null;
+        if (now !== cur.pull.headKey) {
+          await c.stub.forkHeadGone(n, cur.pull.headKey);
+          cur = (await c.stub.pull(n)) ?? cur;
+        }
+      }
       const p = cur.pull;
       const v = viewer({
         login: c.actor.name,

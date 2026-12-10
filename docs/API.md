@@ -744,10 +744,12 @@ fork. Suggestions can't be applied to a fork's branch from here (`422`): apply t
 Deleting the fork leaves its open pull requests here with their head (`refs/pull/<n>/head`,
 diffs and the merge still work) and `"head": {"repo": null, …}`, GitHub's "unknown
 repository", with a `head_ref_deleted` timeline event attributed to whoever deleted it; a
-repository made later under the fork's name is not their head. Deleting this repository stops
-its forks' branches following it. Both happen through the `repository deleted` event, which
-names up to 5 links of each kind (`outgoing_pulls`, `incoming_forks`); links past those are
-left as they were.
+repository made later under the fork's name is not their head (repositories are compared by id,
+never by name). Deleting this repository stops its forks' branches following it. The
+`repository deleted` event's `fork_links` (`outgoing_pulls`, `incoming_forks`, at most 5 each,
+and `truncated`) makes both prompt; past those, `GET …/pulls/:number` finds the fork gone when
+read (the timeline event's actor is then `admin`; lists show it from then on), and a fork's
+branch stops following a deleted base at its next push.
 Opening one costs at most 13 subrequests; a re-sync, one queue invocation of at most 13.
 
 #### `GET /api/repos/:repo/pulls/:number`

@@ -119,6 +119,9 @@ const COLUMNS = [
   "ALTER TABLE reviews ADD COLUMN head_key TEXT",
   // When the fork was deleted (its head stays here, at refs/pull/<n>/head; head.repo is null).
   "ALTER TABLE reviews ADD COLUMN head_gone INTEGER",
+  // In a fork: the base's storage key (r<id>), so a base deleted and made again under its name
+  // is never taken for the one the pull request is in.
+  "ALTER TABLE outgoing_pulls ADD COLUMN base_key TEXT NOT NULL DEFAULT ''",
   // Review comments (comments with a path).
   "ALTER TABLE comments ADD COLUMN side TEXT",
   "ALTER TABLE comments ADD COLUMN start_line INTEGER",

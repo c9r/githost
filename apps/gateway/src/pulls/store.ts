@@ -390,9 +390,10 @@ export function syncFork(db: PullDb, a: Actor, n: number, headRepo: string, head
  * head (refs/pull/<n>/head, already adopted here) and shows head.repo null; a repository made
  * later under the fork's name is not its head. Timeline: head_ref_deleted.
  */
-export function forkGone(db: PullDb, a: Actor, n: number, headRepo: string, now: number): boolean {
+export function forkGone(db: PullDb, a: Actor, n: number, headKey: string, now: number): boolean {
   const r = pullRow(db.sql, n);
-  if (!r || r.headGone || r.headRepo?.toLowerCase() !== headRepo.toLowerCase()) return false;
+  // By storage key: a fork made again under the deleted one's name has another.
+  if (!r || r.headGone || !r.headRepo || r.headKey !== headKey) return false;
   db.sql.exec("UPDATE reviews SET head_gone = ? WHERE id = ?", now, n);
   const issue = mustIssue(db.sql, n);
   record(db, a, issue, "collab.head_repo_deleted", "deleted", { head_repo: r.headRepo }, now, { timeline: false });
