@@ -400,6 +400,8 @@ impl Expr {
 pub struct Status {
     pub failed: bool,
     pub cancelled: bool,
+    /// A job's dependency was skipped or cancelled: `success()` is false, `failure()` too.
+    pub blocked: bool,
 }
 
 /// What an expression can read: named contexts and the status for status functions.
@@ -606,7 +608,7 @@ impl Expr {
 fn call(name: &str, args: &[Expr], scope: &Scope) -> Result<Value, ExprError> {
     let st = scope.status;
     match name {
-        "success" => return Ok(Value::Bool(!st.failed && !st.cancelled)),
+        "success" => return Ok(Value::Bool(!st.failed && !st.cancelled && !st.blocked)),
         "failure" => return Ok(Value::Bool(st.failed && !st.cancelled)),
         "always" => return Ok(Value::Bool(true)),
         "cancelled" => return Ok(Value::Bool(st.cancelled)),
