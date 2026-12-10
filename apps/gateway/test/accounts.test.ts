@@ -84,6 +84,31 @@ describe("memberships, team repositories, deletion", () => {
     expect((await call("GET", "/api/orgs/acc-torg/teams/core/repos", undefined, owner.auth)).json).toEqual([]);
   });
 
+  it("a team deleted and made again under its slug doesn't inherit the old team's repository grants", async () => {
+    const owner = await user("acc-rowner");
+    const m1 = await user("acc-rm1");
+    const m2 = await user("acc-rm2");
+    expect((await call("POST", "/api/orgs", { login: "acc-rorg", baseRole: "none" }, owner.auth)).status).toBe(201);
+    for (const m of ["acc-rm1", "acc-rm2"]) expect((await call("PUT", `/api/orgs/acc-rorg/members/${m}`, { role: "member" }, owner.auth)).status).toBe(200);
+    expect((await call("POST", "/api/repos", { owner: "acc-rorg", name: "vault" }, owner.auth)).status).toBe(201);
+    expect((await call("POST", "/api/orgs/acc-rorg/teams", { name: "devs" }, owner.auth)).status).toBe(201);
+    expect((await call("PUT", "/api/orgs/acc-rorg/teams/devs/members/acc-rm1", undefined, owner.auth)).status).toBe(200);
+    expect((await call("PUT", "/api/repos/acc-rorg%2Fvault/teams/devs", { role: "write" }, owner.auth)).status).toBe(200);
+    expect((await call("GET", "/api/repos/acc-rorg%2Fvault", undefined, m1.auth)).status).toBe(200);
+    expect((await call("GET", "/api/repos/acc-rorg%2Fvault", undefined, m2.auth)).status).toBe(404);
+    // Delete the team; the Repo DO keeps its grant row for the slug.
+    expect((await call("DELETE", "/api/orgs/acc-rorg/teams/devs", undefined, owner.auth)).status).toBe(204);
+    expect((await call("GET", "/api/repos/acc-rorg%2Fvault", undefined, m1.auth)).status).toBe(404);
+    // A new team under the same slug, with a new member: no access from the old grant.
+    expect((await call("POST", "/api/orgs/acc-rorg/teams", { name: "devs" }, owner.auth)).status).toBe(201);
+    expect((await call("PUT", "/api/orgs/acc-rorg/teams/devs/members/acc-rm2", undefined, owner.auth)).status).toBe(200);
+    expect((await call("GET", "/api/repos/acc-rorg%2Fvault", undefined, m2.auth)).status).toBe(404);
+    expect((await call("GET", "/api/orgs/acc-rorg/teams/devs/repos", undefined, owner.auth)).json).toEqual([]);
+    // Granting the new team works as usual.
+    expect((await call("PUT", "/api/repos/acc-rorg%2Fvault/teams/devs", { role: "read" }, owner.auth)).status).toBe(200);
+    expect((await call("GET", "/api/repos/acc-rorg%2Fvault", undefined, m2.auth)).status).toBe(200);
+  });
+
   it("deletes a repository: 404 at once, its name free, and a new one of that name starts empty", async () => {
     const owner = await user("acc-downer");
     const other = await user("acc-dother");

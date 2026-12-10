@@ -12,6 +12,7 @@ import { type Result, StoreError } from "./issues/store";
 import * as pulls from "./pulls/store";
 import {
   ACCESS_SCHEMA,
+  migrateAccess,
   type AccessInfo,
   accessInfo,
   type Collaborator,
@@ -273,6 +274,7 @@ export class Repo extends DurableObject<Env> {
     }
     this.sql.exec("CREATE INDEX IF NOT EXISTS ref_log_new ON ref_log(new)");
     this.sql.exec(ACCESS_SCHEMA);
+    migrateAccess(this.sql);
     migrateCollab(this.ctx.storage);
   }
 
@@ -358,9 +360,10 @@ export class Repo extends DurableObject<Env> {
     );
   }
 
-  setTeamGrant(slug: string, role: Role | null, by: Actor = SYSTEM): Promise<void> {
-    return this.accessChange(by, () => setTeamGrant(this.sql, slug, role), () =>
-      role ? { type: "team_add", action: "", payload: { team: { slug, permission: role } } } : { type: "team", action: "removed_from_repository", payload: { team: { slug } } },
+  /** `teamId`: the org's never-reused id for the team (Account DO teams.tid); can() matches by it. */
+  setTeamGrant(slug: string, role: Role | null, by: Actor = SYSTEM, teamId: number | null = null): Promise<void> {
+    return this.accessChange(by, () => setTeamGrant(this.sql, slug, role, teamId), () =>
+      role ? { type: "team_add", action: "", payload: { team: { id: teamId, slug, permission: role } } } : { type: "team", action: "removed_from_repository", payload: { team: { id: teamId, slug } } },
     );
   }
 

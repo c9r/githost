@@ -41,7 +41,7 @@ export interface RepoPolicy {
   baseRole: Role | null;
   /** Direct grants, by login lowercased. */
   collaborators: Record<string, { role: Role; refs: string[] | null }>;
-  /** Team grants, by team slug. */
+  /** Team grants, by the team's id (never reused; a recreated slug is a new team). */
   teams: Record<string, Role>;
   /** Protected ref patterns. */
   protected: string[];
