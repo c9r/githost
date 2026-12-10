@@ -93,13 +93,52 @@ every combination it doesn't contradict, else adds one).
 | `continue-on-error` | yes | `steps.<id>.outcome` is `failure`, `conclusion` is `success`. |
 | `timeout-minutes` | yes | The step fails; later steps follow the usual rules. |
 | `uses: actions/checkout@<any>` | built in | See below. |
-| any other `uses:` | refused | The job fails at that step: *uses: X isn't supported by githost's runner: only actions/checkout is built in.* |
+| `uses: actions/upload-artifact@<any>` | built in | See *Artifacts*. |
+| `uses: actions/download-artifact@<any>` | built in | See *Artifacts*. |
+| any other `uses:` | refused | The job fails at that step: *uses: X isn't supported by githost's runner: the built-in actions are actions/checkout, actions/upload-artifact and actions/download-artifact. Replace this step with run: commands that do the same.* |
 
 **actions/checkout** is built in, whatever version is named. It writes the run's commit into
 the workspace (or `with.path`) and leaves a working `.git`: HEAD on the pushed branch (push to
 a branch) or detached, an index, and the history fetched to `with.fetch-depth` (default 1;
 0 fetches it all). `with.repository` and `with.ref` may only name this repository and this
 run's commit; other `with` keys (`token`, `submodules`, `lfs`, ...) are ignored with a note.
+
+### Artifacts
+
+**actions/upload-artifact** (any version) zips files and stores them with the run:
+
+| Input | Notes |
+|---|---|
+| `name` | Default `artifact`. 1..255 characters, none of `" : < > \| * ? \ /` or line breaks. |
+| `path` | Required. One pattern per line, relative to the workspace: `*` and `?` within a path segment, `**` across segments, `!` excludes. A directory matched means everything under it. Paths in the zip are relative to the least common ancestor of the patterns. Nothing outside the job's directory. |
+| `if-no-files-found` | `warn` (default), `error` or `ignore`. |
+| `retention-days` | 1..90; default (and `0`) 90. |
+| `compression-level` | 0 (stored) .. 9; default 6. |
+| `overwrite` | `true` replaces an artifact of the same name in this run attempt; otherwise a second upload of that name fails. |
+| `include-hidden-files` | Default `false`: files and directories starting with `.` are left out. |
+
+Outputs: `artifact-id`, `artifact-url`, `artifact-digest` (`sha256:<hex>` of the zip). The
+zip is sent to the gateway in parts of up to 64 MiB; an artifact is at most 4 GiB (no zip64)
+and 65,000 files. Unix file modes are kept.
+
+**actions/download-artifact** (any version) fetches artifacts of the same run, typically one a
+job listed in `needs` uploaded:
+
+| Input | Notes |
+|---|---|
+| `name` | One artifact, extracted into `path`. Fails if the run has none of that name (the error lists what it has). |
+| `pattern` | Without `name`: every artifact whose name matches the glob. |
+| `path` | Default the workspace. Without `name`, each artifact goes into `path/<name>/` unless `merge-multiple: true`. |
+| `merge-multiple` | Extract several artifacts into `path` itself. |
+| `run-id`, `github-token`, `repository` | Refused: only this run's artifacts can be downloaded. |
+
+Output: `download-path`. Each zip's sha256 digest is checked before it is extracted; entries
+with `..` or absolute paths are refused. A re-run attempt sees, per name, the newest artifact
+of any attempt of the run, so re-running failed jobs still downloads what the jobs carried
+over uploaded.
+
+Artifacts are listed, downloaded and deleted through the API (`docs/API.md`, *Artifacts*);
+they expire after their retention period.
 
 ### Expressions
 
@@ -130,8 +169,10 @@ workflow_dispatch), `sha`, `ref`, `ref_name`, `ref_type`, `head_ref`, `base_ref`
   `GITHUB_*`, `RUNNER_*` and `NODE_OPTIONS` can't be set.
 - `$GITHUB_OUTPUT` sets `steps.<id>.outputs`.
 - `$GITHUB_PATH` prepends directories to PATH for later steps.
-- `$GITHUB_STEP_SUMMARY` is collected and printed at the end of the job's log (githost has
-  no summary page yet).
+- `$GITHUB_STEP_SUMMARY` (markdown) is collected from every step, masked like the log, and
+  stored as the job's summary, at most 1 MiB (cut with a note saying so; a single step
+  writing more than 1 MiB has its summary dropped with a warning, as on GitHub). The job's
+  JSON gives `summary_url` (`docs/API.md`).
 - Workflow commands on stdout or stderr: `::add-mask::`, `::group::` / `::endgroup::`,
   `::error`, `::warning`, `::notice`, `::debug` (with `file`, `line`, `title`),
   `::stop-commands::`, and the deprecated `::set-output`. `::set-env` and `::add-path` are
@@ -165,8 +206,11 @@ with egress only to the gateway.
 ### Differences from GitHub, in short
 
 - One kind of runner: `runs-on` is recorded, not matched.
-- Only `actions/checkout` among actions; no reusable workflows, containers or services.
+- Only `actions/checkout`, `actions/upload-artifact` and `actions/download-artifact` among
+  actions, built in; no reusable workflows, containers or services.
+- Artifacts download only within their run; the archive endpoint streams the zip instead of
+  redirecting.
 - Pull request runs use the head commit, not a merge commit; `paths` for pull requests
   compare the base commit's tree with the head's directly (GitHub uses the merge base).
-- No `GITHUB_TOKEN`, `vars`, `hashFiles`, caches or artifacts yet.
+- No `GITHUB_TOKEN`, `vars`, `hashFiles` or caches yet.
 - Expressions see every context everywhere.

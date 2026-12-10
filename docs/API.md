@@ -876,7 +876,8 @@ statuses too.
 ### Jobs and logs
 - `GET …/actions/runs/:run_id/logs` → `application/zip`, streamed: one `<n>_<job name>.txt` per job of the latest attempt that has its whole log. GitHub redirects to the archive; we send it. Bounded: runs with more than 8 jobs get 422 (read each job's log instead); 404 if no job has finished its log.
 - `GET …/actions/runs/:run_id/jobs?filter=latest|all` → `{"total_count", "jobs": [job]}` (latest attempt by default). `GET …/actions/runs/:run_id/attempts/:n/jobs` for one attempt.
-- `GET …/actions/jobs/:job_id` → job: `id, run_id, run_attempt, name, status, conclusion, started_at, completed_at, steps: [{number, name, status, conclusion, started_at, completed_at}], head_sha, head_branch, workflow_name, check_run_url, …`, plus ours: `log: {complete, parts, live_url}`, `key` (the job's id in the workflow) and `needs` (the keys it waits for: the run's job graph).
+- `GET …/actions/jobs/:job_id` → job: `id, run_id, run_attempt, name, status, conclusion, started_at, completed_at, steps: [{number, name, status, conclusion, started_at, completed_at}], head_sha, head_branch, workflow_name, check_run_url, …`, plus ours: `log: {complete, parts, live_url}`, `key` (the job's id in the workflow), `needs` (the keys it waits for: the run's job graph) and `summary_url` (the job's step summary, or null if it wrote none).
+- **Ours:** `GET …/actions/jobs/:job_id/summary` → what the job wrote to `$GITHUB_STEP_SUMMARY`, `text/markdown; charset=utf-8`, masked by the runner, at most 1 MiB (one R2 read). 404 if it wrote none. A re-run attempt's carried-over job shows the original's.
 - `GET …/actions/jobs/:job_id/logs` → the job's whole log, `text/plain`, streamed (one R2 read), with `x-githost-log-complete: true`. GitHub answers this with a redirect; we answer with the bytes. While the job still runs: the first page of what it has written so far, `x-githost-log-complete: false` and `Link: <…/logs/live?after=N>; rel="next"`.
 - **Ours:** `GET …/actions/jobs/:job_id/logs/live?after=<part>` → `{"job_id", "status", "complete", "parts", "next", "text"}`: up to 6 log parts from part `after` (default 0), joined. Poll with `after=next` until `complete`. A part is what the runner flushed at once (at most 1 MiB). Secrets are masked by the runner before any byte leaves it.
 
@@ -906,8 +907,27 @@ statuses too.
 - `GET …/commits/:ref/status` → `{"state", "statuses", "sha", "total_count", …}`: the newest status per context; `state` is `failure` if any is `error` or `failure`, `pending` if any is pending or there are none, else `success`.
 - **Ours:** `GET …/actions/commit-states?sha=<id>,<id>,…` (full ids, at most 100; `sha` may repeat) → `{"states": {"<sha>": {"state", "total", "failing", "pending"}}}`: each commit's checks rolled up in one call, for lists of commits. It counts the latest check run per name (current attempts only) and the latest status per context; `state` is `failure` if any failed, errored, timed out, was cancelled or needs action, else `pending` if any is still running, else `success` (or `neutral` when none succeeded). Commits with neither are left out.
 
+### Artifacts
+What `actions/upload-artifact` stored (`docs/CI.md`, *Artifacts*). An artifact: `id, node_id, name, size_in_bytes, url, archive_download_url, expired, digest ("sha256:<hex>" of the zip), created_at, updated_at, expires_at, workflow_run: {id, repository_id, head_repository_id, head_branch, head_sha}` (`repository_id` and `head_repository_id` are null). Reads need read access; DELETE needs write.
+- `GET …/actions/runs/:run_id/artifacts?name=<name>` → `{"total_count", "artifacts": [artifact]}`, newest first, every attempt's, expired ones included (`expired: true`). Paged.
+- `GET …/actions/artifacts?name=<name>` → the same, for the whole repository.
+- `GET …/actions/artifacts/:artifact_id` → artifact.
+- `GET …/actions/artifacts/:artifact_id/zip` → the zip, `application/zip`, streamed from one R2 read, with `content-disposition: attachment; filename="<name>.zip"` and `x-githost-digest`. GitHub redirects to blob storage; we send the bytes (clients that follow redirects get the same thing). 410 if expired; other archive formats 404.
+- `DELETE …/actions/artifacts/:artifact_id` → 204.
+
+Artifacts expire after their `retention-days` (1..90, default 90): the repository's alarm deletes their zips and lists them as expired.
+
 ### CI events (ours, for now)
 - `GET …/actions/events?after=<seq>` → `[{seq, type, action, actor, at, payload}]`, oldest first, 100 at most: `workflow_run` (`requested`, `in_progress`, `completed`), `workflow_job` (`queued`, `in_progress`, `completed`), `check_run` (`created`, `completed`), `check_suite` (`completed`), `status`, with GitHub's webhook payloads. They move to the repository event feed and webhooks when those carry them.
 
 ### The runner's door (internal)
 `/internal/ci/*`, behind `x-githost-secret`, is the runner's side of the contract in the program repository (`projects/ci/PLAN.md`): read-only upload-pack for checkout (`/internal/ci/git/:owner/:repo`), run registration, job updates and log parts (each answered `{"cancel"}`), and whole logs. Live parts are stored at `ci/live/<owner>/<repo>/<job>/<n>` in R2 (expired after 7 days by a lifecycle rule), whole logs at `ci/logs/<owner>/<repo>/<job>`. A run whose runner reports nothing for 10 minutes is ended by the repository's alarm: its unfinished jobs fail (or end `cancelled` if a cancel was asked for).
+
+Artifacts and summaries, each call at most 3 subrequests whatever the size:
+- `POST /internal/ci/artifacts/:owner/:repo/:job_id` `{"name", "size", "digest", "retentionDays", "overwrite"}` → 201 `{"artifactId", "uploadId", "partSize", "url", "expiresAt"}`, starting an R2 multipart upload at `ci/artifacts/<owner>/<repo>/<id>.zip`. 409 `{"error"}` if the name is taken in this attempt (without `overwrite`), the run holds 500 artifacts, or the job isn't in the run's current attempt; 400 for a bad name or size.
+- `PUT …/:job_id/:artifact_id/parts/:n` with `x-githost-upload-id` and a body of at most `partSize` (64 MiB) bytes → `{"partNumber", "etag"}`. All parts but the last are `partSize` long; the runner sends them one request at a time.
+- `POST …/:job_id/:artifact_id/complete` `{"uploadId", "parts": [{"partNumber", "etag"}]}` → `{"id", "size"}`. The stored size must equal the declared one (else 400, and nothing is kept). With `overwrite`, older artifacts of that name in the run are deleted now.
+- `POST …/:job_id/:artifact_id/abort` `{"uploadId"}` → `{"ok": true}`.
+- `GET /internal/ci/artifacts/:owner/:repo/runs/:run_id` → `{"artifacts": [{"id", "name", "size", "digest"}]}`: per name, the newest of any attempt, for download-artifact.
+- `GET /internal/ci/artifacts/:owner/:repo/zip/:id` → the zip, streamed.
+- `PUT /internal/ci/summaries/:owner/:repo/:job_id` (markdown, at most 1 MiB, content-length required) → 201; stored at `ci/summaries/<owner>/<repo>/<job>`.
