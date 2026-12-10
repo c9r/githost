@@ -1,3 +1,5 @@
+import { collab } from "./collab.js";
+
 // Mock of docs/API.md with fixed fixtures. Accepts the session "s-ada" (admin human) and
 // signs in name "ada" with token "secret". Write endpoints record into memory.
 const H = 3600_000;
@@ -170,6 +172,8 @@ export default {
       if (path === "README.md" || path === "src/parse.ts") return json({ path, oid: oid(0x12), size: 120, binary: false, encoding: "utf-8", content: "# atlas\n\nA CSV toolkit written by agents.\n\n```\nparse(\"a,b\")\n```\n" });
       return json({ error: "not found" }, 404);
     }
+    const c = collab({ now, oid, reviews, files, json, req, rest, q, empty });
+    if (c) return c;
     if (rest === "/reviews") {
       const states = q.get("state")?.split(",");
       return json(empty ? [] : reviews.filter((r) => !states || states.includes(r.state)));
