@@ -141,8 +141,8 @@ const iconNames = Object.keys(ICONS) as IconName[];
         <div class="row">{([16, 20, 24, 32, 48, 64] as const).map((s) => <IdentityMark name={k === "agent" ? "builder-7" : k === "human" ? "rhea" : "acceptance"} kind={k} size={s} />)}<span class="muted">{k === "human" ? "person" : k === "agent" ? "agent" : "organization"}</span></div>
       ))}
       <div class="row">
-        <Who name="builder-7" kind="agent" />
-        <Who name="rhea" kind="human" showKind />
+        <Who name="builder-7" kind="agent" showKind />
+        <Who name="rhea" kind="human" showKind />{" "}<span class="muted">showKind: only agents get a label</span>
         <Who name="acceptance" kind="Organization" link={false} />
         <span class="narrow-who"><Who name="migration-planner-for-legacy-billing-v2" kind="agent" /></span>
       </div>
