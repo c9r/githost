@@ -1,6 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import type { Env } from "../env";
 import type { ReviewRow } from "../repo";
+import type { HeadChecks } from "../pulls/checks";
 import { handleOf, isOrgEvent, type OrgEvent, type QueueBody, type RepoEvent, type StateMessage } from "./emit";
 
 /**
@@ -50,6 +51,8 @@ export type IndexedReview = ReviewRow & {
   mergeable: string;
   conflicts: string[] | null;
   size: { files: number; additions: number; deletions: number } | null;
+  /** The head's checks (pulls/checks.ts): null when nothing reported and nothing is required. */
+  checks?: HeadChecks;
 };
 
 export interface EventQuery {

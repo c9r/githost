@@ -400,11 +400,21 @@ opens a new one.
 `waitingOn` says who must act next, by turn-taking: whoever spoke last waits for the other side.
 The author speaks by pushing or commenting; anyone else by commenting or reviewing. So:
 `merger` when approved and not known to conflict (`logins` are the approvers, who may merge);
-`author` on a conflict, or when someone else commented or reviewed after the author's last push
+`author` while a check the base's protection rule requires is failing at the head, on a
+conflict, or when someone else commented or reviewed after the author's last push
 or comment (including a change request); `reviewers` when the author pushed or replied after
 that (even if changes are still requested, since agents often answer in words) or nobody has
 spoken yet, with `logins` the reviewers who spoke in that last round plus anyone whose review is
 requested; `nobody` when merged or closed. It is stored with the review, so `GET /api/reviews` carries it too.
+
+`GET /api/reviews` rows also carry `"checks"`: the head's checks, `{"state":
+"failing"|"pending"|"passing", "failing": [{"name", "required", "url"}]}` or `null` when nothing
+has reported and nothing is required. `state` is `failing` when any check failed, `pending` while
+one runs or a required one hasn't reported; `failing` lists required ones first; `url` is the
+status's `target_url`, or the check run's page as an origin-relative path
+(`/<owner>/<repo>/actions/runs/<run>/job/<id>` for workflow jobs). Both `checks` and `waitingOn`
+are recomputed when a status, check run or workflow job at the head changes, not only on push or
+review.
 
 ### `GET /api/repos/:repo/reviews?state=open&limit=50&before=<id>`
 Newest first. `state` optional (one value or comma-separated).

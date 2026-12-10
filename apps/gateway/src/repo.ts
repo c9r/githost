@@ -12,6 +12,7 @@ import { type Result, StoreError } from "./issues/store";
 import * as pulls from "./pulls/store";
 import * as threads from "./pulls/threads";
 import { type Blocker, type Gate, gate, type Methods, type Who } from "./pulls/gate";
+import type { HeadChecks } from "./pulls/checks";
 import { MAX_RULES, PROTECTION_SCHEMA, listRules, pruneRules, putRule, type Rule, type StoredRule } from "./pulls/protection";
 import {
   ACCESS_SCHEMA,
@@ -411,6 +412,8 @@ export class Repo extends DurableObject<Env> {
         if (rule && !had && before.length >= MAX_RULES) throw new StoreError(422, `at most ${MAX_RULES} protected patterns`);
         const after = putRule(this.sql, before, pattern, rule, a.name, now);
         setProtected(this.sql, after);
+        // Required checks may have changed: open pull requests recompute checks and waitingOn on the next flush.
+        this.sql.exec("UPDATE reviews SET dirty = dirty + 1 WHERE state NOT IN ('merged', 'closed')");
         const s = rule ? listRules(this.sql, after).find((r) => normalizePattern(r.pattern) === normalizePattern(pattern))! : null;
         // GitHub's branch_protection_rule event, attributed to the caller.
         this.emit({ ...a, repo: this.meta("name") ?? a.repo }, "branch_protection_rule", { action: !rule ? "deleted" : had ? "edited" : "created", rule: { pattern: had?.pattern ?? pattern, ...(rule ?? {}) } }, now);
@@ -573,7 +576,8 @@ export class Repo extends DurableObject<Env> {
         r.revision,
       )
       .toArray();
-    const raw = this.sql.exec<{ checked: string | null }>("SELECT checked FROM reviews WHERE id = ?", id).one().checked;
+    const row = this.sql.exec<{ checked: string | null; checks: string | null }>("SELECT checked, checks FROM reviews WHERE id = ?", id).one();
+    const raw = row.checked;
     const c = raw ? (JSON.parse(raw) as Check) : null;
     const tip = this.cur(r.target);
     const fresh = c && c.head === r.head && c.tip === tip && r.state !== "merged";
@@ -585,6 +589,7 @@ export class Repo extends DurableObject<Env> {
       mergeable: fresh ? c.mergeable : "unknown",
       conflicts: fresh ? c.conflicts : null,
       size: c && c.head === r.head && c.tip === tip ? c.size : null,
+      checks: row.checks ? (JSON.parse(row.checks) as HeadChecks) : null,
     };
   }
 
