@@ -242,10 +242,13 @@ const publicCtx = (c: Pick<V3Ctx, "env" | "req" | "url" | "origin" | "params">):
   key: null,
 });
 
-/** Every /api/v3 path; GETs answer conditionally (`conditionalize`). */
+/** Every /api/v3 path; GETs answer conditionally (`conditionalize`); HEAD is GET without the body. */
 export async function v3(req: Request, env: Env, url: URL): Promise<Response> {
-  const res = await dispatch(req, env, url);
-  return req.method === "GET" ? conditionalize(req, res) : res;
+  const head = req.method === "HEAD";
+  const r = head ? new Request(req.url, { method: "GET", headers: req.headers }) : req;
+  const res = await dispatch(r, env, url);
+  const out = r.method === "GET" ? await conditionalize(r, res) : res;
+  return head ? new Response(null, { status: out.status, headers: out.headers }) : out;
 }
 
 // ---- conditional requests (docs/API.md, "Conditional requests") ----
