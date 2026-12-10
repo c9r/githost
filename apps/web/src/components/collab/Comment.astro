@@ -1,0 +1,50 @@
+---
+/**
+ * One comment in a conversation: who wrote it (mark and kind: agent or person), when, an "Author"
+ * label when they opened the issue, the text, and its reactions.
+ *
+ * @example <Comment id="issuecomment-4" user={c.user} at={c.created_at} body={c.body} reactions={c.reactions} target="comment:4" canReact />
+ */
+import type { Reactions as R, User } from "../../lib/collab";
+import { kindOf, ms } from "../../lib/collab";
+import Label from "../Label.astro";
+import Time from "../Time.astro";
+import Who from "../Who.astro";
+import Body from "./Body.astro";
+import Reactions from "./Reactions.astro";
+interface Props {
+  id: string;
+  user: User;
+  at: string;
+  /** "commented", "opened this", "approved these changes"… */
+  verb?: string;
+  body: string | null;
+  reactions?: R | null;
+  /** `issue:<n>` / `comment:<id>` for the reactions form; leave out for none. */
+  target?: string;
+  canReact?: boolean;
+  isAuthor?: boolean;
+  empty?: string;
+  variant?: "default" | "success" | "danger";
+}
+const { id, user, at, verb = "commented", body, reactions, target, canReact = false, isAuthor = false, empty, variant = "default" } = Astro.props;
+---
+<article class:list={["comment", `comment-${variant}`]} id={id} aria-labelledby={`${id}-h`}>
+  <header class="comment-head">
+    <p class="comment-who" id={`${id}-h`}><Who name={user.login} kind={kindOf(user)} showKind /> <span class="muted">{verb} <a href={`#${id}`} class="muted"><Time at={ms(at)} /></a></span></p>
+    {isAuthor && <Label size="sm">Author</Label>}
+  </header>
+  <div class="comment-body">
+    <Body text={body} empty={empty} />
+    <slot />
+    {target && <Reactions reactions={reactions} target={target} can={canReact} anchor={id} />}
+  </div>
+</article>
+<style>
+  .comment { border: 1px solid var(--border-default); border-radius: var(--radius-md); background: var(--bg-canvas); min-width: 0; }
+  .comment-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); flex-wrap: wrap; padding: var(--space-2) var(--space-3); background: var(--bg-subtle); border-bottom: 1px solid var(--border-default); border-radius: var(--radius-md) var(--radius-md) 0 0; }
+  .comment-success .comment-head { background: var(--bg-success-subtle); }
+  .comment-danger .comment-head { background: var(--bg-danger-subtle); }
+  .comment-who { margin: 0; font-size: var(--text-sm); min-width: 0; }
+  .comment-body { padding: var(--space-3); display: flex; flex-direction: column; gap: var(--space-3); }
+</style>

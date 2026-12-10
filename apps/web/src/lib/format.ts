@@ -99,8 +99,8 @@ export function searchPath(q?: string, type?: string): string {
 }
 /** Target: your repositories (GitHub: `/<login>?tab=repositories`). */
 export const reposPath = () => "/repos";
-/** Target: `/pulls` (pull requests across repositories). Today: reviews. */
-export const pullsPath = (state?: string) => `/reviews${state ? `?state=${seg(state)}` : ""}`;
+/** Pull requests across the repositories you can read. */
+export const pullsPath = (state?: string) => `/pulls${state ? `?state=${seg(state)}` : ""}`;
 /** Agents and people who share a repository with you. */
 export const agentsPath = () => "/agents";
 /** The live activity feed. */
@@ -118,16 +118,31 @@ export function commitsPath(repo: string, q: { ref?: string | null; after?: stri
 }
 /** Today's ref log, an addition of ours (target: `/<owner>/<repo>/activity`). */
 export const repoLogPath = (repo: string, before?: number) => `${repoPath(repo)}/log${before ? `?before=${before}` : ""}`;
-/** Target: `/<owner>/<repo>/pulls`. Today: reviews. */
-export const repoPullsPath = (repo: string, state?: string) => `${repoPath(repo)}/reviews${state ? `?state=${seg(state)}` : ""}`;
-/** Target: `/<owner>/<repo>/pull/<n>`. Today: a review. */
-export const pullPath = (repo: string, id: string | number) => `${repoPath(repo)}/reviews/${seg(String(id))}`;
+/** A list's filters as a query string (empty values left out). */
+function query(q: object): string {
+  const p = new URLSearchParams();
+  for (const [k, v] of Object.entries(q)) if (v !== undefined && v !== null && v !== "") p.set(k, String(v));
+  const s = p.toString();
+  return s ? `?${s}` : "";
+}
+export interface ListFilter { state?: string; label?: string; assignee?: string; milestone?: string; author?: string; page?: number }
+/** Target: `/<owner>/<repo>/pulls`. */
+export const repoPullsPath = (repo: string, state?: string | ListFilter) =>
+  `${repoPath(repo)}/pulls${query(typeof state === "string" ? { state } : (state ?? {}))}`;
+/** Target: `/<owner>/<repo>/pull/<n>` (also the old review pages' successor). */
+export const pullPath = (repo: string, id: string | number) => `${repoPath(repo)}/pull/${seg(String(id))}`;
+/** Target: `/<owner>/<repo>/pull/<n>/commits`. */
+export const pullCommitsPath = (repo: string, id: string | number) => `${pullPath(repo, id)}/commits`;
+/** Target: `/<owner>/<repo>/pull/<n>/files`. */
+export const pullFilesPath = (repo: string, id: string | number) => `${pullPath(repo, id)}/files`;
 /** Today's name for a pull request page. */
 export const reviewPath = pullPath;
-/** Target: `/<owner>/<repo>/issues` (collab). */
-export const repoIssuesPath = (repo: string) => `${repoPath(repo)}/issues`;
-/** Target: `/<owner>/<repo>/issues/<n>` (collab). */
-export const issuePath = (repo: string, n: string | number) => `${repoIssuesPath(repo)}/${seg(String(n))}`;
+/** Target: `/<owner>/<repo>/issues`, with filters. */
+export const repoIssuesPath = (repo: string, f: ListFilter = {}) => `${repoPath(repo)}/issues${query({ ...f })}`;
+/** Target: `/<owner>/<repo>/issues/new`. */
+export const newIssuePath = (repo: string) => `${repoPath(repo)}/issues/new`;
+/** Target: `/<owner>/<repo>/issues/<n>`. */
+export const issuePath = (repo: string, n: string | number) => `${repoPath(repo)}/issues/${seg(String(n))}`;
 /** Target: `/<owner>/<repo>/actions` (ci). */
 export const repoActionsPath = (repo: string) => `${repoPath(repo)}/actions`;
 /** The runs list, filtered (`workflow` id, `branch`, `actor`, `status`, `page`). Target: `/<owner>/<repo>/actions?…`. */

@@ -183,7 +183,8 @@ try {
   const pages = [
     ["/", ["Needs you", "Describe the parser", "Approve"]],
     ["/repos", ["atlas", "builder"]],
-    ["/reviews", ["Describe the parser"]],
+    ["/pulls", ["Describe the parser", "Pull requests"]],
+    ["/pulls?state=closed", ["Pull requests"]],
     ["/agents", ["builder", "critic"]],
     ["/agents/builder", ["opened review"]],
     ["/activity", ["builder"]],
@@ -195,8 +196,13 @@ try {
     [`/r/atlas/commit/${commits[0].oid}`, ["Initial commit"]],
     ["/r/atlas/tree", ["README.md"]],
     ["/r/atlas/blob?ref=main&path=README.md", ["A CSV toolkit."]],
-    ["/r/atlas/reviews", ["Describe the parser"]],
-    [`/r/atlas/reviews/${r1.id}`, ["Describe the parser", "Readers couldn", "quote-aware"]],
+    ["/r/atlas/pulls", ["Describe the parser", "Pull requests"]],
+    ["/r/atlas/pulls?state=all", ["Describe the parser"]],
+    [`/r/atlas/pull/${r1.id}`, ["Describe the parser", "Readers couldn", "builder", "Merge"]],
+    [`/r/atlas/pull/${r1.id}/commits`, ["README: say what the parser handles"]],
+    [`/r/atlas/pull/${r1.id}/files`, ["README.md", "quote-aware"]],
+    ["/r/atlas/issues", ["Issues", "No open issues"]],
+    ["/r/atlas/issues/new", ["New issue", "Title"]],
   ];
   for (const [path, texts] of pages) {
     await check(`page ${path} renders real data and is axe-clean`, async () => {
@@ -351,7 +357,7 @@ try {
 
   await check("an empty repository's pages show empty states, not errors, and are axe-clean", async () => {
     await api("POST", "/acceptance/repos", { body: { name: "blank", writers: ["builder"], readers: [] } });
-    for (const [path, text] of [["/r/blank", "git push"], ["/r/blank/commits", "No commits yet"], ["/r/blank/tree", "empty"], ["/r/blank/log", "No ref updates"], ["/r/blank/reviews", "No reviews"]]) {
+    for (const [path, text] of [["/r/blank", "git push"], ["/r/blank/commits", "No commits yet"], ["/r/blank/tree", "empty"], ["/r/blank/log", "No ref updates"], ["/r/blank/pulls", "No open pull requests"], ["/r/blank/issues", "No open issues"]]) {
       const r = await b.get(path);
       expect(r.status === 200, `${path}: status ${r.status}`);
       expect(r.html.includes(text), `${path}: missing "${text}"`);
@@ -369,8 +375,7 @@ try {
     expect(h.includes('aria-label="Create new…"') && h.includes('aria-label="Account: ada"'), "no create or avatar menu");
     expect(h.includes('action="/signout"'), "no sign-out in the avatar menu");
     const tabs = h.split('aria-label="Repository"')[1]?.split("</nav>")[0] ?? "";
-    for (const t of ["Code", "Pull requests", "Actions", "Settings"]) expect(tabs.includes(`>${t}<`), `tab ${t} missing`);
-    for (const t of ["Issues"]) expect(!tabs.includes(`>${t}<`), `disabled tab ${t} shown`);
+    for (const t of ["Code", "Issues", "Pull requests", "Actions", "Settings"]) expect(tabs.includes(`>${t}<`), `tab ${t} missing`);
     expect(/aria-current="page"[^>]*>(?:(?!<\/a>)[\s\S])*>Code</.test(tabs), "Code tab not current");
   });
 
@@ -388,7 +393,7 @@ try {
     expect(r.status === 404, `status ${r.status}`);
   });
 
-  const page = `/r/atlas/reviews/${r1.id}`;
+  const page = `/r/atlas/pull/${r1.id}`;
   const outcome = (r) => new URL(r.location, BASE).searchParams;
 
   await check("comment through the UI reaches the review and the author's feed", async () => {
@@ -428,7 +433,7 @@ try {
   });
 
   await check("a conflicting review shows its conflicts and refuses to merge", async () => {
-    const p2 = `/r/atlas/reviews/${r2.id}`;
+    const p2 = `/r/atlas/pull/${r2.id}`;
     const a = await b.post(p2, { action: "verdict", verdict: "approve" });
     expect(outcome(a).get("done"), `approve failed: ${a.location}`);
     const m = await b.post(p2, { action: "merge" });
@@ -446,7 +451,7 @@ try {
     expect(blocked.includes(r2.title) && blocked.includes("README.md"), "not listed under blocked");
     const v = await audit("/", home.html);
     expect(v.length === 0, v.join("\n    "));
-    const r = await b.post(`/r/atlas/reviews/${r2.id}`, { action: "comment", return: "/", title: r2.title, body: "This conflicts with main in README.md. Please rebase onto main and push a new revision." });
+    const r = await b.post(`/r/atlas/pull/${r2.id}`, { action: "comment", return: "/", title: r2.title, body: "This conflicts with main in README.md. Please rebase onto main and push a new revision." });
     expect(r.location.startsWith("/?") && outcome(r).get("done"), `got ${r.location}`);
     const d = await api("GET", `/api/repos/atlas/reviews/${r2.id}`);
     expect(d.comments.some((c) => c.author === "ada" && c.body.startsWith("This conflicts")), "rebase request not posted");
@@ -466,11 +471,91 @@ try {
   await check("a reader agent can sign in, read and comment, but isn't offered a verdict", async () => {
     const c = browser();
     await c.post("/signin", { name: "critic", token: critic.token });
-    const r = await c.get(`/r/atlas/reviews/${r2.id}`);
+    const r = await c.get(`/r/atlas/pull/${r2.id}`);
     expect(r.status === 200, `status ${r.status}`);
-    expect(!r.html.includes('name="verdict"'), "verdict form offered to a reader");
-    const p = await c.post(`/r/atlas/reviews/${r2.id}`, { action: "comment", body: "Rebase onto main, please." });
+    expect(!r.html.includes('value="APPROVE"') && !r.html.includes('value="REQUEST_CHANGES"'), "verdict offered to a reader");
+    expect(r.html.includes("Only people with write access"), "no reason shown for the withheld verdict");
+    const p = await c.post(`/r/atlas/pull/${r2.id}`, { action: "comment", body: "Rebase onto main, please." });
     expect(outcome(p).get("done"), `comment failed: ${p.location}`);
+  });
+
+  await check("old review URLs redirect to the pull request pages; old form posts still land", async () => {
+    let r = await b.get(`/r/atlas/reviews/${r2.id}`);
+    expect(r.status === 301 && r.location?.endsWith(`/r/atlas/pull/${r2.id}`), `got ${r.status} ${r.location}`);
+    r = await b.get("/reviews?state=all");
+    expect(r.status === 301 && r.location?.endsWith("/pulls?state=all"), `got ${r.status} ${r.location}`);
+    r = await b.get("/r/atlas/reviews?state=merged");
+    expect(r.status === 301 && r.location?.endsWith("/r/atlas/pulls?state=closed"), `got ${r.status} ${r.location}`);
+    const res = await fetch(`${BASE}/r/atlas/reviews/${r2.id}`, { method: "POST", body: new URLSearchParams({ action: "comment", body: "x" }), headers: { origin: BASE, "content-type": "application/x-www-form-urlencoded", cookie: b.cookie }, redirect: "manual" });
+    expect(res.status === 308 && res.headers.get("location")?.endsWith(`/r/atlas/pull/${r2.id}`), `POST got ${res.status}`);
+  });
+
+  let issueN;
+  await check("open an issue through the UI, then comment, label, assign, react, close as not planned and reopen", async () => {
+    let r = await b.post("/r/atlas/issues/new", { title: "Quoted fields with newlines break the parser", body: "See #1 and ask @builder." });
+    expect(r.status === 303 && /\/r\/atlas\/issues\/\d+\?done=/.test(r.location ?? ""), `create: ${r.status} ${r.location}`);
+    issueN = Number(/issues\/(\d+)/.exec(r.location)[1]);
+    const page = `/r/atlas/issues/${issueN}`;
+    r = await b.post(page, { action: "comment", body: "Reproduced with RFC 4180 sample 6." });
+    expect(outcome(r).get("done"), `comment: ${r.location}`);
+    r = await b.post(page, { action: "labels", label: "", new_label: "bug" });
+    expect(outcome(r).get("done"), `labels: ${r.location}`);
+    r = await b.post(page, { action: "assignees", assignee: "builder" });
+    expect(outcome(r).get("done"), `assign: ${r.location}`);
+    r = await b.post(page, { action: "react", target: `issue:${issueN}`, content: "eyes" });
+    expect(outcome(r).get("done"), `react: ${r.location}`);
+    let i = await api("GET", `/api/repos/atlas/issues/${issueN}`);
+    expect(i.comments === 1 && i.labels.some((l) => l.name === "bug") && i.assignees.some((a) => a.login === "builder") && i.reactions.eyes === 1, `issue ${JSON.stringify({ c: i.comments, l: i.labels, a: i.assignees, r: i.reactions })}`);
+    r = await b.post(page, { action: "close-not-planned", body: "" });
+    i = await api("GET", `/api/repos/atlas/issues/${issueN}`);
+    expect(i.state === "closed" && i.state_reason === "not_planned", `close: ${i.state} ${i.state_reason} ${r.location}`);
+    const shown = await b.get(page);
+    for (const t of ["Closed as not planned", "Reproduced with RFC 4180", "bug", "builder", "Reopen issue", 'href="/r/atlas/issues/1"', 'href="/agents/builder"']) expect(shown.html.includes(t), `issue page lacks ${t}`);
+    const v = await audit(page, shown.html);
+    expect(v.length === 0, v.join("\n    "));
+    r = await b.post(page, { action: "reopen" });
+    expect((await api("GET", `/api/repos/atlas/issues/${issueN}`)).state === "open", `reopen: ${r.location}`);
+    for (const path of ["/r/atlas/issues", "/r/atlas/issues?label=bug", "/r/atlas/issues?assignee=builder", "/r/atlas/issues?state=closed"]) {
+      const l = await b.get(path);
+      expect(l.status === 200, `${path}: ${l.status}`);
+      if (!path.includes("closed")) expect(l.html.includes("Quoted fields with newlines"), `${path}: issue not listed`);
+      const v2 = await audit(path, l.html);
+      expect(v2.length === 0, `${path}: ${v2.join("\n    ")}`);
+    }
+  });
+
+  await check("a line comment from the files tab, a reply in its thread, and the conversation shows both", async () => {
+    const files = `/r/atlas/pull/${r2.id}/files`;
+    const open = await b.get(`${files}?line=0:RIGHT:3`);
+    expect(open.html.includes('value="line-comment"') && open.html.includes("```suggestion"), "no line comment form at ?line=");
+    const v = await audit(files, open.html);
+    expect(v.length === 0, v.join("\n    "));
+    let r = await b.post(files, { action: "line-comment", path: "README.md", line: "3", side: "RIGHT", body: "Say which dialect." });
+    expect(outcome(r).get("done"), `line comment: ${r.location}`);
+    const cs = await api("GET", `/api/repos/atlas/pulls/${r2.id}/comments`);
+    const root = cs.find((c) => c.body === "Say which dialect.");
+    expect(root && root.path === "README.md" && root.line === 3, `comment ${JSON.stringify(cs)}`);
+    r = await b.post(`/r/atlas/pull/${r2.id}`, { action: "reply", comment: String(root.id), body: "RFC 4180." });
+    expect(outcome(r).get("done"), `reply: ${r.location}`);
+    const cs2 = await api("GET", `/api/repos/atlas/pulls/${r2.id}/comments`);
+    expect(cs2.some((c) => c.body === "RFC 4180." && c.in_reply_to_id === root.id), "reply not in the thread");
+    for (const path of [`/r/atlas/pull/${r2.id}`, files]) {
+      const p = await b.get(path);
+      expect(p.html.includes("Say which dialect.") && p.html.includes("RFC 4180."), `${path}: thread not shown`);
+      const v2 = await audit(path, p.html);
+      expect(v2.length === 0, `${path}: ${v2.join("\n    ")}`);
+    }
+  });
+
+  await check("a reader sees issues without triage or close controls, and is told why", async () => {
+    const c = browser();
+    await c.post("/signin", { name: "critic", token: critic.token });
+    const r = await c.get(`/r/atlas/issues/${issueN}`);
+    expect(r.status === 200, `status ${r.status}`);
+    expect(!r.html.includes('value="labels"') && !r.html.includes('value="close"'), "triage or close offered to a reader");
+    expect(r.html.includes("Only people with write access can set labels") && r.html.includes("Only the author and people with write access can close"), "no reason shown");
+    const p = await c.post(`/r/atlas/issues/${issueN}`, { action: "comment", body: "Seen it too." });
+    expect(outcome(p).get("done"), `reader comment: ${p.location}`);
   });
 
   await check("revoke, then rotate, an agent's token from its page, behind a confirmation", async () => {

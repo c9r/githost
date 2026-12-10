@@ -35,7 +35,9 @@ const WIDTHS = [1440, 390];
 
 /** Every page and state. `path` may use the seed's values via functions; `auth: false` shoots signed out. */
 function shots(s) {
-  const R = (topic) => `/r/atlas/reviews/${s.reviews[topic]}`;
+  const R = (topic) => `/r/atlas/pull/${s.reviews[topic]}`;
+  const I = (k) => `/r/atlas/issues/${s.issues?.[k]}`;
+  const PR = (k) => `/r/atlas/pull/${s.pulls?.[k]}`;
   return [
     { id: "signin", title: "Sign in", path: "/signin", auth: false },
     { id: "signin-next", title: "Sign in, redirected from a deep link", path: "/signin?next=%2Fr%2Fatlas", auth: false },
@@ -57,10 +59,25 @@ function shots(s) {
     { id: "tree-deep", title: "Files, deep directory", path: `/r/atlas/tree?ref=${encodeURIComponent("agents/migration/billing-regions")}&path=src%2Fintegrations%2Flegacy-billing%2Fregion-lookup` },
     { id: "blob", title: "A file", path: "/r/atlas/blob?ref=main&path=src%2Findex.ts" },
     { id: "blob-binary", title: "A binary file", path: `/r/atlas/blob?ref=${encodeURIComponent("agents/migration/billing-regions")}&path=assets%2Fmarker.png` },
-    { id: "reviews", title: "Reviews across repositories (needs action)", path: "/reviews" },
-    { id: "reviews-all", title: "Reviews across repositories (all states)", path: "/reviews?state=all" },
-    { id: "reviews-empty", title: "Reviews, empty filter", path: "/r/ledger/reviews?state=merged" },
-    { id: "repo-reviews", title: "A repository's reviews", path: "/r/atlas/reviews?state=all" },
+    { id: "reviews", title: "Pull requests across repositories, open", path: "/pulls" },
+    { id: "reviews-all", title: "Pull requests across repositories, all states", path: "/pulls?state=all" },
+    { id: "reviews-empty", title: "Pull requests, empty filter", path: "/r/ledger/pulls?state=closed" },
+    { id: "repo-reviews", title: "A repository's pull requests (all states)", path: "/r/atlas/pulls?state=all" },
+    { id: "pulls", title: "Pull requests, open", path: "/r/atlas/pulls" },
+    { id: "issues", title: "Issues, open", path: "/r/atlas/issues" },
+    { id: "issues-closed", title: "Issues, closed (completed and not planned)", path: "/r/atlas/issues?state=closed" },
+    { id: "issues-filtered", title: "Issues filtered by label and milestone, menus", path: "/r/atlas/issues?label=geocoding&milestone=1" },
+    { id: "issues-empty", title: "Issues, no match", path: "/r/atlas/issues?label=docs&assignee=none&state=closed" },
+    { id: "issue-new", title: "New issue (triage fields)", path: "/r/atlas/issues/new" },
+    { id: "issue", title: "Issue with labels, assignee, milestone, comments, reactions, events", path: I("diacritics") },
+    { id: "issue-edit", title: "Issue, editing the title and description", path: `${I("diacritics")}?edit=1` },
+    { id: "issue-closed", title: "Issue closed as not planned", path: I("w3w") },
+    { id: "issue-done", title: "Issue, after a comment was posted", path: `${I("ttl")}?done=Comment%20posted.` },
+    { id: "pull-branch", title: "Pull request from a branch: review thread with a suggestion, a loose line comment", path: PR("diacritics") },
+    { id: "pull-commits", title: "Pull request commits", path: `${PR("diacritics")}/commits` },
+    { id: "pull-files", title: "Pull request files changed, threads under lines", path: `${PR("diacritics")}/files` },
+    { id: "pull-files-comment", title: "Files changed, line comment form open", path: `${PR("diacritics")}/files?line=0:RIGHT:6#f0-RIGHT6` },
+    { id: "pull-merged-commits", title: "Merged pull request commits", path: `${R("readme")}/commits` },
     { id: "review-open", title: "Review open, with line and general comments", path: R("reverse") },
     { id: "review-approved", title: "Review approved by me, ready to merge, long title", path: R("billing-regions") },
     { id: "review-rejected", title: "Review rejected", path: R("ttl") },

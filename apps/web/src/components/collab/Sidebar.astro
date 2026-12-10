@@ -1,0 +1,102 @@
+---
+/**
+ * The sidebar of an issue or pull request: assignees, labels and milestone (and, on a pull
+ * request, a `reviewers` slot above them). With triage rights each section has an Edit
+ * disclosure holding a plain form (checkboxes / radios, then Apply); without, the values show
+ * and one line says why they can't be changed.
+ *
+ * @example <Sidebar repo={name} issue={issue} labels={labels} milestones={ms} assignees={people} can={can.can_label} />
+ */
+import type { Can, Issue, Label as L, Milestone, Pull, User } from "../../lib/collab";
+import { kindOf } from "../../lib/collab";
+import { repoIssuesPath, repoPullsPath } from "../../lib/format";
+import Who from "../Who.astro";
+import IssueLabel from "./IssueLabel.astro";
+interface Props {
+  repo: string;
+  issue: Issue | Pull;
+  labels: L[];
+  milestones: Milestone[];
+  assignees: User[];
+  can: Can;
+  pull?: boolean;
+}
+const { repo, issue, labels, milestones, assignees, can, pull = false } = Astro.props;
+const list = (f: Parameters<typeof repoIssuesPath>[1]) => (pull ? repoPullsPath(repo, { state: "all", ...f }) : repoIssuesPath(repo, { state: "all", ...f }));
+const has = new Set(issue.labels.map((l) => l.name));
+const assigned = new Set(issue.assignees.map((a) => a.login));
+const allLabels = [...labels, ...issue.labels.filter((l) => !labels.some((x) => x.name === l.name))];
+const people = [...assignees, ...issue.assignees.filter((a) => !assignees.some((x) => x.login === a.login))];
+---
+<aside class="side stack" aria-label="Details">
+  <slot />
+  <section class="side-sec" aria-labelledby="side-assignees">
+    <h2 id="side-assignees" class="side-h">Assignees</h2>
+    {issue.assignees.length === 0 ? <p class="muted small">No one</p> : (
+      <ul class="side-list">{issue.assignees.map((a) => <li><Who name={a.login} kind={kindOf(a)} showKind /></li>)}</ul>
+    )}
+    {can.ok && people.length > 0 && (
+      <details class="side-edit">
+        <summary>Edit assignees</summary>
+        <form method="post" class="stack-sm">
+          <input type="hidden" name="action" value="assignees" />
+          <fieldset><legend class="sr-only">Assignees</legend>
+            {people.map((a) => <label class="choice"><input type="checkbox" name="assignee" value={a.login} checked={assigned.has(a.login)} /><Who name={a.login} kind={kindOf(a)} link={false} showKind /></label>)}
+          </fieldset>
+          <button type="submit" class="btn btn-sm">Apply assignees</button>
+        </form>
+      </details>
+    )}
+  </section>
+  <section class="side-sec" aria-labelledby="side-labels">
+    <h2 id="side-labels" class="side-h">Labels</h2>
+    {issue.labels.length === 0 ? <p class="muted small">None yet</p> : (
+      <p class="side-labels">{issue.labels.map((l) => <IssueLabel label={l} href={list({ label: l.name })} />)}</p>
+    )}
+    {can.ok && (
+      <details class="side-edit">
+        <summary>Edit labels</summary>
+        <form method="post" class="stack-sm">
+          <input type="hidden" name="action" value="labels" />
+          <fieldset><legend class="sr-only">Labels</legend>
+            {allLabels.map((l) => <label class="choice"><input type="checkbox" name="label" value={l.name} checked={has.has(l.name)} /><IssueLabel label={l} /></label>)}
+          </fieldset>
+          <div class="field">
+            <label for="new-label">New label <span class="hint">(optional)</span></label>
+            <input id="new-label" name="new_label" type="text" maxlength="50" autocomplete="off" />
+          </div>
+          <button type="submit" class="btn btn-sm">Apply labels</button>
+        </form>
+      </details>
+    )}
+  </section>
+  <section class="side-sec" aria-labelledby="side-milestone">
+    <h2 id="side-milestone" class="side-h">Milestone</h2>
+    {issue.milestone ? <p class="small"><a href={list({ milestone: String(issue.milestone.number) })}>{issue.milestone.title}</a></p> : <p class="muted small">No milestone</p>}
+    {can.ok && (milestones.length > 0 || issue.milestone) && (
+      <details class="side-edit">
+        <summary>Edit milestone</summary>
+        <form method="post" class="stack-sm">
+          <input type="hidden" name="action" value="milestone" />
+          <fieldset><legend class="sr-only">Milestone</legend>
+            <label class="choice"><input type="radio" name="milestone" value="" checked={!issue.milestone} />No milestone</label>
+            {milestones.map((m) => <label class="choice"><input type="radio" name="milestone" value={String(m.number)} checked={issue.milestone?.number === m.number} />{m.title}</label>)}
+          </fieldset>
+          <button type="submit" class="btn btn-sm">Apply milestone</button>
+        </form>
+      </details>
+    )}
+  </section>
+  {!can.ok && <p class="hint">{can.why}</p>}
+</aside>
+<style>
+  .side { min-width: 0; }
+  .side-sec { padding-bottom: var(--space-3); border-bottom: 1px solid var(--border-muted); display: flex; flex-direction: column; gap: var(--space-2); }
+  .side-h { font-size: var(--text-xs); font-weight: var(--fw-semibold); color: var(--fg-muted); margin: 0; }
+  .side-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-1); font-size: var(--text-sm); }
+  .side-labels { display: flex; flex-wrap: wrap; gap: var(--space-1); margin: 0; }
+  .side-edit summary { cursor: pointer; color: var(--fg-accent); font-size: var(--text-xs); min-height: 24px; display: inline-flex; align-items: center; }
+  .side-edit form { padding-top: var(--space-2); }
+  .side-edit fieldset { display: flex; flex-direction: column; gap: var(--space-1); max-height: 16rem; overflow-y: auto; }
+  .side p { margin: 0; }
+</style>

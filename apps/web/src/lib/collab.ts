@@ -1,0 +1,298 @@
+// Issues and pull requests: GitHub's v3 shapes as the gateway serves them under
+// /api/repos/:repo/{issues,pulls,labels,milestones,assignees} (docs/API.md, "Issues and pull
+// requests"), the client calls the pages make, and what the viewer may do on each.
+import type { Kind, Me, RepoDetail } from "./api";
+
+export interface User { login: string; type: "Bot" | "User" | "Organization"; site_admin?: boolean }
+export interface Label { id: number; name: string; color: string; description: string | null }
+export interface Milestone {
+  number: number;
+  title: string;
+  description: string | null;
+  state: "open" | "closed";
+  open_issues: number;
+  closed_issues: number;
+  due_on: string | null;
+}
+export type ReactionContent = "+1" | "-1" | "laugh" | "confused" | "heart" | "hooray" | "rocket" | "eyes";
+export const REACTIONS: readonly { content: ReactionContent; emoji: string; name: string }[] = [
+  { content: "+1", emoji: "👍", name: "thumbs up" },
+  { content: "-1", emoji: "👎", name: "thumbs down" },
+  { content: "laugh", emoji: "😄", name: "laugh" },
+  { content: "hooray", emoji: "🎉", name: "hooray" },
+  { content: "confused", emoji: "😕", name: "confused" },
+  { content: "heart", emoji: "❤️", name: "heart" },
+  { content: "rocket", emoji: "🚀", name: "rocket" },
+  { content: "eyes", emoji: "👀", name: "eyes" },
+];
+export type Reactions = { total_count: number } & Record<ReactionContent, number>;
+
+/** Abilities as the API reports them (`viewer` on an issue or pull request). */
+export type Ability = "can_comment" | "can_edit" | "can_close" | "can_label" | "can_review" | "can_merge" | "can_apply_suggestion";
+export interface Viewer extends Partial<Record<Ability, boolean>> {
+  reasons?: Partial<Record<Ability, { reason: string; hint?: string }>>;
+}
+
+export interface Issue {
+  number: number;
+  state: "open" | "closed";
+  state_reason: "completed" | "not_planned" | "reopened" | null;
+  title: string;
+  body: string | null;
+  user: User;
+  labels: Label[];
+  assignees: User[];
+  milestone: Milestone | null;
+  locked: boolean;
+  comments: number;
+  pull_request?: { merged_at: string | null };
+  closed_at: string | null;
+  created_at: string;
+  updated_at: string;
+  closed_by: User | null;
+  reactions: Reactions;
+  viewer?: Viewer;
+}
+export interface IssueComment {
+  id: number;
+  body: string;
+  user: User;
+  created_at: string;
+  updated_at: string;
+  reactions: Reactions;
+}
+export interface IssueEvent {
+  id: number;
+  actor: User | null;
+  event: string;
+  created_at: string;
+  commit_id: string | null;
+  label?: { name: string; color?: string };
+  assignee?: User;
+  requested_reviewer?: User;
+  rename?: { from: string; to?: string };
+  milestone?: { number: number; title?: string };
+  state_reason?: string | null;
+}
+export type WaitingOn = { kind: "author" | "reviewers" | "merger" | "nobody"; logins: string[] } | null;
+export interface Pull {
+  number: number;
+  state: "open" | "closed";
+  title: string;
+  body: string | null;
+  user: User;
+  labels: Label[];
+  milestone: Milestone | null;
+  assignees: User[];
+  requested_reviewers: User[];
+  head: { ref: string; sha: string };
+  base: { ref: string; sha: string | null };
+  draft: boolean;
+  merged: boolean;
+  mergeable: boolean | null;
+  mergeable_state: "clean" | "dirty" | "draft" | "unknown";
+  merged_at: string | null;
+  merged_by: User | null;
+  merge_commit_sha: string | null;
+  comments: number;
+  review_comments: number;
+  commits: number | null;
+  additions: number | null;
+  deletions: number | null;
+  changed_files: number | null;
+  created_at: string;
+  updated_at: string;
+  closed_at: string | null;
+  locked: boolean;
+  review_state: "open" | "approved" | "rejected" | "merged" | "closed";
+  revision: number;
+  source: string;
+  topic: string | null;
+  merge_method: string | null;
+  conflicts: string[] | null;
+  waiting_on: WaitingOn;
+  /** Per merge method, once the engine has checked (collab-engine). */
+  mergeability?: Partial<Record<"merge" | "squash" | "rebase", { state: string; conflicts: string[] | null }>>;
+  viewer?: Viewer;
+}
+export interface PullReview {
+  id: number;
+  user: User;
+  body: string | null;
+  state: "APPROVED" | "CHANGES_REQUESTED" | "COMMENTED" | "DISMISSED";
+  commit_id: string | null;
+  submitted_at: string;
+  revision: number;
+}
+export interface ReviewComment {
+  id: number;
+  pull_request_review_id: number | null;
+  diff_hunk: string;
+  path: string;
+  commit_id: string | null;
+  original_commit_id: string | null;
+  user: User;
+  body: string;
+  created_at: string;
+  updated_at: string;
+  in_reply_to_id?: number;
+  start_line: number | null;
+  line: number | null;
+  original_line: number | null;
+  side: "LEFT" | "RIGHT";
+  subject_type: "line" | "file";
+  reactions: Reactions;
+}
+export interface PullCommit {
+  sha: string;
+  commit: { message: string; author: { name: string; email: string; date: string }; committer: { name: string; email: string; date: string } };
+  author: User | null;
+  parents: { sha: string }[];
+}
+export interface PullFile {
+  filename: string;
+  status: "added" | "removed" | "modified" | "renamed" | "copied" | "changed" | "unchanged";
+  additions: number;
+  deletions: number;
+  changes: number;
+  patch?: string;
+  previous_filename?: string;
+}
+
+export interface ListPage<T> { items: T[]; page: number; next: number | null; prev: number | null; last: number }
+
+type Query = Record<string, string | number | undefined | null>;
+interface Wire {
+  call: <T>(method: string, path: string, query?: Query, body?: unknown) => Promise<T>;
+  list: <T>(path: string, query?: Query) => Promise<ListPage<T>>;
+  repo: (r: string) => string;
+  seg: (s: string) => string;
+}
+
+/** The client calls for issues and pull requests, merged into `api()`. */
+export function collabApi({ call, list, repo, seg }: Wire) {
+  const n = (x: number | string) => seg(String(x));
+  return {
+    issues: (r: string, q: { state?: string; labels?: string; assignee?: string; milestone?: string; creator?: string; sort?: string; direction?: string; pulls?: "true" | "false"; page?: number; per_page?: number } = {}) =>
+      list<Issue>(`${repo(r)}/issues`, q),
+    issue: (r: string, i: number | string) => call<Issue>("GET", `${repo(r)}/issues/${n(i)}`),
+    createIssue: (r: string, b: { title: string; body?: string; labels?: string[]; assignees?: string[]; milestone?: number }) =>
+      call<Issue>("POST", `${repo(r)}/issues`, undefined, b),
+    updateIssue: (r: string, i: number | string, b: { title?: string; body?: string; state?: "open" | "closed"; state_reason?: string; labels?: string[]; assignees?: string[]; milestone?: number | null }) =>
+      call<Issue>("PATCH", `${repo(r)}/issues/${n(i)}`, undefined, b),
+    issueComments: (r: string, i: number | string, q: { page?: number; per_page?: number } = {}) =>
+      list<IssueComment>(`${repo(r)}/issues/${n(i)}/comments`, { per_page: 100, ...q }),
+    issueComment: (r: string, i: number | string, body: string) => call<IssueComment>("POST", `${repo(r)}/issues/${n(i)}/comments`, undefined, { body }),
+    issueEvents: (r: string, i: number | string) => list<IssueEvent>(`${repo(r)}/issues/${n(i)}/events`, { per_page: 100 }),
+    react: (r: string, target: { issue: number | string } | { comment: number | string } | { reviewComment: number | string }, content: ReactionContent) =>
+      call<{ id: number }>(
+        "POST",
+        "issue" in target ? `${repo(r)}/issues/${n(target.issue)}/reactions` : "comment" in target ? `${repo(r)}/issues/comments/${n(target.comment)}/reactions` : `${repo(r)}/pulls/comments/${n(target.reviewComment)}/reactions`,
+        undefined,
+        { content },
+      ),
+    labels: (r: string) => list<Label>(`${repo(r)}/labels`, { per_page: 100 }),
+    milestones: (r: string, state = "open") => list<Milestone>(`${repo(r)}/milestones`, { state, per_page: 100 }),
+    assignees: (r: string) => list<User>(`${repo(r)}/assignees`, { per_page: 100 }),
+
+    pulls: (r: string, q: { state?: string; sort?: string; direction?: string; base?: string; page?: number; per_page?: number } = {}) =>
+      list<Pull>(`${repo(r)}/pulls`, q),
+    pull: (r: string, p: number | string) => call<Pull>("GET", `${repo(r)}/pulls/${n(p)}`),
+    updatePull: (r: string, p: number | string, b: { title?: string; body?: string; state?: "open" | "closed" }) =>
+      call<Pull>("PATCH", `${repo(r)}/pulls/${n(p)}`, undefined, b),
+    pullCommits: (r: string, p: number | string) => list<PullCommit>(`${repo(r)}/pulls/${n(p)}/commits`, { per_page: 100 }),
+    pullFiles: (r: string, p: number | string, q: { page?: number } = {}) => list<PullFile>(`${repo(r)}/pulls/${n(p)}/files`, { per_page: 100, ...q }),
+    pullReviews: (r: string, p: number | string) => list<PullReview>(`${repo(r)}/pulls/${n(p)}/reviews`, { per_page: 100 }),
+    submitReview: (r: string, p: number | string, b: { event: "APPROVE" | "REQUEST_CHANGES" | "COMMENT"; body?: string; commit_id?: string }) =>
+      call<PullReview>("POST", `${repo(r)}/pulls/${n(p)}/reviews`, undefined, b),
+    reviewComments: (r: string, p: number | string) => list<ReviewComment>(`${repo(r)}/pulls/${n(p)}/comments`, { per_page: 100 }),
+    reviewComment: (r: string, p: number | string, b: { body: string; path: string; line?: number; side?: "LEFT" | "RIGHT"; start_line?: number; commit_id?: string; subject_type?: "line" | "file" }) =>
+      call<ReviewComment>("POST", `${repo(r)}/pulls/${n(p)}/comments`, undefined, b),
+    replyReviewComment: (r: string, p: number | string, id: number | string, body: string) =>
+      call<ReviewComment>("POST", `${repo(r)}/pulls/${n(p)}/comments/${n(id)}/replies`, undefined, { body }),
+    mergePull: (r: string, p: number | string, b: { merge_method: "merge" | "squash" | "rebase"; commit_title?: string; commit_message?: string; sha?: string }) =>
+      call<{ sha: string; merged: boolean; message: string; merge_method?: string }>("PUT", `${repo(r)}/pulls/${n(p)}/merge`, undefined, b),
+    /** Apply the suggestion blocks of these review comments as one commit on the head (collab-engine). */
+    applySuggestions: (r: string, p: number | string, ids: (number | string)[], commit_message?: string) =>
+      call<{ sha: string; applied: number[]; revision: number }>("POST", `${repo(r)}/pulls/${n(p)}/suggestions`, undefined, { comments: ids.map(Number), ...(commit_message ? { commit_message } : {}) }),
+  };
+}
+
+/** The identity kind of a v3 user, for IdentityMark / Who. */
+export const kindOf = (u: User | null | undefined): Kind | "User" | "Bot" => (u?.type === "Bot" ? "agent" : "human");
+export const ms = (iso: string | null | undefined) => (iso ? Date.parse(iso) : 0);
+
+export interface Can { ok: boolean; why: string }
+export type Abilities = Record<Ability, Can>;
+
+const yes: Can = { ok: true, why: "" };
+const no = (why: string): Can => ({ ok: false, why });
+
+/**
+ * What the signed-in viewer may do on an issue or pull request, and why not. Uses the API's
+ * `viewer` block when it is there; until it is, today's rules from the repository role
+ * (docs/API.md, "Who may do what").
+ */
+export function abilities(me: Me | null, repo: Pick<RepoDetail, "role" | "protected">, item: Issue | Pull, reviews: PullReview[] = []): Abilities {
+  const pull = "review_state" in item ? (item as Pull) : null;
+  if (item.viewer) {
+    const v = item.viewer;
+    const out = {} as Abilities;
+    for (const k of ["can_comment", "can_edit", "can_close", "can_label", "can_review", "can_merge", "can_apply_suggestion"] as Ability[]) {
+      const r = v.reasons?.[k];
+      out[k] = v[k] ? yes : no(r?.hint ?? (r?.reason ? sentence(r.reason) : "You can't do this here."));
+    }
+    return out;
+  }
+  const admin = !!me && (me.admin || me.kind === "admin" || repo.role === "admin");
+  const writer = admin || repo.role === "writer";
+  const author = !!me && me.name === item.user.login;
+  const merged = pull?.merged ?? false;
+  const closed = item.state === "closed";
+  const comment = item.locked && !writer ? no("The conversation is locked; only people with write access can comment.") : yes;
+  const edit = author || writer ? yes : no("Only the author and people with write access can edit this.");
+  const close = merged ? no("It's merged.") : author || writer ? yes : no("Only the author and people with write access can close or reopen this.");
+  const label = writer ? yes : no("Only people with write access can set labels, assignees and the milestone.");
+  let review: Can = yes;
+  if (!pull) review = no("Not a pull request.");
+  else if (merged) review = no("It's merged.");
+  else if (closed) review = no("It's closed. Reopen it to review.");
+  else if (author) review = no("You opened it: authors can't approve or request changes on their own pull request.");
+  else if (!writer) review = no("Only people with write access to the base branch can approve or request changes.");
+  let merge: Can = yes;
+  if (pull) {
+    const head = pull.head.sha;
+    const iApproved = !!me && reviews.some((r) => r.user.login === me.name && r.state === "APPROVED" && r.commit_id === head);
+    const isProtected = (repo.protected ?? []).some((p) => p === pull.base.ref || p === `refs/heads/${pull.base.ref}` || globMatch(p, pull.base.ref));
+    if (merged) merge = no("It's merged.");
+    else if (closed) merge = no("It's closed. Reopen it to merge.");
+    else if (pull.draft) merge = no("It's a draft. Mark it ready for review first.");
+    else if (!writer) merge = no(`Only people with write access to ${pull.base.ref} can merge.`);
+    else if (pull.mergeable === false) merge = no(`It conflicts with ${pull.base.ref}. The author needs to rebase or merge ${pull.base.ref} into the branch.`);
+    else if (isProtected && author) merge = no(`${pull.base.ref} is protected: someone other than the author has to approve and merge.`);
+    else if (isProtected && !iApproved) merge = no(`${pull.base.ref} is protected: approve the current head yourself, then merge.`);
+  } else merge = no("Not a pull request.");
+  const base = () => ({ can_comment: comment, can_edit: edit, can_close: close, can_label: label, can_review: review, can_merge: merge });
+  const apply = pull && !merged && !closed && (author || writer) ? yes : no(pull ? "Only the author and people with write access can apply suggestions to an open pull request." : "Not a pull request.");
+  // Applying needs collab-engine's /suggestions route, which ships with per-method `mergeability`.
+  if (pull && apply.ok && pull.mergeability === undefined) return { ...base(), can_apply_suggestion: no("Applying suggestions isn't available on this host yet: copy the change by hand.") };
+  return { ...base(), can_apply_suggestion: apply };
+}
+
+function globMatch(pattern: string, ref: string): boolean {
+  const p = pattern.replace(/^refs\/heads\//, "");
+  if (!p.includes("*")) return false;
+  const re = new RegExp(`^${p.split("*").map((s) => s.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*")}$`);
+  return re.test(ref);
+}
+
+const sentence = (s: string) => {
+  const t = s.charAt(0).toUpperCase() + s.slice(1);
+  return /[.!?]$/.test(t) ? t : `${t}.`;
+};
+
+/** "builder" / "builder and critic" / "builder, critic and ada". */
+export function names(xs: string[]): string {
+  if (xs.length <= 1) return xs[0] ?? "";
+  return `${xs.slice(0, -1).join(", ")} and ${xs.at(-1)}`;
+}

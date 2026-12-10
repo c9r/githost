@@ -1,0 +1,24 @@
+---
+/**
+ * An issue label: its name in a neutral Label, with a swatch of the label's own colour beside it
+ * (decorative: the name carries the meaning, so colour never does alone). Optionally a link to the
+ * list filtered by it.
+ *
+ * @example <IssueLabel label={{ name: "bug", color: "d73a4a" }} href={repoIssuesPath(name, { label: "bug" })} />
+ */
+interface Props {
+  label: { name: string; color?: string | null; description?: string | null };
+  href?: string;
+}
+const { label, href } = Astro.props;
+const color = /^[0-9a-f]{6}$/i.test(label.color ?? "") ? `#${label.color}` : null;
+const Tag = href ? "a" : "span";
+---
+<Tag class="label issue-label" href={href} title={label.description || undefined}>
+  {color && <span class="swatch" style={`--swatch:${color}`} aria-hidden="true"></span>}{label.name}
+</Tag>
+<style>
+  .issue-label { text-decoration: none; color: var(--fg-default); }
+  a.issue-label:hover { background: var(--bg-hover); }
+  .swatch { width: 0.625rem; height: 0.625rem; border-radius: var(--radius-full); background: var(--swatch); border: 1px solid var(--border-default); flex-shrink: 0; }
+</style>

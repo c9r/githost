@@ -3,6 +3,7 @@
 // session as a bearer token; in the browser (islands) it uses same-origin fetch and the cookie.
 import { env } from "cloudflare:workers";
 import type { Budget } from "../../../gateway/src/budget";
+import { collabApi, type ListPage } from "./collab";
 
 export type Kind = "agent" | "human" | "admin";
 export type Role = "reader" | "writer" | "admin";
@@ -91,7 +92,7 @@ export interface Blob {
   encoding: "utf-8" | "base64";
 }
 
-export type ReviewState = "open" | "approved" | "rejected" | "merged";
+export type ReviewState = "open" | "approved" | "rejected" | "merged" | "closed";
 export type Mergeable = "clean" | "fast-forward" | "conflict" | "unknown";
 export interface Review {
   id: number | string;
@@ -112,6 +113,8 @@ export interface Review {
   mergedBy: string | null;
   createdAt: number;
   updatedAt: number;
+  /** Who must act next (collab): the author, the reviewers, a merger, or nobody. */
+  waitingOn?: { kind: "author" | "reviewers" | "merger" | "nobody"; logins: string[] } | null;
 }
 export interface Comment {
   id: number | string;
@@ -280,6 +283,9 @@ const seg = encodeURIComponent;
  */
 export function api(session?: string | null, budget?: Budget) {
   async function call<T>(method: string, path: string, query?: Query, body?: unknown, accept = "application/json"): Promise<T> {
+    return (await send<T>(method, path, query, body, accept)).data;
+  }
+  async function send<T>(method: string, path: string, query?: Query, body?: unknown, accept = "application/json"): Promise<{ data: T; headers: Headers }> {
     budget?.spend(`API ${method} ${path}`);
     const headers = new Headers({ accept });
     if (session) headers.set("authorization", `Bearer ${session}`);
@@ -295,7 +301,7 @@ export function api(session?: string | null, budget?: Budget) {
     } catch (e) {
       throw new ApiError(502, `the API is unreachable (${(e as Error).message})`);
     }
-    if (res.status === 204) return undefined as T;
+    if (res.status === 204) return { data: undefined as T, headers: res.headers };
     const text = await res.text();
     let data: unknown = null;
     try {
@@ -308,7 +314,19 @@ export function api(session?: string | null, budget?: Budget) {
       const msg = typeof obj.error === "string" ? obj.error : typeof obj.message === "string" ? obj.message : `HTTP ${res.status}`;
       throw new ApiError(res.status, msg, obj);
     }
-    return data as T;
+    return { data: data as T, headers: res.headers };
+  }
+  /** A page of a GitHub-style list: the items, and the page numbers from its Link header. */
+  async function list<T>(path: string, query?: Query): Promise<ListPage<T>> {
+    const { data, headers } = await send<T[]>("GET", path, query);
+    const link = headers.get("link") ?? "";
+    const rel = (r: string) => {
+      const m = new RegExp(`<([^>]*)>; rel="${r}"`).exec(link);
+      const n = m ? Number(new URL(m[1]!, "http://x").searchParams.get("page")) : NaN;
+      return Number.isFinite(n) ? n : null;
+    };
+    const page = Number(query?.page ?? 1) || 1;
+    return { items: data ?? [], page, next: rel("next"), prev: rel("prev"), last: rel("last") ?? page };
   }
 
   const repo = (r: string) => `/repos/${seg(r)}`;
@@ -371,6 +389,7 @@ export function api(session?: string | null, budget?: Budget) {
       status: (r: string, ref: string) => call<CombinedStatus>("GET", `${v3(r)}/commits/${seg(ref)}/status`, { per_page: 100 }),
     },
 
+    ...collabApi({ call, list, repo, seg }),
     signIn: (name: string, token: string) => call<Session>("POST", "/session", undefined, { name, token }),
     signOut: () => call<void>("DELETE", "/session"),
     me: () => call<Me>("GET", "/me"),

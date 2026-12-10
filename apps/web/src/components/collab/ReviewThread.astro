@@ -1,0 +1,103 @@
+---
+/**
+ * A review thread on a line: optionally the file and the lines it is anchored to (in the
+ * conversation), then each comment with its author (agent or person), a suggestion shown as the
+ * change it proposes, an "Apply suggestion" button for whoever may apply it, and a reply box.
+ * The reply box is a disclosure holding a plain form, so it works without JavaScript.
+ *
+ * @example <ReviewThread thread={t} canReply={can.can_comment} canApply={can.can_apply_suggestion} context />
+ */
+import type { Can } from "../../lib/collab";
+import { kindOf, ms } from "../../lib/collab";
+import { hasSuggestion } from "../../lib/markdown";
+import { parsePatch } from "../../lib/diff";
+import { anchoredLines, type Thread } from "../../lib/threads";
+import Icon from "../Icon.astro";
+import Label from "../Label.astro";
+import Time from "../Time.astro";
+import Who from "../Who.astro";
+import Body from "./Body.astro";
+import Reactions from "./Reactions.astro";
+interface Props {
+  thread: Thread;
+  canReply: Can;
+  canApply: Can;
+  /** Show the file, line and the diff hunk above the comments (the conversation view). */
+  context?: boolean;
+  /** The lines a suggestion replaces, when the page knows them better than the diff hunk. */
+  original?: string[];
+  head?: string;
+  author?: string;
+}
+const { thread: t, canReply, canApply, context = false, original, head, author } = Astro.props;
+const hunk = context && t.root.diff_hunk ? parsePatch(t.root.diff_hunk).filter((l) => l.t !== "meta").slice(-5) : [];
+const lines = original ?? anchoredLines(t.root);
+const replyId = `reply-${t.id}`;
+---
+<div class="thread" id={`thread-${t.id}`}>
+  {context && (
+    <p class="thread-where">
+      <span class="mono">{t.path}{t.line ? `:${t.line}` : ""}</span>
+      {t.side === "LEFT" && <Label size="sm">old side</Label>}
+      {t.outdated && <Label size="sm" variant="attention">outdated</Label>}
+    </p>
+  )}
+  {hunk.length > 0 && (
+    <div class="thread-hunk" tabindex="0" role="region" aria-label={`Lines around ${t.path}${t.line ? `:${t.line}` : ""}`}>
+      <table class="code">
+        <caption class="sr-only">The lines this thread is about</caption>
+        <tbody>
+          {hunk.map((l) => l.t === "hunk" ? <tr class="hunk"><td colspan="3">{l.text}</td></tr> : (
+            <tr class={l.t}><td class="ln">{l.t === "del" ? l.old : l.new}</td><td class="mk">{l.t === "add" ? <><span aria-hidden="true">+</span><span class="sr-only">added</span></> : l.t === "del" ? <><span aria-hidden="true">−</span><span class="sr-only">removed</span></> : ""}</td><td>{l.text}</td></tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )}
+  <ol class="thread-comments">
+    {t.comments.map((c) => (
+      <li class="thread-comment" id={`discussion_r${c.id}`}>
+        <p class="tc-head"><Who name={c.user.login} kind={kindOf(c.user)} showKind /> <a class="muted" href={`#discussion_r${c.id}`}><Time at={ms(c.created_at)} /></a>{author === c.user.login && <> <Label size="sm">Author</Label></>}</p>
+        <Body text={c.body} original={lines} path={t.path} />
+        {hasSuggestion(c.body) && (canApply.ok && !t.outdated ? (
+          <form method="post" class="apply">
+            <input type="hidden" name="action" value="apply" />
+            <input type="hidden" name="comment" value={String(c.id)} />
+            {head && <input type="hidden" name="head" value={head} />}
+            <button type="submit" class="btn btn-sm">Apply suggestion</button>
+            <span class="hint">Commits the change to the pull request's branch, as you.</span>
+          </form>
+        ) : <p class="hint">{t.outdated ? "The suggestion is on an earlier head; it can't be applied." : canApply.why}</p>)}
+        <Reactions reactions={c.reactions} target={`review-comment:${c.id}`} can={canReply.ok} anchor={`discussion_r${c.id}`} />
+      </li>
+    ))}
+  </ol>
+  {canReply.ok ? (
+    <details class="thread-reply">
+      <summary><Icon name="reply" /> Reply…</summary>
+      <form method="post" class="stack-sm">
+        <input type="hidden" name="action" value="reply" />
+        <input type="hidden" name="comment" value={String(t.id)} />
+        <label for={replyId} class="sr-only">Reply to the thread on {t.path}{t.line ? ` line ${t.line}` : ""}</label>
+        <textarea id={replyId} name="body" rows="3" required></textarea>
+        <div class="btn-group"><button type="submit" class="btn btn-sm btn-primary">Reply</button></div>
+      </form>
+    </details>
+  ) : <p class="hint">{canReply.why}</p>}
+</div>
+<style>
+  .thread { border: 1px solid var(--border-default); border-radius: var(--radius-md); background: var(--bg-canvas); overflow: hidden; min-width: 0; }
+  .thread-where { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; margin: 0; padding: var(--space-2) var(--space-3); background: var(--bg-subtle); border-bottom: 1px solid var(--border-default); font-size: var(--text-xs); overflow-wrap: anywhere; }
+  .thread-hunk { overflow-x: auto; border-bottom: 1px solid var(--border-default); }
+  .thread-hunk table.code { width: 100%; }
+  .thread-comments { list-style: none; margin: 0; padding: 0; }
+  .thread-comment { padding: var(--space-3); border-top: 1px solid var(--border-muted); display: flex; flex-direction: column; gap: var(--space-2); }
+  .thread-comment:first-child { border-top: 0; }
+  .tc-head { margin: 0; font-size: var(--text-sm); }
+  .apply { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
+  .thread-reply { padding: var(--space-2) var(--space-3); border-top: 1px solid var(--border-muted); background: var(--bg-subtle); }
+  .thread-reply summary { cursor: pointer; color: var(--fg-accent); font-size: var(--text-sm); min-height: 24px; display: flex; align-items: center; }
+  .thread-reply form { padding-top: var(--space-2); }
+  .thread > .hint { margin: 0; padding: var(--space-2) var(--space-3); border-top: 1px solid var(--border-muted); }
+  .thread-comment .hint { margin: 0; }
+</style>

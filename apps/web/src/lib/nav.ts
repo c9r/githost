@@ -33,7 +33,7 @@ export interface Section {
 export const SECTIONS: readonly Section[] = [
   { key: "home", label: "Needs you", href: dashboardPath(), icon: "inbox" },
   { key: "repos", label: "Repositories", href: reposPath(), icon: "repo" },
-  { key: "pulls", label: "Reviews", href: pullsPath(), icon: "git-pull-request" },
+  { key: "pulls", label: "Pull requests", href: pullsPath(), icon: "git-pull-request" },
   { key: "agents", label: "Agents and people", href: agentsPath(), icon: "people" },
   { key: "activity", label: "Activity", href: activityPath(), icon: "pulse" },
 ];
@@ -94,7 +94,7 @@ export interface RepoTab {
  */
 export const REPO_TABS: readonly RepoTab[] = [
   { key: "code", label: "Code", icon: "code", href: repoPath, enabled: true },
-  { key: "issues", label: "Issues", icon: "issue-opened", href: repoIssuesPath, count: (c) => c.openIssues, enabled: false },
+  { key: "issues", label: "Issues", icon: "issue-opened", href: (r) => repoIssuesPath(r), count: (c) => c.openIssues, enabled: true },
   { key: "pulls", label: "Pull requests", icon: "git-pull-request", href: repoPullsPath, count: (c) => c.openPulls, enabled: true },
   { key: "actions", label: "Actions", icon: "play", href: repoActionsPath, enabled: true },
   { key: "settings", label: "Settings", icon: "gear", href: repoSettingsPath, enabled: (c) => viewerCan(c, "settings:write") },

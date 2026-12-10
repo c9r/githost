@@ -6,7 +6,7 @@ import Time from "../components/Time.astro";
 import Who from "../components/Who.astro";
 import Layout from "../layouts/Layout.astro";
 import type { EventPage, GitEvent, IndexedReview, Kind, ReviewDetail } from "../lib/api";
-import { agentPath, commitPath, plural, refName, repoPath, reviewPath } from "../lib/format";
+import { agentPath, commitPath, plural, pullsPath, refName, repoPath, reviewPath } from "../lib/format";
 import { SEEN_COOKIE, flash } from "../lib/page";
 
 const { api, me } = Astro.locals;
@@ -119,7 +119,7 @@ const rebaseNote = (r: Row) => `This conflicts with ${refName(r.target)}${r.conf
     </section>
 
     <section aria-labelledby="await-h" class="stack">
-      <div class="section-head"><h2 id="await-h">Awaiting a verdict <span class="count">{awaiting.length}</span></h2><a class="small" href="/reviews">All reviews</a></div>
+      <div class="section-head"><h2 id="await-h">Awaiting a verdict <span class="count">{awaiting.length}</span></h2><a class="small" href={pullsPath()}>All pull requests</a></div>
       {awaiting.length === 0 ? <p class="empty">No reviews are waiting. Agents open them with <code>git push origin HEAD:refs/for/&lt;branch&gt;</code>.</p> : (
         <div class="table-wrap cards">
           <table class="data">
@@ -155,7 +155,7 @@ const rebaseNote = (r: Row) => `This conflicts with ${refName(r.target)}${r.conf
           </table>
         </div>
       )}
-      {truncated && <p class="hint">Showing the {CAP} longest-waiting. <a href="/reviews">See all reviews</a>.</p>}
+      {truncated && <p class="hint">Showing the {CAP} longest-waiting. <a href={pullsPath()}>See all pull requests</a>.</p>}
     </section>
 
     {blocked.length > 0 && (

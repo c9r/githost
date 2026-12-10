@@ -1,0 +1,24 @@
+---
+/**
+ * The state of an issue or a pull request, on StateLabel's kinds (icon, word, colour): an open
+ * issue, a closed one (completed, or not planned), and a pull request open, draft, closed or
+ * merged.
+ *
+ * @example <IssueState state={issue.state} reason={issue.state_reason} />
+ * @example <IssueState state={pull.state} pull={pull} size="sm" />
+ */
+import StateLabel from "../StateLabel.astro";
+interface Props {
+  state: "open" | "closed";
+  reason?: string | null;
+  /** A pull request: `merged` and `draft` say which. */
+  pull?: { merged: boolean; draft?: boolean } | null;
+  size?: "sm" | "md";
+}
+const { state, reason, pull, size = "md" } = Astro.props;
+---
+{pull ? (
+  <StateLabel kind="pull" state={pull.merged ? "merged" : state === "closed" ? "closed" : pull.draft ? "draft" : "open"} label={pull.merged ? "Merged" : state === "closed" ? "Closed" : pull.draft ? "Draft" : "Open"} size={size} />
+) : (
+  <StateLabel kind="issue" state={state === "open" ? "open" : reason === "not_planned" ? "not_planned" : "closed"} label={state === "open" ? "Open" : reason === "not_planned" ? "Closed as not planned" : "Closed"} size={size} />
+)}
