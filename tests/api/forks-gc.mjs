@@ -189,14 +189,22 @@ async function main() {
       expect(pk !== fk.key, "distinct holders");
       const head = await fsckClone(forkFull, rita, "fork-of-deleted");
       eq(head.length, 40, "fork head");
-      // merge-upstream has no parent now. (The case of an unrelated repository made later under the
-      // parent's name waits for code-releases' parent-id guard, a221b71, to reach main.)
-      const upstream = await fetch(`${BASE}/api/v3/repos/${forkFull}/merge-upstream`, {
-        method: "POST",
-        headers: { authorization: `Bearer ${rita.token}`, "content-type": "application/json" },
-        body: JSON.stringify({ branch: "main" }),
-      });
-      eq(upstream.status, 404, "merge-upstream with the parent deleted");
+      // merge-upstream has no parent now.
+      const upstream = () =>
+        fetch(`${BASE}/api/v3/repos/${forkFull}/merge-upstream`, {
+          method: "POST",
+          headers: { authorization: `Bearer ${rita.token}`, "content-type": "application/json" },
+          body: JSON.stringify({ branch: "main" }),
+        });
+      eq((await upstream()).status, 404, "merge-upstream with the parent deleted");
+      // A repository made later under the parent's name is not the parent (the fork knows its
+      // parent's id): rita may read it, it has a main, and merge-upstream still answers 404.
+      const again = await ok("POST", "/api/repos", { auth: `Bearer ${dora.token}`, body: { owner: dora.name, name: "proj" } });
+      await ok("PUT", `/api/repos/${encodeURIComponent(full)}/grants/${rita.name}`, { auth: `Bearer ${dora.token}`, body: { role: "read" } });
+      const aremote = `http://${dora.name}:${encodeURIComponent(dora.token)}@127.0.0.1:${PORT}${new URL(again.url).pathname}`;
+      await git(pw, "push", "-q", aremote, "main");
+      const r = await upstream();
+      eq([r.status, (await r.json()).message], [404, "the parent repository no longer exists"], "merge-upstream with the parent's name taken again");
     });
   } finally {
     await ok("PUT", "/api/dev/clock", { body: { at: null } }).catch(() => {});
