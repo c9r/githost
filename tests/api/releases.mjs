@@ -207,13 +207,18 @@ export async function run(t) {
     await ok("POST", `${V}/releases`, { ...as(alice), body: { tag_name: "v4.0-draft", name: "Four", draft: true } });
     eq((await call("GET", `${V}/releases/tags/v4.0-draft`, as(alice))).status, 200, "writer finds a draft by tag");
     eq((await call("GET", `${V}/releases/tags/v4.0-draft`, as(rita))).status, 404, "reader doesn't");
+    await git(work, "tag", "v-bare");
+    await git(work, "push", "-q", remote(repo, alice), "v-bare");
     // GET /api/repos/:repo/tags: newest commit first, with dates and published releases.
     const t = await call("GET", `/api/repos/${repo}/tags?per_page=100`, as(rita));
     eq(t.status, 200, "tags route");
     expect(cost(t) <= 6, `tags route cost ${cost(t)}`);
     const v3 = t.json.tags.find((x) => x.name === "v3.0");
     eq([v3?.release?.id, v3?.release?.name], [pub.id, "Three"], "v3.0 with its release");
-    eq(t.json.tags.find((x) => x.name === "v0.1")?.release ?? null, null, "a tag without a release");
+    // Each tag's release is its published release, or null.
+    const published = new Map(list.json.filter((x) => !x.draft).map((x) => [x.tag_name, x.id]));
+    eq(t.json.tags.map((x) => [x.name, x.release?.id ?? null]), t.json.tags.map((x) => [x.name, published.get(x.name) ?? null]), "releases by tag");
+    eq(t.json.tags.find((x) => x.name === "v-bare")?.release, null, "a pushed tag without a release");
     expect(t.json.tags.every((x) => typeof x.committedAt === "number" && x.author?.name), "dates and authors");
     eq(t.json.tags.find((x) => x.name === "v4.0-draft"), undefined, "a draft's tag doesn't exist yet");
     eq((await call("GET", `/api/repos/${repo}/tags`, as(olga))).status, 404, "outsider");
