@@ -1,0 +1,103 @@
+---
+/**
+ * One changed file of a pull request with its review threads under the lines they are on. For
+ * whoever may comment, each line number is a link that opens a comment form under that line
+ * (`?line=<file>:<side>:<n>`: a URL, so it works without JavaScript).
+ *
+ * @example <FileDiff file={f} index={0} threads={byFile.get(f.filename)} here={url} can={can} head={pull.head.sha} />
+ */
+import type { Abilities, PullFile } from "../../lib/collab";
+import { parsePatch } from "../../lib/diff";
+import type { Thread } from "../../lib/threads";
+import Label from "../Label.astro";
+import ReviewThread from "./ReviewThread.astro";
+interface Props {
+  file: PullFile;
+  index: number;
+  threads: Thread[];
+  /** This page's URL without `line`, for the comment links. */
+  here: string;
+  can: Abilities;
+  head: string;
+  author: string;
+  /** `<side>:<line>` of the open comment form in this file, if any. */
+  open?: string | null;
+}
+const { file: f, index, threads, here, can, head, author, open } = Astro.props;
+const lines = f.patch ? parsePatch(f.patch) : [];
+const at = (side: "LEFT" | "RIGHT", line: number | null) => (line === null ? [] : threads.filter((t) => !t.outdated && t.side === side && t.line === line));
+const placed = new Set<number>();
+for (const l of lines) if (l.t !== "hunk" && l.t !== "meta") for (const t of [...at("RIGHT", l.new), ...at("LEFT", l.old)]) placed.add(t.id);
+const elsewhere = threads.filter((t) => !placed.has(t.id));
+const textAt = (side: "LEFT" | "RIGHT", line: number) => {
+  const l = lines.find((x) => x.t !== "hunk" && x.t !== "meta" && (side === "RIGHT" ? x.new === line : x.old === line && x.t === "del"));
+  return l && "text" in l ? [l.text] : undefined;
+};
+const sep = here.includes("?") ? "&" : "?";
+const link = (side: "LEFT" | "RIGHT", line: number) => `${here}${sep}line=${index}:${side}:${line}#f${index}-${side}${line}`;
+const status = { added: "added", removed: "deleted", modified: "modified", renamed: "renamed", copied: "copied", changed: "changed", unchanged: "unchanged" }[f.status];
+const cols = 4;
+---
+<section class="file" id={`f${index}`} aria-labelledby={`f${index}-h`}>
+  <header>
+    <h3 id={`f${index}-h`} class="mono">{f.previous_filename && f.previous_filename !== f.filename ? `${f.previous_filename} → ${f.filename}` : f.filename}</h3>
+    <Label size="sm">{status}</Label>
+    <span class="small"><span class="adds">+{f.additions}<span class="sr-only"> lines added</span></span> <span class="dels">−{f.deletions}<span class="sr-only"> lines removed</span></span></span>
+  </header>
+  {elsewhere.length > 0 && (
+    <div class="elsewhere stack-sm">
+      {elsewhere.map((t) => <ReviewThread thread={t} canReply={can.can_comment} canApply={can.can_apply_suggestion} context head={head} author={author} />)}
+    </div>
+  )}
+  <div class="body" {...(f.patch ? { tabindex: "0", role: "region", "aria-label": `Diff of ${f.filename}, scrollable` } : {})}>
+    {!f.patch ? <p class="panel-pad muted">{f.changes === 0 ? "No content changes." : "Binary file, or a diff too large to show."}</p> : (
+      <table class="code">
+        <caption class="sr-only">Changes to {f.filename}</caption>
+        <thead class="sr-only"><tr><th scope="col">Old line</th><th scope="col">New line</th><th scope="col">Change</th><th scope="col">Content</th></tr></thead>
+        <tbody>
+          {lines.map((l) => {
+            if (l.t === "hunk" || l.t === "meta") return <tr class="hunk"><td colspan={cols}>{l.text}</td></tr>;
+            const side = l.t === "del" ? "LEFT" : "RIGHT";
+            const num = side === "LEFT" ? l.old! : l.new!;
+            const isOpen = open === `${side}:${num}`;
+            const here_ = [...at("RIGHT", l.new), ...(l.t === "del" ? at("LEFT", l.old) : [])];
+            return (
+              <>
+                <tr class={l.t} id={`f${index}-${side}${num}`}>
+                  <td class="ln">{side === "LEFT" && can.can_comment.ok ? <a href={link(side, num)} aria-label={`Comment on old line ${num} of ${f.filename}`}><span aria-hidden="true" class="plus">+</span>{num}</a> : (l.old ?? "")}</td>
+                  <td class="ln">{side === "RIGHT" && can.can_comment.ok ? <a href={link(side, num)} aria-label={`Comment on new line ${num} of ${f.filename}`}><span aria-hidden="true" class="plus">+</span>{num}</a> : (l.new ?? "")}</td>
+                  <td class="mk">{l.t === "add" ? <><span aria-hidden="true">+</span><span class="sr-only">added</span></> : l.t === "del" ? <><span aria-hidden="true">−</span><span class="sr-only">removed</span></> : ""}</td>
+                  <td>{l.text}</td>
+                </tr>
+                {here_.map((t) => <tr class="note"><td colspan={cols}><ReviewThread thread={t} canReply={can.can_comment} canApply={can.can_apply_suggestion} original={textAt(t.side, t.line!)} head={head} author={author} /></td></tr>)}
+                {isOpen && (
+                  <tr class="note"><td colspan={cols}>
+                    <form method="post" class="stack-sm line-form" action={here}>
+                      <input type="hidden" name="action" value="line-comment" />
+                      <input type="hidden" name="path" value={f.filename} />
+                      <input type="hidden" name="line" value={String(num)} />
+                      <input type="hidden" name="side" value={side} />
+                      <input type="hidden" name="head" value={head} />
+                      <label for={`lc-${index}`}>Comment on {side === "LEFT" ? "old" : "new"} line {num}</label>
+                      <textarea id={`lc-${index}`} name="body" rows="4" required aria-describedby={`lc-${index}-hint`} data-focus-on-load>{side === "RIGHT" ? "```suggestion\n" + l.text + "\n```\n" : ""}</textarea>
+                      <p class="hint" id={`lc-${index}-hint`}>{side === "RIGHT" ? "Edit the suggestion block to propose a change the author can apply, or replace it with a comment." : "A comment on a removed line."}</p>
+                      <div class="btn-group"><button type="submit" class="btn btn-sm btn-primary">Comment</button><a class="btn btn-sm" href={`${here}#f${index}`}>Cancel</a></div>
+                    </form>
+                  </td></tr>
+                )}
+              </>
+            );
+          })}
+        </tbody>
+      </table>
+    )}
+  </div>
+</section>
+<style>
+  .elsewhere { padding: var(--space-3); border-bottom: 1px solid var(--border-default); }
+  td.ln a { display: inline-flex; gap: 2px; align-items: center; justify-content: flex-end; min-width: 24px; min-height: 20px; color: inherit; text-decoration: none; }
+  td.ln a .plus { visibility: hidden; color: var(--fg-accent); font-weight: var(--fw-semibold); }
+  tr:hover td.ln a .plus, td.ln a:focus-visible .plus { visibility: visible; }
+  .line-form { padding: var(--space-2); white-space: normal; font-family: var(--font-sans); }
+  tr.note :global(.thread) { margin: var(--space-2); white-space: normal; font-family: var(--font-sans); }
+</style>

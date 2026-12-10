@@ -1,18 +1,9 @@
 ---
-import PageHeader from "../../../../components/PageHeader.astro";
-import ReviewTable from "../../../../components/ReviewTable.astro";
-import StateFilter from "../../../../components/StateFilter.astro";
-import Layout from "../../../../layouts/Layout.astro";
+// Old URL: a repository's reviews are its pull requests now. Approved and rejected reviews are
+// open pull requests; merged ones are closed.
 import { repoPullsPath } from "../../../../lib/format";
-import { load } from "../../../../lib/page";
 
-const name = Astro.params.repo!;
-const state = Astro.url.searchParams.get("state") ?? "open,approved";
-const reviews = await load(Astro, () => Astro.locals.api.reviews(name, { state: state === "all" ? undefined : state, limit: 100 }));
-if (reviews instanceof Response) return reviews;
+const s = Astro.url.searchParams.get("state") ?? "";
+const state = s === "all" ? "all" : /^(merged|closed)$/.test(s) ? "closed" : undefined;
+return Astro.redirect(repoPullsPath(Astro.params.repo!, state), 301);
 ---
-<Layout title={`Reviews · ${name}`} repo={{ name, tab: "pulls" }}>
-  <PageHeader title="Reviews"><Fragment slot="description">Open one with <code>git push origin HEAD:refs/for/&lt;branch&gt;</code></Fragment></PageHeader>
-  <StateFilter base={repoPullsPath(name)} current={state} />
-  {reviews.length === 0 ? <p class="empty">No reviews in this state.</p> : <ReviewTable reviews={reviews} repo={name} caption={`${reviews.length} reviews, newest first`} />}
-</Layout>

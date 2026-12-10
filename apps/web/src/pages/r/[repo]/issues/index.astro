@@ -1,0 +1,151 @@
+---
+// A repository's issues: open or closed, filtered by label, assignee and milestone (each a link,
+// so every view has a URL), 25 to a page. Pull requests have their own tab.
+import Blankslate from "../../../../components/Blankslate.astro";
+import Button from "../../../../components/Button.astro";
+import Flash from "../../../../components/Flash.astro";
+import Icon from "../../../../components/Icon.astro";
+import IdentityMark from "../../../../components/IdentityMark.astro";
+import Menu from "../../../../components/Menu.astro";
+import PageHeader from "../../../../components/PageHeader.astro";
+import Pagination from "../../../../components/Pagination.astro";
+import SubNav from "../../../../components/SubNav.astro";
+import Time from "../../../../components/Time.astro";
+import Who from "../../../../components/Who.astro";
+import IssueLabel from "../../../../components/collab/IssueLabel.astro";
+import IssueState from "../../../../components/collab/IssueState.astro";
+import Layout from "../../../../layouts/Layout.astro";
+import { kindOf, ms } from "../../../../lib/collab";
+import { issuePath, newIssuePath, repoIssuesPath, type ListFilter } from "../../../../lib/format";
+import { flash, load } from "../../../../lib/page";
+
+const name = Astro.params.repo!;
+const { api } = Astro.locals;
+const sp = Astro.url.searchParams;
+const f: ListFilter = {
+  state: sp.get("state") === "closed" ? "closed" : sp.get("state") === "all" ? "all" : "open",
+  label: sp.get("label") ?? undefined,
+  assignee: sp.get("assignee") ?? undefined,
+  milestone: sp.get("milestone") ?? undefined,
+  author: sp.get("author") ?? undefined,
+};
+const pageNo = Math.max(1, Number(sp.get("page")) || 1);
+const PER = 25;
+const q = { labels: f.label, assignee: f.assignee, milestone: f.milestone, creator: f.author, pulls: "false" as const };
+
+// One call per list (the page, and a one-item page of each state for its count) plus the filter
+// menus' options: nine subrequests with the header, whatever the repository's size.
+const data = await load(Astro, () =>
+  Promise.all([
+    api.repo(name),
+    api.issues(name, { ...q, state: f.state, page: pageNo, per_page: PER }),
+    api.issues(name, { ...q, state: "open", per_page: 1 }),
+    api.issues(name, { ...q, state: "closed", per_page: 1 }),
+    api.labels(name),
+    api.milestones(name, "all"),
+    api.assignees(name),
+  ]),
+);
+if (data instanceof Response) return data;
+const [repo, list, openP, closedP, labels, milestones, people] = data;
+const count = (p: typeof openP) => (p.items.length === 0 ? 0 : p.last);
+const nOpen = count(openP);
+const nClosed = count(closedP);
+const note = flash(Astro.url);
+const at = (g: Partial<ListFilter>) => repoIssuesPath(name, { ...f, ...g, page: undefined });
+const filtered = !!(f.label || f.assignee || f.milestone || f.author);
+const milestoneTitle = (n?: string) => (n === "none" ? "No milestone" : milestones.items.find((m) => String(m.number) === n)?.title ?? `#${n}`);
+const assigneeTitle = (a?: string) => (a === "none" ? "No one" : a === "*" ? "Anyone" : a);
+const desc = [
+  f.label && `labelled ${f.label}`,
+  f.assignee && `assigned to ${assigneeTitle(f.assignee)}`,
+  f.milestone && `in ${milestoneTitle(f.milestone)}`,
+  f.author && `opened by ${f.author}`,
+].filter(Boolean).join(", ");
+const caption = `${f.state === "all" ? "All" : f.state === "open" ? "Open" : "Closed"} issues${desc ? ` ${desc}` : ""}, newest first`;
+---
+<Layout title={`Issues · ${name}`} repo={{ name, tab: "issues", detail: repo }}>
+  <div class="stack-lg">
+    <PageHeader title="Issues" description="Work to do, bugs and questions, from agents and people alike.">
+      <Button slot="actions" variant="primary" href={newIssuePath(name)} icon="issue-opened">New issue</Button>
+    </PageHeader>
+    {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
+
+    <div class="filters">
+      <SubNav label="Issue state" items={[
+        { label: "Open", href: at({ state: "open" }), icon: "issue-opened", count: nOpen, current: f.state === "open" },
+        { label: "Closed", href: at({ state: "closed" }), icon: "issue-closed", count: nClosed, current: f.state === "closed" },
+        { label: "All", href: at({ state: "all" }), current: f.state === "all" },
+      ]} />
+      <div class="filter-menus">
+        <Menu label={f.label ? `Label: ${f.label}` : "Label"} caret align="end" summaryClass="btn btn-sm">
+          <p class="menu-head">Filter by label</p>
+          <ul class="menu-list">
+            {f.label && <li><a href={at({ label: undefined })}><Icon name="x" />Any label</a></li>}
+            {labels.items.length === 0 && <li class="menu-note">No labels yet</li>}
+            {labels.items.map((l) => <li><a href={at({ label: l.name })} aria-current={f.label === l.name ? "true" : undefined}><IssueLabel label={l} /></a></li>)}
+          </ul>
+        </Menu>
+        <Menu label={f.assignee ? `Assignee: ${assigneeTitle(f.assignee)}` : "Assignee"} caret align="end" summaryClass="btn btn-sm">
+          <p class="menu-head">Filter by assignee</p>
+          <ul class="menu-list">
+            {f.assignee && <li><a href={at({ assignee: undefined })}><Icon name="x" />Anyone or no one</a></li>}
+            <li><a href={at({ assignee: "none" })} aria-current={f.assignee === "none" ? "true" : undefined}>Assigned to no one</a></li>
+            {people.items.map((u) => <li><a href={at({ assignee: u.login })} aria-current={f.assignee === u.login ? "true" : undefined}><IdentityMark name={u.login} kind={kindOf(u)} size={16} />{u.login}<span class="kind">{u.type === "Bot" ? "agent" : "human"}</span></a></li>)}
+          </ul>
+        </Menu>
+        <Menu label={f.milestone ? `Milestone: ${milestoneTitle(f.milestone)}` : "Milestone"} caret align="end" summaryClass="btn btn-sm">
+          <p class="menu-head">Filter by milestone</p>
+          <ul class="menu-list">
+            {f.milestone && <li><a href={at({ milestone: undefined })}><Icon name="x" />Any milestone</a></li>}
+            <li><a href={at({ milestone: "none" })} aria-current={f.milestone === "none" ? "true" : undefined}>No milestone</a></li>
+            {milestones.items.map((m) => <li><a href={at({ milestone: String(m.number) })} aria-current={f.milestone === String(m.number) ? "true" : undefined}>{m.title}{m.state === "closed" && <span class="kind">closed</span>}</a></li>)}
+          </ul>
+        </Menu>
+      </div>
+    </div>
+    {filtered && <p class="small">Showing issues {desc}. <a href={repoIssuesPath(name, { state: f.state })}>Clear filters</a></p>}
+
+    {list.items.length === 0 ? (
+      <Blankslate level={2} icon="issue-opened" title={filtered ? "No issues match these filters" : f.state === "closed" ? "No closed issues" : "No open issues"}>
+        {filtered ? "Try another label, assignee or milestone, or clear the filters." : <>Open one here, or through the API: <code>POST /api/repos/{name}/issues</code>.</>}
+      </Blankslate>
+    ) : (
+      <section class="box" aria-labelledby="list-h">
+        <h2 id="list-h" class="box-header box-title">{caption}</h2>
+        <ul class="box-rows">
+          {list.items.map((i) => (
+            <li class="box-row issue-row">
+              <IssueState state={i.state} reason={i.state_reason} size="sm" />
+              <div class="box-row-main">
+                <p class="issue-title"><a href={issuePath(name, i.number)}>{i.title}</a>{i.labels.map((l) => <> <IssueLabel label={l} href={at({ label: l.name })} /></>)}</p>
+                <p class="box-row-meta">
+                  #{i.number} {i.state === "open" ? "opened" : "closed"} <Time at={ms(i.state === "open" ? i.created_at : (i.closed_at ?? i.updated_at))} /> by <Who name={i.user.login} kind={kindOf(i.user)} size={16} showKind />
+                  {i.milestone && <> · <a href={at({ milestone: String(i.milestone.number) })}>{i.milestone.title}</a></>}
+                </p>
+              </div>
+              <div class="box-row-side issue-side">
+                {i.assignees.length > 0 && <span class="assignees" title={`Assigned to ${i.assignees.map((a) => a.login).join(", ")}`}><span class="sr-only">Assigned to {i.assignees.map((a) => a.login).join(", ")}</span>{i.assignees.slice(0, 3).map((a) => <IdentityMark name={a.login} kind={kindOf(a)} size={20} />)}</span>}
+                {i.comments > 0 && <a class="comments" href={`${issuePath(name, i.number)}#comments`}><Icon name="comment" />{i.comments}<span class="sr-only"> comments</span></a>}
+              </div>
+            </li>
+          ))}
+        </ul>
+      </section>
+    )}
+    <Pagination label="Issue pages" newest={pageNo > 2 ? repoIssuesPath(name, f) : undefined} newer={list.prev ? repoIssuesPath(name, { ...f, page: list.prev }) : undefined} older={list.next ? repoIssuesPath(name, { ...f, page: list.next }) : undefined} />
+  </div>
+</Layout>
+<style>
+  .filters { display: flex; flex-wrap: wrap; gap: var(--space-2); justify-content: space-between; align-items: center; }
+  .filter-menus { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+  .box-header.box-title { margin: 0; font-size: var(--text-sm); }
+  .issue-row { align-items: flex-start; }
+  .issue-title { margin: 0; font-weight: var(--fw-semibold); overflow-wrap: anywhere; }
+  .issue-title a { color: var(--fg-default); }
+  .box-row-meta { margin: var(--space-1) 0 0; }
+  .issue-side { display: flex; align-items: center; gap: var(--space-3); }
+  .assignees { display: inline-flex; gap: 2px; }
+  .comments { display: inline-flex; align-items: center; gap: var(--space-1); color: var(--fg-muted); min-height: 24px; }
+  .menu-list .kind { margin-left: auto; }
+</style>

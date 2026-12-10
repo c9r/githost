@@ -1,0 +1,61 @@
+---
+/**
+ * The reactions on an issue, a pull request or a comment: one button per reaction with its count,
+ * marked when it has any. A form posting back to the page (works without JavaScript); without the
+ * right to react, the counts show as text.
+ *
+ * @example <Reactions reactions={issue.reactions} target="issue:7" can={true} />
+ */
+import { REACTIONS, type Reactions } from "../../lib/collab";
+import Icon from "../Icon.astro";
+interface Props {
+  reactions: Reactions | null | undefined;
+  /** What the POST reacts to: `issue:<n>`, `comment:<id>` or `review-comment:<id>`. */
+  target: string;
+  can: boolean;
+  /** The element to come back to after the post. */
+  anchor?: string;
+}
+const { reactions, target, can, anchor } = Astro.props;
+const count = (c: string) => (reactions as Record<string, number> | null | undefined)?.[c] ?? 0;
+const shown = REACTIONS.filter((r) => count(r.content) > 0);
+---
+{can ? (
+  <form method="post" class="reactions">
+    <input type="hidden" name="action" value="react" />
+    <input type="hidden" name="target" value={target} />
+    {anchor && <input type="hidden" name="anchor" value={anchor} />}
+    {shown.map((r) => (
+      <button type="submit" name="content" value={r.content} class="reaction has" aria-label={`${r.name}: ${count(r.content)}. React with ${r.name}`}>
+        <span aria-hidden="true">{r.emoji}</span><span class="n" aria-hidden="true">{count(r.content)}</span>
+      </button>
+    ))}
+    <details class="react-more">
+      <summary class="reaction add" aria-label="Add a reaction"><Icon name="smiley" /></summary>
+      <div class="react-panel">
+        {REACTIONS.map((r) => <button type="submit" name="content" value={r.content} class="reaction" aria-label={`React with ${r.name}`}><span aria-hidden="true">{r.emoji}</span></button>)}
+      </div>
+    </details>
+  </form>
+) : shown.length > 0 && (
+  <p class="reactions">
+    {shown.map((r) => <span class="reaction has"><span aria-hidden="true">{r.emoji}</span><span class="n">{count(r.content)}<span class="sr-only"> {r.name}</span></span></span>)}
+  </p>
+)}
+<style>
+  .reactions { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--space-1); margin: 0; }
+  .reaction {
+    display: inline-flex; align-items: center; justify-content: center; gap: var(--space-1);
+    min-height: 1.75rem; min-width: 1.75rem; padding: 0 var(--space-2);
+    border: 1px solid var(--border-default); border-radius: var(--radius-full);
+    background: var(--bg-canvas); color: var(--fg-default); font: inherit; font-size: var(--text-xs); cursor: pointer;
+  }
+  .reaction.has { background: var(--bg-accent-subtle); }
+  .reaction.add { color: var(--fg-muted); list-style: none; }
+  .reaction.add::-webkit-details-marker { display: none; }
+  span.reaction { cursor: default; }
+  .n { font-weight: var(--fw-semibold); }
+  .react-more { position: relative; }
+  .react-panel { display: flex; flex-wrap: wrap; gap: var(--space-1); padding: var(--space-1); margin-top: var(--space-1); border: 1px solid var(--border-default); border-radius: var(--radius-md); background: var(--bg-overlay); box-shadow: var(--shadow-overlay); max-width: 16rem; }
+  button.reaction:hover { background: var(--bg-hover); }
+</style>

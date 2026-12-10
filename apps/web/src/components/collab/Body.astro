@@ -1,0 +1,55 @@
+---
+/**
+ * A comment's text: paragraphs kept as written, fenced code as code, and a ```suggestion block
+ * shown as the change it proposes (the lines it replaces, from `original`, above it). No HTML
+ * from the text is interpreted.
+ *
+ * @example <Body text={comment.body} />
+ */
+import { inline, splitBody } from "../../lib/markdown";
+import { issuePath, profilePath } from "../../lib/format";
+interface Props {
+  text: string | null;
+  /** For a suggestion: the lines it would replace (from the comment's anchor), and the file. */
+  original?: string[] | null;
+  path?: string;
+  empty?: string;
+}
+const { text, original, path, empty = "No description provided." } = Astro.props;
+const parts = splitBody(text ?? "");
+// `#12` links to the issue or pull request (an issue URL redirects to a pull request's page).
+const repo = Astro.params.repo;
+---
+{parts.length === 0 ? <p class="muted body-empty"><em>{empty}</em></p> : (
+  <div class="body-text">
+    {parts.map((p) =>
+      p.k === "text" ? <p>{inline(p.text).map((t) => t.k === "code" ? <code>{t.text}</code> : t.k === "ref" && repo ? <a href={issuePath(repo, t.n)}>{t.text}</a> : t.k === "mention" ? <a href={profilePath(t.login)}>{t.text}</a> : t.text)}</p>
+      : p.k === "code" ? <pre class="code-block" tabindex="0"><code>{p.text}</code></pre>
+      : (
+        <figure class="suggestion">
+          <figcaption class="small">Suggested change{path && <> to <span class="mono">{path}</span></>}</figcaption>
+          <table class="code">
+            <caption class="sr-only">Suggested change: removed lines, then added lines</caption>
+            <tbody>
+              {(original ?? []).map((l) => <tr class="del"><td class="mk"><span aria-hidden="true">−</span><span class="sr-only">removed</span></td><td>{l}</td></tr>)}
+              {p.lines.map((l) => <tr class="add"><td class="mk"><span aria-hidden="true">+</span><span class="sr-only">added</span></td><td>{l}</td></tr>)}
+              {p.lines.length === 0 && <tr><td class="mk"></td><td class="muted">(removes the lines)</td></tr>}
+            </tbody>
+          </table>
+        </figure>
+      ),
+    )}
+  </div>
+)}
+<style>
+  .body-text { display: flex; flex-direction: column; gap: var(--space-2); }
+  .body-text p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .body-empty { margin: 0; }
+  .code-block { margin: 0; padding: var(--space-2) var(--space-3); background: var(--bg-subtle); border-radius: var(--radius-md); overflow-x: auto; font-family: var(--font-mono); font-size: var(--text-xs); }
+  .suggestion { margin: 0; border: 1px solid var(--border-default); border-radius: var(--radius-md); overflow: hidden; }
+  .suggestion figcaption { padding: var(--space-1) var(--space-3); background: var(--bg-subtle); border-bottom: 1px solid var(--border-default); }
+  .suggestion table.code { width: 100%; font-family: var(--font-mono); font-size: var(--text-xs); }
+  .body-text .suggestion table.code td { font-family: var(--font-mono); font-size: var(--text-xs); }
+  .body-text .suggestion table.code td:last-child { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .body-text p code { font-family: var(--font-mono); font-size: 0.9em; padding: 0 var(--space-1); background: var(--bg-subtle); border-radius: var(--radius-sm); }
+</style>
