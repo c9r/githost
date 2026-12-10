@@ -67,7 +67,9 @@ line is the total.
 | --- | --- | --- |
 | `PORT` | required | Port the host listens on (`127.0.0.1`). |
 | `ACCEPTANCE_TOKEN` | required | Administrator bearer token. |
-| `BATTERY_CACHE` | `$TMPDIR/githost-battery-cache` | Where the large repository is generated once and kept. |
+| `BATTERY_CACHE` | `$TMPDIR/battery-cache` | Where the large repository is generated once and kept, keyed by generator version. |
+| `BATTERY_LOCK` | unset | `0` runs the large and import phases without the program-wide lock. |
+| `BATTERY_LOCK_REMOTE` | `origin` of this checkout | Where the lock ref `refs/locks/battery-large` lives. |
 | `BATTERY_SKIP_LARGE` | unset | `1` skips the large-repo phase. |
 | `BATTERY_CONCURRENCY` | `5` | Writers in the concurrency phase. |
 | `BATTERY_SERVE_TIMEOUT_MS` | `600000` | How long `--serve` waits for `ready`. |
@@ -82,6 +84,13 @@ directory's path first (`INFO temp dir …`) and removes it on every exit path
 (success, failure, SIGINT, SIGTERM, SIGHUP, a crash) unless `BATTERY_KEEP=1`. Remove
 a leftover by its printed path, never by a glob: another run's live directory
 matches the same pattern.
+
+The large and import phases move several GB through disk, so across the program they
+run one at a time, under a lock: the ref `refs/locks/battery-large` on the githost
+remote, created atomically (`git push --force-with-lease=<ref>:` is refused if it
+exists). Its commit message names the holder and start time. A waiting run prints who
+holds it; a lock older than 30 minutes is broken. The run releases it on every exit
+path, deleting the ref only if it is still its own.
 
 ## Assumptions about the interface
 
