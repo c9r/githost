@@ -267,6 +267,8 @@ with egress only to the gateway.
 - No `vars`, `hashFiles` or caches yet.
 - Expressions see every context everywhere.
 - A waiting `concurrency:` run shows `queued`, not `pending`.
+- Runs from forks: approval is required whenever the author can't write (GitHub's
+  "first-time contributors" default is narrower), and org or team writers wait too.
 
 <!-- The section below is the gateway's (apps/gateway/src/ci/). -->
 
@@ -337,6 +339,28 @@ another repository runs code its author controls, so its run sees an empty `secr
 and a read-only `GITHUB_TOKEN` (every permission it asks for, at most read). Pull requests from a branch of the same
 repository get the secrets as usual. Agents that need secrets for a fork's change: push it to a
 branch here (a writer can) and open the pull request from that.
+
+### Approval for runs from forks
+
+As GitHub does by default, **a pull request from a fork whose author can't write here waits for
+approval** before anything runs. The runner reads the workflow files and registers the runs, but
+the repository holds them. Each held run is `completed` / `action_required` with one check, "Approval
+required" (`action_required`), so the pull request shows it and required checks stay unmet. No job
+starts and no secrets or token go out.
+
+- **Who waits** is decided live, each time a run registers (every push to the pull request), from
+  the author's access to this repository as the repository itself knows it: its owner and its direct
+  grants of write, maintain or admin. A writer who loses write waits from their next push on. The
+  pull request's `author_association` (as of its opening) doesn't decide. A writer only through an
+  organization or a team waits too, since the repository doesn't see memberships. That's safe; it asks
+  more often than needed.
+- **Approving** takes write access (`actions:write`): **Approve and run** on the run's page or next
+  to the check on the pull request, or `POST /repos/{owner}/{repo}/actions/runs/{run_id}/approve`. The
+  run then goes to the runner and runs in the same attempt, still as a fork's run: no secrets, a
+  read-only `GITHUB_TOKEN`. Readers get 403 and outsiders 404; approving twice gets 403.
+- **On record**: the run's `approved_by` and `approved_at` (ours), and a `workflow_run` event with
+  action `approved` whose actor is the approver. A re-run of a held run is refused (403), so every
+  run that went ahead from a fork was approved by someone.
 
 ### Limits
 
