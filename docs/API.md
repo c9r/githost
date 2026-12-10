@@ -1009,7 +1009,13 @@ or a plain `If-None-Match`, avoid sending the body again.
 - **Cost:** a `304` makes no more subrequests than the `200` would (`tests/api/budget.mjs`
   checks this). Routes that read a version first (the notification inbox, event feeds) can
   answer `304` before doing the rest of their work. Those routes add `Last-Modified` and honour
-  `If-Modified-Since`, and the notifications also send `X-Poll-Interval`, as GitHub's do.
+  `If-Modified-Since`, and the notifications also send `X-Poll-Interval`, as GitHub's do:
+  - `/notifications` and `/repos/:o/:r/notifications`: the version is the inbox's last change
+    (a delivery, a read, mark-all, done), read in the same call as the page;
+  - `/repos/:o/:r/events`: the newest event, read from the index; a `304` skips the Registry
+    call for the actors.
+  `Last-Modified` appears once its second has passed, since a change later in the same second
+  would share the date. When both are sent, `If-None-Match` decides.
 - **Rate limits:** there are none today. If one is added, `304`s don't count against it.
 - **Bodies are stable:** two identical `GET`s give the same body, and so the same tag, until
   something changes. `tests/api` checks this on a sample of routes from every stream; a field
