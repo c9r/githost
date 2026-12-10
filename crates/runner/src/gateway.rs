@@ -161,6 +161,32 @@ pub struct JobStatus {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub completed_at: Option<String>,
     pub steps: Vec<StepStatus>,
+    /// `::error`/`::warning`/`::notice` since the last report (masked), GitHub's annotation shape.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub annotations: Vec<Annotation>,
+    /// Annotations past the runner's cap since the last report: counted, not sent.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub annotations_dropped: u32,
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
+}
+
+/// A check-run annotation (GitHub's checks API field names).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Annotation {
+    pub path: String,
+    pub start_line: u32,
+    pub end_line: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub start_column: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub end_column: Option<u32>,
+    pub annotation_level: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    pub message: String,
 }
 
 #[derive(Debug, Deserialize, Default)]
