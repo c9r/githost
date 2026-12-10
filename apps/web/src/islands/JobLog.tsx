@@ -12,7 +12,7 @@ import { type LogLine, type LogSection, lines as split, sections } from "../lib/
 interface Props {
   /** `/api/v3/repos/<owner>/<name>/actions/jobs/<id>`. */
   api: string;
-  job: Pick<CiJob, "id" | "status" | "conclusion" | "steps">;
+  job: Pick<CiJob, "id" | "status" | "conclusion" | "steps" | "started_at" | "completed_at">;
   /** The log so far (the whole log once complete). */
   text: string;
   complete: boolean;
@@ -58,8 +58,14 @@ function Lines({ lines }: { lines: LogLine[] }) {
   );
 }
 
-function Section({ s, state, open, onToggle }: { s: LogSection; state: string; open: boolean; onToggle: (open: boolean) => void }) {
-  const time = s.step && state !== "skipped" && state !== "queued" ? span(s.step.started_at, s.step.completed_at) : "";
+/** The setup has no step of its own: it runs from the job's start to its first step's. */
+function setupEnd(job: Props["job"]): string | null {
+  const firsts = job.steps.map((st) => st.started_at).filter((t): t is string => !!t).sort();
+  return firsts[0] ?? job.completed_at ?? null;
+}
+
+function Section({ s, state, job, open, onToggle }: { s: LogSection; state: string; job: Props["job"]; open: boolean; onToggle: (open: boolean) => void }) {
+  const time = state === "skipped" || state === "queued" ? "" : s.step ? span(s.step.started_at, s.step.completed_at) : s.key === 0 ? span(job.started_at, setupEnd(job)) : "";
   return (
     <details className="step" open={open} onToggle={(e) => onToggle((e.currentTarget as HTMLDetailsElement).open)}>
       <summary>
@@ -123,7 +129,7 @@ export default function JobLog({ api, job: initialJob, text, complete: initialCo
           const jr = await fetch(api, { credentials: "same-origin", headers: { accept: "application/json" } });
           if (jr.ok) {
             const j = (await jr.json()) as CiJob;
-            setJob({ id: j.id, status: j.status, conclusion: j.conclusion, steps: j.steps });
+            setJob({ id: j.id, status: j.status, conclusion: j.conclusion, steps: j.steps, started_at: j.started_at, completed_at: j.completed_at });
             if (j.status === "completed" && stop) setNote(`The job finished: ${ciWord(ciState(j.status, j.conclusion))}. Its log is complete.`);
           }
         }
@@ -151,7 +157,7 @@ export default function JobLog({ api, job: initialJob, text, complete: initialCo
         secs.map((s, i) => {
           const state = stepState(s, done, i === secs.length - 1);
           const open = chosen[s.key] ?? opensItself(state);
-          return <Section key={s.key} s={s} state={state} open={open} onToggle={(o) => o !== open && setChosen((c) => ({ ...c, [s.key]: o }))} />;
+          return <Section key={s.key} s={s} state={state} job={job} open={open} onToggle={(o) => o !== open && setChosen((c) => ({ ...c, [s.key]: o }))} />;
         })
       )}
     </div>
