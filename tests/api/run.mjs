@@ -240,6 +240,60 @@ async function main() {
     for (const a of [alice, bob, rita]) expect(ags.some((x) => x.name === a.name), `agents has ${a.name}`);
     expect(!ags.some((x) => x.name === olga.name), "outsider hidden");
   });
+  // Merge methods. The t3 review (revision 2) is open on top of main: squash it; then rebase a
+  // two-commit review over a main that moved.
+  const mergeAs = async (id, body) => {
+    await ok("POST", `/api/repos/${R}/reviews/${id}/verdicts`, { body: { verdict: "approve" } });
+    const r = await call("POST", `/api/repos/${R}/reviews/${id}/merge`, { body });
+    expect(r.status === 200, `merge ${JSON.stringify(body)} → ${r.status} ${r.text}`);
+    expect(Number(r.headers.get("x-githost-subrequests")) <= 16, `merge: ${r.headers.get("x-githost-subrequests")} subrequests`);
+    return r.json;
+  };
+  const mainTip = async () => (await ok("GET", `/api/repos/${R}/refs`, { auth: bearer(rita) })).find((r) => r.name === "refs/heads/main").oid;
+  await check("squash merge: one commit on the target, authored by the review's author, committed by the merger", async () => {
+    const bad = await call("POST", `/api/repos/${R}/reviews/1/merge`, { body: { method: "octopus" } });
+    eq(bad.status, 400, "unknown method");
+    const id = (await ok("GET", `/api/repos/${R}/reviews?state=open`, { auth: bearer(alice) }))[0].id;
+    const old = await mainTip();
+    const m = await mergeAs(id, { method: "squash", title: "Resolve a.txt" });
+    eq([m.method, m.review.state, m.review.mergedOid], ["squash", "merged", m.mergedOid], "squash");
+    await git(other, "fetch", "-q", remote(R, alice), "main");
+    eq(await git(other, "log", "-1", "--format=%P|%an|%cn|%s", "FETCH_HEAD"), `${old}|${alice.name}|admin|Resolve a.txt`, "squashed commit");
+    eq(await git(other, "show", "FETCH_HEAD:a.txt"), "ONE\ntwo\nTHREE\nfour", "squashed content");
+    const ev = (await ok("GET", `/api/repos/${R}/events?types=review.merged&limit=1000`, { auth: bearer(rita) })).events.find((e) => e.review === id);
+    eq(ev?.method, "squash", "event method");
+    const log = await ok("GET", `/acceptance/repos/${R}/log`);
+    eq([log.at(-1).agent, log.at(-1).old, log.at(-1).new], ["admin", old, m.mergedOid], "attributed ref update");
+  });
+  await check("rebase merge: each commit replayed onto the moved target, authors kept", async () => {
+    await git(work, "fetch", "-q", remote(R, alice), "main");
+    await git(work, "reset", "-q", "--hard", "FETCH_HEAD");
+    writeFileSync(join(work, "c.txt"), "c\n");
+    await git(work, "add", ".");
+    await git(work, "commit", "-qm", "add c");
+    writeFileSync(join(work, "d.txt"), "d\n");
+    await git(work, "add", ".");
+    await git(work, "commit", "-qm", "add d");
+    await git(work, "push", "-q", "-o", "topic=t4", remote(R, alice), "HEAD:refs/for/main");
+    const t4 = (await ok("GET", `/api/repos/${R}/reviews?state=open`, { auth: bearer(alice) }))[0].id;
+    // Main moves first (another review, merged as a fast-forward).
+    await git(other, "reset", "-q", "--hard", "FETCH_HEAD");
+    writeFileSync(join(other, "e.txt"), "e\n");
+    await git(other, "add", ".");
+    await git(other, "commit", "-qm", "add e");
+    await git(other, "push", "-q", "-o", "topic=t5", remote(R, alice), "HEAD:refs/for/main");
+    const t5 = (await ok("GET", `/api/repos/${R}/reviews?state=open`, { auth: bearer(alice) })).find((r) => r.id !== t4).id;
+    eq((await mergeAs(t5, { method: "rebase" })).method, "fast-forward", "rebase of a review already on the target");
+    const old = await mainTip();
+    const m = await mergeAs(t4, { method: "rebase" });
+    eq(m.method, "rebase", "method");
+    await git(work, "fetch", "-q", remote(R, alice), "main");
+    eq(await git(work, "log", "--format=%s|%an|%cn", `${old}..FETCH_HEAD`), `add d|T|admin\nadd c|T|admin`, "replayed commits");
+    eq(await git(work, "rev-parse", "FETCH_HEAD~2"), old, "linear on the old tip");
+    eq(await git(work, "ls-tree", "--name-only", "FETCH_HEAD"), "a.txt\nb.txt\nc.txt\nd.txt\ne.txt", "tree");
+    const log = await ok("GET", `/acceptance/repos/${R}/log`);
+    eq([log.at(-1).agent, log.at(-1).new], ["admin", m.mergedOid], "attributed ref update");
+  });
 
   // Charter: every Worker invocation makes a small, fixed number of subrequests. The gateway
   // reports its count in x-githost-subrequests (and fails past its budget in tests).
