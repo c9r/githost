@@ -5,7 +5,7 @@ import type { IndexedReview, RepoSummaryRow } from "./events/index-do";
 import { ZERO_ID } from "./wire";
 import { deletePacks, repackPlan } from "./packstore";
 import { engineFetch } from "./budget";
-import { ciAlarm, ciOp } from "./ci/store";
+import { ciAlarm, ciOp, forgetSchema } from "./ci/store";
 import { migrateCollab } from "./issues/schema";
 import * as issues from "./issues/store";
 import { type Result, StoreError } from "./issues/store";
@@ -453,6 +453,8 @@ export class Repo extends DurableObject<Env> {
     const releases = this.sql.exec<{ key: string; holder: string; network: string; at: number }>("SELECT key, holder, network, at FROM pack_releases").toArray();
     await this.ctx.storage.deleteAlarm();
     await this.ctx.storage.deleteAll();
+    // CI makes its tables once per storage object (ci/store.ts): they went with the wipe.
+    forgetSchema(this.sql);
     this.schema();
     if (lastSeq) this.sql.exec("INSERT INTO repo_events (seq, type, actor, at, payload, sent) VALUES (?, 'githost.wiped', '{}', ?, '{}', 1)", lastSeq, Date.now());
     // Once no fetch can still be reading them (the pack grace period): everything stored under
