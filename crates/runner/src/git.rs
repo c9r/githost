@@ -18,7 +18,8 @@ pub type Res<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 /// A local object store holding the commits a dispatch fetched.
 pub struct Store {
     pub dir: PathBuf,
-    pub db: gix::odb::Handle,
+    /// The handle caches per thread state; a mutex makes the store shareable across jobs.
+    db: std::sync::Mutex<gix::odb::Handle>,
     /// Commits the fetch cut history at (their parents are absent).
     pub shallow: Vec<ObjectId>,
 }
@@ -129,28 +130,28 @@ impl Store {
     pub fn open(dir: &Path, shallow: Vec<ObjectId>) -> Res<Store> {
         let mut db = gix::odb::at(dir, gix::hash::Kind::Sha1)?;
         db.prevent_pack_unload();
-        Ok(Store { dir: dir.to_path_buf(), db, shallow })
+        Ok(Store { dir: dir.to_path_buf(), db: std::sync::Mutex::new(db), shallow })
     }
 
     pub fn has(&self, id: &ObjectId) -> bool {
         use gix::objs::Exists;
-        self.db.exists(id)
+        self.db.lock().unwrap().exists(id)
     }
 
     pub fn commit_tree(&self, commit: &ObjectId) -> Res<ObjectId> {
         let mut buf = Vec::new();
-        Ok(self.db.find_commit(commit, &mut buf)?.tree())
+        Ok(self.db.lock().unwrap().find_commit(commit, &mut buf)?.tree())
     }
 
     pub fn commit_parents(&self, commit: &ObjectId) -> Res<Vec<ObjectId>> {
         let mut buf = Vec::new();
-        Ok(self.db.find_commit(commit, &mut buf)?.parents().collect())
+        Ok(self.db.lock().unwrap().find_commit(commit, &mut buf)?.parents().collect())
     }
 
     /// Commit metadata for `github.event.head_commit`.
     pub fn commit_info(&self, commit: &ObjectId) -> Res<serde_json::Value> {
         let mut buf = Vec::new();
-        let c = self.db.find_commit(commit, &mut buf)?;
+        let c = self.db.lock().unwrap().find_commit(commit, &mut buf)?;
         let sig = |s: gix::actor::SignatureRef<'_>| serde_json::json!({"name": s.name.to_string(), "email": s.email.to_string()});
         Ok(serde_json::json!({
             "id": commit.to_string(),
@@ -163,7 +164,7 @@ impl Store {
 
     fn entries(&self, tree: &ObjectId) -> Res<Vec<(String, gix::objs::tree::EntryMode, ObjectId)>> {
         let mut buf = Vec::new();
-        let t = self.db.find_tree(tree, &mut buf)?;
+        let t = self.db.lock().unwrap().find_tree(tree, &mut buf)?;
         Ok(t.entries.iter().map(|e| (e.filename.to_string(), e.mode, e.oid.to_owned())).collect())
     }
 
@@ -184,7 +185,7 @@ impl Store {
 
     pub fn blob(&self, id: &ObjectId) -> Res<Vec<u8>> {
         let mut buf = Vec::new();
-        Ok(self.db.find_blob(id, &mut buf)?.data.to_vec())
+        Ok(self.db.lock().unwrap().find_blob(id, &mut buf)?.data.to_vec())
     }
 
     /// Workflow files at a commit: `.github/workflows/*.yml|*.yaml` (not subdirectories), sorted.
@@ -278,7 +279,7 @@ impl Store {
             std::fs::write(git.join("shallow"), list)?;
         }
         std::fs::write(git.join("config"), "[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = false\n\tlogallrefupdates = true\n")?;
-        let state = gix::index::State::from_tree(&tree, &self.db, Default::default())?;
+        let state = gix::index::State::from_tree(&tree, &*self.db.lock().unwrap(), Default::default())?;
         let mut index = gix::index::File::from_state(state, git.join("index"));
         index.write(Default::default(), Default::default())?;
         Ok(files)
