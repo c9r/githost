@@ -11,7 +11,7 @@
 import type { AccountInfo, OwnedAgent } from "../accounts/account";
 import { MAX_AGENTS } from "../accounts/account";
 import { createAccount } from "../accounts/create";
-import { ACCEPTANCE_ORG, validLogin } from "../accounts/names";
+import { ACCEPTANCE_ORG, invalidLogin, validLogin } from "../accounts/names";
 import { accountStub, type Env, registry } from "../env";
 import { actorOf, type EventActor } from "../events/emit";
 import { csrf, HttpError } from "./http";
@@ -132,7 +132,7 @@ async function createAgent(c: V3Ctx): Promise<Response> {
   const owner = await ownerOf(c, true);
   const v = await jsonBody(c);
   const login = typeof v.login === "string" ? v.login.trim() : "";
-  if (!validLogin(login)) ghFail(422, "invalid login");
+  if (!validLogin(login)) ghFail(422, invalidLogin("invalid login", login));
   const name = v.name === undefined || v.name === null ? "" : typeof v.name === "string" ? v.name.trim().slice(0, MAX_NAME) : ghFail(422, "name must be a string");
   const list = accountStub(c.env, owner.login);
   // Reserve the place first, so a full list never leaves an agent nobody lists.
