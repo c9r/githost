@@ -255,6 +255,19 @@ const empty = {
     display: flex;
     gap: var(--space-1);
   }
+  /* Narrow: Read and Done go on a row under the meta, so the title and meta keep the width. */
+  @media (max-width: 599.98px) {
+    .thread {
+      flex-wrap: wrap;
+    }
+    .thread .box-row-main {
+      flex-basis: calc(100% - 16px - var(--space-3));
+    }
+    .thread .actions {
+      flex-basis: 100%;
+      padding-left: calc(16px + var(--space-3));
+    }
+  }
   .actions form,
   form[slot="actions"] {
     margin: 0;
