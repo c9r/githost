@@ -8,10 +8,10 @@
 // patterns, when `ref` is given) or admin. Owners in paths are ignored: repositories are flat
 // names until namespaces land (`acceptance/<name>` and `<anything>/<name>` both mean `<name>`).
 
-import { authenticate } from "./api";
-import { type Env, registry, repoStub, validRepoName } from "./env";
-import { matchesAny } from "./patterns";
-import type { Access, Principal } from "./registry";
+import type { Action } from "./auth/actions";
+import { ACCEPTANCE_ORG, type Authorized, authorize } from "./auth/authorize";
+import { type Env, repoStub, validRepoName } from "./env";
+import type { Principal } from "./registry";
 import { routes as releasesRoutes } from "./releases/routes";
 import { routes as forksRoutes } from "./forks/routes";
 
@@ -24,8 +24,10 @@ export interface V3Ctx {
   url: URL;
   /** Pattern parameters, decoded; `*name` captures the rest of the path (may be empty). */
   params: Record<string, string>;
+  /** The caller as today's code names it (attribution: `auth.actor`). */
   principal: Principal;
-  access: Access;
+  /** platform's authorize() result: subject, policy and can() with reasons. */
+  auth: Authorized;
   /** The repository's name (flat today). */
   repo: string;
   stub: ReturnType<typeof repoStub>;
@@ -110,24 +112,22 @@ export async function v3(req: Request, env: Env, url: URL): Promise<Response | n
   const hit = match(req.method, url.pathname.slice(V3_BASE.length));
   if (!hit) return null;
   try {
-    // gh sends `Authorization: token <t>`; today's authenticate() reads Bearer.
-    const h = req.headers.get("authorization") ?? "";
-    const t = /^token (.+)$/i.exec(h)?.[1];
-    const authReq = t ? new Request(req, { headers: { ...Object.fromEntries(req.headers), authorization: `Bearer ${t}` } }) : req;
-    const a = await authenticate(authReq, env);
-    if (!a) return v3json(errorBody("Requires authentication"), 401);
     const repo = hit.params.repo;
     if (!repo || !validRepoName(repo)) return v3json(errorBody("Not Found"), 404);
-    const access = await registry(env).access(repo, a.p);
-    if (!access.exists || !access.role) return v3json(errorBody("Not Found"), 404);
-    const can = (action: string, ref?: string) => {
-      if (access.role === "admin") return true;
-      if (action.endsWith(":read")) return !!access.role;
-      if (access.role !== "writer") return false;
-      return !ref || !access.refs || matchesAny(ref, access.refs);
-    };
-    if (!can(hit.route.action)) return v3json(errorBody("Resource not accessible by integration"), 403);
-    return await hit.route.handler({ env, req, url, params: hit.params, principal: a.p, access, repo, stub: repoStub(env, repo), can });
+    // One authorize() per request (MODEL.md §2); the owner is ignored until namespaces land.
+    const auth = await authorize(env, req, ACCEPTANCE_ORG, repo);
+    if (auth.badCredentials) return v3json(errorBody("Bad credentials"), 401);
+    const read = auth.can("metadata:read");
+    if (!read.ok) return v3json(errorBody(read.status === 401 ? "Requires authentication" : "Not Found"), read.status === 401 ? 401 : 404);
+    if (auth.viaCookie && req.method !== "GET" && req.method !== "HEAD") {
+      const origin = req.headers.get("origin");
+      if (origin && origin !== url.origin) return v3json(errorBody("cross-site request refused"), 403);
+    }
+    const d = auth.can(hit.route.action as Action);
+    if (!d.ok) return v3json(errorBody(d.reason, d.hint ? { hint: d.hint } : {}), d.status);
+    const principal: Principal = { name: auth.actor.name, kind: auth.actor.kind, admin: auth.subject.siteAdmin };
+    const can = (action: string, ref?: string) => auth.can(action as Action, ref).ok;
+    return await hit.route.handler({ env, req, url, params: hit.params, principal, auth, repo, stub: repoStub(env, repo), can });
   } catch (e) {
     if (e instanceof V3Error) return v3json(errorBody(e.message, e.extra), e.status);
     throw e;
