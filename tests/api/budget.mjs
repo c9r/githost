@@ -1,0 +1,356 @@
+// Platform's subrequest audit (the charter: no request may make a number of subrequests that
+// grows with anything; production enforces what local development doesn't). Every request this
+// run makes to a platform route is recorded with the gateway's counter (`x-githost-subrequests`,
+// required: a missing header fails), `budgetChecks` drives each route at its worst case (an org
+// with 100 members and 50 teams, a repository with 100 collaborators and 50 team grants, 100+
+// repositories at the largest page size, a token scoped to 100 repositories, 100 agents, an
+// acceptance repository with 100 grants, the git auth path for each, a 50-ref push), and `auditCheck` holds every
+// route to its ceiling. A platform route without a ceiling fails: audit it, then add it.
+// Why each count is fixed: the table in the program repository, projects/platform/notebooks/api.md.
+
+import { createHash } from "node:crypto";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+const HEADER = "x-githost-subrequests";
+
+/**
+ * Each platform route's ceiling: the most it was measured at, at the worst cases below. Keys are
+ * `<METHOD> <normalized path>` (see `routeOf`). The agents routes and token rotation are
+ * plat-accounts' measured counts (apps/gateway/test/accounts-budget.test.ts), listed ahead of #29.
+ */
+export const CEILINGS = {
+  "DELETE /api/orgs/{org}/members/{u}": 4,
+  "DELETE /api/principals/{n}/token": 2,
+  "DELETE /api/repos/{r}": 6,
+  "DELETE /api/v3/orgs/{org}/agents/{a}": 6,
+  "DELETE /api/v3/orgs/{org}/members/{u}": 5,
+  "DELETE /api/v3/orgs/{org}/teams/{t}": 4,
+  "DELETE /api/v3/orgs/{org}/teams/{t}/memberships/{u}": 4,
+  "DELETE /api/v3/repos/{o}/{r}": 5,
+  "DELETE /api/v3/repos/{o}/{r}/collaborators/{u}": 4,
+  "DELETE /api/v3/user": 0,
+  "DELETE /api/v3/user/tokens/{id}": 2,
+  "GET /acceptance/repos/{n}/log": 1,
+  "GET /api/agents": 2,
+  "GET /api/agents/{n}": 2,
+  "GET /api/agents/{n}/activity": 2,
+  "GET /api/events": 2,
+  "GET /api/me": 1,
+  "GET /api/me/orgs": 2,
+  "GET /api/orgs/{org}/teams/{t}/repos": 3,
+  "GET /api/repos": 2,
+  "GET /api/repos/{r}": 5,
+  "GET /api/repos/{r}/events": 4,
+  "GET /api/repos/{r}/log": 4,
+  "GET /api/v3/notifications": 2,
+  "GET /api/v3/notifications/count": 2,
+  "GET /api/v3/orgs/{org}": 3,
+  "GET /api/v3/orgs/{org}/agents": 3,
+  "GET /api/v3/orgs/{org}/members": 5,
+  "GET /api/v3/orgs/{org}/members/{u}": 4,
+  "GET /api/v3/orgs/{org}/memberships/{u}": 5,
+  "GET /api/v3/orgs/{org}/repos": 4,
+  "GET /api/v3/orgs/{org}/teams": 4,
+  "GET /api/v3/orgs/{org}/teams/{t}": 4,
+  "GET /api/v3/orgs/{org}/teams/{t}/members": 5,
+  "GET /api/v3/orgs/{org}/teams/{t}/memberships/{u}": 5,
+  "GET /api/v3/orgs/{org}/teams/{t}/repos": 5,
+  "GET /api/v3/repos/{o}/{r}": 6,
+  "GET /api/v3/repos/{o}/{r}/collaborators": 5,
+  "GET /api/v3/repos/{o}/{r}/collaborators/{u}": 6,
+  "GET /api/v3/repos/{o}/{r}/collaborators/{u}/permission": 6,
+  "GET /api/v3/repos/{o}/{r}/events": 5,
+  "GET /api/v3/repos/{o}/{r}/hooks": 4,
+  "GET /api/v3/repos/{o}/{r}/hooks/{n}/deliveries": 5,
+  "GET /api/v3/repos/{o}/{r}/notifications": 4,
+  "GET /api/v3/repos/{o}/{r}/teams": 6,
+  "GET /api/v3/user": 1,
+  "GET /api/v3/user/agents": 2,
+  "GET /api/v3/user/orgs": 3,
+  "GET /api/v3/user/repos": 3,
+  "GET /api/v3/user/tokens": 2,
+  "GET /api/v3/users/{u}": 1,
+  "GET /api/v3/users/{u}/repos": 4,
+  "GET /api/v3/users/{u}/tokens": 2,
+  "GET {git}/info/refs": 4,
+  "PATCH /api/orgs/{org}": 3,
+  "PATCH /api/repos/{r}": 4,
+  "PATCH /api/v3/notifications/threads/{id}": 2,
+  "PATCH /api/v3/orgs/{org}": 4,
+  "PATCH /api/v3/repos/{o}/{r}": 7,
+  "PATCH /api/v3/user": 2,
+  "POST /acceptance/agents": 3,
+  "POST /acceptance/repos": 2,
+  "POST /api/orgs": 7,
+  "POST /api/orgs/{org}/teams": 3,
+  "POST /api/principals": 3,
+  "POST /api/principals/{n}/token": 4,
+  "POST /api/repos": 4,
+  "POST /api/session": 1,
+  "POST /api/users": 3,
+  "POST /api/v3/orgs/{org}/agents": 6,
+  "POST /api/v3/orgs/{org}/agents/{a}/restore": 6,
+  "POST /api/v3/orgs/{org}/repos": 5,
+  "POST /api/v3/orgs/{org}/teams": 5,
+  "POST /api/v3/repos/{o}/{r}/hooks": 5,
+  "POST /api/v3/repos/{o}/{r}/hooks/{n}/deliveries/{n}/attempts": 5,
+  "POST /api/v3/user/agents": 5,
+  "POST /api/v3/user/repos": 4,
+  "POST /api/v3/user/tokens": 2,
+  "POST /api/v3/users/{u}/tokens": 4,
+  "POST {git}/git-receive-pack": 6,
+  "PUT /api/orgs/{org}/members/{u}": 5,
+  "PUT /api/orgs/{org}/teams/{t}/members/{u}": 3,
+  "PUT /api/repos/{r}/protected": 2,
+  "PUT /api/v3/orgs/{org}/memberships/{u}": 6,
+  "PUT /api/v3/orgs/{org}/teams/{t}/memberships/{u}": 4,
+  "PUT /api/v3/orgs/{org}/teams/{t}/repos/{o}/{r}": 5,
+  "PUT /api/v3/repos/{o}/{r}/collaborators/{u}": 5,
+};
+
+const costs = new Map(); // route → { max, path }
+const missing = []; // platform requests that came back without the header
+
+/** The platform route of a request path (no query), or null when it isn't platform's. */
+export function routeOf(method, path) {
+  let p = path.split("?")[0].replace(/\/+$/, "") || "/";
+  const v3 = /^\/api\/v3(\/.*)?$/.exec(p);
+  if (v3) {
+    let s = v3[1] ?? "/";
+    s = s
+      .replace(/^\/repos\/[^/]+\/[^/]+/, "/repos/{o}/{r}")
+      .replace(/^\/users\/[^/]+/, "/users/{u}")
+      .replace(/^\/orgs\/[^/]+/, "/orgs/{org}")
+      .replace(/\/teams\/[^/]+/, "/teams/{t}")
+      .replace(/\/(members|memberships|collaborators)\/[^/]+/, "/$1/{u}")
+      .replace(/\/repos\/[^/]+\/[^/]+$/, "/repos/{o}/{r}")
+      .replace(/\/tokens\/[^/]+/, "/tokens/{id}")
+      .replace(/\/agents\/[^/]+/, "/agents/{a}")
+      .replace(/\/threads\/[^/]+/, "/threads/{id}")
+      .replace(/\/(hooks|deliveries)\/\d+/g, "/$1/{n}");
+    const platform =
+      /^\/(user|users\/\{u\}|orgs\/\{org\}|notifications)(\/|$)/.test(s) ||
+      /^\/repos\/\{o\}\/\{r\}(\/(collaborators|teams|events|notifications|hooks)(\/|$)|$)/.test(s);
+    // Other streams' routes under /users and /orgs (none today) would show here as platform's.
+    return platform ? `${method} /api/v3${s}` : null;
+  }
+  if (/^\/acceptance\/(agents|repos)(\/|$)/.test(p)) return `${method} ${p.replace(/^\/acceptance\/repos\/[^/]+\/log$/, "/acceptance/repos/{n}/log")}`;
+  const api = /^\/api(\/.*)$/.exec(p);
+  if (api) {
+    let s = api[1]
+      .replace(/^\/repos\/[^/]+/, (m) => (m === "/repos" ? m : "/repos/{r}"))
+      .replace(/^\/(agents|principals)\/[^/]+/, "/$1/{n}")
+      .replace(/^\/orgs\/[^/]+/, "/orgs/{org}")
+      .replace(/\/teams\/[^/]+/, "/teams/{t}")
+      .replace(/\/(members|grants)\/[^/]+/, "/$1/{u}")
+      .replace(/\/repos\/\{r\}\/teams\/\{t\}$/, "/repos/{r}/teams/{t}");
+    const platform =
+      /^\/(session|me|principals|users|agents|orgs|events)(\/|$)/.test(s) ||
+      /^\/repos(\/\{r\}(\/(grants|teams|protected|log|events)(\/|$)|$))?$/.test(s);
+    return platform ? `${method} /api${s}` : null;
+  }
+  // git: the auth path (authorize's calls) is platform's; the transport is code's.
+  if (!/^\/(api|internal|acceptance)\//.test(p)) {
+    if (/\/info\/refs$/.test(p)) return `${method} {git}/info/refs`;
+    if (/\/git-receive-pack$/.test(p)) return `${method} {git}/git-receive-pack`;
+  }
+  return null;
+}
+
+/** Wrap the process's fetch so every platform request to `base` is recorded. */
+export function installRecorder(base) {
+  const inner = globalThis.fetch;
+  globalThis.fetch = async (input, init) => {
+    const res = await inner(input, init);
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    if (url.startsWith(base)) {
+      const u = new URL(url);
+      const method = (init?.method ?? (typeof input === "object" && "method" in input ? input.method : "GET")).toUpperCase();
+      const k = routeOf(method, u.pathname);
+      if (k) {
+        const h = res.headers.get(HEADER);
+        if (h === null || !/^\d+$/.test(h)) missing.push(`${k} (${u.pathname}${u.search}) → ${res.status}`);
+        else {
+          const n = Number(h);
+          const c = costs.get(k);
+          if (!c || n > c.max) costs.set(k, { max: n, path: `${u.pathname}${u.search}`, status: res.status });
+        }
+      }
+    }
+    return res;
+  };
+}
+
+/** Drive platform's routes at their worst cases. */
+export async function budgetChecks({ BASE, TOKEN, call, ok, check, expect, eq, until, git, tmp, R }) {
+  const bearer = (a) => ({ auth: `Bearer ${a.token}` });
+  const basic = (a) => ({ auth: `Basic ${btoa(`${a.name}:${a.token}`)}` });
+  // At most `n` at once: setup is hundreds of writes.
+  const par = async (xs, f, n = 8) => {
+    const out = [];
+    for (let i = 0; i < xs.length; i += n) out.push(...(await Promise.all(xs.slice(i, i + n).map(f))));
+    return out;
+  };
+  const range = (n) => [...Array(n).keys()];
+  const owner = await ok("POST", "/api/users", { body: { login: `bw-own-${R}` } });
+  const org = `bw-org-${R}`;
+  const V = "/api/v3";
+  let people = [];
+  let agents = [];
+  const TEAMS = 50;
+  const big = `${org}/big`;
+
+  await check("budget: setup: an org with 100 members and 50 teams; a repository with 100 collaborators and 50 team grants; 105 repositories of one user; 100 agents", async () => {
+    await ok("POST", "/api/orgs", { ...bearer(owner), body: { login: org, baseRole: "none" } });
+    await ok("POST", `${V}/orgs/${org}/repos`, { ...bearer(owner), body: { name: "big" } });
+    people = await par(range(100), (i) => ok("POST", "/api/users", { body: { login: `bw-p${i}-${R}` } }));
+    await par(people, (p) => ok("PUT", `${V}/orgs/${org}/memberships/${p.name}`, { ...bearer(owner), body: { role: "member" } }));
+    await par(range(TEAMS), (i) => ok("POST", `${V}/orgs/${org}/teams`, { ...bearer(owner), body: { name: `t${String(i).padStart(2, "0")}` } }));
+    // people[0] is on every team, and every team has a grant on big.
+    await par(range(TEAMS), (i) => ok("PUT", `${V}/orgs/${org}/teams/t${String(i).padStart(2, "0")}/memberships/${people[0].name}`, bearer(owner)));
+    await par(range(TEAMS), async (i) => {
+      const r = await call("PUT", `${V}/orgs/${org}/teams/t${String(i).padStart(2, "0")}/repos/${big}`, { ...bearer(owner), body: { permission: "pull" } });
+      expect(r.status === 204, `team grant ${i}: ${r.status} ${r.text}`);
+    });
+    await par(people, async (p) => {
+      const r = await call("PUT", `${V}/repos/${big}/collaborators/${p.name}`, { ...bearer(owner), body: { permission: "push" } });
+      expect(r.status === 201 || r.status === 204, `collaborator ${p.name}: ${r.status} ${r.text}`);
+    });
+    await par(range(105), (i) => ok("POST", `${V}/user/repos`, { ...bearer(owner), body: { name: `r${String(i).padStart(3, "0")}` } }));
+    agents = await par(range(100), (i) => ok("POST", "/api/principals", { body: { name: `bw-a${i}-${R}`, kind: "agent" } }));
+    await until(async () => (await call("GET", `${V}/users/${owner.name}/repos?per_page=100&page=2`, bearer(owner))).json?.length, (n) => n === 5, "index: budget repos");
+  });
+
+  await check("budget: v3 accounts, orgs, teams and repositories at the largest pages", async () => {
+    const get = async (path, who = owner) => {
+      const r = await call("GET", path, who ? bearer(who) : { auth: "" });
+      expect(r.status === 200, `GET ${path} → ${r.status} ${r.text.slice(0, 200)}`);
+      return r;
+    };
+    await get(`${V}/user`);
+    await get(`${V}/user/repos?per_page=100`);
+    await get(`${V}/user/repos?per_page=100&page=2`);
+    const p1 = await get(`${V}/user/repos?per_page=100`);
+    const next = /<([^>]+)>; rel="next"/.exec(p1.headers.get("link") ?? "")?.[1];
+    expect(next, "a next link");
+    await get(new URL(next).pathname + new URL(next).search);
+    await get(`${V}/user/orgs?per_page=100`, people[0]);
+    await get(`${V}/users/${owner.name}`, null);
+    await get(`${V}/users/${owner.name}/repos?per_page=100`, people[0]);
+    await get(`${V}/users/${owner.name}/repos?per_page=100`, null);
+    await get(`${V}/orgs/${org}`, people[0]);
+    await get(`${V}/orgs/${org}/repos?per_page=100`, people[0]);
+    await get(`${V}/orgs/${org}/members?per_page=100`, people[0]);
+    await get(`${V}/orgs/${org}/members?per_page=100&page=2`, people[0]);
+    await get(`${V}/orgs/${org}/teams?per_page=100`, people[0]);
+    await get(`${V}/orgs/${org}/teams/t49`, people[0]);
+    await get(`${V}/orgs/${org}/teams/t00/members?per_page=100`, people[0]);
+    await get(`${V}/orgs/${org}/teams/t00/repos?per_page=100`, people[0]);
+    await get(`${V}/orgs/${org}/teams/t49/memberships/${people[0].name}`, people[0]);
+    await get(`${V}/orgs/${org}/memberships/${people[99].name}`);
+    expect((await call("GET", `${V}/orgs/${org}/members/${people[99].name}`, bearer(people[0]))).status === 204, "is a member");
+    // The member on 50 teams, reading the repository 50 teams and 100 collaborators reach.
+    await get(`${V}/repos/${big}`, people[0]);
+    await get(`${V}/repos/${big}/collaborators?per_page=100`, people[0]);
+    await get(`${V}/repos/${big}/collaborators/${people[99].name}/permission`, people[0]);
+    expect((await call("GET", `${V}/repos/${big}/collaborators/${people[99].name}`, bearer(people[0]))).status === 204, "is a collaborator");
+    await get(`${V}/repos/${big}/teams?per_page=100`, people[0]);
+    await get(`${V}/repos/${big}/events?per_page=100`, owner);
+    const patch = await call("PATCH", `${V}/repos/${big}`, { ...bearer(owner), body: { description: "budget" } });
+    expect(patch.status === 200, `PATCH ${patch.status}`);
+    const po = await call("PATCH", `${V}/orgs/${org}`, { ...bearer(owner), body: { default_repository_permission: "none" } });
+    expect(po.status === 200, `PATCH org ${po.status}`);
+    // Notifications for the member on 50 teams (a hundred-collaborator repository's events).
+    await get(`${V}/notifications?per_page=50&all=true`, people[0]);
+    await get(`${V}/repos/${big}/notifications?per_page=50&all=true`, people[0]);
+    await get(`${V}/repos/${big}/hooks?per_page=100`, owner);
+  });
+
+  await check("budget: a token scoped to 100 repositories; the git auth path at the worst cases", async () => {
+    const repos = range(100).map((i) => `${owner.name}/r${String(i).padStart(3, "0")}`);
+    const tk = await ok("POST", `${V}/user/tokens`, { ...bearer(owner), body: { name: "hundred", permissions: { contents: "read", metadata: "read" }, repositories: repos } });
+    const scoped = { name: owner.name, token: tk.token };
+    for (const path of [`${V}/user`, `${V}/user/repos?per_page=100`, `${V}/repos/${repos[99]}`]) {
+      const r = await call("GET", path, bearer(scoped));
+      expect(r.status === 200, `scoped GET ${path} → ${r.status} ${r.text.slice(0, 200)}`);
+    }
+    const info = async (path, who) => {
+      const r = await fetch(`${BASE}${path}/info/refs?service=git-upload-pack`, { headers: { authorization: basic(who).auth } });
+      await r.arrayBuffer();
+      return r.status;
+    };
+    eq(await info(`/${repos[99]}.git`, scoped), 200, "git with the scoped token");
+    eq(await info(`/${big}.git`, people[0]), 200, "git: a member on 50 teams, 100 collaborators");
+    eq(await info(`/${big}.git`, agents[0]), 404, "git: an outsider agent");
+    expect((await call("DELETE", `${V}/user/tokens/${tk.id}`, bearer(owner))).status === 204, "revoked");
+  });
+
+  await check("budget: /api lists at their largest pages; the acceptance endpoints with 100 grants", async () => {
+    const admin = { auth: `Bearer ${TOKEN}` };
+    for (const [path, who] of [["/api/me", bearer(people[0])], ["/api/me/orgs", bearer(people[0])], ["/api/agents?limit=500", admin], [`/api/agents/${agents[99].name}`, admin], [`/api/agents/${agents[99].name}/activity?limit=100`, admin], ["/api/events?limit=100", bearer(people[0])], ["/api/repos?limit=500", bearer(people[0])], [`${V}/user/tokens?per_page=100`, bearer(owner)]]) {
+      const r = await call("GET", path, who);
+      expect(r.status === 200, `GET ${path} → ${r.status} ${r.text.slice(0, 200)}`);
+    }
+    const r = await call("GET", "/api/repos?limit=500", bearer(owner));
+    expect(r.status === 200, `owner /api/repos ${r.status}`);
+    const name = `bw-acc-${R}`;
+    const writers = agents.slice(0, 50).map((a) => a.name);
+    const readers = agents.slice(50).map((a) => a.name);
+    const made = await call("POST", "/acceptance/repos", { ...admin, body: { name, writers, readers } });
+    expect(made.status === 201, `acceptance repo ${made.status} ${made.text}`);
+    const a = await call("POST", "/acceptance/agents", { ...admin, body: { name: `bw-acc-agent-${R}` } });
+    expect(a.status === 201, `acceptance agent ${a.status}`);
+    const log = await call("GET", `/acceptance/repos/${name}/log`, admin);
+    expect(log.status === 200, `log ${log.status}`);
+    for (const path of [`/api/repos/${name}`, `/api/repos/${name}/log?limit=1000`, `/api/repos/${encodeURIComponent(big)}`, `/api/repos/${encodeURIComponent(big)}/events?limit=100`]) {
+      const g = await call("GET", path, admin);
+      expect(g.status === 200, `GET ${path} → ${g.status} ${g.text.slice(0, 200)}`);
+    }
+    const st = await fetch(`${BASE}/${name}.git/info/refs?service=git-receive-pack`, { headers: { authorization: basic(agents[99]).auth } });
+    await st.arrayBuffer();
+    eq(st.status, 403, "a reader's receive-pack");
+    const w = await fetch(`${BASE}/${name}.git/info/refs?service=git-receive-pack`, { headers: { authorization: basic(agents[49]).auth } });
+    await w.arrayBuffer();
+    eq(w.status, 200, "a writer's receive-pack among 100 grants");
+    // A push of many refs authorizes once: its count is a 1-ref push's. A commit to point them at
+    // (git), then receive-pack requests made here (so the counter is seen): ref creations to that
+    // commit with an empty pack.
+    const work = join(tmp, "budget-push");
+    await git(tmp, "init", "-q", "-b", "main", work);
+    writeFileSync(join(work, "a.txt"), "a\n");
+    await git(work, "add", ".");
+    await git(work, "commit", "-qm", "a");
+    await git(work, "push", "-q", `http://${agents[49].name}:${encodeURIComponent(agents[49].token)}@${new URL(BASE).host}/${name}.git`, "main");
+    const oid = await git(work, "rev-parse", "HEAD");
+    const push = async (refs) => {
+      const pkt = (l) => (l.length + 4).toString(16).padStart(4, "0") + l;
+      const zero = "0".repeat(40);
+      const cmds = refs.map((r, i) => pkt(`${zero} ${oid} ${r}${i === 0 ? "\0report-status" : ""}\n`)).join("") + "0000";
+      const head = Buffer.from([0x50, 0x41, 0x43, 0x4b, 0, 0, 0, 2, 0, 0, 0, 0]);
+      const pack = Buffer.concat([head, createHash("sha1").update(head).digest()]);
+      const res = await fetch(`${BASE}/${name}.git/git-receive-pack`, {
+        method: "POST",
+        headers: { authorization: basic(agents[49]).auth, "content-type": "application/x-git-receive-pack-request" },
+        body: Buffer.concat([Buffer.from(cmds), pack]),
+      });
+      const text = await res.text();
+      expect(res.status === 200 && /unpack ok/.test(text) && !/\bng /.test(text), `receive-pack ${refs.length} refs: ${res.status} ${text.slice(0, 300)}`);
+      return Number(res.headers.get("x-githost-subrequests"));
+    };
+    const one = await push(["refs/heads/one"]);
+    const many = await push(range(50).map((i) => `refs/heads/many/${i}`));
+    eq(many, one, `a 50-ref push's subrequests (a 1-ref push's: ${one})`);
+  });
+}
+
+/** Hold every platform route seen in the run to its ceiling. */
+export async function auditCheck({ check, expect }) {
+  const table = [...costs.entries()].sort(([a], [b]) => a.localeCompare(b));
+  if (process.env.BUDGET_TABLE) for (const [k, c] of table) console.log(`budget ${c.max}\t${k}\t${c.path} → ${c.status}`);
+  await check(`budget: ${table.length} platform routes held to their ceilings; the counter header on every response`, async () => {
+    expect(!missing.length, `no ${HEADER} header: ${missing.slice(0, 10).join("; ")}`);
+    const over = table.filter(([k, c]) => !(k in CEILINGS) || c.max > CEILINGS[k]);
+    expect(!over.length, over.map(([k, c]) => `${k}: ${c.max} (${c.path}), ceiling ${CEILINGS[k] ?? "none: audit the route"}`).join("; "));
+  });
+}
