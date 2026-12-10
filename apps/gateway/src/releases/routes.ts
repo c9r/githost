@@ -48,18 +48,19 @@ async function withHtml(c: V3Ctx, rs: ReturnType<typeof releaseOut>[]): Promise<
   if (!/vnd\.github\.(html|full)\+json/.test(accept)) return rs;
   if (!rs.some((r) => r.body)) return rs.map((r) => ({ ...r, body_html: "" }));
   // Autolinks (./autolink.ts): candidates from every body, then one fixed call each, in
-  // parallel: Repo issueKinds, Registry accounts, Repo state (packs, only for commit ids); then
-  // the one engine call renders and resolves the ids. At most 7 subrequests with auth.
+  // parallel: Repo linkFacts (issue numbers, and packs when there are commit ids), Registry
+  // accounts; then the one engine call renders and resolves the ids. With auth (3) and the
+  // release read (1): at most 7 subrequests.
   const cand = rs.map((r) => candidates(r.body ?? "", c.repo.full));
   const numbers = [...new Set(cand.flatMap((x) => x.numbers))];
   const logins = [...new Set(cand.flatMap((x) => x.logins.map((l) => l.toLowerCase())))].slice(0, 100);
   const shas = [...new Set(cand.flatMap((x) => x.shas))].slice(0, 100);
-  const [kinds, accounts, state] = await Promise.all([
-    numbers.length ? c.stub.issueKinds(numbers) : [],
+  const [facts, accounts] = await Promise.all([
+    numbers.length || shas.length ? c.stub.linkFacts(numbers, shas.length > 0) : { issues: [], packs: [] },
     logins.length ? registry(c.env).accounts(logins) : [],
-    shas.length ? c.stub.state() : null,
   ]);
-  const out = await codeJson<{ html: string[]; commits?: Record<string, string | null> }>(c.env, c.repo.key, "markdown", state?.packs ?? [], {
+  const kinds = facts.issues;
+  const out = await codeJson<{ html: string[]; commits?: Record<string, string | null> }>(c.env, c.repo.key, "markdown", facts.packs, {
     docs: rs.map((r) => r.body ?? ""),
     shas,
   });
