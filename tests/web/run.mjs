@@ -1225,6 +1225,37 @@ try {
     expect(!(await b.get(page)).html.includes("team=reviewers"), "the team is still listed");
   });
 
+  await check("settings: your agents (create, revoke: sticky, minting refused; restore) and an editable profile; axe-clean", async () => {
+    const page = "/settings/agents";
+    const r = await b.get(page);
+    expect(r.status === 200 && r.html.includes("Your agents"), `${page}: ${r.status}`);
+    let v = await audit(page, r.html);
+    expect(v.length === 0, v.join("\n    "));
+    const made = await b.post(page, { action: "create", login: "ada-helper", name: "Helper" });
+    expect(made.status === 303 && made.location.includes("for=ada-helper"), `create: ${made.status} ${made.location}`);
+    const row = (html) => html.split("<li").find((l) => l.includes(">ada-helper<")) ?? "";
+    expect(row((await b.get(page)).html).includes("Helper"), "ada-helper isn't listed");
+    expect((await b.get(`${page}?confirm=revoke&login=ada-helper`)).html.includes("ada-helper"), "no revoke confirmation");
+    const rv = await b.post(page, { action: "revoke", login: "ada-helper" });
+    expect(rv.status === 303 && rv.location.includes("done="), `revoke: ${rv.status} ${rv.location}`);
+    const revoked = row((await b.get(page)).html);
+    expect(revoked.includes("revoked") && revoked.includes("until you restore it") && revoked.includes("confirm=restore"), "not shown as revoked, with why and Restore");
+    const mint = await b.post("/settings/tokens?for=ada-helper", { action: "create", name: "after-revoke", expires: "30", repositories: "all", "perm-metadata": "read" });
+    expect(mint.status !== 200 || !/id="new-token"/.test(mint.html), "a revoked agent got a token");
+    v = await audit(`${page}?confirm=restore&login=ada-helper`, (await b.get(`${page}?confirm=restore&login=ada-helper`)).html);
+    expect(v.length === 0, v.join("\n    "));
+    const rs = await b.post(page, { action: "restore", login: "ada-helper" });
+    expect(rs.status === 303 && rs.location.includes("for=ada-helper"), `restore: ${rs.status} ${rs.location}`);
+    expect(!row((await b.get(page)).html).includes(">revoked<"), "still revoked after a restore");
+    const prof = "/settings/profile";
+    const p = await b.post(prof, { name: "Ada Lovelace", bio: "Steers the e2e agents." });
+    expect(p.status === 303 && p.location.includes("done="), `profile: ${p.status} ${p.location}`);
+    const ph = await b.get(prof);
+    expect(ph.html.includes('value="Ada Lovelace"') && ph.html.includes("Steers the e2e agents."), "the profile wasn't saved");
+    v = await audit(prof, ph.html);
+    expect(v.length === 0, v.join("\n    "));
+  });
+
   await check("feeds say \"created\" for a new ref, never a zero oid", async () => {
     for (const path of ["/activity", "/repos", "/acceptance/atlas/log", "/agents/builder"]) {
       const r = await b.get(path);

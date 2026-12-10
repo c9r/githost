@@ -128,9 +128,12 @@ The server still decides: hiding a control is a courtesy, never the check.
   to the viewer. Behind `FEATURES.users`. API ids in lists are provisional: key by login, never id.
 - **`layouts/SettingsLayout.astro`**: a side nav plus content. Repository settings
   (`repoSettingsNav`: General, Access, Branches at `/<owner>/<repo>/settings[/access\|/branches]`,
-  `repoSettingsPath(repo, section?)`) and your settings (`userSettingsNav`: Profile, Tokens;
-  Agents is off until platform serves `/api/v3/user/agents`). `/settings` redirects to Profile.
-- **Your settings**: Profile is read-only (`GET /api/v3/user`) until a profile write exists.
+  `repoSettingsPath(repo, section?)`) and your settings (`userSettingsNav`: Profile, Tokens, Agents). `/settings` redirects to Profile.
+- **Your settings**: Profile edits your name and bio (`PATCH /api/v3/user`). Agents (`lib/agents.ts`)
+  lists the agents you own; New agent (`?new=1`) creates one and goes to its tokens; Revoke… and
+  Restore… go through Confirm (`level={2}` there: the page has no h2 above them). Revocation is
+  sticky: a revoked agent's row says no token works and none can be made (the API answers 409)
+  until you restore it, and a restore leaves its old tokens and sessions ended.
   Tokens (`lib/tokens.ts` on `/api/v3/user/tokens`) lists, generates and revokes fine-grained
   tokens: `?new=1` is the form (name, expiry, all or listed repositories, a read/write select per
   permission); the new secret appears once, in the POST's response, in a CloneUrl inside a success
@@ -454,7 +457,7 @@ Each page's ceiling (the shell's 2 included), measured at the worst case:
 | `reviews.astro` | 2 |
 | `search/index.astro` | 3 |
 | `seen.ts` | 2 |
-| `settings/agents.astro` | 2 |
+| `settings/agents.astro` | 3 |
 | `settings/index.astro` | 2 |
 | `settings/profile.astro` | 3 |
 | `settings/tokens.astro` | 4 |

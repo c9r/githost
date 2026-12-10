@@ -89,13 +89,13 @@ const note = flash(Astro.url);
     )}
 
     {target && confirm === "revoke" && !target.revoked && (
-      <Confirm id="revoke" title={`Revoke ${target.login}?`} action={here} value="revoke" confirm="Yes, revoke it" cancel={here}>
+      <Confirm level={2} id="revoke" title={`Revoke ${target.login}?`} action={here} value="revoke" confirm="Yes, revoke it" cancel={here}>
         Every token and session of {target.login} ends now, and it can't get new ones until you restore it. Its account, grants and history stay.
         <input slot="fields" type="hidden" name="login" value={target.login} />
       </Confirm>
     )}
     {target && confirm === "restore" && target.revoked && (
-      <Confirm id="restore" title={`Restore ${target.login}?`} action={here} value="restore" confirm="Restore it" cancel={here} neutral>
+      <Confirm level={2} id="restore" title={`Restore ${target.login}?`} action={here} value="restore" confirm="Restore it" cancel={here} neutral>
         Its grants work again once it has a token. Its old tokens and sessions stay ended: you'll give it a new token next.
         <input slot="fields" type="hidden" name="login" value={target.login} />
       </Confirm>
@@ -114,6 +114,7 @@ const note = flash(Astro.url);
                 <span class="box-row-main">
                   <a href={profilePath(a.login)} class="agent-login">{a.login}</a> {a.revoked && <Label size="sm" variant="danger">revoked</Label>}
                   <span class="box-row-meta agent-meta">{a.name && <>{a.name} · </>}{a.createdAt ? <>created <Time at={a.createdAt} /></> : null}</span>
+                  {a.revoked && <span class="box-row-meta agent-meta">No token works, and none can be made, until you restore it.</span>}
                 </span>
                 <span class="box-row-side row tight">
                   {!a.revoked && <Button size="sm" href={tokensFor(a.login)} icon="key">Tokens</Button>}
