@@ -237,6 +237,10 @@ export async function collab(t) {
     const f = await ok("GET", `/api/repos/${R}/events?types=pull_request,pull_request_review,pull_request_review_comment&limit=1000`, { auth: bearer(rita) });
     for (const [t, a] of [["pull_request", "opened"], ["pull_request", "synchronize"], ["pull_request", "edited"], ["pull_request", "review_requested"], ["pull_request_review", "submitted"], ["pull_request_review", "dismissed"], ["pull_request_review_comment", "created"]])
       expect(f.events.some((e) => e.type === t && e.action === a && e.number === n), `missing ${t}.${a}`);
+    // GitHub's payload core, as the CI trigger reads it, on open and on every new head.
+    const sync = f.events.filter((e) => e.type === "pull_request" && e.action === "synchronize" && e.number === n).pop();
+    eq([sync.pull_request.number, sync.pull_request.head.ref, sync.pull_request.head.sha, sync.pull_request.base.ref], [n, "feature", pr.head.sha, "main"], "pull_request payload");
+    expect(/^[0-9a-f]{40}$/.test(sync.pull_request.base.sha), "base sha");
     const req = f.events.find((e) => e.action === "review_requested");
     expect(req.notify.participants.some((p) => p.login === walt.name && p.reason === "review_requested"), "review_requested notify");
   });
