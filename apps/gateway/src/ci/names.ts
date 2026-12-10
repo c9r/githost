@@ -1,13 +1,11 @@
-// Repository naming for CI. Platform's model makes repositories `owner/name`; until that lands
-// on main, the only repositories are flat names, which mean `acceptance/<name>`. Everything in
-// ci/ goes through these two functions, so the switch is made here alone.
+// Repository naming for CI. Repositories are `owner/name`; a flat name means
+// `acceptance/<name>`. Everything in ci/ goes through these functions.
 
-import { validRepoName } from "../env";
+import { parseRepo } from "../accounts/names";
 
-/** The Repo DO name for `owner/name`, or null if no such repository can exist. */
+/** The Repo DO name for `owner/name` (its full name; repoStub lowercases), or null if no such repository can exist. */
 export function repoDoName(owner: string, name: string): string | null {
-  if (owner.toLowerCase() === "acceptance" && validRepoName(name)) return name;
-  return null;
+  return parseRepo(`${owner}/${name}`)?.full ?? null;
 }
 
 /** `owner/name` as shown in URLs and payloads, and lowercased in R2 keys. */

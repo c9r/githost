@@ -1,9 +1,11 @@
 import type { Registry } from "./registry";
 import type { Repo } from "./repo";
+import type { Account } from "./accounts/account";
 
 export interface Env {
   REGISTRY: DurableObjectNamespace<Registry>;
   REPO: DurableObjectNamespace<Repo>;
+  ACCOUNT: DurableObjectNamespace<Account>;
   PACKS: R2Bucket;
   /** Bearer token for /acceptance/* (administrator). */
   ACCEPTANCE_TOKEN?: string;
@@ -35,17 +37,17 @@ export function registry(env: Env) {
   return env.REGISTRY.get(env.REGISTRY.idFromName("registry"));
 }
 
-export function repoStub(env: Env, name: string) {
-  return env.REPO.get(env.REPO.idFromName(name));
+/** A repository's Durable Object, by `owner/name` (any case). */
+export function repoStub(env: Env, fullName: string) {
+  return env.REPO.get(env.REPO.idFromName(fullName.toLowerCase()));
 }
 
-export function validRepoName(name: string): boolean {
-  return /^[A-Za-z0-9_-][A-Za-z0-9._-]{0,99}$/.test(name) && !name.endsWith(".git");
+/** An account's Durable Object, by login (any case). */
+export function accountStub(env: Env, login: string) {
+  return env.ACCOUNT.get(env.ACCOUNT.idFromName(login.toLowerCase()));
 }
 
-export function validAgentName(name: string): boolean {
-  return /^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$/.test(name);
-}
+export { validRepoName } from "./accounts/names";
 
 export async function sha256Hex(s: string): Promise<string> {
   const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s));

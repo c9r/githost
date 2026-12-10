@@ -113,6 +113,8 @@ export function can(s: Subject, r: RepoPolicy, action: Action, ref?: string): De
   if (!rule) return deny(403, `unknown action ${action}`);
   const role = roleOf(s, r);
   if (!role) return s.type === "Anonymous" ? deny(401, "authentication required") : deny(404, "repository not found");
+  // Anonymous callers (public repositories) only read.
+  if (s.type === "Anonymous" && !action.endsWith(":read")) return deny(401, "authentication required");
   if (s.token) {
     if (s.token.expiresAt !== null && s.token.expiresAt <= Date.now()) return deny(401, "token expired");
     if (!tokenCoversRepo(s.token, r)) return deny(404, "repository not found", "this token is not granted this repository");
