@@ -931,6 +931,62 @@ async function main() {
     eq((await rq(nm, `teamonly repo:${org}/teamonly`)).status, 422, "org member off the team naming it");
     eq((await rq(olga, `teamonly org:${org}`)).json.total_count, 0, "outsider");
   });
+  // The subrequest audit (charter: fixed per invocation; local dev doesn't enforce it): every
+  // search route driven at its worst case, its count read from the counter header (a missing
+  // header fails) and held to the ceiling it was measured at. A route not listed fails.
+  // Why each is fixed: program repo, projects/search/notebooks/gateway.md ("Subrequest audit").
+  await check("search: subrequests at the worst cases, per route, against fixed ceilings", async () => {
+    const A = `aud-${R}`;
+    await ok("POST", "/api/repos", { body: { name: A, writers: [alice.name], readers: [rita.name] } });
+    const five = [R, S, M, I, A].map((n) => `repo:acceptance/${n}`).join(" "); // MAX_REPO_QUALIFIERS
+    // Measured at these worst cases. repo:x5 = caller's Account + 5 Repo DOs + the owner's
+    // Account (authorizeAll), the Search DO, and the engine for code: fixed by MAX_REPO_QUALIFIERS.
+    const CEILINGS = {
+      "GET /search/code": 4, "GET /search/code repo:x5": 9, "GET /search/code (text-match, page 2)": 4,
+      "GET /search/repositories": 3, "GET /search/repositories repo:x5": 8,
+      "GET /search/commits": 3, "GET /search/commits repo:x5": 8,
+      "GET /search/issues": 5, "GET /search/issues repo:x5": 8, "GET /search/issues is:issue": 3,
+      "GET /search/index/:repo": 4, "GET /search/index/:owner/:name": 4,
+      "POST /search/reindex": 2,
+      "GET /search (web, code)": 1, "GET /search (web, issues)": 1,
+      "GET /search (web, code) [web]": 3, "GET /search (web, issues) [web]": 3,
+    };
+    const costs = {};
+    const cost = (route, r, header = "x-githost-subrequests") => {
+      const h = r.headers.get(header);
+      expect(h !== null && /^\d+$/.test(h), `${route}: no ${header} header (${r.status})`);
+      costs[route] = Math.max(costs[route] ?? 0, Number(h));
+    };
+    const get = (route, path, who, headers = {}) => call("GET", path, { auth: who ? bearer(who) : `Bearer ${TOKEN}`, headers }).then((r) => (cost(route, r), r));
+    const q = (s) => encodeURIComponent(s);
+    // rita reads 60+ repositories by now: past MAX_REPOS (code) and the readable page caps.
+    await get("GET /search/code", `/api/v3/search/code?q=zebra_unicorn&per_page=100`, rita);
+    await get("GET /search/code repo:x5", `/api/v3/search/code?q=${q(`zebra_unicorn ${five}`)}&per_page=100`, rita);
+    await get("GET /search/code (text-match, page 2)", `/api/v3/search/code?q=zebra_unicorn&per_page=1&page=2`, rita, { accept: "application/vnd.github.text-match+json" });
+    for (const kind of ["repositories", "commits", "issues"]) {
+      await get(`GET /search/${kind}`, `/api/v3/search/${kind}?q=${R}&per_page=100&sort=updated`, rita);
+      await get(`GET /search/${kind} repo:x5`, `/api/v3/search/${kind}?q=${q(`${R} ${five}`)}&per_page=100`, rita);
+    }
+    await get("GET /search/issues is:issue", `/api/v3/search/issues?q=${q(`${iw} is:issue`)}&per_page=100`, rita);
+    await get("GET /search/index/:repo", `/api/v3/search/index/${S}`, rita);
+    await get("GET /search/index/:owner/:name", `/api/v3/search/index/acceptance/${S}`, rita);
+    // Reindex enqueues one page (REINDEX_PAGE repositories, one sendBatch); the admin reads them all.
+    const ri = await call("POST", "/api/v3/search/reindex", {});
+    eq(ri.status, 202, `reindex ${ri.text}`);
+    cost("POST /search/reindex", ri);
+    for (const [route, path] of [["GET /search (web, code)", `/search?q=zebra_unicorn&type=code`], ["GET /search (web, issues)", `/search?q=${iw}&type=issues`]]) {
+      const r = await ui(path);
+      expect(r.status === 200, `${path}: ${r.status}`);
+      cost(route, r);
+      cost(`${route} [web]`, r, "x-githost-web-subrequests");
+    }
+    console.log(`  search subrequests: ${JSON.stringify(costs)}`);
+    for (const [route, n] of Object.entries(costs)) {
+      const ceiling = CEILINGS[route];
+      expect(ceiling !== undefined, `${route}: no ceiling (unaudited route)`);
+      expect(n <= ceiling, `${route}: ${n} subrequests, ceiling ${ceiling}`);
+    }
+  });
 
   if (server)
     await check("serve: stopping it leaves no state directory behind (nothing writes there after it's removed)", async () => {
