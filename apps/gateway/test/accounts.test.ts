@@ -4,6 +4,7 @@ import { env, runDurableObjectAlarm, runInDurableObject, SELF } from "cloudflare
 import { repoStub } from "../src/env";
 import { packKey } from "../src/packstore";
 import type { Repo } from "../src/repo";
+import { ledgerName } from "../src/forks/store";
 import { describe, expect, it } from "vitest";
 
 const ADMIN = { authorization: "Bearer test-admin" };
@@ -86,6 +87,34 @@ describe("memberships, team repositories, deletion", () => {
     for (const k of mine) expect(await R2.head(k), k).toBeNull();
     for (const k of theirs) expect(await R2.head(k), k).not.toBeNull();
     expect(await runInDurableObject(stub, (_: Repo, state) => state.storage.sql.exec("SELECT 1 FROM sweeps").toArray().length)).toBe(0);
+  });
+
+  it("in a fork network, releases the deleted repository's packs to the ledger: what a fork borrows stays", async () => {
+    const owner = await user("acc-nowner");
+    expect((await call("POST", "/api/repos", { owner: "acc-nowner", name: "root" }, owner.auth)).status).toBe(201);
+    const stub = repoStub(env as never, "acc-nowner/root");
+    const id = (await stub.policy(null))!.id;
+    const R2 = (env as unknown as { PACKS: R2Bucket }).PACKS;
+    const shared = `r${id}/1-shared.pack`;
+    const own = `r${id}/2-own.pack`;
+    for (const k of [shared, own]) {
+      await R2.put(packKey(k), "x");
+      await stub.addPack(k, 1, 1, 0, "acc-nowner");
+    }
+    const REPO = (env as unknown as { REPO: DurableObjectNamespace<Repo> }).REPO;
+    const ledger = REPO.get(REPO.idFromName(ledgerName("net-1")));
+    await runInDurableObject(stub, (inst: Repo) => (inst as unknown as { setMeta(k: string, v: string): void }).setMeta("network", "net-1"));
+    await ledger.borrowPacks(`r${id}`, "rfork", [shared]);
+    expect((await call("DELETE", "/api/repos/acc-nowner%2Froot", undefined, owner.auth)).status).toBe(204);
+    await runInDurableObject(stub, (_: Repo, state) => {
+      state.storage.sql.exec("UPDATE sweeps SET at = 0");
+      state.storage.sql.exec("UPDATE pack_releases SET at = 0");
+    });
+    for (let i = 0; i < 6; i++) await runInDurableObject(stub, async (_: Repo, state) => { await state.storage.setAlarm(Date.now()); }).then(() => runDurableObjectAlarm(stub));
+    expect(await R2.head(packKey(own))).toBeNull();
+    expect(await R2.head(packKey(shared)), "the fork still holds it").not.toBeNull();
+    await ledger.releasePacks("rfork", [shared]);
+    expect(await R2.head(packKey(shared))).toBeNull();
   });
 
   it("refuses to delete acceptance repositories", async () => {
