@@ -1,7 +1,6 @@
 // CI's part of the GitHub-shaped REST API (/api/v3; docs/API.md, "Actions, checks and
 // statuses"). Exported as `routes`, the shape platform's router (api/v3.ts) dispatches: it
-// authorizes `action` with `can` before calling the handler. Until that router is on main,
-// shim.ts mounts these with today's grants.
+// authorizes `action` with `can` before calling the handler.
 //
 // Subrequests per handler, after authorization: one Repo DO call, plus at most one runner call
 // (dispatch, re-run, cancel; a failed re-run dispatch adds one DO call to undo), or one R2 get
@@ -14,7 +13,7 @@ import { cancelRun, trySend } from "./runner";
 import { type ZipEntry, zipStream } from "./zip";
 import { CHECK_CONCLUSIONS, type CiError, type Dispatch, isErr, MAX_SECRET_BYTES, STATUS_STATES } from "./store";
 
-export type CiAction = "checks:read" | "checks:write" | "actions:read" | "actions:write";
+export type CiAction = "checks:read" | "checks:write" | "actions:read" | "actions:write" | "secrets:write";
 
 export interface CiCtx {
   env: Env;
@@ -400,14 +399,14 @@ const table: Route[] = [
   { method: "GET", pattern: `${R}/actions/workflows/:workflow_id/runs`, action: "actions:read", handler: (c) => listRuns(c, c.params.workflow_id) },
   { method: "POST", pattern: `${R}/actions/workflows/:workflow_id/dispatches`, action: "actions:write", handler: workflowDispatch },
   // Secrets: names and dates only, ever.
-  { method: "GET", pattern: `${R}/actions/secrets`, action: "actions:write", handler: list("listSecrets") },
-  { method: "GET", pattern: `${R}/actions/secrets/public-key`, action: "actions:write", handler: one("publicKey", () => ({})) },
-  { method: "GET", pattern: `${R}/actions/secrets/:secret_name`, action: "actions:write", handler: one("getSecret", (c) => ({ name: secretName(c) })) },
-  { method: "PUT", pattern: `${R}/actions/secrets/:secret_name`, action: "actions:write", handler: putSecret },
+  { method: "GET", pattern: `${R}/actions/secrets`, action: "secrets:write", handler: list("listSecrets") },
+  { method: "GET", pattern: `${R}/actions/secrets/public-key`, action: "secrets:write", handler: one("publicKey", () => ({})) },
+  { method: "GET", pattern: `${R}/actions/secrets/:secret_name`, action: "secrets:write", handler: one("getSecret", (c) => ({ name: secretName(c) })) },
+  { method: "PUT", pattern: `${R}/actions/secrets/:secret_name`, action: "secrets:write", handler: putSecret },
   {
     method: "DELETE",
     pattern: `${R}/actions/secrets/:secret_name`,
-    action: "actions:write",
+    action: "secrets:write",
     handler: async (c) => {
       const r = await op<{ deleted: boolean }>(c, "deleteSecret", { name: secretName(c) });
       return r.deleted ? new Response(null, { status: 204 }) : fail(404, "Not Found");

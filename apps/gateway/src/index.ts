@@ -2,16 +2,15 @@ import { accountStub, type Env, json, publicOrigin, repoStub } from "./env";
 import { ACCEPTANCE_ORG, parseRepo, type RepoName, repoName, repoRef, validAcceptanceLogin, validRepoName } from "./accounts/names";
 import { createAccount, createRepo } from "./accounts/create";
 import { credential } from "./auth/credentials";
-import { api, collabV3 } from "./api";
+import { api } from "./api";
 import { infoRefs, receivePack, uploadPack, wantsV2 } from "./git";
 import { devClock } from "./devclock";
 import { internal } from "./internal";
-import { ciV3 } from "./ci/shim";
+import { v3 } from "./api/v3";
 import { authorize } from "./auth/authorize";
 import { browserDownload } from "./releases/routes";
 import { BodyTooLarge, isStrict, MAX_REQUEST_BODY } from "./limits";
 import { type BindingKind, budgeted, newBudget, runWith, SubrequestBudgetExceeded } from "./budget";
-import { searchApi } from "./search/api";
 import { consume } from "./search/consumer";
 import { type SearchEnv, type SearchMessage, withCtx } from "./search/seam";
 
@@ -130,13 +129,8 @@ async function route(req: Request, env: Env): Promise<Response> {
     }
     if (path.startsWith("/acceptance/")) return acceptance(req, env, url);
     if (path === "/api/dev/clock") return devClock(req, env, isAdminRequest(req, env));
-    if (path.startsWith("/api/v3/search/")) return searchApi(req, env as SearchEnv, url);
-    if (path.startsWith("/api/v3/")) {
-      const c = await collabV3(req, env, url); // issues and pulls (api.ts)
-      if (c) return c;
-      const r = await ciV3(req, env, url); // CI's routes, until platform's /api/v3 router lands
-      if (r) return r;
-    }
+    // Every /api/v3 path: GitHub's REST shapes, one router (api/v3.ts).
+    if (path === "/api/v3" || path.startsWith("/api/v3/")) return v3(req, env, url);
     if (path.startsWith("/api/")) return api(req, env, url);
     if (path.startsWith("/internal/")) return internal(req, env, url);
     const m = GIT_PATH.exec(path);
