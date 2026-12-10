@@ -163,7 +163,10 @@ The file's bytes, `content-type: application/octet-stream`, `etag` = blob oid.
 ## Reviews
 
 A review proposes moving a **target** branch to a **head** commit. Its state is one of
-`open`, `approved`, `rejected`, `merged`.
+`open`, `approved`, `rejected`, `merged`, `closed` (closed without merging, through the pulls
+or issues API). **Every review is a pull request** with the same number (see "Pull requests"
+below): the two APIs read and write the same rows, and `refs/pull/<n>/head` is advertised to
+git alongside `refs/reviews/<n>`.
 
 **Opening from git**: `git push origin HEAD:refs/for/<branch>`. The server stores the head
 under `refs/reviews/<id>` (it never creates `refs/for/*`) and reports `ok`. A push to the same
@@ -172,13 +175,21 @@ review for that target instead of opening another; to keep several reviews on on
 give each a topic: `refs/for/<branch>%topic=<topic>` or `git push -o topic=<topic>`. Push
 options `-o title=<text>` and `-o description=<text>` set those fields; a new review's title
 defaults to the head commit's subject. Updating a review records a new **revision** and
-returns it to `open` (earlier verdicts stay in history but no longer count).
+returns it to `open` (earlier verdicts stay in history but no longer count; as pull request
+reviews their state becomes `DISMISSED`). A push never updates a closed or merged review: it
+opens a new one.
 
 **Review**: `{"id", "title", "description", "source": "refs/reviews/<id>", "target":
 "refs/heads/<branch>", "topic", "author", "authorKind", "state", "head", "base": oid|null
 (target tip when last updated), "revision", "mergeable": "clean"|"fast-forward"|"conflict"|
 "unknown", "conflicts": [path]|null, "mergedOid": oid|null, "mergedBy": name|null, "createdAt",
-"updatedAt"}`
+"updatedAt", "waitingOn": {"kind", "logins"}|null}`
+
+`waitingOn` says who must act next: `author` (changes requested, a conflict, or a reviewer
+commented or reviewed since the last push), `reviewers` (a push followed the last review, or no
+review yet; `logins` are the requested reviewers, else earlier reviewers), `merger` (approved
+and not known to conflict; `logins` are the approvers, who may merge), `nobody` (merged or
+closed). It is stored with the review, so `GET /api/reviews` carries it too.
 
 ### `GET /api/repos/:repo/reviews?state=open&limit=50&before=<id>`
 Newest first. `state` optional (one value or comma-separated).
@@ -245,6 +256,187 @@ approved; `conflictCommit` is the head commit whose replay conflicted, for rebas
 `review.merged` carries the same `method`. `mergeable` on a review is for `method: "merge"`; a
 rebase can conflict where a merge doesn't.
 
+## Issues and pull requests (GitHub's v3 shapes)
+
+Issues and pull requests share **one number sequence** per repository, as on GitHub: a pull
+request is an issue with a pull part, so `/issues` lists both (pull requests carry
+`"pull_request": {…}`) and `/issues/:n` works for either. These endpoints use GitHub's JSON:
+snake_case fields, ISO 8601 times, and users as `{"login", "id", "node_id", "type": "Bot"|"User",
+"site_admin", "url", "html_url", "avatar_url"}` (agents are `Bot`, people `User`; `id` is a
+stable hash of the login until accounts get numeric ids). Errors are `{"message",
+"documentation_url", …}`.
+
+They live under `/api/repos/:repo/` today and will be mounted at
+`/api/v3/repos/:owner/:name/` when the v3 router lands (same handlers, same shapes).
+
+**Paging:** `?page=1&per_page=30` (`per_page` at most 100), with GitHub's `Link` header
+(`rel="next"`, `"last"`, `"first"`, `"prev"`).
+
+**Who may do what** (today's grants; becomes `can()` actions): readers read, open issues and
+pull requests, comment, react, and edit or close their own; writers also triage (labels,
+assignees, milestones, locking, closing others', requesting reviewers), review (approve /
+request changes, not on their own pull request) and merge, within their ref scope. Outsiders
+get 404.
+
+**Events:** every write appends an event in the same transaction, attributed to the caller,
+with GitHub's webhook name as `type` and its `action`: `issues` (opened, edited, closed,
+reopened, labeled, unlabeled, assigned, unassigned, milestoned, demilestoned, locked,
+unlocked), `pull_request` (opened, edited, closed with `merged`, reopened, synchronize,
+review_requested, review_request_removed, and the issue actions), `issue_comment`,
+`pull_request_review` (submitted, edited, dismissed), `pull_request_review_comment` (created,
+edited, deleted), `label`, `milestone`, `reaction`. Each carries `number`, `title`, `pull`,
+action-specific fields, and `notify: {"subject": {"type": "Issue"|"PullRequest", "number",
+"title"}, "participants": [{"login", "reason"}]}` (reason: `author`, `assign`, `mention` for
+`@login` in a body, `comment`, `review_requested`, `state_change`; the actor is left out).
+Pull request actions that the reviews API also has still emit their `review.*` event.
+
+### Issues
+
+#### `GET /api/repos/:repo/issues?state=open|closed|all&labels=a,b&assignee=<login>|none|*&creator=&mentioned=&milestone=<n>|none|*&since=<iso>&sort=created|updated|comments&direction=desc|asc&pulls=true|false`
+Issues and pull requests, newest first. `pulls` (ours) restricts to one kind.
+
+#### `POST /api/repos/:repo/issues`
+`{"title", "body"?, "labels"?: [name], "assignees"?: [login], "milestone"?: number}` →
+`201 issue`. Labels that don't exist are created. Without triage access `labels`,
+`assignees` and `milestone` are dropped, as on GitHub. Assignees must have access to the
+repository (422 otherwise); at most 10.
+
+#### `GET /api/repos/:repo/issues/:number`
+**Issue**: `{"id", "node_id", "url", "html_url", "number", "state": "open"|"closed",
+"state_reason": "completed"|"not_planned"|"reopened"|null, "title", "body", "user", "labels":
+[label], "assignee", "assignees", "milestone", "locked", "comments", "pull_request"?,
+"closed_at", "created_at", "updated_at", "closed_by", "author_association", "reactions":
+{"total_count", "+1", "-1", "laugh", "confused", "heart", "hooray", "rocket", "eyes"}}`.
+
+#### `PATCH /api/repos/:repo/issues/:number`
+`{"title"?, "body"?, "state"?, "state_reason"?, "labels"?, "assignees"?, "assignee"?,
+"milestone"?: number|null}` → issue. Title, body and state: the author or triage; the rest:
+triage. Closing a pull request here closes it unmerged; a merged one can't be reopened (422).
+
+#### `PUT|DELETE /api/repos/:repo/issues/:number/lock`
+`{"lock_reason"?}` (triage) → 204. A locked issue takes no new comments (403).
+
+#### `GET|POST /api/repos/:repo/issues/:number/comments`
+List (`?since=`), or `{"body"}` → `201 comment`: `{"id", "node_id", "url", "html_url",
+"issue_url", "body", "user", "created_at", "updated_at", "author_association",
+"reactions"}`. On a pull request these are its conversation comments.
+
+#### `GET /api/repos/:repo/issues/comments?since=` and `GET|PATCH|DELETE /api/repos/:repo/issues/comments/:id`
+Every issue comment in the repository; one comment; edit (`{"body"}`) or delete (its author,
+or triage).
+
+#### `GET|POST|PUT|DELETE /api/repos/:repo/issues/:number/labels`, `DELETE …/labels/:name`
+List; add (`{"labels": [name]}` or a bare list; unknown names are created); replace; clear;
+remove one (→ the remaining labels). Triage.
+
+#### `POST|DELETE /api/repos/:repo/issues/:number/assignees`
+`{"assignees": [login]}` → issue (201 when adding). Triage.
+
+#### `GET /api/repos/:repo/assignees`, `GET /api/repos/:repo/assignees/:login`
+Who can be assigned (204 / 404).
+
+#### `GET|POST /api/repos/:repo/issues/:number/reactions`, `DELETE …/reactions/:id`
+#### `GET|POST /api/repos/:repo/issues/comments/:id/reactions`, `DELETE …/reactions/:id`
+`{"content": "+1"|"-1"|"laugh"|"confused"|"heart"|"hooray"|"rocket"|"eyes"}` → `201
+reaction` (`200` if the caller already reacted so). `{"id", "node_id", "user", "content",
+"created_at"}`. List filters by `?content=`. Only the reaction's author (or an admin)
+deletes it.
+
+#### `GET /api/repos/:repo/issues/:number/events` (and `/timeline`)
+The issue's timeline: `{"id", "actor", "event", "created_at", "commit_id", …}` with `label`,
+`assignee`, `requested_reviewer`, `rename`, `milestone` or `state_reason` where they apply.
+
+### Labels and milestones
+
+#### `GET|POST /api/repos/:repo/labels`, `GET|PATCH|DELETE /api/repos/:repo/labels/:name`
+`{"name", "color"?: "rrggbb", "description"?}`; PATCH takes `new_name`. Label: `{"id",
+"node_id", "url", "name", "color", "default", "description"}`. Writes need triage.
+
+#### `GET /api/repos/:repo/milestones?state=open|closed|all&sort=due_on|completeness&direction=asc|desc`
+#### `POST /api/repos/:repo/milestones`, `GET|PATCH|DELETE /api/repos/:repo/milestones/:number`
+`{"title", "description"?, "state"?, "due_on"?: iso}` → milestone: `{"id", "number",
+"title", "description", "state", "creator", "open_issues", "closed_issues", "created_at",
+"updated_at", "closed_at", "due_on"}`. Writes need triage.
+
+### Pull requests
+
+A pull request is opened by `POST …/pulls` from a branch, or by a push to `refs/for/<branch>`
+(then its head ref is `refs/reviews/<n>`). One opened from a branch **follows it**: a push to
+the branch records a new revision, as a re-push to `refs/for/…` does. A new head dismisses
+earlier approvals (**re-review on push**).
+
+#### `GET /api/repos/:repo/pulls?state=open|closed|all&head=<branch>&base=<branch>&sort=created|updated|popularity|long-running&direction=desc|asc`
+
+#### `POST /api/repos/:repo/pulls`
+`{"title", "head": branch|"owner:branch", "base": branch, "body"?, "draft"?}` → `201 pull`.
+Both branches must exist and differ; one open pull request per (head, base) (422 otherwise).
+
+#### `GET /api/repos/:repo/pulls/:number`
+**Pull**: GitHub's pull request: `{"id", "number", "state", "locked", "title", "body",
+"user", "labels", "milestone", "assignees", "requested_reviewers", "head": {"label", "ref",
+"sha", "user", "repo"}, "base": {…, "sha": target tip when last updated}, "draft", "merged",
+"mergeable", "rebaseable", "mergeable_state": "clean"|"dirty"|"draft"|"unknown",
+"merged_at", "merged_by", "merge_commit_sha", "comments", "review_comments", "commits",
+"additions", "deletions", "changed_files", "created_at", "updated_at", "closed_at", …}`
+plus ours: `"review_state"` (the review state above), `"revision"`, `"source"`
+(`refs/reviews/<n>`), `"topic"`, `"merge_method"`, `"conflicts"`, `"waiting_on"` (as
+`waitingOn` above). This endpoint computes mergeability and size now (three engine calls);
+lists show what was last computed (`null` / `"unknown"` until then).
+
+#### `PATCH /api/repos/:repo/pulls/:number`
+`{"title"?, "body"?, "state"?: "open"|"closed", "base"?: branch}` (the author, or triage).
+
+#### `GET /api/repos/:repo/pulls/:number/commits`, `GET …/files`
+Commits base..head, oldest first (at most 250), as GitHub's commit objects; changed files
+`{"filename", "status", "additions", "deletions", "changes", "patch"?, "previous_filename"?,
+"blob_url", "raw_url", "contents_url"}`. Paged.
+
+#### `GET|PUT /api/repos/:repo/pulls/:number/merge`
+GET: 204 if merged, else 404. PUT `{"merge_method"?: "merge"|"squash"|"rebase",
+"commit_title"?, "commit_message"?, "sha"?}` → `200 {"sha", "merged": true, "message",
+"merge_method"}`. `merge` always makes a merge commit (first parent the base); `squash` one
+commit authored by the pull request's author; `rebase` replays the commits (fast-forward when
+possible); the committer is the merger, and the ref update is attributed to them. `sha` must
+be the current head (409 otherwise). 405 when closed, merged, a draft, or conflicting
+(`"conflicts": [path]`); 409 if the base moved meanwhile (retry). On a **protected** base the
+reviews rule holds: the pull request must be approved at its current head, and the merger
+must be one who approved it (never the author).
+
+#### `GET|POST /api/repos/:repo/pulls/:number/reviews`, `GET|PUT …/reviews/:id`
+`{"event": "APPROVE"|"REQUEST_CHANGES"|"COMMENT", "body"?, "commit_id"?, "comments"?: [{"path",
+"line", "side"?, "start_line"?, "start_side"?, "body"}]}` → review: `{"id", "user", "body",
+"state": "APPROVED"|"CHANGES_REQUESTED"|"COMMENTED"|"DISMISSED", "commit_id",
+"submitted_at", "html_url", "pull_request_url", "revision"}`. APPROVE and REQUEST_CHANGES
+need write access in the base's scope and never the author; COMMENT is open to readers.
+`commit_id`, if given, must be the current head. Pending (unsubmitted) reviews aren't
+supported: `event` is required. These are the reviews API's verdicts: APPROVE is `approve`,
+REQUEST_CHANGES `reject`. PUT edits the body (its author).
+
+#### `PUT /api/repos/:repo/pulls/:number/reviews/:id/dismissals`
+`{"message"}` (write access) → the review, now `DISMISSED`; the state falls back to the
+latest remaining verdict, or `open`.
+
+#### `GET /api/repos/:repo/pulls/:number/reviews/:id/comments`
+The line comments submitted with that review.
+
+#### `GET|POST /api/repos/:repo/pulls/:number/comments`, `POST …/comments/:id/replies`
+Review comments on lines: `{"body", "path", "line", "side"?: "LEFT"|"RIGHT", "start_line"?,
+"start_side"?, "commit_id"?, "subject_type"?: "line"|"file", "in_reply_to"?}` → `201
+comment`: `{"id", "pull_request_review_id", "path", "line", "side", "start_line",
+"start_side", "original_line", "original_start_line", "commit_id", "original_commit_id",
+"in_reply_to_id"?, "user", "body", "subject_type", "created_at", "updated_at",
+"reactions", …}`. `commit_id` must be one of the pull request's heads (default: the
+current one). A reply takes its thread's anchor; replying to a reply joins the thread's first
+comment.
+
+#### `GET /api/repos/:repo/pulls/comments` and `GET|PATCH|DELETE /api/repos/:repo/pulls/comments/:id`
+Every review comment in the repository; one; edit or delete (its author, or triage).
+Reactions: `…/pulls/comments/:id/reactions` as for issue comments.
+
+#### `GET|POST|DELETE /api/repos/:repo/pulls/:number/requested_reviewers`
+`{"reviewers": [login]}` (triage) → pull. GET → `{"users", "teams": []}`. Submitting a
+review removes the reviewer from the list.
+
 ## Agents and activity
 
 ### `GET /api/agents?after=<name>&limit=500`
@@ -288,6 +480,7 @@ Every `GET` works with only the `githost_session` cookie, so browsers can load t
 | `review.commented` | `review`, `comment`, `body`, `path`, `line` |
 | `review.verdict` | `review`, `verdict`, `body` |
 | `review.merged` | `review`, `mergedOid`, `method`, `target` |
+| `issues`, `pull_request`, `issue_comment`, `pull_request_review`, `pull_request_review_comment`, `label`, `milestone`, `reaction` | `action`, `number`, `title`, `pull`, `notify`, and per action (see "Issues and pull requests") |
 
 `agent`/`kind` is who caused the event. A merge produces both `review.merged` and
 `ref.updated` (reason `merge`).
