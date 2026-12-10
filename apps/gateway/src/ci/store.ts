@@ -13,6 +13,7 @@ import { roleOf, type Subject } from "../auth/can";
 import { policyFor } from "../repo/access";
 import type { Env } from "../env";
 import { artifactOp, expireArtifacts, nextExpiry } from "./artifacts";
+import { CACHE_SCHEMA, cacheOp } from "./cache";
 import { MAX_JOB_TOKEN_MS, capPerms, mintJobToken } from "../auth/jobtoken";
 import { CONCURRENCY_SCHEMA, acquireForRun, concurrencyOp, jobCancelled, registeredAgain, sweepConcurrency } from "./concurrency";
 import type { NotifySpec } from "../events/emit";
@@ -180,6 +181,7 @@ export function ensureSchema(sql: SqlStorage): void {
     dispatch_id TEXT NOT NULL, workflow_path TEXT NOT NULL, run_id INTEGER NOT NULL, attempt INTEGER NOT NULL,
     PRIMARY KEY (dispatch_id, workflow_path))`);
   sql.exec(CONCURRENCY_SCHEMA);
+  sql.exec(CACHE_SCHEMA);
   try {
     // A job's token permissions (JSON, auth/jobtoken.ts names), from its workflow's `permissions:`.
     sql.exec("ALTER TABLE ci_checks ADD COLUMN perms TEXT");
@@ -1567,7 +1569,7 @@ export async function ciOp(storage: DurableObjectStorage, env: Env, op: string, 
     case "resolve":
       return s.resolve(String(args.ref)) ?? err(404, `No commit found for ref ${args.ref}`);
     default:
-      return artifactOp(s, op, args);
+      return op.startsWith("cache") ? cacheOp(s, op, args) : artifactOp(s, op, args);
   }
 }
 
