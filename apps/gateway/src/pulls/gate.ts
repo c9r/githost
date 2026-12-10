@@ -8,9 +8,10 @@ import { readMeta } from "../repo/access";
 import { ZERO_ID } from "../wire";
 import { effectiveRule, listRules, type Rule, type StoredRule } from "./protection";
 import { unresolvedThreads } from "./threads";
+import { codeOwnerReview } from "./owners";
 
 export type Blocker = {
-  /** The setting that blocks: draft, conflict, lock_branch, required_pull_request_reviews, required_conversation_resolution, required_status_checks, strict, require_merger_approval. */
+  /** The setting that blocks: draft, conflict, lock_branch, required_pull_request_reviews, require_code_owner_reviews, required_conversation_resolution, required_status_checks, strict, require_merger_approval. */
   rule: string;
   /** Short: what the viewer's `reasons` show. */
   reason: string;
@@ -123,6 +124,26 @@ export function gate(sql: SqlStorage, n: number, who: Who, tip: string | null, m
         scope: "pull",
       });
     }
+    // Code owners (pulls/owners.ts): every owner set the change touches needs one approving owner.
+    if (rv.codeOwners) {
+      const o = codeOwnerReview(sql, n, approvals);
+      if (!o.known)
+        add({ rule: "require_code_owner_reviews", reason: "code owners pending", hint: `code owners for head ${short(r.head)} aren't known yet: they're worked out with mergeability (open the pull request, or merge again)`, scope: "pull" });
+      else if (o.truncated)
+        add({
+          rule: "require_code_owner_reviews",
+          reason: "too many code-owner sets",
+          hint: "the change touches more code-owner sets than githost checks (over 50, or too large to match): split it, or someone on the rule's bypass list merges",
+          scope: "pull",
+        });
+      else if (o.needed.length)
+        add({
+          rule: "require_code_owner_reviews",
+          reason: "code owner review required",
+          hint: `approval needed from ${o.needed.slice(0, 5).map((set) => set.map((x) => `@${x}`).join(" or ")).join("; ")}${o.needed.length > 5 ? ` and ${o.needed.length - 5} more owner sets` : ""}`,
+          scope: "pull",
+        });
+    }
   }
 
   // Every review conversation resolved (GitHub counts all revisions', outdated ones too).
@@ -163,7 +184,7 @@ export function gate(sql: SqlStorage, n: number, who: Who, tip: string | null, m
   const adminSkips = who.admin && rule !== null && !rule.enforceAdmins;
   const listed = !!who.name && !!rule?.bypass.includes(who.name);
   const skippable = (b: Blocker) =>
-    b.rule !== "draft" && b.rule !== "conflict" && (adminSkips || (listed && (b.rule === "required_pull_request_reviews" || b.rule === "require_merger_approval")));
+    b.rule !== "draft" && b.rule !== "conflict" && (adminSkips || (listed && (b.rule === "required_pull_request_reviews" || b.rule === "require_code_owner_reviews" || b.rule === "require_merger_approval")));
   const bypassed = blockers.filter(skippable);
 
   // GitHub's unstable: checks that aren't required are failing at the head.
