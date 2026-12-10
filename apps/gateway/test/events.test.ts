@@ -202,6 +202,43 @@ describe("index: repository deleted", () => {
   });
 });
 
+describe("index: public repositories in cross-repository views", () => {
+  const ev = (seq: number, type: string, action: string | null, payload: Record<string, unknown>) =>
+    ({
+      seq, id: `8:${seq}`, repo: { id: 8, full_name: "acme/vis", visibility: "private" }, type, action,
+      actor: { id: 0, login: "ann", type: "User" }, at: new Date().toISOString(), payload,
+    }) as unknown as QueueBody;
+  const push = (seq: number) => ev(seq, "push", null, { ref: "refs/heads/main", before: A, after: B, default_branch: "main" });
+  const state = {
+    type: "githost.state", v: 1, repo: { id: 8, full_name: "acme/vis", visibility: "private" },
+    summary: { head: "main", refs: 1, updatedAt: 1, lastPush: null, openReviews: 1 },
+    reviews: [{ kind: "pull", id: 1, state: "open", updated_at: Date.now(), data: { title: "vis pr" } }],
+  } as unknown as QueueBody;
+  const zed = { name: "zed", admin: false };
+  const ann = { name: "ann", admin: false };
+  const seen = async (p: typeof zed) => {
+    const ix = indexStub(env as unknown as Env);
+    const events = (await ix.events(p, { after: 0, limit: 100, repo: "acme/vis" })).events.length;
+    const reviews = (await ix.reviewPage(p, { states: null, repo: "acme/vis", order: "recent", after: null, limit: 10 })).reviews.length;
+    const listed = ((await ix.repoPage(p, "", 100)) as { name: string }[]).some((r) => r.name === "acme/vis");
+    return { events, reviews, listed };
+  };
+
+  it("outsiders see a public repository's events and reviews (history too), never a private one's, and never in the repository list", async () => {
+    const ix = indexStub(env as unknown as Env);
+    await ix.ingest([ev(1, "repository", "created", { collaborators: [{ login: "ann", role: "admin", refs: null }] }), push(2), state]);
+    expect(await seen(zed)).toEqual({ events: 0, reviews: 0, listed: false });
+    expect(await seen(ann)).toEqual({ events: 1, reviews: 1, listed: true });
+    // Private → public: the history already indexed and later events show to everyone.
+    await ix.ingest([ev(3, "repository", "publicized", {}), push(4)]);
+    expect(await seen(zed)).toEqual({ events: 2, reviews: 1, listed: false });
+    // Public → private: all of it is hidden again, history included.
+    await ix.ingest([ev(5, "repository", "privatized", {}), push(6)]);
+    expect(await seen(zed)).toEqual({ events: 0, reviews: 0, listed: false });
+    expect(await seen(ann)).toEqual({ events: 3, reviews: 1, listed: true });
+  });
+});
+
 describe("webhooks", () => {
   it("REST: create, list, edit, read config, refuse readers, delete", async () => {
     const rita = await principal("hook-rita");
