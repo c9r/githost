@@ -636,7 +636,8 @@ Both branches must exist and differ; one open pull request per (head, base) (422
 "additions", "deletions", "changed_files", "created_at", "updated_at", "closed_at", …}`
 plus ours: `"review_state"` (the review state above), `"revision"`, `"source"`
 (`refs/reviews/<n>`), `"topic"`, `"merge_method"`, `"conflicts"`, `"waiting_on"` (as
-`waitingOn` above), and `"mergeability"`: per merge method, `{"merge"|"squash"|"rebase":
+`waitingOn` above), `"checks"` (the head's checks, as `GET /api/reviews` rows carry them; also on
+list items), and `"mergeability"`: per merge method, `{"merge"|"squash"|"rebase":
 {"state": "up-to-date"|"fast-forward"|"clean"|"conflict", "conflicts": [path],
 "conflictCommit"?: oid}}` (a rebase can conflict where a merge doesn't; `conflictCommit` is the
 head commit whose replay conflicted). `mergeable` is GitHub's (the merge method applies

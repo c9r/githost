@@ -14,6 +14,7 @@ function repoJson(c: C) {
 
 type MethodState = { state: string; conflicts: string[]; conflictCommit?: string | null };
 import type { Blocker } from "./gate";
+import type { HeadChecks } from "./checks";
 import type { ThreadData } from "./threads";
 import type { Owners } from "./owners";
 
@@ -114,6 +115,8 @@ export function pullJson(c: C, d: PullData, live: Live = stored(d), reviewers: {
     conflicts: live.conflicts,
     mergeability: merged ? null : live.mergeability,
     waiting_on: p.waitingOn,
+    // The head's checks, as the review index has them: {state, failing: [{name, required, url}]} | null.
+    checks: p.checks ? (JSON.parse(p.checks) as HeadChecks) : null,
   };
 }
 
