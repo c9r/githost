@@ -9,7 +9,7 @@ import { user } from "../issues/http";
 import type { IssueRow } from "./issues";
 import type { CommitRow, Search as MetaSearch, RepoRow } from "./meta";
 import { COMMIT_FIELDS, ISSUE_FIELDS, parseMeta, REPO_FIELDS } from "./metaquery";
-import { OWNER } from "./query";
+import { apiUrl, htmlUrl, repoObject } from "./names";
 import { type SearchEnv, canReposEach, caller, readableNames, searchStub } from "./seam";
 
 /** Readable repositories one request filters to; past that, `incomplete_results`. */
@@ -50,7 +50,6 @@ export async function metaApi(req: Request, env: SearchEnv, url: URL, kind: "rep
   if (parsed.invalid.length) return invalid("Validation Failed", parsed.invalid.map((t) => ({ resource: "Search", field: "q", code: "invalid", message: `can't read ${t}` })));
   if (kind === "commits" && !parsed.match && !Object.keys(parsed.eq).length && !Object.keys(parsed.ranges).length && parsed.merge === null && !parsed.repos)
     return invalid("Validation Failed", [{ resource: "Search", field: "q", code: "missing", message: "a search term or qualifier is required" }]);
-  if (parsed.owners?.some((o) => o !== OWNER)) return invalid("Validation Failed", [{ message: CANNOT, resource: "Search", field: "q", code: "invalid" }]);
 
   // Repository results need metadata:read; commits need contents:read (MODEL.md §2). Every
   // result's repository is one can() allowed: named ones through authorize(), the rest through
@@ -89,23 +88,13 @@ export async function metaApi(req: Request, env: SearchEnv, url: URL, kind: "rep
   };
   const search = searchStub(env);
   const origin = publicOrigin(env, url);
-  const repoObj = (name: string) => ({
-    name,
-    full_name: `${OWNER}/${name}`,
-    private: true,
-    visibility: "private",
-    owner: { login: OWNER, type: "Organization" },
-    html_url: `${origin}/r/${encodeURIComponent(name)}`,
-    url: `${origin}/api/v3/repos/${OWNER}/${encodeURIComponent(name)}`,
-    fork: false,
-  });
   let total: number;
   let items: unknown[];
   if (kind === "repositories") {
     const r = (await search.searchRepos(s)) as { total: number; rows: (RepoRow & { score: number })[] };
     total = r.total;
     items = r.rows.map((x) => ({
-      ...repoObj(x.name),
+      ...repoObject(origin, x.repo),
       description: x.description,
       default_branch: x.default_branch,
       created_at: iso(x.created_at),
@@ -116,13 +105,13 @@ export async function metaApi(req: Request, env: SearchEnv, url: URL, kind: "rep
   } else if (kind === "issues") {
     const r = (await search.searchIssues(s)) as { total: number; rows: (IssueRow & { score: number })[] };
     total = r.total;
-    items = r.rows.map((x) => issueItem(origin, x, repoObj(x.repo)));
+    items = r.rows.map((x) => issueItem(origin, x, repoObject(origin, x.repo)));
   } else {
     const r = (await search.searchCommits(s)) as { total: number; rows: (CommitRow & { score: number })[] };
     total = r.total;
     items = r.rows.map((x) => {
-      const api = `${origin}/api/v3/repos/${OWNER}/${encodeURIComponent(x.repo)}`;
-      const html = `${origin}/r/${encodeURIComponent(x.repo)}/commit`;
+      const api = apiUrl(origin, x.repo);
+      const html = `${htmlUrl(origin, x.repo)}/commit`;
       return {
         url: `${api}/commits/${x.sha}`,
         sha: x.sha,
@@ -137,7 +126,7 @@ export async function metaApi(req: Request, env: SearchEnv, url: URL, kind: "rep
         author: null,
         committer: null,
         parents: x.parents.map((sha) => ({ sha, url: `${api}/commits/${sha}`, html_url: `${html}/${sha}` })),
-        repository: repoObj(x.repo),
+        repository: repoObject(origin, x.repo),
         score: x.score,
       };
     });
@@ -150,8 +139,8 @@ export async function metaApi(req: Request, env: SearchEnv, url: URL, kind: "rep
 
 /** A GitHub issue search item (the issue object, with `pull_request` for pull requests, and `score`). */
 function issueItem(origin: string, x: IssueRow & { score: number }, repository: Record<string, unknown>) {
-  const api = `${origin}/api/v3/repos/${OWNER}/${encodeURIComponent(x.repo)}`;
-  const html = `${origin}/r/${encodeURIComponent(x.repo)}`;
+  const api = apiUrl(origin, x.repo);
+  const html = htmlUrl(origin, x.repo);
   const url = `${api}/issues/${x.number}`;
   const ctx = { origin };
   const assignees = x.assignees.map((a) => user(ctx, a, null));

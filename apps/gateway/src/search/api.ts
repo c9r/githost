@@ -5,7 +5,8 @@ import { engineFetch } from "../budget";
 import { json, publicOrigin } from "../env";
 import type { Manifest } from "./do";
 import { metaApi } from "./metaapi";
-import { OWNER, parseQuery } from "./query";
+import { apiUrl, blobUrl, fullOf, handleOf, ownerOf, repoObject } from "./names";
+import { parseQuery } from "./query";
 import { type SearchEnv, canRepos, readableNames, searchStub } from "./seam";
 
 /** Repositories one request searches without `repo:`; past that, `incomplete_results`. */
@@ -41,7 +42,7 @@ export function intParam(v: string | null, def: number): number | null {
 
 export async function searchApi(req: Request, env: SearchEnv, url: URL): Promise<Response> {
   const path = url.pathname.replace(/\/+$/, "");
-  const ix = /^\/api\/v3\/search\/index\/([^/]+)$/.exec(path);
+  const ix = /^\/api\/v3\/search\/index\/([^/]+(?:\/[^/]+)?)$/.exec(path);
   if (ix && req.method === "GET") return indexStatus(req, env, decodeURIComponent(ix[1]));
   if (["/api/v3/search/repositories", "/api/v3/search/commits", "/api/v3/search/issues", "/api/v3/search/reindex"].includes(path))
     return metaApi(req, env, url, path.slice("/api/v3/search/".length) as "repositories" | "commits" | "issues" | "reindex");
@@ -60,11 +61,9 @@ export async function searchApi(req: Request, env: SearchEnv, url: URL): Promise
   if (!parsed.text.trim()) return invalid("Validation Failed", [{ resource: "Search", field: "q", code: "missing", message: "a search term is required besides qualifiers" }]);
 
   // Which repositories: those named by repo: (each must be readable, as GitHub), else a page of
-  // the readable ones; org:/user: narrow to an owner (today, only `acceptance` owns any).
+  // the readable ones; org:/user: narrow them to those owners.
   let repos: string[];
   let more = false;
-  if (parsed.owners && parsed.owners.some((o) => o !== OWNER))
-    return invalid("Validation Failed", [{ message: "The listed users and repositories cannot be searched either because the resources do not exist or you do not have permission to view them.", resource: "Search", field: "q", code: "invalid" }]);
   if (parsed.repos) {
     const names = [...new Set(parsed.repos)];
     if (names.length > MAX_REPO_QUALIFIERS) return invalid(`at most ${MAX_REPO_QUALIFIERS} repo: qualifiers`);
@@ -78,6 +77,7 @@ export async function searchApi(req: Request, env: SearchEnv, url: URL): Promise
     if (r.anonymous) return json({ message: "Requires authentication", documentation_url: DOCS }, 401);
     repos = r.names;
     more = repos.length > MAX_REPOS;
+    if (parsed.owners) repos = repos.filter((h) => parsed.owners!.includes(ownerOf(h).toLowerCase()));
     repos = repos.slice(0, MAX_REPOS);
   }
 
@@ -120,9 +120,9 @@ export async function searchApi(req: Request, env: SearchEnv, url: URL): Promise
     // Also incomplete when some readable repositories weren't searched (past MAX_REPOS), or
     // when a named repository has no index yet.
     incomplete_results: result.incomplete_results || more || unindexed.length > 0,
-    ...(unindexed.length ? { unindexed: unindexed.map((r) => `${OWNER}/${r}`) } : {}),
+    ...(unindexed.length ? { unindexed: unindexed.map(fullOf) } : {}),
     items: result.items.map((it) => {
-      const api = `${origin}/api/v3/repos/${OWNER}/${encodeURIComponent(it.repo)}`;
+      const api = apiUrl(origin, it.repo);
       const ref = commits.get(it.repo) ?? "";
       const contents = `${api}/contents/${it.path.split("/").map(encodeURIComponent).join("/")}?ref=${ref}`;
       return {
@@ -131,16 +131,8 @@ export async function searchApi(req: Request, env: SearchEnv, url: URL): Promise
         sha: it.sha,
         url: contents,
         git_url: `${api}/git/blobs/${it.sha}`,
-        html_url: `${origin}/r/${encodeURIComponent(it.repo)}/blob?${new URLSearchParams({ ref, path: it.path })}`,
-        repository: {
-          name: it.repo,
-          full_name: `${OWNER}/${it.repo}`,
-          private: true,
-          owner: { login: OWNER, type: "Organization" },
-          html_url: `${origin}/r/${encodeURIComponent(it.repo)}`,
-          url: api,
-          fork: false,
-        },
+        html_url: blobUrl(origin, it.repo, ref, it.path),
+        repository: repoObject(origin, it.repo),
         score: it.score,
         language: it.language,
         ...(textMatch
@@ -187,13 +179,13 @@ export function links(url: URL, page: number, per: number, total: number): strin
  * Registry 2 + Search DO 1.
  */
 async function indexStatus(req: Request, env: SearchEnv, repo: string): Promise<Response> {
-  const name = repo.startsWith(`${OWNER}/`) ? repo.slice(OWNER.length + 1) : repo;
+  const name = handleOf(repo);
   const a = await canRepos(env, req, [name], "contents:read");
   if (a.anonymous) return json({ message: "Requires authentication" }, 401);
   if (!a.ok) return json({ message: "Not Found" }, 404);
   const m = (await searchStub(env).manifest(name)) as Manifest | null;
   return json({
-    repository: `${OWNER}/${name}`,
+    repository: fullOf(name),
     indexed: m?.indexed ?? null,
     updated_at: m ? new Date(m.updatedAt).toISOString() : null,
     segments: m?.segments.length ?? 0,

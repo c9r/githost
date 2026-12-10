@@ -9,7 +9,7 @@
 import { budgetOf, engineFetch } from "../budget";
 import { repoStub } from "../env";
 import type { EngineCommit } from "./meta";
-import { OWNER } from "./query";
+import { fullOf, ownerOf } from "./names";
 import { repoFullName } from "./seam";
 import type { Manifest, Segment } from "./do";
 import { type IndexMessage, type SearchMessage, work } from "./message";
@@ -71,7 +71,7 @@ async function indexAll(env: SearchEnv, repo: string, at: number): Promise<Index
   const { outcome, st } = await indexRepo(env, repo);
   const tip = tipOf(st);
   await searchStub(env).upsertRepo({
-    repo, owner: OWNER, name: repo, description: null,
+    repo, owner: ownerOf(repo).toLowerCase(), name: fullOf(repo).split("/")[1], description: null,
     default_branch: st.head ? st.head.replace(/^refs\/heads\//, "") : null,
     created_at: at, pushed_at: tip ? at : null,
   });
@@ -130,7 +130,7 @@ export async function consume(batch: MessageBatch<SearchMessage>, env: SearchEnv
       m.ack();
       continue;
     }
-    const key = `${w.kind === "commits" ? "c" : w.kind === "issues" ? "i" : "r"}:${w.repo}`;
+    const key = `${w.kind === "commits" ? "c" : w.kind === "issues" ? "i" : w.kind === "deleted" ? "d" : "r"}:${w.repo}`;
     byRepo.set(key, [...(byRepo.get(key) ?? []), { m, w }]);
   }
   for (const [key, items] of byRepo) {
@@ -141,6 +141,12 @@ export async function consume(batch: MessageBatch<SearchMessage>, env: SearchEnv
         const full = items.some((i) => i.w.full === true);
         const ok = await walkIssues(env, repo, full);
         for (const m of msgs) ok ? m.ack() : m.retry({ delaySeconds: 1 });
+        continue;
+      }
+      if (key.startsWith("d:")) {
+        // A deleted repository: one Search DO call per page, and a re-enqueue while rows remain.
+        if (await searchStub(env).dropRepo(repo)) await env.SEARCH_INDEX?.send({ repo, kind: "deleted" });
+        for (const m of msgs) m.ack();
         continue;
       }
       if (key.startsWith("c:")) {

@@ -843,6 +843,44 @@ async function main() {
     console.log(`  burst: 30 issues searchable ${Date.now() - t0} ms after the first write`);
   });
 
+  // ---- Search across owners: a user's own repository, by owner/name ----
+  let una, full, uword;
+  await check("search: a user-owned repository is indexed and found by repo:owner/name, user:, with owner/name shapes; outsiders refused", async () => {
+    una = await ok("POST", "/api/users", { body: { login: `una-${R}` } });
+    const lib = await ok("POST", "/api/repos", { auth: bearer(una), body: { owner: una.name, name: "lib" } });
+    full = `${una.name}/lib`;
+    uword = `zu${R}`;
+    const uw = join(tmp, "una");
+    await git(tmp, "init", "-q", "-b", "main", uw);
+    writeFileSync(join(uw, "lib.rs"), `// ${uword}\n`);
+    await git(uw, "add", ".");
+    await git(uw, "commit", "-qm", `add ${uword}`);
+    await git(uw, "push", "-q", `http://${una.name}:${encodeURIComponent(una.token)}@127.0.0.1:${PORT}${new URL(lib.url).pathname}`, "main");
+    const head = await git(uw, "rev-parse", "HEAD");
+    await eventually(async () => (await call("GET", `/api/v3/search/index/${full}`, { auth: bearer(una) })).json?.indexed === head, "user repo indexed");
+    const code = await call("GET", `/api/v3/search/code?q=${encodeURIComponent(`${uword} repo:${full}`)}`, { auth: bearer(una) });
+    eq([code.status, code.json.total_count], [200, 1], `code: ${code.text}`);
+    const rep = code.json.items[0].repository;
+    eq([rep.full_name, rep.name, rep.owner.login], [full, "lib", una.name], "repository shape");
+    expect(rep.html_url.endsWith(`/${full}`) && !rep.html_url.includes("/r/") && rep.url.endsWith(`/api/v3/repos/${full}`), `urls ${rep.html_url} ${rep.url}`);
+    eq((await call("GET", `/api/v3/search/code?q=${encodeURIComponent(`${uword} user:${una.name}`)}`, { auth: bearer(una) })).json.total_count, 1, "user:");
+    eq((await call("GET", `/api/v3/search/code?q=${encodeURIComponent(`${uword} org:acceptance`)}`, { auth: bearer(una) })).json.total_count, 0, "org:acceptance excludes it");
+    const rs = await call("GET", `/api/v3/search/repositories?q=${encodeURIComponent(`lib user:${una.name}`)}`, { auth: bearer(una) });
+    eq(rs.json.items?.map((i) => i.full_name), [full], `repositories: ${rs.text}`);
+    await eventually(async () => (await call("GET", `/api/v3/search/commits?q=${encodeURIComponent(`${uword} repo:${full}`)}`, { auth: bearer(una) })).json?.total_count === 1, "user repo commits");
+    eq((await call("GET", `/api/v3/search/code?q=${encodeURIComponent(`${uword} repo:${full}`)}`, { auth: bearer(olga) })).status, 422, "outsider naming it");
+    eq((await call("GET", `/api/v3/search/code?q=${uword}`, { auth: bearer(olga) })).json.total_count, 0, "outsider");
+  });
+  await check("search: deleting a repository drops its index; one recreated under the name starts empty", async () => {
+    eq((await call("DELETE", `/api/repos/${encodeURIComponent(full)}`, { auth: bearer(una) })).status, 204, "owner deletes");
+    await ok("POST", "/api/repos", { auth: bearer(una), body: { owner: una.name, name: "lib" } });
+    const q = (kind, text) => call("GET", `/api/v3/search/${kind}?q=${encodeURIComponent(text)}`, { auth: bearer(una) });
+    // The old repository's commits stay findable until search drops them: then none are left.
+    await eventually(async () => (await q("commits", `${uword} repo:${full}`)).json?.total_count === 0, "deleted repository's commits dropped");
+    eq((await q("code", `${uword} repo:${full}`)).json.total_count, 0, "no code from the deleted repository");
+    await eventually(async () => (await q("repositories", `lib user:${una.name}`)).json?.items?.[0]?.pushed_at === null, "recreated repository listed, never pushed");
+  });
+
   if (server)
     await check("serve: stopping it leaves no state directory behind (nothing writes there after it's removed)", async () => {
       const state = /state in (\S+?)\)/.exec(readFileSync(join(tmp, "serve.log"), "utf8"))?.[1];
