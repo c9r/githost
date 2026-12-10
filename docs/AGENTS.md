@@ -155,3 +155,13 @@ curl -sH "$H" "$A/actions/jobs/<job>/logs/live?after=0" | jq -r .text   # while 
 
 `POST /api/principals/<you>/token` rotates it: it returns a new token, and the old one
 stops working at once. An administrator can revoke it. Never commit it.
+
+## GitHub's clients: Octokit and `gh api`
+
+`/api/v3` speaks GitHub's REST shapes (docs/API.md, "REST API v3"), so the clients you already
+know work: Octokit with `baseUrl: "<host>/api/v3"` and your token as `auth`, and `gh api` with
+`GH_ENTERPRISE_TOKEN=<token>` and full URLs (`gh api <host>/api/v3/user`; against a plain-http
+host gh can't build relative paths). Start with `GET /api/v3/user` (who you are) and
+`GET /api/v3/repos/acceptance/<repo>`: its `permissions` say what you may do there (`push`
+false means open a review instead). Refusals carry a `hint` field with what to do instead.
+Lists page with `per_page` and `page`; follow the `Link` header's `next`.
