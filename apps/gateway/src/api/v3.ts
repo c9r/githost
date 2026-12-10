@@ -133,6 +133,7 @@ export function refusal(d: Extract<Decision, { ok: false }>): Response {
 const searchRoutes: Route[] = [
   { method: "GET", pattern: "/search/code", action: "public", handler: (c) => searchApi(c.req, c.env as SearchEnv, c.url) },
   { method: "GET", pattern: "/search/index/:repo", action: "public", handler: (c) => searchApi(c.req, c.env as SearchEnv, c.url) },
+  { method: "GET", pattern: "/search/index/:owner/:name", action: "public", handler: (c) => searchApi(c.req, c.env as SearchEnv, c.url) },
   ...["repositories", "commits", "issues"].map((k): Route => ({ method: "GET", pattern: `/search/${k}`, action: "public", handler: (c) => searchApi(c.req, c.env as SearchEnv, c.url) })),
   { method: "POST", pattern: "/search/reindex", action: "public", handler: (c) => searchApi(c.req, c.env as SearchEnv, c.url) },
 ];

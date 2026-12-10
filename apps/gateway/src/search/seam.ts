@@ -9,6 +9,7 @@ import { readableRepos } from "../auth/readable";
 import type { Env } from "../env";
 import type { Principal } from "../registry";
 import type { Search } from "./do";
+import { handleOf } from "./names";
 import type { SearchMessage } from "./message";
 
 export type { IndexMessage, SearchMessage } from "./message";
@@ -49,7 +50,7 @@ export const repoFullName = (handle: string): string => parseRepo(handle)?.full 
  */
 export async function readableNames(env: Env, req: Request, limit: number, action: Action, after = ""): Promise<{ anonymous: boolean; names: string[] }> {
   const page = await readableRepos(env, req, { action, after, limit });
-  return { anonymous: page.subject.type === "Anonymous", names: page.repos.map((r) => r.full_name.slice(ACCEPTANCE_ORG.length + 1)) };
+  return { anonymous: page.subject.type === "Anonymous", names: page.repos.map((r) => handleOf(r.full_name)) };
 }
 
 /** authorizeAll() for the handles that parse; null for the ones that don't (another owner's, malformed). */

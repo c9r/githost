@@ -6,12 +6,12 @@
 // A push or creation asks to index the repository's current state; an issue event asks to
 // walk its changed issues. A message only says which repository and which kind of work.
 import { SEARCH_EVENT_TYPES } from "../issues/search";
-import { OWNER } from "./query";
+import { handleOf } from "./names";
 
 export interface IndexMessage {
   repo: string;
   /** Absent: index code and the repository row, then walk commits. "commits": continue the walk. "issues": index changed issues and pull requests. */
-  kind?: "commits" | "issues";
+  kind?: "commits" | "issues" | "deleted";
   /** With kind "issues": rebuild every document (a reindex), not only what changed. */
   full?: boolean;
   /** When the push or creation happened (ms), for the repository's pushed_at/created_at. */
@@ -38,7 +38,7 @@ export function work(body: unknown): IndexMessage | null {
   const repo = handleOf(ev.repo.full_name);
   const at = ev.at ? Date.parse(ev.at) || undefined : undefined;
   if (SEARCH_EVENT_TYPES.includes(ev.type)) return { repo, kind: "issues" };
-  if (ev.type === "repository") return ev.action === "created" ? { repo, at } : null;
+  if (ev.type === "repository") return ev.action === "created" ? { repo, at } : ev.action === "deleted" ? { repo, kind: "deleted" } : null;
   if (ev.type !== "push") return null;
   const ref = ev.payload?.ref;
   if (typeof ref !== "string" || !ref.startsWith("refs/heads/")) return null;
@@ -54,8 +54,3 @@ export function target(body: unknown): string | null {
   return work(body)?.repo ?? null;
 }
 
-/** Today's repository handles: `<name>` for acceptance's, `owner/name` otherwise. */
-function handleOf(full: string): string {
-  const slash = full.indexOf("/");
-  return slash >= 0 && full.slice(0, slash).toLowerCase() === OWNER ? full.slice(slash + 1) : full;
-}
