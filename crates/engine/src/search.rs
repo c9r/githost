@@ -12,7 +12,7 @@
 //! - `POST /repos/<repo>/search/index`  [`IndexReq`] → [`IndexRes`]
 //! - `POST /repos/<repo>/search/query`  see [`crate::search_query`]
 //!
-//! Segment format, version 1, little-endian:
+//! Segment format, version 2 (version 1 differs only in u32 dictionary offsets), little-endian:
 //! ```text
 //! header (64 bytes): magic "GHSEG\0\0\0", u32 version, u32 docs, u32 deleted, u32 trigrams,
 //!                    u64 docs_off, u64 content_off, u64 dict_off, u64 post_off, u64 end
@@ -20,14 +20,16 @@
 //!           (relative to content_off), u32 content length; then per deleted path: u32 len, path
 //! content:  the text documents' bytes, concatenated
 //! dict:     per trigram, ascending: u32 trigram (3 ASCII-lowercased bytes, big-endian in the
-//!           low 24 bits), u32 offset of its postings relative to post_off
+//!           low 24 bits), u64 offset of its postings relative to post_off
 //! postings: per trigram, ascending doc ids as delta varints (first delta from 0)
 //! ```
-//! Positions aren't stored: candidates are verified against content.
+//! Positions aren't stored: candidates are verified against content. Segments are written
+//! and merged in bounded memory ([`SegmentWriter`], [`merge_to`]) and read through mmap.
 
-use std::collections::{HashMap, HashSet};
-use std::io::Read;
-use std::path::PathBuf;
+use std::collections::{BinaryHeap, HashMap, HashSet};
+use std::fs::File;
+use std::io::{BufReader, BufWriter, Read, Write};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -36,7 +38,7 @@ use gix::objs::{FindExt, FindHeader};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::{Cfg, PART, Res, ensure_packs, odb};
+use super::{Cfg, Res, ensure_packs, odb};
 
 pub const MAX_SEGMENTS: usize = 8;
 /// Blobs larger than this are listed by path only.
@@ -46,10 +48,16 @@ const SNIFF: usize = 8 << 10;
 /// Average line length above which a file counts as minified (path only).
 const MAX_AVG_LINE: usize = 4096;
 const MAGIC: &[u8; 8] = b"GHSEG\0\0\0";
-const VERSION: u32 = 1;
+/// Version 2: dictionary entries carry u64 postings offsets (v1: u32). Both are read.
+const VERSION: u32 = 2;
 const HEADER: usize = 64;
+/// (trigram, doc) pairs held in memory while building; past this they're sorted and spilled
+/// to a run file (32 MiB of pairs), and the runs are merged when the segment is finished.
+pub const RUN_PAIRS: usize = 4 << 20;
+const IO_BUF: usize = 256 << 10;
 
-/// A document to write into a segment.
+/// A document to write into a segment (tests).
+#[cfg(test)]
 pub struct DocIn {
     pub path: String,
     pub oid: ObjectId,
@@ -66,12 +74,33 @@ pub struct DocMeta {
     len: usize,
 }
 
-/// A parsed segment, held in memory.
+/// A segment's bytes: mapped from its file (the engine) or owned (tests).
+enum Bytes {
+    Map(memmap2::Mmap),
+    #[cfg(test)]
+    Mem(Vec<u8>),
+}
+
+impl std::ops::Deref for Bytes {
+    type Target = [u8];
+    fn deref(&self) -> &[u8] {
+        match self {
+            Bytes::Map(m) => m,
+            #[cfg(test)]
+            Bytes::Mem(v) => v,
+        }
+    }
+}
+
+/// A parsed segment. Content, dictionary and postings stay in the file (mmapped, paged in on
+/// demand); only the docs table is decoded into memory.
 pub struct Segment {
-    data: Vec<u8>,
+    data: Bytes,
     pub docs: Vec<DocMeta>,
     pub deleted: Vec<String>,
     ntri: usize,
+    /// Bytes per dictionary entry: 8 (v1) or 12 (v2).
+    entry: usize,
     dict_off: usize,
     post_off: usize,
     end: usize,
@@ -90,101 +119,272 @@ pub fn trigram(w: &[u8]) -> u32 {
     (w[0].to_ascii_lowercase() as u32) << 16 | (w[1].to_ascii_lowercase() as u32) << 8 | w[2].to_ascii_lowercase() as u32
 }
 
-fn put_varint(out: &mut Vec<u8>, mut v: u32) {
+fn put_varint(out: &mut impl Write, mut v: u32) -> std::io::Result<usize> {
+    let mut b = [0u8; 5];
+    let mut n = 0;
     while v >= 0x80 {
-        out.push(v as u8 | 0x80);
+        b[n] = v as u8 | 0x80;
         v >>= 7;
+        n += 1;
     }
-    out.push(v as u8);
+    b[n] = v as u8;
+    out.write_all(&b[..=n])?;
+    Ok(n + 1)
 }
 
-/// Serialize a segment. Documents keep their order (their ids are their positions).
-pub fn write_segment(docs: &[DocIn], deleted: &[String]) -> Vec<u8> {
-    // (trigram << 32 | doc) for every distinct trigram of every text doc, sorted: the postings.
-    let mut pairs: Vec<u64> = Vec::new();
-    let mut tris: Vec<u32> = Vec::new();
-    for (id, d) in docs.iter().enumerate() {
-        let Some(t) = &d.text else { continue };
-        tris.clear();
-        tris.extend(t.windows(3).map(trigram));
-        tris.sort_unstable();
-        tris.dedup();
-        pairs.extend(tris.iter().map(|&t| (t as u64) << 32 | id as u64));
-    }
-    pairs.sort_unstable();
+/// Streams the dictionary and postings: (trigram, doc) in ascending order.
+struct PostingsOut {
+    dict: BufWriter<File>,
+    post: BufWriter<File>,
+    post_len: u64,
+    ntri: u32,
+    cur: Option<u32>,
+    prev: u32,
+}
 
-    let mut meta = Vec::new();
-    let mut content_len = 0usize;
+impl PostingsOut {
+    fn push(&mut self, tri: u32, doc: u32) -> std::io::Result<()> {
+        if self.cur != Some(tri) {
+            self.cur = Some(tri);
+            self.prev = 0;
+            self.ntri += 1;
+            self.dict.write_all(&tri.to_le_bytes())?;
+            self.dict.write_all(&self.post_len.to_le_bytes())?;
+        }
+        self.post_len += put_varint(&mut self.post, doc - self.prev)? as u64;
+        self.prev = doc;
+        Ok(())
+    }
+}
+
+/// Writes a segment in bounded memory: docs and content go to scratch files as they're added,
+/// (trigram, doc) pairs are sorted in runs of at most [`RUN_PAIRS`] and spilled, and
+/// [`finish`](Self::finish) merges the runs into the postings and assembles the file.
+pub struct SegmentWriter {
+    dir: PathBuf,
+    meta: BufWriter<File>,
+    content: BufWriter<File>,
+    content_len: u64,
+    docs: u32,
+    deleted: Vec<String>,
+    pairs: Vec<u64>,
+    runs: Vec<PathBuf>,
+    tris: Vec<u32>,
+    run_pairs: usize,
+}
+
+impl Drop for SegmentWriter {
+    fn drop(&mut self) {
+        std::fs::remove_dir_all(&self.dir).ok();
+    }
+}
+
+impl SegmentWriter {
+    /// A writer whose scratch files live in a new directory under `scratch`.
+    pub fn new(scratch: &Path) -> Res<SegmentWriter> {
+        Self::with_runs(scratch, RUN_PAIRS)
+    }
+
+    pub fn with_runs(scratch: &Path, run_pairs: usize) -> Res<SegmentWriter> {
+        let dir = scratch.join(format!("segw-{}", super::unique_id()));
+        std::fs::create_dir_all(&dir)?;
+        let f = |n: &str| -> Res<BufWriter<File>> { Ok(BufWriter::with_capacity(IO_BUF, File::create(dir.join(n))?)) };
+        Ok(SegmentWriter {
+            meta: f("meta")?,
+            content: f("content")?,
+            dir,
+            content_len: 0,
+            docs: 0,
+            deleted: Vec::new(),
+            pairs: Vec::new(),
+            runs: Vec::new(),
+            tris: Vec::new(),
+            run_pairs: run_pairs.max(1),
+        })
+    }
+
+    /// Append a document (its id is the count so far) without indexing its trigrams.
+    fn add_raw(&mut self, path: &str, oid: &gix::oid, text: Option<&[u8]>) -> Res<u32> {
+        let id = self.docs;
+        self.docs += 1;
+        let m = &mut self.meta;
+        m.write_all(&(path.len() as u32).to_le_bytes())?;
+        m.write_all(path.as_bytes())?;
+        m.write_all(oid.as_bytes())?;
+        m.write_all(&[text.is_some() as u8])?;
+        m.write_all(&self.content_len.to_le_bytes())?;
+        let len = text.map_or(0, <[u8]>::len);
+        m.write_all(&(len as u32).to_le_bytes())?;
+        if let Some(t) = text {
+            self.content.write_all(t)?;
+            self.content_len += len as u64;
+        }
+        Ok(id)
+    }
+
+    /// Append a document and index its trigrams.
+    pub fn add(&mut self, path: &str, oid: &gix::oid, text: Option<&[u8]>) -> Res<u32> {
+        let id = self.add_raw(path, oid, text)?;
+        if let Some(t) = text {
+            self.tris.clear();
+            self.tris.extend(t.windows(3).map(trigram));
+            self.tris.sort_unstable();
+            self.tris.dedup();
+            self.pairs.extend(self.tris.iter().map(|&t| (t as u64) << 32 | id as u64));
+            if self.pairs.len() >= self.run_pairs {
+                self.spill()?;
+            }
+        }
+        Ok(id)
+    }
+
+    pub fn delete(&mut self, path: &str) {
+        self.deleted.push(path.to_owned());
+    }
+
+    fn spill(&mut self) -> Res<()> {
+        self.pairs.sort_unstable();
+        let path = self.dir.join(format!("run-{}", self.runs.len()));
+        let mut w = BufWriter::with_capacity(IO_BUF, File::create(&path)?);
+        for p in &self.pairs {
+            w.write_all(&p.to_le_bytes())?;
+        }
+        w.flush()?;
+        self.pairs.clear();
+        self.runs.push(path);
+        Ok(())
+    }
+
+    fn postings_out(&self) -> Res<PostingsOut> {
+        let f = |n: &str| -> Res<BufWriter<File>> { Ok(BufWriter::with_capacity(IO_BUF, File::create(self.dir.join(n))?)) };
+        Ok(PostingsOut { dict: f("dict")?, post: f("post")?, post_len: 0, ntri: 0, cur: None, prev: 0 })
+    }
+
+    /// Finish with the postings of the trigrams indexed by [`add`](Self::add); write the
+    /// segment to `out`, returning its size.
+    pub fn finish(mut self, out: &Path) -> Res<u64> {
+        let mut po = self.postings_out()?;
+        if self.runs.is_empty() {
+            self.pairs.sort_unstable();
+            for &p in &self.pairs {
+                po.push((p >> 32) as u32, p as u32)?;
+            }
+        } else {
+            if !self.pairs.is_empty() {
+                self.spill()?;
+            }
+            self.pairs = Vec::new();
+            // k-way merge of the sorted runs.
+            let mut readers: Vec<BufReader<File>> =
+                self.runs.iter().map(|p| Ok(BufReader::with_capacity(64 << 10, File::open(p)?))).collect::<Res<_>>()?;
+            let next = |r: &mut BufReader<File>| -> Res<Option<u64>> {
+                let mut b = [0u8; 8];
+                match r.read_exact(&mut b) {
+                    Ok(()) => Ok(Some(u64::from_le_bytes(b))),
+                    Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => Ok(None),
+                    Err(e) => Err(e.into()),
+                }
+            };
+            let mut heap = BinaryHeap::new();
+            for (i, r) in readers.iter_mut().enumerate() {
+                if let Some(v) = next(r)? {
+                    heap.push(std::cmp::Reverse((v, i)));
+                }
+            }
+            while let Some(std::cmp::Reverse((v, i))) = heap.pop() {
+                po.push((v >> 32) as u32, v as u32)?;
+                if let Some(n) = next(&mut readers[i])? {
+                    heap.push(std::cmp::Reverse((n, i)));
+                }
+            }
+        }
+        self.assemble(po, out)
+    }
+
+    /// Concatenate header, docs table, content, dictionary and postings into `out`.
+    fn assemble(mut self, mut po: PostingsOut, out: &Path) -> Res<u64> {
+        let deleted = std::mem::take(&mut self.deleted);
+        for p in &deleted {
+            self.meta.write_all(&(p.len() as u32).to_le_bytes())?;
+            self.meta.write_all(p.as_bytes())?;
+        }
+        self.meta.flush()?;
+        self.content.flush()?;
+        po.dict.flush()?;
+        po.post.flush()?;
+        let len = |n: &str| -> Res<u64> { Ok(std::fs::metadata(self.dir.join(n))?.len()) };
+        let docs_off = HEADER as u64;
+        let content_off = docs_off + len("meta")?;
+        let dict_off = content_off + self.content_len;
+        let post_off = dict_off + len("dict")?;
+        let end = post_off + po.post_len;
+        let tmp = out.with_extension(format!("part-{}", super::unique_id()));
+        let mut w = BufWriter::with_capacity(IO_BUF, File::create(&tmp)?);
+        w.write_all(MAGIC)?;
+        for v in [VERSION, self.docs, deleted.len() as u32, po.ntri] {
+            w.write_all(&v.to_le_bytes())?;
+        }
+        for v in [docs_off, content_off, dict_off, post_off, end] {
+            w.write_all(&v.to_le_bytes())?;
+        }
+        for n in ["meta", "content", "dict", "post"] {
+            std::io::copy(&mut File::open(self.dir.join(n))?, &mut w)?;
+        }
+        w.flush()?;
+        drop(w);
+        std::fs::rename(&tmp, out)?;
+        Ok(end)
+    }
+}
+
+/// Serialize a segment in memory (tests). Documents keep their order.
+#[cfg(test)]
+pub fn write_segment(docs: &[DocIn], deleted: &[String]) -> Vec<u8> {
+    let scratch = std::env::temp_dir();
+    let mut w = SegmentWriter::new(&scratch).expect("segment writer");
     for d in docs {
-        meta.extend_from_slice(&(d.path.len() as u32).to_le_bytes());
-        meta.extend_from_slice(d.path.as_bytes());
-        meta.extend_from_slice(d.oid.as_bytes());
-        meta.push(d.text.is_some() as u8);
-        let len = d.text.as_ref().map_or(0, Vec::len);
-        meta.extend_from_slice(&(content_len as u64).to_le_bytes());
-        meta.extend_from_slice(&(len as u32).to_le_bytes());
-        content_len += len;
+        w.add(&d.path, &d.oid, d.text.as_deref()).expect("add");
     }
     for p in deleted {
-        meta.extend_from_slice(&(p.len() as u32).to_le_bytes());
-        meta.extend_from_slice(p.as_bytes());
+        w.delete(p);
     }
-    let mut dict = Vec::new();
-    let mut post = Vec::new();
-    let mut i = 0;
-    let mut ntri = 0u32;
-    while i < pairs.len() {
-        let t = (pairs[i] >> 32) as u32;
-        dict.extend_from_slice(&t.to_le_bytes());
-        dict.extend_from_slice(&(post.len() as u32).to_le_bytes());
-        ntri += 1;
-        let mut prev = 0u32;
-        while i < pairs.len() && (pairs[i] >> 32) as u32 == t {
-            let doc = pairs[i] as u32;
-            put_varint(&mut post, doc - prev);
-            prev = doc;
-            i += 1;
-        }
-    }
-    let docs_off = HEADER;
-    let content_off = docs_off + meta.len();
-    let dict_off = content_off + content_len;
-    let post_off = dict_off + dict.len();
-    let end = post_off + post.len();
-    let mut out = Vec::with_capacity(end);
-    out.extend_from_slice(MAGIC);
-    for v in [VERSION, docs.len() as u32, deleted.len() as u32, ntri] {
-        out.extend_from_slice(&v.to_le_bytes());
-    }
-    for v in [docs_off, content_off, dict_off, post_off, end] {
-        out.extend_from_slice(&(v as u64).to_le_bytes());
-    }
-    out.extend_from_slice(&meta);
-    for d in docs {
-        if let Some(t) = &d.text {
-            out.extend_from_slice(t);
-        }
-    }
-    out.extend_from_slice(&dict);
-    out.extend_from_slice(&post);
-    out
+    let out = scratch.join(format!("seg-{}.seg", super::unique_id()));
+    w.finish(&out).expect("finish");
+    let data = std::fs::read(&out).expect("read segment");
+    std::fs::remove_file(&out).ok();
+    data
 }
 
 impl Segment {
+    /// Map the segment file at `path`.
+    pub fn open(path: &Path) -> Res<Segment> {
+        let f = File::open(path)?;
+        // SAFETY: segment files are written once (renamed into place) and never modified.
+        let m = unsafe { memmap2::Mmap::map(&f)? };
+        Self::from_bytes(Bytes::Map(m))
+    }
+
+    #[cfg(test)]
     pub fn parse(data: Vec<u8>) -> Res<Segment> {
+        Self::from_bytes(Bytes::Mem(data))
+    }
+
+    fn from_bytes(data: Bytes) -> Res<Segment> {
         if data.len() < HEADER || &data[..8] != MAGIC {
             return Err("not a search segment".into());
         }
-        if u32_at(&data, 8)? != VERSION {
-            return Err("unsupported search segment version".into());
-        }
+        let entry = match u32_at(&data, 8)? {
+            1 => 8,
+            2 => 12,
+            _ => return Err("unsupported search segment version".into()),
+        };
         let (ndocs, ndel, ntri) = (u32_at(&data, 12)? as usize, u32_at(&data, 16)? as usize, u32_at(&data, 20)? as usize);
         let (docs_off, content_off, dict_off, post_off, end) =
             (u64_at(&data, 24)?, u64_at(&data, 32)?, u64_at(&data, 40)?, u64_at(&data, 48)?, u64_at(&data, 56)?);
         if end != data.len() || !(docs_off <= content_off && content_off <= dict_off && dict_off <= post_off && post_off <= end) {
             return Err("corrupt search segment".into());
         }
-        if dict_off + ntri * 8 != post_off {
+        if dict_off + ntri * entry != post_off {
             return Err("corrupt search segment dictionary".into());
         }
         let mut at = docs_off;
@@ -211,7 +411,7 @@ impl Segment {
         for _ in 0..ndel {
             deleted.push(path(&mut at)?);
         }
-        Ok(Segment { data, docs, deleted, ntri, dict_off, post_off, end })
+        Ok(Segment { data, docs, deleted, ntri, entry, dict_off, post_off, end })
     }
 
     pub fn bytes(&self) -> usize {
@@ -223,30 +423,25 @@ impl Segment {
         &self.data[d.start..d.start + d.len]
     }
 
-    /// The doc ids containing trigram `t` (ASCII-lowercased), ascending.
-    pub fn postings(&self, t: u32) -> impl Iterator<Item = u32> + '_ {
-        let dict = &self.data[self.dict_off..self.post_off];
-        let (mut lo, mut hi) = (0usize, self.ntri);
-        let mut found = None;
-        while lo < hi {
-            let mid = (lo + hi) / 2;
-            let k = u32::from_le_bytes(dict[mid * 8..mid * 8 + 4].try_into().unwrap());
-            match k.cmp(&t) {
-                std::cmp::Ordering::Less => lo = mid + 1,
-                std::cmp::Ordering::Greater => hi = mid,
-                std::cmp::Ordering::Equal => {
-                    found = Some(mid);
-                    break;
-                }
+    /// Dictionary entry `i`: its trigram and the byte range of its postings.
+    fn entry_at(&self, i: usize) -> (u32, std::ops::Range<usize>) {
+        let e = self.dict_off + i * self.entry;
+        let d = &self.data;
+        let tri = u32::from_le_bytes(d[e..e + 4].try_into().unwrap());
+        let off = |e: usize| -> usize {
+            if self.entry == 8 {
+                u32::from_le_bytes(d[e + 4..e + 8].try_into().unwrap()) as usize
+            } else {
+                u64::from_le_bytes(d[e + 4..e + 12].try_into().unwrap()) as usize
             }
-        }
-        let range = found.map(|i| {
-            let off = |i: usize| u32::from_le_bytes(dict[i * 8 + 4..i * 8 + 8].try_into().unwrap()) as usize;
-            let start = self.post_off + off(i);
-            let end = if i + 1 < self.ntri { self.post_off + off(i + 1) } else { self.end };
-            start..end
-        });
-        let mut p = &self.data[range.unwrap_or(0..0)];
+        };
+        let start = self.post_off + off(e);
+        let end = if i + 1 < self.ntri { self.post_off + off(e + self.entry) } else { self.end };
+        (tri, start..end)
+    }
+
+    fn decode(&self, range: std::ops::Range<usize>) -> impl Iterator<Item = u32> + '_ {
+        let mut p = &self.data[range];
         let mut prev = 0u32;
         std::iter::from_fn(move || {
             if p.is_empty() {
@@ -264,6 +459,30 @@ impl Segment {
             prev += v;
             Some(prev)
         })
+    }
+
+    /// The doc ids containing trigram `t` (ASCII-lowercased), ascending.
+    pub fn postings(&self, t: u32) -> impl Iterator<Item = u32> + '_ {
+        let (mut lo, mut hi) = (0usize, self.ntri);
+        let mut found = None;
+        while lo < hi {
+            let mid = (lo + hi) / 2;
+            let (k, r) = self.entry_at(mid);
+            match k.cmp(&t) {
+                std::cmp::Ordering::Less => lo = mid + 1,
+                std::cmp::Ordering::Greater => hi = mid,
+                std::cmp::Ordering::Equal => {
+                    found = Some(r);
+                    break;
+                }
+            }
+        }
+        self.decode(found.unwrap_or(0..0))
+    }
+
+    /// Every (trigram, postings range), ascending by trigram.
+    fn dictionary(&self) -> impl Iterator<Item = (u32, std::ops::Range<usize>)> + '_ {
+        (0..self.ntri).map(|i| self.entry_at(i))
     }
 }
 
@@ -386,9 +605,9 @@ fn commit_tree(db: &gix::odb::Handle, id: ObjectId, buf: &mut Vec<u8>) -> Res<Ob
     }
 }
 
-/// Documents and deleted paths of the change from commit `base` (`None`: nothing) to `target`.
-/// Returns (docs, deleted, skipped: docs listed by path only).
-pub fn changes(db: &gix::odb::Handle, base: Option<ObjectId>, target: ObjectId) -> Res<(Vec<DocIn>, Vec<String>, usize)> {
+/// Paths added or changed (with their blob ids) and deleted from commit `base` (`None`:
+/// nothing) to `target`, each sorted. Only tree objects are read.
+pub fn changes(db: &gix::odb::Handle, base: Option<ObjectId>, target: ObjectId) -> Res<(Vec<(String, ObjectId)>, Vec<String>)> {
     let mut buf = Vec::new();
     let a = base.map(|b| commit_tree(db, b, &mut buf)).transpose()?;
     let b = commit_tree(db, target, &mut buf)?;
@@ -398,47 +617,124 @@ pub fn changes(db: &gix::odb::Handle, base: Option<ObjectId>, target: ObjectId) 
     added.sort();
     deleted.sort();
     deleted.dedup();
-    let mut skipped = 0;
-    let mut docs = Vec::with_capacity(added.len());
-    for (path, oid) in added {
-        let size = db.try_header(&oid)?.ok_or_else(|| format!("missing blob {oid}"))?.size;
+    Ok((added, deleted))
+}
+
+/// What a build wrote.
+#[derive(Debug, Default)]
+pub struct Built {
+    pub docs: usize,
+    pub skipped: usize,
+    pub deleted: usize,
+    pub bytes: u64,
+}
+
+/// Write the segment of the change from `base` to `target` to `out`, one blob at a time:
+/// memory holds one blob (≤ 1 MiB), the path list and at most [`RUN_PAIRS`] pairs.
+pub fn build(db: &gix::odb::Handle, base: Option<ObjectId>, target: ObjectId, scratch: &Path, out: &Path) -> Res<Built> {
+    let (added, deleted) = changes(db, base, target)?;
+    let mut w = SegmentWriter::new(scratch)?;
+    let mut buf = Vec::new();
+    let mut b = Built { docs: added.len(), deleted: deleted.len(), ..Default::default() };
+    for (path, oid) in &added {
+        let size = db.try_header(oid)?.ok_or_else(|| format!("missing blob {oid}"))?.size;
         let mut text = None;
         if size <= MAX_TEXT {
-            let data = db.find_blob(&oid, &mut buf)?.data;
+            let data = db.find_blob(oid, &mut buf)?.data;
             if is_text(data) {
-                text = Some(data.to_vec());
+                text = Some(data);
             }
         }
         if text.is_none() {
-            skipped += 1;
+            b.skipped += 1;
         }
-        docs.push(DocIn { path, oid, text });
+        w.add(path, oid, text)?;
     }
-    Ok((docs, deleted, skipped))
+    for p in &deleted {
+        w.delete(p);
+    }
+    b.bytes = w.finish(out)?;
+    Ok(b)
 }
 
-/// Merge segments (oldest first) into one: the newest version of each path, docs that a
+/// Merge segments (oldest first) into one at `out`: the newest version of each path, docs a
 /// deletion hides dropped. Deleted paths are kept only when `keep_deleted` (older segments
-/// remain below the merged one).
-pub fn merge(segs: &[Arc<Segment>], keep_deleted: bool) -> Vec<u8> {
+/// remain below the merged one). Postings are merged, not rebuilt: each input's doc ids are
+/// remapped (inputs keep their order, so the remapped lists stay ascending) and content is
+/// copied through, so memory holds the doc tables and one dictionary cursor per input.
+pub fn merge_to(segs: &[Arc<Segment>], keep_deleted: bool, scratch: &Path, out: &Path) -> Res<u64> {
+    // Survivors, newest first.
     let mut seen: HashSet<&str> = HashSet::new();
-    let mut docs: Vec<DocIn> = Vec::new();
-    let mut deleted: Vec<String> = Vec::new();
-    for s in segs.iter().rev() {
-        for (i, d) in s.docs.iter().enumerate() {
-            if seen.insert(d.path.as_str()) {
-                docs.push(DocIn { path: d.path.clone(), oid: d.oid, text: d.text.then(|| s.content(i).to_vec()) });
-            }
-        }
+    let mut keep: Vec<Vec<bool>> = vec![Vec::new(); segs.len()];
+    let mut deleted: Vec<&str> = Vec::new();
+    for (si, s) in segs.iter().enumerate().rev() {
+        keep[si] = s.docs.iter().map(|d| seen.insert(d.path.as_str())).collect();
         for p in &s.deleted {
             if seen.insert(p.as_str()) && keep_deleted {
-                deleted.push(p.clone());
+                deleted.push(p);
             }
         }
     }
-    docs.sort_by(|a, b| a.path.cmp(&b.path));
-    deleted.sort();
-    write_segment(&docs, &deleted)
+    let mut w = SegmentWriter::new(scratch)?;
+    let mut remap: Vec<Vec<u32>> = Vec::with_capacity(segs.len());
+    for (si, s) in segs.iter().enumerate() {
+        let mut m = vec![u32::MAX; s.docs.len()];
+        for (di, d) in s.docs.iter().enumerate() {
+            if keep[si][di] {
+                m[di] = w.add_raw(&d.path, &d.oid, d.text.then(|| s.content(di)))?;
+            }
+        }
+        remap.push(m);
+    }
+    deleted.sort_unstable();
+    for p in deleted {
+        w.delete(p);
+    }
+    let mut po = w.postings_out()?;
+    let mut dicts: Vec<_> = segs.iter().map(|s| s.dictionary().peekable()).collect();
+    let mut heap = BinaryHeap::new();
+    for (si, d) in dicts.iter_mut().enumerate() {
+        if let Some((t, _)) = d.peek() {
+            heap.push(std::cmp::Reverse((*t, si)));
+        }
+    }
+    let mut group: Vec<usize> = Vec::new();
+    while let Some(std::cmp::Reverse((t, si))) = heap.pop() {
+        group.clear();
+        group.push(si);
+        while let Some(std::cmp::Reverse((t2, s2))) = heap.peek().copied() {
+            if t2 != t {
+                break;
+            }
+            heap.pop();
+            group.push(s2);
+        }
+        group.sort_unstable();
+        for &si in &group {
+            let (_, range) = dicts[si].next().expect("peeked");
+            for d in segs[si].decode(range) {
+                let id = remap[si][d as usize];
+                if id != u32::MAX {
+                    po.push(t, id)?;
+                }
+            }
+            if let Some((t, _)) = dicts[si].peek() {
+                heap.push(std::cmp::Reverse((*t, si)));
+            }
+        }
+    }
+    w.assemble(po, out)
+}
+
+/// Merge into memory (tests).
+#[cfg(test)]
+pub fn merge(segs: &[Arc<Segment>], keep_deleted: bool) -> Vec<u8> {
+    let scratch = std::env::temp_dir();
+    let out = scratch.join(format!("merge-{}.seg", super::unique_id()));
+    merge_to(segs, keep_deleted, &scratch, &out).expect("merge");
+    let data = std::fs::read(&out).expect("read merged");
+    std::fs::remove_file(&out).ok();
+    data
 }
 
 /// How many of the newest segments to merge into one (1: none) so that at most
@@ -468,71 +764,68 @@ fn cache_path(cfg: &Cfg, repo: &str, name: &str) -> PathBuf {
     cfg.data.join(repo).join("search").join(format!("{name}.seg"))
 }
 
-/// Parsed segments held in memory, by key, up to a byte budget.
+/// Mapped segments, by key. Their pages live in the page cache, not the heap; this only bounds
+/// how many stay mapped.
 struct MemCache {
     map: HashMap<String, Arc<Segment>>,
-    bytes: usize,
 }
-const MEM_BUDGET: usize = 1 << 30;
+const MAX_MAPPED: usize = 256;
 
 fn mem() -> &'static Mutex<MemCache> {
     static M: OnceLock<Mutex<MemCache>> = OnceLock::new();
-    M.get_or_init(|| Mutex::new(MemCache { map: HashMap::new(), bytes: 0 }))
+    M.get_or_init(|| Mutex::new(MemCache { map: HashMap::new() }))
 }
 
 fn remember(key: &str, s: Arc<Segment>) {
     let mut m = mem().lock().unwrap_or_else(|e| e.into_inner());
-    if m.bytes + s.bytes() > MEM_BUDGET {
+    if m.map.len() >= MAX_MAPPED {
         m.map.clear();
-        m.bytes = 0;
     }
-    m.bytes += s.bytes();
-    if let Some(old) = m.map.insert(key.to_owned(), s) {
-        m.bytes -= old.bytes();
-    }
+    m.map.insert(key.to_owned(), s);
 }
 
-/// The segment stored under `key`: from memory, from disk, or downloaded (one internal GET).
+/// The segment stored under `key`: mapped already, on disk, or downloaded (one internal GET,
+/// streamed to disk).
 pub fn load(cfg: &Cfg, repo: &str, key: &str) -> Res<Arc<Segment>> {
     let name = key_name(key, repo).ok_or_else(|| format!("invalid segment key {key}"))?;
     if let Some(s) = mem().lock().unwrap_or_else(|e| e.into_inner()).map.get(key) {
         return Ok(s.clone());
     }
     let path = cache_path(cfg, repo, name);
-    let data = match std::fs::read(&path) {
-        Ok(d) => d,
-        Err(_) => {
-            let resp = ureq::get(format!("{}/internal/{key}", cfg.gateway)).header("x-githost-secret", &cfg.secret).call()?;
-            let mut d = Vec::new();
-            resp.into_body().into_with_config().limit(u64::MAX).reader().read_to_end(&mut d)?;
-            store_local(&path, &d)?;
-            d
+    if !path.exists() {
+        let resp = ureq::get(format!("{}/internal/{key}", cfg.gateway)).header("x-githost-secret", &cfg.secret).call()?;
+        std::fs::create_dir_all(path.parent().ok_or("bad path")?)?;
+        let tmp = path.with_extension(format!("tmp-{}", super::unique_id()));
+        let res = (|| -> Res<()> {
+            let mut f = BufWriter::with_capacity(IO_BUF, File::create(&tmp)?);
+            std::io::copy(&mut resp.into_body().into_with_config().limit(u64::MAX).reader(), &mut f)?;
+            f.flush()?;
+            Ok(())
+        })();
+        if let Err(e) = res {
+            std::fs::remove_file(&tmp).ok();
+            return Err(e);
         }
-    };
-    let s = Arc::new(Segment::parse(data)?);
+        std::fs::rename(&tmp, &path)?;
+    }
+    let s = Arc::new(Segment::open(&path)?);
     remember(key, s.clone());
     Ok(s)
 }
 
-fn store_local(path: &std::path::Path, data: &[u8]) -> Res<()> {
-    std::fs::create_dir_all(path.parent().ok_or("bad path")?)?;
-    let tmp = path.with_extension(format!("tmp-{}", super::unique_id()));
-    std::fs::write(&tmp, data)?;
-    std::fs::rename(&tmp, path)?;
-    Ok(())
-}
-
-/// Store a new segment: on disk, in R2 (through `/internal/<key>`), in memory.
-fn save(cfg: &Cfg, repo: &str, key: &str, data: Vec<u8>) -> Res<Arc<Segment>> {
+/// Store a new segment from the file at `file`: moved into the disk cache, uploaded to R2
+/// (through `/internal/<key>`, single put or multipart, one ≤ 64 MiB part in memory at a
+/// time), mapped.
+fn save(cfg: &Cfg, repo: &str, key: &str, file: &Path) -> Res<Arc<Segment>> {
     let name = key_name(key, repo).ok_or_else(|| format!("invalid segment key {key}"))?;
     let path = cache_path(cfg, repo, name);
-    store_local(&path, &data)?;
-    if data.len() <= PART {
-        ureq::put(format!("{}/internal/{key}", cfg.gateway)).header("x-githost-secret", &cfg.secret).send(&data[..])?;
-    } else {
-        super::upload_to(cfg, &format!("{}/internal/{key}", cfg.gateway), key, &path)?;
+    std::fs::create_dir_all(path.parent().ok_or("bad path")?)?;
+    std::fs::rename(file, &path)?;
+    if let Err(e) = super::upload_to(cfg, &format!("{}/internal/{key}", cfg.gateway), key, &path) {
+        std::fs::remove_file(&path).ok();
+        return Err(e);
     }
-    let s = Arc::new(Segment::parse(data)?);
+    let s = Arc::new(Segment::open(&path)?);
     remember(key, s.clone());
     Ok(s)
 }
@@ -691,10 +984,13 @@ pub fn index(cfg: &Cfg, repo: &str, r: IndexReq) -> Res<IndexRes> {
     }
     ensure_packs(cfg, repo, &r.packs)?;
     let db = odb(cfg, repo)?;
-    let (docs, deleted, skipped) = changes(&db, base, target)?;
-    let ndocs = docs.len();
-    let t_read = t0.elapsed();
-    if docs.is_empty() && deleted.is_empty() && !old.is_empty() {
+    let scratch = cfg.data.join("tmp");
+    std::fs::create_dir_all(&scratch)?;
+    let fresh = scratch.join(format!("index-{}.seg", super::unique_id()));
+    let _rm_fresh = super::RemoveOnDrop(fresh.clone());
+    let b = build(&db, base, target, &scratch, &fresh)?;
+    let t_build = t0.elapsed();
+    if b.docs == 0 && b.deleted == 0 && !old.is_empty() {
         return Ok(IndexRes {
             indexed: r.target,
             segments: old,
@@ -702,32 +998,32 @@ pub fn index(cfg: &Cfg, repo: &str, r: IndexReq) -> Res<IndexRes> {
             stats: json!({"docs": 0, "skipped": 0, "bytes": 0, "ms": t0.elapsed().as_millis() as u64}),
         });
     }
-    let fresh = write_segment(&docs, &deleted);
-    std::mem::drop(docs);
     let mut sizes: Vec<u64> = old.iter().map(|s| s.bytes).collect();
-    sizes.push(fresh.len() as u64);
+    sizes.push(b.bytes);
     let k = merge_count(&sizes);
-    let (data, merged) = if k == 1 {
-        (fresh, 0)
+    let merged_path = scratch.join(format!("merge-{}.seg", super::unique_id()));
+    let _rm_merged = super::RemoveOnDrop(merged_path.clone());
+    let (file, merged) = if k == 1 {
+        (&fresh, 0)
     } else {
         let keep = old.len() + 1 - k;
         let mut segs = Vec::with_capacity(k);
         for s in &old[keep..] {
             segs.push(load(cfg, repo, &s.key)?);
         }
-        segs.push(Arc::new(Segment::parse(fresh)?));
-        let data = merge(&segs, keep > 0);
+        segs.push(Arc::new(Segment::open(&fresh)?));
+        merge_to(&segs, keep > 0, &scratch, &merged_path)?;
         drop.extend(old.drain(keep..).map(|s| s.key));
-        (data, k)
+        (&merged_path, k)
     };
-    let bytes = data.len() as u64;
-    let seg = save(cfg, repo, &key, data)?;
+    let seg = save(cfg, repo, &key, file)?;
+    let bytes = seg.bytes() as u64;
     old.push(SegRef { key, docs: seg.docs.len() as u64, bytes });
     let ms = t0.elapsed().as_millis() as u64;
+    let (ndocs, skipped) = (b.docs, b.skipped);
     eprintln!(
-        "search index {repo}: {ndocs} docs ({skipped} path-only), {} deleted, read {:?}, segment {bytes} bytes (merged {merged}), {ms} ms",
-        deleted.len(),
-        t_read
+        "search index {repo}: {ndocs} docs ({skipped} path-only), {} deleted, built {:?}, segment {bytes} bytes (merged {merged}), {ms} ms",
+        b.deleted, t_build
     );
     Ok(IndexRes { indexed: r.target, segments: old, drop, stats: json!({"docs": ndocs, "skipped": skipped, "bytes": bytes, "ms": ms}) })
 }
@@ -764,6 +1060,58 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn spilled_runs_equal_in_memory_build() {
+        let docs: Vec<DocIn> = (0..300).map(|i| doc(&format!("d/{i:03}"), &format!("alpha{i} beta {} gamma{}", i * 7, i % 13))).collect();
+        let scratch = std::env::temp_dir();
+        let write = |run_pairs: usize| -> Vec<u8> {
+            let mut w = SegmentWriter::with_runs(&scratch, run_pairs).unwrap();
+            for d in &docs {
+                w.add(&d.path, &d.oid, d.text.as_deref()).unwrap();
+            }
+            w.delete("gone");
+            let out = scratch.join(format!("spill-{}.seg", crate::unique_id()));
+            w.finish(&out).unwrap();
+            let data = std::fs::read(&out).unwrap();
+            std::fs::remove_file(&out).ok();
+            data
+        };
+        let one = write(usize::MAX);
+        let spilled = write(97); // dozens of runs
+        assert_eq!(one, spilled);
+        let s = Segment::parse(spilled).unwrap();
+        assert_eq!(s.postings(trigram(b"amm")).count(), 300);
+    }
+
+    #[test]
+    fn opens_mapped_and_reads_v1() {
+        let data = write_segment(&[doc("a", "needle")], &[]);
+        let p = std::env::temp_dir().join(format!("m-{}.seg", crate::unique_id()));
+        std::fs::write(&p, &data).unwrap();
+        let s = Segment::open(&p).unwrap();
+        assert_eq!(s.postings(trigram(b"eed")).collect::<Vec<_>>(), vec![0]);
+        std::fs::remove_file(&p).ok();
+        // A v1 segment (u32 dictionary offsets), as the first build wrote them.
+        let mut v1 = data[..HEADER].to_vec();
+        v1[8..12].copy_from_slice(&1u32.to_le_bytes());
+        let (dict_off, post_off) = (u64_at(&data, 40).unwrap(), u64_at(&data, 48).unwrap());
+        let ntri = (post_off - dict_off) / 12;
+        v1.extend_from_slice(&data[HEADER..dict_off]);
+        for i in 0..ntri {
+            let e = dict_off + i * 12;
+            v1.extend_from_slice(&data[e..e + 4]);
+            v1.extend_from_slice(&(u64_at(&data, e + 4).unwrap() as u32).to_le_bytes());
+        }
+        let shrink = (ntri * 4) as u64;
+        v1.extend_from_slice(&data[post_off..]);
+        for at in [48, 56] {
+            let v = u64_at(&data, at).unwrap() as u64 - shrink;
+            v1[at..at + 8].copy_from_slice(&v.to_le_bytes());
+        }
+        let s = Segment::parse(v1).unwrap();
+        assert_eq!(s.postings(trigram(b"eed")).collect::<Vec<_>>(), vec![0]);
+    }
+
+    #[test]
     fn text_detection() {
         assert!(is_text(b"hello\nworld\n"));
         assert!(!is_text(b"hel\0lo"));
@@ -782,9 +1130,13 @@ pub(crate) mod tests {
         assert_eq!(live, vec![vec![false, false, true], vec![true]]);
         // Merge the whole list: deletions vanish, a's newest content wins.
         let m = Segment::parse(merge(&[s1.clone(), s2.clone()], false)).unwrap();
+        // Survivors keep their segments' order (oldest first), so remapped postings stay sorted.
         let paths: Vec<&str> = m.docs.iter().map(|d| d.path.as_str()).collect();
-        assert_eq!(paths, vec!["a", "c"]);
-        assert_eq!(m.content(0), b"uno");
+        assert_eq!(paths, vec!["c", "a"]);
+        assert_eq!(m.content(1), b"uno");
+        assert_eq!(m.postings(trigram(b"uno")).collect::<Vec<_>>(), vec![1]);
+        assert_eq!(m.postings(trigram(b"thr")).collect::<Vec<_>>(), vec![0]);
+        assert_eq!(m.postings(trigram(b"two")).count(), 0);
         assert!(m.deleted.is_empty());
         // Merge only a suffix: deletions are kept for the segments below.
         let s3 = Arc::new(Segment::parse(write_segment(&[doc("c", "drei")], &[])).unwrap());
@@ -848,9 +1200,19 @@ pub(crate) mod tests {
         }
     }
 
-    fn build(db: &gix::odb::Handle, base: Option<ObjectId>, target: ObjectId) -> (Arc<Segment>, usize) {
-        let (docs, deleted, skipped) = changes(db, base, target).unwrap();
-        (Arc::new(Segment::parse(write_segment(&docs, &deleted)).unwrap()), skipped)
+    fn build_seg(db: &gix::odb::Handle, base: Option<ObjectId>, target: ObjectId) -> (Arc<Segment>, usize) {
+        let scratch = std::env::temp_dir();
+        let out = scratch.join(format!("t-{}.seg", crate::unique_id()));
+        let b = build(db, base, target, &scratch, &out).unwrap();
+        let s = Segment::parse(std::fs::read(&out).unwrap()).unwrap();
+        std::fs::remove_file(&out).ok();
+        assert_eq!(b.bytes as usize, s.bytes());
+        (Arc::new(s), b.skipped)
+    }
+
+    /// Every trigram's postings as the set of paths it names.
+    fn index_map(s: &Segment) -> std::collections::BTreeMap<u32, std::collections::BTreeSet<String>> {
+        s.dictionary().map(|(t, r)| (t, s.decode(r).map(|d| s.docs[d as usize].path.clone()).collect())).collect()
     }
 
     fn live_paths(segs: &[Arc<Segment>]) -> Vec<String> {
@@ -875,7 +1237,7 @@ pub(crate) mod tests {
         r.write("dir2file/a.txt", b"a\n");
         let c1 = r.commit();
         let db = r.odb();
-        let (s1, skipped) = build(&db, None, c1);
+        let (s1, skipped) = build_seg(&db, None, c1);
         assert_eq!(skipped, 2);
         assert_eq!(live_paths(&[s1.clone()]), vec!["README.md", "big.txt", "bin/blob.dat", "dir2file/a.txt", "src/main.rs", "src/util/mod.rs"]);
         let i = s1.docs.iter().position(|d| d.path == "bin/blob.dat").unwrap();
@@ -889,7 +1251,7 @@ pub(crate) mod tests {
         r.write("dir2file", b"now a file\n");
         let c2 = r.commit();
         let db = r.odb();
-        let (s2, _) = build(&db, Some(c1), c2);
+        let (s2, _) = build_seg(&db, Some(c1), c2);
         let mut changed: Vec<&str> = s2.docs.iter().map(|d| d.path.as_str()).collect();
         changed.sort();
         assert_eq!(changed, vec!["NEW.md", "dir2file", "src/main.rs"]);
@@ -899,13 +1261,19 @@ pub(crate) mod tests {
 
         // The merged index equals a full build of c2.
         let merged = Segment::parse(merge(&segs, false)).unwrap();
-        let (full, _) = build(&db, None, c2);
-        let docs = |s: &Segment| s.docs.iter().enumerate().map(|(i, d)| (d.path.clone(), d.oid, s.content(i).to_vec())).collect::<Vec<_>>();
+        let (full, _) = build_seg(&db, None, c2);
+        let docs = |s: &Segment| {
+            let mut v = s.docs.iter().enumerate().map(|(i, d)| (d.path.clone(), d.oid, s.content(i).to_vec())).collect::<Vec<_>>();
+            v.sort();
+            v
+        };
         assert_eq!(docs(&merged), docs(&full));
         assert!(merged.deleted.is_empty());
+        // Merged postings (remapped, not rebuilt) name the same files as a fresh build's.
+        assert_eq!(index_map(&merged), index_map(&full));
 
         // Nothing changed: no docs, no deletions.
-        let (docs, deleted, _) = changes(&db, Some(c2), c2).unwrap();
+        let (docs, deleted) = changes(&db, Some(c2), c2).unwrap();
         assert!(docs.is_empty() && deleted.is_empty());
     }
 
