@@ -21,7 +21,7 @@ const url = (repo, who) => BASE.replace("://", `://${who.name}:${who.token}@`) +
 function write(dir, files) { for (const [p, c] of Object.entries(files)) { mkdirSync(join(dir, p, ".."), { recursive: true }); writeFileSync(join(dir, p), c); } }
 function commit(dir, who, msg, files, date) {
   write(dir, files); git(dir, "add", "-A");
-  execFileSync("git", ["commit", "-qm", msg], { cwd: dir, env: { ...env, GIT_AUTHOR_NAME: who.name, GIT_AUTHOR_EMAIL: `${who.name}@agents.example`, GIT_COMMITTER_NAME: who.name, GIT_COMMITTER_EMAIL: `${who.name}@agents.example`, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date } });
+  execFileSync("git", ["commit", "-qm", msg], { cwd: dir, env: { ...env, GIT_AUTHOR_NAME: who.name, GIT_AUTHOR_EMAIL: `${who.name}@githost`, GIT_COMMITTER_NAME: who.name, GIT_COMMITTER_EMAIL: `${who.name}@githost`, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date } });
 }
 const T0 = Date.now(), H = 60, D = 24 * H;
 /** `m` minutes before the seed started, as ISO. */
