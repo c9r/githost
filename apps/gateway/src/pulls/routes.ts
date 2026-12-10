@@ -6,7 +6,7 @@ import { authorize } from "../auth/authorize";
 import { engineFetch } from "../budget";
 import { repoStub } from "../env";
 import { adopt } from "../forks/adopt";
-import { type CollabCtx, type Route, body, fail, int, nullStr, oneOf, optStr, page, paging, part, reply, str, strList, unwrap, user } from "../issues/http";
+import { type CollabCtx, type Route, body, fail, int, nullStr, oneOf, optStr, page, paging, part, reply, str, strList, unwrap, user, withHeaders } from "../issues/http";
 import { collaborators, issueRoutes } from "../issues/routes";
 import type { IssuePatch } from "../issues/store";
 import type { CollabOp } from "../repo";
@@ -123,7 +123,7 @@ const ownersOf = (m: WithOwners | null): { methods: Mergeability | null; owners:
  * whether the default method (merge) applies cleanly; `rebaseable` the same for rebase.
  */
 type View = NonNullable<Awaited<ReturnType<CollabCtx["stub"]["pullView"]>>>;
-type Settled = { live: Live; pull: PullData; requested: View["requested"] };
+type Settled = { live: Live; pull: PullData; requested: View["requested"]; version: string };
 
 /**
  * From a fork: is it still there (by storage key)? If not, the pull request keeps its head as
@@ -153,7 +153,7 @@ function withViewer(c: CollabCtx, { live: l, pull: cur, requested: rq }: Settled
 async function live(c: CollabCtx, v: View): Promise<Settled> {
   const d = v.pull;
   const p = d.pull;
-  if (p.state === "merged" || p.state === "closed") return { live: stored(d), pull: d, requested: v.requested };
+  if (p.state === "merged" || p.state === "closed") return { live: stored(d), pull: d, requested: v.requested, version: v.version };
   const s = { packs: v.packs };
   const tip = v.tip;
   // Owners cost the engine a CODEOWNERS read and a diff: only when the rule needs them, or when
@@ -183,7 +183,7 @@ async function live(c: CollabCtx, v: View): Promise<Settled> {
   const check = methods ? { head: p.head, tip: tip ?? ZERO, mergeable, conflicts, size, methods, ...(owners ? { owners } : {}) } : null;
   const st = (await c.stub.settlePull(p.id, check, who(c), methods)) ?? fail(404, "pull request not found");
   const g = st.gate;
-  return { pull: st.pull, requested: st.requested, live: {
+  return { pull: st.pull, requested: st.requested, version: st.version, live: {
     mergeable: methods ? mergeable !== "conflict" : null,
     rebaseable: methods ? methods.rebase.state !== "conflict" : null,
     mergeableState: g?.mergeableState ?? "unknown",
@@ -377,7 +377,7 @@ export const pullRoutes: Route[] = [
     action: "pulls:read",
     async handler(c) {
       const pg = paging(c.url);
-      const r = await c.stub.reviewComments(null, null, pg.page, pg.perPage);
+      const r = (await c.stub.reviewComments(null, null, pg.page, pg.perPage))!;
       return page(c.url, r.items.map((m) => reviewCommentJson(c, m)), r.total, pg);
     },
   },
@@ -441,7 +441,9 @@ export const pullRoutes: Route[] = [
         direction: oneOf(q.get("direction"), ["asc", "desc"] as const, "desc", "direction"),
         ...pg,
       });
-      return page(c.url, r.items.map((d) => pullJson(c, d)), r.total, pg);
+      const cond = await c.conditional(r.version);
+      if (cond.notModified) return cond.notModified;
+      return withHeaders(page(c.url, r.items.map((d) => pullJson(c, d)), r.total, pg), cond.headers);
     },
   },
   {
@@ -477,8 +479,26 @@ export const pullRoutes: Route[] = [
     action: "pulls:read",
     async handler(c) {
       const n = int(c.params.number, "pull request");
-      const view = (await c.stub.pullView(n)) ?? fail(404, "pull request not found");
-      return reply(withViewer(c, await forkCheck(c, n, await live(c, view))));
+      let view = (await c.stub.pullView(n)) ?? fail(404, "pull request not found");
+      // A fork's head can go without this repository changing, so look before any 304 (1
+      // subrequest; found gone: marked here, the answer changed, no 304).
+      const p = view.pull.pull;
+      let fresh = true;
+      if (p.headRepo && p.headKey && !p.headGone) {
+        const rn = parseRepo(p.headRepo);
+        if ((rn ? await repoStub(c.env, rn.full).storageKeyHere() : null) !== p.headKey) {
+          view = { ...view, pull: (await c.stub.forkHeadGone(n, p.headKey)) ?? view.pull };
+          fresh = false;
+        }
+      }
+      // Unchanged since the caller's copy: 304 before the engine (api/v3.ts conditional).
+      if (fresh) {
+        const cond = await c.conditional(view.version);
+        if (cond.notModified) return cond.notModified;
+      }
+      const settled = await live(c, view);
+      // The validator is for what was read after settling (settlePull may have noted a check).
+      return withHeaders(reply(withViewer(c, settled)), (await c.conditional(settled.version)).headers);
     },
   },
   {
@@ -614,10 +634,11 @@ export const pullRoutes: Route[] = [
     action: "pulls:read",
     async handler(c) {
       const n = int(c.params.number, "pull request");
-      await pullOr404(c, n);
       const pg = paging(c.url);
-      const r = await c.stub.pullReviews(n, pg.page, pg.perPage);
-      return page(c.url, r.items.map((v) => reviewJson(c, n, v)), r.total, pg);
+      const r = (await c.stub.pullReviews(n, pg.page, pg.perPage)) ?? fail(404, "pull request not found");
+      const cond = await c.conditional(r.version);
+      if (cond.notModified) return cond.notModified;
+      return withHeaders(page(c.url, r.items.map((v) => reviewJson(c, n, v)), r.total, pg), cond.headers);
     },
   },
   {
@@ -685,7 +706,7 @@ export const pullRoutes: Route[] = [
     async handler(c) {
       const n = int(c.params.number, "pull request");
       const pg = paging(c.url);
-      const r = await c.stub.reviewComments(n, int(c.params.id, "review"), pg.page, pg.perPage);
+      const r = (await c.stub.reviewComments(n, int(c.params.id, "review"), pg.page, pg.perPage)) ?? fail(404, "pull request not found");
       return page(c.url, r.items.map((m) => reviewCommentJson(c, m)), r.total, pg);
     },
   },
@@ -697,10 +718,11 @@ export const pullRoutes: Route[] = [
     action: "pulls:read",
     async handler(c) {
       const n = int(c.params.number, "pull request");
-      await pullOr404(c, n);
       const pg = paging(c.url);
-      const r = await c.stub.reviewComments(n, null, pg.page, pg.perPage);
-      return page(c.url, r.items.map((m) => reviewCommentJson(c, m)), r.total, pg);
+      const r = (await c.stub.reviewComments(n, null, pg.page, pg.perPage)) ?? fail(404, "pull request not found");
+      const cond = await c.conditional(r.version);
+      if (cond.notModified) return cond.notModified;
+      return withHeaders(page(c.url, r.items.map((m) => reviewCommentJson(c, m)), r.total, pg), cond.headers);
     },
   },
   {
@@ -735,10 +757,11 @@ export const pullRoutes: Route[] = [
     action: "pulls:read",
     async handler(c) {
       const n = int(c.params.number, "pull request");
-      const d = await pullOr404(c, n);
       const pg = paging(c.url);
-      const r = await c.stub.reviewThreads(n, pg.page, pg.perPage);
-      return page(c.url, r.items.map((t) => threadJson(c, n, t, d.pull.head)), r.total, pg);
+      const r = (await c.stub.reviewThreads(n, pg.page, pg.perPage)) ?? fail(404, "pull request not found");
+      const cond = await c.conditional(r.version);
+      if (cond.notModified) return cond.notModified;
+      return withHeaders(page(c.url, r.items.map((t) => threadJson(c, n, t, r.head)), r.total, pg), cond.headers);
     },
   },
   {
