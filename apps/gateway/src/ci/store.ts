@@ -9,6 +9,8 @@
 // commit for agents' check runs), ci_statuses, ci_secrets (write-only), ci_dispatches (what was
 // sent to the runner, kept for re-runs), ci_events, ci_actors (login → GitHub type).
 
+import { roleOf, type Subject } from "../auth/can";
+import { policyFor } from "../repo/access";
 import type { Env } from "../env";
 import { artifactOp, expireArtifacts, nextExpiry } from "./artifacts";
 import { MAX_JOB_TOKEN_MS, capPerms, mintJobToken } from "../auth/jobtoken";
@@ -64,8 +66,8 @@ export interface Dispatch {
   actor: string;
   pr?: {
     number: number; baseRef: string; baseSha: string; headRef: string; action?: string; fork?: boolean;
-    /** For a fork: the pull request's author, and their author_association on this repository (collab's event). */
-    author?: string; association?: string;
+    /** For a fork: the pull request's author (approval is decided on them, live: holdsFork). */
+    author?: string;
   };
   inputs?: Record<string, unknown>;
   workflow?: string;
@@ -569,33 +571,32 @@ export class CiStore {
 
   /**
    * Does run `runId` wait for approval? As GitHub's default: a pull request from a fork whose
-   * author can't write here. collab's author_association says so (OWNER, MEMBER, COLLABORATOR
-   * write; MEMBER covers org and team grants the DO can't see). COLLABORATOR is checked against
-   * the DO's grants still holding; without the field, the DO's own grants decide (owner or a
-   * direct write grant), which holds org and team writers too: safe, asks more often.
+   * author can't write here. Decided live, when the run registers, by can.ts's roleOf over this
+   * Repo DO's own policy (policyFor: owner, direct grants), inside the call already being made:
+   * no extra subrequest. collab's author_association is as of the PR's opening and display-only
+   * (lead), so it doesn't decide. The DO doesn't see org membership or team membership (the
+   * Account DO has them), so a writer only through an org or team waits too: safe, asks more often.
    */
   holdsFork(runId: number): boolean {
     const d = this.sql.exec<{ d: string }>("SELECT dispatch AS d FROM ci_runs WHERE id = ?", runId).toArray()[0]?.d;
     const pr = d ? (JSON.parse(d) as Dispatch).pr : undefined;
     if (!pr?.fork) return false;
-    const a = pr.association;
-    if (a === "OWNER" || a === "MEMBER") return false;
-    if (a !== undefined && a !== "COLLABORATOR") return true;
     return !this.writesHere(pr.author ?? "");
   }
 
-  /** Is `login` this repository's owner, or a direct collaborator with write or more (repo/access.ts)? */
+  /** Can `login` write here, by what this Repo DO knows (can.ts roleOf over policyFor)? */
   private writesHere(login: string): boolean {
     if (!login) return false;
-    const lc = login.toLowerCase();
+    let p: ReturnType<typeof policyFor>;
     try {
-      const owner = this.sql.exec<{ v: string }>("SELECT owner AS v FROM access_meta LIMIT 1").toArray()[0]?.v;
-      if (owner && owner.toLowerCase() === lc) return true;
-      const role = this.sql.exec<{ role: string }>("SELECT role FROM collaborators WHERE login_lc = ?", lc).toArray()[0]?.role;
-      return role === "write" || role === "maintain" || role === "admin";
+      p = policyFor(this.sql, login);
     } catch {
       return false; // no access tables (unit tests that register runs directly)
     }
+    if (!p) return false;
+    const subject: Subject = { id: 0, login, type: "User", siteAdmin: false, owner: null, orgs: {}, token: null };
+    const role = roleOf(subject, { ...p, baseRole: null, botOwner: null });
+    return role === "write" || role === "maintain" || role === "admin";
   }
 
   /** Register run `r` as waiting for approval: its stand-in check, events, and a reply that starts nothing. */
