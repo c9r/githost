@@ -10,6 +10,7 @@ import { migrateCollab } from "./issues/schema";
 import * as issues from "./issues/store";
 import { type Result, StoreError } from "./issues/store";
 import * as pulls from "./pulls/store";
+import * as threads from "./pulls/threads";
 import { type Blocker, type Gate, gate, type Methods, type Who } from "./pulls/gate";
 import { MAX_RULES, PROTECTION_SCHEMA, listRules, pruneRules, putRule, type Rule, type StoredRule } from "./pulls/protection";
 import {
@@ -1072,6 +1073,12 @@ export class Repo extends DurableObject<Env> {
   pullReview(n: number, id: number) {
     return pulls.verdictById(this.sql, n, id);
   }
+  reviewThreads(n: number, page: number, perPage: number) {
+    return threads.threads(this.sql, n, page, perPage);
+  }
+  reviewThread(n: number, id: number) {
+    return threads.thread(this.sql, n, id);
+  }
   reviewComments(n: number | null, review: number | null, page: number, perPage: number) {
     return pulls.reviewComments(this.sql, n, review, page, perPage);
   }
@@ -1407,6 +1414,7 @@ export type CollabOp =
   | { op: "editReview"; n: number; id: number; body: string }
   | { op: "dismissReview"; n: number; id: number; message: string }
   | { op: "lineComment"; n: number; comment: pulls.LineComment }
+  | { op: "resolveThread"; n: number; id: number; resolved: boolean; triage: boolean }
   | { op: "applySuggestions"; n: number; old: string; new: string; comments: number[] }
   | { op: "reviewers"; n: number; who: { login: string; kind: Kind }[]; remove: boolean }
   // From collab's queue consumer (pulls/consumer.ts):
@@ -1459,6 +1467,8 @@ function collabOp(db: pulls.PullDb, a: Actor, o: CollabOp, now: number): unknown
       return pulls.dismissReview(db, a, o.n, o.id, o.message, now);
     case "lineComment":
       return pulls.addLineComment(db, a, o.n, o.comment, now);
+    case "resolveThread":
+      return threads.resolveThread(db, a, o.n, o.id, o.resolved, o.triage, now);
     case "applySuggestions":
       return pulls.applySuggestions(db, a, o.n, o, now);
     case "reviewers":
