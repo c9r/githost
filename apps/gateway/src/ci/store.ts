@@ -660,7 +660,9 @@ export class CiStore {
       // A running job gets its GITHUB_TOKEN in the reply (ciOp signs it: signing is async).
       const key = this.sql.exec<{ v: string }>("SELECT v FROM meta WHERE k = 'key'").toArray()[0]?.v;
       if (cancel || u.status !== "in_progress" || !key) return { cancel };
-      const perms = capPerms(JSON.parse(this.sql.exec<{ p: string | null }>("SELECT perms AS p FROM ci_checks WHERE id = ?", id).one().p ?? "null") ?? DEFAULT_JOB_PERMS);
+      let perms = capPerms(JSON.parse(this.sql.exec<{ p: string | null }>("SELECT perms AS p FROM ci_checks WHERE id = ?", id).one().p ?? "null") ?? DEFAULT_JOB_PERMS);
+      // A pull request from a fork gets a read-only token, whatever the workflow asks (as on GitHub).
+      if (this.fromFork(r.id)) perms = Object.fromEntries(Object.keys(perms).map((k) => [k, "read"])) as typeof perms;
       return { cancel, mint: { r: key, repo: this.repo, run: r.id, job: id, att: r.attempt, perms, exp: now + MAX_JOB_TOKEN_MS } };
     });
   }
