@@ -26,6 +26,7 @@ import {
 } from "./repo/access";
 import type { Role } from "./auth/actions";
 import { storageKey } from "./accounts/names";
+import { FORK_SCHEMA, ledgerName } from "./forks/store";
 import { type NewRelease, type Release, type ReleasePatch, type Which, ReleaseStore } from "./releases/store";
 
 export type RefRow = {
@@ -76,7 +77,7 @@ export interface Actor {
   kind: Kind;
 }
 
-export type Reason = "push" | "merge" | "review" | "release";
+export type Reason = "push" | "merge" | "review" | "release" | "fork";
 export type ReviewState = "open" | "approved" | "rejected" | "merged" | "closed";
 /** How a review reached its target: the engine's answer for the method asked for. */
 export type MergeMethod = pulls.MergeMethod;
@@ -142,6 +143,7 @@ export class Repo extends DurableObject<Env> {
     this.sql = ctx.storage.sql;
     this.rel = new ReleaseStore(this.sql);
     this.rel.init();
+    this.sql.exec(FORK_SCHEMA);
     this.sql.exec(`
       CREATE TABLE IF NOT EXISTS refs (
         name TEXT PRIMARY KEY,
@@ -467,7 +469,10 @@ export class Repo extends DurableObject<Env> {
       .toArray()
       .map((r) => r.key);
     if (due.length) {
-      await deletePacks(this.env, due);
+      // Packs may be shared with forks: the network's ledger deletes those nobody holds.
+      const network = this.meta("network");
+      if (network) await this.env.REPO.get(this.env.REPO.idFromName(ledgerName(network))).releasePacks(this.meta("name") ?? "", due);
+      else await deletePacks(this.env, due);
       for (const k of due) this.sql.exec("DELETE FROM pack_garbage WHERE key = ?", k);
     }
     const next = this.sql.exec<{ at: number }>("SELECT min(at) AS at FROM pack_garbage").toArray()[0]?.at;
@@ -987,5 +992,82 @@ function collabOp(db: pulls.PullDb, a: Actor, o: CollabOp, now: number): unknown
 
   downloadAsset(w: { id: number } | { tag: string; name: string }, drafts: boolean) {
     return this.rel.download(w, drafts);
+  }
+
+  // ---- forks (code-releases; design: program repo, projects/code/notebooks/releases-forks.md) ----
+
+  /**
+   * A fork's starting point: refs (heads and tags), the live packs (shared, not copied) and the
+   * network id (made on the first fork). Records the fork. The caller then registers the packs
+   * with the network's ledger, before this repository's next garbage collection (15 min).
+   */
+  forkSnapshot(fork: string, by: string, onlyDefault: boolean): { refs: RefRow[]; head: string | null; packs: PackRow[]; network: string; parent: string } {
+    return this.ctx.storage.transactionSync(() => {
+      let network = this.meta("network");
+      if (!network) this.setMeta("network", (network = crypto.randomUUID()));
+      this.sql.exec("INSERT OR REPLACE INTO forks (name, by, at) VALUES (?, ?, ?)", fork, by, Date.now());
+      const s = this.state();
+      const refs = s.refs.filter((r) => (onlyDefault ? r.name === s.head : r.name.startsWith("refs/heads/") || r.name.startsWith("refs/tags/")));
+      return { refs, head: s.head, packs: this.packList(), network, parent: this.meta("name") ?? "" };
+    });
+  }
+
+  /** Set up a new fork: refs logged as made by the forker (reason "fork"), the borrowed pack list. */
+  async initFork(a: Actor, f: { parent: string; network: string; refs: RefRow[]; packs: PackRow[] }): Promise<boolean> {
+    const ok = this.ctx.storage.transactionSync(() => {
+      if (this.packList().length || this.state().refs.length || this.meta("parent")) return false;
+      const now = Date.now();
+      for (const p of f.packs)
+        this.sql.exec("INSERT INTO packs (key, objects, bytes, duplicates, agent, at) VALUES (?, ?, ?, ?, ?, ?)", p.key, p.objects, p.bytes, p.duplicates, a.name, now);
+      for (const r of f.refs) {
+        this.sql.exec("INSERT INTO refs VALUES (?, ?, ?)", r.name, r.oid, r.peeled);
+        this.sql.exec("INSERT INTO ref_log (agent, ref, old, new, at, kind, reason) VALUES (?, ?, ?, ?, ?, ?, 'fork')", a.name, r.name, ZERO_ID, r.oid, now, a.kind);
+      }
+      this.setMeta("parent", f.parent);
+      this.setMeta("network", f.network);
+      this.emit(a, "repo.forked", { parent: f.parent, refs: f.refs.length }, now);
+      return true;
+    });
+    if (ok) {
+      await this.flush();
+      await this.scheduleRepack();
+    }
+    return ok;
+  }
+
+  /** Forks made from this repository, newest first. */
+  listForks(limit: number, offset: number): { name: string; by: string; at: number }[] {
+    return this.sql.exec<{ name: string; by: string; at: number }>("SELECT name, by, at FROM forks ORDER BY at DESC, name LIMIT ? OFFSET ?", limit, offset).toArray();
+  }
+
+  /** This repository's parent and network, if it is a fork or has forks. */
+  forkInfo(): { parent: string | null; network: string | null } {
+    return { parent: this.meta("parent"), network: this.meta("network") };
+  }
+
+  // The network ledger: only on the DO named ledgerName(network). `pack_holders` says which
+  // repositories list each shared pack; a pack is deleted from R2 when its last holder lets go.
+
+  /** `holder` (a new fork) now lists `keys`, which `source` lists too. */
+  borrowPacks(source: string, holder: string, keys: string[]): void {
+    this.ctx.storage.transactionSync(() => {
+      for (const k of keys) {
+        this.sql.exec("INSERT OR IGNORE INTO pack_holders (key, repo) VALUES (?, ?)", k, source);
+        this.sql.exec("INSERT OR IGNORE INTO pack_holders (key, repo) VALUES (?, ?)", k, holder);
+      }
+    });
+  }
+
+  /** `holder` no longer lists `keys` (at most 1000): delete those nobody else holds, in one call. */
+  async releasePacks(holder: string, keys: string[]): Promise<void> {
+    const free = this.ctx.storage.transactionSync(() => {
+      const out: string[] = [];
+      for (const k of keys.slice(0, 1000)) {
+        this.sql.exec("DELETE FROM pack_holders WHERE key = ? AND repo = ?", k, holder);
+        if (!this.sql.exec("SELECT 1 FROM pack_holders WHERE key = ? LIMIT 1", k).toArray().length) out.push(k);
+      }
+      return out;
+    });
+    await deletePacks(this.env, free);
   }
 }
