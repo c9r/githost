@@ -442,6 +442,10 @@ export async function protection(t, c) {
     expect(ev.indexOf("auto_merge_enabled") >= 0 && ev.indexOf("auto_merge_enabled") < ev.indexOf("merged"), `timeline ${ev.join(",")}`);
     const feed = await ok("GET", `/api/repos/${R}/events?types=pull_request&limit=1000`, { auth: bearer(rita) });
     expect(feed.events.some((e) => e.action === "auto_merge_enabled" && e.number === pr.number), "pull_request.auto_merge_enabled event");
+    // The consumer merges as the enabler, by its stored account id (Actor.id), not only its login.
+    const waltId = (await ok("GET", "/api/v3/user", { auth: bearer(walt) })).id;
+    const closedBy = feed.events.find((e) => e.action === "closed" && e.number === pr.number);
+    eq([closedBy?.agent, closedBy?.agent_id], [walt.name, waltId], `auto-merge's closed event carries the enabler's id ${JSON.stringify(closedBy)}`);
 
     // Already clean: enabling queues it the same way, and it merges without another call.
     const pr2 = await branchPr("am2", "am2.txt");

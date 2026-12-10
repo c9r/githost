@@ -32,7 +32,7 @@ export const MAX_PUSH_COMMITS = 100;
 type PushPayload = { ref?: string; before?: string; after?: string; created?: boolean; deleted?: boolean; default_branch?: string | null };
 type Source = { type: string; number: number; title: string; pull: boolean; repo: string };
 
-const actorOf = (e: RepoEvent, repo: string) => ({ repo, name: e.actor.login, kind: e.actor.kind as Kind });
+const actorOf = (e: RepoEvent, repo: string) => ({ repo, name: e.actor.login, kind: e.actor.kind as Kind, id: e.actor.id || undefined });
 
 export async function collabConsumer(batch: MessageBatch<QueueBody>, env: Env): Promise<void> {
   for (const msg of batch.messages) {
@@ -135,7 +135,7 @@ async function autoMerge(env: Env, e: RepoEvent): Promise<void> {
   const [job, auth] = await Promise.all([stub.autoMergeJob(p.number), authorizeAs(env, { login, id: p.id ?? null }, rn)]);
   // Gone, merged, closed, disabled, re-enabled by someone else, or a newer head: nothing to do.
   if (!job || job.auto.by.toLowerCase() !== login.toLowerCase() || (job.auto.id ?? null) !== (p.id ?? null) || job.pull.head !== p.head) return;
-  const actor = { repo: rn.handle, name: job.auto.by, kind: job.auto.byKind };
+  const actor = { repo: rn.handle, name: job.auto.by, kind: job.auto.byKind, id: job.auto.id ?? undefined };
   if (!auth.can("pulls:merge", job.pull.target).ok) {
     await stub.collab(actor, { op: "disableAutoMerge", n: p.number, reason: "the user who enabled auto-merge can no longer merge into the base branch" });
     return;
