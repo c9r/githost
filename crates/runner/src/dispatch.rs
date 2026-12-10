@@ -290,7 +290,17 @@ fn github_context(d: &Dispatch, wf: &Workflow, store: &Store, sha: ObjectId, inp
                 "number": pr.number,
                 "pull_request": {
                     "number": pr.number,
-                    "head": {"ref": pr.head_ref, "sha": d.sha},
+                    "user": {"login": pr.author.clone().unwrap_or_else(|| d.actor.clone())},
+                    // head.repo: the base itself, or the fork (as on GitHub, `fork: true`).
+                    "head": {
+                        "ref": pr.head_ref,
+                        "sha": d.sha,
+                        "repo": if pr.fork {
+                            json!({"full_name": pr.head_repo.clone().unwrap_or_default(), "fork": true})
+                        } else {
+                            json!({"full_name": d.repo, "fork": false})
+                        },
+                    },
                     "base": {"ref": pr.base_ref, "sha": pr.base_sha},
                 },
                 "repository": repository,
