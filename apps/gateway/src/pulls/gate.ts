@@ -7,9 +7,10 @@ import { requiredChecksState } from "../ci/store";
 import { readMeta } from "../repo/access";
 import { ZERO_ID } from "../wire";
 import { effectiveRule, listRules, type Rule, type StoredRule } from "./protection";
+import { unresolvedThreads } from "./threads";
 
 export type Blocker = {
-  /** The setting that blocks: draft, conflict, required_pull_request_reviews, required_status_checks, strict, require_merger_approval. */
+  /** The setting that blocks: draft, conflict, lock_branch, required_pull_request_reviews, required_conversation_resolution, required_status_checks, strict, require_merger_approval. */
   rule: string;
   /** Short: what the viewer's `reasons` show. */
   reason: string;
@@ -122,6 +123,18 @@ export function gate(sql: SqlStorage, n: number, who: Who, tip: string | null, m
         scope: "pull",
       });
     }
+  }
+
+  // Every review conversation resolved (GitHub counts all revisions', outdated ones too).
+  if (rule?.conversationResolution) {
+    const k = unresolvedThreads(sql, n);
+    if (k)
+      add({
+        rule: "required_conversation_resolution",
+        reason: "conversations unresolved",
+        hint: `${k} review conversation${k === 1 ? " is" : "s are"} unresolved: resolve ${k === 1 ? "it" : "them"} (PUT /pulls/${n}/threads/:id/resolution) once answered`,
+        scope: "pull",
+      });
   }
 
   if (rule?.checks?.contexts.length) {
