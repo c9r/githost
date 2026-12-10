@@ -230,20 +230,23 @@ const no = (why: string): Can => ({ ok: false, why });
 
 /**
  * What the signed-in viewer may do on an issue or pull request, and why not. Uses the API's
- * `viewer` block when it is there; until it is, today's rules from the repository role
- * (docs/API.md, "Who may do what").
+ * `viewer` block when it is there (its hint, else today's wording for the same refusal); without
+ * it, today's rules from the repository role (docs/API.md, "Who may do what").
  */
 export function abilities(me: Me | null, repo: Pick<RepoDetail, "role" | "protected">, item: Issue | Pull, reviews: PullReview[] = []): Abilities {
-  const pull = "review_state" in item ? (item as Pull) : null;
-  if (item.viewer) {
-    const v = item.viewer;
-    const out = {} as Abilities;
-    for (const k of ["can_comment", "can_edit", "can_close", "can_label", "can_review", "can_merge", "can_apply_suggestion"] as Ability[]) {
-      const r = v.reasons?.[k];
-      out[k] = v[k] ? yes : no(r?.hint ?? (r?.reason ? sentence(r.reason) : "You can't do this here."));
-    }
-    return out;
+  const rules = roleRules(me, repo, item, reviews);
+  const v = item.viewer;
+  if (!v) return rules;
+  const out = {} as Abilities;
+  for (const k of Object.keys(rules) as Ability[]) {
+    const r = v.reasons?.[k];
+    out[k] = v[k] ? yes : no(r?.hint ? sentence(r.hint) : !rules[k].ok ? rules[k].why : r?.reason ? sentence(r.reason) : "You can't do this here.");
   }
+  return out;
+}
+
+function roleRules(me: Me | null, repo: Pick<RepoDetail, "role" | "protected">, item: Issue | Pull, reviews: PullReview[]): Abilities {
+  const pull = "review_state" in item ? (item as Pull) : null;
   const admin = !!me && (me.admin || me.kind === "admin" || repo.role === "admin");
   const writer = admin || repo.role === "writer";
   const author = !!me && me.name === item.user.login;
