@@ -38,6 +38,7 @@ pub fn handle(cfg: &Cfg, repo: &str, action: &str, body: &[u8]) -> Out {
             "commits" => Out::Json(200, commits(&g, o)?),
             "tree" => tree(&g, o)?,
             "blob" => blob(&g, o)?,
+            "highlight" => highlight(&g, o)?,
             "diff" => diff(&g, o)?,
             "merge" => merge(cfg, repo, g, o)?,
             "mergeability" => mergeability(g, o)?,
@@ -219,6 +220,24 @@ fn blob(g: &gix::Repository, o: &Value) -> Res<Out> {
     }
     let b = g.find_blob(e.object_id())?;
     Ok(Out::Bytes(b.data.clone(), e.object_id().to_string()))
+}
+
+/// `{commit, path}` → `{oid, language, lines}`: the file as highlighted HTML lines
+/// (see `highlight.rs`), or `language: null, lines: null` when it isn't highlighted.
+fn highlight(g: &gix::Repository, o: &Value) -> Res<Out> {
+    let commit = oid(o, "commit")?;
+    let path = clean_path(o);
+    let root = g.find_commit(commit)?.tree()?;
+    let Some(e) = root.lookup_entry_by_path(&path)? else { return Ok(not_found("file")) };
+    if !e.mode().is_blob() {
+        return Ok(not_found("file"));
+    }
+    let b = g.find_blob(e.object_id())?;
+    let (language, lines) = match super::highlight::highlight(&path, &b.data) {
+        Some((l, lines)) => (Some(l), Some(lines)),
+        None => (None, None),
+    };
+    Ok(Out::Json(200, json!({"oid": e.object_id().to_string(), "language": language, "lines": lines})))
 }
 
 const PATCH_LIMIT: usize = 1 << 20;

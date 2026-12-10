@@ -18,3 +18,4 @@ regex-syntax = "0.8"
 memchr = "2"
 libc = "0.2"
 memmap2 = "0.9"
+syntect = { version = "5.3.0", default-features = false, features = ["default-fancy"] }
