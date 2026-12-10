@@ -1156,6 +1156,15 @@ or a plain `If-None-Match`, avoid sending the body again.
 For a route's owner, `conditional(c, version)` in `apps/gateway/src/api/v3.ts` gives a
 validator for a version the handler has already read, and the `304` when the client has it.
 
+CI's polled lists answer from a version, in the one Repo DO call they make anyway. These are
+runs (`…/actions/runs`, `…/workflows/:id/runs`), a run's jobs, and a ref's check runs, check
+suites, combined status and statuses. The version is a per-repository CI change counter, which
+every CI write and the CI alarm bump. For a ref, it also includes the commit the ref names now,
+so a branch that moves changes the tag. The DO computes the same tag as `conditional()` (the
+pure functions are in `api/etag.ts`) from your login, the URL and your `If-None-Match`. When
+they match, it sends back no body, and you get the `304` with its `Link`. So a `304` here costs
+the same one call as the `200`, and moves no body.
+
 ### Webhooks: `/api/v3/repos/:owner/:repo/hooks`
 
 Needs `hooks:admin` (today: an administrator, or a writer without ref scoping).

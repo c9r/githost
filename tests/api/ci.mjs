@@ -676,6 +676,44 @@ export async function ciChecks(t) {
     await download(prJob, p.cacheId, 404);
   });
 
+  await check("ci: conditional requests: CI's lists answer 304 to an unchanged If-None-Match, from the Repo DO's change counter; a job update or a moved branch changes the ETag", async () => {
+    const get = async (path, etag, who = rita) => {
+      const r = await call("GET", V3 + path, { auth: bearer(who), headers: etag ? { "if-none-match": etag } : {} });
+      seen.push(r.text);
+      return { r, n: cost("GET", V3 + path, r), etag: r.headers.get("etag") };
+    };
+    const job = reg3.jobIds.build;
+    const paths = [`/actions/runs?per_page=1`, `/actions/runs/${reg3.runId}/jobs`, `/commits/main/check-runs`, `/commits/main/check-suites`, `/commits/main/status`, `/commits/main/statuses`];
+    const first = {};
+    for (const path of paths) {
+      const a = await get(path);
+      expect(a.r.status === 200 && /^W\/"[A-Za-z0-9_-]{22}"$/.test(a.etag ?? ""), `${path}: ${a.r.status} etag ${a.etag}`);
+      const b = await get(path, a.etag);
+      expect(b.r.status === 304 && b.etag === a.etag && b.r.text === "", `${path}: an identical GET → ${b.r.status}`);
+      expect(b.n <= a.n, `${path}: the 304 costs ${b.n} subrequests, the 200 ${a.n}`);
+      if (path.includes("per_page=1")) expect(/rel="next"/.test(b.r.headers.get("link") ?? ""), `the 304 keeps the Link: ${b.r.headers.get("link")}`);
+      // Another caller's tag is not this caller's (the tag covers the login).
+      eq((await get(path, a.etag, alice)).r.status, 200, `${path}: another caller's ETag`);
+      first[path] = a.etag;
+    }
+    // A job update (a write through the runner's door) changes every CI list's version.
+    await internal("POST", `/internal/ci/jobs/acceptance/${R}/${job}`, { status: "in_progress", startedAt: new Date().toISOString(), steps: [] }, { status: 200 });
+    for (const path of paths) {
+      const c = await get(path, first[path]);
+      expect(c.r.status === 200 && c.etag !== first[path], `${path}: after a job update → ${c.r.status}, etag ${c.etag}`);
+      first[path] = c.etag;
+    }
+    // A branch that moves changes what "main" names, with no CI write.
+    const before = await get("/commits/main/check-runs", first["/commits/main/check-runs"]);
+    eq(before.r.status, 304, "still unchanged");
+    writeFileSync(join(work, "moved.txt"), "moved\n");
+    await git(work, "add", ".");
+    await git(work, "commit", "-qm", "move main");
+    await git(work, "push", "-q", remote(R, alice), "main");
+    const moved = await get("/commits/main/check-runs", first["/commits/main/check-runs"]);
+    expect(moved.r.status === 200 && moved.etag !== first["/commits/main/check-runs"], `after main moved → ${moved.r.status}`);
+  });
+
   await check("ci: subrequests at the worst cases: a 256-job run, a 1 MiB live part, 50 artifacts, cancel and re-run of every job, the Actions pages", async () => {
     // A run with MAX_JOBS (256) jobs, as a large matrix registers it.
     await api("POST", "/actions/workflows/ci.yml/dispatches", alice, { ref: "main" }, 204);
