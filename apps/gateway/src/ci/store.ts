@@ -104,6 +104,13 @@ const ready = new WeakSet<SqlStorage>();
 export function ensureSchema(sql: SqlStorage): void {
   if (ready.has(sql)) return;
   sql.exec(SCHEMA);
+  try {
+    // The event a dispatch came from (push, pull_request): the trigger's idempotency key.
+    sql.exec("ALTER TABLE ci_dispatches ADD COLUMN event_id TEXT");
+  } catch {
+    // already there
+  }
+  sql.exec("CREATE UNIQUE INDEX IF NOT EXISTS ci_dispatches_event ON ci_dispatches(event_id)");
   ready.add(sql);
 }
 
@@ -272,6 +279,39 @@ export class CiStore {
     return full;
   }
 
+  /**
+   * Dispatches for events from the `ci` queue, idempotent on the event id: an event seen before
+   * gets its first dispatch back (same dispatchId, so the runner's registration dedupes too).
+   */
+  triggerDispatches(items: { eventId: string; dispatch: Omit<Dispatch, "dispatchId"> }[]): Dispatch[] {
+    return this.tx(() =>
+      items.map(({ eventId, dispatch }) => {
+        const had = this.sql.exec<{ body: string }>("SELECT body FROM ci_dispatches WHERE event_id = ?", eventId).toArray()[0];
+        if (had) return JSON.parse(had.body) as Dispatch;
+        const d = this.newDispatch(dispatch);
+        this.sql.exec("UPDATE ci_dispatches SET event_id = ? WHERE id = ?", eventId, d.dispatchId);
+        return d;
+      }),
+    );
+  }
+
+  /** The run (or attempt) a dispatch already registered for this workflow, as register answers. */
+  private registered(dispatchId: string, workflowPath: string) {
+    const r = this.sql
+      .exec<{ id: number; run_number: number; attempt: number; cancel_requested: number }>(
+        `SELECT r.id, r.run_number, r.attempt, r.cancel_requested FROM ci_runs r JOIN ci_workflows w ON w.id = r.workflow_id
+         WHERE r.dispatch_id = ? AND w.path = ?`,
+        dispatchId,
+        workflowPath,
+      )
+      .toArray()[0];
+    if (!r) return null;
+    const jobIds: Record<string, number> = {};
+    for (const j of this.sql.exec<{ id: number; job_key: string }>("SELECT id, job_key FROM ci_checks WHERE run_id = ? AND attempt = ?", r.id, r.attempt))
+      jobIds[j.job_key] = j.id;
+    return { runId: r.id, runNumber: r.run_number, attempt: r.attempt, jobIds, cancelled: r.cancel_requested === 1 };
+  }
+
   /** `POST /internal/ci/runs`: register a workflow run (or, with runId, its next attempt). */
   register(a: {
     dispatchId: string;
@@ -288,6 +328,9 @@ export class CiStore {
     const keys = new Set(a.jobs.map((j) => j.key));
     if (keys.size !== a.jobs.length) return err(400, "job keys must be unique");
     const out = this.tx(() => {
+      // A repeated registration (a re-sent dispatch, a runner retry) gets the same run back.
+      const again = this.registered(a.dispatchId, a.workflowPath);
+      if (again) return again;
       let r: RunRow;
       let carry = new Map<string, CheckRow>();
       if (a.runId) {
@@ -932,6 +975,8 @@ export async function ciOp(storage: DurableObjectStorage, env: Env, op: string, 
       return s.getWorkflow(String(args.workflow));
     case "workflowDispatch":
       return s.workflowDispatch(args as never);
+    case "triggerDispatches":
+      return s.triggerDispatches(args.items as never);
     case "dispatch":
       return s.newDispatch(args.dispatch as never);
     case "rerun": {
