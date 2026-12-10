@@ -14,7 +14,7 @@ import { fullUser, iso, nodeId, provisionalId, repoShape, simpleUser } from "./s
 import { ghFail, ghJson, pageResponse, paging, type Route, type V3Ctx } from "./v3";
 
 /** An account's profile, or 404. The built-in org is made on first use. 1 call (2 for it). */
-async function profile(env: Env, login: string): Promise<AccountInfo> {
+export async function profile(env: Env, login: string): Promise<AccountInfo> {
   const builtIn = login.toLowerCase() === ACCEPTANCE_ORG;
   if (!validLogin(login) && !builtIn) return ghFail(404, "Not Found");
   if (builtIn) await ensureAcceptanceOrg(env);
@@ -24,7 +24,7 @@ async function profile(env: Env, login: string): Promise<AccountInfo> {
 const userOf = (a: AccountInfo) => ({ id: a.id, login: a.login, type: a.type, siteAdmin: a.siteAdmin, name: a.name || null, createdAt: a.createdAt, owner: a.owner });
 
 /** GitHub's organization; members also see `default_repository_permission` and our `viewer_role`. */
-function orgShape(origin: string, a: AccountInfo, view: { member: boolean; role: string | null }) {
+export function orgShape(origin: string, a: AccountInfo, view: { member: boolean; role: string | null }) {
   const api = `${origin}/api/v3/orgs/${encodeURIComponent(a.login)}`;
   return {
     login: a.login,
@@ -72,7 +72,7 @@ function orgShape(origin: string, a: AccountInfo, view: { member: boolean; role:
  */
 export const teamId = (orgId: number, tid: number) => orgId * 1_000_000 + tid;
 
-function teamShape(origin: string, org: AccountInfo, t: { id: number; slug: string; name: string; members: number }) {
+export function teamShape(origin: string, org: AccountInfo, t: { id: number; slug: string; name: string; members: number }) {
   const api = `${origin}/api/v3/orgs/${encodeURIComponent(org.login)}/teams/${encodeURIComponent(t.slug)}`;
   // Teams made before ids were counted have none: theirs stays derived from the name.
   const id = t.id != null ? teamId(org.id, t.id) : provisionalId(`${org.login}/${t.slug}`);
@@ -95,7 +95,7 @@ function teamShape(origin: string, org: AccountInfo, t: { id: number; slug: stri
 }
 
 /** The org and the caller's standing in it. 2 calls in sequence (3 on the built-in org's first use). */
-async function orgView(c: V3Ctx, org: string) {
+export async function orgView(c: V3Ctx, org: string) {
   return standing(c, await profile(c.env, org));
 }
 
@@ -151,7 +151,7 @@ async function repoList(c: V3Ctx, p: Principal | null, owner?: AccountInfo, view
 }
 
 /** Registry ids and types of `logins` (≤ 100), by lowercased login. 1 call (none for none). */
-async function ownerIds(c: V3Ctx, logins: string[]): Promise<Map<string, AccountRef>> {
+export async function ownerIds(c: V3Ctx, logins: string[]): Promise<Map<string, AccountRef>> {
   const uniq = [...new Set(logins.map((l) => l.toLowerCase()))];
   if (!uniq.length) return new Map();
   return new Map((await registry(c.env).accounts(uniq)).map((a) => [a.login.toLowerCase(), a]));
