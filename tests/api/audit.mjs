@@ -54,7 +54,7 @@ export function queueCosts(log) {
 // Each route's ceiling: the most it can make at the worst cases collabAudit() drives (the table
 // in model.md says why each is fixed). v3 and legacy share handlers; both are listed.
 export const CEILINGS = {
-  // GET pull: 8 for a pull from a branch (pullView, engine ×3, settlePull); a fork's pull adds its
+  // GET pull (legacy and v3, both driven through a deleted fork): 8 from a branch (pullView, engine ×3, settlePull); a fork's pull adds its
   // fork check (1, and 1 more on the first read after the fork is deleted): 10.
   // Auto-merge (collab-engine's #35): enable/disable, one Repo DO call each plus pullOr404 and auth.
   "PUT {repo}/pulls/{n}/auto-merge": 7, "DELETE {repo}/pulls/{n}/auto-merge": 5,
