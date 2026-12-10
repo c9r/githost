@@ -32,13 +32,13 @@ export const CEILINGS = {
   "[owner]/[repo]/commits.astro": 8,
   "[owner]/[repo]/compare.astro": 7,
   "[owner]/[repo]/index.astro": 10,
-  "[owner]/[repo]/issues/[n].astro": 10,
+  "[owner]/[repo]/issues/[n].astro": 6, // repo, …/issues/:n/page (issue, comments, events), …/issues/:n/lists (menus), plus the shell's and page's fixed calls (was 10: one call per list)
   "[owner]/[repo]/issues/index.astro": 10,
   "[owner]/[repo]/issues/new.astro": 7,
   "[owner]/[repo]/log.astro": 5,
   "[owner]/[repo]/pull/[n]/commits.astro": 6,
   "[owner]/[repo]/pull/[n]/files.astro": 8,
-  "[owner]/[repo]/pull/[n]/index.astro": 15,
+  "[owner]/[repo]/pull/[n]/index.astro": 9, // repo, …/pulls/:n/page (pull, reviews, review comments), …/issues/:n/page, …/issues/:n/lists, plus the shell's and page's fixed calls (was 15: one call per list)
   "[owner]/[repo]/pulls/index.astro": 6,
   "[owner]/[repo]/reviews/[id].astro": 2,
   "[owner]/[repo]/reviews/index.astro": 2,
