@@ -12,6 +12,8 @@
 import { execFile, execFileSync, spawn } from 'node:child_process';
 import { appendFileSync, cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import http from 'node:http';
+import net from 'node:net';
 import path from 'node:path';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
@@ -225,6 +227,36 @@ function checkChain(entries, finalRefs) {
 }
 
 // ---------------------------------------------------------------- serve
+
+/**
+ * Wait until PORT accepts a connection (polling), then POST /acceptance/agents right away. Plain
+ * node:http, no timeout: the host may still be building, for minutes.
+ */
+async function earlyRequest(isReady) {
+  const open = () =>
+    new Promise((resolve) => {
+      const s = net.connect(Number(PORT), '127.0.0.1', () => (s.destroy(), resolve(true)));
+      s.on('error', () => resolve(false));
+    });
+  while (!(await open())) {
+    if (isReady()) break;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  const beforeReady = !isReady();
+  const body = JSON.stringify({ name: `early-${process.pid}` });
+  return new Promise((resolve) => {
+    const req = http.request(
+      { host: '127.0.0.1', port: Number(PORT), method: 'POST', path: '/acceptance/agents', headers: { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json', 'content-length': Buffer.byteLength(body) } },
+      (res) => {
+        let text = '';
+        res.on('data', (d) => (text += d));
+        res.on('end', () => resolve({ beforeReady, status: res.statusCode, body: text }));
+      },
+    );
+    req.on('error', (e) => resolve({ beforeReady, status: 0, body: e.message }));
+    req.end(body);
+  });
+}
 
 function startServer(logPath) {
   return new Promise((resolve, reject) => {
@@ -1014,9 +1046,21 @@ async function main() {
   try {
     if (SERVE) {
       const logPath = path.join(tmp, 'serve.log');
+      // A client may start as soon as the port accepts connections, before "ready" (the owner's
+      // battery does): a request sent then must wait and succeed, not fail.
+      let readySeen = false;
+      const early = earlyRequest(() => readySeen);
       await check('serve: pnpm acceptance:serve prints ready', async () => {
         SERVER = await startServer(logPath);
+        readySeen = true;
       });
+      if (SERVER) {
+        await check('serve: a request sent as soon as the port opens, before ready, succeeds', async () => {
+          const r = await early;
+          if (!r.beforeReady) throw new Error('the port opened only at ready; nothing to test');
+          if (r.status !== 201) throw new Error(`POST /acceptance/agents sent before ready: ${r.status} ${r.body.slice(0, 200)}`);
+        });
+      }
       if (!SERVER) {
         // Nothing else may run: whatever holds the port isn't the host under test, and a
         // stale server could pass checks for it. The log goes with the temp dir, so show it.
