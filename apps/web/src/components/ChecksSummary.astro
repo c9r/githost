@@ -5,10 +5,15 @@
  * (workflow jobs and agents' own) and commit status, linked to its job page or details. The page
  * loads them with `api.ci.checkRuns` and `api.ci.status` (two calls).
  *
- * @example <ChecksSummary repo={name} checks={checks.check_runs} statuses={status.statuses} />
+ * A workflow run from a fork that waits for approval (its "Approval required" check, action
+ * required) gets an "Approve and run" button for writers (`canApprove`), which posts to the run's
+ * page (actions/runs/[id].astro, action=approve).
+ *
+ * @example <ChecksSummary repo={name} checks={checks.check_runs} statuses={status.statuses} canApprove={writer} />
  */
 import type { CheckRun, CommitStatus } from "../lib/api";
-import { ciState, ciWord, jobPath, span } from "../lib/format";
+import { ciState, ciWord, jobPath, runPath, span } from "../lib/format";
+import Button from "./Button.astro";
 import Box from "./Box.astro";
 import StateLabel from "./StateLabel.astro";
 import Who from "./Who.astro";
@@ -19,12 +24,14 @@ interface Props {
   statuses: CommitStatus[];
   /** Heading level of the box title. Default 2. */
   level?: 2 | 3;
+  /** The viewer can write here (actions:write): runs waiting for approval get an Approve button. */
+  canApprove?: boolean;
 }
-const { repo, checks, statuses, level = 2 } = Astro.props;
+const { repo, checks, statuses, level = 2, canApprove = false } = Astro.props;
 // The latest check run of each name (a re-run or a second run of a workflow replaces the first).
 const latest = [...new Map([...checks].sort((a, b) => a.id - b.id).map((c) => [c.name, c])).values()];
 const took = (c: CheckRun) => (c.status === "queued" || c.conclusion === "skipped" ? "" : span(c.started_at, c.completed_at));
-type Row = { state: string; name: string; href: string | null; by: { login: string; type: string }; detail: string; took: string };
+type Row = { state: string; name: string; href: string | null; by: { login: string; type: string }; detail: string; took: string; approve?: number };
 const rows: Row[] = [
   ...latest.map((c) => ({
     state: ciState(c.status, c.conclusion),
@@ -33,6 +40,8 @@ const rows: Row[] = [
     by: c.creator,
     detail: c.output.title ?? "",
     took: took(c),
+    // A fork's run waiting for approval: the run to approve.
+    ...(c.conclusion === "action_required" && c.workflow_run_id && c.name === "Approval required" ? { approve: c.workflow_run_id } : {}),
   })),
   ...statuses.map((s) => ({
     state: s.state === "error" ? "error" : s.state,
@@ -66,6 +75,9 @@ const safe = (u: string | null) => (u && (u.startsWith("/") || /^https?:\/\//.te
             <StateLabel kind="run" state={r.state} label={ciWord(r.state)} size="sm" />
             <span class="check-name">{href ? <a href={href}>{r.name}</a> : r.name}{r.detail && <span class="muted small"> · {r.detail}</span>}</span>
             <span class="check-side small muted"><Who name={r.by.login} kind={r.by.type} size={16} />{r.took && <span class="nowrap">{r.took}</span>}</span>
+            {canApprove && r.approve && (
+              <form method="post" action={runPath(repo, r.approve)}><input type="hidden" name="action" value="approve" /><Button type="submit" size="sm" icon="check">Approve and run</Button></form>
+            )}
           </li>
         );
       })}

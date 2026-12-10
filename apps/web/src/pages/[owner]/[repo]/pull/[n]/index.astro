@@ -11,6 +11,7 @@ import Comment from "../../../../../components/collab/Comment.astro";
 import Composer from "../../../../../components/collab/Composer.astro";
 import EventRow from "../../../../../components/collab/EventRow.astro";
 import MergeBox from "../../../../../components/collab/MergeBox.astro";
+import { viewerCan } from "../../../../../lib/can";
 import ChecksSummary from "../../../../../components/ChecksSummary.astro";
 import PullHeader from "../../../../../components/collab/PullHeader.astro";
 import ReviewForm from "../../../../../components/collab/ReviewForm.astro";
@@ -130,7 +131,7 @@ const commenters = [...new Map(reviews.items.filter((r) => r.state === "COMMENTE
             )}
           </ol>
         </section>
-        <ChecksSummary repo={name} checks={checks?.check_runs ?? []} statuses={status?.statuses ?? []} />
+        <ChecksSummary repo={name} checks={checks?.check_runs ?? []} statuses={status?.statuses ?? []} canApprove={!!me && viewerCan(repo, "actions:write")} />
         <MergeBox repo={name} pull={pull} reviews={counting} can={can.can_merge} protectedBase={protectedBase} canComment={can.can_comment.ok} checks={checks?.check_runs ?? []} statuses={status?.statuses ?? []} />
         <ReviewForm pull={pull} can={can} />
         <Composer noun="pull request" state={pull.state} merged={pull.merged} can={can} />
