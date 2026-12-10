@@ -674,7 +674,8 @@ its emails name, as on GitHub, here and in the code API's commits and compare: a
 of this host, `<id>+<login>@users.noreply.<host>` (the id must be the account's) or
 `<login>@users.noreply.<host>`, or `<login>@githost`, which githost writes for merges, squashes and
 suggestions. Any other email gives `null` (accounts keep no emails). For display only: a commit
-can carry any email.
+can carry any email, so these are claims, as on GitHub; `pushed_by` (code API) is the verified
+principal who pushed it.
 
 #### `GET|PUT /api/repos/:repo/pulls/:number/merge`
 GET: 204 if merged, else 404. PUT `{"merge_method"?: "merge"|"squash"|"rebase",
