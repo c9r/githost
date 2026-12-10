@@ -209,7 +209,7 @@ try {
     ["/acceptance/atlas", ["main", "builder", "README.md", 'id="user-content-atlas"', "CSV toolkit", "Recent activity", "2 branches", "id=\"about-clone\"", "id=\"clone-url\"", "class=\"repo-owner\" href=\"/acceptance\">acceptance<"]],
     ["/acceptance", ["Repositories", "href=\"/acceptance/atlas\""]],
     ["/orgs", ["Your organizations"]],
-    ["/acceptance/atlas/branches", ["main", "merge by review only", "default", "Last commit", "Behind", "Pull request", "direct push"]],
+    ["/acceptance/atlas/branches", ["main", "merge by review only", "default", "Last commit", "Against main", "Pull request", "direct push"]],
     ["/acceptance/atlas/log", ["builder"]],
     ["/acceptance/atlas/settings", ["General", "Default branch", "Repository settings"]],
     ["/acceptance/atlas/settings/access", ["builder", "critic"]],
