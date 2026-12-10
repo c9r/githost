@@ -65,14 +65,19 @@ async function live(c: CollabCtx, d: PullData): Promise<Live> {
   if (p.state === "merged" || p.state === "closed") return stored(d);
   const s = await c.stub.state();
   const tip = s.refs.find((r) => r.name === p.target)?.oid ?? null;
+  // Owners cost the engine a CODEOWNERS read and a diff: only when the rule needs them, or when
+  // they aren't known for this (head, tip) yet (then they're also requested; pulls/owners.ts).
+  const prev = d.checked ? (JSON.parse(d.checked) as { head?: string; tip?: string; owners?: Owners }) : null;
+  const known = !!prev?.owners && prev.head === p.head && prev.tip === tip;
+  const wantOwners = !!d.codeOwnersRequired || !known;
   const [m, diff, log] = await Promise.all([
-    tip ? engine<WithOwners>(c, "mergeability", s.packs, { ours: tip, theirs: p.head, owners: true }).then(ownersOf).catch(() => null) : null,
+    tip ? engine<WithOwners>(c, "mergeability", s.packs, { ours: tip, theirs: p.head, owners: wantOwners }).then(ownersOf).catch(() => null) : null,
     engine<{ files: DiffFile[] }>(c, "diff", s.packs, { base: tip, head: p.head }),
     engine<Commit[]>(c, "log", s.packs, { start: [p.head], hide: tip ? [tip] : [], limit: 250 }),
   ]);
   const ff: MethodState = { state: "fast-forward", conflicts: [] };
   const methods: Mergeability | null = !tip ? { merge: ff, squash: { state: "clean", conflicts: [] }, rebase: ff } : (m?.methods ?? null);
-  const owners = m?.owners ?? null;
+  const owners = m?.owners ?? (known ? prev!.owners! : null);
   const mergeable = !methods ? "unknown" : methods.merge.state === "conflict" ? "conflict" : methods.merge.state === "clean" ? "clean" : "fast-forward";
   const conflicts = methods?.merge.state === "conflict" ? methods.merge.conflicts : null;
   const size = {
