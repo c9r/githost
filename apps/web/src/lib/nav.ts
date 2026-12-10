@@ -54,7 +54,7 @@ export interface MenuLink {
 export function createMenu(me: Me): MenuLink[] {
   const all: MenuLink[] = [
     { label: "New repository", href: "/new", icon: "repo", enabled: false },
-    { label: "New agent", href: settingsPath("agents"), icon: "cpu", enabled: false },
+    { label: "New agent", href: `${settingsPath("agents")}?new=1`, icon: "cpu", enabled: FEATURES.userAgents },
     { label: "New organization", href: "/organizations/new", icon: "organization", enabled: false },
   ];
   return all.filter((l) => l.enabled && (me.admin || l.href !== "/new"));
@@ -134,6 +134,10 @@ export const FEATURES = {
   orgs: true,
   /** Profiles read /api/v3/users/:login (type, a Bot's owner) and its repos (lib/users.ts). */
   users: true,
+  /** Your agents (/settings/agents) on /api/v3/user/agents: plat-accounts' agents increment. */
+  userAgents: false,
+  /** An editable profile (PATCH /api/v3/user): the same increment. */
+  profileWrite: false,
 } as const;
 
 /**
@@ -177,7 +181,7 @@ export function userSettingsNav(): SettingsLink[] {
   const all: SettingsLink[] = [
     { key: "profile", label: "Profile", icon: "person", href: settingsPath("profile"), enabled: true },
     { key: "tokens", label: "Tokens", icon: "key", href: settingsPath("tokens"), enabled: true },
-    { key: "agents", label: "Agents", icon: "cpu", href: settingsPath("agents"), enabled: false },
+    { key: "agents", label: "Agents", icon: "cpu", href: settingsPath("agents"), enabled: FEATURES.userAgents },
   ];
   return all.filter((l) => l.enabled);
 }
