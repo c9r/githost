@@ -562,6 +562,14 @@ export async function v3Checks(t) {
     const ev304 = await raw(`/repos/acceptance/${stamp}/events?per_page=5`, { token: TOKEN }, { "if-none-match": evTag });
     eq(ev304.status, 304, "events: unchanged");
     expect(Number(ev304.headers.get("x-githost-subrequests")) < Number(ev.headers.get("x-githost-subrequests")), `events 304 costs less: ${ev304.headers.get("x-githost-subrequests")} vs ${ev.headers.get("x-githost-subrequests")}`);
+    // Events made since actor ids were kept need no Registry call: a 200 costs what its 304 does.
+    const a1 = await raw(`/repos/${org}/a1/events?per_page=5`, uma);
+    const a1n = Number(a1.headers.get("x-githost-subrequests"));
+    const a1j = await a1.json();
+    expect(a1j.length > 0 && a1j.every((e) => Number.isInteger(e.actor.id) && e.actor.id > 0), `actor ids: ${JSON.stringify(a1j.map((e) => e.actor))}`);
+    const a1304 = await raw(`/repos/${org}/a1/events?per_page=5`, uma, { "if-none-match": a1.headers.get("etag") });
+    eq([a1304.status, Number(a1304.headers.get("x-githost-subrequests"))], [304, a1n], "a1 events: the 200 makes no Registry call");
+    eq(a1j[0].actor.id, (await asUma.rest.users.getByUsername({ username: uma.name })).data.id, "the actor's id is the account's");
     const evLm = ev.headers.get("last-modified");
     if (evLm) eq((await raw(`/repos/acceptance/${stamp}/events?per_page=5`, { token: TOKEN }, { "if-modified-since": evLm })).status, 304, "events: If-Modified-Since");
   });

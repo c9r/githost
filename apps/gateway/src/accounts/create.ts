@@ -46,6 +46,7 @@ export async function createRepo(
       id: r.id,
       owner: r.owner.login,
       ownerType: r.owner.type,
+      ownerId: r.owner.id,
       name,
       visibility: o.visibility ?? "private",
       protected: o.protected ?? [],

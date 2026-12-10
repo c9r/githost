@@ -28,7 +28,7 @@ const TO_GITHUB: Record<Role, string> = { admin: "admin", maintain: "maintain", 
 const legacyPermission = (r: Role | null) => (!r ? "none" : r === "admin" ? "admin" : rank(r) >= rank("write") ? "write" : "read");
 
 /** The Repo DO's actor for changes: the repository's handle and the caller. */
-const actor = (c: V3Ctx): Actor => ({ repo: c.full!.handle, name: c.actor.name, kind: c.actor.kind });
+const actor = (c: V3Ctx): Actor => ({ repo: c.full!.handle, name: c.actor.name, kind: c.actor.kind, id: c.actor.id });
 
 const userOf = (c: V3Ctx, a: Pick<AccountRef, "id" | "login" | "type" | "owner">) =>
   simpleUser(c.origin, { id: a.id, login: a.login, type: a.type === "Bot" ? "Bot" : a.type === "Organization" ? "Organization" : "User", owner: a.owner });
@@ -37,14 +37,26 @@ const gitUrl = (c: V3Ctx) => `${c.origin}${c.full!.handle === c.full!.name ? `/$
 
 // ---- the repository ----
 
-/** The repository as GitHub answers it, for the caller. Repo DO 2 + Registry 1, in parallel. */
-async function repoNow(c: V3Ctx) {
-  const [info, sum, [owner]] = await Promise.all([c.repo.accessInfo(), c.repo.summary(), registry(c.env).accounts([c.full!.owner])]);
+/**
+ * The repository as GitHub answers it, for the caller: the Repo DO's access table and summary, in
+ * parallel (2 calls). The owner's id is kept there; a repository from before it was kept gets it
+ * from the Registry once, and keeps it (2 more calls, that one time).
+ */
+export async function repoNow(c: V3Ctx) {
+  const [info, sum] = await Promise.all([c.repo.accessInfo(), c.repo.summary()]);
   if (!info) return ghFail(404, "Not Found");
+  let ownerId = info.ownerId ?? null;
+  if (ownerId === null) {
+    const [o] = await registry(c.env).accounts([info.owner]);
+    if (o) {
+      ownerId = o.id;
+      await c.repo.setOwnerId(o.id);
+    }
+  }
   const d = c.can("metadata:read");
   return repoShape(c.origin, {
     id: info.id,
-    owner: { id: owner?.id, login: info.owner, type: info.ownerType },
+    owner: { id: ownerId ?? undefined, login: info.owner, type: info.ownerType },
     name: info.name,
     visibility: info.visibility,
     description: sum.description ?? null,
@@ -252,7 +264,7 @@ const pascal = (s: string) => s.replace(/(^|[_.])(\w)/g, (_m, _s, ch: string) =>
 
 /** GitHub's event for one of the index's feed rows; our `githost` field keeps the row. */
 function eventShape(c: V3Ctx, e: OutEvent, actors: Map<string, AccountRef>) {
-  const { id, cursor: _c, at, repo: _r, agent, kind: _k, type: t, notify: _n, ...data } = e;
+  const { id, cursor: _c, at, repo: _r, agent, agent_id: _a, kind: _k, type: t, notify: _n, ...data } = e;
   const short = (ref: string) => ref.replace(/^refs\/(heads|tags)\//, "");
   let type: string;
   let payload: Record<string, unknown> = data;
@@ -263,7 +275,7 @@ function eventShape(c: V3Ctx, e: OutEvent, actors: Map<string, AccountRef>) {
     else if (data.old === ZERO) (type = "CreateEvent"), (payload = { ref: short(ref), ref_type: refType, master_branch: null, description: null, pusher_type: "user" });
     else (type = "PushEvent"), (payload = { repository_id: c.policy!.id, push_id: id, ref, head: data.new, before: data.old });
   } else type = `${pascal(t)}Event`;
-  const a = actors.get(agent.toLowerCase());
+  const a = e.agent_id ? { id: e.agent_id, login: agent, type: e.kind === "agent" ? "Bot" : "User" } : actors.get(agent.toLowerCase());
   const u = simpleUser(c.origin, { id: a?.id, login: a?.login ?? agent, type: a?.type === "Bot" ? "Bot" : "User" });
   return {
     id: String(id),
@@ -296,7 +308,8 @@ async function repoEvents(c: V3Ctx): Promise<Response> {
   const top = newest[0];
   const cond = await conditional(c, top ? String(top.id) : "none", top ? Number(top.at) : null);
   if (cond.notModified) return cond.notModified;
-  const logins = [...new Set(slice.map((e) => e.agent.toLowerCase()))];
+  // Rows carry the actor's id since it was kept; older ones ask the Registry, once per page.
+  const logins = [...new Set(slice.filter((e) => !e.agent_id).map((e) => e.agent.toLowerCase()))];
   const actors = new Map((logins.length ? await registry(c.env).accounts(logins) : []).map((a) => [a.login.toLowerCase(), a]));
   const more = newest.length > from + p.perPage && from + p.perPage < MAX_EVENTS;
   const out = pageResponse(c, p, slice.map((e) => eventShape(c, e, actors)), more);

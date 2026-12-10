@@ -283,7 +283,7 @@ async function teamRepoGrant(c: V3Ctx): Promise<Response> {
     const p = b.permission ?? "push";
     role = (typeof p === "string" && FROM_GITHUB[p]) || ghFail(422, "permission must be pull, triage, push, maintain or admin");
   }
-  const r = await setTeamGrant(c.env, rn, c.params.team_slug, role, { repo: rn.handle, name: c.actor.name, kind: c.actor.kind });
+  const r = await setTeamGrant(c.env, rn, c.params.team_slug, role, { repo: rn.handle, name: c.actor.name, kind: c.actor.kind, id: c.actor.id });
   return r === "ok" ? noContent() : ghFail(404, "Not Found");
 }
 
@@ -305,7 +305,7 @@ async function create(c: V3Ctx, owner: AccountInfo | AccountRef, b: { name: stri
   if (r === "exists") ghFail(422, "Repository creation failed: name already exists on this account", { errors: [{ resource: "Repository", field: "name", code: "custom", message: "name already exists on this account" }] });
   if (r === "no owner") ghFail(404, "Not Found");
   const ref = r as Exclude<typeof r, string>;
-  if (b.description) await repoStub(c.env, ref.full).editRepo({ description: b.description }, { repo: ref.handle, name: c.actor.name, kind: c.actor.kind });
+  if (b.description) await repoStub(c.env, ref.full).editRepo({ description: b.description }, { repo: ref.handle, name: c.actor.name, kind: c.actor.kind, id: c.actor.id });
   return ghJson(
     repoShape(c.origin, {
       id: ref.id,
