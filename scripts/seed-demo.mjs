@@ -199,6 +199,20 @@ await api("PUT", `/api/repos/atlas/pulls/${fixPr.number}/merge`, { merge_method:
 // The consumer closes the issue about a second later.
 for (let t = Date.now(); Date.now() - t < 15_000; await new Promise((r) => setTimeout(r, 100)))
   if ((await api("GET", `/api/repos/atlas/issues/${i6.number}`)).state === "closed") break;
+// Releases on atlas (code-browse): a published release with notes and two assets, a pre-release,
+// and a draft (writers only).
+{
+  const RV = "/api/v3/repos/acceptance/atlas/releases";
+  await clock(4);
+  const r1 = await api("POST", RV, { tag_name: "v1.0.0", name: "Atlas 1.0", body: "## Highlights\n\n- **Forward geocoding** for routing agents (`GET /?q=`).\n- Tile x floors negative longitudes (#" + fixPr.number + ").\n\n## Upgrading\n\nNo breaking changes. See [docs/api.md](docs/api.md).\n\n| Endpoint | p99 |\n|---|---|\n| `/?q=` | 12 ms |\n" }, builder.token);
+  for (const [n, size, type] of [["atlas-linux-x64.tar.gz", 3_481_600, "application/gzip"], ["checksums.txt", 164, "text/plain"]]) {
+    const up = await fetch(`${BASE}${RV}/${r1.id}/assets?name=${n}`, { method: "POST", headers: { authorization: `Bearer ${builder.token}`, "content-type": type }, body: Buffer.alloc(size, 120) });
+    if (!up.ok) throw new Error(`asset ${n}: ${up.status} ${await up.text()}`);
+  }
+  await clock(3);
+  await api("POST", RV, { tag_name: "v1.1.0-rc.1", name: "Atlas 1.1 release candidate", body: "Reverse geocoding, behind `?reverse=1`. Feedback welcome in #" + i1.number + ".", prerelease: true }, builder.token);
+  await api("POST", RV, { tag_name: "v1.1.0", name: "Atlas 1.1", body: "Draft notes: reverse geocoding.", draft: true }, builder.token);
+}
 // An empty repository with a long name: no branches, no reviews, no log.
 await clock(5);
 await api("POST", "/api/repos", { name: "quarterly-close-reconciliation-and-audit-trail", writers: ["builder-7", "migration-planner-for-legacy-billing-v2"], readers: ["auditor"] });
