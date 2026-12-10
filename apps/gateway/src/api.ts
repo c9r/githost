@@ -235,6 +235,7 @@ function collabCtx(req: Request, c: Ctx, url: URL): Omit<CollabCtx, "params"> {
     stub: c.stub,
     actor: actor(c),
     admin: c.p.admin,
+    actorId: c.auth.subject.id || null,
     can: (action: Action, ref?: string) => c.auth.can(action, ref).ok,
     decide: (action: Action, ref?: string) => c.auth.can(action, ref),
     teams: teamsOf(c.auth.subject, c.ref.owner),
