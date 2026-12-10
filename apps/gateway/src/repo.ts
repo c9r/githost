@@ -1020,6 +1020,11 @@ export class Repo extends DurableObject<Env> {
 
   // ---- issues and pull requests (issues/, pulls/): reads for the API, and one write entry ----
 
+  /** The pull request merged as `oid` (its merge commit), if any: collab's consumer, on a push. */
+  mergedPullAt(oid: string): { number: number; head: string } | null {
+    return this.sql.exec<{ number: number; head: string }>("SELECT id AS number, head FROM reviews WHERE merged_oid = ? AND state = 'merged' LIMIT 1", oid).toArray()[0] ?? null;
+  }
+
   issue(n: number) {
     return issues.getIssue(this.sql, n);
   }
@@ -1403,7 +1408,7 @@ export type CollabOp =
   | { op: "applySuggestions"; n: number; old: string; new: string; comments: number[] }
   | { op: "reviewers"; n: number; who: { login: string; kind: Kind }[]; remove: boolean }
   // From collab's queue consumer (pulls/consumer.ts):
-  | { op: "commitRefs"; commits: { oid: string; message: string }[] }
+  | { op: "commitRefs"; commits: { oid: string; message: string }[]; via?: { pull: number; commit: string } }
   | { op: "crossReferencedFrom"; n: number; source: { type: string; number: number; title: string; pull: boolean; repo: string } };
 
 function collabOp(db: pulls.PullDb, a: Actor, o: CollabOp, now: number): unknown {
@@ -1437,7 +1442,7 @@ function collabOp(db: pulls.PullDb, a: Actor, o: CollabOp, now: number): unknown
     case "deleteMilestone":
       return issues.deleteMilestone(db, a, o.n, now);
     case "commitRefs":
-      return issues.commitReferences(db, a, o.commits.slice(0, 100), now);
+      return issues.commitReferences(db, a, o.commits.slice(0, 100), now, o.via);
     case "crossReferencedFrom":
       return issues.crossReferencedFrom(db, a, o.n, o.source, now);
     case "openPull":

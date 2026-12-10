@@ -1,7 +1,9 @@
 // The `collab` queue's consumer (events router, src/events/queue.ts collabWants). One envelope per
 // invocation (max_batch_size 1), each a fixed number of subrequests:
 // - a push that moves the default branch: its new commits' messages close ("Fixes #n") and
-//   reference issues (state 1, engine log 1, Repo DO 1);
+//   reference issues (state 1, merged pull request? 1, engine log 1, Repo DO 1). When the push
+//   is a pull request's merge, its head's commits count too (squash and rebase merges) and
+//   what they close names the pull request and the merge commit;
 // - `collab.cross_reference_out` from a public repository: the issues it named in other
 //   repositories get a cross-referenced event (1 each, at most MAX_FOREIGN_REFS).
 import { parseRepo } from "../accounts/names";
@@ -50,17 +52,18 @@ async function commitRefs(env: Env, e: RepoEvent, p: PushPayload): Promise<void>
   const stub = repoStub(env, rn.full);
   const s = await stub.state();
   if (!s.key) return;
+  const pr = await stub.mergedPullAt(p.after);
   const res = await engineFetch(env, `${env.ENGINE_URL}/repos/${s.key}/log`, {
     method: "POST",
     headers: { "x-githost-secret": env.INTERNAL_SECRET ?? "", "content-type": "application/json" },
-    body: JSON.stringify({ packs: s.packs, start: [p.after], hide: [p.before], limit: MAX_PUSH_COMMITS }),
+    body: JSON.stringify({ packs: s.packs, start: pr ? [p.after, pr.head] : [p.after], hide: [p.before], limit: MAX_PUSH_COMMITS }),
   });
   if (!res.ok) throw new Error(`engine log: ${res.status}`);
   const log = (await res.json()) as { oid: string; message: string }[];
   // Oldest first, so a later "Fixes" sees the issue as its earlier commits left it.
   const commits = log.filter((c) => c.message.includes("#")).reverse().map((c) => ({ oid: c.oid, message: c.message.slice(0, 4000) }));
   if (!commits.length) return;
-  const r = await stub.collab(actorOf(e, rn.handle), { op: "commitRefs", commits });
+  const r = await stub.collab(actorOf(e, rn.handle), { op: "commitRefs", commits, ...(pr ? { via: { pull: pr.number, commit: p.after } } : {}) });
   if ("error" in r) console.error(`commit references in ${rn.full}: ${r.error}`);
 }
 
