@@ -125,7 +125,8 @@ GitHub's rules, so agents that push fast don't pile up superseded runs:
 | `uses: actions/checkout@<any>` | built in | See below. |
 | `uses: actions/upload-artifact@<any>` | built in | See *Artifacts*. |
 | `uses: actions/download-artifact@<any>` | built in | See *Artifacts*. |
-| any other `uses:` | refused | The job fails at that step: *uses: X isn't supported by githost's runner: the built-in actions are actions/checkout, actions/upload-artifact and actions/download-artifact. Replace this step with run: commands that do the same.* |
+| `uses: actions/cache@<any>`, `actions/cache/restore@<any>`, `actions/cache/save@<any>` | built in | See *Caches*. |
+| any other `uses:` | refused | The job fails at that step: *uses: X isn't supported by githost's runner: the built-in actions are actions/checkout, actions/upload-artifact, actions/download-artifact and actions/cache (with actions/cache/restore and actions/cache/save). Replace this step with run: commands that do the same.* |
 
 **actions/checkout** is built in, whatever version is named. It writes the run's commit into
 the workspace (or `with.path`) and leaves a working `.git`: HEAD on the pushed branch (push to
@@ -169,6 +170,44 @@ over uploaded.
 
 Artifacts are listed, downloaded and deleted through the API (`docs/API.md`, *Artifacts*);
 they expire after their retention period.
+
+### Caches
+
+**actions/cache** (any version) restores files saved by an earlier run and, after the job,
+saves them; **actions/cache/restore** and **actions/cache/save** do one half each.
+
+| Input | Notes |
+|---|---|
+| `key` | Required. At most 512 characters, no commas. Matched exactly. |
+| `path` | Required. Patterns as for upload-artifact (`~/` is the job's home), nothing outside the job's directory. Hidden files are included. |
+| `restore-keys` | One prefix per line: when `key` has no entry, the newest entry whose key starts with the first prefix, then the second, … (at most 10 keys in all). |
+| `fail-on-cache-miss` | Fail the step when nothing matches. |
+| `lookup-only` | Say whether an entry exists without downloading it. |
+| `enableCrossOsArchive`, `upload-chunk-size`, `save-always` | Ignored. |
+
+Outputs: `cache-hit` (`true` on an exact `key` match, `false` on a restore-key match, unset on
+a miss, as actions/cache v4), and from restore: `cache-primary-key`, `cache-matched-key`.
+
+As actions/cache does, `actions/cache` saves in a post step (`Post <step name>`) only if the job
+succeeded and `key` wasn't an exact hit; post steps run last-first after the job's steps. An
+entry can't be overwritten: saving a key that exists in the scope warns and saves nothing.
+Save problems (no files, a full cache, an existing key) are warnings, never failures.
+
+An entry is a zip of the matched files with paths relative to the job's directory, so it
+restores in place, workspace and `~` alike. Unix modes are kept; symlinks are stored as the
+files they point to; at most 65,000 files and 4 GiB. Its **version** is a hash of the `path`
+lines, so another set of paths is another cache (as on GitHub).
+
+**Scopes: what a run reads and writes.** A run writes only its own ref's scope:
+`refs/heads/<branch>`, `refs/tags/<tag>`, or `refs/pull/<n>/head` for a pull request, from a
+fork or not. It reads its own scope, then (a pull request) its base branch's, then the default
+branch's, decided when it asks. So a pull request can use `main`'s cache but never write to it,
+and nothing a pull request saves is seen by any branch or other pull request.
+
+**Size.** A repository's caches hold at most 10 GiB in all (`PATCH …/actions/cache/usage-policy`
+sets less). Saving reserves its size first: the least recently used entries are evicted to make
+room, or the save is refused if it can't fit. Entries are listed and deleted through the API
+(`docs/API.md`, *Caches*).
 
 ### Expressions
 
@@ -275,13 +314,15 @@ with egress only to the gateway.
 ### Differences from GitHub, in short
 
 - One kind of runner: `runs-on` is recorded, not matched.
-- Only `actions/checkout`, `actions/upload-artifact` and `actions/download-artifact` among
-  actions, built in; no reusable workflows, containers or services.
+- Only `actions/checkout`, `actions/upload-artifact`, `actions/download-artifact` and
+  `actions/cache` (with `/restore` and `/save`) among actions, built in; no reusable
+  workflows, containers or services.
 - Artifacts download only within their run; the archive endpoint streams the zip instead of
   redirecting.
 - Pull request runs use the head commit, not a merge commit; `paths` for pull requests
   compare the base commit's tree with the head's directly (GitHub uses the merge base).
-- No caches yet.
+- Caches are zips, not tar archives, and are evicted by size only (GitHub also drops entries
+  unused for 7 days); a pull request's scope is `refs/pull/<n>/head`, not `…/merge`.
 - Expressions see every context everywhere.
 - A waiting `concurrency:` run shows `queued`, not `pending`.
 - Runs from forks: approval is required whenever the author can't write (GitHub's

@@ -1393,6 +1393,57 @@ export async function ciChecks(t) {
       }
       eq(run.conclusion, "success", "run");
     });
+
+    await check("ci: end to end with the real runner: actions/cache saves after the job on main; a branch restores main's (the default branch) and saves its own", async () => {
+      const A = `/api/v3/repos/acceptance/${E}`;
+      const w = join(tmp, "e2e-cache");
+      await git(tmp, "clone", "-q", remote(E, alice), w);
+      mkdirSync(join(w, ".github/workflows"), { recursive: true });
+      writeFileSync(
+        join(w, ".github/workflows/cache.yml"),
+        [
+          "name: Cache",
+          "on: [workflow_dispatch]",
+          "jobs:",
+          "  c:",
+          "    runs-on: ubuntu-latest",
+          "    steps:",
+          "      - id: c",
+          "        uses: actions/cache@v4",
+          "        with:",
+          "          path: deps",
+          "          key: k-${{ github.ref_name }}-${{ github.sha }}",
+          "          restore-keys: k-main-",
+          "      - run: |",
+          "          echo \"hit=[${{ steps.c.outputs.cache-hit }}] got=[$(cat deps/v 2>/dev/null)]\"",
+          "          mkdir -p deps && echo \"from-${{ github.ref_name }}\" > deps/v",
+          "",
+        ].join("\n"),
+      );
+      await git(w, "add", ".");
+      await git(w, "commit", "-qm", "cache workflow");
+      await git(w, "push", "-q", remote(E, alice), "HEAD:main", "HEAD:cache-topic");
+      const sha = await git(w, "rev-parse", "HEAD");
+      const runOn = async (ref) => {
+        eq((await call("POST", `${A}/actions/workflows/cache.yml/dispatches`, { auth: bearer(alice), body: { ref } })).status, 204, "dispatch");
+        let run;
+        for (const t0 = Date.now(); Date.now() - t0 < 120_000; await new Promise((r) => setTimeout(r, 500))) {
+          run = (await ok("GET", `${A}/actions/workflows/cache.yml/runs?branch=${ref}`, { auth: bearer(rita) })).workflow_runs[0];
+          if (run?.status === "completed") break;
+        }
+        const job = (await ok("GET", `${A}/actions/runs/${run.id}/jobs`, { auth: bearer(rita) })).jobs[0];
+        const log = (await call("GET", `${A}/actions/jobs/${job.id}/logs`, { auth: bearer(rita) })).text;
+        eq(run.conclusion, "success", `run on ${ref}: ${log.slice(0, 3000)}`);
+        return log;
+      };
+      const m = await runOn("main");
+      expect(m.includes("hit=[] got=[]") && m.includes(`Cache saved with key: k-main-${sha}`), `main: a miss, saved after the job: ${m.slice(0, 3000)}`);
+      const t = await runOn("cache-topic");
+      expect(t.includes(`Cache restored from key: k-main-${sha}`) && t.includes("hit=[false] got=[from-main]"), `the branch restores main's: ${t.slice(0, 3000)}`);
+      expect(t.includes(`Cache saved with key: k-cache-topic-${sha}`), `and saves its own: ${t.slice(0, 3000)}`);
+      const caches = (await ok("GET", `${A}/actions/caches?sort=created_at&direction=asc`, { auth: bearer(rita) })).actions_caches;
+      eq(caches.map((c) => [c.ref, c.key]), [["refs/heads/main", `k-main-${sha}`], ["refs/heads/cache-topic", `k-cache-topic-${sha}`]], "one entry per scope");
+    });
   } finally {
     runner.forward = null;
     runner.down = false;
