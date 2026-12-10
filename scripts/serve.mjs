@@ -47,9 +47,13 @@ const killGroup = (c, sig) => {
   }
 };
 let stopping = false;
+let front; // scripts/front.mjs's server on $PORT, once started
 async function shutdown(code) {
   if (stopping) return;
   stopping = true;
+  // $PORT first: a caller may start the next serve on it as soon as it has stopped this one.
+  front?.close();
+  front?.closeAllConnections();
   stopBuilds();
   for (const c of children) killGroup(c, "SIGTERM");
   const deadline = Date.now() + 5000;
@@ -87,7 +91,7 @@ let gatewayUp;
 const gatewayReady = new Promise((r) => (gatewayUp = r));
 // STRICT=1: production's request-body cap, at the front as at Cloudflare's edge.
 const maxBody = process.env.STRICT === "1" ? 100_000_000 : undefined;
-await startFront({ port, upstream: () => gatewayPort, ready: gatewayReady, spoolDir: state, log, maxBody }).catch((e) => {
+front = await startFront({ port, upstream: () => gatewayPort, ready: gatewayReady, spoolDir: state, log, maxBody }).catch((e) => {
   console.error(`error: 127.0.0.1:${port} is not available (${e.code ?? e.message})`);
   process.exit(1);
 });
