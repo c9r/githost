@@ -400,12 +400,17 @@ pub fn plan(wf: &Workflow, scope: &Scope) -> Vec<Plan> {
     plans
 }
 
+/// The `vars` context: the repository's variables as of the dispatch.
+fn vars_context(d: &Dispatch) -> Value {
+    Value::Object(d.vars.iter().map(|(k, v)| (k.clone(), json!(v))).collect())
+}
+
 fn run_workflow(sh: &Arc<Shared>, d: &Dispatch, store: Arc<Store>, sha: ObjectId, wf: Workflow, inputs: Value) -> Res<()> {
     let github = github_context(d, &wf, &store, sha, &inputs);
     let mut scope = Scope::default();
     scope.set("github", github.clone());
     scope.set("inputs", inputs.clone());
-    scope.set("vars", json!({}));
+    scope.set("vars", vars_context(d));
     let plans = plan(&wf, &scope);
     let concurrency = match wf.concurrency.as_ref().map(|c| c.eval(&scope)).transpose() {
         Ok(c) => c.flatten().map(|(group, cancel_in_progress)| ConcurrencyReq { group, cancel_in_progress }),
@@ -463,6 +468,7 @@ fn run_workflow(sh: &Arc<Shared>, d: &Dispatch, store: Arc<Store>, sha: ObjectId
         github,
         inputs,
         secrets: reg.secrets.clone(),
+        vars: vars_context(d),
         cancel: cancel.clone(),
     });
     // Which jobs run: all, or on a re-run the named ones and everything that depends on them.
@@ -540,7 +546,7 @@ pub fn schedule(sh: &Arc<Shared>, env: &Arc<RunEnv>, plans: &[Plan], ids: &BTree
                 scope.set("github", env.github.clone());
                 scope.set("needs", needs.clone());
                 scope.set("inputs", env.inputs.clone());
-                scope.set("vars", json!({}));
+                scope.set("vars", env.vars.clone());
                 scope.set("matrix", Value::Object(p.matrix.clone()));
                 scope.set("strategy", p.strategy.clone());
                 scope.status = status;
