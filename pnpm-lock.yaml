@@ -13,10 +13,17 @@ importers:
         version: 1.65.2
 
   apps/gateway:
+    dependencies:
+      '@noble/hashes':
+        specifier: 2.5.0
+        version: 2.5.0
+      tweetnacl:
+        specifier: 1.0.3
+        version: 1.0.3
     devDependencies:
       '@cloudflare/vitest-plugin':
         specifier: ^1.10.4
-        version: 1.10.4(vitest@5.1.2(jsdom@31.0.1)(vite@8.4.2(esbuild@0.28.2)(yaml@2.9.1)))
+        version: 1.10.4(vitest@5.1.2(jsdom@31.0.1(@noble/hashes@2.5.0))(vite@8.4.2(esbuild@0.28.2)(yaml@2.9.1)))
       '@cloudflare/workers-types':
         specifier: ^5.20261207.1
         version: 5.20261207.1
@@ -25,16 +32,16 @@ importers:
         version: 7.0.2
       vitest:
         specifier: ^5.1.2
-        version: 5.1.2(jsdom@31.0.1)(vite@8.4.2(esbuild@0.28.2)(yaml@2.9.1))
+        version: 5.1.2(jsdom@31.0.1(@noble/hashes@2.5.0))(vite@8.4.2(esbuild@0.28.2)(yaml@2.9.1))
       wrangler:
         specifier: ^4.171.1
-        version: 4.171.1(@cloudflare/workers-types@5.20261207.1)(vitest@5.1.2(jsdom@31.0.1)(vite@8.4.2(esbuild@0.28.2)(yaml@2.9.1)))
+        version: 4.171.1(@cloudflare/workers-types@5.20261207.1)(vitest@5.1.2(jsdom@31.0.1(@noble/hashes@2.5.0))(vite@8.4.2(esbuild@0.28.2)(yaml@2.9.1)))
 
   apps/web:
     dependencies:
       '@astrojs/cloudflare':
         specifier: ^14.4.10
-        version: 14.4.10(astro@7.4.14(esbuild@0.28.2)(yaml@2.9.1))(esbuild@0.28.2)(workerd@1.20261203.1)(wrangler@4.171.1(@cloudflare/workers-types@5.20261207.1)(vitest@5.1.2(jsdom@31.0.1)(vite@8.4.2(esbuild@0.28.2)(yaml@2.9.1))))(yaml@2.9.1)
+        version: 14.4.10(astro@7.4.14(esbuild@0.28.2)(yaml@2.9.1))(esbuild@0.28.2)(workerd@1.20261203.1)(wrangler@4.171.1(@cloudflare/workers-types@5.20261207.1)(vitest@5.1.2(jsdom@31.0.1(@noble/hashes@2.5.0))(vite@8.4.2(esbuild@0.28.2)(yaml@2.9.1))))(yaml@2.9.1)
       '@astrojs/react':
         specifier: ^7.1.9
         version: 7.1.9(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(vite@8.4.2(esbuild@0.28.2)(yaml@2.9.1))
@@ -62,7 +69,7 @@ importers:
         version: 4.14.1
       jsdom:
         specifier: ^31.0.1
-        version: 31.0.1
+        version: 31.0.1(@noble/hashes@2.5.0)
       playwright-core:
         specifier: ^1.65.2
         version: 1.65.2
@@ -71,7 +78,7 @@ importers:
         version: 7.0.2
       wrangler:
         specifier: ^4.171.1
-        version: 4.171.1(@cloudflare/workers-types@5.20261207.1)(vitest@5.1.2(jsdom@31.0.1)(vite@8.4.2(esbuild@0.28.2)(yaml@2.9.1)))
+        version: 4.171.1(@cloudflare/workers-types@5.20261207.1)(vitest@5.1.2(jsdom@31.0.1(@noble/hashes@2.5.0))(vite@8.4.2(esbuild@0.28.2)(yaml@2.9.1)))
 
 packages:
 
@@ -749,6 +756,10 @@ packages:
     peerDependencies:
       '@emnapi/core': ^1.7.1 || 2.0.0-beta.2 || 2.0.0-beta.3 || 2.0.0-beta.4 || 2.0.0-beta.5 || 2.0.0-beta.6
       '@emnapi/runtime': ^1.7.1 || 2.0.0-beta.2 || 2.0.0-beta.3 || 2.0.0-beta.4 || 2.0.0-beta.5 || 2.0.0-beta.6
+
+  '@noble/hashes@2.5.0':
+    resolution: {integrity: sha512-SJV8dKyHXdSX3YveupF9LGoP5fzCZVsB0uC9m30zc0b3/K6yElQq4VKAaCnw06yr2/sznoE7FrBBFRVtiUi7nA==}
+    engines: {node: '>= 20.19.0'}
 
   '@oslojs/encoding@1.1.0':
     resolution: {integrity: sha512-70wQhgYmndg4GCPxPPxPGevRKqTIJ2Nh4OkiMWmDAVYsTQ+Ta7Sq+rPevXyXGdzr30/qZBnyOalCszoMxlyldQ==}
@@ -2041,6 +2052,9 @@ packages:
   tslib@2.9.1:
     resolution: {integrity: sha512-a4Ux9VKuIMHsOS7ENbEq6hK2ZGYIT27Rtl0E4eD9KqwxhKiQeMZE/9xb3IdYwWaSOyIBQLExhQgXDTYoiCxnWA==}
 
+  tweetnacl@1.0.3:
+    resolution: {integrity: sha512-6rt+RN7aOi1nGMyC4Xa5DdYiukl2UWCbcJft7YhxReBGQD7OAM8Pbxw6YMo4r2diNEA8FEmu32YOn9rhaiE5yw==}
+
   typescript@7.0.2:
     resolution: {integrity: sha512-8FYau96o3NKOhbjKi/qNvG/W5jhzxkbdm5sj9AbZ/5T5sWqn3hJgLfGx27sRKZWTvyzCP8dLRBTf5tBTSRVUNA==}
     engines: {node: '>=16.20.0'}
@@ -2353,16 +2367,16 @@ packages:
 
 snapshots:
 
-  '@astrojs/cloudflare@14.4.10(astro@7.4.14(esbuild@0.28.2)(yaml@2.9.1))(esbuild@0.28.2)(workerd@1.20261203.1)(wrangler@4.171.1(@cloudflare/workers-types@5.20261207.1)(vitest@5.1.2(jsdom@31.0.1)(vite@8.4.2(esbuild@0.28.2)(yaml@2.9.1))))(yaml@2.9.1)':
+  '@astrojs/cloudflare@14.4.10(astro@7.4.14(esbuild@0.28.2)(yaml@2.9.1))(esbuild@0.28.2)(workerd@1.20261203.1)(wrangler@4.171.1(@cloudflare/workers-types@5.20261207.1)(vitest@5.1.2(jsdom@31.0.1(@noble/hashes@2.5.0))(vite@8.4.2(esbuild@0.28.2)(yaml@2.9.1))))(yaml@2.9.1)':
     dependencies:
       '@astrojs/internal-helpers': 0.13.3
       '@astrojs/underscore-redirects': 1.0.5
-      '@cloudflare/vite-plugin': 1.72.1(vite@8.4.2(esbuild@0.28.2)(yaml@2.9.1))(workerd@1.20261203.1)(wrangler@4.171.1(@cloudflare/workers-types@5.20261207.1)(vitest@5.1.2(jsdom@31.0.1)(vite@8.4.2(esbuild@0.28.2)(yaml@2.9.1))))
+      '@cloudflare/vite-plugin': 1.72.1(vite@8.4.2(esbuild@0.28.2)(yaml@2.9.1))(workerd@1.20261203.1)(wrangler@4.171.1(@cloudflare/workers-types@5.20261207.1)(vitest@5.1.2(jsdom@31.0.1(@noble/hashes@2.5.0))(vite@8.4.2(esbuild@0.28.2)(yaml@2.9.1))))
       astro: 7.4.14(esbuild@0.28.2)(yaml@2.9.1)
       piccolore: 0.1.3
       prismjs: 1.30.0
       vite: 8.4.2(esbuild@0.28.2)(yaml@2.9.1)
-      wrangler: 4.171.1(@cloudflare/workers-types@5.20261207.1)(vitest@5.1.2(jsdom@31.0.1)(vite@8.4.2(esbuild@0.28.2)(yaml@2.9.1)))
+      wrangler: 4.171.1(@cloudflare/workers-types@5.20261207.1)(vitest@5.1.2(jsdom@31.0.1(@noble/hashes@2.5.0))(vite@8.4.2(esbuild@0.28.2)(yaml@2.9.1)))
     transitivePeerDependencies:
       - '@types/node'
       - '@vitejs/devtools'
@@ -2587,13 +2601,13 @@ snapshots:
     optionalDependencies:
       workerd: 1.20261203.1
 
-  '@cloudflare/vite-plugin@1.72.1(vite@8.4.2(esbuild@0.28.2)(yaml@2.9.1))(workerd@1.20261203.1)(wrangler@4.171.1(@cloudflare/workers-types@5.20261207.1)(vitest@5.1.2(jsdom@31.0.1)(vite@8.4.2(esbuild@0.28.2)(yaml@2.9.1))))':
+  '@cloudflare/vite-plugin@1.72.1(vite@8.4.2(esbuild@0.28.2)(yaml@2.9.1))(workerd@1.20261203.1)(wrangler@4.171.1(@cloudflare/workers-types@5.20261207.1)(vitest@5.1.2(jsdom@31.0.1(@noble/hashes@2.5.0))(vite@8.4.2(esbuild@0.28.2)(yaml@2.9.1))))':
     dependencies:
       '@cloudflare/unenv-preset': 2.16.2(unenv@2.0.0-rc.24)(workerd@1.20261203.1)
       miniflare: 5.20261201.0-beta
       unenv: 2.0.0-rc.24
       vite: 8.4.2(esbuild@0.28.2)(yaml@2.9.1)
-      wrangler: 4.171.1(@cloudflare/workers-types@5.20261207.1)(vitest@5.1.2(jsdom@31.0.1)(vite@8.4.2(esbuild@0.28.2)(yaml@2.9.1)))
+      wrangler: 4.171.1(@cloudflare/workers-types@5.20261207.1)(vitest@5.1.2(jsdom@31.0.1(@noble/hashes@2.5.0))(vite@8.4.2(esbuild@0.28.2)(yaml@2.9.1)))
       ws: 8.23.1
     transitivePeerDependencies:
       - '@types/node'
@@ -2602,12 +2616,12 @@ snapshots:
       - utf-8-validate
       - workerd
 
-  '@cloudflare/vitest-plugin@1.10.4(vitest@5.1.2(jsdom@31.0.1)(vite@8.4.2(esbuild@0.28.2)(yaml@2.9.1)))':
+  '@cloudflare/vitest-plugin@1.10.4(vitest@5.1.2(jsdom@31.0.1(@noble/hashes@2.5.0))(vite@8.4.2(esbuild@0.28.2)(yaml@2.9.1)))':
     dependencies:
       cjs-module-lexer: 1.2.3
       esbuild: 0.28.2
       miniflare: 5.20261203.0-beta
-      vitest: 5.1.2(jsdom@31.0.1)(vite@8.4.2(esbuild@0.28.2)(yaml@2.9.1))
+      vitest: 5.1.2(jsdom@31.0.1(@noble/hashes@2.5.0))(vite@8.4.2(esbuild@0.28.2)(yaml@2.9.1))
       zod: 4.6.6
     transitivePeerDependencies:
       - '@types/node'
@@ -2647,14 +2661,14 @@ snapshots:
 
   '@cloudflare/workers-types@5.20261207.1': {}
 
-  '@cloudflare/workers-utils@0.62.0(vitest@5.1.2(jsdom@31.0.1)(vite@8.4.2(esbuild@0.28.2)(yaml@2.9.1)))':
+  '@cloudflare/workers-utils@0.62.0(vitest@5.1.2(jsdom@31.0.1(@noble/hashes@2.5.0))(vite@8.4.2(esbuild@0.28.2)(yaml@2.9.1)))':
     dependencies:
       '@cspotcode/source-map-support': 0.8.1
       chalk: 5.3.0
       dotenv: 16.3.1
       undici: 7.30.2
     optionalDependencies:
-      vitest: 5.1.2(jsdom@31.0.1)(vite@8.4.2(esbuild@0.28.2)(yaml@2.9.1))
+      vitest: 5.1.2(jsdom@31.0.1(@noble/hashes@2.5.0))(vite@8.4.2(esbuild@0.28.2)(yaml@2.9.1))
 
   '@cspotcode/source-map-support@0.8.1':
     dependencies:
@@ -2770,7 +2784,9 @@ snapshots:
   '@esbuild/win32-x64@0.28.2':
     optional: true
 
-  '@exodus/bytes@1.16.0': {}
+  '@exodus/bytes@1.16.0(@noble/hashes@2.5.0)':
+    optionalDependencies:
+      '@noble/hashes': 2.5.0
 
   '@img/colour@1.1.0': {}
 
@@ -2905,6 +2921,8 @@ snapshots:
       '@emnapi/runtime': 1.11.3
       '@tybys/wasm-util': 0.10.5
     optional: true
+
+  '@noble/hashes@2.5.0': {}
 
   '@oslojs/encoding@1.1.0': {}
 
@@ -3414,10 +3432,10 @@ snapshots:
 
   csstype@3.2.4: {}
 
-  data-urls@8.0.0:
+  data-urls@8.0.0(@noble/hashes@2.5.0):
     dependencies:
       whatwg-mimetype: 5.0.0
-      whatwg-url: 17.3.0
+      whatwg-url: 17.3.0(@noble/hashes@2.5.0)
     transitivePeerDependencies:
       - '@noble/hashes'
 
@@ -3647,9 +3665,9 @@ snapshots:
     dependencies:
       '@types/hast': 3.0.5
 
-  html-encoding-sniffer@7.0.0:
+  html-encoding-sniffer@7.0.0(@noble/hashes@2.5.0):
     dependencies:
-      '@exodus/bytes': 1.16.0
+      '@exodus/bytes': 1.16.0(@noble/hashes@2.5.0)
     transitivePeerDependencies:
       - '@noble/hashes'
 
@@ -3680,14 +3698,14 @@ snapshots:
 
   is-potential-custom-element-name@1.0.1: {}
 
-  jsdom@31.0.1:
+  jsdom@31.0.1(@noble/hashes@2.5.0):
     dependencies:
-      '@exodus/bytes': 1.16.0
+      '@exodus/bytes': 1.16.0(@noble/hashes@2.5.0)
       bcp-47: 2.1.2
       bcp-47-match: 2.0.3
-      data-urls: 8.0.0
+      data-urls: 8.0.0(@noble/hashes@2.5.0)
       decimal.js: 10.6.0
-      html-encoding-sniffer: 7.0.0
+      html-encoding-sniffer: 7.0.0(@noble/hashes@2.5.0)
       is-potential-custom-element-name: 1.0.1
       lru-cache: 11.5.4
       parse5: 8.1.1
@@ -3698,7 +3716,7 @@ snapshots:
       w3c-xmlserializer: 6.0.0
       webidl-conversions: 8.0.1
       whatwg-mimetype: 5.0.0
-      whatwg-url: 17.3.0
+      whatwg-url: 17.3.0(@noble/hashes@2.5.0)
       xml-name-validator: 5.0.0
     transitivePeerDependencies:
       - '@noble/hashes'
@@ -4138,6 +4156,8 @@ snapshots:
   tslib@2.9.1:
     optional: true
 
+  tweetnacl@1.0.3: {}
+
   typescript@7.0.2:
     optionalDependencies:
       '@typescript/typescript-aix-ppc64': 7.0.2
@@ -4257,7 +4277,7 @@ snapshots:
     optionalDependencies:
       vite: 8.4.2(esbuild@0.28.2)(yaml@2.9.1)
 
-  vitest@5.1.2(jsdom@31.0.1)(vite@8.4.2(esbuild@0.28.2)(yaml@2.9.1)):
+  vitest@5.1.2(jsdom@31.0.1(@noble/hashes@2.5.0))(vite@8.4.2(esbuild@0.28.2)(yaml@2.9.1)):
     dependencies:
       '@types/chai': 5.2.3
       '@vitest/mocker': 5.1.2(vite@8.4.2(esbuild@0.28.2)(yaml@2.9.1))
@@ -4274,7 +4294,7 @@ snapshots:
       vite: 8.4.2(esbuild@0.28.2)(yaml@2.9.1)
       why-is-node-running: 3.2.1
     optionalDependencies:
-      jsdom: 31.0.1
+      jsdom: 31.0.1(@noble/hashes@2.5.0)
     transitivePeerDependencies:
       - msw
 
@@ -4290,9 +4310,9 @@ snapshots:
 
   whatwg-mimetype@5.0.0: {}
 
-  whatwg-url@17.3.0:
+  whatwg-url@17.3.0(@noble/hashes@2.5.0):
     dependencies:
-      '@exodus/bytes': 1.16.0
+      '@exodus/bytes': 1.16.0(@noble/hashes@2.5.0)
       tr46: 7.0.0
       webidl-conversions: 8.0.1
     transitivePeerDependencies:
@@ -4321,11 +4341,11 @@ snapshots:
       '@cloudflare/workerd-linux-arm64': 1.20261203.1
       '@cloudflare/workerd-windows-64': 1.20261203.1
 
-  wrangler@4.171.1(@cloudflare/workers-types@5.20261207.1)(vitest@5.1.2(jsdom@31.0.1)(vite@8.4.2(esbuild@0.28.2)(yaml@2.9.1))):
+  wrangler@4.171.1(@cloudflare/workers-types@5.20261207.1)(vitest@5.1.2(jsdom@31.0.1(@noble/hashes@2.5.0))(vite@8.4.2(esbuild@0.28.2)(yaml@2.9.1))):
     dependencies:
       '@cloudflare/kv-asset-handler': 0.5.1
       '@cloudflare/unenv-preset': 2.16.2(unenv@2.0.0-rc.24)(workerd@1.20261203.1)
-      '@cloudflare/workers-utils': 0.62.0(vitest@5.1.2(jsdom@31.0.1)(vite@8.4.2(esbuild@0.28.2)(yaml@2.9.1)))
+      '@cloudflare/workers-utils': 0.62.0(vitest@5.1.2(jsdom@31.0.1(@noble/hashes@2.5.0))(vite@8.4.2(esbuild@0.28.2)(yaml@2.9.1)))
       '@cspotcode/source-map-support': 0.8.1
       '@types/yargs': 17.0.24
       cloudflare: 5.2.0
