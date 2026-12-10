@@ -254,7 +254,13 @@ async function repoRoutes(req: Request, env: Env, url: URL, name: string, rest: 
     // Administrators (and tokens with administration:write), as on GitHub.
     need(c, "members:admin");
     if (c.ref.owner.toLowerCase() === ACCEPTANCE_ORG) fail(422, "acceptance repositories can't be deleted");
-    await deleteRepo(env, c.ref, c.auth.policy!.ownerType);
+    const r = await deleteRepo(env, c.ref, c.auth.policy!.ownerType, actor(c));
+    if (r === "busy") {
+      const res = json({ message: "the repository's events are still being sent; retry" }, 503);
+      res.headers.set("retry-after", "5");
+      return res;
+    }
+    if (r === "missing") fail(404, "no such repository");
     return new Response(null, { status: 204 });
   }
   if (!a && m === "PATCH") {

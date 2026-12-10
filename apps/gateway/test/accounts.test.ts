@@ -67,6 +67,27 @@ describe("memberships, team repositories, deletion", () => {
     expect((await call("GET", "/api/repos/acc-downer%2Fgone/refs", undefined, owner.auth)).json).toEqual([]);
   });
 
+  it("sends repository/deleted before the wipe, and a recreated repository continues the event seqs", async () => {
+    const owner = await user("acc-sowner");
+    expect((await call("POST", "/api/repos", { owner: "acc-sowner", name: "seq" }, owner.auth)).status).toBe(201);
+    const stub = repoStub(env, "acc-sowner/seq");
+    const events = () =>
+      runInDurableObject(stub, (_: Repo, state) =>
+        state.storage.sql.exec<{ seq: number; type: string; action: string | null; sent: number }>("SELECT seq, type, action, sent FROM repo_events ORDER BY seq").toArray(),
+      );
+    const before = await events();
+    expect(before.length).toBeGreaterThan(0);
+    const last = before[before.length - 1].seq;
+    expect((await call("DELETE", "/api/repos/acc-sowner%2Fseq", undefined, owner.auth)).status).toBe(204);
+    // The deleted event went out (sent) before deleteAll; only the seq marker remains.
+    const wiped = await events();
+    expect(wiped).toEqual([{ seq: last + 1, type: "githost.wiped", action: null, sent: 1 }]);
+    expect((await call("POST", "/api/repos", { owner: "acc-sowner", name: "seq" }, owner.auth)).status).toBe(201);
+    const after = (await events()).filter((e) => e.type !== "githost.wiped");
+    expect(after[0]).toMatchObject({ type: "repository", action: "created" });
+    expect(after[0].seq).toBeGreaterThan(last + 1);
+  });
+
   it("sweeps a deleted repository's R2 objects under its id, after the grace period", async () => {
     const owner = await user("acc-powner");
     expect((await call("POST", "/api/repos", { owner: "acc-powner", name: "packs" }, owner.auth)).status).toBe(201);

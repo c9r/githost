@@ -138,7 +138,7 @@ const PACK_GRACE_MS = 15 * 60_000;
 export class Repo extends DurableObject<Env> {
   private sql: SqlStorage;
   private rel: ReleaseStore;
-  private outbox: Outbox;
+  private outbox!: Outbox;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -155,8 +155,8 @@ export class Repo extends DurableObject<Env> {
     hooks.ensureHookTables(this.sql);
     this.outbox = new Outbox({
       sql: this.sql,
-      queue: env.EVENTS,
-      storage: ctx.storage,
+      queue: this.env.EVENTS,
+      storage: this.ctx.storage,
       state: () => this.indexState(),
     });
     this.sql.exec(`
@@ -387,8 +387,18 @@ export class Repo extends DurableObject<Env> {
    * after the pack grace period. The engine's disk cache for r<id> stays (no eviction route
    * yet; ids are never reused, so it is only disk).
    */
-  async deleteRepo(): Promise<boolean> {
-    if (!readMeta(this.sql)) return false;
+  async deleteRepo(by: Actor = SYSTEM): Promise<"ok" | "missing" | "busy"> {
+    if (!readMeta(this.sql)) return "missing";
+    // Its last event, sent before the wipe; while events remain unsent (the queue refused) the
+    // wipe waits, so the index never misses one. Event seqs carry over the wipe: the index keys
+    // events and access by (handle, seq), and a repository recreated under this name continues
+    // the sequence rather than repeating seqs the index has already seen.
+    if (repoIdentity(this.sql)) {
+      this.ctx.storage.transactionSync(() => this.emit(by, "repository", { action: "deleted" }));
+      await this.flush();
+      if (this.env.EVENTS && this.sql.exec("SELECT 1 FROM repo_events WHERE sent = 0 LIMIT 1").toArray().length) return "busy";
+    }
+    const lastSeq = this.sql.exec<{ s: number | null }>("SELECT MAX(seq) AS s FROM repo_events").one().s ?? 0;
     const key = this.meta("key");
     const network = this.meta("network");
     // Its packs, live and awaiting collection (few: repack keeps the list short).
@@ -399,6 +409,7 @@ export class Repo extends DurableObject<Env> {
     await this.ctx.storage.deleteAlarm();
     await this.ctx.storage.deleteAll();
     this.schema();
+    if (lastSeq) this.sql.exec("INSERT INTO repo_events (seq, type, actor, at, payload, sent) VALUES (?, 'githost.wiped', '{}', ?, '{}', 1)", lastSeq, Date.now());
     // Once no fetch can still be reading them (the pack grace period): everything stored under
     // its id. In a fork network its packs may be other forks' too: the ledger releases them,
     // deleting only those nobody else holds; outside one, nobody else can hold them.
@@ -412,7 +423,7 @@ export class Repo extends DurableObject<Env> {
       this.sql.exec("INSERT OR REPLACE INTO pack_releases (key, holder, network, at) VALUES (?, ?, ?, ?)", r.key, r.holder, r.network, r.at);
     const next = this.nextSweep();
     if (next !== null) await this.ctx.storage.setAlarm(next);
-    return true;
+    return "ok";
   }
 
   /** The acceptance log, or null if the repository doesn't exist. */
