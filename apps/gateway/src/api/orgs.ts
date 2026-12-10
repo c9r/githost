@@ -6,6 +6,7 @@ import { ACCEPTANCE_ORG, slugify, validLogin, validTeamSlug } from "../accounts/
 import { isRole, type Role } from "../auth/actions";
 import type { Authenticated } from "../auth/authorize";
 import { accountStub, type Env, json, registry } from "../env";
+import { actorOf } from "../events/emit";
 import { body, fail, intParam, optStr, str } from "./http";
 
 /** POST /api/orgs: registry lookup + create (2) + base role + members + one call per owner. */
@@ -22,6 +23,7 @@ const memberRole = (v: unknown): "member" | "owner" =>
 export async function orgRoutes(req: Request, env: Env, url: URL, auth: Authenticated, parts: string[]): Promise<Response> {
   const m = req.method;
   const me = auth.subject;
+  const by = actorOf(auth.actor.name, auth.actor.kind, me.id);
   if (parts.length === 0 && m === "POST") {
     if (!me.siteAdmin && me.type !== "User") fail(403, "only people and administrators create organizations");
     const v = await body(req);
@@ -37,8 +39,8 @@ export async function orgRoutes(req: Request, env: Env, url: URL, auth: Authenti
     const id = await createAccount(env, { login, type: "Organization", name: optStr(v.fullName, "fullName", 200) ?? "", baseRole: role });
     if (id === null) fail(409, "name taken");
     const org = accountStub(env, login);
-    if (v.baseRole !== undefined) await org.setBaseRole(role);
-    if (found.length) await addOwners(env, login, found.map((o) => o.login));
+    if (v.baseRole !== undefined) await org.setBaseRole(role, by);
+    if (found.length) await addOwners(env, login, found.map((o) => o.login), by);
     return json({ login, id, type: "Organization", baseRole: role ?? "none", owners: found.map((o) => o.login) }, 201);
   }
   const name = parts[0];
@@ -68,7 +70,7 @@ export async function orgRoutes(req: Request, env: Env, url: URL, auth: Authenti
     manage();
     const v = await body(req);
     const role = baseRole(v.baseRole);
-    await org.setBaseRole(role);
+    await org.setBaseRole(role, by);
     return json({ login: view!.login, baseRole: role ?? "none" });
   }
   if (a === "members") {
@@ -79,11 +81,11 @@ export async function orgRoutes(req: Request, env: Env, url: URL, auth: Authenti
     }
     if (b && !c && (m === "PUT" || m === "DELETE")) {
       manage();
-      if (m === "DELETE") return (await setMembership(env, view!.login, b, null)) ? new Response(null, { status: 204 }) : fail(404, "not a member");
+      if (m === "DELETE") return (await setMembership(env, view!.login, b, null, by)) ? new Response(null, { status: 204 }) : fail(404, "not a member");
       const role = memberRole((await body(req)).role);
       const [acct] = await registry(env).accounts([b]);
       if (!acct || acct.type === "Organization") fail(404, "no such user or agent");
-      await setMembership(env, view!.login, acct!.login, role);
+      await setMembership(env, view!.login, acct!.login, role, by);
       return json({ login: acct!.login, role });
     }
   }
@@ -98,12 +100,12 @@ export async function orgRoutes(req: Request, env: Env, url: URL, auth: Authenti
       const tname = str(v.name, "name", 100);
       const slug = optStr(v.slug, "slug", 100) ?? slugify(tname);
       if (!validTeamSlug(slug)) fail(400, "invalid slug");
-      if (!(await org.createTeam(slug, tname))) fail(409, "team exists");
+      if (!(await org.createTeam(slug, tname, by))) fail(409, "team exists");
       return json({ slug, name: tname }, 201);
     }
     if (b && !c && m === "DELETE") {
       manage();
-      return (await org.deleteTeam(b)) ? new Response(null, { status: 204 }) : fail(404, "no such team");
+      return (await org.deleteTeam(b, by)) ? new Response(null, { status: 204 }) : fail(404, "no such team");
     }
     if (b && c === "repos" && !d && m === "GET") {
       if (!isMember) fail(404, "no such organization");
@@ -118,8 +120,8 @@ export async function orgRoutes(req: Request, env: Env, url: URL, auth: Authenti
     }
     if (b && c === "members" && d && (m === "PUT" || m === "DELETE")) {
       manage();
-      if (m === "DELETE") return (await org.removeTeamMember(b, d)) ? new Response(null, { status: 204 }) : fail(404, "not on the team");
-      const r = await org.addTeamMember(b, d);
+      if (m === "DELETE") return (await org.removeTeamMember(b, d, by)) ? new Response(null, { status: 204 }) : fail(404, "not on the team");
+      const r = await org.addTeamMember(b, d, by);
       if (r === "no team") fail(404, "no such team");
       if (r === "not a member") fail(422, `${d} is not a member of ${view!.login}; add them first`);
       return json({ slug: b, login: d });
