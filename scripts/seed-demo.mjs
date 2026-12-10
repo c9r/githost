@@ -64,9 +64,7 @@ const t = Object.fromEntries(rs.map(r => [r.topic, r]));
 await clock(D + 20 * H);
 await api("POST", `/api/repos/atlas/reviews/${t.reverse.id}/comments`, { body: "Please add tests for points far from any named place before I approve.", path: "src/reverse.ts", line: 2 }, human.token);
 await clock(D + 19 * H);
-// The human has atlas granted directly (an inbox only gets threads from repositories its owner can read),
-// so builder's reply lands in their notifications.
-await api("PUT", `/api/repos/atlas/grants/${human.name}`, { role: "admin" });
+// The human is a site admin, so builder's reply lands in their notifications without a grant.
 await api("POST", `/api/repos/atlas/reviews/${t.reverse.id}/comments`, { body: `@${human.name} understood. Adding a fixture with ocean coordinates.` }, builder.token);
 await clock(D + 6 * H);
 await api("POST", `/api/repos/atlas/reviews/${t.ttl.id}/verdicts`, { verdict: "reject", body: "An hour is too long: place data changes during incidents. Keep 10 min." }, human.token);

@@ -235,8 +235,7 @@ try {
   }
 
   await check("notifications: a mention lands in the inbox grouped by repository, axe-clean; done removes it", async () => {
-    // An inbox only takes threads from repositories its owner can read: give ada atlas directly.
-    await api("PUT", "/api/repos/atlas/grants/ada", { body: { role: "admin" } });
+    // ada reads atlas as a site admin (no grant): the index counts that for notifications.
     const empty = await b.get("/notifications?view=participating&repo=acceptance%2Fatlas");
     expect(empty.status === 200 && empty.html.includes("Nothing you"), `blankslate: ${empty.status}`);
     await api("POST", `/api/repos/atlas/reviews/${r1.id}/comments`, { auth: `Bearer ${builder.token}`, body: { body: "@ada the parser notes are in; take a look?" } });
