@@ -1066,6 +1066,22 @@ try {
     expect((await b.get("/settings/tokens")).html.includes("revoked"), "not shown as revoked");
   });
 
+  await check("new repository: + menu → /new, create ada/e2e-new, land on it; a taken name is refused on the form; axe-clean", async () => {
+    const home = await b.get("/");
+    expect(home.html.includes('href="/new"'), "no New repository in the + menu");
+    const r = await b.get("/new");
+    expect(r.status === 200 && r.html.includes("Create a new repository") && r.html.includes('<option value="ada"'), `/new: ${r.status}`);
+    const v = await audit("/new", r.html);
+    expect(v.length === 0, `/new: ${v.join("\n    ")}`);
+    const made = await b.post("/new", { owner: "ada", name: "e2e-new", visibility: "private" });
+    expect(made.status === 303 && made.location === "/ada/e2e-new", `create: ${made.status} ${made.location}`);
+    expect((await b.get("/ada/e2e-new")).status === 200, "the new repository's page doesn't open");
+    const again = await b.post("/new", { owner: "ada", name: "e2e-new", visibility: "public" });
+    expect(again.status === 200 && again.html.includes("can't be created") && again.html.includes('value="e2e-new"'), `taken name: ${again.status} ${again.location ?? ""}`);
+    const bad = await b.post("/new", { owner: "ada", name: "no spaces", visibility: "private" });
+    expect(bad.status === 200 && bad.html.includes("letters, digits"), `bad name: ${bad.status}`);
+  });
+
   await check("feeds say \"created\" for a new ref, never a zero oid", async () => {
     for (const path of ["/activity", "/repos", "/acceptance/atlas/log", "/agents/builder"]) {
       const r = await b.get(path);

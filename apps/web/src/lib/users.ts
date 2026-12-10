@@ -73,3 +73,12 @@ export async function loadAccountRepos(api: Api, login: string, type: Account["t
   const list = await get<Json[]>(api, `${base}/repos?per_page=100&sort=pushed`);
   return list?.map(repo) ?? null;
 }
+
+/** Creates a repository you own (`owner` null) or an organization's (POST /api/v3/user/repos or
+ *  /orgs/:org/repos); its full name. 422 for a taken or invalid name, 403 for a member who isn't
+ *  an owner. Not behind FEATURES.users: the endpoints are on main. */
+export async function createRepo(api: Api, owner: string | null, name: string, visibility: "private" | "public"): Promise<string> {
+  const path = owner ? `/orgs/${encodeURIComponent(owner)}/repos` : "/user/repos";
+  const r = await api.v3send<Json>("POST", path, { name, visibility });
+  return str(r.full_name) ?? `${owner ?? "?"}/${name}`;
+}
