@@ -178,7 +178,7 @@ export class Account extends DurableObject<Env> {
         a.id, a.login, a.type, a.name ?? "", a.owner ?? null, a.siteAdmin ? 1 : 0, a.type === "Organization" ? (a.baseRole ?? "read") : null, Date.now(),
       );
       setOrgIdentity(this.sql, { id: a.id, login: a.login });
-      emit(this.sql, { type: "account", action: "created", actor: SYSTEM, payload: { account: { id: a.id, login: a.login, type: a.type }, site_admin: !!a.siteAdmin } });
+      emit(this.sql, { type: "account", action: "created", actor: SYSTEM, payload: { account: { id: a.id, login: a.login, type: a.type, ...(a.type === "Bot" ? { owner: a.owner ?? null } : {}) }, site_admin: !!a.siteAdmin } });
     });
     await this.outbox.flush();
     return true;
