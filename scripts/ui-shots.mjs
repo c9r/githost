@@ -57,9 +57,9 @@ function shots(s) {
     { id: "tree-deep", title: "Files, deep directory", path: `/r/atlas/tree?ref=${encodeURIComponent("agents/migration/billing-regions")}&path=src%2Fintegrations%2Flegacy-billing%2Fregion-lookup` },
     { id: "blob", title: "A file", path: "/r/atlas/blob?ref=main&path=src%2Findex.ts" },
     { id: "blob-binary", title: "A binary file", path: `/r/atlas/blob?ref=${encodeURIComponent("agents/migration/billing-regions")}&path=assets%2Fmarker.png` },
-    { id: "reviews", title: "Reviews across repositories (needs action)", path: "/reviews" },
-    { id: "reviews-all", title: "Reviews across repositories (all states)", path: "/reviews?state=all" },
-    { id: "reviews-empty", title: "Reviews, empty filter", path: "/r/ledger/reviews?state=merged" },
+    { id: "reviews", title: "Pull requests across repositories (needs action)", path: "/reviews" },
+    { id: "reviews-all", title: "Pull requests across repositories (all states)", path: "/reviews?state=all" },
+    { id: "reviews-empty", title: "Pull requests, empty filter", path: "/r/ledger/reviews?state=merged" },
     { id: "repo-reviews", title: "A repository's reviews", path: "/r/atlas/reviews?state=all" },
     { id: "review-open", title: "Review open, with line and general comments", path: R("reverse") },
     { id: "review-approved", title: "Review approved by me, ready to merge, long title", path: R("billing-regions") },
@@ -171,6 +171,9 @@ try {
         const res = await page.goto(BASE + s.path, { waitUntil: "load" });
         await page.evaluate(() => document.fonts.ready);
         if (res?.status() !== (s.status ?? 200)) { bad++; console.error(`FAIL ${s.id} ${theme} ${width}: ${res?.status()}`); }
+        // No page scrolls sideways at any width (390 especially): wide content scrolls in its own frame.
+        const sw = await page.evaluate(() => document.documentElement.scrollWidth);
+        if (sw > width) { bad++; console.error(`FAIL ${s.id} ${theme} ${width}: the page is ${sw}px wide, wider than the viewport`); }
         await page.screenshot({ path: join(out, `${s.id}.${theme}.${width}.png`), fullPage: true, animations: "disabled", caret: "hide" });
         await page.close();
       }

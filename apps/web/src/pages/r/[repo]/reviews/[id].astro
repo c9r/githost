@@ -1,4 +1,5 @@
 ---
+import Icon from "../../../../components/Icon.astro";
 import { viewerCan } from "../../../../lib/can";
 import Badge from "../../../../components/Badge.astro";
 import ChecksSummary from "../../../../components/ChecksSummary.astro";
@@ -136,7 +137,7 @@ const who = r.author;
 <Layout title={`${r.title} · review #${r.id}`} repo={{ name, tab: "pulls" }}>
   <div class="stack-lg">
     <header class="stack">
-      <div class="row"><h1>{r.title}</h1><span class="muted">#{r.id}</span></div>
+      <h1 class="title-with-number">{r.title} <span class="muted">#{r.id}</span></h1>
       <p class="row">
         <Badge value={r.state} />
         {r.state === "merged"
@@ -212,7 +213,7 @@ const who = r.author;
                 </div>
               </details>
               <div class="row actions">
-                {canDecide && !iApproved && !conflicted && <button class="btn primary" type="submit" name="action" value="approve">Approve</button>}
+                {canDecide && !iApproved && !conflicted && <button class="btn btn-approve" type="submit" name="action" value="approve"><Icon name="check" />Approve</button>}
                 {canDecide && <button class="btn danger-outline" type="submit" name="action" value="reject">Reject</button>}
                 <button class="btn" type="submit" name="action" value="comment">Comment</button>
               </div>
