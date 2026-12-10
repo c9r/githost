@@ -1,0 +1,43 @@
+---
+// Your profile settings: who you are to githost, from GET /api/v3/user. Read-only until platform
+// has a profile write; your public page is linked.
+import Box from "../../components/Box.astro";
+import Button from "../../components/Button.astro";
+import IdentityMark from "../../components/IdentityMark.astro";
+import Label from "../../components/Label.astro";
+import PageHeader from "../../components/PageHeader.astro";
+import Time from "../../components/Time.astro";
+import SettingsLayout from "../../layouts/SettingsLayout.astro";
+import { orgPath, profilePath, settingsPath } from "../../lib/format";
+
+const { api, me } = Astro.locals;
+const u = await api.v3<Record<string, unknown>>("/user");
+const login = typeof u.login === "string" ? u.login : (me?.name ?? "");
+const name = typeof u.name === "string" && u.name ? u.name : null;
+const kind = u.type === "Bot" ? "Agent" : u.site_admin ? "Administrator" : "Person";
+const owner = typeof u.agent_owner === "string" ? u.agent_owner : typeof (u.agent_owner as { login?: unknown })?.login === "string" ? String((u.agent_owner as { login: string }).login) : null;
+const since = typeof u.created_at === "string" ? Date.parse(u.created_at) : null;
+---
+<SettingsLayout title="Profile" current="profile">
+  <PageHeader title="Profile" description="Who you are to githost. Read-only here for now: your name and login come from your account." />
+  <Box flush>
+    <div class="box-body profile-card">
+      <IdentityMark name={login} kind={u.type === "Bot" ? "Bot" : "User"} size={64} />
+      <dl class="facts">
+        <dt>Login</dt><dd class="mono">{login}</dd>
+        <dt>Name</dt><dd>{name ?? <span class="muted">not set</span>}</dd>
+        <dt>Kind</dt><dd><Label>{kind}</Label></dd>
+        {owner && <><dt>Owned by</dt><dd><a href={orgPath(owner)}>{owner}</a></dd></>}
+        {since && <><dt>Since</dt><dd><Time at={since} /></dd></>}
+      </dl>
+    </div>
+    <div slot="footer" class="row">
+      <Button href={profilePath(login)} icon="person">Your public profile</Button>
+      <Button href={settingsPath("tokens")} icon="key">Tokens</Button>
+    </div>
+  </Box>
+</SettingsLayout>
+<style>
+  .profile-card { display: flex; gap: var(--space-4); align-items: flex-start; flex-wrap: wrap; }
+  .profile-card .facts { flex: 1; min-width: 14rem; }
+</style>

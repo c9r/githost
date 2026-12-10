@@ -1,0 +1,191 @@
+---
+// Your fine-grained tokens (GitHub's Settings → Developer settings → Personal access tokens), or,
+// with `?for=<agent>`, the tokens of an agent you own. List, generate (`?new=1`; the secret is
+// shown once, in this response, never in a URL), revoke (`?confirm=revoke&id=`). The API decides
+// who may manage whose tokens: a refusal is a 404 here, as for any page you can't see.
+import Blankslate from "../../components/Blankslate.astro";
+import Box from "../../components/Box.astro";
+import Button from "../../components/Button.astro";
+import CloneUrl from "../../components/CloneUrl.astro";
+import Confirm from "../../components/Confirm.astro";
+import Flash from "../../components/Flash.astro";
+import Label from "../../components/Label.astro";
+import PageHeader from "../../components/PageHeader.astro";
+import Time from "../../components/Time.astro";
+import SettingsLayout from "../../layouts/SettingsLayout.astro";
+import { ApiError } from "../../lib/api";
+import { profilePath, settingsPath } from "../../lib/format";
+import { flash } from "../../lib/page";
+import { TOKEN_PERMISSIONS, createToken, describePermissions, listTokens, revokeToken, type Access, type NewToken, type TokenPermission } from "../../lib/tokens";
+
+const { api, me } = Astro.locals;
+const agent = Astro.url.searchParams.get("for") || null;
+const here = `${settingsPath("tokens")}${agent ? `?${new URLSearchParams({ for: agent })}` : ""}`;
+const withQ = (q: Record<string, string>) => `${settingsPath("tokens")}?${new URLSearchParams({ ...(agent ? { for: agent } : {}), ...q })}`;
+const whose = agent ?? "your account";
+const DAYS = [7, 30, 90, 365] as const;
+
+let created: { name: string; secret: string } | null = null;
+let formError: string | null = null;
+if (Astro.request.method === "POST") {
+  const form = await Astro.request.formData();
+  const action = String(form.get("action") ?? "");
+  try {
+    if (action === "create") {
+      const name = String(form.get("name") ?? "").trim();
+      const permissions: NewToken["permissions"] = {};
+      for (const p of TOKEN_PERMISSIONS) {
+        const v = String(form.get(`perm-${p.key}`) ?? "");
+        if (v === "read" || v === "write") permissions[p.key as TokenPermission] = v as Access;
+      }
+      const scope = String(form.get("repositories") ?? "all");
+      const repos = String(form.get("repos") ?? "").split(/[\s,]+/).map((s) => s.trim()).filter(Boolean);
+      const exp = String(form.get("expires") ?? "90");
+      if (!name) formError = "Give the token a name, so you can tell it apart later.";
+      else if (!Object.keys(permissions).length) formError = "Choose at least one permission.";
+      else if (scope === "selected" && !repos.length) formError = "List the repositories it may reach, as owner/name.";
+      else {
+        const expiresAt = exp === "never" ? null : new Date(Date.now() + Number(exp) * 86_400_000).toISOString();
+        const r = await createToken(api, { name, permissions, repositories: scope === "selected" ? repos : "all", expiresAt }, agent);
+        created = { name: r.token.name, secret: r.secret };
+      }
+    } else if (action === "revoke") {
+      const id = String(form.get("id") ?? "");
+      await revokeToken(api, id, agent);
+      return Astro.redirect(`${here}${here.includes("?") ? "&" : "?"}${new URLSearchParams({ done: "The token is revoked. It stops working on its next request." })}`, 303);
+    }
+  } catch (e) {
+    if (!(e instanceof ApiError) || e.status >= 500) throw e;
+    if (action === "create") formError = `The token wasn't created: ${e.message}.`;
+    else return Astro.redirect(withQ({ failed: `That didn't work: ${e.message}.` }), 303);
+  }
+}
+
+let tokens;
+try {
+  tokens = await listTokens(api, agent);
+} catch (e) {
+  if (e instanceof ApiError && (e.status === 403 || e.status === 404)) return Astro.rewrite("/404");
+  throw e;
+}
+const showForm = Astro.url.searchParams.get("new") === "1" || formError !== null;
+const confirmId = Astro.url.searchParams.get("confirm") === "revoke" ? Astro.url.searchParams.get("id") : null;
+const confirming = confirmId ? tokens.find((t) => t.id === confirmId && !t.revokedAt) : undefined;
+const note = flash(Astro.url);
+const now = Date.now();
+const isAgent = !!agent || me?.kind === "agent";
+---
+<SettingsLayout title={agent ? `Tokens for ${agent}` : "Tokens"} current={agent ? "agents" : "tokens"}>
+  <PageHeader title={agent ? `Tokens for ${agent}` : "Tokens"}>
+    <Fragment slot="description">
+      Fine-grained tokens for git and the API: each reaches only the repositories and permissions you give it, never more than {agent ? <a href={profilePath(agent)}>{agent}</a> : "your account"} may do, and expires.
+    </Fragment>
+    {!showForm && !created && <Button slot="actions" variant="primary" href={withQ({ new: "1" })}>Generate new token</Button>}
+  </PageHeader>
+
+  <div class="stack-lg">
+    {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
+
+    {created && (
+      <Flash variant="success" title={`Token “${created.name}” created.`} focus>
+        <span class="token-once">Copy it now: it's shown only this once. Use it as the password for git over HTTPS, or as <code>Authorization: Bearer</code> for the API.</span>
+        <CloneUrl id="new-token" url={created.secret} label="New token" labelHidden copyLabel="Copy token" class="token-secret" />
+      </Flash>
+    )}
+
+    {showForm && (
+      <Box title="New token" level={2} id="new">
+        <form method="post" action={here} class="stack token-form">
+          {formError && <Flash variant="danger" title="Not yet." focus>{formError}</Flash>}
+          <div class="field">
+            <label for="token-name">Name</label>
+            <input id="token-name" name="name" type="text" required maxlength="100" autocomplete="off" placeholder="ci-deploy, laptop, review-bot" />
+            <span class="hint">What it's for, so you know what breaks if you revoke it.</span>
+          </div>
+          <div class="field">
+            <label for="token-expires">Expiration</label>
+            <select id="token-expires" name="expires">
+              {DAYS.map((d) => <option value={String(d)} selected={d === 90}>{d} days</option>)}
+              {isAgent && <option value="never">No expiration (agents only)</option>}
+            </select>
+          </div>
+          <fieldset>
+            <legend>Repository access</legend>
+            <label class="choice"><input type="radio" name="repositories" value="all" checked /> All repositories {whose} can reach</label>
+            <label class="choice"><input type="radio" name="repositories" value="selected" /> Only these repositories</label>
+            <div class="field token-repos">
+              <label for="token-repos" class="sr-only">Repositories</label>
+              <textarea id="token-repos" name="repos" class="mono" rows="3" placeholder="acceptance/atlas" aria-describedby="token-repos-hint"></textarea>
+              <span class="hint" id="token-repos-hint">One <code>owner/name</code> per line, used with “Only these repositories”.</span>
+            </div>
+          </fieldset>
+          <fieldset>
+            <legend>Permissions</legend>
+            <ul class="token-perms">
+              {TOKEN_PERMISSIONS.map((p) => (
+                <li>
+                  <label for={`perm-${p.key}`}>{p.label} <span class="hint">{p.hint}</span></label>
+                  <select id={`perm-${p.key}`} name={`perm-${p.key}`}>
+                    <option value="">No access</option>
+                    <option value="read" selected={p.key === "metadata"}>Read</option>
+                    <option value="write">Read and write</option>
+                  </select>
+                </li>
+              ))}
+            </ul>
+          </fieldset>
+          <div class="row">
+            <Button type="submit" variant="primary" name="action" value="create">Generate token</Button>
+            <Button href={here}>Cancel</Button>
+          </div>
+        </form>
+      </Box>
+    )}
+
+    {confirming && (
+      <Confirm id="revoke" title={`Revoke “${confirming.name}”?`} action={here} value="revoke" confirm="Yes, revoke it" cancel={here}>
+        Anything using it is refused from its next request: git and the API alike. This can't be undone; generate a new token to restore access.
+        <input slot="fields" type="hidden" name="id" value={confirming.id} />
+      </Confirm>
+    )}
+
+    <section aria-labelledby="tokens-h" class="stack-sm">
+      <h2 id="tokens-h">{agent ? `${agent}'s tokens` : "Your tokens"}</h2>
+      {tokens.length === 0 ? (
+        <Blankslate icon="key" title="No tokens yet">Generate one for each place that needs access, so you can revoke one without breaking the others.</Blankslate>
+      ) : (
+        <Box flush>
+          <ul class="box-rows">
+            {tokens.map((t) => {
+              const expired = t.expiresAt !== null && t.expiresAt <= now;
+              return (
+                <li class="box-row token-row">
+                  <span class="box-row-main">
+                    <strong>{t.name}</strong> {t.revokedAt ? <Label size="sm" variant="danger">revoked</Label> : expired ? <Label size="sm" variant="attention">expired</Label> : null}
+                    <span class="box-row-meta token-meta">{describePermissions(t)} · {t.repositories === "all" ? "all repositories" : t.repositories.join(", ")}{t.refs?.length ? ` · refs ${t.refs.join(", ")}` : ""}</span>
+                    <span class="box-row-meta token-meta">
+                      {t.expiresAt === null ? "Never expires" : <>{expired ? "Expired" : "Expires"} <Time at={t.expiresAt} /></>}
+                      {" · "}{t.lastUsedAt ? <>Last used <Time at={t.lastUsedAt} /></> : "Never used"}
+                    </span>
+                  </span>
+                  {!t.revokedAt && <span class="box-row-side"><Button size="sm" variant="outline-danger" href={withQ({ confirm: "revoke", id: t.id })}>Revoke…</Button></span>}
+                </li>
+              );
+            })}
+          </ul>
+        </Box>
+      )}
+    </section>
+  </div>
+</SettingsLayout>
+<style>
+  .token-once { display: block; margin-bottom: var(--space-2); }
+  .token-meta { display: block; }
+  .token-perms { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-2); }
+  .token-perms li { display: grid; grid-template-columns: minmax(0, 1fr) 11rem; gap: var(--space-3); align-items: center; }
+  .token-perms label .hint { display: block; }
+  .token-repos { margin-top: var(--space-2); }
+  @media (max-width: 30rem) {
+    .token-perms li { grid-template-columns: minmax(0, 1fr); gap: var(--space-1); }
+  }
+</style>

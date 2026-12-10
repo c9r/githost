@@ -128,8 +128,14 @@ The server still decides: hiding a control is a courtesy, never the check.
   to the viewer. Behind `FEATURES.users`. API ids in lists are provisional: key by login, never id.
 - **`layouts/SettingsLayout.astro`**: a side nav plus content. Repository settings
   (`repoSettingsNav`: General, Access, Branches at `/<owner>/<repo>/settings[/access\|/branches]`,
-  `repoSettingsPath(repo, section?)`) and your settings (`userSettingsNav`: Profile, Tokens,
-  Agents; disabled until their pages exist). `<SettingsLayout title repo={{ name, detail }}
+  `repoSettingsPath(repo, section?)`) and your settings (`userSettingsNav`: Profile, Tokens;
+  Agents is off until platform serves `/api/v3/user/agents`). `/settings` redirects to Profile.
+- **Your settings**: Profile is read-only (`GET /api/v3/user`) until a profile write exists.
+  Tokens (`lib/tokens.ts` on `/api/v3/user/tokens`) lists, generates and revokes fine-grained
+  tokens: `?new=1` is the form (name, expiry, all or listed repositories, a read/write select per
+  permission); the new secret appears once, in the POST's response, in a CloneUrl inside a success
+  Flash, never in a URL; Revoke goes through Confirm (`?confirm=revoke&id=`). `?for=<agent>` does
+  the same for an agent you own (`/api/v3/users/:agent/tokens`); the API's refusal is a 404. `<SettingsLayout title repo={{ name, detail }}
   current="access">`. On phones the side nav becomes a scrolling row above the content.
 - **Danger zone** (General): an `h2` "Danger zone" above a `<Box flush danger>` of rows (what, why, an
   `outline-danger` button), shown only when `viewerCan(repo, "administration:write")`. The button
