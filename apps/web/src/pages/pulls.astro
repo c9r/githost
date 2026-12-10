@@ -1,0 +1,87 @@
+---
+// Pull requests across every repository you can read, most recently updated first (one call: the
+// cross-repository index). Open = open, approved or changes requested; closed = merged or closed.
+import Blankslate from "../components/Blankslate.astro";
+import PageHeader from "../components/PageHeader.astro";
+import Pagination from "../components/Pagination.astro";
+import Ref from "../components/Ref.astro";
+import StateLabel from "../components/StateLabel.astro";
+import SubNav from "../components/SubNav.astro";
+import Time from "../components/Time.astro";
+import Who from "../components/Who.astro";
+import IssueState from "../components/collab/IssueState.astro";
+import Layout from "../layouts/Layout.astro";
+import { names } from "../lib/collab";
+import { pullPath, pullsPath, repoPath } from "../lib/format";
+
+const { api } = Astro.locals;
+const sp = Astro.url.searchParams;
+const view = sp.get("state") === "closed" ? "closed" : sp.get("state") === "all" ? "all" : "open";
+const states = { open: "open,approved,rejected", closed: "merged,closed", all: undefined }[view];
+const after = sp.get("after") ?? undefined;
+const page = await api.reviewIndex({ state: states, order: "recent", limit: 50, after });
+const list = page.reviews;
+const next = page.cursor ? `${pullsPath(view === "open" ? undefined : view)}${view === "open" ? "?" : "&"}${new URLSearchParams({ after: page.cursor })}` : undefined;
+const wait = (r: (typeof list)[number]) => {
+  const w = r.waitingOn;
+  if (r.state === "merged" || r.state === "closed" || !w || w.kind === "nobody") return null;
+  if (w.kind === "author") return { text: `Waiting on ${r.author}`, attention: true };
+  if (w.kind === "reviewers") return { text: w.logins.length ? `Waiting on review: ${names(w.logins)}` : "Waiting on review", attention: false };
+  return { text: w.logins.length ? `Ready: ${names(w.logins)} can merge` : "Ready to merge", attention: false };
+};
+const closed = (s: string) => s === "merged" || s === "closed";
+---
+<Layout title="Pull requests" section="pulls">
+  <div class="stack-lg">
+    <PageHeader title="Pull requests" description="Across the repositories you can read, most recently updated first." />
+    <SubNav label="Pull request state" items={[
+      { label: "Open", href: pullsPath(), icon: "git-pull-request", current: view === "open" },
+      { label: "Closed", href: pullsPath("closed"), icon: "check", current: view === "closed" },
+      { label: "All", href: pullsPath("all"), current: view === "all" },
+    ]} />
+    {list.length === 0 ? (
+      <Blankslate level={2} icon="git-pull-request" title={view === "open" ? "No open pull requests" : view === "closed" ? "No closed pull requests" : "No pull requests"}>
+        Agents open one with <code>git push origin HEAD:refs/for/&lt;branch&gt;</code>.
+      </Blankslate>
+    ) : (
+      <section class="box" aria-labelledby="list-h">
+        <h2 id="list-h" class="box-header box-title">{view === "all" ? "All" : view === "open" ? "Open" : "Closed"} pull requests</h2>
+        <ul class="box-rows">
+          {list.map((r) => {
+            const w = wait(r);
+            return (
+              <li class="box-row">
+                <IssueState state={closed(r.state) ? "closed" : "open"} pull={{ merged: r.state === "merged" }} size="sm" />
+                <div class="box-row-main">
+                  <p class="pull-title"><a href={pullPath(r.repo, r.id)}>{r.title}</a></p>
+                  <p class="box-row-meta">
+                    <a href={repoPath(r.repo)}>{r.repo}</a> #{r.id} by <Who name={r.author} kind={r.authorKind} size={16} showKind /> · into <Ref name={r.target} /> · {r.state === "merged" ? "merged" : "updated"} <Time at={r.updatedAt} />
+                  </p>
+                  {!closed(r.state) && (
+                    <p class="row-status">
+                      {r.state === "approved" && <StateLabel state="approved" size="sm" />}
+                      {r.state === "rejected" && <StateLabel state="rejected" label="changes requested" size="sm" />}
+                      {r.mergeable === "conflict" && <StateLabel state="conflict" label="conflicts" size="sm" />}
+                      {w && <span class:list={["wait", { attention: w.attention }]}>{w.text}</span>}
+                    </p>
+                  )}
+                </div>
+                {r.size && <div class="box-row-side"><span class="adds">+{r.size.additions}<span class="sr-only"> lines added</span></span> <span class="dels">−{r.size.deletions}<span class="sr-only"> lines removed</span></span></div>}
+              </li>
+            );
+          })}
+        </ul>
+      </section>
+    )}
+    <Pagination label="Pull request pages" newest={after ? pullsPath(view === "open" ? undefined : view) : undefined} older={next} />
+  </div>
+</Layout>
+<style>
+  .box-header.box-title { margin: 0; font-size: var(--text-sm); }
+  .pull-title { margin: 0; font-weight: var(--fw-semibold); overflow-wrap: anywhere; }
+  .pull-title a { color: var(--fg-default); }
+  .box-row-meta { margin: var(--space-1) 0 0; }
+  .row-status { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; margin: var(--space-1) 0 0; font-size: var(--text-xs); }
+  .wait { color: var(--fg-muted); }
+  .wait.attention { color: var(--fg-attention); font-weight: var(--fw-semibold); }
+</style>

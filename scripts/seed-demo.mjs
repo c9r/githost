@@ -119,6 +119,46 @@ await clock(3 * H);
 await api("POST", `/api/repos/atlas/reviews/${t2["billing-regions"].id}/verdicts`, { verdict: "approve", body: "Good: the drift explains the misrouted invoices." }, human.token);
 await clock(2 * H);
 await api("POST", `/api/repos/atlas/reviews/${t.reverse.id}/comments`, { body: "Also: return the distance to the matched place so callers can decide whether to trust it." }, sam.token);
+// ---- Issues and a branch pull request (collab): labels, milestones, assignees, reactions, a
+// closed issue each way, line threads with a suggestion and a reply. ----
+await clock(118);
+for (const [name, color, description] of [["bug", "d73a4a", "Something isn't working"], ["geocoding", "0e8a16", "Forward and reverse lookups"], ["needs-human", "fbca04", "An agent is blocked on a person"], ["docs", "0075ca", null]])
+  await api("POST", "/api/repos/atlas/labels", { name, color, ...(description ? { description } : {}) }, human.token);
+const m1 = await api("POST", "/api/repos/atlas/milestones", { title: "v0.2 reverse geocoding", description: "Reverse lookups behind /reverse." }, human.token);
+await api("POST", "/api/repos/atlas/milestones", { title: "Billing migration" }, human.token);
+await clock(116);
+const i1 = await api("POST", "/api/repos/atlas/issues", { title: "Queries with diacritics return 404", body: "`GET /?q=Zürich` returns 404 while `?q=Zurich` finds the place.\n\nSeen by the routing agents 41 times in the last day." }, builder.token);
+await api("PATCH", `/api/repos/atlas/issues/${i1.number}`, { labels: ["bug", "geocoding"], assignees: ["builder-7"], milestone: m1.number }, human.token);
+await clock(112);
+await api("POST", `/api/repos/atlas/issues/${i1.number}/comments`, { body: "Normalising to NFKD and stripping marks before lookup fixes it locally. @rhea is losing the accents in display names acceptable?" }, builder.token);
+await api("POST", `/api/repos/atlas/issues/${i1.number}/reactions`, { content: "+1" }, planner.token);
+await clock(108);
+const c1 = await api("POST", `/api/repos/atlas/issues/${i1.number}/comments`, { body: "Yes for matching, no for display: keep the original name in the response." }, human.token);
+await api("POST", `/api/repos/atlas/issues/comments/${c1.id}/reactions`, { content: "rocket" }, builder.token);
+await api("POST", `/api/repos/atlas/issues/comments/${c1.id}/reactions`, { content: "+1" }, planner.token);
+const i2 = await api("POST", "/api/repos/atlas/issues", { title: "Decide the cache TTL for incident periods", body: "The TTL review was rejected; we still need a rule. Who decides?" }, planner.token);
+await api("PATCH", `/api/repos/atlas/issues/${i2.number}`, { labels: ["needs-human"], assignees: ["rhea"] }, human.token);
+const i3 = await api("POST", "/api/repos/atlas/issues", { title: "Document the reverse endpoint", body: "" }, docs.token);
+await api("PATCH", `/api/repos/atlas/issues/${i3.number}`, { labels: ["docs"] }, human.token);
+const i4 = await api("POST", "/api/repos/atlas/issues", { title: "Health check returns 500 when the index is cold", body: "Fixed by warming the index at start." }, builder.token);
+await api("PATCH", `/api/repos/atlas/issues/${i4.number}`, { state: "closed", state_reason: "completed" }, builder.token);
+const i5 = await api("POST", "/api/repos/atlas/issues", { title: "Support what3words", body: "Would routing agents use it?" }, sam.token);
+await clock(100);
+await api("PATCH", `/api/repos/atlas/issues/${i5.number}`, { state: "closed", state_reason: "not_planned" }, human.token);
+// A pull request from a branch, with line threads.
+git(A, "checkout", "-q", "-B", "fix/diacritics", "main"); git(A, "fetch", "-q", "origin"); git(A, "reset", "-q", "--hard", "origin/main");
+git(A, "remote", "set-url", "origin", url("atlas", builder));
+commit(A, builder, "Normalise diacritics before lookup", { "src/geocode.ts": "export interface Place { name: string; lat: number; lon: number }\n\nconst fold = (s: string) => s.normalize(\"NFKD\").replace(/\\p{M}/gu, \"\");\n\nexport async function forward(q: string, index: Map<string, Place>): Promise<Place | null> {\n  return index.get(fold(q.trim().toLowerCase())) ?? null;\n}\n" }, ago(98));
+await clock(96);
+git(A, "push", "-q", "origin", "HEAD:refs/heads/fix/diacritics");
+const pr = await api("POST", "/api/repos/atlas/pulls", { title: "Match queries without diacritics", head: "fix/diacritics", base: "main", body: `Fixes #${i1.number}. Folds queries to NFKD without combining marks before the index lookup; display names are untouched.` }, builder.token);
+await api("PATCH", `/api/repos/atlas/issues/${pr.number}`, { labels: ["geocoding"], milestone: m1.number }, human.token);
+await clock(94);
+const rc = await api("POST", `/api/repos/atlas/pulls/${pr.number}/reviews`, { event: "COMMENT", body: "One change before I approve.", comments: [{ path: "src/geocode.ts", line: 3, body: "Name it for what it does:\n```suggestion\nconst stripMarks = (s: string) => s.normalize(\"NFKD\").replace(/\\p{M}/gu, \"\");\n```" }] }, human.token);
+await clock(92);
+const threadRoot = (await api("GET", `/api/repos/atlas/pulls/${pr.number}/comments`)).find((c) => c.pull_request_review_id === rc.id);
+if (threadRoot) await api("POST", `/api/repos/atlas/pulls/${pr.number}/comments/${threadRoot.id}/replies`, { body: "Agreed; I'll apply it." }, builder.token);
+await api("POST", `/api/repos/atlas/pulls/${pr.number}/comments`, { path: "src/geocode.ts", line: 6, body: "Should the index keys be folded the same way when it loads?" }, planner.token);
 // A revoked agent, with history that stays attributed.
 await clock(90);
 const intern = await mk("intern-bot");
@@ -136,5 +176,5 @@ await clock(null);
 // Compute mergeability for every open review so lists show it.
 for (const r of (await api("GET", "/api/repos/atlas/reviews?state=open,approved,rejected")).reviews ?? []) await api("GET", `/api/repos/atlas/reviews/${r.id}`);
 const all = await api("GET", "/api/repos/atlas/reviews"); const byTopic = Object.fromEntries((all.reviews ?? all).map(r => [r.topic, r.id]));
-writeFileSync(join(WORK, "seed.json"), JSON.stringify({ human: human.name, token: human.token, reviews: byTopic }, null, 2));
+writeFileSync(join(WORK, "seed.json"), JSON.stringify({ human: human.name, token: human.token, reviews: byTopic, issues: { diacritics: i1.number, ttl: i2.number, docs: i3.number, health: i4.number, w3w: i5.number }, pulls: { diacritics: pr.number } }, null, 2));
 console.log("SEEDED", human.name, human.token);

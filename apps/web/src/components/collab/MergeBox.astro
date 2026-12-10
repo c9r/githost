@@ -1,0 +1,128 @@
+---
+/**
+ * The merge box of an open pull request: what reviews say (approved by…, changes requested by…,
+ * no review yet), whether it merges (clean or the conflicting paths; nothing at all on a closed or
+ * merged one), and, for whoever may merge, the method (merge commit, squash, rebase) and the
+ * commit message. Without the right to merge, one line says why. A merged pull request shows who
+ * merged it, as what.
+ *
+ * @example <MergeBox repo={name} pull={pull} reviews={latest} can={can.can_merge} />
+ */
+import type { Can, Pull, PullReview } from "../../lib/collab";
+import { kindOf } from "../../lib/collab";
+import { commitPath } from "../../lib/format";
+import Icon from "../Icon.astro";
+import Oid from "../Oid.astro";
+import Who from "../Who.astro";
+interface Props {
+  repo: string;
+  pull: Pull;
+  /** Each reviewer's latest review that counts (not dismissed). */
+  reviews: PullReview[];
+  can: Can;
+  protectedBase: boolean;
+  /** Offer "Ask the author to rebase" on a conflict. */
+  canComment?: boolean;
+}
+const { repo, pull, reviews, can, protectedBase, canComment = false } = Astro.props;
+const approved = reviews.filter((r) => r.state === "APPROVED");
+const changes = reviews.filter((r) => r.state === "CHANGES_REQUESTED");
+const conflict = pull.mergeable === false;
+const clean = pull.mergeable === true;
+// Per method, when the engine says (a rebase can conflict where a merge doesn't).
+type M = "merge" | "squash" | "rebase";
+const conflictIn = (m: M) => pull.mergeability?.[m]?.state === "conflict";
+const preferred: M = pull.merge_method === "squash" || pull.merge_method === "rebase" ? pull.merge_method : "merge";
+const method: M = !conflictIn(preferred) ? preferred : ((["merge", "squash", "rebase"] as M[]).find((m) => !conflictIn(m)) ?? preferred);
+const methods: { m: M; label: string; hint: string }[] = [
+  { m: "merge", label: "Create a merge commit", hint: "all commits, joined by a merge commit" },
+  { m: "squash", label: "Squash and merge", hint: `one commit, authored by ${pull.user.login}` },
+  { m: "rebase", label: "Rebase and merge", hint: `each commit replayed onto ${pull.base.ref}` },
+];
+const why = (m: M) => {
+  const c = pull.mergeability?.[m];
+  return c?.state === "conflict" ? `conflicts${c.conflicts?.length ? ` in ${c.conflicts.join(", ")}` : ""}` : c?.state === "fast-forward" && m === "rebase" ? "a fast-forward: the base moves to the head" : null;
+};
+const rebaseNote = `This conflicts with ${pull.base.ref}${pull.conflicts?.length ? ` in ${pull.conflicts.join(", ")}` : ""}. Please rebase onto ${pull.base.ref} and push.`;
+const title = `Merge pull request #${pull.number} from ${pull.head.ref}`;
+---
+{pull.merged ? (
+  <section class="merge-box merged" aria-labelledby="merge-h">
+    <h2 id="merge-h" class="mb-title"><Icon name="git-merge" /> Merged</h2>
+    <p><Who name={pull.merged_by?.login ?? "someone"} kind={kindOf(pull.merged_by)} showKind /> merged this into <span class="ref">{pull.base.ref}</span>{pull.merge_commit_sha && <> as <Oid oid={pull.merge_commit_sha} href={commitPath(repo, pull.merge_commit_sha)} /></>}.</p>
+  </section>
+) : pull.state === "closed" ? (
+  <section class="merge-box closed" aria-labelledby="merge-h">
+    <h2 id="merge-h" class="mb-title"><Icon name="git-pull-request-closed" /> Closed without merging</h2>
+    <p class="muted">Reopen it to review and merge it.</p>
+  </section>
+) : (
+  <section class="merge-box" aria-labelledby="merge-h" id="merge">
+    <h2 id="merge-h" class="mb-title">Merge</h2>
+    <ul class="mb-checks">
+      <li class:list={[approved.length && !changes.length ? "ok" : changes.length ? "bad" : "wait"]}>
+        <Icon name={changes.length ? "x-circle" : approved.length ? "check-circle" : "clock"} />
+        <span>
+          {changes.length > 0 && <>Changes requested by {changes.map((r, i) => <>{i > 0 && ", "}<Who name={r.user.login} kind={kindOf(r.user)} size={16} /></>)}. </>}
+          {approved.length > 0 && <>Approved by {approved.map((r, i) => <>{i > 0 && ", "}<Who name={r.user.login} kind={kindOf(r.user)} size={16} /></>)} at the current head.</>}
+          {approved.length === 0 && changes.length === 0 && <>No approval at the current head{protectedBase ? <>; <span class="ref">{pull.base.ref}</span> is protected and needs one</> : ""}.</>}
+        </span>
+      </li>
+      {pull.draft && <li class="wait"><Icon name="git-pull-request" /><span>It's a draft: it can't be merged until it's marked ready.</span></li>}
+      {conflict ? (
+        <li class="bad"><Icon name="alert" /><span>Conflicts with <span class="ref">{pull.base.ref}</span>{pull.conflicts?.length ? <> in <span class="mono">{pull.conflicts.join(", ")}</span></> : ""}. The author needs to rebase onto {pull.base.ref} and push.</span></li>
+      ) : clean ? (
+        <li class="ok"><Icon name="check" /><span>No conflicts with <span class="ref">{pull.base.ref}</span>.</span></li>
+      ) : null}
+    </ul>
+    {can.ok ? (
+      <form method="post" class="stack mb-form">
+        <input type="hidden" name="action" value="merge" />
+        <input type="hidden" name="head" value={pull.head.sha} />
+        <input type="hidden" name="base" value={pull.base.ref} />
+        <fieldset class="stack-sm">
+          <legend>Merge method</legend>
+          {methods.map((x) => (
+            <label class="choice"><input type="radio" name="method" value={x.m} checked={method === x.m} disabled={conflictIn(x.m)} />{x.label} <span class="hint">{why(x.m) ?? x.hint}</span></label>
+          ))}
+        </fieldset>
+        <details>
+          <summary class="small">Commit message</summary>
+          <div class="stack-sm mb-msg">
+            <div class="field"><label for="commit-title">Title <span class="hint">(merge and squash)</span></label><input id="commit-title" name="commit_title" type="text" placeholder={title} /></div>
+            <div class="field"><label for="commit-message">Message</label><textarea id="commit-message" name="commit_message" rows="3"></textarea></div>
+          </div>
+        </details>
+        <div><button type="submit" class="btn btn-primary"><Icon name="git-merge" />Merge into {pull.base.ref}</button></div>
+        <p class="hint">The update to {pull.base.ref} is attributed to you.</p>
+      </form>
+    ) : conflict ? (
+      canComment && (
+        <form method="post" class="mb-form">
+          <input type="hidden" name="action" value="comment" />
+          <input type="hidden" name="body" value={rebaseNote} />
+          <button type="submit" class="btn" title={rebaseNote}>Ask {pull.user.login} to rebase</button>
+        </form>
+      )
+    ) : <p class="mb-why"><Icon name="info" /> {can.why}</p>}
+  </section>
+)}
+<style>
+  .merge-box { border: 1px solid var(--border-default); border-radius: var(--radius-md); padding: var(--space-3) var(--space-4); display: flex; flex-direction: column; gap: var(--space-3); background: var(--bg-canvas); }
+  .merge-box.merged { border-color: var(--fg-done); }
+  .merge-box p { margin: 0; }
+  .mb-title { display: flex; align-items: center; gap: var(--space-2); font-size: var(--text-md); margin: 0; }
+  .merged .mb-title { color: var(--fg-done); }
+  .closed .mb-title { color: var(--fg-danger); }
+  .mb-checks { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); font-size: var(--text-sm); }
+  .mb-checks li { display: flex; gap: var(--space-2); align-items: flex-start; }
+  .mb-checks li > :global(svg) { flex-shrink: 0; margin-top: 2px; }
+  .mb-checks .ok > :global(svg) { color: var(--fg-success); }
+  .mb-checks .bad > :global(svg) { color: var(--fg-danger); }
+  .mb-checks .wait > :global(svg) { color: var(--fg-attention); }
+  .mb-form { border-top: 1px solid var(--border-muted); padding-top: var(--space-3); }
+  .mb-form .choice { flex-wrap: wrap; }
+  .mb-msg { padding-top: var(--space-2); }
+  .mb-why { display: flex; gap: var(--space-2); align-items: flex-start; color: var(--fg-muted); font-size: var(--text-sm); border-top: 1px solid var(--border-muted); padding-top: var(--space-3); }
+  details summary { cursor: pointer; color: var(--fg-accent); min-height: 24px; }
+</style>

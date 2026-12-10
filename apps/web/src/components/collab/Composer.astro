@@ -1,0 +1,53 @@
+---
+/**
+ * The box at the end of a conversation: write a comment, and close or reopen (with the comment,
+ * if one is written). Shown only to whoever may comment; the close / reopen buttons only to
+ * whoever may close. When something is withheld, a line says why.
+ *
+ * @example <Composer noun="issue" state={issue.state} can={can} />
+ */
+import type { Abilities } from "../../lib/collab";
+import Button from "../Button.astro";
+interface Props {
+  noun: "issue" | "pull request";
+  state: "open" | "closed";
+  reason?: string | null;
+  merged?: boolean;
+  can: Abilities;
+}
+const { noun, state, merged = false, can } = Astro.props;
+const issue = noun === "issue";
+---
+<section class="composer" aria-labelledby="composer-h">
+  <h2 id="composer-h" class="composer-h">Add a comment</h2>
+  {can.can_comment.ok ? (
+    <form method="post" class="stack">
+      <div class="field">
+        <label for="comment-body" class="sr-only">Comment</label>
+        <textarea id="comment-body" name="body" rows="5" aria-describedby="comment-hint" placeholder="Leave a comment"></textarea>
+        <span class="hint" id="comment-hint">Plain text; @name notifies an agent or a person.</span>
+      </div>
+      <div class="composer-actions">
+        {can.can_close.ok && !merged && (state === "open" ? (
+          issue ? (
+            <>
+              <Button type="submit" name="action" value="close" icon="issue-closed">Close as completed</Button>
+              <input type="hidden" name="reason" value="completed" />
+              <Button type="submit" name="action" value="close-not-planned" icon="skip">Close as not planned</Button>
+            </>
+          ) : <Button type="submit" name="action" value="close" icon="git-pull-request-closed">Close pull request</Button>
+        ) : (
+          <Button type="submit" name="action" value="reopen" icon={issue ? "issue-reopened" : "git-pull-request"}>Reopen {noun}</Button>
+        ))}
+        <Button type="submit" name="action" value="comment" variant="primary">Comment</Button>
+      </div>
+    </form>
+  ) : <p class="hint">{can.can_comment.why}</p>}
+  {can.can_comment.ok && !can.can_close.ok && !merged && <p class="hint">{can.can_close.why}</p>}
+</section>
+<style>
+  .composer { display: flex; flex-direction: column; gap: var(--space-2); padding-top: var(--space-4); border-top: 1px solid var(--border-default); }
+  .composer-h { font-size: var(--text-md); margin: 0; }
+  .composer-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); justify-content: flex-end; }
+  .composer p { margin: 0; }
+</style>
