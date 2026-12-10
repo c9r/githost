@@ -12,6 +12,8 @@ import Hl from "../Hl.astro";
 import type { Thread } from "../../lib/threads";
 import Label from "../Label.astro";
 import ReviewThread from "./ReviewThread.astro";
+import CheckAnnotationNote from "../CheckAnnotation.astro";
+import type { CheckAnnotation } from "../../lib/api";
 interface Props {
   file: PullFile;
   index: number;
@@ -23,8 +25,10 @@ interface Props {
   author: string;
   /** `<side>:<line>` of the open comment form in this file, if any. */
   open?: string | null;
+  /** Check-run annotations on this file at the head: each shows under its (last) new line, if the diff has it. */
+  annotations?: CheckAnnotation[];
 }
-const { file: f, index, threads, here, can, head, author, open } = Astro.props;
+const { file: f, index, threads, here, can, head, author, open, annotations = [] } = Astro.props;
 const lines = f.patch ? parsePatch(f.patch) : [];
 // Highlighting (the Files tab asks for hl=1): per line, plain text when absent or not matching.
 const tok = tokenLookup(lines, f.hl);
@@ -65,6 +69,7 @@ const cols = 4;
             const num = side === "LEFT" ? l.old! : l.new!;
             const isOpen = open === `${side}:${num}`;
             const here_ = [...at("RIGHT", l.new), ...(l.t === "del" ? at("LEFT", l.old) : [])];
+            const notes = l.t === "del" ? [] : annotations.filter((a) => a.end_line === l.new);
             return (
               <>
                 <tr class={l.t} id={`f${index}-${side}${num}`}>
@@ -73,6 +78,7 @@ const cols = 4;
                   <td class="mk">{l.t === "add" ? <><span aria-hidden="true">+</span><span class="sr-only">added</span></> : l.t === "del" ? <><span aria-hidden="true">−</span><span class="sr-only">removed</span></> : ""}</td>
                   <td><Hl tokens={tok.at(i)} text={l.text} /></td>
                 </tr>
+                {notes.map((a) => <tr class="note"><td colspan={cols}><CheckAnnotationNote annotation={a} /></td></tr>)}
                 {here_.map((t) => <tr class="note"><td colspan={cols}><ReviewThread thread={t} canReply={can.can_comment} canApply={can.can_apply_suggestion} original={textAt(t.side, t.line!)} tokensAt={tokensAt} head={head} author={author} /></td></tr>)}
                 {isOpen && (
                   <tr class="note"><td colspan={cols}>
@@ -103,7 +109,7 @@ const cols = 4;
   td.ln a .plus { visibility: hidden; color: var(--fg-accent); font-weight: var(--fw-semibold); }
   tr:hover td.ln a .plus, td.ln a:focus-visible .plus { visibility: visible; }
   .line-form { padding: var(--space-2); white-space: normal; font-family: var(--font-sans); }
-  tr.note :global(.thread) { margin: var(--space-2); white-space: normal; font-family: var(--font-sans); }
+  tr.note :global(.thread), tr.note :global(.flash) { margin: var(--space-2); white-space: normal; font-family: var(--font-sans); }
   /* Threads and the comment form span the visible width of the diff (content.css caps a note at 75ch);
      sticky, so they stay in view while long lines scroll sideways under them. */
   .body { container-type: inline-size; }

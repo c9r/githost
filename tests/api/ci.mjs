@@ -73,7 +73,8 @@ export async function ciChecks(t) {
     "PATCH {repo}/actions/variables/{name}": 4, "DELETE {repo}/actions/variables/{name}": 4,
     "POST {repo}/actions/workflows/{file}/dispatches": 6, "POST {repo}/actions/runs/{n}/rerun": 6, "POST {repo}/actions/runs/{n}/rerun-failed-jobs": 6,
     "POST {repo}/actions/runs/{n}/cancel": 5, "POST {repo}/actions/runs/{n}/approve": 6,
-    "POST {repo}/check-runs": 4, "PATCH {repo}/check-runs/{n}": 4, "GET {repo}/check-runs/{n}": 4,
+    "POST {repo}/check-runs": 4, "PATCH {repo}/check-runs/{n}": 4, "GET {repo}/check-runs/{n}": 4, "GET {repo}/check-runs/{n}/annotations": 4,
+    "GET {repo}/commits/{ref}/check-annotations": 4,
     "GET {repo}/commits/{ref}/check-runs": 4, "GET {repo}/commits/{ref}/check-suites": 4, "GET {repo}/commits/{ref}/status": 4, "GET {repo}/commits/{ref}/statuses": 4,
     "POST {repo}/statuses/{sha}": 4,
     "POST /internal/ci/runs": 1, "POST /internal/ci/jobs/{repo}/{n}": 1, "POST /internal/ci/logs/{repo}/{n}/{n}": 2, "PUT /internal/ci/logs/{repo}/{n}": 3,
@@ -320,6 +321,38 @@ export async function ciChecks(t) {
     const all = (await api("GET", `/commits/${c1}/check-runs?check_name=review-bot`, rita, undefined, 200)).json;
     eq(all.check_runs.map((x) => x.id), [c.id], "by name");
     eq((await api("GET", `/commits/${c1}/check-suites`, rita, undefined, 200)).json.total_count, 2, "a suite for the agent");
+  });
+
+  await check("ci: check-run annotations: output.annotations (≤ 50 a request, appended), paged with an accurate count; a commit's annotations by path and line", async () => {
+    const at = (path, line, level = "warning", extra = {}) => ({ path, start_line: line, end_line: line, annotation_level: level, message: `${path}:${line}`, ...extra });
+    const out = (annotations) => ({ title: "Lint", summary: "findings", annotations });
+    const c = (await api("POST", "/check-runs", alice, { name: "annotator", head_sha: c1, status: "in_progress", output: out([at("b.txt", 2), at("a.txt", 9, "failure", { title: "T", start_column: 3, end_column: 7, raw_details: "d" })]) }, 201)).json;
+    eq([c.output.annotations_count, c.output.annotations_url.endsWith(`/check-runs/${c.id}/annotations`)], [2, true], "created with 2");
+    // > 50 in one request is refused (GitHub's limit); more come with further updates, appended.
+    await api("PATCH", `/check-runs/${c.id}`, alice, { output: out(Array.from({ length: 51 }, (_, i) => at("a.txt", i + 1))) }, 422);
+    await api("PATCH", `/check-runs/${c.id}`, alice, { output: out([{ path: "a.txt", start_line: 1, annotation_level: "fatal", message: "x" }]) }, 422);
+    await api("PATCH", `/check-runs/${c.id}`, alice, { output: out([{ path: "a.txt", start_line: 5, end_line: 4, annotation_level: "notice", message: "x" }]) }, 422);
+    for (let k = 0; k < 2; k++) await api("PATCH", `/check-runs/${c.id}`, alice, { output: out(Array.from({ length: 50 }, (_, i) => at("c.txt", k * 50 + i + 1, "notice"))) }, 200);
+    const u = (await api("PATCH", `/check-runs/${c.id}`, alice, { conclusion: "failure" }, 200)).json;
+    eq(u.output.annotations_count, 102, "count across updates");
+    // A reader pages them (GitHub's plain array, Link header), in the order they were made.
+    const p1 = await api("GET", `/check-runs/${c.id}/annotations?per_page=100`, rita, undefined, 200);
+    eq(p1.json.length, 100, "page 1");
+    expect((p1.headers.get("link") ?? "").includes('rel="next"'), `no next link: ${p1.headers.get("link")}`);
+    const first = p1.json[0];
+    eq([first.path, first.start_line, first.annotation_level], ["b.txt", 2, "warning"], "first made first");
+    eq([p1.json[1].title, p1.json[1].start_column, p1.json[1].end_column, p1.json[1].raw_details, p1.json[1].blob_href.endsWith(`/blob/${c1}/a.txt`)], ["T", 3, 7, "d", true], "fields");
+    eq((await api("GET", `/check-runs/${c.id}/annotations?per_page=100&page=2`, rita, undefined, 200)).json.length, 2, "page 2");
+    await api("GET", `/check-runs/999999/annotations`, rita, undefined, 404);
+    // The commit's annotations (ours: the PR's Files tab), by path and line, one path, paged.
+    const all = (await api("GET", `/commits/${c1}/check-annotations?per_page=3`, rita, undefined, 200)).json;
+    eq([all.total_count, all.dropped, all.annotations.map((a) => `${a.path}:${a.start_line}`)], [102, 0, ["a.txt:9", "b.txt:2", "c.txt:1"]], "by path and line");
+    eq(all.annotations[0].check_run.name, "annotator", "with its check run");
+    eq((await api("GET", `/commits/${c1}/check-annotations?path=b.txt`, rita, undefined, 200)).json.total_count, 1, "one path");
+    // Outsiders see nothing of them; readers can't write them.
+    await api("GET", `/check-runs/${c.id}/annotations`, olga, undefined, 404);
+    await api("GET", `/commits/${c1}/check-annotations`, olga, undefined, 404);
+    await api("POST", "/check-runs", rita, { name: "x", head_sha: c1, output: out([at("a.txt", 1)]) }, 403);
   });
 
   let reg2;
@@ -728,6 +761,12 @@ export async function ciChecks(t) {
     const L = (id) => `/internal/ci/logs/acceptance/${R}/${id}`;
     const now = () => new Date().toISOString();
     for (const id of ids) await internal("POST", J(id), { status: "in_progress", startedAt: now(), steps: [] }, { status: 200 });
+    // The most annotations one job report may carry (200; the runner sends ≤ 50), and the commit's view of them.
+    const ann = Array.from({ length: 200 }, (_, i) => ({ path: "src/x.rs", start_line: i + 1, end_line: i + 1, annotation_level: "failure", message: "m".repeat(4096) }));
+    await internal("POST", J(ids[2]), { status: "in_progress", steps: [], annotations: ann }, { status: 200 });
+    await internal("POST", J(ids[2]), { status: "in_progress", steps: [], annotations: [...ann, ann[0]] }, { status: 400 });
+    await api("GET", `/check-runs/${ids[2]}/annotations?per_page=100&page=2`, rita, undefined, 200);
+    await api("GET", `/commits/${c1}/check-annotations?per_page=100`, rita, undefined, 200);
     // A max-size live part (1 MiB), read back whole and as the live tail.
     await internal("POST", `${L(ids[0])}/0`, undefined, { raw: `${"x".repeat((1 << 20) - 1)}\n`, status: 200 });
     await api("GET", `/actions/jobs/${ids[0]}/logs/live`, rita, undefined, 200);
@@ -1481,6 +1520,66 @@ export async function ciChecks(t) {
       expect(t.includes(`Cache saved with key: k-cache-topic-${sha}`), `and saves its own: ${t.slice(0, 3000)}`);
       const caches = (await ok("GET", `${A}/actions/caches?sort=created_at&direction=asc`, { auth: bearer(rita) })).actions_caches;
       eq(caches.map((c) => [c.ref, c.key]), [["refs/heads/main", `k-main-${sha}`], ["refs/heads/cache-topic", `k-cache-topic-${sha}`]], "one entry per scope");
+    });
+
+    await check("ci: end to end with the real runner: a failing step's ::error is an annotation on its check run, masked, through the API and on the PR's Files tab at its line", async () => {
+      const A = `/api/v3/repos/acceptance/${E}`;
+      const w = join(tmp, "e2e-ann");
+      await git(tmp, "clone", "-q", remote(E, alice), w);
+      await git(w, "switch", "-q", "-c", "annotate");
+      mkdirSync(join(w, ".github/workflows"), { recursive: true });
+      mkdirSync(join(w, "src"), { recursive: true });
+      writeFileSync(join(w, "src/calc.txt"), "one\ntwo\nthree\nfour\nfive\n");
+      writeFileSync(
+        join(w, ".github/workflows/annotate.yml"),
+        [
+          "name: Annotate",
+          "on: [pull_request]",
+          "jobs:",
+          "  lint:",
+          "    runs-on: ubuntu-latest",
+          "    steps:",
+          "      - uses: actions/checkout@v4",
+          "      - run: |",
+          "          echo \"::warning title=heads up::no file\"",
+          "          echo \"::error file=$GITHUB_WORKSPACE/src/calc.txt,line=3,col=1,endColumn=5,title=lint::line three <b>is wrong</b> ${{ secrets.E2E_TOKEN }}\"",
+          "          exit 1",
+          "",
+        ].join("\n"),
+      );
+      await git(w, "add", ".");
+      await git(w, "commit", "-qm", "annotate");
+      await git(w, "push", "-q", remote(E, alice), "annotate");
+      const sha = await git(w, "rev-parse", "HEAD");
+      const pr = await ok("POST", `${A}/pulls`, { auth: bearer(alice), body: { title: "Annotated", head: "annotate", base: "main" } });
+      let run;
+      for (const t0 = Date.now(); Date.now() - t0 < 180_000; await new Promise((r) => setTimeout(r, 500))) {
+        run = (await ok("GET", `${A}/actions/runs?event=pull_request&head_sha=${sha}`, { auth: bearer(rita) })).workflow_runs.find((r) => r.name === "Annotate");
+        if (run?.status === "completed") break;
+      }
+      expect(run?.status === "completed" && run.conclusion === "failure", `run: ${JSON.stringify(run)}`);
+      const check = (await ok("GET", `${A}/commits/${sha}/check-runs?check_name=lint`, { auth: bearer(rita) })).check_runs[0];
+      eq(check.output.annotations_count, 2, "two annotations on the job's check run");
+      const anns = await ok("GET", `${A}/check-runs/${check.id}/annotations`, { auth: bearer(rita) });
+      const err = anns.find((a) => a.annotation_level === "failure");
+      eq([err?.path, err?.start_line, err?.end_line, err?.start_column, err?.end_column, err?.title], ["src/calc.txt", 3, 3, 1, 5, "lint"], `the ::error: ${JSON.stringify(anns)}`);
+      eq(err.message, "line three <b>is wrong</b> ***", "masked like the log");
+      expect(!JSON.stringify(anns).includes("e2e-token-value-never-in-logs"), "no secret in annotations");
+      eq(anns.find((a) => a.annotation_level === "warning")?.path, ".github", "no file: .github");
+      // The Files tab, as a signed-in reader: under new line 3 of src/calc.txt, escaped.
+      const hu = await ok("POST", "/api/users", { body: { login: `ci-ann-${stamp}` } });
+      await ok("PUT", `/api/repos/${E}/grants/${hu.name}`, { body: { role: "read" } });
+      const { session } = await ok("POST", "/api/session", { auth: null, body: { name: hu.name, token: hu.token } });
+      const page = `/acceptance/${E}/pull/${pr.number}/files`;
+      const r = await call("GET", page, { auth: null, headers: { cookie: `githost_session=${session}` } });
+      eq(r.status, 200, page);
+      const f = /id="f(\d+)-h"[^>]*>src\/calc\.txt</.exec(r.text);
+      expect(f, `no src/calc.txt on the Files tab`);
+      const row = r.text.indexOf(`id="f${f[1]}-RIGHT3"`);
+      const next = r.text.indexOf(`id="f${f[1]}-RIGHT4"`);
+      const msg = r.text.indexOf("line three &lt;b&gt;is wrong&lt;/b&gt; ***");
+      expect(row > 0 && msg > row && msg < next, `the annotation under line 3 (row ${row}, message ${msg}, next ${next})`);
+      expect(!r.text.includes("e2e-token-value-never-in-logs"), "no secret on the page");
     });
   } finally {
     runner.forward = null;

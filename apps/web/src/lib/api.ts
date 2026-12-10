@@ -370,6 +370,19 @@ export interface CiJob {
 }
 /** One page of a running job's log (`…/jobs/{id}/logs/live?after=`). */
 export interface CiLivePage { job_id: number; status: CiStatus; complete: boolean; parts: number; next: number; text: string }
+/** A check run's note on lines of a file (GitHub's annotation, with the check run it's from). */
+export interface CheckAnnotation {
+  path: string;
+  start_line: number;
+  end_line: number;
+  start_column: number | null;
+  end_column: number | null;
+  annotation_level: "notice" | "warning" | "failure";
+  title: string | null;
+  message: string;
+  check_run: { id: number; name: string; conclusion: string | null; html_url: string };
+}
+
 export interface CheckRun {
   id: number;
   name: string;
@@ -544,6 +557,9 @@ export function api(session?: string | null, budget?: Budget) {
       approve: (r: string, id: string | number) => call<unknown>("POST", `${v3(r)}/actions/runs/${seg(String(id))}/approve`, undefined, {}),
       /** Check runs on a commit (jobs and agents' own), latest per name. */
       checkRuns: (r: string, ref: string) => call<{ total_count: number; check_runs: CheckRun[] }>("GET", `${v3(r)}/commits/${seg(ref)}/check-runs`, { per_page: 100 }),
+      /** A commit's check-run annotations (newest check run per name), by path and line: the first 100. */
+      checkAnnotations: (r: string, sha: string) =>
+        call<{ total_count: number; dropped: number; annotations: CheckAnnotation[] }>("GET", `${v3(r)}/commits/${seg(sha)}/check-annotations`, { per_page: 100 }),
       /** Rolled-up checks of up to 100 commits, by sha (commits without checks left out). */
       commitStates: (r: string, shas: string[]) =>
         shas.length ? call<{ states: Record<string, CommitCheckState> }>("GET", `${v3(r)}/actions/commit-states`, { sha: shas.slice(0, 100).join(",") }).then((x) => x.states) : Promise.resolve({}),
