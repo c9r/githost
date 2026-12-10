@@ -1,6 +1,6 @@
 // can(): who may do what to a repository (MODEL.md §2). Pure and synchronous: no I/O. The
 // caller loads the Subject and the RepoPolicy once per request (auth/authorize.ts).
-import { matchesAny } from "../patterns";
+import { matchesAny, mostSpecific } from "../patterns";
 import { ACTIONS, type Action, type ActionRule, maxRole, rank, type Role } from "./actions";
 
 export type { Action, Role } from "./actions";
@@ -51,12 +51,41 @@ export interface RepoPolicy {
   teams: Record<string, Role>;
   /** Protected ref patterns. */
   protected: string[];
+  /**
+   * Each protected pattern's rule, as far as pushes need it (collab's pulls/protection.ts; at
+   * most 100). Absent, or a pattern missing here: the migrated rule (a pull request, no bypass,
+   * admins included), which is what `protected` always meant.
+   */
+  protection?: ProtectionSummary[];
   /** When the owner is a Bot: the Bot's owner login, who administers it (our addition). */
   botOwner?: string | null;
 }
 
+/** A branch protection rule as can() sees it (data only: it crosses the RPC boundary). */
+export interface ProtectionSummary {
+  pattern: string;
+  /** Changes go through a pull request (direct pushes refused, except for `bypass`). */
+  pr: boolean;
+  /** Logins who may push directly anyway. */
+  bypass: string[];
+  /** Off: repository admins bypass too. */
+  enforceAdmins: boolean;
+  /** Nothing changes the ref. */
+  lock: boolean;
+  /** Deleting the ref is allowed. */
+  deletions: boolean;
+  /** Read by the push hook (pulls/push.ts), not by can(). */
+  forcePushes: boolean;
+  linearHistory: boolean;
+}
+
+/** `delete`: the write deletes the ref (its own check: allow_deletions). */
+export interface CanOpts {
+  delete?: boolean;
+}
+
 export type Decision =
-  | { ok: true; role: Role }
+  | { ok: true; role: Role; bypass?: string }
   | { ok: false; status: 401 | 403 | 404; reason: string; hint?: string };
 
 const lc = (s: string) => s.toLowerCase();
@@ -115,7 +144,7 @@ function tokenCoversRepo(t: TokenLimits, r: RepoPolicy): boolean {
 const deny = (status: 401 | 403 | 404, reason: string, hint?: string): Decision => (hint ? { ok: false, status, reason, hint } : { ok: false, status, reason });
 
 /** May `s` do `action` on `r` (at `ref`, for actions that name one)? */
-export function can(s: Subject, r: RepoPolicy, action: Action, ref?: string): Decision {
+export function can(s: Subject, r: RepoPolicy, action: Action, ref?: string, opts: CanOpts = {}): Decision {
   const rule: ActionRule = ACTIONS[action];
   if (!rule) return deny(403, `unknown action ${action}`);
   const role = roleOf(s, r);
@@ -147,9 +176,30 @@ export function can(s: Subject, r: RepoPolicy, action: Action, ref?: string): De
   const outside = refScopes(s, r).find((scope) => !matchesAny(ref, scope));
   if (outside)
     return deny(403, "not permitted: outside this agent's ref scope", `push to ${outside.join(" or ")}, or open a review (git push origin HEAD:refs/for/<branch>)`);
-  if (rule.ref === "write" && matchesAny(ref, r.protected)) {
-    const short = ref.replace(/^refs\/heads\//, "");
-    return deny(403, `protected: merge a review instead (git push origin HEAD:refs/for/${short})`, `git push origin HEAD:refs/for/${short}`);
+  if (rule.ref === "write") {
+    // Branch protection, last: it never widens a token's or an agent's ref scope (above).
+    const p = protectionOf(r, ref);
+    if (p) {
+      const short = ref.replace(/^refs\/heads\//, "");
+      if (p.lock) return deny(403, "protected: the branch is locked", "a maintainer unlocks it in its protection rule (lock_branch)");
+      if (opts.delete)
+        return p.deletions ? { ok: true, role } : deny(403, "protected: deleting it is not allowed", "a maintainer allows it in its protection rule (allow_deletions)");
+      if (p.pr) {
+        const bypass = p.bypass.some((b) => lc(b) === lc(s.login)) || (role === "admin" && !p.enforceAdmins);
+        if (!bypass) return deny(403, `protected: merge a review instead (git push origin HEAD:refs/for/${short})`, `git push origin HEAD:refs/for/${short}`);
+        return { ok: true, role, bypass: p.pattern };
+      }
+    }
   }
   return { ok: true, role };
+}
+
+const MIGRATED = { pr: true, bypass: [], enforceAdmins: true, lock: false, deletions: false, forcePushes: false, linearHistory: false };
+
+/** The protection rule for `ref` (most specific pattern first), or null if unprotected. */
+export function protectionOf(r: RepoPolicy, ref: string): ProtectionSummary | null {
+  const p = mostSpecific(ref, r.protected.map((pattern) => ({ pattern })));
+  if (!p) return null;
+  const n = (x: string) => (x.startsWith("refs/") ? x : `refs/heads/${x}`);
+  return r.protection?.find((x) => n(x.pattern) === n(p.pattern)) ?? { pattern: p.pattern, ...MIGRATED };
 }
