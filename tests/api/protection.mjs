@@ -217,6 +217,32 @@ export async function protection(t, c) {
     eq((await call("PUT", api(`/pulls/${g4.number}/merge`), { auth: bearer(pat), body: {} })).status, 405, "pat merges");
     const m = await call("PUT", api(`/pulls/${g4.number}/merge`), { auth: bearer(walt), body: { merge_method: "squash" } });
     eq(m.status, 200, `walt merges ${m.text}`);
+  });
+
+  await check("protection: required_conversation_resolution blocks the merge while a review thread is unresolved", async () => {
+    await ok("PUT", api("/branches/main/protection"), {
+      body: { required_pull_request_reviews: null, required_status_checks: null, enforce_admins: true, restrictions: null, required_conversation_resolution: true },
+    });
+    const pr = await branchPr("cr1", "cr1.txt");
+    eq(reasons(await pull(pr.number, walt)), [], "no threads, nothing to resolve");
+    const c1 = await ok("POST", api(`/pulls/${pr.number}/comments`), { auth: bearer(walt), body: { body: "why?", path: "cr1.txt", line: 1, side: "RIGHT", commit_id: pr.head.sha } });
+    await ok("POST", api(`/pulls/${pr.number}/comments`), { auth: bearer(pat), body: { body: "and this", path: "cr1.txt", line: 1, side: "RIGHT", commit_id: pr.head.sha } });
+    await ok("POST", api(`/pulls/${pr.number}/comments/${c1.id}/replies`), { auth: bearer(alice), body: { body: "because" } });
+    let p = await pull(pr.number, walt);
+    eq([p.mergeable_state, reasons(p), p.merge_blockers[0]?.rule], ["blocked", ["conversations unresolved"], "required_conversation_resolution"], `blocked ${JSON.stringify(p.merge_blockers)}`);
+    expect(p.merge_blockers[0].hint.startsWith("2 review conversations are unresolved"), `hint ${p.merge_blockers[0].hint}`);
+    const m = await call("PUT", api(`/pulls/${pr.number}/merge`), { auth: bearer(walt), body: {} });
+    eq([m.status, m.json?.merge_blockers?.[0]?.reason], [405, "conversations unresolved"], `merge refused ${m.text}`);
+    // Resolving one leaves one.
+    await ok("PUT", api(`/pulls/${pr.number}/threads/${c1.id}/resolution`), { auth: bearer(alice) });
+    p = await pull(pr.number, walt);
+    expect(p.merge_blockers[0]?.hint.startsWith("1 review conversation is unresolved"), `one left ${JSON.stringify(p.merge_blockers)}`);
+    const threads = await ok("GET", api(`/pulls/${pr.number}/threads`), { auth: bearer(walt) });
+    for (const th of threads.filter((x) => !x.is_resolved)) await ok("PUT", api(`/pulls/${pr.number}/threads/${th.id}/resolution`), { auth: bearer(alice) });
+    p = await pull(pr.number, walt);
+    eq([p.mergeable_state, reasons(p)], ["clean", []], "all resolved");
+    const done = await call("PUT", api(`/pulls/${pr.number}/merge`), { auth: bearer(walt), body: {} });
+    eq(done.status, 200, `merge ${done.text}`);
     // Back to the migrated rule, as collab.mjs set main up.
     await ok("DELETE", api("/branches/main/protection"));
     await ok("PUT", api("/protected"), { body: { patterns: ["main"] } });

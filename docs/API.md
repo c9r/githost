@@ -194,9 +194,13 @@ patterns it leaves out, and keeps the rest.
   `deletion`, `required_linear_history`, `update` for a locked branch), each with its
   `pattern`; `[]` if unprotected. Ask this before pushing.
 - The most specific matching pattern wins: no wildcards first, then more literal characters.
-- Enforced today: every protected pattern refuses direct pushes, and merges follow the
-  migrated rule. The rule's other settings are stored and reported; merge and push enforce
-  them as the evaluator lands (projects/collab, branch-protection.md, increments 2–3).
+- Enforced today: every protected pattern refuses direct pushes. Merges go through one
+  evaluator (`merge_blockers` and `mergeable_state` on the pull request): approvals,
+  `dismiss_stale_reviews`, `require_last_push_approval`, changes requested,
+  `required_conversation_resolution` (every review thread resolved, on any revision, outdated
+  ones too), required checks and `strict`, `require_merger_approval`, `lock_branch`, bypass
+  allowances and `enforce_admins`. Code-owner reviews and the push-side settings (force pushes,
+  deletions, linear history) are stored and reported, and enforced as they land.
 
 **Ref patterns** match full ref names. `*` matches within one path component, `**` across
 components: `refs/heads/agents/alice/**`, `refs/heads/main`, `refs/tags/v*`. A short pattern
@@ -640,8 +644,8 @@ do now, and why not, so a UI or an agent can act or explain without trying:
 request's state; `can_merge` is also false while `merge_blockers` (the base's protection rule
 for this caller) is non-empty, and its reason and hint are the first blocker's. `reasons` holds
 an entry for each `false` ability. Its `reason` is can()'s reason, a blocker's (`draft`,
-`conflict`, `approval required`, `changes requested`, `checks failing`, `checks pending`,
-`behind`, `author`), or one of `author` (you can't review your own pull request), `closed`,
+`conflict`, `approval required`, `changes requested`, `conversations unresolved`,
+`checks failing`, `checks pending`, `behind`, `author`), or one of `author` (you can't review your own pull request), `closed`,
 `merged`, `locked`, or `not the author`. The `hint` says what would change it. Every write is still checked when
 it's made.
 
