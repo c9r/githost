@@ -8,6 +8,7 @@
 
 import type { Env } from "../env";
 import { repoStub } from "../env";
+import { artifactRoutes } from "./artifacts";
 import { liveKey, logKey } from "./names";
 import { cancelRun, trySend } from "./runner";
 import { type ZipEntry, zipStream } from "./zip";
@@ -447,6 +448,8 @@ const table: Route[] = [
   { method: "GET", pattern: `${R}/commits/:ref/status`, action: "checks:read", handler: list("combinedStatus", ref) },
   // Ours: rolled-up check state of many commits at once (?sha=…&sha=…, at most 100), for lists.
   { method: "GET", pattern: `${R}/actions/commit-states`, action: "checks:read", handler: one("commitStates", shaList) },
+  // Artifacts and job summaries (artifacts.ts)
+  ...artifactRoutes({ op, idParam, paging, page, jsonRes, fail }, R),
   // Ours: CI's events, until platform's outbox carries them to /repos/:o/:r/events and webhooks.
   {
     method: "GET",

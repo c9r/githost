@@ -10,6 +10,7 @@
 // sent to the runner, kept for re-runs), ci_events, ci_actors (login → GitHub type).
 
 import type { Env } from "../env";
+import { artifactOp, expireArtifacts, nextExpiry } from "./artifacts";
 import { emit } from "./events";
 import { b64, newKeyPair, sealOpen, unb64 } from "./sealed";
 import { type Base, type CheckRow, type RunRow, type StatusRow, type SuiteRow, type WorkflowRow, baseFor, checkRun, checkSuite, job, run, status as statusShape, workflow } from "./shape";
@@ -109,6 +110,13 @@ const SCHEMA = `
   CREATE TABLE IF NOT EXISTS ci_events (
     seq INTEGER PRIMARY KEY AUTOINCREMENT, type TEXT NOT NULL, action TEXT, actor TEXT NOT NULL,
     at INTEGER NOT NULL, payload TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS ci_artifacts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, run_id INTEGER NOT NULL, attempt INTEGER NOT NULL, job_id INTEGER NOT NULL,
+    name TEXT NOT NULL, size INTEGER NOT NULL, digest TEXT, status TEXT NOT NULL, overwrite INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, expires_at INTEGER NOT NULL);
+  CREATE INDEX IF NOT EXISTS ci_artifacts_run ON ci_artifacts(run_id, name, id);
+  CREATE INDEX IF NOT EXISTS ci_artifacts_due ON ci_artifacts(status, expires_at);
+  CREATE TABLE IF NOT EXISTS ci_summaries (job_id INTEGER PRIMARY KEY, bytes INTEGER NOT NULL, at INTEGER NOT NULL);
 `;
 
 /** Runs a runner has taken: the watchdog leaves runs whose dispatch is still pending alone. */
@@ -137,8 +145,9 @@ const RUN_SELECT = `SELECT r.*, w.path AS workflow_path, w.name AS workflow_name
   FROM ci_runs r JOIN ci_workflows w ON w.id = r.workflow_id
   LEFT JOIN ci_dispatches d ON d.id = r.dispatch_id
   LEFT JOIN ci_actors a ON a.login = r.actor LEFT JOIN ci_actors t ON t.login = r.triggering_actor`;
-const CHECK_SELECT = `SELECT c.*, COALESCE(a.type, 'Bot') AS creator_type, w.name AS workflow_name
+const CHECK_SELECT = `SELECT c.*, COALESCE(a.type, 'Bot') AS creator_type, w.name AS workflow_name, sm.bytes AS summary_bytes
   FROM ci_checks c LEFT JOIN ci_actors a ON a.login = c.creator
+  LEFT JOIN ci_summaries sm ON sm.job_id = COALESCE(c.log_job, c.id)
   LEFT JOIN ci_runs r ON r.id = c.run_id LEFT JOIN ci_workflows w ON w.id = r.workflow_id`;
 
 /** The store as the Repo DO sees it: its SQL, its storage (transactions, alarm), its env. */
@@ -995,14 +1004,14 @@ export class CiStore {
 
   // ---- watchdog ----
 
-  /** When the watchdog next needs to look, or null if no run is live. */
+  /** When the watchdog next needs to look (a live run, an artifact expiring), or null. */
   nextWatch(): number | null {
     const t = this.sql
       .exec<{ t: number | null }>(`SELECT MIN(last_seen) AS t FROM ci_runs WHERE status != 'completed' AND ${TAKEN}`)
       .one().t;
     const p = this.sql.exec<{ t: number | null }>("SELECT MIN(next_at) AS t FROM ci_dispatches WHERE state = 'pending'").one().t;
-    const w = t === null ? null : t + STALL_MS;
-    return w === null ? p : p === null ? w : Math.min(w, p);
+    const times = [t === null ? null : t + STALL_MS, p, nextExpiry(this)].filter((x): x is number => x !== null);
+    return times.length ? Math.min(...times) : null;
   }
 
   async armWatchdog(): Promise<void> {
@@ -1042,7 +1051,8 @@ export class CiStore {
       });
     }
     this.sql.exec("DELETE FROM ci_dispatches WHERE id IN (SELECT id FROM ci_dispatches WHERE at < ? AND state != 'pending' LIMIT 500)", now - DISPATCH_KEEP_MS);
-    if (stale.length === WATCHDOG_BATCH) await this.storage.setAlarm(now + 1000);
+    const moreExpired = await expireArtifacts(this, now);
+    if (stale.length === WATCHDOG_BATCH || moreExpired) await this.storage.setAlarm(now + 1000);
     else await this.armWatchdog();
     return stale.length;
   }
@@ -1187,7 +1197,7 @@ export async function ciOp(storage: DurableObjectStorage, env: Env, op: string, 
     case "resolve":
       return s.resolve(String(args.ref)) ?? err(404, `No commit found for ref ${args.ref}`);
     default:
-      return err(400, `unknown ci op ${op}`);
+      return artifactOp(s, op, args);
   }
 }
 

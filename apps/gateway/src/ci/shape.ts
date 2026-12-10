@@ -58,6 +58,8 @@ export interface CheckRow {
   /** Joined from the run, for jobs. */
   workflow_name?: string | null;
   run_attempt?: number | null;
+  /** Joined from ci_summaries: the job's GITHUB_STEP_SUMMARY, if it wrote one. */
+  summary_bytes?: number | null;
 }
 
 export interface SuiteRow {
@@ -110,13 +112,13 @@ export function baseFor(origin: string, full: string): Base {
 export const iso = (ms: number | null | undefined): string | null =>
   ms === null || ms === undefined ? null : new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
 
-const nodeId = (kind: string, id: number) => btoa(`${kind}:${id}`).replace(/=+$/, "");
+export const nodeId = (kind: string, id: number) => btoa(`${kind}:${id}`).replace(/=+$/, "");
 
 export function user(login: string, type = "Bot") {
   return { login, id: 0, node_id: "", type, site_admin: false };
 }
 
-const branchOf = (ref: string) => (ref.startsWith("refs/heads/") ? ref.slice(11) : ref.startsWith("refs/tags/") ? ref.slice(10) : ref);
+export const branchOf = (ref: string) => (ref.startsWith("refs/heads/") ? ref.slice(11) : ref.startsWith("refs/tags/") ? ref.slice(10) : ref);
 
 const ACTIONS_APP = { id: 0, slug: "github-actions", name: "GitHub Actions", owner: null };
 
@@ -233,6 +235,8 @@ export function job(b: Base, j: CheckRow) {
     // Ours: the job's key in the workflow, and the keys it waits for (the run's job graph).
     key: j.job_key,
     needs: j.needs ? (JSON.parse(j.needs) as string[]) : [],
+    // Ours: the job's step summary (markdown), or null if it wrote none.
+    summary_url: j.summary_bytes === null || j.summary_bytes === undefined ? null : `${url}/summary`,
   };
 }
 
