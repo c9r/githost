@@ -2,20 +2,14 @@
 // errors and pagination. Handlers take a `CollabCtx`, so they can be mounted under today's
 // /api/repos/:repo and, later, platform's /api/v3/repos/:owner/:name router (its Route
 // contract: {method, pattern, action, handler(ctx)}; projects/platform/MODEL.md §4).
+import type { Action } from "../auth/actions";
 import type { Env } from "../env";
 import type { Kind } from "../registry";
 import type { Actor, Repo } from "../repo";
 import type { Result } from "./store";
 
-export type Action =
-  | "issues:read"
-  | "issues:write"
-  | "issues:triage"
-  | "pulls:read"
-  | "pulls:write"
-  | "pulls:triage"
-  | "pulls:review"
-  | "pulls:merge";
+/** Platform's actions (auth/actions.ts); these handlers use issues:* and pulls:*. */
+export type { Action };
 
 export interface CollabCtx {
   env: Env;
