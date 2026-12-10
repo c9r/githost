@@ -341,6 +341,34 @@ describe("index: org facts (who reads a repository, as can() says)", () => {
     expect(await readers("sam", "zed")).toEqual(["sam"]);
   });
 
+  it("a Bot's owner administers its repositories only when the owner is a User", async () => {
+    const acct = (id: number, login: string, type: string, extra: Record<string, unknown> = {}) =>
+      ({ seq: 1, id: `org:${id}:1`, repo: null, organization: { id, login }, type: "account", action: "created", actor: { id: 0, login: "system", type: "Bot" }, at: new Date().toISOString(), payload: { account: { id, login, type, ...extra }, site_admin: false } }) as unknown as QueueBody;
+    const made = (id: number, full_name: string) =>
+      ({ seq: 1, id: `${id}:1`, repo: { id, full_name, visibility: "private" }, type: "repository", action: "created", actor: { id: 0, login: "o", type: "User" }, at: new Date().toISOString(), payload: { collaborators: [] } }) as unknown as QueueBody;
+    const memberOf = (oid: number, org: string, login: string) =>
+      ({ seq: 2, id: `org:${oid}:2`, repo: null, organization: { id: oid, login: org }, type: "organization", action: "member_added", actor: { id: 0, login: "o", type: "User" }, at: new Date().toISOString(), payload: member(login, "admin") }) as unknown as QueueBody;
+    await ix().ingest([
+      acct(80, "Uma", "User"),
+      acct(81, "uma-bot", "Bot", { owner: "Uma" }),
+      acct(82, "BotOrg", "Organization"),
+      memberOf(82, "BotOrg", "olga"),
+      acct(83, "org-bot", "Bot", { owner: "BotOrg" }),
+      made(84, "uma-bot/tools"),
+      made(85, "org-bot/tools"),
+    ]);
+    const who = async (repo: string, ...logins: string[]) => ((await ix().readersOf([{ repo, logins }])) as Record<string, string[]>)[repo].sort();
+    const roleOn = async (login: string, repo: string) =>
+      (((await ix().repoPage({ name: login, admin: false }, "", 100)) as { name: string; role: string }[]).find((r) => r.name === repo)?.role ?? null);
+    // A User's Bot: the User reads and administers it, as can() says; outsiders get nothing.
+    expect(await who("uma-bot/tools", "uma", "zed")).toEqual(["uma"]);
+    expect(await roleOn("uma", "uma-bot/tools")).toBe("admin");
+    expect(((await ix().ownerRepoPage({ name: "Uma", admin: false }, "uma-bot", false, "", 10)) as { role: string | null }[]).map((r) => r.role)).toEqual(["admin"]);
+    // An organization's Bot (as the acceptance agents are): the org's owners get nothing from it.
+    expect(await who("org-bot/tools", "olga", "botorg", "zed")).toEqual([]);
+    expect(await roleOn("olga", "org-bot/tools")).toBe(null);
+  });
+
   it("an org owner with no direct grant who is @mentioned gets the thread", async () => {
     const owner = await call("POST", "/api/users", { login: "own-ev" });
     const writer = await call("POST", "/api/users", { login: "wri-ev" });
