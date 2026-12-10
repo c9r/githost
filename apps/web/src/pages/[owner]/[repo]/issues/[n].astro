@@ -34,10 +34,11 @@ if (Astro.request.method === "POST") {
 }
 
 const data = await load(Astro, () =>
-  Promise.all([api.repo(name), api.issue(name, n), api.issueComments(name, n), api.issueEvents(name, n), api.labels(name), api.milestones(name, "open"), api.assignees(name)]),
+  // The repository, the conversation (…/issues/:n/page) and the sidebar's menus (…/issues/:n/lists).
+  Promise.all([api.repo(name), api.issuePage(name, n), api.triageLists(name, n)]),
 );
 if (data instanceof Response) return data;
-const [repo, issue, comments, events, labels, milestones, people] = data;
+const [repo, { issue, comments, events }, { labels, milestones, assignees: people }] = data;
 if (issue.pull_request) return Astro.redirect(pullPath(name, issue.number), 301);
 const can = abilities(me, repo, issue);
 const note = flash(Astro.url);
