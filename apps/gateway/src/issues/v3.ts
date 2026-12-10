@@ -27,6 +27,7 @@ export function collabCtxV3(c: V3Ctx): CollabCtx {
     actor: { repo: ref.handle, name: c.actor.name, kind: c.actor.kind },
     admin: c.subject.siteAdmin,
     can: (action, r) => c.can(action, r).ok,
+    decide: (action, r) => c.can(action, r),
     isProtected: (r) => matchesAny(r, p.protected ?? []),
     collaborators: () =>
       (collab ??= c.repo.accessInfo().then((i) => {

@@ -3,6 +3,7 @@
 // /api/repos/:repo and, later, platform's /api/v3/repos/:owner/:name router (its Route
 // contract: {method, pattern, action, handler(ctx)}; projects/platform/MODEL.md §4).
 import type { Action } from "../auth/actions";
+import type { Decision } from "../auth/can";
 import type { Env } from "../env";
 import type { Kind } from "../registry";
 import type { Actor, Repo } from "../repo";
@@ -26,6 +27,8 @@ export interface CollabCtx {
   admin: boolean;
   /** May the caller do `action` (on `ref`, for pulls:merge and pulls:review)? */
   can(action: Action, ref?: string): boolean;
+  /** can()'s full decision, with its reason and hint (for the `viewer` block). */
+  decide(action: Action, ref?: string): Decision;
   /** Is `ref` protected (changes only by merging a reviewed pull request)? */
   isProtected(ref: string): boolean;
   /** Logins that may be assigned or requested as reviewers (one lookup, cached per request). */
