@@ -27,10 +27,10 @@ describe("/api/v3 router", () => {
     const p = paging(u);
     expect(p).toEqual({ page: 2, perPage: 100 });
     const l = linkHeader(u, "http://h", p, false, 450)!;
-    expect(l).toContain('page=3>; rel="next"');
-    expect(l).toContain('page=5>; rel="last"');
-    expect(l).toContain('page=1>; rel="prev"');
-    expect(l).toContain('page=1>; rel="first"');
+    expect(l).toBe(
+      '<http://h/api/v3/x?page=1&per_page=100>; rel="prev", <http://h/api/v3/x?page=3&per_page=100>; rel="next", ' +
+        '<http://h/api/v3/x?page=5&per_page=100>; rel="last", <http://h/api/v3/x?page=1&per_page=100>; rel="first"',
+    );
     expect(linkHeader(new URL("http://h/x"), "http://h", { page: 1, perPage: 30 }, false)).toBeNull();
     expect(linkHeader(new URL("http://h/x"), "http://h", { page: 1, perPage: 30 }, true)).toContain('rel="next"');
     expect(() => paging(new URL("http://h/x?page=0"))).toThrow();
