@@ -549,6 +549,37 @@ try {
           });
           if (f && !f.ring) bad.push(`/acceptance/atlas ${colorScheme} ${width}: Tab ${i + 1} reaches ${f.what} with no focus ring`);
         }
+        // Pressed from the keyboard (Space held on a focused button: :active without :hover, as a
+        // touch press is too): every button kind keeps its text readable, ≥ 4.5:1 on its fill.
+        await page.evaluate(() => {
+          const box = document.createElement("div");
+          box.id = "press-check";
+          for (const cls of ["btn", "btn btn-primary", "btn btn-danger", "btn btn-outline-danger", "btn btn-invisible"]) {
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = cls;
+            btn.textContent = cls;
+            box.append(btn);
+          }
+          document.querySelector("main")?.prepend(box);
+        });
+        await page.mouse.move(0, 0);
+        for (const el of await page.locator("#press-check button").all()) {
+          await el.focus();
+          await page.keyboard.down(" ");
+          const r = await el.evaluate((e) => {
+            const rgb = (c) => (c.match(/[\d.]+/g) ?? []).map(Number);
+            const lum = ([r, g, b]) => [r, g, b].map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }).reduce((s, v, i) => s + v * [0.2126, 0.7152, 0.0722][i], 0);
+            // The fill: the button's own background, or the first opaque one behind it.
+            let bg = null;
+            for (let n = e; n && !bg; n = n.parentElement) { const c = rgb(getComputedStyle(n).backgroundColor); if (c.length === 3 || c[3] > 0) bg = c; }
+            const fg = rgb(getComputedStyle(e).color);
+            const [a, b] = [lum(fg), lum(bg ?? [255, 255, 255])];
+            return { active: e.matches(":active"), ratio: (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05), what: e.className };
+          });
+          await page.keyboard.up(" ");
+          if (r.active && r.ratio < 4.5) bad.push(`${colorScheme}: .${r.what.replace(/ /g, ".")} pressed from the keyboard: text contrast ${r.ratio.toFixed(2)}:1, under 4.5:1`);
+        }
         await ctx.close();
       }
     } finally {
