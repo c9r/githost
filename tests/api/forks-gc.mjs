@@ -6,7 +6,7 @@
 // clock (GITHOST_DEV_CLOCK=1, apps/gateway/src/devclock.ts) and runs the parent's repack with
 // the clock 20 minutes behind; back on the real clock the merged packs are already due.
 // (Behind, not ahead: Durable Object alarms fire at real times, so a clock ahead would push
-// them into the future.) run.mjs runs this as a child on PORT+1.
+// them into the future.) run.mjs runs this as a child on a free port of its own.
 //   PORT=8791 node tests/api/forks-gc.mjs [--serve]
 import { execFile, spawn } from "node:child_process";
 import { createWriteStream, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -14,8 +14,10 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
+import { servePort } from "../port.mjs";
 
-const PORT = Number(process.env.PORT || 8791);
+// --serve: PORT if given (and free), else a free port; without --serve, the host already at PORT.
+const PORT = process.argv.includes("--serve") ? await servePort() : Number(process.env.PORT || 8791);
 const TOKEN = process.env.ACCEPTANCE_TOKEN || "api-test-token";
 const BASE = `http://127.0.0.1:${PORT}`;
 const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
