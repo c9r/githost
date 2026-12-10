@@ -102,10 +102,18 @@ export type CommentRow = {
   pullReview: number | null;
   revision: number;
   diffHunk: string | null;
+  /** On a thread's root: when and by whom it was resolved (null: unresolved). */
+  resolvedAt: number | null;
+  resolvedBy: string | null;
+  resolvedByKind: Kind | null;
+  /** The thread's state, for any of its comments (the root's resolved_at). */
+  threadResolvedAt: number | null;
 };
 export const COMMENT_COLS = `id, review AS issue, author, author_kind AS authorKind, body, at, updated_at AS updatedAt, path, line, side,
   start_line AS startLine, start_side AS startSide, commit_id AS commitId, original_commit_id AS originalCommitId,
-  original_line AS originalLine, original_start_line AS originalStartLine, in_reply_to AS inReplyTo, pull_review AS pullReview, revision, diff_hunk AS diffHunk`;
+  original_line AS originalLine, original_start_line AS originalStartLine, in_reply_to AS inReplyTo, pull_review AS pullReview, revision, diff_hunk AS diffHunk,
+  resolved_at AS resolvedAt, resolved_by AS resolvedBy, resolved_by_kind AS resolvedByKind,
+  CASE WHEN in_reply_to IS NULL THEN resolved_at ELSE (SELECT t.resolved_at FROM comments t WHERE t.id = comments.in_reply_to) END AS threadResolvedAt`;
 export type CommentData = CommentRow & { reactions: ReactionCounts };
 
 /** `data` is JSON text (RPC can't carry `unknown`). */

@@ -128,6 +128,7 @@ export function issueEventJson(c: C, e: IssueEventRow) {
     ...(d.state_reason !== undefined ? { state_reason: d.state_reason } : {}),
     ...(d.pull_request !== undefined ? { pull_request: { number: d.pull_request, url: `${c.apiBase}/pulls/${d.pull_request}` } } : {}),
     ...(e.event === "cross-referenced" && d.source ? { source: crossSource(c, d.source as CrossSource) } : {}),
+    ...(e.event.startsWith("review_thread_") ? { thread_id: d.thread_id, path: d.path } : {}),
     issue_number: e.issue,
   };
 }
