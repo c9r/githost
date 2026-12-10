@@ -6,7 +6,7 @@ import { linkHeader, matchRoute, paging, ROUTES } from "../src/api/v3";
 
 describe("/api/v3 router", () => {
   it("every route names a known action, or user/public", () => {
-    for (const r of ROUTES) expect(isAction(r.action) || r.action === "user" || r.action === "public", `${r.method} ${r.pattern}`).toBe(true);
+    for (const r of ROUTES) expect(isAction(r.action) || r.action === "user" || r.action === "any" || r.action === "public", `${r.method} ${r.pattern}`).toBe(true);
     // Repository routes must be checked by can().
     for (const r of ROUTES) if (r.pattern.startsWith("/repos/:owner/:repo")) expect(isAction(r.action), r.pattern).toBe(true);
   });

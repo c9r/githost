@@ -371,6 +371,46 @@ export class Index extends DurableObject<Env> {
   }
 
   /**
+   * `/api/v3/users/:u/repos`, `/orgs/:o/repos` (plat-api): one page of `owner`'s repositories
+   * that `p` reads, by name: its direct access and public ones, or with `all` (the caller found
+   * `p` reads them all: the owner, an org member with a base role) every one. `owner` is the
+   * login as created (`acceptance` lists the one-segment handles). `role` is `p`'s direct role
+   * (null without one); `p.name` "" is an anonymous reader.
+   */
+  ownerRepoPage(p: Reader, owner: string, all: boolean, after: string, limit: number): (Omit<RepoListItem, "role"> & { visibility: string; role: string | null })[] {
+    const acceptance = owner.toLowerCase() === "acceptance";
+    // `owner/…` handles sort together: from `owner/` up to `owner0` ('0' follows '/').
+    const own = acceptance ? "instr(r.repo, '/') = 0" : "r.repo > ? AND r.repo < ?";
+    const ownArgs = acceptance ? [] : [`${owner}/`, `${owner}0`];
+    const sc = all || p.admin ? "1" : "(r.visibility = 'public' OR r.repo IN (SELECT repo FROM access WHERE login = ? AND role IS NOT NULL))";
+    const scArgs = all || p.admin ? [] : [p.name];
+    const role = p.admin ? "'admin'" : "(SELECT role FROM access a WHERE a.repo = r.repo AND a.login = ?)";
+    const roleArgs = p.admin ? [] : [p.name];
+    return this.sql
+      .exec<{ repo: string; role: string | null; visibility: string; created_at: number | null; head: string | null; refs: number; updated_at: number | null; last_push: string | null; open_reviews: number }>(
+        `SELECT r.repo, ${role} AS role, r.visibility, r.created_at, r.head, r.refs, r.updated_at, r.last_push, r.open_reviews
+         FROM repos r WHERE ${own} AND r.repo > ? AND r.created_at IS NOT NULL AND ${sc} ORDER BY r.repo LIMIT ?`,
+        ...roleArgs,
+        ...ownArgs,
+        after,
+        ...scArgs,
+        Math.min(limit, 1101),
+      )
+      .toArray()
+      .map((r) => ({
+        name: r.repo,
+        role: r.role,
+        visibility: r.visibility,
+        createdAt: r.created_at ?? 0,
+        defaultBranch: r.head,
+        refs: r.refs ?? 0,
+        openReviews: r.open_reviews ?? 0,
+        updatedAt: r.updated_at,
+        lastPush: r.last_push ? (JSON.parse(r.last_push) as RepoSummaryRow["lastPush"]) : null,
+      }));
+  }
+
+  /**
    * `GET /api/reviews`: one page of reviews and pull requests in visible repositories. `order`
    * "recent" is newest update first, "waiting" oldest first. The cursor is opaque.
    */

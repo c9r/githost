@@ -25,6 +25,7 @@ import type { SearchEnv } from "../search/seam";
 import { routes as platformRoutes } from "./platform";
 import { routes as hookRoutes } from "../hooks/api";
 import { routes as notificationRoutes } from "../events/notifications";
+import { routes as accountRoutes } from "./v3-accounts";
 
 export type { Action } from "../auth/actions";
 
@@ -32,9 +33,10 @@ export type { Action } from "../auth/actions";
  * What a route requires before its handler runs:
  * - an Action: a repository route (`/repos/:owner/:repo/...`); authorize() + can(action).
  * - "user": any authenticated caller (`GET /user`, ...).
+ * - "any": authenticated when a credential is presented (a bad one: 401), anonymous otherwise.
  * - "public": no check here; anonymous callers reach the handler (it decides).
  */
-export type Requirement = Action | "user" | "public";
+export type Requirement = Action | "user" | "any" | "public";
 
 export interface V3Ctx {
   env: Env;
@@ -92,6 +94,8 @@ export const ghFail = (status: number, message: string, extra?: Record<string, u
   throw new GhError(status, message, extra);
 };
 
+export const noContent = () => new Response(null, { status: 204 });
+
 export const ghJson = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json; charset=utf-8", ...headers } });
 
@@ -146,6 +150,7 @@ function codeRoutes(table: CodeRoute[]): Route[] {
 
 export const ROUTES: Route[] = [
   ...platformRoutes,
+  ...accountRoutes,
   ...hookRoutes,
   ...notificationRoutes,
   ...ciRoutes,
@@ -227,11 +232,11 @@ export async function v3(req: Request, env: Env, url: URL): Promise<Response> {
     if (route.action === "public") return await route.handler(publicCtx(base));
     const write = req.method !== "GET" && req.method !== "HEAD";
 
-    if (route.action === "user") {
-      // One Account DO call (none for the admin token).
+    if (route.action === "user" || route.action === "any") {
+      // One Account DO call (none for the admin token or an anonymous caller).
       const a = await authenticate(env, req);
       if (a.badCredentials) return ghError(401, "Bad credentials");
-      if (!a.principal) return ghError(401, "Requires authentication");
+      if (!a.principal) return route.action === "any" ? await route.handler(publicCtx(base)) : ghError(401, "Requires authentication");
       if (a.viaCookie && write && crossSite(req, url)) return ghError(403, "cross-site request refused");
       return await route.handler({ ...publicCtx(base), subject: a.subject, principal: a.principal, auth: a, actor: a.actor });
     }

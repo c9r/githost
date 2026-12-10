@@ -576,7 +576,7 @@ async function main() {
   });
 
   await ciChecks({ BASE, call, ok, check, expect, eq, git, sh, remote, basic, bearer, tmp, mk, runner, R });
-  await v3Checks({ BASE, call, ok, check, expect, eq, tmp, mk, R, TOKEN });
+  await v3Checks({ BASE, call, ok, check, expect, eq, tmp, mk, R, TOKEN, until });
   runner.close();
   const t = { check, ok, call, git, sh, expect, eq, bearer, basic, remote, mk, R, tmp };
   const collabRepo = await collab(t).catch((e) => {
