@@ -365,6 +365,8 @@ export interface LineComment {
   startSide: "LEFT" | "RIGHT" | null;
   inReplyTo: number | null;
   commitId: string | null;
+  /** GitHub's diff_hunk at commitId, from the engine; replies take their thread's. */
+  diffHunk?: string | null;
 }
 
 /**
@@ -444,6 +446,7 @@ export function dismissReview(db: PullDb, a: Actor, n: number, id: number, messa
 /** A review comment on a line (or a file, with no line), or a reply to one. */
 export function lineComment(db: PullDb, a: Actor, r: PullRow, c: LineComment, review: number | null, now: number): number {
   let { path, line, side, startLine, startSide, commitId } = c;
+  let diffHunk = c.diffHunk ?? null;
   if (c.inReplyTo !== null) {
     // Replies take the thread's anchor; replying to a reply joins the thread's root.
     const parent = commentById(db.sql, c.inReplyTo);
@@ -454,6 +457,7 @@ export function lineComment(db: PullDb, a: Actor, r: PullRow, c: LineComment, re
     side = (top.side as "LEFT" | "RIGHT") ?? "RIGHT";
     startSide = top.startSide as typeof startSide;
     commitId = top.commitId;
+    diffHunk = top.diffHunk;
     c = { ...c, inReplyTo: root };
   }
   if (startLine !== null && line !== null && startLine > line) refuse(422, "start_line must be before line");
@@ -463,7 +467,7 @@ export function lineComment(db: PullDb, a: Actor, r: PullRow, c: LineComment, re
       ?.revision ?? refuse(422, "commit_id is not a head of this pull request");
   db.sql.exec(
     `INSERT INTO comments (review, author, author_kind, body, path, line, revision, at, side, start_line, start_side, commit_id, original_commit_id,
-       original_line, original_start_line, in_reply_to, pull_review) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       original_line, original_start_line, in_reply_to, pull_review, diff_hunk) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     r.id,
     a.name,
     a.kind,
@@ -481,6 +485,7 @@ export function lineComment(db: PullDb, a: Actor, r: PullRow, c: LineComment, re
     startLine,
     c.inReplyTo,
     review,
+    diffHunk,
   );
   const id = db.sql.exec<{ id: number }>("SELECT last_insert_rowid() AS id").one().id;
   db.sql.exec("UPDATE reviews SET updated_at = ?, dirty = dirty + 1 WHERE id = ?", now, r.id);
@@ -492,6 +497,36 @@ export function lineComment(db: PullDb, a: Actor, r: PullRow, c: LineComment, re
     reason: "comment",
   });
   return id;
+}
+
+/** Review comments of pull request `n` by id, in one read (suggestions are applied in batches). */
+export function lineCommentsById(sql: SqlStorage, n: number, ids: number[]): CommentData[] {
+  if (!ids.length) return [];
+  return commentRows(sql, `review = ? AND path IS NOT NULL AND id IN (${ids.map(() => "?").join(", ")})`, [n, ...ids], ids.length, 0);
+}
+
+/**
+ * Suggestions applied (collab-engine): the engine made one commit `new` on the head `old`. A
+ * branch pull request moves its head branch by CAS, attributed to the applier, and follows it
+ * (trackBranch: a new revision); a refs/for one gets the new revision directly. Either way
+ * approvals of the old head are dismissed: re-review.
+ */
+export function applySuggestions(db: PullDb, a: Actor, n: number, s: { old: string; new: string; comments: number[] }, now: number): number {
+  const r = mustPull(db.sql, n);
+  const i = mustIssue(db.sql, n);
+  if (r.state === "merged" || i.state === "closed") refuse(422, "pull request is closed");
+  if (i.locked) refuse(403, "pull request is locked");
+  const moved = () => refuse(409, "Head branch was modified. Review and try again.");
+  if (r.head !== s.old) moved();
+  if (r.headRef) {
+    if (db.cur(r.headRef) !== s.old) moved();
+    db.apply(a, { ref: r.headRef, old: s.old, new: s.new }, "suggestion", now);
+    if (mustPull(db.sql, n).head !== s.new) newRevision(db, a, n, s.new, null, now);
+  } else {
+    newRevision(db, a, n, s.new, null, now);
+  }
+  db.emit(a, "review.suggestions_applied", { review: n, comments: s.comments, head: s.new }, now);
+  return mustPull(db.sql, n).revision;
 }
 
 export function addLineComment(db: PullDb, a: Actor, n: number, c: LineComment, now: number): number {

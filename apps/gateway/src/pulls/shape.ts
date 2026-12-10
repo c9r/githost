@@ -12,20 +12,29 @@ function repoJson(c: C) {
   return { name: c.repo.split("/").pop(), full_name: c.repo, url: c.apiBase, html_url: c.htmlBase, private: true };
 }
 
+type MethodState = { state: string; conflicts: string[]; conflictCommit?: string | null };
+
 export interface Live {
   mergeable: boolean | null;
-  mergeableState: "clean" | "dirty" | "unknown" | "draft";
+  rebaseable: boolean | null;
+  mergeableState: "clean" | "dirty" | "blocked" | "unknown" | "draft";
   conflicts: string[] | null;
+  /** Per merge method, from the engine's dry run: {merge, squash, rebase}. */
+  mergeability: { merge: MethodState; squash: MethodState; rebase: MethodState } | null;
   commits: number | null;
   size: { files: number; additions: number; deletions: number } | null;
 }
 
 /** What's known without the engine: the last check, if it was for this head. */
 export function stored(d: PullData): Live {
-  const ch = d.checked ? (JSON.parse(d.checked) as { head: string; mergeable: string; conflicts: string[] | null; size: Live["size"] }) : null;
+  const ch = d.checked
+    ? (JSON.parse(d.checked) as { head: string; mergeable: string; conflicts: string[] | null; size: Live["size"]; methods?: Live["mergeability"] })
+    : null;
   const fresh = ch && ch.head === d.pull.head && d.pull.state !== "merged";
   return {
     mergeable: fresh ? ch.mergeable !== "conflict" : null,
+    rebaseable: fresh && ch.methods ? ch.methods.rebase.state !== "conflict" : null,
+    mergeability: fresh ? (ch.methods ?? null) : null,
     mergeableState: d.pull.draft ? "draft" : fresh ? (ch.mergeable === "conflict" ? "dirty" : "clean") : "unknown",
     conflicts: fresh ? ch.conflicts : null,
     commits: null,
@@ -77,7 +86,7 @@ export function pullJson(c: C, d: PullData, live: Live = stored(d), reviewers: {
     draft: p.draft === 1,
     merged,
     mergeable: merged ? null : live.mergeable,
-    rebaseable: merged ? null : live.mergeable,
+    rebaseable: merged ? null : live.rebaseable,
     mergeable_state: merged ? "unknown" : live.mergeableState,
     merged_by: merged ? user(c, p.mergedBy, null) : null,
     comments: i.comments,
@@ -94,6 +103,7 @@ export function pullJson(c: C, d: PullData, live: Live = stored(d), reviewers: {
     topic: p.topic,
     merge_method: p.mergeMethod,
     conflicts: live.conflicts,
+    mergeability: merged ? null : live.mergeability,
     waiting_on: p.waitingOn,
   };
 }
@@ -122,7 +132,7 @@ export function reviewCommentJson(c: C, m: CommentData) {
     id: m.id,
     node_id: btoa(`PRRC_${m.id}`),
     pull_request_review_id: m.pullReview,
-    diff_hunk: "",
+    diff_hunk: m.diffHunk ?? "",
     path: m.path,
     commit_id: m.commitId,
     original_commit_id: m.originalCommitId,

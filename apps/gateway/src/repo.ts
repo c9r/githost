@@ -77,7 +77,7 @@ export interface Actor {
   kind: Kind;
 }
 
-export type Reason = "push" | "merge" | "review" | "release" | "fork";
+export type Reason = "push" | "merge" | "review" | "release" | "fork" | "suggestion";
 export type ReviewState = "open" | "approved" | "rejected" | "merged" | "closed";
 /** How a review reached its target: the engine's answer for the method asked for. */
 export type MergeMethod = pulls.MergeMethod;
@@ -117,6 +117,8 @@ export type Check = {
   mergeable: string;
   conflicts: string[] | null;
   size: { files: number; additions: number; deletions: number } | null;
+  /** Per merge method (pulls/routes.ts live()): {merge, squash, rebase}: {state, conflicts}. */
+  methods?: Record<string, { state: string; conflicts: string[]; conflictCommit?: string | null }> | null;
 };
 
 export const reviewRef = pulls.reviewRef;
@@ -814,6 +816,9 @@ export class Repo extends DurableObject<Env> {
   reviewComments(n: number | null, review: number | null, page: number, perPage: number) {
     return pulls.reviewComments(this.sql, n, review, page, perPage);
   }
+  lineCommentsById(n: number, ids: number[]) {
+    return pulls.lineCommentsById(this.sql, n, ids);
+  }
 
   /** Every issue and pull request change: one transaction, its events in it. */
   async collab(a: Actor, op: CollabOp): Promise<Result<unknown>> {
@@ -1041,6 +1046,7 @@ export type CollabOp =
   | { op: "editReview"; n: number; id: number; body: string }
   | { op: "dismissReview"; n: number; id: number; message: string }
   | { op: "lineComment"; n: number; comment: pulls.LineComment }
+  | { op: "applySuggestions"; n: number; old: string; new: string; comments: number[] }
   | { op: "reviewers"; n: number; who: { login: string; kind: Kind }[]; remove: boolean };
 
 function collabOp(db: pulls.PullDb, a: Actor, o: CollabOp, now: number): unknown {
@@ -1085,6 +1091,8 @@ function collabOp(db: pulls.PullDb, a: Actor, o: CollabOp, now: number): unknown
       return pulls.dismissReview(db, a, o.n, o.id, o.message, now);
     case "lineComment":
       return pulls.addLineComment(db, a, o.n, o.comment, now);
+    case "applySuggestions":
+      return pulls.applySuggestions(db, a, o.n, o, now);
     case "reviewers":
       return pulls.requestReviewers(db, a, o.n, o.who, o.remove, now);
   }
