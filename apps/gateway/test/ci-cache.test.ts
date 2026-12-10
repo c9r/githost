@@ -35,10 +35,17 @@ async function job(stub: Stub, ref: string, pr?: { number: number; baseRef: stri
       ...(pr ? { pr: { number: pr.number, baseRef: pr.baseRef, baseSha: SHA, headRef: "feature", action: "opened", fork: pr.fork } } : {}),
     } as never).dispatchId,
   );
-  const reg = (await stub.ci("register", {
-    repo: REPO, dispatchId, workflowPath: ".github/workflows/ci.yml", workflowName: "CI", sha: SHA, ref: at, event, actor: "bob",
-    jobs: [{ key: "build", name: "build", needs: [] }],
-  })) as { jobIds: Record<string, number> };
+  const register = (id: string, runId?: number) =>
+    stub.ci("register", {
+      repo: REPO, dispatchId: id, ...(runId ? { runId } : {}), workflowPath: ".github/workflows/ci.yml", workflowName: "CI", sha: SHA, ref: at, event, actor: "bob",
+      jobs: [{ key: "build", name: "build", needs: [] }],
+    }) as Promise<{ runId: number; jobIds: Record<string, number>; approval?: string }>;
+  let reg = await register(dispatchId);
+  if (reg.approval === "required") {
+    // A fork's run from someone who can't write waits for a writer (#62): approve it, and the runner registers it again.
+    const ok = (await stub.ci("approve", { repo: REPO, id: reg.runId, actor: { login: "alice", type: "User" } })) as { dispatch: { dispatchId: string } };
+    reg = await register(ok.dispatch.dispatchId, reg.runId);
+  }
   await stub.ci("jobUpdate", { repo: REPO, id: reg.jobIds.build, update: { status: "in_progress", steps: [] } });
   return reg.jobIds.build;
 }
