@@ -123,8 +123,8 @@ async function foreignRefs(env: Env, e: RepoEvent): Promise<void> {
 /**
  * `collab.auto_merge` (pulls/automerge.ts): merge pull request `number` as its enabler, if it's
  * still at `head`, its auto-merge still on, and the enabler may still merge into its base.
- * Subrequests: the job 1 and the enabler's grants 3 (in parallel), then mergePullNow's ≤8, and
- * ≤1 to say it didn't merge (so a later trigger may queue it again). At most 13, fixed.
+ * Subrequests: the job 1 and the enabler's grants 3 (in parallel), then mergePullNow's ≤6; after
+ * an engine failure (so no addPack or merge) ≤1 to say it didn't merge. At most 10, fixed.
  */
 async function autoMerge(env: Env, e: RepoEvent): Promise<void> {
   const p = e.payload as { number?: number; head?: string; tip?: string; id?: number | null };
@@ -148,6 +148,9 @@ async function autoMerge(env: Env, e: RepoEvent): Promise<void> {
   });
   if (!out.ok) {
     console.log(`auto-merge ${rn.full}#${p.number}: not merged (${out.status} ${out.message})`);
-    await stub.autoMergeMissed(p.number, `${p.head}:${p.tip}`);
+    // Blocked: the Repo DO already cleared the due mark (prepareMerge, merge). A conflict or an
+    // unsupported method won't change until the head or base does, which queues it again. Only an
+    // engine failure (before addPack and merge) needs saying, so a later trigger may retry.
+    if (out.status >= 500) await stub.autoMergeMissed(p.number, `${p.head}:${p.tip}`);
   }
 }
