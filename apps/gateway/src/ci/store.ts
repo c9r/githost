@@ -11,6 +11,7 @@
 
 import type { Env } from "../env";
 import { artifactOp, expireArtifacts, nextExpiry } from "./artifacts";
+import { MAX_JOB_TOKEN_MS, capPerms, mintJobToken } from "../auth/jobtoken";
 import { CONCURRENCY_SCHEMA, acquireForRun, concurrencyOp, jobCancelled, registeredAgain, sweepConcurrency } from "./concurrency";
 import type { NotifySpec } from "../events/emit";
 import { emit } from "./events";
@@ -155,6 +156,12 @@ export function ensureSchema(sql: SqlStorage): void {
     dispatch_id TEXT NOT NULL, workflow_path TEXT NOT NULL, run_id INTEGER NOT NULL, attempt INTEGER NOT NULL,
     PRIMARY KEY (dispatch_id, workflow_path))`);
   sql.exec(CONCURRENCY_SCHEMA);
+  try {
+    // A job's token permissions (JSON, auth/jobtoken.ts names), from its workflow's `permissions:`.
+    sql.exec("ALTER TABLE ci_checks ADD COLUMN perms TEXT");
+  } catch {
+    // already there
+  }
   ready.add(sql);
 }
 
@@ -444,7 +451,7 @@ export class CiStore {
     event: string;
     actor: string;
     runId?: number | null;
-    jobs: { key: string; name: string; needs?: string[] }[];
+    jobs: { key: string; name: string; needs?: string[]; permissions?: Record<string, string> | null }[];
     /** The run's `concurrency:` group, evaluated by the runner. */
     concurrency?: { group: string; cancelInProgress: boolean } | null;
   }) {
@@ -522,6 +529,7 @@ export class CiStore {
           );
         }
         jobIds[j.key] = this.sql.exec<{ id: number }>("SELECT last_insert_rowid() AS id").one().id;
+        this.sql.exec("UPDATE ci_checks SET perms = ? WHERE id = ?", JSON.stringify(capPerms(j.permissions ?? DEFAULT_JOB_PERMS)), jobIds[j.key]);
         if (!c) emit(this.sql, { type: "workflow_job", action: "queued", actor: this.actorOf(r), payload: { workflow_job: job(this.b, this.checkRow(jobIds[j.key])!) } }, now);
       }
       this.sql.exec("INSERT OR REPLACE INTO ci_registrations (dispatch_id, workflow_path, run_id, attempt) VALUES (?, ?, ?, ?)", a.dispatchId, a.workflowPath, r.id, r.attempt);
@@ -648,7 +656,12 @@ export class CiStore {
         if (u.status === "completed") emit(this.sql, { type: "check_run", action: "completed", actor: this.actorOf(r), payload: { check_run: checkRun(this.b, nj) } }, now);
       }
       this.settle(r.id, now);
-      return { cancel: r.cancel_requested === 1 || jobCancelled(this, id) };
+      const cancel = r.cancel_requested === 1 || jobCancelled(this, id);
+      // A running job gets its GITHUB_TOKEN in the reply (ciOp signs it: signing is async).
+      const key = this.sql.exec<{ v: string }>("SELECT v FROM meta WHERE k = 'key'").toArray()[0]?.v;
+      if (cancel || u.status !== "in_progress" || !key) return { cancel };
+      const perms = capPerms(JSON.parse(this.sql.exec<{ p: string | null }>("SELECT perms AS p FROM ci_checks WHERE id = ?", id).one().p ?? "null") ?? DEFAULT_JOB_PERMS);
+      return { cancel, mint: { r: key, repo: this.repo, run: r.id, job: id, att: r.attempt, perms, exp: now + MAX_JOB_TOKEN_MS } };
     });
   }
 
@@ -1255,6 +1268,26 @@ export function requiredChecksState(
   return { state, missing, failing };
 }
 
+/** No `permissions:` anywhere: GitHub's restricted default. */
+const DEFAULT_JOB_PERMS = { contents: "read", metadata: "read" };
+
+/**
+ * Is job `job` of run `run`, attempt `att`, still running (for a job token: authorize asks
+ * through policy())? Its run's current attempt, not completed. No subrequests.
+ */
+export function jobLive(sql: SqlStorage, run: number, job: number, att: number): boolean {
+  ensureSchema(sql);
+  return (
+    sql
+      .exec(
+        `SELECT 1 FROM ci_checks c JOIN ci_runs r ON r.id = c.run_id
+         WHERE c.id = ? AND c.kind = 'job' AND c.run_id = ? AND c.attempt = ? AND r.attempt = ? AND c.status != 'completed' AND r.status != 'completed'`,
+        job, run, att, att,
+      )
+      .toArray().length > 0
+  );
+}
+
 /** Ops the Repo DO's `ci(op, args)` runs. Each returns plain data, or a CiError. */
 export async function ciOp(storage: DurableObjectStorage, env: Env, op: string, args: Record<string, unknown>): Promise<unknown> {
   const s = new CiStore(storage, env, String(args.repo ?? ""));
@@ -1266,8 +1299,12 @@ export async function ciOp(storage: DurableObjectStorage, env: Env, op: string, 
       if (!isErr(out)) await s.armWatchdog();
       return out;
     }
-    case "jobUpdate":
-      return s.jobUpdate(n("id"), args.update as never);
+    case "jobUpdate": {
+      const out = s.jobUpdate(n("id"), args.update as never);
+      if (isErr(out) || !("mint" in out) || !out.mint) return out;
+      const token = await mintJobToken(env, out.mint);
+      return token ? { cancel: out.cancel, token } : { cancel: out.cancel };
+    }
     case "concurrency":
       return concurrencyOp(s, args);
     case "logAllowed":
