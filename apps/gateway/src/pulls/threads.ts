@@ -7,6 +7,7 @@
 import type { Actor } from "../repo";
 import { type CommentData, commentRows, mustIssue, record, refuse, timeline } from "../issues/store";
 import type { PullDb } from "./store";
+import { autoMergeDue } from "./automerge";
 
 /** Comments shown per thread (a thread longer than this lists its first ones). */
 export const THREAD_COMMENTS = 100;
@@ -77,6 +78,7 @@ export function resolveThread(db: PullDb, a: Actor, n: number, id: number, resol
     { timeline: false, also: [[t.root.author, "comment"]] },
   );
   timeline(db, a, n, `review_thread_${action}`, { thread_id: id, path: t.root.path, line: t.root.line }, now);
+  if (resolved) autoMergeDue(db.sql, n, now);
   return true;
 }
 

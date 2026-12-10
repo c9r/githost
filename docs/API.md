@@ -811,6 +811,25 @@ be the current head (409 otherwise). 405 when closed, merged, a draft, or confli
 reviews rule holds: the pull request must be approved at its current head, and the merger
 must be one who approved it (never the author).
 
+#### `PUT|DELETE /api/repos/:repo/pulls/:number/auto-merge` (also under `/api/v3`)
+GitHub enables auto-merge only through GraphQL (`enablePullRequestAutoMerge`); here it's REST.
+PUT `{"merge_method"?: "merge"|"squash"|"rebase", "commit_title"?, "commit_message"?}` (whoever
+may merge into the base) → `200 pull`, whose `auto_merge` is GitHub's `{"enabled_by": user,
+"merge_method", "commit_title", "commit_message"}` (`null` when off). 422 if the pull request is
+merged, closed or a draft. The repository then merges it **as the enabler**, with the enabler's
+merge blockers, as soon as it has none: re-checked when a review is submitted or dismissed, a
+check on the head changes, a thread is resolved, the head or base moves, or the protection rule
+changes. If a merge attempt fails (say the base moved and it now conflicts), auto-merge stays on
+and the next change re-checks it. **Deliberate difference from GitHub:** GitHub refuses to enable
+auto-merge on a pull request that could merge now ("clean status"); here the request is accepted
+and the pull request merges at once through the same path, so an agent can always say "merge
+this when it may" without first checking whether it already may. DELETE (the enabler, the pull
+request's author, or whoever may merge) → 204. Auto-merge also turns off when the pull request
+is closed, when the enabler loses the right to merge, and when someone without write access
+pushes a new head. Each change is a `pull_request` event (`auto_merge_enabled`,
+`auto_merge_disabled` with `"reason"`) and a timeline entry of the same name; the merge itself
+is the usual `closed`/`merged`, by the enabler.
+
 #### `GET|POST /api/repos/:repo/pulls/:number/reviews`, `GET|PUT …/reviews/:id`
 `{"event": "APPROVE"|"REQUEST_CHANGES"|"COMMENT", "body"?, "commit_id"?, "comments"?: [{"path",
 "line", "side"?, "start_line"?, "start_side"?, "body"}]}` → review: `{"id", "user", "body",

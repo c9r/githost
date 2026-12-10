@@ -47,6 +47,7 @@ export function collabWants(b: QueueBody): boolean {
     const l = (b.payload as { fork_links?: { outgoing_pulls?: unknown[]; incoming_forks?: unknown[] } }).fork_links;
     return (l?.outgoing_pulls?.length ?? 0) + (l?.incoming_forks?.length ?? 0) > 0;
   }
+  if (b.type === "collab.auto_merge") return true;
   return b.type === "collab.cross_reference_out" && b.repo.visibility === "public";
 }
 
