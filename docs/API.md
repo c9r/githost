@@ -1138,11 +1138,15 @@ or a plain `If-None-Match`, avoid sending the body again.
   body *you* would get, so another caller's tag can't confirm anything about theirs.
   Responses say `Cache-Control: private, max-age=60, s-maxage=60` and
   `Vary: Accept, Authorization, Cookie`.
-- **What gets a tag:** `200` JSON answers to `GET`. Errors, writes, redirects, archives, raw
-  files and streams don't.
+- **What gets a tag:** `200` JSON answers to `GET`, and raw `contents`. Errors, writes,
+  redirects, archives and streams don't.
 - **Cost:** a `304` makes no more subrequests than the `200` would (`tests/api/budget.mjs`
   checks this). Routes that read a version first (the notification inbox, event feeds) can
-  answer `304` before doing the rest of their work. Those routes add `Last-Modified` and honour
+  answer `304` before doing the rest of their work. The code reads are content-addressed and do
+  so before the engine: `contents` (raw included), `readme`, `git/trees`, `git/blobs`,
+  `commits/{sha}` and `compare` take their tag from the resolved commit or object ids (plus
+  `Accept`), so a revalidation costs authorization and one Repo state read (authorization alone
+  for a tree or blob named by its sha), and a new tag follows a moved ref. Those feed routes add `Last-Modified` and honour
   `If-Modified-Since`, and the notifications also send `X-Poll-Interval`, as GitHub's do.
 - **Rate limits:** there are none today. If one is added, `304`s don't count against it.
 - **Bodies are stable:** two identical `GET`s give the same body, and so the same tag, until
