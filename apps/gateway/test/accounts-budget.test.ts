@@ -1,0 +1,52 @@
+// Subrequests per request for the accounts endpoints (charter: a small, fixed number), as the
+// gateway counts them (x-githost-subrequests, authentication included). Each is pinned at its
+// measured worst case (2026-12-10), so a change that adds per-item calls fails here, not in
+// production. Org create is the only one with a list: owners, capped at 3 (api/orgs.ts).
+import { SELF } from "cloudflare:test";
+import { expect, it } from "vitest";
+
+const ADMIN = { authorization: "Bearer test-admin", "content-type": "application/json" };
+const as = (token: string) => ({ authorization: `Bearer ${token}`, "content-type": "application/json" });
+
+it("accounts endpoints stay within their measured subrequest counts", async () => {
+  const seen: Record<string, number> = {};
+  const call = async (k: string, method: string, path: string, headers: Record<string, string>, body?: unknown) => {
+    const r = await SELF.fetch(`http://h${path}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+    expect(r.status, `${k}: ${r.status}`).toBeLessThan(300);
+    seen[k] = Number(r.headers.get("x-githost-subrequests"));
+    return r.status === 204 ? null : r.json();
+  };
+  const users: { name: string; token: string }[] = [];
+  for (let i = 0; i < 4; i++) users.push((await call("user create", "POST", "/api/users", ADMIN, { login: `bud${i}` })) as never);
+  await call("org create, 3 owners and a base role", "POST", "/api/orgs", ADMIN, { login: "bud-org3", baseRole: "write", owners: users.slice(0, 3).map((u) => u.name) });
+  const four = await SELF.fetch("http://h/api/orgs", { method: "POST", headers: ADMIN, body: JSON.stringify({ login: "bud-org4", owners: users.map((u) => u.name) }) });
+  expect(four.status, "a 4th owner is refused").toBe(400);
+  const me = as(users[0].token);
+  await call("org create by a person", "POST", "/api/orgs", me, { login: "bud-orgp" });
+  await call("PATCH /user", "PATCH", "/api/v3/user", me, { bio: "b" });
+  await call("agent create", "POST", "/api/v3/user/agents", me, { login: "bud-bot" });
+  await call("org agent create", "POST", "/api/v3/orgs/bud-orgp/agents", me, { login: "bud-obot" });
+  await call("agents list", "GET", "/api/v3/user/agents", me);
+  await call("org agents list", "GET", "/api/v3/orgs/bud-orgp/agents", me);
+  await call("agent token mint", "POST", "/api/v3/users/bud-obot/tokens", me, { name: "t", permissions: { metadata: "read" } });
+  await call("org agent revoke", "DELETE", "/api/v3/orgs/bud-orgp/agents/bud-obot", me);
+  await call("org agent restore", "POST", "/api/v3/orgs/bud-orgp/agents/bud-obot/restore", me);
+  await call("admin rotate", "POST", "/api/principals/bud-bot/token", ADMIN);
+  await call("admin revoke", "DELETE", "/api/principals/bud-bot/token", ADMIN);
+  const max: Record<string, number> = {
+    "user create": 3,
+    "org create, 3 owners and a base role": 8,
+    "org create by a person": 6,
+    "PATCH /user": 2,
+    "agent create": 5,
+    "org agent create": 6,
+    "agents list": 2,
+    "org agents list": 3,
+    "agent token mint": 4,
+    "org agent revoke": 6,
+    "org agent restore": 6,
+    "admin rotate": 4,
+    "admin revoke": 2,
+  };
+  for (const [k, n] of Object.entries(max)) expect(seen[k], k).toBeLessThanOrEqual(n);
+});
