@@ -403,3 +403,29 @@ describe("R2 keys under the repository's storage key", () => {
     expect(await openUpload(e, "garbage", "acme/widgets", 3, 9)).toBeNull();
   });
 });
+
+describe("conditional reads (CI's change counter)", () => {
+  it("answers not-modified to its own tag, and a write or another caller's tag gets the body", async () => {
+    const { conditionalTag } = await import("../src/api/etag");
+    const stub = fresh();
+    const reg = await register(stub);
+    const read = (inm: string | null, who = "rita") =>
+      stub.ci("listRuns", { repo: "acceptance/x", filter: {}, limit: 30, offset: 0, $cond: { who, url: "/api/v3/repos/acceptance/x/actions/runs", inm } }) as Promise<{
+        $version: string;
+        $notModified?: boolean;
+        total_count?: number;
+        $body?: { total_count: number };
+      }>;
+    const a = await read(null);
+    expect(a.$body?.total_count).toBe(1);
+    const tag = await conditionalTag("rita", "/api/v3/repos/acceptance/x/actions/runs", a.$version);
+    expect(await read(tag)).toEqual({ $version: a.$version, $notModified: true, total_count: 1 });
+    expect((await read(tag, "olga")).$body).toBeDefined();
+    // A read moves nothing; a write does.
+    expect((await read(null)).$version).toBe(a.$version);
+    await stub.ci("jobUpdate", { repo: "acceptance/x", id: reg.jobIds.build, update: { status: "in_progress", steps: [] } });
+    const b = await read(tag);
+    expect(b.$version).not.toBe(a.$version);
+    expect(b.$body?.total_count).toBe(1);
+  });
+});

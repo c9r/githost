@@ -7,7 +7,7 @@
 // (a whole log), or at most LIVE_PAGE R2 gets (live log parts). Never a loop over data.
 
 import type { Env } from "../env";
-import { linkHeader, paging as v3paging, type V3Ctx } from "../api/v3";
+import { conditional, linkHeader, paging as v3paging, type V3Ctx } from "../api/v3";
 import { artifactRoutes } from "./artifacts";
 import { cacheRoutes } from "./cache";
 import { liveKey, logKey } from "./names";
@@ -69,6 +69,30 @@ async function op<T>(c: CiCtx, name: string, args: Record<string, unknown> = {})
   const v = await c.repo.ci(name, { repo: full(c), ...args });
   if (isErr(v)) fail((v as CiError).$error, (v as CiError).message);
   return v as T;
+}
+
+type Paged = Record<string, unknown> & { total_count: number };
+
+/**
+ * A conditional list read in one Repo DO call: the DO answers at its CI version, and with
+ * "not modified" (no body) when the caller's If-None-Match already names it. The tag is the v3
+ * router's conditional() tag, so its 304 and this one agree; a 304 keeps the Link header.
+ */
+async function condPage(c: CiCtx, name: string, args: Record<string, unknown>, p: { limit: number; page: number }, render = (body: Paged) => page(c, body, p)): Promise<Response> {
+  const $cond = { who: c.subject?.login ?? "", url: `${c.url.pathname}${c.url.search}`, inm: c.req.headers.get("if-none-match") };
+  const v = await op<{ $version: string; $notModified?: true; total_count?: number; $body?: Paged }>(c, name, { ...args, $cond });
+  const cond = await conditional(c, v.$version);
+  if (v.$notModified && cond.notModified) {
+    const link = linkHeader(c.url, c.origin, { page: p.page, perPage: p.limit }, false, Math.min(v.total_count ?? 0, MAX_OFFSET + p.limit));
+    if (link) cond.notModified.headers.set("link", link);
+    return cond.notModified;
+  }
+  // The DO's version moved between its check and ours (it can't here: one call), or the client
+  // sent a tag for another URL: build the answer. $body is absent only on not-modified.
+  const body = v.$body ?? (await op<Paged>(c, name, args));
+  const res = render(body);
+  for (const [k, val] of Object.entries(cond.headers)) res.headers.set(k, val);
+  return res;
 }
 
 function idParam(c: CiCtx, k: string): number {
@@ -134,14 +158,14 @@ async function listRuns(c: CiCtx, workflow?: string): Promise<Response> {
     if (v) filter[k] = v;
   }
   if (workflow) filter.workflow = workflow;
-  return page(c, await op(c, "listRuns", { filter, limit: p.limit, offset: p.offset }), p);
+  return condPage(c, "listRuns", { filter, limit: p.limit, offset: p.offset }, p);
 }
 
 async function runJobs(c: CiCtx, attempt: number | null): Promise<Response> {
   const p = paging(c);
   const filter = c.url.searchParams.get("filter") ?? "latest";
   if (filter !== "latest" && filter !== "all") fail(422, "filter must be latest or all");
-  return page(c, await op(c, "runJobs", { id: idParam(c, "run_id"), all: filter === "all", attempt, limit: p.limit, offset: p.offset }), p);
+  return condPage(c, "runJobs", { id: idParam(c, "run_id"), all: filter === "all", attempt, limit: p.limit, offset: p.offset }, p);
 }
 
 interface LogInfo {
@@ -402,6 +426,11 @@ function shaList(c: CiCtx): { shas: string[] } {
   return { shas };
 }
 
+/** A list read answered conditionally (condPage). */
+const condList = (name: string, extra: (c: CiCtx) => Record<string, unknown> = () => ({})) => async (c: CiCtx) => {
+  const p = paging(c);
+  return condPage(c, name, { ...extra(c), limit: p.limit, offset: p.offset }, p);
+};
 const one = (name: string, extra: (c: CiCtx) => Record<string, unknown>) => async (c: CiCtx) => jsonRes(await op(c, name, extra(c)));
 const ref = (c: CiCtx) => ({ ref: c.params.ref });
 
@@ -460,8 +489,8 @@ const table: Route[] = [
     action: "checks:write",
     handler: async (c) => jsonRes(await op(c, "updateCheck", { id: idParam(c, "check_run_id"), patch: checkFields(await body(c), false), actor: c.subject })),
   },
-  { method: "GET", pattern: `${R}/commits/:ref/check-runs`, action: "checks:read", handler: list("checksForRef", (c) => ({ ...ref(c), filter: checkFilter(c) })) },
-  { method: "GET", pattern: `${R}/commits/:ref/check-suites`, action: "checks:read", handler: list("suitesForRef", ref) },
+  { method: "GET", pattern: `${R}/commits/:ref/check-runs`, action: "checks:read", handler: condList("checksForRef", (c) => ({ ...ref(c), filter: checkFilter(c) })) },
+  { method: "GET", pattern: `${R}/commits/:ref/check-suites`, action: "checks:read", handler: condList("suitesForRef", ref) },
   { method: "GET", pattern: `${R}/check-suites/:check_suite_id`, action: "checks:read", handler: one("getSuite", (c) => ({ id: idParam(c, "check_suite_id") })) },
   {
     method: "GET",
@@ -478,12 +507,13 @@ const table: Route[] = [
     // GitHub answers a bare array here; the count is in our Link header's last page.
     handler: async (c) => {
       const p = paging(c);
-      const r = await op<{ total_count: number; statuses: unknown[] }>(c, "listStatuses", { ...ref(c), limit: p.limit, offset: p.offset });
-      const res = page(c, r, p);
-      return new Response(JSON.stringify(r.statuses), res);
+      return condPage(c, "listStatuses", { ...ref(c), limit: p.limit, offset: p.offset }, p, (r) => {
+        const res = page(c, r, p);
+        return new Response(JSON.stringify(r.statuses), res);
+      });
     },
   },
-  { method: "GET", pattern: `${R}/commits/:ref/status`, action: "checks:read", handler: list("combinedStatus", ref) },
+  { method: "GET", pattern: `${R}/commits/:ref/status`, action: "checks:read", handler: condList("combinedStatus", ref) },
   // Ours: rolled-up check state of many commits at once (?sha=…&sha=…, at most 100), for lists.
   { method: "GET", pattern: `${R}/actions/commit-states`, action: "checks:read", handler: one("commitStates", shaList) },
   // Artifacts and job summaries (artifacts.ts)
