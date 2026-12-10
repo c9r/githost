@@ -92,3 +92,8 @@ export function parsePatterns(text: string): string[] | null {
   const list = text.split(/[\s,]+/).map((s) => s.trim()).filter(Boolean);
   return list.length ? list : null;
 }
+
+/** PATCH the repository's visibility (repository admins; acceptance repositories stay private). */
+export async function setVisibility(api: Api, repo: string, visibility: "private" | "public"): Promise<void> {
+  await api.v3send("PATCH", base(repo), { visibility });
+}
