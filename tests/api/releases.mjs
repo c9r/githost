@@ -184,7 +184,12 @@ export async function run(t) {
     eq((await ok("GET", `${V}/git/ref/tags/v1.0`, as(rita))).object.sha, c1, "tag kept");
     const d = await hooks.next((g) => g.payload?.action === "deleted" && g.payload.release?.id === rel.id, "release deleted");
     eq([d.payload.release.tag_name, d.payload.sender.login], ["v1.0", alice.name], "deleted delivery");
-    const log = await ok("GET", `${V}/hooks/${hook.id}/deliveries`);
+    // The receiver has the POST before the sender logs the delivery: poll the log (≤ 10 s).
+    let log = [];
+    for (const t0 = Date.now(); Date.now() - t0 < 10_000; await new Promise((r) => setTimeout(r, 200))) {
+      log = await ok("GET", `${V}/hooks/${hook.id}/deliveries`);
+      if (log.some((x) => x.event === "release" && x.action === "deleted")) break;
+    }
     expect(log.some((x) => x.event === "release" && x.action === "deleted"), `delivery log: ${JSON.stringify(log.slice(0, 3))}`);
   });
   await hooks.close();
