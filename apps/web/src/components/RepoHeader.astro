@@ -34,9 +34,10 @@ const { name, tab, primary = false } = Astro.props;
 let { detail, openPulls } = Astro.props;
 const { api } = Astro.locals;
 if (!detail || openPulls === undefined) {
-  const [d, p] = await Promise.allSettled([detail ? Promise.resolve(detail) : api.repo(name), openPulls !== undefined ? Promise.resolve(null) : api.reviews(name, { state: "open,approved", limit: 100 })]);
+  const [d, p] = await Promise.allSettled([detail ? Promise.resolve(detail) : api.repo(name), openPulls !== undefined ? Promise.resolve(null) : api.pulls(name, { state: "open", per_page: 1 })]);
   if (d.status === "fulfilled") detail = d.value;
-  if (p.status === "fulfilled" && p.value) openPulls = p.value.length;
+  // One item per page, so the Link header's last page is the count (branch and refs/for pull requests alike).
+  if (p.status === "fulfilled" && p.value) openPulls = p.value.items.length ? p.value.last ?? 1 : 0;
 }
 const ext = detail as (RepoDetail & { owner?: string | { login: string }; visibility?: "private" | "public"; full_name?: string }) | undefined;
 const slash = name.indexOf("/");
