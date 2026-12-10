@@ -9,7 +9,8 @@ import { type Action, isRole, type Role, ROLES } from "./auth/actions";
 import { type Authenticated, type Authorized, authenticate, authorize, kindOf, legacyRole } from "./auth/authorize";
 import { SESSION_COOKIE } from "./auth/credentials";
 import type { AccountInfo } from "./accounts/account";
-import { createAccount, createRepo, ensureAcceptanceOrg, type NewGrant } from "./accounts/create";
+import { createAccount, createRepo, deleteRepo, ensureAcceptanceOrg, type NewGrant } from "./accounts/create";
+import { setTeamGrant } from "./accounts/grants";
 import {
   ACCEPTANCE_ORG,
   parseRepo,
@@ -249,6 +250,13 @@ async function repoRoutes(req: Request, env: Env, url: URL, name: string, rest: 
       teams: info.teams,
     });
   }
+  if (!a && m === "DELETE") {
+    // Administrators (and tokens with administration:write), as on GitHub.
+    need(c, "members:admin");
+    if (c.ref.owner.toLowerCase() === ACCEPTANCE_ORG) fail(422, "acceptance repositories can't be deleted");
+    await deleteRepo(env, c.ref, c.auth.policy!.ownerType);
+    return new Response(null, { status: 204 });
+  }
   if (!a && m === "PATCH") {
     need(c, "members:admin");
     const v = await body(req);
@@ -276,7 +284,7 @@ async function repoRoutes(req: Request, env: Env, url: URL, name: string, rest: 
     if (c.auth.policy!.ownerType !== "Organization") fail(422, "only organization repositories have team grants");
     if (!validTeamSlug(b)) fail(404, "no such team");
     const role = m === "DELETE" ? null : parseRole((await body(req)).role);
-    await c.stub.setTeamGrant(b, role, actor(c));
+    if ((await setTeamGrant(env, c.ref, b, role, actor(c))) === "no team") fail(404, "no such team");
     return role ? json({ slug: b, permission: role }) : new Response(null, { status: 204 });
   }
   if (a === "protected" && !b && m === "PUT") {
@@ -579,6 +587,10 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
   csrf(req, url, auth);
   const p = auth.principal;
 
+  if (parts[0] === "me" && parts[1] === "orgs" && parts.length === 2 && m === "GET") {
+    if (!auth.account) fail(401, "authentication required");
+    return json(await accountStub(env, auth.account!.login).memberships());
+  }
   if (parts[0] === "me" && parts.length === 1 && m === "GET") return json({ ...me(p), login: p.name, type: auth.account?.type ?? "User", id: auth.account?.id ?? 0 });
 
   if ((parts[0] === "principals" || parts[0] === "users") && parts.length === 1 && m === "POST") {
