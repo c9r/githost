@@ -11,7 +11,7 @@ const org = Astro.params.org!;
 const [o, teams] = await Promise.all([loadOrg(Astro.locals.api, org), loadOrgTeams(Astro.locals.api, org)]);
 // The API refuses outsiders their teams (401/404 → null): so does this page.
 if (!o || !teams) return Astro.rewrite("/404");
-const tabs = orgTabs(o.login).map((t) => ({ label: t.label, href: t.href, icon: t.icon, current: t.key === "teams", count: t.key === "teams" ? (teams?.length ?? null) : null }));
+const tabs = orgTabs(o.login, o.viewerRole ?? "member").map((t) => ({ label: t.label, href: t.href, icon: t.icon, current: t.key === "teams", count: t.key === "teams" ? (teams?.length ?? null) : null }));
 ---
 <ProfileLayout login={o.login} name={o.name} kind="Organization" title={`Teams · ${o.login}`} tabs={tabs}>
   <h2 class="sr-only">Teams</h2>
