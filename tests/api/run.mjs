@@ -164,6 +164,35 @@ async function main() {
     const refs = await ok("GET", `/api/repos/${R}/refs`, { auth: basic(alice) });
     eq(refs.map((r) => r.name), [`refs/reviews/${rid}`], "refs");
   });
+  await check("a push carries at most 20 refs/for refs: 20 open 20 reviews in a fixed number of subrequests; 21 are refused whole", async () => {
+    const F = `${R}-rf`;
+    await ok("POST", "/api/repos", { body: { name: F, writers: [alice.name], readers: [rita.name] } });
+    const w = join(tmp, "refs-for-many");
+    await git(tmp, "init", "-q", "-b", "main", w);
+    writeFileSync(join(w, "f.txt"), "0\n");
+    await git(w, "add", ".");
+    await git(w, "commit", "-qm", "base");
+    await git(w, "push", "-q", remote(F, alice), "main");
+    const specs = [];
+    for (let i = 1; i <= 21; i++) {
+      writeFileSync(join(w, "f.txt"), `${i}\n`);
+      await git(w, "commit", "-qam", `rf change ${i}`);
+      specs.push(`${await git(w, "rev-parse", "HEAD")}:refs/for/main%topic=rf${i}`);
+    }
+    const reviews = () => ok("GET", `/api/repos/${F}/reviews`, { auth: bearer(rita) });
+    const over = await sh("git", ["push", remote(F, alice), ...specs], w);
+    expect(over.code !== 0 && /too many refs\/for refs: 21, at most 20/.test(over.stderr), `21 refs/for refs: ${over.stderr}`);
+    eq((await reviews()).length, 0, "nothing opened by the refused push");
+    // GIT_CURL_VERBOSE shows the receive-pack response's headers: its subrequest count.
+    const r = await sh("env", ["GIT_CURL_VERBOSE=1", "git", "push", remote(F, alice), ...specs.slice(0, 20)], w);
+    eq(r.code, 0, `20 refs/for refs: ${r.stderr.slice(-400)}`);
+    const counts = [...r.stderr.matchAll(/x-githost-subrequests: (\d+)/gi)].map((m) => Number(m[1]));
+    const n = counts.at(-1);
+    expect(n > 0 && n <= 12, `receive-pack with 20 refs/for refs: ${n} subrequests (${counts.join(",")})`);
+    const got = await reviews();
+    eq(got.length, 20, "20 reviews");
+    eq(got.map((x) => x.title).sort(), Array.from({ length: 20 }, (_, i) => `rf change ${i + 1}`).sort(), "titles from the commit subjects");
+  });
   await check("author cannot approve; reader cannot; scoped writer cannot judge main", async () => {
     for (const a of [alice, rita, bob]) {
       const r = await call("POST", `/api/repos/${R}/reviews/${rid}/verdicts`, { auth: bearer(a), body: { verdict: "approve" } });
