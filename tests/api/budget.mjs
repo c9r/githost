@@ -23,12 +23,16 @@ export const CEILINGS = {
   "DELETE /api/orgs/{org}/members/{u}": 4,
   "DELETE /api/principals/{n}/token": 2,
   "DELETE /api/repos/{r}": 6,
+  "DELETE /api/v3/notifications/threads/{id}": 2,
   "DELETE /api/v3/orgs/{org}/agents/{a}": 6,
   "DELETE /api/v3/orgs/{org}/members/{u}": 5,
+  "DELETE /api/v3/orgs/{org}/memberships/{u}": 5,
   "DELETE /api/v3/orgs/{org}/teams/{t}": 4,
   "DELETE /api/v3/orgs/{org}/teams/{t}/memberships/{u}": 4,
+  "DELETE /api/v3/orgs/{org}/teams/{t}/repos/{o}/{r}": 5,
   "DELETE /api/v3/repos/{o}/{r}": 5,
   "DELETE /api/v3/repos/{o}/{r}/collaborators/{u}": 4,
+  "DELETE /api/v3/repos/{o}/{r}/hooks/{n}": 5,
   "DELETE /api/v3/user": 0,
   "DELETE /api/v3/user/agents/{a}": 5,
   "DELETE /api/v3/user/tokens/{id}": 2,
@@ -46,6 +50,7 @@ export const CEILINGS = {
   "GET /api/repos/{r}/log": 4,
   "GET /api/v3/notifications": 2,
   "GET /api/v3/notifications/count": 2,
+  "GET /api/v3/notifications/threads/{id}": 2,
   "GET /api/v3/orgs/{org}": 3,
   "GET /api/v3/orgs/{org}/agents": 3,
   "GET /api/v3/orgs/{org}/members": 5,
@@ -63,7 +68,10 @@ export const CEILINGS = {
   "GET /api/v3/repos/{o}/{r}/collaborators/{u}/permission": 6,
   "GET /api/v3/repos/{o}/{r}/events": 5,
   "GET /api/v3/repos/{o}/{r}/hooks": 4,
+  "GET /api/v3/repos/{o}/{r}/hooks/{n}": 4,
+  "GET /api/v3/repos/{o}/{r}/hooks/{n}/config": 4,
   "GET /api/v3/repos/{o}/{r}/hooks/{n}/deliveries": 5,
+  "GET /api/v3/repos/{o}/{r}/hooks/{n}/deliveries/{n}": 5,
   "GET /api/v3/repos/{o}/{r}/notifications": 4,
   "GET /api/v3/repos/{o}/{r}/teams": 6,
   "GET /api/v3/user": 1,
@@ -80,10 +88,12 @@ export const CEILINGS = {
   "PATCH /api/v3/notifications/threads/{id}": 2,
   "PATCH /api/v3/orgs/{org}": 4,
   "PATCH /api/v3/repos/{o}/{r}": 7,
+  "PATCH /api/v3/repos/{o}/{r}/hooks/{n}": 5,
+  "PATCH /api/v3/repos/{o}/{r}/hooks/{n}/config": 5,
   "PATCH /api/v3/user": 2,
   "POST /acceptance/agents": 3,
   "POST /acceptance/repos": 2,
-  "POST /api/orgs": 7,
+  "POST /api/orgs": 8,
   "POST /api/orgs/{org}/teams": 3,
   "POST /api/principals": 3,
   "POST /api/principals/{n}/token": 4,
@@ -96,6 +106,7 @@ export const CEILINGS = {
   "POST /api/v3/orgs/{org}/teams": 5,
   "POST /api/v3/repos/{o}/{r}/hooks": 5,
   "POST /api/v3/repos/{o}/{r}/hooks/{n}/deliveries/{n}/attempts": 5,
+  "POST /api/v3/repos/{o}/{r}/hooks/{n}/pings": 5,
   "POST /api/v3/user/agents": 5,
   "POST /api/v3/user/agents/{a}/restore": 5,
   "POST /api/v3/user/repos": 4,
@@ -105,10 +116,12 @@ export const CEILINGS = {
   "PUT /api/orgs/{org}/members/{u}": 5,
   "PUT /api/orgs/{org}/teams/{t}/members/{u}": 3,
   "PUT /api/repos/{r}/protected": 2,
+  "PUT /api/v3/notifications": 2,
   "PUT /api/v3/orgs/{org}/memberships/{u}": 6,
   "PUT /api/v3/orgs/{org}/teams/{t}/memberships/{u}": 4,
   "PUT /api/v3/orgs/{org}/teams/{t}/repos/{o}/{r}": 5,
   "PUT /api/v3/repos/{o}/{r}/collaborators/{u}": 5,
+  "PUT /api/v3/repos/{o}/{r}/notifications": 4,
 };
 
 const costs = new Map(); // route → { max, path }
@@ -296,6 +309,10 @@ export async function budgetChecks({ BASE, TOKEN, call, ok, check, expect, eq, u
     }
     const r = await call("GET", "/api/repos?limit=500", bearer(owner));
     expect(r.status === 200, `owner /api/repos ${r.status}`);
+    // An admin creating an org with 3 owners (MAX_OWNERS after #29) and a base role: each owner is
+    // one more call (their memberships copy), capped; plat-accounts pins the cap in accounts-budget.test.ts.
+    const o3 = await call("POST", "/api/orgs", { ...admin, body: { login: `bw-org3-${R}`, owners: people.slice(0, 3).map((p) => p.name), baseRole: "read" } });
+    expect(o3.status === 201, `org with 3 owners: ${o3.status} ${o3.text}`);
     const name = `bw-acc-${R}`;
     const writers = agents.slice(0, 50).map((a) => a.name);
     const readers = agents.slice(50).map((a) => a.name);
