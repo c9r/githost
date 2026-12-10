@@ -87,7 +87,8 @@ type Item =
   | { k: "t"; at: number; t: (typeof ts)[number] };
 const timeline: Item[] = [
   ...comments.items.map((c) => ({ k: "c" as const, at: ms(c.created_at), c })),
-  ...events.items.filter((e) => !["opened", "submitted", "created"].includes(e.event)).map((e) => ({ k: "e" as const, at: ms(e.created_at), e })),
+  // A merge is recorded as `merged` then `closed`; the merge alone tells it.
+  ...events.items.filter((e, i, all) => !["opened", "submitted", "created"].includes(e.event) && !(e.event === "closed" && all[i - 1]?.event === "merged")).map((e) => ({ k: "e" as const, at: ms(e.created_at), e })),
   ...reviews.items.filter((r) => r.state !== "COMMENTED" || r.body || byReview.has(r.id)).map((r) => ({ k: "r" as const, at: ms(r.submitted_at), r })),
   ...loose.map((t) => ({ k: "t" as const, at: ms(t.root.created_at), t })),
 ].sort((a, b) => a.at - b.at);
