@@ -30,6 +30,21 @@ struct State {
     job_run: BTreeMap<u64, u64>,
     artifacts: Vec<FakeArtifact>,
     summaries: BTreeMap<u64, Vec<u8>>,
+    /// Every concurrency ask: (kind, id, body); a job's group from its first ask.
+    conc: Vec<(String, u64, Value)>,
+    conc_groups: BTreeMap<(String, u64), String>,
+}
+
+/// The fake's concurrency answers, by group name: "wait…" is pending for two asks, then
+/// running; "drop…" is cancelled; anything else runs at once.
+fn conc_answer(group: &str, asks: usize) -> &'static str {
+    if group.starts_with("drop") {
+        "cancelled"
+    } else if group.starts_with("wait") && asks < 3 {
+        "pending"
+    } else {
+        "running"
+    }
 }
 
 #[derive(Default, Clone)]
@@ -130,8 +145,13 @@ fn serve(st: &Arc<Mutex<State>>, repos: &Path, mut req: tiny_http::Request) {
                 ids.insert(key, json!(id));
             }
             let secrets = s.secrets.clone();
+            let conc = v["concurrency"]["group"].as_str().map(|g| {
+                s.conc.push(("runs".into(), run_id, v["concurrency"].clone()));
+                s.conc_groups.insert(("runs".into(), run_id), g.to_string());
+                conc_answer(g, 1)
+            });
             drop(s);
-            json_resp(req, json!({"runId": run_id, "runNumber": run_id, "attempt": 1, "jobIds": ids, "secrets": secrets, "cancelled": false}));
+            json_resp(req, json!({"runId": run_id, "runNumber": run_id, "attempt": 1, "jobIds": ids, "secrets": secrets, "cancelled": false, "concurrency": conc}));
         }
         ["internal", "ci", "jobs", _, _, id] => {
             let st2: JobStatus = serde_json::from_slice(&body).unwrap();
@@ -149,6 +169,19 @@ fn serve(st: &Arc<Mutex<State>>, repos: &Path, mut req: tiny_http::Request) {
         ["internal", "ci", "logs", _, _, id] => {
             st.lock().unwrap().whole.insert(id.parse().unwrap(), body);
             json_resp(req, json!({"ok": true}));
+        }
+        ["internal", "ci", "concurrency", _, _, kind, id] => {
+            let v: Value = serde_json::from_slice(&body).unwrap();
+            let mut s = st.lock().unwrap();
+            let key = (kind.to_string(), id.parse::<u64>().unwrap());
+            s.conc.push((key.0.clone(), key.1, v.clone()));
+            if let Some(g) = v["group"].as_str() {
+                s.conc_groups.entry(key.clone()).or_insert_with(|| g.to_string());
+            }
+            let group = s.conc_groups.get(&key).cloned().unwrap_or_default();
+            let asks = s.conc.iter().filter(|(k, i, _)| *k == key.0 && *i == key.1).count();
+            drop(s);
+            json_resp(req, json!({"state": conc_answer(&group, asks)}));
         }
         ["internal", "ci", "summaries", _, _, id] => {
             assert!(body.len() <= 1 << 20);
@@ -272,6 +305,7 @@ fn shared(fake: &Fake, data: &Path) -> Arc<Shared> {
         name: "test-runner".into(),
         kill_grace: Duration::from_millis(500),
         heartbeat: Duration::from_secs(1),
+        concurrency_poll: Duration::from_millis(100),
     });
     Arc::new(Shared { cfg, gw: Arc::new(Http::new(&fake.url, SECRET)), slots: Slots::new(4), runs: Mutex::default(), cancelled: Mutex::default() })
 }
@@ -711,6 +745,92 @@ fn fail_fast_and_max_parallel() {
     assert_eq!(fake.conclusion("nf (1)"), "success");
     assert_eq!(fake.conclusion("nf (2)"), "failure");
     assert_eq!(fake.conclusion("nf (3)"), "success");
+    std::fs::remove_dir_all(&root).ok();
+}
+
+/// `concurrency:` at both levels: groups evaluated (github, matrix, needs), sent at
+/// registration and before each job; a pending run or job waits for `running`; a cancelled
+/// one doesn't run.
+#[test]
+fn concurrency_groups() {
+    let root = tmp("conc");
+    let repos = root.join("repos");
+    let fake = Fake::start(&repos);
+    let wf = r###"on: push
+concurrency:
+  group: wait-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref == 'refs/heads/main' }}
+jobs:
+  first:
+    runs-on: x
+    outputs:
+      env: ${{ steps.e.outputs.env }}
+    steps:
+      - id: e
+        run: echo "env=staging" >> "$GITHUB_OUTPUT"
+  deploy:
+    needs: first
+    runs-on: x
+    strategy:
+      matrix:
+        n: [1, 2]
+    concurrency: wait-deploy-${{ needs.first.outputs.env }}-${{ matrix.n }}
+    steps:
+      - run: echo "deployed ${{ matrix.n }}"
+  replaced:
+    runs-on: x
+    concurrency:
+      group: drop-me
+    steps:
+      - run: echo "must not run"
+  plain:
+    runs-on: x
+    concurrency: "${{ '' }}"
+    steps:
+      - run: echo plain
+"###;
+    let sha = commit(&repos, "acme/c", &[(".github/workflows/c.yml", wf)]);
+    let sh = shared(&fake, &root.join("data"));
+    dispatch::handle(&sh, push("acme/c", &sha, None));
+    let s = fake.state.lock().unwrap();
+    let reg = &s.runs[0]["concurrency"];
+    assert_eq!(reg, &json!({"group": "wait-.github/workflows/c.yml-refs/heads/main", "cancelInProgress": true}), "run group");
+    // The run waited: two more asks (no body) before it ran.
+    let run_asks: Vec<&Value> = s.conc.iter().filter(|(k, _, _)| k == "runs").map(|(_, _, b)| b).collect();
+    assert_eq!(run_asks.len(), 3, "{run_asks:?}");
+    assert_eq!(run_asks[1], &json!({}));
+    let mut groups: Vec<&String> = s.conc_groups.iter().filter(|((k, _), _)| k == "jobs").map(|(_, g)| g).collect();
+    groups.sort();
+    assert_eq!(groups, ["drop-me", "wait-deploy-staging-1", "wait-deploy-staging-2"]);
+    // Each job ask carries its group and cancel-in-progress (default false).
+    assert!(s.conc.iter().filter(|(k, _, _)| k == "jobs").all(|(_, _, b)| b["cancelInProgress"] == json!(false)));
+    drop(s);
+    assert_eq!(fake.conclusion("deploy (1)"), "success");
+    assert_eq!(fake.conclusion("deploy (2)"), "success");
+    assert_eq!(fake.conclusion("plain"), "success");
+    assert!(fake.log("deploy (2)").contains("deployed 2"));
+    // A replaced job: the gateway ended it; the runner neither ran nor reported it.
+    let s = fake.state.lock().unwrap();
+    let replaced = s.job_ids.iter().find(|(_, k)| k.as_str() == "replaced").map(|(id, _)| *id).unwrap();
+    assert!(s.statuses.iter().all(|(j, _)| *j != replaced), "replaced job reported");
+    drop(s);
+
+    // A run replaced while it registers runs nothing.
+    let wf2 = "on: push\nconcurrency: drop-${{ github.sha }}\njobs:\n  a:\n    runs-on: x\n    steps:\n      - run: echo nope\n";
+    let sha2 = commit(&repos, "acme/c", &[(".github/workflows/c.yml", wf2)]);
+    dispatch::handle(&sh, push("acme/c", &sha2, Some(&sha)));
+    let s = fake.state.lock().unwrap();
+    assert_eq!(s.runs[1]["concurrency"]["group"], json!(format!("drop-{sha2}")));
+    let a = s.job_ids.iter().rev().find(|(_, k)| k.as_str() == "a").map(|(id, _)| *id).unwrap();
+    assert!(s.statuses.iter().all(|(j, _)| *j != a), "a replaced run's job ran");
+    drop(s);
+
+    // A group that doesn't evaluate fails the run with the reason.
+    let wf3 = "on: push\nconcurrency: ${{ fromJSON('{') }}\njobs:\n  a:\n    runs-on: x\n    steps:\n      - run: echo nope\n";
+    let sha3 = commit(&repos, "acme/c", &[(".github/workflows/c.yml", wf3)]);
+    dispatch::handle(&sh, push("acme/c", &sha3, Some(&sha2)));
+    assert_eq!(fake.conclusion("(workflow)"), "failure");
+    assert!(fake.log("(workflow)").contains("concurrency.group"), "{}", fake.log("(workflow)"));
     std::fs::remove_dir_all(&root).ok();
 }
 

@@ -11,6 +11,7 @@
 
 import type { Env } from "../env";
 import { artifactOp, expireArtifacts, nextExpiry } from "./artifacts";
+import { CONCURRENCY_SCHEMA, acquireForRun, concurrencyOp, jobCancelled, registeredAgain, sweepConcurrency } from "./concurrency";
 import { emit } from "./events";
 import { b64, newKeyPair, sealOpen, unb64 } from "./sealed";
 import { type Base, type CheckRow, type RunRow, type StatusRow, type SuiteRow, type WorkflowRow, baseFor, checkRun, checkSuite, job, run, status as statusShape, workflow } from "./shape";
@@ -147,6 +148,7 @@ export function ensureSchema(sql: SqlStorage): void {
   sql.exec(`CREATE TABLE IF NOT EXISTS ci_registrations (
     dispatch_id TEXT NOT NULL, workflow_path TEXT NOT NULL, run_id INTEGER NOT NULL, attempt INTEGER NOT NULL,
     PRIMARY KEY (dispatch_id, workflow_path))`);
+  sql.exec(CONCURRENCY_SCHEMA);
   ready.add(sql);
 }
 
@@ -420,6 +422,8 @@ export class CiStore {
     actor: string;
     runId?: number | null;
     jobs: { key: string; name: string; needs?: string[] }[];
+    /** The run's `concurrency:` group, evaluated by the runner. */
+    concurrency?: { group: string; cancelInProgress: boolean } | null;
   }) {
     const now = Date.now();
     const keys = new Set(a.jobs.map((j) => j.key));
@@ -427,7 +431,7 @@ export class CiStore {
     const out = this.tx(() => {
       // A repeated registration (a re-sent dispatch, a runner retry) gets the same run back.
       const again = this.registered(a.dispatchId, a.workflowPath);
-      if (again) return again;
+      if (again) return a.concurrency ? { ...again, ...registeredAgain(this, again.runId, now) } : again;
       this.dispatchSent(a.dispatchId, now);
       let r: RunRow;
       let carry = new Map<string, CheckRow>();
@@ -500,7 +504,11 @@ export class CiStore {
       this.sql.exec("INSERT OR REPLACE INTO ci_registrations (dispatch_id, workflow_path, run_id, attempt) VALUES (?, ?, ?, ?)", a.dispatchId, a.workflowPath, r.id, r.attempt);
       emit(this.sql, { type: "workflow_run", action: "requested", actor: this.actorOf(r), payload: this.runPayload(r) }, now);
       this.settle(r.id, now);
-      return { runId: r.id, runNumber: r.run_number, attempt: r.attempt, jobIds, cancelled: false };
+      const held = a.concurrency ? acquireForRun(this, r.id, a.concurrency, now) : null;
+      return {
+        runId: r.id, runNumber: r.run_number, attempt: r.attempt, jobIds, cancelled: false,
+        ...(held ? { concurrency: held.state, cancelRuns: held.cancelRuns } : {}),
+      };
     });
     if (isErr(out)) return out;
     return { ...out, secrets: this.secretValues() };
@@ -565,7 +573,7 @@ export class CiStore {
       // A runner still working on a superseded attempt is told to stop; nothing it says lands.
       if (j.attempt !== r.attempt) return { cancel: true };
       // A finished job stays finished (carried-over jobs, late or repeated reports).
-      if (j.status === "completed") return { cancel: r.cancel_requested === 1 };
+      if (j.status === "completed") return { cancel: r.cancel_requested === 1 || jobCancelled(this, id) };
       const started = u.startedAt ? Date.parse(u.startedAt) : u.status !== "queued" ? (j.started_at ?? now) : null;
       const completed = u.status === "completed" ? (u.completedAt ? Date.parse(u.completedAt) : now) : null;
       this.sql.exec(
@@ -584,7 +592,7 @@ export class CiStore {
         if (u.status === "completed") emit(this.sql, { type: "check_run", action: "completed", actor: this.actorOf(r), payload: { check_run: checkRun(this.b, nj) } }, now);
       }
       this.settle(r.id, now);
-      return { cancel: r.cancel_requested === 1 };
+      return { cancel: r.cancel_requested === 1 || jobCancelled(this, id) };
     });
   }
 
@@ -598,7 +606,7 @@ export class CiStore {
     if (seq === null) this.sql.exec("UPDATE ci_checks SET log_stored = 1, updated_at = ? WHERE id = ?", now, id);
     else this.sql.exec("UPDATE ci_checks SET log_parts = MAX(log_parts, ?) WHERE id = ?", seq + 1, id);
     this.sql.exec("UPDATE ci_runs SET last_seen = ? WHERE id = ?", now, r.id);
-    return { cancel: r.cancel_requested === 1, store: true };
+    return { cancel: r.cancel_requested === 1 || jobCancelled(this, id), store: true };
   }
 
   /** May the runner store log part `seq` (or the whole log)? Same answer as logStored, no write. */
@@ -606,7 +614,7 @@ export class CiStore {
     const j = this.checkRow(id);
     if (!j || j.kind !== "job") return err(404, "job not found");
     const r = this.runRow(j.run_id!)!;
-    return { ok: j.attempt === r.attempt && !j.log_job, cancel: r.cancel_requested === 1 };
+    return { ok: j.attempt === r.attempt && !j.log_job, cancel: r.cancel_requested === 1 || jobCancelled(this, id) };
   }
 
   // ---- the API's side ----
@@ -676,6 +684,26 @@ export class CiStore {
       });
     this.sql.exec("UPDATE ci_runs SET cancel_requested = 1, updated_at = ? WHERE id = ?", now, id);
     return { dispatchId: r.dispatch_id, runId: id, pending: false };
+  }
+
+  /**
+   * End what a `concurrency:` group kept waiting: job `jobId` (or, with null, every unfinished
+   * job of the run's current attempt) ends cancelled before it started, saying `why`.
+   */
+  cancelQueued(runId: number, jobId: number | null, why: { title: string; summary: string } | null, now: number): void {
+    const r = this.runRow(runId);
+    if (!r || r.status === "completed") return;
+    const jobs = this.jobsOf(runId, r.attempt).filter((j) => j.status !== "completed" && (jobId === null || j.id === jobId));
+    for (const j of jobs) {
+      this.sql.exec(
+        "UPDATE ci_checks SET status = 'completed', conclusion = 'cancelled', completed_at = ?, updated_at = ?, output = COALESCE(?, output) WHERE id = ?",
+        now, now, why ? JSON.stringify({ ...why, text: null }) : null, j.id,
+      );
+      const nj = this.checkRow(j.id)!;
+      emit(this.sql, { type: "workflow_job", action: "completed", actor: this.actorOf(r), payload: { workflow_job: job(this.b, nj) } }, now);
+      emit(this.sql, { type: "check_run", action: "completed", actor: this.actorOf(r), payload: { check_run: checkRun(this.b, nj) } }, now);
+    }
+    this.settle(runId, now);
   }
 
   /**
@@ -1105,6 +1133,7 @@ export class CiStore {
     }
     this.sql.exec("DELETE FROM ci_dispatches WHERE id IN (SELECT id FROM ci_dispatches WHERE at < ? AND state != 'pending' LIMIT 500)", now - DISPATCH_KEEP_MS);
     this.sql.exec("DELETE FROM ci_registrations WHERE dispatch_id IN (SELECT g.dispatch_id FROM ci_registrations g LEFT JOIN ci_dispatches d ON d.id = g.dispatch_id WHERE d.id IS NULL LIMIT 500)");
+    sweepConcurrency(this);
     const moreExpired = await expireArtifacts(this, now);
     if (stale.length === WATCHDOG_BATCH || moreExpired) await this.storage.setAlarm(now + 1000);
     else await this.armWatchdog();
@@ -1175,6 +1204,8 @@ export async function ciOp(storage: DurableObjectStorage, env: Env, op: string, 
     }
     case "jobUpdate":
       return s.jobUpdate(n("id"), args.update as never);
+    case "concurrency":
+      return concurrencyOp(s, args);
     case "logAllowed":
       return s.logAllowed(n("id"));
     case "logStored":

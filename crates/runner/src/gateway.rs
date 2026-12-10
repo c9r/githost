@@ -75,6 +75,25 @@ pub struct RegisterReq {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub run_id: Option<u64>,
     pub jobs: Vec<JobEntry>,
+    /// The workflow's `concurrency:`, evaluated.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub concurrency: Option<ConcurrencyReq>,
+}
+
+/// A concurrency group to hold (a run at registration, a job before it starts).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ConcurrencyReq {
+    pub group: String,
+    pub cancel_in_progress: bool,
+}
+
+/// Where a run or job stands in its concurrency group: `running` (go), `pending` (ask again
+/// later), `cancelled` (a newer one replaced it, or the run was cancelled; the gateway has
+/// already ended it).
+#[derive(Debug, Clone, Deserialize, Serialize, Default)]
+pub struct ConcurrencyState {
+    pub state: String,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, Default)]
@@ -90,6 +109,9 @@ pub struct RegisterRes {
     pub secrets: BTreeMap<String, String>,
     #[serde(default)]
     pub cancelled: bool,
+    /// With `concurrency` in the request: running, pending or cancelled.
+    #[serde(default)]
+    pub concurrency: Option<String>,
 }
 
 fn one() -> u64 {
@@ -187,6 +209,9 @@ pub trait Gateway: Send + Sync {
     fn artifact_download(&self, repo: &str, id: u64, dest: &std::path::Path) -> Res<u64>;
     /// Store job `job_id`'s step summary (markdown, already masked, ≤ 1 MiB).
     fn summary(&self, repo: &str, job_id: u64, markdown: &[u8]) -> Res<()>;
+    /// Hold (with `req`) or ask again about (without) a concurrency group for run or job `id`;
+    /// `kind` is "runs" or "jobs". Returns running, pending or cancelled.
+    fn concurrency(&self, repo: &str, kind: &str, id: u64, req: Option<&ConcurrencyReq>) -> Res<String>;
     /// Base URL of the read-only smart HTTP door for `repo`.
     fn git_base(&self, repo: &str) -> String;
     fn secret(&self) -> &str;
@@ -333,6 +358,15 @@ impl Gateway for Http {
             let n = std::io::copy(&mut resp.into_body().into_reader(), &mut f).map_err(ureq::Error::Io)?;
             Ok(n)
         })
+    }
+
+    fn concurrency(&self, repo: &str, kind: &str, id: u64, req: Option<&ConcurrencyReq>) -> Res<String> {
+        let url = format!("{}/internal/ci/concurrency/{repo}/{kind}/{id}", self.base);
+        let body = req.map(|r| serde_json::to_value(r).unwrap_or_default()).unwrap_or_else(|| serde_json::json!({}));
+        let s: ConcurrencyState = self.retry("asking about the concurrency group", || {
+            self.agent.post(&url).header("x-githost-secret", &self.secret).send_json(&body)?.body_mut().read_json::<ConcurrencyState>()
+        })?;
+        Ok(s.state)
     }
 
     fn summary(&self, repo: &str, job_id: u64, markdown: &[u8]) -> Res<()> {
