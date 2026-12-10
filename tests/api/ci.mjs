@@ -148,6 +148,8 @@ export async function ciChecks(t) {
     eq([live.json.text, live.json.next, live.json.complete, live.json.parts], ["line two\n", 2, false, 2], "live page");
     const job = (await api("GET", `/actions/jobs/${b}`, rita, undefined, 200)).json;
     eq([job.name, job.status, job.run_id, job.run_attempt, job.steps[0].name, job.steps[0].status, job.workflow_name], ["build", "in_progress", reg.runId, 1, "echo", "in_progress", "CI"], "job");
+    eq([job.key, job.needs], ["build", []], "job key and needs (ours)");
+    eq((await api("GET", `/actions/jobs/${reg.jobIds.test}`, rita, undefined, 200)).json.needs, ["build"], "test needs build");
   });
 
   await check("ci: whole log, completion, conclusions; jobs are check runs", async () => {
@@ -196,6 +198,12 @@ export async function ciChecks(t) {
     const list = await api("GET", "/commits/main/statuses?per_page=2", rita, undefined, 200);
     eq(list.json.map((x) => [x.context, x.state]), [["e2e", "error"], ["lint", "success"]], "statuses newest first");
     expect(/rel="next"/.test(list.headers.get("link") ?? ""), "statuses Link");
+    // Ours: many commits' rolled-up checks in one call (lists of commits).
+    const zero = "0".repeat(40);
+    const st = (await api("GET", `/actions/commit-states?sha=${c1},${zero}`, rita, undefined, 200)).json.states;
+    eq([Object.keys(st), st[c1].state, st[c1].total, st[c1].failing], [[c1], "failure", 4, 2], "commit states");
+    await api("GET", "/actions/commit-states?sha=abc", rita, undefined, 422);
+    await api("GET", `/actions/commit-states?sha=${c1}`, undefined, undefined, 401);
   });
 
   await check("ci: agents post their own check runs", async () => {
