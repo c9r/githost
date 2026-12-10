@@ -1082,6 +1082,20 @@ try {
     expect(bad.status === 200 && bad.html.includes("letters, digits"), `bad name: ${bad.status}`);
   });
 
+  await check("repository General: change visibility through the Danger zone's Confirm; acceptance's can't; axe-clean", async () => {
+    const page = "/ada/e2e-new/settings";
+    const g = await b.get(page);
+    expect(g.html.includes("This repository is private.") && g.html.includes("confirm=visibility"), "no Change visibility row");
+    const c = await b.get(`${page}?confirm=visibility`);
+    expect(c.html.includes("Make ada/e2e-new public?"), "no confirmation");
+    const v = await audit(`${page}?confirm=visibility`, c.html);
+    expect(v.length === 0, v.join("\n    "));
+    const r = await b.post(page, { action: "visibility" });
+    expect(r.status === 303 && r.location.includes("done="), `visibility: ${r.status} ${r.location}`);
+    expect((await b.get(page)).html.includes("This repository is public."), "still private");
+    expect(!(await b.get("/acceptance/atlas/settings")).html.includes("confirm=visibility"), "acceptance's atlas offers a visibility change");
+  });
+
   await check("repository access: add an agent limited to refs, change its role, remove it through Confirm; axe-clean", async () => {
     const page = "/ada/e2e-new/settings/access";
     const r = await b.get(`${page}?add=1`);
