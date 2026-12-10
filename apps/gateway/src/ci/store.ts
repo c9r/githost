@@ -136,6 +136,17 @@ export function ensureSchema(sql: SqlStorage): void {
       ALTER TABLE ci_dispatches ADD COLUMN run_id INTEGER;`);
   }
   sql.exec("CREATE INDEX IF NOT EXISTS ci_dispatches_due ON ci_dispatches(state, next_at)");
+  try {
+    // The event a dispatch came from (push, pull_request): the trigger's idempotency key.
+    sql.exec("ALTER TABLE ci_dispatches ADD COLUMN event_id TEXT");
+  } catch {
+    // already there
+  }
+  sql.exec("CREATE UNIQUE INDEX IF NOT EXISTS ci_dispatches_event ON ci_dispatches(event_id)");
+  // What each dispatch registered, per workflow: a repeated registration gets the same answer.
+  sql.exec(`CREATE TABLE IF NOT EXISTS ci_registrations (
+    dispatch_id TEXT NOT NULL, workflow_path TEXT NOT NULL, run_id INTEGER NOT NULL, attempt INTEGER NOT NULL,
+    PRIMARY KEY (dispatch_id, workflow_path))`);
   ready.add(sql);
 }
 
@@ -360,6 +371,44 @@ export class CiStore {
     return id;
   }
 
+  /**
+   * Dispatches for events from the `ci` queue, idempotent on the event id: an event seen before
+   * gets its first dispatch back (same dispatchId, so the runner's registration dedupes too).
+   * New ones are pending and due now: the alarm sends them (≤ DISPATCH_RETRY_BATCH per alarm)
+   * and retries them with backoff while no runner is up, like every other dispatch.
+   */
+  async triggerDispatches(items: { eventId: string; dispatch: Omit<Dispatch, "dispatchId"> }[], now = Date.now()): Promise<Dispatch[]> {
+    const out = this.tx(() =>
+      items.map(({ eventId, dispatch }) => {
+        const had = this.sql.exec<{ body: string }>("SELECT body FROM ci_dispatches WHERE event_id = ?", eventId).toArray()[0];
+        if (had) return JSON.parse(had.body) as Dispatch;
+        const d = this.newDispatch(dispatch);
+        this.sql.exec("UPDATE ci_dispatches SET event_id = ?, next_at = ? WHERE id = ?", eventId, now, d.dispatchId);
+        return d;
+      }),
+    );
+    await this.armWatchdog();
+    return out;
+  }
+
+  /** The run (or attempt) a dispatch already registered for this workflow, as register answers. */
+  private registered(dispatchId: string, workflowPath: string) {
+    const r = this.sql
+      .exec<{ id: number; run_number: number; attempt: number; cancel_requested: number }>(
+        `SELECT r.id, r.run_number, r.attempt, r.cancel_requested FROM ci_runs r
+         JOIN ci_registrations g ON g.run_id = r.id AND g.attempt = r.attempt
+         WHERE g.dispatch_id = ? AND g.workflow_path = ?`,
+        dispatchId,
+        workflowPath,
+      )
+      .toArray()[0];
+    if (!r) return null;
+    const jobIds: Record<string, number> = {};
+    for (const j of this.sql.exec<{ id: number; job_key: string }>("SELECT id, job_key FROM ci_checks WHERE run_id = ? AND attempt = ?", r.id, r.attempt))
+      jobIds[j.job_key] = j.id;
+    return { runId: r.id, runNumber: r.run_number, attempt: r.attempt, jobIds, cancelled: r.cancel_requested === 1 };
+  }
+
   /** `POST /internal/ci/runs`: register a workflow run (or, with runId, its next attempt). */
   register(a: {
     dispatchId: string;
@@ -376,6 +425,9 @@ export class CiStore {
     const keys = new Set(a.jobs.map((j) => j.key));
     if (keys.size !== a.jobs.length) return err(400, "job keys must be unique");
     const out = this.tx(() => {
+      // A repeated registration (a re-sent dispatch, a runner retry) gets the same run back.
+      const again = this.registered(a.dispatchId, a.workflowPath);
+      if (again) return again;
       this.dispatchSent(a.dispatchId, now);
       let r: RunRow;
       let carry = new Map<string, CheckRow>();
@@ -445,6 +497,7 @@ export class CiStore {
         jobIds[j.key] = this.sql.exec<{ id: number }>("SELECT last_insert_rowid() AS id").one().id;
         if (!c) emit(this.sql, { type: "workflow_job", action: "queued", actor: this.actorOf(r), payload: { workflow_job: job(this.b, this.checkRow(jobIds[j.key])!) } }, now);
       }
+      this.sql.exec("INSERT OR REPLACE INTO ci_registrations (dispatch_id, workflow_path, run_id, attempt) VALUES (?, ?, ?, ?)", a.dispatchId, a.workflowPath, r.id, r.attempt);
       emit(this.sql, { type: "workflow_run", action: "requested", actor: this.actorOf(r), payload: this.runPayload(r) }, now);
       this.settle(r.id, now);
       return { runId: r.id, runNumber: r.run_number, attempt: r.attempt, jobIds, cancelled: false };
@@ -1051,6 +1104,7 @@ export class CiStore {
       });
     }
     this.sql.exec("DELETE FROM ci_dispatches WHERE id IN (SELECT id FROM ci_dispatches WHERE at < ? AND state != 'pending' LIMIT 500)", now - DISPATCH_KEEP_MS);
+    this.sql.exec("DELETE FROM ci_registrations WHERE dispatch_id IN (SELECT g.dispatch_id FROM ci_registrations g LEFT JOIN ci_dispatches d ON d.id = g.dispatch_id WHERE d.id IS NULL LIMIT 500)");
     const moreExpired = await expireArtifacts(this, now);
     if (stale.length === WATCHDOG_BATCH || moreExpired) await this.storage.setAlarm(now + 1000);
     else await this.armWatchdog();
@@ -1143,6 +1197,8 @@ export async function ciOp(storage: DurableObjectStorage, env: Env, op: string, 
       return s.getWorkflow(String(args.workflow));
     case "workflowDispatch":
       return s.workflowDispatch(args as never);
+    case "triggerDispatches":
+      return s.triggerDispatches(args.items as never);
     case "dispatch":
       return s.newDispatch(args.dispatch as never);
     case "rerun": {
