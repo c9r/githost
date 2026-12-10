@@ -661,6 +661,7 @@ at `/<owner>/<name>.git`.
   `{message, merge_type: "fast-forward" | "none", base_branch}`: fast-forwards the fork's branch
   (or creates it) to the parent's. The objects come through the engine, never the client.
   409 if the branch has diverged, 422 if the repository isn't a fork or the parent lacks the branch.
+  11 subrequests: authorize() on the fork and on the parent, both states, one engine call.
 
 ## Development only: the demo seed's clock
 
