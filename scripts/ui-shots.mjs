@@ -116,6 +116,13 @@ function shots(s) {
     { id: "agent-confirm-revoke", title: "Revoke confirmation", path: "/agents/docs-writer?confirm=revoke#credentials" },
     { id: "me", title: "My own page (human admin)", path: `/agents/${s.human}` },
     { id: "activity", title: "Activity (live feed)", path: "/activity" },
+    // Keyboard focus (focus-visible rings): Tab once for keyboard modality, then focus the selector;
+    // a viewport shot around it rather than the full page.
+    { id: "focus-search", title: "Focus ring: header search", path: "/acceptance/atlas", focus: "#global-search" },
+    { id: "focus-bell", title: "Focus ring: notifications bell", path: "/acceptance/atlas", focus: ".icon-btn.notif" },
+    { id: "focus-tab", title: "Focus ring: a repository tab", path: "/acceptance/atlas", focus: 'nav[aria-label="Repository"] a[href$="/issues"]' },
+    { id: "focus-table", title: "Focus ring: a link in a table", path: "/acceptance/atlas/commits", focus: "table a[href*='/commit/']" },
+    { id: "focus-button", title: "Focus ring: a primary button", path: "/settings/tokens", focus: ".page-header-actions .btn-primary" },
     { id: "notifications", title: "Notifications: unread, grouped by repository", path: "/notifications" },
     { id: "notifications-all", title: "Notifications: all, read and unread", path: "/notifications?view=all" },
     { id: "notifications-done", title: "Notifications, after marking one done", path: `/notifications?view=all&done=${encodeURIComponent("Done with “Describe the parser”. It comes back if something new happens.")}` },
@@ -256,7 +263,15 @@ try {
         // No page scrolls sideways at any width (390 especially): wide content scrolls in its own frame.
         const sw = await page.evaluate(() => document.documentElement.scrollWidth);
         if (sw > width) { bad++; console.error(`FAIL ${s.id} ${theme} ${width}: the page is ${sw}px wide, wider than the viewport`); }
-        await page.screenshot({ path: join(out, `${s.id}.${theme}.${width}.png`), fullPage: true, animations: "disabled", caret: "hide" });
+        if (s.focus) {
+          await page.keyboard.press("Tab");
+          const el = page.locator(s.focus).first();
+          // At 390 the header's search sits in the drawer: a hidden target is skipped, not failed.
+          if (!(await el.isVisible())) { console.error(`skip ${s.id} ${theme} ${width}: ${s.focus} isn't visible`); await page.close(); continue; }
+          await el.focus();
+          await el.scrollIntoViewIfNeeded();
+        }
+        await page.screenshot({ path: join(out, `${s.id}.${theme}.${width}.png`), fullPage: !s.focus, animations: "disabled", caret: "hide" });
         await page.close();
       }
       await ctx.close();
