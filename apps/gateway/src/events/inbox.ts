@@ -15,6 +15,8 @@ export interface Delivery {
   repo: RepoRef;
   subject: NotifySpec["subject"];
   reason: NotifySpec["participants"][number]["reason"];
+  /** Who caused it: the page's Who mark. */
+  actor?: { login: string; type: string };
   at: number;
 }
 
@@ -26,9 +28,10 @@ export interface Thread {
   unread: boolean;
   updated_at: number;
   last_read_at: number | null;
+  actor: { login: string; type: string } | null;
 }
 
-type Raw = { id: number; repo: string; subject: string; reason: string; unread: number; updated_at: number; last_read_at: number | null };
+type Raw = { id: number; repo: string; subject: string; reason: string; unread: number; updated_at: number; last_read_at: number | null; actor: string | null };
 
 const threadOf = (r: Raw): Thread => ({
   id: r.id,
@@ -38,7 +41,10 @@ const threadOf = (r: Raw): Thread => ({
   unread: !!r.unread,
   updated_at: r.updated_at,
   last_read_at: r.last_read_at,
+  actor: r.actor ? JSON.parse(r.actor) : null,
 });
+
+const COLS = "id, repo, subject, reason, unread, updated_at, last_read_at, actor";
 
 const PARTICIPATING = ["author", "comment", "mention", "review_requested", "assign", "state_change", "team_mention"];
 
@@ -65,6 +71,8 @@ export class Inbox extends DurableObject<Env> {
       CREATE INDEX IF NOT EXISTS threads_updated ON threads(done, updated_at);
       CREATE TABLE IF NOT EXISTS seen (event TEXT PRIMARY KEY, at INTEGER NOT NULL);
     `);
+    // Added after the first inboxes were made: the last event's actor.
+    if (!this.sql.exec("SELECT 1 FROM pragma_table_info('threads') WHERE name = 'actor'").toArray().length) this.sql.exec("ALTER TABLE threads ADD COLUMN actor TEXT");
   }
 
   /** Upsert the event's thread: unread again, newest reason and title. Idempotent per event. */
@@ -74,8 +82,8 @@ export class Inbox extends DurableObject<Env> {
     this.ctx.storage.transactionSync(() => {
       this.sql.exec("INSERT INTO seen VALUES (?, ?)", d.event, Date.now());
       this.sql.exec(
-        `INSERT INTO threads (key, repo_name, repo, subject, reason, unread, done, updated_at, last_event) VALUES (?, ?, ?, ?, ?, 1, 0, ?, ?)
-         ON CONFLICT (key) DO UPDATE SET subject = excluded.subject, reason = excluded.reason, unread = 1, done = 0,
+        `INSERT INTO threads (key, repo_name, repo, subject, reason, unread, done, updated_at, last_event, actor) VALUES (?, ?, ?, ?, ?, 1, 0, ?, ?, ?)
+         ON CONFLICT (key) DO UPDATE SET subject = excluded.subject, reason = excluded.reason, unread = 1, done = 0, actor = excluded.actor,
            updated_at = MAX(threads.updated_at, excluded.updated_at), last_event = excluded.last_event`,
         key,
         d.repo.full_name,
@@ -84,6 +92,7 @@ export class Inbox extends DurableObject<Env> {
         d.reason,
         d.at,
         d.event,
+        d.actor ? JSON.stringify(d.actor) : null,
       );
       // Bounded memory of events seen: a redelivery older than this is long settled.
       this.sql.exec("DELETE FROM seen WHERE at < ?", Date.now() - 7 * 24 * 3600 * 1000);
@@ -114,7 +123,7 @@ export class Inbox extends DurableObject<Env> {
     }
     return this.sql
       .exec<Raw>(
-        `SELECT id, repo, subject, reason, unread, updated_at, last_read_at FROM threads WHERE ${where.join(" AND ")} ORDER BY updated_at DESC, id DESC LIMIT ? OFFSET ?`,
+        `SELECT ${COLS} FROM threads WHERE ${where.join(" AND ")} ORDER BY updated_at DESC, id DESC LIMIT ? OFFSET ?`,
         ...args,
         q.perPage,
         (Math.max(1, q.page) - 1) * q.perPage,
@@ -124,7 +133,7 @@ export class Inbox extends DurableObject<Env> {
   }
 
   get(id: number): Thread | null {
-    const r = this.sql.exec<Raw>("SELECT id, repo, subject, reason, unread, updated_at, last_read_at FROM threads WHERE id = ? AND done = 0", id).toArray()[0];
+    const r = this.sql.exec<Raw>(`SELECT ${COLS} FROM threads WHERE id = ? AND done = 0`, id).toArray()[0];
     return r ? threadOf(r) : null;
   }
 

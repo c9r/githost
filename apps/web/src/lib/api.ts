@@ -150,6 +150,18 @@ export interface IndexedReview extends Review {
   commentCount: number;
   size: { files: number; additions: number; deletions: number } | null;
 }
+/** A notification thread (`GET /api/v3/notifications`): GitHub's shape plus githost's `actor`. */
+export interface NotificationThread {
+  id: string;
+  repository: { id: number; full_name: string; name: string; owner: { login: string }; private: boolean };
+  subject: { title: string; url: string | null; latest_comment_url: string | null; type: "Issue" | "PullRequest" | "Commit" | "Release" | "CheckSuite" | "Discussion" };
+  reason: string;
+  unread: boolean;
+  updated_at: string;
+  last_read_at: string | null;
+  /** Who caused the latest update (githost's addition; null on threads from before it). */
+  actor?: { login: string; type: string } | null;
+}
 export interface ReviewPage { reviews: IndexedReview[]; cursor: string | null }
 export interface Principal {
   name: string;
@@ -276,6 +288,7 @@ function qs(q: Query = {}): string {
 }
 
 const seg = encodeURIComponent;
+const repoSeg = (r: string) => r.split("/").map(seg).join("/");
 
 /**
  * A client acting as whoever holds `session` (or nobody). Each call is a subrequest of this
@@ -397,6 +410,22 @@ export function api(session?: string | null, budget?: Budget) {
     v3: <T>(path: string) => call<T>("GET", `/v3${path}`),
     /** Platform's unread count for the header (GET /api/v3/notifications/count). */
     unreadCount: () => call<{ unread: number }>("GET", "/v3/notifications/count"),
+    /** The signed-in account's notification threads (platform's /api/v3/notifications). */
+    notifications: {
+      /** `repo` is a full name (`owner/name`): that repository's threads only. */
+      list: (q: { all?: boolean; participating?: boolean; repo?: string | null; page?: number; per_page?: number } = {}) =>
+        call<NotificationThread[]>("GET", q.repo ? `/v3/repos/${repoSeg(q.repo)}/notifications` : "/v3/notifications", {
+          all: q.all ? "true" : undefined,
+          participating: q.participating ? "true" : undefined,
+          page: q.page,
+          per_page: q.per_page,
+        }),
+      read: (id: string) => call<unknown>("PATCH", `/v3/notifications/threads/${seg(id)}`, undefined, {}),
+      done: (id: string) => call<void>("DELETE", `/v3/notifications/threads/${seg(id)}`),
+      /** Mark everything read up to now (in one repository, given its full name). */
+      readAll: (repo?: string | null) =>
+        call<unknown>("PUT", repo ? `/v3/repos/${repoSeg(repo)}/notifications` : "/v3/notifications", undefined, { last_read_at: new Date().toISOString() }),
+    },
 
     repos: () => call<RepoSummary[]>("GET", "/repos"),
     /** Code search (`GET /api/v3/search/code`), with text matches. */
