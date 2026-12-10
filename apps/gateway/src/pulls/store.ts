@@ -432,7 +432,7 @@ export function submitReview(
   db: PullDb,
   a: Actor,
   n: number,
-  p: { event: ReviewEvent; body: string; commitId: string | null; comments: LineComment[] },
+  p: { event: ReviewEvent; body: string; commitId: string | null; comments: LineComment[]; teams?: string[] },
   now: number,
 ): number {
   const r = mustPull(db.sql, n);
@@ -442,7 +442,7 @@ export function submitReview(
   const verdict = p.event === "APPROVE" ? "approve" : p.event === "REQUEST_CHANGES" ? "reject" : "comment";
   const state = p.event === "APPROVE" ? "APPROVED" : p.event === "REQUEST_CHANGES" ? "CHANGES_REQUESTED" : "COMMENTED";
   db.sql.exec(
-    "INSERT INTO verdicts (review, by, by_kind, verdict, body, revision, at, state, commit_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "INSERT INTO verdicts (review, by, by_kind, verdict, body, revision, at, state, commit_id, teams) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     n,
     a.name,
     a.kind,
@@ -452,6 +452,7 @@ export function submitReview(
     now,
     state,
     r.head,
+    p.teams?.length ? JSON.stringify(p.teams.slice(0, 100)) : null,
   );
   const id = db.sql.exec<{ id: number }>("SELECT last_insert_rowid() AS id").one().id;
   db.sql.exec("DELETE FROM pull_reviewers WHERE pull = ? AND login = ?", n, a.name);

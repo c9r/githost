@@ -29,6 +29,8 @@ export interface CollabCtx {
   can(action: Action, ref?: string): boolean;
   /** can()'s full decision, with its reason and hint (for the `viewer` block). */
   decide(action: Action, ref?: string): Decision;
+  /** The caller's teams in the repository owner's org (`org/team`): code owners (pulls/owners.ts). */
+  teams: string[];
   /** Is `ref` protected (changes only by merging a reviewed pull request)? */
   isProtected(ref: string): boolean;
   /** Logins that may be assigned or requested as reviewers (one lookup, cached per request). */

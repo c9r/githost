@@ -1,6 +1,7 @@
 import { engineFetch } from "./budget";
 import { CODE_AREAS, codeApi } from "./code/routes";
 import { codeEngine } from "./code/engine";
+import { teamsOf } from "./pulls/owners";
 import { importRoutes } from "./imports";
 // The JSON API for people and agents: docs/API.md.
 import { accountStub, type Env, indexStub, json, publicOrigin, registry, repoStub, sha256Hex } from "./env";
@@ -215,6 +216,7 @@ function collabCtx(req: Request, c: Ctx, url: URL): Omit<CollabCtx, "params"> {
     admin: c.p.admin,
     can: (action: Action, ref?: string) => c.auth.can(action, ref).ok,
     decide: (action: Action, ref?: string) => c.auth.can(action, ref),
+    teams: teamsOf(c.auth.subject, c.ref.owner),
     isProtected: (ref: string) => matchesAny(ref, c.auth.policy?.protected ?? []),
     collaborators: () =>
       (collab ??= c.stub.accessInfo().then((i) => {

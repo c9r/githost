@@ -2,6 +2,7 @@
 // as /api/repos/:repo/… (api.ts dispatches those), with the router's context mapped onto
 // CollabCtx. The router has run authorize() and can(route.action) before a handler runs.
 import { repoHtmlUrl, repoName, repoRef } from "../accounts/names";
+import { teamsOf } from "../pulls/owners";
 import { kindOf } from "../auth/authorize";
 import { GhError, type Route, type V3Ctx } from "../api/v3";
 import type { Kind } from "../registry";
@@ -28,6 +29,7 @@ export function collabCtxV3(c: V3Ctx): CollabCtx {
     admin: c.subject.siteAdmin,
     can: (action, r) => c.can(action, r).ok,
     decide: (action, r) => c.can(action, r),
+    teams: teamsOf(c.subject, p.owner),
     isProtected: (r) => matchesAny(r, p.protected ?? []),
     collaborators: () =>
       (collab ??= c.repo.accessInfo().then((i) => {
