@@ -117,7 +117,7 @@ async function listAgents(c: V3Ctx): Promise<Response> {
   const page = rows.slice(skip, skip + pg.perPage);
   const more = rows.length > skip + pg.perPage;
   // What each can reach and when it last pushed: one Index call for the page.
-  const stats = page.length ? await indexStub(c.env).agentStats(page.map((a) => ({ login: a.login, id: a.id }))) : {};
+  const stats: Record<string, Stats> = page.length ? await indexStub(c.env).agentStats(page.map((a) => ({ login: a.login, id: a.id }))) : {};
   const res = pageResponse(c, pg, page.map((a) => agentShape(c.origin, owner, a, stats[a.login] ?? { repos: 0, pushedAt: null })), more);
   // `next` continues after the page's last login, so every page costs one bounded call.
   const link = res.headers.get("link");
