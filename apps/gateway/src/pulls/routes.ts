@@ -402,13 +402,11 @@ export const pullRoutes: Route[] = [
       const l = await live(c, d);
       const cur = (await c.stub.pull(n)) ?? d;
       const p = cur.pull;
-      const protectedTarget = c.isProtected(p.target);
-      const approvedByMe = protectedTarget && p.state === "approved" ? await c.stub.approvedBy(n, c.actor.name) : false;
       const v = viewer({
         login: c.actor.name,
         decide: c.decide,
         issue: { author: cur.issue.author, state: cur.issue.state, locked: !!cur.issue.locked, pull: true, merged: p.state === "merged" },
-        pull: { reviewState: p.state, target: p.target, headRef: p.headRef, draft: !!p.draft, mergeable: l.mergeable, protectedTarget, approvedByMe },
+        pull: { reviewState: p.state, target: p.target, headRef: p.headRef, blockers: l.blockers ?? [] },
       });
       return reply({ ...pullJson(c, cur, l, await requested(c, n)), viewer: v });
     },

@@ -549,10 +549,12 @@ do now, and why not, so a UI or an agent can act or explain without trying:
 "can_apply_suggestion"*, "can_merge"*, "reasons": {<ability>: {"reason", "hint"?}}}`
 (* pull requests on `/pulls` only). Booleans come from platform's can() for this caller
 (`pulls:review` / `pulls:merge` on the base, `contents:write` on the head branch) plus the pull
-request's state. `reasons` holds an entry for each `false` ability. Its `reason` is can()'s
-reason, or one of `author` (you can't review your own pull request, or merge it into a
-protected base), `approval required`, `conflict`, `draft`, `closed`, `merged`, `locked`, or
-`not the author`. The `hint` says what would change it. Every write is still checked when
+request's state; `can_merge` is also false while `merge_blockers` (the base's protection rule
+for this caller) is non-empty, and its reason and hint are the first blocker's. `reasons` holds
+an entry for each `false` ability. Its `reason` is can()'s reason, a blocker's (`draft`,
+`conflict`, `approval required`, `changes requested`, `checks failing`, `checks pending`,
+`behind`, `author`), or one of `author` (you can't review your own pull request), `closed`,
+`merged`, `locked`, or `not the author`. The `hint` says what would change it. Every write is still checked when
 it's made.
 
 #### `PATCH /api/repos/:repo/pulls/:number`
