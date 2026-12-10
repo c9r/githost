@@ -700,6 +700,38 @@ try {
     expect(section(home.html, "await-h").includes("Add dialect notes") && !home.html.includes('id="author-h"'), "the author's new revision didn't hand it back to the reviewer");
   });
 
+  await check("a review whose required check fails waits on its author, with the check named, and isn't offered for approval", async () => {
+    const A = "/api/v3/repos/acceptance/atlas";
+    await api("PUT", `${A}/branches/main/protection`, { body: { required_status_checks: { strict: false, contexts: ["lint"] }, required_pull_request_reviews: null, enforce_admins: false, restrictions: null } });
+    try {
+      await git(w, "fetch", "-q", remote, "main");
+      await git(w, "checkout", "-q", "-B", "lint", "FETCH_HEAD");
+      writeFileSync(join(w, "LINT.md"), "Lint: on.\n");
+      await git(w, "add", "LINT.md");
+      await git(w, "commit", "-qm", "Turn lint on");
+      await git(w, "push", "-q", remote, "HEAD:refs/for/main%topic=lint", "-o", "title=Turn lint on");
+      const sha = (await git(w, "rev-parse", "HEAD")).trim();
+      const status = (state) => api("POST", `${A}/statuses/${sha}`, { auth: `Bearer ${builder.token}`, body: { state, context: "lint", target_url: "https://ci.example/lint/1" } });
+      const section = (html, id) => html.split(`id="${id}"`)[1]?.split("</section>")[0] ?? "";
+      const homeWhen = async (ok) => { let last; await until(async () => (last = await b.get("/")), ok, "Needs you").catch(() => {}); return last; };
+      await status("failure");
+      const blocked = (h) => section(h.html, "author-h").includes("Turn lint on");
+      let home = await homeWhen(blocked);
+      const why = section(home.html, "author-h");
+      expect(blocked(home) && why.includes("required check failing") && />lint<\/a>/.test(why), "a failing required check isn't listed as waiting on the author, with the check named and linked");
+      expect(!section(home.html, "await-h").includes("Turn lint on"), "a review whose required check fails is offered for a verdict");
+      const v = await audit("/", home.html);
+      expect(v.length === 0, v.join("\n    "));
+      // The check passes: the review is the reviewers' move again, and Signals says so.
+      await status("success");
+      const back = (h) => section(h.html, "await-h").includes("Turn lint on") && section(h.html, "await-h").includes("checks pass");
+      home = await homeWhen(back);
+      expect(back(home), "after the check passed, the review isn't awaiting a verdict with \"checks pass\" in Signals");
+    } finally {
+      await api("DELETE", `${A}/branches/main/protection`).catch(() => {});
+    }
+  });
+
   await check("a reader agent can sign in, read and comment, but isn't offered a verdict", async () => {
     const c = browser();
     await c.post("/signin", { name: "critic", token: critic.token });
