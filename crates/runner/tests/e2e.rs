@@ -27,7 +27,25 @@ struct State {
     next_id: u64,
     cancel_jobs: bool,
     bad_auth: u32,
+    job_run: BTreeMap<u64, u64>,
+    artifacts: Vec<FakeArtifact>,
+    summaries: BTreeMap<u64, Vec<u8>>,
 }
+
+#[derive(Default, Clone)]
+struct FakeArtifact {
+    id: u64,
+    run: u64,
+    name: String,
+    digest: String,
+    upload_id: String,
+    parts: BTreeMap<u32, Vec<u8>>,
+    done: bool,
+    zip: Vec<u8>,
+}
+
+/// Part size the fake gateway asks for: the runner's minimum, so a test can make several.
+const FAKE_PART: u64 = 5 << 20;
 
 struct Fake {
     url: String,
@@ -108,6 +126,7 @@ fn serve(st: &Arc<Mutex<State>>, repos: &Path, mut req: tiny_http::Request) {
                 let id = s.next_id;
                 let key = j["key"].as_str().unwrap().to_string();
                 s.job_ids.insert(id, key.clone());
+                s.job_run.insert(id, run_id);
                 ids.insert(key, json!(id));
             }
             let secrets = s.secrets.clone();
@@ -129,6 +148,74 @@ fn serve(st: &Arc<Mutex<State>>, repos: &Path, mut req: tiny_http::Request) {
         }
         ["internal", "ci", "logs", _, _, id] => {
             st.lock().unwrap().whole.insert(id.parse().unwrap(), body);
+            json_resp(req, json!({"ok": true}));
+        }
+        ["internal", "ci", "summaries", _, _, id] => {
+            assert!(body.len() <= 1 << 20);
+            st.lock().unwrap().summaries.insert(id.parse().unwrap(), body);
+            json_resp(req, json!({"ok": true}));
+        }
+        ["internal", "ci", "artifacts", _, _, "runs", run] => {
+            let s = st.lock().unwrap();
+            let run: u64 = run.parse().unwrap();
+            let list: Vec<Value> = s.artifacts.iter().rev().filter(|a| a.run == run && a.done).map(|a| json!({"id": a.id, "name": a.name, "size": a.zip.len(), "digest": a.digest})).collect();
+            drop(s);
+            json_resp(req, json!({"artifacts": list}));
+        }
+        ["internal", "ci", "artifacts", _, _, "zip", id] => {
+            let s = st.lock().unwrap();
+            let a = s.artifacts.iter().find(|a| a.id.to_string() == *id && a.done).map(|a| a.zip.clone());
+            drop(s);
+            match a {
+                Some(z) => req.respond(tiny_http::Response::from_data(z)).ok(),
+                None => req.respond(tiny_http::Response::from_string("gone").with_status_code(404)).ok(),
+            };
+        }
+        ["internal", "ci", "artifacts", _, _, job] => {
+            let v: Value = serde_json::from_slice(&body).unwrap();
+            let mut s = st.lock().unwrap();
+            let job: u64 = job.parse().unwrap();
+            let run = s.job_run[&job];
+            let name = v["name"].as_str().unwrap().to_string();
+            if !v["overwrite"].as_bool().unwrap() && s.artifacts.iter().any(|a| a.run == run && a.done && a.name == name) {
+                drop(s);
+                req.respond(tiny_http::Response::from_string(json!({"error": format!("an artifact named {name} already exists in this run")}).to_string()).with_status_code(409)).ok();
+                return;
+            }
+            let id = 1000 + s.artifacts.len() as u64;
+            s.artifacts.push(FakeArtifact { id, run, name, digest: v["digest"].as_str().unwrap().into(), upload_id: format!("up-{id}"), ..Default::default() });
+            drop(s);
+            json_resp(req, json!({"artifactId": id, "uploadId": format!("up-{id}"), "partSize": FAKE_PART, "url": format!("http://example.invalid/artifacts/{id}")}));
+        }
+        ["internal", "ci", "artifacts", _, _, _job, id, "parts", n] => {
+            let up = req.headers().iter().find(|h| h.field.equiv("x-githost-upload-id")).map(|h| h.value.to_string()).unwrap_or_default();
+            assert!(body.len() as u64 <= FAKE_PART);
+            let mut s = st.lock().unwrap();
+            let a = s.artifacts.iter_mut().find(|a| a.id.to_string() == *id).unwrap();
+            assert_eq!(a.upload_id, up);
+            a.parts.insert(n.parse().unwrap(), body);
+            drop(s);
+            json_resp(req, json!({"partNumber": n.parse::<u32>().unwrap(), "etag": format!("etag-{n}")}));
+        }
+        ["internal", "ci", "artifacts", _, _, _job, id, what] => {
+            let v: Value = serde_json::from_slice(&body).unwrap();
+            let mut s = st.lock().unwrap();
+            let i = s.artifacts.iter().position(|a| a.id.to_string() == *id).unwrap();
+            assert_eq!(v["uploadId"].as_str().unwrap(), s.artifacts[i].upload_id);
+            if *what == "complete" {
+                let n = v["parts"].as_array().unwrap().len();
+                assert_eq!(n, s.artifacts[i].parts.len());
+                let (run, name) = (s.artifacts[i].run, s.artifacts[i].name.clone());
+                for a in s.artifacts.iter_mut().filter(|a| a.run == run && a.name == name && a.done) {
+                    a.done = false; // overwritten
+                }
+                let a = &mut s.artifacts[i];
+                a.zip = a.parts.values().flatten().copied().collect();
+                a.done = true;
+            } else {
+                s.artifacts[i].parts.clear();
+            }
+            drop(s);
             json_resp(req, json!({"ok": true}));
         }
         _ => {
@@ -496,6 +583,116 @@ fn timeout_and_cancel_kill_the_process_group() {
     dispatch::handle(&sh, push("acme/t", &sha3, Some(&sha2)));
     assert!(t.elapsed() < Duration::from_secs(15));
     assert_eq!(fake.conclusion("long2"), "cancelled");
+    std::fs::remove_dir_all(&root).ok();
+}
+
+const ARTIFACTS: &str = r###"
+on: push
+jobs:
+  build:
+    runs-on: x
+    outputs:
+      sum: ${{ steps.make.outputs.sum }}
+      id: ${{ steps.up.outputs.artifact-id }}
+    steps:
+      - id: make
+        run: |
+          mkdir -p out/sub
+          echo hello > out/a.txt
+          chmod +x out/a.txt
+          echo secret > out/.hidden
+          head -c 12000000 /dev/urandom > out/sub/big.bin
+          echo "sum=$(cksum out/sub/big.bin | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          echo "## Build summary" >> "$GITHUB_STEP_SUMMARY"
+          echo "key: ${{ secrets.API_KEY }}" >> "$GITHUB_STEP_SUMMARY"
+      - id: up
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: out/
+          compression-level: 0
+          retention-days: 5
+      - uses: actions/upload-artifact@v4
+        with:
+          name: logs
+          path: out/a.txt
+      - id: dup
+        uses: actions/upload-artifact@v4
+        continue-on-error: true
+        with:
+          name: dist
+          path: out/a.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nothing
+          path: missing/**
+      - run: echo "second summary line" >> "$GITHUB_STEP_SUMMARY"
+      - run: echo "dup=${{ steps.dup.outcome }} id=${{ steps.up.outputs.artifact-id }}"
+  use:
+    needs: build
+    runs-on: x
+    steps:
+      - id: dl
+        uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: got
+      - run: |
+          test "$(cksum got/sub/big.bin | cut -d' ' -f1)" = "${{ needs.build.outputs.sum }}"
+          test -x got/a.txt
+          test ! -e got/.hidden
+          echo "content=$(cat got/a.txt) path=${{ steps.dl.outputs.download-path }}"
+      - uses: actions/download-artifact@v4
+        with:
+          path: all
+      - run: test -f all/dist/sub/big.bin && test -f all/logs/a.txt && echo all-ok
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: lo*
+          path: merged
+          merge-multiple: true
+      - run: test -f merged/a.txt && test ! -e merged/sub && echo pattern-ok
+      - id: miss
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: nope
+      - run: echo "miss=${{ steps.miss.outcome }}"
+"###;
+
+#[test]
+fn artifacts_and_summaries() {
+    let root = tmp("artifacts");
+    let repos = root.join("repos");
+    let fake = Fake::start(&repos);
+    fake.state.lock().unwrap().secrets.insert("API_KEY".into(), "sk-summary-SECRET".into());
+    let sha = commit(&repos, "acme/art", &[(".github/workflows/a.yml", ARTIFACTS)]);
+    let sh = shared(&fake, &root.join("data"));
+    let t = Instant::now();
+    dispatch::handle(&sh, push("acme/art", &sha, None));
+    eprintln!("artifacts dispatch took {:?}", t.elapsed());
+    let b = fake.log("build");
+    assert_eq!(fake.conclusion("build"), "success", "{b}");
+    assert!(b.contains("Uploaded part 3"), "12 MB in 5 MiB parts: {b}");
+    assert!(b.contains("already exists"), "{b}");
+    assert!(b.contains("dup=failure"), "{b}");
+    assert!(b.contains("No files were found with the provided path: missing/**"), "{b}");
+    assert!(b.contains("Job summary stored"), "{b}");
+    let u = fake.log("use");
+    assert_eq!(fake.conclusion("use"), "success", "{u}");
+    assert!(u.contains("content=hello path="), "{u}");
+    assert!(u.contains("all-ok") && u.contains("pattern-ok"), "{u}");
+    assert!(u.contains("Artifact not found for name: nope") && u.contains("miss=failure"), "{u}");
+    let s = fake.state.lock().unwrap();
+    let done: Vec<&str> = s.artifacts.iter().filter(|a| a.done).map(|a| a.name.as_str()).collect();
+    assert_eq!(done, vec!["dist", "logs"]);
+    let dist = s.artifacts.iter().find(|a| a.name == "dist" && a.done).unwrap();
+    assert_eq!(dist.parts.len(), 3);
+    assert!(b.contains(&format!("id={}", dist.id)), "{b}");
+    let build_id = *s.job_ids.iter().find(|(_, k)| k.as_str() == "build").unwrap().0;
+    let summary = String::from_utf8_lossy(&s.summaries[&build_id]).to_string();
+    assert_eq!(summary, "## Build summary\nkey: ***\nsecond summary line\n");
+    drop(s);
     std::fs::remove_dir_all(&root).ok();
 }
 

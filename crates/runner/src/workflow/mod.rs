@@ -746,7 +746,25 @@ fn find_cycle(w: &Workflow) -> Option<Vec<String>> {
 
 /// The checkout builtin: `actions/checkout@<anything>`.
 pub fn is_checkout(action: &str) -> bool {
-    action.split('@').next().is_some_and(|a| a.eq_ignore_ascii_case("actions/checkout"))
+    builtin(action) == Some(Builtin::Checkout)
+}
+
+/// The actions githost runs itself, whatever version a workflow names.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Builtin {
+    Checkout,
+    Upload,
+    Download,
+}
+
+pub fn builtin(action: &str) -> Option<Builtin> {
+    let a = action.split('@').next()?.to_ascii_lowercase();
+    match a.as_str() {
+        "actions/checkout" => Some(Builtin::Checkout),
+        "actions/upload-artifact" => Some(Builtin::Upload),
+        "actions/download-artifact" => Some(Builtin::Download),
+        _ => None,
+    }
 }
 
 #[cfg(test)]

@@ -21,4 +21,7 @@ serde_json = { version = "1", features = ["preserve_order"] }
 saphyr = "0.4"
 regex = "1"
 libc = "0.2"
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
+crc32fast = "1"
+sha2 = "0.10"
 githost-wire = { path = "../wire" }

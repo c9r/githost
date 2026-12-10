@@ -23,7 +23,8 @@ use std::time::Duration;
 
 fn main() {
     let mut listen = "127.0.0.1:0".to_string();
-    let mut data = PathBuf::from("./runner-data");
+    // Default: under $TMPDIR (a private temporary directory per user or agent).
+    let mut data = std::env::temp_dir().join(format!("githost-runner-{}", std::process::id()));
     let mut gateway = std::env::var("GITHOST_GATEWAY").unwrap_or_else(|_| "http://127.0.0.1:8787".into());
     let mut jobs = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2).clamp(1, 4);
     let mut args = std::env::args().skip(1);

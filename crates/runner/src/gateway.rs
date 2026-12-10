@@ -130,8 +130,63 @@ struct CancelReply {
     cancel: bool,
 }
 
+/// `POST /internal/ci/artifacts/<repo>/<jobId>`: start an artifact upload.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArtifactCreate {
+    pub name: String,
+    pub size: u64,
+    pub digest: String,
+    pub retention_days: Option<u32>,
+    pub overwrite: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArtifactCreated {
+    pub artifact_id: u64,
+    pub upload_id: String,
+    /// Bytes per part (every part but the last is exactly this long).
+    pub part_size: u64,
+    #[serde(default)]
+    pub url: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct UploadedPart {
+    pub part_number: u32,
+    pub etag: String,
+}
+
+/// An artifact of a run, as the runner lists them for download.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ArtifactInfo {
+    pub id: u64,
+    pub name: String,
+    pub size: u64,
+    #[serde(default)]
+    pub digest: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct ArtifactList {
+    artifacts: Vec<ArtifactInfo>,
+}
+
 /// What the runner needs from the gateway. HTTP in production; tests may substitute.
 pub trait Gateway: Send + Sync {
+    fn artifact_create(&self, repo: &str, job_id: u64, a: &ArtifactCreate) -> Res<ArtifactCreated>;
+    fn artifact_part(&self, repo: &str, job_id: u64, artifact_id: u64, upload_id: &str, part: u32, bytes: &[u8]) -> Res<UploadedPart>;
+    fn artifact_complete(&self, repo: &str, job_id: u64, artifact_id: u64, upload_id: &str, parts: &[UploadedPart]) -> Res<()>;
+    fn artifact_abort(&self, repo: &str, job_id: u64, artifact_id: u64, upload_id: &str) -> Res<()>;
+    /// The run's artifacts (every attempt's), newest first.
+    fn artifacts(&self, repo: &str, run_id: u64) -> Res<Vec<ArtifactInfo>>;
+    /// Stream artifact `id`'s zip into `dest`.
+    fn artifact_download(&self, repo: &str, id: u64, dest: &std::path::Path) -> Res<u64>;
+    /// Store job `job_id`'s step summary (markdown, already masked, ≤ 1 MiB).
+    fn summary(&self, repo: &str, job_id: u64, markdown: &[u8]) -> Res<()>;
     /// Base URL of the read-only smart HTTP door for `repo`.
     fn git_base(&self, repo: &str) -> String;
     fn secret(&self) -> &str;
@@ -214,6 +269,76 @@ impl Gateway for Http {
         let url = format!("{}/internal/ci/logs/{repo}/{job_id}", self.base);
         self.retry("storing the job log", || {
             self.agent.put(&url).header("x-githost-secret", &self.secret).header("content-type", "text/plain; charset=utf-8").send(bytes).map(|_| ())
+        })
+    }
+
+    fn artifact_create(&self, repo: &str, job_id: u64, a: &ArtifactCreate) -> Res<ArtifactCreated> {
+        let url = format!("{}/internal/ci/artifacts/{repo}/{job_id}", self.base);
+        // 4xx answers carry a reason the job log should show.
+        let mut resp = self
+            .agent
+            .post(&url)
+            .config()
+            .http_status_as_error(false)
+            .build()
+            .header("x-githost-secret", &self.secret)
+            .send_json(a)
+            .map_err(|e| format!("starting the artifact upload: {e}"))?;
+        if resp.status().is_success() {
+            return Ok(resp.body_mut().read_json::<ArtifactCreated>()?);
+        }
+        let msg = resp.body_mut().read_json::<serde_json::Value>().ok().and_then(|v| v["error"].as_str().map(str::to_string));
+        Err(format!("the gateway refused the artifact ({}): {}", resp.status().as_u16(), msg.unwrap_or_default()).into())
+    }
+
+    fn artifact_part(&self, repo: &str, job_id: u64, artifact_id: u64, upload_id: &str, part: u32, bytes: &[u8]) -> Res<UploadedPart> {
+        let url = format!("{}/internal/ci/artifacts/{repo}/{job_id}/{artifact_id}/parts/{part}", self.base);
+        self.retry("uploading an artifact part", || {
+            self.agent
+                .put(&url)
+                .header("x-githost-secret", &self.secret)
+                .header("x-githost-upload-id", upload_id)
+                .header("content-type", "application/octet-stream")
+                .send(bytes)?
+                .body_mut()
+                .read_json::<UploadedPart>()
+        })
+    }
+
+    fn artifact_complete(&self, repo: &str, job_id: u64, artifact_id: u64, upload_id: &str, parts: &[UploadedPart]) -> Res<()> {
+        let url = format!("{}/internal/ci/artifacts/{repo}/{job_id}/{artifact_id}/complete", self.base);
+        let body = serde_json::json!({"uploadId": upload_id, "parts": parts});
+        self.retry("completing the artifact", || self.agent.post(&url).header("x-githost-secret", &self.secret).send_json(&body).map(|_| ()))
+    }
+
+    fn artifact_abort(&self, repo: &str, job_id: u64, artifact_id: u64, upload_id: &str) -> Res<()> {
+        let url = format!("{}/internal/ci/artifacts/{repo}/{job_id}/{artifact_id}/abort", self.base);
+        let body = serde_json::json!({"uploadId": upload_id});
+        self.retry("abandoning the artifact", || self.agent.post(&url).header("x-githost-secret", &self.secret).send_json(&body).map(|_| ()))
+    }
+
+    fn artifacts(&self, repo: &str, run_id: u64) -> Res<Vec<ArtifactInfo>> {
+        let url = format!("{}/internal/ci/artifacts/{repo}/runs/{run_id}", self.base);
+        let l: ArtifactList = self.retry("listing the run's artifacts", || {
+            self.agent.get(&url).header("x-githost-secret", &self.secret).call()?.body_mut().read_json::<ArtifactList>()
+        })?;
+        Ok(l.artifacts)
+    }
+
+    fn artifact_download(&self, repo: &str, id: u64, dest: &std::path::Path) -> Res<u64> {
+        let url = format!("{}/internal/ci/artifacts/{repo}/zip/{id}", self.base);
+        self.retry("downloading the artifact", || {
+            let resp = self.agent.get(&url).header("x-githost-secret", &self.secret).call()?;
+            let mut f = std::fs::File::create(dest).map_err(|e| ureq::Error::Io(e))?;
+            let n = std::io::copy(&mut resp.into_body().into_reader(), &mut f).map_err(ureq::Error::Io)?;
+            Ok(n)
+        })
+    }
+
+    fn summary(&self, repo: &str, job_id: u64, markdown: &[u8]) -> Res<()> {
+        let url = format!("{}/internal/ci/summaries/{repo}/{job_id}", self.base);
+        self.retry("storing the job summary", || {
+            self.agent.put(&url).header("x-githost-secret", &self.secret).header("content-type", "text/markdown; charset=utf-8").send(markdown).map(|_| ())
         })
     }
 }

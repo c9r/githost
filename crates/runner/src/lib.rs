@@ -1,3 +1,4 @@
+pub mod artifact;
 pub mod dispatch;
 pub mod exec;
 pub mod gateway;
