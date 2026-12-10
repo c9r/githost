@@ -9,11 +9,14 @@
 //   POST /internal/ci/logs/<owner>/<name>/<jobId>/<seq>   (≤ 1 MiB)          Repo 1 + R2 put 1
 //   PUT  /internal/ci/logs/<owner>/<name>/<jobId>         (≤ 64 MiB)         Repo 2 + R2 put 1
 //   /internal/ci/artifacts/..., /internal/ci/summaries/...                   artifacts.ts (≤ 3)
+//   POST /internal/ci/concurrency/<owner>/<name>/(runs|jobs)/<id>            concurrency.ts (≤ 2)
+//   (registering a run with `concurrency` may add 1: the runner's /cancel for the run it replaces)
 
 import { type Env, json, repoStub } from "../env";
 import { infoRefs, uploadPack, wantsV2 } from "../git";
 import { parseRepo, repoRef } from "../accounts/names";
 import { artifactInternal } from "./artifacts";
+import { concurrencyInternal, notifyCancels, parseGroup } from "./concurrency";
 import { liveKey, logKey, repoDoName, splitRepo, fullName } from "./names";
 import { type CiError, isErr, MAX_JOBS, MAX_STEPS, RUN_CONCLUSIONS } from "./store";
 
@@ -82,6 +85,7 @@ export async function ciInternal(req: Request, env: Env, url: URL): Promise<Resp
   const path = url.pathname;
   const m = req.method;
   if (/^\/internal\/ci\/(artifacts|summaries)\//.test(path)) return artifactInternal(req, env, url);
+  if (path.startsWith("/internal/ci/concurrency/")) return concurrencyInternal(req, env, url);
 
   const g = /^\/internal\/ci\/git\/([^/]+)\/([^/]+?)(?:\.git)?\/(info\/refs|git-upload-pack)$/.exec(path);
   if (g) {
@@ -115,6 +119,8 @@ export async function ciInternal(req: Request, env: Env, url: URL): Promise<Resp
       if (typeof v[k] !== "string" || !(v[k] as string).length) return bad(400, `${k} is required`);
     if (!/^[0-9a-f]{40}$/.test(v.sha as string)) return bad(400, "sha must be a commit id");
     if (v.runId !== undefined && v.runId !== null && !Number.isInteger(v.runId)) return bad(400, "runId must be an integer");
+    const concurrency = parseGroup(v.concurrency);
+    if (typeof concurrency === "string") return bad(400, concurrency);
     const res = await repoStub(env, doName).ci("register", {
       repo: fullName(r.owner, r.name),
       dispatchId: v.dispatchId,
@@ -126,8 +132,12 @@ export async function ciInternal(req: Request, env: Env, url: URL): Promise<Resp
       actor: v.actor,
       runId: v.runId ?? null,
       jobs: (jobs as { key: string; name: string; needs?: string[] }[]).map((j) => ({ key: j.key, name: j.name, needs: j.needs ?? [] })),
+      concurrency,
     });
-    return out(res, 201);
+    if (isErr(res)) return out(res);
+    await notifyCancels(env, res);
+    const { cancelRuns: _, ...rest } = res as Record<string, unknown>;
+    return json(rest, 201);
   }
 
   const j = /^\/internal\/ci\/(jobs|logs)\/([^/]+)\/([^/]+)\/(\d+)(?:\/(\d+))?$/.exec(path);

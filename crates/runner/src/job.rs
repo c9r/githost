@@ -30,6 +30,8 @@ pub struct Config {
     pub kill_grace: Duration,
     /// How often a running job reports (the gateway's watchdog wants ≤ 60 s).
     pub heartbeat: Duration,
+    /// How often a run or job waiting on its concurrency group asks again.
+    pub concurrency_poll: Duration,
 }
 
 /// What every job of one run shares.

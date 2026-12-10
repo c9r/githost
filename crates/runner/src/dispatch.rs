@@ -2,7 +2,7 @@
 //! matrices, register runs with the gateway, and run each run's jobs in `needs` order with
 //! bounded parallelism, fail-fast and max-parallel.
 
-use crate::gateway::{Dispatch, Gateway, JobEntry, RegisterReq};
+use crate::gateway::{ConcurrencyReq, Dispatch, Gateway, JobEntry, RegisterReq};
 use crate::git::{self, Store};
 use crate::job::{self, Config, Outcome, Plan, RunEnv};
 use crate::workflow::expr::{self, Scope};
@@ -236,6 +236,7 @@ fn invalid_run(sh: &Arc<Shared>, d: &Dispatch, path: &str, name: &str, message: 
         actor: d.actor.clone(),
         run_id: d.rerun.as_ref().map(|r| r.run_id),
         jobs: vec![JobEntry { key: "(workflow)".into(), name: "Invalid workflow file".into(), needs: vec![] }],
+        concurrency: None,
     };
     let reg = match sh.gw.register(&req) {
         Ok(r) => r,
@@ -396,6 +397,13 @@ fn run_workflow(sh: &Arc<Shared>, d: &Dispatch, store: Arc<Store>, sha: ObjectId
     scope.set("inputs", inputs.clone());
     scope.set("vars", json!({}));
     let plans = plan(&wf, &scope);
+    let concurrency = match wf.concurrency.as_ref().map(|c| c.eval(&scope)).transpose() {
+        Ok(c) => c.flatten().map(|(group, cancel_in_progress)| ConcurrencyReq { group, cancel_in_progress }),
+        Err(e) => {
+            invalid_run(sh, d, &wf.path, &wf.display_name(), &format!("{}: {e}", wf.path));
+            return Ok(());
+        }
+    };
     let req = RegisterReq {
         dispatch_id: d.dispatch_id.clone(),
         repo: d.repo.clone(),
@@ -407,9 +415,17 @@ fn run_workflow(sh: &Arc<Shared>, d: &Dispatch, store: Arc<Store>, sha: ObjectId
         actor: d.actor.clone(),
         run_id: d.rerun.as_ref().map(|r| r.run_id),
         jobs: plans.iter().map(|p| JobEntry { key: p.key.clone(), name: p.name.clone(), needs: p.needs.clone() }).collect(),
+        concurrency,
     };
     let reg = sh.gw.register(&req)?;
     if reg.cancelled || sh.cancelled.lock().unwrap().contains(&reg.run_id) {
+        return Ok(());
+    }
+    // Another run holds the workflow's concurrency group: wait for it, or for being replaced.
+    if reg.concurrency.as_deref() == Some("pending") && wait_for_group(sh.gw.as_ref(), &sh.cfg, &d.repo, "runs", reg.run_id, None)? != "running" {
+        return Ok(());
+    }
+    if reg.concurrency.as_deref() == Some("cancelled") {
         return Ok(());
     }
     let cancel = Arc::new(AtomicBool::new(false));
@@ -535,7 +551,18 @@ pub fn schedule(sh: &Arc<Shared>, env: &Arc<RunEnv>, plans: &[Plan], ids: &BTree
                 if maxp.is_finite() && maxp >= 1.0 && in_group as f64 >= maxp {
                     continue;
                 }
-                start(sh, env, p.clone(), job_id, needs, &tx, &mut running);
+                // The job's concurrency group, evaluated with needs and matrix in scope.
+                let group = match wf.jobs[p.job].concurrency.as_ref().map(|c| c.eval(&scope)).transpose() {
+                    Ok(c) => c.flatten().map(|(group, cancel_in_progress)| ConcurrencyReq { group, cancel_in_progress }),
+                    Err(e) => {
+                        let mut p2 = p.clone();
+                        p2.error = Some(format!("jobs.{}.{e}", wf.jobs[p.job].id));
+                        start(sh, env, p2, job_id, needs, &tx, &mut running);
+                        progressed = true;
+                        continue;
+                    }
+                };
+                start_in_group(sh, env, p.clone(), job_id, needs, group, &tx, &mut running);
                 progressed = true;
             }
         }
@@ -562,11 +589,54 @@ pub fn schedule(sh: &Arc<Shared>, env: &Arc<RunEnv>, plans: &[Plan], ids: &BTree
     }
 }
 
+/// Ask the gateway about a concurrency group until the answer isn't `pending`: `running` (ours
+/// now) or `cancelled` (replaced by a newer one, or the run was cancelled; the gateway has
+/// already ended it). A job's `req` goes with every ask, the first of which takes its place.
+fn wait_for_group(gw: &dyn Gateway, cfg: &Config, repo: &str, kind: &str, id: u64, req: Option<&ConcurrencyReq>) -> Res<String> {
+    loop {
+        std::thread::sleep(cfg.concurrency_poll);
+        let state = gw.concurrency(repo, kind, id, req)?;
+        if state != "pending" {
+            return Ok(state);
+        }
+    }
+}
+
 fn start(sh: &Arc<Shared>, env: &Arc<RunEnv>, p: Plan, job_id: u64, needs: Value, tx: &mpsc::Sender<(String, Outcome)>, running: &mut HashMap<String, Arc<AtomicBool>>) {
+    start_in_group(sh, env, p, job_id, needs, None, tx, running)
+}
+
+/// Start a job: first, if it has a concurrency group, take its place there (waiting without a
+/// slot while another run's job holds it), then run it on a slot.
+#[allow(clippy::too_many_arguments)]
+fn start_in_group(
+    sh: &Arc<Shared>,
+    env: &Arc<RunEnv>,
+    mut p: Plan,
+    job_id: u64,
+    needs: Value,
+    group: Option<ConcurrencyReq>,
+    tx: &mpsc::Sender<(String, Outcome)>,
+    running: &mut HashMap<String, Arc<AtomicBool>>,
+) {
     let flag = Arc::new(AtomicBool::new(false));
     running.insert(p.key.clone(), flag.clone());
     let (sh, env, tx) = (sh.clone(), env.clone(), tx.clone());
     std::thread::spawn(move || {
+        if let Some(req) = &group {
+            let state = env.gw.concurrency(&env.repo, "jobs", job_id, Some(req)).and_then(|s| {
+                if s == "pending" { wait_for_group(env.gw.as_ref(), &env.cfg, &env.repo, "jobs", job_id, Some(req)) } else { Ok(s) }
+            });
+            match state.as_deref() {
+                Ok("running") => {}
+                Ok(_) => {
+                    // Replaced, or a deadlock with the run's own group: the gateway ended the job.
+                    tx.send((p.key.clone(), Outcome { conclusion: "cancelled".into(), result: "cancelled".into(), outputs: Map::new() })).ok();
+                    return;
+                }
+                Err(e) => p.error = Some(format!("concurrency group {:?}: {e}", req.group)),
+            }
+        }
         sh.slots.take();
         let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job::run(&env, &p, job_id, needs, flag)));
         sh.slots.give();
