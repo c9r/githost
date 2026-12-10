@@ -117,6 +117,8 @@ const COLUMNS = [
   // A pull request from a fork: the fork (owner/name) and its storage key; head_ref is its branch.
   "ALTER TABLE reviews ADD COLUMN head_repo TEXT",
   "ALTER TABLE reviews ADD COLUMN head_key TEXT",
+  // When the fork was deleted (its head stays here, at refs/pull/<n>/head; head.repo is null).
+  "ALTER TABLE reviews ADD COLUMN head_gone INTEGER",
   // Review comments (comments with a path).
   "ALTER TABLE comments ADD COLUMN side TEXT",
   "ALTER TABLE comments ADD COLUMN start_line INTEGER",
