@@ -293,7 +293,7 @@ function pullPayload(sql: SqlStorage, n: number) {
     merged: r.state === "merged",
     merge_commit_sha: r.merged_oid,
     draft: r.draft === 1,
-    // GitHub's, as stored when it opened (auth/can.ts association); CI holds fork runs on anything below COLLABORATOR.
+    // GitHub's, as stored when it opened (auth/can.ts association): display only, never a trust decision.
     author_association: r.author_association ?? "COLLABORATOR",
     head: {
       ref: r.head_ref ? short(r.head_ref) : `pull/${n}/head`,
