@@ -8,6 +8,7 @@ import type { IssuePatch } from "../issues/store";
 import type { CollabOp } from "../repo";
 import type { Blocker } from "./gate";
 import { type Live, pullJson, reviewCommentJson, reviewJson, stored } from "./shape";
+import { viewer } from "./viewer";
 import type { LineComment, MergeMethod, PullData, ReviewEvent } from "./store";
 
 const write = (c: CollabCtx, op: CollabOp) => c.stub.collab(c.actor, op);
@@ -399,7 +400,17 @@ export const pullRoutes: Route[] = [
       const n = int(c.params.number, "pull request");
       const d = await pullOr404(c, n);
       const l = await live(c, d);
-      return reply(pullJson(c, (await c.stub.pull(n)) ?? d, l, await requested(c, n)));
+      const cur = (await c.stub.pull(n)) ?? d;
+      const p = cur.pull;
+      const protectedTarget = c.isProtected(p.target);
+      const approvedByMe = protectedTarget && p.state === "approved" ? await c.stub.approvedBy(n, c.actor.name) : false;
+      const v = viewer({
+        login: c.actor.name,
+        decide: c.decide,
+        issue: { author: cur.issue.author, state: cur.issue.state, locked: !!cur.issue.locked, pull: true, merged: p.state === "merged" },
+        pull: { reviewState: p.state, target: p.target, headRef: p.headRef, draft: !!p.draft, mergeable: l.mergeable, protectedTarget, approvedByMe },
+      });
+      return reply({ ...pullJson(c, cur, l, await requested(c, n)), viewer: v });
     },
   },
   {
