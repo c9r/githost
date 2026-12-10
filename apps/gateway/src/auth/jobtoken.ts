@@ -34,6 +34,8 @@ export interface JobClaims {
 /** At most this long, whatever the job's timeout. */
 export const MAX_JOB_TOKEN_MS = 24 * 3600_000;
 export const JOB_TOKEN_PREFIX = "ghs_";
+/** The Bot account a job token acts as: the ref log's agent, events' actor; its pushes start no workflows. */
+export const JOB_ACTOR = "github-actions";
 export const isJobToken = (s: string | null | undefined): s is string => typeof s === "string" && s.startsWith(JOB_TOKEN_PREFIX);
 
 const enc = new TextEncoder();

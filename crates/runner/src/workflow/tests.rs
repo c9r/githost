@@ -131,7 +131,8 @@ jobs:
     assert_eq!(t.needs, vec!["build".to_string()]);
     assert_eq!(t.cond.as_deref(), Some("always()"));
     assert_eq!(t.runs_on, json!(["self-hosted", "linux"]));
-    assert_eq!(t.ignored, vec!["permissions".to_string()]);
+    assert!(t.ignored.is_empty());
+    assert_eq!(job_permissions(&w, t), [("contents", "read"), ("metadata", "read")].map(|(k, v)| (k.to_string(), v.to_string())).into());
     assert_eq!(t.steps[0].default_name(), "Run echo ${{ needs.build.outputs.v }}");
 }
 
@@ -233,4 +234,30 @@ fn concurrency_forms_and_evaluation() {
 fn matrix_from_expression_and_env_expression() {
     let w = ok("on: push\njobs:\n  a:\n    runs-on: x\n    strategy:\n      matrix: ${{ fromJSON('{\"a\":[1]}') }}\n    env: ${{ fromJSON('{}') }}\n    steps: [{run: x}]\n");
     assert_eq!(w.jobs[0].strategy.as_ref().unwrap().matrix, json!("${{ fromJSON('{\"a\":[1]}') }}"));
+}
+
+#[test]
+fn permissions_forms_and_defaults() {
+    let perms = |pairs: &[(&str, &str)]| -> Permissions { pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect() };
+    // None anywhere: GitHub's restricted default.
+    let w = ok("on: push\njobs:\n  a:\n    runs-on: x\n    steps: [{run: x}]\n");
+    assert_eq!(job_permissions(&w, &w.jobs[0]), perms(&[("contents", "read"), ("metadata", "read")]));
+    // Workflow level applies to jobs without their own; a job's replaces it entirely.
+    let w = ok("on: push\npermissions:\n  contents: write\n  statuses: write\n  checks: read\n  pull-requests: read\n  packages: write\n  id-token: write\njobs:\n  a:\n    runs-on: x\n    steps: [{run: x}]\n  b:\n    runs-on: x\n    permissions: {}\n    steps: [{run: x}]\n");
+    assert_eq!(job_permissions(&w, &w.jobs[0]), perms(&[("checks", "write"), ("contents", "write"), ("metadata", "read"), ("pull_requests", "read")]));
+    assert_eq!(job_permissions(&w, &w.jobs[1]), perms(&[("metadata", "read")]));
+    // write-all / read-all: githost's scopes only (no secrets, hooks or administration exist here).
+    let w = ok("on: push\npermissions: write-all\njobs:\n  a:\n    runs-on: x\n    permissions: read-all\n    steps: [{run: x}]\n  b:\n    runs-on: x\n    steps: [{run: x}]\n");
+    assert_eq!(job_permissions(&w, &w.jobs[0]), perms(&[("actions", "read"), ("checks", "read"), ("contents", "read"), ("issues", "read"), ("metadata", "read"), ("pull_requests", "read")]));
+    assert_eq!(job_permissions(&w, &w.jobs[1]), perms(&[("actions", "write"), ("checks", "write"), ("contents", "write"), ("issues", "write"), ("metadata", "write"), ("pull_requests", "write")]));
+    // none drops a scope.
+    let w = ok("on: push\npermissions:\n  contents: none\n  issues: write\njobs:\n  a:\n    runs-on: x\n    steps: [{run: x}]\n");
+    assert_eq!(job_permissions(&w, &w.jobs[0]), perms(&[("issues", "write"), ("metadata", "read")]));
+    // Errors, with lines.
+    let e = errs("on: push\npermissions:\n  contnets: read\njobs:\n  a:\n    runs-on: x\n    steps: [{run: x}]\n");
+    assert!(e.contains(":3:") && e.contains("unknown permission permissions.contnets"), "{e}");
+    let e = errs("on: push\njobs:\n  a:\n    runs-on: x\n    permissions:\n      contents: admin\n    steps: [{run: x}]\n");
+    assert!(e.contains(":6:") && e.contains("read, write or none"), "{e}");
+    let e = errs("on: push\npermissions: all\njobs:\n  a:\n    runs-on: x\n    steps: [{run: x}]\n");
+    assert!(e.contains(":2:") && e.contains("read-all, write-all"), "{e}");
 }

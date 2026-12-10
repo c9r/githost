@@ -100,6 +100,8 @@ enum Proc {
 
 struct Runner<'a> {
     env: &'a RunEnv,
+    /// The job's GITHUB_TOKEN, from the gateway's first in_progress reply (masked).
+    token: Option<String>,
     plan: &'a Plan,
     job: &'a Job,
     job_id: u64,
@@ -150,6 +152,7 @@ pub fn run(env: &RunEnv, plan: &Plan, job_id: u64, needs: Value, cancel: Arc<Ato
         steps: Vec::new(),
         started_at: now(),
         last_report: Instant::now(),
+        token: None,
         cancel,
         workspace: root.join("workspace"),
         root,
@@ -247,8 +250,16 @@ impl Runner<'_> {
             steps: self.steps.clone(),
         };
         match self.env.gw.job_status(&self.env.repo, self.job_id, &s) {
-            Ok(true) => self.cancel.store(true, Ordering::Relaxed),
-            Ok(false) => {}
+            Ok(r) => {
+                if r.cancel {
+                    self.cancel.store(true, Ordering::Relaxed);
+                }
+                // The job's GITHUB_TOKEN (the first one handed out): masked before anything can print it.
+                if let Some(t) = r.token.filter(|t| self.token.is_none() && !t.is_empty() && status != "completed") {
+                    self.log.masker.add(&t);
+                    self.token = Some(t);
+                }
+            }
             Err(e) => eprintln!("runner: job {}: {e}", self.job_id),
         }
         self.last_report = Instant::now();
@@ -271,7 +282,6 @@ impl Runner<'_> {
             g.insert("job".into(), json!(self.job.id));
             g.insert("workspace".into(), json!(self.workspace.to_string_lossy()));
         }
-        s.set("github", github);
         s.set("env", Value::Object(env_ctx.clone()));
         s.set("matrix", Value::Object(self.plan.matrix.clone()));
         s.set("strategy", self.plan.strategy.clone());
@@ -280,7 +290,15 @@ impl Runner<'_> {
         let job_status = if status.cancelled { "cancelled" } else if status.failed { "failure" } else { "success" };
         s.set("job", json!({"status": job_status, "container": {}, "services": {}}));
         s.set("runner", self.runner_ctx());
-        s.set("secrets", Value::Object(self.env.secrets.iter().map(|(k, v)| (k.clone(), json!(v))).collect()));
+        let mut secrets: Map<String, Value> = self.env.secrets.iter().map(|(k, v)| (k.clone(), json!(v))).collect();
+        if let Some(t) = &self.token {
+            secrets.insert("GITHUB_TOKEN".into(), json!(t));
+            if let Value::Object(g) = &mut github {
+                g.insert("token".into(), json!(t));
+            }
+        }
+        s.set("github", github);
+        s.set("secrets", Value::Object(secrets));
         s.set("inputs", self.env.inputs.clone());
         s.set("vars", json!({}));
         s.status = status;
@@ -587,6 +605,7 @@ impl Runner<'_> {
             ("GITHUB_WORKFLOW".into(), gs("workflow")),
             ("GITHUB_WORKFLOW_REF".into(), gs("workflow_ref")),
             ("GITHUB_SERVER_URL".into(), gs("server_url")),
+            ("GITHUB_API_URL".into(), gs("api_url")),
             ("GITHUB_JOB".into(), self.job.id.clone()),
             ("GITHUB_ACTION".into(), step_id.map_or_else(|| format!("__run_{number}"), str::to_string)),
             ("GITHUB_WORKSPACE".into(), self.workspace.to_string_lossy().into()),

@@ -235,7 +235,7 @@ fn invalid_run(sh: &Arc<Shared>, d: &Dispatch, path: &str, name: &str, message: 
         event: d.event.clone(),
         actor: d.actor.clone(),
         run_id: d.rerun.as_ref().map(|r| r.run_id),
-        jobs: vec![JobEntry { key: "(workflow)".into(), name: "Invalid workflow file".into(), needs: vec![] }],
+        jobs: vec![JobEntry { key: "(workflow)".into(), name: "Invalid workflow file".into(), needs: vec![], permissions: None }],
         concurrency: None,
     };
     let reg = match sh.gw.register(&req) {
@@ -414,7 +414,10 @@ fn run_workflow(sh: &Arc<Shared>, d: &Dispatch, store: Arc<Store>, sha: ObjectId
         event: d.event.clone(),
         actor: d.actor.clone(),
         run_id: d.rerun.as_ref().map(|r| r.run_id),
-        jobs: plans.iter().map(|p| JobEntry { key: p.key.clone(), name: p.name.clone(), needs: p.needs.clone() }).collect(),
+        jobs: plans
+            .iter()
+            .map(|p| JobEntry { key: p.key.clone(), name: p.name.clone(), needs: p.needs.clone(), permissions: Some(crate::workflow::job_permissions(&wf, &wf.jobs[p.job])) })
+            .collect(),
         concurrency,
     };
     let reg = sh.gw.register(&req)?;
@@ -434,6 +437,10 @@ fn run_workflow(sh: &Arc<Shared>, d: &Dispatch, store: Arc<Store>, sha: ObjectId
     github["run_id"] = json!(reg.run_id.to_string());
     github["run_number"] = json!(reg.run_number.to_string());
     github["run_attempt"] = json!(reg.attempt.to_string());
+    if let Some(u) = reg.server_url.as_deref().map(|u| u.trim_end_matches('/')).filter(|u| !u.is_empty()) {
+        github["server_url"] = json!(u);
+        github["api_url"] = json!(format!("{u}/api/v3"));
+    }
     let branch = d.git_ref.strip_prefix("refs/heads/").filter(|_| d.event != "pull_request").map(str::to_string);
     let env = Arc::new(RunEnv {
         cfg: sh.cfg.clone(),

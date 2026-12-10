@@ -139,7 +139,7 @@ export async function ciChecks(t) {
   const now = () => new Date().toISOString();
   await check("ci: job updates move the run; live log parts read back while it runs", async () => {
     const b = reg.jobIds.build;
-    eq(await internal("POST", J(b), { status: "in_progress", startedAt: now(), steps: [{ number: 1, name: "echo", status: "in_progress", startedAt: now() }] }, { status: 200 }), { cancel: false }, "update reply");
+    eq((await internal("POST", J(b), { status: "in_progress", startedAt: now(), steps: [{ number: 1, name: "echo", status: "in_progress", startedAt: now() }] }, { status: 200 })).cancel, false, "update reply");
     eq((await api("GET", `/actions/runs/${reg.runId}`, rita, undefined, 200)).json.status, "in_progress", "run in progress");
     eq(await internal("POST", L(b, 0), undefined, { raw: "line one\n", status: 200 }), { cancel: false }, "part 0");
     await internal("POST", L(b, 1), undefined, { raw: "line two\n", status: 200 });
@@ -468,6 +468,33 @@ export async function ciChecks(t) {
     await ask("runs", 999999, {}, 404);
     await ask("jobs", 999999, { group: "x" }, 404);
     await ask("jobs", e.jobIds.y, { group: "" }, 400);
+  });
+
+  await check("ci: a running job gets its GITHUB_TOKEN: signed claims, its permissions, none once it's done", async () => {
+    const T = `tok${stamp}`;
+    await ok("POST", "/api/repos", { body: { name: T, writers: [alice.name], readers: [rita.name] } });
+    const reg0 = { repo: `acceptance/${T}`, workflowPath: ".github/workflows/t.yml", workflowName: "T", sha: c1, ref: "refs/heads/main", event: "push", actor: alice.name };
+    await internal("POST", "/internal/ci/runs", { ...reg0, dispatchId: `tok-${stamp}-0`, jobs: [{ key: "a", name: "a", permissions: { administration: "write" } }] }, { status: 400 });
+    await internal("POST", "/internal/ci/runs", { ...reg0, dispatchId: `tok-${stamp}-0`, jobs: [{ key: "a", name: "a", permissions: { contents: "admin" } }] }, { status: 400 });
+    const r = await internal("POST", "/internal/ci/runs", {
+      ...reg0, dispatchId: `tok-${stamp}-1`,
+      jobs: [{ key: "a", name: "a", permissions: { contents: "write", checks: "read", metadata: "read" } }, { key: "b", name: "b" }],
+    }, { status: 201 });
+    eq(r.serverUrl, BASE, "the runner learns where clients reach the host");
+    const JT = (id) => `/internal/ci/jobs/acceptance/${T}/${id}`;
+    const claims = (t) => JSON.parse(Buffer.from(t.slice(4, t.indexOf(".")), "base64url").toString());
+    const a = await internal("POST", JT(r.jobIds.a), { status: "in_progress", steps: [] }, { status: 200 });
+    expect(a.cancel === false && /^ghs_[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(a.token ?? ""), `token ${JSON.stringify(a)}`);
+    const c = claims(a.token);
+    expect(/^r\d+$/.test(c.r), `repo key ${c.r}`);
+    eq([c.v, c.repo, c.run, c.job, c.att, c.perms], [1, `acceptance/${T}`, r.runId, r.jobIds.a, 1, { contents: "write", checks: "read", metadata: "read" }], "claims");
+    expect(c.exp > Date.now() && c.exp <= Date.now() + 24 * 3600_000, `exp ${c.exp}`);
+    const b = await internal("POST", JT(r.jobIds.b), { status: "in_progress", steps: [] }, { status: 200 });
+    eq(claims(b.token).perms, { contents: "read", metadata: "read" }, "no permissions: GitHub's restricted default");
+    eq(await internal("POST", JT(r.jobIds.a), { status: "completed", conclusion: "success", steps: [] }, { status: 200 }), { cancel: false }, "no token for a finished job");
+    await call("POST", `/api/v3/repos/acceptance/${T}/actions/runs/${r.runId}/cancel`, { auth: bearer(alice) });
+    eq(await internal("POST", JT(r.jobIds.b), { status: "in_progress", steps: [] }, { status: 200 }), { cancel: true }, "no token for a job told to cancel");
+    expect(!seen.some((t) => t.includes(a.token)), "the token never comes back from the API");
   });
 
   // End to end with the real runner (crates/runner), when it is built: the fake runner forwards
