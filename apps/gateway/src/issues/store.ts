@@ -798,7 +798,11 @@ export function crossReferencedFrom(db: Db, a: Actor, n: number, src: { type: st
  * closes issue n, attributed to whoever pushed or merged them, with the commit; any other `#n`
  * leaves a `referenced` event with the commit. Bounded by the caller (≤ 100 commits).
  */
-export function commitReferences(db: Db, a: Actor, commits: { oid: string; message: string }[], now: number): void {
+/**
+ * Commits that reached the default branch. `via`: they came with merged pull request `pull`,
+ * whose merge commit is `commit`: what they close names both, as a "Fixes" in its body does.
+ */
+export function commitReferences(db: Db, a: Actor, commits: { oid: string; message: string }[], now: number, via?: { pull: number; commit: string }): void {
   const full = fullOf(a.repo);
   let budget = 50;
   for (const c of commits) {
@@ -808,7 +812,7 @@ export function commitReferences(db: Db, a: Actor, commits: { oid: string; messa
       const issue = issueRow(db.sql, r.number);
       if (!issue) continue;
       if (closes.has(r.number) && !issue.pull && issue.state === "open") {
-        setState(db, a, issue, "closed", "completed", now, { commit_id: c.oid });
+        setState(db, a, issue, "closed", "completed", now, via ? { commit_id: via.commit, pull_request: via.pull } : { commit_id: c.oid });
       } else if (!referenced(db.sql, r.number, "referenced", "$.commit_id", c.oid)) {
         timeline(db, a, r.number, "referenced", { commit_id: c.oid }, now);
       }
