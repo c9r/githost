@@ -516,6 +516,17 @@ export async function v3Checks(t) {
       eq(await notModified(call1({ "if-none-match": `W/"other", ${tag}` })), 304, `${what}: a list of tags`);
       eq(await notModified(call1({ "if-none-match": 'W/"other"' })), 200, `${what}: another tag → 200`);
     }
+    // A 304 on a page of a list keeps its Link; HEAD answers as GET does, without a body.
+    const page1 = await asMo.rest.repos.listForOrg({ org, per_page: 1 });
+    expect(/rel="next"/.test(page1.headers.link ?? ""), `link ${page1.headers.link}`);
+    const p304 = await fetch(`${BASE}/api/v3/orgs/${org}/repos?per_page=1`, { headers: { authorization: `Bearer ${mo.token}`, "if-none-match": page1.headers.etag } });
+    eq([p304.status, p304.headers.get("link"), await p304.text()], [304, page1.headers.link, ""], "a 304 keeps the Link");
+    const head = await fetch(`${BASE}/api/v3/repos/${org}/a1`, { method: "HEAD", headers: { authorization: `Bearer ${mo.token}` } });
+    const get = await asMo.rest.repos.get({ owner: org, repo: "a1" });
+    eq([head.status, head.headers.get("etag"), await head.text()], [200, get.headers.etag, ""], "HEAD: GET's status and tag, no body");
+    const head304 = await fetch(`${BASE}/api/v3/repos/${org}/a1`, { method: "HEAD", headers: { authorization: `Bearer ${mo.token}`, "if-none-match": get.headers.etag } });
+    eq(head304.status, 304, "HEAD with a matching tag");
+    eq((await fetch(`${BASE}/api/v3/repos/${org}/a1`, { method: "HEAD" })).status, 401, "HEAD anonymous: 401 as GET");
     // After a change, the old tag gets the new answer.
     const before = await asUma.rest.repos.get(own);
     await asUma.rest.repos.update({ ...own, description: `etag ${Date.now()}` });
