@@ -11,8 +11,9 @@
  * @example <Layout title="…" repo={{ name, tab: "code", code: "log" }}>
  */
 import type { RepoDetail } from "../lib/api";
-import { cloneUrl, orgPath, repoPath } from "../lib/format";
+import { cloneUrl, repoPath } from "../lib/format";
 import { repoTabs, type CodeViewKey, type RepoTabKey } from "../lib/nav";
+import CloneUrl from "./CloneUrl.astro";
 import Icon from "./Icon.astro";
 import Label from "./Label.astro";
 import Menu from "./Menu.astro";
@@ -54,7 +55,7 @@ const Title = primary ? "h1" : "p";
     <div class="repo-title-row">
       <Title class="repo-title">
         <Icon name={visibility === "public" ? "repo" : "lock"} class="repo-icon" />
-        {owner && <><a class="repo-owner" href={orgPath(owner)}>{owner}</a><span class="repo-sep" aria-hidden="true">/</span></>}
+        {owner && <><span class="repo-owner">{owner}</span><span class="repo-sep" aria-hidden="true">/</span></>}
         <a class="repo-name" href={repoPath(name)}>{short}</a>
       </Title>
       <span class="repo-labels">
@@ -65,15 +66,10 @@ const Title = primary ? "h1" : "p";
         <div class="repo-actions">
           <Menu label="Code" align="end" class="clone-menu" summaryClass="btn btn-primary btn-sm has-caret">
             <Icon slot="summary" name="code" /><span slot="summary">Code</span><Icon slot="summary" name="triangle-down" class="caret" />
-            <div class="clone-panel" data-copy-scope>
+            <div class="clone-panel">
               <p class="menu-title"><Icon name="code" /> Clone</p>
-              <label for="clone-url" class="clone-label">HTTPS</label>
-              <div class="input-group">
-                <input id="clone-url" class="input mono" type="text" readonly value={url} />
-                <button type="button" class="btn btn-sm" data-copy="clone-url" hidden><Icon name="copy" /><span class="sr-only">Copy the clone URL</span></button>
-              </div>
+              <CloneUrl id="clone-url" url={url} label="HTTPS" />
               <p class="hint">Git asks for credentials: your name, and your token as the password.</p>
-              <p class="sr-only" role="status"><span class="copy-status"></span></p>
             </div>
           </Menu>
         </div>
