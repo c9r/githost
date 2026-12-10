@@ -54,6 +54,7 @@ export const CEILINGS = {
   "new.astro": 4,
   "notifications/index.astro": 4,
   "orgs/[org]/people.astro": 5,
+  "orgs/[org]/settings.astro": 7,
   "orgs/[org]/teams/index.astro": 4,
   "orgs/index.astro": 3,
   "pulls.astro": 3,

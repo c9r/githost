@@ -1124,6 +1124,49 @@ try {
     expect(bad.status === 200 && bad.html.includes("didn"), `unknown login: ${bad.status} ${bad.location ?? ""}`);
   });
 
+  await check("org settings (owners only): base role, add a member, make owner, remove via Confirm; a team: create, add a member, grant a repository; axe-clean", async () => {
+    const page = "/orgs/guild/settings";
+    expect((await b.get("/guild")).html.includes(`href="${page}"`), "no Settings tab for guild's owner");
+    const ob = browser();
+    await ob.post("/signin", { name: "builder", token: builder.token });
+    expect(!(await ob.get("/guild")).html.includes(`href="${page}"`), "an outsider sees guild's Settings tab");
+    expect((await ob.get(page)).status === 404, "an outsider opens guild's settings");
+    const r = await b.get(page);
+    expect(r.status === 200 && r.html.includes("Base role"), `${page}: ${r.status}`);
+    let v = await audit(page, r.html);
+    expect(v.length === 0, v.join("\n    "));
+    const ok = (x, what) => expect(x.status === 303 && x.location.includes("done="), `${what}: ${x.status} ${x.location}`);
+    ok(await b.post(page, { action: "base", role: "read" }), "base role");
+    expect(/<option value="read" selected/.test((await b.get(page)).html), "the base role isn't read");
+    ok(await b.post(page, { action: "member", login: "critic", role: "member" }), "add critic");
+    ok(await b.post(page, { action: "member", login: "critic", role: "owner" }), "make critic an owner");
+    const people = (await b.get(page)).html.split('id="people-h"')[1]?.split('id="teams-h"')[0] ?? "";
+    const critic = people.split("<li").find((l) => l.includes(">critic<")) ?? "";
+    expect(critic.includes(">owner<") && critic.includes("Make member"), "critic isn't listed as an owner");
+    expect((await b.get(`${page}?confirm=remove-member&login=critic`)).html.includes("Yes, remove them"), "no confirmation");
+    ok(await b.post(page, { action: "remove-member", login: "critic" }), "remove critic");
+    expect(!((await b.get(page)).html.split('id="people-h"')[1]?.split('id="teams-h"')[0] ?? "").includes(">critic<"), "critic is still a member");
+    const t = await b.post(page, { action: "team", name: "reviewers" });
+    ok(t, "create a team");
+    expect(t.location.includes("team=reviewers"), `not taken to the team: ${t.location}`);
+    const tp = `${page}?team=reviewers`;
+    ok(await b.post(tp, { action: "team-member", login: "ada-bot" }), "add ada-bot to the team");
+    const team = await b.get(tp);
+    expect((team.html.split('id="team-h"')[1] ?? "").includes(">ada-bot<"), "ada-bot isn't on the team");
+    v = await audit(tp, team.html);
+    expect(v.length === 0, v.join("\n    "));
+    const made = await b.post("/new", { owner: "guild", name: "g-repo", visibility: "private" });
+    expect(made.status === 303 && made.location === "/guild/g-repo", `create guild/g-repo: ${made.status} ${made.location}`);
+    ok(await b.post(tp, { action: "team-repo", repo: "g-repo", permission: "push" }), "grant g-repo");
+    const access = await b.get("/guild/g-repo/settings/access");
+    expect((access.html.split('id="teams-h"')[1] ?? "").includes("reviewers"), "g-repo's Access doesn't list reviewers");
+    expect((await b.get(`${tp}&confirm=remove-team-member&login=ada-bot`)).html.includes("Yes, remove them"), "no team-member confirmation");
+    ok(await b.post(tp, { action: "remove-team-member", login: "ada-bot" }), "remove ada-bot from the team");
+    expect((await b.get(`${tp}&confirm=delete-team`)).html.includes("Yes, delete the team"), "no team deletion confirmation");
+    ok(await b.post(tp, { action: "delete-team" }), "delete the team");
+    expect(!(await b.get(page)).html.includes("team=reviewers"), "the team is still listed");
+  });
+
   await check("feeds say \"created\" for a new ref, never a zero oid", async () => {
     for (const path of ["/activity", "/repos", "/acceptance/atlas/log", "/agents/builder"]) {
       const r = await b.get(path);
