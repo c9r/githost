@@ -5,7 +5,7 @@ import type { IndexedReview, RepoSummaryRow } from "./events/index-do";
 import { ZERO_ID } from "./wire";
 import { deletePacks, repackPlan } from "./packstore";
 import { engineFetch } from "./budget";
-import { ciAlarm, ciOp, forgetSchema } from "./ci/store";
+import { ciAlarm, ciOp, forgetSchema, jobLive } from "./ci/store";
 import { migrateCollab } from "./issues/schema";
 import * as issues from "./issues/store";
 import { type Result, StoreError } from "./issues/store";
@@ -336,8 +336,11 @@ export class Repo extends DurableObject<Env> {
   }
 
   /** The access table as `login` needs it for can() (null: no such repository). */
-  policy(login: string | null): RepoPolicyPart | null {
-    return policyFor(this.sql, login);
+  /** authorize()'s call. With `job` (a job token): also whether that job is still running here. */
+  policy(login: string | null, job?: { run: number; job: number; att: number }): RepoPolicyPart | null {
+    const p = policyFor(this.sql, login);
+    if (p && job) p.jobLive = jobLive(this.sql, job.run, job.job, job.att);
+    return p;
   }
 
   accessInfo(): AccessInfo | null {

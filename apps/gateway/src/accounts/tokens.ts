@@ -6,19 +6,23 @@
 export type TokenKind = "p" | "s";
 
 const SECRET = 43;
-const FORMAT = /^gh([ps])_([A-Za-z0-9_-]{43})(.+)$/;
+const FORMAT = /^gh([po])_([A-Za-z0-9_-]{43})(.+)$/;
+
+// Sessions are `gho_` (GitHub's prefix for OAuth user tokens); `ghs_` is a job's GITHUB_TOKEN
+// (auth/jobtoken.ts), as on GitHub. The stored kind stays "s".
+const PREFIX: Record<TokenKind, string> = { p: "ghp_", s: "gho_" };
 
 export function mintToken(kind: TokenKind, login: string): string {
   const b = crypto.getRandomValues(new Uint8Array(32));
   const secret = btoa(String.fromCharCode(...b)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
   if (secret.length !== SECRET) throw new Error("token length");
-  return `gh${kind}_${secret}${login}`;
+  return `${PREFIX[kind]}${secret}${login}`;
 }
 
 /** The kind and login a token names, or null if it isn't one of ours. */
 export function parseToken(token: string): { kind: TokenKind; login: string } | null {
   const m = FORMAT.exec(token);
-  return m ? { kind: m[1] as TokenKind, login: m[3] } : null;
+  return m ? { kind: m[1] === "o" ? "s" : "p", login: m[3] } : null;
 }
 
 /** Most a token may live: a year. People's default: 90 days. */

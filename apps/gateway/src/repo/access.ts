@@ -27,7 +27,10 @@ export interface AccessInfo extends RepoMeta {
 }
 
 /** Policy without the owner's part (base role, Bot owner), which authorize() adds. */
-export type RepoPolicyPart = Omit<RepoPolicy, "baseRole" | "botOwner">;
+export type RepoPolicyPart = Omit<RepoPolicy, "baseRole" | "botOwner"> & {
+  /** Asked with a job (a job token): whether that job is still running here. */
+  jobLive?: boolean;
+};
 
 export const ACCESS_SCHEMA = `
   CREATE TABLE IF NOT EXISTS access_meta (

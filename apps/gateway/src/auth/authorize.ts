@@ -10,6 +10,7 @@ import type { Kind, Principal } from "../registry";
 import type { Action, Role } from "./actions";
 import { can, type Decision, type RepoPolicy, roleOf, type Subject } from "./can";
 import { type Credential, credential } from "./credentials";
+import { JOB_ACTOR, type JobClaims, verifyJobToken } from "./jobtoken";
 
 export { ACCEPTANCE_ORG };
 
@@ -66,13 +67,38 @@ interface Pending {
   cred: Credential | null | "invalid";
   claimed: { login: string; token: string } | null;
   verified: Promise<Verified | null> | null;
+  /** A job token's claims (checked here, no call), or null if it doesn't verify. */
+  job: Promise<JobClaims | null> | null;
 }
 
 function start(env: Env, req: Request): Pending {
   const cred = credential(req, env);
   const claimed = cred && cred !== "invalid" ? claim(cred) : null;
   const verified = claimed ? sha256Hex(claimed.token).then((h) => accountStub(env, claimed.login).verify(h)) : null;
-  return { cred, claimed, verified };
+  const job = cred && cred !== "invalid" && cred.kind === "job" ? verifyJobToken(env, cred.token) : null;
+  return { cred, claimed, verified, job };
+}
+
+/** A live job token on its repository: github-actions, write capped by the token's permissions. */
+function jobAuth(c: JobClaims): Authenticated {
+  return {
+    subject: {
+      id: 0,
+      login: JOB_ACTOR,
+      type: "Bot",
+      siteAdmin: false,
+      owner: null,
+      orgs: {},
+      token: { id: `job:${c.run}:${c.job}:${c.att}`, permissions: c.perms, repositories: "all", expiresAt: c.exp, refs: null },
+      job: { repoKey: c.r },
+    },
+    account: null,
+    badCredentials: false,
+    viaCookie: false,
+    session: null,
+    actor: { name: JOB_ACTOR, kind: "agent" },
+    principal: { name: JOB_ACTOR, kind: "agent", admin: false },
+  };
 }
 
 function finish(p: Pending, v: Verified | null): Authenticated {
@@ -96,7 +122,11 @@ function finish(p: Pending, v: Verified | null): Authenticated {
   };
 }
 
-/** Who is asking: one Account DO call (none for the admin token or anonymous). */
+/**
+ * Who is asking: one Account DO call (none for the admin token or anonymous). Job tokens are
+ * refused here (401): they act only on their repository, through authorize(), which checks
+ * that the job is still running.
+ */
 export async function authenticate(env: Env, req: Request): Promise<Authenticated> {
   const p = start(env, req);
   return finish(p, p.verified ? await p.verified : null);
@@ -114,6 +144,7 @@ export async function authorize(env: Env, req: Request, repo: RepoName): Promise
  */
 export async function authorizeAll(env: Env, req: Request, repos: RepoName[]): Promise<Authorized[]> {
   const p = start(env, req);
+  if (p.job) return authorizeJob(env, p, repos);
   const login = p.claimed?.login ?? null;
   // The claimed login loads the caller's rows in parallel with verifying it; if the credential
   // doesn't verify, they're discarded.
@@ -132,6 +163,27 @@ export async function authorizeAll(env: Env, req: Request, repos: RepoName[]): P
       ? { ...part, baseRole: part.ownerType === "Organization" ? (owner?.baseRole ?? null) : null, botOwner: owner?.botOwner ?? null }
       : null;
     if (v && owner?.membership) auth.subject.orgs = { [owner.login]: owner.membership };
+    const subject = auth.subject;
+    return { ...auth, policy, can: (action, ref) => decide(subject, policy, action, ref), role: () => (policy ? roleOf(subject, policy) : null) };
+  });
+}
+
+/**
+ * A job token: its claims are checked with no call; then one Repo DO call per repository (the
+ * policy, and whether the job is running there). No Account DO calls: a job's role comes from
+ * the token, not from accounts. On its own repository a finished job's token is refused (401);
+ * on any other repository it has no role (404, or 401 where the caller would be anonymous).
+ */
+async function authorizeJob(env: Env, p: Pending, repos: RepoName[]): Promise<Authorized[]> {
+  const c = await p.job;
+  const parts = c
+    ? await Promise.all(repos.map((r) => repoStub(env, r.full).policy(JOB_ACTOR, { run: c.run, job: c.job, att: c.att })))
+    : repos.map(() => null);
+  return repos.map((_, i) => {
+    const part = parts[i];
+    const own = !!c && !!part && `r${part.id}` === c.r;
+    const auth = c && (!own || part!.jobLive) ? jobAuth(c) : finish(p, null);
+    const policy: RepoPolicy | null = part ? { ...part, baseRole: null, botOwner: null } : null;
     const subject = auth.subject;
     return { ...auth, policy, can: (action, ref) => decide(subject, policy, action, ref), role: () => (policy ? roleOf(subject, policy) : null) };
   });

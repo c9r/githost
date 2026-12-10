@@ -1,5 +1,6 @@
 // The ways in (MODEL.md §3): Bearer, `token`, HTTP Basic, and the session cookie.
 import { type Env, timingSafeEqual } from "../env";
+import { isJobToken } from "./jobtoken";
 
 export const SESSION_COOKIE = "githost_session";
 
@@ -11,7 +12,9 @@ export type Credential =
   /** `Authorization: Bearer <t>` or `Authorization: token <t>`. */
   | { kind: "bearer"; token: string }
   /** The session cookie (subject to CSRF checks on writes). */
-  | { kind: "cookie"; token: string };
+  | { kind: "cookie"; token: string }
+  /** A job's GITHUB_TOKEN (`ghs_`, auth/jobtoken.ts): Bearer, `token`, or Basic with any username. */
+  | { kind: "job"; token: string };
 
 export function cookie(req: Request, name: string): string | null {
   for (const part of (req.headers.get("cookie") ?? "").split(";")) {
@@ -27,7 +30,7 @@ export function credential(req: Request, env: Env): Credential | null | "invalid
   const bearer = /^(?:Bearer|token) (.+)$/i.exec(h)?.[1]?.trim();
   if (bearer) {
     if (env.ACCEPTANCE_TOKEN && timingSafeEqual(bearer, env.ACCEPTANCE_TOKEN)) return { kind: "admin" };
-    return { kind: "bearer", token: bearer };
+    return isJobToken(bearer) ? { kind: "job", token: bearer } : { kind: "bearer", token: bearer };
   }
   const basic = /^Basic (.+)$/i.exec(h)?.[1];
   if (basic) {
@@ -39,7 +42,10 @@ export function credential(req: Request, env: Env): Credential | null | "invalid
     }
     const i = d.indexOf(":");
     if (i < 0) return "invalid";
-    return { kind: "basic", login: d.slice(0, i), token: d.slice(i + 1) };
+    const password = d.slice(i + 1);
+    // git sends `x-access-token:<ghs_…>`, as on GitHub: the username is ignored for job tokens.
+    if (isJobToken(password)) return { kind: "job", token: password };
+    return { kind: "basic", login: d.slice(0, i), token: password };
   }
   if (h) return "invalid";
   const c = cookie(req, SESSION_COOKIE);
