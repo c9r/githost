@@ -935,3 +935,43 @@ jobs:
     drop(s);
     std::fs::remove_dir_all(&root).ok();
 }
+
+#[test]
+fn vars_and_hash_files() {
+    let root = tmp("vars");
+    let repos = root.join("repos");
+    let fake = Fake::start(&repos);
+    // vars in the matrix (before registration), in env and in steps; not masked. hashFiles over
+    // the checked-out workspace, against the value computed here the way GitHub does.
+    let wf = r#"on: push
+jobs:
+  build:
+    runs-on: x
+    strategy:
+      matrix:
+        target: ${{ fromJSON(vars.TARGETS) }}
+    env:
+      GREETING: ${{ vars.GREETING }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: echo "target=${{ matrix.target }} greet=$GREETING missing=[${{ vars.NOPE }}]"
+      - run: echo "lock=${{ hashFiles('**/*.lock') }} none=[${{ hashFiles('*.nope') }}]"
+"#;
+    let sha = commit(&repos, "acme/vars", &[(".github/workflows/v.yml", wf), ("Cargo.lock", "cargo"), ("sub/yarn.lock", "yarn"), ("README", "x")]);
+    let sh = shared(&fake, &root.join("data"));
+    let mut d = push("acme/vars", &sha, None);
+    d.vars = [("GREETING".to_string(), "hello".to_string()), ("TARGETS".to_string(), r#"["a","b"]"#.to_string())].into_iter().collect();
+    dispatch::handle(&sh, d);
+    use sha2::{Digest, Sha256};
+    let mut h = Sha256::new();
+    h.update(Sha256::digest(b"cargo")); // Cargo.lock sorts before sub/yarn.lock
+    h.update(Sha256::digest(b"yarn"));
+    let want: String = h.finalize().iter().map(|b| format!("{b:02x}")).collect();
+    for t in ["a", "b"] {
+        let l = fake.log(&format!("build ({t})"));
+        assert_eq!(fake.conclusion(&format!("build ({t})")), "success", "{l}");
+        assert!(l.contains(&format!("target={t} greet=hello missing=[]")), "{l}");
+        assert!(l.contains(&format!("lock={want} none=[]")), "{l}");
+    }
+    std::fs::remove_dir_all(&root).ok();
+}
