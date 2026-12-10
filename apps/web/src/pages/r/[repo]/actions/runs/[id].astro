@@ -1,0 +1,164 @@
+---
+// A workflow run: its state, what started it, its jobs as a graph of stages (a job waits for
+// the jobs it `needs`), and for writers re-run / re-run failed / cancel. Earlier attempts with
+// ?attempt=<n>. Three API calls (the repository for the caller's role, the run, its jobs), plus
+// one to act.
+import Box from "../../../../../components/Box.astro";
+import Button from "../../../../../components/Button.astro";
+import Flash from "../../../../../components/Flash.astro";
+import Oid from "../../../../../components/Oid.astro";
+import PageHeader from "../../../../../components/PageHeader.astro";
+import Ref from "../../../../../components/Ref.astro";
+import StateLabel from "../../../../../components/StateLabel.astro";
+import Time from "../../../../../components/Time.astro";
+import Who from "../../../../../components/Who.astro";
+import Layout from "../../../../../layouts/Layout.astro";
+import { ApiError, type CiJob } from "../../../../../lib/api";
+import { actionsPath, ciApiPath, ciState, ciWord, commitPath, jobPath, ms, runPath, span } from "../../../../../lib/format";
+import { flash, load } from "../../../../../lib/page";
+
+const name = Astro.params.repo!;
+const id = Astro.params.id!;
+const { api, me } = Astro.locals;
+const here = runPath(name, id);
+
+if (Astro.request.method === "POST") {
+  const form = await Astro.request.formData();
+  const action = String(form.get("action") ?? "");
+  let done = "";
+  try {
+    if (action === "rerun") (await api.ci.rerun(name, id), (done = "Re-running every job. A new attempt has started."));
+    else if (action === "rerun-failed") (await api.ci.rerunFailed(name, id), (done = "Re-running the failed jobs and the jobs that need them."));
+    else if (action === "cancel") (await api.ci.cancel(name, id), (done = "Cancelling. Running jobs stop within a few seconds."));
+    else throw new ApiError(400, "Unknown action.");
+  } catch (e) {
+    if (!(e instanceof ApiError) || (e.status >= 500 && e.status !== 503)) throw e;
+    const msg = e.status === 403 ? `You aren't allowed to do that here (${e.message}).` : e.message;
+    return Astro.redirect(`${here}?${new URLSearchParams({ failed: msg })}`, 303);
+  }
+  return Astro.redirect(`${here}?${new URLSearchParams({ done })}`, 303);
+}
+
+const attemptQ = Number(Astro.url.searchParams.get("attempt")) || undefined;
+const data = await load(Astro, () => Promise.all([api.repo(name), api.ci.run(name, id)]));
+if (data instanceof Response) return data;
+const [repo, run] = data;
+const attempt = attemptQ && attemptQ >= 1 && attemptQ < run.run_attempt ? attemptQ : undefined;
+const jobsRes = await load(Astro, () => api.ci.jobs(name, id, attempt));
+if (jobsRes instanceof Response) return jobsRes;
+const jobs = jobsRes.jobs;
+const note = flash(Astro.url);
+
+const st = ciState(run.status, run.conclusion);
+const writer = !!me && (me.admin || repo.role === "writer" || repo.role === "admin");
+const live = run.status !== "completed";
+const failed = jobs.some((j) => j.conclusion === "failure" || j.conclusion === "cancelled" || j.conclusion === "timed_out");
+
+// Stages: a job's stage is one past the latest stage of the jobs it needs.
+const byKey = new Map<string, CiJob[]>();
+for (const j of jobs) if (j.key) byKey.set(j.key, [...(byKey.get(j.key) ?? []), j]);
+const depth = new Map<number, number>();
+function stage(j: CiJob, seen = new Set<number>()): number {
+  if (depth.has(j.id)) return depth.get(j.id)!;
+  if (seen.has(j.id)) return 0;
+  seen.add(j.id);
+  let d = 0;
+  for (const n of j.needs) for (const dep of byKey.get(n) ?? []) d = Math.max(d, stage(dep, seen) + 1);
+  depth.set(j.id, d);
+  return d;
+}
+const stages: CiJob[][] = [];
+for (const j of jobs) (stages[stage(j)] ??= []).push(j);
+const started = ms(run.run_started_at);
+---
+<Layout title={`${run.name} #${run.run_number} · Actions · ${name}`} repo={{ name, tab: "actions" }}>
+  <div class="stack-lg">
+    <div class="stack">
+      {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
+      <PageHeader title={`${run.name} #${run.run_number}`}>
+        <StateLabel kind="run" slot="status" state={st} label={ciWord(st)} />
+        <Fragment slot="actions">
+          {writer && !attempt && (
+            <div class="row run-actions">
+              {live ? (
+                <form method="post" action={here}><input type="hidden" name="action" value="cancel" /><Button type="submit" variant="outline-danger" icon="stop" disabled={run.cancel_requested}>{run.cancel_requested ? "Cancelling…" : "Cancel run"}</Button></form>
+              ) : (
+                <>
+                  {failed && <form method="post" action={here}><input type="hidden" name="action" value="rerun-failed" /><Button type="submit" icon="history">Re-run failed jobs</Button></form>}
+                  <form method="post" action={here}><input type="hidden" name="action" value="rerun" /><Button type="submit" variant={failed ? "default" : "primary"} icon="history">Re-run all jobs</Button></form>
+                </>
+              )}
+            </div>
+          )}
+        </Fragment>
+        <Fragment slot="description"><a href={actionsPath(name, { workflow: run.workflow_id })}>{run.path}</a></Fragment>
+      </PageHeader>
+      {attempt && <Flash variant="attention" title="An earlier attempt.">You are looking at attempt {attempt} of {run.run_attempt}. <a href={here}>See the latest attempt</a>.</Flash>}
+      <dl class="facts panel panel-pad">
+        <dt>Triggered by</dt><dd><span class="row"><Who name={run.triggering_actor.login} kind={run.triggering_actor.type} /> <span class="muted">on {run.event}</span>{started && <span class="muted"><Time at={started} /></span>}</span></dd>
+        <dt>Branch</dt><dd><Ref name={run.head_branch} href={actionsPath(name, { branch: run.head_branch })} max={0} /></dd>
+        <dt>Commit</dt><dd><Oid oid={run.head_sha} href={commitPath(name, run.head_sha)} /></dd>
+        <dt>{live ? "Running for" : "Took"}</dt><dd>{span(run.run_started_at, live ? null : run.updated_at) || "not started"}</dd>
+        <dt>Attempt</dt><dd>{attempt ?? run.run_attempt}{run.run_attempt > 1 && <span class="muted"> of {run.run_attempt}: {Array.from({ length: run.run_attempt }, (_, i) => i + 1).map((n, i) => <>{i > 0 && ", "}{n === (attempt ?? run.run_attempt) ? <span aria-current="page">#{n}</span> : <a href={n === run.run_attempt ? here : runPath(name, id, n)}>#{n}</a>}</>)}</span>}</dd>
+        {!live && <><dt>Logs</dt><dd><a href={`${ciApiPath(name)}/actions/runs/${run.id}/logs`} download>Download all logs (ZIP)</a></dd></>}
+      </dl>
+      {live && <p class="small muted">This run is still going. <a href={here}>Reload</a> to see its jobs move on.</p>}
+    </div>
+    <section aria-labelledby="jobs-h" class="stack">
+      <h2 id="jobs-h">Jobs</h2>
+      {jobs.length === 0 ? <p class="empty">No jobs yet: the runner is reading the workflow.</p> : (
+        <ol class="stages">
+          {stages.map((group, i) => (
+            <li class="stage">
+              <h3 class="stage-title small muted">{i === 0 ? "Start" : `Then (stage ${i + 1})`}</h3>
+              <ul class="stage-jobs">
+                {group.map((j) => {
+                  const js = ciState(j.status, j.conclusion);
+                  return (
+                    <li class="job-card">
+                      <StateLabel kind="run" state={js} label={ciWord(js)} size="sm" />
+                      <a class="job-name" href={jobPath(name, j.id)}>{j.name}</a>
+                      <span class="small muted">{j.status === "queued" ? "waiting" : j.conclusion === "skipped" ? "" : span(j.started_at, j.completed_at)}</span>
+                      {j.needs.length > 0 && <span class="small muted needs">needs {j.needs.join(", ")}</span>}
+                    </li>
+                  );
+                })}
+              </ul>
+            </li>
+          ))}
+        </ol>
+      )}
+    </section>
+  </div>
+</Layout>
+<style>
+  .run-actions form { display: inline; }
+  .stages {
+    list-style: none;
+    margin-bottom: 0;
+    padding: 0;
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(12rem, 16rem);
+    gap: var(--space-5);
+    overflow-x: auto;
+    padding-bottom: var(--space-2);
+  }
+  @media (max-width: 47.99rem) {
+    .stages { grid-auto-flow: row; grid-auto-columns: auto; }
+  }
+  .stage-title { margin: 0 0 var(--space-2); font-weight: var(--fw-semibold); }
+  .stage-jobs { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); }
+  .job-card {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-1) var(--space-2);
+    padding: var(--space-2) var(--space-3);
+    background: var(--bg-canvas);
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-md);
+  }
+  .job-name { font-weight: var(--fw-semibold); overflow-wrap: anywhere; flex: 1 1 8rem; }
+  .needs { flex-basis: 100%; }
+</style>
