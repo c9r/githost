@@ -158,7 +158,7 @@ describe("memberships, team repositories, deletion", () => {
     const id = (await stub.policy(null))!.id;
     const keepId = (await repoStub(env as never, "acc-powner/keep").policy(null))!.id;
     const R2 = (env as unknown as { PACKS: R2Bucket }).PACKS;
-    const mine = [packKey(`r${id}/1-test.pack`), `search/r${id}/seg-1.seg`, `ci/r${id}/logs/1`, `tmp/imports/r${id}/u`];
+    const mine = [packKey(`r${id}/1-test.pack`), `search/r${id}/seg-1.seg`, `ci/r${id}/logs/1`, `ci/live/r${id}/3/1`, `tmp/imports/r${id}/u`];
     const theirs = [packKey(`r${keepId}/1-test.pack`), `search/r${keepId}/seg-1.seg`];
     for (const k of [...mine, ...theirs]) await R2.put(k, "x");
     expect((await call("DELETE", "/api/repos/acc-powner%2Fpacks", undefined, owner.auth)).status).toBe(204);
