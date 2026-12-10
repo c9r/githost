@@ -669,6 +669,12 @@ it's made.
 Commits base..head, oldest first (at most 250), as GitHub's commit objects; changed files
 `{"filename", "status", "additions", "deletions", "changes", "patch"?, "previous_filename"?,
 "blob_url", "raw_url", "contents_url"}`. Paged.
+A commit's `author` and `committer` (beside `commit.author`/`commit.committer`) are the accounts
+its emails name, as on GitHub, here and in the code API's commits and compare: a noreply address
+of this host, `<id>+<login>@users.noreply.<host>` (the id must be the account's) or
+`<login>@users.noreply.<host>`, or `<login>@githost`, which githost writes for merges, squashes and
+suggestions. Any other email gives `null` (accounts keep no emails). For display only: a commit
+can carry any email.
 
 #### `GET|PUT /api/repos/:repo/pulls/:number/merge`
 GET: 204 if merged, else 404. PUT `{"merge_method"?: "merge"|"squash"|"rebase",
