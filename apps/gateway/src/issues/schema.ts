@@ -94,6 +94,15 @@ const TABLES = `
     kind TEXT NOT NULL,
     PRIMARY KEY (pull, login)
   );
+  -- In a fork: its branches' pull requests into other repositories of the network, so a push
+  -- to the branch re-syncs them (pulls/forks.ts).
+  CREATE TABLE IF NOT EXISTS outgoing_pulls (
+    ref TEXT NOT NULL,
+    base TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    PRIMARY KEY (base, number)
+  );
+  CREATE INDEX IF NOT EXISTS outgoing_pulls_ref ON outgoing_pulls(ref);
 `;
 
 const COLUMNS = [
@@ -105,6 +114,14 @@ const COLUMNS = [
   "ALTER TABLE reviews ADD COLUMN waiting_on TEXT",
   // The head's checks as JSON (pulls/checks.ts HeadChecks); kept current with waiting_on.
   "ALTER TABLE reviews ADD COLUMN checks TEXT",
+  // A pull request from a fork: the fork (owner/name) and its storage key; head_ref is its branch.
+  "ALTER TABLE reviews ADD COLUMN head_repo TEXT",
+  "ALTER TABLE reviews ADD COLUMN head_key TEXT",
+  // When the fork was deleted (its head stays here, at refs/pull/<n>/head; head.repo is null).
+  "ALTER TABLE reviews ADD COLUMN head_gone INTEGER",
+  // In a fork: the base's storage key (r<id>), so a base deleted and made again under its name
+  // is never taken for the one the pull request is in.
+  "ALTER TABLE outgoing_pulls ADD COLUMN base_key TEXT NOT NULL DEFAULT ''",
   // Review comments (comments with a path).
   "ALTER TABLE comments ADD COLUMN side TEXT",
   "ALTER TABLE comments ADD COLUMN start_line INTEGER",
@@ -132,6 +149,7 @@ const COLUMNS = [
 const INDEXES = `
   CREATE INDEX IF NOT EXISTS reviews_head_ref ON reviews(head_ref) WHERE head_ref IS NOT NULL;
   CREATE INDEX IF NOT EXISTS reviews_head ON reviews(head);
+  CREATE INDEX IF NOT EXISTS reviews_head_repo ON reviews(head_repo) WHERE head_key IS NOT NULL;
   CREATE INDEX IF NOT EXISTS comments_review ON comments(review, id);
   CREATE INDEX IF NOT EXISTS verdicts_review ON verdicts(review, id);
 `;

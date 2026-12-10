@@ -676,8 +676,35 @@ earlier approvals (**re-review on push**).
 #### `GET /api/repos/:repo/pulls?state=open|closed|all&head=<branch>&base=<branch>&sort=created|updated|popularity|long-running&direction=desc|asc`
 
 #### `POST /api/repos/:repo/pulls`
-`{"title", "head": branch|"owner:branch", "base": branch, "body"?, "draft"?}` → `201 pull`.
-Both branches must exist and differ; one open pull request per (head, base) (422 otherwise).
+`{"title", "head": branch|"owner:branch", "base": branch, "body"?, "draft"?, "head_repo"?:
+"owner/name"}` → `201 pull`. Both branches must exist and differ; one open pull request per
+(head, base) (422 otherwise).
+
+**From a fork.** `"head": "<owner>:<branch>"`, where `<owner>` isn't this repository's owner,
+names that owner's fork of the same name. `"head_repo": "<owner>/<name>"` names any fork in
+this repository's fork network. You need read access to the fork (`422` if it doesn't exist,
+you can't read it, it isn't in the network, or it lacks the branch). The fork's commits are
+copied into this repository when the pull request opens (the engine's adopt, one call), so
+`refs/pull/<n>/head`, diffs, reviews and the merge all work here alone, and this repository
+never depends on the fork's storage. The response's `head` has `"label": "<owner>:<branch>"`,
+`"user"` the fork's owner, and `"repo": {"full_name", "fork": true, …}`, and so does the
+`pull_request` event payload (`head.repo`). A push to the fork's branch re-syncs the pull
+request within seconds: the fork's `push` event names the branch's pull requests
+(`outgoing_pulls`, at most 3), platform's events router hands it to collab's queue, the new
+commits are adopted, and the pull request gets a new revision attributed to the pusher
+(`pull_request.synchronize`).
+Approvals of the old head are dismissed. A closed or merged pull request no longer follows its
+fork. Suggestions can't be applied to a fork's branch from here (`422`): apply them in the fork.
+Deleting the fork leaves its open pull requests here with their head (`refs/pull/<n>/head`,
+diffs and the merge still work) and `"head": {"repo": null, …}`, GitHub's "unknown
+repository", with a `head_ref_deleted` timeline event attributed to whoever deleted it; a
+repository made later under the fork's name is not their head (repositories are compared by id,
+never by name). Deleting this repository stops its forks' branches following it. The
+`repository deleted` event's `fork_links` (`outgoing_pulls`, `incoming_forks`, at most 5 each,
+and `truncated`) makes both prompt; past those, `GET …/pulls/:number` finds the fork gone when
+read (the timeline event's actor is then `admin`; lists show it from then on), and a fork's
+branch stops following a deleted base at its next push.
+Opening one costs at most 13 subrequests; a re-sync, one queue invocation of at most 13.
 
 #### `GET /api/repos/:repo/pulls/:number`
 **Pull**: GitHub's pull request: `{"id", "number", "state", "locked", "title", "body",

@@ -43,6 +43,10 @@ export function collabWants(b: QueueBody): boolean {
   }
   // A pull request's head (or its being reopened) is new: its code owners (pulls/owners.ts).
   if (b.type === "pull_request") return b.action === "opened" || b.action === "synchronize" || b.action === "reopened";
+  if (b.type === "repository" && b.action === "deleted") {
+    const l = (b.payload as { fork_links?: { outgoing_pulls?: unknown[]; incoming_forks?: unknown[] } }).fork_links;
+    return (l?.outgoing_pulls?.length ?? 0) + (l?.incoming_forks?.length ?? 0) > 0;
+  }
   return b.type === "collab.cross_reference_out" && b.repo.visibility === "public";
 }
 

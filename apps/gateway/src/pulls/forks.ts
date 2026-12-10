@@ -1,0 +1,106 @@
+// Pull requests from forks. The base never borrows the fork's packs: opening one adopts what the
+// fork's branch has that the base lacks into the base (forks/adopt.ts, one engine call), so
+// `refs/pull/<n>/head`, merging and the engine's diff all work on the base alone. The fork keeps
+// `outgoing_pulls` (branch → base#n); a push to that branch names them in its `push` event, the
+// events router hands that event to the `collab` queue, and its consumer (pulls/consumer.ts)
+// adopts the new objects here and gives each pull request a new revision
+// (pull_request.synchronize, approvals dismissed). Deleting either side ends the link: the
+// `repository deleted` event names the other side (forkLinks in repo.ts) and the consumer marks
+// the base's pull requests "unknown repository" or drops the fork's outgoing_pulls rows
+// (forkDeleted below). Every step is a fixed number of subrequests.
+import { adopt } from "../forks/adopt";
+import type { Env } from "../env";
+import { repoStub } from "../env";
+import type { Kind } from "../registry";
+import type { RepoEvent } from "../events/emit";
+import { parseRepo, storageKey } from "../accounts/names";
+
+/** Handles (`name` for acceptance repositories, else `owner/name`) name Repo DOs by full name. */
+const stubOf = (env: Env, handle: string) => repoStub(env, parseRepo(handle)?.full ?? handle);
+
+/** A fork push, as the push event (MODEL.md §5) carries it to collab's consumer. */
+export interface ForkPush {
+  /** The fork's handle; `pulls[].base` are handles too. */
+  fork: string;
+  ref: string;
+  head: string;
+  agent: string;
+  agentKind: Kind;
+  pulls: { base: string; base_key: string; number: number }[];
+}
+
+/**
+ * Pull requests one fork branch keeps in step (the push event lists at most these). Re-syncing
+ * costs the fork's state (1) once, then 3 per pull request (base, engine, base): 3 keep one
+ * consumer invocation at 14 subrequests even when the push also moved the default branch.
+ */
+export const FORK_PULLS_FOLLOWED = 3;
+
+/**
+ * Links one `repository deleted` event names, per side (outgoing pull requests of a deleted fork,
+ * forks into a deleted base): one subrequest each, so at most 2 × 5 = 10 per invocation. The
+ * list only makes it prompt: past it (`truncated`), a deleted fork's pull request finds its fork
+ * gone when read (GET …/pulls/:n), and a fork's rows for a deleted base go the first time a push
+ * re-syncs them (syncForkPulls). Repositories are compared by storage key (r<id>), never by
+ * name: a name can be made again at once.
+ */
+export const FORK_LINKS_ON_DELETE = 5;
+
+/** The `fork_links` of a `repository deleted` payload (repo.ts forkLinks). */
+export interface ForkLinks {
+  outgoing_pulls: { base: string; base_key: string; number: number }[];
+  incoming_forks: { repo: string; key: string }[];
+  truncated: boolean;
+}
+
+/** A repository was deleted: end its fork links on the other side (see FORK_LINKS_ON_DELETE). */
+export async function forkDeleted(env: Env, e: RepoEvent): Promise<void> {
+  const l = (e.payload as { fork_links?: ForkLinks }).fork_links;
+  if (!l) return;
+  const gone = storageKey(e.repo.id);
+  const a = { name: e.actor.login, kind: e.actor.kind as Kind };
+  for (const o of l.outgoing_pulls.slice(0, FORK_LINKS_ON_DELETE)) {
+    const r = await stubOf(env, o.base).collab({ ...a, repo: o.base }, { op: "forkGone", n: o.number, headKey: gone });
+    if ("error" in r) console.error(`fork deleted: ${o.base}#${o.number}: ${r.error}`);
+  }
+  for (const f of l.incoming_forks.slice(0, FORK_LINKS_ON_DELETE)) await stubOf(env, f.repo).unlinkBase(gone);
+}
+
+/** The push event (RepoEvent) as a ForkPush, or null if it names no outgoing pull requests. */
+export function forkPushOf(e: RepoEvent): ForkPush | null {
+  const p = e.payload as { ref?: string; after?: string; outgoing_pulls?: { base: string; base_key: string; number: number }[] };
+  if (e.type !== "push" || !p.ref || !p.after || !p.outgoing_pulls?.length) return null;
+  const fork = parseRepo(e.repo.full_name)?.handle ?? e.repo.full_name;
+  return { fork, ref: p.ref, head: p.after, agent: e.actor.login, agentKind: e.actor.kind as Kind, pulls: p.outgoing_pulls };
+}
+
+/**
+ * Re-sync the pull requests a fork push moved: the fork's state (1, once), then each: the base's
+ * view of the pull request and its packs (1), adopt (1), the new revision (1).
+ */
+export async function syncForkPulls(env: Env, m: ForkPush): Promise<void> {
+  const fork = stubOf(env, m.fork);
+  const fs = await fork.state();
+  if (fs.refs.find((r) => r.name === m.ref)?.oid !== m.head) return; // moved again: a later push carries it
+  for (const p of m.pulls.slice(0, FORK_PULLS_FOLLOWED)) {
+    const base = stubOf(env, p.base);
+    const info = await base.forkPullInfo(p.number);
+    // The base was deleted (or made again under its name): drop the fork's rows for it (1 more).
+    if (!info || info.key !== p.base_key) {
+      await fork.unlinkBase(p.base_key);
+      continue;
+    }
+    if (!info.open || info.headRepo?.toLowerCase() !== m.fork.toLowerCase() || info.head === m.head) continue;
+    const a = await adopt(env, {
+      target: info.key,
+      targetPacks: info.packs,
+      source: fs.key ?? "",
+      sourcePacks: fs.packs,
+      head: m.head,
+      have: info.have,
+      agent: m.agent,
+    });
+    const r = await base.syncForkPull({ repo: p.base, name: m.agent, kind: m.agentKind }, p.number, m.fork, m.head, a.pack);
+    if ("error" in r) console.error(`fork pull ${p.base}#${p.number}: ${r.error}`);
+  }
+}
