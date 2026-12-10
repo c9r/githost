@@ -638,7 +638,7 @@ async function main() {
   await v3Checks({ BASE, call, ok, check, expect, eq, tmp, mk, R, TOKEN, until });
   await acceptanceChecks({ BASE, TOKEN, call, check, expect, eq, git, sh, tmp, R });
   await budgetChecks({ BASE, TOKEN, call, ok, check, expect, eq, until, git, tmp, R });
-  await agentsChecks({ call, ok, check, expect, eq, git, sh, tmp, R, PORT });
+  await agentsChecks({ call, ok, check, expect, eq, git, sh, tmp, R, PORT, until });
   runner.close();
   const t = { check, ok, call, git, sh, expect, eq, bearer, basic, remote, mk, R, tmp, until };
   const collabRepo = await collab(t).catch((e) => {
