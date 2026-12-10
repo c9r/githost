@@ -358,7 +358,22 @@ Who last changed each line of `path` at `ref`: `{"ref", "commit", "path", "lines
 line of `ranges`, 1-based and inclusive) is in exactly one range. `origStart` and `origPath`
 are where the lines were in `commit`, following renames. Each commit appears once in
 `commits`. Results are cached by (commit, path, ranges), so a repeat costs nothing in the
-engine. 404 if `path` isn't a file at `ref`.
+engine. Each commit carries `account`: `{"login", "type": "User"|"Bot"}` where its author email
+is this host's noreply address for an account, else null (a claim, as on GitHub; who pushed is
+the verified fact). 404 if `path` isn't a file at `ref`.
+
+### `GET /api/repos/:repo/branches?page=1&per_page=30`
+A page of branches (at most 100), the default first, then by tip commit time, newest first:
+`{"default", "total", "page", "perPage", "branches": [{"name", "oid", "default", "protected",
+"author": {"name", "email", "at"}, "committedAt", "account", "ahead", "behind", "countsCapped",
+"pull"}]}`. `ahead` and `behind` count commits against the default branch's tip (null without a
+default); each count stops at 1000, and `countsCapped` says one did. `protected` says pushes to it
+need review. `account` is as in blame. `pull` is the open pull request from the branch,
+`{"number", "title", "state", "draft"}`, among the 100 most recently updated open ones, else
+null. `Link: <…?page=n+1&per_page=…>; rel="next"` while there are more. A fixed cost whatever the
+number of branches: Repo state, one engine call, one Repo query for open pull requests, and one
+Registry lookup when an author email is a noreply address. A repository has at most 100 000
+branches listed.
 
 ### `GET /api/repos/:repo/readme?ref=<ref|oid>&path=<dir>`
 The README of `path` (default the root), rendered: `{"ref", "commit", "path", "name", "oid",
