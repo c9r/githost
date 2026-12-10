@@ -8,6 +8,7 @@
 // "user" routes, 1 (the caller's Account DO; none for the admin token); "public" routes, none.
 // Handlers add a small fixed number of their own.
 
+import { conditionalTag, ifNoneMatchHas, weakTag } from "./etag";
 import { type Env, publicOrigin, repoStub } from "../env";
 import type { Kind, Principal } from "../registry";
 import { parseRepo, type RepoName, repoName, repoRef, storageKey } from "../accounts/names";
@@ -256,21 +257,9 @@ export async function v3(req: Request, env: Env, url: URL): Promise<Response> {
 /** What a conditional answer carries: caching stays private to the caller who was authorized. */
 const CACHE_HEADERS = { "cache-control": "private, max-age=60, s-maxage=60", vary: "Accept, Authorization, Cookie" };
 
-/** A weak ETag: base64url of the SHA-256 of `data`, 22 characters. CPU only. */
-async function weakTag(data: ArrayBuffer | Uint8Array | string): Promise<string> {
-  const bytes = typeof data === "string" ? new TextEncoder().encode(data) : data;
-  const h = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
-  let bin = "";
-  for (const b of h.subarray(0, 17)) bin += String.fromCharCode(b);
-  return `W/"${btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "").slice(0, 22)}"`;
-}
-
 /** Whether `If-None-Match` names `tag` (weak comparison; `*` matches anything). */
 function noneMatch(req: Request, tag: string): boolean {
-  const h = req.headers.get("if-none-match");
-  if (!h) return false;
-  const bare = (t: string) => t.trim().replace(/^W\//, "");
-  return h.split(",").some((t) => t.trim() === "*" || bare(t) === bare(tag));
+  return ifNoneMatchHas(req.headers.get("if-none-match"), tag);
 }
 
 /** 304 with the validator and caching headers, no body. */
@@ -314,7 +303,7 @@ async function conditionalize(req: Request, res: Response): Promise<Response> {
  *   return res;
  */
 export async function conditional(c: Pick<V3Ctx, "req" | "url" | "subject">, version: string | number): Promise<{ notModified: Response | null; headers: Record<string, string> }> {
-  const tag = await weakTag(`${c.subject?.login ?? ""}\n${c.url.pathname}${c.url.search}\n${version}`);
+  const tag = await conditionalTag(c.subject?.login ?? "", `${c.url.pathname}${c.url.search}`, version);
   const headers = { ...CACHE_HEADERS, etag: tag };
   return { notModified: c.req.method === "GET" && noneMatch(c.req, tag) ? notModified(tag) : null, headers };
 }
