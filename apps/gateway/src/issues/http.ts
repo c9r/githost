@@ -30,6 +30,8 @@ export interface CollabCtx {
   admin: boolean;
   /** May the caller do `action` (on `ref`, for pulls:merge and pulls:review)? */
   can(action: Action, ref?: string): boolean;
+  /** Is `ref` protected (changes only by merging a reviewed pull request)? */
+  isProtected(ref: string): boolean;
   /** Logins that may be assigned or requested as reviewers (one lookup, cached per request). */
   collaborators(): Promise<{ login: string; kind: Kind }[]>;
   /** `<origin>/api/repos/<repo>` today; `<origin>/api/v3/repos/<owner>/<name>` under v3. */

@@ -10,6 +10,7 @@ import { ACCEPTANCE_ORG, type Authorized, authorize, legacyRole } from "./auth/a
 import { type Actor, type MergeMethod, type ReviewRow, reviewRef } from "./repo";
 import { type Action, type CollabCtx, dispatch } from "./issues/http";
 import { issueRoutes } from "./issues/routes";
+import { pullRoutes } from "./pulls/routes";
 
 const ADMIN: Principal = { name: "admin", kind: "admin", admin: true };
 const COOKIE = "githost_session";
@@ -254,6 +255,7 @@ function collabCtx(req: Request, c: Ctx, url: URL): Omit<CollabCtx, "params"> {
       if (action === "pulls:review" || action === "pulls:merge") return writer && inScope(ref);
       return writer;
     },
+    isProtected: (ref: string) => matchesAny(ref, c.access.protected),
     collaborators: () =>
       (collab ??= registry(c.env)
         .repoInfo(c.repo)
@@ -381,8 +383,8 @@ async function repoRoutes(req: Request, env: Env, url: URL, p: Principal, repo: 
     return json({ path: path.replace(/^\/+|\/+$/g, ""), oid: oidHdr, size: data.length, binary, content, encoding });
   }
   if (a === "events" && !b && m === "GET") return events(env, url, p, repo, null);
-  if (a === "issues" || a === "labels" || a === "milestones" || a === "assignees") {
-    const res = await dispatch(issueRoutes, m, `/${rest.join("/")}`, collabCtx(req, c, url));
+  if (a === "issues" || a === "labels" || a === "milestones" || a === "assignees" || a === "pulls") {
+    const res = await dispatch(a === "pulls" ? pullRoutes : issueRoutes, m, `/${rest.join("/")}`, collabCtx(req, c, url));
     if (res) return res;
   }
 
