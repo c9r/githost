@@ -693,6 +693,23 @@ comment. `diff_hunk` is GitHub's: the pull request's diff (from the merge base o
 branch's tip at the current revision) from the `@@` header of the hunk holding the line through
 that line, computed when the comment is made; replies share their thread's; `""` for file
 comments and lines outside the diff.
+Each review comment also carries `"thread_id"` (its thread's first comment) and
+`"thread_resolved"` (githost).
+
+#### `GET /api/repos/:repo/pulls/:number/threads[/:id]`, `PUT|DELETE …/threads/:id/resolution` (githost)
+Conversations: a line comment that replies to nothing starts a review thread, and its replies
+join it. GitHub resolves threads only through GraphQL (`resolveReviewThread`); here it's REST in
+the same shape: a thread is `{"id" (its first comment's), "node_id", "path", "line",
+"start_line", "side", "original_line", "commit_id", "original_commit_id", "is_outdated",
+"is_resolved", "resolved_by": user|null, "resolved_at", "comments": [review comment] (the first
+100), "total_comments"}`, oldest first, paginated. `PUT …/resolution` resolves the thread and
+`DELETE` unresolves it; both answer `200 thread` and are idempotent (no change, no event). Who
+may: the pull request's author, the thread's author, or someone with triage access (`403`
+otherwise); on a locked conversation, triage only. A reply leaves a resolved thread resolved.
+Each change is attributed and emitted as GitHub's `pull_request_review_thread` event
+(`resolved` / `unresolved`, `"thread": {"id", "path", "line", "comments": [id]}`; the thread's
+author is notified), and the timeline gets `review_thread_resolved` / `review_thread_unresolved`
+with the actor, `thread_id` and `path`.
 
 #### `POST /api/repos/:repo/pulls/:number/suggestions` (githost)
 `{"comments": [review comment id], "commit_message"?}` (1 to 100) → `201 {"sha", "applied":

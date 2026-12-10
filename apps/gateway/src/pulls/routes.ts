@@ -7,7 +7,7 @@ import { collaborators, issueRoutes } from "../issues/routes";
 import type { IssuePatch } from "../issues/store";
 import type { CollabOp } from "../repo";
 import type { Blocker } from "./gate";
-import { type Live, pullJson, reviewCommentJson, reviewJson, stored } from "./shape";
+import { type Live, pullJson, reviewCommentJson, reviewJson, stored, threadJson } from "./shape";
 import { viewer } from "./viewer";
 import type { LineComment, MergeMethod, PullData, ReviewEvent } from "./store";
 
@@ -592,6 +592,43 @@ export const pullRoutes: Route[] = [
       return reply(reviewCommentJson(c, (await c.stub.commentById(id))!), 201);
     },
   },
+
+  // ---- review threads (githost; GitHub resolves them only through GraphQL) ----
+  {
+    method: "GET",
+    pattern: "/pulls/:number/threads",
+    action: "pulls:read",
+    async handler(c) {
+      const n = int(c.params.number, "pull request");
+      const d = await pullOr404(c, n);
+      const pg = paging(c.url);
+      const r = await c.stub.reviewThreads(n, pg.page, pg.perPage);
+      return page(c.url, r.items.map((t) => threadJson(c, n, t, d.pull.head)), r.total, pg);
+    },
+  },
+  {
+    method: "GET",
+    pattern: "/pulls/:number/threads/:id",
+    action: "pulls:read",
+    async handler(c) {
+      const n = int(c.params.number, "pull request");
+      const d = await pullOr404(c, n);
+      const t = (await c.stub.reviewThread(n, int(c.params.id, "thread"))) ?? fail(404, "review thread not found");
+      return reply(threadJson(c, n, t, d.pull.head));
+    },
+  },
+  ...(["PUT", "DELETE"] as const).map((method) => ({
+    method,
+    pattern: "/pulls/:number/threads/:id/resolution",
+    action: "pulls:write" as const,
+    async handler(c: CollabCtx) {
+      const n = int(c.params.number, "pull request");
+      const id = int(c.params.id, "thread");
+      const d = await pullOr404(c, n);
+      unwrap<boolean>(await write(c, { op: "resolveThread", n, id, resolved: method === "PUT", triage: c.can("pulls:triage") }));
+      return reply(threadJson(c, n, (await c.stub.reviewThread(n, id))!, d.pull.head));
+    },
+  })),
 
   // ---- suggestions (githost: GitHub applies them only from its UI) ----
   {
