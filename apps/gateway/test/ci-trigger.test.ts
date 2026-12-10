@@ -63,11 +63,11 @@ describe("fork pull requests", () => {
     const ev = pr("acceptance/x", "e", "opened");
     (ev.payload.pull_request as { head: Record<string, unknown> }).head.repo = { full_name: "mallory/x", fork: true };
     expect(dispatchFor(ev)?.pr?.fork).toBe(true);
-    // The author and their author_association (collab) go with it: approval decides on them.
+    // The author goes with it: approval is decided on them, live (store.ts holdsFork); author_association doesn't.
     expect(dispatchFor(ev)?.pr).toMatchObject({ fork: true, author: "bob" });
-    expect(dispatchFor(ev)?.pr && "association" in dispatchFor(ev)!.pr!).toBe(false);
     Object.assign(ev.payload.pull_request as object, { user: { login: "mallory" }, author_association: "NONE" });
-    expect(dispatchFor(ev)?.pr).toMatchObject({ fork: true, author: "mallory", association: "NONE" });
+    expect(dispatchFor(ev)?.pr).toEqual(expect.objectContaining({ fork: true, author: "mallory" }));
+    expect("association" in dispatchFor(ev)!.pr!).toBe(false);
     expect(dispatchFor(pr("acceptance/x", "e", "opened"))?.pr && "fork" in dispatchFor(pr("acceptance/x", "e", "opened"))!.pr!).toBe(false);
   });
 });

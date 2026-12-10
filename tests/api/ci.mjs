@@ -495,6 +495,46 @@ export async function ciChecks(t) {
       after = got.at(-1).seq;
     }
     eq(ev?.actor?.login, alice.name, "the approval is logged with the approver");
+
+    // Decided live, not as of the PR's opening: wanda writes, opens a PR from her fork, and her
+    // run goes ahead; she loses write, pushes again, and the new run waits.
+    const wanda = await mk("ci-wanda");
+    eq((await call("PUT", `${V3}/collaborators/${wanda.name}`, { body: { permission: "push" } })).status < 300, true, "wanda writes");
+    const wfName = `${R}-wfork`;
+    const wfork = `${wanda.name}/${wfName}`;
+    eq((await call("POST", `${V3}/forks`, { auth: bearer(wanda), body: { name: wfName } })).status, 202, "wanda's fork");
+    const ww = join(tmp, "ci-wfork");
+    await git(tmp, "clone", "-q", remote(wfork, wanda), ww);
+    await git(ww, "switch", "-q", "-c", "w");
+    writeFileSync(join(ww, "w.txt"), "one\n");
+    await git(ww, "add", ".");
+    await git(ww, "commit", "-qm", "w one");
+    await git(ww, "push", "-q", remote(wfork, wanda), "w");
+    const w1 = await git(ww, "rev-parse", "HEAD");
+    const dispatchFor = async (sha, from) => {
+      for (const t0 = Date.now(); Date.now() - t0 < 30_000; await new Promise((r) => setTimeout(r, 250))) {
+        const x = runner.dispatches.slice(from).find((y) => y.repo === `acceptance/${R}` && y.event === "pull_request" && y.sha === sha);
+        if (x) return x;
+      }
+      expect(false, `no pull_request dispatch for ${sha}`);
+    };
+    const registerAs = (x, sha) => internal("POST", "/internal/ci/runs", {
+      dispatchId: x.dispatchId, repo: x.repo, workflowPath: ".github/workflows/ci.yml", workflowName: "CI", sha, ref: x.ref,
+      event: x.event, actor: x.actor, jobs: [{ key: "build", name: "build", needs: [] }],
+    }, { status: 201 });
+    let from = runner.dispatches.length;
+    const wpr = await call("POST", `${V3}/pulls`, { auth: bearer(wanda), body: { title: "From a writer's fork", head: `${wanda.name}:w`, base: "main", head_repo: wfork } });
+    eq(wpr.status, 201, `wanda's PR ${wpr.text}`);
+    const ran = await registerAs(await dispatchFor(w1, from), w1);
+    eq([ran.cancelled, Object.keys(ran.jobIds), ran.secrets], [false, ["build"], {}], "a writer's fork run goes ahead (still no secrets)");
+    eq((await call("PUT", `${V3}/collaborators/${wanda.name}`, { body: { permission: "pull" } })).status < 300, true, "wanda only reads now");
+    writeFileSync(join(ww, "w.txt"), "two\n");
+    await git(ww, "commit", "-qam", "w two");
+    from = runner.dispatches.length;
+    await git(ww, "push", "-q", remote(wfork, wanda), "w");
+    const w2 = await git(ww, "rev-parse", "HEAD");
+    const waits = await registerAs(await dispatchFor(w2, from), w2);
+    eq([waits.cancelled, waits.approval, waits.jobIds], [true, "required", {}], "after losing write, her next run waits");
   });
 
   await check("ci: subrequests at the worst cases: a 256-job run, a 1 MiB live part, 50 artifacts, cancel and re-run of every job, the Actions pages", async () => {
