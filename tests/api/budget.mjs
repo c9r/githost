@@ -371,7 +371,8 @@ export async function auditCheck({ check, expect }) {
   if (process.env.BUDGET_TABLE) for (const [k, c] of table) console.log(`budget ${c.max}\t${k}\t${c.path} → ${c.status}`);
   await check(`budget: ${table.length} platform routes held to their ceilings; the counter header on every response`, async () => {
     expect(!missing.length, `no ${HEADER} header: ${missing.slice(0, 10).join("; ")}`);
-    const ceiling = (k) => CEILINGS[k.replace(/ \(304\)$/, "")];
+    // A 304, and HEAD (GET without the body), are held to the GET's ceiling.
+    const ceiling = (k) => CEILINGS[k.replace(/ \(304\)$/, "").replace(/^HEAD /, "GET ")];
     const over = table.filter(([k, c]) => ceiling(k) === undefined || c.max > ceiling(k));
     expect(!over.length, over.map(([k, c]) => `${k}: ${c.max} (${c.path}), ceiling ${ceiling(k) ?? "none: audit the route"}`).join("; "));
   });
