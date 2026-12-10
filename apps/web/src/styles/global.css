@@ -547,7 +547,16 @@ table.data .who > a,
 table.data .ref,
 .event .who > a,
 .event .ref {
-  max-width: 16rem;
+  max-width: min(16rem, 100%);
+}
+/* Cells that give up width first: their name or ref truncates to whatever the other columns leave. */
+table.data td.clip {
+  max-width: 0;
+  width: 30%;
+}
+table.data td.clip .who > a,
+table.data td.clip .ref {
+  max-width: 100%;
 }
 
 /* A run of updates to one ref, collapsed into one feed row. */
@@ -969,9 +978,11 @@ table.code tr.note td {
     white-space: normal;
   }
   /* Keep a feed row's verb and object on the name's line. */
-  .event .who > a,
-  .event .ref {
+  .event .who > a {
     max-width: 10.5rem;
+  }
+  .event .ref {
+    max-width: 100%;
   }
   /* Tables marked .cards become one card per row: every column visible, nothing off-screen. */
   .cards {
@@ -1020,6 +1031,9 @@ table.code tr.note td {
     color: var(--muted);
     font-size: 0.8rem;
     font-weight: 400;
+  }
+  .cards table.data td.clip {
+    width: auto;
   }
   .cards table.data td.actions {
     width: auto;
