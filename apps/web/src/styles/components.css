@@ -517,6 +517,12 @@ h2 .counter {
   border: 1px solid var(--border-default);
   border-radius: var(--radius-md);
 }
+.box-danger {
+  border-color: var(--border-danger);
+}
+.box-danger .box-row {
+  border-top-color: var(--border-default);
+}
 .box-header {
   display: flex;
   flex-wrap: wrap;
