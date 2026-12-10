@@ -1073,7 +1073,7 @@ try {
     expect(r.status === 200 && r.html.includes("Create a new repository") && r.html.includes('<option value="ada"'), `/new: ${r.status}`);
     const v = await audit("/new", r.html);
     expect(v.length === 0, `/new: ${v.join("\n    ")}`);
-    const made = await b.post("/new", { owner: "ada", name: "e2e-new", visibility: "private" });
+    const made = await b.post("/new", { owner: "ada", name: "e2e-new", visibility: "private", description: "A new one" });
     expect(made.status === 303 && made.location === "/ada/e2e-new", `create: ${made.status} ${made.location ?? /Not yet\.[\s\S]{0,300}/.exec(made.html.replace(/<[^>]+>/g, " "))?.[0]}`);
     expect((await b.get("/ada/e2e-new")).status === 200, "the new repository's page doesn't open");
     const again = await b.post("/new", { owner: "ada", name: "e2e-new", visibility: "public" });
@@ -1094,6 +1094,15 @@ try {
     expect(r.status === 303 && r.location.includes("done="), `visibility: ${r.status} ${r.location}`);
     expect((await b.get(page)).html.includes("This repository is public."), "still private");
     expect(!(await b.get("/acceptance/atlas/settings")).html.includes("confirm=visibility"), "acceptance's atlas offers a visibility change");
+    // About: description and default branch (repository admins).
+    const about = await b.post(page, { action: "about", description: "Made by the web tests", default_branch: "" });
+    expect(about.status === 303 && about.location.includes("done="), `about: ${about.status} ${about.location}`);
+    expect((await b.get(page)).html.includes('value="Made by the web tests"'), "the description wasn't saved");
+    const atlas = "/acceptance/atlas/settings";
+    const main = await b.post(atlas, { action: "about", description: "", default_branch: "main" });
+    expect(main.status === 303 && main.location.includes("done="), `default branch main: ${main.status} ${main.location}`);
+    const nob = await b.post(atlas, { action: "about", description: "", default_branch: "no-such-branch" });
+    expect(nob.status === 303 && nob.location.includes("failed="), `a missing branch: ${nob.status} ${nob.location}`);
   });
 
   await check("repository access: add an agent limited to refs, change its role, remove it through Confirm; axe-clean", async () => {

@@ -97,3 +97,14 @@ export function parsePatterns(text: string): string[] | null {
 export async function setVisibility(api: Api, repo: string, visibility: "private" | "public"): Promise<void> {
   await api.v3send("PATCH", base(repo), { visibility });
 }
+
+/** The repository's GitHub-shaped description and default branch (short name). */
+export async function loadAbout(api: Api, repo: string): Promise<{ description: string | null; defaultBranch: string | null }> {
+  const r = (await api.v3<Json>(base(repo))) ?? {};
+  return { description: str(r.description) || null, defaultBranch: str(r.default_branch) };
+}
+
+/** PATCH description and/or default branch (repository admins; the branch must exist: 422). */
+export async function setAbout(api: Api, repo: string, about: { description?: string | null; default_branch?: string }): Promise<void> {
+  await api.v3send("PATCH", base(repo), about);
+}
