@@ -96,7 +96,7 @@ export async function buildWeb() {
   const hash = webHash();
   const outputs = existsSync(join(root, "apps/web/dist/server/wrangler.json")) && existsSync(join(root, "apps/web/dist/client"));
   if (outputs && existsSync(webStamp) && readFileSync(webStamp, "utf8") === hash) {
-    log(`web UI unchanged, not rebuilt (${since(t0)})`);
+    log(`web build: cached (inputs unchanged)`);
     return;
   }
   rmSync(webStamp, { force: true });
@@ -105,7 +105,7 @@ export async function buildWeb() {
     env: { ...process.env, ASTRO_TELEMETRY_DISABLED: "1" },
   });
   writeFileSync(webStamp, hash);
-  log(`web UI ${since(t0)}`);
+  log(`web build: rebuilt (${since(t0)})`);
 }
 
 // One build at a time per checkout: two serves starting together would otherwise run Astro into
