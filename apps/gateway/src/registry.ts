@@ -144,6 +144,21 @@ export class Registry extends DurableObject<Env> {
     });
   }
 
+  /**
+   * Release `owner/name` (lowercased): its row and the index's copy of its grants (with their seqs: a
+   * recreated repository's Repo DO counts from 1 again). Returns the
+   * handle it went by, or null if there was none. Bounded: three indexed statements.
+   */
+  deleteRepo(fullLc: string): string | null {
+    return this.ctx.storage.transactionSync(() => {
+      const r = this.sql.exec<{ handle: string }>("DELETE FROM repos WHERE full_name_lc = ? RETURNING handle", fullLc).toArray()[0];
+      if (!r) return null;
+      this.sql.exec("DELETE FROM grants WHERE repo = ?", r.handle);
+      this.sql.exec("DELETE FROM grant_seq WHERE repo = ?", r.handle);
+      return r.handle;
+    });
+  }
+
   /** Mark an account's credentials revoked (or live again) for listings. */
   setRevoked(login: string, revoked: boolean): boolean {
     return this.sql.exec("UPDATE accounts SET revoked = ? WHERE login_lc = ?", revoked ? 1 : 0, login.toLowerCase()).rowsWritten > 0;
