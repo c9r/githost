@@ -29,7 +29,7 @@ export async function notifyConsumer(batch: MessageBatch<QueueBody>, env: Env): 
     for (const p of ev.notify!.participants) {
       if ((p.login === ev.actor.login && !p.self) || !ok.has(p.login) || seen.has(p.login) || seen.size >= PER_EVENT) continue;
       seen.add(p.login);
-      out.push({ login: p.login, event: ev.id, repo: ev.repo, subject: ev.notify!.subject, reason: p.reason, at: Date.parse(ev.at) });
+      out.push({ login: p.login, event: ev.id, repo: ev.repo, subject: ev.notify!.subject, reason: p.reason, actor: { login: ev.actor.login, type: ev.actor.type }, at: Date.parse(ev.at) });
     }
   }
   for (let i = 0; i < out.length; i += SEND)
