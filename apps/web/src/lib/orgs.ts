@@ -79,3 +79,42 @@ export async function loadOrgTeams(api: Api, org: string): Promise<OrgTeam[] | n
   const list = await get<Json[]>(api, `/orgs/${encodeURIComponent(org)}/teams?per_page=100`);
   return list?.map((t) => ({ slug: str(t.slug) ?? "?", name: str(t.name) ?? str(t.slug) ?? "?", description: str(t.description), members: num(t.members_count), repos: num(t.repos_count) })) ?? null;
 }
+
+// ---- Owners' changes (docs/API.md, "Organizations: members and teams (writes)"). The API
+// decides who may: a refusal comes back as an ApiError for the page to show.
+const o = (org: string) => `/orgs/${encodeURIComponent(org)}`;
+const s = encodeURIComponent;
+export type BaseRole = "none" | "read" | "write" | "admin";
+
+export async function setBaseRole(api: Api, org: string, role: BaseRole): Promise<void> {
+  await api.v3send("PATCH", o(org), { default_repository_permission: role });
+}
+/** Add a member, or change one's role (people and agents join at once: no invitations). */
+export async function setMembership(api: Api, org: string, login: string, role: "member" | "owner"): Promise<void> {
+  await api.v3send("PUT", `${o(org)}/memberships/${s(login)}`, { role: role === "owner" ? "admin" : "member" });
+}
+export async function removeMember(api: Api, org: string, login: string): Promise<void> {
+  await api.v3send("DELETE", `${o(org)}/memberships/${s(login)}`);
+}
+/** Returns the new team's slug. */
+export async function createTeam(api: Api, org: string, name: string): Promise<string> {
+  const t = await api.v3send<Json>("POST", `${o(org)}/teams`, { name });
+  return str(t?.slug) ?? name;
+}
+export async function deleteTeam(api: Api, org: string, slug: string): Promise<void> {
+  await api.v3send("DELETE", `${o(org)}/teams/${s(slug)}`);
+}
+export async function loadTeamMembers(api: Api, org: string, slug: string): Promise<{ login: string; type: "User" | "Bot" }[] | null> {
+  const list = await get<Json[]>(api, `${o(org)}/teams/${s(slug)}/members?per_page=100`);
+  return list?.map((m) => ({ login: str(m.login) ?? "?", type: m.type === "Bot" ? "Bot" : "User" })) ?? null;
+}
+export async function setTeamMember(api: Api, org: string, slug: string, login: string): Promise<void> {
+  await api.v3send("PUT", `${o(org)}/teams/${s(slug)}/memberships/${s(login)}`, {});
+}
+export async function removeTeamMember(api: Api, org: string, slug: string, login: string): Promise<void> {
+  await api.v3send("DELETE", `${o(org)}/teams/${s(slug)}/memberships/${s(login)}`);
+}
+/** Grant a team one of the org's repositories (`name`, without the owner). */
+export async function grantTeamRepo(api: Api, org: string, slug: string, repo: string, permission: string): Promise<void> {
+  await api.v3send("PUT", `${o(org)}/teams/${s(slug)}/repos/${s(org)}/${s(repo)}`, { permission });
+}

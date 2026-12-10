@@ -1,0 +1,237 @@
+---
+// An organization's settings, for its owners (the Settings tab shows only to them; anyone else
+// gets a 404, as GitHub hides it): the base role every member gets on every org repository;
+// people (add a person or agent as member or owner, change a role, remove through Confirm); teams
+// (create, delete through Confirm, and with `?team=<slug>` one team's members to add or remove,
+// and a repository to grant it). Every change goes through lib/orgs.ts; the API's refusals become
+// Flashes. Subrequests stay fixed: the org, its members, its teams, and one team's members.
+import Blankslate from "../../../components/Blankslate.astro";
+import Box from "../../../components/Box.astro";
+import Button from "../../../components/Button.astro";
+import Confirm from "../../../components/Confirm.astro";
+import Flash from "../../../components/Flash.astro";
+import Label from "../../../components/Label.astro";
+import Who from "../../../components/Who.astro";
+import ProfileLayout from "../../../layouts/ProfileLayout.astro";
+import { PERMISSIONS } from "../../../lib/access";
+import { ApiError } from "../../../lib/api";
+import { orgSettingsPath, plural } from "../../../lib/format";
+import { orgTabs } from "../../../lib/nav";
+import { flash } from "../../../lib/page";
+import {
+  createTeam, deleteTeam, grantTeamRepo, loadOrg, loadOrgMembers, loadOrgTeams, loadTeamMembers, removeMember, removeTeamMember,
+  setBaseRole, setMembership, setTeamMember, type BaseRole,
+} from "../../../lib/orgs";
+
+const org = Astro.params.org!;
+const { api } = Astro.locals;
+const o = await loadOrg(api, org);
+if (!o || o.viewerRole !== "owner") return Astro.rewrite("/404");
+const here = orgSettingsPath(o.login);
+const q = Astro.url.searchParams;
+const team = q.get("team");
+const back = (extra: Record<string, string>) => orgSettingsPath(o.login, { ...(team ? { team } : {}), ...extra });
+
+if (Astro.request.method === "POST") {
+  const form = await Astro.request.formData();
+  const action = String(form.get("action") ?? "");
+  const login = String(form.get("login") ?? "").trim();
+  const slug = String(form.get("team") ?? "");
+  const t = slug || team || "";
+  const go = (done: string, q: Record<string, string> = {}) => Astro.redirect(`${orgSettingsPath(o.login, { ...q, done })}`, 303);
+  try {
+    switch (action) {
+      case "base": {
+        const role = String(form.get("role") ?? "none") as BaseRole;
+        await setBaseRole(api, o.login, role);
+        return go(role === "none" ? "Members now get no access by default." : `Members now get ${role} on every repository.`);
+      }
+      case "member": {
+        const role = form.get("role") === "owner" ? "owner" : "member";
+        if (!login) return Astro.redirect(back({ failed: "Name the person or agent to add." }), 303);
+        await setMembership(api, o.login, login, role);
+        return go(`${login} is ${role === "owner" ? "an owner" : "a member"} of ${o.login}.`);
+      }
+      case "remove-member":
+        await removeMember(api, o.login, login);
+        return go(`${login} is no longer a member, and has left its teams.`);
+      case "team": {
+        const name = String(form.get("name") ?? "").trim();
+        if (!name) return Astro.redirect(back({ failed: "Give the team a name." }), 303);
+        const made = await createTeam(api, o.login, name);
+        return go(`Team ${name} created. Add its members here.`, { team: made });
+      }
+      case "delete-team":
+        await deleteTeam(api, o.login, t);
+        return go(`Team ${t} deleted. Its members keep their other access.`);
+      case "team-member":
+        if (!login) return Astro.redirect(back({ failed: "Name the member to add." }), 303);
+        await setTeamMember(api, o.login, t, login);
+        return go(`${login} joined ${t}.`, { team: t });
+      case "remove-team-member":
+        await removeTeamMember(api, o.login, t, login);
+        return go(`${login} left ${t}.`, { team: t });
+      case "team-repo": {
+        const repo = String(form.get("repo") ?? "").trim().replace(new RegExp(`^${o.login}/`, "i"), "");
+        const permission = String(form.get("permission") ?? "push");
+        if (!repo) return Astro.redirect(back({ failed: "Name the repository." }), 303);
+        await grantTeamRepo(api, o.login, t, repo, permission);
+        return go(`${t} now has ${PERMISSIONS.find((p) => p.key === permission)?.label ?? permission} on ${o.login}/${repo}.`, { team: t });
+      }
+    }
+  } catch (e) {
+    if (!(e instanceof ApiError) || e.status >= 500) throw e;
+    return Astro.redirect(back({ failed: `That didn't work: ${e.message}.` }), 303);
+  }
+}
+
+const [members, teams, teamMembers] = await Promise.all([
+  loadOrgMembers(api, o.login),
+  loadOrgTeams(api, o.login),
+  team ? loadTeamMembers(api, o.login, team) : Promise.resolve(null),
+]);
+const current = team ? teams?.find((t) => t.slug === team) : undefined;
+const removing = q.get("confirm") === "remove-member" ? members?.find((m) => m.login === q.get("login")) : undefined;
+const deleting = q.get("confirm") === "delete-team" ? current : undefined;
+const removingFromTeam = q.get("confirm") === "remove-team-member" ? teamMembers?.find((m) => m.login === q.get("login")) : undefined;
+const note = flash(Astro.url);
+const tabs = orgTabs(o.login, o.viewerRole).map((t) => ({ label: t.label, href: t.href, icon: t.icon, current: t.key === "settings" }));
+const BASE: { key: BaseRole; label: string }[] = [
+  { key: "none", label: "No access: only what teams and grants give" },
+  { key: "read", label: "Read: every member can clone and comment" },
+  { key: "write", label: "Write: every member can push" },
+  { key: "admin", label: "Admin: every member administers every repository" },
+];
+---
+<ProfileLayout login={o.login} name={o.name} kind="Organization" title={`Settings · ${o.login}`} tabs={tabs}>
+  <div class="stack-lg">
+    <h2 class="sr-only">Settings</h2>
+    {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
+
+    <Box title="Base role" level={3}>
+      <form method="post" action={here} class="row org-form">
+        <div class="field">
+          <label for="base-role">What every member gets on every {o.login} repository</label>
+          <select id="base-role" name="role">{BASE.map((b) => <option value={b.key} selected={b.key === (o.baseRole ?? "none")}>{b.label}</option>)}</select>
+        </div>
+        <Button type="submit" name="action" value="base">Save</Button>
+      </form>
+    </Box>
+
+    <section aria-labelledby="people-h" class="stack-sm">
+      <h3 id="people-h">People <span class="muted">({plural(members?.length ?? 0, "member")})</span></h3>
+      {removing && (
+        <Confirm id="remove-member" title={`Remove ${removing.login} from ${o.login}?`} action={here} value="remove-member" confirm="Yes, remove them" cancel={here}>
+          They lose what membership gave them at once (the base role, their teams). Direct grants on repositories stay.
+          <input slot="fields" type="hidden" name="login" value={removing.login} />
+        </Confirm>
+      )}
+      <form method="post" action={here} class="row org-form">
+        <div class="field">
+          <label for="member-login">Add a person or agent</label>
+          <input id="member-login" name="login" type="text" autocomplete="off" spellcheck="false" placeholder="login" />
+        </div>
+        <div class="field">
+          <label for="member-role">Role</label>
+          <select id="member-role" name="role"><option value="member">Member</option><option value="owner">Owner</option></select>
+        </div>
+        <Button type="submit" name="action" value="member">Add</Button>
+      </form>
+      {members?.length ? (
+        <Box flush>
+          <ul class="box-rows">
+            {members.map((m) => (
+              <li class="box-row">
+                <span class="box-row-main"><Who name={m.login} kind={m.type} size={24} showKind /> {m.role === "owner" && <Label size="sm">owner</Label>}</span>
+                <span class="box-row-side org-actions">
+                  <form method="post" action={here}>
+                    <input type="hidden" name="login" value={m.login} />
+                    <input type="hidden" name="role" value={m.role === "owner" ? "member" : "owner"} />
+                    <Button size="sm" type="submit" name="action" value="member" aria-label={m.role === "owner" ? `Make ${m.login} a member` : `Make ${m.login} an owner`}>{m.role === "owner" ? "Make member" : "Make owner"}</Button>
+                  </form>
+                  <Button size="sm" variant="outline-danger" href={`${orgSettingsPath(o.login, { confirm: "remove-member", login: m.login })}#remove-member`} aria-label={`Remove ${m.login}`}>Remove…</Button>
+                </span>
+              </li>
+            ))}
+          </ul>
+        </Box>
+      ) : <Blankslate icon="person" title="No members yet" level={4}>Add people and agents above.</Blankslate>}
+    </section>
+
+    <section aria-labelledby="teams-h" class="stack-sm">
+      <h3 id="teams-h">Teams</h3>
+      <form method="post" action={here} class="row org-form">
+        <div class="field">
+          <label for="team-name">New team</label>
+          <input id="team-name" name="name" type="text" autocomplete="off" placeholder="reviewers" />
+        </div>
+        <Button type="submit" name="action" value="team">Create team</Button>
+      </form>
+      {teams?.length ? (
+        <Box flush>
+          <ul class="box-rows">
+            {teams.map((t) => (
+              <li class="box-row">
+                <span class="box-row-main"><a href={`${orgSettingsPath(o.login, { team: t.slug })}#team`} aria-current={t.slug === team ? "true" : undefined}><strong>{t.name}</strong></a> {t.members !== null && <span class="muted small">{plural(t.members, "member")}</span>}</span>
+              </li>
+            ))}
+          </ul>
+        </Box>
+      ) : <Blankslate icon="people" title="No teams yet" level={4}>A team grants its members a role on chosen repositories at once.</Blankslate>}
+    </section>
+
+    {current && (
+      <section id="team" aria-labelledby="team-h" class="stack-sm">
+        <h3 id="team-h">Team {current.name}</h3>
+        {deleting && (
+          <Confirm id="delete-team" title={`Delete the ${current.name} team?`} action={back({})} value="delete-team" confirm="Yes, delete the team" cancel={back({})}>
+            Its members lose what the team gave them, on every repository, at once. Their other access stays.
+          </Confirm>
+        )}
+        {removingFromTeam && (
+          <Confirm id="remove-team-member" title={`Remove ${removingFromTeam.login} from ${current.name}?`} action={back({})} value="remove-team-member" confirm="Yes, remove them" cancel={back({})}>
+            They lose what the team gave them at once.
+            <input slot="fields" type="hidden" name="login" value={removingFromTeam.login} />
+          </Confirm>
+        )}
+        <form method="post" action={back({})} class="row org-form">
+          <div class="field">
+            <label for="team-member">Add a member of {o.login}</label>
+            <input id="team-member" name="login" type="text" autocomplete="off" spellcheck="false" placeholder="login" />
+          </div>
+          <Button type="submit" name="action" value="team-member">Add to team</Button>
+        </form>
+        {teamMembers?.length ? (
+          <Box flush>
+            <ul class="box-rows">
+              {teamMembers.map((m) => (
+                <li class="box-row">
+                  <span class="box-row-main"><Who name={m.login} kind={m.type} size={24} showKind /></span>
+                  <span class="box-row-side"><Button size="sm" variant="outline-danger" href={`${back({ confirm: "remove-team-member", login: m.login })}#remove-team-member`} aria-label={`Remove ${m.login} from ${current.name}`}>Remove…</Button></span>
+                </li>
+              ))}
+            </ul>
+          </Box>
+        ) : <p class="muted">No members yet.</p>}
+        <form method="post" action={back({})} class="row org-form">
+          <div class="field">
+            <label for="team-repo">Grant a repository of {o.login}</label>
+            <input id="team-repo" name="repo" type="text" autocomplete="off" spellcheck="false" placeholder="name" />
+          </div>
+          <div class="field">
+            <label for="team-permission">Role</label>
+            <select id="team-permission" name="permission">{PERMISSIONS.map((p) => <option value={p.key} selected={p.key === "push"}>{p.label}</option>)}</select>
+          </div>
+          <Button type="submit" name="action" value="team-repo">Grant</Button>
+        </form>
+        <p class="muted small">A repository's Settings → Access lists its teams, and removes a grant.</p>
+        {!deleting && <div><Button variant="outline-danger" href={`${back({ confirm: "delete-team" })}#delete-team`}>Delete team…</Button></div>}
+      </section>
+    )}
+  </div>
+</ProfileLayout>
+<style>
+  .org-form { align-items: flex-end; flex-wrap: wrap; }
+  .org-actions { display: flex; gap: var(--space-1); align-items: center; }
+  .org-actions form { margin: 0; }
+</style>
