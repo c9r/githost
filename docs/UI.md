@@ -431,7 +431,7 @@ Each page's ceiling (the shell's 2 included), measured at the worst case:
 | `[owner]/[repo]/issues/new.astro` | 7 |
 | `[owner]/[repo]/log.astro` | 5 |
 | `[owner]/[repo]/pull/[n]/commits.astro` | 6 |
-| `[owner]/[repo]/pull/[n]/files.astro` | 8 |
+| `[owner]/[repo]/pull/[n]/files.astro` | 6 |
 | `[owner]/[repo]/pull/[n]/index.astro` | 9 |
 | `[owner]/[repo]/pulls/index.astro` | 6 |
 | `[owner]/[repo]/reviews/[id].astro` | 2 |
@@ -469,7 +469,8 @@ run existing GETs in one invocation (`…/pulls/:n/page`: the pull, its reviews 
 from one Repo DO call; `…/issues/:n/page`: issue, comments, events; `…/issues/:n/lists`: labels,
 open milestones, assignees; their gateway ceilings are in tests/api/audit.mjs). The pull request
 page went from 15 to 9 (repo + those three, where it made ten calls), the issue page from 10 to 6
-(repo + the last two, where it made seven); the rest is the shell's and the page's fixed calls.
+(repo + the last two, where it made seven), and the Files tab from 8 to 6 (repo, `…/pulls/:n/page`
+and the files with highlighting); the rest is the shell's and the page's fixed calls.
 
 ## Checking your page
 

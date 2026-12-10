@@ -23,3 +23,34 @@ export function parsePatch(patch: string): DiffLine[] {
   }
   return out;
 }
+
+/** Highlighting tokens for one line: `[class, text]` pairs (class "t-<kind>", or "" for plain). */
+export type Tokens = Array<[string, string]>;
+
+/**
+ * A patch's per-line tokens (`hl`, from compare's or pull files' hl=1, one entry per patch line)
+ * looked up by old or new line number; a line's tokens are used only when they spell its text
+ * exactly, so a stale or misaligned `hl` falls back to plain text.
+ */
+export function tokenLookup(lines: DiffLine[], hl: (Tokens | null)[] | null | undefined) {
+  const byOld = new Map<number, Tokens>();
+  const byNew = new Map<number, Tokens>();
+  const at: (Tokens | null)[] = lines.map(() => null);
+  if (hl)
+    lines.forEach((l, i) => {
+      const t = hl[i];
+      if (l.t === "hunk" || l.t === "meta" || !t || t.map((x) => x[1]).join("") !== l.text) return;
+      at[i] = t;
+      if (l.old !== null) byOld.set(l.old, t);
+      if (l.new !== null) byNew.set(l.new, t);
+    });
+  return {
+    /** Tokens for line i of `lines`. */
+    at: (i: number) => at[i] ?? null,
+    /** Tokens for a line of the file by number, if they spell `text`. */
+    line: (side: "old" | "new", n: number | null, text: string) => {
+      const t = n === null ? undefined : (side === "old" ? byOld : byNew).get(n);
+      return t && t.map((x) => x[1]).join("") === text ? t : null;
+    },
+  };
+}
