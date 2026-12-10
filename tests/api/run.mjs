@@ -4,7 +4,7 @@
 //   PORT=8790 ACCEPTANCE_TOKEN=t node tests/api/run.mjs   (against a host already running)
 // Node built-ins only. Exit status 0 iff every check passes.
 import { execFile, spawn } from "node:child_process";
-import { mkdtempSync, readFileSync, writeFileSync, rmSync, createWriteStream } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync, rmSync, createWriteStream } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -839,7 +839,28 @@ async function main() {
     console.log(`  burst: 30 issues searchable ${Date.now() - t0} ms after the first write`);
   });
 
-  if (server) process.kill(-server.pid, "SIGTERM");
+  if (server)
+    await check("serve: stopping it leaves no state directory behind (nothing writes there after it's removed)", async () => {
+      const state = /state in (\S+?)\)/.exec(readFileSync(join(tmp, "serve.log"), "utf8"))?.[1];
+      expect(state, "serve didn't say where its state is");
+      process.kill(-server.pid, "SIGTERM");
+      // serve's group (pnpm and serve) is gone once serve has stopped its children and removed the state.
+      const alive = () => {
+        try {
+          process.kill(-server.pid, 0);
+          return true;
+        } catch (e) {
+          return e.code === "EPERM";
+        }
+      };
+      const t = Date.now();
+      while (alive() && Date.now() - t < 15_000) await new Promise((r) => setTimeout(r, 100));
+      expect(!alive(), "serve still running 15 s after SIGTERM");
+      serverPid = null;
+      expect(!existsSync(state), `left ${state} behind`);
+      await new Promise((r) => setTimeout(r, 1000));
+      expect(!existsSync(state), `${state} came back after serve stopped (a child still writing)`);
+    });
   rmSync(tmp, { recursive: true, force: true });
   for (const [what, xs] of Object.entries(lags)) {
     xs.sort((a, b) => a - b);
