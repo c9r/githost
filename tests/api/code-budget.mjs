@@ -109,9 +109,9 @@ export async function run(t) {
     mkdirSync(join(w, p, ".."), { recursive: true });
     writeFileSync(join(w, p), s);
   };
-  const commit = async (msg) => {
+  const commit = async (msg, email) => {
     await git(w, "add", "-A");
-    await git(w, "commit", "-qm", msg);
+    await git(w, "commit", "-qm", msg, ...(email ? [`--author=T <${email}>`] : []));
     return git(w, "rev-parse", "HEAD");
   };
   // A wide, deep tree: 1000 entries in one directory, 2000 more nested 5 deep.
@@ -130,14 +130,15 @@ export async function run(t) {
     const lines = readFileSync(join(w, "h.txt"), "utf8").split("\n");
     lines[i] = `line ${i} changed in commit ${i}`;
     writeFileSync(join(w, "h.txt"), lines.join("\n"));
-    await commit(`h: change line ${i}`);
+    // Half the authors are githost's own address for alice: blame and branches look up accounts.
+    await commit(`h: change line ${i}`, i % 2 ? `${alice.name}@githost` : undefined);
   }
   // A branch 300 commits ahead with 400 files changed (past compare's 250 commits and 300 files).
   await git(w, "checkout", "-qb", "wide-change", base);
   for (let i = 0; i < 300; i++) {
     for (let j = 0; j < (i < 100 ? 4 : 0); j++) put(`wide/f${String(i * 4 + j).padStart(4, "0")}.txt`, `changed ${i}.${j}\n`);
     if (i >= 100) put("progress.txt", `${i}\n`);
-    await commit(`wide-change ${i}`);
+    await commit(`wide-change ${i}`, `${alice.name}@githost`);
   }
   await git(w, "checkout", "-q", "main");
   // 1000 branches and 1000 tags (many refs for info/refs, ls-refs and the tag lists).
@@ -234,6 +235,12 @@ export async function run(t) {
     await get(`${A}/commits?ref=main&path=wide%2Ff0001.txt&limit=100`); // sparse: scans far for few hits
     await get(`${A}/compare?base=main&head=wide-change&hl=1`);
     await get(`${A}/compare?base=main&head=wide-change&page=2`);
+    // Branches: 1000+ branches, ahead/behind of a 300-commit branch, tip authors with accounts,
+    // the open pull request from wide-change; a full page, a deep page and the last.
+    await ok("POST", `${A}/pulls`, { auth: bearer(alice), body: { title: "Wide change", head: "wide-change", base: "main" } });
+    await get(`${A}/branches?per_page=100`);
+    await get(`${A}/branches?per_page=100&page=5`);
+    await get(`${A}/branches?per_page=100&page=11`);
     for (const ext of ["tar.gz", "zip"]) {
       await get(`${A}/archive/main.${ext}`); // built by the engine
       await get(`${A}/archive/main.${ext}`); // stored
@@ -332,11 +339,11 @@ const CEILINGS = {
   "POST {git}/git-receive-pack (21 refs/for refs)": 12,
   // /api code reads (docs/API.md, "Code").
   "GET {api}/tree": 5, "GET {api}/blob": 5, "GET {api}/raw": 5, "GET {api}/highlight": 5, "GET {api}/readme": 5,
-  "GET {api}/blame": 5, "GET {api}/commits": 6, "GET {api}/compare": 6,
+  "GET {api}/blame": 6, "GET {api}/branches": 7, "GET {api}/commits": 6, "GET {api}/compare": 6,
   "GET {api}/archive/{ref}.tar.gz": 6, "GET {api}/archive/{ref}.zip": 6,
   // /api/v3 code reads.
   "GET {v3}/contents/": 5, "GET {v3}/contents/{x}": 5, "GET {v3}/git/trees/{x}": 5, "GET {v3}/git/blobs/{x}": 5,
-  "GET {v3}/commits": 6, "GET {v3}/commits/{x}": 6, "GET {v3}/compare/{basehead}": 6, "GET {v3}/blame/{x}": 5,
+  "GET {v3}/commits": 7, "GET {v3}/commits/{x}": 6, "GET {v3}/compare/{basehead}": 6, "GET {v3}/blame/{x}": 5,
   "GET {v3}/tarball/{x}": 6, "GET {v3}/zipball/{x}": 6, "GET {v3}/readme": 7,
   // Tags, releases and assets.
   "GET {v3}/tags": 4, "GET {v3}/git/refs/tags": 4, "GET {v3}/git/matching-refs/tags/{x}": 4,
