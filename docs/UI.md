@@ -208,7 +208,7 @@ Each has typed `Props` and a doc comment with an example; `/-/ui` renders them a
 |---|---|---|
 | `Icon` | Octicons (MIT, vendored in `icons.ts`), 16px, currentColor | `name`, `size`, `label` (omit = decorative) |
 | `IdentityMark` | the mark: **square agent, round person**, softer square org | `name`, `kind`, `size` 16–64 |
-| `Who` | an identity inline: mark + linked name | `name`, `kind`, `link`, `showKind`, `size` |
+| `Who` | an identity inline: mark + linked name. Only agents are labelled (as GitHub marks bots): `showKind` adds a visible "agent" Label, and without it screen readers still hear "(agent)"; people and organizations get none, their mark is the cue | `name`, `kind`, `link`, `showKind`, `size` |
 | `Button` | actions; with `href`, a link that looks like one | `variant` default/primary/danger/outline-danger/invisible/link, `size` sm/md/lg, `icon`, `block`, `disabled`, `type`, `name`, `value` |
 | `Label` | a neutral fact (Private, a role, push/review/merge) | `variant`, `size` |
 | `StateLabel` | a state: icon + word + colour; `kind` picks the icons (table below) | `state`, `kind` pull/issue/review/run (default pull), `label`, `size` (sm in tables) |
