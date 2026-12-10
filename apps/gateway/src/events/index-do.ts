@@ -161,6 +161,9 @@ export class Index extends DurableObject<Env> {
       );
       CREATE INDEX IF NOT EXISTS review_index_state ON review_index(state, updated_at);
     `);
+    // Added after the first index: the seq of the repository's last `repository deleted`.
+    if (!this.sql.exec("SELECT 1 FROM pragma_table_info('repos') WHERE name = 'gone_seq'").toArray().length)
+      this.sql.exec("ALTER TABLE repos ADD COLUMN gone_seq INTEGER NOT NULL DEFAULT 0");
   }
 
   // ---- writes: the `index` consumer, one call per batch ----
@@ -193,6 +196,8 @@ export class Index extends DurableObject<Env> {
   }
 
   private setAccess(repo: string, login: string, rawRole: string | null, refs: string[] | null, seq: number): void {
+    // A grant from before the repository was deleted (a late or redelivered event) grants nothing.
+    if (seq <= this.goneSeq(repo)) return;
     const role = legacyRole(rawRole);
     this.sql.exec(
       `INSERT INTO access (repo, login, role, refs, seq) VALUES (?, ?, ?, ?, ?)
@@ -205,16 +210,43 @@ export class Index extends DurableObject<Env> {
     );
   }
 
+  private goneSeq(repo: string): number {
+    return this.sql.exec<{ g: number }>("SELECT gone_seq AS g FROM repos WHERE repo = ?", repo).toArray()[0]?.g ?? 0;
+  }
+
+  /**
+   * `repository deleted`: the handle's access, summary and reviews go, guarded by seq. The Repo DO
+   * keeps its seq across the wipe (plat-accounts' `githost.wiped` marker), so a repository recreated
+   * under the same name repopulates them with later seqs; its state version starts again at 1.
+   */
+  private applyDeleted(repo: string, seq: number): void {
+    if (seq <= this.goneSeq(repo)) return;
+    this.sql.exec("DELETE FROM access WHERE repo = ? AND seq < ?", repo, seq);
+    this.sql.exec("DELETE FROM review_index WHERE repo = ?", repo);
+    this.sql.exec(
+      `UPDATE repos SET created_at = NULL, visibility = 'private', head = NULL, refs = 0, updated_at = NULL, last_push = NULL,
+         open_reviews = 0, state_v = 0, gone_seq = ? WHERE repo = ?`,
+      seq,
+      repo,
+    );
+  }
+
   private applyEvent(ev: RepoEvent): number {
     const repo = handleOf(ev.repo.full_name);
     const p = ev.payload as Record<string, unknown>;
     const at = Date.parse(ev.at);
     this.ensureRepo(repo);
-    if (ev.type === "repository") {
+    // Events from before a deletion change nothing the deletion cleared (they still enter the feed).
+    const stale = ev.seq <= this.goneSeq(repo);
+    if (stale) {
+      /* nothing to apply */
+    } else if (ev.type === "repository") {
       if (ev.action === "created") {
         this.sql.exec("UPDATE repos SET created_at = COALESCE(created_at, ?), visibility = ? WHERE repo = ?", at, ev.repo.visibility, repo);
         for (const c of (p.collaborators ?? []) as { login: string; role: string; refs: string[] | null }[])
           this.setAccess(repo, c.login, c.role, c.refs ?? null, ev.seq);
+      } else if (ev.action === "deleted") {
+        this.applyDeleted(repo, ev.seq);
       } else if (ev.action === "publicized" || ev.action === "privatized") {
         this.sql.exec("UPDATE repos SET visibility = ? WHERE repo = ?", ev.action === "publicized" ? "public" : "private", repo);
       }
