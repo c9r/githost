@@ -2,6 +2,7 @@
 // the API (responses) and the store (event payloads), so both say the same thing.
 
 import { repoHtmlUrl } from "../accounts/names";
+import { nodeId as repoNodeId } from "../api/shapes";
 
 export interface RunRow {
   id: number;
@@ -104,14 +105,26 @@ export interface Base {
   api: string; // <origin>/api/v3/repos/<owner>/<name>
   html: string; // <origin>/<owner>/<name>
   full: string; // owner/name
+  id: number; // the repository's id, as GET /repos/:owner/:repo answers it
 }
 
-export function baseFor(origin: string, full: string): Base {
+export function baseFor(origin: string, full: string, id: number): Base {
   const o = origin.replace(/\/+$/, "");
   const [owner, name] = full.split("/");
   // The page: the same helper as every other html_url (/<owner>/<name>, web's routes since the URL move).
-  return { api: `${o}/api/v3/repos/${full}`, html: repoHtmlUrl(o, { owner, name }), full };
+  return { api: `${o}/api/v3/repos/${full}`, html: repoHtmlUrl(o, { owner, name }), full, id };
 }
+
+/** The repository object CI's shapes carry: GitHub's minimal one, with the same id and node_id as GET /repos. */
+export const repository = (b: Base) => ({
+  id: b.id,
+  node_id: repoNodeId("R", b.id),
+  name: b.full.split("/")[1],
+  full_name: b.full,
+  owner: { login: b.full.split("/")[0] },
+  html_url: b.html,
+  url: b.api,
+});
 
 export const iso = (ms: number | null | undefined): string | null =>
   ms === null || ms === undefined ? null : new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
@@ -175,7 +188,7 @@ export function run(b: Base, r: RunRow) {
     rerun_url: `${url}/rerun`,
     previous_attempt_url: r.attempt > 1 ? `${url}/attempts/${r.attempt - 1}` : null,
     workflow_url: `${b.api}/actions/workflows/${r.workflow_id}`,
-    repository: { full_name: b.full, name: b.full.split("/")[1], owner: { login: b.full.split("/")[0] } },
+    repository: repository(b),
     // Ours: a re-run or cancel has been asked for and the runner hasn't acted on it yet.
     cancel_requested: r.cancel_requested === 1,
     // Ours: the runner hasn't taken this run yet (down or starting); githost keeps trying.

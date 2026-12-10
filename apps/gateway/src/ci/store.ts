@@ -199,7 +199,8 @@ export class CiStore {
     if (repo && this.meta("repo") !== repo) this.setMeta("repo", repo);
     this.repo = repo || this.meta("repo") || "";
     this.key = storageKeyOf(this.sql);
-    this.b = baseFor(env.PUBLIC_ORIGIN ?? "", this.repo);
+    // The key is `r<id>` (repo.ts initRepo: storageKey(m.id)), the id GET /repos answers.
+    this.b = baseFor(env.PUBLIC_ORIGIN ?? "", this.repo, Number(this.key.slice(1)) || 0);
   }
 
   meta(k: string): string | null {
