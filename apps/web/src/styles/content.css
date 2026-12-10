@@ -20,11 +20,24 @@
   font-size: var(--text-xs);
   overflow-wrap: anywhere;
 }
-/* In a sentence the name is inline, not a box: a long one is cut with an ellipsis at a sensible
-   width, and the verb follows it directly. */
-.event .who > a,
+/* In a sentence the name is inline text, not a flex box: a long one is cut with an ellipsis at a
+   fixed width and the verb follows it directly. (A percentage max-width inside an inline-flex
+   is resolved too late: the box keeps the full name's width and leaves a gap.) */
+.event .who {
+  display: inline;
+}
+.event .who > .mark {
+  display: inline-grid;
+  vertical-align: -0.3em;
+  margin-right: var(--space-1);
+}
+.event .who > a {
+  display: inline-block;
+  vertical-align: bottom;
+  max-width: 16rem;
+}
 .event .ref {
-  max-width: min(16rem, 100%);
+  max-width: 16rem;
 }
 /* A run of updates to one ref, collapsed into one feed row. */
 .event details.run {

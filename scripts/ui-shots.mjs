@@ -43,6 +43,7 @@ function shots(s) {
     { id: "repo", title: "Repository overview (atlas)", path: "/r/atlas" },
     { id: "repo-scoped", title: "Repository overview, scoped writer, many pushes (ledger)", path: "/r/ledger" },
     { id: "repo-empty", title: "Repository overview, empty, long name", path: "/r/quarterly-close-reconciliation-and-audit-trail" },
+    { id: "ui", title: "Component library (/-/ui)", path: "/-/ui" },
     { id: "repo-settings", title: "Repository settings (read-only): access and protection", path: "/r/atlas/settings" },
     { id: "log", title: "Ref log", path: "/r/atlas/log" },
     { id: "log-many", title: "Ref log, many updates", path: "/r/ledger/log" },

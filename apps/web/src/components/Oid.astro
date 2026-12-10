@@ -1,6 +1,15 @@
 ---
+/**
+ * An object id, shortened to 8 characters (the full id in its title), optionally linked. A null
+ * or missing oid reads "none".
+ *
+ * @example <Oid oid={c.oid} href={commitPath(repo, c.oid)} />
+ */
 import { short } from "../lib/format";
-interface Props { oid: string | null | undefined; href?: string }
+interface Props {
+  oid: string | null | undefined;
+  href?: string;
+}
 const { oid, href } = Astro.props;
 ---
-{oid ? (href ? <a class="mono" href={href} title={oid}>{short(oid)}</a> : <span class="mono" title={oid}>{short(oid)}</span>) : <span class="muted">none</span>}
+{oid ? (href ? <a class="oid mono" href={href} title={oid}>{short(oid)}</a> : <span class="oid mono" title={oid}>{short(oid)}</span>) : <span class="muted">none</span>}

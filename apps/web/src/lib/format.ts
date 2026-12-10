@@ -142,3 +142,22 @@ export function treePath(repo: string, ref: string, path = ""): string {
 export function blobPath(repo: string, ref: string, path: string): string {
   return `${repoPath(repo)}/blob?${new URLSearchParams({ ref, path })}`;
 }
+
+/**
+ * A ref name shortened in the middle, keeping what differs: `agents/migration/billing-regions`
+ * → `agents/…/billing-regions`. Refs in one table usually share a prefix, so cutting the end (a
+ * CSS ellipsis) hides the part that tells them apart. Returns the name unchanged when it fits.
+ */
+export function middleRef(name: string, max = 28): string {
+  if (name.length <= max) return name;
+  const parts = name.split("/");
+  const last = parts.at(-1)!;
+  if (parts.length > 2) {
+    const s = `${parts[0]}/…/${last}`;
+    if (s.length <= max) return s;
+  }
+  if (last.length + 2 <= max) return `…/${last}`;
+  const keep = max - 1;
+  const head = Math.ceil(keep / 2);
+  return `${name.slice(0, head)}…${name.slice(name.length - (keep - head))}`;
+}

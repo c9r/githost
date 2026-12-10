@@ -1,7 +1,9 @@
 ---
+import Pagination from "../../../components/Pagination.astro";
+import PageHeader from "../../../components/PageHeader.astro";
 import CommitTable from "../../../components/CommitTable.astro";
 import Layout from "../../../layouts/Layout.astro";
-import { refName, repoPath } from "../../../lib/format";
+import { commitsPath, refName } from "../../../lib/format";
 import { load } from "../../../lib/page";
 import { ApiError } from "../../../lib/api";
 
@@ -21,10 +23,10 @@ if (data instanceof Response) return data;
 const [refs, commits] = data;
 const branches = refs.filter((r) => r.name.startsWith("refs/heads/") || r.name.startsWith("refs/tags/"));
 const shown = ref ? refName(ref) : "the default branch";
-const next = commits.length === PAGE ? `${repoPath(name)}/commits?${new URLSearchParams({ ...(ref ? { ref } : {}), after: commits.at(-1)!.oid })}` : null;
+const next = commits.length === PAGE ? commitsPath(name, { ref, after: commits.at(-1)!.oid }) : null;
 ---
 <Layout title={`Commits · ${name}`} repo={{ name, tab: "code", code: "commits" }}>
-  <div class="pagehead"><h1>Commits</h1><span class="sub">on {shown}</span></div>
+  <PageHeader title="Commits"><Fragment slot="description">on {shown}</Fragment></PageHeader>
   <div class="stack">
     {branches.length > 0 && (
       <form method="get" class="row refpick">
@@ -36,10 +38,7 @@ const next = commits.length === PAGE ? `${repoPath(name)}/commits?${new URLSearc
       </form>
     )}
     {commits.length === 0 ? <p class="empty">{branches.length === 0 ? "No commits yet: nothing has been pushed to this repository." : `No commits${after ? " after this point" : ""}.`}</p> : <CommitTable repo={name} commits={commits} caption={`History of ${shown}, newest first`} />}
-    <nav class="pager" aria-label="Pages">
-      {after && <a class="btn" href={`${repoPath(name)}/commits${ref ? `?ref=${encodeURIComponent(ref)}` : ""}`}>Newest</a>}
-      {next && <a class="btn" href={next}>Older</a>}
-    </nav>
+    <Pagination label="Commit pages" newest={after ? commitsPath(name, { ref }) : undefined} older={next ?? undefined} />
   </div>
 </Layout>
 <style>

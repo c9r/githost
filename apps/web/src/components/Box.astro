@@ -1,0 +1,28 @@
+---
+/**
+ * A bordered container. Give `title` for a header row (with an optional `actions` slot); the
+ * default slot is the body (padded unless `flush`, for lists and tables). For a list of rows use
+ * `<ul class="box-rows">` with `<li class="box-row">` (`box-row-main`, `box-row-side`) inside a
+ * flush Box.
+ *
+ * @example <Box title="About" level={2}>…</Box>
+ */
+interface Props {
+  title?: string;
+  /** Heading level of the title. Default 2. */
+  level?: 2 | 3 | 4;
+  /** No padding around the body. */
+  flush?: boolean;
+  id?: string;
+  class?: string;
+}
+const { title, level = 2, flush = false, id, class: cls } = Astro.props;
+const H = `h${level}` as "h2" | "h3" | "h4";
+const hid = id ? `${id}-h` : undefined;
+const Tag = title ? "section" : "div";
+---
+<Tag class:list={["box", cls]} id={id} aria-labelledby={title ? hid : undefined}>
+  {title && <div class="box-header"><H class="box-title" id={hid}>{title}</H>{Astro.slots.has("actions") && <div class="box-actions"><slot name="actions" /></div>}</div>}
+  <div class:list={{ "box-body": !flush }}><slot /></div>
+  {Astro.slots.has("footer") && <div class="box-footer"><slot name="footer" /></div>}
+</Tag>

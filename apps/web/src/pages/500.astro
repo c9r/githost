@@ -1,5 +1,8 @@
 ---
+import Button from "../components/Button.astro";
+import Flash from "../components/Flash.astro";
 import Layout from "../layouts/Layout.astro";
+import { dashboardPath, reposPath } from "../lib/format";
 interface Props { error: unknown }
 const { error } = Astro.props;
 const message = error instanceof Error ? error.message : String(error ?? "unknown error");
@@ -7,8 +10,8 @@ const message = error instanceof Error ? error.message : String(error ?? "unknow
 <Layout title="Something went wrong">
   <div class="stack">
     <h1>Something went wrong</h1>
-    <div class="notice bad" role="alert"><strong>The page couldn't be built.</strong> {message}</div>
+    <Flash variant="danger" title="The page couldn't be built." live>{message}</Flash>
     <p class="muted">Reloading may work; if it keeps happening, the message above is what to report.</p>
-    <p class="row"><a class="btn" href="/">Go to Needs you</a> <a href="/repos">Repositories</a></p>
+    <div class="row"><Button variant="primary" href={dashboardPath()}>Go to Needs you</Button><Button href={reposPath()}>Repositories</Button></div>
   </div>
 </Layout>

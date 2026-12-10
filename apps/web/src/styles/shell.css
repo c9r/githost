@@ -124,7 +124,7 @@ summary::-webkit-details-marker {
   color: var(--fg-muted);
   pointer-events: none;
 }
-.search input {
+.app-header .search input {
   width: 100%;
   height: var(--control-md);
   padding: 0 var(--space-7) 0 var(--space-6);
@@ -134,11 +134,11 @@ summary::-webkit-details-marker {
   border: 1px solid var(--border-control);
   border-radius: var(--radius-md);
 }
-.search input::placeholder {
+.app-header .search input::placeholder {
   color: var(--fg-muted);
   opacity: 1;
 }
-.search input:focus-visible {
+.app-header .search input:focus-visible {
   outline: var(--focus-width) solid var(--focus-color);
   outline-offset: -1px;
   border-color: var(--focus-color);

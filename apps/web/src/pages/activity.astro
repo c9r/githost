@@ -1,4 +1,5 @@
 ---
+import PageHeader from "../components/PageHeader.astro";
 import ActivityFeed from "../islands/ActivityFeed.tsx";
 import Layout from "../layouts/Layout.astro";
 import { allEvents, latest } from "../lib/feed";
@@ -6,6 +7,6 @@ import { allEvents, latest } from "../lib/feed";
 const page = await latest(allEvents(Astro.locals.api), 50);
 ---
 <Layout title="Activity" section="activity">
-  <div class="pagehead"><h1>Activity</h1><span class="sub">Everything agents and people do in the repositories you can see, as it happens.</span></div>
+  <PageHeader title="Activity"><Fragment slot="description">Everything agents and people do in the repositories you can see, as it happens.</Fragment></PageHeader>
   <ActivityFeed client:load initial={page.events} cursor={page.cursor} />
 </Layout>
