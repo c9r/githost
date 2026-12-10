@@ -350,16 +350,17 @@ describe("index: org facts (who reads a repository, as can() says)", () => {
       ({ seq: 2, id: `org:${oid}:2`, repo: null, organization: { id: oid, login: org }, type: "organization", action: "member_added", actor: { id: 0, login: "o", type: "User" }, at: new Date().toISOString(), payload: member(login, "admin") }) as unknown as QueueBody;
     await ix().ingest([
       acct(80, "Uma", "User"),
-      acct(81, "uma-bot", "Bot", { owner: "Uma" }),
+      acct(81, "Uma-Bot", "Bot", { owner: "UMA" }),
       acct(82, "BotOrg", "Organization"),
       memberOf(82, "BotOrg", "olga"),
-      acct(83, "org-bot", "Bot", { owner: "BotOrg" }),
+      acct(83, "Org-Bot", "Bot", { owner: "BotOrg" }),
       made(84, "uma-bot/tools"),
       made(85, "org-bot/tools"),
     ]);
     const who = async (repo: string, ...logins: string[]) => ((await ix().readersOf([{ repo, logins }])) as Record<string, string[]>)[repo].sort();
     const roleOn = async (login: string, repo: string) =>
       (((await ix().repoPage({ name: login, admin: false }, "", 100)) as { name: string; role: string }[]).find((r) => r.name === repo)?.role ?? null);
+    // Logins in any case (the Index keeps them lowercased): "Uma" and "UMA" are one User, and repos owned by "Uma-Bot" are its Bot's.
     // A User's Bot: the User reads and administers it, as can() says; outsiders get nothing.
     expect(await who("uma-bot/tools", "uma", "zed")).toEqual(["uma"]);
     expect(await roleOn("uma", "uma-bot/tools")).toBe("admin");
