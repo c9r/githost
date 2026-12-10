@@ -22,6 +22,15 @@ describe("/api/v3 router", () => {
     expect(k && "route" in k && k.params.secret_name).toBeUndefined();
   });
 
+  it("a last `*name` segment captures the rest of the path (code's tags and releases)", () => {
+    const t = matchRoute(ROUTES, "GET", "/repos/o/r/git/ref/tags/v1/rc%2F2");
+    expect(t && "route" in t && t.params).toEqual({ owner: "o", repo: "r", rest: "v1/rc/2" });
+    const e = matchRoute(ROUTES, "GET", "/repos/o/r/git/matching-refs/tags");
+    expect(e && "route" in e && e.route.pattern).toBe("/repos/:owner/:repo/git/matching-refs/tags");
+    expect(matchRoute(ROUTES, "POST", "/repos/o/r/forks")).toMatchObject({ params: { owner: "o", repo: "r" } });
+    expect(matchRoute(ROUTES, "GET", "/repos/o/r/releases/latest")).toMatchObject({ route: { action: "contents:read" } });
+  });
+
   it("pages: per_page ≤ 100, Link with prev/next/last/first", () => {
     const u = new URL("http://h/api/v3/x?page=2&per_page=500");
     const p = paging(u);
