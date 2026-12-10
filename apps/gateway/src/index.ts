@@ -4,7 +4,7 @@ import { createAccount, createRepo } from "./accounts/create";
 import { credential } from "./auth/credentials";
 import { api } from "./api";
 import { infoRefs, receivePack, uploadPack, wantsV2 } from "./git";
-import { devClock } from "./devclock";
+import { devClock, devR2 } from "./devclock";
 import { internal } from "./internal";
 import { v3 } from "./api/v3";
 import { authorize } from "./auth/authorize";
@@ -145,6 +145,7 @@ async function route(req: Request, env: Env): Promise<Response> {
     // acceptance org's repositories (/acceptance/<name> pages, /acceptance/<name>.git), below.
     if (isAcceptanceApi(req.method, path)) return acceptance(req, env, url);
     if (path === "/api/dev/clock") return devClock(req, env, isAdminRequest(req, env));
+    if (path === "/api/dev/r2" && req.method === "GET") return devR2(url, env, isAdminRequest(req, env));
     // Every /api/v3 path: GitHub's REST shapes, one router (api/v3.ts).
     if (path === "/api/v3" || path.startsWith("/api/v3/")) return v3(req, env, url);
     if (path.startsWith("/api/")) return api(req, env, url);
