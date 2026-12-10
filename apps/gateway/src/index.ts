@@ -1,10 +1,13 @@
-import { type Env, json, publicOrigin, registry, repoStub, sha256Hex, timingSafeEqual, validAgentName, validRepoName } from "./env";
+import { accountStub, type Env, json, publicOrigin, repoStub } from "./env";
+import { ACCEPTANCE_ORG, parseRepo, type RepoName, repoName, repoRef, validAcceptanceLogin, validRepoName } from "./accounts/names";
+import { createAccount, createRepo } from "./accounts/create";
+import { credential } from "./auth/credentials";
 import { api, collabV3 } from "./api";
 import { infoRefs, receivePack, uploadPack, wantsV2 } from "./git";
 import { devClock } from "./devclock";
 import { internal } from "./internal";
 import { ciV3 } from "./ci/shim";
-import { ACCEPTANCE_ORG, authorize } from "./auth/authorize";
+import { authorize } from "./auth/authorize";
 import { BodyTooLarge, isStrict, MAX_REQUEST_BODY } from "./limits";
 import { type BindingKind, budgeted, newBudget, runWith, SubrequestBudgetExceeded } from "./budget";
 import { searchApi } from "./search/api";
@@ -13,19 +16,10 @@ import { type SearchEnv, type SearchMessage, withCtx } from "./search/seam";
 
 export { Registry } from "./registry";
 export { Repo } from "./repo";
+export { Account } from "./accounts/account";
 export { Engine, EngineEgress } from "./container";
 export { Search } from "./search/do";
 export { Runner, RunnerEgress } from "./ci/runner";
-
-function isAdmin(req: Request, env: Env): boolean {
-  const m = /^Bearer (.+)$/.exec(req.headers.get("authorization") ?? "");
-  return !!m && !!env.ACCEPTANCE_TOKEN && timingSafeEqual(m[1], env.ACCEPTANCE_TOKEN);
-}
-
-function newToken(): string {
-  const b = crypto.getRandomValues(new Uint8Array(32));
-  return "ghat_" + btoa(String.fromCharCode(...b)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-}
 
 async function readJson(req: Request): Promise<Record<string, unknown> | null> {
   try {
@@ -38,16 +32,26 @@ async function readJson(req: Request): Promise<Record<string, unknown> | null> {
 
 const isNameList = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === "string");
 
+/**
+ * The acceptance interface (charter), unchanged on the outside: agents are Bots owned by the
+ * built-in org `acceptance`, repositories are `acceptance/<name>` with writers=write and
+ * readers=read, and the log is the Repo DO's.
+ */
+function isAdminRequest(req: Request, env: Env): boolean {
+  const c = credential(req, env);
+  return c !== null && c !== "invalid" && c.kind === "admin";
+}
+
 async function acceptance(req: Request, env: Env, url: URL): Promise<Response> {
-  if (!isAdmin(req, env)) return json({ error: "unauthorized" }, 401);
+  if (!isAdminRequest(req, env)) return json({ error: "unauthorized" }, 401);
   const path = url.pathname;
   if (req.method === "POST" && path === "/acceptance/agents") {
     const body = await readJson(req);
     const name = body?.name;
-    if (typeof name !== "string" || !validAgentName(name)) return json({ error: "invalid name" }, 400);
-    const token = newToken();
-    if (!(await registry(env).createAgent(name, await sha256Hex(token)))) return json({ error: "agent exists" }, 409);
-    return json({ name, token }, 201);
+    if (typeof name !== "string" || !validAcceptanceLogin(name)) return json({ error: "invalid name" }, 400);
+    if ((await createAccount(env, { login: name, type: "Bot", owner: ACCEPTANCE_ORG })) === null) return json({ error: "agent exists" }, 409);
+    const t = await accountStub(env, name).createToken({ name: "acceptance", full: true });
+    return json({ name, token: t!.token }, 201);
   }
   if (req.method === "POST" && path === "/acceptance/repos") {
     const body = await readJson(req);
@@ -56,14 +60,22 @@ async function acceptance(req: Request, env: Env, url: URL): Promise<Response> {
     const readers = body?.readers ?? [];
     if (typeof name !== "string" || !validRepoName(name)) return json({ error: "invalid name" }, 400);
     if (!isNameList(writers) || !isNameList(readers)) return json({ error: "writers and readers must be lists of names" }, 400);
-    if (!(await registry(env).createRepo(name, writers, readers))) return json({ error: "repo exists" }, 409);
+    // A name in both lists is a writer.
+    const w = new Set(writers.map((x) => x.toLowerCase()));
+    const grants = [
+      ...readers.filter((r) => !w.has(r.toLowerCase())).map((login) => ({ login, role: "read" as const, refs: null })),
+      ...writers.map((login) => ({ login, role: "write" as const, refs: null })),
+    ];
+    const r = await createRepo(env, ACCEPTANCE_ORG, name, { grants });
+    if (r === "exists") return json({ error: "repo exists" }, 409);
+    if (r === "no owner") return json({ error: "no acceptance org" }, 500);
     return json({ url: `${publicOrigin(env, url)}/${name}.git` }, 201);
   }
   const m = /^\/acceptance\/repos\/([^/]+)\/log$/.exec(path);
   if (req.method === "GET" && m) {
-    const name = decodeURIComponent(m[1]);
-    if (!validRepoName(name) || !(await registry(env).repoExists(name))) return json({ error: "not found" }, 404);
-    return json(await repoStub(env, name).log());
+    const r = parseRepo(decodeURIComponent(m[1]));
+    const log = r ? await repoStub(env, r.full).logIfExists() : null;
+    return log ? json(log) : json({ error: "not found" }, 404);
   }
   return json({ error: "not found" }, 404);
 }
@@ -74,7 +86,7 @@ const challenge = () =>
     headers: { "www-authenticate": 'Basic realm="githost", charset="UTF-8"' },
   });
 
-async function git(req: Request, env: Env, url: URL, repo: string, rest: string): Promise<Response> {
+async function git(req: Request, env: Env, url: URL, repo: RepoName, rest: string): Promise<Response> {
   let service: string | null = null;
   if (rest === "info/refs" && req.method === "GET") {
     service = url.searchParams.get("service");
@@ -85,10 +97,10 @@ async function git(req: Request, env: Env, url: URL, repo: string, rest: string)
   } else {
     return new Response("not found\n", { status: 404 });
   }
-  const auth = await authorize(env, req, ACCEPTANCE_ORG, repo);
-  // Git sends credentials only when challenged, so every refusal to an anonymous or
-  // unverified caller is a challenge.
-  if (auth.badCredentials || auth.subject.type === "Anonymous") return challenge();
+  const auth = await authorize(env, req, repo);
+  // Git sends credentials only when challenged: anonymous callers get a challenge for
+  // anything but reading a public repository.
+  if (auth.badCredentials) return challenge();
   const write = service === "git-receive-pack";
   const d = auth.can(write ? "contents:write" : "contents:read");
   if (!d.ok) {
@@ -97,17 +109,21 @@ async function git(req: Request, env: Env, url: URL, repo: string, rest: string)
     return new Response(`${msg}${d.hint ? ` (${d.hint})` : ""}\n`, { status: d.status });
   }
 
-  if (rest === "info/refs") return infoRefs(env, repo, service, wantsV2(req));
-  if (write) return receivePack(env, repo, req, auth);
-  return uploadPack(env, repo, req);
+  const ref = repoRef(repoName(auth.policy!.owner, auth.policy!.name), auth.policy!.id);
+  if (rest === "info/refs") return infoRefs(env, ref, service, wantsV2(req));
+  if (write) return receivePack(env, ref, req, auth);
+  return uploadPack(env, ref, req);
 }
+
+/** `/<name>.git/…` (acceptance/<name>) or `/<owner>/<name>.git/…`; `.git` optional. */
+const GIT_PATH = /^\/([^/]+?)(?:\/([^/]+?))?(?:\.git)?\/(info\/refs|git-upload-pack|git-receive-pack)$/;
 
 async function route(req: Request, env: Env): Promise<Response> {
     const url = new URL(req.url);
     const path = url.pathname;
     if (path === "/healthz") return new Response(`ok ${env.RUN_ID ?? ""}\n`);
     if (path.startsWith("/acceptance/")) return acceptance(req, env, url);
-    if (path === "/api/dev/clock") return devClock(req, env, isAdmin(req, env));
+    if (path === "/api/dev/clock") return devClock(req, env, isAdminRequest(req, env));
     if (path.startsWith("/api/v3/search/")) return searchApi(req, env as SearchEnv, url);
     if (path.startsWith("/api/v3/")) {
       const c = await collabV3(req, env, url); // issues and pulls (api.ts)
@@ -117,8 +133,9 @@ async function route(req: Request, env: Env): Promise<Response> {
     }
     if (path.startsWith("/api/")) return api(req, env, url);
     if (path.startsWith("/internal/")) return internal(req, env, url);
-    const m = /^\/([^/]+?)(?:\.git)?\/(info\/refs|git-upload-pack|git-receive-pack)$/.exec(path);
-    if (m && validRepoName(m[1])) return git(req, env, url, m[1], m[2]);
+    const m = GIT_PATH.exec(path);
+    const repo = m && parseRepo(m[2] === undefined ? m[1] : `${m[1]}/${m[2]}`);
+    if (m && repo) return git(req, env, url, repo, m[3]);
     // Everything else is the web UI (apps/web), reached through a service binding.
     if (env.WEB && !path.startsWith("/api/")) return env.WEB.fetch(req);
     return new Response("not found\n", { status: 404 });
@@ -128,6 +145,7 @@ async function route(req: Request, env: Env): Promise<Response> {
 const BINDINGS: Record<string, BindingKind> = {
   REGISTRY: "durable-object",
   REPO: "durable-object",
+  ACCOUNT: "durable-object",
   ENGINE: "durable-object",
   RUNNER: "durable-object",
   SEARCH: "durable-object",
@@ -143,7 +161,7 @@ export default {
     const path = new URL(req.url).pathname;
     // The JSON API and the UI are bounded by construction (cross-repository views are one
     // Registry call), so they enforce in every mode; git and /internal follow SUBREQUEST_BUDGET.
-    const bounded = !/^\/(internal|acceptance)\//.test(path) && !/^\/[^/]+?(\.git)?\/(info\/refs|git-upload-pack|git-receive-pack)$/.test(path);
+    const bounded = !/^\/(internal|acceptance)\//.test(path) && !GIT_PATH.test(path);
     const budget = newBudget(bounded ? "enforce" : rawEnv.SUBREQUEST_BUDGET);
     budget.label = `${req.method} ${new URL(req.url).pathname}`;
     if (isStrict(rawEnv) && Number(req.headers.get("content-length") ?? 0) > MAX_REQUEST_BODY)

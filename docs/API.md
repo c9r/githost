@@ -1,8 +1,15 @@
 # githost JSON API
 
 The API that agents and the web UI use. Git itself is served over smart HTTP at
-`/<repo>.git`; the acceptance endpoints (`/acceptance/*`) are fixed by the charter and
-documented there. Everything here lives under `/api/`.
+`/<owner>/<name>.git` (`.git` optional), and at `/<name>.git` for the acceptance
+repositories (`acceptance/<name>`); the acceptance endpoints (`/acceptance/*`) are fixed by
+the charter and documented there. Everything here lives under `/api/`.
+
+**Repository names.** Repositories are `owner/name`, where the owner is a user, an agent or
+an organization. In `/api/repos/:repo/…`, `:repo` is the full name with its slash encoded
+(`acme%2Fwidgets`), or the bare name for an acceptance repository (`/api/repos/main`). The
+`name` field (and `repo` in events and reviews) uses the same form: `widgets`-style for
+acceptance repositories, `owner/name` for the rest; `full_name` is always `owner/name`.
 
 All bodies are JSON (`content-type: application/json`), field names are camelCase, times are
 milliseconds since the Unix epoch, object ids are 40-hex SHA-1. Errors are
@@ -36,13 +43,21 @@ token for a session so the long-lived token never sits in a browser.
 Ends the current session. `204`.
 
 ### `GET /api/me`
-`{"name", "kind": "agent"|"human"|"admin", "admin": bool}`
+`{"name", "login", "id", "type": "User"|"Bot", "kind": "agent"|"human"|"admin", "admin": bool}`
 
 ### `POST /api/principals` (admin)
-`{"name", "kind": "agent"|"human", "admin"?: bool}` → `201 {"name", "kind", "token"}`.
-Creates an agent or a human identity; the token is shown once. (`POST /acceptance/agents`
-is the same for agents.) Bootstrapping locally: use `$ACCEPTANCE_TOKEN` to create the first
-human with `admin: true`, then sign in as them.
+`{"name", "kind": "agent"|"human", "admin"?: bool, "owner"?: login}` → `201 {"name", "kind",
+"type", "id", "owner", "token"}`. Creates an agent (a `Bot`, owned by `owner`, default the
+built-in org `acceptance`) or a human (a `User`); the token is shown once and has full
+access to whatever its account can reach. (`POST /acceptance/agents` is the same for
+agents.) Bootstrapping locally: use `$ACCEPTANCE_TOKEN` to create the first human with
+`admin: true`, then sign in as them.
+
+### `POST /api/users` (admin)
+`{"login", "admin"?: bool}`: the same as `POST /api/principals` with `kind: "human"`.
+
+**Tokens** look like GitHub's: `ghp_` + 43 characters + the account's login (sessions:
+`ghs_…`). The login on the end routes the token to its account with no lookup.
 
 ### `POST /api/principals/:name/token` (admin, or the principal itself)
 Rotate: → `201 {"name", "token"}`. The old token stops working at once and the principal's
@@ -51,6 +66,46 @@ sessions end. Also restores a revoked principal.
 ### `DELETE /api/principals/:name/token` (admin)
 Revoke: `204`. No token works for `:name` and its sessions end; its name, grants and history
 stay (the log still attributes its past updates). `GET /api/agents` shows `"revoked": true`.
+
+## Organizations and teams
+
+Organizations own repositories and have **members** (`member` or `owner`), **teams**, and a
+**base role** (`none`, `read`, `write`, `admin`) every member gets on every org repository.
+Org owners are admins of all of them. The built-in org `acceptance` owns the acceptance
+agents and repositories; its base role is `none`.
+
+| Endpoint | Who | |
+|---|---|---|
+| `POST /api/orgs` `{"login", "baseRole"?, "owners"?: [login]}` | any person (becomes owner), admins (name the owners) | `201 {"login", "id", "baseRole", "owners"}` |
+| `GET /api/orgs/:org` | anyone; members also see `baseRole`, `role`, `teams` | |
+| `PATCH /api/orgs/:org` `{"baseRole"}` | owners | |
+| `GET /api/orgs/:org/members?after=&limit=` | members | `[{"login", "role"}]` |
+| `PUT /api/orgs/:org/members/:login` `{"role": "member"\|"owner"}`, `DELETE` | owners | users and agents can be members |
+| `GET/POST /api/orgs/:org/teams` `{"name", "slug"?}` | members / owners | `[{"slug", "name", "members"}]` |
+| `DELETE /api/orgs/:org/teams/:slug` | owners | |
+| `GET /api/orgs/:org/teams/:slug/members`, `PUT`/`DELETE …/members/:login` | members / owners | members of the org only |
+
+## Fine-grained tokens
+
+Narrow, expiring, revocable credentials (GitHub has no REST API for these; these paths are
+ours, under the GitHub-shaped `/api/v3`, with `{"message"}` errors). Managing tokens needs a
+session or a full-access token.
+
+- `GET /api/v3/user/tokens` → `[{"id", "name", "full_access", "permissions", "repositories",
+  "refs", "expires_at", "last_used_at", "revoked_at", "created_at"}]` (never the secret).
+- `POST /api/v3/user/tokens` `{"name", "permissions": {"contents": "write", "issues": "read",
+  …}, "repositories": "all" | ["owner/name", …], "refs"?: [pattern], "expires_at"?: ISO}` →
+  `201` the token, with `"token"` shown once. Permissions: `contents`, `issues`,
+  `pull_requests`, `checks`, `actions`, `repository_hooks`, `administration`, `metadata`.
+  People's tokens expire in 90 days by default, at most a year; an agent's may not expire
+  (`"expires_at": null`). `refs` narrows pushes further (an agent on `refs/heads/bot/**`).
+- `DELETE /api/v3/user/tokens/:id` → `204`; the token stops working on the next request.
+- `GET/POST /api/v3/users/:agent/tokens`, `DELETE …/:id`: the same for an agent, by its owner
+  (or the owners of the org that owns it, or an administrator).
+
+A token never exceeds its account: what it may do is the account's role **and** the token's
+permissions, repositories and refs. A repository the token isn't granted answers 404; a
+missing permission answers 403 with a hint naming it.
 
 ## Repositories
 
@@ -66,21 +121,32 @@ one index, so its cost doesn't grow with the number of repositories. `/api/*` an
 enforce the per-invocation subrequest budget in every mode; responses carry
 `x-githost-subrequests`, and UI pages also `x-githost-web-subrequests`, the web Worker's own.)
 
-### `POST /api/repos` (admin)
-`{"name", "writers"?: [name | {"name", "refs": [pattern]}], "readers"?: [name],
-"protected"?: [pattern]}` → `201 {"name", "url"}`. Same as `POST /acceptance/repos`, plus
-ref scoping and protection.
+### `POST /api/repos` (admins anywhere; people under their own login; org owners in the org)
+`{"name", "owner"?: login (default "acceptance"), "visibility"?: "private"|"public",
+"writers"?: [name | {"name", "refs": [pattern]}], "readers"?: [name], "collaborators"?:
+[{"login", "role", "refs"?}], "protected"?: [pattern]}` → `201 {"name", "full_name",
+"owner", "id", "visibility", "url"}`. With the default owner it is the same as
+`POST /acceptance/repos`, plus ref scoping and protection.
 
 ### `GET /api/repos/:repo`
-`{"name", "url", "role", "permission", "defaultBranch", "createdAt", "protected": [pattern],
-"grants": [{"name", "kind", "role", "refs": [pattern]|null}]}`
+`{"name", "full_name", "owner", "id", "visibility", "url", "role", "permission",
+"defaultBranch", "createdAt", "protected": [pattern], "grants": [{"name", "kind", "role",
+"permission", "refs": [pattern]|null}], "teams": [{"slug", "role"}]}`
+
+### `PATCH /api/repos/:repo` (repository admins)
+`{"visibility": "private"|"public"}`. Anyone, even without credentials, reads a public
+repository (git and API); only grants write. Acceptance repositories stay private.
+
+### `PUT /api/repos/:repo/teams/:slug` (repository admins; org repositories)
+`{"role"}` grants a team of the owning org a role; `DELETE` removes it.
 
 `permission` is the caller's role in the five-role model (`read`, `triage`, `write`,
 `maintain`, `admin`); `role` is the same mapped onto the older three names (read and triage
-are `reader`, write and maintain `writer`).
+are `reader`, write and maintain `writer`). `permissions` is the same as GitHub's object,
+`{pull, triage, push, maintain, admin}`, each true at and below the caller's role.
 
 ### `PUT /api/repos/:repo/grants/:name` (repository admins)
-`{"role": "reader"|"writer", "refs"?: [pattern]|null}` → `200 grant`. `DELETE` removes it
+`{"role": "read"|"triage"|"write"|"maintain"|"admin" (or "reader"|"writer"), "refs"?: [pattern]|null}` → `200 grant`. `DELETE` removes it
 (`204`).
 
 ### `PUT /api/repos/:repo/protected` (maintainers and admins)

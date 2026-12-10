@@ -2,97 +2,42 @@ import { engineFetch } from "./budget";
 import { enqueueIndex } from "./search/seam";
 import { importRoutes } from "./imports";
 // The JSON API for people and agents: docs/API.md.
-import { type Env, json, publicOrigin, registry, repoStub, sha256Hex, timingSafeEqual, validAgentName, validRepoName } from "./env";
+import { accountStub, type Env, json, publicOrigin, registry, repoStub, sha256Hex } from "./env";
 import { matchesAny, normalizePattern, validPattern } from "./patterns";
-import type { EventQuery, Kind, Principal, WriterSpec } from "./registry";
-import type { Action } from "./auth/actions";
-import { ACCEPTANCE_ORG, type Authorized, authorize, legacyRole } from "./auth/authorize";
+import type { EventQuery, Kind, Principal } from "./registry";
+import { type Action, isRole, type Role, ROLES } from "./auth/actions";
+import { type Authenticated, type Authorized, authenticate, authorize, kindOf, legacyRole } from "./auth/authorize";
+import { SESSION_COOKIE } from "./auth/credentials";
+import type { AccountInfo } from "./accounts/account";
+import { createAccount, createRepo, ensureAcceptanceOrg, type NewGrant } from "./accounts/create";
+import {
+  ACCEPTANCE_ORG,
+  parseRepo,
+  repoName,
+  type RepoRef,
+  repoRef,
+  slugify,
+  validAcceptanceLogin,
+  validLogin,
+  validRepoName,
+  validTeamSlug,
+} from "./accounts/names";
+import { parseToken } from "./accounts/tokens";
+import { tokenRoutes } from "./api/tokens";
+import { orgRoutes } from "./api/orgs";
+import { body, csrf, fail, HttpError, intParam, optStr, parseRole, patterns, str } from "./api/http";
 import { type Actor, type MergeMethod, type ReviewRow, reviewRef } from "./repo";
 import { type CollabCtx, dispatch } from "./issues/http";
 import { issueRoutes } from "./issues/routes";
 import { pullRoutes } from "./pulls/routes";
-
-const ADMIN: Principal = { name: "admin", kind: "admin", admin: true };
-const COOKIE = "githost_session";
 const HEX40 = /^[0-9a-f]{40}$/;
 /** Page cap for name-keyed lists (`/api/repos`, `/api/agents`). */
 const PAGE = 500;
 
-class HttpError extends Error {
-  constructor(
-    readonly status: number,
-    message: string,
-    readonly extra: Record<string, unknown> = {},
-  ) {
-    super(message);
-  }
-}
-const fail = (status: number, message: string, extra?: Record<string, unknown>): never => {
-  throw new HttpError(status, message, extra);
-};
+/** Git path: `/<name>.git` for acceptance repositories, `/<owner>/<name>.git` otherwise. */
+const gitPath = (r: RepoRef) => (r.handle === r.name ? `/${r.name}.git` : `/${r.owner}/${r.name}.git`);
 
-export function newToken(prefix = "ghat_"): string {
-  const b = crypto.getRandomValues(new Uint8Array(32));
-  return prefix + btoa(String.fromCharCode(...b)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-}
-
-function cookie(req: Request, name: string): string | null {
-  for (const part of (req.headers.get("cookie") ?? "").split(";")) {
-    const i = part.indexOf("=");
-    if (i > 0 && part.slice(0, i).trim() === name) return part.slice(i + 1).trim();
-  }
-  return null;
-}
-
-/** Who is calling, and whether by cookie (subject to CSRF checks). */
-export async function authenticate(req: Request, env: Env): Promise<{ p: Principal; viaCookie: boolean; session: string | null } | null> {
-  const h = req.headers.get("authorization") ?? "";
-  const bearer = /^Bearer (.+)$/i.exec(h)?.[1];
-  if (bearer) {
-    if (env.ACCEPTANCE_TOKEN && timingSafeEqual(bearer, env.ACCEPTANCE_TOKEN)) return { p: ADMIN, viaCookie: false, session: null };
-    const p = await registry(env).byToken(await sha256Hex(bearer));
-    return p ? { p, viaCookie: false, session: bearer } : null;
-  }
-  const basic = /^Basic (.+)$/i.exec(h)?.[1];
-  if (basic) {
-    let d: string;
-    try {
-      d = atob(basic);
-    } catch {
-      return null;
-    }
-    const i = d.indexOf(":");
-    if (i < 0) return null;
-    const p = await registry(env).byNameAndToken(d.slice(0, i), await sha256Hex(d.slice(i + 1)));
-    return p ? { p, viaCookie: false, session: null } : null;
-  }
-  const c = cookie(req, COOKIE);
-  if (c) {
-    const p = await registry(env).byToken(await sha256Hex(c));
-    return p ? { p, viaCookie: true, session: c } : null;
-  }
-  return null;
-}
-
-async function body(req: Request): Promise<Record<string, unknown>> {
-  try {
-    const v = await req.json();
-    if (v && typeof v === "object" && !Array.isArray(v)) return v as Record<string, unknown>;
-  } catch {
-    // fall through
-  }
-  return fail(400, "body must be a JSON object");
-}
-
-const str = (v: unknown, field: string, max = 100_000): string =>
-  typeof v === "string" && v.length <= max ? v : fail(400, `${field} must be a string`);
-const optStr = (v: unknown, field: string, max = 100_000): string | null => (v === undefined || v === null ? null : str(v, field, max));
-const intParam = (v: string | null, def: number, max: number): number => {
-  const n = v === null ? def : Number(v);
-  return Number.isInteger(n) && n >= 0 ? Math.min(n, max) : fail(400, "bad integer parameter");
-};
-const patterns = (v: unknown, field: string): string[] =>
-  Array.isArray(v) && v.every(validPattern) ? (v as string[]).map(normalizePattern) : fail(400, `${field} must be a list of ref patterns`);
+const principalOf = (a: AccountInfo): Principal => ({ name: a.login, kind: kindOf(a.type), admin: a.siteAdmin });
 
 // ---- engine ----
 
@@ -117,17 +62,27 @@ async function engineJson<T>(env: Env, repo: string, action: string, packs: stri
 interface Ctx {
   env: Env;
   p: Principal;
+  /** The handle: `<name>` for acceptance repositories, else `owner/name` (events, the index). */
   repo: string;
+  /** Storage key for the engine and R2 (`r<id>`). */
+  key: string;
+  ref: RepoRef;
   auth: Authorized;
   stub: ReturnType<typeof repoStub>;
   state?: Awaited<ReturnType<ReturnType<typeof repoStub>["state"]>>;
 }
 
-async function repoCtx(env: Env, req: Request, p: Principal, repo: string): Promise<Ctx> {
-  if (!validRepoName(repo)) fail(404, "repository not found");
-  const auth = await authorize(env, req, ACCEPTANCE_ORG, repo);
-  if (!auth.can("metadata:read").ok) fail(404, "repository not found");
-  return { env, p, repo, auth, stub: repoStub(env, repo) };
+async function repoCtx(env: Env, req: Request, url: URL, name: string): Promise<Ctx> {
+  const rn = parseRepo(name);
+  if (!rn) fail(404, "repository not found");
+  const auth = await authorize(env, req, rn!);
+  if (auth.badCredentials) fail(401, "bad credentials");
+  csrf(req, url, auth);
+  const d = auth.can("metadata:read");
+  if (!d.ok) fail(d.status === 401 ? 401 : 404, d.status === 401 ? "authentication required" : "repository not found");
+  const ref = repoRef(repoName(auth.policy!.owner, auth.policy!.name), auth.policy!.id);
+  const p = auth.principal ?? { name: "", kind: "agent" as const, admin: false };
+  return { env, p, repo: ref.handle, key: ref.key, ref, auth, stub: repoStub(env, ref.full) };
 }
 
 async function state(c: Ctx) {
@@ -150,7 +105,13 @@ async function resolve(c: Ctx, ref: string | null): Promise<{ ref: string; oid: 
   return fail(404, `unknown ref ${ref}`);
 }
 
-const actor = (c: Ctx): Actor => ({ repo: c.repo, name: c.p.name, kind: c.p.kind });
+/** GitHub's `permissions` object for a role. */
+function permissionsOf(r: Role | null) {
+  const n = r ? ROLES.indexOf(r) : -1;
+  return { pull: n >= 0, triage: n >= 1, push: n >= 2, maintain: n >= 3, admin: n >= 4 };
+}
+
+const actor = (c: Ctx) => ({ repo: c.repo, ...c.auth.actor });
 const canWrite = (c: Ctx) => c.auth.can("contents:write").ok;
 /** Refuse with can()'s reason and hint. */
 const need = (c: Ctx, action: Action, ref?: string): void => {
@@ -190,7 +151,7 @@ async function mergeability(c: Ctx, r: ReviewRow): Promise<{ mergeable: string; 
   const tip = s.refs.find((x) => x.name === r.target)?.oid;
   if (!tip) return { mergeable: "fast-forward", conflicts: null };
   try {
-    const m = await engineJson<{ method: string; conflicts: string[] }>(c.env, c.repo, "merge", s.packs, {
+    const m = await engineJson<{ method: string; conflicts: string[] }>(c.env, c.key, "merge", s.packs, {
       ours: tip,
       theirs: r.head,
       dryRun: true,
@@ -204,7 +165,7 @@ async function mergeability(c: Ctx, r: ReviewRow): Promise<{ mergeable: string; 
 
 async function commitSubject(c: Ctx, oid: string): Promise<string | null> {
   try {
-    const [commit] = await engineJson<(Commit | null)[]>(c.env, c.repo, "commits", (await state(c)).packs, { oids: [oid] });
+    const [commit] = await engineJson<(Commit | null)[]>(c.env, c.key, "commits", (await state(c)).packs, { oids: [oid] });
     return commit?.message.split("\n")[0].slice(0, 200) || null;
   } catch {
     return null;
@@ -214,13 +175,13 @@ async function commitSubject(c: Ctx, oid: string): Promise<string | null> {
 /** Open or update a review; shared by `POST …/reviews` and pushes to `refs/for/*`. */
 export async function propose(
   env: Env,
-  repo: string,
+  repo: RepoRef,
   who: { name: string; kind: Kind },
   r: { target: string; topic: string; head: string; title: string | null; description: string | null; reason: "push" | "api" },
 ) {
-  const c = { env, repo, stub: repoStub(env, repo) } as Ctx;
+  const c = { env, repo: repo.handle, key: repo.key, ref: repo, stub: repoStub(env, repo.full) } as Ctx;
   const title = r.title ?? (await commitSubject(c, r.head)) ?? `Review for ${r.target.replace(/^refs\/heads\//, "")}`;
-  return c.stub.propose({ repo, ...who }, { target: r.target, topic: r.topic, head: r.head, title, description: r.description, reason: r.reason });
+  return c.stub.propose({ repo: repo.handle, ...who }, { target: r.target, topic: r.topic, head: r.head, title, description: r.description, reason: r.reason });
 }
 
 /** A pack the engine made (a merge) and already stored in R2 under `key`. */
@@ -250,13 +211,12 @@ function collabCtx(req: Request, c: Ctx, url: URL): Omit<CollabCtx, "params"> {
     can: (action: Action, ref?: string) => c.auth.can(action, ref).ok,
     isProtected: (ref: string) => matchesAny(ref, c.auth.policy?.protected ?? []),
     collaborators: () =>
-      (collab ??= registry(c.env)
-        .repoInfo(c.repo)
-        .then((i) => {
-          const out = (i?.grants ?? []).map((g) => ({ login: g.name, kind: g.kind as Principal["kind"] }));
-          if (!out.some((x) => x.login === c.p.name)) out.push({ login: c.p.name, kind: c.p.kind });
-          return out;
-        })),
+      (collab ??= c.stub.accessInfo().then((i) => {
+        // The repository's direct collaborators (bounded: accessInfo lists at most 500).
+        const out = (i?.collaborators ?? []).map((g) => ({ login: g.login, kind: kindOf(g.type) as Principal["kind"] }));
+        if (c.p.name && !out.some((x) => x.login.toLowerCase() === c.p.name.toLowerCase())) out.push({ login: c.p.name, kind: c.p.kind });
+        return out;
+      })),
     apiBase: `${origin}/api/repos/${encodeURIComponent(c.repo)}`,
     htmlBase: `${origin}/r/${encodeURIComponent(c.repo)}`,
     origin,
@@ -285,20 +245,13 @@ export async function collabV3(req: Request, env: Env, url: URL): Promise<Respon
     return gh(404, "Not Found");
   }
   try {
-    const a = await authenticate(req, env);
-    if (!a) return gh(401, "Requires authentication");
-    if (a.viaCookie && req.method !== "GET" && req.method !== "HEAD") {
-      const o = req.headers.get("origin");
-      if (!(req.headers.get("content-type") ?? "").startsWith("application/json") || (o && o !== url.origin)) return gh(403, "cross-site request refused");
-    }
-    // Repositories are `acceptance/<name>` until platform's owners land (as in ci/names.ts).
-    if (owner.toLowerCase() !== ACCEPTANCE_ORG || !validRepoName(name)) return gh(404, "Not Found");
-    const c = await repoCtx(env, req, a.p, name);
+    // authorize() (≤3 parallel DO calls), the CSRF check and metadata:read, as for /api/repos.
+    const c = await repoCtx(env, req, url, `${owner}/${name}`);
     const base = { ...collabCtx(req, c, url), apiBase: `${origin}/api/v3/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}` };
     const res = await dispatch(m[3].startsWith("/pulls") ? pullRoutes : issueRoutes, req.method, m[3], base);
     return res ?? gh(404, "Not Found");
   } catch (e) {
-    if (e instanceof HttpError) return gh(e.status, e.status === 404 ? "Not Found" : e.message);
+    if (e instanceof HttpError) return gh(e.status, e.status === 404 ? "Not Found" : e.status === 401 ? "Requires authentication" : e.message);
     console.error(e);
     return gh(500, "internal error");
   }
@@ -306,46 +259,76 @@ export async function collabV3(req: Request, env: Env, url: URL): Promise<Respon
 
 // ---- routes ----
 
-async function repoRoutes(req: Request, env: Env, url: URL, p: Principal, repo: string, rest: string[]): Promise<Response> {
-  const c = await repoCtx(env, req, p, repo);
+async function repoRoutes(req: Request, env: Env, url: URL, name: string, rest: string[]): Promise<Response> {
+  const c = await repoCtx(env, req, url, name);
+  const p = c.p;
+  // Engine calls name the repository by its storage key.
+  const repo = c.key;
   const q = url.searchParams;
   const m = req.method;
   const [a, b, d] = rest;
 
   if (!a && m === "GET") {
-    const info = (await registry(env).repoInfo(repo))!;
+    const info = (await c.stub.accessInfo())!;
     return json({
-      name: repo,
-      url: `${publicOrigin(env, url)}/${repo}.git`,
+      name: c.repo,
+      full_name: c.ref.full,
+      owner: c.ref.owner,
+      id: c.ref.id,
+      visibility: info.visibility,
+      url: `${publicOrigin(env, url)}${gitPath(c.ref)}`,
       role: legacyRole(c.auth.role()),
       permission: c.auth.role(),
+      // GitHub's shape, which the UI's viewerCan() reads.
+      permissions: permissionsOf(c.auth.role()),
       defaultBranch: (await state(c)).head,
       createdAt: info.createdAt,
       protected: info.protected,
-      grants: info.grants,
+      grants: info.collaborators.map((g) => ({ name: g.login, kind: kindOf(g.type), role: legacyRole(g.role), permission: g.role, refs: g.refs })),
+      teams: info.teams,
     });
+  }
+  if (!a && m === "PATCH") {
+    need(c, "members:admin");
+    const v = await body(req);
+    if (v.visibility !== "private" && v.visibility !== "public") fail(400, "visibility must be private or public");
+    if (c.ref.owner.toLowerCase() === ACCEPTANCE_ORG && v.visibility === "public") fail(422, "acceptance repositories are always private");
+    await c.stub.setVisibility(v.visibility as "private" | "public");
+    return json({ name: c.repo, full_name: c.ref.full, visibility: v.visibility });
   }
   if (a === "grants" && b && (m === "PUT" || m === "DELETE")) {
     need(c, "members:admin");
     if (m === "DELETE") {
-      await registry(env).deleteGrant(repo, b);
+      await c.stub.removeCollaborator(b);
+      await registry(env).indexGrant(c.repo, b, null);
       return new Response(null, { status: 204 });
     }
     const v = await body(req);
-    if (v.role !== "reader" && v.role !== "writer") fail(400, "role must be reader or writer");
+    const role = parseRole(v.role);
     const refs = v.refs === undefined || v.refs === null ? null : patterns(v.refs, "refs");
-    await registry(env).setGrant(repo, b, v.role as "reader" | "writer", refs);
-    return json({ name: b, role: v.role, refs });
+    const [acct] = await registry(env).accounts([b]);
+    if (!acct || acct.type === "Organization") fail(404, "no such user or agent");
+    await c.stub.setCollaborator({ login: acct!.login, type: acct!.type, role, refs });
+    await registry(env).indexGrant(c.repo, acct!.login, legacyRole(role));
+    return json({ name: acct!.login, role: legacyRole(role), permission: role, refs });
+  }
+  if (a === "teams" && b && !d && (m === "PUT" || m === "DELETE")) {
+    need(c, "members:admin");
+    if (c.auth.policy!.ownerType !== "Organization") fail(422, "only organization repositories have team grants");
+    if (!validTeamSlug(b)) fail(404, "no such team");
+    const role = m === "DELETE" ? null : parseRole((await body(req)).role);
+    await c.stub.setTeamGrant(b, role);
+    return role ? json({ slug: b, permission: role }) : new Response(null, { status: 204 });
   }
   if (a === "protected" && !b && m === "PUT") {
     need(c, "settings:write");
     const pats = patterns((await body(req)).patterns, "patterns");
-    await registry(env).setProtected(repo, pats);
+    await c.stub.setProtected(pats);
     return json({ patterns: pats });
   }
   if (a === "imports") {
     if (!canWrite(c)) fail(403, "writers only");
-    return importRoutes(req, env, { repo, auth: c.auth, stub: c.stub }, rest.slice(1));
+    return importRoutes(req, env, { repo: c.key, handle: c.repo, auth: c.auth, stub: c.stub }, rest.slice(1));
   }
   if (a === "refs" && !b && m === "GET") {
     const s = await state(c);
@@ -416,7 +399,7 @@ async function repoRoutes(req: Request, env: Env, url: URL, p: Principal, repo: 
     }
     return json({ path: path.replace(/^\/+|\/+$/g, ""), oid: oidHdr, size: data.length, binary, content, encoding });
   }
-  if (a === "events" && !b && m === "GET") return events(env, url, p, repo, null);
+  if (a === "events" && !b && m === "GET") return events(env, url, p, c.repo, null);
   if (a === "issues" || a === "labels" || a === "milestones" || a === "assignees" || a === "pulls") {
     const res = await dispatch(a === "pulls" ? pullRoutes : issueRoutes, m, `/${rest.join("/")}`, collabCtx(req, c, url));
     if (res) return res;
@@ -438,7 +421,7 @@ async function repoRoutes(req: Request, env: Env, url: URL, p: Principal, repo: 
       const v = await body(req);
       const head = await resolve(c, str(v.head, "head", 1000));
       const target = normalizePattern(str(v.target, "target", 1000));
-      const { review } = await propose(env, repo, c.auth.actor, {
+      const { review } = await propose(env, c.ref, c.auth.actor, {
         target,
         topic: optStr(v.topic, "topic", 200) ?? "",
         head: head.oid,
@@ -479,11 +462,12 @@ async function repoRoutes(req: Request, env: Env, url: URL, p: Principal, repo: 
     if (!d && m === "PATCH") {
       const r = await c.stub.getReview(id);
       if (!r) fail(404, "review not found");
-      if (r!.review.author !== p.name && !p.admin) fail(403, "only the author or an administrator");
+      if (r!.review.author !== c.auth.actor.name && !c.auth.can("pulls:triage").ok) fail(403, "only the author, or triage and up");
       const v = await body(req);
       return json(reviewOut((await c.stub.patchReview(actor(c), id, optStr(v.title, "title", 1000), optStr(v.description, "description")))!));
     }
     if (d === "comments" && m === "POST") {
+      need(c, "pulls:write");
       const v = await body(req);
       const text = str(v.body, "body");
       if (!text.trim()) fail(400, "body is empty");
@@ -540,11 +524,11 @@ async function merge(req: Request, c: Ctx, id: number): Promise<Response> {
           : `${title ?? `${rv.title} (#${id})`}\n\n${text ?? (rv.description || `Review #${id}, approved by ${c.p.name}.`)}\n`;
     const out = await engineJson<{ method: string; oid: string | null; conflicts: string[]; conflictCommit?: string | null; pack?: EnginePack | null }>(
       c.env,
-      c.repo,
+      c.key,
       "merge",
       s.packs,
       {
-        key: `${c.repo}/${Date.now()}-${crypto.randomUUID()}.pack`,
+        key: `${c.key}/${Date.now()}-${crypto.randomUUID()}.pack`,
         ours: tip,
         theirs: rv.head,
         method: asked,
@@ -607,89 +591,124 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
       const v = await body(req);
       const name = str(v.name, "name", 100);
       const token = str(v.token, "token", 1000);
-      const p = await registry(env).byNameAndToken(name, await sha256Hex(token));
-      if (!p) fail(401, "bad name or token");
-      const session = newToken("ghss_");
-      const expiresAt = await registry(env).createSession(await sha256Hex(session), p!.name);
+      const t = parseToken(token);
+      if (!t || t.kind !== "p" || t.login.toLowerCase() !== name.toLowerCase()) fail(401, "bad name or token");
+      const out = await accountStub(env, t!.login).signIn(await sha256Hex(token));
+      if (!out) fail(401, "bad name or token (sign in with a full-access token)");
       const secure = url.protocol === "https:" ? "; Secure" : "";
-      return new Response(JSON.stringify({ session, expiresAt, me: me(p!) }), {
+      return new Response(JSON.stringify({ session: out!.session, expiresAt: out!.expiresAt, me: me(principalOf(out!.account)) }), {
         status: 201,
         headers: {
           "content-type": "application/json",
-          "set-cookie": `${COOKIE}=${session}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${7 * 24 * 3600}${secure}`,
+          "set-cookie": `${SESSION_COOKIE}=${out!.session}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${7 * 24 * 3600}${secure}`,
         },
       });
     }
     if (m === "DELETE") {
-      const a = await authenticate(req, env);
-      if (a?.session) await registry(env).deleteSession(await sha256Hex(a.session));
-      return new Response(null, { status: 204, headers: { "set-cookie": `${COOKIE}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0` } });
+      const a = await authenticate(env, req);
+      if (a.session && a.account) await accountStub(env, a.account.login).endSession(await sha256Hex(a.session));
+      return new Response(null, { status: 204, headers: { "set-cookie": `${SESSION_COOKIE}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0` } });
     }
   }
 
-  const a = await authenticate(req, env);
-  if (!a) return json({ error: "authentication required" }, 401);
-  const p = a.p;
-  if (a.viaCookie && m !== "GET" && m !== "HEAD") {
-    const origin = req.headers.get("origin");
-    if (!(req.headers.get("content-type") ?? "").startsWith("application/json") || (origin && origin !== url.origin))
-      fail(403, "cross-site request refused");
-  }
+  // Per-repository routes authorize themselves (one round of at most 3 DO calls).
+  if (parts[0] === "repos" && parts.length >= 2) return repoRoutes(req, env, url, parts[1], parts.slice(2));
+  if (parts[0] === "v3") return v3(req, env, url, parts.slice(1));
 
-  if (parts[0] === "me" && parts.length === 1 && m === "GET") return json(me(p));
+  const auth = await authenticate(env, req);
+  if (!auth.principal) return json({ error: "authentication required" }, 401);
+  csrf(req, url, auth);
+  const p = auth.principal;
 
-  if (parts[0] === "principals" && parts.length === 1 && m === "POST") {
+  if (parts[0] === "me" && parts.length === 1 && m === "GET") return json({ ...me(p), login: p.name, type: auth.account?.type ?? "User", id: auth.account?.id ?? 0 });
+
+  if ((parts[0] === "principals" || parts[0] === "users") && parts.length === 1 && m === "POST") {
     if (!p.admin) fail(403, "administrators only");
     const v = await body(req);
-    const name = str(v.name, "name", 100);
-    if (!validAgentName(name)) fail(400, "invalid name");
-    const kind = v.kind === "human" ? "human" : v.kind === "agent" || v.kind === undefined ? "agent" : fail(400, "kind must be agent or human");
-    const token = newToken();
-    if (!(await registry(env).createPrincipal(name, await sha256Hex(token), kind as "agent" | "human", v.admin === true)))
-      fail(409, "name taken");
-    return json({ name, kind, admin: v.admin === true, token }, 201);
+    const name = str(v.name ?? v.login, "name", 100);
+    const kind = parts[0] === "users" || v.kind === "human" ? "human" : v.kind === "agent" || v.kind === undefined ? "agent" : fail(400, "kind must be agent or human");
+    if (kind === "human" ? !validLogin(name) : !validAcceptanceLogin(name)) fail(400, "invalid name");
+    const owner = kind === "agent" ? (optStr(v.owner, "owner", 100) ?? ACCEPTANCE_ORG) : null;
+    if (owner && owner.toLowerCase() !== ACCEPTANCE_ORG && !(await registry(env).accounts([owner])).some((x) => x.type !== "Bot"))
+      fail(422, "owner must be a user or organization");
+    const id = await createAccount(env, {
+      login: name,
+      type: kind === "human" ? "User" : "Bot",
+      owner,
+      siteAdmin: kind === "human" && v.admin === true,
+      name: optStr(v.fullName ?? v.display_name, "fullName", 200) ?? "",
+    });
+    if (id === null) fail(409, "name taken");
+    const t = await accountStub(env, name).createToken({ name: "initial", full: true });
+    return json({ name, kind, admin: kind === "human" && v.admin === true, id, type: kind === "human" ? "User" : "Bot", owner, token: t!.token }, 201);
   }
 
   if (parts[0] === "principals" && parts.length === 3 && parts[2] === "token") {
     const name = parts[1];
     if (m === "POST") {
-      if (!p.admin && p.name !== name) fail(403, "administrators, or the principal itself");
-      const token = newToken();
-      if (!(await registry(env).setToken(name, await sha256Hex(token)))) fail(404, "not found");
-      return json({ name, token }, 201);
+      if (!p.admin && p.name.toLowerCase() !== name.toLowerCase()) fail(403, "administrators, or the principal itself");
+      const stub = accountStub(env, name);
+      if (!(await stub.revokeAll())) fail(404, "not found");
+      const t = await stub.createToken({ name: "rotated", full: true });
+      if (!t) fail(404, "not found");
+      await registry(env).setRevoked(name, false);
+      return json({ name, token: t!.token }, 201);
     }
     if (m === "DELETE") {
       if (!p.admin) fail(403, "administrators only");
-      if (!(await registry(env).revoke(name))) fail(404, "not found");
+      if (!(await accountStub(env, name).revokeAll())) fail(404, "not found");
+      await registry(env).setRevoked(name, true);
       return new Response(null, { status: 204 });
     }
   }
 
-  if (parts[0] === "repos") {
-    if (parts.length === 1 && m === "GET") {
+  if (parts[0] === "orgs") return orgRoutes(req, env, url, auth, parts.slice(1));
+
+  if (parts[0] === "repos" && parts.length === 1) {
+    if (m === "GET") {
       const limit = intParam(url.searchParams.get("limit"), PAGE, PAGE) || PAGE;
       return namePage(url, await registry(env).repoPage(p, url.searchParams.get("after") ?? "", limit), limit);
     }
-    if (parts.length === 1 && m === "POST") {
-      if (!p.admin) fail(403, "administrators only");
+    if (m === "POST") {
       const v = await body(req);
       const name = str(v.name, "name", 100);
       if (!validRepoName(name)) fail(400, "invalid name");
+      const owner = optStr(v.owner, "owner", 100) ?? ACCEPTANCE_ORG;
+      // Site admins create anywhere; people in their own namespace; org owners in their org.
+      if (!p.admin && owner.toLowerCase() !== p.name.toLowerCase()) {
+        const view = await accountStub(env, owner).ownerView(p.name);
+        if (view?.membership?.role !== "owner") fail(403, "only administrators, the owner, or the org's owners");
+      }
       const writers = (v.writers ?? []) as unknown[];
       const readers = (v.readers ?? []) as unknown[];
-      if (!Array.isArray(writers) || !Array.isArray(readers) || !readers.every((x) => typeof x === "string")) fail(400, "bad writers/readers");
-      const ws: WriterSpec[] = writers.map((w) =>
-        typeof w === "string"
-          ? w
-          : w && typeof w === "object" && typeof (w as { name?: unknown }).name === "string"
-            ? { name: (w as { name: string }).name, refs: (w as { refs?: unknown }).refs == null ? null : patterns((w as { refs: unknown }).refs, "refs") }
-            : fail(400, "bad writer"),
-      );
+      const collab = (v.collaborators ?? []) as unknown[];
+      if (!Array.isArray(writers) || !Array.isArray(readers) || !Array.isArray(collab) || !readers.every((x) => typeof x === "string"))
+        fail(400, "bad writers/readers/collaborators");
+      const grants = new Map<string, NewGrant>();
+      for (const r of readers as string[]) grants.set(r.toLowerCase(), { login: r, role: "read", refs: null });
+      for (const w of writers) {
+        const g: NewGrant =
+          typeof w === "string"
+            ? { login: w, role: "write", refs: null }
+            : w && typeof w === "object" && typeof (w as { name?: unknown }).name === "string"
+              ? { login: (w as { name: string }).name, role: "write", refs: (w as { refs?: unknown }).refs == null ? null : patterns((w as { refs: unknown }).refs, "refs") }
+              : fail(400, "bad writer");
+        grants.set(g.login.toLowerCase(), g);
+      }
+      for (const x of collab) {
+        const o = (x ?? {}) as Record<string, unknown>;
+        const login = str(o.login ?? o.name, "collaborators[].login", 100);
+        grants.set(login.toLowerCase(), { login, role: parseRole(o.role ?? o.permission), refs: o.refs == null ? null : patterns(o.refs, "refs") });
+      }
+      const visibility = v.visibility === undefined ? "private" : v.visibility === "private" || v.visibility === "public" ? v.visibility : fail(400, "visibility must be private or public");
+      if (visibility === "public" && owner.toLowerCase() === ACCEPTANCE_ORG) fail(422, "acceptance repositories are always private");
       const prot = v.protected === undefined ? [] : patterns(v.protected, "protected");
-      if (!(await registry(env).createRepo(name, ws, readers as string[], prot))) fail(409, "repo exists");
-      return json({ name, url: `${publicOrigin(env, url)}/${name}.git` }, 201);
+      const r = await createRepo(env, owner, name, { grants: [...grants.values()], visibility: visibility as "private" | "public", protected: prot });
+      if (r === "exists") fail(409, "repo exists");
+      if (r === "no owner") fail(422, `no account ${owner}`);
+      const ref = r as RepoRef;
+      return json({ name: ref.handle, full_name: ref.full, owner: ref.owner, id: ref.id, visibility, url: `${publicOrigin(env, url)}${gitPath(ref)}` }, 201);
     }
-    if (parts.length >= 2) return repoRoutes(req, env, url, p, parts[1], parts.slice(2));
   }
 
   if (parts[0] === "events" && parts.length === 1 && m === "GET") return events(env, url, p, null, null);
@@ -723,6 +742,20 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     if (parts.length === 2) return json(one);
   }
   return fail(404, "not found");
+}
+
+/** `/api/v3/*`: GitHub-shaped errors (`{message}`). The v3 router (plat-api) absorbs this. */
+async function v3(req: Request, env: Env, url: URL, parts: string[]): Promise<Response> {
+  try {
+    const auth = await authenticate(env, req);
+    if (auth.badCredentials) fail(401, "Bad credentials");
+    csrf(req, url, auth);
+    const res = await tokenRoutes(req, env, auth, parts);
+    return res ?? fail(404, "Not Found");
+  } catch (e) {
+    if (e instanceof HttpError) return json({ message: e.message, documentation_url: "https://github.com/githost/docs/API.md", ...e.extra }, e.status);
+    throw e;
+  }
 }
 
 function me(p: Principal) {
