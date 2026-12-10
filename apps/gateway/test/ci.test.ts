@@ -8,6 +8,7 @@ import { verifyJobToken } from "../src/auth/jobtoken";
 import { CiStore, DISPATCH_HORIZON_MS, requiredChecksState, STALL_MS } from "../src/ci/store";
 import { artifactKey, openUpload, sealUpload, summaryKey } from "../src/ci/artifacts";
 import { liveKey, logKey } from "../src/ci/names";
+import { ACCESS_SCHEMA, setCollaborator } from "../src/repo/access";
 
 const SHA = "a".repeat(40);
 let n = 0;
@@ -229,7 +230,8 @@ describe("fork pull requests and failure notifications", () => {
 
   it("a pull request from a fork gets no secrets; one from the same repository does", async () => {
     const pr = { number: 3, baseRef: "main", baseSha: SHA, headRef: "feature", action: "opened" };
-    const forked = await dispatchAndRegister(fresh(), { pr: { ...pr, fork: true } }, "refs/pull/3/head", "pull_request");
+    // MEMBER: an author who can write here (no approval needed; approval has its own tests).
+    const forked = await dispatchAndRegister(fresh(), { pr: { ...pr, fork: true, association: "MEMBER" } }, "refs/pull/3/head", "pull_request");
     expect(forked.secrets).toEqual({});
     const same = await dispatchAndRegister(fresh(), { pr }, "refs/pull/3/head", "pull_request");
     expect(same.secrets).toEqual({ TOKEN: "s3cret" });
@@ -246,7 +248,7 @@ describe("fork pull requests and failure notifications", () => {
       });
       await stub.ci("putSecret", { repo: "acceptance/x", name: "TOKEN", value: "s3cret" });
       const dispatchId = await runInDurableObject(stub, (_: Repo, state) =>
-        new CiStore(state.storage, env, "acceptance/x").newDispatch({ repo: "acceptance/x", sha: SHA, ref: "refs/pull/4/head", actor: "bob", event: "pull_request", pr: fork ? { ...pr, fork } : pr } as never).dispatchId,
+        new CiStore(state.storage, env, "acceptance/x").newDispatch({ repo: "acceptance/x", sha: SHA, ref: "refs/pull/4/head", actor: "bob", event: "pull_request", pr: fork ? { ...pr, fork, association: "MEMBER" } : pr } as never).dispatchId,
       );
       const reg = (await stub.ci("register", {
         repo: "acceptance/x", dispatchId, workflowPath: ".github/workflows/ci.yml", workflowName: "CI", sha: SHA, ref: "refs/pull/4/head", event: "pull_request", actor: "bob",
@@ -285,6 +287,82 @@ describe("fork pull requests and failure notifications", () => {
     expect(n.subject).toMatchObject({ type: "CheckSuite", title: "CI #1 failed on main" });
     expect(n.subject.url).toMatch(new RegExp(`/actions/runs/${r2.runId}$`));
     expect(n.participants).toEqual([{ login: "alice", reason: "ci_activity", self: true }]);
+  });
+});
+
+describe("approval for runs from forks", () => {
+  const PR = { number: 7, baseRef: "main", baseSha: SHA, headRef: "feature", action: "opened", fork: true, author: "mallory" };
+  type Reg = { runId: number; attempt: number; jobIds: Record<string, number>; cancelled: boolean; approval?: string; secrets: Record<string, string> };
+  async function forkRun(stub: ReturnType<typeof fresh>, pr: Record<string, unknown>, grants: [string, string][] = []) {
+    const dispatchId = await runInDurableObject(stub, (_: Repo, state) => {
+      state.storage.sql.exec(ACCESS_SCHEMA);
+      state.storage.sql.exec("INSERT INTO access_meta (id, owner, owner_type, name, created_at) VALUES (1, 'acceptance', 'Organization', 'x', 0)");
+      for (const [login, role] of grants) setCollaborator(state.storage.sql, { login, type: "User", role: role as never, refs: null });
+      return new CiStore(state.storage, env, "acceptance/x").newDispatch({ repo: "acceptance/x", sha: SHA, ref: "refs/pull/7/head", actor: "mallory", event: "pull_request", pr } as never).dispatchId;
+    });
+    const req = {
+      repo: "acceptance/x", dispatchId, workflowPath: ".github/workflows/ci.yml", workflowName: "CI", sha: SHA, ref: "refs/pull/7/head", event: "pull_request", actor: "mallory",
+      jobs: [{ key: "build", name: "build", needs: [] }],
+    };
+    return { reg: (await stub.ci("register", req)) as Reg, again: async () => (await stub.ci("register", req)) as Reg };
+  }
+  const held = (r: Reg) => r.cancelled && r.approval === "required" && Object.keys(r.jobIds).length === 0;
+
+  it("who waits: outside authors and first-timers do; owners, members and collaborators whose grant holds don't", async () => {
+    expect(held((await forkRun(fresh(), { ...PR, association: "NONE" })).reg)).toBe(true);
+    expect(held((await forkRun(fresh(), { ...PR, association: "CONTRIBUTOR" })).reg)).toBe(true);
+    expect(held((await forkRun(fresh(), { ...PR, association: "FIRST_TIME_CONTRIBUTOR" })).reg)).toBe(true);
+    expect(held((await forkRun(fresh(), { ...PR, association: "MEMBER" })).reg)).toBe(false);
+    expect(held((await forkRun(fresh(), { ...PR, association: "OWNER" })).reg)).toBe(false);
+    // COLLABORATOR is checked against the grants still holding here.
+    expect(held((await forkRun(fresh(), { ...PR, association: "COLLABORATOR" }, [["mallory", "write"]])).reg)).toBe(false);
+    expect(held((await forkRun(fresh(), { ...PR, association: "COLLABORATOR" }, [["mallory", "read"]])).reg)).toBe(true);
+    expect(held((await forkRun(fresh(), { ...PR, association: "COLLABORATOR" })).reg)).toBe(true);
+    // Without collab's field, the DO's own grants decide.
+    expect(held((await forkRun(fresh(), PR, [["mallory", "maintain"]])).reg)).toBe(false);
+    expect(held((await forkRun(fresh(), PR, [["mallory", "triage"]])).reg)).toBe(true);
+    expect(held((await forkRun(fresh(), { ...PR, author: "acceptance" })).reg)).toBe(false);
+    // A pull request from the same repository never waits.
+    expect(held((await forkRun(fresh(), { ...PR, fork: undefined, association: "NONE" })).reg)).toBe(false);
+  });
+
+  it("a held run starts nothing until a writer approves it; then it runs in the same attempt, approval on record", async () => {
+    const stub = fresh();
+    const { reg, again } = await forkRun(stub, { ...PR, association: "NONE" });
+    expect(held(reg)).toBe(true);
+    expect(reg.secrets).toEqual({});
+    expect(held(await again())).toBe(true);
+    const R7 = "acceptance/x";
+    const run = (await stub.ci("getRun", { repo: R7, id: reg.runId })) as { status: string; conclusion: string; approved_by: unknown };
+    expect([run.status, run.conclusion, run.approved_by]).toEqual(["completed", "action_required", null]);
+    const jobs = (await stub.ci("runJobs", { repo: R7, id: reg.runId, all: false, attempt: null, limit: 10, offset: 0 })) as { jobs: { id: number; name: string; conclusion: string }[] };
+    expect(jobs.jobs.map((j) => [j.name, j.conclusion])).toEqual([["Approval required", "action_required"]]);
+    const why = (await stub.ci("getCheck", { repo: R7, id: jobs.jobs[0].id })) as { output: { summary: string } };
+    expect(why.output.summary).toMatch(/@mallory can't write to this repository/);
+    // A re-run doesn't get around it.
+    expect(await stub.ci("rerun", { repo: R7, id: reg.runId, failedOnly: false, actor: { login: "alice", type: "User" } })).toMatchObject({ $error: 403 });
+
+    const ok = (await stub.ci("approve", { repo: R7, id: reg.runId, actor: { login: "alice", type: "User" } })) as { dispatch: { rerun: { runId: number }; workflow: string } };
+    expect(ok.dispatch.rerun.runId).toBe(reg.runId);
+    expect(ok.dispatch.workflow).toBe(".github/workflows/ci.yml");
+    expect(await stub.ci("approve", { repo: R7, id: reg.runId, actor: { login: "alice", type: "User" } })).toMatchObject({ $error: 403 });
+    const queued = (await stub.ci("getRun", { repo: R7, id: reg.runId })) as { status: string; approved_by: { login: string }; approved_at: string };
+    expect([queued.status, queued.approved_by.login]).toEqual(["queued", "alice"]);
+    expect(queued.approved_at).toMatch(/Z$/);
+
+    const ran = (await stub.ci("register", {
+      repo: R7, dispatchId: (ok.dispatch as unknown as { dispatchId: string }).dispatchId, runId: reg.runId, workflowPath: ".github/workflows/ci.yml", workflowName: "CI",
+      sha: SHA, ref: "refs/pull/7/head", event: "pull_request", actor: "mallory", jobs: [{ key: "build", name: "build", needs: [] }],
+    })) as Reg;
+    expect([ran.cancelled, ran.attempt, Object.keys(ran.jobIds)]).toEqual([false, 1, ["build"]]);
+    expect(ran.secrets).toEqual({});
+    const after = (await stub.ci("runJobs", { repo: R7, id: reg.runId, all: true, attempt: null, limit: 10, offset: 0 })) as { jobs: { name: string }[] };
+    expect(after.jobs.map((j) => j.name)).toEqual(["build"]);
+    const approvals = await runInDurableObject(stub, (_: Repo, state) =>
+      state.storage.sql.exec<{ actor: string }>("SELECT actor FROM repo_events WHERE type = 'workflow_run' AND action = 'approved'").toArray(),
+    );
+    expect(approvals.length).toBe(1);
+    expect(approvals[0].actor).toMatch(/alice/);
   });
 });
 
