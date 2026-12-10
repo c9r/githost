@@ -24,6 +24,8 @@ const TOKEN = process.env.ACCEPTANCE_TOKEN || "api-test-token";
 const BASE = `http://127.0.0.1:${PORT}`;
 const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const tmp = mkdtempSync(join(tmpdir(), "githost-api-"));
+// Printed first, so a run killed outright (SIGKILL, which no handler sees) can be cleaned up by path.
+console.log(`scratch: ${tmp}`);
 // Whatever ends the run (success, a failure that throws, or TERM/INT/HUP from whoever stopped it),
 // the server's process group is stopped and the scratch directory goes with it: a stopped run
 // mustn't leave a server or its state behind.
