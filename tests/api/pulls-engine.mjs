@@ -87,6 +87,38 @@ export async function pullsEngine(t, c) {
     eq(again.status, 409, `outdated ${again.text}`);
   });
 
+  // The engine knows a repository by its storage key (r<id>), not its handle: an owner/name
+  // handle can't even be an engine path. A pull request on an owner/name repository goes
+  // through mergeability, files, a suggestion and a squash merge.
+  await check("pulls: owner/name repository: mergeability, files, suggestion, squash merge via the engine", async () => {
+    const owner = await ok("POST", "/api/users", { body: { login: `pe-${R}`.slice(0, 39) } });
+    const made = await ok("POST", "/api/repos", { auth: bearer(owner), body: { owner: owner.name, name: "prs" } });
+    const enc = encodeURIComponent(made.full_name);
+    const u = new URL(made.url);
+    const ownerRemote = `${u.protocol}//${owner.name}:${encodeURIComponent(owner.token)}@${u.host}${u.pathname}`;
+    await git(work, "checkout", "-q", "-B", "on-main", pr.head.sha);
+    await git(work, "push", "-q", ownerRemote, "HEAD:refs/heads/main");
+    await git(work, "checkout", "-q", "-B", "topic");
+    writeFileSync(join(work, "o.txt"), "owner\nname\n");
+    await git(work, "add", ".");
+    await git(work, "commit", "-qm", "add o");
+    await git(work, "push", "-q", ownerRemote, "topic");
+    const p = await ok("POST", `/api/repos/${enc}/pulls`, { auth: bearer(owner), body: { title: "Add o", head: "topic", base: "main" } });
+    const got = await ok("GET", `/api/repos/${enc}/pulls/${p.number}`, { auth: bearer(owner) });
+    eq([got.mergeable, got.mergeability?.squash.state, got.changed_files], [true, "clean", 1], "mergeability and size");
+    const files = await ok("GET", `/api/repos/${enc}/pulls/${p.number}/files`, { auth: bearer(owner) });
+    eq(files.map((f) => f.filename), ["o.txt"], "files");
+    const cm = await ok("POST", `/api/repos/${enc}/pulls/${p.number}/comments`, { auth: bearer(owner), body: { body: `${fence}suggestion\nNAME\n${fence}`, path: "o.txt", line: 2 } });
+    eq(cm.diff_hunk, "@@ -0,0 +1,2 @@\n+owner\n+name", "diff_hunk");
+    const ap = await call("POST", `/api/repos/${enc}/pulls/${p.number}/suggestions`, { auth: bearer(owner), body: { comments: [cm.id] } });
+    eq(ap.status, 201, `apply ${ap.text}`);
+    const m = await call("PUT", `/api/repos/${enc}/pulls/${p.number}/merge`, { auth: bearer(owner), body: { merge_method: "squash", commit_title: "Add o" } });
+    eq([m.status, m.json?.merge_method], [200, "squash"], `merge ${m.text}`);
+    const clone = join(t.tmp, "prs");
+    await git(t.tmp, "clone", "-q", ownerRemote, clone);
+    eq([await git(clone, "log", "-1", "--format=%s"), await git(clone, "show", "HEAD:o.txt")], ["Add o", "owner\nNAME"], "merged through the engine");
+  });
+
   await check("pulls: suggestions on a refs/for pull request make a new revision", async () => {
     await git(work, "checkout", "-q", "-B", "forpr", pr.head.sha);
     writeFileSync(join(work, "f.txt"), "alpha\nbeta\n");
