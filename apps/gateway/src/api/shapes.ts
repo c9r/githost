@@ -1,0 +1,155 @@
+// GitHub v3 JSON shapes for platform's objects: users, bots, orgs, repositories. snake_case,
+// ISO 8601 times without milliseconds; our additions are extra fields only.
+import type { Role } from "../auth/actions";
+import { permissionsOf } from "./permissions";
+
+export const iso = (ms: number | null | undefined): string | null => (ms == null ? null : new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z"));
+
+/** A stable numeric id for accounts that don't have one yet (today's Registry principals). */
+export function provisionalId(login: string): number {
+  let h = 0x811c9dc5;
+  for (const ch of login.toLowerCase()) {
+    h ^= ch.charCodeAt(0);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return (h & 0x3fffffff) || 1;
+}
+
+export const nodeId = (prefix: string, id: number) => btoa(`${prefix}_${id}`).replace(/=+$/, "");
+
+export interface AccountLike {
+  id?: number;
+  login: string;
+  type: "User" | "Bot" | "Organization";
+  siteAdmin?: boolean;
+  name?: string | null;
+  createdAt?: number | null;
+  /** A Bot's owner (our addition: `agent_owner`). */
+  owner?: string | null;
+}
+
+/** GitHub's "simple user" (owner, actor, collaborator...). */
+export function simpleUser(origin: string, a: AccountLike) {
+  const id = a.id || provisionalId(a.login);
+  const api = `${origin}/api/v3/${a.type === "Organization" ? "orgs" : "users"}/${encodeURIComponent(a.login)}`;
+  const users = `${origin}/api/v3/users/${encodeURIComponent(a.login)}`;
+  return {
+    login: a.login,
+    id,
+    node_id: nodeId(a.type === "Organization" ? "O" : a.type === "Bot" ? "BOT" : "U", id),
+    avatar_url: `${origin}/avatars/${encodeURIComponent(a.login)}`,
+    gravatar_id: "",
+    url: api,
+    html_url: `${origin}/${encodeURIComponent(a.login)}`,
+    followers_url: `${users}/followers`,
+    following_url: `${users}/following{/other_user}`,
+    gists_url: `${users}/gists{/gist_id}`,
+    starred_url: `${users}/starred{/owner}{/repo}`,
+    subscriptions_url: `${users}/subscriptions`,
+    organizations_url: `${users}/orgs`,
+    repos_url: `${api}/repos`,
+    events_url: `${users}/events{/privacy}`,
+    received_events_url: `${users}/received_events`,
+    type: a.type,
+    site_admin: !!a.siteAdmin,
+    ...(a.type === "Bot" ? { agent_owner: a.owner ?? null } : {}),
+  };
+}
+
+/** GitHub's full user (`GET /user`, `GET /users/:login`). */
+export function fullUser(origin: string, a: AccountLike) {
+  const t = iso(a.createdAt ?? null);
+  return {
+    ...simpleUser(origin, a),
+    name: a.name ?? null,
+    company: null,
+    blog: "",
+    location: null,
+    email: null,
+    hireable: null,
+    bio: null,
+    twitter_username: null,
+    public_repos: 0,
+    public_gists: 0,
+    followers: 0,
+    following: 0,
+    created_at: t,
+    updated_at: t,
+  };
+}
+
+export interface RepoLike {
+  id?: number;
+  owner: AccountLike;
+  name: string;
+  visibility: "private" | "public";
+  description?: string | null;
+  defaultBranch: string | null;
+  createdAt: number | null;
+  updatedAt?: number | null;
+  pushedAt?: number | null;
+  /** The viewer's role (roleOf()), for `permissions` and our `role_name`. */
+  role: Role | null;
+  /** Our addition: protected ref patterns. */
+  protected?: string[];
+  /** Today's clone URL (acceptance repositories keep `/<name>.git`). */
+  cloneUrl: string;
+}
+
+/** GitHub's full repository object. */
+export function repoShape(origin: string, r: RepoLike) {
+  const full = `${r.owner.login}/${r.name}`;
+  const api = `${origin}/api/v3/repos/${full}`;
+  const id = r.id || provisionalId(full);
+  const branch = r.defaultBranch?.replace(/^refs\/heads\//, "") ?? "main";
+  return {
+    id,
+    node_id: nodeId("R", id),
+    name: r.name,
+    full_name: full,
+    private: r.visibility !== "public",
+    owner: simpleUser(origin, r.owner),
+    html_url: `${origin}/${full}`,
+    description: r.description ?? null,
+    fork: false,
+    url: api,
+    archive_url: `${api}/{archive_format}{/ref}`,
+    branches_url: `${api}/branches{/branch}`,
+    collaborators_url: `${api}/collaborators{/collaborator}`,
+    commits_url: `${api}/commits{/sha}`,
+    contents_url: `${api}/contents/{+path}`,
+    events_url: `${api}/events`,
+    hooks_url: `${api}/hooks`,
+    issues_url: `${api}/issues{/number}`,
+    pulls_url: `${api}/pulls{/number}`,
+    teams_url: `${api}/teams`,
+    git_url: r.cloneUrl,
+    ssh_url: null,
+    clone_url: r.cloneUrl,
+    svn_url: null,
+    homepage: null,
+    size: 0,
+    stargazers_count: 0,
+    watchers_count: 0,
+    forks_count: 0,
+    open_issues_count: 0,
+    language: null,
+    has_issues: true,
+    has_projects: false,
+    has_wiki: false,
+    has_pages: false,
+    has_downloads: false,
+    archived: false,
+    disabled: false,
+    visibility: r.visibility,
+    topics: [],
+    default_branch: branch,
+    created_at: iso(r.createdAt),
+    updated_at: iso(r.updatedAt ?? r.createdAt),
+    pushed_at: iso(r.pushedAt ?? null),
+    permissions: permissionsOf(r.role),
+    // Ours.
+    role_name: r.role,
+    ...(r.protected ? { protected_refs: r.protected } : {}),
+  };
+}
