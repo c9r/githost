@@ -1,7 +1,10 @@
 import { type Env, json, timingSafeEqual } from "./env";
 import { importKey, validImportObject } from "./imports";
-import { PART, packKey, validPackKey } from "./packstore";
 import { ciInternal } from "./ci/internal";
+import { PART, packKey as storedPackKey, validPackKey } from "./packstore";
+
+/** Search segment keys, after `search/`: `<repo>/<name>.seg`. */
+const validSegmentKey = (key: string) => /^[^/]+\/[A-Za-z0-9-]+\.seg$/.test(key);
 
 /**
  * The engine's door to R2. Each request makes one R2 call (charter: bounded subrequests) and
@@ -13,6 +16,8 @@ import { ciInternal } from "./ci/internal";
  *   PUT    /internal/packs/<key>/uploads/<id>/<n>        part n (1-based, at most PART) → {partNumber, etag}
  *   POST   /internal/packs/<key>/uploads/<id>/complete   [{partNumber, etag}] → 201
  *   DELETE /internal/packs/<key>/uploads/<id>            abort
+ * Search index segments (the engine's, design: program repo projects/search) use the same five
+ * routes at /internal/search/<repo>/<name>.seg; the R2 key is the path after /internal/.
  */
 export async function internal(req: Request, env: Env, url: URL): Promise<Response> {
   if (!env.INTERNAL_SECRET || !timingSafeEqual(req.headers.get("x-githost-secret") ?? "", env.INTERNAL_SECRET))
@@ -25,9 +30,11 @@ export async function internal(req: Request, env: Env, url: URL): Promise<Respon
     if (!obj) return new Response("not found\n", { status: 404 });
     return new Response(obj.body, { headers: { "content-length": String(obj.size), "content-type": "application/octet-stream" } });
   }
-  const m = /^\/internal\/packs\/([^/]+\/[^/]+)(?:\/uploads(?:\/([^/]+)(?:\/(\d+|complete))?)?)?$/.exec(url.pathname);
-  if (!m || !validPackKey(m[1])) return new Response("not found\n", { status: 404 });
-  const [, key, uploadId, part] = m;
+  const m = /^\/internal\/(packs|search)\/([^/]+\/[^/]+)(?:\/uploads(?:\/([^/]+)(?:\/(\d+|complete))?)?)?$/.exec(url.pathname);
+  if (!m) return new Response("not found\n", { status: 404 });
+  const [, kind, key, uploadId, part] = m;
+  if (kind === "packs" ? !validPackKey(key) : !validSegmentKey(key)) return new Response("not found\n", { status: 404 });
+  const packKey = kind === "packs" ? storedPackKey : (k: string) => `search/${k}`;
   const isUpload = url.pathname.includes("/uploads");
   const sized = (): number | Response => {
     const len = Number(req.headers.get("content-length"));
