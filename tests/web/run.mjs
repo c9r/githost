@@ -277,6 +277,23 @@ try {
     expect(after.html.includes("Cancelling") && after.html.includes('data-focus-on-load'), "no outcome shown after cancel");
   });
 
+  await check("Actions: a run no runner has taken yet says so, and is axe-clean", async () => {
+    runner.down = true;
+    try {
+      await api("POST", `${V3}/actions/workflows/deploy.yml/dispatches`, { auth: `Bearer ${ada.token}`, body: { ref: "main" } });
+    } finally {
+      runner.down = false;
+    }
+    const runs = await api("GET", `${V3}/actions/runs?status=queued`, { auth: `Bearer ${ada.token}` });
+    const run = runs.workflow_runs.find((r) => r.path === ".github/workflows/deploy.yml");
+    expect(run?.waiting_for_runner?.tries === 1, `no waiting run: ${JSON.stringify(runs.workflow_runs.map((r) => [r.path, r.waiting_for_runner]))}`);
+    const path = `/r/atlas/actions/runs/${run.id}`;
+    const r = await b.get(path);
+    expect(r.status === 200 && r.html.includes("Waiting for a runner.") && r.html.includes("answered 503"), "no waiting note");
+    const v = await audit(path, r.html);
+    expect(v.length === 0, v.join("\n    "));
+  });
+
   await check("a burst of pushes to one branch is one feed row, each push behind a disclosure, and stays axe-clean", async () => {
     for (let i = 1; i <= 3; i++) {
       writeFileSync(join(w, "burst.txt"), `${i}\n`);
