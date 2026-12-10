@@ -1,0 +1,547 @@
+// The pull part of a pull request, in the Repo DO. A pull request is an issue (../issues/store.ts)
+// plus a `reviews` row with the same number: the review model refs/for pushes always used,
+// extended. Synchronous, inside the caller's transaction.
+import type { Kind } from "../registry";
+import type { Actor, Reason, ReviewRow, Update } from "../repo";
+import { ZERO_ID } from "../wire";
+import {
+  type CommentData,
+  type Db,
+  type IssueData,
+  type IssuePatch,
+  commentById,
+  commentRows,
+  getIssue,
+  insertIssue,
+  mustIssue,
+  record,
+  refuse,
+  updateIssue,
+} from "../issues/store";
+
+export interface PullDb extends Db {
+  cur(ref: string): string;
+  apply(a: Actor, u: Update, reason: Reason, now: number): void;
+}
+
+export const reviewRef = (id: number) => `refs/reviews/${id}`;
+export const pullRef = (id: number) => `refs/pull/${id}/head`;
+
+/** Title and description come from the issue part. */
+export const REVIEW_COLS = `r.id, i.title, i.body AS description, r.target, r.topic, r.author, r.author_kind AS authorKind, r.state, r.head, r.base, r.revision,
+  r.merged_oid AS mergedOid, r.merged_by AS mergedBy, r.created_at AS createdAt, r.updated_at AS updatedAt, r.waiting_on AS waitingOn`;
+export const REVIEW_FROM = "reviews r JOIN issues i ON i.number = r.id";
+
+export type PullRow = ReviewRow & { headRef: string | null; draft: number; mergeMethod: string | null };
+const PULL_COLS = `${REVIEW_COLS}, r.head_ref AS headRef, r.draft, r.merge_method AS mergeMethod`;
+
+export type PullData = { pull: PullRow; issue: IssueData; reviewComments: number; commits: number; checked: string | null };
+
+/** Rows as SQL returns them: `waitingOn` is JSON text. */
+type Raw<T> = Omit<T, "waitingOn"> & { waitingOn: string | null };
+export function parseRow<T extends { waitingOn: WaitingOn | null }>(r: Raw<T>): T {
+  return { ...r, waitingOn: r.waitingOn ? (JSON.parse(r.waitingOn) as WaitingOn) : null } as T;
+}
+
+export function review(sql: SqlStorage, id: number): ReviewRow | null {
+  const r = sql.exec<Raw<ReviewRow>>(`SELECT ${REVIEW_COLS} FROM ${REVIEW_FROM} WHERE r.id = ?`, id).toArray()[0];
+  return r ? parseRow(r) : null;
+}
+
+export function pullRow(sql: SqlStorage, id: number): PullRow | null {
+  const r = sql.exec<Raw<PullRow>>(`SELECT ${PULL_COLS} FROM ${REVIEW_FROM} WHERE r.id = ?`, id).toArray()[0];
+  return r ? parseRow(r) : null;
+}
+
+// ---- who a pull request waits on ----
+
+export type WaitingOn = { kind: "author" | "reviewers" | "merger" | "nobody"; logins: string[] };
+
+/**
+ * nobody: closed or merged. merger: approved and not known to conflict (logins: the approvers,
+ * who may merge). author: changes requested, a conflict, or a reviewer spoke since the last
+ * push. reviewers: otherwise (logins: requested reviewers, else earlier reviewers).
+ */
+export function waitingOn(sql: SqlStorage, n: number): WaitingOn | null {
+  const r = sql
+    .exec<{ state: string; author: string; revision: number; head: string; checked: string | null }>(
+      "SELECT state, author, revision, head, checked FROM reviews WHERE id = ?",
+      n,
+    )
+    .toArray()[0];
+  if (!r) return null;
+  if (r.state === "merged" || r.state === "closed") return { kind: "nobody", logins: [] };
+  const conflict = r.checked ? (JSON.parse(r.checked) as { head: string; mergeable: string }) : null;
+  const conflicted = conflict?.head === r.head && conflict.mergeable === "conflict";
+  if (r.state === "approved") {
+    if (conflicted) return { kind: "author", logins: [r.author] };
+    const approvers = sql
+      .exec<{ by: string }>("SELECT DISTINCT by FROM verdicts WHERE review = ? AND revision = ? AND state = 'APPROVED' ORDER BY by", n, r.revision)
+      .toArray()
+      .map((v) => v.by);
+    return { kind: "merger", logins: approvers };
+  }
+  if (r.state === "rejected" || conflicted) return { kind: "author", logins: [r.author] };
+  const pushedAt = sql.exec<{ at: number }>("SELECT at FROM revisions WHERE review = ? AND revision = ?", n, r.revision).toArray()[0]?.at ?? 0;
+  const spoke =
+    sql.exec("SELECT 1 FROM comments WHERE review = ? AND author != ? AND at >= ? LIMIT 1", n, r.author, pushedAt).toArray().length > 0 ||
+    sql.exec("SELECT 1 FROM verdicts WHERE review = ? AND by != ? AND at >= ? LIMIT 1", n, r.author, pushedAt).toArray().length > 0;
+  if (spoke) return { kind: "author", logins: [r.author] };
+  let logins = sql.exec<{ login: string }>("SELECT login FROM pull_reviewers WHERE pull = ? ORDER BY login", n).toArray().map((x) => x.login);
+  if (!logins.length)
+    logins = sql
+      .exec<{ by: string }>("SELECT DISTINCT by FROM verdicts WHERE review = ? AND by != ? ORDER BY by", n, r.author)
+      .toArray()
+      .map((x) => x.by);
+  return { kind: "reviewers", logins };
+}
+
+/** Recompute `waiting_on` for reviews the index hasn't seen yet (dirty): bounded, in-DO. */
+export function refreshWaiting(sql: SqlStorage): void {
+  for (const { id } of sql.exec<{ id: number }>("SELECT id FROM reviews WHERE dirty > 0 ORDER BY id LIMIT 100").toArray()) {
+    const w = waitingOn(sql, id);
+    if (w) sql.exec("UPDATE reviews SET waiting_on = ? WHERE id = ? AND (waiting_on IS NULL OR waiting_on != ?)", JSON.stringify(w), id, JSON.stringify(w));
+  }
+}
+
+// ---- requested reviewers ----
+
+export function requestedReviewers(sql: SqlStorage, n: number): { login: string; kind: Kind }[] {
+  return sql.exec<{ login: string; kind: Kind }>("SELECT login, kind FROM pull_reviewers WHERE pull = ? ORDER BY login", n).toArray();
+}
+
+export function requestReviewers(db: PullDb, a: Actor, n: number, who: { login: string; kind: Kind }[], remove: boolean, now: number): void {
+  const r = mustPull(db.sql, n);
+  for (const w of who) {
+    if (!remove && w.login === r.author) refuse(422, "the author cannot be a reviewer of their own pull request");
+    const had = db.sql.exec("SELECT 1 FROM pull_reviewers WHERE pull = ? AND login = ?", n, w.login).toArray().length > 0;
+    if (remove ? !had : had) continue;
+    if (remove) db.sql.exec("DELETE FROM pull_reviewers WHERE pull = ? AND login = ?", n, w.login);
+    else db.sql.exec("INSERT INTO pull_reviewers (pull, login, kind) VALUES (?, ?, ?)", n, w.login, w.kind);
+    const issue = mustIssue(db.sql, n);
+    record(db, a, issue, "pull_request", remove ? "review_request_removed" : "review_requested", { requested_reviewer: w.login }, now, {
+      also: remove ? [] : [[w.login, "review_requested"]],
+    });
+  }
+  db.sql.exec("UPDATE reviews SET updated_at = ?, dirty = dirty + 1 WHERE id = ?", now, n);
+}
+
+const mustPull = (sql: SqlStorage, n: number) => pullRow(sql, n) ?? refuse(404, "pull request not found");
+
+export function pullData(sql: SqlStorage, rows: PullRow[], issues: IssueData[]): PullData[] {
+  return rows.map((p) => ({
+    pull: p,
+    issue: issues.find((i) => i.number === p.id)!,
+    reviewComments: sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM comments WHERE review = ? AND path IS NOT NULL", p.id).one().n,
+    commits: 0,
+    checked: sql.exec<{ checked: string | null }>("SELECT checked FROM reviews WHERE id = ?", p.id).one().checked,
+  }));
+}
+
+export function getPull(sql: SqlStorage, n: number): PullData | null {
+  const p = pullRow(sql, n);
+  const i = p && getIssue(sql, n);
+  return p && i ? pullData(sql, [p], [i])[0] : null;
+}
+
+export interface PullQuery {
+  state: "open" | "closed" | "all";
+  head: string | null;
+  base: string | null;
+  sort: "created" | "updated" | "popularity" | "long-running";
+  direction: "asc" | "desc";
+  page: number;
+  perPage: number;
+}
+
+export function listPulls(sql: SqlStorage, q: PullQuery, load: (rows: { number: number }[]) => IssueData[]): { items: PullData[]; total: number } {
+  const where: string[] = [];
+  const args: (string | number)[] = [];
+  if (q.state !== "all") (where.push("i.state = ?"), args.push(q.state));
+  if (q.head) (where.push("r.head_ref = ?"), args.push(q.head));
+  if (q.base) (where.push("r.target = ?"), args.push(q.base));
+  const w = where.length ? `WHERE ${where.join(" AND ")}` : "";
+  const key =
+    q.sort === "updated"
+      ? "i.updated_at"
+      : q.sort === "popularity"
+        ? "(SELECT COUNT(*) FROM comments c WHERE c.review = r.id)"
+        : q.sort === "long-running"
+          ? "(COALESCE(i.closed_at, 9e15) - i.created_at)"
+          : "r.id";
+  const dir = q.direction === "asc" ? "ASC" : "DESC";
+  const rows = sql
+    .exec<Raw<PullRow>>(`SELECT ${PULL_COLS} FROM ${REVIEW_FROM} ${w} ORDER BY ${key} ${dir}, r.id ${dir} LIMIT ? OFFSET ?`, ...args, q.perPage, (q.page - 1) * q.perPage)
+    .toArray()
+    .map((r) => parseRow<PullRow>(r));
+  const total = sql.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM ${REVIEW_FROM} ${w}`, ...args).one().n;
+  return { items: pullData(sql, rows, load(rows.map((r) => ({ number: r.id })))), total };
+}
+
+// ---- opening and updating ----
+
+export interface Open {
+  title: string;
+  body: string;
+  target: string;
+  topic: string;
+  /** The branch a pull request tracks (`refs/heads/x`), or null for refs/for pushes. */
+  headRef: string | null;
+  head: string;
+  draft: boolean;
+}
+
+/** Open a pull request: the issue part, the pull part, revision 1, `refs/reviews/<n>`, events. */
+export function openPull(db: PullDb, a: Actor, p: Open, now: number): number {
+  if (p.headRef !== null) {
+    if (p.headRef === p.target) refuse(422, "head and base must differ");
+    const dup = db.sql
+      .exec<{ id: number }>("SELECT r.id FROM reviews r JOIN issues i ON i.number = r.id WHERE r.head_ref = ? AND r.target = ? AND i.state = 'open'", p.headRef, p.target)
+      .toArray()[0];
+    if (dup) refuse(422, `a pull request already exists for ${p.headRef.replace(/^refs\/heads\//, "")}: #${dup.id}`);
+  }
+  const base = db.cur(p.target);
+  const baseOrNull = base === ZERO_ID ? null : base;
+  const n = insertIssue(db, a, { title: p.title, body: p.body, pull: true }, now);
+  db.sql.exec(
+    `INSERT INTO reviews (id, title, description, target, topic, author, author_kind, state, head, base, revision, created_at, updated_at, head_ref, draft)
+     VALUES (?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, 1, ?, ?, ?, ?)`,
+    n,
+    p.title,
+    p.body,
+    p.target,
+    p.topic,
+    a.name,
+    a.kind,
+    p.head,
+    baseOrNull,
+    now,
+    now,
+    p.headRef,
+    p.draft ? 1 : 0,
+  );
+  db.sql.exec("INSERT INTO revisions VALUES (?, 1, ?, ?, ?, ?)", n, p.head, baseOrNull, a.name, now);
+  const ref = reviewRef(n);
+  db.apply(a, { ref, old: db.cur(ref), new: p.head }, "review", now);
+  db.emit(a, "review.opened", { review: n, title: p.title, target: p.target, head: p.head }, now);
+  record(db, a, mustIssue(db.sql, n), "pull_request", "opened", { head: p.head, base: p.target, head_ref: p.headRef }, now, { text: p.body });
+  return n;
+}
+
+/**
+ * A new head: a new revision, back to `open`, and earlier approvals dismissed (re-review on
+ * push). Their verdicts stay in history with state DISMISSED.
+ */
+export function newRevision(db: PullDb, a: Actor, n: number, head: string, description: string | null, now: number): void {
+  const r = mustPull(db.sql, n);
+  if (r.head === head) return;
+  const base = db.cur(r.target);
+  const baseOrNull = base === ZERO_ID ? null : base;
+  const revision = r.revision + 1;
+  const state = r.state === "closed" || r.state === "merged" ? r.state : "open";
+  db.sql.exec(
+    "UPDATE reviews SET head = ?, base = ?, revision = ?, state = ?, updated_at = ?, dirty = dirty + 1 WHERE id = ?",
+    head,
+    baseOrNull,
+    revision,
+    state,
+    now,
+    n,
+  );
+  db.sql.exec("UPDATE issues SET body = COALESCE(?, body), updated_at = ? WHERE number = ?", description, now, n);
+  db.sql.exec("INSERT INTO revisions VALUES (?, ?, ?, ?, ?, ?)", n, revision, head, baseOrNull, a.name, now);
+  db.sql.exec("UPDATE verdicts SET state = 'DISMISSED' WHERE review = ? AND state = 'APPROVED'", n);
+  const ref = reviewRef(n);
+  db.apply(a, { ref, old: db.cur(ref), new: head }, "review", now);
+  db.emit(a, "review.updated", { review: n, head, revision, target: r.target }, now);
+  record(db, a, mustIssue(db.sql, n), "pull_request", "synchronize", { before: r.head, after: head, revision }, now);
+}
+
+/** Pull requests tracking `ref` (a branch push moved it): give each the new head. */
+export function trackBranch(db: PullDb, a: Actor, ref: string, head: string, now: number): void {
+  if (!ref.startsWith("refs/heads/") || head === ZERO_ID) return;
+  const open = db.sql
+    .exec<{ id: number }>("SELECT r.id FROM reviews r JOIN issues i ON i.number = r.id WHERE r.head_ref = ? AND i.state = 'open' LIMIT 100", ref)
+    .toArray();
+  for (const { id } of open) newRevision(db, a, id, head, null, now);
+}
+
+/** A refs/for push: update the author's live pull request for (target, topic), or open one. */
+export function propose(
+  db: PullDb,
+  a: Actor,
+  p: Omit<Open, "headRef" | "draft" | "body"> & { body: string | null; reason: "push" | "api" },
+  now: number,
+) {
+  const existing =
+    p.reason === "push"
+      ? db.sql
+          .exec<{ id: number }>(
+            "SELECT id FROM reviews WHERE author = ? AND target = ? AND topic = ? AND state NOT IN ('merged', 'closed') AND head_ref IS NULL ORDER BY id DESC LIMIT 1",
+            a.name,
+            p.target,
+            p.topic,
+          )
+          .toArray()[0]
+      : undefined;
+  if (existing) {
+    newRevision(db, a, existing.id, p.head, p.body, now);
+    return { id: existing.id, created: false };
+  }
+  return { id: openPull(db, a, { ...p, body: p.body ?? "", headRef: null, draft: false }, now), created: true };
+}
+
+/** Title, body, state (via the issue) and base. A new base is a new target for the same head. */
+export function updatePull(db: PullDb, a: Actor, n: number, patch: IssuePatch, base: string | null, now: number): void {
+  const r = mustPull(db.sql, n);
+  if (base !== null && base !== r.target) {
+    if (r.state === "merged" || r.state === "closed") refuse(422, "cannot change the base of a closed pull request");
+    const tip = db.cur(base);
+    if (tip === ZERO_ID) refuse(422, "base branch does not exist");
+    db.sql.exec("UPDATE reviews SET target = ?, base = ?, updated_at = ?, dirty = dirty + 1 WHERE id = ?", base, tip, now, n);
+    record(db, a, mustIssue(db.sql, n), "pull_request", "edited", { changes: { base: { ref: { from: r.target } } } }, now);
+  }
+  updateIssue(db, a, n, patch, now);
+}
+
+// ---- reviews (verdicts) ----
+
+export type ReviewEvent = "APPROVE" | "REQUEST_CHANGES" | "COMMENT";
+export type VerdictRow = {
+  id: number;
+  by: string;
+  byKind: Kind;
+  verdict: "approve" | "reject" | "comment";
+  state: string;
+  body: string;
+  revision: number;
+  commitId: string | null;
+  at: number;
+};
+export const VERDICT_COLS = "id, by, by_kind AS byKind, verdict, state, body, revision, commit_id AS commitId, at";
+
+export function verdicts(sql: SqlStorage, n: number, page: number, perPage: number): { items: VerdictRow[]; total: number } {
+  return {
+    items: sql.exec<VerdictRow>(`SELECT ${VERDICT_COLS} FROM verdicts WHERE review = ? ORDER BY id LIMIT ? OFFSET ?`, n, perPage, (page - 1) * perPage).toArray(),
+    total: sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM verdicts WHERE review = ?", n).one().n,
+  };
+}
+
+export function verdictById(sql: SqlStorage, n: number, id: number): VerdictRow | null {
+  return sql.exec<VerdictRow>(`SELECT ${VERDICT_COLS} FROM verdicts WHERE review = ? AND id = ?`, n, id).toArray()[0] ?? null;
+}
+
+export interface LineComment {
+  body: string;
+  path: string;
+  line: number | null;
+  side: "LEFT" | "RIGHT";
+  startLine: number | null;
+  startSide: "LEFT" | "RIGHT" | null;
+  inReplyTo: number | null;
+  commitId: string | null;
+}
+
+/**
+ * Submit a review. APPROVE and REQUEST_CHANGES set the review state as verdicts always did
+ * (the latest on the current revision decides); COMMENT leaves it. Line comments in the
+ * review are stored with it.
+ */
+export function submitReview(
+  db: PullDb,
+  a: Actor,
+  n: number,
+  p: { event: ReviewEvent; body: string; commitId: string | null; comments: LineComment[] },
+  now: number,
+): number {
+  const r = mustPull(db.sql, n);
+  if (r.state === "merged") refuse(409, "review is merged");
+  if (r.state === "closed") refuse(422, "pull request is closed");
+  if (p.commitId && p.commitId !== r.head) refuse(422, "commit_id is not the pull request's head; review the current head");
+  const verdict = p.event === "APPROVE" ? "approve" : p.event === "REQUEST_CHANGES" ? "reject" : "comment";
+  const state = p.event === "APPROVE" ? "APPROVED" : p.event === "REQUEST_CHANGES" ? "CHANGES_REQUESTED" : "COMMENTED";
+  db.sql.exec(
+    "INSERT INTO verdicts (review, by, by_kind, verdict, body, revision, at, state, commit_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    n,
+    a.name,
+    a.kind,
+    verdict,
+    p.body,
+    r.revision,
+    now,
+    state,
+    r.head,
+  );
+  const id = db.sql.exec<{ id: number }>("SELECT last_insert_rowid() AS id").one().id;
+  db.sql.exec("DELETE FROM pull_reviewers WHERE pull = ? AND login = ?", n, a.name);
+  for (const c of p.comments) lineComment(db, a, r, { ...c, commitId: r.head }, id, now);
+  if (verdict !== "comment") {
+    db.sql.exec("UPDATE reviews SET state = ?, updated_at = ?, dirty = dirty + 1 WHERE id = ?", verdict === "approve" ? "approved" : "rejected", now, n);
+    db.emit(a, "review.verdict", { review: n, verdict, body: p.body, revision: r.revision }, now);
+  } else db.sql.exec("UPDATE reviews SET updated_at = ?, dirty = dirty + 1 WHERE id = ?", now, n);
+  db.sql.exec("UPDATE issues SET updated_at = ? WHERE number = ?", now, n);
+  record(db, a, mustIssue(db.sql, n), "pull_request_review", "submitted", { review_id: id, state, commit_id: r.head, body: p.body }, now, {
+    text: p.body,
+    reason: "comment",
+  });
+  return id;
+}
+
+export function editReview(db: PullDb, a: Actor, n: number, id: number, body: string, now: number): void {
+  const v = verdictById(db.sql, n, id) ?? refuse(404, "review not found");
+  if (v.by !== a.name) refuse(403, "only the review's author can edit it");
+  db.sql.exec("UPDATE verdicts SET body = ? WHERE id = ?", body, id);
+  record(db, a, mustIssue(db.sql, n), "pull_request_review", "edited", { review_id: id, changes: { body: { from: v.body } } }, now, { timeline: false });
+}
+
+/** Dismiss a review (maintainers): it stops counting; the state goes back to open if it decided it. */
+export function dismissReview(db: PullDb, a: Actor, n: number, id: number, message: string, now: number): void {
+  const r = mustPull(db.sql, n);
+  const v = verdictById(db.sql, n, id) ?? refuse(404, "review not found");
+  if (v.state !== "APPROVED" && v.state !== "CHANGES_REQUESTED") refuse(422, "only approvals and change requests can be dismissed");
+  db.sql.exec("UPDATE verdicts SET state = 'DISMISSED' WHERE id = ?", id);
+  if (r.state === "approved" || r.state === "rejected") {
+    const last = db.sql
+      .exec<{ verdict: string }>(
+        "SELECT verdict FROM verdicts WHERE review = ? AND revision = ? AND state IN ('APPROVED', 'CHANGES_REQUESTED') ORDER BY id DESC LIMIT 1",
+        n,
+        r.revision,
+      )
+      .toArray()[0];
+    const next = last ? (last.verdict === "approve" ? "approved" : "rejected") : "open";
+    db.sql.exec("UPDATE reviews SET state = ?, updated_at = ?, dirty = dirty + 1 WHERE id = ?", next, now, n);
+  }
+  record(db, a, mustIssue(db.sql, n), "pull_request_review", "dismissed", { review_id: id, message }, now);
+}
+
+// ---- comments ----
+
+/** A review comment on a line (or a file, with no line), or a reply to one. */
+export function lineComment(db: PullDb, a: Actor, r: PullRow, c: LineComment, review: number | null, now: number): number {
+  let { path, line, side, startLine, startSide, commitId } = c;
+  if (c.inReplyTo !== null) {
+    // Replies take the thread's anchor; replying to a reply joins the thread's root.
+    const parent = commentById(db.sql, c.inReplyTo);
+    if (!parent || parent.issue !== r.id || parent.path === null) refuse(404, "comment to reply to not found");
+    const root = parent!.inReplyTo ?? parent!.id;
+    const top = root === parent!.id ? parent! : (commentById(db.sql, root) ?? parent!);
+    ({ path, line, startLine } = { path: top.path!, line: top.line, startLine: top.startLine });
+    side = (top.side as "LEFT" | "RIGHT") ?? "RIGHT";
+    startSide = top.startSide as typeof startSide;
+    commitId = top.commitId;
+    c = { ...c, inReplyTo: root };
+  }
+  if (startLine !== null && line !== null && startLine > line) refuse(422, "start_line must be before line");
+  const commit = commitId ?? r.head;
+  const revision =
+    db.sql.exec<{ revision: number }>("SELECT revision FROM revisions WHERE review = ? AND head = ? ORDER BY revision DESC LIMIT 1", r.id, commit).toArray()[0]
+      ?.revision ?? refuse(422, "commit_id is not a head of this pull request");
+  db.sql.exec(
+    `INSERT INTO comments (review, author, author_kind, body, path, line, revision, at, side, start_line, start_side, commit_id, original_commit_id,
+       original_line, original_start_line, in_reply_to, pull_review) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    r.id,
+    a.name,
+    a.kind,
+    c.body,
+    path,
+    line,
+    revision,
+    now,
+    side,
+    startLine,
+    startLine === null ? null : (startSide ?? side),
+    commit,
+    commit,
+    line,
+    startLine,
+    c.inReplyTo,
+    review,
+  );
+  const id = db.sql.exec<{ id: number }>("SELECT last_insert_rowid() AS id").one().id;
+  db.sql.exec("UPDATE reviews SET updated_at = ?, dirty = dirty + 1 WHERE id = ?", now, r.id);
+  db.sql.exec("UPDATE issues SET updated_at = ? WHERE number = ?", now, r.id);
+  db.emit(a, "review.commented", { review: r.id, comment: id, body: c.body, path, line }, now);
+  record(db, a, mustIssue(db.sql, r.id), "pull_request_review_comment", "created", { comment: id, path, line, in_reply_to: c.inReplyTo, body: c.body }, now, {
+    timeline: false,
+    text: c.body,
+    reason: "comment",
+  });
+  return id;
+}
+
+export function addLineComment(db: PullDb, a: Actor, n: number, c: LineComment, now: number): number {
+  const r = mustPull(db.sql, n);
+  if (mustIssue(db.sql, n).locked) refuse(403, "pull request is locked");
+  return lineComment(db, a, r, c, null, now);
+}
+
+export function reviewComments(sql: SqlStorage, n: number | null, review: number | null, page: number, perPage: number): { items: CommentData[]; total: number } {
+  const where = ["path IS NOT NULL"];
+  const args: number[] = [];
+  if (n !== null) (where.push("review = ?"), args.push(n));
+  if (review !== null) (where.push("pull_review = ?"), args.push(review));
+  const w = where.join(" AND ");
+  return {
+    items: commentRows(sql, w, args, perPage, (page - 1) * perPage),
+    total: sql.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM comments WHERE ${w}`, ...args).one().n,
+  };
+}
+
+// ---- merge ----
+
+export type MergeMethod = "fast-forward" | "merge" | "squash" | "rebase" | "up-to-date";
+
+/**
+ * Move the target from `old` to `merged` (CAS), attributed to the merger, and close the pull
+ * request as merged. `requireApproval`: the reviews rule (state approved at this head).
+ */
+export function mergePull(
+  db: PullDb,
+  a: Actor,
+  n: number,
+  m: { head: string; old: string; merged: string; method: MergeMethod; requireApproval: boolean },
+  now: number,
+): { error: "stale" | "not approved" | "changed" | null; review: ReviewRow | null } {
+  const r = review(db.sql, n);
+  if (!r || r.state === "merged" || r.state === "closed") return { error: "not approved", review: r };
+  if (m.requireApproval && r.state !== "approved") return { error: "not approved", review: r };
+  if (r.head !== m.head) return { error: m.requireApproval ? "not approved" : "changed", review: r };
+  if (db.cur(r.target) !== m.old) return { error: "stale", review: r };
+  if (m.merged !== m.old) db.apply(a, { ref: r.target, old: m.old, new: m.merged }, "merge", now);
+  db.sql.exec(
+    "UPDATE reviews SET state = 'merged', merged_oid = ?, merged_by = ?, merge_method = ?, updated_at = ?, dirty = dirty + 1 WHERE id = ?",
+    m.merged,
+    a.name,
+    m.method,
+    now,
+    n,
+  );
+  db.sql.exec(
+    "UPDATE issues SET state = 'closed', closed_at = ?, closed_by = ?, closed_by_kind = ?, updated_at = ? WHERE number = ?",
+    now,
+    a.name,
+    a.kind,
+    now,
+    n,
+  );
+  db.emit(a, "review.merged", { review: n, mergedOid: m.merged, method: m.method, target: r.target }, now);
+  record(db, a, mustIssue(db.sql, n), "pull_request", "closed", { merged: true, merge_commit_sha: m.merged, merge_method: m.method }, now, {
+    reason: "state_change",
+  });
+  return { error: null, review: review(db.sql, n) };
+}
+
+/** Did `name` approve the current head (as their latest verdict on it, not dismissed)? */
+export function approvedBy(sql: SqlStorage, n: number, name: string): boolean {
+  const r = review(sql, n);
+  if (!r) return false;
+  const v = sql
+    .exec<{ state: string }>(
+      "SELECT state FROM verdicts WHERE review = ? AND by = ? AND revision = ? AND verdict IN ('approve', 'reject') ORDER BY id DESC LIMIT 1",
+      n,
+      name,
+      r.revision,
+    )
+    .toArray()[0];
+  return v?.state === "APPROVED";
+}
