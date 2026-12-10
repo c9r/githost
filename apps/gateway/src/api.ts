@@ -207,6 +207,7 @@ function collabCtx(req: Request, c: Ctx, url: URL): Omit<CollabCtx, "params"> {
     actor: actor(c),
     admin: c.p.admin,
     can: (action: Action, ref?: string) => c.auth.can(action, ref).ok,
+    decide: (action: Action, ref?: string) => c.auth.can(action, ref),
     isProtected: (ref: string) => matchesAny(ref, c.auth.policy?.protected ?? []),
     collaborators: () =>
       (collab ??= c.stub.accessInfo().then((i) => {
