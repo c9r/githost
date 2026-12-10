@@ -1,0 +1,46 @@
+---
+/** Code → Branches: every branch, its tip and whether it merges only by review. */
+import Badge from "../../../components/Badge.astro";
+import DataTable from "../../../components/DataTable.astro";
+import Oid from "../../../components/Oid.astro";
+import PageHeader from "../../../components/PageHeader.astro";
+import Layout from "../../../layouts/Layout.astro";
+import { cloneUrl, commitPath, commitsPath, comparePath, refName, repoParam, treePath } from "../../../lib/format";
+import { load } from "../../../lib/page";
+
+const name = repoParam(Astro.params);
+const { api } = Astro.locals;
+const data = await load(Astro, () => Promise.all([api.repo(name), api.refs(name)]));
+if (data instanceof Response) return data;
+const [repo, refs] = data;
+// The default branch first, then by name.
+const branches = refs
+  .filter((r) => r.name.startsWith("refs/heads/"))
+  .sort((a, b) => (a.name === repo.defaultBranch ? -1 : b.name === repo.defaultBranch ? 1 : a.name.localeCompare(b.name)));
+const url = cloneUrl(repo.url, Astro.url.origin);
+const base = repo.defaultBranch ? refName(repo.defaultBranch) : null;
+---
+<Layout title={`Branches · ${name}`} repo={{ name, tab: "code", code: "branches" }}>
+  <PageHeader title="Branches"><Fragment slot="description">{branches.length} {branches.length === 1 ? "branch" : "branches"}{base && <> · default <span class="ref">{base}</span></>}</Fragment></PageHeader>
+  {branches.length === 0 ? (
+    <div class="empty stack"><p>No branches yet. A writer creates the first one by pushing:</p><pre class="cmd"><code>git push {url} HEAD:main</code></pre></div>
+  ) : (
+    <DataTable caption="Branches, the default first" captionHidden>
+      <thead><tr><th scope="col">Branch</th><th scope="col">Tip</th><th scope="col">Protection</th><th scope="col"><span class="sr-only">Links</span></th></tr></thead>
+      <tbody>
+        {branches.map((b) => (
+          <tr>
+            <th scope="row"><span class="ref">{refName(b.name)}</span>{repo.defaultBranch === b.name && <span class="muted small"> default</span>}</th>
+            <td><Oid oid={b.oid} href={commitPath(name, b.oid)} /></td>
+            <td>{b.protected ? <Badge value="review" label="merge by review only" /> : <span class="muted">direct push</span>}</td>
+            <td class="nowrap small">
+              <a href={treePath(name, b.name)}>files<span class="sr-only"> on {refName(b.name)}</span></a> ·{" "}
+              <a href={commitsPath(name, { ref: b.name })}>history<span class="sr-only"> of {refName(b.name)}</span></a>
+              {base && b.name !== repo.defaultBranch && <> · <a href={comparePath(name, base, refName(b.name))}>compare<span class="sr-only"> {refName(b.name)} with {base}</span></a></>}
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </DataTable>
+  )}
+</Layout>
