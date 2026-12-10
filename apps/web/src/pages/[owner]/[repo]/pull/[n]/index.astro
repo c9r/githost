@@ -46,21 +46,12 @@ if (Astro.request.method === "POST") {
 }
 
 const data = await load(Astro, () =>
-  Promise.all([
-    api.repo(name),
-    api.pull(name, n),
-    api.issue(name, n),
-    api.issueComments(name, n),
-    api.issueEvents(name, n),
-    api.pullReviews(name, n),
-    api.reviewComments(name, n),
-    api.labels(name),
-    api.milestones(name, "open"),
-    api.assignees(name),
-  ]),
+  // The repository, the pull with its reviews (…/pulls/:n/page), the conversation (…/issues/:n/page)
+  // and the sidebar's menus (…/issues/:n/lists): four calls.
+  Promise.all([api.repo(name), api.pullPage(name, n), api.issuePage(name, n), api.triageLists(name, n)]),
 );
 if (data instanceof Response) return data;
-const [repo, pull, issue, comments, events, reviews, reviewComments, labels, milestones, people] = data;
+const [repo, { pull, reviews, reviewComments }, { issue, comments, events }, { labels, milestones, assignees: people }] = data;
 const can = abilities(me, repo, pull, reviews.items);
 const note = flash(Astro.url);
 const head = pull.head.sha;

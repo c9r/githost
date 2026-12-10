@@ -1235,7 +1235,7 @@ export class Repo extends DurableObject<Env> {
    * requested reviewers and, when asked, a page of its reviews. With settlePull after the engine,
    * an open pull costs two Repo DO calls (audit: tests/api/audit.mjs).
    */
-  pullView(n: number, include: { reviews?: { page: number; perPage: number } } = {}) {
+  pullView(n: number, include: { reviews?: { page: number; perPage: number }; reviewComments?: { page: number; perPage: number } } = {}) {
     const d = pulls.getPull(this.sql, n);
     if (!d) return null;
     const s = this.state();
@@ -1245,6 +1245,8 @@ export class Repo extends DurableObject<Env> {
       packs: s.packs,
       requested: pulls.requestedReviewers(this.sql, n),
       ...(include.reviews ? { reviews: pulls.verdicts(this.sql, n, include.reviews.page, include.reviews.perPage) } : {}),
+      // The pull request page's review comments (GET …/pulls/:n/page), in the same call.
+      ...(include.reviewComments ? { reviewComments: pulls.reviewComments(this.sql, n, null, include.reviewComments.page, include.reviewComments.perPage) } : {}),
     };
   }
   /**
