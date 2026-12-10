@@ -24,6 +24,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build, stopBuilds, targetDir } from "./build.mjs";
+import { waitForLoad } from "../tests/load.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const node = process.execPath;
@@ -121,6 +122,9 @@ process.on("exit", () => {
   for (const c of live) try { process.kill(-c.pid, "SIGKILL"); } catch {}
 });
 
+// 0. A quieter machine first (tests/load.mjs: 1-minute load ≤ 30, GATE_NO_WAIT=1 skips).
+await waitForLoad(say);
+
 // 1. One build. Suites that don't need it (cargo test: its own debug profile) start now, beside it.
 const results = [];
 const early = chosen.filter((s) => s.build === false).map(runSuite);
@@ -162,7 +166,8 @@ function runSuite(s) {
     const log = join(run, `${file}.log`);
     const tmp = join(run, file);
     mkdirSync(tmp);
-    const env = { ...process.env, TMPDIR: tmp, ...(s.env?.() ?? {}) };
+    // GATE_NO_WAIT: the suites' own load waits (the battery's) would wait on this gate's load.
+    const env = { ...process.env, TMPDIR: tmp, GATE_NO_WAIT: "1", ...(s.env?.() ?? {}) };
     delete env.PORT;
     if (s.prebuilt) env.GITHOST_PREBUILT = bin;
     else delete env.GITHOST_PREBUILT;

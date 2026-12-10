@@ -168,6 +168,8 @@ The GitHub v3 shapes (`src/code/v3.ts`) are a route table that `src/v3mount.ts` 
 
 `pnpm gate:quick` (`node scripts/gate.mjs`) is the quick gate a change passes before it lands on `main`. It builds once (`scripts/build.mjs`, under the checkout's build lock), then runs every suite at once, each in its own process group, with its own `TMPDIR` (so its own serve state) and no `PORT` (each runner picks a free port):
 
+Before it starts, the gate waits while the machine's 1-minute load average is above 30 (`GATE_MAX_LOAD`), re-checking every 15 s and printing that it waits: many agents share this machine, and under heavy load gates slow each other and their timings mean nothing. `GATE_NO_WAIT=1` skips the wait (the landing-lock holder); the gate sets it for its own suites. `tests/battery/run.mjs` waits the same way (`tests/load.mjs`).
+
 | Suite | Command |
 |---|---|
 | `tsc` | `pnpm -r typecheck` |
