@@ -1,5 +1,6 @@
 // GitHub v3 JSON shapes for platform's objects: users, bots, orgs, repositories. snake_case,
 // ISO 8601 times without milliseconds; our additions are extra fields only.
+import { repoHtmlUrl } from "../accounts/names";
 import type { Role } from "../auth/actions";
 import { permissionsOf } from "./permissions";
 
@@ -109,7 +110,7 @@ export function repoShape(origin: string, r: RepoLike) {
     full_name: full,
     private: r.visibility !== "public",
     owner: simpleUser(origin, r.owner),
-    html_url: `${origin}/${full}`,
+    html_url: repoHtmlUrl(origin, { owner: r.owner.login, name: r.name }),
     description: r.description ?? null,
     fork: false,
     url: api,
