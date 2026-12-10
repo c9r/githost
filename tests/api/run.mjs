@@ -456,6 +456,13 @@ async function main() {
     eq((await call("GET", `/api/repos/${encodeURIComponent(pub.full_name)}/tree?ref=main`, { auth: null })).status, 200, "anonymous API read");
     eq((await call("GET", `/api/repos/${R}`, { auth: null })).status, 401, "private repo, anonymous");
     eq((await sh("git", ["push", pub.url, "HEAD:refs/heads/x"], anon)).code !== 0, true, "anonymous push refused");
+    // An outsider sees a public repository's events; made private, its history hides again.
+    const feed = () => ok("GET", `/api/events?repo=${encodeURIComponent(pub.full_name)}&last=50`, { auth: bearer(olga) });
+    await until(feed, (f) => f.events.some((e) => e.type === "ref.updated"), "outsider sees public events");
+    await ok("PATCH", `/api/repos/${encodeURIComponent(pub.full_name)}`, { auth: bearer(pat), body: { visibility: "private" } });
+    await until(feed, (f) => f.events.length === 0, "private again: history hidden");
+    await ok("PATCH", `/api/repos/${encodeURIComponent(pub.full_name)}`, { auth: bearer(pat), body: { visibility: "public" } });
+    await until(feed, (f) => f.events.length > 0, "public again");
   });
 
   const BUDGET = 16;
@@ -523,11 +530,15 @@ async function main() {
     eq(seen, N, "reviews across pages");
     const capped = await call("GET", "/api/repos?limit=10", { auth: bearer(rita) });
     expect(capped.json.length === 10 && /rel="next"/.test(capped.headers.get("link") ?? ""), "repos page and Link");
-    // Outsiders see none of it.
+    // Outsiders see nothing from a private repository in any view; public ones show in the feed
+    // and the reviews index (as GitHub's public events do), never in the repository list.
     const o = await ok("GET", "/api/reviews?state=all", { auth: bearer(olga) });
-    eq(o.reviews.length, 0, "outsider reviews");
-    const oe = await ok("GET", "/api/events?last=100", { auth: bearer(olga) });
-    eq(oe.events.length, 0, "outsider events");
+    const oe = await ok("GET", "/api/events?last=200", { auth: bearer(olga) });
+    const or = await ok("GET", "/api/repos?limit=100", { auth: bearer(olga) });
+    eq([o.reviews.some((x) => x.repo === R), oe.events.some((e) => e.repo === R), or.some((x) => x.name === R)], [false, false, false], "outsider sees private R nowhere");
+    eq(or.length, 0, "outsider's repository list");
+    for (const repo of new Set([...o.reviews.map((x) => x.repo), ...oe.events.map((e) => e.repo)]))
+      eq((await call("GET", `/api/repos/${encodeURIComponent(repo)}`, { auth: bearer(olga) })).status, 200, `outsider sees ${repo}, which must be public`);
     // The UI's pages: each is one gateway invocation that forwards to the web Worker.
     for (const path of ["/", "/reviews", "/repos", "/activity", "/agents"]) {
       const r = await ui(path);
