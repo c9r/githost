@@ -32,13 +32,18 @@ a {
 /* Links that stand on their own (navigation, tables, lists, names, headings, controls) aren't
    underlined until hovered; links inside running text keep the underline, since there colour
    alone would be the only cue (WCAG 1.4.1). */
-:where(nav, table, ul, ol, .list, .timeline, .who, .section-head, .menu-panel, h1, h2, h3, h4, dl, .box, .repo-header, .app-header, .filelist, .event) a:not(:hover) {
+:where(nav, table, .list, .timeline, .who, .section-head, .menu-panel, h1, h2, h3, h4, .box, .repo-header, .app-header, .filelist, .event) a:not(:hover) {
   text-decoration: none;
 }
 /* Inside sentences (feeds, timelines), weight tells a link from its text, not colour alone. */
 .list a,
 .timeline a {
   font-weight: var(--fw-semibold);
+}
+/* Exceptions inside those: a link sharing its line with other words (a meta line, a path, prose)
+   keeps its underline. axe-core's link-in-text-block checks this in a real browser. */
+:is(.muted, .small, .hint, .pathnav, .markdown) a:not(:hover) {
+  text-decoration: underline;
 }
 
 :focus-visible {
