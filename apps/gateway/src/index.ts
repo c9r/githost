@@ -1,6 +1,7 @@
 import { type Env, json, publicOrigin, registry, repoStub, sha256Hex, timingSafeEqual, validAgentName, validRepoName } from "./env";
 import { api } from "./api";
 import { infoRefs, receivePack, uploadPack, wantsV2 } from "./git";
+import { devClock } from "./devclock";
 import { internal } from "./internal";
 import { BodyTooLarge, isStrict, MAX_REQUEST_BODY } from "./limits";
 import { type BindingKind, budgeted, newBudget, runWith, SubrequestBudgetExceeded } from "./budget";
@@ -109,6 +110,7 @@ async function route(req: Request, env: Env): Promise<Response> {
     const path = url.pathname;
     if (path === "/healthz") return new Response(`ok ${env.RUN_ID ?? ""}\n`);
     if (path.startsWith("/acceptance/")) return acceptance(req, env, url);
+    if (path === "/api/dev/clock") return devClock(req, env, isAdmin(req, env));
     if (path.startsWith("/api/")) return api(req, env, url);
     if (path.startsWith("/internal/")) return internal(req, env, url);
     const m = /^\/([^/]+?)(?:\.git)?\/(info\/refs|git-upload-pack|git-receive-pack)$/.exec(path);

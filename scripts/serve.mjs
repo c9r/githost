@@ -2,7 +2,8 @@
 // `wrangler dev` on 127.0.0.1:$PORT, and print a line containing "ready" once it accepts requests.
 //
 // Environment: PORT (default 8787), ACCEPTANCE_TOKEN (admin bearer token),
-// GITHOST_STATE_DIR (default: a fresh temporary directory per run).
+// GITHOST_STATE_DIR (default: a fresh temporary directory per run), GITHOST_DEV_CLOCK=1 (demo
+// seeding only: enables PUT /api/dev/clock, apps/gateway/src/devclock.ts; off otherwise).
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { createServer } from "node:net";
@@ -120,6 +121,8 @@ const wrangler = spawn(
     "--var", `RUN_ID:${runId}`,
     "--var", `PUBLIC_ORIGIN:${process.env.PUBLIC_ORIGIN ?? `http://127.0.0.1:${port}`}`,
     "--var", `STRICT:${process.env.STRICT ?? "0"}`,
+    // Demo seeding only (scripts/ui-shots.mjs): lets PUT /api/dev/clock set the time (apps/gateway/src/devclock.ts).
+    "--var", `DEV_CLOCK:${process.env.GITHOST_DEV_CLOCK === "1" ? "1" : "0"}`,
     "--var", `SUBREQUEST_BUDGET:${process.env.SUBREQUEST_BUDGET ?? "enforce"}`,
   ],
   {

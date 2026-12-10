@@ -24,7 +24,7 @@ Locally: `pnpm install --frozen-lockfile`, then `PORT=8787 ACCEPTANCE_TOKEN=… 
 
 ## What it looks like
 
-Screenshots of the web UI with demo data (`pnpm demo:seed`), refreshed now and then rather
+Screenshots of the web UI with demo data (`pnpm demo:seed`; its times come from a dev-only clock, docs/API.md), refreshed now and then rather
 than on every commit. The full sets, every page in light and dark at desktop and phone
 widths with a critique of each, are in the program repository under `ui-review/<sha>/`.
 
