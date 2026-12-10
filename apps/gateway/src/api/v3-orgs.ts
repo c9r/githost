@@ -184,13 +184,14 @@ const teamMembership = (c: V3Ctx, org: string, slug: string, name: string) => ({
   state: "active",
 });
 
-/** `GET /orgs/:org/teams/:team_slug/memberships/:username` (members). 3 calls. */
+/** `GET /orgs/:org/teams/:team_slug/memberships/:username` (members). 4 calls. */
 async function getTeamMembership(c: V3Ctx): Promise<Response> {
   const v = await orgView(c, c.params.org);
   needMember(v);
   const name = login(c);
-  const m = await accountStub(c.env, v.org.login).ownerView(name);
-  if (!m?.membership?.teams.includes(c.params.team_slug)) ghFail(404, "Not Found");
+  // ownerView lists a member's teams by id (can() matches grants by id, not slug).
+  const [t, m] = await Promise.all([findTeam(c, v), accountStub(c.env, v.org.login).ownerView(name)]);
+  if (!m?.membership?.teams.includes(String(t.id))) ghFail(404, "Not Found");
   return ghJson(teamMembership(c, v.org.login, c.params.team_slug, name));
 }
 
