@@ -55,6 +55,35 @@ export function readPack(env: Env, key: string, offset: number, length: number):
   );
 }
 
+/**
+ * `body` re-chunked into 1 MiB slices, read with a BYOB reader's `readAtLeast`, which fills
+ * each slice natively. Byte streams that arrive in small pieces (R2 bodies; a push from git,
+ * sent chunked in pieces of ~8 KB) otherwise cross every later hop one piece at a time, and
+ * each hop pays per piece: under CPU contention that, not the bytes, set the time. A stream
+ * that isn't a byte stream (a decompressed body) passes through as it is.
+ */
+export function sliced(body: ReadableStream<Uint8Array>): ReadableStream<Uint8Array> {
+  let reader: ReadableStreamBYOBReader;
+  try {
+    reader = body.getReader({ mode: "byob" });
+  } catch {
+    return body;
+  }
+  return new ReadableStream<Uint8Array>(
+    {
+      async pull(c) {
+        const { value, done } = await reader.readAtLeast(SLICE, new Uint8Array(SLICE));
+        if (value?.byteLength) c.enqueue(value);
+        if (done) c.close();
+      },
+      async cancel(reason) {
+        await reader.cancel(reason);
+      },
+    },
+    { highWaterMark: 0 },
+  );
+}
+
 /** Delete packs in one batched call (R2 takes up to 1000 keys). */
 export async function deletePacks(env: Env, keys: string[]): Promise<void> {
   if (keys.length) await env.PACKS.delete(keys.map(packKey));
