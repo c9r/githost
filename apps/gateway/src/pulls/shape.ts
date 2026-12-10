@@ -37,7 +37,7 @@ export function pullJson(c: C, d: PullData, live: Live = stored(d), reviewers: {
   const p = d.pull;
   const i = d.issue;
   const url = `${c.apiBase}/pulls/${p.id}`;
-  const headRef = p.headRef ? short(p.headRef) : reviewRef(p.id);
+  const headRef = p.headRef ? short(p.headRef) : `pull/${p.id}/head`; // fetchable as refs/pull/<n>/head
   const assignees = i.assignees.map((a) => user(c, a.login, a.kind));
   const merged = p.state === "merged";
   return {

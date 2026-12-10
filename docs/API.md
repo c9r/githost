@@ -363,7 +363,8 @@ pull request shows a `merged` event (with the merge `commit_id`) immediately bef
 ### Pull requests
 
 A pull request is opened by `POST …/pulls` from a branch, or by a push to `refs/for/<branch>`
-(then its head ref is `refs/reviews/<n>`). One opened from a branch **follows it**: a push to
+(then its `head.ref` is `pull/<n>/head`, which git fetches as `refs/pull/<n>/head`; the
+stored ref is still `refs/reviews/<n>`). One opened from a branch **follows it**: a push to
 the branch records a new revision, as a re-push to `refs/for/…` does. A new head dismisses
 earlier approvals (**re-review on push**).
 
