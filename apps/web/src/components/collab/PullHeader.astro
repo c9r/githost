@@ -43,17 +43,17 @@ const count = commits && commits > 0 ? `${plural(commits, "commit")} ` : "";
 <header class="pull-header stack">
   <div class="title-row">
     <h1 class="pull-title">{pull.title} <span class="muted num">#{n}</span></h1>
-    {editHref && <Button size="sm" href={editHref}>Edit</Button>}
+    <p class="pull-meta">
+      <IssueState state={pull.state} pull={pull} />
+      {pull.merged ? (
+        <span><Who name={pull.merged_by?.login ?? pull.user.login} kind={kindOf(pull.merged_by ?? pull.user)} showKind /> merged {count}into <Ref name={pull.base.ref} /> from <Ref name={pull.head.ref} />{pull.merge_commit_sha && <> as <Oid oid={pull.merge_commit_sha} href={commitPath(repo, pull.merge_commit_sha)} /></>} <Time at={ms(pull.merged_at)} /></span>
+      ) : (
+        <span><Who name={pull.user.login} kind={kindOf(pull.user)} showKind /> {pull.state === "open" ? "wants to merge" : "proposed merging"} {count}into <Ref name={pull.base.ref} /> from <Ref name={pull.head.ref} /></span>
+      )}
+    </p>
+    {waitLine && <p class:list={["waiting", { "waiting-author": w?.kind === "author" }]}>{waitLine}.</p>}
+    {editHref && <div class="title-actions"><Button size="sm" href={editHref}>Edit</Button></div>}
   </div>
-  <p class="pull-meta">
-    <IssueState state={pull.state} pull={pull} />
-    {pull.merged ? (
-      <span><Who name={pull.merged_by?.login ?? pull.user.login} kind={kindOf(pull.merged_by ?? pull.user)} showKind /> merged {count}into <Ref name={pull.base.ref} /> from <Ref name={pull.head.ref} />{pull.merge_commit_sha && <> as <Oid oid={pull.merge_commit_sha} href={commitPath(repo, pull.merge_commit_sha)} /></>} <Time at={ms(pull.merged_at)} /></span>
-    ) : (
-      <span><Who name={pull.user.login} kind={kindOf(pull.user)} showKind /> {pull.state === "open" ? "wants to merge" : "proposed merging"} {count}into <Ref name={pull.base.ref} /> from <Ref name={pull.head.ref} /></span>
-    )}
-  </p>
-  {waitLine && <p class:list={["waiting", { "waiting-author": w?.kind === "author" }]}>{waitLine}.</p>}
   {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
   <UnderlineNav label="Pull request" items={[
     { label: "Conversation", href: pullPath(repo, n), icon: "comment", count: pull.comments + pull.review_comments || null, countLabel: "comments", current: tab === "conversation" },
@@ -62,9 +62,16 @@ const count = commits && commits > 0 ? `${plural(commits, "commit")} ` : "";
   ]} />
 </header>
 <style>
-  .title-row { display: flex; gap: var(--space-3); justify-content: space-between; align-items: flex-start; flex-wrap: wrap; }
-  .pull-title { margin: 0; font-size: var(--text-xl); font-weight: var(--fw-normal); overflow-wrap: anywhere; min-width: 0; flex: 1 1 20rem; }
-  .pull-meta { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; margin: 0; color: var(--fg-muted); font-size: var(--text-sm); }
+  /* Title, state and author, whose move it is, then Edit: in that order on a phone; wider, Edit sits
+     top right beside the title. */
+  .title-row { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-areas: "title" "meta" "waiting" "actions"; gap: var(--space-2); }
+  @media (min-width: 34rem) {
+    .title-row { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "title actions" "meta meta" "waiting waiting"; }
+  }
+  .title-actions { grid-area: actions; align-self: start; }
+  .waiting { grid-area: waiting; }
+  .pull-title { grid-area: title; margin: 0; font-size: var(--text-xl); font-weight: var(--fw-normal); overflow-wrap: anywhere; min-width: 0; }
+  .pull-meta { grid-area: meta; display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; margin: 0; color: var(--fg-muted); font-size: var(--text-sm); }
   .waiting { margin: 0; font-size: var(--text-sm); font-weight: var(--fw-semibold); }
   .waiting-author { color: var(--fg-attention); }
 </style>
