@@ -7,6 +7,7 @@ import { matchesAny, normalizePattern, validPattern } from "./patterns";
 import type { EventQuery, Kind, Principal, WriterSpec } from "./registry";
 import type { Action } from "./auth/actions";
 import { ACCEPTANCE_ORG, type Authorized, authorize, legacyRole } from "./auth/authorize";
+import { permissionsOf } from "./api/permissions";
 import { type Actor, type MergeMethod, type ReviewRow, reviewRef } from "./repo";
 
 const ADMIN: Principal = { name: "admin", kind: "admin", admin: true };
@@ -243,6 +244,7 @@ async function repoRoutes(req: Request, env: Env, url: URL, p: Principal, repo: 
       url: `${publicOrigin(env, url)}/${repo}.git`,
       role: legacyRole(c.auth.role()),
       permission: c.auth.role(),
+      permissions: permissionsOf(c.auth.role()),
       defaultBranch: (await state(c)).head,
       createdAt: info.createdAt,
       protected: info.protected,
@@ -273,7 +275,9 @@ async function repoRoutes(req: Request, env: Env, url: URL, p: Principal, repo: 
   }
   if (a === "refs" && !b && m === "GET") {
     const s = await state(c);
-    return json(s.refs.map((r) => ({ ...r, protected: matchesAny(r.name, c.auth.policy!.protected) })));
+    return json(
+      s.refs.map((r) => ({ ...r, protected: matchesAny(r.name, c.auth.policy!.protected), viewerCanPush: c.auth.can("contents:write", r.name).ok })),
+    );
   }
   if (a === "log" && !b && m === "GET") {
     const before = q.get("before");

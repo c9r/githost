@@ -3,11 +3,10 @@ import { api } from "./api";
 import { infoRefs, receivePack, uploadPack, wantsV2 } from "./git";
 import { devClock } from "./devclock";
 import { internal } from "./internal";
-import { ciV3 } from "./ci/shim";
+import { v3 } from "./api/v3";
 import { ACCEPTANCE_ORG, authorize } from "./auth/authorize";
 import { BodyTooLarge, isStrict, MAX_REQUEST_BODY } from "./limits";
 import { type BindingKind, budgeted, newBudget, runWith, SubrequestBudgetExceeded } from "./budget";
-import { searchApi } from "./search/api";
 import { consume } from "./search/consumer";
 import { type SearchEnv, type SearchMessage, withCtx } from "./search/seam";
 
@@ -108,11 +107,8 @@ async function route(req: Request, env: Env): Promise<Response> {
     if (path === "/healthz") return new Response(`ok ${env.RUN_ID ?? ""}\n`);
     if (path.startsWith("/acceptance/")) return acceptance(req, env, url);
     if (path === "/api/dev/clock") return devClock(req, env, isAdmin(req, env));
-    if (path.startsWith("/api/v3/search/")) return searchApi(req, env as SearchEnv, url);
-    if (path.startsWith("/api/v3/")) {
-      const r = await ciV3(req, env, url); // CI's routes, until platform's /api/v3 router lands
-      if (r) return r;
-    }
+    // Every /api/v3 path: GitHub's REST shapes, one router (api/v3.ts).
+    if (path === "/api/v3" || path.startsWith("/api/v3/")) return v3(req, env, url);
     if (path.startsWith("/api/")) return api(req, env, url);
     if (path.startsWith("/internal/")) return internal(req, env, url);
     const m = /^\/([^/]+?)(?:\.git)?\/(info\/refs|git-upload-pack|git-receive-pack)$/.exec(path);
