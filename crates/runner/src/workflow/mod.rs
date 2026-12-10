@@ -8,7 +8,7 @@ pub mod matrix;
 pub mod yaml;
 
 use serde_json::{Map, Value};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 use yaml::{N, Node};
 
@@ -51,6 +51,52 @@ pub struct Workflow {
     pub defaults: RunDefaults,
     pub jobs: Vec<Job>,
     pub concurrency: Option<Concurrency>,
+    pub permissions: Option<Permissions>,
+}
+
+/// `permissions:` as githost's token permissions (contents, issues, pull_requests, checks,
+/// actions, metadata) → read | write. GitHub's scopes githost has no counterpart for are dropped.
+pub type Permissions = BTreeMap<String, String>;
+
+/// GitHub's permission scopes, and githost's name for each (None: no counterpart, dropped).
+const SCOPES: &[(&str, Option<&str>)] = &[
+    ("actions", Some("actions")),
+    ("attestations", None),
+    ("checks", Some("checks")),
+    ("contents", Some("contents")),
+    ("deployments", None),
+    ("discussions", None),
+    ("id-token", None),
+    ("issues", Some("issues")),
+    ("metadata", Some("metadata")),
+    ("models", None),
+    ("packages", None),
+    ("pages", None),
+    ("pull-requests", Some("pull_requests")),
+    ("repository-projects", None),
+    ("security-events", None),
+    ("statuses", Some("checks")),
+];
+
+fn grant(p: &mut Permissions, scope: &str, level: &str) {
+    if let Some((_, Some(ours))) = SCOPES.iter().find(|(g, _)| *g == scope) {
+        let cur = p.get(*ours).map(String::as_str);
+        if level == "write" || (level == "read" && cur != Some("write")) {
+            p.insert(ours.to_string(), level.to_string());
+        }
+    }
+}
+
+/// A job's token permissions: the job's `permissions:`, else the workflow's, else GitHub's
+/// restricted default (contents and metadata read); metadata is always readable.
+pub fn job_permissions(wf: &Workflow, job: &Job) -> Permissions {
+    let mut p = job.permissions.clone().or_else(|| wf.permissions.clone()).unwrap_or_else(|| {
+        let mut d = Permissions::new();
+        grant(&mut d, "contents", "read");
+        d
+    });
+    p.entry("metadata".into()).or_insert_with(|| "read".into());
+    p
 }
 
 /// `concurrency:` (workflow or job): a group (a template) and whether a newer run cancels the
@@ -124,10 +170,11 @@ pub struct Job {
     pub defaults: RunDefaults,
     pub steps: Vec<Step>,
     pub concurrency: Option<Concurrency>,
+    pub permissions: Option<Permissions>,
     /// Keys githost doesn't run (container, services, a reusable workflow): the job fails with
     /// this message instead of running without them.
     pub unsupported: Option<String>,
-    /// Keys accepted and ignored (permissions, environment): noted in the log.
+    /// Keys accepted and ignored (environment): noted in the log.
     pub ignored: Vec<String>,
 }
 
@@ -257,6 +304,38 @@ impl P {
         if let Err(e) = expr::parse_condition(s) {
             self.err(line, format!("{what}: invalid expression: {e}"));
         }
+    }
+
+    /// `permissions: read-all | write-all | {}` or `{<scope>: read | write | none}`.
+    fn permissions(&mut self, n: &Node, what: &str) -> Option<Permissions> {
+        let mut p = Permissions::new();
+        match &n.v {
+            N::Map(m) => {
+                for (k, v) in m {
+                    let scope = k.key();
+                    if !SCOPES.iter().any(|(g, _)| *g == scope) {
+                        let all: Vec<&str> = SCOPES.iter().map(|(g, _)| *g).collect();
+                        self.err(k.line, format!("unknown permission {what}.{scope} (one of {})", all.join(", ")));
+                        continue;
+                    }
+                    match self.string(v, &format!("{what}.{scope}")).as_deref() {
+                        Some(l @ ("read" | "write")) => grant(&mut p, &scope, l),
+                        Some("none") | None => {}
+                        Some(other) => self.err(v.line, format!("{what}.{scope} must be read, write or none, not {other:?}")),
+                    }
+                }
+            }
+            N::Str(s) if s == "read-all" || s == "write-all" => {
+                for (g, _) in SCOPES {
+                    grant(&mut p, g, if s == "read-all" { "read" } else { "write" });
+                }
+            }
+            _ => {
+                self.err(n.line, format!("{what} must be read-all, write-all, or a mapping of scope: read | write | none"));
+                return None;
+            }
+        }
+        Some(p)
     }
 
     /// `concurrency: <group>` or `concurrency: {group, cancel-in-progress}`.
@@ -676,8 +755,9 @@ impl P {
                 "container" | "services" => j.unsupported = Some(format!("jobs.{id}.{key} isn't supported by githost's runner (no containers inside jobs); remove it and install what the job needs in a step")),
                 "uses" | "with" | "secrets" => j.unsupported = Some(format!("jobs.{id}.{key}: reusable workflows aren't supported by githost's runner yet; inline the called workflow's jobs")),
                 "concurrency" => j.concurrency = self.concurrency(v, &format!("jobs.{id}.concurrency")),
-                "permissions" | "environment" => j.ignored.push(key),
-                other => self.err(k.line, format!("unknown key jobs.{id}.{other} (allowed: name, runs-on, needs, if, strategy, timeout-minutes, continue-on-error, outputs, env, defaults, concurrency, steps)")),
+                "permissions" => j.permissions = self.permissions(v, &format!("jobs.{id}.permissions")),
+                "environment" => j.ignored.push(key),
+                other => self.err(k.line, format!("unknown key jobs.{id}.{other} (allowed: name, runs-on, needs, if, strategy, timeout-minutes, continue-on-error, outputs, env, defaults, concurrency, permissions, steps)")),
             }
         }
         let reusable = j.unsupported.as_deref().is_some_and(|u| u.contains("reusable"));
@@ -745,7 +825,7 @@ pub fn parse(path: &str, src: &str) -> Result<Workflow, Errors> {
                 }
             }
             "concurrency" => w.concurrency = p.concurrency(v, "concurrency"),
-            "permissions" => {}
+            "permissions" => w.permissions = p.permissions(v, "permissions"),
             other => p.err(k.line, format!("unknown top-level key {other:?} (allowed: name, run-name, on, env, defaults, jobs, permissions, concurrency)")),
         }
     }

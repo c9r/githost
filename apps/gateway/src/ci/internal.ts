@@ -15,6 +15,7 @@
 import { type Env, json, repoStub } from "../env";
 import { infoRefs, uploadPack, wantsV2 } from "../git";
 import { parseRepo, repoRef } from "../accounts/names";
+import { JOB_PERMISSIONS } from "../auth/jobtoken";
 import { artifactInternal } from "./artifacts";
 import { concurrencyInternal, notifyCancels, parseGroup } from "./concurrency";
 import { liveKey, logKey, repoDoName, splitRepo, fullName } from "./names";
@@ -115,6 +116,12 @@ export async function ciInternal(req: Request, env: Env, url: URL): Promise<Resp
     for (const j of jobs as Record<string, unknown>[])
       if (!j || typeof j.key !== "string" || typeof j.name !== "string" || !(j.needs === undefined || (Array.isArray(j.needs) && j.needs.every((x) => typeof x === "string"))))
         return bad(400, "each job needs a key, a name, and needs: [key]");
+    for (const j of jobs as Record<string, unknown>[]) {
+      const p = j.permissions;
+      if (p === undefined || p === null) continue;
+      if (typeof p !== "object" || Array.isArray(p) || Object.entries(p).some(([k, l]) => !(JOB_PERMISSIONS as readonly string[]).includes(k) || (l !== "read" && l !== "write")))
+        return bad(400, `a job's permissions map ${JOB_PERMISSIONS.join(", ")} to read or write`);
+    }
     for (const k of ["dispatchId", "workflowPath", "workflowName", "sha", "ref", "event", "actor"])
       if (typeof v[k] !== "string" || !(v[k] as string).length) return bad(400, `${k} is required`);
     if (!/^[0-9a-f]{40}$/.test(v.sha as string)) return bad(400, "sha must be a commit id");
@@ -131,13 +138,16 @@ export async function ciInternal(req: Request, env: Env, url: URL): Promise<Resp
       event: v.event,
       actor: v.actor,
       runId: v.runId ?? null,
-      jobs: (jobs as { key: string; name: string; needs?: string[] }[]).map((j) => ({ key: j.key, name: j.name, needs: j.needs ?? [] })),
+      jobs: (jobs as { key: string; name: string; needs?: string[]; permissions?: Record<string, string> | null }[]).map((j) => ({
+        key: j.key, name: j.name, needs: j.needs ?? [], permissions: j.permissions ?? null,
+      })),
       concurrency,
     });
     if (isErr(res)) return out(res);
     await notifyCancels(env, res);
     const { cancelRuns: _, ...rest } = res as Record<string, unknown>;
-    return json(rest, 201);
+    // Where clients reach the host: the runner's github.server_url and GITHUB_API_URL.
+    return json({ ...rest, serverUrl: env.PUBLIC_ORIGIN ?? url.origin }, 201);
   }
 
   const j = /^\/internal\/ci\/(jobs|logs)\/([^/]+)\/([^/]+)\/(\d+)(?:\/(\d+))?$/.exec(path);

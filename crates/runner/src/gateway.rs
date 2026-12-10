@@ -57,6 +57,9 @@ pub struct JobEntry {
     pub key: String,
     pub name: String,
     pub needs: Vec<String>,
+    /// The job's token permissions (githost's names → read | write).
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub permissions: Option<BTreeMap<String, String>>,
 }
 
 /// `POST /internal/ci/runs`.
@@ -112,6 +115,9 @@ pub struct RegisterRes {
     /// With `concurrency` in the request: running, pending or cancelled.
     #[serde(default)]
     pub concurrency: Option<String>,
+    /// Where clients reach the host (github.server_url; the API is under /api/v3).
+    #[serde(default)]
+    pub server_url: Option<String>,
 }
 
 fn one() -> u64 {
@@ -150,6 +156,15 @@ pub struct JobStatus {
 struct CancelReply {
     #[serde(default)]
     cancel: bool,
+}
+
+/// The reply to a job's status: cancel, and (once, while it runs) the job's GITHUB_TOKEN.
+#[derive(Debug, Clone, Deserialize, Default, PartialEq)]
+pub struct JobReply {
+    #[serde(default)]
+    pub cancel: bool,
+    #[serde(default)]
+    pub token: Option<String>,
 }
 
 /// `POST /internal/ci/artifacts/<repo>/<jobId>`: start an artifact upload.
@@ -216,8 +231,8 @@ pub trait Gateway: Send + Sync {
     fn git_base(&self, repo: &str) -> String;
     fn secret(&self) -> &str;
     fn register(&self, req: &RegisterReq) -> Res<RegisterRes>;
-    /// Returns true when the gateway asks the runner to cancel.
-    fn job_status(&self, repo: &str, job_id: u64, s: &JobStatus) -> Res<bool>;
+    /// The gateway's reply: whether to cancel, and the job's token when it hands one out.
+    fn job_status(&self, repo: &str, job_id: u64, s: &JobStatus) -> Res<JobReply>;
     fn log_part(&self, repo: &str, job_id: u64, seq: u32, bytes: &[u8]) -> Res<bool>;
     fn log_whole(&self, repo: &str, job_id: u64, bytes: &[u8]) -> Res<()>;
 }
@@ -268,12 +283,11 @@ impl Gateway for Http {
         })
     }
 
-    fn job_status(&self, repo: &str, job_id: u64, s: &JobStatus) -> Res<bool> {
+    fn job_status(&self, repo: &str, job_id: u64, s: &JobStatus) -> Res<JobReply> {
         let url = format!("{}/internal/ci/jobs/{repo}/{job_id}", self.base);
-        let r: CancelReply = self.retry("reporting job status", || {
-            self.agent.post(&url).header("x-githost-secret", &self.secret).send_json(s)?.body_mut().read_json::<CancelReply>()
-        })?;
-        Ok(r.cancel)
+        self.retry("reporting job status", || {
+            self.agent.post(&url).header("x-githost-secret", &self.secret).send_json(s)?.body_mut().read_json::<JobReply>()
+        })
     }
 
     fn log_part(&self, repo: &str, job_id: u64, seq: u32, bytes: &[u8]) -> Res<bool> {

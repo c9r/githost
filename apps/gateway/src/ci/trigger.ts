@@ -11,6 +11,7 @@
 // At-least-once end to end: a redelivered event gets its first dispatch (same dispatchId) back
 // from the DO, and a repeated registration of a dispatchId's workflow returns the same run.
 
+import { JOB_ACTOR } from "../auth/jobtoken";
 import { type Env, repoStub } from "../env";
 import { fullName, repoDoName, splitRepo } from "./names";
 import type { Dispatch } from "./store";
@@ -37,6 +38,8 @@ type NewDispatch = Omit<Dispatch, "dispatchId">;
 /** The dispatch an event asks for, or null when it can't start a workflow. Pure. */
 export function dispatchFor(ev: Envelope): NewDispatch | null {
   const p = ev.payload ?? {};
+  // As on GitHub: what a job's GITHUB_TOKEN does starts no workflow runs (no loops).
+  if (ev.actor?.login === JOB_ACTOR) return null;
   if (ev.type === "push") {
     const ref = typeof p.ref === "string" ? p.ref : "";
     const after = typeof p.after === "string" ? p.after : "";

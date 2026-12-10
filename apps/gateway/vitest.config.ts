@@ -8,7 +8,7 @@ export default defineConfig({
   plugins: [
     cloudflareTest({
       wrangler: { configPath: "./wrangler.jsonc" },
-      miniflare: { bindings: { ACCEPTANCE_TOKEN: "test-admin", INTERNAL_SECRET: "s" } },
+      miniflare: { bindings: { ACCEPTANCE_TOKEN: "test-admin", INTERNAL_SECRET: "s", JOB_TOKEN_KEYS: JSON.stringify([{ kid: "t1", key: btoa("k".repeat(32)) }]) } },
     }),
   ],
 });
