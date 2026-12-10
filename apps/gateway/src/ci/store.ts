@@ -9,6 +9,7 @@
 // commit for agents' check runs), ci_statuses, ci_secrets (write-only), ci_dispatches (what was
 // sent to the runner, kept for re-runs), ci_events, ci_actors (login → GitHub type).
 
+import { conditionalTag, ifNoneMatchHas } from "../api/etag";
 import { roleOf, type Subject } from "../auth/can";
 import { policyFor } from "../repo/access";
 import type { Env } from "../env";
@@ -1457,7 +1458,52 @@ export function jobLive(sql: SqlStorage, run: number, job: number, att: number):
 }
 
 /** Ops the Repo DO's `ci(op, args)` runs. Each returns plain data, or a CiError. */
+// ---- conditional reads (docs/API.md, "Conditional requests"; ci/api.ts condPage) ----
+
+/** Ops that only read CI's tables. Every other op bumps CI's change counter (over-bumping only costs a cache miss). */
+const READ_OPS = new Set([
+  "logAllowed", "listRuns", "getRun", "runJobs", "getJob", "logInfo", "commitStates", "listWorkflows", "getWorkflow",
+  "listSecrets", "getSecret", "publicKey", "runLogs", "listStatuses", "combinedStatus", "getCheck", "checksForRef",
+  "checksForSuite", "suitesForRef", "getSuite", "events", "requiredChecks", "resolve",
+  "artifactsForRun", "artifactZip", "listArtifacts", "getArtifact", "summaryInfo", "listVariables", "getVariable",
+]);
+
+/** CI's change counter (ci_meta "version"): bumped around every write op and every alarm. */
+export function bumpCiVersion(sql: SqlStorage): void {
+  ensureSchema(sql);
+  sql.exec("INSERT INTO ci_meta (k, v) VALUES ('version', '1') ON CONFLICT(k) DO UPDATE SET v = CAST(v AS INTEGER) + 1");
+}
+
+/**
+ * The version a read answers at: the counter, and for a ref the commit it names now (a branch
+ * that moves changes the answer with no CI write).
+ */
+function ciVersion(s: CiStore, ref: unknown): string {
+  const n = s.meta("version") ?? "0";
+  return typeof ref === "string" ? `${n}:${s.resolve(ref)?.sha ?? "-"}` : n;
+}
+
+/**
+ * Every CI op through the Repo DO. A write bumps the counter before and after it, so no read can
+ * pair a new body with an old version. A read sent with `$cond` (the caller's login, the URL, its
+ * If-None-Match) answers `{$version, $body}`, or `{$version, $notModified, total_count}` when the
+ * client already has this version: the same tag the v3 router's conditional() makes, so no body
+ * crosses the call. One call either way.
+ */
 export async function ciOp(storage: DurableObjectStorage, env: Env, op: string, args: Record<string, unknown>): Promise<unknown> {
+  const write = !READ_OPS.has(op);
+  if (write) bumpCiVersion(storage.sql);
+  const out = await ciOpRaw(storage, env, op, args);
+  if (write) bumpCiVersion(storage.sql);
+  const cond = args.$cond as { who: string; url: string; inm: string | null } | undefined;
+  if (!cond || write || isErr(out)) return out;
+  const version = ciVersion(new CiStore(storage, env, String(args.repo ?? "")), args.ref);
+  const tag = await conditionalTag(cond.who, cond.url, version);
+  if (ifNoneMatchHas(cond.inm, tag)) return { $version: version, $notModified: true, total_count: (out as { total_count?: number }).total_count ?? 0 };
+  return { $version: version, $body: out };
+}
+
+async function ciOpRaw(storage: DurableObjectStorage, env: Env, op: string, args: Record<string, unknown>): Promise<unknown> {
   const s = new CiStore(storage, env, String(args.repo ?? ""));
   const n = (k: string) => Number(args[k]);
   const lim = () => [n("limit"), n("offset")] as const;
@@ -1577,9 +1623,11 @@ export async function ciOp(storage: DurableObjectStorage, env: Env, op: string, 
 export async function ciAlarm(storage: DurableObjectStorage, env: Env): Promise<void> {
   const has = storage.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM sqlite_master WHERE name = 'ci_runs'").one().n;
   if (!has) return;
+  bumpCiVersion(storage.sql);
   const s = new CiStore(storage, env, "");
   // Dispatches no runner has taken yet, a few per alarm; then the watchdog (which re-arms).
   const { trySend } = await import("./runner");
   await s.retryDispatches((d) => trySend(env, d));
   await s.watchdog();
+  bumpCiVersion(storage.sql);
 }
