@@ -4,6 +4,7 @@ import { codeEngine } from "./code/engine";
 import { teamsOf } from "./pulls/owners";
 import { importRoutes } from "./imports";
 // The JSON API for people and agents: docs/API.md.
+import { actorOf } from "./events/emit";
 import { accountStub, type Env, indexStub, json, publicOrigin, registry, repoStub, sha256Hex } from "./env";
 import { matchesAny, normalizePattern, validPattern } from "./patterns";
 import type { Kind, Principal } from "./registry";
@@ -609,7 +610,12 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     if (m === "POST") {
       if (!p.admin && p.name.toLowerCase() !== name.toLowerCase()) fail(403, "administrators, or the principal itself");
       const stub = accountStub(env, name);
-      if (!(await stub.revokeAll())) fail(404, "not found");
+      // Rotation ends every credential, then (an explicit administrator's or the principal's own
+      // act) restores the account so the new token works: the one documented way an
+      // administrator un-revokes a principal.
+      const by = actorOf(auth.actor.name, auth.actor.kind, auth.subject.id);
+      if (!(await stub.revokeAll(by))) fail(404, "not found");
+      await stub.restore(by);
       const t = await stub.createToken({ name: "rotated", full: true });
       if (!t) fail(404, "not found");
       await registry(env).setRevoked(name, false);
@@ -617,7 +623,7 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     }
     if (m === "DELETE") {
       if (!p.admin) fail(403, "administrators only");
-      if (!(await accountStub(env, name).revokeAll())) fail(404, "not found");
+      if (!(await accountStub(env, name).revokeAll(actorOf(auth.actor.name, auth.actor.kind, auth.subject.id)))) fail(404, "not found");
       await registry(env).setRevoked(name, true);
       return new Response(null, { status: 204 });
     }
