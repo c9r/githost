@@ -658,8 +658,14 @@ export async function collab(t) {
       await new Promise((res) => setTimeout(res, 500));
     }
     eq([got.head.sha, got.revision, got.review_state], [f2, 2, "open"], "re-synced from the fork push");
-    const ev = await ok("GET", `/api/repos/${R}/events?types=pull_request&limit=1000`, { auth: bearer(walt) });
-    expect(ev.events.some((e) => e.action === "synchronize" && e.number === n && e.agent === rita.name), "synchronize attributed to the pusher");
+    // Poll briefly: seen once flaky (14:30Z, on 81a6700), the event not yet listed when the head was.
+    let ev;
+    for (let i = 0; i < 40; i++) {
+      ev = await ok("GET", `/api/repos/${R}/events?types=pull_request&limit=1000`, { auth: bearer(walt) });
+      if (ev.events.some((e) => e.action === "synchronize" && e.number === n)) break;
+      await new Promise((res) => setTimeout(res, 250));
+    }
+    expect(ev.events.some((e) => e.action === "synchronize" && e.number === n && e.agent === rita.name), `synchronize attributed to the pusher ${JSON.stringify(ev.events.filter((e) => e.number === n).map((e) => [e.action, e.agent]))}`);
     // Merge in the base; the fork's commits land there.
     await ok("POST", api(`/pulls/${n}/reviews`), { auth: bearer(walt), body: { event: "APPROVE" } });
     const m = await call("PUT", api(`/pulls/${n}/merge`), { auth: bearer(walt), body: { merge_method: "merge", sha: f2 } });
