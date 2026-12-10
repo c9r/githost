@@ -7,7 +7,10 @@
 //   is a pull request's merge, its head's commits count too (squash and rebase merges) and
 //   what they close names the pull request and the merge commit;
 // - `collab.cross_reference_out` from a public repository: the issues it named in other
-//   repositories get a cross-referenced event (1 each, at most MAX_FOREIGN_REFS).
+//   repositories get a cross-referenced event (1 each, at most MAX_FOREIGN_REFS);
+// - a push naming the fork branch's pull requests (`outgoing_pulls`): each is re-synced
+//   (pulls/forks.ts: the fork's state 1, then 3 each, at most FORK_PULLS_FOLLOWED).
+// A push can be both (a fork's default branch): 3 + 1 + 3 × 3 = 13.
 import { parseRepo } from "../accounts/names";
 import { engineFetch } from "../budget";
 import type { Env } from "../env";
@@ -15,6 +18,7 @@ import { repoStub } from "../env";
 import type { QueueBody, RepoEvent } from "../events/emit";
 import { MAX_FOREIGN_REFS } from "../issues/store";
 import type { Kind } from "../registry";
+import { forkPushOf, syncForkPulls } from "./forks";
 import type { Owners } from "./owners";
 
 /** Commits read per default-branch push (the newest first); more are left unreferenced. */
@@ -43,6 +47,8 @@ async function handle(env: Env, b: QueueBody): Promise<void> {
   if (e.type === "push") {
     const p = e.payload as PushPayload;
     if (!p.created && !p.deleted && p.default_branch && p.ref === `refs/heads/${p.default_branch}`) await commitRefs(env, e, p);
+    const fork = forkPushOf(e);
+    if (fork) await syncForkPulls(env, fork);
   } else if (e.type === "pull_request") {
     await codeOwners(env, e);
   } else if (e.type === "collab.cross_reference_out" && e.repo.visibility === "public") {
