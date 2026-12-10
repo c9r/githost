@@ -1,12 +1,18 @@
-// The search queue's consumer: index each repository's default branch at its current tip.
-// Per repository, five subrequests at most: Search DO (manifest), Repo DO (tip and packs),
-// the engine's index call, Search DO (compare-and-swap), one R2 batched delete. Batches hold
-// at most 2 messages (wrangler.jsonc), so an invocation makes at most 10 of its 16.
+// The search queue's consumer. Per `{repo}` message, at most 7 subrequests: the code index
+// (Search DO manifest, Repo DO state, engine index, Search DO swap, R2 delete), the repository
+// row (Search DO), and the commit walk's first message (queue send). Per `{repo, kind:
+// "commits"}`, at most 7: Repo DO state, Search DO walk state, two pages of engine log + Search
+// DO insert, and a re-enqueue if the walk isn't done. Per `{repo, kind: "issues"}`, at most 5:
+// Search DO cursor (+ a restart for a full reindex), one Repo DO page of documents, Search DO
+// insert, and a re-enqueue if there's more. Batches hold at most 2 messages (wrangler.jsonc), so
+// an invocation makes at most 14 of its 16.
 import { budgetOf, engineFetch } from "../budget";
 import { repoStub } from "../env";
+import type { EngineCommit } from "./meta";
+import { OWNER } from "./query";
 import { repoFullName } from "./seam";
 import type { Manifest, Segment } from "./do";
-import { type SearchMessage, target } from "./message";
+import { type IndexMessage, type SearchMessage, work } from "./message";
 import { type SearchEnv, searchStub } from "./seam";
 
 export const MAX_BATCH = 2;
@@ -20,14 +26,21 @@ export interface IndexResult {
 }
 
 export type IndexOutcome = "current" | "empty" | "indexed" | "raced";
+type RepoState = Awaited<ReturnType<ReturnType<typeof repoStub>["state"]>>;
 
-/** Index `repo` at its current default-branch tip, if the index isn't there already. */
-export async function indexRepo(env: SearchEnv, repo: string): Promise<IndexOutcome> {
+/** Commits per engine `log` page, and pages per message, of a commit walk. */
+export const LOG_PAGE = 500;
+export const LOG_PAGES = 2;
+
+const tipOf = (st: RepoState) => (st.head ? st.refs.find((r) => r.name === st.head)?.oid : undefined);
+
+/** Index `repo`'s code at its current default-branch tip, if the index isn't there already. */
+export async function indexRepo(env: SearchEnv, repo: string): Promise<{ outcome: IndexOutcome; st: RepoState }> {
   const search = searchStub(env);
   const [m, st] = await Promise.all([search.manifest(repo) as Promise<Manifest | null>, repoStub(env, repoFullName(repo)).state()]);
-  const tip = st.head ? st.refs.find((r) => r.name === st.head)?.oid : undefined;
-  if (!tip) return "empty";
-  if (m?.indexed === tip) return "current";
+  const tip = tipOf(st);
+  if (!tip) return { outcome: "empty", st };
+  if (m?.indexed === tip) return { outcome: "current", st };
   const res = await engineFetch(env, `${env.ENGINE_URL}/repos/${encodeURIComponent(st.key ?? repo)}/search/index`, {
     method: "POST",
     headers: { "x-githost-secret": env.INTERNAL_SECRET ?? "", "content-type": "application/json" },
@@ -41,7 +54,7 @@ export async function indexRepo(env: SearchEnv, repo: string): Promise<IndexOutc
     }),
   });
   // An engine without the search routes (404): nothing to do until it has them.
-  if (res.status === 404) return (await res.body?.cancel(), "empty");
+  if (res.status === 404) return (await res.body?.cancel(), { outcome: "empty", st });
   if (!res.ok) throw new Error(`engine index ${repo}: ${res.status} ${(await res.text()).slice(0, 200)}`);
   const out = (await res.json()) as IndexResult;
   const before = new Set((m?.segments ?? []).map((s) => s.key));
@@ -50,7 +63,59 @@ export async function indexRepo(env: SearchEnv, repo: string): Promise<IndexOutc
   const stats = { ...(out.stats ?? {}), subrequests: (budgetOf(env)?.used ?? 0) + 1 };
   const r = await search.swap(repo, m?.indexed ?? null, { indexed: out.indexed, segments: out.segments, stats }, out.drop, fresh);
   if (r.garbage.length) await env.PACKS.delete(r.garbage);
-  return r.swapped ? "indexed" : "raced";
+  return { outcome: r.swapped ? "indexed" : "raced", st };
+}
+
+/** Code, then the repository row; start the commit walk if there's a branch. */
+async function indexAll(env: SearchEnv, repo: string, at: number): Promise<IndexOutcome> {
+  const { outcome, st } = await indexRepo(env, repo);
+  const tip = tipOf(st);
+  await searchStub(env).upsertRepo({
+    repo, owner: OWNER, name: repo, description: null,
+    default_branch: st.head ? st.head.replace(/^refs\/heads\//, "") : null,
+    created_at: at, pushed_at: tip ? at : null,
+  });
+  if (tip) await env.SEARCH_INDEX?.send({ repo, kind: "commits" });
+  return outcome;
+}
+
+/** Up to LOG_PAGES pages of the commit walk from the default-branch tip; re-enqueue if not done. */
+export async function walkCommits(env: SearchEnv, repo: string): Promise<void> {
+  const search = searchStub(env);
+  const [st, walk] = await Promise.all([repoStub(env, repoFullName(repo)).state(), search.commitWalk(repo)]);
+  const tip = tipOf(st);
+  if (!tip || tip === walk.indexedTip) return;
+  let cursor = walk.walkTip === tip ? walk.cursor : null;
+  for (let i = 0; i < LOG_PAGES; i++) {
+    const res = await engineFetch(env, `${env.ENGINE_URL}/repos/${encodeURIComponent(st.key ?? repo)}/log`, {
+      method: "POST",
+      headers: { "x-githost-secret": env.INTERNAL_SECRET ?? "", "content-type": "application/json" },
+      body: JSON.stringify({ packs: st.packs, start: [tip], limit: LOG_PAGE, after: cursor }),
+    });
+    if (!res.ok) throw new Error(`engine log ${repo}: ${res.status} ${(await res.text()).slice(0, 200)}`);
+    const page = (await res.json()) as EngineCommit[];
+    const r = await search.addCommitPage(repo, tip, page, page.length === LOG_PAGE);
+    if (r.done) return;
+    cursor = r.cursor;
+  }
+  await env.SEARCH_INDEX?.send({ repo, kind: "commits" });
+}
+
+/**
+ * One page of `repo`'s changed issues and pull requests (src/issues/search.ts): the Repo DO's
+ * documents after the Search DO's cursor. Returns false if another consumer moved the cursor.
+ */
+export async function walkIssues(env: SearchEnv, repo: string, full: boolean): Promise<boolean> {
+  const search = searchStub(env);
+  let from = (await search.issueWalk(repo)) as { seq: number; number: number | null };
+  if (full && from.number === null) {
+    await search.restartIssues(repo);
+    from = { seq: from.seq, number: 0 };
+  }
+  const page = await repoStub(env, repoFullName(repo)).searchIssues(from.seq, from.number);
+  const ok = await search.addIssuePage(repo, from, page.docs, { seq: page.seq, number: page.next });
+  if (ok && page.more) await env.SEARCH_INDEX?.send({ repo, kind: "issues" });
+  return ok;
 }
 
 /**
@@ -58,18 +123,33 @@ export async function indexRepo(env: SearchEnv, repo: string): Promise<IndexOutc
  * are our own `{repo}` or platform's `push` envelopes (src/search/message.ts).
  */
 export async function consume(batch: MessageBatch<SearchMessage>, env: SearchEnv): Promise<void> {
-  const byRepo = new Map<string, Message<SearchMessage>[]>();
-  for (const msg of batch.messages) {
-    const repo = target(msg.body);
-    if (repo === null) {
-      msg.ack();
+  const byRepo = new Map<string, { m: Message<SearchMessage>; w: IndexMessage }[]>();
+  for (const m of batch.messages) {
+    const w = work(m.body);
+    if (w === null) {
+      m.ack();
       continue;
     }
-    byRepo.set(repo, [...(byRepo.get(repo) ?? []), msg]);
+    const key = `${w.kind === "commits" ? "c" : w.kind === "issues" ? "i" : "r"}:${w.repo}`;
+    byRepo.set(key, [...(byRepo.get(key) ?? []), { m, w }]);
   }
-  for (const [repo, msgs] of byRepo) {
+  for (const [key, items] of byRepo) {
+    const repo = key.slice(2);
+    const msgs = items.map((i) => i.m);
     try {
-      const outcome = await indexRepo(env, repo);
+      if (key.startsWith("i:")) {
+        const full = items.some((i) => i.w.full === true);
+        const ok = await walkIssues(env, repo, full);
+        for (const m of msgs) ok ? m.ack() : m.retry({ delaySeconds: 1 });
+        continue;
+      }
+      if (key.startsWith("c:")) {
+        await walkCommits(env, repo);
+        for (const m of msgs) m.ack();
+        continue;
+      }
+      const at = Math.max(...items.map((i) => Number(i.w.at) || i.m.timestamp.getTime()));
+      const outcome = await indexAll(env, repo, at);
       // Lost a race with another indexer: index again from the manifest that won.
       if (outcome === "raced") for (const m of msgs) m.retry({ delaySeconds: 1 });
       else for (const m of msgs) m.ack();
