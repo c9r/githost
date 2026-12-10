@@ -187,6 +187,70 @@ export interface CodeSearch {
   }[];
 }
 
+// ---- CI: GitHub's actions / checks / statuses shapes (docs/API.md, "CI"), the fields the UI reads ----
+
+export type CiStatus = "queued" | "in_progress" | "waiting" | "pending" | "requested" | "completed";
+export type CiConclusion = "success" | "failure" | "cancelled" | "skipped" | "neutral" | "timed_out" | "action_required" | "stale" | null;
+export interface CiUser { login: string; type: "Bot" | "User" | string }
+export interface CiWorkflow { id: number; name: string; path: string }
+export interface CiRun {
+  id: number;
+  name: string;
+  path: string;
+  workflow_id: number;
+  run_number: number;
+  run_attempt: number;
+  event: string;
+  status: CiStatus;
+  conclusion: CiConclusion;
+  head_branch: string;
+  head_sha: string;
+  actor: CiUser;
+  triggering_actor: CiUser;
+  created_at: string;
+  updated_at: string;
+  run_started_at: string;
+  check_suite_id: number;
+  cancel_requested: boolean;
+}
+export interface CiStep { number: number; name: string; status: CiStatus; conclusion: CiConclusion; started_at: string | null; completed_at: string | null }
+export interface CiJob {
+  id: number;
+  run_id: number;
+  run_attempt: number;
+  name: string;
+  key: string | null;
+  needs: string[];
+  status: CiStatus;
+  conclusion: CiConclusion;
+  head_sha: string;
+  head_branch: string | null;
+  created_at: string;
+  started_at: string | null;
+  completed_at: string | null;
+  workflow_name: string | null;
+  steps: CiStep[];
+  log: { complete: boolean; parts: number; live_url: string };
+}
+/** One page of a running job's log (`…/jobs/{id}/logs/live?after=`). */
+export interface CiLivePage { job_id: number; status: CiStatus; complete: boolean; parts: number; next: number; text: string }
+export interface CheckRun {
+  id: number;
+  name: string;
+  status: CiStatus;
+  conclusion: CiConclusion;
+  started_at: string | null;
+  completed_at: string | null;
+  details_url: string | null;
+  output: { title: string | null; summary: string | null };
+  creator: CiUser;
+  workflow_run_id: number | null;
+}
+export interface CommitStatus { id: number; context: string; state: "success" | "failure" | "error" | "pending"; description: string | null; target_url: string | null; creator: CiUser; updated_at: string }
+/** A commit's checks rolled up (`actions/commit-states`, ours). */
+export interface CommitCheckState { state: "success" | "failure" | "pending" | "neutral"; total: number; failing: number; pending: number }
+export interface CombinedStatus { state: "success" | "failure" | "pending"; total_count: number; statuses: CommitStatus[] }
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -246,7 +310,65 @@ export function api(session?: string | null, budget?: Budget) {
   }
 
   const repo = (r: string) => `/repos/${seg(r)}`;
+  // GitHub-shaped paths name `owner/name`; today's flat names are acceptance repositories.
+  const v3 = (r: string) => (r.includes("/") ? `/v3/repos/${r.split("/").map(seg).join("/")}` : `/v3/repos/acceptance/${seg(r)}`);
+
+  /** A text body (a job's log), and whether the server says it is whole. */
+  async function text(path: string): Promise<{ text: string; complete: boolean }> {
+    budget?.spend(`API GET ${path}`);
+    const headers = new Headers({ accept: "text/plain" });
+    if (session) headers.set("authorization", `Bearer ${session}`);
+    let res: Response;
+    try {
+      res = await env.API.fetch(new Request(`http://gateway/api${path}`, { headers }));
+    } catch (e) {
+      throw new ApiError(502, `the API is unreachable (${(e as Error).message})`);
+    }
+    const body = await res.text();
+    if (!res.ok) {
+      let msg = `HTTP ${res.status}`;
+      try {
+        msg = (JSON.parse(body) as { message?: string }).message ?? msg;
+      } catch {
+        /* not JSON */
+      }
+      throw new ApiError(res.status, msg);
+    }
+    return { text: body, complete: res.headers.get("x-githost-log-complete") !== "false" };
+  }
+
   return {
+    // CI (docs/API.md, "CI"): one call each.
+    ci: {
+      workflows: (r: string) => call<{ total_count: number; workflows: CiWorkflow[] }>("GET", `${v3(r)}/actions/workflows`, { per_page: 100 }),
+      runs: (r: string, q: { workflow?: string | number; actor?: string; branch?: string; status?: string; event?: string; page?: number; per_page?: number } = {}) => {
+        const { workflow, ...rest } = q;
+        const path = workflow ? `${v3(r)}/actions/workflows/${seg(String(workflow))}/runs` : `${v3(r)}/actions/runs`;
+        return call<{ total_count: number; workflow_runs: CiRun[] }>("GET", path, rest);
+      },
+      run: (r: string, id: string | number) => call<CiRun>("GET", `${v3(r)}/actions/runs/${seg(String(id))}`),
+      /** The jobs of the latest attempt, or of attempt `attempt`. */
+      jobs: (r: string, id: string | number, attempt?: number) =>
+        call<{ total_count: number; jobs: CiJob[] }>(
+          "GET",
+          attempt ? `${v3(r)}/actions/runs/${seg(String(id))}/attempts/${attempt}/jobs` : `${v3(r)}/actions/runs/${seg(String(id))}/jobs`,
+          { per_page: 100 },
+        ),
+      job: (r: string, id: string | number) => call<CiJob>("GET", `${v3(r)}/actions/jobs/${seg(String(id))}`),
+      /** The whole log, or (still running) its first live page: `complete` says which. */
+      log: (r: string, id: string | number) => text(`${v3(r)}/actions/jobs/${seg(String(id))}/logs`),
+      live: (r: string, id: string | number, after: number) => call<CiLivePage>("GET", `${v3(r)}/actions/jobs/${seg(String(id))}/logs/live`, { after }),
+      rerun: (r: string, id: string | number) => call<unknown>("POST", `${v3(r)}/actions/runs/${seg(String(id))}/rerun`, undefined, {}),
+      rerunFailed: (r: string, id: string | number) => call<unknown>("POST", `${v3(r)}/actions/runs/${seg(String(id))}/rerun-failed-jobs`, undefined, {}),
+      cancel: (r: string, id: string | number) => call<unknown>("POST", `${v3(r)}/actions/runs/${seg(String(id))}/cancel`, undefined, {}),
+      /** Check runs on a commit (jobs and agents' own), latest per name. */
+      checkRuns: (r: string, ref: string) => call<{ total_count: number; check_runs: CheckRun[] }>("GET", `${v3(r)}/commits/${seg(ref)}/check-runs`, { per_page: 100 }),
+      /** Rolled-up checks of up to 100 commits, by sha (commits without checks left out). */
+      commitStates: (r: string, shas: string[]) =>
+        shas.length ? call<{ states: Record<string, CommitCheckState> }>("GET", `${v3(r)}/actions/commit-states`, { sha: shas.slice(0, 100).join(",") }).then((x) => x.states) : Promise.resolve({}),
+      status: (r: string, ref: string) => call<CombinedStatus>("GET", `${v3(r)}/commits/${seg(ref)}/status`, { per_page: 100 }),
+    },
+
     signIn: (name: string, token: string) => call<Session>("POST", "/session", undefined, { name, token }),
     signOut: () => call<void>("DELETE", "/session"),
     me: () => call<Me>("GET", "/me"),

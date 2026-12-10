@@ -1,0 +1,80 @@
+---
+/**
+ * A commit's checks (the latest check run of each name, and the latest status of each context):
+ * one line rolling them up ("2 successful, 1 failing"), then each check run
+ * (workflow jobs and agents' own) and commit status, linked to its job page or details. The page
+ * loads them with `api.ci.checkRuns` and `api.ci.status` (two calls).
+ *
+ * @example <ChecksSummary repo={name} checks={checks.check_runs} statuses={status.statuses} />
+ */
+import type { CheckRun, CommitStatus } from "../lib/api";
+import { ciState, ciWord, jobPath, span } from "../lib/format";
+import Box from "./Box.astro";
+import StateLabel from "./StateLabel.astro";
+import Who from "./Who.astro";
+
+interface Props {
+  repo: string;
+  checks: CheckRun[];
+  statuses: CommitStatus[];
+  /** Heading level of the box title. Default 2. */
+  level?: 2 | 3;
+}
+const { repo, checks, statuses, level = 2 } = Astro.props;
+// The latest check run of each name (a re-run or a second run of a workflow replaces the first).
+const latest = [...new Map([...checks].sort((a, b) => a.id - b.id).map((c) => [c.name, c])).values()];
+const took = (c: CheckRun) => (c.status === "queued" || c.conclusion === "skipped" ? "" : span(c.started_at, c.completed_at));
+type Row = { state: string; name: string; href: string | null; by: { login: string; type: string }; detail: string; took: string };
+const rows: Row[] = [
+  ...latest.map((c) => ({
+    state: ciState(c.status, c.conclusion),
+    name: c.name,
+    href: c.workflow_run_id ? jobPath(repo, c.id) : c.details_url,
+    by: c.creator,
+    detail: c.output.title ?? "",
+    took: took(c),
+  })),
+  ...statuses.map((s) => ({
+    state: s.state === "error" ? "error" : s.state,
+    name: s.context,
+    href: s.target_url,
+    by: s.creator,
+    detail: s.description ?? "",
+    took: "",
+  })),
+];
+const BAD = new Set(["failure", "error", "timed_out", "action_required", "cancelled"]);
+const WAIT = new Set(["queued", "in_progress", "waiting", "pending"]);
+const bad = rows.filter((r) => BAD.has(r.state)).length;
+const waiting = rows.filter((r) => WAIT.has(r.state)).length;
+const ok = rows.filter((r) => r.state === "success").length;
+const other = rows.length - bad - waiting - ok;
+const overall = bad ? "failure" : waiting ? "in_progress" : ok ? "success" : "neutral";
+const parts = [bad && `${bad} failing`, waiting && `${waiting} in progress`, ok && `${ok} successful`, other && `${other} skipped or neutral`].filter(Boolean);
+const order = (s: string) => (BAD.has(s) ? 0 : WAIT.has(s) ? 1 : s === "success" ? 3 : 2);
+rows.sort((a, b) => order(a.state) - order(b.state) || a.name.localeCompare(b.name));
+const safe = (u: string | null) => (u && (u.startsWith("/") || /^https?:\/\//.test(u)) ? u : null);
+---
+{rows.length > 0 && (
+  <Box title="Checks" level={level} flush class="checks" id="checks">
+    <p class="checks-roll"><StateLabel kind="run" state={overall} label={overall === "failure" ? "failing" : overall === "in_progress" ? "running" : overall === "success" ? "passing" : "neutral"} size="sm" /> <span>{parts.join(", ")}</span></p>
+    <ul class="box-rows">
+      {rows.map((r) => {
+        const href = safe(r.href);
+        return (
+          <li class="box-row check-row">
+            <StateLabel kind="run" state={r.state} label={ciWord(r.state)} size="sm" />
+            <span class="check-name">{href ? <a href={href}>{r.name}</a> : r.name}{r.detail && <span class="muted small"> · {r.detail}</span>}</span>
+            <span class="check-side small muted"><Who name={r.by.login} kind={r.by.type} size={16} />{r.took && <span class="nowrap">{r.took}</span>}</span>
+          </li>
+        );
+      })}
+    </ul>
+  </Box>
+)}
+<style>
+  .checks-roll { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin: 0; padding: var(--space-2) var(--space-4); border-bottom: 1px solid var(--border-muted); }
+  .check-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-3); }
+  .check-name { flex: 1 1 12rem; min-width: 0; overflow-wrap: anywhere; }
+  .check-side { display: flex; align-items: center; gap: var(--space-2); }
+</style>

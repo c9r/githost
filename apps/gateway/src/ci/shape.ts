@@ -230,6 +230,9 @@ export function job(b: Base, j: CheckRow) {
     // Ours: where the log is, and whether it is whole yet (else read the live parts).
     logs_url: `${url}/logs`,
     log: { complete: j.log_stored === 1, parts: j.log_parts, live_url: `${url}/logs/live` },
+    // Ours: the job's key in the workflow, and the keys it waits for (the run's job graph).
+    key: j.job_key,
+    needs: j.needs ? (JSON.parse(j.needs) as string[]) : [],
   };
 }
 

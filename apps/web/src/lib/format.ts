@@ -130,6 +130,52 @@ export const repoIssuesPath = (repo: string) => `${repoPath(repo)}/issues`;
 export const issuePath = (repo: string, n: string | number) => `${repoIssuesPath(repo)}/${seg(String(n))}`;
 /** Target: `/<owner>/<repo>/actions` (ci). */
 export const repoActionsPath = (repo: string) => `${repoPath(repo)}/actions`;
+/** The runs list, filtered (`workflow` id, `branch`, `actor`, `status`, `page`). Target: `/<owner>/<repo>/actions?…`. */
+export function actionsPath(repo: string, q: Record<string, string | number | null | undefined> = {}): string {
+  const p = new URLSearchParams();
+  for (const [k, v] of Object.entries(q)) if (v !== undefined && v !== null && v !== "") p.set(k, String(v));
+  const s = p.toString();
+  return `${repoActionsPath(repo)}${s ? `?${s}` : ""}`;
+}
+/** A workflow run (an earlier attempt with `attempt`). Target: `/<owner>/<repo>/actions/runs/<id>[/attempts/<n>]`. */
+export const runPath = (repo: string, id: string | number, attempt?: number) =>
+  `${repoActionsPath(repo)}/runs/${seg(String(id))}${attempt ? `?attempt=${attempt}` : ""}`;
+/** The GitHub-shaped API of a repository (`/api/v3/repos/<owner>/<name>`); flat names are acceptance's. */
+export const ciApiPath = (repo: string) => `/api/v3/repos/${repo.includes("/") ? repoSeg(repo) : `acceptance/${seg(repo)}`}`;
+/** A job and its log. Target: `/<owner>/<repo>/actions/runs/<run>/job/<id>`. */
+export const jobPath = (repo: string, id: string | number) => `${repoActionsPath(repo)}/jobs/${seg(String(id))}`;
+
+/**
+ * A run's, job's, step's or check's state as one StateLabel key: the conclusion once
+ * completed, else the status.
+ */
+export function ciState(status: string, conclusion: string | null | undefined): string {
+  if (status !== "completed") return status === "in_progress" ? "in_progress" : status === "waiting" ? "waiting" : "queued";
+  return conclusion ?? "neutral";
+}
+/** The word a person reads for a ciState. */
+export const ciWord = (state: string) =>
+  (({ in_progress: "in progress", timed_out: "timed out", action_required: "action required", cancelled: "cancelled", success: "success", failure: "failure" }) as Record<string, string>)[state] ??
+  state.replace(/_/g, " ");
+
+/** "1 m 05 s", "42 s", "2 h 03 m": an elapsed time. */
+export function duration(ms: number | null | undefined): string {
+  if (ms === null || ms === undefined || !Number.isFinite(ms) || ms < 0) return "";
+  const s = Math.round(ms / 1000);
+  if (s < 60) return `${s} s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m} m ${String(s % 60).padStart(2, "0")} s`;
+  return `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")} m`;
+}
+/** From `start` to `end` (ISO strings), or to `now` while running. */
+export function span(start: string | null | undefined, end: string | null | undefined, now = Date.now()): string {
+  if (!start) return "";
+  const a = Date.parse(start);
+  const b = end ? Date.parse(end) : now;
+  return duration(b - a);
+}
+/** ISO string → milliseconds (for Time). */
+export const ms = (at: string | null | undefined): number | null => (at ? Date.parse(at) : null);
 /** Target: `/<owner>/<repo>/settings`. */
 export const repoSettingsPath = (repo: string) => `${repoPath(repo)}/settings`;
 /** Target: `/<owner>/<repo>/tree/<ref>/<path>`. */

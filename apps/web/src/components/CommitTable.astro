@@ -6,9 +6,11 @@
  *
  * @example <CommitTable repo={name} commits={commits} caption="Commits on main, newest first" />
  */
-import type { Commit } from "../lib/api";
+import type { Commit, CommitCheckState } from "../lib/api";
 import { absolute, commitPath, subject } from "../lib/format";
 import DataTable from "./DataTable.astro";
+import Icon from "./Icon.astro";
+import { lookOf } from "./states";
 import Oid from "./Oid.astro";
 import Time from "./Time.astro";
 import Who from "./Who.astro";
@@ -16,8 +18,13 @@ interface Props {
   repo: string;
   commits: Commit[];
   caption: string;
+  /** Each commit's rolled-up checks (`api.ci.commitStates`): a mark beside its id, linked to them. */
+  checks?: Record<string, CommitCheckState> | null;
 }
-const { repo, commits, caption } = Astro.props;
+const { repo, commits, caption, checks } = Astro.props;
+const word = (s: CommitCheckState) =>
+  s.state === "failure" ? `checks failing: ${s.failing} of ${s.total}` : s.state === "pending" ? `checks running: ${s.pending} of ${s.total}` : s.state === "success" ? `checks passing: ${s.total}` : `${s.total} neutral checks`;
+const look = (s: CommitCheckState) => lookOf(s.state === "pending" ? "in_progress" : s.state, "run");
 ---
 <DataTable caption={caption} class="commit-table">
   <thead><tr><th scope="col">Commit</th><th scope="col">Message</th><th scope="col">Pushed by <span class="hint">(verified)</span></th><th scope="col">Authored</th></tr></thead>
@@ -27,7 +34,9 @@ const { repo, commits, caption } = Astro.props;
       const differs = !c.pushedBy || c.pushedBy.agent !== c.author.name;
       return (
         <tr>
-          <td><Oid oid={c.oid} href={commitPath(repo, c.oid)} /></td>
+          <td class="nowrap"><Oid oid={c.oid} href={commitPath(repo, c.oid)} />{checks?.[c.oid] && (
+            <a class:list={["check-mark", `label-${look(checks[c.oid]).v}`]} href={`${commitPath(repo, c.oid)}#checks`} title={word(checks[c.oid])}><Icon name={look(checks[c.oid]).icon} /><span class="sr-only">{word(checks[c.oid])}</span></a>
+          )}</td>
           <td class="wide"><a class="truncate" href={commitPath(repo, c.oid)} title={msg}>{msg || "(no message)"}</a></td>
           <td class="clip" data-label="pushed by">
             {c.pushedBy ? (
@@ -44,6 +53,11 @@ const { repo, commits, caption } = Astro.props;
   </tbody>
 </DataTable>
 <style>
+  .check-mark { display: inline-flex; align-items: center; justify-content: center; min-width: 24px; min-height: 24px; margin-left: var(--space-1); vertical-align: middle; background: none; border: 0; }
+  .check-mark.label-success { color: var(--fg-success); }
+  .check-mark.label-danger { color: var(--fg-danger); }
+  .check-mark.label-attention { color: var(--fg-attention); }
+  .check-mark.label-default { color: var(--fg-muted); }
   .claimed { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .commit-table :global(td.wide .truncate) { max-width: 100%; }
 </style>

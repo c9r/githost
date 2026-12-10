@@ -798,6 +798,45 @@ export class CiStore {
     };
   }
 
+  /**
+   * Ours: the rolled-up state of each of up to 100 commits (their latest check run per name,
+   * current attempts only, and latest status per context), for lists of commits. Commits with
+   * neither are left out.
+   */
+  commitStates(shas: string[]) {
+    const out: Record<string, { state: "success" | "failure" | "pending" | "neutral"; total: number; failing: number; pending: number }> = {};
+    if (!shas.length) return { states: out };
+    const marks = shas.map(() => "?").join(",");
+    const checks = this.sql
+      .exec<{ sha: string; status: string; conclusion: string | null }>(
+        `SELECT c.head_sha AS sha, c.status, c.conclusion FROM ci_checks c WHERE c.head_sha IN (${marks})
+         AND c.id = (SELECT MAX(id) FROM ci_checks d WHERE d.head_sha = c.head_sha AND d.name = c.name
+           AND (d.kind = 'check' OR d.attempt = (SELECT attempt FROM ci_runs WHERE id = d.run_id)))`,
+        ...shas,
+      )
+      .toArray();
+    const statuses = this.sql
+      .exec<{ sha: string; state: string }>(
+        `SELECT s.sha, s.state FROM ci_statuses s WHERE s.sha IN (${marks})
+         AND s.id = (SELECT MAX(id) FROM ci_statuses t WHERE t.sha = s.sha AND t.context = s.context)`,
+        ...shas,
+      )
+      .toArray();
+    const add = (sha: string, kind: "ok" | "bad" | "wait" | "other") => {
+      const o = (out[sha] ??= { state: "neutral", total: 0, failing: 0, pending: 0 });
+      o.total++;
+      if (kind === "bad") o.failing++;
+      if (kind === "wait") o.pending++;
+      if (kind === "ok" && o.state === "neutral") o.state = "success";
+    };
+    const BAD = ["failure", "timed_out", "action_required", "cancelled"];
+    for (const c of checks) add(c.sha, c.status !== "completed" ? "wait" : BAD.includes(c.conclusion ?? "") ? "bad" : c.conclusion === "success" ? "ok" : "other");
+    for (const s of statuses) add(s.sha, s.state === "pending" ? "wait" : s.state === "success" ? "ok" : "bad");
+    for (const o of Object.values(out)) if (o.failing) o.state = "failure";
+    else if (o.pending) o.state = "pending";
+    return { states: out };
+  }
+
   // ---- check runs and suites ----
 
   private suiteRow(id: number): SuiteRow | null {
@@ -1086,6 +1125,8 @@ export async function ciOp(storage: DurableObjectStorage, env: Env, op: string, 
       return s.getJob(n("id"));
     case "logInfo":
       return s.logInfo(n("id"));
+    case "commitStates":
+      return s.commitStates(args.shas as string[]);
     case "listWorkflows":
       return s.listWorkflows(...lim());
     case "getWorkflow":
