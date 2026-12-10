@@ -4,7 +4,7 @@
 //   PORT=8790 ACCEPTANCE_TOKEN=t node tests/api/run.mjs   (against a host already running)
 // Node built-ins only. Exit status 0 iff every check passes.
 import { execFile, spawn } from "node:child_process";
-import { mkdtempSync, writeFileSync, rmSync, createWriteStream } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync, rmSync, createWriteStream } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -24,6 +24,15 @@ const TOKEN = process.env.ACCEPTANCE_TOKEN || "api-test-token";
 const BASE = `http://127.0.0.1:${PORT}`;
 const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const tmp = mkdtempSync(join(tmpdir(), "githost-api-"));
+// Whatever ends the run (success, a failure that throws, or TERM/INT/HUP from whoever stopped it),
+// the server's process group is stopped and the scratch directory goes with it: a stopped run
+// mustn't leave a server or its state behind.
+let serverPid = null;
+process.on("exit", () => {
+  if (serverPid) try { process.kill(-serverPid, "SIGTERM"); } catch {}
+  rmSync(tmp, { recursive: true, force: true });
+});
+for (const [sig, code] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]]) process.once(sig, () => process.exit(code));
 let failures = 0;
 
 async function check(name, fn) {
@@ -94,6 +103,7 @@ const remote = (repo, a) => `http://${a.name}:${encodeURIComponent(a.token)}@127
 async function serve() {
   const log = createWriteStream(join(tmp, "serve.log"));
   const child = spawn("pnpm", ["acceptance:serve"], { cwd: root, env: { ...process.env, PORT: String(PORT), ACCEPTANCE_TOKEN: TOKEN, HOOK_BACKOFF: "1,1,1,1,1" }, stdio: ["ignore", "pipe", "pipe"], detached: true });
+  serverPid = child.pid;
   child.stderr.pipe(log);
   await new Promise((resolve, reject) => {
     const t = setTimeout(() => reject(new Error("no ready line")), 600_000);
@@ -101,7 +111,8 @@ async function serve() {
       log.write(l + "\n");
       if (l.includes("ready")) (clearTimeout(t), resolve());
     });
-    child.on("exit", (c) => reject(new Error(`serve exited ${c}; see ${join(tmp, "serve.log")}`)));
+    // The scratch directory goes when the run ends, so the log's tail travels in the error.
+    child.on("exit", (c) => log.end(() => reject(new Error(`serve exited ${c}:\n${readFileSync(join(tmp, "serve.log"), "utf8").split("\n").slice(-40).join("\n")}`))));
   });
   return child;
 }
