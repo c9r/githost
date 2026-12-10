@@ -91,7 +91,7 @@ function shots(s) {
     { id: "review-merged-done", title: "Review, just merged (the merge banner)", path: `${R("readme")}?done=${encodeURIComponent(banner(s))}` },
     { id: "needs-you-merged", title: "Needs you, just merged a review from it", path: `/?done=${encodeURIComponent(banner(s).replace(/^Merged /, "Merged \u201cTighten README\u201d "))}` },
     { id: "search", title: "Code search, no query yet", path: "/search" },
-    { id: "search-results", title: "Code search with a query", path: "/search?q=reverse&type=code" },
+    { id: "search-results", title: "Code search with a query", path: "/search?q=forward&type=code" },
     { id: "search-scoped", title: "Code search, qualified (repo, path)", path: `/search?q=${encodeURIComponent("repo:atlas path:src/ geocode")}&type=code` },
     { id: "search-bad", title: "Code search, a query it can't run", path: `/search?q=${encodeURIComponent("/[unclosed/")}&type=code` },
     { id: "agents", title: "Agents and people", path: "/agents" },
@@ -177,6 +177,7 @@ try {
   const session = await post("/api/session", { name: seed.human, token: seed.token });
   const cookie = `githost_session=${session.session}`;
   seed.commits = await findCommits(seed, cookie);
+  if (!ONLY || ONLY.some((id) => id.startsWith("search"))) await waitForIndex(cookie);
 
   const list = shots(seed).filter((s) => !ONLY || ONLY.includes(s.id));
   let bad = 0;
@@ -261,6 +262,22 @@ async function post(path, body) {
 }
 
 /** Commits the shot list needs, found through the API: the migration commit and the merge of the merged review. */
+/** The search queue indexes atlas's main a little after the seed pushes; shoot search once it has. */
+async function waitForIndex(cookie) {
+  const until = Date.now() + 90_000;
+  let last = "";
+  while (Date.now() < until) {
+    const r = await fetch(`${BASE}/api/v3/search/code?q=${encodeURIComponent("repo:atlas forward")}`, { headers: { cookie, accept: "application/json" } }).catch((e) => ({ ok: false, status: String(e) }));
+    if (r.ok) {
+      const b = await r.json();
+      if (b.total_count > 0 && !b.incomplete_results) return console.error("search index ready");
+      last = `total_count ${b.total_count}, incomplete ${b.incomplete_results}`;
+    } else last = `status ${r.status}`;
+    await new Promise((res) => setTimeout(res, 2000));
+  }
+  console.error(`WARN search index not ready after 90 s (${last}); the search shots will show an empty index`);
+}
+
 async function findCommits(seed, cookie) {
   const get = async (p) => { const r = await fetch(BASE + p, { headers: { cookie } }); if (!r.ok) throw new Error(`GET ${p} -> ${r.status}`); return r.json(); };
   const [migration] = await get(`/api/repos/atlas/commits?ref=${encodeURIComponent("agents/migration/billing-regions")}&limit=1`);
