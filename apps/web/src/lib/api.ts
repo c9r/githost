@@ -125,6 +125,50 @@ export interface Branches {
   perPage: number;
   branches: BranchRow[];
 }
+/** A release asset (GitHub's shape). */
+export interface ReleaseAsset {
+  id: number;
+  name: string;
+  label: string;
+  state: string;
+  content_type: string;
+  size: number;
+  download_count: number;
+  browser_download_url: string;
+  created_at: string;
+}
+/** A release (GitHub's shape), with `body_html` when asked for as html+json. */
+export interface Release {
+  id: number;
+  html_url: string;
+  tag_name: string;
+  target_commitish: string;
+  name: string | null;
+  body: string | null;
+  body_html?: string;
+  draft: boolean;
+  prerelease: boolean;
+  created_at: string;
+  published_at: string | null;
+  author: { login: string; type: "User" | "Bot"; kind?: Kind };
+  assets: ReleaseAsset[];
+  tarball_url: string;
+  zipball_url: string;
+}
+/** A page of tags, newest commit first (GET /api/repos/:repo/tags). */
+export interface TagRow {
+  name: string;
+  oid: string;
+  author: { name: string; email: string; at: number };
+  committedAt: number;
+  release: { id: number; name: string | null; prerelease: boolean } | null;
+}
+export interface Tags {
+  total: number;
+  page: number;
+  perPage: number;
+  tags: TagRow[];
+}
 export interface Compare {
   base: string;
   head: string;
@@ -431,8 +475,8 @@ export function api(session?: string | null, budget?: Budget) {
     return { data: data as T, headers: res.headers };
   }
   /** A page of a GitHub-style list: the items, and the page numbers from its Link header. */
-  async function list<T>(path: string, query?: Query): Promise<ListPage<T>> {
-    const { data, headers } = await send<T[]>("GET", path, query);
+  async function list<T>(path: string, query?: Query, accept?: string): Promise<ListPage<T>> {
+    const { data, headers } = await send<T[]>("GET", path, query, undefined, accept);
     const link = headers.get("link") ?? "";
     const rel = (r: string) => {
       const m = new RegExp(`<([^>]*)>; rel="${r}"`).exec(link);
@@ -444,6 +488,7 @@ export function api(session?: string | null, budget?: Budget) {
   }
 
   const repo = (r: string) => `/repos/${seg(r)}`;
+  const HTML_JSON = "application/vnd.github.html+json";
   // GitHub-shaped paths name `owner/name`; today's flat names are acceptance repositories.
   const v3 = (r: string) => (r.includes("/") ? `/v3/repos/${r.split("/").map(seg).join("/")}` : `/v3/repos/acceptance/${seg(r)}`);
 
@@ -574,6 +619,12 @@ export function api(session?: string | null, budget?: Budget) {
     },
     blame: (r: string, q: { ref?: string; path: string; ranges?: string }) => call<Blame>("GET", `${repo(r)}/blame`, q),
     branches: (r: string, q: { page?: number; per_page?: number } = {}) => call<Branches>("GET", `${repo(r)}/branches`, q),
+    /** A page of tags, newest first, each with its release (one call). */
+    tags: (r: string, q: { page?: number; per_page?: number } = {}) => call<Tags>("GET", `${repo(r)}/tags`, q),
+    /** A page of releases, newest first (drafts for writers), notes rendered (`body_html`). */
+    releases: (r: string, q: { page?: number; per_page?: number } = {}) => list<Release>(`${v3(r)}/releases`, q, HTML_JSON),
+    /** One release by its tag (writers also find drafts), notes rendered. */
+    releaseByTag: (r: string, tag: string) => call<Release>("GET", `${v3(r)}/releases/tags/${tag.split("/").map(seg).join("/")}`, undefined, undefined, HTML_JSON),
     review: (r: string, id: string) => call<ReviewDetail>("GET", `${repo(r)}/reviews/${seg(id)}`),
     comment: (r: string, id: string, c: { body: string; path?: string; line?: number }) =>
       call<Comment>("POST", `${repo(r)}/reviews/${seg(id)}/comments`, undefined, c),
