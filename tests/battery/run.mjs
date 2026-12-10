@@ -9,7 +9,7 @@
 // containing "ready", and stops it at the end.
 // Exit status is 0 only if every check passes.
 
-import { execFile, spawn } from 'node:child_process';
+import { execFile, execFileSync, spawn } from 'node:child_process';
 import { appendFileSync, cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -33,7 +33,11 @@ const SKIP_LARGE = process.env.BATTERY_SKIP_LARGE === '1';
 const STRICT = process.env.BATTERY_STRICT === '1';
 // The large repository is generated once (gc --aggressive takes minutes) and cached here,
 // keyed by the generator's version; each run clones it --bare into its own temp dir.
-const CACHE = process.env.BATTERY_CACHE ?? path.join(tmpdir(), 'githost-battery-cache');
+const CACHE = process.env.BATTERY_CACHE ?? path.join(tmpdir(), 'battery-cache');
+// The large and import phases move several GB through disk; across the program they run one
+// at a time, under a lock ref on the githost remote (see largeLock). BATTERY_LOCK=0: no lock.
+const LOCK_REF = 'refs/locks/battery-large';
+const LOCK_STALE_MS = 30 * 60_000;
 const CONC = Number(process.env.BATTERY_CONCURRENCY ?? 5);
 const ROUNDS = 3;
 const SERVE_TIMEOUT_MS = Number(process.env.BATTERY_SERVE_TIMEOUT_MS ?? 600_000);
@@ -899,6 +903,88 @@ function removeTmp() {
 }
 process.on('exit', removeTmp);
 
+// ---------------------------------------------------------------- large-phase lock
+//
+// A ref on the githost remote, created atomically: `git push --force-with-lease=<ref>:` is
+// refused if the ref exists. The lock is a commit (empty tree) whose message names the holder
+// and the start time. A lock older than LOCK_STALE_MS is broken with a compare-and-swap on the
+// stale holder's commit. Release deletes the ref only if it is still ours, on every exit path
+// (the finally around the phases, signals, and process exit).
+
+let LOCK = null; // { remote, sha } while held
+const when = (ms) => (Number.isFinite(ms) ? new Date(ms).toISOString() : 'unknown');
+const lockGit = (args) =>
+  execFileSync('git', args, { cwd: REPO_ROOT, env: process.env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+
+function lockRemote() {
+  if (process.env.BATTERY_LOCK === '0') return null;
+  try {
+    return process.env.BATTERY_LOCK_REMOTE || lockGit(['remote', 'get-url', 'origin']);
+  } catch {
+    return null;
+  }
+}
+
+async function acquireLargeLock() {
+  const remote = lockRemote();
+  if (!remote) {
+    info('large-phase lock: none (BATTERY_LOCK=0, or no githost remote)');
+    return;
+  }
+  const holder = `${REPO_ROOT} pid ${process.pid}`;
+  const tree = lockGit(['hash-object', '-t', 'tree', '-w', '/dev/null']);
+  let waiting = 0;
+  for (;;) {
+    const start = new Date().toISOString();
+    const sha = lockGit(['commit-tree', tree, '-m', `battery-large lock\n\nholder: ${holder}\nstart: ${start}\n`]);
+    try {
+      lockGit(['push', '-q', `--force-with-lease=${LOCK_REF}:`, remote, `${sha}:${LOCK_REF}`]);
+      LOCK = { remote, sha };
+      info(`large-phase lock: taken (${LOCK_REF} on ${remote}${waiting ? `, after ${Math.round(waiting / 1000)} s` : ''})`);
+      return;
+    } catch {}
+    // Held: read the holder's commit.
+    let cur = '';
+    let msg = '';
+    try {
+      cur = lockGit(['ls-remote', remote, LOCK_REF]).split(/\s/)[0] ?? '';
+      if (cur) {
+        lockGit(['fetch', '-q', remote, LOCK_REF]);
+        msg = lockGit(['log', '-1', '--format=%B', cur]);
+      }
+    } catch {}
+    if (!cur) continue; // released meanwhile
+    const since = Date.parse(/^start: (.+)$/m.exec(msg)?.[1] ?? '');
+    const who = /^holder: (.+)$/m.exec(msg)?.[1] ?? 'unknown';
+    if (!Number.isFinite(since) || Date.now() - since > LOCK_STALE_MS) {
+      try {
+        lockGit(['push', '-q', `--force-with-lease=${LOCK_REF}:${cur}`, remote, `${sha}:${LOCK_REF}`]);
+        LOCK = { remote, sha };
+        info(`large-phase lock: broke a stale lock (${who}, since ${when(since)}) and took it`);
+        return;
+      } catch {
+        continue; // someone else broke or released it first
+      }
+    }
+    if (waiting % 60_000 === 0) info(`large-phase lock: waiting for ${who} (since ${when(since)})`);
+    await new Promise((r) => setTimeout(r, 15_000));
+    waiting += 15_000;
+  }
+}
+
+function releaseLargeLock() {
+  if (!LOCK) return;
+  const { remote, sha } = LOCK;
+  LOCK = null;
+  try {
+    lockGit(['push', '-q', `--force-with-lease=${LOCK_REF}:${sha}`, remote, `:${LOCK_REF}`]);
+    info('large-phase lock: released');
+  } catch (e) {
+    console.error(`large-phase lock: could not release (${oneLine(e.stderr ?? e.message)}); it goes stale in 30 min`);
+  }
+}
+process.on('exit', releaseLargeLock);
+
 async function main() {
   const tmp = mkdtempSync(path.join(tmpdir(), 'battery-'));
   TMP = tmp;
@@ -955,8 +1041,13 @@ async function main() {
     await phase('concurrency', () => concurrencyPhase(S, tmp));
     await phase('duplicates', () => duplicatesPhase(S, tmp));
     await phase('many pushes', () => manyPushesPhase(S, tmp));
-    await phase('large', () => largePhase(S, tmp));
-    await phase('import', () => importPhase(S, tmp));
+    if (!SKIP_LARGE) await acquireLargeLock();
+    try {
+      await phase('large', () => largePhase(S, tmp));
+      await phase('import', () => importPhase(S, tmp));
+    } finally {
+      releaseLargeLock();
+    }
   } finally {
     if (SERVER) await stopServer(SERVER);
     if (KEEP) info(`kept ${tmp}`);
