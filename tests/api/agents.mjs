@@ -74,6 +74,9 @@ export async function agentsChecks({ call, ok, check, expect, eq, git, sh, tmp, 
     const eve = await ok("POST", "/api/users", { body: { login: `eve2-${R}` } });
     eq((await call("DELETE", v3(`/user/agents/${bot}`), { auth: bearer(eve) })).status, 404, "someone else's agent");
     eq((await call("POST", v3(`/users/${bot}/tokens`), { auth: bearer(eve), body: { name: "x" } })).status, 404, "someone else mints");
+    // A refused revoke changes nothing: the agent's token works and its owner's list says live.
+    eq((await call("GET", repoApi, { auth: `Bearer ${t2.json.token}` })).status, 200, "still works after someone else's revoke");
+    eq((await ok("GET", v3("/user/agents"), { auth: bearer(ana) }))[0].revoked, false, "still listed live");
   });
 
   await check("agents: an owner has at most 100; the list pages by login with Link rel=next", async () => {
