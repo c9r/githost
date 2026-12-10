@@ -86,10 +86,20 @@
   background: var(--bg-danger-emphasis-hover);
 }
 .btn-danger:active,
-.btn.danger:active,
+.btn.danger:active {
+  background: var(--bg-danger-emphasis-active);
+}
+/* Pressed without the pointer over it (Space on a focused button, a touch press): the same
+   white-on-red as :hover, never the outline's red text on the dark red fill. */
 .btn-outline-danger:active,
 .btn.danger-outline:active {
+  color: var(--fg-on-emphasis);
   background: var(--bg-danger-emphasis-active);
+  border-color: transparent;
+}
+.btn-outline-danger:active .octicon,
+.btn.danger-outline:active .octicon {
+  color: inherit;
 }
 .btn-danger .octicon,
 .btn.danger .octicon {
