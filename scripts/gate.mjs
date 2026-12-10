@@ -19,7 +19,7 @@
 // removed when the suite ends, its log is kept. Node built-ins only.
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { copyFileSync, createWriteStream, existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { copyFileSync, cpSync, createWriteStream, existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -39,7 +39,9 @@ const SUITES = [
     prebuilt: true,
     env: () => ({ BATTERY_SKIP_LARGE: "1", ACCEPTANCE_TOKEN: randomBytes(16).toString("hex") }),
   },
-  { name: "serve", cmd: [node, "tests/serve/run.mjs"], when: () => existsSync(join(root, "tests/serve/run.mjs")) },
+  // Its serve builds (it must: it tests a cold engine), and a build of the web UI can't run beside
+  // unit's (apps/web/test/ui.test.mjs runs `astro build` into the same apps/web/dist): after unit.
+  { name: "serve", cmd: [node, "tests/serve/run.mjs"], when: () => existsSync(join(root, "tests/serve/run.mjs")), after: "unit" },
 ];
 
 const args = process.argv.slice(2);
@@ -130,8 +132,10 @@ if (chosen.some((s) => s.build !== false)) {
   }
 }
 mkdirSync(bin);
-if (chosen.some((s) => s.prebuilt))
+if (chosen.some((s) => s.prebuilt)) {
   for (const n of ["githost-engine", "githost-runner"]) copyFileSync(join(targetDir, "release", n), join(bin, n));
+  cpSync(join(root, "apps/web/dist"), join(bin, "web"), { recursive: true });
+}
 
 // 2. The suites, all at once (a function declaration: the early ones start before the build).
 function runSuite(s) {
@@ -166,7 +170,12 @@ function runSuite(s) {
     c.on("close", (code, sig) => done(code, sig ?? `exit ${code}`));
   });
 }
-results.push(...(await Promise.all([...early, ...chosen.filter((s) => s.build !== false).map(runSuite)])));
+const started = new Map();
+for (const s of chosen.filter((s) => s.build !== false)) {
+  const dep = s.after && started.get(s.after);
+  started.set(s.name, dep ? dep.then(() => runSuite(s)) : runSuite(s));
+}
+results.push(...(await Promise.all([...early, ...started.values()])));
 finish();
 
 function finish() {

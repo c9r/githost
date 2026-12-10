@@ -185,15 +185,18 @@ function startNative(name, bin, addr, data, { critical }) {
 
 const t0 = performance.now();
 const since = () => `${((performance.now() - t0) / 1000).toFixed(1)}s`;
-// GITHOST_PREBUILT=<dir>: build nothing. The engine and runner are <dir>/githost-engine and
-// <dir>/githost-runner, and the Workers are used as last built (apps/gateway/build/wire.wasm,
-// apps/web/dist). scripts/gate.mjs builds once and starts every suite's serves this way, so
-// parallel serves in one checkout neither queue on the build lock nor rebuild what another reads.
+// GITHOST_PREBUILT=<dir>: build nothing, and read nothing that a build in this checkout rewrites
+// but wire.wasm. The engine and runner are <dir>/githost-engine and <dir>/githost-runner, the web
+// UI is <dir>/web (a copy of apps/web/dist), and the gateway uses apps/gateway/build/wire.wasm as
+// last built. scripts/gate.mjs builds once and starts every suite's serves this way, so parallel
+// serves in one checkout neither queue on the build lock nor see another suite rebuild the web UI
+// (apps/web's ui.test.mjs runs `astro build` into apps/web/dist).
 const prebuilt = process.env.GITHOST_PREBUILT;
+const webDist = prebuilt ? join(prebuilt, "web") : join(root, "apps/web/dist");
 let binary, native, workers;
 if (prebuilt) {
   log(`prebuilt: binaries from ${prebuilt}, Workers as built (state in ${state})`);
-  const need = [join(prebuilt, "githost-engine"), join(root, "apps/gateway/build/wire.wasm"), join(root, "apps/web/dist/server/wrangler.json")];
+  const need = [join(prebuilt, "githost-engine"), join(root, "apps/gateway/build/wire.wasm"), join(webDist, "server/wrangler.json")];
   const missing = need.filter((p) => !existsSync(p));
   if (missing.length) {
     log(`GITHOST_PREBUILT is set but ${missing.join(", ")} is missing: build first (node scripts/build.mjs)`);
@@ -242,7 +245,7 @@ const wrangler = spawn(
     "dev",
     // The gateway is the primary Worker; the web UI runs beside it, reached by service binding.
     "-c", "wrangler.jsonc",
-    "-c", join(root, "apps/web/dist/server/wrangler.json"),
+    "-c", join(webDist, "server/wrangler.json"),
     "--ip", "127.0.0.1",
     "--port", String(gatewayPort),
     // The devtools inspector otherwise defaults to 9229, which wrangler checks is free and binds
