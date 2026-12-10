@@ -211,3 +211,52 @@ describe("pending dispatches (no runner yet)", () => {
     expect([run.status, run.conclusion]).toEqual(["completed", "cancelled"]);
   });
 });
+
+describe("fork pull requests and failure notifications", () => {
+  async function dispatchAndRegister(stub: ReturnType<typeof fresh>, d: Record<string, unknown>, ref: string, event: string) {
+    await stub.ci("putSecret", { repo: "acceptance/x", name: "TOKEN", value: "s3cret" });
+    const dispatchId = await runInDurableObject(stub, (_: Repo, state) =>
+      new CiStore(state.storage, env, "acceptance/x").newDispatch({ repo: "acceptance/x", sha: SHA, ref, actor: "bob", event, ...d } as never).dispatchId,
+    );
+    return (await stub.ci("register", {
+      repo: "acceptance/x", dispatchId, workflowPath: ".github/workflows/ci.yml", workflowName: "CI", sha: SHA, ref, event, actor: "bob",
+      jobs: [{ key: "build", name: "build", needs: [] }],
+    })) as { runId: number; jobIds: Record<string, number>; secrets: Record<string, string> };
+  }
+
+  it("a pull request from a fork gets no secrets; one from the same repository does", async () => {
+    const pr = { number: 3, baseRef: "main", baseSha: SHA, headRef: "feature", action: "opened" };
+    const forked = await dispatchAndRegister(fresh(), { pr: { ...pr, fork: true } }, "refs/pull/3/head", "pull_request");
+    expect(forked.secrets).toEqual({});
+    const same = await dispatchAndRegister(fresh(), { pr }, "refs/pull/3/head", "pull_request");
+    expect(same.secrets).toEqual({ TOKEN: "s3cret" });
+  });
+
+  it("a failed run notifies whoever triggered it, even as the actor; a successful one notifies nobody", async () => {
+    const notes = async (stub: ReturnType<typeof fresh>) =>
+      runInDurableObject(stub, (_: Repo, state) =>
+        state.storage.sql
+          .exec<{ action: string; notify: string | null }>("SELECT action, notify FROM repo_events WHERE type = 'workflow_run' ORDER BY seq")
+          .toArray()
+          .filter((e) => e.notify)
+          .map((e) => ({ action: e.action, ...JSON.parse(e.notify!) })),
+      );
+    const done = async (stub: ReturnType<typeof fresh>, id: number, conclusion: string) => {
+      await stub.ci("jobUpdate", { repo: "acceptance/x", id, update: { status: "in_progress", steps: [] } });
+      await stub.ci("jobUpdate", { repo: "acceptance/x", id, update: { status: "completed", conclusion, steps: [] } });
+    };
+    const ok = fresh();
+    const r1 = await register(ok);
+    await done(ok, r1.jobIds.build, "success");
+    expect(await notes(ok)).toEqual([]);
+
+    const bad = fresh();
+    const r2 = await register(bad);
+    await done(bad, r2.jobIds.build, "failure");
+    const [n] = await notes(bad);
+    expect(n.action).toBe("completed");
+    expect(n.subject).toMatchObject({ type: "CheckSuite", title: "CI #1 failed on main" });
+    expect(n.subject.url).toMatch(new RegExp(`/actions/runs/${r2.runId}$`));
+    expect(n.participants).toEqual([{ login: "alice", reason: "ci_activity", self: true }]);
+  });
+});
