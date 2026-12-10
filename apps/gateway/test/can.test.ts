@@ -17,7 +17,7 @@ const userRepo = (extra: Partial<RepoPolicy> = {}): RepoPolicy => ({
   collaborators: {}, teams: {}, protected: [], ...extra,
 });
 
-describe("association (author_association; CI holds fork runs below COLLABORATOR)", () => {
+describe("association (author_association, as of open; display only)", () => {
   it("OWNER for the owner, COLLABORATOR for a direct write grant, MEMBER for write from elsewhere, else NONE", () => {
     const member = user("mo", { orgs: { acme: { role: "member", teams: ["core"] } } });
     expect(association(user("ADA"), userRepo())).toBe("OWNER");
@@ -26,7 +26,7 @@ describe("association (author_association; CI holds fork runs below COLLABORATOR
     expect(association(member, orgRepo({ teams: { core: "write" } }))).toBe("MEMBER");
     expect(association(member, orgRepo({ baseRole: "write" }))).toBe("MEMBER");
     expect(association(user("oz", { orgs: { Acme: { role: "owner", teams: [] } } }), orgRepo())).toBe("MEMBER");
-    // An org member who can only read is NONE here (unlike GitHub's MEMBER): CI must not trust them.
+    // An org member who can only read is NONE here (unlike GitHub's MEMBER).
     expect(association(member, orgRepo())).toBe("NONE");
     expect(association(user("eve"), orgRepo({ visibility: "public" }))).toBe("NONE");
     expect(association(anon, orgRepo({ visibility: "public" }))).toBe("NONE");
