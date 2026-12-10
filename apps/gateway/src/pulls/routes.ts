@@ -17,7 +17,7 @@ async function pullOr404(c: CollabCtx, n: number): Promise<PullData> {
 }
 
 async function engine<T>(c: CollabCtx, action: string, packs: string[], payload: Record<string, unknown>): Promise<T> {
-  const res = await engineFetch(c.env, `${c.env.ENGINE_URL}/repos/${c.repo}/${action}`, {
+  const res = await engineFetch(c.env, `${c.env.ENGINE_URL}/repos/${c.key}/${action}`, {
     method: "POST",
     headers: { "x-githost-secret": c.env.INTERNAL_SECRET ?? "", "content-type": "application/json" },
     body: JSON.stringify({ ...payload, packs }),
@@ -198,7 +198,7 @@ async function merge(c: CollabCtx, d: PullData, v: Record<string, unknown>): Pro
         ? `${title ?? `${d.issue.title} (#${p.id})`}\n\n${msg ?? ""}`.trimEnd() + "\n"
         : `${title ?? `Merge pull request #${p.id}: ${d.issue.title}`}\n\n${msg ?? `Into ${p.target.replace(/^refs\/heads\//, "")}, merged by ${c.actor.name}.`}\n`;
     const out = await engine<{ method: string; oid: string | null; conflicts: string[]; pack?: { key: string; objects: number; bytes: number } | null }>(c, "merge", s.packs, {
-      key: `${c.repo}/${Date.now()}-${crypto.randomUUID()}.pack`,
+      key: `${c.key}/${Date.now()}-${crypto.randomUUID()}.pack`,
       ours: tip,
       theirs: p.head,
       method,
@@ -260,7 +260,7 @@ async function applySuggestions(c: CollabCtx, n: number, v: Record<string, unkno
   const authors = [...new Set(comments.map((m) => m.author))];
   const message = optStr(v.commit_message, "commit_message") ?? (ids.length === 1 ? "Apply suggestion from code review" : "Apply suggestions from code review");
   const out = await engine<{ oid: string; pack: { key: string; objects: number; bytes: number } }>(c, "suggest", s.packs, {
-    key: `${c.repo}/${Date.now()}-${crypto.randomUUID()}.pack`,
+    key: `${c.key}/${Date.now()}-${crypto.randomUUID()}.pack`,
     head: p.head,
     edits,
     message,
