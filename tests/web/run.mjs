@@ -1082,6 +1082,33 @@ try {
     expect(bad.status === 200 && bad.html.includes("letters, digits"), `bad name: ${bad.status}`);
   });
 
+  await check("repository access: add an agent limited to refs, change its role, remove it through Confirm; axe-clean", async () => {
+    const page = "/ada/e2e-new/settings/access";
+    const r = await b.get(`${page}?add=1`);
+    expect(r.status === 200 && r.html.includes("Limit pushes to refs"), `${page}?add=1: ${r.status}`);
+    let v = await audit(`${page}?add=1`, r.html);
+    expect(v.length === 0, v.join("\n    "));
+    const add = await b.post(page, { action: "add", login: "ada-bot", permission: "push", patterns: "refs/heads/bot/*" });
+    expect(add.status === 303 && add.location.includes("done="), `add: ${add.status} ${add.location ?? /Not yet\.[\s\S]{0,200}/.exec(add.html.replace(/<[^>]+>/g, " "))?.[0]}`);
+    const list = await b.get(page);
+    const row = list.html.split("ada-bot")[1]?.split("</tr>")[0] ?? "";
+    expect(row.includes("Write") && row.includes("limited to") && row.includes("refs/heads/bot/*"), "ada-bot isn't listed as Write, limited to refs/heads/bot/*");
+    const edit = await b.get(`${page}?edit=ada-bot`);
+    expect(edit.html.includes("Change ada-bot") && edit.html.includes("refs/heads/bot/*</textarea>"), "no change form, or it lost the patterns");
+    v = await audit(`${page}?edit=ada-bot`, edit.html);
+    expect(v.length === 0, v.join("\n    "));
+    const ch = await b.post(page, { action: "change", login: "ada-bot", permission: "pull", patterns: "" });
+    expect(ch.status === 303, `change: ${ch.status}`);
+    expect(((await b.get(page)).html.split("ada-bot")[1]?.split("</tr>")[0] ?? "").includes("Read"), "the role didn't change to Read");
+    const c = await b.get(`${page}?confirm=remove&login=ada-bot`);
+    expect(c.html.includes("Yes, remove access"), "no confirmation");
+    const rm = await b.post(page, { action: "remove", login: "ada-bot" });
+    expect(rm.status === 303 && rm.location.includes("done="), `remove: ${rm.status} ${rm.location}`);
+    expect(!(await b.get(page)).html.includes("ada-bot"), "ada-bot is still listed");
+    const bad = await b.post(page, { action: "add", login: "nobody-here", permission: "push", patterns: "" });
+    expect(bad.status === 200 && bad.html.includes("didn"), `unknown login: ${bad.status} ${bad.location ?? ""}`);
+  });
+
   await check("feeds say \"created\" for a new ref, never a zero oid", async () => {
     for (const path of ["/activity", "/repos", "/acceptance/atlas/log", "/agents/builder"]) {
       const r = await b.get(path);
