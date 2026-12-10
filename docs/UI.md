@@ -160,7 +160,8 @@ The server still decides: hiding a control is a courtesy, never the check.
   calls), its teams, and the open team's members.
 - **Visibility** (General's Danger zone): "Change visibility…" → Confirm → `PATCH {visibility}`.
   Not offered for acceptance repositories, which stay private. Name, description and default
-  branch are read-only until the API takes them.
+  branch: General's About form (admins; `PATCH {description, default_branch}`, the branch must
+  exist). The name is read-only until the API supports a rename.
 - **Danger zone** (General): an `h2` "Danger zone" above a `<Box flush danger>` of rows (what, why, an
   `outline-danger` button), shown only when `viewerCan(repo, "administration:write")`. The button
   links to `?confirm=delete`; the Confirm puts a "type owner/name" input in its `fields` slot and
@@ -435,7 +436,7 @@ Each page's ceiling (the shell's 2 included), measured at the worst case:
 | `[owner]/[repo]/runs/[id].ts` | 3 |
 | `[owner]/[repo]/settings/access.astro` | 8 |
 | `[owner]/[repo]/settings/branches.astro` | 4 |
-| `[owner]/[repo]/settings/index.astro` | 4 |
+| `[owner]/[repo]/settings/index.astro` | 6 |
 | `[owner]/[repo]/tree.astro` | 6 |
 | `activity.astro` | 3 |
 | `agents/[name].astro` | 5 |
