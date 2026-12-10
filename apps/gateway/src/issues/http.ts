@@ -108,6 +108,42 @@ export async function dispatch(routes: Route[], method: string, path: string, ba
   return allowed ? reply({ message: "method not allowed" }, 405) : null;
 }
 
+// ---- page bundles ----
+
+/** One GET a page bundle runs: a key in the answer, the routes and path it goes to, its query. */
+export interface BundlePart {
+  key: string;
+  routes: Route[];
+  path: string;
+  query?: Record<string, string>;
+}
+
+/** A bundle part: what its own GET answered (status, JSON body, Link header). */
+export async function part(res: Response) {
+  const text = await res.text();
+  return { status: res.status, body: text ? (JSON.parse(text) as unknown) : null, link: res.headers.get("link") };
+}
+
+/**
+ * A page's GETs in one request (ours: `…/issues/:n/page`, `…/issues/:n/lists`): each part runs
+ * through the same routes, checks and shapes as its own GET, in this invocation, and answers
+ * `{<key>: {status, body, link}}`, `link` being the part's Link header (lists). The parts are the
+ * route's fixed list, all of them every time: a caller can't pick or repeat any, so the bundle's
+ * subrequests are the sum of its parts' fixed counts (tests/api/audit.mjs holds each bundle to a
+ * ceiling of 10). The UI spends one subrequest where it spent one per part.
+ */
+export async function bundle(c: CollabCtx, parts: BundlePart[]): Promise<Response> {
+  const { params: _, ...base } = c;
+  const out = await Promise.all(
+    parts.map(async (p) => {
+      const url = new URL(c.url);
+      url.search = new URLSearchParams(p.query ?? {}).toString();
+      return [p.key, await part((await dispatch(p.routes, "GET", p.path, { ...base, url })) ?? reply({ message: "Not Found" }, 404))] as const;
+    }),
+  );
+  return reply(Object.fromEntries(out));
+}
+
 // ---- request parsing ----
 
 export async function body(req: Request): Promise<Record<string, unknown>> {

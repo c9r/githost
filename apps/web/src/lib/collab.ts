@@ -175,15 +175,46 @@ interface Wire {
   list: <T>(path: string, query?: Query) => Promise<ListPage<T>>;
   repo: (r: string) => string;
   seg: (s: string) => string;
+  error: (status: number, message: string, body: Record<string, unknown>) => Error;
 }
 
+/** One part of a page bundle (`…/issues/:n/page`, `…/pulls/:n/page`): a GET's status, body and Link. */
+type Part = { status: number; body: unknown; link: string | null };
+
 /** The client calls for issues and pull requests, merged into `api()`. */
-export function collabApi({ call, list, repo, seg }: Wire) {
+export function collabApi({ call, list, repo, seg, error }: Wire) {
   const n = (x: number | string) => seg(String(x));
+  // A bundle part as its own call would have answered: the body, or the error it would throw.
+  const one = <T>(x: Part | undefined): T => {
+    if (!x || x.status >= 300) {
+      const b = (x?.body && typeof x.body === "object" ? x.body : {}) as Record<string, unknown>;
+      throw error(x?.status ?? 502, typeof b.message === "string" ? b.message : `HTTP ${x?.status ?? 502}`, b);
+    }
+    return x.body as T;
+  };
+  const many = <T>(x: Part | undefined, page = 1): ListPage<T> => {
+    const items = one<T[]>(x) ?? [];
+    const rel = (r: string) => {
+      const m = new RegExp(`<([^>]*)>; rel="${r}"`).exec(x?.link ?? "");
+      const v = m ? Number(new URL(m[1]!, "http://x").searchParams.get("page")) : NaN;
+      return Number.isFinite(v) ? v : null;
+    };
+    return { items, page, next: rel("next"), prev: rel("prev"), last: rel("last") ?? page };
+  };
   return {
     issues: (r: string, q: { state?: string; labels?: string; assignee?: string; milestone?: string; creator?: string; sort?: string; direction?: string; pulls?: "true" | "false"; page?: number; per_page?: number } = {}) =>
       list<Issue>(`${repo(r)}/issues`, q),
     issue: (r: string, i: number | string) => call<Issue>("GET", `${repo(r)}/issues/${n(i)}`),
+    /** An issue's conversation in one call (one subrequest): the issue, a page of comments, its events. */
+    issuePage: async (r: string, i: number | string, q: { page?: number } = {}) => {
+      const b = await call<Record<string, Part>>("GET", `${repo(r)}/issues/${n(i)}/page`, q.page ? { page: q.page } : undefined);
+      return { issue: one<Issue>(b.issue), comments: many<IssueComment>(b.comments, q.page ?? 1), events: many<IssueEvent>(b.events) };
+    },
+    /** The repository's labels, open milestones and assignees in one call, for the triage sidebar's menus. */
+    triageLists: async (r: string, i: number | string) => {
+      const b = await call<Record<string, Part>>("GET", `${repo(r)}/issues/${n(i)}/lists`);
+      return { labels: many<Label>(b.labels), milestones: many<Milestone>(b.milestones), assignees: many<User>(b.assignees) };
+    },
     createIssue: (r: string, b: { title: string; body?: string; labels?: string[]; assignees?: string[]; milestone?: number }) =>
       call<Issue>("POST", `${repo(r)}/issues`, undefined, b),
     updateIssue: (r: string, i: number | string, b: { title?: string; body?: string; state?: "open" | "closed"; state_reason?: string; labels?: string[]; assignees?: string[]; milestone?: number | null }) =>
@@ -206,6 +237,11 @@ export function collabApi({ call, list, repo, seg }: Wire) {
     pulls: (r: string, q: { state?: string; sort?: string; direction?: string; base?: string; page?: number; per_page?: number } = {}) =>
       list<Pull>(`${repo(r)}/pulls`, q),
     pull: (r: string, p: number | string) => call<Pull>("GET", `${repo(r)}/pulls/${n(p)}`),
+    /** The pull request page's own reads in one call (one subrequest): the pull (as GET pull), its reviews and review comments. */
+    pullPage: async (r: string, p: number | string) => {
+      const b = await call<Record<string, Part>>("GET", `${repo(r)}/pulls/${n(p)}/page`);
+      return { pull: one<Pull>(b.pull), reviews: many<PullReview>(b.reviews), reviewComments: many<ReviewComment>(b.review_comments) };
+    },
     updatePull: (r: string, p: number | string, b: { title?: string; body?: string; state?: "open" | "closed" }) =>
       call<Pull>("PATCH", `${repo(r)}/pulls/${n(p)}`, undefined, b),
     pullCommits: (r: string, p: number | string) => list<PullCommit>(`${repo(r)}/pulls/${n(p)}/commits`, { per_page: 100 }),
