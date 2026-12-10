@@ -1,6 +1,7 @@
 // Collab's issues and pull requests in platform's /api/v3 router (api/v3.ts): the same handlers
 // as /api/repos/:repo/… (api.ts dispatches those), with the router's context mapped onto
 // CollabCtx. The router has run authorize() and can(route.action) before a handler runs.
+import { association } from "../auth/can";
 import { repoHtmlUrl, repoName, repoRef } from "../accounts/names";
 import { teamsOf } from "../pulls/owners";
 import { kindOf } from "../auth/authorize";
@@ -32,6 +33,7 @@ export function collabCtxV3(c: V3Ctx): CollabCtx {
     decide: (action, r) => c.can(action, r),
     teams: teamsOf(c.subject, p.owner),
     isProtected: (r) => matchesAny(r, p.protected ?? []),
+    association: () => association(c.subject, p),
     collaborators: () =>
       (collab ??= c.repo.accessInfo().then((i) => {
         // The repository's direct collaborators (bounded: accessInfo lists at most 500).

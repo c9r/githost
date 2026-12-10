@@ -64,7 +64,7 @@ async function openFromFork(c: CollabCtx, f: { repo: RepoName; ref: string }, p:
   const n = unwrap<number>(
     await c.stub.openForkPull(
       c.actor,
-      { title: p.title, body: p.body, target: p.target, topic: "", headRef: f.ref, head: src.head!, draft: p.draft, headRepo: f.repo.handle, headKey: src.key ?? storageKey(fa.policy!.id) },
+      { title: p.title, body: p.body, target: p.target, topic: "", headRef: f.ref, head: src.head!, draft: p.draft, headRepo: f.repo.handle, headKey: src.key ?? storageKey(fa.policy!.id), association: c.association() },
       src.network,
       a.pack,
     ),
@@ -460,7 +460,7 @@ export const pullRoutes: Route[] = [
       const n = unwrap<number>(
         await write(c, {
           op: "openPull",
-          pull: { title, body: nullStr(v.body, "body") ?? "", target, topic: "", headRef, head, draft: v.draft === true },
+          pull: { title, body: nullStr(v.body, "body") ?? "", target, topic: "", headRef, head, draft: v.draft === true, association: c.association() },
         }),
       );
       return reply(pullJson(c, (await c.stub.pull(n))!), 201, { location: `${c.apiBase}/pulls/${n}` });

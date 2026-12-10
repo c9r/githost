@@ -123,6 +123,22 @@ export function roleOf(s: Subject, r: RepoPolicy): Role | null {
 }
 
 /**
+ * GitHub's author_association, as stored when a pull request opens (pulls/store.ts) and read by
+ * CI to hold fork runs from authors who can't write (ci-runner). OWNER: the repository's owner;
+ * COLLABORATOR: a direct grant of write or more; MEMBER: write or more from any other source (the
+ * owner org's base role or ownership, a team, a Bot's owner, a site admin). Ours, unlike GitHub's:
+ * an org member without write is not MEMBER. CONTRIBUTOR (merged here before) is decided in the
+ * Repo DO, which sees the history; here it is NONE.
+ */
+export type Association = "OWNER" | "MEMBER" | "COLLABORATOR" | "CONTRIBUTOR" | "NONE";
+export function association(s: Subject, r: RepoPolicy | null): Association {
+  if (!r || s.type === "Anonymous") return "NONE";
+  if (lc(s.login) === lc(r.owner)) return "OWNER";
+  if (rank(r.collaborators[lc(s.login)]?.role ?? null) >= rank("write")) return "COLLABORATOR";
+  return rank(inheritedRole(s, r)) >= rank("write") ? "MEMBER" : "NONE";
+}
+
+/**
  * Ref pattern lists that limit the subject's writes; a ref must match every one. The
  * collaborator grant's patterns apply unless another source already gives write without
  * them; a token's patterns always narrow further.
