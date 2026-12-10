@@ -56,7 +56,6 @@ export function dispatchFor(ev: Envelope): NewDispatch | null {
           head?: { ref?: unknown; sha?: unknown; repo?: { full_name?: unknown; fork?: unknown } | null };
           base?: { ref?: unknown; sha?: unknown };
           user?: { login?: unknown } | null;
-          author_association?: unknown;
         }
       | undefined;
     const number = Number(pr?.number ?? p.number);
@@ -79,11 +78,7 @@ export function dispatchFor(ev: Envelope): NewDispatch | null {
         // A head in another repository (a fork) runs without secrets and with a read-only token,
         // and waits for a writer's approval unless its author can write here (store.ts holdsFork).
         ...(fromFork(ev.repo.full_name, head.repo)
-          ? {
-              fork: true,
-              author: typeof pr?.user?.login === "string" ? pr.user.login : ev.actor.login,
-              ...(typeof pr?.author_association === "string" ? { association: pr.author_association } : {}),
-            }
+          ? { fork: true, author: typeof pr?.user?.login === "string" ? pr.user.login : ev.actor.login }
           : {}),
       },
     };
