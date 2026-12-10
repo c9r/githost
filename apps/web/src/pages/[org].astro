@@ -1,0 +1,22 @@
+---
+// An organization's profile (target URL `/<org>`). Off until platform's org API lands
+// (FEATURES.orgs in lib/nav.ts): until then every path here is a 404, and nothing links to it.
+import Blankslate from "../components/Blankslate.astro";
+import Time from "../components/Time.astro";
+import ProfileLayout from "../layouts/ProfileLayout.astro";
+import { orgTabs } from "../lib/nav";
+import { loadOrg } from "../lib/orgs";
+
+const org = Astro.params.org!;
+const o = await loadOrg(Astro.locals.api, org);
+if (!o) return Astro.rewrite("/404");
+const tabs = orgTabs(o.login).map((t) => ({ label: t.label, href: t.href, icon: t.icon, current: t.key === "overview" }));
+---
+<ProfileLayout login={o.login} name={o.name} kind="Organization" tabs={tabs}>
+  <Fragment slot="facts">
+    {o.createdAt && <><dt>Since</dt><dd><Time at={o.createdAt} /></dd></>}
+    {o.publicRepos !== null && <><dt>Public repositories</dt><dd>{o.publicRepos}</dd></>}
+  </Fragment>
+  {o.description && <p class="prose">{o.description}</p>}
+  <Blankslate icon="repo" title="Repositories">This organization's repositories will be listed here.</Blankslate>
+</ProfileLayout>

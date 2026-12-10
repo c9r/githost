@@ -1,6 +1,7 @@
 ---
 // "Needs you": the steering front page. What's waiting on this person's decision, what's
 // blocked, and what each agent did since they last looked; decisions take one click here.
+import { viewerCan } from "../lib/can";
 import Icon from "../components/Icon.astro";
 import Badge from "../components/Badge.astro";
 import Time from "../components/Time.astro";
@@ -39,7 +40,7 @@ const rows: Row[] = pending.map((r) => {
 });
 const roleOf = new Map(pending.map((r) => [r.repo, r.role]));
 
-const canDecide = (r: Row) => !!me && r.author !== me.name && (me.admin || me.kind === "admin" || ["writer", "admin"].includes(roleOf.get(r.repo) ?? ""));
+const canDecide = (r: Row) => !!me && r.author !== me.name && (me.admin || me.kind === "admin" || viewerCan({ role: roleOf.get(r.repo) ?? null }, "pulls:review"));
 const myVerdict = (r: Row) => [...r.verdicts].reverse().find((v) => v.by === me?.name && v.revision === r.revision)?.verdict;
 const size = (r: Row) => r.size && { files: r.size.files, adds: r.size.additions, dels: r.size.deletions };
 
