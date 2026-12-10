@@ -470,6 +470,8 @@ export function api(session?: string | null, budget?: Budget) {
     myOrgs: () => call<unknown[]>("GET", "/me/orgs"),
     /** A GitHub-shaped read from /api/v3 (lib/orgs.ts and other adapters own the shapes). */
     v3: <T>(path: string) => call<T>("GET", `/v3${path}`),
+    /** A GitHub-shaped write to /api/v3 (POST, PATCH, PUT, DELETE); the adapters own the shapes. */
+    v3send: <T>(method: "POST" | "PATCH" | "PUT" | "DELETE", path: string, body?: unknown) => call<T>(method, `/v3${path}`, undefined, body),
     /** Platform's unread count for the header (GET /api/v3/notifications/count). */
     unreadCount: () => call<{ unread: number }>("GET", "/v3/notifications/count"),
     /** The signed-in account's notification threads (platform's /api/v3/notifications). */
