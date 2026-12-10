@@ -11,7 +11,8 @@ export interface Ref {
 /** At most this many references are taken from one text. */
 export const MAX_REFS = 20;
 
-const REF = /(?<![\w/#&@.-])(?:([A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9._-]{1,100}))?#(\d{1,9})\b/g;
+/** `#n` and `owner/repo#n`: clone it (`new RegExp(REF.source, "g")`) before iterating; it is /g. */
+export const REF = /(?<![\w/#&@.-])(?:([A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9._-]{1,100}))?#(\d{1,9})\b/g;
 const CLOSING =
   /\b(?:close|closes|closed|fix|fixes|fixed|resolve|resolves|resolved)\b:?\s+((?:[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9._-]{1,100})?#\d{1,9})\b/gi;
 

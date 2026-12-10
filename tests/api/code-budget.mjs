@@ -310,7 +310,7 @@ export async function run(t) {
     await get(`${V()}/releases/${rel.id}`);
     // Notes rendered by the engine (html+json): one engine call per response, whatever the page.
     const HTML = { accept: "application/vnd.github.html+json" };
-    for (let i = 0; i < 30; i++) await send("POST", `${V()}/releases`, alice, { tag_name: `r${i}`, target_commitish: "main", body: `## Release ${i}\n\n${"text ".repeat(20000)}` }, 201);
+    for (let i = 0; i < 30; i++) await send("POST", `${V()}/releases`, alice, { tag_name: `r${i}`, target_commitish: "main", body: `## Release ${i}\n\n${"text ".repeat(20000)}\n\n${Array.from({ length: 30 }, (_, j) => `#${j + 1} @${alice.name} @nobody${j}`).join(" ")} ${base.slice(0, 7)} ${base}` }, 201);
     await get(`${V()}/releases?per_page=100`, rita, HTML);
     await get(`${V()}/releases/latest`, rita, HTML);
     await get(`${V()}/releases/tags/v1.0`, rita, HTML);
@@ -382,8 +382,9 @@ const CEILINGS = {
   "GET {v3}/tarball/{x}": 6, "GET {v3}/zipball/{x}": 6, "GET {v3}/readme": 7,
   // Tags, releases and assets.
   "GET {v3}/tags": 4, "GET {v3}/git/refs/tags": 4, "GET {v3}/git/matching-refs/tags/{x}": 4,
-  "POST {v3}/releases": 6, "GET {v3}/releases": 5, "GET {v3}/releases/latest": 5, "GET {v3}/releases/tags/{x}": 5,
-  "GET {v3}/releases/{n}": 5, "PATCH {v3}/releases/{n}": 6, "DELETE {v3}/releases/{n}": 5,
+  "POST {v3}/releases": 6, // html+json: + Repo issueKinds, Registry accounts, Repo state (commit ids), engine (render and resolve).
+  "GET {v3}/releases": 7, "GET {v3}/releases/latest": 7, "GET {v3}/releases/tags/{x}": 7,
+  "GET {v3}/releases/{n}": 7, "PATCH {v3}/releases/{n}": 6, "DELETE {v3}/releases/{n}": 5,
   "GET {v3}/releases/{n}/assets": 4, "POST {v3}/releases/{n}/assets": 6, "POST {v3}/releases/{n}/assets/uploads": 6,
   "PUT {v3}/releases/assets/{n}/parts/{n}": 5, "POST {v3}/releases/assets/{n}/complete": 7,
   "GET {v3}/releases/assets/{n}": 5, "PATCH {v3}/releases/assets/{n}": 5, "DELETE {v3}/releases/assets/{n}": 5,

@@ -201,6 +201,16 @@ export async function run(t) {
     expect(!/<script|javascript:/.test(r.json.body_html), `sanitized: ${r.json.body_html}`);
     expect(cost(r) <= 5, `html by tag cost ${cost(r)}`);
     eq((await call("GET", `${V}/releases/tags/v3.0`, as(rita))).json.body_html, undefined, "no body_html without html+json");
+    // Autolinks: a commit id that exists, a foreign reference (unchecked), a number and a login
+    // that don't exist (text), at most 7 subrequests.
+    await ok("POST", `${V}/releases`, { ...as(alice), body: { tag_name: "v3.1", body: `Built from ${c1.slice(0, 10)}; see other/repo#3, #9999, @${alice.name} and @no-such-login-xyz.` } });
+    const al = await call("GET", `${V}/releases/tags/v3.1`, { ...as(rita), headers: HTML });
+    const h = al.json.body_html;
+    expect(h.includes(`/acceptance/${repo}/commit/${c1}" class="commit-link"><code>${c1.slice(0, 7)}</code></a>`), `commit link: ${h}`);
+    expect(h.includes(`/other/repo/issues/3" class="issue-link">other/repo#3</a>`), `foreign link: ${h}`);
+    expect(!h.includes("#9999</a>") && !h.includes("no-such-login-xyz</a>"), `unknown stay text: ${h}`);
+    expect(h.includes(`/${alice.name}" class="user-mention">@${alice.name}</a>`), `mention: ${h}`);
+    expect(cost(al) <= 7, `autolinked read cost ${cost(al)}`);
     const list = await call("GET", `${V}/releases?per_page=100`, { ...as(rita), headers: HTML });
     expect(list.json.every((x) => typeof x.body_html === "string"), "every listed release has body_html");
     expect(cost(list) <= 5, `html list cost ${cost(list)}`);

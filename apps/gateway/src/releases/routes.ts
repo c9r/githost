@@ -8,7 +8,7 @@ import { authorize } from "../auth/authorize";
 import { parseRepo, storageKey } from "../accounts/names";
 import { engineFetch } from "../budget";
 import { codeJson } from "../code/engine";
-import { type Env, json, publicOrigin, repoStub } from "../env";
+import { type Env, json, publicOrigin, registry, repoStub } from "../env";
 import { MAX_REQUEST_BODY } from "../limits";
 import { PART } from "../packstore";
 import type { Kind } from "../registry";
@@ -17,6 +17,7 @@ import { ghError, type Route, type V3Ctx } from "../v3mount";
 import { validRefName, ZERO_ID } from "../wire";
 import { type AssetRow, assetKey, type NewRelease, type Release, type ReleasePatch } from "./store";
 import { assetJson, type Base, releaseJson, user } from "./shape";
+import { candidates, link, type Resolved } from "./autolink";
 
 /** R2's smallest multipart part (all but the last). */
 const MIN_PART = 5 << 20;
@@ -46,8 +47,31 @@ async function withHtml(c: V3Ctx, rs: ReturnType<typeof releaseOut>[]): Promise<
   const accept = c.req.headers.get("accept") ?? "";
   if (!/vnd\.github\.(html|full)\+json/.test(accept)) return rs;
   if (!rs.some((r) => r.body)) return rs.map((r) => ({ ...r, body_html: "" }));
-  const { html } = await codeJson<{ html: string[] }>(c.env, c.repo.key, "markdown", [], { docs: rs.map((r) => r.body ?? "") });
-  return rs.map((r, i) => ({ ...r, body_html: html[i] ?? "" }));
+  // Autolinks (./autolink.ts): candidates from every body, then one fixed call each, in
+  // parallel: Repo issueKinds, Registry accounts, Repo state (packs, only for commit ids); then
+  // the one engine call renders and resolves the ids. At most 7 subrequests with auth.
+  const cand = rs.map((r) => candidates(r.body ?? "", c.repo.full));
+  const numbers = [...new Set(cand.flatMap((x) => x.numbers))];
+  const logins = [...new Set(cand.flatMap((x) => x.logins.map((l) => l.toLowerCase())))].slice(0, 100);
+  const shas = [...new Set(cand.flatMap((x) => x.shas))].slice(0, 100);
+  const [kinds, accounts, state] = await Promise.all([
+    numbers.length ? c.stub.issueKinds(numbers) : [],
+    logins.length ? registry(c.env).accounts(logins) : [],
+    shas.length ? c.stub.state() : null,
+  ]);
+  const out = await codeJson<{ html: string[]; commits?: Record<string, string | null> }>(c.env, c.repo.key, "markdown", state?.packs ?? [], {
+    docs: rs.map((r) => r.body ?? ""),
+    shas,
+  });
+  const resolved: Resolved = {
+    full: c.repo.full,
+    // Root-relative, as README links are: right on this host's pages whichever origin served them.
+    origin: "",
+    issues: new Map(kinds.map((k) => [k.number, k.pull])),
+    accounts: new Map(accounts.map((a) => [a.login.toLowerCase(), a.type as "User" | "Bot" | "Organization"])),
+    commits: new Map(Object.entries(out.commits ?? {}).filter((e): e is [string, string] => !!e[1])),
+  };
+  return rs.map((r, i) => ({ ...r, body_html: link(out.html[i] ?? "", resolved) }));
 }
 
 const validationFailed = (field: string, code: string, message?: string) =>
