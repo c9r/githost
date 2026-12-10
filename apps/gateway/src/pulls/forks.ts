@@ -26,6 +26,8 @@ export interface ForkPush {
   head: string;
   agent: string;
   agentKind: Kind;
+  /** The pusher's account id (0 or absent: not known). */
+  agentId?: number;
   pulls: { base: string; base_key: string; number: number }[];
 }
 
@@ -58,7 +60,7 @@ export async function forkDeleted(env: Env, e: RepoEvent): Promise<void> {
   const l = (e.payload as { fork_links?: ForkLinks }).fork_links;
   if (!l) return;
   const gone = storageKey(e.repo.id);
-  const a = { name: e.actor.login, kind: e.actor.kind as Kind };
+  const a = { name: e.actor.login, kind: e.actor.kind as Kind, id: e.actor.id || undefined };
   for (const o of l.outgoing_pulls.slice(0, FORK_LINKS_ON_DELETE)) {
     const r = await stubOf(env, o.base).collab({ ...a, repo: o.base }, { op: "forkGone", n: o.number, headKey: gone });
     if ("error" in r) console.error(`fork deleted: ${o.base}#${o.number}: ${r.error}`);
@@ -71,7 +73,7 @@ export function forkPushOf(e: RepoEvent): ForkPush | null {
   const p = e.payload as { ref?: string; after?: string; outgoing_pulls?: { base: string; base_key: string; number: number }[] };
   if (e.type !== "push" || !p.ref || !p.after || !p.outgoing_pulls?.length) return null;
   const fork = parseRepo(e.repo.full_name)?.handle ?? e.repo.full_name;
-  return { fork, ref: p.ref, head: p.after, agent: e.actor.login, agentKind: e.actor.kind as Kind, pulls: p.outgoing_pulls };
+  return { fork, ref: p.ref, head: p.after, agent: e.actor.login, agentKind: e.actor.kind as Kind, agentId: e.actor.id || undefined, pulls: p.outgoing_pulls };
 }
 
 /**
@@ -100,7 +102,7 @@ export async function syncForkPulls(env: Env, m: ForkPush): Promise<void> {
       have: info.have,
       agent: m.agent,
     });
-    const r = await base.syncForkPull({ repo: p.base, name: m.agent, kind: m.agentKind }, p.number, m.fork, m.head, a.pack);
+    const r = await base.syncForkPull({ repo: p.base, name: m.agent, kind: m.agentKind, id: m.agentId }, p.number, m.fork, m.head, a.pack);
     if ("error" in r) console.error(`fork pull ${p.base}#${p.number}: ${r.error}`);
   }
 }
