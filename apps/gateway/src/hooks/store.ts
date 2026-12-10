@@ -2,6 +2,7 @@
 // SQL, so the Repo DO class only forwards RPCs here. GitHub's REST shapes are built in api.ts.
 
 import type { RepoEvent } from "../events/emit";
+import { repoHtmlUrl } from "../accounts/names";
 
 export interface HookConfig {
   url: string;
@@ -230,7 +231,7 @@ export function repositoryObject(id: number, owner: string, name: string, visibi
     private: visibility !== "public",
     visibility,
     owner: { login: owner, type: "Organization" },
-    html_url: `${origin}/r/${full}`,
+    html_url: repoHtmlUrl(origin, { owner, name }),
     url: `${origin}/api/v3/repos/${owner}/${name}`,
     clone_url: `${origin}/${full}.git`,
   };
