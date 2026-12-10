@@ -114,6 +114,8 @@ const COLUMNS = [
   "ALTER TABLE comments ADD COLUMN in_reply_to INTEGER",
   "ALTER TABLE comments ADD COLUMN pull_review INTEGER",
   "ALTER TABLE comments ADD COLUMN updated_at INTEGER",
+  // GitHub's diff_hunk, computed by the engine when the comment is made (collab-engine).
+  "ALTER TABLE comments ADD COLUMN diff_hunk TEXT",
   // Pull request reviews. `verdict` stays approve|reject for the reviews API, plus comment.
   "ALTER TABLE verdicts ADD COLUMN state TEXT",
   "ALTER TABLE verdicts ADD COLUMN commit_id TEXT",

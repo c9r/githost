@@ -183,7 +183,7 @@ Every repository endpoint and git itself ask one function, `can(subject, repo, a
 ### `GET /api/repos/:repo/log?limit=50&before=<seq>`
 The attributed ref-update log, newest first:
 `[{"seq", "agent", "kind": "agent"|"human"|"admin", "ref", "old", "new", "at",
-"reason": "push"|"merge"|"review"}]`. `agent` is the authenticated principal that made the
+"reason": "push"|"merge"|"review"|"suggestion"}]`. `agent` is the authenticated principal that made the
 update (for merges, the approver who merged), whatever the commits claim. Page with
 `before=<smallest seq seen>`.
 
@@ -455,13 +455,19 @@ Both branches must exist and differ; one open pull request per (head, base) (422
 **Pull**: GitHub's pull request: `{"id", "number", "state", "locked", "title", "body",
 "user", "labels", "milestone", "assignees", "requested_reviewers", "head": {"label", "ref",
 "sha", "user", "repo"}, "base": {…, "sha": target tip when last updated}, "draft", "merged",
-"mergeable", "rebaseable", "mergeable_state": "clean"|"dirty"|"draft"|"unknown",
+"mergeable", "rebaseable", "mergeable_state": "clean"|"dirty"|"blocked"|"draft"|"unknown",
 "merged_at", "merged_by", "merge_commit_sha", "comments", "review_comments", "commits",
 "additions", "deletions", "changed_files", "created_at", "updated_at", "closed_at", …}`
 plus ours: `"review_state"` (the review state above), `"revision"`, `"source"`
 (`refs/reviews/<n>`), `"topic"`, `"merge_method"`, `"conflicts"`, `"waiting_on"` (as
-`waitingOn` above). This endpoint computes mergeability and size now (three engine calls);
-lists show what was last computed (`null` / `"unknown"` until then).
+`waitingOn` above), and `"mergeability"`: per merge method, `{"merge"|"squash"|"rebase":
+{"state": "up-to-date"|"fast-forward"|"clean"|"conflict", "conflicts": [path],
+"conflictCommit"?: oid}}` (a rebase can conflict where a merge doesn't; `conflictCommit` is the
+head commit whose replay conflicted). `mergeable` is GitHub's (the merge method applies
+cleanly), `rebaseable` the same for rebase; `mergeable_state` is `dirty` on conflict,
+`blocked` while a protected base still needs an approval of this head, else `clean`. This
+endpoint computes mergeability and size now (three engine calls, one dry run for all three
+methods); lists show what was last computed (`null` / `"unknown"` until then).
 
 #### `PATCH /api/repos/:repo/pulls/:number`
 `{"title"?, "body"?, "state"?: "open"|"closed", "base"?: branch}` (the author, or triage).
@@ -504,10 +510,26 @@ Review comments on lines: `{"body", "path", "line", "side"?: "LEFT"|"RIGHT", "st
 "start_side"?, "commit_id"?, "subject_type"?: "line"|"file", "in_reply_to"?}` → `201
 comment`: `{"id", "pull_request_review_id", "path", "line", "side", "start_line",
 "start_side", "original_line", "original_start_line", "commit_id", "original_commit_id",
-"in_reply_to_id"?, "user", "body", "subject_type", "created_at", "updated_at",
+"in_reply_to_id"?, "user", "body", "subject_type", "diff_hunk", "created_at", "updated_at",
 "reactions", …}`. `commit_id` must be one of the pull request's heads (default: the
 current one). A reply takes its thread's anchor; replying to a reply joins the thread's first
-comment.
+comment. `diff_hunk` is GitHub's: the pull request's diff (from the merge base of the base
+branch's tip at the current revision) from the `@@` header of the hunk holding the line through
+that line, computed when the comment is made; replies share their thread's; `""` for file
+comments and lines outside the diff.
+
+#### `POST /api/repos/:repo/pulls/:number/suggestions` (githost)
+`{"comments": [review comment id], "commit_message"?}` (1 to 100) → `201 {"sha", "applied":
+[id], "revision"}`. Applies each comment's ```` ```suggestion ```` block (its lines replace the
+comment's `start_line`..`line` on the RIGHT side; an empty block deletes them) as **one commit**
+on the head: author and committer the applier, a `Co-authored-by:` trailer per suggester; the
+default message is "Apply suggestion(s) from code review". A branch pull request's head branch
+moves by compare-and-swap, attributed to the applier (reason `suggestion`); a `refs/for` pull
+request gets a new revision. Either way earlier approvals are dismissed (re-review). Who may: for
+a branch pull request, anyone who may push the head branch; for a `refs/for` one, its author or a
+reviewer of its base. 422 if a comment has no suggestion block, isn't on a line, or is on the
+LEFT side; 409 if the commented lines changed since (the suggestion is outdated) or the head
+moved meanwhile. GitHub applies suggestions only in its UI; this is the API for it.
 
 #### `GET /api/repos/:repo/pulls/comments` and `GET|PATCH|DELETE /api/repos/:repo/pulls/comments/:id`
 Every review comment in the repository; one; edit or delete (its author, or triage).
@@ -560,6 +582,7 @@ Every `GET` works with only the `githost_session` cookie, so browsers can load t
 | `review.commented` | `review`, `comment`, `body`, `path`, `line` |
 | `review.verdict` | `review`, `verdict`, `body` |
 | `review.merged` | `review`, `mergedOid`, `method`, `target` |
+| `review.suggestions_applied` | `review`, `comments`, `head` |
 | `issues`, `pull_request`, `issue_comment`, `pull_request_review`, `pull_request_review_comment`, `label`, `milestone`, `reaction` | `action`, `number`, `title`, `pull`, `notify`, and per action (see "Issues and pull requests") |
 
 | `release.created` / `release.published` / `release.updated` | `release`, `tag`, `name`, `draft`, `prerelease` |

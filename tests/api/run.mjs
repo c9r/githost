@@ -11,6 +11,7 @@ import { createInterface } from "node:readline";
 import { startFakeRunner } from "./fake-runner.mjs";
 import { ciChecks } from "./ci.mjs";
 import { collab } from "./collab.mjs";
+import { pullsEngine } from "./pulls-engine.mjs";
 
 const PORT = Number(process.env.PORT || 8790);
 const TOKEN = process.env.ACCEPTANCE_TOKEN || "api-test-token";
@@ -449,10 +450,16 @@ async function main() {
 
   await ciChecks({ BASE, call, ok, check, expect, eq, git, sh, remote, basic, bearer, tmp, mk, runner, R });
   runner.close();
-  await collab({ check, ok, call, git, sh, expect, eq, bearer, basic, remote, mk, R, tmp }).catch((e) => {
+  const t = { check, ok, call, git, sh, expect, eq, bearer, basic, remote, mk, R, tmp };
+  const collabRepo = await collab(t).catch((e) => {
     failures++;
     console.log(`FAIL collab setup: ${e.message}`);
   });
+  if (collabRepo)
+    await pullsEngine(t, collabRepo).catch((e) => {
+      failures++;
+      console.log(`FAIL pulls engine setup: ${e.message}`);
+    });
   const helpers = { check, expect, eq, ok, call, git, sh, tmp, mk, bearer, basic, remote, BASE, R };
   await (await import("./releases.mjs")).run(helpers);
   await (await import("./forks.mjs")).run(helpers);

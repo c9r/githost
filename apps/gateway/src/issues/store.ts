@@ -100,10 +100,11 @@ export type CommentRow = {
   inReplyTo: number | null;
   pullReview: number | null;
   revision: number;
+  diffHunk: string | null;
 };
 export const COMMENT_COLS = `id, review AS issue, author, author_kind AS authorKind, body, at, updated_at AS updatedAt, path, line, side,
   start_line AS startLine, start_side AS startSide, commit_id AS commitId, original_commit_id AS originalCommitId,
-  original_line AS originalLine, original_start_line AS originalStartLine, in_reply_to AS inReplyTo, pull_review AS pullReview, revision`;
+  original_line AS originalLine, original_start_line AS originalStartLine, in_reply_to AS inReplyTo, pull_review AS pullReview, revision, diff_hunk AS diffHunk`;
 export type CommentData = CommentRow & { reactions: ReactionCounts };
 
 /** `data` is JSON text (RPC can't carry `unknown`). */
