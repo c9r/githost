@@ -209,6 +209,9 @@ export class Index extends DurableObject<Env> {
       this.sql.exec(`UPDATE repos SET owner = ${OWNER_OF("repo")}`);
     }
     this.sql.exec("CREATE INDEX IF NOT EXISTS repos_owner ON repos(owner, repo)");
+    // Added after the first index: the highest event seq applied per repository (notify waits on it).
+    if (!this.sql.exec("SELECT 1 FROM pragma_table_info('repos') WHERE name = 'seen_seq'").toArray().length)
+      this.sql.exec("ALTER TABLE repos ADD COLUMN seen_seq INTEGER NOT NULL DEFAULT 0");
     // Added after the first index: the seq of the repository's last `repository deleted`.
     if (!this.sql.exec("SELECT 1 FROM pragma_table_info('repos') WHERE name = 'gone_seq'").toArray().length)
       this.sql.exec("ALTER TABLE repos ADD COLUMN gone_seq INTEGER NOT NULL DEFAULT 0");
@@ -360,6 +363,7 @@ export class Index extends DurableObject<Env> {
     const p = ev.payload as Record<string, unknown>;
     const at = Date.parse(ev.at);
     this.ensureRepo(repo);
+    this.sql.exec("UPDATE repos SET seen_seq = MAX(seen_seq, ?) WHERE repo = ?", ev.seq, repo);
     // Events from before a deletion change nothing the deletion cleared (they still enter the feed).
     const stale = ev.seq <= this.goneSeq(repo);
     if (stale) {
@@ -464,11 +468,22 @@ export class Index extends DurableObject<Env> {
 
   /**
    * Readers of `repo` among `logins` (the notify consumer drops the rest): whoever can() lets
-   * read it, by any path, and site admins; a public repository's participants all read it.
+   * read it, by any path, and site admins; a public repository's participants all read it. With
+   * `seq` (the notifying event's), a repository whose earlier events the Index hasn't applied
+   * yet is listed in `behind` instead.
    */
-  readersOf(items: { repo: string; logins: string[] }[]): Record<string, string[]> {
-    const out: Record<string, string[]> = {};
+  readersOf(items: { repo: string; logins: string[]; seq?: number }[]): Record<string, string[]> & { behind?: string[] } {
+    const out: Record<string, string[]> & { behind?: string[] } = {};
     for (const it of items.slice(0, 100)) {
+      // The Index hasn't applied the events before this one yet (a grant may be among them): the
+      // caller retries rather than drop recipients it can't vouch for yet.
+      if (it.seq !== undefined) {
+        const seen = this.sql.exec<{ s: number }>("SELECT seen_seq AS s FROM repos WHERE repo = ?", it.repo).toArray()[0]?.s ?? 0;
+        if (seen < it.seq - 1) {
+          (out.behind ??= []).push(it.repo);
+          continue;
+        }
+      }
       const pub = this.sql.exec<{ v: string }>("SELECT visibility AS v FROM repos WHERE repo = ?", it.repo).toArray()[0]?.v === "public";
       const logins = it.logins.slice(0, 500);
       if (pub) {
