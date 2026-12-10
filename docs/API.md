@@ -767,6 +767,16 @@ read (the timeline event's actor is then `admin`; lists show it from then on), a
 branch stops following a deleted base at its next push.
 Opening one costs at most 13 subrequests; a re-sync, one queue invocation of at most 13.
 
+**`author_association`** (on the pull and its `pull_request` event payloads' `pull_request`) is
+GitHub's, **as of when the pull request opened**, and is **for display and payloads only**:
+`OWNER` (the repository's owner), `COLLABORATOR` (a direct grant of write or more), `MEMBER`
+(write or more from anywhere else: the org's base role or ownership, a team, a Bot's owner, a
+site admin), `CONTRIBUTOR` (none of those, with a pull request merged here before), else `NONE`.
+Unlike GitHub, an org member who can only read is `NONE`. It is never updated: a later grant or
+revocation doesn't change it, reopening included. Anything that decides on trust (CI holding a
+fork's run for approval, say) must check the author's access live at the time of use (`can()`,
+one Repo DO call), never this field. Pull requests opened before it was kept read `COLLABORATOR`.
+
 #### `GET /api/repos/:repo/pulls/:number`
 **Pull**: GitHub's pull request: `{"id", "number", "state", "locked", "title", "body",
 "user", "labels", "milestone", "assignees", "requested_reviewers", "head": {"label", "ref",
