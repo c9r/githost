@@ -2,7 +2,7 @@
 import { SELF, createExecutionContext, createMessageBatch, env, getQueueResult } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import worker from "../src/index";
-import { repoStub } from "../src/env";
+import { indexStub, repoStub } from "../src/env";
 import type { Env } from "../src/env";
 import type { QueueBody, RepoEvent } from "../src/events/emit";
 import { fitting, ROUTES, router } from "../src/events/queue";
@@ -171,6 +171,34 @@ describe("queues", () => {
     const { indexConsumer } = await import("../src/events/queue");
     await indexConsumer(fakeBatch("githost-index", ms), env as unknown as Env);
     expect(ms.filter((m) => m.retried).length).toBe(4);
+  });
+});
+
+describe("index: repository deleted", () => {
+  const ev = (seq: number, type: string, action: string | null, payload: Record<string, unknown>, visibility = "private") =>
+    ({
+      seq, id: `9:${seq}`, repo: { id: 9, full_name: "acme/gone", visibility }, type, action,
+      actor: { id: 0, login: "o", type: "User" }, at: new Date().toISOString(), payload,
+    }) as unknown as QueueBody;
+  const state = (v: number) => ({ type: "githost.state", v, repo: { id: 9, full_name: "acme/gone", visibility: "private" }, summary: { head: "main", refs: 1, updatedAt: 1, lastPush: null, openReviews: 0 }, reviews: [] }) as unknown as QueueBody;
+  const names = async (login: string) => ((await indexStub(env as unknown as Env).repoPage({ name: login, admin: false }, "", 100)) as { name: string }[]).map((r) => r.name);
+
+  it("drops the handle's access and summary, ignores late grants, and a recreated repository starts afresh", async () => {
+    const ix = indexStub(env as unknown as Env);
+    await ix.ingest([ev(1, "repository", "created", { collaborators: [{ login: "ann", role: "admin", refs: null }] }), ev(2, "member", "added", { member: { login: "bob" }, role: "write" }), state(3)]);
+    expect(await names("bob")).toContain("acme/gone");
+    await ix.ingest([ev(5, "repository", "deleted", {})]);
+    expect(await names("ann")).not.toContain("acme/gone");
+    expect(await names("bob")).not.toContain("acme/gone");
+    expect(await ix.readersOf([{ repo: "acme/gone", logins: ["ann", "bob"] }])).toEqual({ "acme/gone": [] });
+    // Late and redelivered events from before the deletion grant nothing.
+    await ix.ingest([ev(4, "member", "added", { member: { login: "cat" }, role: "write" }), ev(1, "repository", "created", { collaborators: [{ login: "ann", role: "admin", refs: null }] })]);
+    expect(await names("cat")).not.toContain("acme/gone");
+    expect(await names("ann")).not.toContain("acme/gone");
+    // Recreated under the same name: seq continues (the wiped marker), state versions start over.
+    await ix.ingest([ev(6, "repository", "created", { collaborators: [{ login: "dan", role: "admin", refs: null }] }), state(1)]);
+    expect(await names("dan")).toContain("acme/gone");
+    expect(await names("bob")).not.toContain("acme/gone");
   });
 });
 
