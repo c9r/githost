@@ -10,6 +10,8 @@
 //   plus a check run an agent posted itself (license-scan) and two commit statuses on main.
 //
 // Returns ids for the shot list: { runs: {ok, failed, cancelled, live}, jobs: {failed, live, ok} }.
+// Each part is a step: one that can't succeed warns on stderr and the rest go on (its ids are
+// left out, and ui-shots skips the shots that need them): a seed step never aborts the shoot.
 
 const iso = (ms) => new Date(ms).toISOString();
 
@@ -43,11 +45,31 @@ export async function seedCi({ base, admin, human, runner }) {
   const main = sha("refs/heads/main");
   const branch = sha("refs/heads/agents/builder-7/reverse");
 
+  /** A seed step: on failure, warn and return null so the rest of the seed goes on. */
+  async function step(what, fn) {
+    try {
+      return await fn();
+    } catch (e) {
+      console.warn(`seed-ci: warning: ${what} skipped: ${e.message}`);
+      return null;
+    }
+  }
+  /** The first dispatch after index `from` the runner has received that `match`es (waits up to 10 s). */
+  async function dispatched(from, match, what) {
+    for (const t = Date.now(); Date.now() - t < 10_000; await new Promise((r) => setTimeout(r, 50))) {
+      const d = runner.dispatches.slice(from).find(match);
+      if (d) return d;
+    }
+    throw new Error(`no dispatch for ${what} within 10 s`);
+  }
+
   /** Dispatch `workflow` as the human (the fake runner records it), then register the run. */
   async function run(workflow, name, ref, jobs, m, event = "workflow_dispatch") {
     await clock(m);
+    const from = runner.dispatches.length;
     await req("POST", `${V3}/actions/workflows/${workflow}/dispatches`, { headers: bearer(human.token), body: { ref } });
-    const d = runner.dispatches.at(-1);
+    // Pushes dispatch too (through the events queue, at any moment): pick this one by kind.
+    const d = await dispatched(from, (x) => x.event === "workflow_dispatch" && x.workflow === `.github/workflows/${workflow}` && !x.rerun, workflow);
     return internal("POST", "/internal/ci/runs", {
       dispatchId: d.dispatchId, repo: d.repo, workflowPath: `.github/workflows/${workflow}`, workflowName: name, sha: d.sha, ref: d.ref, event, actor: d.actor, jobs,
     });
@@ -120,59 +142,82 @@ export async function seedCi({ base, admin, human, runner }) {
   ];
 
   // CI #1 on main: success.
-  const ok = await run("ci.yml", "CI", "main", CI_JOBS, 26 * 60);
-  await finish(ok.jobIds.lint, story("lint", [checkout, install, { name: "Lint", run: "pnpm lint", lines: ["Checked 41 files in 380ms. No fixes applied."], secs: 2 }], 26 * 60 - 1), "success");
-  await finish(ok.jobIds.build, story("build", [checkout, install, { name: "Build", run: "pnpm build", lines: ["▲ [wrangler] Total Upload: 48.21 KiB / gzip: 11.02 KiB", "Build complete."], secs: 6 }], 26 * 60 - 1), "success");
-  await finish(ok.jobIds.test, story("test", [checkout, install, { name: "Test", run: "pnpm test", lines: testsOk, secs: 9 }], 26 * 60 - 2), "success");
-  await finish(ok.jobIds.package, story("package", [checkout, { name: "Package", run: "pnpm pack --pack-destination dist", lines: ["atlas-0.1.0.tgz"], secs: 2 }], 26 * 60 - 3), "success");
+  const ok = await step("CI #1 (success)", async () => {
+    const r = await run("ci.yml", "CI", "main", CI_JOBS, 26 * 60);
+    await finish(r.jobIds.lint, story("lint", [checkout, install, { name: "Lint", run: "pnpm lint", lines: ["Checked 41 files in 380ms. No fixes applied."], secs: 2 }], 26 * 60 - 1), "success");
+    await finish(r.jobIds.build, story("build", [checkout, install, { name: "Build", run: "pnpm build", lines: ["▲ [wrangler] Total Upload: 48.21 KiB / gzip: 11.02 KiB", "Build complete."], secs: 6 }], 26 * 60 - 1), "success");
+    await finish(r.jobIds.test, story("test", [checkout, install, { name: "Test", run: "pnpm test", lines: testsOk, secs: 9 }], 26 * 60 - 2), "success");
+    await finish(r.jobIds.package, story("package", [checkout, { name: "Package", run: "pnpm pack --pack-destination dist", lines: ["atlas-0.1.0.tgz"], secs: 2 }], 26 * 60 - 3), "success");
+    return r;
+  });
 
   // CI #2 on the reverse-geocoding branch: test fails, package is skipped; re-run failed, fails again.
-  const bad = await run("ci.yml", "CI", "agents/builder-7/reverse", CI_JOBS, 3 * 60, "push");
   const failRun = async (reg, m) => {
     await finish(reg.jobIds.lint, story("lint", [checkout, install, { name: "Lint", run: "pnpm lint", lines: ["Checked 42 files in 401ms. No fixes applied."], secs: 2 }], m), "success");
     await finish(reg.jobIds.build, story("build", [checkout, install, { name: "Build", run: "pnpm build", lines: ["Build complete."], secs: 5 }], m), "success");
     await finish(reg.jobIds.test, story("test", [checkout, install, { name: "Test", run: "pnpm test", lines: testsBad, secs: 7, conclusion: "failure" }, { name: "Upload coverage", run: "pnpm coverage:upload", conclusion: "skipped" }], m - 1), "failure");
     await internal("POST", J(reg.jobIds.package), { status: "completed", conclusion: "skipped", completedAt: iso(at(m - 2)), steps: [] });
   };
-  await failRun(bad, 3 * 60 - 1);
-  await clock(2 * 60);
-  await req("POST", `${V3}/actions/runs/${bad.runId}/rerun-failed-jobs`, { headers: bearer(human.token) });
-  const rd = runner.dispatches.at(-1);
-  const bad2 = await internal("POST", "/internal/ci/runs", {
-    dispatchId: rd.dispatchId, repo: rd.repo, workflowPath: ".github/workflows/ci.yml", workflowName: "CI", sha: rd.sha, ref: rd.ref, event: rd.event, actor: rd.actor, runId: bad.runId, jobs: CI_JOBS,
+  const bad = await step("CI #2 (failure)", async () => {
+    const r = await run("ci.yml", "CI", "agents/builder-7/reverse", CI_JOBS, 3 * 60, "push");
+    await failRun(r, 3 * 60 - 1);
+    return r;
   });
-  await finish(bad2.jobIds.test, story("test", [checkout, install, { name: "Test", run: "pnpm test", lines: testsBad, secs: 7, conclusion: "failure" }, { name: "Upload coverage", run: "pnpm coverage:upload", conclusion: "skipped" }], 2 * 60 - 1), "failure");
-  await internal("POST", J(bad2.jobIds.package), { status: "completed", conclusion: "skipped", completedAt: iso(at(2 * 60 - 2)), steps: [] });
+  const bad2 = bad && await step("CI #2's re-run of failed jobs", async () => {
+    // Only a run that has finished failing can re-run its failed jobs: wait for its conclusion.
+    let c = null;
+    for (const t = Date.now(); Date.now() - t < 10_000 && c !== "failure"; await new Promise((r) => setTimeout(r, 100)))
+      c = (await req("GET", `${V3}/actions/runs/${bad.runId}`, { headers: bearer(human.token) })).conclusion;
+    if (c !== "failure") throw new Error(`run ${bad.runId} concluded ${c}, not failure`);
+    await clock(2 * 60);
+    const from = runner.dispatches.length;
+    await req("POST", `${V3}/actions/runs/${bad.runId}/rerun-failed-jobs`, { headers: bearer(human.token) });
+    const rd = await dispatched(from, (x) => x.rerun?.runId === bad.runId, "the re-run");
+    const r = await internal("POST", "/internal/ci/runs", {
+      dispatchId: rd.dispatchId, repo: rd.repo, workflowPath: ".github/workflows/ci.yml", workflowName: "CI", sha: rd.sha, ref: rd.ref, event: rd.event, actor: rd.actor, runId: bad.runId, jobs: CI_JOBS,
+    });
+    await finish(r.jobIds.test, story("test", [checkout, install, { name: "Test", run: "pnpm test", lines: testsBad, secs: 7, conclusion: "failure" }, { name: "Upload coverage", run: "pnpm coverage:upload", conclusion: "skipped" }], 2 * 60 - 1), "failure");
+    await internal("POST", J(r.jobIds.package), { status: "completed", conclusion: "skipped", completedAt: iso(at(2 * 60 - 2)), steps: [] });
+    return r;
+  });
 
   // Docs #1 on main: cancelled while building the site.
-  const docs = await run("docs.yml", "Docs", "main", [{ key: "site", name: "Build the docs site", needs: [] }], 70);
-  await internal("POST", J(docs.jobIds.site), { status: "in_progress", startedAt: iso(at(70)), steps: [{ number: 1, name: "Build", status: "in_progress", startedAt: iso(at(70)) }] });
-  await req("POST", `${V3}/actions/runs/${docs.runId}/cancel`, { headers: bearer(human.token) });
-  const site = story("Build the docs site", [{ name: "Build", run: "pnpm docs:build", lines: ["Rendering 14 pages…", "##[warning]docs/api.md: heading levels skip from h1 to h3"], secs: 20, conclusion: "cancelled" }], 70);
-  await internal("PUT", L(docs.jobIds.site), undefined, `${site.text}${iso(site.end)} ##[error]The run was cancelled.\n`);
-  await internal("POST", J(docs.jobIds.site), { status: "completed", conclusion: "cancelled", completedAt: iso(site.end), steps: site.steps });
+  const docs = await step("Docs #1 (cancelled)", async () => {
+    const r = await run("docs.yml", "Docs", "main", [{ key: "site", name: "Build the docs site", needs: [] }], 70);
+    await internal("POST", J(r.jobIds.site), { status: "in_progress", startedAt: iso(at(70)), steps: [{ number: 1, name: "Build", status: "in_progress", startedAt: iso(at(70)) }] });
+    await req("POST", `${V3}/actions/runs/${r.runId}/cancel`, { headers: bearer(human.token) });
+    const site = story("Build the docs site", [{ name: "Build", run: "pnpm docs:build", lines: ["Rendering 14 pages…", "##[warning]docs/api.md: heading levels skip from h1 to h3"], secs: 20, conclusion: "cancelled" }], 70);
+    await internal("PUT", L(r.jobIds.site), undefined, `${site.text}${iso(site.end)} ##[error]The run was cancelled.\n`);
+    await internal("POST", J(r.jobIds.site), { status: "completed", conclusion: "cancelled", completedAt: iso(site.end), steps: site.steps });
+    return r;
+  });
 
   // An agent's own check run, and statuses, on main's head.
-  const scanner = await req("POST", "/api/principals", { headers: bearer(admin), body: { name: "license-scanner", kind: "agent" } });
-  await req("PUT", "/api/repos/atlas/grants/license-scanner", { headers: bearer(admin), body: { role: "writer" } });
-  await clock(40);
-  await req("POST", `${V3}/check-runs`, { headers: bearer(scanner.token), body: { name: "license-scan", head_sha: main, status: "completed", conclusion: "neutral", output: { title: "2 packages without a declared license", summary: "left-pad-ish@0.0.1, tiny-geo@2.1.0" } } });
-  await req("POST", `${V3}/statuses/${main}`, { headers: bearer(scanner.token), body: { state: "success", context: "deploy/preview", description: "Preview deployed", target_url: `${base}/r/atlas` } });
-  await req("POST", `${V3}/statuses/${branch}`, { headers: bearer(scanner.token), body: { state: "pending", context: "review/agents", description: "Waiting for a second agent's review" } });
+  await step("the license-scanner's check run and statuses", async () => {
+    const scanner = await req("POST", "/api/principals", { headers: bearer(admin), body: { name: "license-scanner", kind: "agent" } });
+    await req("PUT", "/api/repos/atlas/grants/license-scanner", { headers: bearer(admin), body: { role: "writer" } });
+    await clock(40);
+    await req("POST", `${V3}/check-runs`, { headers: bearer(scanner.token), body: { name: "license-scan", head_sha: main, status: "completed", conclusion: "neutral", output: { title: "2 packages without a declared license", summary: "left-pad-ish@0.0.1, tiny-geo@2.1.0" } } });
+    await req("POST", `${V3}/statuses/${main}`, { headers: bearer(scanner.token), body: { state: "success", context: "deploy/preview", description: "Preview deployed", target_url: `${base}/r/atlas` } });
+    await req("POST", `${V3}/statuses/${branch}`, { headers: bearer(scanner.token), body: { state: "pending", context: "review/agents", description: "Waiting for a second agent's review" } });
+  });
 
   // CI #3 on main: running now; test is mid-way, its log only in live parts.
-  const live = await run("ci.yml", "CI", "main", CI_JOBS, 4);
-  await finish(live.jobIds.lint, story("lint", [checkout, install, { name: "Lint", run: "pnpm lint", lines: ["Checked 44 files in 392ms. No fixes applied."], secs: 2 }], 4), "success");
-  await finish(live.jobIds.build, story("build", [checkout, install, { name: "Build", run: "pnpm build", lines: ["Build complete."], secs: 5 }], 4), "success");
-  const t = story("test", [checkout, install, { name: "Test", run: "pnpm test", lines: testsOk.slice(0, 3), running: true }], 2);
-  await internal("POST", J(live.jobIds.test), { status: "in_progress", startedAt: iso(t.start), steps: t.steps });
-  const half = t.text.split("\n");
-  await internal("POST", L(live.jobIds.test, 0), undefined, `${half.slice(0, 9).join("\n")}\n`);
-  await internal("POST", L(live.jobIds.test, 1), undefined, `${half.slice(9, -1).join("\n")}\n`);
+  const live = await step("CI #3 (in progress)", async () => {
+    const r = await run("ci.yml", "CI", "main", CI_JOBS, 4);
+    await finish(r.jobIds.lint, story("lint", [checkout, install, { name: "Lint", run: "pnpm lint", lines: ["Checked 44 files in 392ms. No fixes applied."], secs: 2 }], 4), "success");
+    await finish(r.jobIds.build, story("build", [checkout, install, { name: "Build", run: "pnpm build", lines: ["Build complete."], secs: 5 }], 4), "success");
+    const t = story("test", [checkout, install, { name: "Test", run: "pnpm test", lines: testsOk.slice(0, 3), running: true }], 2);
+    await internal("POST", J(r.jobIds.test), { status: "in_progress", startedAt: iso(t.start), steps: t.steps });
+    const half = t.text.split("\n");
+    await internal("POST", L(r.jobIds.test, 0), undefined, `${half.slice(0, 9).join("\n")}\n`);
+    await internal("POST", L(r.jobIds.test, 1), undefined, `${half.slice(9, -1).join("\n")}\n`);
+    return r;
+  });
   await clock(null);
   return {
-    runs: { ok: ok.runId, failed: bad.runId, cancelled: docs.runId, live: live.runId },
-    jobs: { ok: ok.jobIds.test, failed: bad2.jobIds.test, live: live.jobIds.test, cancelled: docs.jobIds.site },
+    runs: { ok: ok?.runId, failed: bad?.runId, cancelled: docs?.runId, live: live?.runId },
+    jobs: { ok: ok?.jobIds.test, failed: bad2?.jobIds.test, live: live?.jobIds.test, cancelled: docs?.jobIds.site },
     main,
   };
 }
