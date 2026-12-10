@@ -4,11 +4,12 @@
 //
 // Environment: PORT (default 8787), ACCEPTANCE_TOKEN (admin bearer token),
 // GITHOST_STATE_DIR (default: a fresh temporary directory per run), GITHOST_DEV_CLOCK=1 (demo
-// seeding only: enables PUT /api/dev/clock, apps/gateway/src/devclock.ts; off otherwise).
+// seeding only: enables PUT /api/dev/clock, apps/gateway/src/devclock.ts; off otherwise),
+// GITHOST_PREBUILT=<dir> (build nothing; see below).
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { createServer } from "node:net";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
@@ -184,16 +185,35 @@ function startNative(name, bin, addr, data, { critical }) {
 
 const t0 = performance.now();
 const since = () => `${((performance.now() - t0) / 1000).toFixed(1)}s`;
-log(`building (state in ${state})`);
-// Build the native services and the Workers in parallel; start each piece as soon as its build is
-// done. "ready" waits for the engine and the gateway, never for the runner.
-const unlock = await lock();
-const built = {};
-const binary = Object.fromEntries(["githost-engine", "githost-runner"].map((n) => [n, new Promise((r) => (built[n] = r))]));
-const native = buildNative({ onBinary: (name, path) => built[name](path) });
-const workers = all([buildWasm(), buildWeb()]);
-// The lock is held until every build ends, which for the runner can be after "ready".
-all([native, workers]).catch(() => {}).finally(unlock);
+// GITHOST_PREBUILT=<dir>: build nothing. The engine and runner are <dir>/githost-engine and
+// <dir>/githost-runner, and the Workers are used as last built (apps/gateway/build/wire.wasm,
+// apps/web/dist). scripts/gate.mjs builds once and starts every suite's serves this way, so
+// parallel serves in one checkout neither queue on the build lock nor rebuild what another reads.
+const prebuilt = process.env.GITHOST_PREBUILT;
+let binary, native, workers;
+if (prebuilt) {
+  log(`prebuilt: binaries from ${prebuilt}, Workers as built (state in ${state})`);
+  const need = [join(prebuilt, "githost-engine"), join(root, "apps/gateway/build/wire.wasm"), join(root, "apps/web/dist/server/wrangler.json")];
+  const missing = need.filter((p) => !existsSync(p));
+  if (missing.length) {
+    log(`GITHOST_PREBUILT is set but ${missing.join(", ")} is missing: build first (node scripts/build.mjs)`);
+    await shutdown(1);
+  }
+  binary = Object.fromEntries(["githost-engine", "githost-runner"].map((n) => [n, Promise.resolve(join(prebuilt, n))]));
+  native = new Promise(() => {}); // never settles: there is no build to fail
+  workers = Promise.resolve();
+} else {
+  log(`building (state in ${state})`);
+  // Build the native services and the Workers in parallel; start each piece as soon as its build is
+  // done. "ready" waits for the engine and the gateway, never for the runner.
+  const unlock = await lock();
+  const built = {};
+  binary = Object.fromEntries(["githost-engine", "githost-runner"].map((n) => [n, new Promise((r) => (built[n] = r))]));
+  native = buildNative({ onBinary: (name, path) => built[name](path) });
+  workers = all([buildWasm(), buildWeb()]);
+  // The lock is held until every build ends, which for the runner can be after "ready".
+  all([native, workers]).catch(() => {}).finally(unlock);
+}
 // A binary, or the native build's failure if that comes first. Once the engine is built, a
 // failure is the runner's alone.
 const nativeBinary = (name) =>
