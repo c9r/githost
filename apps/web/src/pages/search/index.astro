@@ -47,7 +47,7 @@ const local = (href: string) => {
 <Layout title={q ? `${q} · Code search` : "Code search"} crumbs={[{ label: "Search" }]}>
   <div class="pagehead"><h1>Code search</h1><span class="sub">the default branch of every repository you can read</span></div>
   <div class="stack-lg">
-    <form class="search-form stack" role="search" action="/search" method="get">
+    <form class="search-form stack" role="search" aria-label="Code" action="/search" method="get">
       <div class="field">
         <label for="q">Search code</label>
         <div class="search-row">
