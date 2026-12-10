@@ -10,11 +10,12 @@ import { setTeamGrant } from "../accounts/grants";
 import { ACCEPTANCE_ORG, parseRepo, slugify, validLogin, validRepoName, validTeamSlug } from "../accounts/names";
 import { setMembership } from "../accounts/orgs";
 import type { Role } from "../auth/actions";
-import { accountStub, indexStub, registry } from "../env";
+import { accountStub, indexStub, registry, repoStub } from "../env";
 import { actorOf, type EventActor } from "../events/emit";
 import type { AccountRef } from "../registry";
 import { orgShape, orgView, teamShape } from "./v3-accounts";
 import { repoShape, simpleUser } from "./shapes";
+import { descriptionOf } from "./v3-repos";
 import { ghBody, ghFail, ghJson, noContent, pageResponse, paging, type Route, type V3Ctx } from "./v3";
 
 /** The caller as the events name them. */
@@ -288,28 +289,30 @@ async function teamRepoGrant(c: V3Ctx): Promise<Response> {
 
 // ---- creating repositories ----
 
-/** The body of `POST /user/repos` and `/orgs/:org/repos`: `{name, private?, visibility?}`. */
-async function createBody(c: V3Ctx, owner: string): Promise<{ name: string; visibility: "private" | "public" }> {
+/** The body of `POST /user/repos` and `/orgs/:org/repos`: `{name, private?, visibility?, description?}`. */
+async function createBody(c: V3Ctx, owner: string): Promise<{ name: string; visibility: "private" | "public"; description: string | null }> {
   const b = await ghBody(c.req);
   const name = typeof b.name === "string" && validRepoName(b.name) ? b.name : ghFail(422, "name is missing or invalid", { errors: [{ resource: "Repository", field: "name", code: "invalid" }] });
   if (b.visibility !== undefined && b.visibility !== "public" && b.visibility !== "private") ghFail(422, "visibility must be public or private");
   const visibility = b.visibility === "public" || (b.visibility === undefined && b.private === false) ? "public" : "private";
   if (visibility === "public" && owner.toLowerCase() === ACCEPTANCE_ORG) ghFail(422, "acceptance repositories are always private");
-  return { name, visibility };
+  return { name, visibility, description: descriptionOf(b.description) || null };
 }
 
-/** Create the repository and answer it, 201. Registry 1–2, the Repo DO 1. */
-async function create(c: V3Ctx, owner: AccountInfo | AccountRef, b: { name: string; visibility: "private" | "public" }): Promise<Response> {
+/** Create the repository and answer it, 201. Registry 1–2, the Repo DO 1 (2 with a description). */
+async function create(c: V3Ctx, owner: AccountInfo | AccountRef, b: { name: string; visibility: "private" | "public"; description: string | null }): Promise<Response> {
   const r = await createRepo(c.env, owner.login, b.name, { grants: [], visibility: b.visibility });
   if (r === "exists") ghFail(422, "Repository creation failed: name already exists on this account", { errors: [{ resource: "Repository", field: "name", code: "custom", message: "name already exists on this account" }] });
   if (r === "no owner") ghFail(404, "Not Found");
   const ref = r as Exclude<typeof r, string>;
+  if (b.description) await repoStub(c.env, ref.full).editRepo({ description: b.description }, { repo: ref.handle, name: c.actor.name, kind: c.actor.kind });
   return ghJson(
     repoShape(c.origin, {
       id: ref.id,
       owner: { id: owner.id, login: ref.owner, type: owner.type === "Organization" ? "Organization" : owner.type === "Bot" ? "Bot" : "User" },
       name: ref.name,
       visibility: b.visibility,
+      description: b.description,
       defaultBranch: null,
       createdAt: Date.now(),
       role: "admin",
@@ -320,13 +323,13 @@ async function create(c: V3Ctx, owner: AccountInfo | AccountRef, b: { name: stri
   );
 }
 
-/** `POST /user/repos`: a repository the caller owns (people and agents). 3–4 calls. */
+/** `POST /user/repos`: a repository the caller owns (people and agents). 3–5 calls. */
 async function createUserRepo(c: V3Ctx): Promise<Response> {
   const me = c.auth?.account ?? ghFail(422, "the administrator token owns no repositories; use POST /orgs/:org/repos");
   return create(c, me, await createBody(c, me.login));
 }
 
-/** `POST /orgs/:org/repos` (org owners, site admins). 5 calls. */
+/** `POST /orgs/:org/repos` (org owners, site admins). 5–6 calls. */
 async function createOrgRepo(c: V3Ctx): Promise<Response> {
   const v = await orgView(c, c.params.org);
   needOwner(v);

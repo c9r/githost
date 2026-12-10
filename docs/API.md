@@ -1156,8 +1156,8 @@ are no invitations. GitHub's `admin` is our org owner.
 
 | Endpoint | Who | Answer |
 |---|---|---|
-| `POST /api/v3/user/repos` `{name, private?, visibility?}` | people and agents (not the administrator token) | 201, the repository, owned by the caller, who is its admin. Private unless `private: false` or `visibility: "public"`. A taken name: 422. |
-| `POST /api/v3/orgs/:org/repos` `{name, private?, visibility?}` | org owners and site admins | 201, the repository. Members: 403. `acceptance` repositories are always private. |
+| `POST /api/v3/user/repos` `{name, private?, visibility?, description?}` | people and agents (not the administrator token) | 201, the repository, owned by the caller, who is its admin. Private unless `private: false` or `visibility: "public"`. `description`: at most 350 characters. A taken name: 422. |
+| `POST /api/v3/orgs/:org/repos` `{name, private?, visibility?, description?}` | org owners and site admins | 201, the repository, with its `description` as for `/user/repos`. Members: 403. `acceptance` repositories are always private. |
 
 ### Repositories
 
@@ -1179,7 +1179,7 @@ The router checks each route's action with `can()` first: `metadata:read` for th
 
 | Endpoint | Needs | Answer |
 |---|---|---|
-| `PATCH /api/v3/repos/:owner/:repo` `{private?, visibility?}` | `members:admin` | the repository. Renaming and other fields: 422. `acceptance` repositories stay private. 4 subrequests. |
+| `PATCH /api/v3/repos/:owner/:repo` `{private?, visibility?, description?, default_branch?}` | `members:admin` | the repository. `description` is at most 350 characters; `""` or `null` clears it. `default_branch` must name an existing branch (422 otherwise); git's `HEAD` follows it, so new clones check it out. While the branch exists it stays the default; if it is deleted, the default falls back to `main`, `master`, then the first branch. One `repository` event, action `edited`, with GitHub's `changes`. A `name` other than the current one: 422 "rename not supported yet" (renames are being designed). Other fields: 422. `acceptance` repositories stay private. 4–6 subrequests. |
 | `DELETE /api/v3/repos/:owner/:repo` | `members:admin` | 204: the repository, its packs and its index entries go. 403 for `acceptance` repositories. 503 with `Retry-After` while its events are still being sent. |
 | `GET /api/v3/repos/:owner/:repo/collaborators` | `metadata:read` | direct collaborators, by login (at most 500), with `permissions`, `role_name` and our `ref_patterns`. 2 subrequests. |
 | `GET /api/v3/repos/:owner/:repo/collaborators/:username` | `metadata:read` | 204 if they can read the repository from any source, else 404. 3 subrequests. |
