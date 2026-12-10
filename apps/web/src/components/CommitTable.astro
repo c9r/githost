@@ -27,7 +27,7 @@ const word = (s: CommitCheckState) =>
 const look = (s: CommitCheckState) => lookOf(s.state === "pending" ? "in_progress" : s.state, "run");
 ---
 <DataTable caption={caption} class="commit-table">
-  <thead><tr><th scope="col">Commit</th><th scope="col">Message</th><th scope="col">Pushed by <span class="hint">(verified)</span></th><th scope="col">Authored</th></tr></thead>
+  <thead><tr><th scope="col">Commit</th><th scope="col">Message</th><th scope="col">Pushed by <span class="verified" title="Verified: from the ref log, recorded by the host as the push happened"><Icon name="shield-check" size={12} /><span class="sr-only">(verified from the ref log)</span></span></th><th scope="col">Authored</th></tr></thead>
   <tbody>
     {commits.map((c) => {
       const msg = subject(c.message);
