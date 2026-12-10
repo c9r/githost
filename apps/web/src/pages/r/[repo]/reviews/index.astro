@@ -11,8 +11,8 @@ const state = Astro.url.searchParams.get("state") ?? "open,approved";
 const reviews = await load(Astro, () => Astro.locals.api.reviews(name, { state: state === "all" ? undefined : state, limit: 100 }));
 if (reviews instanceof Response) return reviews;
 ---
-<Layout title={`Reviews · ${name}`} repo={{ name, tab: "pulls" }}>
-  <PageHeader title="Reviews"><Fragment slot="description">Open one with <code>git push origin HEAD:refs/for/&lt;branch&gt;</code></Fragment></PageHeader>
+<Layout title={`Pull requests · ${name}`} repo={{ name, tab: "pulls" }}>
+  <PageHeader title="Pull requests"><Fragment slot="description">Open one with <code>git push origin HEAD:refs/for/&lt;branch&gt;</code></Fragment></PageHeader>
   <StateFilter base={repoPullsPath(name)} current={state} />
   {reviews.length === 0 ? <p class="empty">No reviews in this state.</p> : <ReviewTable reviews={reviews} repo={name} caption={`${reviews.length} reviews, newest first`} />}
 </Layout>
