@@ -72,6 +72,9 @@ describe("dispatchFor", () => {
     expect(dispatchFor(push("acceptance/x", "e1"))).toEqual({ repo: "acceptance/x", event: "push", sha: B, ref: "refs/heads/main", before: A, actor: "alice" });
     expect(dispatchFor(push("acceptance/x", "e1", { ref: "refs/tags/v1", before: Z }))).toEqual({ repo: "acceptance/x", event: "push", sha: B, ref: "refs/tags/v1", before: Z, actor: "alice" });
     expect(dispatchFor(push("acceptance/x", "e1", { after: Z, deleted: true }))).toBeNull();
+    // What a job's GITHUB_TOKEN pushes or opens starts nothing (no loops), as on GitHub.
+    expect(dispatchFor({ ...push("acceptance/x", "e1"), actor: { login: "github-actions" } })).toBeNull();
+    expect(dispatchFor({ ...pr("acceptance/x", "e1", "opened"), actor: { login: "github-actions" } })).toBeNull();
     expect(dispatchFor(push("acceptance/x", "e1", { ref: "refs/reviews/3" }))).toBeNull();
   });
   it("pull_request opened, synchronize, reopened run, with pr.action; others don't", () => {

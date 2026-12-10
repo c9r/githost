@@ -151,15 +151,17 @@ fn serve(st: &Arc<Mutex<State>>, repos: &Path, mut req: tiny_http::Request) {
                 conc_answer(g, 1)
             });
             drop(s);
-            json_resp(req, json!({"runId": run_id, "runNumber": run_id, "attempt": 1, "jobIds": ids, "secrets": secrets, "cancelled": false, "concurrency": conc}));
+            json_resp(req, json!({"runId": run_id, "runNumber": run_id, "attempt": 1, "jobIds": ids, "secrets": secrets, "cancelled": false, "concurrency": conc, "serverUrl": "http://githost.test/"}));
         }
         ["internal", "ci", "jobs", _, _, id] => {
             let st2: JobStatus = serde_json::from_slice(&body).unwrap();
+            // Like the gateway: a token for a running job (the fake hands one on every report).
+            let token = (st2.status == "in_progress").then(|| format!("ghs_fake-token-for-{id}"));
             let mut s = st.lock().unwrap();
             s.statuses.push((id.parse().unwrap(), st2));
             let cancel = s.cancel_jobs;
             drop(s);
-            json_resp(req, json!({"cancel": cancel}));
+            json_resp(req, json!({"cancel": cancel, "token": token}));
         }
         ["internal", "ci", "logs", _, _, id, seq] => {
             assert!(body.len() <= 1 << 20);
@@ -881,5 +883,55 @@ fn binary_serves_the_contract() {
     child.kill().ok();
     child.wait().ok();
     let _ = fake.repos;
+    std::fs::remove_dir_all(&root).ok();
+}
+
+/// The job's GITHUB_TOKEN arrives in the gateway's in_progress reply: secrets.GITHUB_TOKEN and
+/// github.token see it, it's masked in every log byte, and the job's permissions go to the gateway.
+#[test]
+fn job_token_and_permissions() {
+    let root = tmp("token");
+    let repos = root.join("repos");
+    let fake = Fake::start(&repos);
+    let wf = r#"on: push
+permissions:
+  contents: write
+  statuses: write
+jobs:
+  use:
+    runs-on: x
+    steps:
+      - run: echo "t=${{ secrets.GITHUB_TOKEN }} g=${{ github.token }}"
+      - run: test "$T" = "${{ github.token }}" && case "$T" in ghs_*) echo "prefix-ok len=${#T}";; esac
+        env:
+          T: ${{ secrets.GITHUB_TOKEN }}
+      - run: echo "api=$GITHUB_API_URL server=$GITHUB_SERVER_URL env-token=${GITHUB_TOKEN:-unset}"
+  narrow:
+    runs-on: x
+    permissions: {}
+    steps: [{run: echo ok}]
+"#;
+    let sha = commit(&repos, "acme/tok", &[(".github/workflows/t.yml", wf)]);
+    let sh = shared(&fake, &root.join("data"));
+    dispatch::handle(&sh, push("acme/tok", &sha, None));
+    let l = fake.log("use");
+    assert_eq!(fake.conclusion("use"), "success", "{l}");
+    assert!(l.contains("t=*** g=***"), "{l}");
+    assert!(l.contains("prefix-ok len="), "{l}");
+    assert!(l.contains("api=http://githost.test/api/v3 server=http://githost.test env-token=unset"), "{l}");
+    let s = fake.state.lock().unwrap();
+    for (id, parts) in &s.parts {
+        for (_, p) in parts {
+            assert!(!String::from_utf8_lossy(p).contains("ghs_fake"), "job {id}: token in a live part");
+        }
+    }
+    for (id, w) in &s.whole {
+        assert!(!String::from_utf8_lossy(w).contains("ghs_fake"), "job {id}: token in a log");
+    }
+    let jobs = &s.runs[0]["jobs"];
+    let perms = |k: &str| jobs.as_array().unwrap().iter().find(|j| j["key"] == k).unwrap()["permissions"].clone();
+    assert_eq!(perms("use"), json!({"checks": "write", "contents": "write", "metadata": "read"}));
+    assert_eq!(perms("narrow"), json!({"metadata": "read"}));
+    drop(s);
     std::fs::remove_dir_all(&root).ok();
 }
