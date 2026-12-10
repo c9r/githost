@@ -132,6 +132,77 @@ export async function v3Checks(t) {
     expect(m.headers.get("allow")?.includes("GET"), "allow header");
   });
 
+  // Profiles and organizations, read side: an owner (uma), a member (mo) on base role read, and
+  // an outsider (olga); three org repositories and one of uma's own.
+  const uma = await ok("POST", "/api/users", { body: { login: `v3-uma-${stamp}` } });
+  const mo = await ok("POST", "/api/users", { body: { login: `v3-mo-${stamp}` } });
+  const org = `v3-org-${stamp}`;
+  const asUma = kit(uma.token);
+  const asMo = kit(mo.token);
+  const anon = kit(null);
+  await check("v3: setup an org with members, a team and repositories", async () => {
+    await ok("POST", "/api/orgs", { auth: `Bearer ${uma.token}`, body: { login: org, baseRole: "read" } });
+    await ok("PUT", `/api/orgs/${org}/members/${mo.name}`, { auth: `Bearer ${uma.token}`, body: { role: "member" } });
+    await ok("POST", `/api/orgs/${org}/teams`, { auth: `Bearer ${uma.token}`, body: { name: "Core" } });
+    for (const name of ["a1", "a2", "a3"]) await ok("POST", "/api/repos", { auth: `Bearer ${uma.token}`, body: { owner: org, name } });
+    await ok("POST", "/api/repos", { auth: `Bearer ${uma.token}`, body: { owner: uma.name, name: "own" } });
+    await ok("POST", "/api/repos", { auth: `Bearer ${uma.token}`, body: { owner: uma.name, name: "pub", visibility: "public" } });
+    // Lists read the cross-repository index, which the repositories reach through a queue.
+    await t.until(async () => (await asUma.rest.repos.listForOrg({ org })).data.length + (await asUma.rest.repos.listForUser({ username: uma.name })).data.length, (n) => n === 5, "index: v3 repos");
+  });
+
+  await check("v3: users.getByUsername for a User, a Bot (agent_owner) and an Organization", async () => {
+    const u = (await anon.rest.users.getByUsername({ username: uma.name })).data;
+    eq([u.login, u.type, u.site_admin, typeof u.id], [uma.name, "User", false, "number"], "user");
+    expect(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(u.created_at), `created_at ${u.created_at}`);
+    const b = (await asOlga.rest.users.getByUsername({ username: alice.name })).data;
+    eq([b.login, b.type, "agent_owner" in b], [alice.name, "Bot", true], "bot");
+    const o = (await anon.rest.users.getByUsername({ username: org })).data;
+    eq([o.login, o.type], [org, "Organization"], "org");
+    eq(await status(anon.rest.users.getByUsername({ username: `nobody-${stamp}` })), 404, "unknown");
+  });
+
+  await check("v3: orgs.get: anyone sees the org; members also their role and the base permission", async () => {
+    const m = (await asMo.rest.orgs.get({ org })).data;
+    eq([m.login, m.type, m.viewer_role, m.default_repository_permission], [org, "Organization", "member", "read"], "member");
+    eq((await asUma.rest.orgs.get({ org })).data.viewer_role, "owner", "owner");
+    const o = (await asOlga.rest.orgs.get({ org })).data;
+    eq([o.login, "viewer_role" in o, "default_repository_permission" in o], [org, false, false], "outsider");
+    eq((await anon.rest.orgs.get({ org })).status, 200, "anonymous");
+    eq(await status(anon.rest.orgs.get({ org: uma.name })), 404, "a user is not an org");
+  });
+
+  await check("v3: org and user repositories, paged with Link, only what the viewer reads", async () => {
+    const first = await asMo.rest.repos.listForOrg({ org, per_page: 2 });
+    eq(first.data.map((r) => r.name), ["a1", "a2"], "page 1");
+    expect(/rel="next"/.test(first.headers.link ?? "") && /after=/.test(first.headers.link), `link ${first.headers.link}`);
+    eq(first.data[0].permissions, { admin: false, maintain: false, push: false, triage: false, pull: true }, "member: base role read");
+    eq(first.data[0].full_name, `${org}/a1`, "full_name");
+    const all = await asMo.paginate(asMo.rest.repos.listForOrg, { org, per_page: 2 });
+    eq(all.map((r) => r.name), ["a1", "a2", "a3"], "paginate");
+    eq((await asUma.rest.repos.listForOrg({ org })).data[0].permissions.admin, true, "owner: admin");
+    eq((await asOlga.rest.repos.listForOrg({ org })).data, [], "outsider sees none");
+    eq((await anon.rest.repos.listForOrg({ org })).data, [], "anonymous sees none");
+    eq((await asUma.rest.repos.listForUser({ username: uma.name })).data.map((r) => [r.full_name, r.visibility]), [[`${uma.name}/own`, "private"], [`${uma.name}/pub`, "public"]], "own repos");
+    const others = (await asMo.rest.repos.listForUser({ username: uma.name })).data;
+    eq(others.map((r) => [r.name, r.permissions.pull, r.permissions.push]), [["pub", true, false]], "someone else's: the public one only");
+    eq((await anon.rest.repos.listForUser({ username: uma.name })).data.map((r) => r.name), ["pub"], "anonymous: public only");
+    eq((await asMo.rest.repos.listForUser({ username: org })).data.length, 3, "users/:org/repos");
+    const mine = (await asUma.rest.repos.listForAuthenticatedUser({ per_page: 100 })).data.map((r) => r.full_name);
+    expect(mine.includes(`${uma.name}/own`), `user/repos ${JSON.stringify(mine)}`);
+  });
+
+  await check("v3: org members (members see them all; others none) and teams (members only)", async () => {
+    const ms = (await asMo.rest.orgs.listMembers({ org })).data;
+    eq(ms.map((m) => m.login).sort(), [mo.name, uma.name].sort(), "members");
+    eq((await asMo.rest.orgs.listMembers({ org, role: "admin" })).data.map((m) => m.login), [uma.name], "role=admin");
+    eq((await asOlga.rest.orgs.listMembers({ org })).data, [], "outsider");
+    const ts = (await asMo.rest.teams.list({ org })).data;
+    eq(ts.map((t) => [t.slug, t.name]), [["core", "Core"]], "teams");
+    eq(await status(asOlga.rest.teams.list({ org })), 404, "outsider teams");
+    eq(await status(anon.rest.teams.list({ org })), 401, "anonymous teams");
+  });
+
   // gh: `gh api` with a full http:// URL (gh forces https for GH_HOST's relative paths; see
   // docs/API.md, "Using gh") and the token from GH_ENTERPRISE_TOKEN for that host.
   const gh = await findGh();
@@ -150,5 +221,12 @@ export async function v3Checks(t) {
     eq([r.code, r.stdout.trim()], [0, "true"], `push (${r.stderr.trim()})`);
     const o = await ghApi(olga.token, `${baseUrl}/repos/acceptance/${R}`);
     expect(o.code !== 0 && /Not Found \(HTTP 404\)/.test(o.stderr), `outsider: ${o.code} ${o.stderr}`);
+  });
+
+  await check("v3: gh api --paginate follows Link through an org's repositories; gh api users/<login>", async () => {
+    const r = await ghApi(mo.token, "--paginate", `${baseUrl}/orgs/${org}/repos?per_page=1`, "--jq", ".[].name");
+    eq([r.code, r.stdout.trim().split("\n")], [0, ["a1", "a2", "a3"]], `paginate (${r.stderr.trim()})`);
+    const u = await ghApi(mo.token, `${baseUrl}/users/${org}`, "--jq", ".type");
+    eq([u.code, u.stdout.trim()], [0, "Organization"], `users/<org> (${u.stderr.trim()})`);
   });
 }
