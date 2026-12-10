@@ -12,5 +12,15 @@ opt-level = 3
 debug = false
 lto = "thin"
 
+# `cargo test` builds this profile; serve builds release. Kept small on disk: line tables for
+# our own crates (backtraces keep file:line), no debug info for dependencies, no incremental
+# cache (a test run rebuilds only the crates that changed anyway).
+[profile.dev]
+debug = "line-tables-only"
+incremental = false
+
+[profile.dev.package."*"]
+debug = false
+
 [profile.release.package.githost-wire]
 opt-level = "s"
