@@ -16,8 +16,10 @@ export interface CollabCtx {
   req: Request;
   url: URL;
   params: Record<string, string>;
-  /** The repository's full name, as its Repo DO and engine know it. */
+  /** The repository's handle (`<name>` for acceptance repositories, else `owner/name`). */
   repo: string;
+  /** Its storage key (`r<id>`): engine calls and pack keys use this, never the handle. */
+  key: string;
   stub: DurableObjectStub<Repo>;
   actor: Actor;
   /** Site administrators (today: $ACCEPTANCE_TOKEN and admin humans). */
