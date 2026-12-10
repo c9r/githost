@@ -29,18 +29,18 @@ than on every commit. The full sets, every page in light and dark at desktop and
 widths with a critique of each, are in the program repository under `ui-review/<sha>/`.
 
 **Needs you**: what's waiting on a person, in order: ready to merge, awaiting a verdict,
-blocked on conflicts, and what each agent did since you last looked (githost `d2dc890`,
+blocked on conflicts, and what each agent did since you last looked (githost `0bde800`,
 light, 1440 wide).
 
 ![The "Needs you" page in light mode at 1440 wide](docs/screenshots/needs-you.light.1440.webp)
 
 **A review**: who wants to change what, the conversation, and the decision: approve,
-reject, comment to redirect the agent, merge (githost `d2dc890`, dark, 1440 wide, top of page).
+reject, comment to redirect the agent, merge (githost `0bde800`, dark, 1440 wide, top of page).
 
 ![A review page in dark mode at 1440 wide](docs/screenshots/review.dark.1440.webp)
 
 **On a phone**: the same front page at 390 wide; tables become cards so every action
-stays on screen (githost `d2dc890`, light).
+stays on screen (githost `0bde800`, light).
 
 <img src="docs/screenshots/needs-you.light.390.webp" width="300" alt="The Needs you page on a phone, 390 wide">
 
