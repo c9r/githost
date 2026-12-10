@@ -250,6 +250,39 @@ try {
       await page.screenshot({ fullPage: true });
       await ctx.close();
     }
+    // A full-page shot. Playwright's fullPage over CDP (the platform's Chrome) sometimes tiles the
+    // first window-height down the page, so: scroll a viewport at a time, shoot each, and stitch
+    // them in a canvas. Sticky things are made static first; fixed ones are hidden after the first strip.
+    const fullShot = async (page, path) => {
+      const opts = { animations: "disabled", caret: "hide" };
+      const { h, vh, w } = await page.evaluate(() => ({ h: Math.ceil(document.documentElement.scrollHeight), vh: window.innerHeight, w: window.innerWidth }));
+      if (h <= vh) return page.screenshot({ path, ...opts });
+      await page.addStyleTag({ content: "html { scrollbar-width: none; } html::-webkit-scrollbar { display: none; }" });
+      // Sticky things sit where the flow puts them (as in a full-page shot), not stuck to each strip.
+      await page.evaluate(() => { for (const el of document.querySelectorAll("body *")) if (getComputedStyle(el).position === "sticky") el.style.position = "static"; });
+      const strips = [];
+      for (let y = 0; y < h; y += vh) {
+        const at = await page.evaluate((y) => { window.scrollTo(0, y); return window.scrollY; }, y);
+        if (strips.length === 1)
+          await page.evaluate(() => { for (const el of document.querySelectorAll("body *")) if (getComputedStyle(el).position === "fixed") el.style.visibility = "hidden"; });
+        await page.waitForTimeout(50);
+        strips.push({ at, data: (await page.screenshot(opts)).toString("base64") });
+      }
+      const scale = await page.evaluate(() => window.devicePixelRatio || 1);
+      const png = await page.evaluate(async ({ strips, w, h, scale }) => {
+        const c = document.createElement("canvas");
+        c.width = w * scale; c.height = h * scale;
+        const g = c.getContext("2d");
+        for (const s of strips) {
+          const img = new Image();
+          img.src = `data:image/png;base64,${s.data}`;
+          await img.decode();
+          g.drawImage(img, 0, s.at * scale);
+        }
+        return c.toDataURL("image/png");
+      }, { strips, w, h, scale });
+      writeFileSync(path, Buffer.from(png.slice(png.indexOf(",") + 1), "base64"));
+    };
     for (const theme of THEMES) for (const width of WIDTHS) {
       const ctx = await browser.newContext({ viewport: { width, height: width < 600 ? 844 : 900 }, colorScheme: theme, reducedMotion: "reduce" });
       for (const s of list) {
@@ -272,7 +305,9 @@ try {
           await el.focus();
           await el.scrollIntoViewIfNeeded();
         }
-        await page.screenshot({ path: join(out, `${s.id}.${theme}.${width}.png`), fullPage: !s.focus, animations: "disabled", caret: "hide" });
+        const shot = join(out, `${s.id}.${theme}.${width}.png`);
+        if (s.focus) await page.screenshot({ path: shot, animations: "disabled", caret: "hide" });
+        else await fullShot(page, shot);
         await page.close();
       }
       await ctx.close();
