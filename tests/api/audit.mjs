@@ -140,7 +140,7 @@ export const ROUTES = [
   "GET /issues/{n}/comments", "POST /issues/{n}/comments", "GET /issues/{n}/timeline", "GET /issues/{n}/events",
   "GET /issues/{n}/labels", "POST /issues/{n}/labels", "PUT /issues/{n}/labels", "DELETE /issues/{n}/labels", "DELETE /issues/{n}/labels/{name}",
   "PUT /issues/{n}/lock", "DELETE /issues/{n}/lock",
-  // Ours: the pages' bundles, each a fixed set of parts (pull page: GET pull + 1; conversation; menus).
+  // Ours: the pages' bundles, each a fixed set of parts (pull page: GET pull's calls exactly, fork check included; conversation; menus).
   "GET /issues/{n}/page", "GET /issues/{n}/lists", "GET /pulls/{n}/page",
   "GET /issues/{n}/reactions", "POST /issues/{n}/reactions", "DELETE /issues/{n}/reactions/{id}",
   "GET /issues/comments", "GET /issues/comments/{n}", "PATCH /issues/comments/{n}", "DELETE /issues/comments/{n}",

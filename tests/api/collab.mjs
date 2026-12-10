@@ -677,12 +677,13 @@ export async function collab(t) {
     eq([m.status, m.json.merged], [200, true], `merge ${m.text}`);
     await git(bw, "fetch", "-q", remote(R, walt), "main");
     eq((await t.sh("git", ["merge-base", "--is-ancestor", f2, "FETCH_HEAD"], bw)).code, 0, "fork commit on main");
-    // Deleting the fork: its open pull requests keep their head, as "unknown repository". Seven,
-    // two past what the repository deleted event lists: the event marks the first five (attributed
+    // Deleting the fork: its open pull requests keep their head, as "unknown repository". Eight,
+    // three past what the repository deleted event lists: the event marks the first five (attributed
     // to the deleter); the sixth is found gone when GET pull reads it, the seventh when v3's does
-    // (so the audit measures both routes' first read after the deletion, GET pull's worst case).
+    // (so the audit measures both routes' first read after the deletion, GET pull's worst case),
+    // the eighth when the pull request page's bundle (…/pulls/:n/page) does.
     const heads = [];
-    for (let k = 0; k < 7; k++) {
+    for (let k = 0; k < 8; k++) {
       await git(fw, "checkout", "-q", "-B", `fy${k}`, f2);
       writeFileSync(join(fw, `g${k}.txt`), `left behind ${k}\n`);
       await git(fw, "add", ".");
@@ -691,7 +692,7 @@ export async function collab(t) {
     }
     await git(fw, "push", "-q", remote(fork, rita), ...heads.map((_, k) => `fy${k}`));
     const nums = [];
-    for (let k = 0; k < 7; k++) {
+    for (let k = 0; k < 8; k++) {
       const o = await call("POST", api("/pulls"), { auth: bearer(rita), body: { title: `Orphan ${k}`, head: `${rita.name}:fy${k}`, base: "main", head_repo: fork } });
       eq(o.status, 201, `open fy${k} ${o.text}`);
       nums.push(o.json.number);
@@ -711,6 +712,9 @@ export async function collab(t) {
     const v3orphan = await ok("GET", `/api/v3/repos/acceptance/${R}/pulls/${nums[6]}`, { auth: bearer(walt) });
     eq([v3orphan.head.repo, v3orphan.head.label], [null, `${rita.name}:fy6`], `v3 finds the fork gone too ${JSON.stringify(v3orphan.head)}`);
     expect((await deletedBy(nums[6])) !== null, "head_ref_deleted once v3 found it");
+    const pg = await ok("GET", api(`/pulls/${nums[7]}/page`), { auth: bearer(walt) });
+    eq([pg.pull.status, pg.pull.body.head.repo, pg.pull.body.head.label], [200, null, `${rita.name}:fy7`], `the page bundle finds the fork gone too ${JSON.stringify(pg.pull.body.head)}`);
+    expect((await deletedBy(nums[7])) !== null, "head_ref_deleted once the page found it");
     await git(bw, "fetch", "-q", remote(R, walt), `refs/pull/${nums[5]}/head:refs/remotes/pr/${nums[5]}`);
     eq(await git(bw, "rev-parse", `refs/remotes/pr/${nums[5]}`), heads[5], "refs/pull/<n>/head after the fork is gone");
     const files2 = (await ok("GET", api(`/pulls/${nums[5]}/files`), { auth: bearer(walt) })).map((x) => x.filename);
