@@ -232,6 +232,16 @@ try {
     browser = process.env.PROGRAM_BROWSER && !EXECUTABLE
       ? await chromium.connectOverCDP(process.env.PROGRAM_BROWSER) // the platform's headless Chrome, outside the sandbox
       : await chromium.launch(EXECUTABLE ? { executablePath: EXECUTABLE } : { channel: "chrome" });
+    // The browser's first full-page capture can come out corrupt (the site header painted again over
+    // the bottom of the page; code-browse saw it, program project/code c824c53). Take a throwaway one first.
+    {
+      const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+      const page = await ctx.newPage();
+      await page.goto(`${BASE}/signin`, { waitUntil: "load" });
+      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
+      await page.screenshot({ fullPage: true });
+      await ctx.close();
+    }
     for (const theme of THEMES) for (const width of WIDTHS) {
       const ctx = await browser.newContext({ viewport: { width, height: width < 600 ? 844 : 900 }, colorScheme: theme, reducedMotion: "reduce" });
       for (const s of list) {
@@ -240,6 +250,8 @@ try {
         const page = await ctx.newPage();
         const res = await page.goto(BASE + s.path, { waitUntil: "load" });
         await page.evaluate(() => document.fonts.ready);
+        // Let layout and paint settle: two animation frames.
+        await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
         if (res?.status() !== (s.status ?? 200)) { bad++; console.error(`FAIL ${s.id} ${theme} ${width}: ${res?.status()}`); }
         // No page scrolls sideways at any width (390 especially): wide content scrolls in its own frame.
         const sw = await page.evaluate(() => document.documentElement.scrollWidth);
