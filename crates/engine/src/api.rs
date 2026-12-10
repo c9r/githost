@@ -53,12 +53,12 @@ pub fn handle(cfg: &Cfg, repo: &str, action: &str, body: &[u8]) -> Out {
     }
 }
 
-fn not_found(what: &str) -> Out {
+pub(crate) fn not_found(what: &str) -> Out {
     Out::Json(404, json!({"error": format!("{what} not found")}))
 }
 
 /// The cache is objects only; give it the minimum around them to open as a bare repository.
-fn open(cfg: &Cfg, repo: &str) -> Res<gix::Repository> {
+pub(crate) fn open(cfg: &Cfg, repo: &str) -> Res<gix::Repository> {
     let objects = objects_dir(cfg, repo);
     let dir: PathBuf = objects.parent().ok_or("bad path")?.to_owned();
     std::fs::create_dir_all(objects.join("pack"))?;
@@ -75,12 +75,12 @@ fn open(cfg: &Cfg, repo: &str) -> Res<gix::Repository> {
     Ok(r)
 }
 
-fn oid(v: &Value, key: &str) -> Res<ObjectId> {
+pub(crate) fn oid(v: &Value, key: &str) -> Res<ObjectId> {
     let s = v.get(key).and_then(Value::as_str).ok_or_else(|| format!("missing {key}"))?;
     Ok(ObjectId::from_hex(s.as_bytes())?)
 }
 
-fn oids(v: &Value, key: &str) -> Res<Vec<ObjectId>> {
+pub(crate) fn oids(v: &Value, key: &str) -> Res<Vec<ObjectId>> {
     match v.get(key).and_then(Value::as_array) {
         None => Ok(vec![]),
         Some(a) => a
@@ -90,12 +90,12 @@ fn oids(v: &Value, key: &str) -> Res<Vec<ObjectId>> {
     }
 }
 
-fn sig(s: gix::actor::SignatureRef<'_>) -> Value {
+pub(crate) fn sig(s: gix::actor::SignatureRef<'_>) -> Value {
     let t = s.time().map(|t| t.seconds).unwrap_or(0);
     json!({"name": s.name.to_str_lossy(), "email": s.email.to_str_lossy(), "at": t * 1000})
 }
 
-fn commit_json(c: &gix::Commit<'_>) -> Res<Value> {
+pub(crate) fn commit_json(c: &gix::Commit<'_>) -> Res<Value> {
     let d = c.decode()?;
     Ok(json!({
         "oid": c.id.to_string(),
@@ -109,7 +109,7 @@ fn commit_json(c: &gix::Commit<'_>) -> Res<Value> {
 
 /// History from `start` (minus everything reachable from `hide`), newest first by commit time,
 /// skipping through `after` (exclusive), at most `limit`.
-fn log(g: &gix::Repository, o: &Value) -> Res<Value> {
+pub(crate) fn log(g: &gix::Repository, o: &Value) -> Res<Value> {
     let start = oids(o, "start")?;
     let hide = oids(o, "hide")?;
     let limit = o.get("limit").and_then(Value::as_u64).unwrap_or(50).min(1000) as usize;
@@ -137,7 +137,7 @@ fn log(g: &gix::Repository, o: &Value) -> Res<Value> {
     Ok(Value::Array(out))
 }
 
-fn commits(g: &gix::Repository, o: &Value) -> Res<Value> {
+pub(crate) fn commits(g: &gix::Repository, o: &Value) -> Res<Value> {
     let mut out = Vec::new();
     for id in oids(o, "oids")? {
         out.push(match g.find_commit(id) {
@@ -148,11 +148,11 @@ fn commits(g: &gix::Repository, o: &Value) -> Res<Value> {
     Ok(Value::Array(out))
 }
 
-fn mode_str(m: gix::objs::tree::EntryMode) -> String {
+pub(crate) fn mode_str(m: gix::objs::tree::EntryMode) -> String {
     format!("{:06o}", m.value())
 }
 
-fn kind_str(m: gix::objs::tree::EntryMode) -> &'static str {
+pub(crate) fn kind_str(m: gix::objs::tree::EntryMode) -> &'static str {
     if m.is_tree() {
         "tree"
     } else if m.is_commit() {
@@ -162,11 +162,11 @@ fn kind_str(m: gix::objs::tree::EntryMode) -> &'static str {
     }
 }
 
-fn clean_path(o: &Value) -> String {
+pub(crate) fn clean_path(o: &Value) -> String {
     o.get("path").and_then(Value::as_str).unwrap_or("").trim_matches('/').to_owned()
 }
 
-fn tree_at<'r>(g: &'r gix::Repository, commit: ObjectId, path: &str) -> Res<Option<gix::Tree<'r>>> {
+pub(crate) fn tree_at<'r>(g: &'r gix::Repository, commit: ObjectId, path: &str) -> Res<Option<gix::Tree<'r>>> {
     let root = g.find_commit(commit)?.tree()?;
     if path.is_empty() {
         return Ok(Some(root));
@@ -177,7 +177,7 @@ fn tree_at<'r>(g: &'r gix::Repository, commit: ObjectId, path: &str) -> Res<Opti
     }
 }
 
-fn tree(g: &gix::Repository, o: &Value) -> Res<Out> {
+pub(crate) fn tree(g: &gix::Repository, o: &Value) -> Res<Out> {
     let commit = oid(o, "commit")?;
     let path = clean_path(o);
     let recursive = o.get("recursive").and_then(Value::as_bool).unwrap_or(false);
@@ -210,7 +210,7 @@ fn tree(g: &gix::Repository, o: &Value) -> Res<Out> {
     Ok(Out::Json(200, json!({"commit": commit.to_string(), "path": path, "entries": entries})))
 }
 
-fn blob(g: &gix::Repository, o: &Value) -> Res<Out> {
+pub(crate) fn blob(g: &gix::Repository, o: &Value) -> Res<Out> {
     let commit = oid(o, "commit")?;
     let path = clean_path(o);
     let root = g.find_commit(commit)?.tree()?;
@@ -224,7 +224,7 @@ fn blob(g: &gix::Repository, o: &Value) -> Res<Out> {
 
 /// `{commit, path}` → `{oid, language, lines}`: the file as highlighted HTML lines
 /// (see `highlight.rs`), or `language: null, lines: null` when it isn't highlighted.
-fn highlight(cfg: &Cfg, g: &gix::Repository, o: &Value) -> Res<Out> {
+pub(crate) fn highlight(cfg: &Cfg, g: &gix::Repository, o: &Value) -> Res<Out> {
     let commit = oid(o, "commit")?;
     let path = clean_path(o);
     let root = g.find_commit(commit)?.tree()?;
@@ -254,20 +254,20 @@ fn highlight(cfg: &Cfg, g: &gix::Repository, o: &Value) -> Res<Out> {
     Ok(Out::Json(200, v))
 }
 
-const PATCH_LIMIT: usize = 1 << 20;
+pub(crate) const PATCH_LIMIT: usize = 1 << 20;
 
-fn is_binary(d: &[u8]) -> bool {
+pub(crate) fn is_binary(d: &[u8]) -> bool {
     d[..d.len().min(8000)].contains(&0)
 }
 
-fn blob_data(g: &gix::Repository, id: &gix::oid, mode: gix::objs::tree::EntryMode) -> Vec<u8> {
+pub(crate) fn blob_data(g: &gix::Repository, id: &gix::oid, mode: gix::objs::tree::EntryMode) -> Vec<u8> {
     if mode.is_commit() || id.is_null() {
         return Vec::new();
     }
     g.find_blob(id).map(|b| b.data.clone()).unwrap_or_default()
 }
 
-fn file_diff(path: String, old_path: Option<String>, status: &str, old: &[u8], new: &[u8]) -> Value {
+pub(crate) fn file_diff(path: String, old_path: Option<String>, status: &str, old: &[u8], new: &[u8]) -> Value {
     use gix::diff::blob::{
         Algorithm, InternedInput, UnifiedDiff, diff_with_slider_heuristics,
         unified_diff::{ConsumeBinaryHunk, ContextSize},
@@ -334,7 +334,7 @@ fn diff_trees(g: &gix::Repository, old: Option<ObjectId>, new: ObjectId) -> Res<
 
 /// `{head, base?}`: with `base`, diff from merge-base(base, head) to head; otherwise from head's
 /// first parent (or the empty tree).
-fn diff(g: &gix::Repository, o: &Value) -> Res<Out> {
+pub(crate) fn diff(g: &gix::Repository, o: &Value) -> Res<Out> {
     let head = oid(o, "head")?;
     let hc = g.find_commit(head)?;
     let (from, mb) = if o.get("base").is_some_and(|b| !b.is_null()) {

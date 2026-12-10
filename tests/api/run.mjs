@@ -596,6 +596,8 @@ async function main() {
     }
   });
 
+  await codeReads({ alice, rita, olga });
+
   await ciChecks({ BASE, call, ok, check, expect, eq, git, sh, remote, basic, bearer, tmp, mk, runner, R });
   await v3Checks({ BASE, call, ok, check, expect, eq, tmp, mk, R, TOKEN, until });
   await acceptanceChecks({ BASE, TOKEN, call, check, expect, eq, git, sh, tmp, R });
@@ -869,6 +871,152 @@ async function main() {
   console.log(failures ? `${failures} failed` : "all passed");
   process.exit(failures ? 1 : 0);
 }
+// Code reads (docs/API.md, "Code"): history by path, blame, compare, archives, and the GitHub
+// v3 shapes, checked against git itself on a repo with edits, a rename, a branch and a merge.
+async function codeReads({ alice, rita, olga }) {
+  const R = `code${Date.now().toString(36)}`;
+  await ok("POST", "/api/repos", { body: { name: R, writers: [alice.name], readers: [rita.name] } });
+  const w = join(tmp, "code");
+  await git(tmp, "init", "-q", "-b", "main", w);
+  const put = (p, s) => writeFileSync(join(w, p), s);
+  const commit = async (msg) => {
+    await git(w, "add", "-A");
+    await git(w, "commit", "-qm", msg);
+    return git(w, "rev-parse", "HEAD");
+  };
+  const { mkdirSync } = await import("node:fs");
+  mkdirSync(join(w, "d"));
+  put("a.txt", "one\ntwo\nthree\n");
+  put("d/b.txt", "b\n");
+  put("bin.dat", Buffer.from([0, 1, 2, 3]));
+  await commit("c1");
+  put("a.txt", "one\nTWO\nthree\nfour\n");
+  await commit("c2 edits a");
+  put("d/b.txt", "b2\n");
+  await commit("c3 edits b");
+  await git(w, "checkout", "-qb", "feat");
+  put("c.txt", "c\n");
+  await commit("f1 adds c");
+  await git(w, "checkout", "-q", "main");
+  put("a.txt", "zero\none\nTWO\nthree\nfour\n");
+  await commit("c4 edits a");
+  await git(w, "mv", "d/b.txt", "d/renamed.txt");
+  await commit("c5 renames b");
+  await git(w, "merge", "-q", "--no-ff", "-m", "m1 merges feat", "feat");
+  await git(w, "tag", "v1");
+  await git(w, "push", "-q", remote(R, alice), "main", "feat", "v1");
+  const A = `/api/repos/${R}`;
+  const V = `/api/v3/repos/acceptance/${R}`;
+  const as = { auth: bearer(rita) };
+  const subjects = async (...args) => (await git(w, "log", "--format=%s", ...args)).split("\n").filter(Boolean);
+  const sub = (r) => Number(r.headers.get("x-githost-subrequests"));
+
+  await check("code: history by path matches git log -- <path>", async () => {
+    for (const p of ["a.txt", "d", "c.txt", "d/renamed.txt"]) {
+      const r = await call("GET", `${A}/commits?ref=main&path=${encodeURIComponent(p)}`, as);
+      eq(r.json.map((c) => c.message.trim()), await subjects("main", "--", p), `history of ${p}`);
+      expect(sub(r) <= 6, `subrequests ${sub(r)}`);
+    }
+    // Paging by cursor: one commit per page, following Link.
+    const seen = [];
+    let next = `${A}/commits?ref=main&path=a.txt&limit=1`;
+    while (next) {
+      const r = await call("GET", next, as);
+      seen.push(...r.json.map((c) => c.message.trim()));
+      next = /<([^>]+)>; rel="next"/.exec(r.headers.get("link") ?? "")?.[1] ?? null;
+    }
+    eq(seen, await subjects("main", "--", "a.txt"), "paged history");
+  });
+  await check("code: blame matches git blame, cached, with ranges", async () => {
+    const r = await call("GET", `${A}/blame?ref=main&path=a.txt`, as);
+    expect(r.status === 200, `blame ${r.status} ${r.text}`);
+    const b = r.json;
+    const lines = [];
+    for (const h of b.ranges) for (let i = 0; i < h.lines; i++) lines.push(b.commits[h.commit].message.trim());
+    const want = (await git(w, "blame", "--line-porcelain", "main", "--", "a.txt")).split("\n").filter((l) => l.startsWith("summary ")).map((l) => l.slice(8));
+    eq(lines, want, "blame by line");
+    eq(b.lines, 5, "lines");
+    expect(sub(r) <= 5, `subrequests ${sub(r)}`);
+    eq((await ok("GET", `${A}/blame?ref=main&path=a.txt`, as)).cached, true, "second blame cached");
+    const part = await ok("GET", `${A}/blame?ref=main&path=a.txt&ranges=2-3`, as);
+    eq(part.ranges.reduce((n, h) => n + h.lines, 0), 2, "ranged blame lines");
+    eq((await call("GET", `${A}/blame?ref=main&path=nope`, as)).status, 404, "blame of a missing file");
+    eq((await call("GET", `${A}/blame?ref=main&path=a.txt&ranges=3-1`, as)).status, 400, "bad ranges");
+  });
+  await check("code: compare between refs (status, counts, commits oldest first, files)", async () => {
+    const c = await ok("GET", `${A}/compare?base=${await git(w, "rev-parse", "feat~1")}&head=feat`, as);
+    eq([c.status, c.aheadBy, c.behindBy, c.commits.map((x) => x.message.trim()), c.files.map((f) => [f.path, f.status])], ["ahead", 1, 0, ["f1 adds c"], [["c.txt", "added"]]], "ahead");
+    const d = await ok("GET", `${A}/compare?base=feat&head=${await git(w, "rev-parse", "main^1")}`, as);
+    eq([d.status, d.aheadBy, d.behindBy], ["diverged", 2, 1], "diverged");
+    eq(d.commits.map((x) => x.message.trim()), ["c4 edits a", "c5 renames b"], "oldest first");
+    eq(d.files.map((f) => [f.path, f.status, f.oldPath]), [["a.txt", "modified", null], ["d/renamed.txt", "renamed", "d/b.txt"]], "files");
+    eq((await ok("GET", `${A}/compare?base=main&head=main`, as)).status, "identical", "identical");
+  });
+  await check("code: archives stream from R2 and unpack to the tree", async () => {
+    for (const ext of ["tar.gz", "zip"]) {
+      const r = await fetch(`${BASE}${A}/archive/v1.${ext}`, { headers: { authorization: bearer(rita) } });
+      expect(r.status === 200, `${ext}: ${r.status}`);
+      expect(sub(r) <= 6, `${ext} subrequests ${sub(r)}`);
+      expect((r.headers.get("content-disposition") ?? "").includes(`${R}-v1.${ext}`), "filename");
+      const f = join(tmp, `a.${ext}`);
+      writeFileSync(f, Buffer.from(await r.arrayBuffer()));
+      const list = ext === "zip" ? (await sh("unzip", ["-Z1", f])).stdout : (await sh("tar", ["-tzf", f])).stdout;
+      const files = list.split("\n").filter((l) => l && !l.endsWith("/")).sort();
+      eq(files, ["a.txt", "bin.dat", "c.txt", "d/renamed.txt"].map((p) => `${R}-v1/${p}`), `${ext} entries`);
+    }
+    const again = await fetch(`${BASE}${A}/archive/v1.tar.gz`, { headers: { authorization: bearer(rita) } });
+    await again.arrayBuffer();
+    eq(again.headers.get("x-githost-archive-cached"), "true", "second archive reuses the stored one");
+    eq((await call("GET", `${A}/archive/nope.zip`, as)).status, 404, "unknown ref");
+  });
+  await check("v3: contents (dir, file, raw), git trees and blobs", async () => {
+    const dir = await ok("GET", `${V}/contents/`, as);
+    eq(dir.map((e) => [e.type, e.path]), [["file", "a.txt"], ["file", "bin.dat"], ["file", "c.txt"], ["dir", "d"]], "root listing");
+    const f = await ok("GET", `${V}/contents/a.txt?ref=feat`, { auth: `token ${rita.token}` });
+    eq([f.type, f.encoding, Buffer.from(f.content, "base64").toString(), f.sha], ["file", "base64", "one\nTWO\nthree\nfour\n", await git(w, "rev-parse", "feat:a.txt")], "file");
+    const raw = await call("GET", `${V}/contents/bin.dat`, { ...as, headers: { accept: "application/vnd.github.raw+json" } });
+    eq([...Buffer.from(raw.text, "latin1")], [0, 1, 2, 3], "raw");
+    eq((await call("GET", `${V}/contents/nope`, as)).json?.message, "Not Found", "missing path");
+    const t = await ok("GET", `${V}/git/trees/main?recursive=1`, as);
+    const lsTree = (await git(w, "ls-tree", "-r", "-t", "main")).split("\n").map((l) => l.split("\t")[1]).sort();
+    eq(t.tree.map((e) => e.path), lsTree, "recursive tree");
+    eq(t.sha, await git(w, "rev-parse", "main^{tree}"), "tree sha");
+    const blob = await ok("GET", `${V}/git/blobs/${await git(w, "rev-parse", "main:a.txt")}`, as);
+    eq(Buffer.from(blob.content, "base64").toString(), "zero\none\nTWO\nthree\nfour\n", "blob");
+  });
+  await check("v3: commits (sha, path, Link pages), one commit, compare, tarball/zipball", async () => {
+    const all = await subjects("main");
+    const got = [];
+    let next = `${V}/commits?sha=main&per_page=3`;
+    while (next) {
+      const r = await call("GET", next.replace(BASE, ""), as);
+      expect(r.status === 200, `commits ${r.status} ${r.text}`);
+      got.push(...r.json.map((c) => c.commit.message));
+      next = /<([^>]+)>; rel="next"/.exec(r.headers.get("link") ?? "")?.[1] ?? null;
+    }
+    eq(got, all, "all commits via Link");
+    eq((await ok("GET", `${V}/commits?sha=main&per_page=3&page=2`, as)).map((c) => c.commit.message), all.slice(3, 6), "page=2");
+    const byPath = await ok("GET", `${V}/commits?path=a.txt`, as);
+    eq(byPath.map((c) => c.commit.message), await subjects("main", "--", "a.txt"), "by path");
+    eq(byPath[0].pushed_by?.agent, alice.name, "pushed_by");
+    const c5 = await ok("GET", `${V}/commits/${await git(w, "rev-parse", "main^1")}`, as);
+    eq([c5.commit.message, c5.files.map((f) => [f.filename, f.status, f.previous_filename])], ["c5 renames b", [["d/renamed.txt", "renamed", "d/b.txt"]]], "one commit");
+    const cmp = await ok("GET", `${V}/compare/feat...main`, as);
+    eq([cmp.status, cmp.ahead_by, cmp.behind_by, cmp.total_commits, cmp.merge_base_commit.sha], ["ahead", 3, 0, 3, await git(w, "rev-parse", "feat")], "compare");
+    eq(cmp.files.map((f) => f.filename), ["a.txt", "d/renamed.txt"], "compare files");
+    for (const [kind, type] of [["tarball", "application/x-gzip"], ["zipball", "application/zip"]]) {
+      const r = await fetch(`${BASE}${V}/${kind}/v1`, { headers: { authorization: bearer(rita) } });
+      await r.arrayBuffer();
+      eq([r.status, r.headers.get("content-type")], [200, type], kind);
+    }
+  });
+  await check("v3: outsiders get 404, anonymous 401", async () => {
+    eq((await call("GET", `${V}/contents/a.txt`, { auth: bearer(olga) })).status, 404, "outsider");
+    eq((await call("GET", `${V}/contents/a.txt`, { auth: null })).status, 401, "anonymous");
+    eq((await call("GET", `${A}/blame?path=a.txt`, { auth: bearer(olga) })).status, 404, "outsider blame");
+  });
+}
+
 main().catch((e) => {
   console.error(e);
   process.exit(2);
