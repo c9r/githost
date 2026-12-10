@@ -191,6 +191,15 @@ export class Repo extends DurableObject<Env> {
       CREATE TABLE IF NOT EXISTS pack_garbage (key TEXT PRIMARY KEY, at INTEGER NOT NULL);
       -- R2 prefixes of deleted repositories, emptied by the alarm a page at a time (deleteRepo).
       CREATE TABLE IF NOT EXISTS sweeps (prefix TEXT PRIMARY KEY, at INTEGER NOT NULL);
+      -- A deleted networked repository's packs, released to its network's ledger (which deletes
+      -- those no fork still holds) by the alarm.
+      CREATE TABLE IF NOT EXISTS pack_releases (
+        key TEXT NOT NULL,
+        holder TEXT NOT NULL,
+        network TEXT NOT NULL,
+        at INTEGER NOT NULL,
+        PRIMARY KEY (key, holder)
+      );
       CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS events (
         seq INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -381,18 +390,26 @@ export class Repo extends DurableObject<Env> {
   async deleteRepo(): Promise<boolean> {
     if (!readMeta(this.sql)) return false;
     const key = this.meta("key");
-    // Sweeps still running for an earlier repository of this name carry over.
-    const carried = this.sql.exec<{ prefix: string; at: number }>("SELECT prefix, at FROM sweeps").toArray();
+    const network = this.meta("network");
+    // Its packs, live and awaiting collection (few: repack keeps the list short).
+    const packs = this.sql.exec<{ key: string }>("SELECT key FROM packs UNION SELECT key FROM pack_garbage").toArray().map((r) => r.key);
+    // Clean-up still running for an earlier repository of this name carries over.
+    const sweeps = this.sql.exec<{ prefix: string; at: number }>("SELECT prefix, at FROM sweeps").toArray();
+    const releases = this.sql.exec<{ key: string; holder: string; network: string; at: number }>("SELECT key, holder, network, at FROM pack_releases").toArray();
     await this.ctx.storage.deleteAlarm();
     await this.ctx.storage.deleteAll();
     this.schema();
-    // Everything stored under its id, once no fetch can still be reading it: packs, import
-    // uploads, search segments, CI logs and artifacts. The alarm empties one prefix page per run.
+    // Once no fetch can still be reading them (the pack grace period): everything stored under
+    // its id. In a fork network its packs may be other forks' too: the ledger releases them,
+    // deleting only those nobody else holds; outside one, nobody else can hold them.
     const at = Date.now() + PACK_GRACE_MS;
-    const prefixes = key ? [`packs/${key}/`, `tmp/imports/${key}/`, `search/${key}/`, `ci/${key}/`] : [];
-    for (const p of [...carried, ...prefixes.map((prefix) => ({ prefix, at }))])
+    if (key && network) for (const k of packs) releases.push({ key: k, holder: key, network, at });
+    const prefixes = key ? [...(network ? [] : [`packs/${key}/`]), `tmp/imports/${key}/`, `search/${key}/`, `ci/${key}/`] : [];
+    for (const p of [...sweeps, ...prefixes.map((prefix) => ({ prefix, at }))])
       this.sql.exec("INSERT OR REPLACE INTO sweeps (prefix, at) VALUES (?, ?)", p.prefix, p.at);
-    const next = this.sql.exec<{ at: number | null }>("SELECT min(at) AS at FROM sweeps").one().at;
+    for (const r of releases)
+      this.sql.exec("INSERT OR REPLACE INTO pack_releases (key, holder, network, at) VALUES (?, ?, ?, ?)", r.key, r.holder, r.network, r.at);
+    const next = this.nextSweep();
     if (next !== null) await this.ctx.storage.setAlarm(next);
     return true;
   }
@@ -520,19 +537,34 @@ export class Repo extends DurableObject<Env> {
     await this.sweep();
   }
 
+  private nextSweep(): number | null {
+    return this.sql.exec<{ at: number | null }>("SELECT min(at) AS at FROM (SELECT at FROM sweeps UNION ALL SELECT at FROM pack_releases)").one().at;
+  }
+
   /**
    * One page of a deleted repository's R2 objects: list ≤1000 under the first due prefix and
    * delete them in one call (2 subrequests), then come back while any remain.
    */
   private async sweep(): Promise<void> {
     const now = Date.now();
+    // A deleted networked repository's packs: ≤1000 of one holder to its ledger (1 call).
+    const rel = this.sql.exec<{ holder: string; network: string }>("SELECT holder, network FROM pack_releases WHERE at <= ? ORDER BY at LIMIT 1", now).toArray()[0];
+    if (rel) {
+      const keys = this.sql
+        .exec<{ key: string }>("SELECT key FROM pack_releases WHERE holder = ? AND network = ? AND at <= ? LIMIT 1000", rel.holder, rel.network, now)
+        .toArray()
+        .map((r) => r.key);
+      await this.env.REPO.get(this.env.REPO.idFromName(ledgerName(rel.network))).releasePacks(rel.holder, keys);
+      for (const k of keys) this.sql.exec("DELETE FROM pack_releases WHERE key = ? AND holder = ?", k, rel.holder);
+    }
+    // Everything else under a deleted id: one page of one prefix (list + delete, 2 calls).
     const due = this.sql.exec<{ prefix: string }>("SELECT prefix FROM sweeps WHERE at <= ? ORDER BY at, prefix LIMIT 1", now).toArray()[0];
     if (due) {
       const page = await this.env.PACKS.list({ prefix: due.prefix, limit: 1000 });
       if (page.objects.length) await this.env.PACKS.delete(page.objects.map((o) => o.key));
       if (!page.truncated) this.sql.exec("DELETE FROM sweeps WHERE prefix = ?", due.prefix);
     }
-    const next = this.sql.exec<{ at: number | null }>("SELECT min(at) AS at FROM sweeps").one().at;
+    const next = this.nextSweep();
     if (next === null) return;
     const set = await this.ctx.storage.getAlarm();
     const want = Math.max(next, now);
