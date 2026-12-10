@@ -501,7 +501,8 @@ try {
     const section = (html, id) => html.split(`id="${id}"`)[1]?.split("</section>")[0] ?? "";
     let home = await b.get("/");
     expect(section(home.html, "await-h").includes("Add dialect notes"), "a fresh review isn't awaiting a verdict");
-    await b.post(`/r/atlas/reviews/${r3.id}`, { action: "comment", body: "Which other dialects?" });
+    const asked = await b.post(`/r/atlas/pull/${r3.id}`, { action: "comment", body: "Which other dialects?" });
+    expect(outcome(asked).get("done"), `comment failed: ${asked.location}`);
     home = await b.get("/");
     expect(!section(home.html, "await-h").includes("Add dialect notes"), "still listed as awaiting a verdict after ada asked a question");
     const waiting = section(home.html, "author-h");
