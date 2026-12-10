@@ -17,7 +17,7 @@ const tags = refs.filter((r) => r.name.startsWith("refs/tags/"));
 const url = cloneUrl(repo.url, Astro.url.origin);
 const sortedGrants = [...repo.grants].sort((a, b) => (a.role === b.role ? a.name.localeCompare(b.name) : a.role === "writer" ? -1 : 1));
 ---
-<Layout title={repo.name} repo={{ name, tab: "code", code: "overview", detail: repo, openPulls: reviews.length, primary: true }}>
+<Layout title={repo.name} repo={{ name, tab: "code", code: "overview", detail: repo, primary: true }}>
   <div class="cols">
     <div class="stack-lg">
       <section aria-labelledby="branches-h">

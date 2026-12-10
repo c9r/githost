@@ -47,8 +47,8 @@ const replyId = `reply-${t.id}`;
       <table class="code">
         <caption class="sr-only">The lines this thread is about</caption>
         <tbody>
-          {hunk.map((l) => l.t === "hunk" ? <tr class="hunk"><td colspan="3">{l.text}</td></tr> : (
-            <tr class={l.t}><td class="ln">{l.t === "del" ? l.old : l.new}</td><td class="mk">{l.t === "add" ? <><span aria-hidden="true">+</span><span class="sr-only">added</span></> : l.t === "del" ? <><span aria-hidden="true">−</span><span class="sr-only">removed</span></> : ""}</td><td>{l.text}</td></tr>
+          {hunk.map((l) => l.t === "hunk" ? <tr class="hunk"><td colspan="4">{l.text}</td></tr> : (
+            <tr class={l.t}><td class="ln">{l.t === "add" ? "" : l.old}</td><td class="ln">{l.t === "del" ? "" : l.new}</td><td class="mk">{l.t === "add" ? <><span aria-hidden="true">+</span><span class="sr-only">added</span></> : l.t === "del" ? <><span aria-hidden="true">−</span><span class="sr-only">removed</span></> : ""}</td><td>{l.text}</td></tr>
           ))}
         </tbody>
       </table>

@@ -100,4 +100,10 @@ const cols = 4;
   tr:hover td.ln a .plus, td.ln a:focus-visible .plus { visibility: visible; }
   .line-form { padding: var(--space-2); white-space: normal; font-family: var(--font-sans); }
   tr.note :global(.thread) { margin: var(--space-2); white-space: normal; font-family: var(--font-sans); }
+  /* Threads and the comment form span the visible width of the diff (content.css caps a note at 75ch);
+     sticky, so they stay in view while long lines scroll sideways under them. */
+  .body { container-type: inline-size; }
+  .body table.code tr.note td > :global(div),
+  .body table.code tr.note td > :global(form) { max-width: calc(100cqi - 2 * var(--space-3) - 2 * var(--space-2)); }
+  .body table.code tr.note td > :global(form) { position: sticky; left: var(--space-3); }
 </style>
