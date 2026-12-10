@@ -666,6 +666,11 @@ export async function collab(t) {
       await new Promise((res) => setTimeout(res, 250));
     }
     expect(ev.events.some((e) => e.action === "synchronize" && e.number === n && e.agent === rita.name), `synchronize attributed to the pusher ${JSON.stringify(ev.events.filter((e) => e.number === n).map((e) => [e.action, e.agent]))}`);
+    // CI tells fork runs apart only by pull_request.head.repo (no secrets, read-only token): required on fork events.
+    for (const action of ["opened", "synchronize"]) {
+      const e = ev.events.find((x) => x.action === action && x.number === n);
+      eq([e?.pull_request?.head?.repo?.full_name, e?.pull_request?.head?.repo?.fork], [fork, true], `${action}: pull_request.head.repo ${JSON.stringify(e)}`);
+    }
     // Merge in the base; the fork's commits land there.
     await ok("POST", api(`/pulls/${n}/reviews`), { auth: bearer(walt), body: { event: "APPROVE" } });
     const m = await call("PUT", api(`/pulls/${n}/merge`), { auth: bearer(walt), body: { merge_method: "merge", sha: f2 } });
