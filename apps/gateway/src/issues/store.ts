@@ -1,5 +1,6 @@
 // Issue storage in the Repo DO: synchronous functions run inside the DO's transaction (one per
 // request), so each change and its event commit together. Tables: ./schema.ts.
+import { type Ref, closingReferences, isLocal, references } from "./refs";
 import type { Kind } from "../registry";
 import type { Actor } from "../repo";
 
@@ -425,13 +426,22 @@ export function createIssue(
   if (p.milestone !== null && !db.sql.exec("SELECT 1 FROM milestones WHERE number = ?", p.milestone).toArray().length) refuse(422, "milestone does not exist");
   const n = insertIssue(db, a, { title: p.title, body: p.body, pull: false, milestone: p.milestone }, now);
   record(db, a, mustIssue(db.sql, n), "issues", "opened", {}, now, { text: p.body });
+  crossReference(db, a, mustIssue(db.sql, n), p.body, now);
   if (p.labels?.length) labelIssue(db, a, n, p.labels, "add", now);
   if (p.assignees?.length) assignIssue(db, a, n, p.assignees, "add", now);
   return n;
 }
 
 /** Close or reopen; a pull request's review state follows (a merged one stays closed). */
-export function setState(db: Db, a: Actor, issue: IssueRow, state: "open" | "closed", reason: string | null, now: number): void {
+export function setState(
+  db: Db,
+  a: Actor,
+  issue: IssueRow,
+  state: "open" | "closed",
+  reason: string | null,
+  now: number,
+  extra: Record<string, unknown> = {},
+): void {
   if (issue.state === state) {
     if (state === "closed" && reason && reason !== issue.stateReason) db.sql.exec("UPDATE issues SET state_reason = ? WHERE number = ?", reason, issue.number);
     return;
@@ -458,7 +468,7 @@ export function setState(db: Db, a: Actor, issue: IssueRow, state: "open" | "clo
       now,
       issue.number,
     );
-  record(db, a, issue, kindOf(issue.pull), state === "closed" ? "closed" : "reopened", issue.pull ? { merged: false } : { state_reason: reason }, now, {
+  record(db, a, issue, kindOf(issue.pull), state === "closed" ? "closed" : "reopened", issue.pull ? { merged: false, ...extra } : { state_reason: reason, ...extra }, now, {
     reason: "state_change",
   });
 }
@@ -483,6 +493,7 @@ export function updateIssue(db: Db, a: Actor, n: number, p: IssuePatch, now: num
     if (issue.pull) db.sql.exec("UPDATE reviews SET title = ?, description = ?, updated_at = ?, dirty = dirty + 1 WHERE id = ?", p.title ?? issue.title, p.body ?? issue.body, now, n);
     issue = mustIssue(db.sql, n);
     record(db, a, issue, kindOf(issue.pull), "edited", { changes }, now, { timeline: "title" in changes, text: changes.body ? issue.body : null });
+    if (changes.body && p.body) crossReference(db, a, mustIssue(db.sql, n), p.body, now);
   }
   if (p.milestone !== undefined && p.milestone !== issue.milestone) {
     if (p.milestone !== null && !db.sql.exec("SELECT 1 FROM milestones WHERE number = ?", p.milestone).toArray().length) refuse(422, "milestone does not exist");
@@ -542,6 +553,7 @@ export function addComment(db: Db, a: Actor, n: number, body: string, now: numbe
   touch(db.sql, n, now);
   if (issue.pull) db.emit(a, "review.commented", { review: n, comment: id, body, path: null, line: null }, now);
   record(db, a, issue, "issue_comment", "created", { comment: id, body }, now, { timeline: false, text: body, reason: "comment" });
+  crossReference(db, a, issue, body, now);
   return id;
 }
 
@@ -726,4 +738,91 @@ export function issueEvents(sql: SqlStorage, n: number, page: number, perPage: n
     items: rows as IssueEventRow[],
     total: sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM issue_events WHERE issue = ?", n).one().n,
   };
+}
+
+// ---- references between issues (issues/refs.ts) ----
+
+/** `owner/name` of the repository the actor acts in (acceptance repositories are bare names). */
+export const fullOf = (handle: string) => (handle.includes("/") ? handle : `acceptance/${handle}`);
+
+const referenced = (sql: SqlStorage, n: number, event: string, key: string, value: string | number) =>
+  sql.exec(`SELECT 1 FROM issue_events WHERE issue = ? AND event = ? AND json_extract(data, '${key}') = ? LIMIT 1`, n, event, value).toArray().length > 0;
+
+/**
+ * `#n` in `text` (written on `source`): a `cross-referenced` event on each other issue here it
+ * names (once per source), notifying its participants as a mention. References to other
+ * repositories go out as one `collab.cross_reference_out` event (the events router hands it to
+ * collab's consumer when this repository is public, which records it there). Our event types
+ * carry a dot, so webhooks (GitHub's types only) never see them.
+ */
+export function crossReference(db: Db, a: Actor, source: IssueRow, text: string | null, now: number): void {
+  const full = fullOf(a.repo);
+  const src = { type: "issue", number: source.number, title: source.title, pull: source.pull === 1, repo: full };
+  const foreign: Ref[] = [];
+  for (const r of references(text)) {
+    if (!isLocal(r, full)) {
+      foreign.push(r);
+      continue;
+    }
+    if (r.number === source.number) continue;
+    const target = issueRow(db.sql, r.number);
+    if (!target || referenced(db.sql, target.number, "cross-referenced", "$.source.number", source.number)) continue;
+    timeline(db, a, target.number, "cross-referenced", { source: src }, now);
+    record(db, a, target, "collab.cross_referenced", "created", { source: src }, now, { timeline: false, reason: "mention" });
+  }
+  if (foreign.length) db.emit(a, "collab.cross_reference_out", { source: src, refs: foreign.slice(0, MAX_FOREIGN_REFS) }, now);
+}
+
+/** At most this many other repositories' issues are cross-referenced from one write. */
+export const MAX_FOREIGN_REFS = 3;
+
+/** Another repository's issue or pull request referenced one here (collab's consumer). */
+export function crossReferencedFrom(db: Db, a: Actor, n: number, src: { type: string; number: number; title: string; pull: boolean; repo: string }, now: number): void {
+  const target = issueRow(db.sql, n);
+  if (!target) return;
+  const seen = db.sql
+    .exec(
+      "SELECT 1 FROM issue_events WHERE issue = ? AND event = 'cross-referenced' AND json_extract(data, '$.source.repo') = ? AND json_extract(data, '$.source.number') = ? LIMIT 1",
+      n,
+      src.repo,
+      src.number,
+    )
+    .toArray().length;
+  if (seen) return;
+  timeline(db, a, n, "cross-referenced", { source: src }, now);
+  record(db, a, target, "collab.cross_referenced", "created", { source: src }, now, { timeline: false, reason: "mention" });
+}
+
+/**
+ * Commits that reached the default branch (collab's consumer reads their messages): "Fixes #n"
+ * closes issue n, attributed to whoever pushed or merged them, with the commit; any other `#n`
+ * leaves a `referenced` event with the commit. Bounded by the caller (≤ 100 commits).
+ */
+export function commitReferences(db: Db, a: Actor, commits: { oid: string; message: string }[], now: number): void {
+  const full = fullOf(a.repo);
+  let budget = 50;
+  for (const c of commits) {
+    const closes = new Set(closingReferences(c.message).filter((r) => isLocal(r, full)).map((r) => r.number));
+    for (const r of references(c.message)) {
+      if (!isLocal(r, full) || budget-- <= 0) continue;
+      const issue = issueRow(db.sql, r.number);
+      if (!issue) continue;
+      if (closes.has(r.number) && !issue.pull && issue.state === "open") {
+        setState(db, a, issue, "closed", "completed", now, { commit_id: c.oid });
+      } else if (!referenced(db.sql, r.number, "referenced", "$.commit_id", c.oid)) {
+        timeline(db, a, r.number, "referenced", { commit_id: c.oid }, now);
+      }
+    }
+  }
+}
+
+/** A pull request merged into the default branch: the issues its body says it fixes close. */
+export function closeFromPull(db: Db, a: Actor, pull: IssueRow, commit: string, now: number): void {
+  const full = fullOf(a.repo);
+  for (const r of closingReferences(pull.body)) {
+    if (!isLocal(r, full) || r.number === pull.number) continue;
+    const issue = issueRow(db.sql, r.number);
+    if (!issue || issue.pull || issue.state !== "open") continue;
+    setState(db, a, issue, "closed", "completed", now, { commit_id: commit, pull_request: pull.number });
+  }
 }

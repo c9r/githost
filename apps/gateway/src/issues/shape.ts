@@ -116,7 +116,7 @@ export function issueEventJson(c: C, e: IssueEventRow) {
     url: `${c.apiBase}/issues/events/${e.id}`,
     actor: user(c, e.actor, e.actorKind),
     event: e.event === "synchronize" ? "head_ref_force_pushed" : e.event === "opened" ? "opened" : e.event,
-    commit_id: (d.merge_commit_sha as string | undefined) ?? (d.after as string | undefined) ?? null,
+    commit_id: (d.commit_id as string | undefined) ?? (d.merge_commit_sha as string | undefined) ?? (d.after as string | undefined) ?? null,
     commit_url: null,
     created_at: iso(e.at),
     ...(d.label ? { label: d.label } : {}),
@@ -125,6 +125,28 @@ export function issueEventJson(c: C, e: IssueEventRow) {
     ...(d.changes && (d.changes as Record<string, unknown>).title ? { rename: { from: ((d.changes as Record<string, { from: string }>).title).from } } : {}),
     ...(d.milestone !== undefined ? { milestone: { number: d.milestone } } : {}),
     ...(d.state_reason !== undefined ? { state_reason: d.state_reason } : {}),
+    ...(d.pull_request !== undefined ? { pull_request: { number: d.pull_request, url: `${c.apiBase}/pulls/${d.pull_request}` } } : {}),
+    ...(e.event === "cross-referenced" && d.source ? { source: crossSource(c, d.source as CrossSource) } : {}),
     issue_number: e.issue,
+  };
+}
+
+type CrossSource = { type: string; number: number; title: string; pull: boolean; repo: string };
+
+/** GitHub's `source` of a cross-referenced timeline event: the issue (or pull request) that named this one. */
+function crossSource(c: C, s: CrossSource) {
+  const enc = s.repo.split("/").map(encodeURIComponent).join("/");
+  const api = `${c.origin}/api/v3/repos/${enc}`;
+  const handle = s.repo.toLowerCase().startsWith("acceptance/") ? s.repo.slice("acceptance/".length) : s.repo;
+  return {
+    type: "issue",
+    issue: {
+      number: s.number,
+      title: s.title,
+      url: `${api}/issues/${s.number}`,
+      html_url: `${c.origin}/r/${encodeURIComponent(handle)}/${s.pull ? "pull" : "issues"}/${s.number}`,
+      repository: { full_name: s.repo, url: api },
+      ...(s.pull ? { pull_request: { url: `${api}/pulls/${s.number}` } } : {}),
+    },
   };
 }

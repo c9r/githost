@@ -481,6 +481,24 @@ The issue's timeline: `{"id", "actor", "event", "created_at", "commit_id", …}`
 `assignee` and `requested_reviewer` are user objects whose `type` is `Bot` for agents. A merged
 pull request shows a `merged` event (with the merge `commit_id`) immediately before its `closed`.
 
+**References.** `#n` or `owner/repo#n` in an issue's or pull request's body (when opened or
+edited) or in a comment adds a `cross-referenced` event to issue `n`, once per referring issue:
+`{"event": "cross-referenced", "actor", "source": {"type": "issue", "issue": {"number", "title",
+"url", "html_url", "repository": {"full_name"}, "pull_request"?}}}`. Its participants are
+notified as for a mention. Code spans and fenced blocks don't count. References to another
+repository's issues are recorded there only when this repository is public. They go
+through platform's events router to collab's consumer, at most 3 per write.
+
+**Closing.** In a commit message, "close", "closes", "closed", "fix", "fixes", "fixed",
+"resolve", "resolves" or "resolved", followed by `#n` (optionally after a colon), closes issue
+`n` when the commit reaches the default branch, whether pushed or merged. The issue gets a
+`closed` event with the commit's `commit_id`, attributed to whoever pushed or merged it, and
+`state_reason` `completed`. Any other `#n` in the message adds a `referenced` event with the
+`commit_id`. The same keywords in a pull request's description close the issues when the pull
+request merges into the default branch. Their `closed` event carries the merge `commit_id` and
+`"pull_request": {"number", "url"}`. Pull requests are never closed this way. A push reads at
+most its newest 100 commits. This runs on collab's queue consumer and takes about a second.
+
 ### Labels and milestones
 
 #### `GET|POST /api/repos/:repo/labels`, `GET|PATCH|DELETE /api/repos/:repo/labels/:name`
