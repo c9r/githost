@@ -1319,7 +1319,7 @@ async function codeReads({ alice, rita, olga }) {
     await git(w, "checkout", "-qb", "topic", "main");
     put("t.txt", "t\n");
     await git(w, "add", "-A");
-    await git(w, "-c", `user.email=${alice.name}@githost`, "commit", "-qm", "t1 on topic");
+    await git(w, "commit", "-qm", "t1 on topic", `--author=T <${alice.name}@githost>`);
     await git(w, "push", "-q", remote(R, alice), "topic");
     await git(w, "checkout", "-q", "main");
     const pr = await ok("POST", `${A}/pulls`, { auth: bearer(alice), body: { title: "Topic", head: "topic", base: "main" } });
