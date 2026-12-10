@@ -27,6 +27,7 @@ export interface AccountLike {
   createdAt?: number | null;
   /** A Bot's owner (our addition: `agent_owner`). */
   owner?: string | null;
+  bio?: string | null;
 }
 
 /** GitHub's "simple user" (owner, actor, collaborator...). */
@@ -68,7 +69,7 @@ export function fullUser(origin: string, a: AccountLike) {
     location: null,
     email: null,
     hireable: null,
-    bio: null,
+    bio: a.bio ?? null,
     twitter_username: null,
     public_repos: 0,
     public_gists: 0,
