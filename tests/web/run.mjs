@@ -392,6 +392,35 @@ try {
     }
   });
 
+  // In a real browser (the platform's Chrome at $PROGRAM_BROWSER, or none: skipped): every page
+  // fits a 390px phone without scrolling sideways, and axe-core finds nothing jsdom can't see
+  // (colour contrast, link-in-text-block), in light at 390 and dark at 1440.
+  await check("in a real browser: every page fits 390px and is axe-clean in light and dark", async () => {
+    if (!process.env.PROGRAM_BROWSER) return console.log("SKIP real-browser checks: $PROGRAM_BROWSER is not set");
+    const { chromium } = createRequire(join(root, "package.json"))("playwright-core");
+    const chrome = await chromium.connectOverCDP(process.env.PROGRAM_BROWSER);
+    const bad = [];
+    try {
+      for (const [width, colorScheme] of [[390, "light"], [1440, "dark"]]) {
+        const ctx = await chrome.newContext({ viewport: { width, height: 844 }, colorScheme, reducedMotion: "reduce" });
+        await ctx.addCookies([{ name: "githost_session", value: b.cookie.replace(/^githost_session=/, ""), url: BASE }]);
+        const page = await ctx.newPage();
+        for (const [path] of pages) {
+          await page.goto(BASE + path, { waitUntil: "load" });
+          const wide = await page.evaluate(() => document.documentElement.scrollWidth);
+          if (wide > width) bad.push(`${path} ${colorScheme} ${width}: the page is ${wide}px wide`);
+          await page.addScriptTag({ content: axeSource });
+          const v = await page.evaluate(async () => (await axe.run(document, { runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"] } })).violations.map((x) => `${x.id} (${x.nodes.map((n) => n.target.join(" ")).slice(0, 3).join("; ")})`));
+          for (const x of v) bad.push(`${path} ${colorScheme} ${width}: ${x}`);
+        }
+        await ctx.close();
+      }
+    } finally {
+      await chrome.close();
+    }
+    expect(bad.length === 0, bad.join("\n    "));
+  });
+
   await check("a burst of pushes to one branch is one feed row, each push behind a disclosure, and stays axe-clean", async () => {
     for (let i = 1; i <= 3; i++) {
       writeFileSync(join(w, "burst.txt"), `${i}\n`);
