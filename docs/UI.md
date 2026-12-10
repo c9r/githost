@@ -297,4 +297,7 @@ their own frame or truncate.
 ## Checking your page
 
 `node scripts/ui-shots.mjs --shoot --only <ids>` shoots light and dark at 1440 and 390 through
-the platform browser; add your page to its list. `pnpm test:web` runs axe on every listed page.
+the platform browser; add your page to its list. `pnpm test:web` runs axe on every listed page in jsdom, and, when `$PROGRAM_BROWSER` is set, again
+in the real Chrome (light at 390, dark at 1440): that run also fails any page wider than its
+viewport and catches what jsdom can't compute (contrast, link-in-text-block,
+scrollable-region-focusable). Run it with `$PROGRAM_BROWSER` set before landing UI changes.
