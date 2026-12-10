@@ -309,6 +309,15 @@ export async function v3Checks(t) {
     const ts = (await asMo.rest.repos.listTeams({ owner: org, repo: "a1" })).data;
     eq(ts.map((t) => [t.slug, t.permission, Number.isInteger(t.id)]), [["ops", "maintain", true]], "repo teams");
     eq((await asMo.rest.repos.listTeams(own).catch((e) => ({ data: e.status }))).data, 404, "not readable: 404");
+    // A team's repositories: by name, the team's role, real ids, paged by Link.
+    await asUma.rest.teams.addOrUpdateRepoPermissionsInOrg({ org, team_slug: "ops", owner: org, repo: "A2", permission: "pull" });
+    const p1 = await asMo.rest.teams.listReposInOrg({ org, team_slug: "ops", per_page: 1 });
+    expect(/rel="next"/.test(p1.headers.link ?? ""), `team repos link ${p1.headers.link}`);
+    const trs = await asMo.paginate(asMo.rest.teams.listReposInOrg, { org, team_slug: "ops", per_page: 1 });
+    eq(trs.map((r) => [r.full_name, r.role_name, r.permissions.maintain, r.permissions.push]), [[`${org}/a1`, "maintain", true, true], [`${org}/a2`, "read", false, false]], "team repos");
+    eq(trs[0].id, (await asMo.rest.repos.get({ owner: org, repo: "a1" })).data.id, "team repo id is the repository's");
+    eq(await status(asOlga.rest.teams.listReposInOrg({ org, team_slug: "ops" })), 404, "outsider: 404");
+    eq(await status(asMo.rest.teams.listReposInOrg({ org, team_slug: "nope" })), 404, "no such team");
     // Events: the acceptance repository the other checks pushed to and reviewed in.
     const ev = await asAdmin.rest.activity.listRepoEvents({ owner: "acceptance", repo: stamp, per_page: 2 });
     eq(ev.data.length, 2, "a page");

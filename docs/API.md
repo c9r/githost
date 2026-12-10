@@ -1149,6 +1149,7 @@ are no invitations. GitHub's `admin` is our org owner.
 | `GET /api/v3/orgs/:org/teams/:team_slug`, `DELETE` | members / owners | the team / 204. 3 subrequests. |
 | `GET /api/v3/orgs/:org/teams/:team_slug/members` | members | simple users. At most 500. 4 subrequests. |
 | `GET/PUT/DELETE /api/v3/orgs/:org/teams/:team_slug/memberships/:username` | members / owners / owners | `{role: "member", state: "active"}` / 204. Only org members can join a team: 422 otherwise, with a hint. 3 subrequests. |
+| `GET /api/v3/orgs/:org/teams/:team_slug/repos` | members | the team's repositories, by name, as full repository objects whose `permissions` and `role_name` are the team's role. Link paging; `next` carries `after` (the last name), so deep pages cost what the first does, and `page` alone reaches the first 400. 4 subrequests (the org, the caller's standing, the team's grants, the index). |
 | `PUT /api/v3/orgs/:org/teams/:team_slug/repos/:owner/:repo` `{permission}`, `DELETE` | owners; the org's own repositories | 204. `permission` is `pull`, `triage`, `push` (the default), `maintain` or `admin`. The team's members get it at once. 4 subrequests. |
 
 ### Creating repositories
