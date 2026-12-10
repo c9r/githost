@@ -182,7 +182,9 @@ export function installRecorder(base) {
     if (url.startsWith(base)) {
       const u = new URL(url);
       const method = (init?.method ?? (typeof input === "object" && "method" in input ? input.method : "GET")).toUpperCase();
-      const k = routeOf(method, u.pathname);
+      const r = routeOf(method, u.pathname);
+      // A 304 is its own entry, held to its route's ceiling (it must never cost more than the 200).
+      const k = r && res.status === 304 ? `${r} (304)` : r;
       if (k) {
         const h = res.headers.get(HEADER);
         if (h === null || !/^\d+$/.test(h)) missing.push(`${k} (${u.pathname}${u.search}) → ${res.status}`);
@@ -369,7 +371,8 @@ export async function auditCheck({ check, expect }) {
   if (process.env.BUDGET_TABLE) for (const [k, c] of table) console.log(`budget ${c.max}\t${k}\t${c.path} → ${c.status}`);
   await check(`budget: ${table.length} platform routes held to their ceilings; the counter header on every response`, async () => {
     expect(!missing.length, `no ${HEADER} header: ${missing.slice(0, 10).join("; ")}`);
-    const over = table.filter(([k, c]) => !(k in CEILINGS) || c.max > CEILINGS[k]);
-    expect(!over.length, over.map(([k, c]) => `${k}: ${c.max} (${c.path}), ceiling ${CEILINGS[k] ?? "none: audit the route"}`).join("; "));
+    const ceiling = (k) => CEILINGS[k.replace(/ \(304\)$/, "")];
+    const over = table.filter(([k, c]) => ceiling(k) === undefined || c.max > ceiling(k));
+    expect(!over.length, over.map(([k, c]) => `${k}: ${c.max} (${c.path}), ceiling ${ceiling(k) ?? "none: audit the route"}`).join("; "));
   });
 }
