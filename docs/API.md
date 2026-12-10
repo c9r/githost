@@ -1109,6 +1109,32 @@ path, so `gh` with `GH_HOST` and Octokit with `baseUrl: "<host>/api/v3"` work). 
 credentials as `/api/*`. Repositories are `acceptance/<name>` here. Errors are
 `{"message", "documentation_url"}`; anything you can't see is `404`.
 
+### Conditional requests
+
+Every `GET` under `/api/v3` that answers `200` with JSON carries a weak `ETag`:
+`W/"<22 characters>"`, from the SHA-256 of the body, base64url. Send it back in
+`If-None-Match` (one tag, a comma-separated list, or `*`). If the answer hasn't changed, you
+get `304 Not Modified` with no body. Polling this way is cheap: Octokit's and `gh`'s caches,
+or a plain `If-None-Match`, avoid sending the body again.
+
+- **Authorization comes first.** A `304` is your own answer: the tag is checked against the
+  body *you* would get, so another caller's tag can't confirm anything about theirs.
+  Responses say `Cache-Control: private, max-age=60, s-maxage=60` and
+  `Vary: Accept, Authorization, Cookie`.
+- **What gets a tag:** `200` JSON answers to `GET`. Errors, writes, redirects, archives, raw
+  files and streams don't.
+- **Cost:** a `304` makes no more subrequests than the `200` would (`tests/api/budget.mjs`
+  checks this). Routes that read a version first (the notification inbox, event feeds) can
+  answer `304` before doing the rest of their work. Those routes add `Last-Modified` and honour
+  `If-Modified-Since`, and the notifications also send `X-Poll-Interval`, as GitHub's do.
+- **Rate limits:** there are none today. If one is added, `304`s don't count against it.
+- **Bodies are stable:** two identical `GET`s give the same body, and so the same tag, until
+  something changes. `tests/api` checks this on a sample of routes from every stream; a field
+  that moves with the clock would break it, and is a bug in that route.
+
+For a route's owner, `conditional(c, version)` in `apps/gateway/src/api/v3.ts` gives a
+validator for a version the handler has already read, and the `304` when the client has it.
+
 ### Webhooks: `/api/v3/repos/:owner/:repo/hooks`
 
 Needs `hooks:admin` (today: an administrator, or a writer without ref scoping).

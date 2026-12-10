@@ -484,6 +484,75 @@ export async function v3Checks(t) {
     }
   });
 
+  // ---- Conditional requests (docs/API.md, "Conditional requests") ----
+  await check("v3 (octokit): conditional requests: ETag, If-None-Match → 304 when unchanged, 200 after a change", async () => {
+    const own = { owner: uma.name, repo: "own" };
+    const notModified = async (p) => {
+      try {
+        const r = await p;
+        return r.status;
+      } catch (e) {
+        return e.status;
+      }
+    };
+    // Representative routes, each twice back to back: the second, with the first's ETag, is a 304.
+    for (const [what, call1] of [
+      ["users.getAuthenticated", (h) => asUma.rest.users.getAuthenticated({ headers: h })],
+      ["users.getByUsername", (h) => asUma.rest.users.getByUsername({ username: mo.name, headers: h })],
+      ["orgs.get", (h) => asMo.rest.orgs.get({ org, headers: h })],
+      ["repos.listForOrg", (h) => asMo.rest.repos.listForOrg({ org, per_page: 2, headers: h })],
+      ["repos.get", (h) => asUma.rest.repos.get({ ...own, headers: h })],
+      ["teams.list", (h) => asMo.rest.teams.list({ org, headers: h })],
+      ["repos.listCollaborators", (h) => asUma.rest.repos.listCollaborators({ owner: org, repo: "a1", headers: h })],
+      ["activity.listRepoEvents", (h) => asAdmin.rest.activity.listRepoEvents({ owner: "acceptance", repo: stamp, per_page: 5, headers: h })],
+      ["activity.listNotificationsForAuthenticatedUser", (h) => asMo.rest.activity.listNotificationsForAuthenticatedUser({ all: true, headers: h })],
+      ["issues.listForRepo (collab's)", (h) => asMo.rest.issues.listForRepo({ owner: org, repo: "a1", state: "all", headers: h })],
+    ]) {
+      const first = await call1({});
+      const tag = first.headers.etag;
+      expect(/^W\/"[A-Za-z0-9_-]{22}"$/.test(tag ?? ""), `${what}: etag ${tag}`);
+      expect(/private/.test(first.headers["cache-control"] ?? "") && /Authorization/.test(first.headers.vary ?? ""), `${what}: cache-control ${first.headers["cache-control"]}, vary ${first.headers.vary}`);
+      eq(await notModified(call1({ "if-none-match": tag })), 304, `${what}: unchanged → 304`);
+      eq(await notModified(call1({ "if-none-match": `W/"other", ${tag}` })), 304, `${what}: a list of tags`);
+      eq(await notModified(call1({ "if-none-match": 'W/"other"' })), 200, `${what}: another tag → 200`);
+    }
+    // After a change, the old tag gets the new answer.
+    const before = await asUma.rest.repos.get(own);
+    await asUma.rest.repos.update({ ...own, description: `etag ${Date.now()}` });
+    const after = await asUma.rest.repos.get({ ...own, headers: { "if-none-match": before.headers.etag } });
+    expect(after.status === 200 && after.headers.etag !== before.headers.etag, `after a change: ${after.status} ${after.headers.etag}`);
+    // The tag is the caller's: another caller's request with it is checked against their own body.
+    const otherTag = (await asMo.rest.orgs.get({ org })).headers.etag;
+    eq(await notModified(asOlga.rest.orgs.get({ org, headers: { "if-none-match": otherTag } })), 200, "an outsider's view differs");
+    // Writes and errors never get validators.
+    const r404 = await call("GET", `/api/v3/repos/${org}/nope`, { auth: `Bearer ${uma.token}`, headers: { "if-none-match": "*" } });
+    eq([r404.status, r404.headers.get("etag")], [404, null], "a 404 is not conditional");
+  });
+
+  // Routes whose body changes between two identical GETs can never answer 304: report them (a
+  // time-relative field belongs to its route's owner to fix), don't hide them from the hash.
+  await check("v3: conditional requests: which GETs answer two identical requests with the same ETag", async () => {
+    const paths = [
+      ["/user", uma], [`/users/${uma.name}`, uma], [`/users/${uma.name}/repos`, uma], ["/user/repos", uma], ["/user/orgs", mo],
+      [`/orgs/${org}`, mo], [`/orgs/${org}/repos`, mo], [`/orgs/${org}/members`, mo], [`/orgs/${org}/teams`, mo],
+      [`/orgs/${org}/teams/ops`, mo], [`/orgs/${org}/teams/ops/members`, mo], [`/orgs/${org}/teams/ops/repos`, mo],
+      [`/repos/${org}/a1`, mo], [`/repos/${org}/a1/collaborators`, uma], [`/repos/${org}/a1/teams`, mo],
+      [`/repos/${org}/a1/collaborators/${mo.name}/permission`, uma], [`/repos/${org}/a1/events`, uma],
+      ["/notifications", mo], [`/repos/${org}/a1/notifications`, mo], ["/user/tokens", uma],
+      [`/repos/${org}/a1/issues`, mo], [`/repos/${org}/a1/pulls`, mo], [`/repos/${org}/a1/labels`, mo],
+      [`/repos/${org}/a1/actions/runs`, mo], [`/repos/${org}/a1/hooks`, uma],
+    ];
+    const moving = [];
+    for (const [p, who] of paths) {
+      const a = await call("GET", `/api/v3${p}`, { auth: `Bearer ${who.token}` });
+      const b = await call("GET", `/api/v3${p}`, { auth: `Bearer ${who.token}`, headers: a.headers.get("etag") ? { "if-none-match": a.headers.get("etag") } : {} });
+      if (a.status !== 200) moving.push(`${p}: ${a.status}`);
+      else if (b.status !== 304) moving.push(`${p}: ${b.status} (${a.text === b.text ? "same body" : "body changed"})`);
+    }
+    console.log(`conditional: ${paths.length - moving.length}/${paths.length} answer 304 on a repeat${moving.length ? `; not: ${moving.join("; ")}` : ""}`);
+    expect(!moving.length, `not 304 on an identical repeat: ${moving.join("; ")}`);
+  });
+
   // gh: `gh api` with a full http:// URL (gh forces https for GH_HOST's relative paths; see
   // docs/API.md, "Using gh") and the token from GH_ENTERPRISE_TOKEN for that host.
   const gh = await findGh();
