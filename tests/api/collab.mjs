@@ -431,6 +431,8 @@ export async function collab(t) {
     // Both ways: the issue names the pull request (its body), the pull request names the issue.
     const tl3 = await ok("GET", xa(`/issues/${a3}/timeline`), { auth: bearer(rita) });
     expect(tl3.some((e) => e.event === "cross-referenced" && e.source?.issue?.number === pr.number && e.source?.issue?.pull_request), `issue ← pull request ${JSON.stringify(tl3.map((e) => e.event))}`);
+    const xs = tl3.find((e) => e.event === "cross-referenced" && e.source?.issue?.number === pr.number);
+    eq(new URL(xs.source.issue.html_url).pathname, `/acceptance/${X}/pull/${pr.number}`, "source html_url");
     await ok("POST", xa(`/issues/${a3}/comments`), { auth: bearer(rita), body: { body: `Being fixed in #${pr.number}` } });
     const tlp = await ok("GET", xa(`/issues/${pr.number}/timeline`), { auth: bearer(rita) });
     expect(tlp.some((e) => e.event === "cross-referenced" && e.source?.issue?.number === a3), `pull request ← issue ${JSON.stringify(tlp.map((e) => e.event))}`);
