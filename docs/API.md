@@ -276,3 +276,41 @@ leave it off, and then it is a 404). Administrator token. From then on the host'
 seeded events, ref updates, reviews and comments carry times spread over the past week in story
 order instead of all reading "just now". Process-wide and meant for a serial seed, never for
 concurrent use. See `apps/gateway/src/devclock.ts`.
+## Code search (`/api/v3`, GitHub's shapes)
+
+Code search follows GitHub's REST API, not the conventions above: it lives under `/api/v3`
+(GHES's base path), fields are snake_case, and errors are `{"message", "errors",
+"documentation_url"}` with status 401, 404 or 422. Credentials are the same (Bearer, Basic,
+or the session cookie). It searches the **default branch** of each repository, as indexed after
+its last push or merge there (usually within a few seconds; see `search/index` below).
+
+### `GET /api/v3/search/code?q=<query>&page=1&per_page=30`
+
+As [GitHub's `/search/code`](https://docs.github.com/rest/search/search#search-code):
+`{total_count, incomplete_results, items: [{name, path, sha, url, git_url, html_url, repository: {name, full_name, private, owner, html_url, url}, score, language}]}`.
+
+- **`q`**: words match anywhere in a file (case-insensitive), `"an exact phrase"`, `/a regex/`,
+  `NOT term`, `a OR b`, and the qualifiers `path:src/`, `language:rust`, `extension:ts`,
+  `case:yes`, `repo:<name>` (or `repo:acceptance/<name>`; at most 5), `org:acceptance` /
+  `user:acceptance` (every repository is owned by the built-in org `acceptance` for now). At
+  least one term besides qualifiers is required (422 otherwise), as is a valid regex.
+- **Whose repositories:** without `repo:`, the first 50 repositories you can read, by name;
+  `incomplete_results` is `true` if you read more than that, if one of them isn't indexed yet,
+  or if the search hit its 2-second limit. With `repo:`, every named repository must exist and
+  be readable by you, or the answer is 422 (GitHub's "cannot be searched" error), so an outsider
+  learns nothing about a repository's existence or contents.
+- **Text matches:** with `Accept: application/vnd.github.text-match+json`, each item has
+  `text_matches: [{object_url, object_type: "FileContent", property: "content", fragment, line, matches: [{text, indices: [start, end]}]}]`:
+  one entry per matching line (at most 5 per file), `indices` in UTF-16 code units of
+  `fragment`, and `line` (1-based, our addition).
+- **Paging:** `per_page` ≤ 100; only the first 1000 results are available (422 past that).
+  `Link` has `prev`, `next`, `last` and `first` as GitHub's.
+- **Cost:** 4 subrequests whatever the number of repositories: Registry 2, the Search DO 1
+  (every manifest in one call), the engine 1.
+
+### `GET /api/v3/search/index/:repo` (our addition)
+
+What the code index holds for a repository you read: `{repository, indexed, updated_at, segments, documents, bytes, stats}`.
+`indexed` is the default-branch commit the index reflects (null before the first indexing);
+compare it with the commit you pushed to know when your change is searchable. 404 if you can't
+read the repository.

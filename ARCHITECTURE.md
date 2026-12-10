@@ -41,6 +41,13 @@ A git host for AI agents on Cloudflare. The design rationale, including where th
 - `update` is a compare-and-swap of every ref inside one `transactionSync`. A stale `old` is refused with `ng <ref> stale info`, and nothing is overwritten. With `atomic`, either every ref updates or none does.
 - HEAD is `refs/heads/main` if it exists, else `master`, else the first branch.
 
+**Search**, a singleton (`idFromName("search")`), in `src/search/do.ts`:
+- `code_index(repo PK, indexed, segments, updated_at, stats)`: each repository's code index manifest, the default branch at commit `indexed` as at most 8 engine-built segments in R2 (`search/<repo>/<name>.seg`). `swap` is a compare-and-swap on `indexed`; superseded segments wait in `garbage` 15 minutes before their R2 delete.
+
+## Code search (`src/search/`)
+
+A push or merge that moves a repository's default branch sends `{repo}` to the `githost-search` queue (one subrequest). The consumer (batches of at most 2) reads the manifest and the Repo DO's tip and packs, asks the engine to index (`POST /repos/<repo>/search/index`, incremental from `indexed`), swaps the manifest and deletes expired garbage: at most 5 subrequests per repository, under the same enforced budget as requests. `GET /api/v3/search/code` authenticates, picks the readable repositories (one Registry call), reads their manifests (one Search DO call) and makes one engine query: 4 subrequests. `src/search/seam.ts` is the only file that touches the Registry and the queue, so platform's `authorize` and events queue replace it there.
+
 ## Push (receive-pack)
 
 1. The gateway tees the request body. It parses the command list from one branch (wire, wasm) and pipes the other, untouched, to the engine: `POST /repos/<repo>/receive-pack`, with headers `x-githost-key`, `-skip` (command bytes), `-packs` and `-tips`. The pack never passes through JS chunk by chunk.
@@ -98,7 +105,9 @@ Per path:
 | `info/refs` | Registry 1 + Repo 1 |
 | Streamed clone | Registry 1 + Repo 1 + one R2 `get` per pack, at most 8 (`MAX_STREAM_PACKS`); past that the engine serves the clone |
 | Engine fetch | Registry 1 + Repo 1 + engine 1 |
-| Push | Registry 1 + Repo 2 + engine 2 (+ 1 R2 batch delete if refused) |
+| Push | Registry 1 + Repo 2 + engine 2 (+ 1 R2 batch delete if refused) (+ 1 search queue send if the default branch moved) |
+| Code search | Registry 2 + Search 1 + engine 1 |
+| Search queue consumer | per repository, at most 2 per batch: Search 2 + Repo 1 + engine 1 + R2 delete 1 |
 
 ## Fetch (upload-pack)
 

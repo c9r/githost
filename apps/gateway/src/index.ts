@@ -5,10 +5,14 @@ import { devClock } from "./devclock";
 import { internal } from "./internal";
 import { BodyTooLarge, isStrict, MAX_REQUEST_BODY } from "./limits";
 import { type BindingKind, budgeted, newBudget, runWith, SubrequestBudgetExceeded } from "./budget";
+import { searchApi } from "./search/api";
+import { consume } from "./search/consumer";
+import type { IndexMessage, SearchEnv } from "./search/seam";
 
 export { Registry } from "./registry";
 export { Repo } from "./repo";
 export { Engine, EngineEgress } from "./container";
+export { Search } from "./search/do";
 
 function isAdmin(req: Request, env: Env): boolean {
   const m = /^Bearer (.+)$/.exec(req.headers.get("authorization") ?? "");
@@ -111,6 +115,7 @@ async function route(req: Request, env: Env): Promise<Response> {
     if (path === "/healthz") return new Response(`ok ${env.RUN_ID ?? ""}\n`);
     if (path.startsWith("/acceptance/")) return acceptance(req, env, url);
     if (path === "/api/dev/clock") return devClock(req, env, isAdmin(req, env));
+    if (path.startsWith("/api/v3/search/")) return searchApi(req, env as SearchEnv, url);
     if (path.startsWith("/api/")) return api(req, env, url);
     if (path.startsWith("/internal/")) return internal(req, env, url);
     const m = /^\/([^/]+?)(?:\.git)?\/(info\/refs|git-upload-pack|git-receive-pack)$/.exec(path);
@@ -121,7 +126,16 @@ async function route(req: Request, env: Env): Promise<Response> {
 }
 
 /** How src/budget.ts counts each binding; any other object binding counts every call. */
-const BINDINGS: Record<string, BindingKind> = { REGISTRY: "durable-object", REPO: "durable-object", ENGINE: "durable-object", PACKS: "r2", WEB: "service" };
+const BINDINGS: Record<string, BindingKind> = {
+  REGISTRY: "durable-object",
+  REPO: "durable-object",
+  ENGINE: "durable-object",
+  SEARCH: "durable-object",
+  PACKS: "r2",
+  WEB: "service",
+  // A queue producer: every send is a subrequest.
+  SEARCH_INDEX: "service",
+};
 
 export default {
   // Every request gets its own subrequest budget; every binding it uses counts against it.
@@ -151,4 +165,11 @@ export default {
     out.headers.set("x-githost-subrequests", String(budget.used));
     return out;
   },
-} satisfies ExportedHandler<Env>;
+  // The search queue's consumer (src/search/consumer.ts), under the same budget, enforced.
+  async queue(batch, rawEnv): Promise<void> {
+    const budget = newBudget("enforce");
+    budget.label = `queue ${batch.queue}`;
+    const env = budgeted(rawEnv, budget, BINDINGS) as SearchEnv;
+    await runWith(budget, () => consume(batch as MessageBatch<IndexMessage>, env));
+  },
+} satisfies ExportedHandler<Env, IndexMessage>;

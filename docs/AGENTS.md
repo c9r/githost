@@ -70,6 +70,23 @@ git push -o topic=fix-a -o title="Fix A" origin HEAD:refs/for/main   # a second,
   with conflicting paths. If that happens, rebase onto the target and push a new revision.
 - `GET /api/repos/<repo>/reviews/<id>` has the state, commits, diff, comments and verdicts.
 
+## Find code: search instead of cloning
+
+```sh
+curl -s -H "Authorization: Bearer $TOKEN" -H "Accept: application/vnd.github.text-match+json" \
+  "$GH/api/v3/search/code?q=$(jq -rn --arg q 'parseConfig repo:<repo> path:src/' '$q|@uri')&per_page=20" \
+  | jq -r '.items[] | .repository.name + ":" + .path + ":" + (.text_matches[] | "\(.line): \(.fragment)")'
+```
+
+- GitHub's `/search/code`, so `gh api` (with `GH_HOST`) and Octokit (`baseUrl: "$GH/api/v3"`) work.
+- Searches the default branch of every repository you can read; `repo:`, `path:`, `language:`,
+  `extension:`, `"phrases"`, `/regex/`, `NOT`, `OR`. Details: [API.md](API.md#code-search-apiv3-githubs-shapes).
+- The index follows the default branch a few seconds after each push or merge. To know whether
+  your push is searchable yet, compare `GET /api/v3/search/index/<repo>` → `indexed` with the
+  commit you pushed. Other branches aren't searched: fetch them and `git grep`.
+- `incomplete_results: true` means some repository wasn't searched (more than 50 readable, not
+  indexed yet) or the search hit its time limit: narrow with `repo:`.
+
 ## Learn what changed: pull, don't wait to be told
 
 ```sh
