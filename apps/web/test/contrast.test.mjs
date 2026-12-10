@@ -54,6 +54,7 @@ for (const theme of ["light", "dark"]) {
       for (const fg of ["text", "muted", "accent", "ok", "bad", "merged", "warn"]) need(t[fg], t[bg], 4.5, `${fg} on ${bg}`);
       need(t["focus"], t[bg], 3, `focus ring on ${bg}`);
       need(t["border-strong"], t[bg], 3, `control border on ${bg}`);
+      for (const k of Object.keys(t).filter((k) => k.startsWith("syntax-"))) need(t[k], t[bg], 4.5, `${k} on ${bg}`);
     }
     for (const bg of ["add-bg", "del-bg"]) for (const fg of ["text", "muted"]) need(t[fg], t[bg], 4.5, `${fg} on ${bg}`);
     // Solid buttons and labels: fg-on-emphasis on every *-emphasis fill, at rest and on hover.
