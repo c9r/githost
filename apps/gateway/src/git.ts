@@ -8,7 +8,7 @@ import { advertise, advertiseV2, lsRefs, v2Request, PackConcat, pkt, reportStatu
 import type { PackRow } from "./repo";
 import { commitSubjects } from "./api";
 import { pushCheck, reviewTarget } from "./policy";
-import { protectionOf } from "./auth/can";
+import { association, protectionOf } from "./auth/can";
 import { type PushCheck, protectedPush } from "./pulls/push";
 import type { Authorized } from "./auth/authorize";
 import type { RepoRef } from "./accounts/names";
@@ -272,6 +272,7 @@ export async function receivePack(
       const packs = kept && pack ? [...state.packs, pack.key] : state.packs;
       const subjects = title ? new Map<string, string>() : await commitSubjects(env, repo, packs, [...new Set(reviews.map((c) => c.new))]);
       try {
+        const assoc = association(auth.subject, auth.policy);
         await stub.proposeMany(
           actor,
           reviews.map((c) => {
@@ -283,6 +284,7 @@ export async function receivePack(
               title: title ?? subjects.get(c.new) ?? `Review for ${t.target.replace(/^refs\/heads\//, "")}`,
               description: opts.get("description") ?? null,
               reason: "push" as const,
+              association: assoc,
             };
           }),
         );

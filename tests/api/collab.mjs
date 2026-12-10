@@ -165,6 +165,7 @@ export async function collab(t) {
     eq(created.status, 201, `create ${created.text}`);
     pr = created.json;
     eq([pr.number > i2, pr.state, pr.head.ref, pr.head.sha, pr.base.ref, pr.user.login, pr.merged, pr.draft], [true, "open", "feature", h1, "main", alice.name, false, false], "pr");
+    eq(pr.author_association, "COLLABORATOR", "a direct writer's pull: author_association");
     eq((await call("POST", api("/pulls"), { auth: bearer(alice), body: { title: "again", head: "feature", base: "main" } })).status, 422, "duplicate");
     const got = await ok("GET", api(`/pulls/${pr.number}`), { auth: bearer(rita) });
     eq([got.mergeable, got.commits, got.changed_files, got.additions, got.waiting_on.kind], [true, 1, 1, 1, "reviewers"], "live");
@@ -632,6 +633,8 @@ export async function collab(t) {
     eq((await call("POST", api("/pulls"), { auth: bearer(rita), body: { title: "x", head: `${rita.name}:nope`, base: "main", head_repo: fork } })).status, 422, "no branch");
     const r = await call("POST", api("/pulls"), { auth: bearer(rita), body: { title: "From my fork", head: `${rita.name}:fx`, base: "main", head_repo: fork } });
     eq([r.status, r.json.head.label, r.json.head.ref, r.json.head.sha, r.json.head.repo.full_name, r.json.head.repo.fork, r.json.base.ref], [201, `${rita.name}:fx`, "fx", f1, fork, true, "main"], `open ${r.text}`);
+    // rita only reads the base: NONE, on the pull and on its pull_request events (CI holds fork runs on it).
+    eq(r.json.author_association, "NONE", "a reader's fork pull: author_association");
     const cost = Number(r.headers.get("x-githost-subrequests"));
     expect(cost > 0 && cost <= 16, `open from fork: ${cost} subrequests`);
     const n = r.json.number;
@@ -671,6 +674,8 @@ export async function collab(t) {
       const e = ev.events.find((x) => x.action === action && x.number === n);
       eq([e?.pull_request?.head?.repo?.full_name, e?.pull_request?.head?.repo?.fork], [fork, true], `${action}: pull_request.head.repo ${JSON.stringify(e)}`);
     }
+    const sync = ev.events.find((e) => e.action === "synchronize" && e.number === n);
+    eq(sync.pull_request?.author_association, "NONE", `synchronize carries the stored author_association ${JSON.stringify(sync)}`);
     // Merge in the base; the fork's commits land there.
     await ok("POST", api(`/pulls/${n}/reviews`), { auth: bearer(walt), body: { event: "APPROVE" } });
     const m = await call("PUT", api(`/pulls/${n}/merge`), { auth: bearer(walt), body: { merge_method: "merge", sha: f2 } });

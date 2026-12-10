@@ -1,4 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
+import type { Association } from "./auth/can";
 import type { Env } from "./env";
 import type { Kind } from "./registry";
 import type { IndexedReview, RepoSummaryRow } from "./events/index-do";
@@ -1035,10 +1036,10 @@ export class Repo extends DurableObject<Env> {
    */
   async propose(
     a: Actor,
-    p: { target: string; topic: string; head: string; title: string; description: string | null; reason: "push" | "api" },
+    p: { target: string; topic: string; head: string; title: string; description: string | null; reason: "push" | "api"; association?: Association },
   ): Promise<{ review: ReviewRow; created: boolean }> {
     const out = await this.tx((db, now) =>
-      pulls.propose(db, a, { title: p.title, body: p.description, target: p.target, topic: p.topic, head: p.head, reason: p.reason }, now),
+      pulls.propose(db, a, { title: p.title, body: p.description, target: p.target, topic: p.topic, head: p.head, reason: p.reason, association: p.association }, now),
     );
     if ("error" in out) throw new Error(out.error);
     return { review: this.review(out.ok.id)!, created: out.ok.created };
@@ -1051,10 +1052,10 @@ export class Repo extends DurableObject<Env> {
    */
   async proposeMany(
     a: Actor,
-    ps: { target: string; topic: string; head: string; title: string; description: string | null; reason: "push" | "api" }[],
+    ps: { target: string; topic: string; head: string; title: string; description: string | null; reason: "push" | "api"; association?: Association }[],
   ): Promise<{ id: number; created: boolean }[]> {
     const out = await this.tx((db, now) =>
-      ps.map((p) => pulls.propose(db, a, { title: p.title, body: p.description, target: p.target, topic: p.topic, head: p.head, reason: p.reason }, now)),
+      ps.map((p) => pulls.propose(db, a, { title: p.title, body: p.description, target: p.target, topic: p.topic, head: p.head, reason: p.reason, association: p.association }, now)),
     );
     if ("error" in out) throw new Error(out.error);
     return out.ok;
