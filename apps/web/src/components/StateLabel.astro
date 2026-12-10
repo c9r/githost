@@ -5,19 +5,20 @@
  * "Status"): accent open, success approved / passed / mergeable, danger rejected / failed /
  * conflict / closed pull, done merged / completed issue, attention pending / running / unknown,
  * neutral draft / not planned / cancelled. `kind` picks the icons (default "pull"); the matrix is
- * on /-/ui.
+ * on /-/ui; the tables are in ./states.ts (islands use them too).
  *
  * @example <StateLabel state="open" />
  * @example <StateLabel kind="issue" state="closed" />           (completed: issue-closed, done)
  * @example <StateLabel kind="issue" state="not_planned" />      (skip icon, neutral)
  * @example <StateLabel state="conflict" label="conflicts" size="sm" />
  */
-import type { IconName } from "./icons";
 import Icon from "./Icon.astro";
-export type StateKind = "pull" | "issue" | "review" | "run";
+import { lookOf, type StateKind } from "./states";
+export type { StateKind } from "./states";
 export type State =
   | "open" | "approved" | "rejected" | "merged" | "closed" | "draft" | "clean" | "fast-forward" | "conflict" | "unknown" | "pending" | "success" | "failure"
-  | "completed" | "not_planned" | "reopened" | "changes_requested" | "commented" | "dismissed" | "queued" | "in_progress" | "cancelled" | "skipped";
+  | "completed" | "not_planned" | "reopened" | "changes_requested" | "commented" | "dismissed" | "queued" | "in_progress" | "cancelled" | "skipped"
+  | "waiting" | "neutral" | "stale" | "timed_out" | "action_required" | "error";
 interface Props {
   state: State | string;
   kind?: StateKind;
@@ -25,57 +26,7 @@ interface Props {
   label?: string;
   size?: "sm" | "md";
 }
-type Look = { v: "accent" | "success" | "danger" | "done" | "attention" | "default"; icon: IconName; word?: string };
 const { state, kind = "pull", label, size = "md" } = Astro.props;
-
-/** Per kind; anything a kind doesn't name falls back to `common`. */
-const byKind: Record<StateKind, Record<string, Look>> = {
-  pull: {
-    open: { v: "accent", icon: "git-pull-request" },
-    draft: { v: "default", icon: "git-pull-request-draft" },
-    closed: { v: "danger", icon: "git-pull-request-closed" },
-    merged: { v: "done", icon: "git-merge" },
-  },
-  issue: {
-    open: { v: "accent", icon: "issue-opened" },
-    reopened: { v: "accent", icon: "issue-reopened" },
-    closed: { v: "done", icon: "issue-closed" },
-    completed: { v: "done", icon: "issue-closed", word: "closed" },
-    not_planned: { v: "default", icon: "skip", word: "not planned" },
-  },
-  review: {
-    approved: { v: "success", icon: "check-circle" },
-    changes_requested: { v: "danger", icon: "file-diff", word: "changes requested" },
-    rejected: { v: "danger", icon: "x-circle" },
-    commented: { v: "default", icon: "comment" },
-    dismissed: { v: "default", icon: "x", word: "dismissed" },
-    pending: { v: "attention", icon: "dot-fill" },
-  },
-  run: {
-    queued: { v: "attention", icon: "clock" },
-    in_progress: { v: "attention", icon: "dot-fill", word: "in progress" },
-    pending: { v: "attention", icon: "clock" },
-    success: { v: "success", icon: "check-circle" },
-    failure: { v: "danger", icon: "x-circle" },
-    cancelled: { v: "default", icon: "stop" },
-    skipped: { v: "default", icon: "skip" },
-  },
-};
-const common: Record<string, Look> = {
-  open: { v: "accent", icon: "git-pull-request" },
-  approved: { v: "success", icon: "check-circle" },
-  rejected: { v: "danger", icon: "x-circle" },
-  closed: { v: "danger", icon: "git-pull-request-closed" },
-  merged: { v: "done", icon: "git-merge" },
-  draft: { v: "default", icon: "git-pull-request-draft" },
-  clean: { v: "success", icon: "check" },
-  "fast-forward": { v: "success", icon: "check" },
-  success: { v: "success", icon: "check-circle" },
-  conflict: { v: "danger", icon: "alert" },
-  failure: { v: "danger", icon: "x-circle" },
-  unknown: { v: "attention", icon: "clock" },
-  pending: { v: "attention", icon: "dot-fill" },
-};
-const l: Look = byKind[kind]?.[state] ?? common[state] ?? { v: "default", icon: "dot-fill" };
+const l = lookOf(state, kind);
 ---
 <span class:list={["state", `label-${l.v}`, { "state-sm": size === "sm" }]}><Icon name={l.icon} size={size === "sm" ? 12 : 16} />{label ?? l.word ?? state.replace(/_/g, " ")}</span>

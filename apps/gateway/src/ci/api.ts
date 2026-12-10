@@ -372,6 +372,13 @@ const list = (name: string, extra: (c: CiCtx) => Record<string, unknown> = () =>
   const p = paging(c);
   return page(c, await op(c, name, { ...extra(c), limit: p.limit, offset: p.offset }), p);
 };
+function shaList(c: CiCtx): { shas: string[] } {
+  const shas = [...new Set(c.url.searchParams.getAll("sha").flatMap((v) => v.split(",")).filter(Boolean))];
+  if (shas.length > 100) fail(422, "at most 100 shas");
+  if (shas.some((s) => !/^[0-9a-f]{40}$/.test(s))) fail(422, "sha must be full 40-character commit ids");
+  return { shas };
+}
+
 const one = (name: string, extra: (c: CiCtx) => Record<string, unknown>) => async (c: CiCtx) => jsonRes(await op(c, name, extra(c)));
 const ref = (c: CiCtx) => ({ ref: c.params.ref });
 
@@ -439,6 +446,8 @@ const table: Route[] = [
     },
   },
   { method: "GET", pattern: `${R}/commits/:ref/status`, action: "checks:read", handler: list("combinedStatus", ref) },
+  // Ours: rolled-up check state of many commits at once (?sha=…&sha=…, at most 100), for lists.
+  { method: "GET", pattern: `${R}/actions/commit-states`, action: "checks:read", handler: one("commitStates", shaList) },
   // Ours: CI's events, until platform's outbox carries them to /repos/:o/:r/events and webhooks.
   {
     method: "GET",

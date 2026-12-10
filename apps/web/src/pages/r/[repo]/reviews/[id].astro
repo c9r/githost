@@ -1,6 +1,7 @@
 ---
 import { viewerCan } from "../../../../lib/can";
 import Badge from "../../../../components/Badge.astro";
+import ChecksSummary from "../../../../components/ChecksSummary.astro";
 import CommitTable from "../../../../components/CommitTable.astro";
 import Diff from "../../../../components/Diff.astro";
 import Oid from "../../../../components/Oid.astro";
@@ -72,6 +73,12 @@ const data = await load(Astro, () => Promise.all([api.review(name, id), api.repo
 if (data instanceof Response) return data;
 const [r, repo] = data;
 const note = flash(Astro.url);
+// The head's checks (two calls; none shown if they fail).
+const [checks, status, commitChecks] = await Promise.all([
+  api.ci.checkRuns(name, r.head).catch(() => null),
+  api.ci.status(name, r.head).catch(() => null),
+  api.ci.commitStates(name, r.commits.map((c) => c.oid)).catch(() => null),
+]);
 // Once merged, target..head is empty; show what the review changed, from the base it was last
 // reviewed against (one bounded call).
 const lastBase = r.revisions.at(-1)?.base ?? r.base;
@@ -214,6 +221,7 @@ const who = r.author;
             </form>
           )}
         </section>
+        <ChecksSummary repo={name} checks={checks?.check_runs ?? []} statuses={status?.statuses ?? []} />
       </aside>
 
       <div class="main stack-lg">
@@ -246,7 +254,7 @@ const who = r.author;
 
         <section id="commits" aria-labelledby="commits-h" class="stack">
           <h2 id="commits-h">Commits</h2>
-          {r.commits.length === 0 ? <p class="empty">{r.state === "merged" ? <>Merged: its commits are in the history of <span class="ref">{refName(r.target)}</span>.</> : "No commits beyond the target."}</p> : <CommitTable repo={name} commits={r.commits} caption={`Commits on the review not yet on ${refName(r.target)}`} />}
+          {r.commits.length === 0 ? <p class="empty">{r.state === "merged" ? <>Merged: its commits are in the history of <span class="ref">{refName(r.target)}</span>.</> : "No commits beyond the target."}</p> : <CommitTable repo={name} commits={r.commits} checks={commitChecks} caption={`Commits on the review not yet on ${refName(r.target)}`} />}
         </section>
 
         <section id="changes" aria-labelledby="changes-h" class="stack">

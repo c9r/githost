@@ -19,6 +19,8 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
+import { startFakeRunner } from "../tests/api/fake-runner.mjs";
+import { seedCi } from "./seed-ci.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const args = process.argv.slice(2);
@@ -73,6 +75,21 @@ function shots(s) {
     { id: "agent-confirm-revoke", title: "Revoke confirmation", path: "/agents/docs-writer?confirm=revoke#credentials" },
     { id: "me", title: "My own page (human admin)", path: `/agents/${s.human}` },
     { id: "activity", title: "Activity (live feed)", path: "/activity" },
+    ...(s.ci ? [
+      { id: "actions", title: "Actions: workflow runs in every state", path: "/r/atlas/actions" },
+      { id: "actions-filtered", title: "Actions: failed runs of CI on one branch", path: `/r/atlas/actions?workflow=ci.yml&status=failure&branch=${encodeURIComponent("agents/builder-7/reverse")}` },
+      { id: "actions-empty", title: "Actions: no runs match", path: "/r/atlas/actions?actor=nobody" },
+      { id: "run-ok", title: "Workflow run, success, jobs in stages", path: `/r/atlas/actions/runs/${s.ci.runs.ok}` },
+      { id: "run-failed", title: "Workflow run, failed, second attempt (re-run failed jobs)", path: `/r/atlas/actions/runs/${s.ci.runs.failed}` },
+      { id: "run-attempt", title: "Workflow run, its first attempt", path: `/r/atlas/actions/runs/${s.ci.runs.failed}?attempt=1` },
+      { id: "run-live", title: "Workflow run in progress (cancel)", path: `/r/atlas/actions/runs/${s.ci.runs.live}` },
+      { id: "run-done", title: "Workflow run, after a re-run was asked for", path: `/r/atlas/actions/runs/${s.ci.runs.ok}?done=${encodeURIComponent("Re-running every job. A new attempt has started.")}` },
+      { id: "job-failed", title: "Job log, a failed step open", path: `/r/atlas/actions/jobs/${s.ci.jobs.failed}` },
+      { id: "job-ok", title: "Job log, success", path: `/r/atlas/actions/jobs/${s.ci.jobs.ok}` },
+      { id: "job-live", title: "Job log, live (tailing)", path: `/r/atlas/actions/jobs/${s.ci.jobs.live}` },
+      { id: "job-cancelled", title: "Job log, cancelled, with a warning", path: `/r/atlas/actions/jobs/${s.ci.jobs.cancelled}` },
+      { id: "commit-checks", title: "A commit with checks (jobs, an agent's check run, a status)", path: `/r/atlas/commit/${s.ci.main}` },
+    ] : []),
     { id: "not-found", title: "Not found", path: "/r/no-such-repo", status: 404 },
   ];
 }
@@ -91,13 +108,15 @@ const out = resolve(opt("--out") ?? join(process.env.PROGRAM_DIR ?? join(root, "
 const TOKEN = process.env.ACCEPTANCE_TOKEN || `shots-${process.pid}`;
 let BASE = opt("--base");
 let seedFile = opt("--seed");
-let server, browser;
+let server, browser, runner;
 
 try {
   if (!BASE) {
-    const port = await freePort();
+    const port = process.env.PORT ? Number(process.env.PORT) : await freePort();
     BASE = `http://127.0.0.1:${port}`;
-    server = spawn(process.execPath, [join(root, "scripts/serve.mjs")], { cwd: root, env: { ...process.env, PORT: String(port), ACCEPTANCE_TOKEN: TOKEN, GITHOST_DEV_CLOCK: "1" }, stdio: ["ignore", "pipe", "pipe"] });
+    // CI's runner side is played by the seed (scripts/seed-ci.mjs) through a stand-in runner.
+    runner = await startFakeRunner();
+    server = spawn(process.execPath, [join(root, "scripts/serve.mjs")], { cwd: root, env: { ...process.env, PORT: String(port), ACCEPTANCE_TOKEN: TOKEN, GITHOST_DEV_CLOCK: "1", RUNNER_URL: runner.url }, stdio: ["ignore", "pipe", "pipe"] });
     server.stderr.pipe(process.stderr);
     await new Promise((ok, bad) => {
       createInterface({ input: server.stdout }).on("line", (l) => l.includes("ready") && ok());
@@ -116,6 +135,11 @@ try {
     const r = spawnSync(process.execPath, [join(root, "scripts/seed-demo.mjs"), work], { env: { ...process.env, BASE, ACCEPTANCE_TOKEN: TOKEN }, encoding: "utf8" });
     if (r.status !== 0) throw new Error(`seed failed:\n${r.stdout.split("\n").slice(-6).join("\n")}\n${r.stderr.replace(/^.*xcrun_db.*\n/gm, "")}`);
     seedFile = join(work, "seed.json");
+    if (runner) {
+      const demo = JSON.parse(readFileSync(seedFile, "utf8"));
+      demo.ci = await seedCi({ base: BASE, admin: TOKEN, human: { name: demo.human, token: demo.token }, runner });
+      writeFileSync(seedFile, JSON.stringify(demo, null, 2));
+    }
     console.error("seeded");
   }
   const seed = JSON.parse(readFileSync(seedFile, "utf8"));
@@ -161,6 +185,7 @@ try {
 } finally {
   await browser?.close();
   server?.kill("SIGTERM");
+  runner?.close();
 }
 
 /** The README's three images, as WebP (Chrome's canvas encodes them; no image library needed), and their captions' SHAs. */
