@@ -15,6 +15,7 @@ import { type Live, pullJson, reviewCommentJson, reviewJson, stored, threadJson 
 import { commitPeople, type Person } from "./people";
 import { viewer } from "./viewer";
 import type { Owners } from "./owners";
+import { mergePullNow } from "./merge";
 import type { LineComment, MergeMethod, PullData, ReviewEvent } from "./store";
 
 const write = (c: CollabCtx, op: CollabOp) => c.stub.collab(c.actor, op);
@@ -263,57 +264,17 @@ async function merge(c: CollabCtx, d: PullData, v: Record<string, unknown>): Pro
   const method = oneOf((v.merge_method as string) ?? null, ["merge", "squash", "rebase"] as const, "merge", "merge_method");
   const sha = optStr(v.sha, "sha", 40);
   if (sha && sha !== p.head) fail(409, "Head branch was modified. Review and try the merge again.");
-  // The base's protection rule (pulls/gate.ts): refuse early with every blocker and its hint.
-  // Strict checks need to know whether the head contains the base tip: one engine dry run.
-  const s = await c.stub.state();
-  const tip = s.refs.find((r) => r.name === p.target)?.oid ?? null;
-  let g = await c.stub.gate(p.id, who(c));
-  let methods: Mergeability | null = null;
-  // Code owners not yet known for this head and tip (nobody has opened the pull request since):
-  // the same dry run computes them; they're noted (and requested) before the gate looks again.
-  const ownersPending = !!g?.blockers.some((b) => b.rule === "require_code_owner_reviews" && b.reason === "code owners pending");
-  if (((g?.strict && !g.checked) || ownersPending) && tip) {
-    const m = ownersOf(await engine<WithOwners>(c, "mergeability", s.packs, { ours: tip, theirs: p.head, owners: ownersPending }));
-    methods = m.methods;
-    if (m.owners) await c.stub.noteCheck(p.id, { head: p.head, tip, mergeable: "unknown", conflicts: null, size: null, owners: m.owners });
-    g = await c.stub.gate(p.id, who(c), methods);
-  }
-  if (g?.blockers.length) blocked(g.blockers);
-  let merged: string;
-  let done: MergeMethod;
-  if (!tip) {
-    merged = p.head;
-    done = "fast-forward";
-  } else {
-    const title = optStr(v.commit_title, "commit_title", 1024);
-    const msg = optStr(v.commit_message, "commit_message");
-    const message =
-      method === "squash"
-        ? `${title ?? `${d.issue.title} (#${p.id})`}\n\n${msg ?? ""}`.trimEnd() + "\n"
-        : `${title ?? `Merge pull request #${p.id}: ${d.issue.title}`}\n\n${msg ?? `Into ${p.target.replace(/^refs\/heads\//, "")}, merged by ${c.actor.name}.`}\n`;
-    const out = await engine<{ method: string; oid: string | null; conflicts: string[]; pack?: { key: string; objects: number; bytes: number } | null }>(c, "merge", s.packs, {
-      key: `${c.key}/${Date.now()}-${crypto.randomUUID()}.pack`,
-      ours: tip,
-      theirs: p.head,
-      method,
-      // GitHub's "merge" always makes a merge commit; rebase fast-forwards when it can.
-      fastForward: method === "rebase",
-      message,
-      name: c.actor.name,
-      email: `${c.actor.name}@githost`,
-      author: { name: p.author, email: `${p.author}@githost` },
-    });
-    if (out.method === "conflict") fail(405, "Pull Request is not mergeable", { conflicts: out.conflicts });
-    if (method !== "merge" && out.method === "merge") fail(422, `merge_method ${method} is not supported by this engine yet`);
-    if (out.pack?.objects) await c.stub.addPack(out.pack.key, out.pack.objects, out.pack.bytes, 1, c.actor.name, undefined, out.oid ? [out.oid] : []);
-    merged = out.oid!;
-    done = out.method as MergeMethod;
-  }
-  const res = await c.stub.merge(c.actor, p.id, { head: p.head, old: tip ?? ZERO, merged, method: done, requireApproval: false, who: who(c), methods });
-  if (res.error === "stale") fail(409, "Base branch was modified. Try the merge again.");
-  if (res.error === "blocked") blocked(res.blockers ?? []);
-  if (res.error) fail(409, "Head branch was modified. Review and try the merge again.");
-  return reply({ sha: merged, merged: true, message: "Pull Request successfully merged", merge_method: done });
+  // The one merge path (pulls/merge.ts), shared with auto-merge: the protection rule first
+  // (every blocker and its hint), then the engine's merge, then the Repo DO moves the base.
+  const out = await mergePullNow(c.env, c.stub, c.key, c.actor, who(c), {
+    pull: { id: p.id, head: p.head, target: p.target, author: p.author, title: d.issue.title },
+    method,
+    title: optStr(v.commit_title, "commit_title", 1024) ?? null,
+    message: optStr(v.commit_message, "commit_message") ?? null,
+  });
+  if (out.ok) return reply({ sha: out.sha, merged: true, message: "Pull Request successfully merged", merge_method: out.method });
+  if (out.blockers) blocked(out.blockers);
+  return fail(out.status, out.message, out.conflicts ? { conflicts: out.conflicts } : undefined);
 }
 
 /**
@@ -563,6 +524,38 @@ export const pullRoutes: Route[] = [
       const d = await pullOr404(c, int(c.params.number, "pull request"));
       const v = c.req.headers.get("content-length") === "0" ? {} : await body(c.req);
       return merge(c, d, v);
+    },
+  },
+
+  // ---- auto-merge (pulls/automerge.ts; GitHub does it only in GraphQL) ----
+  {
+    method: "PUT",
+    pattern: "/pulls/:number/auto-merge",
+    action: "pulls:write",
+    async handler(c) {
+      const n = int(c.params.number, "pull request");
+      const d = await pullOr404(c, n);
+      if (!c.can("pulls:merge", d.pull.target)) fail(403, "not permitted to merge into this branch");
+      const v = c.req.headers.get("content-length") === "0" ? {} : await body(c.req);
+      const method = oneOf((v.merge_method as string) ?? null, ["merge", "squash", "rebase"] as const, "merge", "merge_method");
+      const title = optStr(v.commit_title, "commit_title", 1024) ?? null;
+      const message = optStr(v.commit_message, "commit_message") ?? null;
+      unwrap(await write(c, { op: "enableAutoMerge", n, method, title, message, admin: who(c).admin, id: c.actorId }));
+      return reply(pullJson(c, (await c.stub.pull(n))!, undefined, await requested(c, n)));
+    },
+  },
+  {
+    method: "DELETE",
+    pattern: "/pulls/:number/auto-merge",
+    action: "pulls:write",
+    async handler(c) {
+      const n = int(c.params.number, "pull request");
+      const d = await pullOr404(c, n);
+      const am = d.pull.autoMerge ? (JSON.parse(d.pull.autoMerge) as { by: string }) : null;
+      const mine = !!am && (am.by.toLowerCase() === c.actor.name.toLowerCase() || d.pull.author.toLowerCase() === c.actor.name.toLowerCase());
+      if (am && !mine && !c.can("pulls:merge", d.pull.target)) fail(403, "only who enabled auto-merge, the author, or someone who may merge turns it off");
+      unwrap(await write(c, { op: "disableAutoMerge", n, reason: "disabled" }));
+      return reply(null, 204);
     },
   },
 

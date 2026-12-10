@@ -6,6 +6,8 @@
 //   reference issues (state 1, merged pull request? 1, engine log 1, Repo DO 1). When the push
 //   is a pull request's merge, its head's commits count too (squash and rebase merges) and
 //   what they close names the pull request and the merge commit;
+// - `collab.auto_merge` (pulls/automerge.ts): merge a pull request as whoever enabled its
+//   auto-merge, once nothing blocks them (≤10, see autoMerge);
 // - `collab.cross_reference_out` from a public repository: the issues it named in other
 //   repositories get a cross-referenced event (1 each, at most MAX_FOREIGN_REFS);
 // - a push naming the fork branch's pull requests (`outgoing_pulls`): each is re-synced
@@ -16,6 +18,8 @@ import { parseRepo } from "../accounts/names";
 import { engineFetch } from "../budget";
 import type { Env } from "../env";
 import { repoStub } from "../env";
+import { authorizeAs } from "../auth/authorize";
+import { mergePullNow } from "./merge";
 import type { QueueBody, RepoEvent } from "../events/emit";
 import { MAX_FOREIGN_REFS } from "../issues/store";
 import type { Kind } from "../registry";
@@ -52,6 +56,8 @@ async function handle(env: Env, b: QueueBody): Promise<void> {
     if (fork) await syncForkPulls(env, fork);
   } else if (e.type === "pull_request") {
     await codeOwners(env, e);
+  } else if (e.type === "collab.auto_merge") {
+    await autoMerge(env, e);
   } else if (e.type === "collab.cross_reference_out" && e.repo.visibility === "public") {
     await foreignRefs(env, e);
   } else if (e.type === "repository" && e.action === "deleted") {
@@ -111,5 +117,37 @@ async function foreignRefs(env: Env, e: RepoEvent): Promise<void> {
     if (!rn) continue;
     const r = await repoStub(env, rn.full).collab(actorOf(e, rn.handle), { op: "crossReferencedFrom", n: ref.number, source: p.source });
     if ("error" in r) console.error(`cross-reference to ${rn.full}#${ref.number}: ${r.error}`);
+  }
+}
+
+/**
+ * `collab.auto_merge` (pulls/automerge.ts): merge pull request `number` as its enabler, if it's
+ * still at `head`, its auto-merge still on, and the enabler may still merge into its base.
+ * Subrequests: the job 1 and the enabler's grants 3 (in parallel), then mergePullNow's ≤8, and
+ * ≤1 to say it didn't merge (so a later trigger may queue it again). At most 13, fixed.
+ */
+async function autoMerge(env: Env, e: RepoEvent): Promise<void> {
+  const p = e.payload as { number?: number; head?: string; tip?: string; id?: number | null };
+  const rn = parseRepo(e.repo.full_name);
+  if (!rn || !p.number || !p.head) return;
+  const stub = repoStub(env, rn.full);
+  const login = e.actor.login;
+  const [job, auth] = await Promise.all([stub.autoMergeJob(p.number), authorizeAs(env, { login, id: p.id ?? null }, rn)]);
+  // Gone, merged, closed, disabled, re-enabled by someone else, or a newer head: nothing to do.
+  if (!job || job.auto.by.toLowerCase() !== login.toLowerCase() || (job.auto.id ?? null) !== (p.id ?? null) || job.pull.head !== p.head) return;
+  const actor = { repo: rn.handle, name: job.auto.by, kind: job.auto.byKind };
+  if (!auth.can("pulls:merge", job.pull.target).ok) {
+    await stub.collab(actor, { op: "disableAutoMerge", n: p.number, reason: "the user who enabled auto-merge can no longer merge into the base branch" });
+    return;
+  }
+  const out = await mergePullNow(env, stub, job.key, actor, { name: job.auto.by, admin: auth.can("members:admin").ok }, {
+    pull: job.pull,
+    method: job.auto.method,
+    title: job.auto.title,
+    message: job.auto.message,
+  });
+  if (!out.ok) {
+    console.log(`auto-merge ${rn.full}#${p.number}: not merged (${out.status} ${out.message})`);
+    await stub.autoMergeMissed(p.number, `${p.head}:${p.tip}`);
   }
 }

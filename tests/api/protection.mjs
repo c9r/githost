@@ -415,5 +415,73 @@ export async function protection(t, c) {
     eq((await ok("GET", api("/rules/branches/tmp/b"), { auth: bearer(rita) })).some((x) => x.type === "update"), true, "lock listed as an update rule");
     await ok("DELETE", api(`/branches/${enc("tmp/*")}/protection`));
   });
+
+  await check("protection: auto-merge: enabled while a required check fails, it merges as the enabler once the check passes; on a clean pull it merges at once; off when disabled or closed", async () => {
+    await ok("PUT", api("/branches/main/protection"), {
+      body: { required_pull_request_reviews: null, required_status_checks: { strict: false, contexts: ["gate/am"] }, enforce_admins: true, restrictions: null },
+    });
+    const AM = (n) => `${V3}/pulls/${n}/auto-merge`;
+    const pullV3 = (n) => ok("GET", `${V3}/pulls/${n}`, { auth: bearer(rita) });
+    const merged = (n, what) => t.until(() => pullV3(n), (p) => p.merged === true, what);
+    const events = async (n) => (await ok("GET", api(`/issues/${n}/timeline?per_page=100`), { auth: bearer(rita) })).map((e) => e.event);
+
+    const pr = await branchPr("am1", "am1.txt");
+    await status(walt, pr.head.sha, "gate/am", "failure");
+    eq((await call("PUT", AM(pr.number), { auth: bearer(rita), body: {} })).status, 403, "a reader enables auto-merge");
+    const on = await ok("PUT", AM(pr.number), { auth: bearer(walt), body: { merge_method: "squash" } });
+    eq([on.auto_merge?.enabled_by?.login, on.auto_merge?.merge_method, on.merged], [walt.name, "squash", false], `enabled ${JSON.stringify(on.auto_merge)}`);
+    eq((await pullV3(pr.number)).merged, false, "waits while the required check fails");
+    await status(walt, pr.head.sha, "gate/am", "success");
+    const done = await merged(pr.number, "auto-merged when the check passed");
+    eq([done.merged_by?.login, done.auto_merge], [walt.name, null], "merged by the enabler, auto_merge cleared");
+    const ev = await events(pr.number);
+    expect(ev.indexOf("auto_merge_enabled") >= 0 && ev.indexOf("auto_merge_enabled") < ev.indexOf("merged"), `timeline ${ev.join(",")}`);
+    const feed = await ok("GET", `/api/repos/${R}/events?types=pull_request&limit=1000`, { auth: bearer(rita) });
+    expect(feed.events.some((e) => e.action === "auto_merge_enabled" && e.number === pr.number), "pull_request.auto_merge_enabled event");
+
+    // Already clean: enabling queues it the same way, and it merges without another call.
+    const pr2 = await branchPr("am2", "am2.txt");
+    await status(walt, pr2.head.sha, "gate/am", "success");
+    await ok("PUT", AM(pr2.number), { auth: bearer(walt), body: {} });
+    eq((await merged(pr2.number, "clean pull auto-merged")).merged_by?.login, walt.name, "clean: merged by the enabler");
+
+    // Disabled by the author: a later passing check merges nothing.
+    const pr3 = await branchPr("am3", "am3.txt");
+    await status(walt, pr3.head.sha, "gate/am", "failure");
+    await ok("PUT", AM(pr3.number), { auth: bearer(walt), body: {} });
+    eq((await call("DELETE", AM(pr3.number), { auth: bearer(alice) })).status, 204, "the author disables it");
+    eq((await pullV3(pr3.number)).auto_merge, null, "off");
+    await status(walt, pr3.head.sha, "gate/am", "success");
+    await new Promise((r) => setTimeout(r, 1500));
+    eq((await pullV3(pr3.number)).merged, false, "disabled: not merged");
+    expect((await events(pr3.number)).includes("auto_merge_disabled"), "auto_merge_disabled on the timeline");
+
+    // Closing turns it off.
+    const pr4 = await branchPr("am4", "am4.txt");
+    await status(walt, pr4.head.sha, "gate/am", "failure");
+    await ok("PUT", AM(pr4.number), { auth: bearer(walt), body: {} });
+    await ok("PATCH", api(`/pulls/${pr4.number}`), { auth: bearer(alice), body: { state: "closed" } });
+    eq((await pullV3(pr4.number)).auto_merge, null, "closed: off");
+    expect((await events(pr4.number)).includes("auto_merge_disabled"), "closing records auto_merge_disabled");
+    await ok("PATCH", api(`/pulls/${pr3.number}`), { auth: bearer(alice), body: { state: "closed" } });
+
+    // A revoked enabler acts as nobody (authorizeAs): the check passes, nothing merges, and
+    // auto-merge turns off with a reason.
+    const ann = await mk("amrev");
+    await ok("PUT", api(`/grants/${ann.name}`), { body: { role: "writer" } });
+    const pr5 = await branchPr("am5", "am5.txt");
+    await status(walt, pr5.head.sha, "gate/am", "failure");
+    await ok("PUT", AM(pr5.number), { auth: bearer(ann), body: {} });
+    eq((await call("DELETE", `/api/principals/${ann.name}/token`)).status, 204, "revoke the enabler");
+    await status(walt, pr5.head.sha, "gate/am", "success");
+    const off = await t.until(() => pullV3(pr5.number), (p) => p.auto_merge === null, "revoked enabler's auto-merge off");
+    eq(off.merged, false, "a revoked enabler's auto-merge doesn't merge");
+    const tl = await ok("GET", api(`/issues/${pr5.number}/timeline?per_page=100`), { auth: bearer(rita) });
+    expect(tl.some((e) => e.event === "auto_merge_disabled"), `auto_merge_disabled ${JSON.stringify(tl.map((e) => e.event))}`);
+    await ok("PATCH", api(`/pulls/${pr5.number}`), { auth: bearer(alice), body: { state: "closed" } });
+
+    await ok("DELETE", api("/branches/main/protection"));
+    await ok("PUT", api("/protected"), { body: { patterns: ["main"] } });
+  });
 }
 

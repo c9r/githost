@@ -463,6 +463,8 @@ export function setState(
     const rs = db.sql.exec<{ state: string }>("SELECT state FROM reviews WHERE id = ?", issue.number).toArray()[0]?.state;
     if (rs === "merged") refuse(422, "a merged pull request cannot be reopened");
     db.sql.exec("UPDATE reviews SET state = ?, updated_at = ?, dirty = dirty + 1 WHERE id = ?", state === "closed" ? "closed" : "open", now, issue.number);
+    // Closing ends auto-merge (pulls/automerge.ts; the pulls route records why first).
+    if (state === "closed") db.sql.exec("UPDATE reviews SET auto_merge = NULL, auto_merge_due = NULL WHERE id = ?", issue.number);
   }
   if (state === "closed")
     db.sql.exec(
