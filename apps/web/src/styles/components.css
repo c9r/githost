@@ -307,27 +307,43 @@ h2 .counter {
 .underline-nav a .octicon {
   color: var(--fg-muted);
 }
-.underline-nav a::after {
-  /* The hover / current bar. */
+/* The current-item bar, one rule for every selected tab: .underline-nav (repository, profile and
+   org tabs), the header's sections and the header's icon buttons (the bell on /notifications).
+   A flat 2px line along the bottom edge, drawn as the ::after's border (not an inset box-shadow
+   on the rounded box, which follows the corners and tapers at both ends; not a background, which
+   forced-colors mode drops: a border stays, in the system's text colour). On a rounded box it is
+   inset by the box's padding, so it runs along the straight part of the edge only. */
+.underline-nav a::after,
+.sections a::after,
+.icon-btn[aria-current="page"]::after {
   content: "";
   position: absolute;
   left: 0;
   right: 0;
   bottom: 0;
-  height: 2px;
+  height: 0;
+  border-bottom: 2px solid transparent;
   border-radius: 2px;
+  pointer-events: none;
+}
+.sections a::after,
+.icon-btn[aria-current="page"]::after {
+  left: var(--space-2);
+  right: var(--space-2);
+}
+.underline-nav a[aria-current="page"]::after,
+.sections a[aria-current="page"]::after,
+.icon-btn[aria-current="page"]::after {
+  border-bottom-color: var(--border-current);
 }
 .underline-nav a:hover {
   text-decoration: none;
 }
 .underline-nav a:hover::after {
-  background: var(--border-default);
+  border-bottom-color: var(--border-default);
 }
 .underline-nav a[aria-current="page"] {
   font-weight: var(--fw-semibold);
-}
-.underline-nav a[aria-current="page"]::after {
-  background: var(--border-current);
 }
 .underline-nav a[aria-current="page"] .octicon {
   color: var(--fg-default);
