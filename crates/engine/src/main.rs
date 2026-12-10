@@ -26,6 +26,7 @@ mod search_query;
 mod search_bench;
 mod tags;
 mod forks;
+mod code;
 
 use gix::ObjectId;
 use gix::objs::{Exists, Find, FindExt, Kind};
@@ -75,6 +76,16 @@ fn respond_json<T: Serialize>(req: tiny_http::Request, status: u16, body: &T) {
     req.respond(tiny_http::Response::from_data(body).with_status_code(status).with_header(h)).ok();
 }
 
+fn respond_api(req: tiny_http::Request, out: api::Out) {
+    match out {
+        api::Out::Json(status, v) => respond_json(req, status, &v),
+        api::Out::Bytes(data, oid) => {
+            let h = tiny_http::Header::from_bytes("x-githost-oid", oid).unwrap();
+            req.respond(tiny_http::Response::from_data(data).with_header(h)).ok();
+        }
+    }
+}
+
 fn header<'a>(req: &'a tiny_http::Request, name: &'static str) -> Option<&'a str> {
     req.headers().iter().find(|h| h.field.equiv(name)).map(|h| h.value.as_str())
 }
@@ -100,6 +111,14 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
             let (status, v) = search::handle(cfg, &repo, &op, &body);
             return respond_json(req, status, &v);
         }
+    }
+    if let ["engine", "code", action] = parts.as_slice() {
+        let action = action.to_string();
+        let mut body = Vec::new();
+        if let Err(e) = req.as_reader().read_to_end(&mut body) {
+            return respond_json(req, 400, &serde_json::json!({"error": e.to_string()}));
+        }
+        return respond_api(req, code::handle(cfg, &action, &body));
     }
     let (repo, action) = match parts.as_slice() {
         ["repos", repo, action] if valid_repo(repo) => (repo.to_string(), action.to_string()),
@@ -197,13 +216,7 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
             Ok(v) => respond_json(req, 200, &v),
             Err(e) => respond_json(req, 500, &serde_json::json!({"error": e.to_string()})),
         },
-        "log" | "commits" | "tree" | "blob" | "highlight" | "diff" | "merge" | "tags" | "mergeability" | "hunks" | "suggest" => match api::handle(cfg, &repo, &action, &body) {
-            api::Out::Json(status, v) => respond_json(req, status, &v),
-            api::Out::Bytes(data, oid) => {
-                let h = tiny_http::Header::from_bytes("x-githost-oid", oid).unwrap();
-                req.respond(tiny_http::Response::from_data(data).with_header(h)).ok();
-            }
-        },
+        "log" | "commits" | "tree" | "blob" | "highlight" | "diff" | "merge" | "tags" | "mergeability" | "hunks" | "suggest" => respond_api(req, api::handle(cfg, &repo, &action, &body)),
         _ => respond_json(req, 404, &serde_json::json!({"error": "not found"})),
     }
 }
@@ -215,7 +228,7 @@ fn valid_key(key: &str, repo: &str) -> bool {
     })
 }
 
-fn valid_repo(name: &str) -> bool {
+pub(crate) fn valid_repo(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 100
         && !name.starts_with('.')
@@ -1354,7 +1367,7 @@ fn upload_pack(cfg: &Cfg, repo: &str, body: &[u8], v2: bool, tags: &str, req: ti
 }
 
 /// A process-unique id for temporary keys: time, pid and a counter.
-fn unique_id() -> String {
+pub(crate) fn unique_id() -> String {
     static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
     format!("{t:x}-{:x}-{:x}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed))

@@ -1,10 +1,11 @@
 ---
 import PageHeader from "../../../components/PageHeader.astro";
+import Icon from "../../../components/Icon.astro";
 import Oid from "../../../components/Oid.astro";
 import Layout from "../../../layouts/Layout.astro";
 import type { Tree } from "../../../lib/api";
 import { ApiError } from "../../../lib/api";
-import { blobPath, bytes, commitPath, refName, repoPath, treePath } from "../../../lib/format";
+import { archivePath, blobPath, bytes, commitPath, commitsPath, refName, treePath } from "../../../lib/format";
 import { load } from "../../../lib/page";
 
 const name = Astro.params.repo!;
@@ -30,6 +31,10 @@ const parent = parts.slice(0, -1).join("/");
   <PageHeader title="Files">{tree && <Fragment slot="description">at <span class="ref">{refName(ref)}</span> · <Oid oid={tree.commit} href={commitPath(name, tree.commit)} /></Fragment>}</PageHeader>
   {!tree ? <p class="empty">This repository is empty.</p> : (
     <div class="stack">
+      <div class="row small treebar">
+        <a href={commitsPath(name, { ref, path: path || null })}>History{path ? " of this directory" : ""}</a>
+        <span class="row" role="group" aria-label="Download this tree"><Icon name="download" /> Download <a href={archivePath(name, ref, "tar.gz")}>tar.gz</a> <a href={archivePath(name, ref, "zip")}>zip</a></span>
+      </div>
       <nav aria-label="Path" class="pathnav mono">
         <a href={treePath(name, ref)}>{name}</a>
         {parts.map((p, i) => <> / {i === parts.length - 1 ? <span aria-current="page">{p}</span> : <a href={treePath(name, ref, parts.slice(0, i + 1).join("/"))}>{p}</a>}</>)}
@@ -57,4 +62,5 @@ const parent = parts.slice(0, -1).join("/");
 </Layout>
 <style>
   .pathnav { font-size: 0.95rem; }
+  .treebar { justify-content: space-between; flex-wrap: wrap; }
 </style>

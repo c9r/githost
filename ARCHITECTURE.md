@@ -146,6 +146,18 @@ The gateway reaches the engine at `ENGINE_URL` with `x-githost-secret: INTERNAL_
 - `POST /repos/<repo>/repack` with `{packs, merge, key}` → `{key, objects, bytes}`, the merged pack stored in R2
 - `POST /repos/<repo>/commit` and `/discard` with header `x-githost-key`: publish or drop a staged pack
 - `POST /repos/<repo>/upload-pack` with header `x-githost-packs: key,...` and the client's request body → the upload-pack response, streamed
+- `POST /engine/code/<action>` with `{repo, packs, ...}` in the body (the repo goes in the body because names may become `owner/name`; `engineFetch` routes it to the repo's container by the `x-githost-repo` header). See "Engine: code reads".
+
+## Engine: code reads (`crates/engine/src/code.rs`, `apps/gateway/src/code/`)
+
+The gateway resolves refs to commit ids from the Repo DO's state and makes one engine call per request. Actions: `tree`, `blob`, `log`, `commits`, `diff` (the original reads, from `api.rs`), `commit` (a commit with its files), `history` (by path), `blame`, `compare`, `contents` and `object` (for the v3 shapes), `archive`, and `highlight`. Work that grows with history is capped per call:
+
+- **History by path** walks commits newest first in a commit-time priority queue (equal times first-in, first-out, as git). A commit is listed when the path's entry differs from every parent's. When it matches a parent's (TREESAME), only that parent is followed. At most 20,000 commits per call; the continuation is the walk's frontier, a list of commit ids, which the gateway hands out as a `cursor` in a `Link` header.
+- **Blame** is gix's `blame_file` with rename tracking. Results are cached on the engine's disk under `<repo>/cache/blame/<commit>/`, keyed by (path, ranges): a commit's blame never changes.
+- **Compare** counts both sides with hidden-set walks (capped at 100,000 each), lists ≤250 commits per page oldest first, and diffs merge-base → head for ≤300 files (patches ≤1 MB). Files are listed by path before any blob is read, so the cap bounds the work as well as the output.
+- **Archives** stream gix's worktree into `tar.gz` or `zip` on disk, then upload through `/internal/packs` (one put, or multipart in ≤64 MiB parts) as `<repo>/archive-<tree>-<prefix hash>.<ext>`. `packKey` maps that to `tmp/`, which the R2 lifecycle rule expires. A marker on the engine's disk reuses the object for 12 hours. The Worker streams it with one R2 get. If the object has gone, the Worker asks again with `force`.
+
+The GitHub v3 shapes (`src/code/v3.ts`) are a route table that `src/v3mount.ts` mounts under `/api/v3` until platform's router does.
 
 ## Local state
 
