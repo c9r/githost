@@ -8,14 +8,19 @@
  */
 import { inline, splitBody } from "../../lib/markdown";
 import { issuePath, profilePath } from "../../lib/format";
+import type { Tokens } from "../../lib/diff";
+import Hl from "../Hl.astro";
 interface Props {
   text: string | null;
   /** For a suggestion: the lines it would replace (from the comment's anchor), and the file. */
   original?: string[] | null;
+  /** Highlighting for `original`, line by line (null where none). */
+  originalTokens?: (Tokens | null)[];
   path?: string;
   empty?: string;
 }
-const { text, original, path, empty = "No description provided." } = Astro.props;
+const { text, original, originalTokens, path, empty = "No description provided." } = Astro.props;
+const hl = !!originalTokens?.some(Boolean);
 const parts = splitBody(text ?? "");
 // `#12` links to the issue or pull request (an issue URL redirects to a pull request's page).
 const repo = Astro.params.repo;
@@ -28,10 +33,10 @@ const repo = Astro.params.repo;
       : (
         <figure class="suggestion">
           <figcaption class="small">Suggested change{path && <> to <span class="mono">{path}</span></>}</figcaption>
-          <table class="code">
+          <table class:list={["code", hl && "hl"]}>
             <caption class="sr-only">Suggested change: removed lines, then added lines</caption>
             <tbody>
-              {(original ?? []).map((l) => <tr class="del"><td class="mk"><span aria-hidden="true">−</span><span class="sr-only">removed</span></td><td>{l}</td></tr>)}
+              {(original ?? []).map((l, i) => <tr class="del"><td class="mk"><span aria-hidden="true">−</span><span class="sr-only">removed</span></td><td><Hl tokens={originalTokens?.[i]} text={l} /></td></tr>)}
               {p.lines.map((l) => <tr class="add"><td class="mk"><span aria-hidden="true">+</span><span class="sr-only">added</span></td><td>{l}</td></tr>)}
               {p.lines.length === 0 && <tr><td class="mk"></td><td class="muted">(removes the lines)</td></tr>}
             </tbody>

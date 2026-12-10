@@ -984,6 +984,47 @@ try {
     expect(v.length === 0, v.join("\n    "));
   });
 
+  await check("the Files tab highlights code: diff lines, an outdated thread's hunk and a suggestion's removed line carry syntax classes, as text", async () => {
+    const { url: hurl } = await api("POST", "/acceptance/repos", { body: { name: "hl", writers: ["builder"], readers: [] } });
+    const H = "/api/v3/repos/acceptance/hl";
+    const auth = `Bearer ${builder.token}`;
+    const hremote = hurl.replace("://", `://builder:${encodeURIComponent(builder.token)}@`);
+    const hw = join(tmp, "hl");
+    await git(tmp, "init", "-q", "-b", "main", hw);
+    writeFileSync(join(hw, "README.md"), "# hl\n");
+    await git(hw, "add", ".");
+    await git(hw, "commit", "-qm", "Initial commit");
+    await git(hw, "push", "-q", hremote, "main");
+    await git(hw, "checkout", "-q", "-b", "code");
+    writeFileSync(join(hw, "x.ts"), "const a = 1;\n// <b>not markup</b>\n");
+    await git(hw, "add", ".");
+    await git(hw, "commit", "-qm", "Add x.ts");
+    await git(hw, "push", "-q", hremote, "code");
+    const pr = await api("POST", `${H}/pulls`, { auth, body: { title: "Add x.ts", head: "code", base: "main" } });
+    // A thread on line 2 at the first head, then a new head: the thread is outdated, shown with its hunk.
+    await api("POST", `${H}/pulls/${pr.number}/comments`, { auth, body: { commit_id: pr.head.sha, path: "x.ts", line: 2, side: "RIGHT", body: "Is this comment needed?" } });
+    writeFileSync(join(hw, "x.ts"), "const a = 2;\n// <b>not markup</b>\n");
+    await git(hw, "commit", "-qam", "a is 2");
+    await git(hw, "push", "-q", hremote, "code");
+    const head = (await until(() => api("GET", `${H}/pulls/${pr.number}`), (p) => p.head.sha !== pr.head.sha, "new head")).head.sha;
+    // A suggestion on line 1 at the new head: its removed line is the file's line 1.
+    await api("POST", `${H}/pulls/${pr.number}/comments`, { auth, body: { commit_id: head, path: "x.ts", line: 1, side: "RIGHT", body: "```suggestion\nconst a = 3;\n```" } });
+    const path = `/acceptance/hl/pull/${pr.number}/files`;
+    const r = await b.get(path);
+    expect(r.status === 200, `got ${r.status}`);
+    const syntax = /<span class="t-[a-z]+"[^>]*>/;
+    // The diff table (after any outdated threads, which come first): its lines up to the first thread row.
+    const [before, after = ""] = r.html.split("Changes to x.ts</caption>");
+    expect(/^<table class="code hl"/.test(before.slice(before.lastIndexOf("<table"))) && syntax.test(after.split('class="note"')[0]), "the diff's lines carry no syntax classes");
+    const hunk = r.html.split('class="thread-hunk"')[1]?.split("</table>")[0] ?? "";
+    expect(syntax.test(hunk), "the outdated thread's hunk carries no syntax classes");
+    const sugg = r.html.split('class="suggestion"')[1]?.split("</figure>")[0] ?? "";
+    expect(syntax.test(sugg.split('class="add"')[0]), "the suggestion's removed line carries no syntax classes");
+    expect(r.html.includes("&lt;b&gt;not markup&lt;/b&gt;") && !r.html.includes("<b>not markup</b>"), "code shown as HTML, not text");
+    const v = await audit(path, r.html);
+    expect(v.length === 0, v.join("\n    "));
+  });
+
   await check("a reader sees issues without triage or close controls, and is told why", async () => {
     const c = browser();
     await c.post("/signin", { name: "critic", token: critic.token });
