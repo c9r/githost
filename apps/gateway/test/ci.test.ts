@@ -4,6 +4,7 @@ import { env, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test"
 import { describe, expect, it } from "vitest";
 import { repoStub } from "../src/env";
 import type { Repo } from "../src/repo";
+import { verifyJobToken } from "../src/auth/jobtoken";
 import { CiStore, DISPATCH_HORIZON_MS, requiredChecksState, STALL_MS } from "../src/ci/store";
 import { artifactKey, openUpload, sealUpload, summaryKey } from "../src/ci/artifacts";
 import { liveKey, logKey } from "../src/ci/names";
@@ -232,6 +233,30 @@ describe("fork pull requests and failure notifications", () => {
     expect(forked.secrets).toEqual({});
     const same = await dispatchAndRegister(fresh(), { pr }, "refs/pull/3/head", "pull_request");
     expect(same.secrets).toEqual({ TOKEN: "s3cret" });
+  });
+
+  it("a pull request from a fork gets a read-only GITHUB_TOKEN, whatever the workflow asks", async () => {
+    const pr = { number: 4, baseRef: "main", baseSha: SHA, headRef: "feature", action: "opened" };
+    const claimsOf = async (fork: boolean) => {
+      const stub = fresh();
+      // The token names the repository by key: the Repo DO's meta (set when a repository is created).
+      await runInDurableObject(stub, (_: Repo, state) => {
+        state.storage.sql.exec("CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT)");
+        state.storage.sql.exec("INSERT OR REPLACE INTO meta VALUES ('key', 'r42')");
+      });
+      await stub.ci("putSecret", { repo: "acceptance/x", name: "TOKEN", value: "s3cret" });
+      const dispatchId = await runInDurableObject(stub, (_: Repo, state) =>
+        new CiStore(state.storage, env, "acceptance/x").newDispatch({ repo: "acceptance/x", sha: SHA, ref: "refs/pull/4/head", actor: "bob", event: "pull_request", pr: fork ? { ...pr, fork } : pr } as never).dispatchId,
+      );
+      const reg = (await stub.ci("register", {
+        repo: "acceptance/x", dispatchId, workflowPath: ".github/workflows/ci.yml", workflowName: "CI", sha: SHA, ref: "refs/pull/4/head", event: "pull_request", actor: "bob",
+        jobs: [{ key: "build", name: "build", needs: [], permissions: { contents: "write", issues: "write", metadata: "read" } }],
+      })) as { jobIds: Record<string, number> };
+      const { token } = (await stub.ci("jobUpdate", { repo: "acceptance/x", id: reg.jobIds.build, update: { status: "in_progress", steps: [] } })) as { token: string };
+      return (await verifyJobToken(env as never, token))!;
+    };
+    expect((await claimsOf(true)).perms).toEqual({ contents: "read", issues: "read", metadata: "read" });
+    expect((await claimsOf(false)).perms).toEqual({ contents: "write", issues: "write", metadata: "read" });
   });
 
   it("a failed run notifies whoever triggered it, even as the actor; a successful one notifies nobody", async () => {

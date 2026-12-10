@@ -333,7 +333,7 @@ Write-only, per repository: GitHub's sealed-box protocol (`actions/secrets/publi
 
 **Pull requests from forks get no secrets**, as on GitHub: a pull request whose head is in
 another repository runs code its author controls, so its run sees an empty `secrets` context
-(and, once job tokens land, a read-only `GITHUB_TOKEN`). Pull requests from a branch of the same
+and a read-only `GITHUB_TOKEN` (every permission it asks for, at most read). Pull requests from a branch of the same
 repository get the secrets as usual. Agents that need secrets for a fork's change: push it to a
 branch here (a writer can) and open the pull request from that.
 
