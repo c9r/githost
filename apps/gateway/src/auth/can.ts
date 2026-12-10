@@ -123,8 +123,8 @@ export function roleOf(s: Subject, r: RepoPolicy): Role | null {
 }
 
 /**
- * GitHub's author_association, as stored when a pull request opens (pulls/store.ts) and read by
- * CI to hold fork runs from authors who can't write (ci-runner). OWNER: the repository's owner;
+ * GitHub's author_association, as stored when a pull request opens (pulls/store.ts): as-of-open,
+ * for display and payloads only. Trust decisions (CI's fork-run approval) check can() live. OWNER: the repository's owner;
  * COLLABORATOR: a direct grant of write or more; MEMBER: write or more from any other source (the
  * owner org's base role or ownership, a team, a Bot's owner, a site admin). Ours, unlike GitHub's:
  * an org member without write is not MEMBER. CONTRIBUTOR (merged here before) is decided in the
