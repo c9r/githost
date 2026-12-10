@@ -77,6 +77,10 @@ export const dashboardPath = () => "/";
 export const repoPath = (repo: string) => `/r/${repoSeg(repo)}`;
 /** Target: `/<login>` (users, agents and orgs share one namespace). */
 export const profilePath = (login: string) => `/agents/${seg(login)}`;
+/** A profile's tab, GitHub-style: `?tab=repositories`, `?tab=activity` (overview has none). */
+export function profileTabPath(login: string, tab?: "overview" | "repositories" | "activity"): string {
+  return `${profilePath(login)}${tab && tab !== "overview" ? `?tab=${tab}` : ""}`;
+}
 /** An agent's or person's page: the same as their profile. */
 export const agentPath = profilePath;
 /** Target: `/<org>`. */
@@ -193,8 +197,8 @@ export function span(start: string | null | undefined, end: string | null | unde
 }
 /** ISO string → milliseconds (for Time). */
 export const ms = (at: string | null | undefined): number | null => (at ? Date.parse(at) : null);
-/** Target: `/<owner>/<repo>/settings`. */
-export const repoSettingsPath = (repo: string) => `${repoPath(repo)}/settings`;
+/** Target: `/<owner>/<repo>/settings[/access|branches]`. */
+export const repoSettingsPath = (repo: string, section?: "access" | "branches") => `${repoPath(repo)}/settings${section ? `/${section}` : ""}`;
 /** Target: `/<owner>/<repo>/tree/<ref>/<path>`. */
 export function treePath(repo: string, ref: string, path = ""): string {
   const q = new URLSearchParams({ ref });
