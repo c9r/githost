@@ -1063,7 +1063,7 @@ whatever the page size; none when no release has notes. As on GitHub, `body_html
 `#n` (to the issue or pull request here, when it exists), `owner/repo#n` (to that issue, not
 looked up), commit ids of 7–40 hex digits (to the commit, when one exists here) and `@login` (to
 the account, when it exists), outside code and links; links are root-relative. The lookups are
-one call each for the whole response (Repo, Registry, Repo state for commit ids): at most 7
+one call each for the whole response (Repo, Registry; the engine resolves commit ids in its render call): at most 7
 subrequests. `html_url` opens the release's page in
 the web UI (`/<owner>/<repo>/releases/tag/<tag>`); the list is at `/<owner>/<repo>/releases`, and
 tags at `/<owner>/<repo>/tags`.
