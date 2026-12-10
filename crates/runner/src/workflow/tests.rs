@@ -194,9 +194,39 @@ fn unsupported_and_ignored() {
     assert!(w.jobs[0].unsupported.as_ref().unwrap().contains("container"));
     assert!(w.jobs[1].unsupported.as_ref().unwrap().contains("reusable"));
     let w = ok("on: push\npermissions: read-all\nconcurrency: x\njobs:\n  a:\n    runs-on: x\n    environment: prod\n    concurrency: y\n    steps: [{uses: actions/setup-node@v4}]\n");
-    assert_eq!(w.jobs[0].ignored, vec!["environment".to_string(), "concurrency".to_string()]);
+    assert_eq!(w.jobs[0].ignored, vec!["environment".to_string()]);
+    assert_eq!(w.concurrency, Some(Concurrency { group: "x".into(), cancel_in_progress: None }));
+    assert_eq!(w.jobs[0].concurrency, Some(Concurrency { group: "y".into(), cancel_in_progress: None }));
     assert!(matches!(&w.jobs[0].steps[0].kind, StepKind::Uses { action, .. } if !is_checkout(action)));
     assert!(is_checkout("actions/checkout@v4") && is_checkout("actions/checkout@main") && is_checkout("Actions/Checkout"));
+}
+
+#[test]
+fn concurrency_forms_and_evaluation() {
+    let w = ok("on: push\nconcurrency:\n  group: ci-${{ github.ref }}\n  cancel-in-progress: true\njobs:\n  a:\n    runs-on: x\n    strategy:\n      matrix:\n        n: [1]\n    concurrency:\n      group: deploy-${{ matrix.n }}\n      cancel-in-progress: ${{ matrix.n == 1 }}\n    steps: [{run: x}]\n");
+    let c = w.concurrency.clone().unwrap();
+    assert_eq!(c.cancel_in_progress, Some(json!(true)));
+    let mut s = expr::Scope::default();
+    s.set("github", json!({"ref": "refs/heads/main"}));
+    assert_eq!(c.eval(&s).unwrap(), Some(("ci-refs/heads/main".to_string(), true)));
+    s.set("matrix", json!({"n": 1}));
+    assert_eq!(w.jobs[0].concurrency.as_ref().unwrap().eval(&s).unwrap(), Some(("deploy-1".to_string(), true)));
+    s.set("matrix", json!({"n": 2}));
+    assert_eq!(w.jobs[0].concurrency.as_ref().unwrap().eval(&s).unwrap(), Some(("deploy-2".to_string(), false)));
+    // An empty group means no concurrency; a bad one is an error.
+    let empty = Concurrency { group: "  ${{ '' }} ".into(), cancel_in_progress: None };
+    assert_eq!(empty.eval(&s).unwrap(), None);
+    let long = Concurrency { group: "x".repeat(401), cancel_in_progress: None };
+    assert!(long.eval(&s).unwrap_err().contains("400"));
+    // Errors: no group, unknown keys, a list, a bad template.
+    let e = errs("on: push\nconcurrency:\n  cancel-in-progress: true\njobs:\n  a:\n    runs-on: x\n    steps: [{run: x}]\n");
+    assert!(e.contains(":3:") && e.contains("needs a group"), "{e}");
+    let e = errs("on: push\njobs:\n  a:\n    runs-on: x\n    concurrency:\n      group: g\n      queue: max\n    steps: [{run: x}]\n");
+    assert!(e.contains(":7:") && e.contains("jobs.a.concurrency.queue"), "{e}");
+    let e = errs("on: push\nconcurrency: [a]\njobs:\n  a:\n    runs-on: x\n    steps: [{run: x}]\n");
+    assert!(e.contains(":2:") && e.contains("group name or a mapping"), "{e}");
+    let e = errs("on: push\nconcurrency: ${{ github.ref\njobs:\n  a:\n    runs-on: x\n    steps: [{run: x}]\n");
+    assert!(e.contains(":2:"), "{e}");
 }
 
 #[test]

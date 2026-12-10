@@ -25,7 +25,8 @@ named **Invalid workflow file**, failed, whose log lists every error as
 | `env` | yes | Strings, numbers and booleans (become strings). May use `${{ }}`. |
 | `defaults.run` | `shell`, `working-directory` | |
 | `jobs` | yes | |
-| `run-name`, `permissions`, `concurrency` | accepted, ignored | |
+| `concurrency` | yes | See [Concurrency](#concurrency). `group` may use `github`, `inputs`. |
+| `run-name`, `permissions` | accepted, ignored | |
 | anything else | error | |
 
 ### Triggers
@@ -69,7 +70,8 @@ twin can't both be given.
 | `outputs` | yes | Values that contain a secret are dropped with a warning, as on GitHub. |
 | `env`, `defaults.run` | yes | |
 | `steps` | yes | |
-| `permissions`, `concurrency`, `environment` | accepted, ignored | The log says so. |
+| `concurrency` | yes | See [Concurrency](#concurrency). `group` may use `github`, `inputs`, `needs`, `matrix`, `strategy`. |
+| `permissions`, `environment` | accepted, ignored | The log says so. |
 | `container`, `services` | refused | The job fails saying so; install what it needs in a step. |
 | `uses`, `with`, `secrets` (reusable workflows) | refused | The job fails saying so. |
 
@@ -79,6 +81,32 @@ Job ids start with a letter or `_` and hold letters, digits, `-` and `_`.
 in order; a job with a fixed `name:` gets the values appended; a `name:` with `${{ }}` is used
 as evaluated. `include` and `exclude` follow GitHub's documented rules (an include extends
 every combination it doesn't contradict, else adds one).
+
+### Concurrency
+
+`concurrency:` at the top level holds the whole run in a group; in a job, just that job. It is a
+group name or `{group, cancel-in-progress}`, and both may use `${{ }}`:
+
+```yaml
+concurrency:
+  group: deploy-${{ github.ref }}
+  cancel-in-progress: true
+```
+
+GitHub's rules, so agents that push fast don't pile up superseded runs:
+
+- A group is held by at most **one running and one pending** run or job. Groups are per
+  repository and case-insensitive; runs and jobs share them.
+- A newcomer to a held group waits (the run shows `queued`). A **newer pending one replaces an
+  older pending one**, which ends `cancelled`: "Canceling since a higher priority waiting request
+  for '<group>' exists".
+- With `cancel-in-progress: true` (the newcomer's), the running one is **cancelled** as by the
+  cancel API, and the newcomer runs once it has stopped.
+- A job whose group its own run holds would wait forever: it is cancelled at once ("deadlock").
+- A group that evaluates empty means no group. An expression that fails fails the run (or the
+  job) with the error. Groups are at most 400 characters.
+- When the run's group is evaluated, `github.run_id` and `github.run_number` aren't known yet
+  (they are empty), as the run isn't registered.
 
 ### Steps
 
@@ -214,6 +242,7 @@ with egress only to the gateway.
   compare the base commit's tree with the head's directly (GitHub uses the merge base).
 - No `GITHUB_TOKEN`, `vars`, `hashFiles` or caches yet.
 - Expressions see every context everywhere.
+- A waiting `concurrency:` run shows `queued`, not `pending`.
 
 <!-- The section below is the gateway's (apps/gateway/src/ci/). -->
 
@@ -255,6 +284,10 @@ and the run shows it is waiting for a runner; past that the run fails saying no 
 - **Re-run** makes a new attempt. Re-running failed jobs runs them and the jobs that need them;
   the rest keep their results and logs. **Cancel** tells the runner at once, and again in reply to its
   next report.
+- **Concurrency groups** ([above](#concurrency)) are kept by the repository: the runner evaluates
+  a group and asks for a place when it registers a run (or before it starts a job), then asks
+  again every 2 s while it waits. Nothing fans out when a holder finishes; the waiting runner's
+  next ask takes the place.
 - A run whose runner stops reporting for 10 minutes is ended: its unfinished jobs fail with
   "Runner stopped reporting", or end `cancelled` if a cancel was pending.
 
