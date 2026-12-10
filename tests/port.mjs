@@ -1,0 +1,23 @@
+// The port a --serve test run starts the host on. Many agents share this machine, so a fixed
+// default port collides: without PORT the OS picks a free one (listen on 0); with PORT, a port
+// that's already taken stops the run before serve starts rather than testing someone else's host.
+// Node built-ins only.
+import { createServer } from "node:net";
+
+export async function servePort(given = process.env.PORT) {
+  const srv = createServer();
+  try {
+    await new Promise((resolve, reject) => {
+      srv.once("error", reject);
+      srv.listen(given ? Number(given) : 0, "127.0.0.1", resolve);
+    });
+  } catch (e) {
+    console.error(e.code === "EADDRINUSE"
+      ? `error: PORT=${given} is already in use on 127.0.0.1 (another host?): pick a free port or leave PORT unset`
+      : `error: can't listen on 127.0.0.1:${given || 0}: ${e.message}`);
+    process.exit(2);
+  }
+  const { port } = srv.address();
+  await new Promise((r) => srv.close(r));
+  return port;
+}
