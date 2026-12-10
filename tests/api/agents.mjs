@@ -3,7 +3,7 @@
 // (sticky: git and the API answer 401, minting answers 409), restore. Run from run.mjs.
 import { join } from "node:path";
 
-export async function agentsChecks({ call, ok, check, expect, eq, git, sh, tmp, R, PORT }) {
+export async function agentsChecks({ call, ok, check, expect, eq, git, sh, tmp, R, PORT, until }) {
   const bearer = (a) => `Bearer ${a.token}`;
   const v3 = (p) => `/api/v3${p}`;
 
@@ -116,5 +116,23 @@ export async function agentsChecks({ call, ok, check, expect, eq, git, sh, tmp, 
     eq((await call("DELETE", v3(`/orgs/${org}/agents/${bot}`), { auth: bearer(mem) })).status, 403, "member can't revoke");
     eq((await call("DELETE", v3(`/orgs/${org}/agents/${bot}`), { auth: bearer(own) })).status, 204, "owner revokes");
     eq((await call("POST", v3(`/orgs/${org}/agents/${bot}/restore`), { auth: bearer(own) })).json?.revoked, false, "owner restores");
+  });
+
+  await check("agents: a person's agent's repositories are listed for that person (owner = admin); an org's agent's for nobody", async () => {
+    const ivy = await ok("POST", "/api/users", { body: { login: `ivy-${R}` } });
+    const iorg = `iorg-${R}`;
+    await ok("POST", "/api/orgs", { auth: bearer(ivy), body: { login: iorg } });
+    const own = `ivy-bot-${R}`;
+    const orgs = `iorg-bot-${R}`;
+    await ok("POST", v3("/user/agents"), { auth: bearer(ivy), body: { login: own } });
+    await ok("POST", v3(`/orgs/${iorg}/agents`), { auth: bearer(ivy), body: { login: orgs } });
+    await ok("POST", "/api/repos", { body: { owner: own, name: "work" } });
+    await ok("POST", "/api/repos", { body: { owner: orgs, name: "work" } });
+    const mine = () => ok("GET", v3("/user/repos?per_page=100"), { auth: bearer(ivy) });
+    const seen = await until(mine, (rs) => rs.some((r) => r.full_name === `${own}/work`), "index: agent's repo for its owner");
+    eq(seen.find((r) => r.full_name === `${own}/work`).permissions.admin, true, "the owner administers it");
+    eq((await call("GET", v3(`/repos/${own}/work`), { auth: bearer(ivy) })).status, 200, "and can() agrees");
+    expect(!seen.some((r) => r.full_name === `${orgs}/work`), "an org-owned agent's repository gives the org's owner no reach");
+    eq((await call("GET", v3(`/repos/${orgs}/work`), { auth: bearer(ivy) })).status, 404, "nor does can()");
   });
 }
