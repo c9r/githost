@@ -16,8 +16,8 @@ const { repo, entries, caption } = Astro.props;
       {entries.map((l) => (
         <tr>
           <td class="num muted">{l.seq}</td>
-          <td><Who name={l.agent} kind={l.kind} /></td>
-          <td><span class="ref" title={l.ref}>{refName(l.ref)}</span></td>
+          <td class="clip"><Who name={l.agent} kind={l.kind} /></td>
+          <td class="clip"><span class="ref" title={l.ref}>{refName(l.ref)}</span></td>
           <td class="nowrap">{describeUpdate(l.old, l.new)} <Oid oid={l.old} /> → <Oid oid={l.new} href={describeUpdate(l.old, l.new) === "deleted" ? undefined : commitPath(repo, l.new)} /></td>
           <td><Badge value={l.reason} /></td>
           <td class="nowrap muted"><Time at={l.at} /></td>
