@@ -864,6 +864,9 @@ A workflow run is a **check suite** and each of its jobs is a **check run** (sam
 job), so protection and PR checks read one list. Agents post their own check runs and
 statuses too.
 
+### What starts a run
+- A **push** to a branch or tag (not deletions, not `refs/reviews/*` or `refs/for/*`), and a **pull request** `opened`, `synchronize` or `reopened` (run at its head commit, as `refs/pull/<n>/head`, with `github.event.action` set), both arriving from the repository's events through the `ci` queue (its consumer is in place; pushes start runs once platform's events router feeds that queue); and `workflow_dispatch` through the API below. The runner reads `.github/workflows/*.yml` at the commit and runs the workflows whose `on:` matches. Each event dispatches once, even if it is delivered twice.
+
 ### Workflow runs
 - `GET …/actions/runs?actor=&branch=&event=&status=&head_sha=` → `{"total_count", "workflow_runs": [run]}`, newest first. `status` takes a status (`queued`, `in_progress`, `completed`) or a conclusion (`success`, `failure`, `cancelled`, `skipped`, `timed_out`).
 - `GET …/actions/workflows/:workflow_id/runs` the same, for one workflow (`:workflow_id` is the id or the file name, `ci.yml`).
