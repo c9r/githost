@@ -11,8 +11,8 @@
  * @example <Layout title="…" repo={{ name, tab: "code", code: "log" }}>
  */
 import type { RepoDetail } from "../lib/api";
-import { cloneUrl, repoPath } from "../lib/format";
-import { repoTabs, type CodeViewKey, type RepoTabKey } from "../lib/nav";
+import { cloneUrl, orgPath, repoPath } from "../lib/format";
+import { FEATURES, repoTabs, type CodeViewKey, type RepoTabKey } from "../lib/nav";
 import CloneUrl from "./CloneUrl.astro";
 import Icon from "./Icon.astro";
 import Label from "./Label.astro";
@@ -55,7 +55,7 @@ const Title = primary ? "h1" : "p";
     <div class="repo-title-row">
       <Title class="repo-title">
         <Icon name={visibility === "public" ? "repo" : "lock"} class="repo-icon" />
-        {owner && <><span class="repo-owner">{owner}</span><span class="repo-sep" aria-hidden="true">/</span></>}
+        {owner && <>{FEATURES.orgs ? <a class="repo-owner" href={orgPath(owner)}>{owner}</a> : <span class="repo-owner">{owner}</span>}<span class="repo-sep" aria-hidden="true">/</span></>}
         <a class="repo-name" href={repoPath(name)}>{short}</a>
       </Title>
       <span class="repo-labels">

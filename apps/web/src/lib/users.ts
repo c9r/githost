@@ -1,0 +1,75 @@
+// People, agents (Bots) and organizations by login, read through platform's GitHub-shaped API:
+// GET /api/v3/users/:login (type User | Bot | Organization; `agent_owner` on Bots) and
+// GET /api/v3/users/:login/repos, /api/v3/orgs/:org/repos (filtered to the viewer). Off until
+// those reads land (FEATURES.users in lib/nav.ts); the profile pages fall back to /api/agents/:name
+// meanwhile. This adapter is the only place that knows the shapes. Each loader is one subrequest.
+import { ApiError, type Api } from "./api";
+import { FEATURES } from "./nav";
+
+export interface Account {
+  login: string;
+  type: "User" | "Bot" | "Organization";
+  name: string | null;
+  /** A Bot's owner: the person or organization it acts for. */
+  owner: string | null;
+  bio: string | null;
+  createdAt: number | null;
+}
+export interface AccountRepo {
+  /** `owner/name`. */
+  fullName: string;
+  name: string;
+  private: boolean;
+  description: string | null;
+  pushedAt: number | null;
+  /** The viewer's permissions on it, when the API sends them. */
+  permissions: { admin: boolean; maintain: boolean; push: boolean; triage: boolean; pull: boolean } | null;
+}
+
+type Json = Record<string, unknown>;
+const str = (v: unknown) => (typeof v === "string" ? v : null);
+const time = (v: unknown) => (typeof v === "string" ? Date.parse(v) : null);
+
+/** null when the feature is off, the login doesn't exist, or the API isn't there yet (404/501). */
+async function get<T>(api: Api, path: string): Promise<T | null> {
+  if (!FEATURES.users) return null;
+  try {
+    return (await api.v3<T>(path)) ?? null;
+  } catch (e) {
+    if (e instanceof ApiError && (e.status === 404 || e.status === 501)) return null;
+    throw e;
+  }
+}
+
+export async function loadAccount(api: Api, login: string): Promise<Account | null> {
+  const u = await get<Json>(api, `/users/${encodeURIComponent(login)}`);
+  if (!u) return null;
+  const owner = u.agent_owner as Json | string | null | undefined;
+  return {
+    login: str(u.login) ?? login,
+    type: u.type === "Bot" || u.type === "Organization" ? u.type : "User",
+    name: str(u.name),
+    owner: typeof owner === "string" ? owner : (str(owner?.login) ?? null),
+    bio: str(u.bio),
+    createdAt: time(u.created_at),
+  };
+}
+
+function repo(r: Json): AccountRepo {
+  const p = r.permissions as AccountRepo["permissions"] | undefined;
+  return {
+    fullName: str(r.full_name) ?? str(r.name) ?? "?",
+    name: str(r.name) ?? "?",
+    private: r.private !== false,
+    description: str(r.description),
+    pushedAt: time(r.pushed_at),
+    permissions: p ?? null,
+  };
+}
+
+/** The repositories of a user or agent, or of an organization, that the viewer can see. */
+export async function loadAccountRepos(api: Api, login: string, type: Account["type"] = "User"): Promise<AccountRepo[] | null> {
+  const base = type === "Organization" ? `/orgs/${encodeURIComponent(login)}` : `/users/${encodeURIComponent(login)}`;
+  const list = await get<Json[]>(api, `${base}/repos?per_page=100&sort=pushed`);
+  return list?.map(repo) ?? null;
+}

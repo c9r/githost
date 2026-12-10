@@ -1,15 +1,21 @@
 ---
-import Badge from "../../components/Badge.astro";
+// A person's or agent's profile (ProfileLayout): Overview (recent work, latest activity,
+// credentials), Repositories, Activity. Tabs are `?tab=`, as on GitHub.
+import Blankslate from "../../components/Blankslate.astro";
+import Box from "../../components/Box.astro";
+import Button from "../../components/Button.astro";
+import Confirm from "../../components/Confirm.astro";
+import Flash from "../../components/Flash.astro";
 import Label from "../../components/Label.astro";
 import Time from "../../components/Time.astro";
-import Who from "../../components/Who.astro";
 import ActivityFeed from "../../islands/ActivityFeed.tsx";
-import Layout from "../../layouts/Layout.astro";
-import { repoPath } from "../../lib/format";
-import { latest } from "../../lib/feed";
+import ProfileLayout from "../../layouts/ProfileLayout.astro";
 import { ApiError } from "../../lib/api";
-import { agentPath } from "../../lib/format";
+import { latest } from "../../lib/feed";
+import { agentPath, profileTabPath, repoPath } from "../../lib/format";
+import { PROFILE_TABS, type ProfileTabKey } from "../../lib/nav";
 import { flash, load } from "../../lib/page";
+import { loadAccount } from "../../lib/users";
 
 const name = Astro.params.name!;
 const { api, me } = Astro.locals;
@@ -37,12 +43,16 @@ if (Astro.request.method === "POST") {
   }
 }
 const confirm = Astro.url.searchParams.get("confirm");
+const tabParam = Astro.url.searchParams.get("tab");
+const tab: ProfileTabKey = tabParam === "repositories" || tabParam === "activity" ? tabParam : "overview";
 const note = flash(Astro.url);
-const data = await load(Astro, () => Promise.all([api.agent(name), latest((q) => api.activity(name, q), 50)]));
+const data = await load(Astro, () => Promise.all([api.agent(name), latest((q) => api.activity(name, q), 50), loadAccount(api, name)]));
 if (data instanceof Response) return data;
-const [p, feed] = data;
+const [p, feed, account] = data;
 const counts = new Map<string, number>();
 for (const e of feed.events) counts.set(e.type, (counts.get(e.type) ?? 0) + 1);
+/** "1 comment", "2 comments": the labels are plural; for one, drop the noun's s. */
+const one = (words: string, n: number) => (n === 1 ? words.replace(/s(?= opened$|$)/, "") : words);
 const label: Record<string, string> = {
   "ref.updated": "ref updates",
   "review.opened": "reviews opened",
@@ -51,12 +61,19 @@ const label: Record<string, string> = {
   "review.verdict": "verdicts",
   "review.merged": "merges",
 };
+const everywhere = !!p.admin || p.kind === "admin";
+const tabs = PROFILE_TABS.map((t) => ({ label: t.label, href: profileTabPath(name, t.key), icon: t.icon, current: t.key === tab, count: t.key === "repositories" && !everywhere ? p.repos.length : null }));
+const labels = [...(p.admin ? [{ text: "administrator" }] : []), ...(p.revoked ? [{ text: "revoked", variant: "danger" as const }] : [])];
+const creds = `${profileTabPath(name)}#credentials`;
 ---
-<Layout title={name} section="agents" crumbs={[{ label: "Agents", href: "/agents" }, { label: name }]}>
-  <div class="pagehead"><h1><Who name={p.name} kind={p.kind} link={false} /></h1><span class="kind">{p.kind}</span>{p.admin && <span class="kind">admin</span>}{p.revoked && <Label variant="danger" size="sm">revoked</Label>}<span class="sub">since <Time at={p.createdAt} /></span></div>
-  {note && <div class:list={["notice", note.kind, "flash"]} role={note.kind === "bad" ? "alert" : "status"} tabindex="-1" data-focus-on-load><strong>{note.kind === "ok" ? "Done." : "Not done."}</strong> {note.text}</div>}
+<ProfileLayout login={p.name} kind={account?.type ?? p.kind} name={account?.name ?? undefined} owner={account?.owner ?? undefined} title={tab === "overview" ? name : `${name} · ${tab}`} labels={labels} tabs={tabs}>
+  <Fragment slot="facts">
+    <dt>Since</dt><dd><Time at={p.createdAt} /></dd>
+    <dt>Repositories</dt><dd>{everywhere ? "all" : p.repos.length}</dd>
+  </Fragment>
+  {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus class="profile-flash">{note.text}</Flash>}
   {newToken && (
-    <div class="notice warn flash stack" role="status" tabindex="-1" data-focus-on-load>
+    <div class="flash flash-attention stack-sm profile-flash" role="status" tabindex="-1" data-focus-on-load>
       <p><strong>New token for {name}.</strong> It's shown only this once. The old token and every session of {name} have ended{isSelf ? ", including this one: sign in again with the new token" : ""}.</p>
       <div class="field">
         <label for="new-token">Token</label>
@@ -64,52 +81,80 @@ const label: Record<string, string> = {
       </div>
     </div>
   )}
-  <div class="cols">
-    <section aria-labelledby="act-h" class="stack">
-      <h2 id="act-h">Activity</h2>
-      <ActivityFeed client:visible initial={feed.events} cursor={feed.cursor} agent={name} />
-    </section>
-    <aside class="stack-lg" aria-label="Summary">
-      <section class="panel panel-pad stack" aria-labelledby="repos-h">
-        <h2 id="repos-h">Access</h2>
-        {p.repos.length === 0 ? <p class="muted">No repositories you can see.</p> : <ul class="plain">{p.repos.map((r) => <li><a href={repoPath(r.name)}>{r.name}</a> <Badge value={r.role} plain /></li>)}</ul>}
-      </section>
-      <section class="panel panel-pad stack" aria-labelledby="sum-h">
-        <h2 id="sum-h">Recent work</h2>
-        {counts.size === 0 ? <p class="muted">Nothing recorded yet.</p> : (
-          <dl class="facts">{[...counts].map(([t, n]) => <><dt>{label[t] ?? t}</dt><dd>{n}</dd></>)}</dl>
+
+  {tab === "overview" && (
+    <div class="stack-lg">
+      <section aria-labelledby="work-h" class="stack-sm">
+        <h2 id="work-h">Recent work</h2>
+        {counts.size === 0 ? (
+          <Blankslate icon="pulse" title="No activity yet">{name} hasn't pushed, reviewed or commented in a repository you can see.</Blankslate>
+        ) : (
+          <>
+            <ul class="work">{[...counts].map(([t, n]) => <li><strong>{n}</strong> <span class="muted">{one(label[t] ?? t, n)}</span></li>)}</ul>
+            <p class="hint">In {name}'s latest {feed.events.length === 1 ? "event" : `${feed.events.length} events`}.</p>
+          </>
         )}
-        <p class="hint">Over the latest {feed.events.length === 1 ? "event" : `${feed.events.length} events`}.</p>
       </section>
+      {feed.events.length > 0 && (
+        <section aria-labelledby="act-h" class="stack-sm">
+          <div class="section-head"><h2 id="act-h">Latest activity</h2><a class="small" href={profileTabPath(name, "activity")}>All activity</a></div>
+          <ActivityFeed client:visible initial={feed.events.slice(-10)} cursor={feed.cursor} agent={name} />
+        </section>
+      )}
       {(isAdmin || isSelf) && (
-        <section id="credentials" class="panel panel-pad stack" aria-labelledby="cred-h">
+        <section id="credentials" aria-labelledby="cred-h" class="stack-sm">
           <h2 id="cred-h">Credentials</h2>
-          <p class="small muted">{p.revoked ? `${name}'s token is revoked. Rotating issues a new one and restores access.` : `${name} authenticates to git and the API with a token.`}</p>
+          <p class="muted">{p.revoked ? `${name}'s token is revoked. Rotating issues a new one and restores access.` : `${name} authenticates to git and the API with a token.`}</p>
           {confirm === "rotate" ? (
-            <form method="post" action={here} class="stack confirm" aria-labelledby="rotate-q" tabindex="-1" data-focus-on-load>
-              <p id="rotate-q"><strong>Rotate {name}'s token?</strong> The current token stops working at once and {isSelf ? "your" : `${name}'s`} sessions end. You'll see the new token once and must hand it over.</p>
-              <input type="hidden" name="action" value="rotate" />
-              <div class="row"><button class="btn primary" type="submit">Yes, rotate the token</button><a class="btn" href={`${here}#credentials`}>Cancel</a></div>
-            </form>
+            <Confirm id="rotate" title={`Rotate ${name}'s token?`} action={here} value="rotate" confirm="Yes, rotate the token" cancel={creds} neutral>
+              The current token stops working at once and {isSelf ? "your" : `${name}'s`} sessions end. You'll see the new token once and must hand it over.
+            </Confirm>
           ) : confirm === "revoke" && isAdmin && !isSelf ? (
-            <form method="post" action={here} class="stack confirm" aria-labelledby="revoke-q" tabindex="-1" data-focus-on-load>
-              <p id="revoke-q"><strong>Revoke {name}'s token?</strong> Every git and API request with it is refused from now on and its sessions end. Its name, grants and attributed history stay. Rotating later restores access.</p>
-              <input type="hidden" name="action" value="revoke" />
-              <div class="row"><button class="btn danger" type="submit">Yes, revoke access</button><a class="btn" href={`${here}#credentials`}>Cancel</a></div>
-            </form>
+            <Confirm id="revoke" title={`Revoke ${name}'s token?`} action={here} value="revoke" confirm="Yes, revoke access" cancel={creds}>
+              Every git and API request with it is refused from now on and its sessions end. Its name, grants and attributed history stay. Rotating later restores access.
+            </Confirm>
           ) : (
             <div class="row">
-              <a class="btn" href={`${here}?confirm=rotate#credentials`}>{p.revoked ? "Issue a new token…" : "Rotate token…"}</a>
-              {isAdmin && !isSelf && !p.revoked && <a class="btn" href={`${here}?confirm=revoke#credentials`}>Revoke access…</a>}
+              <Button href={`${here}?confirm=rotate#credentials`} icon="key">{p.revoked ? "Issue a new token…" : "Rotate token…"}</Button>
+              {isAdmin && !isSelf && !p.revoked && <Button variant="outline-danger" href={`${here}?confirm=revoke#credentials`}>Revoke access…</Button>}
             </div>
           )}
         </section>
       )}
-    </aside>
-  </div>
-</Layout>
+    </div>
+  )}
+
+  {tab === "repositories" && (
+    <section aria-labelledby="repos-h" class="stack-sm">
+      <h2 id="repos-h" class="sr-only">Repositories</h2>
+      {everywhere && <Flash title="All repositories.">{name} is an administrator: they can read and change every repository. The ones listed are where they also hold a grant.</Flash>}
+      {p.repos.length === 0 ? (
+        everywhere ? null : <Blankslate icon="repo" title="No repositories you can see">{name} has no access to a repository you can read.</Blankslate>
+      ) : (
+        <Box flush>
+          <ul class="box-rows">
+            {p.repos.map((r) => (
+              <li class="box-row"><span class="box-row-main"><a href={repoPath(r.name)}>{r.name}</a></span><span class="box-row-side"><Label size="sm">{r.role}</Label></span></li>
+            ))}
+          </ul>
+        </Box>
+      )}
+    </section>
+  )}
+
+  {tab === "activity" && (
+    <section aria-labelledby="act-h" class="stack-sm">
+      <h2 id="act-h" class="sr-only">Activity</h2>
+      {feed.events.length === 0 ? (
+        <Blankslate icon="pulse" title="No activity yet">{name} hasn't pushed, reviewed or commented in a repository you can see.</Blankslate>
+      ) : (
+        <ActivityFeed client:visible initial={feed.events} cursor={feed.cursor} agent={name} />
+      )}
+    </section>
+  )}
+</ProfileLayout>
 <style>
-  .flash { margin-bottom: 1.25rem; }
-  .confirm { border-left: 3px solid var(--border-strong); padding-left: 0.85rem; }
-  .plain { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.4rem; }
+  .profile-flash { margin-bottom: var(--space-4); }
+  .work { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-5); }
+  .work strong { font-size: var(--text-lg); font-variant-numeric: tabular-nums; }
 </style>

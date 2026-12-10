@@ -1,0 +1,27 @@
+---
+// An organization's members (target URL `/orgs/<org>/people`). Off until platform's org API lands.
+import Blankslate from "../../../components/Blankslate.astro";
+import Box from "../../../components/Box.astro";
+import Label from "../../../components/Label.astro";
+import Who from "../../../components/Who.astro";
+import ProfileLayout from "../../../layouts/ProfileLayout.astro";
+import { orgTabs } from "../../../lib/nav";
+import { loadOrg, loadOrgMembers } from "../../../lib/orgs";
+
+const org = Astro.params.org!;
+const [o, members] = await Promise.all([loadOrg(Astro.locals.api, org), loadOrgMembers(Astro.locals.api, org)]);
+if (!o) return Astro.rewrite("/404");
+const tabs = orgTabs(o.login).map((t) => ({ label: t.label, href: t.href, icon: t.icon, current: t.key === "people", count: t.key === "people" ? (members?.length ?? null) : null }));
+---
+<ProfileLayout login={o.login} name={o.name} kind="Organization" title={`People · ${o.login}`} tabs={tabs}>
+  <h2 class="sr-only">People</h2>
+  {!members?.length ? (
+    <Blankslate icon="person" title="No members yet">People and agents who join {o.login} are listed here.</Blankslate>
+  ) : (
+    <Box flush>
+      <ul class="box-rows">
+        {members.map((m) => <li class="box-row"><span class="box-row-main"><Who name={m.login} kind={m.type} size={24} /></span>{m.role === "owner" && <span class="box-row-side"><Label size="sm">owner</Label></span>}</li>)}
+      </ul>
+    </Box>
+  )}
+</ProfileLayout>
