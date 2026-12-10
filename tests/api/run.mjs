@@ -494,10 +494,10 @@ async function main() {
     expect(st.segments >= 1 && st.documents >= 2, `index status ${JSON.stringify(st)}`);
     expect(st.stats.subrequests <= 16, `consumer made ${st.stats.subrequests} subrequests`);
   });
-  await check("search: /search/code finds it, GitHub-shaped, with text matches, in 5 subrequests with repo: (4 across repositories)", async () => {
+  await check("search: /search/code finds it, GitHub-shaped, with text matches, in 6 subrequests with repo: (4 across repositories)", async () => {
     const r = await sq(`zebra_unicorn repo:${S} path:lib.rs`, alice, "", { accept: "application/vnd.github.text-match+json" });
     expect(r.status === 200, `status ${r.status} ${r.text}`);
-    eq(Number(r.headers.get("x-githost-subrequests")), 5, "subrequests with repo: (authorizeAll 3, Search DO, engine)");
+    eq(Number(r.headers.get("x-githost-subrequests")), 6, "subrequests with repo: (caller 1, authorizeAll 3, Search DO, engine)");
     eq(r.json.total_count, 1, "total_count");
     const it = r.json.items[0];
     eq([it.name, it.path, it.repository.full_name], ["lib.rs", "lib.rs", `acceptance/${S}`], "item");
