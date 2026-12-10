@@ -22,7 +22,7 @@ const raw = rawPath(name, ref, path);
 <Layout title={`${parts.at(-1)} · ${name}`} repo={{ name, tab: "code", code: "files" }}>
   <PageHeader title={parts.at(-1)!} mono><Fragment slot="description">at <span class="ref">{refName(ref)}</span> · {bytes(blob.size)}</Fragment></PageHeader>
   <div class="stack">
-    <nav aria-label="Path" class="mono">
+    <nav aria-label="Path" class="pathnav mono">
       <a href={treePath(name, ref)}>{name}</a>
       {parts.map((p, i) => <> / {i === parts.length - 1 ? <span aria-current="page">{p}</span> : <a href={treePath(name, ref, parts.slice(0, i + 1).join("/"))}>{p}</a>}</>)}
     </nav>
