@@ -77,6 +77,8 @@ export async function tokenRoutes(req: Request, env: Env, auth: Authenticated, p
   const m = req.method;
   if (rest.length === 0 && m === "GET") return json((await stub.listTokens()).map((t) => tokenJson(t)));
   if (rest.length === 0 && m === "POST") {
+    // Revocation is sticky: an owner restores the agent first (POST …/agents/:login/restore).
+    if (target!.revokedAt !== null) fail(409, "agent revoked");
     const v = await body(req);
     const now = Date.now();
     let expiresAt: number | null;

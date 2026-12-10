@@ -15,6 +15,7 @@ import { collab } from "./collab.mjs";
 import { pullsEngine } from "./pulls-engine.mjs";
 import { v3Checks } from "./v3.mjs";
 import { acceptanceChecks } from "./acceptance.mjs";
+import { agentsChecks } from "./agents.mjs";
 import { createServer } from "node:http";
 import { createHmac } from "node:crypto";
 import { servePort } from "../port.mjs";
@@ -637,6 +638,7 @@ async function main() {
   await v3Checks({ BASE, call, ok, check, expect, eq, tmp, mk, R, TOKEN, until });
   await acceptanceChecks({ BASE, TOKEN, call, check, expect, eq, git, sh, tmp, R });
   await budgetChecks({ BASE, TOKEN, call, ok, check, expect, eq, until, git, tmp, R });
+  await agentsChecks({ call, ok, check, expect, eq, git, sh, tmp, R, PORT });
   runner.close();
   const t = { check, ok, call, git, sh, expect, eq, bearer, basic, remote, mk, R, tmp, until };
   const collabRepo = await collab(t).catch((e) => {
