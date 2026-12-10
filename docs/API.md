@@ -129,7 +129,7 @@ enforce the per-invocation subrequest budget in every mode; responses carry
 `POST /acceptance/repos`, plus ref scoping and protection.
 
 ### `GET /api/repos/:repo`
-`{"name", "full_name", "owner", "id", "visibility", "url", "role", "permission",
+`{"name", "full_name", "owner", "id", "visibility", "url", "role", "permission", "permissions",
 "defaultBranch", "createdAt", "protected": [pattern], "grants": [{"name", "kind", "role",
 "permission", "refs": [pattern]|null}], "teams": [{"slug", "role"}]}`
 
@@ -177,8 +177,10 @@ Every repository endpoint and git itself ask one function, `can(subject, repo, a
 ## Refs, log, history and content
 
 ### `GET /api/repos/:repo/refs`
-`[{"name", "oid", "peeled": string|null, "protected": bool}]`. Review heads appear as
-`refs/reviews/<id>`.
+`[{"name", "oid", "peeled": string|null, "protected": bool, "viewerCanPush": bool}]`. Review heads appear as
+`refs/reviews/<id>`. `viewerCanPush` is whether a direct push by the caller to that ref would be
+accepted (`can(contents:write, ref)`: role, ref scope and protection); false on protected refs
+even for admins.
 
 ### `GET /api/repos/:repo/log?limit=50&before=<seq>`
 The attributed ref-update log, newest first:
@@ -697,6 +699,72 @@ leave it off, and then it is a 404). Administrator token. From then on the host'
 seeded events, ref updates, reviews and comments carry times spread over the past week in story
 order instead of all reading "just now". Process-wide and meant for a serial seed, never for
 concurrent use. See `apps/gateway/src/devclock.ts`.
+
+## REST API v3 (GitHub's shapes)
+
+Everything under **`/api/v3`** follows GitHub's REST API rather than the `/api/*` conventions
+above. `/api/v3` is GitHub Enterprise Server's base path, so Octokit with
+`baseUrl: "<host>/api/v3"` works as it is, and so does `gh api` with full URLs (below).
+
+- **Fields** are snake_case as GitHub's; times are ISO 8601 (`2026-12-09T14:28:00Z`). Our
+  additions are extra fields (named on each endpoint) and extra endpoints, never changed shapes.
+- **Credentials**: `Authorization: Bearer <token>`, `Authorization: token <token>` (gh's form),
+  HTTP Basic `<login>:<token>`, or the UI's session cookie (writes by cookie must be JSON from
+  this origin).
+- **Errors**: `{"message", "documentation_url", "status"}`, plus our `"hint"` when a permission
+  check refuses (what to do instead). 401 `Requires authentication` (no credential) or
+  `Bad credentials`; 403 when you can see the thing but may not do this to it; **404 for
+  anything you can't read**, so a private repository's existence never leaks; 405 with `Allow`
+  for a known path and the wrong method; 422 for invalid input.
+- **Lists** take `per_page` (default 30, at most 100) and `page` (from 1), and answer a `Link`
+  header with `next`, `prev`, `first` and, when the total is known, `last`. Follow `next`
+  (`octokit.paginate`, `gh api --paginate` do).
+- **Cost**: each request makes a small fixed number of subrequests (`x-githost-subrequests`),
+  whatever the size of the data.
+
+**One router** (`apps/gateway/src/api/v3.ts`) dispatches every `/api/v3` path. Each area's
+module exports `routes: Route[]`, `Route = {method, pattern, action, handler(ctx)}`; for
+`/repos/:owner/:repo/...` the router calls `authorize()` once and checks the route's `action`
+(the table in `auth/actions.ts`) with `can()` before the handler runs, so every endpoint below
+is gated the same way as git. Repositories are `owner/name` (cloned at `/<owner>/<name>.git`);
+the acceptance ones are `acceptance/<name>`, cloned at `/<name>.git`. The fine-grained token
+endpoints (`/api/v3/user/tokens`, above) go through the same router.
+
+### Using Octokit and gh
+
+```js
+import { Octokit } from "@octokit/rest";
+const gh = new Octokit({ baseUrl: "http://127.0.0.1:8787/api/v3", auth: token });
+const { data } = await gh.rest.repos.get({ owner: "acceptance", repo: "demo" });
+```
+
+`gh` (2.106, checked in `tests/api/v3.mjs`): set `GH_ENTERPRISE_TOKEN=<token>` (gh sends it
+for any host but github.com; `GH_TOKEN` is for github.com only) and pass **full URLs**:
+`gh api http://127.0.0.1:8787/api/v3/user`. gh builds relative paths (`gh api user` with
+`GH_HOST=127.0.0.1:8787`) as `https://<GH_HOST>/api/v3/...` for every enterprise host, and
+has no setting for plain http (its only http exception is `github.localhost`, which it maps to
+`http://api.github.localhost/` without `/api/v3`), so against a local plain-http host only
+full URLs work. Over https (production) `GH_HOST=<host> gh api user` works as for any GHES.
+Other gh commands (`gh repo view`, `gh pr ...`) use GraphQL, which githost doesn't serve.
+
+### The caller
+
+#### `GET /api/v3/user`
+GitHub's [authenticated user](https://docs.github.com/rest/users/users#get-the-authenticated-user):
+`{login, id, node_id, type, site_admin, name, url, html_url, created_at, ...}`. `type` is
+`Bot` for agents (plus our `agent_owner`: the account that owns it), `User` for people. The
+`$ACCEPTANCE_TOKEN` administrator is `admin` with `site_admin: true`. 401 without a valid
+credential. Ids are provisional (derived from the login) until accounts get registry ids.
+
+### Repositories
+
+#### `GET /api/v3/repos/:owner/:repo`
+GitHub's [full repository](https://docs.github.com/rest/repos/repos#get-a-repository):
+`{id, node_id, name, full_name, private, visibility, owner, html_url, url, clone_url,
+default_branch, created_at, updated_at, pushed_at, permissions: {admin, maintain, push,
+triage, pull}, ...}`. `permissions` is the caller's role (`can()`), as GitHub shows it to a
+collaborator. Ours: `role_name` (the five-role name) and `protected_refs` (patterns). Needs
+`metadata:read`; 404 otherwise. Subrequests: 3.
 
 ## Code search (`/api/v3`, GitHub's shapes)
 

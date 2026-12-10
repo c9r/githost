@@ -1,0 +1,252 @@
+// `/api/v3`: the one router for GitHub's REST shapes (MODEL.md §4). Every stream plugs in a
+// module that exports `routes: Route[]`; this file matches the path, authenticates once, and for
+// `/repos/{owner}/{repo}/...` calls authorize() once and checks the route's `action` with can()
+// before the handler runs. Refusals are GitHub-shaped: `{message, documentation_url, status,
+// hint?}`, and 404 for anything the caller can't read.
+//
+// Subrequests before the handler: repository routes, authorize()'s at most 3 DO calls in parallel;
+// "user" routes, 1 (the caller's Account DO; none for the admin token); "public" routes, none.
+// Handlers add a small fixed number of their own.
+
+import { type Env, publicOrigin, repoStub } from "../env";
+import type { Kind, Principal } from "../registry";
+import { parseRepo, type RepoName } from "../accounts/names";
+import type { Action } from "../auth/actions";
+import { ANONYMOUS, type Authenticated, authenticate, authorize, decide } from "../auth/authorize";
+import type { Decision, RepoPolicy, Subject } from "../auth/can";
+import { credential } from "../auth/credentials";
+import { collabV3 } from "../api";
+import { routes as ciRoutes } from "../ci/api";
+import { searchApi } from "../search/api";
+import type { SearchEnv } from "../search/seam";
+import { routes as platformRoutes } from "./platform";
+
+export type { Action } from "../auth/actions";
+
+/**
+ * What a route requires before its handler runs:
+ * - an Action: a repository route (`/repos/:owner/:repo/...`); authorize() + can(action).
+ * - "user": any authenticated caller (`GET /user`, ...).
+ * - "public": no check here; anonymous callers reach the handler (it decides).
+ */
+export type Requirement = Action | "user" | "public";
+
+export interface V3Ctx {
+  env: Env;
+  req: Request;
+  url: URL;
+  /** Origin URLs in responses are built from (PUBLIC_ORIGIN, or the request's). */
+  origin: string;
+  /** Path parameters, decoded. */
+  params: Record<string, string>;
+  /** Who is asking (ANONYMOUS when no credential). */
+  subject: Subject;
+  /** The caller in the old principal shape (name, kind, admin); null for anonymous callers. */
+  principal: Principal | null;
+  /** authenticate()'s whole answer (account profile, session, cookie); null on "public" routes. */
+  auth: Authenticated | null;
+  /** Attribution: the name and kind events and the ref log record. */
+  actor: { name: string; kind: Kind };
+  /** Repository routes: the access table; null elsewhere. */
+  policy: RepoPolicy | null;
+  /** can() for this subject on this repository (repository routes; elsewhere, always 404). */
+  can(action: Action, ref?: string): Decision;
+  /** Repository routes: the Repo DO stub; undefined elsewhere. */
+  repo: ReturnType<typeof repoStub>;
+  /** Repository routes: the repository's names (owner, name, full, handle); null elsewhere. */
+  full: RepoName | null;
+}
+
+export interface Route {
+  method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+  /** `/repos/:owner/:repo/...`: `:name` segments become params. Matched in order. */
+  pattern: string;
+  action: Requirement;
+  handler(ctx: V3Ctx): Promise<Response>;
+}
+
+export const DOCS = "https://docs.github.com/rest";
+
+export class GhError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+    readonly extra: Record<string, unknown> = {},
+  ) {
+    super(message);
+  }
+}
+
+/** Throw a GitHub-shaped error; the router answers it. */
+export const ghFail = (status: number, message: string, extra?: Record<string, unknown>): never => {
+  throw new GhError(status, message, extra);
+};
+
+export const ghJson = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
+  new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json; charset=utf-8", ...headers } });
+
+export function ghError(status: number, message: string, extra: Record<string, unknown> = {}): Response {
+  return ghJson({ message, documentation_url: DOCS, status: String(status), ...extra }, status);
+}
+
+/** A refusal from can(), GitHub-shaped (with our `hint`). */
+export function refusal(d: Extract<Decision, { ok: false }>): Response {
+  if (d.status === 404) return ghError(404, "Not Found");
+  if (d.status === 401) return ghError(401, d.reason === "authentication required" ? "Requires authentication" : d.reason);
+  return ghError(403, d.reason, d.hint ? { hint: d.hint } : {});
+}
+
+// ---- the route table ----
+
+/** Search does its own authorization (search/api.ts); mounted here unchanged. */
+const searchRoutes: Route[] = [
+  { method: "GET", pattern: "/search/code", action: "public", handler: (c) => searchApi(c.req, c.env as SearchEnv, c.url) },
+  { method: "GET", pattern: "/search/index/:repo", action: "public", handler: (c) => searchApi(c.req, c.env as SearchEnv, c.url) },
+];
+
+export const ROUTES: Route[] = [...platformRoutes, ...ciRoutes, ...searchRoutes];
+
+/** Match `path` (after /api/v3, no trailing slash) to a route; `allowed` lists methods for a 405. */
+export function matchRoute(routes: Route[], method: string, path: string): { route: Route; params: Record<string, string> } | { allowed: string[] } | null {
+  const segs = path.split("/");
+  const allowed: string[] = [];
+  for (const route of routes) {
+    const ps = route.pattern.split("/");
+    if (ps.length !== segs.length) continue;
+    const params: Record<string, string> = {};
+    let ok = true;
+    for (let i = 0; i < ps.length && ok; i++) {
+      if (ps[i].startsWith(":")) {
+        if (!segs[i]) ok = false;
+        else
+          try {
+            params[ps[i].slice(1)] = decodeURIComponent(segs[i]);
+          } catch {
+            ok = false;
+          }
+      } else ok = ps[i] === segs[i];
+    }
+    if (!ok) continue;
+    if (route.method === method || (method === "HEAD" && route.method === "GET")) return { route, params };
+    if (!allowed.includes(route.method)) allowed.push(route.method);
+  }
+  return allowed.length ? { allowed } : null;
+}
+
+const crossSite = (req: Request, url: URL) => {
+  const origin = req.headers.get("origin");
+  return !(req.headers.get("content-type") ?? "").startsWith("application/json") || (origin !== null && origin !== url.origin);
+};
+
+const noRepo = (): Decision => ({ ok: false, status: 404, reason: "repository not found" });
+
+const publicCtx = (c: Pick<V3Ctx, "env" | "req" | "url" | "origin" | "params">): V3Ctx => ({
+  ...c,
+  subject: ANONYMOUS,
+  principal: null,
+  auth: null,
+  actor: { name: "", kind: "agent" },
+  policy: null,
+  can: noRepo,
+  repo: undefined as never,
+  full: null,
+});
+
+/** Every /api/v3 path. */
+export async function v3(req: Request, env: Env, url: URL): Promise<Response> {
+  const path = url.pathname.slice("/api/v3".length).replace(/\/+$/, "") || "/";
+  // Collab's issues and pull requests (api.ts collabV3: authorize(), then can() per handler),
+  // mounted as they are until collab moves issueRoutes/pullRoutes onto `routes`.
+  const collab = await collabV3(req, env, url);
+  if (collab) return collab;
+  const m = matchRoute(ROUTES, req.method, path);
+  if (!m) return ghError(404, "Not Found");
+  if (!("route" in m))
+    return new Response(JSON.stringify({ message: `Method not allowed; use ${m.allowed.join(", ")}`, documentation_url: DOCS, status: "405" }), {
+      status: 405,
+      headers: { "content-type": "application/json; charset=utf-8", allow: m.allowed.join(", ") },
+    });
+  const { route, params } = m;
+  try {
+    const base = { env, req, url, origin: publicOrigin(env, url), params };
+    if (route.action === "public") return await route.handler(publicCtx(base));
+    const write = req.method !== "GET" && req.method !== "HEAD";
+
+    if (route.action === "user") {
+      // One Account DO call (none for the admin token).
+      const a = await authenticate(env, req);
+      if (a.badCredentials) return ghError(401, "Bad credentials");
+      if (!a.principal) return ghError(401, "Requires authentication");
+      if (a.viaCookie && write && crossSite(req, url)) return ghError(403, "cross-site request refused");
+      return await route.handler({ ...publicCtx(base), subject: a.subject, principal: a.principal, auth: a, actor: a.actor });
+    }
+
+    // A repository route: authorize() (at most 3 DO calls, in parallel), then can(action).
+    const rn = params.owner !== undefined && params.repo !== undefined ? parseRepo(`${params.owner}/${params.repo}`) : null;
+    if (!rn) return credential(req, env) === null ? ghError(401, "Requires authentication") : ghError(404, "Not Found");
+    const auth = await authorize(env, req, rn);
+    if (auth.badCredentials) return ghError(401, "Bad credentials");
+    if (auth.viaCookie && write && crossSite(req, url)) return ghError(403, "cross-site request refused");
+    const d = auth.can(route.action);
+    if (!d.ok) return refusal(d);
+    return await route.handler({
+      ...base,
+      subject: auth.subject,
+      principal: auth.principal,
+      auth,
+      actor: auth.actor,
+      policy: auth.policy,
+      can: (action, ref) => decide(auth.subject, auth.policy, action, ref),
+      repo: repoStub(env, rn.full),
+      full: rn,
+    });
+  } catch (e) {
+    if (e instanceof GhError) return ghError(e.status, e.message, e.extra);
+    console.error(e);
+    return ghError(500, "internal error");
+  }
+}
+
+// ---- pagination (GitHub's `page`/`per_page` and `Link`) ----
+
+export interface Paging {
+  page: number;
+  perPage: number;
+}
+
+/** `page` (≥ 1) and `per_page` (1..100, default 30); 422 for anything else, as GitHub. */
+export function paging(url: URL, def = 30): Paging {
+  const num = (k: string, d: number) => {
+    const v = url.searchParams.get(k);
+    if (v === null || v === "") return d;
+    const n = Number(v);
+    return Number.isInteger(n) && n >= 1 ? n : ghFail(422, `${k} must be a positive integer`);
+  };
+  return { page: num("page", 1), perPage: Math.min(num("per_page", def), 100) };
+}
+
+/**
+ * GitHub's `Link` header for a page: `prev`, `next`, `last` (when `total` is known) and `first`.
+ * `more` says whether a next page exists when the total isn't known.
+ */
+export function linkHeader(url: URL, origin: string, p: Paging, more: boolean, total?: number): string | null {
+  const last = total === undefined ? null : Math.max(1, Math.ceil(total / p.perPage));
+  const at = (n: number) => {
+    const u = new URL(url.pathname + url.search, origin);
+    u.searchParams.set("per_page", String(p.perPage));
+    u.searchParams.set("page", String(n));
+    return `<${u.href}>`;
+  };
+  const out: string[] = [];
+  if (p.page > 1) out.push(`${at(p.page - 1)}; rel="prev"`);
+  if (last !== null ? p.page < last : more) out.push(`${at(p.page + 1)}; rel="next"`);
+  if (last !== null && p.page < last) out.push(`${at(last)}; rel="last"`);
+  if (p.page > 1) out.push(`${at(1)}; rel="first"`);
+  return out.length ? out.join(", ") : null;
+}
+
+/** A JSON page with its Link header. */
+export function pageResponse(c: Pick<V3Ctx, "url" | "origin">, p: Paging, items: unknown[], more: boolean, total?: number): Response {
+  const link = linkHeader(c.url, c.origin, p, more, total);
+  return ghJson(items, 200, link ? { link } : {});
+}

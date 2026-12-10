@@ -12,6 +12,7 @@ import { startFakeRunner } from "./fake-runner.mjs";
 import { ciChecks } from "./ci.mjs";
 import { collab } from "./collab.mjs";
 import { pullsEngine } from "./pulls-engine.mjs";
+import { v3Checks } from "./v3.mjs";
 
 const PORT = Number(process.env.PORT || 8790);
 const TOKEN = process.env.ACCEPTANCE_TOKEN || "api-test-token";
@@ -161,6 +162,16 @@ async function main() {
     eq(r1.code, 0, `bob/x ${r1.stderr}`);
     const r2 = await sh("git", ["push", remote(R, bob), "HEAD:refs/heads/other"], work);
     expect(r2.code !== 0 && /not permitted/.test(r2.stderr), `other: ${r2.stderr}`);
+  });
+  await check("the UI's can() fields: permissions on the repo, viewerCanPush per ref", async () => {
+    const perms = async (a) => (await ok("GET", `/api/repos/${R}`, { auth: bearer(a) })).permissions;
+    eq(await perms(alice), { admin: false, maintain: false, push: true, triage: true, pull: true }, "writer");
+    eq(await perms(rita), { admin: false, maintain: false, push: false, triage: false, pull: true }, "reader");
+    eq((await perms(hana)).admin, true, "admin");
+    const canPush = async (a) => Object.fromEntries((await ok("GET", `/api/repos/${R}/refs`, { auth: bearer(a) })).filter((r) => r.name.startsWith("refs/heads/")).map((r) => [r.name, r.viewerCanPush]));
+    eq(await canPush(bob), { "refs/heads/bob/x": true, "refs/heads/main": false }, "scoped writer");
+    eq(await canPush(alice), { "refs/heads/bob/x": true, "refs/heads/main": false }, "writer (main is protected)");
+    eq(await canPush(rita), { "refs/heads/bob/x": false, "refs/heads/main": false }, "reader");
   });
   await check("outsider sees nothing", async () => {
     eq((await call("GET", `/api/repos/${R}`, { auth: bearer(olga) })).status, 404, "repo");
@@ -449,6 +460,7 @@ async function main() {
   });
 
   await ciChecks({ BASE, call, ok, check, expect, eq, git, sh, remote, basic, bearer, tmp, mk, runner, R });
+  await v3Checks({ BASE, call, ok, check, expect, eq, tmp, mk, R, TOKEN });
   runner.close();
   const t = { check, ok, call, git, sh, expect, eq, bearer, basic, remote, mk, R, tmp };
   const collabRepo = await collab(t).catch((e) => {
