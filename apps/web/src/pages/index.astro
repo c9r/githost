@@ -4,6 +4,7 @@
 import { viewerCan } from "../lib/can";
 import Icon from "../components/Icon.astro";
 import Badge from "../components/Badge.astro";
+import StateLabel from "../components/StateLabel.astro";
 import Time from "../components/Time.astro";
 import Who from "../components/Who.astro";
 import Layout from "../layouts/Layout.astro";
@@ -45,11 +46,13 @@ const myVerdict = (r: Row) => [...r.verdicts].reverse().find((v) => v.by === me?
 const size = (r: Row) => r.size && { files: r.size.files, adds: r.size.additions, dels: r.size.deletions };
 
 const blocked = rows.filter((r) => r.mergeable === "conflict");
-const ready = rows.filter((r) => r.mergeable !== "conflict" && r.state === "approved" && myVerdict(r) === "approve" && canDecide(r));
+// A failing required check blocks the merge whatever the verdicts: the author owes a fix.
+const failingRequired = (r: Row) => r.checks?.failing.filter((c) => c.required) ?? [];
+const ready = rows.filter((r) => r.mergeable !== "conflict" && failingRequired(r).length === 0 && r.state === "approved" && myVerdict(r) === "approve" && canDecide(r));
 // Whose move is it? The repository stores it with each review (`waitingOn`, docs/API.md):
 // "author" when changes were requested or a reviewer spoke since the last push. Those wait
 // on their author, not on a verdict. No extra call: the index row carries it.
-const onAuthorsMove = (r: Row) => r.waitingOn?.kind === "author";
+const onAuthorsMove = (r: Row) => r.waitingOn?.kind === "author" || failingRequired(r).length > 0;
 const undecided = rows.filter((r) => r.mergeable !== "conflict" && !ready.includes(r) && myVerdict(r) !== "reject");
 const awaiting = undecided.filter((r) => !onAuthorsMove(r));
 const onAuthor = undecided.filter(onAuthorsMove);
@@ -144,6 +147,7 @@ const rebaseNote = (r: Row) => `This conflicts with ${refName(r.target)}${r.conf
                   <td class="nowrap small">{s ? <>{plural(s.files, "file")} <span class="adds">+{s.adds}</span> <span class="dels">−{s.dels}</span></> : <span class="muted">not yet sized</span>}</td>
                   <td><div class="signals">
                     <Badge value={r.mergeable} label={{ clean: "merges cleanly", "fast-forward": "fast-forward", conflict: "conflicts", unknown: "unchecked" }[r.mergeable]} />
+                    {r.checks?.state && <StateLabel kind="run" size="sm" state={{ failing: "failure", pending: "in_progress", passing: "success" }[r.checks.state]} label={{ failing: "checks failing", pending: "checks running", passing: "checks pass" }[r.checks.state]} />}
                     {r.state === "approved" && <Badge value="approved" />}
                     {r.revision > 1 && <span class="small muted">rev {r.revision}</span>}
                     {r.commentCount > 0 && <span class="small muted">{plural(r.commentCount, "comment")}</span>}
@@ -207,7 +211,9 @@ const rebaseNote = (r: Row) => `This conflicts with ${refName(r.target)}${r.conf
                 <tr>
                   <th scope="row"><a href={reviewPath(r.repo, r.id)}>{r.title}</a><div class="small muted"><a href={repoPath(r.repo)}>{r.repo}</a> into <span class="ref">{refName(r.target)}</span></div></th>
                   <td><Who name={r.author} kind={r.authorKind} /></td>
-                  <td class="small">{r.state === "rejected" ? "changes requested" : "a reviewer asked since the last push"}</td>
+                  <td class="small">{failingRequired(r).length > 0
+                    ? <>required check failing: {failingRequired(r).slice(0, 2).map((c, i) => <>{i > 0 && ", "}<a href={c.url ?? `${reviewPath(r.repo, r.id)}#checks`}>{c.name}</a></>)}{failingRequired(r).length > 2 && ` and ${failingRequired(r).length - 2} more`}</>
+                    : r.state === "rejected" ? "changes requested" : "a reviewer asked since the last push"}</td>
                   <td class="nowrap muted"><Time at={r.updatedAt} /></td>
                   <td class="actions"><a class="btn" href={`${reviewPath(r.repo, r.id)}#comments`}>Read<span class="sr-only"> {r.title}</span></a></td>
                 </tr>
