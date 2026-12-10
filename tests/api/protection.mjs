@@ -279,6 +279,10 @@ export async function protection(t, c) {
     eq([p.mergeable_state, reasons(p)], ["clean", []], "all resolved");
     const done = await call("PUT", api(`/pulls/${pr.number}/merge`), { auth: bearer(walt), body: {} });
     eq(done.status, 200, `merge ${done.text}`);
+    // pulls/merge.ts: prepareMerge, the engine's merge, addPack, merge (plus the route's reads).
+    const k = Number(done.headers.get("x-githost-subrequests"));
+    console.log(`INFO PUT merge (legacy path): ${k} subrequests`);
+    expect(k > 0 && k <= 10, `PUT merge: ${k} subrequests`);
     // Back to the migrated rule, as collab.mjs set main up.
     await ok("DELETE", api("/branches/main/protection"));
     await ok("PUT", api("/protected"), { body: { patterns: ["main"] } });
