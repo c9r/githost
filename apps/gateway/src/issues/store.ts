@@ -262,6 +262,31 @@ type Reason = "author" | "assign" | "comment" | "mention" | "review_requested" |
  * and record it on the issue's timeline, in the caller's transaction. `notify` follows the
  * platform model (projects/platform/MODEL.md §5): who should hear about it, and why.
  */
+/**
+ * GitHub's `pull_request` payload core, for consumers that read webhook shapes (ci trigger):
+ * head.ref is the tracked branch, or refs/reviews/<n> for a refs/for push; base.sha is the
+ * target's tip when the head last changed.
+ */
+function pullPayload(sql: SqlStorage, n: number) {
+  const r = sql
+    .exec<{ head: string; head_ref: string | null; target: string; base: string | null; state: string; merged_oid: string | null; draft: number }>(
+      "SELECT head, head_ref, target, base, state, merged_oid, draft FROM reviews WHERE id = ?",
+      n,
+    )
+    .toArray()[0];
+  if (!r) return null;
+  const short = (ref: string) => ref.replace(/^refs\/heads\//, "");
+  return {
+    number: n,
+    state: r.state === "merged" || r.state === "closed" ? "closed" : "open",
+    merged: r.state === "merged",
+    merge_commit_sha: r.merged_oid,
+    draft: r.draft === 1,
+    head: { ref: r.head_ref ? short(r.head_ref) : `refs/reviews/${n}`, sha: r.head },
+    base: { ref: short(r.target), sha: r.base },
+  };
+}
+
 export function record(
   db: Db,
   a: Actor,
@@ -288,6 +313,7 @@ export function record(
       title: issue.title,
       pull: issue.pull === 1,
       ...extra,
+      ...(type === "pull_request" ? { pull_request: pullPayload(db.sql, issue.number) } : {}),
       notify: {
         subject: { type: issue.pull ? "PullRequest" : "Issue", number: issue.number, title: issue.title },
         participants: [...participants].map(([login, reason]) => ({ login, reason })),
