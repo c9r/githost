@@ -2,6 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import type { Role } from "../auth/actions";
 import type { TokenLimits } from "../auth/can";
 import type { Env } from "../env";
+import { actorOf, emit, ensureEventTables, type EventActor, Outbox, orgIdentity, setOrgIdentity } from "../events/emit";
 import { mintToken, SESSION_MS, type TokenKind } from "./tokens";
 
 export type AccountType = "User" | "Bot" | "Organization";
@@ -51,6 +52,12 @@ export interface OwnerView {
 
 type Row = Record<string, SqlStorageValue>;
 
+/** Changes the system makes (org creation by an administrator, the acceptance org). */
+const SYSTEM: EventActor = actorOf("admin", "admin");
+
+/** GitHub's name for an org owner in membership events. */
+const ghRole = (r: "member" | "owner") => (r === "owner" ? "admin" : "member");
+
 /** Throttle for last_used_at writes. */
 const TOUCH_MS = 60_000;
 
@@ -60,10 +67,15 @@ const TOUCH_MS = 60_000;
  */
 export class Account extends DurableObject<Env> {
   private sql: SqlStorage;
+  private outbox: Outbox;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     this.sql = ctx.storage.sql;
+    // An org's membership and team changes are events (MODEL.md §5), from its own outbox:
+    // repo null, organization {id, login}; the router gives them to the index.
+    ensureEventTables(this.sql);
+    this.outbox = new Outbox({ sql: this.sql, queue: env.EVENTS, storage: ctx.storage, state: () => null });
     this.sql.exec(`
       CREATE TABLE IF NOT EXISTS account (
         id INTEGER NOT NULL,
@@ -276,28 +288,77 @@ export class Account extends DurableObject<Env> {
     return a;
   }
 
-  setBaseRole(role: Role | null): void {
-    this.org();
-    this.sql.exec("UPDATE account SET base_role = ?", role);
+  /**
+   * An org change and its events, in one transaction; then the outbox (one sendBatch). `fn`
+   * returns its result and the events it made, so nothing is emitted when nothing changed.
+   */
+  private async change<T>(by: EventActor, fn: (org: AccountInfo) => { out: T; events: { type: string; action: string; payload: Record<string, unknown> }[] }): Promise<T> {
+    const out = this.ctx.storage.transactionSync(() => {
+      const org = this.org();
+      const r = fn(org);
+      if (r.events.length && !orgIdentity(this.sql)) setOrgIdentity(this.sql, { id: org.id, login: org.login });
+      for (const e of r.events) emit(this.sql, { type: e.type, action: e.action, actor: by, payload: e.payload });
+      return r.out;
+    });
+    await this.outbox.flush();
+    return out;
   }
 
-  setMember(login: string, role: "member" | "owner"): void {
-    this.org();
-    this.sql.exec("INSERT OR REPLACE INTO members (login_lc, login, role) VALUES (?, ?, ?)", login.toLowerCase(), login, role);
+  /** Retries what the outbox couldn't send (it sets the alarm). */
+  async alarm(): Promise<void> {
+    await this.outbox.flush();
+  }
+
+  setBaseRole(role: Role | null, by: EventActor = SYSTEM): Promise<void> {
+    return this.change(by, (org) => {
+      this.sql.exec("UPDATE account SET base_role = ?", role);
+      const was = org.baseRole ?? "none";
+      const now = role ?? "none";
+      return {
+        out: undefined,
+        events: was === now ? [] : [{ type: "organization", action: "edited", payload: { default_repository_permission: now, changes: { default_repository_permission: { from: was } } } }],
+      };
+    });
+  }
+
+  /** Upsert members; the events for those added or whose role changed. */
+  private upsertMembers(list: { login: string; role: "member" | "owner" }[]) {
+    const events = [];
+    for (const m of list) {
+      const lc = m.login.toLowerCase();
+      const was = this.sql.exec<{ role: string }>("SELECT role FROM members WHERE login_lc = ?", lc).toArray()[0]?.role;
+      this.sql.exec("INSERT OR REPLACE INTO members (login_lc, login, role) VALUES (?, ?, ?)", lc, m.login, m.role);
+      if (was !== m.role)
+        events.push({ type: "organization", action: "member_added", payload: { membership: { user: { login: m.login }, role: ghRole(m.role), state: "active" } } });
+    }
+    return events;
+  }
+
+  setMember(login: string, role: "member" | "owner", by: EventActor = SYSTEM): Promise<void> {
+    return this.change(by, () => ({ out: undefined, events: this.upsertMembers([{ login, role }]) }));
   }
 
   /** Several at once (org creation): one call however many. */
-  setMembers(list: { login: string; role: "member" | "owner" }[]): void {
-    this.org();
-    for (const m of list.slice(0, 100))
-      this.sql.exec("INSERT OR REPLACE INTO members (login_lc, login, role) VALUES (?, ?, ?)", m.login.toLowerCase(), m.login, m.role);
+  setMembers(list: { login: string; role: "member" | "owner" }[], by: EventActor = SYSTEM): Promise<void> {
+    return this.change(by, () => ({ out: undefined, events: this.upsertMembers(list.slice(0, 100)) }));
   }
 
-  removeMember(login: string): boolean {
-    this.org();
-    const lc = login.toLowerCase();
-    this.sql.exec("DELETE FROM team_members WHERE login_lc = ?", lc);
-    return this.sql.exec("DELETE FROM members WHERE login_lc = ?", lc).rowsWritten > 0;
+  /** Remove a member and their team memberships (the index drops those on member_removed). */
+  removeMember(login: string, by: EventActor = SYSTEM): Promise<boolean> {
+    return this.change(by, () => {
+      const lc = login.toLowerCase();
+      const m = this.sql.exec<{ login: string; role: "member" | "owner" }>("SELECT login, role FROM members WHERE login_lc = ?", lc).toArray()[0];
+      this.sql.exec("DELETE FROM team_members WHERE login_lc = ?", lc);
+      this.sql.exec("DELETE FROM members WHERE login_lc = ?", lc);
+      return {
+        out: !!m,
+        events: m ? [{ type: "organization", action: "member_removed", payload: { membership: { user: { login: m.login }, role: ghRole(m.role), state: "active" } } }] : [],
+      };
+    });
+  }
+
+  private team(slug: string): { id: number; slug: string; name: string } | null {
+    return this.sql.exec<{ id: number; slug: string; name: string }>("SELECT rowid AS id, slug, name FROM teams WHERE slug = ?", slug).toArray()[0] ?? null;
   }
 
   members(after: string, limit: number): { login: string; role: "member" | "owner" }[] {
@@ -307,18 +368,24 @@ export class Account extends DurableObject<Env> {
       .toArray();
   }
 
-  createTeam(slug: string, name: string): boolean {
-    this.org();
-    return this.sql.exec("INSERT OR IGNORE INTO teams (slug, name, created_at) VALUES (?, ?, ?)", slug, name, Date.now()).rowsWritten > 0;
+  createTeam(slug: string, name: string, by: EventActor = SYSTEM): Promise<boolean> {
+    return this.change(by, () => {
+      const made = this.sql.exec("INSERT OR IGNORE INTO teams (slug, name, created_at) VALUES (?, ?, ?)", slug, name, Date.now()).rowsWritten > 0;
+      return { out: made, events: made ? [{ type: "team", action: "created", payload: { team: this.team(slug) } }] : [] };
+    });
   }
 
-  deleteTeam(slug: string): boolean {
-    this.org();
-    this.sql.exec("DELETE FROM team_members WHERE slug = ?", slug);
-    // The Repo DOs keep their team_grants rows for the slug; they grant nothing without the team
-    // (roleOf reads team membership from here), and a new team of that name starts with none.
-    this.sql.exec("DELETE FROM team_repos WHERE slug = ?", slug);
-    return this.sql.exec("DELETE FROM teams WHERE slug = ?", slug).rowsWritten > 0;
+  /** Delete a team: its members and repository list go too (the index drops both on team deleted). */
+  deleteTeam(slug: string, by: EventActor = SYSTEM): Promise<boolean> {
+    return this.change(by, () => {
+      const t = this.team(slug);
+      this.sql.exec("DELETE FROM team_members WHERE slug = ?", slug);
+      // The Repo DOs keep their team_grants rows for the slug; they grant nothing without the team
+      // (roleOf reads team membership from here), and a new team of that name starts with none.
+      this.sql.exec("DELETE FROM team_repos WHERE slug = ?", slug);
+      this.sql.exec("DELETE FROM teams WHERE slug = ?", slug);
+      return { out: !!t, events: t ? [{ type: "team", action: "deleted", payload: { team: t } }] : [] };
+    });
   }
 
   teams(): { slug: string; name: string; members: number }[] {
@@ -331,18 +398,24 @@ export class Account extends DurableObject<Env> {
   }
 
   /** Add a member to a team; they must be a member of the org. */
-  addTeamMember(slug: string, login: string): "ok" | "no team" | "not a member" {
-    this.org();
-    const lc = login.toLowerCase();
-    if (!this.sql.exec("SELECT 1 FROM teams WHERE slug = ?", slug).toArray().length) return "no team";
-    if (!this.sql.exec("SELECT 1 FROM members WHERE login_lc = ?", lc).toArray().length) return "not a member";
-    this.sql.exec("INSERT OR IGNORE INTO team_members (slug, login_lc) VALUES (?, ?)", slug, lc);
-    return "ok";
+  addTeamMember(slug: string, login: string, by: EventActor = SYSTEM): Promise<"ok" | "no team" | "not a member"> {
+    return this.change(by, () => {
+      const lc = login.toLowerCase();
+      const t = this.team(slug);
+      if (!t) return { out: "no team" as const, events: [] };
+      const m = this.sql.exec<{ login: string }>("SELECT login FROM members WHERE login_lc = ?", lc).toArray()[0];
+      if (!m) return { out: "not a member" as const, events: [] };
+      const added = this.sql.exec("INSERT OR IGNORE INTO team_members (slug, login_lc) VALUES (?, ?)", slug, lc).rowsWritten > 0;
+      return { out: "ok" as const, events: added ? [{ type: "membership", action: "added", payload: { scope: "team", member: { login: m.login }, team: t } }] : [] };
+    });
   }
 
-  removeTeamMember(slug: string, login: string): boolean {
-    this.org();
-    return this.sql.exec("DELETE FROM team_members WHERE slug = ? AND login_lc = ?", slug, login.toLowerCase()).rowsWritten > 0;
+  removeTeamMember(slug: string, login: string, by: EventActor = SYSTEM): Promise<boolean> {
+    return this.change(by, () => {
+      const t = this.team(slug);
+      const gone = this.sql.exec("DELETE FROM team_members WHERE slug = ? AND login_lc = ?", slug, login.toLowerCase()).rowsWritten > 0;
+      return { out: gone, events: gone && t ? [{ type: "membership", action: "removed", payload: { scope: "team", member: { login }, team: t } }] : [] };
+    });
   }
 
   teamMembers(slug: string): { login: string; role: "member" | "owner" }[] | null {
