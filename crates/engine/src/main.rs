@@ -23,7 +23,6 @@ mod search;
 mod search_query;
 #[cfg(test)]
 mod search_bench;
-mod store;
 mod tags;
 mod forks;
 
@@ -598,31 +597,15 @@ fn receive(cfg: &Cfg, repo: &str, r: ReceiveReq, body: &mut dyn Read) -> Res<Rec
             return Err("invalid pack key".into());
         }
         // Indexed straight from the request: indexing keeps up with the upload, so the pack is
-        // written once and hashed once, while it arrives. The same bytes go to R2 as they
-        // arrive (store.rs), so storing overlaps receiving instead of following the check.
+        // written once and hashed once, while it arrives.
+        let mut reader = BufReader::with_capacity(1 << 20, std::io::Cursor::new(header).chain(&mut body));
         let stage = staging(cfg, repo, &r.key);
         std::fs::create_dir_all(stage.join("objects/pack"))?;
         let ti = std::time::Instant::now();
-        let mut streamer = store::Streamer::new(cfg, &r.key);
-        let o = {
-            let tee = store::Tee { inner: std::io::Cursor::new(header).chain(&mut body), sink: &mut streamer, reads: 0, waited: Default::default() };
-            let mut reader = BufReader::with_capacity(1 << 20, tee);
-            let o = index_in(&stage.join("objects/pack"), &mut reader);
-            let tee = reader.into_inner();
-            eprintln!("receive {repo}: {} reads, {:?} waiting for the body", tee.reads, tee.waited);
-            o
-        };
-        let o = match o {
-            Ok(o) => o,
-            Err(e) => {
-                streamer.abort();
-                std::fs::remove_dir_all(&stage).ok();
-                return Err(e);
-            }
-        };
+        let o = index_in(&stage.join("objects/pack"), &mut reader)?;
         eprintln!("receive {repo}: received and indexed in {:?}", ti.elapsed());
         res.objects = o.index.num_objects;
-        new_pack = Some((r.key.clone(), o, streamer));
+        new_pack = Some((r.key.clone(), o));
     }
     let t1 = t0.elapsed();
     let mut duplicates = 0u32;
@@ -634,7 +617,7 @@ fn receive(cfg: &Cfg, repo: &str, r: ReceiveReq, body: &mut dyn Read) -> Res<Rec
             Some(_) => Some(gix::odb::at(staging(cfg, repo, &r.key).join("objects"), gix::hash::Kind::Sha1)?),
             None => None,
         };
-        if let Some((_, o, _)) = &new_pack {
+        if let Some((_, o)) = &new_pack {
             let idx_path = o.index_path.as_ref().ok_or("no index path")?;
             let data_path = o.data_path.as_ref().ok_or("no pack path")?;
             let tc = std::time::Instant::now();
@@ -693,22 +676,13 @@ fn receive(cfg: &Cfg, repo: &str, r: ReceiveReq, body: &mut dyn Read) -> Res<Rec
     eprintln!("receive {repo}: {} objects, index {:?}, check {:?}", res.objects, t1, t0.elapsed() - t1);
     let stage = staging(cfg, repo, &r.key);
     match (checked, new_pack) {
-        (Ok(tips), Some((key, o, streamer))) if duplicates < o.index.num_objects => {
-            // New objects: finish storing in R2; the pack stays staged until the gateway keeps
-            // it (POST .../commit) or refuses every update (POST .../discard).
+        (Ok(tips), Some((key, o))) if duplicates < o.index.num_objects => {
+            // New objects: store in R2; the pack stays staged until the gateway keeps it
+            // (POST .../commit) or refuses every update (POST .../discard).
             let data = o.data_path.as_ref().ok_or("no pack path")?;
             res.bytes = std::fs::metadata(data)?.len();
             let t = std::time::Instant::now();
-            // The streamed bytes are the pack exactly when their count matches the file (a pack
-            // is self-contained: no-thin, so indexing appends nothing). Otherwise store the file.
-            let stored = if streamer.total() == res.bytes {
-                streamer.finish()
-            } else {
-                eprintln!("receive {repo}: streamed {} bytes, pack has {}; storing the file", streamer.total(), res.bytes);
-                streamer.abort();
-                upload(cfg, &key, data)
-            };
-            if let Err(e) = stored {
+            if let Err(e) = upload(cfg, &key, data) {
                 std::fs::remove_dir_all(&stage).ok();
                 return Err(e);
             }
