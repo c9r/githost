@@ -17,6 +17,8 @@ import {
   mustIssue,
   record,
   refuse,
+  closeFromPull,
+  crossReference,
   timeline,
   updateIssue,
 } from "../issues/store";
@@ -251,6 +253,7 @@ export function openPull(db: PullDb, a: Actor, p: Open, now: number): number {
   db.apply(a, { ref, old: db.cur(ref), new: p.head }, "review", now);
   db.emit(a, "review.opened", { review: n, title: p.title, target: p.target, head: p.head }, now);
   record(db, a, mustIssue(db.sql, n), "pull_request", "opened", { head: p.head, base: p.target, head_ref: p.headRef }, now, { text: p.body });
+  crossReference(db, a, mustIssue(db.sql, n), p.body, now);
   return n;
 }
 
@@ -562,7 +565,7 @@ export function mergePull(
   db: PullDb,
   a: Actor,
   n: number,
-  m: { head: string; old: string; merged: string; method: MergeMethod; requireApproval: boolean; who?: Who; methods?: Methods | null },
+  m: { head: string; old: string; merged: string; method: MergeMethod; requireApproval: boolean; who?: Who; methods?: Methods | null; intoDefault?: boolean },
   now: number,
 ): { error: "stale" | "not approved" | "changed" | "blocked" | null; review: ReviewRow | null; blockers?: Blocker[] } {
   const r = review(db.sql, n);
@@ -598,6 +601,8 @@ export function mergePull(
   record(db, a, mustIssue(db.sql, n), "pull_request", "closed", { merged: true, merge_commit_sha: m.merged, merge_method: m.method }, now, {
     reason: "state_change",
   });
+  // "Fixes #n" in its description closes those issues when it lands on the default branch.
+  if (m.intoDefault) closeFromPull(db, a, mustIssue(db.sql, n), m.merged, now);
   return { error: null, review: review(db.sql, n) };
 }
 
