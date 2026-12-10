@@ -853,7 +853,8 @@ export class Repo extends DurableObject<Env> {
     id: number,
     m: { head: string; old: string; merged: string; method: pulls.MergeMethod; requireApproval?: boolean },
   ): Promise<{ error: "stale" | "not approved" | "changed" | null; review: ReviewRow | null }> {
-    const out = await this.tx((db, now) => pulls.mergePull(db, a, id, { ...m, requireApproval: m.requireApproval ?? true }, now));
+    const intoDefault = pulls.review(this.sql, id)?.target === this.state().head;
+    const out = await this.tx((db, now) => pulls.mergePull(db, a, id, { ...m, requireApproval: m.requireApproval ?? true, intoDefault }, now));
     if ("error" in out) return { error: "not approved", review: this.review(id) };
     return out.ok;
   }
@@ -1209,7 +1210,10 @@ export type CollabOp =
   | { op: "dismissReview"; n: number; id: number; message: string }
   | { op: "lineComment"; n: number; comment: pulls.LineComment }
   | { op: "applySuggestions"; n: number; old: string; new: string; comments: number[] }
-  | { op: "reviewers"; n: number; who: { login: string; kind: Kind }[]; remove: boolean };
+  | { op: "reviewers"; n: number; who: { login: string; kind: Kind }[]; remove: boolean }
+  // From collab's queue consumer (pulls/consumer.ts):
+  | { op: "commitRefs"; commits: { oid: string; message: string }[] }
+  | { op: "crossReferencedFrom"; n: number; source: { type: string; number: number; title: string; pull: boolean; repo: string } };
 
 function collabOp(db: pulls.PullDb, a: Actor, o: CollabOp, now: number): unknown {
   switch (o.op) {
@@ -1241,6 +1245,10 @@ function collabOp(db: pulls.PullDb, a: Actor, o: CollabOp, now: number): unknown
       return issues.saveMilestone(db, a, o.n, o, now);
     case "deleteMilestone":
       return issues.deleteMilestone(db, a, o.n, now);
+    case "commitRefs":
+      return issues.commitReferences(db, a, o.commits.slice(0, 100), now);
+    case "crossReferencedFrom":
+      return issues.crossReferencedFrom(db, a, o.n, o.source, now);
     case "openPull":
       return pulls.openPull(db, a, o.pull, now);
     case "updatePull":
