@@ -10,7 +10,8 @@
 import type { Can } from "../../lib/collab";
 import { kindOf, ms } from "../../lib/collab";
 import { hasSuggestion } from "../../lib/markdown";
-import { parsePatch } from "../../lib/diff";
+import { parsePatch, type DiffLine, type Tokens } from "../../lib/diff";
+import Hl from "../Hl.astro";
 import { anchoredLines, type Thread } from "../../lib/threads";
 import Icon from "../Icon.astro";
 import Label from "../Label.astro";
@@ -28,10 +29,18 @@ interface Props {
   original?: string[];
   head?: string;
   author?: string;
+  /** The file's highlighting by line (the Files tab, with hl=1): absent, everything is plain. */
+  tokensAt?: (side: "LEFT" | "RIGHT", line: number, text: string) => Tokens | null;
 }
-const { thread: t, canReply, canApply, context = false, original, head, author } = Astro.props;
+const { thread: t, canReply, canApply, context = false, original, head, author, tokensAt } = Astro.props;
 const hunk = context && t.root.diff_hunk ? parsePatch(t.root.diff_hunk).filter((l) => l.t !== "meta").slice(-5) : [];
 const lines = original ?? anchoredLines(t.root);
+const tk = (side: "LEFT" | "RIGHT", n: number | null, text: string) => (tokensAt && n !== null ? tokensAt(side, n, text) : null);
+// A hunk line's tokens: by its new line number (context, added) or its old one (removed).
+const hunkTokens = (l: DiffLine) => (l.t === "hunk" || l.t === "meta" ? null : l.t === "del" ? tk("LEFT", l.old, l.text) : tk("RIGHT", l.new, l.text));
+// The lines a suggestion replaces, from the line the thread is on (and those above it, for a range).
+const originalTokens = t.line !== null && t.line !== undefined ? lines.map((text, i) => tk(t.side, t.line! - (lines.length - 1 - i), text)) : undefined;
+const anyHl = hunk.some((l) => hunkTokens(l) !== null);
 const replyId = `reply-${t.id}`;
 ---
 <div class="thread" id={`thread-${t.id}`}>
@@ -44,11 +53,11 @@ const replyId = `reply-${t.id}`;
   )}
   {hunk.length > 0 && (
     <div class="thread-hunk" tabindex="0" role="region" aria-label={`Lines around ${t.path}${t.line ? `:${t.line}` : ""}, ${t.root.user.login}'s comment ${t.root.id}`}>
-      <table class="code">
+      <table class:list={["code", anyHl && "hl"]}>
         <caption class="sr-only">The lines this thread is about</caption>
         <tbody>
           {hunk.map((l) => l.t === "hunk" ? <tr class="hunk"><td colspan="4">{l.text}</td></tr> : (
-            <tr class={l.t}><td class="ln">{l.t === "add" ? "" : l.old}</td><td class="ln">{l.t === "del" ? "" : l.new}</td><td class="mk">{l.t === "add" ? <><span aria-hidden="true">+</span><span class="sr-only">added</span></> : l.t === "del" ? <><span aria-hidden="true">−</span><span class="sr-only">removed</span></> : ""}</td><td>{l.text}</td></tr>
+            <tr class={l.t}><td class="ln">{l.t === "add" ? "" : l.old}</td><td class="ln">{l.t === "del" ? "" : l.new}</td><td class="mk">{l.t === "add" ? <><span aria-hidden="true">+</span><span class="sr-only">added</span></> : l.t === "del" ? <><span aria-hidden="true">−</span><span class="sr-only">removed</span></> : ""}</td><td><Hl tokens={hunkTokens(l)} text={l.text} /></td></tr>
           ))}
         </tbody>
       </table>
@@ -58,7 +67,7 @@ const replyId = `reply-${t.id}`;
     {t.comments.map((c) => (
       <li class="thread-comment" id={`discussion_r${c.id}`}>
         <p class="tc-head"><Who name={c.user.login} kind={kindOf(c.user)} showKind /> <a class="muted" href={`#discussion_r${c.id}`}><Time at={ms(c.created_at)} /></a>{author === c.user.login && <> <Label size="sm">Author</Label></>}</p>
-        <Body text={c.body} original={lines} path={t.path} />
+        <Body text={c.body} original={lines} originalTokens={originalTokens} path={t.path} />
         {hasSuggestion(c.body) && (canApply.ok && !t.outdated ? (
           <form method="post" class="apply">
             <input type="hidden" name="action" value="apply" />

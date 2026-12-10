@@ -29,9 +29,11 @@ if (Astro.request.method === "POST") {
   }
 }
 
-const data = await load(Astro, () => Promise.all([api.repo(name), api.pull(name, n), api.pullFiles(name, n, { page: pageNo }), api.reviewComments(name, n), api.pullReviews(name, n)]));
+// The repository, the pull with its reviews and review comments (…/pulls/:n/page, one call), and
+// a page of files with highlighting tokens (hl=1): three calls.
+const data = await load(Astro, () => Promise.all([api.repo(name), api.pullPage(name, n), api.pullFiles(name, n, { page: pageNo, hl: 1 })]));
 if (data instanceof Response) return data;
-const [repo, pull, files, comments, reviews] = data;
+const [repo, { pull, reviews, reviewComments: comments }, files] = data;
 const can = abilities(me, repo, pull, reviews.items);
 const ts = threads(comments.items, pull.head.sha);
 const open = Astro.url.searchParams.get("line");
