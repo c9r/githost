@@ -24,6 +24,7 @@ interface Props {
   target?: string;
   canReact?: boolean;
   isAuthor?: boolean;
+  /** Shown when there's no body; "" with a null body shows no body at all (a card around a thread). */
   empty?: string;
   variant?: "default" | "success" | "danger";
 }
@@ -35,7 +36,7 @@ const { id, user, at, verb = "commented", body, reactions, target, canReact = fa
     {isAuthor && <Label size="sm">Author</Label>}
   </header>
   <div class="comment-body">
-    <Body text={body} empty={empty} />
+    {!(body === null && empty === "") && <Body text={body} empty={empty} />}
     <slot />
     {target && <Reactions reactions={reactions} target={target} can={canReact} anchor={id} />}
   </div>
