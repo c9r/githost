@@ -50,11 +50,11 @@ const raw = `${ciApiPath(name)}/actions/jobs/${job.id}/logs`;
       <h2 id="log-h">Steps</h2>
       {live ? (
         <>
-          <JobLog client:load api={`${ciApiPath(name)}/actions/jobs/${job.id}`} job={{ id: job.id, status: job.status, conclusion: job.conclusion, steps: job.steps }} text={log.text} complete={false} next={log.next} />
+          <JobLog client:load api={`${ciApiPath(name)}/actions/jobs/${job.id}`} job={{ id: job.id, status: job.status, conclusion: job.conclusion, steps: job.steps, started_at: job.started_at, completed_at: job.completed_at }} text={log.text} complete={false} next={log.next} />
           <noscript><p class="small muted">The job is still running. <a href={jobPath(name, job.id)}>Reload</a> for more of its log.</p></noscript>
         </>
       ) : (
-        <JobLog api={`${ciApiPath(name)}/actions/jobs/${job.id}`} job={{ id: job.id, status: job.status, conclusion: job.conclusion, steps: job.steps }} text={log.text} complete={true} next={log.next} />
+        <JobLog api={`${ciApiPath(name)}/actions/jobs/${job.id}`} job={{ id: job.id, status: job.status, conclusion: job.conclusion, steps: job.steps, started_at: job.started_at, completed_at: job.completed_at }} text={log.text} complete={true} next={log.next} />
       )}
     </section>
   </div>
