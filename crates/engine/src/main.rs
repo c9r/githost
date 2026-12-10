@@ -19,6 +19,10 @@ use std::thread;
 mod api;
 mod merge;
 mod review;
+mod search;
+mod search_query;
+#[cfg(test)]
+mod search_bench;
 
 use gix::ObjectId;
 use gix::objs::{Exists, Find, FindExt, Kind};
@@ -82,6 +86,17 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
         return;
     }
     let parts: Vec<&str> = url.trim_start_matches('/').split('/').collect();
+    if let ["repos", repo, "search", op] = parts.as_slice() {
+        if valid_repo(repo) {
+            let (repo, op) = (repo.to_string(), op.to_string());
+            let mut body = Vec::new();
+            if let Err(e) = req.as_reader().read_to_end(&mut body) {
+                return respond_json(req, 400, &serde_json::json!({"error": e.to_string()}));
+            }
+            let (status, v) = search::handle(cfg, &repo, &op, &body);
+            return respond_json(req, status, &v);
+        }
+    }
     let (repo, action) = match parts.as_slice() {
         ["repos", repo, action] if valid_repo(repo) => (repo.to_string(), action.to_string()),
         _ => {
@@ -89,6 +104,8 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
             return;
         }
     };
+    // Counted so index runs can report whether they overlapped git work.
+    let _git_op = search::GitOp::start();
     if action == "receive-pack" {
         let list = |name: &'static str| -> Vec<String> {
             header(&req, name).unwrap_or("").split(',').filter(|k| !k.is_empty()).map(str::to_owned).collect()
@@ -294,7 +311,13 @@ const PART: usize = 64 << 20;
 /// Store a pack file in R2 as one object, `packs/<key>`, through the gateway: a single put if
 /// it fits in one request, otherwise a multipart upload this loop drives, one part per request.
 pub(crate) fn upload(cfg: &Cfg, key: &str, path: &Path) -> Res<()> {
-    let base = format!("{}/internal/packs/{}", cfg.gateway, key);
+    upload_to(cfg, &format!("{}/internal/packs/{}", cfg.gateway, key), key, path)
+}
+
+/// Store a file as one R2 object through the internal route at `base` (the same single put or
+/// multipart protocol for every object kind).
+pub(crate) fn upload_to(cfg: &Cfg, base: &str, key: &str, path: &Path) -> Res<()> {
+    let base = base.to_owned();
     let size = std::fs::metadata(path)?.len() as usize;
     let mut file = std::fs::File::open(path)?;
     let mut buf = vec![0u8; size.min(PART)];
