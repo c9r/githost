@@ -1,0 +1,172 @@
+# CI: GitHub Actions-compatible workflows
+
+githost runs `.github/workflows/*.yml` (and `*.yaml`, not in subdirectories) on pushes, pull
+requests and `workflow_dispatch`. The files are GitHub Actions syntax; this page says exactly
+which part of it githost supports, what it does differently, and what it refuses.
+
+Workflows are parsed and run by the CI runner (`crates/runner`), a native Rust service: a
+Container per dispatch in production, a process on loopback in local development. The
+gateway keeps runs, jobs, logs and the API (see the API section, owned by the gateway).
+
+<!-- The section below is the runner's (crates/runner/src/workflow). -->
+
+## Workflow files: the supported subset
+
+A file that doesn't parse, or uses a key githost doesn't know, still produces a run: one job
+named **Invalid workflow file**, failed, whose log lists every error as
+`<path>:<line>: <message>`. Nothing else in that file runs.
+
+### Top level
+
+| Key | Supported | Notes |
+|---|---|---|
+| `name` | yes | Defaults to the file's path. |
+| `on` | push, pull_request, workflow_dispatch | See [Triggers](#triggers). |
+| `env` | yes | Strings, numbers and booleans (become strings). May use `${{ }}`. |
+| `defaults.run` | `shell`, `working-directory` | |
+| `jobs` | yes | |
+| `run-name`, `permissions`, `concurrency` | accepted, ignored | |
+| anything else | error | |
+
+### Triggers
+
+`on:` takes an event name, a list of names, or a mapping. A bare `on` key is read as `on`
+even by YAML 1.1 tools that make it `true`.
+
+- **push**: `branches`, `branches-ignore`, `tags`, `tags-ignore`, `paths`, `paths-ignore`.
+  - Only `branches` filters given: tag pushes don't run it; only `tags` filters: branch pushes
+    don't. Neither: both do.
+  - `paths` filters compare the pushed commit with `before`. A new branch (no `before`) is
+    compared with the commit's first parent; a root commit counts every file as changed.
+    Path filters aren't evaluated for tag pushes (as on GitHub).
+  - Branch deletions don't run workflows.
+- **pull_request**: `types` (default `opened`, `synchronize`, `reopened`), `branches`,
+  `branches-ignore` (matched against the **base** branch), `paths`, `paths-ignore`.
+- **workflow_dispatch**: `inputs` with `description`, `required`, `default`, and `type`
+  `string`, `boolean`, `number`, `choice` (with `options`) or `environment`. Missing required
+  inputs, values outside a choice's options, and unknown inputs fail the run with a message.
+- **Other GitHub events** (`schedule`, `issues`, `workflow_call`, ...) are accepted so
+  existing files parse, and never trigger here. An unknown event name is an error.
+
+Filter patterns follow GitHub's: `*` matches anything but `/`, `**` anything, `?` makes the
+preceding character optional, `+` repeats it, `[a-z]` is a class, `\` escapes, and a leading
+`!` excludes. Patterns apply in order and the last match decides. A filter and its `-ignore`
+twin can't both be given.
+
+### Jobs
+
+| Key | Supported | Notes |
+|---|---|---|
+| `name` | yes | May use `matrix`, `github`, `inputs`. |
+| `runs-on` | recorded | Required (as on GitHub), shown in the log, not matched: every job runs on the githost runner. |
+| `needs` | yes | A string or list. Unknown jobs and cycles are errors. |
+| `if` | yes | Implicitly `success() && (...)` unless it calls a status function. |
+| `strategy.matrix` | yes | Lists, `include`, `exclude`, or one `${{ }}` (e.g. `fromJSON(inputs.m)`). At most 256 combinations. |
+| `strategy.fail-fast` | yes | Default true: a failed combination cancels its siblings. |
+| `strategy.max-parallel` | yes | |
+| `timeout-minutes` | yes | Default 360. Fractions work. Exceeding it ends the job with conclusion `timed_out`. |
+| `continue-on-error` | yes | The job still concludes `failure`, but jobs that need it see `success`. |
+| `outputs` | yes | Values that contain a secret are dropped with a warning, as on GitHub. |
+| `env`, `defaults.run` | yes | |
+| `steps` | yes | |
+| `permissions`, `concurrency`, `environment` | accepted, ignored | The log says so. |
+| `container`, `services` | refused | The job fails saying so; install what it needs in a step. |
+| `uses`, `with`, `secrets` (reusable workflows) | refused | The job fails saying so. |
+
+Job ids start with a letter or `_` and hold letters, digits, `-` and `_`.
+
+**Matrix jobs** are named and keyed as on GitHub: `test (ubuntu, 18)` from the matrix values
+in order; a job with a fixed `name:` gets the values appended; a `name:` with `${{ }}` is used
+as evaluated. `include` and `exclude` follow GitHub's documented rules (an include extends
+every combination it doesn't contradict, else adds one).
+
+### Steps
+
+| Key | Supported | Notes |
+|---|---|---|
+| `id`, `name` | yes | |
+| `run` | yes | `${{ }}` are substituted before the shell sees the script. |
+| `shell` | `bash`, `sh` | `bash` runs `bash --noprofile --norc -eo pipefail {0}`, `sh` runs `sh -e {0}`; unspecified is `bash -e {0}` (or `sh -e {0}` without bash). Others are an error. |
+| `working-directory` | yes | Relative to the workspace; must exist. |
+| `env` | yes | Overrides job and workflow env and values set through GITHUB_ENV. |
+| `if` | yes | |
+| `continue-on-error` | yes | `steps.<id>.outcome` is `failure`, `conclusion` is `success`. |
+| `timeout-minutes` | yes | The step fails; later steps follow the usual rules. |
+| `uses: actions/checkout@<any>` | built in | See below. |
+| any other `uses:` | refused | The job fails at that step: *uses: X isn't supported by githost's runner: only actions/checkout is built in.* |
+
+**actions/checkout** is built in, whatever version is named. It writes the run's commit into
+the workspace (or `with.path`) and leaves a working `.git`: HEAD on the pushed branch (push to
+a branch) or detached, an index, and the history fetched to `with.fetch-depth` (default 1;
+0 fetches it all). `with.repository` and `with.ref` may only name this repository and this
+run's commit; other `with` keys (`token`, `submodules`, `lfs`, ...) are ignored with a note.
+
+### Expressions
+
+`${{ }}` anywhere a string is allowed; an `if:` may omit them. A value that is exactly one
+`${{ }}` keeps its type (a list from `fromJSON`, a number, a boolean).
+
+- Literals: `null`, `true`, `false`, numbers (incl. `0x1F`, `1e3`, negative), `'strings'`
+  with `''` for a quote.
+- Operators: `( )`, `[ ]`, `.`, `.*` (object filter), `!`, `<`, `<=`, `>`, `>=`, `==`, `!=`,
+  `&&`, `||`. Equality between different types converts both to numbers; strings compare
+  case-insensitively; `&&` and `||` return an operand.
+- Functions: `contains`, `startsWith`, `endsWith`, `format`, `join`, `toJSON`, `fromJSON`,
+  `success`, `failure`, `always`, `cancelled`. `hashFiles` is not supported (error).
+- Contexts: `github`, `env`, `matrix`, `strategy`, `secrets`, `needs`, `steps`, `job`,
+  `runner`, `inputs`, `vars` (always empty). Unlike GitHub, every context is available
+  wherever expressions are evaluated (GitHub restricts some by key); `secrets` is not
+  available to job names.
+
+`github` carries `event_name`, `event` (a GitHub-shaped payload for push, pull_request and
+workflow_dispatch), `sha`, `ref`, `ref_name`, `ref_type`, `head_ref`, `base_ref`,
+`repository`, `repository_owner`, `actor`, `triggering_actor`, `run_id`, `run_number`,
+`run_attempt`, `workflow`, `workflow_ref`, `job`, `workspace`. `token`, `server_url` and
+`api_url` are empty: there is no GITHUB_TOKEN yet.
+
+### Runtime files and commands
+
+- `$GITHUB_ENV` (`NAME=value` or `NAME<<DELIM` heredocs) sets env for later steps;
+  `GITHUB_*`, `RUNNER_*` and `NODE_OPTIONS` can't be set.
+- `$GITHUB_OUTPUT` sets `steps.<id>.outputs`.
+- `$GITHUB_PATH` prepends directories to PATH for later steps.
+- `$GITHUB_STEP_SUMMARY` is collected and printed at the end of the job's log (githost has
+  no summary page yet).
+- Workflow commands on stdout or stderr: `::add-mask::`, `::group::` / `::endgroup::`,
+  `::error`, `::warning`, `::notice`, `::debug` (with `file`, `line`, `title`),
+  `::stop-commands::`, and the deprecated `::set-output`. `::set-env` and `::add-path` are
+  refused, as on GitHub.
+- Environment: `CI`, `GITHUB_ACTIONS`, the `GITHUB_*` variables GitHub sets (including
+  `GITHUB_EVENT_PATH`), `RUNNER_OS`, `RUNNER_ARCH`, `RUNNER_NAME`, `RUNNER_TEMP`,
+  `RUNNER_TOOL_CACHE`, and `HOME` and `TMPDIR` inside the job's own directory. Nothing else
+  from the runner's environment is passed (PATH excepted, and USER/LOGNAME).
+
+### Secrets and logs
+
+Every secret value (and each line of a multi-line one) and every `::add-mask::` value is
+replaced by `***` in every byte of the log before it leaves the runner, including values
+split across writes. As on GitHub, the echoed script of a `run:` step is logged before it
+runs, so a value written literally in the workflow file shows there. Every log line starts
+with an ISO 8601 timestamp. Live log parts are flushed about once a second (≤ 1 MiB each);
+the stored log is capped at 64 MiB and says so where it was cut.
+
+### Isolation
+
+Each job runs in a fresh directory (workspace, HOME, TMPDIR) removed afterwards, with a clean
+environment, in its own process group: a timeout or cancel sends SIGTERM to the group, then
+SIGKILL after 2.5 s, and the job's leftover processes are killed when it ends. Resource limits:
+no core files, CPU time per process bounded by the job's timeout, 8 GiB per file, 4096 open
+files (on Linux also address space and process count where configured). Where an OS sandbox
+works (macOS `sandbox-exec`, Linux `bwrap`), jobs write only inside their directory, can't
+read home directories or the runner's data, and reach only loopback; each job log's first
+lines say which isolation it ran under. Production runs each dispatch in its own Container
+with egress only to the gateway.
+
+### Differences from GitHub, in short
+
+- One kind of runner: `runs-on` is recorded, not matched.
+- Only `actions/checkout` among actions; no reusable workflows, containers or services.
+- Pull request runs use the head commit, not a merge commit; `paths` for pull requests
+  compare the base commit's tree with the head's directly (GitHub uses the merge base).
+- No `GITHUB_TOKEN`, `vars`, `hashFiles`, caches or artifacts yet.
+- Expressions see every context everywhere.
