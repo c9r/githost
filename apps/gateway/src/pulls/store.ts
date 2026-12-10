@@ -40,7 +40,7 @@ export const REVIEW_FROM = "reviews r JOIN issues i ON i.number = r.id";
 export type PullRow = ReviewRow & { headRef: string | null; draft: number; mergeMethod: string | null };
 const PULL_COLS = `${REVIEW_COLS}, r.head_ref AS headRef, r.draft, r.merge_method AS mergeMethod`;
 
-export type PullData = { pull: PullRow; issue: IssueData; reviewComments: number; commits: number; checked: string | null };
+export type PullData = { pull: PullRow; issue: IssueData; reviewComments: number; commits: number; checked: string | null; codeOwnersRequired?: boolean };
 
 /** Rows as SQL returns them: `waitingOn` is JSON text. */
 type Raw<T> = Omit<T, "waitingOn"> & { waitingOn: string | null };
@@ -217,7 +217,10 @@ export function pullData(sql: SqlStorage, rows: PullRow[], issues: IssueData[]):
 export function getPull(sql: SqlStorage, n: number): PullData | null {
   const p = pullRow(sql, n);
   const i = p && getIssue(sql, n);
-  return p && i ? pullData(sql, [p], [i])[0] : null;
+  if (!p || !i) return null;
+  // Whether the base's rule needs code owners' approval (pulls/routes.ts live() asks the engine
+  // for owners only then, or when they aren't known yet for this head and tip).
+  return { ...pullData(sql, [p], [i])[0], codeOwnersRequired: !!ruleFor(sql, p.target)?.rule.reviews?.codeOwners };
 }
 
 export interface PullQuery {
