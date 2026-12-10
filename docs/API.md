@@ -697,7 +697,8 @@ at `/<owner>/<name>.git`.
 - `POST /api/v3/repos/{owner}/{fork}/merge-upstream` `{branch}` (write access to the branch) →
   `{message, merge_type: "fast-forward" | "none", base_branch}`: fast-forwards the fork's branch
   (or creates it) to the parent's. The objects come through the engine, never the client.
-  409 if the branch has diverged, 422 if the repository isn't a fork or the parent lacks the branch.
+  409 if the branch has diverged, 422 if the repository isn't a fork or the parent lacks the branch,
+  404 if the parent is gone (a repository created later under its name is not the parent).
   11 subrequests: authorize() on the fork and on the parent, both states, one engine call.
 
 **Consistency.** Cross-repository views (`/api/events`, `/api/repos/:repo/events`, activity,
