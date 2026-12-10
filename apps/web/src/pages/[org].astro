@@ -1,22 +1,62 @@
 ---
-// An organization's profile (target URL `/<org>`). Off until platform's org API lands
-// (FEATURES.orgs in lib/nav.ts): until then every path here is a 404, and nothing links to it.
+// `/<login>`: users, agents and organizations share one namespace, as on GitHub. An
+// organization's profile renders here; a person's or agent's login goes to their profile.
+// With FEATURES.orgs off, every path here is a 404.
 import Blankslate from "../components/Blankslate.astro";
+import Box from "../components/Box.astro";
+import Label from "../components/Label.astro";
 import Time from "../components/Time.astro";
 import ProfileLayout from "../layouts/ProfileLayout.astro";
+import { profilePath, repoPath } from "../lib/format";
 import { orgTabs } from "../lib/nav";
 import { loadOrg } from "../lib/orgs";
+import { loadAccount, loadAccountRepos } from "../lib/users";
 
-const org = Astro.params.org!;
-const o = await loadOrg(Astro.locals.api, org);
-if (!o) return Astro.rewrite("/404");
-const tabs = orgTabs(o.login).map((t) => ({ label: t.label, href: t.href, icon: t.icon, current: t.key === "overview" }));
+const login = Astro.params.org!;
+const { api } = Astro.locals;
+const [o, repos] = await Promise.all([loadOrg(api, login), loadAccountRepos(api, login, "Organization")]);
+if (!o) {
+  const account = await loadAccount(api, login);
+  if (account && account.type !== "Organization") return Astro.redirect(profilePath(account.login), 302);
+  return Astro.rewrite("/404");
+}
+const tabs = orgTabs(o.login, o.viewerRole !== null).map((t) => ({ label: t.label, href: t.href, icon: t.icon, current: t.key === "overview" }));
+/** Repository pages route acceptance's repositories by name, the rest by owner/name. */
+const href = (fullName: string, name: string) => repoPath(fullName.startsWith("acceptance/") ? name : fullName);
+const roles = { none: "No access", read: "Read", write: "Write", admin: "Admin" } as const;
 ---
 <ProfileLayout login={o.login} name={o.name} kind="Organization" tabs={tabs}>
   <Fragment slot="facts">
     {o.createdAt && <><dt>Since</dt><dd><Time at={o.createdAt} /></dd></>}
-    {o.publicRepos !== null && <><dt>Public repositories</dt><dd>{o.publicRepos}</dd></>}
+    {o.viewerRole && <><dt>You</dt><dd>{o.viewerRole === "owner" ? "Owner" : "Member"}</dd></>}
+    {o.baseRole && <><dt>Members' base role</dt><dd>{roles[o.baseRole]}</dd></>}
   </Fragment>
   {o.description && <p class="prose">{o.description}</p>}
-  <Blankslate icon="repo" title="Repositories">This organization's repositories will be listed here.</Blankslate>
+  <section aria-labelledby="org-repos-h" class="stack-sm">
+    <h2 id="org-repos-h">Repositories</h2>
+    {!repos?.length ? (
+      <Blankslate icon="repo" title="No repositories you can see">{o.login} has no repository you can read.</Blankslate>
+    ) : (
+      <Box flush>
+        <ul class="box-rows">
+          {repos.map((r) => (
+            <li class="box-row">
+              <span class="box-row-main">
+                <a href={href(r.fullName, r.name)} class="org-repo">{r.name}</a>
+                {r.description && <span class="muted small org-repo-desc">{r.description}</span>}
+              </span>
+              <span class="box-row-side">
+                <Label size="sm">{r.private ? "Private" : "Public"}</Label>
+                {r.pushedAt && <span class="muted small">Updated <Time at={r.pushedAt} /></span>}
+              </span>
+            </li>
+          ))}
+        </ul>
+      </Box>
+    )}
+  </section>
 </ProfileLayout>
+<style>
+  .org-repo { font-weight: var(--fw-semibold); }
+  .org-repo-desc { display: block; }
+</style>
