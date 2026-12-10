@@ -39,6 +39,7 @@ async function getRepo(c: V3Ctx): Promise<Response> {
       owner: { id: owner?.id, login: info.owner, type: info.ownerType },
       name: info.name,
       visibility: info.visibility,
+      description: sum.description ?? null,
       defaultBranch: sum.head,
       createdAt: info.createdAt,
       updatedAt: sum.updatedAt ?? info.createdAt,
