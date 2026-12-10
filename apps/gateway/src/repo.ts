@@ -36,7 +36,7 @@ import { parseRepo, storageKey } from "./accounts/names";
 import { kindOf } from "./auth/authorize";
 import { type Owners, ownersToRequest } from "./pulls/owners";
 import { FORK_SCHEMA, ledgerName } from "./forks/store";
-import { FORK_PULLS_FOLLOWED } from "./pulls/forks";
+import { FORK_LINKS_ON_DELETE, FORK_PULLS_FOLLOWED } from "./pulls/forks";
 import { type NewRelease, type Release, type ReleasePatch, type Which, ReleaseStore } from "./releases/store";
 import { type Base as ShapeBase, releaseJson } from "./releases/shape";
 import { actorOf, emit, ensureEventTables, type NewEvent, type NotifySpec, Outbox, repoIdentity, setRepoIdentity, storedEvent, touchState } from "./events/emit";
@@ -472,7 +472,7 @@ export class Repo extends DurableObject<Env> {
     // events and access by (handle, seq), and a repository recreated under this name continues
     // the sequence rather than repeating seqs the index has already seen.
     if (repoIdentity(this.sql)) {
-      this.ctx.storage.transactionSync(() => this.emit(by, "repository", { action: "deleted" }));
+      this.ctx.storage.transactionSync(() => this.emit(by, "repository", { action: "deleted", ...this.forkLinks() }));
       await this.flush();
       if (this.env.EVENTS && this.sql.exec("SELECT 1 FROM repo_events WHERE sent = 0 LIMIT 1").toArray().length) return "busy";
     }
@@ -1227,6 +1227,29 @@ export class Repo extends DurableObject<Env> {
     return { key: this.meta("key"), network: this.meta("network"), head: head === ZERO_ID ? null : head, packs: this.packList().map((p) => p.key) };
   }
 
+  /**
+   * For the `repository deleted` event (collab's consumer acts on it, pulls/forks.ts): as a fork,
+   * its open pull requests into other repositories (their head becomes "unknown repository");
+   * as a base, the forks with pull requests into it (they stop following it). At most
+   * FORK_LINKS_ON_DELETE of each.
+   */
+  private forkLinks(): { outgoing_pulls?: { base: string; number: number }[]; incoming_forks?: string[] } {
+    const out = this.sql.exec<{ base: string; number: number }>("SELECT base, number FROM outgoing_pulls ORDER BY base, number LIMIT ?", FORK_LINKS_ON_DELETE).toArray();
+    const forks = this.sql
+      .exec<{ f: string }>(
+        "SELECT DISTINCT r.head_repo AS f FROM reviews r JOIN issues i ON i.number = r.id WHERE r.head_repo IS NOT NULL AND r.head_gone IS NULL AND i.state = 'open' ORDER BY f LIMIT ?",
+        FORK_LINKS_ON_DELETE,
+      )
+      .toArray()
+      .map((r) => r.f);
+    return { ...(out.length ? { outgoing_pulls: out } : {}), ...(forks.length ? { incoming_forks: forks } : {}) };
+  }
+
+  /** In a fork: `base` was deleted; its pull requests no longer follow this fork's pushes. */
+  unlinkBase(base: string): void {
+    this.sql.exec("DELETE FROM outgoing_pulls WHERE lower(base) = lower(?)", base);
+  }
+
   /** In a fork: `ref` has pull request `number` in `base`; a push to it re-syncs that. */
   linkPull(ref: string, base: string, number: number): void {
     this.sql.exec("INSERT OR REPLACE INTO outgoing_pulls (ref, base, number) VALUES (?, ?, ?)", ref, base, number);
@@ -1585,7 +1608,8 @@ export type CollabOp =
   | { op: "reviewers"; n: number; who: { login: string; kind: Kind }[]; remove: boolean }
   // From collab's queue consumer (pulls/consumer.ts):
   | { op: "commitRefs"; commits: { oid: string; message: string }[]; via?: { pull: number; commit: string } }
-  | { op: "crossReferencedFrom"; n: number; source: { type: string; number: number; title: string; pull: boolean; repo: string } };
+  | { op: "crossReferencedFrom"; n: number; source: { type: string; number: number; title: string; pull: boolean; repo: string } }
+  | { op: "forkGone"; n: number; headRepo: string };
 
 function collabOp(db: pulls.PullDb, a: Actor, o: CollabOp, now: number): unknown {
   switch (o.op) {
@@ -1621,6 +1645,8 @@ function collabOp(db: pulls.PullDb, a: Actor, o: CollabOp, now: number): unknown
       return issues.commitReferences(db, a, o.commits.slice(0, 100), now, o.via);
     case "crossReferencedFrom":
       return issues.crossReferencedFrom(db, a, o.n, o.source, now);
+    case "forkGone":
+      return pulls.forkGone(db, a, o.n, o.headRepo, now);
     case "openPull":
       return pulls.openPull(db, a, o.pull, now);
     case "updatePull":
