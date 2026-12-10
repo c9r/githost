@@ -1,0 +1,132 @@
+// The front of `pnpm acceptance:serve`: an HTTP server on $PORT, standing in for Cloudflare's
+// edge in front of the gateway (`wrangler dev`, on an internal port). It receives each request
+// body in full, then hands it to the gateway at once, with a Content-Length; responses stream
+// through as they come.
+//
+// Why: workerd reads a request body in 4 KB reads. When the body is already there, it takes
+// 286 MB in under a second, even with the machine loaded (load ~195). When the body trickles in
+// as the client sends it, as git sends a push (chunked, ~8 KB writes), every read waits and is
+// woken again: about a million wakeups per 286 MB push, each waiting for a CPU, so the same push
+// took 8-50 s to read under load, and minutes at load 200. Measurements in the program
+// repository, projects/push-perf/notebooks/measurements.md (2026-12-10).
+//
+// Unverified until a deploy: whether Cloudflare's edge hands a Worker the body whole is not
+// documented (its "Full" request body buffering is described for origins), nor whether the
+// deployed runtime pays this per-read cost; docs/DEPLOY.md, "Request bodies", and its
+// post-deploy check. This front changes only how the local runtime receives a body, never what
+// the gateway does with it.
+//
+// Bodies over SPOOL_AT bytes go to a file in the state directory, so memory stays bounded.
+// `maxBody` is the request-body cap the edge enforces: with STRICT=1, production's (100 MB on
+// Free and Pro, apps/gateway/src/limits.ts), refused here with 413 before the gateway runs, as
+// Cloudflare refuses it before the Worker does; otherwise 4 GiB, only to keep the disk safe.
+import http from "node:http";
+import net from "node:net";
+import { createReadStream, createWriteStream, rmSync } from "node:fs";
+import { join } from "node:path";
+import { randomBytes } from "node:crypto";
+
+const SPOOL_AT = 8 << 20;
+export const LOCAL_MAX_BODY = 4 * 1024 ** 3;
+// Hop-by-hop headers (RFC 9110 7.6.1) and those the front settles itself.
+const HOP = new Set(["connection", "keep-alive", "proxy-connection", "transfer-encoding", "te", "trailer", "upgrade", "expect", "content-length"]);
+
+/**
+ * Listen on 127.0.0.1:`port` and forward to 127.0.0.1:`upstream()` (a function: the gateway's
+ * port is known only once wrangler is started). Resolves with the server once listening.
+ */
+export function startFront({ port, upstream, spoolDir, log, maxBody = LOCAL_MAX_BODY }) {
+  const agent = new http.Agent({ keepAlive: true, maxSockets: Infinity });
+  const server = http.createServer({ requestTimeout: 0 }, (req, res) => {
+    const headers = {};
+    for (const [k, v] of Object.entries(req.headers)) if (!HOP.has(k)) headers[k] = v;
+    const fail = (status, text) => {
+      if (res.headersSent) return res.destroy();
+      res.writeHead(status, { "content-type": "text/plain", connection: "close" });
+      res.end(text);
+    };
+    const hasBody = req.headers["transfer-encoding"] !== undefined || Number(req.headers["content-length"] ?? 0) > 0;
+    if (Number(req.headers["content-length"] ?? 0) > maxBody) return fail(413, `request body exceeds ${maxBody} bytes\n`);
+    receive(req, spoolDir, maxBody, (err, body) => {
+      if (err) return fail(err.status ?? 400, err.message + "\n");
+      if (hasBody) headers["content-length"] = String(body.size);
+      const up = http.request({ host: "127.0.0.1", port: upstream(), method: req.method, path: req.url, headers, agent }, (r) => {
+        const out = {};
+        for (const [k, v] of Object.entries(r.headers)) if (!HOP.has(k) || k === "content-length") out[k] = v;
+        res.writeHead(r.statusCode, r.statusMessage, out);
+        r.pipe(res);
+        r.on("error", () => res.destroy());
+      });
+      up.on("error", (e) => (body.done(), fail(502, `gateway unavailable: ${e.message}\n`)));
+      up.on("close", body.done);
+      res.on("close", () => (res.writableFinished ? null : up.destroy()));
+      if (!hasBody) return up.end();
+      if (body.file) createReadStream(body.file, { highWaterMark: 1 << 20 }).on("error", () => up.destroy()).pipe(up);
+      else up.end(body.buf);
+    });
+  });
+  // WebSocket and other upgrades: a plain tunnel.
+  server.on("upgrade", (req, socket, head) => {
+    const s = net.connect(upstream(), "127.0.0.1", () => {
+      const lines = [`${req.method} ${req.url} HTTP/1.1`];
+      for (let i = 0; i < req.rawHeaders.length; i += 2) lines.push(`${req.rawHeaders[i]}: ${req.rawHeaders[i + 1]}`);
+      s.write(lines.join("\r\n") + "\r\n\r\n");
+      if (head?.length) s.write(head);
+      s.pipe(socket).pipe(s);
+    });
+    s.on("error", () => socket.destroy());
+    socket.on("error", () => s.destroy());
+  });
+  server.on("clientError", (_e, socket) => socket.destroy());
+  return new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(port, "127.0.0.1", () => {
+      log?.(`front on 127.0.0.1:${port}`);
+      resolve(server);
+    });
+  });
+}
+
+/** Read a request body in full: in memory up to SPOOL_AT, then into a file. */
+function receive(req, spoolDir, maxBody, cb) {
+  let parts = [];
+  let size = 0;
+  let file = null;
+  let sink = null;
+  let failed = false;
+  const done = () => {
+    if (file) rmSync(file, { force: true });
+  };
+  const fail = (e) => {
+    if (failed) return;
+    failed = true;
+    sink?.destroy();
+    done();
+    cb(e);
+  };
+  req.on("data", (d) => {
+    if (failed) return;
+    size += d.length;
+    if (size > maxBody) {
+      req.pause();
+      return fail(Object.assign(new Error(`request body exceeds ${maxBody} bytes`), { status: 413 }));
+    }
+    if (!sink && size > SPOOL_AT) {
+      file = join(spoolDir, `body-${randomBytes(8).toString("hex")}`);
+      sink = createWriteStream(file);
+      sink.on("error", (e) => fail(Object.assign(e, { status: 507 })));
+      for (const p of parts) sink.write(p);
+      parts = [];
+    }
+    if (sink) {
+      if (!sink.write(d)) (req.pause(), sink.once("drain", () => req.resume()));
+    } else parts.push(d);
+  });
+  req.on("error", (e) => fail(e));
+  req.on("close", () => (req.complete ? null : fail(new Error("request aborted"))));
+  req.on("end", () => {
+    if (failed) return;
+    if (!sink) return cb(null, { size, buf: Buffer.concat(parts, size), done });
+    sink.end(() => (failed ? null : cb(null, { size, file, done })));
+  });
+}
