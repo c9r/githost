@@ -4,6 +4,7 @@
 // (at most 3 DO calls, in parallel) + Repo 1 (state) + engine 1, plus Repo 1 (pushedBy) where
 // commits are listed, plus R2 1 for archives.
 import { publicOrigin } from "../env";
+import { repoHtmlUrl } from "../accounts/names";
 import { ghFail as v3fail } from "../api/v3";
 import { type Route, type V3Ctx, v3json } from "../v3mount";
 
@@ -34,7 +35,7 @@ function links(c: V3Ctx) {
   const origin = publicOrigin(c.env, c.url);
   return {
     api: `${origin}${V3_BASE}/repos/${c.repo.full}`,
-    html: `${origin}/r/${c.repo.handle.split("/").map(encodeURIComponent).join("/")}`,
+    html: repoHtmlUrl(origin, c.repo),
   };
 }
 
