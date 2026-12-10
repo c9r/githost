@@ -199,7 +199,7 @@ describe("server rendering", () => {
     const m = await post(3, { action: "merge" });
     assert.match(outcome(m).get("failed"), /conflicts in src\/parse\.ts/);
     const ok = await post(2, { action: "merge" });
-    assert.match(outcome(ok).get("done"), /^Merged \(fast-forward\)/);
+    assert.match(outcome(ok).get("done"), /^Merged into main as [0-9a-f]{8}, a fast-forward\./);
     const inline = await post(4, { action: "verdict", verdict: "approve", return: "/", title: "Speed up quoting" });
     assert.equal(inline.headers.get("location").split("?")[0], "/");
     assert.match(outcome(inline).get("done"), /^“Speed up quoting”: Approved/);
@@ -208,7 +208,7 @@ describe("server rendering", () => {
     const page = await fetch(`${base}${ok.headers.get("location")}`, { headers: { cookie: "githost_session=s-ada" } });
     const html = await page.text();
     assert.match(html, /role="status"/);
-    assert.match(html, /Merged \(fast-forward\) as cccccccc/);
+    assert.match(html, /Merged into main as cccccccc, a fast-forward\./);
   });
 });
 

@@ -36,7 +36,7 @@
      done = merged, attention = pending / unchecked. fg-* is for text and icons; *-subtle for
      tinted backgrounds; *-emphasis for solid fills with fg-on-emphasis on top. */
   --fg-accent: light-dark(#0b5cc5, #6cb0ff);
-  --fg-success: light-dark(#1a7f37, #56c977);
+  --fg-success: light-dark(#17732f, #56c977);
   --fg-danger: light-dark(#c8232c, #ff8178);
   --fg-done: light-dark(#7a3fd1, #bf98ff);
   --fg-attention: light-dark(#8a5300, #e0a94c);
@@ -47,9 +47,9 @@
   --bg-attention-subtle: light-dark(#fdf4e0, #2e2412);
   --bg-accent-emphasis: light-dark(#0b5cc5, #1f6feb);
   --bg-success-emphasis: light-dark(#1a7f37, #238636);
-  --bg-success-emphasis-hover: light-dark(#176f30, #2a9a40);
+  --bg-success-emphasis-hover: light-dark(#176f30, #1c7431);
   --bg-danger-emphasis: light-dark(#c8232c, #da3633);
-  --bg-danger-emphasis-hover: light-dark(#ad1e26, #e5534b);
+  --bg-danger-emphasis-hover: light-dark(#ad1e26, #b62324);
   --bg-done-emphasis: light-dark(#7a3fd1, #8957e5);
 
   /* ---- Diffs: add, delete and hover are three distinguishable backgrounds in both themes. */
