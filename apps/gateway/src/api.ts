@@ -206,6 +206,7 @@ function collabCtx(req: Request, c: Ctx, url: URL): Omit<CollabCtx, "params"> {
     req,
     url,
     repo: c.repo,
+    key: c.key,
     stub: c.stub,
     actor: actor(c),
     admin: c.p.admin,
