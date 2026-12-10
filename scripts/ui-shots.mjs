@@ -51,7 +51,7 @@ const STATE_TARGETS = [
   { id: "settings-nav-390-current", title: "Settings nav at 390 (tabs), the current item", width: 390, path: "/settings/agents", frame: ".settings-nav ul", el: '.settings-nav a[aria-current="page"]', ref: "underline-nav-current" },
   { id: "drawer-current", title: "Header drawer at 390, the current section", width: 390, path: "/acceptance/atlas", open: "details.drawer > summary", frame: ".drawer .nav-list", el: '.drawer .nav-list a[aria-current="page"]', ref: "underline-nav-current" },
   { id: "button-primary", title: "Primary button", path: "/settings/tokens", frame: ".page-header-actions .btn-primary", pad: 16, el: ".page-header-actions .btn-primary" },
-  { id: "button", title: "Button (filter menu toggle)", path: "/acceptance/atlas/issues", frame: "details.menu > summary.btn", pad: 16, el: "details.menu > summary.btn" },
+  { id: "button", title: "Secondary button (an issues filter menu toggle)", path: "/acceptance/atlas/issues", frame: "details.menu > summary.btn:not(.btn-primary)", pad: 16, el: "details.menu > summary.btn:not(.btn-primary)" },
   { id: "menu-item", title: "Menu item, in the open account menu", path: "/acceptance/atlas", open: ".avatar-menu > summary", frame: ".avatar-menu .menu-panel", pad: 12, el: ".avatar-menu .menu-list a" },
   { id: "table-row", title: "Table row (commits)", path: "/acceptance/atlas/commits", frame: "table.data tbody tr", pad: 4, el: "table.data tbody tr a[href*='/commit/']", rowHover: true },
   { id: "table-row-1024", title: "Table row (commits) at 1024: the pusher column keeps its names", width: 1024, path: "/acceptance/atlas/commits", frame: "table.data tbody tr", pad: 4, el: "table.data tbody tr a[href*='/commit/']", rowHover: true },
