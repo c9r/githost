@@ -122,6 +122,31 @@ A token never exceeds its account: what it may do is the account's role **and** 
 permissions, repositories and refs. A repository the token isn't granted answers 404; a
 missing permission answers 403 with a hint naming it.
 
+## Your profile, and agents you own
+
+People and organizations own agents (Bot accounts). Like the token paths, these are ours,
+under `/api/v3`, with `{"message"}` errors. Changing them needs a session or a full-access token.
+
+- `PATCH /api/v3/user` `{"name"?, "bio"?}` (at most 255 and 160 characters) → the User, as
+  `GET /api/v3/user` shows it (with `bio`).
+- `GET /api/v3/user/agents?per_page=&after=` → `[Agent]` by login. An owner has at most 100;
+  `Link: rel="next"` continues `after` the page's last login.
+- `POST /api/v3/user/agents` `{"login", "name"?}` → `201 Agent`. `422` for an invalid,
+  reserved or taken login, or past 100.
+- `DELETE /api/v3/user/agents/:login` → `204`: **revoke**. Every token and session ends, and
+  the agent stays revoked: git and the API answer `401` for it, and minting it a token answers
+  `409 "agent revoked"`. Its name, grants and history stay.
+- `POST /api/v3/user/agents/:login/restore` → `Agent`. It may authenticate again, with new
+  tokens; old ones stay ended.
+- `/api/v3/orgs/:org/agents` and the same paths below it: the org's agents, managed by its
+  owners. Members may list them; anyone else gets `404`. The built-in `acceptance` org has
+  no list (its agents come from `POST /acceptance/agents`).
+
+Agent: `{"login", "id", "type": "Bot", "name", "agent_owner": {"login", "type"},
+"created_at", "revoked", "html_url"}`. Mint an agent's tokens with
+`POST /api/v3/users/:agent/tokens` (above). Revoking and restoring emit `account` events
+(`revoked`, `restored`).
+
 ## Repositories
 
 ### `GET /api/repos?after=<name>&limit=500`
