@@ -1,0 +1,298 @@
+// GitHub v3 JSON shapes for CI rows (snake_case, ISO 8601 times without milliseconds). Used by
+// the API (responses) and the store (event payloads), so both say the same thing.
+
+export interface RunRow {
+  id: number;
+  workflow_id: number;
+  workflow_path: string;
+  workflow_name: string;
+  run_number: number;
+  attempt: number;
+  dispatch_id: string;
+  event: string;
+  sha: string;
+  ref: string;
+  actor: string;
+  actor_type: string;
+  triggering_actor: string;
+  triggering_actor_type: string;
+  status: string;
+  conclusion: string | null;
+  suite_id: number;
+  cancel_requested: number;
+  created_at: number;
+  updated_at: number;
+  run_started_at: number;
+}
+
+export interface CheckRow {
+  id: number;
+  kind: "job" | "check";
+  run_id: number | null;
+  attempt: number | null;
+  job_key: string | null;
+  needs: string | null;
+  suite_id: number;
+  head_sha: string;
+  head_branch: string | null;
+  name: string;
+  status: string;
+  conclusion: string | null;
+  steps: string | null;
+  started_at: number | null;
+  completed_at: number | null;
+  created_at: number;
+  updated_at: number;
+  creator: string;
+  creator_type: string;
+  details_url: string | null;
+  external_id: string | null;
+  output: string | null;
+  log_job: number | null;
+  log_parts: number;
+  log_stored: number;
+  /** Joined from the run, for jobs. */
+  workflow_name?: string | null;
+  run_attempt?: number | null;
+}
+
+export interface SuiteRow {
+  id: number;
+  head_sha: string;
+  head_branch: string | null;
+  creator: string;
+  creator_type: string;
+  run_id: number | null;
+  status: string;
+  conclusion: string | null;
+  checks: number;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface StatusRow {
+  id: number;
+  sha: string;
+  context: string;
+  state: string;
+  description: string | null;
+  target_url: string | null;
+  creator: string;
+  creator_type: string;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface WorkflowRow {
+  id: number;
+  path: string;
+  name: string;
+  created_at: number;
+  updated_at: number;
+}
+
+/** Where URLs point: the API base for the repository, and its page in the UI. */
+export interface Base {
+  api: string; // <origin>/api/v3/repos/<owner>/<name>
+  html: string; // <origin>/<owner>/<name>
+  full: string; // owner/name
+}
+
+export function baseFor(origin: string, full: string): Base {
+  const o = origin.replace(/\/+$/, "");
+  return { api: `${o}/api/v3/repos/${full}`, html: `${o}/${full}`, full };
+}
+
+export const iso = (ms: number | null | undefined): string | null =>
+  ms === null || ms === undefined ? null : new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
+
+const nodeId = (kind: string, id: number) => btoa(`${kind}:${id}`).replace(/=+$/, "");
+
+export function user(login: string, type = "Bot") {
+  return { login, id: 0, node_id: "", type, site_admin: false };
+}
+
+const branchOf = (ref: string) => (ref.startsWith("refs/heads/") ? ref.slice(11) : ref.startsWith("refs/tags/") ? ref.slice(10) : ref);
+
+const ACTIONS_APP = { id: 0, slug: "github-actions", name: "GitHub Actions", owner: null };
+
+export function workflow(b: Base, w: WorkflowRow) {
+  return {
+    id: w.id,
+    node_id: nodeId("Workflow", w.id),
+    name: w.name,
+    path: w.path,
+    state: "active",
+    created_at: iso(w.created_at),
+    updated_at: iso(w.updated_at),
+    url: `${b.api}/actions/workflows/${w.id}`,
+    html_url: `${b.html}/actions/workflows/${w.path.split("/").pop()}`,
+    badge_url: `${b.html}/actions/workflows/${w.path.split("/").pop()}/badge.svg`,
+  };
+}
+
+export function run(b: Base, r: RunRow) {
+  const url = `${b.api}/actions/runs/${r.id}`;
+  return {
+    id: r.id,
+    name: r.workflow_name,
+    node_id: nodeId("WorkflowRun", r.id),
+    head_branch: branchOf(r.ref),
+    head_sha: r.sha,
+    path: r.workflow_path,
+    display_title: r.workflow_name,
+    run_number: r.run_number,
+    event: r.event,
+    status: r.status,
+    conclusion: r.conclusion,
+    workflow_id: r.workflow_id,
+    check_suite_id: r.suite_id,
+    check_suite_node_id: nodeId("CheckSuite", r.suite_id),
+    url,
+    html_url: `${b.html}/actions/runs/${r.id}`,
+    pull_requests: [],
+    created_at: iso(r.created_at),
+    updated_at: iso(r.updated_at),
+    actor: user(r.actor, r.actor_type),
+    run_attempt: r.attempt,
+    run_started_at: iso(r.run_started_at),
+    triggering_actor: user(r.triggering_actor, r.triggering_actor_type),
+    jobs_url: `${url}/jobs`,
+    logs_url: `${url}/logs`,
+    check_suite_url: `${b.api}/check-suites/${r.suite_id}`,
+    artifacts_url: `${url}/artifacts`,
+    cancel_url: `${url}/cancel`,
+    rerun_url: `${url}/rerun`,
+    previous_attempt_url: r.attempt > 1 ? `${url}/attempts/${r.attempt - 1}` : null,
+    workflow_url: `${b.api}/actions/workflows/${r.workflow_id}`,
+    repository: { full_name: b.full, name: b.full.split("/")[1], owner: { login: b.full.split("/")[0] } },
+    // Ours: a re-run or cancel has been asked for and the runner hasn't acted on it yet.
+    cancel_requested: r.cancel_requested === 1,
+  };
+}
+
+interface Step {
+  number: number;
+  name: string;
+  status: string;
+  conclusion?: string | null;
+  startedAt?: string | null;
+  completedAt?: string | null;
+}
+
+export function steps(raw: string | null) {
+  const s = raw ? (JSON.parse(raw) as Step[]) : [];
+  return s.map((x) => ({
+    name: x.name,
+    status: x.status,
+    conclusion: x.conclusion ?? null,
+    number: x.number,
+    started_at: x.startedAt ?? null,
+    completed_at: x.completedAt ?? null,
+  }));
+}
+
+export function job(b: Base, j: CheckRow) {
+  const url = `${b.api}/actions/jobs/${j.id}`;
+  return {
+    id: j.id,
+    run_id: j.run_id,
+    run_url: `${b.api}/actions/runs/${j.run_id}`,
+    run_attempt: j.attempt,
+    node_id: nodeId("CheckRun", j.id),
+    head_sha: j.head_sha,
+    head_branch: j.head_branch,
+    url,
+    html_url: `${b.html}/actions/runs/${j.run_id}/job/${j.id}`,
+    status: j.status,
+    conclusion: j.conclusion,
+    created_at: iso(j.created_at),
+    started_at: iso(j.started_at ?? j.created_at),
+    completed_at: iso(j.completed_at),
+    name: j.name,
+    steps: steps(j.steps),
+    check_run_url: `${b.api}/check-runs/${j.id}`,
+    labels: ["githost"],
+    runner_id: null,
+    runner_name: null,
+    runner_group_id: null,
+    runner_group_name: null,
+    workflow_name: j.workflow_name ?? null,
+    // Ours: where the log is, and whether it is whole yet (else read the live parts).
+    logs_url: `${url}/logs`,
+    log: { complete: j.log_stored === 1, parts: j.log_parts, live_url: `${url}/logs/live` },
+  };
+}
+
+export function checkRun(b: Base, c: CheckRow) {
+  const out = c.output ? (JSON.parse(c.output) as { title?: string; summary?: string; text?: string }) : {};
+  const isJob = c.kind === "job";
+  return {
+    id: c.id,
+    head_sha: c.head_sha,
+    node_id: nodeId("CheckRun", c.id),
+    external_id: c.external_id ?? (isJob ? String(c.id) : ""),
+    url: `${b.api}/check-runs/${c.id}`,
+    html_url: isJob ? `${b.html}/actions/runs/${c.run_id}/job/${c.id}` : `${b.html}/runs/${c.id}`,
+    details_url: c.details_url ?? (isJob ? `${b.html}/actions/runs/${c.run_id}/job/${c.id}` : null),
+    status: c.status,
+    conclusion: c.conclusion,
+    started_at: iso(c.started_at ?? c.created_at),
+    completed_at: iso(c.completed_at),
+    output: {
+      title: out.title ?? null,
+      summary: out.summary ?? null,
+      text: out.text ?? null,
+      annotations_count: 0,
+      annotations_url: `${b.api}/check-runs/${c.id}/annotations`,
+    },
+    name: c.name,
+    check_suite: { id: c.suite_id },
+    app: isJob ? ACTIONS_APP : { id: 0, slug: c.creator, name: c.creator, owner: user(c.creator, c.creator_type) },
+    pull_requests: [],
+    // Ours: who posted it (agents post their own check runs), and for jobs, the workflow run.
+    creator: user(c.creator, c.creator_type),
+    workflow_run_id: c.run_id,
+  };
+}
+
+export function checkSuite(b: Base, s: SuiteRow) {
+  const isRun = s.run_id !== null;
+  return {
+    id: s.id,
+    node_id: nodeId("CheckSuite", s.id),
+    head_branch: s.head_branch ? branchOf(s.head_branch) : null,
+    head_sha: s.head_sha,
+    status: s.status,
+    conclusion: s.conclusion,
+    url: `${b.api}/check-suites/${s.id}`,
+    before: null,
+    after: s.head_sha,
+    pull_requests: [],
+    app: isRun ? ACTIONS_APP : { id: 0, slug: s.creator, name: s.creator, owner: user(s.creator, s.creator_type) },
+    created_at: iso(s.created_at),
+    updated_at: iso(s.updated_at),
+    rerequestable: isRun,
+    runs_rerequestable: isRun,
+    latest_check_runs_count: s.checks,
+    check_runs_url: `${b.api}/check-suites/${s.id}/check-runs`,
+    // Ours: the workflow run this suite is, if any.
+    workflow_run_id: s.run_id,
+  };
+}
+
+export function status(b: Base, s: StatusRow) {
+  return {
+    url: `${b.api}/statuses/${s.sha}`,
+    avatar_url: null,
+    id: s.id,
+    node_id: nodeId("StatusContext", s.id),
+    state: s.state,
+    description: s.description,
+    target_url: s.target_url,
+    context: s.context,
+    created_at: iso(s.created_at),
+    updated_at: iso(s.updated_at),
+    creator: user(s.creator, s.creator_type),
+  };
+}

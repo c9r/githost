@@ -8,6 +8,8 @@ import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createInterface } from "node:readline";
+import { startFakeRunner } from "./fake-runner.mjs";
+import { ciChecks } from "./ci.mjs";
 
 const PORT = Number(process.env.PORT || 8790);
 const TOKEN = process.env.ACCEPTANCE_TOKEN || "api-test-token";
@@ -82,6 +84,9 @@ async function serve() {
 }
 
 async function main() {
+  // CI: a fake runner at RUNNER_URL (serve passes it to the gateway); ci.mjs plays its side.
+  const runner = await startFakeRunner();
+  process.env.RUNNER_URL = runner.url;
   const server = process.argv.includes("--serve") ? await serve() : null;
   const R = `api${Date.now().toString(36)}`;
   const mk = (name, kind = "agent", admin = false) => ok("POST", "/api/principals", { body: { name: `${name}-${R}`, kind, admin } });
@@ -374,6 +379,8 @@ async function main() {
     }
   });
 
+  await ciChecks({ BASE, call, ok, check, expect, eq, git, sh, remote, basic, bearer, tmp, mk, runner, R });
+  runner.close();
   if (server) process.kill(-server.pid, "SIGTERM");
   rmSync(tmp, { recursive: true, force: true });
   console.log(failures ? `${failures} failed` : "all passed");
