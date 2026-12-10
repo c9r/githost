@@ -8,10 +8,12 @@
 //   POST /internal/ci/jobs/<owner>/<name>/<jobId>                            Repo 1
 //   POST /internal/ci/logs/<owner>/<name>/<jobId>/<seq>   (≤ 1 MiB)          Repo 1 + R2 put 1
 //   PUT  /internal/ci/logs/<owner>/<name>/<jobId>         (≤ 64 MiB)         Repo 2 + R2 put 1
+//   /internal/ci/artifacts/..., /internal/ci/summaries/...                   artifacts.ts (≤ 3)
 
 import { type Env, json, repoStub } from "../env";
 import { infoRefs, uploadPack, wantsV2 } from "../git";
 import { parseRepo, repoRef } from "../accounts/names";
+import { artifactInternal } from "./artifacts";
 import { liveKey, logKey, repoDoName, splitRepo, fullName } from "./names";
 import { type CiError, isErr, MAX_JOBS, MAX_STEPS, RUN_CONCLUSIONS } from "./store";
 
@@ -79,6 +81,7 @@ function validUpdate(v: Record<string, unknown>): string | null {
 export async function ciInternal(req: Request, env: Env, url: URL): Promise<Response> {
   const path = url.pathname;
   const m = req.method;
+  if (/^\/internal\/ci\/(artifacts|summaries)\//.test(path)) return artifactInternal(req, env, url);
 
   const g = /^\/internal\/ci\/git\/([^/]+)\/([^/]+?)(?:\.git)?\/(info\/refs|git-upload-pack)$/.exec(path);
   if (g) {
