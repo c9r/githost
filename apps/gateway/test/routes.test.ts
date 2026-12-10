@@ -29,7 +29,7 @@ describe("routing for /<owner>/<repo>", () => {
   });
 
   it("refuses reserved logins (UI pages and GitHub's top-level paths) as owners", async () => {
-    for (const login of ["pulls", "seen", "issues", "user", "settings", "favicon.svg"]) {
+    for (const login of ["pulls", "seen", "issues", "user", "settings", "favicon.svg", "github-actions", "GitHub-Actions"]) {
       const r = await SELF.fetch("http://h/api/users", { method: "POST", headers: ADMIN, body: JSON.stringify({ login }) });
       expect(r.status, login).toBe(400);
       const a = await SELF.fetch("http://h/acceptance/agents", { method: "POST", headers: ADMIN, body: JSON.stringify({ name: login }) });
