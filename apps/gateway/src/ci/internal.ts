@@ -161,9 +161,9 @@ export async function ciInternal(req: Request, env: Env, url: URL): Promise<Resp
       const seq = Number(seqStr);
       const body = await readCapped(req, MAX_LOG_PART);
       if (!body) return bad(413, `a log part is at most ${MAX_LOG_PART} bytes`);
-      const res = (await stub.ci("logStored", { repo: full, id, seq })) as { cancel: boolean; store: boolean } | CiError;
+      const res = (await stub.ci("logStored", { repo: full, id, seq })) as { cancel: boolean; store: boolean; key: string } | CiError;
       if (isErr(res)) return out(res);
-      if (res.store) await env.PACKS.put(liveKey(full, id, seq), body, { httpMetadata: { contentType: "text/plain; charset=utf-8" } });
+      if (res.store) await env.PACKS.put(liveKey(res.key, id, seq), body, { httpMetadata: { contentType: "text/plain; charset=utf-8" } });
       return json({ cancel: res.cancel });
     }
 
@@ -171,13 +171,13 @@ export async function ciInternal(req: Request, env: Env, url: URL): Promise<Resp
       const len = Number(req.headers.get("content-length"));
       if (!req.body || !Number.isInteger(len) || len < 0) return bad(411, "a whole log needs a content-length");
       if (len > MAX_LOG) return bad(413, `a whole log is at most ${MAX_LOG} bytes; truncate it with a line saying so`);
-      const allowed = (await stub.ci("logAllowed", { repo: full, id })) as { ok: boolean; cancel: boolean } | CiError;
+      const allowed = (await stub.ci("logAllowed", { repo: full, id })) as { ok: boolean; cancel: boolean; key: string } | CiError;
       if (isErr(allowed)) return out(allowed);
       if (!allowed.ok) {
         await req.body.cancel();
         return json({ cancel: true });
       }
-      await env.PACKS.put(logKey(full, id), req.body, { httpMetadata: { contentType: "text/plain; charset=utf-8" } });
+      await env.PACKS.put(logKey(allowed.key, id), req.body, { httpMetadata: { contentType: "text/plain; charset=utf-8" } });
       return out(await stub.ci("logStored", { repo: full, id, seq: null }), 201);
     }
   }

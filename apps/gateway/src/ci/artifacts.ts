@@ -1,10 +1,16 @@
 // Artifacts (actions/upload-artifact, actions/download-artifact) and job summaries
 // (GITHUB_STEP_SUMMARY): the runner's door, the Repo DO's ops, and GitHub's artifacts API.
 //
-// An artifact is one zip in R2 at `ci/artifacts/<owner/name lowercased>/<id>.zip`, written by an
-// R2 multipart upload the runner drives a part at a time; its row in the Repo DO says which run,
-// attempt and job made it, its name, size, digest and when it expires. A summary is one markdown
-// object per job at `ci/summaries/<owner/name>/<jobId>`, at most 1 MiB, masked by the runner.
+// An artifact is one zip in R2 at `ci/<r<id>>/artifacts/<id>.zip` (the repository's storage key, so
+// a rename, transfer or delete-and-recreate never reuses it), written by an R2 multipart upload
+// the runner drives a part at a time; its row in the Repo DO says which run, attempt and job made
+// it, its name, size, digest and when it expires. A summary is one markdown object per job at
+// `ci/<r<id>>/summaries/<jobId>`, at most 1 MiB, masked by the runner.
+//
+// The parts, complete and abort routes make no Repo DO call before touching R2, so they can't ask
+// the DO for the key: create hands the runner an upload id that carries it,
+// `<b64url(key)>.<b64url(r2 upload id)>.<mac>`, the mac (HMAC-SHA-256 under INTERNAL_SECRET) binding
+// the key and upload id to this repository, artifact and job. The runner echoes it opaquely.
 //
 // Subrequests per request, whatever the artifact's size or the run's count of artifacts:
 //
@@ -20,7 +26,7 @@
 // delete (DELETE). Expiry runs in the Repo DO's alarm: one R2 delete of at most EXPIRE_BATCH keys.
 
 import type { Env } from "../env";
-import { json, repoStub } from "../env";
+import { json, repoStub, timingSafeEqual } from "../env";
 import type { CiCtx, Route } from "./api";
 import { fullName, repoDoName } from "./names";
 import { branchOf, iso, nodeId } from "./shape";
@@ -42,8 +48,37 @@ const DAY = 24 * 3600_000;
 const err = (status: number, message: string): CiError => ({ $error: status, message });
 const isErr = (v: unknown): v is CiError => !!v && typeof v === "object" && "$error" in v;
 
-export const artifactKey = (full: string, id: number) => `ci/artifacts/${full.toLowerCase()}/${id}.zip`;
-export const summaryKey = (full: string, jobId: number) => `ci/summaries/${full.toLowerCase()}/${jobId}`;
+export const artifactKey = (key: string, id: number) => `ci/${key}/artifacts/${id}.zip`;
+export const summaryKey = (key: string, jobId: number) => `ci/${key}/summaries/${jobId}`;
+
+// ---- upload ids that carry their R2 key (see the header) ----
+
+const enc = new TextEncoder();
+const b64url = (b: Uint8Array) => btoa(String.fromCharCode(...b)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+const unb64url = (s: string): string | null => {
+  try {
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0)));
+  } catch {
+    return null;
+  }
+};
+async function uploadMac(env: Env, key: string, uploadId: string, full: string, id: number, jobId: number): Promise<string> {
+  const k = await crypto.subtle.importKey("raw", enc.encode(env.INTERNAL_SECRET ?? ""), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const msg = ["githost ci artifact upload", key, uploadId, full.toLowerCase(), id, jobId].join("\n");
+  return b64url(new Uint8Array(await crypto.subtle.sign("HMAC", k, enc.encode(msg))));
+}
+export async function sealUpload(env: Env, key: string, uploadId: string, full: string, id: number, jobId: number): Promise<string> {
+  return `${b64url(enc.encode(key))}.${b64url(enc.encode(uploadId))}.${await uploadMac(env, key, uploadId, full, id, jobId)}`;
+}
+/** The key and R2 upload id an upload id carries, if its mac binds them to this repository, artifact and job. */
+export async function openUpload(env: Env, token: string, full: string, id: number, jobId: number): Promise<{ key: string; uploadId: string } | null> {
+  const [k, u, mac, extra] = token.split(".");
+  if (!k || !u || !mac || extra !== undefined) return null;
+  const key = unb64url(k);
+  const uploadId = unb64url(u);
+  if (key === null || uploadId === null || !new RegExp(`^ci/r\\d+/artifacts/${id}\\.zip$`).test(key)) return null;
+  return timingSafeEqual(mac, await uploadMac(env, key, uploadId, full, id, jobId)) ? { key, uploadId } : null;
+}
 
 /** GitHub's rule for artifact names (actions/toolkit's upload-artifact). */
 export function validArtifactName(name: string): boolean {
@@ -129,7 +164,7 @@ function create(s: CiStore, a: { jobId: number; name: string; size: number; dige
       )
       .one().id;
     s.sql.exec("UPDATE ci_runs SET last_seen = ? WHERE id = ?", now, w.runId);
-    return { id, runId: w.runId, key: artifactKey(s.repo, id), expiresAt: iso(now + days * DAY) };
+    return { id, runId: w.runId, key: artifactKey(s.key, id), expiresAt: iso(now + days * DAY) };
   });
 }
 
@@ -153,7 +188,7 @@ function done(s: CiStore, id: number, jobId: number, size: number, now: number) 
     const replaced = a.overwrite ? older : [];
     for (const o of replaced) s.sql.exec("UPDATE ci_artifacts SET status = 'deleted', updated_at = ? WHERE id = ?", now, o.id);
     s.sql.exec("UPDATE ci_runs SET last_seen = ? WHERE id = ?", now, a.run_id);
-    return { deleted: replaced.map((o) => artifactKey(s.repo, o.id)) };
+    return { deleted: replaced.map((o) => artifactKey(s.key, o.id)) };
   });
 }
 
@@ -171,13 +206,13 @@ function list(s: CiStore, f: { runId: number | null; name: string | null }, limi
   return { total_count: total, artifacts: rows.map((a) => shape(s, a)) };
 }
 
-/** Remove up to EXPIRE_BATCH expired artifacts (R2 first, so a failed delete leaves them listed). */
+/** Remove up to EXPIRE_BATCH expired artifacts (R2 first, so a failed delete leaves them listed; the caller re-arms). */
 export async function expireArtifacts(s: CiStore, now: number): Promise<boolean> {
   const due = s.sql
     .exec<{ id: number; status: string }>("SELECT id, status FROM ci_artifacts WHERE status IN ('uploading', 'ready') AND expires_at <= ? ORDER BY expires_at LIMIT ?", now, EXPIRE_BATCH)
     .toArray();
   if (!due.length) return false;
-  await s.env.PACKS.delete(due.map((a) => artifactKey(s.repo, a.id)));
+  await s.env.PACKS.delete(due.map((a) => artifactKey(s.key, a.id)));
   for (const a of due) s.sql.exec("UPDATE ci_artifacts SET status = ?, updated_at = ? WHERE id = ?", a.status === "ready" ? "expired" : "failed", now, a.id);
   return due.length === EXPIRE_BATCH;
 }
@@ -220,7 +255,7 @@ export async function artifactOp(s: CiStore, op: string, args: Record<string, un
       const a = row(s, n("id"));
       if (!a || !(a.status === "ready" || a.status === "expired")) return err(404, "Not Found");
       if (a.status === "expired") return err(410, "Artifact has expired");
-      return { key: artifactKey(s.repo, a.id), name: a.name, size: a.size, digest: a.digest };
+      return { key: artifactKey(s.key, a.id), name: a.name, size: a.size, digest: a.digest };
     }
     case "listArtifacts":
       return list(s, { runId: args.runId === null || args.runId === undefined ? null : n("runId"), name: (args.name as string) || null }, n("limit"), n("offset"));
@@ -232,7 +267,7 @@ export async function artifactOp(s: CiStore, op: string, args: Record<string, un
       const a = row(s, n("id"));
       if (!a || !(a.status === "ready" || a.status === "expired")) return err(404, "Not Found");
       s.sql.exec("UPDATE ci_artifacts SET status = 'deleted', updated_at = ? WHERE id = ?", now, a.id);
-      return { key: artifactKey(s.repo, a.id), stored: a.status === "ready" };
+      return { key: artifactKey(s.key, a.id), stored: a.status === "ready" };
     }
     case "summaryPut": {
       const id = n("jobId");
@@ -240,14 +275,14 @@ export async function artifactOp(s: CiStore, op: string, args: Record<string, un
       if (isErr(w)) return w;
       s.sql.exec("INSERT OR REPLACE INTO ci_summaries (job_id, bytes, at) VALUES (?, ?, ?)", id, n("bytes"), now);
       s.sql.exec("UPDATE ci_runs SET last_seen = ? WHERE id = ?", now, w.runId);
-      return { key: summaryKey(s.repo, id) };
+      return { key: summaryKey(s.key, id) };
     }
     case "summaryInfo": {
       const j = s.checkRow(n("id"));
       if (!j || j.kind !== "job") return err(404, "job not found");
       const src = j.log_job ?? j.id;
       const has = s.sql.exec("SELECT 1 FROM ci_summaries WHERE job_id = ?", src).toArray().length;
-      return has ? { key: summaryKey(s.repo, src) } : err(404, "this job wrote no summary");
+      return has ? { key: summaryKey(s.key, src) } : err(404, "this job wrote no summary");
     }
     default:
       return err(400, `unknown ci op ${op}`);
@@ -332,30 +367,36 @@ export async function artifactInternal(req: Request, env: Env, url: URL): Promis
     if (isErr(r)) return out(r);
     const c = r as { id: number; runId: number; key: string; expiresAt: string };
     const up = await env.PACKS.createMultipartUpload(c.key, { httpMetadata: { contentType: "application/zip" } });
-    return json({ artifactId: c.id, uploadId: up.uploadId, partSize: ARTIFACT_PART, url: `${publicBase(env, url)}/${full}/actions/runs/${c.runId}/artifacts/${c.id}`, expiresAt: c.expiresAt }, 201);
+    const uploadId = await sealUpload(env, c.key, up.uploadId, full, c.id, jobId);
+    return json({ artifactId: c.id, uploadId, partSize: ARTIFACT_PART, url: `${publicBase(env, url)}/${full}/actions/runs/${c.runId}/artifacts/${c.id}`, expiresAt: c.expiresAt }, 201);
   }
 
   const id = Number(rest[1]);
   if (rest.length < 3 || !Number.isSafeInteger(id)) return bad(404, "not found");
-  const key = artifactKey(full, id);
+  const opened = (token: string) => openUpload(env, token, full, id, jobId);
 
   // <jobId>/<id>/parts/<k>: one part, straight into R2.
   if (rest[2] === "parts" && rest.length === 4 && method === "PUT") {
     const part = Number(rest[3]);
-    const uploadId = req.headers.get("x-githost-upload-id");
+    const token = req.headers.get("x-githost-upload-id");
     const len = Number(req.headers.get("content-length"));
-    if (!uploadId) return bad(400, "x-githost-upload-id is required");
+    if (!token) return bad(400, "x-githost-upload-id is required");
     if (!Number.isInteger(part) || part < 1 || part > 10_000) return bad(400, "part number must be 1..10000");
     if (!req.body || !(Number.isInteger(len) && len > 0)) return bad(411, "a part needs a content-length");
     if (len > ARTIFACT_PART) return bad(413, `a part is at most ${ARTIFACT_PART} bytes`);
-    const p = await env.PACKS.resumeMultipartUpload(key, uploadId).uploadPart(part, req.body);
+    const up = await opened(token);
+    if (!up) return bad(403, "x-githost-upload-id isn't this artifact's upload");
+    const p = await env.PACKS.resumeMultipartUpload(up.key, up.uploadId).uploadPart(part, req.body);
     return json({ partNumber: p.partNumber, etag: p.etag });
   }
 
   if ((rest[2] === "complete" || rest[2] === "abort") && rest.length === 3 && method === "POST") {
     const v = await smallJson(req);
     if (!v || typeof v.uploadId !== "string") return bad(400, "uploadId is required");
-    const upload = env.PACKS.resumeMultipartUpload(key, v.uploadId);
+    const up = await opened(v.uploadId);
+    if (!up) return bad(403, "uploadId isn't this artifact's upload");
+    const { key } = up;
+    const upload = env.PACKS.resumeMultipartUpload(key, up.uploadId);
     if (rest[2] === "abort") {
       await upload.abort().catch(() => {});
       return out(await ci("artifactAbort", { id, jobId }));

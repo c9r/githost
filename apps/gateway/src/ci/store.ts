@@ -165,10 +165,25 @@ const CHECK_SELECT = `SELECT c.*, COALESCE(a.type, 'Bot') AS creator_type, w.nam
   LEFT JOIN ci_runs r ON r.id = c.run_id LEFT JOIN ci_workflows w ON w.id = r.workflow_id`;
 
 /** The store as the Repo DO sees it: its SQL, its storage (transactions, alarm), its env. */
+/**
+ * The Repo DO's storage key (`r<id>`) from its own meta table (repo.ts initRepo). A Repo DO that was
+ * never initialized (unit tests that register runs directly) gets `r0`; in production no CI op can
+ * reach such a DO (authorize() 404s first).
+ */
+function storageKeyOf(sql: SqlStorage): string {
+  try {
+    return sql.exec<{ v: string }>("SELECT v FROM meta WHERE k = 'key'").toArray()[0]?.v ?? "r0";
+  } catch {
+    return "r0";
+  }
+}
+
 export class CiStore {
   readonly sql: SqlStorage;
   readonly b: Base;
   readonly repo: string;
+  /** The repository's storage key (`r<id>`, the Repo DO's meta "key", set when it was created): CI's R2 prefix. */
+  readonly key: string;
   constructor(
     readonly storage: DurableObjectStorage,
     readonly env: Env,
@@ -178,6 +193,7 @@ export class CiStore {
     ensureSchema(this.sql);
     if (repo && this.meta("repo") !== repo) this.setMeta("repo", repo);
     this.repo = repo || this.meta("repo") || "";
+    this.key = storageKeyOf(this.sql);
     this.b = baseFor(env.PUBLIC_ORIGIN ?? "", this.repo);
   }
 
@@ -634,11 +650,11 @@ export class CiStore {
     const j = this.checkRow(id);
     if (!j || j.kind !== "job") return err(404, "job not found");
     const r = this.runRow(j.run_id!)!;
-    if (j.attempt !== r.attempt || j.log_job) return { cancel: true, store: false };
+    if (j.attempt !== r.attempt || j.log_job) return { cancel: true, store: false, key: this.key };
     if (seq === null) this.sql.exec("UPDATE ci_checks SET log_stored = 1, updated_at = ? WHERE id = ?", now, id);
     else this.sql.exec("UPDATE ci_checks SET log_parts = MAX(log_parts, ?) WHERE id = ?", seq + 1, id);
     this.sql.exec("UPDATE ci_runs SET last_seen = ? WHERE id = ?", now, r.id);
-    return { cancel: r.cancel_requested === 1 || jobCancelled(this, id), store: true };
+    return { cancel: r.cancel_requested === 1 || jobCancelled(this, id), store: true, key: this.key };
   }
 
   /** May the runner store log part `seq` (or the whole log)? Same answer as logStored, no write. */
@@ -646,7 +662,7 @@ export class CiStore {
     const j = this.checkRow(id);
     if (!j || j.kind !== "job") return err(404, "job not found");
     const r = this.runRow(j.run_id!)!;
-    return { ok: j.attempt === r.attempt && !j.log_job, cancel: r.cancel_requested === 1 || jobCancelled(this, id) };
+    return { ok: j.attempt === r.attempt && !j.log_job, cancel: r.cancel_requested === 1 || jobCancelled(this, id), key: this.key };
   }
 
   // ---- the API's side ----
@@ -1166,8 +1182,13 @@ export class CiStore {
     this.sql.exec("DELETE FROM ci_dispatches WHERE id IN (SELECT id FROM ci_dispatches WHERE at < ? AND state != 'pending' LIMIT 500)", now - DISPATCH_KEEP_MS);
     this.sql.exec("DELETE FROM ci_registrations WHERE dispatch_id IN (SELECT g.dispatch_id FROM ci_registrations g LEFT JOIN ci_dispatches d ON d.id = g.dispatch_id WHERE d.id IS NULL LIMIT 500)");
     sweepConcurrency(this);
-    const moreExpired = await expireArtifacts(this, now);
-    if (stale.length === WATCHDOG_BATCH || moreExpired) await this.storage.setAlarm(now + 1000);
+    // A failed R2 delete must not leave the alarm unset: log it and look again in a minute.
+    const moreExpired = await expireArtifacts(this, now).catch((e) => {
+      console.error(`ci: artifact expiry: ${(e as Error).message}`);
+      return "retry" as const;
+    });
+    if (moreExpired === "retry") await this.storage.setAlarm(now + 60_000);
+    else if (stale.length === WATCHDOG_BATCH || moreExpired) await this.storage.setAlarm(now + 1000);
     else await this.armWatchdog();
     return stale.length;
   }
