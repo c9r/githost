@@ -2,8 +2,8 @@
 // /rules/branches/{branch}, per ref pattern, with `PUT /protected` mapped onto them. Run by
 // tests/api/run.mjs last, on collab.mjs's repository (main protected; alice and walt write,
 // rita reads); it leaves main protected as it found it.
-import { writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 
 export async function protection(t, c) {
   const { check, ok, call, git, expect, eq, bearer, remote } = t;
@@ -276,5 +276,70 @@ export async function protection(t, c) {
     await ok("DELETE", api("/branches/main/protection"));
     await ok("PUT", api("/protected"), { body: { patterns: ["main"] } });
     eq((await ok("GET", api("/branches/main/protection"))).migrated, true, "migrated again");
+  });
+
+  await check("protection: require_code_owner_reviews blocks the merge until each touched owner set has an approving owner; the author never counts; too many sets fail closed", async () => {
+    const bob = await mk("cobob");
+    const O = `${R}-co`;
+    const oa = (p) => `/api/v3/repos/acceptance/${O}${p}`;
+    await ok("POST", "/api/repos", { body: { name: O, writers: [alice.name, walt.name, bob.name], readers: [rita.name] } });
+    const ow = join(t.tmp, "protection-co");
+    await git(t.tmp, "init", "-q", "-b", "main", ow);
+    const put = (file, text) => {
+      mkdirSync(dirname(join(ow, file)), { recursive: true });
+      writeFileSync(join(ow, file), text);
+    };
+    const many = Array.from({ length: 51 }, (_, i) => `/many/d${i}/ @ghost-owner-${i}`).join("\n");
+    put("CODEOWNERS", `*       @${walt.name}\n/src/   @${bob.name}\n/lib/   @${alice.name}\n${many}\n`);
+    put("README.md", "r\n");
+    await git(ow, "add", ".");
+    await git(ow, "commit", "-qm", "first");
+    await git(ow, "push", "-q", remote(O, alice), "main");
+    await ok("PUT", oa("/branches/main/protection"), {
+      body: { required_pull_request_reviews: { required_approving_review_count: 1, require_code_owner_reviews: true, bypass_pull_request_allowances: { users: [walt.name] } }, required_status_checks: null, enforce_admins: true, restrictions: null },
+    });
+    const change = async (branch, files) => {
+      await git(ow, "checkout", "-q", "-B", branch, "main");
+      for (const f of files) put(f, `${branch}\n`);
+      await git(ow, "add", ".");
+      await git(ow, "commit", "-qm", branch);
+      await git(ow, "push", "-q", remote(O, alice), branch);
+      return ok("POST", oa("/pulls"), { auth: bearer(alice), body: { title: branch, head: branch, base: "main" } });
+    };
+    const get = async (n, who) => {
+      const r = await call("GET", oa(`/pulls/${n}`), { auth: bearer(who) });
+      eq(r.status, 200, `GET pull ${r.text}`);
+      return r.json;
+    };
+    const owner = (p) => (p.merge_blockers ?? []).find((b) => b.rule === "require_code_owner_reviews");
+    const lc = (x) => x.toLowerCase();
+
+    // src/ (bob), lib/ (the author, alice) and w.txt (walt, by `*`).
+    const pr = await change("co1", ["src/x.txt", "lib/y.txt", "w.txt"]);
+    let p = await get(pr.number, bob);
+    eq([p.mergeable_state, owner(p)?.reason], ["blocked", "code owner review required"], `blocked ${JSON.stringify(p.merge_blockers)}`);
+    for (const who of [walt, bob, alice]) expect(owner(p).hint.includes(`@${lc(who.name)}`), `hint names ${who.name}: ${owner(p).hint}`);
+    await ok("POST", oa(`/pulls/${pr.number}/reviews`), { auth: bearer(walt), body: { event: "APPROVE" } });
+    await ok("POST", oa(`/pulls/${pr.number}/reviews`), { auth: bearer(bob), body: { event: "APPROVE" } });
+    // walt and bob approved; lib/ is owned only by the author, whose say never counts.
+    p = await get(pr.number, bob);
+    eq([p.mergeable_state, owner(p)?.reason, owner(p)?.hint], ["blocked", "code owner review required", `approval needed from @${lc(alice.name)}`], `author's set ${JSON.stringify(p.merge_blockers)}`);
+    eq((await call("PUT", oa(`/pulls/${pr.number}/merge`), { auth: bearer(bob), body: {} })).status, 405, "bob merges");
+    // walt is on the bypass list: review rules, code owners included, don't hold him. The pull
+    // request itself stays blocked (mergeable_state is the pull request's, as on GitHub); only
+    // merge_blockers is the viewer's.
+    p = await get(pr.number, walt);
+    eq([p.merge_blockers, p.mergeable_state], [[], "blocked"], `walt bypasses ${JSON.stringify(p.merge_blockers)}`);
+    const m = await call("PUT", oa(`/pulls/${pr.number}/merge`), { auth: bearer(walt), body: {} });
+    eq(m.status, 200, `walt merges ${m.text}`);
+
+    // 51 owner sets: more than githost checks, so the requirement can't be met by reviews.
+    await git(ow, "fetch", "-q", remote(O, alice), "main");
+    await git(ow, "checkout", "-q", "-B", "main", "FETCH_HEAD");
+    const pr2 = await change("co2", Array.from({ length: 51 }, (_, i) => `many/d${i}/f.txt`));
+    await ok("POST", oa(`/pulls/${pr2.number}/reviews`), { auth: bearer(bob), body: { event: "APPROVE" } });
+    p = await get(pr2.number, bob);
+    eq([p.mergeable_state, owner(p)?.reason], ["blocked", "too many code-owner sets"], `truncated ${JSON.stringify(p.merge_blockers)}`);
+    eq((await call("PUT", oa(`/pulls/${pr2.number}/merge`), { auth: bearer(bob), body: {} })).status, 405, "fails closed");
   });
 }
