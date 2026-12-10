@@ -269,7 +269,7 @@ export async function run(t) {
     await get(`${V()}/tags?per_page=100&page=5`);
     await get(`${V()}/git/refs/tags`);
     await get(`${V()}/git/matching-refs/tags/t9`);
-    const rel = (await send("POST", `${V()}/releases`, alice, { tag_name: "v1.0", target_commitish: "main", name: "One" }, 201)).json;
+    const rel = (await send("POST", `${V()}/releases`, alice, { tag_name: "v1.0", target_commitish: "main", name: "One", body: `# One\n\n${"- a [link](https://example.com) and **bold** text\n".repeat(2000)}` }, 201)).json;
     const PART = 5 << 20;
     const s = (await send("POST", `${V()}/releases/${rel.id}/assets/uploads?name=big.bin&size=${2 * PART + 1}&part_size=${PART}`, alice, undefined, 201)).json;
     const parts = [];
@@ -286,6 +286,16 @@ export async function run(t) {
     await get(`${V()}/releases/latest`);
     await get(`${V()}/releases/tags/v1.0`);
     await get(`${V()}/releases/${rel.id}`);
+    // Notes rendered by the engine (html+json): one engine call per response, whatever the page.
+    const HTML = { accept: "application/vnd.github.html+json" };
+    for (let i = 0; i < 30; i++) await send("POST", `${V()}/releases`, alice, { tag_name: `r${i}`, target_commitish: "main", body: `## Release ${i}\n\n${"text ".repeat(20000)}` }, 201);
+    await get(`${V()}/releases?per_page=100`, rita, HTML);
+    await get(`${V()}/releases/latest`, rita, HTML);
+    await get(`${V()}/releases/tags/v1.0`, rita, HTML);
+    await get(`${V()}/releases/${rel.id}`, rita, HTML);
+    // The Tags page's route: 1000+ tags sorted by commit time, a page of 100 with their releases.
+    await get(`${A}/tags?per_page=100`);
+    await get(`${A}/tags?per_page=100&page=11`);
     await get(`${V()}/releases/assets/${s.id}`, rita, { accept: "application/octet-stream" });
     await get(`${V()}/releases/assets/${assets[0].id}`);
     const dl = await fetch(`${BASE}/acceptance/${repo}/releases/download/v1.0/big.bin`, { headers: { authorization: basic(rita) } });
@@ -339,7 +349,7 @@ const CEILINGS = {
   "POST {git}/git-receive-pack (21 refs/for refs)": 12,
   // /api code reads (docs/API.md, "Code").
   "GET {api}/tree": 5, "GET {api}/blob": 5, "GET {api}/raw": 5, "GET {api}/highlight": 5, "GET {api}/readme": 5,
-  "GET {api}/blame": 6, "GET {api}/branches": 7, "GET {api}/commits": 6, "GET {api}/compare": 6,
+  "GET {api}/blame": 6, "GET {api}/branches": 7, "GET {api}/tags": 6, "GET {api}/commits": 6, "GET {api}/compare": 6,
   "GET {api}/archive/{ref}.tar.gz": 6, "GET {api}/archive/{ref}.zip": 6,
   // /api/v3 code reads.
   "GET {v3}/contents/": 5, "GET {v3}/contents/{x}": 5, "GET {v3}/git/trees/{x}": 5, "GET {v3}/git/blobs/{x}": 5,
@@ -347,8 +357,8 @@ const CEILINGS = {
   "GET {v3}/tarball/{x}": 6, "GET {v3}/zipball/{x}": 6, "GET {v3}/readme": 7,
   // Tags, releases and assets.
   "GET {v3}/tags": 4, "GET {v3}/git/refs/tags": 4, "GET {v3}/git/matching-refs/tags/{x}": 4,
-  "POST {v3}/releases": 6, "GET {v3}/releases": 4, "GET {v3}/releases/latest": 4, "GET {v3}/releases/tags/{x}": 4,
-  "GET {v3}/releases/{n}": 4, "PATCH {v3}/releases/{n}": 6, "DELETE {v3}/releases/{n}": 5,
+  "POST {v3}/releases": 6, "GET {v3}/releases": 5, "GET {v3}/releases/latest": 5, "GET {v3}/releases/tags/{x}": 5,
+  "GET {v3}/releases/{n}": 5, "PATCH {v3}/releases/{n}": 6, "DELETE {v3}/releases/{n}": 5,
   "GET {v3}/releases/{n}/assets": 4, "POST {v3}/releases/{n}/assets": 6, "POST {v3}/releases/{n}/assets/uploads": 6,
   "PUT {v3}/releases/assets/{n}/parts/{n}": 5, "POST {v3}/releases/assets/{n}/complete": 7,
   "GET {v3}/releases/assets/{n}": 5, "PATCH {v3}/releases/assets/{n}": 5, "DELETE {v3}/releases/assets/{n}": 5,

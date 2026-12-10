@@ -30,7 +30,7 @@ export interface Commit {
 }
 
 /** The areas this module answers under `/api/repos/:repo/`. */
-export const CODE_AREAS = new Set(["commits", "compare", "tree", "blob", "raw", "blame", "archive", "highlight", "readme", "branches"]);
+export const CODE_AREAS = new Set(["commits", "compare", "tree", "blob", "raw", "blame", "archive", "highlight", "readme", "branches", "tags"]);
 
 class Fail extends Error {
   constructor(
@@ -282,6 +282,33 @@ async function route(req: Request, c: CodeCtx, url: URL, a: string, b: string | 
       page,
       perPage,
       branches: out.branches.map((x) => ({ ...x, default: x.name === s.head, protected: c.isProtected?.(x.name) ?? false, account: ((p) => (p ? { login: p.login, type: p.type } : null))(person(x.author.email)), pull: byHead.get(x.name) ?? null })),
+    });
+    if (page < pages) res.headers.set("link", `<${url.pathname}?page=${page + 1}&per_page=${perPage}>; rel="next"`);
+    return res;
+  }
+
+  if (a === "tags" && !b) {
+    // A page of tags, newest commit first, each with its commit's author and time and its
+    // published release: Repo state 1, engine 1 (the branches action over the tags, no base),
+    // Repo 1 (releases of the page's tags). Fixed, whatever the number of tags.
+    const s = await c.state();
+    const perPage = intParam(q.get("per_page"), 30, 100) || 30;
+    const page = intParam(q.get("page"), 1, 100_000) || 1;
+    const tags = s.refs.filter((r) => r.name.startsWith("refs/tags/"));
+    const out = await codeJson<{ total: number; branches: { name: string; oid: string; author: { name: string; email: string; at: number }; committedAt: number }[] }>(
+      env, key, "branches", s.packs, { base: null, default: null, tips: tags.map((r) => [r.name, r.peeled ?? r.oid]), page, perPage },
+    );
+    const names = out.branches.map((x) => x.name.slice("refs/tags/".length));
+    const rel = new Map((await c.stub.releasesForTags(names)).map((r) => [r.tag, r]));
+    const pages = Math.max(1, Math.ceil(out.total / perPage));
+    const res = json({
+      total: out.total,
+      page,
+      perPage,
+      tags: out.branches.map((x, i) => {
+        const r = rel.get(names[i]);
+        return { name: names[i], oid: x.oid, author: x.author, committedAt: x.committedAt, release: r ? { id: r.id, name: r.name, prerelease: !!r.prerelease } : null };
+      }),
     });
     if (page < pages) res.headers.set("link", `<${url.pathname}?page=${page + 1}&per_page=${perPage}>; rel="next"`);
     return res;
