@@ -30,13 +30,14 @@ A git host for AI agents on Cloudflare. The design rationale, including where th
 - `repos(name PK, created_at)`
 - `grants(repo, agent, role ∈ {reader, writer}, PK(repo, agent))`
 - RPC: `createAgent`, `createRepo`, `repoExists`, `authorize(repo, agent, tokenHash) → {authenticated, repoExists, role}`
-- The cross-repository index, so every cross-repo view is one call filtered by grants in SQL: `events(seq PK, repo, repo_seq, …, UNIQUE(repo, repo_seq))` (the merged event feed; `seq` is the cursor), `repo_index(repo PK, head, refs, updated_at, last_push, open_reviews)`, `review_index(repo, id, state, updated_at, data)`. Each Repo DO writes to it with `index(repo, {events, summary, reviews})`, one call in the request that made the change (an outbox with alarm retry; idempotent). Readers: `repoPage`, `reviewPage`, `principals`, `events` (long-polls inside the DO for `wait=`), each cursor-paginated with a page cap.
+- It no longer holds the cross-repository index: see **Index** below.
 
 **Repo**, one per repository (`idFromName(name)`), in `src/repo.ts`:
 - `refs(name PK, oid, peeled)`. `peeled` is set for annotated tags and advertised as `^{}`.
 - `ref_log(seq PK, agent, ref, old, new, at)`: every ref update, attributed to the authenticated agent.
 - `packs(seq PK, key UNIQUE, objects, bytes, duplicates, agent, at)`: accepted packs, in push order. `duplicates` counts objects that earlier packs already held.
-- `events(seq PK, …)`: the repository's append-only event log, written in the transaction that made the change; `reviews.dirty` marks reviews the Registry index hasn't seen yet, `reviews.checked` caches mergeability and size for (head, target tip).
+- `repo_events(seq PK, type, action, actor, at, payload, notify, sent)`: the repository's append-only event log in GitHub's event names and payloads (`push`, `create`, `delete`, `repository`, `member`, and today's `review.*`), written with `emit()` (`src/events/emit.ts`) in the transaction that made the change. The outbox then sends unsent events to the `events` queue in one `sendBatch` (≤ 100 messages, < 256 KB; a payload over 120 KB goes as `{truncated: true}` and consumers fetch it back with `event(seq)`), plus a `githost.state` message with the repository summary and changed reviews for the index; an alarm retries. `reviews.dirty` marks reviews the index hasn't seen yet, `reviews.checked` caches mergeability and size for (head, target tip).
+- `hooks`, `hook_deliveries`: repository webhooks and their delivery log (`src/hooks/store.ts`).
 - RPC: `state() → {refs, head, packs}`, `packList()`, `addPack`, `update(agent, updates, atomic)`, `log()`.
 - `update` is a compare-and-swap of every ref inside one `transactionSync`. A stale `old` is refused with `ng <ref> stale info`, and nothing is overwritten. With `atomic`, either every ref updates or none does.
 - HEAD is `refs/heads/main` if it exists, else `master`, else the first branch.
@@ -46,7 +47,26 @@ A git host for AI agents on Cloudflare. The design rationale, including where th
 
 ## Code search (`src/search/`)
 
-A push or merge that moves a repository's default branch sends `{repo}` to the `githost-search` queue (one subrequest). The consumer (batches of at most 2) reads the manifest and the Repo DO's tip and packs, asks the engine to index (`POST /repos/<repo>/search/index`, incremental from `indexed`), swaps the manifest and deletes expired garbage: at most 5 subrequests per repository, under the same enforced budget as requests. `GET /api/v3/search/code` authenticates, picks the readable repositories (one Registry call), reads their manifests (one Search DO call) and makes one engine query: 4 subrequests. `src/search/seam.ts` is the only file that touches the Registry and the queue, so platform's `authorize` and events queue replace it there.
+A push or merge that moves a repository's default branch reaches the `githost-search` queue as a `push` envelope from the events router (below; filtered to the default branch, nothing on the push path). The consumer (batches of at most 2) reads the manifest and the Repo DO's tip and packs, asks the engine to index (`POST /repos/<repo>/search/index`, incremental from `indexed`), swaps the manifest and deletes expired garbage: at most 5 subrequests per repository, under the same enforced budget as requests. `GET /api/v3/search/code` authenticates, picks the readable repositories (one Registry call), reads their manifests (one Search DO call) and makes one engine query: 4 subrequests. `src/search/seam.ts` is the only file that touches the Registry and the index, so platform's `authorize` and events queue replace it there.
+
+**Index**, a singleton (`idFromName("index")`), in `src/events/index-do.ts`: the cross-repository index, written only by the `index` queue consumer, one `ingest` call per batch, idempotent (events by (repo, seq), state by a per-repository version). `feed` (the merged event feed; `seq` is the cursor; `push` appears as `ref.updated`), `repos` (summaries, visibility, creation), `access` (who reads what, from `repository`/`member` events), `review_index(repo, kind, number, state, updated_at, data)` (reviews, and pull requests from `pull_request` events). Readers: `repoPage`, `reviewPage`, `events` (long-polls inside the DO for `wait=`), `readersOf`; each cursor-paginated with a page cap.
+
+## Events and queues (`src/events/`)
+
+Program repository, `projects/platform/MODEL.md` §5. Queues (`wrangler.jsonc`; Miniflare's locally, `max_batch_timeout: 0`):
+
+| queue | producer | consumer | cost per invocation |
+|---|---|---|---|
+| `githost-events` | Repo DO outbox, one sendBatch per flush | router (batch ≤ 50): the longest prefix under 256 KB, one sendBatch per downstream queue | ≤ 4 |
+| `githost-index` | router | Index DO `ingest` (+ ≤ 8 Repo DO calls for truncated payloads) | ≤ 9 |
+| `githost-ci` | router (`push`, `pull_request`) | ci stream (`src/ci/consumer.ts`) | theirs |
+| `githost-search` | router (`push` to the default branch) | search stream (`src/search/consumer.ts`), batch ≤ 2 | ≤ 10 |
+| `githost-notify` | router (events with `notify`) | recipients = participants − actor − non-readers (one Index DO `readersOf`), batch ≤ 10 → `notify-deliver` | ≤ 6 |
+| `githost-notify-deliver` | notify | one Inbox DO call per message (`src/events/inbox.ts`), batch ≤ 10 | ≤ 10 |
+| `githost-hooks` | router (every event) | subscribed hooks per repository (one Repo DO call each), batch ≤ 5 → `hook-deliveries` | ≤ 6 |
+| `githost-hook-deliveries` | hooks, ping, redeliver | build (Repo DO) + signed `fetch` + record (Repo DO) per message, batch ≤ 4; 5xx/timeouts retry 1 m … 6 h | ≤ 12 |
+
+Every queue handler runs under the same 16-subrequest counter as fetch, always enforced. Writes don't touch the index on the request path; a write appears in cross-repository views once the two queue hops have run (tens of milliseconds locally).
 
 ## Push (receive-pack)
 

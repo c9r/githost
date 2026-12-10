@@ -1,0 +1,254 @@
+// Events, queues, webhooks and notifications (MODEL.md §5) in the Workers runtime.
+import { SELF, createExecutionContext, createMessageBatch, env, getQueueResult } from "cloudflare:test";
+import { describe, expect, it } from "vitest";
+import worker from "../src/index";
+import { repoStub } from "../src/env";
+import type { Env } from "../src/env";
+import type { QueueBody, RepoEvent } from "../src/events/emit";
+import { fitting, ROUTES } from "../src/events/queue";
+import { backoff, DEFAULT_BACKOFF, deliveryConsumer, sign } from "../src/hooks/deliver";
+import type { DeliveryMessage } from "../src/hooks/store";
+
+const ADMIN = { authorization: "Bearer test-admin" };
+const A = "a".repeat(40);
+const B = "b".repeat(40);
+
+async function call(method: string, path: string, body?: unknown, headers: Record<string, string> = ADMIN) {
+  const res = await SELF.fetch(`http://h${path}`, {
+    method,
+    headers: { ...headers, ...(body !== undefined ? { "content-type": "application/json" } : {}) },
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  });
+  const text = await res.text();
+  return { status: res.status, json: text ? JSON.parse(text) : null, headers: res.headers };
+}
+
+async function until<T>(f: () => Promise<T>, ok: (v: T) => boolean): Promise<T> {
+  const end = Date.now() + 10_000;
+  for (;;) {
+    const v = await f();
+    if (ok(v) || Date.now() > end) return v;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+}
+
+async function principal(name: string) {
+  const r = await call("POST", "/api/principals", { name, kind: "agent" });
+  expect(r.status).toBe(201);
+  return { name, auth: { authorization: `Bearer ${r.json.token}` } };
+}
+
+/** A fake queue message that records what the consumer did with it. */
+function fakeMessage<T>(body: T, attempts = 1) {
+  const m = {
+    id: crypto.randomUUID(),
+    timestamp: new Date(),
+    body,
+    attempts,
+    acked: false,
+    retried: null as null | { delaySeconds?: number },
+    ack() {
+      m.acked = true;
+    },
+    retry(o?: { delaySeconds?: number }) {
+      m.retried = o ?? {};
+    },
+  };
+  return m;
+}
+
+const fakeBatch = <T>(queue: string, messages: ReturnType<typeof fakeMessage<T>>[]) =>
+  ({ queue, messages, ackAll() {}, retryAll() {} }) as unknown as MessageBatch<T> & { messages: typeof messages };
+
+describe("webhook signatures", () => {
+  it("matches GitHub's documented X-Hub-Signature-256 example", async () => {
+    // docs.github.com, "Validating webhook deliveries": test values.
+    expect(await sign("It's a Secret to Everybody", "Hello, World!")).toBe(
+      "sha256=757107ea0eb2509fc211221cce984b8a37570b6d7586c22c46f4379c8b043e17",
+    );
+  });
+  it("backs off 1 m, 5 m, 30 m, 2 h, 6 h unless HOOK_BACKOFF says otherwise", () => {
+    expect(backoff({} as Env)).toEqual(DEFAULT_BACKOFF);
+    expect(DEFAULT_BACKOFF).toEqual([60, 300, 1800, 7200, 21600]);
+    expect(backoff({ HOOK_BACKOFF: "1, 2,x" } as Env)).toEqual([1, 2]);
+  });
+});
+
+describe("queues", () => {
+  it("collab gets only pushes that name outgoing fork pull requests", () => {
+    const wants = ROUTES.find((r) => r.binding === "COLLAB_QUEUE")!.wants;
+    const push = (payload: Record<string, unknown>) => ({ type: "push", payload }) as unknown as QueueBody;
+    expect(wants(push({ ref: "refs/heads/f", outgoing_pulls: [{ base: "acceptance/up", number: 3 }] }))).toBe(true);
+    expect(wants(push({ ref: "refs/heads/f", outgoing_pulls: [] }))).toBe(false);
+    expect(wants(push({ ref: "refs/heads/f" }))).toBe(false);
+    expect(wants({ type: "pull_request", payload: { outgoing_pulls: [{ base: "x", number: 1 }] } } as unknown as QueueBody)).toBe(false);
+  });
+
+  it("router takes the prefix that fits one sendBatch and retries the rest", () => {
+    const big = (n: number) => fakeMessage({ type: "push", pad: "x".repeat(n) });
+    const ms = [big(100_000), big(100_000), big(100_000)];
+    const out = fitting(ms as unknown as Message<unknown>[]);
+    expect(out.length).toBe(2);
+    expect(ms[2].retried).toEqual({ delaySeconds: 1 });
+  });
+
+  it("every queue handler stays within the subrequest budget: 50 events through the router", async () => {
+    const ev = (seq: number): RepoEvent => ({
+      seq,
+      id: `bud:${seq}`,
+      repo: { id: 0, full_name: "bud", visibility: "private" },
+      type: "push",
+      action: null,
+      actor: { id: 0, login: "x", type: "Bot", kind: "agent" },
+      at: new Date().toISOString(),
+      payload: { ref: "refs/heads/main", before: A, after: B },
+    });
+    const batch = createMessageBatch<QueueBody>(
+      "githost-events",
+      Array.from({ length: 50 }, (_, i) => ({ id: `m${i}`, timestamp: new Date(), attempts: 1, body: ev(i + 1) })),
+    );
+    const ctx = createExecutionContext();
+    await worker.queue!(batch as MessageBatch<QueueBody>, env as unknown as Env, ctx);
+    const r = await getQueueResult(batch, ctx);
+    expect(r.outcome).toBe("ok");
+    expect(r.retryMessages).toEqual([]);
+  });
+
+  it("the index fetches truncated payloads back, at most 8 per batch", async () => {
+    await call("POST", "/api/repos", { name: "trunc", writers: [] });
+    const big = "y".repeat(130_000);
+    const stub = repoStub(env, "acceptance/trunc");
+    const { review } = await stub.propose({ repo: "trunc", name: "admin", kind: "admin" }, { target: "refs/heads/main", topic: "", head: A, title: "t", description: null, reason: "api" });
+    await stub.comment({ repo: "trunc", name: "admin", kind: "admin" }, review.id, { body: big, path: null, line: null, revision: null });
+    const f = await until(
+      () => call("GET", "/api/events?repo=trunc&types=review.commented"),
+      (r) => r.json.events.length === 1,
+    );
+    expect(f.json.events[0].body.length).toBe(130_000);
+    // Twelve truncated events in one batch: 8 fetched back, 4 retried later.
+    const ms = Array.from({ length: 12 }, (_, i) =>
+      fakeMessage<QueueBody>({ ...(f.json.events[0] as object), seq: 1000 + i, id: `x:${i}`, type: "review.commented", action: null, repo: { id: 0, full_name: "trunc", visibility: "private" }, actor: { id: 0, login: "admin", type: "User" }, at: new Date().toISOString(), payload: { truncated: true } } as RepoEvent),
+    );
+    const { indexConsumer } = await import("../src/events/queue");
+    await indexConsumer(fakeBatch("githost-index", ms), env as unknown as Env);
+    expect(ms.filter((m) => m.retried).length).toBe(4);
+  });
+});
+
+describe("webhooks", () => {
+  it("REST: create, list, edit, read config, refuse readers, delete", async () => {
+    const rita = await principal("hook-rita");
+    expect((await call("POST", "/api/repos", { name: "hooked", writers: [], readers: ["hook-rita"] })).status).toBe(201);
+    const P = "/api/v3/repos/acceptance/hooked/hooks";
+    const bad = await call("POST", P, { config: { url: "ftp://x" } });
+    expect(bad.status).toBe(422);
+    const c = await call("POST", P, { name: "web", active: false, events: ["push"], config: { url: "http://127.0.0.1:9/hook", content_type: "json", secret: "s3" } });
+    expect(c.status).toBe(201);
+    expect(c.json).toMatchObject({ type: "Repository", name: "web", active: false, events: ["push"], config: { url: "http://127.0.0.1:9/hook", content_type: "json", secret: "********" } });
+    expect(c.json.deliveries_url).toMatch(/\/api\/v3\/repos\/acceptance\/hooked\/hooks\/\d+\/deliveries$/);
+    expect((await call("GET", P, undefined, rita.auth)).status).toBe(404);
+    expect((await call("GET", P)).json.length).toBe(1);
+    const e = await call("PATCH", `${P}/${c.json.id}`, { add_events: ["pull_request"], remove_events: ["push"] });
+    expect(e.json.events).toEqual(["pull_request"]);
+    expect((await call("GET", `${P}/${c.json.id}/config`)).json).toEqual({ content_type: "json", insecure_ssl: "0", url: "http://127.0.0.1:9/hook", secret: "********" });
+    expect((await call("DELETE", `${P}/${c.json.id}`)).status).toBe(204);
+    expect((await call("GET", `${P}/${c.json.id}`)).status).toBe(404);
+  });
+
+  it("delivers signed, GitHub-shaped requests; retries 5xx with backoff, gives up after five; logs every attempt", async () => {
+    await call("POST", "/api/repos", { name: "deliv", writers: [] });
+    const stub = repoStub(env, "acceptance/deliv");
+    // Created inactive through the DO (no ping), then the push event is delivered to it.
+    await stub.update({ repo: "deliv", name: "pusher", kind: "agent" }, [{ ref: "refs/heads/main", old: "0".repeat(40), new: A }], false);
+    const h = (await stub.createHook("acceptance/deliv", { name: "web", active: true, events: ["push"], config: { url: "http://hooks.test/in", content_type: "json", insecure_ssl: "0", secret: "topsecret" } })) as { id: number };
+    const seq = ((await stub.event(1)) as RepoEvent).type === "push" ? 1 : 2;
+    const msg: DeliveryMessage = { repo: "acceptance/deliv", hook: h.id, seq, event: "push", action: null, guid: "11111111-2222-5333-8444-555555555555" };
+    const seen: Request[] = [];
+    let status = 502;
+    const send = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      seen.push(new Request(input, init));
+      return new Response("nope", { status });
+    }) as typeof fetch;
+    const e = { ...(env as unknown as Env), HOOK_BACKOFF: undefined };
+    // Attempt 1 fails: retried after 60 s.
+    const m1 = fakeMessage(msg, 1);
+    await deliveryConsumer(fakeBatch("githost-hook-deliveries", [m1]), e, send);
+    expect(m1.retried).toEqual({ delaySeconds: 60 });
+    const req = seen[0];
+    const body = await req.clone().text();
+    expect(req.headers.get("x-github-event")).toBe("push");
+    expect(req.headers.get("x-github-delivery")).toBe(msg.guid);
+    expect(req.headers.get("x-github-hook-id")).toBe(String(h.id));
+    expect(req.headers.get("content-type")).toBe("application/json");
+    expect(req.headers.get("x-hub-signature-256")).toBe(await sign("topsecret", body));
+    const payload = JSON.parse(body);
+    expect(payload).toMatchObject({ ref: "refs/heads/main", before: "0".repeat(40), after: A, created: true, deleted: false, sender: { login: "pusher", type: "Bot" } });
+    expect(payload.repository).toMatchObject({ name: "deliv", full_name: "acceptance/deliv", private: true });
+    // Attempts 2..5 back off 5 m, 30 m, 2 h, 6 h; the sixth gives up.
+    for (const [attempt, delay] of [[2, 300], [3, 1800], [4, 7200], [5, 21600]]) {
+      const m = fakeMessage(msg, attempt);
+      await deliveryConsumer(fakeBatch("githost-hook-deliveries", [m]), e, send);
+      expect(m.retried).toEqual({ delaySeconds: delay });
+    }
+    const m6 = fakeMessage(msg, 6);
+    await deliveryConsumer(fakeBatch("githost-hook-deliveries", [m6]), e, send);
+    expect([m6.acked, m6.retried]).toEqual([true, null]);
+    // A 4xx is not retried; a 2xx is done.
+    status = 404;
+    const m7 = fakeMessage(msg, 1);
+    await deliveryConsumer(fakeBatch("githost-hook-deliveries", [m7]), e, send);
+    expect(m7.acked).toBe(true);
+    status = 200;
+    const m8 = fakeMessage(msg, 1);
+    await deliveryConsumer(fakeBatch("githost-hook-deliveries", [m8]), e, send);
+    expect(m8.acked).toBe(true);
+    // The log: eight attempts, newest first, with GitHub's fields; one in full; redeliver.
+    const P = `/api/v3/repos/acceptance/deliv/hooks/${h.id}`;
+    const log = (await call("GET", `${P}/deliveries?per_page=5`)).json;
+    expect(log.length).toBe(5);
+    expect(log[0]).toMatchObject({ guid: msg.guid, status_code: 200, event: "push", redelivery: false });
+    expect(log[1]).toMatchObject({ status_code: 404 });
+    const page2 = await call("GET", `${P}/deliveries?per_page=5`);
+    expect(page2.headers.get("link")).toMatch(/cursor=\d+.*rel="next"/);
+    const one = (await call("GET", `${P}/deliveries/${log[0].id}`)).json;
+    expect(one.request.payload.after).toBe(A);
+    expect(one.request.headers["x-hub-signature-256"]).toMatch(/^sha256=/);
+    expect(one.response).toMatchObject({ payload: "nope" });
+    expect((await call("POST", `${P}/deliveries/${log[0].id}/attempts`)).status).toBe(202);
+    expect((await call("GET", `${P}`)).json.last_response).toMatchObject({ code: 200, status: "active" });
+  });
+});
+
+describe("notifications", () => {
+  it("a comment reaches the review author's inbox, not the commenter's; read, count, done", async () => {
+    const al = await principal("n-alice");
+    const ri = await principal("n-rita");
+    await call("POST", "/api/repos", { name: "notes", writers: ["n-alice"], readers: ["n-rita"] });
+    const stub = repoStub(env, "acceptance/notes");
+    const { review } = await stub.propose({ repo: "notes", name: "n-alice", kind: "agent" }, { target: "refs/heads/main", topic: "", head: A, title: "Please look", description: null, reason: "api" });
+    expect((await call("POST", `/api/repos/notes/reviews/${review.id}/comments`, { body: "looks off" }, ri.auth)).status).toBe(201);
+    const list = await until(
+      () => call("GET", "/api/v3/notifications", undefined, al.auth),
+      (r) => r.json.length === 1,
+    );
+    const t = list.json[0];
+    // collab gives the author reason "comment" on a comment (issues/store.ts record()).
+    expect(["author", "comment"]).toContain(t.reason);
+    expect(t).toMatchObject({ unread: true, subject: { title: "Please look", type: "PullRequest" }, repository: { full_name: "acceptance/notes" } });
+    expect((await call("GET", "/api/v3/notifications/count", undefined, al.auth)).json).toEqual({ unread: 1 });
+    expect((await call("GET", "/api/v3/notifications", undefined, ri.auth)).json).toEqual([]);
+    expect((await call("GET", "/api/v3/repos/acceptance/notes/notifications", undefined, al.auth)).json.length).toBe(1);
+    expect((await call("PATCH", `/api/v3/notifications/threads/${t.id}`, undefined, al.auth)).status).toBe(205);
+    expect((await call("GET", "/api/v3/notifications/count", undefined, al.auth)).json).toEqual({ unread: 0 });
+    expect((await call("GET", "/api/v3/notifications", undefined, al.auth)).json).toEqual([]);
+    expect((await call("GET", "/api/v3/notifications?all=true", undefined, al.auth)).json[0].unread).toBe(false);
+    // A second comment makes the same thread unread again; marking all read clears it.
+    await call("POST", `/api/repos/notes/reviews/${review.id}/comments`, { body: "still off" }, ri.auth);
+    await until(() => call("GET", "/api/v3/notifications/count", undefined, al.auth), (r) => r.json.unread === 1);
+    expect((await call("PUT", "/api/v3/notifications", {}, al.auth)).status).toBe(202);
+    expect((await call("GET", "/api/v3/notifications/count", undefined, al.auth)).json).toEqual({ unread: 0 });
+    expect((await call("DELETE", `/api/v3/notifications/threads/${t.id}`, undefined, al.auth)).status).toBe(204);
+    expect((await call("GET", "/api/v3/notifications?all=true", undefined, al.auth)).json).toEqual([]);
+    expect((await call("GET", "/api/v3/notifications", undefined, {})).status).toBe(401);
+  });
+});

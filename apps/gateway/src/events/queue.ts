@@ -1,0 +1,127 @@
+// Queue consumers (MODEL.md §5). Every handler runs under the same 16-subrequest counter as
+// fetch (src/budget.ts), and each one's cost is fixed by construction: a bounded batch, a
+// fixed number of sendBatch calls, and a capped number of DO calls.
+//
+//   events ──router──▶ index  ──▶ Index DO (one ingest call per batch)
+//                 ├──▶ ci     (ci stream's consumer)
+//                 ├──▶ collab (pushes with outgoing fork PRs: src/pulls/consumer.ts)
+//                 ├──▶ notify ──▶ notify-deliver ──▶ inbox, one DO call per message
+//                 └──▶ hooks  ──▶ hook-deliveries ──▶ one fetch per message
+
+import type { Env } from "../env";
+import { indexStub, registry, repoStub } from "../env";
+import { legacyRole } from "./index-do";
+import { INDEX_DELAY_S } from "../search/seam";
+import { handleOf, byteSize, MAX_BATCH_BYTES, MAX_BATCH_MESSAGES, type QueueBody, type RepoEvent } from "./emit";
+
+/** Queue names (wrangler.jsonc). */
+export const Q = {
+  events: "githost-events",
+  index: "githost-index",
+  ci: "githost-ci",
+  collab: "githost-collab",
+  notify: "githost-notify",
+  notifyDeliver: "githost-notify-deliver",
+  hooks: "githost-hooks",
+  hookDeliveries: "githost-hook-deliveries",
+  search: "githost-search",
+} as const;
+
+/** A queue producer binding (search's lives in its SearchEnv). */
+type Route = { binding: string; wants: (b: QueueBody) => boolean; delaySeconds?: number };
+
+const isEvent = (b: QueueBody): b is RepoEvent => b.type !== "githost.state";
+
+/** Downstream queues and what each one gets (the envelope, unchanged). */
+export const ROUTES: Route[] = [
+  { binding: "INDEX_QUEUE", wants: () => true },
+  { binding: "CI_QUEUE", wants: (b) => b.type === "push" || b.type === "pull_request" },
+  // Collab syncs fork pull requests: pushes whose Repo DO named the outgoing ones (collab's
+  // extension field, filled in the push's transaction), so the router needs no lookup.
+  { binding: "COLLAB_QUEUE", wants: (b) => b.type === "push" && (((b as RepoEvent).payload as { outgoing_pulls?: unknown[] }).outgoing_pulls?.length ?? 0) > 0 },
+  { binding: "NOTIFY_QUEUE", wants: (b) => isEvent(b) && !!b.notify?.participants.length },
+  // Webhooks get GitHub's types; our legacy `review.*` types (the feed's) stay internal.
+  { binding: "HOOKS_QUEUE", wants: (b) => isEvent(b) && !b.type.includes(".") },
+  // Search indexes the default branch: pushes that move it (merges included).
+  // Delayed INDEX_DELAY_S (search/seam.ts), so a burst of pushes coalesces into one run.
+  {
+    binding: "SEARCH_INDEX",
+    delaySeconds: INDEX_DELAY_S,
+    wants: (b) => {
+      if (b.type !== "push") return false;
+      const p = (b as RepoEvent).payload as { ref?: string; deleted?: boolean; default_branch?: string | null };
+      return !p.deleted && !!p.default_branch && p.ref === `refs/heads/${p.default_branch}`;
+    },
+  },
+];
+
+/**
+ * Take the longest prefix of a batch that fits one sendBatch (100 messages, 256 KB); retry
+ * the rest. Producers already keep their batches under that, so the rest is rare.
+ */
+export function fitting<T>(messages: readonly Message<T>[], limit = MAX_BATCH_MESSAGES, bytes = MAX_BATCH_BYTES): Message<T>[] {
+  const out: Message<T>[] = [];
+  let total = 0;
+  for (const m of messages) {
+    const n = byteSize(m.body);
+    if (out.length >= limit || (out.length && total + n > bytes)) {
+      m.retry({ delaySeconds: 1 });
+      continue;
+    }
+    out.push(m);
+    total += n;
+  }
+  return out;
+}
+
+/** `events`: one sendBatch per downstream queue, whatever the batch holds. */
+export async function router(batch: MessageBatch<QueueBody>, env: Env): Promise<void> {
+  const msgs = fitting(batch.messages);
+  for (const r of ROUTES) {
+    const q = (env as unknown as Record<string, Queue | undefined>)[r.binding];
+    if (!q) continue;
+    const bodies = msgs.map((m) => m.body).filter(r.wants);
+    if (bodies.length) await q.sendBatch(bodies.map((body) => ({ body, contentType: "json" as const })), r.delaySeconds ? { delaySeconds: r.delaySeconds } : undefined);
+  }
+}
+
+/** How many truncated payloads one invocation fetches back from Repo DOs. */
+const REFETCH = 8;
+
+/** `index`: payloads the queue left out come back from their Repo DO; then one Index DO call. */
+export async function indexConsumer(batch: MessageBatch<QueueBody>, env: Env): Promise<void> {
+  const ready: QueueBody[] = [];
+  let refetched = 0;
+  for (const m of batch.messages) {
+    const b = m.body;
+    if (isEvent(b) && (b.payload as { truncated?: boolean }).truncated) {
+      if (refetched >= REFETCH) {
+        m.retry({ delaySeconds: 1 });
+        continue;
+      }
+      refetched++;
+      const full = (await repoStub(env, b.repo.full_name).event(b.seq)) as unknown as RepoEvent | null;
+      if (full) {
+        ready.push({ ...b, payload: full.payload });
+        continue;
+      }
+    }
+    ready.push(b);
+  }
+  if (ready.length) await indexStub(env).ingest(ready);
+  // The Registry's copy of direct grants (the agents directory reads it): one call, if any.
+  const grants = ready.flatMap(grantChanges);
+  if (grants.length) await registry(env).indexGrants(grants);
+}
+
+/** Direct grants a `repository` created or `member` event sets, by repository handle and old role names. */
+function grantChanges(b: QueueBody): { repo: string; login: string; role: string | null; seq: number }[] {
+  if (!isEvent(b)) return [];
+  const repo = handleOf(b.repo.full_name);
+  const p = b.payload as { collaborators?: { login: string; role: string }[]; member?: { login?: string }; role?: string | null };
+  if (b.type === "repository" && b.action === "created")
+    return (p.collaborators ?? []).map((c) => ({ repo, login: c.login, role: legacyRole(c.role), seq: b.seq }));
+  if (b.type === "member" && p.member?.login)
+    return [{ repo, login: p.member.login, role: b.action === "removed" ? null : legacyRole(p.role ?? null), seq: b.seq }];
+  return [];
+}

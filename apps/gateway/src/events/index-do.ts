@@ -1,0 +1,434 @@
+import { DurableObject } from "cloudflare:workers";
+import type { Env } from "../env";
+import type { ReviewRow } from "../repo";
+import { handleOf, type QueueBody, type RepoEvent, type StateMessage } from "./emit";
+
+/**
+ * The cross-repository index (MODEL.md §5, `index` consumer): a singleton DO
+ * (`idFromName("index")`) fed only by the `index` queue, so no request path writes it. It holds
+ * what cross-repository views read, each one call, cursor-paginated with a page cap, filtered
+ * by who reads which repository in SQL:
+ * - `feed`: the merged event feed (`/api/events`, activity); `seq` is the cursor.
+ * - `repos`: each repository's summary (`/api/repos`), visibility and creation time.
+ * - `access`: who reads each repository, from `repository` and `member` events.
+ * - `review_index`: open and closed reviews and pull requests (`/api/reviews`, "Needs you").
+ * Every write is idempotent: events by (repo, seq), state by a per-repository version.
+ */
+
+/** Who is asking: today's principal (name, admin). */
+export interface Reader {
+  name: string;
+  admin: boolean;
+}
+
+export interface RepoSummaryRow {
+  head: string | null;
+  refs: number;
+  updatedAt: number | null;
+  lastPush: { agent: string; ref: string; at: number } | null;
+  openReviews: number;
+}
+
+export type RepoListItem = Omit<RepoSummaryRow, "head" | "lastPush"> & {
+  name: string;
+  role: string;
+  createdAt: number;
+  defaultBranch: string | null;
+  lastPush: RepoSummaryRow["lastPush"];
+};
+
+/** A review as the index holds it: the row, the latest verdict per reviewer on the current
+ * revision, and the last known mergeability and size (null until something computed them). */
+export type IndexedReview = ReviewRow & {
+  verdicts: { by: string; byKind: string; verdict: "approve" | "reject"; revision: number; at: number }[];
+  commentCount: number;
+  mergeable: string;
+  conflicts: string[] | null;
+  size: { files: number; additions: number; deletions: number } | null;
+};
+
+export interface EventQuery {
+  after: number;
+  limit: number;
+  repo?: string | null;
+  agent?: string | null;
+  types?: string[] | null;
+  /** The newest `last` matching events (oldest first) instead of paging from `after`. */
+  last?: number | null;
+  /** Long-poll: seconds to hold the request if nothing matches yet. */
+  wait?: number;
+}
+
+export interface OutEvent {
+  id: number;
+  cursor: string;
+  at: number;
+  repo: string;
+  agent: string;
+  kind: string;
+  type: string;
+  [k: string]: unknown;
+}
+
+type EventRow = { seq: number; repo: string; type: string; agent: string; kind: string; at: number; data: string };
+
+function outEvent(r: EventRow): OutEvent {
+  return { ...(JSON.parse(r.data) as Record<string, unknown>), id: r.seq, cursor: String(r.seq), at: r.at, repo: r.repo, agent: r.agent, kind: r.kind, type: r.type };
+}
+
+/**
+ * Types the feed leaves out: access changes, duplicates of `push`, and CI's per-job and per-check
+ * churn (webhooks get those; the feed keeps `workflow_run`).
+ */
+const NOT_IN_FEED = new Set(["repository", "member", "create", "delete", "workflow_job", "check_run", "check_suite", "status"]);
+
+/**
+ * How the feed (`/api/events`, `/api/repos/:r/events`) shows an envelope: `push` is today's
+ * `ref.updated`; every other type keeps its name, with `action`, the payload's fields and
+ * `notify` flattened into the data, as collab's events read before the outbox.
+ */
+export function feedRow(ev: RepoEvent): { type: string; data: Record<string, unknown> } | null {
+  if (NOT_IN_FEED.has(ev.type)) return null;
+  const p = ev.payload as Record<string, unknown>;
+  if (ev.type === "push") return { type: "ref.updated", data: { ref: p.ref, old: p.before, new: p.after, reason: p.reason ?? "push" } };
+  let payload = p;
+  if (ev.type === "workflow_run") {
+    const r = (p.workflow_run ?? {}) as Record<string, unknown>;
+    payload = { workflow_run: { id: r.id, name: r.name, head_branch: r.head_branch, head_sha: r.head_sha, status: r.status, conclusion: r.conclusion } };
+  }
+  return { type: ev.type, data: { ...(ev.action ? { action: ev.action } : {}), ...payload, ...(ev.notify ? { notify: ev.notify } : {}) } };
+}
+
+/** Collaborator roles (GitHub's, or the old ones) as the index and `/api/*` name them. */
+export function legacyRole(r: string | null): "reader" | "writer" | "admin" | null {
+  if (!r) return null;
+  if (r === "admin") return "admin";
+  return r === "read" || r === "triage" || r === "reader" ? "reader" : "writer";
+}
+
+const kindOf = (ev: RepoEvent) => ev.actor.kind ?? (ev.actor.type === "Bot" ? "agent" : "human");
+
+export class Index extends DurableObject<Env> {
+  private sql: SqlStorage;
+  private waiters = new Set<() => void>();
+
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    this.sql = ctx.storage.sql;
+    this.sql.exec(`
+      CREATE TABLE IF NOT EXISTS feed (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+        repo TEXT NOT NULL,
+        repo_seq INTEGER NOT NULL,
+        type TEXT NOT NULL,
+        agent TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        at INTEGER NOT NULL,
+        data TEXT NOT NULL,
+        UNIQUE (repo, repo_seq)
+      );
+      CREATE INDEX IF NOT EXISTS feed_repo ON feed(repo, seq);
+      CREATE INDEX IF NOT EXISTS feed_agent ON feed(agent, seq);
+      CREATE TABLE IF NOT EXISTS repos (
+        repo TEXT PRIMARY KEY,
+        created_at INTEGER,
+        visibility TEXT NOT NULL DEFAULT 'private',
+        head TEXT,
+        refs INTEGER NOT NULL DEFAULT 0,
+        updated_at INTEGER,
+        last_push TEXT,
+        open_reviews INTEGER NOT NULL DEFAULT 0,
+        state_v INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE TABLE IF NOT EXISTS access (
+        repo TEXT NOT NULL,
+        login TEXT NOT NULL,
+        role TEXT,
+        refs TEXT,
+        seq INTEGER NOT NULL,
+        PRIMARY KEY (repo, login)
+      );
+      CREATE INDEX IF NOT EXISTS access_login ON access(login, repo);
+      CREATE TABLE IF NOT EXISTS review_index (
+        repo TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        number INTEGER NOT NULL,
+        state TEXT NOT NULL,
+        updated_at INTEGER NOT NULL,
+        data TEXT NOT NULL,
+        v INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (repo, kind, number)
+      );
+      CREATE INDEX IF NOT EXISTS review_index_state ON review_index(state, updated_at);
+    `);
+  }
+
+  // ---- writes: the `index` consumer, one call per batch ----
+
+  /** Apply one batch of queue messages. Idempotent; order across repositories doesn't matter. */
+  ingest(bodies: QueueBody[]): { added: number } {
+    let added = 0;
+    this.ctx.storage.transactionSync(() => {
+      for (const b of bodies) {
+        if (b.type === "githost.state") this.applyState(b as StateMessage);
+        else added += this.applyEvent(b as RepoEvent);
+      }
+    });
+    if (added) {
+      const w = [...this.waiters];
+      this.waiters.clear();
+      for (const f of w) f();
+    }
+    return { added };
+  }
+
+  private ensureRepo(repo: string): void {
+    this.sql.exec("INSERT OR IGNORE INTO repos (repo) VALUES (?)", repo);
+  }
+
+  private setAccess(repo: string, login: string, rawRole: string | null, refs: string[] | null, seq: number): void {
+    const role = legacyRole(rawRole);
+    this.sql.exec(
+      `INSERT INTO access (repo, login, role, refs, seq) VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT (repo, login) DO UPDATE SET role = excluded.role, refs = excluded.refs, seq = excluded.seq WHERE excluded.seq > access.seq`,
+      repo,
+      login,
+      role,
+      refs ? JSON.stringify(refs) : null,
+      seq,
+    );
+  }
+
+  private applyEvent(ev: RepoEvent): number {
+    const repo = handleOf(ev.repo.full_name);
+    const p = ev.payload as Record<string, unknown>;
+    const at = Date.parse(ev.at);
+    this.ensureRepo(repo);
+    if (ev.type === "repository") {
+      if (ev.action === "created") {
+        this.sql.exec("UPDATE repos SET created_at = COALESCE(created_at, ?), visibility = ? WHERE repo = ?", at, ev.repo.visibility, repo);
+        for (const c of (p.collaborators ?? []) as { login: string; role: string; refs: string[] | null }[])
+          this.setAccess(repo, c.login, c.role, c.refs ?? null, ev.seq);
+      } else if (ev.action === "publicized" || ev.action === "privatized") {
+        this.sql.exec("UPDATE repos SET visibility = ? WHERE repo = ?", ev.action === "publicized" ? "public" : "private", repo);
+      }
+    } else if (ev.type === "member") {
+      const login = (p.member as { login?: string } | undefined)?.login;
+      if (login) this.setAccess(repo, login, ev.action === "removed" ? null : String(p.role ?? "reader"), (p.refs as string[] | null) ?? null, ev.seq);
+    }
+    const row = feedRow(ev);
+    if (!row) return 0;
+    return this.sql.exec(
+      "INSERT OR IGNORE INTO feed (repo, repo_seq, type, agent, kind, at, data) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      repo,
+      ev.seq,
+      row.type,
+      ev.actor.login,
+      kindOf(ev),
+      at,
+      JSON.stringify(row.data),
+    ).rowsWritten;
+  }
+
+  private applyState(m: StateMessage): void {
+    const repo = handleOf(m.repo.full_name);
+    this.ensureRepo(repo);
+    const s = m.summary as RepoSummaryRow | null;
+    if (s)
+      this.sql.exec(
+        `UPDATE repos SET head = ?, refs = ?, updated_at = ?, last_push = ?, open_reviews = ?, state_v = ? WHERE repo = ? AND state_v < ?`,
+        s.head,
+        s.refs,
+        s.updatedAt,
+        s.lastPush ? JSON.stringify(s.lastPush) : null,
+        s.openReviews,
+        m.v,
+        repo,
+        m.v,
+      );
+    for (const r of m.reviews)
+      this.sql.exec(
+        `INSERT INTO review_index (repo, kind, number, state, updated_at, data, v) VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (repo, kind, number) DO UPDATE SET state = excluded.state, updated_at = excluded.updated_at, data = excluded.data, v = excluded.v
+         WHERE excluded.v > review_index.v`,
+        repo,
+        r.kind,
+        r.id,
+        r.state,
+        r.updated_at,
+        JSON.stringify(r.data),
+        m.v,
+      );
+  }
+
+  // ---- reads ----
+
+  /** Repositories `p` reads, as SQL over `col` (admins: all). */
+  private scope(p: Reader, col = "repo"): { sql: string; args: string[] } {
+    if (p.admin) return { sql: "1", args: [] };
+    return {
+      // Direct access only, as the Registry's views were; public repositories in cross-repository
+      // views for everyone is a follow-up (events.md).
+      sql: `${col} IN (SELECT repo FROM access WHERE login = ? AND role IS NOT NULL)`,
+      args: [p.name],
+    };
+  }
+
+  private roleSql(p: Reader, col: string): { sql: string; args: string[] } {
+    if (p.admin) return { sql: "'admin'", args: [] };
+    return { sql: `COALESCE((SELECT role FROM access a WHERE a.repo = ${col} AND a.login = ?), 'reader')`, args: [p.name] };
+  }
+
+  /** Readers of `repo` among `logins` (the notify consumer drops the rest). Admins aren't listed. */
+  readersOf(items: { repo: string; logins: string[] }[]): Record<string, string[]> {
+    const out: Record<string, string[]> = {};
+    for (const it of items.slice(0, 100)) {
+      const pub = this.sql.exec<{ v: string }>("SELECT visibility AS v FROM repos WHERE repo = ?", it.repo).toArray()[0]?.v === "public";
+      const logins = it.logins.slice(0, 500);
+      if (pub) {
+        out[it.repo] = logins;
+        continue;
+      }
+      out[it.repo] = this.sql
+        .exec<{ login: string }>(
+          "SELECT login FROM access WHERE repo = ? AND role IS NOT NULL AND login IN (SELECT value FROM json_each(?))",
+          it.repo,
+          JSON.stringify(logins),
+        )
+        .toArray()
+        .map((r) => r.login);
+    }
+    return out;
+  }
+
+  /** `GET /api/repos`: one page of visible repositories with their summaries, by name. */
+  repoPage(p: Reader, after: string, limit: number): RepoListItem[] {
+    const sc = this.scope(p, "r.repo");
+    const role = this.roleSql(p, "r.repo");
+    return this.sql
+      .exec<{ repo: string; role: string; created_at: number | null; head: string | null; refs: number; updated_at: number | null; last_push: string | null; open_reviews: number }>(
+        `SELECT r.repo, ${role.sql} AS role, r.created_at, r.head, r.refs, r.updated_at, r.last_push, r.open_reviews
+         FROM repos r WHERE r.repo > ? AND r.created_at IS NOT NULL AND ${sc.sql} ORDER BY r.repo LIMIT ?`,
+        ...role.args,
+        after,
+        ...sc.args,
+        limit,
+      )
+      .toArray()
+      .map((r) => ({
+        name: r.repo,
+        role: r.role,
+        createdAt: r.created_at ?? 0,
+        defaultBranch: r.head,
+        refs: r.refs ?? 0,
+        openReviews: r.open_reviews ?? 0,
+        updatedAt: r.updated_at,
+        lastPush: r.last_push ? (JSON.parse(r.last_push) as RepoSummaryRow["lastPush"]) : null,
+      }));
+  }
+
+  /**
+   * `GET /api/reviews`: one page of reviews and pull requests in visible repositories. `order`
+   * "recent" is newest update first, "waiting" oldest first. The cursor is opaque.
+   */
+  reviewPage(p: Reader, q: { states: string[] | null; repo: string | null; kind?: string | null; order: "recent" | "waiting"; after: string | null; limit: number }) {
+    const sc = this.scope(p);
+    const where = [sc.sql];
+    const args: (string | number)[] = [...sc.args];
+    if (q.states) {
+      where.push("state IN (SELECT value FROM json_each(?))");
+      args.push(JSON.stringify(q.states));
+    }
+    if (q.repo) {
+      where.push("repo = ?");
+      args.push(q.repo);
+    }
+    if (q.kind) {
+      where.push("kind = ?");
+      args.push(q.kind);
+    }
+    const op = q.order === "waiting" ? ">" : "<";
+    if (q.after) {
+      const m = /^(\d+):(\d+):([a-z_]+):(.*)$/.exec(q.after);
+      if (m) {
+        where.push(`(updated_at, number, kind, repo) ${op} (?, ?, ?, ?)`);
+        args.push(Number(m[1]), Number(m[2]), m[3], m[4]);
+      }
+    }
+    const dir = q.order === "waiting" ? "ASC" : "DESC";
+    const role = this.roleSql(p, "review_index.repo");
+    const rows = this.sql
+      .exec<{ repo: string; kind: string; number: number; updated_at: number; data: string; role: string }>(
+        `SELECT repo, kind, number, updated_at, data, ${role.sql} AS role FROM review_index WHERE ${where.join(" AND ")}
+         ORDER BY updated_at ${dir}, number ${dir}, kind ${dir}, repo ${dir} LIMIT ?`,
+        ...role.args,
+        ...args,
+        q.limit + 1,
+      )
+      .toArray();
+    const more = rows.length > q.limit;
+    const page = rows.slice(0, q.limit);
+    const last = page[page.length - 1];
+    return {
+      reviews: page.map((r) => {
+        const data = JSON.parse(r.data) as Record<string, unknown>;
+        return r.kind === "review"
+          ? { ...data, source: `refs/reviews/${r.number}`, repo: r.repo, role: r.role }
+          : { ...data, kind: r.kind, repo: r.repo, role: r.role };
+      }),
+      cursor: more && last ? `${last.updated_at}:${last.number}:${last.kind}:${last.repo}` : null,
+    };
+  }
+
+  private eventQuery(p: Reader, q: EventQuery): { events: OutEvent[]; cursor: string } {
+    const sc = this.scope(p);
+    const where = ["seq > ?", sc.sql];
+    const args: (string | number)[] = [q.after, ...sc.args];
+    if (q.repo) {
+      where.push("repo = ?");
+      args.push(q.repo);
+    }
+    if (q.agent) {
+      where.push("agent = ?");
+      args.push(q.agent);
+    }
+    if (q.types?.length) {
+      where.push("type IN (SELECT value FROM json_each(?))");
+      args.push(JSON.stringify(q.types));
+    }
+    args.push(q.last ?? q.limit);
+    const rows = this.sql
+      .exec<EventRow>(`SELECT seq, repo, type, agent, kind, at, data FROM feed WHERE ${where.join(" AND ")} ORDER BY seq ${q.last ? "DESC" : ""} LIMIT ?`, ...args)
+      .toArray();
+    if (q.last) rows.reverse();
+    // With `last`, or no match, the cursor is the head: everything up to it has been
+    // considered, so filtered readers never rescan.
+    const cursor = !q.last && rows.length ? rows[rows.length - 1].seq : Math.max(q.after, this.latestSeq());
+    return { events: rows.map(outEvent), cursor: String(cursor) };
+  }
+
+  private latestSeq(): number {
+    return this.sql.exec<{ s: number | null }>("SELECT MAX(seq) AS s FROM feed").one().s ?? 0;
+  }
+
+  /** The event feed, filtered to repositories `p` reads. Long-polls here, inside the DO. */
+  async events(p: Reader, q: EventQuery): Promise<{ events: OutEvent[]; cursor: string }> {
+    const deadline = Date.now() + Math.min(q.wait ?? 0, 30) * 1000;
+    for (;;) {
+      const res = this.eventQuery(p, q);
+      if (q.last) return res;
+      const remaining = deadline - Date.now();
+      if (res.events.length || remaining <= 0) return res;
+      q = { ...q, after: Number(res.cursor) };
+      await new Promise<void>((resolve) => {
+        const done = () => {
+          clearTimeout(t);
+          this.waiters.delete(done);
+          resolve();
+        };
+        const t = setTimeout(done, remaining);
+        this.waiters.add(done);
+      });
+    }
+  }
+}

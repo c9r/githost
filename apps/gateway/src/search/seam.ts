@@ -5,7 +5,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { parseRepo } from "../accounts/names";
 import { authenticate, authorizeAll } from "../auth/authorize";
-import { type Env, registry } from "../env";
+import { type Env, indexStub, registry } from "../env";
 import type { Principal } from "../registry";
 import type { Search } from "./do";
 import type { SearchMessage } from "./message";
@@ -40,7 +40,7 @@ export async function caller(req: Request, env: Env): Promise<Principal | null> 
 
 /** Repositories searched without `repo:`: the first `limit` the caller reads, by name (one Registry call). */
 export async function readableRepos(env: Env, p: Principal, limit: number): Promise<string[]> {
-  return (await registry(env).repoPage(p, "", limit)).map((r) => r.name);
+  return (await indexStub(env).repoPage({ name: p.name, admin: p.admin }, "", limit)).map((r) => r.name);
 }
 
 /**

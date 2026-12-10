@@ -117,7 +117,7 @@ Repositories the caller can read (all, for admins), by name:
 
 Pages hold at most 500 (`limit` lowers it). A full page carries `Link: <…?after=<name>>;
 rel="next"`; follow it for the rest. (Every cross-repository view in this API is served from
-one index, so its cost doesn't grow with the number of repositories. `/api/*` and the UI
+one index, fed by events (see "Consistency" under the feed), so its cost doesn't grow with the number of repositories. `/api/*` and the UI
 enforce the per-invocation subrequest budget in every mode; responses carry
 `x-githost-subrequests`, and UI pages also `x-githost-web-subrequests`, the web Worker's own.)
 
@@ -687,6 +687,45 @@ at `/<owner>/<name>.git`.
   (or creates it) to the parent's. The objects come through the engine, never the client.
   409 if the branch has diverged, 422 if the repository isn't a fork or the parent lacks the branch.
   11 subrequests: authorize() on the fork and on the parent, both states, one engine call.
+
+**Consistency.** Cross-repository views (`/api/events`, `/api/repos/:repo/events`, activity,
+`/api/repos`, `/api/reviews`) read the index, which Cloudflare Queues feed after a write
+returns (Repo DO outbox → `events` → router → `index`). They are eventually consistent: a
+write shows up there typically within tens of milliseconds locally (median 26 ms, max 50 ms
+in `tests/api`), never before the write itself returned. A client that must see its own
+write polls, or long-polls the feed with `wait`. Per-repository reads (`refs`, `log`,
+`reviews`, `commits`, …) read the repository itself and are immediate.
+
+## GitHub-shaped endpoints (`/api/v3`)
+
+The REST API in GitHub's v3 shapes, mounted at `/api/v3` (GitHub Enterprise Server's base
+path, so `gh` with `GH_HOST` and Octokit with `baseUrl: "<host>/api/v3"` work). Same
+credentials as `/api/*`. Repositories are `acceptance/<name>` here. Errors are
+`{"message", "documentation_url"}`; anything you can't see is `404`.
+
+### Webhooks: `/api/v3/repos/:owner/:repo/hooks`
+
+Needs `hooks:admin` (today: an administrator, or a writer without ref scoping).
+
+- `GET …/hooks`, `POST …/hooks` `{"name": "web", "config": {"url", "content_type": "json"|"form" (default form), "secret"?, "insecure_ssl"?}, "events"?: [name] (default ["push"]; "*" for all), "active"?: true}` → `201` with the hook. A new active hook is pinged.
+- `GET|PATCH|DELETE …/hooks/:id` (`PATCH` also takes `add_events`, `remove_events`), `GET|PATCH …/hooks/:id/config`, `POST …/hooks/:id/pings` → `204`.
+- `GET …/hooks/:id/deliveries?per_page=&cursor=` (newest first; `Link: rel="next"`), `GET …/hooks/:id/deliveries/:delivery_id` (with `request` and `response`), `POST …/hooks/:id/deliveries/:delivery_id/attempts` → `202` (redeliver).
+
+The hook shape is GitHub's: `type`, `id`, `name`, `active`, `events`, `config` (`secret` shown as `********`), `created_at`, `updated_at`, `url`, `ping_url`, `deliveries_url`, and `last_response`. A delivery is `POST config.url` with GitHub's headers: `X-GitHub-Event`, `X-GitHub-Delivery` (the same for every attempt and redelivery of one event to one hook), `X-GitHub-Hook-ID`, `X-GitHub-Hook-Installation-Target-Type/-ID`, `User-Agent: GitHub-Hookshot/githost`, and, when there is a secret, `X-Hub-Signature-256: sha256=<HMAC-SHA256(secret, body)>` (and the legacy SHA-1 `X-Hub-Signature`). The body is GitHub's payload for the event plus `repository` and `sender`.
+
+Events delivered: `push` (`ref`, `before`, `after`, `created`, `deleted`, `head_commit`, `pusher`, plus our `reason`), `create` and `delete` for branches and tags, `repository`, `member`, `ping`, and our `review.*` until pull requests replace them. A `5xx`, a timeout (10 s) or a failed connection is retried after 1 min, 5 min, 30 min, 2 h and 6 h, then given up. A `4xx` isn't retried. Every attempt is in the delivery log. The last 500 deliveries per hook are kept.
+
+### Notifications: `/api/v3/notifications`
+
+The caller's own inbox, in GitHub's thread shape: `id`, `repository`, `subject` (`title`, `url`, `type`), `reason`, `unread`, `updated_at`, `last_read_at`, `url`. Review activity (comments, verdicts, new revisions, merges) notifies the review's author and the people who commented on it or gave a verdict, except whoever acted and anyone who can't read the repository.
+
+- `GET /api/v3/notifications?all=&participating=&since=&before=&per_page=&page=`: unread threads, newest first (`all=true` includes read ones).
+- `PUT /api/v3/notifications` `{"last_read_at"?}` → `202`: marks everything up to then read.
+- `GET /api/v3/notifications/count` → `{"unread": n}` (our addition, for the UI shell).
+- `GET /api/v3/notifications/threads/:id`, `PATCH …` → `205` (read), `DELETE …` → `204` (done).
+- `GET|PUT /api/v3/repos/:owner/:repo/notifications`: the same, for one repository.
+
+Notifications and webhook deliveries are fed by queues, like the cross-repository index (see "Consistency" above). They arrive shortly after the write, not inside it.
 
 ## Development only: the demo seed's clock
 

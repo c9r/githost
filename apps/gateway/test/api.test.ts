@@ -21,6 +21,16 @@ async function call(method: string, path: string, body?: unknown, headers: Recor
   return { status: res.status, json: text ? JSON.parse(text) : null, headers: res.headers };
 }
 
+/** The cross-repository index is fed by queues: poll until `ok` holds (or 10 s pass). */
+async function until<T>(f: () => Promise<T>, ok: (v: T) => boolean): Promise<T> {
+  const end = Date.now() + 10_000;
+  for (;;) {
+    const v = await f();
+    if (ok(v) || Date.now() > end) return v;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+}
+
 async function principal(name: string, kind = "agent", admin = false) {
   const r = await call("POST", "/api/principals", { name, kind, admin });
   expect(r.status).toBe(201);
@@ -107,7 +117,9 @@ describe("API", () => {
     // Events: everything, in order; last=N; cursor; outsiders see none. The legacy types only:
     // the same actions also emit GitHub-named events (pull_request, pull_request_review, ...).
     const legacy = "types=ref.updated,review.opened,review.updated,review.commented,review.verdict,review.merged";
-    const all = (await call("GET", `/api/events?${legacy}`, undefined, rita.auth)).json;
+    const t0 = Date.now();
+    const all = (await until(() => call("GET", `/api/events?${legacy}`, undefined, rita.auth), (r) => r.json.events.length >= 6)).json;
+    console.log(`index lag: ${Date.now() - t0} ms`);
     expect(all.events.map((e: { type: string }) => e.type)).toEqual([
       "ref.updated", "review.opened", "ref.updated", "review.updated", "review.commented", "review.verdict",
     ]);

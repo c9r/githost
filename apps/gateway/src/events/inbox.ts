@@ -1,0 +1,152 @@
+import { DurableObject } from "cloudflare:workers";
+import type { Env } from "../env";
+import type { NotifySpec, RepoRef } from "./emit";
+
+/**
+ * One per account (`idFromName(login.toLowerCase())`): its notification threads, GitHub's way
+ * (MODEL.md §5, `notify`). Filled only by the `notify-deliver` consumer, one call per
+ * recipient. It moves into the Account DO when plat-accounts lands that.
+ */
+
+export interface Delivery {
+  login: string;
+  /** The event's id: a thread ignores an event it already has (at-least-once queues). */
+  event: string;
+  repo: RepoRef;
+  subject: NotifySpec["subject"];
+  reason: NotifySpec["participants"][number]["reason"];
+  at: number;
+}
+
+export interface Thread {
+  id: number;
+  repo: RepoRef;
+  subject: NotifySpec["subject"];
+  reason: string;
+  unread: boolean;
+  updated_at: number;
+  last_read_at: number | null;
+}
+
+type Raw = { id: number; repo: string; subject: string; reason: string; unread: number; updated_at: number; last_read_at: number | null };
+
+const threadOf = (r: Raw): Thread => ({
+  id: r.id,
+  repo: JSON.parse(r.repo),
+  subject: JSON.parse(r.subject),
+  reason: r.reason,
+  unread: !!r.unread,
+  updated_at: r.updated_at,
+  last_read_at: r.last_read_at,
+});
+
+const PARTICIPATING = ["author", "comment", "mention", "review_requested", "assign", "state_change", "team_mention"];
+
+export class Inbox extends DurableObject<Env> {
+  private sql: SqlStorage;
+
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    this.sql = ctx.storage.sql;
+    this.sql.exec(`
+      CREATE TABLE IF NOT EXISTS threads (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        key TEXT NOT NULL UNIQUE,
+        repo_name TEXT NOT NULL,
+        repo TEXT NOT NULL,
+        subject TEXT NOT NULL,
+        reason TEXT NOT NULL,
+        unread INTEGER NOT NULL DEFAULT 1,
+        done INTEGER NOT NULL DEFAULT 0,
+        updated_at INTEGER NOT NULL,
+        last_read_at INTEGER,
+        last_event TEXT
+      );
+      CREATE INDEX IF NOT EXISTS threads_updated ON threads(done, updated_at);
+      CREATE TABLE IF NOT EXISTS seen (event TEXT PRIMARY KEY, at INTEGER NOT NULL);
+    `);
+  }
+
+  /** Upsert the event's thread: unread again, newest reason and title. Idempotent per event. */
+  deliver(d: Delivery): boolean {
+    if (this.sql.exec("SELECT 1 FROM seen WHERE event = ?", d.event).toArray().length) return false;
+    const key = `${d.repo.full_name}|${d.subject.type}|${d.subject.number ?? d.subject.url}`;
+    this.ctx.storage.transactionSync(() => {
+      this.sql.exec("INSERT INTO seen VALUES (?, ?)", d.event, Date.now());
+      this.sql.exec(
+        `INSERT INTO threads (key, repo_name, repo, subject, reason, unread, done, updated_at, last_event) VALUES (?, ?, ?, ?, ?, 1, 0, ?, ?)
+         ON CONFLICT (key) DO UPDATE SET subject = excluded.subject, reason = excluded.reason, unread = 1, done = 0,
+           updated_at = MAX(threads.updated_at, excluded.updated_at), last_event = excluded.last_event`,
+        key,
+        d.repo.full_name,
+        JSON.stringify(d.repo),
+        JSON.stringify(d.subject),
+        d.reason,
+        d.at,
+        d.event,
+      );
+      // Bounded memory of events seen: a redelivery older than this is long settled.
+      this.sql.exec("DELETE FROM seen WHERE at < ?", Date.now() - 7 * 24 * 3600 * 1000);
+    });
+    return true;
+  }
+
+  /** GitHub's list: unread unless `all`; newest first; page-numbered. Done threads never. */
+  list(q: { all: boolean; participating: boolean; since: number | null; before: number | null; repo: string | null; perPage: number; page: number }): Thread[] {
+    const where = ["done = 0"];
+    const args: (string | number)[] = [];
+    if (!q.all) where.push("unread = 1");
+    if (q.participating) {
+      where.push("reason IN (SELECT value FROM json_each(?))");
+      args.push(JSON.stringify(PARTICIPATING));
+    }
+    if (q.since !== null) {
+      where.push("updated_at >= ?");
+      args.push(q.since);
+    }
+    if (q.before !== null) {
+      where.push("updated_at < ?");
+      args.push(q.before);
+    }
+    if (q.repo) {
+      where.push("repo_name = ?");
+      args.push(q.repo);
+    }
+    return this.sql
+      .exec<Raw>(
+        `SELECT id, repo, subject, reason, unread, updated_at, last_read_at FROM threads WHERE ${where.join(" AND ")} ORDER BY updated_at DESC, id DESC LIMIT ? OFFSET ?`,
+        ...args,
+        q.perPage,
+        (Math.max(1, q.page) - 1) * q.perPage,
+      )
+      .toArray()
+      .map(threadOf);
+  }
+
+  get(id: number): Thread | null {
+    const r = this.sql.exec<Raw>("SELECT id, repo, subject, reason, unread, updated_at, last_read_at FROM threads WHERE id = ? AND done = 0", id).toArray()[0];
+    return r ? threadOf(r) : null;
+  }
+
+  count(): { unread: number } {
+    return { unread: this.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM threads WHERE unread = 1 AND done = 0").one().n };
+  }
+
+  markRead(id: number): boolean {
+    return this.sql.exec("UPDATE threads SET unread = 0, last_read_at = ? WHERE id = ? AND done = 0", Date.now(), id).rowsWritten > 0;
+  }
+
+  /** Mark everything updated up to `lastReadAt` read (optionally in one repository). */
+  markAllRead(lastReadAt: number, repo: string | null): number {
+    return this.sql.exec(
+      `UPDATE threads SET unread = 0, last_read_at = ? WHERE unread = 1 AND updated_at <= ? ${repo ? "AND repo_name = ?" : ""}`,
+      Date.now(),
+      lastReadAt,
+      ...(repo ? [repo] : []),
+    ).rowsWritten;
+  }
+
+  done(id: number): boolean {
+    return this.sql.exec("UPDATE threads SET done = 1, unread = 0 WHERE id = ?", id).rowsWritten > 0;
+  }
+}

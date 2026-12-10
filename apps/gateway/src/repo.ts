@@ -1,6 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
-import { type Env, registry } from "./env";
-import type { IndexedReview, Kind, RepoSummaryRow } from "./registry";
+import type { Env } from "./env";
+import type { Kind } from "./registry";
+import type { IndexedReview, RepoSummaryRow } from "./events/index-do";
 import { ZERO_ID } from "./wire";
 import { deletePacks, repackPlan } from "./packstore";
 import { engineFetch } from "./budget";
@@ -28,6 +29,13 @@ import type { Role } from "./auth/actions";
 import { storageKey } from "./accounts/names";
 import { FORK_SCHEMA, ledgerName } from "./forks/store";
 import { type NewRelease, type Release, type ReleasePatch, type Which, ReleaseStore } from "./releases/store";
+import { actorOf, emit, ensureEventTables, type NewEvent, type NotifySpec, Outbox, repoIdentity, setRepoIdentity, storedEvent, touchState } from "./events/emit";
+import type { RepoEvent, StateMessage } from "./events/emit";
+import * as hooks from "./hooks/store";
+import type { PreparedDelivery } from "./hooks/deliver";
+
+/** Who changes access when no caller is named (the acceptance administrator, migrations). */
+const SYSTEM: Actor = { repo: "", name: "admin", kind: "admin" };
 
 export type RefRow = {
   name: string;
@@ -102,15 +110,6 @@ export type ReviewRow = {
   waitingOn: pulls.WaitingOn | null;
 };
 
-export interface FeedEvent {
-  repoSeq: number;
-  type: string;
-  agent: string;
-  kind: Kind;
-  at: number;
-  data: Record<string, unknown>;
-}
-
 export type Check = {
   head: string;
   tip: string;
@@ -128,10 +127,9 @@ export const reviewRef = pulls.reviewRef;
  * and the repository's append-only event log.
  * Ref updates are compare-and-swap inside one synchronous transaction, so concurrent pushes
  * serialize here and a stale `old` is refused rather than overwritten.
- * Events are written in the same transaction as the change they describe, then written to the
- * Registry's cross-repository index in one call, with the repository's summary and any changed
- * reviews (an outbox: `index_sent` tracks the events the index has, `reviews.dirty` the reviews;
- * an alarm retries).
+ * Events (MODEL.md §5, src/events/emit.ts) are written in the same transaction as the change
+ * they describe; the outbox then sends them to the `events` queue in one sendBatch, with the
+ * repository's summary and changed reviews for the index (`reviews.dirty`); an alarm retries.
  */
 /** How long a merged pack stays in R2 after a repack, for fetches that listed it. */
 const PACK_GRACE_MS = 15 * 60_000;
@@ -139,6 +137,7 @@ const PACK_GRACE_MS = 15 * 60_000;
 export class Repo extends DurableObject<Env> {
   private sql: SqlStorage;
   private rel: ReleaseStore;
+  private outbox: Outbox;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -146,6 +145,14 @@ export class Repo extends DurableObject<Env> {
     this.rel = new ReleaseStore(this.sql);
     this.rel.init();
     this.sql.exec(FORK_SCHEMA);
+    ensureEventTables(this.sql);
+    hooks.ensureHookTables(this.sql);
+    this.outbox = new Outbox({
+      sql: this.sql,
+      queue: env.EVENTS,
+      storage: ctx.storage,
+      state: () => this.indexState(),
+    });
     this.sql.exec(`
       CREATE TABLE IF NOT EXISTS refs (
         name TEXT PRIMARY KEY,
@@ -278,13 +285,23 @@ export class Repo extends DurableObject<Env> {
   // ---- access (platform: repo/access.ts) ----
 
   /** Create the repository: its access table, and the names it goes by. False if it exists. */
-  initRepo(m: RepoMeta, handle: string, collaborators: Collaborator[]): boolean {
-    return this.ctx.storage.transactionSync(() => {
+  async initRepo(m: RepoMeta, handle: string, collaborators: Collaborator[], by: Actor = SYSTEM): Promise<boolean> {
+    const ok = this.ctx.storage.transactionSync(() => {
       if (!initAccess(this.sql, m, collaborators)) return false;
       this.setMeta("name", handle);
       this.setMeta("key", storageKey(m.id));
+      const full_name = `${m.owner}/${m.name}`;
+      setRepoIdentity(this.sql, { full_name, id: m.id, visibility: m.visibility });
+      // Owners who are accounts (not organizations) administer their repositories.
+      const owner = m.ownerType === "Organization" ? [] : [{ login: m.owner, role: "admin", refs: null }];
+      this.emit({ ...by, repo: handle }, "repository", {
+        repository: { id: m.id, name: m.name, full_name, owner: { login: m.owner, type: m.ownerType }, private: m.visibility === "private", visibility: m.visibility },
+        collaborators: [...owner, ...collaborators.map((c) => ({ login: c.login, role: c.role, refs: c.refs }))],
+      }, Date.now(), { action: "created" });
       return true;
     });
+    if (ok) await this.flush();
+    return ok;
   }
 
   /** The access table as `login` needs it for can() (null: no such repository). */
@@ -296,24 +313,54 @@ export class Repo extends DurableObject<Env> {
     return accessInfo(this.sql);
   }
 
-  setCollaborator(c: Collaborator): Role | null {
-    return setCollaborator(this.sql, c);
+  // Each access change appends its event (MODEL.md §5) in the same transaction, then flushes.
+
+  /** An access change and its event, in one transaction; then the outbox. */
+  private async accessChange<T>(by: Actor, fn: () => T, ev: (out: T) => { type: string; action: string; payload: Record<string, unknown> } | null): Promise<T> {
+    const out = this.ctx.storage.transactionSync(() => {
+      const out = fn();
+      const e = ev(out);
+      if (e) this.emit({ ...by, repo: this.meta("name") ?? by.repo }, e.type, e.payload, Date.now(), { action: e.action || null });
+      return out;
+    });
+    await this.flush();
+    return out;
   }
 
-  removeCollaborator(login: string): Role | null {
-    return removeCollaborator(this.sql, login);
+  setCollaborator(c: Collaborator, by: Actor = SYSTEM): Promise<Role | null> {
+    return this.accessChange(by, () => setCollaborator(this.sql, c), (prev) => ({
+      type: "member",
+      action: prev ? "edited" : "added",
+      payload: { member: { login: c.login, type: c.type }, role: c.role, refs: c.refs, changes: { permission: { from: prev, to: c.role } } },
+    }));
   }
 
-  setTeamGrant(slug: string, role: Role | null): void {
-    setTeamGrant(this.sql, slug, role);
+  removeCollaborator(login: string, by: Actor = SYSTEM): Promise<Role | null> {
+    return this.accessChange(by, () => removeCollaborator(this.sql, login), (prev) =>
+      prev ? { type: "member", action: "removed", payload: { member: { login }, role: null, refs: null } } : null,
+    );
   }
 
-  setProtected(patterns: string[]): void {
-    setProtected(this.sql, patterns);
+  setTeamGrant(slug: string, role: Role | null, by: Actor = SYSTEM): Promise<void> {
+    return this.accessChange(by, () => setTeamGrant(this.sql, slug, role), () =>
+      role ? { type: "team_add", action: "", payload: { team: { slug, permission: role } } } : { type: "team", action: "removed_from_repository", payload: { team: { slug } } },
+    );
   }
 
-  setVisibility(v: "private" | "public"): void {
-    setVisibility(this.sql, v);
+  setProtected(patterns: string[], by: Actor = SYSTEM): Promise<void> {
+    return this.accessChange(by, () => setProtected(this.sql, patterns), () => ({
+      type: "branch_protection_rule",
+      action: patterns.length ? "edited" : "deleted",
+      payload: { rule: { patterns } },
+    }));
+  }
+
+  setVisibility(v: "private" | "public", by: Actor = SYSTEM): Promise<void> {
+    return this.accessChange(by, () => {
+      setVisibility(this.sql, v);
+      const id = repoIdentity(this.sql);
+      if (id) setRepoIdentity(this.sql, { ...id, visibility: v });
+    }, () => ({ type: "repository", action: v === "public" ? "publicized" : "privatized", payload: { repository: { visibility: v, private: v === "private" } } }));
   }
 
   /** The acceptance log, or null if the repository doesn't exist. */
@@ -331,42 +378,57 @@ export class Repo extends DurableObject<Env> {
     this.sql.exec("INSERT OR REPLACE INTO meta VALUES (?, ?)", k, v);
   }
 
-  private emit(a: Actor, type: string, data: Record<string, unknown>, at = Date.now()): void {
-    if (a.repo) this.setMeta("name", a.repo);
-    this.sql.exec("INSERT INTO events (type, agent, kind, at, data) VALUES (?, ?, ?, ?, ?)", type, a.name, a.kind, at, JSON.stringify(data));
+  /** Append an event (inside the caller's transaction), attributed to `a`. */
+  private emit(a: Actor, type: string, payload: Record<string, unknown>, at = Date.now(), extra: Partial<NewEvent> = {}): void {
+    if (a.repo && !repoIdentity(this.sql)) setRepoIdentity(this.sql, { full_name: a.repo.includes("/") ? a.repo : `acceptance/${a.repo}` });
+    // The issue and pull request stores put GitHub's `action` and our `notify` in the data;
+    // the envelope carries both (MODEL.md §5). Our legacy `review.*` types keep theirs in data.
+    let { action, notify, ...rest } = payload as Record<string, unknown> & { action?: unknown; notify?: NotifySpec };
+    if (type.includes(".") || typeof action !== "string") {
+      rest = typeof action === "undefined" ? rest : { ...rest, action };
+      action = undefined;
+    }
+    if (notify) {
+      const repo = this.meta("name") ?? a.repo;
+      const kind = notify.subject.type === "PullRequest" ? "pulls" : "issues";
+      notify = { ...notify, subject: { ...notify.subject, url: notify.subject.url ?? `/api/v3/repos/${repo}/${kind}/${notify.subject.number}` } };
+    }
+    emit(this.sql, { type, action: (action as string | undefined) ?? null, actor: actorOf(a.name, a.kind), payload: rest, at, ...(notify ? { notify } : {}), ...extra });
   }
 
-  /** Write unsent events, the summary and dirty reviews to the Registry index, in one call. */
-  private async flush(): Promise<void> {
-    const repo = this.meta("name");
-    if (!repo) return;
-    const sent = Number(this.meta("index_sent") ?? 0);
-    const rows = this.sql
-      .exec<{ seq: number; type: string; agent: string; kind: Kind; at: number; data: string }>(
-        "SELECT seq, type, agent, kind, at, data FROM events WHERE seq > ? ORDER BY seq LIMIT 500",
-        sent,
-      )
-      .toArray();
+
+  /** Queue unsent events and the index state: one sendBatch (src/events/emit.ts). */
+  private flush(): Promise<void> {
+    return this.outbox.flush();
+  }
+
+  /** The summary and changed reviews the index needs, and how to clear what was sent. */
+  private indexState() {
     pulls.refreshWaiting(this.sql);
-    const dirty = this.sql.exec<{ id: number; dirty: number }>("SELECT id, dirty FROM reviews WHERE dirty > 0 ORDER BY id LIMIT 100").toArray();
-    const reviews = dirty.map((d) => this.indexed(d.id)!);
-    try {
-      await registry(this.env).index(repo, {
-        events: rows.map((r) => ({ repoSeq: r.seq, type: r.type, agent: r.agent, kind: r.kind, at: r.at, data: JSON.parse(r.data) })),
-        summary: this.summary(),
-        reviews,
-      });
-      if (rows.length) {
-        const last = rows[rows.length - 1].seq;
-        if (last > Number(this.meta("index_sent") ?? 0)) this.setMeta("index_sent", String(last));
-      }
-      // Only clear what we sent, and only if it hasn't changed since.
-      for (const d of dirty) this.sql.exec("UPDATE reviews SET dirty = 0 WHERE id = ? AND dirty = ?", d.id, d.dirty);
-      if (rows.length === 500 || dirty.length === 100) await this.ctx.storage.setAlarm(Date.now());
-    } catch (e) {
-      console.error(`index write failed: ${(e as Error).message}`);
-      await this.ctx.storage.setAlarm(Date.now() + 2000);
+    const dirty = this.sql.exec<{ id: number; dirty: number }>("SELECT id, dirty FROM reviews WHERE dirty > 0 ORDER BY id LIMIT 50").toArray();
+    const reviews: StateMessage["reviews"] = [];
+    for (const d of dirty) {
+      const r = this.indexed(d.id);
+      if (!r) continue;
+      // The index lists reviews; their full description is on the review itself.
+      const data = { ...r, description: r.description.length > 2000 ? r.description.slice(0, 2000) + "…" : r.description };
+      reviews.push({ id: r.id, kind: "review", state: r.state, updated_at: r.updatedAt, data });
     }
+    return {
+      summary: this.summary(),
+      reviews,
+      clear: (sent: number[]) => {
+        const ids = new Set(sent);
+        // Only clear what was sent, and only if it hasn't changed since.
+        for (const d of dirty) if (ids.has(d.id)) this.sql.exec("UPDATE reviews SET dirty = 0 WHERE id = ? AND dirty = ?", d.id, d.dirty);
+        return this.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM reviews WHERE dirty > 0").one().n > 0;
+      },
+    };
+  }
+
+  /** One event, payload untruncated: consumers re-fetch payloads the queue message left out. */
+  event(seq: number): RepoEvent | null {
+    return storedEvent(this.sql, seq);
   }
 
   /** A review as the Registry indexes it. */
@@ -403,12 +465,17 @@ export class Repo extends DurableObject<Env> {
     if (!r || r.head !== c.head || this.cur(r.target) !== c.tip) return;
     const raw = JSON.stringify(c);
     const n = this.sql.exec("UPDATE reviews SET checked = ?, dirty = dirty + 1 WHERE id = ? AND (checked IS NULL OR checked != ?)", raw, id, raw).rowsWritten;
-    if (n) await this.flush();
+    if (n) {
+      touchState(this.sql);
+      await this.flush();
+    }
   }
 
   /** CI's state (runs, jobs, checks, statuses, secrets): one delegating method into ci/store.ts. */
   async ci(op: string, args: Record<string, unknown>): Promise<unknown> {
-    return ciOp(this.ctx.storage, this.env, op, args);
+    const out = await ciOp(this.ctx.storage, this.env, op, args);
+    await this.flush();
+    return out;
   }
 
   async alarm(): Promise<void> {
@@ -479,18 +546,6 @@ export class Repo extends DurableObject<Env> {
     }
     const next = this.sql.exec<{ at: number }>("SELECT min(at) AS at FROM pack_garbage").toArray()[0]?.at;
     if (next != null && (await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(next + PACK_GRACE_MS);
-  }
-
-  /** This repository's own event log (the Registry index merges these across repositories). */
-  events(after: number, limit: number): FeedEvent[] {
-    return this.sql
-      .exec<{ seq: number; type: string; agent: string; kind: Kind; at: number; data: string }>(
-        "SELECT seq, type, agent, kind, at, data FROM events WHERE seq > ? ORDER BY seq LIMIT ?",
-        after,
-        limit,
-      )
-      .toArray()
-      .map((r) => ({ repoSeq: r.seq, type: r.type, agent: r.agent, kind: r.kind, at: r.at, data: JSON.parse(r.data) }));
   }
 
   // ---- refs and packs ----
@@ -573,11 +628,48 @@ export class Repo extends DurableObject<Env> {
       a.kind,
       reason,
     );
-    this.emit(a, "ref.updated", { ref: u.ref, old: u.old, new: u.new, reason }, now);
+    this.emitRefUpdate(a, u, reason, now);
     // Their mergeability was computed against the old tip.
     this.sql.exec("UPDATE reviews SET dirty = dirty + 1 WHERE target = ? AND state != 'merged'", u.ref);
     // Pull requests opened from this branch follow it.
     pulls.trackBranch(this.db, a, u.ref, u.new, now);
+  }
+
+
+  /**
+   * GitHub's events for a ref update: `push` always (with our `reason`: push, merge or review),
+   * and `create` / `delete` for branches and tags.
+   */
+  private emitRefUpdate(a: Actor, u: Update, reason: Reason, at: number): void {
+    const created = u.old === ZERO_ID;
+    const deleted = u.new === ZERO_ID;
+    this.emit(
+      a,
+      "push",
+      {
+        ref: u.ref,
+        before: u.old,
+        after: u.new,
+        created,
+        deleted,
+        forced: null,
+        base_ref: null,
+        compare: "",
+        commits: [],
+        head_commit: deleted ? null : { id: u.new },
+        pusher: { name: a.name, email: null },
+        reason,
+        // Ours: the repository's default branch after this update (search indexes only it).
+        default_branch: this.state().head?.replace(/^refs\/heads\//, "") ?? null,
+      },
+      at,
+    );
+    const m = /^refs\/(heads|tags)\/(.+)$/.exec(u.ref);
+    if (!m || (!created && !deleted)) return;
+    const ref_type = m[1] === "heads" ? "branch" : "tag";
+    const payload: Record<string, unknown> = { ref: m[2], ref_type, pusher_type: "user" };
+    if (created) Object.assign(payload, { master_branch: (this.state().head ?? "refs/heads/main").replace(/^refs\/heads\//, ""), description: null });
+    this.emit(a, created ? "create" : "delete", payload, at);
   }
 
   /**
@@ -1023,6 +1115,76 @@ export class Repo extends DurableObject<Env> {
     });
     await deletePacks(this.env, free);
   }
+
+  // ---- webhooks (src/hooks/store.ts; the REST shapes are in src/hooks/api.ts) ----
+
+  listHooks(): hooks.HookRow[] {
+    return hooks.listHooks(this.sql);
+  }
+
+  getHook(id: number): hooks.HookRow | null {
+    return hooks.getHook(this.sql, id);
+  }
+
+  createHook(repo: string, h: Parameters<typeof hooks.createHook>[1]): hooks.HookRow | { error: string } {
+    if (!repoIdentity(this.sql)) setRepoIdentity(this.sql, { full_name: repo.includes("/") ? repo : `acceptance/${repo}` });
+    return hooks.createHook(this.sql, h);
+  }
+
+  updateHook(id: number, u: Parameters<typeof hooks.updateHook>[2]): hooks.HookRow | null {
+    return hooks.updateHook(this.sql, id, u);
+  }
+
+  deleteHook(id: number): boolean {
+    return hooks.deleteHook(this.sql, id);
+  }
+
+  hookDeliveries(id: number, perPage: number, before: number | null): hooks.DeliveryRow[] {
+    return hooks.deliveries(this.sql, id, perPage, before);
+  }
+
+  hookDelivery(id: number, delivery: number): hooks.DeliveryRow | null {
+    return hooks.getDelivery(this.sql, id, delivery);
+  }
+
+  /** For the `hooks` consumer: the hooks each event goes to, by seq. */
+  hookTargets(evs: { seq: number; type: string }[]): Record<number, number[]> {
+    const out: Record<number, number[]> = {};
+    for (const e of evs.slice(0, 100)) out[e.seq] = hooks.hooksFor(this.sql, e.type);
+    return out;
+  }
+
+  /** For the delivery consumer: the request to send, or null if the hook is gone or inactive. */
+  prepareDelivery(m: hooks.DeliveryMessage): PreparedDelivery | null {
+    const h = hooks.getHook(this.sql, m.hook);
+    if (!h || (!h.active && m.event !== "ping")) return null;
+    const repo = repoIdentity(this.sql);
+    if (!repo) return null;
+    const origin = (this.env.PUBLIC_ORIGIN ?? "").replace(/\/+$/, "");
+    let body: string;
+    if (m.redeliver) {
+      const d = hooks.getDelivery(this.sql, m.hook, m.redeliver);
+      if (!d) return null;
+      body = d.request.payload;
+    } else if (m.event === "ping") {
+      const [owner, name] = repo.full_name.includes("/") ? repo.full_name.split("/", 2) : ["acceptance", repo.full_name];
+      body = JSON.stringify({
+        zen: "Keep it logically awesome.",
+        hook_id: h.id,
+        hook: { type: "Repository", id: h.id, name: h.name, active: h.active, events: h.events, config: { ...h.config, secret: h.config.secret ? "********" : undefined } },
+        repository: hooks.repositoryObject(repo.id, owner, name, repo.visibility, origin),
+      });
+    } else {
+      const ev = m.seq === null ? null : storedEvent(this.sql, m.seq);
+      if (!ev) return null;
+      body = JSON.stringify(hooks.deliveryBody(ev, origin));
+    }
+    return { url: h.config.url, contentType: h.config.content_type, secret: h.config.secret, body, hookId: h.id, repoId: repo.id };
+  }
+
+  recordDelivery(d: Omit<hooks.DeliveryRow, "id">): number {
+    return hooks.recordDelivery(this.sql, d);
+  }
 }
 
 export type CollabOp =
@@ -1096,4 +1258,5 @@ function collabOp(db: pulls.PullDb, a: Actor, o: CollabOp, now: number): unknown
     case "reviewers":
       return pulls.requestReviewers(db, a, o.n, o.who, o.remove, now);
   }
+
 }
