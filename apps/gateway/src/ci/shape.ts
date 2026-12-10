@@ -309,6 +309,7 @@ export function checkSuite(b: Base, s: SuiteRow) {
     runs_rerequestable: isRun,
     latest_check_runs_count: s.checks,
     check_runs_url: `${b.api}/check-suites/${s.id}/check-runs`,
+    repository: repository(b),
     // Ours: the workflow run this suite is, if any.
     workflow_run_id: s.run_id,
   };
