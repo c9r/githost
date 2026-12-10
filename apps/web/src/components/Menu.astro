@@ -1,0 +1,40 @@
+---
+/**
+ * A dropdown menu on a native <details>: opens with Enter or Space on its toggle, items are
+ * reached with Tab, Escape closes and returns focus (Layout's script), and it all works without
+ * JavaScript. Put links in a `<ul class="menu-list">`, buttons as `.menu-item`, and an optional
+ * `.menu-head` / `.menu-note`.
+ *
+ * @example
+ * <Menu label="Create new…" icon="plus" caret>
+ *   <ul class="menu-list"><li><a href="/new"><Icon name="repo" />New repository</a></li></ul>
+ * </Menu>
+ */
+import type { IconName } from "./icons";
+import Icon from "./Icon.astro";
+interface Props {
+  /** The toggle's accessible name (and its visible text unless `icon` or a `summary` slot is given). */
+  label: string;
+  /** Show only this icon on the toggle (label becomes its accessible name). */
+  icon?: IconName;
+  /** Show a ▾ after the toggle's content. */
+  caret?: boolean;
+  /** Which edge of the toggle the panel lines up with. Default "start". */
+  align?: "start" | "end";
+  /** Toggle style: an icon button by default when `icon` or a summary slot is used, else a button. */
+  summaryClass?: string;
+  class?: string;
+}
+const { label, icon, caret = false, align = "start", summaryClass, class: cls } = Astro.props;
+const custom = Astro.slots.has("summary");
+const iconOnly = !!icon || custom;
+---
+<details class:list={["menu", cls]} data-menu>
+  <summary class:list={[summaryClass ?? (iconOnly ? "icon-btn" : "btn"), { "has-caret": caret }]} {...(iconOnly ? { "aria-label": label } : {})}>
+    {custom ? <slot name="summary" /> : icon ? <Icon name={icon} /> : label}
+    {caret && <Icon name="triangle-down" class="caret" />}
+  </summary>
+  <div class:list={["menu-panel", `align-${align}`]}>
+    <slot />
+  </div>
+</details>

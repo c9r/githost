@@ -62,15 +62,83 @@ export function cloneUrl(url: string, origin: string): string {
   }
 }
 
-export const repoPath = (repo: string) => `/r/${encodeURIComponent(repo)}`;
-export const agentPath = (name: string) => `/agents/${encodeURIComponent(name)}`;
+// ---- URLs. Every link in the UI is built here, so moving to GitHub's scheme is one change.
+// Today's routes are what these return; the target scheme (docs/UI.md, "URLs") is in each
+// comment. `repo` is the repository's full name as the API gives it: `name` today,
+// `owner/name` once platform's namespaces land.
+
+const seg = (s: string) => encodeURIComponent(s);
+/** Encode each path segment of an `owner/name`, keeping the slash between them. */
+const repoSeg = (repo: string) => repo.split("/").map(seg).join("/");
+
+/** Target: `/` (the dashboard). */
+export const dashboardPath = () => "/";
+/** Target: `/<owner>/<repo>`. */
+export const repoPath = (repo: string) => `/r/${repoSeg(repo)}`;
+/** Target: `/<login>` (users, agents and orgs share one namespace). */
+export const profilePath = (login: string) => `/agents/${seg(login)}`;
+/** An agent's or person's page: the same as their profile. */
+export const agentPath = profilePath;
+/** Target: `/<org>`. */
+export const orgPath = (org: string) => `/${seg(org)}`;
+/** Target: `/orgs/<org>/teams[/<slug>]`. */
+export const teamPath = (org: string, slug?: string) => `/orgs/${seg(org)}/teams${slug ? `/${seg(slug)}` : ""}`;
+/** Target: `/orgs/<org>/people`. */
+export const orgPeoplePath = (org: string) => `/orgs/${seg(org)}/people`;
+/** The signed-in person's settings: `/settings[/profile|tokens|agents]`. */
+export const settingsPath = (section?: "profile" | "tokens" | "agents") => `/settings${section ? `/${section}` : ""}`;
+/** The notifications inbox (platform). */
+export const notificationsPath = () => "/notifications";
+/** Search (search stream); `q` is the query. */
+export function searchPath(q?: string, type?: string): string {
+  const p = new URLSearchParams();
+  if (q) p.set("q", q);
+  if (type) p.set("type", type);
+  const s = p.toString();
+  return `/search${s ? `?${s}` : ""}`;
+}
+/** Target: your repositories (GitHub: `/<login>?tab=repositories`). */
+export const reposPath = () => "/repos";
+/** Target: `/pulls` (pull requests across repositories). Today: reviews. */
+export const pullsPath = (state?: string) => `/reviews${state ? `?state=${seg(state)}` : ""}`;
+/** Agents and people who share a repository with you. */
+export const agentsPath = () => "/agents";
+/** The live activity feed. */
+export const activityPath = () => "/activity";
+
+/** Target: `/<owner>/<repo>/commit/<sha>`. */
 export const commitPath = (repo: string, oid: string) => `${repoPath(repo)}/commit/${oid}`;
-export const reviewPath = (repo: string, id: string | number) => `${repoPath(repo)}/reviews/${encodeURIComponent(String(id))}`;
+/** Target: `/<owner>/<repo>/commits/<ref>`. */
+export function commitsPath(repo: string, q: { ref?: string | null; after?: string | null } = {}): string {
+  const p = new URLSearchParams();
+  if (q.ref) p.set("ref", q.ref);
+  if (q.after) p.set("after", q.after);
+  const s = p.toString();
+  return `${repoPath(repo)}/commits${s ? `?${s}` : ""}`;
+}
+/** Today's ref log, an addition of ours (target: `/<owner>/<repo>/activity`). */
+export const repoLogPath = (repo: string, before?: number) => `${repoPath(repo)}/log${before ? `?before=${before}` : ""}`;
+/** Target: `/<owner>/<repo>/pulls`. Today: reviews. */
+export const repoPullsPath = (repo: string, state?: string) => `${repoPath(repo)}/reviews${state ? `?state=${seg(state)}` : ""}`;
+/** Target: `/<owner>/<repo>/pull/<n>`. Today: a review. */
+export const pullPath = (repo: string, id: string | number) => `${repoPath(repo)}/reviews/${seg(String(id))}`;
+/** Today's name for a pull request page. */
+export const reviewPath = pullPath;
+/** Target: `/<owner>/<repo>/issues` (collab). */
+export const repoIssuesPath = (repo: string) => `${repoPath(repo)}/issues`;
+/** Target: `/<owner>/<repo>/issues/<n>` (collab). */
+export const issuePath = (repo: string, n: string | number) => `${repoIssuesPath(repo)}/${seg(String(n))}`;
+/** Target: `/<owner>/<repo>/actions` (ci). */
+export const repoActionsPath = (repo: string) => `${repoPath(repo)}/actions`;
+/** Target: `/<owner>/<repo>/settings`. */
+export const repoSettingsPath = (repo: string) => `${repoPath(repo)}/settings`;
+/** Target: `/<owner>/<repo>/tree/<ref>/<path>`. */
 export function treePath(repo: string, ref: string, path = ""): string {
   const q = new URLSearchParams({ ref });
   if (path) q.set("path", path);
   return `${repoPath(repo)}/tree?${q}`;
 }
+/** Target: `/<owner>/<repo>/blob/<ref>/<path>`. */
 export function blobPath(repo: string, ref: string, path: string): string {
   return `${repoPath(repo)}/blob?${new URLSearchParams({ ref, path })}`;
 }

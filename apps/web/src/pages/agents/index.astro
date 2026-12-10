@@ -1,5 +1,6 @@
 ---
 import Badge from "../../components/Badge.astro";
+import Label from "../../components/Label.astro";
 import Who from "../../components/Who.astro";
 import Layout from "../../layouts/Layout.astro";
 import { repoPath } from "../../lib/format";
@@ -25,7 +26,7 @@ const groups = [
               <tbody>
                 {g.list.map((p) => (
                   <tr>
-                    <th scope="row"><Who name={p.name} kind={p.kind} />{p.revoked && <> <Badge value="rejected" label="revoked" /></>}{p.admin && <> <span class="kind">admin</span></>}</th>
+                    <th scope="row"><Who name={p.name} kind={p.kind} />{p.revoked && <> <Label variant="danger" size="sm">revoked</Label></>}{p.admin && <> <span class="kind">admin</span></>}</th>
                     <td><ul class="inline">{p.repos.map((r) => <li><a href={repoPath(r.name)}>{r.name}</a> <Badge value={r.role} plain /></li>)}</ul></td>
                   </tr>
                 ))}

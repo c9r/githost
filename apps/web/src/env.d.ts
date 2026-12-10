@@ -13,5 +13,7 @@ declare namespace App {
     session: string | null;
     me: import("./lib/api").Me | null;
     api: import("./lib/api").Api;
+    /** Unread notifications for the header's dot; null when unknown (platform's count isn't there). */
+    unread: number | null;
   }
 }

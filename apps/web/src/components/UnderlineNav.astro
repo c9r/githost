@@ -1,0 +1,40 @@
+---
+/**
+ * Tabs that navigate between pages: the repository tabs, a profile's sections. The current one
+ * is underlined and aria-current="page". On narrow screens the row scrolls sideways rather than
+ * wrapping or clipping. (Tabs that switch content in place are not used: every view has a URL.)
+ *
+ * @example <UnderlineNav label="Repository" items={[{ label: "Code", href: "/r/atlas", icon: "code", current: true }]} />
+ */
+import type { IconName } from "./icons";
+import Counter from "./Counter.astro";
+import Icon from "./Icon.astro";
+export interface UnderlineItem {
+  label: string;
+  href: string;
+  icon?: IconName;
+  count?: number | null;
+  /** Screen-reader words after the count ("open"). */
+  countLabel?: string;
+  current?: boolean;
+}
+interface Props {
+  /** The navigation landmark's name. */
+  label: string;
+  items: UnderlineItem[];
+  class?: string;
+}
+const { label, items, class: cls } = Astro.props;
+---
+<nav class:list={["underline-nav", cls]} aria-label={label}>
+  <ul>
+    {items.map((t) => (
+      <li>
+        <a href={t.href} aria-current={t.current ? "page" : undefined}>
+          {t.icon && <Icon name={t.icon} />}<span class="underline-nav-label" data-text={t.label}>{t.label}</span>
+          {t.count != null && t.count > 0 && <Counter n={t.count} srLabel={t.countLabel} />}
+        </a>
+      </li>
+    ))}
+  </ul>
+</nav>

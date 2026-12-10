@@ -125,7 +125,7 @@ const mergeLine = r.state === "merged" ? null
   : { clean: "merges cleanly", "fast-forward": "fast-forwards", conflict: "conflicts", unknown: "not yet checked" }[r.mergeable];
 const who = r.author;
 ---
-<Layout title={`${r.title} · review #${r.id}`} section="reviews" crumbs={[{ label: "Repositories", href: "/repos" }, { label: name, href: repoPath(name) }, { label: "Reviews", href: `${repoPath(name)}/reviews` }, { label: `#${r.id}` }]}>
+<Layout title={`${r.title} · review #${r.id}`} repo={{ name, tab: "pulls" }}>
   <div class="stack-lg">
     <header class="stack">
       <div class="row"><h1>{r.title}</h1><span class="muted">#{r.id}</span></div>

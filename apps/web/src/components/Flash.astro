@@ -1,0 +1,29 @@
+---
+/**
+ * A message about the page or what just happened: `success` and `danger` for the outcome of a
+ * form post (with `focus`, keyboard and screen reader users land on it after the redirect),
+ * `attention` for a warning, `default` for information. The word in `title` ("Done.",
+ * "Not done.") carries the meaning; colour only repeats it.
+ *
+ * @example <Flash variant="success" title="Done." focus>Merged into main as b10c4fb2.</Flash>
+ */
+import type { IconName } from "./icons";
+import Icon from "./Icon.astro";
+interface Props {
+  variant?: "default" | "success" | "danger" | "attention";
+  title?: string;
+  /** Focus it on load (the outcome of a form post). */
+  focus?: boolean;
+  /** role="alert" for danger, role="status" otherwise; `false` for none (static notes). */
+  live?: boolean;
+  class?: string;
+}
+const { variant = "default", title, focus = false, live = focus, class: cls } = Astro.props;
+const icon: Record<string, IconName> = { default: "info", success: "check-circle", danger: "alert", attention: "alert" };
+const role = live ? (variant === "danger" ? "alert" : "status") : undefined;
+---
+<div class:list={["flash", `flash-${variant === "default" ? "accent" : variant}`, cls]} role={role} {...(focus ? { tabindex: "-1", "data-focus-on-load": "" } : {})}>
+  <Icon name={icon[variant]} />
+  <div class="flash-body">{title && <strong>{title}</strong>} <slot /></div>
+  {Astro.slots.has("actions") && <div class="flash-actions"><slot name="actions" /></div>}
+</div>

@@ -1,0 +1,884 @@
+/* Components: one block per component in components/, named as in docs/UI.md. Some blocks also
+   style the class names pages used before the component existed (.notice, .empty, .count,
+   .panel), so pages move over without breaking. */
+
+/* ---- Button. Variants: default (secondary), primary, danger, outline-danger, invisible, link.
+   Sizes: sm 28px, md 32px (default), lg 40px. */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-height: var(--control-md);
+  padding: 0 var(--space-3);
+  font: inherit;
+  font-size: var(--text-sm);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-tight);
+  white-space: nowrap;
+  color: var(--fg-default);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-sm);
+  cursor: pointer;
+  text-decoration: none;
+}
+.btn:hover {
+  background: var(--bg-hover);
+  text-decoration: none;
+}
+.btn .octicon {
+  color: var(--fg-muted);
+  flex-shrink: 0;
+}
+.btn-sm {
+  min-height: var(--control-sm);
+  padding: 0 var(--space-2);
+  font-size: var(--text-xs);
+}
+.btn-lg {
+  min-height: var(--control-lg);
+  padding: 0 var(--space-4);
+  font-size: var(--text-md);
+}
+.btn.btn-block,
+.btn.wide {
+  width: 100%;
+}
+.btn-primary,
+.btn.primary,
+.btn.merge {
+  color: var(--fg-on-emphasis);
+  background: var(--bg-success-emphasis);
+  border-color: transparent;
+  font-weight: var(--fw-semibold);
+}
+.btn-primary:hover,
+.btn.primary:hover,
+.btn.merge:hover {
+  background: var(--bg-success-emphasis-hover);
+}
+.btn-primary .octicon,
+.btn.primary .octicon,
+.btn.merge .octicon {
+  color: inherit;
+}
+.btn-danger,
+.btn.danger {
+  color: var(--fg-on-emphasis);
+  background: var(--bg-danger-emphasis);
+  border-color: transparent;
+  font-weight: var(--fw-semibold);
+}
+.btn-danger:hover,
+.btn.danger:hover {
+  background: var(--bg-danger-emphasis-hover);
+}
+.btn-danger .octicon,
+.btn.danger .octicon {
+  color: inherit;
+}
+.btn-outline-danger,
+.btn.danger-outline {
+  color: var(--fg-danger);
+}
+.btn-outline-danger:hover,
+.btn.danger-outline:hover {
+  color: var(--fg-on-emphasis);
+  background: var(--bg-danger-emphasis);
+  border-color: transparent;
+}
+.btn-outline-danger:hover .octicon,
+.btn.danger-outline:hover .octicon {
+  color: inherit;
+}
+.btn-invisible {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  color: var(--fg-accent);
+}
+.btn-invisible:hover {
+  background: var(--bg-hover);
+}
+.btn-link,
+.btn.link {
+  min-height: 24px;
+  padding: 0 var(--space-1);
+  background: none;
+  border: 0;
+  box-shadow: none;
+  color: var(--fg-accent);
+  font-weight: var(--fw-normal);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+}
+.btn-link:hover,
+.btn.link:hover {
+  background: none;
+}
+.btn[disabled],
+.btn[aria-disabled="true"] {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+.btn .counter {
+  margin-left: 0;
+}
+.btn-group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+/* ---- Label (facts) and StateLabel (states, always with an icon). */
+.label,
+.state {
+  --c: var(--fg-muted);
+  --b: var(--border-default);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  max-width: 100%;
+  padding: 0 var(--space-2);
+  min-height: 1.25rem;
+  border: 1px solid var(--b);
+  border-radius: var(--radius-full);
+  color: var(--c);
+  font-size: var(--text-xs);
+  font-weight: var(--fw-medium);
+  line-height: 1.125rem;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+.label-sm {
+  min-height: 1.125rem;
+  line-height: 1rem;
+  padding: 0 0.375rem;
+}
+.label-accent {
+  --c: var(--fg-accent);
+  --b: color-mix(in oklab, var(--fg-accent) 50%, transparent);
+}
+.label-success {
+  --c: var(--fg-success);
+  --b: color-mix(in oklab, var(--fg-success) 50%, transparent);
+}
+.label-danger {
+  --c: var(--fg-danger);
+  --b: color-mix(in oklab, var(--fg-danger) 50%, transparent);
+}
+.label-done {
+  --c: var(--fg-done);
+  --b: color-mix(in oklab, var(--fg-done) 50%, transparent);
+}
+.label-attention {
+  --c: var(--fg-attention);
+  --b: color-mix(in oklab, var(--fg-attention) 50%, transparent);
+}
+/* States fill in: the strongest thing in a row after its title. */
+.state {
+  min-height: var(--control-md);
+  padding: 0 var(--space-3);
+  font-size: var(--text-sm);
+  font-weight: var(--fw-medium);
+  border-color: transparent;
+  color: var(--fg-on-emphasis);
+  background: var(--bg-neutral);
+}
+.state.label-default {
+  color: var(--fg-default);
+}
+.state.label-accent {
+  background: var(--bg-accent-emphasis);
+}
+.state.label-success {
+  background: var(--bg-success-emphasis);
+}
+.state.label-danger {
+  background: var(--bg-danger-emphasis);
+}
+.state.label-done {
+  background: var(--bg-done-emphasis);
+}
+.state.label-attention {
+  color: var(--fg-attention);
+  background: var(--bg-attention-subtle);
+  border-color: color-mix(in oklab, var(--fg-attention) 50%, transparent);
+}
+/* Small states (in tables and lists) are tinted, not solid, so a column of them stays calm. */
+.state.state-sm {
+  min-height: 1.25rem;
+  padding: 0 var(--space-2);
+  font-size: var(--text-xs);
+  line-height: 1.125rem;
+  color: var(--c);
+  border-color: var(--b);
+}
+.state-sm.label-accent {
+  background: var(--bg-accent-subtle);
+}
+.state-sm.label-success {
+  background: var(--bg-success-subtle);
+}
+.state-sm.label-danger {
+  background: var(--bg-danger-subtle);
+}
+.state-sm.label-done {
+  background: var(--bg-done-subtle);
+}
+.state-sm.label-attention {
+  background: var(--bg-attention-subtle);
+}
+.state-sm.label-default {
+  background: transparent;
+}
+.state .octicon {
+  flex-shrink: 0;
+}
+
+/* The kind of an identity, written after its name ("agent", "human"). */
+.kind {
+  font-size: var(--text-xs);
+  line-height: 1.125rem;
+  font-weight: var(--fw-medium);
+  color: var(--fg-muted);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm);
+  padding: 0 var(--space-1);
+  white-space: nowrap;
+}
+
+/* ---- Counter */
+.counter,
+.count {
+  display: inline-block;
+  min-width: 1.25rem;
+  padding: 0 0.375rem;
+  margin-left: var(--space-1);
+  border-radius: var(--radius-full);
+  background: var(--bg-neutral);
+  color: var(--fg-default);
+  font-size: var(--text-xs);
+  font-weight: var(--fw-medium);
+  line-height: 1.125rem;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  vertical-align: 0.1em;
+}
+h2 .count,
+h2 .counter {
+  vertical-align: 0.2em;
+}
+.counter-primary {
+  background: var(--bg-accent-emphasis);
+  color: var(--fg-on-emphasis);
+}
+
+/* ---- UnderlineNav (tabs between pages) */
+.underline-nav {
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.underline-nav ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  gap: var(--space-2);
+}
+.underline-nav a {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 3rem;
+  padding: 0 var(--space-2);
+  color: var(--fg-default);
+  white-space: nowrap;
+}
+.underline-nav a .octicon {
+  color: var(--fg-muted);
+}
+.underline-nav a::after {
+  /* The hover / current bar. */
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  border-radius: 2px;
+}
+.underline-nav a:hover {
+  text-decoration: none;
+}
+.underline-nav a:hover::after {
+  background: var(--border-default);
+}
+.underline-nav a[aria-current="page"] {
+  font-weight: var(--fw-semibold);
+}
+.underline-nav a[aria-current="page"]::after {
+  background: var(--border-current);
+}
+.underline-nav a[aria-current="page"] .octicon {
+  color: var(--fg-default);
+}
+.underline-nav a .counter {
+  margin-left: 0;
+}
+.underline-nav a:focus-visible {
+  outline-offset: -2px;
+}
+/* Reserve the bold width so the row doesn't shift when the current tab changes. */
+.underline-nav-label {
+  display: inline-grid;
+}
+.underline-nav-label::after {
+  content: attr(data-text);
+  font-weight: var(--fw-semibold);
+  height: 0;
+  visibility: hidden;
+  overflow: hidden;
+}
+
+/* ---- SubNav (segmented links between views) */
+.subnav ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: inline-flex;
+  flex-wrap: wrap;
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+.subnav li + li {
+  border-left: 1px solid var(--border-control);
+}
+.subnav a {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--control-md);
+  padding: 0 var(--space-3);
+  color: var(--fg-default);
+  font-weight: var(--fw-medium);
+  white-space: nowrap;
+}
+.subnav a .octicon {
+  color: var(--fg-muted);
+}
+.subnav a:hover {
+  background: var(--bg-hover);
+  text-decoration: none;
+}
+.subnav a:focus-visible {
+  outline-offset: -2px;
+}
+.subnav a[aria-current="page"] {
+  background: var(--bg-accent-emphasis);
+  color: var(--fg-on-emphasis);
+  font-weight: var(--fw-semibold);
+}
+.subnav a[aria-current="page"] .octicon {
+  color: inherit;
+}
+.subnav a[aria-current="page"] .counter {
+  background: color-mix(in oklab, var(--fg-on-emphasis) 25%, transparent);
+  color: inherit;
+}
+@media (max-width: 33.99rem) {
+  /* Phones: up to four segments share the full width, one row, without icons; more scroll
+     sideways. */
+  .subnav {
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .subnav ul {
+    flex-wrap: nowrap;
+  }
+  .subnav ul:not(:has(> li:nth-child(5))) {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+  }
+  .subnav ul:not(:has(> li:nth-child(5))) a {
+    width: 100%;
+    justify-content: center;
+    padding: 0 var(--space-1);
+  }
+  .subnav a .octicon {
+    display: none;
+  }
+}
+
+/* ---- Flash / Banner (and .notice, its earlier name) */
+.flash,
+.notice {
+  --c: var(--fg-accent);
+  --bgc: var(--bg-accent-subtle);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid color-mix(in oklab, var(--c) 45%, transparent);
+  border-radius: var(--radius-md);
+  background: var(--bgc);
+  color: var(--fg-default);
+}
+.notice.stack,
+.flash.stack {
+  display: block;
+}
+.flash > .octicon {
+  color: var(--c);
+  align-self: center;
+  flex-shrink: 0;
+}
+.flash-body {
+  flex: 1 1 16rem;
+  min-width: 0;
+}
+.flash.ok,
+.notice.ok,
+.flash-success {
+  --c: var(--fg-success);
+  --bgc: var(--bg-success-subtle);
+}
+.flash.bad,
+.notice.bad,
+.flash-danger {
+  --c: var(--fg-danger);
+  --bgc: var(--bg-danger-subtle);
+}
+.flash.warn,
+.notice.warn,
+.flash-attention {
+  --c: var(--fg-attention);
+  --bgc: var(--bg-attention-subtle);
+}
+.notice strong,
+.flash strong {
+  color: var(--c);
+}
+.flash-actions {
+  display: flex;
+  gap: var(--space-2);
+  margin-left: auto;
+}
+
+/* ---- Blankslate (and .empty) */
+.blankslate,
+.empty {
+  padding: var(--space-6) var(--space-4);
+  text-align: center;
+  color: var(--fg-muted);
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+}
+.blankslate {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+}
+.blankslate > .octicon {
+  color: var(--fg-muted);
+  margin-bottom: var(--space-1);
+}
+.blankslate-title {
+  color: var(--fg-default);
+  font-size: var(--text-lg);
+  font-weight: var(--fw-semibold);
+}
+.blankslate p {
+  max-width: 40rem;
+}
+.blankslate-action {
+  margin-top: var(--space-2);
+}
+.blankslate.bare,
+.empty.bare {
+  border: 0;
+}
+
+/* ---- Box (and .panel): a bordered container; rows divide with a hairline. */
+.box,
+.panel {
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+}
+.box-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  background: var(--bg-subtle);
+  border-bottom: 1px solid var(--border-default);
+  border-radius: var(--radius-md) var(--radius-md) 0 0;
+}
+.box-title {
+  font-size: var(--text-sm);
+  font-weight: var(--fw-semibold);
+}
+.box-body,
+.panel-pad {
+  padding: var(--space-4);
+}
+.box-rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.box-row {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border-top: 1px solid var(--border-muted);
+}
+.box-rows > .box-row:first-child {
+  border-top: 0;
+}
+.box-row:hover {
+  background: var(--bg-subtle);
+}
+.box-row-main {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.box-row-meta {
+  color: var(--fg-muted);
+  font-size: var(--text-xs);
+}
+.box-row-side {
+  flex-shrink: 0;
+  color: var(--fg-muted);
+  font-size: var(--text-xs);
+}
+.box-footer {
+  padding: var(--space-3) var(--space-4);
+  border-top: 1px solid var(--border-default);
+}
+
+/* ---- Lists (feeds) */
+.list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+}
+.list > li {
+  padding: var(--space-3) var(--space-4);
+  border-bottom: 1px solid var(--border-muted);
+}
+.list > li:last-child {
+  border-bottom: 0;
+}
+
+/* ---- DataTable */
+.table-wrap {
+  overflow-x: auto;
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+}
+table.data {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-sm);
+}
+table.data caption {
+  text-align: left;
+  padding: var(--space-3) var(--space-4);
+  font-weight: var(--fw-semibold);
+  background: var(--bg-subtle);
+  border-bottom: 1px solid var(--border-default);
+}
+table.data th,
+table.data td {
+  text-align: left;
+  padding: var(--space-2) var(--space-4);
+  border-bottom: 1px solid var(--border-muted);
+  vertical-align: middle;
+}
+table.data td:not(:first-child),
+table.data th:not(:first-child) {
+  padding-left: var(--space-2);
+}
+table.data thead th {
+  font-size: var(--text-xs);
+  font-weight: var(--fw-semibold);
+  color: var(--fg-muted);
+  background: var(--bg-subtle);
+  border-bottom-color: var(--border-default);
+  white-space: nowrap;
+}
+table.data caption + thead th {
+  background: var(--bg-canvas);
+}
+table.data tbody th {
+  font-weight: var(--fw-semibold);
+}
+table.data tbody tr:last-child > * {
+  border-bottom: 0;
+}
+table.data tbody tr:hover {
+  background: var(--bg-subtle);
+}
+table.data .num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+/* A cell that gives way: the column takes the remaining width, and what's inside truncates. */
+table.data td.wide {
+  width: 100%;
+  max-width: 0;
+}
+/* Cells that give up width first: their name or ref truncates to whatever the others leave. */
+table.data td.clip {
+  max-width: 0;
+  width: 30%;
+}
+table.data .who > a,
+table.data .ref {
+  max-width: min(16rem, 100%);
+}
+table.data td.clip .who > a,
+table.data td.clip .ref {
+  max-width: 100%;
+}
+
+/* ---- Pagination */
+.pagination,
+.pager {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-4);
+}
+.pager {
+  justify-content: flex-end;
+}
+.pagination .current {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--control-md);
+  padding: 0 var(--space-3);
+  color: var(--fg-muted);
+}
+
+/* ---- Forms */
+label {
+  font-weight: var(--fw-semibold);
+  font-size: var(--text-sm);
+}
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+.hint {
+  color: var(--fg-muted);
+  font-size: var(--text-xs);
+  font-weight: var(--fw-normal);
+}
+.input,
+input[type="text"],
+input[type="search"],
+input[type="password"],
+input[type="number"],
+input[type="url"],
+input[type="email"],
+textarea,
+select {
+  font: inherit;
+  font-size: var(--text-sm);
+  color: var(--fg-default);
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-md);
+  padding: var(--space-1) var(--space-3);
+  min-height: var(--control-md);
+  width: 100%;
+}
+input.mono {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+textarea {
+  min-height: 6rem;
+  padding-block: var(--space-2);
+  resize: vertical;
+  line-height: var(--lh-normal);
+}
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible {
+  outline: var(--focus-width) solid var(--focus-color);
+  outline-offset: -1px;
+  border-color: var(--focus-color);
+}
+input[readonly] {
+  background: var(--bg-subtle);
+}
+.input-group {
+  display: flex;
+  gap: var(--space-1);
+}
+.input-group .input {
+  flex: 1;
+  min-width: 0;
+}
+fieldset {
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+legend {
+  font-weight: var(--fw-semibold);
+  font-size: var(--text-sm);
+  padding: 0;
+  margin-bottom: var(--space-1);
+}
+.choice {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-weight: var(--fw-normal);
+  min-height: 24px;
+}
+.choice input {
+  width: 1rem;
+  height: 1rem;
+  margin: 0;
+  accent-color: var(--fg-accent);
+}
+
+/* ---- Identity (Who, IdentityMark) */
+.who {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  max-width: 100%;
+  vertical-align: bottom;
+}
+/* Long names: a linked name ends in an ellipsis where it runs out of room, in flow, so what
+   follows comes right after it; a bare one (a heading) wraps. */
+.who > span:not(.mark) {
+  overflow-wrap: anywhere;
+}
+.who > a {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--fg-default);
+  font-weight: var(--fw-semibold);
+}
+.mark {
+  --size: 20px;
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: var(--size);
+  height: var(--size);
+  border-radius: calc(var(--size) / 5);
+  font-size: calc(var(--size) * 0.5);
+  font-weight: 700;
+  line-height: 1;
+  color: #fff;
+  background: var(--mark-agent);
+  text-transform: uppercase;
+  user-select: none;
+}
+.mark.round {
+  border-radius: 50%;
+  background: var(--mark-human);
+}
+.mark.org {
+  border-radius: calc(var(--size) / 4);
+  background: var(--mark-org);
+}
+
+/* ---- Ref, Oid */
+.ref {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: 1.125rem;
+  color: var(--fg-default);
+  background: var(--bg-accent-subtle);
+  border-radius: var(--radius-md);
+  padding: 0 var(--space-1);
+  /* One line, ellipsis past the width it's given; the full ref is in its title. */
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+}
+a.ref:hover {
+  text-decoration: underline;
+}
+.oid {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+
+/* ---- Description lists of facts */
+dl.facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--space-2) var(--space-4);
+  margin: 0;
+}
+dl.facts dt {
+  color: var(--fg-muted);
+}
+dl.facts dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* ---- Live indicator */
+.dot {
+  display: inline-block;
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+  margin-right: var(--space-1);
+  background: var(--fg-muted);
+  vertical-align: 0.05em;
+}
+.dot.live {
+  background: var(--fg-success);
+}
+.dot.retrying {
+  background: var(--fg-attention);
+}
+
+/* ---- Confirm (a dialog-less confirmation: the page itself asks, at a URL) */
+.confirm {
+  border: 1px solid color-mix(in oklab, var(--fg-danger) 45%, transparent);
+  border-radius: var(--radius-md);
+  background: var(--bg-danger-subtle);
+  padding: var(--space-4);
+}
+.confirm.confirm-neutral {
+  border-color: var(--border-default);
+  background: var(--bg-subtle);
+}

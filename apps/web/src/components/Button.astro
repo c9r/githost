@@ -1,0 +1,35 @@
+---
+/**
+ * A button, or a link that looks like one (give `href`). Variants: `default` (secondary),
+ * `primary` (the one main action on a page), `danger` (destructive, after a confirmation),
+ * `outline-danger` (offers a destructive step), `invisible` (low-emphasis, in toolbars), `link`.
+ * Sizes sm 28px, md 32px, lg 40px: every one is a ≥ 24px target.
+ *
+ * @example <Button variant="primary" type="submit">Merge</Button>
+ * @example <Button href={`${here}?confirm=revoke`} icon="x-circle">Revoke access…</Button>
+ */
+import type { IconName } from "./icons";
+import Icon from "./Icon.astro";
+interface Props {
+  variant?: "default" | "primary" | "danger" | "outline-danger" | "invisible" | "link";
+  size?: "sm" | "md" | "lg";
+  href?: string;
+  type?: "button" | "submit" | "reset";
+  name?: string;
+  value?: string;
+  icon?: IconName;
+  /** Full width. */
+  block?: boolean;
+  disabled?: boolean;
+  title?: string;
+  class?: string;
+  [attr: `data-${string}` | `aria-${string}`]: string | undefined;
+}
+const { variant = "default", size = "md", href, type = "button", icon, block = false, disabled = false, class: cls, ...rest } = Astro.props;
+const classes = ["btn", variant !== "default" && `btn-${variant}`, size !== "md" && `btn-${size}`, block && "btn-block", cls];
+---
+{href && !disabled ? (
+  <a href={href} class:list={classes} {...rest}>{icon && <Icon name={icon} />}<slot /></a>
+) : (
+  <button type={type} class:list={classes} disabled={disabled} {...rest}>{icon && <Icon name={icon} />}<slot /></button>
+)}

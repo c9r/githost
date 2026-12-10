@@ -237,6 +237,8 @@ export function api(session?: string | null, budget?: Budget) {
     signIn: (name: string, token: string) => call<Session>("POST", "/session", undefined, { name, token }),
     signOut: () => call<void>("DELETE", "/session"),
     me: () => call<Me>("GET", "/me"),
+    /** Platform's unread count for the header (GET /api/v3/notifications/count). */
+    unreadCount: () => call<{ unread: number }>("GET", "/v3/notifications/count"),
 
     repos: () => call<RepoSummary[]>("GET", "/repos"),
     /** Code search (`GET /api/v3/search/code`), with text matches. */
