@@ -275,12 +275,13 @@ type Reason = "author" | "assign" | "comment" | "mention" | "review_requested" |
 /**
  * GitHub's `pull_request` payload core, for consumers that read webhook shapes (ci trigger):
  * head.ref is the tracked branch, or pull/<n>/head (refs/pull/<n>/head) for a refs/for push; base.sha is the
- * target's tip when the head last changed.
+ * target's tip when the head last changed. From a fork, head.repo names it ({full_name, fork});
+ * head.sha's objects are in this repository too (adopted), so CI can check it out here.
  */
 function pullPayload(sql: SqlStorage, n: number) {
   const r = sql
-    .exec<{ head: string; head_ref: string | null; target: string; base: string | null; state: string; merged_oid: string | null; draft: number }>(
-      "SELECT head, head_ref, target, base, state, merged_oid, draft FROM reviews WHERE id = ?",
+    .exec<{ head: string; head_ref: string | null; head_repo: string | null; target: string; base: string | null; state: string; merged_oid: string | null; draft: number }>(
+      "SELECT head, head_ref, head_repo, target, base, state, merged_oid, draft FROM reviews WHERE id = ?",
       n,
     )
     .toArray()[0];
@@ -292,7 +293,11 @@ function pullPayload(sql: SqlStorage, n: number) {
     merged: r.state === "merged",
     merge_commit_sha: r.merged_oid,
     draft: r.draft === 1,
-    head: { ref: r.head_ref ? short(r.head_ref) : `pull/${n}/head`, sha: r.head },
+    head: {
+      ref: r.head_ref ? short(r.head_ref) : `pull/${n}/head`,
+      sha: r.head,
+      ...(r.head_repo ? { repo: { full_name: r.head_repo, fork: true } } : {}),
+    },
     base: { ref: short(r.target), sha: r.base },
   };
 }

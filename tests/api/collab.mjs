@@ -613,5 +613,60 @@ export async function collab(t) {
     await ok("PATCH", `${V}/pulls/${pr.number}`, { auth: bearer(alice), body: { state: "closed" } });
   });
 
+  await check("collab: a pull request from a fork adopts its objects; a fork push re-syncs it; merge", async () => {
+    const forkName = `${R}-rf`;
+    const fork = `${rita.name}/${forkName}`;
+    const made = await call("POST", `/api/v3/repos/acceptance/${R}/forks`, { auth: bearer(rita), body: { name: forkName } });
+    eq(made.status, 202, `fork ${made.text}`);
+    const fw = join(tmp, "collab-fork");
+    await git(tmp, "clone", "-q", remote(fork, rita), fw);
+    await git(fw, "checkout", "-q", "-b", "fx");
+    writeFileSync(join(fw, "f.txt"), "from the fork\n");
+    await git(fw, "add", ".");
+    await git(fw, "commit", "-qm", "fork one");
+    const f1 = await git(fw, "rev-parse", "HEAD");
+    await git(fw, "push", "-q", remote(fork, rita), "fx");
+    // Refusals: no such fork, a fork you can't read, a branch the fork lacks.
+    eq((await call("POST", api("/pulls"), { auth: bearer(rita), body: { title: "x", head: `${rita.name}:fx`, base: "main", head_repo: `${rita.name}/no-such-${R}` } })).status, 422, "no fork");
+    eq((await call("POST", api("/pulls"), { auth: bearer(walt), body: { title: "x", head: `${rita.name}:fx`, base: "main", head_repo: fork } })).status, 422, "fork walt can't read");
+    eq((await call("POST", api("/pulls"), { auth: bearer(rita), body: { title: "x", head: `${rita.name}:nope`, base: "main", head_repo: fork } })).status, 422, "no branch");
+    const r = await call("POST", api("/pulls"), { auth: bearer(rita), body: { title: "From my fork", head: `${rita.name}:fx`, base: "main", head_repo: fork } });
+    eq([r.status, r.json.head.label, r.json.head.ref, r.json.head.sha, r.json.head.repo.full_name, r.json.head.repo.fork, r.json.base.ref], [201, `${rita.name}:fx`, "fx", f1, fork, true, "main"], `open ${r.text}`);
+    const cost = Number(r.headers.get("x-githost-subrequests"));
+    expect(cost > 0 && cost <= 16, `open from fork: ${cost} subrequests`);
+    const n = r.json.number;
+    // The base has the objects: refs/pull/<n>/head fetches from it alone, whole.
+    const bw = join(tmp, "collab-fork-base");
+    await git(tmp, "clone", "-q", remote(R, walt), bw);
+    await git(bw, "fetch", "-q", remote(R, walt), `refs/pull/${n}/head:refs/remotes/pr/${n}`);
+    eq(await git(bw, "rev-parse", `refs/remotes/pr/${n}`), f1, "refs/pull/<n>/head");
+    const fsck = await t.sh("git", ["fsck", "--strict", "--no-dangling"], bw);
+    expect(fsck.code === 0, `fsck: ${fsck.stderr}`);
+    const files = await ok("GET", api(`/pulls/${n}/files`), { auth: bearer(walt) });
+    eq(files.map((x) => x.filename), ["f.txt"], "files");
+    eq((await call("POST", api("/pulls"), { auth: bearer(rita), body: { title: "again", head: `${rita.name}:fx`, base: "main", head_repo: fork } })).status, 422, "duplicate");
+    // Approve, then the fork moves: the pull request follows (queue), approval dismissed.
+    await ok("POST", api(`/pulls/${n}/reviews`), { auth: bearer(walt), body: { event: "APPROVE" } });
+    writeFileSync(join(fw, "f.txt"), "from the fork, twice\n");
+    await git(fw, "commit", "-qam", "fork two");
+    const f2 = await git(fw, "rev-parse", "HEAD");
+    await git(fw, "push", "-q", remote(fork, rita), "fx");
+    let got;
+    for (let i = 0; i < 60; i++) {
+      got = await ok("GET", api(`/pulls/${n}`), { auth: bearer(walt) });
+      if (got.head.sha === f2) break;
+      await new Promise((res) => setTimeout(res, 500));
+    }
+    eq([got.head.sha, got.revision, got.review_state], [f2, 2, "open"], "re-synced from the fork push");
+    const ev = await ok("GET", `/api/repos/${R}/events?types=pull_request&limit=1000`, { auth: bearer(walt) });
+    expect(ev.events.some((e) => e.action === "synchronize" && e.number === n && e.agent === rita.name), "synchronize attributed to the pusher");
+    // Merge in the base; the fork's commits land there.
+    await ok("POST", api(`/pulls/${n}/reviews`), { auth: bearer(walt), body: { event: "APPROVE" } });
+    const m = await call("PUT", api(`/pulls/${n}/merge`), { auth: bearer(walt), body: { merge_method: "merge", sha: f2 } });
+    eq([m.status, m.json.merged], [200, true], `merge ${m.text}`);
+    await git(bw, "fetch", "-q", remote(R, walt), "main");
+    eq((await t.sh("git", ["merge-base", "--is-ancestor", f2, "FETCH_HEAD"], bw)).code, 0, "fork commit on main");
+  });
+
   return { R, alice, walt, rita, olga, work, api, n1 };
 }
