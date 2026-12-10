@@ -1,6 +1,8 @@
 // GitHub v3 JSON shapes for CI rows (snake_case, ISO 8601 times without milliseconds). Used by
 // the API (responses) and the store (event payloads), so both say the same thing.
 
+import { repoHtmlUrl } from "../accounts/names";
+
 export interface RunRow {
   id: number;
   workflow_id: number;
@@ -106,7 +108,9 @@ export interface Base {
 
 export function baseFor(origin: string, full: string): Base {
   const o = origin.replace(/\/+$/, "");
-  return { api: `${o}/api/v3/repos/${full}`, html: `${o}/${full}`, full };
+  const [owner, name] = full.split("/");
+  // The page: the same helper as every other html_url (/<owner>/<name>, web's routes since the URL move).
+  return { api: `${o}/api/v3/repos/${full}`, html: repoHtmlUrl(o, { owner, name }), full };
 }
 
 export const iso = (ms: number | null | undefined): string | null =>
