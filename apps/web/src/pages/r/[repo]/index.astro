@@ -6,6 +6,7 @@ import Oid from "../../../components/Oid.astro";
 import Who from "../../../components/Who.astro";
 import Layout from "../../../layouts/Layout.astro";
 import { cloneUrl, commitPath, commitsPath, pullPath, refName, repoLogPath, treePath } from "../../../lib/format";
+import { viewerCan } from "../../../lib/can";
 import { load } from "../../../lib/page";
 
 const name = Astro.params.repo!;
@@ -22,7 +23,7 @@ const sortedGrants = [...repo.grants].sort((a, b) => (a.role === b.role ? a.name
   <div class="overview">
       <section aria-labelledby="branches-h" class="branches">
         <div class="section-head"><h2 id="branches-h">Branches <span class="count">{branches.length}</span></h2></div>
-        {branches.length === 0 ? <div class="empty stack"><p>No branches yet. A writer creates the first one by pushing:</p><pre class="cmd"><code>git push {url} HEAD:main</code></pre></div> : (
+        {branches.length === 0 ? (viewerCan(repo, "contents:write") ? <div class="empty stack"><p>No branches yet. Create the first one by pushing:</p><pre class="cmd"><code>git push {url} HEAD:main</code></pre></div> : <p class="empty">No branches yet. A writer creates the first one by pushing.</p>) : (
           <div class="table-wrap cards">
             <table class="data">
               <thead><tr><th scope="col">Branch</th><th scope="col">Tip</th><th scope="col">Protection</th><th scope="col"><span class="sr-only">Links</span></th></tr></thead>
