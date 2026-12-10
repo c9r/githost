@@ -540,6 +540,32 @@ export async function v3Checks(t) {
     eq([r404.status, r404.headers.get("etag")], [404, null], "a 404 is not conditional");
   });
 
+  await check("v3 (octokit): polling: notifications and repo events answer If-Modified-Since and If-None-Match from their version", async () => {
+    const raw = (path, who, h = {}) => fetch(`${BASE}/api/v3${path}`, { headers: { authorization: `Bearer ${who.token}`, ...h } });
+    // Last-Modified is sent once its second has passed (a later change can't share it).
+    const first = await t.until(() => raw("/notifications?all=true", mo), (r) => r.headers.get("last-modified") !== null, "last-modified");
+    const lm = first.headers.get("last-modified");
+    const tag = first.headers.get("etag");
+    eq(first.headers.get("x-poll-interval"), "60", "X-Poll-Interval");
+    eq((await raw("/notifications?all=true", mo, { "if-modified-since": lm })).status, 304, "If-Modified-Since: unchanged");
+    eq((await raw("/notifications?all=true", mo, { "if-none-match": tag })).status, 304, "If-None-Match: unchanged");
+    const viaOcto = await asMo.rest.activity.listNotificationsForAuthenticatedUser({ all: true, headers: { "if-modified-since": lm } }).catch((e) => e);
+    eq(viaOcto.status, 304, "Octokit with If-Modified-Since");
+    // A new mention changes the inbox: the old validators get the new list.
+    await asUma.rest.issues.create({ owner: org, repo: "a1", title: "ping again", body: `@${mo.name}` });
+    const changed = await t.until(() => raw("/notifications?all=true", mo, { "if-modified-since": lm }), (r) => r.status === 200, "inbox changed");
+    expect((await changed.json()).some((n) => n.subject.title === "ping again"), "the new thread");
+    eq((await raw("/notifications?all=true", mo, { "if-none-match": tag })).status, 200, "the old tag: 200");
+    // Repo events: the newest event is the version; a 304 skips the actors' Registry call.
+    const ev = await raw(`/repos/acceptance/${stamp}/events?per_page=5`, { token: TOKEN });
+    const evTag = ev.headers.get("etag");
+    const ev304 = await raw(`/repos/acceptance/${stamp}/events?per_page=5`, { token: TOKEN }, { "if-none-match": evTag });
+    eq(ev304.status, 304, "events: unchanged");
+    expect(Number(ev304.headers.get("x-githost-subrequests")) < Number(ev.headers.get("x-githost-subrequests")), `events 304 costs less: ${ev304.headers.get("x-githost-subrequests")} vs ${ev.headers.get("x-githost-subrequests")}`);
+    const evLm = ev.headers.get("last-modified");
+    if (evLm) eq((await raw(`/repos/acceptance/${stamp}/events?per_page=5`, { token: TOKEN }, { "if-modified-since": evLm })).status, 304, "events: If-Modified-Since");
+  });
+
   // Routes whose body changes between two identical GETs can never answer 304: report them (a
   // time-relative field belongs to its route's owner to fix), don't hide them from the hash.
   await check("v3: conditional requests: which GETs answer two identical requests with the same ETag", async () => {
