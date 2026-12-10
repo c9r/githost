@@ -2,6 +2,9 @@
 // End-to-end tests of the JSON API (docs/API.md) with real git clients.
 //   [PORT=<port>] node tests/api/run.mjs --serve   (starts the host on PORT, or a free port)
 //   PORT=8790 ACCEPTANCE_TOKEN=t node tests/api/run.mjs   (against a host already running)
+//   ... --shard core,ci | --skip core,ci   (only those parts | all but those; the setup and, with
+//   --serve, the final checks always run).
+//   Parts, in run order: see PARTS. Without --shard or --skip, every part, in order.
 // Node built-ins only. Exit status 0 iff every check passes.
 import { execFile, spawn } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, writeFileSync, rmSync, createWriteStream } from "node:fs";
@@ -42,6 +45,44 @@ process.on("exit", () => {
 });
 for (const [sig, code] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]]) process.once(sig, () => process.exit(code));
 let failures = 0;
+
+// --shard a,b: run only these parts of main() (scripts/gate.mjs runs test:api as parallel shards,
+// each on its own host). Each part makes its own principals and repositories, using the setup's
+// (alice, bob, rita, olga, hana and repository R) at most, except where NEEDS says it reads what an
+// earlier part left: a shard with such a part must have what it needs too (they run in PARTS order).
+// The final checks (serve leaves no state; the subrequest audit of every request this run made) end
+// every shard. Without --shard every part runs, in this order, as one run.
+const PARTS = ["core", "accounts", "code", "ci", "v3", "acceptance", "budget", "agents", "collab", "releases", "forks", "search"];
+const NEEDS = {
+  v3: ["core"], // its repository events check lists R's events, which core's review flow makes
+  search: ["accounts"], // rita reads 60+ repositories (accounts' scale check) when search caps at 50
+};
+// --skip a,b: every part but these (so a part added later lands in the shard that runs "the rest").
+const argOf = (k) => process.argv.find((a, i, all) => all[i - 1] === k) ?? process.argv.find((a) => a.startsWith(`${k}=`))?.slice(k.length + 1);
+const listOf = (k) => (argOf(k) ?? "").split(",").filter(Boolean);
+const skip = listOf("--skip");
+const shard = argOf("--shard") ? new Set(listOf("--shard")) : skip.length ? new Set(PARTS.filter((p) => !skip.includes(p))) : null;
+if (shard) {
+  const unknown = [...listOf("--shard"), ...skip].filter((p) => !PARTS.includes(p));
+  if (unknown.length) {
+    console.error(`error: unknown part ${unknown.join(", ")} (parts: ${PARTS.join(", ")})`);
+    process.exit(2);
+  }
+  const missing = [...shard].flatMap((p) => (NEEDS[p] ?? []).filter((n) => !shard.has(n)).map((n) => `${p} needs ${n}`));
+  if (missing.length) {
+    console.error(`error: --shard ${[...shard].join(",")}: ${missing.join("; ")}`);
+    process.exit(2);
+  }
+}
+// Starts part `name` if it's wanted (and reports how long the previous one took, for balancing shards).
+let partName = null;
+let partT0 = 0;
+function part(name) {
+  if (partName) console.log(`INFO part ${partName}: ${Date.now() - partT0} ms`);
+  partName = name && (!shard || shard.has(name)) ? name : null;
+  partT0 = Date.now();
+  return partName !== null;
+}
 
 async function check(name, fn) {
   const t = Date.now();
@@ -147,6 +188,8 @@ async function main() {
   await git(work, "commit", "-qm", "first");
   const c1 = await git(work, "rev-parse", "HEAD");
 
+  // ---- part "core": the review flow on repository R (its checks build on each other) ----
+  if (part("core")) {
   await check("protected branch refuses a direct push", async () => {
     const r = await sh("git", ["push", remote(R, alice), "main"], work);
     expect(r.code !== 0 && /protected/.test(r.stderr), `expected refusal, got ${r.code} ${r.stderr}`);
@@ -446,6 +489,11 @@ async function main() {
     eq([log.at(-1).agent, log.at(-1).new], ["admin", m.mergedOid], "attributed ref update");
   });
 
+  } // part "core"
+
+  // ---- part "accounts": orgs, teams, tokens, public repositories, the subrequest budget at scale ----
+  let ui; // a signed-in admin's page fetch: set in part "accounts", used by search's audit too
+  if (part("accounts")) {
   // Charter: every Worker invocation makes a small, fixed number of subrequests. The gateway
   // reports its count in x-githost-subrequests (and fails past its budget in tests).
   await check("orgs, teams and base roles grant access to owner/name repos over git and the API", async () => {
@@ -565,7 +613,7 @@ async function main() {
     return Number(n);
   };
   const session = (await ok("POST", "/api/session", { auth: null, body: { name: hana.name, token: hana.token } })).session;
-  const ui = (path) => call("GET", path, { auth: null, headers: { cookie: `githost_session=${session}` } });
+  ui = (path) => call("GET", path, { auth: null, headers: { cookie: `githost_session=${session}` } });
   const before = {};
   for (const [path, who] of views(rita)) before[path] = await cost(path, bearer(who));
   await check("cross-repository views stay within the subrequest budget at 60 repositories", async () => {
@@ -631,16 +679,19 @@ async function main() {
       }
     }
   });
+  } // part "accounts"
 
-  await codeReads({ alice, rita, olga });
+  if (part("code")) await codeReads({ alice, rita, olga });
 
-  await ciChecks({ BASE, call, ok, check, expect, eq, git, sh, remote, basic, bearer, tmp, mk, runner, R });
-  await v3Checks({ BASE, call, ok, check, expect, eq, tmp, mk, R, TOKEN, until });
-  await acceptanceChecks({ BASE, TOKEN, call, check, expect, eq, git, sh, tmp, R });
-  await budgetChecks({ BASE, TOKEN, call, ok, check, expect, eq, until, git, tmp, R });
-  await agentsChecks({ call, ok, check, expect, eq, git, sh, tmp, R, PORT, until });
+
+  if (part("ci")) await ciChecks({ BASE, call, ok, check, expect, eq, git, sh, remote, basic, bearer, tmp, mk, runner, R });
+  if (part("v3")) await v3Checks({ BASE, call, ok, check, expect, eq, tmp, mk, R, TOKEN, until });
+  if (part("acceptance")) await acceptanceChecks({ BASE, TOKEN, call, check, expect, eq, git, sh, tmp, R });
+  if (part("budget")) await budgetChecks({ BASE, TOKEN, call, ok, check, expect, eq, until, git, tmp, R });
+  if (part("agents")) await agentsChecks({ call, ok, check, expect, eq, git, sh, tmp, R, PORT, until });
   runner.close();
   const t = { check, ok, call, git, sh, expect, eq, bearer, basic, remote, mk, R, tmp, until };
+  if (part("collab")) {
   const collabRepo = await collab(t).catch((e) => {
     failures++;
     console.log(`FAIL collab setup: ${e.message}`);
@@ -655,8 +706,10 @@ async function main() {
       failures++;
       console.log(`FAIL protection setup: ${e.message}`);
     });
+  } // part "collab"
   const helpers = { check, expect, eq, ok, call, git, sh, tmp, mk, bearer, basic, remote, BASE, R };
-  await (await import("./releases.mjs")).run(helpers);
+  if (part("releases")) await (await import("./releases.mjs")).run(helpers);
+  if (part("forks")) {
   await (await import("./forks.mjs")).run(helpers);
   // Needs the demo clock, so it serves its own host on a free port (tests/api/forks-gc.mjs).
   if (server)
@@ -671,6 +724,10 @@ async function main() {
       expect(r.code === 0, `forks-gc.mjs exited ${r.code}:\n${r.out.split("\n").filter((l) => /PASS|FAIL|Error/.test(l)).join("\n")}`);
     });
 
+  } // part "forks"
+
+  // ---- part "search" ----
+  if (part("search")) {
   // ---- Code search (docs/API.md, "Code search") ----
   const S = `search-${R}`;
   const sara = await mk("sara"); // reads only the search repository
@@ -993,6 +1050,9 @@ async function main() {
       expect(n <= ceiling, `${route}: ${n} subrequests, ceiling ${ceiling}`);
     }
   });
+
+  } // part "search"
+  part(null);
 
   if (server)
     await check("serve: stopping it leaves no state directory behind (nothing writes there after it's removed)", async () => {

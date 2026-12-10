@@ -27,11 +27,26 @@ import { build, stopBuilds, targetDir } from "./build.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const node = process.execPath;
+// test:api in two shards, each on its own host: tests/api/run.mjs --shard accounts,search, and
+// --skip accounts,search (every other part of its PARTS, including any added later). search waits
+// ~90 s on its queue whatever the load and needs accounts (run.mjs's NEEDS); the rest is CPU-bound.
+// Two hosts, not more: with four, every CPU-bound part slowed 3-7x and test:api took longer than
+// whole (projects/code/notebooks/gate-speed.md on the program repository). `--no-api-shards` runs
+// test:api whole instead.
+const API_FIRST = "accounts,search";
+const apiSuites = process.argv.includes("--no-api-shards")
+  ? [{ name: "api", group: "api", cmd: [node, "tests/api/run.mjs", "--serve"], prebuilt: true }]
+  : ["--shard", "--skip"].map((flag, i) => ({
+      name: `api/${i + 1}`,
+      group: "api",
+      cmd: [node, "tests/api/run.mjs", "--serve", flag, API_FIRST],
+      prebuilt: true,
+    }));
 const SUITES = [
   { name: "tsc", cmd: ["pnpm", "-r", "typecheck"] },
   { name: "unit", cmd: ["pnpm", "-r", "test"] },
   { name: "cargo", cmd: ["cargo", "test", "--workspace", "--offline"], build: false },
-  { name: "api", cmd: [node, "tests/api/run.mjs", "--serve"], prebuilt: true },
+  ...apiSuites,
   { name: "web", cmd: [node, "tests/web/run.mjs", "--serve"], prebuilt: true },
   {
     name: "battery",
@@ -50,7 +65,8 @@ const opt = (k) => {
   return i >= 0 ? args[i + 1] : undefined;
 };
 if (args.includes("--help") || args.includes("-h")) {
-  console.log("usage: node scripts/gate.mjs [--only a,b] [--cargo-jobs N] [--list]");
+  console.log("usage: node scripts/gate.mjs [--only a,b] [--cargo-jobs N] [--no-api-shards] [--list]");
+  console.log("  --only api runs every api shard; --only api/2 runs one");
   console.log(`suites: ${SUITES.map((s) => s.name).join(", ")}`);
   process.exit(0);
 }
@@ -63,17 +79,18 @@ let chosen = available;
 const only = opt("--only");
 if (only) {
   const names = only.split(",").map((s) => s.trim()).filter(Boolean);
-  const unknown = names.filter((n) => !SUITES.some((s) => s.name === n));
+  const is = (s, n) => s.name === n || s.group === n;
+  const unknown = names.filter((n) => !SUITES.some((s) => is(s, n)));
   if (unknown.length) {
     console.error(`error: unknown suite ${unknown.join(", ")} (suites: ${SUITES.map((s) => s.name).join(", ")})`);
     process.exit(2);
   }
-  const absent = names.filter((n) => !available.some((s) => s.name === n));
+  const absent = names.filter((n) => !available.some((s) => is(s, n)));
   if (absent.length) {
     console.error(`error: ${absent.join(", ")} is not in this checkout`);
     process.exit(2);
   }
-  chosen = available.filter((s) => names.includes(s.name));
+  chosen = available.filter((s) => names.some((n) => is(s, n)));
 }
 const cargoJobs = opt("--cargo-jobs");
 
@@ -141,8 +158,9 @@ if (chosen.some((s) => s.prebuilt)) {
 function runSuite(s) {
   return new Promise((resolve) => {
     const ts = performance.now();
-    const log = join(run, `${s.name}.log`);
-    const tmp = join(run, s.name);
+    const file = s.name.replace("/", "-");
+    const log = join(run, `${file}.log`);
+    const tmp = join(run, file);
     mkdirSync(tmp);
     const env = { ...process.env, TMPDIR: tmp, ...(s.env?.() ?? {}) };
     delete env.PORT;
