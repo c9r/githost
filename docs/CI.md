@@ -358,6 +358,10 @@ starts and no secrets or token go out.
   to the check on the pull request, or `POST /repos/{owner}/{repo}/actions/runs/{run_id}/approve`. The
   run then goes to the runner and runs in the same attempt, still as a fork's run: no secrets, a
   read-only `GITHUB_TOKEN`. Readers get 403 and outsiders 404; approving twice gets 403.
+- **What counts as a fork**: a pull request whose head is in another repository, as collab's
+  `pull_request` events say (`pull_request.head.repo` with `fork: true`, or another `full_name`).
+  An event without `head.repo` counts as the same repository, so this relies on collab's events
+  carrying it for forks; the fork checks in tests/api pin that shape.
 - **On record**: the run's `approved_by` and `approved_at` (ours), and a `workflow_run` event with
   action `approved` whose actor is the approver. A re-run of a held run is refused (403), so every
   run that went ahead from a fork was approved by someone.
