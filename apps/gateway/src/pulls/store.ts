@@ -82,19 +82,43 @@ export function waitingOn(sql: SqlStorage, n: number): WaitingOn | null {
       .map((v) => v.by);
     return { kind: "merger", logins: approvers };
   }
-  if (r.state === "rejected" || conflicted) return { kind: "author", logins: [r.author] };
-  const pushedAt = sql.exec<{ at: number }>("SELECT at FROM revisions WHERE review = ? AND revision = ?", n, r.revision).toArray()[0]?.at ?? 0;
-  const spoke =
-    sql.exec("SELECT 1 FROM comments WHERE review = ? AND author != ? AND at >= ? LIMIT 1", n, r.author, pushedAt).toArray().length > 0 ||
-    sql.exec("SELECT 1 FROM verdicts WHERE review = ? AND by != ? AND at >= ? LIMIT 1", n, r.author, pushedAt).toArray().length > 0;
-  if (spoke) return { kind: "author", logins: [r.author] };
-  let logins = sql.exec<{ login: string }>("SELECT login FROM pull_reviewers WHERE pull = ? ORDER BY login", n).toArray().map((x) => x.login);
-  if (!logins.length)
-    logins = sql
-      .exec<{ by: string }>("SELECT DISTINCT by FROM verdicts WHERE review = ? AND by != ? ORDER BY by", n, r.author)
+  if (conflicted) return { kind: "author", logins: [r.author] };
+  // Turn-taking: whoever spoke last is waiting for the other side. The author speaks by pushing
+  // or commenting; anyone else by commenting or reviewing. Agents answer a change request in
+  // words as often as in commits, so an author's reply hands it back even after CHANGES_REQUESTED.
+  const A = r.author;
+  const lastOther =
+    sql
+      .exec<{ at: number | null }>(
+        "SELECT MAX(at) AS at FROM (SELECT at FROM comments WHERE review = ? AND author != ? UNION ALL SELECT at FROM verdicts WHERE review = ? AND by != ?)",
+        n, A, n, A,
+      )
+      .one().at ?? 0;
+  const authorAt = (before: number) =>
+    sql
+      .exec<{ at: number | null }>(
+        "SELECT MAX(at) AS at FROM (SELECT at FROM comments WHERE review = ? AND author = ? UNION ALL SELECT at FROM revisions WHERE review = ? AND revision > 1) WHERE at <= ?",
+        n, A, n, before,
+      )
+      .one().at ?? 0;
+  const lastAuthor = authorAt(Number.MAX_SAFE_INTEGER);
+  if (lastOther && lastOther >= lastAuthor) return { kind: "author", logins: [A] };
+  if (r.state === "rejected" && !lastOther) return { kind: "author", logins: [A] };
+  // The author answered (or nobody has spoken): the reviewers who spoke in the last round, and
+  // anyone whose review is requested.
+  const since = lastOther ? authorAt(lastOther) : 0;
+  const logins = new Set(
+    sql
+      .exec<{ login: string }>(
+        `SELECT login FROM pull_reviewers WHERE pull = ?
+         UNION SELECT author FROM comments WHERE review = ? AND author != ? AND at > ? AND at <= ?
+         UNION SELECT by FROM verdicts WHERE review = ? AND by != ? AND at > ? AND at <= ?`,
+        n, n, A, since, lastOther, n, A, since, lastOther,
+      )
       .toArray()
-      .map((x) => x.by);
-  return { kind: "reviewers", logins };
+      .map((x) => x.login),
+  );
+  return { kind: "reviewers", logins: [...logins].sort() };
 }
 
 /** Recompute `waiting_on` for reviews the index hasn't seen yet (dirty): bounded, in-DO. */
