@@ -138,9 +138,9 @@ export const FEATURES = {
   /** Profiles read /api/v3/users/:login (type, a Bot's owner) and its repos (lib/users.ts). */
   users: true,
   /** Your agents (/settings/agents) on /api/v3/user/agents: plat-accounts' agents increment. */
-  userAgents: false,
+  userAgents: true,
   /** An editable profile (PATCH /api/v3/user): the same increment. */
-  profileWrite: false,
+  profileWrite: true,
 } as const;
 
 /**
