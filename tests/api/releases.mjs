@@ -3,6 +3,7 @@
 import { createHash } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { receiver } from "./hookserver.mjs";
 
 export async function run(t) {
   const { check, expect, eq, ok, call, git, tmp, mk, bearer, basic, remote, BASE, R } = t;
@@ -68,8 +69,13 @@ export async function run(t) {
     const log = await ok("GET", `/acceptance/repos/${repo}/log`);
     const last = log[log.length - 1];
     eq([last.agent, last.ref, last.old, last.new], [alice.name, "refs/tags/v1.0", "0".repeat(40), c1], "log");
-    const ev = await ok("GET", `/api/events?repo=${repo}&types=release.created,release.published`, as(rita));
-    eq(ev.events.map((e) => e.type), ["release.created", "release.published"], "events");
+    // GitHub's `release` event, one per action, through the outbox to the index (poll: it lags).
+    let ev;
+    for (let t = Date.now(); Date.now() - t < 15_000; await new Promise((r) => setTimeout(r, 50))) {
+      ev = await ok("GET", `/api/events?repo=${repo}&types=release`, as(rita));
+      if (ev.events.length >= 3) break;
+    }
+    eq(ev.events.map((e) => [e.type, e.action, e.release?.tag_name]), [["release", "created", "v1.0"], ["release", "published", "v1.0"], ["release", "released", "v1.0"]], "events");
   });
 
   await check("releases: refusals (reader, outsider, scoped writer's new tag, duplicate tag, bad target)", async () => {
@@ -87,6 +93,10 @@ export async function run(t) {
     eq(e.status, 201, `release of an existing tag: ${e.text}`);
   });
 
+  // A webhook subscribed to `release` (the administrator makes it: hooks need repository admin).
+  const hooks = await receiver("rel-secret");
+  const hook = await ok("POST", `${V}/hooks`, { body: { name: "web", events: ["release"], config: { url: hooks.url, content_type: "json", secret: "rel-secret" } } });
+
   await check("drafts, prereleases, latest, by tag, publish creates the tag", async () => {
     const draft = await ok("POST", `${V}/releases`, { ...as(alice), body: { tag_name: "v2.0", draft: true } });
     eq([draft.draft, draft.published_at], [true, null], "draft");
@@ -102,6 +112,14 @@ export async function run(t) {
     eq([pub.draft, pub.name, !!pub.published_at], [false, "Two", true], "published");
     eq((await ok("GET", `${V}/git/ref/tags/v2.0`, as(rita))).object.sha, c1, "publishing made the tag");
     eq((await ok("GET", `${V}/releases/latest`, as(rita))).tag_name, "v2.0", "latest after publish");
+    // Publishing a draft delivers `release` published (and released) to the webhook, signed.
+    const d = await hooks.next((g) => g.event === "release" && g.payload?.action === "published" && g.payload.release?.tag_name === "v2.0", "release published");
+    eq([d.signature, d.payload.release.name, d.payload.release.draft, d.payload.repository.full_name, d.payload.sender.login], [hooks.sign(d.body), "Two", false, `acceptance/${repo}`, alice.name], "published delivery");
+    const e = await hooks.next((g) => g.payload?.action === "edited" && g.payload.release?.tag_name === "v2.0", "release edited");
+    eq(e.payload.changes, { name: { from: null } }, "edited changes");
+    await hooks.next((g) => g.payload?.action === "released" && g.payload.release?.tag_name === "v2.0", "release released");
+    // A draft is nobody's business: creating one delivers `created` only (no published).
+    expect(!hooks.got.some((g) => g.payload?.action === "published" && g.payload.release?.tag_name === "v2.0" && g.payload.release.draft), "no published draft");
     eq((await call("PATCH", `${V}/releases/${draft.id}`, { ...as(rita), body: { name: "x" } })).status, 403, "reader patch");
   });
 
@@ -164,5 +182,10 @@ export async function run(t) {
     eq((await call("DELETE", `${V}/releases/${rel.id}`, as(alice))).status, 204, "delete release");
     eq((await call("GET", `${V}/releases/${rel.id}`, as(alice))).status, 404, "release gone");
     eq((await ok("GET", `${V}/git/ref/tags/v1.0`, as(rita))).object.sha, c1, "tag kept");
+    const d = await hooks.next((g) => g.payload?.action === "deleted" && g.payload.release?.id === rel.id, "release deleted");
+    eq([d.payload.release.tag_name, d.payload.sender.login], ["v1.0", alice.name], "deleted delivery");
+    const log = await ok("GET", `${V}/hooks/${hook.id}/deliveries`);
+    expect(log.some((x) => x.event === "release" && x.action === "deleted"), `delivery log: ${JSON.stringify(log.slice(0, 3))}`);
   });
+  await hooks.close();
 }
