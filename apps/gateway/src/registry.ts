@@ -311,6 +311,19 @@ export class Registry extends DurableObject<Env> {
     return { id, owner: o, grantees: this.accounts(grants.map((g) => g.login)) };
   }
 
+  /**
+   * Release `owner/name` (lowercased): its row and the index's copy of its grants. Returns the
+   * handle it went by, or null if there was none. Bounded: two indexed statements.
+   */
+  deleteRepo(fullLc: string): string | null {
+    return this.ctx.storage.transactionSync(() => {
+      const r = this.sql.exec<{ handle: string }>("DELETE FROM repos WHERE full_name_lc = ? RETURNING handle", fullLc).toArray()[0];
+      if (!r) return null;
+      this.sql.exec("DELETE FROM grants WHERE repo = ?", r.handle);
+      return r.handle;
+    });
+  }
+
   /** Update the index's copy of one direct grant (role null: removed). */
   indexGrant(handle: string, login: string, role: string | null): void {
     if (role) this.sql.exec("INSERT OR REPLACE INTO grants (repo, agent, role) VALUES (?, ?, ?)", handle, login, role);

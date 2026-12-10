@@ -15,6 +15,7 @@ import {
   accessInfo,
   type Collaborator,
   initAccess,
+  readMeta,
   policyFor,
   removeCollaborator,
   type RepoMeta,
@@ -144,6 +145,11 @@ export class Repo extends DurableObject<Env> {
     super(ctx, env);
     this.sql = ctx.storage.sql;
     this.rel = new ReleaseStore(this.sql);
+    this.schema();
+  }
+
+  /** Every table this DO keeps (IF NOT EXISTS): at start, and again after deleteRepo empties it. */
+  private schema(): void {
     this.rel.init();
     this.sql.exec(FORK_SCHEMA);
     this.sql.exec(`
@@ -249,7 +255,7 @@ export class Repo extends DurableObject<Env> {
     }
     this.sql.exec("CREATE INDEX IF NOT EXISTS ref_log_new ON ref_log(new)");
     this.sql.exec(ACCESS_SCHEMA);
-    migrateCollab(ctx.storage);
+    migrateCollab(this.ctx.storage);
   }
 
   /** What the issue and pull request stores (issues/, pulls/) need from the DO. */
@@ -314,6 +320,20 @@ export class Repo extends DurableObject<Env> {
 
   setVisibility(v: "private" | "public"): void {
     setVisibility(this.sql, v);
+  }
+
+  /**
+   * Delete the repository: every row this DO holds (refs, log, packs list, issues, pulls, access)
+   * and its alarm, so a repository made later under the same name starts empty (the schema is
+   * made again at once). The pack objects in R2 stay under their r<id>/ prefix (ids are never
+   * reused) until a sweep removes them.
+   */
+  async deleteRepo(): Promise<boolean> {
+    if (!readMeta(this.sql)) return false;
+    await this.ctx.storage.deleteAlarm();
+    await this.ctx.storage.deleteAll();
+    this.schema();
+    return true;
   }
 
   /** The acceptance log, or null if the repository doesn't exist. */
