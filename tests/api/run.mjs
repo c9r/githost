@@ -225,6 +225,9 @@ async function main() {
     const c = await ok("GET", `/api/repos/${R}/commits/${c1}`, { auth: bearer(rita) });
     eq([c.files[0].path, c.files[0].status, c.files[0].additions], ["a.txt", "added", 3], "commit diff");
     eq((await call("GET", `/api/repos/${R}/blob?ref=main&path=nope`, { auth: bearer(rita) })).status, 404, "missing file");
+    const h = await ok("GET", `/api/repos/${R}/highlight?ref=main&path=a.txt`, { auth: bearer(rita) });
+    eq([h.oid, h.language, h.lines], [b.oid, null, null], "plain text isn't highlighted");
+    eq((await call("GET", `/api/repos/${R}/highlight?ref=main&path=a.txt`, { auth: bearer(olga) })).status, 404, "outsider highlight");
   });
   // Diverge: main gets a change on line 1 (via review), a second review edits line 3 → clean merge.
   const other = join(tmp, "o");
