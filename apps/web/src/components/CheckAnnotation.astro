@@ -17,6 +17,6 @@ const word = { failure: "Error", warning: "Warning", notice: "Notice" }[a.annota
 const lines = a.end_line > a.start_line ? `lines ${a.start_line}–${a.end_line}` : `line ${a.start_line}`;
 ---
 <Flash variant={variant[a.annotation_level]} title={`${word}:`} live={false} class="check-annotation">
-  {a.title && <strong>{a.title}</strong>} <span class="prose">{a.message}</span>
-  <span class="small muted">— <a href={a.check_run.html_url}>{a.check_run.name}</a>, {a.path} {lines}</span>
+  {a.title ? `${a.title}: ` : ""}<span class="prose">{a.message}</span>{" "}
+  <span class="small muted">({a.path}, {lines}, from <a href={a.check_run.html_url}>{a.check_run.name}</a>)</span>
 </Flash>

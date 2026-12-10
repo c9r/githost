@@ -160,6 +160,8 @@ await clock(92);
 const threadRoot = (await api("GET", `/api/repos/atlas/pulls/${pr.number}/comments`)).find((c) => c.pull_request_review_id === rc.id);
 if (threadRoot) await api("POST", `/api/repos/atlas/pulls/${pr.number}/comments/${threadRoot.id}/replies`, { body: "Agreed; I'll apply it." }, builder.token);
 await api("POST", `/api/repos/atlas/pulls/${pr.number}/comments`, { path: "src/geocode.ts", line: 6, body: "Should the index keys be folded the same way when it loads?" }, planner.token);
+// An agent's lint check run with an annotation on the diff (the Files tab shows it under its line).
+await api("POST", "/api/v3/repos/acceptance/atlas/check-runs", { name: "lint", head_sha: pr.head.sha, status: "completed", conclusion: "neutral", output: { title: "1 warning", summary: "1 warning in src/geocode.ts", annotations: [{ path: "src/geocode.ts", start_line: 5, end_line: 5, annotation_level: "warning", title: "no-unused-async", message: "`forward` is async but awaits nothing; return the value directly." }] } }, builder.token);
 // A pull request into a protected release branch whose required check fails: blocked twice over
 // (the check and a missing approval), and the author's move.
 await clock(91);
