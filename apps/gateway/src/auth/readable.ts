@@ -1,8 +1,8 @@
 // readableRepos(): the repositories the caller of `req` may `action` on, a page at a time, for
 // cross-repository views (search). Bounded: the credential check and one Index DO call.
-// First version (search-gateway): an adapter over the Registry's repository list, with can()
-// decided per row from the row's role. platform's increment 2 moves its inside onto the Account
-// or Index DO; the signature stays (platform-lead, 2026-12-10).
+// The Index DO's rows carry the caller's reach (direct grants, org membership and base role,
+// teams, ownership; MODEL.md §5), fed by events; can() then decides each row from its role, so
+// the listing never grants more than authorize() would. Its rank orders and filters only.
 import { parseRepo } from "../accounts/names";
 import { type Env, indexStub } from "../env";
 import type { Action, Role } from "./actions";

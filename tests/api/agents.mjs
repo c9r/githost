@@ -108,7 +108,7 @@ export async function agentsChecks({ call, ok, check, expect, eq, git, sh, tmp, 
     eq((await ok("GET", v3(`/orgs/${org}/agents`), { auth: bearer(mem) })).map((a) => a.login), [bot], "member lists");
     eq((await call("GET", v3(`/orgs/${org}/agents`), { auth: bearer(out) })).status, 404, "outsider");
     eq((await call("GET", v3("/orgs/acceptance/agents"), { auth: bearer(own) })).status, 404, "the acceptance org has no list");
-    eq((await call("POST", v3(`/users/${bot}/tokens`), { auth: bearer(own), body: { name: "t" } })).status, 201, "org owner mints");
+    eq((await call("POST", v3(`/users/${bot}/tokens`), { auth: bearer(own), body: { name: "t", permissions: { metadata: "read" } } })).status, 201, "org owner mints");
     eq((await call("DELETE", v3(`/orgs/${org}/agents/${bot}`), { auth: bearer(mem) })).status, 403, "member can't revoke");
     eq((await call("DELETE", v3(`/orgs/${org}/agents/${bot}`), { auth: bearer(own) })).status, 204, "owner revokes");
     eq((await call("POST", v3(`/orgs/${org}/agents/${bot}/restore`), { auth: bearer(own) })).json?.revoked, false, "owner restores");
