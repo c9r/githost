@@ -203,6 +203,12 @@ for (let t = Date.now(); Date.now() - t < 15_000; await new Promise((r) => setTi
 await clock(5);
 await api("POST", "/api/repos", { name: "quarterly-close-reconciliation-and-audit-trail", writers: ["builder-7", "migration-planner-for-legacy-billing-v2"], readers: ["auditor"] });
 await clock(null);
+// Rhea's own agents for /settings/agents: one active, one revoked (sticky until restored); and a
+// profile with a name and bio for /settings/profile.
+await api("PATCH", "/api/v3/user", { name: "Rhea Okafor", bio: "Runs the routing agents. Reviews what they push." }, human.token);
+await api("POST", "/api/v3/user/agents", { login: "rhea-scout", name: "Scout" }, human.token);
+await api("POST", "/api/v3/user/agents", { login: "rhea-nightly" }, human.token);
+await api("DELETE", "/api/v3/user/agents/rhea-nightly", undefined, human.token);
 // Compute mergeability for every open review so lists show it.
 for (const r of (await api("GET", "/api/repos/atlas/reviews?state=open,approved,rejected")).reviews ?? []) await api("GET", `/api/repos/atlas/reviews/${r.id}`);
 const all = await api("GET", "/api/repos/atlas/reviews"); const byTopic = Object.fromEntries((all.reviews ?? all).map(r => [r.topic, r.id]));
