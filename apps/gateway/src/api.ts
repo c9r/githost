@@ -8,7 +8,7 @@ import type { EventQuery, Kind, Principal, WriterSpec } from "./registry";
 import type { Action } from "./auth/actions";
 import { ACCEPTANCE_ORG, type Authorized, authorize, legacyRole } from "./auth/authorize";
 import { type Actor, type MergeMethod, type ReviewRow, reviewRef } from "./repo";
-import { type Action, type CollabCtx, dispatch } from "./issues/http";
+import { type CollabCtx, dispatch } from "./issues/http";
 import { issueRoutes } from "./issues/routes";
 import { pullRoutes } from "./pulls/routes";
 
@@ -232,14 +232,11 @@ async function storeEnginePack(c: Ctx, pack: EnginePack, commits: string[]): Pro
 }
 
 /**
- * The context the issue and pull request handlers (issues/, pulls/) run in, with today's grants
- * mapped to platform's actions (projects/platform/MODEL.md §2) until its `can()` lands:
- * readers read, open and comment; writers triage, review and merge (in their ref scope).
+ * The context the issue and pull request handlers (issues/, pulls/) run in. Permissions are
+ * platform's can() (auth/), through this request's authorize(): issues:*, pulls:*, and
+ * pulls:review / pulls:merge on the base ref.
  */
 function collabCtx(req: Request, c: Ctx, url: URL): Omit<CollabCtx, "params"> {
-  const role = c.access.role;
-  const writer = role === "writer" || role === "admin";
-  const inScope = (ref?: string) => role === "admin" || !ref || !c.access.refs || matchesAny(ref, c.access.refs);
   let collab: Promise<{ login: string; kind: Principal["kind"] }[]> | null = null;
   const origin = publicOrigin(c.env, url);
   return {
@@ -250,12 +247,8 @@ function collabCtx(req: Request, c: Ctx, url: URL): Omit<CollabCtx, "params"> {
     stub: c.stub,
     actor: actor(c),
     admin: c.p.admin,
-    can(action: Action, ref?: string) {
-      if (action.endsWith(":read") || action === "issues:write" || action === "pulls:write") return role !== null;
-      if (action === "pulls:review" || action === "pulls:merge") return writer && inScope(ref);
-      return writer;
-    },
-    isProtected: (ref: string) => matchesAny(ref, c.access.protected),
+    can: (action: Action, ref?: string) => c.auth.can(action, ref).ok,
+    isProtected: (ref: string) => matchesAny(ref, c.auth.policy?.protected ?? []),
     collaborators: () =>
       (collab ??= registry(c.env)
         .repoInfo(c.repo)
