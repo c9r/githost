@@ -212,6 +212,8 @@ export interface CiRun {
   run_started_at: string;
   check_suite_id: number;
   cancel_requested: boolean;
+  /** Ours: no runner has taken this run yet; githost keeps trying. */
+  waiting_for_runner?: { tries: number; next_try_at: string | null; last_error: string | null } | null;
 }
 export interface CiStep { number: number; name: string; status: CiStatus; conclusion: CiConclusion; started_at: string | null; completed_at: string | null }
 export interface CiJob {
