@@ -214,6 +214,8 @@ export class Index extends DurableObject<Env> {
       this.sql.exec(`UPDATE repos SET owner = ${OWNER_OF("repo")}`);
     }
     this.sql.exec("CREATE INDEX IF NOT EXISTS repos_owner ON repos(owner, repo)");
+    // Repositories by name in any case (reposByName: team grants keep the name as typed).
+    this.sql.exec("CREATE INDEX IF NOT EXISTS repos_lc ON repos(lower(repo))");
     // Added after the first index: the highest event seq applied per repository (notify waits on it).
     if (!this.sql.exec("SELECT 1 FROM pragma_table_info('repos') WHERE name = 'seen_seq'").toArray().length)
       this.sql.exec("ALTER TABLE repos ADD COLUMN seen_seq INTEGER NOT NULL DEFAULT 0");
@@ -581,6 +583,30 @@ export class Index extends DurableObject<Env> {
         openReviews: r.open_reviews ?? 0,
         updatedAt: r.updated_at,
         lastPush: r.last_push ? (JSON.parse(r.last_push) as RepoSummaryRow["lastPush"]) : null,
+      }));
+  }
+
+  /**
+   * `/api/v3/orgs/:o/teams/:t/repos` (plat-api): the index's facts for named repositories (≤ 101
+   * handles, in any case), for a page whose names and access the caller already settled.
+   */
+  reposByName(names: string[]): { name: string; id: number | null; visibility: string; createdAt: number; defaultBranch: string | null; updatedAt: number | null; lastPushAt: number | null }[] {
+    if (!names.length) return [];
+    return this.sql
+      .exec<{ repo: string; id: number | null; visibility: string; created_at: number | null; head: string | null; updated_at: number | null; last_push: string | null }>(
+        `SELECT r.repo, r.id, r.visibility, r.created_at, r.head, r.updated_at, r.last_push
+         FROM repos r WHERE lower(r.repo) IN (SELECT value FROM json_each(?)) AND r.created_at IS NOT NULL`,
+        JSON.stringify(names.slice(0, 101).map((n) => n.toLowerCase())),
+      )
+      .toArray()
+      .map((r) => ({
+        name: r.repo,
+        id: r.id,
+        visibility: r.visibility,
+        createdAt: r.created_at ?? 0,
+        defaultBranch: r.head,
+        updatedAt: r.updated_at,
+        lastPushAt: r.last_push ? ((JSON.parse(r.last_push) as RepoSummaryRow["lastPush"])?.at ?? null) : null,
       }));
   }
 

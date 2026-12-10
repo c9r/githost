@@ -10,7 +10,7 @@ import { setTeamGrant } from "../accounts/grants";
 import { ACCEPTANCE_ORG, parseRepo, slugify, validLogin, validRepoName, validTeamSlug } from "../accounts/names";
 import { setMembership } from "../accounts/orgs";
 import type { Role } from "../auth/actions";
-import { accountStub, registry } from "../env";
+import { accountStub, indexStub, registry } from "../env";
 import { actorOf, type EventActor } from "../events/emit";
 import type { AccountRef } from "../registry";
 import { orgShape, orgView, teamShape } from "./v3-accounts";
@@ -215,6 +215,59 @@ async function deleteTeamMembership(c: V3Ctx): Promise<Response> {
 }
 
 /**
+ * `GET /orgs/:org/teams/:team_slug/repos` (members): the team's repositories, by name, each with
+ * the team's role in `permissions` and `role_name`. The org's team_repos page, then the index's
+ * facts for it (id, visibility, dates). 4 calls (5 on the built-in org's first use). Pages follow `after` (the last name) in the Link's next;
+ * `page` alone reaches the first 400.
+ */
+async function teamRepos(c: V3Ctx): Promise<Response> {
+  const v = await orgView(c, c.params.org);
+  needMember(v);
+  const pg = paging(c.url);
+  const after = c.url.searchParams.get("after") ?? "";
+  const skip = after ? 0 : (pg.page - 1) * pg.perPage;
+  if (skip + pg.perPage + 1 > 500) ghFail(422, "follow the Link header's next to page further");
+  const slug = c.params.team_slug;
+  const rows = (validTeamSlug(slug) ? await accountStub(c.env, v.org.login).teamRepos(slug, after, skip + pg.perPage + 1) : null) ?? ghFail(404, "Not Found");
+  const page = rows.slice(skip, skip + pg.perPage).flatMap((r) => {
+    const rn = parseRepo(r.repo);
+    return rn ? [{ rn, role: r.role }] : [];
+  });
+  const more = rows.length > skip + pg.perPage;
+  const facts = new Map((await indexStub(c.env).reposByName(page.map((x) => x.rn.handle))).map((f) => [f.name.toLowerCase(), f]));
+  const items = page.map(({ rn, role }) => {
+    const f = facts.get(rn.handle.toLowerCase());
+    // The name as created (the grant keeps it as typed).
+    const name = f ? f.name.slice(f.name.lastIndexOf("/") + 1) : rn.name;
+    return repoShape(c.origin, {
+      id: f?.id ?? undefined,
+      owner: { id: v.org.id, login: v.org.login, type: v.org.type },
+      name,
+      visibility: f?.visibility === "public" ? "public" : "private",
+      defaultBranch: f?.defaultBranch ?? null,
+      createdAt: f?.createdAt ?? null,
+      updatedAt: f?.updatedAt ?? f?.createdAt ?? null,
+      pushedAt: f?.lastPushAt ?? null,
+      role,
+      cloneUrl: `${c.origin}${rn.handle === rn.name ? `/${name}` : `/${v.org.login}/${name}`}.git`,
+    });
+  });
+  const res = pageResponse(c, pg, items, more);
+  const link = res.headers.get("link");
+  const last = rows[skip + pg.perPage - 1];
+  if (more && link && last)
+    res.headers.set(
+      "link",
+      link.replace(/<([^>]*)>; rel="next"/, (_m, u: string) => {
+        const n = new URL(u);
+        n.searchParams.set("after", last.repo.toLowerCase());
+        return `<${n.href}>; rel="next"`;
+      }),
+    );
+  return res;
+}
+
+/**
  * `PUT /orgs/:org/teams/:team_slug/repos/:owner/:repo` `{permission}` and `DELETE` (owners; the
  * org's own repositories). setTeamGrant: the org's DO, then the Repo DO. 4 calls.
  */
@@ -296,6 +349,7 @@ export const routes: Route[] = [
   { method: "GET", pattern: `${T}/memberships/:username`, action: "user", handler: getTeamMembership },
   { method: "PUT", pattern: `${T}/memberships/:username`, action: "user", handler: putTeamMembership },
   { method: "DELETE", pattern: `${T}/memberships/:username`, action: "user", handler: deleteTeamMembership },
+  { method: "GET", pattern: `${T}/repos`, action: "user", handler: teamRepos },
   { method: "PUT", pattern: `${T}/repos/:owner/:repo`, action: "user", handler: teamRepoGrant },
   { method: "DELETE", pattern: `${T}/repos/:owner/:repo`, action: "user", handler: teamRepoGrant },
   { method: "POST", pattern: "/user/repos", action: "user", handler: createUserRepo },
