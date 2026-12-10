@@ -15,7 +15,7 @@ import Time from "../../components/Time.astro";
 import SettingsLayout from "../../layouts/SettingsLayout.astro";
 import { ApiError } from "../../lib/api";
 import { createAgent, listMyAgents, restoreAgent, revokeAgent } from "../../lib/agents";
-import { profilePath, settingsPath } from "../../lib/format";
+import { plural, profilePath, settingsPath } from "../../lib/format";
 import { FEATURES } from "../../lib/nav";
 import { flash } from "../../lib/page";
 
@@ -113,7 +113,11 @@ const note = flash(Astro.url);
                 <IdentityMark name={a.login} kind="Bot" size={32} />
                 <span class="box-row-main">
                   <a href={profilePath(a.login)} class="agent-login">{a.login}</a> {a.revoked && <Label size="sm" variant="danger">revoked</Label>}
-                  <span class="box-row-meta agent-meta">{a.name && <>{a.name} · </>}{a.createdAt ? <>created <Time at={a.createdAt} /></> : null}</span>
+                  <span class="box-row-meta agent-meta">
+                    {a.name && <>{a.name} · </>}
+                    {a.reposCount !== null && <><a href={`${profilePath(a.login)}?tab=repositories`}>{plural(a.reposCount, "repository", "repositories")}</a> · </>}
+                    {a.pushedAt !== null ? <>last push <Time at={a.pushedAt} /></> : a.reposCount !== null ? "no pushes yet" : a.createdAt ? <>created <Time at={a.createdAt} /></> : null}
+                  </span>
                   {a.revoked && <span class="box-row-meta agent-meta">No token works, and none can be made, until you restore it.</span>}
                 </span>
                 <span class="box-row-side row tight">
@@ -133,9 +137,11 @@ const note = flash(Astro.url);
 <style>
   .agent-login { font-weight: var(--fw-semibold); }
   .agent-meta { display: block; }
-  .agent-row { align-items: center; }
+  /* A grid, so the mark keeps the first column on every row, whatever the text's length. */
+  .agent-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; }
+  .agent-row .box-row-main { min-width: 0; }
   @media (max-width: 30rem) {
-    .agent-row { flex-wrap: wrap; }
-    .agent-row .box-row-side { flex-basis: 100%; }
+    .agent-row { grid-template-columns: auto minmax(0, 1fr); align-items: start; }
+    .agent-row .box-row-side { grid-column: 2; justify-content: flex-start; }
   }
 </style>
