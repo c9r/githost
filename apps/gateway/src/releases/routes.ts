@@ -4,9 +4,10 @@
 // (2), then at most a Repo DO state or lookup, one engine call and one or two R2 calls.
 // Asset bytes never sit in Worker memory: uploads pipe the request body to R2 (one put, or one
 // multipart part per request, at most PART bytes), downloads pipe one R2 get to the client.
-import { ACCEPTANCE_ORG, authorize } from "../auth/authorize";
+import { authorize } from "../auth/authorize";
+import { parseRepo, storageKey } from "../accounts/names";
 import { engineFetch } from "../budget";
-import { type Env, json, publicOrigin, repoStub, validRepoName } from "../env";
+import { type Env, json, publicOrigin, repoStub } from "../env";
 import { MAX_REQUEST_BODY } from "../limits";
 import { PART } from "../packstore";
 import type { Kind } from "../registry";
@@ -22,11 +23,11 @@ const TAGS = "refs/tags/";
 
 const iso = (ms: number | null) => (ms === null ? null : new Date(ms).toISOString());
 const nodeId = (prefix: string, id: number | string) => btoa(`${prefix}_${id}`);
-const actorOf = (c: V3Ctx): Actor => ({ repo: c.repo, name: c.principal.name, kind: c.principal.kind });
+const actorOf = (c: V3Ctx): Actor => ({ repo: c.repo.handle, name: c.principal.name, kind: c.principal.kind });
 
 function base(c: V3Ctx) {
   const origin = publicOrigin(c.env, c.url);
-  return { origin, api: `${origin}/api/v3/repos/${c.params.owner}/${c.repo}`, web: `${origin}/${c.params.owner}/${c.repo}` };
+  return { origin, api: `${origin}/api/v3/repos/${c.repo.full}`, web: `${origin}/${c.repo.full}` };
 }
 
 function user(origin: string, login: string, kind: Kind) {
@@ -172,7 +173,7 @@ function gitRefs(mode: "refs" | "matching" | "ref") {
 }
 
 async function engineJson<T>(c: V3Ctx, action: string, packs: string[], payload: Record<string, unknown>): Promise<T> {
-  const res = await engineFetch(c.env, `${c.env.ENGINE_URL}/repos/${c.repo}/${action}`, {
+  const res = await engineFetch(c.env, `${c.env.ENGINE_URL}/repos/${c.repo.key}/${action}`, {
     method: "POST",
     headers: { "x-githost-secret": c.env.INTERNAL_SECRET ?? "", "content-type": "application/json" },
     body: JSON.stringify({ ...payload, packs }),
@@ -340,7 +341,7 @@ async function deleteRelease(c: V3Ctx): Promise<Response> {
   const ids = id ? await c.stub.deleteRelease(actorOf(c), id) : null;
   if (!ids) return ghError(404, "Not Found");
   // At most MAX_ASSETS keys: one batched R2 delete.
-  if (ids.length) await c.env.PACKS.delete(ids.map((a) => assetKey(c.repo, id!, a)));
+  if (ids.length) await c.env.PACKS.delete(ids.map((a) => assetKey(c.repo.key, id!, a)));
   return new Response(null, { status: 204 });
 }
 
@@ -379,7 +380,7 @@ async function uploadAsset(c: V3Ctx): Promise<Response> {
   if (len > MAX_REQUEST_BODY) return ghError(413, `one request carries at most ${MAX_REQUEST_BODY} bytes; use …/assets/uploads (multipart)`);
   const r = await reserve(c, id, len, null);
   if (r instanceof Response) return r;
-  await c.env.PACKS.put(assetKey(c.repo, id, r.asset.id), c.req.body, { httpMetadata: { contentType: r.asset.contentType } });
+  await c.env.PACKS.put(assetKey(c.repo.key, id, r.asset.id), c.req.body, { httpMetadata: { contentType: r.asset.contentType } });
   const done = await c.stub.finishAsset(actorOf(c), r.asset.id, len);
   return json(assetOut(c, done!, r.tag), 201);
 }
@@ -401,7 +402,7 @@ async function startMultipart(c: V3Ctx): Promise<Response> {
   // The R2 key needs the asset id, so reserve first, then start the upload and record its id.
   const r = await reserve(c, id, size, null);
   if (r instanceof Response) return r;
-  const key = assetKey(c.repo, id, r.asset.id);
+  const key = assetKey(c.repo.key, id, r.asset.id);
   const up = await c.env.PACKS.createMultipartUpload(key, { httpMetadata: { contentType: r.asset.contentType } });
   const again = await c.stub.reserveAsset(actorOf(c), id, { name: r.asset.name, label: r.asset.label, contentType: r.asset.contentType, size, uploadId: up.uploadId });
   if (typeof again === "string") return ghError(409, "the asset changed; retry");
@@ -431,7 +432,7 @@ async function uploadPart(c: V3Ctx): Promise<Response> {
   if (!c.req.body || !(len > 0 && len <= PART)) return ghError(411, `a part of 1..${PART} bytes with a Content-Length is required`);
   const a = id ? await c.stub.asset(id) : null;
   if (!a || a.state !== "starter" || !a.uploadId) return ghError(404, "no upload in progress for this asset");
-  const p = await c.env.PACKS.resumeMultipartUpload(assetKey(c.repo, a.release, a.id), a.uploadId).uploadPart(n, c.req.body);
+  const p = await c.env.PACKS.resumeMultipartUpload(assetKey(c.repo.key, a.release, a.id), a.uploadId).uploadPart(n, c.req.body);
   return json({ part_number: p.partNumber, etag: p.etag });
 }
 
@@ -443,7 +444,7 @@ async function completeMultipart(c: V3Ctx): Promise<Response> {
     return ghError(422, "parts must be [{part_number, etag}]");
   const a = id ? await c.stub.asset(id) : null;
   if (!a || a.state !== "starter" || !a.uploadId) return ghError(404, "no upload in progress for this asset");
-  const obj = await c.env.PACKS.resumeMultipartUpload(assetKey(c.repo, a.release, a.id), a.uploadId).complete(
+  const obj = await c.env.PACKS.resumeMultipartUpload(assetKey(c.repo.key, a.release, a.id), a.uploadId).complete(
     parts.map((p: { part_number: number; etag: string }) => ({ partNumber: p.part_number, etag: p.etag })),
   );
   const done = await c.stub.finishAsset(actorOf(c), a.id, obj.size);
@@ -478,7 +479,7 @@ async function getAsset(c: V3Ctx): Promise<Response> {
   if (!id) return ghError(404, "Not Found");
   if ((c.req.headers.get("accept") ?? "").includes("application/octet-stream")) {
     const a = await c.stub.downloadAsset({ id }, canWrite(c));
-    return a ? streamAsset(c.env, c.repo, a, c.req) : ghError(404, "Not Found");
+    return a ? streamAsset(c.env, c.repo.key, a, c.req) : ghError(404, "Not Found");
   }
   const a = await c.stub.asset(id);
   const r = a ? await c.stub.getRelease({ id: a.release }, canWrite(c)) : null;
@@ -503,7 +504,7 @@ async function deleteAsset(c: V3Ctx): Promise<Response> {
   const id = assetId(c);
   const a = id ? await c.stub.deleteAsset(actorOf(c), id) : null;
   if (!a) return ghError(404, "Not Found");
-  const key = assetKey(c.repo, a.release, a.id);
+  const key = assetKey(c.repo.key, a.release, a.id);
   if (a.uploadId) await c.env.PACKS.resumeMultipartUpload(key, a.uploadId).abort().catch(() => {});
   await c.env.PACKS.delete(key);
   return new Response(null, { status: 204 });
@@ -517,9 +518,14 @@ async function deleteAsset(c: V3Ctx): Promise<Response> {
 export async function browserDownload(req: Request, env: Env, url: URL): Promise<Response | null> {
   const m = /^\/([^/]+)\/([^/]+)\/releases\/download\/(.+)\/([^/]+)$/.exec(url.pathname);
   if (!m || (req.method !== "GET" && req.method !== "HEAD")) return null;
-  const repo = decodeURIComponent(m[2]);
-  if (!validRepoName(repo)) return null;
-  const auth = await authorize(env, req, ACCEPTANCE_ORG, repo);
+  let rn;
+  try {
+    rn = parseRepo(`${decodeURIComponent(m[1])}/${decodeURIComponent(m[2])}`);
+  } catch {
+    return null;
+  }
+  if (!rn) return null;
+  const auth = await authorize(env, req, rn);
   const read = auth.can("contents:read");
   if (!read.ok)
     return read.status === 401 || auth.badCredentials
@@ -527,9 +533,9 @@ export async function browserDownload(req: Request, env: Env, url: URL): Promise
       : new Response("not found\n", { status: 404 });
   const writer = auth.can("contents:write").ok;
   const tag = m[3].split("/").map(decodeURIComponent).join("/");
-  const asset = await repoStub(env, repo).downloadAsset({ tag, name: decodeURIComponent(m[4]) }, writer);
+  const asset = auth.policy ? await repoStub(env, rn.full).downloadAsset({ tag, name: decodeURIComponent(m[4]) }, writer) : null;
   if (!asset) return new Response("not found\n", { status: 404 });
-  return streamAsset(env, repo, asset, req);
+  return streamAsset(env, storageKey(auth.policy!.id), asset, req);
 }
 
 // ---- the table ----
