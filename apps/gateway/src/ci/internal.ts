@@ -178,7 +178,9 @@ export async function ciInternal(req: Request, env: Env, url: URL): Promise<Resp
         return json({ cancel: true });
       }
       await env.PACKS.put(logKey(allowed.key, id), req.body, { httpMetadata: { contentType: "text/plain; charset=utf-8" } });
-      return out(await stub.ci("logStored", { repo: full, id, seq: null }), 201);
+      const done = (await stub.ci("logStored", { repo: full, id, seq: null })) as { cancel: boolean; store: boolean; key: string } | CiError;
+      if (isErr(done)) return out(done);
+      return json({ cancel: done.cancel, store: done.store }, 201);
     }
   }
   return bad(404, "not found");
