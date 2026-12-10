@@ -95,3 +95,33 @@ describe("requiredChecksState", () => {
     expect(await state(["build", "e2e"])).toEqual({ state: "success", missing: [], failing: [] });
   });
 });
+
+describe("sealed boxes and log archives", () => {
+  it("opens what crypto_box_seal sealed to the key, and nothing else", async () => {
+    const { newKeyPair, seal, sealOpen } = await import("../src/ci/sealed");
+    const kp = newKeyPair();
+    const m = new TextEncoder().encode("hunter2");
+    expect(new TextDecoder().decode(sealOpen(seal(m, kp.publicKey), kp.publicKey, kp.secretKey)!)).toBe("hunter2");
+    const other = newKeyPair();
+    expect(sealOpen(seal(m, other.publicKey), kp.publicKey, kp.secretKey)).toBeNull();
+    expect(sealOpen(new Uint8Array(10), kp.publicKey, kp.secretKey)).toBeNull();
+  });
+
+  it("writes a ZIP whose central directory matches its entries", async () => {
+    const { zipStream } = await import("../src/ci/zip");
+    const enc = new TextEncoder();
+    const body = (s: string) => new Response(enc.encode(s)).body!;
+    const bytes = new Uint8Array(await new Response(zipStream([
+      { name: "1_build.txt", size: 6, body: body("hello\n") },
+      { name: "2_test (a, b).txt", size: 0, body: null },
+    ])).arrayBuffer());
+    const v = new DataView(bytes.buffer);
+    const end = bytes.length - 22;
+    expect(v.getUint32(end, true)).toBe(0x06054b50);
+    expect(v.getUint16(end + 10, true)).toBe(2);
+    const cd = v.getUint32(end + 16, true);
+    expect(v.getUint32(cd, true)).toBe(0x02014b50);
+    expect(v.getUint32(cd + 16, true)).toBe(0x363a3020); // CRC-32 of "hello\n"
+    expect(v.getUint32(cd + 24, true)).toBe(6);
+  });
+});
