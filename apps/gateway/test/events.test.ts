@@ -462,6 +462,7 @@ describe("notifications", () => {
     // collab gives the author reason "comment" on a comment (issues/store.ts record()).
     expect(["author", "comment"]).toContain(t.reason);
     expect(t).toMatchObject({ unread: true, subject: { title: "Please look", type: "PullRequest" }, repository: { full_name: "acceptance/notes" } });
+    expect(new URL(t.repository.html_url).pathname).toBe("/acceptance/notes");
     expect((await call("GET", "/api/v3/notifications/count", undefined, al.auth)).json).toEqual({ unread: 1 });
     expect((await call("GET", "/api/v3/notifications", undefined, ri.auth)).json).toEqual([]);
     expect((await call("GET", "/api/v3/repos/acceptance/notes/notifications", undefined, al.auth)).json.length).toBe(1);
