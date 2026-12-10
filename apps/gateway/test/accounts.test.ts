@@ -66,24 +66,26 @@ describe("memberships, team repositories, deletion", () => {
     expect((await call("GET", "/api/repos/acc-downer%2Fgone/refs", undefined, owner.auth)).json).toEqual([]);
   });
 
-  it("hands a deleted repository's packs to the garbage alarm, which deletes them from R2", async () => {
+  it("sweeps a deleted repository's R2 objects under its id, after the grace period", async () => {
     const owner = await user("acc-powner");
     expect((await call("POST", "/api/repos", { owner: "acc-powner", name: "packs" }, owner.auth)).status).toBe(201);
+    expect((await call("POST", "/api/repos", { owner: "acc-powner", name: "keep" }, owner.auth)).status).toBe(201);
     const stub = repoStub(env as never, "acc-powner/packs");
     const id = (await stub.policy(null))!.id;
-    const key = `r${id}/1-test.pack`;
-    await (env as unknown as { PACKS: R2Bucket }).PACKS.put(packKey(key), "PACK");
-    await stub.addPack(key, 1, 4, 0, "acc-powner");
+    const keepId = (await repoStub(env as never, "acc-powner/keep").policy(null))!.id;
+    const R2 = (env as unknown as { PACKS: R2Bucket }).PACKS;
+    const mine = [packKey(`r${id}/1-test.pack`), `search/r${id}/seg-1.seg`, `ci/r${id}/logs/1`, `tmp/imports/r${id}/u`];
+    const theirs = [packKey(`r${keepId}/1-test.pack`), `search/r${keepId}/seg-1.seg`];
+    for (const k of [...mine, ...theirs]) await R2.put(k, "x");
     expect((await call("DELETE", "/api/repos/acc-powner%2Fpacks", undefined, owner.auth)).status).toBe(204);
-    const queued = await runInDurableObject(stub, (_: Repo, state) => ({
-      keys: state.storage.sql.exec<{ key: string }>("SELECT key FROM pack_garbage").toArray().map((r) => r.key),
-      packs: state.storage.sql.exec("SELECT 1 FROM packs").toArray().length,
-    }));
-    expect(queued).toEqual({ keys: [key], packs: 0 });
-    // Past the grace period, the alarm deletes the object.
-    await runInDurableObject(stub, (_: Repo, state) => state.storage.sql.exec("UPDATE pack_garbage SET at = 0"));
+    // Nothing goes before the grace period: a fetch may still be reading the packs.
     await runDurableObjectAlarm(stub);
-    expect(await (env as unknown as { PACKS: R2Bucket }).PACKS.head(packKey(key))).toBeNull();
+    expect(await R2.head(mine[0])).not.toBeNull();
+    await runInDurableObject(stub, (_: Repo, state) => state.storage.sql.exec("UPDATE sweeps SET at = 0"));
+    for (let i = 0; i < 6; i++) await runInDurableObject(stub, async (_: Repo, state) => { await state.storage.setAlarm(Date.now()); }).then(() => runDurableObjectAlarm(stub));
+    for (const k of mine) expect(await R2.head(k), k).toBeNull();
+    for (const k of theirs) expect(await R2.head(k), k).not.toBeNull();
+    expect(await runInDurableObject(stub, (_: Repo, state) => state.storage.sql.exec("SELECT 1 FROM sweeps").toArray().length)).toBe(0);
   });
 
   it("refuses to delete acceptance repositories", async () => {
