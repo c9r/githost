@@ -18,7 +18,26 @@ export interface AccountInfo {
   createdAt: number;
   /** Organizations: the role every member gets on the org's repositories. */
   baseRole: Role | null;
+  /** GitHub's profile bio (PATCH /user). */
+  bio: string;
+  /**
+   * When the account was revoked (agents: by their owner; anyone: by an administrator), or null.
+   * Sticky: verify() refuses every credential and no token can be minted until restore().
+   */
+  revokedAt: number | null;
 }
+
+/** An agent in its owner's list (GET /user/agents, /orgs/:org/agents). */
+export interface OwnedAgent {
+  login: string;
+  id: number;
+  name: string;
+  createdAt: number;
+  revoked: boolean;
+}
+
+/** Most agents one owner may have (people and orgs; the built-in acceptance org has no list). */
+export const MAX_AGENTS = 100;
 
 export interface TokenRow {
   id: string;
@@ -139,6 +158,28 @@ export class Account extends DurableObject<Env> {
       );
       CREATE INDEX IF NOT EXISTS team_repos_repo ON team_repos(repo_lc);
     `);
+    // An owner's agents (accounts/agents.ts): a copy for listing in one call, written by the
+    // owner's routes alongside the agent's own Account DO.
+    this.sql.exec(`
+      CREATE TABLE IF NOT EXISTS agents (
+        login_lc TEXT PRIMARY KEY,
+        login TEXT NOT NULL,
+        id INTEGER NOT NULL DEFAULT 0,
+        name TEXT NOT NULL DEFAULT '',
+        created_at INTEGER NOT NULL,
+        revoked INTEGER NOT NULL DEFAULT 0
+      );
+    `);
+    for (const [col, ddl] of [
+      ["bio", "ALTER TABLE account ADD COLUMN bio TEXT NOT NULL DEFAULT ''"],
+      ["revoked_at", "ALTER TABLE account ADD COLUMN revoked_at INTEGER"],
+    ]) {
+      try {
+        this.sql.exec(`SELECT ${col} FROM account LIMIT 0`);
+      } catch {
+        this.sql.exec(ddl);
+      }
+    }
     // teams.tid: the team's id, never reused (Repo DOs' team grants and can() match by it).
     try {
       this.sql.exec("SELECT tid FROM teams LIMIT 0");
@@ -161,6 +202,8 @@ export class Account extends DurableObject<Env> {
       siteAdmin: !!r.site_admin,
       createdAt: r.created_at as number,
       baseRole: (r.base_role as Role | null) ?? null,
+      bio: (r.bio as string | undefined) ?? "",
+      revokedAt: (r.revoked_at as number | null | undefined) ?? null,
     };
   }
 
@@ -193,7 +236,7 @@ export class Account extends DurableObject<Env> {
   /** A token or session by hash → the account and the token's limits, or null. */
   verify(hash: string): Verified | null {
     const account = this.info();
-    if (!account || account.type === "Organization") return null;
+    if (!account || account.type === "Organization" || account.revokedAt !== null) return null;
     const t = this.sql.exec<Row>("SELECT * FROM tokens WHERE hash = ?", hash).toArray()[0];
     const now = Date.now();
     if (!t || t.revoked_at !== null || (t.expires_at !== null && (t.expires_at as number) <= now)) return null;
@@ -239,7 +282,8 @@ export class Account extends DurableObject<Env> {
     expiresAt?: number | null;
   }): Promise<{ token: string; row: TokenRow } | null> {
     const a = this.info();
-    if (!a || a.type === "Organization") return null;
+    // A revoked account gets no new credential: only restore() undoes a revocation.
+    if (!a || a.type === "Organization" || a.revokedAt !== null) return null;
     const kind = o.kind ?? "p";
     const token = mintToken(kind, a.login);
     const id = crypto.randomUUID();
@@ -278,12 +322,96 @@ export class Account extends DurableObject<Env> {
     return this.sql.exec("UPDATE tokens SET revoked_at = ? WHERE id = ? AND kind = 'p' AND revoked_at IS NULL", Date.now(), id).rowsWritten > 0;
   }
 
-  /** Revoke every token and end every session (the account and its history stay). */
-  revokeAll(): boolean {
-    if (!this.info()) return false;
-    this.sql.exec("UPDATE tokens SET revoked_at = ? WHERE kind = 'p' AND revoked_at IS NULL", Date.now());
-    this.sql.exec("DELETE FROM tokens WHERE kind = 's'");
+  /**
+   * Revoke the account: every token and session ends, and it stays revoked (verify() refuses it,
+   * no token can be minted) until restore(). The account and its history stay. Emits `account
+   * revoked`.
+   */
+  async revokeAll(by: EventActor = SYSTEM): Promise<boolean> {
+    const a = this.info();
+    if (!a) return false;
+    const now = Date.now();
+    this.ctx.storage.transactionSync(() => {
+      this.sql.exec("UPDATE tokens SET revoked_at = ? WHERE kind = 'p' AND revoked_at IS NULL", now);
+      this.sql.exec("DELETE FROM tokens WHERE kind = 's'");
+      if (a.revokedAt === null) {
+        this.sql.exec("UPDATE account SET revoked_at = ?", now);
+        this.accountEvent(a, "revoked", by);
+      }
+    });
+    await this.outbox.flush();
     return true;
+  }
+
+  /** Undo revokeAll(): the account may hold credentials again (its old ones stay ended). */
+  async restore(by: EventActor = SYSTEM): Promise<AccountInfo | null> {
+    const a = this.info();
+    if (!a) return null;
+    if (a.revokedAt !== null) {
+      this.ctx.storage.transactionSync(() => {
+        this.sql.exec("UPDATE account SET revoked_at = NULL");
+        this.accountEvent(a, "restored", by);
+      });
+      await this.outbox.flush();
+    }
+    return this.info();
+  }
+
+  /** PATCH /user: the profile's name and bio. */
+  setProfile(p: { name?: string; bio?: string }): AccountInfo | null {
+    if (!this.info()) return null;
+    if (p.name !== undefined) this.sql.exec("UPDATE account SET name = ?", p.name);
+    if (p.bio !== undefined) this.sql.exec("UPDATE account SET bio = ?", p.bio);
+    return this.info();
+  }
+
+  /** An `account` event about this account (inside the caller's transaction). */
+  private accountEvent(a: AccountInfo, action: string, by: EventActor): void {
+    if (!orgIdentity(this.sql)) setOrgIdentity(this.sql, { id: a.id, login: a.login });
+    emit(this.sql, { type: "account", action, actor: by, payload: { account: { id: a.id, login: a.login, type: a.type } } });
+  }
+
+  // ---- an owner's agents ----
+
+  /**
+   * Reserve a place in this owner's list for a new agent, before the agent is made; false when
+   * the list is full (MAX_AGENTS). The caller removes it again if making the agent fails.
+   */
+  addAgent(login: string): "ok" | "full" | "exists" {
+    const lc = login.toLowerCase();
+    if (this.sql.exec("SELECT 1 FROM agents WHERE login_lc = ?", lc).toArray().length) return "exists";
+    if (this.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM agents").one().n >= MAX_AGENTS) return "full";
+    this.sql.exec("INSERT INTO agents (login_lc, login, created_at) VALUES (?, ?, ?)", lc, login, Date.now());
+    return "ok";
+  }
+
+  /** Fill in a reserved agent's id and name once it is made. */
+  agentMade(login: string, id: number, name: string): void {
+    this.sql.exec("UPDATE agents SET id = ?, name = ? WHERE login_lc = ?", id, name, login.toLowerCase());
+  }
+
+  dropAgent(login: string): void {
+    this.sql.exec("DELETE FROM agents WHERE login_lc = ?", login.toLowerCase());
+  }
+
+  /** Mark an agent in this owner's list revoked or not; false if it isn't this owner's. */
+  markAgent(login: string, revoked: boolean): boolean {
+    return this.sql.exec("UPDATE agents SET revoked = ? WHERE login_lc = ?", revoked ? 1 : 0, login.toLowerCase()).rowsWritten > 0;
+  }
+
+  ownsAgent(login: string): boolean {
+    return this.sql.exec("SELECT 1 FROM agents WHERE login_lc = ?", login.toLowerCase()).toArray().length > 0;
+  }
+
+  agents(after: string, limit: number): OwnedAgent[] {
+    return this.sql
+      .exec<{ login: string; id: number; name: string; created_at: number; revoked: number }>(
+        "SELECT login, id, name, created_at, revoked FROM agents WHERE login_lc > ? ORDER BY login_lc LIMIT ?",
+        after.toLowerCase(),
+        Math.max(1, Math.min(limit, MAX_AGENTS)),
+      )
+      .toArray()
+      .map((r) => ({ login: r.login, id: r.id, name: r.name, createdAt: r.created_at, revoked: !!r.revoked }));
   }
 
   // ---- organizations ----

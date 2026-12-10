@@ -3,6 +3,7 @@
 //
 // Subrequests, after the router's authentication: at most 2 per handler (named on each).
 import { csrf, HttpError } from "./http";
+import { agentRoutes } from "./agents";
 import { tokenRoutes } from "./tokens";
 import { fullUser, repoShape } from "./shapes";
 import { registry } from "../env";
@@ -20,6 +21,7 @@ async function getUser(c: V3Ctx): Promise<Response> {
       siteAdmin: s.siteAdmin,
       owner: s.owner,
       name: a?.name || null,
+      bio: a?.bio || null,
       createdAt: a?.createdAt ?? null,
     }),
   );
@@ -77,4 +79,5 @@ export const routes: Route[] = [
   { method: "POST", pattern: "/users/:login/tokens", action: "user", handler: tokens },
   { method: "DELETE", pattern: "/users/:login/tokens/:id", action: "user", handler: tokens },
   { method: "GET", pattern: R, action: "metadata:read", handler: getRepo },
+  ...agentRoutes,
 ];
