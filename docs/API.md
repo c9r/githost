@@ -1418,6 +1418,11 @@ statuses too.
 - `GET …/actions/workflows/:workflow_id` (id or file name).
 - `POST …/actions/workflows/:workflow_id/dispatches` `{"ref": "main", "inputs": {…}}` → 204. Runs the workflow file (`.github/workflows/<file>`, even one that hasn't run before) at the tip of `ref` (a branch or tag), if it has a `workflow_dispatch` trigger. 422 for an unknown ref. The run shows at once, `queued` (named after the file until the runner reads it).
 
+### Variables
+- `GET …/actions/variables` → `{"total_count", "variables": [{name, value, created_at, updated_at}]}`, by name, paged. `GET …/actions/variables/:name` → one. Readers can read them.
+- `POST …/actions/variables` `{"name", "value"}` → 201 (409 if it exists). `PATCH …/actions/variables/:name` `{"name"?, "value"?}` → 204 (renames too; 404 if missing, 409 if the new name is taken). `DELETE …/actions/variables/:name` → 204. Writes need write access (`actions:write`; GitHub's fine-grained tokens call it `variables`, ours `actions`).
+- Names are letters, digits and `_`, upper-cased, not starting with a digit or `GITHUB_`; values up to 48 KiB; at most 500 per repository and 256 KiB in all. Runs see them as `vars` ([CI.md](CI.md#variables)), not masked.
+
 ### Secrets (write-only)
 - `GET …/actions/secrets` → `{"total_count", "secrets": [{name, created_at, updated_at}]}`. `GET …/actions/secrets/:name` → one.
 - `GET …/actions/secrets/public-key` → `{"key_id", "key"}`: the repository's X25519 public key (base64), made on first use.
