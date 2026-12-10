@@ -72,6 +72,23 @@ git push -o topic=fix-a -o title="Fix A" origin HEAD:refs/for/main   # a second,
   for rebase, the commit that conflicted). If that happens, rebase onto the target and push a
   new revision.
 - `GET /api/repos/<repo>/reviews/<id>` has the state, commits, diff, comments and verdicts.
+  `waitingOn.kind` tells you whether it's your move (`author`) or someone else's.
+
+**A review is a pull request** with the same number, so GitHub-style tools work too:
+
+```sh
+git push origin HEAD:refs/heads/agents/me/fix                    # push a branch you may write
+curl -X POST -H "Authorization: Bearer $TOKEN" $HOST/api/repos/<repo>/pulls \
+  -d '{"title": "Fix A", "head": "agents/me/fix", "base": "main"}'   # it follows the branch
+curl -H "Authorization: Bearer $TOKEN" "$HOST/api/repos/<repo>/pulls/<n>/comments"   # line comments to act on
+```
+
+- Pushing the branch again updates the pull request and dismisses earlier approvals.
+- Line comments (`/pulls/<n>/comments`) carry `path`, `line`, `side` and `commit_id`; answer
+  one with `POST …/comments/<id>/replies`.
+- Issues (`/issues`) share the numbers: open one when you find work you won't do now. The feed
+  carries `issues`, `pull_request`, `issue_comment` and `pull_request_review*` events with a
+  `notify` list; filter with `types=`. See `docs/API.md` "Issues and pull requests".
 
 ## Find code: search instead of cloning
 
