@@ -1,0 +1,399 @@
+// Branch protection rules (docs/API.md "Branch protection"): GitHub's classic rule, held per ref
+// pattern in the Repo DO. The set of protected patterns stays platform's `access_meta.protected`
+// (auth/can.ts refuses direct writes to them); this table holds each pattern's settings. A
+// protected pattern without a row has the migrated rule, which is exactly the behaviour
+// `PUT /protected` has always had: a pull request, one approval of the current head, stale
+// approvals dismissed, and the merger one of the approvers.
+// Bounded: one Repo DO call per request; at most MAX_RULES rules per repository.
+import { matchesAny, normalizePattern, validPattern } from "../patterns";
+import { type CollabCtx, ApiError, body, dispatch, fail, iso, reply, type Route, user } from "../issues/http";
+// Types only: api/v3.ts imports this module for its route table.
+import type { Route as V3Route, V3Ctx } from "../api/v3";
+
+export const MAX_RULES = 100;
+
+export interface Reviews {
+  /** Approvals of the current head needed to merge (0–6). */
+  count: number;
+  /** A new head dismisses approvals of the old one. */
+  dismissStale: boolean;
+  /** The last push must be approved by someone other than its pusher. */
+  lastPush: boolean;
+  codeOwners: boolean;
+  /** githost: whoever merges must be one of the approvers (on for migrated rules). */
+  mergerApproval: boolean;
+}
+
+export interface Rule {
+  reviews: Reviews | null;
+  checks: { strict: boolean; contexts: string[] } | null;
+  enforceAdmins: boolean;
+  linearHistory: boolean;
+  forcePushes: boolean;
+  deletions: boolean;
+  lock: boolean;
+  conversationResolution: boolean;
+  /** Who may skip the pull request requirement (GitHub's bypass_pull_request_allowances.users). */
+  bypass: string[];
+}
+
+export interface StoredRule {
+  pattern: string;
+  rule: Rule;
+  /** True for a protected pattern no one has configured: today's behaviour. */
+  migrated: boolean;
+  updatedBy: string | null;
+  updatedAt: number | null;
+}
+
+export const MIGRATED: Rule = {
+  reviews: { count: 1, dismissStale: true, lastPush: false, codeOwners: false, mergerApproval: true },
+  checks: null,
+  enforceAdmins: true,
+  linearHistory: false,
+  forcePushes: false,
+  deletions: false,
+  lock: false,
+  conversationResolution: false,
+  bypass: [],
+};
+
+// ---- storage (called inside the Repo DO) ----
+
+export const PROTECTION_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS protection (
+    pattern TEXT PRIMARY KEY,
+    rule TEXT NOT NULL,
+    updated_by TEXT,
+    updated_at INTEGER
+  );
+`;
+
+const key = (p: string) => normalizePattern(p);
+
+/** Every protected pattern with its rule, in `protected` order. */
+export function listRules(sql: SqlStorage, protectedPatterns: string[]): StoredRule[] {
+  const rows = new Map<string, { rule: string; updated_by: string | null; updated_at: number | null }>();
+  for (const r of sql.exec<{ pattern: string; rule: string; updated_by: string | null; updated_at: number | null }>(
+    `SELECT pattern, rule, updated_by, updated_at FROM protection LIMIT ${MAX_RULES * 2}`,
+  ))
+    rows.set(r.pattern, r);
+  return protectedPatterns.map((pattern) => {
+    const r = rows.get(key(pattern));
+    return r
+      ? { pattern, rule: { ...MIGRATED, ...(JSON.parse(r.rule) as Rule) }, migrated: false, updatedBy: r.updated_by, updatedAt: r.updated_at }
+      : { pattern, rule: MIGRATED, migrated: true, updatedBy: null, updatedAt: null };
+  });
+}
+
+/** Write (or, with null, remove) one pattern's rule; returns the new protected list. */
+export function putRule(sql: SqlStorage, protectedPatterns: string[], pattern: string, rule: Rule | null, by: string, now: number): string[] {
+  const k = key(pattern);
+  const rest = protectedPatterns.filter((p) => key(p) !== k);
+  if (!rule) {
+    sql.exec("DELETE FROM protection WHERE pattern = ?", k);
+    return rest;
+  }
+  sql.exec("INSERT OR REPLACE INTO protection (pattern, rule, updated_by, updated_at) VALUES (?, ?, ?, ?)", k, JSON.stringify(rule), by, now);
+  const existing = protectedPatterns.find((p) => key(p) === k);
+  return existing ? protectedPatterns : [...rest, pattern];
+}
+
+/** `PUT /protected` replaced the list: forget the rules of patterns no longer on it. */
+export function pruneRules(sql: SqlStorage, protectedPatterns: string[]): void {
+  const keep = new Set(protectedPatterns.map(key));
+  for (const r of sql.exec<{ pattern: string }>(`SELECT pattern FROM protection LIMIT ${MAX_RULES * 2}`).toArray())
+    if (!keep.has(r.pattern)) sql.exec("DELETE FROM protection WHERE pattern = ?", r.pattern);
+}
+
+// ---- which rule applies ----
+
+/** More specific first: no wildcards, then more literal characters, then fewer wildcards. */
+function specificity(p: string): [number, number, number] {
+  const n = key(p);
+  const wild = (n.match(/\*/g) ?? []).length;
+  return [wild ? 0 : 1, n.replace(/\*/g, "").length, -wild];
+}
+
+/** The rule for `ref` (the most specific matching pattern), or null if it isn't protected. */
+export function effectiveRule(rules: StoredRule[], ref: string): StoredRule | null {
+  let best: StoredRule | null = null;
+  for (const r of rules) {
+    if (!matchesAny(ref, [r.pattern])) continue;
+    if (!best) {
+      best = r;
+      continue;
+    }
+    const [a, b] = [specificity(r.pattern), specificity(best.pattern)];
+    if (a[0] > b[0] || (a[0] === b[0] && (a[1] > b[1] || (a[1] === b[1] && a[2] > b[2])))) best = r;
+  }
+  return best;
+}
+
+// ---- GitHub's request and response shapes ----
+
+const bool = (v: unknown, field: string): boolean =>
+  v === undefined || v === null ? false : typeof v === "boolean" ? v : fail(422, `${field} must be a boolean`);
+const obj = (v: unknown, field: string): Record<string, unknown> | null =>
+  v === undefined || v === null ? null : typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : fail(422, `${field} must be an object or null`);
+const names = (v: unknown, field: string): string[] =>
+  v === undefined || v === null
+    ? []
+    : Array.isArray(v) && v.length <= 100 && v.every((x) => typeof x === "string" && x.length > 0 && x.length <= 100)
+      ? [...new Set(v as string[])]
+      : fail(422, `${field} must be a list of names`);
+
+/** `PUT .../protection`'s body (GitHub's fields; absent means null or false). */
+export function parseRule(v: Record<string, unknown>): Rule {
+  const rv = obj(v.required_pull_request_reviews, "required_pull_request_reviews");
+  const sc = obj(v.required_status_checks, "required_status_checks");
+  const rs = obj(v.restrictions, "restrictions");
+  if (rs && ["users", "teams", "apps"].some((k) => names(rs[k], `restrictions.${k}`).length))
+    fail(422, "restrictions (who may push) aren't supported: grant write access per ref pattern instead (PUT /grants/:name {refs})");
+  let reviews: Reviews | null = null;
+  let bypass: string[] = [];
+  if (rv) {
+    const count = rv.required_approving_review_count ?? 1;
+    if (!Number.isInteger(count) || (count as number) < 0 || (count as number) > 6)
+      fail(422, "required_approving_review_count must be an integer from 0 to 6");
+    if (obj(rv.dismissal_restrictions, "dismissal_restrictions") && Object.values(rv.dismissal_restrictions as object).some((x) => Array.isArray(x) && x.length))
+      fail(422, "dismissal_restrictions aren't supported");
+    const allow = obj(rv.bypass_pull_request_allowances, "bypass_pull_request_allowances");
+    if (allow && names(allow.teams, "bypass_pull_request_allowances.teams").length)
+      fail(422, "bypass_pull_request_allowances.teams isn't supported yet: list users or apps");
+    bypass = allow ? [...new Set([...names(allow.users, "bypass_pull_request_allowances.users"), ...names(allow.apps, "bypass_pull_request_allowances.apps")])] : [];
+    reviews = {
+      count: count as number,
+      dismissStale: bool(rv.dismiss_stale_reviews, "dismiss_stale_reviews"),
+      lastPush: bool(rv.require_last_push_approval, "require_last_push_approval"),
+      codeOwners: bool(rv.require_code_owner_reviews, "require_code_owner_reviews"),
+      mergerApproval: bool(rv.require_merger_approval, "require_merger_approval"),
+    };
+  }
+  let checks: Rule["checks"] = null;
+  if (sc) {
+    const fromChecks = Array.isArray(sc.checks)
+      ? sc.checks.map((x, i) => {
+          const ctx = obj(x, `checks[${i}]`)?.context;
+          return typeof ctx === "string" && ctx.length > 0 && ctx.length <= 255 ? ctx : fail(422, `checks[${i}].context must be a string`);
+        })
+      : [];
+    const contexts = [...new Set([...names(sc.contexts, "contexts"), ...fromChecks])];
+    if (contexts.length > 50) fail(422, "at most 50 required checks");
+    checks = { strict: bool(sc.strict, "strict"), contexts };
+  }
+  return {
+    reviews,
+    checks,
+    enforceAdmins: bool(v.enforce_admins, "enforce_admins"),
+    linearHistory: bool(v.required_linear_history, "required_linear_history"),
+    forcePushes: bool(v.allow_force_pushes, "allow_force_pushes"),
+    deletions: bool(v.allow_deletions, "allow_deletions"),
+    lock: bool(v.lock_branch, "lock_branch"),
+    conversationResolution: bool(v.required_conversation_resolution, "required_conversation_resolution"),
+    bypass,
+  };
+}
+
+/** GitHub's branch protection object, plus githost's `pattern`, `migrated`, `updated_*`. */
+export function protectionJson(c: Pick<CollabCtx, "origin" | "apiBase">, branch: string, s: StoredRule) {
+  const url = `${c.apiBase}/branches/${encodeURIComponent(branch)}/protection`;
+  const r = s.rule;
+  const on = (enabled: boolean) => ({ enabled });
+  return {
+    url,
+    pattern: s.pattern,
+    migrated: s.migrated,
+    ...(r.checks && {
+      required_status_checks: {
+        url: `${url}/required_status_checks`,
+        strict: r.checks.strict,
+        contexts: r.checks.contexts,
+        checks: r.checks.contexts.map((context) => ({ context, app_id: null })),
+        contexts_url: `${url}/required_status_checks/contexts`,
+      },
+    }),
+    ...(r.reviews && {
+      required_pull_request_reviews: {
+        url: `${url}/required_pull_request_reviews`,
+        required_approving_review_count: r.reviews.count,
+        dismiss_stale_reviews: r.reviews.dismissStale,
+        require_code_owner_reviews: r.reviews.codeOwners,
+        require_last_push_approval: r.reviews.lastPush,
+        require_merger_approval: r.reviews.mergerApproval,
+        bypass_pull_request_allowances: { users: r.bypass.map((l) => user(c, l, null)), teams: [], apps: [] },
+      },
+    }),
+    enforce_admins: { url: `${url}/enforce_admins`, enabled: r.enforceAdmins },
+    required_linear_history: on(r.linearHistory),
+    allow_force_pushes: on(r.forcePushes),
+    allow_deletions: on(r.deletions),
+    block_creations: on(false),
+    required_conversation_resolution: on(r.conversationResolution),
+    lock_branch: on(r.lock),
+    allow_fork_syncing: on(false),
+    updated_by: s.updatedBy,
+    updated_at: iso(s.updatedAt),
+  };
+}
+
+/** GitHub's `GET /rules/branches/{branch}`: the rules that apply to a branch, as rule objects. */
+export function branchRulesJson(c: Pick<CollabCtx, "repo">, s: StoredRule) {
+  const r = s.rule;
+  const src = { ruleset_source_type: "Repository", ruleset_source: c.repo, ruleset_id: 0, pattern: s.pattern };
+  const out: Record<string, unknown>[] = [];
+  if (r.lock) out.push({ type: "update", ...src });
+  if (!r.deletions) out.push({ type: "deletion", ...src });
+  if (!r.forcePushes) out.push({ type: "non_fast_forward", ...src });
+  if (r.linearHistory) out.push({ type: "required_linear_history", ...src });
+  if (r.reviews)
+    out.push({
+      type: "pull_request",
+      parameters: {
+        required_approving_review_count: r.reviews.count,
+        dismiss_stale_reviews_on_push: r.reviews.dismissStale,
+        require_code_owner_review: r.reviews.codeOwners,
+        require_last_push_approval: r.reviews.lastPush,
+        required_review_thread_resolution: r.conversationResolution,
+        require_merger_approval: r.reviews.mergerApproval,
+        bypass_actors: r.bypass,
+      },
+      ...src,
+    });
+  if (r.checks)
+    out.push({
+      type: "required_status_checks",
+      parameters: {
+        strict_required_status_checks_policy: r.checks.strict,
+        required_status_checks: r.checks.contexts.map((context) => ({ context })),
+      },
+      ...src,
+    });
+  return out;
+}
+
+// ---- routes: under /api/repos/:repo (CollabCtx) and in /api/v3's table (V3Ctx) ----
+
+/** What the handlers need, from either mount. */
+interface PCtx {
+  branch: string;
+  req: Request;
+  stub: CollabCtx["stub"];
+  actor: CollabCtx["actor"];
+  repo: string;
+  apiBase: string;
+  origin: string;
+}
+
+const validBranch = (b: string) => (validPattern(b) ? b : fail(404, "Branch not found"));
+const refOf = (b: string) => (b.startsWith("refs/") ? b : `refs/heads/${b}`);
+
+async function getProtection(c: PCtx): Promise<Response> {
+  const rules = await c.stub.protectionRules();
+  // The rule written for this exact pattern, else the one that applies to the branch.
+  const s = rules.find((r) => normalizePattern(r.pattern) === normalizePattern(c.branch)) ?? effectiveRule(rules, refOf(c.branch));
+  return s ? reply(protectionJson(c, c.branch, s)) : fail(404, "Branch not protected");
+}
+
+async function putProtection(c: PCtx): Promise<Response> {
+  const rule = parseRule(await body(c.req));
+  const r = await c.stub.setProtectionRule(c.actor, c.branch, rule);
+  if ("error" in r) fail(r.status, r.error);
+  return reply(protectionJson(c, c.branch, (r as { ok: StoredRule }).ok));
+}
+
+async function deleteProtection(c: PCtx): Promise<Response> {
+  const r = await c.stub.setProtectionRule(c.actor, c.branch, null);
+  if ("error" in r) fail(r.status, r.error);
+  return reply(null, 204);
+}
+
+async function branchRules(c: PCtx): Promise<Response> {
+  const s = effectiveRule(await c.stub.protectionRules(), refOf(c.branch));
+  return reply(s ? branchRulesJson(c, s) : []);
+}
+
+const pctx = (c: CollabCtx): PCtx => {
+  let b: string;
+  try {
+    b = decodeURIComponent(c.params.branch);
+  } catch {
+    return fail(404, "Branch not found");
+  }
+  return { branch: validBranch(b), req: c.req, stub: c.stub, actor: c.actor, repo: c.repo, apiBase: c.apiBase, origin: c.origin };
+};
+
+const routes: Route[] = [
+  { method: "GET", pattern: "/branches/:branch/protection", action: "settings:write", handler: (c) => getProtection(pctx(c)) },
+  { method: "PUT", pattern: "/branches/:branch/protection", action: "settings:write", handler: (c) => putProtection(pctx(c)) },
+  { method: "DELETE", pattern: "/branches/:branch/protection", action: "settings:write", handler: (c) => deleteProtection(pctx(c)) },
+  { method: "GET", pattern: "/rules/branches/:branch", action: "contents:read", handler: (c) => branchRules(pctx(c)) },
+];
+
+const PATHS = [/^\/branches\/(.+)\/protection$/, /^\/rules\/branches\/(.+)$/];
+
+/**
+ * `/api/repos/:repo/branches/{branch}/protection` and `/rules/branches/{branch}`. A branch (or
+ * pattern) may hold slashes, so it is re-encoded as one path segment before the shared
+ * dispatcher sees it.
+ */
+export async function protectionRoutes(method: string, path: string, base: Omit<CollabCtx, "params">): Promise<Response | null> {
+  for (const re of PATHS) {
+    const m = re.exec(path);
+    if (!m) continue;
+    const one = encodeURIComponent(safeDecode(m[1]));
+    try {
+      return await dispatch(routes, method, path.replace(m[1], one), base);
+    } catch (e) {
+      if (e instanceof ApiError) return reply({ message: e.message }, e.status);
+      throw e;
+    }
+  }
+  return null;
+}
+
+function safeDecode(s: string): string {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return s;
+  }
+}
+
+/** api/v3.ts's error shape (not imported: it imports this module). */
+const ghError = (status: number, message: string, extra: Record<string, unknown> = {}) =>
+  reply({ message, documentation_url: "https://docs.github.com/rest", status: String(status), ...extra }, status);
+
+/** The same handlers in /api/v3's route table (api/v3.ts: authorize() and can(action) ran first). */
+function v3(handler: (c: PCtx) => Promise<Response>, suffix: string | null) {
+  return async (c: V3Ctx): Promise<Response> => {
+    try {
+      let b = c.params.rest;
+      if (suffix !== null) {
+        if (!b.endsWith(suffix)) return ghError(404, "Not Found");
+        b = b.slice(0, -suffix.length);
+      }
+      const full = c.full!;
+      return await handler({
+        branch: validBranch(b),
+        req: c.req,
+        stub: c.repo,
+        actor: { repo: full.handle, name: c.actor.name, kind: c.actor.kind },
+        repo: full.handle,
+        apiBase: `${c.origin}/api/v3/repos/${encodeURIComponent(full.owner)}/${encodeURIComponent(full.name)}`,
+        origin: c.origin,
+      });
+    } catch (e) {
+      if (e instanceof ApiError) return ghError(e.status, e.message, e.extra);
+      throw e;
+    }
+  };
+}
+
+/** GitHub's paths; a branch may hold slashes, so each captures the rest of the path. */
+export const v3Routes: V3Route[] = [
+  { method: "GET", pattern: "/repos/:owner/:repo/branches/*rest", action: "settings:write", handler: v3(getProtection, "/protection") },
+  { method: "PUT", pattern: "/repos/:owner/:repo/branches/*rest", action: "settings:write", handler: v3(putProtection, "/protection") },
+  { method: "DELETE", pattern: "/repos/:owner/:repo/branches/*rest", action: "settings:write", handler: v3(deleteProtection, "/protection") },
+  { method: "GET", pattern: "/repos/:owner/:repo/rules/branches/*rest", action: "contents:read", handler: v3(branchRules, null) },
+];

@@ -25,6 +25,7 @@ import type { SearchEnv } from "../search/seam";
 import { routes as platformRoutes } from "./platform";
 import { routes as hookRoutes } from "../hooks/api";
 import { routes as notificationRoutes } from "../events/notifications";
+import { v3Routes as protectionRoutes } from "../pulls/protection";
 
 export type { Action } from "../auth/actions";
 
@@ -154,6 +155,8 @@ export const ROUTES: Route[] = [
   ...codeRoutes(forksRoutes),
   // Issues, labels, milestones, assignees and pull requests (issues/v3.ts).
   ...collabRoutes,
+  // Branch protection rules (pulls/protection.ts).
+  ...protectionRoutes,
 ];
 
 /** Match `path` (after /api/v3, no trailing slash) to a route; `allowed` lists methods for a 405. */

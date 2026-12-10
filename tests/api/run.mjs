@@ -15,6 +15,7 @@ import { pullsEngine } from "./pulls-engine.mjs";
 import { v3Checks } from "./v3.mjs";
 import { createServer } from "node:http";
 import { createHmac } from "node:crypto";
+import { protection } from "./protection.mjs";
 
 const PORT = Number(process.env.PORT || 8790);
 const TOKEN = process.env.ACCEPTANCE_TOKEN || "api-test-token";
@@ -551,6 +552,11 @@ async function main() {
     await pullsEngine(t, collabRepo).catch((e) => {
       failures++;
       console.log(`FAIL pulls engine setup: ${e.message}`);
+    });
+  if (collabRepo)
+    await protection(t, collabRepo).catch((e) => {
+      failures++;
+      console.log(`FAIL protection setup: ${e.message}`);
     });
   const helpers = { check, expect, eq, ok, call, git, sh, tmp, mk, bearer, basic, remote, BASE, R };
   await (await import("./releases.mjs")).run(helpers);
