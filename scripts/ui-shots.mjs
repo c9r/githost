@@ -90,6 +90,10 @@ function shots(s) {
     // The merge banner exists only after a POST; these show it as the redirect does, with the seed's real merge.
     { id: "review-merged-done", title: "Review, just merged (the merge banner)", path: `${R("readme")}?done=${encodeURIComponent(banner(s))}` },
     { id: "needs-you-merged", title: "Needs you, just merged a review from it", path: `/?done=${encodeURIComponent(banner(s).replace(/^Merged /, "Merged \u201cTighten README\u201d "))}` },
+    { id: "search", title: "Code search, no query yet", path: "/search" },
+    { id: "search-results", title: "Code search with a query", path: "/search?q=reverse&type=code" },
+    { id: "search-scoped", title: "Code search, qualified (repo, path)", path: `/search?q=${encodeURIComponent("repo:atlas path:src/ geocode")}&type=code` },
+    { id: "search-bad", title: "Code search, a query it can't run", path: `/search?q=${encodeURIComponent("/[unclosed/")}&type=code` },
     { id: "agents", title: "Agents and people", path: "/agents" },
     { id: "agent-busy", title: "An agent with a lot of activity", path: "/agents/builder-7" },
     { id: "agent-long", title: "An agent with a long name", path: "/agents/migration-planner-for-legacy-billing-v2" },
