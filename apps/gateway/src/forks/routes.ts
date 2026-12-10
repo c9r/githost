@@ -73,7 +73,7 @@ async function createFork(c: V3Ctx): Promise<Response> {
   const ledger = repoStub(c.env, ledgerName(snap.network));
   await ledger.borrowPacks(c.repo.key, fork.key, keys);
   const actor = { repo: fork.handle, name: c.auth.actor.name, kind: c.auth.actor.kind };
-  if (!(await repoStub(c.env, fork.full).initFork(actor, { parent: c.repo.full, network: snap.network, refs: snap.refs, packs: snap.packs }))) {
+  if (!(await repoStub(c.env, fork.full).initFork(actor, { parent: c.repo.full, parentId: c.repo.id, network: snap.network, refs: snap.refs, packs: snap.packs }))) {
     // On failure, let go of the borrowed packs again, or the ledger would keep them forever.
     await ledger.releasePacks(fork.key, keys);
     return ghError(409, `${fork.full} was set up meanwhile; pick another name`);
@@ -123,11 +123,13 @@ async function mergeUpstream(c: V3Ctx): Promise<Response> {
   const branch = ref.slice("refs/heads/".length);
   const d = c.auth.can("contents:write", ref);
   if (!d.ok) return ghError(d.status, d.reason, d.hint ? { hint: d.hint } : {});
-  const { parent } = await c.stub.forkInfo();
+  const { parent, parentId } = await c.stub.forkInfo();
   if (!parent) return ghError(422, "this repository is not a fork");
   const prn = parseRepo(parent);
   const pa = prn ? await authorize(c.env, c.req, prn) : null;
   if (!prn || !pa?.policy || !pa.can("contents:read").ok) return ghError(404, "the parent repository is not visible to you");
+  // A deleted parent's name may be taken again: that repository is not this fork's parent.
+  if (parentId !== null && pa.policy.id !== parentId) return ghError(404, "the parent repository no longer exists");
   const [ps, fs] = await Promise.all([repoStub(c.env, prn.full).state(), c.stub.state()]);
   const up = ps.refs.find((r) => r.name === ref)?.oid;
   if (!up) return ghError(422, `the parent has no branch ${branch}`);

@@ -1141,7 +1141,7 @@ export class Repo extends DurableObject<Env> {
   }
 
   /** Set up a new fork: refs logged as made by the forker (reason "fork"), the borrowed pack list. */
-  async initFork(a: Actor, f: { parent: string; network: string; refs: RefRow[]; packs: PackRow[] }): Promise<boolean> {
+  async initFork(a: Actor, f: { parent: string; parentId: number; network: string; refs: RefRow[]; packs: PackRow[] }): Promise<boolean> {
     const ok = this.ctx.storage.transactionSync(() => {
       if (this.packList().length || this.state().refs.length || this.meta("parent")) return false;
       const now = Date.now();
@@ -1152,6 +1152,7 @@ export class Repo extends DurableObject<Env> {
         this.sql.exec("INSERT INTO ref_log (agent, ref, old, new, at, kind, reason) VALUES (?, ?, ?, ?, ?, ?, 'fork')", a.name, r.name, ZERO_ID, r.oid, now, a.kind);
       }
       this.setMeta("parent", f.parent);
+      this.setMeta("parent_id", String(f.parentId));
       this.setMeta("network", f.network);
       this.emit(a, "repo.forked", { parent: f.parent, refs: f.refs.length }, now);
       return true;
@@ -1169,8 +1170,10 @@ export class Repo extends DurableObject<Env> {
   }
 
   /** This repository's parent and network, if it is a fork or has forks. */
-  forkInfo(): { parent: string | null; network: string | null } {
-    return { parent: this.meta("parent"), network: this.meta("network") };
+  /** `parentId` tells the parent from a later repository given its name (null on older forks). */
+  forkInfo(): { parent: string | null; parentId: number | null; network: string | null } {
+    const id = this.meta("parent_id");
+    return { parent: this.meta("parent"), parentId: id === null ? null : Number(id), network: this.meta("network") };
   }
 
   /** For operators and tests: parent, network, live packs and packs awaiting collection. */
