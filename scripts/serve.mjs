@@ -119,6 +119,7 @@ const wrangler = spawn(
     "--var", `INTERNAL_SECRET:${secret}`,
     "--var", `ENGINE_URL:http://${engineAddr}`,
     "--var", `RUN_ID:${runId}`,
+    "--var", `RUNNER_URL:${process.env.RUNNER_URL ?? ""}`,
     "--var", `PUBLIC_ORIGIN:${process.env.PUBLIC_ORIGIN ?? `http://127.0.0.1:${port}`}`,
     "--var", `STRICT:${process.env.STRICT ?? "0"}`,
     // Demo seeding only (scripts/ui-shots.mjs): lets PUT /api/dev/clock set the time (apps/gateway/src/devclock.ts).
