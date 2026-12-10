@@ -80,7 +80,7 @@ const q = Astro.url.pathname === "/search" ? (Astro.url.searchParams.get("q") ??
             </div>
           )}
         </Menu>
-        <a class="icon-btn notif" href={notificationsPath()} aria-label={unread > 0 ? `Notifications, ${unread} unread` : "Notifications"}>
+        <a class="icon-btn notif" href={notificationsPath()} aria-current={Astro.url.pathname === notificationsPath() ? "page" : undefined} aria-label={unread > 0 ? `Notifications, ${unread} unread` : "Notifications"}>
           <Icon name="bell" />{unread > 0 && <span class="notif-dot" aria-hidden="true"></span>}
         </a>
         <Menu label={`Account: ${me.name}`} align="end" class="avatar-menu" summaryClass="avatar-btn">

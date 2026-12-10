@@ -92,6 +92,11 @@
   cursor: pointer;
   font: inherit;
 }
+/* The header button for the page you are on (the bell on /notifications). */
+.icon-btn[aria-current="page"] {
+  background: var(--bg-selected);
+  border-color: var(--border-current);
+}
 .icon-btn:hover {
   background: var(--bg-hover);
   color: var(--fg-default);

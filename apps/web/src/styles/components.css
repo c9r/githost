@@ -282,6 +282,11 @@ h2 .counter {
   position: relative; /* contains its absolutely placed sr-only text, so that can't widen the page */
   scrollbar-width: none;
 }
+/* When the tabs overflow (narrow screens), the hidden side fades out so it reads as "more this way";
+   the Layout script sets data-more and scrolls the current tab into view. */
+.underline-nav[data-more="end"] { mask-image: linear-gradient(to right, #000 calc(100% - 3rem), transparent); }
+.underline-nav[data-more="start"] { mask-image: linear-gradient(to left, #000 calc(100% - 3rem), transparent); }
+.underline-nav[data-more="both"] { mask-image: linear-gradient(to right, transparent, #000 3rem, #000 calc(100% - 3rem), transparent); }
 .underline-nav ul {
   list-style: none;
   margin: 0;
