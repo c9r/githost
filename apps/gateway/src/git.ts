@@ -3,7 +3,7 @@ import { enqueueIndex } from "./search/seam";
 import { capped, isStrict, MAX_REQUEST_BODY, PUSH_TOO_LARGE } from "./limits";
 // Git smart HTTP (protocol v0/v1): info/refs, git-upload-pack, git-receive-pack.
 import { type Env, repoStub, json } from "./env";
-import { deletePacks, MAX_STREAM_PACKS, readPack } from "./packstore";
+import { deletePacks, MAX_STREAM_PACKS, readPack, sliced } from "./packstore";
 import type { Update } from "./repo";
 import { advertise, advertiseV2, lsRefs, v2Request, PackConcat, pkt, reportStatus, sideband, uploadRequest, validRefName, ZERO_ID, type Commands } from "./wire";
 import type { PackRow } from "./repo";
@@ -148,7 +148,9 @@ export async function receivePack(
   const strict = isStrict(env);
   const tooLarge = () => new Response(PUSH_TOO_LARGE, { status: 413, headers: { "content-type": "text/plain" } });
   if (strict && Number(req.headers.get("content-length") ?? 0) > MAX_REQUEST_BODY) return tooLarge();
-  const raw = requestBody(req);
+  // In 1 MiB slices: git sends the pack in ~8 KB chunks, and each would otherwise cross the
+  // engine fetch, and the engine's reader, by itself (packstore.ts, sliced).
+  const raw = sliced(requestBody(req));
   const cap = strict ? capped(raw, MAX_REQUEST_BODY, "push") : null;
   const whole = cap?.body ?? raw;
 
