@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
-import { all, buildNative, buildWasm, buildWeb, lock, stopBuilds, targetDir } from "./build.mjs";
+import { all, buildNative, buildWasm, buildWeb, lock, stopBuilds } from "./build.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const port = Number(process.env.PORT || 8787);
@@ -102,26 +102,38 @@ const freePorts = async (n) => {
 };
 // The CI runner (crates/runner): another native process on loopback, standing in for the
 // Runner Container. RUNNER_URL in the environment means someone else's runner (a test's fake):
-// then none is started here.
+// then none is started here. Ours starts only after "ready", and nothing else waits for it: the
+// gateway treats a runner it can't reach as unavailable. Its failing doesn't stop serve.
 const ownRunner = !process.env.RUNNER_URL;
 const [enginePort, runnerPort] = await freePorts(2);
 const engineAddr = `127.0.0.1:${enginePort}`;
 const runnerAddr = ownRunner ? `127.0.0.1:${runnerPort}` : "";
 const runnerUrl = ownRunner ? `http://${runnerAddr}` : process.env.RUNNER_URL;
 
-/** Start a native service on `addr`; resolves once it says it is listening. */
-function startNative(name, bin, addr, data) {
+/**
+ * Start a native service on `addr`; resolves once it says it is listening. A critical one
+ * exiting stops serve; any other is only logged.
+ */
+function startNative(name, bin, addr, data, { critical }) {
   const c = spawn(
-    join(targetDir, "release", bin),
+    bin,
     ["--listen", addr, "--data", join(state, data), "--gateway", `http://127.0.0.1:${port}`],
     { env: { ...process.env, GITHOST_INTERNAL_SECRET: secret }, stdio: ["ignore", "pipe", "pipe"], detached: true },
   );
   children.push(c);
-  c.on("exit", (code) => (log(`${name} exited (${code})`), shutdown(1)));
   forward(c.stderr, `[${name}]`);
+  let listening = false;
   return new Promise((resolve, reject) => {
+    c.on("exit", (code, sig) => {
+      const why = `${name} exited (${sig ?? code})${listening ? "" : ` before listening on ${addr}`}`;
+      if (stopping) return;
+      if (critical) return log(why), shutdown(1);
+      log(`${why}; serving on without it`);
+      reject(new Error(why));
+    });
     createInterface({ input: c.stdout }).once("line", (l) => {
-      /listening on (\S+)/.test(l) ? resolve() : reject(new Error(`${name}: ${l}`));
+      listening = /listening on (\S+)/.test(l);
+      listening ? resolve() : reject(new Error(`${name}: ${l}`));
       forward(c.stdout, `[${name}]`);
     });
   });
@@ -130,31 +142,32 @@ function startNative(name, bin, addr, data) {
 const t0 = performance.now();
 const since = () => `${((performance.now() - t0) / 1000).toFixed(1)}s`;
 log(`building (state in ${state})`);
-// Build the native services and the Workers in parallel; start each side as soon as its build is
-// done. Nothing is "ready" until the end of this file, whatever starts first.
+// Build the native services and the Workers in parallel; start each piece as soon as its build is
+// done. "ready" waits for the engine and the gateway, never for the runner.
 const unlock = await lock();
-let buildError;
+const built = {};
+const binary = Object.fromEntries(["githost-engine", "githost-runner"].map((n) => [n, new Promise((r) => (built[n] = r))]));
+const native = buildNative({ onBinary: (name, path) => built[name](path) });
+const workers = all([buildWasm(), buildWeb()]);
+// The lock is held until every build ends, which for the runner can be after "ready".
+all([native, workers]).catch(() => {}).finally(unlock);
+// A binary, or the native build's failure if that comes first. Once the engine is built, a
+// failure is the runner's alone.
+const nativeBinary = (name) =>
+  Promise.race([binary[name], native.then(() => Promise.reject(new Error(`cargo built no ${name}`)))]);
 try {
   await all([
-    buildNative().then(async () => {
-      await all([
-        startNative("engine", "githost-engine", engineAddr, "engine"),
-        ownRunner && startNative("runner", "githost-runner", runnerAddr, "runner"),
-      ]);
-      log(`engine on ${engineAddr}, runner on ${runnerUrl} (${since()})`);
+    nativeBinary("githost-engine").then(async (bin) => {
+      await startNative("engine", bin, engineAddr, "engine", { critical: true });
+      log(`engine on ${engineAddr} (${since()})`);
     }),
-    all([buildWasm(), buildWeb()]).then(() => {
+    workers.then(() => {
       log(`starting the gateway (${since()})`);
       startWrangler();
     }),
   ]);
 } catch (e) {
-  buildError = e;
-} finally {
-  unlock();
-}
-if (buildError) {
-  log(`failed: ${buildError.message}`);
+  log(`failed: ${e.message}`);
   await shutdown(1);
 }
 
@@ -231,3 +244,12 @@ await until(async () => {
   return res.status < 500 && /<html/i.test(html);
 });
 console.log(`githost ready on http://127.0.0.1:${port}`);
+
+// The runner, after "ready": its build may still be running (cargo builds it beside the engine).
+if (ownRunner)
+  nativeBinary("githost-runner")
+    .then((bin) => startNative("runner", bin, runnerAddr, "runner", { critical: false }))
+    .then(
+      () => log(`runner up on ${runnerUrl} (${since()})`),
+      (e) => log(`runner not started: ${e.message}; serving on without it`),
+    );

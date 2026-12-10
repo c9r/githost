@@ -29,14 +29,16 @@ const since = (t0) => `${((performance.now() - t0) / 1000).toFixed(1)}s`;
 /** Build processes still running, so a caller that stops early can stop them too. */
 export const running = new Set();
 
-function run(prefix, cmd, args, opts = {}) {
+// Output never says "ready": serve prints that, once, when the host answers.
+const say = (prefix, l) => process.stderr.write(`${prefix} ${l.replace(/ready/gi, "up")}\n`);
+
+/** Run a command, forwarding its output; `onStdout` takes stdout's lines instead, if given. */
+function run(prefix, cmd, args, { onStdout, ...opts } = {}) {
   return new Promise((resolve, reject) => {
     const c = spawn(cmd, args, { cwd: root, stdio: ["ignore", "pipe", "pipe"], ...opts });
     running.add(c);
-    // Output never says "ready": serve prints that, once, when the host answers.
-    const fwd = (s) => createInterface({ input: s }).on("line", (l) => process.stderr.write(`${prefix} ${l.replace(/ready/gi, "up")}\n`));
-    fwd(c.stdout);
-    fwd(c.stderr);
+    createInterface({ input: c.stdout }).on("line", onStdout ?? ((l) => say(prefix, l)));
+    createInterface({ input: c.stderr }).on("line", (l) => say(prefix, l));
     c.on("error", (e) => (running.delete(c), reject(e)));
     c.on("close", (code, sig) => {
       running.delete(c);
@@ -45,13 +47,35 @@ function run(prefix, cmd, args, opts = {}) {
   });
 }
 
-const cargo = (prefix, args) => run(prefix, "cargo", ["build", "--release", "--locked", "--offline", ...args]);
+const cargo = (prefix, args, opts) => run(prefix, "cargo", ["build", "--release", "--locked", "--offline", ...args], opts);
 
-/** <targetDir>/release/githost-engine and <targetDir>/release/githost-runner. */
-export async function buildNative() {
+/**
+ * <targetDir>/release/githost-engine and <targetDir>/release/githost-runner. `onBinary(name, path)` is
+ * called as soon as each binary is linked (or found up to date), while the other may still be
+ * building: serve starts the engine then and doesn't wait for the runner.
+ *
+ * One invocation for both, always: the engine and the runner enable different features of shared
+ * dependencies (serde_json's preserve_order, for one), so building them one at a time rebuilds
+ * githost-wire and relinks the other binary (about a minute each) every time the set changes.
+ */
+export async function buildNative({ onBinary } = {}) {
   const t0 = performance.now();
-  // One invocation for both: builds shared dependencies once, with the same features each time.
-  await cargo("[cargo]", ["-p", "githost-engine", "-p", "githost-runner"]);
+  const seen = new Set();
+  await cargo("[cargo]", ["--message-format=json-render-diagnostics", "-p", "githost-engine", "-p", "githost-runner"], {
+    onStdout: (l) => {
+      let m;
+      try {
+        m = JSON.parse(l);
+      } catch {
+        return say("[cargo]", l);
+      }
+      const name = m.target?.name;
+      if (m.reason !== "compiler-artifact" || !m.executable || !/^githost-(engine|runner)$/.test(name) || seen.has(name)) return;
+      seen.add(name);
+      log(`${name} ${m.fresh ? "up to date" : "built"} (${since(t0)})`);
+      onBinary?.(name, m.executable);
+    },
+  });
   log(`native engine + runner ${since(t0)}`);
 }
 
