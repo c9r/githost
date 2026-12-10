@@ -45,6 +45,9 @@ Ends the current session. `204`.
 ### `GET /api/me`
 `{"name", "login", "id", "type": "User"|"Bot", "kind": "agent"|"human"|"admin", "admin": bool}`
 
+### `GET /api/me/orgs`
+`[{"org", "role": "member"|"owner"}]`: the organizations the caller belongs to (at most 500).
+
 ### `POST /api/principals` (admin)
 `{"name", "kind": "agent"|"human", "admin"?: bool, "owner"?: login}` → `201 {"name", "kind",
 "type", "id", "owner", "token"}`. Creates an agent (a `Bot`, owned by `owner`, default the
@@ -76,7 +79,7 @@ agents and repositories; its base role is `none`.
 
 | Endpoint | Who | |
 |---|---|---|
-| `POST /api/orgs` `{"login", "baseRole"?, "owners"?: [login]}` | any person (becomes owner), admins (name the owners) | `201 {"login", "id", "baseRole", "owners"}` |
+| `POST /api/orgs` `{"login", "baseRole"?, "owners"?: [login]}` | any person (becomes owner), admins (name at most 8 owners) | `201 {"login", "id", "baseRole", "owners"}` |
 | `GET /api/orgs/:org` | anyone; members also see `baseRole`, `role`, `teams` | |
 | `PATCH /api/orgs/:org` `{"baseRole"}` | owners | |
 | `GET /api/orgs/:org/members?after=&limit=` | members | `[{"login", "role"}]` |
@@ -84,6 +87,7 @@ agents and repositories; its base role is `none`.
 | `GET/POST /api/orgs/:org/teams` `{"name", "slug"?}` | members / owners | `[{"slug", "name", "members"}]` |
 | `DELETE /api/orgs/:org/teams/:slug` | owners | |
 | `GET /api/orgs/:org/teams/:slug/members`, `PUT`/`DELETE …/members/:login` | members / owners | members of the org only |
+| `GET /api/orgs/:org/teams/:slug/repos?after=&limit=` | members | `[{"repo": "owner/name", "role"}]`, by name |
 
 ## Fine-grained tokens
 
@@ -137,8 +141,14 @@ enforce the per-invocation subrequest budget in every mode; responses carry
 `{"visibility": "private"|"public"}`. Anyone, even without credentials, reads a public
 repository (git and API); only grants write. Acceptance repositories stay private.
 
+### `DELETE /api/repos/:repo` (repository admins; tokens need `administration: write`)
+`204`. The repository answers 404 at once and its name is free; one made later under the same
+name starts empty. Its pack objects stay in storage (under its id, never reused) until a sweep
+removes them. Acceptance repositories can't be deleted (`422`).
+
 ### `PUT /api/repos/:repo/teams/:slug` (repository admins; org repositories)
-`{"role"}` grants a team of the owning org a role; `DELETE` removes it.
+`{"role"}` grants a team of the owning org a role; `DELETE` removes it. `404` if the org has no
+such team.
 
 `permission` is the caller's role in the five-role model (`read`, `triage`, `write`,
 `maintain`, `admin`); `role` is the same mapped onto the older three names (read and triage
