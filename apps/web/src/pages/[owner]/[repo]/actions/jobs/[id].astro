@@ -51,7 +51,6 @@ const raw = `${ciApiPath(name)}/actions/jobs/${job.id}/logs`;
       {live ? (
         <>
           <JobLog client:load api={`${ciApiPath(name)}/actions/jobs/${job.id}`} job={{ id: job.id, status: job.status, conclusion: job.conclusion, steps: job.steps, started_at: job.started_at, completed_at: job.completed_at }} text={log.text} complete={false} next={log.next} />
-          <noscript><p class="small muted">The job is still running. <a href={jobPath(name, job.id)}>Reload</a> for more of its log.</p></noscript>
         </>
       ) : (
         <JobLog api={`${ciApiPath(name)}/actions/jobs/${job.id}`} job={{ id: job.id, status: job.status, conclusion: job.conclusion, steps: job.steps, started_at: job.started_at, completed_at: job.completed_at }} text={log.text} complete={true} next={log.next} />
@@ -82,11 +81,33 @@ const raw = `${ciApiPath(name)}/actions/jobs/${job.id}/logs`;
   .job-log .step-time { font-variant-numeric: tabular-nums; white-space: nowrap; }
   .job-log .state-icon { padding: 0; border: 0; background: none; }
   .job-log .step-empty { margin: 0; padding: var(--space-2) var(--space-3); }
-  .job-log .step-body { overflow-x: auto; max-height: 70vh; overflow-y: auto; }
+  /* No vertical cap: the page scrolls (a nested scroller is a trap on phones). Long lines wrap
+     on wide screens and scroll sideways on narrow ones, where wrapping breaks code frames. */
+  .job-log .step-body { overflow-x: auto; }
   .job-log .step-body:focus-visible { outline: var(--focus-width) solid var(--focus-color); outline-offset: -2px; }
   .job-log table.log td { white-space: pre-wrap; overflow-wrap: anywhere; }
-  .job-log table.log td.ln { white-space: nowrap; position: sticky; left: 0; background: var(--bg-canvas); }
-  .job-log table.log td.ln a { color: inherit; text-decoration: none; }
+  @media (max-width: 37.49rem) {
+    .job-log table.log td { white-space: pre; overflow-wrap: normal; }
+  }
+  .job-log table.log td.ln { white-space: nowrap; position: sticky; left: 0; background: var(--bg-canvas); padding: 0; }
+  /* The whole number cell is the link's target, at least 24px tall on touch. */
+  .job-log table.log td.ln a { display: block; padding: 0 var(--space-2); color: inherit; text-decoration: none; }
+  @media (pointer: coarse) {
+    .job-log table.log td.ln a { min-height: 24px; min-width: 24px; line-height: 24px; }
+  }
+  .job-log table.log td.ln a:hover { color: var(--fg-default); text-decoration: underline; }
+  .job-log .jump-latest { position: sticky; bottom: var(--space-3); display: flex; justify-content: flex-end; pointer-events: none; }
+  .job-log .jump-latest .btn { pointer-events: auto; box-shadow: var(--shadow-overlay); }
+  /* ANSI colours (lib/joblog.ts) as theme tokens, 4.5:1 or more in both themes. */
+  .job-log .a-red { color: var(--fg-danger); }
+  .job-log .a-green { color: var(--fg-success); }
+  .job-log .a-yellow { color: var(--fg-attention); }
+  .job-log .a-blue, .job-log .a-cyan { color: var(--fg-accent); }
+  .job-log .a-magenta { color: var(--fg-done); }
+  .job-log .a-muted { color: var(--fg-muted); }
+  .job-log .a-b { font-weight: var(--fw-semibold); }
+  .job-log .a-i { font-style: italic; }
+  .job-log .a-u { text-decoration: underline; }
   .job-log table.log tr:target td { background: var(--bg-attention-subtle); }
   .job-log table.log tr.group td:last-child { font-weight: var(--fw-semibold); }
   .job-log table.log tr.error td:last-child { color: var(--fg-danger); }
