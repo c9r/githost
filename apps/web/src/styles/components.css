@@ -279,6 +279,7 @@ h2 .counter {
 /* ---- UnderlineNav (tabs between pages) */
 .underline-nav {
   overflow-x: auto;
+  position: relative; /* contains its absolutely placed sr-only text, so that can't widen the page */
   scrollbar-width: none;
 }
 .underline-nav ul {
@@ -394,7 +395,9 @@ h2 .counter {
   /* Phones: up to four segments share the full width, one row, without icons; more scroll
      sideways. */
   .subnav {
+    max-width: 100%;
     overflow-x: auto;
+    position: relative; /* contains its absolutely placed sr-only text, so that can't widen the page */
     scrollbar-width: none;
   }
   .subnav ul {
@@ -588,6 +591,7 @@ h2 .counter {
 /* ---- DataTable */
 .table-wrap {
   overflow-x: auto;
+  position: relative; /* contains its absolutely placed sr-only text, so that can't widen the page */
   background: var(--bg-canvas);
   border: 1px solid var(--border-default);
   border-radius: var(--radius-md);
@@ -656,6 +660,11 @@ table.data .ref {
 }
 table.data td.clip .who > a,
 table.data td.clip .ref {
+  max-width: 100%;
+}
+/* A row of values in a cell (who, ref, time) shrinks to the cell, so a long ref truncates. */
+table.data .row > * {
+  min-width: 0;
   max-width: 100%;
 }
 
@@ -740,6 +749,16 @@ input[readonly] {
 .input-group .input {
   flex: 1;
   min-width: 0;
+}
+.clone-url {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+.clone-label {
+  font-size: var(--text-xs);
+  font-weight: var(--fw-semibold);
 }
 fieldset {
   border: 0;
@@ -881,4 +900,18 @@ dl.facts dd {
 .confirm.confirm-neutral {
   border-color: var(--border-default);
   background: var(--bg-subtle);
+}
+
+/* ---- Approve: outlined, with a green check; Merge stays the one filled green. */
+.btn-approve .octicon {
+  color: var(--fg-success);
+}
+/* A title followed by its number, as on GitHub: same size, muted, normal weight. */
+.title-with-number .muted {
+  font-weight: var(--fw-normal);
+}
+/* "verified" as an icon in a column header; the words are in its title and for screen readers. */
+.verified {
+  color: var(--fg-success);
+  vertical-align: middle;
 }

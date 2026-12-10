@@ -34,7 +34,7 @@ const { e, showRepo = true, showWho = true } = Astro.props;
     {e.type === "review.merged" && <>merged <a href={reviewPath(e.repo, e.review)}>review {e.review}</a> into <Ref name={e.target} />{showRepo && <> in <a href={repoPath(e.repo)}>{e.repo}</a></>}</>}
   </div>
   <div class="when"><Time at={e.at} /></div>
-  {e.type === "ref.updated" && <div class="detail mono"><Oid oid={e.old} /> → <Oid oid={e.new} href={describeUpdate(e.old, e.new) === "deleted" ? undefined : commitPath(e.repo, e.new)} /></div>}
+  {e.type === "ref.updated" && <div class="detail">{describeUpdate(e.old, e.new) === "created" ? <>created at <Oid oid={e.new} href={commitPath(e.repo, e.new)} /></> : describeUpdate(e.old, e.new) === "deleted" ? <>deleted, was <Oid oid={e.old} /></> : <><Oid oid={e.old} /> → <Oid oid={e.new} href={commitPath(e.repo, e.new)} /></>}</div>}
   {(e.type === "review.commented" || e.type === "review.verdict") && e.body && <div class="detail">{e.path && <span class="mono">{e.path}{e.line ? `:${e.line}` : ""} </span>}{e.body.length > 240 ? `${e.body.slice(0, 240)}…` : e.body}</div>}
   {e.type === "review.merged" && <div class="detail">{e.method} → <Oid oid={e.mergedOid} href={commitPath(e.repo, e.mergedOid)} /></div>}
 </li>

@@ -1,5 +1,6 @@
 ---
 import Badge from "../../../components/Badge.astro";
+import CloneUrl from "../../../components/CloneUrl.astro";
 import LogTable from "../../../components/LogTable.astro";
 import Oid from "../../../components/Oid.astro";
 import Who from "../../../components/Who.astro";
@@ -47,7 +48,7 @@ const sortedGrants = [...repo.grants].sort((a, b) => (a.role === b.role ? a.name
       <section class="panel panel-pad stack" aria-labelledby="about-h">
         <h2 id="about-h">About</h2>
         <dl class="facts">
-          <dt>Clone</dt><dd><code>{url}</code></dd>
+          <dt>Clone</dt><dd><CloneUrl id="about-clone" url={url} label="Clone URL" labelHidden /></dd>
           <dt>Default</dt><dd>{repo.defaultBranch ? <span class="ref">{refName(repo.defaultBranch)}</span> : "none yet"}</dd>
           <dt>Protected</dt><dd>{repo.protected.length ? repo.protected.map((p) => <span class="ref">{p}</span>) : "nothing"}</dd>
           <dt>Tags</dt><dd>{tags.length}</dd>

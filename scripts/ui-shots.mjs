@@ -236,6 +236,9 @@ try {
         const res = await page.goto(BASE + s.path, { waitUntil: "load" });
         await page.evaluate(() => document.fonts.ready);
         if (res?.status() !== (s.status ?? 200)) { bad++; console.error(`FAIL ${s.id} ${theme} ${width}: ${res?.status()}`); }
+        // No page scrolls sideways at any width (390 especially): wide content scrolls in its own frame.
+        const sw = await page.evaluate(() => document.documentElement.scrollWidth);
+        if (sw > width) { bad++; console.error(`FAIL ${s.id} ${theme} ${width}: the page is ${sw}px wide, wider than the viewport`); }
         await page.screenshot({ path: join(out, `${s.id}.${theme}.${width}.png`), fullPage: true, animations: "disabled", caret: "hide" });
         await page.close();
       }

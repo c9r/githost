@@ -9,6 +9,15 @@ const SHOWN_TYPES = "ref.updated,review.opened,review.updated,review.commented,r
 
 interface Props { initial: GitEvent[]; cursor: string; repo?: string; agent?: string }
 
+
+/** An oid change as LogTable shows it: "created at <oid>", "deleted, was <oid>", or "<old> → <new>". */
+function Change({ how, repo, old, now }: { how: string; repo: string; old: string; now: string }) {
+  const link = <a className="mono" href={commitPath(repo, now)} title={now}>{short(now)}</a>;
+  if (how === "created") return <span>created at {link}</span>;
+  if (how === "deleted") return <span>deleted, was <span className="mono" title={old}>{short(old)}</span></span>;
+  return <span className="mono"><span title={old}>{short(old)}</span> → {link}</span>;
+}
+
 function Who({ name, kind }: { name: string; kind?: string }) {
   return (
     <span className="who" style={{ ["--hue" as string]: hue(name) }}>
@@ -27,7 +36,7 @@ function Item({ e, fresh }: { e: GitEvent; fresh: boolean }) {
     case "ref.updated": {
       const how = describeUpdate(e.old, e.new);
       what = <>{how} <span className="ref" title={e.ref}>{middleRef(refName(e.ref))}</span>{repo}{e.reason !== "push" && <> <span className="label label-sm label-default">by {e.reason}</span></>}</>;
-      detail = <span className="mono"><span title={e.old}>{short(e.old) || "none"}</span> → {how === "deleted" ? <span>none</span> : <a href={commitPath(e.repo, e.new)} title={e.new}>{short(e.new)}</a>}</span>;
+      detail = <Change how={how} repo={e.repo} old={e.old} now={e.new} />;
       break;
     }
     case "review.opened":
@@ -88,11 +97,11 @@ function Run({ run, fresh }: { run: RefUpdate[]; fresh: boolean }) {
     <li className={fresh ? "event fresh" : "event"}>
       <div className="what">
         <Who name={newest.agent} kind={newest.kind} /> updated <span className="ref" title={newest.ref}>{middleRef(refName(newest.ref))}</span> {run.length} times in <a href={repoPath(newest.repo)}>{newest.repo}</a>
-        {newest.reason !== "push" && <> <span className="badge plain merge">by {newest.reason}</span></>}
+        {newest.reason !== "push" && <> <span className="label label-sm label-default">by {newest.reason}</span></>}
       </div>
       <div className="when">{when(newest.at)}</div>
       <div className="detail">
-        <span className="mono"><span title={oldest.old}>{short(oldest.old) || "none"}</span> → {gone ? <span>none</span> : <a href={commitPath(newest.repo, newest.new)} title={newest.new}>{short(newest.new)}</a>}</span>
+        <Change how={gone ? "deleted" : describeUpdate(oldest.old, newest.new)} repo={newest.repo} old={oldest.old} now={newest.new} />
       </div>
       <details className="run">
         <summary>Each of the {run.length} updates</summary>
@@ -101,7 +110,7 @@ function Run({ run, fresh }: { run: RefUpdate[]; fresh: boolean }) {
             const how = describeUpdate(e.old, e.new);
             return (
               <li key={key(e)}>
-                <span className="mono">{how !== "updated" && `${how} `}<span title={e.old}>{short(e.old) || "none"}</span> → {how === "deleted" ? <span>none</span> : <a href={commitPath(e.repo, e.new)} title={e.new}>{short(e.new)}</a>}</span>
+                <Change how={how} repo={e.repo} old={e.old} now={e.new} />
                 <span className="muted small">{when(e.at)}</span>
               </li>
             );

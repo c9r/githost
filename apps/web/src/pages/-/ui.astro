@@ -7,6 +7,7 @@ import Box from "../../components/Box.astro";
 import Breadcrumbs from "../../components/Breadcrumbs.astro";
 import Button from "../../components/Button.astro";
 import CommitTable from "../../components/CommitTable.astro";
+import CloneUrl from "../../components/CloneUrl.astro";
 import Confirm from "../../components/Confirm.astro";
 import Counter from "../../components/Counter.astro";
 import DataTable from "../../components/DataTable.astro";
@@ -72,7 +73,25 @@ const swatches: { group: string; names: string[] }[] = [
 ];
 const typeScale = [["text-2xl", "32px", "Blankslate, sign-in"], ["text-xl", "24px", "h1"], ["text-lg", "20px", "h2, repository name"], ["text-md", "16px", "h3"], ["text-sm", "14px", "body, tables, controls"], ["text-xs", "12px", "meta, labels, counters"]];
 const spaces = [1, 2, 3, 4, 5, 6, 7, 8];
-const sections = ["Tokens", "Icons", "Identity", "Buttons", "Labels", "Counters", "Navigation", "Page header", "Flash", "Blankslate", "Box", "Data tables", "Feed", "Menus", "Confirm", "Inline values", "Repository header"];
+const sections = ["Tokens", "Icons", "Identity", "Buttons", "Labels", "Counters", "Navigation", "Page header", "Flash", "Blankslate", "Box", "Data tables", "Feed", "Menus", "Confirm", "Inline values", "Clone URL", "Markdown", "Repository header"];
+// What the engine's readme action emits (pulldown-cmark + ammonia): plain CommonMark + GFM.
+const markdownSample = [
+  '<h1 id="user-content-atlas">atlas</h1>',
+  '<p>A CSV toolkit with <strong>quote-aware</strong> parsing, <em>streaming</em> output, <code>inline code</code>, <del>a removed claim</del>, and a <a href="#markdown">link</a>.<sup class="footnote-reference"><a href="#user-content-fn-1">1</a></sup></p>',
+  '<h2 id="user-content-install">Install</h2>',
+  '<pre><code class="language-sh">git clone http://127.0.0.1:8787/r/atlas.git\ncd atlas &amp;&amp; cargo build --release --features streaming,quote-aware-parsing</code></pre>',
+  '<h3 id="user-content-usage">Usage</h3>',
+  '<ol><li>Parse a file.</li><li>Stream the rows:<ul><li>one at a time</li><li>or in batches</li></ul></li></ol>',
+  '<h4 id="user-content-tasks">Tasks</h4>',
+  '<ul><li><label><input type="checkbox" disabled="" checked=""> Quote-aware parsing</label></li><li><label><input type="checkbox" disabled=""> Reverse geocoding</label></li></ul>',
+  '<h5 id="user-content-options">Options</h5>',
+  '<table><thead><tr><th style="text-align: left">Option</th><th style="text-align: center">Default</th><th style="text-align: right">Since</th><th>Meaning</th></tr></thead><tbody><tr><td style="text-align: left"><code>--delimiter</code></td><td style="text-align: center"><code>,</code></td><td style="text-align: right">0.1</td><td>The field separator, one byte, used outside quotes only</td></tr><tr><td style="text-align: left"><code>--quote</code></td><td style="text-align: center"><code>"</code></td><td style="text-align: right">0.2</td><td>The quote character; doubled inside a field to escape it</td></tr></tbody></table>',
+  '<h6 id="user-content-notes">Notes</h6>',
+  '<blockquote><p>Readers couldn\'t tell which fields were quoted. Now they can.</p></blockquote>',
+  '<p><img src="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%22640%22 height=%2280%22%3E%3Crect width=%22640%22 height=%2280%22 fill=%22%238a94a3%22/%3E%3C/svg%3E" alt="A wide placeholder image, 640 by 80"></p>',
+  '<hr>',
+  '<div class="footnote-definition" id="user-content-fn-1"><sup class="footnote-definition-label">1</sup><p>RFC 4180, with the common extensions.</p></div>',
+].join("\n");
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z]+/g, "-");
 const iconNames = Object.keys(ICONS) as IconName[];
 ---
@@ -268,6 +287,18 @@ const iconNames = Object.keys(ICONS) as IconName[];
       </dl>
     </section>
 
+    <section id="clone-url" aria-labelledby="clone-url-h" class="stack">
+      <h2 id="clone-url-h">Clone URL</h2>
+      <p class="muted">CloneUrl: a read-only input on one line (it scrolls, never wraps) with a copy button. In the Code ▾ menu and in About.</p>
+      <div class="clone-demo"><CloneUrl id="ui-clone" url="http://127.0.0.1:8787/r/migration-planner-for-legacy-billing-v2.git" label="HTTPS" /></div>
+    </section>
+
+    <section id="markdown" aria-labelledby="markdown-h" class="stack">
+      <h2 id="markdown-h">Markdown</h2>
+      <p class="muted"><code>.markdown</code> (content.css) around engine-rendered HTML: every element the engine emits. Tables scroll inside their frame.</p>
+      <article class="markdown box box-body" aria-label="Sample README" set:html={markdownSample} />
+    </section>
+
     <section id="repository-header" aria-labelledby="repository-header-h" class="stack">
       <h2 id="repository-header-h">Repository header</h2>
       <p class="muted">RepoHeader, as Layout renders it for <code>repo=&#123;&#123; name, tab &#125;&#125;</code>, with tabs from the registry in lib/nav.ts. Its link goes to <a href={repoPath(repo)}>/r/atlas</a>.</p>
@@ -295,6 +326,8 @@ const iconNames = Object.keys(ICONS) as IconName[];
   .h1-like { font-size: var(--text-xl); font-weight: var(--fw-semibold); line-height: var(--lh-tight); }
   .menus-demo { align-items: flex-start; min-height: 15rem; gap: var(--space-8) 12rem; }
   .repo-demo { overflow: hidden; }
+  .clone-demo { max-width: 24rem; }
+  @media (max-width: 33.99rem) { .menus-demo { flex-direction: column; gap: 7rem; min-height: 22rem; } }
   .state-matrix .box-row { flex-wrap: wrap; }
   .state-kind { flex: 0 0 9rem; color: var(--fg-muted); }
 </style>

@@ -61,7 +61,7 @@ Pass `repo` to Layout:
 |---|---|
 | `name` | the repository's full name (`name` today, `owner/name` with namespaces) |
 | `tab` | `code`, `issues`, `pulls`, `actions` or `settings` |
-| `code` | on the Code tab, the view: `overview`, `files`, `commits`, `log` (renders the Code sub-navigation) |
+| `code` | on the Code tab, the view: `overview`, `files`, `branches`, `commits`, `log` (renders the Code sub-navigation from `CODE_VIEWS` in nav.ts; a view with `enabled: false` isn't shown until its page exists) |
 | `detail`, `openPulls` | pass them if the page already loaded them: the header then makes no API call (otherwise it makes two) |
 | `primary` | the repository name is the page's h1 (the Code front page only) |
 
@@ -208,6 +208,7 @@ Each has typed `Props` and a doc comment with an example; `/-/ui` renders them a
 | `Time` | relative time with absolute in title and `datetime` | `at`, `title` |
 | `Oid` | short object id, full in title | `oid`, `href` |
 | `Ref` | a ref, middle-shortened (`agents/…/billing-regions`), full in title | `name`, `href`, `max` |
+| `CloneUrl` | a URL to copy: read-only input on one line (scrolls, never wraps), copy button, "Copied" announced; selects all on focus. The Code ▾ menu and About use it | `id`, `url`, `label`, `labelHidden`, `copyLabel`, `size` |
 | `AppHeader`, `RepoHeader` | the shell (rendered by Layout) | |
 | `LogTable`, `CommitTable`, `ReviewTable`, `EventItem`, `Diff` | domain lists built on the above | see each file |
 
@@ -242,6 +243,27 @@ Examples:
 </DataTable>
 ```
 
+## Rendered Markdown (`.markdown`)
+
+Engine-rendered HTML (READMEs: the engine's `readme` action, pulldown-cmark + ammonia) goes in a
+`.markdown` wrapper; content.css styles it with tokens only, in both themes:
+
+```astro
+<article class="markdown" aria-label="README" set:html={readme.html} />
+```
+
+It styles exactly what the engine emits, plain CommonMark + GFM: h1–h6 (`id="user-content-…"`,
+offset for anchors), p, a, ul/ol/li, task lists (`li > input[type=checkbox][disabled]`),
+blockquote, `pre > code.language-x`, code, tables (alignment from inline `text-align`), img
+(max-width 100%), hr, del, `sup.footnote-reference`, `div.footnote-definition`. Code blocks and
+tables scroll sideways inside their own frame, so the page never does. /-/ui has a sample of each.
+
+## Actions: one primary
+
+A screen has at most one filled green button: the action the page is for (Merge, Create). Others
+are default buttons. Approve is a default button with a green check icon (`.btn-approve`), never a
+second filled green beside Merge. Destructive actions are `outline-danger` until confirmed.
+
 ## Accessibility rules
 
 Every page is checked with axe (WCAG 2.2 A/AA + best practice) in `tests/web/run.mjs`; add yours
@@ -263,6 +285,14 @@ to its page list. Beyond what axe catches:
 - **Layout:** works from 390 to 1440 wide with no horizontal page scroll; wide tables become
   cards on phones (`DataTable cards`); long names and refs truncate with the full value in `title`.
 - **Identity:** agents are square marks, people round, everywhere (shared decision 1).
+
+## Narrow screens
+
+Below 1012px the sections move into the ☰ drawer, and the header shows the current section's name
+beside the brand (`.section-title`), so where you are is still visible. Every page fits 390px:
+`scripts/ui-shots.mjs` fails a shot whose page is wider than its viewport (`scrollWidth`). Wide
+things (tables of code, long refs, segmented filters with five or more segments) scroll inside
+their own frame or truncate.
 
 ## Checking your page
 

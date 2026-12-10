@@ -22,6 +22,8 @@ const me = Astro.locals.me;
 const unread = Astro.locals.unread ?? 0;
 const create = me ? createMenu(me) : [];
 const mine = me ? avatarMenu(me) : [];
+/** Narrow screens show the current section beside the brand (the inline sections are in the drawer). The drawer marks it with aria-current. */
+const current = SECTIONS.find((s) => s.key === section) ?? null;
 const q = Astro.url.pathname === "/search" ? (Astro.url.searchParams.get("q") ?? "") : "";
 ---
 <header class="app-header">
@@ -45,6 +47,7 @@ const q = Astro.url.pathname === "/search" ? (Astro.url.searchParams.get("q") ??
       </details>
     )}
     <a class="brand" href={dashboardPath()} aria-label={me ? "githost, Needs you" : "githost"}><Icon name="git-branch" size={20} /><span class="brand-name">githost</span></a>
+    {me && current && <span class="section-title">{current.label}</span>}
     {me && (
       <nav class="sections" aria-label="Main">
         <ul>

@@ -354,6 +354,18 @@ summary::-webkit-details-marker {
   box-shadow: inset 3px 0 0 var(--fg-accent);
 }
 
+/* The current section, beside the brand, while the sections are in the drawer. */
+.section-title {
+  display: none;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: var(--fw-semibold);
+  padding-left: var(--space-2);
+  border-left: 1px solid color-mix(in oklab, currentColor 30%, transparent);
+}
+
 @media (max-width: 63.24rem) {
   .drawer {
     display: block;
@@ -361,9 +373,16 @@ summary::-webkit-details-marker {
   .sections {
     display: none;
   }
+  .section-title {
+    display: block;
+  }
 }
 @media (max-width: 47.99rem) {
   .search {
+    display: none;
+  }
+  /* Logo and the current section, as on GitHub: the word "githost" gives way. */
+  .app-header-inner:has(.section-title) .brand-name {
     display: none;
   }
   .search-link {
@@ -443,9 +462,6 @@ summary::-webkit-details-marker {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-}
-.clone-label {
-  font-size: var(--text-xs);
 }
 .clone-panel .hint code {
   overflow-wrap: anywhere;
