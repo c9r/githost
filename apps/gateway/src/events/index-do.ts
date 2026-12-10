@@ -517,7 +517,7 @@ export class Index extends DurableObject<Env> {
 
   /**
    * `/api/v3/users/:u/repos`, `/orgs/:o/repos` (plat-api): one page of `owner`'s repositories
-   * that `p` reads, by name: its direct access and public ones, or with `all` (the caller found
+   * that `p` reads, by name: public ones and those `p` reaches (scope(): direct, owner, org, teams), or with `all` (the caller found
    * `p` reads them all: the owner, an org member with a base role) every one. `owner` is the
    * login as created (`acceptance` lists the one-segment handles). `role` is `p`'s direct role
    * (null without one); `p.name` "" is an anonymous reader.
@@ -527,8 +527,10 @@ export class Index extends DurableObject<Env> {
     // `owner/…` handles sort together: from `owner/` up to `owner0` ('0' follows '/').
     const own = acceptance ? "instr(r.repo, '/') = 0" : "r.repo > ? AND r.repo < ?";
     const ownArgs = acceptance ? [] : [`${owner}/`, `${owner}0`];
-    const sc = all || p.admin ? "1" : "(r.visibility = 'public' OR r.repo IN (SELECT repo FROM access WHERE login = ? AND role IS NOT NULL))";
-    const scArgs = all || p.admin ? [] : [p.name];
+    // Public ones, and every one `p` reaches by can()'s union (direct, owner, org, teams).
+    const reach = all || p.admin || !p.name ? null : this.scope(p, "r.repo");
+    const sc = all || p.admin ? "1" : reach ? `(r.visibility = 'public' OR ${reach.sql})` : "r.visibility = 'public'";
+    const scArgs = reach ? reach.args : [];
     const role = p.admin ? "'admin'" : "(SELECT role FROM access a WHERE a.repo = r.repo AND a.login = ?)";
     const roleArgs = p.admin ? [] : [p.name];
     return this.sql
