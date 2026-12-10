@@ -26,6 +26,10 @@ export const STALL_MS = 10 * 60_000;
 export const MAX_JOBS = 256;
 export const MAX_STEPS = 1000;
 export const MAX_SECRETS = 100;
+/** Configuration variables (actions/variables), as GitHub limits them: 500 per repository, 48 KiB each, 256 KiB in all. */
+export const MAX_VARIABLES = 500;
+export const MAX_VARIABLE_BYTES = 48 * 1024;
+export const MAX_VARIABLES_TOTAL = 256 * 1024;
 export const MAX_SECRET_BYTES = 48 * 1024;
 export const MAX_STATUSES_PER_SHA = 1000;
 export const MAX_CHECKS_PER_SHA = 1000;
@@ -72,6 +76,8 @@ export interface Dispatch {
   inputs?: Record<string, unknown>;
   workflow?: string;
   rerun?: { runId: number; jobs?: string[] };
+  /** The repository's configuration variables when the dispatch was made (the `vars` context). */
+  vars?: Record<string, string>;
 }
 
 export interface Who {
@@ -115,6 +121,7 @@ const SCHEMA = `
     id INTEGER PRIMARY KEY AUTOINCREMENT, sha TEXT NOT NULL, context TEXT NOT NULL, state TEXT NOT NULL,
     description TEXT, target_url TEXT, creator TEXT NOT NULL, created_at INTEGER NOT NULL);
   CREATE INDEX IF NOT EXISTS ci_statuses_sha ON ci_statuses(sha, context, id);
+  CREATE TABLE IF NOT EXISTS ci_variables (name TEXT PRIMARY KEY, value TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
   CREATE TABLE IF NOT EXISTS ci_secrets (
     name TEXT PRIMARY KEY, value TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
   CREATE TABLE IF NOT EXISTS ci_events (
@@ -134,6 +141,14 @@ const TAKEN = "dispatch_id NOT IN (SELECT id FROM ci_dispatches WHERE state = 'p
 
 /** The stand-in job of a run waiting for approval (holdsFork): its check shows on the PR. */
 export const APPROVAL_JOB = "(approval)";
+
+type VariableRow = { name: string; value: string; created_at: number; updated_at: number };
+const variableShape = (v: VariableRow) => ({
+  name: v.name,
+  value: v.value,
+  created_at: new Date(v.created_at).toISOString().replace(/\.\d{3}Z$/, "Z"),
+  updated_at: new Date(v.updated_at).toISOString().replace(/\.\d{3}Z$/, "Z"),
+});
 
 const ready = new WeakSet<SqlStorage>();
 /** After the Repo DO wipes its storage (a deleted repository): the tables must be made again. */
@@ -365,7 +380,11 @@ export class CiStore {
    * stands for (a placeholder, or the run being re-run), failed if no runner ever takes it.
    */
   newDispatch(d: Omit<Dispatch, "dispatchId">, runId: number | null = null): Dispatch {
-    const full: Dispatch = { ...d, dispatchId: crypto.randomUUID() };
+    // The repository's variables as they are now (a run, re-run or approval sees them as of its
+    // dispatch, as on GitHub): the runner needs them before it registers (matrix, concurrency).
+    const { vars: _old, ...rest } = d;
+    const vars = this.variableValues();
+    const full: Dispatch = { ...rest, ...(Object.keys(vars).length ? { vars } : {}), dispatchId: crypto.randomUUID() };
     const now = Date.now();
     this.sql.exec(
       "INSERT INTO ci_dispatches (id, body, at, state, tries, next_at, run_id) VALUES (?, ?, ?, 'pending', 0, ?, ?)",
@@ -566,6 +585,7 @@ export class CiStore {
     });
     if (isErr(out)) return out;
     // A pull request from a fork runs code its author controls: no secrets (as on GitHub).
+    // Variables aren't secret: every run gets them, a fork's too (as on GitHub), unmasked.
     return { ...out, secrets: this.fromFork(out.runId) ? {} : this.secretValues() };
   }
 
@@ -1006,6 +1026,44 @@ export class CiStore {
   }
   deleteSecret(name: string) {
     return { deleted: this.sql.exec("DELETE FROM ci_secrets WHERE name = ?", name).rowsWritten > 0 };
+  }
+
+  // ---- configuration variables (actions/variables: readable, not masked) ----
+
+  private variableValues(): Record<string, string> {
+    const out: Record<string, string> = {};
+    for (const v of this.sql.exec<{ name: string; value: string }>("SELECT name, value FROM ci_variables ORDER BY name LIMIT ?", MAX_VARIABLES)) out[v.name] = v.value;
+    return out;
+  }
+  listVariables(limit: number, offset: number) {
+    const total = this.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM ci_variables").one().n;
+    const rows = this.sql.exec<VariableRow>("SELECT * FROM ci_variables ORDER BY name LIMIT ? OFFSET ?", limit, offset).toArray();
+    return { total_count: total, variables: rows.map(variableShape) };
+  }
+  getVariable(name: string) {
+    const v = this.sql.exec<VariableRow>("SELECT * FROM ci_variables WHERE name = ?", name).toArray()[0];
+    return v ? variableShape(v) : err(404, "variable not found");
+  }
+  /** Create (`create`: 409 if it exists), or update and maybe rename `name` (404 if it doesn't). */
+  putVariable(name: string, value: string | undefined, a: { create: boolean; rename?: string }) {
+    const now = Date.now();
+    return this.tx(() => {
+      const had = this.sql.exec<VariableRow>("SELECT * FROM ci_variables WHERE name = ?", name).toArray()[0];
+      if (a.create && had) return err(409, "Already exists - Variable already exists");
+      if (!a.create && !had) return err(404, "variable not found");
+      const to = a.rename ?? name;
+      if (to !== name && this.sql.exec("SELECT 1 FROM ci_variables WHERE name = ?", to).toArray().length) return err(409, `Already exists - Variable ${to} already exists`);
+      const v = value ?? had!.value;
+      const used = this.sql.exec<{ n: number | null }>("SELECT SUM(LENGTH(CAST(value AS BLOB))) AS n FROM ci_variables WHERE name != ?", name).one().n ?? 0;
+      if (used + new TextEncoder().encode(v).length > MAX_VARIABLES_TOTAL) return err(422, `a repository's variables are at most ${MAX_VARIABLES_TOTAL} bytes in all`);
+      if (!had && this.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM ci_variables").one().n >= MAX_VARIABLES) return err(422, `at most ${MAX_VARIABLES} variables per repository`);
+      if (had) this.sql.exec("UPDATE ci_variables SET name = ?, value = ?, updated_at = ? WHERE name = ?", to, v, now, name);
+      else this.sql.exec("INSERT INTO ci_variables (name, value, created_at, updated_at) VALUES (?, ?, ?, ?)", name, v, now, now);
+      return { created: !had };
+    });
+  }
+  deleteVariable(name: string) {
+    return { deleted: this.sql.exec("DELETE FROM ci_variables WHERE name = ?", name).rowsWritten > 0 };
   }
 
   // ---- commit statuses ----
@@ -1457,6 +1515,17 @@ export async function ciOp(storage: DurableObjectStorage, env: Env, op: string, 
       return s.dispatchFailed(String(args.id), String(args.error ?? "the runner did not take it"));
     case "cancel":
       return s.cancel(n("id"));
+    case "listVariables":
+      return s.listVariables(...lim());
+    case "getVariable":
+      return s.getVariable(String(args.name));
+    case "putVariable":
+      return s.putVariable(String(args.name), args.value === undefined ? undefined : String(args.value), {
+        create: args.create === true,
+        ...(typeof args.rename === "string" ? { rename: args.rename } : {}),
+      });
+    case "deleteVariable":
+      return s.deleteVariable(String(args.name));
     case "listSecrets":
       return s.listSecrets(...lim());
     case "getSecret":

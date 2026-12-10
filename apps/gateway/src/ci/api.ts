@@ -12,7 +12,7 @@ import { artifactRoutes } from "./artifacts";
 import { liveKey, logKey } from "./names";
 import { cancelRun, trySend } from "./runner";
 import { type ZipEntry, zipStream } from "./zip";
-import { CHECK_CONCLUSIONS, type CiError, type Dispatch, isErr, MAX_SECRET_BYTES, STATUS_STATES } from "./store";
+import { CHECK_CONCLUSIONS, type CiError, type Dispatch, isErr, MAX_SECRET_BYTES, MAX_VARIABLE_BYTES, STATUS_STATES } from "./store";
 
 export type CiAction = "checks:read" | "checks:write" | "actions:read" | "actions:write" | "secrets:write";
 
@@ -286,6 +286,37 @@ async function putSecret(c: CiCtx): Promise<Response> {
   return r.created ? jsonRes({}, 201) : new Response(null, { status: 204 });
 }
 
+// ---- configuration variables (readable by readers, not masked: not for secrets) ----
+
+function variableName(raw: unknown): string {
+  const n = typeof raw === "string" ? raw.toUpperCase() : fail(422, "name is required");
+  if (!/^[A-Z_][A-Z0-9_]*$/.test(n) || n.length > 255) fail(422, "variable names are letters, digits and underscores, not starting with a digit");
+  if (n.startsWith("GITHUB_")) fail(422, "variable names must not start with GITHUB_");
+  return n;
+}
+function variableValue(raw: unknown): string {
+  const v = typeof raw === "string" ? raw : fail(422, "value is required (a string)");
+  if (new TextEncoder().encode(v).length > MAX_VARIABLE_BYTES) fail(422, `a variable is at most ${MAX_VARIABLE_BYTES} bytes`);
+  return v;
+}
+
+async function createVariable(c: CiCtx): Promise<Response> {
+  const v = await body(c);
+  await op(c, "putVariable", { name: variableName(v.name), value: variableValue(v.value), create: true });
+  return jsonRes({}, 201);
+}
+
+async function updateVariable(c: CiCtx): Promise<Response> {
+  const v = await body(c);
+  const name = variableName(c.params.name);
+  await op(c, "putVariable", {
+    name,
+    ...(v.value !== undefined ? { value: variableValue(v.value) } : {}),
+    ...(v.name !== undefined ? { rename: variableName(v.name) } : {}),
+  });
+  return new Response(null, { status: 204 });
+}
+
 // ---- checks and statuses ----
 
 function checkFields(v: Record<string, unknown>, creating: boolean) {
@@ -391,6 +422,20 @@ const table: Route[] = [
   { method: "GET", pattern: `${R}/actions/workflows/:workflow_id`, action: "actions:read", handler: one("getWorkflow", (c) => ({ workflow: c.params.workflow_id })) },
   { method: "GET", pattern: `${R}/actions/workflows/:workflow_id/runs`, action: "actions:read", handler: (c) => listRuns(c, c.params.workflow_id) },
   { method: "POST", pattern: `${R}/actions/workflows/:workflow_id/dispatches`, action: "actions:write", handler: workflowDispatch },
+  // Variables: GitHub's REST shape; readers read them (they're for configuration, not secrets).
+  { method: "GET", pattern: `${R}/actions/variables`, action: "actions:read", handler: list("listVariables") },
+  { method: "POST", pattern: `${R}/actions/variables`, action: "actions:write", handler: createVariable },
+  { method: "GET", pattern: `${R}/actions/variables/:name`, action: "actions:read", handler: one("getVariable", (c) => ({ name: variableName(c.params.name) })) },
+  { method: "PATCH", pattern: `${R}/actions/variables/:name`, action: "actions:write", handler: updateVariable },
+  {
+    method: "DELETE",
+    pattern: `${R}/actions/variables/:name`,
+    action: "actions:write",
+    handler: async (c) => {
+      const r = await op<{ deleted: boolean }>(c, "deleteVariable", { name: variableName(c.params.name) });
+      return r.deleted ? new Response(null, { status: 204 }) : fail(404, "Not Found");
+    },
+  },
   // Secrets: names and dates only, ever.
   { method: "GET", pattern: `${R}/actions/secrets`, action: "secrets:write", handler: list("listSecrets") },
   { method: "GET", pattern: `${R}/actions/secrets/public-key`, action: "secrets:write", handler: one("publicKey", () => ({})) },

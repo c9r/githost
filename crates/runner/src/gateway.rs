@@ -58,6 +58,9 @@ pub struct Dispatch {
     pub workflow: Option<String>,
     #[serde(default)]
     pub rerun: Option<Rerun>,
+    /// The repository's configuration variables as of the dispatch: the `vars` context (not masked).
+    #[serde(default)]
+    pub vars: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
