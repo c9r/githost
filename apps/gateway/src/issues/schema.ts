@@ -149,6 +149,7 @@ const COLUMNS = [
 const INDEXES = `
   CREATE INDEX IF NOT EXISTS reviews_head_ref ON reviews(head_ref) WHERE head_ref IS NOT NULL;
   CREATE INDEX IF NOT EXISTS reviews_head ON reviews(head);
+  CREATE INDEX IF NOT EXISTS reviews_head_repo ON reviews(head_repo) WHERE head_key IS NOT NULL;
   CREATE INDEX IF NOT EXISTS comments_review ON comments(review, id);
   CREATE INDEX IF NOT EXISTS verdicts_review ON verdicts(review, id);
 `;
