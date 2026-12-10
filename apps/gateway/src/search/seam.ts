@@ -2,7 +2,7 @@
 // own SEARCH_INDEX queue. When platform's `authorize`/`can()`, the /api/v3 router and the
 // events → `search` queue land (projects/platform/MODEL.md), only this file changes.
 import { authenticate } from "../api";
-import { type Env, registry } from "../env";
+import { type Env, indexStub, registry } from "../env";
 import type { Principal } from "../registry";
 import type { Search } from "./do";
 
@@ -27,7 +27,7 @@ export async function caller(req: Request, env: Env): Promise<Principal | null> 
 
 /** Repositories searched without `repo:`: the first `limit` the caller reads, by name (one Registry call). */
 export async function readableRepos(env: Env, p: Principal, limit: number): Promise<string[]> {
-  return (await registry(env).repoPage(p, "", limit)).map((r) => r.name);
+  return (await indexStub(env).repoPage({ name: p.name, admin: p.admin }, "", limit)).map((r) => r.name);
 }
 
 /** Whether `p` may read `repo` (one Registry call). */

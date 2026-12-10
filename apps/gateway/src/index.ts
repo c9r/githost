@@ -1,5 +1,6 @@
 import { type Env, json, publicOrigin, registry, repoStub, sha256Hex, timingSafeEqual, validAgentName, validRepoName } from "./env";
 import { api } from "./api";
+import { collaborators } from "./events/access";
 import { infoRefs, receivePack, uploadPack, wantsV2 } from "./git";
 import { devClock } from "./devclock";
 import { internal } from "./internal";
@@ -12,6 +13,13 @@ import type { IndexMessage, SearchEnv } from "./search/seam";
 
 export { Registry } from "./registry";
 export { Repo } from "./repo";
+export { Index } from "./events/index-do";
+export { Inbox } from "./events/inbox";
+import { notifyConsumer, notifyDeliverConsumer } from "./events/notify";
+import { deliveryConsumer, hooksConsumer } from "./hooks/deliver";
+import { indexConsumer, Q, router } from "./events/queue";
+import { ciConsumer } from "./ci/consumer";
+import type { QueueBody } from "./events/emit";
 export { Engine, EngineEgress } from "./container";
 export { Search } from "./search/do";
 export { Runner, RunnerEgress } from "./ci/runner";
@@ -56,6 +64,7 @@ async function acceptance(req: Request, env: Env, url: URL): Promise<Response> {
     if (typeof name !== "string" || !validRepoName(name)) return json({ error: "invalid name" }, 400);
     if (!isNameList(writers) || !isNameList(readers)) return json({ error: "writers and readers must be lists of names" }, 400);
     if (!(await registry(env).createRepo(name, writers, readers))) return json({ error: "repo exists" }, 409);
+    await repoStub(env, name).created({ repo: name, name: "admin", kind: "admin" }, collaborators(writers, readers));
     return json({ url: `${publicOrigin(env, url)}/${name}.git` }, 201);
   }
   const m = /^\/acceptance\/repos\/([^/]+)\/log$/.exec(path);
@@ -132,16 +141,52 @@ async function route(req: Request, env: Env): Promise<Response> {
 }
 
 /** How src/budget.ts counts each binding; any other object binding counts every call. */
+// Queue producers are listed as services: every send and sendBatch counts one.
 const BINDINGS: Record<string, BindingKind> = {
   REGISTRY: "durable-object",
   REPO: "durable-object",
+  INDEX: "durable-object",
+  INBOX: "durable-object",
   ENGINE: "durable-object",
   RUNNER: "durable-object",
   SEARCH: "durable-object",
   PACKS: "r2",
   WEB: "service",
-  // A queue producer: every send is a subrequest.
+  EVENTS: "service",
+  INDEX_QUEUE: "service",
+  CI_QUEUE: "service",
+  NOTIFY_QUEUE: "service",
+  NOTIFY_DELIVER: "service",
+  HOOKS_QUEUE: "service",
+  HOOK_DELIVERIES: "service",
   SEARCH_INDEX: "service",
+};
+
+/**
+ * The search stream's consumer (src/search/consumer.ts) on `push` envelopes from the router
+ * (already filtered to the default branch), as the `{repo}` messages it reads today.
+ */
+const searchConsumer: Consumer = (batch, env) => {
+  const messages = batch.messages.map((m) => {
+    const b = m.body as unknown as { repo?: unknown };
+    const body = b && typeof b.repo === "object" && b.repo ? { repo: (b.repo as { full_name: string }).full_name } : b;
+    return { id: m.id, timestamp: m.timestamp, attempts: m.attempts, body, ack: () => m.ack(), retry: (o?: QueueRetryOptions) => m.retry(o) };
+  });
+  const adapted = { queue: batch.queue, messages, ackAll: () => batch.ackAll(), retryAll: (o?: QueueRetryOptions) => batch.retryAll(o) };
+  return consume(adapted as unknown as MessageBatch<IndexMessage>, env as SearchEnv);
+};
+
+/** Each queue's consumer (src/events/queue.ts). */
+type Consumer = (batch: MessageBatch<QueueBody>, env: Env) => Promise<void>;
+const CONSUMERS: Record<string, Consumer> = {
+  [Q.events]: router,
+  [Q.index]: indexConsumer,
+  [Q.ci]: ciConsumer,
+  [Q.notify]: notifyConsumer,
+  [Q.notifyDeliver]: notifyDeliverConsumer as unknown as Consumer,
+  [Q.hooks]: hooksConsumer,
+  [Q.hookDeliveries]: deliveryConsumer as unknown as Consumer,
+  [Q.search]: searchConsumer,
 };
 
 export default {
@@ -172,11 +217,24 @@ export default {
     out.headers.set("x-githost-subrequests", String(budget.used));
     return out;
   },
-  // The search queue's consumer (src/search/consumer.ts), under the same budget, enforced.
+
+  // Queue consumers run under the same counter as fetch, always enforced: their cost is fixed
+  // by construction (bounded batches), so a design that would grow fails here first.
   async queue(batch, rawEnv): Promise<void> {
+    const handler = CONSUMERS[batch.queue.replace(/-preview$/, "")];
+    if (!handler) {
+      console.error(`queue ${batch.queue}: no consumer`);
+      batch.retryAll({ delaySeconds: 60 });
+      return;
+    }
     const budget = newBudget("enforce");
-    budget.label = `queue ${batch.queue}`;
-    const env = budgeted(rawEnv, budget, BINDINGS) as SearchEnv;
-    await runWith(budget, () => consume(batch as MessageBatch<IndexMessage>, env));
+    budget.label = `queue ${batch.queue} (${batch.messages.length})`;
+    const env = budgeted(rawEnv, budget, BINDINGS);
+    try {
+      await runWith(budget, () => handler(batch as MessageBatch<QueueBody>, env));
+    } catch (e) {
+      console.error(`queue ${batch.queue}: ${(e as Error).message}${e instanceof SubrequestBudgetExceeded ? `: ${budget.log.join(", ")}` : ""}`);
+      throw e;
+    }
   },
-} satisfies ExportedHandler<Env, IndexMessage>;
+} satisfies ExportedHandler<Env, QueueBody>;
