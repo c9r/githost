@@ -28,6 +28,12 @@ export interface Subject {
   orgs: Record<string, { role: "member" | "owner"; teams: string[]; slugs?: string[] }>;
   /** null: a session or full-access credential. */
   token: TokenLimits | null;
+  /**
+   * A job's GITHUB_TOKEN (auth/jobtoken.ts): the github-actions Bot with the write role on the
+   * one repository the token names (by key r<id>, never by name) and no role anywhere else.
+   * `token` carries its permissions, which cap that role.
+   */
+  job?: { repoKey: string };
 }
 
 /** The repository's access table (Repo DO), plus the owner org's base role. */
@@ -82,6 +88,7 @@ function inheritedRole(s: Subject, r: RepoPolicy): Role | null {
 
 /** The subject's role on the repository: the highest of every source (MODEL.md §2), or null. */
 export function roleOf(s: Subject, r: RepoPolicy): Role | null {
+  if (s.job) return s.job.repoKey === `r${r.id}` ? "write" : null;
   const direct = s.type === "Anonymous" ? null : (r.collaborators[lc(s.login)]?.role ?? null);
   return maxRole(inheritedRole(s, r), direct);
 }
@@ -93,7 +100,7 @@ export function roleOf(s: Subject, r: RepoPolicy): Role | null {
  */
 export function refScopes(s: Subject, r: RepoPolicy): string[][] {
   const out: string[][] = [];
-  const g = s.type === "Anonymous" ? undefined : r.collaborators[lc(s.login)];
+  const g = s.type === "Anonymous" || s.job ? undefined : r.collaborators[lc(s.login)];
   if (g?.refs && rank(inheritedRole(s, r)) < rank("write")) out.push(g.refs);
   if (s.token?.refs) out.push(s.token.refs);
   return out;
