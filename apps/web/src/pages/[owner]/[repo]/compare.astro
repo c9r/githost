@@ -15,7 +15,8 @@ const name = repoParam(Astro.params);
 const q = Astro.url.searchParams;
 const refs = await load(Astro, () => Astro.locals.api.refs(name));
 if (refs instanceof Response) return refs;
-const named = refs.filter((r) => r.name.startsWith("refs/heads/") || r.name.startsWith("refs/tags/"));
+const branches = refs.filter((r) => r.name.startsWith("refs/heads/")).map((r) => refName(r.name));
+const tags = refs.filter((r) => r.name.startsWith("refs/tags/")).map((r) => refName(r.name));
 const repo = await load(Astro, () => Astro.locals.api.repo(name));
 if (repo instanceof Response) return repo;
 const base = q.get("base") || repo.defaultBranch || "";
@@ -24,7 +25,7 @@ let cmp: Compare | null = null;
 let error: string | null = null;
 if (base && head) {
   try {
-    cmp = await Astro.locals.api.compare(name, { base, head });
+    cmp = await Astro.locals.api.compare(name, { base, head, hl: 1 });
   } catch (e) {
     if (!(e instanceof ApiError) || e.status >= 500) throw e;
     error = e.message;
@@ -36,7 +37,12 @@ const say = cmp && {
   behind: `${refName(head)} is ${plural(cmp.behindBy, "commit")} behind ${refName(base)}: nothing to compare.`,
   diverged: `${refName(head)} is ${plural(cmp.aheadBy, "commit")} ahead of and ${plural(cmp.behindBy, "commit")} behind ${refName(base)}.`,
 }[cmp.status];
-const picker = (id: string, label: string, value: string) => ({ id, label, value });
+// A picker per side, like the commits page's: branches and tags, plus whatever the URL named that
+// isn't one (a commit id), so the form shows what's being compared.
+const picker = (id: string, label: string, value: string) => ({
+  id, label, value: refName(value),
+  other: value && !branches.includes(refName(value)) && !tags.includes(refName(value)) ? value : null,
+});
 ---
 <Layout title={`Compare · ${name}`} repo={{ name, tab: "code", code: "compare" }}>
   <div class="pagehead"><h1>Compare</h1><span class="sub">what a branch, tag or commit adds to another</span></div>
@@ -45,10 +51,14 @@ const picker = (id: string, label: string, value: string) => ({ id, label, value
       {[picker("base", "Base", base), picker("head", "Compare", head)].map((p) => (
         <span class="row">
           <label for={p.id}>{p.label}</label>
-          <input id={p.id} name={p.id} list="refs-list" value={p.value} required class="mono" autocomplete="off" />
+          <select id={p.id} name={p.id} required class="mono">
+            {!p.value && <option value="" selected>Choose a branch or tag</option>}
+            {p.other && <option value={p.other} selected>{p.other}</option>}
+            {branches.length > 0 && <optgroup label="Branches">{branches.map((b) => <option value={b} selected={!p.other && b === p.value}>{b}</option>)}</optgroup>}
+            {tags.length > 0 && <optgroup label="Tags">{tags.map((t) => <option value={t} selected={!p.other && !branches.includes(t) && t === p.value}>{t}</option>)}</optgroup>}
+          </select>
         </span>
       ))}
-      <datalist id="refs-list">{named.map((r) => <option value={refName(r.name)} />)}</datalist>
       <button class="btn" type="submit">Compare</button>
     </form>
     {error && <Flash variant="danger" title="Can't compare.">{error}</Flash>}
@@ -80,5 +90,5 @@ const picker = (id: string, label: string, value: string) => ({ id, label, value
   </div>
 </Layout>
 <style>
-  .comparepick input { width: auto; min-width: 12rem; }
+  .comparepick select { width: auto; min-width: 12rem; max-width: 100%; }
 </style>
