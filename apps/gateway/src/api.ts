@@ -31,6 +31,7 @@ import { type CollabCtx, dispatch } from "./issues/http";
 import { issueRoutes } from "./issues/routes";
 import { pullRoutes } from "./pulls/routes";
 import { permissionsOf } from "./api/permissions";
+import { protectionRoutes } from "./pulls/protection";
 const HEX40 = /^[0-9a-f]{40}$/;
 /** Page cap for name-keyed lists (`/api/repos`, `/api/agents`). */
 const PAGE = 500;
@@ -377,6 +378,10 @@ async function repoRoutes(req: Request, env: Env, url: URL, name: string, rest: 
     return json({ path: path.replace(/^\/+|\/+$/g, ""), oid: oidHdr, size: data.length, binary, content, encoding });
   }
   if (a === "events" && !b && m === "GET") return events(env, url, p, c.repo, null);
+  if (a === "branches" || a === "rules") {
+    const res = await protectionRoutes(m, `/${rest.join("/")}`, collabCtx(req, c, url));
+    if (res) return res;
+  }
   if (a === "issues" || a === "labels" || a === "milestones" || a === "assignees" || a === "pulls") {
     const res = await dispatch(a === "pulls" ? pullRoutes : issueRoutes, m, `/${rest.join("/")}`, collabCtx(req, c, url));
     if (res) return res;
