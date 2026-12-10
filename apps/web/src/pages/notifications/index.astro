@@ -1,0 +1,262 @@
+---
+/**
+ * The signed-in account's inbox: platform's notification threads (/api/v3/notifications),
+ * grouped by repository. Read, done and "mark all read" are plain forms posting back here
+ * (no JavaScript), then a 303 back to the same view. Filters are links: unread (default), all,
+ * participating, and one repository.
+ */
+import Blankslate from "../../components/Blankslate.astro";
+import Box from "../../components/Box.astro";
+import Button from "../../components/Button.astro";
+import Flash from "../../components/Flash.astro";
+import Icon from "../../components/Icon.astro";
+import type { IconName } from "../../components/icons";
+import Label from "../../components/Label.astro";
+import PageHeader from "../../components/PageHeader.astro";
+import Pagination from "../../components/Pagination.astro";
+import SubNav from "../../components/SubNav.astro";
+import Time from "../../components/Time.astro";
+import Who from "../../components/Who.astro";
+import Layout from "../../layouts/Layout.astro";
+import { ApiError, type NotificationThread } from "../../lib/api";
+import { issuePath, notificationsPath, pullPath, repoPath } from "../../lib/format";
+import { flash, load } from "../../lib/page";
+
+const { api } = Astro.locals;
+const sp = Astro.url.searchParams;
+const view = sp.get("view") === "all" ? "all" : sp.get("view") === "participating" ? "participating" : "unread";
+const repo = sp.get("repo") || null;
+const page = Math.max(1, Number(sp.get("page") ?? 1) || 1);
+const PER_PAGE = 50;
+
+/** This view's URL with some parameters changed (null removes one). */
+function here(change: Record<string, string | number | null> = {}): string {
+  const p = new URLSearchParams();
+  const v: Record<string, string | number | null> = { view: view === "unread" ? null : view, repo, page: page > 1 ? page : null, ...change };
+  for (const [k, x] of Object.entries(v)) if (x !== null && x !== "") p.set(k, String(x));
+  const s = p.toString();
+  return s ? `${notificationsPath()}?${s}` : notificationsPath();
+}
+
+if (Astro.request.method === "POST") {
+  const form = await Astro.request.formData();
+  const action = String(form.get("action") ?? "");
+  const id = String(form.get("id") ?? "");
+  const title = String(form.get("title") ?? "");
+  const back = here();
+  const sep = back.includes("?") ? "&" : "?";
+  let done = "";
+  try {
+    if (action === "read" && id) {
+      await api.notifications.read(id);
+      done = `Marked “${title}” read.`;
+    } else if (action === "done" && id) {
+      await api.notifications.done(id);
+      done = `Done with “${title}”. It comes back if something new happens.`;
+    } else if (action === "read-all") {
+      const r = String(form.get("repo") ?? "") || null;
+      await api.notifications.readAll(r);
+      done = r ? `Marked everything in ${r} read.` : "Marked everything read.";
+    } else {
+      throw new ApiError(400, "Unknown action.");
+    }
+  } catch (e) {
+    if (!(e instanceof ApiError) || e.status >= 500) throw e;
+    const msg = e.status === 404 ? "That notification is gone." : e.message;
+    return Astro.redirect(`${back}${sep}${new URLSearchParams({ failed: msg })}`, 303);
+  }
+  return Astro.redirect(`${back}${sep}${new URLSearchParams({ done })}`, 303);
+}
+
+const data = await load(Astro, () =>
+  Promise.all([
+    api.notifications.list({ all: view === "all", participating: view === "participating", repo, page, per_page: PER_PAGE }),
+    // The repository filter lists the repositories with something in the inbox (one call).
+    api.notifications.list({ all: true, per_page: 100 }),
+  ]),
+);
+if (data instanceof Response) return data;
+const [threads, recent] = data;
+const note = flash(Astro.url);
+
+// Groups in order of each repository's newest thread.
+const groups = new Map<string, NotificationThread[]>();
+for (const t of threads) {
+  const g = groups.get(t.repository.full_name) ?? [];
+  g.push(t);
+  groups.set(t.repository.full_name, g);
+}
+const repos = [...new Set(recent.map((t) => t.repository.full_name))].sort();
+if (repo && !repos.includes(repo)) repos.unshift(repo);
+
+/** The UI names acceptance repositories by their bare name (lib/format.ts). */
+const handle = (full: string) => (full.startsWith("acceptance/") ? full.slice("acceptance/".length) : full);
+
+const ICON: Record<NotificationThread["subject"]["type"], IconName> = {
+  PullRequest: "git-pull-request",
+  Issue: "issue-opened",
+  Commit: "git-commit",
+  Release: "tag",
+  CheckSuite: "play",
+  Discussion: "comment",
+};
+const KIND: Record<NotificationThread["subject"]["type"], string> = {
+  PullRequest: "Review",
+  Issue: "Issue",
+  Commit: "Commit",
+  Release: "Release",
+  CheckSuite: "Workflow run",
+  Discussion: "Discussion",
+};
+/** The subject's number, from its API URL (…/pulls/7, …/issues/7). */
+const numberOf = (t: NotificationThread) => /\/(?:pulls|issues)\/(\d+)$/.exec(t.subject.url ?? "")?.[1] ?? null;
+function link(t: NotificationThread): string {
+  const r = handle(t.repository.full_name);
+  const n = numberOf(t);
+  if (n && t.subject.type === "PullRequest") return pullPath(r, n);
+  if (n && t.subject.type === "Issue") return issuePath(r, n);
+  return repoPath(r);
+}
+const REASON: Record<string, string> = {
+  author: "author",
+  assign: "assigned",
+  comment: "commented",
+  mention: "mentioned",
+  review_requested: "review requested",
+  team_mention: "team mentioned",
+  state_change: "state changed",
+  ci_activity: "CI activity",
+  manual: "subscribed",
+  subscribed: "watching",
+};
+const PARTICIPATING = new Set(["author", "comment", "mention", "review_requested", "assign", "state_change", "team_mention"]);
+
+const views = [
+  { label: "Unread", href: here({ view: null, page: null }), icon: "inbox" as const, current: view === "unread" },
+  { label: "Participating", href: here({ view: "participating", page: null }), icon: "person" as const, current: view === "participating" },
+  { label: "All", href: here({ view: "all", page: null }), icon: "bell" as const, current: view === "all" },
+];
+const repoItems = [
+  { label: "Every repository", href: here({ repo: null, page: null }), current: !repo },
+  ...repos.map((r) => ({ label: handle(r), href: here({ repo: r, page: null }), current: r === repo })),
+];
+const older = threads.length === PER_PAGE ? here({ page: page + 1 }) : undefined;
+const newer = page > 1 ? here({ page: page - 1 > 1 ? page - 1 : null }) : undefined;
+const anyUnread = threads.some((t) => t.unread);
+const empty = {
+  unread: { title: "You're all caught up", text: "Nothing unread. New activity on reviews, issues and runs you take part in lands here." },
+  participating: { title: "Nothing you're part of", text: "Threads you authored, were assigned, mentioned in or asked to review land here." },
+  all: { title: "No notifications", text: "When someone comments on, reviews or mentions you in something you take part in, it lands here." },
+}[view];
+---
+<Layout title="Notifications" section={null}>
+  <PageHeader title="Notifications" description="Reviews, issues and runs you take part in, newest first.">
+    {anyUnread && (
+      <form slot="actions" method="post" action={here()}>
+        <input type="hidden" name="action" value="read-all" />
+        {repo && <input type="hidden" name="repo" value={repo} />}
+        <Button type="submit" icon="check">{repo ? `Mark all in ${handle(repo)} read` : "Mark all read"}</Button>
+      </form>
+    )}
+  </PageHeader>
+  {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
+  <div class="filters">
+    <SubNav label="Notification filters" items={views} />
+    {repos.length > 0 && <SubNav label="Repository" items={repoItems} />}
+  </div>
+  {threads.length === 0 ? (
+    <Blankslate icon="inbox" title={empty.title} level={2}>{empty.text}</Blankslate>
+  ) : (
+    <div class="groups">
+      {[...groups].map(([full, list]) => (
+        <Box title={handle(full)} flush level={2}>
+          <a slot="actions" class="repo-link" href={repoPath(handle(full))}>Open repository</a>
+          <ul class="box-rows">
+            {list.map((t) => (
+              <li class:list={["box-row", "thread", { unread: t.unread }]}>
+                <span class="kind" title={KIND[t.subject.type]}><Icon name={ICON[t.subject.type] ?? "bell"} /></span>
+                <div class="box-row-main">
+                  <a class="title" href={link(t)}>
+                    {t.unread && <span class="sr-only">Unread: </span>}{t.subject.title}
+                  </a>
+                  <div class="box-row-meta meta">
+                    <span>{KIND[t.subject.type]}{numberOf(t) ? ` #${numberOf(t)}` : ""}</span>
+                    <Label size="sm" variant={PARTICIPATING.has(t.reason) ? "accent" : "default"}>{REASON[t.reason] ?? t.reason}</Label>
+                    {t.actor && <span class="by">by <Who name={t.actor.login} kind={t.actor.type === "Bot" ? "Bot" : "User"} size={16} /></span>}
+                    <Time at={Date.parse(t.updated_at)} />
+                  </div>
+                </div>
+                <div class="box-row-side actions">
+                  {t.unread && (
+                    <form method="post" action={here()}>
+                      <input type="hidden" name="action" value="read" />
+                      <input type="hidden" name="id" value={t.id} />
+                      <input type="hidden" name="title" value={t.subject.title} />
+                      <Button type="submit" size="sm" variant="invisible" icon="eye" aria-label={`Mark “${t.subject.title}” read`}>Read</Button>
+                    </form>
+                  )}
+                  <form method="post" action={here()}>
+                    <input type="hidden" name="action" value="done" />
+                    <input type="hidden" name="id" value={t.id} />
+                    <input type="hidden" name="title" value={t.subject.title} />
+                    <Button type="submit" size="sm" variant="invisible" icon="check" aria-label={`Done with “${t.subject.title}”`}>Done</Button>
+                  </form>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </Box>
+      ))}
+    </div>
+  )}
+  {(older || newer) && <Pagination label="Notification pages" newest={page > 2 ? here({ page: null }) : undefined} newer={newer} older={older} />}
+</Layout>
+<style>
+  .filters {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2) var(--space-4);
+    margin-bottom: var(--space-4);
+  }
+  .groups {
+    display: grid;
+    gap: var(--space-4);
+  }
+  .kind {
+    color: var(--fg-muted);
+    padding-top: 2px;
+  }
+  .thread.unread .kind {
+    color: var(--fg-accent);
+  }
+  .title {
+    color: var(--fg-default);
+    overflow-wrap: anywhere;
+  }
+  .thread.unread .title {
+    font-weight: 600;
+  }
+  .meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-1) var(--space-2);
+    margin-top: var(--space-1);
+  }
+  .by {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+  }
+  .actions {
+    display: flex;
+    gap: var(--space-1);
+  }
+  .actions form,
+  form[slot="actions"] {
+    margin: 0;
+  }
+  .repo-link {
+    font-size: var(--text-sm);
+  }
+</style>

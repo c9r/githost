@@ -214,6 +214,27 @@ try {
     });
   }
 
+  await check("notifications: a mention lands in the inbox grouped by repository, axe-clean; done removes it", async () => {
+    // An inbox only takes threads from repositories its owner can read: give ada atlas directly.
+    await api("PUT", "/api/repos/atlas/grants/ada", { body: { role: "admin" } });
+    await api("POST", `/api/repos/atlas/reviews/${r1.id}/comments`, { auth: `Bearer ${builder.token}`, body: { body: "@ada the parser notes are in; take a look?" } });
+    const empty = await b.get("/notifications?view=participating&repo=acceptance%2Fnowhere");
+    expect(empty.status === 200 && empty.html.includes("Nothing you"), `blankslate: ${empty.status}`);
+    const r = await until(() => b.get("/notifications"), (x) => x.status === 200 && x.html.includes("Describe the parser"), "inbox");
+    for (const t of ["atlas", "mentioned", "builder", 'value="done"', 'value="read"', "Mark all read"]) expect(r.html.includes(t), `missing "${t}"`);
+    const v = await audit("/notifications", r.html);
+    expect(v.length === 0, v.join("\n    "));
+    const id = /name="id" value="([^"]+)"/.exec(r.html)?.[1];
+    expect(id, "no thread id in a form");
+    const p = await b.post("/notifications", { action: "done", id, title: "Describe the parser" });
+    expect(p.status === 303 && p.location.startsWith("/notifications?done="), `done: ${p.status} ${p.location}`);
+    const after = await b.get(p.location);
+    expect(after.status === 200 && after.html.includes("Done.") && !after.html.includes('name="id"'), "thread still listed after done");
+    expect(after.html.includes("all caught up"), "no blankslate at inbox zero");
+    const v2 = await audit("/notifications", after.html);
+    expect(v2.length === 0, v2.join("\n    "));
+  });
+
   // ---- Actions: a run played through the runner's side of the contract (fake runner).
   const V3 = "/api/v3/repos/acceptance/atlas";
   const internal = async (method, path, body, raw) => {
