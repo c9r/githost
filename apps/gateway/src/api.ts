@@ -1,4 +1,5 @@
 import { engineFetch } from "./budget";
+import { enqueueIndex } from "./search/seam";
 import { importRoutes } from "./imports";
 // The JSON API for people and agents: docs/API.md.
 import { type Env, json, publicOrigin, registry, repoStub, sha256Hex, timingSafeEqual, validAgentName, validRepoName } from "./env";
@@ -453,6 +454,8 @@ async function merge(req: Request, c: Ctx, id: number): Promise<Response> {
   const res = await c.stub.merge(actor(c), id, { head: rv.head, old: tip ?? "0".repeat(40), merged, method });
   if (res.error === "stale") fail(409, "stale");
   if (res.error) fail(409, "review changed; approve the current revision");
+  // Search: a merge into the default branch moves it like a push does.
+  if (rv.target === s.head || !s.head) await enqueueIndex(c.env, c.repo);
   return json({ mergedOid: merged, method: method === "up-to-date" ? "fast-forward" : method, review: reviewOut(res.review!) });
 }
 

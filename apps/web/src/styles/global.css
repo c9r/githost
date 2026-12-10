@@ -210,6 +210,25 @@ pre,
   gap: 0.75rem;
   color: var(--muted);
 }
+/* The shell's code search box (pages/search). */
+.shell-search {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+.shell-search input {
+  width: 14rem;
+  min-height: 2rem;
+  padding: 0.3rem 0.55rem;
+}
+.shell-search .btn {
+  min-height: 2rem;
+  padding: 0.3rem 0.55rem;
+}
+.shell-search + .whoami {
+  margin-left: 0;
+}
 main:focus {
   /* Focused only programmatically (skip link); the content itself is the cue. */
   outline: none;
@@ -600,6 +619,7 @@ label {
   font-weight: 400;
 }
 input[type="text"],
+input[type="search"],
 input[type="password"],
 input[type="number"],
 textarea,
@@ -938,6 +958,14 @@ table.code tr.note td {
   }
   .whoami .kind {
     display: none;
+  }
+  /* On phones the shell keeps only the search button; it opens the search page. */
+  .shell-search input {
+    display: none;
+  }
+  .shell-search .btn {
+    min-height: 44px;
+    min-width: 44px;
   }
   /* The main nav takes its own row, and all five sections fit in it: nothing hides off-screen. */
   .mainnav {

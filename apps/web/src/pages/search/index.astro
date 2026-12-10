@@ -1,0 +1,133 @@
+---
+// Code search across the repositories the signed-in person reads: GET /api/v3/search/code.
+import Layout from "../../layouts/Layout.astro";
+import { ApiError, type CodeSearch } from "../../lib/api";
+import { repoPath } from "../../lib/format";
+import { load } from "../../lib/page";
+
+const PER_PAGE = 20;
+const q = (Astro.url.searchParams.get("q") ?? "").trim();
+const pageNo = Math.max(1, Math.min(50, Number.parseInt(Astro.url.searchParams.get("page") ?? "1", 10) || 1));
+let result: CodeSearch | null = null;
+let error: string | null = null;
+if (q) {
+  const r = await load(Astro, () => Astro.locals.api.searchCode({ q, page: pageNo, per_page: PER_PAGE })).catch((e) => {
+    if (e instanceof ApiError && (e.status === 422 || e.status === 503)) {
+      const errs = (e.body.errors as { message?: string }[] | undefined) ?? [];
+      error = errs.find((x) => x.message)?.message ?? e.message;
+      return null;
+    }
+    throw e;
+  });
+  if (r instanceof Response) return r;
+  result = r;
+}
+const total = result?.total_count ?? 0;
+const lastPage = Math.max(1, Math.min(50, Math.ceil(Math.min(total, 1000) / PER_PAGE)));
+const pageHref = (n: number) => `/search?${new URLSearchParams({ q, type: "code", ...(n > 1 ? { page: String(n) } : {}) })}`;
+/** The fragment cut at its match indices: [text, highlighted] pairs. */
+function pieces(fragment: string, matches: { indices: [number, number] }[]): [string, boolean][] {
+  const out: [string, boolean][] = [];
+  let at = 0;
+  for (const { indices: [s, e] } of [...matches].sort((a, b) => a.indices[0] - b.indices[0])) {
+    if (s < at) continue;
+    if (s > at) out.push([fragment.slice(at, s), false]);
+    out.push([fragment.slice(s, e), true]);
+    at = e;
+  }
+  if (at < fragment.length) out.push([fragment.slice(at), false]);
+  return out;
+}
+/** The result's page in the UI (html_url carries the gateway's origin). */
+const local = (href: string) => {
+  const u = new URL(href);
+  return u.pathname + u.search;
+};
+---
+<Layout title={q ? `${q} · Code search` : "Code search"} crumbs={[{ label: "Search" }]}>
+  <div class="pagehead"><h1>Code search</h1><span class="sub">the default branch of every repository you can read</span></div>
+  <div class="stack-lg">
+    <form class="search-form stack" role="search" action="/search" method="get">
+      <div class="field">
+        <label for="q">Search code</label>
+        <div class="search-row">
+          <input id="q" type="search" name="q" value={q} aria-describedby="q-hint" autofocus={!q} />
+          <input type="hidden" name="type" value="code" />
+          <button class="btn primary" type="submit">Search</button>
+        </div>
+        <span id="q-hint" class="hint">Words match anywhere in a file. Narrow with <code>repo:name</code>, <code>path:src/</code>, <code>language:rust</code>, <code>extension:ts</code>, <code>"an exact phrase"</code>, <code>/a regex/</code>, <code>NOT</code> and <code>OR</code>.</span>
+      </div>
+    </form>
+
+    {error && <div class="notice bad" role="alert"><strong>Can't search that.</strong> {error}</div>}
+
+    {result && (
+      <section aria-labelledby="results-h" class="stack">
+        <div class="section-head">
+          <h2 id="results-h" aria-live="polite">{total === 0 ? "No results" : `${total.toLocaleString("en")} ${total === 1 ? "file" : "files"}`}</h2>
+          {lastPage > 1 && <span class="small muted">page {pageNo} of {lastPage}</span>}
+        </div>
+        {result.incomplete_results && (
+          <p class="notice warn small">These results may be incomplete: some repositories aren't indexed yet, or the search stopped at its time limit.</p>
+        )}
+        {result.items.length === 0 ? (
+          <p class="empty">Nothing matched <span class="mono">{q}</span>. Indexing runs a few seconds after each push to a default branch.</p>
+        ) : (
+          <ol class="results stack" aria-labelledby="results-h">
+            {result.items.map((it) => (
+              <li>
+                <article class="file" aria-label={`${it.repository.name}: ${it.path}`}>
+                  <header>
+                    <h3><a href={repoPath(it.repository.name)}>{it.repository.name}</a> <span aria-hidden="true">·</span> <a href={local(it.html_url)}>{it.path}</a></h3>
+                    {it.language && <span class="small muted">{it.language}</span>}
+                  </header>
+                  {it.text_matches && it.text_matches.length > 0 && (
+                    <div class="body" tabindex="0" role="region" aria-label={`Matches in ${it.path}`}>
+                      <table class="code">
+                        <tbody>
+                          {it.text_matches.map((m) => (
+                            <tr>
+                              <td class="ln">{m.line ?? ""}</td>
+                              <td>{pieces(m.fragment, m.matches).map(([t, hit]) => (hit ? <mark>{t}</mark> : t))}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </article>
+              </li>
+            ))}
+          </ol>
+        )}
+        {lastPage > 1 && (
+          <nav class="pager" aria-label="Result pages">
+            {pageNo > 1 ? <a class="btn" href={pageHref(pageNo - 1)}>Previous</a> : <span class="btn" aria-disabled="true">Previous</span>}
+            {pageNo < lastPage ? <a class="btn" href={pageHref(pageNo + 1)}>Next</a> : <span class="btn" aria-disabled="true">Next</span>}
+          </nav>
+        )}
+      </section>
+    )}
+  </div>
+</Layout>
+<style>
+  .search-row {
+    display: flex;
+    gap: 0.5rem;
+  }
+  .search-row input {
+    flex: 1;
+    min-width: 0;
+  }
+  .results {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+  mark {
+    background: color-mix(in oklab, var(--warn) 28%, transparent);
+    color: inherit;
+    border-radius: 2px;
+    box-shadow: 0 0 0 1px color-mix(in oklab, var(--warn) 45%, transparent);
+  }
+</style>

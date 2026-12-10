@@ -13,7 +13,8 @@
     "bindings": [
       { "name": "REGISTRY", "class_name": "Registry" },
       { "name": "REPO", "class_name": "Repo" },
-      { "name": "ENGINE", "class_name": "Engine" }
+      { "name": "ENGINE", "class_name": "Engine" },
+      { "name": "SEARCH", "class_name": "Search" }
     ]
   },
   // Declarative exports (a fresh deployment, so no migration history). The three Durable
@@ -21,7 +22,8 @@
   "exports": {
     "Registry": { "type": "durable-object", "storage": "sqlite" },
     "Repo": { "type": "durable-object", "storage": "sqlite" },
-    "Engine": { "type": "durable-object", "storage": "sqlite" }
+    "Engine": { "type": "durable-object", "storage": "sqlite" },
+    "Search": { "type": "durable-object", "storage": "sqlite" }
   },
   // The engine: one container per repository, started by the Engine Durable Object
   // (src/container.ts) as instance type standard-2 (1 vCPU, 6 GiB, 12 GB disk): enough for
@@ -33,6 +35,12 @@
       "images": { "engine": { "dockerfile": "../../crates/engine/Dockerfile", "build_context": "../.." } }
     }
   ],
+  // Search: a push that moves a default branch enqueues {repo}; batches of at most 2 keep the
+  // consumer within 10 subrequests (src/search/consumer.ts).
+  "queues": {
+    "producers": [{ "binding": "SEARCH_INDEX", "queue": "githost-search" }],
+    "consumers": [{ "queue": "githost-search", "max_batch_size": 2, "max_batch_timeout": 1, "max_retries": 10, "dead_letter_queue": "githost-search-dlq" }]
+  },
   "services": [{ "binding": "WEB", "service": "githost-web" }],
   // Pack objects under packs/, temporary fetch packs under tmp/ (lifecycle rule: docs/DEPLOY.md).
   "r2_buckets": [{ "binding": "PACKS", "bucket_name": "githost-packs" }],

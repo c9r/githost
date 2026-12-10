@@ -7,15 +7,23 @@
   "durable_objects": {
     "bindings": [
       { "name": "REGISTRY", "class_name": "Registry" },
-      { "name": "REPO", "class_name": "Repo" }
+      { "name": "REPO", "class_name": "Repo" },
+      { "name": "SEARCH", "class_name": "Search" }
     ]
   },
   "migrations": [
     { "tag": "v1", "new_sqlite_classes": ["Registry", "Repo"] },
     { "tag": "v2", "new_sqlite_classes": ["Feed"] },
     // The Feed's events moved into the Registry's cross-repository index.
-    { "tag": "v3", "deleted_classes": ["Feed"] }
+    { "tag": "v3", "deleted_classes": ["Feed"] },
+    { "tag": "v4", "new_sqlite_classes": ["Search"] }
   ],
+  // Search: a push that moves a default branch enqueues {repo}; the consumer indexes it
+  // (src/search/consumer.ts). Batches of at most 2 keep an invocation within 10 subrequests.
+  "queues": {
+    "producers": [{ "binding": "SEARCH_INDEX", "queue": "githost-search" }],
+    "consumers": [{ "queue": "githost-search", "max_batch_size": 2, "max_batch_timeout": 1, "max_retries": 10 }]
+  },
   // The web UI (apps/web) serves every path that isn't git, /api, /acceptance or /internal.
   "services": [{ "binding": "WEB", "service": "githost-web" }],
   "r2_buckets": [{ "binding": "PACKS", "bucket_name": "githost-packs" }],

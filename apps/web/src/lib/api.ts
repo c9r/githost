@@ -158,6 +158,22 @@ export type GitEvent = EventBase &
   );
 export interface EventPage { events: GitEvent[]; cursor: string }
 
+/** `GET /api/v3/search/code` with text matches: GitHub's /search/code shape (docs/API.md). */
+export interface CodeSearch {
+  total_count: number;
+  incomplete_results: boolean;
+  items: {
+    name: string;
+    path: string;
+    sha: string;
+    html_url: string;
+    score: number;
+    language: string | null;
+    repository: { name: string; full_name: string; html_url: string };
+    text_matches?: { fragment: string; line?: number; matches: { text: string; indices: [number, number] }[] }[];
+  }[];
+}
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -184,9 +200,9 @@ const seg = encodeURIComponent;
  * Worker invocation, counted against `budget` (one per request; see middleware.ts).
  */
 export function api(session?: string | null, budget?: Budget) {
-  async function call<T>(method: string, path: string, query?: Query, body?: unknown): Promise<T> {
+  async function call<T>(method: string, path: string, query?: Query, body?: unknown, accept = "application/json"): Promise<T> {
     budget?.spend(`API ${method} ${path}`);
-    const headers = new Headers({ accept: "application/json" });
+    const headers = new Headers({ accept });
     if (session) headers.set("authorization", `Bearer ${session}`);
     if (body !== undefined) headers.set("content-type", "application/json");
     const req = new Request(`http://gateway/api${path}${qs(query)}`, {
@@ -210,7 +226,8 @@ export function api(session?: string | null, budget?: Budget) {
     }
     if (!res.ok) {
       const obj = (data && typeof data === "object" ? data : {}) as Record<string, unknown>;
-      throw new ApiError(res.status, typeof obj.error === "string" ? obj.error : `HTTP ${res.status}`, obj);
+      const msg = typeof obj.error === "string" ? obj.error : typeof obj.message === "string" ? obj.message : `HTTP ${res.status}`;
+      throw new ApiError(res.status, msg, obj);
     }
     return data as T;
   }
@@ -222,6 +239,9 @@ export function api(session?: string | null, budget?: Budget) {
     me: () => call<Me>("GET", "/me"),
 
     repos: () => call<RepoSummary[]>("GET", "/repos"),
+    /** Code search (`GET /api/v3/search/code`), with text matches. */
+    searchCode: (q: { q: string; page?: number; per_page?: number }) =>
+      call<CodeSearch>("GET", "/v3/search/code", q, undefined, "application/vnd.github.text-match+json"),
     repo: (r: string) => call<RepoDetail>("GET", repo(r)),
     refs: (r: string) => call<Ref[]>("GET", `${repo(r)}/refs`),
     log: (r: string, q: { limit?: number; before?: number } = {}) => call<LogEntry[]>("GET", `${repo(r)}/log`, q),
