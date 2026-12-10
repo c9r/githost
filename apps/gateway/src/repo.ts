@@ -157,6 +157,9 @@ export class Repo extends DurableObject<Env> {
   private rel: ReleaseStore;
   private outbox!: Outbox;
 
+  /** This instance's start: `version()` never repeats across restarts. */
+  private readonly boot = crypto.randomUUID().slice(0, 8);
+
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     this.sql = ctx.storage.sql;
@@ -1192,14 +1195,27 @@ export class Repo extends DurableObject<Env> {
     return this.sql.exec<{ number: number; head: string }>("SELECT id AS number, head FROM reviews WHERE merged_oid = ? AND state = 'merged' LIMIT 1", oid).toArray()[0] ?? null;
   }
 
+  /**
+   * A version of everything stored here, read in the same call as the data: it changes whenever
+   * any row does (SQLite's total_changes() on this object's one connection) and on every restart
+   * (`boot`). Collab's polled GETs give it to conditional() (api/v3.ts) and answer 304 before the
+   * expensive part. Coarse (any write anywhere in the repository changes it), never stale.
+   */
+  version(): string {
+    return `${this.boot}.${this.sql.exec<{ n: number }>("SELECT total_changes() AS n").one().n}`;
+  }
+
   issue(n: number) {
-    return issues.getIssue(this.sql, n);
+    const d = issues.getIssue(this.sql, n);
+    return d ? { ...d, version: this.version() } : null;
   }
   issues(q: issues.IssueQuery) {
-    return issues.listIssues(this.sql, q);
+    return { ...issues.listIssues(this.sql, q), version: this.version() };
   }
+  /** A page of issue `n`'s comments (all issues': null), or null when there's no issue `n`. */
   issueComments(n: number | null, since: number | null, page: number, perPage: number) {
-    return issues.issueComments(this.sql, n, since, page, perPage);
+    if (n !== null && !issues.issueRow(this.sql, n)) return null;
+    return { ...issues.issueComments(this.sql, n, since, page, perPage), version: this.version() };
   }
   commentById(id: number) {
     return issues.commentById(this.sql, id);
@@ -1226,7 +1242,7 @@ export class Repo extends DurableObject<Env> {
     return pulls.getPull(this.sql, n);
   }
   pulls(q: pulls.PullQuery) {
-    return pulls.listPulls(this.sql, q, (rows) => issues.issueData(this.sql, rows.map((r) => issues.issueRow(this.sql, r.number)!)));
+    return { ...pulls.listPulls(this.sql, q, (rows) => issues.issueData(this.sql, rows.map((r) => issues.issueRow(this.sql, r.number)!))), version: this.version() };
   }
   requestedReviewers(n: number) {
     return pulls.requestedReviewers(this.sql, n);
@@ -1241,6 +1257,7 @@ export class Repo extends DurableObject<Env> {
     if (!d) return null;
     const s = this.state();
     return {
+      version: this.version(),
       pull: d,
       tip: s.refs.find((r) => r.name === d.pull.target)?.oid ?? null,
       packs: s.packs,
@@ -1257,10 +1274,12 @@ export class Repo extends DurableObject<Env> {
   async settlePull(n: number, check: Check | null, who: Who, methods: Methods | null) {
     if (check) await this.noteCheck(n, check);
     const d = pulls.getPull(this.sql, n);
-    return d ? { pull: d, gate: this.gate(n, who, methods), requested: pulls.requestedReviewers(this.sql, n) } : null;
+    return d ? { pull: d, gate: this.gate(n, who, methods), requested: pulls.requestedReviewers(this.sql, n), version: this.version() } : null;
   }
+  /** A page of pull request `n`'s reviews, or null when there's no such pull request. */
   pullReviews(n: number, page: number, perPage: number) {
-    return pulls.verdicts(this.sql, n, page, perPage);
+    if (!pulls.pullRow(this.sql, n)) return null;
+    return { ...pulls.verdicts(this.sql, n, page, perPage), version: this.version() };
   }
   pullReview(n: number, id: number) {
     return pulls.verdictById(this.sql, n, id);
@@ -1282,14 +1301,18 @@ export class Repo extends DurableObject<Env> {
     this.sql.exec("UPDATE reviews SET auto_merge_due = NULL WHERE id = ? AND auto_merge_due = ?", n, token);
   }
 
+  /** A page of pull request `n`'s threads with its head (for `outdated`), or null when there's no such pull request. */
   reviewThreads(n: number, page: number, perPage: number) {
-    return threads.threads(this.sql, n, page, perPage);
+    const p = pulls.pullRow(this.sql, n);
+    return p ? { ...threads.threads(this.sql, n, page, perPage), head: p.head, version: this.version() } : null;
   }
   reviewThread(n: number, id: number) {
     return threads.thread(this.sql, n, id);
   }
+  /** A page of review comments (pull request `n`'s, or every one: null), or null when there's no pull request `n`. */
   reviewComments(n: number | null, review: number | null, page: number, perPage: number) {
-    return pulls.reviewComments(this.sql, n, review, page, perPage);
+    if (n !== null && !pulls.pullRow(this.sql, n)) return null;
+    return { ...pulls.reviewComments(this.sql, n, review, page, perPage), version: this.version() };
   }
   lineCommentsById(n: number, ids: number[]) {
     return pulls.lineCommentsById(this.sql, n, ids);
