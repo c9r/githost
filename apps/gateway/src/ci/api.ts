@@ -7,7 +7,7 @@
 // (a whole log), or at most LIVE_PAGE R2 gets (live log parts). Never a loop over data.
 
 import type { Env } from "../env";
-import { repoStub } from "../env";
+import { linkHeader, paging as v3paging, type V3Ctx } from "../api/v3";
 import { artifactRoutes } from "./artifacts";
 import { liveKey, logKey } from "./names";
 import { cancelRun, trySend } from "./runner";
@@ -16,14 +16,8 @@ import { CHECK_CONCLUSIONS, type CiError, type Dispatch, isErr, MAX_SECRET_BYTES
 
 export type CiAction = "checks:read" | "checks:write" | "actions:read" | "actions:write" | "secrets:write";
 
-export interface CiCtx {
-  env: Env;
-  req: Request;
-  url: URL;
-  params: Record<string, string>;
-  subject: { login: string; type: string };
-  repo: ReturnType<typeof repoStub>;
-}
+/** What CI's handlers read of the router's context (api/v3.ts). */
+export type CiCtx = Pick<V3Ctx, "env" | "req" | "url" | "origin" | "params" | "subject" | "repo" | "key">;
 
 export interface Route {
   method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
@@ -81,29 +75,17 @@ function idParam(c: CiCtx, k: string): number {
 
 /** GitHub's `per_page` and `page`. */
 function paging(c: CiCtx) {
-  const q = c.url.searchParams;
-  const pp = q.get("per_page") === null ? PER_PAGE : Number(q.get("per_page"));
-  const pg = q.get("page") === null ? 1 : Number(q.get("page"));
-  if (!Number.isInteger(pp) || pp < 1 || !Number.isInteger(pg) || pg < 1) fail(422, "per_page and page must be positive integers");
-  const limit = Math.min(pp, MAX_PER_PAGE);
+  const { page: pg, perPage } = v3paging(c.url, PER_PAGE);
+  const limit = Math.min(perPage, MAX_PER_PAGE);
   const offset = (pg - 1) * limit;
   if (offset > MAX_OFFSET) fail(422, `page too deep: at most ${MAX_OFFSET} results are listed; narrow the query`);
   return { limit, offset, page: pg };
 }
 
-/** A list response with GitHub's Link header (next, last, first, prev). */
+/** A list response with GitHub's Link header (the router's: prev, next, last, first, at the public origin). */
 function page(c: CiCtx, body: Record<string, unknown> & { total_count: number }, p: { limit: number; page: number }): Response {
-  const last = Math.max(1, Math.ceil(Math.min(body.total_count, MAX_OFFSET + p.limit) / p.limit));
-  const link = (n: number, rel: string) => {
-    const u = new URL(c.url);
-    u.searchParams.set("per_page", String(p.limit));
-    u.searchParams.set("page", String(n));
-    return `<${u.href}>; rel="${rel}"`;
-  };
-  const links: string[] = [];
-  if (p.page < last) links.push(link(p.page + 1, "next"), link(last, "last"));
-  if (p.page > 1) links.push(link(1, "first"), link(p.page - 1, "prev"));
-  return jsonRes(body, 200, links.length ? { link: links.join(", ") } : {});
+  const link = linkHeader(c.url, c.origin, { page: p.page, perPage: p.limit }, false, Math.min(body.total_count, MAX_OFFSET + p.limit));
+  return jsonRes(body, 200, link ? { link } : {});
 }
 
 async function body(c: CiCtx): Promise<Record<string, unknown>> {
@@ -188,7 +170,7 @@ async function jobLogs(c: CiCtx): Promise<Response> {
   }
   // Not whole yet: the first page of live parts, and where to read on.
   const { text, next } = await liveText(c, info, 0);
-  const more = new URL(`${c.url.origin}${c.url.pathname}/live`);
+  const more = new URL(`${c.url.pathname}/live`, c.origin);
   more.searchParams.set("after", String(next));
   return new Response(text, {
     headers: { "content-type": "text/plain; charset=utf-8", "x-githost-log-complete": "false", link: `<${more.href}>; rel="next"` },
