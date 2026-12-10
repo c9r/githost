@@ -218,6 +218,7 @@ const FUNCTIONS: &[(&str, usize, usize)] = &[
     ("failure", 0, 0),
     ("always", 0, 0),
     ("cancelled", 0, 0),
+    ("hashfiles", 1, usize::MAX),
 ];
 
 impl Parser {
@@ -328,8 +329,7 @@ impl Parser {
                 if self.eat(&Tok::LParen) {
                     let lname = name.to_ascii_lowercase();
                     let Some(&(_, min, max)) = FUNCTIONS.iter().find(|f| f.0 == lname) else {
-                        let hint = if lname == "hashfiles" { " (hashFiles isn't supported by githost's runner)" } else { "" };
-                        return err(format!("unknown function {name}(){hint}"));
+                        return err(format!("unknown function {name}()"));
                     };
                     let mut args = Vec::new();
                     if !self.eat(&Tok::RParen) {
@@ -631,6 +631,13 @@ fn call(name: &str, args: &[Expr], scope: &Scope) -> Result<Value, ExprError> {
             }
         }
         "tojson" => Value::String(to_json(&a[0])),
+        // The job's workspace (github.workspace): where a step's hashFiles looks.
+        "hashfiles" => {
+            let ws = scope.get("github").and_then(|g| g.get("workspace")).and_then(Value::as_str).filter(|w| !w.is_empty());
+            let Some(ws) = ws else { return err("hashFiles() only works in steps, once the job has a workspace") };
+            let pats: Vec<String> = a.iter().map(to_string).collect();
+            Value::String(super::hashfiles::hash_files(std::path::Path::new(ws), &pats).map_err(ExprError)?)
+        }
         "fromjson" => {
             let s = to_string(&a[0]);
             serde_json::from_str(&s).map_err(|e| ExprError(format!("fromJSON: invalid JSON {s:?}: {e}")))?
@@ -857,7 +864,10 @@ mod tests {
         assert_eq!(ev("join(fromJSON('[\"a\",\"b\"]'))"), json!("a,b"));
         assert_eq!(ev("toJSON(matrix)"), json!("{\n  \"os\": \"linux\",\n  \"n\": 3\n}"));
         assert_eq!(ev("fromJSON('{\"a\": [1, true]}').a[1]"), json!(true));
-        assert!(parse("hashFiles('x')").unwrap_err().0.contains("hashFiles"));
+        // hashFiles parses; outside a step (no github.workspace) it says so.
+        assert!(parse("hashFiles('**/*.lock', '!x')").is_ok());
+        let no_ws = Scope { contexts: Map::new(), status: Default::default() };
+        assert!(parse("hashFiles('x')").unwrap().eval(&no_ws).unwrap_err().0.contains("workspace"));
         assert!(parse("format()").is_err());
         assert!(parse("contains('a')").is_err());
         assert!(parse("\"x\"").is_err());

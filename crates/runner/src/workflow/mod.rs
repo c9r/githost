@@ -4,6 +4,7 @@
 
 pub mod expr;
 pub mod filter;
+pub mod hashfiles;
 pub mod matrix;
 pub mod yaml;
 
