@@ -1,0 +1,5 @@
+---
+// `/settings`: your settings start at Profile, as on GitHub.
+import { settingsPath } from "../../lib/format";
+return Astro.redirect(settingsPath("profile"), 302);
+---
