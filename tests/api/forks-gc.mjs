@@ -281,6 +281,42 @@ async function main() {
       eq(jr.status, 404, "the old job's log through the new repository");
       await until("the sweep of ci/ and ci/live/", async () => (await r2(`ci/${key}/`)).length === 0 && (await r2(`ci/live/${key}/`)).length === 0);
     });
+
+    await check("deleting a repository outside a network sweeps every prefix under its key: packs, release assets, imports, search", async () => {
+      const r2 = async (prefix) => (await ok("GET", `/api/dev/r2?prefix=${encodeURIComponent(prefix)}`)).keys;
+      const eve = await ok("POST", "/api/users", { body: { login: `eve-${R}` } });
+      const auth = `Bearer ${eve.token}`;
+      const made = await ok("POST", "/api/repos", { auth, body: { owner: eve.name, name: "solo" } });
+      const full = `${eve.name}/solo`;
+      const w = join(tmp, "eve");
+      await git(tmp, "init", "-q", "-b", "main", w);
+      writeFileSync(join(w, "e.txt"), "e\n");
+      await git(w, "add", ".");
+      await git(w, "commit", "-qm", "e");
+      await git(w, "push", "-q", `http://${eve.name}:${encodeURIComponent(eve.token)}@127.0.0.1:${PORT}${new URL(made.url).pathname}`, "main");
+      const V = `/api/v3/repos/${full}`;
+      const rel = await ok("POST", `${V}/releases`, { auth, body: { tag_name: "v1", target_commitish: "main" } });
+      await ok("POST", `${V}/releases/${rel.id}/assets?name=e.txt`, { auth, headers: { "content-type": "text/plain" }, raw: "asset\n" });
+      const key = (await net(full)).key;
+      // A second repository, one pack and no repacks: its objects must outlive the sweep.
+      const keep = await ok("POST", "/api/repos", { auth, body: { owner: eve.name, name: "keep" } });
+      await git(w, "push", "-q", `http://${eve.name}:${encodeURIComponent(eve.token)}@127.0.0.1:${PORT}${new URL(keep.url).pathname}`, "main");
+      const other = (await net(`${eve.name}/keep`)).key;
+      const prefixes = [`packs/${key}/`, `assets/${key}/`, `tmp/imports/${key}/`, `search/${key}/`];
+      expect((await r2(`packs/${key}/`)).length > 0, "its packs are stored under its key");
+      expect((await r2(`assets/${key}/`)).length > 0, "its release asset is stored under its key");
+      const others = await r2(`packs/${other}/`);
+      expect(others.length > 0, "another repository's packs");
+
+      await ok("PUT", "/api/dev/clock", { body: { at: new Date(Date.now() - 20 * 60_000).toISOString() } });
+      await ok("DELETE", `/api/repos/${encodeURIComponent(full)}`, { auth });
+      await ok("PUT", "/api/dev/clock", { body: { at: null } });
+      await until("the sweep of packs/, assets/, tmp/imports/ and search/", async () => {
+        for (const p of prefixes) if ((await r2(p)).length) return false;
+        return true;
+      });
+      eq((await r2(`packs/${other}/`)).sort(), others.sort(), "another repository's packs are untouched");
+    });
   } finally {
     await ok("PUT", "/api/dev/clock", { body: { at: null } }).catch(() => {});
     if (server) process.kill(-server.pid, "SIGTERM");
