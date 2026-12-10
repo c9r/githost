@@ -79,6 +79,32 @@ Pass `repo` to Layout:
    load it in a single bounded call).
 4. Add the page to `scripts/ui-shots.mjs` and to the page list in `tests/web/run.mjs` (axe).
 
+## Permissions: `lib/can.ts`
+
+UI controls show only what the viewer may do, and **pages never compare roles themselves**. Ask
+the one helper:
+
+```ts
+import { viewerCan, viewerCanPushRef } from "../lib/can";
+if (!viewerCan(repo, "settings:write")) return Astro.rewrite("/404");
+{viewerCan(repo, "pulls:merge") && <Button …>Merge</Button>}
+{viewerCanPushRef(repo, ref) && …}
+```
+
+`viewerCan(repo, action)` answers **repository-level** abilities. It reads `repo.permissions`
+(`{admin, maintain, push, triage, pull}`, sent by `/api/repos/:repo` and `/api/v3/repos/:o/:r`)
+and falls back to `repo.role` while a server doesn't send them. Actions and the permission each
+needs are the `NEEDS` map in `can.ts`; add an action there rather than testing a role in a page.
+`viewerCanPushRef` uses the ref's `viewerCanPush` (v3: `viewer_can_push`) and falls back to
+`contents:write` on an unprotected ref.
+
+**Per-object abilities stay with the API.** Whether the viewer may edit, close, reopen or merge
+one particular issue or pull request (as its author, despite a failing check …) is the object's
+own `viewer: { can_*, reasons }`, sent by collab on issues and PRs: render from that, and show
+`reasons` when a control is withheld. Don't recompute it from `viewerCan`.
+
+The server still decides: hiding a control is a courtesy, never the check.
+
 ## URLs
 
 Build every link with the helpers in `apps/web/src/lib/format.ts`; never write a path by hand.
@@ -124,6 +150,7 @@ Never write a raw colour, size or shadow in component or page CSS: use a token. 
   | danger | rejected, conflict, destructive | `--fg-danger`, `--bg-danger-subtle`, `--bg-danger-emphasis` |
   | done | merged | `--fg-done`, `--bg-done-subtle`, `--bg-done-emphasis` |
   | attention | pending, unknown, warnings | `--fg-attention`, `--bg-attention-subtle` |
+  | neutral | draft, not planned, cancelled, skipped, dismissed | `--bg-neutral`, `--fg-muted` |
 
   Provenance (push, review, merge), roles and kinds are **not** statuses: show them as neutral `Label`s.
 - **Diffs:** `--diff-add-bg`, `--diff-del-bg`, `--diff-hunk-bg`.
@@ -158,7 +185,7 @@ Each has typed `Props` and a doc comment with an example; `/-/ui` renders them a
 | `Who` | an identity inline: mark + linked name | `name`, `kind`, `link`, `showKind`, `size` |
 | `Button` | actions; with `href`, a link that looks like one | `variant` default/primary/danger/outline-danger/invisible/link, `size` sm/md/lg, `icon`, `block`, `disabled`, `type`, `name`, `value` |
 | `Label` | a neutral fact (Private, a role, push/review/merge) | `variant`, `size` |
-| `StateLabel` | a state: icon + word + colour (open, approved, rejected, merged, clean, conflict, unknown, …) | `state`, `label`, `size` (sm in tables) |
+| `StateLabel` | a state: icon + word + colour; `kind` picks the icons (table below) | `state`, `kind` pull/issue/review/run (default pull), `label`, `size` (sm in tables) |
 | `Badge` | compatibility: routes states to StateLabel, the rest to Label | `value`, `label`, `plain` |
 | `Counter` | a count on a tab, heading or filter | `n`, `srLabel`, `max`, `variant` |
 | `UnderlineNav` | tabs between pages (repository, profile) | `label`, `items[{label, href, icon, count, countLabel, current}]` |
@@ -178,6 +205,17 @@ Each has typed `Props` and a doc comment with an example; `/-/ui` renders them a
 | `Ref` | a ref, middle-shortened (`agents/…/billing-regions`), full in title | `name`, `href`, `max` |
 | `AppHeader`, `RepoHeader` | the shell (rendered by Layout) | |
 | `LogTable`, `CommitTable`, `ReviewTable`, `EventItem`, `Diff` | domain lists built on the above | see each file |
+
+**StateLabel by kind.** The word defaults to the state (underscores become spaces); pass `label`
+to change it. A state a kind doesn't list falls back to the merge states (clean, fast-forward,
+conflict, unknown).
+
+| kind | state → icon, colour |
+|---|---|
+| `pull` (default) | open → git-pull-request, accent · draft → git-pull-request-draft, neutral · closed → git-pull-request-closed, danger · merged → git-merge, done |
+| `issue` | open → issue-opened, accent · reopened → issue-reopened, accent · closed / completed → issue-closed, done ("closed") · not_planned → skip, neutral ("not planned") |
+| `review` | approved → check-circle, success · changes_requested → file-diff, danger · rejected → x-circle, danger · commented → comment, neutral · dismissed → x, neutral · pending → dot-fill, attention |
+| `run` | queued, pending → clock, attention · in_progress → dot-fill, attention · success → check-circle, success · failure → x-circle, danger · cancelled → stop, neutral · skipped → skip, neutral |
 
 Examples:
 
