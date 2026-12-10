@@ -131,6 +131,12 @@ The server still decides: hiding a control is a courtesy, never the check.
   `repoSettingsPath(repo, section?)`) and your settings (`userSettingsNav`: Profile, Tokens,
   Agents; disabled until their pages exist). `<SettingsLayout title repo={{ name, detail }}
   current="access">`. On phones the side nav becomes a scrolling row above the content.
+- **Danger zone** (General): an `h2` "Danger zone" above a `<Box flush danger>` of rows (what, why, an
+  `outline-danger` button), shown only when `viewerCan(repo, "administration:write")`. The button
+  links to `?confirm=delete`; the Confirm puts a "type owner/name" input in its `fields` slot and
+  the page checks it. The API's answers become Flashes: 503 (events not yet delivered) says
+  nothing was deleted and to try again in a minute; 422 (acceptance repositories) says they
+  can't be deleted, and the page says so before anyone tries.
 
 ## URLs
 
@@ -227,11 +233,11 @@ Each has typed `Props` and a doc comment with an example; `/-/ui` renders them a
 | `PageHeader` | the page's h1, status, actions, context | `title`, `description`, `mono`; slots `status`, `actions`, `description` |
 | `Flash` | outcome of a form post, warnings, info | `variant` default/success/danger/attention, `title`, `focus`, `live`; slot `actions` |
 | `Blankslate` | an empty state: what would be here and how it gets here | `title`, `icon`, `level`, `bare`; slot `action` |
-| `Box` | bordered container, optional header; `.box-rows` / `.box-row` lists | `title`, `level`, `flush`, `id`; slots `actions`, `footer` |
+| `Box` | bordered container, optional header; `.box-rows` / `.box-row` lists | `title`, `level`, `flush`, `danger` (Danger zone border), `id`; slots `actions`, `footer` |
 | `DataTable` | tables of records; cards on phones | `caption`, `captionHidden`, `cards`; cell classes `wide`, `clip`, `num`, `data-label` |
 | `Pagination` | cursor paging links | `label`, `newest`, `newer`, `older` |
 | `Menu` | dropdown on native `<details>` | `label`, `icon`, `caret`, `align`, `summaryClass`, `open`; slot `summary` |
-| `Confirm` | the dialog-less confirmation at `?confirm=` | `title`, `action`, `name`, `value`, `confirm`, `cancel`, `neutral`, `focus` |
+| `Confirm` | the dialog-less confirmation at `?confirm=` | `title`, `action`, `name`, `value`, `confirm`, `cancel`, `neutral`, `focus`; slot `fields` (inside the form: "type owner/name to confirm") |
 | `Time` | relative time with absolute in title and `datetime` | `at`, `title` |
 | `Oid` | short object id, full in title | `oid`, `href` |
 | `Ref` | a ref, middle-shortened (`agents/…/billing-regions`), full in title | `name`, `href`, `max` |

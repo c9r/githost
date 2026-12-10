@@ -13,15 +13,17 @@ interface Props {
   level?: 2 | 3 | 4;
   /** No padding around the body. */
   flush?: boolean;
+  /** For what can't be undone (a "Danger zone"): a danger border. */
+  danger?: boolean;
   id?: string;
   class?: string;
 }
-const { title, level = 2, flush = false, id, class: cls } = Astro.props;
+const { title, level = 2, flush = false, danger = false, id, class: cls } = Astro.props;
 const H = `h${level}` as "h2" | "h3" | "h4";
 const hid = id ? `${id}-h` : undefined;
 const Tag = title ? "section" : "div";
 ---
-<Tag class:list={["box", cls]} id={id} aria-labelledby={title ? hid : undefined}>
+<Tag class:list={["box", { "box-danger": danger }, cls]} id={id} aria-labelledby={title ? hid : undefined}>
   {title && <div class="box-header"><H class="box-title" id={hid}>{title}</H>{Astro.slots.has("actions") && <div class="box-actions"><slot name="actions" /></div>}</div>}
   <div class:list={{ "box-body": !flush }}><slot /></div>
   {Astro.slots.has("footer") && <div class="box-footer"><slot name="footer" /></div>}

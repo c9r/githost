@@ -231,6 +231,12 @@ const iconNames = Object.keys(ICONS) as IconName[];
           <li class="box-row"><Icon name="git-pull-request" /><div class="box-row-main"><a href="#box">Rewrite README intro</a><div class="box-row-meta">#3 by planner into main</div></div><div class="box-row-side"><StateLabel state="conflict" label="conflicts" size="sm" /></div></li>
         </ul>
       </Box>
+      <p class="muted"><code>danger</code>: GitHub's Danger zone, for what can't be undone. Its heading sits above the box.</p>
+      <Box flush danger>
+        <ul class="box-rows">
+          <li class="box-row"><div class="box-row-main"><strong>Delete this repository</strong><div class="box-row-meta">Once you delete a repository, there is no going back.</div></div><div class="box-row-side"><Button variant="outline-danger" size="sm" href="#box">Delete this repository…</Button></div></li>
+        </ul>
+      </Box>
     </section>
 
     <section id="data-tables" aria-labelledby="data-tables-h" class="stack">
@@ -274,6 +280,10 @@ const iconNames = Object.keys(ICONS) as IconName[];
       <p class="muted">The dialog-less confirmation: a link to <code>?confirm=revoke</code> renders this in place.</p>
       <Confirm id="ui-confirm" title="Revoke builder-7's access?" action="#confirm" value="revoke" confirm="Yes, revoke access" cancel="#confirm" focus={false}>Its token stops working at once, for git and the API. Its history stays.</Confirm>
       <Confirm id="ui-confirm-2" title="Rotate the token?" action="#confirm" value="rotate" confirm="Yes, rotate the token" cancel="#confirm" neutral focus={false}>The old token stops working; the new one is shown once.</Confirm>
+      <Confirm id="ui-confirm-3" title="Delete acme/atlas?" action="#confirm" value="delete" confirm="Delete this repository" cancel="#confirm" focus={false}>
+        Slot <code>fields</code>: type the name to confirm. The page checks it; nothing is deleted on a mismatch.
+        <div class="field" slot="fields"><label for="ui-verify">To confirm, type <strong class="mono">acme/atlas</strong></label><input id="ui-verify" name="verify" type="text" class="mono" autocomplete="off" spellcheck="false" /></div>
+      </Confirm>
     </section>
 
     <section id="inline-values" aria-labelledby="inline-values-h" class="stack">

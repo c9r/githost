@@ -61,6 +61,8 @@
   --bg-success-emphasis-hover: light-dark(#176f30, #1c7431);
   --bg-danger-emphasis: light-dark(#c8232c, #da3633);
   --bg-danger-emphasis-hover: light-dark(#ad1e26, #b62324);
+  /* The border of what can't be undone (GitHub's Danger zone). */
+  --border-danger: var(--bg-danger-emphasis);
   --bg-done-emphasis: light-dark(#7a3fd1, #8957e5);
 
   /* ---- Diffs: add, delete and hover are three distinguishable backgrounds in both themes. */

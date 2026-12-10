@@ -493,6 +493,18 @@ try {
     }
   });
 
+  await check("Danger zone: an admin sees it on General, an acceptance repository can't be deleted, a writer sees no settings", async () => {
+    const g = await b.get("/r/atlas/settings");
+    const zone = g.html.split('id="danger"')[1]?.split("</section>")[0] ?? "";
+    expect(zone.includes("Danger zone") && zone.includes("box-danger"), "no Danger zone box for an admin");
+    expect(zone.includes("be deleted: the acceptance battery owns them") && !zone.includes("confirm=delete"), "an acceptance repository offers delete");
+    const c = await b.get("/r/atlas/settings?confirm=delete");
+    expect(!c.html.includes('name="verify"'), "the delete form renders for an acceptance repository");
+    const wb = browser();
+    expect((await wb.post("/signin", { name: "builder", token: builder.token })).status === 303, "builder can't sign in");
+    expect((await wb.get("/r/atlas/settings")).status === 404, "a writer can open settings");
+  });
+
   await check("a profile with no activity shows a blank slate, never \"latest 0 events\"", async () => {
     await api("POST", "/acceptance/agents", { body: { name: "idle" } });
     const r = await b.get("/agents/idle");
