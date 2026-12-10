@@ -192,5 +192,31 @@ export async function run(t) {
     }
     expect(log.some((x) => x.event === "release" && x.action === "deleted"), `delivery log: ${JSON.stringify(log.slice(0, 3))}`);
   });
+  await check("html+json: body_html rendered and sanitized; drafts by tag for writers only; the Tags page route", async () => {
+    const HTML = { "accept": "application/vnd.github.html+json" };
+    const pub = await ok("POST", `${V}/releases`, { ...as(alice), body: { tag_name: "v3.0", name: "Three", body: "## New\n\n- **fast** <script>alert(1)</script>[x](javascript:alert(1))\n" } });
+    const r = await call("GET", `${V}/releases/tags/v3.0`, { ...as(rita), headers: HTML });
+    eq(r.status, 200, "by tag");
+    expect(r.json.body_html.includes('<h2 id="user-content-new">New</h2>') && r.json.body_html.includes("<strong>fast</strong>"), `rendered: ${r.json.body_html}`);
+    expect(!/<script|javascript:/.test(r.json.body_html), `sanitized: ${r.json.body_html}`);
+    expect(cost(r) <= 5, `html by tag cost ${cost(r)}`);
+    eq((await call("GET", `${V}/releases/tags/v3.0`, as(rita))).json.body_html, undefined, "no body_html without html+json");
+    const list = await call("GET", `${V}/releases?per_page=100`, { ...as(rita), headers: HTML });
+    expect(list.json.every((x) => typeof x.body_html === "string"), "every listed release has body_html");
+    expect(cost(list) <= 5, `html list cost ${cost(list)}`);
+    await ok("POST", `${V}/releases`, { ...as(alice), body: { tag_name: "v4.0-draft", name: "Four", draft: true } });
+    eq((await call("GET", `${V}/releases/tags/v4.0-draft`, as(alice))).status, 200, "writer finds a draft by tag");
+    eq((await call("GET", `${V}/releases/tags/v4.0-draft`, as(rita))).status, 404, "reader doesn't");
+    // GET /api/repos/:repo/tags: newest commit first, with dates and published releases.
+    const t = await call("GET", `/api/repos/${repo}/tags?per_page=100`, as(rita));
+    eq(t.status, 200, "tags route");
+    expect(cost(t) <= 6, `tags route cost ${cost(t)}`);
+    const v3 = t.json.tags.find((x) => x.name === "v3.0");
+    eq([v3?.release?.id, v3?.release?.name], [pub.id, "Three"], "v3.0 with its release");
+    eq(t.json.tags.find((x) => x.name === "v0.1")?.release ?? null, null, "a tag without a release");
+    expect(t.json.tags.every((x) => typeof x.committedAt === "number" && x.author?.name), "dates and authors");
+    eq(t.json.tags.find((x) => x.name === "v4.0-draft"), undefined, "a draft's tag doesn't exist yet");
+    eq((await call("GET", `/api/repos/${repo}/tags`, as(olga))).status, 404, "outsider");
+  });
   await hooks.close();
 }

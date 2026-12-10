@@ -7,6 +7,7 @@
 import { authorize } from "../auth/authorize";
 import { parseRepo, storageKey } from "../accounts/names";
 import { engineFetch } from "../budget";
+import { codeJson } from "../code/engine";
 import { type Env, json, publicOrigin, repoStub } from "../env";
 import { MAX_REQUEST_BODY } from "../limits";
 import { PART } from "../packstore";
@@ -35,6 +36,19 @@ function base(c: V3Ctx) {
 const shapeBase = (c: V3Ctx): Base => ({ origin: publicOrigin(c.env, c.url), full: c.repo.full });
 const assetOut = (c: V3Ctx, a: AssetRow, tag: string) => assetJson(shapeBase(c), a, tag);
 const releaseOut = (c: V3Ctx, r: Release) => releaseJson(shapeBase(c), r);
+
+/**
+ * GitHub's `application/vnd.github.html+json` (or `full+json`): each release also carries
+ * `body_html`, its notes rendered by the engine's markdown, as READMEs are. One engine call for
+ * the whole page, none when no release has notes.
+ */
+async function withHtml(c: V3Ctx, rs: ReturnType<typeof releaseOut>[]): Promise<(ReturnType<typeof releaseOut> & { body_html?: string })[]> {
+  const accept = c.req.headers.get("accept") ?? "";
+  if (!/vnd\.github\.(html|full)\+json/.test(accept)) return rs;
+  if (!rs.some((r) => r.body)) return rs.map((r) => ({ ...r, body_html: "" }));
+  const { html } = await codeJson<{ html: string[] }>(c.env, c.repo.key, "markdown", [], { docs: rs.map((r) => r.body ?? "") });
+  return rs.map((r, i) => ({ ...r, body_html: html[i] ?? "" }));
+}
 
 const validationFailed = (field: string, code: string, message?: string) =>
   ghError(422, "Validation Failed", { errors: [{ resource: "Release", field, code, ...(message ? { message } : {}) }] });
@@ -264,7 +278,7 @@ const releaseId = (c: V3Ctx) => {
 async function getRelease(c: V3Ctx): Promise<Response> {
   const id = releaseId(c);
   const r = id ? await c.stub.getRelease({ id }, canWrite(c)) : null;
-  return r ? json(releaseOut(c, r)) : ghError(404, "Not Found");
+  return r ? json((await withHtml(c, [releaseOut(c, r)]))[0]) : ghError(404, "Not Found");
 }
 
 async function patchRelease(c: V3Ctx): Promise<Response> {
@@ -509,7 +523,8 @@ export const routes: Route[] = [
     handler: async (c) => {
       const { per, page } = paging(c.url);
       const rows = await c.stub.listReleases(canWrite(c), per + 1, (page - 1) * per);
-      return paged(c.url, rows, per, page, (r) => releaseOut(c, r));
+      const shown = await withHtml(c, rows.slice(0, per).map((r) => releaseOut(c, r)));
+      return paged(c.url, [...shown, ...rows.slice(per)], per, page, (r) => r);
     },
   },
   { method: "POST", pattern: `${R}/releases`, action: WRITE, handler: createRelease },
@@ -519,7 +534,7 @@ export const routes: Route[] = [
     action: READ,
     handler: async (c) => {
       const r = await c.stub.getRelease({ latest: true }, false);
-      return r ? json(releaseOut(c, r)) : ghError(404, "Not Found");
+      return r ? json((await withHtml(c, [releaseOut(c, r)]))[0]) : ghError(404, "Not Found");
     },
   },
   {
@@ -527,8 +542,9 @@ export const routes: Route[] = [
     pattern: `${R}/releases/tags/*tag`,
     action: READ,
     handler: async (c) => {
-      const r = await c.stub.getRelease({ tag: c.params.tag }, false);
-      return r ? json(releaseOut(c, r)) : ghError(404, "Not Found");
+      // Ours: writers also find a draft by its tag (its html_url names the tag).
+      const r = await c.stub.getRelease({ tag: c.params.tag }, canWrite(c));
+      return r ? json((await withHtml(c, [releaseOut(c, r)]))[0]) : ghError(404, "Not Found");
     },
   },
   // Assets before `releases/:id`, so `releases/assets/…` isn't read as a release id.

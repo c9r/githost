@@ -58,7 +58,7 @@ const authors = new Set(Object.values(blame.commits).map((c) => c.author.name)).
                           {j === 0 && (
                             <div class="who-in small">
                               <Oid oid={h.commit} href={commitPath(name, h.commit)} />
-                              <Who name={c.account?.login ?? c.author.name} kind={c.account?.type} link={!!c.account} size={16} />
+                              <span class="by" title={c.account?.login ?? c.author.name}><Who name={c.account?.login ?? c.author.name} kind={c.account?.type} link={false} size={16} /></span>
                               <a class="subj" href={commitPath(name, h.commit)} title={`${subject(c.message)} (${c.author.name})${moved}`}>{subject(c.message) || "(no message)"}</a>
                               <span class="muted when"><Time at={c.committer.at} /></span>
                             </div>
@@ -93,7 +93,7 @@ const authors = new Set(Object.values(blame.commits).map((c) => c.author.name)).
   table.blame .who-in .subj { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   table.blame .who-in .when { flex: none; }
   /* The author beside the commit: kept short so the subject keeps room (the full name is its title). */
-  table.blame .who-in :global(.who) { flex: none; max-width: 8rem; }
+  table.blame .who-in .by { flex: none; display: flex; min-width: 0; max-width: 8rem; }
   /* The code column takes the slack, so the line numbers sit next to the commit column. */
   table.blame td.src { width: 100%; }
   table.blame tbody.hunk-group { border-top: 1px solid var(--border-muted); }
@@ -101,6 +101,10 @@ const authors = new Set(Object.values(blame.commits).map((c) => c.author.name)).
   @media (max-width: 40rem) {
     table.blame td.who { width: 9rem; max-width: 9rem; }
     table.blame .who-in .when { display: none; }
-    table.blame .who-in :global(.who) { max-width: 5rem; }
+    /* Phones: the author's badge alone; the name stays in the accessible text and the title. */
+    table.blame .who-in .by :global(.who > :not(.mark)) {
+      position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0;
+      overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap;
+    }
   }
 </style>

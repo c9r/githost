@@ -179,6 +179,18 @@ try {
   const commits = await api("GET", "/api/repos/atlas/commits");
   await until(() => api("GET", "/api/reviews?state=open&repo=atlas"), (p) => p.reviews.length === 2, "review index");
   await until(() => api("GET", "/api/repos"), (rs) => rs.some((r) => r.name === "atlas" && r.defaultBranch === "refs/heads/main" && r.openReviews === 2), "repo index");
+  // Releases (builder writes): a release with notes and an asset, a pre-release, a draft, and a
+  // tag with a slash in it. The release pages are checked below, and every html_url is followed.
+  const V = "/api/v3/repos/acceptance/atlas";
+  const asBuilder = `Bearer ${builder.token}`;
+  const v1 = await api("POST", `${V}/releases`, { auth: asBuilder, body: { tag_name: "v1.0.0", name: "Atlas 1.0", body: "## Highlights\n\n- **Quote-aware** parsing\n- <script>alert(1)</script>tables\n" } });
+  {
+    const up = await fetch(`${BASE}${V}/releases/${v1.id}/assets?name=atlas-linux.tar.gz`, { method: "POST", headers: { authorization: asBuilder, "content-type": "application/gzip" }, body: "x".repeat(2048) });
+    if (up.status !== 201) throw new Error(`asset upload ${up.status} ${await up.text()}`);
+  }
+  await api("POST", `${V}/releases`, { auth: asBuilder, body: { tag_name: "v1.1.0-rc.1", name: "Atlas 1.1 RC", body: "Try the new dialect sniffing.", prerelease: true } });
+  await api("POST", `${V}/releases`, { auth: asBuilder, body: { tag_name: "nightly/2026-12-10", body: "" } });
+  await api("POST", `${V}/releases`, { auth: asBuilder, body: { tag_name: "v2.0.0", name: "Atlas 2 (draft)", body: "Not yet.", draft: true } });
 
   const b = browser();
 
@@ -232,7 +244,30 @@ try {
     [`/acceptance/atlas/pull/${r1.id}/files`, ["README.md", "quote-aware"]],
     ["/acceptance/atlas/issues", ["Issues", "No open issues"]],
     ["/acceptance/atlas/issues/new", ["New issue", "Title"]],
+    ["/acceptance/atlas/releases", ["Releases", "Atlas 1.0", "Latest", "Pre-release", "Draft", "<h2 id=\"user-content-highlights\">Highlights</h2>"]],
+    ["/acceptance/atlas/releases/tag/v1.0.0", ["Atlas 1.0", "atlas-linux.tar.gz", "2.0 KB", "Source code (zip)", "<strong>Quote-aware</strong>", "Initial commit"]],
+    ["/acceptance/atlas/releases/tag/nightly/2026-12-10", ["nightly/2026-12-10", "No release notes."]],
+    ["/acceptance/atlas/releases/tag/v2.0.0", ["Atlas 2 (draft)", "Draft"]],
+    ["/acceptance/atlas/tags", ["Tags", "v1.0.0", "Atlas 1.0", "nightly/2026-12-10", "Atlas 1.1 RC (pre-release)"]],
   ];
+  await check("releases: every release's html_url opens its page; notes are sanitized; downloads work", async () => {
+    const rs = await api("GET", `${V}/releases?per_page=100`);
+    expect(rs.length === 4, `4 releases (with the draft, for a writer), got ${rs.length}`);
+    for (const r of rs) {
+      const p = new URL(r.html_url).pathname;
+      const page = await b.get(p);
+      expect(page.status === 200, `${p}: ${page.status}`);
+      expect(page.html.includes(r.name || r.tag_name), `${p}: names the release`);
+    }
+    const one = await b.get("/acceptance/atlas/releases/tag/v1.0.0");
+    expect(!one.html.includes("<script>alert(1)"), "notes sanitized");
+    const href = /href="([^"]*\/releases\/download\/v1\.0\.0\/atlas-linux\.tar\.gz)"/.exec(one.html)?.[1];
+    expect(href, "asset link to browser_download_url");
+    const dl = await fetch(BASE + href, { headers: { authorization: asBuilder } });
+    expect(dl.status === 200 && (await dl.text()).length === 2048, `download ${dl.status}`);
+    const nope = await b.get("/acceptance/atlas/releases/tag/nope");
+    expect(nope.status === 404, `unknown tag: ${nope.status}`);
+  });
   await check("compare highlights a diff as escaped text: markup in a blob stays text", async () => {
     const r = await b.get("/acceptance/atlas/compare?base=main&head=web-hl");
     expect(r.status === 200, `got ${r.status}`);
