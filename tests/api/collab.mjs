@@ -259,9 +259,23 @@ export async function collab(t) {
   await check("collab: merge with merge_method; protected base keeps the review rule", async () => {
     const n = pr.number;
     // main is protected: needs walt's approval of this head, and walt merges.
+    // The viewer block says what each caller may do, and why not.
+    const view = async (who) => (await ok("GET", api(`/pulls/${n}`), { auth: bearer(who) })).viewer;
+    let vw = await view(walt);
+    eq([vw.can_merge, vw.reasons.can_merge?.reason, vw.can_review, vw.can_comment], [false, "approval required", true, true], `walt before approval ${JSON.stringify(vw)}`);
+    vw = await view(alice);
+    eq([vw.can_review, vw.reasons.can_review?.reason, vw.can_edit, vw.can_close, vw.can_apply_suggestion], [false, "author", true, true, true], `author ${JSON.stringify(vw)}`);
+    vw = await view(rita);
+    expect(vw.can_merge === false && vw.reasons.can_merge?.reason && vw.can_label === false && vw.can_edit === false && vw.can_comment === true, `reader ${JSON.stringify(vw)}`);
+    const iv = (await ok("GET", api(`/issues/${n}`), { auth: bearer(rita) })).viewer;
+    eq([iv.can_edit, iv.can_comment, iv.can_label], [false, true, false], `issue viewer ${JSON.stringify(iv)}`);
     const early = await call("PUT", api(`/pulls/${n}/merge`), { auth: bearer(walt), body: { merge_method: "merge" } });
     eq(early.status, 405, `unapproved ${early.text}`);
     await ok("POST", api(`/pulls/${n}/reviews`), { auth: bearer(walt), body: { event: "APPROVE" } });
+    vw = await view(walt);
+    eq([vw.can_merge, vw.reasons.can_merge], [true, undefined], `walt after approval ${JSON.stringify(vw)}`);
+    vw = await view(alice);
+    eq([vw.can_merge, vw.reasons.can_merge?.reason], [false, "author"], `author can't merge protected ${JSON.stringify(vw)}`);
     eq((await call("PUT", api(`/pulls/${n}/merge`), { auth: bearer(alice), body: {} })).status, 405, "author merges protected");
     eq((await call("PUT", api(`/pulls/${n}/merge`), { auth: bearer(rita), body: {} })).status, 403, "reader merges");
     eq((await call("PUT", api(`/pulls/${n}/merge`), { auth: bearer(walt), body: { sha: "0".repeat(40) } })).status, 409, "sha mismatch");
@@ -311,6 +325,7 @@ export async function collab(t) {
     eq([made.status, made.json.title, made.json.url.includes(`/api/v3/repos/acceptance/${R}/issues/`)], [201, "via v3", true], `create ${made.text}`);
     const one = await call("GET", v3(`/issues/${made.json.number}`), { auth: bearer(rita) });
     eq([one.status, one.json.number], [200, made.json.number], "get");
+    eq([one.json.viewer?.can_comment, one.json.viewer?.can_edit, one.json.viewer?.reasons?.can_edit?.reason], [true, false, "not the author"], `v3 viewer ${JSON.stringify(one.json.viewer)}`);
     const alias = await ok("GET", api(`/issues/${made.json.number}`), { auth: bearer(rita) });
     eq([alias.number, alias.title], [made.json.number, "via v3"], "old path is an alias");
     // html_url: the repository's page at /<owner>/<name> (repoHtmlUrl), on both paths.
