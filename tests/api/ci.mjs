@@ -80,6 +80,10 @@ export async function ciChecks(t) {
     "PUT /internal/ci/summaries/{repo}/{n}": 2, "POST /internal/ci/artifacts/{repo}/{n}": 2, "PUT /internal/ci/artifacts/{repo}/{n}/{n}/parts/{n}": 1,
     "POST /internal/ci/artifacts/{repo}/{n}/{n}/complete": 3, "POST /internal/ci/artifacts/{repo}/{n}/{n}/abort": 2,
     "GET /internal/ci/artifacts/{repo}/runs/{n}": 1, "GET /internal/ci/artifacts/{repo}/zip/{n}": 2,
+    "POST /internal/ci/caches/{repo}/{n}/lookup": 1, "GET /internal/ci/caches/{repo}/{n}/{n}": 2, "POST /internal/ci/caches/{repo}/{n}": 3,
+    "PUT /internal/ci/caches/{repo}/{n}/{n}/parts/{n}": 1, "POST /internal/ci/caches/{repo}/{n}/{n}/complete": 3, "POST /internal/ci/caches/{repo}/{n}/{n}/abort": 2,
+    "GET {repo}/actions/caches": 4, "DELETE {repo}/actions/caches": 5, "DELETE {repo}/actions/caches/{n}": 5,
+    "GET {repo}/actions/cache/usage": 4, "GET {repo}/actions/cache/usage-policy": 4, "PATCH {repo}/actions/cache/usage-policy": 4,
     "GET /{repo}/actions": 1, "GET /{repo}/actions/runs/{n}": 1, "GET /{repo}/actions/jobs/{n}": 1,
     "GET /{repo}/actions (web)": 6, "GET /{repo}/actions/runs/{n} (web)": 7, "GET /{repo}/actions/jobs/{n} (web)": 7,
   };
@@ -580,6 +584,96 @@ export async function ciChecks(t) {
     const w2 = await git(ww, "rev-parse", "HEAD");
     const waits = await registerAs(await dispatchFor(w2, from), w2);
     eq([waits.cancelled, waits.approval, waits.jobIds], [true, "required", {}], "after losing write, her next run waits");
+  });
+
+  await check("ci: caches: actions/cache through the runner's door: a pull request writes only its own scope and reads its base's; lookup, cap and eviction; the caches API", async () => {
+    const C = `/internal/ci/caches/acceptance/${R}`;
+    const V = "ab".repeat(32);
+    const main = reg3.jobIds.build; // a run on main
+    const part = async (jobId, r, n, body, status = 200) => {
+      const res = await fetch(`${BASE}${C}/${jobId}/${r.cacheId}/parts/${n}`, { method: "PUT", headers: { "x-githost-secret": runner.secret, "x-githost-upload-id": r.uploadId }, body });
+      expect(res.status === status, `part ${n}: ${res.status}, want ${status}`);
+      expect(cost("PUT", `${C}/${jobId}/${r.cacheId}/parts/${n}`, res) <= 4, "part subrequests");
+      return res.json();
+    };
+    const save = async (jobId, key, bytes, status = 201) => {
+      const r = await internal("POST", `${C}/${jobId}`, { key, version: V, size: bytes.length }, { status });
+      if (status !== 201) return r;
+      const p = await part(jobId, r, 1, bytes);
+      eq(await internal("POST", `${C}/${jobId}/${r.cacheId}/complete`, { uploadId: r.uploadId, parts: [p] }, { status: 200 }), { id: r.cacheId, size: bytes.length }, "complete");
+      return r;
+    };
+    const lookup = async (jobId, keys) => (await internal("POST", `${C}/${jobId}/lookup`, { keys, version: V }, { status: 200 })).hit;
+    const download = async (jobId, id, status = 200) => {
+      const res = await fetch(`${BASE}${C}/${jobId}/${id}`, { headers: { "x-githost-secret": runner.secret } });
+      expect(res.status === status, `download ${id}: ${res.status}, want ${status}`);
+      expect(cost("GET", `${C}/${jobId}/${id}`, res) <= 4, "download subrequests");
+      return Buffer.from(await res.arrayBuffer()).toString();
+    };
+
+    const m = await save(main, "deps-main", Buffer.from("main-bytes"));
+    eq(m.scope, "refs/heads/main", "a push run's scope is its branch");
+    await save(main, "deps-main", Buffer.from("again"), 409);
+    await internal("POST", `${C}/${main}/lookup`, { keys: ["a,b"], version: V }, { status: 400 });
+
+    // A pull request from a branch of this repository: its run writes refs/pull/<n>/head only.
+    await git(work, "checkout", "-q", "-b", "cache-pr");
+    writeFileSync(join(work, "pr.txt"), "pr\n");
+    await git(work, "add", ".");
+    await git(work, "commit", "-qm", "cache pr");
+    await git(work, "push", "-q", remote(R, alice), "cache-pr");
+    await git(work, "checkout", "-q", "main");
+    const pr = await ok("POST", `${V3}/pulls`, { auth: bearer(alice), body: { title: "Cache scopes", head: "cache-pr", base: "main" } });
+    let d;
+    for (const t0 = Date.now(); !d && Date.now() - t0 < 20_000; await new Promise((r) => setTimeout(r, 100)))
+      d = runner.dispatches.find((x) => x.repo === `acceptance/${R}` && x.event === "pull_request" && x.pr?.number === pr.number);
+    expect(d, "the pull request was dispatched");
+    const prReg = await internal("POST", "/internal/ci/runs", {
+      dispatchId: d.dispatchId, repo: d.repo, workflowPath: ".github/workflows/ci.yml", workflowName: "CI", sha: d.sha, ref: d.ref, event: d.event, actor: d.actor, jobs: [{ key: "build", name: "build" }],
+    }, { status: 201 });
+    const prJob = prReg.jobIds.build;
+    const p = await save(prJob, "deps-pr", Buffer.from("pr-bytes"));
+    eq(p.scope, `refs/pull/${pr.number}/head`, "a pull request's scope is its own");
+    eq(await lookup(prJob, ["deps-main"]), { id: m.cacheId, key: "deps-main", scope: "refs/heads/main", size: 10, exact: true }, "the pull request reads its base (the default branch)");
+    eq(await download(prJob, m.cacheId), "main-bytes", "and downloads it");
+    // The same key from the pull request lands in its own scope; main still gets main's.
+    const poison = await save(prJob, "deps-main", Buffer.from("poison"));
+    eq(poison.scope, `refs/pull/${pr.number}/head`, "no write to main's scope");
+    eq((await lookup(main, ["deps-main"])).id, m.cacheId, "main reads main's entry");
+    eq(await lookup(main, ["none", "deps-pr"]), null, "main never reads a pull request's entry");
+    await download(main, p.cacheId, 404);
+
+    // Uploads stay inside their reservation; an upload id is its entry's alone.
+    const small = await internal("POST", `${C}/${main}`, { key: "small", version: V, size: 5 }, { status: 201 });
+    await part(main, small, 2, "x", 413);
+    await part(main, { ...small, uploadId: m.uploadId }, 1, "x", 403);
+    await internal("POST", `${C}/${main}/${small.cacheId}/abort`, { uploadId: small.uploadId }, { status: 200 });
+    const short = await internal("POST", `${C}/${main}`, { key: "short", version: V, size: 5 }, { status: 201 });
+    const sp = await part(main, short, 1, "123");
+    await internal("POST", `${C}/${main}/${short.cacheId}/complete`, { uploadId: short.uploadId, parts: [sp] }, { status: 400 });
+
+    // The cap, per repository: checked at reservation, evicting the least recently used.
+    await api("PATCH", "/actions/cache/usage-policy", alice, { repo_cache_size_limit_in_bytes: 30 }, 403);
+    await ok("PATCH", `${V3}/actions/cache/usage-policy`, { body: { repo_cache_size_limit_in_bytes: 30 } });
+    eq((await api("GET", "/actions/cache/usage-policy", rita, undefined, 200)).json.repo_cache_size_limit_in_bytes, 30, "policy");
+    await save(main, "too-big", Buffer.alloc(31), 413);
+    eq((await api("GET", "/actions/cache/usage", rita, undefined, 200)).json.active_caches_size_in_bytes, 24, "usage: 10 + 8 + 6");
+    await lookup(prJob, ["deps-pr"]); // deps-pr is now newer than poison (and main's, read above)
+    const big = await save(main, "big", Buffer.alloc(20));
+    const left = (await api("GET", "/actions/caches?sort=created_at&direction=asc", rita, undefined, 200)).json;
+    eq(left.actions_caches.map((c) => c.key), ["deps-pr", "big"], "the least recently used were evicted");
+    eq(left.actions_caches[1], { id: big.cacheId, ref: "refs/heads/main", key: "big", version: V, size_in_bytes: 20, created_at: left.actions_caches[1].created_at, last_accessed_at: left.actions_caches[1].last_accessed_at }, "GitHub's shape");
+    await ok("PATCH", `${V3}/actions/cache/usage-policy`, { body: { repo_cache_size_limit_in_gb: 10 } });
+
+    // The caches API: readers list, writers delete, outsiders see nothing.
+    eq((await api("GET", `/actions/caches?ref=refs/pull/${pr.number}/head&key=deps`, rita, undefined, 200)).json.total_count, 1, "filter by ref and key prefix");
+    await api("GET", "/actions/caches", olga, undefined, 404);
+    await api("DELETE", `/actions/caches/${big.cacheId}`, rita, undefined, 403);
+    await api("DELETE", `/actions/caches/${big.cacheId}`, alice, undefined, 204);
+    await api("DELETE", `/actions/caches/${big.cacheId}`, alice, undefined, 404);
+    eq((await api("DELETE", `/actions/caches?key=deps-pr&ref=refs/pull/${pr.number}/head`, alice, undefined, 200)).json.total_count, 1, "delete by key and ref");
+    eq((await api("GET", "/actions/caches", rita, undefined, 200)).json.total_count, 0, "none left");
+    await download(prJob, p.cacheId, 404);
   });
 
   await check("ci: subrequests at the worst cases: a 256-job run, a 1 MiB live part, 50 artifacts, cancel and re-run of every job, the Actions pages", async () => {
