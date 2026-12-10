@@ -102,6 +102,31 @@ describe("queues", () => {
     expect(out.map((d) => [d.login, d.reason])).toEqual([["trig", "ci_activity"], ["other", "author"]]);
   });
 
+  it("notify waits (retries) while the index hasn't applied a repository's earlier events, then delivers", async () => {
+    const out: string[] = [];
+    let applied = 0;
+    const e = {
+      INDEX: { idFromName: () => "i", get: () => ({ readersOf: async (xs: { repo: string; logins: string[]; seq?: number }[]) => {
+        const r: Record<string, unknown> = {};
+        for (const x of xs) if (x.seq !== undefined && applied < x.seq - 1) ((r.behind ??= []) as string[]).push(x.repo); else r[x.repo] = applied ? x.logins : [];
+        return r;
+      } }) },
+      NOTIFY_DELIVER: { sendBatch: async (xs: { body: { login: string } }[]) => void out.push(...xs.map((x) => x.body.login)) },
+    } as unknown as Env;
+    const ev = {
+      seq: 3, id: "w:3", repo: { id: 1, full_name: "acceptance/w", visibility: "private" }, type: "issue_comment", action: "created",
+      actor: { id: 0, login: "a", type: "User" }, at: new Date().toISOString(), payload: {},
+      notify: { subject: { type: "Issue", number: 1, title: "t", url: "/x" }, participants: [{ login: "author", reason: "author" }] },
+    } as unknown as QueueBody;
+    const m = fakeMessage(ev, 1);
+    await notifyConsumer(fakeBatch("githost-notify", [m]) as unknown as MessageBatch<QueueBody>, e);
+    expect([m.retried, out]).toEqual([{ delaySeconds: 1 }, []]);
+    applied = 2;
+    const again = fakeMessage(ev, 2);
+    await notifyConsumer(fakeBatch("githost-notify", [again]) as unknown as MessageBatch<QueueBody>, e);
+    expect([again.retried, out]).toEqual([null, ["author"]]);
+  });
+
   it("org events (repo null) go to the index only", async () => {
     const sent: Record<string, unknown[]> = {};
     const q = (name: string) => ({ sendBatch: async (xs: { body: unknown }[]) => void (sent[name] = [...(sent[name] ?? []), ...xs.map((x) => x.body)]) });
