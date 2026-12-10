@@ -11,6 +11,7 @@ import type { Env } from "../env";
 import { repoStub } from "../env";
 import { liveKey, logKey } from "./names";
 import { cancelRun, dispatch, RunnerUnavailable } from "./runner";
+import { type ZipEntry, zipStream } from "./zip";
 import { CHECK_CONCLUSIONS, type CiError, type Dispatch, isErr, MAX_SECRET_BYTES, STATUS_STATES } from "./store";
 
 export type CiAction = "checks:read" | "checks:write" | "actions:read" | "actions:write";
@@ -33,6 +34,8 @@ export interface Route {
 
 /** Live log parts read per request (one R2 get each). */
 export const LIVE_PAGE = 6;
+/** Jobs a run's log archive may hold (one R2 get each). */
+export const LOG_ZIP_JOBS = 8;
 const PER_PAGE = 30;
 const MAX_PER_PAGE = 100;
 /** Deepest offset a page may start at: lists are pages, not exports. */
@@ -236,6 +239,34 @@ async function workflowDispatch(c: CiCtx): Promise<Response> {
   return new Response(null, { status: 204 });
 }
 
+/**
+ * A run's logs as a ZIP, one `<n>_<job>.txt` per job of the latest attempt: GitHub's
+ * `actions/runs/{id}/logs` (GitHub redirects to the archive; we stream it). Bounded: one DO
+ * call and one R2 get per job, so runs with more than LOG_ZIP_JOBS jobs are refused (422) and
+ * their logs are read per job. Jobs without a whole log yet are left out.
+ */
+async function runLogs(c: CiCtx): Promise<Response> {
+  const id = idParam(c, "run_id");
+  const r = await op<{ run_number: number; attempt: number; jobs: { id: number; name: string; log_job: number; stored: boolean }[] }>(c, "runLogs", {
+    id,
+    max: LOG_ZIP_JOBS,
+  });
+  const jobs = r.jobs.filter((j) => j.stored);
+  if (!jobs.length) fail(404, "no job of this run has a complete log yet; read live logs at actions/jobs/{id}/logs/live");
+  const objs = await Promise.all(jobs.map((j) => c.env.PACKS.get(logKey(full(c), j.log_job))));
+  const entries: ZipEntry[] = [];
+  jobs.forEach((j, i) => {
+    const o = objs[i];
+    if (o) entries.push({ name: `${i + 1}_${j.name.replace(/[\\/:*?"<>|\x00-\x1f]/g, "_")}.txt`, size: o.size, body: o.body });
+  });
+  return new Response(zipStream(entries), {
+    headers: {
+      "content-type": "application/zip",
+      "content-disposition": `attachment; filename="logs_${id}_${r.attempt}.zip"`,
+    },
+  });
+}
+
 // ---- secrets (values go in, never out) ----
 
 function secretName(c: CiCtx): string {
@@ -248,11 +279,19 @@ function secretName(c: CiCtx): string {
 async function putSecret(c: CiCtx): Promise<Response> {
   const name = secretName(c);
   const v = await body(c);
-  if (v.encrypted_value !== undefined)
-    fail(422, "encrypted_value (libsodium sealed boxes) is not supported yet; send the plain value as `value` over HTTPS");
-  const value = typeof v.value === "string" ? v.value : fail(422, "value is required (a string)");
-  if (new TextEncoder().encode(value).length > MAX_SECRET_BYTES) fail(422, `a secret is at most ${MAX_SECRET_BYTES} bytes`);
-  const r = await op<{ created: boolean }>(c, "putSecret", { name, value });
+  let args: Record<string, unknown>;
+  if (v.encrypted_value !== undefined) {
+    // GitHub's way (`gh secret set`): sealed to actions/secrets/public-key; opened in the DO.
+    if (typeof v.encrypted_value !== "string" || typeof v.key_id !== "string") fail(422, "encrypted_value and key_id must be strings");
+    if ((v.encrypted_value as string).length > (MAX_SECRET_BYTES * 4) / 3 + 128) fail(422, `a secret is at most ${MAX_SECRET_BYTES} bytes`);
+    args = { name, encrypted: v.encrypted_value, keyId: v.key_id };
+  } else {
+    // Ours: the plain value, over HTTPS.
+    const value = typeof v.value === "string" ? v.value : fail(422, "send encrypted_value and key_id, or value (a string)");
+    if (new TextEncoder().encode(value).length > MAX_SECRET_BYTES) fail(422, `a secret is at most ${MAX_SECRET_BYTES} bytes`);
+    args = { name, value };
+  }
+  const r = await op<{ created: boolean }>(c, "putSecret", args);
   return r.created ? jsonRes({}, 201) : new Response(null, { status: 204 });
 }
 
@@ -345,6 +384,7 @@ const table: Route[] = [
   { method: "POST", pattern: `${R}/actions/runs/:run_id/rerun`, action: "actions:write", handler: (c) => rerun(c, false) },
   { method: "POST", pattern: `${R}/actions/runs/:run_id/rerun-failed-jobs`, action: "actions:write", handler: (c) => rerun(c, true) },
   { method: "POST", pattern: `${R}/actions/runs/:run_id/cancel`, action: "actions:write", handler: cancel },
+  { method: "GET", pattern: `${R}/actions/runs/:run_id/logs`, action: "actions:read", handler: runLogs },
   { method: "GET", pattern: `${R}/actions/jobs/:job_id`, action: "actions:read", handler: one("getJob", (c) => ({ id: idParam(c, "job_id") })) },
   { method: "GET", pattern: `${R}/actions/jobs/:job_id/logs`, action: "actions:read", handler: jobLogs },
   { method: "GET", pattern: `${R}/actions/jobs/:job_id/logs/live`, action: "actions:read", handler: jobLogsLive },
@@ -354,6 +394,7 @@ const table: Route[] = [
   { method: "POST", pattern: `${R}/actions/workflows/:workflow_id/dispatches`, action: "actions:write", handler: workflowDispatch },
   // Secrets: names and dates only, ever.
   { method: "GET", pattern: `${R}/actions/secrets`, action: "actions:write", handler: list("listSecrets") },
+  { method: "GET", pattern: `${R}/actions/secrets/public-key`, action: "actions:write", handler: one("publicKey", () => ({})) },
   { method: "GET", pattern: `${R}/actions/secrets/:secret_name`, action: "actions:write", handler: one("getSecret", (c) => ({ name: secretName(c) })) },
   { method: "PUT", pattern: `${R}/actions/secrets/:secret_name`, action: "actions:write", handler: putSecret },
   {

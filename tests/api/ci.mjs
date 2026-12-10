@@ -2,9 +2,24 @@
 // runner (fake-runner.mjs) receives dispatches; these checks then play the runner's side of the
 // contract through /internal/ci/* with the secret it learned.
 import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { createRequire } from "node:module";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+// crypto_box_seal, as `gh secret set` does it, from the gateway's own dependencies.
+const gw = join(dirname(fileURLToPath(import.meta.url)), "../../apps/gateway");
+const nacl = createRequire(join(gw, "package.json"))("tweetnacl");
+async function seal(text, keyB64) {
+  const { blake2b } = await import(pathToFileURL(join(gw, "node_modules/@noble/hashes/blake2.js")).href);
+  const pk = Buffer.from(keyB64, "base64");
+  const e = nacl.box.keyPair();
+  const nonce = blake2b(Buffer.concat([e.publicKey, pk]), { dkLen: 24 });
+  const box = nacl.box(new TextEncoder().encode(text), nonce, pk, e.secretKey);
+  return Buffer.concat([e.publicKey, box]).toString("base64");
+}
 
 const SECRET_VALUE = "s3cr3t-value-that-must-never-come-back";
+const SEALED_VALUE = "sealed-s3cr3t-also-never-comes-back";
 
 export async function ciChecks(t) {
   const { BASE, call, ok, check, expect, eq, git, sh, remote, basic, bearer, tmp, mk, runner, R: stamp } = t;
@@ -65,11 +80,20 @@ export async function ciChecks(t) {
     await api("PUT", "/actions/secrets/deploy_token", alice, { value: SECRET_VALUE }, 201);
     await api("PUT", "/actions/secrets/DEPLOY_TOKEN", alice, { value: SECRET_VALUE }, 204);
     await api("PUT", "/actions/secrets/GITHUB_X", alice, { value: "x" }, 422);
-    await api("PUT", "/actions/secrets/OTHER", alice, { encrypted_value: "abc", key_id: "1" }, 422);
+    // GitHub's way: seal to the repository's public key (what `gh secret set` does).
+    await api("GET", "/actions/secrets/public-key", rita, undefined, 403);
+    const pk = (await api("GET", "/actions/secrets/public-key", alice, undefined, 200)).json;
+    expect(typeof pk.key_id === "string" && Buffer.from(pk.key, "base64").length === 32, `public key ${JSON.stringify(pk)}`);
+    eq((await api("GET", "/actions/secrets/public-key", alice, undefined, 200)).json, pk, "stable key");
+    await api("PUT", "/actions/secrets/SEALED", alice, { encrypted_value: await seal(SEALED_VALUE, pk.key), key_id: pk.key_id }, 201);
+    await api("PUT", "/actions/secrets/OTHER", alice, { encrypted_value: await seal("x", pk.key), key_id: "1" }, 422);
+    await api("PUT", "/actions/secrets/OTHER", alice, { encrypted_value: "abc", key_id: pk.key_id }, 422);
+    const other = Buffer.from(nacl.box.keyPair().publicKey).toString("base64");
+    await api("PUT", "/actions/secrets/OTHER", alice, { encrypted_value: await seal("x", other), key_id: pk.key_id }, 422);
     const l = await api("GET", "/actions/secrets", alice, undefined, 200);
-    eq(l.json.total_count, 1, "secrets");
+    eq(l.json.total_count, 2, "secrets");
     eq(Object.keys(l.json.secrets[0]).sort(), ["created_at", "name", "updated_at"], "secret fields");
-    eq(l.json.secrets[0].name, "DEPLOY_TOKEN", "name");
+    eq(l.json.secrets.map((x) => x.name), ["DEPLOY_TOKEN", "SEALED"], "names");
     eq((await api("GET", "/actions/secrets/DEPLOY_TOKEN", alice, undefined, 200)).json.name, "DEPLOY_TOKEN", "one");
     await api("PUT", "/actions/secrets/GONE", alice, { value: "x" }, 201);
     await api("DELETE", "/actions/secrets/GONE", alice, undefined, 204);
@@ -91,7 +115,7 @@ export async function ciChecks(t) {
       dispatchId: d1.dispatchId, repo: d1.repo, workflowPath: ".github/workflows/ci.yml", workflowName: "CI", sha: c1, ref: d1.ref,
       event: d1.event, actor: d1.actor, jobs: [{ key: "build", name: "build", needs: [] }, { key: "test", name: "test", needs: ["build"] }],
     }, { status: 201 });
-    eq([reg.runNumber, reg.attempt, reg.cancelled, reg.secrets], [1, 1, false, { DEPLOY_TOKEN: SECRET_VALUE }], "registration");
+    eq([reg.runNumber, reg.attempt, reg.cancelled, reg.secrets], [1, 1, false, { DEPLOY_TOKEN: SECRET_VALUE, SEALED: SEALED_VALUE }], "registration");
     expect(reg.jobIds.build && reg.jobIds.test, "job ids");
     const runs = await api("GET", "/actions/runs", rita, undefined, 200);
     eq(runs.json.total_count, 1, "one run");
@@ -143,6 +167,18 @@ export async function ciChecks(t) {
     const suites = (await api("GET", `/commits/${c1}/check-suites`, rita, undefined, 200)).json;
     eq(suites.check_suites.map((s) => [s.status, s.conclusion, s.workflow_run_id, s.latest_check_runs_count]), [["completed", "failure", reg.runId, 2]], "suite");
     eq((await api("GET", `/check-runs/${b}`, rita, undefined, 200)).json.check_suite.id, run.check_suite_id, "check run's suite");
+  });
+
+  await check("ci: a run's logs as a ZIP (jobs with a whole log)", async () => {
+    const res = await fetch(`${BASE}${V3}/actions/runs/${reg.runId}/logs`, { headers: { authorization: bearer(rita) } });
+    expect(res.status === 200 && res.headers.get("content-type") === "application/zip", `zip ${res.status}`);
+    expect(Number(res.headers.get("x-githost-subrequests")) <= BUDGET_API, "zip subrequests");
+    const file = join(tmp, "run-logs.zip");
+    writeFileSync(file, Buffer.from(await res.arrayBuffer()));
+    const list = await sh("unzip", ["-Z1", file]);
+    eq(list.stdout.trim().split("\n"), ["1_build.txt"], "entries (test has no whole log)");
+    eq((await sh("unzip", ["-p", file, "1_build.txt"])).stdout, "line one\nline two\ndone\n", "entry");
+    eq((await sh("unzip", ["-tq", file])).code, 0, "CRCs check");
   });
 
   await check("ci: commit statuses, latest per context, combined", async () => {
@@ -239,6 +275,6 @@ export async function ciChecks(t) {
     const types = new Set(ev.map((e) => `${e.type}.${e.action}`));
     for (const k of ["workflow_run.requested", "workflow_run.completed", "workflow_job.queued", "workflow_job.completed", "check_run.created", "check_suite.completed", "status.null"])
       expect(types.has(k), `event ${k}`);
-    for (const text of seen) expect(!text.includes(SECRET_VALUE), "a response carried a secret value");
+    for (const text of seen) expect(!text.includes(SECRET_VALUE) && !text.includes(SEALED_VALUE), "a response carried a secret value");
   });
 }

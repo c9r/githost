@@ -11,6 +11,7 @@
 
 import type { Env } from "../env";
 import { emit } from "./events";
+import { b64, newKeyPair, sealOpen, unb64 } from "./sealed";
 import { type Base, type CheckRow, type RunRow, type StatusRow, type SuiteRow, type WorkflowRow, baseFor, checkRun, checkSuite, job, run, status as statusShape, workflow } from "./shape";
 
 /** A run whose runner sends nothing for this long is failed by the watchdog (alarm). */
@@ -218,6 +219,23 @@ export class CiStore {
   getJob(id: number) {
     const j = this.checkRow(id);
     return j && j.kind === "job" ? job(this.b, j) : err(404, "job not found");
+  }
+
+  /** The current attempt's jobs and where their whole logs are, for the run's log archive. */
+  runLogs(runId: number, max: number) {
+    const r = this.runRow(runId);
+    if (!r) return err(404, "workflow run not found");
+    const jobs = this.jobsOf(runId, r.attempt);
+    if (jobs.length > max)
+      return err(422, `this run has ${jobs.length} jobs; the archive holds at most ${max}: read each job's log at actions/jobs/{id}/logs`);
+    return {
+      run_number: r.run_number,
+      attempt: r.attempt,
+      jobs: jobs.map((j) => {
+        const src = j.log_job ? this.checkRow(j.log_job) : j;
+        return { id: j.id, name: j.name, log_job: j.log_job ?? j.id, stored: src?.log_stored === 1 };
+      }),
+    };
   }
 
   /** Where a job's log is: the job whose R2 keys hold it (re-runs copy jobs), parts, whole. */
@@ -521,8 +539,38 @@ export class CiStore {
     const s = this.sql.exec<{ name: string; created_at: number; updated_at: number }>("SELECT name, created_at, updated_at FROM ci_secrets WHERE name = ?", name).toArray()[0];
     return s ? secretShape(s) : err(404, "secret not found");
   }
+  /** The repository's sealed-box key (GitHub's `actions/secrets/public-key`), made on first use. */
+  publicKey(): { key_id: string; key: string } {
+    let id = this.meta("secrets_key_id");
+    if (!id) {
+      const kp = newKeyPair();
+      id = String(crypto.getRandomValues(new Uint32Array(2)).reduce((a, x) => a * 2 ** 32 + x, 0) % 1e16).padStart(16, "1");
+      this.tx(() => {
+        this.setMeta("secrets_pk", b64(kp.publicKey));
+        this.setMeta("secrets_sk", b64(kp.secretKey));
+        this.setMeta("secrets_key_id", id!);
+      });
+    }
+    return { key_id: id, key: this.meta("secrets_pk")! };
+  }
+
+  /** Open a value sealed to this repository's public key; a CiError if it wasn't. */
+  openSealed(encrypted: string, keyId: string): string | CiError {
+    const id = this.meta("secrets_key_id");
+    if (!id || keyId !== id) return err(422, "key_id is not this repository's current public key; fetch actions/secrets/public-key");
+    const c = unb64(encrypted);
+    const m = c && sealOpen(c, unb64(this.meta("secrets_pk")!)!, unb64(this.meta("secrets_sk")!)!);
+    if (!m) return err(422, "encrypted_value is not a sealed box for this repository's public key");
+    try {
+      return new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(m);
+    } catch {
+      return err(422, "the decrypted secret is not UTF-8");
+    }
+  }
+
   putSecret(name: string, value: string) {
     const now = Date.now();
+    if (new TextEncoder().encode(value).length > MAX_SECRET_BYTES) return err(422, `a secret is at most ${MAX_SECRET_BYTES} bytes`);
     return this.tx(() => {
       const had = this.sql.exec("SELECT 1 FROM ci_secrets WHERE name = ?", name).toArray().length > 0;
       if (!had && this.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM ci_secrets").one().n >= MAX_SECRETS) return err(422, `at most ${MAX_SECRETS} secrets per repository`);
@@ -899,8 +947,14 @@ export async function ciOp(storage: DurableObjectStorage, env: Env, op: string, 
       return s.listSecrets(...lim());
     case "getSecret":
       return s.getSecret(String(args.name));
-    case "putSecret":
-      return s.putSecret(String(args.name), String(args.value));
+    case "publicKey":
+      return s.publicKey();
+    case "putSecret": {
+      const v = typeof args.encrypted === "string" ? s.openSealed(args.encrypted, String(args.keyId ?? "")) : String(args.value);
+      return isErr(v) ? v : s.putSecret(String(args.name), v);
+    }
+    case "runLogs":
+      return s.runLogs(n("id"), n("max"));
     case "deleteSecret":
       return s.deleteSecret(String(args.name));
     case "createStatus":
