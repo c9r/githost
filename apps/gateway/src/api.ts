@@ -1,4 +1,5 @@
 import { engineFetch } from "./budget";
+import { type Association, association } from "./auth/can";
 import { CODE_AREAS, codeApi } from "./code/routes";
 import { codeEngine } from "./code/engine";
 import { teamsOf } from "./pulls/owners";
@@ -203,11 +204,11 @@ export async function propose(
   env: Env,
   repo: RepoRef,
   who: { name: string; kind: Kind },
-  r: { target: string; topic: string; head: string; title: string | null; description: string | null; reason: "push" | "api" },
+  r: { target: string; topic: string; head: string; title: string | null; description: string | null; reason: "push" | "api"; association: Association },
 ) {
   const c = { env, repo: repo.handle, key: repo.key, ref: repo, stub: repoStub(env, repo.full) } as Ctx;
   const title = r.title ?? (await commitSubject(c, r.head)) ?? `Review for ${r.target.replace(/^refs\/heads\//, "")}`;
-  return c.stub.propose({ repo: repo.handle, ...who }, { target: r.target, topic: r.topic, head: r.head, title, description: r.description, reason: r.reason });
+  return c.stub.propose({ repo: repo.handle, ...who }, { target: r.target, topic: r.topic, head: r.head, title, description: r.description, reason: r.reason, association: r.association });
 }
 
 /** A pack the engine made (a merge) and already stored in R2 under `key`. */
@@ -240,6 +241,7 @@ function collabCtx(req: Request, c: Ctx, url: URL): Omit<CollabCtx, "params"> {
     decide: (action: Action, ref?: string) => c.auth.can(action, ref),
     teams: teamsOf(c.auth.subject, c.ref.owner),
     isProtected: (ref: string) => matchesAny(ref, c.auth.policy?.protected ?? []),
+    association: () => association(c.auth.subject, c.auth.policy),
     collaborators: () =>
       (collab ??= c.stub.accessInfo().then((i) => {
         // The repository's direct collaborators (bounded: accessInfo lists at most 500).
@@ -394,6 +396,7 @@ async function repoRoutes(req: Request, env: Env, url: URL, name: string, rest: 
         title: optStr(v.title, "title", 1000),
         description: optStr(v.description, "description"),
         reason: "api",
+        association: association(c.auth.subject, c.auth.policy),
       });
       return json(reviewOut(review), 201);
     }
