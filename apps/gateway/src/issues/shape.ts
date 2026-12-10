@@ -1,4 +1,5 @@
 // GitHub v3 JSON for issues, comments, labels, milestones, reactions and issue events.
+import { repoHtmlUrl } from "../accounts/names";
 import { type CollabCtx, iso, user } from "./http";
 import type { Kind } from "../registry";
 import type { CommentData, IssueData, IssueEventRow, LabelRow, MilestoneRow, ReactionCounts, ReactionRow } from "./store";
@@ -137,14 +138,14 @@ type CrossSource = { type: string; number: number; title: string; pull: boolean;
 function crossSource(c: C, s: CrossSource) {
   const enc = s.repo.split("/").map(encodeURIComponent).join("/");
   const api = `${c.origin}/api/v3/repos/${enc}`;
-  const handle = s.repo.toLowerCase().startsWith("acceptance/") ? s.repo.slice("acceptance/".length) : s.repo;
+  const [owner, name] = s.repo.split("/");
   return {
     type: "issue",
     issue: {
       number: s.number,
       title: s.title,
       url: `${api}/issues/${s.number}`,
-      html_url: `${c.origin}/r/${encodeURIComponent(handle)}/${s.pull ? "pull" : "issues"}/${s.number}`,
+      html_url: `${repoHtmlUrl(c.origin, { owner, name })}/${s.pull ? "pull" : "issues"}/${s.number}`,
       repository: { full_name: s.repo, url: api },
       ...(s.pull ? { pull_request: { url: `${api}/pulls/${s.number}` } } : {}),
     },
