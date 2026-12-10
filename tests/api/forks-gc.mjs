@@ -261,6 +261,9 @@ async function main() {
       await internal("POST", `/internal/ci/jobs/${full}/${ja}`, { status: "completed", conclusion: "success", completedAt: now, steps: [] });
 
       const r2 = async (prefix) => (await ok("GET", `/api/dev/r2?prefix=${encodeURIComponent(prefix)}`)).keys;
+      // Administrators only, a prefix required, keys only.
+      eq((await fetch(`${BASE}/api/dev/r2?prefix=ci/`, { headers: { authorization: auth } })).status, 401, "R2 listing as a user");
+      eq((await fetch(`${BASE}/api/dev/r2`, { headers: { authorization: `Bearer ${TOKEN}` } })).status, 400, "R2 listing without a prefix");
       const stored = await r2(`ci/${key}/`);
       eq(stored.sort(), [`ci/${key}/artifacts/${c.artifactId}.zip`, `ci/${key}/logs/${ja}`, `ci/${key}/summaries/${ja}`].sort(), "CI objects under the storage key");
       eq(await r2(`ci/live/${key}/`), [`ci/live/${key}/${jb}/0`], "the running job's live part");
