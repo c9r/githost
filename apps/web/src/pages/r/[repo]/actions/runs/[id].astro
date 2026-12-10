@@ -6,6 +6,7 @@
 import Box from "../../../../../components/Box.astro";
 import Button from "../../../../../components/Button.astro";
 import Flash from "../../../../../components/Flash.astro";
+import Icon from "../../../../../components/Icon.astro";
 import Oid from "../../../../../components/Oid.astro";
 import PageHeader from "../../../../../components/PageHeader.astro";
 import Ref from "../../../../../components/Ref.astro";
@@ -71,6 +72,8 @@ function stage(j: CiJob, seen = new Set<number>()): number {
 const stages: CiJob[][] = [];
 for (const j of jobs) (stages[stage(j)] ??= []).push(j);
 const started = ms(run.run_started_at);
+const fullName = ciApiPath(name).slice("/api/v3/repos/".length);
+const apiUrl = `${Astro.url.origin}${ciApiPath(name)}/actions/runs/${run.id}`;
 ---
 <Layout title={`${run.name} #${run.run_number} · Actions · ${name}`} repo={{ name, tab: "actions" }}>
   <div class="stack-lg">
@@ -101,6 +104,13 @@ const started = ms(run.run_started_at);
         <dt>Commit</dt><dd><Oid oid={run.head_sha} href={commitPath(name, run.head_sha)} /></dd>
         <dt>{live ? "Running for" : "Took"}</dt><dd>{span(run.run_started_at, live ? null : run.updated_at) || "not started"}</dd>
         <dt>Attempt</dt><dd>{attempt ?? run.run_attempt}{run.run_attempt > 1 && <span class="muted"> of {run.run_attempt}: {Array.from({ length: run.run_attempt }, (_, i) => i + 1).map((n, i) => <>{i > 0 && ", "}{n === (attempt ?? run.run_attempt) ? <span aria-current="page">#{n}</span> : <a href={n === run.run_attempt ? here : runPath(name, id, n)}>#{n}</a>}</>)}</span>}</dd>
+        <dt>For agents</dt>
+        <dd class="stack-sm agent-ids" data-copy-scope>
+          <span class="input-group"><label for="run-id" class="small muted id-label">Run ID</label><input id="run-id" class="input mono" type="text" readonly value={String(run.id)} size={String(run.id).length + 2} /><button type="button" class="btn btn-sm" data-copy="run-id" hidden><Icon name="copy" /><span class="sr-only">Copy the run ID</span></button></span>
+          <span class="input-group"><label for="run-api" class="small muted id-label">API</label><input id="run-api" class="input mono run-api" type="text" readonly value={apiUrl} /><button type="button" class="btn btn-sm" data-copy="run-api" hidden><Icon name="copy" /><span class="sr-only">Copy the run's API URL</span></button></span>
+          <span class="small muted">As <code>gh run view {run.id} -R {fullName}</code> takes it, or GET the URL with a token.</span>
+          <span class="sr-only" role="status"><span class="copy-status"></span></span>
+        </dd>
         {!live && <><dt>Logs</dt><dd><a href={`${ciApiPath(name)}/actions/runs/${run.id}/logs`} download>Download all logs (ZIP)</a></dd></>}
       </dl>
       {run.waiting_for_runner && (
@@ -145,14 +155,38 @@ const started = ms(run.run_started_at);
     padding: 0;
     display: grid;
     grid-auto-flow: column;
-    grid-auto-columns: minmax(12rem, 16rem);
-    gap: var(--space-5);
+    grid-auto-columns: minmax(12rem, 1fr);
+    gap: var(--space-6);
     overflow-x: auto;
     padding-bottom: var(--space-2);
   }
-  @media (max-width: 47.99rem) {
-    .stages { grid-auto-flow: row; grid-auto-columns: auto; }
+  /* A quiet connector from one stage to the next: a line with an arrowhead in the gap. */
+  .stage { position: relative; }
+  .stage + .stage::before {
+    content: "";
+    position: absolute;
+    top: calc(var(--space-2) + 1.25rem + 1.3rem);
+    left: calc(-1 * var(--space-6) + var(--space-1));
+    width: calc(var(--space-6) - var(--space-2));
+    border-top: 1px solid var(--border-default);
   }
+  .stage + .stage::after {
+    content: "";
+    position: absolute;
+    top: calc(var(--space-2) + 1.25rem + 1.3rem - 3.5px);
+    left: calc(-1 * var(--space-1) - 4px);
+    border: 4px solid transparent;
+    border-left: 6px solid var(--border-default);
+  }
+  @media (max-width: 47.99rem) {
+    .stages { grid-auto-flow: row; grid-auto-columns: auto; gap: var(--space-5); }
+    .stage + .stage::before { top: calc(-1 * var(--space-5) + var(--space-1)); left: var(--space-4); width: 0; height: calc(var(--space-5) - var(--space-2)); border-top: 0; border-left: 1px solid var(--border-default); }
+    .stage + .stage::after { top: calc(-1 * var(--space-1) - 4px); left: calc(var(--space-4) - 3.5px); border: 4px solid transparent; border-top: 6px solid var(--border-default); }
+  }
+  .agent-ids .input-group { display: flex; align-items: center; gap: var(--space-2); max-width: 40rem; }
+  .id-label { min-width: 3.5rem; }
+  .run-api { flex: 1 1 auto; min-width: 0; }
+  .agent-ids #run-id { flex: 0 0 auto; width: auto; }
   .stage-title { margin: 0 0 var(--space-2); font-weight: var(--fw-semibold); }
   .stage-jobs { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); }
   .job-card {
