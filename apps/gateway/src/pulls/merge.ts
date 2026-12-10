@@ -1,7 +1,8 @@
 // Merging a pull request: the one path the merge route (PUT …/pulls/:n/merge) and auto-merge
-// (pulls/consumer.ts) share, so they can't drift. Fixed subrequests: Repo DO state 1, gate 1,
-// engine mergeability ≤1 (strict and not yet known, or code owners pending), Repo DO noteCheck ≤1
-// and gate ≤1 after it, engine merge 1, Repo DO addPack ≤1, Repo DO merge 1, which evaluates the gate again inside the transaction that moves the base (≤8).
+// (pulls/consumer.ts) share, so they can't drift. Fixed subrequests: Repo DO prepareMerge 1 (tip,
+// packs, gate), and only when strict checks or code owners aren't known for this head and tip an
+// engine dry run 1 and prepareMerge again 1; then the engine's merge 1, Repo DO addPack ≤1, and
+// Repo DO merge 1, which evaluates the gate again in the transaction that moves the base. ≤6.
 import { engineFetch } from "../budget";
 import type { Env } from "../env";
 import type { repoStub } from "../env";
@@ -40,22 +41,23 @@ async function engine<T>(env: Env, key: string, action: string, payload: Record<
 /** Merge `m.pull` as `actor` (who must already be allowed `pulls:merge` on its base). */
 export async function mergePullNow(env: Env, stub: Stub, key: string, actor: Actor, who: Who, m: MergeInput): Promise<MergeOutcome> {
   const p = m.pull;
-  const s = await stub.state();
-  const tip = s.refs.find((r) => r.name === p.target)?.oid ?? null;
-  let g = await stub.gate(p.id, who);
+  let pre = await stub.prepareMerge(p.id, who, p.head);
+  if (!pre) return { ok: false, status: 409, message: "Head branch was modified. Review and try the merge again." };
   let methods: Methods | null = null;
-  // Code owners not yet known for this head and tip (nobody has opened the pull request since):
-  // the same dry run computes them; they're noted (and requested) before the gate looks again.
-  const ownersPending = !!g?.blockers.some((b) => b.rule === "require_code_owner_reviews" && b.reason === "code owners pending");
-  if (((g?.strict && !g.checked) || ownersPending) && tip) {
-    const r = await engine<Methods & { owners?: Owners }>(env, key, "mergeability", { packs: s.packs, ours: tip, theirs: p.head, owners: ownersPending });
+  if (pre.needEngine && pre.tip) {
+    // Strict checks or code owners not yet known for this head and tip: one dry run for both,
+    // then the Repo DO notes the owners and evaluates the gate again.
+    const tip = pre.tip;
+    const r = await engine<Methods & { owners?: Owners }>(env, key, "mergeability", { packs: pre.packs, ours: tip, theirs: p.head, owners: pre.needEngine.owners });
     if (!r.ok) return r;
     const { owners, ...rest } = r.v;
     methods = rest;
-    if (owners) await stub.noteCheck(p.id, { head: p.head, tip, mergeable: "unknown", conflicts: null, size: null, owners });
-    g = await stub.gate(p.id, who, methods);
+    pre = await stub.prepareMerge(p.id, who, p.head, { tip, methods, owners: owners ?? null });
+    if (!pre) return { ok: false, status: 409, message: "Head branch was modified. Review and try the merge again." };
   }
-  if (g?.blockers.length) return { ok: false, status: 405, message: "protected branch", blockers: g.blockers };
+  if (pre.gate.blockers.length) return { ok: false, status: 405, message: "protected branch", blockers: pre.gate.blockers };
+  const s = pre;
+  const tip = pre.tip;
   let merged: string;
   let done: MergeMethod;
   if (!tip) {

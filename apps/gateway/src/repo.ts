@@ -1134,6 +1134,33 @@ export class Repo extends DurableObject<Env> {
     return gate(this.sql, n, who, tip === ZERO_ID ? null : tip, methods);
   }
 
+  /**
+   * Everything a merge needs before the engine's merge, in one call (pulls/merge.ts): the base
+   * tip, the packs, and the gate for `who`. `checked` comes from the engine's dry run when the
+   * first call said `needEngine` (strict checks not known for this head and tip, or code owners
+   * pending): its code owners are noted (and requested) first, then the gate looks again. A
+   * blocked pull request's auto-merge is no longer due, so a later change may queue it again.
+   */
+  async prepareMerge(
+    n: number,
+    who: Who,
+    head: string,
+    checked: { tip: string; methods: Methods; owners: Owners | null } | null = null,
+  ): Promise<{ tip: string | null; packs: string[]; gate: Gate; needEngine: { owners: boolean } | null } | null> {
+    const t = this.sql.exec<{ target: string; head: string }>("SELECT target, head FROM reviews WHERE id = ?", n).toArray()[0];
+    if (!t || t.head !== head) return null;
+    const cur = this.cur(t.target);
+    const tip = cur === ZERO_ID ? null : cur;
+    if (checked?.owners && checked.tip === tip) await this.noteCheck(n, { head, tip: checked.tip, mergeable: "unknown", conflicts: null, size: null, owners: checked.owners });
+    const g = gate(this.sql, n, who, tip, checked && checked.tip === tip ? checked.methods : null);
+    if (!g) return null;
+    const ownersPending = g.blockers.some((b) => b.rule === "require_code_owner_reviews" && b.reason === "code owners pending");
+    const needEngine = !checked && tip && ((g.strict && !g.checked) || ownersPending) ? { owners: ownersPending } : null;
+    if (!needEngine && g.blockers.length) this.sql.exec("UPDATE reviews SET auto_merge_due = NULL WHERE id = ?", n);
+    const packs = this.sql.exec<{ key: string }>("SELECT key FROM packs ORDER BY seq").toArray().map((p) => p.key);
+    return { tip, packs, gate: g, needEngine };
+  }
+
   /** Did `name` approve the review's current revision (as its latest verdict on it)? */
   approvedBy(id: number, name: string): boolean {
     return pulls.approvedBy(this.sql, id, name);
@@ -1152,6 +1179,8 @@ export class Repo extends DurableObject<Env> {
     const intoDefault = pulls.review(this.sql, id)?.target === this.state().head;
     const out = await this.tx((db, now) => pulls.mergePull(db, a, id, { ...m, requireApproval: m.requireApproval ?? true, intoDefault }, now));
     if ("error" in out) return { error: "not approved", review: this.review(id) };
+    // Blocked at the last look: an auto-merge waits for the next change to queue it again.
+    if (out.ok.error === "blocked") this.sql.exec("UPDATE reviews SET auto_merge_due = NULL WHERE id = ?", id);
     return out.ok;
   }
 
