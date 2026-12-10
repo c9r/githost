@@ -1,6 +1,6 @@
 // can(): MODEL.md §2, pure. Every inheritance source, agent limits, tokens and protection.
 import { describe, expect, it } from "vitest";
-import { can, type ProtectionSummary, type RepoPolicy, roleOf, type Subject } from "../src/auth/can";
+import { association, can, type ProtectionSummary, type RepoPolicy, roleOf, type Subject } from "../src/auth/can";
 
 const user = (login: string, extra: Partial<Subject> = {}): Subject => ({
   id: 1, login, type: "User", siteAdmin: false, owner: null, orgs: {}, token: null, ...extra,
@@ -15,6 +15,23 @@ const orgRepo = (extra: Partial<RepoPolicy> = {}): RepoPolicy => ({
 const userRepo = (extra: Partial<RepoPolicy> = {}): RepoPolicy => ({
   id: 8, owner: "Ada", ownerType: "User", name: "notes", visibility: "private", baseRole: null,
   collaborators: {}, teams: {}, protected: [], ...extra,
+});
+
+describe("association (author_association; CI holds fork runs below COLLABORATOR)", () => {
+  it("OWNER for the owner, COLLABORATOR for a direct write grant, MEMBER for write from elsewhere, else NONE", () => {
+    const member = user("mo", { orgs: { acme: { role: "member", teams: ["core"] } } });
+    expect(association(user("ADA"), userRepo())).toBe("OWNER");
+    expect(association(user("cy"), userRepo({ collaborators: { cy: { role: "write", refs: null } } }))).toBe("COLLABORATOR");
+    expect(association(user("cy"), userRepo({ collaborators: { cy: { role: "triage", refs: null } } }))).toBe("NONE");
+    expect(association(member, orgRepo({ teams: { core: "write" } }))).toBe("MEMBER");
+    expect(association(member, orgRepo({ baseRole: "write" }))).toBe("MEMBER");
+    expect(association(user("oz", { orgs: { Acme: { role: "owner", teams: [] } } }), orgRepo())).toBe("MEMBER");
+    // An org member who can only read is NONE here (unlike GitHub's MEMBER): CI must not trust them.
+    expect(association(member, orgRepo())).toBe("NONE");
+    expect(association(user("eve"), orgRepo({ visibility: "public" }))).toBe("NONE");
+    expect(association(anon, orgRepo({ visibility: "public" }))).toBe("NONE");
+    expect(association(user("eve"), null)).toBe("NONE");
+  });
 });
 
 describe("roleOf", () => {

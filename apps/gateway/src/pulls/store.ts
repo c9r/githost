@@ -2,6 +2,7 @@
 // plus a `reviews` row with the same number: the review model refs/for pushes always used,
 // extended. Synchronous, inside the caller's transaction.
 import type { Kind } from "../registry";
+import type { Association } from "../auth/can";
 import type { Actor, Reason, ReviewRow, Update } from "../repo";
 import { ZERO_ID } from "../wire";
 import { type Blocker, gate, type Methods, ruleFor, type Who } from "./gate";
@@ -51,8 +52,10 @@ export type PullRow = ReviewRow & {
   headGone: number | null;
   /** pulls/automerge.ts AutoMerge as JSON, or null. */
   autoMerge: string | null;
+  /** author_association when it opened (NULL: opened before it was kept; read as COLLABORATOR). */
+  authorAssociation: Association | null;
 };
-const PULL_COLS = `${REVIEW_COLS}, r.head_ref AS headRef, r.draft, r.merge_method AS mergeMethod, r.checks, r.head_repo AS headRepo, r.head_key AS headKey, r.head_gone AS headGone, r.auto_merge AS autoMerge`;
+const PULL_COLS = `${REVIEW_COLS}, r.head_ref AS headRef, r.draft, r.merge_method AS mergeMethod, r.checks, r.head_repo AS headRepo, r.head_key AS headKey, r.head_gone AS headGone, r.auto_merge AS autoMerge, r.author_association AS authorAssociation`;
 
 export type PullData = { pull: PullRow; issue: IssueData; reviewComments: number; commits: number; checked: string | null; codeOwnersRequired?: boolean };
 
@@ -287,6 +290,8 @@ export interface Open {
   /** From a fork: its `owner/name` and storage key (its objects already adopted into this repository). */
   headRepo?: string | null;
   headKey?: string | null;
+  /** The author's association with this repository (auth/can.ts association); CONTRIBUTOR is decided here. */
+  association?: Association;
 }
 
 /** Open a pull request: the issue part, the pull part, revision 1, `refs/reviews/<n>`, events. */
@@ -305,10 +310,16 @@ export function openPull(db: PullDb, a: Actor, p: Open, now: number): number {
   }
   const base = db.cur(p.target);
   const baseOrNull = base === ZERO_ID ? null : base;
+  // NONE who has had a pull request merged here before is a CONTRIBUTOR (GitHub's sense).
+  const assoc: Association =
+    (p.association ?? "COLLABORATOR") === "NONE" &&
+    db.sql.exec("SELECT 1 FROM reviews WHERE author = ? AND state = 'merged' LIMIT 1", a.name).toArray().length
+      ? "CONTRIBUTOR"
+      : (p.association ?? "COLLABORATOR");
   const n = insertIssue(db, a, { title: p.title, body: p.body, pull: true }, now);
   db.sql.exec(
-    `INSERT INTO reviews (id, title, description, target, topic, author, author_kind, state, head, base, revision, created_at, updated_at, head_ref, draft, head_repo, head_key)
-     VALUES (?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, 1, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO reviews (id, title, description, target, topic, author, author_kind, state, head, base, revision, created_at, updated_at, head_ref, draft, head_repo, head_key, author_association)
+     VALUES (?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, 1, ?, ?, ?, ?, ?, ?, ?)`,
     n,
     p.title,
     p.body,
@@ -324,6 +335,7 @@ export function openPull(db: PullDb, a: Actor, p: Open, now: number): number {
     p.draft ? 1 : 0,
     p.headRepo ?? null,
     p.headKey ?? null,
+    assoc,
   );
   db.sql.exec("INSERT INTO revisions VALUES (?, 1, ?, ?, ?, ?)", n, p.head, baseOrNull, a.name, now);
   const ref = reviewRef(n);
