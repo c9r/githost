@@ -8,6 +8,7 @@ import { dirname, join } from "node:path";
 import { arch, platform } from "node:os";
 import { fileURLToPath } from "node:url";
 import { Octokit } from "@octokit/rest";
+import { createServer } from "node:http";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const GH_VERSION = "2.106.1";
@@ -345,6 +346,142 @@ export async function v3Checks(t) {
     const del = await t.until(() => status(asMo.rest.repos.delete({ owner: mo.name, repo: "made" })), (s) => s !== 503, "events sent before delete");
     eq(del, 204, "deleted");
     eq(await status(asMo.rest.repos.get({ owner: mo.name, repo: "made" })), 404, "gone");
+  });
+
+  // ---- Octokit over every platform endpoint the checks above don't reach (docs/API.md) ----
+  // The error a call fails with: status plus GitHub's body ({message, documentation_url}).
+  const failure = async (p) => {
+    try {
+      await p;
+      return null;
+    } catch (e) {
+      return { status: e.status, message: e.response?.data?.message, doc: e.response?.data?.documentation_url };
+    }
+  };
+
+  await check("v3 (octokit): errors are GitHub's: status, message and documentation_url on 401, 403, 404 and 422", async () => {
+    for (const [what, p, want] of [
+      ["401 anonymous /user", () => anon.rest.users.getAuthenticated(), 401],
+      ["403 a member patches the org", () => asMo.rest.orgs.update({ org, default_repository_permission: "write" }), 403],
+      ["404 an outsider's repository", () => asOlga.rest.repos.get({ owner: org, repo: "a1" }), 404],
+      ["404 an unknown user", () => anon.rest.users.getByUsername({ username: `nobody-${stamp}` }), 404],
+      ["422 an invalid repository name", () => asUma.rest.repos.createInOrg({ org, name: "bad name!" }), 422],
+      ["422 an unknown default branch", () => asUma.rest.repos.update({ owner: org, repo: "a1", default_branch: "nope" }), 422],
+    ]) {
+      const f = await failure(p());
+      expect(f && f.status === want && typeof f.message === "string" && f.message.length > 0 && /^https:\/\/docs\.github\.com\//.test(f.doc ?? ""), `${what}: ${JSON.stringify(f)}`);
+    }
+  });
+
+  await check("v3 (octokit): paginate gives the same list at per_page 1 and 100 on every platform list; Link has prev, next, first, last", async () => {
+    await asUma.rest.teams.addOrUpdateMembershipForUserInOrg({ org, team_slug: "ops", username: mo.name });
+    await asUma.rest.repos.addCollaborator({ owner: org, repo: "a1", username: alice.name, permission: "pull" });
+    const lists = [
+      ["repos.listForOrg", asMo.rest.repos.listForOrg, { org }],
+      ["repos.listForUser", asMo.rest.repos.listForUser, { username: org }],
+      ["repos.listForAuthenticatedUser", asUma.rest.repos.listForAuthenticatedUser, {}],
+      ["orgs.listForAuthenticatedUser", asMo.rest.orgs.listForAuthenticatedUser, {}],
+      ["orgs.listMembers", asMo.rest.orgs.listMembers, { org }],
+      ["teams.list", asMo.rest.teams.list, { org }],
+      ["teams.listMembersInOrg", asMo.rest.teams.listMembersInOrg, { org, team_slug: "ops" }],
+      ["teams.listReposInOrg", asMo.rest.teams.listReposInOrg, { org, team_slug: "ops" }],
+      ["repos.listCollaborators", asUma.rest.repos.listCollaborators, { owner: org, repo: "a1" }],
+      ["repos.listTeams", asMo.rest.repos.listTeams, { owner: org, repo: "a1" }],
+      ["activity.listRepoEvents", asAdmin.rest.activity.listRepoEvents, { owner: "acceptance", repo: stamp }],
+    ];
+    const key = (x) => x.id ?? x.login ?? x.full_name ?? x.slug;
+    for (const [what, fn, params] of lists) {
+      const whole = (await asAdmin.paginate(fn, { ...params, per_page: 100 })).map(key);
+      const paged = (await asAdmin.paginate(fn, { ...params, per_page: 1 })).map(key);
+      eq(paged, whole, `${what}: paginate at per_page=1 vs per_page=100`);
+      expect(whole.length > 0, `${what}: empty`);
+    }
+    // A known total: members (uma, mo) at per_page=1, page 2 is the last, with prev and first.
+    const p2 = await asMo.rest.orgs.listMembers({ org, per_page: 1, page: 2 });
+    const rels = [...(p2.headers.link ?? "").matchAll(/rel="(\w+)"/g)].map((m) => m[1]).sort();
+    eq((await asUma.rest.repos.removeCollaborator({ owner: org, repo: "a1", username: alice.name })).status, 204, "collaborator removed");
+    expect(p2.data.length === 1 && rels.includes("prev") && rels.includes("first") && !rels.includes("next"), `members page 2 link: ${p2.headers.link}`);
+  });
+
+  await check("v3 (octokit): membership and team-repo removals; tokens through octokit.request", async () => {
+    // An org membership removed by DELETE /memberships (orgs.removeMember is the members form).
+    await asUma.rest.orgs.setMembershipForUser({ org, username: olga.name, role: "member" });
+    eq((await asUma.rest.orgs.removeMembershipForUser({ org, username: olga.name })).status, 204, "membership removed");
+    eq(await status(asMo.rest.orgs.checkMembershipForUser({ org, username: olga.name })), 404, "no longer a member");
+    // A team's repository grant removed.
+    await asUma.rest.teams.addOrUpdateRepoPermissionsInOrg({ org, team_slug: "ops", owner: org, repo: "a3", permission: "push" });
+    eq((await asUma.rest.teams.removeRepoInOrg({ org, team_slug: "ops", owner: org, repo: "a3" })).status, 204, "team repo removed");
+    const left = await asMo.paginate(asMo.rest.teams.listReposInOrg, { org, team_slug: "ops", per_page: 100 });
+    expect(!left.some((r) => r.name === "a3"), `a3 still on ops: ${left.map((r) => r.name)}`);
+    // Fine-grained tokens (ours: no Octokit method, so octokit.request with the route).
+    const made = (await asUma.request("POST /user/tokens", { name: "octo", permissions: { metadata: "read" }, repositories: [`${org}/a1`] })).data;
+    expect(typeof made.token === "string" && made.repositories[0] === `${org}/a1`, `token ${JSON.stringify(made)}`);
+    const viaToken = new Octokit({ baseUrl, auth: made.token, log: { debug() {}, info() {}, warn() {}, error() {} } });
+    eq((await viaToken.rest.repos.get({ owner: org, repo: "a1" })).data.full_name, `${org}/a1`, "the token reads its repository");
+    eq(await status(viaToken.rest.repos.get({ owner: org, repo: "a2" })), 404, "and not another");
+    const mine = (await asUma.request("GET /user/tokens")).data;
+    expect(mine.some((t) => t.id === made.id && !("token" in t)), "listed, secret not shown");
+    eq((await asAdmin.request("GET /users/{login}/tokens", { login: uma.name })).data.some((t) => t.id === made.id), true, "an admin lists them");
+    eq((await asUma.request("DELETE /user/tokens/{id}", { id: made.id })).status, 204, "revoked");
+    eq(await status(viaToken.rest.users.getAuthenticated()), 401, "a revoked token is refused");
+  });
+
+  await check("v3 (octokit): notifications: list, thread, mark read and done, per repository, count", async () => {
+    // uma mentions mo in an issue on a1 (mo reads it through the org's base role).
+    await asUma.rest.issues.create({ owner: org, repo: "a1", title: "ping", body: `@${mo.name} please look` });
+    const list = await t.until(async () => (await asMo.rest.activity.listNotificationsForAuthenticatedUser({ all: true, per_page: 50 })).data, (l) => l.some((n) => n.repository.full_name === `${org}/a1`), "inbox: octokit");
+    const n = list.find((x) => x.repository.full_name === `${org}/a1`);
+    eq([n.reason, n.unread, n.subject.title], ["mention", true, "ping"], "the thread");
+    eq((await asMo.rest.activity.getThread({ thread_id: n.id })).data.id, n.id, "getThread");
+    const repoList = (await asMo.rest.activity.listRepoNotificationsForAuthenticatedUser({ owner: org, repo: "a1", all: true })).data;
+    expect(repoList.some((x) => x.id === n.id), "listed for the repository");
+    const count = async () => (await asMo.request("GET /notifications/count")).data.unread;
+    const before = await count();
+    eq((await asMo.rest.activity.markThreadAsRead({ thread_id: n.id })).status, 205, "markThreadAsRead");
+    eq(await count(), before - 1, "count after read");
+    eq((await asMo.rest.activity.getThread({ thread_id: n.id })).data.unread, false, "read");
+    const rr = await asMo.rest.activity.markRepoNotificationsAsRead({ owner: org, repo: "a1" });
+    expect(rr.status === 202 || rr.status === 205, `markRepoNotificationsAsRead ${rr.status}`);
+    const ra = await asMo.rest.activity.markNotificationsAsRead();
+    expect(ra.status === 202 || ra.status === 205, `markNotificationsAsRead ${ra.status}`);
+    eq(await count(), 0, "all read");
+    eq((await asMo.rest.activity.markThreadAsDone({ thread_id: n.id })).status, 204, "markThreadAsDone");
+    eq(await status(asOlga.rest.activity.getThread({ thread_id: n.id })), 404, "someone else's thread");
+  });
+
+  await check("v3 (octokit): repository webhooks: create, list, get, update, config, ping, deliveries, redeliver, delete", async () => {
+    const own = { owner: uma.name, repo: "own" };
+    // A receiver that answers 200 (pings are delivered at once).
+    const got = [];
+    const recv = createServer((req, res) => {
+      got.push(req.headers["x-github-event"]);
+      req.resume();
+      req.on("end", () => res.end("ok"));
+    });
+    await new Promise((r) => recv.listen(0, "127.0.0.1", r));
+    const url = `http://127.0.0.1:${recv.address().port}`;
+    try {
+      const hook = (await asUma.rest.repos.createWebhook({ ...own, config: { url: `${url}/hook`, content_type: "json" }, events: ["push"] })).data;
+      expect(Number.isInteger(hook.id) && hook.active === true, `hook ${JSON.stringify(hook)}`);
+      eq((await asUma.rest.repos.listWebhooks(own)).data.map((h) => h.id), [hook.id], "listWebhooks");
+      eq((await asUma.rest.repos.getWebhook({ ...own, hook_id: hook.id })).data.events, ["push"], "getWebhook");
+      eq((await asUma.rest.repos.updateWebhook({ ...own, hook_id: hook.id, events: ["push", "issues"] })).data.events.sort(), ["issues", "push"], "updateWebhook");
+      eq((await asUma.rest.repos.getWebhookConfigForRepo({ ...own, hook_id: hook.id })).data.url, `${url}/hook`, "config");
+      // Octokit takes a `url` parameter as the request's own URL (updateWebhookConfigForRepo({url})
+      // goes to that URL), so the body goes in `data`, as GitHub's docs show for this endpoint.
+      const cfg = await asUma.request("PATCH /repos/{owner}/{repo}/hooks/{hook_id}/config", { ...own, hook_id: hook.id, data: { url: `${url}/other` } });
+      eq(cfg.data.url, `${url}/other`, `config updated (${cfg.status} ${JSON.stringify(cfg.data)})`);
+      eq((await asUma.rest.repos.pingWebhook({ ...own, hook_id: hook.id })).status, 204, "ping");
+      const ds = await t.until(async () => (await asUma.rest.repos.listWebhookDeliveries({ ...own, hook_id: hook.id })).data, (d) => d.length > 0, "hook delivery");
+      eq((await asUma.rest.repos.getWebhookDelivery({ ...own, hook_id: hook.id, delivery_id: ds[0].id })).data.id, ds[0].id, "getWebhookDelivery");
+      eq((await asUma.rest.repos.redeliverWebhookDelivery({ ...own, hook_id: hook.id, delivery_id: ds[0].id })).status, 202, "redeliver");
+      eq(await status(asMo.rest.repos.listWebhooks(own)), 404, "not readable: 404");
+      eq((await asUma.rest.repos.deleteWebhook({ ...own, hook_id: hook.id })).status, 204, "deleteWebhook");
+      eq(await status(asUma.rest.repos.getWebhook({ ...own, hook_id: hook.id })), 404, "gone");
+      expect(got.includes("ping"), `the receiver saw ${got}`);
+    } finally {
+      recv.close();
+    }
   });
 
   // gh: `gh api` with a full http:// URL (gh forces https for GH_HOST's relative paths; see
