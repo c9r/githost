@@ -56,13 +56,17 @@ async function due(full: string, send: (d: Dispatch) => Promise<string | null> =
 describe("fork pull requests", () => {
   it("a head in another repository is a fork: event payloads mark it, REST names another repository", () => {
     expect(fromFork("acceptance/x", undefined)).toBe(false);
-    expect(fromFork("acceptance/x", null)).toBe(false);
+    // null: the fork was deleted (its code still is a fork's); absent: the same repository.
+    expect(fromFork("acceptance/x", null)).toBe(true);
     expect(fromFork("acceptance/x", { full_name: "Acceptance/X" })).toBe(false);
     expect(fromFork("acceptance/x", { full_name: "acceptance/x", fork: true })).toBe(true);
     expect(fromFork("acceptance/x", { full_name: "mallory/x" })).toBe(true);
     const ev = pr("acceptance/x", "e", "opened");
     (ev.payload.pull_request as { head: Record<string, unknown> }).head.repo = { full_name: "mallory/x", fork: true };
     expect(dispatchFor(ev)?.pr?.fork).toBe(true);
+    const gone = pr("acceptance/x", "g", "reopened");
+    (gone.payload.pull_request as { head: Record<string, unknown> }).head.repo = null;
+    expect(dispatchFor(gone)?.pr).toMatchObject({ fork: true });
     // The author goes with it: approval is decided on them, live (store.ts holdsFork); author_association doesn't.
     expect(dispatchFor(ev)?.pr).toMatchObject({ fork: true, author: "bob" });
     Object.assign(ev.payload.pull_request as object, { user: { login: "mallory" }, author_association: "NONE" });
