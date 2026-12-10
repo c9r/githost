@@ -149,6 +149,7 @@ export class Index extends DurableObject<Env> {
         PRIMARY KEY (repo, login)
       );
       CREATE INDEX IF NOT EXISTS access_login ON access(login, repo);
+      CREATE INDEX IF NOT EXISTS repos_visibility ON repos(visibility, repo);
       CREATE TABLE IF NOT EXISTS review_index (
         repo TEXT NOT NULL,
         kind TEXT NOT NULL,
@@ -301,13 +302,17 @@ export class Index extends DurableObject<Env> {
 
   // ---- reads ----
 
-  /** Repositories `p` reads, as SQL over `col` (admins: all). */
-  private scope(p: Reader, col = "repo"): { sql: string; args: string[] } {
+  /**
+   * Repositories `p` reads, as SQL over `col` (admins: all). `withPublic` adds every public
+   * repository, as GitHub's public events and search do: the feed and the reviews index. The
+   * repository list stays "repositories you have access to" (GitHub's /user/repos). Visibility is
+   * the repository's current one, so making it private hides its indexed history again.
+   */
+  private scope(p: Reader, col = "repo", withPublic = false): { sql: string; args: string[] } {
     if (p.admin) return { sql: "1", args: [] };
+    const direct = `${col} IN (SELECT repo FROM access WHERE login = ? AND role IS NOT NULL)`;
     return {
-      // Direct access only, as the Registry's views were; public repositories in cross-repository
-      // views for everyone is a follow-up (events.md).
-      sql: `${col} IN (SELECT repo FROM access WHERE login = ? AND role IS NOT NULL)`,
+      sql: withPublic ? `(${direct} OR ${col} IN (SELECT repo FROM repos WHERE visibility = 'public'))` : direct,
       args: [p.name],
     };
   }
@@ -370,7 +375,7 @@ export class Index extends DurableObject<Env> {
    * "recent" is newest update first, "waiting" oldest first. The cursor is opaque.
    */
   reviewPage(p: Reader, q: { states: string[] | null; repo: string | null; kind?: string | null; order: "recent" | "waiting"; after: string | null; limit: number }) {
-    const sc = this.scope(p);
+    const sc = this.scope(p, "repo", true);
     const where = [sc.sql];
     const args: (string | number)[] = [...sc.args];
     if (q.states) {
@@ -419,7 +424,7 @@ export class Index extends DurableObject<Env> {
   }
 
   private eventQuery(p: Reader, q: EventQuery): { events: OutEvent[]; cursor: string } {
-    const sc = this.scope(p);
+    const sc = this.scope(p, "repo", true);
     const where = ["seq > ?", sc.sql];
     const args: (string | number)[] = [q.after, ...sc.args];
     if (q.repo) {
