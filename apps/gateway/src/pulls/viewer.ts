@@ -18,12 +18,8 @@ export interface ViewerInput {
     reviewState: string;
     target: string;
     headRef: string | null;
-    draft: boolean;
-    /** null: not known (not computed for this head and tip). */
-    mergeable: boolean | null;
-    protectedTarget: boolean;
-    /** Did the caller approve the current head? */
-    approvedByMe: boolean;
+    /** What blocks this caller's merge, from the base's protection rule (pulls/gate.ts), in order. */
+    blockers: { reason: string; hint: string }[];
   };
 }
 
@@ -80,11 +76,7 @@ export function viewer(v: ViewerInput): Viewer {
     "can_merge",
     closed,
     merge.ok ? null : denied(merge),
-    p.draft ? { reason: "draft", hint: "mark it ready for review first" } : null,
-    p.mergeable === false ? { reason: "conflict", hint: "the author rebases onto the base and pushes a new revision" } : null,
-    p.protectedTarget && own ? { reason: "author", hint: "on a protected branch an approver merges, never the author" } : null,
-    p.protectedTarget && p.reviewState !== "approved" ? { reason: "approval required", hint: "the base is protected: it needs an approving review of the current head" } : null,
-    p.protectedTarget && !p.approvedByMe ? { reason: "approval required", hint: "approve the current head yourself, then merge" } : null,
+    p.blockers[0] ? { reason: p.blockers[0].reason, hint: p.blockers[0].hint } : null,
   );
   return out;
 }
