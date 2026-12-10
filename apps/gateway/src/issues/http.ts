@@ -79,7 +79,15 @@ export async function dispatch(routes: Route[], method: string, path: string, ba
     const pat = r.pattern.split("/").filter(Boolean);
     if (pat.length !== parts.length) continue;
     const params: Record<string, string> = {};
-    if (!pat.every((p, i) => (p.startsWith(":") ? ((params[p.slice(1)] = parts[i]), true) : p === parts[i]))) continue;
+    const dec = (x: string) => {
+      try {
+        return decodeURIComponent(x);
+      } catch {
+        return null;
+      }
+    };
+    // Parameters decoded, as platform's router does (a label "good first" is good%20first).
+    if (!pat.every((p, i) => (p.startsWith(":") ? (params[p.slice(1)] = dec(parts[i]) ?? "\u0000") !== "\u0000" : p === parts[i]))) continue;
     allowed = true;
     if (r.method !== method) continue;
     try {

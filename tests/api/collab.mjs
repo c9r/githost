@@ -339,6 +339,12 @@ export async function collab(t) {
       expect(r.status === want, `want ${want}, got ${r.status} ${r.text}`);
       if (want >= 400) expect(typeof r.json?.message === "string", `GitHub error body: ${r.text}`);
     }
+    // Path parameters are decoded on both paths: a label with a space.
+    eq((await call("POST", v3("/labels"), { auth: bearer(alice), body: { name: "good first", color: "00ff00" } })).status, 201, "label with a space");
+    eq((await ok("GET", v3("/labels/good%20first"), { auth: bearer(rita) })).name, "good first", "v3 decodes");
+    eq((await ok("GET", api("/labels/good%20first"), { auth: bearer(rita) })).name, "good first", "alias decodes");
+    const k = Number((await call("GET", v3(`/issues/${made.json.number}`), { auth: bearer(rita) })).headers.get("x-githost-subrequests"));
+    expect(k > 0 && k <= 8, `v3 GET issue: ${k} subrequests`);
   });
 
   return { R, alice, walt, rita, olga, work, api, n1 };
