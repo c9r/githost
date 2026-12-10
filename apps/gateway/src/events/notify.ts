@@ -14,14 +14,26 @@ import type { Delivery } from "./inbox";
 const PER_EVENT = 50;
 const SEND = 100;
 
+/** Retries while the Index catches up on a repository's earlier events (then it delivers anyway). */
+const CATCH_UP_TRIES = 8;
+
 export async function notifyConsumer(batch: MessageBatch<QueueBody>, env: Env): Promise<void> {
-  const evs = batch.messages.map((m) => m.body).filter((b): b is RepoEvent => b.type !== "githost.state" && !!(b as RepoEvent).notify);
-  if (!evs.length || !env.NOTIFY_DELIVER) return;
-  const wanted = evs.map((ev) => ({
-    repo: handleOf(ev.repo.full_name),
-    logins: [...new Set(ev.notify!.participants.filter((p) => p.self || p.login !== ev.actor.login).map((p) => p.login))].slice(0, PER_EVENT),
+  const msgs = batch.messages.filter((m) => m.body.type !== "githost.state" && !!(m.body as RepoEvent).notify) as Message<RepoEvent>[];
+  if (!msgs.length || !env.NOTIFY_DELIVER) return;
+  // The router sends each event to the index and here at once: who may read the repository is
+  // only known once the Index has applied the events before this one (a new repository's grants).
+  const wanted = msgs.map((m) => ({
+    repo: handleOf(m.body.repo.full_name),
+    seq: m.attempts < CATCH_UP_TRIES ? m.body.seq : undefined,
+    logins: [...new Set(m.body.notify!.participants.filter((p) => p.self || p.login !== m.body.actor.login).map((p) => p.login))].slice(0, PER_EVENT),
   }));
-  const readers = (await indexStub(env).readersOf(wanted.filter((w) => w.logins.length))) as Record<string, string[]>;
+  const readers = (await indexStub(env).readersOf(wanted.filter((w) => w.logins.length))) as Record<string, string[]> & { behind?: string[] };
+  const behind = new Set(readers.behind ?? []);
+  const evs: RepoEvent[] = [];
+  msgs.forEach((m, i) => {
+    if (wanted[i].seq !== undefined && behind.has(wanted[i].repo)) m.retry({ delaySeconds: 1 });
+    else evs.push(m.body);
+  });
   const out: Delivery[] = [];
   for (const ev of evs) {
     const ok = new Set(readers[handleOf(ev.repo.full_name)] ?? []);
