@@ -20,8 +20,12 @@ Starting the host too (from the repo root, runs `pnpm acceptance:serve`, waits f
 line containing `ready`, stops the host at the end):
 
 ```sh
-PORT=8787 ACCEPTANCE_TOKEN=<token> node tests/battery/run.mjs --serve
+node tests/battery/run.mjs --serve
 ```
+
+With `--serve` the host goes on a free port the OS picks, with a fresh token, unless `PORT` /
+`ACCEPTANCE_TOKEN` are set; a `PORT` that's already taken stops the run before serve starts
+(many agents share the machine, so a fixed port would test someone else's host).
 
 Exit status is 0 only if every check passes.
 
