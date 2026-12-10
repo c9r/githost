@@ -256,6 +256,36 @@ export async function collab(t) {
     expect(req.notify.participants.some((p) => p.login === walt.name && p.reason === "review_requested"), "review_requested notify");
   });
 
+  await check("collab: review threads: list, resolve and unresolve, who may, timeline and events", async () => {
+    const n = pr.number;
+    const ts = await ok("GET", api(`/pulls/${n}/threads`), { auth: bearer(rita) });
+    eq(ts.map((t) => [t.path, t.is_resolved, t.comments.length, t.total_comments]), [["b.txt", false, 3, 3], ["b.txt", false, 1, 1]], "threads");
+    const [mine, walts] = ts;
+    eq([mine.comments[0].user.login, walts.comments[0].user.login], [rita.name, walt.name], "thread authors");
+    // rita (a reader) started the first: she may resolve it; walt's, not (neither author nor triage).
+    eq((await call("PUT", api(`/pulls/${n}/threads/${walts.id}/resolution`), { auth: bearer(rita) })).status, 403, "reader resolves another's thread");
+    const r1 = await ok("PUT", api(`/pulls/${n}/threads/${mine.id}/resolution`), { auth: bearer(rita) });
+    eq([r1.is_resolved, r1.resolved_by?.login, typeof r1.resolved_at], [true, rita.name, "string"], `resolved ${JSON.stringify(r1)}`);
+    await ok("PUT", api(`/pulls/${n}/threads/${mine.id}/resolution`), { auth: bearer(rita) }); // again: no change, no event
+    const cs = await ok("GET", api(`/pulls/${n}/comments?per_page=100`), { auth: bearer(rita) });
+    const inThread = cs.filter((c) => c.thread_id === mine.id);
+    eq([inThread.length, inThread.every((c) => c.thread_resolved)], [3, true], "comments carry the thread's state");
+    // The pull request's author resolves walt's; walt (triage) unresolves it.
+    eq((await ok("PUT", api(`/pulls/${n}/threads/${walts.id}/resolution`), { auth: bearer(alice) })).resolved_by.login, alice.name, "author resolves");
+    const un = await ok("DELETE", api(`/pulls/${n}/threads/${walts.id}/resolution`), { auth: bearer(walt) });
+    eq([un.is_resolved, un.resolved_by], [false, null], "unresolved");
+    eq((await call("PUT", api(`/pulls/${n}/threads/999999/resolution`), { auth: bearer(walt) })).status, 404, "no such thread");
+    eq((await ok("GET", api(`/pulls/${n}/threads/${mine.id}`), { auth: bearer(walt) })).is_resolved, true, "one thread");
+    const tl = await ok("GET", api(`/issues/${n}/timeline?per_page=100`), { auth: bearer(rita) });
+    const tt = tl.filter((e) => e.event.startsWith("review_thread_")).map((e) => [e.event, e.actor.login, e.thread_id]);
+    eq(tt, [["review_thread_resolved", rita.name, mine.id], ["review_thread_resolved", alice.name, walts.id], ["review_thread_unresolved", walt.name, walts.id]], "timeline");
+    const ev = await ok("GET", `/api/repos/${R}/events?types=pull_request_review_thread&limit=1000`, { auth: bearer(rita) });
+    const te = ev.events.filter((e) => e.number === n).map((e) => [e.action, e.agent, e.thread?.id]);
+    eq(te, [["resolved", rita.name, mine.id], ["resolved", alice.name, walts.id], ["unresolved", walt.name, walts.id]], `events ${JSON.stringify(ev.events.slice(-3))}`);
+    // v3 too.
+    eq((await call("GET", `/api/v3/repos/acceptance/${R}/pulls/${n}/threads`, { auth: bearer(rita) })).json.map((t) => t.is_resolved), [true, false], "v3 threads");
+  });
+
   await check("collab: merge with merge_method; protected base keeps the review rule", async () => {
     const n = pr.number;
     // main is protected: needs walt's approval of this head, and walt merges.

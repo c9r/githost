@@ -14,6 +14,7 @@ function repoJson(c: C) {
 
 type MethodState = { state: string; conflicts: string[]; conflictCommit?: string | null };
 import type { Blocker } from "./gate";
+import type { ThreadData } from "./threads";
 
 export interface Live {
   mergeable: boolean | null;
@@ -156,5 +157,32 @@ export function reviewCommentJson(c: C, m: CommentData) {
     side: m.side ?? "RIGHT",
     subject_type: m.line === null ? "file" : "line",
     reactions: reactionsJson(c, url, m.reactions),
+    // githost: the review thread this comment is in (its root's id) and whether it's resolved.
+    thread_id: m.inReplyTo ?? m.id,
+    thread_resolved: m.threadResolvedAt !== null,
+  };
+}
+
+/** A review thread (pulls/threads.ts): GitHub's PullRequestReviewThread, in REST. */
+export function threadJson(c: C, n: number, t: ThreadData, head: string) {
+  const r = t.root;
+  return {
+    id: r.id,
+    node_id: btoa(`PRRT_${r.id}`),
+    url: `${c.apiBase}/pulls/${n}/threads/${r.id}`,
+    path: r.path,
+    line: r.line,
+    start_line: r.startLine,
+    side: r.side ?? "RIGHT",
+    original_line: r.originalLine,
+    original_commit_id: r.originalCommitId,
+    commit_id: r.commitId,
+    // As the pull request page decides it (apps/web/src/lib/threads.ts).
+    is_outdated: r.line === null || (!!r.commitId && r.commitId !== head),
+    is_resolved: r.resolvedAt !== null,
+    resolved_by: r.resolvedBy ? user(c, r.resolvedBy, r.resolvedByKind) : null,
+    resolved_at: r.resolvedAt ? iso(r.resolvedAt) : null,
+    comments: t.comments.map((m) => reviewCommentJson(c, m)),
+    total_comments: t.comments.length + t.more,
   };
 }
