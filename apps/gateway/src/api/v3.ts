@@ -10,9 +10,12 @@
 
 import { type Env, publicOrigin, repoStub } from "../env";
 import type { Kind, Principal } from "../registry";
-import { parseRepo, type RepoName } from "../accounts/names";
+import { parseRepo, type RepoName, repoName, repoRef } from "../accounts/names";
 import type { Action } from "../auth/actions";
-import { ANONYMOUS, type Authenticated, authenticate, authorize, decide } from "../auth/authorize";
+import { ANONYMOUS, type Authenticated, type Authorized, authenticate, authorize, decide } from "../auth/authorize";
+import type { Route as CodeRoute } from "../v3mount";
+import { routes as releasesRoutes } from "../releases/routes";
+import { routes as forksRoutes } from "../forks/routes";
 import type { Decision, RepoPolicy, Subject } from "../auth/can";
 import { credential } from "../auth/credentials";
 import { collabV3 } from "../api";
@@ -59,7 +62,10 @@ export interface V3Ctx {
 
 export interface Route {
   method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
-  /** `/repos/:owner/:repo/...`: `:name` segments become params. Matched in order. */
+  /**
+   * `/repos/:owner/:repo/...`: `:name` segments become params; a last segment `*name` captures the
+   * rest of the path (may be empty). Matched in order.
+   */
   pattern: string;
   action: Requirement;
   handler(ctx: V3Ctx): Promise<Response>;
@@ -104,7 +110,37 @@ const searchRoutes: Route[] = [
   { method: "GET", pattern: "/search/index/:repo", action: "public", handler: (c) => searchApi(c.req, c.env as SearchEnv, c.url) },
 ];
 
-export const ROUTES: Route[] = [...platformRoutes, ...ciRoutes, ...searchRoutes];
+/**
+ * Code's tables (releases, tags, forks) keep the context they were written against
+ * (v3mount.ts's CodeCtx: `repo` is the RepoRef with its storage key, `stub` the Repo DO, `can`
+ * a boolean); the router has already checked the route's action when the handler runs.
+ */
+function codeRoutes(table: CodeRoute[]): Route[] {
+  return table.map((r) => ({
+    method: r.method as Route["method"],
+    pattern: r.pattern,
+    action: r.action as Action,
+    handler: (c: V3Ctx) => {
+      const p = c.policy!;
+      const auth = c.auth as Authorized;
+      const repo = repoRef(repoName(p.owner, p.name), p.id);
+      const principal: Principal = { name: auth.actor.name, kind: auth.actor.kind, admin: auth.subject.siteAdmin };
+      return r.handler({
+        env: c.env,
+        req: c.req,
+        url: c.url,
+        params: c.params,
+        principal,
+        auth,
+        repo,
+        stub: c.repo,
+        can: (action: string, ref?: string) => auth.can(action as Action, ref).ok,
+      });
+    },
+  }));
+}
+
+export const ROUTES: Route[] = [...platformRoutes, ...ciRoutes, ...searchRoutes, ...codeRoutes(releasesRoutes), ...codeRoutes(forksRoutes)];
 
 /** Match `path` (after /api/v3, no trailing slash) to a route; `allowed` lists methods for a 405. */
 export function matchRoute(routes: Route[], method: string, path: string): { route: Route; params: Record<string, string> } | { allowed: string[] } | null {
@@ -112,11 +148,19 @@ export function matchRoute(routes: Route[], method: string, path: string): { rou
   const allowed: string[] = [];
   for (const route of routes) {
     const ps = route.pattern.split("/");
-    if (ps.length !== segs.length) continue;
+    // A last segment `*name` captures the rest of the path, slashes and all (may be empty).
+    const rest = ps[ps.length - 1].startsWith("*");
+    if (rest ? segs.length < ps.length - 1 : ps.length !== segs.length) continue;
     const params: Record<string, string> = {};
     let ok = true;
     for (let i = 0; i < ps.length && ok; i++) {
-      if (ps[i].startsWith(":")) {
+      if (rest && i === ps.length - 1) {
+        try {
+          params[ps[i].slice(1)] = decodeURIComponent(segs.slice(i).join("/"));
+        } catch {
+          ok = false;
+        }
+      } else if (ps[i].startsWith(":")) {
         if (!segs[i]) ok = false;
         else
           try {
