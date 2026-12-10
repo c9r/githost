@@ -32,13 +32,26 @@ export const Q = {
 type Route = { binding: string; wants: (b: QueueBody) => boolean; delaySeconds?: number };
 
 
+type PushPayload = { ref?: string; created?: boolean; deleted?: boolean; default_branch?: string | null; outgoing_pulls?: unknown[] };
+
+export function collabWants(b: QueueBody): boolean {
+  if (!isRepoEvent(b)) return false;
+  if (b.type === "push") {
+    const p = b.payload as PushPayload;
+    if ((p.outgoing_pulls?.length ?? 0) > 0) return true;
+    return !p.created && !p.deleted && !!p.default_branch && p.ref === `refs/heads/${p.default_branch}`;
+  }
+  return b.type === "collab.cross_reference_out" && b.repo.visibility === "public";
+}
+
 /** Downstream queues and what each one gets (the envelope, unchanged). */
 export const ROUTES: Route[] = [
   { binding: "INDEX_QUEUE", wants: () => true },
   { binding: "CI_QUEUE", wants: (b) => b.type === "push" || b.type === "pull_request" },
-  // Collab syncs fork pull requests: pushes whose Repo DO named the outgoing ones (collab's
-  // extension field, filled in the push's transaction), so the router needs no lookup.
-  { binding: "COLLAB_QUEUE", wants: (b) => b.type === "push" && (((b as RepoEvent).payload as { outgoing_pulls?: unknown[] }).outgoing_pulls?.length ?? 0) > 0 },
+  // Collab (pulls/consumer.ts), from the envelope's data alone: pushes whose Repo DO named the
+  // branch's outgoing fork pull requests; pushes that move the default branch (their commit
+  // messages close and reference issues); a public repository's references to other ones.
+  { binding: "COLLAB_QUEUE", wants: collabWants },
   { binding: "NOTIFY_QUEUE", wants: (b) => isRepoEvent(b) && !!b.notify?.participants.length },
   // Webhooks get GitHub's types; our legacy `review.*` types (the feed's) stay internal.
   { binding: "HOOKS_QUEUE", wants: (b) => isRepoEvent(b) && !b.type.includes(".") },
