@@ -22,6 +22,26 @@ pub const LOCATIONS: [&str; 3] = [".github/CODEOWNERS", "CODEOWNERS", "docs/CODE
 const MAX_FILE: usize = 3 << 20;
 /// Owner sets returned at most; past this, `truncated`.
 pub const MAX_SETS: usize = 50;
+/// Changed paths looked at at most; past this, `truncated` (the gate then blocks).
+pub const MAX_PATHS: usize = 100_000;
+/// Glob steps (pattern-position × path-position visits) for one pull request at most; `*` and
+/// `**` backtrack, so a long file of starred patterns against a large diff is bounded here, and
+/// running out is `truncated` too: the answer may be incomplete, so it never satisfies the gate.
+pub const MAX_STEPS: u64 = 10_000_000;
+
+/// Work left for one computation; `left == 0` means it ran out and the result is partial.
+pub struct Budget {
+    pub left: u64,
+}
+
+impl Budget {
+    pub fn new(steps: u64) -> Self {
+        Budget { left: steps }
+    }
+    pub fn spent(&self) -> bool {
+        self.left == 0
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct Rule {
@@ -72,7 +92,7 @@ fn strip_comment(s: &str) -> &str {
 
 impl Rule {
     /// Does this rule match `path` (a file, no leading slash)?
-    pub fn matches(&self, path: &str) -> bool {
+    pub fn matches(&self, path: &str, b: &mut Budget) -> bool {
         // "/" alone, or "*" / "**": everything.
         if self.glob.is_empty() {
             return true;
@@ -86,14 +106,17 @@ impl Rule {
             let sub = &path[s..];
             // The pattern names the file itself, or a directory the file is in; GitHub's
             // `docs/*` is one level only (it doesn't take docs/a/ as a directory).
-            if !self.dir_only && glob(&self.glob, sub) {
+            if b.spent() {
+                return false;
+            }
+            if !self.dir_only && glob(&self.glob, sub, b) {
                 return true;
             }
             if self.glob.ends_with("/*") || self.glob == "*" {
                 continue;
             }
             for (i, _) in sub.match_indices('/') {
-                if glob(&self.glob, &sub[..i]) {
+                if glob(&self.glob, &sub[..i], b) {
                     return true;
                 }
             }
@@ -102,38 +125,50 @@ impl Rule {
     }
 }
 
-/// `*` (not across `/`), `**` (across), `?` (one character, not `/`).
-fn glob(p: &str, s: &str) -> bool {
-    fn go(p: &[u8], s: &[u8]) -> bool {
+/// `*` (not across `/`), `**` (across), `?` (one character, not `/`). Each step spends one of
+/// `b`; once it's spent, every match fails (the caller reports the result as truncated).
+fn glob(p: &str, s: &str, b: &mut Budget) -> bool {
+    fn go(p: &[u8], s: &[u8], b: &mut Budget) -> bool {
+        if b.left == 0 {
+            return false;
+        }
+        b.left -= 1;
         if p.is_empty() {
             return s.is_empty();
         }
         if p.starts_with(b"**/") {
             // Zero or more whole directories.
             let rest = &p[3..];
-            return go(rest, s) || s.iter().enumerate().any(|(i, &c)| c == b'/' && go(rest, &s[i + 1..]));
+            return go(rest, s, b) || s.iter().enumerate().any(|(i, &c)| c == b'/' && go(rest, &s[i + 1..], b));
         }
         if p.starts_with(b"**") {
             // Anything, across directories ("a/**" is everything under a/).
             let rest = &p[2..];
-            return (0..=s.len()).any(|i| go(rest, &s[i..]));
+            return (0..=s.len()).any(|i| go(rest, &s[i..], b));
         }
         match p[0] {
-            b'*' => (0..=s.len()).take_while(|&i| i == 0 || s[i - 1] != b'/').any(|i| go(&p[1..], &s[i..])),
-            b'?' => !s.is_empty() && s[0] != b'/' && go(&p[1..], &s[1..]),
-            c => !s.is_empty() && s[0] == c && go(&p[1..], &s[1..]),
+            b'*' => (0..=s.len()).take_while(|&i| i == 0 || s[i - 1] != b'/').any(|i| go(&p[1..], &s[i..], b)),
+            b'?' => !s.is_empty() && s[0] != b'/' && go(&p[1..], &s[1..], b),
+            c => !s.is_empty() && s[0] == c && go(&p[1..], &s[1..], b),
         }
     }
-    go(p.as_bytes(), s.as_bytes())
+    go(p.as_bytes(), s.as_bytes(), b)
 }
 
-/// The deciding rule for each path, reduced to the distinct non-empty owner sets.
-pub fn owner_sets<'a>(rules: &[Rule], paths: impl Iterator<Item = &'a str>) -> (Vec<(String, Vec<String>)>, usize) {
+/// The deciding rule for each path, reduced to the distinct non-empty owner sets, and how many
+/// paths were looked at. Stops when `b` runs out (`b.spent()`: the sets are partial).
+pub fn owner_sets<'a>(rules: &[Rule], paths: impl Iterator<Item = &'a str>, b: &mut Budget) -> (Vec<(String, Vec<String>)>, usize) {
     let mut sets: Vec<(String, Vec<String>)> = Vec::new();
     let mut n = 0;
     for p in paths {
+        if b.spent() {
+            break;
+        }
         n += 1;
-        let Some(r) = rules.iter().rev().find(|r| r.matches(p)) else { continue };
+        let Some(r) = rules.iter().rev().find(|r| r.matches(p, b)) else { continue };
+        if b.spent() {
+            break; // the match found may not be the last one
+        }
         if r.owners.is_empty() {
             continue;
         }
@@ -176,6 +211,9 @@ pub fn for_merge(g: &gix::Repository, base: ObjectId, head: ObjectId) -> Res<Val
     let mut paths: Vec<String> = Vec::new();
     use gix::object::tree::diff::ChangeDetached as C;
     for c in g.diff_tree_to_tree(old.as_ref(), Some(&new), None)? {
+        if paths.len() > MAX_PATHS {
+            break; // one over is enough to know it's truncated
+        }
         if c.entry_mode().is_tree() {
             continue;
         }
@@ -187,10 +225,21 @@ pub fn for_merge(g: &gix::Repository, base: ObjectId, head: ObjectId) -> Res<Val
             C::Addition { location, .. } | C::Deletion { location, .. } | C::Modification { location, .. } => paths.push(location.to_string()),
         }
     }
-    let (sets, n) = owner_sets(&rules, paths.iter().map(String::as_str));
-    let truncated = sets.len() > MAX_SETS;
-    let sets: Vec<Value> = sets.into_iter().take(MAX_SETS).map(|(p, o)| json!({"pattern": p, "owners": o})).collect();
+    let (sets, n, truncated) = decide(&rules, paths.iter().map(String::as_str), MAX_PATHS, MAX_STEPS);
+    let sets: Vec<Value> = sets.into_iter().map(|(p, o)| json!({"pattern": p, "owners": o})).collect();
     Ok(json!({"file": file, "sets": sets, "paths": n, "truncated": truncated}))
+}
+
+/// Owner sets for `paths`, within the caps: at most `max_paths` paths, `steps` glob steps and
+/// MAX_SETS sets. Hitting any is `truncated` (with the sets found so far), which the gate treats
+/// as unmet: a partial answer never satisfies require_code_owner_reviews.
+pub fn decide<'a>(rules: &[Rule], paths: impl Iterator<Item = &'a str>, max_paths: usize, steps: u64) -> (Vec<(String, Vec<String>)>, usize, bool) {
+    let mut paths = paths.peekable();
+    let mut b = Budget::new(steps);
+    let (mut sets, n) = owner_sets(rules, paths.by_ref().take(max_paths), &mut b);
+    let truncated = paths.peek().is_some() || b.spent() || sets.len() > MAX_SETS;
+    sets.truncate(MAX_SETS);
+    (sets, n, truncated)
 }
 
 #[cfg(test)]
@@ -199,7 +248,7 @@ mod tests {
 
     fn owners_of(text: &str, path: &str) -> Vec<String> {
         let rules = parse(text);
-        rules.iter().rev().find(|r| r.matches(path)).map(|r| r.owners.clone()).unwrap_or_default()
+        rules.iter().rev().find(|r| r.matches(path, &mut Budget::new(MAX_STEPS))).map(|r| r.owners.clone()).unwrap_or_default()
     }
 
     #[test]
@@ -229,20 +278,52 @@ mod tests {
 
     #[test]
     fn globs() {
-        assert!(glob("*.rs", "main.rs"));
-        assert!(!glob("*.rs", "src/main.rs"));
-        assert!(glob("src/**/*.rs", "src/main.rs"));
-        assert!(glob("src/**/*.rs", "src/a/b/main.rs"));
-        assert!(glob("**", "a/b/c"));
-        assert!(glob("a/?.txt", "a/b.txt"));
-        assert!(!glob("a/?.txt", "a/bc.txt"));
+        assert!(glob("*.rs", "main.rs", &mut Budget::new(MAX_STEPS)));
+        assert!(!glob("*.rs", "src/main.rs", &mut Budget::new(MAX_STEPS)));
+        assert!(glob("src/**/*.rs", "src/main.rs", &mut Budget::new(MAX_STEPS)));
+        assert!(glob("src/**/*.rs", "src/a/b/main.rs", &mut Budget::new(MAX_STEPS)));
+        assert!(glob("**", "a/b/c", &mut Budget::new(MAX_STEPS)));
+        assert!(glob("a/?.txt", "a/b.txt", &mut Budget::new(MAX_STEPS)));
+        assert!(!glob("a/?.txt", "a/bc.txt", &mut Budget::new(MAX_STEPS)));
     }
 
     #[test]
     fn sets_are_distinct_and_unowned_paths_skipped() {
         let rules = parse("* @a\n*.md @b @c\n/vendor/\n");
-        let (sets, n) = owner_sets(&rules, ["x.rs", "y.rs", "a.md", "vendor/lib.c"].into_iter());
+        let (sets, n) = owner_sets(&rules, ["x.rs", "y.rs", "a.md", "vendor/lib.c"].into_iter(), &mut Budget::new(MAX_STEPS));
         assert_eq!(n, 4);
         assert_eq!(sets.iter().map(|(_, o)| o.clone()).collect::<Vec<_>>(), vec![vec!["a".to_string()], vec!["b".to_string(), "c".to_string()]]);
+    }
+
+    #[test]
+    fn step_budget_stops_backtracking_and_says_so() {
+        // Many stars against a long path that never matches: exponential without the cap.
+        let rules = parse(&format!("{} @a\n", "*a".repeat(30) + "b"));
+        let long = "a".repeat(200);
+        let mut b = Budget::new(100_000);
+        let (sets, n) = owner_sets(&rules, std::iter::once(long.as_str()), &mut b);
+        assert!(b.spent());
+        assert!(sets.is_empty());
+        assert_eq!(n, 1);
+        // Plenty of budget: an ordinary match spends little and isn't partial.
+        let mut b = Budget::new(MAX_STEPS);
+        let (sets, _) = owner_sets(&parse("*.rs @a\n"), ["src/x.rs"].into_iter(), &mut b);
+        assert!(!b.spent());
+        assert_eq!(sets.len(), 1);
+    }
+
+    #[test]
+    fn path_cap_truncates() {
+        let rules = parse("* @a\n");
+        let paths: Vec<String> = (0..10).map(|i| format!("f{i}")).collect();
+        let (sets, n, truncated) = decide(&rules, paths.iter().map(String::as_str), 9, MAX_STEPS);
+        assert_eq!((sets.len(), n, truncated), (1, 9, true));
+        let (_, n, truncated) = decide(&rules, paths.iter().map(String::as_str), 10, MAX_STEPS);
+        assert_eq!((n, truncated), (10, false));
+        // Too many sets is truncated too.
+        let text: String = (0..=MAX_SETS).map(|i| format!("f{i} @o{i}\n")).collect();
+        let paths: Vec<String> = (0..=MAX_SETS).map(|i| format!("f{i}")).collect();
+        let (sets, _, truncated) = decide(&parse(&text), paths.iter().map(String::as_str), MAX_PATHS, MAX_STEPS);
+        assert_eq!((sets.len(), truncated), (MAX_SETS, true));
     }
 }
