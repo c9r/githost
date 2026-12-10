@@ -504,11 +504,15 @@ try {
     const r3 = (await api("GET", "/api/repos/atlas/reviews")).find((r) => r.title === "Add dialect notes");
     expect(r3, "third review not opened");
     const section = (html, id) => html.split(`id="${id}"`)[1]?.split("</section>")[0] ?? "";
-    let home = await b.get("/");
-    expect(section(home.html, "await-h").includes("Add dialect notes"), "a fresh review isn't awaiting a verdict");
+    // Needs you reads the review index, which events reach through a queue: poll until it shows
+    // the expected state (or 15 s), then assert on the last page read.
+    const homeWhen = async (ok) => { let last; await until(async () => (last = await b.get("/")), ok, "Needs you").catch(() => {}); return last; };
+    const awaiting = (h) => section(h.html, "await-h").includes("Add dialect notes");
+    let home = await homeWhen(awaiting);
+    expect(awaiting(home), "a fresh review isn't awaiting a verdict");
     const asked = await b.post(`/r/atlas/pull/${r3.id}`, { action: "comment", body: "Which other dialects?" });
     expect(outcome(asked).get("done"), `comment failed: ${asked.location}`);
-    home = await b.get("/");
+    home = await homeWhen((h) => !awaiting(h) && section(h.html, "author-h").includes("Add dialect notes"));
     expect(!section(home.html, "await-h").includes("Add dialect notes"), "still listed as awaiting a verdict after ada asked a question");
     const waiting = section(home.html, "author-h");
     expect(waiting.includes("Add dialect notes") && waiting.includes("a reviewer asked"), "not listed as waiting on the author, with why");
@@ -518,7 +522,7 @@ try {
     writeFileSync(join(w, "NOTES.md"), "Dialects: RFC 4180 and TSV.\n");
     await git(w, "commit", "-qam", "Notes: TSV too");
     await git(w, "push", "-q", remote, "HEAD:refs/for/main%topic=notes");
-    home = await b.get("/");
+    home = await homeWhen((h) => awaiting(h) && !h.html.includes('id="author-h"'));
     expect(section(home.html, "await-h").includes("Add dialect notes") && !home.html.includes('id="author-h"'), "the author's new revision didn't hand it back to the reviewer");
   });
 
