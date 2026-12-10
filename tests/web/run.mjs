@@ -217,9 +217,9 @@ try {
   await check("notifications: a mention lands in the inbox grouped by repository, axe-clean; done removes it", async () => {
     // An inbox only takes threads from repositories its owner can read: give ada atlas directly.
     await api("PUT", "/api/repos/atlas/grants/ada", { body: { role: "admin" } });
-    await api("POST", `/api/repos/atlas/reviews/${r1.id}/comments`, { auth: `Bearer ${builder.token}`, body: { body: "@ada the parser notes are in; take a look?" } });
-    const empty = await b.get("/notifications?view=participating&repo=acceptance%2Fnowhere");
+    const empty = await b.get("/notifications?view=participating&repo=acceptance%2Fatlas");
     expect(empty.status === 200 && empty.html.includes("Nothing you"), `blankslate: ${empty.status}`);
+    await api("POST", `/api/repos/atlas/reviews/${r1.id}/comments`, { auth: `Bearer ${builder.token}`, body: { body: "@ada the parser notes are in; take a look?" } });
     const r = await until(() => b.get("/notifications"), (x) => x.status === 200 && x.html.includes("Describe the parser"), "inbox");
     for (const t of ["atlas", "mentioned", "builder", 'value="done"', 'value="read"', "Mark all read"]) expect(r.html.includes(t), `missing "${t}"`);
     const v = await audit("/notifications", r.html);
