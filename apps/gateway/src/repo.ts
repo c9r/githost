@@ -1435,6 +1435,16 @@ export class Repo extends DurableObject<Env> {
     return this.rel.get(w, drafts);
   }
 
+  /** Which of these issue numbers exist here, and whether each is a pull request (autolinks). */
+  issueKinds(numbers: number[]): { number: number; pull: boolean }[] {
+    const n = [...new Set(numbers.filter((x) => Number.isInteger(x) && x > 0))].slice(0, 2000);
+    if (!n.length) return [];
+    return this.ctx.storage.sql
+      .exec<{ number: number; pull: number }>(`SELECT number, pull FROM issues WHERE number IN (${n.map(() => "?").join(", ")})`, ...n)
+      .toArray()
+      .map((r) => ({ number: r.number, pull: r.pull === 1 }));
+  }
+
   /** The published releases of these tags (the Tags page). */
   releasesForTags(tags: string[]) {
     return this.rel.forTags(tags);

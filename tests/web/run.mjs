@@ -183,7 +183,7 @@ try {
   // tag with a slash in it. The release pages are checked below, and every html_url is followed.
   const V = "/api/v3/repos/acceptance/atlas";
   const asBuilder = `Bearer ${builder.token}`;
-  const v1 = await api("POST", `${V}/releases`, { auth: asBuilder, body: { tag_name: "v1.0.0", name: "Atlas 1.0", body: "## Highlights\n\n- **Quote-aware** parsing\n- <script>alert(1)</script>tables\n" } });
+  const v1 = await api("POST", `${V}/releases`, { auth: asBuilder, body: { tag_name: "v1.0.0", name: "Atlas 1.0", body: `## Highlights\n\n- **Quote-aware** parsing (#${r1.id}, ${commits[0].oid.slice(0, 7)}, thanks @builder)\n- <script>alert(1)</script>tables\n- \`#${r1.id}\` in code stays text; #99999 doesn't exist\n` } });
   {
     const up = await fetch(`${BASE}${V}/releases/${v1.id}/assets?name=atlas-linux.tar.gz`, { method: "POST", headers: { authorization: asBuilder, "content-type": "application/gzip" }, body: "x".repeat(2048) });
     if (up.status !== 201) throw new Error(`asset upload ${up.status} ${await up.text()}`);
@@ -265,6 +265,12 @@ try {
     expect(href, "asset link to browser_download_url");
     const dl = await fetch(BASE + href, { headers: { authorization: asBuilder } });
     expect(dl.status === 200 && (await dl.text()).length === 2048, `download ${dl.status}`);
+    // Autolinks: #n to the pull request, a commit id to the commit, @login to the profile; code
+    // spans and numbers that don't exist stay text.
+    expect(one.html.includes(`href="/acceptance/atlas/pull/${r1.id}" class="issue-link">#${r1.id}</a>`), "#n links to the pull request");
+    expect(one.html.includes(`href="/acceptance/atlas/commit/${commits[0].oid}" class="commit-link"><code>${commits[0].oid.slice(0, 7)}</code></a>`), "a commit id links to the commit");
+    expect(one.html.includes(`href="/builder" class="user-mention">@builder</a>`), "@builder links to the profile");
+    expect(one.html.includes(`<code>#${r1.id}</code>`) && !one.html.includes(`#99999</a>`), "code and unknown numbers stay text");
     const nope = await b.get("/acceptance/atlas/releases/tag/nope");
     expect(nope.status === 404, `unknown tag: ${nope.status}`);
   });
