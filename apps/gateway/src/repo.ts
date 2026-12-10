@@ -369,9 +369,27 @@ export class Repo extends DurableObject<Env> {
 
   /** `teamId`: the org's never-reused id for the team (Account DO teams.tid); can() matches by it. */
   setTeamGrant(slug: string, role: Role | null, by: Actor = SYSTEM, teamId: number | null = null): Promise<void> {
-    return this.accessChange(by, () => setTeamGrant(this.sql, slug, role, teamId), () =>
-      role ? { type: "team_add", action: "", payload: { team: { id: teamId, slug, permission: role } } } : { type: "team", action: "removed_from_repository", payload: { team: { id: teamId, slug } } },
-    );
+    // GitHub's `team` event: added_to_repository, edited (a new permission) or removed_from_repository.
+    // A recreated slug is a new team (a new id): its grant is an addition, not an edit.
+    return this.accessChange(
+      by,
+      () => {
+        const prev = this.sql.exec<{ role: Role; team_id: number | null }>("SELECT role, team_id FROM team_grants WHERE slug = ?", slug).toArray()[0] ?? null;
+        setTeamGrant(this.sql, slug, role, teamId);
+        return prev;
+      },
+      (prev) => {
+        const repository = { full_name: this.meta("full_name") ?? this.meta("name") };
+        if (!role) return prev ? { type: "team", action: "removed_from_repository", payload: { team: { id: prev.team_id ?? teamId, slug }, repository } } : null;
+        const same = prev && prev.team_id === teamId;
+        if (same && prev.role === role) return null;
+        return {
+          type: "team",
+          action: same ? "edited" : "added_to_repository",
+          payload: { team: { id: teamId, slug }, repository, permission: role, ...(same ? { changes: { permission: { from: prev.role } } } : {}) },
+        };
+      },
+    ).then(() => undefined);
   }
 
   // ---- branch protection rules (collab: pulls/protection.ts) ----

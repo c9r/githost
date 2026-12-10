@@ -261,6 +261,81 @@ describe("index: public repositories in cross-repository views", () => {
   });
 });
 
+describe("index: org facts (who reads a repository, as can() says)", () => {
+  let seq = 0;
+  const orgEv = (type: string, action: string, payload: Record<string, unknown>, s = ++seq) =>
+    ({ seq: s, id: `org:70:${s}`, repo: null, organization: { id: 70, login: "Acme2" }, type, action, actor: { id: 0, login: "o", type: "User" }, at: new Date().toISOString(), payload }) as unknown as QueueBody;
+  let rseq = 0;
+  const repoEv = (type: string, action: string | null, payload: Record<string, unknown>) =>
+    ({ seq: ++rseq, id: `71:${rseq}`, repo: { id: 71, full_name: "acme2/proj", visibility: "private" }, type, action, actor: { id: 0, login: "o", type: "User" }, at: new Date().toISOString(), payload }) as unknown as QueueBody;
+  const member = (login: string, role: "admin" | "member") => ({ membership: { user: { login }, role, state: "active" } });
+  const team = (id: number, slug: string) => ({ id, slug, name: slug });
+  const ix = () => indexStub(env as unknown as Env);
+  const readers = async (...logins: string[]) => ((await ix().readersOf([{ repo: "acme2/proj", logins }])) as Record<string, string[]>)["acme2/proj"].sort();
+  const role = async (login: string) => (((await ix().repoPage({ name: login, admin: false }, "", 100)) as { name: string; role: string }[]).find((r) => r.name === "acme2/proj")?.role ?? null);
+
+  it("owner, base role, teams by id with cascades, and site admins; late events resurrect nothing", async () => {
+    await ix().ingest([
+      orgEv("account", "created", { account: { id: 70, login: "Acme2", type: "Organization" }, site_admin: false }),
+      repoEv("repository", "created", { collaborators: [] }),
+      orgEv("organization", "member_added", member("Olive", "admin")),
+      orgEv("organization", "member_added", member("mia", "member")),
+      orgEv("organization", "member_added", member("tom", "member")),
+    ]);
+    // Owner: admin. Members: the base role (read, the default). Outsiders: nothing.
+    expect(await readers("olive", "mia", "tom", "zed")).toEqual(["mia", "olive", "tom"]);
+    expect([await role("olive"), await role("mia"), await role("zed")]).toEqual(["admin", "reader", null]);
+    // Base role none: members only through teams.
+    await ix().ingest([orgEv("organization", "edited", { default_repository_permission: "none", changes: {} })]);
+    expect(await readers("olive", "mia", "tom")).toEqual(["olive"]);
+    await ix().ingest([
+      orgEv("team", "created", { team: team(5, "ops") }),
+      orgEv("membership", "added", { scope: "team", member: { login: "tom" }, team: team(5, "ops") }),
+      repoEv("team", "added_to_repository", { team: { id: 5, slug: "ops" }, permission: "push" }),
+    ]);
+    expect(await readers("mia", "tom")).toEqual(["tom"]);
+    expect(await role("tom")).toBe("writer");
+    // The team is deleted; a new team of the same slug has a new id and no grant.
+    const del = ++seq;
+    await ix().ingest([
+      orgEv("team", "deleted", { team: team(5, "ops") }, del),
+      orgEv("team", "created", { team: team(6, "ops") }),
+      orgEv("membership", "added", { scope: "team", member: { login: "tom" }, team: team(6, "ops") }),
+    ]);
+    expect(await readers("tom")).toEqual([]);
+    // A late membership in the deleted team (from before the deletion) brings nothing back.
+    await ix().ingest([orgEv("membership", "added", { scope: "team", member: { login: "mia" }, team: team(5, "ops") }, del - 1)]);
+    expect(await readers("mia")).toEqual([]);
+    // Leaving the org leaves its teams.
+    await ix().ingest([repoEv("team", "added_to_repository", { team: { id: 6, slug: "ops" }, permission: "pull" })]);
+    expect(await role("tom")).toBe("reader");
+    await ix().ingest([orgEv("organization", "member_removed", member("tom", "member"))]);
+    expect(await readers("tom")).toEqual([]);
+    // Site admins read everything.
+    await ix().ingest([orgEv("account", "created", { account: { id: 72, login: "Sam", type: "User" }, site_admin: true })]);
+    expect(await readers("sam", "zed")).toEqual(["sam"]);
+  });
+
+  it("an org owner with no direct grant who is @mentioned gets the thread", async () => {
+    const owner = await call("POST", "/api/users", { login: "own-ev" });
+    const writer = await call("POST", "/api/users", { login: "wri-ev" });
+    const oa = { authorization: `Bearer ${owner.json.token}` };
+    const wa = { authorization: `Bearer ${writer.json.token}` };
+    expect((await call("POST", "/api/orgs", { login: "org-ev" }, oa)).status).toBe(201);
+    expect((await call("PATCH", "/api/orgs/org-ev", { baseRole: "none" }, oa)).status).toBe(200);
+    const r = await call("POST", "/api/repos", { owner: "org-ev", name: "inbox", collaborators: [{ login: "wri-ev", role: "write" }] }, oa);
+    expect(r.status, JSON.stringify(r.json)).toBe(201);
+    const i = await call("POST", "/api/v3/repos/org-ev/inbox/issues", { title: "Owner, please look", body: "@own-ev the release notes need your sign-off" }, wa);
+    expect(i.status, JSON.stringify(i.json)).toBe(201);
+    const list = await until(
+      () => call("GET", "/api/v3/notifications", undefined, oa),
+      (x) => Array.isArray(x.json) && x.json.some((t: { subject: { title: string } }) => t.subject.title === "Owner, please look"),
+      "the org owner's inbox has the thread",
+    );
+    expect(list.json.find((t: { subject: { title: string } }) => t.subject.title === "Owner, please look")).toMatchObject({ reason: "mention", repository: { full_name: "org-ev/inbox" } });
+  }, 2 * UNTIL_MS + 10_000);
+});
+
 describe("webhooks", () => {
   it("REST: create, list, edit, read config, refuse readers, delete", async () => {
     const rita = await principal("hook-rita");

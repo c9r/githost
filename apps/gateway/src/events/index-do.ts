@@ -10,7 +10,12 @@ import { handleOf, isOrgEvent, type OrgEvent, type QueueBody, type RepoEvent, ty
  * by who reads which repository in SQL:
  * - `feed`: the merged event feed (`/api/events`, activity); `seq` is the cursor.
  * - `repos`: each repository's summary (`/api/repos`), visibility and creation time.
- * - `access`: who reads each repository, from `repository` and `member` events.
+ * - `access`: direct grants on each repository, from `repository` and `member` events.
+ * - org facts, from the Account DOs' events (repo null): `accounts` (site admins), `org_members`
+ *   (owners are "admin"), `org_base` (the org's base role), `teams` and `team_members` by the
+ *   team's never-reused id, and `team_grants` (repo, team id) from the Repo DOs' `team` events.
+ *   Who reads a repository is the union `can()` takes: direct ∪ owner ∪ org owner ∪ org base role
+ *   ∪ team grant via membership (∪ site admin, ∪ public for participants: `readersOf`).
  * - `review_index`: open and closed reviews and pull requests (`/api/reviews`, "Needs you").
  * Every write is idempotent: events by (repo, seq), state by a per-repository version.
  */
@@ -106,6 +111,31 @@ export function legacyRole(r: string | null): "reader" | "writer" | "admin" | nu
   return r === "read" || r === "triage" || r === "reader" ? "reader" : "writer";
 }
 
+/** A handle's owner, lowercased: `owner/name`, or the acceptance org for a bare name. */
+const OWNER_OF = (col: string) => `CASE WHEN instr(${col}, '/') > 0 THEN lower(substr(${col}, 1, instr(${col}, '/') - 1)) ELSE 'acceptance' END`;
+const ownerOf = (handle: string) => (handle.includes("/") ? handle.slice(0, handle.indexOf("/")).toLowerCase() : "acceptance");
+/** Legacy role → rank (0: none). */
+const RANK = (e: string) => `CASE ${e} WHEN 'admin' THEN 3 WHEN 'writer' THEN 2 WHEN 'reader' THEN 1 ELSE 0 END`;
+/** An org's base role ("none" is none). */
+const baseOf = (v: unknown) => (typeof v === "string" && v !== "none" ? legacyRole(v) : null);
+
+/**
+ * The rank (0–3) of `login` on the repository row aliased `r` (its repo, owner), from every source
+ * but site admin and public: direct, owner, org owner, org base role, team grants via membership.
+ * `login` and `lc` are SQL expressions (the login as given, and lowercased); `n` placeholders
+ * each, in the order of `rankArgs`.
+ */
+function rankSql(login: string, lc: string, r = "r"): string {
+  const direct = `(SELECT ${RANK("a.role")} FROM access a WHERE a.repo = ${r}.repo AND a.login = ${login})`;
+  const owner = `(CASE WHEN ${r}.owner = ${lc} THEN 3 ELSE 0 END)`;
+  const org = `(SELECT CASE m.role WHEN 'admin' THEN 3 ELSE COALESCE((SELECT ${RANK("b.base")} FROM org_base b WHERE b.org = m.org), 0) END
+     FROM org_members m WHERE m.org = ${r}.owner AND m.login = ${lc} AND m.role IS NOT NULL)`;
+  const team = `(SELECT MAX(${RANK("g.role")}) FROM team_grants g JOIN team_members tm ON tm.org = g.org AND tm.tid = g.tid
+     WHERE g.repo = ${r}.repo AND g.role IS NOT NULL AND tm.login = ${lc} AND tm.present = 1)`;
+  return `MAX(COALESCE(${direct}, 0), ${owner}, COALESCE(${org}, 0), COALESCE(${team}, 0))`;
+}
+const rankArgs = (name: string) => [name, name.toLowerCase(), name.toLowerCase(), name.toLowerCase()];
+
 const kindOf = (ev: RepoEvent) => ev.actor.kind ?? (ev.actor.type === "Bot" ? "agent" : "human");
 
 export class Index extends DurableObject<Env> {
@@ -162,6 +192,23 @@ export class Index extends DurableObject<Env> {
       );
       CREATE INDEX IF NOT EXISTS review_index_state ON review_index(state, updated_at);
     `);
+    this.sql.exec(`
+      CREATE TABLE IF NOT EXISTS accounts (login TEXT PRIMARY KEY, id INTEGER, type TEXT, site_admin INTEGER NOT NULL DEFAULT 0, seq INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS org_members (org TEXT NOT NULL, login TEXT NOT NULL, role TEXT, seq INTEGER NOT NULL, PRIMARY KEY (org, login));
+      CREATE INDEX IF NOT EXISTS org_members_login ON org_members(login, org);
+      CREATE TABLE IF NOT EXISTS org_base (org TEXT PRIMARY KEY, base TEXT, seq INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS teams (org TEXT NOT NULL, tid INTEGER NOT NULL, slug TEXT, deleted INTEGER NOT NULL DEFAULT 0, seq INTEGER NOT NULL, PRIMARY KEY (org, tid));
+      CREATE TABLE IF NOT EXISTS team_members (org TEXT NOT NULL, tid INTEGER NOT NULL, login TEXT NOT NULL, present INTEGER NOT NULL, seq INTEGER NOT NULL, PRIMARY KEY (org, tid, login));
+      CREATE INDEX IF NOT EXISTS team_members_login ON team_members(login, org, tid);
+      CREATE TABLE IF NOT EXISTS team_grants (repo TEXT NOT NULL, tid INTEGER NOT NULL, org TEXT NOT NULL, role TEXT, seq INTEGER NOT NULL, PRIMARY KEY (repo, tid));
+      CREATE INDEX IF NOT EXISTS team_grants_team ON team_grants(org, tid);
+    `);
+    // Added after the first index: each repository's owner (lowercased), for the org union.
+    if (!this.sql.exec("SELECT 1 FROM pragma_table_info('repos') WHERE name = 'owner'").toArray().length) {
+      this.sql.exec("ALTER TABLE repos ADD COLUMN owner TEXT");
+      this.sql.exec(`UPDATE repos SET owner = ${OWNER_OF("repo")}`);
+    }
+    this.sql.exec("CREATE INDEX IF NOT EXISTS repos_owner ON repos(owner, repo)");
     // Added after the first index: the seq of the repository's last `repository deleted`.
     if (!this.sql.exec("SELECT 1 FROM pragma_table_info('repos') WHERE name = 'gone_seq'").toArray().length)
       this.sql.exec("ALTER TABLE repos ADD COLUMN gone_seq INTEGER NOT NULL DEFAULT 0");
@@ -188,12 +235,87 @@ export class Index extends DurableObject<Env> {
   }
 
   /** Membership, teams and base roles from an organization's Account DO (list queries use them). */
-  private applyOrgEvent(_ev: OrgEvent): void {
-    // Stored by the org-facts follow-up (events.md); accepted and ignored until then.
+  private applyOrgEvent(ev: OrgEvent): void {
+    const org = ev.organization.login.toLowerCase();
+    const p = ev.payload as Record<string, unknown>;
+    const seq = ev.seq;
+    const lc = (v: unknown) => (typeof v === "string" ? v.toLowerCase() : null);
+    if (ev.type === "account") {
+      const a = (p.account ?? {}) as { id?: number; login?: string; type?: string };
+      const login = lc(a.login) ?? org;
+      this.sql.exec(
+        `INSERT INTO accounts (login, id, type, site_admin, seq) VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT (login) DO UPDATE SET id = excluded.id, type = excluded.type, site_admin = excluded.site_admin, seq = excluded.seq WHERE excluded.seq > accounts.seq`,
+        login, a.id ?? null, a.type ?? null, p.site_admin ? 1 : 0, seq,
+      );
+      // An organization starts with the base role it was made with (the Account DO's default: read).
+      if (a.type === "Organization") this.setBase(login, "default_repository_permission" in p ? baseOf(p.default_repository_permission) : "reader", seq);
+    } else if (ev.type === "organization") {
+      if (ev.action === "edited" && "default_repository_permission" in p) this.setBase(org, baseOf(p.default_repository_permission), seq);
+      const m = (p.membership ?? null) as { user?: { login?: string }; role?: string } | null;
+      const login = lc(m?.user?.login);
+      if (login && (ev.action === "member_added" || ev.action === "member_removed")) {
+        const role = ev.action === "member_added" ? (m!.role === "admin" ? "admin" : "member") : null;
+        this.sql.exec(
+          `INSERT INTO org_members (org, login, role, seq) VALUES (?, ?, ?, ?)
+           ON CONFLICT (org, login) DO UPDATE SET role = excluded.role, seq = excluded.seq WHERE excluded.seq > org_members.seq`,
+          org, login, role, seq,
+        );
+        // Leaving the org leaves its teams (no per-team events are sent for that).
+        if (!role) this.sql.exec("UPDATE team_members SET present = 0, seq = ? WHERE org = ? AND login = ? AND seq < ?", seq, org, login, seq);
+      }
+    } else if (ev.type === "team") {
+      const t = (p.team ?? null) as { id?: number; slug?: string } | null;
+      if (typeof t?.id !== "number") return;
+      const deleted = ev.action === "deleted" ? 1 : 0;
+      this.sql.exec(
+        `INSERT INTO teams (org, tid, slug, deleted, seq) VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT (org, tid) DO UPDATE SET slug = excluded.slug, deleted = excluded.deleted, seq = excluded.seq WHERE excluded.seq > teams.seq`,
+        org, t.id, t.slug ?? null, deleted, seq,
+      );
+      // A deleted team's members go; its grants then reach no one (a new team of the slug has a new id).
+      if (deleted) this.sql.exec("UPDATE team_members SET present = 0, seq = ? WHERE org = ? AND tid = ? AND seq < ?", seq, org, t.id, seq);
+    } else if (ev.type === "membership" && p.scope === "team") {
+      const t = (p.team ?? null) as { id?: number } | null;
+      const login = lc((p.member as { login?: string } | undefined)?.login);
+      if (typeof t?.id !== "number" || !login) return;
+      const present = ev.action === "added" ? 1 : 0;
+      // Nothing from before the team was deleted, or before the member left the org, comes back.
+      if (present) {
+        const gone = this.sql.exec<{ n: number }>(
+          `SELECT (SELECT COUNT(*) FROM teams WHERE org = ? AND tid = ? AND deleted = 1 AND seq > ?)
+                + (SELECT COUNT(*) FROM org_members WHERE org = ? AND login = ? AND role IS NULL AND seq > ?) AS n`,
+          org, t.id, seq, org, login, seq,
+        ).one().n;
+        if (gone) return;
+      }
+      this.sql.exec(
+        `INSERT INTO team_members (org, tid, login, present, seq) VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT (org, tid, login) DO UPDATE SET present = excluded.present, seq = excluded.seq WHERE excluded.seq > team_members.seq`,
+        org, t.id, login, present, seq,
+      );
+    }
+  }
+
+  private setBase(org: string, base: string | null, seq: number): void {
+    this.sql.exec(
+      `INSERT INTO org_base (org, base, seq) VALUES (?, ?, ?)
+       ON CONFLICT (org) DO UPDATE SET base = excluded.base, seq = excluded.seq WHERE excluded.seq > org_base.seq`,
+      org, base, seq,
+    );
+  }
+
+  /** A Repo DO's team grant (GitHub's `team` added_to_repository / edited / removed_from_repository). */
+  private setTeamGrant(repo: string, tid: number, role: string | null, seq: number): void {
+    this.sql.exec(
+      `INSERT INTO team_grants (repo, tid, org, role, seq) VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT (repo, tid) DO UPDATE SET role = excluded.role, seq = excluded.seq WHERE excluded.seq > team_grants.seq`,
+      repo, tid, ownerOf(repo), legacyRole(role), seq,
+    );
   }
 
   private ensureRepo(repo: string): void {
-    this.sql.exec("INSERT OR IGNORE INTO repos (repo) VALUES (?)", repo);
+    this.sql.exec("INSERT OR IGNORE INTO repos (repo, owner) VALUES (?, ?)", repo, ownerOf(repo));
   }
 
   private setAccess(repo: string, login: string, rawRole: string | null, refs: string[] | null, seq: number): void {
@@ -223,6 +345,7 @@ export class Index extends DurableObject<Env> {
   private applyDeleted(repo: string, seq: number): void {
     if (seq <= this.goneSeq(repo)) return;
     this.sql.exec("DELETE FROM access WHERE repo = ? AND seq < ?", repo, seq);
+    this.sql.exec("DELETE FROM team_grants WHERE repo = ? AND seq < ?", repo, seq);
     this.sql.exec("DELETE FROM review_index WHERE repo = ?", repo);
     this.sql.exec(
       `UPDATE repos SET created_at = NULL, visibility = 'private', head = NULL, refs = 0, updated_at = NULL, last_push = NULL,
@@ -250,6 +373,12 @@ export class Index extends DurableObject<Env> {
         this.applyDeleted(repo, ev.seq);
       } else if (ev.action === "publicized" || ev.action === "privatized") {
         this.sql.exec("UPDATE repos SET visibility = ? WHERE repo = ?", ev.action === "publicized" ? "public" : "private", repo);
+      }
+    } else if (ev.type === "team" || ev.type === "team_add") {
+      const t = (p.team ?? null) as { id?: number | null; permission?: string } | null;
+      if (typeof t?.id === "number") {
+        const role = ev.action === "removed_from_repository" ? null : String(p.permission ?? t.permission ?? "read");
+        this.setTeamGrant(repo, t.id, role, ev.seq);
       }
     } else if (ev.type === "member") {
       const login = (p.member as { login?: string } | undefined)?.login;
@@ -310,19 +439,33 @@ export class Index extends DurableObject<Env> {
    */
   private scope(p: Reader, col = "repo", withPublic = false): { sql: string; args: string[] } {
     if (p.admin) return { sql: "1", args: [] };
-    const direct = `${col} IN (SELECT repo FROM access WHERE login = ? AND role IS NOT NULL)`;
+    const lc = p.name.toLowerCase();
+    // Set-based, one subquery per source (each indexed), as can() takes them.
+    const reach = `(${col} IN (SELECT repo FROM access WHERE login = ? AND role IS NOT NULL)
+      OR ${col} IN (SELECT repo FROM repos WHERE owner = ?)
+      OR ${col} IN (SELECT r.repo FROM org_members m JOIN repos r ON r.owner = m.org WHERE m.login = ? AND m.role IS NOT NULL
+                     AND (m.role = 'admin' OR EXISTS (SELECT 1 FROM org_base b WHERE b.org = m.org AND b.base IS NOT NULL)))
+      OR ${col} IN (SELECT g.repo FROM team_members tm JOIN team_grants g ON g.org = tm.org AND g.tid = tm.tid
+                     WHERE tm.login = ? AND tm.present = 1 AND g.role IS NOT NULL))`;
     return {
-      sql: withPublic ? `(${direct} OR ${col} IN (SELECT repo FROM repos WHERE visibility = 'public'))` : direct,
-      args: [p.name],
+      sql: withPublic ? `(${reach} OR ${col} IN (SELECT repo FROM repos WHERE visibility = 'public'))` : reach,
+      args: [p.name, lc, lc, lc],
     };
   }
 
+  /** `p`'s role on the repository named by `col` (a public repository's outsider: reader). */
   private roleSql(p: Reader, col: string): { sql: string; args: string[] } {
     if (p.admin) return { sql: "'admin'", args: [] };
-    return { sql: `COALESCE((SELECT role FROM access a WHERE a.repo = ${col} AND a.login = ?), 'reader')`, args: [p.name] };
+    return {
+      sql: `(SELECT CASE ${rankSql("?", "?", "rr")} WHEN 3 THEN 'admin' WHEN 2 THEN 'writer' ELSE 'reader' END FROM repos rr WHERE rr.repo = ${col})`,
+      args: rankArgs(p.name),
+    };
   }
 
-  /** Readers of `repo` among `logins` (the notify consumer drops the rest). Admins aren't listed. */
+  /**
+   * Readers of `repo` among `logins` (the notify consumer drops the rest): whoever can() lets
+   * read it, by any path, and site admins; a public repository's participants all read it.
+   */
   readersOf(items: { repo: string; logins: string[] }[]): Record<string, string[]> {
     const out: Record<string, string[]> = {};
     for (const it of items.slice(0, 100)) {
@@ -334,9 +477,11 @@ export class Index extends DurableObject<Env> {
       }
       out[it.repo] = this.sql
         .exec<{ login: string }>(
-          "SELECT login FROM access WHERE repo = ? AND role IS NOT NULL AND login IN (SELECT value FROM json_each(?))",
-          it.repo,
+          `SELECT j.value AS login FROM json_each(?) j JOIN repos r ON r.repo = ?
+           WHERE EXISTS (SELECT 1 FROM accounts ac WHERE ac.login = lower(j.value) AND ac.site_admin = 1)
+              OR ${rankSql("j.value", "lower(j.value)")} > 0`,
           JSON.stringify(logins),
+          it.repo,
         )
         .toArray()
         .map((r) => r.login);
