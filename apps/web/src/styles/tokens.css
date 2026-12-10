@@ -23,6 +23,17 @@
   --fg-muted: light-dark(#59636e, #9aa4b0);
   --fg-on-emphasis: #ffffff;
 
+  /* ---- Syntax highlighting (the engine's token classes; see the file view). Each ≥ 4.5:1 on
+     --bg-canvas in its scheme. */
+  --syntax-comment: light-dark(#59636e, #9aa4b0);
+  --syntax-keyword: light-dark(#b3141f, #ff8a82);
+  --syntax-string: light-dark(#0a3069, #a5d6ff);
+  --syntax-constant: light-dark(#0550ae, #79c0ff);
+  --syntax-function: light-dark(#6639ba, #d2a8ff);
+  --syntax-type: light-dark(#8a3500, #ffa657);
+  --syntax-tag: light-dark(#116329, #7ee787);
+  --syntax-deleted: light-dark(#82071e, #ffa198);
+
   /* ---- Borders */
   --border-default: light-dark(#d1d9e0, #30363f);
   --border-muted: light-dark(#e3e8ee, #242a32);
