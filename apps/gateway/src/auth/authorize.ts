@@ -201,7 +201,8 @@ async function authorizeJob(env: Env, p: Pending, repos: RepoName[]): Promise<Au
  * view of them, 3 Durable Object calls in parallel, as authorizeAll makes for a request. No token
  * limits apply: the account's own grants. `who.id` is the account id recorded when it acted: an
  * account under that login with another id (the login re-registered), or a revoked one, is ANONYMOUS. The acceptance
- * administrator (`admin`, a reserved name) is SITE_ADMIN.
+ * administrator (`admin`) is SITE_ADMIN: safe only because `admin` is in accounts/names.ts RESERVED,
+ * so no account can hold it (keep it reserved). An organization never acts: ANONYMOUS.
  */
 export async function authorizeAs(env: Env, who: { login: string; id: number | null }, repo: RepoName): Promise<{ can(action: Action, ref?: string): Decision; role(): Role | null }> {
   const { login } = who;
@@ -213,7 +214,7 @@ export async function authorizeAs(env: Env, who: { login: string; id: number | n
   const subject: Subject =
     login === "admin"
       ? SITE_ADMIN
-      : a && a.id === who.id && a.revokedAt == null
+      : a && a.id === who.id && a.revokedAt == null && a.type !== "Organization"
         ? { id: a.id, login: a.login, type: a.type === "Bot" ? "Bot" : "User", siteAdmin: a.siteAdmin, owner: a.owner, orgs: owner?.membership ? { [owner.login]: owner.membership } : {}, token: null }
         : ANONYMOUS;
   const policy: RepoPolicy | null = part
