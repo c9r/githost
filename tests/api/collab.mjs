@@ -1,6 +1,6 @@
 // Issues and pull requests (docs/API.md "Issues" and "Pull requests"), run by tests/api/run.mjs.
-import { writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 
 export async function collab(t) {
   const { check, ok, call, git, expect, eq, bearer, remote, mk, tmp } = t;
@@ -479,6 +479,59 @@ export async function collab(t) {
     eq(i4.closed_by?.login, walt.name, "closed by the merger");
     const ce4 = (await ok("GET", xa(`/issues/${a4}/timeline`), { auth: bearer(rita) })).find((e) => e.event === "closed");
     eq([ce4?.commit_id, ce4?.pull_request?.number, ce4?.actor?.login], [m.json.sha, pr.number, walt.name], `closed by the pull request's commit ${JSON.stringify(ce4)}`);
+  });
+
+  await check("collab: CODEOWNERS: a pull request asks the owners of what it changes, and shows them", async () => {
+    const bob = await mk("cbob"); // writer
+    const O = `${R}-o`;
+    const oa = (p) => `/api/v3/repos/acceptance/${O}${p}`;
+    await ok("POST", "/api/repos", { body: { name: O, writers: [alice.name, walt.name, bob.name], readers: [rita.name] } });
+    const ow = join(tmp, "collab-o");
+    await git(tmp, "init", "-q", "-b", "main", ow);
+    const put = (file, text) => {
+      mkdirSync(dirname(join(ow, file)), { recursive: true });
+      writeFileSync(join(ow, file), text);
+    };
+    // Last match wins; a reader (rita) owns src/ with bob but can't be asked; alice owns docs/.
+    put(".github/CODEOWNERS", `# owners\n*       @${walt.name}\n/src/   @${bob.name} @${rita.name}\ndocs/   @${alice.name}\n*.md    @acceptance/docs\n`);
+    put("README.md", "r\n");
+    await git(ow, "add", ".");
+    await git(ow, "commit", "-qm", "first");
+    await git(ow, "push", "-q", remote(O, alice), "main");
+    await git(ow, "checkout", "-q", "-b", "change");
+    put("src/x.txt", "x\n");
+    put("docs/d.txt", "d\n");
+    put("notes.md", "n\n");
+    put("w.txt", "w\n");
+    await git(ow, "add", ".");
+    await git(ow, "commit", "-qm", "change");
+    await git(ow, "push", "-q", remote(O, alice), "change");
+    const pr = await ok("POST", oa("/pulls"), { auth: bearer(alice), body: { title: "Change", head: "change", base: "main" } });
+    // The queue asks the owners, before anyone opens the pull request: users only, never the
+    // author, only those who can review (collaborators with write).
+    const lc = (x) => x.toLowerCase();
+    let asked;
+    for (let i = 0; i < 80; i++) {
+      asked = (await ok("GET", oa(`/pulls/${pr.number}/requested_reviewers`), { auth: bearer(rita) })).users.map((u) => lc(u.login)).sort();
+      if (asked.length) break;
+      await new Promise((res) => setTimeout(res, 250));
+    }
+    eq(asked, [lc(bob.name), lc(walt.name)].sort(), "owners asked");
+    const tl = await ok("GET", oa(`/issues/${pr.number}/timeline?per_page=100`), { auth: bearer(rita) });
+    const rq = tl.filter((e) => e.event === "review_requested").map((e) => [lc(e.requested_reviewer?.login ?? ""), e.actor?.login]);
+    eq(rq.sort(), [[lc(bob.name), alice.name], [lc(walt.name), alice.name]].sort(), `review_requested by the author ${JSON.stringify(rq)}`);
+    const got = await ok("GET", oa(`/pulls/${pr.number}`), { auth: bearer(rita) });
+    eq(got.code_owners?.file, ".github/CODEOWNERS", `code_owners ${JSON.stringify(got.code_owners)}`);
+    const sets = got.code_owners.sets.map((x) => [x.pattern, x.owners]).sort((x, y) => (x[0] < y[0] ? -1 : 1));
+    eq(sets, [["*", [lc(walt.name)]], ["*.md", ["acceptance/docs"]], ["/src/", [lc(bob.name), lc(rita.name)].sort()], ["docs/", [lc(alice.name)]]], "owner sets: the last matching line decides");
+    eq(got.code_owners.truncated, false, "not truncated");
+    // Unprotected: no requirement, so it merges without the owners.
+    expect(!(got.merge_blockers ?? []).some((b) => b.rule === "require_code_owner_reviews"), "no rule, no blocker");
+    // Asked once per head: GETting it again asks nobody new.
+    await ok("DELETE", oa(`/pulls/${pr.number}/requested_reviewers`), { auth: bearer(alice), body: { reviewers: [walt.name] } });
+    await ok("GET", oa(`/pulls/${pr.number}`), { auth: bearer(rita) });
+    const again = (await ok("GET", oa(`/pulls/${pr.number}/requested_reviewers`), { auth: bearer(rita) })).users.map((u) => lc(u.login));
+    eq(again, [lc(bob.name)], "not asked again for the same head");
   });
 
   return { R, alice, walt, rita, olga, work, api, n1 };

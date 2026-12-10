@@ -746,6 +746,28 @@ Reactions: `…/pulls/comments/:id/reactions` as for issue comments.
 `{"reviewers": [login]}` (triage) → pull. GET → `{"users", "teams": []}`. Submitting a
 review removes the reviewer from the list.
 
+#### Code owners
+The base branch's `.github/CODEOWNERS`, `CODEOWNERS` or `docs/CODEOWNERS` (the first found, at
+most 3 MB), in GitHub's syntax: `pattern @login|@org/team…`, the last matching line deciding
+each path; email owners and `!`/`[…]` patterns are ignored. The engine reads it at the base's
+tip and every path the pull request changes (from the merge base), on the mergeability check
+it already runs, and returns the distinct owner sets: `GET …/pulls/:number` has
+`"code_owners": {"file", "sets": [{"pattern", "owners": [login|org/team]}], "truncated"}`
+(lower case; absent while unknown). More than 50 sets are `truncated`.
+
+When a pull request is opened, reopened or given a new head, the collab queue computes its
+owners (3 subrequests) and asks them for a review once per head: as `review_requested` by the
+pull request's author, users only (teams aren't requested), never the author, and only
+collaborators with write access or more; at most 15.
+
+A protection rule's `required_pull_request_reviews.require_code_owner_reviews` makes each set
+need an approval at the head from one of its owners (merge blocker `require_code_owner_reviews`,
+naming the owners still needed). The author's own approval never counts. A team owner is met by
+an approver who was in the team when they approved: the approval keeps the approver's teams,
+and a later change to the team isn't seen until they approve again. A truncated list can't be
+met by reviews and blocks (an admin merges, if `enforce_admins` is off, or split the pull
+request).
+
 ## Agents and activity
 
 ### `GET /api/agents?after=<name>&limit=500`

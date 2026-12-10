@@ -27,6 +27,7 @@ mod search_bench;
 mod tags;
 mod forks;
 mod code;
+mod owners;
 
 use gix::ObjectId;
 use gix::objs::{Exists, Find, FindExt, Kind};

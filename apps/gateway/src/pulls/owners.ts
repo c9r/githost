@@ -1,0 +1,81 @@
+// Code owners (docs/API.md "Code owners"): the engine reads CODEOWNERS at the base tip and the
+// whole change, and returns the distinct owner sets of the lines that decide a changed path
+// (crates/engine/src/owners.rs), on the mergeability call that already runs; the Repo DO keeps
+// them in `reviews.checked` beside mergeability, for that (head, tip). From there, in the DO and
+// without subrequests: the gate asks which sets still lack an approval (codeOwnerReview), and
+// the owners are asked for a review once per head (ownersToRequest).
+
+/** What the engine returns for one (head, tip). */
+export interface Owners {
+  /** The CODEOWNERS file used, or null if the base has none. */
+  file: string | null;
+  /** Distinct owner sets: `login` or `org/team`, lower case. */
+  sets: { pattern: string; owners: string[] }[];
+  /** Changed paths looked at. */
+  paths: number;
+  /** More than 50 sets: the rest aren't listed, and the requirement can't be met by reviews. */
+  truncated: boolean;
+}
+
+export interface CodeOwnerReview {
+  /** Sets with no approval from one of their owners (each a list of logins and org/teams). */
+  needed: string[][];
+  /** Owners are known for the current head and the base's tip. */
+  known: boolean;
+  truncated: boolean;
+}
+
+type Checked = { head?: string; tip?: string; owners?: Owners | null };
+
+/** The owners stored for pull request `n`'s current head and its base's current tip, or null. */
+export function storedOwners(sql: SqlStorage, n: number): { owners: Owners; author: string } | null {
+  const r = sql
+    .exec<{ head: string; target: string; author: string; checked: string | null }>("SELECT head, target, author, checked FROM reviews WHERE id = ?", n)
+    .toArray()[0];
+  if (!r?.checked) return null;
+  const tip = sql.exec<{ oid: string }>("SELECT oid FROM refs WHERE name = ?", r.target).toArray()[0]?.oid ?? null;
+  const c = JSON.parse(r.checked) as Checked;
+  if (!c.owners || c.head !== r.head || c.tip !== (tip ?? "0".repeat(40))) return null;
+  return { owners: c.owners, author: r.author };
+}
+
+/**
+ * Which code-owner sets of pull request `n` still lack an approval among `approvers` (the
+ * gate's list: approvals that count at the current head). An `org/team` owner is met by an
+ * approver who was in that team when they approved (the verdict keeps their teams; membership
+ * changed later isn't seen). The pull request's author never counts, even as an owner.
+ */
+export function codeOwnerReview(sql: SqlStorage, n: number, approvers: string[]): CodeOwnerReview {
+  const s = storedOwners(sql, n);
+  if (!s) return { needed: [], known: false, truncated: false };
+  const author = s.author.toLowerCase();
+  const who = approvers.map((a) => a.toLowerCase()).filter((a) => a !== author);
+  const teams = new Set<string>();
+  if (who.length && s.owners.sets.some((x) => x.owners.some((o) => o.includes("/")))) {
+    // Each approver's teams, as their latest approval recorded them.
+    for (const v of sql.exec<{ by: string; teams: string | null }>(
+      `SELECT v.by, v.teams FROM verdicts v WHERE v.review = ? AND v.state = 'APPROVED'
+         AND v.id = (SELECT MAX(id) FROM verdicts w WHERE w.review = v.review AND w.by = v.by AND w.verdict IN ('approve', 'reject'))
+       LIMIT 100`,
+      n,
+    ))
+      if (who.includes(v.by.toLowerCase())) for (const t of JSON.parse(v.teams ?? "[]") as string[]) teams.add(t.toLowerCase());
+  }
+  const met = (o: string) => (o.includes("/") ? teams.has(o) : who.includes(o));
+  return { needed: s.owners.sets.filter((x) => !x.owners.some(met)).map((x) => x.owners), known: true, truncated: s.owners.truncated };
+}
+
+/** Owners (logins, not teams) to ask for a review now that `owners` are known for the head. */
+export function ownersToRequest(owners: Owners, author: string, requested: string[]): string[] {
+  const a = author.toLowerCase();
+  const have = new Set(requested.map((r) => r.toLowerCase()));
+  const out = new Set<string>();
+  for (const s of owners.sets) for (const o of s.owners) if (!o.includes("/") && o !== a && !have.has(o)) out.add(o);
+  return [...out].sort().slice(0, 15);
+}
+
+/** The caller's teams in the repository owner's org, as CODEOWNERS names them (`org/team`). */
+export function teamsOf(subject: { orgs: Record<string, { teams: string[] }> }, owner: string): string[] {
+  const k = Object.keys(subject.orgs).find((o) => o.toLowerCase() === owner.toLowerCase());
+  return k ? subject.orgs[k].teams.map((t) => `${owner}/${t}`.toLowerCase()) : [];
+}

@@ -1,5 +1,7 @@
 // The `collab` queue's consumer (events router, src/events/queue.ts collabWants). One envelope per
 // invocation (max_batch_size 1), each a fixed number of subrequests:
+// - a pull request opened, reopened or given a new head: its code owners, so they're asked for a
+//   review without anyone opening the pull request (state 1, engine 1, Repo DO 1);
 // - a push that moves the default branch: its new commits' messages close ("Fixes #n") and
 //   reference issues (state 1, merged pull request? 1, engine log 1, Repo DO 1). When the push
 //   is a pull request's merge, its head's commits count too (squash and rebase merges) and
@@ -13,6 +15,7 @@ import { repoStub } from "../env";
 import type { QueueBody, RepoEvent } from "../events/emit";
 import { MAX_FOREIGN_REFS } from "../issues/store";
 import type { Kind } from "../registry";
+import type { Owners } from "./owners";
 
 /** Commits read per default-branch push (the newest first); more are left unreferenced. */
 export const MAX_PUSH_COMMITS = 100;
@@ -40,6 +43,8 @@ async function handle(env: Env, b: QueueBody): Promise<void> {
   if (e.type === "push") {
     const p = e.payload as PushPayload;
     if (!p.created && !p.deleted && p.default_branch && p.ref === `refs/heads/${p.default_branch}`) await commitRefs(env, e, p);
+  } else if (e.type === "pull_request") {
+    await codeOwners(env, e);
   } else if (e.type === "collab.cross_reference_out" && e.repo.visibility === "public") {
     await foreignRefs(env, e);
   }
@@ -65,6 +70,27 @@ async function commitRefs(env: Env, e: RepoEvent, p: PushPayload): Promise<void>
   if (!commits.length) return;
   const r = await stub.collab(actorOf(e, rn.handle), { op: "commitRefs", commits, ...(pr ? { via: { pull: pr.number, commit: p.after } } : {}) });
   if ("error" in r) console.error(`commit references in ${rn.full}: ${r.error}`);
+}
+
+/** A pull request's head is new: compute its code owners (no merge dry run) and note them. */
+async function codeOwners(env: Env, e: RepoEvent): Promise<void> {
+  const p = e.payload as { number?: number; pull_request?: { head?: { sha?: string }; base?: { ref?: string } } };
+  const rn = parseRepo(e.repo.full_name);
+  const head = p.pull_request?.head?.sha;
+  const base = p.pull_request?.base?.ref;
+  if (!rn || !p.number || !head || !base) return;
+  const stub = repoStub(env, rn.full);
+  const s = await stub.state();
+  const tip = s.refs.find((r) => r.name === `refs/heads/${base}`)?.oid;
+  if (!s.key || !tip) return;
+  const res = await engineFetch(env, `${env.ENGINE_URL}/repos/${s.key}/mergeability`, {
+    method: "POST",
+    headers: { "x-githost-secret": env.INTERNAL_SECRET ?? "", "content-type": "application/json" },
+    body: JSON.stringify({ packs: s.packs, ours: tip, theirs: head, methods: [], owners: true }),
+  });
+  if (!res.ok) throw new Error(`engine mergeability: ${res.status}`);
+  const owners = ((await res.json()) as { owners?: Owners }).owners;
+  if (owners) await stub.noteCheck(p.number, { head, tip, mergeable: "unknown", conflicts: null, size: null, owners });
 }
 
 /** A public repository's issue named issues elsewhere: record it on each. */

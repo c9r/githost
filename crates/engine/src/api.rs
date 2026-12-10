@@ -423,10 +423,11 @@ fn store_pack(cfg: &Cfg, repo: &str, o: &Value, tip: ObjectId, common: &[ObjectI
     Ok(json!({"key": key, "objects": indexed.index.num_objects, "bytes": bytes}))
 }
 
-/// `{ours, theirs, methods?}` → `{<method>: {state, conflicts, conflictCommit?}}` for each method
-/// (default all three): what merging theirs into ours by that method would do, nothing written.
-/// state: "up-to-date", "fast-forward", "clean" or "conflict". Squash conflicts exactly when a
-/// merge does (same merged tree), so they share one tree merge.
+/// `{ours, theirs, methods?, owners?}` → `{<method>: {state, conflicts, conflictCommit?}}` for each
+/// method (default all three): what merging theirs into ours by that method would do, nothing
+/// written. state: "up-to-date", "fast-forward", "clean" or "conflict". Squash conflicts exactly
+/// when a merge does (same merged tree), so they share one tree merge. With `owners: true`, also
+/// `owners`: the code owners the change needs, from CODEOWNERS at ours (see `owners.rs`).
 pub(crate) fn mergeability(g: gix::Repository, o: &Value) -> Res<Out> {
     use super::merge::{Method, Opts, Outcome, Who, run};
     let ours = oid(o, "ours")?;
@@ -435,6 +436,7 @@ pub(crate) fn mergeability(g: gix::Repository, o: &Value) -> Res<Out> {
         None => vec![Method::Merge, Method::Squash, Method::Rebase],
         Some(a) => a.iter().map(|m| Method::parse(m.as_str())).collect::<Res<_>>()?,
     };
+    let owners = if o.get("owners").and_then(Value::as_bool) == Some(true) { Some(super::owners::for_merge(&g, ours, theirs)?) } else { None };
     let g = g.with_object_memory();
     let opts = |method| Opts {
         method,
@@ -472,6 +474,9 @@ pub(crate) fn mergeability(g: gix::Repository, o: &Value) -> Res<Out> {
             Method::Rebase => state(run(&g, ours, theirs, &opts(Method::Rebase))?),
         };
         res.insert(m.as_str().into(), v);
+    }
+    if let Some(v) = owners {
+        res.insert("owners".into(), v);
     }
     Ok(Out::Json(200, Value::Object(res)))
 }

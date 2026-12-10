@@ -125,6 +125,8 @@ const COLUMNS = [
   // Pull request reviews. `verdict` stays approve|reject for the reviews API, plus comment.
   "ALTER TABLE verdicts ADD COLUMN state TEXT",
   "ALTER TABLE verdicts ADD COLUMN commit_id TEXT",
+  // The reviewer's teams in the owner's org when they reviewed (`org/team`, JSON): code owners.
+  "ALTER TABLE verdicts ADD COLUMN teams TEXT",
 ];
 
 const INDEXES = `
