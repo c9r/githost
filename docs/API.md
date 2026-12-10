@@ -550,7 +550,7 @@ For writers; the head must already be in the repository (push it to a branch, or
 
 ### `GET /api/repos/:repo/reviews/:id`
 The review, plus `"commits": [commit]` (target..head), `"files": [diff file]` (merge base
-to head), `"revisions": [{"revision", "head", "base", "by", "at"}]`, `"comments": [comment]`,
+to head; the first 100, with `"totalFiles"`: page the rest at `…/pulls/:number/files`), `"revisions": [{"revision", "head", "base", "by", "at"}]`, `"comments": [comment]`,
 `"verdicts": [verdict]`. `mergeable` is computed here.
 
 ### `PATCH /api/repos/:repo/reviews/:id`
@@ -816,7 +816,10 @@ it's made.
 #### `GET /api/repos/:repo/pulls/:number/commits`, `GET …/files`
 Commits base..head, oldest first (at most 250), as GitHub's commit objects; changed files
 `{"filename", "status", "additions", "deletions", "changes", "patch"?, "previous_filename"?,
-"blob_url", "raw_url", "contents_url"}`. Paged.
+"blob_url", "raw_url", "contents_url"}`. Paged (`per_page` ≤ 100): the engine builds only the
+page's files, so a large pull request costs a page's work, not its whole diff; the Link header
+pages the rest. `?hl=1` (/api only): each file also carries `hl`, highlighting tokens per line of
+its `patch` (as compare's files), null where plain.
 A commit's `author` and `committer` (beside `commit.author`/`commit.committer`) are the accounts
 its emails name, as on GitHub, here and in the code API's commits and compare: a noreply address
 of this host, `<id>+<login>@users.noreply.<host>` (the id must be the account's) or
