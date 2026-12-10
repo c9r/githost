@@ -119,11 +119,15 @@ const ownersOf = (m: WithOwners | null): { methods: Mergeability | null; owners:
  * against the target's tip, computed now and remembered for the index. `mergeable` is GitHub's:
  * whether the default method (merge) applies cleanly; `rebaseable` the same for rebase.
  */
-async function live(c: CollabCtx, d: PullData): Promise<Live> {
+type View = NonNullable<Awaited<ReturnType<CollabCtx["stub"]["pullView"]>>>;
+type Settled = { live: Live; pull: PullData; requested: View["requested"] };
+
+async function live(c: CollabCtx, v: View): Promise<Settled> {
+  const d = v.pull;
   const p = d.pull;
-  if (p.state === "merged" || p.state === "closed") return stored(d);
-  const s = await c.stub.state();
-  const tip = s.refs.find((r) => r.name === p.target)?.oid ?? null;
+  if (p.state === "merged" || p.state === "closed") return { live: stored(d), pull: d, requested: v.requested };
+  const s = { packs: v.packs };
+  const tip = v.tip;
   // Owners cost the engine a CODEOWNERS read and a diff: only when the rule needs them, or when
   // they aren't known for this (head, tip) yet (then they're also requested; pulls/owners.ts).
   const prev = d.checked ? (JSON.parse(d.checked) as { head?: string; tip?: string; owners?: Owners }) : null;
@@ -144,11 +148,13 @@ async function live(c: CollabCtx, d: PullData): Promise<Live> {
     additions: diff.files.reduce((n, f) => n + (f.additions ?? 0), 0),
     deletions: diff.files.reduce((n, f) => n + (f.deletions ?? 0), 0),
   };
-  if (methods) await c.stub.noteCheck(p.id, { head: p.head, tip: tip ?? ZERO, mergeable, conflicts, size, methods, ...(owners ? { owners } : {}) });
-  // GitHub's mergeable_state and what blocks the merge, from the base's protection rule
-  // (pulls/gate.ts, in the Repo DO): draft, dirty, blocked, behind, unstable, clean.
-  const g = await c.stub.gate(p.id, who(c), methods);
-  return {
+  // Note the check, then GitHub's mergeable_state and what blocks the merge, from the base's
+  // protection rule (pulls/gate.ts, in the Repo DO): draft, dirty, blocked, behind, unstable,
+  // clean; and the pull read back, in one Repo DO call.
+  const check = methods ? { head: p.head, tip: tip ?? ZERO, mergeable, conflicts, size, methods, ...(owners ? { owners } : {}) } : null;
+  const st = (await c.stub.settlePull(p.id, check, who(c), methods)) ?? fail(404, "pull request not found");
+  const g = st.gate;
+  return { pull: st.pull, requested: st.requested, live: {
     mergeable: methods ? mergeable !== "conflict" : null,
     rebaseable: methods ? methods.rebase.state !== "conflict" : null,
     mergeableState: g?.mergeableState ?? "unknown",
@@ -158,7 +164,7 @@ async function live(c: CollabCtx, d: PullData): Promise<Live> {
     commits: log.length,
     size,
     codeOwners: owners,
-  };
+  } };
 }
 
 function commitJson(c: CollabCtx, x: Commit, people: (email: string) => Person = () => null) {
@@ -441,17 +447,17 @@ export const pullRoutes: Route[] = [
     action: "pulls:read",
     async handler(c) {
       const n = int(c.params.number, "pull request");
-      const d = await pullOr404(c, n);
-      const l = await live(c, d);
-      let cur = (await c.stub.pull(n)) ?? d;
+      const view = (await c.stub.pullView(n)) ?? fail(404, "pull request not found");
+      const settled = await live(c, view);
+      const { live: l, requested: rq } = settled;
+      let cur = settled.pull;
       // From a fork: is it still there (by storage key)? If not, the pull request keeps its head
-      // as "unknown repository" (pulls/forks.ts). 1 subrequest, 2 more the first time it's gone.
+      // as "unknown repository" (pulls/forks.ts). 1 subrequest, 1 more the first time it's gone.
       if (cur.pull.headRepo && cur.pull.headKey && !cur.pull.headGone) {
         const rn = parseRepo(cur.pull.headRepo);
         const now = rn ? await repoStub(c.env, rn.full).storageKeyHere() : null;
         if (now !== cur.pull.headKey) {
-          await c.stub.forkHeadGone(n, cur.pull.headKey);
-          cur = (await c.stub.pull(n)) ?? cur;
+          cur = (await c.stub.forkHeadGone(n, cur.pull.headKey)) ?? cur;
         }
       }
       const p = cur.pull;
@@ -461,7 +467,7 @@ export const pullRoutes: Route[] = [
         issue: { author: cur.issue.author, state: cur.issue.state, locked: !!cur.issue.locked, pull: true, merged: p.state === "merged" },
         pull: { reviewState: p.state, target: p.target, headRef: p.headRef, blockers: l.blockers ?? [] },
       });
-      return reply({ ...pullJson(c, cur, l, await requested(c, n)), viewer: v });
+      return reply({ ...pullJson(c, cur, l, rq), viewer: v });
     },
   },
   {
