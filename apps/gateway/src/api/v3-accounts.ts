@@ -9,7 +9,7 @@ import { ACCEPTANCE_ORG, parseRepo, validLogin } from "../accounts/names";
 import { rank, type Role } from "../auth/actions";
 import { accountStub, type Env, indexStub, registry } from "../env";
 import type { RepoListItem } from "../events/index-do";
-import type { Principal } from "../registry";
+import type { AccountRef, Principal } from "../registry";
 import { fullUser, iso, nodeId, provisionalId, repoShape, simpleUser } from "./shapes";
 import { ghFail, ghJson, pageResponse, paging, type Route, type V3Ctx } from "./v3";
 
@@ -66,14 +66,21 @@ function orgShape(origin: string, a: AccountInfo, view: { member: boolean; role:
   };
 }
 
-function teamShape(origin: string, org: string, t: { slug: string; name: string; members: number }) {
-  const api = `${origin}/api/v3/orgs/${encodeURIComponent(org)}/teams/${encodeURIComponent(t.slug)}`;
-  const id = provisionalId(`${org}/${t.slug}`);
+/**
+ * A team's id: the org's id and the team's own never-reused number (accounts/account.ts `tid`),
+ * as one integer, so it is unique across orgs and stable for the team's life.
+ */
+export const teamId = (orgId: number, tid: number) => orgId * 1_000_000 + tid;
+
+function teamShape(origin: string, org: AccountInfo, t: { id: number; slug: string; name: string; members: number }) {
+  const api = `${origin}/api/v3/orgs/${encodeURIComponent(org.login)}/teams/${encodeURIComponent(t.slug)}`;
+  // Teams made before ids were counted have none: theirs stays derived from the name.
+  const id = t.id != null ? teamId(org.id, t.id) : provisionalId(`${org.login}/${t.slug}`);
   return {
     id,
     node_id: nodeId("T", id),
     url: api,
-    html_url: `${origin}/orgs/${encodeURIComponent(org)}/teams/${encodeURIComponent(t.slug)}`,
+    html_url: `${origin}/orgs/${encodeURIComponent(org.login)}/teams/${encodeURIComponent(t.slug)}`,
     name: t.name,
     slug: t.slug,
     description: null,
@@ -126,7 +133,9 @@ async function repoList(c: V3Ctx, p: Principal | null, owner?: AccountInfo, view
     : await index.repoPage(reader, after, skip + pg.perPage + 1);
   const page = rows.slice(skip, skip + pg.perPage);
   const more = rows.length > skip + pg.perPage;
-  const items = page.map((r) => repoItem(c, r, owner, view.floor));
+  // Owners' ids: the account in hand, else one Registry call for the page's owners.
+  const owners = owner ? null : await ownerIds(c, page.map((r) => parseRepo(r.name)!.owner));
+  const items = page.map((r) => repoItem(c, r, owner, view.floor, owners));
   const res = pageResponse(c, pg, items, more);
   const link = res.headers.get("link");
   if (more && link && page.length)
@@ -141,15 +150,24 @@ async function repoList(c: V3Ctx, p: Principal | null, owner?: AccountInfo, view
   return res;
 }
 
-function repoItem(c: V3Ctx, r: Row, owner: AccountInfo | undefined, floor: Role | null) {
+/** Registry ids and types of `logins` (≤ 100), by lowercased login. 1 call (none for none). */
+async function ownerIds(c: V3Ctx, logins: string[]): Promise<Map<string, AccountRef>> {
+  const uniq = [...new Set(logins.map((l) => l.toLowerCase()))];
+  if (!uniq.length) return new Map();
+  return new Map((await registry(c.env).accounts(uniq)).map((a) => [a.login.toLowerCase(), a]));
+}
+
+function repoItem(c: V3Ctx, r: Row, owner: AccountInfo | undefined, floor: Role | null, owners: Map<string, AccountRef> | null) {
   const rn = parseRepo(r.name)!;
   const pub = r.visibility === "public";
   const base: Role | null = floor ?? (pub ? "read" : null);
   const direct = r.role ? (ROLE[r.role] ?? null) : null;
   const role = !direct ? base : !base ? direct : rank(direct) >= rank(base) ? direct : base;
+  const o = owners?.get(rn.owner.toLowerCase());
   const ownerType = owner ? owner.type : rn.owner.toLowerCase() === ACCEPTANCE_ORG ? "Organization" : "User";
   return repoShape(c.origin, {
-    owner: { id: owner?.id, login: owner?.login ?? rn.owner, type: ownerType },
+    id: r.id ?? undefined,
+    owner: owner ? { id: owner.id, login: owner.login, type: owner.type } : { id: o?.id, login: o?.login ?? rn.owner, type: (o?.type as AccountInfo["type"] | undefined) ?? ownerType },
     name: rn.name,
     // `/user/repos` rows don't carry visibility; those are repositories granted to the caller.
     visibility: pub ? "public" : "private",
@@ -241,11 +259,52 @@ async function listTeams(c: V3Ctx): Promise<Response> {
   const teams = await accountStub(c.env, v.org.login).teams();
   const p = paging(c.url);
   const from = (p.page - 1) * p.perPage;
-  return pageResponse(c, p, teams.slice(from, from + p.perPage).map((t) => teamShape(c.origin, v.org.login, t)), false, teams.length);
+  return pageResponse(c, p, teams.slice(from, from + p.perPage).map((t) => teamShape(c.origin, v.org, t)), false, teams.length);
+}
+
+/**
+ * `GET /user/orgs`: the caller's organizations, by login (the copy on the caller's own Account
+ * DO, at most 500), with their Registry ids. 2 calls in sequence.
+ */
+async function listUserOrgs(c: V3Ctx): Promise<Response> {
+  const p = paging(c.url);
+  const login = c.auth?.account?.login;
+  if (!login) return pageResponse(c, p, [], false);
+  const all = await accountStub(c.env, login).memberships();
+  const from = (p.page - 1) * p.perPage;
+  const slice = all.slice(from, from + p.perPage);
+  const ids = await ownerIds(c, slice.map((m) => m.org));
+  return pageResponse(
+    c,
+    p,
+    slice.map((m) => {
+      const a = ids.get(m.org.toLowerCase());
+      const api = `${c.origin}/api/v3/orgs/${encodeURIComponent(a?.login ?? m.org)}`;
+      return {
+        login: a?.login ?? m.org,
+        id: a?.id ?? provisionalId(m.org),
+        node_id: nodeId("O", a?.id ?? provisionalId(m.org)),
+        url: api,
+        repos_url: `${api}/repos`,
+        events_url: `${api}/events`,
+        hooks_url: `${api}/hooks`,
+        issues_url: `${api}/issues`,
+        members_url: `${api}/members{/member}`,
+        public_members_url: `${api}/public_members{/member}`,
+        avatar_url: `${c.origin}/avatars/${encodeURIComponent(a?.login ?? m.org)}`,
+        description: null,
+        // Ours: the caller's role in the org, GitHub's names ("admin" for owners).
+        role: m.role === "owner" ? "admin" : "member",
+      };
+    }),
+    false,
+    all.length,
+  );
 }
 
 export const routes: Route[] = [
   { method: "GET", pattern: "/user/repos", action: "user", handler: listUserRepos },
+  { method: "GET", pattern: "/user/orgs", action: "user", handler: listUserOrgs },
   { method: "GET", pattern: "/users/:username", action: "public", handler: getUserByLogin },
   { method: "GET", pattern: "/users/:username/repos", action: "any", handler: listAccountRepos },
   { method: "GET", pattern: "/orgs/:org", action: "any", handler: getOrg },

@@ -5,6 +5,7 @@
 import { csrf, HttpError } from "./http";
 import { tokenRoutes } from "./tokens";
 import { fullUser, repoShape } from "./shapes";
+import { registry } from "../env";
 import { ghFail, ghJson, type Route, type V3Ctx } from "./v3";
 
 /** `GET /user`: the caller. No calls beyond authentication. */
@@ -27,15 +28,15 @@ async function getUser(c: V3Ctx): Promise<Response> {
 /** Clone URL: acceptance repositories keep `/<name>.git` (the acceptance interface's URLs). */
 const cloneUrl = (c: V3Ctx) => `${c.origin}${c.full!.handle === c.full!.name ? `/${c.full!.name}` : `/${c.full!.owner}/${c.full!.name}`}.git`;
 
-/** `GET /repos/:owner/:repo`. Repo DO 2 (access table, summary), in parallel. */
+/** `GET /repos/:owner/:repo`. Repo DO 2 (access table, summary) and the owner's Registry id, in parallel. */
 async function getRepo(c: V3Ctx): Promise<Response> {
-  const [info, sum] = await Promise.all([c.repo.accessInfo(), c.repo.summary()]);
+  const [info, sum, [owner]] = await Promise.all([c.repo.accessInfo(), c.repo.summary(), registry(c.env).accounts([c.full!.owner])]);
   if (!info) return ghFail(404, "Not Found");
   const d = c.can("metadata:read");
   return ghJson(
     repoShape(c.origin, {
       id: info.id,
-      owner: { login: info.owner, type: info.ownerType },
+      owner: { id: owner?.id, login: info.owner, type: info.ownerType },
       name: info.name,
       visibility: info.visibility,
       defaultBranch: sum.head,

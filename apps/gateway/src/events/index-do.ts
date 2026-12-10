@@ -37,6 +37,8 @@ export interface RepoSummaryRow {
 
 export type RepoListItem = Omit<RepoSummaryRow, "head" | "lastPush"> & {
   name: string;
+  /** The Registry's id (null until an event carrying it reached the index). */
+  id: number | null;
   role: string;
   createdAt: number;
   defaultBranch: string | null;
@@ -218,6 +220,9 @@ export class Index extends DurableObject<Env> {
     // Added after the first index: the seq of the repository's last `repository deleted`.
     if (!this.sql.exec("SELECT 1 FROM pragma_table_info('repos') WHERE name = 'gone_seq'").toArray().length)
       this.sql.exec("ALTER TABLE repos ADD COLUMN gone_seq INTEGER NOT NULL DEFAULT 0");
+    // Added later (plat-api): the repository's Registry id, from the envelopes, for /api/v3 lists.
+    if (!this.sql.exec("SELECT 1 FROM pragma_table_info('repos') WHERE name = 'id'").toArray().length)
+      this.sql.exec("ALTER TABLE repos ADD COLUMN id INTEGER");
   }
 
   // ---- writes: the `index` consumer, one call per batch ----
@@ -369,6 +374,7 @@ export class Index extends DurableObject<Env> {
     this.sql.exec("UPDATE repos SET seen_seq = MAX(seen_seq, ?) WHERE repo = ?", ev.seq, repo);
     // Events from before a deletion change nothing the deletion cleared (they still enter the feed).
     const stale = ev.seq <= this.goneSeq(repo);
+    if (!stale && ev.repo.id) this.sql.exec("UPDATE repos SET id = ? WHERE repo = ? AND id IS NOT ?", ev.repo.id, repo, ev.repo.id);
     if (stale) {
       /* nothing to apply */
     } else if (ev.type === "repository") {
@@ -512,8 +518,8 @@ export class Index extends DurableObject<Env> {
     const sc = this.scope(p, "r.repo");
     const role = this.roleSql(p, "r.repo");
     return this.sql
-      .exec<{ repo: string; role: string; created_at: number | null; head: string | null; refs: number; updated_at: number | null; last_push: string | null; open_reviews: number }>(
-        `SELECT r.repo, ${role.sql} AS role, r.created_at, r.head, r.refs, r.updated_at, r.last_push, r.open_reviews
+      .exec<{ repo: string; id: number | null; role: string; created_at: number | null; head: string | null; refs: number; updated_at: number | null; last_push: string | null; open_reviews: number }>(
+        `SELECT r.repo, r.id, ${role.sql} AS role, r.created_at, r.head, r.refs, r.updated_at, r.last_push, r.open_reviews
          FROM repos r WHERE r.repo > ? AND r.created_at IS NOT NULL AND ${sc.sql} ORDER BY r.repo LIMIT ?`,
         ...role.args,
         after,
@@ -523,6 +529,7 @@ export class Index extends DurableObject<Env> {
       .toArray()
       .map((r) => ({
         name: r.repo,
+        id: r.id,
         role: r.role,
         createdAt: r.created_at ?? 0,
         defaultBranch: r.head,
@@ -553,8 +560,8 @@ export class Index extends DurableObject<Env> {
     const role = p.admin ? "'admin'" : !p.name ? "NULL" : `(CASE ${rankSql("?", "?")} WHEN 3 THEN 'admin' WHEN 2 THEN 'writer' WHEN 1 THEN 'reader' END)`;
     const roleArgs = p.admin || !p.name ? [] : rankArgs(p.name);
     return this.sql
-      .exec<{ repo: string; role: string | null; visibility: string; created_at: number | null; head: string | null; refs: number; updated_at: number | null; last_push: string | null; open_reviews: number }>(
-        `SELECT r.repo, ${role} AS role, r.visibility, r.created_at, r.head, r.refs, r.updated_at, r.last_push, r.open_reviews
+      .exec<{ repo: string; id: number | null; role: string | null; visibility: string; created_at: number | null; head: string | null; refs: number; updated_at: number | null; last_push: string | null; open_reviews: number }>(
+        `SELECT r.repo, r.id, ${role} AS role, r.visibility, r.created_at, r.head, r.refs, r.updated_at, r.last_push, r.open_reviews
          FROM repos r WHERE ${own} AND r.repo > ? AND r.created_at IS NOT NULL AND ${sc} ORDER BY r.repo LIMIT ?`,
         ...roleArgs,
         ...ownArgs,
@@ -565,6 +572,7 @@ export class Index extends DurableObject<Env> {
       .toArray()
       .map((r) => ({
         name: r.repo,
+        id: r.id,
         role: r.role,
         visibility: r.visibility,
         createdAt: r.created_at ?? 0,

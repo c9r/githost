@@ -203,6 +203,34 @@ export async function v3Checks(t) {
     eq(await status(anon.rest.teams.list({ org })), 401, "anonymous teams");
   });
 
+  await check("v3: ids are real and the same in every view (repositories, accounts, orgs, teams)", async () => {
+    const own = (await asUma.rest.repos.get({ owner: uma.name, repo: "own" })).data;
+    const ownInList = (await asUma.rest.repos.listForUser({ username: uma.name })).data.find((r) => r.name === "own");
+    const ownInMine = (await asUma.rest.repos.listForAuthenticatedUser({ per_page: 100 })).data.find((r) => r.name === "own");
+    eq([ownInList?.id, ownInMine?.id], [own.id, own.id], "repo id: /repos, /users/:u/repos, /user/repos");
+    const a1 = (await asMo.rest.repos.get({ owner: org, repo: "a1" })).data;
+    eq((await asMo.rest.repos.listForOrg({ org })).data.find((r) => r.name === "a1")?.id, a1.id, "repo id: /repos, /orgs/:org/repos");
+    const umaUser = (await anon.rest.users.getByUsername({ username: uma.name })).data;
+    eq([own.owner.id, ownInMine?.owner.id], [umaUser.id, umaUser.id], "owner id");
+    const moUser = (await anon.rest.users.getByUsername({ username: mo.name })).data;
+    const members = (await asMo.rest.orgs.listMembers({ org })).data;
+    eq(members.find((m) => m.login === mo.name)?.id, moUser.id, "account id: /users/:u, /orgs/:org/members");
+    const o = (await anon.rest.orgs.get({ org })).data;
+    eq([(await anon.rest.users.getByUsername({ username: org })).data.id, a1.owner.id], [o.id, o.id], "org id");
+    const [t1] = (await asMo.rest.teams.list({ org })).data;
+    const [t2] = (await asUma.rest.teams.list({ org })).data;
+    expect(Number.isInteger(t1.id) && t1.id === t2.id, `team id ${t1.id} ${t2.id}`);
+  });
+
+  await check("v3: GET /user/orgs lists the caller's organizations with their ids and role", async () => {
+    const mine = (await asMo.rest.orgs.listForAuthenticatedUser()).data;
+    const o = (await anon.rest.orgs.get({ org })).data;
+    eq(mine.map((x) => [x.login, x.id, x.role]), [[org, o.id, "member"]], "member");
+    eq((await asUma.rest.orgs.listForAuthenticatedUser()).data.find((x) => x.login === org)?.role, "admin", "owner is admin");
+    eq((await asOlga.rest.orgs.listForAuthenticatedUser()).data, [], "outsider");
+    eq(await status(anon.rest.orgs.listForAuthenticatedUser()), 401, "anonymous");
+  });
+
   // gh: `gh api` with a full http:// URL (gh forces https for GH_HOST's relative paths; see
   // docs/API.md, "Using gh") and the token from GH_ENTERPRISE_TOKEN for that host.
   const gh = await findGh();
