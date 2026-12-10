@@ -242,8 +242,81 @@ const publicCtx = (c: Pick<V3Ctx, "env" | "req" | "url" | "origin" | "params">):
   key: null,
 });
 
-/** Every /api/v3 path. */
+/** Every /api/v3 path; GETs answer conditionally (`conditionalize`). */
 export async function v3(req: Request, env: Env, url: URL): Promise<Response> {
+  const res = await dispatch(req, env, url);
+  return req.method === "GET" ? conditionalize(req, res) : res;
+}
+
+// ---- conditional requests (docs/API.md, "Conditional requests") ----
+
+/** What a conditional answer carries: caching stays private to the caller who was authorized. */
+const CACHE_HEADERS = { "cache-control": "private, max-age=60, s-maxage=60", vary: "Accept, Authorization, Cookie" };
+
+/** A weak ETag: base64url of the SHA-256 of `data`, 22 characters. CPU only. */
+async function weakTag(data: ArrayBuffer | Uint8Array | string): Promise<string> {
+  const bytes = typeof data === "string" ? new TextEncoder().encode(data) : data;
+  const h = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+  let bin = "";
+  for (const b of h.subarray(0, 17)) bin += String.fromCharCode(b);
+  return `W/"${btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "").slice(0, 22)}"`;
+}
+
+/** Whether `If-None-Match` names `tag` (weak comparison; `*` matches anything). */
+function noneMatch(req: Request, tag: string): boolean {
+  const h = req.headers.get("if-none-match");
+  if (!h) return false;
+  const bare = (t: string) => t.trim().replace(/^W\//, "");
+  return h.split(",").some((t) => t.trim() === "*" || bare(t) === bare(tag));
+}
+
+/** 304 with the validator and caching headers, no body. */
+function notModified(tag: string, extra: Headers | null = null): Response {
+  const h = new Headers(CACHE_HEADERS);
+  h.set("etag", tag);
+  for (const k of ["last-modified", "x-poll-interval", "link"]) {
+    const v = extra?.get(k);
+    if (v) h.set(k, v);
+  }
+  return new Response(null, { status: 304, headers: h });
+}
+
+/**
+ * A GET's 200 JSON answer gets a weak ETag over its body, and a matching `If-None-Match` gets
+ * 304 instead. Authorization has already run (the 304 is the caller's own answer), and the body
+ * is already built: no subrequests. Answers that set their own ETag (`conditional`) pass through.
+ */
+async function conditionalize(req: Request, res: Response): Promise<Response> {
+  if (res.status !== 200 || res.headers.has("etag") || !/^application\/json/.test(res.headers.get("content-type") ?? "")) return res;
+  const body = await res.arrayBuffer();
+  const tag = await weakTag(body);
+  if (noneMatch(req, tag)) return notModified(tag, res.headers);
+  const h = new Headers(res.headers);
+  h.set("etag", tag);
+  for (const [k, v] of Object.entries(CACHE_HEADERS)) h.set(k, v);
+  return new Response(body, { status: 200, headers: h });
+}
+
+/**
+ * For routes whose answer is fixed by a version they read first (a feed seq, an updated_at):
+ * the validator for that version, as seen by this caller at this URL, and the 304 when the
+ * client already has it. Call it before the expensive calls; on null, build the answer and add
+ * `headers`. No subrequests.
+ *
+ *   const v = await c.repo.stateVersion();               // a call the handler makes anyway
+ *   const cond = await conditional(c, v);
+ *   if (cond.notModified) return cond.notModified;
+ *   const res = ghJson(await build());
+ *   for (const [k, val] of Object.entries(cond.headers)) res.headers.set(k, val);
+ *   return res;
+ */
+export async function conditional(c: Pick<V3Ctx, "req" | "url" | "subject">, version: string | number): Promise<{ notModified: Response | null; headers: Record<string, string> }> {
+  const tag = await weakTag(`${c.subject?.login ?? ""}\n${c.url.pathname}${c.url.search}\n${version}`);
+  const headers = { ...CACHE_HEADERS, etag: tag };
+  return { notModified: c.req.method === "GET" && noneMatch(c.req, tag) ? notModified(tag) : null, headers };
+}
+
+async function dispatch(req: Request, env: Env, url: URL): Promise<Response> {
   const path = url.pathname.slice("/api/v3".length).replace(/\/+$/, "") || "/";
   const m = matchRoute(ROUTES, req.method, path);
   if (!m) return ghError(404, "Not Found");
