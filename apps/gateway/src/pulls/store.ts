@@ -6,6 +6,7 @@ import type { Actor, Reason, ReviewRow, Update } from "../repo";
 import { ZERO_ID } from "../wire";
 import { type Blocker, gate, type Methods, ruleFor, type Who } from "./gate";
 import { type HeadChecks, headChecks, requiredFailing } from "./checks";
+import { autoMergeDue, disableAutoMerge, pusherMayMerge } from "./automerge";
 import {
   type CommentData,
   type Db,
@@ -48,8 +49,10 @@ export type PullRow = ReviewRow & {
   headKey: string | null;
   /** When the fork was deleted, or null. */
   headGone: number | null;
+  /** pulls/automerge.ts AutoMerge as JSON, or null. */
+  autoMerge: string | null;
 };
-const PULL_COLS = `${REVIEW_COLS}, r.head_ref AS headRef, r.draft, r.merge_method AS mergeMethod, r.checks, r.head_repo AS headRepo, r.head_key AS headKey, r.head_gone AS headGone`;
+const PULL_COLS = `${REVIEW_COLS}, r.head_ref AS headRef, r.draft, r.merge_method AS mergeMethod, r.checks, r.head_repo AS headRepo, r.head_key AS headKey, r.head_gone AS headGone, r.auto_merge AS autoMerge`;
 
 export type PullData = { pull: PullRow; issue: IssueData; reviewComments: number; commits: number; checked: string | null; codeOwnersRequired?: boolean };
 
@@ -188,6 +191,8 @@ export function headChecksChanged(sql: SqlStorage, sha: string): number[] {
       console.error(`pulls: headChecksChanged(${sha}) #${id}: ${(e as Error).message}`);
     }
   }
+  // A check that passes may be the last thing an auto-merge waits for (never throws).
+  for (const id of ids) autoMergeDue(sql, id, Date.now());
   return changed;
 }
 
@@ -360,6 +365,10 @@ export function newRevision(db: PullDb, a: Actor, n: number, head: string, descr
   db.apply(a, { ref, old: db.cur(ref), new: head }, "review", now);
   db.emit(a, "review.updated", { review: n, head, revision, target: r.target }, now);
   record(db, a, mustIssue(db.sql, n), "pull_request", "synchronize", { before: r.head, after: head, revision }, now);
+  // Auto-merge: a push by someone who can't merge into the base turns it off (GitHub's rule);
+  // otherwise the new head may already be mergeable.
+  if (!pusherMayMerge(db.sql, a.name)) disableAutoMerge(db, a, n, "a new commit was pushed by someone without write access", now);
+  else autoMergeDue(db.sql, n, now);
 }
 
 /** Pull requests tracking `ref` (a branch push moved it): give each the new head. */
@@ -436,7 +445,9 @@ export function updatePull(db: PullDb, a: Actor, n: number, patch: IssuePatch, b
     db.sql.exec("UPDATE reviews SET target = ?, base = ?, updated_at = ?, dirty = dirty + 1 WHERE id = ?", base, tip, now, n);
     record(db, a, mustIssue(db.sql, n), "pull_request", "edited", { changes: { base: { ref: { from: r.target } } } }, now);
   }
+  if (patch.state === "closed") disableAutoMerge(db, a, n, "the pull request was closed", now);
   updateIssue(db, a, n, patch, now);
+  if (base !== null) autoMergeDue(db.sql, n, now);
 }
 
 // ---- reviews (verdicts) ----
@@ -522,6 +533,7 @@ export function submitReview(
     text: p.body,
     reason: "comment",
   });
+  autoMergeDue(db.sql, n, now);
   return id;
 }
 
@@ -550,6 +562,7 @@ export function dismissReview(db: PullDb, a: Actor, n: number, id: number, messa
     db.sql.exec("UPDATE reviews SET state = ?, updated_at = ?, dirty = dirty + 1 WHERE id = ?", next, now, n);
   }
   record(db, a, mustIssue(db.sql, n), "pull_request_review", "dismissed", { review_id: id, message }, now);
+  autoMergeDue(db.sql, n, now);
 }
 
 // ---- comments ----
@@ -686,7 +699,7 @@ export function mergePull(
   }
   if (m.merged !== m.old) db.apply(a, { ref: r.target, old: m.old, new: m.merged }, "merge", now);
   db.sql.exec(
-    "UPDATE reviews SET state = 'merged', merged_oid = ?, merged_by = ?, merge_method = ?, updated_at = ?, dirty = dirty + 1 WHERE id = ?",
+    "UPDATE reviews SET state = 'merged', merged_oid = ?, merged_by = ?, merge_method = ?, updated_at = ?, auto_merge = NULL, auto_merge_due = NULL, dirty = dirty + 1 WHERE id = ?",
     m.merged,
     a.name,
     m.method,

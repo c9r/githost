@@ -25,6 +25,8 @@ export interface CollabCtx {
   actor: Actor;
   /** Site administrators (today: $ACCEPTANCE_TOKEN and admin humans). */
   admin: boolean;
+  /** The caller's account id (stable where logins can be re-registered); null for the site admin and anonymous. */
+  actorId: number | null;
   /** May the caller do `action` (on `ref`, for pulls:merge and pulls:review)? */
   can(action: Action, ref?: string): boolean;
   /** can()'s full decision, with its reason and hint (for the `viewer` block). */

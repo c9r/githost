@@ -11,6 +11,7 @@ import * as issues from "./issues/store";
 import { type Result, StoreError } from "./issues/store";
 import * as pulls from "./pulls/store";
 import * as threads from "./pulls/threads";
+import * as automerge from "./pulls/automerge";
 import { type Blocker, type Gate, gate, type Methods, type Who } from "./pulls/gate";
 import type { HeadChecks } from "./pulls/checks";
 import { MAX_RULES, PROTECTION_SCHEMA, listRules, protectionSummary, pruneRules, putRule, type Rule, type StoredRule } from "./pulls/protection";
@@ -425,6 +426,7 @@ export class Repo extends DurableObject<Env> {
         setProtected(this.sql, after);
         // Required checks may have changed: open pull requests recompute checks and waitingOn on the next flush.
         this.sql.exec("UPDATE reviews SET dirty = dirty + 1 WHERE state NOT IN ('merged', 'closed')");
+        automerge.autoMergeDueWhere(this.sql, "all", now);
         const s = rule ? listRules(this.sql, after).find((r) => normalizePattern(r.pattern) === normalizePattern(pattern))! : null;
         // GitHub's branch_protection_rule event, attributed to the caller.
         this.emit({ ...a, repo: this.meta("name") ?? a.repo }, "branch_protection_rule", { action: !rule ? "deleted" : had ? "edited" : "created", rule: { pattern: had?.pattern ?? pattern, ...(rule ?? {}) } }, now);
@@ -848,6 +850,8 @@ export class Repo extends DurableObject<Env> {
     this.sql.exec("UPDATE reviews SET dirty = dirty + 1 WHERE target = ? AND state != 'merged'", u.ref);
     // Pull requests opened from this branch follow it.
     pulls.trackBranch(this.db, a, u.ref, u.new, now);
+    // A base that moved may clear an auto-merge's last blocker (strict: behind).
+    automerge.autoMergeDueWhere(this.sql, { target: u.ref }, now);
   }
 
 
@@ -1201,6 +1205,23 @@ export class Repo extends DurableObject<Env> {
   pullReview(n: number, id: number) {
     return pulls.verdictById(this.sql, n, id);
   }
+  /**
+   * What the collab queue needs to auto-merge pull request `n` (pulls/consumer.ts), or null when
+   * there's nothing to do (merged, closed, auto-merge off).
+   */
+  autoMergeJob(n: number): { pull: { id: number; head: string; target: string; author: string; title: string }; auto: automerge.AutoMerge; key: string } | null {
+    const am = automerge.autoMergeOf(this.sql, n);
+    const p = pulls.pullRow(this.sql, n);
+    const key = this.state().key;
+    if (!am || !p || !key || p.state === "merged" || p.state === "closed") return null;
+    return { pull: { id: p.id, head: p.head, target: p.target, author: p.author, title: p.title }, auto: am, key };
+  }
+
+  /** The queued auto-merge for (head:tip) `token` didn't happen: let the next trigger queue it again. */
+  autoMergeMissed(n: number, token: string): void {
+    this.sql.exec("UPDATE reviews SET auto_merge_due = NULL WHERE id = ? AND auto_merge_due = ?", n, token);
+  }
+
   reviewThreads(n: number, page: number, perPage: number) {
     return threads.threads(this.sql, n, page, perPage);
   }
@@ -1623,6 +1644,8 @@ export type CollabOp =
   | { op: "dismissReview"; n: number; id: number; message: string }
   | { op: "lineComment"; n: number; comment: pulls.LineComment }
   | { op: "resolveThread"; n: number; id: number; resolved: boolean; triage: boolean }
+  | { op: "enableAutoMerge"; n: number; method: "merge" | "squash" | "rebase"; title: string | null; message: string | null; admin: boolean; id: number | null }
+  | { op: "disableAutoMerge"; n: number; reason: string }
   | { op: "applySuggestions"; n: number; old: string; new: string; comments: number[] }
   | { op: "reviewers"; n: number; who: { login: string; kind: Kind }[]; remove: boolean }
   // From collab's queue consumer (pulls/consumer.ts):
@@ -1680,6 +1703,10 @@ function collabOp(db: pulls.PullDb, a: Actor, o: CollabOp, now: number): unknown
       return pulls.addLineComment(db, a, o.n, o.comment, now);
     case "resolveThread":
       return threads.resolveThread(db, a, o.n, o.id, o.resolved, o.triage, now);
+    case "enableAutoMerge":
+      return automerge.enableAutoMerge(db, a, o.n, o, now);
+    case "disableAutoMerge":
+      return automerge.disableAutoMerge(db, a, o.n, o.reason, now);
     case "applySuggestions":
       return pulls.applySuggestions(db, a, o.n, o, now);
     case "reviewers":

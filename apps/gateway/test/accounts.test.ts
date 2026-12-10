@@ -6,6 +6,8 @@ import type { Account } from "../src/accounts/account";
 import { packKey } from "../src/packstore";
 import type { Repo } from "../src/repo";
 import { ledgerName } from "../src/forks/store";
+import { authorizeAs } from "../src/auth/authorize";
+import { parseRepo } from "../src/accounts/names";
 import { describe, expect, it } from "vitest";
 
 const ADMIN = { authorization: "Bearer test-admin" };
@@ -204,5 +206,22 @@ describe("memberships, team repositories, deletion", () => {
     const r = await call("POST", "/acceptance/repos", { name: "acc-keep", writers: [], readers: [] });
     expect(r.status).toBe(201);
     expect((await call("DELETE", "/api/repos/acc-keep")).status).toBe(422);
+  });
+});
+
+describe("authorizeAs (auto-merge acting for its enabler, no request)", () => {
+  it("grants the account recorded by id; the same login under another id is anonymous", async () => {
+    await user("aas-owner");
+    await user("aas-writer");
+    expect((await call("POST", "/api/repos", { owner: "aas-owner", name: "am", collaborators: [{ login: "aas-writer", role: "write" }] })).status).toBe(201);
+    const rn = parseRepo("aas-owner/am")!;
+    const id = (await accountStub(env, "aas-writer").profile())!.id;
+    const as = (who: { login: string; id: number | null }) => authorizeAs(env, who, rn);
+    expect((await as({ login: "aas-writer", id })).can("pulls:merge", "refs/heads/main").ok).toBe(true);
+    // A login re-registered since (another account id) inherits nothing.
+    expect((await as({ login: "aas-writer", id: id + 1000 })).can("pulls:merge", "refs/heads/main").ok).toBe(false);
+    expect((await as({ login: "aas-writer", id: null })).can("pulls:merge", "refs/heads/main").ok).toBe(false);
+    expect((await as({ login: "aas-nobody", id: 1 })).can("pulls:merge", "refs/heads/main").ok).toBe(false);
+    expect((await as({ login: "admin", id: null })).can("pulls:merge", "refs/heads/main").ok).toBe(true);
   });
 });

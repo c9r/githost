@@ -21,6 +21,7 @@ function forkJson(c: C, full: string) {
 type MethodState = { state: string; conflicts: string[]; conflictCommit?: string | null };
 import type { Blocker } from "./gate";
 import type { HeadChecks } from "./checks";
+import { type AutoMerge, autoMergeJson } from "./automerge";
 import type { ThreadData } from "./threads";
 import type { Owners } from "./owners";
 
@@ -98,7 +99,6 @@ export function pullJson(c: C, d: PullData, live: Live = stored(d), reviewers: {
       : { label: headRef, ref: headRef, sha: p.head, user: user(c, p.author, p.authorKind), repo: repoJson(c) },
     base: { label: short(p.target), ref: short(p.target), sha: p.base, user: null, repo: repoJson(c) },
     author_association: "COLLABORATOR",
-    auto_merge: null,
     draft: p.draft === 1,
     merged,
     mergeable: merged ? null : live.mergeable,
@@ -125,6 +125,8 @@ export function pullJson(c: C, d: PullData, live: Live = stored(d), reviewers: {
     waiting_on: p.waitingOn,
     // The head's checks, as the review index has them: {state, failing: [{name, required, url}]} | null.
     checks: p.checks ? (JSON.parse(p.checks) as HeadChecks) : null,
+    // GitHub's auto_merge: who enabled it and how (pulls/automerge.ts), or null.
+    auto_merge: autoMergeJson(p.autoMerge ? (JSON.parse(p.autoMerge) as AutoMerge) : null, (login, kind) => user(c, login, kind)),
   };
 }
 

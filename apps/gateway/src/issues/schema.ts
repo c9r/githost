@@ -122,6 +122,10 @@ const COLUMNS = [
   // In a fork: the base's storage key (r<id>), so a base deleted and made again under its name
   // is never taken for the one the pull request is in.
   "ALTER TABLE outgoing_pulls ADD COLUMN base_key TEXT NOT NULL DEFAULT ''",
+  // Auto-merge (pulls/automerge.ts): who enabled it and how, as JSON; and the (head, tip) it was
+  // last queued for, so one state is queued once.
+  "ALTER TABLE reviews ADD COLUMN auto_merge TEXT",
+  "ALTER TABLE reviews ADD COLUMN auto_merge_due TEXT",
   // Review comments (comments with a path).
   "ALTER TABLE comments ADD COLUMN side TEXT",
   "ALTER TABLE comments ADD COLUMN start_line INTEGER",
