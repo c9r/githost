@@ -44,7 +44,7 @@ const count = commits && commits > 0 ? `${plural(commits, "commit")} ` : "";
 ---
 <header class="pull-header stack">
   <div class="title-row">
-    <h1 class="pull-title">{pull.title} <span class="muted num">#{n}</span></h1>
+    <h1 class="pull-title title-with-number">{pull.title} <span class="muted num">#{n}</span></h1>
     <p class="pull-meta">
       <IssueState state={pull.state} pull={pull} />
       {pull.merged ? (
