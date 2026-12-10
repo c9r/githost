@@ -49,27 +49,27 @@ const PAGES = [
   ["/agents/builder-1?confirm=rotate", "builder-1"],
   ["/agents/builder-1?confirm=revoke", "builder-1"],
   ["/agents/old-bot", "old-bot"],
-  ["/r/atlas", "atlas"],
-  ["/r/empty-repo", "empty-repo"],
-  ["/r/atlas/log", "Ref log"],
-  ["/r/atlas/commits", "Commits"],
-  [`/r/atlas/commit/${"a1".repeat(20)}`, "parse: split on commas outside quotes"],
-  ["/r/atlas/tree?ref=refs/heads/main", "Files"],
-  ["/r/atlas/tree?ref=refs/heads/main&path=src", "Files"],
-  ["/r/atlas/blob?ref=refs/heads/main&path=README.md", "README.md"],
-  ["/r/atlas/pulls", "Pull requests"],
-  ["/r/atlas/pulls?state=all", "Pull requests"],
-  ["/r/atlas/pull/3", "Quote-aware CSV parsing"],
-  ["/r/atlas/pull/3/files", "Quote-aware CSV parsing"],
-  ["/r/atlas/pull/3/commits", "Quote-aware CSV parsing"],
-  ["/r/atlas/pull/2", "Document the parse API"],
-  ["/r/atlas/pull/1", "Initial parser"],
-  ["/r/atlas/issues", "Issues"],
-  ["/r/atlas/issues?state=closed", "Issues"],
-  ["/r/atlas/issues/new", "New issue"],
-  ["/r/atlas/issues/5", "Empty input crashes parse()"],
-  ["/r/empty-repo/issues", "Issues"],
-  ["/r/nope", "Not found"],
+  ["/acceptance/atlas", "atlas"],
+  ["/acceptance/empty-repo", "empty-repo"],
+  ["/acceptance/atlas/log", "Ref log"],
+  ["/acceptance/atlas/commits", "Commits"],
+  [`/acceptance/atlas/commit/${"a1".repeat(20)}`, "parse: split on commas outside quotes"],
+  ["/acceptance/atlas/tree?ref=refs/heads/main", "Files"],
+  ["/acceptance/atlas/tree?ref=refs/heads/main&path=src", "Files"],
+  ["/acceptance/atlas/blob?ref=refs/heads/main&path=README.md", "README.md"],
+  ["/acceptance/atlas/pulls", "Pull requests"],
+  ["/acceptance/atlas/pulls?state=all", "Pull requests"],
+  ["/acceptance/atlas/pull/3", "Quote-aware CSV parsing"],
+  ["/acceptance/atlas/pull/3/files", "Quote-aware CSV parsing"],
+  ["/acceptance/atlas/pull/3/commits", "Quote-aware CSV parsing"],
+  ["/acceptance/atlas/pull/2", "Document the parse API"],
+  ["/acceptance/atlas/pull/1", "Initial parser"],
+  ["/acceptance/atlas/issues", "Issues"],
+  ["/acceptance/atlas/issues?state=closed", "Issues"],
+  ["/acceptance/atlas/issues/new", "New issue"],
+  ["/acceptance/atlas/issues/5", "Empty input crashes parse()"],
+  ["/acceptance/empty-repo/issues", "Issues"],
+  ["/acceptance/nope", "Not found"],
 ];
 
 const chromePath = findChrome();
@@ -180,9 +180,9 @@ describe("server rendering", () => {
   });
 
   test("signed-out requests redirect to sign-in", async () => {
-    const res = await fetch(`${base}/r/atlas`, { redirect: "manual" });
+    const res = await fetch(`${base}/acceptance/atlas`, { redirect: "manual" });
     assert.equal(res.status, 303);
-    assert.equal(res.headers.get("location"), "/signin?next=%2Fr%2Fatlas");
+    assert.equal(res.headers.get("location"), "/signin?next=%2Facceptance%2Fatlas");
   });
 
   test("a bad token is refused, a good one sets an HttpOnly session cookie", async () => {
@@ -204,7 +204,7 @@ describe("server rendering", () => {
   });
 
   test("cross-origin form posts are refused", async () => {
-    const res = await fetch(`${base}/r/atlas/pull/2`, {
+    const res = await fetch(`${base}/acceptance/atlas/pull/2`, {
       method: "POST",
       body: new URLSearchParams({ action: "merge" }),
       headers: { origin: "http://evil.example", "content-type": "application/x-www-form-urlencoded", cookie: "githost_session=s-ada" },
@@ -215,7 +215,7 @@ describe("server rendering", () => {
 
   test("review actions post, then redirect with the outcome", async () => {
     const post = (id, body) =>
-      fetch(`${base}/r/atlas/pull/${id}`, {
+      fetch(`${base}/acceptance/atlas/pull/${id}`, {
         method: "POST",
         body: new URLSearchParams(body),
         headers: { origin: base, "content-type": "application/x-www-form-urlencoded", cookie: "githost_session=s-ada" },
@@ -233,7 +233,7 @@ describe("server rendering", () => {
     assert.equal(inline.headers.get("location").split("?")[0], "/");
     assert.match(outcome(inline).get("done"), /^“Speed up quoting”: Approved/);
     const offsite = await post(4, { action: "verdict", verdict: "approve", return: "//evil.example/" });
-    assert.match(offsite.headers.get("location"), /^\/r\/atlas\/pull\/4\?/);
+    assert.match(offsite.headers.get("location"), /^\/acceptance\/atlas\/pull\/4\?/);
     const page = await fetch(`${base}${ok.headers.get("location")}`, { headers: { cookie: "githost_session=s-ada" } });
     const html = await page.text();
     assert.match(html, /role="status"/);
@@ -307,7 +307,7 @@ describe("in a browser", () => {
     if (!browser) return t.skip(browserError);
     const ctx = await signedIn("light");
     const page = await ctx.newPage();
-    await page.goto(`${base}/r/atlas`);
+    await page.goto(`${base}/acceptance/atlas`);
     await page.keyboard.press("Tab");
     const skip = page.locator("a.skip");
     assert.equal(await skip.evaluate((el) => el === document.activeElement), true);

@@ -1,0 +1,43 @@
+---
+// Repository settings, access: who holds a grant, their role and ref limits. Read-only for now.
+import { repoParam } from "../../../../lib/format";
+import Blankslate from "../../../../components/Blankslate.astro";
+import DataTable from "../../../../components/DataTable.astro";
+import Label from "../../../../components/Label.astro";
+import PageHeader from "../../../../components/PageHeader.astro";
+import Who from "../../../../components/Who.astro";
+import SettingsLayout from "../../../../layouts/SettingsLayout.astro";
+import { viewerCan } from "../../../../lib/can";
+import { load } from "../../../../lib/page";
+
+const name = repoParam(Astro.params);
+const repo = await load(Astro, () => Astro.locals.api.repo(name));
+if (repo instanceof Response) return repo;
+if (!viewerCan(repo, "settings:write")) return Astro.rewrite("/404");
+const order: Record<string, number> = { admin: 0, maintain: 1, writer: 2, write: 2, triage: 3, reader: 4, read: 4 };
+const grants = [...repo.grants].sort((a, b) => (order[a.role] ?? 9) - (order[b.role] ?? 9) || a.name.localeCompare(b.name));
+const pushes = (role: string) => viewerCan({ role }, "contents:write");
+---
+<SettingsLayout title="Access" repo={{ name, detail: repo }} current="access">
+  <PageHeader title="Access" description="Administrators can do everything. Writers push, limited to the refs shown when a grant names any; readers clone, fetch and comment." />
+  {grants.length === 0 ? (
+    <Blankslate icon="people" title="Only administrators">No agent or person has been granted access to this repository.</Blankslate>
+  ) : (
+    <DataTable caption={`Identities with access to ${repo.name}`} captionHidden>
+      <thead><tr><th scope="col">Who</th><th scope="col">Kind</th><th scope="col">Role</th><th scope="col">Limited to refs</th></tr></thead>
+      <tbody>
+        {grants.map((g) => (
+          <tr>
+            <th scope="row" class="clip"><Who name={g.name} kind={g.kind} /></th>
+            <td data-label="kind" class="muted">{g.kind === "human" ? "person" : g.kind}</td>
+            <td><Label size="sm">{g.role}</Label></td>
+            <td data-label="refs">{g.refs?.length ? g.refs.map((p) => <span class="ref" title={p}>{p}</span>) : <span class="muted">{pushes(g.role) ? "any ref" : "n/a"}</span>}</td>
+          </tr>
+        ))}
+      </tbody>
+    </DataTable>
+  )}
+</SettingsLayout>
+<style>
+  .ref + .ref { margin-left: var(--space-1); }
+</style>

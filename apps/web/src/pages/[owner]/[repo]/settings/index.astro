@@ -1,0 +1,107 @@
+---
+// Repository settings, general: read-only facts (what the API says), and GitHub's Danger zone:
+// "Delete this repository" behind the Confirm pattern (?confirm=delete), where the viewer types
+// owner/name. Shown only to who may change settings; the Danger zone only to who may administer
+// it (lib/can.ts). Acceptance repositories can't be deleted (the API answers 422).
+import Box from "../../../../components/Box.astro";
+import Button from "../../../../components/Button.astro";
+import Confirm from "../../../../components/Confirm.astro";
+import Flash from "../../../../components/Flash.astro";
+import Label from "../../../../components/Label.astro";
+import PageHeader from "../../../../components/PageHeader.astro";
+import Ref from "../../../../components/Ref.astro";
+import SettingsLayout from "../../../../layouts/SettingsLayout.astro";
+import { ApiError } from "../../../../lib/api";
+import { viewerCan } from "../../../../lib/can";
+import { cloneUrl, reposPath, repoSettingsPath, repoParam } from "../../../../lib/format";
+import { flash, load } from "../../../../lib/page";
+
+const name = repoParam(Astro.params);
+const { api } = Astro.locals;
+const repo = await load(Astro, () => api.repo(name));
+if (repo instanceof Response) return repo;
+if (!viewerCan(repo, "settings:write")) return Astro.rewrite("/404");
+const here = repoSettingsPath(name);
+const fullName = repo.full_name ?? `acceptance/${repo.name}`;
+const canDelete = viewerCan(repo, "administration:write");
+const deletable = (repo.owner ?? "acceptance") !== "acceptance";
+
+if (Astro.request.method === "POST" && canDelete) {
+  const form = await Astro.request.formData();
+  if (form.get("action") === "delete") {
+    if (String(form.get("verify") ?? "").trim() !== fullName) {
+      return Astro.redirect(`${here}?${new URLSearchParams({ confirm: "delete", failed: `Type ${fullName} exactly to confirm. Nothing was deleted.` })}#danger`, 303);
+    }
+    try {
+      await api.deleteRepo(name);
+      return Astro.redirect(`${reposPath()}?${new URLSearchParams({ done: `${fullName} is deleted. Its name is free again.` })}`, 303);
+    } catch (e) {
+      if (!(e instanceof ApiError) || (e.status >= 500 && e.status !== 503)) throw e;
+      const why =
+        e.status === 503
+          ? "Its latest events haven't all been delivered yet, so nothing was deleted. Try again in a minute."
+          : e.status === 422
+            ? "Acceptance repositories can't be deleted."
+            : `That didn't work: ${e.message}.`;
+      return Astro.redirect(`${here}?${new URLSearchParams({ failed: why })}#danger`, 303);
+    }
+  }
+}
+const confirm = Astro.url.searchParams.get("confirm");
+const note = flash(Astro.url);
+const url = cloneUrl(repo.url, Astro.url.origin);
+const visibility = (repo as { visibility?: string }).visibility ?? "private";
+---
+<SettingsLayout title="General" repo={{ name, detail: repo }} current="general">
+  <PageHeader title="General" description="The repository itself. Read-only here for now: change settings through the API (docs/API.md)." />
+  {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus={confirm !== "delete"} class="settings-flash">{note.text}</Flash>}
+  <div class="stack-lg">
+    <div class="box box-body">
+      <dl class="facts">
+        <dt>Name</dt><dd>{fullName}</dd>
+        <dt>Visibility</dt><dd><Label>{visibility === "public" ? "Public" : "Private"}</Label> <span class="muted">{visibility === "public" ? "anyone can read it" : "only identities with access can read it"}</span></dd>
+        <dt>Default branch</dt><dd>{repo.defaultBranch ? <Ref name={repo.defaultBranch} /> : <span class="muted">none yet: the first push to a branch sets it</span>}</dd>
+        <dt>Clone URL</dt><dd><code>{url}</code></dd>
+      </dl>
+    </div>
+
+    {canDelete && (
+      <section id="danger" aria-labelledby="danger-h" class="stack-sm">
+        <h2 id="danger-h">Danger zone</h2>
+        <Box flush danger>
+          <ul class="box-rows">
+            <li class="box-row">
+              <span class="box-row-main">
+                <strong>Delete this repository</strong>
+                <span class="muted small danger-desc">
+                  {deletable ? "Once you delete a repository, there is no going back. Its name is free at once; its contents are removed after 15 minutes." : "Acceptance repositories can't be deleted: the acceptance battery owns them."}
+                </span>
+              </span>
+              {deletable && confirm !== "delete" && (
+                <span class="box-row-side"><Button variant="outline-danger" href={`${here}?confirm=delete#danger`}>Delete this repository…</Button></span>
+              )}
+            </li>
+          </ul>
+          {deletable && confirm === "delete" && (
+            <div class="box-body danger-confirm">
+              <Confirm id="delete" title={`Delete ${fullName}?`} action={here} value="delete" confirm="Delete this repository" cancel={`${here}#danger`}>
+                This deletes {fullName}, its branches, tags, pull requests, issues and runs. Clones elsewhere keep their copies. It can't be undone.
+                <Fragment slot="fields">
+                  <div class="field">
+                    <label for="verify">To confirm, type <strong class="mono">{fullName}</strong></label>
+                    <input id="verify" name="verify" type="text" class="mono" required autocomplete="off" spellcheck="false" autocapitalize="off" />
+                  </div>
+                </Fragment>
+              </Confirm>
+            </div>
+          )}
+        </Box>
+      </section>
+    )}
+  </div>
+</SettingsLayout>
+<style>
+  .settings-flash { margin-bottom: var(--space-4); }
+  .danger-desc { display: block; }
+  .danger-confirm { border-top: 1px solid var(--border-default); }
+</style>

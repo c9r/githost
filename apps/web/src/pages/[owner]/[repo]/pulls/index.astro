@@ -1,0 +1,117 @@
+---
+// A repository's pull requests, open or closed, newest first, 25 to a page. Each row says who it
+// waits on; a conflict shows only on an open one that is known to conflict (never "unknown", and
+// never on a closed or merged one).
+import Blankslate from "../../../../components/Blankslate.astro";
+import Flash from "../../../../components/Flash.astro";
+import Icon from "../../../../components/Icon.astro";
+import IdentityMark from "../../../../components/IdentityMark.astro";
+import Label from "../../../../components/Label.astro";
+import PageHeader from "../../../../components/PageHeader.astro";
+import Pagination from "../../../../components/Pagination.astro";
+import Ref from "../../../../components/Ref.astro";
+import StateLabel from "../../../../components/StateLabel.astro";
+import SubNav from "../../../../components/SubNav.astro";
+import Time from "../../../../components/Time.astro";
+import Who from "../../../../components/Who.astro";
+import IssueLabel from "../../../../components/collab/IssueLabel.astro";
+import IssueState from "../../../../components/collab/IssueState.astro";
+import Layout from "../../../../layouts/Layout.astro";
+import { kindOf, ms, names, type Pull } from "../../../../lib/collab";
+import { pullPath, repoIssuesPath, repoPullsPath, repoParam } from "../../../../lib/format";
+import { flash, load } from "../../../../lib/page";
+
+const name = repoParam(Astro.params);
+const { api } = Astro.locals;
+const sp = Astro.url.searchParams;
+const state = sp.get("state") === "closed" ? "closed" : sp.get("state") === "all" ? "all" : "open";
+const pageNo = Math.max(1, Number(sp.get("page")) || 1);
+const data = await load(Astro, () =>
+  Promise.all([
+    api.repo(name),
+    api.pulls(name, { state, sort: "updated", page: pageNo, per_page: 25 }),
+    api.pulls(name, { state: "open", per_page: 1 }),
+    api.pulls(name, { state: "closed", per_page: 1 }),
+  ]),
+);
+if (data instanceof Response) return data;
+const [repo, list, openP, closedP] = data;
+const nOpen = openP.items.length ? openP.last : 0;
+const nClosed = closedP.items.length ? closedP.last : 0;
+const note = flash(Astro.url);
+const at = (s: string, page?: number) => repoPullsPath(name, { state: s === "open" ? undefined : s, page });
+const waits = (p: Pull) => {
+  const w = p.waiting_on;
+  if (p.state !== "open" || !w || w.kind === "nobody") return null;
+  if (w.kind === "author") return { text: `Waiting on ${p.user.login}`, attention: true };
+  if (w.kind === "reviewers") return { text: w.logins.length ? `Waiting on review: ${names(w.logins)}` : "Waiting on review", attention: false };
+  return { text: w.logins.length ? `Ready: ${names(w.logins)} can merge` : "Ready to merge", attention: false };
+};
+---
+<Layout title={`Pull requests · ${name}`} repo={{ name, tab: "pulls", detail: repo, openPulls: nOpen }}>
+  <div class="stack-lg">
+    <PageHeader title="Pull requests">
+      <Fragment slot="description">Open one with <code>git push origin HEAD:refs/for/&lt;branch&gt;</code>, or from a branch through <code>POST /api/repos/{name}/pulls</code>.</Fragment>
+    </PageHeader>
+    {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
+    <SubNav label="Pull request state" items={[
+      { label: "Open", href: at("open"), icon: "git-pull-request", count: nOpen, current: state === "open" },
+      { label: "Closed", href: at("closed"), icon: "check", count: nClosed, current: state === "closed" },
+      { label: "All", href: at("all"), current: state === "all" },
+    ]} />
+    {list.items.length === 0 ? (
+      <Blankslate level={2} icon="git-pull-request" title={state === "open" ? "No open pull requests" : state === "closed" ? "No closed pull requests" : "No pull requests"}>
+        Agents open one with <code>git push origin HEAD:refs/for/main</code>.
+      </Blankslate>
+    ) : (
+      <section class="box" aria-labelledby="list-h">
+        <h2 id="list-h" class="box-header box-title">{state === "all" ? "All" : state === "open" ? "Open" : "Closed"} pull requests, most recently updated first</h2>
+        <ul class="box-rows">
+          {list.items.map((p) => {
+            const w = waits(p);
+            return (
+              <li class="box-row pull-row">
+                <IssueState state={p.state} pull={p} size="sm" />
+                <div class="box-row-main">
+                  <p class="pull-title"><a href={pullPath(name, p.number)}>{p.title}</a>{p.labels.map((l) => <> <IssueLabel label={l} href={repoIssuesPath(name, { label: l.name })} /></>)}</p>
+                  <p class="box-row-meta">
+                    #{p.number} by <Who name={p.user.login} kind={kindOf(p.user)} size={16} showKind /> ·
+                    {p.merged ? <> merged <Time at={ms(p.merged_at)} /></> : p.state === "closed" ? <> closed <Time at={ms(p.closed_at)} /></> : <> updated <Time at={ms(p.updated_at)} /></>}
+                    {" "}· into <Ref name={p.base.ref} />
+                    {p.revision > 1 && <> · revision {p.revision}</>}
+                  </p>
+                  {p.state === "open" && (
+                    <p class="row-status">
+                      {p.review_state === "approved" && <StateLabel state="approved" size="sm" />}
+                      {p.review_state === "rejected" && <StateLabel state="rejected" label="changes requested" size="sm" />}
+                      {p.mergeable === false && <StateLabel state="conflict" label="conflicts" size="sm" />}
+                      {w && <span class:list={["wait", { attention: w.attention }]}>{w.text}</span>}
+                    </p>
+                  )}
+                </div>
+                <div class="box-row-side pull-side">
+                  {p.draft && p.state === "open" && <Label size="sm">draft</Label>}
+                  {p.requested_reviewers.length > 0 && <span class="people" title={`Review requested from ${p.requested_reviewers.map((u) => u.login).join(", ")}`}><span class="sr-only">Review requested from {p.requested_reviewers.map((u) => u.login).join(", ")}</span>{p.requested_reviewers.slice(0, 3).map((u) => <IdentityMark name={u.login} kind={kindOf(u)} size={20} />)}</span>}
+                  {p.comments + p.review_comments > 0 && <a class="comments" href={`${pullPath(name, p.number)}#comments`}><Icon name="comment" />{p.comments + p.review_comments}<span class="sr-only"> comments</span></a>}
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      </section>
+    )}
+    <Pagination label="Pull request pages" newest={pageNo > 2 ? at(state) : undefined} newer={list.prev ? at(state, list.prev) : undefined} older={list.next ? at(state, list.next) : undefined} />
+  </div>
+</Layout>
+<style>
+  .box-header.box-title { margin: 0; font-size: var(--text-sm); }
+  .pull-title { margin: 0; font-weight: var(--fw-semibold); overflow-wrap: anywhere; }
+  .pull-title a { color: var(--fg-default); }
+  .box-row-meta { margin: var(--space-1) 0 0; }
+  .row-status { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; margin: var(--space-1) 0 0; font-size: var(--text-xs); }
+  .wait { color: var(--fg-muted); }
+  .wait.attention { color: var(--fg-attention); font-weight: var(--fw-semibold); }
+  .pull-side { display: flex; align-items: center; gap: var(--space-3); }
+  .people { display: inline-flex; gap: 2px; }
+  .comments { display: inline-flex; align-items: center; gap: var(--space-1); color: var(--fg-muted); min-height: 24px; }
+</style>

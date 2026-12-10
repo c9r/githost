@@ -1,0 +1,103 @@
+---
+import Badge from "../../../components/Badge.astro";
+import CloneUrl from "../../../components/CloneUrl.astro";
+import LogTable from "../../../components/LogTable.astro";
+import Oid from "../../../components/Oid.astro";
+import Who from "../../../components/Who.astro";
+import Layout from "../../../layouts/Layout.astro";
+import { cloneUrl, commitPath, commitsPath, pullPath, refName, repoLogPath, treePath, repoParam } from "../../../lib/format";
+import { viewerCan } from "../../../lib/can";
+import { load } from "../../../lib/page";
+
+const name = repoParam(Astro.params);
+const { api } = Astro.locals;
+const data = await load(Astro, () => Promise.all([api.repo(name), api.refs(name), api.log(name, { limit: 15 }), api.reviews(name, { state: "open,approved" })]));
+if (data instanceof Response) return data;
+const [repo, refs, log, reviews] = data;
+const branches = refs.filter((r) => r.name.startsWith("refs/heads/"));
+const tags = refs.filter((r) => r.name.startsWith("refs/tags/"));
+const url = cloneUrl(repo.url, Astro.url.origin);
+const sortedGrants = [...repo.grants].sort((a, b) => (a.role === b.role ? a.name.localeCompare(b.name) : a.role === "writer" ? -1 : 1));
+---
+<Layout title={repo.name} repo={{ name, tab: "code", code: "overview", detail: repo, primary: true }}>
+  <div class="overview">
+      <section aria-labelledby="branches-h" class="branches">
+        <div class="section-head"><h2 id="branches-h">Branches <span class="count">{branches.length}</span></h2></div>
+        {branches.length === 0 ? (viewerCan(repo, "contents:write") ? <div class="empty stack"><p>No branches yet. Create the first one by pushing:</p><pre class="cmd"><code>git push {url} HEAD:main</code></pre></div> : <p class="empty">No branches yet. A writer creates the first one by pushing.</p>) : (
+          <div class="table-wrap cards">
+            <table class="data">
+              <thead><tr><th scope="col">Branch</th><th scope="col">Tip</th><th scope="col">Protection</th><th scope="col"><span class="sr-only">Links</span></th></tr></thead>
+              <tbody>
+                {branches.map((b) => (
+                  <tr>
+                    <th scope="row"><span class="ref">{refName(b.name)}</span>{repo.defaultBranch === b.name && <span class="muted small"> default</span>}</th>
+                    <td><Oid oid={b.oid} href={commitPath(name, b.oid)} /></td>
+                    <td>{b.protected ? <Badge value="review" label="merge by review only" /> : <span class="muted">direct push</span>}</td>
+                    <td class="nowrap small links"><a href={commitsPath(name, { ref: b.name })}>history<span class="sr-only"> of {refName(b.name)}</span></a> · <a href={treePath(name, b.name)}>files<span class="sr-only"> on {refName(b.name)}</span></a></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+      <section aria-labelledby="log-h" class="stack log">
+        <div class="section-head"><h2 id="log-h">Who changed what</h2><a class="small" href={repoLogPath(name)}>Full ref log</a></div>
+        {log.length === 0 ? <p class="empty">No ref updates yet.</p> : <LogTable repo={name} entries={log} caption="Latest ref updates, attributed to the identity that made them" />}
+      </section>
+    <aside class="stack-lg about" aria-label="About this repository">
+      <section class="panel panel-pad stack" aria-labelledby="about-h">
+        <h2 id="about-h">About</h2>
+        <dl class="facts">
+          <dt>Clone</dt><dd><CloneUrl id="about-clone" url={url} label="Clone URL" labelHidden /></dd>
+          <dt>Default</dt><dd>{repo.defaultBranch ? <span class="ref">{refName(repo.defaultBranch)}</span> : "none yet"}</dd>
+          <dt>Protected</dt><dd>{repo.protected.length ? repo.protected.map((p) => <span class="ref">{p}</span>) : "nothing"}</dd>
+          <dt>Tags</dt><dd>{tags.length}</dd>
+        </dl>
+      </section>
+      <section class="panel panel-pad stack" aria-labelledby="access-h">
+        <h2 id="access-h">Who has access</h2>
+        {sortedGrants.length === 0 ? <p class="muted">Only administrators.</p> : (
+          <ul class="grants">
+            {sortedGrants.map((g) => (
+              <li>
+                <Who name={g.name} kind={g.kind} /> <Badge value={g.role} plain />
+                {g.refs && <div class="small muted">limited to {g.refs.map((p) => <span class="ref">{p}</span>)}</div>}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+      {reviews.length > 0 && (
+        <section class="panel panel-pad stack" aria-labelledby="pending-h">
+          <h2 id="pending-h">Waiting on review</h2>
+          <ul class="grants">
+            {reviews.map((r) => <li><a href={pullPath(name, r.id)}>{r.title}</a> <Badge value={r.state} /> <div class="small muted">by <Who name={r.author} kind={r.authorKind} link={false} /> into <span class="ref">{refName(r.target)}</span></div></li>)}
+          </ul>
+        </section>
+      )}
+    </aside>
+  </div>
+</Layout>
+<style>
+  /* Branches and the log on the left, About on the right; on narrow screens About comes
+     between them, so a phone sees what the repository is before its history. */
+  .overview {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 18.5rem);
+    grid-template-areas: "branches about" "log about";
+    grid-template-rows: auto 1fr;
+    gap: var(--space-5);
+    align-items: start;
+  }
+  .branches { grid-area: branches; min-width: 0; }
+  .log { grid-area: log; min-width: 0; }
+  .about { grid-area: about; min-width: 0; }
+  @media (max-width: 63.24rem) {
+    .overview { grid-template-columns: minmax(0, 1fr); grid-template-areas: "branches" "about" "log"; grid-template-rows: auto; }
+  }
+  .branches .ref { overflow-wrap: anywhere; }
+  .links a { display: inline-flex; align-items: center; min-height: 24px; min-width: 24px; padding-inline: 0.15rem; }
+  .grants { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.55rem; }
+  .facts .ref + .ref { margin-left: 0.3rem; }
+</style>

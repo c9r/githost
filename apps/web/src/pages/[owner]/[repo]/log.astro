@@ -1,0 +1,20 @@
+---
+import Pagination from "../../../components/Pagination.astro";
+import PageHeader from "../../../components/PageHeader.astro";
+import LogTable from "../../../components/LogTable.astro";
+import Layout from "../../../layouts/Layout.astro";
+import { repoLogPath, repoParam } from "../../../lib/format";
+import { load } from "../../../lib/page";
+
+const name = repoParam(Astro.params);
+const before = Number(Astro.url.searchParams.get("before")) || undefined;
+const PAGE = 50;
+const log = await load(Astro, () => Astro.locals.api.log(name, { limit: PAGE, before }));
+if (log instanceof Response) return log;
+const oldest = log.length ? Math.min(...log.map((l) => l.seq)) : null;
+---
+<Layout title={`Ref log · ${name}`} repo={{ name, tab: "code", code: "log" }}>
+  <PageHeader title="Ref log"><Fragment slot="description">Every ref update, attributed to the identity that made it, whatever its commits claim.</Fragment></PageHeader>
+  {log.length === 0 ? <p class="empty">No ref updates{before ? " before this point" : " yet"}.</p> : <LogTable repo={name} entries={log} caption={before ? `Updates before #${before}` : "Newest updates first"} />}
+  <Pagination label="Ref log pages" newest={before ? repoLogPath(name) : undefined} older={log.length === PAGE && oldest !== null && oldest > 1 ? repoLogPath(name, oldest) : undefined} />
+</Layout>

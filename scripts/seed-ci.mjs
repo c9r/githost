@@ -198,7 +198,7 @@ export async function seedCi({ base, admin, human, runner }) {
     await req("PUT", "/api/repos/atlas/grants/license-scanner", { headers: bearer(admin), body: { role: "writer" } });
     await clock(40);
     await req("POST", `${V3}/check-runs`, { headers: bearer(scanner.token), body: { name: "license-scan", head_sha: main, status: "completed", conclusion: "neutral", output: { title: "2 packages without a declared license", summary: "left-pad-ish@0.0.1, tiny-geo@2.1.0" } } });
-    await req("POST", `${V3}/statuses/${main}`, { headers: bearer(scanner.token), body: { state: "success", context: "deploy/preview", description: "Preview deployed", target_url: `${base}/r/atlas` } });
+    await req("POST", `${V3}/statuses/${main}`, { headers: bearer(scanner.token), body: { state: "success", context: "deploy/preview", description: "Preview deployed", target_url: `${base}/acceptance/atlas` } });
     await req("POST", `${V3}/statuses/${branch}`, { headers: bearer(scanner.token), body: { state: "pending", context: "review/agents", description: "Waiting for a second agent's review" } });
   });
 

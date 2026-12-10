@@ -1,0 +1,94 @@
+---
+// A job: its state, its run, and its log step by step. A finished job's whole log renders on
+// the server; a running job's first live page does, and the JobLog island tails the rest (without
+// JavaScript, reload for more). Three API calls: the job, then its run and its log together.
+import Oid from "../../../../../components/Oid.astro";
+import PageHeader from "../../../../../components/PageHeader.astro";
+import Ref from "../../../../../components/Ref.astro";
+import StateLabel from "../../../../../components/StateLabel.astro";
+import Time from "../../../../../components/Time.astro";
+import JobLog from "../../../../../islands/JobLog";
+import Layout from "../../../../../layouts/Layout.astro";
+import { ciApiPath, ciState, ciWord, commitPath, jobPath, ms, runPath, span, repoParam } from "../../../../../lib/format";
+import { load } from "../../../../../lib/page";
+
+const name = repoParam(Astro.params);
+const id = Astro.params.id!;
+const { api } = Astro.locals;
+const job = await load(Astro, () => api.ci.job(name, id));
+if (job instanceof Response) return job;
+const data = await load(Astro, () =>
+  Promise.all([
+    api.ci.run(name, job.run_id),
+    job.log.complete
+      ? api.ci.log(name, id).then((l) => ({ text: l.text, complete: l.complete, next: job.log.parts }))
+      : api.ci.live(name, id, 0).then((p) => ({ text: p.text, complete: p.complete, next: p.next })),
+  ]),
+);
+if (data instanceof Response) return data;
+const [run, log] = data;
+const st = ciState(job.status, job.conclusion);
+const started = ms(job.started_at);
+const live = !log.complete;
+const raw = `${ciApiPath(name)}/actions/jobs/${job.id}/logs`;
+---
+<Layout title={`${job.name} · ${run.name} #${run.run_number} · ${name}`} repo={{ name, tab: "actions" }}>
+  <div class="stack-lg">
+    <div class="stack">
+      <nav aria-label="Run" class="small"><a href={runPath(name, run.id, job.run_attempt !== run.run_attempt ? job.run_attempt : undefined)}>← {run.name} #{run.run_number}{job.run_attempt > 1 ? `, attempt ${job.run_attempt}` : ""}</a></nav>
+      <PageHeader title={job.name}>
+        <StateLabel kind="run" slot="status" state={st} label={ciWord(st)} />
+      </PageHeader>
+      <dl class="facts panel panel-pad">
+        <dt>{job.status === "completed" ? "Took" : "Running for"}</dt><dd>{span(job.started_at, job.completed_at) || "not started"}{started && <span class="muted"> · started <Time at={started} /></span>}</dd>
+        <dt>Commit</dt><dd><span class="row"><Oid oid={job.head_sha} href={commitPath(name, job.head_sha)} />{job.head_branch && <Ref name={job.head_branch} />}</span></dd>
+        {job.needs.length > 0 && <><dt>Needs</dt><dd>{job.needs.join(", ")}</dd></>}
+        <dt>Log</dt><dd>{live ? <span class="muted">still being written</span> : <a href={raw}>View the raw log</a>}</dd>
+      </dl>
+    </div>
+    <section aria-labelledby="log-h" class="stack">
+      <h2 id="log-h">Steps</h2>
+      {live ? (
+        <>
+          <JobLog client:load api={`${ciApiPath(name)}/actions/jobs/${job.id}`} job={{ id: job.id, status: job.status, conclusion: job.conclusion, steps: job.steps, started_at: job.started_at, completed_at: job.completed_at }} text={log.text} complete={false} next={log.next} />
+          <noscript><p class="small muted">The job is still running. <a href={jobPath(name, job.id)}>Reload</a> for more of its log.</p></noscript>
+        </>
+      ) : (
+        <JobLog api={`${ciApiPath(name)}/actions/jobs/${job.id}`} job={{ id: job.id, status: job.status, conclusion: job.conclusion, steps: job.steps, started_at: job.started_at, completed_at: job.completed_at }} text={log.text} complete={true} next={log.next} />
+      )}
+    </section>
+  </div>
+</Layout>
+<style is:global>
+  .job-log .step {
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-md);
+    background: var(--bg-canvas);
+  }
+  .job-log .step + .step { margin-top: var(--space-2); }
+  .job-log summary {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-height: 2.5rem;
+    padding: var(--space-2) var(--space-3);
+    cursor: pointer;
+    background: var(--bg-subtle);
+    border-radius: var(--radius-md);
+  }
+  .job-log details[open] > summary { border-bottom: 1px solid var(--border-default); border-radius: var(--radius-md) var(--radius-md) 0 0; }
+  .job-log summary:focus-visible { outline: var(--focus-width) solid var(--focus-color); outline-offset: var(--focus-offset); }
+  .job-log .step-name { flex: 1; min-width: 0; font-weight: var(--fw-semibold); overflow-wrap: anywhere; }
+  .job-log .step-time { font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .job-log .state-icon { padding: 0; border: 0; background: none; }
+  .job-log .step-empty { margin: 0; padding: var(--space-2) var(--space-3); }
+  .job-log .step-body { overflow-x: auto; max-height: 70vh; overflow-y: auto; }
+  .job-log .step-body:focus-visible { outline: var(--focus-width) solid var(--focus-color); outline-offset: -2px; }
+  .job-log table.log td { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .job-log table.log td.ln { white-space: nowrap; position: sticky; left: 0; background: var(--bg-canvas); }
+  .job-log table.log td.ln a { color: inherit; text-decoration: none; }
+  .job-log table.log tr:target td { background: var(--bg-attention-subtle); }
+  .job-log table.log tr.group td:last-child { font-weight: var(--fw-semibold); }
+  .job-log table.log tr.error td:last-child { color: var(--fg-danger); }
+  .job-log table.log tr.warning td:last-child { color: var(--fg-attention); }
+</style>

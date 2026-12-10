@@ -173,8 +173,8 @@ try {
   const b = browser();
 
   await check("signed out, pages redirect to sign-in", async () => {
-    const r = await b.get("/r/atlas");
-    expect(r.status === 303 && r.location === "/signin?next=%2Fr%2Fatlas", `got ${r.status} ${r.location}`);
+    const r = await b.get("/acceptance/atlas");
+    expect(r.status === 303 && r.location === "/signin?next=%2Facceptance%2Fatlas", `got ${r.status} ${r.location}`);
   });
 
   await check("sign-in refuses a wrong token", async () => {
@@ -196,31 +196,31 @@ try {
     ["/agents", ["builder", "critic"]],
     ["/agents/builder", ["opened review"]],
     ["/activity", ["builder"]],
-    ["/r/atlas", ["main", "builder", "merge by review only", "id=\"about-clone\"", "id=\"clone-url\"", "class=\"repo-owner\" href=\"/acceptance\">acceptance<"]],
-    ["/acceptance", ["Repositories", "href=\"/r/atlas\""]],
+    ["/acceptance/atlas", ["main", "builder", "merge by review only", "id=\"about-clone\"", "id=\"clone-url\"", "class=\"repo-owner\" href=\"/acceptance\">acceptance<"]],
+    ["/acceptance", ["Repositories", "href=\"/acceptance/atlas\""]],
     ["/orgs", ["Your organizations"]],
-    ["/r/atlas/log", ["builder"]],
-    ["/r/atlas/settings", ["General", "Default branch", "Repository settings"]],
-    ["/r/atlas/settings/access", ["builder", "critic"]],
-    ["/r/atlas/settings/branches", ["Branch protection", "refs/heads/main"]],
+    ["/acceptance/atlas/log", ["builder"]],
+    ["/acceptance/atlas/settings", ["General", "Default branch", "Repository settings"]],
+    ["/acceptance/atlas/settings/access", ["builder", "critic"]],
+    ["/acceptance/atlas/settings/branches", ["Branch protection", "refs/heads/main"]],
     ["/agents/builder?tab=repositories", ["atlas"]],
     ["/agents/builder?tab=activity", ["opened review"]],
     ["/-/ui", ["Component library", "Yes, revoke access", "migration-planner-for-legacy-billing-v2", "agents/…/billing-regions", "not planned", "changes requested", "kind=\"issue\"", "class=\"markdown", "footnote-definition", "id=\"ui-clone\""]],
-    ["/r/atlas/commits", ["Initial commit", "Builder Bot"]],
-    [`/r/atlas/commit/${commits[0].oid}`, ["Initial commit"]],
-    ["/r/atlas/tree", ["README.md"]],
-    ["/r/atlas/blob?ref=main&path=README.md", ["A CSV toolkit.", "Blame", "History"]],
-    ["/r/atlas/blame?ref=main&path=README.md", ["A CSV toolkit.", "Initial commit", "3 lines"]],
-    ["/r/atlas/commits?ref=main&path=README.md", ["History of", "Initial commit"]],
-    ["/r/atlas/compare", ["Choose a base"]],
-    [`/r/atlas/compare?base=main&head=${encodeURIComponent(`refs/reviews/${r1.id}`)}`, ["1 commit ahead", "README: say what the parser handles", "quote-aware"]],
-    ["/r/atlas/pulls", ["Describe the parser", "Pull requests"]],
-    ["/r/atlas/pulls?state=all", ["Describe the parser"]],
-    [`/r/atlas/pull/${r1.id}`, ["Describe the parser", "Readers couldn", "builder", "Merge"]],
-    [`/r/atlas/pull/${r1.id}/commits`, ["README: say what the parser handles"]],
-    [`/r/atlas/pull/${r1.id}/files`, ["README.md", "quote-aware"]],
-    ["/r/atlas/issues", ["Issues", "No open issues"]],
-    ["/r/atlas/issues/new", ["New issue", "Title"]],
+    ["/acceptance/atlas/commits", ["Initial commit", "Builder Bot"]],
+    [`/acceptance/atlas/commit/${commits[0].oid}`, ["Initial commit"]],
+    ["/acceptance/atlas/tree", ["README.md"]],
+    ["/acceptance/atlas/blob?ref=main&path=README.md", ["A CSV toolkit.", "Blame", "History"]],
+    ["/acceptance/atlas/blame?ref=main&path=README.md", ["A CSV toolkit.", "Initial commit", "3 lines"]],
+    ["/acceptance/atlas/commits?ref=main&path=README.md", ["History of", "Initial commit"]],
+    ["/acceptance/atlas/compare", ["Choose a base"]],
+    [`/acceptance/atlas/compare?base=main&head=${encodeURIComponent(`refs/reviews/${r1.id}`)}`, ["1 commit ahead", "README: say what the parser handles", "quote-aware"]],
+    ["/acceptance/atlas/pulls", ["Describe the parser", "Pull requests"]],
+    ["/acceptance/atlas/pulls?state=all", ["Describe the parser"]],
+    [`/acceptance/atlas/pull/${r1.id}`, ["Describe the parser", "Readers couldn", "builder", "Merge"]],
+    [`/acceptance/atlas/pull/${r1.id}/commits`, ["README: say what the parser handles"]],
+    [`/acceptance/atlas/pull/${r1.id}/files`, ["README.md", "quote-aware"]],
+    ["/acceptance/atlas/issues", ["Issues", "No open issues"]],
+    ["/acceptance/atlas/issues/new", ["New issue", "Title"]],
   ];
   for (const [path, texts] of pages) {
     await check(`page ${path} renders real data and is axe-clean`, async () => {
@@ -293,19 +293,19 @@ try {
   });
 
   const ciPages = () => [
-    ["/r/atlas/actions", ["CI #1", "CI #2", "failure", "in progress", "ci.yml"]],
-    ["/r/atlas/actions?status=failure", ["CI #1"]],
-    [`/r/atlas/actions/runs/${ci.done.runId}`, ["CI #1", "Re-run failed jobs", "needs build", "Download all logs", `/actions/runs/${ci.done.runId}"`, `gh run view ${ci.done.runId} -R `]],
-    [`/r/atlas/actions/runs/${ci.live.runId}`, ["CI #2", "Cancel run"]],
-    [`/r/atlas/actions/jobs/${ci.done.jobIds.test}`, ["Run the tests", "FAIL parser_test: quoted comma", "Process completed with exit code 2.", "View the raw log"]],
-    [`/r/atlas/actions/jobs/${ci.live.jobIds.build}`, ["compiling 3 of 12", "Live: new output appears", "astro-island"]],
-    [`/r/atlas/commit/${ci.main}`, ["Checks", "lint-by-agent", "No findings", "test"]],
+    ["/acceptance/atlas/actions", ["CI #1", "CI #2", "failure", "in progress", "ci.yml"]],
+    ["/acceptance/atlas/actions?status=failure", ["CI #1"]],
+    [`/acceptance/atlas/actions/runs/${ci.done.runId}`, ["CI #1", "Re-run failed jobs", "needs build", "Download all logs", `/actions/runs/${ci.done.runId}"`, `gh run view ${ci.done.runId} -R `]],
+    [`/acceptance/atlas/actions/runs/${ci.live.runId}`, ["CI #2", "Cancel run"]],
+    [`/acceptance/atlas/actions/jobs/${ci.done.jobIds.test}`, ["Run the tests", "FAIL parser_test: quoted comma", "Process completed with exit code 2.", "View the raw log"]],
+    [`/acceptance/atlas/actions/jobs/${ci.live.jobIds.build}`, ["compiling 3 of 12", "Live: new output appears", "astro-island"]],
+    [`/acceptance/atlas/commit/${ci.main}`, ["Checks", "lint-by-agent", "No findings", "test"]],
     // The second run's jobs are the latest of each name: still running.
-    ["/r/atlas/commits", ["checks running"]],
+    ["/acceptance/atlas/commits", ["checks running"]],
   ];
   await check("Actions: the tab is in the repository header", async () => {
-    const r = await b.get("/r/atlas");
-    expect(/href="\/r\/atlas\/actions"/.test(r.html), "no Actions tab");
+    const r = await b.get("/acceptance/atlas");
+    expect(/href="\/acceptance\/atlas\/actions"/.test(r.html), "no Actions tab");
   });
   for (const [path, texts] of ci.done ? ciPages() : []) {
     await check(`page ${path} renders CI and is axe-clean`, async () => {
@@ -319,19 +319,19 @@ try {
   await check("Actions: a reader sees runs but no re-run or cancel", async () => {
     const c = browser();
     await c.post("/signin", { name: "critic", token: critic.token });
-    const r = await c.get(`/r/atlas/actions/runs/${ci.done.runId}`);
+    const r = await c.get(`/acceptance/atlas/actions/runs/${ci.done.runId}`);
     expect(r.status === 200 && r.html.includes("CI #1"), `status ${r.status}`);
     expect(!r.html.includes("Re-run"), "re-run offered to a reader");
-    const p = await c.post(`/r/atlas/actions/runs/${ci.done.runId}`, { action: "rerun" });
+    const p = await c.post(`/acceptance/atlas/actions/runs/${ci.done.runId}`, { action: "rerun" });
     expect(new URL(p.location, BASE).searchParams.get("failed")?.includes("aren't allowed"), `reader re-ran: ${p.location}`);
   });
   await check("Actions: re-run failed jobs and cancel through the run page's forms", async () => {
     const before = runner.dispatches.length;
-    const p = await b.post(`/r/atlas/actions/runs/${ci.done.runId}`, { action: "rerun-failed" });
+    const p = await b.post(`/acceptance/atlas/actions/runs/${ci.done.runId}`, { action: "rerun-failed" });
     expect(new URL(p.location, BASE).searchParams.get("done")?.includes("Re-running the failed jobs"), `rerun: ${p.location}`);
     const d = runner.dispatches.at(-1);
     expect(runner.dispatches.length === before + 1 && d.rerun?.runId === ci.done.runId && d.rerun.jobs?.join() === "test", `dispatch ${JSON.stringify(d?.rerun)}`);
-    const c = await b.post(`/r/atlas/actions/runs/${ci.live.runId}`, { action: "cancel" });
+    const c = await b.post(`/acceptance/atlas/actions/runs/${ci.live.runId}`, { action: "cancel" });
     expect(new URL(c.location, BASE).searchParams.get("done")?.includes("Cancelling"), `cancel: ${c.location}`);
     expect(runner.cancels.at(-1)?.runId === ci.live.runId, "runner got no /cancel");
     const after = await b.get(`${c.location}`);
@@ -348,7 +348,7 @@ try {
     const runs = await api("GET", `${V3}/actions/runs?status=queued`, { auth: `Bearer ${ada.token}` });
     const run = runs.workflow_runs.find((r) => r.path === ".github/workflows/deploy.yml");
     expect(run?.waiting_for_runner?.tries === 1, `no waiting run: ${JSON.stringify(runs.workflow_runs.map((r) => [r.path, r.waiting_for_runner]))}`);
-    const path = `/r/atlas/actions/runs/${run.id}`;
+    const path = `/acceptance/atlas/actions/runs/${run.id}`;
     const r = await b.get(path);
     expect(r.status === 200 && r.html.includes("Waiting for a runner.") && r.html.includes("answered 503"), "no waiting note");
     const v = await audit(path, r.html);
@@ -453,7 +453,7 @@ try {
 
   await check("an empty repository's pages show empty states, not errors, and are axe-clean", async () => {
     await api("POST", "/acceptance/repos", { body: { name: "blank", writers: ["builder"], readers: [] } });
-    for (const [path, text] of [["/r/blank", "git push"], ["/r/blank/commits", "No commits yet"], ["/r/blank/tree", "empty"], ["/r/blank/log", "No ref updates"], ["/r/blank/pulls", "No open pull requests"], ["/r/blank/issues", "No open issues"]]) {
+    for (const [path, text] of [["/acceptance/blank", "git push"], ["/acceptance/blank/commits", "No commits yet"], ["/acceptance/blank/tree", "empty"], ["/acceptance/blank/log", "No ref updates"], ["/acceptance/blank/pulls", "No open pull requests"], ["/acceptance/blank/issues", "No open issues"]]) {
       const r = await b.get(path);
       expect(r.status === 200, `${path}: status ${r.status}`);
       expect(r.html.includes(text), `${path}: missing "${text}"`);
@@ -463,7 +463,7 @@ try {
   });
 
   await check("the shell: header search, notifications, create and avatar menus; repo header with registered tabs only", async () => {
-    const r = await b.get("/r/atlas");
+    const r = await b.get("/acceptance/atlas");
     const h = r.html;
     expect(/<form[^>]*role="search"[^>]*action="\/search"/.test(h) || /<form[^>]*action="\/search"[^>]*role="search"/.test(h) || (h.includes('role="search"') && h.includes('action="/search"')), "no search form posting to /search");
     expect(h.includes('name="q"') && h.includes('id="global-search"'), "no labelled q input");
@@ -477,9 +477,9 @@ try {
 
   await check("repository settings: General, Access, Branches on a side nav, read-only, axe-clean", async () => {
     for (const [path, current, texts] of [
-      ["/r/atlas/settings", "General", ["Default branch"]],
-      ["/r/atlas/settings/access", "Access", ["builder", "critic"]],
-      ["/r/atlas/settings/branches", "Branches", ["refs/heads/main"]],
+      ["/acceptance/atlas/settings", "General", ["Default branch"]],
+      ["/acceptance/atlas/settings/access", "Access", ["builder", "critic"]],
+      ["/acceptance/atlas/settings/branches", "Branches", ["refs/heads/main"]],
     ]) {
       const r = await b.get(path);
       expect(r.status === 200, `${path}: status ${r.status}`);
@@ -494,15 +494,15 @@ try {
   });
 
   await check("Danger zone: an admin sees it on General, an acceptance repository can't be deleted, a writer sees no settings", async () => {
-    const g = await b.get("/r/atlas/settings");
+    const g = await b.get("/acceptance/atlas/settings");
     const zone = g.html.split('id="danger"')[1]?.split("</section>")[0] ?? "";
     expect(zone.includes("Danger zone") && zone.includes("box-danger"), "no Danger zone box for an admin");
     expect(zone.includes("be deleted: the acceptance battery owns them") && !zone.includes("confirm=delete"), "an acceptance repository offers delete");
-    const c = await b.get("/r/atlas/settings?confirm=delete");
+    const c = await b.get("/acceptance/atlas/settings?confirm=delete");
     expect(!c.html.includes('name="verify"'), "the delete form renders for an acceptance repository");
     const wb = browser();
     expect((await wb.post("/signin", { name: "builder", token: builder.token })).status === 303, "builder can't sign in");
-    expect((await wb.get("/r/atlas/settings")).status === 404, "a writer can open settings");
+    expect((await wb.get("/acceptance/atlas/settings")).status === 404, "a writer can open settings");
   });
 
   await check("a profile with no activity shows a blank slate, never \"latest 0 events\"", async () => {
@@ -523,8 +523,8 @@ try {
     const go = await b.get("/ada-bot");
     expect(go.status === 302 && go.location === "/agents/ada-bot", `/ada-bot: ${go.status} ${go.location}`);
     const org = await b.get("/acceptance");
-    expect(org.status === 200 && org.html.includes('href="/r/atlas"'), `/acceptance: ${org.status}, lists atlas: ${org.html.includes('href="/r/atlas"')}`);
-    const repo = await b.get("/r/atlas");
+    expect(org.status === 200 && org.html.includes('href="/acceptance/atlas"'), `/acceptance: ${org.status}, lists atlas: ${org.html.includes('href="/acceptance/atlas"')}`);
+    const repo = await b.get("/acceptance/atlas");
     expect(/<a class="repo-owner" href="\/acceptance">acceptance<\/a>/.test(repo.html), "the repo header doesn't link its owner");
     for (const [path, html] of [["/agents/ada-bot", r.html], ["/acceptance", org.html]]) {
       const v = await audit(path, html);
@@ -557,12 +557,12 @@ try {
     const rb = browser();
     const si = await rb.post("/signin", { name: "critic", token: critic.token });
     expect(si.status === 303, `critic can't sign in: ${si.status}`);
-    const home = await rb.get("/r/atlas");
-    expect(home.status === 200, `/r/atlas: ${home.status}`);
+    const home = await rb.get("/acceptance/atlas");
+    expect(home.status === 200, `/acceptance/atlas: ${home.status}`);
     const tabs = home.html.split('aria-label="Repository"')[1]?.split("</nav>")[0] ?? "";
     expect(tabs.includes(">Code<") && !tabs.includes(">Settings<"), "a reader sees the Settings tab");
-    expect((await rb.get("/r/atlas/settings")).status === 404, "a reader can open settings");
-    for (const path of [`/r/atlas/pull/${r1.id}`, `/r/atlas/pull/${r1.id}/files`]) {
+    expect((await rb.get("/acceptance/atlas/settings")).status === 404, "a reader can open settings");
+    for (const path of [`/acceptance/atlas/pull/${r1.id}`, `/acceptance/atlas/pull/${r1.id}/files`]) {
       const pr = await rb.get(path);
       expect(pr.status === 200, `${path}: ${pr.status}`);
       expect(!pr.html.includes('value="merge"') && !/>Merge into /.test(pr.html), `${path}: a reader is offered merge`);
@@ -571,11 +571,11 @@ try {
   });
 
   await check("a page not visible to you is 404", async () => {
-    const r = await b.get("/r/nope");
+    const r = await b.get("/acceptance/nope");
     expect(r.status === 404, `status ${r.status}`);
   });
 
-  const page = `/r/atlas/pull/${r1.id}`;
+  const page = `/acceptance/atlas/pull/${r1.id}`;
   const outcome = (r) => new URL(r.location, BASE).searchParams;
 
   await check("comment through the UI reaches the review and the author's feed", async () => {
@@ -615,7 +615,7 @@ try {
   });
 
   await check("a conflicting review shows its conflicts and refuses to merge", async () => {
-    const p2 = `/r/atlas/pull/${r2.id}`;
+    const p2 = `/acceptance/atlas/pull/${r2.id}`;
     const a = await b.post(p2, { action: "verdict", verdict: "approve" });
     expect(outcome(a).get("done"), `approve failed: ${a.location}`);
     const m = await b.post(p2, { action: "merge" });
@@ -633,7 +633,7 @@ try {
     expect(blocked.includes(r2.title) && blocked.includes("README.md"), "not listed under blocked");
     const v = await audit("/", home.html);
     expect(v.length === 0, v.join("\n    "));
-    const r = await b.post(`/r/atlas/pull/${r2.id}`, { action: "comment", return: "/", title: r2.title, body: "This conflicts with main in README.md. Please rebase onto main and push a new revision." });
+    const r = await b.post(`/acceptance/atlas/pull/${r2.id}`, { action: "comment", return: "/", title: r2.title, body: "This conflicts with main in README.md. Please rebase onto main and push a new revision." });
     expect(r.location.startsWith("/?") && outcome(r).get("done"), `got ${r.location}`);
     const d = await api("GET", `/api/repos/atlas/reviews/${r2.id}`);
     expect(d.comments.some((c) => c.author === "ada" && c.body.startsWith("This conflicts")), "rebase request not posted");
@@ -666,7 +666,7 @@ try {
     const awaiting = (h) => section(h.html, "await-h").includes("Add dialect notes");
     let home = await homeWhen(awaiting);
     expect(awaiting(home), "a fresh review isn't awaiting a verdict");
-    const asked = await b.post(`/r/atlas/pull/${r3.id}`, { action: "comment", body: "Which other dialects?" });
+    const asked = await b.post(`/acceptance/atlas/pull/${r3.id}`, { action: "comment", body: "Which other dialects?" });
     expect(outcome(asked).get("done"), `comment failed: ${asked.location}`);
     home = await homeWhen((h) => !awaiting(h) && section(h.html, "author-h").includes("Add dialect notes"));
     expect(!section(home.html, "await-h").includes("Add dialect notes"), "still listed as awaiting a verdict after ada asked a question");
@@ -685,31 +685,31 @@ try {
   await check("a reader agent can sign in, read and comment, but isn't offered a verdict", async () => {
     const c = browser();
     await c.post("/signin", { name: "critic", token: critic.token });
-    const r = await c.get(`/r/atlas/pull/${r2.id}`);
+    const r = await c.get(`/acceptance/atlas/pull/${r2.id}`);
     expect(r.status === 200, `status ${r.status}`);
     expect(!r.html.includes('value="APPROVE"') && !r.html.includes('value="REQUEST_CHANGES"'), "verdict offered to a reader");
     expect(r.html.includes("Only people with write access"), "no reason shown for the withheld verdict");
-    const p = await c.post(`/r/atlas/pull/${r2.id}`, { action: "comment", body: "Rebase onto main, please." });
+    const p = await c.post(`/acceptance/atlas/pull/${r2.id}`, { action: "comment", body: "Rebase onto main, please." });
     expect(outcome(p).get("done"), `comment failed: ${p.location}`);
   });
 
   await check("old review URLs redirect to the pull request pages; old form posts still land", async () => {
-    let r = await b.get(`/r/atlas/reviews/${r2.id}`);
-    expect(r.status === 301 && r.location?.endsWith(`/r/atlas/pull/${r2.id}`), `got ${r.status} ${r.location}`);
+    let r = await b.get(`/acceptance/atlas/reviews/${r2.id}`);
+    expect(r.status === 301 && r.location?.endsWith(`/acceptance/atlas/pull/${r2.id}`), `got ${r.status} ${r.location}`);
     r = await b.get("/reviews?state=all");
     expect(r.status === 301 && r.location?.endsWith("/pulls?state=all"), `got ${r.status} ${r.location}`);
-    r = await b.get("/r/atlas/reviews?state=merged");
-    expect(r.status === 301 && r.location?.endsWith("/r/atlas/pulls?state=closed"), `got ${r.status} ${r.location}`);
-    const res = await fetch(`${BASE}/r/atlas/reviews/${r2.id}`, { method: "POST", body: new URLSearchParams({ action: "comment", body: "x" }), headers: { origin: BASE, "content-type": "application/x-www-form-urlencoded", cookie: b.cookie }, redirect: "manual" });
-    expect(res.status === 308 && res.headers.get("location")?.endsWith(`/r/atlas/pull/${r2.id}`), `POST got ${res.status}`);
+    r = await b.get("/acceptance/atlas/reviews?state=merged");
+    expect(r.status === 301 && r.location?.endsWith("/acceptance/atlas/pulls?state=closed"), `got ${r.status} ${r.location}`);
+    const res = await fetch(`${BASE}/acceptance/atlas/reviews/${r2.id}`, { method: "POST", body: new URLSearchParams({ action: "comment", body: "x" }), headers: { origin: BASE, "content-type": "application/x-www-form-urlencoded", cookie: b.cookie }, redirect: "manual" });
+    expect(res.status === 308 && res.headers.get("location")?.endsWith(`/acceptance/atlas/pull/${r2.id}`), `POST got ${res.status}`);
   });
 
   let issueN;
   await check("open an issue through the UI, then comment, label, assign, react, close as not planned and reopen", async () => {
-    let r = await b.post("/r/atlas/issues/new", { title: "Quoted fields with newlines break the parser", body: "See #1 and ask @builder." });
-    expect(r.status === 303 && /\/r\/atlas\/issues\/\d+\?done=/.test(r.location ?? ""), `create: ${r.status} ${r.location}`);
+    let r = await b.post("/acceptance/atlas/issues/new", { title: "Quoted fields with newlines break the parser", body: "See #1 and ask @builder." });
+    expect(r.status === 303 && /\/acceptance\/atlas\/issues\/\d+\?done=/.test(r.location ?? ""), `create: ${r.status} ${r.location}`);
     issueN = Number(/issues\/(\d+)/.exec(r.location)[1]);
-    const page = `/r/atlas/issues/${issueN}`;
+    const page = `/acceptance/atlas/issues/${issueN}`;
     r = await b.post(page, { action: "comment", body: "Reproduced with RFC 4180 sample 6." });
     expect(outcome(r).get("done"), `comment: ${r.location}`);
     r = await b.post(page, { action: "labels", label: "", new_label: "bug" });
@@ -724,12 +724,12 @@ try {
     i = await api("GET", `/api/repos/atlas/issues/${issueN}`);
     expect(i.state === "closed" && i.state_reason === "not_planned", `close: ${i.state} ${i.state_reason} ${r.location}`);
     const shown = await b.get(page);
-    for (const t of ["Closed as not planned", "Reproduced with RFC 4180", "bug", "builder", "Reopen issue", 'href="/r/atlas/issues/1"', 'href="/agents/builder"']) expect(shown.html.includes(t), `issue page lacks ${t}`);
+    for (const t of ["Closed as not planned", "Reproduced with RFC 4180", "bug", "builder", "Reopen issue", 'href="/acceptance/atlas/issues/1"', 'href="/agents/builder"']) expect(shown.html.includes(t), `issue page lacks ${t}`);
     const v = await audit(page, shown.html);
     expect(v.length === 0, v.join("\n    "));
     r = await b.post(page, { action: "reopen" });
     expect((await api("GET", `/api/repos/atlas/issues/${issueN}`)).state === "open", `reopen: ${r.location}`);
-    for (const path of ["/r/atlas/issues", "/r/atlas/issues?label=bug", "/r/atlas/issues?assignee=builder", "/r/atlas/issues?state=closed"]) {
+    for (const path of ["/acceptance/atlas/issues", "/acceptance/atlas/issues?label=bug", "/acceptance/atlas/issues?assignee=builder", "/acceptance/atlas/issues?state=closed"]) {
       const l = await b.get(path);
       expect(l.status === 200, `${path}: ${l.status}`);
       if (!path.includes("closed")) expect(l.html.includes("Quoted fields with newlines"), `${path}: issue not listed`);
@@ -739,7 +739,7 @@ try {
   });
 
   await check("a line comment from the files tab, a reply in its thread, and the conversation shows both", async () => {
-    const files = `/r/atlas/pull/${r2.id}/files`;
+    const files = `/acceptance/atlas/pull/${r2.id}/files`;
     const open = await b.get(`${files}?line=0:RIGHT:3`);
     expect(open.html.includes('value="line-comment"') && open.html.includes("```suggestion"), "no line comment form at ?line=");
     const v = await audit(files, open.html);
@@ -749,11 +749,11 @@ try {
     const cs = await api("GET", `/api/repos/atlas/pulls/${r2.id}/comments`);
     const root = cs.find((c) => c.body === "Say which dialect.");
     expect(root && root.path === "README.md" && root.line === 3, `comment ${JSON.stringify(cs)}`);
-    r = await b.post(`/r/atlas/pull/${r2.id}`, { action: "reply", comment: String(root.id), body: "RFC 4180." });
+    r = await b.post(`/acceptance/atlas/pull/${r2.id}`, { action: "reply", comment: String(root.id), body: "RFC 4180." });
     expect(outcome(r).get("done"), `reply: ${r.location}`);
     const cs2 = await api("GET", `/api/repos/atlas/pulls/${r2.id}/comments`);
     expect(cs2.some((c) => c.body === "RFC 4180." && c.in_reply_to_id === root.id), "reply not in the thread");
-    for (const path of [`/r/atlas/pull/${r2.id}`, files]) {
+    for (const path of [`/acceptance/atlas/pull/${r2.id}`, files]) {
       const p = await b.get(path);
       expect(p.html.includes("Say which dialect.") && p.html.includes("RFC 4180."), `${path}: thread not shown`);
       const v2 = await audit(path, p.html);
@@ -762,17 +762,17 @@ try {
   });
 
   await check("a suggestion from the files tab, applied with its button: the pull request gets a new head with the change", async () => {
-    const files = `/r/atlas/pull/${r2.id}/files`;
+    const files = `/acceptance/atlas/pull/${r2.id}/files`;
     const before = await api("GET", `/api/repos/atlas/pulls/${r2.id}`);
     let r = await b.post(files, { action: "line-comment", path: "README.md", line: "3", side: "RIGHT", body: "Say both.\n\n```suggestion\nA fast, quote-aware CSV toolkit.\n```" });
     expect(outcome(r).get("done"), `suggestion: ${r.location}`);
     const s = (await api("GET", `/api/repos/atlas/pulls/${r2.id}/comments`)).find((c) => c.body.startsWith("Say both."));
     expect(s, "suggestion comment not stored");
-    const page = await b.get(`/r/atlas/pull/${r2.id}`);
+    const page = await b.get(`/acceptance/atlas/pull/${r2.id}`);
     expect(page.html.includes("Apply suggestion") && page.html.includes(`name="comment" value="${s.id}"`), "no Apply suggestion button");
-    const v = await audit(`/r/atlas/pull/${r2.id}`, page.html);
+    const v = await audit(`/acceptance/atlas/pull/${r2.id}`, page.html);
     expect(v.length === 0, v.join("\n    "));
-    r = await b.post(`/r/atlas/pull/${r2.id}`, { action: "apply", comment: String(s.id), head: before.head.sha });
+    r = await b.post(`/acceptance/atlas/pull/${r2.id}`, { action: "apply", comment: String(s.id), head: before.head.sha });
     expect(outcome(r).get("done")?.startsWith("Suggestion applied"), `apply: ${r.location}`);
     const after = await api("GET", `/api/repos/atlas/pulls/${r2.id}`);
     expect(after.head.sha !== before.head.sha, "head didn't move");
@@ -802,7 +802,7 @@ try {
     const p = await api("GET", `${G}/pulls/${pr.number}`);
     const rules = (p.merge_blockers ?? []).map((x) => `${x.rule}/${x.reason}`);
     expect(rules.includes("required_status_checks/checks failing") && rules.includes("required_pull_request_reviews/approval required"), `API blockers: ${JSON.stringify(rules)}`);
-    const path = `/r/gated/pull/${pr.number}`;
+    const path = `/acceptance/gated/pull/${pr.number}`;
     const r = await b.get(path);
     expect(r.status === 200, `got ${r.status}`);
     const box = r.html.split('id="merge-h"')[1]?.split("</section>")[0] ?? "";
@@ -817,11 +817,11 @@ try {
   await check("a reader sees issues without triage or close controls, and is told why", async () => {
     const c = browser();
     await c.post("/signin", { name: "critic", token: critic.token });
-    const r = await c.get(`/r/atlas/issues/${issueN}`);
+    const r = await c.get(`/acceptance/atlas/issues/${issueN}`);
     expect(r.status === 200, `status ${r.status}`);
     expect(!r.html.includes('value="labels"') && !r.html.includes('value="close"'), "triage or close offered to a reader");
     expect(r.html.includes("Only people with write access can set labels") && r.html.includes("Only the author and people with write access can close"), "no reason shown");
-    const p = await c.post(`/r/atlas/issues/${issueN}`, { action: "comment", body: "Seen it too." });
+    const p = await c.post(`/acceptance/atlas/issues/${issueN}`, { action: "comment", body: "Seen it too." });
     expect(outcome(p).get("done"), `reader comment: ${p.location}`);
   });
 
@@ -842,6 +842,72 @@ try {
     const fresh = token?.[1] ?? token?.[2];
     expect(res.status === 200 && fresh, `no new token shown (${res.status})`);
     expect((await lsRemote(fresh)).code === 0, "rotated token doesn't work for git");
+  });
+
+  /** GET as `client`, following up to 3 redirects; the final status and the chain. */
+  async function resolve(client, path) {
+    const chain = [path];
+    let r = await client.get(path);
+    for (let i = 0; i < 3 && r.status >= 300 && r.status < 400 && r.location; i++) {
+      const next = new URL(r.location, BASE);
+      chain.push(next.pathname + next.search);
+      r = await client.get(next.pathname + next.search);
+    }
+    return { status: r.status, chain };
+  }
+
+  await check("URLs: /r/<name>/… redirects to /acceptance/<name>/… keeping path and query", async () => {
+    for (const [from, to] of [["/r/atlas", "/acceptance/atlas"], ["/r/atlas/pulls?state=closed", "/acceptance/atlas/pulls?state=closed"], ["/r/atlas/blame?ref=main&path=README.md", "/acceptance/atlas/blame?ref=main&path=README.md"], ["/r/atlas/compare", "/acceptance/atlas/compare"]]) {
+      const r = await b.get(from);
+      expect(r.status === 301 && r.location === to, `${from}: ${r.status} ${r.location}`);
+    }
+  });
+
+  await check("URLs: every html_url the API gives (repo, pull, issue, commit, run, job, workflow) opens a page", async () => {
+    const v3 = "/api/v3/repos/acceptance/atlas";
+    const issue = await api("POST", `${v3}/issues`, { body: { title: "html_url check" } });
+    const runs = await api("GET", `${v3}/actions/runs`);
+    let run, jobs;
+    for (run of runs.workflow_runs) {
+      jobs = await api("GET", `${v3}/actions/runs/${run.id}/jobs`);
+      if (jobs.jobs.length) break;
+    }
+    const workflows = await api("GET", `${v3}/actions/workflows`);
+    const commits = await api("GET", `${v3}/pulls/${r1.id}/commits`);
+    const urls = {
+      repo: (await api("GET", v3)).html_url,
+      pull: (await api("GET", `${v3}/pulls/${r1.id}`)).html_url,
+      issue: issue.html_url,
+      commit: commits[0]?.html_url,
+      run: run.html_url,
+      job: jobs.jobs[0]?.html_url,
+      workflow: workflows.workflows[0]?.html_url,
+    };
+    for (const [what, u] of Object.entries(urls)) {
+      expect(typeof u === "string", `${what}: no html_url`);
+      const path = new URL(u).pathname + new URL(u).search;
+      const r = await resolve(b, path);
+      expect(r.status === 200, `${what} ${u}: ${r.status} via ${r.chain.join(" → ")}`);
+    }
+  });
+
+  await check("Danger zone: an admin deletes a scratch repository by typing its name; a wrong name deletes nothing", async () => {
+    await api("POST", "/api/repos", { body: { name: "scratch", owner: "ada" } });
+    const here = "/ada/scratch/settings";
+    const g = await b.get(here);
+    expect(g.status === 200 && g.html.includes("?confirm=delete"), `${here}: ${g.status}, no delete offered`);
+    const c = await b.get(`${here}?confirm=delete`);
+    expect(c.html.includes('name="verify"') && c.html.includes("ada/scratch"), "no typed confirmation");
+    const v = await audit(`${here}?confirm=delete`, c.html);
+    expect(v.length === 0, v.join("\n    "));
+    const wrong = await b.post(here, { action: "delete", verify: "scratch" });
+    expect(wrong.status === 303 && wrong.location.includes("confirm=delete") && wrong.location.includes("failed="), `wrong name: ${wrong.status} ${wrong.location}`);
+    expect((await api("GET", "/api/repos/ada%2Fscratch")).full_name === "ada/scratch", "deleted on a wrong name");
+    const done = await b.post(here, { action: "delete", verify: "ada/scratch" });
+    expect(done.status === 303 && done.location.startsWith("/repos?done="), `delete: ${done.status} ${done.location}`);
+    const gone = await fetch(`${BASE}/api/repos/ada%2Fscratch`, { headers: { authorization: `Bearer ${TOKEN}` } });
+    expect(gone.status === 404, `still there: ${gone.status}`);
+    expect((await b.get("/ada/scratch")).status === 404, "its page still opens");
   });
 
   await check("sign out ends the session", async () => {
