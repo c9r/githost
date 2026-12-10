@@ -74,8 +74,11 @@ export function ownersToRequest(owners: Owners, author: string, requested: strin
   return [...out].sort().slice(0, 15);
 }
 
-/** The caller's teams in the repository owner's org, as CODEOWNERS names them (`org/team`). */
-export function teamsOf(subject: { orgs: Record<string, { teams: string[] }> }, owner: string): string[] {
+/**
+ * The caller's teams in the repository owner's org, as CODEOWNERS names them (`org/slug`).
+ * By slug: `teams` holds team ids (for can()), `slugs` the same teams' slugs.
+ */
+export function teamsOf(subject: { orgs: Record<string, { teams: string[]; slugs?: string[] }> }, owner: string): string[] {
   const k = Object.keys(subject.orgs).find((o) => o.toLowerCase() === owner.toLowerCase());
-  return k ? subject.orgs[k].teams.map((t) => `${owner}/${t}`.toLowerCase()) : [];
+  return k ? (subject.orgs[k].slugs ?? []).map((t) => `${owner}/${t}`.toLowerCase()) : [];
 }
