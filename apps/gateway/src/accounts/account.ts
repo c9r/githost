@@ -78,6 +78,11 @@ const SYSTEM: EventActor = actorOf("admin", "admin");
 /** GitHub's name for an org owner in membership events. */
 const ghRole = (r: "member" | "owner") => (r === "owner" ? "admin" : "member");
 
+/** A stored token is live at `now` unless revoked, or expired: from its expiry instant on (ms). */
+export function tokenLive(t: { revoked_at: number | null; expires_at: number | null }, now: number): boolean {
+  return t.revoked_at === null && (t.expires_at === null || now < t.expires_at);
+}
+
 /** Throttle for last_used_at writes. */
 const TOUCH_MS = 60_000;
 
@@ -239,7 +244,7 @@ export class Account extends DurableObject<Env> {
     if (!account || account.type === "Organization" || account.revokedAt !== null) return null;
     const t = this.sql.exec<Row>("SELECT * FROM tokens WHERE hash = ?", hash).toArray()[0];
     const now = Date.now();
-    if (!t || t.revoked_at !== null || (t.expires_at !== null && (t.expires_at as number) <= now)) return null;
+    if (!t || !tokenLive(t as { revoked_at: number | null; expires_at: number | null }, now)) return null;
     if (t.last_used_at === null || now - (t.last_used_at as number) > TOUCH_MS) this.sql.exec("UPDATE tokens SET last_used_at = ? WHERE id = ?", now, t.id);
     const kind = t.kind as TokenKind;
     if (kind === "s" || t.full) return { account, kind, token: null };
