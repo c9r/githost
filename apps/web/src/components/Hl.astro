@@ -1,0 +1,12 @@
+---
+/**
+ * A line of code: its highlighting tokens as text in spans (class "t-<kind>"; the enclosing
+ * table carries class "hl" for the colours), or the plain text when there are none. Never HTML.
+ *
+ * @example <Hl tokens={tok.at(i)} text={l.text} />
+ */
+import type { Tokens } from "../lib/diff";
+interface Props { tokens?: Tokens | null; text: string }
+const { tokens, text } = Astro.props;
+---
+{tokens ? tokens.map(([cls, t]) => (cls ? <span class={cls}>{t}</span> : t)) : text}

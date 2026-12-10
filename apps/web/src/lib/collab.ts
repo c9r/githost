@@ -165,6 +165,8 @@ export interface PullFile {
   changes: number;
   patch?: string;
   previous_filename?: string;
+  /** With hl=1 (ours): per patch line, highlighting tokens or null (as compare's files[]). */
+  hl?: (Array<[string, string]> | null)[];
 }
 
 export interface ListPage<T> { items: T[]; page: number; next: number | null; prev: number | null; last: number }
@@ -245,7 +247,7 @@ export function collabApi({ call, list, repo, seg, error }: Wire) {
     updatePull: (r: string, p: number | string, b: { title?: string; body?: string; state?: "open" | "closed" }) =>
       call<Pull>("PATCH", `${repo(r)}/pulls/${n(p)}`, undefined, b),
     pullCommits: (r: string, p: number | string) => list<PullCommit>(`${repo(r)}/pulls/${n(p)}/commits`, { per_page: 100 }),
-    pullFiles: (r: string, p: number | string, q: { page?: number } = {}) => list<PullFile>(`${repo(r)}/pulls/${n(p)}/files`, { per_page: 100, ...q }),
+    pullFiles: (r: string, p: number | string, q: { page?: number; hl?: 1 } = {}) => list<PullFile>(`${repo(r)}/pulls/${n(p)}/files`, { per_page: 100, ...q }),
     pullReviews: (r: string, p: number | string) => list<PullReview>(`${repo(r)}/pulls/${n(p)}/reviews`, { per_page: 100 }),
     submitReview: (r: string, p: number | string, b: { event: "APPROVE" | "REQUEST_CHANGES" | "COMMENT"; body?: string; commit_id?: string }) =>
       call<PullReview>("POST", `${repo(r)}/pulls/${n(p)}/reviews`, undefined, b),
