@@ -4,14 +4,13 @@
 // (2), then at most a Repo DO state or lookup, one engine call and one or two R2 calls.
 // Asset bytes never sit in Worker memory: uploads pipe the request body to R2 (one put, or one
 // multipart part per request, at most PART bytes), downloads pipe one R2 get to the client.
-import { authenticate } from "../api";
+import { ACCEPTANCE_ORG, authorize } from "../auth/authorize";
 import { engineFetch } from "../budget";
-import { type Env, json, publicOrigin, registry, repoStub, validRepoName } from "../env";
+import { type Env, json, publicOrigin, repoStub, validRepoName } from "../env";
 import { MAX_REQUEST_BODY } from "../limits";
 import { PART } from "../packstore";
 import type { Kind } from "../registry";
 import type { Actor, RefRow, Update } from "../repo";
-import { pushPolicy } from "../policy";
 import { ghError, type Route, type V3Ctx } from "../v3mount";
 import { validRefName, ZERO_ID } from "../wire";
 import { type AssetRow, assetKey, type NewRelease, type Release, type ReleasePatch } from "./store";
@@ -20,8 +19,6 @@ import { type AssetRow, assetKey, type NewRelease, type Release, type ReleasePat
 const MIN_PART = 5 << 20;
 const HEX40 = /^[0-9a-f]{40}$/;
 const TAGS = "refs/tags/";
-/** Any non-zero id, for policy checks of a ref creation. */
-const t0 = "1".repeat(40);
 
 const iso = (ms: number | null) => (ms === null ? null : new Date(ms).toISOString());
 const nodeId = (prefix: string, id: number | string) => btoa(`${prefix}_${id}`);
@@ -237,8 +234,9 @@ async function resolveTarget(c: V3Ctx, target: string | null): Promise<{ oid: st
 async function tagUpdate(c: V3Ctx, tag: string, target: string | null): Promise<Update | null | Response> {
   const ref = TAGS + tag;
   if (await c.stub.ref(ref)) return null;
-  if (!c.can("contents:write", ref) || pushPolicy({ ref, new: t0 }, c.access, "commit"))
-    return ghError(403, `not permitted to create ${ref}`, { hint: "create the tag inside your ref scope, or ask a writer whose scope covers it" });
+  // Ref scope and protected patterns, as for a push of the tag.
+  const d = c.auth.can("contents:write", ref);
+  if (!d.ok) return ghError(d.status, `cannot create ${ref}: ${d.reason}`, { hint: d.hint ?? "release a tag that exists, or one inside your ref scope" });
   const t = await resolveTarget(c, target);
   if (t instanceof Response) return t;
   return { ref, old: ZERO_ID, new: t.oid, peeled: null };
@@ -513,7 +511,7 @@ async function deleteAsset(c: V3Ctx): Promise<Response> {
 
 /**
  * `GET /<owner>/<repo>/releases/download/<tag>/<name>`: `browser_download_url`. Any credential
- * the API takes (session cookie, Basic, Bearer). Four subrequests: authenticate, access,
+ * the API takes (session cookie, Basic, Bearer). Three subrequests: authorize,
  * the asset lookup, one R2 get.
  */
 export async function browserDownload(req: Request, env: Env, url: URL): Promise<Response | null> {
@@ -521,11 +519,13 @@ export async function browserDownload(req: Request, env: Env, url: URL): Promise
   if (!m || (req.method !== "GET" && req.method !== "HEAD")) return null;
   const repo = decodeURIComponent(m[2]);
   if (!validRepoName(repo)) return null;
-  const a = await authenticate(req, env);
-  if (!a) return new Response("authentication required\n", { status: 401, headers: { "www-authenticate": 'Basic realm="githost", charset="UTF-8"' } });
-  const access = await registry(env).access(repo, a.p);
-  if (!access.exists || !access.role) return new Response("not found\n", { status: 404 });
-  const writer = access.role === "writer" || access.role === "admin";
+  const auth = await authorize(env, req, ACCEPTANCE_ORG, repo);
+  const read = auth.can("contents:read");
+  if (!read.ok)
+    return read.status === 401 || auth.badCredentials
+      ? new Response("authentication required\n", { status: 401, headers: { "www-authenticate": 'Basic realm="githost", charset="UTF-8"' } })
+      : new Response("not found\n", { status: 404 });
+  const writer = auth.can("contents:write").ok;
   const tag = m[3].split("/").map(decodeURIComponent).join("/");
   const asset = await repoStub(env, repo).downloadAsset({ tag, name: decodeURIComponent(m[4]) }, writer);
   if (!asset) return new Response("not found\n", { status: 404 });

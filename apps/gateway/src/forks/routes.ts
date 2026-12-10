@@ -7,7 +7,7 @@
 import { type Env, json, publicOrigin, registry, repoStub, validRepoName } from "../env";
 import type { Principal } from "../registry";
 import { ghError, type Route, type V3Ctx } from "../v3mount";
-import { pushPolicy } from "../policy";
+import { ACCEPTANCE_ORG, authorize } from "../auth/authorize";
 import { adopt } from "./adopt";
 import { ledgerName } from "./store";
 
@@ -105,13 +105,12 @@ async function mergeUpstream(c: V3Ctx): Promise<Response> {
   if (typeof v.branch !== "string" || !v.branch) return ghError(422, "Validation Failed", { errors: [{ resource: "Repository", field: "branch", code: "missing_field" }] });
   const ref = v.branch.startsWith("refs/heads/") ? v.branch : `refs/heads/${v.branch}`;
   const branch = ref.slice("refs/heads/".length);
-  if (!c.can("contents:write", ref)) return ghError(403, `not permitted to update ${ref}`);
-  const why = pushPolicy({ ref, new: "1".repeat(40) }, c.access, "commit");
-  if (why) return ghError(403, why);
+  const d = c.auth.can("contents:write", ref);
+  if (!d.ok) return ghError(d.status, d.reason, d.hint ? { hint: d.hint } : {});
   const { parent } = await c.stub.forkInfo();
   if (!parent) return ghError(422, "this repository is not a fork");
-  const pa = await registry(c.env).access(parent, c.principal);
-  if (!pa.exists || !pa.role) return ghError(404, "the parent repository is not visible to you");
+  const pa = await authorize(c.env, c.req, ACCEPTANCE_ORG, parent);
+  if (!pa.can("contents:read").ok) return ghError(404, "the parent repository is not visible to you");
   const [ps, fs] = await Promise.all([repoStub(c.env, parent).state(), c.stub.state()]);
   const up = ps.refs.find((r) => r.name === ref)?.oid;
   if (!up) return ghError(422, `the parent has no branch ${branch}`);
