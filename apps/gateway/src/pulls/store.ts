@@ -37,8 +37,9 @@ export const REVIEW_COLS = `r.id, i.title, i.body AS description, r.target, r.to
   r.merged_oid AS mergedOid, r.merged_by AS mergedBy, r.created_at AS createdAt, r.updated_at AS updatedAt, r.waiting_on AS waitingOn`;
 export const REVIEW_FROM = "reviews r JOIN issues i ON i.number = r.id";
 
-export type PullRow = ReviewRow & { headRef: string | null; draft: number; mergeMethod: string | null };
-const PULL_COLS = `${REVIEW_COLS}, r.head_ref AS headRef, r.draft, r.merge_method AS mergeMethod`;
+/** `checks`: the head's checks as JSON (pulls/checks.ts HeadChecks), kept with waiting_on. */
+export type PullRow = ReviewRow & { headRef: string | null; draft: number; mergeMethod: string | null; checks: string | null };
+const PULL_COLS = `${REVIEW_COLS}, r.head_ref AS headRef, r.draft, r.merge_method AS mergeMethod, r.checks`;
 
 export type PullData = { pull: PullRow; issue: IssueData; reviewComments: number; commits: number; checked: string | null; codeOwnersRequired?: boolean };
 

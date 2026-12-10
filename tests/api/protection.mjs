@@ -173,6 +173,13 @@ export async function protection(t, c) {
     await status(walt, sha, "gate/ci", "failure");
     await status(walt, sha, "other/lint", "pending");
     eq(await waiting(), { kind: "author", logins: [alice.name] }, "required check failing");
+    // The v3 pulls list carries the same, from the same rows (no extra calls).
+    const listed = (await ok("GET", `${V3}/pulls?state=open&per_page=100`, { auth: bearer(rita) })).find((x) => x.number === pr.number);
+    eq(
+      [listed.waiting_on, listed.checks?.state, listed.checks?.failing.map((f) => [f.name, f.required])],
+      [{ kind: "author", logins: [alice.name] }, "failing", [["gate/ci", true]]],
+      `list item ${JSON.stringify({ w: listed.waiting_on, c: listed.checks })}`,
+    );
     let r = await row((x) => x?.checks?.state === "failing");
     eq([r.waitingOn?.kind, r.checks.failing.map((f) => [f.name, f.required])], ["author", [["gate/ci", true]]], `index row ${JSON.stringify(r.checks)}`);
     // A non-required failure doesn't hand the pull to its author.
