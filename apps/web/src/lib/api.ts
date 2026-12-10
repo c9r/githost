@@ -30,6 +30,9 @@ export interface RepoDetail {
   /** What the viewer may do (platform adds it; until then lib/can.ts falls back to role). */
   permissions?: RepoPermissions;
   name: string;
+  /** `owner/name`, and the owning account (`acceptance` for acceptance repositories). */
+  full_name?: string;
+  owner?: string;
   url: string;
   role: Role;
   defaultBranch: string | null;
@@ -492,6 +495,8 @@ export function api(session?: string | null, budget?: Budget) {
     searchCommits: (q: { q: string; page?: number; per_page?: number; sort?: string }) => call<SearchPage<SearchCommit>>("GET", "/v3/search/commits", q),
     searchIssues: (q: { q: string; page?: number; per_page?: number; sort?: string }) => call<SearchPage<SearchIssue>>("GET", "/v3/search/issues", q),
     repo: (r: string) => call<RepoDetail>("GET", repo(r)),
+    /** 204; 422 for acceptance repositories; 503 (Retry-After) while its events are unsent. */
+    deleteRepo: (r: string) => call<void>("DELETE", repo(r)),
     refs: (r: string) => call<Ref[]>("GET", `${repo(r)}/refs`),
     log: (r: string, q: { limit?: number; before?: number } = {}) => call<LogEntry[]>("GET", `${repo(r)}/log`, q),
     commits: (r: string, q: { ref?: string; limit?: number; after?: string } = {}) =>
