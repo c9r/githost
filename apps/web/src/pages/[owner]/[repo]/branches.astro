@@ -40,7 +40,7 @@ const count = (n: number, capped: boolean) => `${n}${capped ? "+" : ""}`;
           <tr>
             <th scope="col">Branch</th>
             <th scope="col">Last commit</th>
-            <th scope="col" class="num">Behind <span aria-hidden="true">|</span> ahead{base && <span class="sr-only"> of {base}</span>}</th>
+            <th scope="col">Against {base ?? "the default"}</th>
             <th scope="col">Pull request</th>
             <th scope="col">Protection</th>
             <th scope="col"><span class="sr-only">Links</span></th>
@@ -50,31 +50,29 @@ const count = (n: number, capped: boolean) => `${n}${capped ? "+" : ""}`;
           {branches.map((b) => (
             <tr>
               <th scope="row"><span class="ref">{refName(b.name)}</span>{b.default && <> <Label size="sm">default</Label></>}</th>
-              <td class="nowrap small">
-                <Oid oid={b.oid} href={commitPath(name, b.oid)} />{" "}
-                <Who name={b.account?.login ?? b.author.name} kind={b.account?.type} link={!!b.account} size={16} />{" "}
-                <span class="muted"><Time at={b.committedAt} /></span>
+              <td class="small" data-label="Last commit">
+                <span class="last">
+                  <Oid oid={b.oid} href={commitPath(name, b.oid)} />
+                  <span class="by" title={b.account?.login ?? b.author.name}><Who name={b.account?.login ?? b.author.name} kind={b.account?.type} link={false} size={16} /></span>
+                  <span class="muted when"><Time at={b.committedAt} /></span>
+                </span>
               </td>
-              <td class="num nowrap small">
+              <td class="nowrap small" data-label={base ? `Against ${base}` : "Against the default"}>
                 {b.default || b.ahead === null || b.behind === null ? (
                   <span class="muted"><span aria-hidden="true">—</span><span class="sr-only">{b.default ? "the default branch" : "no default branch"}</span></span>
                 ) : (
-                  <span class="ab" title={`${count(b.behind, b.countsCapped)} behind, ${count(b.ahead, b.countsCapped)} ahead of ${base}`}>
-                    <span>{count(b.behind, b.countsCapped)}<span class="sr-only"> behind,</span></span>
-                    <span aria-hidden="true" class="muted">|</span>
-                    <span>{count(b.ahead, b.countsCapped)}<span class="sr-only"> ahead</span></span>
-                  </span>
+                  <span class="ab" title={`${count(b.behind, b.countsCapped)} behind, ${count(b.ahead, b.countsCapped)} ahead of ${base}`}>{count(b.behind, b.countsCapped)} behind <span class="muted" aria-hidden="true">·</span><span class="sr-only">,</span> {count(b.ahead, b.countsCapped)} ahead</span>
                 )}
               </td>
-              <td class="small">
+              <td class="small" data-label="Pull request">
                 {b.pull ? (
                   <span class="pr">
                     <StateLabel state={b.pull.draft ? "draft" : b.pull.state} size="sm" />{" "}
                     <a href={pullPath(name, b.pull.number)} title={b.pull.title}>#{b.pull.number}<span class="sr-only"> {b.pull.title}</span></a>
                   </span>
-                ) : <span class="muted">—</span>}
+                ) : <span class="muted">no PR</span>}
               </td>
-              <td>{b.protected ? <Label size="sm">merge by review only</Label> : <Label size="sm">direct push</Label>}</td>
+              <td data-label="Protection">{b.protected ? <Label size="sm">merge by review only</Label> : <Label size="sm">direct push</Label>}</td>
               <td class="nowrap small">
                 <a href={treePath(name, b.name)}>files<span class="sr-only"> on {refName(b.name)}</span></a> ·{" "}
                 <a href={commitsPath(name, { ref: b.name })}>history<span class="sr-only"> of {refName(b.name)}</span></a>
@@ -89,7 +87,12 @@ const count = (n: number, capped: boolean) => `${n}${capped ? "+" : ""}`;
   )}
 </Layout>
 <style>
-  .ab { display: inline-flex; gap: var(--space-1, 0.25rem); font-variant-numeric: tabular-nums; }
+  .ab { font-variant-numeric: tabular-nums; }
+  /* The tip, its author and age on one line: a long author name ends in an ellipsis, the age stays. */
+  .last { display: flex; align-items: center; gap: var(--space-2, 0.5rem); min-width: 0; max-width: 100%; }
+  .last > .by { display: flex; min-width: 0; flex: 0 1 auto; }
+  .last > .by :global(.who) { min-width: 0; }
+  .last > .by :global(.who > span:not(.mark)) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; overflow-wrap: normal; }
+  .last > .when, .last > :not(.by) { flex: none; white-space: nowrap; }
   .pr { display: inline-flex; align-items: center; gap: var(--space-1, 0.25rem); }
-  th.num, td.num { text-align: end; }
 </style>
