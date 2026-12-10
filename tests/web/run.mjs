@@ -249,8 +249,11 @@ try {
 
   await check("merge through the UI moves main, attributed to the approver", async () => {
     const r = await b.post(page, { action: "merge" });
-    expect(outcome(r).get("done")?.startsWith("Merged"), `merge failed: ${r.location}`);
+    const done = outcome(r).get("done") ?? "";
     const d = await api("GET", `/api/repos/atlas/reviews/${r1.id}`);
+    // Reads as a sentence: "Merged into main as 1a2b3c4d." (the method only when it's a fast-forward).
+    const as = `Merged into main as ${String(d.mergedOid).slice(0, 8)}`;
+    expect(done === `${as}.` || done === `${as}, a fast-forward.`, `merge outcome reads "${done}" (${r.location})`);
     expect(d.state === "merged" && d.mergedBy === "ada", `state ${d.state} by ${d.mergedBy}`);
     const log = await api("GET", "/acceptance/repos/atlas/log");
     const last = log.at(-1);
