@@ -321,16 +321,12 @@ export function record(
     },
     now,
   );
-  if (opts.timeline !== false)
-    db.sql.exec(
-      "INSERT INTO issue_events (issue, event, actor, actor_kind, at, data) VALUES (?, ?, ?, ?, ?, ?)",
-      issue.number,
-      action,
-      a.name,
-      a.kind,
-      now,
-      json(extra),
-    );
+  if (opts.timeline !== false) timeline(db, a, issue.number, action, extra, now);
+}
+
+/** Append to the issue's timeline only (no event). */
+export function timeline(db: Db, a: Actor, n: number, event: string, data: Record<string, unknown>, now: number): void {
+  db.sql.exec("INSERT INTO issue_events (issue, event, actor, actor_kind, at, data) VALUES (?, ?, ?, ?, ?, ?)", n, event, a.name, a.kind, now, json(data));
 }
 
 const kindOf = (pull: number) => (pull ? "pull_request" : "issues");
@@ -408,11 +404,11 @@ export function assignIssue(db: Db, a: Actor, n: number, who: Who[], mode: "add"
   if (have.length - drop.length + add.length > 10) refuse(422, "at most 10 assignees");
   for (const w of drop) {
     db.sql.exec("DELETE FROM issue_assignees WHERE issue = ? AND login = ?", n, w.login);
-    record(db, a, issue, kindOf(issue.pull), "unassigned", { assignee: w.login }, now);
+    record(db, a, issue, kindOf(issue.pull), "unassigned", { assignee: w.login, assignee_kind: w.kind }, now);
   }
   for (const w of add) {
     db.sql.exec("INSERT INTO issue_assignees (issue, login, kind) VALUES (?, ?, ?)", n, w.login, w.kind);
-    record(db, a, issue, kindOf(issue.pull), "assigned", { assignee: w.login }, now, { reason: "assign" });
+    record(db, a, issue, kindOf(issue.pull), "assigned", { assignee: w.login, assignee_kind: w.kind }, now, { reason: "assign" });
   }
   if (add.length || drop.length) touch(db.sql, n, now);
 }
