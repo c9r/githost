@@ -1,8 +1,9 @@
 ---
+import PageHeader from "../../../../components/PageHeader.astro";
 import ReviewTable from "../../../../components/ReviewTable.astro";
 import StateFilter from "../../../../components/StateFilter.astro";
 import Layout from "../../../../layouts/Layout.astro";
-import { repoPath } from "../../../../lib/format";
+import { repoPullsPath } from "../../../../lib/format";
 import { load } from "../../../../lib/page";
 
 const name = Astro.params.repo!;
@@ -11,7 +12,7 @@ const reviews = await load(Astro, () => Astro.locals.api.reviews(name, { state: 
 if (reviews instanceof Response) return reviews;
 ---
 <Layout title={`Reviews · ${name}`} repo={{ name, tab: "pulls" }}>
-  <div class="pagehead"><h1>Reviews</h1><span class="sub">Open one with <code>git push origin HEAD:refs/for/&lt;branch&gt;</code></span></div>
-  <StateFilter base={`${repoPath(name)}/reviews`} current={state} />
+  <PageHeader title="Reviews"><Fragment slot="description">Open one with <code>git push origin HEAD:refs/for/&lt;branch&gt;</code></Fragment></PageHeader>
+  <StateFilter base={repoPullsPath(name)} current={state} />
   {reviews.length === 0 ? <p class="empty">No reviews in this state.</p> : <ReviewTable reviews={reviews} repo={name} caption={`${reviews.length} reviews, newest first`} />}
 </Layout>

@@ -1,0 +1,227 @@
+# The githost UI: conventions, tokens and components
+
+For anyone building a page in `apps/web` (Astro 7.4, server-rendered; React islands only where
+state changes live). The live library is **`/-/ui`** (sign in, then open it): every component in
+every state, light and dark. This file says what each one is for and how to use it.
+
+## Page structure
+
+Every page renders inside `layouts/Layout.astro`:
+
+```
+app header      brand · sections · search · + · notifications · avatar   (components/AppHeader)
+<main>
+  repo header   owner / name · Private · your role · Code ▾ · tabs        (only with `repo`)
+  .page         breadcrumbs → page header → content
+footer
+```
+
+```astro
+<Layout title="Repositories" section="repos">…</Layout>
+<Layout title={`Ref log · ${name}`} repo={{ name, tab: "code", code: "log" }}>…</Layout>
+<Layout title="Agents" crumbs={[{ label: "Agents", href: agentsPath() }, { label: name }]}>…</Layout>
+```
+
+| prop | meaning |
+|---|---|
+| `title` | document title; " · githost" is appended |
+| `section` | the global section to highlight: `home`, `repos`, `pulls`, `agents`, `activity` |
+| `crumbs` | breadcrumbs above the page header (pages outside a repository) |
+| `repo` | renders the repository header: `{ name, tab, code?, detail?, openPulls?, primary? }` (see "Repository pages") |
+| `narrow` | a narrow centred column (sign-in, errors) |
+
+Then, in the page:
+
+1. **One `h1`**, through `PageHeader` (title, optional `status` slot, `actions` slot, one line of
+   `description`). The visual levels follow the heading levels: h1 24px, h2 20px, h3 16px.
+2. Sections are `<section aria-labelledby>` with an `h2`. Use `.stack` / `.stack-lg` for vertical
+   rhythm, `.cols` for main column + 18.5rem sidebar (one column below 1012px).
+3. Every view has a URL. Filters, tabs and confirmations are links (`?state=`, `?confirm=`), not
+   client state.
+
+**Where feature pages go:** `apps/web/src/pages/<area>/`, e.g. `pages/notifications/`,
+`pages/settings/`, `pages/search/`. Repository pages go under `pages/r/[repo]/<area>/` today (see
+URLs for the move to `/<owner>/<repo>`). Page-only styles go in the page's `<style>` and use tokens;
+anything a second page needs becomes a component.
+
+**Global sections.** Wide (≥ 1012px) the five sections (Needs you, Repositories, Reviews,
+Agents and people, Activity) sit beside the brand; narrower, they move into the ☰ drawer. Both
+come from `SECTIONS` in `lib/nav.ts`.
+
+**Header menus.** The create menu (`createMenu()`) and avatar menu (`avatarMenu()`) in
+`lib/nav.ts` are registries: an entry has `enabled`, and is shown only when its page exists.
+The notifications dot reads `Astro.locals.unread`, which middleware sets from
+`GET /api/v3/notifications/count` (missing or failing means no dot).
+
+## Repository pages and tabs
+
+Pass `repo` to Layout:
+
+| field | meaning |
+|---|---|
+| `name` | the repository's full name (`name` today, `owner/name` with namespaces) |
+| `tab` | `code`, `issues`, `pulls`, `actions` or `settings` |
+| `code` | on the Code tab, the view: `overview`, `files`, `commits`, `log` (renders the Code sub-navigation) |
+| `detail`, `openPulls` | pass them if the page already loaded them: the header then makes no API call (otherwise it makes two) |
+| `primary` | the repository name is the page's h1 (the Code front page only) |
+
+**Adding a repository tab** (collab: Issues; ci: Actions). Tabs are `REPO_TABS` in
+`apps/web/src/lib/nav.ts`:
+
+```ts
+{ key: "issues", label: "Issues", icon: "issue-opened", href: repoIssuesPath, count: (c) => c.openIssues, enabled: false },
+```
+
+1. Build the page (`pages/r/[repo]/issues/…`), rendering `<Layout repo={{ name, tab: "issues" }}>`.
+2. In the same landing, set `enabled: true` (or a function of `{ name, role, openPulls, openIssues }`).
+   A tab whose page doesn't exist must stay disabled: nothing in the shell may lead to a 404.
+3. For a count, add the field to `RepoTabContext` and pass it from the page (or teach RepoHeader to
+   load it in a single bounded call).
+4. Add the page to `scripts/ui-shots.mjs` and to the page list in `tests/web/run.mjs` (axe).
+
+## URLs
+
+Build every link with the helpers in `apps/web/src/lib/format.ts`; never write a path by hand.
+When repositories move to `owner/name`, only these change.
+
+| helper | today | target (GitHub's scheme) |
+|---|---|---|
+| `dashboardPath()` | `/` | `/` |
+| `repoPath(repo)` | `/r/<name>` | `/<owner>/<repo>` |
+| `treePath(repo, ref, path)` | `/r/<name>/tree?ref=&path=` | `/<owner>/<repo>/tree/<ref>/<path>` |
+| `blobPath(repo, ref, path)` | `/r/<name>/blob?ref=&path=` | `/<owner>/<repo>/blob/<ref>/<path>` |
+| `commitsPath(repo, {ref, after})` | `/r/<name>/commits?ref=` | `/<owner>/<repo>/commits/<ref>` |
+| `commitPath(repo, sha)` | `/r/<name>/commit/<sha>` | `/<owner>/<repo>/commit/<sha>` |
+| `repoLogPath(repo)` | `/r/<name>/log` | `/<owner>/<repo>/activity` |
+| `repoPullsPath(repo, state?)` | `/r/<name>/reviews` | `/<owner>/<repo>/pulls` |
+| `pullPath(repo, n)` (= `reviewPath`) | `/r/<name>/reviews/<n>` | `/<owner>/<repo>/pull/<n>` |
+| `repoIssuesPath`, `issuePath` | — | `/<owner>/<repo>/issues[/<n>]` |
+| `repoActionsPath` | — | `/<owner>/<repo>/actions` |
+| `repoSettingsPath` | `/r/<name>/settings` | `/<owner>/<repo>/settings` |
+| `profilePath(login)` (= `agentPath`) | `/agents/<login>` | `/<login>` (users, bots, orgs) |
+| `orgPath`, `teamPath`, `orgPeoplePath` | — | `/<org>`, `/orgs/<org>/teams[/<slug>]`, `/orgs/<org>/people` |
+| `settingsPath(section?)` | — | `/settings[/profile\|tokens\|agents]` |
+| `notificationsPath()` | `/notifications` | same |
+| `searchPath(q?, type?)` | `/search?q=` | same |
+| `reposPath()`, `pullsPath()`, `agentsPath()`, `activityPath()` | `/repos`, `/reviews`, `/agents`, `/activity` | dashboard lists |
+
+## Tokens (`styles/tokens.css`)
+
+Never write a raw colour, size or shadow in component or page CSS: use a token. Colours are
+`light-dark()` pairs, so one declaration covers both themes.
+
+- **Surfaces:** `--bg-canvas` (page, cards), `--bg-subtle` (headers of boxes and tables),
+  `--bg-inset`, `--bg-overlay` (menus), `--bg-header`, `--bg-hover`, `--bg-selected`, `--bg-neutral`.
+- **Text:** `--fg-default`, `--fg-muted` (meta; never for content), `--fg-on-emphasis` (on solid fills).
+- **Borders:** `--border-default`, `--border-muted` (row dividers), `--border-control` (inputs,
+  buttons: ≥ 3:1), `--border-current` (the current tab).
+- **Status roles**, one meaning each, everywhere:
+
+  | role | means | tokens |
+  |---|---|---|
+  | accent | open, links, selection | `--fg-accent`, `--bg-accent-subtle`, `--bg-accent-emphasis` |
+  | success | approved, mergeable, the primary action | `--fg-success`, `--bg-success-subtle`, `--bg-success-emphasis` |
+  | danger | rejected, conflict, destructive | `--fg-danger`, `--bg-danger-subtle`, `--bg-danger-emphasis` |
+  | done | merged | `--fg-done`, `--bg-done-subtle`, `--bg-done-emphasis` |
+  | attention | pending, unknown, warnings | `--fg-attention`, `--bg-attention-subtle` |
+
+  Provenance (push, review, merge), roles and kinds are **not** statuses: show them as neutral `Label`s.
+- **Diffs:** `--diff-add-bg`, `--diff-del-bg`, `--diff-hunk-bg`.
+- **Identity:** `--mark-agent`, `--mark-human`, `--mark-org`.
+- **Type:** `--text-xs` 12 · `--text-sm` 14 (body) · `--text-md` 16 · `--text-lg` 20 · `--text-xl` 24
+  · `--text-2xl` 32; `--lh-tight`, `--lh-normal`; `--fw-normal|medium|semibold`;
+  `--font-sans`, `--font-mono` (code, hashes, refs, paths only).
+- **Space:** `--space-1` … `--space-8` = 4, 8, 12, 16, 24, 32, 40, 48 px.
+- **Radius:** `--radius-sm` 4, `--radius-md` 6, `--radius-lg` 12, `--radius-full`.
+- **Elevation:** `--shadow-sm`, `--shadow-overlay` (menus only). **Layers:** `--z-sticky`,
+  `--z-header`, `--z-overlay`, `--z-skip`.
+- **Controls:** `--control-sm` 28, `--control-md` 32, `--control-lg` 40 px. **Focus:**
+  `--focus-color`, `--focus-width`, `--focus-offset`.
+- **Layout:** `--page-max` (80rem), `--page-pad`. Breakpoints (literal in media queries):
+  sm 34rem (544), md 48rem (768), lg 63.25rem (1012), xl 80rem (1280).
+
+The names from before the split (`--bg`, `--surface`, `--accent`, `--muted` …) remain as aliases
+at the end of tokens.css for older page styles; don't use them in new code.
+
+Stylesheets, in cascade order: `tokens.css`, `base.css` (reset, type, links, focus, utilities),
+`shell.css` (header, menus, drawer, repo header, page frame), `components.css`, `content.css`
+(feeds, diffs, timeline, phone cards). `global.css` only imports them.
+
+## Components (`apps/web/src/components`)
+
+Each has typed `Props` and a doc comment with an example; `/-/ui` renders them all.
+
+| component | use it for | key props |
+|---|---|---|
+| `Icon` | Octicons (MIT, vendored in `icons.ts`), 16px, currentColor | `name`, `size`, `label` (omit = decorative) |
+| `IdentityMark` | the mark: **square agent, round person**, softer square org | `name`, `kind`, `size` 16–64 |
+| `Who` | an identity inline: mark + linked name | `name`, `kind`, `link`, `showKind`, `size` |
+| `Button` | actions; with `href`, a link that looks like one | `variant` default/primary/danger/outline-danger/invisible/link, `size` sm/md/lg, `icon`, `block`, `disabled`, `type`, `name`, `value` |
+| `Label` | a neutral fact (Private, a role, push/review/merge) | `variant`, `size` |
+| `StateLabel` | a state: icon + word + colour (open, approved, rejected, merged, clean, conflict, unknown, …) | `state`, `label`, `size` (sm in tables) |
+| `Badge` | compatibility: routes states to StateLabel, the rest to Label | `value`, `label`, `plain` |
+| `Counter` | a count on a tab, heading or filter | `n`, `srLabel`, `max`, `variant` |
+| `UnderlineNav` | tabs between pages (repository, profile) | `label`, `items[{label, href, icon, count, countLabel, current}]` |
+| `SubNav` | segmented links between views of one thing; state filters | `label`, `items[]` |
+| `StateFilter` | the review state SubNav | `base`, `current` |
+| `Breadcrumbs` | where the page sits (Layout's `crumbs`) | `items[{label, href}]` |
+| `PageHeader` | the page's h1, status, actions, context | `title`, `description`, `mono`; slots `status`, `actions`, `description` |
+| `Flash` | outcome of a form post, warnings, info | `variant` default/success/danger/attention, `title`, `focus`, `live`; slot `actions` |
+| `Blankslate` | an empty state: what would be here and how it gets here | `title`, `icon`, `level`, `bare`; slot `action` |
+| `Box` | bordered container, optional header; `.box-rows` / `.box-row` lists | `title`, `level`, `flush`, `id`; slots `actions`, `footer` |
+| `DataTable` | tables of records; cards on phones | `caption`, `captionHidden`, `cards`; cell classes `wide`, `clip`, `num`, `data-label` |
+| `Pagination` | cursor paging links | `label`, `newest`, `newer`, `older` |
+| `Menu` | dropdown on native `<details>` | `label`, `icon`, `caret`, `align`, `summaryClass`, `open`; slot `summary` |
+| `Confirm` | the dialog-less confirmation at `?confirm=` | `title`, `action`, `name`, `value`, `confirm`, `cancel`, `neutral`, `focus` |
+| `Time` | relative time with absolute in title and `datetime` | `at`, `title` |
+| `Oid` | short object id, full in title | `oid`, `href` |
+| `Ref` | a ref, middle-shortened (`agents/…/billing-regions`), full in title | `name`, `href`, `max` |
+| `AppHeader`, `RepoHeader` | the shell (rendered by Layout) | |
+| `LogTable`, `CommitTable`, `ReviewTable`, `EventItem`, `Diff` | domain lists built on the above | see each file |
+
+Examples:
+
+```astro
+<PageHeader title={r.title}>
+  <StateLabel slot="status" state={r.state} />
+  <Button slot="actions" variant="primary" type="submit">Merge</Button>
+</PageHeader>
+
+<Flash variant="success" title="Done." focus>Merged into main as <Oid oid={sha} />.</Flash>
+
+<Blankslate icon="git-pull-request" title="No open reviews">
+  Agents open one with <code>git push origin HEAD:refs/for/main</code>.
+</Blankslate>
+
+<DataTable caption="Open reviews, newest first">
+  <thead><tr><th scope="col">Title</th><th scope="col">Author</th></tr></thead>
+  <tbody>{reviews.map((r) => <tr><td class="wide"><a href={pullPath(name, r.id)}>{r.title}</a></td><td class="clip"><Who name={r.author} kind={r.authorKind} /></td></tr>)}</tbody>
+</DataTable>
+```
+
+## Accessibility rules
+
+Every page is checked with axe (WCAG 2.2 A/AA + best practice) in `tests/web/run.mjs`; add yours
+to its page list. Beyond what axe catches:
+
+- **Contrast:** text ≥ 4.5:1, large text and UI boundaries (inputs, buttons, focus ring, the
+  current-tab bar) ≥ 3:1, in light **and** dark. Only use the tokens; `apps/web/test` checks them.
+- **Focus:** never remove the outline; `:focus-visible` gives the 2px `--focus-color` ring. After
+  a form post redirects back, focus the outcome (`Flash focus` / `data-focus-on-load`).
+- **Targets:** every control ≥ 24×24px (buttons 28/32/40, icon buttons 32, nav rows 44 in the drawer).
+- **No colour-only state:** states are words with icons (`StateLabel`); additions/deletions also
+  `+`/`−`; links in running text are underlined (link blue vs body text is under 3:1).
+- **Forms work without JavaScript:** every action is a `<form method="post">` with a redirect;
+  menus are `<details>`; confirmations are pages (`?confirm=`). Scripts only enhance (Escape closes
+  menus, "/" focuses search, copy buttons).
+- **Landmarks and names:** one `<main>`; each `<nav>` and `role="search"` has a unique
+  `aria-label`; icon-only controls carry `aria-label` with the visible meaning; decorative icons
+  are `aria-hidden`.
+- **Layout:** works from 390 to 1440 wide with no horizontal page scroll; wide tables become
+  cards on phones (`DataTable cards`); long names and refs truncate with the full value in `title`.
+- **Identity:** agents are square marks, people round, everywhere (shared decision 1).
+
+## Checking your page
+
+`node scripts/ui-shots.mjs --shoot --only <ids>` shoots light and dark at 1440 and 390 through
+the platform browser; add your page to its list. `pnpm test:web` runs axe on every listed page.

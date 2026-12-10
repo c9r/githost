@@ -23,13 +23,15 @@ interface Props {
   align?: "start" | "end";
   /** Toggle style: an icon button by default when `icon` or a summary slot is used, else a button. */
   summaryClass?: string;
+  /** Render open (the component library shows menus this way). */
+  open?: boolean;
   class?: string;
 }
-const { label, icon, caret = false, align = "start", summaryClass, class: cls } = Astro.props;
+const { label, icon, caret = false, align = "start", summaryClass, open = false, class: cls } = Astro.props;
 const custom = Astro.slots.has("summary");
 const iconOnly = !!icon || custom;
 ---
-<details class:list={["menu", cls]} data-menu>
+<details class:list={["menu", cls]} data-menu open={open}>
   <summary class:list={[summaryClass ?? (iconOnly ? "icon-btn" : "btn"), { "has-caret": caret }]} {...(iconOnly ? { "aria-label": label } : {})}>
     {custom ? <slot name="summary" /> : icon ? <Icon name={icon} /> : label}
     {caret && <Icon name="triangle-down" class="caret" />}

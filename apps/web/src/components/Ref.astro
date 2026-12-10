@@ -1,0 +1,22 @@
+---
+/**
+ * A git ref in monospace: `refs/heads/` dropped, tags and reviews named. Long refs shorten in the
+ * middle (`agents/…/billing-regions`) so what differs between rows stays visible; the full ref is
+ * in the title. Pass `href` to link it.
+ *
+ * @example <Ref name="refs/heads/agents/migration/billing-regions" />
+ */
+import { middleRef, refName } from "../lib/format";
+interface Props {
+  /** A full ref (`refs/heads/main`) or a short name (`main`, `refs/heads/*`). */
+  name: string;
+  href?: string;
+  /** Longest shown, in characters, before shortening. Default 28; 0 for never. */
+  max?: number;
+}
+const { name, href, max = 28 } = Astro.props;
+const short = refName(name);
+const shown = max > 0 ? middleRef(short, max) : short;
+const El = href ? "a" : "span";
+---
+<El class="ref" href={href} title={shown !== name ? name : undefined}>{shown}</El>

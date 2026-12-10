@@ -1,4 +1,5 @@
 ---
+import PageHeader from "../../../components/PageHeader.astro";
 import Oid from "../../../components/Oid.astro";
 import Layout from "../../../layouts/Layout.astro";
 import type { Tree } from "../../../lib/api";
@@ -26,7 +27,7 @@ const entries = tree ? [...tree.entries].sort((a, b) => (a.type === b.type ? a.n
 const parent = parts.slice(0, -1).join("/");
 ---
 <Layout title={`${path || "Files"} · ${name}`} repo={{ name, tab: "code", code: "files" }}>
-  <div class="pagehead"><h1>Files</h1>{tree && <span class="sub">at <span class="ref">{refName(ref)}</span> · <Oid oid={tree.commit} href={commitPath(name, tree.commit)} /></span>}</div>
+  <PageHeader title="Files">{tree && <Fragment slot="description">at <span class="ref">{refName(ref)}</span> · <Oid oid={tree.commit} href={commitPath(name, tree.commit)} /></Fragment>}</PageHeader>
   {!tree ? <p class="empty">This repository is empty.</p> : (
     <div class="stack">
       <nav aria-label="Path" class="pathnav mono">

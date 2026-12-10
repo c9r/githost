@@ -1,0 +1,38 @@
+---
+/**
+ * The dialog-less confirmation: a destructive action is a link to the same page with
+ * `?confirm=<action>`, which renders this box in place, focused, with the consequence in words,
+ * a form that does it and a Cancel link back. No modal, no JavaScript, and the URL says what is
+ * being confirmed.
+ *
+ * @example
+ * <Confirm title="Revoke builder-7's access?" action={here} name="action" value="revoke" confirm="Yes, revoke access" cancel={here}>
+ *   Its token stops working at once, for git and the API. Its history stays.
+ * </Confirm>
+ */
+interface Props {
+  title: string;
+  /** Where the form posts. */
+  action: string;
+  /** The submit button's name and value (`action=revoke`). */
+  name?: string;
+  value?: string;
+  /** The confirming button's words: say what happens ("Yes, revoke access"). */
+  confirm: string;
+  cancel: string;
+  /** Not destructive: neutral colours and a primary button. */
+  neutral?: boolean;
+  id?: string;
+  /** Focus it on load (default): the page exists to ask this. */
+  focus?: boolean;
+}
+const { title, action, name = "action", value, confirm, cancel, neutral = false, id, focus = true } = Astro.props;
+---
+<div class:list={["confirm", "stack-sm", { "confirm-neutral": neutral }]} id={id} role="group" aria-labelledby={`${id ?? "confirm"}-t`} tabindex="-1" {...(focus ? { "data-focus-on-load": "" } : {})}>
+  <h3 id={`${id ?? "confirm"}-t`}>{title}</h3>
+  <p><slot /></p>
+  <form method="post" action={action} class="row">
+    <button class:list={["btn", neutral ? "btn-primary" : "btn-danger"]} type="submit" name={name} value={value}>{confirm}</button>
+    <a class="btn" href={cancel}>Cancel</a>
+  </form>
+</div>

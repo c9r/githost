@@ -1,26 +1,49 @@
 ---
+/**
+ * Commits: the message takes the width; who pushed it (verified, from the ref log) is the
+ * identity shown, and the claimed author is written only when it differs. "Authored" is the
+ * commit's own date; the push time is in the pusher's title.
+ *
+ * @example <CommitTable repo={name} commits={commits} caption="Commits on main, newest first" />
+ */
 import type { Commit } from "../lib/api";
-import { commitPath, subject } from "../lib/format";
+import { absolute, commitPath, subject } from "../lib/format";
+import DataTable from "./DataTable.astro";
 import Oid from "./Oid.astro";
 import Time from "./Time.astro";
 import Who from "./Who.astro";
-interface Props { repo: string; commits: Commit[]; caption: string }
+interface Props {
+  repo: string;
+  commits: Commit[];
+  caption: string;
+}
 const { repo, commits, caption } = Astro.props;
 ---
-<div class="table-wrap cards">
-  <table class="data">
-    <caption>{caption}</caption>
-    <thead><tr><th scope="col">Commit</th><th scope="col">Message</th><th scope="col">Authored by <span class="hint">(claimed)</span></th><th scope="col">Pushed by <span class="hint">(verified)</span></th><th scope="col">When</th></tr></thead>
-    <tbody>
-      {commits.map((c) => (
+<DataTable caption={caption} class="commit-table">
+  <thead><tr><th scope="col">Commit</th><th scope="col">Message</th><th scope="col">Pushed by <span class="hint">(verified)</span></th><th scope="col">Authored</th></tr></thead>
+  <tbody>
+    {commits.map((c) => {
+      const msg = subject(c.message);
+      const differs = !c.pushedBy || c.pushedBy.agent !== c.author.name;
+      return (
         <tr>
           <td><Oid oid={c.oid} href={commitPath(repo, c.oid)} /></td>
-          <td class="wide"><a class="truncate" href={commitPath(repo, c.oid)} title={subject(c.message)}>{subject(c.message) || "(no message)"}</a></td>
-          <td class="nowrap" data-label="authored by"><span title={c.author.email}>{c.author.name}</span></td>
-          <td data-label="pushed by">{c.pushedBy ? <Who name={c.pushedBy.agent} /> : <span class="muted" title="This commit arrived in the same push as a newer one; the ref log names who pushed it.">within a push</span>}</td>
-          <td class="nowrap muted"><Time at={c.author.at} /></td>
+          <td class="wide"><a class="truncate" href={commitPath(repo, c.oid)} title={msg}>{msg || "(no message)"}</a></td>
+          <td class="clip" data-label="pushed by">
+            {c.pushedBy ? (
+              <span title={`pushed ${absolute(c.pushedBy.at)}`}><Who name={c.pushedBy.agent} /></span>
+            ) : (
+              <span class="muted" title="This commit arrived in the same push as a newer one; the ref log names who pushed it.">within a push</span>
+            )}
+            {differs && <span class="claimed small muted" title={c.author.email}>author claims {c.author.name}</span>}
+          </td>
+          <td class="nowrap muted" data-label="authored"><Time at={c.author.at} title={`authored ${absolute(c.author.at)}`} /></td>
         </tr>
-      ))}
-    </tbody>
-  </table>
-</div>
+      );
+    })}
+  </tbody>
+</DataTable>
+<style>
+  .claimed { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .commit-table :global(td.wide .truncate) { max-width: 100%; }
+</style>
