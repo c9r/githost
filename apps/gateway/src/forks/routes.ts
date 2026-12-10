@@ -108,7 +108,8 @@ async function listForks(c: V3Ctx): Promise<Response> {
 /**
  * `POST /repos/{o}/{fork}/merge-upstream {branch}`: fast-forward the fork's branch to its
  * parent's. The parent's new objects come in through the engine (adopt), never the client.
- * Fixed 8 subrequests: auth, access, fork info, parent access, both states, engine, update.
+ * Fixed 11 subrequests: authorize() on the fork (3), fork info, authorize() on the parent (3),
+ * both states, engine, update.
  */
 async function mergeUpstream(c: V3Ctx): Promise<Response> {
   let v: Record<string, unknown> = {};

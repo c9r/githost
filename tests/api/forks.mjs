@@ -93,7 +93,7 @@ export async function run(t) {
     // A branch the fork lacks fast-forwards from nothing; then one it has, behind.
     const s = await call("POST", `${V(fork)}/merge-upstream`, { auth: bearer(rita), body: { branch: "side" } });
     eq([s.status, s.json.merge_type], [200, "fast-forward"], `side: ${s.text}`);
-    expect(cost(s) <= 10, `merge-upstream cost ${cost(s)}`);
+    expect(cost(s) <= 11, `merge-upstream cost ${cost(s)}`);
     eq((await call("POST", `${V(fork)}/merge-upstream`, { auth: bearer(rita), body: { branch: "side" } })).json.merge_type, "none", "up to date");
     eq((await call("POST", `${V(fork)}/merge-upstream`, { auth: bearer(olga), body: { branch: "side" } })).status, 404, "outsider");
     eq((await call("POST", `${V(repo)}/merge-upstream`, { auth: bearer(alice), body: { branch: "main" } })).status, 422, "not a fork");
