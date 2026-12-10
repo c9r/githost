@@ -27,7 +27,7 @@ export interface Authenticated {
   /** The session token, when the credential is one (to end it). */
   session: string | null;
   /** Attribution: the name and kind events and the ref log record. */
-  actor: { name: string; kind: Kind };
+  actor: { name: string; kind: Kind; id?: number };
   /** The old principal shape, for the cross-repository index. */
   principal: Principal | null;
 }
@@ -117,7 +117,7 @@ function finish(p: Pending, v: Verified | null): Authenticated {
     badCredentials: false,
     viaCookie,
     session: v.kind === "s" && p.claimed ? p.claimed.token : null,
-    actor: { name: a.login, kind },
+    actor: { name: a.login, kind, id: a.id },
     principal: { name: a.login, kind, admin: a.siteAdmin },
   };
 }

@@ -12,6 +12,8 @@ export interface RepoMeta {
   visibility: "private" | "public";
   protected: string[];
   createdAt: number;
+  /** The owner's account id (Registry), kept here so reads needn't ask the Registry; null on rows from before. */
+  ownerId?: number | null;
 }
 
 export interface Collaborator {
@@ -67,6 +69,14 @@ export function migrateAccess(sql: SqlStorage): void {
   } catch {
     sql.exec("ALTER TABLE team_grants ADD COLUMN team_id INTEGER");
   }
+  // access_meta.owner_id: the owner's account id; rows from before get it on first read (setOwnerId).
+  if (!sql.exec("SELECT 1 FROM pragma_table_info('access_meta') WHERE name = 'owner_id'").toArray().length)
+    sql.exec("ALTER TABLE access_meta ADD COLUMN owner_id INTEGER");
+}
+
+/** Record the owner's account id (the lazy backfill for rows from before it was kept). */
+export function setOwnerId(sql: SqlStorage, id: number): void {
+  sql.exec("UPDATE access_meta SET owner_id = ? WHERE owner_id IS NULL", id);
 }
 
 type Row = Record<string, SqlStorageValue>;
@@ -82,14 +92,15 @@ export function readMeta(sql: SqlStorage): RepoMeta | null {
     visibility: r.visibility as RepoMeta["visibility"],
     protected: JSON.parse(r.protected as string),
     createdAt: r.created_at as number,
+    ownerId: (r.owner_id as number | null | undefined) ?? null,
   };
 }
 
 export function initAccess(sql: SqlStorage, m: RepoMeta, collaborators: Collaborator[]): boolean {
   if (readMeta(sql)) return false;
   sql.exec(
-    "INSERT INTO access_meta (id, owner, owner_type, name, visibility, protected, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-    m.id, m.owner, m.ownerType, m.name, m.visibility, JSON.stringify(m.protected), m.createdAt,
+    "INSERT INTO access_meta (id, owner, owner_type, name, visibility, protected, created_at, owner_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+    m.id, m.owner, m.ownerType, m.name, m.visibility, JSON.stringify(m.protected), m.createdAt, m.ownerId ?? null,
   );
   for (const c of collaborators) setCollaborator(sql, c);
   return true;
@@ -115,6 +126,7 @@ export function policyFor(sql: SqlStorage, login: string | null): RepoPolicyPart
     collaborators,
     teams,
     protected: m.protected,
+    ownerId: m.ownerId ?? null,
   };
 }
 
