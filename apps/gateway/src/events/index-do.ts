@@ -281,6 +281,11 @@ export class Index extends DurableObject<Env> {
       CREATE INDEX IF NOT EXISTS feed_rid ON feed(rid, seq);
       CREATE TABLE IF NOT EXISTS ix_meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);
     `);
+    // An agent's last ref update (agentStats): by its id, and by login for rows from before agent_id.
+    this.sql.exec(`
+      CREATE INDEX IF NOT EXISTS feed_agent_id_at ON feed(agent_id, type, at) WHERE agent_id IS NOT NULL;
+      CREATE INDEX IF NOT EXISTS feed_agent_at ON feed(agent, type, at);
+    `);
     this.done = this.meta("rid_backfill") === "done";
     if (!this.done) {
       if (this.backfillLeft()) void ctx.storage.setAlarm(Date.now());
@@ -855,6 +860,34 @@ export class Index extends DurableObject<Env> {
 
   private latestSeq(): number {
     return this.sql.exec<{ s: number | null }>("SELECT MAX(seq) AS s FROM feed").one().s ?? 0;
+  }
+
+  /**
+   * Per agent (at most a page of them, ≤ 100): the live repositories it holds a direct grant on,
+   * and when it last updated a ref anywhere (ms, or null). Each is an indexed lookup; the caller
+   * makes this one call per page.
+   */
+  async agentStats(agents: { login: string; id: number }[]): Promise<Record<string, { repos: number; pushedAt: number | null }>> {
+    const out: Record<string, { repos: number; pushedAt: number | null }> = {};
+    for (const a of agents.slice(0, 100)) {
+      const repos = this.sql
+        .exec<{ n: number }>(
+          `SELECT COUNT(*) AS n FROM access a WHERE a.login = ? AND a.role IS NOT NULL AND ${ridOf("a", this.done)} IN (SELECT id FROM repos WHERE id IS NOT NULL)`,
+          a.login,
+        )
+        .one().n;
+      const at = this.sql
+        .exec<{ t: number | null }>(
+          `SELECT MAX(t) AS t FROM (
+             SELECT MAX(at) AS t FROM feed WHERE agent_id = ? AND type = 'ref.updated'
+             UNION ALL SELECT MAX(at) FROM feed WHERE agent = ? AND type = 'ref.updated' AND agent_id IS NULL)`,
+          a.id,
+          a.login,
+        )
+        .one().t;
+      out[a.login] = { repos, pushedAt: at ?? null };
+    }
+    return out;
   }
 
   /** The event feed, filtered to repositories `p` reads. Long-polls here, inside the DO. */
