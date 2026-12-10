@@ -85,7 +85,7 @@ describe("API", () => {
     expect(again.created).toBe(false);
     expect(again.review.revision).toBe(2);
     const refs = (await call("GET", "/api/repos/r1/refs", undefined, rita.auth)).json;
-    expect(refs).toEqual([{ name: `refs/reviews/${review.id}`, oid: B, peeled: null, protected: false }]);
+    expect(refs).toEqual([{ name: `refs/reviews/${review.id}`, oid: B, peeled: null, protected: false, viewerCanPush: false }]);
 
     const v = `/api/repos/r1/reviews/${review.id}/verdicts`;
     expect((await call("POST", v, { verdict: "approve" }, alice.auth)).status).toBe(403);
