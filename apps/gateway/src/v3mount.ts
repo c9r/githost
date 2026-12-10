@@ -13,6 +13,7 @@ import { type Env, registry, repoStub, validRepoName } from "./env";
 import { matchesAny } from "./patterns";
 import type { Access, Principal } from "./registry";
 import { routes as releasesRoutes } from "./releases/routes";
+import { routes as forksRoutes } from "./forks/routes";
 
 /** Where v3 mounts; the one line to change if platform moves it. */
 export const V3_BASE = "/api/v3";
@@ -40,7 +41,7 @@ export interface Route {
   handler(ctx: V3Ctx): Promise<Response>;
 }
 
-const TABLES: Route[][] = [releasesRoutes];
+const TABLES: Route[][] = [releasesRoutes, forksRoutes];
 
 /** GitHub-shaped error. */
 export class V3Error extends Error {
