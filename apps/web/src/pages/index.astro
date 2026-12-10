@@ -207,7 +207,7 @@ const rebaseNote = (r: Row) => `This conflicts with ${refName(r.target)}${r.conf
                   <td><Who name={r.author} kind={r.authorKind} /></td>
                   <td class="small">{r.state === "rejected" ? "changes requested" : "a reviewer asked since the last push"}</td>
                   <td class="nowrap muted"><Time at={r.updatedAt} /></td>
-                  <td class="actions"><a class="btn" href={`${reviewPath(r.repo, r.id)}#conversation`}>Read<span class="sr-only"> {r.title}</span></a></td>
+                  <td class="actions"><a class="btn" href={`${reviewPath(r.repo, r.id)}#comments`}>Read<span class="sr-only"> {r.title}</span></a></td>
                 </tr>
               ))}
             </tbody>
