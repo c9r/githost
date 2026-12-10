@@ -14,7 +14,7 @@
 import IdentityMark, { type MarkKind } from "../components/IdentityMark.astro";
 import Label from "../components/Label.astro";
 import UnderlineNav, { type UnderlineItem } from "../components/UnderlineNav.astro";
-import { profilePath } from "../lib/format";
+import { orgPath } from "../lib/format";
 import type { SectionKey } from "../lib/nav";
 import Layout from "./Layout.astro";
 
@@ -50,7 +50,7 @@ const kindWord = kind === "human" || kind === "User" ? "Person" : kind === "Orga
         <Label>{kindWord}</Label>
         {labels.map((l) => <Label variant={l.variant ?? "default"}>{l.text}</Label>)}
       </p>
-      {owner && <p class="profile-owner">Owned by <a href={profilePath(owner)}>{owner}</a></p>}
+      {owner && <p class="profile-owner">Owned by <a href={orgPath(owner)}>{owner}</a></p>}
       {Astro.slots.has("facts") && <dl class="facts profile-facts"><slot name="facts" /></dl>}
       <slot name="aside" />
     </aside>
