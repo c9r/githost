@@ -68,7 +68,11 @@ async function createFork(c: V3Ctx): Promise<Response> {
   if (made === "exists") return invalid("name", "already_exists", `${full} already exists; pass {"name": ...}`);
   if (made === "no owner") return invalid("organization", "invalid", `no account ${owner}`);
   const fork = made as RepoRef;
-  const snap = await c.stub.forkSnapshot(fork.full, c.auth.actor.name, v.default_branch_only === true);
+  const parent = { ...repoOut(c.env, c.url, c.repo.full), id: c.repo.id };
+  const forkee = repoOut(c.env, c.url, fork.full, { id: fork.id, fork: true, parent, source: parent });
+  // The parent records the fork and emits GitHub's `fork` event (payload `forkee`) at once.
+  const byParent = { repo: c.repo.handle, name: c.auth.actor.name, kind: c.auth.actor.kind };
+  const snap = await c.stub.forkSnapshot(byParent, forkee, v.default_branch_only === true);
   const keys = snap.packs.map((p) => p.key);
   const ledger = repoStub(c.env, ledgerName(snap.network));
   await ledger.borrowPacks(c.repo.key, fork.key, keys);
@@ -78,15 +82,7 @@ async function createFork(c: V3Ctx): Promise<Response> {
     await ledger.releasePacks(fork.key, keys);
     return ghError(409, `${fork.full} was set up meanwhile; pick another name`);
   }
-  const parent = repoOut(c.env, c.url, c.repo.full);
-  const body = repoOut(c.env, c.url, fork.full, {
-    id: fork.id,
-    fork: true,
-    default_branch: (snap.head ?? "refs/heads/main").replace(/^refs\/heads\//, ""),
-    parent: { ...parent, id: c.repo.id },
-    source: { ...parent, id: c.repo.id },
-  });
-  return json(body, 202);
+  return json({ ...forkee, default_branch: (snap.head ?? "refs/heads/main").replace(/^refs\/heads\//, "") }, 202);
 }
 
 async function listForks(c: V3Ctx): Promise<Response> {

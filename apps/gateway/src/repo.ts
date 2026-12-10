@@ -31,6 +31,7 @@ import type { Role } from "./auth/actions";
 import { storageKey } from "./accounts/names";
 import { FORK_SCHEMA, ledgerName } from "./forks/store";
 import { type NewRelease, type Release, type ReleasePatch, type Which, ReleaseStore } from "./releases/store";
+import { type Base as ShapeBase, releaseJson } from "./releases/shape";
 import { actorOf, emit, ensureEventTables, type NewEvent, type NotifySpec, Outbox, repoIdentity, setRepoIdentity, storedEvent, touchState } from "./events/emit";
 import type { RepoEvent, StateMessage } from "./events/emit";
 import * as hooks from "./hooks/store";
@@ -1049,6 +1050,7 @@ export class Repo extends DurableObject<Env> {
     id: number | null,
     r: NewRelease | ReleasePatch,
     tag: Update | null,
+    base: ShapeBase,
   ): Promise<{ error: "not found" | "tag taken" | "stale" | null; release: Release | null }> {
     const out = this.ctx.storage.transactionSync(() => {
       const before = id === null ? null : this.rel.get({ id }, true);
@@ -1061,22 +1063,49 @@ export class Repo extends DurableObject<Env> {
       if (id === null) rid = this.rel.insert(r as NewRelease, a.name, a.kind, now);
       else this.rel.update((rid = id), r, now);
       const rel = this.rel.get({ id: rid }, true)!;
-      const published = !rel.draft && (!before || !!before.draft);
-      const type = id === null ? "release.created" : published ? "release.published" : "release.updated";
-      this.emit(a, type, { release: rid, tag: rel.tag, name: rel.name, draft: !!rel.draft, prerelease: !!rel.prerelease }, now);
-      if (id === null && published) this.emit(a, "release.published", { release: rid, tag: rel.tag, name: rel.name, draft: false, prerelease: !!rel.prerelease }, now);
+      this.releaseEvents(a, before, rel, base, now);
       return { error: null, release: rel };
     });
     await this.flush();
     return out;
   }
 
+  /**
+   * GitHub's `release` events for a change from `before` (null: created) to `after` (null:
+   * deleted), in the caller's transaction: created, published, released / prereleased, edited
+   * (with `changes`), unpublished, deleted. Publishing notifies the repository's watchers.
+   */
+  private releaseEvents(a: Actor, before: Release | null, after: Release | null, base: ShapeBase, at: number): void {
+    const one = (action: string, r: Release, extra: Record<string, unknown> = {}) =>
+      this.emit(a, "release", { action, release: releaseJson(base, r), ...extra }, at);
+    if (!after) {
+      if (before) one("deleted", before);
+      return;
+    }
+    const published = !after.draft && (!before || !!before.draft);
+    const notify: NotifySpec = {
+      subject: { type: "Release", title: after.name || after.tag, url: `/api/v3/repos/${base.full}/releases/${after.id}` },
+      participants: [],
+    };
+    if (!before) one("created", after);
+    if (before) {
+      const changes: Record<string, { from: unknown }> = {};
+      if (before.name !== after.name) changes.name = { from: before.name };
+      if (before.body !== after.body) changes.body = { from: before.body };
+      if (before.tag !== after.tag) changes.tag_name = { from: before.tag };
+      if (!before.draft && after.draft) one("unpublished", after);
+      if (Object.keys(changes).length || (!published && !!before.prerelease !== !!after.prerelease)) one("edited", after, { changes });
+    }
+    if (published) one("published", after, { notify });
+    if (published || (before && !after.draft && before.prerelease && !after.prerelease)) one(after.prerelease ? "prereleased" : "released", after);
+  }
+
   /** Delete a release (not its tag); returns the ids of its assets, whose bytes go next. */
-  async deleteRelease(a: Actor, id: number): Promise<number[] | null> {
+  async deleteRelease(a: Actor, id: number, base: ShapeBase): Promise<number[] | null> {
     const out = this.ctx.storage.transactionSync(() => {
       const r = this.rel.get({ id }, true);
       const ids = this.rel.delete(id);
-      if (r) this.emit(a, "release.deleted", { release: id, tag: r.tag }, Date.now());
+      if (r) this.releaseEvents(a, r, null, base, Date.now());
       return ids;
     });
     await this.flush();
@@ -1090,14 +1119,9 @@ export class Repo extends DurableObject<Env> {
     return typeof out === "string" ? out : { asset: out, tag: r.tag, draft: !!r.draft };
   }
 
-  async finishAsset(a: Actor, id: number, size: number) {
-    const out = this.ctx.storage.transactionSync(() => {
-      const asset = this.rel.finishAsset(id, size, Date.now());
-      if (asset) this.emit(a, "release.asset_uploaded", { release: asset.release, asset: id, name: asset.name, size }, Date.now());
-      return asset;
-    });
-    await this.flush();
-    return out;
+  /** An upload finished (GitHub has no event for assets; the release's JSON lists them). */
+  finishAsset(id: number, size: number) {
+    return this.rel.finishAsset(id, size, Date.now());
   }
 
   asset(id: number) {
@@ -1108,14 +1132,8 @@ export class Repo extends DurableObject<Env> {
     return this.rel.patchAsset(id, name, label, Date.now());
   }
 
-  async deleteAsset(a: Actor, id: number) {
-    const out = this.ctx.storage.transactionSync(() => {
-      const asset = this.rel.deleteAsset(id);
-      if (asset) this.emit(a, "release.asset_deleted", { release: asset.release, asset: id, name: asset.name }, Date.now());
-      return asset;
-    });
-    await this.flush();
-    return out;
+  deleteAsset(id: number) {
+    return this.rel.deleteAsset(id);
   }
 
   downloadAsset(w: { id: number } | { tag: string; name: string }, drafts: boolean) {
@@ -1129,15 +1147,28 @@ export class Repo extends DurableObject<Env> {
    * network id (made on the first fork). Records the fork. The caller then registers the packs
    * with the network's ledger, before this repository's next garbage collection (15 min).
    */
-  forkSnapshot(fork: string, by: string, onlyDefault: boolean): { refs: RefRow[]; head: string | null; packs: PackRow[]; network: string; parent: string } {
-    return this.ctx.storage.transactionSync(() => {
+  /**
+   * The parent's side of a fork: its refs and packs to share, its network (made on first use),
+   * the fork in its list, and GitHub's `fork` event (`forkee`: the new repository), at once.
+   */
+  async forkSnapshot(
+    a: Actor,
+    forkee: { full_name: string } & Record<string, unknown>,
+    onlyDefault: boolean,
+  ): Promise<{ refs: RefRow[]; head: string | null; packs: PackRow[]; network: string }> {
+    const out = this.ctx.storage.transactionSync(() => {
       let network = this.meta("network");
       if (!network) this.setMeta("network", (network = crypto.randomUUID()));
-      this.sql.exec("INSERT OR REPLACE INTO forks (name, by, at) VALUES (?, ?, ?)", fork, by, Date.now());
+      const now = Date.now();
+      this.sql.exec("INSERT OR REPLACE INTO forks (name, by, at) VALUES (?, ?, ?)", forkee.full_name, a.name, now);
       const s = this.state();
       const refs = s.refs.filter((r) => (onlyDefault ? r.name === s.head : r.name.startsWith("refs/heads/") || r.name.startsWith("refs/tags/")));
-      return { refs, head: s.head, packs: this.packList(), network, parent: this.meta("name") ?? "" };
+      const full = { ...forkee, default_branch: (s.head ?? "refs/heads/main").replace(/^refs\/heads\//, "") };
+      this.emit({ ...a, repo: this.meta("name") ?? a.repo }, "fork", { forkee: full }, now);
+      return { refs, head: s.head, packs: this.packList(), network };
     });
+    await this.flush();
+    return out;
   }
 
   /** Set up a new fork: refs logged as made by the forker (reason "fork"), the borrowed pack list. */
@@ -1154,7 +1185,6 @@ export class Repo extends DurableObject<Env> {
       this.setMeta("parent", f.parent);
       this.setMeta("parent_id", String(f.parentId));
       this.setMeta("network", f.network);
-      this.emit(a, "repo.forked", { parent: f.parent, refs: f.refs.length }, now);
       return true;
     });
     if (ok) {

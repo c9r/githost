@@ -15,6 +15,7 @@ import type { Actor, RefRow, Update } from "../repo";
 import { ghError, type Route, type V3Ctx } from "../v3mount";
 import { validRefName, ZERO_ID } from "../wire";
 import { type AssetRow, assetKey, type NewRelease, type Release, type ReleasePatch } from "./store";
+import { assetJson, type Base, releaseJson, user } from "./shape";
 
 /** R2's smallest multipart part (all but the last). */
 const MIN_PART = 5 << 20;
@@ -30,19 +31,10 @@ function base(c: V3Ctx) {
   return { origin, api: `${origin}/api/v3/repos/${c.repo.full}`, web: `${origin}/${c.repo.full}` };
 }
 
-function user(origin: string, login: string, kind: Kind) {
-  return {
-    login,
-    id: 0,
-    node_id: nodeId("U", login),
-    type: kind === "agent" ? "Bot" : "User",
-    site_admin: kind === "admin",
-    url: `${origin}/api/v3/users/${login}`,
-    html_url: `${origin}/${login}`,
-    // Ours: agent or person, at a glance.
-    kind,
-  };
-}
+/** The origin and repository the shapes (shape.ts) build URLs from. */
+const shapeBase = (c: V3Ctx): Base => ({ origin: publicOrigin(c.env, c.url), full: c.repo.full });
+const assetOut = (c: V3Ctx, a: AssetRow, tag: string) => assetJson(shapeBase(c), a, tag);
+const releaseOut = (c: V3Ctx, r: Release) => releaseJson(shapeBase(c), r);
 
 const validationFailed = (field: string, code: string, message?: string) =>
   ghError(422, "Validation Failed", { errors: [{ resource: "Release", field, code, ...(message ? { message } : {}) }] });
@@ -81,49 +73,6 @@ function paged<T>(url: URL, rows: T[], per: number, page: number, out: (r: T) =>
 }
 
 // ---- output shapes ----
-
-function assetOut(c: V3Ctx, a: AssetRow, tag: string) {
-  const b = base(c);
-  return {
-    url: `${b.api}/releases/assets/${a.id}`,
-    browser_download_url: `${b.web}/releases/download/${tag.split("/").map(encodeURIComponent).join("/")}/${encodeURIComponent(a.name)}`,
-    id: a.id,
-    node_id: nodeId("RA", a.id),
-    name: a.name,
-    label: a.label ?? "",
-    state: a.state,
-    content_type: a.contentType,
-    size: a.size,
-    download_count: a.downloads,
-    created_at: iso(a.createdAt),
-    updated_at: iso(a.updatedAt),
-    uploader: user(b.origin, a.uploader, a.uploaderKind),
-  };
-}
-
-function releaseOut(c: V3Ctx, r: Release) {
-  const b = base(c);
-  return {
-    url: `${b.api}/releases/${r.id}`,
-    html_url: `${b.web}/releases/tag/${r.tag}`,
-    assets_url: `${b.api}/releases/${r.id}/assets`,
-    upload_url: `${b.api}/releases/${r.id}/assets{?name,label}`,
-    tarball_url: `${b.api}/tarball/${r.tag}`,
-    zipball_url: `${b.api}/zipball/${r.tag}`,
-    id: r.id,
-    node_id: nodeId("RE", r.id),
-    tag_name: r.tag,
-    target_commitish: r.target,
-    name: r.name,
-    body: r.body,
-    draft: !!r.draft,
-    prerelease: !!r.prerelease,
-    created_at: iso(r.createdAt),
-    published_at: iso(r.publishedAt),
-    author: user(b.origin, r.author, r.authorKind),
-    assets: r.assets.map((a) => assetOut(c, a, r.tag)),
-  };
-}
 
 function refOut(c: V3Ctx, r: RefRow) {
   const b = base(c);
@@ -304,7 +253,7 @@ async function createRelease(c: V3Ctx): Promise<Response> {
     tag = t;
   }
   if (!r.target) r.target = ((await c.stub.state()).head ?? "refs/heads/main").replace(/^refs\/heads\//, "");
-  return saved(c, await c.stub.saveRelease(actorOf(c), null, r, tag), 201);
+  return saved(c, await c.stub.saveRelease(actorOf(c), null, r, tag, shapeBase(c)), 201);
 }
 
 const releaseId = (c: V3Ctx) => {
@@ -333,12 +282,12 @@ async function patchRelease(c: V3Ctx): Promise<Response> {
     if (t instanceof Response) return t;
     tag = t;
   }
-  return saved(c, await c.stub.saveRelease(actorOf(c), id, f, tag), 200);
+  return saved(c, await c.stub.saveRelease(actorOf(c), id, f, tag, shapeBase(c)), 200);
 }
 
 async function deleteRelease(c: V3Ctx): Promise<Response> {
   const id = releaseId(c);
-  const ids = id ? await c.stub.deleteRelease(actorOf(c), id) : null;
+  const ids = id ? await c.stub.deleteRelease(actorOf(c), id, shapeBase(c)) : null;
   if (!ids) return ghError(404, "Not Found");
   // At most MAX_ASSETS keys: one batched R2 delete.
   if (ids.length) await c.env.PACKS.delete(ids.map((a) => assetKey(c.repo.key, id!, a)));
@@ -381,7 +330,7 @@ async function uploadAsset(c: V3Ctx): Promise<Response> {
   const r = await reserve(c, id, len, null);
   if (r instanceof Response) return r;
   await c.env.PACKS.put(assetKey(c.repo.key, id, r.asset.id), c.req.body, { httpMetadata: { contentType: r.asset.contentType } });
-  const done = await c.stub.finishAsset(actorOf(c), r.asset.id, len);
+  const done = await c.stub.finishAsset(r.asset.id, len);
   return json(assetOut(c, done!, r.tag), 201);
 }
 
@@ -447,7 +396,7 @@ async function completeMultipart(c: V3Ctx): Promise<Response> {
   const obj = await c.env.PACKS.resumeMultipartUpload(assetKey(c.repo.key, a.release, a.id), a.uploadId).complete(
     parts.map((p: { part_number: number; etag: string }) => ({ partNumber: p.part_number, etag: p.etag })),
   );
-  const done = await c.stub.finishAsset(actorOf(c), a.id, obj.size);
+  const done = await c.stub.finishAsset(a.id, obj.size);
   const r = await c.stub.getRelease({ id: a.release }, true);
   return json(assetOut(c, done!, r?.tag ?? ""), 200);
 }
@@ -502,7 +451,7 @@ async function patchAsset(c: V3Ctx): Promise<Response> {
 
 async function deleteAsset(c: V3Ctx): Promise<Response> {
   const id = assetId(c);
-  const a = id ? await c.stub.deleteAsset(actorOf(c), id) : null;
+  const a = id ? await c.stub.deleteAsset(id) : null;
   if (!a) return ghError(404, "Not Found");
   const key = assetKey(c.repo.key, a.release, a.id);
   if (a.uploadId) await c.env.PACKS.resumeMultipartUpload(key, a.uploadId).abort().catch(() => {});

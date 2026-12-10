@@ -598,15 +598,13 @@ Every `GET` works with only the `githost_session` cookie, so browsers can load t
 | `review.merged` | `review`, `mergedOid`, `method`, `target` |
 | `review.suggestions_applied` | `review`, `comments`, `head` |
 | `issues`, `pull_request`, `issue_comment`, `pull_request_review`, `pull_request_review_comment`, `label`, `milestone`, `reaction` | `action`, `number`, `title`, `pull`, `notify`, and per action (see "Issues and pull requests") |
-
-| `release.created` / `release.published` / `release.updated` | `release`, `tag`, `name`, `draft`, `prerelease` |
-| `release.deleted` | `release`, `tag` |
-| `release.asset_uploaded` / `release.asset_deleted` | `release`, `asset`, `name` (and `size`) |
-| `repo.forked` (in the fork) | `parent`, `refs` |
+| `release` | `action` (GitHub's: `created`, `published`, `released`, `prereleased`, `edited` with `changes: {name?, body?, tag_name?: {from}}`, `unpublished`, `deleted`), `release` (the full release object, as `GET …/releases/{id}` returns it). While a release is a draft it gets only `created`, `edited` and `deleted` (making one a draft again is `unpublished`); publishing (on create or by `PATCH draft: false`) adds `published` and then `released` or `prereleased`, and notifies the repository's watchers (subject `Release`). Assets have no events (as on GitHub): the release object lists them. |
+| `fork` (in the parent) | `forkee`: the new repository (`full_name`, `fork: true`, `default_branch`, `parent`, …) |
 
 `agent`/`kind` is who caused the event. A merge produces both `review.merged` and
 `ref.updated` (reason `merge`). A release that creates its tag produces `ref.updated` (reason
-`release`) too.
+`release`) too. Webhooks (`…/hooks`, `events: ["release"]` or `["fork"]`) get the same payloads plus
+`repository` and `sender`.
 
 ## GitHub v3: tags and releases
 
