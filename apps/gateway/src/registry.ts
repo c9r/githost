@@ -376,6 +376,28 @@ export class Registry extends DurableObject<Env> {
     return { authenticated: true, repoExists, role, principal, access };
   }
 
+  /**
+   * The credential's principal and its grant on `repo`, in one call (auth/authorize.ts).
+   * `cred`: a Basic login and token hash, a bearer/session token hash, or null (anonymous).
+   */
+  authContext(
+    repo: string,
+    cred: { login: string | null; hash: string } | null,
+  ): { principal: Principal | null; exists: boolean; grant: { role: Role; refs: string[] | null } | null; protected: string[] } {
+    const principal = !cred ? null : cred.login !== null ? this.byNameAndToken(cred.login, cred.hash) : this.byToken(cred.hash);
+    const r = this.sql.exec<{ protected: string }>("SELECT protected FROM repos WHERE name = ?", repo).toArray()[0];
+    if (!r) return { principal, exists: false, grant: null, protected: [] };
+    const g = principal
+      ? this.sql.exec<{ role: Role; refs: string | null }>("SELECT role, refs FROM grants WHERE repo = ? AND agent = ?", repo, principal.name).toArray()[0]
+      : undefined;
+    return {
+      principal,
+      exists: true,
+      grant: g ? { role: g.role, refs: g.refs ? (JSON.parse(g.refs) as string[]) : null } : null,
+      protected: JSON.parse(r.protected) as string[],
+    };
+  }
+
   repoInfo(repo: string): {
     createdAt: number;
     protected: string[];

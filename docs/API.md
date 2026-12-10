@@ -8,7 +8,8 @@ All bodies are JSON (`content-type: application/json`), field names are camelCas
 milliseconds since the Unix epoch, object ids are 40-hex SHA-1. Errors are
 `{"error": "<message>"}` with status 400 (bad input), 401 (no or bad credentials),
 403 (authenticated but not allowed), 404 (no such thing, *or* not visible to you), 409
-(conflict: stale state, merge conflict, name taken).
+(conflict: stale state, merge conflict, name taken). Refusals from the permission check
+(`can()`, below) add `"hint"`: what to do instead (`"git push origin HEAD:refs/for/main"`).
 
 ## Principals and authentication
 
@@ -17,7 +18,7 @@ namespace of names, so a name in a log is never ambiguous.
 
 | Credential | Header | Principal |
 |---|---|---|
-| Agent or human token | `Authorization: Bearer <token>` | that agent/human |
+| Agent or human token | `Authorization: Bearer <token>` or `Authorization: token <token>` | that agent/human |
 | Agent name + token (same as git) | `Authorization: Basic base64(name:token)` | that agent/human |
 | Session token (from `POST /api/session`) | `Authorization: Bearer <session>` or cookie `githost_session=<session>` | the human who signed in |
 | `$ACCEPTANCE_TOKEN` | `Authorization: Bearer <token>` | `admin` (kind `admin`) |
@@ -71,14 +72,18 @@ enforce the per-invocation subrequest budget in every mode; responses carry
 ref scoping and protection.
 
 ### `GET /api/repos/:repo`
-`{"name", "url", "role", "defaultBranch", "createdAt", "protected": [pattern],
+`{"name", "url", "role", "permission", "defaultBranch", "createdAt", "protected": [pattern],
 "grants": [{"name", "kind", "role", "refs": [pattern]|null}]}`
 
-### `PUT /api/repos/:repo/grants/:name` (admin)
+`permission` is the caller's role in the five-role model (`read`, `triage`, `write`,
+`maintain`, `admin`); `role` is the same mapped onto the older three names (read and triage
+are `reader`, write and maintain `writer`).
+
+### `PUT /api/repos/:repo/grants/:name` (repository admins)
 `{"role": "reader"|"writer", "refs"?: [pattern]|null}` → `200 grant`. `DELETE` removes it
 (`204`).
 
-### `PUT /api/repos/:repo/protected` (admin)
+### `PUT /api/repos/:repo/protected` (maintainers and admins)
 `{"patterns": [pattern]}` → `200 {"patterns"}`. Default: none.
 
 **Ref patterns** match full ref names. `*` matches within one path component, `**` across
@@ -86,6 +91,11 @@ components: `refs/heads/agents/alice/**`, `refs/heads/main`, `refs/tags/v*`. A s
 without `refs/` is taken as a branch: `main` = `refs/heads/main`.
 
 ### Roles and scoping
+
+Every repository endpoint and git itself ask one function, `can(subject, repo, action, ref?)`
+(`apps/gateway/src/auth/can.ts`), with the action table in `auth/actions.ts`: roles are
+`read < triage < write < maintain < admin`, and today's grants map `reader` to `read` and
+`writer` to `write`. What each old role allows:
 
 - **Outsider** (no grant): every repo endpoint answers 404; git answers 403/404.
 - **Reader**: reads everything in the repo; can comment on reviews; cannot push or give

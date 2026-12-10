@@ -4,7 +4,8 @@ import { describe, expect, it } from "vitest";
 import { repoStub } from "../src/env";
 import { matchesAny } from "../src/patterns";
 import { pushPolicy, reviewTarget } from "../src/policy";
-import type { Access } from "../src/registry";
+import type { RepoPolicy, Subject } from "../src/auth/can";
+import { decide } from "../src/auth/authorize";
 
 const ADMIN = { authorization: "Bearer test-admin" };
 const A = "a".repeat(40);
@@ -40,10 +41,15 @@ describe("patterns and push policy", () => {
     expect(reviewTarget("refs/heads/main")).toBeNull();
   });
   it("enforces scope and protection", () => {
-    const acc: Access = { exists: true, role: "writer", refs: ["refs/heads/bob/**"], protected: ["refs/heads/main"] };
+    const pol: RepoPolicy = {
+      id: 1, owner: "acceptance", ownerType: "Organization", name: "r", visibility: "private", baseRole: null,
+      collaborators: { bob: { role: "write", refs: ["refs/heads/bob/**"] } }, teams: {}, protected: ["refs/heads/main"],
+    };
+    const subj = (login: string, siteAdmin = false): Subject => ({ id: 1, login, type: "Bot", siteAdmin, owner: null, orgs: {}, token: null });
+    const acc = { can: (a: "contents:write", ref?: string) => decide(subj("bob"), pol, a, ref) };
     expect(pushPolicy({ ref: "refs/heads/bob/x", new: A }, acc, "commit")).toBeNull();
     expect(pushPolicy({ ref: "refs/heads/other", new: A }, acc, "commit")).toMatch(/not permitted/);
-    const admin: Access = { ...acc, role: "admin", refs: null };
+    const admin = { can: (a: "contents:write", ref?: string) => decide(subj("root", true), pol, a, ref) };
     expect(pushPolicy({ ref: "refs/heads/main", new: A }, admin, "commit")).toMatch(/protected/);
     expect(pushPolicy({ ref: "refs/for/main", new: A }, acc, "commit")).toBeNull();
     expect(pushPolicy({ ref: "refs/reviews/1", new: A }, admin, "commit")).toMatch(/managed/);
