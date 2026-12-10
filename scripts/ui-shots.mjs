@@ -54,6 +54,8 @@ const STATE_TARGETS = [
   { id: "button", title: "Button (filter menu toggle)", path: "/acceptance/atlas/issues", frame: "details.menu > summary.btn", pad: 16, el: "details.menu > summary.btn" },
   { id: "menu-item", title: "Menu item, in the open account menu", path: "/acceptance/atlas", open: ".avatar-menu > summary", frame: ".avatar-menu .menu-panel", pad: 12, el: ".avatar-menu .menu-list a" },
   { id: "table-row", title: "Table row (commits)", path: "/acceptance/atlas/commits", frame: "table.data tbody tr", pad: 4, el: "table.data tbody tr a[href*='/commit/']", rowHover: true },
+  { id: "table-row-1024", title: "Table row (commits) at 1024: the pusher column keeps its names", width: 1024, path: "/acceptance/atlas/commits", frame: "table.data tbody tr", pad: 4, el: "table.data tbody tr a[href*='/commit/']", rowHover: true },
+  { id: "table-row-390", title: "Table row (commits) at 390, as a card", width: 390, path: "/acceptance/atlas/commits", frame: "table.data tbody tr", pad: 4, el: "table.data tbody tr a[href*='/commit/']", rowHover: true },
 ];
 const STATES = ["rest", "hover", "focus", "active"];
 
@@ -371,7 +373,7 @@ async function stateShots(dir, sessionId, sha) {
   mkdirSync(sdir, { recursive: true });
   let bad = 0;
   const done = [];
-  for (const theme of THEMES) for (const width of [1440, 390]) {
+  for (const theme of THEMES) for (const width of [...new Set(STATE_TARGETS.map((t) => t.width ?? 1440))]) {
     const ctx = await browser.newContext({ viewport: { width, height: width < 600 ? 844 : 900 }, deviceScaleFactor: 2, colorScheme: theme, reducedMotion: "reduce" });
     await ctx.addCookies([{ name: "githost_session", value: sessionId, url: BASE }]);
     for (const t of STATE_TARGETS.filter((t) => (t.width ?? 1440) === width)) for (const state of STATES) {

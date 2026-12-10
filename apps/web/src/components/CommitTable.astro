@@ -2,7 +2,9 @@
 /**
  * Commits: the message takes the width; who pushed it (verified, from the ref log) is the
  * identity shown, and the claimed author is written only when it differs. "Authored" is the
- * commit's own date; the push time is in the pusher's title.
+ * commit's own date; the push time is in the pusher's title. The pusher column sizes to its
+ * longest entry (a name ellipsizes only past about 16 characters, the claimed author past about
+ * 30) and the message column takes the rest.
  *
  * @example <CommitTable repo={name} commits={commits} caption="Commits on main, newest first" />
  */
@@ -38,7 +40,7 @@ const look = (s: CommitCheckState) => lookOf(s.state === "pending" ? "in_progres
             <a class:list={["check-mark", `label-${look(checks[c.oid]).v}`]} href={`${commitPath(repo, c.oid)}#checks`} title={word(checks[c.oid])}><Icon name={look(checks[c.oid]).icon} /><span class="sr-only">{word(checks[c.oid])}</span></a>
           )}</td>
           <td class="wide"><a class="truncate" href={commitPath(repo, c.oid)} title={msg}>{msg || "(no message)"}</a></td>
-          <td class="clip" data-label="pushed by">
+          <td class="pusher" data-label="pushed by">
             {c.pushedBy ? (
               <span title={`pushed ${absolute(c.pushedBy.at)}`}><Who name={c.pushedBy.agent} /></span>
             ) : (
@@ -59,5 +61,12 @@ const look = (s: CommitCheckState) => lookOf(s.state === "pending" ? "in_progres
   .check-mark.label-attention { color: var(--fg-attention); }
   .check-mark.label-default { color: var(--fg-muted); }
   .claimed { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* Wider than the card breakpoint (40rem): the pusher column takes its content's width (width 1%
+     with nowrap content), capped, so "author claims …" isn't cut to a few letters by the message. */
+  @media (min-width: 40.01rem) {
+    .pusher { width: 1%; white-space: nowrap; }
+    .pusher :global(.who > a) { max-width: 16ch; }
+    .claimed { max-width: 30ch; }
+  }
   .commit-table :global(td.wide .truncate) { max-width: 100%; }
 </style>
