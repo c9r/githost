@@ -537,7 +537,8 @@ try {
       const nav = r.html.split('aria-label="Repository settings"')[1]?.split("</nav>")[0] ?? "";
       for (const t of ["General", "Access", "Branches"]) expect(nav.includes(t), `${path}: side nav lacks ${t}`);
       expect(new RegExp(`aria-current="page"[^>]*>(?:(?!</a>)[\\s\\S])*${current}`).test(nav), `${path}: ${current} not current`);
-      expect(!/<form[^>]*method="post"/i.test(r.html.split('id="main"')[1] ?? ""), `${path}: settings page has a form`);
+      // General has the About form (admins); Access and Branches change only through their own steps.
+      if (current !== "General") expect(!/<form[^>]*method="post"/i.test(r.html.split('id="main"')[1] ?? ""), `${path}: settings page has a form`);
       const v = await audit(path, r.html);
       expect(v.length === 0, `${path}: ${v.join("\n    ")}`);
     }
