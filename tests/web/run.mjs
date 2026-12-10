@@ -214,7 +214,9 @@ try {
   ];
   for (const [path, texts] of pages) {
     await check(`page ${path} renders real data and is axe-clean`, async () => {
-      const r = await b.get(path);
+      // Some pages read the cross-repository index (Needs you, /pulls, agents, activity), which the
+      // events queue feeds after the write: wait (bounded) for the expected text, then check as usual.
+      const r = await until(() => b.get(path), (x) => x.status === 200 && texts.every((t) => x.html.includes(t)), path).catch(() => b.get(path));
       expect(r.status === 200, `status ${r.status} ${r.location ?? ""}`);
       for (const t of texts) expect(r.html.includes(t), `missing "${t}"`);
       const v = await audit(path, r.html);
