@@ -59,11 +59,48 @@ async function resolve(c: CodeCtx, ref: string | null) {
   return resolveRef(s, ref) ?? fail(404, `unknown ref ${ref}`);
 }
 
-function blobOut(path: string, oid: string, data: Uint8Array) {
+/** Blobs up to this size are inlined in the JSON; past it, `content` is null (fetch `raw`). */
+const INLINE = 1 << 20;
+
+/**
+ * Read at most `cap` + 1 bytes of a body and the body's size, without holding more: the size
+ * comes from content-length (and the rest is cancelled), or by counting the rest unkept.
+ */
+async function readCapped(res: Response, cap: number): Promise<{ head: Uint8Array; size: number }> {
+  const declared = Number(res.headers.get("content-length") ?? NaN);
+  const chunks: Uint8Array[] = [];
+  let kept = 0;
+  let size = 0;
+  const reader = res.body!.getReader();
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.length;
+    if (kept <= cap) {
+      const take = value.subarray(0, cap + 1 - kept);
+      chunks.push(take);
+      kept += take.length;
+    }
+    if (kept > cap && Number.isFinite(declared)) {
+      await reader.cancel();
+      size = declared;
+      break;
+    }
+  }
+  const head = new Uint8Array(kept);
+  let at = 0;
+  for (const c of chunks) {
+    head.set(c, at);
+    at += c.length;
+  }
+  return { head, size };
+}
+
+function blobOut(path: string, oid: string, data: Uint8Array, size: number) {
   const binary = data.subarray(0, 8000).includes(0);
   let content: string | null = null;
   let encoding = "utf-8";
-  if (data.length <= 1 << 20) {
+  if (size <= INLINE) {
     if (!binary) {
       try {
         content = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(data);
@@ -78,7 +115,7 @@ function blobOut(path: string, oid: string, data: Uint8Array) {
       content = btoa(s);
     }
   }
-  return { path: path.replace(/^\/+|\/+$/g, ""), oid, size: data.length, binary, content, encoding };
+  return { path: path.replace(/^\/+|\/+$/g, ""), oid, size, binary, content, encoding };
 }
 
 /** Ranges as `1-10,20-30` → [[1,10],[20,30]]. */
@@ -165,7 +202,9 @@ async function route(req: Request, c: CodeCtx, url: URL, a: string, b: string | 
     if (!res.ok) fail(502, "engine error");
     const oidHdr = res.headers.get("x-githost-oid") ?? "";
     if (a === "raw") return new Response(res.body, { headers: { "content-type": "application/octet-stream", etag: `"${oidHdr}"` } });
-    return json(blobOut(path, oidHdr, new Uint8Array(await res.arrayBuffer())));
+    // Past INLINE, content is null: the Worker never holds more than INLINE + 1 bytes of a blob.
+    const { head, size } = await readCapped(res, INLINE);
+    return json(blobOut(path, oidHdr, head, size));
   }
 
   // code-lead's syntax highlighting: `{ref, path, oid, language, lines}` (lines null when the
