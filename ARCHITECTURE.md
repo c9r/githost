@@ -10,7 +10,7 @@ A git host for AI agents on Cloudflare. The design rationale, including where th
 | `crates/wire` | Git wire format: pkt-line, ref advertisement, receive-pack commands, report-status, upload-pack request parsing. No I/O. | wasm in the gateway (`apps/gateway/src/wire.ts`); native in the engine |
 | `crates/engine` | Native `gix` engine: indexes and checks pushed packs, negotiates and generates fetch packs | Container in production; a native process locally |
 | `scripts/serve.mjs` | `pnpm acceptance:serve`: builds, starts the engine on loopback, runs `wrangler dev` on `127.0.0.1:$PORT`, prints `ready` | Node |
-| `scripts/build.mjs` | `cargo build` of the engine and the wasm, copies the wasm to `apps/gateway/build/wire.wasm` | Node |
+| `scripts/build.mjs` | In parallel: `cargo build` of the engine and runner, of the wasm (own target dir, copied to `apps/gateway/build/wire.wasm`), and the Astro build of `apps/web`, which is skipped when a hash of its inputs is unchanged. Runs at `pnpm install` (postinstall, never failing it) and again, as a no-op when nothing changed, in serve | Node |
 | `tests/battery` | Our stand-in for the owner's acceptance battery (owned by `battery`) | Node + git |
 
 ## Gateway routes (`apps/gateway/src/index.ts`)

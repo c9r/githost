@@ -6,7 +6,7 @@
     "node": ">=22"
   },
   "scripts": {
-    "postinstall": "cargo fetch --locked",
+    "postinstall": "cargo fetch --locked && node scripts/build.mjs --prebuild",
     "build": "node scripts/build.mjs",
     "acceptance:serve": "node scripts/serve.mjs",
     "deploy:dry-run": "node scripts/deploy-dry-run.mjs",
