@@ -26,7 +26,7 @@ export function collabCtxV3(c: V3Ctx): CollabCtx {
     repo: ref.handle,
     key: c.key ?? ref.key,
     stub: c.repo,
-    actor: { repo: ref.handle, name: c.actor.name, kind: c.actor.kind },
+    actor: { repo: ref.handle, name: c.actor.name, kind: c.actor.kind, id: c.actor.id },
     admin: c.subject.siteAdmin,
     actorId: c.subject.id || null,
     can: (action, r) => c.can(action, r).ok,
