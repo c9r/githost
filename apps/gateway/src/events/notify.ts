@@ -13,12 +13,17 @@ import type { Delivery } from "./inbox";
 
 const PER_EVENT = 50;
 const SEND = 100;
+/** Events per invocation, whatever the batch size: 10 × 50 recipients = 5 sendBatches + 1 Index call. */
+export const NOTIFY_EVENTS = 10;
 
 /** Retries while the Index catches up on a repository's earlier events (then it delivers anyway). */
 const CATCH_UP_TRIES = 8;
 
 export async function notifyConsumer(batch: MessageBatch<QueueBody>, env: Env): Promise<void> {
-  const msgs = batch.messages.filter((m) => m.body.type !== "githost.state" && !!(m.body as RepoEvent).notify) as Message<RepoEvent>[];
+  const all = batch.messages.filter((m) => m.body.type !== "githost.state" && !!(m.body as RepoEvent).notify) as Message<RepoEvent>[];
+  // Past the cap (a batch larger than configured): come back for the rest.
+  for (const m of all.slice(NOTIFY_EVENTS)) m.retry();
+  const msgs = all.slice(0, NOTIFY_EVENTS);
   if (!msgs.length || !env.NOTIFY_DELIVER) return;
   // The router sends each event to the index and here at once: who may read the repository is
   // only known once the Index has applied the events before this one (a new repository's grants).

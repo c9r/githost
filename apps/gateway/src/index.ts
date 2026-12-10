@@ -160,7 +160,7 @@ async function route(req: Request, env: Env): Promise<Response> {
 
 /** How src/budget.ts counts each binding; any other object binding counts every call. */
 // Queue producers are listed as services: every send and sendBatch counts one.
-const BINDINGS: Record<string, BindingKind> = {
+export const BINDINGS: Record<string, BindingKind> = {
   REGISTRY: "durable-object",
   REPO: "durable-object",
   ACCOUNT: "durable-object",
@@ -187,7 +187,7 @@ const searchConsumer: Consumer = (batch, env) => consume(batch as unknown as Mes
 
 /** Each queue's consumer (src/events/queue.ts). */
 type Consumer = (batch: MessageBatch<QueueBody>, env: Env) => Promise<void>;
-const CONSUMERS: Record<string, Consumer> = {
+export const CONSUMERS: Record<string, Consumer> = {
   [Q.events]: router,
   [Q.index]: indexConsumer,
   [Q.ci]: ciConsumer,
