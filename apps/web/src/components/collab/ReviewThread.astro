@@ -43,7 +43,7 @@ const replyId = `reply-${t.id}`;
     </p>
   )}
   {hunk.length > 0 && (
-    <div class="thread-hunk" tabindex="0" role="region" aria-label={`Lines around ${t.path}${t.line ? `:${t.line}` : ""}`}>
+    <div class="thread-hunk" tabindex="0" role="region" aria-label={`Lines around ${t.path}${t.line ? `:${t.line}` : ""}, ${t.root.user.login}'s comment ${t.root.id}`}>
       <table class="code">
         <caption class="sr-only">The lines this thread is about</caption>
         <tbody>
