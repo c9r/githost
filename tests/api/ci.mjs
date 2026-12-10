@@ -686,6 +686,58 @@ export async function ciChecks(t) {
       const jobs = (await ok("GET", `${A}/actions/runs/${first.id}/jobs`, { auth: bearer(rita) })).jobs;
       eq(jobs.map((j) => [j.name, j.conclusion]), [["slow", "cancelled"]], "its job was cancelled");
     });
+
+    await check("ci: end to end: a required check from a workflow blocks the merge while it fails, and lets it through once a fix passes", async () => {
+      const w = join(tmp, "e2e");
+      const A = `/api/v3/repos/acceptance/${E}`;
+      // main requires the check named after the `gate` job; no review rule, so only CI decides.
+      const put = await call("PUT", `${A}/branches/main/protection`, {
+        body: { required_status_checks: { strict: false, contexts: ["gate"] }, required_pull_request_reviews: null, enforce_admins: true, restrictions: null },
+      });
+      eq(put.status, 200, `protect main ${put.text}`);
+      try {
+        await git(w, "checkout", "-q", "-b", "gated", "main");
+        writeFileSync(
+          join(w, ".github/workflows/gate.yml"),
+          ["name: Gate", "on:", "  pull_request:", "    branches: [main]", "jobs:", "  gate:", "    runs-on: ubuntu-latest", "    steps:", "      - uses: actions/checkout@v4", "      - run: test ! -f broken", ""].join("\n"),
+        );
+        writeFileSync(join(w, "broken"), "this file fails the gate\n");
+        await git(w, "add", ".");
+        await git(w, "commit", "-qm", "gate, broken");
+        await git(w, "push", "-q", remote(E, alice), "gated");
+        const bad = await git(w, "rev-parse", "HEAD");
+        const pr = await ok("POST", `${A}/pulls`, { auth: bearer(alice), body: { title: "Gated change", head: "gated", base: "main" } });
+        const settled = async (sha) => {
+          let run;
+          for (const t0 = Date.now(); Date.now() - t0 < 180_000; await new Promise((r) => setTimeout(r, 500))) {
+            run = (await ok("GET", `${A}/actions/runs?event=pull_request&head_sha=${sha}`, { auth: bearer(rita) })).workflow_runs.find((r) => r.name === "Gate");
+            if (run?.status === "completed") return run;
+          }
+          throw new Error(`the Gate run on ${sha} did not complete: ${JSON.stringify(run)}`);
+        };
+        const r1 = await settled(bad);
+        eq(r1.conclusion, "failure", "the gate fails while `broken` is there");
+        let p = await ok("GET", `${A}/pulls/${pr.number}`, { auth: bearer(alice) });
+        eq([p.mergeable_state, p.merge_blockers.map((b) => [b.rule, b.reason])], ["blocked", [["required_status_checks", "checks failing"]]], `blocked: ${JSON.stringify(p.merge_blockers)}`);
+        const m1 = await call("PUT", `${A}/pulls/${pr.number}/merge`, { auth: bearer(alice), body: {} });
+        eq(m1.status, 405, `merge refused ${m1.text}`);
+        expect(/checks failing/.test(m1.json?.message ?? "") && /gate/.test(JSON.stringify(m1.json)), `the refusal names the check: ${m1.text}`);
+        // The fix: a new head (synchronize) runs the gate again, and it passes.
+        await git(w, "rm", "-q", "broken");
+        await git(w, "commit", "-qm", "fix the gate");
+        await git(w, "push", "-q", remote(E, alice), "gated");
+        const good = await git(w, "rev-parse", "HEAD");
+        const r2 = await settled(good);
+        eq(r2.conclusion, "success", "the gate passes on the fix");
+        p = await ok("GET", `${A}/pulls/${pr.number}`, { auth: bearer(alice) });
+        eq([p.head.sha, p.mergeable_state, p.merge_blockers], [good, "clean", []], `clean: ${JSON.stringify(p.merge_blockers)}`);
+        const m2 = await call("PUT", `${A}/pulls/${pr.number}/merge`, { auth: bearer(alice), body: {} });
+        eq([m2.status, m2.json?.merged], [200, true], `merged ${m2.text}`);
+      } finally {
+        await git(w, "checkout", "-q", "main");
+        await call("DELETE", `${A}/branches/main/protection`);
+      }
+    });
   } finally {
     runner.forward = null;
     runner.down = false;
