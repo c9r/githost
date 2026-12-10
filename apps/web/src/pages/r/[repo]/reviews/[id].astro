@@ -46,7 +46,10 @@ if (Astro.request.method === "POST") {
       done = verdict === "approve" ? "Approved." : "Rejected. The author sees your note in their event feed.";
     } else if (action === "merge") {
       const r = await api.merge(name, id, body || undefined);
-      done = `Merged (${r.method}) as ${r.mergedOid.slice(0, 8)}.`;
+      // "Merged into main as b10c4fb2." A merge commit is the default and says nothing extra;
+      // a fast-forward does (the target now points at the review's own head).
+      const how = r.method === "fast-forward" ? ", a fast-forward" : "";
+      done = `Merged into ${refName(r.review.target)} as ${r.mergedOid.slice(0, 8)}${how}.`;
     } else {
       throw new ApiError(400, "Unknown action.");
     }
@@ -59,7 +62,8 @@ if (Astro.request.method === "POST") {
     if (back !== here) msg = `${label}: ${msg}`;
     return Astro.redirect(`${back}${sep}${new URLSearchParams({ failed: msg })}`, 303);
   }
-  if (back !== here) done = `${label}: ${done}`;
+  // From elsewhere, name the review: "Merged “Implement reverse geocoding” into main as b10c4fb2."
+  if (back !== here) done = action === "merge" ? done.replace(/^Merged /, `Merged ${label} `) : `${label}: ${done}`;
   return Astro.redirect(`${back}${sep}${new URLSearchParams({ done })}`, 303);
 }
 
