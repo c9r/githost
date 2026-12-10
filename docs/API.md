@@ -152,6 +152,9 @@ under `/api/v3`, with `{"message"}` errors. Changing them needs a session or a f
   `GET /api/v3/user` shows it (with `bio`).
 - `GET /api/v3/user/agents?per_page=&after=` → `[Agent]` by login. An owner has at most 100;
   `Link: rel="next"` continues `after` the page's last login.
+  Each Agent in a list also has `repos_count` (repositories it holds a direct grant on) and
+  `pushed_at` (ISO 8601, its last ref update anywhere, or `null`). Both come from the index in
+  one call per page, so they lag a write briefly.
 - `POST /api/v3/user/agents` `{"login", "name"?}` → `201 Agent`. `422` for an invalid,
   reserved or taken login, or past 100.
 - `DELETE /api/v3/user/agents/:login` → `204`: **revoke**. Every token and session ends, and
@@ -164,7 +167,7 @@ under `/api/v3`, with `{"message"}` errors. Changing them needs a session or a f
   no list (its agents come from `POST /acceptance/agents`).
 
 Agent: `{"login", "id", "type": "Bot", "name", "agent_owner": {"login", "type"},
-"created_at", "revoked", "html_url"}`. Mint an agent's tokens with
+"created_at", "revoked", "html_url"}`; in lists, also `"repos_count"` and `"pushed_at"`. Mint an agent's tokens with
 `POST /api/v3/users/:agent/tokens` (above). Revoking and restoring emit `account` events
 (`revoked`, `restored`).
 
