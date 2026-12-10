@@ -15,6 +15,7 @@ function repoJson(c: C) {
 type MethodState = { state: string; conflicts: string[]; conflictCommit?: string | null };
 import type { Blocker } from "./gate";
 import type { ThreadData } from "./threads";
+import type { Owners } from "./owners";
 
 export interface Live {
   mergeable: boolean | null;
@@ -23,6 +24,8 @@ export interface Live {
   conflicts: string[] | null;
   /** What stands between the pull request and its merge, for this caller (pulls/gate.ts). */
   blockers?: Blocker[];
+  /** Code owners of the change, when computed now (pulls/owners.ts). */
+  codeOwners?: Owners | null;
   /** Per merge method, from the engine's dry run: {merge, squash, rebase}. */
   mergeability: { merge: MethodState; squash: MethodState; rebase: MethodState } | null;
   commits: number | null;
@@ -93,6 +96,7 @@ export function pullJson(c: C, d: PullData, live: Live = stored(d), reviewers: {
     rebaseable: merged ? null : live.rebaseable,
     mergeable_state: merged ? "unknown" : live.mergeableState,
     ...(live.blockers && !merged ? { merge_blockers: live.blockers } : {}),
+    ...(live.codeOwners ? { code_owners: { file: live.codeOwners.file, sets: live.codeOwners.sets, truncated: live.codeOwners.truncated } } : {}),
     merged_by: merged ? user(c, p.mergedBy, null) : null,
     comments: i.comments,
     review_comments: d.reviewComments,
