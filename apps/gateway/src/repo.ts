@@ -55,6 +55,8 @@ export interface Actor {
 
 export type Reason = "push" | "merge" | "review";
 export type ReviewState = "open" | "approved" | "rejected" | "merged";
+/** How a review reached its target: the engine's answer for the method asked for. */
+export type MergeMethod = "fast-forward" | "merge" | "squash" | "rebase" | "up-to-date";
 
 export type ReviewRow = {
   id: number;
@@ -724,7 +726,7 @@ export class Repo extends DurableObject<Env> {
   async merge(
     a: Actor,
     id: number,
-    m: { head: string; old: string; merged: string; method: "fast-forward" | "merge" | "up-to-date" },
+    m: { head: string; old: string; merged: string; method: MergeMethod },
   ): Promise<{ error: "stale" | "not approved" | null; review: ReviewRow | null }> {
     const out = this.ctx.storage.transactionSync(() => {
       const r = this.review(id);

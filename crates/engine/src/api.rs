@@ -1,6 +1,6 @@
 //! Reads for the product API (history, trees, blobs, diffs) and review merges.
 //! The gateway resolves refs and sends commit ids; this module only reads objects, except
-//! `merge`, which writes a merge commit and returns the new objects as a pack for the gateway
+//! `merge`, which merges, squashes or rebases a review (see `merge.rs`) and returns the new objects as a pack for the gateway
 //! to store like any pushed pack.
 
 use std::path::PathBuf;
@@ -314,52 +314,45 @@ fn diff(g: &gix::Repository, o: &Value) -> Res<Out> {
     Ok(Out::Json(200, json!({"mergeBase": mb.map(|m| m.to_string()), "files": files})))
 }
 
-/// `{key, ours, theirs, dryRun, message, name, email}` → `{method, oid, conflicts, pack: {key, objects, bytes}}`;
-/// the pack is stored in R2 under `key`.
-/// method: "up-to-date" (theirs already in ours), "fast-forward", "merge", or "conflict".
+/// `{key, ours, theirs, method?, fastForward?, dryRun, message, name, email, author?: {name, email}}`
+/// → `{method, oid, conflicts, conflictCommit?, commits?, pack?: {key, objects, bytes}}`; the pack is
+/// stored in R2 under `key`. `method` in: "merge" (default), "squash", "rebase" (see `merge.rs`).
+/// `method` out: "up-to-date" (theirs already in ours), "fast-forward", the method asked for, or
+/// "conflict" (with the paths, and for rebase the head-side commit that conflicted).
 fn merge(cfg: &Cfg, repo: &str, g: gix::Repository, o: &Value) -> Res<Out> {
+    use super::merge::{Method, Opts, Outcome, Who, run};
     let ours = oid(o, "ours")?;
     let theirs = oid(o, "theirs")?;
     let dry = o.get("dryRun").and_then(Value::as_bool).unwrap_or(false);
-    let mb = g.merge_base(ours, theirs).ok().flatten().map(|i| i.detach());
-    if mb == Some(theirs) {
-        return Ok(Out::Json(200, json!({"method": "up-to-date", "oid": ours.to_string(), "conflicts": []})));
-    }
-    if mb == Some(ours) {
-        return Ok(Out::Json(200, json!({"method": "fast-forward", "oid": theirs.to_string(), "conflicts": []})));
-    }
-    let g = if dry { g.with_object_memory() } else { g };
-    let opts: gix::merge::commit::Options = g.tree_merge_options()?.into();
-    let labels = gix::merge::blob::builtin_driver::text::Labels {
-        ancestor: Some("base".into()),
-        current: Some("target".into()),
-        other: Some("review".into()),
+    let method = Method::parse(o.get("method").and_then(Value::as_str))?;
+    let s = |v: &Value, k: &str, d: &str| v.get(k).and_then(Value::as_str).unwrap_or(d).to_owned();
+    let author = o.get("author").filter(|a| a.is_object()).map(|a| Who { name: s(a, "name", "githost"), email: s(a, "email", "githost@githost") });
+    let opts = Opts {
+        method,
+        fast_forward: o.get("fastForward").and_then(Value::as_bool).unwrap_or(true),
+        message: s(o, "message", if method == Method::Squash { "Squash" } else { "Merge" }),
+        merger: Who { name: s(o, "name", "githost"), email: s(o, "email", "githost@githost") },
+        author,
+        now: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_secs() as i64,
+        write: !dry,
     };
-    let mut out = g.merge_commits(ours, theirs, labels, opts.with_allow_missing_merge_base(true))?;
-    let how = gix::merge::tree::TreatAsUnresolved::git();
-    if out.tree_merge.has_unresolved_conflicts(how) {
-        let mut paths: Vec<String> = out
-            .tree_merge
-            .conflicts
-            .iter()
-            .filter(|c| c.is_unresolved(how))
-            .map(|c| c.ours.location().to_string())
-            .collect();
-        paths.sort();
-        paths.dedup();
-        return Ok(Out::Json(200, json!({"method": "conflict", "oid": null, "conflicts": paths})));
-    }
-    if dry {
-        return Ok(Out::Json(200, json!({"method": "merge", "oid": null, "conflicts": []})));
-    }
-    let tree = out.tree_merge.tree.write()?.detach();
-    let name = o.get("name").and_then(Value::as_str).unwrap_or("githost");
-    let email = o.get("email").and_then(Value::as_str).unwrap_or("githost@githost");
-    let message = o.get("message").and_then(Value::as_str).unwrap_or("Merge");
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_secs() as i64;
-    let time = gix::date::Time::new(now, 0).to_string();
-    let who = gix::actor::SignatureRef { name: name.into(), email: email.into(), time: &time };
-    let commit = g.new_commit_as(who, who, message, tree, [ours, theirs])?.id;
+    let g = if dry { g.with_object_memory() } else { g };
+    let (method, commit, commits) = match run(&g, ours, theirs, &opts)? {
+        Outcome::UpToDate => return Ok(Out::Json(200, json!({"method": "up-to-date", "oid": ours.to_string(), "conflicts": []}))),
+        Outcome::FastForward(t) => {
+            return Ok(Out::Json(200, json!({"method": "fast-forward", "oid": t.to_string(), "conflicts": []})));
+        }
+        Outcome::Conflict { paths, commit } => {
+            return Ok(Out::Json(
+                200,
+                json!({"method": "conflict", "oid": null, "conflicts": paths, "conflictCommit": commit.map(|c| c.to_string())}),
+            ));
+        }
+        Outcome::Created { method, oid, commits } => match oid {
+            None => return Ok(Out::Json(200, json!({"method": method.as_str(), "oid": null, "conflicts": [], "commits": commits}))),
+            Some(c) => (method, c, commits),
+        },
+    };
     let key = o.get("key").and_then(Value::as_str).ok_or("key required")?;
     if !super::valid_key(key, repo) {
         return Err("invalid pack key".into());
@@ -373,7 +366,7 @@ fn merge(cfg: &Cfg, repo: &str, g: gix::Repository, o: &Value) -> Res<Out> {
     let _cleanup = super::RemoveOnDrop(path.clone());
     {
         let mut file = std::io::BufWriter::new(std::fs::File::create(&path)?);
-        super::write_pack_between(&db, &[commit.into()], &[ours.into(), theirs.into()], &mut file)?;
+        super::write_pack_between(&db, &[commit], &[ours, theirs], &mut file)?;
         std::io::Write::flush(&mut file)?;
     }
     let bytes = std::fs::metadata(&path)?.len();
@@ -382,7 +375,7 @@ fn merge(cfg: &Cfg, repo: &str, g: gix::Repository, o: &Value) -> Res<Out> {
     super::record(cfg, repo, key, &indexed)?;
     Ok(Out::Json(
         200,
-        json!({"method": "merge", "oid": commit.to_string(), "conflicts": [],
+        json!({"method": method.as_str(), "oid": commit.to_string(), "conflicts": [], "commits": commits,
             "pack": {"key": key, "objects": indexed.index.num_objects, "bytes": bytes}}),
     ))
 }

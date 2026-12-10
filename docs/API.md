@@ -210,13 +210,30 @@ revision decides the state (`approved` / `rejected`). Not by the author; not on 
 reviews.
 
 ### `POST /api/repos/:repo/reviews/:id/merge`
-`{"message"?}`. Requires state `approved`, and the caller must have approved the current
-revision (merging is the approver's act: the ref update is attributed to them). Fast-forward
-when the target is an ancestor of the head; otherwise the engine makes a merge commit (first
-parent: target, second: head; author and committer: the merger, `<name>@githost`).
-→ `200 {"mergedOid", "method": "fast-forward"|"merge", "review"}`;
-`409 {"error": "conflict", "conflicts": [path]}` (review stays approved);
+`{"method"?: "merge"|"squash"|"rebase", "title"?, "message"?, "fastForward"?: bool}`. Requires
+state `approved`, and the caller must have approved the current revision (merging is the
+approver's act: the ref update is attributed to them, and they are the committer of every new
+commit, `<name>@githost`).
+- `merge` (default): fast-forward when the target is an ancestor of the head (unless
+  `"fastForward": false`); otherwise a merge commit (first parent: target, second: head;
+  author: the merger).
+- `squash`: one new commit whose parent is the target tip and whose tree is the merged tree;
+  author: the review's author. Never a fast-forward.
+- `rebase`: each non-merge commit of target..head replayed onto the target tip in order (a
+  cherry-pick), keeping its author, message and author date; commits whose change is already in
+  the target are dropped. Fast-forward when the target is an ancestor of the head (unless
+  `"fastForward": false`).
+
+The message: `message` alone is the whole commit message; with `title`, `title` is the first line
+and `message` (or a default) the body. Defaults: `Merge review #<id>: <title>` for merges,
+`<title> (#<id>)` and the review's description for squashes. Rebase keeps each commit's message.
+→ `200 {"mergedOid", "method": "fast-forward"|"merge"|"squash"|"rebase", "review"}`;
+`400` for an unknown method;
+`409 {"error": "conflict", "conflicts": [path], "conflictCommit": oid|null}` (review stays
+approved; `conflictCommit` is the head commit whose replay conflicted, for rebase);
 `409 {"error": "stale"}` if the target moved during the merge (retry).
+`review.merged` carries the same `method`. `mergeable` on a review is for `method: "merge"`; a
+rebase can conflict where a merge doesn't.
 
 ## Agents and activity
 

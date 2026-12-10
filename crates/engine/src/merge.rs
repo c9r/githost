@@ -1,0 +1,593 @@
+//! Merging a review into its target: `merge` (fast-forward or a merge commit), `squash` (one
+//! commit on the target tip), and `rebase` (each non-merge commit of target..head replayed onto
+//! the target tip, as a cherry-pick). Pure object work on a `gix::Repository`: the caller decides
+//! where the new objects go (memory for a dry run, the cache and then R2 otherwise).
+
+use std::collections::{HashMap, HashSet};
+
+use gix::ObjectId;
+use gix::bstr::BString;
+
+use super::Res;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Method {
+    Merge,
+    Squash,
+    Rebase,
+}
+
+impl Method {
+    pub fn parse(s: Option<&str>) -> Res<Method> {
+        Ok(match s.unwrap_or("merge") {
+            "merge" => Method::Merge,
+            "squash" => Method::Squash,
+            "rebase" => Method::Rebase,
+            m => return Err(format!("unknown merge method {m:?}").into()),
+        })
+    }
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Method::Merge => "merge",
+            Method::Squash => "squash",
+            Method::Rebase => "rebase",
+        }
+    }
+}
+
+pub struct Who {
+    pub name: String,
+    pub email: String,
+}
+
+pub struct Opts {
+    pub method: Method,
+    /// Fast-forward when the target is an ancestor of the head (merge, rebase). Squash never does.
+    pub fast_forward: bool,
+    pub message: String,
+    /// The committer, and the author unless `author` is given (merge, squash).
+    pub merger: Who,
+    /// Squash only: the author of the squashed commit.
+    pub author: Option<Who>,
+    /// Commit time, seconds since the epoch (the caller passes now; tests pass a constant).
+    pub now: i64,
+    /// When false, nothing is committed: trees only, enough to report conflicts.
+    pub write: bool,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Outcome {
+    /// The head is already in the target.
+    UpToDate,
+    /// The target moves to the head.
+    FastForward(ObjectId),
+    /// New commits; `oid` is the new tip (None on a dry run). `commits` is how many were made.
+    Created {
+        method: Method,
+        oid: Option<ObjectId>,
+        commits: usize,
+    },
+    /// Unresolved paths; for rebase, the head-side commit whose replay conflicted.
+    Conflict {
+        paths: Vec<String>,
+        commit: Option<ObjectId>,
+    },
+}
+
+/// Most commits a rebase replays in one request.
+pub const REBASE_LIMIT: usize = 5_000;
+
+pub fn run(g: &gix::Repository, ours: ObjectId, theirs: ObjectId, o: &Opts) -> Res<Outcome> {
+    let mb = g
+        .merge_base(ours, theirs)
+        .ok()
+        .flatten()
+        .map(|i| i.detach());
+    if mb == Some(theirs) {
+        return Ok(Outcome::UpToDate);
+    }
+    let ff = mb == Some(ours);
+    if ff && o.fast_forward && o.method != Method::Squash {
+        return Ok(Outcome::FastForward(theirs));
+    }
+    match o.method {
+        Method::Merge => {
+            let Some(tree) = merged_tree(g, ours, theirs)? else {
+                return conflict(g, ours, theirs);
+            };
+            let oid = commit(
+                g,
+                o,
+                &o.merger,
+                tree,
+                vec![ours, theirs],
+                o.message.clone().into(),
+            )?;
+            Ok(Outcome::Created {
+                method: Method::Merge,
+                oid,
+                commits: 1,
+            })
+        }
+        Method::Squash => {
+            let tree = if ff {
+                g.find_commit(theirs)?.tree_id()?.detach()
+            } else {
+                match merged_tree(g, ours, theirs)? {
+                    Some(t) => t,
+                    None => return conflict(g, ours, theirs),
+                }
+            };
+            let author = o.author.as_ref().unwrap_or(&o.merger);
+            let oid = commit(g, o, author, tree, vec![ours], o.message.clone().into())?;
+            Ok(Outcome::Created {
+                method: Method::Squash,
+                oid,
+                commits: 1,
+            })
+        }
+        Method::Rebase => rebase(g, ours, theirs, o),
+    }
+}
+
+/// The tree of merging `theirs` into `ours` (written to the object store), or None on conflict.
+fn merged_tree(g: &gix::Repository, ours: ObjectId, theirs: ObjectId) -> Res<Option<ObjectId>> {
+    let opts: gix::merge::commit::Options = g.tree_merge_options()?.into();
+    let mut out = g.merge_commits(
+        ours,
+        theirs,
+        labels(),
+        opts.with_allow_missing_merge_base(true),
+    )?;
+    if out.tree_merge.has_unresolved_conflicts(how()) {
+        return Ok(None);
+    }
+    Ok(Some(out.tree_merge.tree.write()?.detach()))
+}
+
+fn conflict(g: &gix::Repository, ours: ObjectId, theirs: ObjectId) -> Res<Outcome> {
+    let opts: gix::merge::commit::Options = g.tree_merge_options()?.into();
+    let out = g.merge_commits(
+        ours,
+        theirs,
+        labels(),
+        opts.with_allow_missing_merge_base(true),
+    )?;
+    Ok(Outcome::Conflict {
+        paths: paths(&out.tree_merge),
+        commit: None,
+    })
+}
+
+fn labels() -> gix::merge::blob::builtin_driver::text::Labels<'static> {
+    gix::merge::blob::builtin_driver::text::Labels {
+        ancestor: Some("base".into()),
+        current: Some("target".into()),
+        other: Some("review".into()),
+    }
+}
+
+fn how() -> gix::merge::tree::TreatAsUnresolved {
+    gix::merge::tree::TreatAsUnresolved::git()
+}
+
+fn paths(t: &gix::merge::tree::Outcome<'_>) -> Vec<String> {
+    let mut p: Vec<String> = t
+        .conflicts
+        .iter()
+        .filter(|c| c.is_unresolved(how()))
+        .map(|c| c.ours.location().to_string())
+        .collect();
+    p.sort();
+    p.dedup();
+    p
+}
+
+fn signature(w: &Who, now: i64) -> gix::actor::Signature {
+    gix::actor::Signature {
+        name: w.name.as_str().into(),
+        email: w.email.as_str().into(),
+        time: gix::date::Time::new(now, 0),
+    }
+}
+
+/// Write a commit unless this is a dry run. The committer is always the merger.
+fn commit(
+    g: &gix::Repository,
+    o: &Opts,
+    author: &Who,
+    tree: ObjectId,
+    parents: Vec<ObjectId>,
+    message: BString,
+) -> Res<Option<ObjectId>> {
+    let author = signature(author, o.now);
+    commit_with(g, o, author, tree, parents, message, None)
+}
+
+fn commit_with(
+    g: &gix::Repository,
+    o: &Opts,
+    author: gix::actor::Signature,
+    tree: ObjectId,
+    parents: Vec<ObjectId>,
+    message: BString,
+    encoding: Option<BString>,
+) -> Res<Option<ObjectId>> {
+    if !o.write {
+        return Ok(None);
+    }
+    let c = gix::objs::Commit {
+        tree,
+        parents: parents.into(),
+        author,
+        committer: signature(&o.merger, o.now),
+        encoding,
+        message,
+        // No signatures or other headers: the commit is new, whatever the original carried.
+        extra_headers: Vec::new(),
+    };
+    Ok(Some(g.write_object(&c)?.detach()))
+}
+
+/// Commits of ours..theirs, parents before children, merges left out.
+fn to_replay(g: &gix::Repository, ours: ObjectId, theirs: ObjectId) -> Res<Vec<ObjectId>> {
+    let mut parents: HashMap<ObjectId, Vec<ObjectId>> = HashMap::new();
+    for info in g.rev_walk([theirs]).with_hidden([ours]).all()? {
+        let info = info?;
+        parents.insert(info.id, info.parent_ids.iter().copied().collect());
+        if parents.len() > REBASE_LIMIT {
+            return Err(format!("more than {REBASE_LIMIT} commits to rebase").into());
+        }
+    }
+    // Iterative post-order DFS from the head: every commit after all its (in-range) parents.
+    let mut order = Vec::with_capacity(parents.len());
+    let mut done: HashSet<ObjectId> = HashSet::new();
+    let mut stack = vec![(theirs, false)];
+    while let Some((id, expanded)) = stack.pop() {
+        if done.contains(&id) || !parents.contains_key(&id) {
+            continue;
+        }
+        if expanded {
+            done.insert(id);
+            order.push(id);
+            continue;
+        }
+        stack.push((id, true));
+        for p in parents[&id].iter().rev() {
+            if !done.contains(p) {
+                stack.push((*p, false));
+            }
+        }
+    }
+    Ok(order
+        .into_iter()
+        .filter(|id| parents[id].len() <= 1)
+        .collect())
+}
+
+/// Cherry-pick each commit onto the moving tip: merge_trees(base = the commit's parent tree,
+/// ours = the tip's tree, theirs = the commit's tree). A commit whose change is already in the
+/// target (the tree doesn't move) is dropped, as `git rebase` does.
+fn rebase(g: &gix::Repository, ours: ObjectId, theirs: ObjectId, o: &Opts) -> Res<Outcome> {
+    let empty = ObjectId::empty_tree(g.object_hash());
+    let mut tip = ours;
+    let mut tip_tree = g.find_commit(ours)?.tree_id()?.detach();
+    let mut made = 0;
+    for id in to_replay(g, ours, theirs)? {
+        let c = g.find_commit(id)?;
+        let d = c.decode()?;
+        let tree = d.tree();
+        let base = match d.parents().next() {
+            Some(p) => g.find_commit(p)?.tree_id()?.detach(),
+            None => empty,
+        };
+        let new_tree = if base == tip_tree {
+            tree
+        } else {
+            let opts = g.tree_merge_options()?;
+            let mut out = g.merge_trees(base, tip_tree, tree, labels(), opts)?;
+            if out.has_unresolved_conflicts(how()) {
+                return Ok(Outcome::Conflict {
+                    paths: paths(&out),
+                    commit: Some(id),
+                });
+            }
+            out.tree.write()?.detach()
+        };
+        if new_tree == tip_tree && base != tree {
+            continue;
+        }
+        let author: gix::actor::Signature = d.author()?.into();
+        if let Some(n) = commit_with(
+            g,
+            o,
+            author,
+            new_tree,
+            vec![tip],
+            d.message.into(),
+            d.encoding.map(Into::into),
+        )? {
+            tip = n;
+        }
+        tip_tree = new_tree;
+        made += 1;
+    }
+    Ok(Outcome::Created {
+        method: Method::Rebase,
+        oid: o.write.then_some(tip),
+        commits: made,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::{Path, PathBuf};
+    use std::process::Command;
+
+    struct Repo {
+        dir: PathBuf,
+    }
+
+    impl Drop for Repo {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    impl Repo {
+        fn new(name: &str) -> Repo {
+            let dir =
+                std::env::temp_dir().join(format!("githost-merge-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            let r = Repo { dir };
+            r.git(&["init", "-q", "-b", "main"]);
+            r
+        }
+        fn git(&self, args: &[&str]) -> String {
+            let out = Command::new("git")
+                .args(args)
+                .current_dir(&self.dir)
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("GIT_AUTHOR_NAME", "alice")
+                .env("GIT_AUTHOR_EMAIL", "alice@example")
+                .env("GIT_COMMITTER_NAME", "alice")
+                .env("GIT_COMMITTER_EMAIL", "alice@example")
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "git {args:?}: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            String::from_utf8(out.stdout).unwrap().trim().to_owned()
+        }
+        fn write(&self, path: &str, content: &str) {
+            let p: &Path = &self.dir.join(path);
+            std::fs::write(p, content).unwrap();
+        }
+        fn commit(&self, path: &str, content: &str, msg: &str) -> ObjectId {
+            self.write(path, content);
+            self.git(&["add", "-A"]);
+            self.git(&["commit", "-q", "-m", msg]);
+            self.head()
+        }
+        fn head(&self) -> ObjectId {
+            ObjectId::from_hex(self.git(&["rev-parse", "HEAD"]).as_bytes()).unwrap()
+        }
+        fn open(&self) -> gix::Repository {
+            gix::open_opts(&self.dir, gix::open::Options::isolated()).unwrap()
+        }
+        fn show(&self, rev: &str) -> String {
+            self.git(&["show", "-s", "--format=%an|%cn|%P|%s", rev])
+        }
+        fn file(&self, rev: ObjectId, path: &str) -> String {
+            self.git(&["show", &format!("{rev}:{path}")])
+        }
+    }
+
+    fn opts(method: Method) -> Opts {
+        Opts {
+            method,
+            fast_forward: true,
+            message: "Squashed\n".into(),
+            merger: Who {
+                name: "bob".into(),
+                email: "bob@githost".into(),
+            },
+            author: None,
+            now: 1_700_000_000,
+            write: true,
+        }
+    }
+
+    /// main: a.txt "1\n2\n3\n4\n5\n" then line 1 changed; topic (from the first commit): two
+    /// commits changing line 5 then adding b.txt. Returns (repo, main tip, topic tip).
+    fn diverged(name: &str) -> (Repo, ObjectId, ObjectId) {
+        let r = Repo::new(name);
+        r.commit("a.txt", "1\n2\n3\n4\n5\n", "base");
+        r.git(&["checkout", "-q", "-b", "topic"]);
+        r.commit("a.txt", "1\n2\n3\n4\nFIVE\n", "five");
+        let topic = r.commit("b.txt", "b\n", "add b");
+        r.git(&["checkout", "-q", "main"]);
+        let main = r.commit("a.txt", "ONE\n2\n3\n4\n5\n", "one");
+        (r, main, topic)
+    }
+
+    fn conflicting(name: &str) -> (Repo, ObjectId, ObjectId) {
+        let r = Repo::new(name);
+        r.commit("a.txt", "1\n2\n3\n", "base");
+        r.git(&["checkout", "-q", "-b", "topic"]);
+        r.commit("b.txt", "b\n", "add b");
+        let topic = r.commit("a.txt", "1\nTOPIC\n3\n", "topic edits 2");
+        r.git(&["checkout", "-q", "main"]);
+        let main = r.commit("a.txt", "1\nMAIN\n3\n", "main edits 2");
+        (r, main, topic)
+    }
+
+    fn created(o: Outcome) -> (ObjectId, usize) {
+        match o {
+            Outcome::Created {
+                oid: Some(oid),
+                commits,
+                ..
+            } => (oid, commits),
+            o => panic!("expected new commits, got {o:?}"),
+        }
+    }
+
+    #[test]
+    fn merge_fast_forwards_or_makes_a_merge_commit() {
+        let (r, main, topic) = diverged("merge");
+        let g = r.open();
+        assert_eq!(
+            run(&g, main, main, &opts(Method::Merge)).unwrap(),
+            Outcome::UpToDate
+        );
+        let base = ObjectId::from_hex(r.git(&["rev-parse", "main~1"]).as_bytes()).unwrap();
+        assert_eq!(
+            run(&g, base, topic, &opts(Method::Merge)).unwrap(),
+            Outcome::FastForward(topic)
+        );
+        let (m, n) = created(run(&g, main, topic, &opts(Method::Merge)).unwrap());
+        assert_eq!(n, 1);
+        assert_eq!(
+            r.show(&m.to_string()),
+            format!("bob|bob|{main} {topic}|Squashed")
+        );
+        assert_eq!(r.file(m, "a.txt"), "ONE\n2\n3\n4\nFIVE");
+        // fastForward: false forces a merge commit even when the target is an ancestor.
+        let mut o = opts(Method::Merge);
+        o.fast_forward = false;
+        let (m, _) = created(run(&g, base, topic, &o).unwrap());
+        assert_eq!(
+            r.show(&m.to_string()).split('|').nth(2).unwrap(),
+            format!("{base} {topic}")
+        );
+    }
+
+    #[test]
+    fn squash_makes_one_commit_on_the_target() {
+        let (r, main, topic) = diverged("squash");
+        let g = r.open();
+        let mut o = opts(Method::Squash);
+        o.author = Some(Who {
+            name: "carol".into(),
+            email: "carol@githost".into(),
+        });
+        let (s, _) = created(run(&g, main, topic, &o).unwrap());
+        assert_eq!(r.show(&s.to_string()), format!("carol|bob|{main}|Squashed"));
+        assert_eq!(r.file(s, "a.txt"), "ONE\n2\n3\n4\nFIVE");
+        assert_eq!(r.file(s, "b.txt"), "b");
+        // Even when a fast-forward is possible, squash makes one new commit with the head's tree.
+        let base = ObjectId::from_hex(r.git(&["rev-parse", "main~1"]).as_bytes()).unwrap();
+        let (s, _) = created(run(&g, base, topic, &opts(Method::Squash)).unwrap());
+        assert_eq!(r.show(&s.to_string()), format!("bob|bob|{base}|Squashed"));
+        assert_eq!(
+            r.git(&["rev-parse", &format!("{s}^{{tree}}")]),
+            r.git(&["rev-parse", "topic^{tree}"])
+        );
+    }
+
+    #[test]
+    fn rebase_replays_each_commit_keeping_authors() {
+        let (r, main, topic) = diverged("rebase");
+        let g = r.open();
+        let (t, n) = created(run(&g, main, topic, &opts(Method::Rebase)).unwrap());
+        assert_eq!(n, 2);
+        assert_eq!(
+            r.show(&t.to_string())
+                .split('|')
+                .map(str::to_owned)
+                .collect::<Vec<_>>()[..2],
+            ["alice", "bob"]
+        );
+        assert_eq!(
+            r.git(&["log", "--format=%s", &format!("{main}..{t}")]),
+            "add b\nfive"
+        );
+        assert_eq!(r.git(&["rev-parse", &format!("{t}~2")]), main.to_string());
+        assert_eq!(r.file(t, "a.txt"), "ONE\n2\n3\n4\nFIVE");
+        let first = r.git(&["rev-parse", &format!("{t}~1")]);
+        assert_eq!(
+            r.git(&["show", &format!("{first}:a.txt")]),
+            "ONE\n2\n3\n4\nFIVE"
+        );
+        // Target an ancestor of the head: fast-forward.
+        let base = ObjectId::from_hex(r.git(&["rev-parse", "main~1"]).as_bytes()).unwrap();
+        assert_eq!(
+            run(&g, base, topic, &opts(Method::Rebase)).unwrap(),
+            Outcome::FastForward(topic)
+        );
+    }
+
+    #[test]
+    fn rebase_skips_merges_and_already_applied_changes() {
+        let (r, _, _) = diverged("rebase-skip");
+        // On topic: merge main in (a merge commit), add c, and also make main's later change
+        // (d.txt), which the rebase must drop as already applied.
+        r.git(&["checkout", "-q", "topic"]);
+        r.git(&["merge", "-q", "--no-edit", "main"]);
+        r.commit("c.txt", "c\n", "add c");
+        let topic = r.commit("d.txt", "d\n", "add d (topic)");
+        r.git(&["checkout", "-q", "main"]);
+        let main = r.commit("d.txt", "d\n", "add d (main)");
+        let g = r.open();
+        let (t, n) = created(run(&g, main, topic, &opts(Method::Rebase)).unwrap());
+        assert_eq!(n, 3);
+        assert_eq!(
+            r.git(&["log", "--format=%s", &format!("{main}..{t}")]),
+            "add c\nadd b\nfive"
+        );
+        assert_eq!(
+            r.git(&["rev-list", "--merges", &format!("{main}..{t}")]),
+            ""
+        );
+        assert_eq!(
+            r.git(&["ls-tree", "--name-only", &t.to_string()]),
+            "a.txt\nb.txt\nc.txt\nd.txt"
+        );
+    }
+
+    #[test]
+    fn conflicts_are_reported_for_every_method_and_dry_runs_write_nothing() {
+        let (r, main, topic) = conflicting("conflict");
+        let g = r.open();
+        for m in [Method::Merge, Method::Squash] {
+            assert_eq!(
+                run(&g, main, topic, &opts(m)).unwrap(),
+                Outcome::Conflict {
+                    paths: vec!["a.txt".into()],
+                    commit: None
+                },
+                "{m:?}"
+            );
+        }
+        assert_eq!(
+            run(&g, main, topic, &opts(Method::Rebase)).unwrap(),
+            Outcome::Conflict {
+                paths: vec!["a.txt".into()],
+                commit: Some(topic)
+            }
+        );
+        // Dry runs: same answers, nothing written.
+        let (r, main, topic) = diverged("dry");
+        let before = r.git(&["count-objects"]);
+        let g = r.open().with_object_memory();
+        for m in [Method::Merge, Method::Squash, Method::Rebase] {
+            let mut o = opts(m);
+            o.write = false;
+            assert_eq!(
+                run(&g, main, topic, &o).unwrap(),
+                Outcome::Created {
+                    method: m,
+                    oid: None,
+                    commits: if m == Method::Rebase { 2 } else { 1 }
+                }
+            );
+        }
+        assert_eq!(r.git(&["count-objects"]), before);
+    }
+}
