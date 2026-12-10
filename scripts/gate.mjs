@@ -21,7 +21,7 @@ import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { copyFileSync, cpSync, createWriteStream, existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build, stopBuilds, targetDir } from "./build.mjs";
 import { waitForLoad } from "../tests/load.mjs";
@@ -98,7 +98,9 @@ const cargoJobs = opt("--cargo-jobs");
 const t0 = performance.now();
 const secs = (t) => ((performance.now() - t) / 1000).toFixed(0);
 const say = (s) => console.log(`[gate ${secs(t0).padStart(4)}s] ${s}`);
-const run = mkdtempSync(join(tmpdir(), "githost-gate-"));
+// resolve(): a relative TMPDIR would otherwise be read from each suite's own cwd (apps/…) and
+// leave the run's dirs inside the checkout, where `git add` sweeps them up.
+const run = mkdtempSync(join(resolve(tmpdir()), "githost-gate-"));
 say(`run dir ${run}`);
 const bin = join(run, "bin");
 
