@@ -157,6 +157,8 @@ export type GitEvent = EventBase &
     | { type: "review.merged"; review: Review["id"]; mergedOid: string; method: "fast-forward" | "merge"; target: string }
   );
 export interface EventPage { events: GitEvent[]; cursor: string }
+/** The feed also carries issue and pull request events (issues, pull_request, …); the UI asks for the types it renders. */
+export const SHOWN_TYPES = "ref.updated,review.opened,review.updated,review.commented,review.verdict,review.merged";
 
 /** `GET /api/v3/search/code` with text matches: GitHub's /search/code shape (docs/API.md). */
 export interface CodeSearch {
@@ -280,9 +282,9 @@ export function api(session?: string | null, budget?: Budget) {
     revokeToken: (name: string) => call<void>("DELETE", `/principals/${seg(name)}/token`),
     agent: (name: string) => call<Principal>("GET", `/agents/${seg(name)}`),
     activity: (name: string, q: { after?: string; limit?: number; last?: number } = {}) =>
-      call<EventPage>("GET", `/agents/${seg(name)}/activity`, q),
+      call<EventPage>("GET", `/agents/${seg(name)}/activity`, { types: SHOWN_TYPES, ...q }),
     events: (q: { after?: string; limit?: number; last?: number; repo?: string; types?: string } = {}) =>
-      call<EventPage>("GET", "/events", q),
+      call<EventPage>("GET", "/events", { types: SHOWN_TYPES, ...q }),
   };
 }
 

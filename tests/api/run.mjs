@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 import { createInterface } from "node:readline";
 import { startFakeRunner } from "./fake-runner.mjs";
 import { ciChecks } from "./ci.mjs";
+import { collab } from "./collab.mjs";
 
 const PORT = Number(process.env.PORT || 8790);
 const TOKEN = process.env.ACCEPTANCE_TOKEN || "api-test-token";
@@ -381,6 +382,11 @@ async function main() {
 
   await ciChecks({ BASE, call, ok, check, expect, eq, git, sh, remote, basic, bearer, tmp, mk, runner, R });
   runner.close();
+  await collab({ check, ok, call, git, sh, expect, eq, bearer, basic, remote, mk, R, tmp }).catch((e) => {
+    failures++;
+    console.log(`FAIL collab setup: ${e.message}`);
+  });
+
   if (server) process.kill(-server.pid, "SIGTERM");
   rmSync(tmp, { recursive: true, force: true });
   console.log(failures ? `${failures} failed` : "all passed");

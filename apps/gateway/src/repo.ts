@@ -5,6 +5,10 @@ import { ZERO_ID } from "./wire";
 import { deletePacks, repackPlan } from "./packstore";
 import { engineFetch } from "./budget";
 import { ciAlarm, ciOp } from "./ci/store";
+import { migrateCollab } from "./issues/schema";
+import * as issues from "./issues/store";
+import { type Result, StoreError } from "./issues/store";
+import * as pulls from "./pulls/store";
 
 export type RefRow = {
   name: string;
@@ -55,9 +59,9 @@ export interface Actor {
 }
 
 export type Reason = "push" | "merge" | "review";
-export type ReviewState = "open" | "approved" | "rejected" | "merged";
+export type ReviewState = "open" | "approved" | "rejected" | "merged" | "closed";
 /** How a review reached its target: the engine's answer for the method asked for. */
-export type MergeMethod = "fast-forward" | "merge" | "squash" | "rebase" | "up-to-date";
+export type MergeMethod = pulls.MergeMethod;
 
 export type ReviewRow = {
   id: number;
@@ -75,6 +79,8 @@ export type ReviewRow = {
   mergedBy: string | null;
   createdAt: number;
   updatedAt: number;
+  /** Who the review waits on (author, reviewers, merger or nobody); null until computed. */
+  waitingOn: pulls.WaitingOn | null;
 };
 
 export interface FeedEvent {
@@ -86,9 +92,6 @@ export interface FeedEvent {
   data: Record<string, unknown>;
 }
 
-const REVIEW_COLS = `id, title, description, target, topic, author, author_kind AS authorKind, state, head, base, revision,
-  merged_oid AS mergedOid, merged_by AS mergedBy, created_at AS createdAt, updated_at AS updatedAt`;
-
 export type Check = {
   head: string;
   tip: string;
@@ -97,7 +100,7 @@ export type Check = {
   size: { files: number; additions: number; deletions: number } | null;
 };
 
-export const reviewRef = (id: number) => `refs/reviews/${id}`;
+export const reviewRef = pulls.reviewRef;
 
 /**
  * One per repository (idFromName(repo)): refs, the attributed ref log, accepted packs, reviews,
@@ -220,6 +223,30 @@ export class Repo extends DurableObject<Env> {
       }
     }
     this.sql.exec("CREATE INDEX IF NOT EXISTS ref_log_new ON ref_log(new)");
+    migrateCollab(ctx.storage);
+  }
+
+  /** What the issue and pull request stores (issues/, pulls/) need from the DO. */
+  private get db(): pulls.PullDb {
+    return {
+      sql: this.sql,
+      emit: (a, type, data, at) => this.emit(a, type, data, at),
+      cur: (ref) => this.cur(ref),
+      apply: (a, u, reason, now) => this.apply(a, u, reason, now),
+    };
+  }
+
+  /** Run a store change in one transaction (with its events), then flush to the index. */
+  private async tx<T>(fn: (db: pulls.PullDb, now: number) => T): Promise<Result<T>> {
+    let out: Result<T>;
+    try {
+      out = { ok: this.ctx.storage.transactionSync(() => fn(this.db, Date.now())) };
+    } catch (e) {
+      if (!(e instanceof StoreError)) throw e;
+      return { error: e.message, status: e.status };
+    }
+    await this.flush();
+    return out;
   }
 
   // ---- events ----
@@ -248,6 +275,7 @@ export class Repo extends DurableObject<Env> {
         sent,
       )
       .toArray();
+    pulls.refreshWaiting(this.sql);
     const dirty = this.sql.exec<{ id: number; dirty: number }>("SELECT id, dirty FROM reviews WHERE dirty > 0 ORDER BY id LIMIT 100").toArray();
     const reviews = dirty.map((d) => this.indexed(d.id)!);
     try {
@@ -276,7 +304,8 @@ export class Repo extends DurableObject<Env> {
     const verdicts = this.sql
       .exec<{ by: string; byKind: string; verdict: "approve" | "reject"; revision: number; at: number }>(
         `SELECT by, by_kind AS byKind, verdict, revision, at FROM verdicts v WHERE review = ? AND revision = ?
-         AND id = (SELECT MAX(id) FROM verdicts w WHERE w.review = v.review AND w.by = v.by AND w.revision = v.revision) ORDER BY id`,
+         AND id = (SELECT MAX(id) FROM verdicts w WHERE w.review = v.review AND w.by = v.by AND w.revision = v.revision
+           AND w.verdict IN ('approve', 'reject')) ORDER BY id`,
         id,
         r.revision,
       )
@@ -392,7 +421,12 @@ export class Repo extends DurableObject<Env> {
   // ---- refs and packs ----
 
   state(): { refs: RefRow[]; head: string | null; packs: string[] } {
-    const refs = this.sql.exec<RefRow>("SELECT name, oid, peeled FROM refs ORDER BY name").toArray();
+    // refs/pull/<n>/head is every pull request's head, as on GitHub; derived, never stored.
+    const refs = this.sql
+      .exec<RefRow>(
+        `SELECT name, oid, peeled FROM refs UNION ALL SELECT 'refs/pull/' || id || '/head', head, NULL FROM reviews ORDER BY name`,
+      )
+      .toArray();
     const names = new Set(refs.map((r) => r.name));
     const head =
       ["refs/heads/main", "refs/heads/master"].find((n) => names.has(n)) ??
@@ -467,6 +501,8 @@ export class Repo extends DurableObject<Env> {
     this.emit(a, "ref.updated", { ref: u.ref, old: u.old, new: u.new, reason }, now);
     // Their mergeability was computed against the old tip.
     this.sql.exec("UPDATE reviews SET dirty = dirty + 1 WHERE target = ? AND state != 'merged'", u.ref);
+    // Pull requests opened from this branch follow it.
+    pulls.trackBranch(this.db, a, u.ref, u.new, now);
   }
 
   /**
@@ -553,85 +589,36 @@ export class Repo extends DurableObject<Env> {
     return out;
   }
 
-  // ---- reviews ----
+  // ---- reviews: the pull requests refs/for pushes open (pulls/store.ts) ----
 
   private review(id: number): ReviewRow | null {
-    return this.sql.exec<ReviewRow>(`SELECT ${REVIEW_COLS} FROM reviews WHERE id = ?`, id).toArray()[0] ?? null;
+    return pulls.review(this.sql, id);
   }
 
   /**
-   * A push to `refs/for/<branch>` or `POST …/reviews`: update the author's unmerged review for
+   * A push to `refs/for/<branch>` or `POST …/reviews`: update the author's live review for
    * (target, topic), or open one. Stores the head under `refs/reviews/<id>`.
    */
   async propose(
     a: Actor,
     p: { target: string; topic: string; head: string; title: string; description: string | null; reason: "push" | "api" },
   ): Promise<{ review: ReviewRow; created: boolean }> {
-    const out = this.ctx.storage.transactionSync(() => {
-      const now = Date.now();
-      const base = this.cur(p.target);
-      const baseOrNull = base === ZERO_ID ? null : base;
-      const existing =
-        p.reason === "push"
-          ? this.sql
-              .exec<{ id: number }>(
-                "SELECT id FROM reviews WHERE author = ? AND target = ? AND topic = ? AND state != 'merged' ORDER BY id DESC LIMIT 1",
-                a.name,
-                p.target,
-                p.topic,
-              )
-              .toArray()[0]
-          : undefined;
-      if (existing) {
-        const r = this.review(existing.id)!;
-        const ref = reviewRef(r.id);
-        if (r.head !== p.head) {
-          const revision = r.revision + 1;
-          this.sql.exec(
-            "UPDATE reviews SET head = ?, base = ?, revision = ?, state = 'open', updated_at = ?, description = COALESCE(?, description), dirty = dirty + 1 WHERE id = ?",
-            p.head,
-            baseOrNull,
-            revision,
-            now,
-            p.description,
-            r.id,
-          );
-          this.sql.exec("INSERT INTO revisions VALUES (?, ?, ?, ?, ?, ?)", r.id, revision, p.head, baseOrNull, a.name, now);
-          this.apply(a, { ref, old: this.cur(ref), new: p.head }, "review", now);
-          this.emit(a, "review.updated", { review: r.id, head: p.head, revision, target: r.target }, now);
-        }
-        return { review: this.review(r.id)!, created: false };
-      }
-      this.sql.exec(
-        "INSERT INTO reviews (title, description, target, topic, author, author_kind, state, head, base, revision, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 'open', ?, ?, 1, ?, ?)",
-        p.title,
-        p.description ?? "",
-        p.target,
-        p.topic,
-        a.name,
-        a.kind,
-        p.head,
-        baseOrNull,
-        now,
-        now,
-      );
-      const id = this.sql.exec<{ id: number }>("SELECT last_insert_rowid() AS id").one().id;
-      this.sql.exec("INSERT INTO revisions VALUES (?, 1, ?, ?, ?, ?)", id, p.head, baseOrNull, a.name, now);
-      const ref = reviewRef(id);
-      this.apply(a, { ref, old: this.cur(ref), new: p.head }, "review", now);
-      this.emit(a, "review.opened", { review: id, title: p.title, target: p.target, head: p.head }, now);
-      return { review: this.review(id)!, created: true };
-    });
-    await this.flush();
-    return out;
+    const out = await this.tx((db, now) =>
+      pulls.propose(db, a, { title: p.title, body: p.description, target: p.target, topic: p.topic, head: p.head, reason: p.reason }, now),
+    );
+    if ("error" in out) throw new Error(out.error);
+    return { review: this.review(out.ok.id)!, created: out.ok.created };
   }
 
   listReviews(states: string[] | null, limit: number, before: number | null): ReviewRow[] {
-    const q = `SELECT ${REVIEW_COLS} FROM reviews WHERE id < ? ${states ? "AND state IN (SELECT value FROM json_each(?))" : ""} ORDER BY id DESC LIMIT ?`;
+    const q = `SELECT ${pulls.REVIEW_COLS} FROM ${pulls.REVIEW_FROM} WHERE r.id < ? ${states ? "AND r.state IN (SELECT value FROM json_each(?))" : ""} ORDER BY r.id DESC LIMIT ?`;
     const args: (string | number)[] = [before ?? Number.MAX_SAFE_INTEGER];
     if (states) args.push(JSON.stringify(states));
     args.push(limit);
-    return this.sql.exec<ReviewRow>(q, ...args).toArray();
+    return this.sql
+      .exec<Omit<ReviewRow, "waitingOn"> & { waitingOn: string | null }>(q, ...args)
+      .toArray()
+      .map((r) => pulls.parseRow<ReviewRow>(r));
   }
 
   getReview(id: number) {
@@ -646,106 +633,187 @@ export class Repo extends DurableObject<Env> {
         .exec("SELECT id, author, author_kind AS authorKind, body, path, line, revision, at FROM comments WHERE review = ? ORDER BY id", id)
         .toArray(),
       verdicts: this.sql
-        .exec("SELECT by, by_kind AS byKind, verdict, body, revision, at FROM verdicts WHERE review = ? ORDER BY id", id)
+        .exec("SELECT by, by_kind AS byKind, verdict, body, revision, at FROM verdicts WHERE review = ? AND verdict IN ('approve', 'reject') ORDER BY id", id)
         .toArray(),
     };
   }
 
-  async patchReview(id: number, title: string | null, description: string | null): Promise<ReviewRow | null> {
-    this.sql.exec(
-      "UPDATE reviews SET title = COALESCE(?, title), description = COALESCE(?, description), updated_at = ?, dirty = dirty + 1 WHERE id = ?",
-      title,
-      description,
-      Date.now(),
-      id,
-    );
-    await this.flush();
+  async patchReview(a: Actor, id: number, title: string | null, description: string | null): Promise<ReviewRow | null> {
+    await this.tx((db, now) => issues.updateIssue(db, a, id, { title: title ?? undefined, body: description ?? undefined }, now));
     return this.review(id);
   }
 
   async comment(a: Actor, id: number, c: { body: string; path: string | null; line: number | null; revision: number | null }) {
-    const out = this.ctx.storage.transactionSync(() => {
-      const r = this.review(id);
+    const out = await this.tx((db, now) => {
+      const r = pulls.pullRow(db.sql, id);
       if (!r) return null;
-      const now = Date.now();
-      const revision = c.revision ?? r.revision;
-      this.sql.exec(
-        "INSERT INTO comments (review, author, author_kind, body, path, line, revision, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-        id,
-        a.name,
-        a.kind,
-        c.body,
-        c.path,
-        c.line,
-        revision,
-        now,
-      );
-      const cid = this.sql.exec<{ id: number }>("SELECT last_insert_rowid() AS id").one().id;
-      this.sql.exec("UPDATE reviews SET updated_at = ?, dirty = dirty + 1 WHERE id = ?", now, id);
-      this.emit(a, "review.commented", { review: id, comment: cid, body: c.body, path: c.path, line: c.line }, now);
-      return { id: cid, author: a.name, authorKind: a.kind, body: c.body, path: c.path, line: c.line, revision, at: now };
+      if (c.path === null) return issues.addComment(db, a, id, c.body, now);
+      const head = c.revision === null ? r.head : db.sql.exec<{ head: string }>("SELECT head FROM revisions WHERE review = ? AND revision = ?", id, c.revision).toArray()[0]?.head;
+      if (!head) return null;
+      const line = { body: c.body, path: c.path, line: c.line, side: "RIGHT" as const, startLine: null, startSide: null, inReplyTo: null, commitId: head };
+      return pulls.lineComment(db, a, r, line, null, now);
     });
-    await this.flush();
-    return out;
+    if ("error" in out || out.ok === null) return null;
+    return this.sql
+      .exec("SELECT id, author, author_kind AS authorKind, body, path, line, revision, at FROM comments WHERE id = ?", out.ok)
+      .one();
   }
 
   async verdict(a: Actor, id: number, verdict: "approve" | "reject", body: string) {
-    const out = this.ctx.storage.transactionSync(() => {
-      const r = this.review(id);
-      if (!r) return { error: "not found" as const };
-      if (r.state === "merged") return { error: "merged" as const };
-      const now = Date.now();
-      this.sql.exec(
-        "INSERT INTO verdicts (review, by, by_kind, verdict, body, revision, at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-        id,
-        a.name,
-        a.kind,
-        verdict,
-        body,
-        r.revision,
-        now,
-      );
-      this.sql.exec("UPDATE reviews SET state = ?, updated_at = ?, dirty = dirty + 1 WHERE id = ?", verdict === "approve" ? "approved" : "rejected", now, id);
-      this.emit(a, "review.verdict", { review: id, verdict, body, revision: r.revision }, now);
-      return {
-        verdict: { by: a.name, byKind: a.kind, verdict, body, revision: r.revision, at: now },
-        review: this.review(id)!,
-      };
-    });
-    await this.flush();
-    return out;
+    const out = await this.tx((db, now) =>
+      pulls.submitReview(db, a, id, { event: verdict === "approve" ? "APPROVE" : "REQUEST_CHANGES", body, commitId: null, comments: [] }, now),
+    );
+    if ("error" in out) return { error: out.status === 404 ? ("not found" as const) : ("merged" as const) };
+    const v = this.sql.exec<{ by: string; byKind: Kind; verdict: "approve" | "reject"; body: string; revision: number; at: number }>(
+      "SELECT by, by_kind AS byKind, verdict, body, revision, at FROM verdicts WHERE id = ?",
+      out.ok,
+    ).one();
+    return { verdict: v, review: this.review(id)! };
   }
 
   /** Did `name` approve the review's current revision (as its latest verdict on it)? */
   approvedBy(id: number, name: string): boolean {
-    const r = this.review(id);
-    if (!r) return false;
-    const v = this.sql
-      .exec<{ verdict: string }>("SELECT verdict FROM verdicts WHERE review = ? AND by = ? AND revision = ? ORDER BY id DESC LIMIT 1", id, name, r.revision)
-      .toArray()[0];
-    return v?.verdict === "approve";
+    return pulls.approvedBy(this.sql, id, name);
   }
 
   /**
-   * Move the target from `old` to `merged` (CAS), attributed to the approver, and mark the
+   * Move the target from `old` to `merged` (CAS), attributed to the merger, and mark the
    * review merged. Fails if the review changed (`head` no longer current) or the target moved.
+   * `requireApproval` (the reviews rule; default): state approved at this head.
    */
   async merge(
     a: Actor,
     id: number,
-    m: { head: string; old: string; merged: string; method: MergeMethod },
-  ): Promise<{ error: "stale" | "not approved" | null; review: ReviewRow | null }> {
-    const out = this.ctx.storage.transactionSync(() => {
-      const r = this.review(id);
-      if (!r || r.state !== "approved" || r.head !== m.head) return { error: "not approved" as const, review: r };
-      if (this.cur(r.target) !== m.old) return { error: "stale" as const, review: r };
-      const now = Date.now();
-      if (m.merged !== m.old) this.apply(a, { ref: r.target, old: m.old, new: m.merged }, "merge", now);
-      this.sql.exec("UPDATE reviews SET state = 'merged', merged_oid = ?, merged_by = ?, updated_at = ?, dirty = dirty + 1 WHERE id = ?", m.merged, a.name, now, id);
-      this.emit(a, "review.merged", { review: id, mergedOid: m.merged, method: m.method, target: r.target }, now);
-      return { error: null, review: this.review(id) };
-    });
-    await this.flush();
-    return out;
+    m: { head: string; old: string; merged: string; method: pulls.MergeMethod; requireApproval?: boolean },
+  ): Promise<{ error: "stale" | "not approved" | "changed" | null; review: ReviewRow | null }> {
+    const out = await this.tx((db, now) => pulls.mergePull(db, a, id, { ...m, requireApproval: m.requireApproval ?? true }, now));
+    if ("error" in out) return { error: "not approved", review: this.review(id) };
+    return out.ok;
+  }
+
+  // ---- issues and pull requests (issues/, pulls/): reads for the API, and one write entry ----
+
+  issue(n: number) {
+    return issues.getIssue(this.sql, n);
+  }
+  issues(q: issues.IssueQuery) {
+    return issues.listIssues(this.sql, q);
+  }
+  issueComments(n: number | null, since: number | null, page: number, perPage: number) {
+    return issues.issueComments(this.sql, n, since, page, perPage);
+  }
+  commentById(id: number) {
+    return issues.commentById(this.sql, id);
+  }
+  reactionsOf(subject: "issue" | "comment", id: number, content: string | null, page: number, perPage: number) {
+    return issues.reactions(this.sql, subject, id, content, page, perPage);
+  }
+  labels(page: number, perPage: number) {
+    return issues.labels(this.sql, page, perPage);
+  }
+  label(name: string) {
+    return issues.label(this.sql, name);
+  }
+  milestones(state: string, sort: string, direction: string, page: number, perPage: number) {
+    return issues.milestones(this.sql, state, sort, direction, page, perPage);
+  }
+  milestone(n: number) {
+    return issues.milestone(this.sql, n);
+  }
+  issueEvents(n: number, page: number, perPage: number) {
+    return issues.issueEvents(this.sql, n, page, perPage);
+  }
+  pull(n: number) {
+    return pulls.getPull(this.sql, n);
+  }
+  pulls(q: pulls.PullQuery) {
+    return pulls.listPulls(this.sql, q, (rows) => issues.issueData(this.sql, rows.map((r) => issues.issueRow(this.sql, r.number)!)));
+  }
+  requestedReviewers(n: number) {
+    return pulls.requestedReviewers(this.sql, n);
+  }
+  pullReviews(n: number, page: number, perPage: number) {
+    return pulls.verdicts(this.sql, n, page, perPage);
+  }
+  pullReview(n: number, id: number) {
+    return pulls.verdictById(this.sql, n, id);
+  }
+  reviewComments(n: number | null, review: number | null, page: number, perPage: number) {
+    return pulls.reviewComments(this.sql, n, review, page, perPage);
+  }
+
+  /** Every issue and pull request change: one transaction, its events in it. */
+  async collab(a: Actor, op: CollabOp): Promise<Result<unknown>> {
+    return this.tx((db, now) => collabOp(db, a, op, now));
+  }
+}
+
+export type CollabOp =
+  | { op: "createIssue"; title: string; body: string; labels: string[] | null; assignees: issues.Who[] | null; milestone: number | null }
+  | { op: "updateIssue"; n: number; patch: issues.IssuePatch }
+  | { op: "labels"; n: number; names: string[]; mode: "add" | "set" | "remove" }
+  | { op: "assignees"; n: number; who: issues.Who[]; mode: "add" | "set" | "remove" }
+  | { op: "lock"; n: number; locked: boolean; reason: string | null }
+  | { op: "comment"; n: number; body: string }
+  | { op: "editComment"; id: number; body: string }
+  | { op: "deleteComment"; id: number }
+  | { op: "react"; subject: "issue" | "comment"; id: number; content: issues.Reaction }
+  | { op: "unreact"; subject: "issue" | "comment"; id: number; reaction: number; admin: boolean }
+  | { op: "saveLabel"; old: string | null; name?: string; color?: string; description?: string | null }
+  | { op: "deleteLabel"; name: string }
+  | { op: "saveMilestone"; n: number | null; title?: string; description?: string | null; state?: "open" | "closed"; dueOn?: number | null }
+  | { op: "deleteMilestone"; n: number }
+  | { op: "openPull"; pull: pulls.Open }
+  | { op: "updatePull"; n: number; patch: issues.IssuePatch; base: string | null }
+  | { op: "review"; n: number; event: pulls.ReviewEvent; body: string; commitId: string | null; comments: pulls.LineComment[] }
+  | { op: "editReview"; n: number; id: number; body: string }
+  | { op: "dismissReview"; n: number; id: number; message: string }
+  | { op: "lineComment"; n: number; comment: pulls.LineComment }
+  | { op: "reviewers"; n: number; who: { login: string; kind: Kind }[]; remove: boolean };
+
+function collabOp(db: pulls.PullDb, a: Actor, o: CollabOp, now: number): unknown {
+  switch (o.op) {
+    case "createIssue":
+      return issues.createIssue(db, a, o, now);
+    case "updateIssue":
+      return issues.updateIssue(db, a, o.n, o.patch, now);
+    case "labels":
+      return issues.labelIssue(db, a, o.n, o.names, o.mode, now);
+    case "assignees":
+      return issues.assignIssue(db, a, o.n, o.who, o.mode, now);
+    case "lock":
+      return issues.setLock(db, a, o.n, o.locked, o.reason, now);
+    case "comment":
+      return issues.addComment(db, a, o.n, o.body, now);
+    case "editComment":
+      return issues.editComment(db, a, o.id, o.body, now);
+    case "deleteComment":
+      return issues.deleteComment(db, a, o.id, now);
+    case "react":
+      return issues.react(db, a, o.subject, o.id, o.content, now);
+    case "unreact":
+      return issues.unreact(db, a, o.subject, o.id, o.reaction, o.admin, now);
+    case "saveLabel":
+      return issues.saveLabel(db, a, o.old, o, now);
+    case "deleteLabel":
+      return issues.deleteLabel(db, a, o.name, now);
+    case "saveMilestone":
+      return issues.saveMilestone(db, a, o.n, o, now);
+    case "deleteMilestone":
+      return issues.deleteMilestone(db, a, o.n, now);
+    case "openPull":
+      return pulls.openPull(db, a, o.pull, now);
+    case "updatePull":
+      return pulls.updatePull(db, a, o.n, o.patch, o.base, now);
+    case "review":
+      return pulls.submitReview(db, a, o.n, o, now);
+    case "editReview":
+      return pulls.editReview(db, a, o.n, o.id, o.body, now);
+    case "dismissReview":
+      return pulls.dismissReview(db, a, o.n, o.id, o.message, now);
+    case "lineComment":
+      return pulls.addLineComment(db, a, o.n, o.comment, now);
+    case "reviewers":
+      return pulls.requestReviewers(db, a, o.n, o.who, o.remove, now);
   }
 }
