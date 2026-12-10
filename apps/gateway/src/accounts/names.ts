@@ -15,6 +15,8 @@ export const RESERVED = new Set(
     "user users organizations dashboard about features marketplace sponsors topics trending collections",
     "codespaces copilot join sessions session password_reset site security contact pricing enterprise apps",
     "account stars watching gist gists raw releases",
+    // Identities the host acts as itself, so no account can pass for them: CI's job-token bot (ci JOB_ACTOR).
+    "github-actions",
   ]
     .join(" ")
     .split(" "),
