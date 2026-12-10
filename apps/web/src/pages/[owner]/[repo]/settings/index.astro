@@ -2,7 +2,8 @@
 // Repository settings, general: read-only facts (what the API says), and GitHub's Danger zone:
 // "Delete this repository" behind the Confirm pattern (?confirm=delete), where the viewer types
 // owner/name. Shown only to who may change settings; the Danger zone only to who may administer
-// it (lib/can.ts). Acceptance repositories can't be deleted (the API answers 422).
+// it (lib/can.ts). Acceptance repositories can't be deleted (the API answers 422). The Danger zone
+// also changes visibility (?confirm=visibility; PATCH), except for acceptance's, which stay private.
 import Box from "../../../../components/Box.astro";
 import Button from "../../../../components/Button.astro";
 import Confirm from "../../../../components/Confirm.astro";
@@ -15,6 +16,7 @@ import { ApiError } from "../../../../lib/api";
 import { viewerCan } from "../../../../lib/can";
 import { cloneUrl, reposPath, repoSettingsPath, repoParam } from "../../../../lib/format";
 import { flash, load } from "../../../../lib/page";
+import { setVisibility } from "../../../../lib/access";
 
 const name = repoParam(Astro.params);
 const { api } = Astro.locals;
@@ -25,9 +27,20 @@ const here = repoSettingsPath(name);
 const fullName = repo.full_name ?? `acceptance/${repo.name}`;
 const canDelete = viewerCan(repo, "administration:write");
 const deletable = (repo.owner ?? "acceptance") !== "acceptance";
+const visibility = (repo as { visibility?: string }).visibility === "public" ? "public" : "private";
+const other = visibility === "public" ? "private" : "public";
 
 if (Astro.request.method === "POST" && canDelete) {
   const form = await Astro.request.formData();
+  if (form.get("action") === "visibility" && deletable) {
+    try {
+      await setVisibility(api, name, other);
+      return Astro.redirect(`${here}?${new URLSearchParams({ done: `${fullName} is now ${other}.` })}#danger`, 303);
+    } catch (e) {
+      if (!(e instanceof ApiError) || e.status >= 500) throw e;
+      return Astro.redirect(`${here}?${new URLSearchParams({ failed: `That didn't work: ${e.message}.` })}#danger`, 303);
+    }
+  }
   if (form.get("action") === "delete") {
     if (String(form.get("verify") ?? "").trim() !== fullName) {
       return Astro.redirect(`${here}?${new URLSearchParams({ confirm: "delete", failed: `Type ${fullName} exactly to confirm. Nothing was deleted.` })}#danger`, 303);
@@ -50,10 +63,9 @@ if (Astro.request.method === "POST" && canDelete) {
 const confirm = Astro.url.searchParams.get("confirm");
 const note = flash(Astro.url);
 const url = cloneUrl(repo.url, Astro.url.origin);
-const visibility = (repo as { visibility?: string }).visibility ?? "private";
 ---
 <SettingsLayout title="General" repo={{ name, detail: repo }} current="general">
-  <PageHeader title="General" description="The repository itself. Read-only here for now: change settings through the API (docs/API.md)." />
+  <PageHeader title="General" description="The repository itself. Administrators change its visibility in the Danger zone." />
   {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus={confirm !== "delete"} class="settings-flash">{note.text}</Flash>}
   <div class="stack-lg">
     <div class="box box-body">
@@ -70,6 +82,15 @@ const visibility = (repo as { visibility?: string }).visibility ?? "private";
         <h2 id="danger-h">Danger zone</h2>
         <Box flush danger>
           <ul class="box-rows">
+            {deletable && (
+              <li class="box-row">
+                <span class="box-row-main">
+                  <strong>Change repository visibility</strong>
+                  <span class="muted small danger-desc">This repository is {visibility}.</span>
+                </span>
+                {confirm !== "visibility" && <span class="box-row-side"><Button variant="outline-danger" href={`${here}?confirm=visibility#danger`}>Change visibility…</Button></span>}
+              </li>
+            )}
             <li class="box-row">
               <span class="box-row-main">
                 <strong>Delete this repository</strong>
@@ -82,6 +103,13 @@ const visibility = (repo as { visibility?: string }).visibility ?? "private";
               )}
             </li>
           </ul>
+          {deletable && confirm === "visibility" && (
+            <div class="box-body danger-confirm">
+              <Confirm id="visibility" title={`Make ${fullName} ${other}?`} action={here} value="visibility" confirm={`Make it ${other}`} cancel={`${here}#danger`}>
+                {other === "public" ? "Anyone signed in will be able to see and clone it, its history included. Only those with access can push." : "Only the people, agents and teams with access will see it. Anyone else loses it at once."}
+              </Confirm>
+            </div>
+          )}
           {deletable && confirm === "delete" && (
             <div class="box-body danger-confirm">
               <Confirm id="delete" title={`Delete ${fullName}?`} action={here} value="delete" confirm="Delete this repository" cancel={`${here}#danger`}>
