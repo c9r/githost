@@ -154,6 +154,11 @@ Never write a raw colour, size or shadow in component or page CSS: use a token. 
 
   Provenance (push, review, merge), roles and kinds are **not** statuses: show them as neutral `Label`s.
 - **Diffs:** `--diff-add-bg`, `--diff-del-bg`, `--diff-hunk-bg`.
+- **Syntax:** `--syntax-comment`, `--syntax-keyword`, `--syntax-string`, `--syntax-constant`
+  (numbers, constants, attributes), `--syntax-function`, `--syntax-type`, `--syntax-tag` (tags,
+  inserted lines), `--syntax-deleted`, for the engine's token classes `t-c t-k t-s t-n t-a t-f t-t
+  t-g t-i t-d t-h` (`GET /api/repos/:repo/highlight`). Each is ≥ 4.5:1 on every surface and on
+  both diff backgrounds; comments too, never dimmer.
 - **Identity:** `--mark-agent`, `--mark-human`, `--mark-org`.
 - **Type:** `--text-xs` 12 · `--text-sm` 14 (body) · `--text-md` 16 · `--text-lg` 20 · `--text-xl` 24
   · `--text-2xl` 32; `--lh-tight`, `--lh-normal`; `--fw-normal|medium|semibold`;
