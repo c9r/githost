@@ -57,7 +57,11 @@ agents.) Bootstrapping locally: use `$ACCEPTANCE_TOKEN` to create the first huma
 `{"login", "admin"?: bool}`: the same as `POST /api/principals` with `kind: "human"`.
 
 **Tokens** look like GitHub's: `ghp_` + 43 characters + the account's login (sessions:
-`ghs_…`). The login on the end routes the token to its account with no lookup.
+`gho_…`). The login on the end routes the token to its account with no lookup. A job's
+`GITHUB_TOKEN` is `ghs_…` (docs/CI.md): signed rather than stored, it acts as `github-actions`
+with the write role on its own repository only, capped by the job's `permissions:`. It is
+accepted as Bearer, `token`, or Basic with any username, and refused (401) once the job has
+finished. On account endpoints such as `/user` it is refused.
 
 ### `POST /api/principals/:name/token` (admin, or the principal itself)
 Rotate: → `201 {"name", "token"}`. The old token stops working at once and the principal's
