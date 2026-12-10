@@ -9,6 +9,7 @@
 //   POST /internal/ci/logs/<owner>/<name>/<jobId>/<seq>   (≤ 1 MiB)          Repo 1 + R2 put 1
 //   PUT  /internal/ci/logs/<owner>/<name>/<jobId>         (≤ 64 MiB)         Repo 2 + R2 put 1
 //   /internal/ci/artifacts/..., /internal/ci/summaries/...                   artifacts.ts (≤ 3)
+//   /internal/ci/caches/...                                                  cache.ts (≤ 3)
 //   POST /internal/ci/concurrency/<owner>/<name>/(runs|jobs)/<id>            concurrency.ts (≤ 2)
 //   (registering a run with `concurrency` may add 1: the runner's /cancel for the run it replaces)
 
@@ -17,6 +18,7 @@ import { infoRefs, uploadPack, wantsV2 } from "../git";
 import { parseRepo, repoRef } from "../accounts/names";
 import { JOB_PERMISSIONS } from "../auth/jobtoken";
 import { artifactInternal } from "./artifacts";
+import { cacheInternal } from "./cache";
 import { concurrencyInternal, notifyCancels, parseGroup } from "./concurrency";
 import { liveKey, logKey, repoDoName, splitRepo, fullName } from "./names";
 import { type CiError, isErr, MAX_JOBS, MAX_STEPS, RUN_CONCLUSIONS } from "./store";
@@ -86,6 +88,7 @@ export async function ciInternal(req: Request, env: Env, url: URL): Promise<Resp
   const path = url.pathname;
   const m = req.method;
   if (/^\/internal\/ci\/(artifacts|summaries)\//.test(path)) return artifactInternal(req, env, url);
+  if (path.startsWith("/internal/ci/caches/")) return cacheInternal(req, env, url);
   if (path.startsWith("/internal/ci/concurrency/")) return concurrencyInternal(req, env, url);
 
   const g = /^\/internal\/ci\/git\/([^/]+)\/([^/]+?)(?:\.git)?\/(info\/refs|git-upload-pack)$/.exec(path);
