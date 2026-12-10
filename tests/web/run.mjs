@@ -1074,7 +1074,7 @@ try {
     const v = await audit("/new", r.html);
     expect(v.length === 0, `/new: ${v.join("\n    ")}`);
     const made = await b.post("/new", { owner: "ada", name: "e2e-new", visibility: "private" });
-    expect(made.status === 303 && made.location === "/ada/e2e-new", `create: ${made.status} ${made.location}`);
+    expect(made.status === 303 && made.location === "/ada/e2e-new", `create: ${made.status} ${made.location ?? /Not yet\.[\s\S]{0,300}/.exec(made.html.replace(/<[^>]+>/g, " "))?.[0]}`);
     expect((await b.get("/ada/e2e-new")).status === 200, "the new repository's page doesn't open");
     const again = await b.post("/new", { owner: "ada", name: "e2e-new", visibility: "public" });
     expect(again.status === 200 && again.html.includes("can't be created") && again.html.includes('value="e2e-new"'), `taken name: ${again.status} ${again.location ?? ""}`);
