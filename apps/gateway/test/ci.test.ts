@@ -230,8 +230,8 @@ describe("fork pull requests and failure notifications", () => {
 
   it("a pull request from a fork gets no secrets; one from the same repository does", async () => {
     const pr = { number: 3, baseRef: "main", baseSha: SHA, headRef: "feature", action: "opened" };
-    // MEMBER: an author who can write here (no approval needed; approval has its own tests).
-    const forked = await dispatchAndRegister(fresh(), { pr: { ...pr, fork: true, association: "MEMBER" } }, "refs/pull/3/head", "pull_request");
+    // No access tables here, so the author can't write and the run waits: secrets stay empty either way.
+    const forked = await dispatchAndRegister(fresh(), { pr: { ...pr, fork: true } }, "refs/pull/3/head", "pull_request");
     expect(forked.secrets).toEqual({});
     const same = await dispatchAndRegister(fresh(), { pr }, "refs/pull/3/head", "pull_request");
     expect(same.secrets).toEqual({ TOKEN: "s3cret" });
@@ -245,10 +245,14 @@ describe("fork pull requests and failure notifications", () => {
       await runInDurableObject(stub, (_: Repo, state) => {
         state.storage.sql.exec("CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT)");
         state.storage.sql.exec("INSERT OR REPLACE INTO meta VALUES ('key', 'r42')");
+        // bob writes here, so his fork's run doesn't wait for approval (that has its own tests).
+        state.storage.sql.exec(ACCESS_SCHEMA);
+        state.storage.sql.exec("INSERT INTO access_meta (id, owner, owner_type, name, created_at) VALUES (42, 'acceptance', 'Organization', 'x', 0)");
+        setCollaborator(state.storage.sql, { login: "bob", type: "User", role: "write", refs: null });
       });
       await stub.ci("putSecret", { repo: "acceptance/x", name: "TOKEN", value: "s3cret" });
       const dispatchId = await runInDurableObject(stub, (_: Repo, state) =>
-        new CiStore(state.storage, env, "acceptance/x").newDispatch({ repo: "acceptance/x", sha: SHA, ref: "refs/pull/4/head", actor: "bob", event: "pull_request", pr: fork ? { ...pr, fork, association: "MEMBER" } : pr } as never).dispatchId,
+        new CiStore(state.storage, env, "acceptance/x").newDispatch({ repo: "acceptance/x", sha: SHA, ref: "refs/pull/4/head", actor: "bob", event: "pull_request", pr: fork ? { ...pr, fork, author: "bob" } : pr } as never).dispatchId,
       );
       const reg = (await stub.ci("register", {
         repo: "acceptance/x", dispatchId, workflowPath: ".github/workflows/ci.yml", workflowName: "CI", sha: SHA, ref: "refs/pull/4/head", event: "pull_request", actor: "bob",
@@ -308,27 +312,24 @@ describe("approval for runs from forks", () => {
   }
   const held = (r: Reg) => r.cancelled && r.approval === "required" && Object.keys(r.jobIds).length === 0;
 
-  it("who waits: outside authors and first-timers do; owners, members and collaborators whose grant holds don't", async () => {
-    expect(held((await forkRun(fresh(), { ...PR, association: "NONE" })).reg)).toBe(true);
-    expect(held((await forkRun(fresh(), { ...PR, association: "CONTRIBUTOR" })).reg)).toBe(true);
-    expect(held((await forkRun(fresh(), { ...PR, association: "FIRST_TIME_CONTRIBUTOR" })).reg)).toBe(true);
-    expect(held((await forkRun(fresh(), { ...PR, association: "MEMBER" })).reg)).toBe(false);
-    expect(held((await forkRun(fresh(), { ...PR, association: "OWNER" })).reg)).toBe(false);
-    // COLLABORATOR is checked against the grants still holding here.
-    expect(held((await forkRun(fresh(), { ...PR, association: "COLLABORATOR" }, [["mallory", "write"]])).reg)).toBe(false);
-    expect(held((await forkRun(fresh(), { ...PR, association: "COLLABORATOR" }, [["mallory", "read"]])).reg)).toBe(true);
-    expect(held((await forkRun(fresh(), { ...PR, association: "COLLABORATOR" })).reg)).toBe(true);
-    // Without collab's field, the DO's own grants decide.
-    expect(held((await forkRun(fresh(), PR, [["mallory", "maintain"]])).reg)).toBe(false);
+  it("who waits, decided live from this repository's grants: readers and outsiders do; the owner and direct writers don't", async () => {
+    expect(held((await forkRun(fresh(), PR)).reg)).toBe(true);
+    expect(held((await forkRun(fresh(), PR, [["mallory", "read"]])).reg)).toBe(true);
     expect(held((await forkRun(fresh(), PR, [["mallory", "triage"]])).reg)).toBe(true);
+    expect(held((await forkRun(fresh(), PR, [["mallory", "write"]])).reg)).toBe(false);
+    expect(held((await forkRun(fresh(), PR, [["Mallory", "maintain"]])).reg)).toBe(false);
+    expect(held((await forkRun(fresh(), PR, [["mallory", "admin"]])).reg)).toBe(false);
     expect(held((await forkRun(fresh(), { ...PR, author: "acceptance" })).reg)).toBe(false);
+    // author_association (collab: as of the PR's opening, display-only) doesn't decide.
+    expect(held((await forkRun(fresh(), { ...PR, association: "COLLABORATOR" })).reg)).toBe(true);
+    expect(held((await forkRun(fresh(), { ...PR, association: "NONE" }, [["mallory", "write"]])).reg)).toBe(false);
     // A pull request from the same repository never waits.
-    expect(held((await forkRun(fresh(), { ...PR, fork: undefined, association: "NONE" })).reg)).toBe(false);
+    expect(held((await forkRun(fresh(), { ...PR, fork: undefined })).reg)).toBe(false);
   });
 
   it("a held run starts nothing until a writer approves it; then it runs in the same attempt, approval on record", async () => {
     const stub = fresh();
-    const { reg, again } = await forkRun(stub, { ...PR, association: "NONE" });
+    const { reg, again } = await forkRun(stub, PR);
     expect(held(reg)).toBe(true);
     expect(reg.secrets).toEqual({});
     expect(held(await again())).toBe(true);
