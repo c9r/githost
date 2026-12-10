@@ -24,6 +24,7 @@ mod search_query;
 #[cfg(test)]
 mod search_bench;
 mod store;
+mod tags;
 
 use gix::ObjectId;
 use gix::objs::{Exists, Find, FindExt, Kind};
@@ -190,7 +191,7 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
             Ok(v) => respond_json(req, 200, &v),
             Err(e) => respond_json(req, 500, &serde_json::json!({"error": e.to_string()})),
         },
-        "log" | "commits" | "tree" | "blob" | "diff" | "merge" => match api::handle(cfg, &repo, &action, &body) {
+        "log" | "commits" | "tree" | "blob" | "diff" | "merge" | "tags" => match api::handle(cfg, &repo, &action, &body) {
             api::Out::Json(status, v) => respond_json(req, status, &v),
             api::Out::Bytes(data, oid) => {
                 let h = tiny_http::Header::from_bytes("x-githost-oid", oid).unwrap();

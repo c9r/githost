@@ -47,11 +47,11 @@ async function git(cwd, ...args) {
   return r.stdout.trim();
 }
 
-async function call(method, path, { auth = `Bearer ${TOKEN}`, body, headers = {} } = {}) {
+async function call(method, path, { auth = `Bearer ${TOKEN}`, body, raw, headers = {} } = {}) {
   const res = await fetch(BASE + path, {
     method,
     headers: { ...(auth ? { authorization: auth } : {}), ...(body !== undefined ? { "content-type": "application/json" } : {}), ...headers },
-    body: body !== undefined ? JSON.stringify(body) : undefined,
+    body: raw !== undefined ? raw : body !== undefined ? JSON.stringify(body) : undefined,
   });
   const text = await res.text();
   let json = null;
@@ -453,6 +453,7 @@ async function main() {
     failures++;
     console.log(`FAIL collab setup: ${e.message}`);
   });
+  await (await import("./releases.mjs")).run({ check, expect, eq, ok, call, git, sh, tmp, mk, bearer, basic, remote, BASE, R });
 
   if (server) process.kill(-server.pid, "SIGTERM");
   rmSync(tmp, { recursive: true, force: true });

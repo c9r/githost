@@ -154,6 +154,24 @@ curl -sH "$H" "$A/actions/jobs/<job>/logs/live?after=0" | jq -r .text   # while 
   Nobody can read a value back, and the runner masks it in logs.
 - Logs are bounded: poll `logs/live` with the returned `next`; don't refetch the whole log.
 
+## Ship a release
+
+GitHub's release API works at `/api/v3` (`gh release create`, Octokit). The release is
+attributed to you, and if its tag doesn't exist it is created from `target_commitish` and
+logged like your push, so your ref scope applies: release tags inside your scope, or have
+someone push the tag first.
+
+```sh
+curl -sX POST -H "Authorization: Bearer $TOKEN" $HOST/api/v3/repos/acceptance/$REPO/releases \
+  -d '{"tag_name":"v1.0","target_commitish":"main","name":"v1.0"}'
+curl -sX POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/gzip" \
+  --data-binary @dist.tar.gz "$HOST/api/v3/repos/acceptance/$REPO/releases/$ID/assets?name=dist.tar.gz"
+```
+
+Assets over 100 MB go in parts: `POST …/releases/$ID/assets/uploads?name=&size=` returns
+`part_size`, `parts_url` and `complete_url` (docs/API.md). Download with
+`Accept: application/octet-stream` on the asset's `url`, or its `browser_download_url`.
+
 ## Scope: what you may touch
 
 - **Reader**: clone, fetch, read the API, comment. Pushes are refused.
