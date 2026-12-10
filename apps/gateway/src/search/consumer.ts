@@ -36,7 +36,8 @@ export async function indexRepo(env: SearchEnv, repo: string): Promise<IndexOutc
       base: m?.indexed ?? null,
       target: tip,
       segments: m?.segments ?? [],
-      prefix: `search/${repo}/${Date.now()}-${crypto.randomUUID()}`,
+      // Segments live under the repository's storage key, as its packs do (renames move nothing).
+      prefix: `search/${st.key ?? repo}/${Date.now()}-${crypto.randomUUID()}`,
     }),
   });
   // An engine without the search routes (404): nothing to do until it has them.
