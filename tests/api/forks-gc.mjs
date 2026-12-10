@@ -9,12 +9,13 @@
 // them into the future.) run.mjs runs this as a child on a free port of its own.
 //   PORT=8791 node tests/api/forks-gc.mjs [--serve]
 import { execFile, spawn } from "node:child_process";
-import { createWriteStream, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createWriteStream, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { servePort } from "../port.mjs";
+import { startFakeRunner } from "./fake-runner.mjs";
 
 // --serve: PORT if given (and free), else a free port; without --serve, the host already at PORT.
 const PORT = process.argv.includes("--serve") ? await servePort() : Number(process.env.PORT || 8791);
@@ -23,6 +24,8 @@ const BASE = `http://127.0.0.1:${PORT}`;
 const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const tmp = mkdtempSync(join(process.env.GITHOST_TEST_TMP || tmpdir(), "githost-forks-gc-"));
 let failures = 0;
+// CI's runner, played by the deletion check below through /internal/ci/* (as in ci.mjs).
+const runner = await startFakeRunner();
 
 const expect = (c, msg) => {
   if (!c) throw new Error(msg);
@@ -75,7 +78,7 @@ async function serve() {
   const log = createWriteStream(join(tmp, "serve.log"));
   const child = spawn("pnpm", ["acceptance:serve"], {
     cwd: root,
-    env: { ...process.env, PORT: String(PORT), ACCEPTANCE_TOKEN: TOKEN, GITHOST_DEV_CLOCK: "1" },
+    env: { ...process.env, PORT: String(PORT), ACCEPTANCE_TOKEN: TOKEN, GITHOST_DEV_CLOCK: "1", RUNNER_URL: runner.url },
     stdio: ["ignore", "pipe", "pipe"],
     detached: true,
   });
@@ -206,9 +209,79 @@ async function main() {
       const r = await upstream();
       eq([r.status, (await r.json()).message], [404, "the parent repository no longer exists"], "merge-upstream with the parent's name taken again");
     });
+
+    // ci (r<id> keys): a deleted repository's CI objects in R2 (whole logs, live parts, artifacts,
+    // summaries, all under its storage key) are swept, and a new repository of the name sees none.
+    await check("deleting a repository sweeps its CI logs, live log parts, artifacts and summaries; a new one of the name starts with no runs", async () => {
+      const cora = await ok("POST", "/api/users", { body: { login: `cora-${R}` } });
+      const auth = `Bearer ${cora.token}`;
+      const made = await ok("POST", "/api/repos", { auth, body: { owner: cora.name, name: "built" } });
+      const full = made.full_name;
+      const enc = encodeURIComponent(full);
+      const V3 = `/api/v3/repos/${full}`;
+      const cw = join(tmp, "cora");
+      await git(tmp, "init", "-q", "-b", "main", cw);
+      mkdirSync(join(cw, ".github/workflows"), { recursive: true });
+      writeFileSync(join(cw, ".github/workflows/b.yml"), "name: B\non: workflow_dispatch\njobs:\n  a:\n    runs-on: x\n    steps:\n      - run: \"true\"\n");
+      await git(cw, "add", ".");
+      await git(cw, "commit", "-qm", "wf");
+      await git(cw, "push", "-q", `http://${cora.name}:${encodeURIComponent(cora.token)}@127.0.0.1:${PORT}${new URL(made.url).pathname}`, "main");
+      const key = (await net(full)).key;
+      expect(/^r\d+$/.test(key), `storage key ${key}`);
+
+      // The runner's side: a run with a finished job (whole log, summary, artifact) and a running one (a live part).
+      const from = runner.dispatches.length;
+      await ok("POST", `${V3}/actions/workflows/b.yml/dispatches`, { auth, body: { ref: "main" } });
+      const d = await until("the dispatch", async () => runner.dispatches.slice(from).find((x) => x.repo === full));
+      const internal = async (method, path, body, raw) => {
+        const res = await fetch(BASE + path, {
+          method,
+          headers: { "x-githost-secret": runner.secret ?? "", ...(raw === undefined ? { "content-type": "application/json" } : {}) },
+          body: raw ?? (body === undefined ? undefined : JSON.stringify(body)),
+        });
+        const text = await res.text();
+        if (res.status >= 300) throw new Error(`${method} ${path} → ${res.status} ${text}`);
+        return text ? JSON.parse(text) : null;
+      };
+      const reg = await internal("POST", "/internal/ci/runs", {
+        dispatchId: d.dispatchId, repo: d.repo, workflowPath: ".github/workflows/b.yml", workflowName: "B", sha: d.sha, ref: d.ref,
+        event: d.event, actor: d.actor, jobs: [{ key: "a", name: "a", needs: [] }, { key: "b", name: "b", needs: [] }],
+      });
+      const [ja, jb] = [reg.jobIds.a, reg.jobIds.b];
+      const now = new Date().toISOString();
+      for (const j of [ja, jb]) await internal("POST", `/internal/ci/jobs/${full}/${j}`, { status: "in_progress", startedAt: now, steps: [] });
+      await internal("POST", `/internal/ci/logs/${full}/${jb}/0`, undefined, "still going\n");
+      await internal("PUT", `/internal/ci/logs/${full}/${ja}`, undefined, "done\n");
+      await internal("PUT", `/internal/ci/summaries/${full}/${ja}`, undefined, "## ok\n");
+      const A = `/internal/ci/artifacts/${full}/${ja}`;
+      const c = await internal("POST", A, { name: "bin", size: 5 });
+      const pr = await fetch(`${BASE}${A}/${c.artifactId}/parts/1`, { method: "PUT", headers: { "x-githost-secret": runner.secret, "x-githost-upload-id": c.uploadId }, body: "bytes" });
+      expect(pr.status === 200, `part: ${pr.status}`);
+      await internal("POST", `${A}/${c.artifactId}/complete`, { uploadId: c.uploadId, parts: [await pr.json()] });
+      await internal("POST", `/internal/ci/jobs/${full}/${ja}`, { status: "completed", conclusion: "success", completedAt: now, steps: [] });
+
+      const r2 = async (prefix) => (await ok("GET", `/api/dev/r2?prefix=${encodeURIComponent(prefix)}`)).keys;
+      const stored = await r2(`ci/${key}/`);
+      eq(stored.sort(), [`ci/${key}/artifacts/${c.artifactId}.zip`, `ci/${key}/logs/${ja}`, `ci/${key}/summaries/${ja}`].sort(), "CI objects under the storage key");
+      eq(await r2(`ci/live/${key}/`), [`ci/live/${key}/${jb}/0`], "the running job's live part");
+
+      // Delete with the clock 20 minutes behind, so the 15-minute grace is over on the real clock.
+      await ok("PUT", "/api/dev/clock", { body: { at: new Date(Date.now() - 20 * 60_000).toISOString() } });
+      await ok("DELETE", `/api/repos/${enc}`, { auth });
+      await ok("PUT", "/api/dev/clock", { body: { at: null } });
+      await ok("POST", "/api/repos", { auth, body: { owner: cora.name, name: "built" } });
+      const key2 = (await net(full)).key;
+      expect(key2 !== key, `a new storage key (${key2})`);
+      eq((await ok("GET", `${V3}/actions/runs`, { auth })).total_count, 0, "the new repository has no runs");
+      eq((await ok("GET", `${V3}/actions/artifacts`, { auth })).total_count, 0, "and no artifacts");
+      const jr = await fetch(`${BASE}${V3}/actions/jobs/${ja}/logs`, { headers: { authorization: auth } });
+      eq(jr.status, 404, "the old job's log through the new repository");
+      await until("the sweep of ci/ and ci/live/", async () => (await r2(`ci/${key}/`)).length === 0 && (await r2(`ci/live/${key}/`)).length === 0);
+    });
   } finally {
     await ok("PUT", "/api/dev/clock", { body: { at: null } }).catch(() => {});
     if (server) process.kill(-server.pid, "SIGTERM");
+    runner.close();
     rmSync(tmp, { recursive: true, force: true });
   }
   console.log(failures ? `${failures} failed` : "all passed");

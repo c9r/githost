@@ -11,6 +11,9 @@
 // a process-wide offset: locally the gateway and its Durable Objects share one isolate, so every
 // timestamp the host records (events, ref log, reviews, comments) follows it. Seeding is serial;
 // concurrent requests would all see the same shifted clock.
+//
+// GET /api/dev/r2?prefix=<p> (administrator, same switch) lists up to 100 object keys under a
+// non-empty prefix: one R2 list, so tests can see that a deletion's sweep has run.
 
 import { type Env, json } from "./env";
 
@@ -43,4 +46,13 @@ export async function devClock(req: Request, env: Env, isAdmin: boolean): Promis
     Date.now = () => realNow() + offset;
   }
   return json({ now: new Date(Date.now()).toISOString(), offsetMs: offset });
+}
+
+export async function devR2(url: URL, env: Env, isAdmin: boolean): Promise<Response> {
+  if (!devClockEnabled(env)) return json({ error: "not found" }, 404);
+  if (!isAdmin) return json({ error: "unauthorized" }, 401);
+  const prefix = url.searchParams.get("prefix") ?? "";
+  if (!prefix) return json({ error: "prefix is required" }, 400);
+  const l = await env.PACKS.list({ prefix, limit: 100 });
+  return json({ keys: l.objects.map((o) => o.key), truncated: l.truncated });
 }

@@ -125,6 +125,10 @@ const SCHEMA = `
 const TAKEN = "dispatch_id NOT IN (SELECT id FROM ci_dispatches WHERE state = 'pending')";
 
 const ready = new WeakSet<SqlStorage>();
+/** After the Repo DO wipes its storage (a deleted repository): the tables must be made again. */
+export function forgetSchema(sql: SqlStorage): void {
+  ready.delete(sql);
+}
 export function ensureSchema(sql: SqlStorage): void {
   if (ready.has(sql)) return;
   sql.exec(SCHEMA);
