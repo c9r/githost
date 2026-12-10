@@ -119,8 +119,8 @@ const COLUMNS = [
   "ALTER TABLE reviews ADD COLUMN head_key TEXT",
   // When the fork was deleted (its head stays here, at refs/pull/<n>/head; head.repo is null).
   "ALTER TABLE reviews ADD COLUMN head_gone INTEGER",
-  // GitHub's author_association when the pull request opened (auth/can.ts association): CI holds
-  // fork runs unless it's OWNER, MEMBER or COLLABORATOR. NULL (opened before): COLLABORATOR.
+  // GitHub's author_association when the pull request opened (auth/can.ts association): display
+  // and payloads only, never a trust decision. NULL (opened before): COLLABORATOR.
   "ALTER TABLE reviews ADD COLUMN author_association TEXT",
   // In a fork: the base's storage key (r<id>), so a base deleted and made again under its name
   // is never taken for the one the pull request is in.
