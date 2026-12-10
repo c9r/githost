@@ -647,10 +647,10 @@ async function main() {
     expect(st.segments >= 1 && st.documents >= 2, `index status ${JSON.stringify(st)}`);
     expect(st.stats.subrequests <= 16, `consumer made ${st.stats.subrequests} subrequests`);
   });
-  await check("search: /search/code finds it, GitHub-shaped, with text matches, in 6 subrequests with repo: (4 across repositories)", async () => {
+  await check("search: /search/code finds it, GitHub-shaped, with text matches, in 5 subrequests with repo: (4 across repositories)", async () => {
     const r = await sq(`zebra_unicorn repo:${S} path:lib.rs`, alice, "", { accept: "application/vnd.github.text-match+json" });
     expect(r.status === 200, `status ${r.status} ${r.text}`);
-    eq(Number(r.headers.get("x-githost-subrequests")), 6, "subrequests with repo: (caller 1, authorizeAll 3, Search DO, engine)");
+    eq(Number(r.headers.get("x-githost-subrequests")), 5, "subrequests with repo: (authorizeAll 3, Search DO, engine)");
     eq(r.json.total_count, 1, "total_count");
     const it = r.json.items[0];
     eq([it.name, it.path, it.repository.full_name], ["lib.rs", "lib.rs", `acceptance/${S}`], "item");
@@ -682,6 +682,8 @@ async function main() {
     const anon = await call("GET", "/api/v3/search/code?q=zebra_unicorn", { auth: null });
     eq(anon.status, 401, "anonymous");
     eq((await sq("repo:" + S, alice)).status, 422, "qualifiers alone");
+    // An unreadable query is refused even when nothing searchable is indexed.
+    eq((await sq("/[unclosed/", olga)).status, 422, "invalid regex with nothing indexed");
   });
   await check("search: the next push updates the index incrementally", async () => {
     writeFileSync(join(sw, "lib.rs"), "fn quokka_parade() {}\n");
@@ -690,6 +692,142 @@ async function main() {
     await indexedAt(await git(sw, "rev-parse", "HEAD"));
     eq((await sq(`zebra_unicorn repo:${S}`, alice)).json.items.map((i) => i.path), ["notes.md"], "old term only in notes");
     eq((await sq(`quokka_parade repo:${S}`, alice)).json.items.map((i) => i.path), ["lib.rs"], "new term");
+  });
+  // ---- Repository and commit search (docs/API.md, "Repository and commit search") ----
+  const M = `meta-${R}`;
+  const word = `zq${R}`; // a word only this repository's commits use
+  await ok("POST", "/api/repos", { body: { name: M, writers: [alice.name], readers: [rita.name] } });
+  const mw = join(tmp, "meta");
+  await git(tmp, "init", "-q", "-b", "main", mw);
+  let day = 0;
+  const commitAs = async (who, email, msg) => {
+    writeFileSync(join(mw, "n.txt"), `${msg}\n`);
+    await git(mw, "add", ".");
+    await git(mw, "commit", "-q", `--author=${who} <${email}>`, `--date=2026-01-0${++day}T12:00:00Z`, "-m", msg);
+  };
+  await commitAs("Ann", "ann@example.org", `Add the ${word} parser`);
+  await commitAs("Ann", "ann@example.org", `Teach the ${word} parser quotes`);
+  await commitAs("Bo", "bo@example.org", `Fix a ${word} crash`);
+  await git(mw, "push", "-q", remote(M, alice), "main");
+  const fixSha = await git(mw, "rev-parse", "HEAD");
+  const msearch = (kind, q, who, extra = "") => call("GET", `/api/v3/search/${kind}?q=${encodeURIComponent(q)}${extra}`, { auth: bearer(who) });
+  const eventually = async (fn, what) => {
+    for (let t = Date.now(); Date.now() - t < 60_000; await new Promise((r) => setTimeout(r, 300))) if (await fn()) return;
+    throw new Error(`timed out: ${what}`);
+  };
+  await check("search: a pushed repository and its default-branch commits become searchable through the queue", async () => {
+    await eventually(async () => (await msearch("commits", `${word} repo:${M}`, alice)).json?.total_count === 3, "3 commits indexed");
+  });
+  await check("search: /search/repositories, GitHub-shaped, with in:, pushed: and sort, in 3 subrequests", async () => {
+    const r = await msearch("repositories", `${M} in:name`, rita);
+    expect(r.status === 200, `status ${r.status} ${r.text}`);
+    eq(Number(r.headers.get("x-githost-subrequests")), 3, "subrequests");
+    const it = r.json.items.find((i) => i.name === M);
+    expect(it, `found ${M}: ${r.text}`);
+    eq([it.full_name, it.default_branch, it.private], [`acceptance/${M}`, "main", true], "item");
+    expect(it.pushed_at && !Number.isNaN(Date.parse(it.pushed_at)), "pushed_at");
+    expect((await msearch("repositories", `${M} pushed:>2000-01-01`, rita)).json.total_count >= 1, "pushed after 2000");
+    eq((await msearch("repositories", `${M} pushed:<2000-01-01`, rita)).json.total_count, 0, "pushed before 2000");
+    eq((await msearch("repositories", `${M} in:description`, rita)).json.total_count, 0, "not in descriptions");
+  });
+  await check("search: a created repository is findable by name before its first push (its repository event)", async () => {
+    const E = `empty-${R}`;
+    await ok("POST", "/api/repos", { body: { name: E, writers: [alice.name], readers: [rita.name] } });
+    await eventually(async () => (await msearch("repositories", `${E} in:name`, rita)).json?.items?.some((i) => i.name === E && i.pushed_at === null), "empty repository indexed");
+  });
+  await check("search: /search/commits with author-email:, merge:, hash:, sort and Link paging, in 3 subrequests", async () => {
+    const r = await msearch("commits", `${word} author-email:ann@example.org`, rita, "&sort=author-date&order=asc&per_page=1");
+    expect(r.status === 200, `status ${r.status} ${r.text}`);
+    eq(Number(r.headers.get("x-githost-subrequests")), 3, "subrequests");
+    eq(r.json.total_count, 2, "Ann's commits");
+    eq(r.json.items[0].commit.message.trim(), `Add the ${word} parser`, "oldest first");
+    expect(/rel="next"/.test(r.headers.get("link") ?? ""), `link ${r.headers.get("link")}`);
+    const it = (await msearch("commits", `hash:${fixSha.slice(0, 10)} repo:${M}`, rita)).json.items;
+    eq(it.map((i) => [i.sha, i.commit.author.email, i.repository.full_name, i.parents.length]), [[fixSha, "bo@example.org", `acceptance/${M}`, 1]], "hash:");
+    eq((await msearch("commits", `${word} merge:true`, rita)).json.total_count, 0, "no merges");
+    eq((await msearch("commits", `${word} author-date:<2026-01-02`, rita)).json.total_count, 1, "author-date:");
+    eq((await msearch("commits", `${word} merge:false`, rita)).json.total_count, 3, "non-merges");
+  });
+  await check("search: outsiders find neither the repository nor its commits; reindex is for administrators", async () => {
+    eq((await msearch("repositories", M, olga)).json.total_count, 0, "outsider repositories");
+    eq((await msearch("commits", word, olga)).json.total_count, 0, "outsider commits");
+    eq((await msearch("commits", `${word} repo:${M}`, olga)).status, 422, "outsider naming it");
+    eq((await call("GET", `/api/v3/search/commits?q=${word}`, { auth: null })).status, 401, "anonymous");
+    eq((await call("POST", "/api/v3/search/reindex", { auth: bearer(alice) })).status, 403, "reindex by a writer");
+    const ri = await call("POST", `/api/v3/search/reindex?after=${encodeURIComponent(M.slice(0, -1))}`, {});
+    expect(ri.status === 202 && ri.json.queued.includes(M), `reindex: ${ri.status} ${ri.text}`);
+  });
+
+  // ---- Issue and pull request search (docs/API.md, "Issue and pull request search") ----
+  const I = `iss-${R}`;
+  const iw = `zi${R}`; // a word only this repository's issues use
+  await ok("POST", "/api/repos", { body: { name: I, writers: [alice.name], readers: [rita.name] } });
+  const ia = (p) => `/api/repos/${I}${p}`;
+  const iwd = join(tmp, "iss");
+  await git(tmp, "init", "-q", "-b", "main", iwd);
+  writeFileSync(join(iwd, "a.txt"), "a\n");
+  await git(iwd, "add", ".");
+  await git(iwd, "commit", "-qm", "base");
+  await git(iwd, "push", "-q", remote(I, alice), "main");
+  await git(iwd, "checkout", "-qb", "feature");
+  writeFileSync(join(iwd, "b.txt"), "b\n");
+  await git(iwd, "add", ".");
+  await git(iwd, "commit", "-qm", "feature");
+  await git(iwd, "push", "-q", remote(I, alice), "feature");
+  for (const name of ["bug", "docs"]) await ok("POST", ia("/labels"), { auth: bearer(alice), body: { name } });
+  const i1 = await ok("POST", ia("/issues"), { auth: bearer(rita), body: { title: `Crash in the ${iw} parser`, body: `ping @${alice.name}` } });
+  await ok("POST", ia(`/issues/${i1.number}/labels`), { auth: bearer(alice), body: { labels: ["bug"] } });
+  await ok("POST", ia(`/issues/${i1.number}/comments`), { auth: bearer(alice), body: { body: `fixed by zc${R}` } });
+  const i2 = await ok("POST", ia("/issues"), { auth: bearer(alice), body: { title: `Document ${iw}`, labels: ["docs"], assignees: [alice.name] } });
+  const pr = await ok("POST", ia("/pulls"), { auth: bearer(alice), body: { title: `Feature for ${iw}`, head: "feature", base: "main" } });
+  await ok("PUT", ia(`/pulls/${pr.number}/merge`), { auth: bearer(alice), body: { merge_method: "merge" } });
+  const isearch = (q, who, extra = "") => msearch("issues", q, who, extra);
+  const nums = (r) => r.json.items.map((i) => i.number).sort((a, b) => a - b);
+  await check("search: issues and pull requests become searchable through the queue after create and update", async () => {
+    await eventually(async () => {
+      const r = await isearch(`${iw} is:pr is:merged repo:${I}`, alice);
+      return r.json?.total_count === 1;
+    }, "merged pull request indexed");
+    await eventually(async () => (await isearch(`zc${R} in:comments`, alice)).json?.total_count === 1, "comment indexed");
+    const r = await isearch(`${iw} repo:${I}`, alice);
+    eq(nums(r), [i1.number, i2.number, pr.number].sort((a, b) => a - b), "all three");
+    const it = r.json.items.find((i) => i.number === pr.number);
+    expect(it.pull_request?.merged_at && it.state === "closed" && it.repository.full_name === `acceptance/${I}`, `pr item ${JSON.stringify(it)}`);
+    const iss = r.json.items.find((i) => i.number === i1.number);
+    eq([iss.user.login, iss.labels.map((l) => l.name), iss.comments, "pull_request" in iss], [rita.name, ["bug"], 1, false], "issue item");
+    // An update reaches the index too.
+    await ok("PATCH", ia(`/issues/${i2.number}`), { auth: bearer(alice), body: { state: "closed" } });
+    await eventually(async () => (await isearch(`${iw} is:issue is:closed`, alice)).json?.total_count === 1, "closed issue reindexed");
+  });
+  await check("search: /search/issues qualifiers, sort and Link paging, in 3 subrequests for one kind (5 for both)", async () => {
+    const one = await isearch(`${iw} is:issue`, alice);
+    eq(Number(one.headers.get("x-githost-subrequests")), 3, "subrequests, is:issue");
+    eq(nums(one), [i1.number, i2.number], "is:issue");
+    const both = await isearch(iw, alice, "&per_page=1&sort=comments&order=desc");
+    eq(Number(both.headers.get("x-githost-subrequests")), 5, "subrequests, issues and pull requests");
+    eq([both.json.total_count, both.json.items[0].number], [3, i1.number], "sort=comments");
+    expect(/rel="next"/.test(both.headers.get("link") ?? ""), `link ${both.headers.get("link")}`);
+    eq(nums(await isearch(`${iw} label:bug`, alice)), [i1.number], "label:");
+    eq(nums(await isearch(`${iw} assignee:${alice.name}`, alice)), [i2.number], "assignee:");
+    eq(nums(await isearch(`${iw} mentions:${alice.name}`, alice)), [i1.number], "mentions:");
+    eq(nums(await isearch(`${iw} author:${rita.name}`, alice)), [i1.number], "author:");
+    eq(nums(await isearch(`involves:${alice.name} repo:${I}`, alice)), [i1.number, i2.number, pr.number].sort((a, b) => a - b), "involves:");
+    eq(nums(await isearch(`${iw} no:label`, alice)), [pr.number], "no:label");
+    eq((await isearch(`zc${R} in:title`, alice)).json.total_count, 0, "in:title");
+    eq((await isearch(`${iw} is:sometimes`, alice)).status, 422, "bad is:");
+  });
+  await check("search: outsiders find no issues or pull requests; anonymous is refused", async () => {
+    eq((await isearch(iw, olga)).json.total_count, 0, "outsider");
+    eq((await isearch(`${iw} repo:${I}`, olga)).status, 422, "outsider naming it");
+    eq((await call("GET", `/api/v3/search/issues?q=${iw}`, { auth: null })).status, 401, "anonymous");
+    eq((await isearch(iw, rita)).json.total_count, 3, "reader");
+  });
+  await check("search: a burst of 30 issue events drains through the search queue (batches of 2)", async () => {
+    const bw = `zb${R}`;
+    const t0 = Date.now();
+    await Promise.all(Array.from({ length: 30 }, (_, k) => ok("POST", ia("/issues"), { auth: bearer(alice), body: { title: `Burst ${k} ${bw}` } })));
+    await eventually(async () => (await isearch(`${bw} repo:${I}`, alice)).json?.total_count === 30, "30 burst issues indexed");
+    console.log(`  burst: 30 issues searchable ${Date.now() - t0} ms after the first write`);
   });
 
   if (server) process.kill(-server.pid, "SIGTERM");
