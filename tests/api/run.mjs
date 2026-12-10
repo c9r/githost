@@ -21,6 +21,7 @@ import { pullsEngine } from "./pulls-engine.mjs";
 import { v3Checks } from "./v3.mjs";
 import { acceptanceChecks } from "./acceptance.mjs";
 import { agentsChecks } from "./agents.mjs";
+import { tokenChecks } from "./tokens.mjs";
 import { createServer } from "node:http";
 import { createHmac } from "node:crypto";
 import { servePort } from "../port.mjs";
@@ -54,7 +55,7 @@ let failures = 0;
 // earlier part left: a shard with such a part must have what it needs too (they run in PARTS order).
 // The final checks (serve leaves no state; the subrequest audit of every request this run made) end
 // every shard. Without --shard every part runs, in this order, as one run.
-const PARTS = ["core", "accounts", "code", "ci", "v3", "acceptance", "budget", "agents", "collab", "releases", "forks", "search"];
+const PARTS = ["core", "accounts", "code", "ci", "v3", "acceptance", "budget", "agents", "tokens", "collab", "releases", "forks", "search"];
 const NEEDS = {
   v3: ["core"], // its repository events check lists R's events, which core's review flow makes
   search: ["accounts"], // rita reads 60+ repositories (accounts' scale check) when search caps at 50
@@ -692,6 +693,7 @@ async function main() {
   if (part("acceptance")) await acceptanceChecks({ BASE, TOKEN, call, check, expect, eq, git, sh, tmp, R });
   if (part("budget")) await budgetChecks({ BASE, TOKEN, call, ok, check, expect, eq, until, git, tmp, R });
   if (part("agents")) await agentsChecks({ call, ok, check, expect, eq, git, sh, tmp, R, PORT, until });
+  if (part("tokens")) await tokenChecks({ call, ok, check, expect, eq, git, sh, tmp, R, PORT });
   runner.close();
   const t = { check, ok, call, git, sh, expect, eq, bearer, basic, remote, mk, R, tmp, until };
   if (part("collab")) {
