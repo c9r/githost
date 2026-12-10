@@ -48,6 +48,13 @@ export interface RepoName {
   handle: string;
 }
 
+/**
+ * The repository's page in the UI, `<origin>/<owner>/<name>`, as GitHub's `html_url`. Every
+ * html_url the gateway builds starts here; add `/pull/<n>`, `/issues/<n>`, … after it.
+ */
+export const repoHtmlUrl = (origin: string, r: Pick<RepoName, "owner" | "name">): string =>
+  `${origin}/${encodeURIComponent(r.owner)}/${encodeURIComponent(r.name)}`;
+
 export function repoName(owner: string, name: string): RepoName {
   const full = `${owner}/${name}`;
   return { owner, name, full, handle: owner.toLowerCase() === ACCEPTANCE_ORG ? name : full };
