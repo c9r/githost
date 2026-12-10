@@ -223,9 +223,8 @@ API reference: [API.md](API.md#actions-checks-and-statuses-ci); for agents: [AGE
 
 ### What starts a run
 
-Pushes and pull requests reach CI as events on the `ci` queue. The consumer is in place;
-they start runs once platform's events router feeds that queue. Until then, `workflow_dispatch`
-starts runs.
+Pushes and pull requests reach CI as the repository's events, through platform's router and
+the `ci` queue; `workflow_dispatch` comes through the API.
 
 | Event | When | `sha` / `ref` the run sees |
 |---|---|---|
