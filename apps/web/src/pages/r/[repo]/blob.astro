@@ -40,16 +40,14 @@ const raw = `/api/repos/${encodeURIComponent(name)}/raw?${new URLSearchParams({ 
 </Layout>
 
 <style>
-  /* Token classes from the engine's highlighter (crates/engine/src/highlight.rs). AA on the code background in both schemes. */
-  .hl :global(.t-c) { color: light-dark(#57606a, #9ba5b1); font-style: italic; }
-  .hl :global(.t-k) { color: light-dark(#b3141f, #ff8a82); }
-  .hl :global(.t-s) { color: light-dark(#0a3069, #a5d6ff); }
-  .hl :global(.t-n) { color: light-dark(#0550ae, #79c0ff); }
-  .hl :global(.t-a) { color: light-dark(#0550ae, #79c0ff); }
-  .hl :global(.t-f) { color: light-dark(#6639ba, #d2a8ff); }
-  .hl :global(.t-t) { color: light-dark(#8a3500, #ffa657); }
-  .hl :global(.t-g) { color: light-dark(#116329, #7ee787); }
-  .hl :global(.t-i) { color: light-dark(#116329, #7ee787); }
-  .hl :global(.t-d) { color: light-dark(#82071e, #ffa198); }
-  .hl :global(.t-h) { color: light-dark(#0550ae, #79c0ff); font-weight: 600; }
+  /* Token classes from the engine's highlighter (crates/engine/src/highlight.rs). */
+  .hl :global(.t-c) { color: var(--syntax-comment); font-style: italic; }
+  .hl :global(.t-k) { color: var(--syntax-keyword); }
+  .hl :global(.t-s) { color: var(--syntax-string); }
+  .hl :global(.t-n), .hl :global(.t-a), .hl :global(.t-h) { color: var(--syntax-constant); }
+  .hl :global(.t-f) { color: var(--syntax-function); }
+  .hl :global(.t-t) { color: var(--syntax-type); }
+  .hl :global(.t-g), .hl :global(.t-i) { color: var(--syntax-tag); }
+  .hl :global(.t-d) { color: var(--syntax-deleted); }
+  .hl :global(.t-h) { font-weight: 600; }
 </style>
