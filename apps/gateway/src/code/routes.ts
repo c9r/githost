@@ -2,6 +2,7 @@
 // raw,blame,archive}` (docs/API.md, "Code"). api.ts has already authenticated the caller and
 // checked it can read the repository. Each request: Registry 1 (access) + Repo 1 (state) +
 // engine 1, plus Repo 1 for pushedBy where commits are listed, plus R2 1 for archives.
+import { parseRepo, repoHtmlUrl } from "../accounts/names";
 import { type Env, json, type repoStub } from "../env";
 import { type ArchiveFormat, archiveResponse } from "./archive";
 import { codeEngine, codeJson, EngineError, type RepoState, resolveRef, shortRef } from "./engine";
@@ -26,7 +27,7 @@ export interface Commit {
 }
 
 /** The areas this module answers under `/api/repos/:repo/`. */
-export const CODE_AREAS = new Set(["commits", "compare", "tree", "blob", "raw", "blame", "archive", "highlight"]);
+export const CODE_AREAS = new Set(["commits", "compare", "tree", "blob", "raw", "blame", "archive", "highlight", "readme"]);
 
 class Fail extends Error {
   constructor(
@@ -185,6 +186,8 @@ async function route(req: Request, c: CodeCtx, url: URL, a: string, b: string | 
       head: head.oid,
       page: intParam(q.get("page"), 1, 1_000_000) || 1,
       perPage: intParam(q.get("per_page"), 250, 250) || 250,
+      // hl=1: files[] carry per-line highlighting tokens (docs/API.md, "Compare").
+      hl: q.get("hl") === "1",
     });
     return json({ ...cmp, baseRef: base.ref, headRef: head.ref, commits: await withPushedBy(c, cmp.commits) });
   }
@@ -201,7 +204,7 @@ async function route(req: Request, c: CodeCtx, url: URL, a: string, b: string | 
     if (res.status === 404) fail(404, "file not found");
     if (!res.ok) fail(502, "engine error");
     const oidHdr = res.headers.get("x-githost-oid") ?? "";
-    if (a === "raw") return new Response(res.body, { headers: { "content-type": "application/octet-stream", etag: `"${oidHdr}"` } });
+    if (a === "raw") return new Response(res.body, { headers: rawHeaders(path, oidHdr) });
     // Past INLINE, content is null: the Worker never holds more than INLINE + 1 bytes of a blob.
     const { head, size } = await readCapped(res, INLINE);
     return json(blobOut(path, oidHdr, head, size));
@@ -215,6 +218,13 @@ async function route(req: Request, c: CodeCtx, url: URL, a: string, b: string | 
     const path = q.get("path") ?? "";
     const h = await codeJson<Record<string, unknown>>(env, key, "highlight", s.packs, { commit: oid, path });
     return json({ ref, path, ...h });
+  }
+
+  if (a === "readme" && !b) {
+    const s = await c.state();
+    const { ref, oid } = await resolve(c, q.get("ref"));
+    const out = await codeJson<Record<string, unknown>>(env, key, "readme", s.packs, { commit: oid, path: q.get("path") ?? "", links: readmeLinks(repo, ref) });
+    return json({ ref, commit: oid, ...out });
   }
   if (a === "blame" && !b) {
     const s = await c.state();
@@ -232,4 +242,36 @@ async function route(req: Request, c: CodeCtx, url: URL, a: string, b: string | 
     return archiveResponse(env, key, s.packs, r.oid, m![2] as ArchiveFormat, `${repo.replace("/", "-")}-${shortRef(r.ref, r.oid)}`, req.method);
   }
   return null;
+}
+
+/**
+ * Where a README's relative links go: the web UI's blob and tree pages at the ref, and raw bytes
+ * for images. `{path}` is filled in by the engine.
+ */
+export function readmeLinks(repo: string, ref: string): { blob: string; tree: string; raw: string } {
+  // Pages are /<owner>/<name>/… (repoHtmlUrl without an origin); the API takes the handle as one
+  // encoded segment.
+  const page = repoHtmlUrl("", parseRepo(repo) ?? fail(404, "repository not found"));
+  const api = encodeURIComponent(repo);
+  const at = new URLSearchParams({ ref }).toString();
+  return { blob: `${page}/blob?${at}&path={path}`, tree: `${page}/tree?${at}&path={path}`, raw: `/api/repos/${api}/raw?${at}&path={path}` };
+}
+
+const IMAGE_TYPES: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", avif: "image/avif", svg: "image/svg+xml", ico: "image/x-icon" };
+
+/**
+ * Raw bytes are served as what they are only for images (so a README's images render); anything
+ * else is an octet stream. Nothing raw may run: no sniffing, and a sandboxing CSP (which also
+ * keeps an SVG opened directly from running script).
+ */
+export function rawHeaders(path: string, oid: string): HeadersInit {
+  const ext = path.slice(path.lastIndexOf(".") + 1).toLowerCase();
+  return {
+    "content-type": IMAGE_TYPES[ext] ?? "application/octet-stream",
+    "x-content-type-options": "nosniff",
+    // Other sites can't embed a private file through a signed-in viewer's cookie.
+    "cross-origin-resource-policy": "same-origin",
+    "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+    etag: `"${oid}"`,
+  };
 }

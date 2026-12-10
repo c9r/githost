@@ -1157,6 +1157,35 @@ async function codeReads({ alice, rita, olga }) {
       eq([r.status, r.headers.get("content-type")], [200, type], kind);
     }
   });
+  await check("code: compare's hl=1 gives per-line tokens that spell each line; none over the cap, without hl=1, or on v3", async () => {
+    await git(w, "checkout", "-qb", "hl");
+    const evil = 'const a = "<script>alert(1)</script>";\n// "><img src=x onerror=alert(1)>\n';
+    put("x.ts", "export const n = 1;\n");
+    put("huge.ts", "export const n = 1;\n".repeat(7000)); // 140 KB: over the 128 KiB highlight cap
+    await commit("hl base");
+    put("x.ts", `export const n = 2;\n${evil}`);
+    put("huge.ts", "export const n = 2;\n".repeat(7000));
+    await commit("hl edits");
+    await git(w, "push", "-q", remote(R, alice), "hl");
+    await git(w, "checkout", "-q", "main");
+    const b = await git(w, "rev-parse", "hl~1");
+    const c = await ok("GET", `${A}/compare?base=${b}&head=hl&hl=1`, as);
+    const x = c.files.find((f) => f.path === "x.ts");
+    const lines = x.patch.split("\n");
+    if (lines.at(-1) === "") lines.pop();
+    expect(Array.isArray(x.hl) && x.hl.length === lines.length, `hl per patch line: ${JSON.stringify(x.hl)}`);
+    x.hl.forEach((t, i) => {
+      if (t === null) return;
+      eq(t.map((p) => p[1]).join(""), lines[i].slice(1), `line ${i} spelled`);
+      for (const [cls] of t) expect(cls === "" || /^t-[a-z]$/.test(cls), `class ${cls}`);
+    });
+    eq(x.hl[0], null, "hunk header");
+    expect(x.hl.some((t) => t?.some(([cls, s]) => cls === "t-s" && s.includes("<script>"))), "the string token holds <script> as text");
+    expect(x.hl.some((t) => t?.some(([, s]) => s.includes("onerror"))), "the comment line is tokens too");
+    eq(c.files.find((f) => f.path === "huge.ts").hl, undefined, "over the cap: plain");
+    eq((await ok("GET", `${A}/compare?base=${b}&head=hl`, as)).files.find((f) => f.path === "x.ts").hl, undefined, "no hl without hl=1");
+    eq((await ok("GET", `${V}/compare/${b}...hl`, as)).files.find((f) => f.filename === "x.ts").hl, undefined, "no hl on v3");
+  });
   await check("code: a blob over 1 MiB has its size and no content (the Worker doesn't hold it); raw has every byte", async () => {
     await git(w, "checkout", "-qb", "big");
     const big = "0123456789abcdef\n".repeat(96 * 1024); // 1.5 MiB of text
@@ -1175,6 +1204,39 @@ async function codeReads({ alice, rita, olga }) {
     eq((await call("GET", `${V}/contents/a.txt`, { auth: bearer(olga) })).status, 404, "outsider");
     eq((await call("GET", `${V}/contents/a.txt`, { auth: null })).status, 401, "anonymous");
     eq((await call("GET", `${A}/blame?path=a.txt`, { auth: bearer(olga) })).status, 404, "outsider blame");
+  });
+  await check("code: README rendered and sanitized, relative links to this host's pages", async () => {
+    await git(w, "checkout", "-qb", "docs");
+    put("README.md", "# Title\n\nSee [a](a.txt), [the dir](d), [top](#title) and [x](javascript:alert(1)).\n\n![logo](img.png)\n\n<script>alert(1)</script><img src=x onerror=alert(1)>\n\n- [x] done\n");
+    put("img.png", Buffer.from("89504e470d0a1a0a", "hex"));
+    put("d/README.txt", "plain <b>text</b>\n");
+    await commit("docs: readme");
+    await git(w, "push", "-q", remote(R, alice), "docs");
+    await git(w, "checkout", "-q", "main");
+    const r = await call("GET", `${A}/readme?ref=docs`, as);
+    expect(r.status === 200, `readme ${r.status} ${r.text}`);
+    expect(sub(r) <= 5, `subrequests ${sub(r)}`);
+    const m = r.json;
+    eq([m.name, m.path, m.markup, m.truncated], ["README.md", "README.md", "markdown", false], "readme fields");
+    const h = m.html;
+    expect(h.includes('<h1 id="user-content-title">'), `heading id: ${h}`);
+    expect(/href="\/acceptance\/[^"]+\/blob\?ref=[^"]*&amp;path=a\.txt"/.test(h), `blob link: ${h}`);
+    expect(/href="\/acceptance\/[^"]+\/tree\?ref=[^"]*&amp;path=d"/.test(h), `tree link: ${h}`);
+    expect(h.includes('href="#user-content-title"'), `fragment link: ${h}`);
+    expect(/src="\/api\/repos\/[^"]+\/raw\?ref=[^"]*&amp;path=img\.png"/.test(h), `image: ${h}`);
+    expect(!/<script|onerror|javascript:/.test(h), `sanitized: ${h}`);
+    const t = await call("GET", `${A}/readme?ref=docs&path=d`, as);
+    eq([t.json.name, t.json.markup, t.json.html], ["README.txt", "text", "<pre>plain &lt;b&gt;text&lt;/b&gt;\n</pre>"], "text README");
+    eq((await call("GET", `${A}/readme?ref=main`, as)).status, 404, "no README on main");
+    const img = await call("GET", `${A}/raw?ref=docs&path=img.png`, as);
+    eq([img.headers.get("content-type"), img.headers.get("x-content-type-options"), img.headers.get("cross-origin-resource-policy")], ["image/png", "nosniff", "same-origin"], "raw image headers");
+    const v = await call("GET", `${V}/readme?ref=docs`, as);
+    eq([v.status, v.json.name, v.json.encoding], [200, "README.md", "base64"], "v3 readme");
+    expect(Buffer.from(v.json.content, "base64").toString().startsWith("# Title"), "v3 readme content");
+    const vh = await call("GET", `${V}/readme?ref=docs`, { ...as, headers: { accept: "application/vnd.github.html" } });
+    expect(vh.text.startsWith('<div id="readme" class="markdown-body"><h1'), `v3 html: ${vh.text.slice(0, 80)}`);
+    eq((await call("GET", `${V}/readme/d?ref=docs`, as)).json.name, "README.txt", "v3 readme in a directory");
+    eq((await call("GET", `${V}/readme`, as)).status, 404, "v3 no README");
   });
 }
 

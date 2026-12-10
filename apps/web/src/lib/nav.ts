@@ -8,6 +8,7 @@ import { viewerCan } from "./can";
 import {
   activityPath,
   agentsPath,
+  branchesPath,
   dashboardPath,
   notificationsPath,
   orgPath,
@@ -93,7 +94,7 @@ export interface RepoTab {
 }
 
 /**
- * The repository tabs, in order. Code: overview, files, commits and the ref log. Pull requests:
+ * The repository tabs, in order. Code: files (with the README), branches, commits, compare and the ref log. Pull requests:
  * today's reviews. Issues and Actions: registered for collab and ci, who enable them when their
  * pages land. Settings: the read-only settings page, for administrators.
  */
@@ -113,13 +114,12 @@ export function repoTabs(ctx: RepoTabContext): (RepoTab & { url: string; n: numb
   }));
 }
 
-/** The Code tab's own sub-navigation (until code's browser replaces it). */
-export type CodeViewKey = "overview" | "files" | "branches" | "commits" | "compare" | "log";
-/** `enabled: false` until the page exists (code-browse flips `branches` when it ships). */
+/** The Code tab's own sub-navigation. Files is the repository's front page (tree and README). */
+export type CodeViewKey = "files" | "branches" | "commits" | "compare" | "log";
+/** `enabled: false` hides a view until its page exists. */
 export const CODE_VIEWS: readonly { key: CodeViewKey; label: string; icon: IconName; href: (repo: string) => string; enabled: boolean }[] = [
-  { key: "overview", label: "Overview", icon: "home", href: repoPath, enabled: true },
-  { key: "files", label: "Files", icon: "file-directory-fill", href: (r) => `${repoPath(r)}/tree`, enabled: true },
-  { key: "branches", label: "Branches", icon: "git-branch", href: (r) => `${repoPath(r)}/branches`, enabled: false },
+  { key: "files", label: "Files", icon: "file-directory-fill", href: repoPath, enabled: true },
+  { key: "branches", label: "Branches", icon: "git-branch", href: branchesPath, enabled: true },
   { key: "commits", label: "Commits", icon: "git-commit", href: (r) => `${repoPath(r)}/commits`, enabled: true },
   { key: "compare", label: "Compare", icon: "git-compare", href: (r) => `${repoPath(r)}/compare`, enabled: true },
   { key: "log", label: "Ref log", icon: "history", href: (r) => `${repoPath(r)}/log`, enabled: true },

@@ -275,6 +275,18 @@ at most 300, on page 1 only (`null` on later pages). `aheadBy` and `behindBy` st
 "sha": blob oid}`. `patch` is a unified diff (hunks only, no headers); omitted (`null`) for
 binary files and when the diff exceeds 1 MB. Pull requests (collab) carry the same shape.
 
+**Highlighting** (`hl=1` on this compare; not on the v3 compare): a diff file may also carry
+`"hl": [line | null]`, one entry per line of `patch` (split on `\n`, without the final empty
+line), where `line` is `[[class, text], …]`: `class` is one of the highlighter's token classes
+(`t-c` comment, `t-s` string, `t-k` keyword, `t-n` number or constant, `t-f` function, `t-t`
+type, `t-g` tag, `t-a` attribute, `t-v` variable, `t-p` punctuation, `t-d`/`t-i` diff, `t-h`
+heading) or `""` for plain, and the texts concatenate to the line without its `+`, `-` or ` `
+marker. Hunk headers, `\ No newline` lines, and lines whose side wasn't highlighted are `null`;
+a file with no highlighted line has no `hl`. The tokens are data, not HTML: render the text
+escaped. A side is highlighted when its blob is at most 128 KiB and in a known language; a
+compare highlights at most 512 KiB of blobs not already cached (cached blobs are free), and the
+rest stay plain. Line numbers come from `patch`, never from `hl`.
+
 ### `GET /api/repos/:repo/blame?ref=<ref|oid>&path=<file>&ranges=<a-b,c-d>`
 Who last changed each line of `path` at `ref`: `{"ref", "commit", "path", "lines",
 "ranges": [{"start", "lines", "commit", "origStart", "origPath"}], "commits": {oid: commit},
@@ -283,6 +295,17 @@ line of `ranges`, 1-based and inclusive) is in exactly one range. `origStart` an
 are where the lines were in `commit`, following renames. Each commit appears once in
 `commits`. Results are cached by (commit, path, ranges), so a repeat costs nothing in the
 engine. 404 if `path` isn't a file at `ref`.
+
+### `GET /api/repos/:repo/readme?ref=<ref|oid>&path=<dir>`
+The README of `path` (default the root), rendered: `{"ref", "commit", "path", "name", "oid",
+"size", "markup": "markdown"|"text", "html", "truncated"}`. The pick follows GitHub: `README.md`
+(any case, any Markdown extension) first, then `README`, `README.txt` and other `README.*`,
+which render as `<pre>` text. Markdown is CommonMark with tables, strikethrough, task lists and
+footnotes, sanitized (no scripts, styles, event handlers or unknown schemes). Heading ids and
+`#fragment` links carry GitHub's `user-content-` prefix. Relative links point at this host's
+pages at `ref` (`/r/<repo>/blob?…` for files, `/r/<repo>/tree?…` for directories) and relative
+images at `raw`. Source past 512 KiB is cut (`truncated: true`). 404 `README not found` when the
+directory has none.
 
 ### `GET /api/repos/:repo/archive/<ref>.tar.gz` and `…/archive/<ref>.zip`
 The tree at `ref` as an archive, every path under `<repo>-<ref>/` (a commit id is shortened
@@ -300,7 +323,11 @@ files, `path` relative to the repo root). 404 if the path isn't a directory.
 `{"path", "oid", "size", "binary": bool, "content": string|null, "encoding": "utf-8"|"base64"}`
 (content `null` above 1 MB).
 ### `GET /api/repos/:repo/raw?ref=<ref|oid>&path=<file>`
-The file's bytes, `content-type: application/octet-stream`, `etag` = blob oid.
+The file's bytes, `etag` = blob oid. Images (`.png`, `.jpg`, `.gif`, `.webp`, `.avif`, `.svg`,
+`.ico`) carry their image type, so a README's images render; everything else is
+`application/octet-stream`. Always `x-content-type-options: nosniff`, a sandboxing
+`content-security-policy` (nothing raw runs) and `cross-origin-resource-policy: same-origin`
+(other sites can't embed private files through a viewer's cookie).
 
 ### `GET /api/repos/:repo/highlight?ref=<ref|oid>&path=<file>`
 `{"ref", "path", "oid", "language": string|null, "lines": [html]|null}`: the file syntax
@@ -368,6 +395,11 @@ ancestor.
 ### `GET /api/v3/repos/{owner}/{repo}/tarball/{ref}` and `…/zipball/{ref}`
 The archive itself (200, streamed: no redirect as on github.com, so clients needn't follow
 one), as the archive endpoint above. `ref` defaults to the default branch.
+
+### `GET /api/v3/repos/{owner}/{repo}/readme` and `…/readme/{dir}?ref=<ref>`
+The README as a contents file (as `contents/{path}`). With `Accept: application/vnd.github.html`,
+the rendering above inside `<div id="readme" class="markdown-body">`; with
+`application/vnd.github.raw`, the bytes. 404 when there is none.
 
 ### `GET /api/v3/repos/{owner}/{repo}/blame/{path}?ref=&ranges=` (our addition)
 The blame above. GitHub offers blame only through GraphQL.

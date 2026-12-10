@@ -28,6 +28,7 @@ mod tags;
 mod forks;
 mod code;
 mod owners;
+mod markdown;
 
 use gix::ObjectId;
 use gix::objs::{Exists, Find, FindExt, Kind};
