@@ -18,9 +18,8 @@ const url = cloneUrl(repo.url, Astro.url.origin);
 const sortedGrants = [...repo.grants].sort((a, b) => (a.role === b.role ? a.name.localeCompare(b.name) : a.role === "writer" ? -1 : 1));
 ---
 <Layout title={repo.name} repo={{ name, tab: "code", code: "overview", detail: repo, primary: true }}>
-  <div class="cols">
-    <div class="stack-lg">
-      <section aria-labelledby="branches-h">
+  <div class="overview">
+      <section aria-labelledby="branches-h" class="branches">
         <div class="section-head"><h2 id="branches-h">Branches <span class="count">{branches.length}</span></h2></div>
         {branches.length === 0 ? <div class="empty stack"><p>No branches yet. A writer creates the first one by pushing:</p><pre class="cmd"><code>git push {url} HEAD:main</code></pre></div> : (
           <div class="table-wrap cards">
@@ -32,7 +31,7 @@ const sortedGrants = [...repo.grants].sort((a, b) => (a.role === b.role ? a.name
                     <th scope="row"><span class="ref">{refName(b.name)}</span>{repo.defaultBranch === b.name && <span class="muted small"> default</span>}</th>
                     <td><Oid oid={b.oid} href={commitPath(name, b.oid)} /></td>
                     <td>{b.protected ? <Badge value="review" label="merge by review only" /> : <span class="muted">direct push</span>}</td>
-                    <td class="nowrap small"><a href={commitsPath(name, { ref: b.name })}>history<span class="sr-only"> of {refName(b.name)}</span></a> · <a href={treePath(name, b.name)}>files<span class="sr-only"> on {refName(b.name)}</span></a></td>
+                    <td class="nowrap small links"><a href={commitsPath(name, { ref: b.name })}>history<span class="sr-only"> of {refName(b.name)}</span></a> · <a href={treePath(name, b.name)}>files<span class="sr-only"> on {refName(b.name)}</span></a></td>
                   </tr>
                 ))}
               </tbody>
@@ -40,12 +39,11 @@ const sortedGrants = [...repo.grants].sort((a, b) => (a.role === b.role ? a.name
           </div>
         )}
       </section>
-      <section aria-labelledby="log-h" class="stack">
+      <section aria-labelledby="log-h" class="stack log">
         <div class="section-head"><h2 id="log-h">Who changed what</h2><a class="small" href={repoLogPath(name)}>Full ref log</a></div>
         {log.length === 0 ? <p class="empty">No ref updates yet.</p> : <LogTable repo={name} entries={log} caption="Latest ref updates, attributed to the identity that made them" />}
       </section>
-    </div>
-    <aside class="stack-lg" aria-label="About this repository">
+    <aside class="stack-lg about" aria-label="About this repository">
       <section class="panel panel-pad stack" aria-labelledby="about-h">
         <h2 id="about-h">About</h2>
         <dl class="facts">
@@ -80,6 +78,24 @@ const sortedGrants = [...repo.grants].sort((a, b) => (a.role === b.role ? a.name
   </div>
 </Layout>
 <style>
+  /* Branches and the log on the left, About on the right; on narrow screens About comes
+     between them, so a phone sees what the repository is before its history. */
+  .overview {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 18.5rem);
+    grid-template-areas: "branches about" "log about";
+    grid-template-rows: auto 1fr;
+    gap: var(--space-5);
+    align-items: start;
+  }
+  .branches { grid-area: branches; min-width: 0; }
+  .log { grid-area: log; min-width: 0; }
+  .about { grid-area: about; min-width: 0; }
+  @media (max-width: 63.24rem) {
+    .overview { grid-template-columns: minmax(0, 1fr); grid-template-areas: "branches" "about" "log"; grid-template-rows: auto; }
+  }
+  .branches .ref { overflow-wrap: anywhere; }
+  .links a { display: inline-flex; align-items: center; min-height: 24px; min-width: 24px; padding-inline: 0.15rem; }
   .grants { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.55rem; }
   .facts .ref + .ref { margin-left: 0.3rem; }
 </style>
