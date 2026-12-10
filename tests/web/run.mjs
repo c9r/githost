@@ -433,6 +433,20 @@ try {
           const v = await page.evaluate(async () => (await axe.run(document, { runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"] } })).violations.map((x) => `${x.id} (${x.nodes.map((n) => n.target.join(" ")).slice(0, 3).join("; ")})`));
           for (const x of v) bad.push(`${path} ${colorScheme} ${width}: ${x}`);
         }
+        // Keyboard: every stop the first 30 Tabs reach on a repository page shows a focus ring
+        // (an outline or a box-shadow), in both schemes.
+        await page.goto(BASE + "/acceptance/atlas", { waitUntil: "load" });
+        for (let i = 0; i < 30; i++) {
+          await page.keyboard.press("Tab");
+          const f = await page.evaluate(() => {
+            const el = document.activeElement;
+            if (!el || el === document.body) return null;
+            const cs = getComputedStyle(el);
+            const ring = (cs.outlineStyle !== "none" && parseFloat(cs.outlineWidth) > 0) || cs.boxShadow !== "none";
+            return { ring, what: `${el.tagName.toLowerCase()}${el.id ? "#" + el.id : ""} "${(el.getAttribute("aria-label") || el.textContent || "").trim().slice(0, 30)}"` };
+          });
+          if (f && !f.ring) bad.push(`/acceptance/atlas ${colorScheme} ${width}: Tab ${i + 1} reaches ${f.what} with no focus ring`);
+        }
         await ctx.close();
       }
     } finally {
@@ -1026,6 +1040,14 @@ try {
     expect(gone.status === 303 && gone.location.includes("done="), `revoke: ${gone.status} ${gone.location}`);
     expect((await as("/api/repos/atlas")).status === 401, "the revoked token still works");
     expect((await b.get("/settings/tokens")).html.includes("revoked"), "not shown as revoked");
+  });
+
+  await check("feeds say \"created\" for a new ref, never a zero oid", async () => {
+    for (const path of ["/activity", "/repos", "/acceptance/atlas/log", "/agents/builder"]) {
+      const r = await b.get(path);
+      const text = r.html.replace(/<script[\s\S]*?<\/script>/g, "").replace(/<[^>]+>/g, " ");
+      expect(!/\b0{7,}\b/.test(text), `${path} shows a zero oid: ${/.{0,40}\b0{7,}\b.{0,20}/.exec(text)?.[0]}`);
+    }
   });
 
   await check("sign out ends the session", async () => {
