@@ -36,7 +36,7 @@ import { parseRepo, storageKey } from "./accounts/names";
 import { kindOf } from "./auth/authorize";
 import { type Owners, ownersToRequest } from "./pulls/owners";
 import { FORK_SCHEMA, ledgerName } from "./forks/store";
-import { FORK_LINKS_ON_DELETE, FORK_PULLS_FOLLOWED } from "./pulls/forks";
+import { FORK_LINKS_ON_DELETE, FORK_PULLS_FOLLOWED, type ForkLinks } from "./pulls/forks";
 import { type NewRelease, type Release, type ReleasePatch, type Which, ReleaseStore } from "./releases/store";
 import { type Base as ShapeBase, releaseJson } from "./releases/shape";
 import { actorOf, emit, ensureEventTables, type NewEvent, type NotifySpec, Outbox, repoIdentity, setRepoIdentity, storedEvent, touchState } from "./events/emit";
@@ -856,10 +856,10 @@ export class Repo extends DurableObject<Env> {
    * and `create` / `delete` for branches and tags.
    */
   /** A fork branch's pull requests into its network (pulls/forks.ts), for the push event. */
-  private outgoingPulls(u: Update): { outgoing_pulls?: { base: string; number: number }[] } {
+  private outgoingPulls(u: Update): { outgoing_pulls?: { base: string; base_key: string; number: number }[] } {
     if (u.new === ZERO_ID || !u.ref.startsWith("refs/heads/")) return {};
     const rows = this.sql
-      .exec<{ base: string; number: number }>("SELECT base, number FROM outgoing_pulls WHERE ref = ? ORDER BY base, number LIMIT ?", u.ref, FORK_PULLS_FOLLOWED)
+      .exec<{ base: string; base_key: string; number: number }>("SELECT base, base_key, number FROM outgoing_pulls WHERE ref = ? ORDER BY base, number LIMIT ?", u.ref, FORK_PULLS_FOLLOWED)
       .toArray();
     return rows.length ? { outgoing_pulls: rows } : {};
   }
@@ -1233,26 +1233,45 @@ export class Repo extends DurableObject<Env> {
    * as a base, the forks with pull requests into it (they stop following it). At most
    * FORK_LINKS_ON_DELETE of each.
    */
-  private forkLinks(): { outgoing_pulls?: { base: string; number: number }[]; incoming_forks?: string[] } {
-    const out = this.sql.exec<{ base: string; number: number }>("SELECT base, number FROM outgoing_pulls ORDER BY base, number LIMIT ?", FORK_LINKS_ON_DELETE).toArray();
+  private forkLinks(): { fork_links?: ForkLinks } {
+    // One SELECT per side, one row past the cap to know whether there are more.
+    const out = this.sql
+      .exec<{ base: string; base_key: string; number: number }>("SELECT base, base_key, number FROM outgoing_pulls ORDER BY base, number LIMIT ?", FORK_LINKS_ON_DELETE + 1)
+      .toArray();
     const forks = this.sql
-      .exec<{ f: string }>(
-        "SELECT DISTINCT r.head_repo AS f FROM reviews r JOIN issues i ON i.number = r.id WHERE r.head_repo IS NOT NULL AND r.head_gone IS NULL AND i.state = 'open' ORDER BY f LIMIT ?",
-        FORK_LINKS_ON_DELETE,
+      .exec<{ repo: string; key: string }>(
+        "SELECT DISTINCT r.head_repo AS repo, r.head_key AS key FROM reviews r JOIN issues i ON i.number = r.id WHERE r.head_repo IS NOT NULL AND r.head_key IS NOT NULL AND r.head_gone IS NULL AND i.state = 'open' ORDER BY repo LIMIT ?",
+        FORK_LINKS_ON_DELETE + 1,
       )
-      .toArray()
-      .map((r) => r.f);
-    return { ...(out.length ? { outgoing_pulls: out } : {}), ...(forks.length ? { incoming_forks: forks } : {}) };
+      .toArray();
+    if (!out.length && !forks.length) return {};
+    return {
+      fork_links: {
+        outgoing_pulls: out.slice(0, FORK_LINKS_ON_DELETE),
+        incoming_forks: forks.slice(0, FORK_LINKS_ON_DELETE),
+        truncated: out.length > FORK_LINKS_ON_DELETE || forks.length > FORK_LINKS_ON_DELETE,
+      },
+    };
   }
 
-  /** In a fork: `base` was deleted; its pull requests no longer follow this fork's pushes. */
-  unlinkBase(base: string): void {
-    this.sql.exec("DELETE FROM outgoing_pulls WHERE lower(base) = lower(?)", base);
+  /** Its storage key (r<id>), or null if no repository is here (deleted, or never made). */
+  storageKeyHere(): string | null {
+    return readMeta(this.sql) ? this.meta("key") : null;
+  }
+
+  /** In a fork: the base with storage key `baseKey` is gone; its pull requests stop following. */
+  unlinkBase(baseKey: string): void {
+    this.sql.exec("DELETE FROM outgoing_pulls WHERE base_key = ?", baseKey);
+  }
+
+  /** In the base: pull request `n`'s fork (`headKey`) was found gone when read (no deleter known). */
+  forkHeadGone(n: number, headKey: string): Promise<Result<boolean>> {
+    return this.tx((db, now) => pulls.forkGone(db, SYSTEM, n, headKey, now));
   }
 
   /** In a fork: `ref` has pull request `number` in `base`; a push to it re-syncs that. */
-  linkPull(ref: string, base: string, number: number): void {
-    this.sql.exec("INSERT OR REPLACE INTO outgoing_pulls (ref, base, number) VALUES (?, ?, ?)", ref, base, number);
+  linkPull(ref: string, base: string, baseKey: string, number: number): void {
+    this.sql.exec("INSERT OR REPLACE INTO outgoing_pulls (ref, base, base_key, number) VALUES (?, ?, ?, ?)", ref, base, baseKey, number);
   }
 
   /**
@@ -1609,7 +1628,7 @@ export type CollabOp =
   // From collab's queue consumer (pulls/consumer.ts):
   | { op: "commitRefs"; commits: { oid: string; message: string }[]; via?: { pull: number; commit: string } }
   | { op: "crossReferencedFrom"; n: number; source: { type: string; number: number; title: string; pull: boolean; repo: string } }
-  | { op: "forkGone"; n: number; headRepo: string };
+  | { op: "forkGone"; n: number; headKey: string };
 
 function collabOp(db: pulls.PullDb, a: Actor, o: CollabOp, now: number): unknown {
   switch (o.op) {
@@ -1646,7 +1665,7 @@ function collabOp(db: pulls.PullDb, a: Actor, o: CollabOp, now: number): unknown
     case "crossReferencedFrom":
       return issues.crossReferencedFrom(db, a, o.n, o.source, now);
     case "forkGone":
-      return pulls.forkGone(db, a, o.n, o.headRepo, now);
+      return pulls.forkGone(db, a, o.n, o.headKey, now);
     case "openPull":
       return pulls.openPull(db, a, o.pull, now);
     case "updatePull":

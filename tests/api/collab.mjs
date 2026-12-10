@@ -666,30 +666,40 @@ export async function collab(t) {
     eq([m.status, m.json.merged], [200, true], `merge ${m.text}`);
     await git(bw, "fetch", "-q", remote(R, walt), "main");
     eq((await t.sh("git", ["merge-base", "--is-ancestor", f2, "FETCH_HEAD"], bw)).code, 0, "fork commit on main");
-    // Deleting the fork: an open pull request from it keeps its head, as "unknown repository".
-    await git(fw, "checkout", "-q", "-b", "fy");
-    writeFileSync(join(fw, "g.txt"), "left behind\n");
-    await git(fw, "add", ".");
-    await git(fw, "commit", "-qm", "fork three");
-    const f3 = await git(fw, "rev-parse", "HEAD");
-    await git(fw, "push", "-q", remote(fork, rita), "fy");
-    const o = await call("POST", api("/pulls"), { auth: bearer(rita), body: { title: "Orphan", head: `${rita.name}:fy`, base: "main", head_repo: fork } });
-    eq(o.status, 201, `open fy ${o.text}`);
-    const n2 = o.json.number;
-    eq((await call("DELETE", `/api/repos/${encodeURIComponent(fork)}`, { auth: bearer(rita) })).status, 204, "rita deletes her fork");
-    let orphan;
-    for (let i = 0; i < 60; i++) {
-      orphan = await ok("GET", api(`/pulls/${n2}`), { auth: bearer(walt) });
-      if (orphan.head.repo === null) break;
-      await new Promise((res) => setTimeout(res, 500));
+    // Deleting the fork: its open pull requests keep their head, as "unknown repository". Six, one
+    // past what the repository deleted event lists: the event marks the first five (attributed to
+    // the deleter); the sixth is found gone when read.
+    const heads = [];
+    for (let k = 0; k < 6; k++) {
+      await git(fw, "checkout", "-q", "-B", `fy${k}`, f2);
+      writeFileSync(join(fw, `g${k}.txt`), `left behind ${k}\n`);
+      await git(fw, "add", ".");
+      await git(fw, "commit", "-qm", `fork three ${k}`);
+      heads.push(await git(fw, "rev-parse", "HEAD"));
     }
-    eq([orphan.head.repo, orphan.head.label, orphan.head.sha, orphan.state], [null, `${rita.name}:fy`, f3, "open"], `deleted fork ${JSON.stringify(orphan.head)}`);
-    const tl = await ok("GET", api(`/issues/${n2}/timeline`), { auth: bearer(walt) });
-    expect(tl.some((e) => e.event === "head_ref_deleted" && e.actor?.login === rita.name), `head_ref_deleted ${JSON.stringify(tl.map((e) => e.event))}`);
-    await git(bw, "fetch", "-q", remote(R, walt), `refs/pull/${n2}/head:refs/remotes/pr/${n2}`);
-    eq(await git(bw, "rev-parse", `refs/remotes/pr/${n2}`), f3, "refs/pull/<n>/head after the fork is gone");
-    const files2 = (await ok("GET", api(`/pulls/${n2}/files`), { auth: bearer(walt) })).map((x) => x.filename);
-    expect(files2.includes("g.txt"), `files after the fork is gone: ${files2}`);
+    await git(fw, "push", "-q", remote(fork, rita), ...heads.map((_, k) => `fy${k}`));
+    const nums = [];
+    for (let k = 0; k < 6; k++) {
+      const o = await call("POST", api("/pulls"), { auth: bearer(rita), body: { title: `Orphan ${k}`, head: `${rita.name}:fy${k}`, base: "main", head_repo: fork } });
+      eq(o.status, 201, `open fy${k} ${o.text}`);
+      nums.push(o.json.number);
+    }
+    eq((await call("DELETE", `/api/repos/${encodeURIComponent(fork)}`, { auth: bearer(rita) })).status, 204, "rita deletes her fork");
+    const deletedBy = async (n) => (await ok("GET", api(`/issues/${n}/timeline`), { auth: bearer(walt) })).find((e) => e.event === "head_ref_deleted")?.actor?.login ?? null;
+    let by;
+    for (let i = 0; i < 60 && !(by = await deletedBy(nums[0])); i++) await new Promise((res) => setTimeout(res, 500));
+    eq(by, rita.name, "the event marks the first, attributed to the deleter");
+    eq(await deletedBy(nums[5]), null, "the sixth is past the event's list");
+    // Made again under the same name: another repository, not the pull requests' head.
+    eq((await call("POST", `/api/v3/repos/acceptance/${R}/forks`, { auth: bearer(rita), body: { name: forkName } })).status, 202, "fork again under the name");
+    const orphan = await ok("GET", api(`/pulls/${nums[5]}`), { auth: bearer(walt) });
+    eq([orphan.head.repo, orphan.head.label, orphan.head.sha, orphan.state], [null, `${rita.name}:fy5`, heads[5], "open"], `deleted fork, found when read ${JSON.stringify(orphan.head)}`);
+    expect((await deletedBy(nums[5])) !== null, "head_ref_deleted once found");
+    eq((await ok("GET", api(`/pulls/${nums[0]}`), { auth: bearer(walt) })).head.repo, null, "the first stays unknown too");
+    await git(bw, "fetch", "-q", remote(R, walt), `refs/pull/${nums[5]}/head:refs/remotes/pr/${nums[5]}`);
+    eq(await git(bw, "rev-parse", `refs/remotes/pr/${nums[5]}`), heads[5], "refs/pull/<n>/head after the fork is gone");
+    const files2 = (await ok("GET", api(`/pulls/${nums[5]}/files`), { auth: bearer(walt) })).map((x) => x.filename);
+    expect(files2.includes("g5.txt"), `files after the fork is gone: ${files2}`);
   });
 
   return { R, alice, walt, rita, olga, work, api, n1 };
