@@ -152,9 +152,11 @@ async function revokeAgent(c: V3Ctx): Promise<Response> {
   fullCredential(c);
   const owner = await ownerOf(c, true);
   const login = c.params.login;
-  if (!(await accountStub(c.env, owner.login).markAgent(login, true))) ghFail(404, "Not Found");
+  const list = accountStub(c.env, owner.login);
+  if (!(await list.ownsAgent(login))) ghFail(404, "Not Found");
+  // The security-critical step first: the agent's credentials end before any list says so.
   await accountStub(c.env, login).revokeAll(by(c));
-  await registry(c.env).setRevoked(login, true);
+  await Promise.all([list.markAgent(login, true), registry(c.env).setRevoked(login, true)]);
   return new Response(null, { status: 204 });
 }
 
