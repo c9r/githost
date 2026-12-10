@@ -1,5 +1,5 @@
 import { type Env, json, publicOrigin, registry, repoStub, sha256Hex, timingSafeEqual, validAgentName, validRepoName } from "./env";
-import { api } from "./api";
+import { api, collabV3 } from "./api";
 import { infoRefs, receivePack, uploadPack, wantsV2 } from "./git";
 import { devClock } from "./devclock";
 import { internal } from "./internal";
@@ -110,6 +110,8 @@ async function route(req: Request, env: Env): Promise<Response> {
     if (path === "/api/dev/clock") return devClock(req, env, isAdmin(req, env));
     if (path.startsWith("/api/v3/search/")) return searchApi(req, env as SearchEnv, url);
     if (path.startsWith("/api/v3/")) {
+      const c = await collabV3(req, env, url); // issues and pulls (api.ts)
+      if (c) return c;
       const r = await ciV3(req, env, url); // CI's routes, until platform's /api/v3 router lands
       if (r) return r;
     }
