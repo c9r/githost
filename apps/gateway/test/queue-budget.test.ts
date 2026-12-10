@@ -1,0 +1,135 @@
+// The queue consumers' subrequest audit (charter: every invocation makes a small, fixed number of
+// subrequests). Each platform consumer gets its worst-case batch, 100 messages, each in a
+// different repository, with the most recipients and hooks there can be, and runs under the
+// same counting Env as production (src/index.ts: budgeted(env, budget, BINDINGS)). Its count is
+// held to a fixed ceiling, so a change that makes it grow with the batch fails here. The table
+// is in program projects/platform/notebooks/events.md. CI, collab and search consumers are their
+// streams' (ci-gateway's ci/budget-audit pattern); the HTTP routes are plat-api's (tests/api/budget.mjs).
+import { env } from "cloudflare:test";
+import { describe, expect, it } from "vitest";
+import { Budget, BUDGET, budgeted, runWith } from "../src/budget";
+import { BINDINGS, CONSUMERS } from "../src/index";
+import { indexStub, repoStub } from "../src/env";
+import type { Env } from "../src/env";
+import type { QueueBody, RepoEvent } from "../src/events/emit";
+import { Q, ROUTES } from "../src/events/queue";
+import { deliveryConsumer } from "../src/hooks/deliver";
+import { MAX_HOOKS, type DeliveryMessage } from "../src/hooks/store";
+import type { Delivery } from "../src/events/inbox";
+
+/** Each consumer's ceiling, and why it can't grow. */
+const CEILINGS: Record<string, { max: number; why: string }> = {
+  [Q.events]: { max: ROUTES.length, why: "one sendBatch per downstream queue" },
+  [Q.index]: { max: 10, why: "8 truncated payloads fetched back + 1 Index ingest + 1 Registry grants" },
+  [Q.notify]: { max: 6, why: "1 Index readersOf + ⌈10 events × 50 recipients / 100⌉ sendBatches" },
+  [Q.notifyDeliver]: { max: 10, why: "1 Inbox call each, 10 per invocation" },
+  [Q.hooks]: { max: 6, why: "1 Repo DO hookTargets per repository, 5 events per invocation + 1 sendBatch" },
+  [Q.hookDeliveries]: { max: 12, why: "4 per invocation × (prepare + POST + record)" },
+};
+
+const A = "a".repeat(40);
+const B = "b".repeat(40);
+const N = 100;
+
+function message<T>(body: T) {
+  return { id: crypto.randomUUID(), timestamp: new Date(), body, attempts: 1, ack() {}, retry() {} };
+}
+const batchOf = <T>(queue: string, bodies: T[]) => ({ queue, messages: bodies.map(message), ackAll() {}, retryAll() {} }) as unknown as MessageBatch<T>;
+
+/** Run `queue`'s consumer as production does, counting; returns the count. */
+async function count<T>(queue: string, bodies: T[], run?: (b: MessageBatch<T>, e: Env, budget: Budget) => Promise<void>): Promise<number> {
+  const budget = new Budget(1000);
+  const e = budgeted(env as unknown as Env, budget, BINDINGS);
+  const batch = batchOf(queue, bodies);
+  await runWith(budget, () => (run ? run(batch, e, budget) : CONSUMERS[queue](batch as unknown as MessageBatch<QueueBody>, e)));
+  return budget.used;
+}
+
+const seen: Record<string, number> = {};
+function hold(queue: string, used: number) {
+  seen[queue] = used;
+  expect(CEILINGS[queue].max).toBeLessThanOrEqual(BUDGET);
+  expect(used, `${queue}: ${used} subrequests, ceiling ${CEILINGS[queue].max} (${CEILINGS[queue].why})`).toBeLessThanOrEqual(CEILINGS[queue].max);
+}
+
+const participants = (n: number) => Array.from({ length: n }, (_, i) => ({ login: `qa-p${i}`, reason: "mention" }));
+function ev(i: number, over: Partial<RepoEvent> = {}): RepoEvent {
+  return {
+    seq: 2,
+    id: `qa${i}:2`,
+    repo: { id: 900_000 + i, full_name: `qa-org/r${i}`, visibility: "public" },
+    type: "push",
+    action: null,
+    actor: { id: 1, login: "qa-actor", type: "Bot", kind: "agent" },
+    at: new Date().toISOString(),
+    // Every route wants it: a push to the default branch naming outgoing fork pulls, with participants.
+    payload: { ref: "refs/heads/main", before: A, after: B, default_branch: "main", outgoing_pulls: [{ number: 1 }] },
+    notify: { subject: { type: "PullRequest", number: 1, title: "qa" }, participants: participants(60) },
+    ...over,
+  } as unknown as RepoEvent;
+}
+
+describe("queue consumers: worst-case subrequests per invocation, held to fixed ceilings", () => {
+  it("router (events): 100 events every route wants, in 100 repositories", async () => {
+    hold(Q.events, await count(Q.events, Array.from({ length: N }, (_, i) => ev(i))));
+  });
+
+  it("index: 100 events, many truncated, the rest granting collaborators", async () => {
+    const bodies = Array.from({ length: N }, (_, i) =>
+      i < 20
+        ? ev(i, { type: "issues", action: "opened", payload: { truncated: true } })
+        : ev(i, { seq: 1, type: "repository", action: "created", payload: { collaborators: [{ login: `qa-c${i}`, role: "write", refs: null }] } }),
+    );
+    hold(Q.index, await count(Q.index, bodies));
+  });
+
+  it("notify: 100 events with 60 participants each, every one a reader (public repositories)", async () => {
+    // The Index knows the repositories (public, seq 1 applied), so no event waits and every participant reads.
+    await indexStub(env as unknown as Env).ingest(Array.from({ length: N }, (_, i) => ev(i, { seq: 1, type: "repository", action: "created", payload: { collaborators: [] } })) as unknown as QueueBody[]);
+    hold(Q.notify, await count(Q.notify, Array.from({ length: N }, (_, i) => ev(i))));
+  });
+
+  it("notify-deliver: 100 deliveries to 100 inboxes", async () => {
+    const d = (i: number): Delivery =>
+      ({ login: `qa-p${i}`, event: `qa${i}:2`, repo: { id: 900_000 + i, full_name: `qa-org/r${i}`, visibility: "public" }, subject: { type: "PullRequest", number: 1, title: "qa" }, reason: "mention", actor: { login: "qa-actor", type: "Bot" }, at: Date.now() }) as unknown as Delivery;
+    hold(Q.notifyDeliver, await count(Q.notifyDeliver, Array.from({ length: N }, (_, i) => d(i))));
+  });
+
+  it("hooks: 100 events in 100 repositories, each with the most hooks a repository can have", async () => {
+    for (let i = 0; i < 5; i++) {
+      const repo = `qa-org/r${i}`;
+      for (let h = 0; h < MAX_HOOKS; h++)
+        await repoStub(env as unknown as Env, repo).createHook(repo, { name: "web", active: true, events: ["*"], config: { url: `http://hooks.test/${i}/${h}`, content_type: "json", insecure_ssl: "0" } });
+    }
+    hold(Q.hooks, await count(Q.hooks, Array.from({ length: N }, (_, i) => ev(i))));
+  });
+
+  it("hook-deliveries: 100 deliveries that each send and record", async () => {
+    const res = await (await import("cloudflare:test")).SELF.fetch("http://localhost/api/repos", {
+      method: "POST",
+      headers: { authorization: "Bearer test-admin", "content-type": "application/json" },
+      body: JSON.stringify({ name: "qa-hd", writers: [] }),
+    });
+    expect(res.status).toBeLessThan(300);
+    const stub = repoStub(env as unknown as Env, "acceptance/qa-hd");
+    await stub.update({ repo: "qa-hd", name: "pusher", kind: "agent" }, [{ ref: "refs/heads/main", old: "0".repeat(40), new: A }], false);
+    const h = (await stub.createHook("acceptance/qa-hd", { name: "web", active: true, events: ["push"], config: { url: "http://hooks.test/hd", content_type: "json", insecure_ssl: "0", secret: "s" } })) as { id: number };
+    const seq = ((await stub.event(1)) as RepoEvent).type === "push" ? 1 : 2;
+    const msgs: DeliveryMessage[] = Array.from({ length: N }, (_, i) => ({ repo: "acceptance/qa-hd", hook: h.id, seq, event: "push", action: null, guid: crypto.randomUUID() + String(i).slice(0, 0) }));
+    // The POST is counted as production's global fetch is (src/budget.ts patches it).
+    const used = await count(Q.hookDeliveries, msgs, (b, e, budget) =>
+      deliveryConsumer(b, e, (async () => {
+        budget.spend("fetch hook");
+        return new Response("ok");
+      }) as typeof fetch),
+    );
+    hold(Q.hookDeliveries, used);
+  });
+
+  it("every platform consumer is audited, and the table is current", () => {
+    expect(Object.keys(seen).sort()).toEqual(Object.keys(CEILINGS).sort());
+    console.log(
+      ["queue | worst case | ceiling | why", ...Object.entries(CEILINGS).map(([q, c]) => `${q} | ${seen[q]} | ${c.max} | ${c.why}`)].join("\n"),
+    );
+  });
+});

@@ -34,9 +34,17 @@ function deliverable(ev: RepoEvent): boolean {
   return true;
 }
 
+/**
+ * Events per `hooks` invocation, whatever the batch size: at most this many Repo DO calls
+ * (one per repository), and with MAX_HOOKS each, ⌈5 × 20 / 100⌉ = 1 sendBatch.
+ */
+export const HOOK_EVENTS = 5;
+
 export async function hooksConsumer(batch: MessageBatch<QueueBody>, env: Env): Promise<void> {
   const byRepo = new Map<string, RepoEvent[]>();
-  for (const m of batch.messages) {
+  // Past the cap (a batch larger than configured): come back for the rest.
+  for (const m of batch.messages.slice(HOOK_EVENTS)) m.retry();
+  for (const m of batch.messages.slice(0, HOOK_EVENTS)) {
     const ev = m.body as RepoEvent;
     if (ev.type === "githost.state" || !deliverable(ev)) continue;
     const list = byRepo.get(ev.repo.full_name) ?? [];
@@ -50,7 +58,8 @@ export async function hooksConsumer(batch: MessageBatch<QueueBody>, env: Env): P
       for (const hook of targets[ev.seq] ?? [])
         out.push({ repo, hook, seq: ev.seq, event: ev.type, action: ev.action, guid: await deliveryGuid(ev.id, hook) });
   }
-  if (out.length && env.HOOK_DELIVERIES) await env.HOOK_DELIVERIES.sendBatch(out.slice(0, 100).map((body) => ({ body, contentType: "json" as const })));
+  if (env.HOOK_DELIVERIES)
+    for (let i = 0; i < out.length; i += 100) await env.HOOK_DELIVERIES.sendBatch(out.slice(i, i + 100).map((body) => ({ body, contentType: "json" as const })));
 }
 
 export interface PreparedDelivery {
