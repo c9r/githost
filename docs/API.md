@@ -525,6 +525,18 @@ cleanly), `rebaseable` the same for rebase; `mergeable_state` is `dirty` on conf
 endpoint computes mergeability and size now (three engine calls, one dry run for all three
 methods); lists show what was last computed (`null` / `"unknown"` until then).
 
+**Viewer** (ours, on `GET …/pulls/:number` and `GET …/issues/:number` only): what the caller may
+do now, and why not, so a UI or an agent can act or explain without trying:
+`"viewer": {"can_comment", "can_edit", "can_close", "can_label", "can_review"*,
+"can_apply_suggestion"*, "can_merge"*, "reasons": {<ability>: {"reason", "hint"?}}}`
+(* pull requests on `/pulls` only). Booleans come from platform's can() for this caller
+(`pulls:review` / `pulls:merge` on the base, `contents:write` on the head branch) plus the pull
+request's state. `reasons` holds an entry for each `false` ability. Its `reason` is can()'s
+reason, or one of `author` (you can't review your own pull request, or merge it into a
+protected base), `approval required`, `conflict`, `draft`, `closed`, `merged`, `locked`, or
+`not the author`. The `hint` says what would change it. Every write is still checked when
+it's made.
+
 #### `PATCH /api/repos/:repo/pulls/:number`
 `{"title"?, "body"?, "state"?: "open"|"closed", "base"?: branch}` (the author, or triage).
 
