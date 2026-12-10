@@ -500,7 +500,7 @@ try {
     expect(v.length === 0, v.join("\n    "));
   });
 
-  await check("a reader sees no Settings tab and no merge, approve, reject or push controls", async () => {
+  await check("a reader sees no Settings tab and no merge or verdict controls", async () => {
     const rb = browser();
     const si = await rb.post("/signin", { name: "critic", token: critic.token });
     expect(si.status === 303, `critic can't sign in: ${si.status}`);
@@ -509,10 +509,12 @@ try {
     const tabs = home.html.split('aria-label="Repository"')[1]?.split("</nav>")[0] ?? "";
     expect(tabs.includes(">Code<") && !tabs.includes(">Settings<"), "a reader sees the Settings tab");
     expect((await rb.get("/r/atlas/settings")).status === 404, "a reader can open settings");
-    const rev = await rb.get(`/r/atlas/reviews/${r1.id}`);
-    expect(rev.status === 200, `review: ${rev.status}`);
-    for (const v of ["approve", "reject", "merge"]) expect(!rev.html.includes(`value="${v}"`), `a reader is offered ${v}`);
-    expect(rev.html.includes('value="comment"'), "a reader can't comment");
+    for (const path of [`/r/atlas/pull/${r1.id}`, `/r/atlas/pull/${r1.id}/files`]) {
+      const pr = await rb.get(path);
+      expect(pr.status === 200, `${path}: ${pr.status}`);
+      expect(!pr.html.includes('value="merge"') && !/>Merge into /.test(pr.html), `${path}: a reader is offered merge`);
+      expect(!/value="(APPROVE|REQUEST_CHANGES|approve|reject)"/.test(pr.html), `${path}: a reader is offered a verdict`);
+    }
   });
 
   await check("a page not visible to you is 404", async () => {
