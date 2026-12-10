@@ -711,6 +711,8 @@ async function main() {
   if (part("releases")) await (await import("./releases.mjs")).run(helpers);
   if (part("forks")) {
   await (await import("./forks.mjs")).run(helpers);
+  // The code stream's subrequest audit: every code route held to a fixed ceiling at worst cases.
+  await (await import("./code-budget.mjs")).run(helpers);
   // Needs the demo clock, so it serves its own host on a free port (tests/api/forks-gc.mjs).
   if (server)
     await check("forks: the parent's repack and collection keep packs a fork lists (own host, demo clock)", async () => {
