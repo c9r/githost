@@ -94,7 +94,7 @@ export function pullJson(c: C, d: PullData, live: Live = stored(d), reviewers: {
     requested_reviewers: reviewers.map((r) => user(c, r.login, r.kind)),
     requested_teams: [],
     head: p.headRepo
-      ? { label: `${p.headRepo.split("/")[0]}:${headRef}`, ref: headRef, sha: p.head, user: user(c, p.headRepo.split("/")[0], null), repo: forkJson(c, p.headRepo) }
+      ? { label: `${p.headRepo.split("/")[0]}:${headRef}`, ref: headRef, sha: p.head, user: user(c, p.headRepo.split("/")[0], null), repo: p.headGone ? null : forkJson(c, p.headRepo) }
       : { label: headRef, ref: headRef, sha: p.head, user: user(c, p.author, p.authorKind), repo: repoJson(c) },
     base: { label: short(p.target), ref: short(p.target), sha: p.base, user: null, repo: repoJson(c) },
     author_association: "COLLABORATOR",

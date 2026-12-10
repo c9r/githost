@@ -46,8 +46,10 @@ export type PullRow = ReviewRow & {
   /** A pull request from a fork: the fork (`owner/name`) and its storage key; headRef is its branch. */
   headRepo: string | null;
   headKey: string | null;
+  /** When the fork was deleted, or null. */
+  headGone: number | null;
 };
-const PULL_COLS = `${REVIEW_COLS}, r.head_ref AS headRef, r.draft, r.merge_method AS mergeMethod, r.checks, r.head_repo AS headRepo, r.head_key AS headKey`;
+const PULL_COLS = `${REVIEW_COLS}, r.head_ref AS headRef, r.draft, r.merge_method AS mergeMethod, r.checks, r.head_repo AS headRepo, r.head_key AS headKey, r.head_gone AS headGone`;
 
 export type PullData = { pull: PullRow; issue: IssueData; reviewComments: number; commits: number; checked: string | null; codeOwnersRequired?: boolean };
 
@@ -288,7 +290,7 @@ export function openPull(db: PullDb, a: Actor, p: Open, now: number): number {
     if (p.headRef === p.target && !p.headRepo) refuse(422, "head and base must differ");
     const dup = db.sql
       .exec<{ id: number }>(
-        "SELECT r.id FROM reviews r JOIN issues i ON i.number = r.id WHERE r.head_ref = ? AND r.target = ? AND r.head_repo IS ? AND i.state = 'open'",
+        "SELECT r.id FROM reviews r JOIN issues i ON i.number = r.id WHERE r.head_ref = ? AND r.target = ? AND r.head_repo IS ? AND r.head_gone IS NULL AND i.state = 'open'",
         p.headRef,
         p.target,
         p.headRepo ?? null,
@@ -377,9 +379,24 @@ export function trackBranch(db: PullDb, a: Actor, ref: string, head: string, now
  */
 export function syncFork(db: PullDb, a: Actor, n: number, headRepo: string, head: string, now: number): boolean {
   const r = mustPull(db.sql, n);
-  if (r.headRepo?.toLowerCase() !== headRepo.toLowerCase()) refuse(409, `#${n} is not a pull request from ${headRepo}`);
+  if (r.headRepo?.toLowerCase() !== headRepo.toLowerCase() || r.headGone) refuse(409, `#${n} is not a pull request from ${headRepo}`);
   if (r.state === "merged" || mustIssue(db.sql, n).state !== "open") return false;
   newRevision(db, a, n, head, null, now);
+  return true;
+}
+
+/**
+ * The fork `headRepo` that pull request `n` comes from was deleted: the pull request keeps its
+ * head (refs/pull/<n>/head, already adopted here) and shows head.repo null; a repository made
+ * later under the fork's name is not its head. Timeline: head_ref_deleted.
+ */
+export function forkGone(db: PullDb, a: Actor, n: number, headRepo: string, now: number): boolean {
+  const r = pullRow(db.sql, n);
+  if (!r || r.headGone || r.headRepo?.toLowerCase() !== headRepo.toLowerCase()) return false;
+  db.sql.exec("UPDATE reviews SET head_gone = ? WHERE id = ?", now, n);
+  const issue = mustIssue(db.sql, n);
+  record(db, a, issue, "collab.head_repo_deleted", "deleted", { head_repo: r.headRepo }, now, { timeline: false });
+  timeline(db, a, n, "head_ref_deleted", { head_repo: r.headRepo }, now);
   return true;
 }
 

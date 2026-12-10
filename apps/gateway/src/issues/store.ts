@@ -280,8 +280,8 @@ type Reason = "author" | "assign" | "comment" | "mention" | "review_requested" |
  */
 function pullPayload(sql: SqlStorage, n: number) {
   const r = sql
-    .exec<{ head: string; head_ref: string | null; head_repo: string | null; target: string; base: string | null; state: string; merged_oid: string | null; draft: number }>(
-      "SELECT head, head_ref, head_repo, target, base, state, merged_oid, draft FROM reviews WHERE id = ?",
+    .exec<{ head: string; head_ref: string | null; head_repo: string | null; head_gone: number | null; target: string; base: string | null; state: string; merged_oid: string | null; draft: number }>(
+      "SELECT head, head_ref, head_repo, head_gone, target, base, state, merged_oid, draft FROM reviews WHERE id = ?",
       n,
     )
     .toArray()[0];
@@ -296,7 +296,7 @@ function pullPayload(sql: SqlStorage, n: number) {
     head: {
       ref: r.head_ref ? short(r.head_ref) : `pull/${n}/head`,
       sha: r.head,
-      ...(r.head_repo ? { repo: { full_name: r.head_repo, fork: true } } : {}),
+      ...(r.head_repo ? { repo: r.head_gone ? null : { full_name: r.head_repo, fork: true } } : {}),
     },
     base: { ref: short(r.target), sha: r.base },
   };

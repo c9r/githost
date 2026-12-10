@@ -4,7 +4,10 @@
 // `outgoing_pulls` (branch → base#n); a push to that branch names them in its `push` event, the
 // events router hands that event to the `collab` queue, and its consumer (pulls/consumer.ts)
 // adopts the new objects here and gives each pull request a new revision
-// (pull_request.synchronize, approvals dismissed). Every step is a fixed number of subrequests.
+// (pull_request.synchronize, approvals dismissed). Deleting either side ends the link: the
+// `repository deleted` event names the other side (forkLinks in repo.ts) and the consumer marks
+// the base's pull requests "unknown repository" or drops the fork's outgoing_pulls rows
+// (forkDeleted below). Every step is a fixed number of subrequests.
 import { adopt } from "../forks/adopt";
 import type { Env } from "../env";
 import { repoStub } from "../env";
@@ -32,6 +35,26 @@ export interface ForkPush {
  * consumer invocation at 13 subrequests even when the push also moved the default branch.
  */
 export const FORK_PULLS_FOLLOWED = 3;
+
+/**
+ * Links one `repository deleted` event names, per side (outgoing pull requests of a deleted fork,
+ * forks into a deleted base): one subrequest each, so at most 2 × 5 = 10 per invocation. More
+ * than that are left: a deleted fork's further pull requests keep showing its name, and a
+ * deleted base's further forks keep rows a push then finds stale (syncForkPulls skips them).
+ */
+export const FORK_LINKS_ON_DELETE = 5;
+
+/** A repository was deleted: end its fork links on the other side (see FORK_LINKS_ON_DELETE). */
+export async function forkDeleted(env: Env, e: RepoEvent): Promise<void> {
+  const p = e.payload as { outgoing_pulls?: { base: string; number: number }[]; incoming_forks?: string[] };
+  const gone = parseRepo(e.repo.full_name)?.handle ?? e.repo.full_name;
+  const a = { name: e.actor.login, kind: e.actor.kind as Kind };
+  for (const o of (p.outgoing_pulls ?? []).slice(0, FORK_LINKS_ON_DELETE)) {
+    const r = await stubOf(env, o.base).collab({ ...a, repo: o.base }, { op: "forkGone", n: o.number, headRepo: gone });
+    if ("error" in r) console.error(`fork deleted: ${o.base}#${o.number}: ${r.error}`);
+  }
+  for (const f of (p.incoming_forks ?? []).slice(0, FORK_LINKS_ON_DELETE)) await stubOf(env, f).unlinkBase(gone);
+}
 
 /** The push event (RepoEvent) as a ForkPush, or null if it names no outgoing pull requests. */
 export function forkPushOf(e: RepoEvent): ForkPush | null {

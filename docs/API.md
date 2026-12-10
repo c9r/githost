@@ -741,6 +741,13 @@ commits are adopted, and the pull request gets a new revision attributed to the 
 (`pull_request.synchronize`).
 Approvals of the old head are dismissed. A closed or merged pull request no longer follows its
 fork. Suggestions can't be applied to a fork's branch from here (`422`): apply them in the fork.
+Deleting the fork leaves its open pull requests here with their head (`refs/pull/<n>/head`,
+diffs and the merge still work) and `"head": {"repo": null, …}`, GitHub's "unknown
+repository", with a `head_ref_deleted` timeline event attributed to whoever deleted it; a
+repository made later under the fork's name is not their head. Deleting this repository stops
+its forks' branches following it. Both happen through the `repository deleted` event, which
+names up to 5 links of each kind (`outgoing_pulls`, `incoming_forks`); links past those are
+left as they were.
 Opening one costs at most 13 subrequests; a re-sync, one queue invocation of at most 13.
 
 #### `GET /api/repos/:repo/pulls/:number`
