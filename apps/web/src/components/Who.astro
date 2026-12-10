@@ -2,27 +2,31 @@
 /**
  * An identity inline: its mark (square agent, round person) and its name, linked to its profile.
  * Long names end in an ellipsis inside tables and feeds (the full name is the link's title).
+ * Only agents are labelled, as GitHub marks bots: with `showKind` an agent gets a visible "agent"
+ * Label; without it, screen readers still hear "(agent)" (the square mark is aria-hidden). People
+ * and organizations get no label: the round or org mark is the cue.
  *
- * @example <Who name="builder-7" kind="agent" />
- * @example <Who name="rhea" kind="human" showKind link={false} />
+ * @example <Who name="builder-7" kind="agent" showKind />
+ * @example <Who name="rhea" kind="human" link={false} />
  */
 import type { Kind } from "../lib/api";
 import { profilePath } from "../lib/format";
 import IdentityMark from "./IdentityMark.astro";
+import Label from "./Label.astro";
 interface Props {
   name: string;
   kind?: Kind | "User" | "Bot" | "Organization" | null;
   /** Link the name to the identity's page. Default true. */
   link?: boolean;
-  /** Write the kind ("agent", "human") after the name. */
+  /** Show an "agent" Label after an agent's name (people and organizations get none). */
   showKind?: boolean;
   size?: 16 | 20 | 24 | 32 | 48 | 64;
 }
 const { name, kind, link = true, showKind = false, size = 20 } = Astro.props;
-const kindWord = kind === "User" ? "human" : kind === "Bot" ? "agent" : kind === "Organization" ? "org" : kind;
+const agent = kind === "agent" || kind === "Bot";
 ---
 <span class="who">
   <IdentityMark name={name} kind={kind} size={size} />
   {link ? <a href={profilePath(name)} title={name}>{name}</a> : <span>{name}</span>}
-  {showKind && kindWord && <span class="kind">{kindWord}</span>}
+  {agent && (showKind ? <Label size="sm" class="kind-label">agent</Label> : <span class="sr-only"> (agent)</span>)}
 </span>
