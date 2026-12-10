@@ -422,13 +422,13 @@ Each page's ceiling (the shell's 2 included), measured at the worst case:
 | `[owner]/[repo]/commits.astro` | 8 |
 | `[owner]/[repo]/compare.astro` | 7 |
 | `[owner]/[repo]/index.astro` | 10 |
-| `[owner]/[repo]/issues/[n].astro` | 10 |
+| `[owner]/[repo]/issues/[n].astro` | 6 |
 | `[owner]/[repo]/issues/index.astro` | 10 |
 | `[owner]/[repo]/issues/new.astro` | 7 |
 | `[owner]/[repo]/log.astro` | 5 |
 | `[owner]/[repo]/pull/[n]/commits.astro` | 6 |
 | `[owner]/[repo]/pull/[n]/files.astro` | 8 |
-| `[owner]/[repo]/pull/[n]/index.astro` | 15 |
+| `[owner]/[repo]/pull/[n]/index.astro` | 9 |
 | `[owner]/[repo]/pulls/index.astro` | 6 |
 | `[owner]/[repo]/reviews/[id].astro` | 2 |
 | `[owner]/[repo]/reviews/index.astro` | 2 |
@@ -459,6 +459,13 @@ Each page's ceiling (the shell's 2 included), measured at the worst case:
 | `settings/tokens.astro` | 4 |
 | `signin.astro` | 1 |
 | `signout.astro` | 3 |
+
+The issue and pull request pages read their collab data in bundles: fixed gateway routes that
+run existing GETs in one invocation (`…/pulls/:n/page`: the pull, its reviews and review comments
+from one Repo DO call; `…/issues/:n/page`: issue, comments, events; `…/issues/:n/lists`: labels,
+open milestones, assignees; their gateway ceilings are in tests/api/audit.mjs). The pull request
+page went from 15 to 9 (repo + those three, where it made ten calls), the issue page from 10 to 6
+(repo + the last two, where it made seven); the rest is the shell's and the page's fixed calls.
 
 ## Checking your page
 
