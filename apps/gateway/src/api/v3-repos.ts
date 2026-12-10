@@ -4,7 +4,7 @@
 // through the Repo DO with the caller as the actor, so its events (`member`, `repository`) feed
 // the index and webhooks. Subrequests per handler: at most 4 beyond authorize(), named on each.
 import { deleteRepo } from "../accounts/create";
-import { ACCEPTANCE_ORG, validLogin } from "../accounts/names";
+import { ACCEPTANCE_ORG, repoHtmlUrl, validLogin } from "../accounts/names";
 import { rank, type Role } from "../auth/actions";
 import { roleOf, type Subject } from "../auth/can";
 import { accountStub, indexStub, registry } from "../env";
@@ -173,7 +173,7 @@ async function putCollaborator(c: V3Ctx): Promise<Response> {
       // Ours: added at once, nothing to accept.
       accepted: true,
       url: `${c.origin}/api/v3/repos/${c.full!.full}/collaborators/${a!.login}`,
-      html_url: `${c.origin}/${c.full!.full}`,
+      html_url: repoHtmlUrl(c.origin, c.full!),
     },
     201,
   );
