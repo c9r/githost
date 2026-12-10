@@ -47,6 +47,7 @@ async function repoNow(c: V3Ctx) {
     owner: { id: owner?.id, login: info.owner, type: info.ownerType },
     name: info.name,
     visibility: info.visibility,
+    description: sum.description ?? null,
     defaultBranch: sum.head,
     createdAt: info.createdAt,
     updatedAt: sum.updatedAt ?? info.createdAt,
@@ -57,17 +58,36 @@ async function repoNow(c: V3Ctx) {
   });
 }
 
-/** `PATCH /repos/:owner/:repo` `{private?, visibility?}` (admins; members:admin). 4 calls. */
+/** A repository description from a request body: a string up to 350 characters; null or "" clears it. */
+export function descriptionOf(v: unknown): string | null | undefined {
+  if (v === undefined) return undefined;
+  if (v === null) return null;
+  return typeof v === "string" && v.length <= 350 ? v : ghFail(422, "description must be a string of at most 350 characters", { errors: [{ resource: "Repository", field: "description", code: "invalid" }] });
+}
+
+/**
+ * `PATCH /repos/:owner/:repo` `{private?, visibility?, description?, default_branch?}` (admins;
+ * members:admin). `default_branch` must name an existing branch. `name` other than the current
+ * one is 422 for now (renames are being designed). 4–6 calls.
+ */
 async function patchRepo(c: V3Ctx): Promise<Response> {
   const b = await ghBody(c.req);
-  const known = ["private", "visibility", "name"];
+  const known = ["private", "visibility", "name", "description", "default_branch"];
   const unknown = Object.keys(b).filter((k) => !known.includes(k));
   if (unknown.length) ghFail(422, `unsupported fields: ${unknown.join(", ")}`, { errors: unknown.map((field) => ({ resource: "Repository", field, code: "unsupported" })) });
-  if (b.name !== undefined && b.name !== c.full!.name) ghFail(422, "renaming repositories isn't supported");
+  if (b.name !== undefined && b.name !== c.full!.name) ghFail(422, "rename not supported yet", { errors: [{ resource: "Repository", field: "name", code: "unsupported" }] });
   let vis: "private" | "public" | null = null;
   if (b.visibility !== undefined) vis = b.visibility === "public" || b.visibility === "private" ? b.visibility : ghFail(422, "visibility must be public or private");
   if (b.private !== undefined) vis = b.private === true ? "private" : b.private === false ? "public" : ghFail(422, "private must be a boolean");
   if (vis === "public" && c.full!.owner.toLowerCase() === ACCEPTANCE_ORG) ghFail(422, "acceptance repositories are always private");
+  const description = descriptionOf(b.description);
+  const branch = b.default_branch;
+  if (branch !== undefined && (typeof branch !== "string" || !branch || branch.startsWith("refs/")))
+    ghFail(422, "default_branch must be a branch name", { errors: [{ resource: "Repository", field: "default_branch", code: "invalid" }] });
+  if (description !== undefined || branch !== undefined) {
+    const r = await c.repo.editRepo({ description, defaultBranch: branch as string | undefined }, actor(c));
+    if (r === "no branch") ghFail(422, `${branch} is not a branch of this repository`, { errors: [{ resource: "Repository", field: "default_branch", code: "invalid" }] });
+  }
   if (vis && vis !== c.policy!.visibility) await c.repo.setVisibility(vis, actor(c));
   return ghJson(await repoNow(c));
 }
