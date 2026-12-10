@@ -1,0 +1,167 @@
+// The runner's door into the gateway (contract: program repo projects/ci/PLAN.md). Behind
+// `x-githost-secret`, checked by internal.ts before this is called. Each handler makes at most
+// 3 subrequests (the contract allows 4), whatever the run's size:
+//
+//   GET  /internal/ci/git/<owner>/<name>/info/refs?service=git-upload-pack   Repo 1
+//   POST /internal/ci/git/<owner>/<name>/git-upload-pack                     as a git fetch
+//   POST /internal/ci/runs                                                   Repo 1
+//   POST /internal/ci/jobs/<owner>/<name>/<jobId>                            Repo 1
+//   POST /internal/ci/logs/<owner>/<name>/<jobId>/<seq>   (≤ 1 MiB)          Repo 1 + R2 put 1
+//   PUT  /internal/ci/logs/<owner>/<name>/<jobId>         (≤ 64 MiB)         Repo 2 + R2 put 1
+
+import { type Env, json, repoStub } from "../env";
+import { infoRefs, uploadPack, wantsV2 } from "../git";
+import { liveKey, logKey, repoDoName, splitRepo, fullName } from "./names";
+import { type CiError, isErr, MAX_JOBS, MAX_STEPS, RUN_CONCLUSIONS } from "./store";
+
+export const MAX_JSON = 1 << 20;
+export const MAX_LOG_PART = 1 << 20;
+export const MAX_LOG = 64 * 2 ** 20;
+
+const bad = (status: number, error: string) => json({ error }, status);
+
+/** Read at most `max` bytes of body, or null if it is longer. */
+export async function readCapped(req: Request, max: number): Promise<Uint8Array | null> {
+  const declared = Number(req.headers.get("content-length") ?? NaN);
+  if (declared > max) return null;
+  if (!req.body) return new Uint8Array();
+  const reader = req.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let n = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    n += value.byteLength;
+    if (n > max) {
+      await reader.cancel();
+      return null;
+    }
+    chunks.push(value);
+  }
+  const out = new Uint8Array(n);
+  let o = 0;
+  for (const c of chunks) out.set(c, (o += c.byteLength) - c.byteLength);
+  return out;
+}
+
+async function jsonBody(req: Request): Promise<Record<string, unknown> | Response> {
+  const b = await readCapped(req, MAX_JSON);
+  if (!b) return bad(413, `body exceeds ${MAX_JSON} bytes`);
+  try {
+    const v = JSON.parse(new TextDecoder().decode(b));
+    if (v && typeof v === "object" && !Array.isArray(v)) return v as Record<string, unknown>;
+  } catch {
+    // fall through
+  }
+  return bad(400, "body must be a JSON object");
+}
+
+const out = (v: unknown, ok = 200) => (isErr(v) ? bad((v as CiError).$error, (v as CiError).message) : json(v, ok));
+
+const STATUSES = ["queued", "in_progress", "completed"];
+const isTime = (v: unknown) => v === undefined || v === null || (typeof v === "string" && Number.isFinite(Date.parse(v)));
+
+function validUpdate(v: Record<string, unknown>): string | null {
+  if (!STATUSES.includes(v.status as string)) return "status must be queued, in_progress or completed";
+  if (v.conclusion !== undefined && v.conclusion !== null && !(RUN_CONCLUSIONS as readonly string[]).includes(v.conclusion as string)) return "bad conclusion";
+  if (v.status === "completed" && !v.conclusion) return "a completed job needs a conclusion";
+  if (!isTime(v.startedAt) || !isTime(v.completedAt)) return "times must be ISO 8601";
+  const steps = v.steps ?? [];
+  if (!Array.isArray(steps) || steps.length > MAX_STEPS) return `steps must be a list of at most ${MAX_STEPS}`;
+  for (const s of steps as Record<string, unknown>[]) {
+    if (!s || typeof s !== "object" || !Number.isInteger(s.number) || typeof s.name !== "string" || !STATUSES.includes(s.status as string)) return "bad step";
+    if (!isTime(s.startedAt) || !isTime(s.completedAt)) return "step times must be ISO 8601";
+  }
+  return null;
+}
+
+export async function ciInternal(req: Request, env: Env, url: URL): Promise<Response> {
+  const path = url.pathname;
+  const m = req.method;
+
+  const g = /^\/internal\/ci\/git\/([^/]+)\/([^/]+?)(?:\.git)?\/(info\/refs|git-upload-pack)$/.exec(path);
+  if (g) {
+    const doName = repoDoName(decodeURIComponent(g[1]), decodeURIComponent(g[2]));
+    if (!doName) return bad(404, "repository not found");
+    // Read-only: the runner checks out; it never pushes through this door.
+    if (g[3] === "info/refs" && m === "GET") {
+      if (url.searchParams.get("service") !== "git-upload-pack") return new Response("read-only: upload-pack only\n", { status: 403 });
+      return infoRefs(env, doName, "git-upload-pack", wantsV2(req));
+    }
+    if (g[3] === "git-upload-pack" && m === "POST") return uploadPack(env, doName, req);
+    return bad(404, "not found");
+  }
+
+  if (path === "/internal/ci/runs" && m === "POST") {
+    const v = await jsonBody(req);
+    if (v instanceof Response) return v;
+    const r = typeof v.repo === "string" ? splitRepo(v.repo) : null;
+    const doName = r && repoDoName(r.owner, r.name);
+    if (!r || !doName) return bad(404, "repository not found");
+    const jobs = v.jobs;
+    if (!Array.isArray(jobs) || !jobs.length || jobs.length > MAX_JOBS) return bad(400, `jobs must be a list of 1..${MAX_JOBS}`);
+    for (const j of jobs as Record<string, unknown>[])
+      if (!j || typeof j.key !== "string" || typeof j.name !== "string" || !(j.needs === undefined || (Array.isArray(j.needs) && j.needs.every((x) => typeof x === "string"))))
+        return bad(400, "each job needs a key, a name, and needs: [key]");
+    for (const k of ["dispatchId", "workflowPath", "workflowName", "sha", "ref", "event", "actor"])
+      if (typeof v[k] !== "string" || !(v[k] as string).length) return bad(400, `${k} is required`);
+    if (!/^[0-9a-f]{40}$/.test(v.sha as string)) return bad(400, "sha must be a commit id");
+    if (v.runId !== undefined && v.runId !== null && !Number.isInteger(v.runId)) return bad(400, "runId must be an integer");
+    const res = await repoStub(env, doName).ci("register", {
+      repo: fullName(r.owner, r.name),
+      dispatchId: v.dispatchId,
+      workflowPath: v.workflowPath,
+      workflowName: v.workflowName,
+      sha: v.sha,
+      ref: v.ref,
+      event: v.event,
+      actor: v.actor,
+      runId: v.runId ?? null,
+      jobs: (jobs as { key: string; name: string; needs?: string[] }[]).map((j) => ({ key: j.key, name: j.name, needs: j.needs ?? [] })),
+    });
+    return out(res, 201);
+  }
+
+  const j = /^\/internal\/ci\/(jobs|logs)\/([^/]+)\/([^/]+)\/(\d+)(?:\/(\d+))?$/.exec(path);
+  if (j) {
+    const [, kind, owner, name, idStr, seqStr] = j;
+    const doName = repoDoName(decodeURIComponent(owner), decodeURIComponent(name));
+    if (!doName) return bad(404, "repository not found");
+    const full = fullName(decodeURIComponent(owner), decodeURIComponent(name));
+    const id = Number(idStr);
+    const stub = repoStub(env, doName);
+
+    if (kind === "jobs" && !seqStr && m === "POST") {
+      const v = await jsonBody(req);
+      if (v instanceof Response) return v;
+      const why = validUpdate(v);
+      if (why) return bad(400, why);
+      return out(await stub.ci("jobUpdate", { repo: full, id, update: v }));
+    }
+
+    if (kind === "logs" && seqStr && m === "POST") {
+      const seq = Number(seqStr);
+      const body = await readCapped(req, MAX_LOG_PART);
+      if (!body) return bad(413, `a log part is at most ${MAX_LOG_PART} bytes`);
+      const res = (await stub.ci("logStored", { repo: full, id, seq })) as { cancel: boolean; store: boolean } | CiError;
+      if (isErr(res)) return out(res);
+      if (res.store) await env.PACKS.put(liveKey(full, id, seq), body, { httpMetadata: { contentType: "text/plain; charset=utf-8" } });
+      return json({ cancel: res.cancel });
+    }
+
+    if (kind === "logs" && !seqStr && m === "PUT") {
+      const len = Number(req.headers.get("content-length"));
+      if (!req.body || !Number.isInteger(len) || len < 0) return bad(411, "a whole log needs a content-length");
+      if (len > MAX_LOG) return bad(413, `a whole log is at most ${MAX_LOG} bytes; truncate it with a line saying so`);
+      const allowed = (await stub.ci("logAllowed", { repo: full, id })) as { ok: boolean; cancel: boolean } | CiError;
+      if (isErr(allowed)) return out(allowed);
+      if (!allowed.ok) {
+        await req.body.cancel();
+        return json({ cancel: true });
+      }
+      await env.PACKS.put(logKey(full, id), req.body, { httpMetadata: { contentType: "text/plain; charset=utf-8" } });
+      return out(await stub.ci("logStored", { repo: full, id, seq: null }), 201);
+    }
+  }
+  return bad(404, "not found");
+}

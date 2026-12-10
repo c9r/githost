@@ -1,0 +1,109 @@
+// Reaching the runner (crates/runner): `POST /dispatch`, `POST /cancel`, one subrequest each.
+//
+// Locally the runner is a native process at RUNNER_URL (scripts/serve.mjs passes it in).
+// In production it is the RUNNER Container binding: one container per dispatch (the `Runner`
+// Durable Object, named by the dispatch id), so a run's jobs share one machine and nothing is
+// shared between dispatches. Its only way out is http://gateway.internal, routed to RunnerEgress:
+// the gateway's /internal routes (/internal/ci/* for state and logs, /internal/ci/git for the
+// checkout), served with this Worker's bindings. Modelled on container.ts (the engine).
+
+import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
+import type { Env } from "../env";
+import { internal } from "../internal";
+import type { Dispatch } from "./store";
+
+/** Where the runner listens inside its container (its Dockerfile: --listen 0.0.0.0:8080). */
+const PORT = 8080;
+export const RUNNER_EGRESS_HOST = "gateway.internal";
+/** 1 vCPU, 6 GiB, 12 GB disk: a workspace, a toolchain cache, and the job's own processes. */
+const INSTANCE = "standard-2";
+/** A runner with nothing to do sleeps; a dispatch is one run, so this is its tail. */
+const IDLE_MS = 5 * 60_000;
+
+export class RunnerUnavailable extends Error {}
+
+/** One subrequest to the runner for `dispatchId` (its container in production). */
+export async function runnerFetch(env: Env, dispatchId: string, path: "/dispatch" | "/cancel", body: unknown): Promise<Response> {
+  const init: RequestInit = {
+    method: "POST",
+    headers: { "x-githost-secret": env.INTERNAL_SECRET ?? "", "content-type": "application/json" },
+    body: JSON.stringify(body),
+  };
+  if (env.RUNNER) return env.RUNNER.get(env.RUNNER.idFromName(dispatchId)).fetch(new Request(`http://runner${path}`, init));
+  if (!env.RUNNER_URL) throw new RunnerUnavailable("no runner is configured (RUNNER_URL)");
+  try {
+    return await fetch(`${env.RUNNER_URL.replace(/\/+$/, "")}${path}`, init);
+  } catch (e) {
+    throw new RunnerUnavailable(`runner unreachable: ${(e as Error).message}`);
+  }
+}
+
+/** Send a dispatch; true when the runner accepted it (202). */
+export async function dispatch(env: Env, d: Dispatch): Promise<boolean> {
+  const res = await runnerFetch(env, d.dispatchId, "/dispatch", d);
+  await res.body?.cancel();
+  return res.ok;
+}
+
+/** Best effort: the runner also learns of a cancel from its next callback's reply. */
+export async function cancelRun(env: Env, dispatchId: string, runId: number): Promise<void> {
+  try {
+    const res = await runnerFetch(env, dispatchId, "/cancel", { runId });
+    await res.body?.cancel();
+  } catch {
+    // the callback reply carries it
+  }
+}
+
+export class Runner extends DurableObject<Env> {
+  private starting: Promise<void> | null = null;
+
+  private container(): Container {
+    const c = this.ctx.container;
+    if (!c) throw new Error("Runner: no container (this class only runs with a containers config)");
+    return c;
+  }
+
+  private async start(): Promise<void> {
+    const c = this.container();
+    if (!c.running) {
+      const loopback = (this.ctx.exports as unknown as Record<string, Fetcher | ((o: { props: object }) => Fetcher)>).RunnerEgress;
+      const egress = typeof loopback === "function" ? loopback({ props: {} }) : loopback;
+      await c.interceptOutboundHttp(RUNNER_EGRESS_HOST, egress);
+      c.start({
+        image: c.images.runner,
+        instance: INSTANCE,
+        enableInternet: false,
+        env: { GITHOST_INTERNAL_SECRET: this.env.INTERNAL_SECRET ?? "", GITHOST_GATEWAY: `http://${RUNNER_EGRESS_HOST}` },
+      });
+      await c.setInactivityTimeout(IDLE_MS);
+    }
+    for (let i = 0; i < 300; i++) {
+      try {
+        const r = await c.getTcpPort(PORT).fetch("http://runner/health");
+        if (r.ok) return;
+      } catch {
+        // not listening yet
+      }
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    throw new Error("Runner: container did not become healthy");
+  }
+
+  async fetch(req: Request): Promise<Response> {
+    if (!this.container().running) this.starting = null;
+    this.starting ??= this.start().catch((e) => {
+      this.starting = null;
+      throw e;
+    });
+    await this.starting;
+    return this.container().getTcpPort(PORT).fetch(req);
+  }
+}
+
+/** The runner container's egress: the gateway's /internal routes, with this Worker's bindings. */
+export class RunnerEgress extends WorkerEntrypoint<Env> {
+  async fetch(req: Request): Promise<Response> {
+    return internal(req, this.env, new URL(req.url));
+  }
+}

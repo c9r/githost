@@ -23,6 +23,10 @@ export interface Env {
   SUBREQUEST_BUDGET?: string;
   /** "1": local demo seeding may set the clock (src/devclock.ts). Never set in production. */
   DEV_CLOCK?: string;
+  /** CI: where the runner listens locally (a native process, scripts/serve.mjs). Unused when RUNNER is bound. */
+  RUNNER_URL?: string;
+  /** CI, production: the runner as a Container, one instance per dispatch (src/ci/runner.ts). */
+  RUNNER?: DurableObjectNamespace<import("./ci/runner").Runner>;
   /** The web UI Worker (apps/web). Optional so the gateway runs without it. */
   WEB?: Fetcher;
 }

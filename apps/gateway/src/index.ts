@@ -3,6 +3,7 @@ import { api } from "./api";
 import { infoRefs, receivePack, uploadPack, wantsV2 } from "./git";
 import { devClock } from "./devclock";
 import { internal } from "./internal";
+import { ciV3 } from "./ci/shim";
 import { BodyTooLarge, isStrict, MAX_REQUEST_BODY } from "./limits";
 import { type BindingKind, budgeted, newBudget, runWith, SubrequestBudgetExceeded } from "./budget";
 import { searchApi } from "./search/api";
@@ -13,6 +14,7 @@ export { Registry } from "./registry";
 export { Repo } from "./repo";
 export { Engine, EngineEgress } from "./container";
 export { Search } from "./search/do";
+export { Runner, RunnerEgress } from "./ci/runner";
 
 function isAdmin(req: Request, env: Env): boolean {
   const m = /^Bearer (.+)$/.exec(req.headers.get("authorization") ?? "");
@@ -116,6 +118,10 @@ async function route(req: Request, env: Env): Promise<Response> {
     if (path.startsWith("/acceptance/")) return acceptance(req, env, url);
     if (path === "/api/dev/clock") return devClock(req, env, isAdmin(req, env));
     if (path.startsWith("/api/v3/search/")) return searchApi(req, env as SearchEnv, url);
+    if (path.startsWith("/api/v3/")) {
+      const r = await ciV3(req, env, url); // CI's routes, until platform's /api/v3 router lands
+      if (r) return r;
+    }
     if (path.startsWith("/api/")) return api(req, env, url);
     if (path.startsWith("/internal/")) return internal(req, env, url);
     const m = /^\/([^/]+?)(?:\.git)?\/(info\/refs|git-upload-pack|git-receive-pack)$/.exec(path);
@@ -130,6 +136,7 @@ const BINDINGS: Record<string, BindingKind> = {
   REGISTRY: "durable-object",
   REPO: "durable-object",
   ENGINE: "durable-object",
+  RUNNER: "durable-object",
   SEARCH: "durable-object",
   PACKS: "r2",
   WEB: "service",

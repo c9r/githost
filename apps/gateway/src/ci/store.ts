@@ -1,0 +1,943 @@
+// CI state, inside the Repo DO (shared decision 4: the Repo DO holds checks). The Repo DO's one
+// delegating method, `ci(op, args)`, lands in `ciOp` here, so repo.ts barely changes.
+//
+// Everything here is SQL in the DO's own SQLite: no subrequests, and every list is a page.
+// Every state change appends its event (events.ts) in the same transaction.
+//
+// Tables: ci_workflows (seen paths), ci_runs, ci_checks (jobs and agents' own check runs, one
+// id space, since a job *is* a check run), ci_suites (one per workflow run; one per creator and
+// commit for agents' check runs), ci_statuses, ci_secrets (write-only), ci_dispatches (what was
+// sent to the runner, kept for re-runs), ci_events, ci_actors (login → GitHub type).
+
+import type { Env } from "../env";
+import { emit } from "./events";
+import { type Base, type CheckRow, type RunRow, type StatusRow, type SuiteRow, type WorkflowRow, baseFor, checkRun, checkSuite, job, run, status as statusShape, workflow } from "./shape";
+
+/** A run whose runner sends nothing for this long is failed by the watchdog (alarm). */
+export const STALL_MS = 10 * 60_000;
+export const MAX_JOBS = 256;
+export const MAX_STEPS = 1000;
+export const MAX_SECRETS = 100;
+export const MAX_SECRET_BYTES = 48 * 1024;
+export const MAX_STATUSES_PER_SHA = 1000;
+export const MAX_CHECKS_PER_SHA = 1000;
+/** Watchdog work per alarm: runs failed per step (more re-arm the alarm). */
+const WATCHDOG_BATCH = 20;
+/** Dispatches kept for re-runs once their run registers its own copy. */
+const DISPATCH_KEEP_MS = 7 * 24 * 3600_000;
+
+export const RUN_CONCLUSIONS = ["success", "failure", "cancelled", "skipped", "timed_out"] as const;
+export const CHECK_CONCLUSIONS = ["action_required", "cancelled", "failure", "neutral", "success", "skipped", "stale", "timed_out"] as const;
+export const STATUS_STATES = ["error", "failure", "pending", "success"] as const;
+
+export interface CiError {
+  $error: number;
+  message: string;
+}
+export const err = (status: number, message: string): CiError => ({ $error: status, message });
+export const isErr = (v: unknown): v is CiError => !!v && typeof v === "object" && "$error" in v;
+
+export interface Dispatch {
+  dispatchId: string;
+  repo: string;
+  event: string;
+  sha: string;
+  ref: string;
+  before?: string;
+  actor: string;
+  pr?: { number: number; baseRef: string; baseSha: string; headRef: string; action?: string };
+  inputs?: Record<string, unknown>;
+  workflow?: string;
+  rerun?: { runId: number; jobs?: string[] };
+}
+
+export interface Who {
+  login: string;
+  type: string; // GitHub's: "Bot" for agents, "User" for people
+}
+
+const SCHEMA = `
+  CREATE TABLE IF NOT EXISTS ci_meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS ci_actors (login TEXT PRIMARY KEY, type TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS ci_workflows (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, path TEXT NOT NULL UNIQUE, name TEXT NOT NULL,
+    created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+  CREATE TABLE IF NOT EXISTS ci_dispatches (id TEXT PRIMARY KEY, body TEXT NOT NULL, at INTEGER NOT NULL);
+  CREATE TABLE IF NOT EXISTS ci_suites (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, head_sha TEXT NOT NULL, head_branch TEXT,
+    creator TEXT NOT NULL, run_id INTEGER, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+  CREATE INDEX IF NOT EXISTS ci_suites_sha ON ci_suites(head_sha, id);
+  CREATE TABLE IF NOT EXISTS ci_runs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, workflow_id INTEGER NOT NULL, run_number INTEGER NOT NULL,
+    attempt INTEGER NOT NULL, dispatch_id TEXT NOT NULL, dispatch TEXT NOT NULL, event TEXT NOT NULL,
+    sha TEXT NOT NULL, ref TEXT NOT NULL, actor TEXT NOT NULL, triggering_actor TEXT NOT NULL,
+    status TEXT NOT NULL, conclusion TEXT, suite_id INTEGER NOT NULL,
+    cancel_requested INTEGER NOT NULL DEFAULT 0, rerun_jobs TEXT,
+    created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, run_started_at INTEGER NOT NULL,
+    last_seen INTEGER NOT NULL);
+  CREATE INDEX IF NOT EXISTS ci_runs_wf ON ci_runs(workflow_id, id);
+  CREATE INDEX IF NOT EXISTS ci_runs_sha ON ci_runs(sha);
+  CREATE INDEX IF NOT EXISTS ci_runs_live ON ci_runs(status, last_seen);
+  CREATE TABLE IF NOT EXISTS ci_checks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, run_id INTEGER, attempt INTEGER,
+    job_key TEXT, needs TEXT, suite_id INTEGER NOT NULL, head_sha TEXT NOT NULL, head_branch TEXT,
+    name TEXT NOT NULL, status TEXT NOT NULL, conclusion TEXT, steps TEXT,
+    started_at INTEGER, completed_at INTEGER, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
+    creator TEXT NOT NULL, details_url TEXT, external_id TEXT, output TEXT,
+    log_job INTEGER, log_parts INTEGER NOT NULL DEFAULT 0, log_stored INTEGER NOT NULL DEFAULT 0);
+  CREATE INDEX IF NOT EXISTS ci_checks_sha ON ci_checks(head_sha, name, id);
+  CREATE INDEX IF NOT EXISTS ci_checks_run ON ci_checks(run_id, attempt, id);
+  CREATE INDEX IF NOT EXISTS ci_checks_suite ON ci_checks(suite_id, id);
+  CREATE TABLE IF NOT EXISTS ci_statuses (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, sha TEXT NOT NULL, context TEXT NOT NULL, state TEXT NOT NULL,
+    description TEXT, target_url TEXT, creator TEXT NOT NULL, created_at INTEGER NOT NULL);
+  CREATE INDEX IF NOT EXISTS ci_statuses_sha ON ci_statuses(sha, context, id);
+  CREATE TABLE IF NOT EXISTS ci_secrets (
+    name TEXT PRIMARY KEY, value TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+  CREATE TABLE IF NOT EXISTS ci_events (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT, type TEXT NOT NULL, action TEXT, actor TEXT NOT NULL,
+    at INTEGER NOT NULL, payload TEXT NOT NULL);
+`;
+
+const ready = new WeakSet<SqlStorage>();
+export function ensureSchema(sql: SqlStorage): void {
+  if (ready.has(sql)) return;
+  sql.exec(SCHEMA);
+  ready.add(sql);
+}
+
+const RUN_SELECT = `SELECT r.*, w.path AS workflow_path, w.name AS workflow_name,
+  COALESCE(a.type, 'Bot') AS actor_type, COALESCE(t.type, 'Bot') AS triggering_actor_type
+  FROM ci_runs r JOIN ci_workflows w ON w.id = r.workflow_id
+  LEFT JOIN ci_actors a ON a.login = r.actor LEFT JOIN ci_actors t ON t.login = r.triggering_actor`;
+const CHECK_SELECT = `SELECT c.*, COALESCE(a.type, 'Bot') AS creator_type, w.name AS workflow_name
+  FROM ci_checks c LEFT JOIN ci_actors a ON a.login = c.creator
+  LEFT JOIN ci_runs r ON r.id = c.run_id LEFT JOIN ci_workflows w ON w.id = r.workflow_id`;
+
+/** The store as the Repo DO sees it: its SQL, its storage (transactions, alarm), its env. */
+export class CiStore {
+  readonly sql: SqlStorage;
+  readonly b: Base;
+  readonly repo: string;
+  constructor(
+    readonly storage: DurableObjectStorage,
+    readonly env: Env,
+    repo: string,
+  ) {
+    this.sql = storage.sql;
+    ensureSchema(this.sql);
+    if (repo && this.meta("repo") !== repo) this.setMeta("repo", repo);
+    this.repo = repo || this.meta("repo") || "";
+    this.b = baseFor(env.PUBLIC_ORIGIN ?? "", this.repo);
+  }
+
+  meta(k: string): string | null {
+    return this.sql.exec<{ v: string }>("SELECT v FROM ci_meta WHERE k = ?", k).toArray()[0]?.v ?? null;
+  }
+  setMeta(k: string, v: string): void {
+    this.sql.exec("INSERT OR REPLACE INTO ci_meta VALUES (?, ?)", k, v);
+  }
+  private tx<T>(fn: () => T): T {
+    return this.storage.transactionSync(fn);
+  }
+  private who(w: Who): void {
+    this.sql.exec("INSERT OR REPLACE INTO ci_actors (login, type) VALUES (?, ?)", w.login, w.type);
+  }
+  private typeOf(login: string): string {
+    return this.sql.exec<{ type: string }>("SELECT type FROM ci_actors WHERE login = ?", login).toArray()[0]?.type ?? "Bot";
+  }
+
+  // ---- refs (the Repo DO's own table, read-only here) ----
+
+  /** A branch, tag, full ref name or commit id → commit id. */
+  resolve(ref: string): { ref: string; sha: string } | null {
+    if (/^[0-9a-f]{40}$/.test(ref)) return { ref, sha: ref };
+    for (const name of [ref, `refs/heads/${ref}`, `refs/tags/${ref}`]) {
+      const r = this.sql.exec<{ oid: string; peeled: string | null }>("SELECT oid, peeled FROM refs WHERE name = ?", name).toArray()[0];
+      if (r) return { ref: name, sha: r.peeled ?? r.oid };
+    }
+    return null;
+  }
+
+  // ---- reads ----
+
+  runRow(id: number): RunRow | null {
+    return (this.sql.exec(`${RUN_SELECT} WHERE r.id = ?`, id).toArray()[0] as unknown as RunRow) ?? null;
+  }
+  checkRow(id: number): CheckRow | null {
+    const c = this.sql.exec(`${CHECK_SELECT} WHERE c.id = ?`, id).toArray()[0] as unknown as CheckRow | undefined;
+    if (!c) return null;
+    if (c.kind === "job") c.run_attempt = c.attempt;
+    return c;
+  }
+  private jobsOf(runId: number, attempt: number): CheckRow[] {
+    return this.sql.exec(`${CHECK_SELECT} WHERE c.run_id = ? AND c.attempt = ? ORDER BY c.id`, runId, attempt).toArray() as unknown as CheckRow[];
+  }
+
+  listRuns(f: { workflow?: string; actor?: string; branch?: string; event?: string; status?: string; head_sha?: string }, limit: number, offset: number) {
+    const where: string[] = [];
+    const args: unknown[] = [];
+    if (f.workflow) {
+      const w = this.workflowRow(f.workflow);
+      if (!w) return err(404, "workflow not found");
+      where.push("r.workflow_id = ?");
+      args.push(w.id);
+    }
+    if (f.actor) where.push("r.actor = ?"), args.push(f.actor);
+    if (f.branch) where.push("r.ref = ?"), args.push(f.branch.startsWith("refs/") ? f.branch : `refs/heads/${f.branch}`);
+    if (f.event) where.push("r.event = ?"), args.push(f.event);
+    if (f.head_sha) where.push("r.sha = ?"), args.push(f.head_sha);
+    if (f.status) {
+      if (["queued", "in_progress", "completed", "requested", "waiting", "pending"].includes(f.status)) where.push("r.status = ?");
+      else where.push("r.conclusion = ?");
+      args.push(f.status);
+    }
+    const w = where.length ? ` WHERE ${where.join(" AND ")}` : "";
+    const total = this.sql.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM ci_runs r${w}`, ...args).one().n;
+    const rows = this.sql.exec(`${RUN_SELECT}${w} ORDER BY r.id DESC LIMIT ? OFFSET ?`, ...args, limit, offset).toArray() as unknown as RunRow[];
+    return { total_count: total, workflow_runs: rows.map((r) => run(this.b, r)) };
+  }
+
+  getRun(id: number) {
+    const r = this.runRow(id);
+    return r ? run(this.b, r) : err(404, "workflow run not found");
+  }
+
+  runJobs(runId: number, all: boolean, attempt: number | null, limit: number, offset: number) {
+    const r = this.runRow(runId);
+    if (!r) return err(404, "workflow run not found");
+    const cond = attempt !== null ? "c.attempt = ?" : all ? "1 = 1 AND ? IS NOT NULL" : "c.attempt = ?";
+    const a = attempt ?? r.attempt;
+    const total = this.sql.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM ci_checks c WHERE c.run_id = ? AND ${cond}`, runId, a).one().n;
+    const rows = this.sql
+      .exec(`${CHECK_SELECT} WHERE c.run_id = ? AND ${cond} ORDER BY c.id LIMIT ? OFFSET ?`, runId, a, limit, offset)
+      .toArray() as unknown as CheckRow[];
+    return { total_count: total, jobs: rows.map((j) => job(this.b, j)) };
+  }
+
+  getJob(id: number) {
+    const j = this.checkRow(id);
+    return j && j.kind === "job" ? job(this.b, j) : err(404, "job not found");
+  }
+
+  /** Where a job's log is: the job whose R2 keys hold it (re-runs copy jobs), parts, whole. */
+  logInfo(id: number) {
+    const j = this.checkRow(id);
+    if (!j || j.kind !== "job") return err(404, "job not found");
+    const src = j.log_job ? this.checkRow(j.log_job) : j;
+    return { job: j.log_job ?? j.id, status: j.status, parts: src?.log_parts ?? 0, stored: src?.log_stored === 1 };
+  }
+
+  private workflowRow(idOrFile: string): WorkflowRow | null {
+    if (/^\d+$/.test(idOrFile)) return (this.sql.exec("SELECT * FROM ci_workflows WHERE id = ?", Number(idOrFile)).toArray()[0] as unknown as WorkflowRow) ?? null;
+    const path = idOrFile.includes("/") ? idOrFile : `.github/workflows/${idOrFile}`;
+    return (this.sql.exec("SELECT * FROM ci_workflows WHERE path = ?", path).toArray()[0] as unknown as WorkflowRow) ?? null;
+  }
+
+  listWorkflows(limit: number, offset: number) {
+    const total = this.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM ci_workflows").one().n;
+    const rows = this.sql.exec("SELECT * FROM ci_workflows ORDER BY id LIMIT ? OFFSET ?", limit, offset).toArray() as unknown as WorkflowRow[];
+    return { total_count: total, workflows: rows.map((w) => workflowShape(this.b, w)) };
+  }
+
+  getWorkflow(idOrFile: string) {
+    const w = this.workflowRow(idOrFile);
+    return w ? workflowShape(this.b, w) : err(404, "workflow not found");
+  }
+
+  // ---- the runner's side (contract: projects/ci/PLAN.md) ----
+
+  /** Remember a dispatch (so a re-run can repeat it) and return it with its id. */
+  newDispatch(d: Omit<Dispatch, "dispatchId">): Dispatch {
+    const full: Dispatch = { ...d, dispatchId: crypto.randomUUID() };
+    this.sql.exec("INSERT INTO ci_dispatches (id, body, at) VALUES (?, ?, ?)", full.dispatchId, JSON.stringify(full), Date.now());
+    return full;
+  }
+
+  /** `POST /internal/ci/runs`: register a workflow run (or, with runId, its next attempt). */
+  register(a: {
+    dispatchId: string;
+    workflowPath: string;
+    workflowName: string;
+    sha: string;
+    ref: string;
+    event: string;
+    actor: string;
+    runId?: number | null;
+    jobs: { key: string; name: string; needs?: string[] }[];
+  }) {
+    const now = Date.now();
+    const keys = new Set(a.jobs.map((j) => j.key));
+    if (keys.size !== a.jobs.length) return err(400, "job keys must be unique");
+    const out = this.tx(() => {
+      let r: RunRow;
+      let carry = new Map<string, CheckRow>();
+      if (a.runId) {
+        const prev = this.runRow(a.runId);
+        if (!prev) return err(404, "workflow run not found");
+        const rerun = prev.status === "queued" && this.sql.exec<{ j: string | null }>("SELECT rerun_jobs AS j FROM ci_runs WHERE id = ?", prev.id).one().j;
+        const prevJobs = this.jobsOf(prev.id, prev.attempt);
+        if (rerun && rerun !== "null") {
+          // Re-run of some jobs: they and everything that needs them run; the rest carry over.
+          const run = new Set(JSON.parse(rerun) as string[]);
+          for (let grew = true; grew; ) {
+            grew = false;
+            for (const j of a.jobs) if (!run.has(j.key) && (j.needs ?? []).some((n) => run.has(n))) (run.add(j.key), (grew = true));
+          }
+          for (const p of prevJobs) if (p.job_key && keys.has(p.job_key) && !run.has(p.job_key)) carry.set(p.job_key, p);
+        }
+        this.sql.exec(
+          `UPDATE ci_runs SET attempt = attempt + 1, dispatch_id = ?, status = 'queued', conclusion = NULL, cancel_requested = 0,
+           rerun_jobs = NULL, updated_at = ?, run_started_at = ?, last_seen = ? WHERE id = ?`,
+          a.dispatchId, now, now, now, prev.id,
+        );
+        r = this.runRow(prev.id)!;
+      } else {
+        this.who({ login: a.actor, type: this.typeOf(a.actor) });
+        this.sql.exec(
+          "INSERT INTO ci_workflows (path, name, created_at, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(path) DO UPDATE SET name = excluded.name, updated_at = excluded.updated_at",
+          a.workflowPath, a.workflowName, now, now,
+        );
+        const wf = this.sql.exec<{ id: number }>("SELECT id FROM ci_workflows WHERE path = ?", a.workflowPath).one().id;
+        const n = this.sql.exec<{ n: number | null }>("SELECT MAX(run_number) AS n FROM ci_runs WHERE workflow_id = ?", wf).one().n ?? 0;
+        this.sql.exec("INSERT INTO ci_suites (head_sha, head_branch, creator, run_id, created_at, updated_at) VALUES (?, ?, 'github-actions', NULL, ?, ?)", a.sha, a.ref, now, now);
+        const suite = this.sql.exec<{ id: number }>("SELECT last_insert_rowid() AS id").one().id;
+        const d = this.sql.exec<{ body: string }>("SELECT body FROM ci_dispatches WHERE id = ?", a.dispatchId).toArray()[0]?.body;
+        const dispatch = d ?? JSON.stringify({ dispatchId: a.dispatchId, repo: this.repo, event: a.event, sha: a.sha, ref: a.ref, actor: a.actor });
+        this.sql.exec(
+          `INSERT INTO ci_runs (workflow_id, run_number, attempt, dispatch_id, dispatch, event, sha, ref, actor, triggering_actor,
+           status, conclusion, suite_id, created_at, updated_at, run_started_at, last_seen)
+           VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?, 'queued', NULL, ?, ?, ?, ?, ?)`,
+          wf, n + 1, a.dispatchId, dispatch, a.event, a.sha, a.ref, a.actor, a.actor, suite, now, now, now, now,
+        );
+        const id = this.sql.exec<{ id: number }>("SELECT last_insert_rowid() AS id").one().id;
+        this.sql.exec("UPDATE ci_suites SET run_id = ? WHERE id = ?", id, suite);
+        r = this.runRow(id)!;
+      }
+      const jobIds: Record<string, number> = {};
+      for (const j of a.jobs) {
+        const c = carry.get(j.key);
+        if (c) {
+          this.sql.exec(
+            `INSERT INTO ci_checks (kind, run_id, attempt, job_key, needs, suite_id, head_sha, head_branch, name, status, conclusion, steps,
+             started_at, completed_at, created_at, updated_at, creator, log_job, log_parts, log_stored)
+             VALUES ('job', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'github-actions', ?, ?, ?)`,
+            r.id, r.attempt, j.key, JSON.stringify(j.needs ?? []), r.suite_id, r.sha, r.ref, j.name, c.status, c.conclusion, c.steps,
+            c.started_at, c.completed_at, now, now, c.log_job ?? c.id, c.log_parts, c.log_stored,
+          );
+        } else {
+          this.sql.exec(
+            `INSERT INTO ci_checks (kind, run_id, attempt, job_key, needs, suite_id, head_sha, head_branch, name, status, steps, created_at, updated_at, creator)
+             VALUES ('job', ?, ?, ?, ?, ?, ?, ?, ?, 'queued', '[]', ?, ?, 'github-actions')`,
+            r.id, r.attempt, j.key, JSON.stringify(j.needs ?? []), r.suite_id, r.sha, r.ref, j.name, now, now,
+          );
+        }
+        jobIds[j.key] = this.sql.exec<{ id: number }>("SELECT last_insert_rowid() AS id").one().id;
+        if (!c) emit(this.sql, { type: "workflow_job", action: "queued", actor: this.actorOf(r), payload: { workflow_job: job(this.b, this.checkRow(jobIds[j.key])!) } }, now);
+      }
+      emit(this.sql, { type: "workflow_run", action: "requested", actor: this.actorOf(r), payload: this.runPayload(r) }, now);
+      this.settle(r.id, now);
+      return { runId: r.id, runNumber: r.run_number, attempt: r.attempt, jobIds, cancelled: false };
+    });
+    if (isErr(out)) return out;
+    return { ...out, secrets: this.secretValues() };
+  }
+
+  private actorOf(r: RunRow): Who {
+    return { login: r.triggering_actor, type: r.triggering_actor_type ?? "Bot" };
+  }
+  private runPayload(r: RunRow) {
+    const wf = this.sql.exec("SELECT * FROM ci_workflows WHERE id = ?", r.workflow_id).one() as unknown as WorkflowRow;
+    return { workflow_run: run(this.b, r), workflow: workflowShape(this.b, wf) };
+  }
+
+  /** Recompute a run's status and conclusion from its current attempt's jobs; emit changes. */
+  private settle(runId: number, now: number): void {
+    const r = this.runRow(runId)!;
+    const jobs = this.sql
+      .exec<{ status: string; conclusion: string | null; carried: number }>(
+        "SELECT status, conclusion, log_job IS NOT NULL AS carried FROM ci_checks WHERE run_id = ? AND attempt = ?",
+        runId,
+        r.attempt,
+      )
+      .toArray();
+    let status: string;
+    let conclusion: string | null = null;
+    if (jobs.every((j) => j.status === "completed")) {
+      status = "completed";
+      const cs = new Set(jobs.map((j) => j.conclusion));
+      conclusion = cs.has("failure")
+        ? "failure"
+        : cs.has("timed_out")
+          ? "timed_out"
+          : cs.has("cancelled")
+            ? "cancelled"
+            : jobs.length && jobs.every((j) => j.conclusion === "skipped")
+              ? "skipped"
+              : "success";
+      // Jobs carried over from the previous attempt don't make a re-run "in progress".
+    } else status = jobs.some((j) => !j.carried && j.status !== "queued") ? "in_progress" : "queued";
+    if (status === r.status && conclusion === r.conclusion) return;
+    this.sql.exec("UPDATE ci_runs SET status = ?, conclusion = ?, updated_at = ? WHERE id = ?", status, conclusion, now, runId);
+    this.sql.exec("UPDATE ci_suites SET updated_at = ? WHERE id = ?", now, r.suite_id);
+    const nr = this.runRow(runId)!;
+    if (status !== r.status && status !== "queued") {
+      emit(this.sql, { type: "workflow_run", action: status, actor: this.actorOf(nr), payload: this.runPayload(nr) }, now);
+      if (status === "completed")
+        emit(this.sql, { type: "check_suite", action: "completed", actor: this.actorOf(nr), payload: { check_suite: checkSuite(this.b, this.suiteRow(nr.suite_id)!) } }, now);
+    }
+  }
+
+  /** `POST /internal/ci/jobs/<repo>/<id>`: a job's status and steps. → {cancel} */
+  jobUpdate(
+    id: number,
+    u: { status: string; conclusion?: string | null; startedAt?: string | null; completedAt?: string | null; steps?: unknown[] },
+  ) {
+    const now = Date.now();
+    return this.tx(() => {
+      const j = this.checkRow(id);
+      if (!j || j.kind !== "job") return err(404, "job not found");
+      const r = this.runRow(j.run_id!)!;
+      this.sql.exec("UPDATE ci_runs SET last_seen = ? WHERE id = ?", now, r.id);
+      // A runner still working on a superseded attempt is told to stop; nothing it says lands.
+      if (j.attempt !== r.attempt) return { cancel: true };
+      // A finished job stays finished (carried-over jobs, late or repeated reports).
+      if (j.status === "completed") return { cancel: r.cancel_requested === 1 };
+      const started = u.startedAt ? Date.parse(u.startedAt) : u.status !== "queued" ? (j.started_at ?? now) : null;
+      const completed = u.status === "completed" ? (u.completedAt ? Date.parse(u.completedAt) : now) : null;
+      this.sql.exec(
+        "UPDATE ci_checks SET status = ?, conclusion = ?, steps = ?, started_at = COALESCE(?, started_at), completed_at = ?, updated_at = ? WHERE id = ?",
+        u.status,
+        u.status === "completed" ? (u.conclusion ?? "failure") : null,
+        JSON.stringify(u.steps ?? []),
+        Number.isFinite(started) ? started : null,
+        Number.isFinite(completed) ? completed : u.status === "completed" ? now : null,
+        now,
+        id,
+      );
+      if (u.status !== j.status) {
+        const nj = this.checkRow(id)!;
+        emit(this.sql, { type: "workflow_job", action: u.status, actor: this.actorOf(r), payload: { workflow_job: job(this.b, nj) } }, now);
+        if (u.status === "completed") emit(this.sql, { type: "check_run", action: "completed", actor: this.actorOf(r), payload: { check_run: checkRun(this.b, nj) } }, now);
+      }
+      this.settle(r.id, now);
+      return { cancel: r.cancel_requested === 1 };
+    });
+  }
+
+  /** A live log part (`seq`) or the whole log (`seq` null) was stored for job `id`. → {cancel} */
+  logStored(id: number, seq: number | null) {
+    const now = Date.now();
+    const j = this.checkRow(id);
+    if (!j || j.kind !== "job") return err(404, "job not found");
+    const r = this.runRow(j.run_id!)!;
+    if (j.attempt !== r.attempt || j.log_job) return { cancel: true, store: false };
+    if (seq === null) this.sql.exec("UPDATE ci_checks SET log_stored = 1, updated_at = ? WHERE id = ?", now, id);
+    else this.sql.exec("UPDATE ci_checks SET log_parts = MAX(log_parts, ?) WHERE id = ?", seq + 1, id);
+    this.sql.exec("UPDATE ci_runs SET last_seen = ? WHERE id = ?", now, r.id);
+    return { cancel: r.cancel_requested === 1, store: true };
+  }
+
+  /** May the runner store log part `seq` (or the whole log)? Same answer as logStored, no write. */
+  logAllowed(id: number) {
+    const j = this.checkRow(id);
+    if (!j || j.kind !== "job") return err(404, "job not found");
+    const r = this.runRow(j.run_id!)!;
+    return { ok: j.attempt === r.attempt && !j.log_job, cancel: r.cancel_requested === 1 };
+  }
+
+  // ---- the API's side ----
+
+  /** `POST actions/workflows/{id}/dispatches`: resolve the ref, remember the dispatch. */
+  workflowDispatch(a: { workflow: string; ref: string; inputs: Record<string, unknown>; actor: Who }) {
+    const w = this.workflowRow(a.workflow);
+    const path = w?.path ?? (/^\d+$/.test(a.workflow) ? null : a.workflow.includes("/") ? a.workflow : `.github/workflows/${a.workflow}`);
+    if (!path || !/^\.github\/workflows\/[^/]+\.ya?ml$/.test(path)) return err(404, "workflow not found");
+    const r = this.resolve(a.ref);
+    if (!r || /^[0-9a-f]{40}$/.test(a.ref)) return err(422, `No ref found for: ${a.ref}`);
+    this.who(a.actor);
+    return this.newDispatch({ repo: this.repo, event: "workflow_dispatch", sha: r.sha, ref: r.ref, actor: a.actor.login, inputs: a.inputs, workflow: path });
+  }
+
+  /** `POST actions/runs/{id}/rerun[-failed-jobs]`: mark the run queued; return the dispatch. */
+  rerun(id: number, failedOnly: boolean, actor: Who) {
+    const now = Date.now();
+    return this.tx(() => {
+      const r = this.runRow(id);
+      if (!r) return err(404, "workflow run not found");
+      if (r.status !== "completed") return err(403, "This workflow run is not completed; cancel it or wait for it to finish");
+      let jobs: string[] | undefined;
+      if (failedOnly) {
+        jobs = this.jobsOf(id, r.attempt)
+          .filter((j) => j.conclusion === "failure" || j.conclusion === "cancelled" || j.conclusion === "timed_out")
+          .map((j) => j.job_key!);
+        if (!jobs.length) return err(403, "This workflow run has no failed jobs");
+      }
+      this.who(actor);
+      const prev = JSON.parse(this.sql.exec<{ d: string }>("SELECT dispatch AS d FROM ci_runs WHERE id = ?", id).one().d) as Dispatch;
+      const d = this.newDispatch({
+        ...prev,
+        workflow: r.workflow_path,
+        rerun: { runId: id, ...(jobs ? { jobs } : {}) },
+      });
+      this.sql.exec(
+        "UPDATE ci_runs SET status = 'queued', conclusion = NULL, rerun_jobs = ?, triggering_actor = ?, cancel_requested = 0, updated_at = ?, last_seen = ? WHERE id = ?",
+        JSON.stringify(jobs ?? null), actor.login, now, now, id,
+      );
+      return { dispatch: d, before: { status: r.status, conclusion: r.conclusion } };
+    });
+  }
+
+  /** The runner couldn't be reached: put a run back as it was before `rerun`. */
+  rerunFailed(id: number, before: { status: string; conclusion: string | null }) {
+    this.sql.exec("UPDATE ci_runs SET status = ?, conclusion = ?, rerun_jobs = NULL WHERE id = ? AND status = 'queued'", before.status, before.conclusion, id);
+    return {};
+  }
+
+  /** `POST actions/runs/{id}/cancel`: the runner learns from its next callback reply. */
+  cancel(id: number) {
+    const r = this.runRow(id);
+    if (!r) return err(404, "workflow run not found");
+    if (r.status === "completed") return err(409, "Cannot cancel a workflow run that is completed.");
+    this.sql.exec("UPDATE ci_runs SET cancel_requested = 1, updated_at = ? WHERE id = ?", Date.now(), id);
+    return { dispatchId: r.dispatch_id, runId: id };
+  }
+
+  // ---- secrets (write-only: values leave only in the runner's /runs reply) ----
+
+  private secretValues(): Record<string, string> {
+    const out: Record<string, string> = {};
+    for (const s of this.sql.exec<{ name: string; value: string }>("SELECT name, value FROM ci_secrets ORDER BY name LIMIT ?", MAX_SECRETS)) out[s.name] = s.value;
+    return out;
+  }
+  listSecrets(limit: number, offset: number) {
+    const total = this.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM ci_secrets").one().n;
+    const rows = this.sql
+      .exec<{ name: string; created_at: number; updated_at: number }>("SELECT name, created_at, updated_at FROM ci_secrets ORDER BY name LIMIT ? OFFSET ?", limit, offset)
+      .toArray();
+    return { total_count: total, secrets: rows.map(secretShape) };
+  }
+  getSecret(name: string) {
+    const s = this.sql.exec<{ name: string; created_at: number; updated_at: number }>("SELECT name, created_at, updated_at FROM ci_secrets WHERE name = ?", name).toArray()[0];
+    return s ? secretShape(s) : err(404, "secret not found");
+  }
+  putSecret(name: string, value: string) {
+    const now = Date.now();
+    return this.tx(() => {
+      const had = this.sql.exec("SELECT 1 FROM ci_secrets WHERE name = ?", name).toArray().length > 0;
+      if (!had && this.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM ci_secrets").one().n >= MAX_SECRETS) return err(422, `at most ${MAX_SECRETS} secrets per repository`);
+      this.sql.exec(
+        "INSERT INTO ci_secrets (name, value, created_at, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(name) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+        name, value, now, now,
+      );
+      return { created: !had };
+    });
+  }
+  deleteSecret(name: string) {
+    return { deleted: this.sql.exec("DELETE FROM ci_secrets WHERE name = ?", name).rowsWritten > 0 };
+  }
+
+  // ---- commit statuses ----
+
+  createStatus(sha: string, s: { state: string; target_url: string | null; description: string | null; context: string }, by: Who) {
+    const now = Date.now();
+    return this.tx(() => {
+      if (this.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM ci_statuses WHERE sha = ?", sha).one().n >= MAX_STATUSES_PER_SHA)
+        return err(422, `This SHA and context has reached the maximum number of statuses (${MAX_STATUSES_PER_SHA}).`);
+      this.who(by);
+      this.sql.exec(
+        "INSERT INTO ci_statuses (sha, context, state, description, target_url, creator, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        sha, s.context, s.state, s.description, s.target_url, by.login, now,
+      );
+      const id = this.sql.exec<{ id: number }>("SELECT last_insert_rowid() AS id").one().id;
+      const out = statusShape(this.b, this.statusRow(id)!);
+      emit(this.sql, { type: "status", action: null, actor: by, payload: { sha, ...out, name: this.repo } }, now);
+      return out;
+    });
+  }
+  private statusRow(id: number): StatusRow | null {
+    return (
+      (this.sql
+        .exec(`SELECT s.*, s.created_at AS updated_at, COALESCE(a.type, 'Bot') AS creator_type FROM ci_statuses s LEFT JOIN ci_actors a ON a.login = s.creator WHERE s.id = ?`, id)
+        .toArray()[0] as unknown as StatusRow) ?? null
+    );
+  }
+  listStatuses(ref: string, limit: number, offset: number) {
+    const r = this.resolve(ref);
+    if (!r) return err(404, `No commit found for SHA: ${ref}`);
+    const rows = this.sql
+      .exec(
+        `SELECT s.*, s.created_at AS updated_at, COALESCE(a.type, 'Bot') AS creator_type FROM ci_statuses s LEFT JOIN ci_actors a ON a.login = s.creator
+         WHERE s.sha = ? ORDER BY s.id DESC LIMIT ? OFFSET ?`,
+        r.sha, limit, offset,
+      )
+      .toArray() as unknown as StatusRow[];
+    const total = this.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM ci_statuses WHERE sha = ?", r.sha).one().n;
+    return { total_count: total, statuses: rows.map((s) => statusShape(this.b, s)) };
+  }
+  combinedStatus(ref: string, limit: number, offset: number) {
+    const r = this.resolve(ref);
+    if (!r) return err(404, `No commit found for SHA: ${ref}`);
+    const latest = `SELECT s.*, s.created_at AS updated_at, COALESCE(a.type, 'Bot') AS creator_type FROM ci_statuses s LEFT JOIN ci_actors a ON a.login = s.creator
+      WHERE s.sha = ? AND s.id = (SELECT MAX(id) FROM ci_statuses t WHERE t.sha = s.sha AND t.context = s.context)`;
+    const states = this.sql.exec<{ state: string }>(`SELECT state FROM (${latest})`, r.sha).toArray().map((x) => x.state);
+    const rows = this.sql.exec(`${latest} ORDER BY s.context LIMIT ? OFFSET ?`, r.sha, limit, offset).toArray() as unknown as StatusRow[];
+    const state = states.some((s) => s === "failure" || s === "error") ? "failure" : !states.length || states.some((s) => s === "pending") ? "pending" : "success";
+    return {
+      state,
+      statuses: rows.map((s) => statusShape(this.b, s)),
+      sha: r.sha,
+      total_count: states.length,
+      repository: { full_name: this.repo },
+      commit_url: `${this.b.api}/commits/${r.sha}`,
+      url: `${this.b.api}/commits/${r.sha}/status`,
+    };
+  }
+
+  // ---- check runs and suites ----
+
+  private suiteRow(id: number): SuiteRow | null {
+    const s = this.sql
+      .exec<{ id: number; head_sha: string; head_branch: string | null; creator: string; run_id: number | null; created_at: number; updated_at: number }>(
+        "SELECT * FROM ci_suites WHERE id = ?",
+        id,
+      )
+      .toArray()[0];
+    return s ? this.suiteOut(s) : null;
+  }
+  private suiteOut(s: { id: number; head_sha: string; head_branch: string | null; creator: string; run_id: number | null; created_at: number; updated_at: number }): SuiteRow {
+    let status: string;
+    let conclusion: string | null;
+    let checks: number;
+    if (s.run_id !== null) {
+      const r = this.runRow(s.run_id)!;
+      status = r.status;
+      conclusion = r.conclusion;
+      checks = this.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM ci_checks WHERE run_id = ? AND attempt = ?", r.id, r.attempt).one().n;
+    } else {
+      const rows = this.sql
+        .exec<{ status: string; conclusion: string | null }>(
+          "SELECT status, conclusion FROM ci_checks c WHERE suite_id = ? AND id = (SELECT MAX(id) FROM ci_checks d WHERE d.suite_id = c.suite_id AND d.name = c.name)",
+          s.id,
+        )
+        .toArray();
+      checks = rows.length;
+      status = rows.every((x) => x.status === "completed") ? "completed" : rows.some((x) => x.status !== "queued") ? "in_progress" : "queued";
+      const cs = new Set(rows.map((x) => x.conclusion));
+      conclusion =
+        status !== "completed"
+          ? null
+          : (["action_required", "failure", "timed_out", "cancelled", "stale"].find((c) => cs.has(c)) ?? (cs.has("success") ? "success" : cs.has("neutral") ? "neutral" : "skipped"));
+    }
+    const type = s.run_id === null ? this.typeOf(s.creator) : "Bot";
+    return { ...s, creator_type: type, status, conclusion, checks };
+  }
+
+  createCheck(
+    c: { name: string; head_sha: string; status: string; conclusion: string | null; started_at: number | null; completed_at: number | null; details_url: string | null; external_id: string | null; output: string | null },
+    by: Who,
+  ) {
+    const now = Date.now();
+    return this.tx(() => {
+      if (this.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM ci_checks WHERE head_sha = ? AND kind = 'check'", c.head_sha).one().n >= MAX_CHECKS_PER_SHA)
+        return err(422, `at most ${MAX_CHECKS_PER_SHA} check runs per commit`);
+      this.who(by);
+      let suite = this.sql.exec<{ id: number }>("SELECT id FROM ci_suites WHERE head_sha = ? AND creator = ? AND run_id IS NULL", c.head_sha, by.login).toArray()[0]?.id;
+      if (!suite) {
+        this.sql.exec("INSERT INTO ci_suites (head_sha, head_branch, creator, run_id, created_at, updated_at) VALUES (?, NULL, ?, NULL, ?, ?)", c.head_sha, by.login, now, now);
+        suite = this.sql.exec<{ id: number }>("SELECT last_insert_rowid() AS id").one().id;
+      } else this.sql.exec("UPDATE ci_suites SET updated_at = ? WHERE id = ?", now, suite);
+      this.sql.exec(
+        `INSERT INTO ci_checks (kind, suite_id, head_sha, name, status, conclusion, started_at, completed_at, created_at, updated_at, creator, details_url, external_id, output)
+         VALUES ('check', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        suite, c.head_sha, c.name, c.status, c.conclusion, c.started_at ?? now, c.completed_at, now, now, by.login, c.details_url, c.external_id, c.output,
+      );
+      const id = this.sql.exec<{ id: number }>("SELECT last_insert_rowid() AS id").one().id;
+      const out = checkRun(this.b, this.checkRow(id)!);
+      emit(this.sql, { type: "check_run", action: "created", actor: by, payload: { check_run: out } }, now);
+      if (c.status === "completed") emit(this.sql, { type: "check_run", action: "completed", actor: by, payload: { check_run: out } }, now);
+      return out;
+    });
+  }
+
+  updateCheck(
+    id: number,
+    p: Partial<{ name: string; status: string; conclusion: string | null; started_at: number | null; completed_at: number | null; details_url: string | null; external_id: string | null; output: string | null }>,
+    by: Who,
+  ) {
+    const now = Date.now();
+    return this.tx(() => {
+      const c = this.checkRow(id);
+      if (!c) return err(404, "check run not found");
+      if (c.kind === "job") return err(403, "check runs of workflow jobs are updated by their runner; re-run or cancel the workflow run instead");
+      const status = p.conclusion ? "completed" : (p.status ?? c.status);
+      const conclusion = status === "completed" ? (p.conclusion ?? c.conclusion) : null;
+      if (status === "completed" && !conclusion) return err(422, "conclusion is required when status is completed");
+      const completed = status === "completed" ? (p.completed_at ?? c.completed_at ?? now) : null;
+      this.sql.exec(
+        `UPDATE ci_checks SET name = ?, status = ?, conclusion = ?, started_at = ?, completed_at = ?, details_url = ?, external_id = ?, output = ?, updated_at = ? WHERE id = ?`,
+        p.name ?? c.name, status, conclusion, p.started_at ?? c.started_at, completed,
+        p.details_url !== undefined ? p.details_url : c.details_url,
+        p.external_id !== undefined ? p.external_id : c.external_id,
+        p.output !== undefined ? p.output : c.output,
+        now, id,
+      );
+      this.sql.exec("UPDATE ci_suites SET updated_at = ? WHERE id = ?", now, c.suite_id);
+      const out = checkRun(this.b, this.checkRow(id)!);
+      if (status === "completed" && c.status !== "completed") emit(this.sql, { type: "check_run", action: "completed", actor: by, payload: { check_run: out } }, now);
+      return out;
+    });
+  }
+
+  getCheck(id: number) {
+    const c = this.checkRow(id);
+    return c ? checkRun(this.b, c) : err(404, "check run not found");
+  }
+
+  /** Check runs for a ref: `filter=latest` (default) is the newest per name, as on GitHub. */
+  checksForRef(ref: string, f: { check_name?: string; status?: string; latest: boolean; app_id?: string }, limit: number, offset: number) {
+    const r = this.resolve(ref);
+    if (!r) return err(404, `No commit found for SHA: ${ref}`);
+    return this.checksWhere("c.head_sha = ?", [r.sha], f, limit, offset);
+  }
+  checksForSuite(suite: number, f: { check_name?: string; status?: string; latest: boolean }, limit: number, offset: number) {
+    if (!this.suiteRow(suite)) return err(404, "check suite not found");
+    return this.checksWhere("c.suite_id = ?", [suite], f, limit, offset);
+  }
+  private checksWhere(cond: string, args: unknown[], f: { check_name?: string; status?: string; latest: boolean }, limit: number, offset: number) {
+    const where = [cond];
+    const a = [...args];
+    if (f.check_name) where.push("c.name = ?"), a.push(f.check_name);
+    if (f.status) where.push("c.status = ?"), a.push(f.status);
+    // Superseded: a job of an earlier attempt, or an older check run of the same name and suite.
+    if (f.latest)
+      where.push(
+        "(c.kind = 'check' AND c.id = (SELECT MAX(d.id) FROM ci_checks d WHERE d.suite_id = c.suite_id AND d.name = c.name AND d.kind = 'check')" +
+          " OR c.kind = 'job' AND c.attempt = (SELECT attempt FROM ci_runs WHERE id = c.run_id))",
+      );
+    const w = where.join(" AND ");
+    const total = this.sql.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM ci_checks c WHERE ${w}`, ...a).one().n;
+    const rows = this.sql.exec(`${CHECK_SELECT} WHERE ${w} ORDER BY c.id DESC LIMIT ? OFFSET ?`, ...a, limit, offset).toArray() as unknown as CheckRow[];
+    return { total_count: total, check_runs: rows.map((c) => checkRun(this.b, c)) };
+  }
+
+  suitesForRef(ref: string, limit: number, offset: number) {
+    const r = this.resolve(ref);
+    if (!r) return err(404, `No commit found for SHA: ${ref}`);
+    const total = this.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM ci_suites WHERE head_sha = ?", r.sha).one().n;
+    const rows = this.sql
+      .exec<{ id: number; head_sha: string; head_branch: string | null; creator: string; run_id: number | null; created_at: number; updated_at: number }>(
+        "SELECT * FROM ci_suites WHERE head_sha = ? ORDER BY id DESC LIMIT ? OFFSET ?",
+        r.sha, limit, offset,
+      )
+      .toArray();
+    return { total_count: total, check_suites: rows.map((s) => checkSuite(this.b, this.suiteOut(s))) };
+  }
+  getSuite(id: number) {
+    const s = this.suiteRow(id);
+    return s ? checkSuite(this.b, s) : err(404, "check suite not found");
+  }
+
+  /** Events since `after` (ours, until platform's outbox carries them). */
+  events(after: number, limit: number) {
+    return this.sql
+      .exec<{ seq: number; type: string; action: string | null; actor: string; at: number; payload: string }>(
+        "SELECT * FROM ci_events WHERE seq > ? ORDER BY seq LIMIT ?",
+        after,
+        limit,
+      )
+      .toArray()
+      .map((e) => ({ seq: e.seq, type: e.type, action: e.action, actor: JSON.parse(e.actor), at: new Date(e.at).toISOString(), payload: JSON.parse(e.payload) }));
+  }
+
+  // ---- watchdog ----
+
+  /** When the watchdog next needs to look, or null if no run is live. */
+  nextWatch(): number | null {
+    const t = this.sql.exec<{ t: number | null }>("SELECT MIN(last_seen) AS t FROM ci_runs WHERE status != 'completed'").one().t;
+    return t === null ? null : t + STALL_MS;
+  }
+
+  async armWatchdog(): Promise<void> {
+    const due = this.nextWatch();
+    if (due === null) return;
+    const at = await this.storage.getAlarm();
+    if (at === null || at > due) await this.storage.setAlarm(due);
+  }
+
+  /** Fail runs whose runner went quiet: their unfinished jobs end as failed (or cancelled). */
+  async watchdog(now = Date.now()): Promise<number> {
+    const stale = this.sql
+      .exec<{ id: number }>("SELECT id FROM ci_runs WHERE status != 'completed' AND last_seen <= ? ORDER BY last_seen LIMIT ?", now - STALL_MS, WATCHDOG_BATCH)
+      .toArray();
+    for (const { id } of stale) {
+      this.tx(() => {
+        const r = this.runRow(id)!;
+        const conclusion = r.cancel_requested ? "cancelled" : "failure";
+        const live = this.jobsOf(id, r.attempt).filter((j) => j.status !== "completed");
+        for (const j of live) {
+          this.sql.exec(
+            "UPDATE ci_checks SET status = 'completed', conclusion = ?, completed_at = ?, updated_at = ?, output = ? WHERE id = ?",
+            conclusion, now, now,
+            JSON.stringify({ title: "Runner stopped reporting", summary: `No word from the runner for ${STALL_MS / 60_000} minutes; githost ended this job.` }),
+            j.id,
+          );
+          const nj = this.checkRow(j.id)!;
+          emit(this.sql, { type: "workflow_job", action: "completed", actor: this.actorOf(r), payload: { workflow_job: job(this.b, nj) } }, now);
+          emit(this.sql, { type: "check_run", action: "completed", actor: this.actorOf(r), payload: { check_run: checkRun(this.b, nj) } }, now);
+        }
+        if (!live.length && r.status !== "completed") {
+          // Queued for a re-run that never registered: end it as it ended before.
+          const prev = this.sql.exec<{ c: string | null }>("SELECT conclusion AS c FROM ci_checks WHERE run_id = ? AND attempt = ? LIMIT 1", id, r.attempt).toArray();
+          this.sql.exec("UPDATE ci_runs SET status = 'completed', conclusion = ?, rerun_jobs = NULL, updated_at = ? WHERE id = ?", prev.length ? "failure" : conclusion, now, id);
+        }
+        this.settle(id, now);
+      });
+    }
+    this.sql.exec("DELETE FROM ci_dispatches WHERE id IN (SELECT id FROM ci_dispatches WHERE at < ? LIMIT 500)", now - DISPATCH_KEEP_MS);
+    if (stale.length === WATCHDOG_BATCH) await this.storage.setAlarm(now + 1000);
+    else await this.armWatchdog();
+    return stale.length;
+  }
+}
+
+const workflowShape = (b: Base, w: WorkflowRow) => workflow(b, w);
+
+const secretShape = (s: { name: string; created_at: number; updated_at: number }) => ({
+  name: s.name,
+  created_at: new Date(s.created_at).toISOString().replace(/\.\d{3}Z$/, "Z"),
+  updated_at: new Date(s.updated_at).toISOString().replace(/\.\d{3}Z$/, "Z"),
+});
+
+/**
+ * Required checks for branch protection (collab), inside the Repo DO, no subrequests: for each
+ * context, the newest check run of that name on `sha` (any suite) passes when it completed as
+ * success, neutral or skipped; else the newest commit status of that context passes when it is
+ * `success`. A context with neither is missing (pending); one whose newest says otherwise and
+ * is finished is failing.
+ */
+export function requiredChecksState(
+  sql: SqlStorage,
+  sha: string,
+  contexts: string[],
+): { state: "success" | "pending" | "failure"; missing: string[]; failing: string[] } {
+  ensureSchema(sql);
+  const missing: string[] = [];
+  const failing: string[] = [];
+  let pending = false;
+  for (const ctx of contexts) {
+    const c = sql
+      .exec<{ status: string; conclusion: string | null }>(
+        `SELECT c.status, c.conclusion FROM ci_checks c WHERE c.head_sha = ? AND c.name = ?
+         AND (c.kind = 'check' OR c.attempt = (SELECT attempt FROM ci_runs WHERE id = c.run_id)) ORDER BY c.id DESC LIMIT 1`,
+        sha,
+        ctx,
+      )
+      .toArray()[0];
+    const s = sql.exec<{ state: string }>("SELECT state FROM ci_statuses WHERE sha = ? AND context = ? ORDER BY id DESC LIMIT 1", sha, ctx).toArray()[0];
+    const checkPass = c && c.status === "completed" && ["success", "neutral", "skipped"].includes(c.conclusion ?? "");
+    if (checkPass || s?.state === "success") continue;
+    if (!c && !s) {
+      missing.push(ctx);
+      continue;
+    }
+    const checkFail = c && c.status === "completed";
+    const statusFail = s && (s.state === "failure" || s.state === "error");
+    // Still running (a check in progress or a pending status) is pending, not failing.
+    if ((c && c.status !== "completed") || s?.state === "pending") pending = true;
+    else if (checkFail || statusFail) failing.push(ctx);
+  }
+  const state = failing.length ? "failure" : missing.length || pending ? "pending" : "success";
+  return { state, missing, failing };
+}
+
+/** Ops the Repo DO's `ci(op, args)` runs. Each returns plain data, or a CiError. */
+export async function ciOp(storage: DurableObjectStorage, env: Env, op: string, args: Record<string, unknown>): Promise<unknown> {
+  const s = new CiStore(storage, env, String(args.repo ?? ""));
+  const n = (k: string) => Number(args[k]);
+  const lim = () => [n("limit"), n("offset")] as const;
+  switch (op) {
+    case "register": {
+      const out = s.register(args as never);
+      if (!isErr(out)) await s.armWatchdog();
+      return out;
+    }
+    case "jobUpdate":
+      return s.jobUpdate(n("id"), args.update as never);
+    case "logAllowed":
+      return s.logAllowed(n("id"));
+    case "logStored":
+      return s.logStored(n("id"), args.seq === null || args.seq === undefined ? null : n("seq"));
+    case "listRuns":
+      return s.listRuns(args.filter as never, ...lim());
+    case "getRun":
+      return s.getRun(n("id"));
+    case "runJobs":
+      return s.runJobs(n("id"), args.all === true, args.attempt === null || args.attempt === undefined ? null : n("attempt"), ...lim());
+    case "getJob":
+      return s.getJob(n("id"));
+    case "logInfo":
+      return s.logInfo(n("id"));
+    case "listWorkflows":
+      return s.listWorkflows(...lim());
+    case "getWorkflow":
+      return s.getWorkflow(String(args.workflow));
+    case "workflowDispatch":
+      return s.workflowDispatch(args as never);
+    case "dispatch":
+      return s.newDispatch(args.dispatch as never);
+    case "rerun": {
+      const out = s.rerun(n("id"), args.failedOnly === true, args.actor as Who);
+      if (!isErr(out)) await s.armWatchdog();
+      return out;
+    }
+    case "rerunFailed":
+      return s.rerunFailed(n("id"), args.before as never);
+    case "cancel":
+      return s.cancel(n("id"));
+    case "listSecrets":
+      return s.listSecrets(...lim());
+    case "getSecret":
+      return s.getSecret(String(args.name));
+    case "putSecret":
+      return s.putSecret(String(args.name), String(args.value));
+    case "deleteSecret":
+      return s.deleteSecret(String(args.name));
+    case "createStatus":
+      return s.createStatus(String(args.sha), args.status as never, args.actor as Who);
+    case "listStatuses":
+      return s.listStatuses(String(args.ref), ...lim());
+    case "combinedStatus":
+      return s.combinedStatus(String(args.ref), ...lim());
+    case "createCheck":
+      return s.createCheck(args.check as never, args.actor as Who);
+    case "updateCheck":
+      return s.updateCheck(n("id"), args.patch as never, args.actor as Who);
+    case "getCheck":
+      return s.getCheck(n("id"));
+    case "checksForRef":
+      return s.checksForRef(String(args.ref), args.filter as never, ...lim());
+    case "checksForSuite":
+      return s.checksForSuite(n("id"), args.filter as never, ...lim());
+    case "suitesForRef":
+      return s.suitesForRef(String(args.ref), ...lim());
+    case "getSuite":
+      return s.getSuite(n("id"));
+    case "events":
+      return s.events(n("after"), n("limit"));
+    case "requiredChecks":
+      return requiredChecksState(s.sql, String(args.sha), args.contexts as string[]);
+    case "resolve":
+      return s.resolve(String(args.ref)) ?? err(404, `No commit found for ref ${args.ref}`);
+    default:
+      return err(400, `unknown ci op ${op}`);
+  }
+}
+
+/** The Repo DO's alarm: the watchdog (and nothing at all for a repository without CI). */
+export async function ciAlarm(storage: DurableObjectStorage, env: Env): Promise<void> {
+  const has = storage.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM sqlite_master WHERE name = 'ci_runs'").one().n;
+  if (!has) return;
+  const s = new CiStore(storage, env, "");
+  await s.watchdog();
+}
