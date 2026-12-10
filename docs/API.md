@@ -751,9 +751,12 @@ The base branch's `.github/CODEOWNERS`, `CODEOWNERS` or `docs/CODEOWNERS` (the f
 most 3 MB), in GitHub's syntax: `pattern @login|@org/team…`, the last matching line deciding
 each path; email owners and `!`/`[…]` patterns are ignored. The engine reads it at the base's
 tip and every path the pull request changes (from the merge base), on the mergeability check
-it already runs, and returns the distinct owner sets: `GET …/pulls/:number` has
+it already runs (only when they aren't known yet for the head and the base's tip, or the base's
+rule requires code-owner reviews), and returns the distinct owner sets: `GET …/pulls/:number` has
 `"code_owners": {"file", "sets": [{"pattern", "owners": [login|org/team]}], "truncated"}`
-(lower case; absent while unknown). More than 50 sets are `truncated`.
+(lower case; absent while unknown). The work is bounded: more than 50 sets, more than 100,000
+changed paths, or more than 10 million pattern-matching steps give `truncated` with the sets
+found so far.
 
 When a pull request is opened, reopened or given a new head, the collab queue computes its
 owners (3 subrequests) and asks them for a review once per head: as `review_requested` by the
