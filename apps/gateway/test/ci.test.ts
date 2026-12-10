@@ -1,0 +1,97 @@
+// CI state in the Repo DO (src/ci/store.ts): the watchdog and the required-checks helper.
+// The API end to end is in tests/api/ci.mjs.
+import { env, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
+import { describe, expect, it } from "vitest";
+import { repoStub } from "../src/env";
+import type { Repo } from "../src/repo";
+import { CiStore, requiredChecksState, STALL_MS } from "../src/ci/store";
+
+const SHA = "a".repeat(40);
+let n = 0;
+const fresh = () => repoStub(env, `ci-unit-${++n}-${Date.now()}`);
+
+async function register(stub: ReturnType<typeof fresh>, jobs = [{ key: "build", name: "build", needs: [] as string[] }]) {
+  return (await stub.ci("register", {
+    repo: "acceptance/x",
+    dispatchId: crypto.randomUUID(),
+    workflowPath: ".github/workflows/ci.yml",
+    workflowName: "CI",
+    sha: SHA,
+    ref: "refs/heads/main",
+    event: "push",
+    actor: "alice",
+    jobs,
+  })) as { runId: number; jobIds: Record<string, number> };
+}
+
+describe("watchdog", () => {
+  it("arms an alarm when a run registers, and fails the run once the runner goes quiet", async () => {
+    const stub = fresh();
+    const reg = await register(stub);
+    await stub.ci("jobUpdate", { repo: "acceptance/x", id: reg.jobIds.build, update: { status: "in_progress", steps: [] } });
+    const at = await runInDurableObject(stub, (_: Repo, state) => state.storage.getAlarm());
+    expect(at).not.toBeNull();
+    expect(at! - Date.now()).toBeGreaterThan(STALL_MS - 60_000);
+    // Not stale yet: the alarm leaves it running.
+    await runInDurableObject(stub, async (_: Repo, state) => {
+      const failed = await new CiStore(state.storage, env, "").watchdog(Date.now());
+      expect(failed).toBe(0);
+    });
+    // Later than the stall: failed, with a reason.
+    await runInDurableObject(stub, async (_: Repo, state) => {
+      const failed = await new CiStore(state.storage, env, "").watchdog(Date.now() + STALL_MS + 1000);
+      expect(failed).toBe(1);
+    });
+    const run = (await stub.ci("getRun", { repo: "acceptance/x", id: reg.runId })) as { status: string; conclusion: string };
+    expect([run.status, run.conclusion]).toEqual(["completed", "failure"]);
+    const job = (await stub.ci("getCheck", { repo: "acceptance/x", id: reg.jobIds.build })) as { conclusion: string; output: { title: string } };
+    expect(job.conclusion).toBe("failure");
+    expect(job.output.title).toMatch(/stopped reporting/);
+  });
+
+  it("ends a run whose cancel the runner never acted on as cancelled", async () => {
+    const stub = fresh();
+    const reg = await register(stub);
+    await stub.ci("cancel", { repo: "acceptance/x", id: reg.runId });
+    await runInDurableObject(stub, (_: Repo, state) => new CiStore(state.storage, env, "").watchdog(Date.now() + STALL_MS + 1000));
+    const run = (await stub.ci("getRun", { repo: "acceptance/x", id: reg.runId })) as { conclusion: string };
+    expect(run.conclusion).toBe("cancelled");
+  });
+
+  it("the Repo DO's alarm runs it (and a repository without CI is untouched)", async () => {
+    const stub = fresh();
+    expect(await runDurableObjectAlarm(stub)).toBe(false);
+    await register(stub);
+    expect(await runDurableObjectAlarm(stub)).toBe(true);
+  });
+});
+
+describe("requiredChecksState", () => {
+  it("passes on a successful check run or status, waits on missing or running, fails on failures", async () => {
+    const stub = fresh();
+    const reg = await register(stub, [
+      { key: "build", name: "build", needs: [] },
+      { key: "test", name: "test", needs: [] },
+    ]);
+    const r = "acceptance/x";
+    const who = { login: "bot", type: "Bot" };
+    await stub.ci("jobUpdate", { repo: r, id: reg.jobIds.build, update: { status: "completed", conclusion: "success", steps: [] } });
+    await stub.ci("jobUpdate", { repo: r, id: reg.jobIds.test, update: { status: "in_progress", steps: [] } });
+    await stub.ci("createStatus", { repo: r, sha: SHA, status: { state: "success", context: "lint", target_url: null, description: null }, actor: who });
+    await stub.ci("createStatus", { repo: r, sha: SHA, status: { state: "failure", context: "e2e", target_url: null, description: null }, actor: who });
+    const state = (contexts: string[]) =>
+      runInDurableObject(stub, (_: Repo, s) => requiredChecksState(s.storage.sql, SHA, contexts));
+    expect(await state(["build", "lint"])).toEqual({ state: "success", missing: [], failing: [] });
+    expect(await state(["build", "test"])).toEqual({ state: "pending", missing: [], failing: [] });
+    expect(await state(["build", "deploy"])).toEqual({ state: "pending", missing: ["deploy"], failing: [] });
+    expect(await state(["build", "e2e", "deploy"])).toEqual({ state: "failure", missing: ["deploy"], failing: ["e2e"] });
+    // An agent's own check run counts by name, newest first.
+    const c = (await stub.ci("createCheck", {
+      repo: r,
+      check: { name: "e2e", head_sha: SHA, status: "completed", conclusion: "success", started_at: null, completed_at: null, details_url: null, external_id: null, output: null },
+      actor: who,
+    })) as { id: number };
+    expect(c.id).toBeGreaterThan(0);
+    expect(await state(["build", "e2e"])).toEqual({ state: "success", missing: [], failing: [] });
+  });
+});
