@@ -52,13 +52,13 @@ export function viewer(v: ViewerInput): Viewer {
     write.ok ? null : denied(write),
     v.issue.locked && !triage.ok ? { reason: "locked", hint: "the conversation is locked to collaborators" } : null,
   );
-  check("can_edit", own || triage.ok ? null : { reason: "not the author", hint: denied(triage).hint ?? "only the author or someone with triage access edits this" });
+  check("can_edit", own || triage.ok ? null : { reason: "not the author", hint: "only the author and people with write access can edit this" });
   check(
     "can_close",
     merged ? { reason: "merged" } : null,
-    own || triage.ok ? null : { reason: "not the author", hint: "only the author or someone with triage access closes or reopens this" },
+    own || triage.ok ? null : { reason: "not the author", hint: "only the author and people with write access can close or reopen this" },
   );
-  check("can_label", triage.ok ? null : denied(triage));
+  check("can_label", triage.ok ? null : { reason: denied(triage).reason || "forbidden", hint: "only people with write access can set labels, assignees and the milestone" });
   if (!p) return out;
 
   const review = v.decide("pulls:review", p.target);
@@ -66,12 +66,13 @@ export function viewer(v: ViewerInput): Viewer {
   check("can_review", closed, own ? { reason: "author", hint: "you can't approve or request changes on your own pull request" } : null, review.ok ? null : denied(review));
 
   // Suggestions become a commit on the head: the tracked branch (contents:write on it), or,
-  // for a refs/for pull request, a new revision only its author can push.
+  // for a refs/for pull request, a new revision its author or a reviewer of the target may add
+  // (the same rule as POST /pulls/:n/suggestions).
   const pushHead = p.headRef ? v.decide("contents:write", p.headRef) : null;
   check(
     "can_apply_suggestion",
     closed,
-    p.headRef ? (pushHead!.ok ? null : denied(pushHead!)) : own ? null : { reason: "not the author", hint: "only the author can add a revision to a refs/for pull request" },
+    p.headRef ? (pushHead!.ok ? null : denied(pushHead!)) : own || review.ok ? null : { reason: "not the author", hint: "only the author or a reviewer of the target can apply suggestions" },
   );
 
   const merge = v.decide("pulls:merge", p.target);
