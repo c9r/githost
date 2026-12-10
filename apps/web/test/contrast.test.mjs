@@ -4,11 +4,24 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
-const css = readFileSync(new URL("../src/styles/global.css", import.meta.url), "utf8");
+// Tokens live in tokens.css; aliases (`--text: var(--fg-default)`) resolve to their target.
+const css = readFileSync(new URL("../src/styles/tokens.css", import.meta.url), "utf8");
 const tokens = { light: {}, dark: {} };
 for (const m of css.matchAll(/--([\w-]+):\s*light-dark\((#[0-9a-f]{6}),\s*(#[0-9a-f]{6})\)/gi)) {
   tokens.light[m[1]] = m[2];
   tokens.dark[m[1]] = m[3];
+}
+for (const m of css.matchAll(/--([\w-]+):\s*(#[0-9a-f]{6})\s*;/gi)) {
+  tokens.light[m[1]] = m[2];
+  tokens.dark[m[1]] = m[2];
+}
+for (let changed = true; changed; ) {
+  changed = false;
+  for (const m of css.matchAll(/--([\w-]+):\s*var\(--([\w-]+)\)\s*;/g)) {
+    if (tokens.light[m[1]] || !tokens.light[m[2]]) continue;
+    for (const th of ["light", "dark"]) tokens[th][m[1]] = tokens[th][m[2]];
+    changed = true;
+  }
 }
 
 const hex = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255);
@@ -43,10 +56,9 @@ for (const theme of ["light", "dark"]) {
       need(t["border-strong"], t[bg], 3, `control border on ${bg}`);
     }
     for (const bg of ["add-bg", "del-bg"]) for (const fg of ["text", "muted"]) need(t[fg], t[bg], 4.5, `${fg} on ${bg}`);
-    need(t["accent-text"], t.accent, 4.5, "primary button text");
-    need(t["accent-text"], mix(t.accent, 0.88, t.text), 4.5, "primary button text (hover)");
-    need(theme === "light" ? hex("#ffffff") : hex("#160b2b"), t.merged, 4.5, "merge button text");
-    need(theme === "light" ? hex("#ffffff") : hex("#2a0709"), t.bad, 4.5, "danger button text");
+    // Solid buttons and labels: fg-on-emphasis on every *-emphasis fill, at rest and on hover.
+    for (const k of Object.keys(t).filter((k) => /^bg-[\w-]+-emphasis(-hover)?$/.test(k)))
+      need(t["fg-on-emphasis"], t[k], 4.5, `button text on ${k}`);
     for (const c of ["accent", "ok", "bad", "merged", "warn", "muted"]) {
       need(t[c], mix(t[c], 0.1, t.surface), 4.5, `${c} badge`);
       need(t.text, mix(t[c], 0.07, t.surface), 4.5, `text on ${c} notice`);
