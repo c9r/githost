@@ -164,12 +164,22 @@ export class Account extends DurableObject<Env> {
   }
 
   /** Set up this account; false if it already exists. */
-  create(a: { id: number; login: string; type: AccountType; name?: string; owner?: string | null; siteAdmin?: boolean; baseRole?: Role | null }): boolean {
+  /**
+   * Set up this account; false if it already exists. Its `account created` event (the index's
+   * list of site admins, for notification recipients) comes from its own outbox; the envelope's
+   * `organization` is the account itself, users and bots too.
+   */
+  async create(a: { id: number; login: string; type: AccountType; name?: string; owner?: string | null; siteAdmin?: boolean; baseRole?: Role | null }): Promise<boolean> {
     if (this.info()) return false;
-    this.sql.exec(
-      "INSERT INTO account (id, login, type, name, owner, site_admin, base_role, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-      a.id, a.login, a.type, a.name ?? "", a.owner ?? null, a.siteAdmin ? 1 : 0, a.type === "Organization" ? (a.baseRole ?? "read") : null, Date.now(),
-    );
+    this.ctx.storage.transactionSync(() => {
+      this.sql.exec(
+        "INSERT INTO account (id, login, type, name, owner, site_admin, base_role, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        a.id, a.login, a.type, a.name ?? "", a.owner ?? null, a.siteAdmin ? 1 : 0, a.type === "Organization" ? (a.baseRole ?? "read") : null, Date.now(),
+      );
+      setOrgIdentity(this.sql, { id: a.id, login: a.login });
+      emit(this.sql, { type: "account", action: "created", actor: SYSTEM, payload: { account: { id: a.id, login: a.login, type: a.type }, site_admin: !!a.siteAdmin } });
+    });
+    await this.outbox.flush();
     return true;
   }
 
