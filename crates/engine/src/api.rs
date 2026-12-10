@@ -367,7 +367,7 @@ const MAX_DIFF_PAGE: u64 = 100;
 
 /// `{head, base?, hl?, page?, perPage?, stats?}`: with `base`, diff from merge-base(base, head) to
 /// head; otherwise from head's first parent (or the empty tree). → `{mergeBase, files, totalFiles,
-/// additions?, deletions?}`: `files` only the page asked for (all without `perPage`), sums with `stats`. `hl` (default false): each file's `hl`, per-line
+/// additions?, deletions?}`: `files` only the page asked for (perPage default and most 100), sums with `stats`. `hl` (default false): each file's `hl`, per-line
 /// highlighting tokens as compare's files[] carry them (code.rs DiffHl: its cache and budget).
 pub(crate) fn diff(cfg: &Cfg, g: &gix::Repository, o: &Value) -> Res<Out> {
     let head = oid(o, "head")?;
@@ -385,9 +385,10 @@ pub(crate) fn diff(cfg: &Cfg, g: &gix::Repository, o: &Value) -> Res<Out> {
     };
     let mut hl = o.get("hl").and_then(Value::as_bool).unwrap_or(false).then(|| super::code::DiffHl::new(cfg));
     // `perPage` (≤ 100; 0: no files) and `page` (from 1): only that page's files are built.
-    let per_page = o.get("perPage").and_then(Value::as_u64).map(|n| n.min(MAX_DIFF_PAGE) as usize);
+    // Absent, perPage is MAX_DIFF_PAGE: no call builds more than that many patches.
+    let per_page = o.get("perPage").and_then(Value::as_u64).unwrap_or(MAX_DIFF_PAGE).min(MAX_DIFF_PAGE) as usize;
     let page = o.get("page").and_then(Value::as_u64).unwrap_or(1).max(1) as usize;
-    let range = per_page.map(|pp| ((page - 1).saturating_mul(pp), pp));
+    let range = Some(((page - 1).saturating_mul(per_page), per_page));
     let stats = o.get("stats").and_then(Value::as_bool).unwrap_or(false);
     let d = diff_paged(g, old_tree, hc.tree_id()?.detach(), range, stats, hl.as_mut())?;
     let mut v = json!({"mergeBase": mb.map(|m| m.to_string()), "files": d.files, "totalFiles": d.total});
