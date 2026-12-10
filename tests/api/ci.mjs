@@ -69,7 +69,7 @@ export async function ciChecks(t) {
     "GET {repo}/actions/secrets": 4, "GET {repo}/actions/secrets/public-key": 4, "GET {repo}/actions/secrets/{name}": 4,
     "PUT {repo}/actions/secrets/{name}": 4, "DELETE {repo}/actions/secrets/{name}": 4,
     "POST {repo}/actions/workflows/{file}/dispatches": 6, "POST {repo}/actions/runs/{n}/rerun": 6, "POST {repo}/actions/runs/{n}/rerun-failed-jobs": 6,
-    "POST {repo}/actions/runs/{n}/cancel": 5,
+    "POST {repo}/actions/runs/{n}/cancel": 5, "POST {repo}/actions/runs/{n}/approve": 6,
     "POST {repo}/check-runs": 4, "PATCH {repo}/check-runs/{n}": 4, "GET {repo}/check-runs/{n}": 4,
     "GET {repo}/commits/{ref}/check-runs": 4, "GET {repo}/commits/{ref}/check-suites": 4, "GET {repo}/commits/{ref}/status": 4, "GET {repo}/commits/{ref}/statuses": 4,
     "POST {repo}/statuses/{sha}": 4,
@@ -424,6 +424,77 @@ export async function ciChecks(t) {
     // A previous attempt's job may not write.
     await internal("PUT", `/internal/ci/summaries/acceptance/${R}/${reg.jobIds.build}`, undefined, { raw: "late", status: 409 });
     await internal("POST", `${A}/${reg.jobIds.build}`, { name: "late", size: 4 }, { status: 409 });
+  });
+
+  await check("ci: a pull request from a fork by someone who can't write waits for a writer's approval; nothing runs until then", async () => {
+    // rita reads the repository; her fork and her pull request from it are an outside contribution.
+    const forkName = `${R}-fork`;
+    const fork = `${rita.name}/${forkName}`;
+    const made = await call("POST", `${V3}/forks`, { auth: bearer(rita), body: { name: forkName } });
+    eq(made.status, 202, `fork ${made.text}`);
+    const fw = join(tmp, "ci-fork");
+    await git(tmp, "clone", "-q", remote(fork, rita), fw);
+    await git(fw, "switch", "-q", "-c", "outside");
+    writeFileSync(join(fw, "outside.txt"), "from a fork\n");
+    await git(fw, "add", ".");
+    await git(fw, "commit", "-qm", "outside change");
+    await git(fw, "push", "-q", remote(fork, rita), "outside");
+    const head = await git(fw, "rev-parse", "HEAD");
+    const n0 = runner.dispatches.length;
+    const pr = await call("POST", `${V3}/pulls`, { auth: bearer(rita), body: { title: "From outside", head: `${rita.name}:outside`, base: "main", head_repo: fork } });
+    eq(pr.status, 201, `open ${pr.text}`);
+    let d;
+    for (const t0 = Date.now(); Date.now() - t0 < 30_000 && !d; await new Promise((r) => setTimeout(r, 250)))
+      d = runner.dispatches.slice(n0).find((x) => x.repo === `acceptance/${R}` && x.event === "pull_request" && x.sha === head);
+    expect(d, "the pull request reached the runner");
+    eq([d.pr.fork, d.pr.author], [true, rita.name], "a fork, by rita");
+    // The runner registers what the workflow file asks for; the gateway holds it: no jobs, no secrets.
+    const held = await internal("POST", "/internal/ci/runs", {
+      dispatchId: d.dispatchId, repo: d.repo, workflowPath: ".github/workflows/ci.yml", workflowName: "CI", sha: head, ref: d.ref,
+      event: d.event, actor: d.actor, jobs: [{ key: "build", name: "build", needs: [] }],
+    }, { status: 201 });
+    eq([held.cancelled, held.approval, held.jobIds, held.secrets], [true, "required", {}, {}], "held at registration");
+    const run = (await api("GET", `/actions/runs/${held.runId}`, rita, undefined, 200)).json;
+    eq([run.status, run.conclusion, run.event, run.approved_by], ["completed", "action_required", "pull_request", null], "the run waits");
+    // On the pull request's head: one check saying so.
+    const checks = (await api("GET", `/commits/${head}/check-runs`, rita, undefined, 200)).json.check_runs;
+    eq(checks.map((c) => [c.name, c.status, c.conclusion]), [["Approval required", "completed", "action_required"]], "the PR's check");
+    expect(/can't write to this repository/.test(checks[0].output.summary), `why: ${checks[0].output.summary}`);
+    // Re-registering (a runner retry) starts nothing; a re-run doesn't get around approval.
+    eq((await internal("POST", "/internal/ci/runs", {
+      dispatchId: d.dispatchId, repo: d.repo, workflowPath: ".github/workflows/ci.yml", workflowName: "CI", sha: head, ref: d.ref,
+      event: d.event, actor: d.actor, jobs: [{ key: "build", name: "build", needs: [] }],
+    }, { status: 201 })).cancelled, true, "still held");
+    await api("POST", `/actions/runs/${held.runId}/rerun`, alice, undefined, 403);
+    // Only a writer approves: the author (a reader) and an outsider are refused, and nothing is sent.
+    const n1 = runner.dispatches.length;
+    await api("POST", `/actions/runs/${held.runId}/approve`, rita, undefined, 403);
+    await api("POST", `/actions/runs/${held.runId}/approve`, olga, undefined, 404);
+    eq(runner.dispatches.length, n1, "no dispatch before approval");
+    await api("POST", `/actions/runs/${held.runId}/approve`, alice, undefined, 201);
+    await api("POST", `/actions/runs/${held.runId}/approve`, alice, undefined, 403);
+    const again = runner.dispatches.slice(n1).find((x) => x.rerun?.runId === held.runId);
+    expect(again, "approval sent the run to the runner");
+    const approved = (await api("GET", `/actions/runs/${held.runId}`, rita, undefined, 200)).json;
+    eq([approved.status, approved.approved_by?.login], ["queued", alice.name], "approved, on record");
+    // The runner runs it in the same attempt, still without secrets (a fork).
+    const reg = await internal("POST", "/internal/ci/runs", {
+      dispatchId: again.dispatchId, repo: again.repo, runId: held.runId, workflowPath: ".github/workflows/ci.yml", workflowName: "CI", sha: head, ref: again.ref,
+      event: again.event, actor: again.actor, jobs: [{ key: "build", name: "build", needs: [] }],
+    }, { status: 201 });
+    eq([reg.cancelled, reg.attempt, Object.keys(reg.jobIds), reg.secrets], [false, 1, ["build"], {}], "runs after approval");
+    await internal("POST", J(reg.jobIds.build), { status: "in_progress", steps: [] }, { status: 200 });
+    await internal("POST", J(reg.jobIds.build), { status: "completed", conclusion: "success", steps: [] }, { status: 200 });
+    const done = (await api("GET", `/commits/${head}/check-runs`, rita, undefined, 200)).json.check_runs;
+    eq(done.map((c) => [c.name, c.conclusion]), [["build", "success"]], "the PR's checks after approval");
+    let ev;
+    for (let after = 0, n = 0; !ev && n < 50; n++) {
+      const got = (await api("GET", `/actions/events?after=${after}`, rita, undefined, 200)).json;
+      if (!got.length) break;
+      ev = got.find((e) => e.type === "workflow_run" && e.action === "approved" && e.payload?.workflow_run?.id === held.runId);
+      after = got.at(-1).seq;
+    }
+    eq(ev?.actor?.login, alice.name, "the approval is logged with the approver");
   });
 
   await check("ci: subrequests at the worst cases: a 256-job run, a 1 MiB live part, 50 artifacts, cancel and re-run of every job, the Actions pages", async () => {
