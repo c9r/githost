@@ -254,7 +254,7 @@ try {
   const ciPages = () => [
     ["/r/atlas/actions", ["CI #1", "CI #2", "failure", "in progress", "ci.yml"]],
     ["/r/atlas/actions?status=failure", ["CI #1"]],
-    [`/r/atlas/actions/runs/${ci.done.runId}`, ["CI #1", "Re-run failed jobs", "needs build", "Download all logs"]],
+    [`/r/atlas/actions/runs/${ci.done.runId}`, ["CI #1", "Re-run failed jobs", "needs build", "Download all logs", `/actions/runs/${ci.done.runId}"`, `gh run view ${ci.done.runId} -R `]],
     [`/r/atlas/actions/runs/${ci.live.runId}`, ["CI #2", "Cancel run"]],
     [`/r/atlas/actions/jobs/${ci.done.jobIds.test}`, ["Run the tests", "FAIL parser_test: quoted comma", "Process completed with exit code 2.", "View the raw log"]],
     [`/r/atlas/actions/jobs/${ci.live.jobIds.build}`, ["compiling 3 of 12", "Live: new output appears", "astro-island"]],
