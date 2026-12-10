@@ -29,6 +29,7 @@ import {
   type RepoMeta,
   type RepoPolicyPart,
   setCollaborator,
+  setOwnerId,
   setProtected,
   setTeamGrant,
   setVisibility,
@@ -99,6 +100,8 @@ export interface Actor {
   repo: string;
   name: string;
   kind: Kind;
+  /** The actor's account id, when the caller knows it (authorize's subject); events carry it. */
+  id?: number;
 }
 
 export type Reason = "push" | "merge" | "review" | "release" | "fork" | "suggestion" | "bypass";
@@ -343,6 +346,11 @@ export class Repo extends DurableObject<Env> {
     return ok;
   }
 
+  /** Keep the owner's account id (the lazy backfill for repositories from before it was kept). */
+  setOwnerId(id: number): void {
+    setOwnerId(this.sql, id);
+  }
+
   /** The access table as `login` needs it for can() (null: no such repository). */
   /** authorize()'s call. With `job` (a job token): also whether that job is still running here. */
   policy(login: string | null, job?: { run: number; job: number; att: number }): RepoPolicyPart | null {
@@ -542,7 +550,7 @@ export class Repo extends DurableObject<Env> {
       const kind = notify.subject.type === "PullRequest" ? "pulls" : "issues";
       notify = { ...notify, subject: { ...notify.subject, url: notify.subject.url ?? `/api/v3/repos/${repo}/${kind}/${notify.subject.number}` } };
     }
-    emit(this.sql, { type, action: (action as string | undefined) ?? null, actor: actorOf(a.name, a.kind), payload: rest, at, ...(notify ? { notify } : {}), ...extra });
+    emit(this.sql, { type, action: (action as string | undefined) ?? null, actor: actorOf(a.name, a.kind, a.id ?? 0), payload: rest, at, ...(notify ? { notify } : {}), ...extra });
   }
 
 

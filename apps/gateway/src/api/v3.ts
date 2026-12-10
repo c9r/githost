@@ -58,7 +58,7 @@ export interface V3Ctx {
   /** authenticate()'s whole answer (account profile, session, cookie); null on "public" routes. */
   auth: Authenticated | null;
   /** Attribution: the name and kind events and the ref log record. */
-  actor: { name: string; kind: Kind };
+  actor: { name: string; kind: Kind; id?: number };
   /** Repository routes: the access table; null elsewhere. */
   policy: RepoPolicy | null;
   /** can() for this subject on this repository (repository routes; elsewhere, always 404). */
