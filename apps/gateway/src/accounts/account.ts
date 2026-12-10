@@ -1,0 +1,336 @@
+import { DurableObject } from "cloudflare:workers";
+import type { Role } from "../auth/actions";
+import type { TokenLimits } from "../auth/can";
+import type { Env } from "../env";
+import { mintToken, SESSION_MS, type TokenKind } from "./tokens";
+
+export type AccountType = "User" | "Bot" | "Organization";
+
+export interface AccountInfo {
+  id: number;
+  login: string;
+  type: AccountType;
+  name: string;
+  /** A Bot's owner login. */
+  owner: string | null;
+  siteAdmin: boolean;
+  createdAt: number;
+  /** Organizations: the role every member gets on the org's repositories. */
+  baseRole: Role | null;
+}
+
+export interface TokenRow {
+  id: string;
+  name: string;
+  /** Full-access tokens (acceptance agents, rotation) carry no limits. */
+  full: boolean;
+  permissions: Record<string, "read" | "write">;
+  repositories: string[] | "all";
+  refs: string[] | null;
+  expiresAt: number | null;
+  lastUsedAt: number | null;
+  revokedAt: number | null;
+  createdAt: number;
+}
+
+export interface Verified {
+  account: AccountInfo;
+  kind: TokenKind;
+  /** null: a session or a full-access token. */
+  token: TokenLimits | null;
+}
+
+/** What the repository owner's Account DO says about a caller (auth/authorize.ts). */
+export interface OwnerView {
+  type: AccountType;
+  login: string;
+  baseRole: Role | null;
+  botOwner: string | null;
+  membership: { role: "member" | "owner"; teams: string[] } | null;
+}
+
+type Row = Record<string, SqlStorageValue>;
+
+/** Throttle for last_used_at writes. */
+const TOUCH_MS = 60_000;
+
+/**
+ * One per account (idFromName(login lowercased)), SQLite: the profile; for people and agents,
+ * their tokens and sessions (hashed); for orgs, members, teams and the base role.
+ */
+export class Account extends DurableObject<Env> {
+  private sql: SqlStorage;
+
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    this.sql = ctx.storage.sql;
+    this.sql.exec(`
+      CREATE TABLE IF NOT EXISTS account (
+        id INTEGER NOT NULL,
+        login TEXT NOT NULL,
+        type TEXT NOT NULL,
+        name TEXT NOT NULL DEFAULT '',
+        owner TEXT,
+        site_admin INTEGER NOT NULL DEFAULT 0,
+        base_role TEXT,
+        created_at INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS tokens (
+        id TEXT PRIMARY KEY,
+        kind TEXT NOT NULL,
+        name TEXT NOT NULL DEFAULT '',
+        hash TEXT NOT NULL UNIQUE,
+        full INTEGER NOT NULL,
+        permissions TEXT NOT NULL DEFAULT '{}',
+        repositories TEXT NOT NULL DEFAULT '"all"',
+        refs TEXT,
+        expires_at INTEGER,
+        last_used_at INTEGER,
+        revoked_at INTEGER,
+        created_at INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS members (
+        login_lc TEXT PRIMARY KEY,
+        login TEXT NOT NULL,
+        role TEXT NOT NULL CHECK (role IN ('member', 'owner'))
+      );
+      CREATE TABLE IF NOT EXISTS teams (
+        slug TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS team_members (
+        slug TEXT NOT NULL,
+        login_lc TEXT NOT NULL,
+        PRIMARY KEY (slug, login_lc)
+      );
+      CREATE INDEX IF NOT EXISTS team_members_login ON team_members(login_lc);
+    `);
+  }
+
+  private info(): AccountInfo | null {
+    const r = this.sql.exec<Row>("SELECT * FROM account LIMIT 1").toArray()[0];
+    if (!r) return null;
+    return {
+      id: r.id as number,
+      login: r.login as string,
+      type: r.type as AccountType,
+      name: r.name as string,
+      owner: (r.owner as string | null) ?? null,
+      siteAdmin: !!r.site_admin,
+      createdAt: r.created_at as number,
+      baseRole: (r.base_role as Role | null) ?? null,
+    };
+  }
+
+  /** Set up this account; false if it already exists. */
+  create(a: { id: number; login: string; type: AccountType; name?: string; owner?: string | null; siteAdmin?: boolean; baseRole?: Role | null }): boolean {
+    if (this.info()) return false;
+    this.sql.exec(
+      "INSERT INTO account (id, login, type, name, owner, site_admin, base_role, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+      a.id, a.login, a.type, a.name ?? "", a.owner ?? null, a.siteAdmin ? 1 : 0, a.type === "Organization" ? (a.baseRole ?? "read") : null, Date.now(),
+    );
+    return true;
+  }
+
+  profile(): AccountInfo | null {
+    return this.info();
+  }
+
+  // ---- credentials ----
+
+  /** A token or session by hash → the account and the token's limits, or null. */
+  verify(hash: string): Verified | null {
+    const account = this.info();
+    if (!account || account.type === "Organization") return null;
+    const t = this.sql.exec<Row>("SELECT * FROM tokens WHERE hash = ?", hash).toArray()[0];
+    const now = Date.now();
+    if (!t || t.revoked_at !== null || (t.expires_at !== null && (t.expires_at as number) <= now)) return null;
+    if (t.last_used_at === null || now - (t.last_used_at as number) > TOUCH_MS) this.sql.exec("UPDATE tokens SET last_used_at = ? WHERE id = ?", now, t.id);
+    const kind = t.kind as TokenKind;
+    if (kind === "s" || t.full) return { account, kind, token: null };
+    return {
+      account,
+      kind,
+      token: {
+        id: t.id as string,
+        permissions: JSON.parse(t.permissions as string),
+        repositories: JSON.parse(t.repositories as string),
+        expiresAt: (t.expires_at as number | null) ?? null,
+        refs: t.refs ? JSON.parse(t.refs as string) : null,
+      },
+    };
+  }
+
+  private row(t: Row): TokenRow {
+    return {
+      id: t.id as string,
+      name: t.name as string,
+      full: !!t.full,
+      permissions: JSON.parse(t.permissions as string),
+      repositories: JSON.parse(t.repositories as string),
+      refs: t.refs ? JSON.parse(t.refs as string) : null,
+      expiresAt: (t.expires_at as number | null) ?? null,
+      lastUsedAt: (t.last_used_at as number | null) ?? null,
+      revokedAt: (t.revoked_at as number | null) ?? null,
+      createdAt: t.created_at as number,
+    };
+  }
+
+  /** Mint a token; the secret is returned once and only its hash is kept. */
+  async createToken(o: {
+    kind?: TokenKind;
+    name?: string;
+    full: boolean;
+    permissions?: Record<string, "read" | "write">;
+    repositories?: string[] | "all";
+    refs?: string[] | null;
+    expiresAt?: number | null;
+  }): Promise<{ token: string; row: TokenRow } | null> {
+    const a = this.info();
+    if (!a || a.type === "Organization") return null;
+    const kind = o.kind ?? "p";
+    const token = mintToken(kind, a.login);
+    const id = crypto.randomUUID();
+    const now = Date.now();
+    this.sql.exec(
+      "INSERT INTO tokens (id, kind, name, hash, full, permissions, repositories, refs, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      id, kind, o.name ?? "", await sha256(token), o.full ? 1 : 0, JSON.stringify(o.permissions ?? {}), JSON.stringify(o.repositories ?? "all"),
+      o.refs ? JSON.stringify(o.refs) : null, o.expiresAt ?? null, now,
+    );
+    // Sessions are short-lived: drop the expired ones as new ones come.
+    if (kind === "s") this.sql.exec("DELETE FROM tokens WHERE kind = 's' AND expires_at < ?", now);
+    return { token, row: this.row(this.sql.exec<Row>("SELECT * FROM tokens WHERE id = ?", id).one()) };
+  }
+
+  /**
+   * Sign in with a full-access token: a session token, or null. Agents may sign in too (the UI
+   * lets a reader agent read and comment; tests/web checks it), which MODEL.md §3 had ruled out.
+   */
+  async signIn(hash: string): Promise<{ session: string; expiresAt: number; account: AccountInfo } | null> {
+    const v = this.verify(hash);
+    if (!v || v.kind !== "p" || v.token) return null;
+    const expiresAt = Date.now() + SESSION_MS;
+    const out = await this.createToken({ kind: "s", full: true, expiresAt });
+    return out && { session: out.token, expiresAt, account: v.account };
+  }
+
+  endSession(hash: string): void {
+    this.sql.exec("DELETE FROM tokens WHERE kind = 's' AND hash = ?", hash);
+  }
+
+  listTokens(): TokenRow[] {
+    return this.sql.exec<Row>("SELECT * FROM tokens WHERE kind = 'p' ORDER BY created_at, id LIMIT 500").toArray().map((t) => this.row(t));
+  }
+
+  revokeToken(id: string): boolean {
+    return this.sql.exec("UPDATE tokens SET revoked_at = ? WHERE id = ? AND kind = 'p' AND revoked_at IS NULL", Date.now(), id).rowsWritten > 0;
+  }
+
+  /** Revoke every token and end every session (the account and its history stay). */
+  revokeAll(): boolean {
+    if (!this.info()) return false;
+    this.sql.exec("UPDATE tokens SET revoked_at = ? WHERE kind = 'p' AND revoked_at IS NULL", Date.now());
+    this.sql.exec("DELETE FROM tokens WHERE kind = 's'");
+    return true;
+  }
+
+  // ---- organizations ----
+
+  /** For authorize(): this account as a repository owner, seen by `login` (null: anonymous). */
+  ownerView(login: string | null): OwnerView | null {
+    const a = this.info();
+    if (!a) return null;
+    let membership: OwnerView["membership"] = null;
+    if (a.type === "Organization" && login) {
+      const lc = login.toLowerCase();
+      const m = this.sql.exec<{ role: "member" | "owner" }>("SELECT role FROM members WHERE login_lc = ?", lc).toArray()[0];
+      if (m) {
+        const teams = this.sql.exec<{ slug: string }>("SELECT slug FROM team_members WHERE login_lc = ? ORDER BY slug", lc).toArray().map((t) => t.slug);
+        membership = { role: m.role, teams };
+      }
+    }
+    return { type: a.type, login: a.login, baseRole: a.baseRole, botOwner: a.type === "Bot" ? a.owner : null, membership };
+  }
+
+  private org(): AccountInfo {
+    const a = this.info();
+    if (!a || a.type !== "Organization") throw new Error("not an organization");
+    return a;
+  }
+
+  setBaseRole(role: Role | null): void {
+    this.org();
+    this.sql.exec("UPDATE account SET base_role = ?", role);
+  }
+
+  setMember(login: string, role: "member" | "owner"): void {
+    this.org();
+    this.sql.exec("INSERT OR REPLACE INTO members (login_lc, login, role) VALUES (?, ?, ?)", login.toLowerCase(), login, role);
+  }
+
+  removeMember(login: string): boolean {
+    this.org();
+    const lc = login.toLowerCase();
+    this.sql.exec("DELETE FROM team_members WHERE login_lc = ?", lc);
+    return this.sql.exec("DELETE FROM members WHERE login_lc = ?", lc).rowsWritten > 0;
+  }
+
+  members(after: string, limit: number): { login: string; role: "member" | "owner" }[] {
+    this.org();
+    return this.sql
+      .exec<{ login: string; role: "member" | "owner" }>("SELECT login, role FROM members WHERE login_lc > ? ORDER BY login_lc LIMIT ?", after.toLowerCase(), limit)
+      .toArray();
+  }
+
+  createTeam(slug: string, name: string): boolean {
+    this.org();
+    return this.sql.exec("INSERT OR IGNORE INTO teams (slug, name, created_at) VALUES (?, ?, ?)", slug, name, Date.now()).rowsWritten > 0;
+  }
+
+  deleteTeam(slug: string): boolean {
+    this.org();
+    this.sql.exec("DELETE FROM team_members WHERE slug = ?", slug);
+    return this.sql.exec("DELETE FROM teams WHERE slug = ?", slug).rowsWritten > 0;
+  }
+
+  teams(): { slug: string; name: string; members: number }[] {
+    this.org();
+    return this.sql
+      .exec<{ slug: string; name: string; members: number }>(
+        "SELECT t.slug, t.name, (SELECT COUNT(*) FROM team_members m WHERE m.slug = t.slug) AS members FROM teams t ORDER BY t.slug LIMIT 500",
+      )
+      .toArray();
+  }
+
+  /** Add a member to a team; they must be a member of the org. */
+  addTeamMember(slug: string, login: string): "ok" | "no team" | "not a member" {
+    this.org();
+    const lc = login.toLowerCase();
+    if (!this.sql.exec("SELECT 1 FROM teams WHERE slug = ?", slug).toArray().length) return "no team";
+    if (!this.sql.exec("SELECT 1 FROM members WHERE login_lc = ?", lc).toArray().length) return "not a member";
+    this.sql.exec("INSERT OR IGNORE INTO team_members (slug, login_lc) VALUES (?, ?)", slug, lc);
+    return "ok";
+  }
+
+  removeTeamMember(slug: string, login: string): boolean {
+    this.org();
+    return this.sql.exec("DELETE FROM team_members WHERE slug = ? AND login_lc = ?", slug, login.toLowerCase()).rowsWritten > 0;
+  }
+
+  teamMembers(slug: string): { login: string; role: "member" | "owner" }[] | null {
+    this.org();
+    if (!this.sql.exec("SELECT 1 FROM teams WHERE slug = ?", slug).toArray().length) return null;
+    return this.sql
+      .exec<{ login: string; role: "member" | "owner" }>(
+        "SELECT m.login, m.role FROM team_members t JOIN members m ON m.login_lc = t.login_lc WHERE t.slug = ? ORDER BY m.login_lc LIMIT 500",
+        slug,
+      )
+      .toArray();
+  }
+}
+
+async function sha256(s: string): Promise<string> {
+  const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s));
+  return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}

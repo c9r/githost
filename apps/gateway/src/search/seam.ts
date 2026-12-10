@@ -1,8 +1,10 @@
-// The seam between search and the platform. Today: the Registry's principals and grants, our
+// The seam between search and the platform. Today: platform's authenticate/authorizeAll and the
+// Registry's index for listing, our
 // own SEARCH_INDEX queue. When platform's `authorize`/`can()`, the /api/v3 router and the
 // events → `search` queue land (projects/platform/MODEL.md), only this file changes.
 import { AsyncLocalStorage } from "node:async_hooks";
-import { authenticate } from "../api";
+import { parseRepo } from "../accounts/names";
+import { authenticate, authorizeAll } from "../auth/authorize";
 import { type Env, registry } from "../env";
 import type { Principal } from "../registry";
 import type { Search } from "./do";
@@ -31,9 +33,9 @@ export function searchStub(env: SearchEnv) {
   return env.SEARCH.get(env.SEARCH.idFromName("search"));
 }
 
-/** The caller, or null (one Registry call). */
+/** The caller, or null (one Account DO call). */
 export async function caller(req: Request, env: Env): Promise<Principal | null> {
-  return (await authenticate(req, env))?.p ?? null;
+  return (await authenticate(env, req)).principal;
 }
 
 /** Repositories searched without `repo:`: the first `limit` the caller reads, by name (one Registry call). */
@@ -41,11 +43,20 @@ export async function readableRepos(env: Env, p: Principal, limit: number): Prom
   return (await registry(env).repoPage(p, "", limit)).map((r) => r.name);
 }
 
-/** Whether `p` may read `repo` (one Registry call). */
-export async function canRead(env: Env, p: Principal, repo: string): Promise<boolean> {
-  const a = await registry(env).access(repo, p);
-  return a.exists && !!a.role;
+/**
+ * Which of `repos` (handles: `<name>` for acceptance, else `owner/name`) the caller may read:
+ * platform's authorizeAll, 1 + repos + owners Durable Object calls in parallel.
+ */
+export async function canReadAll(env: Env, req: Request, repos: string[]): Promise<boolean[]> {
+  const names = repos.map((r) => parseRepo(r));
+  const valid = names.filter((n) => n !== null);
+  const auth = valid.length ? await authorizeAll(env, req, valid) : [];
+  let i = 0;
+  return names.map((n) => (n ? auth[i++].can("contents:read").ok : false));
 }
+
+/** The Repo DO's name for a repository handle. */
+export const repoFullName = (handle: string): string => parseRepo(handle)?.full ?? handle;
 
 /**
  * After a push or merge that moved the default branch: ask for the repository to be (re)indexed,

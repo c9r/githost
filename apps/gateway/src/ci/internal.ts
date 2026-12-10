@@ -11,6 +11,7 @@
 
 import { type Env, json, repoStub } from "../env";
 import { infoRefs, uploadPack, wantsV2 } from "../git";
+import { parseRepo, repoRef } from "../accounts/names";
 import { liveKey, logKey, repoDoName, splitRepo, fullName } from "./names";
 import { type CiError, isErr, MAX_JOBS, MAX_STEPS, RUN_CONCLUSIONS } from "./store";
 
@@ -83,12 +84,16 @@ export async function ciInternal(req: Request, env: Env, url: URL): Promise<Resp
   if (g) {
     const doName = repoDoName(decodeURIComponent(g[1]), decodeURIComponent(g[2]));
     if (!doName) return bad(404, "repository not found");
+    // The engine stores the repository under its id (r<id>); its Repo DO knows it.
+    const part = await repoStub(env, doName).policy(null);
+    if (!part) return bad(404, "repository not found");
+    const ref = repoRef(parseRepo(doName)!, part.id);
     // Read-only: the runner checks out; it never pushes through this door.
     if (g[3] === "info/refs" && m === "GET") {
       if (url.searchParams.get("service") !== "git-upload-pack") return new Response("read-only: upload-pack only\n", { status: 403 });
-      return infoRefs(env, doName, "git-upload-pack", wantsV2(req));
+      return infoRefs(env, ref, "git-upload-pack", wantsV2(req));
     }
-    if (g[3] === "git-upload-pack" && m === "POST") return uploadPack(env, doName, req);
+    if (g[3] === "git-upload-pack" && m === "POST") return uploadPack(env, ref, req);
     return bad(404, "not found");
   }
 

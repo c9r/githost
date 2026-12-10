@@ -1,42 +1,41 @@
-// authorize(): load the Subject and the RepoPolicy for one request, then answer can() for it.
-// MODEL.md §2: at most 3 Durable Object calls, in parallel. This first version is an adapter
-// over the Registry's grants (one call); the Account and Repo DOs replace it next, and callers
-// don't change.
-import { type Env, registry, sha256Hex } from "../env";
+// authenticate() and authorize(): load the Subject (and, for a repository, its RepoPolicy) for
+// one request. MODEL.md §2: at most 3 Durable Object calls, made in parallel: the caller's
+// Account DO (verify the credential), the Repo DO (its access table), and the owner's Account
+// DO (org membership and base role, or a Bot's owner). The Registry is never involved.
+import type { AccountInfo, Verified } from "../accounts/account";
+import { ACCEPTANCE_ORG, type RepoName } from "../accounts/names";
+import { parseToken } from "../accounts/tokens";
+import { accountStub, type Env, repoStub, sha256Hex } from "../env";
 import type { Kind, Principal } from "../registry";
 import type { Action, Role } from "./actions";
 import { can, type Decision, type RepoPolicy, roleOf, type Subject } from "./can";
-import { credential } from "./credentials";
+import { type Credential, credential } from "./credentials";
 
-export const ACCEPTANCE_ORG = "acceptance";
-
-export interface Authorized {
-  /** Anonymous when no credential verified (see badCredentials). */
-  subject: Subject;
-  /** null when the repository doesn't exist. */
-  policy: RepoPolicy | null;
-  /** Whether credentials were presented and refused. */
-  badCredentials: boolean;
-  viaCookie: boolean;
-  /** Attribution: the name and kind events and the ref log record. */
-  actor: { name: string; kind: Kind };
-  can(action: Action, ref?: string): Decision;
-  role(): Role | null;
-}
+export { ACCEPTANCE_ORG };
 
 export const ANONYMOUS: Subject = { id: 0, login: "", type: "Anonymous", siteAdmin: false, owner: null, orgs: {}, token: null };
 export const SITE_ADMIN: Subject = { id: 0, login: "admin", type: "User", siteAdmin: true, owner: null, orgs: {}, token: null };
 
-export function subjectOf(p: Principal): Subject {
-  return {
-    id: 0,
-    login: p.name,
-    type: p.kind === "agent" ? "Bot" : "User",
-    siteAdmin: p.admin,
-    owner: p.kind === "agent" ? ACCEPTANCE_ORG : null,
-    orgs: {},
-    token: null,
-  };
+export interface Authenticated {
+  /** Anonymous when no credential verified (see badCredentials). */
+  subject: Subject;
+  account: AccountInfo | null;
+  /** Credentials were presented and refused (answer 401). */
+  badCredentials: boolean;
+  viaCookie: boolean;
+  /** The session token, when the credential is one (to end it). */
+  session: string | null;
+  /** Attribution: the name and kind events and the ref log record. */
+  actor: { name: string; kind: Kind };
+  /** The old principal shape, for the cross-repository index. */
+  principal: Principal | null;
+}
+
+export interface Authorized extends Authenticated {
+  /** null when the repository doesn't exist. */
+  policy: RepoPolicy | null;
+  can(action: Action, ref?: string): Decision;
+  role(): Role | null;
 }
 
 /** Today's roles as the old `/api/*` fields show them. */
@@ -46,49 +45,94 @@ export function legacyRole(r: Role | null): "reader" | "writer" | "admin" | null
   return r === "read" || r === "triage" ? "reader" : "writer";
 }
 
-const toRole = (r: "reader" | "writer"): Role => (r === "writer" ? "write" : "read");
+export const kindOf = (type: string): Kind => (type === "Bot" ? "agent" : "human");
 
 export function decide(subject: Subject, policy: RepoPolicy | null, action: Action, ref?: string): Decision {
   if (!policy) return subject.type === "Anonymous" ? { ok: false, status: 401, reason: "authentication required" } : { ok: false, status: 404, reason: "repository not found" };
   return can(subject, policy, action, ref);
 }
 
-/**
- * Who is asking about `owner/name`, and what they may do. `repo` is today's one-segment name
- * (acceptance repositories); `owner` is "acceptance" for them.
- */
-export async function authorize(env: Env, req: Request, owner: string, name: string): Promise<Authorized> {
+/** The login a credential claims, before it is verified (routes it to its Account DO). */
+function claim(c: Credential): { login: string; token: string } | null {
+  if (c.kind === "admin") return null;
+  const t = parseToken(c.token);
+  if (!t) return null;
+  if (c.kind === "basic" && c.login.toLowerCase() !== t.login.toLowerCase()) return null;
+  if (c.kind === "cookie" && t.kind !== "s") return null;
+  return { login: t.login, token: c.token };
+}
+
+interface Pending {
+  cred: Credential | null | "invalid";
+  claimed: { login: string; token: string } | null;
+  verified: Promise<Verified | null> | null;
+}
+
+function start(env: Env, req: Request): Pending {
   const cred = credential(req, env);
+  const claimed = cred && cred !== "invalid" ? claim(cred) : null;
+  const verified = claimed ? sha256Hex(claimed.token).then((h) => accountStub(env, claimed.login).verify(h)) : null;
+  return { cred, claimed, verified };
+}
+
+function finish(p: Pending, v: Verified | null): Authenticated {
+  const { cred } = p;
   const admin = cred !== null && cred !== "invalid" && cred.kind === "admin";
-  const c =
-    cred === null || cred === "invalid" || admin
-      ? null
-      : cred.kind === "basic"
-        ? { login: cred.login, hash: await sha256Hex(cred.token) }
-        : { login: null, hash: await sha256Hex(cred.token) };
-  const ctx = await registry(env).authContext(name, c);
-  const p = ctx.principal;
-  const subject = admin ? SITE_ADMIN : p ? subjectOf(p) : ANONYMOUS;
-  const policy: RepoPolicy | null = ctx.exists
-    ? {
-        id: 0,
-        owner,
-        ownerType: "Organization",
-        name,
-        visibility: "private",
-        baseRole: null,
-        collaborators: p && ctx.grant ? { [p.name.toLowerCase()]: { role: toRole(ctx.grant.role), refs: ctx.grant.refs } } : {},
-        teams: {},
-        protected: ctx.protected,
-      }
-    : null;
+  const presented = cred !== null && !admin;
+  const viaCookie = cred !== null && cred !== "invalid" && cred.kind === "cookie";
+  if (admin)
+    return { subject: SITE_ADMIN, account: null, badCredentials: false, viaCookie: false, session: null, actor: { name: "admin", kind: "admin" }, principal: { name: "admin", kind: "admin", admin: true } };
+  if (!v) return { subject: ANONYMOUS, account: null, badCredentials: presented, viaCookie, session: null, actor: { name: "", kind: "agent" }, principal: null };
+  const a = v.account;
+  const kind = kindOf(a.type);
   return {
-    subject,
-    policy,
-    badCredentials: cred === "invalid" || (c !== null && !p),
-    viaCookie: cred !== null && cred !== "invalid" && cred.kind === "cookie",
-    actor: admin ? { name: "admin", kind: "admin" } : p ? { name: p.name, kind: p.kind } : { name: "", kind: "agent" },
-    can: (action, ref) => decide(subject, policy, action, ref),
-    role: () => (policy ? roleOf(subject, policy) : null),
+    subject: { id: a.id, login: a.login, type: a.type === "Bot" ? "Bot" : "User", siteAdmin: a.siteAdmin, owner: a.owner, orgs: {}, token: v.token },
+    account: a,
+    badCredentials: false,
+    viaCookie,
+    session: v.kind === "s" && p.claimed ? p.claimed.token : null,
+    actor: { name: a.login, kind },
+    principal: { name: a.login, kind, admin: a.siteAdmin },
   };
+}
+
+/** Who is asking: one Account DO call (none for the admin token or anonymous). */
+export async function authenticate(env: Env, req: Request): Promise<Authenticated> {
+  const p = start(env, req);
+  return finish(p, p.verified ? await p.verified : null);
+}
+
+/** Who is asking about `repo`, and what they may do there. */
+export async function authorize(env: Env, req: Request, repo: RepoName): Promise<Authorized> {
+  return (await authorizeAll(env, req, [repo]))[0];
+}
+
+/**
+ * The same for a few repositories at once (search's `repo:` qualifiers): the credential is
+ * verified once, and each distinct owner's Account DO is asked once. 1 + repos + owners calls,
+ * all in parallel; callers keep `repos` small (MODEL.md: 3 for one repository).
+ */
+export async function authorizeAll(env: Env, req: Request, repos: RepoName[]): Promise<Authorized[]> {
+  const p = start(env, req);
+  const login = p.claimed?.login ?? null;
+  // The claimed login loads the caller's rows in parallel with verifying it; if the credential
+  // doesn't verify, they're discarded.
+  const owners = [...new Set(repos.map((r) => r.owner.toLowerCase()))];
+  const [v, parts, views] = await Promise.all([
+    p.verified,
+    Promise.all(repos.map((r) => repoStub(env, r.full).policy(login))),
+    Promise.all(owners.map((o) => (login ? accountStub(env, o).ownerView(login) : null))),
+  ]);
+  const viewOf = new Map(owners.map((o, i) => [o, views[i]]));
+  return repos.map((r, i) => {
+    const auth = finish(p, v ?? null);
+    const part = parts[i];
+    const owner = viewOf.get(r.owner.toLowerCase()) ?? null;
+    const policy: RepoPolicy | null = part
+      ? { ...part, baseRole: part.ownerType === "Organization" ? (owner?.baseRole ?? null) : null, botOwner: owner?.botOwner ?? null }
+      : null;
+    if (v && owner?.membership) auth.subject.orgs = { [owner.login]: owner.membership };
+    const subject = auth.subject;
+    return { ...auth, policy, can: (action, ref) => decide(subject, policy, action, ref), role: () => (policy ? roleOf(subject, policy) : null) };
+  });
 }

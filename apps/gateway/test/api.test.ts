@@ -66,14 +66,14 @@ describe("API", () => {
     expect((await call("POST", "/api/principals", { name: "alice" })).status).toBe(409);
     expect((await call("POST", "/api/repos", { name: "r1", writers: [alice.name], readers: [rita.name], protected: ["main"] })).status).toBe(201);
 
-    expect((await call("GET", "/api/me", undefined, rita.auth)).json).toEqual({ name: "rita", kind: "agent", admin: false });
+    expect((await call("GET", "/api/me", undefined, rita.auth)).json).toMatchObject({ name: "rita", kind: "agent", admin: false, login: "rita", type: "Bot" });
     expect((await call("GET", "/api/repos", undefined, olga.auth)).json).toEqual([]);
     expect((await call("GET", "/api/repos/r1", undefined, olga.auth)).status).toBe(404);
     expect((await call("GET", "/api/repos/r1", undefined, rita.auth)).json.protected).toEqual(["refs/heads/main"]);
     expect((await call("PUT", "/api/repos/r1/protected", { patterns: [] }, alice.auth)).status).toBe(403);
 
     // Open a review as alice directly in the repo's DO (a push would need the engine).
-    const stub = repoStub(env, "r1");
+    const stub = repoStub(env, "acceptance/r1");
     const { review } = await stub.propose(
       { repo: "r1", name: "alice", kind: "agent" },
       { target: "refs/heads/main", topic: "", head: A, title: "t", description: null, reason: "push" },

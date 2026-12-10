@@ -1,0 +1,105 @@
+// Fine-grained tokens (MODEL.md §3). GitHub has no REST API for these, so the paths are ours:
+//   GET    /api/v3/user/tokens                 the caller's tokens (never the secrets)
+//   POST   /api/v3/user/tokens                 mint one: {name, permissions, repositories, refs?, expires_at?}
+//   DELETE /api/v3/user/tokens/:id             revoke (immediate: the next request's verify sees it)
+//   …      /api/v3/users/:login/tokens[/:id]   the same, for a Bot, by its owner (or an org owner
+//                                              of the org that owns it, or a site admin)
+// Managing tokens needs a full credential (a session or full-access token): a fine-grained
+// token can't mint or see others.
+import type { TokenRow } from "../accounts/account";
+import { DEFAULT_TOKEN_MS, MAX_TOKEN_MS } from "../accounts/tokens";
+import { TOKEN_PERMISSIONS } from "../auth/actions";
+import type { Authenticated } from "../auth/authorize";
+import { accountStub, type Env, json } from "../env";
+import { body, fail, optStr, patterns } from "./http";
+
+const iso = (ms: number | null) => (ms === null ? null : new Date(ms).toISOString());
+
+export function tokenJson(t: TokenRow, secret?: string) {
+  return {
+    id: t.id,
+    name: t.name,
+    full_access: t.full,
+    permissions: t.permissions,
+    repositories: t.repositories,
+    refs: t.refs,
+    expires_at: iso(t.expiresAt),
+    last_used_at: iso(t.lastUsedAt),
+    revoked_at: iso(t.revokedAt),
+    created_at: iso(t.createdAt),
+    ...(secret ? { token: secret } : {}),
+  };
+}
+
+function permissions(v: unknown): Record<string, "read" | "write"> {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return fail(422, "permissions must be an object, e.g. {\"contents\": \"write\"}");
+  const out: Record<string, "read" | "write"> = {};
+  for (const [k, lvl] of Object.entries(v as Record<string, unknown>)) {
+    if (!(TOKEN_PERMISSIONS as readonly string[]).includes(k)) fail(422, `unknown permission ${k}; one of ${TOKEN_PERMISSIONS.join(", ")}`);
+    if (lvl !== "read" && lvl !== "write") fail(422, `permission ${k} must be read or write`);
+    out[k] = lvl as "read" | "write";
+  }
+  return out;
+}
+
+function repositories(v: unknown): string[] | "all" {
+  if (v === undefined || v === "all") return "all";
+  if (!Array.isArray(v) || v.length > 100 || !v.every((x) => typeof x === "string" && /^[^/\s]+\/[^/\s]+$/.test(x)))
+    return fail(422, 'repositories must be "all" or a list of at most 100 "owner/name"');
+  return v as string[];
+}
+
+/** `parts`: the path after `/api/v3/`. Null if it isn't a token path. */
+export async function tokenRoutes(req: Request, env: Env, auth: Authenticated, parts: string[]): Promise<Response | null> {
+  let login: string;
+  let rest: string[];
+  if (parts[0] === "user" && parts[1] === "tokens") {
+    rest = parts.slice(2);
+    if (!auth.account) fail(auth.subject.siteAdmin ? 422 : 401, auth.subject.siteAdmin ? "the administrator token has no tokens of its own" : "requires authentication");
+    login = auth.account!.login;
+  } else if (parts[0] === "users" && parts[1] && parts[2] === "tokens") {
+    rest = parts.slice(3);
+    login = parts[1];
+  } else return null;
+  if (!auth.principal) fail(401, "requires authentication");
+  if (auth.subject.token) fail(403, "fine-grained tokens can't manage tokens; use a session or a full-access token");
+  const stub = accountStub(env, login);
+  const target = auth.account && auth.account.login.toLowerCase() === login.toLowerCase() ? auth.account : await stub.profile();
+  if (!target || target.type === "Organization") fail(404, "not found");
+  const self = auth.account?.login.toLowerCase() === target!.login.toLowerCase();
+  if (!self && !auth.subject.siteAdmin) {
+    // A Bot's owner manages it; for an org-owned Bot, the org's owners do.
+    const owner = target!.type === "Bot" ? target!.owner : null;
+    let ok = !!owner && owner.toLowerCase() === auth.subject.login.toLowerCase();
+    if (!ok && owner) ok = (await accountStub(env, owner).ownerView(auth.subject.login))?.membership?.role === "owner";
+    if (!ok) fail(404, "not found");
+  }
+  const m = req.method;
+  if (rest.length === 0 && m === "GET") return json((await stub.listTokens()).map((t) => tokenJson(t)));
+  if (rest.length === 0 && m === "POST") {
+    const v = await body(req);
+    const now = Date.now();
+    let expiresAt: number | null;
+    if (v.expires_at === null && target!.type === "Bot") expiresAt = null;
+    else if (v.expires_at === undefined || v.expires_at === null) expiresAt = target!.type === "Bot" ? null : now + DEFAULT_TOKEN_MS;
+    else {
+      expiresAt = Date.parse(String(v.expires_at));
+      if (!Number.isFinite(expiresAt) || expiresAt <= now) fail(422, "expires_at must be an ISO 8601 time in the future");
+    }
+    if (expiresAt !== null && expiresAt > now + MAX_TOKEN_MS) fail(422, "a token lives at most a year");
+    const out = await stub.createToken({
+      name: optStr(v.name, "name", 200) ?? "",
+      full: false,
+      permissions: permissions(v.permissions),
+      repositories: repositories(v.repositories),
+      refs: v.refs === undefined || v.refs === null ? null : patterns(v.refs, "refs"),
+      expiresAt,
+    });
+    if (!out) fail(404, "not found");
+    return json(tokenJson(out!.row, out!.token), 201);
+  }
+  if (rest.length === 1 && m === "DELETE") {
+    return (await stub.revokeToken(rest[0])) ? new Response(null, { status: 204 }) : fail(404, "no such token");
+  }
+  return fail(404, "not found");
+}
