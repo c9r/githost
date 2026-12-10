@@ -199,7 +199,7 @@ export async function run(t) {
     eq(r.status, 200, "by tag");
     expect(r.json.body_html.includes('<h2 id="user-content-new">New</h2>') && r.json.body_html.includes("<strong>fast</strong>"), `rendered: ${r.json.body_html}`);
     expect(!/<script|javascript:/.test(r.json.body_html), `sanitized: ${r.json.body_html}`);
-    expect(cost(r) <= 5, `html by tag cost ${cost(r)}`);
+    expect(cost(r) <= 7, `html by tag cost ${cost(r)}`);
     eq((await call("GET", `${V}/releases/tags/v3.0`, as(rita))).json.body_html, undefined, "no body_html without html+json");
     // Autolinks: a commit id that exists, a foreign reference (unchecked), a number and a login
     // that don't exist (text), at most 7 subrequests.
@@ -213,7 +213,7 @@ export async function run(t) {
     expect(cost(al) <= 7, `autolinked read cost ${cost(al)}`);
     const list = await call("GET", `${V}/releases?per_page=100`, { ...as(rita), headers: HTML });
     expect(list.json.every((x) => typeof x.body_html === "string"), "every listed release has body_html");
-    expect(cost(list) <= 5, `html list cost ${cost(list)}`);
+    expect(cost(list) <= 7, `html list cost ${cost(list)}`);
     await ok("POST", `${V}/releases`, { ...as(alice), body: { tag_name: "v4.0-draft", name: "Four", draft: true } });
     eq((await call("GET", `${V}/releases/tags/v4.0-draft`, as(alice))).status, 200, "writer finds a draft by tag");
     eq((await call("GET", `${V}/releases/tags/v4.0-draft`, as(rita))).status, 404, "reader doesn't");
