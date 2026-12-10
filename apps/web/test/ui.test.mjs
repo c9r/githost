@@ -4,7 +4,7 @@
 //
 // Chrome: $CHROME_PATH, else the usual install locations. Without one, the browser tests skip.
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -78,8 +78,13 @@ let base;
 let browser;
 let browserError = "no Chrome found (set CHROME_PATH)";
 
+const state = join(tmpdir(), `githost-web-test-${process.pid}`);
+// Backstop: however the run ends, its persisted state goes (after() does it in order first).
+process.on("exit", () => {
+  try { rmSync(state, { recursive: true, force: true }); } catch {}
+});
+
 before(async () => {
-  const state = join(tmpdir(), `githost-web-test-${process.pid}`);
   execFileSync(process.execPath, [join(app, "node_modules/astro/bin/astro.mjs"), "build", "--silent"], {
     cwd: app,
     env: { ...process.env, ASTRO_TELEMETRY_DISABLED: "1" },
@@ -141,7 +146,13 @@ before(async () => {
 
 after(async () => {
   await browser?.close();
-  server?.kill("SIGTERM");
+  if (server && server.exitCode === null) {
+    const exited = new Promise((r) => server.once("exit", r));
+    server.kill("SIGTERM");
+    await Promise.race([exited, new Promise((r) => setTimeout(r, 10_000))]);
+  }
+  // wrangler's persisted state (DO and R2 storage): runs left behind fill the disk.
+  rmSync(state, { recursive: true, force: true, maxRetries: 3 });
 });
 
 describe("server rendering", () => {
