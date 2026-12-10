@@ -404,7 +404,8 @@ export class Repo extends DurableObject<Env> {
     // deleting only those nobody else holds; outside one, nobody else can hold them.
     const at = Date.now() + PACK_GRACE_MS;
     if (key && network) for (const k of packs) releases.push({ key: k, holder: key, network, at });
-    const prefixes = key ? [...(network ? [] : [`packs/${key}/`]), `tmp/imports/${key}/`, `search/${key}/`, `ci/${key}/`] : [];
+    // Release assets are never shared between forks (code-releases): swept either way.
+    const prefixes = key ? [...(network ? [] : [`packs/${key}/`]), `assets/${key}/`, `tmp/imports/${key}/`, `search/${key}/`, `ci/${key}/`] : [];
     for (const p of [...sweeps, ...prefixes.map((prefix) => ({ prefix, at }))])
       this.sql.exec("INSERT OR REPLACE INTO sweeps (prefix, at) VALUES (?, ?)", p.prefix, p.at);
     for (const r of releases)
