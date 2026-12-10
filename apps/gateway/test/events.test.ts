@@ -24,11 +24,18 @@ async function call(method: string, path: string, body?: unknown, headers: Recor
   return { status: res.status, json: text ? JSON.parse(text) : null, headers: res.headers };
 }
 
-async function until<T>(f: () => Promise<T>, ok: (v: T) => boolean): Promise<T> {
-  const end = Date.now() + 10_000;
+/**
+ * Poll until `ok`, up to UNTIL_MS: queue hops (router → index or notify → inbox) run on the
+ * runtime's own schedule, slower under a loaded shared gate. A test that polls sets its own
+ * timeout above UNTIL_MS times its polls, so a slow hop waits instead of failing at vitest's 5 s.
+ */
+const UNTIL_MS = 20_000;
+async function until<T>(f: () => Promise<T>, ok: (v: T) => boolean, what = "condition"): Promise<T> {
+  const end = Date.now() + UNTIL_MS;
   for (;;) {
     const v = await f();
-    if (ok(v) || Date.now() > end) return v;
+    if (ok(v)) return v;
+    if (Date.now() > end) throw new Error(`${what}: not reached after ${UNTIL_MS} ms`);
     await new Promise((r) => setTimeout(r, 50));
   }
 }
@@ -162,6 +169,7 @@ describe("queues", () => {
     const f = await until(
       () => call("GET", "/api/events?repo=trunc&types=review.commented"),
       (r) => r.json.events.length === 1,
+      "the index has the event",
     );
     expect(f.json.events[0].body.length).toBe(130_000);
     // Twelve truncated events in one batch: 8 fetched back, 4 retried later.
@@ -171,7 +179,7 @@ describe("queues", () => {
     const { indexConsumer } = await import("../src/events/queue");
     await indexConsumer(fakeBatch("githost-index", ms), env as unknown as Env);
     expect(ms.filter((m) => m.retried).length).toBe(4);
-  });
+  }, UNTIL_MS + 10_000);
 });
 
 describe("index: repository deleted", () => {
@@ -334,6 +342,7 @@ describe("notifications", () => {
     const list = await until(
       () => call("GET", "/api/v3/notifications", undefined, al.auth),
       (r) => r.json.length === 1,
+      "the author's inbox has the thread",
     );
     const t = list.json[0];
     // collab gives the author reason "comment" on a comment (issues/store.ts record()).
@@ -348,11 +357,11 @@ describe("notifications", () => {
     expect((await call("GET", "/api/v3/notifications?all=true", undefined, al.auth)).json[0].unread).toBe(false);
     // A second comment makes the same thread unread again; marking all read clears it.
     await call("POST", `/api/repos/notes/reviews/${review.id}/comments`, { body: "still off" }, ri.auth);
-    await until(() => call("GET", "/api/v3/notifications/count", undefined, al.auth), (r) => r.json.unread === 1);
+    await until(() => call("GET", "/api/v3/notifications/count", undefined, al.auth), (r) => r.json.unread === 1, "unread again");
     expect((await call("PUT", "/api/v3/notifications", {}, al.auth)).status).toBe(202);
     expect((await call("GET", "/api/v3/notifications/count", undefined, al.auth)).json).toEqual({ unread: 0 });
     expect((await call("DELETE", `/api/v3/notifications/threads/${t.id}`, undefined, al.auth)).status).toBe(204);
     expect((await call("GET", "/api/v3/notifications?all=true", undefined, al.auth)).json).toEqual([]);
     expect((await call("GET", "/api/v3/notifications", undefined, {})).status).toBe(401);
-  });
+  }, 2 * UNTIL_MS + 10_000);
 });
