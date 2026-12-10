@@ -26,6 +26,8 @@ it("accounts endpoints stay within their measured subrequest counts", async () =
   await call("PATCH /user", "PATCH", "/api/v3/user", me, { bio: "b" });
   await call("agent create", "POST", "/api/v3/user/agents", me, { login: "bud-bot" });
   await call("org agent create", "POST", "/api/v3/orgs/bud-orgp/agents", me, { login: "bud-obot" });
+  await call("agent revoke", "DELETE", "/api/v3/user/agents/bud-bot", me);
+  await call("agent restore", "POST", "/api/v3/user/agents/bud-bot/restore", me);
   await call("agents list", "GET", "/api/v3/user/agents", me);
   await call("org agents list", "GET", "/api/v3/orgs/bud-orgp/agents", me);
   await call("agent token mint", "POST", "/api/v3/users/bud-obot/tokens", me, { name: "t", permissions: { metadata: "read" } });
@@ -40,6 +42,8 @@ it("accounts endpoints stay within their measured subrequest counts", async () =
     "PATCH /user": 2,
     "agent create": 5,
     "org agent create": 6,
+    "agent revoke": 5,
+    "agent restore": 5,
     "agents list": 2,
     "org agents list": 3,
     "agent token mint": 4,
