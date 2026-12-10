@@ -342,6 +342,14 @@ async function repoRoutes(req: Request, env: Env, url: URL, name: string, rest: 
     const diff = await engineJson<{ mergeBase: string | null; files: unknown[] }>(env, repo, "diff", s.packs, { base: base.oid, head: head.oid });
     return json({ base: base.oid, head: head.oid, ...diff });
   }
+  if (a === "highlight" && !b && m === "GET") {
+    const s = await state(c);
+    const { ref, oid } = await resolve(c, q.get("ref"));
+    const h = await engine(env, repo, "highlight", s.packs, { commit: oid, path: q.get("path") ?? "" });
+    if (h.status === 404) fail(404, "file not found");
+    if (!h.ok) fail(502, "engine error");
+    return json({ ref, path: q.get("path") ?? "", ...((await h.json()) as Record<string, unknown>) });
+  }
   if ((a === "tree" || a === "blob" || a === "raw") && !b && m === "GET") {
     const s = await state(c);
     const { ref, oid } = await resolve(c, q.get("ref"));

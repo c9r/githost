@@ -92,6 +92,8 @@ export interface Blob {
   encoding: "utf-8" | "base64";
 }
 
+export interface Highlight { ref: string; path: string; oid: string; language: string | null; lines: string[] | null }
+
 export type ReviewState = "open" | "approved" | "rejected" | "merged" | "closed";
 export type Mergeable = "clean" | "fast-forward" | "conflict" | "unknown";
 export interface Review {
@@ -470,6 +472,8 @@ export function api(session?: string | null, budget?: Budget) {
     commit: (r: string, oid: string) => call<CommitDetail>("GET", `${repo(r)}/commits/${seg(oid)}`),
     tree: (r: string, q: { ref?: string; path?: string }) => call<Tree>("GET", `${repo(r)}/tree`, q),
     blob: (r: string, q: { ref?: string; path: string }) => call<Blob>("GET", `${repo(r)}/blob`, q),
+    /** The file as highlighted HTML lines (text escaped by the engine); `lines: null` if not highlighted. */
+    highlight: (r: string, q: { ref?: string; path: string }) => call<Highlight>("GET", `${repo(r)}/highlight`, q),
 
     reviews: (r: string, q: { state?: string; limit?: number; before?: string } = {}) =>
       call<Review[]>("GET", `${repo(r)}/reviews`, q),
