@@ -14,17 +14,21 @@ const PAGE = 50;
 // An empty repository has no default branch to list: show the empty state, not a 404.
 const data = await load(Astro, () => Promise.all([
   Astro.locals.api.refs(name),
+  Astro.locals.api.repo(name),
   Astro.locals.api.commits(name, { ref, after, limit: PAGE }).catch((e) => {
     if (!ref && e instanceof ApiError && e.status === 404) return [];
     throw e;
   }),
 ]));
 if (data instanceof Response) return data;
-const [refs, commits] = data;
+const [refs, repo, commits] = data;
 // Each commit's checks, rolled up (one call; none shown if it fails).
 const checks = await Astro.locals.api.ci.commitStates(name, commits.map((c) => c.oid)).catch(() => null);
+// The ref the history shows: the one asked for, else the default branch (so the picker marks it).
+const current = ref ?? (repo.defaultBranch ? `refs/heads/${refName(repo.defaultBranch)}` : undefined);
+const isCurrent = (full: string) => !!current && (full === current || refName(full) === current || full === `refs/heads/${current}`);
 const branches = refs.filter((r) => r.name.startsWith("refs/heads/") || r.name.startsWith("refs/tags/"));
-const shown = ref ? refName(ref) : "the default branch";
+const shown = ref ? refName(ref) : repo.defaultBranch ? refName(repo.defaultBranch) : "the default branch";
 const next = commits.length === PAGE ? commitsPath(name, { ref, after: commits.at(-1)!.oid }) : null;
 ---
 <Layout title={`Commits · ${name}`} repo={{ name, tab: "code", code: "commits" }}>
@@ -34,7 +38,7 @@ const next = commits.length === PAGE ? commitsPath(name, { ref, after: commits.a
       <form method="get" class="row refpick">
         <label for="ref">Branch or tag</label>
         <select id="ref" name="ref">
-          {branches.map((b) => <option value={b.name} selected={b.name === ref || (!!ref && refName(b.name) === ref)}>{refName(b.name)}</option>)}
+          {branches.map((b) => <option value={b.name} selected={isCurrent(b.name)}>{refName(b.name)}</option>)}
         </select>
         <button class="btn" type="submit">Show history</button>
       </form>
