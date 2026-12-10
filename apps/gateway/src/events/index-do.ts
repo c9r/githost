@@ -19,6 +19,11 @@ import { handleOf, isOrgEvent, type OrgEvent, type QueueBody, type RepoEvent, ty
  *   ∪ a Bot's User owner ∪ team grant via membership (∪ site admin, ∪ public for participants: `readersOf`).
  * - `review_index`: open and closed reviews and pull requests (`/api/reviews`, "Needs you").
  * Every write is idempotent: events by (repo, seq), state by a per-repository version.
+ *
+ * Rows are keyed by the repository's id (`rid`; `repos.id`), the handle only names it: a
+ * repository recreated under an old name has a new id, and the old one's rows never reach it.
+ * Rows from before the id columns get theirs from a bounded alarm backfill (`backfill()`);
+ * until it's done, reads take a row's id from its handle (`ridOf`, `feedRid`).
  */
 
 /** Who is asking: today's principal (name, admin). */
@@ -127,26 +132,43 @@ const ownerOf = (handle: string) => (handle.includes("/") ? handle.slice(0, hand
  * gives nobody extra reach.
  */
 const BOT_USER = `accounts bo JOIN accounts bu ON bu.login = bo.bot_owner AND bu.type = 'User'`;
+/**
+ * A row's repository id: its `rid`, or until the backfill is done, its handle's current id
+ * (access, team_grants and review_index rows only ever belong to the handle's current repository).
+ */
+const ridOf = (t: string, done: boolean) => (done ? `${t}.rid` : `COALESCE(${t}.rid, (SELECT x.id FROM repos x WHERE x.repo = ${t}.repo))`);
+/** A feed row's: as ridOf, but a row from before the handle's last deletion has none (hidden). */
+const feedRid = (t: string, done: boolean) =>
+  done ? `${t}.rid` : `COALESCE(${t}.rid, (SELECT x.id FROM repos x WHERE x.repo = ${t}.repo AND ${t}.repo_seq > x.gone_seq))`;
+/** The backfill: tables, how each row's id is found, and how big a row is (bounded per alarm). */
+const BACKFILL: { table: string; rid: string; bytes: string }[] = [
+  { table: "access", rid: "(SELECT x.id FROM repos x WHERE x.repo = access.repo)", bytes: "length(repo) + length(login) + COALESCE(length(refs), 0)" },
+  { table: "team_grants", rid: "(SELECT x.id FROM repos x WHERE x.repo = team_grants.repo)", bytes: "length(repo) + 16" },
+  { table: "review_index", rid: "(SELECT x.id FROM repos x WHERE x.repo = review_index.repo)", bytes: "length(repo) + length(data)" },
+  { table: "feed", rid: "(SELECT x.id FROM repos x WHERE x.repo = feed.repo AND feed.repo_seq > x.gone_seq)", bytes: "length(repo) + length(data)" },
+];
+export const BACKFILL_ROWS = 2000;
+export const BACKFILL_BYTES = 1 << 20;
 /** Legacy role → rank (0: none). */
 const RANK = (e: string) => `CASE ${e} WHEN 'admin' THEN 3 WHEN 'writer' THEN 2 WHEN 'reader' THEN 1 ELSE 0 END`;
 /** An org's base role ("none" is none). */
 const baseOf = (v: unknown) => (typeof v === "string" && v !== "none" ? legacyRole(v) : null);
 
 /**
- * The rank (0–3) of `login` on the repository row aliased `r` (its repo, owner), from every source
+ * The rank (0–3) of `login` on the repository row aliased `r` (its id, owner), from every source
  * but site admin and public: direct, owner, a Bot owner's User, org owner, org base role, team grants
  * via membership.
  * `login` and `lc` are SQL expressions (the login as given, and lowercased); `n` placeholders
  * each, in the order of `rankArgs`.
  */
-function rankSql(login: string, lc: string, r = "r"): string {
-  const direct = `(SELECT ${RANK("a.role")} FROM access a WHERE a.repo = ${r}.repo AND a.login = ${login})`;
+function rankSql(login: string, lc: string, done: boolean, r = "r"): string {
+  const direct = `(SELECT ${RANK("a.role")} FROM access a WHERE ${ridOf("a", done)} = ${r}.id AND a.login = ${login})`;
   const owner = `(CASE WHEN ${r}.owner = ${lc} THEN 3 ELSE 0 END)`;
   const bot = `(SELECT 3 FROM ${BOT_USER} WHERE bo.login = ${r}.owner AND bo.bot_owner = ${lc})`;
   const org = `(SELECT CASE m.role WHEN 'admin' THEN 3 ELSE COALESCE((SELECT ${RANK("b.base")} FROM org_base b WHERE b.org = m.org), 0) END
      FROM org_members m WHERE m.org = ${r}.owner AND m.login = ${lc} AND m.role IS NOT NULL)`;
   const team = `(SELECT MAX(${RANK("g.role")}) FROM team_grants g JOIN team_members tm ON tm.org = g.org AND tm.tid = g.tid
-     WHERE g.repo = ${r}.repo AND g.role IS NOT NULL AND tm.login = ${lc} AND tm.present = 1)`;
+     WHERE ${ridOf("g", done)} = ${r}.id AND g.role IS NOT NULL AND tm.login = ${lc} AND tm.present = 1)`;
   return `MAX(COALESCE(${direct}, 0), ${owner}, COALESCE(${bot}, 0), COALESCE(${org}, 0), COALESCE(${team}, 0))`;
 }
 const rankArgs = (name: string) => [name, ...Array(4).fill(name.toLowerCase())];
@@ -155,6 +177,8 @@ const kindOf = (ev: RepoEvent) => ev.actor.kind ?? (ev.actor.type === "Bot" ? "a
 
 export class Index extends DurableObject<Env> {
   private sql: SqlStorage;
+  /** The rid backfill is done: reads take `rid` as it is. */
+  private done = false;
   private waiters = new Set<() => void>();
 
   constructor(ctx: DurableObjectState, env: Env) {
@@ -239,6 +263,81 @@ export class Index extends DurableObject<Env> {
     if (!this.sql.exec("SELECT 1 FROM pragma_table_info('accounts') WHERE name = 'bot_owner'").toArray().length)
       this.sql.exec("ALTER TABLE accounts ADD COLUMN bot_owner TEXT");
     this.sql.exec("CREATE INDEX IF NOT EXISTS accounts_bot_owner ON accounts(bot_owner) WHERE bot_owner IS NOT NULL");
+    // Added after the first index: rows keyed by repository id (`rid`), and the id of the
+    // handle's last deleted repository (`gone_id`; late events for it apply nothing).
+    for (const t of ["access", "team_grants", "review_index", "feed"])
+      if (!this.sql.exec(`SELECT 1 FROM pragma_table_info('${t}') WHERE name = 'rid'`).toArray().length) this.sql.exec(`ALTER TABLE ${t} ADD COLUMN rid INTEGER`);
+    if (!this.sql.exec("SELECT 1 FROM pragma_table_info('repos') WHERE name = 'gone_id'").toArray().length) this.sql.exec("ALTER TABLE repos ADD COLUMN gone_id INTEGER");
+    this.sql.exec(`
+      CREATE INDEX IF NOT EXISTS repos_id ON repos(id);
+      CREATE INDEX IF NOT EXISTS access_rid ON access(rid, login);
+      CREATE INDEX IF NOT EXISTS team_grants_rid ON team_grants(rid);
+      CREATE INDEX IF NOT EXISTS review_index_rid ON review_index(rid);
+      CREATE INDEX IF NOT EXISTS feed_rid ON feed(rid, seq);
+      CREATE TABLE IF NOT EXISTS ix_meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);
+    `);
+    this.done = this.meta("rid_backfill") === "done";
+    if (!this.done) {
+      if (this.backfillLeft()) void ctx.storage.setAlarm(Date.now());
+      else this.finishBackfill();
+    }
+  }
+
+  // ---- the rid backfill: bounded, one alarm at a time ----
+
+  private meta(k: string): string | null {
+    return this.sql.exec<{ v: string }>("SELECT v FROM ix_meta WHERE k = ?", k).toArray()[0]?.v ?? null;
+  }
+
+  private setMetaRow(k: string, v: string): void {
+    this.sql.exec("INSERT INTO ix_meta (k, v) VALUES (?, ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v", k, v);
+  }
+
+  /** Whether any table has rows past its cursor still without a `rid`. */
+  private backfillLeft(): boolean {
+    return BACKFILL.some(
+      (b) => this.sql.exec(`SELECT 1 FROM ${b.table} WHERE rid IS NULL AND rowid > ? LIMIT 1`, Number(this.meta(`rid:${b.table}`) ?? 0)).toArray().length > 0,
+    );
+  }
+
+  private finishBackfill(): void {
+    this.setMetaRow("rid_backfill", "done");
+    this.done = true;
+  }
+
+  /**
+   * One step: per table, at most BACKFILL_ROWS rows and BACKFILL_BYTES bytes past its cursor get
+   * their id (SQL only, no subrequests). Rows whose id can't be known (a feed row from before its
+   * handle's last deletion) stay without one and are passed: only admins see them.
+   */
+  backfill(): { left: boolean } {
+    if (this.done) return { left: false };
+    this.ctx.storage.transactionSync(() => {
+      for (const b of BACKFILL) {
+        const from = Number(this.meta(`rid:${b.table}`) ?? 0);
+        const rows = this.sql
+          .exec<{ k: number; n: number }>(
+            `SELECT k, SUM(n) OVER (ORDER BY k) AS n FROM (SELECT rowid AS k, ${b.bytes} AS n FROM ${b.table} WHERE rowid > ? ORDER BY rowid LIMIT ?)`,
+            from,
+            BACKFILL_ROWS,
+          )
+          .toArray();
+        if (!rows.length) continue;
+        let to = rows[0].k;
+        for (const r of rows) {
+          if (r.n > BACKFILL_BYTES) break;
+          to = r.k;
+        }
+        this.sql.exec(`UPDATE ${b.table} SET rid = ${b.rid} WHERE rowid > ? AND rowid <= ? AND rid IS NULL`, from, to);
+        this.setMetaRow(`rid:${b.table}`, String(to));
+      }
+      if (!this.backfillLeft()) this.finishBackfill();
+    });
+    return { left: !this.done };
+  }
+
+  async alarm(): Promise<void> {
+    if (this.backfill().left) await this.ctx.storage.setAlarm(Date.now() + 1000);
   }
 
   // ---- writes: the `index` consumer, one call per batch ----
@@ -334,26 +433,55 @@ export class Index extends DurableObject<Env> {
   }
 
   /** A Repo DO's team grant (GitHub's `team` added_to_repository / edited / removed_from_repository). */
-  private setTeamGrant(repo: string, tid: number, role: string | null, seq: number): void {
+  private setTeamGrant(repo: string, rid: number | null, tid: number, role: string | null, seq: number): void {
     this.sql.exec(
-      `INSERT INTO team_grants (repo, tid, org, role, seq) VALUES (?, ?, ?, ?, ?)
-       ON CONFLICT (repo, tid) DO UPDATE SET role = excluded.role, seq = excluded.seq WHERE excluded.seq > team_grants.seq`,
-      repo, tid, ownerOf(repo), legacyRole(role), seq,
+      `INSERT INTO team_grants (repo, rid, tid, org, role, seq) VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT (repo, tid) DO UPDATE SET rid = excluded.rid, role = excluded.role, seq = excluded.seq WHERE excluded.seq > team_grants.seq`,
+      repo, rid, tid, ownerOf(repo), legacyRole(role), seq,
     );
   }
 
-  private ensureRepo(repo: string): void {
+  /**
+   * The handle's row, made if new, as of an envelope naming repository `rid` (0/undefined: an
+   * id-less envelope, which counts as the current one). A larger id than the row's is a new
+   * repository under the name: the old one's rows go (`takeover`). `stale` is an envelope for a
+   * repository the handle no longer names, or one deleted (by id; by seq for id-less ones).
+   */
+  private current(repo: string, rid: number | null | undefined, seq: number | null): { id: number | null; stale: boolean } {
     this.sql.exec("INSERT OR IGNORE INTO repos (repo, owner) VALUES (?, ?)", repo, ownerOf(repo));
+    const row = this.sql.exec<{ id: number | null; gone_seq: number; gone_id: number | null }>("SELECT id, gone_seq, gone_id FROM repos WHERE repo = ?", repo).one();
+    if (!rid) return { id: row.id, stale: seq !== null && seq <= row.gone_seq };
+    if (row.id === null) {
+      this.sql.exec("UPDATE repos SET id = ? WHERE repo = ?", rid, repo);
+      return { id: rid, stale: rid === row.gone_id };
+    }
+    if (rid > row.id) {
+      this.takeover(repo, rid);
+      return { id: rid, stale: false };
+    }
+    return { id: row.id, stale: rid < row.id || rid === row.gone_id };
   }
 
-  private setAccess(repo: string, login: string, rawRole: string | null, refs: string[] | null, seq: number): void {
-    // A grant from before the repository was deleted (a late or redelivered event) grants nothing.
-    if (seq <= this.goneSeq(repo)) return;
+  /** A new repository (id `rid`) under `repo`: the old one's grants, reviews and summary go. */
+  private takeover(repo: string, rid: number): void {
+    this.sql.exec("DELETE FROM access WHERE repo = ?", repo);
+    this.sql.exec("DELETE FROM team_grants WHERE repo = ?", repo);
+    this.sql.exec("DELETE FROM review_index WHERE repo = ?", repo);
+    this.sql.exec(
+      `UPDATE repos SET id = ?, created_at = NULL, visibility = 'private', head = NULL, refs = 0, updated_at = NULL, last_push = NULL,
+         open_reviews = 0, state_v = 0, seen_seq = 0 WHERE repo = ?`,
+      rid,
+      repo,
+    );
+  }
+
+  private setAccess(repo: string, rid: number | null, login: string, rawRole: string | null, refs: string[] | null, seq: number): void {
     const role = legacyRole(rawRole);
     this.sql.exec(
-      `INSERT INTO access (repo, login, role, refs, seq) VALUES (?, ?, ?, ?, ?)
-       ON CONFLICT (repo, login) DO UPDATE SET role = excluded.role, refs = excluded.refs, seq = excluded.seq WHERE excluded.seq > access.seq`,
+      `INSERT INTO access (repo, rid, login, role, refs, seq) VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT (repo, login) DO UPDATE SET rid = excluded.rid, role = excluded.role, refs = excluded.refs, seq = excluded.seq WHERE excluded.seq > access.seq`,
       repo,
+      rid,
       login,
       role,
       refs ? JSON.stringify(refs) : null,
@@ -361,24 +489,20 @@ export class Index extends DurableObject<Env> {
     );
   }
 
-  private goneSeq(repo: string): number {
-    return this.sql.exec<{ g: number }>("SELECT gone_seq AS g FROM repos WHERE repo = ?", repo).toArray()[0]?.g ?? 0;
-  }
-
   /**
    * `repository deleted`: the handle's access, summary and reviews go, guarded by seq. The Repo DO
    * keeps its seq across the wipe (plat-accounts' `githost.wiped` marker), so a repository recreated
    * under the same name repopulates them with later seqs; its state version starts again at 1.
    */
-  private applyDeleted(repo: string, seq: number): void {
-    if (seq <= this.goneSeq(repo)) return;
+  private applyDeleted(repo: string, rid: number | null, seq: number): void {
     this.sql.exec("DELETE FROM access WHERE repo = ? AND seq < ?", repo, seq);
     this.sql.exec("DELETE FROM team_grants WHERE repo = ? AND seq < ?", repo, seq);
     this.sql.exec("DELETE FROM review_index WHERE repo = ?", repo);
     this.sql.exec(
       `UPDATE repos SET created_at = NULL, visibility = 'private', head = NULL, refs = 0, updated_at = NULL, last_push = NULL,
-         open_reviews = 0, state_v = 0, gone_seq = ? WHERE repo = ?`,
+         open_reviews = 0, state_v = 0, gone_seq = MAX(gone_seq, ?), gone_id = COALESCE(?, gone_id) WHERE repo = ?`,
       seq,
+      rid,
       repo,
     );
   }
@@ -387,20 +511,20 @@ export class Index extends DurableObject<Env> {
     const repo = handleOf(ev.repo.full_name);
     const p = ev.payload as Record<string, unknown>;
     const at = Date.parse(ev.at);
-    this.ensureRepo(repo);
-    this.sql.exec("UPDATE repos SET seen_seq = MAX(seen_seq, ?) WHERE repo = ?", ev.seq, repo);
-    // Events from before a deletion change nothing the deletion cleared (they still enter the feed).
-    const stale = ev.seq <= this.goneSeq(repo);
-    if (!stale && ev.repo.id) this.sql.exec("UPDATE repos SET id = ? WHERE repo = ? AND id IS NOT ?", ev.repo.id, repo, ev.repo.id);
+    // Events for a repository deleted, or no longer the handle's, change nothing (they still
+    // enter the feed, under their own id).
+    const { id, stale } = this.current(repo, ev.repo.id, ev.seq);
+    const rid = ev.repo.id || (stale ? null : id);
+    if (!stale) this.sql.exec("UPDATE repos SET seen_seq = MAX(seen_seq, ?) WHERE repo = ?", ev.seq, repo);
     if (stale) {
       /* nothing to apply */
     } else if (ev.type === "repository") {
       if (ev.action === "created") {
         this.sql.exec("UPDATE repos SET created_at = COALESCE(created_at, ?), visibility = ? WHERE repo = ?", at, ev.repo.visibility, repo);
         for (const c of (p.collaborators ?? []) as { login: string; role: string; refs: string[] | null }[])
-          this.setAccess(repo, c.login, c.role, c.refs ?? null, ev.seq);
+          this.setAccess(repo, rid, c.login, c.role, c.refs ?? null, ev.seq);
       } else if (ev.action === "deleted") {
-        this.applyDeleted(repo, ev.seq);
+        this.applyDeleted(repo, rid, ev.seq);
       } else if (ev.action === "publicized" || ev.action === "privatized") {
         this.sql.exec("UPDATE repos SET visibility = ? WHERE repo = ?", ev.action === "publicized" ? "public" : "private", repo);
       }
@@ -408,17 +532,18 @@ export class Index extends DurableObject<Env> {
       const t = (p.team ?? null) as { id?: number | null; permission?: string } | null;
       if (typeof t?.id === "number") {
         const role = ev.action === "removed_from_repository" ? null : String(p.permission ?? t.permission ?? "read");
-        this.setTeamGrant(repo, t.id, role, ev.seq);
+        this.setTeamGrant(repo, rid, t.id, role, ev.seq);
       }
     } else if (ev.type === "member") {
       const login = (p.member as { login?: string } | undefined)?.login;
-      if (login) this.setAccess(repo, login, ev.action === "removed" ? null : String(p.role ?? "reader"), (p.refs as string[] | null) ?? null, ev.seq);
+      if (login) this.setAccess(repo, rid, login, ev.action === "removed" ? null : String(p.role ?? "reader"), (p.refs as string[] | null) ?? null, ev.seq);
     }
     const row = feedRow(ev);
     if (!row) return 0;
     return this.sql.exec(
-      "INSERT OR IGNORE INTO feed (repo, repo_seq, type, agent, kind, at, data) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      "INSERT OR IGNORE INTO feed (repo, rid, repo_seq, type, agent, kind, at, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
       repo,
+      rid,
       ev.seq,
       row.type,
       ev.actor.login,
@@ -430,7 +555,9 @@ export class Index extends DurableObject<Env> {
 
   private applyState(m: StateMessage): void {
     const repo = handleOf(m.repo.full_name);
-    this.ensureRepo(repo);
+    // A deleted repository's, or an old one's under a reused name: nothing to show.
+    const { id, stale } = this.current(repo, m.repo.id, null);
+    if (stale) return;
     const s = m.summary as RepoSummaryRow | null;
     if (s)
       this.sql.exec(
@@ -446,10 +573,11 @@ export class Index extends DurableObject<Env> {
       );
     for (const r of m.reviews)
       this.sql.exec(
-        `INSERT INTO review_index (repo, kind, number, state, updated_at, data, v) VALUES (?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT (repo, kind, number) DO UPDATE SET state = excluded.state, updated_at = excluded.updated_at, data = excluded.data, v = excluded.v
+        `INSERT INTO review_index (repo, rid, kind, number, state, updated_at, data, v) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (repo, kind, number) DO UPDATE SET rid = excluded.rid, state = excluded.state, updated_at = excluded.updated_at, data = excluded.data, v = excluded.v
          WHERE excluded.v > review_index.v`,
         repo,
+        id,
         r.kind,
         r.id,
         r.state,
@@ -467,28 +595,29 @@ export class Index extends DurableObject<Env> {
    * repository list stays "repositories you have access to" (GitHub's /user/repos). Visibility is
    * the repository's current one, so making it private hides its indexed history again.
    */
-  private scope(p: Reader, col = "repo", withPublic = false): { sql: string; args: string[] } {
+  private scope(p: Reader, col: string, withPublic = false): { sql: string; args: string[] } {
     if (p.admin) return { sql: "1", args: [] };
     const lc = p.name.toLowerCase();
-    // Set-based, one subquery per source (each indexed), as can() takes them.
-    const reach = `(${col} IN (SELECT repo FROM access WHERE login = ? AND role IS NOT NULL)
-      OR ${col} IN (SELECT repo FROM repos WHERE owner = ?)
-      OR ${col} IN (SELECT r.repo FROM ${BOT_USER} JOIN repos r ON r.owner = bo.login WHERE bo.type = 'Bot' AND bo.bot_owner = ?)
-      OR ${col} IN (SELECT r.repo FROM org_members m JOIN repos r ON r.owner = m.org WHERE m.login = ? AND m.role IS NOT NULL
+    // Set-based, one subquery per source (each indexed), as can() takes them; `col` is a
+    // repository id.
+    const reach = `(${col} IN (SELECT ${ridOf("a", this.done)} FROM access a WHERE a.login = ? AND a.role IS NOT NULL)
+      OR ${col} IN (SELECT id FROM repos WHERE owner = ?)
+      OR ${col} IN (SELECT r.id FROM ${BOT_USER} JOIN repos r ON r.owner = bo.login WHERE bo.type = 'Bot' AND bo.bot_owner = ?)
+      OR ${col} IN (SELECT r.id FROM org_members m JOIN repos r ON r.owner = m.org WHERE m.login = ? AND m.role IS NOT NULL
                      AND (m.role = 'admin' OR EXISTS (SELECT 1 FROM org_base b WHERE b.org = m.org AND b.base IS NOT NULL)))
-      OR ${col} IN (SELECT g.repo FROM team_members tm JOIN team_grants g ON g.org = tm.org AND g.tid = tm.tid
+      OR ${col} IN (SELECT ${ridOf("g", this.done)} FROM team_members tm JOIN team_grants g ON g.org = tm.org AND g.tid = tm.tid
                      WHERE tm.login = ? AND tm.present = 1 AND g.role IS NOT NULL))`;
     return {
-      sql: withPublic ? `(${reach} OR ${col} IN (SELECT repo FROM repos WHERE visibility = 'public'))` : reach,
+      sql: withPublic ? `(${reach} OR ${col} IN (SELECT id FROM repos WHERE visibility = 'public'))` : reach,
       args: [p.name, lc, lc, lc, lc],
     };
   }
 
-  /** `p`'s role on the repository named by `col` (a public repository's outsider: reader). */
+  /** `p`'s role on the repository whose id is `col` (a public repository's outsider: reader). */
   private roleSql(p: Reader, col: string): { sql: string; args: string[] } {
     if (p.admin) return { sql: "'admin'", args: [] };
     return {
-      sql: `(SELECT CASE ${rankSql("?", "?", "rr")} WHEN 3 THEN 'admin' WHEN 2 THEN 'writer' ELSE 'reader' END FROM repos rr WHERE rr.repo = ${col})`,
+      sql: `(SELECT CASE ${rankSql("?", "?", this.done, "rr")} WHEN 3 THEN 'admin' WHEN 2 THEN 'writer' ELSE 'reader' END FROM repos rr WHERE rr.id = ${col})`,
       args: rankArgs(p.name),
     };
   }
@@ -521,7 +650,7 @@ export class Index extends DurableObject<Env> {
         .exec<{ login: string }>(
           `SELECT j.value AS login FROM json_each(?) j JOIN repos r ON r.repo = ?
            WHERE EXISTS (SELECT 1 FROM accounts ac WHERE ac.login = lower(j.value) AND ac.site_admin = 1)
-              OR ${rankSql("j.value", "lower(j.value)")} > 0`,
+              OR ${rankSql("j.value", "lower(j.value)", this.done)} > 0`,
           JSON.stringify(logins),
           it.repo,
         )
@@ -533,8 +662,8 @@ export class Index extends DurableObject<Env> {
 
   /** `GET /api/repos`: one page of visible repositories with their summaries, by name. */
   repoPage(p: Reader, after: string, limit: number): RepoListItem[] {
-    const sc = this.scope(p, "r.repo");
-    const role = this.roleSql(p, "r.repo");
+    const sc = this.scope(p, "r.id");
+    const role = this.roleSql(p, "r.id");
     return this.sql
       .exec<{ repo: string; id: number | null; role: string; created_at: number | null; head: string | null; refs: number; updated_at: number | null; last_push: string | null; open_reviews: number }>(
         `SELECT r.repo, r.id, ${role.sql} AS role, r.created_at, r.head, r.refs, r.updated_at, r.last_push, r.open_reviews
@@ -571,11 +700,11 @@ export class Index extends DurableObject<Env> {
     const own = acceptance ? "instr(r.repo, '/') = 0" : "r.repo > ? AND r.repo < ?";
     const ownArgs = acceptance ? [] : [`${owner}/`, `${owner}0`];
     // Public ones, and every one `p` reaches by can()'s union (direct, owner, org, teams).
-    const reach = all || p.admin || !p.name ? null : this.scope(p, "r.repo");
+    const reach = all || p.admin || !p.name ? null : this.scope(p, "r.id");
     const sc = all || p.admin ? "1" : reach ? `(r.visibility = 'public' OR ${reach.sql})` : "r.visibility = 'public'";
     const scArgs = reach ? reach.args : [];
     // The effective role by can()'s union (null: none, e.g. a public repository's outsider).
-    const role = p.admin ? "'admin'" : !p.name ? "NULL" : `(CASE ${rankSql("?", "?")} WHEN 3 THEN 'admin' WHEN 2 THEN 'writer' WHEN 1 THEN 'reader' END)`;
+    const role = p.admin ? "'admin'" : !p.name ? "NULL" : `(CASE ${rankSql("?", "?", this.done)} WHEN 3 THEN 'admin' WHEN 2 THEN 'writer' WHEN 1 THEN 'reader' END)`;
     const roleArgs = p.admin || !p.name ? [] : rankArgs(p.name);
     return this.sql
       .exec<{ repo: string; id: number | null; role: string | null; visibility: string; created_at: number | null; head: string | null; refs: number; updated_at: number | null; last_push: string | null; open_reviews: number }>(
@@ -631,7 +760,8 @@ export class Index extends DurableObject<Env> {
    * "recent" is newest update first, "waiting" oldest first. The cursor is opaque.
    */
   reviewPage(p: Reader, q: { states: string[] | null; repo: string | null; kind?: string | null; order: "recent" | "waiting"; after: string | null; limit: number }) {
-    const sc = this.scope(p, "repo", true);
+    const key = ridOf("review_index", this.done);
+    const sc = this.scope(p, key, true);
     const where = [sc.sql];
     const args: (string | number)[] = [...sc.args];
     if (q.states) {
@@ -639,8 +769,9 @@ export class Index extends DurableObject<Env> {
       args.push(JSON.stringify(q.states));
     }
     if (q.repo) {
-      where.push("repo = ?");
-      args.push(q.repo);
+      const id = this.idOf(q.repo);
+      where.push(id === null ? "repo = ?" : `${key} = ?`);
+      args.push(id ?? q.repo);
     }
     if (q.kind) {
       where.push("kind = ?");
@@ -655,7 +786,7 @@ export class Index extends DurableObject<Env> {
       }
     }
     const dir = q.order === "waiting" ? "ASC" : "DESC";
-    const role = this.roleSql(p, "review_index.repo");
+    const role = this.roleSql(p, key);
     const rows = this.sql
       .exec<{ repo: string; kind: string; number: number; updated_at: number; data: string; role: string }>(
         `SELECT repo, kind, number, updated_at, data, ${role.sql} AS role FROM review_index WHERE ${where.join(" AND ")}
@@ -680,12 +811,15 @@ export class Index extends DurableObject<Env> {
   }
 
   private eventQuery(p: Reader, q: EventQuery): { events: OutEvent[]; cursor: string } {
-    const sc = this.scope(p, "repo", true);
+    const key = feedRid("feed", this.done);
+    const sc = this.scope(p, key, true);
     const where = ["seq > ?", sc.sql];
     const args: (string | number)[] = [q.after, ...sc.args];
     if (q.repo) {
-      where.push("repo = ?");
-      args.push(q.repo);
+      // The handle's current repository only: an old one's under the same name isn't it.
+      const id = this.idOf(q.repo);
+      where.push(id === null ? "repo = ?" : `${key} = ?`);
+      args.push(id ?? q.repo);
     }
     if (q.agent) {
       where.push("agent = ?");
@@ -704,6 +838,11 @@ export class Index extends DurableObject<Env> {
     // considered, so filtered readers never rescan.
     const cursor = !q.last && rows.length ? rows[rows.length - 1].seq : Math.max(q.after, this.latestSeq());
     return { events: rows.map(outEvent), cursor: String(cursor) };
+  }
+
+  /** The repository a handle names now (null: unknown, or known only from id-less events). */
+  private idOf(repo: string): number | null {
+    return this.sql.exec<{ id: number | null }>("SELECT id FROM repos WHERE repo = ?", repo).toArray()[0]?.id ?? null;
   }
 
   private latestSeq(): number {

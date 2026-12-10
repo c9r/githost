@@ -1,5 +1,5 @@
 // Events, queues, webhooks and notifications (MODEL.md §5) in the Workers runtime.
-import { SELF, createExecutionContext, createMessageBatch, env, getQueueResult } from "cloudflare:test";
+import { SELF, createExecutionContext, createMessageBatch, env, getQueueResult, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import worker from "../src/index";
 import { indexStub, repoStub } from "../src/env";
@@ -222,12 +222,12 @@ describe("queues", () => {
 });
 
 describe("index: repository deleted", () => {
-  const ev = (seq: number, type: string, action: string | null, payload: Record<string, unknown>, visibility = "private") =>
+  const ev = (seq: number, type: string, action: string | null, payload: Record<string, unknown>, visibility = "private", rid = 9) =>
     ({
-      seq, id: `9:${seq}`, repo: { id: 9, full_name: "acme/gone", visibility }, type, action,
+      seq, id: `${rid}:${seq}`, repo: { id: rid, full_name: "acme/gone", visibility }, type, action,
       actor: { id: 0, login: "o", type: "User" }, at: new Date().toISOString(), payload,
     }) as unknown as QueueBody;
-  const state = (v: number) => ({ type: "githost.state", v, repo: { id: 9, full_name: "acme/gone", visibility: "private" }, summary: { head: "main", refs: 1, updatedAt: 1, lastPush: null, openReviews: 0 }, reviews: [] }) as unknown as QueueBody;
+  const state = (v: number, rid = 9) => ({ type: "githost.state", v, repo: { id: rid, full_name: "acme/gone", visibility: "private" }, summary: { head: "main", refs: 1, updatedAt: 1, lastPush: null, openReviews: 0 }, reviews: [] }) as unknown as QueueBody;
   const names = async (login: string) => ((await indexStub(env as unknown as Env).repoPage({ name: login, admin: false }, "", 100)) as { name: string }[]).map((r) => r.name);
 
   it("drops the handle's access and summary, ignores late grants, and a recreated repository starts afresh", async () => {
@@ -242,10 +242,90 @@ describe("index: repository deleted", () => {
     await ix.ingest([ev(4, "member", "added", { member: { login: "cat" }, role: "write" }), ev(1, "repository", "created", { collaborators: [{ login: "ann", role: "admin", refs: null }] })]);
     expect(await names("cat")).not.toContain("acme/gone");
     expect(await names("ann")).not.toContain("acme/gone");
-    // Recreated under the same name: seq continues (the wiped marker), state versions start over.
-    await ix.ingest([ev(6, "repository", "created", { collaborators: [{ login: "dan", role: "admin", refs: null }] }), state(1)]);
+    // Recreated under the same name (a new id): seq continues (the wiped marker), state versions start over.
+    await ix.ingest([ev(6, "repository", "created", { collaborators: [{ login: "dan", role: "admin", refs: null }] }, "private", 10), state(1, 10)]);
     expect(await names("dan")).toContain("acme/gone");
     expect(await names("bob")).not.toContain("acme/gone");
+  });
+});
+
+describe("index: rows keyed by repository id", () => {
+  const ev = (rid: number, seq: number, type: string, action: string | null, payload: Record<string, unknown>) =>
+    ({
+      seq, id: `${rid}:${seq}`, repo: { id: rid, full_name: "acme/reused", visibility: "private" }, type, action,
+      actor: { id: 0, login: "o", type: "User" }, at: new Date().toISOString(), payload,
+    }) as unknown as QueueBody;
+  const made = (rid: number, seq: number, login: string) => ev(rid, seq, "repository", "created", { collaborators: [{ login, role: "admin", refs: null }] });
+  const state = (rid: number, v: number, title: string, head: string) =>
+    ({ type: "githost.state", v, repo: { id: rid, full_name: "acme/reused", visibility: "private" }, summary: { head, refs: 1, updatedAt: 1, lastPush: null, openReviews: 1 }, reviews: [{ kind: "pull", id: 1, state: "open", updated_at: Date.now(), data: { title } }] }) as unknown as QueueBody;
+  const ix = () => indexStub(env as unknown as Env);
+  const who = (name: string) => ({ name, admin: false });
+  const view = async (name: string) => ({
+    marks: (await ix().events(who(name), { after: 0, limit: 100, repo: "acme/reused" })).events.map((e) => (e as unknown as { mark: string }).mark),
+    reviews: (await ix().reviewPage(who(name), { states: null, repo: "acme/reused", order: "recent", after: null, limit: 10 })).reviews.map((r) => (r as { title: string }).title),
+    listed: ((await ix().repoPage(who(name), "", 100)) as { name: string; defaultBranch: string | null }[]).filter((r) => r.name === "acme/reused").map((r) => r.defaultBranch),
+  });
+
+  it("a repository recreated under a used name (a new id) shares nothing with the old one, even with no deletion seen", async () => {
+    await ix().ingest([made(101, 1, "ann"), ev(101, 2, "issues", "opened", { mark: "old" }), state(101, 5, "old pr", "old-main")]);
+    expect(await view("ann")).toEqual({ marks: ["old"], reviews: ["old pr"], listed: ["old-main"] });
+    // The old one's deletion never arrives first: the new id takes the name over.
+    await ix().ingest([made(102, 4, "bob"), ev(102, 5, "issues", "opened", { mark: "new" }), state(102, 1, "new pr", "new-main")]);
+    expect(await view("bob")).toEqual({ marks: ["new"], reviews: ["new pr"], listed: ["new-main"] });
+    expect(await view("ann")).toEqual({ marks: [], reviews: [], listed: [] });
+    // Late events and state of the old one change nothing (its events stay in the feed, its own).
+    await ix().ingest([
+      ev(101, 3, "member", "added", { member: { login: "cat" }, role: "write" }),
+      ev(101, 3, "issues", "edited", { mark: "late" }),
+      state(101, 9, "late pr", "late-main"),
+      ev(101, 6, "repository", "deleted", {}),
+    ]);
+    expect(await view("cat")).toEqual({ marks: [], reviews: [], listed: [] });
+    expect(await view("bob")).toEqual({ marks: ["new"], reviews: ["new pr"], listed: ["new-main"] });
+    expect(((await ix().readersOf([{ repo: "acme/reused", logins: ["ann", "bob", "cat"] }])) as Record<string, string[]>)["acme/reused"]).toEqual(["bob"]);
+  });
+
+  it("the backfill gives rows written before the id columns their ids, a bounded step at a time", async () => {
+    const R = "acme/legacy";
+    const legacy = (seq: number, type: string, action: string | null, payload: Record<string, unknown>) =>
+      ({ seq, id: `110:${seq}`, repo: { id: 110, full_name: R, visibility: "private" }, type, action, actor: { id: 0, login: "o", type: "User" }, at: new Date().toISOString(), payload }) as unknown as QueueBody;
+    const n = 60;
+    await ix().ingest([
+      legacy(1, "repository", "created", { collaborators: [{ login: "lee", role: "write", refs: null }] }),
+      ...Array.from({ length: n }, (_, i) => legacy(2 + i, "issues", "opened", { mark: i < 3 ? `m${i}`.padEnd(600_000, "x") : `m${i}` })),
+      { type: "githost.state", v: 1, repo: { id: 110, full_name: R, visibility: "private" }, summary: null, reviews: [{ kind: "pull", id: 7, state: "open", updated_at: 1, data: { title: "legacy pr" } }] } as unknown as QueueBody,
+    ]);
+    const seenBy = async () => ({
+      events: (await ix().events(who("lee"), { after: 0, limit: 500, repo: R })).events.length,
+      reviews: (await ix().reviewPage(who("lee"), { states: null, repo: R, order: "recent", after: null, limit: 10 })).reviews.length,
+      listed: ((await ix().repoPage(who("lee"), "", 100)) as { name: string }[]).some((r) => r.name === R),
+    });
+    expect(await seenBy()).toEqual({ events: n, reviews: 1, listed: true });
+    // As before the id columns: these rows have no rid, and the backfill starts over.
+    await runInDurableObject(ix() as unknown as DurableObjectStub, (_o, state) => {
+      for (const t of ["access", "team_grants", "review_index", "feed"]) state.storage.sql.exec(`UPDATE ${t} SET rid = NULL WHERE repo = ?`, R);
+      state.storage.sql.exec("DELETE FROM ix_meta");
+    });
+    // A fresh instance reads them through their handle until the backfill is done.
+    const { Index, BACKFILL_ROWS } = await import("../src/events/index-do");
+    expect(BACKFILL_ROWS).toBe(2000);
+    await runInDurableObject(ix() as unknown as DurableObjectStub, async (_o, state) => {
+      const fresh = new Index(state as unknown as DurableObjectState, env as unknown as Env);
+      const probe = async () => ({
+        events: (await fresh.events(who("lee"), { after: 0, limit: 500, repo: R })).events.length,
+        reviews: fresh.reviewPage(who("lee"), { states: null, repo: R, order: "recent", after: null, limit: 10 }).reviews.length,
+        listed: fresh.repoPage(who("lee"), "", 100).some((r) => r.name === R),
+      });
+      expect(await probe()).toEqual({ events: n, reviews: 1, listed: true });
+      let steps = 0;
+      while (fresh.backfill().left) if (++steps > 1000) throw new Error("backfill never ends");
+      const nulls = ["access", "review_index", "feed"].map((t) => state.storage.sql.exec<{ c: number }>(`SELECT COUNT(*) AS c FROM ${t} WHERE repo = ? AND rid IS NULL`, R).one().c);
+      expect(nulls).toEqual([0, 0, 0]);
+      // Three 600 KB rows: no step takes more than 1 MiB of them, so it took at least two more.
+      expect(steps).toBeGreaterThanOrEqual(2);
+      expect(state.storage.sql.exec<{ c: number }>("SELECT COUNT(*) AS c FROM feed WHERE repo = ? AND rid = 110", R).one().c).toBe(n);
+      expect(await probe()).toEqual({ events: n, reviews: 1, listed: true });
+    });
   });
 });
 
