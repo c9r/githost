@@ -3,10 +3,14 @@
 // collab route (issues, pulls, reviews, threads, labels, milestones, assignees, protection, the
 // legacy /api/repos/:repo/reviews routes and /api/reviews) it keeps the most subrequests seen,
 // read from x-githost-subrequests (a missing header fails). collabAudit() then drives the routes
-// at their worst cases, and auditCheck() holds each route to its ceiling below: a route not
+// at their worst cases, and collabAuditCheck() holds each route to its ceiling below: a route not
 // listed fails until it's audited. Queue invocations of the collab consumer are read from serve's
-// log (`audit queue <queue> <kinds> <n>`, printed when serve runs with GITHOST_AUDIT=1).
+// log (`audit queue <queue> <kinds> <n>`, printed when serve runs with GITHOST_AUDIT=1); their
+// ceilings are per job because githost-collab runs one message per invocation, which the check
+// reads from both wrangler configs (a larger max_batch_size fails it).
 // Why each ceiling is fixed: the table in the program repo, projects/collab/notebooks/model.md.
+
+import { readFileSync } from "node:fs";
 
 const costs = new Map(); // route -> most seen
 const missing = []; // collab responses without the header
@@ -153,6 +157,13 @@ export function collabAuditCheck(t, log) {
     const unmeasured = ROUTES.filter((r) => !seen.has(r));
     expect(unmeasured.length === 0, `collab routes never measured: ${unmeasured.join(", ")}`);
     expect(queue.length > 0, "no collab queue invocations in serve's log (serve without GITHOST_AUDIT=1?)");
+    // The queue ceilings are per job: hold githost-collab to one message per invocation.
+    for (const f of ["wrangler.jsonc", "wrangler.production.jsonc"]) {
+      const text = readFileSync(new URL(`../../apps/gateway/${f}`, import.meta.url), "utf8");
+      const sizes = [...text.matchAll(/\{\s*"queue":\s*"githost-collab",[^}]*"max_batch_size":\s*(\d+)/g)].map((m) => Number(m[1]));
+      expect(sizes.length === 1 && sizes[0] === 1, `${f}: githost-collab's consumer must have max_batch_size 1 (the queue ceilings are per job), found ${JSON.stringify(sizes)}`);
+    }
+    expect(queue.every(([k]) => !k.includes("+")), "a collab queue invocation carried more than one job kind");
     expect(over.length + qover.length === 0, [...over, ...qover].join("; "));
   });
 }
