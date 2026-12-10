@@ -64,7 +64,28 @@ agents.) Bootstrapping locally: use `$ACCEPTANCE_TOKEN` to create the first huma
 ### `POST /api/users` (admin)
 `{"login", "admin"?: bool}`: the same as `POST /api/principals` with `kind: "human"`.
 
-Logins follow GitHub's rule. Names the site uses at the top level (the API, the UI's pages, and GitHub's own top-level paths such as `pulls`, `issues`, `settings` and `user`) are reserved, so `/<owner>/<repo>` never collides with them (`400`). The list is `RESERVED` in apps/gateway/src/accounts/names.ts.
+Logins follow GitHub's rule.
+
+**Reserved logins.** No account, agent or organization can take these, in any case, so
+`/<owner>/<repo>` never collides with the site's own paths and nothing can pass for an identity
+the host acts as itself. The source of truth is `RESERVED` in
+apps/gateway/src/accounts/names.ts; today it is:
+
+- the API and the UI's top-level pages: `api acceptance-admin settings notifications orgs login
+  logout signin signout new explore search admin internal healthz assets _astro r repos agents
+  activity reviews pulls issues seen 404 500 favicon.svg favicon.ico robots.txt`;
+- GitHub's top-level paths, kept free as the UI grows: `user users organizations dashboard about
+  features marketplace sponsors topics trending collections codespaces copilot join sessions
+  session password_reset site security contact pricing enterprise apps account stars watching
+  gist gists raw releases`;
+- identities the host acts as: `github-actions` (CI's job token).
+
+Creating one is refused and says why, in the caller's spelling:
+`POST /acceptance/agents`, `POST /api/users` and `POST /api/principals` answer
+`400 {"error": "invalid name: \"github-actions\" is reserved"}`, `POST /api/orgs`
+`400 {"error": "invalid login: \"settings\" is reserved"}`, and the `/api/v3` agent creates
+`422 {"message": "invalid login: \"pulls\" is reserved"}`. Other invalid names keep the plain
+`invalid name` / `invalid login`.
 
 **Tokens** look like GitHub's: `ghp_` + 43 characters + the account's login (sessions:
 `gho_…`). The login on the end routes the token to its account with no lookup. A job's
