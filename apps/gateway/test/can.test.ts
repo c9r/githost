@@ -1,6 +1,6 @@
 // can(): MODEL.md §2, pure. Every inheritance source, agent limits, tokens and protection.
 import { describe, expect, it } from "vitest";
-import { can, type RepoPolicy, roleOf, type Subject } from "../src/auth/can";
+import { can, type ProtectionSummary, type RepoPolicy, roleOf, type Subject } from "../src/auth/can";
 
 const user = (login: string, extra: Partial<Subject> = {}): Subject => ({
   id: 1, login, type: "User", siteAdmin: false, owner: null, orgs: {}, token: null, ...extra,
@@ -116,3 +116,58 @@ describe("anonymous", () => {
     expect(can(anon, pub, "issues:write")).toMatchObject({ ok: false, status: 401 });
   });
 });
+
+describe("can(): branch protection rules (RepoPolicy.protection)", () => {
+  const rule = (extra: Partial<ProtectionSummary> = {}): ProtectionSummary => ({
+    pattern: "refs/heads/main", pr: true, bypass: [], enforceAdmins: true, lock: false, deletions: false, forcePushes: false, linearHistory: false, ...extra,
+  });
+  const writer = user("walt");
+  const repo = (p: ProtectionSummary[], protectedList = p.map((x) => x.pattern)) =>
+    orgRepo({ protected: protectedList, protection: p, collaborators: { walt: { role: "write", refs: null }, ann: { role: "admin", refs: null } } });
+  const ann = user("ann");
+  const w = (s: Subject, r: RepoPolicy, ref = "refs/heads/main", opts = {}) => can(s, r, "contents:write", ref, opts);
+
+  it("a protected pattern without a summary keeps the migrated rule", () => {
+    const r = orgRepo({ protected: ["refs/heads/main"], collaborators: { walt: { role: "write", refs: null } } });
+    expect(w(writer, r)).toMatchObject({ ok: false, reason: expect.stringMatching(/^protected: merge a review instead/) });
+    expect(w(writer, r, "refs/heads/main", { delete: true })).toMatchObject({ ok: false, reason: "protected: deleting it is not allowed" });
+  });
+  it("pr: false lets writers push directly; pr: true refuses them", () => {
+    expect(w(writer, repo([rule({ pr: false })]))).toEqual({ ok: true, role: "write" });
+    expect(w(writer, repo([rule()])).ok).toBe(false);
+  });
+  it("bypass lets a listed login push, reported as a bypass", () => {
+    expect(w(writer, repo([rule({ bypass: ["WALT"] })]))).toEqual({ ok: true, role: "write", bypass: "refs/heads/main" });
+    expect(w(user("rita"), repo([rule({ bypass: ["walt"] })])).ok).toBe(false);
+  });
+  it("enforceAdmins: off lets repository admins through (role, not token permission)", () => {
+    expect(w(ann, repo([rule({ enforceAdmins: false })]))).toEqual({ ok: true, role: "admin", bypass: "refs/heads/main" });
+    expect(w(ann, repo([rule()])).ok).toBe(false);
+    expect(w(writer, repo([rule({ enforceAdmins: false })])).ok).toBe(false);
+  });
+  it("lock refuses everyone, bypass and admins included, deletions too", () => {
+    const r = repo([rule({ lock: true, bypass: ["walt"], enforceAdmins: false, deletions: true })]);
+    expect(w(writer, r)).toMatchObject({ ok: false, reason: "protected: the branch is locked" });
+    expect(w(ann, r, "refs/heads/main", { delete: true })).toMatchObject({ ok: false, reason: "protected: the branch is locked" });
+  });
+  it("deletions: its own check, allowed only by allow_deletions", () => {
+    expect(w(writer, repo([rule({ deletions: true })]), "refs/heads/main", { delete: true })).toEqual({ ok: true, role: "write" });
+    expect(w(writer, repo([rule({ bypass: ["walt"] })]), "refs/heads/main", { delete: true })).toMatchObject({ ok: false });
+  });
+  it("the most specific pattern decides; list order doesn't matter", () => {
+    const loose = rule({ pattern: "refs/heads/**", pr: true });
+    const exact = rule({ pattern: "main", pr: false });
+    expect(w(writer, repo([loose, exact]))).toEqual({ ok: true, role: "write" });
+    expect(w(writer, repo([exact, loose]))).toEqual({ ok: true, role: "write" });
+    expect(w(writer, repo([loose, exact]), "refs/heads/dev").ok).toBe(false);
+  });
+  it("bypass never widens a token or an agent's ref scope", () => {
+    const token = { id: "t", permissions: { contents: "read" as const }, repositories: "all" as const, expiresAt: null };
+    expect(w(user("walt", { token }), repo([rule({ bypass: ["walt"] })]))).toMatchObject({ ok: false, reason: "token lacks contents:write" });
+    const narrow = { id: "t", permissions: { contents: "write" as const }, repositories: "all" as const, expiresAt: null, refs: ["refs/heads/walt/**"] };
+    expect(w(user("walt", { token: narrow }), repo([rule({ bypass: ["walt"] })]))).toMatchObject({ ok: false, reason: expect.stringMatching(/ref scope/) });
+    const scoped = orgRepo({ protected: ["refs/heads/main"], protection: [rule({ bypass: ["walt"] })], baseRole: null, collaborators: { walt: { role: "write", refs: ["refs/heads/walt/**"] } } });
+    expect(w(writer, scoped)).toMatchObject({ ok: false, reason: expect.stringMatching(/ref scope/) });
+  });
+});
+
