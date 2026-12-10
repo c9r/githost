@@ -1,7 +1,7 @@
 // Collab's issues and pull requests in platform's /api/v3 router (api/v3.ts): the same handlers
 // as /api/repos/:repo/… (api.ts dispatches those), with the router's context mapped onto
 // CollabCtx. The router has run authorize() and can(route.action) before a handler runs.
-import { repoName, repoRef } from "../accounts/names";
+import { repoHtmlUrl, repoName, repoRef } from "../accounts/names";
 import { kindOf } from "../auth/authorize";
 import { GhError, type Route, type V3Ctx } from "../api/v3";
 import type { Kind } from "../registry";
@@ -37,7 +37,7 @@ export function collabCtxV3(c: V3Ctx): CollabCtx {
         return out;
       })),
     apiBase: `${c.origin}/api/v3/repos/${enc(p.owner)}/${enc(p.name)}`,
-    htmlBase: `${c.origin}/r/${enc(ref.handle)}`,
+    htmlBase: repoHtmlUrl(c.origin, p),
     origin: c.origin,
   };
 }
