@@ -107,7 +107,7 @@ export async function ciChecks(t) {
     await api("POST", "/actions/workflows/nope.txt/dispatches", alice, { ref: "main" }, 404);
     await api("POST", "/actions/workflows/ci.yml/dispatches", alice, { ref: "no-such-branch" }, 422);
     await api("POST", "/actions/workflows/ci.yml/dispatches", alice, { ref: "main", inputs: { level: "2" } }, 204);
-    d1 = runner.dispatches.at(-1);
+    d1 = runner.dispatches.findLast((x) => x.event === "workflow_dispatch" && !x.rerun);
     expect(d1 && runner.secret, "runner got a dispatch with the secret");
     eq([d1.repo, d1.event, d1.sha, d1.ref, d1.actor, d1.workflow, d1.inputs], [`acceptance/${R}`, "workflow_dispatch", c1, "refs/heads/main", alice.name, ".github/workflows/ci.yml", { level: "2" }], "dispatch");
     expect(typeof d1.dispatchId === "string" && d1.dispatchId.length > 8, "dispatchId");
@@ -214,7 +214,7 @@ export async function ciChecks(t) {
   await check("ci: re-run failed jobs: a new attempt, passing jobs carried over", async () => {
     await api("POST", `/actions/runs/${reg.runId}/rerun-failed-jobs`, rita, undefined, 403);
     await api("POST", `/actions/runs/${reg.runId}/rerun-failed-jobs`, alice, undefined, 201);
-    const d = runner.dispatches.at(-1);
+    const d = runner.dispatches.findLast((x) => x.rerun);
     eq([d.rerun, d.workflow, d.sha, d.event, d.inputs], [{ runId: reg.runId, jobs: ["test"] }, ".github/workflows/ci.yml", c1, "workflow_dispatch", { level: "2" }], "re-run dispatch");
     eq((await api("GET", `/actions/runs/${reg.runId}`, rita, undefined, 200)).json.status, "queued", "queued for re-run");
     reg2 = await internal("POST", "/internal/ci/runs", {
@@ -244,7 +244,7 @@ export async function ciChecks(t) {
     eq([run.status, run.conclusion], ["completed", "cancelled"], "cancelled");
     await api("POST", `/actions/runs/${reg.runId}/cancel`, alice, undefined, 409);
     await api("POST", `/actions/runs/${reg.runId}/rerun`, alice, undefined, 201);
-    eq(runner.dispatches.at(-1).rerun, { runId: reg.runId }, "whole re-run");
+    eq(runner.dispatches.findLast((x) => x.rerun).rerun, { runId: reg.runId }, "whole re-run");
   });
 
   await check("ci: runner's read-only git door", async () => {
@@ -261,7 +261,7 @@ export async function ciChecks(t) {
 
   await check("ci: lists page with Link headers; events recorded; no secret value in any response", async () => {
     await api("POST", "/actions/workflows/ci.yml/dispatches", alice, { ref: "main" }, 204);
-    const d = runner.dispatches.at(-1);
+    const d = runner.dispatches.findLast((x) => x.event === "workflow_dispatch" && !x.rerun);
     await internal("POST", "/internal/ci/runs", {
       dispatchId: d.dispatchId, repo: d.repo, workflowPath: ".github/workflows/ci.yml", workflowName: "CI", sha: c1, ref: d.ref,
       event: d.event, actor: d.actor, jobs: [{ key: "build", name: "build" }],
@@ -336,7 +336,7 @@ export async function ciChecks(t) {
       eq(d.status, 204, `dispatch ${d.text}`);
       let run;
       for (const t0 = Date.now(); Date.now() - t0 < 180_000; await new Promise((r) => setTimeout(r, 500))) {
-        run = (await ok("GET", `${A}/actions/runs`, { auth: bearer(rita) })).workflow_runs[0];
+        run = (await ok("GET", `${A}/actions/runs?event=workflow_dispatch`, { auth: bearer(rita) })).workflow_runs[0];
         if (run?.status === "completed") break;
       }
       expect(run?.status === "completed", `run did not complete: ${JSON.stringify(run)}`);
@@ -351,6 +351,30 @@ export async function ciChecks(t) {
       const checks = (await ok("GET", `${A}/commits/${sha}/check-runs`, { auth: bearer(rita) })).check_runs;
       eq(checks.map((c) => [c.name, c.conclusion]).sort(), [["after", "failure"], ["hello", "success"]], "check runs");
       eq((await ok("GET", `${A}/commits/main/check-suites`, { auth: bearer(rita) })).check_suites[0].conclusion, "failure", "suite");
+    });
+
+    await check("ci: end to end: a push runs its workflow, and the check run lands on the pushed sha", async () => {
+      const w = join(tmp, "e2e");
+      writeFileSync(
+        join(w, ".github/workflows/push.yml"),
+        ["name: On push", "on:", "  push:", "    branches: [main]", "jobs:", "  check:", "    runs-on: ubuntu-latest", "    steps:", "      - run: echo pushed", ""].join("\n"),
+      );
+      await git(w, "add", ".");
+      await git(w, "commit", "-qm", "push workflow");
+      await git(w, "push", "-q", remote(E, alice), "main");
+      const sha = await git(w, "rev-parse", "HEAD");
+      const A = `/api/v3/repos/acceptance/${E}`;
+      let run;
+      for (const t0 = Date.now(); Date.now() - t0 < 180_000; await new Promise((r) => setTimeout(r, 500))) {
+        run = (await ok("GET", `${A}/actions/runs?event=push&head_sha=${sha}`, { auth: bearer(rita) })).workflow_runs[0];
+        if (run?.status === "completed") break;
+      }
+      expect(run?.status === "completed", `push run did not complete: ${JSON.stringify(run)}`);
+      eq([run.name, run.head_branch, run.conclusion, run.actor.login], ["On push", "main", "success", alice.name], "push run");
+      const checks = (await ok("GET", `${A}/commits/${sha}/check-runs?check_name=check`, { auth: bearer(rita) })).check_runs;
+      eq(checks.map((c) => [c.name, c.status, c.conclusion]), [["check", "completed", "success"]], "check run on the sha");
+      // e2e.yml has no push trigger: only one push run for this sha.
+      eq((await ok("GET", `${A}/actions/runs?event=push&head_sha=${sha}`, { auth: bearer(rita) })).total_count, 1, "only push workflows run");
     });
   } finally {
     runner.forward = null;
