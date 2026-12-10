@@ -14,6 +14,7 @@
     "typecheck": "pnpm -r typecheck",
     "test": "cargo test --workspace && pnpm -r test",
     "test:web": "node tests/web/run.mjs --serve",
+    "gate:quick": "node scripts/gate.mjs",
     "demo:seed": "node scripts/seed-demo.mjs",
     "ui:shots": "node scripts/ui-shots.mjs --shoot"
   },

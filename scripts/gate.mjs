@@ -1,0 +1,183 @@
+#!/usr/bin/env node
+// `pnpm gate:quick`: the quick gate, its independent suites in parallel, sharing one build.
+//
+//   node scripts/gate.mjs [--only a,b] [--cargo-jobs N] [--list]
+//
+// 1. Build once (scripts/build.mjs, under the checkout's build lock): native engine and runner,
+//    wire.wasm, the web UI.
+// 2. Copy the engine and runner into the run's own bin/ and run every suite at once, each in its
+//    own process group with its own TMPDIR (so its own serve state dirs and scratch) and no PORT
+//    (so each runner picks a free port, tests/port.mjs). Serves started by test:api, test:web and
+//    the battery get GITHOST_PREBUILT=<run>/bin and build nothing (scripts/serve.mjs): they don't
+//    queue on the build lock, and nothing rebuilds the Astro dist they read.
+//    test:serve (tests/serve/run.mjs, when the checkout has it) deletes the engine binary in the
+//    target dir and builds it again through serve: it alone runs without GITHOST_PREBUILT, which
+//    is why the other serves run from copies.
+// 3. Print a summary: each suite's pass/fail, duration and log; exit 0 iff every suite passed.
+//
+// The run directory (logs) is $TMPDIR/githost-gate-<random>; each suite's TMPDIR inside it is
+// removed when the suite ends, its log is kept. Node built-ins only.
+import { spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { copyFileSync, createWriteStream, existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { build, stopBuilds, targetDir } from "./build.mjs";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+const node = process.execPath;
+const SUITES = [
+  { name: "tsc", cmd: ["pnpm", "-r", "typecheck"] },
+  { name: "unit", cmd: ["pnpm", "-r", "test"] },
+  { name: "cargo", cmd: ["cargo", "test", "--workspace", "--offline"], build: false },
+  { name: "api", cmd: [node, "tests/api/run.mjs", "--serve"], prebuilt: true },
+  { name: "web", cmd: [node, "tests/web/run.mjs", "--serve"], prebuilt: true },
+  {
+    name: "battery",
+    cmd: [node, "tests/battery/run.mjs", "--serve"],
+    prebuilt: true,
+    env: () => ({ BATTERY_SKIP_LARGE: "1", ACCEPTANCE_TOKEN: randomBytes(16).toString("hex") }),
+  },
+  { name: "serve", cmd: [node, "tests/serve/run.mjs"], when: () => existsSync(join(root, "tests/serve/run.mjs")) },
+];
+
+const args = process.argv.slice(2);
+const opt = (k) => {
+  const i = args.indexOf(k);
+  return i >= 0 ? args[i + 1] : undefined;
+};
+if (args.includes("--help") || args.includes("-h")) {
+  console.log("usage: node scripts/gate.mjs [--only a,b] [--cargo-jobs N] [--list]");
+  console.log(`suites: ${SUITES.map((s) => s.name).join(", ")}`);
+  process.exit(0);
+}
+const available = SUITES.filter((s) => !s.when || s.when());
+if (args.includes("--list")) {
+  for (const s of available) console.log(`${s.name}\t${s.cmd.join(" ").replace(node, "node")}`);
+  process.exit(0);
+}
+let chosen = available;
+const only = opt("--only");
+if (only) {
+  const names = only.split(",").map((s) => s.trim()).filter(Boolean);
+  const unknown = names.filter((n) => !SUITES.some((s) => s.name === n));
+  if (unknown.length) {
+    console.error(`error: unknown suite ${unknown.join(", ")} (suites: ${SUITES.map((s) => s.name).join(", ")})`);
+    process.exit(2);
+  }
+  const absent = names.filter((n) => !available.some((s) => s.name === n));
+  if (absent.length) {
+    console.error(`error: ${absent.join(", ")} is not in this checkout`);
+    process.exit(2);
+  }
+  chosen = available.filter((s) => names.includes(s.name));
+}
+const cargoJobs = opt("--cargo-jobs");
+
+const t0 = performance.now();
+const secs = (t) => ((performance.now() - t) / 1000).toFixed(0);
+const say = (s) => console.log(`[gate ${secs(t0).padStart(4)}s] ${s}`);
+const run = mkdtempSync(join(tmpdir(), "githost-gate-"));
+say(`run dir ${run}`);
+const bin = join(run, "bin");
+
+// Every suite runs in its own process group: stopping the gate stops the serves they started.
+const live = new Set();
+let stopping = false;
+function stopAll(code) {
+  if (stopping) return;
+  stopping = true;
+  stopBuilds();
+  for (const c of live) try { process.kill(-c.pid, "SIGTERM"); } catch {}
+  // The suites' own handlers stop their serves; give them the ~10 s serve needs, then kill.
+  setTimeout(() => {
+    for (const c of live) try { process.kill(-c.pid, "SIGKILL"); } catch {}
+    process.exit(code);
+  }, live.size ? 12_000 : 0).unref?.();
+  if (!live.size) process.exit(code);
+}
+for (const [sig, code] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]]) process.on(sig, () => stopAll(code));
+process.on("exit", () => {
+  for (const c of live) try { process.kill(-c.pid, "SIGKILL"); } catch {}
+});
+
+// 1. One build. Suites that don't need it (cargo test: its own debug profile) start now, beside it.
+const results = [];
+const early = chosen.filter((s) => s.build === false).map(runSuite);
+if (chosen.some((s) => s.build !== false)) {
+  const tb = performance.now();
+  const log = join(run, "build.log");
+  say(`build (log ${log})`);
+  // build.mjs writes to stderr; send it to the log.
+  const out = createWriteStream(log);
+  const write = process.stderr.write.bind(process.stderr);
+  process.stderr.write = (chunk, ...rest) => out.write(chunk, ...rest);
+  let ok = true;
+  try {
+    await build();
+  } catch (e) {
+    ok = false;
+    out.write(`${e.message}\n`);
+  } finally {
+    process.stderr.write = write;
+  }
+  results.push({ name: "build", ok, secs: secs(tb), log });
+  say(`build ${ok ? "done" : "FAILED"} in ${secs(tb)}s`);
+  if (!ok) {
+    results.push(...(await Promise.all(early)));
+    finish();
+  }
+}
+mkdirSync(bin);
+if (chosen.some((s) => s.prebuilt))
+  for (const n of ["githost-engine", "githost-runner"]) copyFileSync(join(targetDir, "release", n), join(bin, n));
+
+// 2. The suites, all at once (a function declaration: the early ones start before the build).
+function runSuite(s) {
+  return new Promise((resolve) => {
+    const ts = performance.now();
+    const log = join(run, `${s.name}.log`);
+    const tmp = join(run, s.name);
+    mkdirSync(tmp);
+    const env = { ...process.env, TMPDIR: tmp, ...(s.env?.() ?? {}) };
+    delete env.PORT;
+    if (s.prebuilt) env.GITHOST_PREBUILT = bin;
+    else delete env.GITHOST_PREBUILT;
+    if (s.name === "cargo" && cargoJobs) env.CARGO_BUILD_JOBS = cargoJobs;
+    const out = createWriteStream(log);
+    const c = spawn(s.cmd[0], s.cmd.slice(1), { cwd: root, env, stdio: ["ignore", "pipe", "pipe"], detached: true });
+    live.add(c);
+    c.stdout.pipe(out, { end: false });
+    c.stderr.pipe(out, { end: false });
+    say(`${s.name} started (log ${log})`);
+    const done = (code, why) => {
+      live.delete(c);
+      out.end();
+      // The suite's processes are gone or going; its serves removed their own state. Whatever
+      // is left in its TMPDIR is scratch.
+      try { process.kill(-c.pid, "SIGKILL"); } catch {}
+      rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      const r = { name: s.name, ok: code === 0, secs: secs(ts), log, why };
+      say(`${s.name} ${r.ok ? "passed" : `FAILED (${why})`} in ${r.secs}s`);
+      resolve(r);
+    };
+    c.on("error", (e) => done(-1, e.message));
+    c.on("close", (code, sig) => done(code, sig ?? `exit ${code}`));
+  });
+}
+results.push(...(await Promise.all([...early, ...chosen.filter((s) => s.build !== false).map(runSuite)])));
+finish();
+
+function finish() {
+  const wall = secs(t0);
+  console.log("\nsuite     result  time   log");
+  for (const r of results)
+    console.log(`${r.name.padEnd(9)} ${(r.ok ? "pass" : "FAIL").padEnd(7)} ${`${r.secs}s`.padStart(5)}  ${r.log}`);
+  const failed = results.filter((r) => !r.ok);
+  const skipped = available.filter((s) => !chosen.includes(s)).map((s) => s.name);
+  console.log(`\n${failed.length ? `FAILED: ${failed.map((r) => r.name).join(", ")}` : "all passed"} in ${wall}s` +
+    (skipped.length ? ` (not run: ${skipped.join(", ")})` : ""));
+  rmSync(bin, { recursive: true, force: true });
+  process.exit(failed.length ? 1 : 0);
+}
