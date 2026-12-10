@@ -54,6 +54,8 @@ export function queueCosts(log) {
 // Each route's ceiling: the most it can make at the worst cases collabAudit() drives (the table
 // in model.md says why each is fixed). v3 and legacy share handlers; both are listed.
 export const CEILINGS = {
+  // GET pull: 12 for a pull from a branch; a fork's pull adds #16's fork check (1, and 2 more on the
+  // first read after the fork is deleted): 15, one under BUDGET. #53 (pullView/settlePull) makes it 10.
   // Auto-merge (collab-engine's #35): enable/disable, one Repo DO call each plus pullOr404 and auth.
   "PUT {repo}/pulls/{n}/auto-merge": 7, "DELETE {repo}/pulls/{n}/auto-merge": 5,
   "PUT {v3}/pulls/{n}/auto-merge": 7, "DELETE {v3}/pulls/{n}/auto-merge": 5,
@@ -68,7 +70,7 @@ export const CEILINGS = {
   "GET {repo}/issues/{n}/events": 5, "GET {repo}/issues/{n}/timeline": 5, "GET {repo}/issues/comments": 4,
   "GET {repo}/issues/comments/{n}": 4, "GET {repo}/labels": 4, "GET {repo}/labels/{name}": 4,
   "GET {repo}/milestones": 4, "GET {repo}/milestones/{n}": 4, "GET {repo}/pulls": 4,
-  "GET {repo}/pulls/{n}": 12, "GET {repo}/pulls/{n}/comments": 5, "GET {repo}/pulls/{n}/commits": 6,
+  "GET {repo}/pulls/{n}": 15, "GET {repo}/pulls/{n}/comments": 5, "GET {repo}/pulls/{n}/commits": 6,
   "GET {repo}/pulls/{n}/files": 6, "GET {repo}/pulls/{n}/merge": 4,
   "GET {repo}/pulls/{n}/requested_reviewers": 5, "GET {repo}/pulls/{n}/reviews": 5,
   "GET {repo}/pulls/{n}/reviews/{n}/comments": 4, "GET {repo}/pulls/{n}/threads": 5,
@@ -77,7 +79,7 @@ export const CEILINGS = {
   "GET {v3}/branches/{branch}/protection": 2, "GET {v3}/issues": 4, "GET {v3}/issues/{n}": 4,
   "GET {v3}/issues/{n}/comments": 5, "GET {v3}/issues/{n}/events": 5, "GET {v3}/issues/{n}/timeline": 5,
   "GET {v3}/issues/comments": 4, "GET {v3}/labels": 4, "GET {v3}/labels/{name}": 4, "GET {v3}/milestones": 4,
-  "GET {v3}/pulls": 4, "GET {v3}/pulls/{n}": 12, "GET {v3}/pulls/{n}/comments": 5,
+  "GET {v3}/pulls": 4, "GET {v3}/pulls/{n}": 15, "GET {v3}/pulls/{n}/comments": 5,
   "GET {v3}/pulls/{n}/commits": 7, "GET {v3}/pulls/{n}/files": 6, "GET {v3}/pulls/{n}/requested_reviewers": 5,
   "GET {v3}/pulls/{n}/reviews": 5, "GET {v3}/pulls/{n}/reviews/{n}/comments": 4,
   "GET {v3}/pulls/{n}/threads": 5, "GET {v3}/pulls/{n}/threads/{n}": 5, "GET {v3}/pulls/comments": 4,
