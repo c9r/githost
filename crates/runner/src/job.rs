@@ -4,7 +4,7 @@
 
 use crate::artifact;
 use crate::exec::{self, Limits, Sandbox};
-use crate::gateway::{ArtifactCreate, ArtifactCreated, ArtifactInfo, Gateway, JobStatus, StepStatus};
+use crate::gateway::{ArtifactCreate, ArtifactCreated, ArtifactInfo, Gateway, JobStatus, StepStatus, UploadedPart};
 use crate::git::Store;
 use crate::log::{self, JobLog, Masker};
 use crate::workflow::expr::{self, Scope, Status};
@@ -124,6 +124,28 @@ struct Runner<'a> {
     summary: String,
     steps_ctx: Map<String, Value>,
     failed: bool,
+    /// actions/cache steps whose entry is saved after the job, if it succeeds (in step order).
+    post_saves: Vec<PostSave>,
+}
+
+/// Uploads one part (number, bytes) of a multipart upload.
+type PutPart<'a> = dyn Fn(u32, &[u8]) -> Result<UploadedPart, String> + 'a;
+
+/// An actions/cache step's save, run as its post step.
+struct PostSave {
+    name: String,
+    key: String,
+    paths: String,
+    version: String,
+}
+
+/// actions/cache's version: its paths and how they're archived, so another set of paths (or
+/// another archive format) never restores this one's entry.
+pub fn cache_version(paths: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let lines: Vec<&str> = paths.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+    let h = Sha256::digest(format!("{}|zip|githost-1", lines.join("|")).as_bytes());
+    h.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// A step's summary is at most this (GitHub's limit); the job's, stored, too.
@@ -166,6 +188,7 @@ pub fn run(env: &RunEnv, plan: &Plan, job_id: u64, needs: Value, cancel: Arc<Ato
         summary: String::new(),
         steps_ctx: Map::new(),
         failed: false,
+        post_saves: Vec::new(),
     };
     let out = r.run(needs);
     r.cleanup();
@@ -487,6 +510,34 @@ impl Runner<'_> {
             self.report("in_progress", None);
         }
 
+        // Post steps (actions/cache's save), last first, as GitHub runs them: only if the job succeeded.
+        for p in std::mem::take(&mut self.post_saves).into_iter().rev() {
+            let number = self.steps.len() as u32 + 1;
+            let skip = self.failed || self.cancelled() || timed_out;
+            self.steps.push(StepStatus {
+                number,
+                name: self.log.masker.mask_str(&format!("Post {}", p.name)),
+                status: if skip { "completed" } else { "in_progress" }.into(),
+                conclusion: skip.then(|| "skipped".into()),
+                started_at: (!skip).then(now),
+                completed_at: None,
+            });
+            if skip {
+                continue;
+            }
+            self.report("in_progress", None);
+            self.line(&format!("##[group]Post {}", p.name));
+            if let Err(e) = self.cache_save(&p.key, &p.paths, &p.version, number as usize) {
+                self.line(&format!("##[warning]Failed to save: {e}"));
+            }
+            self.line("##[endgroup]");
+            let last = self.steps.last_mut().expect("pushed");
+            last.status = "completed".into();
+            last.conclusion = Some("success".into());
+            last.completed_at = Some(now());
+            self.report("in_progress", None);
+        }
+
         // Job outputs.
         let mut env_ctx = base_env.clone();
         for (k, v) in &self.added_env {
@@ -639,7 +690,7 @@ impl Runner<'_> {
                     self.line(&format!("##[group]Run {action}"));
                     self.line("##[endgroup]");
                     return Err(format!(
-                        "uses: {action} isn't supported by githost's runner: the built-in actions are actions/checkout, actions/upload-artifact and actions/download-artifact. Replace this step with run: commands that do the same."
+                        "uses: {action} isn't supported by githost's runner: the built-in actions are actions/checkout, actions/upload-artifact, actions/download-artifact and actions/cache (with actions/cache/restore and actions/cache/save). Replace this step with run: commands that do the same."
                     ));
                 };
                 let with = expr::eval_deep(&Value::Object(with.clone()), scope).map_err(|e| format!("with: {e}"))?;
@@ -647,6 +698,10 @@ impl Runner<'_> {
                     workflow::Builtin::Checkout => self.checkout(action, &with)?,
                     workflow::Builtin::Upload => self.upload_artifact(action, number, &with)?,
                     workflow::Builtin::Download => self.download_artifact(action, &with)?,
+                    workflow::Builtin::Cache | workflow::Builtin::CacheRestore | workflow::Builtin::CacheSave => {
+                        let name = step.name.as_ref().and_then(|n| expr::eval_string(n, scope).ok()).unwrap_or_else(|| format!("Run {action}"));
+                        self.cache(action, builtin, number, &name, &with)?
+                    }
                 }
                 Ok(Proc::Exited(0))
             }
@@ -1012,42 +1067,192 @@ impl Runner<'_> {
         let repo = self.env.repo.clone();
         let req = ArtifactCreate { name: name.into(), size, digest: digest.into(), retention_days: retention, overwrite };
         let created = gw.artifact_create(&repo, self.job_id, &req).map_err(|e| e.to_string())?;
-        let part_size = created.part_size.clamp(5 << 20, 64 << 20) as usize;
-        let sent = (|| -> Result<(), String> {
-            let mut f = std::fs::File::open(zip).map_err(|e| e.to_string())?;
-            let mut parts = Vec::new();
-            let mut buf = vec![0u8; part_size.min(size.max(1) as usize)];
-            let mut n = 1u32;
-            loop {
-                let mut filled = 0;
-                while filled < buf.len() {
-                    let k = f.read(&mut buf[filled..]).map_err(|e| e.to_string())?;
-                    if k == 0 {
-                        break;
-                    }
-                    filled += k;
-                }
-                if filled == 0 {
-                    break;
-                }
-                if self.cancelled() {
-                    return Err("cancelled".into());
-                }
-                parts.push(gw.artifact_part(&repo, self.job_id, created.artifact_id, &created.upload_id, n, &buf[..filled]).map_err(|e| e.to_string())?);
-                self.line(&format!("Uploaded part {n} ({filled} bytes)"));
-                self.heartbeat();
-                n += 1;
-                if filled < buf.len() {
-                    break;
-                }
-            }
-            gw.artifact_complete(&repo, self.job_id, created.artifact_id, &created.upload_id, &parts).map_err(|e| e.to_string())
-        })();
+        let (job_id, id, up) = (self.job_id, created.artifact_id, created.upload_id.clone());
+        let sent = self
+            .send_parts(zip, size, created.part_size, &|n, bytes| gw.artifact_part(&repo, job_id, id, &up, n, bytes).map_err(|e| e.to_string()))
+            .and_then(|parts| gw.artifact_complete(&repo, job_id, id, &up, &parts).map_err(|e| e.to_string()));
         if let Err(e) = sent {
             gw.artifact_abort(&repo, self.job_id, created.artifact_id, &created.upload_id).ok();
             return Err(format!("uploading artifact {name}: {e}"));
         }
         Ok(created)
+    }
+
+    /// Send `file` (`size` bytes) a part at a time through `put`, heartbeating between parts.
+    fn send_parts(&mut self, file: &Path, size: u64, part_size: u64, put: &PutPart) -> Result<Vec<UploadedPart>, String> {
+        let part_size = part_size.clamp(5 << 20, 64 << 20) as usize;
+        let mut f = std::fs::File::open(file).map_err(|e| e.to_string())?;
+        let mut parts = Vec::new();
+        let mut buf = vec![0u8; part_size.min(size.max(1) as usize)];
+        let mut n = 1u32;
+        loop {
+            let mut filled = 0;
+            while filled < buf.len() {
+                let k = f.read(&mut buf[filled..]).map_err(|e| e.to_string())?;
+                if k == 0 {
+                    break;
+                }
+                filled += k;
+            }
+            if filled == 0 {
+                break;
+            }
+            if self.cancelled() {
+                return Err("cancelled".into());
+            }
+            parts.push(put(n, &buf[..filled])?);
+            self.line(&format!("Uploaded part {n} ({filled} bytes)"));
+            self.heartbeat();
+            n += 1;
+            if filled < buf.len() {
+                break;
+            }
+        }
+        Ok(parts)
+    }
+
+    /// `actions/cache` (restore now, save as a post step), `actions/cache/restore`, `actions/cache/save`.
+    fn cache(&mut self, action: &str, kind: workflow::Builtin, number: usize, name: &str, with: &Value) -> Result<(), String> {
+        self.line(&format!("##[group]Run {action} (githost builtin)"));
+        let r = self.cache_inner(kind, number, name, with);
+        self.line("##[endgroup]");
+        r
+    }
+
+    fn cache_inner(&mut self, kind: workflow::Builtin, number: usize, name: &str, with: &Value) -> Result<(), String> {
+        use workflow::Builtin;
+        let key = Self::with_str(with, "key").ok_or("Input required and not supplied: key")?;
+        let paths = Self::with_str(with, "path").ok_or("Input required and not supplied: path")?;
+        let restore_keys: Vec<String> = Self::with_str(with, "restore-keys").map(|r| r.lines().map(str::trim).filter(|l| !l.is_empty()).map(String::from).collect()).unwrap_or_default();
+        let known: &[&str] = match kind {
+            Builtin::CacheSave => &["key", "path", "upload-chunk-size", "enableCrossOsArchive"],
+            _ => &["key", "path", "restore-keys", "fail-on-cache-miss", "lookup-only", "upload-chunk-size", "enableCrossOsArchive", "save-always"],
+        };
+        for k in with.as_object().map(|m| m.keys().cloned().collect::<Vec<_>>()).unwrap_or_default() {
+            if !known.contains(&k.as_str()) {
+                self.line(&format!("##[warning]Unexpected input(s) '{k}', valid inputs are [{}]", known.join(", ")));
+            } else if matches!(k.as_str(), "upload-chunk-size" | "enableCrossOsArchive" | "save-always") {
+                self.line(&format!("with.{k}: ignored by githost's builtin cache"));
+            }
+        }
+        let keys: Vec<String> = std::iter::once(key.clone()).chain(restore_keys).collect();
+        if keys.len() > 10 {
+            return Err(format!("Key Validation Error: Keys are limited to a maximum of 10, and {} were given.", keys.len()));
+        }
+        for k in &keys {
+            if k.len() > 512 {
+                return Err(format!("Key Validation Error: {k} cannot be larger than 512 characters."));
+            }
+            if k.contains(',') {
+                return Err(format!("Key Validation Error: {k} cannot contain commas."));
+            }
+        }
+        let version = cache_version(&paths);
+        if kind == Builtin::CacheSave {
+            if let Err(e) = self.cache_save(&key, &paths, &version, number) {
+                self.line(&format!("##[warning]Failed to save: {e}"));
+            }
+            return Ok(());
+        }
+        let fail_on_miss = Self::with_bool(with, "fail-on-cache-miss", false);
+        let lookup_only = Self::with_bool(with, "lookup-only", false);
+        self.step_outputs.insert("cache-primary-key".into(), json!(key));
+        let hit = match self.env.gw.cache_lookup(&self.env.repo, self.job_id, &keys, &version) {
+            Ok(h) => h,
+            Err(e) => {
+                self.line(&format!("##[warning]Failed to restore: {e}"));
+                None
+            }
+        };
+        let mut exact = false;
+        match hit {
+            None => {
+                if fail_on_miss {
+                    return Err(format!("Failed to restore cache entry. Exiting as fail-on-cache-miss is set. Input key: {key}"));
+                }
+                self.line(&format!("Cache not found for input keys: {}", keys.join(", ")));
+            }
+            Some(h) if lookup_only => {
+                exact = h.exact;
+                self.line(&format!("Cache found and can be restored from key: {}", h.key));
+                self.step_outputs.insert("cache-matched-key".into(), json!(h.key));
+                self.step_outputs.insert("cache-hit".into(), json!(h.exact.to_string()));
+            }
+            Some(h) => {
+                let zip = self.root.join("tmp").join(format!("cache-{}.zip", h.id));
+                let t = Instant::now();
+                let got = self
+                    .env
+                    .gw
+                    .cache_download(&self.env.repo, self.job_id, h.id, &zip)
+                    .map_err(|e| e.to_string())
+                    // Entries hold paths under the job's directory (the workspace, ~, RUNNER_TEMP): back there.
+                    .and_then(|_| artifact::unzip(&zip, &self.root));
+                std::fs::remove_file(&zip).ok();
+                match got {
+                    Ok(n) => {
+                        exact = h.exact;
+                        self.line(&format!("Cache Size: ~{} MB ({} B), {n} files, in {} ms", h.size.div_ceil(1 << 20), h.size, t.elapsed().as_millis()));
+                        self.line(&format!("Cache restored from key: {}", h.key));
+                        self.step_outputs.insert("cache-matched-key".into(), json!(h.key));
+                        self.step_outputs.insert("cache-hit".into(), json!(h.exact.to_string()));
+                    }
+                    Err(e) => {
+                        if fail_on_miss {
+                            return Err(format!("Failed to restore cache entry {}: {e}", h.key));
+                        }
+                        self.line(&format!("##[warning]Failed to restore: {e}"));
+                    }
+                }
+            }
+        }
+        if kind == Builtin::Cache {
+            if exact {
+                self.line(&format!("Cache hit occurred on the primary key {key}, not saving cache."));
+            } else {
+                self.post_saves.push(PostSave { name: name.to_string(), key, paths, version });
+            }
+        }
+        Ok(())
+    }
+
+    /// Archive `paths` (relative to the job's directory, so they restore in place) and save them
+    /// under `key` in this run's own scope. Errors are warnings for the caller to show.
+    fn cache_save(&mut self, key: &str, paths: &str, version: &str, number: usize) -> Result<(), String> {
+        let (_, found) = artifact::select(paths, &self.workspace, &self.root, true)?;
+        if found.is_empty() {
+            self.line("##[warning]Path Validation Error: Path(s) specified in the action for caching do(es) not exist, hence no cache is being saved.");
+            return Ok(());
+        }
+        let files: Vec<(PathBuf, String)> = found
+            .into_iter()
+            .filter_map(|(p, _)| {
+                let rel = p.strip_prefix(&self.root).ok()?.to_string_lossy().replace('\\', "/");
+                Some((p, rel))
+            })
+            .collect();
+        let zip = self.root.join("tmp").join(format!("cache-save-{number}.zip"));
+        let r = (|| -> Result<u64, String> {
+            let (size, _) = artifact::zip(&files, &zip, 6)?;
+            let gw = self.env.gw.clone();
+            let repo = self.env.repo.clone();
+            let job_id = self.job_id;
+            let res = gw.cache_reserve(&repo, job_id, key, version, size).map_err(|e| e.to_string())?;
+            let (id, up) = (res.cache_id, res.upload_id.clone());
+            let sent = self
+                .send_parts(&zip, size, res.part_size, &|n, bytes| gw.cache_part(&repo, job_id, id, &up, n, bytes).map_err(|e| e.to_string()))
+                .and_then(|parts| gw.cache_complete(&repo, job_id, id, &up, &parts).map_err(|e| e.to_string()));
+            if let Err(e) = sent {
+                gw.cache_abort(&repo, job_id, id, &up).ok();
+                return Err(e);
+            }
+            self.line(&format!("Cache saved in {} ({} files, {size} B)", res.scope, files.len()));
+            Ok(size)
+        })();
+        std::fs::remove_file(&zip).ok();
+        r?;
+        self.line(&format!("Cache saved with key: {key}"));
+        Ok(())
     }
 
     /// `actions/download-artifact`: artifacts of this run, by name, pattern, or all.

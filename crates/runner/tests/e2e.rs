@@ -29,6 +29,7 @@ struct State {
     bad_auth: u32,
     job_run: BTreeMap<u64, u64>,
     artifacts: Vec<FakeArtifact>,
+    caches: Vec<FakeCache>,
     summaries: BTreeMap<u64, Vec<u8>>,
     /// Every concurrency ask: (kind, id, body); a job's group from its first ask.
     conc: Vec<(String, u64, Value)>,
@@ -57,6 +58,18 @@ struct FakeArtifact {
     parts: BTreeMap<u32, Vec<u8>>,
     done: bool,
     zip: Vec<u8>,
+}
+
+/// A cache entry in the fake (one scope: the gateway's tests cover scopes).
+#[derive(Default, Clone)]
+struct FakeCache {
+    id: u64,
+    key: String,
+    version: String,
+    size: u64,
+    parts: BTreeMap<u32, Vec<u8>>,
+    zip: Vec<u8>,
+    done: bool,
 }
 
 /// Part size the fake gateway asks for: the runner's minimum, so a test can make several.
@@ -188,6 +201,59 @@ fn serve(st: &Arc<Mutex<State>>, repos: &Path, mut req: tiny_http::Request) {
         ["internal", "ci", "summaries", _, _, id] => {
             assert!(body.len() <= 1 << 20);
             st.lock().unwrap().summaries.insert(id.parse().unwrap(), body);
+            json_resp(req, json!({"ok": true}));
+        }
+        ["internal", "ci", "caches", _, _, _job, "lookup"] => {
+            let v: Value = serde_json::from_slice(&body).unwrap();
+            let keys: Vec<String> = v["keys"].as_array().unwrap().iter().map(|k| k.as_str().unwrap().to_string()).collect();
+            let version = v["version"].as_str().unwrap();
+            assert_eq!(version.len(), 64);
+            let s = st.lock().unwrap();
+            let ready = || s.caches.iter().rev().filter(|c| c.done && c.version == version);
+            let hit = keys.iter().enumerate().find_map(|(i, k)| {
+                if i == 0 { ready().find(|c| &c.key == k) } else { ready().find(|c| c.key.starts_with(k.as_str())) }.map(|c| (c.clone(), i == 0))
+            });
+            drop(s);
+            json_resp(req, json!({"hit": hit.map(|(c, exact)| json!({"id": c.id, "key": c.key, "scope": "refs/heads/main", "size": c.size, "exact": exact}))}));
+        }
+        ["internal", "ci", "caches", _, _, _job, id] if req.method() == &tiny_http::Method::Get => {
+            let z = st.lock().unwrap().caches.iter().find(|c| c.id.to_string() == *id && c.done).map(|c| c.zip.clone());
+            match z {
+                Some(z) => req.respond(tiny_http::Response::from_data(z)).ok(),
+                None => req.respond(tiny_http::Response::from_string("gone").with_status_code(404)).ok(),
+            };
+        }
+        ["internal", "ci", "caches", _, _, _job] => {
+            let v: Value = serde_json::from_slice(&body).unwrap();
+            let mut s = st.lock().unwrap();
+            let (key, version) = (v["key"].as_str().unwrap().to_string(), v["version"].as_str().unwrap().to_string());
+            if s.caches.iter().any(|c| c.done && c.key == key && c.version == version) {
+                drop(s);
+                req.respond(tiny_http::Response::from_string(json!({"error": "already exists"}).to_string()).with_status_code(409)).ok();
+                return;
+            }
+            let id = 2000 + s.caches.len() as u64;
+            s.caches.push(FakeCache { id, key, version, size: v["size"].as_u64().unwrap(), ..Default::default() });
+            drop(s);
+            json_resp(req, json!({"cacheId": id, "scope": "refs/heads/main", "uploadId": format!("cup-{id}"), "partSize": FAKE_PART}));
+        }
+        ["internal", "ci", "caches", _, _, _job, id, "parts", n] => {
+            let up = req.headers().iter().find(|h| h.field.equiv("x-githost-upload-id")).map(|h| h.value.to_string()).unwrap_or_default();
+            assert_eq!(up, format!("cup-{id}"));
+            let mut s = st.lock().unwrap();
+            s.caches.iter_mut().find(|c| c.id.to_string() == *id).unwrap().parts.insert(n.parse().unwrap(), body);
+            drop(s);
+            json_resp(req, json!({"partNumber": n.parse::<u32>().unwrap(), "etag": format!("etag-{n}")}));
+        }
+        ["internal", "ci", "caches", _, _, _job, id, what] => {
+            let mut s = st.lock().unwrap();
+            let c = s.caches.iter_mut().find(|c| c.id.to_string() == *id).unwrap();
+            if *what == "complete" {
+                c.zip = c.parts.values().flatten().copied().collect();
+                assert_eq!(c.zip.len() as u64, c.size, "the size reserved is the size sent");
+                c.done = true;
+            }
+            drop(s);
             json_resp(req, json!({"ok": true}));
         }
         ["internal", "ci", "artifacts", _, _, "runs", run] => {
@@ -729,6 +795,112 @@ fn artifacts_and_summaries() {
     let summary = String::from_utf8_lossy(&s.summaries[&build_id]).to_string();
     assert_eq!(summary, "## Build summary\nkey: ***\nsecond summary line\n");
     drop(s);
+    std::fs::remove_dir_all(&root).ok();
+}
+
+const CACHE: &str = r###"
+name: Cache
+on: push
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - id: c
+        name: deps cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            deps
+            ~/.tool
+          key: deps-${{ github.sha }}
+          restore-keys: |
+            deps-
+      - run: echo "hit=[${{ steps.c.outputs.cache-hit }}] matched=[${{ steps.c.outputs.cache-matched-key }}] primary=[${{ steps.c.outputs.cache-primary-key }}]"
+      - run: |
+          if [ -f deps/a.txt ]; then echo "restored=$(cat deps/a.txt) tool=$(cat ~/.tool/t) mode=$(test -x deps/run.sh && echo x)"; fi
+          mkdir -p deps ~/.tool
+          echo "built-$GITHUB_SHA" > deps/a.txt; echo t1 > ~/.tool/t; printf '#!/bin/sh\n' > deps/run.sh; chmod +x deps/run.sh
+      - uses: actions/cache/save@v4
+        with:
+          path: nothing-here
+          key: none-1
+      - uses: actions/cache/restore@v4
+        id: r
+        with:
+          path: elsewhere
+          key: deps-${{ github.sha }}
+      - run: echo "other-paths-hit=[${{ steps.r.outputs.cache-hit }}]"
+      - uses: actions/cache/restore@v4
+        if: startsWith(github.event.head_commit.message, 'strict')
+        with:
+          path: elsewhere
+          key: nope
+          fail-on-cache-miss: true
+"###;
+
+/// actions/cache: a miss saves after the job, the same key again is an exact hit (no save), a new
+/// key restores from a restore key's prefix and saves its own.
+#[test]
+fn cache_restore_and_post_save() {
+    let root = tmp("cache");
+    let repos = root.join("repos");
+    let fake = Fake::start(&repos);
+    let sh = shared(&fake, &root.join("data"));
+    let last_log = || {
+        let s = fake.state.lock().unwrap();
+        let id = *s.job_ids.keys().next_back().unwrap();
+        String::from_utf8_lossy(s.whole.get(&id).map(Vec::as_slice).unwrap_or_default()).into_owned()
+    };
+    let last_conclusion = || {
+        let s = fake.state.lock().unwrap();
+        let id = *s.job_ids.keys().next_back().unwrap();
+        s.statuses.iter().rev().find(|(j, st)| *j == id && st.status == "completed").map(|(_, st)| st.clone()).unwrap()
+    };
+    let sha1 = commit(&repos, "acme/cache", &[(".github/workflows/c.yml", CACHE)]);
+    dispatch::handle(&sh, push("acme/cache", &sha1, None));
+    let a = last_log();
+    let st = last_conclusion();
+    assert_eq!(st.conclusion.as_deref(), Some("success"), "{a}");
+    assert!(a.contains(&format!("Cache not found for input keys: deps-{sha1}, deps-")), "{a}");
+    assert!(a.contains(&format!("hit=[] matched=[] primary=[deps-{sha1}]")), "{a}");
+    assert!(a.contains("Path Validation Error"), "{a}");
+    assert!(a.contains(&format!("Cache saved with key: deps-{sha1}")), "{a}");
+    assert_eq!(st.steps.last().unwrap().name, "Post deps cache");
+    assert_eq!(st.steps.last().unwrap().conclusion.as_deref(), Some("success"));
+    assert!(a.contains("other-paths-hit=[]"), "another path set is another version: {a}");
+
+    // The same commit again: an exact hit, restored in place (workspace and ~), and no save.
+    let mut again = push("acme/cache", &sha1, None);
+    again.dispatch_id = "again".into();
+    dispatch::handle(&sh, again);
+    let b = last_log();
+    assert!(b.contains(&format!("Cache restored from key: deps-{sha1}")), "{b}");
+    assert!(b.contains(&format!("hit=[true] matched=[deps-{sha1}]")), "{b}");
+    assert!(b.contains(&format!("restored=built-{sha1} tool=t1 mode=x")), "{b}");
+    assert!(b.contains("not saving cache"), "{b}");
+
+    // A new commit: the restore key's prefix finds the newest entry; its own key is saved after.
+    let sha2 = commit(&repos, "acme/cache", &[("x.txt", "2")]);
+    dispatch::handle(&sh, push("acme/cache", &sha2, Some(&sha1)));
+    let c = last_log();
+    assert!(c.contains(&format!("hit=[false] matched=[deps-{sha1}]")), "{c}");
+    assert!(c.contains(&format!("Cache saved with key: deps-{sha2}")), "{c}");
+    let s = fake.state.lock().unwrap();
+    let saved: Vec<&str> = s.caches.iter().filter(|c| c.done).map(|c| c.key.as_str()).collect();
+    assert_eq!(saved, vec![format!("deps-{sha1}"), format!("deps-{sha2}")]);
+    drop(s);
+
+    // A job that fails skips the post save; fail-on-cache-miss fails the step.
+    commit(&repos, "acme/cache", &[("x.txt", "3")]);
+    git(&repos.join("acme/cache"), &["commit", "-q", "--amend", "-m", "strict"]);
+    let sha3 = git(&repos.join("acme/cache"), &["rev-parse", "HEAD"]);
+    dispatch::handle(&sh, push("acme/cache", &sha3, Some(&sha2)));
+    let d = last_log();
+    let st = last_conclusion();
+    assert_eq!(st.conclusion.as_deref(), Some("failure"), "{d}");
+    assert!(d.contains("Exiting as fail-on-cache-miss is set"), "{d}");
+    assert_eq!(st.steps.last().unwrap().conclusion.as_deref(), Some("skipped"), "{d}");
+    assert_eq!(fake.state.lock().unwrap().caches.len(), 2, "nothing saved by a failed job");
     std::fs::remove_dir_all(&root).ok();
 }
 
