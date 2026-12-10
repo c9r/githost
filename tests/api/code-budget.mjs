@@ -263,6 +263,28 @@ export async function run(t) {
     await get(`${V()}/zipball/wide-change`);
     await get(`${V()}/blame/h.txt?ref=main`);
     await get(`${V()}/readme`);
+    // Revalidation: content-addressed reads answer 304 before the engine (auth + state; auth
+    // alone for objects named by sha), never more than their 200.
+    const blob = tree.tree.find((e) => e.path === "big.txt").sha;
+    for (const [p, h] of [
+      [`${V()}/contents/wide`, {}],
+      [`${V()}/contents/big.txt`, { accept: "application/vnd.github.raw+json" }],
+      [`${V()}/git/trees/main?recursive=1`, {}],
+      [`${V()}/git/trees/${tree.sha}?recursive=1`, {}],
+      [`${V()}/git/blobs/${blob}`, {}],
+      [`${V()}/commits/${await git(w, "rev-parse", "wide-change~250")}`, {}],
+      [`${V()}/compare/main...wide-change?per_page=250`, {}],
+      [`${V()}/readme`, {}],
+    ]) {
+      const first = await get(p, rita, h);
+      const etag = first.res.headers.get("etag");
+      expect(etag, `${p}: no ETag`);
+      const res = await fetch(BASE + p, { headers: { authorization: bearer(rita), ...h, "if-none-match": etag } });
+      await res.arrayBuffer();
+      expect(res.status === 304, `${p}: revalidation ${res.status}`);
+      const n = cost("GET 304", p, res);
+      expect(n <= Number(first.res.headers.get("x-githost-subrequests")), `${p}: 304 costs ${n}, more than its 200`);
+    }
   });
 
   await check("budget: releases with 1000 assets, a multipart asset, tags at 1000 refs", async () => {
@@ -354,6 +376,9 @@ const CEILINGS = {
   // /api/v3 code reads.
   "GET {v3}/contents/": 5, "GET {v3}/contents/{x}": 5, "GET {v3}/git/trees/{x}": 5, "GET {v3}/git/blobs/{x}": 5,
   "GET {v3}/commits": 7, "GET {v3}/commits/{x}": 7, "GET {v3}/compare/{basehead}": 7, "GET {v3}/blame/{x}": 5,
+  // 304s: auth 3 + Repo state 1, no engine; objects by sha need no state.
+  "GET 304 {v3}/contents/{x}": 4, "GET 304 {v3}/git/trees/{x}": 4, "GET 304 {v3}/git/blobs/{x}": 3,
+  "GET 304 {v3}/commits/{x}": 4, "GET 304 {v3}/compare/{basehead}": 4, "GET 304 {v3}/readme": 4,
   "GET {v3}/tarball/{x}": 6, "GET {v3}/zipball/{x}": 6, "GET {v3}/readme": 7,
   // Tags, releases and assets.
   "GET {v3}/tags": 4, "GET {v3}/git/refs/tags": 4, "GET {v3}/git/matching-refs/tags/{x}": 4,

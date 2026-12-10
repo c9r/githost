@@ -5,7 +5,7 @@
 // commits are listed, plus R2 1 for archives.
 import { publicOrigin } from "../env";
 import { repoHtmlUrl } from "../accounts/names";
-import { ghFail as v3fail } from "../api/v3";
+import { conditional, ghFail as v3fail } from "../api/v3";
 import { type Route, type V3Ctx, v3json } from "../v3mount";
 
 const V3_BASE = "/api/v3";
@@ -29,6 +29,21 @@ type EngineFile = {
   patch: string | null;
   sha: string;
 };
+
+/**
+ * Content-addressed reads answer 304 before their expensive calls: the version is what the answer
+ * is a pure function of (resolved commit or object ids, plus the Accept header, since raw, JSON
+ * and HTML answers differ), and `conditional` adds the caller and the URL. A poll with
+ * If-None-Match then costs what resolving costs: auth and Repo state, or auth alone for an
+ * object named by its sha. No engine call.
+ */
+async function cached(c: V3Ctx, version: string, build: () => Promise<Response>): Promise<Response> {
+  const k = await conditional({ req: c.req, url: c.url, subject: c.auth.subject }, `${version}\n${c.req.headers.get("accept") ?? ""}`);
+  if (k.notModified) return k.notModified;
+  const res = await build();
+  if (res.status === 200) for (const [h, v] of Object.entries(k.headers)) res.headers.set(h, v);
+  return res;
+}
 
 const iso = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
 
@@ -147,6 +162,10 @@ async function contents(c: V3Ctx): Promise<Response> {
   const s = await c.stub.state();
   const r = resolve(s, c.url.searchParams.get("ref"));
   const path = c.params.path.replace(/^\/+|\/+$/g, "");
+  return cached(c, `contents ${r.oid} ${path}`, () => contentsAt(c, s, r, path));
+}
+
+async function contentsAt(c: V3Ctx, s: RepoState, r: { ref: string; oid: string }, path: string): Promise<Response> {
   if (wantsRaw(c.req) && path) {
     const res = await codeEngine(c.env, c.repo.key, "blob", s.packs, { commit: r.oid, path });
     if (res.ok) {
@@ -189,6 +208,10 @@ async function readme(c: V3Ctx): Promise<Response> {
   const s = await c.stub.state();
   const r = resolve(s, c.url.searchParams.get("ref"));
   const dir = (c.params.dir ?? "").replace(/^\/+|\/+$/g, "");
+  return cached(c, `readme ${r.oid} ${dir}`, () => readmeAt(c, s, r, dir));
+}
+
+async function readmeAt(c: V3Ctx, s: RepoState, r: { ref: string; oid: string }, dir: string): Promise<Response> {
   let v: { path: string; html: string };
   try {
     v = await codeJson<{ path: string; html: string }>(c.env, c.repo.key, "readme", s.packs, { commit: r.oid, path: dir, links: readmeLinks(c.repo.handle, r.ref) });
@@ -199,14 +222,21 @@ async function readme(c: V3Ctx): Promise<Response> {
   if (/application\/vnd\.github(\.v3)?\.html/.test(c.req.headers.get("accept") ?? "")) {
     return new Response(`<div id="readme" class="markdown-body">${v.html}</div>`, { headers: { "content-type": "text/html; charset=utf-8" } });
   }
-  return contents({ ...c, params: { ...c.params, path: v.path } });
+  return contentsAt(c, s, r, v.path);
 }
 
 async function gitTree(c: V3Ctx): Promise<Response> {
-  const s = await c.stub.state();
   const sha = c.params.sha;
-  const oid = HEX40.test(sha) ? sha : resolve(s, sha).oid;
   const rec = c.url.searchParams.get("recursive");
+  // A tree named by its sha is the same tree forever: answer 304 before even reading state.
+  if (HEX40.test(sha)) return cached(c, `tree ${sha} ${rec}`, () => treeAt(c, sha, rec));
+  const s = await c.stub.state();
+  const oid = resolve(s, sha).oid;
+  return cached(c, `tree ${oid} ${rec}`, () => treeAt(c, oid, rec, s));
+}
+
+async function treeAt(c: V3Ctx, oid: string, rec: string | null, state?: RepoState): Promise<Response> {
+  const s = state ?? (await c.stub.state());
   const t = await engineCall<{ sha: string; truncated: boolean; tree: { path: string; mode: string; type: string; oid: string; size: number | null }[] }>(
     c,
     s,
@@ -231,6 +261,10 @@ async function gitTree(c: V3Ctx): Promise<Response> {
 async function gitBlob(c: V3Ctx): Promise<Response> {
   const sha = c.params.sha;
   if (!HEX40.test(sha)) v3fail(404, "Not Found");
+  return cached(c, `blob ${sha}`, () => blobAt(c, sha));
+}
+
+async function blobAt(c: V3Ctx, sha: string): Promise<Response> {
   const s = await c.stub.state();
   const b = await engineCall<{ sha: string; size: number; content: string }>(c, s, "object", { oid: sha, kind: "blob" });
   if (wantsRaw(c.req)) {
@@ -276,9 +310,11 @@ async function listCommits(c: V3Ctx): Promise<Response> {
 async function oneCommit(c: V3Ctx): Promise<Response> {
   const s = await c.stub.state();
   const r = resolve(s, c.params.ref);
-  const x = await engineCall<EngineCommit & { files: EngineFile[]; stats: unknown }>(c, s, "commit", { oid: r.oid });
-  const [out] = await commitsOut(c, [x]);
-  return v3json({ ...out, stats: x.stats, files: x.files.map((f) => fileOut(c, x.oid, f)) });
+  return cached(c, `commit ${r.oid}`, async () => {
+    const x = await engineCall<EngineCommit & { files: EngineFile[]; stats: unknown }>(c, s, "commit", { oid: r.oid });
+    const [out] = await commitsOut(c, [x]);
+    return v3json({ ...out, stats: x.stats, files: x.files.map((f) => fileOut(c, x.oid, f)) });
+  });
 }
 
 async function compare(c: V3Ctx): Promise<Response> {
@@ -289,6 +325,18 @@ async function compare(c: V3Ctx): Promise<Response> {
   const base = resolve(s, strip(m![1]));
   const head = resolve(s, strip(m![3]));
   const { perPage, page } = { perPage: Math.min(Number(c.url.searchParams.get("per_page")) || 250, 250), page: Number(c.url.searchParams.get("page")) || 1 };
+  return cached(c, `compare ${base.oid} ${head.oid} ${page} ${perPage}`, () => compareAt(c, s, m!, base, head, page, perPage));
+}
+
+async function compareAt(
+  c: V3Ctx,
+  s: RepoState,
+  m: RegExpExecArray,
+  base: { ref: string; oid: string },
+  head: { ref: string; oid: string },
+  page: number,
+  perPage: number,
+): Promise<Response> {
   const v = await engineCall<{
     mergeBase: string | null;
     status: string;
