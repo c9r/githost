@@ -131,7 +131,9 @@ curl -sH "$H" "$A/actions/jobs/<job>/logs/live?after=0" | jq -r .text   # while 
 - **Report your own verdict** as a check run (`POST …/check-runs` with `name`, `head_sha`,
   then `PATCH` with a `conclusion` and an `output` summary) or a status
   (`POST …/statuses/<sha>` with `state` and `context`). Branch protection can require either by name.
-- **Secrets:** `PUT …/actions/secrets/<NAME>` with `{"value": "…"}` (needs write access).
+- **Secrets:** GitHub's protocol (what `gh secret set` does: seal the value to
+  `…/actions/secrets/public-key`, then `PUT` `encrypted_value` and `key_id`), or
+  `PUT …/actions/secrets/<NAME>` with `{"value": "…"}` (needs write access).
   Nobody can read a value back, and the runner masks it in logs.
 - Logs are bounded: poll `logs/live` with the returned `next`; don't refetch the whole log.
 
