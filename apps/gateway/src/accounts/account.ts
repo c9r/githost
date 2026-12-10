@@ -47,7 +47,8 @@ export interface OwnerView {
   login: string;
   baseRole: Role | null;
   botOwner: string | null;
-  membership: { role: "member" | "owner"; teams: string[] } | null;
+  /** teams: ids (can() matches grants by id); slugs: the same teams' slugs (CODEOWNERS' `@org/slug`). */
+  membership: { role: "member" | "owner"; teams: string[]; slugs?: string[] } | null;
 }
 
 type Row = Record<string, SqlStorageValue>;
@@ -297,11 +298,10 @@ export class Account extends DurableObject<Env> {
       const m = this.sql.exec<{ role: "member" | "owner" }>("SELECT role FROM members WHERE login_lc = ?", lc).toArray()[0];
       if (m) {
         // By team id (can() matches grants by id, not slug).
-        const teams = this.sql
-          .exec<{ tid: number }>("SELECT t.tid FROM team_members m JOIN teams t ON t.slug = m.slug WHERE m.login_lc = ? ORDER BY t.tid", lc)
-          .toArray()
-          .map((t) => String(t.tid));
-        membership = { role: m.role, teams };
+        const rows = this.sql
+          .exec<{ tid: number; slug: string }>("SELECT t.tid, t.slug FROM team_members m JOIN teams t ON t.slug = m.slug WHERE m.login_lc = ? ORDER BY t.tid", lc)
+          .toArray();
+        membership = { role: m.role, teams: rows.map((t) => String(t.tid)), slugs: rows.map((t) => t.slug) };
       }
     }
     return { type: a.type, login: a.login, baseRole: a.baseRole, botOwner: a.type === "Bot" ? a.owner : null, membership };
