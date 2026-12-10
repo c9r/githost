@@ -136,6 +136,15 @@ export const FEATURES = {
   users: true,
 } as const;
 
+/**
+ * The UI's top-level path segments (pages/<segment>). `/<login>` and `/<owner>/<repo>` share the
+ * root with them and static routes win, so none of these may be a login: each must be in the
+ * gateway's RESERVED (apps/gateway/src/accounts/names.ts), and test/routes.test.mjs checks both
+ * ways. Adding a top-level page? Add it here, and tell plat-accounts to reserve it. (`-`, for
+ * /-/ui, can't be a login anyway: logins start with a letter or digit.)
+ */
+export const TOP_LEVEL = ["-", "404", "500", "activity", "agents", "notifications", "orgs", "pulls", "r", "repos", "reviews", "search", "seen", "signin", "signout"] as const;
+
 /** A profile's tabs (people and agents): Overview, Repositories, Activity. */
 export type ProfileTabKey = "overview" | "repositories" | "activity";
 export const PROFILE_TABS: readonly { key: ProfileTabKey; label: string; icon: IconName }[] = [

@@ -1,0 +1,49 @@
+---
+import ChecksSummary from "../../../../components/ChecksSummary.astro";
+import Diff from "../../../../components/Diff.astro";
+import Oid from "../../../../components/Oid.astro";
+import Time from "../../../../components/Time.astro";
+import Who from "../../../../components/Who.astro";
+import Layout from "../../../../layouts/Layout.astro";
+import { bodyOf, commitPath, repoPath, short, subject, treePath, repoParam } from "../../../../lib/format";
+import { load } from "../../../../lib/page";
+
+const name = repoParam(Astro.params);
+const oid = Astro.params.oid!;
+const { api } = Astro.locals;
+// The commit, and its checks beside it (two calls that may fail alone: no checks shown then).
+const data = await load(Astro, () =>
+  Promise.all([api.commit(name, oid), api.ci.checkRuns(name, oid).catch(() => null), api.ci.status(name, oid).catch(() => null)]),
+);
+if (data instanceof Response) return data;
+const [c, checks, status] = data;
+const body = bodyOf(c.message);
+---
+<Layout title={`${subject(c.message)} · ${short(c.oid)}`} repo={{ name, tab: "code", code: "commits" }}>
+  <div class="stack-lg">
+    <div class="stack">
+      <h1>{subject(c.message) || "(no message)"}</h1>
+      {body && <pre class="message panel panel-pad" tabindex="0" aria-label="Commit message body">{body}</pre>}
+      <dl class="facts panel panel-pad">
+        <dt>Pushed by</dt><dd>{c.pushedBy ? <span class="row"><Who name={c.pushedBy.agent} /> <span class="muted"><Time at={c.pushedBy.at} /></span> <span class="small muted">verified by the host</span></span> : <span class="muted">not recorded (arrived with another push or a merge)</span>}</dd>
+        <dt>Author</dt><dd>{c.author.name} <span class="muted">&lt;{c.author.email}&gt;</span>, <Time at={c.author.at} /> <span class="small muted">as the commit claims</span></dd>
+        {(c.committer.name !== c.author.name || c.committer.email !== c.author.email) && <><dt>Committer</dt><dd>{c.committer.name} <span class="muted">&lt;{c.committer.email}&gt;</span></dd></>}
+        <dt>Commit</dt><dd class="mono">{c.oid}</dd>
+        <dt>{c.parents.length > 1 ? "Parents" : "Parent"}</dt><dd>{c.parents.length === 0 ? "none (root commit)" : c.parents.map((p, i) => <>{i > 0 && ", "}<Oid oid={p} href={commitPath(name, p)} /></>)}</dd>
+        <dt>Files</dt><dd><a href={treePath(name, c.oid)}>Browse the tree at this commit</a></dd>
+      </dl>
+    </div>
+    <ChecksSummary repo={name} checks={checks?.check_runs ?? []} statuses={status?.statuses ?? []} />
+    <section aria-labelledby="changes-h" class="stack">
+      <h2 id="changes-h">Changes{c.parents.length > 1 ? " against the first parent" : ""}</h2>
+      {c.files.length === 0 ? <p class="empty">No file changes.</p> : <Diff files={c.files} />}
+    </section>
+  </div>
+</Layout>
+<style>
+  /* Commit bodies are hard-wrapped by their authors; on phones keep their lines and scroll,
+     rather than re-wrapping them into ragged fragments. */
+  @media (max-width: 40rem) {
+    pre.message { white-space: pre; overflow-x: auto; }
+  }
+</style>
