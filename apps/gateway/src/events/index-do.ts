@@ -16,7 +16,7 @@ import { handleOf, isOrgEvent, type OrgEvent, type QueueBody, type RepoEvent, ty
  *   (owners are "admin"), `org_base` (the org's base role), `teams` and `team_members` by the
  *   team's never-reused id, and `team_grants` (repo, team id) from the Repo DOs' `team` events.
  *   Who reads a repository is the union `can()` takes: direct ∪ owner ∪ org owner ∪ org base role
- *   ∪ team grant via membership (∪ site admin, ∪ public for participants: `readersOf`).
+ *   ∪ a Bot's User owner ∪ team grant via membership (∪ site admin, ∪ public for participants: `readersOf`).
  * - `review_index`: open and closed reviews and pull requests (`/api/reviews`, "Needs you").
  * Every write is idempotent: events by (repo, seq), state by a per-repository version.
  */
@@ -121,6 +121,12 @@ export function legacyRole(r: string | null): "reader" | "writer" | "admin" | nu
 /** A handle's owner, lowercased: `owner/name`, or the acceptance org for a bare name. */
 const OWNER_OF = (col: string) => `CASE WHEN instr(${col}, '/') > 0 THEN lower(substr(${col}, 1, instr(${col}, '/') - 1)) ELSE 'acceptance' END`;
 const ownerOf = (handle: string) => (handle.includes("/") ? handle.slice(0, handle.indexOf("/")).toLowerCase() : "acceptance");
+/**
+ * A Bot account `bo` whose owner is a User (aliased `bu`): the User administers the Bot's
+ * repositories, as can() does. An organization owning a Bot (the acceptance agents' "acceptance")
+ * gives nobody extra reach.
+ */
+const BOT_USER = `accounts bo JOIN accounts bu ON bu.login = bo.bot_owner AND bu.type = 'User'`;
 /** Legacy role → rank (0: none). */
 const RANK = (e: string) => `CASE ${e} WHEN 'admin' THEN 3 WHEN 'writer' THEN 2 WHEN 'reader' THEN 1 ELSE 0 END`;
 /** An org's base role ("none" is none). */
@@ -128,20 +134,22 @@ const baseOf = (v: unknown) => (typeof v === "string" && v !== "none" ? legacyRo
 
 /**
  * The rank (0–3) of `login` on the repository row aliased `r` (its repo, owner), from every source
- * but site admin and public: direct, owner, org owner, org base role, team grants via membership.
+ * but site admin and public: direct, owner, a Bot owner's User, org owner, org base role, team grants
+ * via membership.
  * `login` and `lc` are SQL expressions (the login as given, and lowercased); `n` placeholders
  * each, in the order of `rankArgs`.
  */
 function rankSql(login: string, lc: string, r = "r"): string {
   const direct = `(SELECT ${RANK("a.role")} FROM access a WHERE a.repo = ${r}.repo AND a.login = ${login})`;
   const owner = `(CASE WHEN ${r}.owner = ${lc} THEN 3 ELSE 0 END)`;
+  const bot = `(SELECT 3 FROM ${BOT_USER} WHERE bo.login = ${r}.owner AND bo.bot_owner = ${lc})`;
   const org = `(SELECT CASE m.role WHEN 'admin' THEN 3 ELSE COALESCE((SELECT ${RANK("b.base")} FROM org_base b WHERE b.org = m.org), 0) END
      FROM org_members m WHERE m.org = ${r}.owner AND m.login = ${lc} AND m.role IS NOT NULL)`;
   const team = `(SELECT MAX(${RANK("g.role")}) FROM team_grants g JOIN team_members tm ON tm.org = g.org AND tm.tid = g.tid
      WHERE g.repo = ${r}.repo AND g.role IS NOT NULL AND tm.login = ${lc} AND tm.present = 1)`;
-  return `MAX(COALESCE(${direct}, 0), ${owner}, COALESCE(${org}, 0), COALESCE(${team}, 0))`;
+  return `MAX(COALESCE(${direct}, 0), ${owner}, COALESCE(${bot}, 0), COALESCE(${org}, 0), COALESCE(${team}, 0))`;
 }
-const rankArgs = (name: string) => [name, name.toLowerCase(), name.toLowerCase(), name.toLowerCase()];
+const rankArgs = (name: string) => [name, ...Array(4).fill(name.toLowerCase())];
 
 const kindOf = (ev: RepoEvent) => ev.actor.kind ?? (ev.actor.type === "Bot" ? "agent" : "human");
 
@@ -227,6 +235,10 @@ export class Index extends DurableObject<Env> {
     // Added later (plat-api): the repository's Registry id, from the envelopes, for /api/v3 lists.
     if (!this.sql.exec("SELECT 1 FROM pragma_table_info('repos') WHERE name = 'id'").toArray().length)
       this.sql.exec("ALTER TABLE repos ADD COLUMN id INTEGER");
+    // Added after the first index: a Bot's owner (lowercased), from its account `created` event.
+    if (!this.sql.exec("SELECT 1 FROM pragma_table_info('accounts') WHERE name = 'bot_owner'").toArray().length)
+      this.sql.exec("ALTER TABLE accounts ADD COLUMN bot_owner TEXT");
+    this.sql.exec("CREATE INDEX IF NOT EXISTS accounts_bot_owner ON accounts(bot_owner) WHERE bot_owner IS NOT NULL");
   }
 
   // ---- writes: the `index` consumer, one call per batch ----
@@ -256,12 +268,13 @@ export class Index extends DurableObject<Env> {
     const seq = ev.seq;
     const lc = (v: unknown) => (typeof v === "string" ? v.toLowerCase() : null);
     if (ev.type === "account") {
-      const a = (p.account ?? {}) as { id?: number; login?: string; type?: string };
+      const a = (p.account ?? {}) as { id?: number; login?: string; type?: string; owner?: string | null };
       const login = lc(a.login) ?? org;
       this.sql.exec(
-        `INSERT INTO accounts (login, id, type, site_admin, seq) VALUES (?, ?, ?, ?, ?)
-         ON CONFLICT (login) DO UPDATE SET id = excluded.id, type = excluded.type, site_admin = excluded.site_admin, seq = excluded.seq WHERE excluded.seq > accounts.seq`,
-        login, a.id ?? null, a.type ?? null, p.site_admin ? 1 : 0, seq,
+        `INSERT INTO accounts (login, id, type, site_admin, bot_owner, seq) VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT (login) DO UPDATE SET id = excluded.id, type = excluded.type, site_admin = excluded.site_admin,
+           bot_owner = COALESCE(excluded.bot_owner, accounts.bot_owner), seq = excluded.seq WHERE excluded.seq > accounts.seq`,
+        login, a.id ?? null, a.type ?? null, p.site_admin ? 1 : 0, a.type === "Bot" ? lc(a.owner) : null, seq,
       );
       // An organization starts with the base role it was made with (the Account DO's default: read).
       if (a.type === "Organization") this.setBase(login, "default_repository_permission" in p ? baseOf(p.default_repository_permission) : "reader", seq);
@@ -460,13 +473,14 @@ export class Index extends DurableObject<Env> {
     // Set-based, one subquery per source (each indexed), as can() takes them.
     const reach = `(${col} IN (SELECT repo FROM access WHERE login = ? AND role IS NOT NULL)
       OR ${col} IN (SELECT repo FROM repos WHERE owner = ?)
+      OR ${col} IN (SELECT r.repo FROM ${BOT_USER} JOIN repos r ON r.owner = bo.login WHERE bo.type = 'Bot' AND bo.bot_owner = ?)
       OR ${col} IN (SELECT r.repo FROM org_members m JOIN repos r ON r.owner = m.org WHERE m.login = ? AND m.role IS NOT NULL
                      AND (m.role = 'admin' OR EXISTS (SELECT 1 FROM org_base b WHERE b.org = m.org AND b.base IS NOT NULL)))
       OR ${col} IN (SELECT g.repo FROM team_members tm JOIN team_grants g ON g.org = tm.org AND g.tid = tm.tid
                      WHERE tm.login = ? AND tm.present = 1 AND g.role IS NOT NULL))`;
     return {
       sql: withPublic ? `(${reach} OR ${col} IN (SELECT repo FROM repos WHERE visibility = 'public'))` : reach,
-      args: [p.name, lc, lc, lc],
+      args: [p.name, lc, lc, lc, lc],
     };
   }
 
