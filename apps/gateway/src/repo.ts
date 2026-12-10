@@ -10,6 +10,7 @@ import { migrateCollab } from "./issues/schema";
 import * as issues from "./issues/store";
 import { type Result, StoreError } from "./issues/store";
 import * as pulls from "./pulls/store";
+import { type Blocker, type Gate, gate, type Methods, type Who } from "./pulls/gate";
 import { MAX_RULES, PROTECTION_SCHEMA, listRules, pruneRules, putRule, type Rule, type StoredRule } from "./pulls/protection";
 import {
   ACCESS_SCHEMA,
@@ -985,6 +986,17 @@ export class Repo extends DurableObject<Env> {
     return { verdict: v, review: this.review(id)! };
   }
 
+  /**
+   * The base's protection rule evaluated for pull request `n` and caller `who` (pulls/gate.ts):
+   * blockers with hints, approvals, mergeable_state. No subrequests.
+   */
+  gate(n: number, who: Who, methods: Methods | null = null): Gate | null {
+    const t = this.sql.exec<{ target: string }>("SELECT target FROM reviews WHERE id = ?", n).toArray()[0];
+    if (!t) return null;
+    const tip = this.cur(t.target);
+    return gate(this.sql, n, who, tip === ZERO_ID ? null : tip, methods);
+  }
+
   /** Did `name` approve the review's current revision (as its latest verdict on it)? */
   approvedBy(id: number, name: string): boolean {
     return pulls.approvedBy(this.sql, id, name);
@@ -998,8 +1010,8 @@ export class Repo extends DurableObject<Env> {
   async merge(
     a: Actor,
     id: number,
-    m: { head: string; old: string; merged: string; method: pulls.MergeMethod; requireApproval?: boolean },
-  ): Promise<{ error: "stale" | "not approved" | "changed" | null; review: ReviewRow | null }> {
+    m: { head: string; old: string; merged: string; method: pulls.MergeMethod; requireApproval?: boolean; who?: Who; methods?: Methods | null },
+  ): Promise<{ error: "stale" | "not approved" | "changed" | "blocked" | null; review: ReviewRow | null; blockers?: Blocker[] }> {
     const out = await this.tx((db, now) => pulls.mergePull(db, a, id, { ...m, requireApproval: m.requireApproval ?? true }, now));
     if ("error" in out) return { error: "not approved", review: this.review(id) };
     return out.ok;

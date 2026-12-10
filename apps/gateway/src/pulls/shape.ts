@@ -13,12 +13,15 @@ function repoJson(c: C) {
 }
 
 type MethodState = { state: string; conflicts: string[]; conflictCommit?: string | null };
+import type { Blocker } from "./gate";
 
 export interface Live {
   mergeable: boolean | null;
   rebaseable: boolean | null;
-  mergeableState: "clean" | "dirty" | "blocked" | "unknown" | "draft";
+  mergeableState: "clean" | "dirty" | "blocked" | "behind" | "unstable" | "unknown" | "draft";
   conflicts: string[] | null;
+  /** What stands between the pull request and its merge, for this caller (pulls/gate.ts). */
+  blockers?: Blocker[];
   /** Per merge method, from the engine's dry run: {merge, squash, rebase}. */
   mergeability: { merge: MethodState; squash: MethodState; rebase: MethodState } | null;
   commits: number | null;
@@ -88,6 +91,7 @@ export function pullJson(c: C, d: PullData, live: Live = stored(d), reviewers: {
     mergeable: merged ? null : live.mergeable,
     rebaseable: merged ? null : live.rebaseable,
     mergeable_state: merged ? "unknown" : live.mergeableState,
+    ...(live.blockers && !merged ? { merge_blockers: live.blockers } : {}),
     merged_by: merged ? user(c, p.mergedBy, null) : null,
     comments: i.comments,
     review_comments: d.reviewComments,

@@ -527,8 +527,11 @@ async function merge(req: Request, c: Ctx, id: number): Promise<Response> {
     merged = out.oid!;
     method = out.method as MergeMethod;
   }
-  const res = await c.stub.merge(actor(c), id, { head: rv.head, old: tip ?? "0".repeat(40), merged, method });
+  // The base's protection rule (pulls/gate.ts) applies here too, inside the merge transaction.
+  const who = { name: c.p.name, admin: c.p.admin || c.auth.can("members:admin").ok };
+  const res = await c.stub.merge(actor(c), id, { head: rv.head, old: tip ?? "0".repeat(40), merged, method, who });
   if (res.error === "stale") fail(409, "stale");
+  if (res.error === "blocked") fail(405, `protected branch: ${res.blockers?.[0]?.reason}: ${res.blockers?.[0]?.hint}`, { merge_blockers: res.blockers });
   if (res.error) fail(409, "review changed; approve the current revision");
   return json({ mergedOid: merged, method: method === "up-to-date" ? "fast-forward" : method, review: reviewOut(res.review!) });
 }

@@ -101,4 +101,125 @@ export async function protection(t, c) {
     eq((await call("DELETE", api(`/branches/${enc("feature/*")}/protection`))).status, 204, "delete");
     eq(fulls((await ok("GET", api(""))).protected), ["refs/heads/main"], "protected after delete");
   });
+
+  // ---- increment 2: one evaluator for merge, GET pull, mergeable_state and merge_blockers ----
+  const { mk } = t;
+  const pat = await mk("cpat");
+  await ok("PUT", api(`/grants/${pat.name}`), { body: { role: "writer" } });
+  const repo = await ok("GET", api(""));
+  const V3 = `/api/v3/repos/${repo.full_name}`;
+  const status = (who, sha, context, state) => ok("POST", `${V3}/statuses/${sha}`, { auth: bearer(who), body: { context, state } });
+  const pull = async (n, who) => {
+    const r = await call("GET", api(`/pulls/${n}`), { auth: bearer(who) });
+    eq(r.status, 200, `GET pull ${r.text}`);
+    budget(r, "GET pull (gate)");
+    return r.json;
+  };
+  const reasons = (p) => (p.merge_blockers ?? []).map((b) => b.reason);
+  const branchPr = async (name, file, who = alice) => {
+    await git(work, "fetch", "-q", remote(R, who), "main");
+    await git(work, "checkout", "-q", "-B", name, "FETCH_HEAD");
+    writeFileSync(join(work, file), `${name}\n`);
+    await git(work, "add", ".");
+    await git(work, "commit", "-qm", `add ${file}`);
+    await git(work, "push", "-q", remote(R, who), name);
+    return ok("POST", api("/pulls"), { auth: bearer(who), body: { title: `Add ${file}`, head: name, base: "main" } });
+  };
+  const rule = (o = {}) =>
+    ok("PUT", api("/branches/main/protection"), {
+      body: {
+        required_pull_request_reviews: { required_approving_review_count: 2, dismiss_stale_reviews: false, require_merger_approval: true, ...o.reviews },
+        required_status_checks: { strict: true, contexts: ["gate/ci"] },
+        enforce_admins: true,
+        restrictions: null,
+        ...o.top,
+      },
+    });
+
+  let g2;
+  await check("protection: the evaluator lists blockers with hints; mergeable_state blocked until approvals and required checks pass", async () => {
+    await rule();
+    g2 = await branchPr("g2", "g2.txt");
+    let p = await pull(g2.number, walt);
+    eq([p.mergeable_state, reasons(p)], ["blocked", ["approval required", "checks pending", "approval required"]], `blockers ${JSON.stringify(p.merge_blockers)}`);
+    expect(p.merge_blockers[0].hint.includes("2 more approving reviews"), `hint ${p.merge_blockers[0].hint}`);
+    eq(p.merge_blockers.map((b) => b.scope), ["pull", "pull", "you"], "scopes");
+    const m = await call("PUT", api(`/pulls/${g2.number}/merge`), { auth: bearer(walt), body: {} });
+    eq([m.status, m.json?.merge_blockers?.length], [405, 3], `merge refused ${m.text}`);
+    await ok("POST", api(`/pulls/${g2.number}/reviews`), { auth: bearer(walt), body: { event: "APPROVE" } });
+    await ok("POST", api(`/pulls/${g2.number}/reviews`), { auth: bearer(pat), body: { event: "APPROVE" } });
+    await status(walt, g2.head.sha, "gate/ci", "failure");
+    p = await pull(g2.number, walt);
+    eq([p.mergeable_state, reasons(p)], ["blocked", ["checks failing"]], "failing check");
+    await status(walt, g2.head.sha, "gate/ci", "success");
+    p = await pull(g2.number, walt);
+    eq([p.mergeable_state, reasons(p)], ["clean", []], "approved, checks green");
+    // The author is blocked personally (merger approval), not the pull request.
+    p = await pull(g2.number, alice);
+    eq([p.mergeable_state, reasons(p), p.merge_blockers[0]?.scope], ["clean", ["author"], "you"], "author's view");
+  });
+
+  await check("protection: dismiss_stale_reviews false keeps approvals across pushes; failing non-required checks are unstable", async () => {
+    writeFileSync(join(work, "g2.txt"), "g2 v2\n");
+    await git(work, "checkout", "-q", "g2");
+    await git(work, "commit", "-qam", "v2");
+    await git(work, "push", "-q", remote(R, alice), "g2");
+    const head = await git(work, "rev-parse", "HEAD");
+    let p = await pull(g2.number, walt);
+    eq([p.head.sha, reasons(p)], [head, ["checks pending"]], "approvals kept, checks pending on the new head");
+    await status(walt, head, "gate/ci", "success");
+    await status(walt, head, "lint", "failure");
+    p = await pull(g2.number, walt);
+    eq([p.mergeable_state, reasons(p)], ["unstable", []], "unstable");
+  });
+
+  await check("protection: strict required checks: behind the base blocks the merge until the head contains it", async () => {
+    // Land g3 first (two approvals, green check), so main moves past g2's base.
+    const g3 = await branchPr("g3", "g3.txt");
+    await ok("POST", api(`/pulls/${g3.number}/reviews`), { auth: bearer(walt), body: { event: "APPROVE" } });
+    await ok("POST", api(`/pulls/${g3.number}/reviews`), { auth: bearer(pat), body: { event: "APPROVE" } });
+    await status(walt, g3.head.sha, "gate/ci", "success");
+    const r = await call("PUT", api(`/pulls/${g3.number}/merge`), { auth: bearer(walt), body: {} });
+    eq(r.status, 200, `merge g3 ${r.text}`);
+    budget(r, "merge (gate)");
+    const p = await pull(g2.number, walt);
+    eq([p.mergeable_state, reasons(p)], ["behind", ["behind"]], `behind ${JSON.stringify(p.merge_blockers)}`);
+    const m = await call("PUT", api(`/pulls/${g2.number}/merge`), { auth: bearer(walt), body: {} });
+    eq([m.status, m.json?.merge_blockers?.[0]?.rule], [405, "strict"], `merge behind ${m.text}`);
+  });
+
+  await check("protection: require_last_push_approval: the pusher's approval doesn't count", async () => {
+    await rule({ reviews: { require_last_push_approval: true } });
+    // pat brings g2 up to date with main (and so pushed its head).
+    await git(work, "checkout", "-q", "g2");
+    await git(work, "fetch", "-q", remote(R, pat), "main");
+    await git(work, "merge", "-q", "--no-edit", "FETCH_HEAD");
+    await git(work, "push", "-q", remote(R, pat), "g2");
+    const head = await git(work, "rev-parse", "HEAD");
+    await status(walt, head, "gate/ci", "success");
+    let p = await pull(g2.number, walt);
+    eq(reasons(p), ["approval required"], `pat pushed ${JSON.stringify(p.merge_blockers)}`);
+    expect(p.merge_blockers[0].hint.includes(`other than ${pat.name}`) && p.merge_blockers[0].hint.includes("1 more"), `hint ${p.merge_blockers[0].hint}`);
+    await rule({ reviews: { require_last_push_approval: true, required_approving_review_count: 1 } });
+    p = await pull(g2.number, walt);
+    eq([p.mergeable_state, reasons(p)], ["clean", []], "one approval (walt's) suffices");
+    const m = await call("PUT", api(`/pulls/${g2.number}/merge`), { auth: bearer(walt), body: {} });
+    eq(m.status, 200, `merge g2 ${m.text}`);
+  });
+
+  await check("protection: bypass_pull_request_allowances lets a listed writer merge without approvals; others stay blocked", async () => {
+    await ok("PUT", api("/branches/main/protection"), {
+      body: { required_pull_request_reviews: { required_approving_review_count: 1, require_merger_approval: true, bypass_pull_request_allowances: { users: [walt.name] } }, required_status_checks: null, enforce_admins: true, restrictions: null },
+    });
+    const g4 = await branchPr("g4", "g4.txt");
+    eq(reasons(await pull(g4.number, pat)), ["approval required", "approval required"], "pat is blocked");
+    eq(reasons(await pull(g4.number, walt)), [], "walt bypasses");
+    eq((await call("PUT", api(`/pulls/${g4.number}/merge`), { auth: bearer(pat), body: {} })).status, 405, "pat merges");
+    const m = await call("PUT", api(`/pulls/${g4.number}/merge`), { auth: bearer(walt), body: { merge_method: "squash" } });
+    eq(m.status, 200, `walt merges ${m.text}`);
+    // Back to the migrated rule, as collab.mjs set main up.
+    await ok("DELETE", api("/branches/main/protection"));
+    await ok("PUT", api("/protected"), { body: { patterns: ["main"] } });
+    eq((await ok("GET", api("/branches/main/protection"))).migrated, true, "migrated again");
+  });
 }

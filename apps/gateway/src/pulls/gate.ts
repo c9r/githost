@@ -1,0 +1,199 @@
+// The branch protection evaluator (projects/collab branch-protection.md, increment 2): what stands
+// between a pull request and its merge, as an ordered list of blockers with a hint each. It runs
+// inside the Repo DO on rows it already holds (the rule, verdicts, revisions, CI checks, the
+// last mergeability check), so it costs no subrequests. GET /pulls/:n shows it (merge_blockers,
+// mergeable_state, viewer.can_merge), and the merge runs it again inside its transaction.
+import { requiredChecksState } from "../ci/store";
+import { readMeta } from "../repo/access";
+import { ZERO_ID } from "../wire";
+import { effectiveRule, listRules, type Rule, type StoredRule } from "./protection";
+
+export type Blocker = {
+  /** The setting that blocks: draft, conflict, required_pull_request_reviews, required_status_checks, strict, require_merger_approval. */
+  rule: string;
+  /** Short: what the viewer's `reasons` show. */
+  reason: string;
+  /** What to do about it. */
+  hint: string;
+  /** pull: blocks everyone (it decides mergeable_state); you: only this caller. */
+  scope: "pull" | "you";
+};
+
+export type MethodState = { state: "up-to-date" | "fast-forward" | "clean" | "conflict"; conflicts: string[] };
+export type Methods = { merge: MethodState; squash: MethodState; rebase: MethodState };
+
+export interface Gate {
+  /** The pattern whose rule applies to the base, or null if unprotected. */
+  pattern: string | null;
+  /** Logins whose approvals count toward the rule. */
+  approvals: string[];
+  required: number;
+  /** Does the rule require the head to contain the base tip? */
+  strict: boolean;
+  /** Is mergeability known for this head and base tip? (Else conflict/behind aren't claimed.) */
+  checked: boolean;
+  /** Blockers this caller may skip (bypass list, or an admin when admins aren't enforced). */
+  bypassed: Blocker[];
+  blockers: Blocker[];
+  /** Non-required checks failing at the head (GitHub's `unstable`). */
+  failing: string[];
+  mergeableState: "draft" | "dirty" | "blocked" | "behind" | "unstable" | "clean" | "unknown";
+}
+
+export interface Who {
+  name: string | null;
+  /** Repository admin (or site admin). */
+  admin: boolean;
+}
+
+const short = (s: string) => s.slice(0, 7);
+const branch = (r: string) => r.replace(/^refs\/heads\//, "");
+
+/** The rule for `ref`, from the DO's own tables. */
+export function ruleFor(sql: SqlStorage, ref: string): StoredRule | null {
+  return effectiveRule(listRules(sql, readMeta(sql)?.protected ?? []), ref);
+}
+
+/**
+ * Evaluate pull request `n` against its base's rule for `who`. `tip`: the base's current tip;
+ * `methods`: mergeability just computed for (head, tip), else the stored check is used if it is
+ * for this head and tip.
+ */
+export function gate(sql: SqlStorage, n: number, who: Who, tip: string | null, methods: Methods | null = null): Gate | null {
+  const r = sql
+    .exec<{ author: string; state: string; head: string; target: string; revision: number; draft: number; checked: string | null }>(
+      "SELECT author, state, head, target, revision, draft, checked FROM reviews WHERE id = ?",
+      n,
+    )
+    .toArray()[0];
+  if (!r) return null;
+  const s = ruleFor(sql, r.target);
+  const rule: Rule | null = s?.rule ?? null;
+  const blockers: Blocker[] = [];
+  const add = (b: Blocker) => blockers.push(b);
+
+  if (!methods && r.checked) {
+    const c = JSON.parse(r.checked) as { head: string; tip: string; methods?: Methods; mergeable?: string };
+    if (c.head === r.head && c.tip === (tip ?? ZERO_ID) && c.methods) methods = c.methods;
+  }
+  const checked = methods !== null || !tip;
+
+  if (r.draft) add({ rule: "draft", reason: "draft", hint: "mark it ready for review first", scope: "pull" });
+  if (methods?.merge.state === "conflict")
+    add({ rule: "conflict", reason: "conflict", hint: `the author rebases onto ${branch(r.target)} and pushes a new revision (conflicts: ${methods.merge.conflicts.slice(0, 5).join(", ")})`, scope: "pull" });
+
+  // Approvals that count: each reviewer's latest approve/reject verdict, not dismissed; on the
+  // current revision unless stale approvals are kept; never the author's.
+  let approvals: string[] = [];
+  let required = 0;
+  if (rule?.reviews) {
+    const rv = rule.reviews;
+    required = rv.count;
+    const pusher = rv.lastPush
+      ? (sql.exec<{ by: string }>("SELECT by FROM revisions WHERE review = ? AND revision = ?", n, r.revision).toArray()[0]?.by ?? r.author)
+      : null;
+    const latest = sql
+      .exec<{ by: string; state: string; revision: number }>(
+        `SELECT v.by, v.state, v.revision FROM verdicts v
+         WHERE v.review = ? AND v.verdict IN ('approve', 'reject')
+           AND v.id = (SELECT MAX(id) FROM verdicts w WHERE w.review = v.review AND w.by = v.by AND w.verdict IN ('approve', 'reject'))
+         LIMIT 100`,
+        n,
+      )
+      .toArray();
+    approvals = latest
+      .filter((v) => v.state === "APPROVED" && v.by !== r.author && (!rv.dismissStale || v.revision === r.revision) && (!pusher || v.by !== pusher))
+      .map((v) => v.by)
+      .sort();
+    const changes = latest.filter((v) => v.state === "CHANGES_REQUESTED").map((v) => v.by);
+    if (changes.length)
+      add({
+        rule: "required_pull_request_reviews",
+        reason: "changes requested",
+        hint: `${changes.join(", ")} requested changes: push a fix and ask them to review again (or a maintainer dismisses the review)`,
+        scope: "pull",
+      });
+    if (approvals.length < required) {
+      const more = required - approvals.length;
+      add({
+        rule: "required_pull_request_reviews",
+        reason: "approval required",
+        hint: `${branch(r.target)} is protected: it needs ${more} more approving review${more === 1 ? "" : "s"} of head ${short(r.head)} from someone with write access${pusher ? ` other than ${pusher}, who pushed it` : ""}`,
+        scope: "pull",
+      });
+    }
+  }
+
+  if (rule?.checks?.contexts.length) {
+    const c = requiredChecksState(sql, r.head, rule.checks.contexts);
+    if (c.failing.length)
+      add({ rule: "required_status_checks", reason: "checks failing", hint: `required checks failed at ${short(r.head)}: ${c.failing.join(", ")}; fix and push`, scope: "pull" });
+    else if (c.state === "pending") {
+      const waiting = c.missing.length ? c.missing : rule.checks.contexts;
+      add({ rule: "required_status_checks", reason: "checks pending", hint: `waiting for required checks at ${short(r.head)}: ${waiting.join(", ")}`, scope: "pull" });
+    }
+  }
+  // Strict: the head must contain the base's tip (its merge would be a fast-forward).
+  const behind = !!tip && !!methods && methods.merge.state !== "fast-forward" && methods.merge.state !== "up-to-date";
+  if (rule?.checks?.strict && behind)
+    add({ rule: "strict", reason: "behind", hint: `the head is behind ${branch(r.target)}: merge or rebase ${branch(r.target)} into it and push, so checks run on what will land`, scope: "pull" });
+
+  // This caller: whoever merges must have approved (githost's rule), so never the author.
+  if (rule?.reviews?.mergerApproval && who.name && !approvals.includes(who.name))
+    add(
+      who.name === r.author
+        ? { rule: "require_merger_approval", reason: "author", hint: "on a protected branch an approver merges, never the author", scope: "you" }
+        : { rule: "require_merger_approval", reason: "approval required", hint: "approve the current head yourself, then merge", scope: "you" },
+    );
+
+  // Bypass: listed actors skip the review requirements; admins skip everything unless enforced.
+  const adminSkips = who.admin && rule !== null && !rule.enforceAdmins;
+  const listed = !!who.name && !!rule?.bypass.includes(who.name);
+  const skippable = (b: Blocker) =>
+    b.rule !== "draft" && b.rule !== "conflict" && (adminSkips || (listed && (b.rule === "required_pull_request_reviews" || b.rule === "require_merger_approval")));
+  const bypassed = blockers.filter(skippable);
+
+  // GitHub's unstable: checks that aren't required are failing at the head.
+  const required_ = new Set(rule?.checks?.contexts ?? []);
+  const failing = failingChecks(sql, r.head).filter((x) => !required_.has(x));
+
+  const pull = blockers.filter((b) => b.scope === "pull");
+  const mergeableState: Gate["mergeableState"] = r.draft
+    ? "draft"
+    : pull.some((b) => b.rule === "conflict")
+      ? "dirty"
+      : pull.some((b) => b.rule !== "strict")
+        ? "blocked"
+        : pull.length
+          ? "behind"
+          : !checked
+            ? "unknown"
+            : failing.length
+              ? "unstable"
+              : "clean";
+  return {
+    pattern: s?.pattern ?? null,
+    approvals,
+    required,
+    strict: !!rule?.checks?.strict,
+    checked,
+    bypassed,
+    blockers: blockers.filter((b) => !skippable(b)),
+    failing,
+    mergeableState,
+  };
+}
+
+/** Contexts with a failed latest check run or status at `sha` (bounded). */
+function failingChecks(sql: SqlStorage, sha: string): string[] {
+  let names: string[];
+  try {
+    names = sql
+      .exec<{ name: string }>("SELECT DISTINCT name FROM ci_checks WHERE head_sha = ? UNION SELECT DISTINCT context FROM ci_statuses WHERE sha = ? LIMIT 50", sha, sha)
+      .toArray()
+      .map((x) => x.name);
+  } catch {
+    return []; // no CI tables yet
+  }
+  return names.length ? requiredChecksState(sql, sha, names).failing : [];
+}
