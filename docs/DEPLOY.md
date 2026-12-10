@@ -114,6 +114,7 @@ Run from the repository root, on a machine with Docker and the owner's Cloudflar
 3. `npx wrangler r2 bucket create githost-packs`
 4. `npx wrangler r2 bucket lifecycle add githost-packs expire-fetch-tmp tmp/ --expire-days 1`, which expires temporary fetch packs a failed response left behind.
    And `npx wrangler r2 bucket lifecycle add githost-packs expire-ci-live ci/live/ --expire-days 7`: live CI log parts, which nothing deletes by request (whole logs stay).
+   Keep the bucket's default rule that aborts incomplete multipart uploads after 7 days (`npx wrangler r2 bucket lifecycle list githost-packs` shows it). Artifacts and caches upload in parts, and an upload a killed runner never finished is cleaned up only by that rule (`docs/CI.md`, *Caches*). `lifecycle add` keeps it. `lifecycle set` replaces every rule, so a file given to it must include an abort-multipart rule.
 5. Fill in the route and `PUBLIC_ORIGIN` placeholders in `apps/gateway/wrangler.production.jsonc`.
 6. `npx wrangler secret put INTERNAL_SECRET -c wrangler.production.jsonc` (for example, the output of `openssl rand -hex 32`), and `ACCEPTANCE_TOKEN` likewise, if wanted. `JOB_TOKEN_KEYS` as above, e.g. from `node -e 'console.log(JSON.stringify([{kid:"k1",key:require("crypto").randomBytes(32).toString("base64")}]))'`.
 7. `cd ../web && npx wrangler deploy -c dist/server/wrangler.json`

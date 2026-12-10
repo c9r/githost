@@ -209,6 +209,12 @@ sets less). Saving reserves its size first: the least recently used entries are 
 room, or the save is refused if it can't fit. Entries are listed and deleted through the API
 (`docs/API.md`, *Caches*).
 
+**Unfinished uploads.** An entry is written as an R2 multipart upload. One the runner never
+completes or aborts (a runner killed mid-save) stops holding cache space after 6 hours. Its
+uploaded parts are removed by R2 itself: every bucket starts with a lifecycle rule that aborts
+incomplete multipart uploads 7 days after they start. githost relies on that rule and has no
+sweep of its own, so keep it on the production bucket (`docs/DEPLOY.md`).
+
 ### Expressions
 
 `${{ }}` anywhere a string is allowed; an `if:` may omit them. A value that is exactly one
@@ -273,9 +279,17 @@ Each job gets a token of its own, as on GitHub: `${{ secrets.GITHUB_TOKEN }}` an
   writing more than 1 MiB has its summary dropped with a warning, as on GitHub). The job's
   JSON gives `summary_url` (`docs/API.md`).
 - Workflow commands on stdout or stderr: `::add-mask::`, `::group::` / `::endgroup::`,
-  `::error`, `::warning`, `::notice`, `::debug` (with `file`, `line`, `title`),
-  `::stop-commands::`, and the deprecated `::set-output`. `::set-env` and `::add-path` are
-  refused, as on GitHub.
+  `::error`, `::warning`, `::notice`, `::debug` (with `file`, `line`, `endLine`, `col`,
+  `endColumn`, `title`), `::stop-commands::`, and the deprecated `::set-output`. `::set-env` and
+  `::add-path` are refused, as on GitHub.
+- **Annotations.** Each `::error`, `::warning` and `::notice` is also an annotation on the job's
+  check run (levels `failure`, `warning`, `notice`), as on GitHub. The message, title and file
+  are masked like every log byte. A `file` under `$GITHUB_WORKSPACE` is made relative to it, and
+  one without a `file` is on `.github` line 1. Columns are kept only on a single line. A message
+  is cut at 4 KiB. The runner sends them with the job's status, at most 50 at a time.
+  A job keeps at most 1000; the rest are counted in `output.annotations_count`, not stored.
+  They show through the checks API (`docs/API.md`) and on the pull request's Files tab, under
+  their line where the diff has it.
 - Environment: `CI`, `GITHUB_ACTIONS`, the `GITHUB_*` variables GitHub sets (including
   `GITHUB_EVENT_PATH`), `RUNNER_OS`, `RUNNER_ARCH`, `RUNNER_NAME`, `RUNNER_TEMP`,
   `RUNNER_TOOL_CACHE`, and `HOME` and `TMPDIR` inside the job's own directory. Nothing else
