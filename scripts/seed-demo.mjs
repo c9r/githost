@@ -1,6 +1,11 @@
 // `pnpm demo:seed <workdir>`: seed a running githost (BASE, ACCEPTANCE_TOKEN) with realistic data for UI review and screenshots:
 // agents with long names and a lot of activity, a revoked agent, a human admin and a human reader, three repos (one empty),
 // reviews in every state (open with comments, approved waiting to merge, rejected, conflicting, merged). Writes <workdir>/seed.json.
+//
+// Times: the story runs over the past week, in order, from a week ago to a few minutes ago. Commit dates say so directly;
+// what the host records (events, ref updates, reviews, comments) follows PUT /api/dev/clock, which exists only when the
+// host was served with GITHOST_DEV_CLOCK=1 (scripts/ui-shots.mjs does; apps/gateway/src/devclock.ts). Without it the
+// seed still works, and those times all read "just now".
 import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -18,45 +23,65 @@ function commit(dir, who, msg, files, date) {
   write(dir, files); git(dir, "add", "-A");
   execFileSync("git", ["commit", "-qm", msg], { cwd: dir, env: { ...env, GIT_AUTHOR_NAME: who.name, GIT_AUTHOR_EMAIL: `${who.name}@agents.example`, GIT_COMMITTER_NAME: who.name, GIT_COMMITTER_EMAIL: `${who.name}@agents.example`, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date } });
 }
+const T0 = Date.now(), H = 60, D = 24 * H;
+/** `m` minutes before the seed started, as ISO. */
+const ago = (m) => new Date(T0 - m * 60_000).toISOString();
+let clockOk = true;
+/** Make the host's clock read `m` minutes ago (it advances in real time from there); null: the real clock. */
+async function clock(m) {
+  if (!clockOk) return;
+  const r = await fetch(BASE + "/api/dev/clock", { method: "PUT", headers: { authorization: `Bearer ${ADMIN}`, "content-type": "application/json" }, body: JSON.stringify({ at: m === null ? null : ago(m) }) });
+  if (!r.ok) { clockOk = false; console.error(`seed: no dev clock (${r.status}); host times will read "just now". Serve with GITHOST_DEV_CLOCK=1.`); }
+}
+await clock(7 * D + 2 * H);
 const mk = async (name, kind = "agent", admin) => api("POST", "/api/principals", { name, kind, admin });
 const planner = await mk("planner"), builder = await mk("builder-7"), docs = await mk("docs-writer"); await mk("auditor");
 const human = await mk("rhea", "human", true);
 await api("POST", "/api/repos", { name: "atlas", writers: ["planner", "builder-7", "docs-writer"], readers: ["auditor"] });
 await api("POST", "/api/repos", { name: "ledger", writers: [{ name: "builder-7", refs: ["refs/heads/agents/builder-7/**", "refs/for/**"] }], readers: ["auditor", "planner"] });
 const A = join(WORK, "atlas"); git(WORK, "clone", "-q", url("atlas", planner), A); git(A, "checkout", "-q", "-b", "main");
-const day = (d, h = 10) => `2026-12-0${d}T${String(h).padStart(2, "0")}:00:00Z`;
-commit(A, planner, "Scaffold the atlas service", { "README.md": "# atlas\n\nGeocoding service used by the routing agents.\n\n## Running\n\n```sh\npnpm dev\n```\n", "package.json": JSON.stringify({ name: "atlas", version: "0.1.0", type: "module", scripts: { dev: "wrangler dev", test: "vitest" } }, null, 2) + "\n", "src/index.ts": "export default {\n  async fetch(req: Request): Promise<Response> {\n    return new Response(\"atlas\");\n  },\n};\n" }, day(1));
-commit(A, builder, "Add forward geocoding endpoint", { "src/geocode.ts": "export interface Place { name: string; lat: number; lon: number }\n\nexport async function forward(q: string, index: Map<string, Place>): Promise<Place | null> {\n  return index.get(q.trim().toLowerCase()) ?? null;\n}\n", "src/index.ts": "import { forward } from \"./geocode\";\n\nexport default {\n  async fetch(req: Request): Promise<Response> {\n    const q = new URL(req.url).searchParams.get(\"q\") ?? \"\";\n    const place = await forward(q, new Map());\n    return Response.json(place ?? { error: \"not found\" }, { status: place ? 200 : 404 });\n  },\n};\n" }, day(2));
-commit(A, builder, "Cache lookups for 10 minutes", { "src/cache.ts": "export const TTL_SECONDS = 600;\n" }, day(3));
-commit(A, docs, "Document the query API", { "docs/api.md": "# Query API\n\n`GET /?q=<place>` returns `{name, lat, lon}` or 404.\n" }, day(4));
+commit(A, planner, "Scaffold the atlas service", { "README.md": "# atlas\n\nGeocoding service used by the routing agents.\n\n## Running\n\n```sh\npnpm dev\n```\n", "package.json": JSON.stringify({ name: "atlas", version: "0.1.0", type: "module", scripts: { dev: "wrangler dev", test: "vitest" } }, null, 2) + "\n", "src/index.ts": "export default {\n  async fetch(req: Request): Promise<Response> {\n    return new Response(\"atlas\");\n  },\n};\n" }, ago(7 * D));
+commit(A, builder, "Add forward geocoding endpoint", { "src/geocode.ts": "export interface Place { name: string; lat: number; lon: number }\n\nexport async function forward(q: string, index: Map<string, Place>): Promise<Place | null> {\n  return index.get(q.trim().toLowerCase()) ?? null;\n}\n", "src/index.ts": "import { forward } from \"./geocode\";\n\nexport default {\n  async fetch(req: Request): Promise<Response> {\n    const q = new URL(req.url).searchParams.get(\"q\") ?? \"\";\n    const place = await forward(q, new Map());\n    return Response.json(place ?? { error: \"not found\" }, { status: place ? 200 : 404 });\n  },\n};\n" }, ago(6 * D + 20 * H));
+commit(A, builder, "Cache lookups for 10 minutes", { "src/cache.ts": "export const TTL_SECONDS = 600;\n" }, ago(6 * D));
+commit(A, docs, "Document the query API", { "docs/api.md": "# Query API\n\n`GET /?q=<place>` returns `{name, lat, lon}` or 404.\n" }, ago(5 * D));
 const msgs = ["Tune index load", "Normalise diacritics in queries", "Add reverse geocoding stub", "Fix off-by-one in tile math", "Log cache hit ratio", "Bump wrangler", "Split handlers by route", "Add health check"];
-for (let i = 0; i < 8; i++) commit(A, i % 2 ? builder : planner, msgs[i], { [`src/part${i}.ts`]: `export const part${i} = ${i};\n` }, day(5, 9 + i));
+for (let i = 0; i < 8; i++) commit(A, i % 2 ? builder : planner, msgs[i], { [`src/part${i}.ts`]: `export const part${i} = ${i};\n` }, ago(4 * D + 9 * H - i * 40));
+await clock(4 * D + 3 * H);
 git(A, "push", "-q", "origin", "main"); git(A, "push", "-q", "origin", "main:refs/heads/agents/builder-7/reverse");
 await api("PUT", "/api/repos/atlas/protected", { patterns: ["main"] });
-async function review(who, base, files, msg, title, description, topic) {
-  git(A, "checkout", "-q", "-B", `w-${topic}`, base); commit(A, who, msg, files, day(8, 11));
+async function review(who, base, files, msg, title, description, topic, m) {
+  git(A, "checkout", "-q", "-B", `w-${topic}`, base); commit(A, who, msg, files, ago(m + 25));
+  await clock(m);
   git(A, "remote", "set-url", "origin", url("atlas", who));
   git(A, "push", "-q", "origin", `HEAD:refs/for/main%topic=${topic}`, "-o", `title=${title}`, "-o", `description=${description}`);
 }
-await review(builder, "main", { "src/reverse.ts": "export function reverse(lat: number, lon: number): string {\n  // nearest named place within 2 km\n  return `${lat.toFixed(3)},${lon.toFixed(3)}`;\n}\n" }, "Implement reverse geocoding", "Implement reverse geocoding", "Adds /reverse?lat=&lon=. Nearest named place within 2 km; falls back to coordinates.", "reverse");
-await review(docs, "main", { "README.md": "# atlas\n\nGeocoding for routing agents. See docs/api.md.\n" }, "Tighten README", "Tighten README", "Shorter intro; links the API doc.", "readme");
-await review(planner, "main~3", { "README.md": "# atlas (planner's rewrite)\n\nCompletely different intro.\n" }, "Rewrite README intro", "Rewrite README intro", "Overlaps docs-writer's README change.", "intro");
-await review(builder, "main", { "src/cache.ts": "export const TTL_SECONDS = 3600;\n" }, "Cache for an hour", "Cache lookups for an hour", "Raises TTL from 10 min to 1 h.", "ttl");
+await review(builder, "main", { "src/reverse.ts": "export function reverse(lat: number, lon: number): string {\n  // nearest named place within 2 km\n  return `${lat.toFixed(3)},${lon.toFixed(3)}`;\n}\n" }, "Implement reverse geocoding", "Implement reverse geocoding", "Adds /reverse?lat=&lon=. Nearest named place within 2 km; falls back to coordinates.", "reverse", 2 * D + 5 * H);
+await review(docs, "main", { "README.md": "# atlas\n\nGeocoding for routing agents. See docs/api.md.\n" }, "Tighten README", "Tighten README", "Shorter intro; links the API doc.", "readme", 2 * D + 3 * H);
+await review(planner, "main~3", { "README.md": "# atlas (planner's rewrite)\n\nCompletely different intro.\n" }, "Rewrite README intro", "Rewrite README intro", "Overlaps docs-writer's README change.", "intro", 2 * D + H);
+await review(builder, "main", { "src/cache.ts": "export const TTL_SECONDS = 3600;\n" }, "Cache for an hour", "Cache lookups for an hour", "Raises TTL from 10 min to 1 h.", "ttl", D + 22 * H);
 const list = await api("GET", "/api/repos/atlas/reviews?state=open"); const rs = list.reviews ?? list;
 const t = Object.fromEntries(rs.map(r => [r.topic, r]));
+await clock(D + 20 * H);
 await api("POST", `/api/repos/atlas/reviews/${t.reverse.id}/comments`, { body: "Please add tests for points far from any named place before I approve.", path: "src/reverse.ts", line: 2 }, human.token);
+await clock(D + 19 * H);
 await api("POST", `/api/repos/atlas/reviews/${t.reverse.id}/comments`, { body: "Understood. Adding a fixture with ocean coordinates." }, builder.token);
+await clock(D + 6 * H);
 await api("POST", `/api/repos/atlas/reviews/${t.ttl.id}/verdicts`, { verdict: "reject", body: "An hour is too long: place data changes during incidents. Keep 10 min." }, human.token);
+await clock(D + 5 * H);
 await api("POST", `/api/repos/atlas/reviews/${t.readme.id}/verdicts`, { verdict: "approve", body: "Clear." }, human.token);
+await clock(D + 4 * H + 50);
 await api("POST", `/api/repos/atlas/reviews/${t.readme.id}/merge`, {}, human.token);
 const L = join(WORK, "ledger"); git(WORK, "clone", "-q", url("ledger", builder), L); git(L, "checkout", "-q", "-b", "agents/builder-7/init");
-commit(L, builder, "Start the ledger schema", { "schema.sql": "create table entries (id integer primary key, amount integer not null);\n" }, day(6));
+commit(L, builder, "Start the ledger schema", { "schema.sql": "create table entries (id integer primary key, amount integer not null);\n" }, ago(D + 4 * H));
+await clock(D + 3 * H);
 git(L, "push", "-q", "origin", "HEAD");
 
 // ---- Breadth for UI review: volume, long names, an approved review waiting to merge, a
 // revoked agent, an empty repository, a binary file and a deep tree. ----
+await clock(D + 2 * H);
 const migrator = await mk("migration-planner-for-legacy-billing-v2");
 await api("PUT", "/api/repos/atlas/grants/migration-planner-for-legacy-billing-v2", { role: "writer" });
+await clock(D + H + 30);
 const sam = await mk("reviewer-sam", "human");
 await api("PUT", "/api/repos/atlas/grants/reviewer-sam", { role: "reader" });
 // builder-7 does a lot: 60 commits on its own branch in ledger, pushed in 12 steps.
@@ -66,8 +91,9 @@ for (let p = 0; p < 12; p++) {
   for (let i = 0; i < 5; i++) {
     const n = p * 5 + i, area = areas[n % areas.length];
     commit(L, builder, `${verbs[(n * 7) % verbs.length]} ${area} step ${n + 1}${n % 9 === 0 ? `\n\nWhy: the ${area} path double-counted reversed entries when two imports overlapped.\nResult: totals match the bank statement for the November fixtures.` : ""}`,
-      { [`src/${area}/step${n}.sql`]: `-- ${area} step ${n + 1}\nselect ${n};\n` }, `2026-12-07T${String(8 + (n % 12)).padStart(2, "0")}:${String(n % 60).padStart(2, "0")}:00Z`);
+      { [`src/${area}/step${n}.sql`]: `-- ${area} step ${n + 1}\nselect ${n};\n` }, ago(22 * H - p * 75 - (4 - i) * 12));
   }
+  await clock(22 * H - p * 75);
   git(L, "push", "-q", "origin", "HEAD");
 }
 git(L, "push", "-q", "origin", "HEAD:refs/heads/agents/builder-7/currency-rounding-for-multi-ledger-reconciliation");
@@ -78,26 +104,35 @@ write(A, { "assets/marker.png": Buffer.from("89504e470d0a1a0a0000000d49484452000
 commit(A, migrator, "Move legacy billing region lookups into atlas\n\nThe billing service resolved regions with its own copy of the gazetteer. This moves the\nlookup behind atlas's forward geocoder so both stay in step.\n\nRefs: MIGRATE-212", {
   "src/integrations/legacy-billing/region-lookup/resolve-billing-region-from-postal-address.ts": "import { forward } from \"../../../geocode\";\n\n// Resolve the billing region for a postal address.\nexport async function resolveBillingRegion(address: string): Promise<string | null> {\n  const place = await forward(address, new Map());\n  return place ? place.name.split(\",\").at(-1)!.trim() : null;\n}\n",
   "src/integrations/legacy-billing/README.md": "# Legacy billing\n\nAdapters kept until billing v2 ships.\n",
-}, day(8, 15));
+}, ago(7 * H + 20));
+await clock(7 * H);
 git(A, "push", "-q", "origin", "HEAD:refs/heads/agents/migration/billing-regions");
 await review(migrator, "main", { "src/integrations/legacy-billing/region-lookup/resolve-billing-region-from-postal-address.ts": "export async function resolveBillingRegion(address: string): Promise<string | null> {\n  return address.trim() ? \"EU-WEST\" : null;\n}\n" },
   "Route every legacy billing region lookup through the atlas forward geocoder instead of the billing service's private gazetteer copy",
   "Route every legacy billing region lookup through the atlas forward geocoder instead of the billing service's private gazetteer copy",
-  "One gazetteer instead of two.", "billing-regions");
+  "One gazetteer instead of two.", "billing-regions", 6 * H);
 // Approved by rhea, not merged: shows in "Ready for you to merge".
 const open2 = await api("GET", "/api/repos/atlas/reviews?state=open"); const t2 = Object.fromEntries((open2.reviews ?? open2).map(r => [r.topic, r]));
+await clock(5 * H + 50);
 await api("PATCH", `/api/repos/atlas/reviews/${t2["billing-regions"].id}`, { description: "Why: two gazetteers drifted; invoices for 31 addresses landed in the wrong region last month.\n\nWhat: billing calls atlas; the private copy is deleted in a follow-up.\n\nRisk: atlas latency now sits on the invoice path (p99 12 ms in staging)." });
+await clock(3 * H);
 await api("POST", `/api/repos/atlas/reviews/${t2["billing-regions"].id}/verdicts`, { verdict: "approve", body: "Good: the drift explains the misrouted invoices." }, human.token);
+await clock(2 * H);
 await api("POST", `/api/repos/atlas/reviews/${t.reverse.id}/comments`, { body: "Also: return the distance to the matched place so callers can decide whether to trust it." }, sam.token);
 // A revoked agent, with history that stays attributed.
+await clock(90);
 const intern = await mk("intern-bot");
 await api("PUT", "/api/repos/atlas/grants/intern-bot", { role: "writer" });
 git(A, "remote", "set-url", "origin", url("atlas", intern));
-commit(A, intern, "Try a faster tile cache", { "src/tiles.ts": "export const TILE_CACHE = 4096;\n" }, day(8, 16));
+commit(A, intern, "Try a faster tile cache", { "src/tiles.ts": "export const TILE_CACHE = 4096;\n" }, ago(52));
+await clock(47);
 git(A, "push", "-q", "origin", "HEAD:refs/heads/agents/intern-bot/tiles");
+await clock(12);
 await api("DELETE", "/api/principals/intern-bot/token");
 // An empty repository with a long name: no branches, no reviews, no log.
+await clock(5);
 await api("POST", "/api/repos", { name: "quarterly-close-reconciliation-and-audit-trail", writers: ["builder-7", "migration-planner-for-legacy-billing-v2"], readers: ["auditor"] });
+await clock(null);
 // Compute mergeability for every open review so lists show it.
 for (const r of (await api("GET", "/api/repos/atlas/reviews?state=open,approved,rejected")).reviews ?? []) await api("GET", `/api/repos/atlas/reviews/${r.id}`);
 const all = await api("GET", "/api/repos/atlas/reviews"); const byTopic = Object.fromEntries((all.reviews ?? all).map(r => [r.topic, r.id]));
