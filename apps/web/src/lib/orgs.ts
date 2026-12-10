@@ -11,6 +11,10 @@ export interface Org {
   description: string | null;
   createdAt: number | null;
   publicRepos: number | null;
+  /** The viewer's membership: null when not a member (members only learn the next two). */
+  viewerRole: "owner" | "member" | null;
+  /** The role every member gets on every org repository. */
+  baseRole: "none" | "read" | "write" | "admin" | null;
 }
 export interface OrgMember {
   login: string;
@@ -29,13 +33,14 @@ type Json = Record<string, unknown>;
 const str = (v: unknown) => (typeof v === "string" ? v : null);
 const num = (v: unknown) => (typeof v === "number" ? v : null);
 
-/** null when org pages are off, the org doesn't exist, or the API isn't there yet (404/501). */
+/** null when org pages are off, the org doesn't exist, the viewer may not read it (401/404, as
+ *  teams answer outsiders), or the API isn't there yet (501). */
 async function get<T>(api: Api, path: string): Promise<T | null> {
   if (!FEATURES.orgs) return null;
   try {
     return (await api.v3<T>(path)) ?? null;
   } catch (e) {
-    if (e instanceof ApiError && (e.status === 404 || e.status === 501)) return null;
+    if (e instanceof ApiError && (e.status === 401 || e.status === 404 || e.status === 501)) return null;
     throw e;
   }
 }
@@ -49,12 +54,25 @@ export async function loadOrg(api: Api, org: string): Promise<Org | null> {
     description: str(o.description),
     createdAt: str(o.created_at) ? Date.parse(o.created_at as string) : null,
     publicRepos: num(o.public_repos),
+    viewerRole: o.viewer_role === "owner" || o.viewer_role === "member" ? o.viewer_role : null,
+    baseRole: o.default_repository_permission === "none" || o.default_repository_permission === "read" || o.default_repository_permission === "write" || o.default_repository_permission === "admin" ? o.default_repository_permission : null,
   };
 }
 
+/** Members by login, owners marked (GitHub's members list has no role: owners are `role=admin`,
+ *  a second subrequest). Outsiders get [] (no membership is public). */
 export async function loadOrgMembers(api: Api, org: string): Promise<OrgMember[] | null> {
-  const list = await get<Json[]>(api, `/orgs/${encodeURIComponent(org)}/members?per_page=100`);
-  return list?.map((m) => ({ login: str(m.login) ?? "?", type: m.type === "Bot" ? "Bot" : "User", role: m.role === "owner" || m.role === "member" ? m.role : null })) ?? null;
+  const path = `/orgs/${encodeURIComponent(org)}/members`;
+  const [list, owners] = await Promise.all([get<Json[]>(api, `${path}?per_page=100`), get<Json[]>(api, `${path}?role=admin&per_page=100`)]);
+  const own = new Set((owners ?? []).map((m) => str(m.login)));
+  return list?.map((m) => ({ login: str(m.login) ?? "?", type: m.type === "Bot" ? "Bot" : "User", role: own.has(str(m.login)) ? "owner" : "member" })) ?? null;
+}
+
+/** The organizations the signed-in account belongs to (GET /api/me/orgs). */
+export async function loadMyOrgs(api: Api): Promise<{ org: string; role: "owner" | "member" }[]> {
+  if (!FEATURES.orgs) return [];
+  const list = (await api.myOrgs()) as Json[];
+  return list.map((o) => ({ org: str(o.org) ?? "?", role: o.role === "owner" ? "owner" : "member" }));
 }
 
 export async function loadOrgTeams(api: Api, org: string): Promise<OrgTeam[] | null> {

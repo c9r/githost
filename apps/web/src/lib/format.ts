@@ -87,6 +87,8 @@ export const agentPath = profilePath;
 export const orgPath = (org: string) => `/${seg(org)}`;
 /** Target: `/orgs/<org>/teams[/<slug>]`. */
 export const teamPath = (org: string, slug?: string) => `/orgs/${seg(org)}/teams${slug ? `/${seg(slug)}` : ""}`;
+/** The organizations the signed-in account belongs to (GitHub: /settings/organizations). */
+export const yourOrgsPath = () => "/orgs";
 /** Target: `/orgs/<org>/people`. */
 export const orgPeoplePath = (org: string) => `/orgs/${seg(org)}/people`;
 /** The signed-in person's settings: `/settings[/profile|tokens|agents]`. */

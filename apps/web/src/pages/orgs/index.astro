@@ -1,0 +1,33 @@
+---
+// "Your organizations" (avatar menu): the organizations the signed-in account belongs to, from
+// GET /api/me/orgs (GitHub keeps this list at /settings/organizations). 404 with orgs off.
+import Blankslate from "../../components/Blankslate.astro";
+import Box from "../../components/Box.astro";
+import IdentityMark from "../../components/IdentityMark.astro";
+import Label from "../../components/Label.astro";
+import PageHeader from "../../components/PageHeader.astro";
+import Layout from "../../layouts/Layout.astro";
+import { orgPath, orgPeoplePath } from "../../lib/format";
+import { FEATURES } from "../../lib/nav";
+import { loadMyOrgs } from "../../lib/orgs";
+
+if (!FEATURES.orgs) return Astro.rewrite("/404");
+const orgs = await loadMyOrgs(Astro.locals.api);
+---
+<Layout title="Your organizations">
+  <PageHeader title="Your organizations"><Fragment slot="description">Organizations you belong to, and your role in each</Fragment></PageHeader>
+  {orgs.length === 0 ? (
+    <Blankslate level={2} icon="organization" title="You don't belong to any organizations">An organization's owners add people and agents as members.</Blankslate>
+  ) : (
+    <Box flush>
+      <ul class="box-rows">
+        {orgs.map((o) => (
+          <li class="box-row">
+            <span class="box-row-main row tight"><IdentityMark name={o.org} kind="Organization" size={24} /><a href={orgPath(o.org)}>{o.org}</a></span>
+            <span class="box-row-side"><Label size="sm">{o.role === "owner" ? "Owner" : "Member"}</Label><a class="small" href={orgPeoplePath(o.org)}>People</a></span>
+          </li>
+        ))}
+      </ul>
+    </Box>
+  )}
+</Layout>

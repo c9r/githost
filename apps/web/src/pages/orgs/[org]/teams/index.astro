@@ -9,12 +9,13 @@ import { loadOrg, loadOrgTeams } from "../../../../lib/orgs";
 
 const org = Astro.params.org!;
 const [o, teams] = await Promise.all([loadOrg(Astro.locals.api, org), loadOrgTeams(Astro.locals.api, org)]);
-if (!o) return Astro.rewrite("/404");
+// The API refuses outsiders their teams (401/404 → null): so does this page.
+if (!o || !teams) return Astro.rewrite("/404");
 const tabs = orgTabs(o.login).map((t) => ({ label: t.label, href: t.href, icon: t.icon, current: t.key === "teams", count: t.key === "teams" ? (teams?.length ?? null) : null }));
 ---
 <ProfileLayout login={o.login} name={o.name} kind="Organization" title={`Teams · ${o.login}`} tabs={tabs}>
   <h2 class="sr-only">Teams</h2>
-  {!teams?.length ? (
+  {!teams.length ? (
     <Blankslate icon="people" title="No teams yet">Teams group members so a repository can be granted to all of them at once.</Blankslate>
   ) : (
     <Box flush>

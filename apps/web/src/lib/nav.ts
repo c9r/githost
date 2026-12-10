@@ -12,6 +12,7 @@ import {
   notificationsPath,
   orgPath,
   orgPeoplePath,
+  yourOrgsPath,
   profilePath,
   pullsPath,
   repoActionsPath,
@@ -64,6 +65,7 @@ export function avatarMenu(me: Me): MenuLink[] {
   const all: MenuLink[] = [
     { label: "Your profile", href: profilePath(me.name), icon: "person", enabled: true },
     { label: "Your repositories", href: reposPath(), icon: "repo", enabled: true },
+    { label: "Your organizations", href: yourOrgsPath(), icon: "organization", enabled: FEATURES.orgs },
     { label: "Notifications", href: notificationsPath(), icon: "bell", enabled: true },
     { label: "Settings", href: settingsPath(), icon: "gear", enabled: false },
   ];
@@ -125,13 +127,13 @@ export const CODE_VIEWS: readonly { key: CodeViewKey; label: string; icon: IconN
 
 /**
  * Features whose pages exist but whose data comes from an API that may not be there yet. A
- * disabled feature's pages answer 404 and nothing links to them. Platform flips `orgs` when
- * `GET /api/v3/orgs/:org` (and members, teams) land.
+ * disabled feature's pages answer 404 and nothing links to them. Both are on since plat-api's
+ * /api/v3 users and orgs reads (48b2590); turning one off is the way back if the API regresses.
  */
 export const FEATURES = {
-  orgs: false,
+  orgs: true,
   /** Profiles read /api/v3/users/:login (type, a Bot's owner) and its repos (lib/users.ts). */
-  users: false,
+  users: true,
 } as const;
 
 /** A profile's tabs (people and agents): Overview, Repositories, Activity. */
@@ -144,12 +146,14 @@ export const PROFILE_TABS: readonly { key: ProfileTabKey; label: string; icon: I
 
 /** An organization's tabs. */
 export type OrgTabKey = "overview" | "people" | "teams";
-export function orgTabs(org: string): { key: OrgTabKey; label: string; icon: IconName; href: string }[] {
-  return [
+/** An org's tabs. Teams are for members only, as on GitHub (the API refuses outsiders). */
+export function orgTabs(org: string, member = true): { key: OrgTabKey; label: string; icon: IconName; href: string }[] {
+  const all: { key: OrgTabKey; label: string; icon: IconName; href: string }[] = [
     { key: "overview", label: "Overview", icon: "repo", href: orgPath(org) },
     { key: "people", label: "People", icon: "person", href: orgPeoplePath(org) },
     { key: "teams", label: "Teams", icon: "people", href: teamPath(org) },
   ];
+  return all.filter((t) => member || t.key !== "teams");
 }
 
 /** Settings side navigation: one group per scope; entries show only when their page exists. */

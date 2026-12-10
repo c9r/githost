@@ -461,6 +461,8 @@ export function api(session?: string | null, budget?: Budget) {
     signIn: (name: string, token: string) => call<Session>("POST", "/session", undefined, { name, token }),
     signOut: () => call<void>("DELETE", "/session"),
     me: () => call<Me>("GET", "/me"),
+    /** The organizations the signed-in account belongs to (lib/orgs.ts reads it). */
+    myOrgs: () => call<unknown[]>("GET", "/me/orgs"),
     /** A GitHub-shaped read from /api/v3 (lib/orgs.ts and other adapters own the shapes). */
     v3: <T>(path: string) => call<T>("GET", `/v3${path}`),
     /** Platform's unread count for the header (GET /api/v3/notifications/count). */
