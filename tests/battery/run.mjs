@@ -10,7 +10,7 @@
 // Exit status is 0 only if every check passes.
 
 import { execFile, spawn } from 'node:child_process';
-import { appendFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
@@ -31,7 +31,9 @@ const SKIP_LARGE = process.env.BATTERY_SKIP_LARGE === '1';
 // Strict: the server enforces production's 100 MB request cap (STRICT=1), so the single large
 // push is skipped; the large repository still arrives, through the imports API.
 const STRICT = process.env.BATTERY_STRICT === '1';
-const LARGE_MB = Number(process.env.BATTERY_LARGE_MB ?? 300);
+// The large repository is generated once (gc --aggressive takes minutes) and cached here,
+// keyed by the generator's version; each run clones it --bare into its own temp dir.
+const CACHE = process.env.BATTERY_CACHE ?? path.join(tmpdir(), 'githost-battery-cache');
 const CONC = Number(process.env.BATTERY_CONCURRENCY ?? 5);
 const ROUNDS = 3;
 const SERVE_TIMEOUT_MS = Number(process.env.BATTERY_SERVE_TIMEOUT_MS ?? 600_000);
@@ -684,104 +686,96 @@ function xorshift(seed) {
   };
 }
 
-// Deterministic: same seed, same bytes, same history. Text files with small
-// edits over 120 commits (delta-friendly), and ~3.5 MB binary-ish blobs that
-// grow by appends. Repacked with deltas before pushing.
-async function generateLarge(dir, targetMb) {
-  const t0 = performance.now();
-  const rnd = xorshift(0x9e3779b9);
-  const pad = (n, w) => String(n).padStart(w, '0');
-  const TEXT = 1200;
-  const DIRS = 40;
-  const COMMITS = 120;
-  const sizes = new Map();
-  const texts = new Map();
+// The owner's large repository, as described to the program (2026-12-09): built with
+// `git fast-import`, 3,000 commits over 2,000 small text files that change a little each
+// commit, plus 40 incompressible 256 KB binaries (one rewritten every third commit), then
+// `git gc --aggressive`: one ~275 MiB pack of ~59,000 objects with deep delta chains.
+// Deterministic. Generated once into CACHE/<version>, then reused.
+const GEN_VERSION = 'owner-v1';
+async function largeRepo(tmp) {
+  const dir = path.join(CACHE, `${GEN_VERSION}.git`);
+  const meta = path.join(CACHE, `${GEN_VERSION}.json`);
+  try {
+    const gen = JSON.parse(readFileSync(meta, 'utf8'));
+    info(`large repo: cached at ${dir}`);
+    return { dir, gen };
+  } catch {}
+  // Generated inside this run's temp dir, so an interrupted generation goes with it.
+  const work = path.join(tmp, 'large-gen.git');
+  info(`large repo: generating once into ${dir} (gc --aggressive takes minutes)`);
+  const gen = await generateLarge(work);
+  mkdirSync(CACHE, { recursive: true });
+  rmSync(dir, { recursive: true, force: true });
+  try {
+    renameSync(work, dir);
+  } catch {
+    cpSync(work, dir, { recursive: true }); // another filesystem
+  }
+  writeFileSync(meta, JSON.stringify(gen));
+  return { dir, gen };
+}
 
-  const vocab = Array.from({ length: 2000 }, () => {
+async function generateLarge(dir) {
+  const t0 = performance.now();
+  const COMMITS = 3000, TEXTS = 2000, BINS = 40, BIN_SIZE = 256 * 1024, BIN_EVERY = 3, EDITS = 8;
+  const rnd = xorshift(0x2545f491);
+  const vocab = Array.from({ length: 3000 }, () => {
     let w = '';
-    const len = 3 + (rnd() % 7);
-    for (let k = 0; k < len; k++) w += String.fromCharCode(97 + (rnd() % 26));
+    for (let k = 0, n = 3 + (rnd() % 8); k < n; k++) w += String.fromCharCode(97 + (rnd() % 26));
     return w;
   });
-  const randLine = () => {
-    const n = 6 + (rnd() % 10);
-    const parts = [];
-    for (let k = 0; k < n; k++) parts.push(vocab[rnd() % vocab.length]);
-    return parts.join(' ');
+  const line = () => Array.from({ length: 5 + (rnd() % 10) }, () => vocab[rnd() % vocab.length]).join(' ');
+  const randomBuf = (n) => {
+    const b = Buffer.alloc(n);
+    for (let o = 0; o + 4 <= n; o += 4) b.writeUInt32LE(rnd(), o);
+    return b;
   };
-  const writeAbs = (rel, buf) => {
-    const abs = path.join(dir, rel);
-    mkdirSync(path.dirname(abs), { recursive: true });
-    writeFileSync(abs, buf);
-    sizes.set(rel, buf.length);
-  };
-  const writeText = (rel) => writeAbs(rel, Buffer.from(`${texts.get(rel).join('\n')}\n`));
-  const randomBuf = (size) => {
-    const buf = Buffer.alloc(size);
-    for (let o = 0; o + 4 <= size; o += 4) buf.writeUInt32LE(rnd(), o);
-    for (let o = 0; o < size; o += 65536) buf.fill(0, o, Math.min(size, o + 512)); // binary-ish headers
-    return buf;
-  };
-
-  for (let i = 0; i < TEXT; i++) {
-    const rel = `docs/d${pad(i % DIRS, 2)}/f${pad(i, 5)}.txt`;
-    const lines = [];
-    const n = 200 + (rnd() % 400);
-    for (let k = 0; k < n; k++) lines.push(randLine());
-    texts.set(rel, lines);
-    writeText(rel);
-  }
-  const textBytes = [...sizes.values()].reduce((a, b) => a + b, 0);
-  const nBin = Math.max(4, Math.round((targetMb * 1048576 - textBytes) / (3.5 * 1048576)));
-  const bins = [];
-  for (let i = 0; i < nBin; i++) {
-    const rel = `assets/bin/blob-${pad(i, 3)}.bin`;
-    bins.push(rel);
-    writeAbs(rel, randomBuf(2_500_000 + (rnd() % 2_000_000)));
-  }
-
-  await gitOk(['init', '-q'], { cwd: dir });
+  await gitOk(['init', '-q', '--bare', dir]);
   await gitOk(['symbolic-ref', 'HEAD', 'refs/heads/main'], { cwd: dir });
-  await gitOk(['add', '-A'], { cwd: dir });
-  await gitOk(['commit', '-q', '-m', 'history 0'], { cwd: dir });
-
-  const textKeys = [...texts.keys()];
-  let files = TEXT + nBin;
-  for (let c = 1; c <= COMMITS; c++) {
-    for (let k = 0; k < 6; k++) {
-      const rel = textKeys[rnd() % textKeys.length];
-      const lines = texts.get(rel);
-      const idx = rnd() % lines.length;
-      lines[idx] = `${lines[idx]} ${vocab[rnd() % vocab.length]}`;
-      writeText(rel);
+  const fi = spawn('git', ['fast-import', '--quiet', '--done'], { cwd: dir, env: GIT_ENV, stdio: ['pipe', 'ignore', 'pipe'] });
+  let err = '';
+  fi.stderr.on('data', (d) => (err += d));
+  const exited = new Promise((resolve) => fi.on('exit', resolve));
+  const write = (b) => (fi.stdin.write(b) ? undefined : new Promise((r) => fi.stdin.once('drain', r)));
+  const texts = Array.from({ length: TEXTS }, () => Array.from({ length: 40 + (rnd() % 120) }, line));
+  const tpath = (i) => `src/m${String(i % 50).padStart(2, '0')}/f${String(i).padStart(4, '0')}.txt`;
+  const bpath = (i) => `assets/b${String(i).padStart(2, '0')}.bin`;
+  let when = 1_700_000_000;
+  for (let c = 0; c < COMMITS; c++) {
+    const files = [];
+    if (c === 0) {
+      for (let i = 0; i < TEXTS; i++) files.push([tpath(i), Buffer.from(`${texts[i].join('\n')}\n`)]);
+      for (let i = 0; i < BINS; i++) files.push([bpath(i), randomBuf(BIN_SIZE)]);
+    } else {
+      for (let k = 0; k < EDITS; k++) {
+        const i = rnd() % TEXTS;
+        const t = texts[i];
+        const j = rnd() % t.length;
+        if (rnd() % 3 === 0) t.splice(j, 0, line());
+        else t[j] = line();
+        files.push([tpath(i), Buffer.from(`${t.join('\n')}\n`)]);
+      }
+      if (c % BIN_EVERY === 0) files.push([bpath(rnd() % BINS), randomBuf(BIN_SIZE)]);
     }
-    if (c % 10 === 0) {
-      const rel = bins[rnd() % bins.length];
-      const extra = randomBuf(131072);
-      appendFileSync(path.join(dir, rel), extra);
-      sizes.set(rel, sizes.get(rel) + extra.length);
+    const msg = `commit ${c}\n`;
+    when += 60;
+    await write(`commit refs/heads/main\ncommitter Gen <gen@example.invalid> ${when} +0000\ndata ${Buffer.byteLength(msg)}\n${msg}`);
+    for (const [f, data] of files) {
+      await write(`M 100644 inline ${f}\ndata ${data.length}\n`);
+      await write(data);
+      await write('\n');
     }
-    if (c % 20 === 0) {
-      const rel = `docs/extra/x${pad(c, 4)}.txt`;
-      texts.set(rel, [randLine(), randLine()]);
-      writeText(rel);
-      textKeys.push(rel);
-      files++;
-    }
-    await gitOk(['add', '-A'], { cwd: dir });
-    await gitOk(['commit', '-q', '-m', `history ${c}`], { cwd: dir });
+    await write('\n');
   }
-  await gitOk(['repack', '-a', '-d', '-q', '--depth=50', '--window=10'], { cwd: dir, timeout: LONG });
-
-  const bytes = [...sizes.values()].reduce((a, b) => a + b, 0);
-  const gen = {
-    commits: COMMITS + 1,
-    files,
-    bytes,
-    mb: bytes / 1048576,
-    head: await rev(dir, 'HEAD'),
-  };
-  info(`generated ${gen.files} files, ${gen.commits} commits, ${gen.mb.toFixed(1)} MB in ${((performance.now() - t0) / 1000).toFixed(1)} s`);
+  fi.stdin.end('done\n');
+  const code = await exited;
+  if (code !== 0) throw new Error(`git fast-import exited ${code}: ${oneLine(err)}`);
+  await gitOk(['gc', '-q', '--aggressive', '--prune=now'], { cwd: dir, timeout: LONG });
+  const packs = readdirSync(path.join(dir, 'objects', 'pack')).filter((f) => f.endsWith('.pack'));
+  const bytes = packs.reduce((a, f) => a + statSync(path.join(dir, 'objects', 'pack', f)).size, 0);
+  const objects = Number(/in-pack: (\d+)/.exec(await gitOk(['count-objects', '-v'], { cwd: dir }))?.[1] ?? 0);
+  const gen = { commits: COMMITS, objects, bytes, mb: bytes / 1048576, head: await rev(dir, 'refs/heads/main') };
+  info(`generated ${gen.commits} commits, ${gen.objects} objects, ${gen.mb.toFixed(1)} MiB pack in ${((performance.now() - t0) / 1000).toFixed(1)} s`);
   return gen;
 }
 
@@ -847,10 +841,11 @@ async function largePhase(S, tmp) {
   const wUrl = authUrl(repo.url, w.name, w.token);
   const src = path.join(tmp, 'large', 'src');
   const clone = path.join(tmp, 'large', 'clone');
-  mkdirSync(src, { recursive: true });
-
-  const gen = await check(`large: generate ~${LARGE_MB} MB repo with history and deltas`, () => generateLarge(src, LARGE_MB));
-  need(gen, 'generated repo');
+  const made = await check('large: the owner-shaped repo (3,000 commits, deep deltas), generated once and cached', () => largeRepo(tmp));
+  need(made, 'generated repo');
+  const { gen } = made;
+  // As the owner's battery does: a bare clone of the cached repo, made before the clock starts.
+  await gitOk(['clone', '-q', '--bare', made.dir, src], { timeout: LONG });
   S.large = { src, gen };
   const mb = gen.mb.toFixed(0);
   if (STRICT) {
@@ -858,12 +853,11 @@ async function largePhase(S, tmp) {
     return;
   }
 
-  await check(`large: push ${mb} MB, ${gen.commits} commits (timed)`, async () => {
-    await gitOk(['remote', 'add', 'origin', wUrl], { cwd: src });
+  await check(`large: push ${mb} MiB, ${gen.commits} commits, ${gen.objects} objects (timed)`, async () => {
     const t0 = performance.now();
-    await gitOk(['push', '-q', 'origin', 'HEAD:refs/heads/main'], { cwd: src, timeout: LONG });
+    await gitOk(['push', '-q', wUrl, 'main'], { cwd: src, timeout: LONG });
     const s = (performance.now() - t0) / 1000;
-    info(`large push: ${s.toFixed(1)} s, ${(gen.mb / s).toFixed(1)} MB/s`);
+    info(`large push: ${s.toFixed(1)} s, ${(gen.mb / s).toFixed(1)} MiB/s`);
   });
 
   await check('large: log has one attributed ref update for main', async () => {
@@ -887,8 +881,26 @@ async function largePhase(S, tmp) {
 
 // ---------------------------------------------------------------- main
 
+// This run's temp dir, removed on every exit path (success, failure, SIGINT, SIGTERM, SIGHUP,
+// a crash) unless BATTERY_KEEP=1. Its path is printed first, so a leftover can be removed by
+// its recorded path, never by a glob that could catch another run's live dir.
+let TMP = null;
+function removeTmp() {
+  if (!TMP || KEEP) return;
+  const t = TMP;
+  TMP = null;
+  try {
+    rmSync(t, { recursive: true, force: true, maxRetries: 3 });
+  } catch (e) {
+    console.error(`could not remove ${t}: ${e.message}`);
+  }
+}
+process.on('exit', removeTmp);
+
 async function main() {
   const tmp = mkdtempSync(path.join(tmpdir(), 'battery-'));
+  TMP = tmp;
+  info(`temp dir ${tmp}${KEEP ? ' (kept: BATTERY_KEEP=1)' : ''}`);
   const home = path.join(tmp, 'home');
   mkdirSync(home);
   writeFileSync(path.join(home, 'gitconfig'), '');
@@ -932,17 +944,20 @@ async function main() {
   } finally {
     if (SERVER) await stopServer(SERVER);
     if (KEEP) info(`kept ${tmp}`);
-    else rmSync(tmp, { recursive: true, force: true });
+    else removeTmp();
   }
 
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exitCode = failed === 0 && passed > 0 ? 0 : 1;
 }
 
-process.once('SIGINT', async () => {
-  if (SERVER) await stopServer(SERVER);
-  process.exit(130);
-});
+for (const [sig, code] of [['SIGINT', 130], ['SIGTERM', 143], ['SIGHUP', 129]]) {
+  process.once(sig, async () => {
+    if (SERVER) await stopServer(SERVER).catch(() => {});
+    removeTmp();
+    process.exit(code);
+  });
+}
 
 main().catch((e) => {
   console.error(errMsg(e));
