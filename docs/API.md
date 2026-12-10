@@ -565,6 +565,7 @@ Every `GET` works with only the `githost_session` cookie, so browsers can load t
 | `release.created` / `release.published` / `release.updated` | `release`, `tag`, `name`, `draft`, `prerelease` |
 | `release.deleted` | `release`, `tag` |
 | `release.asset_uploaded` / `release.asset_deleted` | `release`, `asset`, `name` (and `size`) |
+| `repo.forked` (in the fork) | `parent`, `refs` |
 
 `agent`/`kind` is who caused the event. A merge produces both `review.merged` and
 `ref.updated` (reason `merge`). A release that creates its tag produces `ref.updated` (reason
@@ -634,6 +635,26 @@ Bytes live in R2 (`assets/<repo>/<release>/<asset>`); a request never holds them
 - `PATCH …/releases/assets/{asset}` `{name?, label?}`, `DELETE …/releases/assets/{asset}` → 204.
 
 **Asset**: `{url, browser_download_url, id, node_id, name, label, state, content_type, size, download_count, created_at, updated_at, uploader}`.
+
+## GitHub v3: forks
+
+A fork **shares its parent's packs** in R2: nothing is copied when it is made, its own pushes
+add packs under its own name, and a per-network ledger keeps shared packs alive while any
+repository of the network lists them (design: program repository,
+`projects/code/notebooks/releases-forks.md`). Clone, fetch and push work as on any repository.
+
+- `POST /api/v3/repos/{owner}/{repo}/forks` `{name?, default_branch_only?}` (read access) → 202,
+  the new repository `{name, full_name, fork: true, parent, source, default_branch, clone_url, …}`.
+  `name` defaults to `<repo>-<you>` (it becomes `<you>/<repo>` when namespaces land); a taken
+  name is 422 `already_exists`. The fork gets the parent's branches and tags (or only the default
+  branch), logged in its ref log as made by you (reason `fork`), and you as its only writer.
+  Seven subrequests, none of them to the engine or R2.
+- `GET /api/v3/repos/{owner}/{repo}/forks` → the forks made from this repository, newest first
+  (`forked_by` is ours).
+- `POST /api/v3/repos/{owner}/{fork}/merge-upstream` `{branch}` (write access to the branch) →
+  `{message, merge_type: "fast-forward" | "none", base_branch}`: fast-forwards the fork's branch
+  (or creates it) to the parent's. The objects come through the engine, never the client.
+  409 if the branch has diverged, 422 if the repository isn't a fork or the parent lacks the branch.
 
 ## Development only: the demo seed's clock
 
