@@ -26,7 +26,8 @@ named **Invalid workflow file**, failed, whose log lists every error as
 | `defaults.run` | `shell`, `working-directory` | |
 | `jobs` | yes | |
 | `concurrency` | yes | See [Concurrency](#concurrency). `group` may use `github`, `inputs`. |
-| `run-name`, `permissions` | accepted, ignored | |
+| `permissions` | yes | The jobs' `GITHUB_TOKEN`; see [GITHUB_TOKEN](#github_token). |
+| `run-name` | accepted, ignored | |
 | anything else | error | |
 
 ### Triggers
@@ -71,7 +72,8 @@ twin can't both be given.
 | `env`, `defaults.run` | yes | |
 | `steps` | yes | |
 | `concurrency` | yes | See [Concurrency](#concurrency). `group` may use `github`, `inputs`, `needs`, `matrix`, `strategy`. |
-| `permissions`, `environment` | accepted, ignored | The log says so. |
+| `permissions` | yes | Replaces the workflow's for this job. See [GITHUB_TOKEN](#github_token). |
+| `environment` | accepted, ignored | The log says so. |
 | `container`, `services` | refused | The job fails saying so; install what it needs in a step. |
 | `uses`, `with`, `secrets` (reusable workflows) | refused | The job fails saying so. |
 
@@ -188,8 +190,29 @@ they expire after their retention period.
 `github` carries `event_name`, `event` (a GitHub-shaped payload for push, pull_request and
 workflow_dispatch), `sha`, `ref`, `ref_name`, `ref_type`, `head_ref`, `base_ref`,
 `repository`, `repository_owner`, `actor`, `triggering_actor`, `run_id`, `run_number`,
-`run_attempt`, `workflow`, `workflow_ref`, `job`, `workspace`. `token`, `server_url` and
-`api_url` are empty: there is no GITHUB_TOKEN yet.
+`run_attempt`, `workflow`, `workflow_ref`, `job`, `workspace`, `token` (the job's
+[GITHUB_TOKEN](#github_token)), `server_url` (where clients reach the host) and `api_url`
+(`<server_url>/api/v3`, also `$GITHUB_API_URL`).
+
+### GITHUB_TOKEN
+
+Each job gets a token of its own, as on GitHub: `${{ secrets.GITHUB_TOKEN }}` and
+`${{ github.token }}`. As on GitHub it is not in the environment unless a step puts it there
+(`env: GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}`).
+
+- It acts as the `github-actions` Bot on **this repository only**, with write access capped by
+  `permissions:` (the job's, else the workflow's). Without either it may read contents and
+  metadata (GitHub's restricted default). `read-all` and `write-all` cover githost's scopes:
+  `contents`, `issues`, `pull-requests`, `checks` (`statuses` grants it too: commit statuses
+  live there), `actions` and `metadata`. GitHub's other scopes (`packages`, `id-token`,
+  `deployments`, ...) grant nothing here; no job token can reach secrets, webhooks or
+  administration.
+- It works only while the job runs: refused once the job completes, is cancelled, or a newer
+  attempt starts, and after 24 hours in any case. It is masked in every log byte.
+- Use it as `Authorization: Bearer <token>`, or with git over HTTP as Basic with any user name
+  (`x-access-token`).
+- Its ref updates are logged under `github-actions`, and like GitHub, what it pushes or
+  opens **starts no workflow runs** (so a job can't trigger itself in a loop).
 
 ### Runtime files and commands
 
@@ -240,7 +263,7 @@ with egress only to the gateway.
   redirecting.
 - Pull request runs use the head commit, not a merge commit; `paths` for pull requests
   compare the base commit's tree with the head's directly (GitHub uses the merge base).
-- No `GITHUB_TOKEN`, `vars`, `hashFiles` or caches yet.
+- No `vars`, `hashFiles` or caches yet.
 - Expressions see every context everywhere.
 - A waiting `concurrency:` run shows `queued`, not `pending`.
 

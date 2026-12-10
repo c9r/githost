@@ -22,6 +22,7 @@ Secrets, set with `wrangler secret put … -c wrangler.production.jsonc`:
 
 - `INTERNAL_SECRET`: gateway ↔ engine. A random 32 bytes.
 - `ACCEPTANCE_TOKEN`: the administrator token for `/acceptance/*`. Optional: without it those endpoints refuse everything.
+- `JOB_TOKEN_KEYS`: keys that sign CI jobs' `GITHUB_TOKEN`s, as JSON `[{"kid": "k1", "key": "<base64 of 32 random bytes>"}]`. The first key signs and every key verifies, so to rotate: put the new key first, deploy, wait a day (tokens live at most 24 h), then drop the old one. Without it, jobs get no token.
 
 Placeholders to fill in `wrangler.production.jsonc`: the route (`git.example.com`) and `PUBLIC_ORIGIN`, which must match it.
 
@@ -114,7 +115,7 @@ Run from the repository root, on a machine with Docker and the owner's Cloudflar
 4. `npx wrangler r2 bucket lifecycle add githost-packs expire-fetch-tmp tmp/ --expire-days 1`, which expires temporary fetch packs a failed response left behind.
    And `npx wrangler r2 bucket lifecycle add githost-packs expire-ci-live ci/live/ --expire-days 7`: live CI log parts, which nothing deletes by request (whole logs stay).
 5. Fill in the route and `PUBLIC_ORIGIN` placeholders in `apps/gateway/wrangler.production.jsonc`.
-6. `npx wrangler secret put INTERNAL_SECRET -c wrangler.production.jsonc` (for example, the output of `openssl rand -hex 32`), and `ACCEPTANCE_TOKEN` likewise, if wanted.
+6. `npx wrangler secret put INTERNAL_SECRET -c wrangler.production.jsonc` (for example, the output of `openssl rand -hex 32`), and `ACCEPTANCE_TOKEN` likewise, if wanted. `JOB_TOKEN_KEYS` as above, e.g. from `node -e 'console.log(JSON.stringify([{kid:"k1",key:require("crypto").randomBytes(32).toString("base64")}]))'`.
 7. `cd ../web && npx wrangler deploy -c dist/server/wrangler.json`
 8. `cd ../gateway && npx wrangler deploy -c wrangler.production.jsonc`. This builds and pushes the engine image with Docker.
    - The two Workers bind each other through service bindings. If wrangler refuses step 7 because `githost-gateway` doesn't exist yet, run step 8 first with the `services` entry removed, then step 7, then step 8 again.

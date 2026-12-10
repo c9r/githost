@@ -35,6 +35,8 @@ const removeState = () => {
 };
 mkdirSync(state, { recursive: true });
 const secret = randomBytes(32).toString("hex");
+// Signs CI jobs' GITHUB_TOKENs (apps/gateway/src/auth/jobtoken.ts): fresh each start, like the secret.
+const jobTokenKeys = JSON.stringify([{ kid: randomBytes(4).toString("hex"), key: randomBytes(32).toString("base64") }]);
 const log = (s) => process.stderr.write(`[serve] ${s}\n`);
 const children = [];
 
@@ -255,6 +257,7 @@ const wrangler = spawn(
     "--show-interactive-dev-session=false",
     "--var", `ACCEPTANCE_TOKEN:${token}`,
     "--var", `INTERNAL_SECRET:${secret}`,
+    "--var", `JOB_TOKEN_KEYS:${jobTokenKeys}`,
     "--var", `ENGINE_URL:http://${engineAddr}`,
     "--var", `RUNNER_URL:${runnerUrl}`,
     "--var", `RUN_ID:${runId}`,
