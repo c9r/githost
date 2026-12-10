@@ -345,6 +345,8 @@ deletes it.
 #### `GET /api/repos/:repo/issues/:number/events` (and `/timeline`)
 The issue's timeline: `{"id", "actor", "event", "created_at", "commit_id", …}` with `label`,
 `assignee`, `requested_reviewer`, `rename`, `milestone` or `state_reason` where they apply.
+`assignee` and `requested_reviewer` are user objects whose `type` is `Bot` for agents. A merged
+pull request shows a `merged` event (with the merge `commit_id`) immediately before its `closed`.
 
 ### Labels and milestones
 

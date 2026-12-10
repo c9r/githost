@@ -16,6 +16,7 @@ import {
   mustIssue,
   record,
   refuse,
+  timeline,
   updateIssue,
 } from "../issues/store";
 
@@ -119,7 +120,7 @@ export function requestReviewers(db: PullDb, a: Actor, n: number, who: { login: 
     if (remove) db.sql.exec("DELETE FROM pull_reviewers WHERE pull = ? AND login = ?", n, w.login);
     else db.sql.exec("INSERT INTO pull_reviewers (pull, login, kind) VALUES (?, ?, ?)", n, w.login, w.kind);
     const issue = mustIssue(db.sql, n);
-    record(db, a, issue, "pull_request", remove ? "review_request_removed" : "review_requested", { requested_reviewer: w.login }, now, {
+    record(db, a, issue, "pull_request", remove ? "review_request_removed" : "review_requested", { requested_reviewer: w.login, requested_reviewer_kind: w.kind }, now, {
       also: remove ? [] : [[w.login, "review_requested"]],
     });
   }
@@ -525,6 +526,8 @@ export function mergePull(
     n,
   );
   db.emit(a, "review.merged", { review: n, mergedOid: m.merged, method: m.method, target: r.target }, now);
+  // GitHub's timeline shows `merged` and then `closed`; the event stream gets the one pull_request.closed{merged:true}.
+  timeline(db, a, n, "merged", { merge_commit_sha: m.merged, merge_method: m.method }, now);
   record(db, a, mustIssue(db.sql, n), "pull_request", "closed", { merged: true, merge_commit_sha: m.merged, merge_method: m.method }, now, {
     reason: "state_change",
   });
