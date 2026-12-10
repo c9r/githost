@@ -16,7 +16,7 @@ import { ApiError } from "../../../../lib/api";
 import { viewerCan } from "../../../../lib/can";
 import { cloneUrl, reposPath, repoSettingsPath, repoParam } from "../../../../lib/format";
 import { flash, load } from "../../../../lib/page";
-import { setVisibility } from "../../../../lib/access";
+import { loadAbout, setAbout, setVisibility } from "../../../../lib/access";
 
 const name = repoParam(Astro.params);
 const { api } = Astro.locals;
@@ -29,9 +29,21 @@ const canDelete = viewerCan(repo, "administration:write");
 const deletable = (repo.owner ?? "acceptance") !== "acceptance";
 const visibility = (repo as { visibility?: string }).visibility === "public" ? "public" : "private";
 const other = visibility === "public" ? "private" : "public";
+const canEdit = viewerCan(repo, "members:admin");
 
 if (Astro.request.method === "POST" && canDelete) {
   const form = await Astro.request.formData();
+  if (form.get("action") === "about" && canEdit) {
+    const description = String(form.get("description") ?? "").trim();
+    const branch = String(form.get("default_branch") ?? "").trim().replace(/^refs\/heads\//, "");
+    try {
+      await setAbout(api, name, { description: description || null, ...(branch ? { default_branch: branch } : {}) });
+      return Astro.redirect(`${here}?${new URLSearchParams({ done: "Saved." })}`, 303);
+    } catch (e) {
+      if (!(e instanceof ApiError) || e.status >= 500) throw e;
+      return Astro.redirect(`${here}?${new URLSearchParams({ failed: e.status === 422 && branch ? `${branch} isn't a branch of ${fullName}: push it first.` : `That didn't work: ${e.message}.` })}`, 303);
+    }
+  }
   if (form.get("action") === "visibility" && deletable) {
     try {
       await setVisibility(api, name, other);
@@ -60,22 +72,43 @@ if (Astro.request.method === "POST" && canDelete) {
     }
   }
 }
+const [about, refs] = await Promise.all([loadAbout(api, name), canEdit ? api.refs(name) : Promise.resolve([])]);
+const branches = refs.filter((r) => r.name.startsWith("refs/heads/")).slice(0, 100).map((r) => r.name.slice("refs/heads/".length));
 const confirm = Astro.url.searchParams.get("confirm");
 const note = flash(Astro.url);
 const url = cloneUrl(repo.url, Astro.url.origin);
 ---
 <SettingsLayout title="General" repo={{ name, detail: repo }} current="general">
-  <PageHeader title="General" description="The repository itself. Administrators change its visibility in the Danger zone." />
+  <PageHeader title="General" description="The repository itself. Administrators edit its description and default branch here, and change its visibility in the Danger zone." />
   {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus={confirm !== "delete"} class="settings-flash">{note.text}</Flash>}
   <div class="stack-lg">
     <div class="box box-body">
       <dl class="facts">
         <dt>Name</dt><dd>{fullName}</dd>
+        {!canEdit && <><dt>Description</dt><dd>{about.description ?? <span class="muted">none</span>}</dd></>}
         <dt>Visibility</dt><dd><Label>{visibility === "public" ? "Public" : "Private"}</Label> <span class="muted">{visibility === "public" ? "anyone can read it" : "only identities with access can read it"}</span></dd>
         <dt>Default branch</dt><dd>{repo.defaultBranch ? <Ref name={repo.defaultBranch} /> : <span class="muted">none yet: the first push to a branch sets it</span>}</dd>
         <dt>Clone URL</dt><dd><code>{url}</code></dd>
       </dl>
     </div>
+
+    {canEdit && (
+      <Box title="About" level={2}>
+        <form method="post" action={here} class="stack">
+          <div class="field">
+            <label for="about-description">Description</label>
+            <input id="about-description" name="description" type="text" maxlength="350" value={about.description ?? ""} />
+          </div>
+          <div class="field">
+            <label for="about-branch">Default branch</label>
+            <input id="about-branch" name="default_branch" type="text" list="about-branches" autocomplete="off" spellcheck="false" value={about.defaultBranch ?? ""} aria-describedby="about-branch-hint" />
+            <datalist id="about-branches">{branches.map((b) => <option value={b} />)}</datalist>
+            <span class="hint" id="about-branch-hint">What clones check out, and what pull requests target unless they say otherwise. It must already exist.</span>
+          </div>
+          <div class="row"><Button type="submit" variant="primary" name="action" value="about">Save</Button></div>
+        </form>
+      </Box>
+    )}
 
     {canDelete && (
       <section id="danger" aria-labelledby="danger-h" class="stack-sm">
