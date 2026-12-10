@@ -81,6 +81,7 @@ function shots(s) {
     { id: "issue-closed", title: "Issue closed as not planned", path: I("w3w") },
     { id: "issue-done", title: "Issue, after a comment was posted", path: `${I("ttl")}?done=Comment%20posted.` },
     { id: "pull-branch", title: "Pull request from a branch: review thread with a suggestion, a loose line comment", path: PR("diacritics") },
+    { id: "pull-blocked", title: "Pull request into a protected branch: a required check failing and an approval missing", path: PR("gated") },
     { id: "pull-commits", title: "Pull request commits", path: `${PR("diacritics")}/commits` },
     { id: "pull-files", title: "Pull request files changed, threads under lines", path: `${PR("diacritics")}/files` },
     { id: "pull-files-comment", title: "Files changed, line comment form open", path: `${PR("diacritics")}/files?line=0:RIGHT:6#f0-RIGHT6` },

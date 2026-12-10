@@ -655,6 +655,40 @@ try {
     expect(changed.some((f) => f.filename === "README.md" && f.patch?.includes("+A fast, quote-aware CSV toolkit.")), `files: ${JSON.stringify(changed.map((f) => f.patch))}`);
   });
 
+  await check("a protected base with a failing required check: the merge box lists every blocker, the check linked to its run, and the headline waits on the author", async () => {
+    const { url: gurl } = await api("POST", "/acceptance/repos", { body: { name: "gated", writers: ["builder"], readers: [] } });
+    const G = "/api/v3/repos/acceptance/gated";
+    const gremote = gurl.replace("://", `://builder:${encodeURIComponent(builder.token)}@`);
+    const gw = join(tmp, "gated");
+    await git(tmp, "init", "-q", "-b", "main", gw);
+    writeFileSync(join(gw, "README.md"), "# gated\n");
+    await git(gw, "add", ".");
+    await git(gw, "commit", "-qm", "Initial commit");
+    await git(gw, "push", "-q", gremote, "main");
+    await api("PUT", `${G}/branches/main/protection`, {
+      body: { required_status_checks: { strict: false, contexts: ["gate"] }, required_pull_request_reviews: { required_approving_review_count: 1 }, enforce_admins: true, restrictions: null },
+    });
+    await git(gw, "checkout", "-q", "-b", "tweak");
+    writeFileSync(join(gw, "README.md"), "# gated\n\nBehind a gate.\n");
+    await git(gw, "commit", "-qam", "README: say what it is");
+    await git(gw, "push", "-q", gremote, "tweak");
+    const pr = await api("POST", `${G}/pulls`, { auth: `Bearer ${builder.token}`, body: { title: "Say what it is", head: "tweak", base: "main" } });
+    await api("POST", `${G}/check-runs`, { auth: `Bearer ${builder.token}`, body: { name: "gate", head_sha: pr.head.sha, status: "completed", conclusion: "failure", details_url: "https://ci.example/gate/1", output: { title: "Gate failed", summary: "1 failure" } } });
+    const p = await api("GET", `${G}/pulls/${pr.number}`);
+    const rules = (p.merge_blockers ?? []).map((x) => `${x.rule}/${x.reason}`);
+    expect(rules.includes("required_status_checks/checks failing") && rules.includes("required_pull_request_reviews/approval required"), `API blockers: ${JSON.stringify(rules)}`);
+    const path = `/r/gated/pull/${pr.number}`;
+    const r = await b.get(path);
+    expect(r.status === 200, `got ${r.status}`);
+    const box = r.html.split('id="merge-h"')[1]?.split("</section>")[0] ?? "";
+    expect(box.includes('data-blocker="required_status_checks"') && box.includes("Required check failing") && box.includes('href="https://ci.example/gate/1"'), "the failing required check isn't listed with a link to its run");
+    expect(box.includes("needs 1 more approving review"), "the missing approval isn't listed");
+    const head = r.html.split('class="pull-header')[1]?.split("</header>")[0] ?? "";
+    expect(head.includes("Waiting on builder, the author") && !head.includes("Waiting on a review"), "the headline doesn't wait on the author");
+    const v = await audit(path, r.html);
+    expect(v.length === 0, v.join("\n    "));
+  });
+
   await check("a reader sees issues without triage or close controls, and is told why", async () => {
     const c = browser();
     await c.post("/signin", { name: "critic", token: critic.token });
