@@ -26,6 +26,8 @@ export async function collab(t) {
     eq(rv.waitingOn, { kind: "reviewers", logins: [] }, "waitingOn");
     const ls = await git(work, "ls-remote", remote(R, rita));
     expect(ls.includes(`${c1}\trefs/pull/${n1}/head`) && ls.includes(`${c1}\trefs/reviews/${n1}`), `ls-remote: ${ls}`);
+    const p1 = await ok("GET", api(`/pulls/${n1}`), { auth: bearer(rita) });
+    eq([p1.head.ref, p1.head.sha], [`pull/${n1}/head`, c1], "refs/for head.ref is fetchable");
     await ok("POST", api(`/reviews/${n1}/verdicts`), { auth: bearer(walt), body: { verdict: "reject", body: "no" } });
     const r2 = await ok("GET", api(`/reviews/${n1}`), { auth: bearer(rita) });
     eq(r2.waitingOn, { kind: "author", logins: [alice.name] }, "waitingOn after reject");

@@ -264,7 +264,7 @@ type Reason = "author" | "assign" | "comment" | "mention" | "review_requested" |
  */
 /**
  * GitHub's `pull_request` payload core, for consumers that read webhook shapes (ci trigger):
- * head.ref is the tracked branch, or refs/reviews/<n> for a refs/for push; base.sha is the
+ * head.ref is the tracked branch, or pull/<n>/head (refs/pull/<n>/head) for a refs/for push; base.sha is the
  * target's tip when the head last changed.
  */
 function pullPayload(sql: SqlStorage, n: number) {
@@ -282,7 +282,7 @@ function pullPayload(sql: SqlStorage, n: number) {
     merged: r.state === "merged",
     merge_commit_sha: r.merged_oid,
     draft: r.draft === 1,
-    head: { ref: r.head_ref ? short(r.head_ref) : `refs/reviews/${n}`, sha: r.head },
+    head: { ref: r.head_ref ? short(r.head_ref) : `pull/${n}/head`, sha: r.head },
     base: { ref: short(r.target), sha: r.base },
   };
 }
