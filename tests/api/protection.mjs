@@ -487,5 +487,21 @@ export async function protection(t, c) {
     await ok("DELETE", api("/branches/main/protection"));
     await ok("PUT", api("/protected"), { body: { patterns: ["main"] } });
   });
-}
 
+  await check("pulls: GET …/files?hl=1 carries each file's highlighting tokens, aligned with its patch (/api only; /api/v3 stays GitHub's)", async () => {
+    const pr = await branchPr("hl1", "hl1.js");
+    const r = await call("GET", api(`/pulls/${pr.number}/files?hl=1`), { auth: bearer(rita) });
+    eq(r.status, 200, `files?hl=1 ${r.text}`);
+    budget(r, "GET pull files?hl=1");
+    const f = r.json.find((x) => x.filename === "hl1.js");
+    const lines = f.patch.split("\n");
+    if (lines.at(-1) === "") lines.pop();
+    eq(f.hl?.length, lines.length, `one hl entry per patch line ${JSON.stringify(f.hl)}`);
+    const i = lines.indexOf("+hl1");
+    eq(f.hl[i].map((t) => t[1]).join(""), "hl1", "tokens spell the added line");
+    expect(f.hl[0] === null, "hunk header plain");
+    expect((await ok("GET", api(`/pulls/${pr.number}/files`), { auth: bearer(rita) })).every((x) => !("hl" in x)), "no hl without ?hl=1");
+    expect((await ok("GET", `${V3}/pulls/${pr.number}/files?hl=1`, { auth: bearer(rita) })).every((x) => !("hl" in x)), "v3: no hl");
+    await ok("PATCH", api(`/pulls/${pr.number}`), { auth: bearer(alice), body: { state: "closed" } });
+  });
+}
