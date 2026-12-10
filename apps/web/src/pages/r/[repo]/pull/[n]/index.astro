@@ -136,7 +136,7 @@ const commenters = [...new Map(reviews.items.filter((r) => r.state === "COMMENTE
           </ol>
         </section>
         <ChecksSummary repo={name} checks={checks?.check_runs ?? []} statuses={status?.statuses ?? []} />
-        <MergeBox repo={name} pull={pull} reviews={counting} can={can.can_merge} protectedBase={protectedBase} canComment={can.can_comment.ok} />
+        <MergeBox repo={name} pull={pull} reviews={counting} can={can.can_merge} protectedBase={protectedBase} canComment={can.can_comment.ok} checks={checks?.check_runs ?? []} statuses={status?.statuses ?? []} />
         <ReviewForm pull={pull} can={can} />
         <Composer noun="pull request" state={pull.state} merged={pull.merged} can={can} />
       </div>

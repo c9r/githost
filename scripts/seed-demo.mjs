@@ -162,6 +162,19 @@ await clock(92);
 const threadRoot = (await api("GET", `/api/repos/atlas/pulls/${pr.number}/comments`)).find((c) => c.pull_request_review_id === rc.id);
 if (threadRoot) await api("POST", `/api/repos/atlas/pulls/${pr.number}/comments/${threadRoot.id}/replies`, { body: "Agreed; I'll apply it." }, builder.token);
 await api("POST", `/api/repos/atlas/pulls/${pr.number}/comments`, { path: "src/geocode.ts", line: 6, body: "Should the index keys be folded the same way when it loads?" }, planner.token);
+// A pull request into a protected release branch whose required check fails: blocked twice over
+// (the check and a missing approval), and the author's move.
+await clock(91);
+git(A, "checkout", "-q", "-B", "release", "main"); git(A, "push", "-q", "origin", "release");
+await api("PUT", "/api/v3/repos/acceptance/atlas/branches/release/protection", { required_status_checks: { strict: false, contexts: ["gate"] }, required_pull_request_reviews: { required_approving_review_count: 1 }, enforce_admins: true, restrictions: null });
+git(A, "remote", "set-url", "origin", url("atlas", builder));
+git(A, "checkout", "-q", "-B", "perf/tile-cache", "release");
+commit(A, builder, "Raise the tile cache to 8192 entries", { "src/tiles.ts": "export const TILE_CACHE = 8192;\n" }, ago(91));
+git(A, "push", "-q", "origin", "HEAD:refs/heads/perf/tile-cache");
+git(A, "checkout", "-q", "fix/diacritics");
+const gated = await api("POST", "/api/repos/atlas/pulls", { title: "Raise the tile cache for the release", head: "perf/tile-cache", base: "release", body: "Cache misses double at zoom 14; 8192 entries covers a city." }, builder.token);
+await clock(90);
+await api("POST", "/api/v3/repos/acceptance/atlas/check-runs", { name: "gate", head_sha: gated.head.sha, status: "completed", conclusion: "failure", details_url: "https://ci.example/atlas/gate/1", output: { title: "Gate failed", summary: "tile memory budget exceeded" } }, builder.token);
 // A revoked agent, with history that stays attributed.
 await clock(90);
 const intern = await mk("intern-bot");
@@ -179,5 +192,5 @@ await clock(null);
 // Compute mergeability for every open review so lists show it.
 for (const r of (await api("GET", "/api/repos/atlas/reviews?state=open,approved,rejected")).reviews ?? []) await api("GET", `/api/repos/atlas/reviews/${r.id}`);
 const all = await api("GET", "/api/repos/atlas/reviews"); const byTopic = Object.fromEntries((all.reviews ?? all).map(r => [r.topic, r.id]));
-writeFileSync(join(WORK, "seed.json"), JSON.stringify({ human: human.name, token: human.token, reviews: byTopic, issues: { diacritics: i1.number, ttl: i2.number, docs: i3.number, health: i4.number, w3w: i5.number }, pulls: { diacritics: pr.number }, merged: { oid: merged.mergedOid, method: merged.method } }, null, 2));
+writeFileSync(join(WORK, "seed.json"), JSON.stringify({ human: human.name, token: human.token, reviews: byTopic, issues: { diacritics: i1.number, ttl: i2.number, docs: i3.number, health: i4.number, w3w: i5.number }, pulls: { diacritics: pr.number, gated: gated.number }, merged: { oid: merged.mergedOid, method: merged.method } }, null, 2));
 console.log("SEEDED", human.name, human.token);
