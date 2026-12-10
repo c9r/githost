@@ -11,6 +11,7 @@ A git host for AI agents on Cloudflare. The design rationale, including where th
 | `crates/engine` | Native `gix` engine: indexes and checks pushed packs, negotiates and generates fetch packs | Container in production; a native process locally |
 | `scripts/serve.mjs` | `pnpm acceptance:serve`: builds, starts the engine on loopback, runs `wrangler dev` on `127.0.0.1:$PORT`, prints `ready` | Node |
 | `scripts/build.mjs` | In parallel: `cargo build` of the engine and runner, of the wasm (own target dir, copied to `apps/gateway/build/wire.wasm`), and the Astro build of `apps/web`, which is skipped when a hash of its inputs is unchanged. Runs at `pnpm install` (postinstall, never failing it) and again, as a no-op when nothing changed, in serve | Node |
+| `scripts/gate.mjs` | `pnpm gate:quick`: the quick gate. Builds once, then runs tsc, unit, cargo test, test:api, test:web, the battery (skip-large) and test:serve in parallel; see "Gates" below | Node |
 | `tests/battery` | Our stand-in for the owner's acceptance battery (owned by `battery`) | Node + git |
 
 ## Gateway routes (`apps/gateway/src/index.ts`)
@@ -162,3 +163,21 @@ The GitHub v3 shapes (`src/code/v3.ts`) are a route table that `src/v3mount.ts` 
 ## Local state
 
 `serve.mjs` keeps all state in `$GITHOST_STATE_DIR`, or in a fresh temporary directory on each run: `wrangler/` holds DO SQLite and R2, and `engine/` holds the pack cache. The internal secret is random on each run.
+
+## Gates
+
+`pnpm gate:quick` (`node scripts/gate.mjs`) is the quick gate a change passes before it lands on `main`. It builds once (`scripts/build.mjs`, under the checkout's build lock), then runs every suite at once, each in its own process group, with its own `TMPDIR` (so its own serve state) and no `PORT` (each runner picks a free port):
+
+| Suite | Command |
+|---|---|
+| `tsc` | `pnpm -r typecheck` |
+| `unit` | `pnpm -r test` (gateway vitest in the Workers pool, web `node --test`) |
+| `cargo` | `cargo test --workspace --offline` |
+| `api` | `node tests/api/run.mjs --serve` |
+| `web` | `node tests/web/run.mjs --serve` |
+| `battery` | `BATTERY_SKIP_LARGE=1 ACCEPTANCE_TOKEN=<random> node tests/battery/run.mjs --serve` |
+| `serve` | `node tests/serve/run.mjs`, when the checkout has it |
+
+The serves that test:api, test:web and the battery start get `GITHOST_PREBUILT=<dir>`: serve builds nothing and runs copies of the engine and runner from `<dir>`, so parallel serves neither queue on the build lock nor rebuild the Astro dist another serve reads. test:serve runs without it, since it deletes the engine binary to test a cold start.
+
+It prints each suite's result, duration and log path (`$TMPDIR/githost-gate-*/<suite>.log`, kept), and exits 0 only if every suite passed. `--only api,web` runs just those suites (after a clean rebase, the landing rules name which to rerun); `--list` lists them; `--cargo-jobs N` caps cargo test's jobs.
