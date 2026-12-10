@@ -1,0 +1,20 @@
+// Org membership in two places: the org's members table (the truth, which can() reads through
+// ownerView) and the member's own memberships copy (GET /user/orgs). The org is written first;
+// a failure between the two leaves the copy stale, and the next change of that membership mends it.
+import { accountStub, type Env } from "../env";
+
+export type OrgRole = "member" | "owner";
+
+/** Add, change (role) or remove (null) `login`'s membership of `org`. False: wasn't a member. 2 calls. */
+export async function setMembership(env: Env, org: string, login: string, role: OrgRole | null): Promise<boolean> {
+  const o = accountStub(env, org);
+  const was = role ? (await o.setMember(login, role), true) : await o.removeMember(login);
+  await accountStub(env, login).recordMembership(org, role);
+  return was;
+}
+
+/** Org creation's owners: one call to the org, then one per owner in parallel (callers cap them). */
+export async function addOwners(env: Env, org: string, logins: string[]): Promise<void> {
+  await accountStub(env, org).setMembers(logins.map((login) => ({ login, role: "owner" as const })));
+  await Promise.all(logins.map((login) => accountStub(env, login).recordMembership(org, "owner")));
+}

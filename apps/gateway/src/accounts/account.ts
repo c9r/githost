@@ -105,6 +105,23 @@ export class Account extends DurableObject<Env> {
         PRIMARY KEY (slug, login_lc)
       );
       CREATE INDEX IF NOT EXISTS team_members_login ON team_members(login_lc);
+      -- A person's or agent's own copy of the orgs it belongs to (GET /user/orgs), written by
+      -- accounts/orgs.ts setMembership after the org's members row.
+      CREATE TABLE IF NOT EXISTS memberships (
+        org_lc TEXT PRIMARY KEY,
+        org TEXT NOT NULL,
+        role TEXT NOT NULL
+      );
+      -- An org's copy of the repositories each team is granted (GET /orgs/:org/teams/:slug/repos),
+      -- written by accounts/grants.ts setTeamGrant before the Repo DO's team_grants row.
+      CREATE TABLE IF NOT EXISTS team_repos (
+        slug TEXT NOT NULL,
+        repo_lc TEXT NOT NULL,
+        repo TEXT NOT NULL,
+        role TEXT NOT NULL,
+        PRIMARY KEY (slug, repo_lc)
+      );
+      CREATE INDEX IF NOT EXISTS team_repos_repo ON team_repos(repo_lc);
     `);
   }
 
@@ -269,6 +286,13 @@ export class Account extends DurableObject<Env> {
     this.sql.exec("INSERT OR REPLACE INTO members (login_lc, login, role) VALUES (?, ?, ?)", login.toLowerCase(), login, role);
   }
 
+  /** Several at once (org creation): one call however many. */
+  setMembers(list: { login: string; role: "member" | "owner" }[]): void {
+    this.org();
+    for (const m of list.slice(0, 100))
+      this.sql.exec("INSERT OR REPLACE INTO members (login_lc, login, role) VALUES (?, ?, ?)", m.login.toLowerCase(), m.login, m.role);
+  }
+
   removeMember(login: string): boolean {
     this.org();
     const lc = login.toLowerCase();
@@ -291,6 +315,9 @@ export class Account extends DurableObject<Env> {
   deleteTeam(slug: string): boolean {
     this.org();
     this.sql.exec("DELETE FROM team_members WHERE slug = ?", slug);
+    // The Repo DOs keep their team_grants rows for the slug; they grant nothing without the team
+    // (roleOf reads team membership from here), and a new team of that name starts with none.
+    this.sql.exec("DELETE FROM team_repos WHERE slug = ?", slug);
     return this.sql.exec("DELETE FROM teams WHERE slug = ?", slug).rowsWritten > 0;
   }
 
@@ -327,6 +354,50 @@ export class Account extends DurableObject<Env> {
         slug,
       )
       .toArray();
+  }
+
+  // ---- memberships (people and agents) ----
+
+  /** Record (or, with null, forget) membership of `org`; the org's members row is the truth. */
+  recordMembership(org: string, role: "member" | "owner" | null): void {
+    if (role) this.sql.exec("INSERT OR REPLACE INTO memberships (org_lc, org, role) VALUES (?, ?, ?)", org.toLowerCase(), org, role);
+    else this.sql.exec("DELETE FROM memberships WHERE org_lc = ?", org.toLowerCase());
+  }
+
+  memberships(): { org: string; role: "member" | "owner" }[] {
+    return this.sql.exec<{ org: string; role: "member" | "owner" }>("SELECT org, role FROM memberships ORDER BY org_lc LIMIT 500").toArray();
+  }
+
+  // ---- team repositories (orgs) ----
+
+  /** Record (or, with null, forget) a team's grant on `repo` (owner/name). */
+  recordTeamRepo(slug: string, repo: string, role: Role | null): "ok" | "no team" {
+    this.org();
+    if (!role) {
+      this.sql.exec("DELETE FROM team_repos WHERE slug = ? AND repo_lc = ?", slug, repo.toLowerCase());
+      return "ok";
+    }
+    if (!this.sql.exec("SELECT 1 FROM teams WHERE slug = ?", slug).toArray().length) return "no team";
+    this.sql.exec("INSERT OR REPLACE INTO team_repos (slug, repo_lc, repo, role) VALUES (?, ?, ?, ?)", slug, repo.toLowerCase(), repo, role);
+    return "ok";
+  }
+
+  teamRepos(slug: string, after: string, limit: number): { repo: string; role: Role }[] | null {
+    this.org();
+    if (!this.sql.exec("SELECT 1 FROM teams WHERE slug = ?", slug).toArray().length) return null;
+    return this.sql
+      .exec<{ repo: string; role: Role }>(
+        "SELECT repo, role FROM team_repos WHERE slug = ? AND repo_lc > ? ORDER BY repo_lc LIMIT ?",
+        slug,
+        after.toLowerCase(),
+        Math.max(1, Math.min(limit, 500)),
+      )
+      .toArray();
+  }
+
+  /** A deleted repository leaves every team's list (one statement, indexed). */
+  forgetRepo(repo: string): void {
+    this.sql.exec("DELETE FROM team_repos WHERE repo_lc = ?", repo.toLowerCase());
   }
 }
 
