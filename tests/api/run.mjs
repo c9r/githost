@@ -1314,6 +1314,42 @@ async function codeReads({ alice, rita, olga }) {
     eq((await call("GET", `${V}/readme/d?ref=docs`, as)).json.name, "README.txt", "v3 readme in a directory");
     eq((await call("GET", `${V}/readme`, as)).status, 404, "v3 no README");
   });
+  await check("code: branches page — default first, ahead/behind, tip author's account, open pull, paged, fixed cost", async () => {
+    // A branch one commit ahead of main, authored as alice (githost's own address names her).
+    await git(w, "checkout", "-qb", "topic", "main");
+    put("t.txt", "t\n");
+    await git(w, "add", "-A");
+    await git(w, "-c", `user.email=${alice.name}@githost`, "commit", "-qm", "t1 on topic");
+    await git(w, "push", "-q", remote(R, alice), "topic");
+    await git(w, "checkout", "-q", "main");
+    const pr = await ok("POST", `${A}/pulls`, { auth: bearer(alice), body: { title: "Topic", head: "topic", base: "main" } });
+    const r = await call("GET", `${A}/branches?per_page=100`, as);
+    expect(r.status === 200, `branches ${r.status} ${r.text}`);
+    expect(sub(r) <= 7, `subrequests ${sub(r)}`);
+    const heads = (await git(w, "ls-remote", "--heads", remote(R, alice))).split("\n").filter(Boolean).length;
+    eq([r.json.default, r.json.total, r.json.branches.length], ["refs/heads/main", heads, heads], "default and total");
+    eq([r.json.branches[0].name, r.json.branches[0].default], ["refs/heads/main", true], "default first");
+    const by = Object.fromEntries(r.json.branches.map((b) => [b.name.slice(11), b]));
+    const t = by.topic;
+    eq([t.ahead, t.behind, t.countsCapped, t.account?.login, t.pull?.number, t.pull?.state], [1, 0, false, alice.name, pr.number, "open"], "topic");
+    const count = async (range) => Number(await git(w, "rev-list", "--count", range));
+    eq([by.feat.ahead, by.feat.behind], [await count("main..feat"), await count("feat..main")], "feat against main");
+    eq([by.feat.pull, by.feat.account], [null, null], "feat: no pull, no account");
+    // Pages: one branch per page, following Link, give every branch once.
+    const seen = [];
+    let next = `${A}/branches?per_page=1`;
+    while (next) {
+      const p = await call("GET", next, as);
+      seen.push(...p.json.branches.map((b) => b.name));
+      next = /<([^>]+)>; rel="next"/.exec(p.headers.get("link") ?? "")?.[1] ?? null;
+    }
+    eq(seen, r.json.branches.map((b) => b.name), "paged branches");
+    // Blame names an account where the author's email does, and null where it doesn't.
+    const bl = await ok("GET", `${A}/blame?ref=topic&path=t.txt`, as);
+    eq(Object.values(bl.commits).map((c) => c.account?.login), [alice.name], "blame account");
+    eq(Object.values((await ok("GET", `${A}/blame?ref=main&path=a.txt`, as)).commits).every((c) => c.account === null), true, "blame: no account");
+    eq((await call("GET", `${A}/branches`, { auth: bearer(olga) })).status, 404, "outsider branches");
+  });
 }
 
 main().catch((e) => {
