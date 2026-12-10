@@ -26,6 +26,17 @@ export const MAX_CHECKS_PER_SHA = 1000;
 const WATCHDOG_BATCH = 20;
 /** Dispatches kept for re-runs once their run registers its own copy. */
 const DISPATCH_KEEP_MS = 7 * 24 * 3600_000;
+/**
+ * Dispatches the runner hasn't taken (down, starting, refusing) wait in ci_dispatches as
+ * `pending`; the Repo DO's alarm sends at most this many per invocation (one subrequest each).
+ */
+export const DISPATCH_RETRY_BATCH = 4;
+/** Backoff between tries of a pending dispatch: 15 s, 30 s, 1 min, 2 min, then every 5 min. */
+export const retryDelay = (tries: number) => Math.min(15_000 * 2 ** Math.max(0, tries - 1), 5 * 60_000);
+/** A dispatch no runner has taken for this long fails its run (with a job saying why). */
+export const DISPATCH_HORIZON_MS = 6 * 3600_000;
+/** A new dispatch is the API's to send first; the alarm only looks after this long. */
+const FIRST_TRY_MS = 60_000;
 
 export const RUN_CONCLUSIONS = ["success", "failure", "cancelled", "skipped", "timed_out"] as const;
 export const CHECK_CONCLUSIONS = ["action_required", "cancelled", "failure", "neutral", "success", "skipped", "stale", "timed_out"] as const;
@@ -100,16 +111,31 @@ const SCHEMA = `
     at INTEGER NOT NULL, payload TEXT NOT NULL);
 `;
 
+/** Runs a runner has taken: the watchdog leaves runs whose dispatch is still pending alone. */
+const TAKEN = "dispatch_id NOT IN (SELECT id FROM ci_dispatches WHERE state = 'pending')";
+
 const ready = new WeakSet<SqlStorage>();
 export function ensureSchema(sql: SqlStorage): void {
   if (ready.has(sql)) return;
   sql.exec(SCHEMA);
+  // Pending dispatches (added after the table): state pending | sent | cancelled | failed.
+  const cols = new Set(sql.exec<{ name: string }>("SELECT name FROM pragma_table_info('ci_dispatches')").toArray().map((c) => c.name));
+  if (!cols.has("state")) {
+    sql.exec(`ALTER TABLE ci_dispatches ADD COLUMN state TEXT NOT NULL DEFAULT 'sent';
+      ALTER TABLE ci_dispatches ADD COLUMN tries INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE ci_dispatches ADD COLUMN next_at INTEGER;
+      ALTER TABLE ci_dispatches ADD COLUMN error TEXT;
+      ALTER TABLE ci_dispatches ADD COLUMN run_id INTEGER;`);
+  }
+  sql.exec("CREATE INDEX IF NOT EXISTS ci_dispatches_due ON ci_dispatches(state, next_at)");
   ready.add(sql);
 }
 
 const RUN_SELECT = `SELECT r.*, w.path AS workflow_path, w.name AS workflow_name,
-  COALESCE(a.type, 'Bot') AS actor_type, COALESCE(t.type, 'Bot') AS triggering_actor_type
+  COALESCE(a.type, 'Bot') AS actor_type, COALESCE(t.type, 'Bot') AS triggering_actor_type,
+  d.state AS dispatch_state, d.tries AS dispatch_tries, d.next_at AS dispatch_next_at, d.error AS dispatch_error
   FROM ci_runs r JOIN ci_workflows w ON w.id = r.workflow_id
+  LEFT JOIN ci_dispatches d ON d.id = r.dispatch_id
   LEFT JOIN ci_actors a ON a.login = r.actor LEFT JOIN ci_actors t ON t.login = r.triggering_actor`;
 const CHECK_SELECT = `SELECT c.*, COALESCE(a.type, 'Bot') AS creator_type, w.name AS workflow_name
   FROM ci_checks c LEFT JOIN ci_actors a ON a.login = c.creator
@@ -265,11 +291,64 @@ export class CiStore {
 
   // ---- the runner's side (contract: projects/ci/PLAN.md) ----
 
-  /** Remember a dispatch (so a re-run can repeat it) and return it with its id. */
-  newDispatch(d: Omit<Dispatch, "dispatchId">): Dispatch {
+  /**
+   * Remember a dispatch (so a re-run can repeat it) and return it with its id. It starts
+   * `pending`: whoever made it sends it next and reports how that went (dispatchSent /
+   * dispatchFailed); if nobody does, the alarm sends it after FIRST_TRY_MS. `runId`: the run it
+   * stands for (a placeholder, or the run being re-run), failed if no runner ever takes it.
+   */
+  newDispatch(d: Omit<Dispatch, "dispatchId">, runId: number | null = null): Dispatch {
     const full: Dispatch = { ...d, dispatchId: crypto.randomUUID() };
-    this.sql.exec("INSERT INTO ci_dispatches (id, body, at) VALUES (?, ?, ?)", full.dispatchId, JSON.stringify(full), Date.now());
+    const now = Date.now();
+    this.sql.exec(
+      "INSERT INTO ci_dispatches (id, body, at, state, tries, next_at, run_id) VALUES (?, ?, ?, 'pending', 0, ?, ?)",
+      full.dispatchId, JSON.stringify(full), now, now + FIRST_TRY_MS, runId,
+    );
     return full;
+  }
+
+  /** The runner took dispatch `id` (202). Its run's silence counts from now. */
+  dispatchSent(id: string, now = Date.now()) {
+    this.sql.exec("UPDATE ci_dispatches SET state = 'sent', next_at = NULL, error = NULL WHERE id = ? AND state = 'pending'", id);
+    this.sql.exec("UPDATE ci_runs SET last_seen = ? WHERE dispatch_id = ? AND status != 'completed'", now, id);
+    return {};
+  }
+
+  /** The runner didn't take dispatch `id`: try again later (the alarm), with backoff. */
+  async dispatchFailed(id: string, error: string, now = Date.now()) {
+    const d = this.sql.exec<{ tries: number }>("SELECT tries FROM ci_dispatches WHERE id = ? AND state = 'pending'", id).toArray()[0];
+    if (!d) return {};
+    this.sql.exec("UPDATE ci_dispatches SET tries = ?, next_at = ?, error = ? WHERE id = ?", d.tries + 1, now + retryDelay(d.tries + 1), error.slice(0, 500), id);
+    await this.armWatchdog();
+    return {};
+  }
+
+  /**
+   * A queued run standing for a dispatch of one known workflow, until the runner registers it
+   * (it then fills this run in rather than making another), so the run shows at once.
+   */
+  private placeholderRun(d: Dispatch, now: number): number {
+    const path = d.workflow!;
+    const name = path.split("/").pop()!.replace(/\.ya?ml$/, "");
+    this.sql.exec("INSERT INTO ci_workflows (path, name, created_at, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(path) DO NOTHING", path, name, now, now);
+    const wf = this.sql.exec<{ id: number }>("SELECT id FROM ci_workflows WHERE path = ?", path).one().id;
+    return this.insertRun(wf, d, now);
+  }
+
+  /** A new run (attempt 1, queued, no jobs yet) of workflow `wf` for dispatch `d`, with its suite. */
+  private insertRun(wf: number, d: Dispatch, now: number): number {
+    const n = this.sql.exec<{ n: number | null }>("SELECT MAX(run_number) AS n FROM ci_runs WHERE workflow_id = ?", wf).one().n ?? 0;
+    this.sql.exec("INSERT INTO ci_suites (head_sha, head_branch, creator, run_id, created_at, updated_at) VALUES (?, ?, 'github-actions', NULL, ?, ?)", d.sha, d.ref, now, now);
+    const suite = this.sql.exec<{ id: number }>("SELECT last_insert_rowid() AS id").one().id;
+    this.sql.exec(
+      `INSERT INTO ci_runs (workflow_id, run_number, attempt, dispatch_id, dispatch, event, sha, ref, actor, triggering_actor,
+       status, conclusion, suite_id, created_at, updated_at, run_started_at, last_seen)
+       VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?, 'queued', NULL, ?, ?, ?, ?, ?)`,
+      wf, n + 1, d.dispatchId, JSON.stringify(d), d.event, d.sha, d.ref, d.actor, d.actor, suite, now, now, now, now,
+    );
+    const id = this.sql.exec<{ id: number }>("SELECT last_insert_rowid() AS id").one().id;
+    this.sql.exec("UPDATE ci_suites SET run_id = ? WHERE id = ?", id, suite);
+    return id;
   }
 
   /** `POST /internal/ci/runs`: register a workflow run (or, with runId, its next attempt). */
@@ -288,6 +367,7 @@ export class CiStore {
     const keys = new Set(a.jobs.map((j) => j.key));
     if (keys.size !== a.jobs.length) return err(400, "job keys must be unique");
     const out = this.tx(() => {
+      this.dispatchSent(a.dispatchId, now);
       let r: RunRow;
       let carry = new Map<string, CheckRow>();
       if (a.runId) {
@@ -317,19 +397,22 @@ export class CiStore {
           a.workflowPath, a.workflowName, now, now,
         );
         const wf = this.sql.exec<{ id: number }>("SELECT id FROM ci_workflows WHERE path = ?", a.workflowPath).one().id;
-        const n = this.sql.exec<{ n: number | null }>("SELECT MAX(run_number) AS n FROM ci_runs WHERE workflow_id = ?", wf).one().n ?? 0;
-        this.sql.exec("INSERT INTO ci_suites (head_sha, head_branch, creator, run_id, created_at, updated_at) VALUES (?, ?, 'github-actions', NULL, ?, ?)", a.sha, a.ref, now, now);
-        const suite = this.sql.exec<{ id: number }>("SELECT last_insert_rowid() AS id").one().id;
-        const d = this.sql.exec<{ body: string }>("SELECT body FROM ci_dispatches WHERE id = ?", a.dispatchId).toArray()[0]?.body;
-        const dispatch = d ?? JSON.stringify({ dispatchId: a.dispatchId, repo: this.repo, event: a.event, sha: a.sha, ref: a.ref, actor: a.actor });
-        this.sql.exec(
-          `INSERT INTO ci_runs (workflow_id, run_number, attempt, dispatch_id, dispatch, event, sha, ref, actor, triggering_actor,
-           status, conclusion, suite_id, created_at, updated_at, run_started_at, last_seen)
-           VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?, 'queued', NULL, ?, ?, ?, ?, ?)`,
-          wf, n + 1, a.dispatchId, dispatch, a.event, a.sha, a.ref, a.actor, a.actor, suite, now, now, now, now,
-        );
-        const id = this.sql.exec<{ id: number }>("SELECT last_insert_rowid() AS id").one().id;
-        this.sql.exec("UPDATE ci_suites SET run_id = ? WHERE id = ?", id, suite);
+        // The placeholder this dispatch made (a workflow_dispatch), still without jobs: fill it in.
+        const placeholder = this.sql
+          .exec<{ id: number }>(
+            "SELECT r.id FROM ci_runs r WHERE r.dispatch_id = ? AND r.workflow_id = ? AND r.attempt = 1 AND NOT EXISTS (SELECT 1 FROM ci_checks c WHERE c.run_id = r.id)",
+            a.dispatchId, wf,
+          )
+          .toArray()[0];
+        let id: number;
+        if (placeholder) {
+          id = placeholder.id;
+          this.sql.exec("UPDATE ci_runs SET updated_at = ?, run_started_at = ?, last_seen = ? WHERE id = ?", now, now, now, id);
+        } else {
+          const d = this.sql.exec<{ body: string }>("SELECT body FROM ci_dispatches WHERE id = ?", a.dispatchId).toArray()[0]?.body;
+          const dispatch: Dispatch = d ? JSON.parse(d) : { dispatchId: a.dispatchId, repo: this.repo, event: a.event, sha: a.sha, ref: a.ref, actor: a.actor };
+          id = this.insertRun(wf, { ...dispatch, event: a.event, sha: a.sha, ref: a.ref, actor: a.actor }, now);
+        }
         r = this.runRow(id)!;
       }
       const jobIds: Record<string, number> = {};
@@ -474,7 +557,14 @@ export class CiStore {
     const r = this.resolve(a.ref);
     if (!r || /^[0-9a-f]{40}$/.test(a.ref)) return err(422, `No ref found for: ${a.ref}`);
     this.who(a.actor);
-    return this.newDispatch({ repo: this.repo, event: "workflow_dispatch", sha: r.sha, ref: r.ref, actor: a.actor.login, inputs: a.inputs, workflow: path });
+    // The run shows (queued) at once, whether or not a runner is up yet.
+    return this.tx(() => {
+      const now = Date.now();
+      const d = this.newDispatch({ repo: this.repo, event: "workflow_dispatch", sha: r.sha, ref: r.ref, actor: a.actor.login, inputs: a.inputs, workflow: path });
+      const runId = this.placeholderRun(d, now);
+      this.sql.exec("UPDATE ci_dispatches SET run_id = ? WHERE id = ?", runId, d.dispatchId);
+      return d;
+    });
   }
 
   /** `POST actions/runs/{id}/rerun[-failed-jobs]`: mark the run queued; return the dispatch. */
@@ -493,23 +583,20 @@ export class CiStore {
       }
       this.who(actor);
       const prev = JSON.parse(this.sql.exec<{ d: string }>("SELECT dispatch AS d FROM ci_runs WHERE id = ?", id).one().d) as Dispatch;
-      const d = this.newDispatch({
-        ...prev,
-        workflow: r.workflow_path,
-        rerun: { runId: id, ...(jobs ? { jobs } : {}) },
-      });
+      const d = this.newDispatch(
+        {
+          ...prev,
+          workflow: r.workflow_path,
+          rerun: { runId: id, ...(jobs ? { jobs } : {}) },
+        },
+        id,
+      );
       this.sql.exec(
-        "UPDATE ci_runs SET status = 'queued', conclusion = NULL, rerun_jobs = ?, triggering_actor = ?, cancel_requested = 0, updated_at = ?, last_seen = ? WHERE id = ?",
-        JSON.stringify(jobs ?? null), actor.login, now, now, id,
+        "UPDATE ci_runs SET status = 'queued', conclusion = NULL, rerun_jobs = ?, triggering_actor = ?, cancel_requested = 0, updated_at = ?, last_seen = ?, dispatch_id = ? WHERE id = ?",
+        JSON.stringify(jobs ?? null), actor.login, now, now, d.dispatchId, id,
       );
       return { dispatch: d, before: { status: r.status, conclusion: r.conclusion } };
     });
-  }
-
-  /** The runner couldn't be reached: put a run back as it was before `rerun`. */
-  rerunFailed(id: number, before: { status: string; conclusion: string | null }) {
-    this.sql.exec("UPDATE ci_runs SET status = ?, conclusion = ?, rerun_jobs = NULL WHERE id = ? AND status = 'queued'", before.status, before.conclusion, id);
-    return {};
   }
 
   /** `POST actions/runs/{id}/cancel`: the runner learns from its next callback reply. */
@@ -517,8 +604,77 @@ export class CiStore {
     const r = this.runRow(id);
     if (!r) return err(404, "workflow run not found");
     if (r.status === "completed") return err(409, "Cannot cancel a workflow run that is completed.");
-    this.sql.exec("UPDATE ci_runs SET cancel_requested = 1, updated_at = ? WHERE id = ?", Date.now(), id);
-    return { dispatchId: r.dispatch_id, runId: id };
+    const now = Date.now();
+    // Not taken by a runner yet: nothing to stop; the run ends here.
+    if (r.dispatch_state === "pending")
+      return this.tx(() => {
+        this.sql.exec("UPDATE ci_dispatches SET state = 'cancelled', next_at = NULL WHERE id = ?", r.dispatch_id);
+        this.endUnstarted(r, "cancelled", null, now);
+        return { dispatchId: r.dispatch_id, runId: id, pending: true };
+      });
+    this.sql.exec("UPDATE ci_runs SET cancel_requested = 1, updated_at = ? WHERE id = ?", now, id);
+    return { dispatchId: r.dispatch_id, runId: id, pending: false };
+  }
+
+  /**
+   * End a run whose dispatch no runner took. A re-run goes back to how its last attempt ended;
+   * a new run ends `conclusion`, with a "(runner)" job saying why when there's a `why`.
+   */
+  private endUnstarted(r: RunRow, conclusion: "cancelled" | "failure", why: { title: string; summary: string } | null, now: number): void {
+    const jobs = this.jobsOf(r.id, r.attempt);
+    if (jobs.length) {
+      this.sql.exec("UPDATE ci_runs SET rerun_jobs = NULL, cancel_requested = 0 WHERE id = ?", r.id);
+      this.settle(r.id, now);
+      return;
+    }
+    if (why) {
+      this.sql.exec(
+        `INSERT INTO ci_checks (kind, run_id, attempt, job_key, needs, suite_id, head_sha, head_branch, name, status, conclusion, steps,
+         started_at, completed_at, created_at, updated_at, creator, output)
+         VALUES ('job', ?, ?, '(runner)', '[]', ?, ?, ?, '(runner)', 'completed', ?, '[]', ?, ?, ?, ?, 'github-actions', ?)`,
+        r.id, r.attempt, r.suite_id, r.sha, r.ref, conclusion, now, now, now, now, JSON.stringify({ ...why, text: null }),
+      );
+      this.settle(r.id, now);
+      return;
+    }
+    this.sql.exec("UPDATE ci_runs SET status = 'completed', conclusion = ?, updated_at = ? WHERE id = ?", conclusion, now, r.id);
+    this.sql.exec("UPDATE ci_suites SET updated_at = ? WHERE id = ?", now, r.suite_id);
+    const nr = this.runRow(r.id)!;
+    emit(this.sql, { type: "workflow_run", action: "completed", actor: this.actorOf(nr), payload: this.runPayload(nr) }, now);
+  }
+
+  /**
+   * The alarm's resend: up to DISPATCH_RETRY_BATCH pending dispatches that are due, one runner
+   * call each. Taken → sent; refused → tried again later (backoff); past DISPATCH_HORIZON_MS
+   * → failed, and its run with it.
+   */
+  async retryDispatches(send: (d: Dispatch) => Promise<string | null>, now = Date.now()): Promise<number> {
+    const due = this.sql
+      .exec<{ id: string; body: string; at: number; tries: number; run_id: number | null; error: string | null }>(
+        "SELECT id, body, at, tries, run_id, error FROM ci_dispatches WHERE state = 'pending' AND next_at <= ? ORDER BY next_at LIMIT ?",
+        now, DISPATCH_RETRY_BATCH,
+      )
+      .toArray();
+    for (const d of due) {
+      if (now - d.at > DISPATCH_HORIZON_MS) {
+        this.tx(() => {
+          this.sql.exec("UPDATE ci_dispatches SET state = 'failed', next_at = NULL WHERE id = ?", d.id);
+          const r = d.run_id === null ? null : this.runRow(d.run_id);
+          if (r && r.status !== "completed" && r.dispatch_id === d.id) {
+            const hours = Math.round(DISPATCH_HORIZON_MS / 3600_000);
+            this.endUnstarted(r, "failure", {
+              title: "No runner took this run",
+              summary: `For ${hours} hours githost tried to hand this run to a runner (${d.tries} ${d.tries === 1 ? "try" : "tries"}) and none took it${d.error ? `; the last answer: ${d.error}` : ""}. Re-run it once a runner is up.`,
+            }, now);
+          }
+        });
+        continue;
+      }
+      const error = await send(JSON.parse(d.body) as Dispatch);
+      if (error === null) this.dispatchSent(d.id, Date.now());
+      else this.sql.exec("UPDATE ci_dispatches SET tries = tries + 1, next_at = ?, error = ? WHERE id = ? AND state = 'pending'", Date.now() + retryDelay(d.tries + 1), error.slice(0, 500), d.id);
+    }
+    return due.length;
   }
 
   // ---- secrets (write-only: values leave only in the runner's /runs reply) ----
@@ -802,8 +958,12 @@ export class CiStore {
 
   /** When the watchdog next needs to look, or null if no run is live. */
   nextWatch(): number | null {
-    const t = this.sql.exec<{ t: number | null }>("SELECT MIN(last_seen) AS t FROM ci_runs WHERE status != 'completed'").one().t;
-    return t === null ? null : t + STALL_MS;
+    const t = this.sql
+      .exec<{ t: number | null }>(`SELECT MIN(last_seen) AS t FROM ci_runs WHERE status != 'completed' AND ${TAKEN}`)
+      .one().t;
+    const p = this.sql.exec<{ t: number | null }>("SELECT MIN(next_at) AS t FROM ci_dispatches WHERE state = 'pending'").one().t;
+    const w = t === null ? null : t + STALL_MS;
+    return w === null ? p : p === null ? w : Math.min(w, p);
   }
 
   async armWatchdog(): Promise<void> {
@@ -816,7 +976,7 @@ export class CiStore {
   /** Fail runs whose runner went quiet: their unfinished jobs end as failed (or cancelled). */
   async watchdog(now = Date.now()): Promise<number> {
     const stale = this.sql
-      .exec<{ id: number }>("SELECT id FROM ci_runs WHERE status != 'completed' AND last_seen <= ? ORDER BY last_seen LIMIT ?", now - STALL_MS, WATCHDOG_BATCH)
+      .exec<{ id: number }>(`SELECT id FROM ci_runs WHERE status != 'completed' AND last_seen <= ? AND ${TAKEN} ORDER BY last_seen LIMIT ?`, now - STALL_MS, WATCHDOG_BATCH)
       .toArray();
     for (const { id } of stale) {
       this.tx(() => {
@@ -842,7 +1002,7 @@ export class CiStore {
         this.settle(id, now);
       });
     }
-    this.sql.exec("DELETE FROM ci_dispatches WHERE id IN (SELECT id FROM ci_dispatches WHERE at < ? LIMIT 500)", now - DISPATCH_KEEP_MS);
+    this.sql.exec("DELETE FROM ci_dispatches WHERE id IN (SELECT id FROM ci_dispatches WHERE at < ? AND state != 'pending' LIMIT 500)", now - DISPATCH_KEEP_MS);
     if (stale.length === WATCHDOG_BATCH) await this.storage.setAlarm(now + 1000);
     else await this.armWatchdog();
     return stale.length;
@@ -939,8 +1099,10 @@ export async function ciOp(storage: DurableObjectStorage, env: Env, op: string, 
       if (!isErr(out)) await s.armWatchdog();
       return out;
     }
-    case "rerunFailed":
-      return s.rerunFailed(n("id"), args.before as never);
+    case "dispatchSent":
+      return s.dispatchSent(String(args.id));
+    case "dispatchFailed":
+      return s.dispatchFailed(String(args.id), String(args.error ?? "the runner did not take it"));
     case "cancel":
       return s.cancel(n("id"));
     case "listSecrets":
@@ -993,5 +1155,8 @@ export async function ciAlarm(storage: DurableObjectStorage, env: Env): Promise<
   const has = storage.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM sqlite_master WHERE name = 'ci_runs'").one().n;
   if (!has) return;
   const s = new CiStore(storage, env, "");
+  // Dispatches no runner has taken yet, a few per alarm; then the watchdog (which re-arms).
+  const { trySend } = await import("./runner");
+  await s.retryDispatches((d) => trySend(env, d));
   await s.watchdog();
 }

@@ -5,7 +5,7 @@
 import { createServer } from "node:http";
 
 export async function startFakeRunner() {
-  const state = { secret: null, dispatches: [], cancels: [], url: "", forward: null };
+  const state = { secret: null, dispatches: [], cancels: [], url: "", forward: null, down: false };
   const server = createServer((req, res) => {
     let body = "";
     req.on("data", (c) => (body += c));
@@ -13,6 +13,8 @@ export async function startFakeRunner() {
       if (req.method === "GET" && req.url === "/health") return res.end("ok");
       state.secret ??= req.headers["x-githost-secret"] ?? null;
       if (req.headers["x-githost-secret"] !== state.secret) return (res.statusCode = 403), res.end();
+      // `down`: refuse dispatches as a runner that is still starting would (the gateway keeps them pending).
+      if (state.down && req.url === "/dispatch") return (res.statusCode = 503), res.end("starting");
       const v = body ? JSON.parse(body) : {};
       // A real runner, when a test started one, takes what `forward` picks (end to end).
       const to = state.forward && (req.url === "/dispatch" || req.url === "/cancel") ? state.forward(v) : null;

@@ -4,7 +4,7 @@ import { env, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test"
 import { describe, expect, it } from "vitest";
 import { repoStub } from "../src/env";
 import type { Repo } from "../src/repo";
-import { CiStore, requiredChecksState, STALL_MS } from "../src/ci/store";
+import { CiStore, DISPATCH_HORIZON_MS, requiredChecksState, STALL_MS } from "../src/ci/store";
 
 const SHA = "a".repeat(40);
 let n = 0;
@@ -123,5 +123,91 @@ describe("sealed boxes and log archives", () => {
     expect(v.getUint32(cd, true)).toBe(0x02014b50);
     expect(v.getUint32(cd + 16, true)).toBe(0x363a3020); // CRC-32 of "hello\n"
     expect(v.getUint32(cd + 24, true)).toBe(6);
+  });
+});
+
+describe("pending dispatches (no runner yet)", () => {
+  const R = "acceptance/x";
+  const pending = (state: DurableObjectState) =>
+    state.storage.sql.exec<{ state: string; tries: number; next_at: number | null }>("SELECT state, tries, next_at FROM ci_dispatches ORDER BY at DESC LIMIT 1").one();
+
+  it("a re-run the runner refused waits, is retried by the alarm with backoff, and is sent once the runner takes it", async () => {
+    const stub = fresh();
+    const reg = await register(stub);
+    await stub.ci("jobUpdate", { repo: R, id: reg.jobIds.build, update: { status: "completed", conclusion: "failure", steps: [] } });
+    const { dispatch } = (await stub.ci("rerun", { repo: R, id: reg.runId, failedOnly: true, actor: { login: "alice", type: "Bot" } })) as { dispatch: { dispatchId: string } };
+    await stub.ci("dispatchFailed", { repo: R, id: dispatch.dispatchId, error: "runner unreachable" });
+    const run = (await stub.ci("getRun", { repo: R, id: reg.runId })) as { status: string; waiting_for_runner: { tries: number; last_error: string } | null };
+    expect(run.status).toBe("queued");
+    expect(run.waiting_for_runner).toMatchObject({ tries: 1, last_error: "runner unreachable" });
+    const alarm = await runInDurableObject(stub, (_: Repo, state) => state.storage.getAlarm());
+    expect(alarm! - Date.now()).toBeLessThan(20_000);
+    await runInDurableObject(stub, async (_: Repo, state) => {
+      const s = new CiStore(state.storage, env, "");
+      // Refused again: two tries, the next one later.
+      expect(await s.retryDispatches(async () => "still down", Date.now() + 20_000)).toBe(1);
+      const p = pending(state);
+      expect([p.state, p.tries]).toEqual(["pending", 2]);
+      expect(p.next_at! - Date.now()).toBeGreaterThan(25_000);
+      // The watchdog leaves a run whose dispatch is pending alone, however long it waits.
+      expect(await s.watchdog(Date.now() + STALL_MS * 3)).toBe(0);
+      // Taken.
+      const sent: string[] = [];
+      expect(await s.retryDispatches(async (d) => (sent.push(d.dispatchId), null), Date.now() + 60_000)).toBe(1);
+      expect(sent).toEqual([dispatch.dispatchId]);
+      expect(pending(state).state).toBe("sent");
+    });
+    const after = (await stub.ci("getRun", { repo: R, id: reg.runId })) as { waiting_for_runner: unknown };
+    expect(after.waiting_for_runner).toBeNull();
+  });
+
+  it("a workflow dispatch no runner ever takes fails its placeholder run with a job saying why; the runner's registration fills a placeholder in", async () => {
+    const stub = fresh();
+    await register(stub); // the repo's CI state exists
+    const ids = await runInDurableObject(stub, (_: Repo, state) => {
+      const s = new CiStore(state.storage, env, R) as unknown as { newDispatch: (d: object) => { dispatchId: string }; placeholderRun: (d: object, now: number) => number; sql: SqlStorage };
+      const mk = () => {
+        const d = s.newDispatch({ repo: R, event: "workflow_dispatch", sha: SHA, ref: "refs/heads/main", actor: "alice", workflow: ".github/workflows/deploy.yml" });
+        const runId = s.placeholderRun(d, Date.now());
+        s.sql.exec("UPDATE ci_dispatches SET run_id = ? WHERE id = ?", runId, d.dispatchId);
+        return { dispatchId: d.dispatchId, runId };
+      };
+      return { lost: mk(), found: mk() };
+    });
+    const queued = (await stub.ci("getRun", { repo: R, id: ids.lost.runId })) as { status: string; name: string; run_number: number };
+    expect([queued.status, queued.name, queued.run_number]).toEqual(["queued", "deploy", 1]);
+    // The runner registers the second: same run, now with its jobs and the workflow's name.
+    const reg = (await stub.ci("register", {
+      repo: R, dispatchId: ids.found.dispatchId, workflowPath: ".github/workflows/deploy.yml", workflowName: "Deploy", sha: SHA, ref: "refs/heads/main",
+      event: "workflow_dispatch", actor: "alice", jobs: [{ key: "ship", name: "ship", needs: [] }],
+    })) as { runId: number };
+    expect(reg.runId).toBe(ids.found.runId);
+    expect(((await stub.ci("getRun", { repo: R, id: reg.runId })) as { name: string }).name).toBe("Deploy");
+    // The first: past the horizon, failed with a reason.
+    await runInDurableObject(stub, async (_: Repo, state) => {
+      const s = new CiStore(state.storage, env, "");
+      await s.retryDispatches(async () => "down", Date.now() + 120_000);
+      await s.retryDispatches(async () => "up, too late", Date.now() + DISPATCH_HORIZON_MS + 120_000);
+    });
+    const lost = (await stub.ci("getRun", { repo: R, id: ids.lost.runId })) as { status: string; conclusion: string };
+    expect([lost.status, lost.conclusion]).toEqual(["completed", "failure"]);
+    const jobs = (await stub.ci("runJobs", { repo: R, id: ids.lost.runId, all: false, attempt: null, limit: 10, offset: 0 })) as { jobs: { id: number; name: string }[] };
+    expect(jobs.jobs.map((j) => j.name)).toEqual(["(runner)"]);
+    const why = (await stub.ci("getCheck", { repo: R, id: jobs.jobs[0].id })) as { output: { title: string; summary: string } };
+    expect(why.output.title).toBe("No runner took this run");
+    expect(why.output.summary).toMatch(/1 try\) and none took it; the last answer: down/);
+  });
+
+  it("cancelling a run no runner took ends it at once", async () => {
+    const stub = fresh();
+    await register(stub);
+    const runId = await runInDurableObject(stub, (_: Repo, state) => {
+      const s = new CiStore(state.storage, env, R) as unknown as { newDispatch: (d: object) => { dispatchId: string }; placeholderRun: (d: object, now: number) => number };
+      return s.placeholderRun(s.newDispatch({ repo: R, event: "workflow_dispatch", sha: SHA, ref: "refs/heads/main", actor: "alice", workflow: ".github/workflows/ci.yml" }), Date.now());
+    });
+    const r = (await stub.ci("cancel", { repo: R, id: runId })) as { pending: boolean };
+    expect(r.pending).toBe(true);
+    const run = (await stub.ci("getRun", { repo: R, id: runId })) as { status: string; conclusion: string };
+    expect([run.status, run.conclusion]).toEqual(["completed", "cancelled"]);
   });
 });

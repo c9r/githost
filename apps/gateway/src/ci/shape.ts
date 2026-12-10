@@ -23,6 +23,10 @@ export interface RunRow {
   created_at: number;
   updated_at: number;
   run_started_at: number;
+  dispatch_state?: string | null;
+  dispatch_tries?: number | null;
+  dispatch_next_at?: number | null;
+  dispatch_error?: string | null;
 }
 
 export interface CheckRow {
@@ -168,6 +172,11 @@ export function run(b: Base, r: RunRow) {
     repository: { full_name: b.full, name: b.full.split("/")[1], owner: { login: b.full.split("/")[0] } },
     // Ours: a re-run or cancel has been asked for and the runner hasn't acted on it yet.
     cancel_requested: r.cancel_requested === 1,
+    // Ours: the runner hasn't taken this run yet (down or starting); githost keeps trying.
+    waiting_for_runner:
+      r.dispatch_state === "pending"
+        ? { tries: r.dispatch_tries ?? 0, next_try_at: iso(r.dispatch_next_at), last_error: r.dispatch_error ?? null }
+        : null,
   };
 }
 

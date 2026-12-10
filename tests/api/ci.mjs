@@ -352,8 +352,30 @@ export async function ciChecks(t) {
       eq(checks.map((c) => [c.name, c.conclusion]).sort(), [["after", "failure"], ["hello", "success"]], "check runs");
       eq((await ok("GET", `${A}/commits/main/check-suites`, { auth: bearer(rita) })).check_suites[0].conclusion, "failure", "suite");
     });
+
+    await check("ci: a dispatch while the runner is down is queued, retried, and runs once the runner is up", async () => {
+      const A = `/api/v3/repos/acceptance/${E}`;
+      runner.down = true;
+      const d = await call("POST", `${A}/actions/workflows/e2e.yml/dispatches`, { auth: bearer(alice), body: { ref: "main" } });
+      eq(d.status, 204, `dispatch while down ${d.text}`);
+      let run = (await ok("GET", `${A}/actions/runs`, { auth: bearer(rita) })).workflow_runs[0];
+      eq([run.status, run.path, run.waiting_for_runner?.tries], ["queued", ".github/workflows/e2e.yml", 1], "queued, waiting for a runner");
+      expect(/503/.test(run.waiting_for_runner.last_error), `last error ${run.waiting_for_runner.last_error}`);
+      const seen = runner.dispatches.length;
+      runner.down = false;
+      // The Repo DO's alarm sends it again (first retry after 15 s); the real runner runs it.
+      for (const t0 = Date.now(); Date.now() - t0 < 240_000; await new Promise((r) => setTimeout(r, 1000))) {
+        run = (await ok("GET", `${A}/actions/runs/${run.id}`, { auth: bearer(rita) }));
+        if (run.status === "completed") break;
+      }
+      expect(runner.dispatches.length > seen, "the alarm never resent the dispatch");
+      eq([run.status, run.conclusion, run.waiting_for_runner], ["completed", "failure", null], "the queued run ran (e2e.yml fails by design)");
+      const jobs = (await ok("GET", `${A}/actions/runs/${run.id}/jobs`, { auth: bearer(rita) })).jobs;
+      eq(jobs.map((j) => [j.name, j.conclusion]).sort(), [["after", "failure"], ["hello", "success"]], "its jobs ran");
+    });
   } finally {
     runner.forward = null;
+    runner.down = false;
     real.kill("SIGTERM");
   }
 }
