@@ -36,6 +36,7 @@ import { parseRepo, storageKey } from "./accounts/names";
 import { kindOf } from "./auth/authorize";
 import { type Owners, ownersToRequest } from "./pulls/owners";
 import { FORK_SCHEMA, ledgerName } from "./forks/store";
+import { FORK_PULLS_FOLLOWED } from "./pulls/forks";
 import { type NewRelease, type Release, type ReleasePatch, type Which, ReleaseStore } from "./releases/store";
 import { type Base as ShapeBase, releaseJson } from "./releases/shape";
 import { actorOf, emit, ensureEventTables, type NewEvent, type NotifySpec, Outbox, repoIdentity, setRepoIdentity, storedEvent, touchState } from "./events/emit";
@@ -854,6 +855,15 @@ export class Repo extends DurableObject<Env> {
    * GitHub's events for a ref update: `push` always (with our `reason`: push, merge or review),
    * and `create` / `delete` for branches and tags.
    */
+  /** A fork branch's pull requests into its network (pulls/forks.ts), for the push event. */
+  private outgoingPulls(u: Update): { outgoing_pulls?: { base: string; number: number }[] } {
+    if (u.new === ZERO_ID || !u.ref.startsWith("refs/heads/")) return {};
+    const rows = this.sql
+      .exec<{ base: string; number: number }>("SELECT base, number FROM outgoing_pulls WHERE ref = ? ORDER BY base, number LIMIT ?", u.ref, FORK_PULLS_FOLLOWED)
+      .toArray();
+    return rows.length ? { outgoing_pulls: rows } : {};
+  }
+
   private emitRefUpdate(a: Actor, u: Update, reason: Reason, at: number): void {
     const created = u.old === ZERO_ID;
     const deleted = u.new === ZERO_ID;
@@ -875,6 +885,10 @@ export class Repo extends DurableObject<Env> {
         reason,
         // Ours: the repository's default branch after this update (search indexes only it).
         default_branch: this.state().head?.replace(/^refs\/heads\//, "") ?? null,
+        // Ours: this fork branch's pull requests into the network, so the router hands the push
+        // to collab's consumer (pulls/consumer.ts), which re-syncs them. At most
+        // FORK_PULLS_FOLLOWED, which keeps that consumer's invocation bounded.
+        ...this.outgoingPulls(u),
       },
       at,
     );
@@ -1203,6 +1217,44 @@ export class Repo extends DurableObject<Env> {
   /** Every issue and pull request change: one transaction, its events in it. */
   async collab(a: Actor, op: CollabOp): Promise<Result<unknown>> {
     return this.tx((db, now) => collabOp(db, a, op, now));
+  }
+
+  // ---- pull requests from forks (pulls/forks.ts) ----
+
+  /** In a fork: what a pull request from `ref` needs (one call): its tip, packs, key and network. */
+  pullSource(ref: string): { key: string | null; network: string | null; head: string | null; packs: string[] } {
+    const head = this.cur(ref);
+    return { key: this.meta("key"), network: this.meta("network"), head: head === ZERO_ID ? null : head, packs: this.packList().map((p) => p.key) };
+  }
+
+  /** In a fork: `ref` has pull request `number` in `base`; a push to it re-syncs that. */
+  linkPull(ref: string, base: string, number: number): void {
+    this.sql.exec("INSERT OR REPLACE INTO outgoing_pulls (ref, base, number) VALUES (?, ?, ?)", ref, base, number);
+  }
+
+  /**
+   * In the base: open a pull request from a fork of the same network. The adopted pack is
+   * recorded first and kept even if the open is refused (forks/adopt.ts).
+   */
+  async openForkPull(a: Actor, pull: pulls.Open, network: string | null, pack: NewPack | null): Promise<Result<number>> {
+    if (pack) await this.addPack(pack.key, pack.objects, pack.bytes, pack.duplicates, pack.agent, pack.known, pack.commits);
+    if (!network || network !== this.meta("network")) return { error: "the head repository is not in this repository's fork network", status: 422 };
+    return this.tx((db, now) => pulls.openPull(db, a, pull, now));
+  }
+
+  /** In the base: a fork pull request as its re-sync needs it. */
+  forkPullInfo(n: number): { open: boolean; headRepo: string | null; head: string; key: string; packs: string[]; have: string[] } | null {
+    const r = pulls.pullRow(this.sql, n);
+    if (!r) return null;
+    const open = r.state !== "merged" && this.sql.exec<{ state: string }>("SELECT state FROM issues WHERE number = ?", n).one().state === "open";
+    const have = this.sql.exec<{ oid: string }>("SELECT DISTINCT oid FROM refs WHERE name NOT LIKE 'refs/reviews/%' LIMIT 1000").toArray().map((x) => x.oid);
+    return { open, headRepo: r.headRepo, head: r.head, key: this.meta("key") ?? "", packs: this.packList().map((p) => p.key), have: [...have, r.head] };
+  }
+
+  /** In the base: the fork's branch moved to `head` (adopted as `pack`): a new revision. */
+  async syncForkPull(a: Actor, n: number, headRepo: string, head: string, pack: NewPack | null): Promise<Result<boolean>> {
+    if (pack) await this.addPack(pack.key, pack.objects, pack.bytes, pack.duplicates, pack.agent, pack.known, pack.commits);
+    return this.tx((db, now) => pulls.syncFork(db, a, n, headRepo, head, now));
   }
 
   // ---- releases (code-releases; tables and queries in releases/store.ts) ----

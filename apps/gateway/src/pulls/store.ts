@@ -38,8 +38,16 @@ export const REVIEW_COLS = `r.id, i.title, i.body AS description, r.target, r.to
 export const REVIEW_FROM = "reviews r JOIN issues i ON i.number = r.id";
 
 /** `checks`: the head's checks as JSON (pulls/checks.ts HeadChecks), kept with waiting_on. */
-export type PullRow = ReviewRow & { headRef: string | null; draft: number; mergeMethod: string | null; checks: string | null };
-const PULL_COLS = `${REVIEW_COLS}, r.head_ref AS headRef, r.draft, r.merge_method AS mergeMethod, r.checks`;
+export type PullRow = ReviewRow & {
+  headRef: string | null;
+  draft: number;
+  mergeMethod: string | null;
+  checks: string | null;
+  /** A pull request from a fork: the fork (`owner/name`) and its storage key; headRef is its branch. */
+  headRepo: string | null;
+  headKey: string | null;
+};
+const PULL_COLS = `${REVIEW_COLS}, r.head_ref AS headRef, r.draft, r.merge_method AS mergeMethod, r.checks, r.head_repo AS headRepo, r.head_key AS headKey`;
 
 export type PullData = { pull: PullRow; issue: IssueData; reviewComments: number; commits: number; checked: string | null; codeOwnersRequired?: boolean };
 
@@ -269,14 +277,22 @@ export interface Open {
   headRef: string | null;
   head: string;
   draft: boolean;
+  /** From a fork: its `owner/name` and storage key (its objects already adopted into this repository). */
+  headRepo?: string | null;
+  headKey?: string | null;
 }
 
 /** Open a pull request: the issue part, the pull part, revision 1, `refs/reviews/<n>`, events. */
 export function openPull(db: PullDb, a: Actor, p: Open, now: number): number {
   if (p.headRef !== null) {
-    if (p.headRef === p.target) refuse(422, "head and base must differ");
+    if (p.headRef === p.target && !p.headRepo) refuse(422, "head and base must differ");
     const dup = db.sql
-      .exec<{ id: number }>("SELECT r.id FROM reviews r JOIN issues i ON i.number = r.id WHERE r.head_ref = ? AND r.target = ? AND i.state = 'open'", p.headRef, p.target)
+      .exec<{ id: number }>(
+        "SELECT r.id FROM reviews r JOIN issues i ON i.number = r.id WHERE r.head_ref = ? AND r.target = ? AND r.head_repo IS ? AND i.state = 'open'",
+        p.headRef,
+        p.target,
+        p.headRepo ?? null,
+      )
       .toArray()[0];
     if (dup) refuse(422, `a pull request already exists for ${p.headRef.replace(/^refs\/heads\//, "")}: #${dup.id}`);
   }
@@ -284,8 +300,8 @@ export function openPull(db: PullDb, a: Actor, p: Open, now: number): number {
   const baseOrNull = base === ZERO_ID ? null : base;
   const n = insertIssue(db, a, { title: p.title, body: p.body, pull: true }, now);
   db.sql.exec(
-    `INSERT INTO reviews (id, title, description, target, topic, author, author_kind, state, head, base, revision, created_at, updated_at, head_ref, draft)
-     VALUES (?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, 1, ?, ?, ?, ?)`,
+    `INSERT INTO reviews (id, title, description, target, topic, author, author_kind, state, head, base, revision, created_at, updated_at, head_ref, draft, head_repo, head_key)
+     VALUES (?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, 1, ?, ?, ?, ?, ?, ?)`,
     n,
     p.title,
     p.body,
@@ -299,12 +315,16 @@ export function openPull(db: PullDb, a: Actor, p: Open, now: number): number {
     now,
     p.headRef,
     p.draft ? 1 : 0,
+    p.headRepo ?? null,
+    p.headKey ?? null,
   );
   db.sql.exec("INSERT INTO revisions VALUES (?, 1, ?, ?, ?, ?)", n, p.head, baseOrNull, a.name, now);
   const ref = reviewRef(n);
   db.apply(a, { ref, old: db.cur(ref), new: p.head }, "review", now);
   db.emit(a, "review.opened", { review: n, title: p.title, target: p.target, head: p.head }, now);
-  record(db, a, mustIssue(db.sql, n), "pull_request", "opened", { head: p.head, base: p.target, head_ref: p.headRef }, now, { text: p.body });
+  record(db, a, mustIssue(db.sql, n), "pull_request", "opened", { head: p.head, base: p.target, head_ref: p.headRef, ...(p.headRepo ? { head_repo: p.headRepo } : {}) }, now, {
+    text: p.body,
+  });
   crossReference(db, a, mustIssue(db.sql, n), p.body, now);
   return n;
 }
@@ -344,9 +364,23 @@ export function newRevision(db: PullDb, a: Actor, n: number, head: string, descr
 export function trackBranch(db: PullDb, a: Actor, ref: string, head: string, now: number): void {
   if (!ref.startsWith("refs/heads/") || head === ZERO_ID) return;
   const open = db.sql
-    .exec<{ id: number }>("SELECT r.id FROM reviews r JOIN issues i ON i.number = r.id WHERE r.head_ref = ? AND i.state = 'open' LIMIT 100", ref)
+    .exec<{ id: number }>("SELECT r.id FROM reviews r JOIN issues i ON i.number = r.id WHERE r.head_ref = ? AND r.head_repo IS NULL AND i.state = 'open' LIMIT 100",
+      ref,
+    )
     .toArray();
   for (const { id } of open) newRevision(db, a, id, head, null, now);
+}
+
+/**
+ * A fork's branch moved (pulls/forks.ts, after adopting its objects here): the pull request from
+ * it gets the new head, attributed to the pusher. False when it is no longer open (nothing done).
+ */
+export function syncFork(db: PullDb, a: Actor, n: number, headRepo: string, head: string, now: number): boolean {
+  const r = mustPull(db.sql, n);
+  if (r.headRepo?.toLowerCase() !== headRepo.toLowerCase()) refuse(409, `#${n} is not a pull request from ${headRepo}`);
+  if (r.state === "merged" || mustIssue(db.sql, n).state !== "open") return false;
+  newRevision(db, a, n, head, null, now);
+  return true;
 }
 
 /** A refs/for push: update the author's live pull request for (target, topic), or open one. */
@@ -577,6 +611,7 @@ export function applySuggestions(db: PullDb, a: Actor, n: number, s: { old: stri
   if (i.locked) refuse(403, "pull request is locked");
   const moved = () => refuse(409, "Head branch was modified. Review and try again.");
   if (r.head !== s.old) moved();
+  if (r.headRepo) refuse(422, "the head branch is in a fork; apply the suggestion there and push");
   if (r.headRef) {
     if (db.cur(r.headRef) !== s.old) moved();
     db.apply(a, { ref: r.headRef, old: s.old, new: s.new }, "suggestion", now);

@@ -9,7 +9,13 @@ type C = Pick<CollabCtx, "origin" | "apiBase" | "htmlBase" | "repo">;
 const short = (ref: string) => ref.replace(/^refs\/heads\//, "");
 
 function repoJson(c: C) {
-  return { name: c.repo.split("/").pop(), full_name: c.repo, url: c.apiBase, html_url: c.htmlBase, private: true };
+  return { name: c.repo.split("/").pop(), full_name: c.repo, url: c.apiBase, html_url: c.htmlBase, private: true, fork: false };
+}
+
+/** The fork a pull request comes from (`owner/name`). */
+function forkJson(c: C, full: string) {
+  const enc = full.split("/").map(encodeURIComponent).join("/");
+  return { name: full.split("/").pop(), full_name: full, url: `${c.origin}/api/v3/repos/${enc}`, html_url: `${c.origin}/${enc}`, private: true, fork: true };
 }
 
 type MethodState = { state: string; conflicts: string[]; conflictCommit?: string | null };
@@ -87,7 +93,9 @@ export function pullJson(c: C, d: PullData, live: Live = stored(d), reviewers: {
     assignees,
     requested_reviewers: reviewers.map((r) => user(c, r.login, r.kind)),
     requested_teams: [],
-    head: { label: headRef, ref: headRef, sha: p.head, user: user(c, p.author, p.authorKind), repo: repoJson(c) },
+    head: p.headRepo
+      ? { label: `${p.headRepo.split("/")[0]}:${headRef}`, ref: headRef, sha: p.head, user: user(c, p.headRepo.split("/")[0], null), repo: forkJson(c, p.headRepo) }
+      : { label: headRef, ref: headRef, sha: p.head, user: user(c, p.author, p.authorKind), repo: repoJson(c) },
     base: { label: short(p.target), ref: short(p.target), sha: p.base, user: null, repo: repoJson(c) },
     author_association: "COLLABORATOR",
     auto_merge: null,

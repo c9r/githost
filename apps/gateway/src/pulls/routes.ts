@@ -1,7 +1,11 @@
 // GitHub v3 pull request endpoints, relative to a repository (docs/API.md "Pull requests").
 // A pull request is the same row refs/for pushes open, so /reviews and /pulls see one thing.
 // Bounded: at most one state read, three engine calls and two Repo DO writes per request.
+import { type RepoName, parseRepo, storageKey } from "../accounts/names";
+import { authorize } from "../auth/authorize";
 import { engineFetch } from "../budget";
+import { repoStub } from "../env";
+import { adopt } from "../forks/adopt";
 import { type CollabCtx, type Route, body, fail, int, nullStr, oneOf, optStr, page, paging, reply, str, strList, unwrap, user } from "../issues/http";
 import { collaborators, issueRoutes } from "../issues/routes";
 import type { IssuePatch } from "../issues/store";
@@ -14,6 +18,59 @@ import type { Owners } from "./owners";
 import type { LineComment, MergeMethod, PullData, ReviewEvent } from "./store";
 
 const write = (c: CollabCtx, op: CollabOp) => c.stub.collab(c.actor, op);
+
+/**
+ * `head: "<owner>:<branch>"` (with `head_repo: "<owner>/<name>"` optionally naming the fork, else
+ * the owner's repository of the base's name) → the fork and its branch, or null for this
+ * repository's own branch.
+ */
+function forkHead(c: CollabCtx, spec: string, headRepo: unknown): { repo: RepoName; ref: string } | null {
+  const base = parseRepo(c.repo)!;
+  const colon = spec.indexOf(":");
+  const owner = colon > 0 ? spec.slice(0, colon) : null;
+  const ref = branch(colon > 0 ? spec.slice(colon + 1) : spec);
+  const named = headRepo === undefined || headRepo === null ? null : str(headRepo, "head_repo", 200);
+  if (!named && (!owner || owner.toLowerCase() === base.owner.toLowerCase())) return null;
+  const repo = parseRepo(named ?? `${owner}/${base.name}`) ?? fail(422, `head_repo: no repository ${named ?? `${owner}/${base.name}`}`);
+  if (repo.full.toLowerCase() === base.full.toLowerCase()) return null;
+  return { repo, ref };
+}
+
+/**
+ * A pull request from a fork in the same network (pulls/forks.ts): the fork's branch objects are
+ * adopted into this repository first. Fixed cost: authorize() on the fork (3), its pull source
+ * (1), this repository's state (1), adopt (1), open (1), link in the fork (1), read back (1).
+ */
+async function openFromFork(c: CollabCtx, f: { repo: RepoName; ref: string }, p: { title: string; body: string; target: string; draft: boolean }) {
+  const fa = await authorize(c.env, c.req, f.repo);
+  if (!fa.policy || !fa.can("contents:read").ok) fail(422, `head: no repository ${f.repo.full} that you can read`);
+  const fork = repoStub(c.env, f.repo.full);
+  const src = await fork.pullSource(f.ref);
+  const short = f.ref.replace(/^refs\/heads\//, "");
+  if (!src.head) fail(422, `head: ${f.repo.full} has no branch ${short}; push it first`);
+  const s = await c.stub.state();
+  const tip = s.refs.find((r) => r.name === p.target)?.oid ?? fail(422, `base: no branch ${p.target.replace(/^refs\/heads\//, "")}`);
+  if (tip === src.head) fail(422, `No commits between ${p.target.replace(/^refs\/heads\//, "")} and ${f.repo.owner}:${short}`);
+  const a = await adopt(c.env, {
+    target: c.key,
+    targetPacks: s.packs,
+    source: src.key ?? storageKey(fa.policy!.id),
+    sourcePacks: src.packs,
+    head: src.head!,
+    have: s.refs.filter((r) => !r.name.startsWith("refs/reviews/")).map((r) => r.oid),
+    agent: c.actor.name,
+  });
+  const n = unwrap<number>(
+    await c.stub.openForkPull(
+      c.actor,
+      { title: p.title, body: p.body, target: p.target, topic: "", headRef: f.ref, head: src.head!, draft: p.draft, headRepo: f.repo.handle, headKey: src.key },
+      src.network,
+      a.pack,
+    ),
+  );
+  await fork.linkPull(f.ref, c.repo, n);
+  return reply(pullJson(c, (await c.stub.pull(n))!), 201, { location: `${c.apiBase}/pulls/${n}` });
+}
 const ZERO = "0".repeat(40);
 
 /** The caller, as the protection evaluator sees them. */
@@ -399,7 +456,10 @@ export const pullRoutes: Route[] = [
       if (v.issue !== undefined) fail(422, "converting an issue to a pull request is not supported; open one with title");
       const title = str(v.title, "title", 1024);
       if (!title.trim()) fail(422, "title cannot be blank");
-      const headRef = branch(str(v.head, "head", 1000));
+      const spec = str(v.head, "head", 1000);
+      const fork = forkHead(c, spec, v.head_repo);
+      if (fork) return openFromFork(c, fork, { title, body: nullStr(v.body, "body") ?? "", target: branch(str(v.base, "base", 1000)), draft: v.draft === true });
+      const headRef = branch(spec.includes(":") ? spec.slice(spec.indexOf(":") + 1) : spec);
       const target = branch(str(v.base, "base", 1000));
       const s = await c.stub.state();
       const head = s.refs.find((r) => r.name === headRef)?.oid ?? fail(422, `head: no branch ${headRef.replace(/^refs\/heads\//, "")}; push it first`);
