@@ -366,6 +366,8 @@ try {
       expect(r.status === 200, `${path}: status ${r.status}`);
       expect(r.html.includes("Search"), `${path}: heading`);
       if (path.includes("toolkit")) expect(r.html.includes("README.md") && /<mark[^>]*>toolkit<\/mark>/i.test(r.html), `${path}: result with highlight`);
+      // The regex parser's message keeps its lines, so its caret points at the query.
+      if (path.includes("%5B")) expect(/<pre class="query-error[^>]*>[^<]*\n[^<]*\^/.test(r.html), `${path}: query error in a <pre>`);
       const v = await audit(path, r.html);
       expect(v.length === 0, v.join("\n    "));
     }
@@ -380,6 +382,18 @@ try {
     for (let t = Date.now(); ; await new Promise((r) => setTimeout(r, 300))) {
       if ((await api("GET", "/api/v3/search/commits?q=Initial+repo:atlas")).total_count >= 1) break;
       expect(Date.now() - t < 60_000, "atlas commits never indexed");
+    }
+    // Every html_url search returns lands on a real page.
+    const urls = [
+      ...(await api("GET", "/api/v3/search/issues?q=zq-web-issue")).items.map((i) => i.html_url),
+      ...(await api("GET", "/api/v3/search/commits?q=Initial+repo:atlas")).items.slice(0, 1).flatMap((c) => [c.html_url, c.repository.html_url]),
+      ...(await api("GET", "/api/v3/search/code?q=toolkit+repo:atlas")).items.slice(0, 1).map((h) => h.html_url),
+    ];
+    expect(urls.length >= 4, `html_urls: ${urls.join(" ")}`);
+    for (const u of urls) {
+      const { pathname, search } = new URL(u);
+      const r = await b.get(pathname + search);
+      expect(r.status === 200, `${u}: status ${r.status}`);
     }
     for (const [path, texts] of [
       ["/search?q=atlas&type=repositories", ["acceptance/atlas", 'aria-current="page"', "Repositories"]],

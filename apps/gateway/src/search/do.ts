@@ -30,6 +30,9 @@ const DELETE_MAX = 1000;
  * swaps are compare-and-swap on `indexed`. Later it also holds FTS5 tables for repositories,
  * issues, reviews and commits (projects/search/notebooks/design.md).
  */
+/** Rows per table one dropRepo() call deletes. */
+const DROP_PAGE = 2000;
+
 export class Search extends DurableObject {
   private sql: SqlStorage;
 
@@ -168,6 +171,25 @@ export class Search extends DurableObject {
   }
 
   /** Start a full pass over `repo`'s issues (backfill). */
+  /**
+   * Forget a deleted repository (its `repository` deleted event): a page of at most DROP_PAGE rows
+   * from each searchable table, then the small per-repository rows. True while rows remain, so
+   * the consumer asks again. Its R2 segments go with the repository's own sweep (r<id>/).
+   */
+  dropRepo(repo: string): boolean {
+    let more = false;
+    for (const [table, fts] of [["commits", "commits_fts"], ["issues", "issues_fts"], ["repos", "repos_fts"]] as const) {
+      const ids = this.sql.exec<{ id: number }>(`SELECT rowid AS id FROM ${table} WHERE repo = ? LIMIT ?`, repo, DROP_PAGE).toArray().map((r) => r.id);
+      if (!ids.length) continue;
+      const list = JSON.stringify(ids);
+      this.sql.exec(`DELETE FROM ${fts} WHERE rowid IN (SELECT value FROM json_each(?))`, list);
+      this.sql.exec(`DELETE FROM ${table} WHERE rowid IN (SELECT value FROM json_each(?))`, list);
+      if (ids.length === DROP_PAGE) more = true;
+    }
+    if (!more) for (const t of ["issue_people", "issue_labels", "issue_walk", "commit_walk", "code_index"]) this.sql.exec(`DELETE FROM ${t} WHERE repo = ?`, repo);
+    return more;
+  }
+
   restartIssues(repo: string): void {
     this.sql.exec("INSERT INTO issue_walk (repo, seq, number) VALUES (?, 0, 0) ON CONFLICT (repo) DO UPDATE SET number = 0", repo);
   }
