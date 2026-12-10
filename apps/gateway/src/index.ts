@@ -8,7 +8,7 @@ import { BodyTooLarge, isStrict, MAX_REQUEST_BODY } from "./limits";
 import { type BindingKind, budgeted, newBudget, runWith, SubrequestBudgetExceeded } from "./budget";
 import { searchApi } from "./search/api";
 import { consume } from "./search/consumer";
-import type { IndexMessage, SearchEnv } from "./search/seam";
+import { type SearchEnv, type SearchMessage, withCtx } from "./search/seam";
 
 export { Registry } from "./registry";
 export { Repo } from "./repo";
@@ -146,7 +146,7 @@ const BINDINGS: Record<string, BindingKind> = {
 
 export default {
   // Every request gets its own subrequest budget; every binding it uses counts against it.
-  async fetch(req, rawEnv): Promise<Response> {
+  async fetch(req, rawEnv, ctx): Promise<Response> {
     const path = new URL(req.url).pathname;
     // The JSON API and the UI are bounded by construction (cross-repository views are one
     // Registry call), so they enforce in every mode; git and /internal follow SUBREQUEST_BUDGET.
@@ -158,7 +158,7 @@ export default {
     const env = budgeted(rawEnv, budget, BINDINGS);
     let res: Response;
     try {
-      res = await runWith(budget, () => route(req, env));
+      res = await runWith(budget, () => withCtx(ctx, () => route(req, env)));
     } catch (e) {
       if (e instanceof BodyTooLarge) return new Response(`${e.message}\n`, { status: 502 });
       if (!(e instanceof SubrequestBudgetExceeded)) throw e;
@@ -177,6 +177,6 @@ export default {
     const budget = newBudget("enforce");
     budget.label = `queue ${batch.queue}`;
     const env = budgeted(rawEnv, budget, BINDINGS) as SearchEnv;
-    await runWith(budget, () => consume(batch as MessageBatch<IndexMessage>, env));
+    await runWith(budget, () => consume(batch as MessageBatch<SearchMessage>, env));
   },
-} satisfies ExportedHandler<Env, IndexMessage>;
+} satisfies ExportedHandler<Env, SearchMessage>;

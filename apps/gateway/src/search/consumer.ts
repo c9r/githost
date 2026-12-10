@@ -5,7 +5,8 @@
 import { budgetOf, engineFetch } from "../budget";
 import { repoStub } from "../env";
 import type { Manifest, Segment } from "./do";
-import { type IndexMessage, type SearchEnv, searchStub } from "./seam";
+import { type SearchMessage, target } from "./message";
+import { type SearchEnv, searchStub } from "./seam";
 
 export const MAX_BATCH = 2;
 
@@ -50,12 +51,15 @@ export async function indexRepo(env: SearchEnv, repo: string): Promise<IndexOutc
   return r.swapped ? "indexed" : "raced";
 }
 
-/** The queue handler: coalesce the batch by repository, index each, retry what failed. */
-export async function consume(batch: MessageBatch<IndexMessage>, env: SearchEnv): Promise<void> {
-  const byRepo = new Map<string, Message<IndexMessage>[]>();
+/**
+ * The queue handler: coalesce the batch by repository, index each, retry what failed. Messages
+ * are our own `{repo}` or platform's `push` envelopes (src/search/message.ts).
+ */
+export async function consume(batch: MessageBatch<SearchMessage>, env: SearchEnv): Promise<void> {
+  const byRepo = new Map<string, Message<SearchMessage>[]>();
   for (const msg of batch.messages) {
-    const repo = msg.body?.repo;
-    if (typeof repo !== "string") {
+    const repo = target(msg.body);
+    if (repo === null) {
       msg.ack();
       continue;
     }
