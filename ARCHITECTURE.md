@@ -178,6 +178,6 @@ The GitHub v3 shapes (`src/code/v3.ts`) are a route table that `src/v3mount.ts` 
 | `battery` | `BATTERY_SKIP_LARGE=1 ACCEPTANCE_TOKEN=<random> node tests/battery/run.mjs --serve` |
 | `serve` | `node tests/serve/run.mjs`, when the checkout has it |
 
-The serves that test:api, test:web and the battery start get `GITHOST_PREBUILT=<dir>`: serve builds nothing and runs copies of the engine and runner from `<dir>`, so parallel serves neither queue on the build lock nor rebuild the Astro dist another serve reads. test:serve runs without it, since it deletes the engine binary to test a cold start.
+The serves that test:api, test:web and the battery start get `GITHOST_PREBUILT=<dir>`: serve builds nothing, and runs copies of the engine, the runner and the web UI's `dist` from `<dir>`, so parallel serves neither queue on the build lock nor lose files to another suite's build (unit's `apps/web/test/ui.test.mjs` runs `astro build` into `apps/web/dist`). test:serve runs without it, since it deletes the engine binary to test a cold start, and it starts after unit, since both build the web UI.
 
 It prints each suite's result, duration and log path (`$TMPDIR/githost-gate-*/<suite>.log`, kept), and exits 0 only if every suite passed. `--only api,web` runs just those suites (after a clean rebase, the landing rules name which to rerun); `--list` lists them; `--cargo-jobs N` caps cargo test's jobs.
