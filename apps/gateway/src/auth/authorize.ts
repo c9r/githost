@@ -132,6 +132,9 @@ export async function authenticate(env: Env, req: Request): Promise<Authenticate
   return finish(p, p.verified ? await p.verified : null);
 }
 
+/** The most repositories one authorizeAll() may check: 1 + 5 + 5 Durable Object calls at most. */
+export const MAX_AUTHORIZE_REPOS = 5;
+
 /** Who is asking about `repo`, and what they may do there. */
 export async function authorize(env: Env, req: Request, repo: RepoName): Promise<Authorized> {
   return (await authorizeAll(env, req, [repo]))[0];
@@ -143,6 +146,9 @@ export async function authorize(env: Env, req: Request, repo: RepoName): Promise
  * all in parallel; callers keep `repos` small (MODEL.md: 3 for one repository).
  */
 export async function authorizeAll(env: Env, req: Request, repos: RepoName[]): Promise<Authorized[]> {
+  // By construction, not by caller discipline: a list that could grow with the data would make
+  // the request's subrequests grow with it (charter). Search's `repo:` qualifiers stay within it.
+  if (repos.length > MAX_AUTHORIZE_REPOS) throw new Error(`authorizeAll: at most ${MAX_AUTHORIZE_REPOS} repositories per request, got ${repos.length}`);
   const p = start(env, req);
   if (p.job) return authorizeJob(env, p, repos);
   const login = p.claimed?.login ?? null;
