@@ -52,9 +52,12 @@ line is the total.
   concurrent pushes to distinct `lane-*` branches all succeed. The log must match
   the rounds, the lanes and the final state, and a fresh clone must pass
   `git fsck --full`.
-- **large**: generates a deterministic repository of about `BATTERY_LARGE_MB`
-  (default 300) MB: about 1,200 text files with small edits over 120 commits, about
-  80 binary-ish blobs grown by appends, repacked with deltas. Then times the push
+- **large**: the owner's large repository, as described to the program: built with
+  `git fast-import`, 3,000 commits over 2,000 small text files that change a little
+  each commit, plus 40 incompressible 256 KB binaries (one rewritten every third
+  commit), then `git gc --aggressive`: one ~275 MiB pack of ~59,000 objects with deep
+  delta chains. Deterministic; generated once (minutes) and cached in
+  `BATTERY_CACHE`. Each run clones it `--bare`, then times `git push -q <url> main`
   and a full clone, checks the log has one attributed update, runs `git fsck` on the
   clone, and checks the clone's commit and tree match the source.
 
@@ -64,7 +67,7 @@ line is the total.
 | --- | --- | --- |
 | `PORT` | required | Port the host listens on (`127.0.0.1`). |
 | `ACCEPTANCE_TOKEN` | required | Administrator bearer token. |
-| `BATTERY_LARGE_MB` | `300` | Approximate size of the large repository. |
+| `BATTERY_CACHE` | `$TMPDIR/githost-battery-cache` | Where the large repository is generated once and kept. |
 | `BATTERY_SKIP_LARGE` | unset | `1` skips the large-repo phase. |
 | `BATTERY_CONCURRENCY` | `5` | Writers in the concurrency phase. |
 | `BATTERY_SERVE_TIMEOUT_MS` | `600000` | How long `--serve` waits for `ready`. |
@@ -74,8 +77,11 @@ line is the total.
 
 Each run makes a temporary directory under `$TMPDIR`, with its own `HOME` and an
 empty `GIT_CONFIG_GLOBAL`. `GIT_CONFIG_NOSYSTEM=1` and `GIT_TERMINAL_PROMPT=0` are
-set, proxy variables are dropped, and credentials go in the URL. The directory is
-removed at the end unless `BATTERY_KEEP=1`.
+set, proxy variables are dropped, and credentials go in the URL. The run prints the
+directory's path first (`INFO temp dir …`) and removes it on every exit path
+(success, failure, SIGINT, SIGTERM, SIGHUP, a crash) unless `BATTERY_KEEP=1`. Remove
+a leftover by its printed path, never by a glob: another run's live directory
+matches the same pattern.
 
 ## Assumptions about the interface
 
