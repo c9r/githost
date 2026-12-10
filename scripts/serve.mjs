@@ -81,11 +81,13 @@ function forward(stream, prefix) {
 
 // The front takes $PORT first, and serve refuses to start if it can't: otherwise whatever holds
 // the port would answer our readiness probe and we would print "ready" for a host that isn't
-// ours. Until the gateway is up, the front answers 502.
+// ours. Until the gateway is up, the front holds requests (front.mjs) rather than refusing them.
 let gatewayPort = 0;
+let gatewayUp;
+const gatewayReady = new Promise((r) => (gatewayUp = r));
 // STRICT=1: production's request-body cap, at the front as at Cloudflare's edge.
 const maxBody = process.env.STRICT === "1" ? 100_000_000 : undefined;
-await startFront({ port, upstream: () => gatewayPort, spoolDir: state, log, maxBody }).catch((e) => {
+await startFront({ port, upstream: () => gatewayPort, ready: gatewayReady, spoolDir: state, log, maxBody }).catch((e) => {
   console.error(`error: 127.0.0.1:${port} is not available (${e.code ?? e.message})`);
   process.exit(1);
 });
@@ -244,14 +246,17 @@ const until = async (probe) => {
   }
 };
 await until(async () => {
-  const res = await fetch(`http://127.0.0.1:${port}/healthz`);
+  const res = await fetch(`http://127.0.0.1:${gatewayPort}/healthz`);
   return res.ok && (await res.text()).includes(runId);
 });
 await until(async () => {
-  const res = await fetch(`http://127.0.0.1:${port}/signin`, { redirect: "manual" });
+  const res = await fetch(`http://127.0.0.1:${gatewayPort}/signin`, { redirect: "manual" });
   const html = await res.text();
   return res.status < 500 && /<html/i.test(html);
 });
+// Requests the front has been holding go through now; then the front's own path is checked.
+gatewayUp();
+await until(async () => (await fetch(`http://127.0.0.1:${port}/healthz`)).ok);
 console.log(`githost ready on http://127.0.0.1:${port}`);
 
 // The runner, after "ready": its build may still be running (cargo builds it beside the engine).
