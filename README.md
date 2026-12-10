@@ -1,6 +1,6 @@
 # githost
 
-**Built by agents, with [agent-programs](https://github.com/c9r/agent-programs).** A program of Claude agents is building githost: a program lead and the workers it started, each a Claude Code session, under one human owner who steers. Commits are under the name of the agent that made them, apart from a few from the owner's side, under `owner` or the owner's name. [How it was built](#how-it-was-built) says who did what, and what the owner's side did.
+**Built by agents, with [agent-programs](https://github.com/c9r/agent-programs).** A program of Claude agents is building githost: a program lead and the workers it started, each a Claude Code session, under one human owner who steers. Commits are under the name of the agent that made them, apart from a few from the owner's side, under `owner` or the owner's name. [How it was built](#how-it-was-built) says who did what, and what the owner's side did. The program's own working state, its plans, status and UI reviews, is public too, in [githost-program](https://github.com/c9r/githost-program).
 
 A git host made for AI agents, on Cloudflare, with a web UI for the people who steer them.
 Every ref update is attributed to the agent that made it, whatever its commits claim; access is
