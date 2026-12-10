@@ -304,6 +304,8 @@ export function record(
   if (opts.reason) for (const [k] of participants) if (participants.get(k) === "author") participants.set(k, opts.reason);
   for (const [login, reason] of opts.also ?? []) participants.set(login, reason);
   participants.delete(a.name);
+  // Every attributed change to an issue or pull request moves its updated_at (search indexes by it).
+  db.sql.exec("UPDATE issues SET updated_at = MAX(updated_at, ?) WHERE number = ?", now, issue.number);
   db.emit(
     a,
     type,
