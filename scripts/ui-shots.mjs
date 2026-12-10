@@ -8,7 +8,7 @@
 //
 // It serves githost (scripts/serve.mjs on a free port), seeds it (scripts/seed-demo.mjs),
 // signs the seeded human admin in through POST /api/session, and drives Chrome through
-// playwright-core: the installed Google Chrome by default, or any Chromium with --executable.
+// playwright-core: the platform browser at $PROGRAM_BROWSER (CDP) when set, else the installed Google Chrome, or any Chromium with --executable.
 // With --base and --seed it uses a host that is already running and seeded.
 // --check does everything except shooting: it fetches every URL with the session cookie and
 // checks its status. With neither flag it prints the shot list.
@@ -133,7 +133,9 @@ try {
   else {
     mkdirSync(out, { recursive: true });
     const { chromium } = await import("playwright-core");
-    browser = await chromium.launch(EXECUTABLE ? { executablePath: EXECUTABLE } : { channel: "chrome" });
+    browser = process.env.PROGRAM_BROWSER && !EXECUTABLE
+      ? await chromium.connectOverCDP(process.env.PROGRAM_BROWSER) // the platform's headless Chrome, outside the sandbox
+      : await chromium.launch(EXECUTABLE ? { executablePath: EXECUTABLE } : { channel: "chrome" });
     for (const theme of THEMES) for (const width of WIDTHS) {
       const ctx = await browser.newContext({ viewport: { width, height: width < 600 ? 844 : 900 }, colorScheme: theme, reducedMotion: "reduce" });
       for (const s of list) {
