@@ -204,6 +204,13 @@ async function rerun(c: CiCtx, failedOnly: boolean): Promise<Response> {
   return jsonRes({}, 201);
 }
 
+/** `POST actions/runs/{id}/approve`: a fork's run waiting for approval runs (writers only: actions:write). */
+async function approve(c: CiCtx): Promise<Response> {
+  const r = await op<{ dispatch: Dispatch }>(c, "approve", { id: idParam(c, "run_id"), actor: c.subject });
+  await send(c, r.dispatch);
+  return jsonRes({}, 201);
+}
+
 async function cancel(c: CiCtx): Promise<Response> {
   const r = await op<{ dispatchId: string; runId: number; pending: boolean }>(c, "cancel", { id: idParam(c, "run_id") });
   // A run no runner took has ended already; one that's running stops on the runner.
@@ -372,6 +379,7 @@ const table: Route[] = [
   { method: "GET", pattern: `${R}/actions/runs/:run_id`, action: "actions:read", handler: one("getRun", (c) => ({ id: idParam(c, "run_id") })) },
   { method: "GET", pattern: `${R}/actions/runs/:run_id/jobs`, action: "actions:read", handler: (c) => runJobs(c, null) },
   { method: "GET", pattern: `${R}/actions/runs/:run_id/attempts/:attempt/jobs`, action: "actions:read", handler: (c) => runJobs(c, idParam(c, "attempt")) },
+  { method: "POST", pattern: `${R}/actions/runs/:run_id/approve`, action: "actions:write", handler: approve },
   { method: "POST", pattern: `${R}/actions/runs/:run_id/rerun`, action: "actions:write", handler: (c) => rerun(c, false) },
   { method: "POST", pattern: `${R}/actions/runs/:run_id/rerun-failed-jobs`, action: "actions:write", handler: (c) => rerun(c, true) },
   { method: "POST", pattern: `${R}/actions/runs/:run_id/cancel`, action: "actions:write", handler: cancel },

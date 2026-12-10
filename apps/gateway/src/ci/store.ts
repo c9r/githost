@@ -62,7 +62,11 @@ export interface Dispatch {
   ref: string;
   before?: string;
   actor: string;
-  pr?: { number: number; baseRef: string; baseSha: string; headRef: string; action?: string; fork?: boolean };
+  pr?: {
+    number: number; baseRef: string; baseSha: string; headRef: string; action?: string; fork?: boolean;
+    /** For a fork: the pull request's author, and their author_association on this repository (collab's event). */
+    author?: string; association?: string;
+  };
   inputs?: Record<string, unknown>;
   workflow?: string;
   rerun?: { runId: number; jobs?: string[] };
@@ -126,6 +130,9 @@ const SCHEMA = `
 /** Runs a runner has taken: the watchdog leaves runs whose dispatch is still pending alone. */
 const TAKEN = "dispatch_id NOT IN (SELECT id FROM ci_dispatches WHERE state = 'pending')";
 
+/** The stand-in job of a run waiting for approval (holdsFork): its check shows on the PR. */
+export const APPROVAL_JOB = "(approval)";
+
 const ready = new WeakSet<SqlStorage>();
 /** After the Repo DO wipes its storage (a deleted repository): the tables must be made again. */
 export function forgetSchema(sql: SqlStorage): void {
@@ -159,6 +166,12 @@ export function ensureSchema(sql: SqlStorage): void {
   try {
     // A job's token permissions (JSON, auth/jobtoken.ts names), from its workflow's `permissions:`.
     sql.exec("ALTER TABLE ci_checks ADD COLUMN perms TEXT");
+  } catch {
+    // already there
+  }
+  try {
+    // Who approved a fork run that waited for approval (holdsFork), and when.
+    sql.exec("ALTER TABLE ci_runs ADD COLUMN approved_by TEXT; ALTER TABLE ci_runs ADD COLUMN approved_at INTEGER;");
   } catch {
     // already there
   }
@@ -426,8 +439,8 @@ export class CiStore {
   /** The run (or attempt) a dispatch already registered for this workflow, as register answers. */
   private registered(dispatchId: string, workflowPath: string) {
     const r = this.sql
-      .exec<{ id: number; run_number: number; attempt: number; cancel_requested: number }>(
-        `SELECT r.id, r.run_number, r.attempt, r.cancel_requested FROM ci_runs r
+      .exec<{ id: number; run_number: number; attempt: number; cancel_requested: number; conclusion: string | null }>(
+        `SELECT r.id, r.run_number, r.attempt, r.cancel_requested, r.conclusion FROM ci_runs r
          JOIN ci_registrations g ON g.run_id = r.id AND g.attempt = r.attempt
          WHERE g.dispatch_id = ? AND g.workflow_path = ?`,
         dispatchId,
@@ -438,6 +451,8 @@ export class CiStore {
     const jobIds: Record<string, number> = {};
     for (const j of this.sql.exec<{ id: number; job_key: string }>("SELECT id, job_key FROM ci_checks WHERE run_id = ? AND attempt = ?", r.id, r.attempt))
       jobIds[j.job_key] = j.id;
+    // A run waiting for approval starts nothing however often it's registered.
+    if (r.conclusion === "action_required") return { runId: r.id, runNumber: r.run_number, attempt: r.attempt, jobIds: {}, cancelled: true, approval: "required" as const };
     return { runId: r.id, runNumber: r.run_number, attempt: r.attempt, jobIds, cancelled: r.cancel_requested === 1 };
   }
 
@@ -479,10 +494,13 @@ export class CiStore {
           }
           for (const p of prevJobs) if (p.job_key && keys.has(p.job_key) && !run.has(p.job_key)) carry.set(p.job_key, p);
         }
+        // An approved run (only its approval stand-in so far) runs in the same attempt, as on GitHub.
+        const approved = prevJobs.length > 0 && prevJobs.every((j) => j.job_key === APPROVAL_JOB);
+        if (approved) this.sql.exec("DELETE FROM ci_checks WHERE run_id = ? AND attempt = ? AND job_key = ?", prev.id, prev.attempt, APPROVAL_JOB);
         this.sql.exec(
-          `UPDATE ci_runs SET attempt = attempt + 1, dispatch_id = ?, status = 'queued', conclusion = NULL, cancel_requested = 0,
+          `UPDATE ci_runs SET attempt = attempt + ?, dispatch_id = ?, status = 'queued', conclusion = NULL, cancel_requested = 0,
            rerun_jobs = NULL, updated_at = ?, run_started_at = ?, last_seen = ? WHERE id = ?`,
-          a.dispatchId, now, now, now, prev.id,
+          approved ? 0 : 1, a.dispatchId, now, now, now, prev.id,
         );
         r = this.runRow(prev.id)!;
       } else {
@@ -510,6 +528,9 @@ export class CiStore {
         }
         r = this.runRow(id)!;
       }
+      // A fork's run whose author can't write here waits for a writer's approval: no jobs, no
+      // secrets, nothing started; one stand-in check shows it on the PR and on Actions.
+      if (!a.runId && this.holdsFork(r.id)) return this.hold(r, a.dispatchId, a.workflowPath, now);
       const jobIds: Record<string, number> = {};
       for (const j of a.jobs) {
         const c = carry.get(j.key);
@@ -544,6 +565,86 @@ export class CiStore {
     if (isErr(out)) return out;
     // A pull request from a fork runs code its author controls: no secrets (as on GitHub).
     return { ...out, secrets: this.fromFork(out.runId) ? {} : this.secretValues() };
+  }
+
+  /**
+   * Does run `runId` wait for approval? As GitHub's default: a pull request from a fork whose
+   * author can't write here. collab's author_association says so (OWNER, MEMBER, COLLABORATOR
+   * write; MEMBER covers org and team grants the DO can't see). COLLABORATOR is checked against
+   * the DO's grants still holding; without the field, the DO's own grants decide (owner or a
+   * direct write grant), which holds org and team writers too: safe, asks more often.
+   */
+  holdsFork(runId: number): boolean {
+    const d = this.sql.exec<{ d: string }>("SELECT dispatch AS d FROM ci_runs WHERE id = ?", runId).toArray()[0]?.d;
+    const pr = d ? (JSON.parse(d) as Dispatch).pr : undefined;
+    if (!pr?.fork) return false;
+    const a = pr.association;
+    if (a === "OWNER" || a === "MEMBER") return false;
+    if (a !== undefined && a !== "COLLABORATOR") return true;
+    return !this.writesHere(pr.author ?? "");
+  }
+
+  /** Is `login` this repository's owner, or a direct collaborator with write or more (repo/access.ts)? */
+  private writesHere(login: string): boolean {
+    if (!login) return false;
+    const lc = login.toLowerCase();
+    try {
+      const owner = this.sql.exec<{ v: string }>("SELECT owner AS v FROM access_meta LIMIT 1").toArray()[0]?.v;
+      if (owner && owner.toLowerCase() === lc) return true;
+      const role = this.sql.exec<{ role: string }>("SELECT role FROM collaborators WHERE login_lc = ?", lc).toArray()[0]?.role;
+      return role === "write" || role === "maintain" || role === "admin";
+    } catch {
+      return false; // no access tables (unit tests that register runs directly)
+    }
+  }
+
+  /** Register run `r` as waiting for approval: its stand-in check, events, and a reply that starts nothing. */
+  private hold(r: RunRow, dispatchId: string, workflowPath: string, now: number) {
+    const pr = (JSON.parse(this.sql.exec<{ d: string }>("SELECT dispatch AS d FROM ci_runs WHERE id = ?", r.id).one().d) as Dispatch).pr!;
+    const who = pr.author ? `@${pr.author}` : "its author";
+    this.sql.exec(
+      `INSERT INTO ci_checks (kind, run_id, attempt, job_key, needs, suite_id, head_sha, head_branch, name, status, conclusion, steps,
+       started_at, completed_at, created_at, updated_at, creator, output)
+       VALUES ('job', ?, ?, ?, '[]', ?, ?, ?, 'Approval required', 'completed', 'action_required', '[]', ?, ?, ?, ?, 'github-actions', ?)`,
+      r.id, r.attempt, APPROVAL_JOB, r.suite_id, r.sha, r.ref, now, now, now, now,
+      JSON.stringify({
+        title: "This run waits for approval",
+        summary: `Pull request #${pr.number} comes from a fork, and ${who} can't write to this repository, so its workflows don't run until someone who can approves them: Approve on this run's page or the pull request, or POST /repos/{owner}/{repo}/actions/runs/${r.id}/approve.`,
+        text: null,
+      }),
+    );
+    this.sql.exec("INSERT OR REPLACE INTO ci_registrations (dispatch_id, workflow_path, run_id, attempt) VALUES (?, ?, ?, ?)", dispatchId, workflowPath, r.id, r.attempt);
+    emit(this.sql, { type: "workflow_run", action: "requested", actor: this.actorOf(r), payload: this.runPayload(r) }, now);
+    this.settle(r.id, now);
+    return { runId: r.id, runNumber: r.run_number, attempt: r.attempt, jobIds: {}, cancelled: true, approval: "required" as const };
+  }
+
+  /**
+   * `POST actions/runs/{id}/approve`: a run waiting for approval (holdsFork) runs. The route has
+   * checked the approver can write; the approval is kept on the run (approved_by) and in the
+   * events (workflow_run "approved"). Returns the dispatch to send.
+   */
+  approve(id: number, actor: Who) {
+    const now = Date.now();
+    return this.tx(() => {
+      const r = this.runRow(id);
+      if (!r) return err(404, "workflow run not found");
+      const jobs = this.jobsOf(id, r.attempt);
+      if (r.conclusion !== "action_required" || !jobs.length || !jobs.every((j) => j.job_key === APPROVAL_JOB))
+        return err(403, "This workflow run is not waiting for approval");
+      this.who(actor);
+      const prev = JSON.parse(this.sql.exec<{ d: string }>("SELECT dispatch AS d FROM ci_runs WHERE id = ?", id).one().d) as Dispatch;
+      const d = this.newDispatch({ ...prev, workflow: r.workflow_path, rerun: { runId: id } }, id);
+      this.sql.exec(
+        "UPDATE ci_runs SET status = 'queued', conclusion = NULL, approved_by = ?, approved_at = ?, updated_at = ?, last_seen = ?, dispatch_id = ? WHERE id = ?",
+        actor.login, now, now, now, d.dispatchId, id,
+      );
+      this.sql.exec("UPDATE ci_suites SET updated_at = ? WHERE id = ?", now, r.suite_id);
+      headChecksChanged(this.sql, r.sha);
+      const nr = this.runRow(id)!;
+      emit(this.sql, { type: "workflow_run", action: "approved", actor, payload: this.runPayload(nr) }, now);
+      return { dispatch: d };
+    });
   }
 
   /** Did run `runId` come from a pull request whose head is in another repository? */
@@ -601,7 +702,9 @@ export class CiStore {
     if (jobs.every((j) => j.status === "completed")) {
       status = "completed";
       const cs = new Set(jobs.map((j) => j.conclusion));
-      conclusion = cs.has("failure")
+      conclusion = cs.has("action_required")
+        ? "action_required"
+        : cs.has("failure")
         ? "failure"
         : cs.has("timed_out")
           ? "timed_out"
@@ -715,6 +818,8 @@ export class CiStore {
       const r = this.runRow(id);
       if (!r) return err(404, "workflow run not found");
       if (r.status !== "completed") return err(403, "This workflow run is not completed; cancel it or wait for it to finish");
+      // Approval is its own step (approve), so who let a fork's code run is always on record.
+      if (r.conclusion === "action_required") return err(403, "This workflow run is waiting for approval; approve it to run it");
       let jobs: string[] | undefined;
       if (failedOnly) {
         jobs = this.jobsOf(id, r.attempt)
@@ -1335,6 +1440,11 @@ export async function ciOp(storage: DurableObjectStorage, env: Env, op: string, 
       return s.triggerDispatches(args.items as never);
     case "dispatch":
       return s.newDispatch(args.dispatch as never);
+    case "approve": {
+      const out = s.approve(n("id"), args.actor as Who);
+      if (!isErr(out)) await s.armWatchdog();
+      return out;
+    }
     case "rerun": {
       const out = s.rerun(n("id"), args.failedOnly === true, args.actor as Who);
       if (!isErr(out)) await s.armWatchdog();
