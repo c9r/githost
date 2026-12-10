@@ -8,7 +8,8 @@ import type { RepoName } from "./names";
 
 /** Grant (or, with null, remove) `slug`'s role on `repo`, owned by the org. 2 calls. */
 export async function setTeamGrant(env: Env, repo: RepoName, slug: string, role: Role | null, by?: Actor): Promise<"ok" | "no team"> {
-  if ((await accountStub(env, repo.owner).recordTeamRepo(slug, repo.full, role)) === "no team") return "no team";
-  await repoStub(env, repo.full).setTeamGrant(slug, role, by);
+  const t = await accountStub(env, repo.owner).recordTeamRepo(slug, repo.full, role);
+  if (t === "no team") return "no team";
+  await repoStub(env, repo.full).setTeamGrant(slug, role, by, t.id);
   return "ok";
 }

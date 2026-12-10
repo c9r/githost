@@ -48,9 +48,23 @@ export const ACCESS_SCHEMA = `
   );
   CREATE TABLE IF NOT EXISTS team_grants (
     slug TEXT PRIMARY KEY,
-    role TEXT NOT NULL
+    role TEXT NOT NULL,
+    team_id INTEGER
   );
 `;
+
+/**
+ * team_grants.team_id: the org's id for the team, never reused (Account DO teams.tid). can()
+ * matches grants to a member's teams by id, so a team deleted and made again under its slug
+ * doesn't inherit the old team's grants. Rows from before have none and grant nothing.
+ */
+export function migrateAccess(sql: SqlStorage): void {
+  try {
+    sql.exec("SELECT team_id FROM team_grants LIMIT 0");
+  } catch {
+    sql.exec("ALTER TABLE team_grants ADD COLUMN team_id INTEGER");
+  }
+}
 
 type Row = Record<string, SqlStorageValue>;
 
@@ -88,7 +102,7 @@ export function policyFor(sql: SqlStorage, login: string | null): RepoPolicyPart
     if (c) collaborators[login.toLowerCase()] = { role: c.role as Role, refs: c.refs ? JSON.parse(c.refs as string) : null };
   }
   const teams: Record<string, Role> = {};
-  for (const t of sql.exec<{ slug: string; role: Role }>("SELECT slug, role FROM team_grants LIMIT 500")) teams[t.slug] = t.role;
+  for (const t of sql.exec<{ team_id: number; role: Role }>("SELECT team_id, role FROM team_grants WHERE team_id IS NOT NULL LIMIT 500")) teams[String(t.team_id)] = t.role;
   return {
     id: m.id,
     owner: m.owner,
@@ -130,8 +144,8 @@ export function removeCollaborator(sql: SqlStorage, login: string): Role | null 
   return prev;
 }
 
-export function setTeamGrant(sql: SqlStorage, slug: string, role: Role | null): void {
-  if (role) sql.exec("INSERT OR REPLACE INTO team_grants (slug, role) VALUES (?, ?)", slug, role);
+export function setTeamGrant(sql: SqlStorage, slug: string, role: Role | null, teamId: number | null = null): void {
+  if (role) sql.exec("INSERT OR REPLACE INTO team_grants (slug, role, team_id) VALUES (?, ?, ?)", slug, role, teamId);
   else sql.exec("DELETE FROM team_grants WHERE slug = ?", slug);
 }
 
