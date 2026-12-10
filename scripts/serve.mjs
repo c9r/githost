@@ -1,4 +1,4 @@
-// `pnpm acceptance:serve`: build, start the engine on loopback, start the gateway with
+// `pnpm acceptance:serve`: build, start the engine and the CI runner on loopback, start the gateway with
 // `wrangler dev` on 127.0.0.1:$PORT, and print a line containing "ready" once it accepts requests.
 //
 // Environment: PORT (default 8787), ACCEPTANCE_TOKEN (admin bearer token),
@@ -103,6 +103,31 @@ const engineAddr = await new Promise((resolve, reject) => {
 });
 log(`engine on ${engineAddr}`);
 
+// The CI runner (crates/runner): another native process on loopback, standing in for the
+// Runner Container. RUNNER_URL in the environment means someone else's runner (a test's fake):
+// then none is started here.
+let runnerUrl = process.env.RUNNER_URL ?? "";
+if (!runnerUrl) {
+  const runner = spawn(
+    join(root, "target/release/githost-runner"),
+    ["--listen", "127.0.0.1:0", "--data", join(state, "runner"), "--gateway", `http://127.0.0.1:${port}`],
+    { env: { ...process.env, GITHOST_INTERNAL_SECRET: secret }, stdio: ["ignore", "pipe", "pipe"], detached: true },
+  );
+  children.push(runner);
+  runner.on("exit", (c) => (log(`runner exited (${c})`), shutdown(1)));
+  forward(runner.stderr, "[runner]");
+  const runnerAddr = await new Promise((resolve, reject) => {
+    const rl = createInterface({ input: runner.stdout });
+    rl.once("line", (l) => {
+      const m = /listening on (\S+)/.exec(l);
+      m ? resolve(m[1]) : reject(new Error(`runner: ${l}`));
+      forward(runner.stdout, "[runner]");
+    });
+  });
+  runnerUrl = `http://${runnerAddr}`;
+}
+log(`runner on ${runnerUrl}`);
+
 const wrangler = spawn(
   process.execPath,
   [
@@ -118,6 +143,7 @@ const wrangler = spawn(
     "--var", `ACCEPTANCE_TOKEN:${token}`,
     "--var", `INTERNAL_SECRET:${secret}`,
     "--var", `ENGINE_URL:http://${engineAddr}`,
+    "--var", `RUNNER_URL:${runnerUrl}`,
     "--var", `RUN_ID:${runId}`,
     "--var", `RUNNER_URL:${process.env.RUNNER_URL ?? ""}`,
     "--var", `PUBLIC_ORIGIN:${process.env.PUBLIC_ORIGIN ?? `http://127.0.0.1:${port}`}`,
