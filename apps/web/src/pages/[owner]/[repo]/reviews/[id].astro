@@ -1,0 +1,8 @@
+---
+// Old URL: a review is a pull request with the same number. Reading redirects for good (301);
+// a form post is passed on with its method and body (308), so forms that still post here work.
+import { pullPath, repoParam } from "../../../../lib/format";
+
+const to = pullPath(repoParam(Astro.params), Astro.params.id!) + Astro.url.search;
+return Astro.redirect(to, Astro.request.method === "GET" || Astro.request.method === "HEAD" ? 301 : 308);
+---
