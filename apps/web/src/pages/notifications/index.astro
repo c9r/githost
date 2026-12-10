@@ -159,7 +159,7 @@ const empty = {
       </form>
     )}
   </PageHeader>
-  {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
+  {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus class="note">{note.text}</Flash>}
   <div class="filters">
     <SubNav label="Notification filters" items={views} />
     {repos.length > 0 && <SubNav label="Repository" items={repoItems} />}
@@ -212,6 +212,9 @@ const empty = {
   {(older || newer) && <Pagination label="Notification pages" newest={page > 2 ? here({ page: null }) : undefined} newer={newer} older={older} />}
 </Layout>
 <style>
+  .note {
+    margin-bottom: var(--space-3);
+  }
   .filters {
     display: flex;
     flex-wrap: wrap;
