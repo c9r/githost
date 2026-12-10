@@ -2,7 +2,8 @@
 /**
  * A segmented row of links between views of one thing (the Code tab's Overview / Files /
  * Commits / Ref log; a list's state filters). Each segment is a page with its own URL; the
- * current one is aria-current="page". Wraps on narrow screens.
+ * current one is aria-current="page". On phones it scrolls sideways: the current segment is
+ * scrolled into view and the side with more fades (data-more), as the repository tabs do.
  *
  * @example <SubNav label="Code" items={[{ label: "Files", href: "…/tree", current: true }]} />
  */
@@ -23,3 +24,19 @@ const { label, items, class: cls } = Astro.props;
     ))}
   </ul>
 </nav>
+<script>
+  // Segments that overflow (phones): show the current one, and fade whichever side has more.
+  for (const nav of document.querySelectorAll<HTMLElement>("nav.subnav")) {
+    const mark = () => {
+      const more = nav.scrollWidth - nav.clientWidth;
+      const atStart = nav.scrollLeft <= 1, atEnd = nav.scrollLeft >= more - 1;
+      if (more <= 1) delete nav.dataset.more;
+      else nav.dataset.more = atStart ? "end" : atEnd ? "start" : "both";
+    };
+    const cur = nav.querySelector<HTMLElement>("[aria-current=page]");
+    if (cur && nav.scrollWidth > nav.clientWidth) nav.scrollLeft = cur.offsetLeft + cur.offsetWidth / 2 - nav.clientWidth / 2;
+    mark();
+    nav.addEventListener("scroll", mark, { passive: true });
+    addEventListener("resize", mark);
+  }
+</script>
