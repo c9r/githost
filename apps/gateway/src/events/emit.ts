@@ -19,6 +19,8 @@ export interface NotifySpec {
   participants: {
     login: string;
     reason: "author" | "assign" | "comment" | "mention" | "review_requested" | "team_mention" | "state_change" | "ci_activity" | "manual";
+    /** Notify this participant even when they are the event's actor (ci_activity: your run failed). */
+    self?: boolean;
   }[];
 }
 
