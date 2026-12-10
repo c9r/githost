@@ -2,7 +2,7 @@
 // Each request: one owner-view call to the org's Account DO, then a bounded number of others.
 import { createAccount, ensureAcceptanceOrg } from "../accounts/create";
 import { addOwners, setMembership } from "../accounts/orgs";
-import { ACCEPTANCE_ORG, slugify, validLogin, validTeamSlug } from "../accounts/names";
+import { ACCEPTANCE_ORG, invalidLogin, slugify, validLogin, validTeamSlug } from "../accounts/names";
 import { isRole, type Role } from "../auth/actions";
 import type { Authenticated } from "../auth/authorize";
 import { accountStub, type Env, json, registry } from "../env";
@@ -28,7 +28,7 @@ export async function orgRoutes(req: Request, env: Env, url: URL, auth: Authenti
     if (!me.siteAdmin && me.type !== "User") fail(403, "only people and administrators create organizations");
     const v = await body(req);
     const login = str(v.login ?? v.name, "login", 100);
-    if (!validLogin(login)) fail(400, "invalid login");
+    if (!validLogin(login)) fail(400, invalidLogin("invalid login", login));
     const owners = me.siteAdmin ? ((v.owners ?? []) as unknown[]) : [me.login];
     // Each owner is one more DO call (their memberships copy): capped to stay within the budget.
     if (!Array.isArray(owners) || owners.length > MAX_OWNERS || !owners.every((o) => typeof o === "string"))

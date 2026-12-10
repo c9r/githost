@@ -23,6 +23,7 @@ import {
   type RepoRef,
   repoRef,
   slugify,
+  invalidLogin,
   validAcceptanceLogin,
   validLogin,
   validRepoName,
@@ -589,7 +590,7 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     const v = await body(req);
     const name = str(v.name ?? v.login, "name", 100);
     const kind = parts[0] === "users" || v.kind === "human" ? "human" : v.kind === "agent" || v.kind === undefined ? "agent" : fail(400, "kind must be agent or human");
-    if (kind === "human" ? !validLogin(name) : !validAcceptanceLogin(name)) fail(400, "invalid name");
+    if (kind === "human" ? !validLogin(name) : !validAcceptanceLogin(name)) fail(400, invalidLogin("invalid name", name));
     const owner = kind === "agent" ? (optStr(v.owner, "owner", 100) ?? ACCEPTANCE_ORG) : null;
     if (owner && owner.toLowerCase() !== ACCEPTANCE_ORG && !(await registry(env).accounts([owner])).some((x) => x.type !== "Bot"))
       fail(422, "owner must be a user or organization");

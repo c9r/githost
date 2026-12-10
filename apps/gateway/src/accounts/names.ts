@@ -25,6 +25,9 @@ export const RESERVED = new Set(
 /** The built-in org that owns acceptance agents and repositories. */
 export const ACCEPTANCE_ORG = "acceptance";
 
+/** The error for a login that failed validLogin/validAcceptanceLogin: names a reserved one. */
+export const invalidLogin = (base: string, s: unknown): string =>
+  typeof s === "string" && RESERVED.has(s.toLowerCase()) ? `${base}: "${s}" is reserved` : base;
 export const validLogin = (s: string): boolean => LOGIN.test(s) && !RESERVED.has(s.toLowerCase());
 export const validAcceptanceLogin = (s: string): boolean => ACCEPTANCE_LOGIN.test(s) && !RESERVED.has(s.toLowerCase());
 

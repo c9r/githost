@@ -36,4 +36,15 @@ describe("routing for /<owner>/<repo>", () => {
       expect(a.status, login).toBe(400);
     }
   });
+
+  it("says why a reserved login is refused (any case keeps the caller's spelling); other bad names stay plain", async () => {
+    const a = await SELF.fetch("http://h/acceptance/agents", { method: "POST", headers: ADMIN, body: JSON.stringify({ name: "GitHub-Actions" }) });
+    expect([a.status, await a.json()]).toEqual([400, { error: 'invalid name: "GitHub-Actions" is reserved' }]);
+    const u = await SELF.fetch("http://h/api/users", { method: "POST", headers: ADMIN, body: JSON.stringify({ login: "github-actions" }) });
+    expect([u.status, await u.json()]).toEqual([400, { error: 'invalid name: "github-actions" is reserved' }]);
+    const o = await SELF.fetch("http://h/api/orgs", { method: "POST", headers: ADMIN, body: JSON.stringify({ login: "settings" }) });
+    expect([o.status, await o.json()]).toEqual([400, { error: 'invalid login: "settings" is reserved' }]);
+    const bad = await SELF.fetch("http://h/acceptance/agents", { method: "POST", headers: ADMIN, body: JSON.stringify({ name: "has space" }) });
+    expect([bad.status, await bad.json()]).toEqual([400, { error: "invalid name" }]);
+  });
 });
