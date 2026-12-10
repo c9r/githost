@@ -57,6 +57,9 @@ const undecided = rows.filter((r) => r.mergeable !== "conflict" && !ready.includ
 const awaiting = undecided.filter((r) => !onAuthorsMove(r));
 const onAuthor = undecided.filter(onAuthorsMove);
 const truncated = page.cursor !== null;
+// An empty "Awaiting a verdict" doesn't hold the second place above groups that have rows: it
+// becomes one muted line after them. With nothing open at all it stays, with how to open one.
+const awaitingInPlace = awaiting.length > 0 || (blocked.length === 0 && onAuthor.length === 0);
 
 // Since you last looked: the feed after the cursor remembered in a cookie.
 const seen = Astro.cookies.get(SEEN_COOKIE)?.value;
@@ -71,7 +74,7 @@ for (const e of feed.events) {
 }
 const verbs: Record<GitEvent["type"], [string, string]> = {
   "ref.updated": ["ref update", "ref updates"],
-  "review.opened": ["review opened", "reviews opened"],
+  "review.opened": ["pull request opened", "pull requests opened"],
   "review.updated": ["new revision", "new revisions"],
   "review.commented": ["comment", "comments"],
   "review.verdict": ["verdict", "verdicts"],
@@ -79,7 +82,7 @@ const verbs: Record<GitEvent["type"], [string, string]> = {
 };
 /** Where the agent's latest event happened: the review, or the commit a ref now points at. */
 function latestLink(e: GitEvent) {
-  if ("review" in e && e.review !== undefined) return { href: reviewPath(e.repo, e.review), text: e.type === "review.opened" ? e.title : `review ${e.review}` };
+  if ("review" in e && e.review !== undefined) return { href: reviewPath(e.repo, e.review), text: e.type === "review.opened" ? e.title : `pull request #${e.review}` };
   if (e.type === "ref.updated" && !/^0+$/.test(e.new)) return { href: commitPath(e.repo, e.new), text: refName(e.ref) };
   return null;
 }
@@ -107,7 +110,7 @@ const rebaseNote = (r: Row) => `This conflicts with ${refName(r.target)}${r.conf
       {ready.length === 0 ? <p class="muted small">Nothing you've approved is waiting to merge.</p> : (
         <div class="table-wrap cards">
           <table class="data">
-            <thead><tr><th scope="col">Review</th><th scope="col">Agent</th><th scope="col">Change</th><th scope="col">Merge</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
+            <thead><tr><th scope="col">Pull request</th><th scope="col">Agent</th><th scope="col">Change</th><th scope="col">Merge</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
             <tbody>
               {ready.map((r) => { const s = size(r); return (
                 <tr>
@@ -129,55 +132,57 @@ const rebaseNote = (r: Row) => `This conflicts with ${refName(r.target)}${r.conf
       )}
     </section>
 
-    <section aria-labelledby="await-h" class="stack">
-      <div class="section-head"><h2 id="await-h">Awaiting a verdict <span class="count">{awaiting.length}</span></h2><a class="small" href={pullsPath()}>All pull requests</a></div>
-      {awaiting.length === 0 ? (onAuthor.length > 0
-        ? <p class="muted small">Nothing is waiting on your verdict: the open reviews are waiting on their authors (below).</p>
-        : <p class="empty">No reviews are waiting. Agents open them with <code>git push origin HEAD:refs/for/&lt;branch&gt;</code>.</p>) : (
-        <div class="table-wrap cards">
-          <table class="data">
-            <caption class="sr-only">Open reviews, longest waiting first</caption>
-            <thead><tr><th scope="col">Review</th><th scope="col">Agent</th><th scope="col">Waiting</th><th scope="col">Change</th><th scope="col">Signals</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
-            <tbody>
-              {awaiting.map((r) => { const s = size(r); return (
-                <tr>
-                  <th scope="row"><a href={reviewPath(r.repo, r.id)}>{r.title}</a><div class="small muted"><a href={repoPath(r.repo)}>{r.repo}</a> into <span class="ref">{refName(r.target)}</span></div></th>
-                  <td><Who name={r.author} kind={r.authorKind} /></td>
-                  <td class="nowrap muted"><Time at={r.updatedAt} /></td>
-                  <td class="nowrap small">{s ? <>{plural(s.files, "file")} <span class="adds">+{s.adds}</span> <span class="dels">−{s.dels}</span></> : <span class="muted">not yet sized</span>}</td>
-                  <td><div class="signals">
-                    <Badge value={r.mergeable} label={{ clean: "merges cleanly", "fast-forward": "fast-forward", conflict: "conflicts", unknown: "unchecked" }[r.mergeable]} />
-                    {r.checks?.state && <StateLabel kind="run" size="sm" state={{ failing: "failure", pending: "in_progress", passing: "success" }[r.checks.state]} label={{ failing: "checks failing", pending: "checks running", passing: "checks pass" }[r.checks.state]} />}
-                    {r.state === "approved" && <Badge value="approved" />}
-                    {r.revision > 1 && <span class="small muted">rev {r.revision}</span>}
-                    {r.commentCount > 0 && <span class="small muted">{plural(r.commentCount, "comment")}</span>}
-                  </div></td>
-                  <td class="actions">
-                    {canDecide(r) ? (
-                      <div class="row">
-                        <form method="post" action={reviewPath(r.repo, r.id)}>
-                          <input type="hidden" name="action" value="verdict" /><input type="hidden" name="verdict" value="approve" /><input type="hidden" name="return" value={back} /><input type="hidden" name="title" value={r.title} />
-                          <button class="btn btn-approve" type="submit"><Icon name="check" />Approve<span class="sr-only"> {r.title}</span></button>
-                        </form>
-                        <a class="btn" href={`${reviewPath(r.repo, r.id)}#decide`}>Reject…<span class="sr-only"> {r.title}</span></a>
-                      </div>
-                    ) : <a class="btn" href={reviewPath(r.repo, r.id)}>Read<span class="sr-only"> {r.title}</span></a>}
-                  </td>
-                </tr>
-              ); })}
-            </tbody>
-          </table>
-        </div>
-      )}
-      {truncated && <p class="hint">Showing the {CAP} longest-waiting. <a href={pullsPath()}>See all pull requests</a>.</p>}
-    </section>
+    {awaitingInPlace && (
+      <section aria-labelledby="await-h" class="stack">
+        <div class="section-head"><h2 id="await-h">Awaiting a verdict <span class="count">{awaiting.length}</span></h2><a class="small" href={pullsPath()}>All pull requests</a></div>
+        {awaiting.length === 0 ? (
+          <p class="empty">No pull requests are waiting. Agents open them with <code>git push origin HEAD:refs/for/&lt;branch&gt;</code>.</p>
+        ) : (
+          <div class="table-wrap cards">
+            <table class="data">
+              <caption class="sr-only">Open pull requests, longest waiting first</caption>
+              <thead><tr><th scope="col">Pull request</th><th scope="col">Agent</th><th scope="col">Waiting</th><th scope="col">Change</th><th scope="col">Signals</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
+              <tbody>
+                {awaiting.map((r) => { const s = size(r); return (
+                  <tr>
+                    <th scope="row"><a href={reviewPath(r.repo, r.id)}>{r.title}</a><div class="small muted"><a href={repoPath(r.repo)}>{r.repo}</a> into <span class="ref">{refName(r.target)}</span></div></th>
+                    <td><Who name={r.author} kind={r.authorKind} /></td>
+                    <td class="nowrap muted"><Time at={r.updatedAt} /></td>
+                    <td class="nowrap small">{s ? <>{plural(s.files, "file")} <span class="adds">+{s.adds}</span> <span class="dels">−{s.dels}</span></> : <span class="muted">not yet sized</span>}</td>
+                    <td><div class="signals">
+                      <Badge value={r.mergeable} label={{ clean: "merges cleanly", "fast-forward": "fast-forward", conflict: "conflicts", unknown: "unchecked" }[r.mergeable]} />
+                      {r.checks?.state && <StateLabel kind="run" size="sm" state={{ failing: "failure", pending: "in_progress", passing: "success" }[r.checks.state]} label={{ failing: "checks failing", pending: "checks running", passing: "checks pass" }[r.checks.state]} />}
+                      {r.state === "approved" && <Badge value="approved" />}
+                      {r.revision > 1 && <span class="small muted">rev {r.revision}</span>}
+                      {r.commentCount > 0 && <span class="small muted">{plural(r.commentCount, "comment")}</span>}
+                    </div></td>
+                    <td class="actions">
+                      {canDecide(r) ? (
+                        <div class="row">
+                          <form method="post" action={reviewPath(r.repo, r.id)}>
+                            <input type="hidden" name="action" value="verdict" /><input type="hidden" name="verdict" value="approve" /><input type="hidden" name="return" value={back} /><input type="hidden" name="title" value={r.title} />
+                            <button class="btn btn-approve" type="submit"><Icon name="check" />Approve<span class="sr-only"> {r.title}</span></button>
+                          </form>
+                          <a class="btn" href={`${reviewPath(r.repo, r.id)}#decide`}>Reject…<span class="sr-only"> {r.title}</span></a>
+                        </div>
+                      ) : <a class="btn" href={reviewPath(r.repo, r.id)}>Read<span class="sr-only"> {r.title}</span></a>}
+                    </td>
+                  </tr>
+                ); })}
+              </tbody>
+            </table>
+          </div>
+        )}
+        {truncated && <p class="hint">Showing the {CAP} longest-waiting. <a href={pullsPath()}>See all pull requests</a>.</p>}
+      </section>
+    )}
 
     {blocked.length > 0 && (
       <section aria-labelledby="blocked-h" class="stack">
         <div class="section-head"><h2 id="blocked-h">Blocked on conflicts <span class="count">{blocked.length}</span></h2></div>
         <div class="table-wrap cards">
           <table class="data">
-            <thead><tr><th scope="col">Review</th><th scope="col">Agent</th><th scope="col">Conflicting files</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
+            <thead><tr><th scope="col">Pull request</th><th scope="col">Agent</th><th scope="col">Conflicting files</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
             <tbody>
               {blocked.map((r) => (
                 <tr>
@@ -204,8 +209,8 @@ const rebaseNote = (r: Row) => `This conflicts with ${refName(r.target)}${r.conf
         <div class="section-head"><h2 id="author-h">Waiting on the author <span class="count">{onAuthor.length}</span></h2></div>
         <div class="table-wrap cards">
           <table class="data">
-            <caption class="sr-only">Open reviews whose author must answer before anyone decides</caption>
-            <thead><tr><th scope="col">Review</th><th scope="col">Agent</th><th scope="col">Why</th><th scope="col">Since</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
+            <caption class="sr-only">Open pull requests whose author must answer before anyone decides</caption>
+            <thead><tr><th scope="col">Pull request</th><th scope="col">Agent</th><th scope="col">Why</th><th scope="col">Since</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
             <tbody>
               {onAuthor.map((r) => (
                 <tr>
@@ -223,6 +228,8 @@ const rebaseNote = (r: Row) => `This conflicts with ${refName(r.target)}${r.conf
         </div>
       </section>
     )}
+
+    {!awaitingInPlace && <p class="muted small" id="await-none">Nothing is awaiting your verdict: the open pull requests above are blocked or waiting on their authors. <a href={pullsPath()}>All pull requests</a></p>}
 
     <section aria-labelledby="since-h" class="stack">
       <div class="section-head">
