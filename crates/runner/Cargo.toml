@@ -1,0 +1,24 @@
+[package]
+name = "githost-runner"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "githost-runner"
+path = "src/main.rs"
+
+[dependencies]
+gix = { version = "0.91", default-features = false, features = ["sha1", "max-performance", "index"] }
+gix-pack = { version = "0.78", default-features = false, features = ["streaming-input", "sha1", "pack-cache-lru-dynamic", "object-cache-dynamic"] }
+tiny_http = "0.12"
+ureq = { version = "3", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+saphyr = "0.4"
+regex = "1"
+libc = "0.2"
+githost-wire = { path = "../wire" }
