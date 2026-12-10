@@ -910,6 +910,27 @@ async function main() {
     eq((await q("code", `${uword} repo:${full}`)).json.total_count, 0, "no code from the deleted repository");
     await eventually(async () => (await q("repositories", `lib user:${una.name}`)).json?.items?.[0]?.pushed_at === null, "recreated repository listed, never pushed");
   });
+  await check("search: a repository reachable only through a team grant is found by the team's members, not by other org members or outsiders", async () => {
+    const owner = await ok("POST", "/api/users", { body: { login: `tgo-${R}` } });
+    const tm = await ok("POST", "/api/users", { body: { login: `tgm-${R}` } }); // on the team
+    const nm = await ok("POST", "/api/users", { body: { login: `tgn-${R}` } }); // in the org, not on the team
+    const org = `tgorg-${R}`;
+    const as = (u) => ({ auth: bearer(u) });
+    await ok("POST", "/api/orgs", { ...as(owner), body: { login: org, baseRole: "read" } });
+    // Base role none: org membership alone reaches nothing, so only the team grant can.
+    await ok("PATCH", `/api/v3/orgs/${org}`, { ...as(owner), body: { default_repository_permission: "none" } });
+    for (const u of [tm, nm]) await ok("PUT", `/api/orgs/${org}/members/${u.name}`, { ...as(owner), body: { role: "member" } });
+    await ok("POST", `/api/v3/orgs/${org}/teams`, { ...as(owner), body: { name: "Searchers" } });
+    await ok("PUT", `/api/v3/orgs/${org}/teams/searchers/memberships/${tm.name}`, as(owner));
+    await ok("POST", "/api/repos", { ...as(owner), body: { owner: org, name: "teamonly" } });
+    await ok("PUT", `/api/v3/orgs/${org}/teams/searchers/repos/${org}/teamonly`, { ...as(owner), body: { permission: "pull" } });
+    const rq = (who, text) => call("GET", `/api/v3/search/repositories?q=${encodeURIComponent(text)}`, as(who));
+    eq((await call("GET", `/api/v3/repos/${org}/teamonly`, as(nm))).status, 404, "non-team member can't read it");
+    await eventually(async () => (await rq(tm, `teamonly org:${org}`)).json?.items?.map((i) => i.full_name).join() === `${org}/teamonly`, "team member finds it");
+    eq((await rq(nm, `teamonly org:${org}`)).json.total_count, 0, "org member off the team");
+    eq((await rq(nm, `teamonly repo:${org}/teamonly`)).status, 422, "org member off the team naming it");
+    eq((await rq(olga, `teamonly org:${org}`)).json.total_count, 0, "outsider");
+  });
 
   if (server)
     await check("serve: stopping it leaves no state directory behind (nothing writes there after it's removed)", async () => {
