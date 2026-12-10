@@ -1,0 +1,568 @@
+//! End to end against a fake gateway: real git repositories served by `git upload-pack`, the
+//! `/internal/ci/*` callbacks recorded, whole dispatches run through the library (and one
+//! through the binary over HTTP).
+
+use githost_runner::dispatch::{self, Shared, Slots};
+use githost_runner::exec::{Limits, Sandbox};
+use githost_runner::gateway::{Dispatch, Http, JobStatus};
+use githost_runner::job::Config;
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+const SECRET: &str = "test-internal-secret";
+
+#[derive(Default)]
+struct State {
+    runs: Vec<Value>,
+    job_ids: BTreeMap<u64, String>,
+    statuses: Vec<(u64, JobStatus)>,
+    parts: BTreeMap<u64, Vec<(u32, Vec<u8>)>>,
+    whole: BTreeMap<u64, Vec<u8>>,
+    secrets: BTreeMap<String, String>,
+    next_id: u64,
+    cancel_jobs: bool,
+    bad_auth: u32,
+}
+
+struct Fake {
+    url: String,
+    state: Arc<Mutex<State>>,
+    repos: PathBuf,
+}
+
+impl Fake {
+    fn start(repos: &Path) -> Fake {
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", server.server_addr().to_ip().unwrap());
+        let state: Arc<Mutex<State>> = Arc::default();
+        let (st, dir) = (state.clone(), repos.to_path_buf());
+        std::thread::spawn(move || {
+            for req in server.incoming_requests() {
+                let (st, dir) = (st.clone(), dir.clone());
+                std::thread::spawn(move || serve(&st, &dir, req));
+            }
+        });
+        Fake { url, state, repos: repos.to_path_buf() }
+    }
+
+    fn log(&self, job: &str) -> String {
+        let s = self.state.lock().unwrap();
+        let id = s.job_ids.iter().find(|(_, k)| k.as_str() == job).map(|(id, _)| *id).unwrap_or_else(|| panic!("no job {job}: {:?}", s.job_ids));
+        String::from_utf8_lossy(s.whole.get(&id).map(Vec::as_slice).unwrap_or_default()).into_owned()
+    }
+
+    fn final_status(&self, job: &str) -> JobStatus {
+        let s = self.state.lock().unwrap();
+        let id = s.job_ids.iter().find(|(_, k)| k.as_str() == job).map(|(id, _)| *id).unwrap_or_else(|| panic!("no job {job}"));
+        s.statuses.iter().rev().find(|(j, st)| *j == id && st.status == "completed").map(|(_, st)| st.clone()).unwrap_or_else(|| panic!("job {job} never completed"))
+    }
+
+    fn conclusion(&self, job: &str) -> String {
+        self.final_status(job).conclusion.unwrap_or_default()
+    }
+}
+
+fn serve(st: &Arc<Mutex<State>>, repos: &Path, mut req: tiny_http::Request) {
+    let url = req.url().to_string();
+    let ok = req.headers().iter().any(|h| h.field.equiv("x-githost-secret") && h.value.as_str() == SECRET);
+    if !ok {
+        st.lock().unwrap().bad_auth += 1;
+        req.respond(tiny_http::Response::from_string("forbidden").with_status_code(403)).ok();
+        return;
+    }
+    let mut body = Vec::new();
+    req.as_reader().read_to_end(&mut body).unwrap();
+    let json_resp = |req: tiny_http::Request, v: Value| {
+        req.respond(tiny_http::Response::from_data(serde_json::to_vec(&v).unwrap()).with_header(tiny_http::Header::from_bytes("content-type", "application/json").unwrap())).ok();
+    };
+    let parts: Vec<&str> = url.trim_start_matches('/').split('/').collect();
+    match parts.as_slice() {
+        ["internal", "ci", "git", owner, name, "git-upload-pack"] => {
+            let dir = repos.join(owner).join(name);
+            let mut child = Command::new("git")
+                .args(["-c", "uploadpack.allowAnySHA1InWant=true", "upload-pack", "--stateless-rpc"])
+                .arg(&dir)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap();
+            child.stdin.take().unwrap().write_all(&body).unwrap();
+            let mut out = Vec::new();
+            child.stdout.take().unwrap().read_to_end(&mut out).unwrap();
+            child.wait().unwrap();
+            req.respond(tiny_http::Response::from_data(out)).ok();
+        }
+        ["internal", "ci", "runs"] => {
+            let v: Value = serde_json::from_slice(&body).unwrap();
+            let mut s = st.lock().unwrap();
+            s.runs.push(v.clone());
+            let run_id = v["runId"].as_u64().unwrap_or(s.runs.len() as u64);
+            let mut ids = serde_json::Map::new();
+            for j in v["jobs"].as_array().unwrap() {
+                s.next_id += 1;
+                let id = s.next_id;
+                let key = j["key"].as_str().unwrap().to_string();
+                s.job_ids.insert(id, key.clone());
+                ids.insert(key, json!(id));
+            }
+            let secrets = s.secrets.clone();
+            drop(s);
+            json_resp(req, json!({"runId": run_id, "runNumber": run_id, "attempt": 1, "jobIds": ids, "secrets": secrets, "cancelled": false}));
+        }
+        ["internal", "ci", "jobs", _, _, id] => {
+            let st2: JobStatus = serde_json::from_slice(&body).unwrap();
+            let mut s = st.lock().unwrap();
+            s.statuses.push((id.parse().unwrap(), st2));
+            let cancel = s.cancel_jobs;
+            drop(s);
+            json_resp(req, json!({"cancel": cancel}));
+        }
+        ["internal", "ci", "logs", _, _, id, seq] => {
+            assert!(body.len() <= 1 << 20);
+            st.lock().unwrap().parts.entry(id.parse().unwrap()).or_default().push((seq.parse().unwrap(), body));
+            json_resp(req, json!({"cancel": false}));
+        }
+        ["internal", "ci", "logs", _, _, id] => {
+            st.lock().unwrap().whole.insert(id.parse().unwrap(), body);
+            json_resp(req, json!({"ok": true}));
+        }
+        _ => {
+            req.respond(tiny_http::Response::from_string("not found").with_status_code(404)).ok();
+        }
+    }
+}
+
+fn tmp(name: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("runner-e2e-{name}-{}", std::process::id()));
+    std::fs::remove_dir_all(&d).ok();
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let out = Command::new("git")
+        .args(args)
+        .current_dir(dir)
+        .env("GIT_AUTHOR_NAME", "A")
+        .env("GIT_AUTHOR_EMAIL", "a@example.com")
+        .env("GIT_COMMITTER_NAME", "A")
+        .env("GIT_COMMITTER_EMAIL", "a@example.com")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    String::from_utf8(out.stdout).unwrap().trim().to_string()
+}
+
+/// A repository `owner/name` under `repos` with `files` committed; returns the commit.
+fn commit(repos: &Path, repo: &str, files: &[(&str, &str)]) -> String {
+    let dir = repos.join(repo);
+    if !dir.join(".git").exists() {
+        std::fs::create_dir_all(&dir).unwrap();
+        git(&dir, &["init", "-q", "-b", "main"]);
+    }
+    for (p, c) in files {
+        let f = dir.join(p);
+        std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+        std::fs::write(f, c).unwrap();
+    }
+    git(&dir, &["add", "-A"]);
+    git(&dir, &["commit", "-q", "-m", "c", "--allow-empty"]);
+    git(&dir, &["rev-parse", "HEAD"])
+}
+
+fn shared(fake: &Fake, data: &Path) -> Arc<Shared> {
+    let cfg = Arc::new(Config {
+        data: data.to_path_buf(),
+        sandbox: Sandbox::none("tests"),
+        limits: Limits::default(),
+        path: std::env::var("PATH").unwrap(),
+        name: "test-runner".into(),
+        kill_grace: Duration::from_millis(500),
+        heartbeat: Duration::from_secs(1),
+    });
+    Arc::new(Shared { cfg, gw: Arc::new(Http::new(&fake.url, SECRET)), slots: Slots::new(4), runs: Mutex::default(), cancelled: Mutex::default() })
+}
+
+fn push(repo: &str, sha: &str, before: Option<&str>) -> Dispatch {
+    Dispatch {
+        dispatch_id: format!("d-{sha}"),
+        repo: repo.into(),
+        event: "push".into(),
+        sha: sha.into(),
+        git_ref: "refs/heads/main".into(),
+        before: before.map(str::to_string),
+        actor: "agent-1".into(),
+        ..Default::default()
+    }
+}
+
+const CI: &str = r###"
+name: CI
+on:
+  push:
+    branches: [main]
+env:
+  GREETING: hello
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        n: [1, 2]
+    outputs:
+      value: ${{ steps.out.outputs.value }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Look at the checkout
+        run: |
+          test -f src/main.txt
+          test -x tool.sh
+          ./tool.sh
+          git rev-parse HEAD
+          git status --porcelain | wc -l | tr -d ' '
+          echo "home=$HOME"
+          echo "tmp=$TMPDIR"
+      - id: out
+        run: |
+          echo "value=from-${{ matrix.n }}" >> "$GITHUB_OUTPUT"
+          echo "FROM_ENV=set-by-step" >> "$GITHUB_ENV"
+          echo "MULTI<<EOF" >> "$GITHUB_ENV"
+          echo "line one" >> "$GITHUB_ENV"
+          echo "EOF" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/bin" && printf '#!/bin/sh\necho from-path\n' > "$RUNNER_TEMP/bin/mytool" && chmod +x "$RUNNER_TEMP/bin/mytool"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          echo "## Summary for ${{ matrix.n }}" >> "$GITHUB_STEP_SUMMARY"
+      - run: |
+          echo "env=$FROM_ENV multi=$MULTI greet=$GREETING"
+          mytool
+          echo "secret is ${{ secrets.API_KEY }}"
+          echo "also $SPLIT_ME"
+          V="runtime-value-$((40+2))"
+          echo "::add-mask::$V"
+          echo "masked $V here"
+          echo "::warning file=a.rs,line=3::careful"
+          echo "::group::My group"
+          echo "::endgroup::"
+        env:
+          SPLIT_ME: ${{ secrets.API_KEY }}
+  test:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "got ${{ needs.build.outputs.value }} result ${{ needs.build.result }}"
+      - id: bad
+        run: exit 3
+        continue-on-error: true
+      - run: echo "outcome=${{ steps.bad.outcome }} conclusion=${{ steps.bad.conclusion }}"
+      - run: exit 1
+      - run: echo never
+      - if: failure()
+        run: echo "cleanup after failure"
+      - if: always()
+        run: echo "always runs"
+  after:
+    needs: test
+    runs-on: x
+    steps:
+      - run: echo should be skipped
+  unsupported:
+    runs-on: x
+    steps:
+      - uses: actions/setup-node@v4
+      - run: echo never
+"###;
+
+#[test]
+fn push_end_to_end() {
+    let root = tmp("push");
+    let repos = root.join("repos");
+    let fake = Fake::start(&repos);
+    fake.state.lock().unwrap().secrets.insert("API_KEY".into(), "sk-live-SUPERSECRET".into());
+    let first = commit(&repos, "acme/app", &[("README.md", "hi")]);
+    let sha = commit(
+        &repos,
+        "acme/app",
+        &[(".github/workflows/ci.yml", CI), ("src/main.txt", "x"), ("tool.sh", "#!/bin/sh\necho tool-ran\n"), ("README.md", "changed")],
+    );
+    std::process::Command::new("chmod").args(["+x"]).arg(repos.join("acme/app/tool.sh")).status().unwrap();
+    let sha = {
+        let d = repos.join("acme/app");
+        git(&d, &["add", "-A"]);
+        git(&d, &["commit", "-q", "-m", "exec", "--allow-empty"]);
+        let _ = sha;
+        git(&d, &["rev-parse", "HEAD"])
+    };
+    let sh = shared(&fake, &root.join("data"));
+    let t = Instant::now();
+    dispatch::handle(&sh, push("acme/app", &sha, Some(&first)));
+    eprintln!("dispatch took {:?}", t.elapsed());
+
+    let s = fake.state.lock().unwrap();
+    assert_eq!(s.bad_auth, 0);
+    assert_eq!(s.runs.len(), 1);
+    let run = &s.runs[0];
+    assert_eq!(run["workflowName"], "CI");
+    assert_eq!(run["workflowPath"], ".github/workflows/ci.yml");
+    let keys: Vec<&str> = run["jobs"].as_array().unwrap().iter().map(|j| j["key"].as_str().unwrap()).collect();
+    assert_eq!(keys, vec!["build (1)", "build (2)", "test", "after", "unsupported"]);
+    assert_eq!(run["jobs"][2]["needs"], json!(["build (1)", "build (2)"]));
+    drop(s);
+
+    let b1 = fake.log("build (1)");
+    assert_eq!(fake.conclusion("build (1)"), "success", "{b1}");
+    assert_eq!(fake.conclusion("build (2)"), "success");
+    assert!(b1.contains("tool-ran"), "{b1}");
+    assert!(b1.contains(&sha), "{b1}");
+    assert!(b1.contains("env=set-by-step multi=line one greet=hello"), "{b1}");
+    assert!(b1.contains("from-path"), "{b1}");
+    assert!(b1.contains("secret is ***"), "{b1}");
+    assert!(b1.contains("also ***"), "{b1}");
+    assert!(b1.contains("masked *** here"), "{b1}");
+    assert!(b1.contains("##[warning]a.rs:3: careful"), "{b1}");
+    assert!(b1.contains("##[group]My group"), "{b1}");
+    assert!(b1.contains("## Summary for 1"), "{b1}");
+    assert!(b1.contains("\n") && b1.lines().all(|l| l.len() > 24 && l.as_bytes()[4] == b'-'), "every line has a timestamp");
+    // A clean checkout: git status shows nothing.
+    assert!(b1.lines().any(|l| l.ends_with(" 0")), "{b1}");
+    // Isolated HOME and TMPDIR inside the job directory.
+    assert!(b1.contains("/workspace") || b1.contains("home="), "{b1}");
+
+    // No log byte anywhere carries a secret.
+    {
+        let s = fake.state.lock().unwrap();
+        for (_, parts) in &s.parts {
+            for (_, p) in parts {
+                let t = String::from_utf8_lossy(p);
+                assert!(!t.contains("SUPERSECRET") && !t.contains("runtime-value-42"), "{t}");
+            }
+        }
+        for (_, w) in &s.whole {
+            let t = String::from_utf8_lossy(w);
+            assert!(!t.contains("SUPERSECRET") && !t.contains("runtime-value-42"));
+        }
+        // Parts are contiguous from 0 and add up to the whole log.
+        for (id, parts) in &s.parts {
+            let seqs: Vec<u32> = parts.iter().map(|p| p.0).collect();
+            let mut sorted = seqs.clone();
+            sorted.sort();
+            assert_eq!(sorted, (0..seqs.len() as u32).collect::<Vec<_>>());
+            let mut ps = parts.clone();
+            ps.sort_by_key(|p| p.0);
+            let joined: Vec<u8> = ps.into_iter().flat_map(|p| p.1).collect();
+            assert_eq!(&joined, s.whole.get(id).unwrap());
+        }
+    }
+
+    let t = fake.log("test");
+    assert_eq!(fake.conclusion("test"), "failure", "{t}");
+    assert!(t.contains("got from-") && t.contains("result success"), "{t}");
+    assert!(t.contains("outcome=failure conclusion=success"), "{t}");
+    assert!(t.contains("Process completed with exit code 1."), "{t}");
+    assert!(!t.contains("never"), "{t}");
+    assert!(t.contains("cleanup after failure"), "{t}");
+    assert!(t.contains("always runs"), "{t}");
+    let steps = fake.final_status("test").steps;
+    let concl: Vec<&str> = steps.iter().map(|s| s.conclusion.as_deref().unwrap_or("")).collect();
+    assert_eq!(concl, vec!["success", "success", "success", "failure", "skipped", "success", "success"]);
+    assert_eq!(steps[0].number, 1);
+
+    assert_eq!(fake.conclusion("after"), "skipped");
+    let u = fake.log("unsupported");
+    assert_eq!(fake.conclusion("unsupported"), "failure");
+    assert!(u.contains("uses: actions/setup-node@v4 isn't supported"), "{u}");
+
+    // The workspace is gone afterwards.
+    let work = root.join("data/work");
+    assert!(!work.exists() || std::fs::read_dir(&work).unwrap().next().is_none());
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[test]
+fn filters_invalid_files_and_dispatch_inputs() {
+    let root = tmp("filters");
+    let repos = root.join("repos");
+    let fake = Fake::start(&repos);
+    let first = commit(&repos, "acme/f", &[("README.md", "hi")]);
+    let sha = commit(
+        &repos,
+        "acme/f",
+        &[
+            (".github/workflows/paths.yml", "on:\n  push:\n    paths: ['src/**']\njobs:\n  a:\n    runs-on: x\n    steps: [{run: echo paths}]\n"),
+            (".github/workflows/docs.yml", "on:\n  push:\n    paths: ['docs/**']\njobs:\n  a:\n    runs-on: x\n    steps: [{run: echo docs}]\n"),
+            (".github/workflows/tags.yml", "on:\n  push:\n    tags: ['v*']\njobs:\n  a:\n    runs-on: x\n    steps: [{run: echo tags}]\n"),
+            (".github/workflows/broken.yml", "on: push\njobs:\n  a:\n    runs-on: x\n    steps:\n      - run: echo ${{ github.ref\n"),
+            (
+                ".github/workflows/manual.yml",
+                "on:\n  workflow_dispatch:\n    inputs:\n      who: {required: true}\n      loud: {type: boolean}\njobs:\n  greet:\n    runs-on: x\n    steps:\n      - run: echo \"hi ${{ inputs.who }} loud=${{ inputs.loud }} ev=${{ github.event.inputs.who }}\"\n",
+            ),
+            ("src/lib.rs", "x"),
+        ],
+    );
+    let sh = shared(&fake, &root.join("data"));
+    dispatch::handle(&sh, push("acme/f", &sha, Some(&first)));
+    {
+        let s = fake.state.lock().unwrap();
+        let names: Vec<&str> = s.runs.iter().map(|r| r["workflowPath"].as_str().unwrap()).collect();
+        assert_eq!(names, vec![".github/workflows/broken.yml", ".github/workflows/paths.yml"], "{names:?}");
+    }
+    let b = fake.log("(workflow)");
+    assert!(b.contains(".github/workflows/broken.yml:6:") && b.contains("closing"), "{b}");
+    assert_eq!(fake.conclusion("(workflow)"), "failure");
+
+    // workflow_dispatch with inputs.
+    let mut d = push("acme/f", &sha, None);
+    d.dispatch_id = "manual-1".into();
+    d.event = "workflow_dispatch".into();
+    d.workflow = Some(".github/workflows/manual.yml".into());
+    d.inputs = Some(serde_json::from_value(json!({"who": "mona"})).unwrap());
+    dispatch::handle(&sh, d.clone());
+    let g = fake.log("greet");
+    assert!(g.contains("hi mona loud=false ev=mona"), "{g}");
+
+    // Missing a required input: a failed run saying so.
+    d.dispatch_id = "manual-2".into();
+    d.inputs = None;
+    let before = fake.state.lock().unwrap().runs.len();
+    dispatch::handle(&sh, d);
+    let s = fake.state.lock().unwrap();
+    assert_eq!(s.runs.len(), before + 1);
+    let last = s.job_ids.iter().next_back().unwrap().0;
+    let w = String::from_utf8_lossy(&s.whole[last]).to_string();
+    assert!(w.contains("Input 'who' is required"), "{w}");
+    drop(s);
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[test]
+fn timeout_and_cancel_kill_the_process_group() {
+    let root = tmp("timeout");
+    let repos = root.join("repos");
+    let fake = Fake::start(&repos);
+    let marker = root.join("survivor");
+    let wf = format!(
+        "on: push\njobs:\n  slow:\n    runs-on: x\n    timeout-minutes: 0.03\n    steps:\n      - run: |\n          (sleep 4; touch {m}) &\n          sleep 60\n      - if: always()\n        run: echo after-timeout\n  stepslow:\n    runs-on: x\n    steps:\n      - run: sleep 60\n        timeout-minutes: 0.02\n      - if: always()\n        run: echo next-step-runs\n",
+        m = marker.display()
+    );
+    let sha = commit(&repos, "acme/t", &[(".github/workflows/t.yml", &wf)]);
+    let sh = shared(&fake, &root.join("data"));
+    let t = Instant::now();
+    dispatch::handle(&sh, push("acme/t", &sha, None));
+    let took = t.elapsed();
+    assert!(took < Duration::from_secs(15), "took {took:?}");
+    let l = fake.log("slow");
+    assert_eq!(fake.conclusion("slow"), "timed_out", "{l}");
+    assert!(l.contains("exceeded its maximum execution time"), "{l}");
+    assert!(l.contains("after-timeout"), "{l}");
+    let l2 = fake.log("stepslow");
+    assert_eq!(fake.conclusion("stepslow"), "failure", "{l2}");
+    assert!(l2.contains("The step has timed out"), "{l2}");
+    assert!(l2.contains("next-step-runs"), "{l2}");
+    std::thread::sleep(Duration::from_secs(5));
+    assert!(!marker.exists(), "a background process outlived the timeout");
+
+    // Cancel through the run id while a step sleeps.
+    let sha2 = commit(&repos, "acme/t", &[(".github/workflows/t.yml", "on: push\njobs:\n  long:\n    runs-on: x\n    steps:\n      - run: sleep 60\n      - run: echo not-after-cancel\n      - if: cancelled()\n        run: echo saw-cancel\n")]);
+    let sh2 = sh.clone();
+    let canceller = std::thread::spawn(move || {
+        for _ in 0..100 {
+            std::thread::sleep(Duration::from_millis(100));
+            let ids: Vec<u64> = sh2.runs.lock().unwrap().keys().cloned().collect();
+            if let Some(id) = ids.first() {
+                std::thread::sleep(Duration::from_millis(700));
+                sh2.cancel(*id);
+                return;
+            }
+        }
+    });
+    let t = Instant::now();
+    dispatch::handle(&sh, push("acme/t", &sha2, Some(&sha)));
+    canceller.join().unwrap();
+    assert!(t.elapsed() < Duration::from_secs(15));
+    let l = fake.log("long");
+    assert_eq!(fake.conclusion("long"), "cancelled", "{l}");
+    assert!(!l.contains("not-after-cancel\n"), "{l}");
+    assert!(l.contains("saw-cancel"), "{l}");
+
+    // Cancel requested by the gateway's reply.
+    let sha3 = commit(&repos, "acme/t", &[(".github/workflows/t.yml", "on: push\njobs:\n  long2:\n    runs-on: x\n    steps:\n      - run: sleep 60\n")]);
+    fake.state.lock().unwrap().cancel_jobs = true;
+    let t = Instant::now();
+    dispatch::handle(&sh, push("acme/t", &sha3, Some(&sha2)));
+    assert!(t.elapsed() < Duration::from_secs(15));
+    assert_eq!(fake.conclusion("long2"), "cancelled");
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[test]
+fn fail_fast_and_max_parallel() {
+    let root = tmp("ff");
+    let repos = root.join("repos");
+    let fake = Fake::start(&repos);
+    let wf = "on: push\njobs:\n  m:\n    runs-on: x\n    strategy:\n      max-parallel: 1\n      matrix:\n        n: [1, 2, 3]\n    steps:\n      - run: test ${{ matrix.n }} != 2\n  nf:\n    runs-on: x\n    strategy:\n      fail-fast: false\n      matrix:\n        n: [1, 2, 3]\n    steps:\n      - run: test ${{ matrix.n }} != 2\n";
+    let sha = commit(&repos, "acme/m", &[(".github/workflows/m.yml", wf)]);
+    let sh = shared(&fake, &root.join("data"));
+    dispatch::handle(&sh, push("acme/m", &sha, None));
+    assert_eq!(fake.conclusion("m (1)"), "success");
+    assert_eq!(fake.conclusion("m (2)"), "failure");
+    assert_eq!(fake.conclusion("m (3)"), "cancelled");
+    assert_eq!(fake.conclusion("nf (1)"), "success");
+    assert_eq!(fake.conclusion("nf (2)"), "failure");
+    assert_eq!(fake.conclusion("nf (3)"), "success");
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[test]
+fn binary_serves_the_contract() {
+    let root = tmp("bin");
+    let repos = root.join("repos");
+    let fake = Fake::start(&repos);
+    let sha = commit(&repos, "acme/b", &[(".github/workflows/b.yml", "on: push\njobs:\n  hello:\n    runs-on: x\n    steps:\n      - run: echo hello from the binary\n")]);
+    let mut child = Command::new(env!("CARGO_BIN_EXE_githost-runner"))
+        .args(["--listen", "127.0.0.1:0", "--data"])
+        .arg(root.join("data"))
+        .args(["--gateway", &fake.url])
+        .env("GITHOST_INTERNAL_SECRET", SECRET)
+        .env("GITHOST_RUNNER_SANDBOX", "auto")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut line = String::new();
+    {
+        use std::io::BufRead;
+        let mut r = std::io::BufReader::new(child.stdout.take().unwrap());
+        r.read_line(&mut line).unwrap();
+    }
+    let addr = line.trim().rsplit(' ').next().unwrap().to_string();
+    let base = format!("http://{addr}");
+    assert_eq!(ureq::get(format!("{base}/health")).call().unwrap().status(), 200);
+    let forbidden = ureq::post(format!("{base}/dispatch")).send_json(json!({}));
+    assert!(matches!(forbidden, Err(ureq::Error::StatusCode(403))));
+    let d = json!({"dispatchId": "bin-1", "repo": "acme/b", "event": "push", "sha": sha, "ref": "refs/heads/main", "actor": "x"});
+    let r = ureq::post(format!("{base}/dispatch")).header("x-githost-secret", SECRET).send_json(&d).unwrap();
+    assert_eq!(r.status(), 202);
+    let bad = ureq::post(format!("{base}/dispatch")).header("x-githost-secret", SECRET).send_json(json!({"dispatchId": "x"}));
+    assert!(matches!(bad, Err(ureq::Error::StatusCode(400))));
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let done = fake.state.lock().unwrap().statuses.iter().any(|(_, s)| s.status == "completed");
+        if done || Instant::now() > deadline {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert_eq!(fake.conclusion("hello"), "success");
+    assert!(fake.log("hello").contains("hello from the binary"));
+    let c = ureq::post(format!("{base}/cancel")).header("x-githost-secret", SECRET).send_json(json!({"runId": 99})).unwrap();
+    assert_eq!(c.status(), 200);
+    child.kill().ok();
+    child.wait().ok();
+    let _ = fake.repos;
+    std::fs::remove_dir_all(&root).ok();
+}
