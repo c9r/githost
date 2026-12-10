@@ -17,6 +17,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 
 mod api;
+mod highlight;
 mod merge;
 mod review;
 mod search;
@@ -195,7 +196,7 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
             Ok(v) => respond_json(req, 200, &v),
             Err(e) => respond_json(req, 500, &serde_json::json!({"error": e.to_string()})),
         },
-        "log" | "commits" | "tree" | "blob" | "diff" | "merge" | "tags" | "mergeability" | "hunks" | "suggest" => match api::handle(cfg, &repo, &action, &body) {
+        "log" | "commits" | "tree" | "blob" | "highlight" | "diff" | "merge" | "tags" | "mergeability" | "hunks" | "suggest" => match api::handle(cfg, &repo, &action, &body) {
             api::Out::Json(status, v) => respond_json(req, status, &v),
             api::Out::Bytes(data, oid) => {
                 let h = tiny_http::Header::from_bytes("x-githost-oid", oid).unwrap();
