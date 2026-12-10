@@ -8,6 +8,7 @@ import { devClock } from "./devclock";
 import { internal } from "./internal";
 import { ciV3 } from "./ci/shim";
 import { authorize } from "./auth/authorize";
+import { browserDownload } from "./releases/routes";
 import { BodyTooLarge, isStrict, MAX_REQUEST_BODY } from "./limits";
 import { type BindingKind, budgeted, newBudget, runWith, SubrequestBudgetExceeded } from "./budget";
 import { searchApi } from "./search/api";
@@ -122,6 +123,11 @@ async function route(req: Request, env: Env): Promise<Response> {
     const url = new URL(req.url);
     const path = url.pathname;
     if (path === "/healthz") return new Response(`ok ${env.RUN_ID ?? ""}\n`);
+    // Release assets' browser_download_url (before /acceptance/: acceptance repos' owner is `acceptance`).
+    if (path.includes("/releases/download/")) {
+      const dl = await browserDownload(req, env, url);
+      if (dl) return dl;
+    }
     if (path.startsWith("/acceptance/")) return acceptance(req, env, url);
     if (path === "/api/dev/clock") return devClock(req, env, isAdminRequest(req, env));
     if (path.startsWith("/api/v3/search/")) return searchApi(req, env as SearchEnv, url);

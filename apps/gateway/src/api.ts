@@ -1,6 +1,7 @@
 import { engineFetch } from "./budget";
 import { enqueueIndex } from "./search/seam";
 import { importRoutes } from "./imports";
+import { ghError, v3 } from "./v3mount";
 // The JSON API for people and agents: docs/API.md.
 import { accountStub, type Env, json, publicOrigin, registry, repoStub, sha256Hex } from "./env";
 import { matchesAny, normalizePattern, validPattern } from "./patterns";
@@ -585,6 +586,8 @@ function namePage<T extends { name: string }>(url: URL, rows: T[], limit: number
 async function route(req: Request, env: Env, url: URL): Promise<Response> {
   const parts = url.pathname.split("/").slice(2).map(decodeURIComponent); // after "/api/"
   const m = req.method;
+  // GitHub v3 (temporary mount until platform's router: src/v3mount.ts).
+  if (parts[0] === "v3") return (await v3(req, env, url)) ?? ghError(404, "Not Found");
 
   if (parts[0] === "session" && parts.length === 1) {
     if (m === "POST") {

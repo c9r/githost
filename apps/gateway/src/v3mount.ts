@@ -1,0 +1,134 @@
+// Temporary mount for GitHub v3-shaped endpoints under /api/v3, until platform's router
+// (apps/gateway/src/api/v3.ts, projects/platform/MODEL.md §4) lands. Each stream's module exports
+// `routes: Route[]`; add the table to TABLES. When the real router lands, the tables move to it
+// unchanged and this file goes: `ctx` here is a subset of the router's.
+//
+// Auth today: the existing grants (reader/writer/admin). `ctx.can(action, ref?)` maps platform's
+// actions onto them: `*:read` needs any role; anything else needs writer (within its ref
+// patterns, when `ref` is given) or admin. Owners in paths are ignored: repositories are flat
+// names until namespaces land (`acceptance/<name>` and `<anything>/<name>` both mean `<name>`).
+
+import { authenticate } from "./api";
+import { type Env, registry, repoStub, validRepoName } from "./env";
+import { matchesAny } from "./patterns";
+import type { Access, Principal } from "./registry";
+import { routes as releasesRoutes } from "./releases/routes";
+
+/** Where v3 mounts; the one line to change if platform moves it. */
+export const V3_BASE = "/api/v3";
+
+export interface V3Ctx {
+  env: Env;
+  req: Request;
+  url: URL;
+  /** Pattern parameters, decoded; `*name` captures the rest of the path (may be empty). */
+  params: Record<string, string>;
+  principal: Principal;
+  access: Access;
+  /** The repository's name (flat today). */
+  repo: string;
+  stub: ReturnType<typeof repoStub>;
+  can(action: string, ref?: string): boolean;
+}
+
+export interface Route {
+  method: string;
+  /** e.g. `/repos/:owner/:repo/contents/*path` (relative to V3_BASE). */
+  pattern: string;
+  /** Platform's permission action, checked before the handler runs. */
+  action: string;
+  handler(ctx: V3Ctx): Promise<Response>;
+}
+
+const TABLES: Route[][] = [releasesRoutes];
+
+/** GitHub-shaped error. */
+export class V3Error extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+    readonly extra: Record<string, unknown> = {},
+  ) {
+    super(message);
+  }
+}
+export const v3fail = (status: number, message: string, extra?: Record<string, unknown>): never => {
+  throw new V3Error(status, message, extra);
+};
+
+export function v3json(body: unknown, status = 200, headers: Record<string, string> = {}): Response {
+  return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json; charset=utf-8", ...headers } });
+}
+
+const DOCS = "https://docs.github.com/rest";
+/** A GitHub-shaped error response (for handlers that return rather than throw). */
+export const ghError = (status: number, message: string, extra: Record<string, unknown> = {}) => v3json(errorBody(message, extra), status);
+const errorBody = (message: string, extra: Record<string, unknown> = {}) => ({ message, documentation_url: DOCS, ...extra });
+
+function compile(pattern: string): { re: RegExp; names: string[] } {
+  const names: string[] = [];
+  const src = pattern
+    .split("/")
+    .map((seg) => {
+      if (seg.startsWith(":")) {
+        names.push(seg.slice(1));
+        return "([^/]+)";
+      }
+      if (seg.startsWith("*")) {
+        names.push(seg.slice(1));
+        return "?(.*)";
+      }
+      return seg.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    })
+    .join("/");
+  return { re: new RegExp(`^${src}/?$`), names };
+}
+
+const compiled = new Map<string, ReturnType<typeof compile>>();
+
+function match(method: string, path: string): { route: Route; params: Record<string, string> } | null {
+  for (const table of TABLES)
+    for (const route of table) {
+      if (route.method !== method && !(method === "HEAD" && route.method === "GET")) continue;
+      let c = compiled.get(route.pattern);
+      if (!c) compiled.set(route.pattern, (c = compile(route.pattern)));
+      const m = c.re.exec(path);
+      if (!m) continue;
+      const params: Record<string, string> = {};
+      c.names.forEach((n, i) => {
+        params[n] = decodeURIComponent(m[i + 1] ?? "");
+      });
+      return { route, params };
+    }
+  return null;
+}
+
+/** Handles `/api/v3/*` if a table matches; null to fall through. */
+export async function v3(req: Request, env: Env, url: URL): Promise<Response | null> {
+  if (!url.pathname.startsWith(V3_BASE + "/")) return null;
+  const hit = match(req.method, url.pathname.slice(V3_BASE.length));
+  if (!hit) return null;
+  try {
+    // gh sends `Authorization: token <t>`; today's authenticate() reads Bearer.
+    const h = req.headers.get("authorization") ?? "";
+    const t = /^token (.+)$/i.exec(h)?.[1];
+    const authReq = t ? new Request(req, { headers: { ...Object.fromEntries(req.headers), authorization: `Bearer ${t}` } }) : req;
+    const a = await authenticate(authReq, env);
+    if (!a) return v3json(errorBody("Requires authentication"), 401);
+    const repo = hit.params.repo;
+    if (!repo || !validRepoName(repo)) return v3json(errorBody("Not Found"), 404);
+    const access = await registry(env).access(repo, a.p);
+    if (!access.exists || !access.role) return v3json(errorBody("Not Found"), 404);
+    const can = (action: string, ref?: string) => {
+      if (access.role === "admin") return true;
+      if (action.endsWith(":read")) return !!access.role;
+      if (access.role !== "writer") return false;
+      return !ref || !access.refs || matchesAny(ref, access.refs);
+    };
+    if (!can(hit.route.action)) return v3json(errorBody("Resource not accessible by integration"), 403);
+    return await hit.route.handler({ env, req, url, params: hit.params, principal: a.p, access, repo, stub: repoStub(env, repo), can });
+  } catch (e) {
+    if (e instanceof V3Error) return v3json(errorBody(e.message, e.extra), e.status);
+    throw e;
+  }
+}
