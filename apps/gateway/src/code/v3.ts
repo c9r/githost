@@ -11,7 +11,7 @@ import { type Route, type V3Ctx, v3json } from "../v3mount";
 const V3_BASE = "/api/v3";
 import { type ArchiveFormat, archiveResponse } from "./archive";
 import { codeEngine, codeJson, EngineError, type RepoState, resolveRef, shortRef } from "./engine";
-import { type Commit, parseRanges, withPushedBy } from "./routes";
+import { type Commit, parseRanges, readmeLinks, withPushedBy } from "./routes";
 import { commitPeople, type Person } from "../pulls/people";
 
 const HEX40 = /^[0-9a-f]{40}$/;
@@ -178,6 +178,28 @@ async function contents(c: V3Ctx): Promise<Response> {
     content: v.content ?? "",
     encoding: v.content === undefined ? "none" : "base64",
   });
+}
+
+/**
+ * GET /repos/{owner}/{repo}/readme[/{dir}]: the directory's README as a contents file, or with
+ * `Accept: application/vnd.github.html` the engine's sanitized rendering (relative links pointing
+ * at this host's pages), or raw with `application/vnd.github.raw`.
+ */
+async function readme(c: V3Ctx): Promise<Response> {
+  const s = await c.stub.state();
+  const r = resolve(s, c.url.searchParams.get("ref"));
+  const dir = (c.params.dir ?? "").replace(/^\/+|\/+$/g, "");
+  let v: { path: string; html: string };
+  try {
+    v = await codeJson<{ path: string; html: string }>(c.env, c.repo.key, "readme", s.packs, { commit: r.oid, path: dir, links: readmeLinks(c.repo.handle, r.ref) });
+  } catch (e) {
+    if (e instanceof EngineError && e.status === 404) v3fail(404, "Not Found");
+    throw e;
+  }
+  if (/application\/vnd\.github(\.v3)?\.html/.test(c.req.headers.get("accept") ?? "")) {
+    return new Response(`<div id="readme" class="markdown-body">${v.html}</div>`, { headers: { "content-type": "text/html; charset=utf-8" } });
+  }
+  return contents({ ...c, params: { ...c.params, path: v.path } });
 }
 
 async function gitTree(c: V3Ctx): Promise<Response> {
@@ -347,4 +369,6 @@ export const codeRoutes: Route[] = [
   { method: "GET", pattern: `${R}/tarball/*ref`, action: "contents:read", handler: archive("tar.gz") },
   { method: "GET", pattern: `${R}/zipball/*ref`, action: "contents:read", handler: archive("zip") },
   { method: "GET", pattern: `${R}/blame/*path`, action: "contents:read", handler: blame },
+  { method: "GET", pattern: `${R}/readme`, action: "contents:read", handler: readme },
+  { method: "GET", pattern: `${R}/readme/*dir`, action: "contents:read", handler: readme },
 ];

@@ -1,7 +1,9 @@
 ---
-// Blame: who last changed each line of a file. Two API calls (the file, its blame); the engine
-// caches blame by (commit, path), so revisiting is cheap.
+// Blame: who last changed each line of a file. Three API calls (the file, its blame, its
+// highlighting); the engine caches blame by (commit, path) and highlighting by blob, so revisiting
+// is cheap.
 import Oid from "../../../components/Oid.astro";
+import PageHeader from "../../../components/PageHeader.astro";
 import Time from "../../../components/Time.astro";
 import Layout from "../../../layouts/Layout.astro";
 import { blamePath, blobPath, commitPath, commitsPath, plural, refName, subject, treePath, repoParam } from "../../../lib/format";
@@ -16,13 +18,18 @@ const data = await load(Astro, () =>
 );
 if (data instanceof Response) return data;
 const [blob, blame] = data;
+// Highlighting is an extra, as on the file page: if it fails or is for another blob, lines show plain.
+const hl = !blob.binary && blob.content !== null
+  ? await Astro.locals.api.highlight(name, { ref: ref || undefined, path }).catch(() => null)
+  : null;
 const shownRef = ref || blame.ref;
 const parts = path.split("/");
 const text = !blob.binary && blob.content !== null && blob.encoding === "utf-8" ? blob.content.replace(/\n$/, "").split("\n") : null;
+const html = hl?.lines && text && hl.oid === blob.oid && hl.lines.length === text.length ? hl.lines : null;
 const authors = new Set(Object.values(blame.commits).map((c) => c.author.name)).size;
 ---
 <Layout title={`Blame ${parts.at(-1)} · ${name}`} repo={{ name, tab: "code", code: "files" }}>
-  <div class="pagehead"><h1 class="mono">{parts.at(-1)}</h1><span class="sub">blame at <span class="ref">{refName(shownRef)}</span> · {plural(blame.lines, "line")} · {plural(Object.keys(blame.commits).length, "commit")} by {plural(authors, "author")}</span></div>
+  <PageHeader title={`Blame of ${path}`}><Fragment slot="description">at <span class="ref">{refName(shownRef)}</span> · {plural(blame.lines, "line")} · {plural(Object.keys(blame.commits).length, "commit")} by {plural(authors, "author")}{hl?.language ? ` · ${hl.language}` : ""}</Fragment></PageHeader>
   <div class="stack">
     <nav aria-label="Path" class="pathnav mono">
       <a href={treePath(name, shownRef)}>{name}</a>
@@ -33,10 +40,9 @@ const authors = new Set(Object.values(blame.commits).map((c) => c.author.name)).
       <a href={commitsPath(name, { ref: shownRef, path })}>History of this file</a>
     </p>
     <section class="file" aria-label={`Blame of ${path}`}>
-      <header><h2 class="sr-only">Lines and the commit that last changed each</h2></header>
       {!text ? <p class="panel-pad muted">{blob.binary ? "Binary file: no lines to blame." : "File too large to show here."}</p> : (
         <div class="body" tabindex="0" role="region" aria-label="Blame, scrollable">
-          <table class="code blame">
+          <table class="code blame hl">
             <thead class="sr-only"><tr><th scope="col">Last changed in</th><th scope="col">Line</th><th scope="col">Content</th></tr></thead>
             {blame.ranges.map((h, k) => {
               const c = blame.commits[h.commit];
@@ -57,7 +63,7 @@ const authors = new Set(Object.values(blame.commits).map((c) => c.author.name)).
                           )}
                         </td>
                         <td class="ln">{n}</td>
-                        <td>{text[n - 1] ?? ""}</td>
+                        {html ? <td class="src" set:html={html[n - 1] ?? ""} /> : <td class="src">{text[n - 1] ?? ""}</td>}
                       </tr>
                     );
                   })}
@@ -84,6 +90,8 @@ const authors = new Set(Object.values(blame.commits).map((c) => c.author.name)).
   table.blame .who-in { display: flex; gap: 0.5rem; align-items: baseline; min-width: 0; white-space: nowrap; }
   table.blame .who-in .subj { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   table.blame .who-in .when { flex: none; }
+  /* The code column takes the slack, so the line numbers sit next to the commit column. */
+  table.blame td.src { width: 100%; }
   table.blame tbody.hunk-group { border-top: 1px solid var(--border-muted); }
   table.blame tbody.odd td.who { background: var(--bg-subtle); }
   @media (max-width: 40rem) {

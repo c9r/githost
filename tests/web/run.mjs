@@ -161,6 +161,13 @@ try {
   writeFileSync(join(w, "README.md"), "# atlas\n\nA fast CSV toolkit.\n");
   await git(w, "commit", "-qam", "README: emphasise speed");
   await git(w, "push", "-q", remote, "HEAD:refs/for/main%topic=speed");
+  // A branch whose diff holds markup in code: compare highlights it as text, never as HTML.
+  await git(w, "checkout", "-qb", "web-hl", "main");
+  writeFileSync(join(w, "x.ts"), 'const a = "<script>alert(1)</script>";\n// "><img src=x onerror=alert(1)>\n');
+  await git(w, "add", ".");
+  await git(w, "commit", "-qm", "Add x.ts");
+  await git(w, "push", "-q", remote, "web-hl");
+  await git(w, "checkout", "-q", "-");
   const reviews = await api("GET", "/api/repos/atlas/reviews");
   const r1 = reviews.find((r) => r.title === "Describe the parser");
   const r2 = reviews.find((r) => r.title !== "Describe the parser");
@@ -195,16 +202,17 @@ try {
     ["/agents", ["builder", "critic"]],
     ["/agents/builder", ["opened review"]],
     ["/activity", ["builder"]],
-    ["/acceptance/atlas", ["main", "builder", "merge by review only", "id=\"about-clone\"", "id=\"clone-url\"", "class=\"repo-owner\" href=\"/acceptance\">acceptance<"]],
+    ["/acceptance/atlas", ["main", "builder", "README.md", 'id="user-content-atlas"', "CSV toolkit", "Recent activity", "2 branches", "id=\"about-clone\"", "id=\"clone-url\"", "class=\"repo-owner\" href=\"/acceptance\">acceptance<"]],
     ["/acceptance", ["Repositories", "href=\"/acceptance/atlas\""]],
     ["/orgs", ["Your organizations"]],
+    ["/acceptance/atlas/branches", ["main", "merge by review only", "default"]],
     ["/acceptance/atlas/log", ["builder"]],
     ["/acceptance/atlas/settings", ["General", "Default branch", "Repository settings"]],
     ["/acceptance/atlas/settings/access", ["builder", "critic"]],
     ["/acceptance/atlas/settings/branches", ["Branch protection", "refs/heads/main"]],
     ["/agents/builder?tab=repositories", ["atlas"]],
     ["/agents/builder?tab=activity", ["opened review"]],
-    ["/-/ui", ["Component library", "Yes, revoke access", "migration-planner-for-legacy-billing-v2", "agents/…/billing-regions", "not planned", "changes requested", "kind=\"issue\"", "class=\"markdown", "footnote-definition", "id=\"ui-clone\""]],
+    ["/-/ui", ["Component library", "Yes, revoke access", "migration-planner-for-legacy-billing-v2", "agents/…/billing-regions", "not planned", "changes requested", "kind=\"issue\"", "class=\"markdown", "footnote-definition", "id=\"ui-clone\"", "id=\"ui-diff0\""]],
     ["/acceptance/atlas/commits", ["Initial commit", "Builder Bot"]],
     [`/acceptance/atlas/commit/${commits[0].oid}`, ["Initial commit"]],
     ["/acceptance/atlas/tree", ["README.md"]],
@@ -221,6 +229,13 @@ try {
     ["/acceptance/atlas/issues", ["Issues", "No open issues"]],
     ["/acceptance/atlas/issues/new", ["New issue", "Title"]],
   ];
+  await check("compare highlights a diff as escaped text: markup in a blob stays text", async () => {
+    const r = await b.get("/acceptance/atlas/compare?base=main&head=web-hl");
+    expect(r.status === 200, `got ${r.status}`);
+    expect(/<span class="t-s"[^>]*>[^<]*&lt;script&gt;alert\(1\)&lt;\/script&gt;/.test(r.html), "the string is a t-s span holding escaped <script>");
+    expect(!r.html.includes("<script>alert(1)") && !r.html.includes("<img src=x"), "no markup from the blob");
+    expect(r.html.includes("&lt;img src=x onerror=alert(1)&gt;"), "the comment shows as text");
+  });
   for (const [path, texts] of pages) {
     await check(`page ${path} renders real data and is axe-clean`, async () => {
       // Some pages read the cross-repository index (Needs you, /pulls, agents, activity), which the

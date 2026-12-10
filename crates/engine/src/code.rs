@@ -16,7 +16,7 @@ use gix::bstr::ByteSlice;
 use serde_json::{Value, json};
 
 use super::api::{self, Out};
-use super::{Cfg, Res, ensure_packs};
+use super::{Cfg, Res, ensure_packs, highlight, markdown};
 
 /// Most commits one history request walks before returning a continuation.
 const MAX_SCAN: usize = 20_000;
@@ -72,10 +72,11 @@ pub fn handle(cfg: &Cfg, action: &str, body: &[u8]) -> Out {
             "contents" => contents(&g, o)?,
             "object" => object(&g, o)?,
             "blame" => blame(cfg, repo, &g, o)?,
-            "compare" => Out::Json(200, compare(&g, o)?),
+            "compare" => Out::Json(200, compare(cfg, &g, o)?),
             "archive" => archive(cfg, repo, &g, o)?,
             // code-lead's syntax highlighting (highlight.rs; cached by blob).
             "highlight" => api::highlight(cfg, &g, o)?,
+            "readme" => readme(&g, o)?,
             _ => Out::Json(404, json!({"error": "unknown action"})),
         })
     })() {
@@ -199,9 +200,99 @@ fn history(g: &gix::Repository, o: &Value) -> Res<Value> {
     Ok(json!({"commits": out, "next": next, "scanned": scanned, "skipped": skip}))
 }
 
-/// The changed files between two trees, sorted by path, at most MAX_FILES with patches.
-/// `{files, truncated, totalFiles}`.
-pub(crate) fn changed_files(g: &gix::Repository, old: Option<ObjectId>, new: ObjectId) -> Res<Value> {
+/// Highlighting for diff lines (`hl` in compare's files[]): blobs over the highlight cap aren't
+/// highlighted, and at most HL_BUDGET bytes are highlighted afresh per response (a cold highlight
+/// runs about 100 KB/s); tokens are cached on disk by blob and extension, and cached blobs are free.
+pub(crate) struct DiffHl {
+    cache: PathBuf,
+    budget: usize,
+}
+
+const HL_BUDGET: usize = 512 * 1024;
+
+impl DiffHl {
+    pub(crate) fn new(cfg: &Cfg) -> Self {
+        DiffHl { cache: cfg.data.join("cache").join("hl-tokens"), budget: HL_BUDGET }
+    }
+
+    /// One blob's lines as `[[class, text], …]` (class "t-<kind>" or "" for plain), or None.
+    fn lines(&mut self, path: &str, id: &gix::oid, data: &[u8]) -> Option<Vec<Value>> {
+        if id.is_null() || data.is_empty() || data.len() > highlight::MAX_BYTES {
+            return None;
+        }
+        let ext: String = path.rsplit('/').next().unwrap_or("").chars().filter(|c| c.is_ascii_alphanumeric() || *c == '.').collect();
+        let file = self.cache.join(format!("{id}-{ext}.json"));
+        if let Ok(v) = std::fs::read(&file).map_err(|_| ()).and_then(|b| serde_json::from_slice::<Value>(&b).map_err(|_| ())) {
+            return v.as_array().cloned();
+        }
+        if data.len() > self.budget {
+            return None;
+        }
+        self.budget -= data.len();
+        let v = match highlight::tokens(path, data) {
+            Some((_, lines)) => Value::Array(
+                lines
+                    .into_iter()
+                    .map(|l| Value::Array(l.into_iter().map(|(k, t)| json!([k.map(|k| format!("t-{k}")).unwrap_or_default(), t])).collect()))
+                    .collect(),
+            ),
+            None => Value::Null,
+        };
+        if std::fs::create_dir_all(&self.cache).is_ok() {
+            let tmp = self.cache.join(format!(".{}", super::unique_id()));
+            if serde_json::to_vec(&v).ok().is_some_and(|b| std::fs::write(&tmp, b).is_ok()) {
+                std::fs::rename(&tmp, &file).ok();
+            }
+        }
+        v.as_array().cloned()
+    }
+}
+
+/// `hl` for a file's patch: one entry per line of the patch (split on `\n`, without a final empty
+/// line), `[[class, text], …]` for a context, added or removed line whose side was highlighted and
+/// whose tokens spell the line exactly, else null (hunk headers, "\ No newline", plain).
+fn patch_hl(patch: &str, old: Option<&[Value]>, new: Option<&[Value]>) -> Value {
+    let (mut o, mut n) = (0usize, 0usize);
+    let mut lines: Vec<&str> = patch.split('\n').collect();
+    if lines.last() == Some(&"") {
+        lines.pop();
+    }
+    let pick = |side: Option<&[Value]>, at: usize, text: &str| -> Value {
+        let Some(t) = side.and_then(|s| at.checked_sub(1).and_then(|i| s.get(i))) else { return Value::Null };
+        let spelled: String = t.as_array().map(|a| a.iter().filter_map(|x| x[1].as_str()).collect()).unwrap_or_default();
+        if spelled == text { t.clone() } else { Value::Null }
+    };
+    let mut out = Vec::with_capacity(lines.len());
+    for l in lines {
+        if let Some(rest) = l.strip_prefix("@@ -") {
+            let mut nums = rest.split(|c: char| !c.is_ascii_digit()).filter(|x| !x.is_empty());
+            // "-a[,b] +c[,d]": a is the first old line, c the first new.
+            let a: usize = nums.next().and_then(|x| x.parse().ok()).unwrap_or(0);
+            let plus = rest.find('+').map(|i| &rest[i + 1..]).unwrap_or("");
+            let c: usize = plus.split(|c: char| !c.is_ascii_digit()).next().and_then(|x| x.parse().ok()).unwrap_or(0);
+            (o, n) = (a, c);
+            out.push(Value::Null);
+        } else if let Some(t) = l.strip_prefix('+') {
+            out.push(pick(new, n, t));
+            n += 1;
+        } else if let Some(t) = l.strip_prefix('-') {
+            out.push(pick(old, o, t));
+            o += 1;
+        } else if l.starts_with('\\') {
+            out.push(Value::Null);
+        } else {
+            let t = l.get(1..).unwrap_or("");
+            out.push(pick(new, n, t));
+            o += 1;
+            n += 1;
+        }
+    }
+    if out.iter().all(Value::is_null) { Value::Null } else { Value::Array(out) }
+}
+
+/// The changed files between two trees, sorted by path, at most MAX_FILES with patches, and with
+/// `hl` (see [`patch_hl`]) when `hl` is given. `{files, truncated, totalFiles}`.
+pub(crate) fn changed_files(g: &gix::Repository, old: Option<ObjectId>, new: ObjectId, mut hl: Option<&mut DiffHl>) -> Res<Value> {
     use gix::object::tree::diff::ChangeDetached as C;
     let old_tree = match old {
         Some(id) => Some(g.find_tree(id)?),
@@ -217,37 +308,36 @@ pub(crate) fn changed_files(g: &gix::Repository, old: Option<ObjectId>, new: Obj
     let total = changes.len();
     changes.truncate(MAX_FILES);
     let mut files = Vec::with_capacity(changes.len());
+    let null = ObjectId::null(g.object_hash());
     for c in changes {
-        let (mut v, sha) = match c {
-            C::Addition { location, entry_mode, id, .. } => {
-                (api::file_diff(location.to_string(), None, "added", &[], &api::blob_data(g, &id, entry_mode)), id)
+        // (path, old path, status, old blob, new blob)
+        let (path, from, status, (oid, omode), (nid, nmode)) = match c {
+            C::Addition { location, entry_mode, id, .. } => (location.to_string(), None, "added", (null, entry_mode), (id, entry_mode)),
+            C::Deletion { location, entry_mode, id, .. } => (location.to_string(), None, "deleted", (id, entry_mode), (null, entry_mode)),
+            C::Modification { location, previous_entry_mode, previous_id, entry_mode, id, .. } => {
+                (location.to_string(), None, "modified", (previous_id, previous_entry_mode), (id, entry_mode))
             }
-            C::Deletion { location, entry_mode, id, .. } => {
-                (api::file_diff(location.to_string(), None, "deleted", &api::blob_data(g, &id, entry_mode), &[]), id)
-            }
-            C::Modification { location, previous_entry_mode, previous_id, entry_mode, id, .. } => (
-                api::file_diff(
-                    location.to_string(),
-                    None,
-                    "modified",
-                    &api::blob_data(g, &previous_id, previous_entry_mode),
-                    &api::blob_data(g, &id, entry_mode),
-                ),
-                id,
-            ),
             C::Rewrite { source_location, source_entry_mode, source_id, entry_mode, id, location, copy, .. } => (
-                api::file_diff(
-                    location.to_string(),
-                    Some(source_location.to_string()),
-                    if copy { "copied" } else { "renamed" },
-                    &api::blob_data(g, &source_id, source_entry_mode),
-                    &api::blob_data(g, &id, entry_mode),
-                ),
-                id,
+                location.to_string(),
+                Some(source_location.to_string()),
+                if copy { "copied" } else { "renamed" },
+                (source_id, source_entry_mode),
+                (id, entry_mode),
             ),
         };
+        let (od, nd) = (api::blob_data(g, &oid, omode), api::blob_data(g, &nid, nmode));
+        let mut v = api::file_diff(path.clone(), from.clone(), status, &od, &nd);
+        if let (Some(h), Some(patch)) = (hl.as_deref_mut(), v["patch"].as_str()) {
+            let ol = h.lines(from.as_deref().unwrap_or(&path), &oid, &od);
+            let nl = h.lines(&path, &nid, &nd);
+            let x = patch_hl(patch, ol.as_deref(), nl.as_deref());
+            if !x.is_null() {
+                v["hl"] = x;
+            }
+        }
         let changes = v["additions"].as_u64().unwrap_or(0) + v["deletions"].as_u64().unwrap_or(0);
-        v["sha"] = json!(sha.to_string());
+        // A deletion's sha is the removed blob's, as before.
+        v["sha"] = json!(if status == "deleted" { oid } else { nid }.to_string());
         v["changes"] = json!(changes);
         files.push(v);
     }
@@ -264,7 +354,7 @@ fn commit(g: &gix::Repository, o: &Value) -> Res<Out> {
         None => None,
     };
     let mut v = api::commit_json(&c)?;
-    let f = changed_files(g, parent, c.tree_id()?.detach())?;
+    let f = changed_files(g, parent, c.tree_id()?.detach(), None)?;
     let (add, del) = sums(&f["files"]);
     v["stats"] = json!({"additions": add, "deletions": del, "total": add + del});
     v["files"] = f["files"].clone();
@@ -284,7 +374,7 @@ fn sums(files: &Value) -> (u64, u64) {
 /// `{base, head, page?, perPage?, files?}` → `{base, head, mergeBase, status, aheadBy, behindBy,
 /// totalCommits, commits (oldest first, one page), files, filesTruncated, totalFiles}`.
 /// `files` (default true) is computed on page 1 only, as GitHub does.
-fn compare(g: &gix::Repository, o: &Value) -> Res<Value> {
+fn compare(cfg: &Cfg, g: &gix::Repository, o: &Value) -> Res<Value> {
     let base = api::oid(o, "base")?;
     let head = api::oid(o, "head")?;
     let per_page = u64_of(o, "perPage").unwrap_or(MAX_COMPARE_COMMITS as u64).clamp(1, MAX_COMPARE_COMMITS as u64) as usize;
@@ -332,7 +422,9 @@ fn compare(g: &gix::Repository, o: &Value) -> Res<Value> {
             Some(m) => Some(g.find_commit(m)?.tree_id()?.detach()),
             None => None,
         };
-        let f = changed_files(g, from, hc.tree_id()?.detach())?;
+        // `hl` (default false): per-line highlighting tokens for the UI's diffs.
+        let mut hl = o.get("hl").and_then(Value::as_bool).unwrap_or(false).then(|| DiffHl::new(cfg));
+        let f = changed_files(g, from, hc.tree_id()?.detach(), hl.as_mut())?;
         v["files"] = f["files"].clone();
         v["filesTruncated"] = f["truncated"].clone();
         v["totalFiles"] = f["totalFiles"].clone();
@@ -439,6 +531,68 @@ fn object(g: &gix::Repository, o: &Value) -> Res<Out> {
         }
         _ => Ok(Out::Json(400, json!({"error": "kind must be tree or blob"}))),
     }
+}
+
+/// Largest README source rendered; past it the rest is cut (and `truncated` set).
+const README_MAX: usize = 512 << 10;
+
+/// `{commit, path (a directory, default the root), links: {blob, tree, raw}}` →
+/// `{path, name, oid, size, markup: "markdown"|"text", html, truncated}`, or 404 when the directory
+/// has no README. The pick follows GitHub: `README.md` (any case, any Markdown extension) first,
+/// then any other `README*` (rendered as text). `links` are URL templates with `{path}` (the
+/// repository path, percent-encoded): relative links go to `tree` for directories and `blob`
+/// otherwise, relative images to `raw`. Without templates, relative URLs are left as written.
+fn readme(g: &gix::Repository, o: &Value) -> Res<Out> {
+    let commit = api::oid(o, "commit")?;
+    let dir = api::clean_path(o);
+    let Some(tree) = api::tree_at(g, commit, &dir)? else { return Ok(api::not_found("directory")) };
+    let mut best: Option<(u8, String, ObjectId)> = None;
+    for e in tree.decode()?.entries.iter() {
+        if !e.mode.is_blob() {
+            continue;
+        }
+        let name = e.filename.to_str_lossy();
+        let lower = name.to_ascii_lowercase();
+        let rank = match lower.strip_prefix("readme") {
+            Some("") => 3,
+            Some(ext) if [".md", ".markdown", ".mdown", ".mkdn", ".mkd"].contains(&ext) => 1,
+            Some(ext) if ext.starts_with('.') => if ext == ".txt" { 2 } else { 4 },
+            _ => continue,
+        };
+        if best.as_ref().is_none_or(|(r, n, _)| (rank, lower.as_str()) < (*r, n.to_ascii_lowercase().as_str())) {
+            best = Some((rank, name.into_owned(), e.oid.to_owned()));
+        }
+    }
+    let Some((rank, name, id)) = best else { return Ok(api::not_found("README")) };
+    let blob = g.find_blob(id)?;
+    let size = blob.data.len();
+    let truncated = size > README_MAX;
+    // Cut on a character boundary (a UTF-8 continuation byte is 0b10xxxxxx).
+    let mut end = size.min(README_MAX);
+    while end > 0 && end < size && blob.data[end] & 0xC0 == 0x80 {
+        end -= 1;
+    }
+    let src = String::from_utf8_lossy(&blob.data[..end]);
+    let path = if dir.is_empty() { name.clone() } else { format!("{dir}/{name}") };
+    let template = |k: &str| o.get("links").and_then(|l| l.get(k)).and_then(Value::as_str).map(str::to_owned);
+    let (blob_t, tree_t, raw_t) = (template("blob"), template("tree"), template("raw"));
+    let root = g.find_commit(commit)?.tree()?;
+    let resolve = |url: &str, kind: markdown::Target| -> Option<String> {
+        let target = markdown::join(&dir, url);
+        let t = match kind {
+            markdown::Target::Image => raw_t.as_ref()?,
+            markdown::Target::Link => {
+                let is_dir = target.is_empty()
+                    || url.ends_with('/')
+                    || root.clone().lookup_entry_by_path(&target).ok().flatten().is_some_and(|e| e.mode().is_tree());
+                if is_dir { tree_t.as_ref()? } else { blob_t.as_ref()? }
+            }
+        };
+        Some(t.replace("{path}", &markdown::encode_path(&target)))
+    };
+    let (markup, html) = if rank == 1 { ("markdown", markdown::render(&src, &resolve)) } else { ("text", markdown::plain(&src)) };
+    Ok(Out::Json(200, json!({"path": path, "name": name, "oid": id.to_string(), "size": size,
+        "markup": markup, "html": html, "truncated": truncated})))
 }
 
 /// FNV-1a, for cache file names (the file records what it's for, and is checked on read).
@@ -587,6 +741,25 @@ fn base64(data: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn patch_hl_follows_both_sides() {
+        let tok = |t: &str| json!([["t-k", t]]);
+        let old = vec![tok("a"), tok("b"), tok("c")];
+        let new = vec![tok("a"), tok("B"), tok("c"), tok("d")];
+        let patch = "@@ -1,3 +1,4 @@\n a\n-b\n+B\n c\n+d\n\\ No newline at end of file\n";
+        let v = patch_hl(patch, Some(&old), Some(&new));
+        let v = v.as_array().unwrap();
+        assert_eq!(v.len(), 7);
+        assert!(v[0].is_null() && v[6].is_null());
+        assert_eq!(v[1], tok("a"));
+        assert_eq!(v[2], tok("b"));
+        assert_eq!(v[3], tok("B"));
+        assert_eq!(v[5], tok("d"));
+        // Tokens that don't spell the line are dropped, and a file with none has no hl.
+        assert!(patch_hl("@@ -1 +1 @@\n-x\n+y\n", Some(&old), Some(&new)).is_null());
+        assert!(patch_hl(patch, None, None).is_null());
+    }
 
     #[test]
     fn base64_matches_rfc4648() {

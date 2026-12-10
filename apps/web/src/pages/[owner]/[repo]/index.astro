@@ -1,59 +1,169 @@
 ---
+/**
+ * A repository's front page (Code → Files): the tree at a ref (the default branch unless
+ * `?ref=`), the latest commit on top, the README rendered below; About, recent ref updates and
+ * access in the side column. Branches moved to /branches, the full ref log is /log.
+ */
 import Badge from "../../../components/Badge.astro";
+import Box from "../../../components/Box.astro";
 import CloneUrl from "../../../components/CloneUrl.astro";
-import LogTable from "../../../components/LogTable.astro";
+import Icon from "../../../components/Icon.astro";
 import Oid from "../../../components/Oid.astro";
+import Ref from "../../../components/Ref.astro";
+import Time from "../../../components/Time.astro";
 import Who from "../../../components/Who.astro";
 import Layout from "../../../layouts/Layout.astro";
-import { cloneUrl, commitPath, commitsPath, pullPath, refName, repoLogPath, treePath, repoParam } from "../../../lib/format";
+import { ApiError, type Commit, type Readme, type Tree } from "../../../lib/api";
+import {
+  absolute,
+  archivePath,
+  blobPath,
+  branchesPath,
+  bytes,
+  cloneUrl,
+  commitPath,
+  commitsPath,
+  describeUpdate,
+  pullPath,
+  refName,
+  repoLogPath,
+  repoParam,
+  subject,
+  treePath,
+} from "../../../lib/format";
 import { viewerCan } from "../../../lib/can";
 import { load } from "../../../lib/page";
 
 const name = repoParam(Astro.params);
 const { api } = Astro.locals;
-const data = await load(Astro, () => Promise.all([api.repo(name), api.refs(name), api.log(name, { limit: 15 }), api.reviews(name, { state: "open,approved" })]));
+const asked = Astro.url.searchParams.get("ref") || undefined;
+// An empty repository has no tree: the page shows how to push the first branch instead.
+const orEmpty = <T,>(p: Promise<T>): Promise<T | null> =>
+  p.catch((e) => {
+    if (!asked && e instanceof ApiError && e.status === 404) return null;
+    throw e;
+  });
+const data = await load(Astro, () =>
+  Promise.all([
+    api.repo(name),
+    api.refs(name),
+    api.log(name, { limit: 5 }),
+    api.reviews(name, { state: "open,approved" }),
+    orEmpty(api.tree(name, { ref: asked })),
+    orEmpty(api.commits(name, { ref: asked, limit: 1 })),
+    orEmpty(api.readme(name, { ref: asked })),
+  ]),
+);
 if (data instanceof Response) return data;
-const [repo, refs, log, reviews] = data;
+const [repo, refs, log, reviews, tree, latestList, readme] = data as [
+  Awaited<ReturnType<typeof api.repo>>,
+  Awaited<ReturnType<typeof api.refs>>,
+  Awaited<ReturnType<typeof api.log>>,
+  Awaited<ReturnType<typeof api.reviews>>,
+  Tree | null,
+  Commit[] | null,
+  Readme | null,
+];
+const ref = asked ?? repo.defaultBranch ?? "";
+const latest = latestList?.[0] ?? null;
 const branches = refs.filter((r) => r.name.startsWith("refs/heads/"));
 const tags = refs.filter((r) => r.name.startsWith("refs/tags/"));
 const url = cloneUrl(repo.url, Astro.url.origin);
+const entries = tree ? [...tree.entries].sort((a, b) => (a.type === b.type ? a.name.localeCompare(b.name) : a.type === "tree" ? -1 : 1)) : [];
 const sortedGrants = [...repo.grants].sort((a, b) => (a.role === b.role ? a.name.localeCompare(b.name) : a.role === "writer" ? -1 : 1));
+const pickable = [...branches, ...tags];
+const current = refs.find((r) => r.name === ref || refName(r.name) === ref)?.name ?? ref;
+const verb = { created: "created", deleted: "deleted", updated: "pushed to" } as const;
+const authorDiffers = latest && (!latest.pushedBy || latest.pushedBy.agent !== latest.author.name);
 ---
-<Layout title={repo.name} repo={{ name, tab: "code", code: "overview", detail: repo, primary: true }}>
-  <div class="overview">
-      <section aria-labelledby="branches-h" class="branches">
-        <div class="section-head"><h2 id="branches-h">Branches <span class="count">{branches.length}</span></h2></div>
-        {branches.length === 0 ? (viewerCan(repo, "contents:write") ? <div class="empty stack"><p>No branches yet. Create the first one by pushing:</p><pre class="cmd"><code>git push {url} HEAD:main</code></pre></div> : <p class="empty">No branches yet. A writer creates the first one by pushing.</p>) : (
-          <div class="table-wrap cards">
-            <table class="data">
-              <thead><tr><th scope="col">Branch</th><th scope="col">Tip</th><th scope="col">Protection</th><th scope="col"><span class="sr-only">Links</span></th></tr></thead>
-              <tbody>
-                {branches.map((b) => (
-                  <tr>
-                    <th scope="row"><span class="ref">{refName(b.name)}</span>{repo.defaultBranch === b.name && <span class="muted small"> default</span>}</th>
-                    <td><Oid oid={b.oid} href={commitPath(name, b.oid)} /></td>
-                    <td>{b.protected ? <Badge value="review" label="merge by review only" /> : <span class="muted">direct push</span>}</td>
-                    <td class="nowrap small links"><a href={commitsPath(name, { ref: b.name })}>history<span class="sr-only"> of {refName(b.name)}</span></a> · <a href={treePath(name, b.name)}>files<span class="sr-only"> on {refName(b.name)}</span></a></td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+<Layout title={repo.name} repo={{ name, tab: "code", code: "files", detail: repo, primary: true }}>
+  <div class="cols">
+    <div class="stack-lg main">
+      {!tree ? (
+        viewerCan(repo, "contents:write")
+          ? <div class="empty stack"><p>This repository is empty. Create the first branch by pushing:</p><pre class="cmd"><code>git push {url} HEAD:main</code></pre></div>
+          : <p class="empty">This repository is empty. A writer creates the first branch by pushing.</p>
+      ) : (
+        <>
+          <div class="row filesbar">
+            <form method="get" class="row refpick" action={Astro.url.pathname}>
+              <label for="ref-pick" class="sr-only">Branch or tag</label>
+              <Icon name="git-branch" />
+              <select id="ref-pick" name="ref">
+                {pickable.map((r) => <option value={r.name} selected={r.name === current}>{refName(r.name)}{r.name.startsWith("refs/tags/") ? " (tag)" : ""}</option>)}
+              </select>
+              <button type="submit" class="btn btn-sm">Switch</button>
+            </form>
+            <a class="small" href={branchesPath(name)}><Icon name="git-branch" /> {branches.length} {branches.length === 1 ? "branch" : "branches"}</a>
+            {tags.length > 0 && <span class="small muted"><Icon name="tag" /> {tags.length} {tags.length === 1 ? "tag" : "tags"}</span>}
+            <span class="row small grow-end" role="group" aria-label="Download this tree"><Icon name="download" /> <a href={archivePath(name, ref, "tar.gz")}>tar.gz</a> <a href={archivePath(name, ref, "zip")}>zip</a></span>
           </div>
-        )}
-      </section>
-      <section aria-labelledby="log-h" class="stack log">
-        <div class="section-head"><h2 id="log-h">Who changed what</h2><a class="small" href={repoLogPath(name)}>Full ref log</a></div>
-        {log.length === 0 ? <p class="empty">No ref updates yet.</p> : <LogTable repo={name} entries={log} caption="Latest ref updates, attributed to the identity that made them" />}
-      </section>
-    <aside class="stack-lg about" aria-label="About this repository">
+          <section class="box" aria-labelledby="files-h">
+            <h2 id="files-h" class="sr-only">Files at {refName(ref)}</h2>
+            {latest && (
+              <div class="box-header latest">
+                <span class="who">
+                  {latest.pushedBy ? (
+                    <span title={`pushed ${absolute(latest.pushedBy.at)}`}><Who name={latest.pushedBy.agent} /> <span class="muted small">pushed</span></span>
+                  ) : (
+                    <span class="muted small">pushed within a push</span>
+                  )}
+                  {authorDiffers && <span class="muted small" title={latest.author.email}> · authored by {latest.author.name}</span>}
+                </span>
+                <a class="truncate subject" href={commitPath(name, latest.oid)} title={subject(latest.message)}>{subject(latest.message) || "(no message)"}</a>
+                <span class="row small muted end">
+                  <Oid oid={latest.oid} href={commitPath(name, latest.oid)} />
+                  <Time at={latest.author.at} title={`authored ${absolute(latest.author.at)}`} />
+                  <a href={commitsPath(name, { ref })}><Icon name="history" /> History</a>
+                </span>
+              </div>
+            )}
+            <ul class="box-rows files" aria-label={`Files at ${refName(ref)}`}>
+              {entries.length === 0 && <li class="box-row muted">No files.</li>}
+              {entries.map((e) => (
+                <li class="box-row">
+                  <Icon name={e.type === "tree" ? "file-directory-fill" : "file"} class={e.type === "tree" ? "dir-icon" : "muted"} />
+                  <span class="box-row-main mono">
+                    {e.type === "tree" ? <a href={treePath(name, ref, e.path)}>{e.name}</a> : e.type === "blob" ? <a href={blobPath(name, ref, e.path)}>{e.name}</a> : <span>{e.name} <span class="muted small">(submodule)</span></span>}
+                  </span>
+                  <span class="box-row-side">{e.type === "tree" ? "" : bytes(e.size)}</span>
+                </li>
+              ))}
+            </ul>
+          </section>
+          {readme && (
+            <Box title={readme.name} id="readme" flush>
+              <Fragment slot="actions"><a class="small" href={blobPath(name, ref, readme.path)}>View file</a></Fragment>
+              <article class="markdown readme-body" set:html={readme.html} />
+              {readme.truncated && <p class="small muted readme-cut">This README is longer than the part shown. <a href={blobPath(name, ref, readme.path)}>Read the whole file</a>.</p>}
+            </Box>
+          )}
+        </>
+      )}
+    </div>
+    <aside class="stack-lg" aria-label="About this repository">
       <section class="panel panel-pad stack" aria-labelledby="about-h">
         <h2 id="about-h">About</h2>
         <dl class="facts">
           <dt>Clone</dt><dd><CloneUrl id="about-clone" url={url} label="Clone URL" labelHidden /></dd>
-          <dt>Default</dt><dd>{repo.defaultBranch ? <span class="ref">{refName(repo.defaultBranch)}</span> : "none yet"}</dd>
+          <dt>Default</dt><dd>{repo.defaultBranch ? <Ref name={repo.defaultBranch} /> : "none yet"}</dd>
           <dt>Protected</dt><dd>{repo.protected.length ? repo.protected.map((p) => <span class="ref">{p}</span>) : "nothing"}</dd>
+          <dt>Branches</dt><dd><a href={branchesPath(name)}>{branches.length}</a></dd>
           <dt>Tags</dt><dd>{tags.length}</dd>
         </dl>
+      </section>
+      <section class="panel panel-pad stack" aria-labelledby="activity-h">
+        <div class="section-head"><h2 id="activity-h">Recent activity</h2><a class="small" href={repoLogPath(name)}>Ref log</a></div>
+        {log.length === 0 ? <p class="muted small">No ref updates yet.</p> : (
+          <ul class="activity">
+            {log.slice(0, 5).map((l) => (
+              <li>
+                <Who name={l.agent} kind={l.kind} /> <span class="muted">{verb[describeUpdate(l.old, l.new)]}</span> <Ref name={l.ref} max={20} />
+                <div class="small muted"><Time at={l.at} />{l.reason !== "push" && <> · by {l.reason}</>}</div>
+              </li>
+            ))}
+          </ul>
+        )}
       </section>
       <section class="panel panel-pad stack" aria-labelledby="access-h">
         <h2 id="access-h">Who has access</h2>
@@ -80,24 +190,23 @@ const sortedGrants = [...repo.grants].sort((a, b) => (a.role === b.role ? a.name
   </div>
 </Layout>
 <style>
-  /* Branches and the log on the left, About on the right; on narrow screens About comes
-     between them, so a phone sees what the repository is before its history. */
-  .overview {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 18.5rem);
-    grid-template-areas: "branches about" "log about";
-    grid-template-rows: auto 1fr;
-    gap: var(--space-5);
-    align-items: start;
-  }
-  .branches { grid-area: branches; min-width: 0; }
-  .log { grid-area: log; min-width: 0; }
-  .about { grid-area: about; min-width: 0; }
-  @media (max-width: 63.24rem) {
-    .overview { grid-template-columns: minmax(0, 1fr); grid-template-areas: "branches" "about" "log"; grid-template-rows: auto; }
-  }
-  .branches .ref { overflow-wrap: anywhere; }
-  .links a { display: inline-flex; align-items: center; min-height: 24px; min-width: 24px; padding-inline: 0.15rem; }
-  .grants { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.55rem; }
+  .grants,
+  .activity { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.55rem; }
   .facts .ref + .ref { margin-left: 0.3rem; }
+  .filesbar { flex-wrap: wrap; gap: var(--space-2) var(--space-4); align-items: center; }
+  .refpick { gap: var(--space-2); align-items: center; }
+  .refpick select { max-width: 14rem; }
+  .grow-end { margin-left: auto; }
+  .latest { flex-wrap: nowrap; }
+  .latest .who { flex-shrink: 0; }
+  .latest .subject { flex: 1 1 auto; min-width: 0; }
+  .latest .end { flex-shrink: 0; gap: var(--space-3); }
+  .files .box-row { align-items: center; padding-block: var(--space-2); }
+  .files :global(.dir-icon) { color: var(--fg-accent, currentColor); }
+  .readme-body { padding: var(--space-4) var(--space-5); overflow-wrap: anywhere; }
+  .readme-cut { padding: 0 var(--space-5) var(--space-4); }
+  @media (max-width: 40rem) {
+    .latest { flex-wrap: wrap; }
+    .latest .subject { flex-basis: 100%; order: 2; }
+  }
 </style>

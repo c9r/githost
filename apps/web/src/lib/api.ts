@@ -75,9 +75,23 @@ export interface DiffFile {
   deletions: number;
   binary: boolean;
   patch: string | null;
+  /** With compare's hl=1: per patch line, `[class, text]` tokens or null (docs/API.md). */
+  hl?: (Array<[string, string]> | null)[];
 }
 export interface CommitDetail extends Commit { files: DiffFile[] }
 /** History by path: one page, and the cursor for the next (from the Link header). */
+/** A directory's README, rendered to sanitized HTML by the engine (docs/API.md, "README"). */
+export interface Readme {
+  ref: string;
+  commit: string;
+  path: string;
+  name: string;
+  oid: string;
+  size: number;
+  markup: "markdown" | "text";
+  html: string;
+  truncated: boolean;
+}
 export interface HistoryPage { commits: Commit[]; next: string | null }
 export interface Blame {
   ref: string;
@@ -507,6 +521,12 @@ export function api(session?: string | null, budget?: Budget) {
       call<Commit[]>("GET", `${repo(r)}/commits`, q),
     commit: (r: string, oid: string) => call<CommitDetail>("GET", `${repo(r)}/commits/${seg(oid)}`),
     tree: (r: string, q: { ref?: string; path?: string }) => call<Tree>("GET", `${repo(r)}/tree`, q),
+    /** The directory's README, or null when it has none. */
+    readme: (r: string, q: { ref?: string; path?: string }) =>
+      call<Readme>("GET", `${repo(r)}/readme`, q).catch((e) => {
+        if (e instanceof ApiError && e.status === 404 && /README/.test(e.message)) return null;
+        throw e;
+      }),
     blob: (r: string, q: { ref?: string; path: string }) => call<Blob>("GET", `${repo(r)}/blob`, q),
     /** The file as highlighted HTML lines (text escaped by the engine); `lines: null` if not highlighted. */
     highlight: (r: string, q: { ref?: string; path: string }) => call<Highlight>("GET", `${repo(r)}/highlight`, q),
@@ -516,7 +536,7 @@ export function api(session?: string | null, budget?: Budget) {
     /** Reviews across every repository the caller reads: one page (limit ≤ 100), `cursor` for the next. */
     reviewIndex: (q: { state?: string; order?: "recent" | "waiting"; limit?: number; after?: string; repo?: string } = {}) =>
       call<ReviewPage>("GET", "/reviews", q),
-    compare: (r: string, q: { base: string; head: string; page?: number }) => call<Compare>("GET", `${repo(r)}/compare`, q),
+    compare: (r: string, q: { base: string; head: string; page?: number; hl?: 1 }) => call<Compare>("GET", `${repo(r)}/compare`, q),
     /** History of a file or directory; `next` is the cursor for the following page. */
     history: async (r: string, q: { ref?: string; path: string; limit?: number; cursor?: string }): Promise<HistoryPage> => {
       const { data, headers } = await send<Commit[]>("GET", `${repo(r)}/commits`, q);

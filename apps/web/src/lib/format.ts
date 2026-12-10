@@ -206,6 +206,11 @@ export const ms = (at: string | null | undefined): number | null => (at ? Date.p
 /** Target: `/<owner>/<repo>/settings[/access|branches]`. */
 export const repoSettingsPath = (repo: string, section?: "access" | "branches") => `${repoPath(repo)}/settings${section ? `/${section}` : ""}`;
 /** Target: `/<owner>/<repo>/tree/<ref>/<path>`. */
+/** The branches page: every branch, its tip and protection. */
+export function branchesPath(repo: string): string {
+  return `${repoPath(repo)}/branches`;
+}
+
 export function treePath(repo: string, ref: string, path = ""): string {
   const q = new URLSearchParams({ ref });
   if (path) q.set("path", path);
