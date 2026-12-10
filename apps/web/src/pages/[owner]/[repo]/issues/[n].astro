@@ -62,7 +62,7 @@ const editing = Astro.url.searchParams.get("edit") === "1" && can.can_edit.ok;
         </form>
       ) : (
         <div class="title-row">
-          <h1 class="issue-title">{issue.title} <span class="muted num">#{issue.number}</span></h1>
+          <h1 class="issue-title title-with-number">{issue.title} <span class="muted num">#{issue.number}</span></h1>
           <p class="issue-meta">
             <IssueState state={issue.state} reason={issue.state_reason} />
             <span><Who name={issue.user.login} kind={kindOf(issue.user)} showKind /> opened this <Time at={ms(issue.created_at)} /> · {plural(issue.comments, "comment")}</span>
