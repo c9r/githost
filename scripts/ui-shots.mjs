@@ -52,6 +52,8 @@ function shots(s) {
     { id: "repo-scoped", title: "Repository overview, scoped writer, many pushes (ledger)", path: "/acceptance/ledger" },
     { id: "repo-empty", title: "Repository overview, empty, long name", path: "/acceptance/quarterly-close-reconciliation-and-audit-trail" },
     { id: "ui", title: "Component library (/-/ui)", path: "/-/ui" },
+    { id: "settings-profile", title: "Your settings: Profile (editable)", path: "/settings/profile" },
+    { id: "settings-agents", title: "Your settings: Agents (one active, one revoked)", path: "/settings/agents" },
     { id: "repo-settings", title: "Repository settings: General", path: "/acceptance/atlas/settings" },
     { id: "repo-settings-access", title: "Repository settings: Access", path: "/acceptance/atlas/settings/access" },
     { id: "repo-settings-branches", title: "Repository settings: Branches", path: "/acceptance/atlas/settings/branches" },

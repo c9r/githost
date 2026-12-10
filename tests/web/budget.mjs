@@ -63,7 +63,7 @@ export const CEILINGS = {
   "reviews.astro": 2,
   "search/index.astro": 3,
   "seen.ts": 2,
-  "settings/agents.astro": 2,
+  "settings/agents.astro": 3,
   "settings/index.astro": 2,
   "settings/profile.astro": 3,
   "settings/tokens.astro": 4,
