@@ -30,7 +30,7 @@ const known = ev in icons;
   <li class="ev" id={`event-${e.id}`}>
     <span class="ev-icon" aria-hidden="true"><Icon name={icons[ev]!} /></span>
     <p class="ev-text">
-      {e.actor ? <Who name={e.actor.login} kind={kindOf(e.actor)} size={16} showKind /> : <span>Someone</span>}{" "}
+      {e.actor ? <Who name={e.actor.login} kind={kindOf(e.actor)} size={16} /> : <span>Someone</span>}{" "}
       {ev === "labeled" && <>added the <IssueLabel label={e.label!} /> label</>}
       {ev === "unlabeled" && <>removed the <IssueLabel label={e.label!} /> label</>}
       {ev === "assigned" && e.assignee && (e.actor && e.assignee.login === e.actor.login ? <>self-assigned this</> : <>assigned <Who name={e.assignee.login} kind={kindOf(e.assignee)} size={16} /></>)}
