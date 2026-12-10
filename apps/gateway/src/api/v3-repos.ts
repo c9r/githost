@@ -16,7 +16,7 @@ import type { Collaborator } from "../repo/access";
 import { permissionsOf } from "./permissions";
 import { iso, repoShape, simpleUser } from "./shapes";
 import { teamId } from "./v3-accounts";
-import { ghBody, ghFail, ghJson, noContent, pageResponse, paging, type Route, type V3Ctx } from "./v3";
+import { conditional, ghBody, ghFail, ghJson, noContent, pageResponse, paging, type Route, type V3Ctx } from "./v3";
 
 const R = "/repos/:owner/:repo";
 
@@ -292,10 +292,16 @@ async function repoEvents(c: V3Ctx): Promise<Response> {
   // RPC typing turns OutEvent's index signature into never: cast back to the DO's own type.
   const newest = [...((res as unknown as { events: OutEvent[] }).events)].reverse();
   const slice = newest.slice(from, from + p.perPage);
+  // The newest event fixes every page: a client that has it gets 304 before the Registry call.
+  const top = newest[0];
+  const cond = await conditional(c, top ? String(top.id) : "none", top ? Number(top.at) : null);
+  if (cond.notModified) return cond.notModified;
   const logins = [...new Set(slice.map((e) => e.agent.toLowerCase()))];
   const actors = new Map((logins.length ? await registry(c.env).accounts(logins) : []).map((a) => [a.login.toLowerCase(), a]));
   const more = newest.length > from + p.perPage && from + p.perPage < MAX_EVENTS;
-  return pageResponse(c, p, slice.map((e) => eventShape(c, e, actors)), more);
+  const out = pageResponse(c, p, slice.map((e) => eventShape(c, e, actors)), more);
+  for (const [k, v] of Object.entries(cond.headers)) out.headers.set(k, v);
+  return out;
 }
 
 export const routes: Route[] = [

@@ -71,6 +71,8 @@ export class Inbox extends DurableObject<Env> {
       CREATE INDEX IF NOT EXISTS threads_updated ON threads(done, updated_at);
       CREATE TABLE IF NOT EXISTS seen (event TEXT PRIMARY KEY, at INTEGER NOT NULL);
     `);
+    // When anything in the inbox last changed (Last-Modified for the notifications API).
+    this.sql.exec("CREATE TABLE IF NOT EXISTS changed (k INTEGER PRIMARY KEY CHECK (k = 1), at INTEGER NOT NULL)");
     // Added after the first inboxes were made: the last event's actor.
     if (!this.sql.exec("SELECT 1 FROM pragma_table_info('threads') WHERE name = 'actor'").toArray().length) this.sql.exec("ALTER TABLE threads ADD COLUMN actor TEXT");
   }
@@ -94,10 +96,21 @@ export class Inbox extends DurableObject<Env> {
         d.event,
         d.actor ? JSON.stringify(d.actor) : null,
       );
+      this.touch();
       // Bounded memory of events seen: a redelivery older than this is long settled.
       this.sql.exec("DELETE FROM seen WHERE at < ?", Date.now() - 7 * 24 * 3600 * 1000);
     });
     return true;
+  }
+
+  /** Record a change now (monotonic: never earlier than the last). */
+  private touch(): void {
+    this.sql.exec("INSERT INTO changed (k, at) VALUES (1, ?) ON CONFLICT (k) DO UPDATE SET at = MAX(changed.at, excluded.at)", Date.now());
+  }
+
+  /** `list`, and when the inbox last changed (null: never), in one call. */
+  listPage(q: Parameters<Inbox["list"]>[0]): { threads: Thread[]; changedAt: number | null } {
+    return { threads: this.list(q), changedAt: this.sql.exec<{ at: number }>("SELECT at FROM changed").toArray()[0]?.at ?? null };
   }
 
   /** GitHub's list: unread unless `all`; newest first; page-numbered. Done threads never. */
@@ -142,20 +155,26 @@ export class Inbox extends DurableObject<Env> {
   }
 
   markRead(id: number): boolean {
-    return this.sql.exec("UPDATE threads SET unread = 0, last_read_at = ? WHERE id = ? AND done = 0", Date.now(), id).rowsWritten > 0;
+    const ok = this.sql.exec("UPDATE threads SET unread = 0, last_read_at = ? WHERE id = ? AND done = 0", Date.now(), id).rowsWritten > 0;
+    if (ok) this.touch();
+    return ok;
   }
 
   /** Mark everything updated up to `lastReadAt` read (optionally in one repository). */
   markAllRead(lastReadAt: number, repo: string | null): number {
-    return this.sql.exec(
+    const n = this.sql.exec(
       `UPDATE threads SET unread = 0, last_read_at = ? WHERE unread = 1 AND updated_at <= ? ${repo ? "AND repo_name = ?" : ""}`,
       Date.now(),
       lastReadAt,
       ...(repo ? [repo] : []),
     ).rowsWritten;
+    if (n) this.touch();
+    return n;
   }
 
   done(id: number): boolean {
-    return this.sql.exec("UPDATE threads SET done = 1, unread = 0 WHERE id = ?", id).rowsWritten > 0;
+    const ok = this.sql.exec("UPDATE threads SET done = 1, unread = 0 WHERE id = ?", id).rowsWritten > 0;
+    if (ok) this.touch();
+    return ok;
   }
 }
