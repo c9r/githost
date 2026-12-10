@@ -1,6 +1,6 @@
 // MODEL.md §3 credentials, end to end on git and the API (the parts run.mjs's "fine-grained
 // tokens" check doesn't cover; projects/platform/notebooks/accounts.md has the checklist):
-// prefixes, expiry at the moment it lapses, revocation at once on git, permissions on fetch,
+// prefixes, expiry (the exact instant is a unit test: test/token-live.test.ts), revocation at once on git, permissions on fetch,
 // last_used_at from git use. Run from run.mjs.
 import { join } from "node:path";
 
@@ -25,15 +25,17 @@ export async function tokenChecks({ call, ok, check, expect, eq, git, sh, tmp, R
     expect(/^gho_[A-Za-z0-9_-]{43}/.test(s.session) && s.session.endsWith(tia.name), `session ${s.session}`);
   });
 
-  await check("tokens: expiry holds on git and the API from the moment it lapses", async () => {
-    const at = Date.now() + 2500;
+  await check("tokens: an expired token is refused on git and the API (the exact instant: test/token-live.test.ts)", async () => {
+    const at = Date.now() + 4000;
     const t = await mint({ permissions: { contents: "read", metadata: "read" }, expires_at: new Date(at).toISOString() });
     expect(Math.abs(Date.parse(t.expires_at) - at) < 1000, `expires_at echoed: ${t.expires_at}`);
-    eq((await lsRemote(t.token)).code, 0, "git before");
-    eq((await call("GET", `${V}/repos/${repo.full_name}`, { auth: bearer(t) })).status, 200, "API before");
-    await new Promise((r) => setTimeout(r, Math.max(0, Date.parse(t.expires_at) - Date.now()) + 50));
-    expect((await lsRemote(t.token)).code !== 0, "git refused once lapsed");
-    eq((await call("GET", `${V}/repos/${repo.full_name}`, { auth: bearer(t) })).status, 401, "API refused once lapsed");
+    // Right after minting: well inside its life, even under a loaded gate.
+    eq((await lsRemote(t.token)).code, 0, "git while live");
+    eq((await call("GET", `${V}/repos/${repo.full_name}`, { auth: bearer(t) })).status, 200, "API while live");
+    // Well past it: no timing margin to lose.
+    await new Promise((r) => setTimeout(r, Math.max(0, Date.parse(t.expires_at) - Date.now()) + 1000));
+    expect((await lsRemote(t.token)).code !== 0, "git refused once expired");
+    eq((await call("GET", `${V}/repos/${repo.full_name}`, { auth: bearer(t) })).status, 401, "API refused once expired");
     eq((await call("POST", `${V}/user/tokens`, { auth: bearer(tia), body: { name: "x", expires_at: new Date(Date.now() - 1000).toISOString() } })).status, 422, "no minting in the past");
   });
 
