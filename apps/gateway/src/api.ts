@@ -1,10 +1,12 @@
 import { engineFetch } from "./budget";
-import { enqueueIndex } from "./search/seam";
 import { importRoutes } from "./imports";
 // The JSON API for people and agents: docs/API.md.
-import { type Env, json, publicOrigin, registry, repoStub, sha256Hex, timingSafeEqual, validAgentName, validRepoName } from "./env";
+import { type Env, indexStub, json, publicOrigin, registry, repoStub, sha256Hex, timingSafeEqual, validAgentName, validRepoName } from "./env";
 import { matchesAny, normalizePattern, validPattern } from "./patterns";
-import type { Access, EventQuery, Principal, WriterSpec } from "./registry";
+import type { Access, Principal, WriterSpec } from "./registry";
+import type { EventQuery } from "./events/index-do";
+import { collaborators } from "./events/access";
+import { v3 } from "./api/v3";
 import { type Actor, type MergeMethod, type ReviewRow, reviewRef } from "./repo";
 
 const ADMIN: Principal = { name: "admin", kind: "admin", admin: true };
@@ -246,12 +248,14 @@ async function repoRoutes(req: Request, env: Env, url: URL, p: Principal, repo: 
     if (!p.admin) fail(403, "administrators only");
     if (m === "DELETE") {
       await registry(env).deleteGrant(repo, b);
+      await c.stub.memberChanged(actor(c), b, null);
       return new Response(null, { status: 204 });
     }
     const v = await body(req);
     if (v.role !== "reader" && v.role !== "writer") fail(400, "role must be reader or writer");
     const refs = v.refs === undefined || v.refs === null ? null : patterns(v.refs, "refs");
-    await registry(env).setGrant(repo, b, v.role as "reader" | "writer", refs);
+    if (!(await registry(env).setGrant(repo, b, v.role as "reader" | "writer", refs))) fail(404, "repository not found");
+    await c.stub.memberChanged(actor(c), b, v.role as string, refs);
     return json({ name: b, role: v.role, refs });
   }
   if (a === "protected" && !b && m === "PUT") {
@@ -475,8 +479,6 @@ async function merge(req: Request, c: Ctx, id: number): Promise<Response> {
   const res = await c.stub.merge(actor(c), id, { head: rv.head, old: tip ?? "0".repeat(40), merged, method });
   if (res.error === "stale") fail(409, "stale");
   if (res.error) fail(409, "review changed; approve the current revision");
-  // Search: a merge into the default branch moves it like a push does.
-  if (rv.target === s.head || !s.head) await enqueueIndex(c.env, c.repo);
   return json({ mergedOid: merged, method: method === "up-to-date" ? "fast-forward" : method, review: reviewOut(res.review!) });
 }
 
@@ -495,7 +497,7 @@ async function events(env: Env, url: URL, p: Principal, repo: string | null, age
     wait: intParam(q.get("wait"), 0, 30),
     last: q.get("last") ? intParam(q.get("last"), 0, 1000) || null : null,
   };
-  return json(await registry(env).events(p, fq));
+  return json(await indexStub(env).events({ name: p.name, admin: p.admin }, fq));
 }
 
 /** A page of a list keyed by name: `?after=<name>&limit=`, and a `Link: rel="next"` when full. */
@@ -547,6 +549,9 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
       fail(403, "cross-site request refused");
   }
 
+  // GitHub's REST shapes (MODEL.md §4): hooks and notifications so far (src/api/v3.ts).
+  if (parts[0] === "v3") return v3(req, env, url, p);
+
   if (parts[0] === "me" && parts.length === 1 && m === "GET") return json(me(p));
 
   if (parts[0] === "principals" && parts.length === 1 && m === "POST") {
@@ -579,7 +584,7 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
   if (parts[0] === "repos") {
     if (parts.length === 1 && m === "GET") {
       const limit = intParam(url.searchParams.get("limit"), PAGE, PAGE) || PAGE;
-      return namePage(url, await registry(env).repoPage(p, url.searchParams.get("after") ?? "", limit), limit);
+      return namePage(url, await indexStub(env).repoPage({ name: p.name, admin: p.admin }, url.searchParams.get("after") ?? "", limit), limit);
     }
     if (parts.length === 1 && m === "POST") {
       if (!p.admin) fail(403, "administrators only");
@@ -598,6 +603,7 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
       );
       const prot = v.protected === undefined ? [] : patterns(v.protected, "protected");
       if (!(await registry(env).createRepo(name, ws, readers as string[], prot))) fail(409, "repo exists");
+      await repoStub(env, name).created({ repo: name, name: p.name, kind: p.kind }, collaborators(ws, readers as string[]));
       return json({ name, url: `${publicOrigin(env, url)}/${name}.git` }, 201);
     }
     if (parts.length >= 2) return repoRoutes(req, env, url, p, parts[1], parts.slice(2));
@@ -611,7 +617,8 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     const order = q.get("order") ?? "recent";
     if (order !== "recent" && order !== "waiting") fail(400, "order must be recent or waiting");
     return json(
-      await registry(env).reviewPage(p, {
+      await indexStub(env).reviewPage({ name: p.name, admin: p.admin }, {
+        kind: q.get("kind"),
         states: st && st !== "all" ? st.split(",") : null,
         repo: q.get("repo"),
         order: order as "recent" | "waiting",

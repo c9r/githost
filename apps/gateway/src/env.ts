@@ -1,10 +1,27 @@
 import type { Registry } from "./registry";
 import type { Repo } from "./repo";
+import type { Index } from "./events/index-do";
+import type { Inbox } from "./events/inbox";
+import type { QueueBody } from "./events/emit";
 
 export interface Env {
   REGISTRY: DurableObjectNamespace<Registry>;
   REPO: DurableObjectNamespace<Repo>;
   PACKS: R2Bucket;
+  /** The cross-repository index (src/events/index-do.ts), fed by the `index` queue. */
+  INDEX: DurableObjectNamespace<Index>;
+  /** Per-account notification inboxes (src/events/inbox.ts), filled by `notify-deliver`. */
+  INBOX: DurableObjectNamespace<Inbox>;
+  /** Queues (MODEL.md §5, src/events/queue.ts). Repo DOs produce to EVENTS; the router to the rest. */
+  EVENTS?: Queue<QueueBody>;
+  INDEX_QUEUE?: Queue<QueueBody>;
+  CI_QUEUE?: Queue<QueueBody>;
+  NOTIFY_QUEUE?: Queue<QueueBody>;
+  NOTIFY_DELIVER?: Queue<unknown>;
+  HOOKS_QUEUE?: Queue<QueueBody>;
+  HOOK_DELIVERIES?: Queue<unknown>;
+  /** Webhook retry delays in seconds, comma-separated (default 60,300,1800,7200,21600). */
+  HOOK_BACKOFF?: string;
   /** Bearer token for /acceptance/* (administrator). */
   ACCEPTANCE_TOKEN?: string;
   /** Shared secret between the gateway and the engine. */
@@ -29,6 +46,10 @@ export interface Env {
 
 export function registry(env: Env) {
   return env.REGISTRY.get(env.REGISTRY.idFromName("registry"));
+}
+
+export function indexStub(env: Env) {
+  return env.INDEX.get(env.INDEX.idFromName("index"));
 }
 
 export function repoStub(env: Env, name: string) {
