@@ -32,7 +32,8 @@ export async function agentsChecks({ call, ok, check, expect, eq, git, sh, tmp, 
     eq((await call("POST", v3("/user/agents"), { auth: bearer(ana), body: { login: bot } })).status, 422, "same login again");
     eq((await call("POST", v3("/user/agents"), { auth: bearer(ana), body: { login: ana.name } })).status, 422, "a taken login");
     eq((await call("POST", v3("/user/agents"), { auth: bearer(ana), body: { login: "bad login" } })).status, 422, "invalid login");
-    eq((await call("POST", v3("/user/agents"), { auth: bearer(ana), body: { login: "pulls" } })).status, 422, "reserved login");
+    const rsv = await call("POST", v3("/user/agents"), { auth: bearer(ana), body: { login: "github-actions" } });
+    eq([rsv.status, rsv.json?.message], [422, 'invalid login: "github-actions" is reserved'], "reserved login");
     const listed = await ok("GET", v3("/user/agents"), { auth: bearer(ana) });
     eq(listed.map((a) => a.login), [bot], "listed");
 
