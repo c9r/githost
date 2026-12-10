@@ -339,7 +339,7 @@ h2 .counter {
 .underline-nav a:hover {
   text-decoration: none;
 }
-.underline-nav a:hover::after {
+.underline-nav a:not([aria-current="page"]):hover::after {
   border-bottom-color: var(--border-default);
 }
 .underline-nav a[aria-current="page"] {
