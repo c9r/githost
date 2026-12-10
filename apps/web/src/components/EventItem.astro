@@ -1,24 +1,37 @@
 ---
 import type { GitEvent } from "../lib/api";
-import { commitPath, describeUpdate, refName, repoPath, reviewPath } from "../lib/format";
-import Badge from "./Badge.astro";
+import { commitPath, describeUpdate, repoPath, reviewPath } from "../lib/format";
+import Label from "./Label.astro";
+import Ref from "./Ref.astro";
 import Oid from "./Oid.astro";
 import Time from "./Time.astro";
 import Who from "./Who.astro";
-interface Props { e: GitEvent; showRepo?: boolean }
-const { e, showRepo = true } = Astro.props;
+/**
+ * One row of a feed: who did what, where, and when, with the detail (oids, a comment's start)
+ * underneath. On an identity's own page pass `showWho={false}`: the page already names them.
+ *
+ * @example <ol class="list">{events.map((e) => <EventItem e={e} />)}</ol>
+ */
+interface Props {
+  e: GitEvent;
+  /** Name the repository (off on a repository's own page). */
+  showRepo?: boolean;
+  /** Start with the identity (off on its own page). */
+  showWho?: boolean;
+}
+const { e, showRepo = true, showWho = true } = Astro.props;
 ---
 <li class="event">
   <div class="what">
-    <Who name={e.agent} kind={e.kind} />{" "}
+    {showWho && <><Who name={e.agent} kind={e.kind} />{" "}</>}
     {e.type === "ref.updated" && (
-      <>{describeUpdate(e.old, e.new)} <span class="ref" title={e.ref}>{refName(e.ref)}</span>{showRepo && <> in <a href={repoPath(e.repo)}>{e.repo}</a></>}{e.reason !== "push" && <> <Badge value={e.reason} label={`by ${e.reason}`} plain /></>}</>
+      <>{describeUpdate(e.old, e.new)} <Ref name={e.ref} />{showRepo && <> in <a href={repoPath(e.repo)}>{e.repo}</a></>}{e.reason !== "push" && <> <Label size="sm">by {e.reason}</Label></>}</>
     )}
     {e.type === "review.opened" && <>opened review <a href={reviewPath(e.repo, e.review)}>{e.title}</a>{showRepo && <> in <a href={repoPath(e.repo)}>{e.repo}</a></>}</>}
     {e.type === "review.updated" && <>pushed revision {e.revision} to <a href={reviewPath(e.repo, e.review)}>review {e.review}</a>{showRepo && <> in <a href={repoPath(e.repo)}>{e.repo}</a></>}</>}
     {e.type === "review.commented" && <>commented on <a href={reviewPath(e.repo, e.review)}>review {e.review}</a>{showRepo && <> in <a href={repoPath(e.repo)}>{e.repo}</a></>}</>}
     {e.type === "review.verdict" && <>{e.verdict === "approve" ? "approved" : "rejected"} <a href={reviewPath(e.repo, e.review)}>review {e.review}</a>{showRepo && <> in <a href={repoPath(e.repo)}>{e.repo}</a></>}</>}
-    {e.type === "review.merged" && <>merged <a href={reviewPath(e.repo, e.review)}>review {e.review}</a> into <span class="ref" title={e.target}>{refName(e.target)}</span>{showRepo && <> in <a href={repoPath(e.repo)}>{e.repo}</a></>}</>}
+    {e.type === "review.merged" && <>merged <a href={reviewPath(e.repo, e.review)}>review {e.review}</a> into <Ref name={e.target} />{showRepo && <> in <a href={repoPath(e.repo)}>{e.repo}</a></>}</>}
   </div>
   <div class="when"><Time at={e.at} /></div>
   {e.type === "ref.updated" && <div class="detail mono"><Oid oid={e.old} /> → <Oid oid={e.new} href={describeUpdate(e.old, e.new) === "deleted" ? undefined : commitPath(e.repo, e.new)} /></div>}

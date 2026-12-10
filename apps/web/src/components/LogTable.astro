@@ -1,28 +1,48 @@
 ---
+/**
+ * Ref updates, attributed to the identity that made them: who, which ref, what changed, how
+ * (push, review, merge: a neutral label) and when. Refs shorten in the middle so the part that
+ * differs stays; a creation reads "created at <oid>", not a row of zeros.
+ *
+ * @example <LogTable repo={name} entries={log} caption="Newest updates first" />
+ */
 import type { LogEntry } from "../lib/api";
-import { commitPath, describeUpdate, refName } from "../lib/format";
-import Badge from "./Badge.astro";
+import { commitPath, describeUpdate } from "../lib/format";
+import DataTable from "./DataTable.astro";
+import Label from "./Label.astro";
 import Oid from "./Oid.astro";
+import Ref from "./Ref.astro";
 import Time from "./Time.astro";
 import Who from "./Who.astro";
-interface Props { repo: string; entries: LogEntry[]; caption: string }
+interface Props {
+  repo: string;
+  entries: LogEntry[];
+  caption: string;
+}
 const { repo, entries, caption } = Astro.props;
 ---
-<div class="table-wrap cards">
-  <table class="data">
-    <caption>{caption}</caption>
-    <thead><tr><th scope="col" class="num">#</th><th scope="col">Who</th><th scope="col">Ref</th><th scope="col">Change</th><th scope="col">How</th><th scope="col">When</th></tr></thead>
-    <tbody>
-      {entries.map((l) => (
+<DataTable caption={caption} class="log-table">
+  <thead><tr><th scope="col" class="num">#</th><th scope="col">Who</th><th scope="col">Ref</th><th scope="col">Change</th><th scope="col">How</th><th scope="col">When</th></tr></thead>
+  <tbody>
+    {entries.map((l) => {
+      const what = describeUpdate(l.old, l.new);
+      return (
         <tr>
           <td class="num muted">{l.seq}</td>
           <td class="clip"><Who name={l.agent} kind={l.kind} /></td>
-          <td class="clip"><span class="ref" title={l.ref}>{refName(l.ref)}</span></td>
-          <td class="nowrap">{describeUpdate(l.old, l.new)} <Oid oid={l.old} /> → <Oid oid={l.new} href={describeUpdate(l.old, l.new) === "deleted" ? undefined : commitPath(repo, l.new)} /></td>
-          <td><Badge value={l.reason} /></td>
+          <td class="refcell"><Ref name={l.ref} /></td>
+          <td class="nowrap">
+            {what === "created" && <>created at <Oid oid={l.new} href={commitPath(repo, l.new)} /></>}
+            {what === "deleted" && <>deleted, was <Oid oid={l.old} /></>}
+            {what === "updated" && <><Oid oid={l.old} /> → <Oid oid={l.new} href={commitPath(repo, l.new)} /></>}
+          </td>
+          <td><Label size="sm">{l.reason}</Label></td>
           <td class="nowrap muted"><Time at={l.at} /></td>
         </tr>
-      ))}
-    </tbody>
-  </table>
-</div>
+      );
+    })}
+  </tbody>
+</DataTable>
+<style>
+  .log-table :global(td.refcell) { white-space: nowrap; }
+</style>

@@ -1,0 +1,30 @@
+---
+/**
+ * A table of records: bordered, caption on top, header row muted, rows with hover. Put the
+ * `<thead>` and `<tbody>` in the slot. With `cards` (default) each row becomes a card on phones,
+ * every column visible: mark cells with `data-label` to name them there, `class="wide"` for the
+ * column that takes the leftover width and truncates, `class="clip"` for name/ref cells that give
+ * way first, `class="num"` for right-aligned tabular numbers.
+ *
+ * @example
+ * <DataTable caption="Newest updates first">
+ *   <thead><tr><th scope="col">Who</th>…</tr></thead>
+ *   <tbody>…</tbody>
+ * </DataTable>
+ */
+interface Props {
+  caption: string;
+  /** Read the caption to screen readers only. */
+  captionHidden?: boolean;
+  /** Cards on phones (default true). */
+  cards?: boolean;
+  class?: string;
+}
+const { caption, captionHidden = false, cards = true, class: cls } = Astro.props;
+---
+<div class:list={["table-wrap", { cards }, cls]}>
+  <table class="data">
+    <caption class:list={{ "sr-only": captionHidden }}>{caption}</caption>
+    <slot />
+  </table>
+</div>

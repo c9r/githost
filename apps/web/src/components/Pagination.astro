@@ -1,0 +1,25 @@
+---
+/**
+ * Previous / next links for a cursor-paged list (no page numbers: our lists page by cursor).
+ * Any link left out isn't shown. Keeps its place at the bottom right of the list.
+ *
+ * @example <Pagination label="Ref log pages" newest={before ? repoLogPath(name) : undefined} older={next} />
+ */
+import Icon from "./Icon.astro";
+interface Props {
+  /** The navigation landmark's name ("Commit pages"). */
+  label: string;
+  /** Back to the first page. */
+  newest?: string;
+  newer?: string;
+  older?: string;
+}
+const { label, newest, newer, older } = Astro.props;
+---
+{(newest || newer || older) && (
+  <nav class="pagination pager" aria-label={label}>
+    {newest && <a class="btn" href={newest}>Newest</a>}
+    {newer && <a class="btn" href={newer} rel="prev"><Icon name="chevron-left" />Newer</a>}
+    {older && <a class="btn" href={older} rel="next">Older<Icon name="chevron-right" /></a>}
+  </nav>
+)}

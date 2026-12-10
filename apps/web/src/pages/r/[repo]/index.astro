@@ -4,7 +4,7 @@ import LogTable from "../../../components/LogTable.astro";
 import Oid from "../../../components/Oid.astro";
 import Who from "../../../components/Who.astro";
 import Layout from "../../../layouts/Layout.astro";
-import { cloneUrl, commitPath, refName, repoPath, treePath } from "../../../lib/format";
+import { cloneUrl, commitPath, commitsPath, pullPath, refName, repoLogPath, treePath } from "../../../lib/format";
 import { load } from "../../../lib/page";
 
 const name = Astro.params.repo!;
@@ -32,7 +32,7 @@ const sortedGrants = [...repo.grants].sort((a, b) => (a.role === b.role ? a.name
                     <th scope="row"><span class="ref">{refName(b.name)}</span>{repo.defaultBranch === b.name && <span class="muted small"> default</span>}</th>
                     <td><Oid oid={b.oid} href={commitPath(name, b.oid)} /></td>
                     <td>{b.protected ? <Badge value="review" label="merge by review only" /> : <span class="muted">direct push</span>}</td>
-                    <td class="nowrap small"><a href={`${repoPath(name)}/commits?ref=${encodeURIComponent(b.name)}`}>history<span class="sr-only"> of {refName(b.name)}</span></a> · <a href={treePath(name, b.name)}>files<span class="sr-only"> on {refName(b.name)}</span></a></td>
+                    <td class="nowrap small"><a href={commitsPath(name, { ref: b.name })}>history<span class="sr-only"> of {refName(b.name)}</span></a> · <a href={treePath(name, b.name)}>files<span class="sr-only"> on {refName(b.name)}</span></a></td>
                   </tr>
                 ))}
               </tbody>
@@ -41,7 +41,7 @@ const sortedGrants = [...repo.grants].sort((a, b) => (a.role === b.role ? a.name
         )}
       </section>
       <section aria-labelledby="log-h" class="stack">
-        <div class="section-head"><h2 id="log-h">Who changed what</h2><a class="small" href={`${repoPath(name)}/log`}>Full ref log</a></div>
+        <div class="section-head"><h2 id="log-h">Who changed what</h2><a class="small" href={repoLogPath(name)}>Full ref log</a></div>
         {log.length === 0 ? <p class="empty">No ref updates yet.</p> : <LogTable repo={name} entries={log} caption="Latest ref updates, attributed to the identity that made them" />}
       </section>
     </div>
@@ -72,7 +72,7 @@ const sortedGrants = [...repo.grants].sort((a, b) => (a.role === b.role ? a.name
         <section class="panel panel-pad stack" aria-labelledby="pending-h">
           <h2 id="pending-h">Waiting on review</h2>
           <ul class="grants">
-            {reviews.map((r) => <li><a href={`${repoPath(name)}/reviews/${r.id}`}>{r.title}</a> <Badge value={r.state} /> <div class="small muted">by <Who name={r.author} kind={r.authorKind} link={false} /> into <span class="ref">{refName(r.target)}</span></div></li>)}
+            {reviews.map((r) => <li><a href={pullPath(name, r.id)}>{r.title}</a> <Badge value={r.state} /> <div class="small muted">by <Who name={r.author} kind={r.authorKind} link={false} /> into <span class="ref">{refName(r.target)}</span></div></li>)}
           </ul>
         </section>
       )}

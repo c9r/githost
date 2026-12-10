@@ -1,0 +1,287 @@
+---
+// The component library, live: every component in every state, rendered by the real components
+// with sample data (no API calls beyond the shell's). Documented in docs/UI.md; shot with every
+// review (scripts/ui-shots.mjs id "ui").
+import Blankslate from "../../components/Blankslate.astro";
+import Box from "../../components/Box.astro";
+import Breadcrumbs from "../../components/Breadcrumbs.astro";
+import Button from "../../components/Button.astro";
+import CommitTable from "../../components/CommitTable.astro";
+import Confirm from "../../components/Confirm.astro";
+import Counter from "../../components/Counter.astro";
+import DataTable from "../../components/DataTable.astro";
+import EventItem from "../../components/EventItem.astro";
+import Flash from "../../components/Flash.astro";
+import Icon from "../../components/Icon.astro";
+import { ICONS, type IconName } from "../../components/icons";
+import IdentityMark from "../../components/IdentityMark.astro";
+import Label from "../../components/Label.astro";
+import LogTable from "../../components/LogTable.astro";
+import Menu from "../../components/Menu.astro";
+import Oid from "../../components/Oid.astro";
+import PageHeader from "../../components/PageHeader.astro";
+import Pagination from "../../components/Pagination.astro";
+import Ref from "../../components/Ref.astro";
+import RepoHeader from "../../components/RepoHeader.astro";
+import StateLabel from "../../components/StateLabel.astro";
+import SubNav from "../../components/SubNav.astro";
+import Time from "../../components/Time.astro";
+import UnderlineNav from "../../components/UnderlineNav.astro";
+import Who from "../../components/Who.astro";
+import Layout from "../../layouts/Layout.astro";
+import type { Commit, GitEvent, LogEntry, RepoDetail } from "../../lib/api";
+import { commitPath, repoPath } from "../../lib/format";
+
+const now = Date.now();
+const H = 3600_000;
+const oid = (c: string) => c.repeat(40).slice(0, 40);
+const ZERO = oid("0");
+const repo = "atlas";
+const detail: RepoDetail = { name: repo, url: "http://example.invalid/atlas.git", role: "admin", defaultBranch: "refs/heads/main", createdAt: now - 96 * H, protected: ["refs/heads/main"], grants: [] };
+const log: LogEntry[] = [
+  { seq: 4, agent: "rhea", kind: "human", ref: "refs/heads/main", old: oid("1a2b"), new: oid("3c4d"), at: now - 2 * H, reason: "merge" },
+  { seq: 3, agent: "migration-planner-for-legacy-billing-v2", kind: "agent", ref: "refs/heads/agents/migration/billing-regions", old: ZERO, new: oid("5e6f"), at: now - 7 * H, reason: "push" },
+  { seq: 2, agent: "builder-7", kind: "agent", ref: "refs/reviews/4", old: ZERO, new: oid("7a8b"), at: now - 30 * H, reason: "review" },
+  { seq: 1, agent: "planner", kind: "agent", ref: "refs/heads/agents/planner/old-idea", old: oid("9c0d"), new: ZERO, at: now - 90 * H, reason: "push" },
+];
+const commits: Commit[] = [
+  { oid: oid("3c4d"), parents: [oid("1a2b")], author: { name: "builder-7", email: "builder-7@agents.invalid", at: now - 26 * H }, committer: { name: "builder-7", email: "builder-7@agents.invalid", at: now - 26 * H }, message: "Route every legacy billing region lookup through the atlas forward geocoder instead of the billing service's private gazetteer copy", pushedBy: { agent: "builder-7", at: now - 3 * H } },
+  { oid: oid("1a2b"), parents: [], author: { name: "Builder Bot", email: "builder@agents.example", at: now - 50 * H }, committer: { name: "Builder Bot", email: "builder@agents.example", at: now - 50 * H }, message: "Initial commit", pushedBy: { agent: "planner", at: now - 49 * H } },
+  { oid: oid("0f0e"), parents: [], author: { name: "planner", email: "planner@agents.invalid", at: now - 51 * H }, committer: { name: "planner", email: "planner@agents.invalid", at: now - 51 * H }, message: "Scaffold", pushedBy: null },
+];
+const base = { cursor: "", repo };
+const events: GitEvent[] = [
+  { ...base, id: 1, at: now - 5 * 60_000, agent: "migration-planner-for-legacy-billing-v2", kind: "agent", type: "ref.updated", ref: "refs/heads/agents/migration/billing-regions", old: oid("5e6f"), new: oid("6f70"), reason: "push" },
+  { ...base, id: 2, at: now - H, agent: "builder-7", kind: "agent", type: "review.opened", review: 4, title: "Implement reverse geocoding", target: "refs/heads/main", head: oid("7a8b") },
+  { ...base, id: 3, at: now - 2 * H, agent: "rhea", kind: "human", type: "review.verdict", review: 4, verdict: "approve", body: "Thanks: the fixture with ocean coordinates covers it." },
+  { ...base, id: 4, at: now - 2 * H, agent: "rhea", kind: "human", type: "review.merged", review: 4, mergedOid: oid("3c4d"), method: "merge", target: "refs/heads/main" },
+];
+const states = ["open", "approved", "rejected", "merged", "closed", "draft", "clean", "fast-forward", "conflict", "unknown", "pending", "success", "failure"];
+const swatches: { group: string; names: string[] }[] = [
+  { group: "Surfaces", names: ["bg-canvas", "bg-subtle", "bg-inset", "bg-overlay", "bg-header", "bg-hover", "bg-selected", "bg-neutral"] },
+  { group: "Text and borders", names: ["fg-default", "fg-muted", "border-default", "border-muted", "border-control", "border-current", "focus-color"] },
+  { group: "Roles", names: ["fg-accent", "fg-success", "fg-danger", "fg-done", "fg-attention", "bg-accent-emphasis", "bg-success-emphasis", "bg-danger-emphasis", "bg-done-emphasis"] },
+  { group: "Tints", names: ["bg-accent-subtle", "bg-success-subtle", "bg-danger-subtle", "bg-done-subtle", "bg-attention-subtle", "diff-add-bg", "diff-del-bg", "diff-hunk-bg"] },
+  { group: "Identity", names: ["mark-agent", "mark-human", "mark-org"] },
+];
+const typeScale = [["text-2xl", "32px", "Blankslate, sign-in"], ["text-xl", "24px", "h1"], ["text-lg", "20px", "h2, repository name"], ["text-md", "16px", "h3"], ["text-sm", "14px", "body, tables, controls"], ["text-xs", "12px", "meta, labels, counters"]];
+const spaces = [1, 2, 3, 4, 5, 6, 7, 8];
+const sections = ["Tokens", "Icons", "Identity", "Buttons", "Labels", "Counters", "Navigation", "Page header", "Flash", "Blankslate", "Box", "Data tables", "Feed", "Menus", "Confirm", "Inline values", "Repository header"];
+const slug = (s: string) => s.toLowerCase().replace(/[^a-z]+/g, "-");
+const iconNames = Object.keys(ICONS) as IconName[];
+---
+<Layout title="Component library">
+  <PageHeader title="Component library" description="Every component in apps/web/src/components, live, in every state. Conventions and props: docs/UI.md. Toggle your system theme to see dark." />
+  <nav aria-label="Library sections" class="ui-toc">
+    <ul>{sections.map((s) => <li><a href={`#${slug(s)}`}>{s}</a></li>)}</ul>
+  </nav>
+
+  <div class="stack-lg ui">
+    <section id="tokens" aria-labelledby="tokens-h" class="stack">
+      <h2 id="tokens-h">Tokens</h2>
+      <p class="muted">styles/tokens.css. Colours are light-dark() pairs; use the role, never a hex value.</p>
+      {swatches.map((g) => (
+        <div class="stack-sm">
+          <h3>{g.group}</h3>
+          <ul class="swatches">
+            {g.names.map((n) => <li><span class="swatch" style={`background:var(--${n})`}></span><code>--{n}</code></li>)}
+          </ul>
+        </div>
+      ))}
+      <h3>Type scale</h3>
+      <ul class="box box-rows">
+        {typeScale.map(([n, px, use]) => <li class="box-row"><span class="box-row-main" style={`font-size:var(--${n});line-height:var(--lh-tight)`}>Agents and people, side by side</span><span class="box-row-side"><code>--{n}</code> {px} · {use}</span></li>)}
+      </ul>
+      <h3>Space</h3>
+      <ul class="spaces">
+        {spaces.map((n) => <li><span class="space" style={`width:var(--space-${n})`}></span><code>--space-{n}</code></li>)}
+      </ul>
+      <h3>Radius and elevation</h3>
+      <div class="row">
+        {["sm", "md", "lg", "full"].map((r) => <span class="radius" style={`border-radius:var(--radius-${r})`}><code>--radius-{r}</code></span>)}
+        <span class="radius overlay"><code>--shadow-overlay</code></span>
+      </div>
+    </section>
+
+    <section id="icons" aria-labelledby="icons-h" class="stack">
+      <h2 id="icons-h">Icons</h2>
+      <p class="muted">Icon.astro: Octicons 19.43.0 (MIT), 16px, currentColor, decorative unless given a label.</p>
+      <ul class="icons">{iconNames.map((n) => <li><Icon name={n} /><code>{n}</code></li>)}</ul>
+    </section>
+
+    <section id="identity" aria-labelledby="identity-h" class="stack">
+      <h2 id="identity-h">Identity</h2>
+      <p class="muted">IdentityMark: square for agents, round for people, softer square for organizations. Who: the mark and the linked name.</p>
+      {(["agent", "human", "Organization"] as const).map((k) => (
+        <div class="row">{([16, 20, 24, 32, 48, 64] as const).map((s) => <IdentityMark name={k === "agent" ? "builder-7" : k === "human" ? "rhea" : "acceptance"} kind={k} size={s} />)}<span class="muted">{k === "human" ? "person" : k === "agent" ? "agent" : "organization"}</span></div>
+      ))}
+      <div class="row">
+        <Who name="builder-7" kind="agent" />
+        <Who name="rhea" kind="human" showKind />
+        <Who name="acceptance" kind="Organization" link={false} />
+        <span class="narrow-who"><Who name="migration-planner-for-legacy-billing-v2" kind="agent" /></span>
+      </div>
+    </section>
+
+    <section id="buttons" aria-labelledby="buttons-h" class="stack">
+      <h2 id="buttons-h">Buttons</h2>
+      {(["default", "primary", "danger", "outline-danger", "invisible", "link"] as const).map((v) => (
+        <div class="row">
+          {(["sm", "md", "lg"] as const).map((s) => <Button variant={v} size={s}>{v === "default" ? "Comment" : v === "primary" ? "Merge" : v === "danger" ? "Yes, revoke access" : v === "outline-danger" ? "Reject" : v === "invisible" ? "Edit" : "Sign out"}</Button>)}
+          <Button variant={v} icon="git-merge">With icon</Button>
+          <Button variant={v} disabled>Disabled</Button>
+          <code class="muted">variant="{v}"</code>
+        </div>
+      ))}
+      <div class="row"><Button href="#buttons" icon="link-external">A link styled as a button</Button></div>
+    </section>
+
+    <section id="labels" aria-labelledby="labels-h" class="stack">
+      <h2 id="labels-h">Labels</h2>
+      <p class="muted">Label: a fact (neutral unless it carries a status). StateLabel: a state, always icon + word.</p>
+      <div class="row">{(["default", "accent", "success", "danger", "done", "attention"] as const).map((v) => <Label variant={v}>{v}</Label>)}</div>
+      <div class="row">{(["default", "accent", "success", "danger", "done", "attention"] as const).map((v) => <Label variant={v} size="sm">{v} sm</Label>)}</div>
+      <div class="row">{states.map((s) => <StateLabel state={s} />)}</div>
+      <div class="row">{states.map((s) => <StateLabel state={s} size="sm" />)}</div>
+    </section>
+
+    <section id="counters" aria-labelledby="counters-h" class="stack">
+      <h2 id="counters-h">Counters</h2>
+      <div class="row"><span>Open<Counter n={3} srLabel="open" /></span><span>Many<Counter n={1250} /></span><span>Unread<Counter n={7} variant="primary" srLabel="unread" /></span></div>
+    </section>
+
+    <section id="navigation" aria-labelledby="navigation-h" class="stack">
+      <h2 id="navigation-h">Navigation</h2>
+      <h3>UnderlineNav</h3>
+      <UnderlineNav label="Example tabs" items={[{ label: "Code", href: "#navigation", icon: "code", current: true }, { label: "Issues", href: "#navigation", icon: "issue-opened", count: 12, countLabel: "open" }, { label: "Pull requests", href: "#navigation", icon: "git-pull-request", count: 3, countLabel: "open" }, { label: "Actions", href: "#navigation", icon: "play" }, { label: "Settings", href: "#navigation", icon: "gear" }]} />
+      <h3>SubNav</h3>
+      <SubNav label="Example views" items={[{ label: "Overview", href: "#navigation", icon: "home", current: true }, { label: "Files", href: "#navigation", icon: "file-directory-fill" }, { label: "Commits", href: "#navigation", icon: "git-commit" }, { label: "Ref log", href: "#navigation", icon: "history" }]} />
+      <SubNav label="Example filter" items={[{ label: "Open", href: "#navigation", count: 4 }, { label: "Approved", href: "#navigation", count: 1, current: true }, { label: "Merged", href: "#navigation", count: 28 }, { label: "Rejected", href: "#navigation", count: 0 }, { label: "All", href: "#navigation" }]} />
+      <h3>Breadcrumbs</h3>
+      <Breadcrumbs items={[{ label: "Agents", href: "#navigation" }, { label: "builder-7", href: "#navigation" }, { label: "Tokens" }]} />
+      <h3>Pagination</h3>
+      <Pagination label="Example pages" newest="#navigation" newer="#navigation" older="#navigation" />
+    </section>
+
+    <section id="page-header" aria-labelledby="page-header-h" class="stack">
+      <h2 id="page-header-h">Page header</h2>
+      <p class="muted">The page's one h1 (shown here as a figure; the real one is at the top of this page): title + status, actions, one line of context.</p>
+      <div class="box box-body" role="figure" aria-label="Page header example">
+        <div class="page-header">
+          <div class="page-header-title"><p class="h1-like">Implement reverse geocoding</p><StateLabel state="open" /></div>
+          <div class="page-header-actions"><Button>Edit</Button><Button variant="primary">Merge</Button></div>
+          <p class="page-header-desc"><Who name="builder-7" kind="agent" /> wants to move <Ref name="refs/heads/main" /> to <Oid oid={oid("7a8b")} /></p>
+        </div>
+      </div>
+    </section>
+
+    <section id="flash" aria-labelledby="flash-h" class="stack">
+      <h2 id="flash-h">Flash</h2>
+      <Flash title="Heads up.">Reviews opened by agents show up in Needs you.</Flash>
+      <Flash variant="success" title="Done.">Merged into <Ref name="main" /> as <Oid oid={oid("3c4d")} />.</Flash>
+      <Flash variant="attention" title="Copy this token now.">It won't be shown again.<Button slot="actions" size="sm">Dismiss</Button></Flash>
+      <Flash variant="danger" title="Not done.">The target branch moved while merging. Try again.</Flash>
+    </section>
+
+    <section id="blankslate" aria-labelledby="blankslate-h" class="stack">
+      <h2 id="blankslate-h">Blankslate</h2>
+      <Blankslate icon="git-pull-request" title="No open reviews">Agents open one with <code>git push origin HEAD:refs/for/main</code>.<Button slot="action" variant="primary">Read how</Button></Blankslate>
+      <Blankslate title="Nothing new since you last looked" />
+    </section>
+
+    <section id="box" aria-labelledby="box-h" class="stack">
+      <h2 id="box-h">Box</h2>
+      <Box title="About" level={3} id="ui-box">
+        <dl class="facts"><dt>Default</dt><dd><Ref name="refs/heads/main" /></dd><dt>Protected</dt><dd><Ref name="refs/heads/main" /></dd></dl>
+        <Button slot="actions" size="sm" variant="invisible">Edit</Button>
+      </Box>
+      <Box flush>
+        <ul class="box-rows">
+          <li class="box-row"><Icon name="git-pull-request" /><div class="box-row-main"><a href="#box">Implement reverse geocoding</a><div class="box-row-meta">#4 by builder-7 into main</div></div><div class="box-row-side"><StateLabel state="approved" size="sm" /></div></li>
+          <li class="box-row"><Icon name="git-pull-request" /><div class="box-row-main"><a href="#box">Rewrite README intro</a><div class="box-row-meta">#3 by planner into main</div></div><div class="box-row-side"><StateLabel state="conflict" label="conflicts" size="sm" /></div></li>
+        </ul>
+      </Box>
+    </section>
+
+    <section id="data-tables" aria-labelledby="data-tables-h" class="stack">
+      <h2 id="data-tables-h">Data tables</h2>
+      <p class="muted">DataTable, and the tables built on it. On phones every row becomes a card.</p>
+      <DataTable caption="A plain DataTable">
+        <thead><tr><th scope="col">Name</th><th scope="col">Role</th><th scope="col" class="num">Pushes</th></tr></thead>
+        <tbody>
+          <tr><th scope="row"><Who name="builder-7" kind="agent" /></th><td><Label size="sm">writer</Label></td><td class="num">1,204</td></tr>
+          <tr><th scope="row"><Who name="rhea" kind="human" /></th><td><Label size="sm">admin</Label></td><td class="num">17</td></tr>
+        </tbody>
+      </DataTable>
+      <LogTable repo={repo} entries={log} caption="LogTable: created, updated and deleted refs; push, review and merge" />
+      <CommitTable repo={repo} commits={commits} caption="CommitTable: same pusher and author, a claimed author, and a commit within a push" />
+    </section>
+
+    <section id="feed" aria-labelledby="feed-h" class="stack">
+      <h2 id="feed-h">Feed</h2>
+      <ol class="list">{events.map((e) => <EventItem e={e} />)}</ol>
+      <p class="muted">On an identity's own page (<code>showWho={"{false}"}</code>):</p>
+      <ol class="list">{events.slice(2).map((e) => <EventItem e={e} showWho={false} />)}</ol>
+    </section>
+
+    <section id="menus" aria-labelledby="menus-h" class="stack">
+      <h2 id="menus-h">Menus</h2>
+      <p class="muted">Native &lt;details&gt;: Enter or Space opens, Tab moves through, Escape closes. Shown open.</p>
+      <div class="row menus-demo">
+        <Menu label="Sort" caret open>
+          <ul class="menu-list"><li><a href="#menus" aria-current="page"><Icon name="check" />Recently updated</a></li><li><a href="#menus"><Icon name="clock" />Longest waiting</a></li></ul>
+        </Menu>
+        <Menu label="More actions" icon="kebab-horizontal" open>
+          <div class="menu-head"><IdentityMark name="rhea" kind="human" size={32} /><div><span class="menu-title">rhea</span><span class="menu-sub">person</span></div></div>
+          <ul class="menu-list"><li><a href="#menus"><Icon name="person" />Your profile</a></li></ul>
+          <div class="menu-foot"><button type="button" class="menu-item"><Icon name="sign-out" />Sign out</button></div>
+        </Menu>
+      </div>
+    </section>
+
+    <section id="confirm" aria-labelledby="confirm-h" class="stack">
+      <h2 id="confirm-h">Confirm</h2>
+      <p class="muted">The dialog-less confirmation: a link to <code>?confirm=revoke</code> renders this in place.</p>
+      <Confirm id="ui-confirm" title="Revoke builder-7's access?" action="#confirm" value="revoke" confirm="Yes, revoke access" cancel="#confirm" focus={false}>Its token stops working at once, for git and the API. Its history stays.</Confirm>
+      <Confirm id="ui-confirm-2" title="Rotate the token?" action="#confirm" value="rotate" confirm="Yes, rotate the token" cancel="#confirm" neutral focus={false}>The old token stops working; the new one is shown once.</Confirm>
+    </section>
+
+    <section id="inline-values" aria-labelledby="inline-values-h" class="stack">
+      <h2 id="inline-values-h">Inline values</h2>
+      <dl class="facts">
+        <dt>Time</dt><dd><Time at={now - 30_000} />, <Time at={now - 3 * H} />, <Time at={now - 50 * H} /></dd>
+        <dt>Oid</dt><dd><Oid oid={oid("3c4d")} href={commitPath(repo, oid("3c4d"))} />, <Oid oid={oid("9e9e")} />, <Oid oid={null} /></dd>
+        <dt>Ref</dt><dd><Ref name="refs/heads/main" />, <Ref name="refs/tags/v1.2.0" />, <Ref name="refs/reviews/4" />, <Ref name="refs/heads/agents/migration/billing-regions-and-currency-rounding" /></dd>
+        <dt>Kind</dt><dd><span class="kind">agent</span> <span class="kind">human</span></dd>
+        <dt>Diff stat</dt><dd><span class="adds">+12</span> <span class="dels">−3</span></dd>
+      </dl>
+    </section>
+
+    <section id="repository-header" aria-labelledby="repository-header-h" class="stack">
+      <h2 id="repository-header-h">Repository header</h2>
+      <p class="muted">RepoHeader, as Layout renders it for <code>repo=&#123;&#123; name, tab &#125;&#125;</code>, with tabs from the registry in lib/nav.ts. Its link goes to <a href={repoPath(repo)}>/r/atlas</a>.</p>
+      <div class="box repo-demo"><RepoHeader name={repo} tab="pulls" detail={detail} openPulls={3} /></div>
+    </section>
+  </div>
+</Layout>
+<style>
+  .ui-toc ul { list-style: none; margin: 0 0 var(--space-5); padding: 0; display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); }
+  .ui-toc a { display: inline-flex; min-height: 24px; align-items: center; }
+  .ui > section { padding-top: var(--space-5); border-top: 1px solid var(--border-default); }
+  .ui h3 { font-size: var(--text-sm); color: var(--fg-muted); }
+  .swatches { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr)); gap: var(--space-2) var(--space-4); }
+  .swatches li { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
+  .swatch { width: 2rem; height: 2rem; border-radius: var(--radius-md); border: 1px solid var(--border-default); flex-shrink: 0; }
+  .spaces { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-1); }
+  .spaces li { display: flex; align-items: center; gap: var(--space-3); }
+  .space { display: inline-block; height: 0.75rem; background: var(--fg-accent); border-radius: 2px; }
+  .radius { display: inline-flex; align-items: center; justify-content: center; width: 9rem; height: 4rem; border: 1px solid var(--border-control); background: var(--bg-subtle); }
+  .radius.overlay { border-radius: var(--radius-lg); box-shadow: var(--shadow-overlay); background: var(--bg-overlay); border-color: var(--border-default); }
+  .icons { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr)); gap: var(--space-2) var(--space-4); }
+  .icons li { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
+  .icons code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .narrow-who { display: inline-flex; max-width: 12rem; min-width: 0; }
+  .h1-like { font-size: var(--text-xl); font-weight: var(--fw-semibold); line-height: var(--lh-tight); }
+  .menus-demo { align-items: flex-start; min-height: 15rem; gap: var(--space-8) 12rem; }
+  .repo-demo { overflow: hidden; }
+</style>

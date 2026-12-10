@@ -2,7 +2,7 @@
 // GET /api/events?after=<cursor>&wait=25 (same origin, session cookie) and prepends what's new.
 import { useEffect, useRef, useState } from "react";
 import type { EventPage, GitEvent } from "../lib/api";
-import { describeUpdate, hue, refName, relative, reviewPath, repoPath, commitPath, short, absolute, agentPath } from "../lib/format";
+import { describeUpdate, hue, middleRef, refName, relative, reviewPath, repoPath, commitPath, short, absolute, agentPath } from "../lib/format";
 
 interface Props { initial: GitEvent[]; cursor: string; repo?: string; agent?: string }
 
@@ -23,7 +23,7 @@ function Item({ e, fresh }: { e: GitEvent; fresh: boolean }) {
   switch (e.type) {
     case "ref.updated": {
       const how = describeUpdate(e.old, e.new);
-      what = <>{how} <span className="ref" title={e.ref}>{refName(e.ref)}</span>{repo}{e.reason !== "push" && <> <span className="badge plain merge">by {e.reason}</span></>}</>;
+      what = <>{how} <span className="ref" title={e.ref}>{middleRef(refName(e.ref))}</span>{repo}{e.reason !== "push" && <> <span className="label label-sm label-default">by {e.reason}</span></>}</>;
       detail = <span className="mono"><span title={e.old}>{short(e.old) || "none"}</span> → {how === "deleted" ? <span>none</span> : <a href={commitPath(e.repo, e.new)} title={e.new}>{short(e.new)}</a>}</span>;
       break;
     }
@@ -42,7 +42,7 @@ function Item({ e, fresh }: { e: GitEvent; fresh: boolean }) {
       detail = e.body || null;
       break;
     case "review.merged":
-      what = <>merged {rv} into <span className="ref" title={e.target}>{refName(e.target)}</span>{repo}</>;
+      what = <>merged {rv} into <span className="ref" title={e.target}>{middleRef(refName(e.target))}</span>{repo}</>;
       detail = <>{e.method} → <a className="mono" href={commitPath(e.repo, e.mergedOid)}>{short(e.mergedOid)}</a></>;
       break;
     default:
@@ -84,7 +84,7 @@ function Run({ run, fresh }: { run: RefUpdate[]; fresh: boolean }) {
   return (
     <li className={fresh ? "event fresh" : "event"}>
       <div className="what">
-        <Who name={newest.agent} kind={newest.kind} /> updated <span className="ref" title={newest.ref}>{refName(newest.ref)}</span> {run.length} times in <a href={repoPath(newest.repo)}>{newest.repo}</a>
+        <Who name={newest.agent} kind={newest.kind} /> updated <span className="ref" title={newest.ref}>{middleRef(refName(newest.ref))}</span> {run.length} times in <a href={repoPath(newest.repo)}>{newest.repo}</a>
         {newest.reason !== "push" && <> <span className="badge plain merge">by {newest.reason}</span></>}
       </div>
       <div className="when">{when(newest.at)}</div>
