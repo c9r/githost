@@ -6,6 +6,7 @@ import { repoStub } from "../src/env";
 import type { Env } from "../src/env";
 import type { QueueBody, RepoEvent } from "../src/events/emit";
 import { fitting, ROUTES, router } from "../src/events/queue";
+import { notifyConsumer } from "../src/events/notify";
 import { backoff, DEFAULT_BACKOFF, deliveryConsumer, sign } from "../src/hooks/deliver";
 import type { DeliveryMessage } from "../src/hooks/store";
 
@@ -75,6 +76,25 @@ describe("webhook signatures", () => {
 });
 
 describe("queues", () => {
+  it("notify skips the actor unless a participant is marked self (ci_activity)", async () => {
+    const out: { login: string; reason: string }[] = [];
+    const e = {
+      INDEX: { idFromName: () => "i", get: () => ({ readersOf: async (xs: { repo: string; logins: string[] }[]) => Object.fromEntries(xs.map((x) => [x.repo, x.logins])) }) },
+      NOTIFY_DELIVER: { sendBatch: async (xs: { body: { login: string; reason: string } }[]) => void out.push(...xs.map((x) => x.body)) },
+    } as unknown as Env;
+    const ev = (self: boolean) =>
+      ({
+        seq: 1, id: `n:${self}`, repo: { id: 1, full_name: "acceptance/n", visibility: "private" }, type: "workflow_run", action: "completed",
+        actor: { id: 0, login: "trig", type: "Bot" }, at: new Date().toISOString(), payload: {},
+        notify: { subject: { type: "CheckSuite", title: "ci #1 failed on main", url: "/x" }, participants: [{ login: "trig", reason: "ci_activity", self }, { login: "other", reason: "author" }] },
+      }) as unknown as QueueBody;
+    await notifyConsumer(fakeBatch("githost-notify", [fakeMessage(ev(false), 1)]) as unknown as MessageBatch<QueueBody>, e);
+    expect(out.map((d) => d.login)).toEqual(["other"]);
+    out.length = 0;
+    await notifyConsumer(fakeBatch("githost-notify", [fakeMessage(ev(true), 1)]) as unknown as MessageBatch<QueueBody>, e);
+    expect(out.map((d) => [d.login, d.reason])).toEqual([["trig", "ci_activity"], ["other", "author"]]);
+  });
+
   it("org events (repo null) go to the index only", async () => {
     const sent: Record<string, unknown[]> = {};
     const q = (name: string) => ({ sendBatch: async (xs: { body: unknown }[]) => void (sent[name] = [...(sent[name] ?? []), ...xs.map((x) => x.body)]) });
