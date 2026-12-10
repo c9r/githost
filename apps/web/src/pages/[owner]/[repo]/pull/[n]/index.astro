@@ -1,0 +1,172 @@
+---
+// A pull request's conversation: the description, then comments, reviews (with their line
+// threads), and events in time order; the merge box and the review form; the sidebar (reviewers,
+// assignees, labels, milestone). Forms post back here, including the "Needs you" page's quick
+// actions (approve, reject, merge, comment with `return`).
+import Button from "../../../../../components/Button.astro";
+import IdentityMark from "../../../../../components/IdentityMark.astro";
+import StateLabel from "../../../../../components/StateLabel.astro";
+import Who from "../../../../../components/Who.astro";
+import Comment from "../../../../../components/collab/Comment.astro";
+import Composer from "../../../../../components/collab/Composer.astro";
+import EventRow from "../../../../../components/collab/EventRow.astro";
+import MergeBox from "../../../../../components/collab/MergeBox.astro";
+import ChecksSummary from "../../../../../components/ChecksSummary.astro";
+import PullHeader from "../../../../../components/collab/PullHeader.astro";
+import ReviewForm from "../../../../../components/collab/ReviewForm.astro";
+import ReviewThread from "../../../../../components/collab/ReviewThread.astro";
+import Sidebar from "../../../../../components/collab/Sidebar.astro";
+import Layout from "../../../../../layouts/Layout.astro";
+import { abilities, kindOf, ms, type PullReview } from "../../../../../lib/collab";
+import { after, failure, issueAction, mergeFailure, pullAction } from "../../../../../lib/collab-forms";
+import { pullPath, short, repoParam } from "../../../../../lib/format";
+import { flash, load } from "../../../../../lib/page";
+import { threads } from "../../../../../lib/threads";
+
+const name = repoParam(Astro.params);
+const n = Astro.params.n!;
+const { api, me } = Astro.locals;
+const here = pullPath(name, n);
+
+if (Astro.request.method === "POST") {
+  const form = await Astro.request.formData();
+  // Forms elsewhere (the "Needs you" page) act here and come back to where they were.
+  const ret = String(form.get("return") ?? "");
+  const back = ret.startsWith("/") && !ret.startsWith("//") ? ret : here;
+  const label = `“${String(form.get("title") ?? `pull request #${n}`)}”`;
+  const named = (s: string) => (back === here ? s : s.startsWith("Merged ") ? s.replace(/^Merged /, `Merged ${label} `) : `${label}: ${s}`);
+  const action = String(form.get("action") ?? "");
+  try {
+    const r = (await pullAction(api, name, n, form)) ?? (await issueAction(api, name, n, form, "pull request"));
+    if (!r) return Astro.redirect(after(back, { failed: named("Unknown action.") }), 303);
+    return Astro.redirect(after(back, { ...r, done: named(r.done), anchor: back === here ? r.anchor : undefined }), 303);
+  } catch (e) {
+    return Astro.redirect(after(back, { failed: named(action === "merge" ? mergeFailure(e) : failure(e)) }), 303);
+  }
+}
+
+const data = await load(Astro, () =>
+  Promise.all([
+    api.repo(name),
+    api.pull(name, n),
+    api.issue(name, n),
+    api.issueComments(name, n),
+    api.issueEvents(name, n),
+    api.pullReviews(name, n),
+    api.reviewComments(name, n),
+    api.labels(name),
+    api.milestones(name, "open"),
+    api.assignees(name),
+  ]),
+);
+if (data instanceof Response) return data;
+const [repo, pull, issue, comments, events, reviews, reviewComments, labels, milestones, people] = data;
+const can = abilities(me, repo, pull, reviews.items);
+const note = flash(Astro.url);
+const head = pull.head.sha;
+// The head's checks (two calls; none shown if they fail).
+const [checks, status] = await Promise.all([api.ci.checkRuns(name, head).catch(() => null), api.ci.status(name, head).catch(() => null)]);
+const ts = threads(reviewComments.items, head);
+const byReview = new Map<number, typeof ts>();
+for (const t of ts) {
+  const rid = t.root.pull_request_review_id;
+  if (rid !== null && rid !== undefined) byReview.set(rid, [...(byReview.get(rid) ?? []), t]);
+}
+const reviewIds = new Set(reviews.items.map((r) => r.id));
+const loose = ts.filter((t) => t.root.pull_request_review_id === null || t.root.pull_request_review_id === undefined || !reviewIds.has(t.root.pull_request_review_id));
+
+// Each reviewer's latest verdict that still counts (comments don't; dismissed ones don't).
+const latest = new Map<string, PullReview>();
+for (const r of [...reviews.items].sort((a, b) => ms(a.submitted_at) - ms(b.submitted_at)))
+  if (r.state === "APPROVED" || r.state === "CHANGES_REQUESTED") latest.set(r.user.login, r);
+  else if (r.state === "DISMISSED" && latest.get(r.user.login)?.id === r.id) latest.delete(r.user.login);
+const counting = [...latest.values()].filter((r) => r.state === "CHANGES_REQUESTED" || r.commit_id === head);
+const protectedBase = (repo.protected ?? []).some((p) => p === pull.base.ref || p === `refs/heads/${pull.base.ref}`);
+
+type Item =
+  | { k: "c"; at: number; c: (typeof comments.items)[number] }
+  | { k: "e"; at: number; e: (typeof events.items)[number] }
+  | { k: "r"; at: number; r: PullReview }
+  | { k: "t"; at: number; t: (typeof ts)[number] };
+const timeline: Item[] = [
+  ...comments.items.map((c) => ({ k: "c" as const, at: ms(c.created_at), c })),
+  // A merge is recorded as `merged` then `closed`; the merge alone tells it.
+  ...events.items.filter((e, i, all) => !["opened", "submitted", "created"].includes(e.event) && !(e.event === "closed" && all[i - 1]?.event === "merged")).map((e) => ({ k: "e" as const, at: ms(e.created_at), e })),
+  ...reviews.items.filter((r) => r.state !== "COMMENTED" || r.body || byReview.has(r.id)).map((r) => ({ k: "r" as const, at: ms(r.submitted_at), r })),
+  ...loose.map((t) => ({ k: "t" as const, at: ms(t.root.created_at), t })),
+].sort((a, b) => a.at - b.at);
+const verb = (r: PullReview) =>
+  r.state === "APPROVED" ? "approved these changes" : r.state === "CHANGES_REQUESTED" ? "requested changes" : r.state === "DISMISSED" ? "reviewed (dismissed)" : "reviewed";
+const editing = Astro.url.searchParams.get("edit") === "1" && can.can_edit.ok;
+const requested = pull.requested_reviewers.filter((u) => !latest.has(u.login));
+// Reviewers who only commented (no verdict that still counts), listed once each, as GitHub does.
+const commenters = [...new Map(reviews.items.filter((r) => r.state === "COMMENTED" && r.user.login !== pull.user.login && !latest.has(r.user.login)).map((r) => [r.user.login, r.user])).values()].filter((u) => !requested.some((q) => q.login === u.login));
+---
+<Layout title={`${pull.title} · Pull request #${pull.number} · ${name}`} repo={{ name, tab: "pulls", detail: repo }}>
+  <div class="stack-lg">
+    {editing ? (
+      <form method="post" class="stack" action={here}>
+        <input type="hidden" name="action" value="edit" />
+        <div class="field"><label for="edit-title">Title</label><input id="edit-title" name="title" type="text" required value={pull.title} maxlength="1024" /></div>
+        <div class="field"><label for="edit-body">Description</label><textarea id="edit-body" name="body" rows="8">{pull.body ?? ""}</textarea></div>
+        <div class="btn-group"><Button type="submit" variant="primary">Save</Button><Button href={here}>Cancel</Button></div>
+      </form>
+    ) : <PullHeader repo={name} pull={pull} tab="conversation" note={note} editHref={can.can_edit.ok ? `${here}?edit=1` : undefined} />}
+    <Sidebar place="top" repo={name} issue={pull} labels={labels.items} milestones={milestones.items} assignees={people.items} can={can.can_label} pull />
+
+    <div class="cols">
+      <div class="stack-lg main-col">
+        <section aria-labelledby="conv-h" class="stack" id="comments">
+          <h2 id="conv-h" class="sr-only">Conversation</h2>
+          <Comment id="issue-body" user={pull.user} at={pull.created_at} verb="opened this" body={pull.body} reactions={issue.reactions} target={`issue:${pull.number}`} canReact={can.can_comment.ok} isAuthor />
+          <ol class="tl">
+            {timeline.map((it) =>
+              it.k === "c" ? (
+                <li><Comment id={`issuecomment-${it.c.id}`} user={it.c.user} at={it.c.created_at} body={it.c.body} reactions={it.c.reactions} target={`comment:${it.c.id}`} canReact={can.can_comment.ok} isAuthor={it.c.user.login === pull.user.login} /></li>
+              ) : it.k === "r" ? (
+                <li>
+                  <Comment id={`pullrequestreview-${it.r.id}`} user={it.r.user} at={it.r.submitted_at} verb={`${verb(it.r)}${it.r.commit_id ? ` at ${short(it.r.commit_id)}` : ""}`} body={it.r.body} empty="No summary." variant={it.r.state === "APPROVED" ? "success" : it.r.state === "CHANGES_REQUESTED" ? "danger" : "default"}>
+                    {(byReview.get(it.r.id) ?? []).map((t) => <ReviewThread thread={t} canReply={can.can_comment} canApply={can.can_apply_suggestion} context head={head} author={pull.user.login} />)}
+                  </Comment>
+                </li>
+              ) : it.k === "t" ? (
+                <li class="loose"><p class="small muted"><Who name={it.t.root.user.login} kind={kindOf(it.t.root.user)} size={16} showKind /> commented on a line</p><ReviewThread thread={it.t} canReply={can.can_comment} canApply={can.can_apply_suggestion} context head={head} author={pull.user.login} /></li>
+              ) : <EventRow repo={name} e={it.e} milestones={new Map(milestones.items.map((m) => [m.number, m.title]))} pull />,
+            )}
+          </ol>
+        </section>
+        <ChecksSummary repo={name} checks={checks?.check_runs ?? []} statuses={status?.statuses ?? []} />
+        <MergeBox repo={name} pull={pull} reviews={counting} can={can.can_merge} protectedBase={protectedBase} canComment={can.can_comment.ok} checks={checks?.check_runs ?? []} statuses={status?.statuses ?? []} />
+        <ReviewForm pull={pull} can={can} />
+        <Composer noun="pull request" state={pull.state} merged={pull.merged} can={can} />
+      </div>
+      <Sidebar repo={name} issue={pull} labels={labels.items} milestones={milestones.items} assignees={people.items} can={can.can_label} pull>
+        <section class="side-sec" aria-labelledby="side-reviewers">
+          <h2 id="side-reviewers" class="side-h">Reviewers</h2>
+          {latest.size === 0 && requested.length === 0 && commenters.length === 0 ? <p class="muted small">No reviews yet</p> : (
+            <ul class="side-list">
+              {[...latest.values()].map((r) => (
+                <li class="reviewer"><Who name={r.user.login} kind={kindOf(r.user)} showKind />
+                  {r.state === "APPROVED" ? (r.commit_id === head ? <StateLabel state="approved" size="sm" /> : <StateLabel state="pending" label="approved earlier head" size="sm" />) : <StateLabel state="rejected" label="changes requested" size="sm" />}
+                </li>
+              ))}
+              {commenters.map((u) => <li class="reviewer"><Who name={u.login} kind={kindOf(u)} showKind /><StateLabel kind="review" state="commented" size="sm" /></li>)}
+              {requested.map((u) => <li class="reviewer"><Who name={u.login} kind={kindOf(u)} showKind /><StateLabel state="pending" label="review requested" size="sm" /></li>)}
+            </ul>
+          )}
+        </section>
+      </Sidebar>
+    </div>
+  </div>
+</Layout>
+<style>
+  .tl { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-3); }
+  .main-col { min-width: 0; }
+  .loose { display: flex; flex-direction: column; gap: var(--space-1); }
+  .loose p { margin: 0; }
+  .side-sec { padding-bottom: var(--space-3); border-bottom: 1px solid var(--border-muted); display: flex; flex-direction: column; gap: var(--space-2); }
+  .side-h { font-size: var(--text-xs); font-weight: var(--fw-semibold); color: var(--fg-muted); margin: 0; }
+  .side-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); font-size: var(--text-sm); }
+  .reviewer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--space-1); align-items: center; }
+  .side-sec p { margin: 0; }
+</style>

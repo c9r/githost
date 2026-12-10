@@ -1,0 +1,66 @@
+---
+import PageHeader from "../../../components/PageHeader.astro";
+import Icon from "../../../components/Icon.astro";
+import Oid from "../../../components/Oid.astro";
+import Layout from "../../../layouts/Layout.astro";
+import type { Tree } from "../../../lib/api";
+import { ApiError } from "../../../lib/api";
+import { archivePath, blobPath, bytes, commitPath, commitsPath, refName, treePath, repoParam } from "../../../lib/format";
+import { load } from "../../../lib/page";
+
+const name = repoParam(Astro.params);
+const path = (Astro.url.searchParams.get("path") ?? "").replace(/^\/+|\/+$/g, "");
+const repo = await load(Astro, () => Astro.locals.api.repo(name));
+if (repo instanceof Response) return repo;
+const ref = Astro.url.searchParams.get("ref") ?? repo.defaultBranch ?? "";
+let tree: Tree | null = null;
+if (ref) {
+  try {
+    tree = await Astro.locals.api.tree(name, { ref, path: path || undefined });
+  } catch (e) {
+    if (!(e instanceof ApiError && e.status === 404)) throw e;
+    if (path) return Astro.redirect(blobPath(name, ref, path), 303);
+    return Astro.rewrite("/404");
+  }
+}
+const parts = path ? path.split("/") : [];
+const entries = tree ? [...tree.entries].sort((a, b) => (a.type === b.type ? a.name.localeCompare(b.name) : a.type === "tree" ? -1 : 1)) : [];
+const parent = parts.slice(0, -1).join("/");
+---
+<Layout title={`${path || "Files"} · ${name}`} repo={{ name, tab: "code", code: "files" }}>
+  <PageHeader title="Files">{tree && <Fragment slot="description">at <span class="ref">{refName(ref)}</span> · <Oid oid={tree.commit} href={commitPath(name, tree.commit)} /></Fragment>}</PageHeader>
+  {!tree ? <p class="empty">This repository is empty.</p> : (
+    <div class="stack">
+      <div class="row small treebar">
+        <a href={commitsPath(name, { ref, path: path || null })}>History{path ? " of this directory" : ""}</a>
+        <span class="row" role="group" aria-label="Download this tree"><Icon name="download" /> Download <a href={archivePath(name, ref, "tar.gz")}>tar.gz</a> <a href={archivePath(name, ref, "zip")}>zip</a></span>
+      </div>
+      <nav aria-label="Path" class="pathnav mono">
+        <a href={treePath(name, ref)}>{name}</a>
+        {parts.map((p, i) => <> / {i === parts.length - 1 ? <span aria-current="page">{p}</span> : <a href={treePath(name, ref, parts.slice(0, i + 1).join("/"))}>{p}</a>}</>)}
+      </nav>
+      <div class="table-wrap">
+        <table class="data">
+          <caption class="sr-only">Contents of {path || "the repository root"}</caption>
+          <thead><tr><th scope="col">Name</th><th scope="col">Type</th><th scope="col" class="num">Size</th></tr></thead>
+          <tbody>
+            {path && <tr><td colspan="3"><a href={treePath(name, ref, parent)}>.. <span class="sr-only">(parent directory)</span></a></td></tr>}
+            {entries.map((e) => (
+              <tr>
+                <th scope="row" class="mono">
+                  {e.type === "tree" ? <a href={treePath(name, ref, e.path)}>{e.name}/</a> : e.type === "blob" ? <a href={blobPath(name, ref, e.path)}>{e.name}</a> : <span>{e.name}</span>}
+                </th>
+                <td class="muted">{e.type === "tree" ? "directory" : e.type === "commit" ? "submodule" : e.mode === "120000" ? "symlink" : e.mode === "100755" ? "executable" : "file"}</td>
+                <td class="num muted">{bytes(e.size)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  )}
+</Layout>
+<style>
+  .pathnav { font-size: 0.95rem; }
+  .treebar { justify-content: space-between; flex-wrap: wrap; }
+</style>

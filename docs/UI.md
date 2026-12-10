@@ -40,7 +40,7 @@ Then, in the page:
    client state.
 
 **Where feature pages go:** `apps/web/src/pages/<area>/`, e.g. `pages/notifications/`,
-`pages/settings/`, `pages/search/`. Repository pages go under `pages/r/[repo]/<area>/` today (see
+`pages/settings/`, `pages/search/`. Repository pages go under `pages/[owner]/[repo]/<area>/` (see
 URLs for the move to `/<owner>/<repo>`). Page-only styles go in the page's `<style>` and use tokens;
 anything a second page needs becomes a component.
 
@@ -72,7 +72,7 @@ Pass `repo` to Layout:
 { key: "issues", label: "Issues", icon: "issue-opened", href: repoIssuesPath, count: (c) => c.openIssues, enabled: false },
 ```
 
-1. Build the page (`pages/r/[repo]/issues/…`), rendering `<Layout repo={{ name, tab: "issues" }}>`.
+1. Build the page (`pages/[owner]/[repo]/issues/…`), rendering `<Layout repo={{ name, tab: "issues" }}>`.
 2. In the same landing, set `enabled: true` (or a function of `{ name, role, openPulls, openIssues }`).
    A tab whose page doesn't exist must stay disabled: nothing in the shell may lead to a 404.
 3. For a count, add the field to `RepoTabContext` and pass it from the page (or teach RepoHeader to
@@ -127,7 +127,7 @@ The server still decides: hiding a control is a courtesy, never the check.
   Bot or Organization; a Bot's `agent_owner`) and `loadAccountRepos` its repositories, filtered
   to the viewer. Behind `FEATURES.users`. API ids in lists are provisional: key by login, never id.
 - **`layouts/SettingsLayout.astro`**: a side nav plus content. Repository settings
-  (`repoSettingsNav`: General, Access, Branches at `/r/<name>/settings[/access\|/branches]`,
+  (`repoSettingsNav`: General, Access, Branches at `/<owner>/<repo>/settings[/access\|/branches]`,
   `repoSettingsPath(repo, section?)`) and your settings (`userSettingsNav`: Profile, Tokens,
   Agents; disabled until their pages exist). `<SettingsLayout title repo={{ name, detail }}
   current="access">`. On phones the side nav becomes a scrolling row above the content.
@@ -141,24 +141,41 @@ The server still decides: hiding a control is a courtesy, never the check.
 ## URLs
 
 Build every link with the helpers in `apps/web/src/lib/format.ts`; never write a path by hand.
-When repositories move to `owner/name`, only these change.
 
-| helper | today | target (GitHub's scheme) |
+**Repositories live at GitHub's `/<owner>/<repo>`** (`pages/[owner]/[repo]/…`). A page gets its
+repository from `repoParam(Astro.params)`: the API's handle, which is the bare `<name>` for
+acceptance's repositories and `owner/name` for everyone else's. `repoPath(handle)` goes the
+other way. The old `/r/<name>/…` answers 301 to `/acceptance/<name>/…`, keeping path and query
+(308 for a POST, so an old form still lands).
+
+**The root is shared**: `/<login>` (people, agents, orgs) and `/<owner>/<repo>` sit beside the
+UI's own top-level pages, and static routes win. So every top-level page is a reserved login:
+`TOP_LEVEL` in `lib/nav.ts` lists them, `apps/web/test/routes.test.mjs` checks each is a page
+and is in the gateway's `RESERVED` (`apps/gateway/src/accounts/names.ts`). A new top-level page
+goes in `TOP_LEVEL`, and plat-accounts adds it to `RESERVED`. One known shadow: an acceptance
+repository named `repos` loses `/acceptance/repos/<x>/log` to the acceptance log endpoint.
+
+**Every `html_url` the API gives opens a page.** GitHub's shapes that have no page of their own
+redirect: `…/actions/runs/<run>/job/<id>` → the job page, `…/actions/workflows/<file>` → Actions
+filtered to it, `…/runs/<id>` (a check run that isn't a job) → its commit. tests/web follows a
+sample (repo, pull, issue, commit, run, job, workflow).
+
+| helper | today | GitHub's |
 |---|---|---|
 | `dashboardPath()` | `/` | `/` |
-| `repoPath(repo)` | `/r/<name>` | `/<owner>/<repo>` |
-| `treePath(repo, ref, path)` | `/r/<name>/tree?ref=&path=` | `/<owner>/<repo>/tree/<ref>/<path>` |
-| `blobPath(repo, ref, path)` | `/r/<name>/blob?ref=&path=` | `/<owner>/<repo>/blob/<ref>/<path>` |
-| `commitsPath(repo, {ref, after})` | `/r/<name>/commits?ref=` | `/<owner>/<repo>/commits/<ref>` |
-| `commitPath(repo, sha)` | `/r/<name>/commit/<sha>` | `/<owner>/<repo>/commit/<sha>` |
-| `repoLogPath(repo)` | `/r/<name>/log` | `/<owner>/<repo>/activity` |
-| `repoPullsPath(repo, state?)` | `/r/<name>/reviews` | `/<owner>/<repo>/pulls` |
-| `pullPath(repo, n)` (= `reviewPath`) | `/r/<name>/reviews/<n>` | `/<owner>/<repo>/pull/<n>` |
-| `repoIssuesPath`, `issuePath` | — | `/<owner>/<repo>/issues[/<n>]` |
-| `repoActionsPath` | — | `/<owner>/<repo>/actions` |
-| `repoSettingsPath(repo, section?)` | `/r/<name>/settings[/access\|/branches]` | `/<owner>/<repo>/settings` |
+| `repoPath(repo)` | `/<owner>/<repo>` | same |
+| `treePath(repo, ref, path)` | `/<owner>/<repo>/tree?ref=&path=` | `/<owner>/<repo>/tree/<ref>/<path>` |
+| `blobPath(repo, ref, path)` | `/<owner>/<repo>/blob?ref=&path=` | `/<owner>/<repo>/blob/<ref>/<path>` |
+| `commitsPath(repo, {ref, after})` | `/<owner>/<repo>/commits?ref=` | `/<owner>/<repo>/commits/<ref>` |
+| `commitPath(repo, sha)` | `/<owner>/<repo>/commit/<sha>` | same |
+| `repoLogPath(repo)` | `/<owner>/<repo>/log` | `/<owner>/<repo>/activity` |
+| `repoPullsPath(repo, state?)` | `/<owner>/<repo>/pulls` | same |
+| `pullPath(repo, n)` (= `reviewPath`) | `/<owner>/<repo>/pull/<n>` | same |
+| `repoIssuesPath`, `issuePath` | `/<owner>/<repo>/issues[/<n>]` | same |
+| `repoActionsPath`, `runPath`, `jobPath` | `/<owner>/<repo>/actions`, `…/actions/runs/<id>`, `…/actions/jobs/<id>` | job: `…/actions/runs/<run>/job/<id>` (redirects here) |
+| `repoSettingsPath(repo, section?)` | `/<owner>/<repo>/settings[/access\|/branches]` | same |
 | `profilePath(login)` (= `agentPath`) | `/agents/<login>` | `/<login>` (users, bots, orgs) |
-| `orgPath`, `teamPath`, `orgPeoplePath` | — | `/<org>`, `/orgs/<org>/teams[/<slug>]`, `/orgs/<org>/people` |
+| `orgPath`, `teamPath`, `orgPeoplePath`, `yourOrgsPath` | `/<org>` (people and agents redirect to their profile), `/orgs/<org>/teams`, `/orgs/<org>/people`, `/orgs` | same (GitHub: `/settings/organizations` for the last) |
 | `settingsPath(section?)` | — | `/settings[/profile\|tokens\|agents]` |
 | `notificationsPath()` | `/notifications` | same |
 | `searchPath(q?, type?)` | `/search?q=` | same |
