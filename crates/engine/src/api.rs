@@ -39,7 +39,7 @@ pub fn handle(cfg: &Cfg, repo: &str, action: &str, body: &[u8]) -> Out {
             "tree" => tree(&g, o)?,
             "blob" => blob(&g, o)?,
             "highlight" => highlight(cfg, &g, o)?,
-            "diff" => diff(&g, o)?,
+            "diff" => diff(cfg, &g, o)?,
             "merge" => merge(cfg, repo, g, o)?,
             "mergeability" => mergeability(g, o)?,
             "hunks" => hunks(&g, o)?,
@@ -290,51 +290,50 @@ pub(crate) fn file_diff(path: String, old_path: Option<String>, status: &str, ol
         "deletions": d.count_removals(), "binary": false, "patch": patch})
 }
 
-fn diff_trees(g: &gix::Repository, old: Option<ObjectId>, new: ObjectId) -> Res<Vec<Value>> {
+pub(crate) fn diff_trees(g: &gix::Repository, old: Option<ObjectId>, new: ObjectId, mut hl: Option<&mut super::code::DiffHl>) -> Res<Vec<Value>> {
     use gix::object::tree::diff::ChangeDetached as C;
     let old_tree = match old {
         Some(id) => Some(g.find_tree(id)?),
         None => None,
     };
     let new_tree = g.find_tree(new)?;
+    let null = ObjectId::null(g.object_hash());
     let mut files = Vec::new();
     for c in g.diff_tree_to_tree(old_tree.as_ref(), Some(&new_tree), None)? {
         if c.entry_mode().is_tree() {
             continue;
         }
-        let v = match c {
-            C::Addition { location, entry_mode, id, .. } => {
-                file_diff(location.to_string(), None, "added", &[], &blob_data(g, &id, entry_mode))
+        // (path, old path, status, old blob, new blob)
+        let (path, from, status, (oid, omode), (nid, nmode)) = match c {
+            C::Addition { location, entry_mode, id, .. } => (location.to_string(), None, "added", (null, entry_mode), (id, entry_mode)),
+            C::Deletion { location, entry_mode, id, .. } => (location.to_string(), None, "deleted", (id, entry_mode), (null, entry_mode)),
+            C::Modification { location, previous_entry_mode, previous_id, entry_mode, id, .. } => {
+                (location.to_string(), None, "modified", (previous_id, previous_entry_mode), (id, entry_mode))
             }
-            C::Deletion { location, entry_mode, id, .. } => {
-                file_diff(location.to_string(), None, "deleted", &blob_data(g, &id, entry_mode), &[])
-            }
-            C::Modification { location, previous_entry_mode, previous_id, entry_mode, id, .. } => file_diff(
+            C::Rewrite { source_location, source_entry_mode, source_id, entry_mode, id, location, copy, .. } => (
                 location.to_string(),
-                None,
-                "modified",
-                &blob_data(g, &previous_id, previous_entry_mode),
-                &blob_data(g, &id, entry_mode),
+                Some(source_location.to_string()),
+                if copy { "added" } else { "renamed" },
+                (source_id, source_entry_mode),
+                (id, entry_mode),
             ),
-            C::Rewrite { source_location, source_entry_mode, source_id, entry_mode, id, location, copy, .. } => {
-                file_diff(
-                    location.to_string(),
-                    Some(source_location.to_string()),
-                    if copy { "added" } else { "renamed" },
-                    &blob_data(g, &source_id, source_entry_mode),
-                    &blob_data(g, &id, entry_mode),
-                )
-            }
         };
+        let od = if oid.is_null() { Vec::new() } else { blob_data(g, &oid, omode) };
+        let nd = if nid.is_null() { Vec::new() } else { blob_data(g, &nid, nmode) };
+        let mut v = file_diff(path.clone(), from.clone(), status, &od, &nd);
+        if let Some(h) = hl.as_deref_mut() {
+            h.annotate(&mut v, from.as_deref().unwrap_or(&path), &path, (&oid, &od), (&nid, &nd));
+        }
         files.push(v);
     }
     files.sort_by(|a, b| a["path"].as_str().cmp(&b["path"].as_str()));
     Ok(files)
 }
 
-/// `{head, base?}`: with `base`, diff from merge-base(base, head) to head; otherwise from head's
-/// first parent (or the empty tree).
-pub(crate) fn diff(g: &gix::Repository, o: &Value) -> Res<Out> {
+/// `{head, base?, hl?}`: with `base`, diff from merge-base(base, head) to head; otherwise from
+/// head's first parent (or the empty tree). `hl` (default false): each file's `hl`, per-line
+/// highlighting tokens as compare's files[] carry them (code.rs DiffHl: its cache and budget).
+pub(crate) fn diff(cfg: &Cfg, g: &gix::Repository, o: &Value) -> Res<Out> {
     let head = oid(o, "head")?;
     let hc = g.find_commit(head)?;
     let (from, mb) = if o.get("base").is_some_and(|b| !b.is_null()) {
@@ -348,7 +347,8 @@ pub(crate) fn diff(g: &gix::Repository, o: &Value) -> Res<Out> {
         Some(c) => Some(g.find_commit(c)?.tree_id()?.detach()),
         None => None,
     };
-    let files = diff_trees(g, old_tree, hc.tree_id()?.detach())?;
+    let mut hl = o.get("hl").and_then(Value::as_bool).unwrap_or(false).then(|| super::code::DiffHl::new(cfg));
+    let files = diff_trees(g, old_tree, hc.tree_id()?.detach(), hl.as_mut())?;
     Ok(Out::Json(200, json!({"mergeBase": mb.map(|m| m.to_string()), "files": files})))
 }
 
