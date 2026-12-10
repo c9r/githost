@@ -4,6 +4,7 @@
 import type { Kind } from "../registry";
 import type { Actor, Reason, ReviewRow, Update } from "../repo";
 import { ZERO_ID } from "../wire";
+import { type Blocker, gate, type Methods, ruleFor, type Who } from "./gate";
 import {
   type CommentData,
   type Db,
@@ -275,7 +276,9 @@ export function newRevision(db: PullDb, a: Actor, n: number, head: string, descr
   );
   db.sql.exec("UPDATE issues SET body = COALESCE(?, body), updated_at = ? WHERE number = ?", description, now, n);
   db.sql.exec("INSERT INTO revisions VALUES (?, ?, ?, ?, ?, ?)", n, revision, head, baseOrNull, a.name, now);
-  db.sql.exec("UPDATE verdicts SET state = 'DISMISSED' WHERE review = ? AND state = 'APPROVED'", n);
+  // Stale approvals are dismissed unless the base's protection rule keeps them.
+  const keep = ruleFor(db.sql, r.target)?.rule.reviews?.dismissStale === false;
+  if (!keep) db.sql.exec("UPDATE verdicts SET state = 'DISMISSED' WHERE review = ? AND state = 'APPROVED'", n);
   const ref = reviewRef(n);
   db.apply(a, { ref, old: db.cur(ref), new: head }, "review", now);
   db.emit(a, "review.updated", { review: n, head, revision, target: r.target }, now);
@@ -559,14 +562,19 @@ export function mergePull(
   db: PullDb,
   a: Actor,
   n: number,
-  m: { head: string; old: string; merged: string; method: MergeMethod; requireApproval: boolean },
+  m: { head: string; old: string; merged: string; method: MergeMethod; requireApproval: boolean; who?: Who; methods?: Methods | null },
   now: number,
-): { error: "stale" | "not approved" | "changed" | null; review: ReviewRow | null } {
+): { error: "stale" | "not approved" | "changed" | "blocked" | null; review: ReviewRow | null; blockers?: Blocker[] } {
   const r = review(db.sql, n);
   if (!r || r.state === "merged" || r.state === "closed") return { error: "not approved", review: r };
   if (m.requireApproval && r.state !== "approved") return { error: "not approved", review: r };
   if (r.head !== m.head) return { error: m.requireApproval ? "not approved" : "changed", review: r };
   if (db.cur(r.target) !== m.old) return { error: "stale", review: r };
+  // The base's protection rule, evaluated again inside the transaction that moves it.
+  if (m.who) {
+    const g = gate(db.sql, n, m.who, m.old === ZERO_ID ? null : m.old, m.methods ?? null);
+    if (g?.pattern && g.blockers.length) return { error: "blocked", review: r, blockers: g.blockers };
+  }
   if (m.merged !== m.old) db.apply(a, { ref: r.target, old: m.old, new: m.merged }, "merge", now);
   db.sql.exec(
     "UPDATE reviews SET state = 'merged', merged_oid = ?, merged_by = ?, merge_method = ?, updated_at = ?, dirty = dirty + 1 WHERE id = ?",
