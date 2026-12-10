@@ -344,6 +344,10 @@ beside the brand (`.section-title`), so where you are is still visible. Every pa
 things (tables of code, long refs, segmented filters with five or more segments) scroll inside
 their own frame or truncate.
 
+Tabs (UnderlineNav) that don't fit scroll sideways: the Layout script scrolls the current tab into
+view and sets `data-more="start|end|both"`, which fades the side that has more. The header's icon
+buttons mark the page you're on with `aria-current="page"` (the bell on /notifications).
+
 ## Checking your page
 
 `node scripts/ui-shots.mjs --shoot --only <ids>` shoots light and dark at 1440 and 390 through

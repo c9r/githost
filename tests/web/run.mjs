@@ -473,6 +473,9 @@ try {
     const tabs = h.split('aria-label="Repository"')[1]?.split("</nav>")[0] ?? "";
     for (const t of ["Code", "Issues", "Pull requests", "Actions", "Settings"]) expect(tabs.includes(`>${t}<`), `tab ${t} missing`);
     expect(/aria-current="page"[^>]*>(?:(?!<\/a>)[\s\S])*>Code</.test(tabs), "Code tab not current");
+    const bell = (html) => /<a[^>]*class="icon-btn notif"[^>]*>/.exec(html)?.[0] ?? "";
+    expect(!bell(h).includes('aria-current="page"'), "the bell is current away from /notifications");
+    expect(bell((await b.get("/notifications")).html).includes('aria-current="page"'), "the bell isn't current on /notifications");
   });
 
   await check("repository settings: General, Access, Branches on a side nav, read-only, axe-clean", async () => {
