@@ -15,7 +15,7 @@ describe("/api/v3 router", () => {
     const m = matchRoute(ROUTES, "GET", "/repos/acceptance/a%20b");
     expect(m && "route" in m && m.params).toEqual({ owner: "acceptance", repo: "a b" });
     expect(matchRoute(ROUTES, "HEAD", "/user")).toMatchObject({ params: {} });
-    expect(matchRoute(ROUTES, "DELETE", "/user")).toEqual({ allowed: ["GET"] });
+    expect(matchRoute(ROUTES, "DELETE", "/user")).toEqual({ allowed: ["GET", "PATCH"] });
     expect(matchRoute(ROUTES, "GET", "/no/such")).toBeNull();
     // ci's literal `public-key` comes before its `:secret_name`.
     const k = matchRoute(ROUTES, "GET", "/repos/o/r/actions/secrets/public-key");
