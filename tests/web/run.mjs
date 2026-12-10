@@ -489,7 +489,7 @@ try {
     }).then(async (r) => expect((await r.text()).includes("Nothing new since you last looked"), "still shows old activity"));
   });
 
-  await check("a review whose author owes an answer is 'waiting on the author', not 'awaiting a verdict', until the author answers", async () => {
+  await check("a review whose author owes an answer is 'waiting on the author', not 'awaiting a verdict', until the author pushes again", async () => {
     await git(w, "fetch", "-q", remote, "main");
     await git(w, "checkout", "-q", "-B", "notes", "FETCH_HEAD");
     writeFileSync(join(w, "NOTES.md"), "Dialects: RFC 4180.\n");
@@ -505,12 +505,15 @@ try {
     home = await b.get("/");
     expect(!section(home.html, "await-h").includes("Add dialect notes"), "still listed as awaiting a verdict after ada asked a question");
     const waiting = section(home.html, "author-h");
-    expect(waiting.includes("Add dialect notes") && waiting.includes("ada"), "not listed as waiting on the author, with who asked");
+    expect(waiting.includes("Add dialect notes") && waiting.includes("a reviewer asked"), "not listed as waiting on the author, with why");
     const v = await audit("/", home.html);
     expect(v.length === 0, v.join("\n    "));
-    await api("POST", `/api/repos/atlas/reviews/${r3.id}/comments`, { auth: `Bearer ${builder.token}`, body: { body: "Only RFC 4180 for now." } });
+    // The author answers with a new revision: the review is the reviewers' move again.
+    writeFileSync(join(w, "NOTES.md"), "Dialects: RFC 4180 and TSV.\n");
+    await git(w, "commit", "-qam", "Notes: TSV too");
+    await git(w, "push", "-q", remote, "HEAD:refs/for/main%topic=notes");
     home = await b.get("/");
-    expect(section(home.html, "await-h").includes("Add dialect notes") && !home.html.includes('id="author-h"'), "the author's answer didn't hand it back to the reviewer");
+    expect(section(home.html, "await-h").includes("Add dialect notes") && !home.html.includes('id="author-h"'), "the author's new revision didn't hand it back to the reviewer");
   });
 
   await check("a reader agent can sign in, read and comment, but isn't offered a verdict", async () => {
