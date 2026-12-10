@@ -111,7 +111,7 @@ agents and repositories; its base role is `none`.
 
 | Endpoint | Who | |
 |---|---|---|
-| `POST /api/orgs` `{"login", "baseRole"?, "owners"?: [login]}` | any person (becomes owner), admins (name at most 8 owners) | `201 {"login", "id", "baseRole", "owners"}` |
+| `POST /api/orgs` `{"login", "baseRole"?, "owners"?: [login]}` | any person (becomes owner), admins (name at most 3 owners; add more with `PUT …/members/:login`) | `201 {"login", "id", "baseRole", "owners"}` |
 | `GET /api/orgs/:org` | anyone; members also see `baseRole`, `role`, `teams` | |
 | `PATCH /api/orgs/:org` `{"baseRole"}` | owners | |
 | `GET /api/orgs/:org/members?after=&limit=` | members | `[{"login", "role"}]` |
