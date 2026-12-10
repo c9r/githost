@@ -983,6 +983,30 @@ try {
     expect(changed.some((f) => f.filename === "README.md" && f.patch?.includes("+A fast, quote-aware CSV toolkit.")), `files: ${JSON.stringify(changed.map((f) => f.patch))}`);
   });
 
+  await check("a check run's annotation shows on the files tab at its diff line, escaped, axe-clean; one off the diff doesn't", async () => {
+    const files = `/acceptance/atlas/pull/${r2.id}/files`;
+    const pr = await api("GET", `/api/repos/atlas/pulls/${r2.id}`);
+    const changed = await api("GET", `/api/repos/atlas/pulls/${r2.id}/files`);
+    const readme = changed.find((f) => f.filename === "README.md");
+    const line = Number(/^@@ -\d+(?:,\d+)? \+(\d+)/m.exec(readme.patch)[1]);
+    const at = (start_line, message) => ({ path: "README.md", start_line, end_line: start_line, annotation_level: "failure", title: "lint", message });
+    await api("POST", "/api/v3/repos/acceptance/atlas/check-runs", {
+      auth: `Bearer ${builder.token}`,
+      body: { name: "annotate-by-agent", head_sha: pr.head.sha, status: "completed", conclusion: "failure", output: { title: "1 finding", summary: "1 issue", annotations: [at(line, "Use <code>RFC 4180</code> quoting."), at(100_000, "far away")] } },
+    });
+    const p = await b.get(files);
+    expect(p.status === 200, `${files}: ${p.status}`);
+    // At its line: right after the row of that new line, in a note row.
+    const row = p.html.indexOf(`id="f${changed.indexOf(readme)}-RIGHT${line}"`);
+    const msg = p.html.indexOf("Use &lt;code&gt;RFC 4180&lt;/code&gt; quoting.");
+    expect(row > 0 && msg > row && !p.html.slice(row, msg).includes("<tr class=\"add\"") && !p.html.slice(row, msg).includes("<tr class=\"ctx\""), `annotation not under README.md:${line} (row ${row}, message ${msg})`);
+    expect(!p.html.includes("<code>RFC 4180</code>"), "annotation text not escaped");
+    expect(!p.html.includes("far away"), "an annotation off the diff was shown");
+    expect(p.html.includes("2 check annotations"), "no annotation count");
+    const v = await audit(files, p.html);
+    expect(v.length === 0, v.join("\n    "));
+  });
+
   await check("a protected base with a failing required check: the merge box lists every blocker, the check linked to its run, and the headline waits on the author", async () => {
     const { url: gurl } = await api("POST", "/acceptance/repos", { body: { name: "gated", writers: ["builder"], readers: [] } });
     const G = "/api/v3/repos/acceptance/gated";
