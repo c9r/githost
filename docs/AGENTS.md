@@ -21,6 +21,7 @@ git clone http://$NAME:$TOKEN@127.0.0.1:8787/<repo>.git
 | A subtree | `GET …/tree?ref=main&path=src&recursive=1`, then `raw` for each blob you need |
 | History | `GET /api/repos/<repo>/commits?ref=main&limit=20` (each commit has `pushedBy`) |
 | History of one file or directory | `GET /api/repos/<repo>/commits?ref=main&path=src/x.ts` (follow `Link` for more) |
+| What this repository (or directory) is | `GET /api/repos/<repo>/readme?ref=main&path=docs` (rendered HTML) or `GET /api/v3/repos/<owner>/<repo>/readme` |
 | Who changed these lines | `GET /api/repos/<repo>/blame?ref=main&path=src/x.ts&ranges=40-60` (cached, cheap to repeat) |
 | What a change does | `GET /api/repos/<repo>/compare?base=main&head=<branch>` (status, ahead/behind, commits, unified patches) |
 | A snapshot without git | `GET /api/repos/<repo>/archive/main.tar.gz` (or `.zip`), streamed |

@@ -1,8 +1,8 @@
 //! Syntax highlighting for the file view: syntect with bat's grammars (two-face; pure-Rust regex), reduced to a
 //! small, theme-free set of token classes so the UI styles light and dark with its own colors.
 //!
-//! Output is one HTML string per line, text escaped, tokens wrapped in
-//! `<span class="t-<kind>">`. Kinds: `c` comment, `s` string, `k` keyword, `n` number or
+//! Output is tokens per line ([`tokens`], for diffs, rendered as data) or one HTML string per line
+//! ([`highlight`], for the file view), text escaped, tokens wrapped in `<span class="t-<kind>">`. Kinds: `c` comment, `s` string, `k` keyword, `n` number or
 //! constant, `f` function or entity name, `t` type or storage, `g` tag, `a` attribute,
 //! `v` variable, `p` punctuation or operator, `d` diff deletion, `i` diff insertion, `h` heading.
 
@@ -120,25 +120,24 @@ fn escape_into(out: &mut String, s: &str) {
     }
 }
 
-fn push_token(out: &mut String, text: &str, k: Option<&str>) {
+/// One highlighted line: `(kind, text)` tokens, adjacent tokens of a kind merged; kind `None` is
+/// plain. The texts concatenate to the line without its `\n`.
+pub type Line = Vec<(Option<&'static str>, String)>;
+
+fn push_tok(out: &mut Line, text: &str, k: Option<&'static str>) {
     if text.is_empty() {
         return;
     }
-    match k {
-        Some(k) => {
-            out.push_str("<span class=\"t-");
-            out.push_str(k);
-            out.push_str("\">");
-            escape_into(out, text);
-            out.push_str("</span>");
-        }
-        None => escape_into(out, text),
+    match out.last_mut() {
+        Some((lk, t)) if *lk == k => t.push_str(text),
+        _ => out.push((k, text.to_string())),
     }
 }
 
-/// `(language, lines)` for a text file, or `None` when it isn't highlighted (binary, too big,
-/// unknown language). Lines are split on `\n`; a trailing newline doesn't make an empty line.
-pub fn highlight(path: &str, data: &[u8]) -> Option<(String, Vec<String>)> {
+/// `(language, lines)` as tokens for a text file, or `None` when it isn't highlighted (binary,
+/// too big, unknown language). Lines are split on `\n`; a trailing newline doesn't make an empty
+/// line. Diffs use this form: their lines are rendered as data, never as HTML.
+pub fn tokens(path: &str, data: &[u8]) -> Option<(String, Vec<Line>)> {
     if data.len() > MAX_BYTES || data[..data.len().min(8000)].contains(&0) {
         return None;
     }
@@ -153,10 +152,11 @@ pub fn highlight(path: &str, data: &[u8]) -> Option<(String, Vec<String>)> {
     let mut lines = Vec::new();
     let mut plain = false;
     for line in text.split_inclusive('\n') {
-        let mut out = String::with_capacity(line.len() + 32);
+        let body = line.strip_suffix('\n').unwrap_or(line);
+        let mut out = Line::new();
         if plain || line.len() > MAX_LINE {
             plain = true;
-            escape_into(&mut out, line);
+            push_tok(&mut out, body, None);
             lines.push(out);
             continue;
         }
@@ -164,24 +164,50 @@ pub fn highlight(path: &str, data: &[u8]) -> Option<(String, Vec<String>)> {
             Ok(ops) => ops,
             Err(_) => {
                 plain = true;
-                escape_into(&mut out, line);
+                push_tok(&mut out, body, None);
                 lines.push(out);
                 continue;
             }
         };
         let mut at = 0;
         for (i, op) in ops {
-            push_token(&mut out, &line[at..i], kind(&stack));
+            push_tok(&mut out, &body[at.min(body.len())..i.min(body.len())], kind(&stack));
             at = i;
             if let ScopeStackOp::Noop = op {
                 continue;
             }
             stack.apply(&op).ok();
         }
-        push_token(&mut out, &line[at..], kind(&stack));
+        push_tok(&mut out, &body[at.min(body.len())..], kind(&stack));
         lines.push(out);
     }
     Some((syntax.name.clone(), lines))
+}
+
+/// `(language, lines)` for a text file as HTML, one string per line: text escaped, tokens wrapped
+/// in `<span class="t-<kind>">`. `None` as for [`tokens`].
+pub fn highlight(path: &str, data: &[u8]) -> Option<(String, Vec<String>)> {
+    let (lang, lines) = tokens(path, data)?;
+    let html = lines
+        .into_iter()
+        .map(|l| {
+            let mut out = String::new();
+            for (k, text) in l {
+                match k {
+                    Some(k) => {
+                        out.push_str("<span class=\"t-");
+                        out.push_str(k);
+                        out.push_str("\">");
+                        escape_into(&mut out, &text);
+                        out.push_str("</span>");
+                    }
+                    None => escape_into(&mut out, &text),
+                }
+            }
+            out
+        })
+        .collect();
+    Some((lang, html))
 }
 
 #[cfg(test)]
@@ -234,6 +260,15 @@ mod tests {
         };
         let unescaped = stripped.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&amp;", "&");
         assert_eq!(unescaped, src.trim_end());
+    }
+
+    #[test]
+    fn tokens_concatenate_to_the_line() {
+        let src = "let a = \"<script>\"; // x\r\n\nfn b() {}\n";
+        let (_, lines) = tokens("x.rs", src.as_bytes()).unwrap();
+        let joined: Vec<String> = lines.iter().map(|l| l.iter().map(|(_, t)| t.as_str()).collect()).collect();
+        assert_eq!(joined, vec!["let a = \"<script>\"; // x\r", "", "fn b() {}"]);
+        assert!(lines[0].iter().any(|(k, t)| *k == Some("s") && t.contains("<script>")));
     }
 }
 

@@ -13,6 +13,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 gix-parallel = "0.50"
 gix-archive = { version = "0.40", default-features = false, features = ["tar_gz", "zip"] }
+pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
+ammonia = "4.1"
 githost-wire = { path = "../wire" }
 regex = "1"
 regex-syntax = "0.8"
