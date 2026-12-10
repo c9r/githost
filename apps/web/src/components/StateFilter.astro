@@ -1,5 +1,15 @@
 ---
-interface Props { base: string; current: string }
+/**
+ * The review / pull request state filter: a SubNav of links, each a URL (`?state=`).
+ *
+ * @example <StateFilter base={repoPullsPath(name)} current="open,approved" />
+ */
+import SubNav from "./SubNav.astro";
+interface Props {
+  /** The list's path, without a query. */
+  base: string;
+  current: string;
+}
 const { base, current } = Astro.props;
 const states = [
   { v: "open,approved", label: "Needs action" },
@@ -10,12 +20,7 @@ const states = [
   { v: "all", label: "All" },
 ];
 ---
-<nav aria-label="Filter reviews by state" class="filter">
-  <ul>{states.map((s) => <li><a href={`${base}?state=${s.v}`} aria-current={current === s.v ? "page" : undefined}>{s.label}</a></li>)}</ul>
-</nav>
+<SubNav label="Filter reviews by state" class="state-filter" items={states.map((s) => ({ label: s.label, href: `${base}?state=${s.v}`, current: current === s.v }))} />
 <style>
-  .filter ul { list-style: none; margin: 0 0 0.75rem; padding: 0; display: flex; flex-wrap: wrap; gap: 0.35rem; }
-  .filter a { display: inline-block; padding: 0.2rem 0.65rem; border: 1px solid var(--border); border-radius: 999px; text-decoration: none; color: var(--muted); font-size: 0.88rem; min-height: 24px; }
-  .filter a:hover { color: var(--text); background: var(--surface-2); }
-  .filter a[aria-current="page"] { color: var(--accent-text); background: var(--accent); border-color: var(--accent); font-weight: 600; }
+  .state-filter { margin-bottom: var(--space-3); }
 </style>

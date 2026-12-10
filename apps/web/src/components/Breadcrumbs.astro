@@ -1,0 +1,22 @@
+---
+/**
+ * Where the page sits: a trail of links ending in the current page (aria-current, not linked).
+ *
+ * @example <Breadcrumbs items={[{ label: "Agents", href: "/agents" }, { label: "builder-7" }]} />
+ */
+export interface Crumb {
+  label: string;
+  href?: string;
+}
+interface Props {
+  items: Crumb[];
+}
+const { items } = Astro.props;
+---
+<nav class="breadcrumbs" aria-label="Breadcrumb">
+  <ol>
+    {items.map((c, i) => (
+      <li>{c.href && i < items.length - 1 ? <a href={c.href}>{c.label}</a> : <span aria-current={i === items.length - 1 ? "page" : undefined}>{c.label}</span>}</li>
+    ))}
+  </ol>
+</nav>

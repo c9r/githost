@@ -1,0 +1,150 @@
+/* githost design tokens. Every colour, size and depth in the UI comes from here; component CSS
+   never uses a raw value. Light and dark in one declaration each, via light-dark(), so a theme
+   is never a second stylesheet that drifts. Documented in docs/UI.md ("Tokens").
+
+   Contrast (WCAG 2.2): every fg-* token is ≥ 4.5:1 on bg-canvas, bg-subtle and bg-overlay in both
+   themes; border-control and the focus ring are ≥ 3:1 against the surfaces they sit on. */
+
+:root {
+  color-scheme: light dark;
+
+  /* ---- Surfaces: canvas < subtle < inset in light; in dark, surfaces step *up* in lightness. */
+  --bg-canvas: light-dark(#ffffff, #0f1318);
+  --bg-subtle: light-dark(#f6f7f9, #151a21);
+  --bg-inset: light-dark(#eef1f4, #0a0d11);
+  --bg-overlay: light-dark(#ffffff, #1a2029);
+  --bg-header: light-dark(#f6f7f9, #0a0d11);
+  --bg-hover: light-dark(#eef1f4, #1f2630);
+  --bg-selected: light-dark(#e6ebf1, #252d38);
+  --bg-neutral: light-dark(#e3e7ec, #2a323d);
+
+  /* ---- Text */
+  --fg-default: light-dark(#1f2328, #e6e9ed);
+  --fg-muted: light-dark(#59636e, #9aa4b0);
+  --fg-on-emphasis: #ffffff;
+
+  /* ---- Borders */
+  --border-default: light-dark(#d1d9e0, #30363f);
+  --border-muted: light-dark(#e3e8ee, #242a32);
+  /* Inputs, controls and badges' boundaries: ≥ 3:1 against canvas (WCAG 1.4.11). */
+  --border-control: light-dark(#818b98, #6e7884);
+  /* The current tab's underline (≥ 3:1; the tab is also bold and aria-current). */
+  --border-current: light-dark(#cf4a2e, #f78166);
+
+  /* ---- Roles. Each status colour means one thing everywhere (docs/UI.md, "Status"):
+     accent = open / links / selection, success = approved / clean, danger = rejected / conflict,
+     done = merged, attention = pending / unchecked. fg-* is for text and icons; *-subtle for
+     tinted backgrounds; *-emphasis for solid fills with fg-on-emphasis on top. */
+  --fg-accent: light-dark(#0b5cc5, #6cb0ff);
+  --fg-success: light-dark(#1a7f37, #56c977);
+  --fg-danger: light-dark(#c8232c, #ff8178);
+  --fg-done: light-dark(#7a3fd1, #bf98ff);
+  --fg-attention: light-dark(#8a5300, #e0a94c);
+  --bg-accent-subtle: light-dark(#e9f2fe, #122238);
+  --bg-success-subtle: light-dark(#e7f6ea, #12301c);
+  --bg-danger-subtle: light-dark(#fdecea, #331a1d);
+  --bg-done-subtle: light-dark(#f3ecfd, #251c38);
+  --bg-attention-subtle: light-dark(#fdf4e0, #2e2412);
+  --bg-accent-emphasis: light-dark(#0b5cc5, #1f6feb);
+  --bg-success-emphasis: light-dark(#1a7f37, #238636);
+  --bg-success-emphasis-hover: light-dark(#176f30, #2a9a40);
+  --bg-danger-emphasis: light-dark(#c8232c, #da3633);
+  --bg-danger-emphasis-hover: light-dark(#ad1e26, #e5534b);
+  --bg-done-emphasis: light-dark(#7a3fd1, #8957e5);
+
+  /* ---- Diffs: add, delete and hover are three distinguishable backgrounds in both themes. */
+  --diff-add-bg: light-dark(#e7f6ea, #12301c);
+  --diff-del-bg: light-dark(#fdecea, #331a1d);
+  --diff-hunk-bg: light-dark(#eef4fd, #141e2c);
+
+  /* ---- Identity marks: square for agents, round for people (shared decision 1). */
+  --mark-agent: light-dark(#46505c, #5a6676);
+  --mark-human: light-dark(#0f6b63, #1d7a71);
+  --mark-org: light-dark(#5b4a8a, #6c5aa3);
+
+  /* ---- Focus */
+  --focus-color: light-dark(#0b5cc5, #8cc4ff);
+  --focus-width: 2px;
+  --focus-offset: 2px;
+
+  /* ---- Type. One scale of six steps; nothing in the UI is set outside it. */
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  --text-xs: 0.75rem; /* 12px: meta, counters, labels */
+  --text-sm: 0.875rem; /* 14px: body, tables, controls */
+  --text-md: 1rem; /* 16px: h3, prominent rows */
+  --text-lg: 1.25rem; /* 20px: h2, repository name */
+  --text-xl: 1.5rem; /* 24px: h1 */
+  --text-2xl: 2rem; /* 32px: blankslate and sign-in titles */
+  --lh-tight: 1.25;
+  --lh-normal: 1.5;
+  --fw-normal: 400;
+  --fw-medium: 500;
+  --fw-semibold: 600;
+
+  /* ---- Space: a 4px base. */
+  --space-1: 0.25rem; /* 4 */
+  --space-2: 0.5rem; /* 8 */
+  --space-3: 0.75rem; /* 12 */
+  --space-4: 1rem; /* 16 */
+  --space-5: 1.5rem; /* 24 */
+  --space-6: 2rem; /* 32 */
+  --space-7: 2.5rem; /* 40 */
+  --space-8: 3rem; /* 48 */
+
+  /* ---- Radius */
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 12px;
+  --radius-full: 9999px;
+
+  /* ---- Elevation. In dark, overlays rely on a lighter surface and a border, not on shadow. */
+  --shadow-sm: 0 1px 0 light-dark(rgb(31 35 40 / 0.04), rgb(0 0 0 / 0));
+  --shadow-overlay: 0 1px 3px light-dark(rgb(31 35 40 / 0.12), rgb(0 0 0 / 0.5)), 0 8px 24px light-dark(rgb(66 74 83 / 0.12), rgb(0 0 0 / 0.4));
+
+  /* ---- Layers */
+  --z-sticky: 10;
+  --z-header: 30;
+  --z-overlay: 40;
+  --z-skip: 50;
+
+  /* ---- Controls: heights. Every target is ≥ 24px (WCAG 2.5.8); md is the default. */
+  --control-sm: 1.75rem; /* 28 */
+  --control-md: 2rem; /* 32 */
+  --control-lg: 2.5rem; /* 40 */
+
+  /* ---- Layout. Breakpoints (media queries can't read custom properties; use these values):
+     sm 34rem (544px), md 48rem (768px), lg 63.25rem (1012px), xl 80rem (1280px). */
+  --page-max: 80rem;
+  --page-pad: var(--space-5);
+
+  /* ---- Legacy names, kept so page-scoped styles written before the token split keep working.
+     New code uses the names above. */
+  --bg: var(--bg-canvas);
+  --surface: var(--bg-canvas);
+  --surface-2: var(--bg-subtle);
+  --border: var(--border-default);
+  --border-strong: var(--border-control);
+  --text: var(--fg-default);
+  --muted: var(--fg-muted);
+  --accent: var(--fg-accent);
+  --accent-text: var(--fg-on-emphasis);
+  --ok: var(--fg-success);
+  --bad: var(--fg-danger);
+  --merged: var(--fg-done);
+  --warn: var(--fg-attention);
+  --add-bg: var(--diff-add-bg);
+  --del-bg: var(--diff-del-bg);
+  --focus: var(--focus-color);
+  --font: var(--font-sans);
+  --mono: var(--font-mono);
+  --radius: var(--radius-md);
+  --gap: var(--space-4);
+  --wide: var(--page-max);
+}
+
+@media (max-width: 47.99rem) {
+  :root {
+    --page-pad: var(--space-4);
+  }
+}

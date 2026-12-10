@@ -1,0 +1,27 @@
+---
+/**
+ * The top of a page's content: the h1 (with an optional status slot beside it), one line of
+ * context, and actions on the right. The same on every page: breadcrumbs (Layout) → title +
+ * status → context → tabs or content.
+ *
+ * @example
+ * <PageHeader title="Ref log" description="Every ref update, attributed to whoever made it.">
+ *   <Button slot="actions" href="…">Newest</Button>
+ * </PageHeader>
+ */
+interface Props {
+  title: string;
+  description?: string;
+  /** Monospace title (a file name, a path). */
+  mono?: boolean;
+}
+const { title, description, mono = false } = Astro.props;
+---
+<div class="page-header">
+  <div class="page-header-title">
+    <h1 class:list={{ mono }}>{title}</h1>
+    <slot name="status" />
+  </div>
+  {Astro.slots.has("actions") && <div class="page-header-actions"><slot name="actions" /></div>}
+  {(description || Astro.slots.has("description")) && <p class="page-header-desc">{description}<slot name="description" /></p>}
+</div>

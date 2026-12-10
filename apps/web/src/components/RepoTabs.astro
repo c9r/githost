@@ -1,24 +1,4 @@
 ---
-import { repoPath } from "../lib/format";
-interface Props { repo: string; current: "overview" | "commits" | "files" | "reviews" | "log"; openReviews?: number }
-const { repo, current, openReviews } = Astro.props;
-const base = repoPath(repo);
-const tabs = [
-  { key: "overview", href: base, label: "Overview" },
-  { key: "log", href: `${base}/log`, label: "Ref log" },
-  { key: "commits", href: `${base}/commits`, label: "Commits" },
-  { key: "files", href: `${base}/tree`, label: "Files" },
-  { key: "reviews", href: `${base}/reviews`, label: "Reviews" },
-];
+/** Superseded by RepoHeader (Layout's `repo` prop). Kept until no page imports it. */
+interface Props { repo: string; current: string; openReviews?: number }
 ---
-<nav class="tabs" aria-label="Repository">
-  <ul>
-    {tabs.map((t) => (
-      <li>
-        <a href={t.href} aria-current={t.key === current ? "page" : undefined}>
-          {t.label}{t.key === "reviews" && openReviews ? <span class="count"><span class="sr-only">, </span>{openReviews}<span class="sr-only"> open</span></span> : null}
-        </a>
-      </li>
-    ))}
-  </ul>
-</nav>

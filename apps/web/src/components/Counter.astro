@@ -1,0 +1,19 @@
+---
+/**
+ * A count beside a tab, heading or filter. Past `max` it shows "max+". Screen readers hear
+ * ", n <srLabel>" (e.g. ", 3 open"), so a count never reads as a bare number glued to a word.
+ *
+ * @example <Counter n={3} srLabel="open" />
+ */
+interface Props {
+  n: number;
+  /** Words after the number for screen readers ("open", "unread"). */
+  srLabel?: string;
+  /** Show "max+" above this. Default 99. */
+  max?: number;
+  /** "primary" for a solid counter (needs attention). */
+  variant?: "default" | "primary";
+}
+const { n, srLabel, max = 99, variant = "default" } = Astro.props;
+---
+<span class:list={["counter", { "counter-primary": variant === "primary" }]}><span class="sr-only">, </span>{n > max ? `${max}+` : n}{srLabel && <span class="sr-only"> {srLabel}</span>}</span>

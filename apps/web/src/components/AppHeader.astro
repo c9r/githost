@@ -1,0 +1,99 @@
+---
+/**
+ * The global header. Wide (≥ 1012px): brand, the sections inline, search, create, notifications,
+ * avatar. Narrow: the sections move into a navigation drawer behind the ☰ button, and search
+ * becomes an icon. Every menu is a native <details>: keyboard-operable with no JavaScript.
+ * Signed out, only the brand shows.
+ *
+ * The unread dot reads `Astro.locals.unread` (set by middleware from platform's notifications
+ * count; absent means no dot).
+ */
+import { avatarMenu, createMenu, SECTIONS, type SectionKey } from "../lib/nav";
+import { dashboardPath, notificationsPath, searchPath } from "../lib/format";
+import Icon from "./Icon.astro";
+import IdentityMark from "./IdentityMark.astro";
+import Menu from "./Menu.astro";
+interface Props {
+  /** The current section, marked aria-current in the navigation. */
+  section?: SectionKey | null;
+}
+const { section = null } = Astro.props;
+const me = Astro.locals.me;
+const unread = Astro.locals.unread ?? 0;
+const create = me ? createMenu(me) : [];
+const mine = me ? avatarMenu(me) : [];
+const q = Astro.url.pathname === "/search" ? (Astro.url.searchParams.get("q") ?? "") : "";
+---
+<header class="app-header">
+  <div class="app-header-inner">
+    {me && (
+      <details class="drawer" data-menu>
+        <summary class="icon-btn" aria-label="Open navigation"><Icon name="three-bars" /></summary>
+        <div class="drawer-panel">
+          <div class="drawer-head">
+            <a class="brand" href={dashboardPath()}><Icon name="git-branch" size={20} /><span>githost</span></a>
+            <button type="button" class="icon-btn" data-close-menu hidden aria-label="Close navigation"><Icon name="x" /></button>
+          </div>
+          <nav aria-label="Main menu">
+            <ul class="nav-list">
+              {SECTIONS.map((s) => (
+                <li><a href={s.href} aria-current={section === s.key ? "page" : undefined}><Icon name={s.icon} />{s.label}</a></li>
+              ))}
+            </ul>
+          </nav>
+        </div>
+      </details>
+    )}
+    <a class="brand" href={dashboardPath()} aria-label={me ? "githost, Needs you" : "githost"}><Icon name="git-branch" size={20} /><span class="brand-name">githost</span></a>
+    {me && (
+      <nav class="sections" aria-label="Main">
+        <ul>
+          {SECTIONS.map((s) => (
+            <li><a href={s.href} aria-current={section === s.key ? "page" : undefined}>{s.label}</a></li>
+          ))}
+        </ul>
+      </nav>
+    )}
+    {me && (
+      <div class="app-header-tools">
+        <form class="search" role="search" aria-label="Site" method="get" action={searchPath()}>
+          <label for="global-search" class="sr-only">Search</label>
+          <Icon name="search" class="search-icon" />
+          <input id="global-search" name="q" type="search" value={q} placeholder="Search or jump to…" autocomplete="off" aria-keyshortcuts="/" />
+          <kbd class="search-key" aria-hidden="true">/</kbd>
+        </form>
+        <a class="icon-btn search-link" href={searchPath()} aria-label="Search"><Icon name="search" /></a>
+        <Menu label="Create new…" icon="plus" caret align="end" class="create-menu">
+          {create.length > 0 ? (
+            <ul class="menu-list">
+              {create.map((l) => <li><a href={l.href}><Icon name={l.icon} />{l.label}</a></li>)}
+            </ul>
+          ) : (
+            <div class="menu-note">
+              <p class="menu-title">Create from git</p>
+              <p>Open a review by pushing to <code>refs/for/&lt;branch&gt;</code>:</p>
+              <pre><code>git push origin HEAD:refs/for/main</code></pre>
+              <p>Repositories and agents are created through the API for now (docs/API.md).</p>
+            </div>
+          )}
+        </Menu>
+        <a class="icon-btn notif" href={notificationsPath()} aria-label={unread > 0 ? `Notifications, ${unread} unread` : "Notifications"}>
+          <Icon name="bell" />{unread > 0 && <span class="notif-dot" aria-hidden="true"></span>}
+        </a>
+        <Menu label={`Account: ${me.name}`} align="end" class="avatar-menu" summaryClass="avatar-btn">
+          <IdentityMark slot="summary" name={me.name} kind={me.kind} size={24} />
+          <div class="menu-head">
+            <IdentityMark name={me.name} kind={me.kind} size={32} />
+            <div><span class="menu-title">{me.name}</span><span class="menu-sub">{me.kind === "human" ? "person" : me.kind}{me.admin ? ", administrator" : ""}</span></div>
+          </div>
+          <ul class="menu-list">
+            {mine.map((l) => <li><a href={l.href}><Icon name={l.icon} />{l.label}</a></li>)}
+          </ul>
+          <form method="post" action="/signout" class="menu-foot">
+            <button type="submit" class="menu-item"><Icon name="sign-out" />Sign out</button>
+          </form>
+        </Menu>
+      </div>
+    )}
+  </div>
+</header>

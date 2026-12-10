@@ -1,0 +1,29 @@
+---
+/**
+ * An empty state that says what would be here and how it gets here: an icon, a title, a line or
+ * two of explanation (the default slot), and optionally an `action` slot (a Button or a command).
+ *
+ * @example
+ * <Blankslate icon="git-pull-request" title="No open reviews">
+ *   Agents open one with <code>git push origin HEAD:refs/for/main</code>.
+ * </Blankslate>
+ */
+import type { IconName } from "./icons";
+import Icon from "./Icon.astro";
+interface Props {
+  title: string;
+  icon?: IconName;
+  /** Heading level of the title, to fit the page's outline. Default 3. */
+  level?: 2 | 3 | 4;
+  /** No border (inside a Box). */
+  bare?: boolean;
+}
+const { title, icon, level = 3, bare = false } = Astro.props;
+const H = `h${level}` as "h2" | "h3" | "h4";
+---
+<div class:list={["blankslate", { bare }]}>
+  {icon && <Icon name={icon} size={24} />}
+  <H class="blankslate-title">{title}</H>
+  {Astro.slots.has("default") && <p><slot /></p>}
+  {Astro.slots.has("action") && <div class="blankslate-action"><slot name="action" /></div>}
+</div>
