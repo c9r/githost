@@ -1311,6 +1311,9 @@ try {
     expect(made.status === 303 && made.location.includes("for=ada-helper"), `create: ${made.status} ${made.location}`);
     const row = (html) => html.split("<li").find((l) => l.includes(">ada-helper<")) ?? "";
     expect(row((await b.get(page)).html).includes("Helper"), "ada-helper isn't listed");
+    // What it reaches and when it last pushed, once GET /user/agents carries them (asked of platform).
+    const listed = (await api("GET", "/api/v3/user/agents", { auth: `Bearer ${ada.token}` })).find((x) => x.login === "ada-helper");
+    if (listed && "repos_count" in listed) expect(/0 repositories[\s\S]*no pushes yet/.test(row((await b.get(page)).html)), "no reach or last push on ada-helper's row");
     expect((await b.get(`${page}?confirm=revoke&login=ada-helper`)).html.includes("ada-helper"), "no revoke confirmation");
     const rv = await b.post(page, { action: "revoke", login: "ada-helper" });
     expect(rv.status === 303 && rv.location.includes("done="), `revoke: ${rv.status} ${rv.location}`);
