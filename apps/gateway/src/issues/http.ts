@@ -1,0 +1,184 @@
+// What the issue and pull request handlers share: their context, route matching, GitHub-shaped
+// errors and pagination. Handlers take a `CollabCtx`, so they can be mounted under today's
+// /api/repos/:repo and, later, platform's /api/v3/repos/:owner/:name router (its Route
+// contract: {method, pattern, action, handler(ctx)}; projects/platform/MODEL.md §4).
+import type { Env } from "../env";
+import type { Kind } from "../registry";
+import type { Actor, Repo } from "../repo";
+import type { Result } from "./store";
+
+export type Action =
+  | "issues:read"
+  | "issues:write"
+  | "issues:triage"
+  | "pulls:read"
+  | "pulls:write"
+  | "pulls:triage"
+  | "pulls:review"
+  | "pulls:merge";
+
+export interface CollabCtx {
+  env: Env;
+  req: Request;
+  url: URL;
+  params: Record<string, string>;
+  /** The repository's full name, as its Repo DO and engine know it. */
+  repo: string;
+  stub: DurableObjectStub<Repo>;
+  actor: Actor;
+  /** Site administrators (today: $ACCEPTANCE_TOKEN and admin humans). */
+  admin: boolean;
+  /** May the caller do `action` (on `ref`, for pulls:merge and pulls:review)? */
+  can(action: Action, ref?: string): boolean;
+  /** Logins that may be assigned or requested as reviewers (one lookup, cached per request). */
+  collaborators(): Promise<{ login: string; kind: Kind }[]>;
+  /** `<origin>/api/repos/<repo>` today; `<origin>/api/v3/repos/<owner>/<name>` under v3. */
+  apiBase: string;
+  /** `<origin>/r/<repo>`: the repository in the UI. */
+  htmlBase: string;
+  origin: string;
+}
+
+export interface Route {
+  method: string;
+  /** Relative to the repository, e.g. `/issues/:number/comments`. */
+  pattern: string;
+  action: Action;
+  handler(ctx: CollabCtx): Promise<Response>;
+}
+
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+    readonly extra: Record<string, unknown> = {},
+  ) {
+    super(message);
+  }
+}
+export const fail = (status: number, message: string, extra?: Record<string, unknown>): never => {
+  throw new ApiError(status, message, extra);
+};
+
+export function reply(body: unknown, status = 200, headers: Record<string, string> = {}): Response {
+  return new Response(body === null ? null : JSON.stringify(body), {
+    status,
+    headers: body === null ? headers : { "content-type": "application/json; charset=utf-8", ...headers },
+  });
+}
+
+/** A store result: its value, or the store's refusal as a GitHub-shaped error. */
+export function unwrap<T>(r: Result<unknown>): T {
+  if ("error" in r) fail(r.status, r.error);
+  return (r as { ok: T }).ok;
+}
+
+/** Find the route for (method, path) and run it, checking its action first. */
+export async function dispatch(routes: Route[], method: string, path: string, base: Omit<CollabCtx, "params">): Promise<Response | null> {
+  const parts = path.split("/").filter(Boolean);
+  let allowed = false;
+  for (const r of routes) {
+    const pat = r.pattern.split("/").filter(Boolean);
+    if (pat.length !== parts.length) continue;
+    const params: Record<string, string> = {};
+    if (!pat.every((p, i) => (p.startsWith(":") ? ((params[p.slice(1)] = parts[i]), true) : p === parts[i]))) continue;
+    allowed = true;
+    if (r.method !== method) continue;
+    try {
+      if (!base.can(r.action)) fail(403, `not permitted: ${r.action}`);
+      return await r.handler({ ...base, params });
+    } catch (e) {
+      if (e instanceof ApiError) return reply({ message: e.message, documentation_url: `${base.origin}/docs/API.md`, ...e.extra }, e.status);
+      throw e;
+    }
+  }
+  return allowed ? reply({ message: "method not allowed" }, 405) : null;
+}
+
+// ---- request parsing ----
+
+export async function body(req: Request): Promise<Record<string, unknown>> {
+  try {
+    const v = await req.json();
+    if (v && typeof v === "object" && !Array.isArray(v)) return v as Record<string, unknown>;
+  } catch {
+    // fall through
+  }
+  return fail(400, "Problems parsing JSON");
+}
+export const str = (v: unknown, field: string, max = 65_536): string =>
+  typeof v === "string" && v.length <= max ? v : fail(422, `${field} must be a string of at most ${max} characters`);
+export const optStr = (v: unknown, field: string, max = 65_536): string | undefined => (v === undefined ? undefined : str(v, field, max));
+export const nullStr = (v: unknown, field: string, max = 65_536): string | null | undefined =>
+  v === undefined ? undefined : v === null ? null : str(v, field, max);
+export const strList = (v: unknown, field: string): string[] =>
+  Array.isArray(v) && v.length <= 100 && v.every((x) => typeof x === "string" && x.length <= 100)
+    ? (v as string[])
+    : fail(422, `${field} must be a list of strings`);
+export const int = (v: string | undefined, what: string): number => {
+  const n = Number(v);
+  return Number.isInteger(n) && n > 0 && n < 2 ** 31 ? n : fail(404, `${what} not found`);
+};
+export const isoParam = (v: string | null, field: string): number | null => {
+  if (v === null) return null;
+  const t = Date.parse(v);
+  return Number.isNaN(t) ? fail(422, `${field} must be an ISO 8601 time`) : t;
+};
+export const oneOf = <T extends string>(v: string | null, allowed: readonly T[], def: T, field: string): T =>
+  v === null ? def : (allowed as readonly string[]).includes(v) ? (v as T) : fail(422, `${field} must be one of ${allowed.join(", ")}`);
+
+// ---- pagination: ?page=&per_page= (≤ 100) with GitHub's Link header ----
+
+export function paging(url: URL): { page: number; perPage: number } {
+  const p = Number(url.searchParams.get("page") ?? 1);
+  const pp = Number(url.searchParams.get("per_page") ?? 30);
+  return {
+    page: Number.isInteger(p) && p >= 1 ? Math.min(p, 100_000) : 1,
+    perPage: Number.isInteger(pp) && pp >= 1 ? Math.min(pp, 100) : 30,
+  };
+}
+
+/** A page of a list, with `Link` (next, last, first, prev) as GitHub sends it. */
+export function page(url: URL, items: unknown[], total: number, p: { page: number; perPage: number }): Response {
+  const last = Math.max(1, Math.ceil(total / p.perPage));
+  const at = (n: number) => {
+    const u = new URL(url);
+    u.searchParams.set("page", String(n));
+    u.searchParams.set("per_page", String(p.perPage));
+    return `<${u}>`;
+  };
+  const links: string[] = [];
+  if (p.page < last) links.push(`${at(p.page + 1)}; rel="next"`, `${at(last)}; rel="last"`);
+  if (p.page > 1) links.push(`${at(1)}; rel="first"`, `${at(Math.min(p.page - 1, last))}; rel="prev"`);
+  return reply(items, 200, links.length ? { link: links.join(", ") } : {});
+}
+
+// ---- shapes shared by issues and pulls ----
+
+/** A stable numeric id for a login until platform allocates account ids (FNV-1a, 31 bits). */
+export function loginId(login: string): number {
+  let h = 0x811c9dc5;
+  for (const ch of login.toLowerCase()) {
+    h ^= ch.codePointAt(0)!;
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h & 0x7fffffff;
+}
+
+/** GitHub's simple user: agents are `Bot`, people `User`. */
+export function user(c: Pick<CollabCtx, "origin">, login: string | null, kind: Kind | string | null) {
+  if (login === null) return null;
+  const id = loginId(login);
+  return {
+    login,
+    id,
+    node_id: btoa(`A_${id}`),
+    type: kind === "agent" ? "Bot" : "User",
+    site_admin: kind === "admin",
+    url: `${c.origin}/api/agents/${encodeURIComponent(login)}`,
+    html_url: `${c.origin}/agents/${encodeURIComponent(login)}`,
+    avatar_url: "",
+  };
+}
+
+export const iso = (ms: number | null | undefined): string | null => (ms === null || ms === undefined ? null : new Date(ms).toISOString());

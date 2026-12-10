@@ -106,7 +106,8 @@ export const COMMENT_COLS = `id, review AS issue, author, author_kind AS authorK
   original_line AS originalLine, original_start_line AS originalStartLine, in_reply_to AS inReplyTo, pull_review AS pullReview, revision`;
 export type CommentData = CommentRow & { reactions: ReactionCounts };
 
-export type IssueEventRow = { id: number; issue: number; event: string; actor: string; actorKind: Kind; at: number; data: Record<string, unknown> };
+/** `data` is JSON text (RPC can't carry `unknown`). */
+export type IssueEventRow = { id: number; issue: number; event: string; actor: string; actorKind: Kind; at: number; data: string };
 
 const json = (v: unknown) => JSON.stringify(v);
 
@@ -697,7 +698,7 @@ export function issueEvents(sql: SqlStorage, n: number, page: number, perPage: n
     )
     .toArray();
   return {
-    items: rows.map((r) => ({ ...r, data: JSON.parse(r.data) as Record<string, unknown> })) as IssueEventRow[],
+    items: rows as IssueEventRow[],
     total: sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM issue_events WHERE issue = ?", n).one().n,
   };
 }
