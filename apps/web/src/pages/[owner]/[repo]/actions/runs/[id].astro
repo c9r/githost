@@ -32,6 +32,7 @@ if (Astro.request.method === "POST") {
     if (action === "rerun") (await api.ci.rerun(name, id), (done = "Re-running every job. A new attempt has started."));
     else if (action === "rerun-failed") (await api.ci.rerunFailed(name, id), (done = "Re-running the failed jobs and the jobs that need them."));
     else if (action === "cancel") (await api.ci.cancel(name, id), (done = "Cancelling. Running jobs stop within a few seconds."));
+    else if (action === "approve") (await api.ci.approve(name, id), (done = "Approved. The run starts as soon as a runner takes it."));
     else throw new ApiError(400, "Unknown action.");
   } catch (e) {
     if (!(e instanceof ApiError) || (e.status >= 500 && e.status !== 503)) throw e;
@@ -54,6 +55,8 @@ const note = flash(Astro.url);
 const st = ciState(run.status, run.conclusion);
 const writer = !!me && viewerCan(repo, "actions:write");
 const live = run.status !== "completed";
+// A run from a fork whose author can't write here, waiting for someone who can (POST …/approve).
+const waiting = !attempt && run.conclusion === "action_required";
 const failed = jobs.some((j) => j.conclusion === "failure" || j.conclusion === "cancelled" || j.conclusion === "timed_out");
 
 // Stages: a job's stage is one past the latest stage of the jobs it needs.
@@ -84,7 +87,9 @@ const apiUrl = `${Astro.url.origin}${ciApiPath(name)}/actions/runs/${run.id}`;
         <Fragment slot="actions">
           {writer && !attempt && (
             <div class="row run-actions">
-              {live ? (
+              {waiting ? (
+                <form method="post" action={here}><input type="hidden" name="action" value="approve" /><Button type="submit" variant="primary" icon="check">Approve and run</Button></form>
+              ) : live ? (
                 <form method="post" action={here}><input type="hidden" name="action" value="cancel" /><Button type="submit" variant="outline-danger" icon="stop" disabled={run.cancel_requested}>{run.cancel_requested ? "Cancelling…" : "Cancel run"}</Button></form>
               ) : (
                 <>
@@ -97,12 +102,20 @@ const apiUrl = `${Astro.url.origin}${ciApiPath(name)}/actions/runs/${run.id}`;
         </Fragment>
         <Fragment slot="description"><a href={actionsPath(name, { workflow: run.workflow_id })}>{run.path}</a></Fragment>
       </PageHeader>
+      {waiting && (
+        <Flash variant="attention" title="This run waits for approval.">
+          It comes from a pull request from a fork by <Who name={run.actor.login} kind={run.actor.type} />, who can't write to this repository, so its workflows don't run until someone who can approves them.
+          {writer ? " Read the pull request's changes first: approved, they run with no secrets and a read-only token, but they run." : " Someone who can write here approves it."}
+          {" "}Agents: <code>POST {ciApiPath(name)}/actions/runs/{run.id}/approve</code>.
+        </Flash>
+      )}
       {attempt && <Flash variant="attention" title="An earlier attempt.">You are looking at attempt {attempt} of {run.run_attempt}. <a href={here}>See the latest attempt</a>.</Flash>}
       <dl class="facts panel panel-pad">
         <dt>Triggered by</dt><dd><span class="row"><Who name={run.triggering_actor.login} kind={run.triggering_actor.type} /> <span class="muted">on {run.event}</span>{started && <span class="muted"><Time at={started} /></span>}</span></dd>
         <dt>Branch</dt><dd><Ref name={run.head_branch} href={actionsPath(name, { branch: run.head_branch })} max={0} /></dd>
         <dt>Commit</dt><dd><Oid oid={run.head_sha} href={commitPath(name, run.head_sha)} /></dd>
         <dt>{live ? "Running for" : "Took"}</dt><dd>{span(run.run_started_at, live ? null : run.updated_at) || "not started"}</dd>
+        {run.approved_by && <><dt>Approved by</dt><dd><span class="row"><Who name={run.approved_by.login} kind="User" />{ms(run.approved_at) && <span class="muted"><Time at={ms(run.approved_at)!} /></span>}</span></dd></>}
         <dt>Attempt</dt><dd>{attempt ?? run.run_attempt}{run.run_attempt > 1 && <span class="muted"> of {run.run_attempt}: {Array.from({ length: run.run_attempt }, (_, i) => i + 1).map((n, i) => <>{i > 0 && ", "}{n === (attempt ?? run.run_attempt) ? <span aria-current="page">#{n}</span> : <a href={n === run.run_attempt ? here : runPath(name, id, n)}>#{n}</a>}</>)}</span>}</dd>
         <dt>For agents</dt>
         <dd class="stack-sm agent-ids" data-copy-scope>
