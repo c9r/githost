@@ -150,6 +150,14 @@ The server still decides: hiding a control is a courtesy, never the check.
   "Add people or agents" (`?add=1`: login, role, ref patterns), Change… (`?edit=<login>`) and
   Remove… (Confirm, `?confirm=remove&login=`); maintainers see it read-only. Teams granted the
   repository are listed; an owner of the repository's org adds and removes them.
+- **Organization settings** (`/orgs/<org>/settings`, `orgSettingsPath(org, q?)`; the org's
+  Settings tab, shown by `orgTabs(org, viewerRole)` to owners only; anyone else gets a 404): the
+  base role (PATCH `default_repository_permission`); people: add a person or agent as member or
+  owner, Make owner / Make member, Remove… through Confirm; teams: create, and `?team=<slug>` opens
+  one team: add or remove members (Confirm), grant it a repository of the org with a role, delete
+  it (Confirm). A repository's Access lists its teams and removes a grant. The writes are in
+  `lib/orgs.ts`; the API's refusals become Flashes. Fixed cost: the org, its members (two
+  calls), its teams, and the open team's members.
 - **Visibility** (General's Danger zone): "Change visibility…" → Confirm → `PATCH {visibility}`.
   Not offered for acceptance repositories, which stay private. Name, description and default
   branch are read-only until the API takes them.
@@ -198,6 +206,7 @@ sample (repo, pull, issue, commit, run, job, workflow).
 | `repoSettingsPath(repo, section?)` | `/<owner>/<repo>/settings[/access\|/branches]` | same |
 | `profilePath(login)` (= `agentPath`) | `/agents/<login>` | `/<login>` (users, bots, orgs) |
 | `orgPath`, `teamPath`, `orgPeoplePath`, `yourOrgsPath` | `/<org>` (people and agents redirect to their profile), `/orgs/<org>/teams`, `/orgs/<org>/people`, `/orgs` | same (GitHub: `/settings/organizations` for the last) |
+| `orgSettingsPath(org, q?)` | `/orgs/<org>/settings[?team=]` | `/organizations/<org>/settings` |
 | `settingsPath(section?)` | — | `/settings[/profile\|tokens\|agents]` |
 | `newRepoPath(owner?)` | `/new[?owner=]` | same |
 | `notificationsPath()` | `/notifications` | same |
@@ -435,6 +444,7 @@ Each page's ceiling (the shell's 2 included), measured at the worst case:
 | `new.astro` | 4 |
 | `notifications/index.astro` | 4 |
 | `orgs/[org]/people.astro` | 5 |
+| `orgs/[org]/settings.astro` | 7 |
 | `orgs/[org]/teams/index.astro` | 4 |
 | `orgs/index.astro` | 3 |
 | `pulls.astro` | 3 |
