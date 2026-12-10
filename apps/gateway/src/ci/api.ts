@@ -10,7 +10,7 @@
 import type { Env } from "../env";
 import { repoStub } from "../env";
 import { liveKey, logKey } from "./names";
-import { cancelRun, dispatch, RunnerUnavailable } from "./runner";
+import { cancelRun, trySend } from "./runner";
 import { type ZipEntry, zipStream } from "./zip";
 import { CHECK_CONCLUSIONS, type CiError, type Dispatch, isErr, MAX_SECRET_BYTES, STATUS_STATES } from "./store";
 
@@ -127,13 +127,15 @@ const optTime = (v: unknown, field: string): number | null => {
   return Number.isFinite(t) ? t : fail(422, `${field} must be an ISO 8601 timestamp`);
 };
 
-async function send(c: CiCtx, d: Dispatch): Promise<boolean> {
-  try {
-    return await dispatch(c.env, d);
-  } catch (e) {
-    if (e instanceof RunnerUnavailable) return false;
-    throw e;
-  }
+/**
+ * Hand a dispatch to the runner and record how it went: taken, or pending for the Repo DO's
+ * alarm to retry (a runner still starting, or down). Either way the run is queued; the caller
+ * answers as GitHub does. Subrequests: the runner 1, the Repo DO 1.
+ */
+async function send(c: CiCtx, d: Dispatch): Promise<void> {
+  const error = await trySend(c.env, d);
+  if (error === null) await op(c, "dispatchSent", { id: d.dispatchId });
+  else await op(c, "dispatchFailed", { id: d.dispatchId, error });
 }
 
 // ---- actions: runs, jobs, logs, workflows ----
@@ -213,17 +215,15 @@ async function jobLogsLive(c: CiCtx): Promise<Response> {
 
 async function rerun(c: CiCtx, failedOnly: boolean): Promise<Response> {
   const id = idParam(c, "run_id");
-  const r = await op<{ dispatch: Dispatch; before: { status: string; conclusion: string | null } }>(c, "rerun", { id, failedOnly, actor: c.subject });
-  if (!(await send(c, r.dispatch))) {
-    await op(c, "rerunFailed", { id, before: r.before });
-    fail(503, "the runner did not accept the re-run; try again");
-  }
+  const r = await op<{ dispatch: Dispatch }>(c, "rerun", { id, failedOnly, actor: c.subject });
+  await send(c, r.dispatch);
   return jsonRes({}, 201);
 }
 
 async function cancel(c: CiCtx): Promise<Response> {
-  const r = await op<{ dispatchId: string; runId: number }>(c, "cancel", { id: idParam(c, "run_id") });
-  await cancelRun(c.env, r.dispatchId, r.runId);
+  const r = await op<{ dispatchId: string; runId: number; pending: boolean }>(c, "cancel", { id: idParam(c, "run_id") });
+  // A run no runner took has ended already; one that's running stops on the runner.
+  if (!r.pending) await cancelRun(c.env, r.dispatchId, r.runId);
   return jsonRes({}, 202);
 }
 
@@ -235,7 +235,7 @@ async function workflowDispatch(c: CiCtx): Promise<Response> {
   if (Object.keys(inputs as object).length > 25) fail(422, "at most 25 inputs");
   if (JSON.stringify(inputs).length > 65_535) fail(422, "inputs too large");
   const d = await op<Dispatch>(c, "workflowDispatch", { workflow: c.params.workflow_id, ref, inputs, actor: c.subject });
-  if (!(await send(c, d))) fail(503, "the runner did not accept the dispatch; try again");
+  await send(c, d);
   return new Response(null, { status: 204 });
 }
 

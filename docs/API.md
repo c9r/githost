@@ -558,6 +558,7 @@ statuses too.
 - `GET …/actions/runs/:run_id` → run: `id, name, head_branch, head_sha, path, run_number, run_attempt, event, status, conclusion, workflow_id, check_suite_id, actor, triggering_actor, created_at, updated_at, run_started_at, jobs_url, logs_url, cancel_url, rerun_url, previous_attempt_url, …`, plus ours: `cancel_requested`.
 - `POST …/actions/runs/:run_id/rerun` → 201. A new attempt of every job. Only completed runs (else 403).
 - `POST …/actions/runs/:run_id/rerun-failed-jobs` → 201. A new attempt of the failed, cancelled and timed-out jobs and the jobs that need them; the others are carried into the new attempt as they were (log included). 403 if none failed.
+- **When no runner is up** (starting, down, refusing), dispatches, re-runs and runs triggered by pushes and pull requests are not refused: the run is `queued` and its JSON says so in ours, `waiting_for_runner: {tries, next_try_at, last_error}` (null once a runner has taken it). The repository retries with backoff (15 s, 30 s, 1 min, 2 min, then every 5 min, a few runs per try); a run no runner takes within 6 hours ends `failure` with a `(runner)` job whose output says why. Cancelling a run no runner has taken ends it at once.
 - `POST …/actions/runs/:run_id/cancel` → 202. The runner stops the run's jobs; they end `cancelled`. 409 if already completed.
 
 ### Jobs and logs
@@ -570,7 +571,7 @@ statuses too.
 ### Workflows
 - `GET …/actions/workflows` → `{"total_count", "workflows": [{id, name, path, state, created_at, updated_at, url, html_url, badge_url}]}`: the workflows that have run at least once.
 - `GET …/actions/workflows/:workflow_id` (id or file name).
-- `POST …/actions/workflows/:workflow_id/dispatches` `{"ref": "main", "inputs": {…}}` → 204. Runs the workflow file (`.github/workflows/<file>`, even one that hasn't run before) at the tip of `ref` (a branch or tag), if it has a `workflow_dispatch` trigger. 422 for an unknown ref; 503 if the runner didn't take it.
+- `POST …/actions/workflows/:workflow_id/dispatches` `{"ref": "main", "inputs": {…}}` → 204. Runs the workflow file (`.github/workflows/<file>`, even one that hasn't run before) at the tip of `ref` (a branch or tag), if it has a `workflow_dispatch` trigger. 422 for an unknown ref. The run shows at once, `queued` (named after the file until the runner reads it).
 
 ### Secrets (write-only)
 - `GET …/actions/secrets` → `{"total_count", "secrets": [{name, created_at, updated_at}]}`. `GET …/actions/secrets/:name` → one.

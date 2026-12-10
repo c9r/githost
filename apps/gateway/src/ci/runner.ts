@@ -45,6 +45,18 @@ export async function dispatch(env: Env, d: Dispatch): Promise<boolean> {
   return res.ok;
 }
 
+/** Send a dispatch: null when the runner took it, else why not (unreachable, refused). */
+export async function trySend(env: Env, d: Dispatch): Promise<string | null> {
+  try {
+    const res = await runnerFetch(env, d.dispatchId, "/dispatch", d);
+    const text = res.ok ? "" : (await res.text()).slice(0, 200);
+    if (res.ok) await res.body?.cancel();
+    return res.ok ? null : `the runner answered ${res.status}${text ? `: ${text}` : ""}`;
+  } catch (e) {
+    return (e as Error).message;
+  }
+}
+
 /** Best effort: the runner also learns of a cancel from its next callback's reply. */
 export async function cancelRun(env: Env, dispatchId: string, runId: number): Promise<void> {
   try {
