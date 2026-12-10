@@ -13,6 +13,7 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { startFakeRunner } from "../api/fake-runner.mjs";
 import { servePort } from "../port.mjs";
+import { budgetRecorder } from "./budget.mjs";
 
 // --serve: PORT if given (and free), else a free port; without --serve, the host already at PORT.
 const PORT = process.argv.includes("--serve") ? await servePort() : Number(process.env.PORT || 8795);
@@ -27,6 +28,7 @@ process.on("exit", () => rmSync(tmp, { recursive: true, force: true, maxRetries:
 for (const [sig, code] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]]) process.once(sig, () => process.exit(code));
 const require = createRequire(join(root, "apps/web/package.json"));
 const { JSDOM, VirtualConsole } = require("jsdom");
+const budget = budgetRecorder(join(root, "apps/web/src/pages"));
 const axeSource = readFileSync(require.resolve("axe-core/axe.min.js"), "utf8");
 let failures = 0;
 
@@ -75,6 +77,7 @@ function browser() {
     },
     async get(path) {
       const res = await fetch(BASE + path, { headers: cookie ? { cookie } : {}, redirect: "manual" });
+      budget.record("GET", path, res);
       store(res);
       return { status: res.status, location: res.headers.get("location"), html: await res.text() };
     },
@@ -85,6 +88,7 @@ function browser() {
         headers: { origin: BASE, "content-type": "application/x-www-form-urlencoded", ...(cookie ? { cookie } : {}) },
         redirect: "manual",
       });
+      budget.record("POST", path, res);
       store(res);
       return { status: res.status, location: res.headers.get("location"), html: await res.text() };
     },
@@ -1068,6 +1072,31 @@ try {
       const text = r.html.replace(/<script[\s\S]*?<\/script>/g, "").replace(/<[^>]+>/g, " ");
       expect(!/\b0{7,}\b/.test(text), `${path} shows a zero oid: ${/.{0,40}\b0{7,}\b.{0,20}/.exec(text)?.[0]}`);
     }
+  });
+
+  await check("subrequests: every page under a fixed ceiling, the shell's calls included, and no page's count grows with data", async () => {
+    // The worst case: more repositories than a page lists, many issues, a long pull request
+    // timeline that notifies ada, a branch with a long history, then every URL again.
+    for (let i = 0; i < 105; i++) await api("POST", "/acceptance/repos", { body: { name: `bulk-${String(i).padStart(3, "0")}`, writers: ["builder"], readers: ["critic"] } });
+    for (let i = 0; i < 105; i++) await api("POST", "/api/repos/atlas/issues", { body: { title: `Bulk issue ${i}`, body: "@ada for the budget audit" } });
+    for (let i = 0; i < 60; i++) await api("POST", `/api/repos/atlas/reviews/${r1.id}/comments`, { auth: `Bearer ${builder.token}`, body: { body: `@ada note ${i}` } });
+    await git(w, "checkout", "-q", "-b", "long");
+    for (let i = 0; i < 120; i++) await git(w, "commit", "-q", "--allow-empty", "-m", `long ${i}`);
+    await git(w, "push", "-q", remote, "long");
+    await until(() => api("GET", "/api/repos"), (rs) => rs.length >= 105, "repo index");
+    // The routes no other check requests: the check-run redirect, "mark all as seen", your
+    // agents (a 404 while its flag is off), and sign-out (in a second session).
+    await b.get("/acceptance/atlas/runs/1");
+    await b.post("/seen", { cursor: "0" });
+    await b.get("/settings/agents");
+    const b2 = browser();
+    await b2.post("/signin", { name: "ada", token: ada.token });
+    await b2.post("/signout", {});
+    budget.worstCase();
+    for (const url of budget.urls()) await b.get(url);
+    const { problems, table } = budget.report();
+    console.log(`  web subrequests, most seen / ceiling, per page:\n${table.replace(/^/gm, "    ")}`);
+    expect(problems.length === 0, problems.join("\n    "));
   });
 
   await check("sign out ends the session", async () => {

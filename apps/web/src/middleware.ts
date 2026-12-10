@@ -32,7 +32,9 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
   }
   if (!ctx.locals.me && !isPublic) {
     const back = path + ctx.url.search;
-    return ctx.redirect(`/signin${back === "/" ? "" : `?next=${encodeURIComponent(back)}`}`, 303);
+    const res = ctx.redirect(`/signin${back === "/" ? "" : `?next=${encodeURIComponent(back)}`}`, 303);
+    res.headers.set("x-githost-web-subrequests", String(budget.used));
+    return res;
   }
   const res = await next();
   res.headers.set("x-githost-web-subrequests", String(budget.used));
