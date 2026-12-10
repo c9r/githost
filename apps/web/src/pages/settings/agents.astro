@@ -42,7 +42,7 @@ if (Astro.request.method === "POST") {
       return Astro.redirect(`${here}?${new URLSearchParams({ done: `${login} is revoked: its tokens and sessions have ended, and it can't get new ones until you restore it.` })}`, 303);
     } else if (action === "restore") {
       await restoreAgent(api, login);
-      return Astro.redirect(tokensFor(login, { new: "1", done: `${login} is restored. Its old tokens stay ended: give it a new one.` }), 303);
+      return Astro.redirect(tokensFor(login, { new: "1", done: `${login} is restored. Its old tokens and sessions stay ended: give it a new token.` }), 303);
     }
   } catch (e) {
     if (!(e instanceof ApiError) || e.status >= 500) throw e;
@@ -96,7 +96,7 @@ const note = flash(Astro.url);
     )}
     {target && confirm === "restore" && target.revoked && (
       <Confirm id="restore" title={`Restore ${target.login}?`} action={here} value="restore" confirm="Restore it" cancel={here} neutral>
-        Its grants work again once it has a token. Its old tokens stay ended: you'll give it a new one next.
+        Its grants work again once it has a token. Its old tokens and sessions stay ended: you'll give it a new token next.
         <input slot="fields" type="hidden" name="login" value={target.login} />
       </Confirm>
     )}
