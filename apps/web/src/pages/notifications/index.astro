@@ -101,7 +101,7 @@ const ICON: Record<NotificationThread["subject"]["type"], IconName> = {
   Discussion: "comment",
 };
 const KIND: Record<NotificationThread["subject"]["type"], string> = {
-  PullRequest: "Review",
+  PullRequest: "Pull request",
   Issue: "Issue",
   Commit: "Commit",
   Release: "Release",
@@ -144,13 +144,13 @@ const older = threads.length === PER_PAGE ? here({ page: page + 1 }) : undefined
 const newer = page > 1 ? here({ page: page - 1 > 1 ? page - 1 : null }) : undefined;
 const anyUnread = threads.some((t) => t.unread);
 const empty = {
-  unread: { title: "You're all caught up", text: "Nothing unread. New activity on reviews, issues and runs you take part in lands here." },
+  unread: { title: "You're all caught up", text: "Nothing unread. New activity on pull requests, issues and runs you take part in lands here." },
   participating: { title: "Nothing you're part of", text: "Threads you authored, were assigned, mentioned in or asked to review land here." },
-  all: { title: "No notifications", text: "When someone comments on, reviews or mentions you in something you take part in, it lands here." },
+  all: { title: "No notifications", text: "When someone comments on, reviews or mentions you in anything you take part in, it lands here." },
 }[view];
 ---
 <Layout title="Notifications" section={null}>
-  <PageHeader title="Notifications" description="Reviews, issues and runs you take part in, newest first.">
+  <PageHeader title="Notifications" description="Pull requests, issues and runs you take part in, newest first.">
     {anyUnread && (
       <form slot="actions" method="post" action={here()}>
         <input type="hidden" name="action" value="read-all" />
