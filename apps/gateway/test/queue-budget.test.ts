@@ -126,6 +126,45 @@ describe("queue consumers: worst-case subrequests per invocation, held to fixed 
     hold(Q.hookDeliveries, used);
   });
 
+  it("past the caps nothing is lost: a 100-message batch is retried, never acked, until all of it is delivered", async () => {
+    // Drain: run the consumer on the batch, then again on whatever it retried, until nothing is.
+    async function drain<T>(queue: string, bodies: T[], binding: string): Promise<{ sent: unknown[]; runs: number }> {
+      const sent: unknown[] = [];
+      let left = bodies;
+      let runs = 0;
+      while (left.length) {
+        if (++runs > 100) throw new Error(`${queue}: never drains`);
+        const retried: T[] = [];
+        const acked: T[] = [];
+        const batch = {
+          queue,
+          messages: left.map((body) => ({ id: crypto.randomUUID(), timestamp: new Date(), body, attempts: 99, ack: () => acked.push(body), retry: () => retried.push(body) })),
+          ackAll() {},
+          retryAll() {},
+        } as unknown as MessageBatch<QueueBody>;
+        const e = { ...(env as unknown as Env), [binding]: { sendBatch: async (ms: { body: unknown }[]) => void sent.push(...ms.map((m) => m.body)), send: async () => {} } };
+        await CONSUMERS[queue](batch, e as unknown as Env);
+        expect(acked).toEqual([]);
+        left = retried;
+      }
+      return { sent, runs };
+    }
+    // Its own setup (storage may be per test): public repositories in the Index, MAX_HOOKS hooks
+    // in each of the 5 the hook events go to (a full repository refuses more: harmless).
+    await indexStub(env as unknown as Env).ingest(Array.from({ length: N }, (_, i) => ev(i, { seq: 1, type: "repository", action: "created", payload: { collaborators: [] } })) as unknown as QueueBody[]);
+    for (let i = 0; i < 5; i++)
+      for (let k = 0; k < MAX_HOOKS; k++)
+        await repoStub(env as unknown as Env, `qa-org/r${i}`).createHook(`qa-org/r${i}`, { name: "web", active: true, events: ["*"], config: { url: `http://hooks.test/${i}/${k}`, content_type: "json", insecure_ssl: "0" } });
+    // notify: 100 events × 50 readers each = 5000 deliveries, 10 events a run.
+    const n = await drain(Q.notify, Array.from({ length: N }, (_, i) => ev(i)), "NOTIFY_DELIVER");
+    expect(n.runs).toBe(N / 10);
+    expect(new Set((n.sent as { login: string; event: string }[]).map((d) => `${d.event} ${d.login}`)).size).toBe(N * 50);
+    // hooks: 100 events in the 5 repositories with MAX_HOOKS hooks = 2000 deliveries, 5 events a run.
+    const h = await drain(Q.hooks, Array.from({ length: N }, (_, i) => ev(i % 5, { seq: 100 + i, id: `qa-h${i}` })), "HOOK_DELIVERIES");
+    expect(h.runs).toBe(N / 5);
+    expect(new Set((h.sent as DeliveryMessage[]).map((d) => `${d.seq} ${d.hook}`)).size).toBe(N * MAX_HOOKS);
+  });
+
   it("every platform consumer is audited, and the table is current", () => {
     expect(Object.keys(seen).sort()).toEqual(Object.keys(CEILINGS).sort());
     console.log(
