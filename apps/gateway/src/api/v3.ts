@@ -29,6 +29,7 @@ import { routes as notificationRoutes } from "../events/notifications";
 import { routes as accountRoutes } from "./v3-accounts";
 import { v3Routes as protectionRoutes } from "../pulls/protection";
 import { routes as orgRoutes } from "./v3-orgs";
+import { routes as repoRoutes } from "./v3-repos";
 
 export type { Action } from "../auth/actions";
 
@@ -170,6 +171,7 @@ export const ROUTES: Route[] = [
   ...platformRoutes,
   ...accountRoutes,
   ...orgRoutes,
+  ...repoRoutes,
   ...hookRoutes,
   ...notificationRoutes,
   ...ciRoutes,

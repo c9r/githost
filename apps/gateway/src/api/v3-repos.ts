@@ -1,0 +1,291 @@
+// GitHub's repository administration (/api/v3; docs/API.md, "Repository administration"):
+// changing and deleting a repository, its collaborators and their permission, its teams, and
+// its events. The router has run authorize() and can(action) before each handler; changes go
+// through the Repo DO with the caller as the actor, so its events (`member`, `repository`) feed
+// the index and webhooks. Subrequests per handler: at most 4 beyond authorize(), named on each.
+import { deleteRepo } from "../accounts/create";
+import { ACCEPTANCE_ORG, validLogin } from "../accounts/names";
+import { rank, type Role } from "../auth/actions";
+import { roleOf, type Subject } from "../auth/can";
+import { accountStub, indexStub, registry } from "../env";
+import type { OutEvent } from "../events/index-do";
+import { normalizePattern, validPattern } from "../patterns";
+import type { AccountRef } from "../registry";
+import type { Actor } from "../repo";
+import type { Collaborator } from "../repo/access";
+import { permissionsOf } from "./permissions";
+import { iso, repoShape, simpleUser } from "./shapes";
+import { teamId } from "./v3-accounts";
+import { ghBody, ghFail, ghJson, noContent, pageResponse, paging, type Route, type V3Ctx } from "./v3";
+
+const R = "/repos/:owner/:repo";
+
+/** GitHub's permission names ↔ our roles (ours accepted too). */
+const FROM_GITHUB: Record<string, Role> = { pull: "read", read: "read", triage: "triage", push: "write", write: "write", maintain: "maintain", admin: "admin" };
+/** GitHub's one-word permission for a role: `admin`, `maintain`, `push`, `triage`, `pull`. */
+const TO_GITHUB: Record<Role, string> = { admin: "admin", maintain: "maintain", write: "push", triage: "triage", read: "pull" };
+/** `permission` in …/collaborators/:u/permission: GitHub's four legacy names. */
+const legacyPermission = (r: Role | null) => (!r ? "none" : r === "admin" ? "admin" : rank(r) >= rank("write") ? "write" : "read");
+
+/** The Repo DO's actor for changes: the repository's handle and the caller. */
+const actor = (c: V3Ctx): Actor => ({ repo: c.full!.handle, name: c.actor.name, kind: c.actor.kind });
+
+const userOf = (c: V3Ctx, a: Pick<AccountRef, "id" | "login" | "type" | "owner">) =>
+  simpleUser(c.origin, { id: a.id, login: a.login, type: a.type === "Bot" ? "Bot" : a.type === "Organization" ? "Organization" : "User", owner: a.owner });
+
+const gitUrl = (c: V3Ctx) => `${c.origin}${c.full!.handle === c.full!.name ? `/${c.full!.name}` : `/${c.full!.owner}/${c.full!.name}`}.git`;
+
+// ---- the repository ----
+
+/** The repository as GitHub answers it, for the caller. Repo DO 2 + Registry 1, in parallel. */
+async function repoNow(c: V3Ctx) {
+  const [info, sum, [owner]] = await Promise.all([c.repo.accessInfo(), c.repo.summary(), registry(c.env).accounts([c.full!.owner])]);
+  if (!info) return ghFail(404, "Not Found");
+  const d = c.can("metadata:read");
+  return repoShape(c.origin, {
+    id: info.id,
+    owner: { id: owner?.id, login: info.owner, type: info.ownerType },
+    name: info.name,
+    visibility: info.visibility,
+    defaultBranch: sum.head,
+    createdAt: info.createdAt,
+    updatedAt: sum.updatedAt ?? info.createdAt,
+    pushedAt: sum.lastPush?.at ?? null,
+    role: d.ok ? d.role : null,
+    protected: info.protected,
+    cloneUrl: gitUrl(c),
+  });
+}
+
+/** `PATCH /repos/:owner/:repo` `{private?, visibility?}` (admins; members:admin). 4 calls. */
+async function patchRepo(c: V3Ctx): Promise<Response> {
+  const b = await ghBody(c.req);
+  const known = ["private", "visibility", "name"];
+  const unknown = Object.keys(b).filter((k) => !known.includes(k));
+  if (unknown.length) ghFail(422, `unsupported fields: ${unknown.join(", ")}`, { errors: unknown.map((field) => ({ resource: "Repository", field, code: "unsupported" })) });
+  if (b.name !== undefined && b.name !== c.full!.name) ghFail(422, "renaming repositories isn't supported");
+  let vis: "private" | "public" | null = null;
+  if (b.visibility !== undefined) vis = b.visibility === "public" || b.visibility === "private" ? b.visibility : ghFail(422, "visibility must be public or private");
+  if (b.private !== undefined) vis = b.private === true ? "private" : b.private === false ? "public" : ghFail(422, "private must be a boolean");
+  if (vis === "public" && c.full!.owner.toLowerCase() === ACCEPTANCE_ORG) ghFail(422, "acceptance repositories are always private");
+  if (vis && vis !== c.policy!.visibility) await c.repo.setVisibility(vis, actor(c));
+  return ghJson(await repoNow(c));
+}
+
+/**
+ * `DELETE /repos/:owner/:repo` (admins; members:admin). The acceptance repositories can't be
+ * deleted. 503 with `Retry-After` while the repository's events are still being sent.
+ */
+async function removeRepo(c: V3Ctx): Promise<Response> {
+  if (c.full!.owner.toLowerCase() === ACCEPTANCE_ORG) ghFail(403, "acceptance repositories can't be deleted");
+  const r = await deleteRepo(c.env, c.full!, c.policy!.ownerType, actor(c));
+  if (r === "busy") return ghJson({ message: "the repository's events are still being sent; retry", documentation_url: "https://docs.github.com/rest", status: "503" }, 503, { "retry-after": "5" });
+  return r === "ok" ? noContent() : ghFail(404, "Not Found");
+}
+
+// ---- collaborators ----
+
+function collaboratorShape(c: V3Ctx, x: Collaborator, a: AccountRef | undefined) {
+  return {
+    ...(a ? userOf(c, a) : simpleUser(c.origin, { login: x.login, type: x.type === "Bot" ? "Bot" : "User" })),
+    permissions: permissionsOf(x.role),
+    role_name: x.role,
+    // Ours: the grant's ref patterns (writes only inside them); null for every ref.
+    ref_patterns: x.refs,
+  };
+}
+
+/** `GET /repos/:owner/:repo/collaborators`: direct collaborators, by login (≤ 500). 2 calls. */
+async function listCollaborators(c: V3Ctx): Promise<Response> {
+  const aff = c.url.searchParams.get("affiliation") ?? "all";
+  if (!["all", "direct", "outside"].includes(aff)) ghFail(422, "affiliation must be outside, direct or all");
+  const info = (await c.repo.accessInfo()) ?? ghFail(404, "Not Found");
+  const all = [...info.collaborators].sort((x, y) => x.login.toLowerCase().localeCompare(y.login.toLowerCase())).slice(0, 500);
+  const p = paging(c.url);
+  const slice = all.slice((p.page - 1) * p.perPage, p.page * p.perPage);
+  const ids = new Map((slice.length ? await registry(c.env).accounts(slice.map((x) => x.login)) : []).map((a) => [a.login.toLowerCase(), a]));
+  return pageResponse(c, p, slice.map((x) => collaboratorShape(c, x, ids.get(x.login.toLowerCase()))), false, all.length);
+}
+
+/**
+ * A login's role on this repository from every source (roleOf()): its account, the Repo DO's
+ * policy for it, and its standing with the owner. 3 calls, in parallel.
+ */
+async function roleOfLogin(c: V3Ctx, login: string): Promise<{ account: AccountRef | null; role: Role | null }> {
+  if (!validLogin(login)) return { account: null, role: null };
+  const owner = c.policy!.owner;
+  const [[a], part, view] = await Promise.all([registry(c.env).accounts([login]), c.repo.policy(login), accountStub(c.env, owner).ownerView(login)]);
+  if (!a || a.type === "Organization" || !part) return { account: a ?? null, role: null };
+  const subject: Subject = {
+    id: a.id,
+    login: a.login,
+    type: a.type === "Bot" ? "Bot" : "User",
+    siteAdmin: false,
+    owner: a.owner,
+    orgs: view?.membership ? { [owner]: view.membership } : {},
+    token: null,
+  };
+  const policy = { ...part, baseRole: part.ownerType === "Organization" ? (view?.baseRole ?? null) : null, botOwner: view?.botOwner ?? null };
+  return { account: a, role: roleOf(subject, policy) };
+}
+
+/** `GET /repos/:owner/:repo/collaborators/:username`: 204 if they can read it, else 404. 3 calls. */
+async function isCollaborator(c: V3Ctx): Promise<Response> {
+  return (await roleOfLogin(c, c.params.username)).role ? noContent() : ghFail(404, "Not Found");
+}
+
+/** `GET /repos/:owner/:repo/collaborators/:username/permission`: their role from every source. 3 calls. */
+async function collaboratorPermission(c: V3Ctx): Promise<Response> {
+  const r = await roleOfLogin(c, c.params.username);
+  const a = r.account ?? ghFail(404, "Not Found");
+  return ghJson({
+    permission: legacyPermission(r.role),
+    role_name: r.role ?? "none",
+    user: { ...userOf(c, a), permissions: permissionsOf(r.role), role_name: r.role ?? "none" },
+  });
+}
+
+/**
+ * `PUT /repos/:owner/:repo/collaborators/:username` `{permission?, ref_patterns?}` (admins).
+ * Added at once, no invitation: 201 with GitHub's invitation shape (`accepted: true`) when new,
+ * 204 when changed. Ours: `ref_patterns`, the refs their writes are limited to. 2 calls.
+ */
+async function putCollaborator(c: V3Ctx): Promise<Response> {
+  const b = await ghBody(c.req);
+  const perm = b.permission ?? "push";
+  const role = (typeof perm === "string" && FROM_GITHUB[perm]) || ghFail(422, "permission must be pull, triage, push, maintain or admin");
+  const pats = b.ref_patterns;
+  const refs = pats === undefined || pats === null ? null : Array.isArray(pats) && pats.length && pats.every(validPattern) ? (pats as string[]).map(normalizePattern) : ghFail(422, "ref_patterns must be a non-empty list of ref patterns, or null");
+  if (!validLogin(c.params.username)) ghFail(404, "Not Found");
+  const [a] = await registry(c.env).accounts([c.params.username]);
+  if (!a || a.type === "Organization") ghFail(404, "Not Found");
+  const prev = await c.repo.setCollaborator({ login: a!.login, type: a!.type as Collaborator["type"], role, refs }, actor(c));
+  if (prev) return noContent();
+  return ghJson(
+    {
+      id: c.policy!.id * 1_000_000 + a!.id,
+      repository: { id: c.policy!.id, name: c.full!.name, full_name: c.full!.full, url: `${c.origin}/api/v3/repos/${c.full!.full}` },
+      invitee: userOf(c, a!),
+      inviter: simpleUser(c.origin, { id: c.subject.id || undefined, login: c.subject.login, type: c.subject.type === "Bot" ? "Bot" : "User" }),
+      permissions: TO_GITHUB[role],
+      created_at: iso(Date.now()),
+      expired: false,
+      // Ours: added at once, nothing to accept.
+      accepted: true,
+      url: `${c.origin}/api/v3/repos/${c.full!.full}/collaborators/${a!.login}`,
+      html_url: `${c.origin}/${c.full!.full}`,
+    },
+    201,
+  );
+}
+
+/** `DELETE /repos/:owner/:repo/collaborators/:username` (admins): 204 whether or not they were one. 1 call. */
+async function deleteCollaborator(c: V3Ctx): Promise<Response> {
+  if (validLogin(c.params.username)) await c.repo.removeCollaborator(c.params.username, actor(c));
+  return noContent();
+}
+
+// ---- teams ----
+
+/** `GET /repos/:owner/:repo/teams`: the teams granted it (org repositories). 2 calls; ≤ 500. */
+async function listRepoTeams(c: V3Ctx): Promise<Response> {
+  const p = paging(c.url);
+  if (c.policy!.ownerType !== "Organization") return pageResponse(c, p, [], false);
+  const [info, org] = await Promise.all([c.repo.accessInfo(), accountStub(c.env, c.policy!.owner).profile()]);
+  if (!info || !org) return ghFail(404, "Not Found");
+  const teams = await accountStub(c.env, org.login).teams();
+  const bySlug = new Map(teams.map((t) => [t.slug, t]));
+  const granted = info.teams.filter((t) => bySlug.has(t.slug));
+  const slice = granted.slice((p.page - 1) * p.perPage, p.page * p.perPage);
+  return pageResponse(
+    c,
+    p,
+    slice.map((g) => {
+      const t = bySlug.get(g.slug)!;
+      const api = `${c.origin}/api/v3/orgs/${encodeURIComponent(org.login)}/teams/${encodeURIComponent(t.slug)}`;
+      return {
+        id: teamId(org.id, t.id),
+        url: api,
+        html_url: `${c.origin}/orgs/${encodeURIComponent(org.login)}/teams/${encodeURIComponent(t.slug)}`,
+        name: t.name,
+        slug: t.slug,
+        description: null,
+        privacy: "closed",
+        notification_setting: "notifications_enabled",
+        permission: TO_GITHUB[g.role],
+        permissions: permissionsOf(g.role),
+        role_name: g.role,
+        members_url: `${api}/members{/member}`,
+        repositories_url: `${api}/repos`,
+        parent: null,
+      };
+    }),
+    false,
+    granted.length,
+  );
+}
+
+// ---- events ----
+
+const ZERO = "0".repeat(40);
+const pascal = (s: string) => s.replace(/(^|[_.])(\w)/g, (_m, _s, ch: string) => ch.toUpperCase());
+
+/** GitHub's event for one of the index's feed rows; our `githost` field keeps the row. */
+function eventShape(c: V3Ctx, e: OutEvent, actors: Map<string, AccountRef>) {
+  const { id, cursor: _c, at, repo: _r, agent, kind: _k, type: t, notify: _n, ...data } = e;
+  const short = (ref: string) => ref.replace(/^refs\/(heads|tags)\//, "");
+  let type: string;
+  let payload: Record<string, unknown> = data;
+  if (t === "ref.updated") {
+    const ref = String(data.ref ?? "");
+    const refType = ref.startsWith("refs/tags/") ? "tag" : "branch";
+    if (data.new === ZERO) (type = "DeleteEvent"), (payload = { ref: short(ref), ref_type: refType, pusher_type: "user" });
+    else if (data.old === ZERO) (type = "CreateEvent"), (payload = { ref: short(ref), ref_type: refType, master_branch: null, description: null, pusher_type: "user" });
+    else (type = "PushEvent"), (payload = { repository_id: c.policy!.id, push_id: id, ref, head: data.new, before: data.old });
+  } else type = `${pascal(t)}Event`;
+  const a = actors.get(agent.toLowerCase());
+  const u = simpleUser(c.origin, { id: a?.id, login: a?.login ?? agent, type: a?.type === "Bot" ? "Bot" : "User" });
+  return {
+    id: String(id),
+    type,
+    actor: { id: u.id, login: u.login, display_login: u.login, gravatar_id: "", url: u.url, avatar_url: u.avatar_url },
+    repo: { id: c.policy!.id, name: c.full!.full, url: `${c.origin}/api/v3/repos/${c.full!.full}` },
+    payload,
+    public: c.policy!.visibility === "public",
+    created_at: iso(at),
+    // Ours: the feed row as /api/events has it.
+    githost: { type: t, ...data },
+  };
+}
+
+/** As GitHub: the newest 300 events at most. */
+const MAX_EVENTS = 300;
+
+/** `GET /repos/:owner/:repo/events`: newest first (metadata:read). Index 1 + Registry 1. */
+async function repoEvents(c: V3Ctx): Promise<Response> {
+  const p = paging(c.url);
+  const from = (p.page - 1) * p.perPage;
+  if (from >= MAX_EVENTS) return pageResponse(c, p, [], false);
+  const n = Math.min(p.page * p.perPage + 1, MAX_EVENTS);
+  // The router checked metadata:read on this repository, so its rows are read as an admin.
+  const res = await indexStub(c.env).events({ name: "", admin: true }, { after: 0, limit: n, repo: c.full!.handle, last: n });
+  // RPC typing turns OutEvent's index signature into never: cast back to the DO's own type.
+  const newest = [...((res as unknown as { events: OutEvent[] }).events)].reverse();
+  const slice = newest.slice(from, from + p.perPage);
+  const logins = [...new Set(slice.map((e) => e.agent.toLowerCase()))];
+  const actors = new Map((logins.length ? await registry(c.env).accounts(logins) : []).map((a) => [a.login.toLowerCase(), a]));
+  const more = newest.length > from + p.perPage && from + p.perPage < MAX_EVENTS;
+  return pageResponse(c, p, slice.map((e) => eventShape(c, e, actors)), more);
+}
+
+export const routes: Route[] = [
+  { method: "PATCH", pattern: R, action: "members:admin", handler: patchRepo },
+  { method: "DELETE", pattern: R, action: "members:admin", handler: removeRepo },
+  { method: "GET", pattern: `${R}/collaborators`, action: "metadata:read", handler: listCollaborators },
+  { method: "GET", pattern: `${R}/collaborators/:username`, action: "metadata:read", handler: isCollaborator },
+  { method: "PUT", pattern: `${R}/collaborators/:username`, action: "members:admin", handler: putCollaborator },
+  { method: "DELETE", pattern: `${R}/collaborators/:username`, action: "members:admin", handler: deleteCollaborator },
+  { method: "GET", pattern: `${R}/collaborators/:username/permission`, action: "metadata:read", handler: collaboratorPermission },
+  { method: "GET", pattern: `${R}/teams`, action: "metadata:read", handler: listRepoTeams },
+  { method: "GET", pattern: `${R}/events`, action: "metadata:read", handler: repoEvents },
+];

@@ -276,6 +276,55 @@ export async function v3Checks(t) {
     eq(await status(asUma.rest.repos.createInOrg({ org, name: "bad name!" })), 422, "invalid name");
   });
 
+  await check("v3: collaborators: add (with ref patterns), list, check, permission, remove", async () => {
+    const own = { owner: uma.name, repo: "own" };
+    const added = await asUma.rest.repos.addCollaborator({ ...own, username: mo.name, permission: "push", ref_patterns: ["refs/heads/feature/*"] });
+    eq([added.status, added.data.accepted, added.data.permissions, added.data.invitee.login], [201, true, "push", mo.name], "added at once");
+    eq((await asUma.rest.repos.addCollaborator({ ...own, username: mo.name, permission: "push", ref_patterns: ["refs/heads/feature/*"] })).status, 204, "again: 204");
+    const list = (await asUma.rest.repos.listCollaborators(own)).data;
+    const m = list.find((x) => x.login === mo.name);
+    eq([m?.role_name, m?.permissions.push, m?.ref_patterns], ["write", true, ["refs/heads/feature/*"]], "listed");
+    eq((await asMo.rest.repos.checkCollaborator({ ...own, username: mo.name })).status, 204, "check");
+    eq(await status(asMo.rest.repos.checkCollaborator({ ...own, username: olga.name })), 404, "not one");
+    const perm = async (username) => (await asMo.rest.repos.getCollaboratorPermissionLevel({ ...own, username })).data;
+    eq([(await perm(mo.name)).permission, (await perm(uma.name)).permission, (await perm(olga.name)).permission], ["write", "admin", "none"], "permission");
+    eq(await status(asMo.rest.repos.addCollaborator({ ...own, username: olga.name })), 403, "a writer can't add");
+    eq(await status(asOlga.rest.repos.addCollaborator({ ...own, username: olga.name })), 404, "an outsider sees nothing");
+    eq(await status(asUma.rest.repos.addCollaborator({ ...own, username: mo.name, permission: "owner" })), 422, "bad permission");
+    eq((await asUma.rest.repos.removeCollaborator({ ...own, username: mo.name })).status, 204, "removed");
+    eq(await status(asMo.rest.repos.get(own)), 404, "gone with it");
+  });
+
+  await check("v3: PATCH and DELETE a repository; its teams; its events, newest first with Link", async () => {
+    const own = { owner: uma.name, repo: "own" };
+    eq((await asUma.rest.repos.update({ ...own, visibility: "public" })).data.visibility, "public", "made public");
+    eq((await anon.rest.repos.get(own)).data.permissions.pull, true, "anonymous reads it");
+    eq((await asUma.rest.repos.update({ ...own, private: true })).data.private, true, "private again");
+    eq(await status(anon.rest.repos.get(own)), 401, "anonymous: 401 again");
+    eq(await status(asUma.rest.repos.update({ ...own, description: "x" })), 422, "unsupported field");
+    eq(await status(asMo.rest.repos.update({ owner: org, repo: "a1", visibility: "public" })), 403, "a reader can't");
+    // Teams granted a repository.
+    await asUma.rest.teams.create({ org, name: "Ops" });
+    await asUma.rest.teams.addOrUpdateRepoPermissionsInOrg({ org, team_slug: "ops", owner: org, repo: "a1", permission: "maintain" });
+    const ts = (await asMo.rest.repos.listTeams({ owner: org, repo: "a1" })).data;
+    eq(ts.map((t) => [t.slug, t.permission, Number.isInteger(t.id)]), [["ops", "maintain", true]], "repo teams");
+    eq((await asMo.rest.repos.listTeams(own).catch((e) => ({ data: e.status }))).data, 404, "not readable: 404");
+    // Events: the acceptance repository the other checks pushed to and reviewed in.
+    const ev = await asAdmin.rest.activity.listRepoEvents({ owner: "acceptance", repo: stamp, per_page: 2 });
+    eq(ev.data.length, 2, "a page");
+    expect(/rel="next"/.test(ev.headers.link ?? ""), `link ${ev.headers.link}`);
+    const all = await asAdmin.paginate(asAdmin.rest.activity.listRepoEvents, { owner: "acceptance", repo: stamp, per_page: 100 });
+    expect(all.some((e) => e.type === "PushEvent" && e.payload.ref?.startsWith("refs/")), `no PushEvent in ${[...new Set(all.map((e) => e.type))]}`);
+    expect(all.every((e, i) => i === 0 || Date.parse(all[i - 1].created_at) >= Date.parse(e.created_at)), "newest first");
+    eq(await status(asOlga.rest.activity.listRepoEvents({ owner: "acceptance", repo: stamp })), 404, "outsider");
+    // Deleting: admins only; the acceptance repositories never.
+    eq(await status(asMo.rest.repos.delete({ owner: org, repo: "a3" })), 403, "a reader can't delete");
+    eq(await status(asAdmin.rest.repos.delete({ owner: "acceptance", repo: stamp })), 403, "acceptance repositories stay");
+    const del = await t.until(() => status(asMo.rest.repos.delete({ owner: mo.name, repo: "made" })), (s) => s !== 503, "events sent before delete");
+    eq(del, 204, "deleted");
+    eq(await status(asMo.rest.repos.get({ owner: mo.name, repo: "made" })), 404, "gone");
+  });
+
   // gh: `gh api` with a full http:// URL (gh forces https for GH_HOST's relative paths; see
   // docs/API.md, "Using gh") and the token from GH_ENTERPRISE_TOKEN for that host.
   const gh = await findGh();
