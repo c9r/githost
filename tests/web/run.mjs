@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
+import { startFakeRunner } from "../api/fake-runner.mjs";
 
 const PORT = Number(process.env.PORT || 8795);
 const TOKEN = process.env.ACCEPTANCE_TOKEN || "web-test-token";
@@ -98,7 +99,8 @@ async function audit(path, html) {
 
 async function serve() {
   const log = createWriteStream(join(tmp, "serve.log"));
-  const child = spawn("pnpm", ["acceptance:serve"], { cwd: root, env: { ...process.env, PORT: String(PORT), ACCEPTANCE_TOKEN: TOKEN }, stdio: ["ignore", "pipe", "pipe"], detached: true });
+  // CI's runner is played by the tests (the Actions pages) through a stand-in at RUNNER_URL.
+  const child = spawn("pnpm", ["acceptance:serve"], { cwd: root, env: { ...process.env, PORT: String(PORT), ACCEPTANCE_TOKEN: TOKEN, RUNNER_URL: runner.url }, stdio: ["ignore", "pipe", "pipe"], detached: true });
   child.stderr.pipe(log);
   await new Promise((resolve, reject) => {
     const t = setTimeout(() => reject(new Error("no ready line")), 600_000);
@@ -111,8 +113,10 @@ async function serve() {
   return child;
 }
 
+const runner = await startFakeRunner();
 const child = process.argv.includes("--serve") ? await serve() : null;
 const stop = () => {
+  runner.close();
   if (child) try { process.kill(-child.pid, "SIGTERM"); } catch {}
 };
 
@@ -190,6 +194,89 @@ try {
     });
   }
 
+  // ---- Actions: a run played through the runner's side of the contract (fake runner).
+  const V3 = "/api/v3/repos/acceptance/atlas";
+  const internal = async (method, path, body, raw) => {
+    const res = await fetch(BASE + path, { method, headers: { "x-githost-secret": runner.secret ?? "", ...(raw === undefined ? { "content-type": "application/json" } : {}) }, body: raw ?? JSON.stringify(body) });
+    const text = await res.text();
+    if (!res.ok) throw new Error(`${method} ${path} → ${res.status} ${text}`);
+    return text ? JSON.parse(text) : null;
+  };
+  const ci = {};
+  await check("Actions: a run seeded through the runner contract", async () => {
+    const main = commits[0].oid;
+    const dispatch = async () => {
+      await api("POST", `${V3}/actions/workflows/ci.yml/dispatches`, { auth: `Bearer ${ada.token}`, body: { ref: "main" } });
+      const d = runner.dispatches.at(-1);
+      return internal("POST", "/internal/ci/runs", {
+        dispatchId: d.dispatchId, repo: d.repo, workflowPath: ".github/workflows/ci.yml", workflowName: "CI", sha: d.sha, ref: d.ref, event: d.event, actor: d.actor,
+        jobs: [{ key: "build", name: "build", needs: [] }, { key: "test", name: "test", needs: ["build"] }],
+      });
+    };
+    const t = (s) => new Date(Date.now() - s * 1000).toISOString();
+    const done = await dispatch();
+    const J = (id) => `/internal/ci/jobs/acceptance/atlas/${id}`;
+    const L = (id, seq) => `/internal/ci/logs/acceptance/atlas/${id}${seq === undefined ? "" : `/${seq}`}`;
+    const buildLog = `${t(60)} ##[group]Run make\n${t(60)} make\n${t(60)} ##[endgroup]\n${t(59)} compiled 12 files\n`;
+    await internal("PUT", L(done.jobIds.build), undefined, buildLog);
+    await internal("POST", J(done.jobIds.build), { status: "completed", conclusion: "success", startedAt: t(60), completedAt: t(50), steps: [{ number: 1, name: "Build it", status: "completed", conclusion: "success", startedAt: t(60), completedAt: t(50) }] });
+    const testLog = `${t(49)} ##[group]Run make test\n${t(49)} make test\n${t(49)} ##[endgroup]\n${t(48)} FAIL parser_test: quoted comma\n${t(47)} ##[error]Process completed with exit code 2.\n`;
+    await internal("PUT", L(done.jobIds.test), undefined, testLog);
+    await internal("POST", J(done.jobIds.test), { status: "completed", conclusion: "failure", startedAt: t(49), completedAt: t(40), steps: [{ number: 1, name: "Run the tests", status: "completed", conclusion: "failure", startedAt: t(49), completedAt: t(40) }] });
+    const live = await dispatch();
+    await internal("POST", J(live.jobIds.build), { status: "in_progress", startedAt: t(5), steps: [{ number: 1, name: "Build it", status: "in_progress", startedAt: t(5) }] });
+    await internal("POST", L(live.jobIds.build, 0), undefined, `${t(5)} ##[group]Run make\n${t(4)} compiling 3 of 12\n`);
+    const builder2 = { authorization: `Bearer ${builder.token}` };
+    await fetch(`${BASE}${V3}/check-runs`, { method: "POST", headers: { ...builder2, "content-type": "application/json" }, body: JSON.stringify({ name: "lint-by-agent", head_sha: main, status: "completed", conclusion: "success", output: { title: "No findings", summary: "0 issues" } }) });
+    Object.assign(ci, { done, live, main });
+  });
+
+  const ciPages = () => [
+    ["/r/atlas/actions", ["CI #1", "CI #2", "failure", "in progress", "ci.yml"]],
+    ["/r/atlas/actions?status=failure", ["CI #1"]],
+    [`/r/atlas/actions/runs/${ci.done.runId}`, ["CI #1", "Re-run failed jobs", "needs build", "Download all logs"]],
+    [`/r/atlas/actions/runs/${ci.live.runId}`, ["CI #2", "Cancel run"]],
+    [`/r/atlas/actions/jobs/${ci.done.jobIds.test}`, ["Run the tests", "FAIL parser_test: quoted comma", "Process completed with exit code 2.", "View the raw log"]],
+    [`/r/atlas/actions/jobs/${ci.live.jobIds.build}`, ["compiling 3 of 12", "Live: new output appears", "astro-island"]],
+    [`/r/atlas/commit/${ci.main}`, ["Checks", "lint-by-agent", "No findings", "test"]],
+    // The second run's jobs are the latest of each name: still running.
+    ["/r/atlas/commits", ["checks running"]],
+  ];
+  await check("Actions: the tab is in the repository header", async () => {
+    const r = await b.get("/r/atlas");
+    expect(/href="\/r\/atlas\/actions"/.test(r.html), "no Actions tab");
+  });
+  for (const [path, texts] of ci.done ? ciPages() : []) {
+    await check(`page ${path} renders CI and is axe-clean`, async () => {
+      const r = await b.get(path);
+      expect(r.status === 200, `status ${r.status} ${r.location ?? ""}`);
+      for (const t of texts) expect(r.html.includes(t), `missing "${t}"`);
+      const v = await audit(path, r.html);
+      expect(v.length === 0, v.join("\n    "));
+    });
+  }
+  await check("Actions: a reader sees runs but no re-run or cancel", async () => {
+    const c = browser();
+    await c.post("/signin", { name: "critic", token: critic.token });
+    const r = await c.get(`/r/atlas/actions/runs/${ci.done.runId}`);
+    expect(r.status === 200 && r.html.includes("CI #1"), `status ${r.status}`);
+    expect(!r.html.includes("Re-run"), "re-run offered to a reader");
+    const p = await c.post(`/r/atlas/actions/runs/${ci.done.runId}`, { action: "rerun" });
+    expect(new URL(p.location, BASE).searchParams.get("failed")?.includes("aren't allowed"), `reader re-ran: ${p.location}`);
+  });
+  await check("Actions: re-run failed jobs and cancel through the run page's forms", async () => {
+    const before = runner.dispatches.length;
+    const p = await b.post(`/r/atlas/actions/runs/${ci.done.runId}`, { action: "rerun-failed" });
+    expect(new URL(p.location, BASE).searchParams.get("done")?.includes("Re-running the failed jobs"), `rerun: ${p.location}`);
+    const d = runner.dispatches.at(-1);
+    expect(runner.dispatches.length === before + 1 && d.rerun?.runId === ci.done.runId && d.rerun.jobs?.join() === "test", `dispatch ${JSON.stringify(d?.rerun)}`);
+    const c = await b.post(`/r/atlas/actions/runs/${ci.live.runId}`, { action: "cancel" });
+    expect(new URL(c.location, BASE).searchParams.get("done")?.includes("Cancelling"), `cancel: ${c.location}`);
+    expect(runner.cancels.at(-1)?.runId === ci.live.runId, "runner got no /cancel");
+    const after = await b.get(`${c.location}`);
+    expect(after.html.includes("Cancelling") && after.html.includes('data-focus-on-load'), "no outcome shown after cancel");
+  });
+
   await check("a burst of pushes to one branch is one feed row, each push behind a disclosure, and stays axe-clean", async () => {
     for (let i = 1; i <= 3; i++) {
       writeFileSync(join(w, "burst.txt"), `${i}\n`);
@@ -229,8 +316,8 @@ try {
     expect(h.includes('aria-label="Create new…"') && h.includes('aria-label="Account: ada"'), "no create or avatar menu");
     expect(h.includes('action="/signout"'), "no sign-out in the avatar menu");
     const tabs = h.split('aria-label="Repository"')[1]?.split("</nav>")[0] ?? "";
-    for (const t of ["Code", "Pull requests", "Settings"]) expect(tabs.includes(`>${t}<`), `tab ${t} missing`);
-    for (const t of ["Issues", "Actions"]) expect(!tabs.includes(`>${t}<`), `disabled tab ${t} shown`);
+    for (const t of ["Code", "Pull requests", "Actions", "Settings"]) expect(tabs.includes(`>${t}<`), `tab ${t} missing`);
+    for (const t of ["Issues"]) expect(!tabs.includes(`>${t}<`), `disabled tab ${t} shown`);
     expect(/aria-current="page"[^>]*>(?:(?!<\/a>)[\s\S])*>Code</.test(tabs), "Code tab not current");
   });
 

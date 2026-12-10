@@ -1,0 +1,159 @@
+// A job's log, step by step. The job page renders this on the server (all of it, without
+// JavaScript); while the job runs it hydrates and tails the log: GET …/logs/live?after=<part>
+// (same origin, session cookie) every couple of seconds, and the job itself less often for its
+// steps' states, until the log is whole. Each poll is one request to the gateway.
+import { useEffect, useRef, useState } from "react";
+import { ICONS } from "../components/icons";
+import { lookOf } from "../components/states";
+import type { CiJob, CiLivePage } from "../lib/api";
+import { ciState, ciWord, span } from "../lib/format";
+import { type LogLine, type LogSection, lines as split, sections } from "../lib/joblog";
+
+interface Props {
+  /** `/api/v3/repos/<owner>/<name>/actions/jobs/<id>`. */
+  api: string;
+  job: Pick<CiJob, "id" | "status" | "conclusion" | "steps">;
+  /** The log so far (the whole log once complete). */
+  text: string;
+  complete: boolean;
+  /** The next live part to read. */
+  next: number;
+}
+
+const POLL_MS = 2000;
+const JOB_EVERY = 3;
+
+function StateIcon({ state }: { state: string }) {
+  const l = lookOf(state, "run");
+  return (
+    <span className={`state state-sm state-icon label-${l.v}`}>
+      <svg className="octicon" width={12} height={12} viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false" dangerouslySetInnerHTML={{ __html: ICONS[l.icon] }} />
+      <span className="sr-only">{ciWord(state)}</span>
+    </span>
+  );
+}
+
+/** A section's state: its step's; for the setup (no step), done once a step has started. */
+function stepState(s: LogSection, jobDone: boolean, last: boolean): string {
+  if (s.step) return ciState(s.step.status, s.step.conclusion);
+  if (!last) return "success";
+  return jobDone ? "neutral" : "in_progress";
+}
+
+/** A step opens by itself when it failed or is running. */
+const opensItself = (state: string) => state === "failure" || state === "in_progress" || state === "timed_out" || state === "cancelled";
+
+function Lines({ lines }: { lines: LogLine[] }) {
+  return (
+    <table className="code log">
+      <tbody>
+        {lines.map((l) => (
+          <tr key={l.n} id={`L${l.n}`} className={l.group ? "group" : l.level ?? undefined}>
+            <td className="ln"><a href={`#L${l.n}`} aria-label={`Line ${l.n}`} tabIndex={-1}>{l.n}</a></td>
+            <td>{l.level === "error" ? <><span className="sr-only">Error: </span>{l.text}</> : l.level === "warning" ? <><span className="sr-only">Warning: </span>{l.text}</> : l.text}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+function Section({ s, state, open, onToggle }: { s: LogSection; state: string; open: boolean; onToggle: (open: boolean) => void }) {
+  const time = s.step && state !== "skipped" && state !== "queued" ? span(s.step.started_at, s.step.completed_at) : "";
+  return (
+    <details className="step" open={open} onToggle={(e) => onToggle((e.currentTarget as HTMLDetailsElement).open)}>
+      <summary>
+        <StateIcon state={state} />
+        <span className="step-name">{s.title}</span>
+        {time && <span className="step-time muted">{time}</span>}
+      </summary>
+      {s.lines.length === 0 ? (
+        <p className="step-empty muted small">{state === "skipped" ? "This step was skipped." : state === "in_progress" || state === "queued" ? "No output yet." : "No output."}</p>
+      ) : (
+        <div className="step-body" tabIndex={0} role="region" aria-label={`Log of ${s.title}, scrollable`}>
+          <Lines lines={s.lines} />
+        </div>
+      )}
+    </details>
+  );
+}
+
+export default function JobLog({ api, job: initialJob, text, complete: initialComplete, next: initialNext }: Props) {
+  const first = split(text);
+  const [all, setAll] = useState<LogLine[]>(first.lines);
+  const [job, setJob] = useState(initialJob);
+  const [complete, setComplete] = useState(initialComplete);
+  const [note, setNote] = useState("");
+  const rest = useRef(first.rest);
+  const next = useRef(initialNext);
+  const done = job.status === "completed";
+  const secs = sections(all, job.steps);
+  // Which sections the reader opened or closed: their choice sticks; others follow the state.
+  const [chosen, setChosen] = useState<Record<number, boolean>>({});
+
+  useEffect(() => {
+    if (initialComplete) return;
+    let stop = false;
+    let tick = 0;
+    let timer: ReturnType<typeof setTimeout>;
+    const poll = async () => {
+      try {
+        const res = await fetch(`${api}/logs/live?after=${next.current}`, { credentials: "same-origin", headers: { accept: "application/json" } });
+        if (res.ok) {
+          const p = (await res.json()) as CiLivePage;
+          if (p.text) {
+            const got = split(rest.current + p.text, 0);
+            rest.current = got.rest;
+            setAll((prev) => {
+              const base = prev.length ? prev[prev.length - 1].n + 1 : 1;
+              return prev.concat(got.lines.map((l, i) => ({ ...l, n: base + i })));
+            });
+          }
+          next.current = p.next;
+          if (p.complete) {
+            if (rest.current) {
+              const tail = split(`${rest.current}\n`, 0).lines;
+              rest.current = "";
+              setAll((prev) => prev.concat(tail.map((l, i) => ({ ...l, n: (prev.at(-1)?.n ?? 0) + 1 + i }))));
+            }
+            stop = true;
+          }
+        }
+        if (stop || tick++ % JOB_EVERY === 0) {
+          const jr = await fetch(api, { credentials: "same-origin", headers: { accept: "application/json" } });
+          if (jr.ok) {
+            const j = (await jr.json()) as CiJob;
+            setJob({ id: j.id, status: j.status, conclusion: j.conclusion, steps: j.steps });
+            if (j.status === "completed" && stop) setNote(`The job finished: ${ciWord(ciState(j.status, j.conclusion))}. Its log is complete.`);
+          }
+        }
+        if (stop) setComplete(true);
+      } catch {
+        // Offline for a moment: try again on the next tick.
+      }
+      if (!stop) timer = setTimeout(poll, POLL_MS);
+    };
+    timer = setTimeout(poll, POLL_MS);
+    return () => {
+      stop = true;
+      clearTimeout(timer);
+    };
+  }, [api, initialComplete]);
+
+  return (
+    <div className="job-log stack">
+      <div className="job-log-bar small muted">
+        <span role="status" aria-live="polite">{complete ? note || "Log complete." : "Live: new output appears as the job runs."}</span>
+      </div>
+      {secs.length === 0 ? (
+        <p className="empty">{done ? "This job wrote no log." : "Waiting for the runner to start this job."}</p>
+      ) : (
+        secs.map((s, i) => {
+          const state = stepState(s, done, i === secs.length - 1);
+          const open = chosen[s.key] ?? opensItself(state);
+          return <Section key={s.key} s={s} state={state} open={open} onToggle={(o) => o !== open && setChosen((c) => ({ ...c, [s.key]: o }))} />;
+        })
+      )}
+    </div>
+  );
+}

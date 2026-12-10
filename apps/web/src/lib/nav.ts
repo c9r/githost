@@ -96,7 +96,7 @@ export const REPO_TABS: readonly RepoTab[] = [
   { key: "code", label: "Code", icon: "code", href: repoPath, enabled: true },
   { key: "issues", label: "Issues", icon: "issue-opened", href: repoIssuesPath, count: (c) => c.openIssues, enabled: false },
   { key: "pulls", label: "Pull requests", icon: "git-pull-request", href: repoPullsPath, count: (c) => c.openPulls, enabled: true },
-  { key: "actions", label: "Actions", icon: "play", href: repoActionsPath, enabled: false },
+  { key: "actions", label: "Actions", icon: "play", href: repoActionsPath, enabled: true },
   { key: "settings", label: "Settings", icon: "gear", href: repoSettingsPath, enabled: (c) => viewerCan(c, "settings:write") },
 ];
 
