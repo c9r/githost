@@ -362,6 +362,13 @@ engine. Each commit carries `account`: `{"login", "type": "User"|"Bot"}` where i
 is this host's noreply address for an account, else null (a claim, as on GitHub; who pushed is
 the verified fact). 404 if `path` isn't a file at `ref`.
 
+### `GET /api/repos/:repo/tags?page=1&per_page=30`
+A page of tags (at most 100), newest commit first (by the peeled commit's time, then name):
+`{"total", "page", "perPage", "tags": [{"name", "oid", "author": {"name", "email", "at"},
+"committedAt", "release"}]}`. `oid` is the tag's commit (annotated tags peeled). `release` is the
+tag's published release, `{"id", "name", "prerelease"}`, else null. `Link: …; rel="next"` while
+there are more. Fixed cost: Repo state, one engine call, one Repo query for the page's releases.
+
 ### `GET /api/repos/:repo/branches?page=1&per_page=30`
 A page of branches (at most 100), the default first, then by tip commit time, newest first:
 `{"default", "total", "page", "perPage", "branches": [{"name", "oid", "default", "protected",
@@ -1039,12 +1046,19 @@ ours: `agent`, `human` or `admin`).
   agent can still release a tag that exists). Errors: 422 `already_exists` (tag has a release),
   422 `invalid` (bad tag name or target), 409 (the tag appeared concurrently; retry).
 - `GET …/releases/{id}`, `GET …/releases/latest` (newest non-draft, non-prerelease),
-  `GET …/releases/tags/{tag}` (published only).
+  `GET …/releases/tags/{tag}` (published only, as on GitHub; ours: writers also find a draft by
+  its tag, so its `html_url` opens for them).
 - `PATCH …/releases/{id}` any of the create fields. `draft: false` publishes (sets `published_at`,
   creates the tag if missing, as above).
 - `DELETE …/releases/{id}` → 204. Deletes its assets; the tag stays.
 
 **Release**: `{url, html_url, assets_url, upload_url, tarball_url, zipball_url, id, node_id, tag_name, target_commitish, name, body, draft, prerelease, created_at, published_at, author, assets}`.
+With `Accept: application/vnd.github.html+json` (or `full+json`), as on GitHub, each release
+also has `body_html`: the notes rendered by the engine's markdown, as READMEs are (CommonMark
+with GitHub's extensions, sanitized; at most 128 KiB of each body). One engine call per response,
+whatever the page size; none when no release has notes. `html_url` opens the release's page in
+the web UI (`/<owner>/<repo>/releases/tag/<tag>`); the list is at `/<owner>/<repo>/releases`, and
+tags at `/<owner>/<repo>/tags`.
 
 ### Release assets
 Bytes live in R2 (`assets/r<repo id>/<release>/<asset>`: renames move nothing); a request never holds them in memory.

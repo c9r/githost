@@ -9,6 +9,8 @@ import {
   activityPath,
   agentsPath,
   branchesPath,
+  releasesPath,
+  tagsPath,
   dashboardPath,
   notificationsPath,
   orgPath,
@@ -118,11 +120,13 @@ export function repoTabs(ctx: RepoTabContext): (RepoTab & { url: string; n: numb
 }
 
 /** The Code tab's own sub-navigation. Files is the repository's front page (tree and README). */
-export type CodeViewKey = "files" | "branches" | "commits" | "compare" | "log";
+export type CodeViewKey = "files" | "branches" | "tags" | "releases" | "commits" | "compare" | "log";
 /** `enabled: false` hides a view until its page exists. */
 export const CODE_VIEWS: readonly { key: CodeViewKey; label: string; icon: IconName; href: (repo: string) => string; enabled: boolean }[] = [
   { key: "files", label: "Files", icon: "file-directory-fill", href: repoPath, enabled: true },
   { key: "branches", label: "Branches", icon: "git-branch", href: branchesPath, enabled: true },
+  { key: "tags", label: "Tags", icon: "tag", href: tagsPath, enabled: true },
+  { key: "releases", label: "Releases", icon: "download", href: releasesPath, enabled: true },
   { key: "commits", label: "Commits", icon: "git-commit", href: (r) => `${repoPath(r)}/commits`, enabled: true },
   { key: "compare", label: "Compare", icon: "git-compare", href: (r) => `${repoPath(r)}/compare`, enabled: true },
   { key: "log", label: "Ref log", icon: "history", href: (r) => `${repoPath(r)}/log`, enabled: true },

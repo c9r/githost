@@ -112,11 +112,24 @@ export class ReleaseStore {
       .map((r) => this.withAssets(r)!);
   }
 
-  /** By id (drafts only when `drafts`), by tag (published only, as GitHub), or the latest. */
+  /** The published releases of these tags (at most 100 asked): the Tags page's links. */
+  forTags(tags: string[]): { id: number; tag: string; name: string | null; prerelease: number }[] {
+    const t = tags.slice(0, 100);
+    if (!t.length) return [];
+    return this.sql
+      .exec<{ id: number; tag: string; name: string | null; prerelease: number }>(
+        `SELECT id, tag, name, prerelease FROM releases WHERE draft = 0 AND tag IN (${t.map(() => "?").join(", ")})`,
+        ...t,
+      )
+      .toArray();
+  }
+
+  /** By id (drafts only when `drafts`), by tag (published only unless `drafts`: ours, for writers), or the latest. */
   get(w: Which, drafts: boolean): Release | null {
     if ("id" in w)
       return this.withAssets(this.sql.exec<ReleaseRow>(`SELECT ${RCOLS} FROM releases WHERE id = ? AND (? OR draft = 0)`, w.id, drafts ? 1 : 0).toArray()[0]);
-    if ("tag" in w) return this.withAssets(this.sql.exec<ReleaseRow>(`SELECT ${RCOLS} FROM releases WHERE tag = ? AND draft = 0`, w.tag).toArray()[0]);
+    if ("tag" in w)
+      return this.withAssets(this.sql.exec<ReleaseRow>(`SELECT ${RCOLS} FROM releases WHERE tag = ? AND (? OR draft = 0)`, w.tag, drafts ? 1 : 0).toArray()[0]);
     return this.withAssets(
       this.sql.exec<ReleaseRow>(`SELECT ${RCOLS} FROM releases WHERE draft = 0 AND prerelease = 0 ORDER BY created_at DESC, id DESC LIMIT 1`).toArray()[0],
     );

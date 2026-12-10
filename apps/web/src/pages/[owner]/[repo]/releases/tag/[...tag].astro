@@ -1,0 +1,81 @@
+---
+/**
+ * A release, at the page its html_url names (`/<owner>/<repo>/releases/tag/<tag>`): the notes
+ * rendered by the engine's markdown, the assets with sizes (downloads at their
+ * browser_download_url), the source archives, and the tag's commit. Two API calls: the release
+ * (html+json) and the tag's commit (none for a draft whose tag doesn't exist yet).
+ */
+import Icon from "../../../../../components/Icon.astro";
+import Label from "../../../../../components/Label.astro";
+import Oid from "../../../../../components/Oid.astro";
+import PageHeader from "../../../../../components/PageHeader.astro";
+import Time from "../../../../../components/Time.astro";
+import Who from "../../../../../components/Who.astro";
+import Layout from "../../../../../layouts/Layout.astro";
+import { ApiError } from "../../../../../lib/api";
+import { archivePath, bytes, commitPath, releasesPath, repoParam, subject, treePath } from "../../../../../lib/format";
+import { load } from "../../../../../lib/page";
+
+const name = repoParam(Astro.params);
+const tag = Astro.params.tag ?? "";
+const { api } = Astro.locals;
+const data = await load(Astro, () => api.releaseByTag(name, tag));
+if (data instanceof Response) return data;
+const r = data;
+// The tag's commit: a draft's tag may not exist until it's published.
+const commit = await api.commits(name, { ref: `refs/tags/${tag}`, limit: 1 }).then((c) => c[0] ?? null).catch((e) => {
+  if (e instanceof ApiError && e.status === 404) return null;
+  throw e;
+});
+const title = r.name || r.tag_name;
+const path = (u: string) => new URL(u, Astro.url).pathname;
+---
+<Layout title={`${title} · Releases · ${name}`} repo={{ name, tab: "code", code: "releases" }}>
+  <p class="small"><a href={releasesPath(name)}>← Releases</a></p>
+  <PageHeader title={title}>
+    <Fragment slot="description">
+      <span class="rel-meta">
+        {r.draft && <Label size="sm">Draft</Label>}
+        {r.prerelease && <Label size="sm">Pre-release</Label>}
+        <span class="ref"><Icon name="tag" /> {r.tag_name}</span>
+        <Who name={r.author.login} kind={r.author.kind ?? r.author.type} size={16} />
+        {r.published_at ? <span>released <Time at={Date.parse(r.published_at)} /></span> : <span>drafted <Time at={Date.parse(r.created_at)} /></span>}
+        {commit && <span><Icon name="git-commit" /> <Oid oid={commit.oid} href={commitPath(name, commit.oid)} /> <span class="muted">{subject(commit.message)}</span></span>}
+      </span>
+    </Fragment>
+  </PageHeader>
+  <div class="stack-lg">
+    <section class="panel" aria-label="Release notes">
+      {r.body_html ? <div class="markdown panel-pad rel-body" set:html={r.body_html} /> : <p class="panel-pad muted">No release notes.</p>}
+    </section>
+    <section class="panel" aria-labelledby="assets">
+      <h2 id="assets" class="panel-pad assets-h">Assets <span class="muted small">{r.assets.length + (commit ? 2 : 0)}</span></h2>
+      <ul class="assets">
+        {r.assets.map((a) => (
+          <li>
+            <a href={path(a.browser_download_url)} download><Icon name="download" /> {a.name}</a>
+            {a.label && <span class="muted small">{a.label}</span>}
+            <span class="muted small size">{bytes(a.size)}</span>
+          </li>
+        ))}
+        {commit && (
+          <>
+            <li><a href={archivePath(name, `refs/tags/${r.tag_name}`, "zip")}><Icon name="file-diff" /> Source code (zip)</a></li>
+            <li><a href={archivePath(name, `refs/tags/${r.tag_name}`, "tar.gz")}><Icon name="file-diff" /> Source code (tar.gz)</a></li>
+          </>
+        )}
+        {r.assets.length === 0 && !commit && <li class="muted">No assets.</li>}
+      </ul>
+      {commit && <p class="panel-pad small"><a href={treePath(name, `refs/tags/${r.tag_name}`)}>Browse the files at {r.tag_name}</a></p>}
+    </section>
+  </div>
+</Layout>
+<style>
+  .rel-meta { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-3); align-items: center; }
+  .rel-body { overflow-wrap: anywhere; }
+  .assets-h { margin: 0; font-size: var(--fs-md, 1rem); border-bottom: 1px solid var(--border-muted); }
+  .assets { list-style: none; margin: 0; padding: 0; }
+  .assets li { display: flex; gap: var(--space-2); align-items: baseline; padding: var(--space-2) var(--space-4); border-bottom: 1px solid var(--border-muted); overflow-wrap: anywhere; }
+  .assets li:last-child { border-bottom: 0; }
+  .assets .size { margin-left: auto; white-space: nowrap; }
+</style>

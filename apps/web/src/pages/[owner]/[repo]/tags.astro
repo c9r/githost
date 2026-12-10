@@ -1,0 +1,49 @@
+---
+/**
+ * Code → Tags: a page of tags, newest commit first, each with its commit, the commit's date and
+ * author, and its release if one is published. One API call (GET /api/repos/:repo/tags).
+ */
+import DataTable from "../../../components/DataTable.astro";
+import Oid from "../../../components/Oid.astro";
+import PageHeader from "../../../components/PageHeader.astro";
+import Pagination from "../../../components/Pagination.astro";
+import Time from "../../../components/Time.astro";
+import Layout from "../../../layouts/Layout.astro";
+import { archivePath, commitPath, plural, releasePath, releasesPath, repoParam, tagsPath, treePath } from "../../../lib/format";
+import { load } from "../../../lib/page";
+
+const name = repoParam(Astro.params);
+const pageNo = Math.max(1, Number.parseInt(Astro.url.searchParams.get("page") ?? "1", 10) || 1);
+const data = await load(Astro, () => Astro.locals.api.tags(name, { page: pageNo }));
+if (data instanceof Response) return data;
+const { tags, total, perPage } = data;
+const pages = Math.max(1, Math.ceil(total / perPage));
+const at = (p: number) => (p === 1 ? tagsPath(name) : `${tagsPath(name)}?page=${p}`);
+---
+<Layout title={`Tags · ${name}`} repo={{ name, tab: "code", code: "tags" }}>
+  <PageHeader title="Tags"><Fragment slot="description">{plural(total, "tag")}{pages > 1 && ` · page ${pageNo} of ${pages}`} · <a href={releasesPath(name)}>Releases</a></Fragment></PageHeader>
+  {total === 0 ? (
+    <div class="empty stack"><p>No tags yet. A writer pushes one (<code>git push origin v1.0.0</code>) or publishes a release.</p></div>
+  ) : (
+    <>
+      <DataTable caption="Tags, newest commit first" captionHidden>
+        <thead><tr><th scope="col">Tag</th><th scope="col">Commit</th><th scope="col">Date</th><th scope="col">Release</th><th scope="col"><span class="sr-only">Downloads</span></th></tr></thead>
+        <tbody>
+          {tags.map((t) => (
+            <tr>
+              <th scope="row"><a class="ref" href={treePath(name, `refs/tags/${t.name}`)}>{t.name}</a></th>
+              <td data-label="Commit"><Oid oid={t.oid} href={commitPath(name, t.oid)} /></td>
+              <td data-label="Date" class="nowrap small"><Time at={t.committedAt} /> <span class="muted">by {t.author.name}</span></td>
+              <td data-label="Release" class="small">{t.release ? <a href={releasePath(name, t.name)}>{t.release.name || t.name}{t.release.prerelease && " (pre-release)"}</a> : <span class="muted">no release</span>}</td>
+              <td class="nowrap small">
+                <a href={archivePath(name, `refs/tags/${t.name}`, "zip")}>zip<span class="sr-only"> of {t.name}</span></a> ·{" "}
+                <a href={archivePath(name, `refs/tags/${t.name}`, "tar.gz")}>tar.gz<span class="sr-only"> of {t.name}</span></a>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </DataTable>
+      <Pagination label="Tag pages" newest={pageNo > 2 ? at(1) : undefined} newer={pageNo > 1 ? at(pageNo - 1) : undefined} older={pageNo < pages ? at(pageNo + 1) : undefined} />
+    </>
+  )}
+</Layout>

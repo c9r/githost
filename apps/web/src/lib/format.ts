@@ -215,6 +215,13 @@ export function branchesPath(repo: string): string {
   return `${repoPath(repo)}/branches`;
 }
 
+/** The Tags page: tags newest first, each with its commit and release. */
+export const tagsPath = (repo: string) => `${repoPath(repo)}/tags`;
+/** The Releases list (newest first). */
+export const releasesPath = (repo: string) => `${repoPath(repo)}/releases`;
+/** A release's page, as its html_url names it: `/<owner>/<repo>/releases/tag/<tag>` (slashes kept). */
+export const releasePath = (repo: string, tag: string) => `${releasesPath(repo)}/tag/${tag.split("/").map(encodeURIComponent).join("/")}`;
+
 export function treePath(repo: string, ref: string, path = ""): string {
   const q = new URLSearchParams({ ref });
   if (path) q.set("path", path);
