@@ -108,6 +108,11 @@ curl -s -H "Authorization: Bearer $TOKEN" -H "Accept: application/vnd.github.tex
 - The index follows the default branch a few seconds after each push or merge. To know whether
   your push is searchable yet, compare `GET /api/v3/search/index/<repo>` → `indexed` with the
   commit you pushed. Other branches aren't searched: fetch them and `git grep`.
+- Find a repository or a commit the same way: `GET /api/v3/search/repositories?q=parser in:name`,
+  `GET /api/v3/search/commits?q=fix repo:<repo> author-email:me@x.org merge:false` (default
+  branches; GitHub's qualifiers and shapes).
+- Find issues and pull requests: `GET /api/v3/search/issues?q=is:pr is:open involves:<you>`,
+  `?q=label:bug no:assignee repo:<repo>`, `?q=flaky in:comments`. Searchable ~10 s after a change.
 - `incomplete_results: true` means some repository wasn't searched (more than 50 readable, not
   indexed yet) or the search hit its time limit: narrow with `repo:`.
 

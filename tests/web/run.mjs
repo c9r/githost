@@ -343,7 +343,7 @@ try {
     expect(v.length === 0, v.join("\n    "));
   });
 
-  await check("code search: results with highlighted matches once the default branch is indexed, axe-clean", async () => {
+  await check("search: Code results with highlighted matches once the default branch is indexed, axe-clean", async () => {
     const atlas = await api("GET", "/api/repos/atlas");
     const head = (await api("GET", "/api/repos/atlas/refs")).find((r) => r.name === atlas.defaultBranch).oid;
     for (let t = Date.now(); ; await new Promise((r) => setTimeout(r, 250))) {
@@ -353,8 +353,34 @@ try {
     for (const path of ["/search", "/search?q=toolkit&type=code", "/search?q=%2F%5B%2F&type=code"]) {
       const r = await b.get(path);
       expect(r.status === 200, `${path}: status ${r.status}`);
-      expect(r.html.includes("Code search"), `${path}: heading`);
+      expect(r.html.includes("Search"), `${path}: heading`);
       if (path.includes("toolkit")) expect(r.html.includes("README.md") && /<mark[^>]*>toolkit<\/mark>/i.test(r.html), `${path}: result with highlight`);
+      const v = await audit(path, r.html);
+      expect(v.length === 0, v.join("\n    "));
+    }
+  });
+
+  await check("search: Repositories, Commits and Issues tabs show results, axe-clean", async () => {
+    await api("POST", "/api/repos/atlas/issues", { body: { title: "Searchable zq-web-issue", body: "for the Issues tab" } });
+    for (let t = Date.now(); ; await new Promise((r) => setTimeout(r, 300))) {
+      if ((await api("GET", "/api/v3/search/issues?q=zq-web-issue")).total_count >= 1) break;
+      expect(Date.now() - t < 60_000, "atlas issue never indexed");
+    }
+    for (let t = Date.now(); ; await new Promise((r) => setTimeout(r, 300))) {
+      if ((await api("GET", "/api/v3/search/commits?q=Initial+repo:atlas")).total_count >= 1) break;
+      expect(Date.now() - t < 60_000, "atlas commits never indexed");
+    }
+    for (const [path, texts] of [
+      ["/search?q=atlas&type=repositories", ["acceptance/atlas", 'aria-current="page"', "Repositories"]],
+      ["/search?q=Initial&type=commits", ["Initial commit", "acceptance/atlas"]],
+      ["/search?q=nothing-matches-this&type=commits", ["No commits matched"]],
+      ["/search?q=merge%3Amaybe&type=commits", ["t search that.", "merge:"]],
+      ["/search?q=zq-web-issue&type=issues", ["Searchable zq-web-issue", "acceptance/atlas", 'aria-current="page"']],
+      ["/search?q=is%3Asometimes&type=issues", ["t search that."]],
+    ]) {
+      const r = await b.get(path);
+      expect(r.status === 200, `${path}: status ${r.status}`);
+      for (const t of texts) expect(r.html.includes(t), `${path}: missing "${t}"`);
       const v = await audit(path, r.html);
       expect(v.length === 0, v.join("\n    "));
     }
