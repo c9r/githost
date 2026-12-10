@@ -143,8 +143,9 @@ repository (git and API); only grants write. Acceptance repositories stay privat
 
 ### `DELETE /api/repos/:repo` (repository admins; tokens need `administration: write`)
 `204`. The repository answers 404 at once and its name is free; one made later under the same
-name starts empty. Its packs are deleted from storage after the usual 15-minute grace (a fetch
-in progress finishes). Acceptance repositories can't be deleted (`422`).
+name starts empty. Everything stored under its id (packs, import uploads, search segments, CI
+logs and artifacts) is deleted after the usual 15-minute grace, so a fetch in progress
+finishes; up to 1000 objects per alarm run. Acceptance repositories can't be deleted (`422`).
 
 ### `PUT /api/repos/:repo/teams/:slug` (repository admins; org repositories)
 `{"role"}` grants a team of the owning org a role; `DELETE` removes it. `404` if the org has no

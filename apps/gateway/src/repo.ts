@@ -189,6 +189,8 @@ export class Repo extends DurableObject<Env> {
         at INTEGER NOT NULL
       );
       CREATE TABLE IF NOT EXISTS pack_garbage (key TEXT PRIMARY KEY, at INTEGER NOT NULL);
+      -- R2 prefixes of deleted repositories, emptied by the alarm a page at a time (deleteRepo).
+      CREATE TABLE IF NOT EXISTS sweeps (prefix TEXT PRIMARY KEY, at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS events (
         seq INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -372,21 +374,26 @@ export class Repo extends DurableObject<Env> {
   /**
    * Delete the repository: every row this DO holds (refs, log, packs list, issues, pulls, access)
    * and its alarm, so a repository made later under the same name starts empty (the schema is
-   * made again at once). Its R2 packs are queued for the pack-garbage alarm. The engine's disk
-   * cache for r<id> stays (no eviction route yet; ids are never reused, so it is only disk).
+   * made again at once). Its R2 objects (every prefix under its r<id>) are swept by the alarm
+   * after the pack grace period. The engine's disk cache for r<id> stays (no eviction route
+   * yet; ids are never reused, so it is only disk).
    */
   async deleteRepo(): Promise<boolean> {
     if (!readMeta(this.sql)) return false;
-    // Its packs go to the usual garbage collection (fetches may still be reading them): the
-    // alarm deletes them after the grace period, up to 1000 keys per R2 call. Few, as repack
-    // keeps the pack list short.
-    const keys = this.sql.exec<{ key: string }>("SELECT key FROM packs UNION SELECT key FROM pack_garbage").toArray().map((r) => r.key);
+    const key = this.meta("key");
+    // Sweeps still running for an earlier repository of this name carry over.
+    const carried = this.sql.exec<{ prefix: string; at: number }>("SELECT prefix, at FROM sweeps").toArray();
     await this.ctx.storage.deleteAlarm();
     await this.ctx.storage.deleteAll();
     this.schema();
-    const now = Date.now();
-    for (const k of keys) this.sql.exec("INSERT OR REPLACE INTO pack_garbage (key, at) VALUES (?, ?)", k, now);
-    if (keys.length) await this.ctx.storage.setAlarm(now + PACK_GRACE_MS);
+    // Everything stored under its id, once no fetch can still be reading it: packs, import
+    // uploads, search segments, CI logs and artifacts. The alarm empties one prefix page per run.
+    const at = Date.now() + PACK_GRACE_MS;
+    const prefixes = key ? [`packs/${key}/`, `tmp/imports/${key}/`, `search/${key}/`, `ci/${key}/`] : [];
+    for (const p of [...carried, ...prefixes.map((prefix) => ({ prefix, at }))])
+      this.sql.exec("INSERT OR REPLACE INTO sweeps (prefix, at) VALUES (?, ?)", p.prefix, p.at);
+    const next = this.sql.exec<{ at: number | null }>("SELECT min(at) AS at FROM sweeps").one().at;
+    if (next !== null) await this.ctx.storage.setAlarm(next);
     return true;
   }
 
@@ -510,6 +517,26 @@ export class Repo extends DurableObject<Env> {
     await this.flush();
     await this.repack();
     await this.collectPacks();
+    await this.sweep();
+  }
+
+  /**
+   * One page of a deleted repository's R2 objects: list ≤1000 under the first due prefix and
+   * delete them in one call (2 subrequests), then come back while any remain.
+   */
+  private async sweep(): Promise<void> {
+    const now = Date.now();
+    const due = this.sql.exec<{ prefix: string }>("SELECT prefix FROM sweeps WHERE at <= ? ORDER BY at, prefix LIMIT 1", now).toArray()[0];
+    if (due) {
+      const page = await this.env.PACKS.list({ prefix: due.prefix, limit: 1000 });
+      if (page.objects.length) await this.env.PACKS.delete(page.objects.map((o) => o.key));
+      if (!page.truncated) this.sql.exec("DELETE FROM sweeps WHERE prefix = ?", due.prefix);
+    }
+    const next = this.sql.exec<{ at: number | null }>("SELECT min(at) AS at FROM sweeps").one().at;
+    if (next === null) return;
+    const set = await this.ctx.storage.getAlarm();
+    const want = Math.max(next, now);
+    if (set === null || set > want) await this.ctx.storage.setAlarm(want);
   }
 
   // ---- packs: geometric repack (charter: bounded subrequests; PLAN.md "Bounded subrequests") ----
