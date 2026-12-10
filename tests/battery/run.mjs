@@ -3,7 +3,8 @@
 // Node built-ins only. Drives the host through its charter interface with the
 // real git binary. Knows nothing of the host's internals.
 //
-//   PORT=8787 ACCEPTANCE_TOKEN=... node tests/battery/run.mjs [--serve]
+//   PORT=8787 ACCEPTANCE_TOKEN=... node tests/battery/run.mjs
+//   [PORT=<port>] [ACCEPTANCE_TOKEN=...] node tests/battery/run.mjs --serve   (a free port unless PORT)
 //
 // --serve starts `pnpm acceptance:serve` from the repo root, waits for a line
 // containing "ready", and stops it at the end.
@@ -18,13 +19,18 @@ import path from 'node:path';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { performance } from 'node:perf_hooks';
+import { randomBytes } from 'node:crypto';
+import { servePort } from '../port.mjs';
 
 const SERVE = process.argv.includes('--serve');
-const { PORT, ACCEPTANCE_TOKEN: TOKEN } = process.env;
-if (!PORT || !TOKEN) {
-  console.error('usage: PORT=<port> ACCEPTANCE_TOKEN=<token> node tests/battery/run.mjs [--serve]');
+// --serve: PORT if given (and free; taken stops the run), else a free port, and a fresh token
+// unless one is given. Without --serve, both name the host already running.
+if (!SERVE && (!process.env.PORT || !process.env.ACCEPTANCE_TOKEN)) {
+  console.error('usage: PORT=<port> ACCEPTANCE_TOKEN=<token> node tests/battery/run.mjs\n       [PORT=<port>] [ACCEPTANCE_TOKEN=<token>] node tests/battery/run.mjs --serve');
   process.exit(2);
 }
+const PORT = SERVE ? await servePort() : Number(process.env.PORT);
+const TOKEN = process.env.ACCEPTANCE_TOKEN || randomBytes(16).toString('hex');
 
 const BASE = `http://127.0.0.1:${PORT}`;
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -262,7 +268,7 @@ function startServer(logPath) {
   return new Promise((resolve, reject) => {
     const child = spawn('pnpm', ['acceptance:serve'], {
       cwd: REPO_ROOT,
-      env: process.env,
+      env: { ...process.env, PORT: String(PORT), ACCEPTANCE_TOKEN: TOKEN },
       detached: true, // own process group, so the whole tree can be stopped
       stdio: ['ignore', 'pipe', 'pipe'],
     });

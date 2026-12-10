@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // End-to-end tests of the JSON API (docs/API.md) with real git clients.
-//   PORT=8790 ACCEPTANCE_TOKEN=t node tests/api/run.mjs [--serve]
+//   [PORT=<port>] node tests/api/run.mjs --serve   (starts the host on PORT, or a free port)
+//   PORT=8790 ACCEPTANCE_TOKEN=t node tests/api/run.mjs   (against a host already running)
 // Node built-ins only. Exit status 0 iff every check passes.
 import { execFile, spawn } from "node:child_process";
 import { mkdtempSync, writeFileSync, rmSync, createWriteStream } from "node:fs";
@@ -15,8 +16,10 @@ import { pullsEngine } from "./pulls-engine.mjs";
 import { v3Checks } from "./v3.mjs";
 import { createServer } from "node:http";
 import { createHmac } from "node:crypto";
+import { servePort } from "../port.mjs";
 
-const PORT = Number(process.env.PORT || 8790);
+// --serve: PORT if given (and free), else a free port; without --serve, the host already at PORT.
+const PORT = process.argv.includes("--serve") ? await servePort() : Number(process.env.PORT || 8790);
 const TOKEN = process.env.ACCEPTANCE_TOKEN || "api-test-token";
 const BASE = `http://127.0.0.1:${PORT}`;
 const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -591,11 +594,11 @@ async function main() {
   const helpers = { check, expect, eq, ok, call, git, sh, tmp, mk, bearer, basic, remote, BASE, R };
   await (await import("./releases.mjs")).run(helpers);
   await (await import("./forks.mjs")).run(helpers);
-  // Needs the demo clock, so it serves its own host on PORT+1 (tests/api/forks-gc.mjs).
+  // Needs the demo clock, so it serves its own host on a free port (tests/api/forks-gc.mjs).
   if (server)
     await check("forks: the parent's repack and collection keep packs a fork lists (own host, demo clock)", async () => {
       const r = await new Promise((resolve) => {
-        const c = spawn(process.execPath, [join(root, "tests/api/forks-gc.mjs"), "--serve"], { cwd: root, env: { ...process.env, PORT: String(PORT + 1), ACCEPTANCE_TOKEN: TOKEN }, stdio: ["ignore", "pipe", "pipe"] });
+        const c = spawn(process.execPath, [join(root, "tests/api/forks-gc.mjs"), "--serve"], { cwd: root, env: { ...process.env, PORT: "", ACCEPTANCE_TOKEN: TOKEN }, stdio: ["ignore", "pipe", "pipe"] });
         let out = "";
         c.stdout.on("data", (d) => (out += d));
         c.stderr.on("data", (d) => (out += d));
