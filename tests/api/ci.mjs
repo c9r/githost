@@ -370,6 +370,103 @@ export async function ciChecks(t) {
     await internal("POST", `${A}/${reg.jobIds.build}`, { name: "late", size: 4 }, { status: 409 });
   });
 
+  await check("ci: concurrency groups: one running, one pending, newer pending replaces older, cancel-in-progress, job groups, deadlock", async () => {
+    const C = `cc${stamp}`;
+    await ok("POST", "/api/repos", { body: { name: C, writers: [alice.name], readers: [rita.name] } });
+    const VC = `/api/v3/repos/acceptance/${C}`;
+    const get = async (p) => (await call("GET", VC + p, { auth: bearer(rita) })).json;
+    let n = 0;
+    const register = (concurrency, jobs = ["a"], dispatchId = `cc-${stamp}-${++n}`) =>
+      internal("POST", "/internal/ci/runs", {
+        dispatchId, repo: `acceptance/${C}`, workflowPath: ".github/workflows/deploy.yml", workflowName: "Deploy", sha: c1, ref: "refs/heads/main",
+        event: "push", actor: alice.name, jobs: jobs.map((k) => ({ key: k, name: k })), ...(concurrency === undefined ? {} : { concurrency }),
+      }, { status: 201 });
+    const ask = (kind, id, body = {}, status = 200) => internal("POST", `/internal/ci/concurrency/acceptance/${C}/${kind}/${id}`, body, { status });
+    const JC = (id) => `/internal/ci/jobs/acceptance/${C}/${id}`;
+    const finish = async (id, conclusion = "success") => {
+      await internal("POST", JC(id), { status: "in_progress", steps: [] }, { status: 200 });
+      await internal("POST", JC(id), { status: "completed", conclusion, steps: [] }, { status: 200 });
+    };
+    const runState = async (id) => { const r = await get(`/actions/runs/${id}`); return [r.status, r.conclusion]; };
+
+    // Bad groups are refused before anything is registered.
+    await internal("POST", "/internal/ci/runs", { dispatchId: "x", repo: `acceptance/${C}`, workflowPath: "a", workflowName: "a", sha: c1, ref: "r", event: "push", actor: "a", jobs: [{ key: "a", name: "a" }], concurrency: { group: "" } }, { status: 400 });
+    await internal("POST", "/internal/ci/runs", { dispatchId: "x", repo: `acceptance/${C}`, workflowPath: "a", workflowName: "a", sha: c1, ref: "r", event: "push", actor: "a", jobs: [{ key: "a", name: "a" }], concurrency: { group: "g".repeat(401) } }, { status: 400 });
+    await internal("POST", "/internal/ci/runs", { dispatchId: "x", repo: `acceptance/${C}`, workflowPath: "a", workflowName: "a", sha: c1, ref: "r", event: "push", actor: "a", jobs: [{ key: "a", name: "a" }], concurrency: { group: "g", cancelInProgress: "yes" } }, { status: 400 });
+
+    // A holds the group (case-insensitive); B waits; C replaces B, which ends cancelled.
+    const a = await register({ group: "Deploy-main", cancelInProgress: false });
+    eq(a.concurrency, "running", "first in the group runs");
+    const b = await register({ group: "deploy-MAIN" });
+    eq(b.concurrency, "pending", "second waits");
+    eq(await runState(b.runId), ["queued", null], "a waiting run shows queued");
+    eq(await ask("runs", b.runId), { state: "pending" }, "still waiting");
+    const c = await register({ group: "deploy-main" });
+    eq(c.concurrency, "pending", "third waits");
+    eq(await runState(b.runId), ["completed", "cancelled"], "the older pending run is replaced");
+    const bJob = await get(`/check-runs/${b.jobIds.a}`);
+    expect(/higher priority waiting request for 'deploy-MAIN'/.test(bJob.output?.summary ?? ""), `replaced job says why: ${JSON.stringify(bJob.output)}`);
+    eq(await ask("runs", b.runId), { state: "cancelled" }, "the replaced run's runner learns it");
+    eq((await register({ group: "deploy-main" }, ["a"], `cc-${stamp}-3`)).concurrency, "pending", "a repeated registration asks again, keeps its place");
+    eq((await register({ group: "deploy-main" }, ["a"], `cc-${stamp}-3`)).runId, c.runId, "same run");
+    eq(await runState(a.runId), ["queued", null], "the running one is untouched");
+
+    // A finishes; C's next ask promotes it.
+    await finish(a.jobIds.a);
+    eq(await ask("runs", c.runId), { state: "running" }, "promoted when the holder finished");
+    eq(await ask("runs", c.runId), { state: "running" }, "and stays running");
+
+    // D with cancel-in-progress: C (running) is told to cancel, through /cancel and its callbacks; D waits for it.
+    const cancels = runner.cancels.length;
+    const d = await register({ group: "DEPLOY-main", cancelInProgress: true });
+    eq(d.concurrency, "pending", "waits for the cancelled one to stop");
+    eq(runner.cancels.slice(cancels), [{ runId: c.runId }], "runner /cancel for the run in progress");
+    eq(await internal("POST", JC(c.jobIds.a), { status: "in_progress", steps: [] }), { cancel: true }, "its callback says cancel");
+    eq(await ask("runs", d.runId), { state: "pending" }, "until it stops");
+    await internal("POST", JC(c.jobIds.a), { status: "completed", conclusion: "cancelled", steps: [] }, { status: 200 });
+    eq(await runState(c.runId), ["completed", "cancelled"], "cancelled in progress");
+    eq(await ask("runs", d.runId), { state: "running" }, "then the newcomer runs");
+    await finish(d.jobIds.a);
+    eq(await runState(d.runId), ["completed", "success"], "d ran");
+
+    // Job-level groups: y with cancel-in-progress cancels x (a job) through x's callbacks.
+    const e = await register(undefined, ["x", "y"]);
+    eq(e.concurrency, undefined, "no group, no answer");
+    eq(await ask("jobs", e.jobIds.x, { group: "Job-G" }), { state: "running" }, "x runs");
+    eq(await ask("jobs", e.jobIds.y, { group: "job-g", cancelInProgress: true }), { state: "pending" }, "y waits");
+    eq(await internal("POST", JC(e.jobIds.x), { status: "in_progress", steps: [] }), { cancel: true }, "x's callback says cancel");
+    eq(await internal("POST", `/internal/ci/logs/acceptance/${C}/${e.jobIds.x}/0`, undefined, { raw: "x\n" }), { cancel: true }, "x's log part says cancel");
+    eq(await ask("jobs", e.jobIds.y), { state: "pending" }, "y waits while x runs");
+    await internal("POST", JC(e.jobIds.x), { status: "completed", conclusion: "cancelled", steps: [] }, { status: 200 });
+    eq(await ask("jobs", e.jobIds.y), { state: "running" }, "then y runs");
+    await finish(e.jobIds.y);
+    eq(await runState(e.runId), ["completed", "cancelled"], "e: x cancelled, y ran");
+
+    // A job in its own run's group would wait forever: cancelled at once.
+    const f = await register({ group: "same" }, ["z", "w"]);
+    eq(f.concurrency, "running", "f runs");
+    eq(await ask("jobs", f.jobIds.z, { group: "SAME" }), { state: "cancelled" }, "deadlock");
+    const z = await get(`/check-runs/${f.jobIds.z}`);
+    eq([z.status, z.conclusion], ["completed", "cancelled"], "deadlocked job ended");
+    expect(/deadlock/.test(z.output?.summary ?? ""), `deadlock says why: ${JSON.stringify(z.output)}`);
+    await finish(f.jobIds.w);
+    eq(await runState(f.runId), ["completed", "cancelled"], "f ends");
+
+    // A user cancel while waiting ends the run without it ever starting.
+    const g = await register({ group: "wait" });
+    const h = await register({ group: "wait" });
+    eq([g.concurrency, h.concurrency], ["running", "pending"], "g runs, h waits");
+    eq((await call("POST", `${VC}/actions/runs/${h.runId}/cancel`, { auth: bearer(alice) })).status, 202, "user cancel");
+    eq(await ask("runs", h.runId), { state: "cancelled" }, "cancelled while waiting");
+    eq(await runState(h.runId), ["completed", "cancelled"], "h ended");
+    await finish(g.jobIds.a);
+    eq(await runState(g.runId), ["completed", "success"], "g ran");
+
+    await ask("runs", 999999, {}, 404);
+    await ask("jobs", 999999, { group: "x" }, 404);
+    await ask("jobs", e.jobIds.y, { group: "" }, 400);
+  });
+
   // End to end with the real runner (crates/runner), when it is built: the fake runner forwards
   // dispatches for e2e repositories to a runner this test starts with the gateway's secret.
   const bin = join(gw, "../../target/release/githost-runner");
@@ -542,6 +639,52 @@ export async function ciChecks(t) {
       expect(log.text.includes(`pr ${pr.number} pr-feature into main`), `PR context in the log: ${log.text.slice(0, 1200)}`);
       const checks = (await ok("GET", `${A}/commits/${sha}/check-runs?check_name=review`, { auth: bearer(rita) })).check_runs;
       eq(checks.map((c) => [c.name, c.conclusion]), [["review", "success"]], "check run on the PR head");
+    });
+
+    await check("ci: end to end with the real runner: a newer run cancels the one in progress in its concurrency group", async () => {
+      const A = `/api/v3/repos/acceptance/${E}`;
+      const w = join(tmp, "e2e-cc");
+      await git(tmp, "init", "-q", "-b", "cc", w);
+      mkdirSync(join(w, ".github/workflows"), { recursive: true });
+      writeFileSync(
+        join(w, ".github/workflows/cc.yml"),
+        [
+          "name: CC",
+          "on: [workflow_dispatch]",
+          "concurrency:",
+          "  group: deploy-${{ github.ref }}",
+          "  cancel-in-progress: true",
+          "jobs:",
+          "  slow:",
+          "    runs-on: ubuntu-latest",
+          "    steps:",
+          "      - run: if [ \"${{ github.run_number }}\" = 1 ]; then sleep 120; fi; echo done",
+          "",
+        ].join("\n"),
+      );
+      await git(w, "add", ".");
+      await git(w, "commit", "-qm", "cc");
+      await git(w, "push", "-q", remote(E, alice), "cc");
+      const runs = async () => (await ok("GET", `${A}/actions/workflows/cc.yml/runs`, { auth: bearer(rita) })).workflow_runs;
+      const until = async (what, f, ms = 60_000) => {
+        for (const t0 = Date.now(); Date.now() - t0 < ms; await new Promise((r) => setTimeout(r, 500))) {
+          const v = await f();
+          if (v) return v;
+        }
+        throw new Error(`timed out: ${what}: ${JSON.stringify(await runs())}`);
+      };
+      const t0 = Date.now();
+      eq((await call("POST", `${A}/actions/workflows/cc.yml/dispatches`, { auth: bearer(alice), body: { ref: "cc" } })).status, 204, "first dispatch");
+      const first = await until("first in progress", async () => (await runs()).find((r) => r.run_number === 1 && r.status === "in_progress"));
+      eq((await call("POST", `${A}/actions/workflows/cc.yml/dispatches`, { auth: bearer(alice), body: { ref: "cc" } })).status, 204, "second dispatch");
+      const done = await until("both completed", async () => {
+        const rs = await runs();
+        return rs.length === 2 && rs.every((r) => r.status === "completed") && rs;
+      });
+      eq(done.map((r) => [r.run_number, r.conclusion]).sort(), [[1, "cancelled"], [2, "success"]], "the first was cancelled in progress, the second ran");
+      expect(Date.now() - t0 < 100_000, `the first was cancelled, not waited for (${Date.now() - t0} ms)`);
+      const jobs = (await ok("GET", `${A}/actions/runs/${first.id}/jobs`, { auth: bearer(rita) })).jobs;
+      eq(jobs.map((j) => [j.name, j.conclusion]), [["slow", "cancelled"]], "its job was cancelled");
     });
   } finally {
     runner.forward = null;

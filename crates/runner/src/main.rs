@@ -72,6 +72,7 @@ fn main() {
         name: format!("githost-runner-{}", hostname()),
         kill_grace: Duration::from_millis(2500),
         heartbeat: Duration::from_secs(30),
+        concurrency_poll: Duration::from_secs(2),
     });
     let shared = Arc::new(Shared {
         cfg,
