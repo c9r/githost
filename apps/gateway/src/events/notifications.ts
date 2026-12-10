@@ -1,7 +1,7 @@
 // `/api/v3/notifications`: GitHub's notifications API over the caller's Inbox DO (one call per
 // request), plus our `GET /notifications/count` → `{unread}` for the UI shell.
 
-import { ghFail, ghJson, type Route, type V3Ctx } from "../api/v3";
+import { conditional, ghFail, ghJson, type Route, type V3Ctx } from "../api/v3";
 import { linkNext, perPage } from "./paging";
 import { repositoryObject } from "../hooks/store";
 import type { Thread } from "./inbox";
@@ -44,7 +44,7 @@ async function list(c: V3Ctx, repo: string | null): Promise<Response> {
   const q = c.url.searchParams;
   const n = perPage(c.url, 50);
   const page = Math.max(1, Number(q.get("page") ?? 1) || 1);
-  const rows = (await inboxStub(c.env, c.subject.login).list({
+  const { threads, changedAt } = (await inboxStub(c.env, c.subject.login).listPage({
     all: bool(q.get("all")),
     participating: bool(q.get("participating")),
     since: time(q.get("since"), "since"),
@@ -52,12 +52,18 @@ async function list(c: V3Ctx, repo: string | null): Promise<Response> {
     repo,
     perPage: n,
     page,
-  })) as Thread[];
-  return ghJson(
-    rows.map((t) => threadOut(c, t)),
+  })) as { threads: Thread[]; changedAt: number | null };
+  // Every change to the inbox moves changedAt: it is the version (GitHub's Last-Modified,
+  // If-Modified-Since and X-Poll-Interval; docs/API.md, "Conditional requests").
+  const cond = await conditional(c, changedAt ?? "none", changedAt, { "x-poll-interval": "60" });
+  if (cond.notModified) return cond.notModified;
+  const res = ghJson(
+    threads.map((t) => threadOut(c, t)),
     200,
-    rows.length === n ? linkNext(c.url, "page", String(page + 1)) : {},
+    threads.length === n ? linkNext(c.url, "page", String(page + 1)) : {},
   );
+  for (const [k, v] of Object.entries(cond.headers)) res.headers.set(k, v);
+  return res;
 }
 
 async function markAll(c: V3Ctx, repo: string | null): Promise<Response> {
