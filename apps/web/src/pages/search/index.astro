@@ -75,7 +75,10 @@ function pieces(fragment: string, matches: { indices: [number, number] }[]): [st
   return out;
 }
 /** The ref a code result was found at: the `ref` of its html_url (the indexed commit). */
-const refOf = (htmlUrl: string) => new URL(htmlUrl).searchParams.get("ref") ?? "";
+// A code result's commit, from its API url (`…/contents/<path>?ref=<sha>`): html_url's shape follows the UI's URLs.
+const refOf = (apiUrl: string) => new URL(apiUrl).searchParams.get("ref") ?? "";
+// The repository as lib/format.ts's helpers take it: a flat name for acceptance's, else owner/name.
+const repoOf = (r: { name: string; full_name: string; owner: { login: string } }) => (r.owner.login.toLowerCase() === "acceptance" ? r.name : r.full_name);
 const ms = (d: string | null) => (d ? Date.parse(d) : null);
 ---
 <Layout title={q ? `${q} · ${K.label} search` : "Search"} crumbs={[{ label: "Search" }]}>
@@ -95,7 +98,7 @@ const ms = (d: string | null) => (d ? Date.parse(d) : null);
 
     <UnderlineNav label="Search type" items={KINDS.map((k) => ({ label: k.label, href: searchPath(q, k.kind), icon: k.icon, current: k.kind === type }))} />
 
-    {error && <Flash variant="danger" title="Can't search that." live>{error}</Flash>}
+    {error && <Flash variant="danger" title="Can't search that." live>{error.includes("\n") ? <pre class="query-error">{error}</pre> : error}</Flash>}
 
     {result && (
       <section aria-labelledby="results-h" class="stack">
@@ -121,7 +124,7 @@ const ms = (d: string | null) => (d ? Date.parse(d) : null);
               <li>
                 <article class="file" aria-label={`${it.repository.name}: ${it.path}`}>
                   <header>
-                    <h3><a href={repoPath(it.repository.name)}>{it.repository.name}</a> <span aria-hidden="true">·</span> <a href={blobPath(it.repository.name, refOf(it.html_url), it.path)}>{it.path}</a></h3>
+                    <h3><a href={repoPath(repoOf(it.repository))}>{it.repository.name}</a> <span aria-hidden="true">·</span> <a href={blobPath(repoOf(it.repository), refOf(it.url), it.path)}>{it.path}</a></h3>
                     {it.language && <Label size="sm">{it.language}</Label>}
                   </header>
                   {it.text_matches && it.text_matches.length > 0 && (
@@ -148,7 +151,7 @@ const ms = (d: string | null) => (d ? Date.parse(d) : null);
               {repos && (repos as SearchPage<SearchRepo>).items.map((r) => (
                 <li class="box-row">
                   <div class="box-row-main">
-                    <h3 class="hit-title"><a href={repoPath(r.name)}>{r.full_name}</a></h3>
+                    <h3 class="hit-title"><a href={repoPath(repoOf(r))}>{r.full_name}</a></h3>
                     {r.description && <p>{r.description}</p>}
                     <p class="muted">
                       {r.default_branch ? <>default branch <Ref name={r.default_branch} /></> : "empty: nothing pushed yet"}
@@ -164,15 +167,15 @@ const ms = (d: string | null) => (d ? Date.parse(d) : null);
                 return (
                   <li class="box-row">
                     <div class="box-row-main">
-                      <h3 class="hit-title"><a href={commitPath(c.repository.name, c.sha)}>{subject}</a></h3>
+                      <h3 class="hit-title"><a href={commitPath(repoOf(c.repository), c.sha)}>{subject}</a></h3>
                       {body && <p class="prose">{body}</p>}
                       <p class="muted">
-                        <a href={repoPath(c.repository.name)}>{c.repository.full_name}</a> · {c.commit.author.name} committed <Time at={Date.parse(c.commit.committer.date)} />
+                        <a href={repoPath(repoOf(c.repository))}>{c.repository.full_name}</a> · {c.commit.author.name} committed <Time at={Date.parse(c.commit.committer.date)} />
                       </p>
                     </div>
                     <div class="box-row-side">
                       {c.parents.length > 1 && <Label>merge</Label>}
-                      <Oid oid={c.sha} href={commitPath(c.repository.name, c.sha)} />
+                      <Oid oid={c.sha} href={commitPath(repoOf(c.repository), c.sha)} />
                     </div>
                   </li>
                 );
@@ -180,7 +183,7 @@ const ms = (d: string | null) => (d ? Date.parse(d) : null);
               {issues && (issues as SearchPage<SearchIssue>).items.map((i) => {
                 const pr = !!i.pull_request;
                 const merged = !!i.pull_request?.merged_at;
-                const href = pr ? pullPath(i.repository.name, i.number) : issuePath(i.repository.name, i.number);
+                const href = pr ? pullPath(repoOf(i.repository), i.number) : issuePath(repoOf(i.repository), i.number);
                 const state = pr
                   ? merged ? "merged" : i.state === "open" ? (i.draft ? "draft" : "open") : "closed"
                   : i.state === "open" ? "open" : i.state_reason === "not_planned" ? "not_planned" : "closed";
@@ -189,7 +192,7 @@ const ms = (d: string | null) => (d ? Date.parse(d) : null);
                     <div class="box-row-main">
                       <h3 class="hit-title"><a href={href}>{i.title}</a></h3>
                       <p class="muted">
-                        <a href={repoPath(i.repository.name)}>{i.repository.full_name}</a> #{i.number} · {pr ? "pull request" : "issue"} by {i.user?.login ?? "someone"} · updated <Time at={Date.parse(i.updated_at)} />
+                        <a href={repoPath(repoOf(i.repository))}>{i.repository.full_name}</a> #{i.number} · {pr ? "pull request" : "issue"} by {i.user?.login ?? "someone"} · updated <Time at={Date.parse(i.updated_at)} />
                         {i.comments > 0 && <> · {i.comments} {i.comments === 1 ? "comment" : "comments"}</>}
                       </p>
                       {i.labels.length > 0 && <p class="labels">{i.labels.map((l) => <Label size="sm">{l.name}</Label>)}</p>}
@@ -212,6 +215,11 @@ const ms = (d: string | null) => (d ? Date.parse(d) : null);
   </div>
 </Layout>
 <style>
+  /* A regex parser's message points at the query with a caret on its own line: keep the lines. */
+  .query-error {
+    margin: var(--space-1) 0 0;
+    white-space: pre-wrap;
+  }
   .search-row {
     display: flex;
     gap: var(--space-2);

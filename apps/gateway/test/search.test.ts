@@ -17,8 +17,8 @@ describe("code search query", () => {
     });
     expect(parseQuery("needle").repos).toBeNull();
   });
-  it("marks a repo: under another owner as one that can't exist", () => {
-    expect(parseQuery("x repo:someone/alpha").repos).toEqual(["\0someone/alpha"]);
+  it("keeps a repo: under another owner as its handle, and marks malformed names impossible", () => {
+    expect(parseQuery("x repo:someone/alpha repo:acceptance/beta repo:a/b/c").repos).toEqual(["someone/alpha", "beta", "\0a/b/c"]);
   });
 });
 
@@ -62,6 +62,7 @@ describe("search queue messages", () => {
     expect(work({ ...ev("issues"), repo: { full_name: "octo/atlas" } })).toEqual({ repo: "octo/atlas", kind: "issues" });
     expect(work(ev("repository", "created"))).toEqual({ repo: "atlas", at: Date.parse("2026-12-10T09:00:00.000Z") });
     expect(work({ repo: "atlas", kind: "commits" })).toEqual({ repo: "atlas", kind: "commits" });
+    expect(work(ev("repository", "deleted"))).toEqual({ repo: "atlas", kind: "deleted" });
   });
 });
 
@@ -102,5 +103,14 @@ describe("repository and commit queries", () => {
     expect(numRange("1..*")).toEqual({ lo: 1, hi: null });
     expect(numRange("x")).toBeNull();
     expect(mentionsIn("hi @Ann-x1, cc @bob. not a@b.c or `@`")).toEqual(["ann-x1", "bob"]);
+  });
+});
+
+describe("UI URLs (search/names.ts)", () => {
+  it("builds every html_url from accounts/names.ts repoHtmlUrl, as GitHub's /<owner>/<name>", async () => {
+    const { blobUrl, htmlUrl } = await import("../src/search/names");
+    expect(htmlUrl("http://h", "atlas")).toBe("http://h/acceptance/atlas");
+    expect(htmlUrl("http://h", "una/lib")).toBe("http://h/una/lib");
+    expect(blobUrl("http://h", "una/lib", "abc", "src/a b.ts")).toBe("http://h/una/lib/blob?ref=abc&path=src%2Fa+b.ts");
   });
 });

@@ -3,6 +3,8 @@
 // unchanged (`path:`, `language:`, `extension:`, `NOT`, `OR`, "phrases", /regex/, `case:yes`).
 
 /** Today every repository belongs to the built-in org `acceptance` (platform MODEL.md §1). */
+import { qualifierHandle } from "./names";
+/** The acceptance org (older callers). */
 export const OWNER = "acceptance";
 
 export interface ParsedQuery {
@@ -49,10 +51,8 @@ export function parseQuery(q: string): ParsedQuery {
     }
     const v = m[2].replace(/^"(.*)"$/, "$1");
     if (m[1].toLowerCase() === "repo") {
-      const slash = v.indexOf("/");
-      // `owner/name`: an owner other than ours names a repository that doesn't exist here.
-      const name = slash < 0 ? v : v.slice(0, slash).toLowerCase() === OWNER ? v.slice(slash + 1) : `\0${v}`;
-      (repos ??= []).push(name);
+      // A malformed name can't exist here: kept, impossible, so the access check refuses it.
+      (repos ??= []).push(qualifierHandle(v) ?? `\0${v}`);
     } else (owners ??= []).push(v.toLowerCase());
   }
   return { text: keep.join(" "), repos, owners };
