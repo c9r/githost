@@ -395,8 +395,9 @@ async function repoRoutes(req: Request, env: Env, url: URL, name: string, rest: 
     const id = Number(b);
     if (!Number.isInteger(id) || id <= 0) fail(404, "review not found");
     if (!d && m === "GET") {
-      const r = await c.stub.getReview(id);
+      const r = await c.stub.getReview(id, true);
       if (!r) fail(404, "review not found");
+      c.state ??= r!.state;
       const s = await state(c);
       const rv = r!.review;
       const tip = s.refs.find((x) => x.name === rv.target)?.oid;
