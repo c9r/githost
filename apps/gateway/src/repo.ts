@@ -1071,11 +1071,13 @@ export class Repo extends DurableObject<Env> {
       .map((r) => pulls.parseRow<ReviewRow>(r));
   }
 
-  getReview(id: number) {
+  /** A review with its history; `withState`: the repository's state too, so GET reviews/{n} needs no second call. */
+  getReview(id: number, withState = false) {
     const review = this.review(id);
     if (!review) return null;
     return {
       review,
+      ...(withState ? { state: this.state() } : {}),
       revisions: this.sql
         .exec("SELECT revision, head, base, by, at FROM revisions WHERE review = ? ORDER BY revision", id)
         .toArray(),
@@ -1199,6 +1201,32 @@ export class Repo extends DurableObject<Env> {
   requestedReviewers(n: number) {
     return pulls.requestedReviewers(this.sql, n);
   }
+  /**
+   * GET pull's reads in one call: the pull, its base's tip, the packs the engine needs, its
+   * requested reviewers and, when asked, a page of its reviews. With settlePull after the engine,
+   * an open pull costs two Repo DO calls (audit: tests/api/audit.mjs).
+   */
+  pullView(n: number, include: { reviews?: { page: number; perPage: number } } = {}) {
+    const d = pulls.getPull(this.sql, n);
+    if (!d) return null;
+    const s = this.state();
+    return {
+      pull: d,
+      tip: s.refs.find((r) => r.name === d.pull.target)?.oid ?? null,
+      packs: s.packs,
+      requested: pulls.requestedReviewers(this.sql, n),
+      ...(include.reviews ? { reviews: pulls.verdicts(this.sql, n, include.reviews.page, include.reviews.perPage) } : {}),
+    };
+  }
+  /**
+   * After the engine: note what it found (noteCheck; may request code owners), evaluate the
+   * base's protection rule for `who` (gate), and read the pull and its requested reviewers back.
+   */
+  async settlePull(n: number, check: Check | null, who: Who, methods: Methods | null) {
+    if (check) await this.noteCheck(n, check);
+    const d = pulls.getPull(this.sql, n);
+    return d ? { pull: d, gate: this.gate(n, who, methods), requested: pulls.requestedReviewers(this.sql, n) } : null;
+  }
   pullReviews(n: number, page: number, perPage: number) {
     return pulls.verdicts(this.sql, n, page, perPage);
   }
@@ -1286,8 +1314,10 @@ export class Repo extends DurableObject<Env> {
   }
 
   /** In the base: pull request `n`'s fork (`headKey`) was found gone when read (no deleter known). */
-  forkHeadGone(n: number, headKey: string): Promise<Result<boolean>> {
-    return this.tx((db, now) => pulls.forkGone(db, SYSTEM, n, headKey, now));
+  /** Mark pull request `n`'s fork gone (if `headKey` is still its head's), and return the pull as it now is. */
+  async forkHeadGone(n: number, headKey: string) {
+    await this.tx((db, now) => pulls.forkGone(db, SYSTEM, n, headKey, now));
+    return pulls.getPull(this.sql, n);
   }
 
   /** In a fork: `ref` has pull request `number` in `base`; a push to it re-syncs that. */
