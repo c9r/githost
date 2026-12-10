@@ -1,11 +1,15 @@
 // Organizations, members and teams: /api/orgs (docs/API.md, "Organizations and teams").
 // Each request: one owner-view call to the org's Account DO, then a bounded number of others.
 import { createAccount, ensureAcceptanceOrg } from "../accounts/create";
+import { addOwners, setMembership } from "../accounts/orgs";
 import { ACCEPTANCE_ORG, slugify, validLogin, validTeamSlug } from "../accounts/names";
 import { isRole, type Role } from "../auth/actions";
 import type { Authenticated } from "../auth/authorize";
 import { accountStub, type Env, json, registry } from "../env";
 import { body, fail, intParam, optStr, str } from "./http";
+
+/** POST /api/orgs: registry lookup + create (2) + base role + members + one call per owner. */
+const MAX_OWNERS = 8;
 
 const BASE_ROLES = ["none", "read", "write", "admin"] as const;
 
@@ -24,7 +28,9 @@ export async function orgRoutes(req: Request, env: Env, url: URL, auth: Authenti
     const login = str(v.login ?? v.name, "login", 100);
     if (!validLogin(login)) fail(400, "invalid login");
     const owners = me.siteAdmin ? ((v.owners ?? []) as unknown[]) : [me.login];
-    if (!Array.isArray(owners) || owners.length > 20 || !owners.every((o) => typeof o === "string")) fail(400, "owners must be a list of at most 20 logins");
+    // Each owner is one more DO call (their memberships copy): capped to stay within the budget.
+    if (!Array.isArray(owners) || owners.length > MAX_OWNERS || !owners.every((o) => typeof o === "string"))
+      fail(400, `owners must be a list of at most ${MAX_OWNERS} logins`);
     const found = owners.length ? await registry(env).accounts(owners as string[]) : [];
     if (found.length !== owners.length || found.some((a) => a.type !== "User")) fail(422, "owners must be existing people");
     const role = v.baseRole === undefined ? "read" : baseRole(v.baseRole);
@@ -32,7 +38,7 @@ export async function orgRoutes(req: Request, env: Env, url: URL, auth: Authenti
     if (id === null) fail(409, "name taken");
     const org = accountStub(env, login);
     if (v.baseRole !== undefined) await org.setBaseRole(role);
-    for (const o of found) await org.setMember(o.login, "owner");
+    if (found.length) await addOwners(env, login, found.map((o) => o.login));
     return json({ login, id, type: "Organization", baseRole: role ?? "none", owners: found.map((o) => o.login) }, 201);
   }
   const name = parts[0];
@@ -73,11 +79,11 @@ export async function orgRoutes(req: Request, env: Env, url: URL, auth: Authenti
     }
     if (b && !c && (m === "PUT" || m === "DELETE")) {
       manage();
-      if (m === "DELETE") return (await org.removeMember(b)) ? new Response(null, { status: 204 }) : fail(404, "not a member");
+      if (m === "DELETE") return (await setMembership(env, view!.login, b, null)) ? new Response(null, { status: 204 }) : fail(404, "not a member");
       const role = memberRole((await body(req)).role);
       const [acct] = await registry(env).accounts([b]);
       if (!acct || acct.type === "Organization") fail(404, "no such user or agent");
-      await org.setMember(acct!.login, role);
+      await setMembership(env, view!.login, acct!.login, role);
       return json({ login: acct!.login, role });
     }
   }
@@ -98,6 +104,12 @@ export async function orgRoutes(req: Request, env: Env, url: URL, auth: Authenti
     if (b && !c && m === "DELETE") {
       manage();
       return (await org.deleteTeam(b)) ? new Response(null, { status: 204 }) : fail(404, "no such team");
+    }
+    if (b && c === "repos" && !d && m === "GET") {
+      if (!isMember) fail(404, "no such organization");
+      const limit = intParam(url.searchParams.get("limit"), 100, 500) || 100;
+      const rs = await org.teamRepos(b, url.searchParams.get("after") ?? "", limit);
+      return rs ? json(rs) : fail(404, "no such team");
     }
     if (b && c === "members" && !d && m === "GET") {
       if (!isMember) fail(404, "no such organization");

@@ -5,7 +5,7 @@ import { legacyRole } from "../auth/authorize";
 import { accountStub, type Env, registry, repoStub } from "../env";
 import type { Collaborator } from "../repo/access";
 import type { AccountType } from "./account";
-import { ACCEPTANCE_ORG, repoName, type RepoRef, repoRef } from "./names";
+import { ACCEPTANCE_ORG, type RepoName, repoName, type RepoRef, repoRef } from "./names";
 
 export async function createAccount(
   env: Env,
@@ -54,4 +54,17 @@ export async function createRepo(
     collaborators,
   );
   return rn;
+}
+
+/**
+ * Delete a repository: the Repo DO first (so it answers 404 from then on), then the name in the
+ * Registry and, for an org's repository, the org's team lists. 3 calls, the last two in parallel.
+ */
+export async function deleteRepo(env: Env, repo: RepoName, ownerType: string): Promise<"ok" | "missing"> {
+  if (!(await repoStub(env, repo.full).deleteRepo())) return "missing";
+  await Promise.all([
+    registry(env).deleteRepo(repo.full.toLowerCase()),
+    ownerType === "Organization" ? accountStub(env, repo.owner).forgetRepo(repo.full) : null,
+  ]);
+  return "ok";
 }
