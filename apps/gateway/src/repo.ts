@@ -10,6 +10,7 @@ import { migrateCollab } from "./issues/schema";
 import * as issues from "./issues/store";
 import { type Result, StoreError } from "./issues/store";
 import * as pulls from "./pulls/store";
+import { MAX_RULES, PROTECTION_SCHEMA, listRules, pruneRules, putRule, type Rule, type StoredRule } from "./pulls/protection";
 import {
   ACCESS_SCHEMA,
   migrateAccess,
@@ -40,6 +41,7 @@ import type { PreparedDelivery } from "./hooks/deliver";
 /** Who changes access when no caller is named (the acceptance administrator, migrations). */
 const SYSTEM: Actor = { repo: "", name: "admin", kind: "admin" };
 import { searchDocs } from "./issues/search";
+import { normalizePattern } from "./patterns";
 
 export type RefRow = {
   name: string;
@@ -277,6 +279,7 @@ export class Repo extends DurableObject<Env> {
     this.sql.exec("CREATE INDEX IF NOT EXISTS ref_log_new ON ref_log(new)");
     this.sql.exec(ACCESS_SCHEMA);
     migrateAccess(this.sql);
+    this.sql.exec(PROTECTION_SCHEMA);
     migrateCollab(this.ctx.storage);
   }
 
@@ -369,8 +372,44 @@ export class Repo extends DurableObject<Env> {
     );
   }
 
+  // ---- branch protection rules (collab: pulls/protection.ts) ----
+
+  /** Every protected pattern with its rule (migrated: today's behaviour, if never configured). */
+  protectionRules(): StoredRule[] {
+    return listRules(this.sql, readMeta(this.sql)?.protected ?? []);
+  }
+
+  /** Write one pattern's rule (null: unprotect it), keeping `protected` in step; one event. */
+  async setProtectionRule(a: Actor, pattern: string, rule: Rule | null): Promise<Result<StoredRule | null>> {
+    const now = Date.now();
+    try {
+      const out = this.ctx.storage.transactionSync(() => {
+        const before = readMeta(this.sql)?.protected;
+        if (!before) throw new StoreError(404, "repository not found");
+        const had = listRules(this.sql, before).find((r) => normalizePattern(r.pattern) === normalizePattern(pattern));
+        if (!rule && !had) throw new StoreError(404, "Branch not protected");
+        if (rule && !had && before.length >= MAX_RULES) throw new StoreError(422, `at most ${MAX_RULES} protected patterns`);
+        const after = putRule(this.sql, before, pattern, rule, a.name, now);
+        setProtected(this.sql, after);
+        const s = rule ? listRules(this.sql, after).find((r) => normalizePattern(r.pattern) === normalizePattern(pattern))! : null;
+        // GitHub's branch_protection_rule event, attributed to the caller.
+        this.emit({ ...a, repo: this.meta("name") ?? a.repo }, "branch_protection_rule", { action: !rule ? "deleted" : had ? "edited" : "created", rule: { pattern: had?.pattern ?? pattern, ...(rule ?? {}) } }, now);
+        return s;
+      });
+      await this.flush();
+      return { ok: out };
+    } catch (e) {
+      if (e instanceof StoreError) return { error: e.message, status: e.status };
+      throw e;
+    }
+  }
+
   setProtected(patterns: string[], by: Actor = SYSTEM): Promise<void> {
-    return this.accessChange(by, () => setProtected(this.sql, patterns), () => ({
+    return this.accessChange(by, () => {
+      setProtected(this.sql, patterns);
+      // Rules (pulls/protection.ts) of patterns no longer protected go with them.
+      pruneRules(this.sql, patterns);
+    }, () => ({
       type: "branch_protection_rule",
       action: patterns.length ? "edited" : "deleted",
       payload: { rule: { patterns } },

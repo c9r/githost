@@ -162,7 +162,34 @@ are `reader`, write and maintain `writer`). `permissions` is the same as GitHub'
 (`204`).
 
 ### `PUT /api/repos/:repo/protected` (maintainers and admins)
-`{"patterns": [pattern]}` → `200 {"patterns"}`. Default: none.
+`{"patterns": [pattern]}` → `200 {"patterns"}`. Default: none. Each pattern has a branch
+protection rule (below). A pattern that was never configured has the **migrated rule**, which is
+today's behaviour: a pull request, 1 approval of the current head, stale approvals dismissed,
+the merger one of the approvers, admins included. Replacing the list drops the rules of the
+patterns it leaves out, and keeps the rest.
+
+### Branch protection (GitHub's shapes; under `/api/repos/:repo` and `/api/v3/repos/:owner/:name`)
+- `GET|PUT|DELETE …/branches/{branch}/protection` (maintainers and admins). `{branch}` may be
+  a branch or a pattern (`release/*`, URL-encoded or not). GET returns the rule written for
+  that exact pattern, else the one that applies to the branch, else `404 Branch not protected`.
+  PUT takes GitHub's body: `required_pull_request_reviews` (`required_approving_review_count`
+  0–6, `dismiss_stale_reviews`, `require_last_push_approval`, `require_code_owner_reviews`,
+  `bypass_pull_request_allowances.users|apps`, and ours, `require_merger_approval`),
+  `required_status_checks` (`strict`, `contexts` and/or `checks: [{context}]`),
+  `enforce_admins`, `required_linear_history`, `allow_force_pushes`, `allow_deletions`,
+  `lock_branch`, `required_conversation_resolution`. An absent field means null or false.
+  Non-empty `restrictions` and `dismissal_restrictions` are refused with 422; use ref-scoped
+  grants instead. PUT adds the pattern to `protected`; DELETE removes it (`204`). The response
+  is GitHub's protection object plus `pattern`, `migrated`, `updated_by` and `updated_at`.
+  Each change emits `branch_protection_rule.created|edited|deleted`.
+- `GET …/rules/branches/{branch}` (anyone who can read): the rules that apply to a branch, as
+  GitHub's rule objects (`pull_request`, `required_status_checks`, `non_fast_forward`,
+  `deletion`, `required_linear_history`, `update` for a locked branch), each with its
+  `pattern`; `[]` if unprotected. Ask this before pushing.
+- The most specific matching pattern wins: no wildcards first, then more literal characters.
+- Enforced today: every protected pattern refuses direct pushes, and merges follow the
+  migrated rule. The rule's other settings are stored and reported; merge and push enforce
+  them as the evaluator lands (projects/collab, branch-protection.md, increments 2–3).
 
 **Ref patterns** match full ref names. `*` matches within one path component, `**` across
 components: `refs/heads/agents/alice/**`, `refs/heads/main`, `refs/tags/v*`. A short pattern

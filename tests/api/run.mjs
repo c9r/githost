@@ -18,6 +18,7 @@ import { acceptanceChecks } from "./acceptance.mjs";
 import { createServer } from "node:http";
 import { createHmac } from "node:crypto";
 import { servePort } from "../port.mjs";
+import { protection } from "./protection.mjs";
 
 // --serve: PORT if given (and free), else a free port; without --serve, the host already at PORT.
 const PORT = process.argv.includes("--serve") ? await servePort() : Number(process.env.PORT || 8790);
@@ -605,6 +606,11 @@ async function main() {
     await pullsEngine(t, collabRepo).catch((e) => {
       failures++;
       console.log(`FAIL pulls engine setup: ${e.message}`);
+    });
+  if (collabRepo)
+    await protection(t, collabRepo).catch((e) => {
+      failures++;
+      console.log(`FAIL protection setup: ${e.message}`);
     });
   const helpers = { check, expect, eq, ok, call, git, sh, tmp, mk, bearer, basic, remote, BASE, R };
   await (await import("./releases.mjs")).run(helpers);
