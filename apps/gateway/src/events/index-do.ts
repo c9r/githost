@@ -82,15 +82,17 @@ export interface OutEvent {
   at: number;
   repo: string;
   agent: string;
+  /** The actor's account id (null on rows from before it was kept). */
+  agent_id?: number | null;
   kind: string;
   type: string;
   [k: string]: unknown;
 }
 
-type EventRow = { seq: number; repo: string; type: string; agent: string; kind: string; at: number; data: string };
+type EventRow = { seq: number; repo: string; type: string; agent: string; agent_id: number | null; kind: string; at: number; data: string };
 
 function outEvent(r: EventRow): OutEvent {
-  return { ...(JSON.parse(r.data) as Record<string, unknown>), id: r.seq, cursor: String(r.seq), at: r.at, repo: r.repo, agent: r.agent, kind: r.kind, type: r.type };
+  return { ...(JSON.parse(r.data) as Record<string, unknown>), id: r.seq, cursor: String(r.seq), at: r.at, repo: r.repo, agent: r.agent, agent_id: r.agent_id ?? null, kind: r.kind, type: r.type };
 }
 
 /**
@@ -250,6 +252,9 @@ export class Index extends DurableObject<Env> {
     this.sql.exec("CREATE INDEX IF NOT EXISTS repos_owner ON repos(owner, repo)");
     // Repositories by name in any case (reposByName: team grants keep the name as typed).
     this.sql.exec("CREATE INDEX IF NOT EXISTS repos_lc ON repos(lower(repo))");
+    // Added after the first index: the actor's account id per feed row (v3 events need no Registry call).
+    if (!this.sql.exec("SELECT 1 FROM pragma_table_info('feed') WHERE name = 'agent_id'").toArray().length)
+      this.sql.exec("ALTER TABLE feed ADD COLUMN agent_id INTEGER");
     // Added after the first index: the highest event seq applied per repository (notify waits on it).
     if (!this.sql.exec("SELECT 1 FROM pragma_table_info('repos') WHERE name = 'seen_seq'").toArray().length)
       this.sql.exec("ALTER TABLE repos ADD COLUMN seen_seq INTEGER NOT NULL DEFAULT 0");
@@ -543,12 +548,13 @@ export class Index extends DurableObject<Env> {
     const row = feedRow(ev);
     if (!row) return 0;
     return this.sql.exec(
-      "INSERT OR IGNORE INTO feed (repo, rid, repo_seq, type, agent, kind, at, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+      "INSERT OR IGNORE INTO feed (repo, rid, repo_seq, type, agent, agent_id, kind, at, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
       repo,
       rid,
       ev.seq,
       row.type,
       ev.actor.login,
+      ev.actor.id || null,
       kindOf(ev),
       at,
       JSON.stringify(row.data),
@@ -833,7 +839,7 @@ export class Index extends DurableObject<Env> {
     }
     args.push(q.last ?? q.limit);
     const rows = this.sql
-      .exec<EventRow>(`SELECT seq, repo, type, agent, kind, at, data FROM feed WHERE ${where.join(" AND ")} ORDER BY seq ${q.last ? "DESC" : ""} LIMIT ?`, ...args)
+      .exec<EventRow>(`SELECT seq, repo, type, agent, agent_id, kind, at, data FROM feed WHERE ${where.join(" AND ")} ORDER BY seq ${q.last ? "DESC" : ""} LIMIT ?`, ...args)
       .toArray();
     if (q.last) rows.reverse();
     // With `last`, or no match, the cursor is the head: everything up to it has been

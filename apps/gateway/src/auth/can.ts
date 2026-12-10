@@ -40,6 +40,8 @@ export interface Subject {
 export interface RepoPolicy {
   id: number;
   owner: string;
+  /** The owner's account id (null on repositories from before it was kept). */
+  ownerId?: number | null;
   ownerType: "User" | "Organization";
   name: string;
   visibility: "private" | "public";

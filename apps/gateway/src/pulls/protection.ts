@@ -376,7 +376,7 @@ function v3(handler: (c: PCtx) => Promise<Response>, suffix: string | null) {
         branch: validBranch(b),
         req: c.req,
         stub: c.repo,
-        actor: { repo: full.handle, name: c.actor.name, kind: c.actor.kind },
+        actor: { repo: full.handle, name: c.actor.name, kind: c.actor.kind, id: c.actor.id },
         repo: full.handle,
         apiBase: `${c.origin}/api/v3/repos/${encodeURIComponent(full.owner)}/${encodeURIComponent(full.name)}`,
         origin: c.origin,
