@@ -364,5 +364,74 @@ export async function collab(t) {
     expect(k > 0 && k <= 8, `v3 GET issue: ${k} subrequests`);
   });
 
+  await check("collab: cross-references, mentions in the inbox, Fixes #n on the default branch and on merge", async () => {
+    const until = async (what, f) => {
+      for (let i = 0; i < 60; i++) {
+        const v = await f();
+        if (v) return v;
+        await new Promise((res) => setTimeout(res, 250));
+      }
+      throw new Error(`timed out waiting for ${what}`);
+    };
+    // A repository without protection, so commits reach main directly.
+    const X = `${R}-x`;
+    const xa = (p) => `/api/v3/repos/acceptance/${X}${p}`;
+    await ok("POST", "/api/repos", { body: { name: X, writers: [alice.name, walt.name], readers: [rita.name] } });
+    const xw = join(tmp, "collab-x");
+    await git(tmp, "init", "-q", "-b", "main", xw);
+    const commit = async (file, text, msg) => {
+      writeFileSync(join(xw, file), text);
+      await git(xw, "add", ".");
+      await git(xw, "commit", "-qm", msg);
+      return git(xw, "rev-parse", "HEAD");
+    };
+    await commit("r.txt", "one\n", "first");
+    await git(xw, "push", "-q", remote(X, alice), "main");
+    const mk2 = async (title, body, who = alice) => (await ok("POST", xa("/issues"), { auth: bearer(who), body: { title, body } })).number;
+    const a1 = await mk2("fixed by a commit", "");
+    const a2 = await mk2("referenced by a commit", "");
+    const a3 = await mk2("fixed by a pull request", "");
+    // #n in a body: a cross-referenced event on the target, its source the referring issue.
+    const b = await mk2("refers", `see #${a2}, not \`#${a3}\` (code), and nothing at #999999`, walt);
+    const tl = await ok("GET", xa(`/issues/${a2}/timeline`), { auth: bearer(rita) });
+    const xr = tl.find((e) => e.event === "cross-referenced");
+    eq([xr?.source?.type, xr?.source?.issue?.number, xr?.source?.issue?.repository?.full_name, xr?.actor?.login], ["issue", b, `acceptance/${X}`, walt.name], `cross-referenced ${JSON.stringify(xr)}`);
+    expect(!(await ok("GET", xa(`/issues/${a3}/timeline`), { auth: bearer(rita) })).some((e) => e.event === "cross-referenced"), "code spans don't reference");
+    // A comment referencing again from the same source records once.
+    await ok("POST", xa(`/issues/${b}/comments`), { auth: bearer(walt), body: { body: `still #${a2}` } });
+    eq((await ok("GET", xa(`/issues/${a2}/timeline`), { auth: bearer(rita) })).filter((e) => e.event === "cross-referenced").length, 1, "once per source");
+    // A mention reaches the mentioned agent's inbox (platform's notifications).
+    const title = `ping ${Date.now()}`;
+    await mk2(title, `@${rita.name} please look`);
+    const th = await until("rita's notification", async () =>
+      (await ok("GET", "/api/v3/notifications?all=true", { auth: bearer(rita) })).find((t) => t.subject.title === title),
+    );
+    eq([th.reason, th.subject.type], ["mention", "Issue"], `thread ${JSON.stringify(th)}`);
+    // "Fixes #n" pushed straight to the default branch closes it, attributed to the pusher.
+    const c2 = await commit("r.txt", "two\n", `tidy\n\nFixes #${a1}; see #${a2}`);
+    await git(xw, "push", "-q", remote(X, walt), "main");
+    const closed = await until("the commit to close the issue", async () => {
+      const i = await ok("GET", xa(`/issues/${a1}`), { auth: bearer(rita) });
+      return i.state === "closed" ? i : null;
+    });
+    eq([closed.state_reason, closed.closed_by?.login], ["completed", walt.name], "closed by the pusher");
+    const ce = (await ok("GET", xa(`/issues/${a1}/timeline`), { auth: bearer(rita) })).find((e) => e.event === "closed");
+    eq([ce?.commit_id, ce?.actor?.login], [c2, walt.name], `closed event ${JSON.stringify(ce)}`);
+    const re = (await ok("GET", xa(`/issues/${a2}/timeline`), { auth: bearer(rita) })).find((e) => e.event === "referenced");
+    eq(re?.commit_id, c2, "referenced by the commit");
+    // "Closes #n" in a pull request's description closes it when the pull request merges.
+    await git(xw, "checkout", "-q", "-b", "fix3");
+    await commit("s.txt", "s\n", "add s");
+    await git(xw, "push", "-q", remote(X, alice), "fix3");
+    const pr = await ok("POST", xa("/pulls"), { auth: bearer(alice), body: { title: "Fix three", head: "fix3", base: "main", body: `Closes #${a3}` } });
+    eq((await ok("GET", xa(`/issues/${a3}`), { auth: bearer(rita) })).state, "open", "open until merged");
+    const m = await call("PUT", xa(`/pulls/${pr.number}/merge`), { auth: bearer(walt), body: { merge_method: "merge" } });
+    eq(m.status, 200, `merge ${m.text}`);
+    const i3 = await ok("GET", xa(`/issues/${a3}`), { auth: bearer(rita) });
+    eq([i3.state, i3.closed_by?.login], ["closed", walt.name], "closed by the merge");
+    const ce3 = (await ok("GET", xa(`/issues/${a3}/timeline`), { auth: bearer(rita) })).find((e) => e.event === "closed");
+    eq([ce3?.commit_id, ce3?.pull_request?.number], [m.json.sha, pr.number], `closed by the pull request ${JSON.stringify(ce3)}`);
+  });
+
   return { R, alice, walt, rita, olga, work, api, n1 };
 }

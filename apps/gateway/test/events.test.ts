@@ -130,6 +130,20 @@ describe("queues", () => {
     expect(wants({ type: "pull_request", payload: { outgoing_pulls: [{ base: "x", number: 1 }] } } as unknown as QueueBody)).toBe(false);
   });
 
+  it("collab gets pushes that move the default branch, and public repositories' outgoing references", () => {
+    const wants = ROUTES.find((r) => r.binding === "COLLAB_QUEUE")!.wants;
+    const push = (payload: Record<string, unknown>) => ({ type: "push", payload }) as unknown as QueueBody;
+    const main = { ref: "refs/heads/main", default_branch: "main", created: false, deleted: false };
+    expect(wants(push({ ...main, outgoing_pulls: [] }))).toBe(true);
+    expect(wants(push({ ...main, ref: "refs/heads/topic" }))).toBe(false);
+    expect(wants(push({ ...main, created: true }))).toBe(false);
+    expect(wants(push({ ...main, deleted: true }))).toBe(false);
+    expect(wants(push({ ...main, ref: "refs/tags/main" }))).toBe(false);
+    const xref = (visibility: string) => ({ type: "collab.cross_reference_out", repo: { visibility }, payload: { refs: [{ repo: "o/r", number: 1 }] } }) as unknown as QueueBody;
+    expect(wants(xref("public"))).toBe(true);
+    expect(wants(xref("private"))).toBe(false);
+  });
+
   it("router takes the prefix that fits one sendBatch and retries the rest", () => {
     const big = (n: number) => fakeMessage({ type: "push", pad: "x".repeat(n) });
     const ms = [big(100_000), big(100_000), big(100_000)];
