@@ -6,7 +6,7 @@ import { deletePacks, MAX_STREAM_PACKS, readPack } from "./packstore";
 import type { Update } from "./repo";
 import { advertise, advertiseV2, lsRefs, v2Request, PackConcat, pkt, reportStatus, sideband, uploadRequest, validRefName, ZERO_ID, type Commands } from "./wire";
 import type { PackRow } from "./repo";
-import { propose } from "./api";
+import { commitSubjects } from "./api";
 import { pushPolicy, reviewTarget } from "./policy";
 import type { Authorized } from "./auth/authorize";
 import type { RepoRef } from "./accounts/names";
@@ -133,6 +133,13 @@ interface EngineReceive {
   commands?: Commands;
 }
 
+/**
+ * refs/for refs one push may carry: each opens or updates a review. Their subjects come from one
+ * engine call and they open in one Repo DO call, so the bound keeps the push's work fixed; past
+ * it the whole push is refused before anything changes.
+ */
+export const MAX_REVIEW_REFS = 20;
+
 export async function receivePack(
   env: Env,
   repo: RepoRef,
@@ -218,6 +225,11 @@ export async function receivePack(
     else if (reviewTarget(c.ref)) reviews.push(c);
     else updates.push({ ref: c.ref, old: c.old, new: c.new, peeled: tipInfo.get(c.new)?.peeled ?? null });
   }
+  if (reviews.length > MAX_REVIEW_REFS) {
+    await settle();
+    const error = `too many refs/for refs: ${reviews.length}, at most ${MAX_REVIEW_REFS} per push; push them in batches`;
+    return respond(null, cmds.commands.map((c) => ({ ref: c.ref, error: results.get(c.ref) ?? error })));
+  }
   const atomic = caps.has("atomic");
   if (atomic && results.size) {
     await settle();
@@ -240,20 +252,30 @@ export async function receivePack(
       const i = o.indexOf("=");
       if (i > 0) opts.set(o.slice(0, i), o.slice(i + 1));
     }
-    for (const c of reviews) {
-      const t = reviewTarget(c.ref)!;
+    if (reviews.length) {
+      // Fixed work for any number of refs (≤ MAX_REVIEW_REFS): one engine call for the titles
+      // (none with -o title=), one Repo DO transaction for the reviews.
+      const title = opts.get("title") ?? null;
+      const packs = kept && pack ? [...state.packs, pack.key] : state.packs;
+      const subjects = title ? new Map<string, string>() : await commitSubjects(env, repo, packs, [...new Set(reviews.map((c) => c.new))]);
       try {
-        await propose(env, repo, auth.actor, {
-          target: t.target,
-          topic: t.topic ?? opts.get("topic") ?? "",
-          head: c.new,
-          title: opts.get("title") ?? null,
-          description: opts.get("description") ?? null,
-          reason: "push",
-        });
-        results.set(c.ref, null);
+        await stub.proposeMany(
+          actor,
+          reviews.map((c) => {
+            const t = reviewTarget(c.ref)!;
+            return {
+              target: t.target,
+              topic: t.topic ?? opts.get("topic") ?? "",
+              head: c.new,
+              title: title ?? subjects.get(c.new) ?? `Review for ${t.target.replace(/^refs\/heads\//, "")}`,
+              description: opts.get("description") ?? null,
+              reason: "push" as const,
+            };
+          }),
+        );
+        for (const c of reviews) results.set(c.ref, null);
       } catch (e) {
-        results.set(c.ref, `review failed: ${(e as Error).message}`);
+        for (const c of reviews) results.set(c.ref, `review failed: ${(e as Error).message}`);
       }
     }
   }
