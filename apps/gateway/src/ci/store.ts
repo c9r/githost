@@ -12,6 +12,7 @@
 import type { Env } from "../env";
 import { artifactOp, expireArtifacts, nextExpiry } from "./artifacts";
 import { CONCURRENCY_SCHEMA, acquireForRun, concurrencyOp, jobCancelled, registeredAgain, sweepConcurrency } from "./concurrency";
+import type { NotifySpec } from "../events/emit";
 import { emit } from "./events";
 import { b64, newKeyPair, sealOpen, unb64 } from "./sealed";
 import { type Base, type CheckRow, type RunRow, type StatusRow, type SuiteRow, type WorkflowRow, baseFor, checkRun, checkSuite, job, run, status as statusShape, workflow } from "./shape";
@@ -59,7 +60,7 @@ export interface Dispatch {
   ref: string;
   before?: string;
   actor: string;
-  pr?: { number: number; baseRef: string; baseSha: string; headRef: string; action?: string };
+  pr?: { number: number; baseRef: string; baseSha: string; headRef: string; action?: string; fork?: boolean };
   inputs?: Record<string, unknown>;
   workflow?: string;
   rerun?: { runId: number; jobs?: string[] };
@@ -511,7 +512,38 @@ export class CiStore {
       };
     });
     if (isErr(out)) return out;
-    return { ...out, secrets: this.secretValues() };
+    // A pull request from a fork runs code its author controls: no secrets (as on GitHub).
+    return { ...out, secrets: this.fromFork(out.runId) ? {} : this.secretValues() };
+  }
+
+  /** Did run `runId` come from a pull request whose head is in another repository? */
+  fromFork(runId: number): boolean {
+    const d = this.sql.exec<{ d: string }>("SELECT dispatch AS d FROM ci_runs WHERE id = ?", runId).toArray()[0]?.d;
+    return !!d && (JSON.parse(d) as Dispatch).pr?.fork === true;
+  }
+
+  /**
+   * A finished run that failed tells whoever started it (even though they are the actor) and,
+   * for a pull request, its author: platform's notifications, reason ci_activity.
+   */
+  private failedNotify(r: RunRow): NotifySpec | undefined {
+    if (r.status !== "completed" || (r.conclusion !== "failure" && r.conclusion !== "timed_out")) return undefined;
+    const branch = r.event === "pull_request" ? r.ref.replace(/^refs\/pull\/(\d+)\/head$/, "#$1") : r.ref.replace(/^refs\/(heads|tags)\//, "");
+    const who = new Set([r.triggering_actor]);
+    const pr = /^refs\/pull\/(\d+)\/head$/.exec(r.ref);
+    if (pr) {
+      try {
+        // The PR's author, from collab's table in this same Repo DO (reviews.id is the PR number).
+        const a = this.sql.exec<{ a: string }>("SELECT author AS a FROM reviews WHERE id = ?", Number(pr[1])).toArray()[0]?.a;
+        if (a) who.add(a);
+      } catch {
+        // no pull requests here
+      }
+    }
+    return {
+      subject: { type: "CheckSuite", title: `${r.workflow_name} #${r.run_number} ${r.conclusion === "timed_out" ? "timed out" : "failed"} on ${branch}`, url: run(this.b, r).html_url },
+      participants: [...who].filter((l) => l && l !== "github-actions").map((login) => ({ login, reason: "ci_activity" as const, self: true })),
+    };
   }
 
   private actorOf(r: RunRow): Who {
@@ -553,7 +585,7 @@ export class CiStore {
     this.sql.exec("UPDATE ci_suites SET updated_at = ? WHERE id = ?", now, r.suite_id);
     const nr = this.runRow(runId)!;
     if (status !== r.status && status !== "queued") {
-      emit(this.sql, { type: "workflow_run", action: status, actor: this.actorOf(nr), payload: this.runPayload(nr) }, now);
+      emit(this.sql, { type: "workflow_run", action: status, actor: this.actorOf(nr), payload: this.runPayload(nr), notify: this.failedNotify(nr) }, now);
       if (status === "completed")
         emit(this.sql, { type: "check_suite", action: "completed", actor: this.actorOf(nr), payload: { check_suite: checkSuite(this.b, this.suiteRow(nr.suite_id)!) } }, now);
     }
@@ -730,7 +762,7 @@ export class CiStore {
     this.sql.exec("UPDATE ci_runs SET status = 'completed', conclusion = ?, updated_at = ? WHERE id = ?", conclusion, now, r.id);
     this.sql.exec("UPDATE ci_suites SET updated_at = ? WHERE id = ?", now, r.suite_id);
     const nr = this.runRow(r.id)!;
-    emit(this.sql, { type: "workflow_run", action: "completed", actor: this.actorOf(nr), payload: this.runPayload(nr) }, now);
+    emit(this.sql, { type: "workflow_run", action: "completed", actor: this.actorOf(nr), payload: this.runPayload(nr), notify: this.failedNotify(nr) }, now);
   }
 
   /**
