@@ -43,6 +43,7 @@ pub fn handle(cfg: &Cfg, repo: &str, action: &str, body: &[u8]) -> Out {
             "mergeability" => mergeability(g, o)?,
             "hunks" => hunks(&g, o)?,
             "suggest" => suggest(cfg, repo, g, o)?,
+            "tags" => Out::Json(200, super::tags::tags(&g, o)?),
             _ => Out::Json(404, json!({"error": "not found"})),
         })
     })() {

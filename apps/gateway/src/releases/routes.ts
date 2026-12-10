@@ -1,0 +1,591 @@
+// Tags and releases, GitHub v3-shaped (docs/API.md, "Tags and releases"). code-releases.
+//
+// Every handler makes a fixed number of subrequests: the mount's authentication and access
+// (2), then at most a Repo DO state or lookup, one engine call and one or two R2 calls.
+// Asset bytes never sit in Worker memory: uploads pipe the request body to R2 (one put, or one
+// multipart part per request, at most PART bytes), downloads pipe one R2 get to the client.
+import { authenticate } from "../api";
+import { engineFetch } from "../budget";
+import { type Env, json, publicOrigin, registry, repoStub, validRepoName } from "../env";
+import { MAX_REQUEST_BODY } from "../limits";
+import { PART } from "../packstore";
+import type { Kind } from "../registry";
+import type { Actor, RefRow, Update } from "../repo";
+import { pushPolicy } from "../policy";
+import { ghError, type Route, type V3Ctx } from "../v3mount";
+import { validRefName, ZERO_ID } from "../wire";
+import { type AssetRow, assetKey, type NewRelease, type Release, type ReleasePatch } from "./store";
+
+/** R2's smallest multipart part (all but the last). */
+const MIN_PART = 5 << 20;
+const HEX40 = /^[0-9a-f]{40}$/;
+const TAGS = "refs/tags/";
+/** Any non-zero id, for policy checks of a ref creation. */
+const t0 = "1".repeat(40);
+
+const iso = (ms: number | null) => (ms === null ? null : new Date(ms).toISOString());
+const nodeId = (prefix: string, id: number | string) => btoa(`${prefix}_${id}`);
+const actorOf = (c: V3Ctx): Actor => ({ repo: c.repo, name: c.principal.name, kind: c.principal.kind });
+
+function base(c: V3Ctx) {
+  const origin = publicOrigin(c.env, c.url);
+  return { origin, api: `${origin}/api/v3/repos/${c.params.owner}/${c.repo}`, web: `${origin}/${c.params.owner}/${c.repo}` };
+}
+
+function user(origin: string, login: string, kind: Kind) {
+  return {
+    login,
+    id: 0,
+    node_id: nodeId("U", login),
+    type: kind === "agent" ? "Bot" : "User",
+    site_admin: kind === "admin",
+    url: `${origin}/api/v3/users/${login}`,
+    html_url: `${origin}/${login}`,
+    // Ours: agent or person, at a glance.
+    kind,
+  };
+}
+
+const validationFailed = (field: string, code: string, message?: string) =>
+  ghError(422, "Validation Failed", { errors: [{ resource: "Release", field, code, ...(message ? { message } : {}) }] });
+
+async function jsonBody(req: Request): Promise<Record<string, unknown> | null> {
+  try {
+    const v = await req.json();
+    return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** `per_page` (≤100, default 30) and `page` (1-based). */
+function paging(url: URL): { per: number; page: number } {
+  const per = Math.min(Math.max(Number(url.searchParams.get("per_page") ?? 30) || 30, 1), 100);
+  const page = Math.max(Number(url.searchParams.get("page") ?? 1) || 1, 1);
+  return { per, page };
+}
+
+/** A page of `rows` (fetched with one extra to know whether there's more), with Link headers. */
+function paged<T>(url: URL, rows: T[], per: number, page: number, out: (r: T) => unknown): Response {
+  const more = rows.length > per;
+  const res = json(rows.slice(0, per).map(out));
+  const links: string[] = [];
+  const at = (p: number) => {
+    const u = new URL(url);
+    u.searchParams.set("page", String(p));
+    u.searchParams.set("per_page", String(per));
+    return `<${u.toString()}>`;
+  };
+  if (more) links.push(`${at(page + 1)}; rel="next"`);
+  if (page > 1) links.push(`${at(page - 1)}; rel="prev"`, `${at(1)}; rel="first"`);
+  if (links.length) res.headers.set("link", links.join(", "));
+  return res;
+}
+
+// ---- output shapes ----
+
+function assetOut(c: V3Ctx, a: AssetRow, tag: string) {
+  const b = base(c);
+  return {
+    url: `${b.api}/releases/assets/${a.id}`,
+    browser_download_url: `${b.web}/releases/download/${tag.split("/").map(encodeURIComponent).join("/")}/${encodeURIComponent(a.name)}`,
+    id: a.id,
+    node_id: nodeId("RA", a.id),
+    name: a.name,
+    label: a.label ?? "",
+    state: a.state,
+    content_type: a.contentType,
+    size: a.size,
+    download_count: a.downloads,
+    created_at: iso(a.createdAt),
+    updated_at: iso(a.updatedAt),
+    uploader: user(b.origin, a.uploader, a.uploaderKind),
+  };
+}
+
+function releaseOut(c: V3Ctx, r: Release) {
+  const b = base(c);
+  return {
+    url: `${b.api}/releases/${r.id}`,
+    html_url: `${b.web}/releases/tag/${r.tag}`,
+    assets_url: `${b.api}/releases/${r.id}/assets`,
+    upload_url: `${b.api}/releases/${r.id}/assets{?name,label}`,
+    tarball_url: `${b.api}/tarball/${r.tag}`,
+    zipball_url: `${b.api}/zipball/${r.tag}`,
+    id: r.id,
+    node_id: nodeId("RE", r.id),
+    tag_name: r.tag,
+    target_commitish: r.target,
+    name: r.name,
+    body: r.body,
+    draft: !!r.draft,
+    prerelease: !!r.prerelease,
+    created_at: iso(r.createdAt),
+    published_at: iso(r.publishedAt),
+    author: user(b.origin, r.author, r.authorKind),
+    assets: r.assets.map((a) => assetOut(c, a, r.tag)),
+  };
+}
+
+function refOut(c: V3Ctx, r: RefRow) {
+  const b = base(c);
+  const type = r.peeled ? "tag" : "commit";
+  return {
+    ref: r.name,
+    node_id: nodeId("REF", r.name),
+    url: `${b.api}/git/${r.name}`,
+    object: { sha: r.oid, type, url: `${b.api}/git/${type === "tag" ? "tags" : "commits"}/${r.oid}` },
+  };
+}
+
+// ---- tags ----
+
+async function listTags(c: V3Ctx): Promise<Response> {
+  const { per, page } = paging(c.url);
+  const rows = await c.stub.refsPage(TAGS, per + 1, (page - 1) * per);
+  const b = base(c);
+  return paged(c.url, rows, per, page, (r) => {
+    const name = r.name.slice(TAGS.length);
+    const sha = r.peeled ?? r.oid;
+    return {
+      name,
+      commit: { sha, url: `${b.api}/commits/${sha}` },
+      zipball_url: `${b.api}/zipball/${name}`,
+      tarball_url: `${b.api}/tarball/${name}`,
+      node_id: nodeId("REF", r.name),
+    };
+  });
+}
+
+/** `git/refs/tags[/<prefix>]` (exact ref → one object, else the refs under it), `git/matching-refs/tags[/<prefix>]`, `git/ref/tags/<name>`. */
+function gitRefs(mode: "refs" | "matching" | "ref") {
+  return async (c: V3Ctx): Promise<Response> => {
+    const rest = c.params.rest ?? "";
+    const name = TAGS + rest;
+    if (mode !== "matching" && rest) {
+      const one = await c.stub.ref(name);
+      if (one) return json(refOut(c, one));
+      if (mode === "ref") return ghError(404, "Not Found");
+    }
+    const { per, page } = paging(c.url);
+    const rows = await c.stub.refsPage(name, per + 1, (page - 1) * per, false);
+    if (mode === "refs" && rest && !rows.length) return ghError(404, "Not Found");
+    return paged(c.url, rows, per, page, (r) => refOut(c, r));
+  };
+}
+
+async function engineJson<T>(c: V3Ctx, action: string, packs: string[], payload: Record<string, unknown>): Promise<T> {
+  const res = await engineFetch(c.env, `${c.env.ENGINE_URL}/repos/${c.repo}/${action}`, {
+    method: "POST",
+    headers: { "x-githost-secret": c.env.INTERNAL_SECRET ?? "", "content-type": "application/json" },
+    body: JSON.stringify({ ...payload, packs }),
+  });
+  if (!res.ok) throw new Error(`engine ${action}: ${res.status} ${await res.text()}`);
+  return (await res.json()) as T;
+}
+
+type TagObject = {
+  sha: string;
+  tag: string;
+  message: string;
+  tagger: { name: string; email: string; at: number } | null;
+  object: { sha: string; type: string };
+  signature: string | null;
+};
+
+async function gitTag(c: V3Ctx): Promise<Response> {
+  const sha = c.params.sha;
+  if (!HEX40.test(sha)) return ghError(404, "Not Found");
+  const state = await c.stub.state();
+  const [t] = await engineJson<(TagObject | null)[]>(c, "tags", state.packs, { oids: [sha] });
+  if (!t) return ghError(404, "Not Found");
+  const b = base(c);
+  const kind = t.object.type === "tag" ? "tags" : t.object.type === "tree" ? "trees" : t.object.type === "blob" ? "blobs" : "commits";
+  return json({
+    node_id: nodeId("TAG", t.sha),
+    tag: t.tag,
+    sha: t.sha,
+    url: `${b.api}/git/tags/${t.sha}`,
+    message: t.message,
+    tagger: t.tagger ? { name: t.tagger.name, email: t.tagger.email, date: iso(t.tagger.at) } : null,
+    object: { sha: t.object.sha, type: t.object.type, url: `${b.api}/git/${kind}/${t.object.sha}` },
+    verification: { verified: false, reason: t.signature ? "unknown_key" : "unsigned", signature: t.signature, payload: null, verified_at: null },
+  });
+}
+
+// ---- releases ----
+
+const canWrite = (c: V3Ctx) => c.can("contents:write");
+
+/** `target_commitish` (branch, tag, full ref or commit id; default: the default branch) → a commit id. */
+async function resolveTarget(c: V3Ctx, target: string | null): Promise<{ oid: string; target: string } | Response> {
+  const state = await c.stub.state();
+  const t = target ?? state.head?.replace(/^refs\/heads\//, "") ?? null;
+  if (!t) return validationFailed("target_commitish", "invalid", "the repository is empty; push a commit first");
+  for (const name of [t, `refs/heads/${t}`, `refs/tags/${t}`]) {
+    const r = state.refs.find((x) => x.name === name);
+    if (r) return { oid: r.peeled ?? r.oid, target: t };
+  }
+  if (HEX40.test(t)) {
+    const [commit] = await engineJson<(object | null)[]>(c, "commits", state.packs, { oids: [t] });
+    if (commit) return { oid: t, target: t };
+  }
+  return validationFailed("target_commitish", "invalid", `${t} is not a branch, tag or commit in this repository`);
+}
+
+/** The tag a published release needs, if it doesn't exist yet: an update creating it, or an error. */
+async function tagUpdate(c: V3Ctx, tag: string, target: string | null): Promise<Update | null | Response> {
+  const ref = TAGS + tag;
+  if (await c.stub.ref(ref)) return null;
+  if (!c.can("contents:write", ref) || pushPolicy({ ref, new: t0 }, c.access, "commit"))
+    return ghError(403, `not permitted to create ${ref}`, { hint: "create the tag inside your ref scope, or ask a writer whose scope covers it" });
+  const t = await resolveTarget(c, target);
+  if (t instanceof Response) return t;
+  return { ref, old: ZERO_ID, new: t.oid, peeled: null };
+}
+
+function fields(v: Record<string, unknown>, create: boolean): ReleasePatch | Response {
+  const out: ReleasePatch = {};
+  const s = (k: string, max: number) => {
+    const x = v[k];
+    if (x === undefined) return undefined;
+    if (x === null) return null;
+    if (typeof x !== "string" || x.length > max) throw validationFailed(k, "invalid");
+    return x;
+  };
+  const b = (k: string) => {
+    const x = v[k];
+    if (x === undefined || x === null) return undefined;
+    if (typeof x !== "boolean") throw validationFailed(k, "invalid");
+    return x;
+  };
+  try {
+    const tag = s("tag_name", 250);
+    if (tag === null || (create && tag === undefined)) return validationFailed("tag_name", "missing_field");
+    if (tag !== undefined) {
+      if (!tag || !validRefName(TAGS + tag)) return validationFailed("tag_name", "invalid");
+      out.tag = tag;
+    }
+    const target = s("target_commitish", 250);
+    if (target) out.target = target;
+    const name = s("name", 1000);
+    if (name !== undefined) out.name = name;
+    const body = s("body", 125_000);
+    if (body !== undefined) out.body = body;
+    const draft = b("draft");
+    if (draft !== undefined) out.draft = draft;
+    const pre = b("prerelease");
+    if (pre !== undefined) out.prerelease = pre;
+  } catch (e) {
+    if (e instanceof Response) return e;
+    throw e;
+  }
+  return out;
+}
+
+function saved(c: V3Ctx, r: { error: string | null; release: Release | null }, status: number): Response {
+  if (r.error === "tag taken") return validationFailed("tag_name", "already_exists");
+  if (r.error === "stale") return ghError(409, "the tag changed while the release was saved; retry");
+  if (r.error || !r.release) return ghError(404, "Not Found");
+  const res = json(releaseOut(c, r.release), status);
+  if (status === 201) res.headers.set("location", releaseOut(c, r.release).url);
+  return res;
+}
+
+async function createRelease(c: V3Ctx): Promise<Response> {
+  const v = await jsonBody(c.req);
+  if (!v) return ghError(400, "Problems parsing JSON");
+  const f = fields(v, true);
+  if (f instanceof Response) return f;
+  const r: NewRelease = { tag: f.tag!, target: f.target ?? "", name: f.name ?? null, body: f.body ?? null, draft: !!f.draft, prerelease: !!f.prerelease };
+  let tag: Update | null = null;
+  if (!r.draft) {
+    const t = await tagUpdate(c, r.tag, f.target ?? null);
+    if (t instanceof Response) return t;
+    tag = t;
+  }
+  if (!r.target) r.target = ((await c.stub.state()).head ?? "refs/heads/main").replace(/^refs\/heads\//, "");
+  return saved(c, await c.stub.saveRelease(actorOf(c), null, r, tag), 201);
+}
+
+const releaseId = (c: V3Ctx) => {
+  const id = Number(c.params.id);
+  return Number.isInteger(id) && id > 0 ? id : null;
+};
+
+async function getRelease(c: V3Ctx): Promise<Response> {
+  const id = releaseId(c);
+  const r = id ? await c.stub.getRelease({ id }, canWrite(c)) : null;
+  return r ? json(releaseOut(c, r)) : ghError(404, "Not Found");
+}
+
+async function patchRelease(c: V3Ctx): Promise<Response> {
+  const id = releaseId(c);
+  if (!id) return ghError(404, "Not Found");
+  const v = await jsonBody(c.req);
+  if (!v) return ghError(400, "Problems parsing JSON");
+  const f = fields(v, false);
+  if (f instanceof Response) return f;
+  const cur = await c.stub.getRelease({ id }, true);
+  if (!cur) return ghError(404, "Not Found");
+  let tag: Update | null = null;
+  if (!(f.draft ?? !!cur.draft)) {
+    const t = await tagUpdate(c, f.tag ?? cur.tag, f.target ?? cur.target);
+    if (t instanceof Response) return t;
+    tag = t;
+  }
+  return saved(c, await c.stub.saveRelease(actorOf(c), id, f, tag), 200);
+}
+
+async function deleteRelease(c: V3Ctx): Promise<Response> {
+  const id = releaseId(c);
+  const ids = id ? await c.stub.deleteRelease(actorOf(c), id) : null;
+  if (!ids) return ghError(404, "Not Found");
+  // At most MAX_ASSETS keys: one batched R2 delete.
+  if (ids.length) await c.env.PACKS.delete(ids.map((a) => assetKey(c.repo, id!, a)));
+  return new Response(null, { status: 204 });
+}
+
+// ---- assets ----
+
+/** GitHub's rule: characters outside a safe set become ".". */
+function assetName(raw: string | null): string | null {
+  if (!raw) return null;
+  const n = raw.replace(/[^A-Za-z0-9._+@~-]/g, ".").replace(/^\.+$/, "");
+  return n && n.length <= 255 ? n : null;
+}
+
+async function reserve(c: V3Ctx, id: number, size: number, uploadId: string | null) {
+  const name = assetName(c.url.searchParams.get("name"));
+  if (!name) return ghError(422, "Validation Failed", { errors: [{ resource: "ReleaseAsset", field: "name", code: "missing_field" }] });
+  const out = await c.stub.reserveAsset(actorOf(c), id, {
+    name,
+    label: c.url.searchParams.get("label"),
+    contentType: c.req.headers.get("content-type") || "application/octet-stream",
+    size,
+    uploadId,
+  });
+  if (out === "no release") return ghError(404, "Not Found");
+  if (out === "exists") return ghError(422, "Validation Failed", { errors: [{ resource: "ReleaseAsset", field: "name", code: "already_exists" }] });
+  if (out === "full") return ghError(422, "a release holds at most 1000 assets");
+  return out;
+}
+
+/** `POST …/releases/{id}/assets?name=&label=`: the body is the asset, up to the request cap, one R2 put. */
+async function uploadAsset(c: V3Ctx): Promise<Response> {
+  const id = releaseId(c);
+  if (!id) return ghError(404, "Not Found");
+  const len = Number(c.req.headers.get("content-length"));
+  if (!c.req.body || !(len >= 0) || !c.req.headers.has("content-length"))
+    return ghError(411, "a Content-Length is required; for assets over 100 MB use …/assets/uploads (multipart)");
+  if (len > MAX_REQUEST_BODY) return ghError(413, `one request carries at most ${MAX_REQUEST_BODY} bytes; use …/assets/uploads (multipart)`);
+  const r = await reserve(c, id, len, null);
+  if (r instanceof Response) return r;
+  await c.env.PACKS.put(assetKey(c.repo, id, r.asset.id), c.req.body, { httpMetadata: { contentType: r.asset.contentType } });
+  const done = await c.stub.finishAsset(actorOf(c), r.asset.id, len);
+  return json(assetOut(c, done!, r.tag), 201);
+}
+
+/**
+ * Ours, for assets over one request: `POST …/releases/{id}/assets/uploads?name=&label=&size=`
+ * starts an R2 multipart upload → `{id, part_size, parts, parts_url, complete_url}`. `part_size`
+ * defaults to 64 MiB; a smaller one (at least 5 MiB, R2's minimum) may be asked for. Then
+ * `PUT …/releases/assets/{asset}/parts/{n}` per part (≤ part_size; all but the last exactly
+ * part_size), and `POST …/releases/assets/{asset}/complete` with `{parts: [{part_number, etag}]}`.
+ */
+async function startMultipart(c: V3Ctx): Promise<Response> {
+  const id = releaseId(c);
+  if (!id) return ghError(404, "Not Found");
+  const size = Number(c.url.searchParams.get("size") ?? 0);
+  if (!Number.isInteger(size) || size < 0) return ghError(422, "size must be a byte count");
+  const part = Number(c.url.searchParams.get("part_size") ?? PART);
+  if (!Number.isInteger(part) || part < MIN_PART || part > PART) return ghError(422, `part_size must be ${MIN_PART}..${PART}`);
+  // The R2 key needs the asset id, so reserve first, then start the upload and record its id.
+  const r = await reserve(c, id, size, null);
+  if (r instanceof Response) return r;
+  const key = assetKey(c.repo, id, r.asset.id);
+  const up = await c.env.PACKS.createMultipartUpload(key, { httpMetadata: { contentType: r.asset.contentType } });
+  const again = await c.stub.reserveAsset(actorOf(c), id, { name: r.asset.name, label: r.asset.label, contentType: r.asset.contentType, size, uploadId: up.uploadId });
+  if (typeof again === "string") return ghError(409, "the asset changed; retry");
+  const b = base(c);
+  return json(
+    {
+      ...assetOut(c, again.asset, r.tag),
+      part_size: part,
+      parts: Math.max(1, Math.ceil(size / part)),
+      parts_url: `${b.api}/releases/assets/${r.asset.id}/parts/{part_number}`,
+      complete_url: `${b.api}/releases/assets/${r.asset.id}/complete`,
+    },
+    201,
+  );
+}
+
+const assetId = (c: V3Ctx) => {
+  const id = Number(c.params.asset);
+  return Number.isInteger(id) && id > 0 ? id : null;
+};
+
+async function uploadPart(c: V3Ctx): Promise<Response> {
+  const id = assetId(c);
+  const n = Number(c.params.n);
+  if (!Number.isInteger(n) || n < 1 || n > 10000) return ghError(422, "part number must be 1..10000");
+  const len = Number(c.req.headers.get("content-length"));
+  if (!c.req.body || !(len > 0 && len <= PART)) return ghError(411, `a part of 1..${PART} bytes with a Content-Length is required`);
+  const a = id ? await c.stub.asset(id) : null;
+  if (!a || a.state !== "starter" || !a.uploadId) return ghError(404, "no upload in progress for this asset");
+  const p = await c.env.PACKS.resumeMultipartUpload(assetKey(c.repo, a.release, a.id), a.uploadId).uploadPart(n, c.req.body);
+  return json({ part_number: p.partNumber, etag: p.etag });
+}
+
+async function completeMultipart(c: V3Ctx): Promise<Response> {
+  const id = assetId(c);
+  const v = await jsonBody(c.req);
+  const parts = v?.parts;
+  if (!Array.isArray(parts) || !parts.length || !parts.every((p) => Number.isInteger(p?.part_number) && typeof p?.etag === "string"))
+    return ghError(422, "parts must be [{part_number, etag}]");
+  const a = id ? await c.stub.asset(id) : null;
+  if (!a || a.state !== "starter" || !a.uploadId) return ghError(404, "no upload in progress for this asset");
+  const obj = await c.env.PACKS.resumeMultipartUpload(assetKey(c.repo, a.release, a.id), a.uploadId).complete(
+    parts.map((p: { part_number: number; etag: string }) => ({ partNumber: p.part_number, etag: p.etag })),
+  );
+  const done = await c.stub.finishAsset(actorOf(c), a.id, obj.size);
+  const r = await c.stub.getRelease({ id: a.release }, true);
+  return json(assetOut(c, done!, r?.tag ?? ""), 200);
+}
+
+async function listAssets(c: V3Ctx): Promise<Response> {
+  const id = releaseId(c);
+  const r = id ? await c.stub.getRelease({ id }, canWrite(c)) : null;
+  if (!r) return ghError(404, "Not Found");
+  const { per, page } = paging(c.url);
+  return paged(c.url, r.assets.slice((page - 1) * per, page * per + 1), per, page, (a) => assetOut(c, a, r.tag));
+}
+
+/** Stream an asset's bytes from R2: one get. */
+async function streamAsset(env: Env, repo: string, a: AssetRow, req: Request): Promise<Response> {
+  const obj = await env.PACKS.get(assetKey(repo, a.release, a.id));
+  if (!obj) return ghError(404, "Not Found");
+  return new Response(req.method === "HEAD" ? null : obj.body, {
+    headers: {
+      "content-type": a.contentType,
+      "content-length": String(obj.size),
+      "content-disposition": `attachment; filename="${a.name}"`,
+      etag: obj.httpEtag,
+    },
+  });
+}
+
+async function getAsset(c: V3Ctx): Promise<Response> {
+  const id = assetId(c);
+  if (!id) return ghError(404, "Not Found");
+  if ((c.req.headers.get("accept") ?? "").includes("application/octet-stream")) {
+    const a = await c.stub.downloadAsset({ id }, canWrite(c));
+    return a ? streamAsset(c.env, c.repo, a, c.req) : ghError(404, "Not Found");
+  }
+  const a = await c.stub.asset(id);
+  const r = a ? await c.stub.getRelease({ id: a.release }, canWrite(c)) : null;
+  return a && r ? json(assetOut(c, a, r.tag)) : ghError(404, "Not Found");
+}
+
+async function patchAsset(c: V3Ctx): Promise<Response> {
+  const id = assetId(c);
+  const v = await jsonBody(c.req);
+  if (!id || !v) return ghError(id ? 400 : 404, id ? "Problems parsing JSON" : "Not Found");
+  const name = v.name === undefined ? null : assetName(typeof v.name === "string" ? v.name : null);
+  if (v.name !== undefined && !name) return ghError(422, "Validation Failed", { errors: [{ resource: "ReleaseAsset", field: "name", code: "invalid" }] });
+  const label = typeof v.label === "string" ? v.label.slice(0, 1000) : null;
+  const a = await c.stub.patchAsset(id, name, label);
+  if (a === "exists") return ghError(422, "Validation Failed", { errors: [{ resource: "ReleaseAsset", field: "name", code: "already_exists" }] });
+  if (!a) return ghError(404, "Not Found");
+  const r = await c.stub.getRelease({ id: a.release }, true);
+  return json(assetOut(c, a, r?.tag ?? ""));
+}
+
+async function deleteAsset(c: V3Ctx): Promise<Response> {
+  const id = assetId(c);
+  const a = id ? await c.stub.deleteAsset(actorOf(c), id) : null;
+  if (!a) return ghError(404, "Not Found");
+  const key = assetKey(c.repo, a.release, a.id);
+  if (a.uploadId) await c.env.PACKS.resumeMultipartUpload(key, a.uploadId).abort().catch(() => {});
+  await c.env.PACKS.delete(key);
+  return new Response(null, { status: 204 });
+}
+
+/**
+ * `GET /<owner>/<repo>/releases/download/<tag>/<name>`: `browser_download_url`. Any credential
+ * the API takes (session cookie, Basic, Bearer). Four subrequests: authenticate, access,
+ * the asset lookup, one R2 get.
+ */
+export async function browserDownload(req: Request, env: Env, url: URL): Promise<Response | null> {
+  const m = /^\/([^/]+)\/([^/]+)\/releases\/download\/(.+)\/([^/]+)$/.exec(url.pathname);
+  if (!m || (req.method !== "GET" && req.method !== "HEAD")) return null;
+  const repo = decodeURIComponent(m[2]);
+  if (!validRepoName(repo)) return null;
+  const a = await authenticate(req, env);
+  if (!a) return new Response("authentication required\n", { status: 401, headers: { "www-authenticate": 'Basic realm="githost", charset="UTF-8"' } });
+  const access = await registry(env).access(repo, a.p);
+  if (!access.exists || !access.role) return new Response("not found\n", { status: 404 });
+  const writer = access.role === "writer" || access.role === "admin";
+  const tag = m[3].split("/").map(decodeURIComponent).join("/");
+  const asset = await repoStub(env, repo).downloadAsset({ tag, name: decodeURIComponent(m[4]) }, writer);
+  if (!asset) return new Response("not found\n", { status: 404 });
+  return streamAsset(env, repo, asset, req);
+}
+
+// ---- the table ----
+
+const R = "/repos/:owner/:repo";
+const READ = "contents:read";
+const WRITE = "contents:write";
+
+export const routes: Route[] = [
+  { method: "GET", pattern: `${R}/tags`, action: READ, handler: listTags },
+  { method: "GET", pattern: `${R}/git/refs/tags`, action: READ, handler: gitRefs("refs") },
+  { method: "GET", pattern: `${R}/git/refs/tags/*rest`, action: READ, handler: gitRefs("refs") },
+  { method: "GET", pattern: `${R}/git/matching-refs/tags`, action: READ, handler: gitRefs("matching") },
+  { method: "GET", pattern: `${R}/git/matching-refs/tags/*rest`, action: READ, handler: gitRefs("matching") },
+  { method: "GET", pattern: `${R}/git/ref/tags/*rest`, action: READ, handler: gitRefs("ref") },
+  { method: "GET", pattern: `${R}/git/tags/:sha`, action: READ, handler: gitTag },
+
+  {
+    method: "GET",
+    pattern: `${R}/releases`,
+    action: READ,
+    handler: async (c) => {
+      const { per, page } = paging(c.url);
+      const rows = await c.stub.listReleases(canWrite(c), per + 1, (page - 1) * per);
+      return paged(c.url, rows, per, page, (r) => releaseOut(c, r));
+    },
+  },
+  { method: "POST", pattern: `${R}/releases`, action: WRITE, handler: createRelease },
+  {
+    method: "GET",
+    pattern: `${R}/releases/latest`,
+    action: READ,
+    handler: async (c) => {
+      const r = await c.stub.getRelease({ latest: true }, false);
+      return r ? json(releaseOut(c, r)) : ghError(404, "Not Found");
+    },
+  },
+  {
+    method: "GET",
+    pattern: `${R}/releases/tags/*tag`,
+    action: READ,
+    handler: async (c) => {
+      const r = await c.stub.getRelease({ tag: c.params.tag }, false);
+      return r ? json(releaseOut(c, r)) : ghError(404, "Not Found");
+    },
+  },
+  // Assets before `releases/:id`, so `releases/assets/…` isn't read as a release id.
+  { method: "GET", pattern: `${R}/releases/assets/:asset`, action: READ, handler: getAsset },
+  { method: "PATCH", pattern: `${R}/releases/assets/:asset`, action: WRITE, handler: patchAsset },
+  { method: "DELETE", pattern: `${R}/releases/assets/:asset`, action: WRITE, handler: deleteAsset },
+  { method: "PUT", pattern: `${R}/releases/assets/:asset/parts/:n`, action: WRITE, handler: uploadPart },
+  { method: "POST", pattern: `${R}/releases/assets/:asset/complete`, action: WRITE, handler: completeMultipart },
+  { method: "GET", pattern: `${R}/releases/:id`, action: READ, handler: getRelease },
+  { method: "PATCH", pattern: `${R}/releases/:id`, action: WRITE, handler: patchRelease },
+  { method: "DELETE", pattern: `${R}/releases/:id`, action: WRITE, handler: deleteRelease },
+  { method: "GET", pattern: `${R}/releases/:id/assets`, action: READ, handler: listAssets },
+  { method: "POST", pattern: `${R}/releases/:id/assets`, action: WRITE, handler: uploadAsset },
+  { method: "POST", pattern: `${R}/releases/:id/assets/uploads`, action: WRITE, handler: startMultipart },
+];

@@ -26,6 +26,7 @@ import {
 } from "./repo/access";
 import type { Role } from "./auth/actions";
 import { storageKey } from "./accounts/names";
+import { type NewRelease, type Release, type ReleasePatch, type Which, ReleaseStore } from "./releases/store";
 
 export type RefRow = {
   name: string;
@@ -75,7 +76,7 @@ export interface Actor {
   kind: Kind;
 }
 
-export type Reason = "push" | "merge" | "review";
+export type Reason = "push" | "merge" | "review" | "release";
 export type ReviewState = "open" | "approved" | "rejected" | "merged" | "closed";
 /** How a review reached its target: the engine's answer for the method asked for. */
 export type MergeMethod = pulls.MergeMethod;
@@ -134,10 +135,13 @@ const PACK_GRACE_MS = 15 * 60_000;
 
 export class Repo extends DurableObject<Env> {
   private sql: SqlStorage;
+  private rel: ReleaseStore;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     this.sql = ctx.storage.sql;
+    this.rel = new ReleaseStore(this.sql);
+    this.rel.init();
     this.sql.exec(`
       CREATE TABLE IF NOT EXISTS refs (
         name TEXT PRIMARY KEY,
@@ -879,5 +883,109 @@ function collabOp(db: pulls.PullDb, a: Actor, o: CollabOp, now: number): unknown
       return pulls.addLineComment(db, a, o.n, o.comment, now);
     case "reviewers":
       return pulls.requestReviewers(db, a, o.n, o.who, o.remove, now);
+  }
+
+  // ---- releases (code-releases; tables and queries in releases/store.ts) ----
+
+  /** Refs under `prefix`, by name (descending by default), one page (tags lists). */
+  refsPage(prefix: string, limit: number, offset: number, desc = true): RefRow[] {
+    return this.sql
+      .exec<RefRow>(`SELECT name, oid, peeled FROM refs WHERE substr(name, 1, ?) = ? ORDER BY name ${desc ? "DESC" : "ASC"} LIMIT ? OFFSET ?`, prefix.length, prefix, limit, offset)
+      .toArray();
+  }
+
+  /** One ref, or null. */
+  ref(name: string): RefRow | null {
+    return this.sql.exec<RefRow>("SELECT name, oid, peeled FROM refs WHERE name = ?", name).toArray()[0] ?? null;
+  }
+
+  listReleases(drafts: boolean, limit: number, offset: number): Release[] {
+    return this.rel.list(drafts, limit, offset);
+  }
+
+  getRelease(w: Which, drafts: boolean): Release | null {
+    return this.rel.get(w, drafts);
+  }
+
+  /**
+   * Create a release, or (`id`) change one. `tag`, when given, creates the release's tag in the
+   * same transaction: compare-and-swap from ZERO_ID, logged and attributed like a push.
+   */
+  async saveRelease(
+    a: Actor,
+    id: number | null,
+    r: NewRelease | ReleasePatch,
+    tag: Update | null,
+  ): Promise<{ error: "not found" | "tag taken" | "stale" | null; release: Release | null }> {
+    const out = this.ctx.storage.transactionSync(() => {
+      const before = id === null ? null : this.rel.get({ id }, true);
+      if (id !== null && !before) return { error: "not found" as const, release: null };
+      if (r.tag !== undefined && this.rel.tagTaken(r.tag, id)) return { error: "tag taken" as const, release: null };
+      if (tag && this.cur(tag.ref) !== tag.old) return { error: "stale" as const, release: null };
+      const now = Date.now();
+      if (tag) this.apply(a, tag, "release", now);
+      let rid: number;
+      if (id === null) rid = this.rel.insert(r as NewRelease, a.name, a.kind, now);
+      else this.rel.update((rid = id), r, now);
+      const rel = this.rel.get({ id: rid }, true)!;
+      const published = !rel.draft && (!before || !!before.draft);
+      const type = id === null ? "release.created" : published ? "release.published" : "release.updated";
+      this.emit(a, type, { release: rid, tag: rel.tag, name: rel.name, draft: !!rel.draft, prerelease: !!rel.prerelease }, now);
+      if (id === null && published) this.emit(a, "release.published", { release: rid, tag: rel.tag, name: rel.name, draft: false, prerelease: !!rel.prerelease }, now);
+      return { error: null, release: rel };
+    });
+    await this.flush();
+    return out;
+  }
+
+  /** Delete a release (not its tag); returns the ids of its assets, whose bytes go next. */
+  async deleteRelease(a: Actor, id: number): Promise<number[] | null> {
+    const out = this.ctx.storage.transactionSync(() => {
+      const r = this.rel.get({ id }, true);
+      const ids = this.rel.delete(id);
+      if (r) this.emit(a, "release.deleted", { release: id, tag: r.tag }, Date.now());
+      return ids;
+    });
+    await this.flush();
+    return out;
+  }
+
+  reserveAsset(a: Actor, release: number, asset: { name: string; label: string | null; contentType: string; size: number; uploadId: string | null }) {
+    const r = this.rel.get({ id: release }, true);
+    if (!r) return "no release" as const;
+    const out = this.rel.reserveAsset(release, asset, a.name, a.kind, Date.now());
+    return typeof out === "string" ? out : { asset: out, tag: r.tag, draft: !!r.draft };
+  }
+
+  async finishAsset(a: Actor, id: number, size: number) {
+    const out = this.ctx.storage.transactionSync(() => {
+      const asset = this.rel.finishAsset(id, size, Date.now());
+      if (asset) this.emit(a, "release.asset_uploaded", { release: asset.release, asset: id, name: asset.name, size }, Date.now());
+      return asset;
+    });
+    await this.flush();
+    return out;
+  }
+
+  asset(id: number) {
+    return this.rel.asset(id);
+  }
+
+  patchAsset(id: number, name: string | null, label: string | null) {
+    return this.rel.patchAsset(id, name, label, Date.now());
+  }
+
+  async deleteAsset(a: Actor, id: number) {
+    const out = this.ctx.storage.transactionSync(() => {
+      const asset = this.rel.deleteAsset(id);
+      if (asset) this.emit(a, "release.asset_deleted", { release: asset.release, asset: id, name: asset.name }, Date.now());
+      return asset;
+    });
+    await this.flush();
+    return out;
+  }
+
+  downloadAsset(w: { id: number } | { tag: string; name: string }, drafts: boolean) {
+    return this.rel.download(w, drafts);
   }
 }
