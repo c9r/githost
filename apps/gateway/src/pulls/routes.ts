@@ -6,11 +6,21 @@ import { type CollabCtx, type Route, body, fail, int, nullStr, oneOf, optStr, pa
 import { collaborators, issueRoutes } from "../issues/routes";
 import type { IssuePatch } from "../issues/store";
 import type { CollabOp } from "../repo";
+import type { Blocker } from "./gate";
 import { type Live, pullJson, reviewCommentJson, reviewJson, stored } from "./shape";
 import type { LineComment, MergeMethod, PullData, ReviewEvent } from "./store";
 
 const write = (c: CollabCtx, op: CollabOp) => c.stub.collab(c.actor, op);
 const ZERO = "0".repeat(40);
+
+/** The caller, as the protection evaluator sees them. */
+const who = (c: CollabCtx) => ({ name: c.actor.name, admin: c.admin || c.can("members:admin") });
+
+/** 405 with every blocker: GitHub's message, then githost's `merge_blockers` with their hints. */
+function blocked(bs: Blocker[]): never {
+  const first = bs[0];
+  return fail(405, first ? `protected branch: ${first.reason}: ${first.hint}` : "protected branch", { merge_blockers: bs });
+}
 
 async function pullOr404(c: CollabCtx, n: number): Promise<PullData> {
   return (await c.stub.pull(n)) ?? fail(404, "pull request not found");
@@ -60,13 +70,14 @@ async function live(c: CollabCtx, d: PullData): Promise<Live> {
     deletions: diff.files.reduce((n, f) => n + (f.deletions ?? 0), 0),
   };
   if (methods) await c.stub.noteCheck(p.id, { head: p.head, tip: tip ?? ZERO, mergeable, conflicts, size, methods });
-  // GitHub's mergeable_state: dirty (conflicts), blocked (a protected target still needs an
-  // approval of this head), clean; draft first.
-  const blocked = c.isProtected(p.target) && p.state !== "approved";
+  // GitHub's mergeable_state and what blocks the merge, from the base's protection rule
+  // (pulls/gate.ts, in the Repo DO): draft, dirty, blocked, behind, unstable, clean.
+  const g = await c.stub.gate(p.id, who(c), methods);
   return {
     mergeable: methods ? mergeable !== "conflict" : null,
     rebaseable: methods ? methods.rebase.state !== "conflict" : null,
-    mergeableState: p.draft ? "draft" : !methods ? "unknown" : mergeable === "conflict" ? "dirty" : blocked ? "blocked" : "clean",
+    mergeableState: g?.mergeableState ?? "unknown",
+    blockers: g?.blockers ?? [],
     conflicts,
     mergeability: methods,
     commits: log.length,
@@ -177,14 +188,17 @@ async function merge(c: CollabCtx, d: PullData, v: Record<string, unknown>): Pro
   const method = oneOf((v.merge_method as string) ?? null, ["merge", "squash", "rebase"] as const, "merge", "merge_method");
   const sha = optStr(v.sha, "sha", 40);
   if (sha && sha !== p.head) fail(409, "Head branch was modified. Review and try the merge again.");
-  const protectedTarget = c.isProtected(p.target);
-  if (protectedTarget) {
-    if (p.author === c.actor.name) fail(405, "protected branch: the author cannot merge their own pull request; an approver merges it");
-    if (p.state !== "approved") fail(405, "protected branch: the pull request needs an approving review of its current head");
-    if (!(await c.stub.approvedBy(p.id, c.actor.name))) fail(405, "protected branch: approve the current head before merging");
-  }
+  // The base's protection rule (pulls/gate.ts): refuse early with every blocker and its hint.
+  // Strict checks need to know whether the head contains the base tip: one engine dry run.
   const s = await c.stub.state();
   const tip = s.refs.find((r) => r.name === p.target)?.oid ?? null;
+  let g = await c.stub.gate(p.id, who(c));
+  let methods: Mergeability | null = null;
+  if (g?.strict && !g.checked && tip) {
+    methods = await engine<Mergeability>(c, "mergeability", s.packs, { ours: tip, theirs: p.head });
+    g = await c.stub.gate(p.id, who(c), methods);
+  }
+  if (g?.blockers.length) blocked(g.blockers);
   let merged: string;
   let done: MergeMethod;
   if (!tip) {
@@ -215,8 +229,9 @@ async function merge(c: CollabCtx, d: PullData, v: Record<string, unknown>): Pro
     merged = out.oid!;
     done = out.method as MergeMethod;
   }
-  const res = await c.stub.merge(c.actor, p.id, { head: p.head, old: tip ?? ZERO, merged, method: done, requireApproval: protectedTarget });
+  const res = await c.stub.merge(c.actor, p.id, { head: p.head, old: tip ?? ZERO, merged, method: done, requireApproval: false, who: who(c), methods });
   if (res.error === "stale") fail(409, "Base branch was modified. Try the merge again.");
+  if (res.error === "blocked") blocked(res.blockers ?? []);
   if (res.error) fail(409, "Head branch was modified. Review and try the merge again.");
   return reply({ sha: merged, merged: true, message: "Pull Request successfully merged", merge_method: done });
 }
