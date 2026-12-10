@@ -218,40 +218,6 @@ function collabCtx(req: Request, c: Ctx, url: URL): Omit<CollabCtx, "params"> {
   };
 }
 
-const V3_COLLAB = /^\/api\/v3\/repos\/([^/]+)\/([^/]+)(\/(?:issues|pulls|labels|milestones|assignees)(?:\/.*)?)$/;
-
-/**
- * Issues and pull requests at GitHub's paths, `/api/v3/repos/:owner/:name/{issues,pulls,labels,
- * milestones,assignees}…`, with GitHub's error bodies (`{message, documentation_url}`) and status
- * codes; null for any other path. The same handlers serve `/api/repos/:repo/…`, which stays as an
- * alias. Until platform's /api/v3 router is on main this mounts them the way ci/shim.ts does;
- * when it lands, `issueRoutes` and `pullRoutes` move onto it.
- */
-export async function collabV3(req: Request, env: Env, url: URL): Promise<Response | null> {
-  const m = V3_COLLAB.exec(url.pathname);
-  if (!m) return null;
-  const origin = publicOrigin(env, url);
-  const gh = (status: number, message: string) => json({ message, documentation_url: `${origin}/docs/API.md` }, status);
-  let owner: string, name: string;
-  try {
-    owner = decodeURIComponent(m[1]);
-    name = decodeURIComponent(m[2]);
-  } catch {
-    return gh(404, "Not Found");
-  }
-  try {
-    // authorize() (≤3 parallel DO calls), the CSRF check and metadata:read, as for /api/repos.
-    const c = await repoCtx(env, req, url, `${owner}/${name}`);
-    const base = { ...collabCtx(req, c, url), apiBase: `${origin}/api/v3/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}` };
-    const res = await dispatch(m[3].startsWith("/pulls") ? pullRoutes : issueRoutes, req.method, m[3], base);
-    return res ?? gh(404, "Not Found");
-  } catch (e) {
-    if (e instanceof HttpError) return gh(e.status, e.status === 404 ? "Not Found" : e.status === 401 ? "Requires authentication" : e.message);
-    console.error(e);
-    return gh(500, "internal error");
-  }
-}
-
 // ---- routes ----
 
 async function repoRoutes(req: Request, env: Env, url: URL, name: string, rest: string[]): Promise<Response> {
