@@ -666,6 +666,30 @@ export async function collab(t) {
     eq([m.status, m.json.merged], [200, true], `merge ${m.text}`);
     await git(bw, "fetch", "-q", remote(R, walt), "main");
     eq((await t.sh("git", ["merge-base", "--is-ancestor", f2, "FETCH_HEAD"], bw)).code, 0, "fork commit on main");
+    // Deleting the fork: an open pull request from it keeps its head, as "unknown repository".
+    await git(fw, "checkout", "-q", "-b", "fy");
+    writeFileSync(join(fw, "g.txt"), "left behind\n");
+    await git(fw, "add", ".");
+    await git(fw, "commit", "-qm", "fork three");
+    const f3 = await git(fw, "rev-parse", "HEAD");
+    await git(fw, "push", "-q", remote(fork, rita), "fy");
+    const o = await call("POST", api("/pulls"), { auth: bearer(rita), body: { title: "Orphan", head: `${rita.name}:fy`, base: "main", head_repo: fork } });
+    eq(o.status, 201, `open fy ${o.text}`);
+    const n2 = o.json.number;
+    eq((await call("DELETE", `/api/repos/${encodeURIComponent(fork)}`, { auth: bearer(rita) })).status, 204, "rita deletes her fork");
+    let orphan;
+    for (let i = 0; i < 60; i++) {
+      orphan = await ok("GET", api(`/pulls/${n2}`), { auth: bearer(walt) });
+      if (orphan.head.repo === null) break;
+      await new Promise((res) => setTimeout(res, 500));
+    }
+    eq([orphan.head.repo, orphan.head.label, orphan.head.sha, orphan.state], [null, `${rita.name}:fy`, f3, "open"], `deleted fork ${JSON.stringify(orphan.head)}`);
+    const tl = await ok("GET", api(`/issues/${n2}/timeline`), { auth: bearer(walt) });
+    expect(tl.some((e) => e.event === "head_ref_deleted" && e.actor?.login === rita.name), `head_ref_deleted ${JSON.stringify(tl.map((e) => e.event))}`);
+    await git(bw, "fetch", "-q", remote(R, walt), `refs/pull/${n2}/head:refs/remotes/pr/${n2}`);
+    eq(await git(bw, "rev-parse", `refs/remotes/pr/${n2}`), f3, "refs/pull/<n>/head after the fork is gone");
+    const files2 = (await ok("GET", api(`/pulls/${n2}/files`), { auth: bearer(walt) })).map((x) => x.filename);
+    expect(files2.includes("g.txt"), `files after the fork is gone: ${files2}`);
   });
 
   return { R, alice, walt, rita, olga, work, api, n1 };
