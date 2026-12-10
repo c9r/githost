@@ -3,7 +3,8 @@
 // checked it can read the repository. Each request: Registry 1 (access) + Repo 1 (state) +
 // engine 1, plus Repo 1 for pushedBy where commits are listed, plus R2 1 for archives.
 import { parseRepo, repoHtmlUrl } from "../accounts/names";
-import { type Env, json, type repoStub } from "../env";
+import { type Env, json, publicOrigin, type repoStub } from "../env";
+import { commitPeople } from "../pulls/people";
 import { type ArchiveFormat, archiveResponse } from "./archive";
 import { codeEngine, codeJson, EngineError, type RepoState, resolveRef, shortRef } from "./engine";
 
@@ -15,6 +16,8 @@ export interface CodeCtx {
   key: string;
   stub: ReturnType<typeof repoStub>;
   state(): Promise<RepoState>;
+  /** Whether branch protection covers a ref (the caller's policy). */
+  isProtected?(ref: string): boolean;
 }
 
 export interface Commit {
@@ -27,7 +30,7 @@ export interface Commit {
 }
 
 /** The areas this module answers under `/api/repos/:repo/`. */
-export const CODE_AREAS = new Set(["commits", "compare", "tree", "blob", "raw", "blame", "archive", "highlight", "readme"]);
+export const CODE_AREAS = new Set(["commits", "compare", "tree", "blob", "raw", "blame", "archive", "highlight", "readme", "branches"]);
 
 class Fail extends Error {
   constructor(
@@ -230,8 +233,58 @@ async function route(req: Request, c: CodeCtx, url: URL, a: string, b: string | 
     const s = await c.state();
     const { ref, oid } = await resolve(c, q.get("ref"));
     const path = q.get("path") || fail(400, "path is required");
-    const out = await codeJson<Record<string, unknown>>(env, key, "blame", s.packs, { commit: oid, path, ranges: parseRanges(q.get("ranges")) });
+    const out = await codeJson<{ commits: Record<string, { author: { email: string } }> } & Record<string, unknown>>(env, key, "blame", s.packs, {
+      commit: oid,
+      path,
+      ranges: parseRanges(q.get("ranges")),
+    });
+    // Each commit's author account where its email names one (noreply addresses): one Registry
+    // call, none when no email does. A claim, as on GitHub; pushedBy is the verified field.
+    const person = await commitPeople(env, publicOrigin(env, url), Object.values(out.commits).map((x) => x.author.email));
+    for (const x of Object.values(out.commits)) {
+      const p = person(x.author.email);
+      (x as Record<string, unknown>).account = p ? { login: p.login, type: p.type } : null;
+    }
     return json({ ref, ...out });
+  }
+
+  if (a === "branches" && !b) {
+    // A page of branches (the default first, then the most recently committed) with ahead/behind
+    // against the default, the tip's author, protection, and the open pull request from each:
+    // Repo state 1, engine 1, Repo pulls 1 (the 100 most recently updated open pull requests),
+    // Registry 1 for the tip authors' accounts (none when no email is a noreply address).
+    const s = await c.state();
+    const perPage = intParam(q.get("per_page"), 30, 100) || 30;
+    const page = intParam(q.get("page"), 1, 100_000) || 1;
+    const heads = s.refs.filter((r) => r.name.startsWith("refs/heads/"));
+    const base = s.head ? (s.refs.find((r) => r.name === s.head)?.oid ?? null) : null;
+    const [out, pulls] = await Promise.all([
+      codeJson<{ total: number; branches: { name: string; author: { email: string } }[] }>(env, key, "branches", s.packs, {
+        base,
+        default: s.head ?? null,
+        tips: heads.map((r) => [r.name, r.oid]),
+        page,
+        perPage,
+      }),
+      heads.length > 1
+        ? c.stub.pulls({ state: "open", head: null, base: null, sort: "updated", direction: "desc", page: 1, perPage: 100 })
+        : Promise.resolve({ items: [], total: 0 }),
+    ]);
+    const byHead = new Map<string, { number: number; title: string; state: string; draft: boolean }>();
+    for (const p of pulls.items)
+      if (p.pull.headRef && !byHead.has(p.pull.headRef))
+        byHead.set(p.pull.headRef, { number: p.pull.id, title: p.issue.title, state: p.pull.state, draft: !!p.pull.draft });
+    const person = await commitPeople(env, publicOrigin(env, url), out.branches.map((x) => x.author.email));
+    const pages = Math.max(1, Math.ceil(out.total / perPage));
+    const res = json({
+      default: s.head ?? null,
+      total: out.total,
+      page,
+      perPage,
+      branches: out.branches.map((x) => ({ ...x, default: x.name === s.head, protected: c.isProtected?.(x.name) ?? false, account: ((p) => (p ? { login: p.login, type: p.type } : null))(person(x.author.email)), pull: byHead.get(x.name) ?? null })),
+    });
+    if (page < pages) res.headers.set("link", `<${url.pathname}?page=${page + 1}&per_page=${perPage}>; rel="next"`);
+    return res;
   }
 
   if (a === "archive" && b && !more.length) {

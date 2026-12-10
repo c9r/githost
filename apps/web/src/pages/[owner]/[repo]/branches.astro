@@ -1,46 +1,95 @@
 ---
-/** Code → Branches: every branch, its tip and whether it merges only by review. */
-import Badge from "../../../components/Badge.astro";
+/**
+ * Code → Branches: a page of branches (the default first, then the most recently committed), each
+ * with its tip's author and age, ahead/behind against the default, the open pull request from it,
+ * and whether it merges only by review. One API call (GET /api/repos/:repo/branches).
+ */
 import DataTable from "../../../components/DataTable.astro";
+import Label from "../../../components/Label.astro";
 import Oid from "../../../components/Oid.astro";
 import PageHeader from "../../../components/PageHeader.astro";
+import Pagination from "../../../components/Pagination.astro";
+import StateLabel from "../../../components/StateLabel.astro";
+import Time from "../../../components/Time.astro";
+import Who from "../../../components/Who.astro";
 import Layout from "../../../layouts/Layout.astro";
-import { cloneUrl, commitPath, commitsPath, comparePath, refName, repoParam, treePath } from "../../../lib/format";
+import { branchesPath, cloneUrl, commitPath, commitsPath, comparePath, plural, pullPath, refName, repoParam, treePath } from "../../../lib/format";
 import { load } from "../../../lib/page";
 
 const name = repoParam(Astro.params);
 const { api } = Astro.locals;
-const data = await load(Astro, () => Promise.all([api.repo(name), api.refs(name)]));
+const pageNo = Math.max(1, Number.parseInt(Astro.url.searchParams.get("page") ?? "1", 10) || 1);
+const data = await load(Astro, () => Promise.all([api.repo(name), api.branches(name, { page: pageNo })]));
 if (data instanceof Response) return data;
-const [repo, refs] = data;
-// The default branch first, then by name.
-const branches = refs
-  .filter((r) => r.name.startsWith("refs/heads/"))
-  .sort((a, b) => (a.name === repo.defaultBranch ? -1 : b.name === repo.defaultBranch ? 1 : a.name.localeCompare(b.name)));
+const [repo, list] = data;
+const { branches, total, perPage } = list;
+const pages = Math.max(1, Math.ceil(total / perPage));
+const at = (p: number) => (p === 1 ? branchesPath(name) : `${branchesPath(name)}?page=${p}`);
 const url = cloneUrl(repo.url, Astro.url.origin);
-const base = repo.defaultBranch ? refName(repo.defaultBranch) : null;
+const base = list.default ? refName(list.default) : null;
+const count = (n: number, capped: boolean) => `${n}${capped ? "+" : ""}`;
 ---
 <Layout title={`Branches · ${name}`} repo={{ name, tab: "code", code: "branches" }}>
-  <PageHeader title="Branches"><Fragment slot="description">{branches.length} {branches.length === 1 ? "branch" : "branches"}{base && <> · default <span class="ref">{base}</span></>}</Fragment></PageHeader>
-  {branches.length === 0 ? (
+  <PageHeader title="Branches"><Fragment slot="description">{plural(total, "branch", "branches")}{base && <> · default <span class="ref">{base}</span></>}{pages > 1 && ` · page ${pageNo} of ${pages}`}</Fragment></PageHeader>
+  {total === 0 ? (
     <div class="empty stack"><p>No branches yet. A writer creates the first one by pushing:</p><pre class="cmd"><code>git push {url} HEAD:main</code></pre></div>
   ) : (
-    <DataTable caption="Branches, the default first" captionHidden>
-      <thead><tr><th scope="col">Branch</th><th scope="col">Tip</th><th scope="col">Protection</th><th scope="col"><span class="sr-only">Links</span></th></tr></thead>
-      <tbody>
-        {branches.map((b) => (
+    <>
+      <DataTable caption="Branches, the default first, then the most recently committed" captionHidden>
+        <thead>
           <tr>
-            <th scope="row"><span class="ref">{refName(b.name)}</span>{repo.defaultBranch === b.name && <span class="muted small"> default</span>}</th>
-            <td><Oid oid={b.oid} href={commitPath(name, b.oid)} /></td>
-            <td>{b.protected ? <Badge value="review" label="merge by review only" /> : <span class="muted">direct push</span>}</td>
-            <td class="nowrap small">
-              <a href={treePath(name, b.name)}>files<span class="sr-only"> on {refName(b.name)}</span></a> ·{" "}
-              <a href={commitsPath(name, { ref: b.name })}>history<span class="sr-only"> of {refName(b.name)}</span></a>
-              {base && b.name !== repo.defaultBranch && <> · <a href={comparePath(name, base, refName(b.name))}>compare<span class="sr-only"> {refName(b.name)} with {base}</span></a></>}
-            </td>
+            <th scope="col">Branch</th>
+            <th scope="col">Last commit</th>
+            <th scope="col" class="num">Behind <span aria-hidden="true">|</span> ahead{base && <span class="sr-only"> of {base}</span>}</th>
+            <th scope="col">Pull request</th>
+            <th scope="col">Protection</th>
+            <th scope="col"><span class="sr-only">Links</span></th>
           </tr>
-        ))}
-      </tbody>
-    </DataTable>
+        </thead>
+        <tbody>
+          {branches.map((b) => (
+            <tr>
+              <th scope="row"><span class="ref">{refName(b.name)}</span>{b.default && <> <Label size="sm">default</Label></>}</th>
+              <td class="nowrap small">
+                <Oid oid={b.oid} href={commitPath(name, b.oid)} />{" "}
+                <Who name={b.account?.login ?? b.author.name} kind={b.account?.type} link={!!b.account} size={16} />{" "}
+                <span class="muted"><Time at={b.committedAt} /></span>
+              </td>
+              <td class="num nowrap small">
+                {b.default || b.ahead === null || b.behind === null ? (
+                  <span class="muted"><span aria-hidden="true">—</span><span class="sr-only">{b.default ? "the default branch" : "no default branch"}</span></span>
+                ) : (
+                  <span class="ab" title={`${count(b.behind, b.countsCapped)} behind, ${count(b.ahead, b.countsCapped)} ahead of ${base}`}>
+                    <span>{count(b.behind, b.countsCapped)}<span class="sr-only"> behind,</span></span>
+                    <span aria-hidden="true" class="muted">|</span>
+                    <span>{count(b.ahead, b.countsCapped)}<span class="sr-only"> ahead</span></span>
+                  </span>
+                )}
+              </td>
+              <td class="small">
+                {b.pull ? (
+                  <span class="pr">
+                    <StateLabel state={b.pull.draft ? "draft" : b.pull.state} size="sm" />{" "}
+                    <a href={pullPath(name, b.pull.number)} title={b.pull.title}>#{b.pull.number}<span class="sr-only"> {b.pull.title}</span></a>
+                  </span>
+                ) : <span class="muted">—</span>}
+              </td>
+              <td>{b.protected ? <Label size="sm">merge by review only</Label> : <Label size="sm">direct push</Label>}</td>
+              <td class="nowrap small">
+                <a href={treePath(name, b.name)}>files<span class="sr-only"> on {refName(b.name)}</span></a> ·{" "}
+                <a href={commitsPath(name, { ref: b.name })}>history<span class="sr-only"> of {refName(b.name)}</span></a>
+                {base && !b.default && <> · <a href={comparePath(name, base, refName(b.name))}>compare<span class="sr-only"> {refName(b.name)} with {base}</span></a></>}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </DataTable>
+      <Pagination label="Branch pages" newest={pageNo > 2 ? at(1) : undefined} newer={pageNo > 1 ? at(pageNo - 1) : undefined} older={pageNo < pages ? at(pageNo + 1) : undefined} />
+    </>
   )}
 </Layout>
+<style>
+  .ab { display: inline-flex; gap: var(--space-1, 0.25rem); font-variant-numeric: tabular-nums; }
+  .pr { display: inline-flex; align-items: center; gap: var(--space-1, 0.25rem); }
+  th.num, td.num { text-align: end; }
+</style>

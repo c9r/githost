@@ -99,7 +99,31 @@ export interface Blame {
   path: string;
   lines: number;
   ranges: { start: number; lines: number; commit: string; origStart: number; origPath: string }[];
-  commits: Record<string, Commit & { pushedBy?: undefined }>;
+  /** `account`: the author's account where the email names one (a claim; docs/API.md). */
+  commits: Record<string, Commit & { pushedBy?: undefined; account?: { login: string; type: "User" | "Bot" } | null }>;
+}
+/** One page of branches (docs/API.md, "Branches"). */
+export interface BranchRow {
+  name: string;
+  oid: string;
+  default: boolean;
+  protected: boolean;
+  author: { name: string; email: string; at: number };
+  committedAt: number;
+  /** Against the default branch; null without one. Counted to 1000 (`countsCapped`). */
+  ahead: number | null;
+  behind: number | null;
+  countsCapped: boolean;
+  /** The tip author's account, where the email is a noreply address naming one. */
+  account: { login: string; type: "User" | "Bot" } | null;
+  pull: { number: number; title: string; state: string; draft: boolean } | null;
+}
+export interface Branches {
+  default: string | null;
+  total: number;
+  page: number;
+  perPage: number;
+  branches: BranchRow[];
 }
 export interface Compare {
   base: string;
@@ -544,6 +568,7 @@ export function api(session?: string | null, budget?: Budget) {
       return { commits: data, next: link ? new URL(link, "http://x").searchParams.get("cursor") : null };
     },
     blame: (r: string, q: { ref?: string; path: string; ranges?: string }) => call<Blame>("GET", `${repo(r)}/blame`, q),
+    branches: (r: string, q: { page?: number; per_page?: number } = {}) => call<Branches>("GET", `${repo(r)}/branches`, q),
     review: (r: string, id: string) => call<ReviewDetail>("GET", `${repo(r)}/reviews/${seg(id)}`),
     comment: (r: string, id: string, c: { body: string; path?: string; line?: number }) =>
       call<Comment>("POST", `${repo(r)}/reviews/${seg(id)}/comments`, undefined, c),

@@ -77,12 +77,69 @@ pub fn handle(cfg: &Cfg, action: &str, body: &[u8]) -> Out {
             // code-lead's syntax highlighting (highlight.rs; cached by blob).
             "highlight" => api::highlight(cfg, &g, o)?,
             "readme" => readme(&g, o)?,
+            "branches" => Out::Json(200, branches(&g, o)?),
             _ => Out::Json(404, json!({"error": "unknown action"})),
         })
     })() {
         Ok(o) => o,
         Err(e) => Out::Json(500, json!({"error": e.to_string()})),
     }
+}
+
+/// Most branches one `branches` call reads (each one commit header); more are left out.
+const MAX_BRANCHES: usize = 100_000;
+/// Ahead/behind stop counting here (per side, per branch): a page of 100 branches walks at most
+/// 2 × 100 × this many commits.
+const MAX_BRANCH_COUNT: usize = 1_000;
+
+/// `{base: oid|null, default: name|null, tips: [[name, oid]], page?, perPage?}` → `{total,
+/// branches: [{name, oid, author, committedAt, ahead, behind, countsCapped}]}`: the default
+/// branch first, then the most recently committed, one page (≤ 100), with ahead/behind against
+/// `base` (null without one) counted to MAX_BRANCH_COUNT.
+fn branches(g: &gix::Repository, o: &Value) -> Res<Value> {
+    let base = match o.get("base").and_then(Value::as_str) {
+        Some(b) => Some(ObjectId::from_hex(b.as_bytes()).map_err(|e| format!("base: {e}"))?),
+        None => None,
+    };
+    let default = o.get("default").and_then(Value::as_str);
+    let per_page = u64_of(o, "perPage").unwrap_or(30).clamp(1, 100) as usize;
+    let page = u64_of(o, "page").unwrap_or(1).max(1) as usize;
+    let mut tips = Vec::new();
+    for t in o.get("tips").and_then(Value::as_array).into_iter().flatten().take(MAX_BRANCHES) {
+        let (Some(name), Some(oid)) = (t.get(0).and_then(Value::as_str), t.get(1).and_then(Value::as_str)) else { continue };
+        let Ok(id) = ObjectId::from_hex(oid.as_bytes()) else { continue };
+        let Ok(c) = g.find_commit(id) else { continue };
+        tips.push((name.to_string(), id, commit_time(&c)));
+    }
+    tips.sort_by(|a, b| (Some(b.0.as_str()) == default).cmp(&(Some(a.0.as_str()) == default)).then(b.2.cmp(&a.2)).then(a.0.cmp(&b.0)));
+    let count = |from: ObjectId, hide: ObjectId| -> Res<(usize, bool)> {
+        let mut n = 0;
+        for info in g.rev_walk([from]).with_hidden([hide]).all()? {
+            info?;
+            if n >= MAX_BRANCH_COUNT {
+                return Ok((n, true));
+            }
+            n += 1;
+        }
+        Ok((n, false))
+    };
+    let mut out = Vec::new();
+    for (name, id, at) in tips.iter().skip((page - 1) * per_page).take(per_page) {
+        let c = g.find_commit(*id)?;
+        let d = c.decode()?;
+        let (ahead, behind, capped) = match base {
+            Some(b) if b != *id => {
+                let (a, ac) = count(*id, b)?;
+                let (be, bc) = count(b, *id)?;
+                (json!(a), json!(be), ac || bc)
+            }
+            Some(_) => (json!(0), json!(0), false),
+            None => (Value::Null, Value::Null, false),
+        };
+        out.push(json!({"name": name, "oid": id.to_string(), "author": api::sig(d.author()?), "committedAt": at * 1000,
+            "ahead": ahead, "behind": behind, "countsCapped": capped}));
+    }
+    Ok(json!({"total": tips.len(), "page": page, "perPage": per_page, "branches": out}))
 }
 
 fn u64_of(o: &Value, key: &str) -> Option<u64> {

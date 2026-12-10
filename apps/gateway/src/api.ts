@@ -354,7 +354,12 @@ async function repoRoutes(req: Request, env: Env, url: URL, name: string, rest: 
     const d = c.auth.can("contents:read");
     if (!d.ok) fail(d.status, d.reason);
   }
-  const code = await codeApi(req, { env, repo: c.repo, key: c.key, stub: c.stub, state: () => state(c) }, url, rest);
+  const code = await codeApi(
+    req,
+    { env, repo: c.repo, key: c.key, stub: c.stub, state: () => state(c), isProtected: (ref) => matchesAny(ref, c.auth.policy?.protected ?? []) },
+    url,
+    rest,
+  );
   if (code) return code;
   if (a === "events" && !b && m === "GET") return events(env, url, p, c.repo, null);
   if (a === "branches" || a === "rules") {
