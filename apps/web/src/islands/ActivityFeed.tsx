@@ -4,6 +4,9 @@ import { useEffect, useRef, useState } from "react";
 import type { EventPage, GitEvent } from "../lib/api";
 import { describeUpdate, hue, middleRef, refName, relative, reviewPath, repoPath, commitPath, short, absolute, agentPath } from "../lib/format";
 
+/** The event types this feed renders (lib/api.ts SHOWN_TYPES); issue and PR events aren't shown yet. */
+const SHOWN_TYPES = "ref.updated,review.opened,review.updated,review.commented,review.verdict,review.merged";
+
 interface Props { initial: GitEvent[]; cursor: string; repo?: string; agent?: string }
 
 function Who({ name, kind }: { name: string; kind?: string }) {
@@ -137,7 +140,7 @@ export default function ActivityFeed({ initial, cursor: start, repo, agent }: Pr
     let delay = 1000;
     (async () => {
       while (!ctl.signal.aborted) {
-        const q = new URLSearchParams({ wait: "25", limit: "100" });
+        const q = new URLSearchParams({ wait: "25", limit: "100", types: SHOWN_TYPES });
         if (cursor.current) q.set("after", cursor.current);
         if (repo) q.set("repo", repo);
         const url = agent ? `/api/agents/${encodeURIComponent(agent)}/activity?${q}` : `/api/events?${q}`;

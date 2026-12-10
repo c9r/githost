@@ -273,7 +273,8 @@ async function repoRoutes(req: Request, env: Env, url: URL, p: Principal, repo: 
   }
   if (a === "refs" && !b && m === "GET") {
     const s = await state(c);
-    return json(s.refs.map((r) => ({ ...r, protected: matchesAny(r.name, c.auth.policy!.protected) })));
+    // refs/pull/<n>/head is advertised to git but derived from the pull requests: not listed here.
+    return json(s.refs.filter((r) => !r.name.startsWith("refs/pull/")).map((r) => ({ ...r, protected: matchesAny(r.name, c.auth.policy!.protected) })));
   }
   if (a === "log" && !b && m === "GET") {
     const before = q.get("before");
@@ -400,7 +401,7 @@ async function repoRoutes(req: Request, env: Env, url: URL, p: Principal, repo: 
       if (!r) fail(404, "review not found");
       if (r!.review.author !== p.name && !p.admin) fail(403, "only the author or an administrator");
       const v = await body(req);
-      return json(reviewOut((await c.stub.patchReview(id, optStr(v.title, "title", 1000), optStr(v.description, "description")))!));
+      return json(reviewOut((await c.stub.patchReview(actor(c), id, optStr(v.title, "title", 1000), optStr(v.description, "description")))!));
     }
     if (d === "comments" && m === "POST") {
       const v = await body(req);
