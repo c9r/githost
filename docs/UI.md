@@ -105,6 +105,27 @@ own `viewer: { can_*, reasons }`, sent by collab on issues and PRs: render from 
 
 The server still decides: hiding a control is a courtesy, never the check.
 
+## Profiles, organizations, settings
+
+- **`layouts/ProfileLayout.astro`**: identity pages. Left column: a large mark (square for agents
+  and bots, round for people), name, kind, owner (bots), and a `facts` slot (a `dl.facts`); main
+  column: UnderlineNav from `PROFILE_TABS` (Overview, Repositories, Activity: `?tab=`, built with
+  `profileTabPath`). `/agents/<name>` uses it. An empty feed is a Blankslate "No activity yet";
+  an admin's or owner's Repositories tab says "All repositories".
+- **Organizations**: `/<org>`, `/orgs/<org>/people`, `/orgs/<org>/teams` render on ProfileLayout
+  with `orgTabs(org)`, fed by `lib/orgs.ts` (reads `/api/v3/orgs/:org`). Off until the API
+  exists: `FEATURES.orgs` in `nav.ts` is `false`, so they are 404 and nothing links to them. When
+  platform lands orgs, flip the flag and add the pages to the tests.
+- **Accounts by login** (`lib/users.ts`): `loadAccount` reads `/api/v3/users/:login` (type User,
+  Bot or Organization; a Bot's `agent_owner`) and `loadAccountRepos` its repositories, filtered
+  to the viewer. Behind `FEATURES.users` until plat-api's reads land; until then the profile uses
+  `/api/agents/:name`. The owner in the repo header links to `/<org>` once `FEATURES.orgs` is on.
+- **`layouts/SettingsLayout.astro`**: a side nav plus content. Repository settings
+  (`repoSettingsNav`: General, Access, Branches at `/r/<name>/settings[/access\|/branches]`,
+  `repoSettingsPath(repo, section?)`) and your settings (`userSettingsNav`: Profile, Tokens,
+  Agents; disabled until their pages exist). `<SettingsLayout title repo={{ name, detail }}
+  current="access">`. On phones the side nav becomes a scrolling row above the content.
+
 ## URLs
 
 Build every link with the helpers in `apps/web/src/lib/format.ts`; never write a path by hand.
@@ -123,7 +144,7 @@ When repositories move to `owner/name`, only these change.
 | `pullPath(repo, n)` (= `reviewPath`) | `/r/<name>/reviews/<n>` | `/<owner>/<repo>/pull/<n>` |
 | `repoIssuesPath`, `issuePath` | — | `/<owner>/<repo>/issues[/<n>]` |
 | `repoActionsPath` | — | `/<owner>/<repo>/actions` |
-| `repoSettingsPath` | `/r/<name>/settings` | `/<owner>/<repo>/settings` |
+| `repoSettingsPath(repo, section?)` | `/r/<name>/settings[/access\|/branches]` | `/<owner>/<repo>/settings` |
 | `profilePath(login)` (= `agentPath`) | `/agents/<login>` | `/<login>` (users, bots, orgs) |
 | `orgPath`, `teamPath`, `orgPeoplePath` | — | `/<org>`, `/orgs/<org>/teams[/<slug>]`, `/orgs/<org>/people` |
 | `settingsPath(section?)` | — | `/settings[/profile\|tokens\|agents]` |
