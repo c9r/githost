@@ -5,10 +5,19 @@
 // on the server and the live island with it in the browser.
 import type { CiStep } from "./api";
 
+/** A run of text in one style: `c` is space-separated classes (a-red, a-b, …), or absent for plain. */
+export interface Span {
+  text: string;
+  c?: string;
+}
+
 export interface LogLine {
   /** 1-based, across the whole log (stable while the log grows). */
   n: number;
+  /** The line's text, with terminal escape sequences removed. */
   text: string;
+  /** The text in styled runs, when the line had ANSI colours (SGR); absent for plain lines. */
+  spans?: Span[];
   /** The line opens a group (`##[group]`), a heading the reader can scan for. */
   group?: boolean;
   /** `##[error]` / `##[warning]` lines. */
@@ -25,22 +34,135 @@ export interface LogSection {
 
 const STAMP = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z ?/;
 
-/** Lines of `text`, numbered from `from`. An unfinished last line is returned as `rest`. */
-export function lines(text: string, from = 1): { lines: LogLine[]; rest: string } {
+// ---- ANSI ----
+// Tools write colour under FORCE_COLOR (vitest, cargo, pnpm). SGR colours map to the theme's
+// text tokens (held at 4.5:1 or more in both themes by test/contrast.test.mjs), not xterm's
+// palette: red → danger, green → success, yellow → attention, blue and cyan → accent,
+// magenta → done, black and dim → muted, white → default. Backgrounds and 256/true colours
+// other than the basic 16 are dropped; every other escape sequence and control byte is removed.
+
+/** CSI (ESC [ … final), OSC/DCS/APC/PM strings (to BEL or ST), two-byte escapes, C0 controls but tab. */
+const ESCAPES = /\x1b\[([0-9;:?<=>]*)[ -\/]*([@-~])|\x1b[\]P^_X][^\x07\x1b]*(?:\x07|\x1b\\)?|\x1b[ -\/]*[0-~]?|[\x00-\x08\x0b-\x1f\x7f]/g;
+const BASIC = ["muted", "red", "green", "yellow", "blue", "magenta", "cyan", "white"];
+
+/** The SGR state carried from one escape to the next (and across lines, as a terminal does). */
+export interface Sgr {
+  fg?: string;
+  b?: boolean;
+  dim?: boolean;
+  i?: boolean;
+  u?: boolean;
+}
+
+function applySgr(st: Sgr, params: string): Sgr {
+  const ps = params === "" ? [0] : params.split(/[;:]/).map((x) => (x === "" ? 0 : Number(x)));
+  const out = { ...st };
+  for (let k = 0; k < ps.length; k++) {
+    const p = ps[k];
+    if (p === 0) (delete out.fg, delete out.b, delete out.dim, delete out.i, delete out.u);
+    else if (p === 1) out.b = true;
+    else if (p === 2) out.dim = true;
+    else if (p === 3) out.i = true;
+    else if (p === 4) out.u = true;
+    else if (p === 22) (delete out.b, delete out.dim);
+    else if (p === 23) delete out.i;
+    else if (p === 24) delete out.u;
+    else if ((p >= 30 && p <= 37) || (p >= 90 && p <= 97)) out.fg = BASIC[p % 10];
+    else if (p === 39) delete out.fg;
+    else if (p === 38 || p === 48) {
+      // 38;5;n or 38;2;r;g;b (and 48 for backgrounds, dropped).
+      if (ps[k + 1] === 5) {
+        const n = ps[k + 2];
+        if (p === 38 && n !== undefined && n < 16) out.fg = BASIC[n % 8];
+        else if (p === 38) delete out.fg;
+        k += 2;
+      } else if (ps[k + 1] === 2) {
+        if (p === 38) delete out.fg;
+        k += 4;
+      }
+    }
+  }
+  return out;
+}
+
+const classOf = (st: Sgr): string | undefined => {
+  const c = [st.fg && st.fg !== "white" ? `a-${st.fg}` : "", st.dim && !st.fg ? "a-muted" : "", st.b ? "a-b" : "", st.i ? "a-i" : "", st.u ? "a-u" : ""].filter(Boolean).join(" ");
+  return c || undefined;
+};
+
+/**
+ * One raw line → its plain text and, if it had colour, styled spans. `st` is the SGR state the
+ * line starts in; the state it ends in is returned. A carriage return keeps what follows it
+ * (a progress bar's last frame).
+ */
+export function ansi(raw: string, st: Sgr = {}): { text: string; spans?: Span[]; st: Sgr } {
+  const cr = raw.lastIndexOf("\r");
+  // Escapes before the last CR still set the state; their text was overwritten.
+  if (cr >= 0) {
+    for (const m of raw.slice(0, cr).matchAll(ESCAPES)) if (m[2] === "m") st = applySgr(st, m[1]);
+    raw = raw.slice(cr + 1);
+  }
+  if (!raw.includes("\x1b") && !/[\x00-\x08\x0b-\x1f\x7f]/.test(raw)) {
+    const c = classOf(st);
+    return c && raw ? { text: raw, spans: [{ text: raw, c }], st } : { text: raw, st };
+  }
+  const spans: Span[] = [];
+  let at = 0;
+  let styled = false;
+  const push = (t: string) => {
+    if (!t) return;
+    const c = classOf(st);
+    if (c) styled = true;
+    const last = spans[spans.length - 1];
+    if (last && last.c === c) last.text += t;
+    else spans.push(c ? { text: t, c } : { text: t });
+  };
+  for (const m of raw.matchAll(ESCAPES)) {
+    push(raw.slice(at, m.index));
+    at = m.index! + m[0].length;
+    if (m[2] === "m") st = applySgr(st, m[1]);
+  }
+  push(raw.slice(at));
+  const text = spans.map((x) => x.text).join("");
+  return styled ? { text, spans, st } : { text, st };
+}
+
+/**
+ * Lines of `text`, numbered from `from`. An unfinished last line is returned as `rest`, and the
+ * colour state the last whole line ended in as `st` (pass it back with the next chunk).
+ */
+export function lines(text: string, from = 1, st: Sgr = {}): { lines: LogLine[]; rest: string; st: Sgr } {
   const parts = text.split("\n");
   const rest = parts.pop() ?? "";
-  // `##[endgroup]` only closes a group: it isn't shown, nor numbered.
-  const shown = parts.map((raw) => raw.replace(/\r$/, "").replace(STAMP, "")).filter((t) => t !== "##[endgroup]");
-  return {
-    lines: shown.map((t, i) => {
-      const n = from + i;
-      if (t.startsWith("##[group]")) return { n, text: t.slice(9), group: true };
-      if (t.startsWith("##[error]")) return { n, text: t.slice(9), level: "error" as const };
-      if (t.startsWith("##[warning]")) return { n, text: t.slice(11), level: "warning" as const };
-      return { n, text: t };
-    }),
-    rest,
-  };
+  const out: LogLine[] = [];
+  for (const raw of parts) {
+    const a = ansi(raw.replace(/\r$/, "").replace(STAMP, ""), st);
+    st = a.st;
+    let t = a.text;
+    // `##[endgroup]` only closes a group: it isn't shown, nor numbered.
+    if (t === "##[endgroup]") continue;
+    const n = from + out.length;
+    let line: LogLine;
+    const cut = (k: number): Span[] | undefined => {
+      // Drop the first k characters from the spans too.
+      if (!a.spans) return undefined;
+      const sp: Span[] = [];
+      let left = k;
+      for (const x of a.spans) {
+        if (left >= x.text.length) { left -= x.text.length; continue; }
+        sp.push({ ...x, text: x.text.slice(left) });
+        left = 0;
+      }
+      return sp;
+    };
+    if (t.startsWith("##[group]")) line = { n, text: (t = t.slice(9)), group: true, spans: cut(9) };
+    else if (t.startsWith("##[error]")) line = { n, text: t.slice(9), level: "error", spans: cut(9) };
+    else if (t.startsWith("##[warning]")) line = { n, text: t.slice(11), level: "warning", spans: cut(11) };
+    else line = { n, text: t, spans: a.spans };
+    if (!line.spans) delete line.spans;
+    out.push(line);
+  }
+  return { lines: out, rest, st };
 }
 
 /** Group numbered lines by step. `steps` is the job's steps (GitHub's numbering). */
