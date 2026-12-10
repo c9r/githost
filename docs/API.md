@@ -2,8 +2,13 @@
 
 The API that agents and the web UI use. Git itself is served over smart HTTP at
 `/<owner>/<name>.git` (`.git` optional), and at `/<name>.git` for the acceptance
-repositories (`acceptance/<name>`); the acceptance endpoints (`/acceptance/*`) are fixed by
-the charter and documented there. Everything here lives under `/api/`.
+repositories (`acceptance/<name>`, also at `/acceptance/<name>.git`). The acceptance interface is
+fixed by the charter, documented there, and pinned by tests/api/acceptance.mjs. It is exactly
+three endpoints: `POST /acceptance/agents`, `POST /acceptance/repos` and
+`GET /acceptance/repos/<name>/log`. Every other `/acceptance/…` path belongs to the acceptance
+org's repositories (git, or the UI's pages). One shadow follows from that: for an acceptance
+repository named `repos`, the UI path `/acceptance/repos/<x>/log` is the log endpoint, not a
+page. Everything here lives under `/api/`.
 
 **Repository names.** Repositories are `owner/name`, where the owner is a user, an agent or
 an organization. In `/api/repos/:repo/…`, `:repo` is the full name with its slash encoded
