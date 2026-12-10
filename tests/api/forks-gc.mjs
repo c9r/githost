@@ -149,6 +149,45 @@ async function main() {
       const p = await net(parent);
       for (const k of doomed) expect(!(k in p.holders) || p.holders[k].length === 0, `${k} still held`);
     });
+
+    // platform (accounts increment 3): deleting a parent never deletes packs its fork lists.
+    await check("deleting a parent releases its packs to the network: the fork still clones whole", async () => {
+      const dora = await ok("POST", "/api/users", { body: { login: `dora-${R}` } });
+      const proj = await ok("POST", "/api/repos", { auth: `Bearer ${dora.token}`, body: { owner: dora.name, name: "proj" } });
+      const full = `${dora.name}/proj`;
+      await ok("PUT", `/api/repos/${encodeURIComponent(full)}/grants/${rita.name}`, { auth: `Bearer ${dora.token}`, body: { role: "read" } });
+      const pw = join(tmp, "dora");
+      await git(tmp, "init", "-q", "-b", "main", pw);
+      writeFileSync(join(pw, "a.txt"), "a\n");
+      await git(pw, "add", ".");
+      await git(pw, "commit", "-qm", "a");
+      const dremote = `http://${dora.name}:${encodeURIComponent(dora.token)}@127.0.0.1:${PORT}${new URL(proj.url).pathname}`;
+      await git(pw, "push", "-q", dremote, "main");
+      const [shared] = (await net(full)).packs;
+      const pk = (await net(full)).key;
+      await ok("POST", `/api/v3/repos/${full}/forks`, { auth: `Bearer ${rita.token}`, body: { name: `df-${R}` } });
+      const forkFull = `${rita.name}/df-${R}`;
+      const fk = await net(forkFull);
+      eq(fk.packs, [shared], "the fork lists the parent's pack");
+      // A pack only the parent holds: pushed after the fork.
+      writeFileSync(join(pw, "b.txt"), "b\n");
+      await git(pw, "add", ".");
+      await git(pw, "commit", "-qm", "b");
+      await git(pw, "push", "-q", dremote, "main");
+      const own = (await net(full)).packs.find((k) => k !== shared);
+      expect(own, "the parent's own pack");
+      // Delete with the clock 20 minutes behind, so the 15-minute grace is over on the real clock.
+      await ok("PUT", "/api/dev/clock", { body: { at: new Date(Date.now() - 20 * 60_000).toISOString() } });
+      await ok("DELETE", `/api/repos/${encodeURIComponent(full)}`, { auth: `Bearer ${dora.token}` });
+      await ok("PUT", "/api/dev/clock", { body: { at: null } });
+      await until("the parent's release to the ledger", async () => {
+        const h = (await net(forkFull)).holders;
+        return JSON.stringify(h[shared]) === JSON.stringify([fk.key]) && !(own in h) ? h : null;
+      });
+      expect(pk !== fk.key, "distinct holders");
+      const head = await fsckClone(forkFull, rita, "fork-of-deleted");
+      eq(head.length, 40, "fork head");
+    });
   } finally {
     await ok("PUT", "/api/dev/clock", { body: { at: null } }).catch(() => {});
     if (server) process.kill(-server.pid, "SIGTERM");
