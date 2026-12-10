@@ -17,7 +17,7 @@ import type { NotifySpec } from "../events/emit";
 import { emit } from "./events";
 import { headChecksChanged } from "../pulls/store";
 import { b64, newKeyPair, sealOpen, unb64 } from "./sealed";
-import { type Base, type CheckRow, type RunRow, type StatusRow, type SuiteRow, type WorkflowRow, baseFor, checkRun, checkSuite, job, run, status as statusShape, workflow } from "./shape";
+import { type Base, type CheckRow, type RunRow, type StatusRow, type SuiteRow, type WorkflowRow, baseFor, checkRun, repository as repoObject, checkSuite, job, run, status as statusShape, workflow } from "./shape";
 
 /** A run whose runner sends nothing for this long is failed by the watchdog (alarm). */
 export const STALL_MS = 10 * 60_000;
@@ -954,7 +954,7 @@ export class CiStore {
       statuses: rows.map((s) => statusShape(this.b, s)),
       sha: r.sha,
       total_count: states.length,
-      repository: { full_name: this.repo },
+      repository: repoObject(this.b),
       commit_url: `${this.b.api}/commits/${r.sha}`,
       url: `${this.b.api}/commits/${r.sha}/status`,
     };

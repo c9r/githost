@@ -127,7 +127,15 @@ export async function ciChecks(t) {
     expect(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(run.created_at), `ISO time ${run.created_at}`);
     // The run's repository is the one GET /repos answers: same id and node_id.
     const repo = (await call("GET", `/api/v3/repos/acceptance/${R}`, { auth: bearer(rita) })).json;
-    eq([run.repository.id, run.repository.node_id, run.repository.full_name], [repo.id, repo.node_id, repo.full_name], "run's repository");
+    const same = (o) => [o?.id, o?.node_id, o?.full_name];
+    expect(Number.isSafeInteger(repo.id) && repo.id > 0, `repo id ${repo.id}`);
+    eq(same(run.repository), same(repo), "run's repository");
+    // So do the check suite, the combined status and the run inside its event payload (one shape.repository()).
+    const suite = (await api("GET", `/commits/${c1}/check-suites`, rita, undefined, 200)).json.check_suites[0];
+    eq(same(suite?.repository), same(repo), "check suite's repository");
+    eq(same((await api("GET", "/commits/main/status", rita, undefined, 200)).json.repository), same(repo), "combined status's repository");
+    const requested = (await api("GET", "/actions/events", rita, undefined, 200)).json.find((e) => e.type === "workflow_run");
+    eq(same(requested?.payload?.workflow_run?.repository), same(repo), "workflow_run payload's repository");
     const wf = await api("GET", "/actions/workflows", rita, undefined, 200);
     eq(wf.json.workflows.map((w) => [w.name, w.path, w.state]), [["CI", ".github/workflows/ci.yml", "active"]], "workflows");
     eq((await api("GET", `/actions/workflows/ci.yml/runs`, rita, undefined, 200)).json.total_count, 1, "runs by workflow file");
