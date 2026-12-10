@@ -1,5 +1,5 @@
 import { accountStub, type Env, json, publicOrigin, repoStub } from "./env";
-import { ACCEPTANCE_ORG, parseRepo, type RepoName, repoName, repoRef, validAcceptanceLogin, validRepoName } from "./accounts/names";
+import { ACCEPTANCE_ORG, invalidLogin, parseRepo, type RepoName, repoName, repoRef, validAcceptanceLogin, validRepoName } from "./accounts/names";
 import { createAccount, createRepo } from "./accounts/create";
 import { credential } from "./auth/credentials";
 import { api } from "./api";
@@ -62,7 +62,7 @@ async function acceptance(req: Request, env: Env, url: URL): Promise<Response> {
   if (req.method === "POST" && path === "/acceptance/agents") {
     const body = await readJson(req);
     const name = body?.name;
-    if (typeof name !== "string" || !validAcceptanceLogin(name)) return json({ error: "invalid name" }, 400);
+    if (typeof name !== "string" || !validAcceptanceLogin(name)) return json({ error: invalidLogin("invalid name", name) }, 400);
     if ((await createAccount(env, { login: name, type: "Bot", owner: ACCEPTANCE_ORG })) === null) return json({ error: "agent exists" }, 409);
     const t = await accountStub(env, name).createToken({ name: "acceptance", full: true });
     return json({ name, token: t!.token }, 201);
