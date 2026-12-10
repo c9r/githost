@@ -66,8 +66,8 @@ export interface Dispatch {
   actor: string;
   pr?: {
     number: number; baseRef: string; baseSha: string; headRef: string; action?: string; fork?: boolean;
-    /** For a fork: the pull request's author (approval is decided on them, live: holdsFork). */
-    author?: string;
+    /** For a fork: the pull request's author (approval is decided on them, live: holdsFork), and the head repository. */
+    author?: string; headRepo?: string;
   };
   inputs?: Record<string, unknown>;
   workflow?: string;

@@ -18,6 +18,14 @@ pub struct Pr {
     /// opened, synchronize, reopened, ... (contract amendment; absent ⇒ synchronize).
     #[serde(default)]
     pub action: Option<String>,
+    /// The head is in another repository (a fork): its run gets no secrets and a read-only token.
+    #[serde(default)]
+    pub fork: bool,
+    /// For a fork: the pull request's author and the head repository's full name.
+    #[serde(default)]
+    pub author: Option<String>,
+    #[serde(default)]
+    pub head_repo: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, Default)]

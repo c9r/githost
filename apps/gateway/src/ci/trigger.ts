@@ -78,7 +78,11 @@ export function dispatchFor(ev: Envelope): NewDispatch | null {
         // A head in another repository (a fork) runs without secrets and with a read-only token,
         // and waits for a writer's approval unless its author can write here (store.ts holdsFork).
         ...(fromFork(ev.repo.full_name, head.repo)
-          ? { fork: true, author: typeof pr?.user?.login === "string" ? pr.user.login : ev.actor.login }
+          ? {
+              fork: true,
+              author: typeof pr?.user?.login === "string" ? pr.user.login : ev.actor.login,
+              ...(typeof head.repo?.full_name === "string" ? { headRepo: head.repo.full_name } : {}),
+            }
           : {}),
       },
     };
