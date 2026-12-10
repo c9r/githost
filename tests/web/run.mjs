@@ -547,6 +547,25 @@ try {
     }
   });
 
+  await check("a suggestion from the files tab, applied with its button: the pull request gets a new head with the change", async () => {
+    const files = `/r/atlas/pull/${r2.id}/files`;
+    const before = await api("GET", `/api/repos/atlas/pulls/${r2.id}`);
+    let r = await b.post(files, { action: "line-comment", path: "README.md", line: "3", side: "RIGHT", body: "Say both.\n\n```suggestion\nA fast, quote-aware CSV toolkit.\n```" });
+    expect(outcome(r).get("done"), `suggestion: ${r.location}`);
+    const s = (await api("GET", `/api/repos/atlas/pulls/${r2.id}/comments`)).find((c) => c.body.startsWith("Say both."));
+    expect(s, "suggestion comment not stored");
+    const page = await b.get(`/r/atlas/pull/${r2.id}`);
+    expect(page.html.includes("Apply suggestion") && page.html.includes(`name="comment" value="${s.id}"`), "no Apply suggestion button");
+    const v = await audit(`/r/atlas/pull/${r2.id}`, page.html);
+    expect(v.length === 0, v.join("\n    "));
+    r = await b.post(`/r/atlas/pull/${r2.id}`, { action: "apply", comment: String(s.id), head: before.head.sha });
+    expect(outcome(r).get("done")?.startsWith("Suggestion applied"), `apply: ${r.location}`);
+    const after = await api("GET", `/api/repos/atlas/pulls/${r2.id}`);
+    expect(after.head.sha !== before.head.sha, "head didn't move");
+    const changed = await api("GET", `/api/repos/atlas/pulls/${r2.id}/files`);
+    expect(changed.some((f) => f.filename === "README.md" && f.patch?.includes("+A fast, quote-aware CSV toolkit.")), `files: ${JSON.stringify(changed.map((f) => f.patch))}`);
+  });
+
   await check("a reader sees issues without triage or close controls, and is told why", async () => {
     const c = browser();
     await c.post("/signin", { name: "critic", token: critic.token });
