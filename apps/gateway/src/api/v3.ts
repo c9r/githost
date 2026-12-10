@@ -28,6 +28,7 @@ import { routes as hookRoutes } from "../hooks/api";
 import { routes as notificationRoutes } from "../events/notifications";
 import { routes as accountRoutes } from "./v3-accounts";
 import { v3Routes as protectionRoutes } from "../pulls/protection";
+import { routes as orgRoutes } from "./v3-orgs";
 
 export type { Action } from "../auth/actions";
 
@@ -98,6 +99,19 @@ export const ghFail = (status: number, message: string, extra?: Record<string, u
 
 export const noContent = () => new Response(null, { status: 204 });
 
+/** A request's JSON object body; GitHub's 400s for anything else. An empty body is `{}`. */
+export async function ghBody(req: Request): Promise<Record<string, unknown>> {
+  const text = await req.text();
+  if (!text.trim()) return {};
+  let v: unknown;
+  try {
+    v = JSON.parse(text);
+  } catch {
+    return ghFail(400, "Problems parsing JSON");
+  }
+  return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : ghFail(400, "Body should be a JSON object");
+}
+
 export const ghJson = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json; charset=utf-8", ...headers } });
 
@@ -155,6 +169,7 @@ function codeRoutes(table: CodeRoute[]): Route[] {
 export const ROUTES: Route[] = [
   ...platformRoutes,
   ...accountRoutes,
+  ...orgRoutes,
   ...hookRoutes,
   ...notificationRoutes,
   ...ciRoutes,

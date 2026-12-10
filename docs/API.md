@@ -1046,6 +1046,33 @@ appear. Known gaps until the index carries them:
 - Repositories reached only through a team grant are left out.
 - `/user/repos` reads `visibility: private`.
 
+### Organizations: members and teams (writes)
+
+Owners change an organization; members read its insides; everyone else gets 404. Each change
+goes through the accounts helpers with the caller as the actor, so the org's events
+(`organization`, `membership`, `team`) and the index follow at once. Members join at once: there
+are no invitations. GitHub's `admin` is our org owner.
+
+| Endpoint | Who | Answer |
+|---|---|---|
+| `PATCH /api/v3/orgs/:org` `{default_repository_permission}` | owners | the organization. `none`, `read`, `write` or `admin`: every member's floor on every org repository. Other fields: 422. 3 subrequests. |
+| `GET /api/v3/orgs/:org/members/:username` | members | 204 if a member, else 404. 3 subrequests. |
+| `GET /api/v3/orgs/:org/memberships/:username` | members | `{state: "active", role: "admin"\|"member", user, organization, ...}`. 4 subrequests. |
+| `PUT /api/v3/orgs/:org/memberships/:username` `{role: "member"\|"admin"}` | owners | the membership. People and agents can be members. 5 subrequests. |
+| `DELETE /api/v3/orgs/:org/members/:username`, `…/memberships/:username` | owners; a member for themselves | 204. Their team memberships go too. 4 subrequests. |
+| `POST /api/v3/orgs/:org/teams` `{name}` | owners | 201, the team. The slug comes from the name. A taken name: 422. 4 subrequests. |
+| `GET /api/v3/orgs/:org/teams/:team_slug`, `DELETE` | members / owners | the team / 204. 3 subrequests. |
+| `GET /api/v3/orgs/:org/teams/:team_slug/members` | members | simple users. At most 500. 4 subrequests. |
+| `GET/PUT/DELETE /api/v3/orgs/:org/teams/:team_slug/memberships/:username` | members / owners / owners | `{role: "member", state: "active"}` / 204. Only org members can join a team: 422 otherwise, with a hint. 3 subrequests. |
+| `PUT /api/v3/orgs/:org/teams/:team_slug/repos/:owner/:repo` `{permission}`, `DELETE` | owners; the org's own repositories | 204. `permission` is `pull`, `triage`, `push` (the default), `maintain` or `admin`. The team's members get it at once. 4 subrequests. |
+
+### Creating repositories
+
+| Endpoint | Who | Answer |
+|---|---|---|
+| `POST /api/v3/user/repos` `{name, private?, visibility?}` | people and agents (not the administrator token) | 201, the repository, owned by the caller, who is its admin. Private unless `private: false` or `visibility: "public"`. A taken name: 422. |
+| `POST /api/v3/orgs/:org/repos` `{name, private?, visibility?}` | org owners and site admins | 201, the repository. Members: 403. `acceptance` repositories are always private. |
+
 ### Repositories
 
 #### `GET /api/v3/repos/:owner/:repo`
