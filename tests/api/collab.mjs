@@ -117,6 +117,8 @@ export async function collab(t) {
     const tl = await ok("GET", api(`/issues/${i2}/events?per_page=100`), { auth: bearer(rita) });
     for (const ev of ["closed", "reopened", "labeled", "unlabeled", "assigned", "unassigned", "milestoned"])
       expect(tl.some((e) => e.event === ev), `timeline lacks ${ev}: ${tl.map((e) => e.event)}`);
+    const asg = tl.find((e) => e.event === "assigned");
+    eq(asg.assignee.type, "Bot", `assigned agent keeps its kind ${JSON.stringify(asg.assignee)}`);
     const f = await ok("GET", `/api/repos/${R}/events?types=issues,issue_comment,label,milestone,reaction&limit=1000`, { auth: bearer(rita) });
     const opened = f.events.find((e) => e.type === "issues" && e.action === "opened" && e.number === i2);
     expect(opened && opened.agent === rita.name, "issues.opened by rita");
@@ -259,6 +261,9 @@ export async function collab(t) {
     const got = await ok("GET", api(`/pulls/${n}`), { auth: bearer(rita) });
     eq([got.state, got.merged, got.merged_by.login, got.merge_commit_sha, got.waiting_on.kind], ["closed", true, walt.name, m.json.sha, "nobody"], "merged");
     eq((await call("GET", api(`/pulls/${n}/merge`), { auth: bearer(rita) })).status, 204, "is merged");
+    const ptl = (await ok("GET", api(`/issues/${n}/timeline?per_page=100`), { auth: bearer(rita) })).map((e) => e.event);
+    const mi = ptl.indexOf("merged");
+    expect(mi >= 0 && ptl.indexOf("closed", mi) > mi, `merged then closed: ${ptl}`);
     const log = await ok("GET", `/acceptance/repos/${R}/log`);
     expect(log.some((e) => e.agent === walt.name && e.ref === "refs/heads/main" && e.new === m.json.sha), "log attributes the merge");
     const f = await ok("GET", `/api/repos/${R}/events?types=pull_request,review.merged&limit=1000`, { auth: bearer(rita) });

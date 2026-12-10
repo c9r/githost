@@ -1,5 +1,6 @@
 // GitHub v3 JSON for issues, comments, labels, milestones, reactions and issue events.
 import { type CollabCtx, iso, user } from "./http";
+import type { Kind } from "../registry";
 import type { CommentData, IssueData, IssueEventRow, LabelRow, MilestoneRow, ReactionCounts, ReactionRow } from "./store";
 
 type C = Pick<CollabCtx, "origin" | "apiBase" | "htmlBase">;
@@ -119,8 +120,8 @@ export function issueEventJson(c: C, e: IssueEventRow) {
     commit_url: null,
     created_at: iso(e.at),
     ...(d.label ? { label: d.label } : {}),
-    ...(d.assignee ? { assignee: user(c, d.assignee as string, null) } : {}),
-    ...(d.requested_reviewer ? { requested_reviewer: user(c, d.requested_reviewer as string, null) } : {}),
+    ...(d.assignee ? { assignee: user(c, d.assignee as string, (d.assignee_kind as Kind | undefined) ?? null) } : {}),
+    ...(d.requested_reviewer ? { requested_reviewer: user(c, d.requested_reviewer as string, (d.requested_reviewer_kind as Kind | undefined) ?? null) } : {}),
     ...(d.changes && (d.changes as Record<string, unknown>).title ? { rename: { from: ((d.changes as Record<string, { from: string }>).title).from } } : {}),
     ...(d.milestone !== undefined ? { milestone: { number: d.milestone } } : {}),
     ...(d.state_reason !== undefined ? { state_reason: d.state_reason } : {}),
