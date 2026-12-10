@@ -10,7 +10,9 @@ import { actorOf } from "../events/emit";
 import { body, fail, intParam, optStr, str } from "./http";
 
 /** POST /api/orgs: registry lookup + create (2) + base role + members + one call per owner. */
-const MAX_OWNERS = 8;
+// Each owner is one call to their own Account DO (its memberships copy): 3 keeps org create at
+// 8 subrequests at worst (measured, test/accounts-budget.test.ts). More owners: PUT …/members/:login.
+const MAX_OWNERS = 3;
 
 const BASE_ROLES = ["none", "read", "write", "admin"] as const;
 
