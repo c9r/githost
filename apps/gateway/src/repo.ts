@@ -471,7 +471,7 @@ export class Repo extends DurableObject<Env> {
     if (due.length) {
       // Packs may be shared with forks: the network's ledger deletes those nobody holds.
       const network = this.meta("network");
-      if (network) await this.env.REPO.get(this.env.REPO.idFromName(ledgerName(network))).releasePacks(this.meta("name") ?? "", due);
+      if (network) await this.env.REPO.get(this.env.REPO.idFromName(ledgerName(network))).releasePacks(this.meta("key") ?? "", due);
       else await deletePacks(this.env, due);
       for (const k of due) this.sql.exec("DELETE FROM pack_garbage WHERE key = ?", k);
     }
@@ -976,8 +976,9 @@ export class Repo extends DurableObject<Env> {
   }
 
   /** For operators and tests: parent, network, live packs and packs awaiting collection. */
-  networkInfo(): { parent: string | null; network: string | null; packs: string[]; garbage: string[] } {
+  networkInfo(): { key: string | null; parent: string | null; network: string | null; packs: string[]; garbage: string[] } {
     return {
+      key: this.meta("key"),
       ...this.forkInfo(),
       packs: this.packList().map((p) => p.key),
       garbage: this.sql.exec<{ key: string }>("SELECT key FROM pack_garbage ORDER BY at LIMIT 1000").toArray().map((r) => r.key),

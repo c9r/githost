@@ -3,14 +3,14 @@
 // `routes: Route[]`; add the table to TABLES. When the real router lands, the tables move to it
 // unchanged and this file goes: `ctx` here is a subset of the router's.
 //
-// Auth today: the existing grants (reader/writer/admin). `ctx.can(action, ref?)` maps platform's
-// actions onto them: `*:read` needs any role; anything else needs writer (within its ref
-// patterns, when `ref` is given) or admin. Owners in paths are ignored: repositories are flat
-// names until namespaces land (`acceptance/<name>` and `<anything>/<name>` both mean `<name>`).
+// Auth: platform's authorize() (≤3 parallel DO calls) and can(action, ref?). Repositories are
+// `owner/name`; handlers get the resolved `RepoRef` (its storage key `r<id>` for R2 and the engine,
+// its `handle` for events, its `full` name for the Repo DO and URLs).
 
 import type { Action } from "./auth/actions";
-import { ACCEPTANCE_ORG, type Authorized, authorize } from "./auth/authorize";
-import { type Env, repoStub, validRepoName } from "./env";
+import { type Authorized, authorize } from "./auth/authorize";
+import { parseRepo, type RepoRef, repoName, repoRef } from "./accounts/names";
+import { type Env, repoStub } from "./env";
 import type { Principal } from "./registry";
 import { routes as releasesRoutes } from "./releases/routes";
 import { routes as forksRoutes } from "./forks/routes";
@@ -28,8 +28,8 @@ export interface V3Ctx {
   principal: Principal;
   /** platform's authorize() result: subject, policy and can() with reasons. */
   auth: Authorized;
-  /** The repository's name (flat today). */
-  repo: string;
+  /** The repository: `full` (owner/name), `handle` (events, index), `key` (R2 and engine: r<id>). */
+  repo: RepoRef;
   stub: ReturnType<typeof repoStub>;
   can(action: string, ref?: string): boolean;
 }
@@ -112,10 +112,10 @@ export async function v3(req: Request, env: Env, url: URL): Promise<Response | n
   const hit = match(req.method, url.pathname.slice(V3_BASE.length));
   if (!hit) return null;
   try {
-    const repo = hit.params.repo;
-    if (!repo || !validRepoName(repo)) return v3json(errorBody("Not Found"), 404);
-    // One authorize() per request (MODEL.md §2); the owner is ignored until namespaces land.
-    const auth = await authorize(env, req, ACCEPTANCE_ORG, repo);
+    const rn = hit.params.owner && hit.params.repo ? parseRepo(`${hit.params.owner}/${hit.params.repo}`) : null;
+    if (!rn) return v3json(errorBody("Not Found"), 404);
+    // One authorize() per request (MODEL.md §2): ≤3 parallel DO calls.
+    const auth = await authorize(env, req, rn);
     if (auth.badCredentials) return v3json(errorBody("Bad credentials"), 401);
     const read = auth.can("metadata:read");
     if (!read.ok) return v3json(errorBody(read.status === 401 ? "Requires authentication" : "Not Found"), read.status === 401 ? 401 : 404);
@@ -125,9 +125,11 @@ export async function v3(req: Request, env: Env, url: URL): Promise<Response | n
     }
     const d = auth.can(hit.route.action as Action);
     if (!d.ok) return v3json(errorBody(d.reason, d.hint ? { hint: d.hint } : {}), d.status);
+    if (!auth.policy) return v3json(errorBody("Not Found"), 404);
+    const repo = repoRef(repoName(auth.policy.owner, auth.policy.name), auth.policy.id);
     const principal: Principal = { name: auth.actor.name, kind: auth.actor.kind, admin: auth.subject.siteAdmin };
     const can = (action: string, ref?: string) => auth.can(action as Action, ref).ok;
-    return await hit.route.handler({ env, req, url, params: hit.params, principal, auth, repo, stub: repoStub(env, repo), can });
+    return await hit.route.handler({ env, req, url, params: hit.params, principal, auth, repo, stub: repoStub(env, repo.full), can });
   } catch (e) {
     if (e instanceof V3Error) return v3json(errorBody(e.message, e.extra), e.status);
     throw e;

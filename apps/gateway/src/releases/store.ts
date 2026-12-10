@@ -39,7 +39,7 @@ export const RELEASE_SCHEMA = `
 /** Most assets per release (GitHub's limit too); a release's assets go in one R2 batch delete. */
 export const MAX_ASSETS = 1000;
 
-/** R2 key of an asset's bytes. */
+/** R2 key of an asset's bytes; `repo` is the storage key (`r<id>`, RepoRef.key). */
 export const assetKey = (repo: string, release: number, asset: number) => `assets/${repo}/${release}/${asset}`;
 
 export type ReleaseRow = {
