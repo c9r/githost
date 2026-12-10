@@ -294,6 +294,23 @@ try {
     expect(v.length === 0, v.join("\n    "));
   });
 
+  await check("code search: results with highlighted matches once the default branch is indexed, axe-clean", async () => {
+    const atlas = await api("GET", "/api/repos/atlas");
+    const head = (await api("GET", "/api/repos/atlas/refs")).find((r) => r.name === atlas.defaultBranch).oid;
+    for (let t = Date.now(); ; await new Promise((r) => setTimeout(r, 250))) {
+      if ((await api("GET", "/api/v3/search/index/atlas")).indexed === head) break;
+      expect(Date.now() - t < 60_000, "atlas never indexed");
+    }
+    for (const path of ["/search", "/search?q=toolkit&type=code", "/search?q=%2F%5B%2F&type=code"]) {
+      const r = await b.get(path);
+      expect(r.status === 200, `${path}: status ${r.status}`);
+      expect(r.html.includes("Code search"), `${path}: heading`);
+      if (path.includes("toolkit")) expect(r.html.includes("README.md") && /<mark[^>]*>toolkit<\/mark>/i.test(r.html), `${path}: result with highlight`);
+      const v = await audit(path, r.html);
+      expect(v.length === 0, v.join("\n    "));
+    }
+  });
+
   await check("a burst of pushes to one branch is one feed row, each push behind a disclosure, and stays axe-clean", async () => {
     for (let i = 1; i <= 3; i++) {
       writeFileSync(join(w, "burst.txt"), `${i}\n`);

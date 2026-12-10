@@ -78,14 +78,18 @@ export async function searchApi(req: Request, env: SearchEnv, url: URL): Promise
     repos = repos.slice(0, MAX_REPOS);
   }
 
-  const manifests = repos.length ? ((await searchStub(env).manifests(repos)) as Manifest[]) : [];
+  const all = repos.length ? ((await searchStub(env).manifests(repos)) as Manifest[]) : [];
+  // The engine knows a repository by its storage key (`r<id>`), the middle of its segment keys.
+  const engineKey = (m: Manifest) => /^search\/([^/]+)\//.exec(m.segments[0]?.key ?? "")?.[1] ?? null;
+  const manifests = all.filter((m) => engineKey(m) !== null);
+  const handleOf = new Map(manifests.map((m) => [engineKey(m)!, m.repo]));
   let result: EngineQueryResult = { total_count: 0, incomplete_results: false, items: [] };
   if (manifests.length) {
-    const res = await engineFetch(env, `${env.ENGINE_URL}/repos/${encodeURIComponent(manifests[0].repo)}/search/query`, {
+    const res = await engineFetch(env, `${env.ENGINE_URL}/repos/${encodeURIComponent(engineKey(manifests[0])!)}/search/query`, {
       method: "POST",
       headers: { "x-githost-secret": env.INTERNAL_SECRET ?? "", "content-type": "application/json" },
       body: JSON.stringify({
-        repos: manifests.map((m) => ({ repo: m.repo, commit: m.indexed, segments: m.segments.map((s) => s.key) })),
+        repos: manifests.map((m) => ({ repo: engineKey(m), commit: m.indexed, segments: m.segments.map((s) => s.key) })),
         q: parsed.text,
         page,
         per_page: per,
@@ -97,6 +101,7 @@ export async function searchApi(req: Request, env: SearchEnv, url: URL): Promise
     }
     if (!res.ok) return json({ message: `search engine unavailable (${res.status})` }, 503);
     result = (await res.json()) as EngineQueryResult;
+    result.items = result.items.map((it) => ({ ...it, repo: handleOf.get(it.repo) ?? it.repo }));
   }
   const commits = new Map(manifests.map((m) => [m.repo, m.indexed]));
   const origin = publicOrigin(env, url);

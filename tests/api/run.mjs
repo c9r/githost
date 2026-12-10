@@ -469,6 +469,76 @@ async function main() {
       expect(r.code === 0, `forks-gc.mjs exited ${r.code}:\n${r.out.split("\n").filter((l) => /PASS|FAIL|Error/.test(l)).join("\n")}`);
     });
 
+  // ---- Code search (docs/API.md, "Code search") ----
+  const S = `search-${R}`;
+  const sara = await mk("sara"); // reads only the search repository
+  await ok("POST", "/api/repos", { body: { name: S, writers: [alice.name], readers: [rita.name, sara.name] } });
+  const sw = join(tmp, "search");
+  await git(tmp, "init", "-q", "-b", "main", sw);
+  writeFileSync(join(sw, "lib.rs"), "// the parser\nfn zebra_unicorn() -> u32 {\n    42\n}\n");
+  writeFileSync(join(sw, "notes.md"), "zebra_unicorn is documented here too.\n");
+  await git(sw, "add", ".");
+  await git(sw, "commit", "-qm", "search fixture");
+  await git(sw, "push", "-q", remote(S, alice), "main");
+  const tip1 = await git(sw, "rev-parse", "HEAD");
+  const sq = (q, who, extra = "", headers = {}) => call("GET", `/api/v3/search/code?q=${encodeURIComponent(q)}${extra}`, { auth: bearer(who), headers });
+  const indexedAt = async (oid) => {
+    for (let t = Date.now(); Date.now() - t < 60_000; await new Promise((r) => setTimeout(r, 250))) {
+      const st = await ok("GET", `/api/v3/search/index/${S}`, { auth: bearer(alice) });
+      if (st.indexed === oid) return st;
+    }
+    throw new Error(`index never reached ${oid}`);
+  };
+  await check("search: a push to the default branch is indexed through the queue, within the budget", async () => {
+    const st = await indexedAt(tip1);
+    expect(st.segments >= 1 && st.documents >= 2, `index status ${JSON.stringify(st)}`);
+    expect(st.stats.subrequests <= 16, `consumer made ${st.stats.subrequests} subrequests`);
+  });
+  await check("search: /search/code finds it, GitHub-shaped, with text matches, in 5 subrequests with repo: (4 across repositories)", async () => {
+    const r = await sq(`zebra_unicorn repo:${S} path:lib.rs`, alice, "", { accept: "application/vnd.github.text-match+json" });
+    expect(r.status === 200, `status ${r.status} ${r.text}`);
+    eq(Number(r.headers.get("x-githost-subrequests")), 5, "subrequests with repo: (authorizeAll 3, Search DO, engine)");
+    eq(r.json.total_count, 1, "total_count");
+    const it = r.json.items[0];
+    eq([it.name, it.path, it.repository.full_name], ["lib.rs", "lib.rs", `acceptance/${S}`], "item");
+    const tm = it.text_matches[0];
+    const [a, b] = tm.matches[0].indices;
+    eq(tm.fragment.slice(a, b), "zebra_unicorn", "match indices");
+    const plain = await sq(`zebra_unicorn repo:${S}`, alice);
+    expect(plain.json.items.every((i) => !("text_matches" in i)), "no text_matches without the media type");
+  });
+  await check("search: readers find it across repositories; page/per_page with Link headers", async () => {
+    const r = await sq("zebra_unicorn", sara, "&per_page=1");
+    eq(Number(r.headers.get("x-githost-subrequests")), 4, "subrequests across repositories");
+    expect(r.status === 200 && r.json.total_count === 2 && r.json.items.length === 1 && !r.json.incomplete_results, `got ${r.status} ${r.text}`);
+    // rita reads 60+ repositories by now: only the first 50 by name are searched, and it says so.
+    const many = await sq("zebra_unicorn", rita);
+    expect(many.status === 200 && many.json.incomplete_results === true, `rita: ${many.text}`);
+    expect(/rel="next"/.test(r.headers.get("link") ?? "") && /rel="last"/.test(r.headers.get("link") ?? ""), `link ${r.headers.get("link")}`);
+    const p2 = await sq("zebra_unicorn", sara, "&per_page=1&page=2");
+    expect(p2.json.items.length === 1 && p2.json.items[0].path !== r.json.items[0].path, "page 2 is the other file");
+    expect(/rel="prev"/.test(p2.headers.get("link") ?? ""), "prev link");
+  });
+  await check("search: outsiders and the unauthenticated get nothing", async () => {
+    const named = await sq(`zebra_unicorn repo:${S}`, olga);
+    eq(named.status, 422, "outsider naming the repository");
+    const all = await sq("zebra_unicorn", olga);
+    expect(all.status === 200 && all.json.total_count === 0, `outsider search: ${all.text}`);
+    const st = await call("GET", `/api/v3/search/index/${S}`, { auth: bearer(olga) });
+    eq(st.status, 404, "outsider index status");
+    const anon = await call("GET", "/api/v3/search/code?q=zebra_unicorn", { auth: null });
+    eq(anon.status, 401, "anonymous");
+    eq((await sq("repo:" + S, alice)).status, 422, "qualifiers alone");
+  });
+  await check("search: the next push updates the index incrementally", async () => {
+    writeFileSync(join(sw, "lib.rs"), "fn quokka_parade() {}\n");
+    await git(sw, "commit", "-qam", "rename");
+    await git(sw, "push", "-q", remote(S, alice), "main");
+    await indexedAt(await git(sw, "rev-parse", "HEAD"));
+    eq((await sq(`zebra_unicorn repo:${S}`, alice)).json.items.map((i) => i.path), ["notes.md"], "old term only in notes");
+    eq((await sq(`quokka_parade repo:${S}`, alice)).json.items.map((i) => i.path), ["lib.rs"], "new term");
+  });
+
   if (server) process.kill(-server.pid, "SIGTERM");
   rmSync(tmp, { recursive: true, force: true });
   console.log(failures ? `${failures} failed` : "all passed");
