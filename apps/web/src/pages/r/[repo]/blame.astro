@@ -24,7 +24,7 @@ const authors = new Set(Object.values(blame.commits).map((c) => c.author.name)).
 <Layout title={`Blame ${parts.at(-1)} · ${name}`} repo={{ name, tab: "code", code: "files" }}>
   <div class="pagehead"><h1 class="mono">{parts.at(-1)}</h1><span class="sub">blame at <span class="ref">{refName(shownRef)}</span> · {plural(blame.lines, "line")} · {plural(Object.keys(blame.commits).length, "commit")} by {plural(authors, "author")}</span></div>
   <div class="stack">
-    <nav aria-label="Path" class="mono">
+    <nav aria-label="Path" class="pathnav mono">
       <a href={treePath(name, shownRef)}>{name}</a>
       {parts.map((p, i) => <> / {i === parts.length - 1 ? <span aria-current="page">{p}</span> : <a href={treePath(name, shownRef, parts.slice(0, i + 1).join("/"))}>{p}</a>}</>)}
     </nav>
