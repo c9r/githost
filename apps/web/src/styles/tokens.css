@@ -16,6 +16,8 @@
   --bg-header: light-dark(#f6f7f9, #0a0d11);
   --bg-hover: light-dark(#eef1f4, #1f2630);
   --bg-selected: light-dark(#e6ebf1, #252d38);
+  /* Pressed (:active): one step past hover. */
+  --bg-active: light-dark(#dfe4ea, #2a3340);
   --bg-neutral: light-dark(#e3e7ec, #2a323d);
 
   /* ---- Text */
@@ -59,8 +61,10 @@
   --bg-accent-emphasis: light-dark(#0b5cc5, #1f6feb);
   --bg-success-emphasis: light-dark(#1a7f37, #238636);
   --bg-success-emphasis-hover: light-dark(#176f30, #1c7431);
+  --bg-success-emphasis-active: light-dark(#135f29, #17632a);
   --bg-danger-emphasis: light-dark(#c8232c, #da3633);
   --bg-danger-emphasis-hover: light-dark(#ad1e26, #b62324);
+  --bg-danger-emphasis-active: light-dark(#931a21, #9a1e1f);
   /* The border of what can't be undone (GitHub's Danger zone). */
   --border-danger: var(--bg-danger-emphasis);
   --bg-done-emphasis: light-dark(#7a3fd1, #8957e5);
