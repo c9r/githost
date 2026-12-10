@@ -1,0 +1,129 @@
+// GitHub v3 JSON for issues, comments, labels, milestones, reactions and issue events.
+import { type CollabCtx, iso, user } from "./http";
+import type { CommentData, IssueData, IssueEventRow, LabelRow, MilestoneRow, ReactionCounts, ReactionRow } from "./store";
+
+type C = Pick<CollabCtx, "origin" | "apiBase" | "htmlBase">;
+
+export function labelJson(c: C, l: LabelRow) {
+  return {
+    id: l.id,
+    node_id: btoa(`LA_${l.id}`),
+    url: `${c.apiBase}/labels/${encodeURIComponent(l.name)}`,
+    name: l.name,
+    color: l.color,
+    default: false,
+    description: l.description,
+  };
+}
+
+export function milestoneJson(c: C, m: MilestoneRow) {
+  return {
+    url: `${c.apiBase}/milestones/${m.number}`,
+    html_url: `${c.htmlBase}/milestone/${m.number}`,
+    labels_url: `${c.apiBase}/milestones/${m.number}/labels`,
+    id: m.number,
+    node_id: btoa(`MI_${m.number}`),
+    number: m.number,
+    state: m.state,
+    title: m.title,
+    description: m.description,
+    creator: user(c, m.creator, m.creatorKind),
+    open_issues: m.openIssues,
+    closed_issues: m.closedIssues,
+    created_at: iso(m.createdAt),
+    updated_at: iso(m.updatedAt),
+    closed_at: iso(m.closedAt),
+    due_on: iso(m.dueOn),
+  };
+}
+
+export function reactionsJson(c: C, url: string, r: ReactionCounts) {
+  return { url: `${url}/reactions`, ...r };
+}
+
+export function issueJson(c: C, i: IssueData) {
+  const url = `${c.apiBase}/issues/${i.number}`;
+  const assignees = i.assignees.map((a) => user(c, a.login, a.kind));
+  return {
+    id: i.number,
+    node_id: btoa(`I_${i.number}`),
+    url,
+    repository_url: c.apiBase,
+    labels_url: `${url}/labels{/name}`,
+    comments_url: `${url}/comments`,
+    events_url: `${url}/events`,
+    html_url: `${c.htmlBase}/${i.pull ? "pull" : "issues"}/${i.number}`,
+    number: i.number,
+    state: i.state,
+    state_reason: i.stateReason,
+    title: i.title,
+    body: i.body || null,
+    user: user(c, i.author, i.authorKind),
+    labels: i.labels.map((l) => labelJson(c, l)),
+    assignee: assignees[0] ?? null,
+    assignees,
+    milestone: i.milestoneRow ? milestoneJson(c, i.milestoneRow) : null,
+    locked: i.locked === 1,
+    active_lock_reason: null,
+    comments: i.comments,
+    ...(i.pull
+      ? {
+          pull_request: {
+            url: `${c.apiBase}/pulls/${i.number}`,
+            html_url: `${c.htmlBase}/pull/${i.number}`,
+            diff_url: `${c.htmlBase}/pull/${i.number}.diff`,
+            patch_url: `${c.htmlBase}/pull/${i.number}.patch`,
+            merged_at: iso(i.pr?.mergedAt),
+          },
+        }
+      : {}),
+    closed_at: iso(i.closedAt),
+    created_at: iso(i.createdAt),
+    updated_at: iso(i.updatedAt),
+    closed_by: user(c, i.closedBy, i.closedByKind),
+    author_association: "COLLABORATOR",
+    reactions: reactionsJson(c, url, i.reactions),
+  };
+}
+
+export function commentJson(c: C, m: CommentData) {
+  const url = `${c.apiBase}/issues/comments/${m.id}`;
+  return {
+    id: m.id,
+    node_id: btoa(`IC_${m.id}`),
+    url,
+    html_url: `${c.htmlBase}/issues/${m.issue}#issuecomment-${m.id}`,
+    issue_url: `${c.apiBase}/issues/${m.issue}`,
+    body: m.body,
+    user: user(c, m.author, m.authorKind),
+    created_at: iso(m.at),
+    updated_at: iso(m.updatedAt ?? m.at),
+    author_association: "COLLABORATOR",
+    reactions: reactionsJson(c, url, m.reactions),
+  };
+}
+
+export function reactionJson(c: C, r: ReactionRow) {
+  return { id: r.id, node_id: btoa(`REA_${r.id}`), user: user(c, r.user, r.userKind), content: r.content, created_at: iso(r.at) };
+}
+
+export function issueEventJson(c: C, e: IssueEventRow) {
+  const d = JSON.parse(e.data) as Record<string, unknown>;
+  return {
+    id: e.id,
+    node_id: btoa(`IE_${e.id}`),
+    url: `${c.apiBase}/issues/events/${e.id}`,
+    actor: user(c, e.actor, e.actorKind),
+    event: e.event === "synchronize" ? "head_ref_force_pushed" : e.event === "opened" ? "opened" : e.event,
+    commit_id: (d.merge_commit_sha as string | undefined) ?? (d.after as string | undefined) ?? null,
+    commit_url: null,
+    created_at: iso(e.at),
+    ...(d.label ? { label: d.label } : {}),
+    ...(d.assignee ? { assignee: user(c, d.assignee as string, null) } : {}),
+    ...(d.requested_reviewer ? { requested_reviewer: user(c, d.requested_reviewer as string, null) } : {}),
+    ...(d.changes && (d.changes as Record<string, unknown>).title ? { rename: { from: ((d.changes as Record<string, { from: string }>).title).from } } : {}),
+    ...(d.milestone !== undefined ? { milestone: { number: d.milestone } } : {}),
+    ...(d.state_reason !== undefined ? { state_reason: d.state_reason } : {}),
+    issue_number: e.issue,
+  };
+}

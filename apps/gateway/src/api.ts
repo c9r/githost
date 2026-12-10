@@ -8,6 +8,8 @@ import type { EventQuery, Kind, Principal, WriterSpec } from "./registry";
 import type { Action } from "./auth/actions";
 import { ACCEPTANCE_ORG, type Authorized, authorize, legacyRole } from "./auth/authorize";
 import { type Actor, type MergeMethod, type ReviewRow, reviewRef } from "./repo";
+import { type Action, type CollabCtx, dispatch } from "./issues/http";
+import { issueRoutes } from "./issues/routes";
 
 const ADMIN: Principal = { name: "admin", kind: "admin", admin: true };
 const COOKIE = "githost_session";
@@ -228,6 +230,44 @@ async function storeEnginePack(c: Ctx, pack: EnginePack, commits: string[]): Pro
   if (pack.objects) await c.stub.addPack(pack.key, pack.objects, pack.bytes, 1, c.p.name, undefined, commits);
 }
 
+/**
+ * The context the issue and pull request handlers (issues/, pulls/) run in, with today's grants
+ * mapped to platform's actions (projects/platform/MODEL.md §2) until its `can()` lands:
+ * readers read, open and comment; writers triage, review and merge (in their ref scope).
+ */
+function collabCtx(req: Request, c: Ctx, url: URL): Omit<CollabCtx, "params"> {
+  const role = c.access.role;
+  const writer = role === "writer" || role === "admin";
+  const inScope = (ref?: string) => role === "admin" || !ref || !c.access.refs || matchesAny(ref, c.access.refs);
+  let collab: Promise<{ login: string; kind: Principal["kind"] }[]> | null = null;
+  const origin = publicOrigin(c.env, url);
+  return {
+    env: c.env,
+    req,
+    url,
+    repo: c.repo,
+    stub: c.stub,
+    actor: actor(c),
+    admin: c.p.admin,
+    can(action: Action, ref?: string) {
+      if (action.endsWith(":read") || action === "issues:write" || action === "pulls:write") return role !== null;
+      if (action === "pulls:review" || action === "pulls:merge") return writer && inScope(ref);
+      return writer;
+    },
+    collaborators: () =>
+      (collab ??= registry(c.env)
+        .repoInfo(c.repo)
+        .then((i) => {
+          const out = (i?.grants ?? []).map((g) => ({ login: g.name, kind: g.kind as Principal["kind"] }));
+          if (!out.some((x) => x.login === c.p.name)) out.push({ login: c.p.name, kind: c.p.kind });
+          return out;
+        })),
+    apiBase: `${origin}/api/repos/${encodeURIComponent(c.repo)}`,
+    htmlBase: `${origin}/r/${encodeURIComponent(c.repo)}`,
+    origin,
+  };
+}
+
 // ---- routes ----
 
 async function repoRoutes(req: Request, env: Env, url: URL, p: Principal, repo: string, rest: string[]): Promise<Response> {
@@ -341,6 +381,10 @@ async function repoRoutes(req: Request, env: Env, url: URL, p: Principal, repo: 
     return json({ path: path.replace(/^\/+|\/+$/g, ""), oid: oidHdr, size: data.length, binary, content, encoding });
   }
   if (a === "events" && !b && m === "GET") return events(env, url, p, repo, null);
+  if (a === "issues" || a === "labels" || a === "milestones" || a === "assignees") {
+    const res = await dispatch(issueRoutes, m, `/${rest.join("/")}`, collabCtx(req, c, url));
+    if (res) return res;
+  }
 
   if (a === "reviews") {
     if (!b && m === "GET") {
