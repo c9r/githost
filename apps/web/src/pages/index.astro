@@ -44,7 +44,27 @@ const size = (r: Row) => r.size && { files: r.size.files, adds: r.size.additions
 
 const blocked = rows.filter((r) => r.mergeable === "conflict");
 const ready = rows.filter((r) => r.mergeable !== "conflict" && r.state === "approved" && myVerdict(r) === "approve" && canDecide(r));
-const awaiting = rows.filter((r) => r.mergeable !== "conflict" && !ready.includes(r) && myVerdict(r) !== "reject");
+// Whose move is it? A review whose latest steer (someone else's comment, or a rejection) the
+// author hasn't answered (a reply or a new revision) waits on the author, not on a verdict.
+// One call: the latest review events, so the cost is fixed; a steer older than the window
+// counts as answered, and the review stays under "Awaiting a verdict" as before.
+const STEER_WINDOW = 500;
+const reviewEvents = pending.length === 0 ? [] : (await api.events({ last: STEER_WINDOW, types: "review.commented,review.verdict,review.updated" }).catch(() => ({ events: [] as GitEvent[] }))).events;
+const pendingByKey = new Map(pending.map((r) => [`${r.repo}/${r.id}`, r]));
+const steerOf = new Map<string, { by: string; kind: Kind; at: number } | null>();
+for (const e of [...reviewEvents].sort((a, b) => a.at - b.at)) {
+  if (!("review" in e)) continue;
+  const key = `${e.repo}/${e.review}`;
+  const r = pendingByKey.get(key);
+  if (!r) continue;
+  const byAuthor = e.agent === r.author;
+  if (e.type === "review.updated" || (e.type === "review.commented" && byAuthor)) steerOf.set(key, null);
+  else if (!byAuthor && (e.type === "review.commented" || (e.type === "review.verdict" && e.verdict === "reject"))) steerOf.set(key, { by: e.agent, kind: e.kind, at: e.at });
+}
+const steer = (r: Row) => steerOf.get(`${r.repo}/${r.id}`) ?? null;
+const undecided = rows.filter((r) => r.mergeable !== "conflict" && !ready.includes(r) && myVerdict(r) !== "reject");
+const awaiting = undecided.filter((r) => !steer(r));
+const onAuthor = undecided.filter((r) => steer(r));
 const truncated = page.cursor !== null;
 
 // Since you last looked: the feed after the cursor remembered in a cookie.
@@ -120,7 +140,9 @@ const rebaseNote = (r: Row) => `This conflicts with ${refName(r.target)}${r.conf
 
     <section aria-labelledby="await-h" class="stack">
       <div class="section-head"><h2 id="await-h">Awaiting a verdict <span class="count">{awaiting.length}</span></h2><a class="small" href={pullsPath()}>All pull requests</a></div>
-      {awaiting.length === 0 ? <p class="empty">No reviews are waiting. Agents open them with <code>git push origin HEAD:refs/for/&lt;branch&gt;</code>.</p> : (
+      {awaiting.length === 0 ? (onAuthor.length > 0
+        ? <p class="muted small">Nothing is waiting on your verdict: the open reviews are waiting on their authors (below).</p>
+        : <p class="empty">No reviews are waiting. Agents open them with <code>git push origin HEAD:refs/for/&lt;branch&gt;</code>.</p>) : (
         <div class="table-wrap cards">
           <table class="data">
             <caption class="sr-only">Open reviews, longest waiting first</caption>
@@ -179,6 +201,28 @@ const rebaseNote = (r: Row) => `This conflicts with ${refName(r.target)}${r.conf
                   </td>
                 </tr>
               ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    )}
+
+    {onAuthor.length > 0 && (
+      <section aria-labelledby="author-h" class="stack">
+        <div class="section-head"><h2 id="author-h">Waiting on the author <span class="count">{onAuthor.length}</span></h2></div>
+        <div class="table-wrap cards">
+          <table class="data">
+            <caption class="sr-only">Open reviews whose author hasn't answered the latest note</caption>
+            <thead><tr><th scope="col">Review</th><th scope="col">Agent</th><th scope="col">Waiting for an answer to</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
+            <tbody>
+              {onAuthor.map((r) => { const s = steer(r)!; return (
+                <tr>
+                  <th scope="row"><a href={reviewPath(r.repo, r.id)}>{r.title}</a><div class="small muted"><a href={repoPath(r.repo)}>{r.repo}</a> into <span class="ref">{refName(r.target)}</span></div></th>
+                  <td><Who name={r.author} kind={r.authorKind} /></td>
+                  <td class="small"><span class="row tight"><Who name={s.by} kind={s.kind} /> <span class="muted">· <Time at={s.at} /></span></span></td>
+                  <td class="actions"><a class="btn" href={`${reviewPath(r.repo, r.id)}#conversation`}>Read<span class="sr-only"> {r.title}</span></a></td>
+                </tr>
+              ); })}
             </tbody>
           </table>
         </div>

@@ -73,7 +73,7 @@ await api("POST", `/api/repos/atlas/reviews/${t.ttl.id}/verdicts`, { verdict: "r
 await clock(D + 5 * H);
 await api("POST", `/api/repos/atlas/reviews/${t.readme.id}/verdicts`, { verdict: "approve", body: "Clear." }, human.token);
 await clock(D + 4 * H + 50);
-await api("POST", `/api/repos/atlas/reviews/${t.readme.id}/merge`, {}, human.token);
+const merged = await api("POST", `/api/repos/atlas/reviews/${t.readme.id}/merge`, {}, human.token);
 const L = join(WORK, "ledger"); git(WORK, "clone", "-q", url("ledger", builder), L); git(L, "checkout", "-q", "-b", "agents/builder-7/init");
 commit(L, builder, "Start the ledger schema", { "schema.sql": "create table entries (id integer primary key, amount integer not null);\n" }, ago(D + 4 * H));
 await clock(D + 3 * H);
@@ -179,5 +179,5 @@ await clock(null);
 // Compute mergeability for every open review so lists show it.
 for (const r of (await api("GET", "/api/repos/atlas/reviews?state=open,approved,rejected")).reviews ?? []) await api("GET", `/api/repos/atlas/reviews/${r.id}`);
 const all = await api("GET", "/api/repos/atlas/reviews"); const byTopic = Object.fromEntries((all.reviews ?? all).map(r => [r.topic, r.id]));
-writeFileSync(join(WORK, "seed.json"), JSON.stringify({ human: human.name, token: human.token, reviews: byTopic, issues: { diacritics: i1.number, ttl: i2.number, docs: i3.number, health: i4.number, w3w: i5.number }, pulls: { diacritics: pr.number } }, null, 2));
+writeFileSync(join(WORK, "seed.json"), JSON.stringify({ human: human.name, token: human.token, reviews: byTopic, issues: { diacritics: i1.number, ttl: i2.number, docs: i3.number, health: i4.number, w3w: i5.number }, pulls: { diacritics: pr.number }, merged: { oid: merged.mergedOid, method: merged.method } }, null, 2));
 console.log("SEEDED", human.name, human.token);
