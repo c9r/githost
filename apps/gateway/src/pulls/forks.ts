@@ -32,7 +32,7 @@ export interface ForkPush {
 /**
  * Pull requests one fork branch keeps in step (the push event lists at most these). Re-syncing
  * costs the fork's state (1) once, then 3 per pull request (base, engine, base): 3 keep one
- * consumer invocation at 13 subrequests even when the push also moved the default branch.
+ * consumer invocation at 14 subrequests even when the push also moved the default branch.
  */
 export const FORK_PULLS_FOLLOWED = 3;
 

@@ -10,7 +10,7 @@
 //   repositories get a cross-referenced event (1 each, at most MAX_FOREIGN_REFS);
 // - a push naming the fork branch's pull requests (`outgoing_pulls`): each is re-synced
 //   (pulls/forks.ts: the fork's state 1, then 3 each, at most FORK_PULLS_FOLLOWED).
-// A push can be both (a fork's default branch): 3 + 1 + 3 × 3 = 13.
+// A push can be both (a fork's default branch): 4 + 1 + 3 × 3 = 14.
 // - `repository deleted` naming fork links: each other side is told (1 each, at most 10).
 import { parseRepo } from "../accounts/names";
 import { engineFetch } from "../budget";
