@@ -97,9 +97,9 @@ export const CEILINGS = {
   "POST {v3}/milestones": 4, "POST {v3}/pulls": 12, "POST {v3}/pulls/{n}/comments/{n}/replies": 5,
   "POST {v3}/pulls/{n}/requested_reviewers": 7, "POST {v3}/pulls/{n}/reviews": 8,
   "PUT {repo}/branches/{branch}/protection": 3, "PUT {repo}/issues/{n}/lock": 4, "PUT {repo}/protected": 2,
-  "PUT {repo}/pulls/{n}/merge": 11, "PUT {repo}/pulls/{n}/reviews/{n}/dismissals": 6,
+  "PUT {repo}/pulls/{n}/merge": 10, "PUT {repo}/pulls/{n}/reviews/{n}/dismissals": 6,
   "PUT {repo}/pulls/{n}/threads/{n}/resolution": 6, "PUT {v3}/branches/{branch}/protection": 4,
-  "PUT {v3}/issues/{n}/lock": 4, "PUT {v3}/pulls/{n}/merge": 9, "PUT {v3}/pulls/{n}/threads/{n}/resolution": 6,
+  "PUT {v3}/issues/{n}/lock": 4, "PUT {v3}/pulls/{n}/merge": 8, "PUT {v3}/pulls/{n}/threads/{n}/resolution": 6,
   // Measured once each (their cost doesn't depend on size):
   "DELETE {v3}/issues/{n}/labels": 4, "DELETE {v3}/issues/{n}/lock": 4,
   "DELETE {v3}/issues/comments/{n}/reactions/{id}": 4, "DELETE {v3}/labels/{name}": 4,
@@ -124,7 +124,7 @@ export const QUEUE_CEILINGS = {
   "repository.deleted": 10,
   // One due pull per message: job 1 + authorizeAs 3 + mergePullNow ≤ 8 + autoMergeMissed ≤ 1 (collab-engine);
   // test:api measures 9. #51 lowers mergePullNow to ≤ 6 and this to 10.
-  "collab.auto_merge": 13,
+  "collab.auto_merge": 10,
   // A public repository's issue naming others: one Repo DO call per target, at most MAX_FOREIGN_REFS (3).
   "collab.cross_reference_out": 3,
 };
