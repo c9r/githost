@@ -50,14 +50,32 @@ pub fn handle(cfg: &Cfg, action: &str, body: &[u8]) -> Out {
         if !valid_repo(repo) {
             return Ok(Out::Json(400, json!({"error": "invalid repo"})));
         }
-        // Markdown text → sanitized HTML (release notes): no repository read, so no packs.
-        if action == "markdown" {
-            return Ok(Out::Json(200, markdown_docs(&o)));
-        }
         let packs: Vec<String> = match o.get("packs") {
             None | Some(Value::Null) => vec![],
             Some(v) => serde_json::from_value(v.clone())?,
         };
+        // Markdown text → sanitized HTML (release notes). The repository is read only to resolve
+        // `shas` (commit id prefixes the caller found in the text, for autolinks).
+        if action == "markdown" {
+            let mut out = markdown_docs(&o);
+            let shas: Vec<&str> = o.get("shas").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).take(MAX_SHAS).collect();
+            if !shas.is_empty() {
+                ensure_packs(cfg, repo, &packs)?;
+                let g = api::open(cfg, repo)?;
+                let mut m = serde_json::Map::new();
+                for s in shas {
+                    let full = (s.len() >= 7 && s.len() <= 40 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+                        .then(|| g.rev_parse_single(s).ok())
+                        .flatten()
+                        .and_then(|id| id.object().ok())
+                        .filter(|obj| obj.kind == gix::object::Kind::Commit)
+                        .map(|obj| Value::String(obj.id.to_string()));
+                    m.insert(s.to_string(), full.unwrap_or(Value::Null));
+                }
+                out["commits"] = Value::Object(m);
+            }
+            return Ok(Out::Json(200, out));
+        }
         ensure_packs(cfg, repo, &packs)?;
         let g = api::open(cfg, repo)?;
         let o = &o;
@@ -895,6 +913,8 @@ mod tests {
 
 /// Most documents one `markdown` call renders, and the most bytes of each (longer ones are cut).
 const MAX_DOCS: usize = 100;
+/// Most commit id prefixes one `markdown` call resolves.
+const MAX_SHAS: usize = 100;
 const MAX_DOC: usize = 128 * 1024;
 
 /// `{docs: [markdown]}` → `{html: [html]}`: each rendered as a README is (CommonMark plus GitHub's
