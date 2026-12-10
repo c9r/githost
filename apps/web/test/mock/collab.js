@@ -27,6 +27,20 @@ export function collab({ now, oid, reviews, files, json, req, rest, q, empty }) 
     waiting_on: r.state === "merged" ? { kind: "nobody", logins: [] } : r.state === "approved" ? { kind: "merger", logins: ["ada"] } : r.mergeable === "conflict" ? { kind: "author", logins: [r.author] } : { kind: "reviewers", logins: [] },
   });
   const list = (items) => json(items);
+  // The pages' bundles (ours: …/issues/:n/page, …/issues/:n/lists, …/pulls/:n/page): each part as
+  // its own GET here answers it, {key: {status, body, link}}.
+  const bundle = async (parts) => {
+    const out = {};
+    for (const [key, path] of parts) {
+      const r = collab({ now, oid, reviews, files, json, req: { method: "GET" }, rest: path, q: new URLSearchParams(), empty });
+      out[key] = { status: r ? r.status : 404, body: r ? await r.json() : { message: "Not Found" }, link: r?.headers.get("link") ?? null };
+    }
+    return json(out);
+  };
+  const b = /^\/(issues|pulls)\/(\d+)\/(page|lists)$/.exec(rest);
+  if (b && b[1] === "issues" && b[3] === "page") return bundle([["issue", `/issues/${b[2]}`], ["comments", `/issues/${b[2]}/comments`], ["events", `/issues/${b[2]}/events`]]);
+  if (b && b[1] === "issues" && b[3] === "lists") return bundle([["labels", "/labels"], ["milestones", "/milestones"], ["assignees", "/assignees"]]);
+  if (b && b[1] === "pulls" && b[3] === "page") return bundle([["pull", `/pulls/${b[2]}`], ["reviews", `/pulls/${b[2]}/reviews`], ["review_comments", `/pulls/${b[2]}/comments`]]);
   let m;
   if (rest === "/labels") return list(labels);
   if (rest === "/milestones") return list(milestones);
