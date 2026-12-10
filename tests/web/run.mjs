@@ -357,6 +357,54 @@ try {
     expect(after.html.includes("Cancelling") && after.html.includes('data-focus-on-load'), "no outcome shown after cancel");
   });
 
+  await check("Actions: a fork's run waits for approval; the PR and the run page offer Approve to writers only, and it's axe-clean", async () => {
+    // critic reads atlas: her fork and her pull request from it are an outside contribution.
+    const fork = `critic/atlas-fork`;
+    await api("POST", `${V3}/forks`, { auth: `Bearer ${critic.token}`, body: { name: "atlas-fork" } });
+    const fremote = `${BASE.replace("://", `://critic:${encodeURIComponent(critic.token)}@`)}/${fork}.git`;
+    const fw = join(tmp, "web-fork");
+    await git(tmp, "clone", "-q", fremote, fw);
+    await git(fw, "switch", "-q", "-c", "outside");
+    writeFileSync(join(fw, "OUTSIDE.md"), "from a fork\n");
+    await git(fw, "add", ".");
+    await git(fw, "commit", "-qm", "An outside change");
+    await git(fw, "push", "-q", fremote, "outside");
+    const head = await git(fw, "rev-parse", "HEAD");
+    const before = runner.dispatches.length;
+    const pr = await api("POST", `${V3}/pulls`, { auth: `Bearer ${critic.token}`, body: { title: "An outside change", head: "critic:outside", base: "main", head_repo: fork } });
+    let d;
+    for (const t0 = Date.now(); Date.now() - t0 < 30_000 && !d; await new Promise((r) => setTimeout(r, 250)))
+      d = runner.dispatches.slice(before).find((x) => x.event === "pull_request" && x.sha === head);
+    expect(d, "the fork's pull request reached the runner");
+    const held = await internal("POST", "/internal/ci/runs", {
+      dispatchId: d.dispatchId, repo: d.repo, workflowPath: ".github/workflows/ci.yml", workflowName: "CI", sha: head, ref: d.ref, event: d.event, actor: d.actor,
+      jobs: [{ key: "build", name: "build", needs: [] }],
+    });
+    expect(held.cancelled && held.approval === "required", `held: ${JSON.stringify(held)}`);
+    const prPath = `/acceptance/atlas/pull/${pr.number}`;
+    const runPage = `/acceptance/atlas/actions/runs/${held.runId}`;
+    for (const path of [prPath, runPage]) {
+      const r = await b.get(path);
+      expect(r.status === 200 && r.html.includes("Approve and run"), `${path}: no Approve for a writer (${r.status})`);
+      if (path === runPage) expect(r.html.includes("This run waits for approval."), "no explanation on the run page");
+      else expect(r.html.includes("Approval required"), "no approval check on the PR");
+      const v = await audit(path, r.html);
+      expect(v.length === 0, v.join("\n    "));
+    }
+    const c = browser();
+    await c.post("/signin", { name: "critic", token: critic.token });
+    for (const path of [prPath, runPage]) expect(!(await c.get(path)).html.includes("Approve and run"), `${path}: Approve offered to a reader`);
+    const refused = await c.post(runPage, { action: "approve" });
+    expect(new URL(refused.location, BASE).searchParams.get("failed")?.includes("aren't allowed"), `reader approved: ${refused.location}`);
+    // The PR's button posts to the run page, which approves and comes back to the run.
+    const n = runner.dispatches.length;
+    const ok = await b.post(runPage, { action: "approve" });
+    expect(new URL(ok.location, BASE).searchParams.get("done")?.includes("Approved"), `approve: ${ok.location}`);
+    expect(runner.dispatches.length === n + 1 && runner.dispatches.at(-1).rerun?.runId === held.runId, "approval sent no dispatch");
+    const after = await b.get(ok.location);
+    expect(after.html.includes("Approved by") && !after.html.includes("Approve and run"), "the run page doesn't show the approval");
+  });
+
   await check("Actions: a run no runner has taken yet says so, and is axe-clean", async () => {
     runner.down = true;
     try {

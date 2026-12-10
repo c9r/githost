@@ -299,6 +299,9 @@ export interface CiRun {
   run_started_at: string;
   check_suite_id: number;
   cancel_requested: boolean;
+  /** Ours: who approved this run from a fork (it waited: conclusion action_required), and when. */
+  approved_by?: { login: string } | null;
+  approved_at?: string | null;
   /** Ours: no runner has taken this run yet; githost keeps trying. */
   waiting_for_runner?: { tries: number; next_try_at: string | null; last_error: string | null } | null;
 }
@@ -492,6 +495,8 @@ export function api(session?: string | null, budget?: Budget) {
       rerun: (r: string, id: string | number) => call<unknown>("POST", `${v3(r)}/actions/runs/${seg(String(id))}/rerun`, undefined, {}),
       rerunFailed: (r: string, id: string | number) => call<unknown>("POST", `${v3(r)}/actions/runs/${seg(String(id))}/rerun-failed-jobs`, undefined, {}),
       cancel: (r: string, id: string | number) => call<unknown>("POST", `${v3(r)}/actions/runs/${seg(String(id))}/cancel`, undefined, {}),
+      /** A run from a fork that waits for approval runs (writers). */
+      approve: (r: string, id: string | number) => call<unknown>("POST", `${v3(r)}/actions/runs/${seg(String(id))}/approve`, undefined, {}),
       /** Check runs on a commit (jobs and agents' own), latest per name. */
       checkRuns: (r: string, ref: string) => call<{ total_count: number; check_runs: CheckRun[] }>("GET", `${v3(r)}/commits/${seg(ref)}/check-runs`, { per_page: 100 }),
       /** Rolled-up checks of up to 100 commits, by sha (commits without checks left out). */
