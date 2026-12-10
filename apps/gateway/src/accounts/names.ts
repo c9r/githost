@@ -7,7 +7,16 @@ const ACCEPTANCE_LOGIN = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$/;
 
 /** Top-level paths of the UI and the API: no account may take them. */
 export const RESERVED = new Set(
-  "api acceptance-admin settings notifications orgs login logout signin signout new explore search admin internal healthz assets _astro r repos agents activity reviews"
+  [
+    // Ours: the API, the UI's top-level pages (apps/web/src/pages) and static files.
+    "api acceptance-admin settings notifications orgs login logout signin signout new explore search admin internal healthz",
+    "assets _astro r repos agents activity reviews pulls issues seen 404 500 favicon.svg favicon.ico robots.txt",
+    // GitHub's top-level paths an owner page could be confused with, kept free as the UI grows.
+    "user users organizations dashboard about features marketplace sponsors topics trending collections",
+    "codespaces copilot join sessions session password_reset site security contact pricing enterprise apps",
+    "account stars watching gist gists raw releases",
+  ]
+    .join(" ")
     .split(" "),
 );
 
