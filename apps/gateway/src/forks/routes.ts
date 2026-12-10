@@ -54,10 +54,16 @@ async function createFork(c: V3Ctx): Promise<Response> {
     snap.packs.map((p) => p.key),
   );
   const actor = { repo: name, name: c.principal.name, kind: c.principal.kind };
-  if (!(await fork.initFork(actor, { parent: c.repo, network: snap.network, refs: snap.refs, packs: snap.packs })))
+  // On failure, let go of the borrowed packs again, or the ledger would keep them forever.
+  const undo = () => repoStub(c.env, ledgerName(snap.network)).releasePacks(name, snap.packs.map((p) => p.key));
+  if (!(await fork.initFork(actor, { parent: c.repo, network: snap.network, refs: snap.refs, packs: snap.packs }))) {
+    await undo();
     return ghError(409, "a repository by that name is being created; pick another name");
-  if (!(await reg.createRepo(name, c.principal.admin ? [] : [c.principal.name], [])))
+  }
+  if (!(await reg.createRepo(name, c.principal.admin ? [] : [c.principal.name], []))) {
+    await undo();
     return ghError(409, "the name was taken meanwhile; pick another name");
+  }
   const parent = repoOut(c.env, c.url, c.params.owner, c.repo);
   const body = repoOut(c.env, c.url, c.params.owner, name, {
     fork: true,
@@ -133,7 +139,20 @@ async function mergeUpstream(c: V3Ctx): Promise<Response> {
   return json({ message: `Successfully fetched and fast-forwarded from upstream ${parent}:${branch}`, merge_type: "fast-forward", ...out });
 }
 
+/**
+ * Ours, administrators only: `GET /repos/{o}/{r}/forks/network` → this repository's place in its
+ * network: parent, network id, live packs, packs awaiting collection, and the ledger's holders
+ * of its live packs. For operators and tests. 4 subrequests.
+ */
+async function network(c: V3Ctx): Promise<Response> {
+  if (!c.principal.admin) return ghError(404, "Not Found");
+  const n = await c.stub.networkInfo();
+  const holders = n.network ? await repoStub(c.env, ledgerName(n.network)).packHolders([...n.packs, ...n.garbage]) : {};
+  return json({ ...n, holders });
+}
+
 export const routes: Route[] = [
+  { method: "GET", pattern: "/repos/:owner/:repo/forks/network", action: "metadata:read", handler: network },
   { method: "POST", pattern: "/repos/:owner/:repo/merge-upstream", action: "contents:write", handler: mergeUpstream },
   { method: "POST", pattern: "/repos/:owner/:repo/forks", action: "contents:read", handler: createFork },
   { method: "GET", pattern: "/repos/:owner/:repo/forks", action: "metadata:read", handler: listForks },

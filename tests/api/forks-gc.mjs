@@ -1,0 +1,159 @@
+#!/usr/bin/env node
+// A parent repacks and collects its old packs while a fork still lists one of them: the
+// network's ledger must keep that pack in R2, and the fork must still clone whole.
+//
+// The collection waits 15 minutes after a repack, so this serves its own host with the demo
+// clock (GITHOST_DEV_CLOCK=1, apps/gateway/src/devclock.ts) and runs the parent's repack with
+// the clock 20 minutes behind; back on the real clock the merged packs are already due.
+// (Behind, not ahead: Durable Object alarms fire at real times, so a clock ahead would push
+// them into the future.) run.mjs runs this as a child on PORT+1.
+//   PORT=8791 node tests/api/forks-gc.mjs [--serve]
+import { execFile, spawn } from "node:child_process";
+import { createWriteStream, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { createInterface } from "node:readline";
+import { fileURLToPath } from "node:url";
+
+const PORT = Number(process.env.PORT || 8791);
+const TOKEN = process.env.ACCEPTANCE_TOKEN || "api-test-token";
+const BASE = `http://127.0.0.1:${PORT}`;
+const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
+const tmp = mkdtempSync(join(process.env.GITHOST_TEST_TMP || tmpdir(), "githost-forks-gc-"));
+let failures = 0;
+
+const expect = (c, msg) => {
+  if (!c) throw new Error(msg);
+};
+const eq = (a, b, what) => expect(JSON.stringify(a) === JSON.stringify(b), `${what}: got ${JSON.stringify(a)}, want ${JSON.stringify(b)}`);
+async function check(name, fn) {
+  const t = Date.now();
+  try {
+    await fn();
+    console.log(`PASS ${name} (${Date.now() - t} ms)`);
+  } catch (e) {
+    failures++;
+    console.log(`FAIL ${name}: ${e.message}`);
+  }
+}
+const sh = (cmd, args, cwd) =>
+  new Promise((resolve) =>
+    execFile(cmd, args, { cwd, env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_AUTHOR_NAME: "T", GIT_AUTHOR_EMAIL: "t@x", GIT_COMMITTER_NAME: "T", GIT_COMMITTER_EMAIL: "t@x" } }, (err, stdout, stderr) =>
+      resolve({ code: err ? (err.code ?? 1) : 0, stdout, stderr }),
+    ),
+  );
+async function git(cwd, ...args) {
+  const r = await sh("git", args, cwd);
+  if (r.code) throw new Error(`git ${args.join(" ")}: ${r.stderr}`);
+  return r.stdout.trim();
+}
+async function ok(method, path, { auth = `Bearer ${TOKEN}`, body } = {}) {
+  const res = await fetch(BASE + path, {
+    method,
+    headers: { authorization: auth, ...(body !== undefined ? { "content-type": "application/json" } : {}) },
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  });
+  const text = await res.text();
+  if (res.status >= 300) throw new Error(`${method} ${path} → ${res.status} ${text}`);
+  return text ? JSON.parse(text) : null;
+}
+const remote = (repo, a) => `http://${a.name}:${encodeURIComponent(a.token)}@127.0.0.1:${PORT}/${repo}.git`;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function until(what, fn, ms = 30_000) {
+  const end = Date.now() + ms;
+  for (;;) {
+    const v = await fn();
+    if (v) return v;
+    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+    await sleep(200);
+  }
+}
+
+async function serve() {
+  const log = createWriteStream(join(tmp, "serve.log"));
+  const child = spawn("pnpm", ["acceptance:serve"], {
+    cwd: root,
+    env: { ...process.env, PORT: String(PORT), ACCEPTANCE_TOKEN: TOKEN, GITHOST_DEV_CLOCK: "1" },
+    stdio: ["ignore", "pipe", "pipe"],
+    detached: true,
+  });
+  child.stderr.pipe(log);
+  await new Promise((resolve, reject) => {
+    const t = setTimeout(() => reject(new Error("no ready line")), 600_000);
+    createInterface({ input: child.stdout }).on("line", (l) => {
+      log.write(l + "\n");
+      if (l.includes("ready")) (clearTimeout(t), resolve());
+    });
+    child.on("exit", (c) => reject(new Error(`serve exited ${c}; see ${join(tmp, "serve.log")}`)));
+  });
+  return child;
+}
+
+async function main() {
+  const server = process.argv.includes("--serve") ? await serve() : null;
+  const R = `gc${Date.now().toString(36)}`;
+  const mk = async (name) => ok("POST", "/api/principals", { body: { name: `${name}-${R}`, kind: "agent" } });
+  const alice = await mk("alice");
+  const rita = await mk("rita");
+  const parent = `gcp-${R}`;
+  const fork = `gcf-${R}`;
+  await ok("POST", "/api/repos", { body: { name: parent, writers: [alice.name], readers: [rita.name] } });
+  const net = (r) => ok("GET", `/api/v3/repos/acceptance/${r}/forks/network`);
+  const work = join(tmp, "w");
+  await git(tmp, "init", "-q", "-b", "main", work);
+  const push = async (i) => {
+    writeFileSync(join(work, `f${i}.txt`), `${i}\n`);
+    await git(work, "add", ".");
+    await git(work, "commit", "-qm", `c${i}`);
+    await git(work, "push", "-q", remote(parent, alice), "main");
+  };
+  const fsckClone = async (repo, who, name) => {
+    const d = join(tmp, name);
+    await git(tmp, "clone", "-q", remote(repo, who), d);
+    const r = await sh("git", ["fsck", "--strict", "--no-dangling"], d);
+    expect(r.code === 0, `fsck ${repo}: ${r.stderr}`);
+    return git(d, "rev-parse", "HEAD");
+  };
+
+  try {
+    await check("a parent's repack and collection keep the packs its fork lists", async () => {
+      await push(0);
+      const [shared] = (await net(parent)).packs;
+      await ok("POST", `/api/v3/repos/acceptance/${parent}/forks`, { auth: `Bearer ${rita.token}`, body: { name: fork } });
+      eq((await net(fork)).packs, [shared], "the fork lists the parent's pack");
+      eq((await net(parent)).holders[shared], [fork, parent], "ledger holders");
+
+      // Repack the parent with the clock 20 minutes behind: 9 more packs make 10 > 8.
+      await ok("PUT", "/api/dev/clock", { body: { at: new Date(Date.now() - 20 * 60_000).toISOString() } });
+      for (let i = 1; i <= 9; i++) await push(i);
+      const after = await until("the parent's repack", async () => {
+        const n = await net(parent);
+        return !n.packs.includes(shared) && n.garbage.includes(shared) ? n : null;
+      });
+      const doomed = after.garbage.filter((k) => k !== shared);
+      expect(doomed.length > 0, "the repack merged packs only the parent held");
+      // Back on the real clock, the merged packs are past their grace: collection runs.
+      await ok("PUT", "/api/dev/clock", { body: { at: null } });
+      await until("the parent's collection", async () => (await net(parent)).garbage.length === 0);
+      // The parent let go; the fork still holds the shared pack, and nobody holds the others.
+      const h = (await net(fork)).holders;
+      eq(h[shared], [fork], "shared pack held by the fork alone");
+      const p = await net(parent);
+      for (const k of doomed) expect(!(k in p.holders) || p.holders[k].length === 0, `${k} still held`);
+      // The fork's clone reads the shared pack from R2: it is still there.
+      const head = await fsckClone(fork, rita, "fork");
+      eq(head.length, 40, "fork head");
+      await fsckClone(parent, alice, "parent");
+    });
+  } finally {
+    await ok("PUT", "/api/dev/clock", { body: { at: null } }).catch(() => {});
+    if (server) process.kill(-server.pid, "SIGTERM");
+    rmSync(tmp, { recursive: true, force: true });
+  }
+  console.log(failures ? `${failures} failed` : "all passed");
+  process.exit(failures ? 1 : 0);
+}
+main().catch((e) => {
+  console.error(e);
+  process.exit(2);
+});
