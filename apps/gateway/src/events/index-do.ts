@@ -33,6 +33,8 @@ export interface RepoSummaryRow {
   updatedAt: number | null;
   lastPush: { agent: string; ref: string; at: number } | null;
   openReviews: number;
+  /** The repository's description (PATCH /repos/:o/:r); the index doesn't keep it. */
+  description?: string | null;
 }
 
 export type RepoListItem = Omit<RepoSummaryRow, "head" | "lastPush"> & {
