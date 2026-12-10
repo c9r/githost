@@ -3,7 +3,8 @@
 // never rendered, so nothing in the shell leads to a dead end. A stream that ships a page flips
 // its entry to enabled (or makes it conditional) here, in the same landing. docs/UI.md, "Adding a
 // repository tab".
-import type { Me, Role } from "./api";
+import type { Me, RepoPermissions, Role } from "./api";
+import { viewerCan } from "./can";
 import {
   activityPath,
   agentsPath,
@@ -70,6 +71,7 @@ export function avatarMenu(me: Me): MenuLink[] {
 export interface RepoTabContext {
   name: string;
   role: Role | string | null;
+  permissions?: RepoPermissions | null;
   openPulls?: number | null;
   openIssues?: number | null;
 }
@@ -95,7 +97,7 @@ export const REPO_TABS: readonly RepoTab[] = [
   { key: "issues", label: "Issues", icon: "issue-opened", href: repoIssuesPath, count: (c) => c.openIssues, enabled: false },
   { key: "pulls", label: "Pull requests", icon: "git-pull-request", href: repoPullsPath, count: (c) => c.openPulls, enabled: true },
   { key: "actions", label: "Actions", icon: "play", href: repoActionsPath, enabled: false },
-  { key: "settings", label: "Settings", icon: "gear", href: repoSettingsPath, enabled: (c) => c.role === "admin" },
+  { key: "settings", label: "Settings", icon: "gear", href: repoSettingsPath, enabled: (c) => viewerCan(c, "settings:write") },
 ];
 
 export function repoTabs(ctx: RepoTabContext): (RepoTab & { url: string; n: number | null })[] {

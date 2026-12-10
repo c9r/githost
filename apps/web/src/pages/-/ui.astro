@@ -56,7 +56,13 @@ const events: GitEvent[] = [
   { ...base, id: 3, at: now - 2 * H, agent: "rhea", kind: "human", type: "review.verdict", review: 4, verdict: "approve", body: "Thanks: the fixture with ocean coordinates covers it." },
   { ...base, id: 4, at: now - 2 * H, agent: "rhea", kind: "human", type: "review.merged", review: 4, mergedOid: oid("3c4d"), method: "merge", target: "refs/heads/main" },
 ];
-const states = ["open", "approved", "rejected", "merged", "closed", "draft", "clean", "fast-forward", "conflict", "unknown", "pending", "success", "failure"];
+const states = ["clean", "fast-forward", "conflict", "unknown"];
+const stateMatrix: ["pull" | "issue" | "review" | "run", string[]][] = [
+  ["pull", ["open", "draft", "closed", "merged"]],
+  ["issue", ["open", "reopened", "completed", "not_planned"]],
+  ["review", ["approved", "changes_requested", "rejected", "commented", "dismissed", "pending"]],
+  ["run", ["queued", "in_progress", "success", "failure", "cancelled", "skipped"]],
+];
 const swatches: { group: string; names: string[] }[] = [
   { group: "Surfaces", names: ["bg-canvas", "bg-subtle", "bg-inset", "bg-overlay", "bg-header", "bg-hover", "bg-selected", "bg-neutral"] },
   { group: "Text and borders", names: ["fg-default", "fg-muted", "border-default", "border-muted", "border-control", "border-current", "focus-color"] },
@@ -141,8 +147,13 @@ const iconNames = Object.keys(ICONS) as IconName[];
       <p class="muted">Label: a fact (neutral unless it carries a status). StateLabel: a state, always icon + word.</p>
       <div class="row">{(["default", "accent", "success", "danger", "done", "attention"] as const).map((v) => <Label variant={v}>{v}</Label>)}</div>
       <div class="row">{(["default", "accent", "success", "danger", "done", "attention"] as const).map((v) => <Label variant={v} size="sm">{v} sm</Label>)}</div>
+      <h3>StateLabel by kind</h3>
+      <ul class="box box-rows state-matrix">
+        {stateMatrix.map(([k, ss]) => <li class="box-row"><code class="state-kind">kind="{k}"</code><span class="box-row-main row">{ss.map((s) => <StateLabel kind={k} state={s} />)}</span></li>)}
+      </ul>
+      <div class="row">{stateMatrix.flatMap(([k, ss]) => ss.map((s) => <StateLabel kind={k} state={s} size="sm" />))}</div>
+      <h3>Merge state</h3>
       <div class="row">{states.map((s) => <StateLabel state={s} />)}</div>
-      <div class="row">{states.map((s) => <StateLabel state={s} size="sm" />)}</div>
     </section>
 
     <section id="counters" aria-labelledby="counters-h" class="stack">
@@ -284,4 +295,6 @@ const iconNames = Object.keys(ICONS) as IconName[];
   .h1-like { font-size: var(--text-xl); font-weight: var(--fw-semibold); line-height: var(--lh-tight); }
   .menus-demo { align-items: flex-start; min-height: 15rem; gap: var(--space-8) 12rem; }
   .repo-demo { overflow: hidden; }
+  .state-matrix .box-row { flex-wrap: wrap; }
+  .state-kind { flex: 0 0 9rem; color: var(--fg-muted); }
 </style>

@@ -9,11 +9,12 @@ import Who from "../../../components/Who.astro";
 import Layout from "../../../layouts/Layout.astro";
 import { cloneUrl, refName } from "../../../lib/format";
 import { load } from "../../../lib/page";
+import { viewerCan } from "../../../lib/can";
 
 const name = Astro.params.repo!;
 const repo = await load(Astro, () => Astro.locals.api.repo(name));
 if (repo instanceof Response) return repo;
-if (repo.role !== "admin") return Astro.rewrite("/404");
+if (!viewerCan(repo, "settings:write")) return Astro.rewrite("/404");
 const url = cloneUrl(repo.url, Astro.url.origin);
 const order: Record<string, number> = { admin: 0, maintain: 1, writer: 2, write: 2, triage: 3, reader: 4, read: 4 };
 const grants = [...repo.grants].sort((a, b) => (order[a.role] ?? 9) - (order[b.role] ?? 9) || a.name.localeCompare(b.name));

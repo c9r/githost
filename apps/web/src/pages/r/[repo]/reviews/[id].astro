@@ -1,4 +1,5 @@
 ---
+import { viewerCan } from "../../../../lib/can";
 import Badge from "../../../../components/Badge.astro";
 import CommitTable from "../../../../components/CommitTable.astro";
 import Diff from "../../../../components/Diff.astro";
@@ -84,7 +85,7 @@ const current = r.verdicts.filter((v) => v.revision === r.revision);
 const latestBy = new Map(current.map((v) => [v.by, v]));
 const iApproved = me ? latestBy.get(me.name)?.verdict === "approve" : false;
 const isAuthor = me?.name === r.author;
-const privileged = !!me && (me.admin || me.kind === "admin" || repo.role === "admin" || repo.role === "writer");
+const privileged = !!me && (me.admin || me.kind === "admin" || viewerCan(repo, "pulls:review"));
 const canDecide = privileged && !isAuthor && r.state !== "merged";
 const canMerge = canDecide && r.state === "approved" && iApproved && r.mergeable !== "conflict";
 const whyNoMerge =
