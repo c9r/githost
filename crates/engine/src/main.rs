@@ -25,6 +25,7 @@ mod search_query;
 mod search_bench;
 mod store;
 mod tags;
+mod forks;
 
 use gix::ObjectId;
 use gix::objs::{Exists, Find, FindExt, Kind};
@@ -187,6 +188,10 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
             let tags = header(&req, "x-githost-tags").unwrap_or("").to_owned();
             upload_pack(cfg, &repo, &body, v2, &tags, req);
         }
+        "adopt" => match forks::adopt(cfg, &repo, &body) {
+            Ok(v) => respond_json(req, 200, &v),
+            Err(e) => respond_json(req, 500, &serde_json::json!({"error": e.to_string()})),
+        },
         "repack" => match repack(cfg, &repo, &body) {
             Ok(v) => respond_json(req, 200, &v),
             Err(e) => respond_json(req, 500, &serde_json::json!({"error": e.to_string()})),
@@ -409,7 +414,7 @@ fn ensure_packs(cfg: &Cfg, repo: &str, keys: &[String]) -> Res<()> {
     }
     let _g = cfg.fill.lock().unwrap_or_else(|e| e.into_inner());
     for k in keys {
-        if !marker(cfg, repo, k).exists() {
+        if !marker(cfg, repo, k).exists() && !forks::link_from_owner(cfg, repo, k)? {
             let o = fetch_and_index(cfg, repo, k)?;
             record(cfg, repo, k, &o)?;
         }

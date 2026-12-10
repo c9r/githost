@@ -453,7 +453,9 @@ async function main() {
     failures++;
     console.log(`FAIL collab setup: ${e.message}`);
   });
-  await (await import("./releases.mjs")).run({ check, expect, eq, ok, call, git, sh, tmp, mk, bearer, basic, remote, BASE, R });
+  const helpers = { check, expect, eq, ok, call, git, sh, tmp, mk, bearer, basic, remote, BASE, R };
+  await (await import("./releases.mjs")).run(helpers);
+  await (await import("./forks.mjs")).run(helpers);
 
   if (server) process.kill(-server.pid, "SIGTERM");
   rmSync(tmp, { recursive: true, force: true });
