@@ -3,6 +3,7 @@
 // Called from run.mjs with its helpers.
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { receiver } from "./hookserver.mjs";
 
 export async function run(t) {
   const { check, expect, eq, ok, call, git, sh, tmp, mk, bearer, remote, R } = t;
@@ -36,6 +37,10 @@ export async function run(t) {
     expect(r.code === 0, `fsck: ${r.stderr}`);
   };
 
+  // The parent's webhook hears of forks (GitHub's `fork` event, payload `forkee`).
+  const hooks = await receiver("fk-secret");
+  await ok("POST", `${V(repo)}/hooks`, { body: { name: "web", events: ["fork"], config: { url: hooks.url, content_type: "json", secret: "fk-secret" } } });
+
   await check("forks: a reader forks; outsiders can't; names must be free", async () => {
     eq((await call("POST", `${V(repo)}/forks`, { auth: bearer(olga), body: {} })).status, 404, "outsider");
     const r = await call("POST", `${V(repo)}/forks`, { auth: bearer(rita), body: { name: forkName } });
@@ -43,6 +48,8 @@ export async function run(t) {
     eq([r.json.full_name, r.json.fork, r.json.parent.full_name, r.json.default_branch], [fork, true, `acceptance/${repo}`, "main"], "fork");
     // No engine call and no R2 call: nothing is copied.
     expect(cost(r) <= 10, `fork cost ${cost(r)}`);
+    const d = await hooks.next((g) => g.event === "fork", "fork delivery");
+    eq([d.signature, d.payload.forkee.full_name, d.payload.forkee.fork, d.payload.forkee.default_branch, d.payload.repository.full_name, d.payload.sender.login], [hooks.sign(d.body), fork, true, "main", `acceptance/${repo}`, rita.name], "fork delivery");
     eq((await call("POST", `${V(repo)}/forks`, { auth: bearer(rita), body: { name: forkName } })).json.errors?.[0]?.code, "already_exists", "taken");
     const list = await ok("GET", `${V(repo)}/forks`, { auth: bearer(alice) });
     eq(list.map((f) => [f.name, f.forked_by]), [[forkName, rita.name]], "forks list");
@@ -124,4 +131,5 @@ export async function run(t) {
     await git(tmp, "clone", "-q", remote(repo, alice), p);
     await fsck(p);
   });
+  await hooks.close();
 }
