@@ -187,6 +187,21 @@ async function main() {
       expect(pk !== fk.key, "distinct holders");
       const head = await fsckClone(forkFull, rita, "fork-of-deleted");
       eq(head.length, 40, "fork head");
+      // merge-upstream has no parent now, and an unrelated repository made later under the
+      // parent's name (readable by the forker) isn't one either (code-releases' parent-id guard).
+      const upstream = async () =>
+        (
+          await fetch(`${BASE}/api/v3/repos/${forkFull}/merge-upstream`, {
+            method: "POST",
+            headers: { authorization: `Bearer ${rita.token}`, "content-type": "application/json" },
+            body: JSON.stringify({ branch: "main" }),
+          })
+        ).status;
+      eq(await upstream(), 404, "merge-upstream with the parent deleted");
+      await ok("POST", "/api/repos", { auth: `Bearer ${dora.token}`, body: { owner: dora.name, name: "proj" } });
+      await ok("PUT", `/api/repos/${encodeURIComponent(full)}/grants/${rita.name}`, { auth: `Bearer ${dora.token}`, body: { role: "read" } });
+      await git(pw, "push", "-q", dremote, "main");
+      eq(await upstream(), 404, "merge-upstream from an unrelated repository of the parent's name");
     });
   } finally {
     await ok("PUT", "/api/dev/clock", { body: { at: null } }).catch(() => {});
