@@ -16,6 +16,7 @@ import { ANONYMOUS, type Authenticated, type Authorized, authenticate, authorize
 import type { Route as CodeRoute } from "../v3mount";
 import { routes as releasesRoutes } from "../releases/routes";
 import { routes as forksRoutes } from "../forks/routes";
+import { codeRoutes as codeReadRoutes } from "../code/v3";
 import type { Decision, RepoPolicy, Subject } from "../auth/can";
 import { credential } from "../auth/credentials";
 import { routes as collabRoutes } from "../issues/v3";
@@ -164,6 +165,8 @@ export const ROUTES: Route[] = [
   ...collabRoutes,
   // Branch protection rules (pulls/protection.ts).
   ...protectionRoutes,
+  // Code reads: contents, git trees and blobs, commits, compare, archives, blame (code/v3.ts).
+  ...codeRoutes(codeReadRoutes),
 ];
 
 /** Match `path` (after /api/v3, no trailing slash) to a route; `allowed` lists methods for a 405. */

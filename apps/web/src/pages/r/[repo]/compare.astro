@@ -1,0 +1,84 @@
+---
+// Compare two refs: where they stand (ahead/behind/diverged), the commits head adds (oldest
+// first), and the changes from their merge base. Two API calls: refs for the pickers, compare.
+import CommitTable from "../../../components/CommitTable.astro";
+import Diff from "../../../components/Diff.astro";
+import Flash from "../../../components/Flash.astro";
+import Oid from "../../../components/Oid.astro";
+import Layout from "../../../layouts/Layout.astro";
+import type { Compare } from "../../../lib/api";
+import { ApiError } from "../../../lib/api";
+import { archivePath, commitPath, comparePath, plural, refName } from "../../../lib/format";
+import { load } from "../../../lib/page";
+
+const name = Astro.params.repo!;
+const q = Astro.url.searchParams;
+const refs = await load(Astro, () => Astro.locals.api.refs(name));
+if (refs instanceof Response) return refs;
+const named = refs.filter((r) => r.name.startsWith("refs/heads/") || r.name.startsWith("refs/tags/"));
+const repo = await load(Astro, () => Astro.locals.api.repo(name));
+if (repo instanceof Response) return repo;
+const base = q.get("base") || repo.defaultBranch || "";
+const head = q.get("head") || "";
+let cmp: Compare | null = null;
+let error: string | null = null;
+if (base && head) {
+  try {
+    cmp = await Astro.locals.api.compare(name, { base, head });
+  } catch (e) {
+    if (!(e instanceof ApiError) || e.status >= 500) throw e;
+    error = e.message;
+  }
+}
+const say = cmp && {
+  identical: `${refName(head)} and ${refName(base)} are identical.`,
+  ahead: `${refName(head)} is ${plural(cmp.aheadBy, "commit")} ahead of ${refName(base)}.`,
+  behind: `${refName(head)} is ${plural(cmp.behindBy, "commit")} behind ${refName(base)}: nothing to compare.`,
+  diverged: `${refName(head)} is ${plural(cmp.aheadBy, "commit")} ahead of and ${plural(cmp.behindBy, "commit")} behind ${refName(base)}.`,
+}[cmp.status];
+const picker = (id: string, label: string, value: string) => ({ id, label, value });
+---
+<Layout title={`Compare · ${name}`} repo={{ name, tab: "code", code: "compare" }}>
+  <div class="pagehead"><h1>Compare</h1><span class="sub">what a branch, tag or commit adds to another</span></div>
+  <div class="stack-lg">
+    <form method="get" class="row comparepick" action={comparePath(name)}>
+      {[picker("base", "Base", base), picker("head", "Compare", head)].map((p) => (
+        <span class="row">
+          <label for={p.id}>{p.label}</label>
+          <input id={p.id} name={p.id} list="refs-list" value={p.value} required class="mono" autocomplete="off" />
+        </span>
+      ))}
+      <datalist id="refs-list">{named.map((r) => <option value={refName(r.name)} />)}</datalist>
+      <button class="btn" type="submit">Compare</button>
+    </form>
+    {error && <Flash variant="danger" title="Can't compare.">{error}</Flash>}
+    {!cmp && !error && <p class="empty">Choose a base and a ref to compare: a branch, a tag, or a commit id.</p>}
+    {cmp && (
+      <>
+        <section class="stack" aria-labelledby="sum-h">
+          <h2 id="sum-h" class="sr-only">Summary</h2>
+          <p><strong>{say}</strong></p>
+          <dl class="facts panel panel-pad">
+            <dt>Merge base</dt><dd>{cmp.mergeBase ? <Oid oid={cmp.mergeBase} href={commitPath(name, cmp.mergeBase)} /> : <span class="muted">none: no common history</span>}</dd>
+            <dt>Download</dt><dd class="row"><a href={archivePath(name, head, "tar.gz")}>{refName(head)}.tar.gz</a> <a href={archivePath(name, head, "zip")}>{refName(head)}.zip</a></dd>
+          </dl>
+        </section>
+        {cmp.status !== "identical" && cmp.status !== "behind" && (
+          <section class="stack" aria-labelledby="commits-h">
+            <h2 id="commits-h">Commits <span class="muted small">{cmp.totalCommits > cmp.commits.length ? `the first ${cmp.commits.length} of ${cmp.totalCommits}` : ""}</span></h2>
+            <CommitTable repo={name} commits={cmp.commits} caption={`Commits in ${refName(head)} not in ${refName(base)}, oldest first`} />
+          </section>
+        )}
+        {cmp.files && cmp.files.length > 0 && (
+          <section class="stack" aria-labelledby="files-h">
+            <h2 id="files-h">Changes <span class="muted small">from the merge base{cmp.filesTruncated ? `: the first ${cmp.files.length} of ${cmp.totalFiles} files` : ""}</span></h2>
+            <Diff files={cmp.files} />
+          </section>
+        )}
+      </>
+    )}
+  </div>
+</Layout>
+<style>
+  .comparepick input { width: auto; min-width: 12rem; }
+</style>

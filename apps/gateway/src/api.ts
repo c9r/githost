@@ -1,4 +1,6 @@
 import { engineFetch } from "./budget";
+import { CODE_AREAS, codeApi } from "./code/routes";
+import { codeEngine } from "./code/engine";
 import { importRoutes } from "./imports";
 // The JSON API for people and agents: docs/API.md.
 import { accountStub, type Env, indexStub, json, publicOrigin, registry, repoStub, sha256Hex } from "./env";
@@ -44,7 +46,12 @@ const principalOf = (a: AccountInfo): Principal => ({ name: a.login, kind: kindO
 
 // ---- engine ----
 
+const CODE_READS = new Set(["log", "commits", "tree", "blob", "diff"]);
+
 async function engine(env: Env, repo: string, action: string, packs: string[], payload: Record<string, unknown>): Promise<Response> {
+  // The code stream's reads go through its interface; anything else (merge and collab's review
+  // actions) stays on the per-repo route.
+  if (CODE_READS.has(action)) return codeEngine(env, repo, action, packs, payload);
   return engineFetch(env, `${env.ENGINE_URL}/repos/${repo}/${action}`, {
     method: "POST",
     headers: { "x-githost-secret": env.INTERNAL_SECRET ?? "", "content-type": "application/json" },
@@ -319,74 +326,12 @@ async function repoRoutes(req: Request, env: Env, url: URL, name: string, rest: 
     const before = q.get("before");
     return json(await c.stub.history(intParam(q.get("limit"), 50, 1000), before ? intParam(before, 0, Number.MAX_SAFE_INTEGER) : null));
   }
-  if (a === "commits" && m === "GET") {
-    const s = await state(c);
-    if (b) {
-      if (!HEX40.test(b)) fail(404, "unknown commit");
-      const [commit] = await engineJson<(Commit | null)[]>(env, repo, "commits", s.packs, { oids: [b] });
-      if (!commit) fail(404, "unknown commit");
-      const diff = await engineJson<{ files: unknown[] }>(env, repo, "diff", s.packs, { head: b });
-      return json({ ...(await withPushedBy(c, [commit!]))[0], files: diff.files });
-    }
-    if (!s.head && !q.get("ref")) return json([]);
-    const { oid } = await resolve(c, q.get("ref"));
-    const commits = await engineJson<Commit[]>(env, repo, "log", s.packs, {
-      start: [oid],
-      limit: intParam(q.get("limit"), 50, 500),
-      after: q.get("after"),
-    });
-    return json(await withPushedBy(c, commits));
+  if (CODE_AREAS.has(a)) {
+    const d = c.auth.can("contents:read");
+    if (!d.ok) fail(d.status, d.reason);
   }
-  if (a === "compare" && !b && m === "GET") {
-    const s = await state(c);
-    const base = await resolve(c, q.get("base"));
-    const head = await resolve(c, q.get("head") ?? fail(400, "head is required"));
-    const diff = await engineJson<{ mergeBase: string | null; files: unknown[] }>(env, repo, "diff", s.packs, { base: base.oid, head: head.oid });
-    return json({ base: base.oid, head: head.oid, ...diff });
-  }
-  if (a === "highlight" && !b && m === "GET") {
-    const s = await state(c);
-    const { ref, oid } = await resolve(c, q.get("ref"));
-    const h = await engine(env, repo, "highlight", s.packs, { commit: oid, path: q.get("path") ?? "" });
-    if (h.status === 404) fail(404, "file not found");
-    if (!h.ok) fail(502, "engine error");
-    return json({ ref, path: q.get("path") ?? "", ...((await h.json()) as Record<string, unknown>) });
-  }
-  if ((a === "tree" || a === "blob" || a === "raw") && !b && m === "GET") {
-    const s = await state(c);
-    const { ref, oid } = await resolve(c, q.get("ref"));
-    const path = q.get("path") ?? "";
-    if (a === "tree") {
-      const t = await engineJson<Record<string, unknown>>(env, repo, "tree", s.packs, { commit: oid, path, recursive: q.get("recursive") === "1" });
-      return json({ ref, ...t });
-    }
-    const res = await engine(env, repo, "blob", s.packs, { commit: oid, path });
-    if (res.status === 404) fail(404, "file not found");
-    if (!res.ok) fail(502, "engine error");
-    const oidHdr = res.headers.get("x-githost-oid") ?? "";
-    if (a === "raw")
-      return new Response(res.body, { headers: { "content-type": "application/octet-stream", etag: `"${oidHdr}"` } });
-    const data = new Uint8Array(await res.arrayBuffer());
-    const binary = data.subarray(0, 8000).includes(0);
-    let content: string | null = null;
-    let encoding = "utf-8";
-    if (data.length <= 1 << 20) {
-      if (!binary) {
-        try {
-          content = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(data);
-        } catch {
-          // not UTF-8: fall back to base64
-        }
-      }
-      if (content === null) {
-        encoding = "base64";
-        let s2 = "";
-        for (let i = 0; i < data.length; i += 0x8000) s2 += String.fromCharCode(...data.subarray(i, i + 0x8000));
-        content = btoa(s2);
-      }
-    }
-    return json({ path: path.replace(/^\/+|\/+$/g, ""), oid: oidHdr, size: data.length, binary, content, encoding });
-  }
+  const code = await codeApi(req, { env, repo: c.repo, key: c.key, stub: c.stub, state: () => state(c) }, url, rest);
+  if (code) return code;
   if (a === "events" && !b && m === "GET") return events(env, url, p, c.repo, null);
   if (a === "branches" || a === "rules") {
     const res = await protectionRoutes(m, `/${rest.join("/")}`, collabCtx(req, c, url));

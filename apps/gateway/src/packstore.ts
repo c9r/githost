@@ -15,10 +15,14 @@ export const PART = 64 << 20;
  * for one response) live under `tmp/`, where an R2 lifecycle rule expires any a failed
  * response left behind (docs/DEPLOY.md).
  */
-export const packKey = (key: string) => (/\/fetch-[^/]*$/.test(key) ? `tmp/${key}` : `packs/${key}`);
+export const packKey = (key: string) => (/\/(fetch|archive)-[^/]*$/.test(key) ? `tmp/${key}` : `packs/${key}`);
 
-/** Pack keys are `<repo>/<id>.pack`. */
-export const validPackKey = (key: string) => /^[^/]+\/[A-Za-z0-9-]+\.pack$/.test(key);
+/**
+ * Pack keys are `<repo>/<id>.pack`. Archives the engine builds (src/code/archive.ts) share the
+ * same door: `<repo>/archive-<tree>-<prefix hash>.(tar.gz|zip)`, kept under `tmp/` too.
+ */
+export const validPackKey = (key: string) =>
+  /^[^/]+\/[A-Za-z0-9-]+\.pack$/.test(key) || /^[^/]+\/archive-[0-9a-f]{40}-[0-9a-f]{16}\.(tar\.gz|zip)$/.test(key);
 
 /** Chunk size readPack emits. */
 const SLICE = 1 << 20;
