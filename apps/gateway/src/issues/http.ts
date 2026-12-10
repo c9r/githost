@@ -32,7 +32,7 @@ export interface CollabCtx {
   collaborators(): Promise<{ login: string; kind: Kind }[]>;
   /** `<origin>/api/repos/<repo>` today; `<origin>/api/v3/repos/<owner>/<name>` under v3. */
   apiBase: string;
-  /** `<origin>/r/<repo>`: the repository in the UI. */
+  /** `<origin>/<owner>/<name>`: the repository in the UI (repoHtmlUrl). */
   htmlBase: string;
   origin: string;
 }

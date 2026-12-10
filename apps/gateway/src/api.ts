@@ -14,6 +14,7 @@ import { setTeamGrant } from "./accounts/grants";
 import {
   ACCEPTANCE_ORG,
   parseRepo,
+  repoHtmlUrl,
   repoName,
   type RepoRef,
   repoRef,
@@ -215,7 +216,7 @@ function collabCtx(req: Request, c: Ctx, url: URL): Omit<CollabCtx, "params"> {
         return out;
       })),
     apiBase: `${origin}/api/repos/${encodeURIComponent(c.repo)}`,
-    htmlBase: `${origin}/r/${encodeURIComponent(c.repo)}`,
+    htmlBase: repoHtmlUrl(origin, c.ref),
     origin,
   };
 }
