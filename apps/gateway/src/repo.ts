@@ -982,6 +982,22 @@ export class Repo extends DurableObject<Env> {
     return { review: this.review(out.ok.id)!, created: out.ok.created };
   }
 
+  /**
+   * A push's refs/for refs, all in one transaction (git.ts receivePack): each opens or updates
+   * its review; if one is refused, none is (the error names it). The caller bounds the list
+   * (MAX_REVIEW_REFS).
+   */
+  async proposeMany(
+    a: Actor,
+    ps: { target: string; topic: string; head: string; title: string; description: string | null; reason: "push" | "api" }[],
+  ): Promise<{ id: number; created: boolean }[]> {
+    const out = await this.tx((db, now) =>
+      ps.map((p) => pulls.propose(db, a, { title: p.title, body: p.description, target: p.target, topic: p.topic, head: p.head, reason: p.reason }, now)),
+    );
+    if ("error" in out) throw new Error(out.error);
+    return out.ok;
+  }
+
   listReviews(states: string[] | null, limit: number, before: number | null): ReviewRow[] {
     const q = `SELECT ${pulls.REVIEW_COLS} FROM ${pulls.REVIEW_FROM} WHERE r.id < ? ${states ? "AND r.state IN (SELECT value FROM json_each(?))" : ""} ORDER BY r.id DESC LIMIT ?`;
     const args: (string | number)[] = [before ?? Number.MAX_SAFE_INTEGER];
