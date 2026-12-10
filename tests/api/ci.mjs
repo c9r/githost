@@ -1039,6 +1039,59 @@ export async function ciChecks(t) {
       expect(log.includes("secrets=403"), `and was refused beyond its permissions: ${log.slice(0, 2000)}`);
       expect(log.includes("token=***") && !/ghs_[A-Za-z0-9_-]{20}/.test(log), "the token is masked");
     });
+
+    await check("ci: end to end with the real runner: a pull request from a fork runs its workflow with no secrets and a read-only token; its checks show on the PR", async () => {
+      const A = `/api/v3/repos/acceptance/${E}`;
+      // alice can write here, so her fork's run doesn't wait for approval (that has its own check).
+      const forkName = `${E}-fork`;
+      const fork = `${alice.name}/${forkName}`;
+      const made = await call("POST", `${A}/forks`, { auth: bearer(alice), body: { name: forkName } });
+      eq(made.status, 202, `fork ${made.text}`);
+      const fw = join(tmp, "e2e-fork");
+      await git(tmp, "clone", "-q", remote(fork, alice), fw);
+      await git(fw, "switch", "-q", "-c", "from-fork");
+      const auth = '-H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}"';
+      writeFileSync(
+        join(fw, ".github/workflows/fork.yml"),
+        [
+          "name: Fork PR",
+          "on: [pull_request]",
+          "permissions:",
+          "  contents: write",
+          "  issues: write",
+          "jobs:",
+          "  check:",
+          "    runs-on: ubuntu-latest",
+          "    steps:",
+          "      - run: echo \"secret=[${{ secrets.E2E_TOKEN }}] fork=${{ github.event.pull_request.head.repo.fork }}\"",
+          "      - run: |",
+          `          curl -sf ${auth} "$GITHUB_API_URL/repos/\${{ github.repository }}" | grep -q '"full_name"' && echo read-ok`,
+          `          echo "issue=$(curl -s -o /dev/null -w '%{http_code}' -X POST ${auth} -d '{\"title\":\"from a fork\"}' "$GITHUB_API_URL/repos/\${{ github.repository }}/issues")"`,
+          "",
+        ].join("\n"),
+      );
+      await git(fw, "add", ".");
+      await git(fw, "commit", "-qm", "a fork's workflow");
+      await git(fw, "push", "-q", remote(fork, alice), "from-fork");
+      const sha = await git(fw, "rev-parse", "HEAD");
+      const pr = await call("POST", `${A}/pulls`, { auth: bearer(alice), body: { title: "From a fork", head: `${alice.name}:from-fork`, base: "main", head_repo: fork } });
+      eq(pr.status, 201, `open ${pr.text}`);
+      let run;
+      for (const t0 = Date.now(); Date.now() - t0 < 180_000; await new Promise((r) => setTimeout(r, 500))) {
+        run = (await ok("GET", `${A}/actions/runs?event=pull_request&head_sha=${sha}`, { auth: bearer(rita) })).workflow_runs.find((r) => r.name === "Fork PR");
+        if (run?.status === "completed") break;
+      }
+      expect(run?.status === "completed", `fork PR run did not complete: ${JSON.stringify(run)}`);
+      const job = (await ok("GET", `${A}/actions/runs/${run.id}/jobs`, { auth: bearer(rita) })).jobs[0];
+      const log = (await call("GET", `${A}/actions/jobs/${job.id}/logs`, { auth: bearer(rita) })).text;
+      eq(run.conclusion, "success", `run: ${log.slice(0, 2000)}`);
+      expect(log.includes("secret=[] fork=true"), `no secrets for a fork: ${log.slice(0, 2000)}`);
+      expect(log.includes("read-ok"), `the token reads: ${log.slice(0, 2000)}`);
+      expect(log.includes("issue=403"), `the token can't write, whatever permissions: asks: ${log.slice(0, 2000)}`);
+      // The PR's head carries the job's check run, as the pull request page shows it.
+      const checks = (await ok("GET", `${A}/commits/${pr.json.head.sha}/check-runs?check_name=check`, { auth: bearer(rita) })).check_runs;
+      eq(checks.map((c) => [c.name, c.conclusion]), [["check", "success"]], "the check on the PR's head");
+    });
   } finally {
     runner.forward = null;
     runner.down = false;
