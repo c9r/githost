@@ -816,6 +816,40 @@ try {
     expect(v.length === 0, v.join("\n    "));
   });
 
+  await check("an issue fixed by a pull request: the issue's timeline says where it was mentioned and that the merge closed it, with links", async () => {
+    const { url: furl } = await api("POST", "/acceptance/repos", { body: { name: "fixes", writers: ["builder"], readers: [] } });
+    const F = "/api/v3/repos/acceptance/fixes";
+    const auth = `Bearer ${builder.token}`;
+    const fremote = furl.replace("://", `://builder:${encodeURIComponent(builder.token)}@`);
+    const fw = join(tmp, "fixes");
+    await git(tmp, "init", "-q", "-b", "main", fw);
+    writeFileSync(join(fw, "README.md"), "# fixes\n");
+    await git(fw, "add", ".");
+    await git(fw, "commit", "-qm", "Initial commit");
+    await git(fw, "push", "-q", fremote, "main");
+    const issue = await api("POST", `${F}/issues`, { auth, body: { title: "The README doesn't say what this is" } });
+    await git(fw, "checkout", "-q", "-b", "readme");
+    writeFileSync(join(fw, "README.md"), "# fixes\n\nA repository whose issues get fixed.\n");
+    await git(fw, "commit", "-qam", "README: say what this is");
+    await git(fw, "push", "-q", fremote, "readme");
+    const pr = await api("POST", `${F}/pulls`, { auth, body: { title: "Say what this is", head: "readme", base: "main", body: `Fixes #${issue.number}.` } });
+    const merged = await api("PUT", `${F}/pulls/${pr.number}/merge`, { auth, body: {} });
+    const events = await until(() => api("GET", `${F}/issues/${issue.number}/timeline`), (es) => es.some((e) => e.event === "closed") && es.some((e) => e.event === "cross-referenced"), "fixes consumer");
+    const closed = events.find((e) => e.event === "closed");
+    expect(closed.pull_request?.number === pr.number && closed.commit_id === merged.sha, `closed event: ${JSON.stringify(closed)}`);
+    const path = `/acceptance/fixes/issues/${issue.number}`;
+    const r = await b.get(path);
+    expect(r.status === 200, `got ${r.status}`);
+    const prHref = `href="/acceptance/fixes/pull/${pr.number}"`;
+    const mention = r.html.split("mentioned this in pull request")[1]?.split("</li>")[0] ?? "";
+    expect(mention.includes(prHref) && mention.includes("Say what this is") && mention.includes(`#${pr.number}`), "no 'mentioned this in pull request' linking to it");
+    const closing = r.html.split("closed this as completed in")[1]?.split("</li>")[0] ?? "";
+    expect(closing.includes(prHref) && closing.includes(`/acceptance/fixes/commit/${merged.sha}`), "no 'closed this as completed in #n, merged as <commit>' with both links");
+    expect(/Closed|closed/.test(r.html.split('class="title-row"')[1]?.slice(0, 2000) ?? ""), "the issue doesn't show as closed");
+    const v = await audit(path, r.html);
+    expect(v.length === 0, v.join("\n    "));
+  });
+
   await check("a reader sees issues without triage or close controls, and is told why", async () => {
     const c = browser();
     await c.post("/signin", { name: "critic", token: critic.token });
