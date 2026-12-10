@@ -198,6 +198,12 @@ const iconNames = Object.keys(ICONS) as IconName[];
       <h2 id="navigation-h">Navigation</h2>
       <h3>UnderlineNav</h3>
       <UnderlineNav label="Example tabs" items={[{ label: "Code", href: "#navigation", icon: "code", current: true }, { label: "Issues", href: "#navigation", icon: "issue-opened", count: 12, countLabel: "open" }, { label: "Pull requests", href: "#navigation", icon: "git-pull-request", count: 3, countLabel: "open" }, { label: "Actions", href: "#navigation", icon: "play" }, { label: "Settings", href: "#navigation", icon: "gear" }]} />
+      <h3>The current-item bar</h3>
+      <p class="muted">One rule for every selected tab: a flat 2px bar along the straight part of the bottom edge (components.css). The header's sections and its icon buttons use it too, on the selected tint.</p>
+      <div class="row ui-bar-demo">
+        <nav class="sections" aria-label="Example sections"><ul><li><a href="#navigation">Needs you</a></li><li><a href="#navigation" aria-current="page">Repositories</a></li><li><a href="#navigation">Pull requests</a></li></ul></nav>
+        <a class="icon-btn" href="#navigation" aria-current="page" aria-label="Example: notifications, the current page"><Icon name="bell" /></a>
+      </div>
       <h3>SubNav</h3>
       <SubNav label="Example views" items={[{ label: "Overview", href: "#navigation", icon: "home", current: true }, { label: "Files", href: "#navigation", icon: "file-directory-fill" }, { label: "Commits", href: "#navigation", icon: "git-commit" }, { label: "Ref log", href: "#navigation", icon: "history" }]} />
       <SubNav label="Example filter" items={[{ label: "Open", href: "#navigation", count: 4 }, { label: "Approved", href: "#navigation", count: 1, current: true }, { label: "Merged", href: "#navigation", count: 28 }, { label: "Rejected", href: "#navigation", count: 0 }, { label: "All", href: "#navigation" }]} />
@@ -337,6 +343,8 @@ const iconNames = Object.keys(ICONS) as IconName[];
   </div>
 </Layout>
 <style>
+  .ui-bar-demo { align-items: center; flex-wrap: wrap; }
+  .ui-bar-demo .sections { margin-left: 0; }
   .ui-toc ul { list-style: none; margin: 0 0 var(--space-5); padding: 0; display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); }
   .ui-toc a { display: inline-flex; min-height: 24px; align-items: center; }
   .ui > section { padding-top: var(--space-5); border-top: 1px solid var(--border-default); }
