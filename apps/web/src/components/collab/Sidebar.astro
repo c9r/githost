@@ -5,6 +5,11 @@
  * disclosure holding a plain form (checkboxes / radios, then Apply); without, the values show
  * and one line says why they can't be changed.
  *
+ * Pages render it twice: `place="top"` under the title (shown only below 63.25rem, where .cols
+ * stacks, as a compact row; no landmark, ids prefixed) and the default `place="side"` beside the
+ * conversation, whose assignees/labels/milestone hide below 63.25rem so they show once (its slot,
+ * the reviewers, stays).
+ *
  * @example <Sidebar repo={name} issue={issue} labels={labels} milestones={ms} assignees={people} can={can.can_label} />
  */
 import type { Can, Issue, Label as L, Milestone, Pull, User } from "../../lib/collab";
@@ -20,18 +25,22 @@ interface Props {
   assignees: User[];
   can: Can;
   pull?: boolean;
+  place?: "side" | "top";
 }
-const { repo, issue, labels, milestones, assignees, can, pull = false } = Astro.props;
+const { repo, issue, labels, milestones, assignees, can, pull = false, place = "side" } = Astro.props;
+const top = place === "top";
+const id = (s: string) => (top ? `top-${s}` : s);
+const Tag = top ? "div" : "aside";
 const list = (f: Parameters<typeof repoIssuesPath>[1]) => (pull ? repoPullsPath(repo, { state: "all", ...f }) : repoIssuesPath(repo, { state: "all", ...f }));
 const has = new Set(issue.labels.map((l) => l.name));
 const assigned = new Set(issue.assignees.map((a) => a.login));
 const allLabels = [...labels, ...issue.labels.filter((l) => !labels.some((x) => x.name === l.name))];
 const people = [...assignees, ...issue.assignees.filter((a) => !assignees.some((x) => x.login === a.login))];
 ---
-<aside class="side stack" aria-label="Details">
-  <slot />
-  <section class="side-sec" aria-labelledby="side-assignees">
-    <h2 id="side-assignees" class="side-h">Assignees</h2>
+<Tag class:list={["side", top ? "side-top" : "stack"]} aria-label={top ? undefined : "Details"}>
+  {!top && <slot />}
+  <section class="side-sec facts-sec" aria-labelledby={id("side-assignees")}>
+    <h2 id={id("side-assignees")} class="side-h">Assignees</h2>
     {issue.assignees.length === 0 ? <p class="muted small">No one</p> : (
       <ul class="side-list">{issue.assignees.map((a) => <li><Who name={a.login} kind={kindOf(a)} showKind /></li>)}</ul>
     )}
@@ -48,8 +57,8 @@ const people = [...assignees, ...issue.assignees.filter((a) => !assignees.some((
       </details>
     )}
   </section>
-  <section class="side-sec" aria-labelledby="side-labels">
-    <h2 id="side-labels" class="side-h">Labels</h2>
+  <section class="side-sec facts-sec" aria-labelledby={id("side-labels")}>
+    <h2 id={id("side-labels")} class="side-h">Labels</h2>
     {issue.labels.length === 0 ? <p class="muted small">None yet</p> : (
       <p class="side-labels">{issue.labels.map((l) => <IssueLabel label={l} href={list({ label: l.name })} />)}</p>
     )}
@@ -62,16 +71,16 @@ const people = [...assignees, ...issue.assignees.filter((a) => !assignees.some((
             {allLabels.map((l) => <label class="choice"><input type="checkbox" name="label" value={l.name} checked={has.has(l.name)} /><IssueLabel label={l} /></label>)}
           </fieldset>
           <div class="field">
-            <label for="new-label">New label <span class="hint">(optional)</span></label>
-            <input id="new-label" name="new_label" type="text" maxlength="50" autocomplete="off" />
+            <label for={id("new-label")}>New label <span class="hint">(optional)</span></label>
+            <input id={id("new-label")} name="new_label" type="text" maxlength="50" autocomplete="off" />
           </div>
           <button type="submit" class="btn btn-sm">Apply labels</button>
         </form>
       </details>
     )}
   </section>
-  <section class="side-sec" aria-labelledby="side-milestone">
-    <h2 id="side-milestone" class="side-h">Milestone</h2>
+  <section class="side-sec facts-sec" aria-labelledby={id("side-milestone")}>
+    <h2 id={id("side-milestone")} class="side-h">Milestone</h2>
     {issue.milestone ? <p class="small"><a href={list({ milestone: String(issue.milestone.number) })}>{issue.milestone.title}</a></p> : <p class="muted small">No milestone</p>}
     {can.ok && (milestones.length > 0 || issue.milestone) && (
       <details class="side-edit">
@@ -87,8 +96,8 @@ const people = [...assignees, ...issue.assignees.filter((a) => !assignees.some((
       </details>
     )}
   </section>
-  {!can.ok && <p class="hint">{can.why}</p>}
-</aside>
+  {!can.ok && <p class="hint facts-sec">{can.why}</p>}
+</Tag>
 <style>
   .side { min-width: 0; }
   .side-sec { padding-bottom: var(--space-3); border-bottom: 1px solid var(--border-muted); display: flex; flex-direction: column; gap: var(--space-2); }
@@ -99,4 +108,12 @@ const people = [...assignees, ...issue.assignees.filter((a) => !assignees.some((
   .side-edit form { padding-top: var(--space-2); }
   .side-edit fieldset { display: flex; flex-direction: column; gap: var(--space-1); max-height: 16rem; overflow-y: auto; }
   .side p { margin: 0; }
+  /* Under the title: only where the sidebar stacks below the conversation, as a wrapping row. */
+  .side-top { display: none; }
+  @media (max-width: 63.24rem) {
+    .side-top { display: flex; flex-wrap: wrap; gap: var(--space-3) var(--space-5); padding-bottom: var(--space-3); border-bottom: 1px solid var(--border-muted); }
+    .side-top .side-sec { padding-bottom: 0; border-bottom: 0; min-width: 0; }
+    .side-top > .hint { flex-basis: 100%; }
+    .side:not(.side-top) .facts-sec { display: none; }
+  }
 </style>
