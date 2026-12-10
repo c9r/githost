@@ -48,6 +48,8 @@ pub struct RunEnv {
     pub github: Value,
     pub inputs: Value,
     pub secrets: BTreeMap<String, String>,
+    /// The `vars` context (the repository's variables as of the dispatch; not masked).
+    pub vars: Value,
     pub cancel: Arc<AtomicBool>,
 }
 
@@ -300,7 +302,7 @@ impl Runner<'_> {
         s.set("github", github);
         s.set("secrets", Value::Object(secrets));
         s.set("inputs", self.env.inputs.clone());
-        s.set("vars", json!({}));
+        s.set("vars", self.env.vars.clone());
         s.status = status;
         s
     }

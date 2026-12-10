@@ -181,9 +181,17 @@ they expire after their retention period.
   `&&`, `||`. Equality between different types converts both to numbers; strings compare
   case-insensitively; `&&` and `||` return an operand.
 - Functions: `contains`, `startsWith`, `endsWith`, `format`, `join`, `toJSON`, `fromJSON`,
-  `success`, `failure`, `always`, `cancelled`. `hashFiles` is not supported (error).
+  `success`, `failure`, `always`, `cancelled`, and `hashFiles(pattern, ...)`.
+- `hashFiles` hashes the files the patterns match in the job's workspace (in steps, once
+  there is one): each file's SHA-256, then the SHA-256 of those digests, in hex; `''` when
+  nothing matches, as GitHub computes it. Patterns are `@actions/glob`'s: relative to the
+  workspace, `*` and `?` within a path segment, `**` across segments, `[...]` classes, dotfiles
+  included, a matching directory takes all its files, `!pattern` excludes (the last matching
+  pattern decides), `#` comments and blank lines skipped. One difference: files are taken in
+  path order, so the same tree hashes the same everywhere (GitHub takes its file system's
+  order). At most 100,000 files are looked at.
 - Contexts: `github`, `env`, `matrix`, `strategy`, `secrets`, `needs`, `steps`, `job`,
-  `runner`, `inputs`, `vars` (always empty). Unlike GitHub, every context is available
+  `runner`, `inputs`, `vars` (the repository's [variables](#variables)). Unlike GitHub, every context is available
   wherever expressions are evaluated (GitHub restricts some by key); `secrets` is not
   available to job names.
 
@@ -234,6 +242,15 @@ Each job gets a token of its own, as on GitHub: `${{ secrets.GITHUB_TOKEN }}` an
   `RUNNER_TOOL_CACHE`, and `HOME` and `TMPDIR` inside the job's own directory. Nothing else
   from the runner's environment is passed (PATH excepted, and USER/LOGNAME).
 
+### Variables
+
+The repository's configuration variables (`/actions/variables`, as on GitHub) are the `vars`
+context: `${{ vars.NAME }}` anywhere expressions are, including `strategy.matrix`
+and `concurrency`. A run sees them as they were when it was dispatched (a re-run
+or an approval sees them as they are then). They're configuration, not secrets: readers can
+read them, logs don't mask them, and pull requests from forks get them too. A variable that
+isn't set is `''`.
+
 ### Secrets and logs
 
 Every secret value (and each line of a multi-line one) and every `::add-mask::` value is
@@ -264,7 +281,7 @@ with egress only to the gateway.
   redirecting.
 - Pull request runs use the head commit, not a merge commit; `paths` for pull requests
   compare the base commit's tree with the head's directly (GitHub uses the merge base).
-- No `vars`, `hashFiles` or caches yet.
+- No caches yet.
 - Expressions see every context everywhere.
 - A waiting `concurrency:` run shows `queued`, not `pending`.
 - Runs from forks: approval is required whenever the author can't write (GitHub's

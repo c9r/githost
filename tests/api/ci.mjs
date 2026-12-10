@@ -53,6 +53,7 @@ export async function ciChecks(t) {
       .replace(/\/commits\/[^/]+/, "/commits/{ref}")
       .replace(/\/statuses\/[0-9a-f]{40}$/, "/statuses/{sha}")
       .replace(/\/secrets\/(?!public-key)[^/]+/, "/secrets/{name}")
+      .replace(/\/variables\/[^/]+/, "/variables/{name}")
       .replace(/\/workflows\/[^/]*\.[a-z]+/, "/workflows/{file}")
       .replace(/\/\d+(?=\/|$)/g, "/{n}")}`;
   // Each route's fixed ceiling: what it was measured at, at the worst cases below (a 256-job
@@ -68,6 +69,8 @@ export async function ciChecks(t) {
     "GET {repo}/actions/events": 4, "GET {repo}/actions/commit-states": 4,
     "GET {repo}/actions/secrets": 4, "GET {repo}/actions/secrets/public-key": 4, "GET {repo}/actions/secrets/{name}": 4,
     "PUT {repo}/actions/secrets/{name}": 4, "DELETE {repo}/actions/secrets/{name}": 4,
+    "GET {repo}/actions/variables": 4, "POST {repo}/actions/variables": 4, "GET {repo}/actions/variables/{name}": 4,
+    "PATCH {repo}/actions/variables/{name}": 4, "DELETE {repo}/actions/variables/{name}": 4,
     "POST {repo}/actions/workflows/{file}/dispatches": 6, "POST {repo}/actions/runs/{n}/rerun": 6, "POST {repo}/actions/runs/{n}/rerun-failed-jobs": 6,
     "POST {repo}/actions/runs/{n}/cancel": 5, "POST {repo}/actions/runs/{n}/approve": 6,
     "POST {repo}/check-runs": 4, "PATCH {repo}/check-runs/{n}": 4, "GET {repo}/check-runs/{n}": 4,
@@ -147,6 +150,48 @@ export async function ciChecks(t) {
   });
 
   let d1, reg;
+  await check("ci: variables: writers set them, readers read them, values unmasked; a dispatch carries them as of when it's made", async () => {
+    await api("POST", "/actions/variables", rita, { name: "x", value: "1" }, 403);
+    await api("GET", "/actions/variables", olga, undefined, 404);
+    await api("POST", "/actions/variables", alice, { name: "greeting", value: "hello" }, 201);
+    await api("POST", "/actions/variables", alice, { name: "GREETING", value: "again" }, 409);
+    await api("POST", "/actions/variables", alice, { name: "GITHUB_X", value: "1" }, 422);
+    await api("POST", "/actions/variables", alice, { name: "1X", value: "1" }, 422);
+    await api("POST", "/actions/variables", alice, { name: "BIG", value: "x".repeat(48 * 1024 + 1) }, 422);
+    await api("POST", "/actions/variables", alice, { name: "TARGET", value: "linux" }, 201);
+    const one = (await api("GET", "/actions/variables/greeting", rita, undefined, 200)).json;
+    eq([one.name, one.value], ["GREETING", "hello"], "a reader reads one, its name upper-cased");
+    expect(/Z$/.test(one.created_at) && /Z$/.test(one.updated_at), "dates");
+    const all = (await api("GET", "/actions/variables?per_page=1", rita, undefined, 200));
+    eq([all.json.total_count, all.json.variables.map((v) => v.name)], [2, ["GREETING"]], "listed by name");
+    expect(/rel="next"/.test(all.headers.get("link") ?? ""), "variables Link");
+    await api("PATCH", "/actions/variables/TARGET", rita, { value: "x" }, 403);
+    await api("PATCH", "/actions/variables/TARGET", alice, { value: "macos" }, 204);
+    await api("PATCH", "/actions/variables/TARGET", alice, { name: "GREETING" }, 409);
+    await api("PATCH", "/actions/variables/NOPE", alice, { value: "x" }, 404);
+    await api("PATCH", "/actions/variables/TARGET", alice, { name: "OS" }, 204);
+    eq((await api("GET", "/actions/variables/OS", rita, undefined, 200)).json.value, "macos", "renamed, value kept");
+    await api("GET", "/actions/variables/TARGET", rita, undefined, 404);
+    // A dispatch carries the variables as of when it's made (the runner's vars context). A push
+    // to a side branch: it makes no run until a runner registers one, so later checks' counts hold.
+    const pushed = async (branch) => {
+      const from = runner.dispatches.length;
+      await git(work, "push", "-q", remote(R, alice), `HEAD:refs/heads/${branch}`);
+      for (const t0 = Date.now(); Date.now() - t0 < 30_000; await new Promise((r) => setTimeout(r, 250))) {
+        const d = runner.dispatches.slice(from).find((x) => x.event === "push" && x.ref === `refs/heads/${branch}`);
+        if (d) return d;
+      }
+      expect(false, `no push dispatch for ${branch}`);
+    };
+    eq((await pushed("vars-1")).vars, { GREETING: "hello", OS: "macos" }, "the dispatch's vars");
+    await api("DELETE", "/actions/variables/OS", rita, undefined, 403);
+    await api("DELETE", "/actions/variables/OS", alice, undefined, 204);
+    await api("DELETE", "/actions/variables/OS", alice, undefined, 404);
+    await api("DELETE", "/actions/variables/GREETING", alice, undefined, 204);
+    eq((await pushed("vars-2")).vars, undefined, "none left: none sent");
+    eq((await api("GET", "/actions/variables", rita, undefined, 200)).json, { total_count: 0, variables: [] }, "empty");
+  });
+
   await check("ci: workflow_dispatch reaches the runner; the runner registers a run and gets the secrets", async () => {
     await api("POST", "/actions/workflows/nope.txt/dispatches", alice, { ref: "main" }, 404);
     await api("POST", "/actions/workflows/ci.yml/dispatches", alice, { ref: "no-such-branch" }, 422);
@@ -1202,6 +1247,57 @@ export async function ciChecks(t) {
       // The PR's head carries the job's check run, as the pull request page shows it.
       const checks = (await ok("GET", `${A}/commits/${pr.json.head.sha}/check-runs?check_name=check`, { auth: bearer(rita) })).check_runs;
       eq(checks.map((c) => [c.name, c.conclusion]), [["check", "success"]], "the check on the PR's head");
+    });
+
+    await check("ci: end to end with the real runner: vars in the matrix and steps (unmasked), hashFiles over the checkout", async () => {
+      const A = `/api/v3/repos/acceptance/${E}`;
+      await ok("POST", `${A}/actions/variables`, { auth: bearer(alice), body: { name: "FLAVOURS", value: '["plain","salted"]' } });
+      await ok("POST", `${A}/actions/variables`, { auth: bearer(alice), body: { name: "GREETING", value: "hello-vars" } });
+      const w = join(tmp, "e2e-vars");
+      await git(tmp, "init", "-q", "-b", "vars", w);
+      mkdirSync(join(w, ".github/workflows"), { recursive: true });
+      mkdirSync(join(w, "sub"), { recursive: true });
+      writeFileSync(join(w, "Cargo.lock"), "cargo\n");
+      writeFileSync(join(w, "sub/yarn.lock"), "yarn\n");
+      writeFileSync(
+        join(w, ".github/workflows/vars.yml"),
+        [
+          "name: Vars",
+          "on: [workflow_dispatch]",
+          "jobs:",
+          "  v:",
+          "    runs-on: ubuntu-latest",
+          "    strategy:",
+          "      matrix:",
+          "        flavour: ${{ fromJSON(vars.FLAVOURS) }}",
+          "    steps:",
+          "      - uses: actions/checkout@v4",
+          "      - run: echo \"${{ matrix.flavour }} ${{ vars.GREETING }} lock=${{ hashFiles('**/*.lock') }}\"",
+          "",
+        ].join("\n"),
+      );
+      await git(w, "add", ".");
+      await git(w, "commit", "-qm", "vars");
+      await git(w, "push", "-q", remote(E, alice), "vars");
+      eq((await call("POST", `${A}/actions/workflows/vars.yml/dispatches`, { auth: bearer(alice), body: { ref: "vars" } })).status, 204, "dispatch");
+      let run;
+      for (const t0 = Date.now(); Date.now() - t0 < 120_000; await new Promise((r) => setTimeout(r, 500))) {
+        run = (await ok("GET", `${A}/actions/workflows/vars.yml/runs`, { auth: bearer(rita) })).workflow_runs[0];
+        if (run?.status === "completed") break;
+      }
+      const jobs = (await ok("GET", `${A}/actions/runs/${run.id}/jobs`, { auth: bearer(rita) })).jobs;
+      // GitHub's hashFiles: SHA-256 over each file's SHA-256 digest, files in path order here.
+      const { createHash } = await import("node:crypto");
+      const h = createHash("sha256");
+      for (const body of ["cargo\n", "yarn\n"]) h.update(createHash("sha256").update(body).digest());
+      const lock = h.digest("hex");
+      eq(jobs.map((j) => j.name).sort(), ["v (plain)", "v (salted)"], "the matrix from vars");
+      for (const j of jobs) {
+        const log = (await call("GET", `${A}/actions/jobs/${j.id}/logs`, { auth: bearer(rita) })).text;
+        const f = j.name.slice(3, -1);
+        expect(log.includes(`${f} hello-vars lock=${lock}`), `${j.name}: ${log.slice(0, 2000)}`);
+      }
+      eq(run.conclusion, "success", "run");
     });
   } finally {
     runner.forward = null;
