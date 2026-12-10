@@ -1,0 +1,150 @@
+// The web Worker's subrequest audit (charter: a small, fixed number per invocation, whatever the
+// data). Every UI response carries the middleware's count, `x-githost-web-subrequests`: the
+// shell's own calls (who's signed in, the unread dot) plus the page's. tests/web/run.mjs records
+// it for every request it makes; at the end it fails if
+//   - a response lacks the header,
+//   - a page under apps/web/src/pages has no ceiling here (an unaudited page),
+//   - a page wasn't requested at all (a ceiling nobody measured),
+//   - a request went past its page's ceiling, or
+//   - a page, requested again after the worst-case seeding (more repositories than a page holds,
+//     long feeds, many issues and notifications), costs more than it did on the same URL before.
+// Ceilings are what each page was measured at, at the worst cases; docs/UI.md "Budget" explains.
+import { readdirSync, statSync } from "node:fs";
+import { join, relative } from "node:path";
+
+export const HEADER = "x-githost-web-subrequests";
+
+/** Each page's ceiling, by its file under apps/web/src/pages. A page not listed fails. */
+export const CEILINGS = {
+  "-/ui.astro": 2,
+  "404.astro": 2,
+  "500.astro": 2,
+  "[org].astro": 5,
+  "[owner]/[repo]/actions/index.astro": 6,
+  "[owner]/[repo]/actions/jobs/[id].astro": 7,
+  "[owner]/[repo]/actions/runs/[id].astro": 7,
+  "[owner]/[repo]/actions/runs/[id]/job/[job].ts": 2,
+  "[owner]/[repo]/actions/workflows/[file].ts": 2,
+  "[owner]/[repo]/blame.astro": 6,
+  "[owner]/[repo]/blob.astro": 6,
+  "[owner]/[repo]/commit/[oid].astro": 7,
+  "[owner]/[repo]/commits.astro": 8,
+  "[owner]/[repo]/compare.astro": 7,
+  "[owner]/[repo]/index.astro": 7,
+  "[owner]/[repo]/issues/[n].astro": 10,
+  "[owner]/[repo]/issues/index.astro": 10,
+  "[owner]/[repo]/issues/new.astro": 7,
+  "[owner]/[repo]/log.astro": 5,
+  "[owner]/[repo]/pull/[n]/commits.astro": 6,
+  "[owner]/[repo]/pull/[n]/files.astro": 8,
+  "[owner]/[repo]/pull/[n]/index.astro": 15,
+  "[owner]/[repo]/pulls/index.astro": 6,
+  "[owner]/[repo]/reviews/[id].astro": 2,
+  "[owner]/[repo]/reviews/index.astro": 2,
+  "[owner]/[repo]/runs/[id].ts": 3,
+  "[owner]/[repo]/settings/access.astro": 4,
+  "[owner]/[repo]/settings/branches.astro": 4,
+  "[owner]/[repo]/settings/index.astro": 4,
+  "[owner]/[repo]/tree.astro": 6,
+  "activity.astro": 3,
+  "agents/[name].astro": 5,
+  "agents/index.astro": 3,
+  "index.astro": 6,
+  "notifications/index.astro": 4,
+  "orgs/[org]/people.astro": 5,
+  "orgs/[org]/teams/index.astro": 4,
+  "orgs/index.astro": 3,
+  "pulls.astro": 3,
+  "r/[...path].ts": 2,
+  "repos.astro": 4,
+  "reviews.astro": 2,
+  "search/index.astro": 3,
+  "seen.ts": 2,
+  "settings/agents.astro": 2,
+  "settings/index.astro": 2,
+  "settings/profile.astro": 3,
+  "settings/tokens.astro": 4,
+  "signin.astro": 1,
+  "signout.astro": 3,
+};
+
+/** Every page file, and a matcher from a URL path to it: static segments beat parameters, as
+ *  Astro routes them. */
+export function pageRoutes(pagesDir) {
+  const files = [];
+  const walk = (d) => {
+    for (const f of readdirSync(d)) {
+      const p = join(d, f);
+      if (statSync(p).isDirectory()) walk(p);
+      else if (/\.(astro|ts)$/.test(f)) files.push(relative(pagesDir, p));
+    }
+  };
+  walk(pagesDir);
+  const routes = files.map((file) => {
+    const segs = file.replace(/\.(astro|ts)$/, "").split("/");
+    if (segs.at(-1) === "index") segs.pop();
+    const parts = segs.map((s) => (s.startsWith("[...") ? "(?:.+)" : s.startsWith("[") ? "[^/]+" : s.replace(/[.*+?^${}()|[\]\\-]/g, "\\$&")));
+    const rank = segs.map((s) => (s.startsWith("[...") ? 2 : s.startsWith("[") ? 1 : 0));
+    return { file, re: new RegExp(`^/${parts.join("/")}/?$`), rank };
+  });
+  // Astro's priority: more segments first, then static before dynamic segment by segment.
+  routes.sort((a, b) => {
+    for (let i = 0; i < Math.min(a.rank.length, b.rank.length); i++) if (a.rank[i] !== b.rank[i]) return a.rank[i] - b.rank[i];
+    return b.rank.length - a.rank.length;
+  });
+  return { files, match: (path) => routes.find((r) => r.re.test(decodeURI(path.split("?")[0])))?.file ?? null };
+}
+
+/** The recorder run.mjs feeds every UI response to. */
+export function budgetRecorder(pagesDir) {
+  const { files, match } = pageRoutes(pagesDir);
+  const missing = []; // responses without the header
+  const over = []; // responses past their page's ceiling
+  const unknown = new Set(); // paths no page matches (404s from the catch-all are "404.astro")
+  const max = new Map(); // page file → most seen
+  const byUrl = new Map(); // "METHOD url" → most seen, before the worst case
+  let phase = "before";
+  const grew = [];
+  return {
+    record(method, url, res) {
+      if (url.startsWith("/_astro/") || url === "/favicon.svg" || url.startsWith("/api/") || url.startsWith("/acceptance/agents") || url === "/acceptance/repos") return;
+      const h = res.headers.get(HEADER);
+      if (h === null || !/^\d+$/.test(h)) {
+        missing.push(`${method} ${url} (${res.status})`);
+        return;
+      }
+      const n = Number(h);
+      // A page that answers 404 (Astro.rewrite) is still that page's invocation: count it there.
+      const file = match(url);
+      if (!file) {
+        unknown.add(url);
+        return;
+      }
+      max.set(file, Math.max(max.get(file) ?? 0, n));
+      if (CEILINGS[file] !== undefined && n > CEILINGS[file]) over.push(`${method} ${url}: ${n} > ${CEILINGS[file]} (${file})`);
+      const k = `${method} ${url}`;
+      if (phase === "before") byUrl.set(k, Math.max(byUrl.get(k) ?? 0, n));
+      else if (byUrl.has(k) && n > byUrl.get(k)) grew.push(`${k}: ${byUrl.get(k)} → ${n} with more data (${file})`);
+    },
+    /** GET URLs seen so far, to request again after the worst-case seeding. */
+    urls() {
+      return [...byUrl.keys()].filter((k) => k.startsWith("GET ")).map((k) => k.slice(4));
+    },
+    worstCase() {
+      phase = "after";
+    },
+    report() {
+      const problems = [];
+      for (const m of missing) problems.push(`no ${HEADER} header: ${m}`);
+      for (const f of files) if (CEILINGS[f] === undefined) problems.push(`unaudited page: ${f} (add it to CEILINGS in tests/web/budget.mjs)`);
+      for (const f of Object.keys(CEILINGS)) if (!files.includes(f)) problems.push(`a ceiling for a page that doesn't exist: ${f}`);
+      // 404.astro and 500.astro render inside another page's invocation (a rewrite, a throw), so
+      // they're counted there; their ceilings bind only a URL no route matches.
+      for (const f of files) if (!max.has(f) && f !== "404.astro" && f !== "500.astro") problems.push(`never requested: ${f} (request it at its worst case in tests/web/run.mjs)`);
+      problems.push(...over, ...grew);
+      for (const u of unknown) problems.push(`no page matches ${u}`);
+      const table = files.map((f) => `${String(max.get(f) ?? "-").padStart(3)} / ${String(CEILINGS[f] ?? "-").padStart(2)}  ${f}`).join("\n");
+      return { problems, table };
+    },
+  };
+}
