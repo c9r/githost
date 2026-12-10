@@ -519,8 +519,8 @@ export class Index extends DurableObject<Env> {
    * `/api/v3/users/:u/repos`, `/orgs/:o/repos` (plat-api): one page of `owner`'s repositories
    * that `p` reads, by name: public ones and those `p` reaches (scope(): direct, owner, org, teams), or with `all` (the caller found
    * `p` reads them all: the owner, an org member with a base role) every one. `owner` is the
-   * login as created (`acceptance` lists the one-segment handles). `role` is `p`'s direct role
-   * (null without one); `p.name` "" is an anonymous reader.
+   * login as created (`acceptance` lists the one-segment handles). `role` is `p`'s effective role
+   * by the same union (null without one); `p.name` "" is an anonymous reader.
    */
   ownerRepoPage(p: Reader, owner: string, all: boolean, after: string, limit: number): (Omit<RepoListItem, "role"> & { visibility: string; role: string | null })[] {
     const acceptance = owner.toLowerCase() === "acceptance";
@@ -531,8 +531,9 @@ export class Index extends DurableObject<Env> {
     const reach = all || p.admin || !p.name ? null : this.scope(p, "r.repo");
     const sc = all || p.admin ? "1" : reach ? `(r.visibility = 'public' OR ${reach.sql})` : "r.visibility = 'public'";
     const scArgs = reach ? reach.args : [];
-    const role = p.admin ? "'admin'" : "(SELECT role FROM access a WHERE a.repo = r.repo AND a.login = ?)";
-    const roleArgs = p.admin ? [] : [p.name];
+    // The effective role by can()'s union (null: none, e.g. a public repository's outsider).
+    const role = p.admin ? "'admin'" : !p.name ? "NULL" : `(CASE ${rankSql("?", "?")} WHEN 3 THEN 'admin' WHEN 2 THEN 'writer' WHEN 1 THEN 'reader' END)`;
+    const roleArgs = p.admin || !p.name ? [] : rankArgs(p.name);
     return this.sql
       .exec<{ repo: string; role: string | null; visibility: string; created_at: number | null; head: string | null; refs: number; updated_at: number | null; last_push: string | null; open_reviews: number }>(
         `SELECT r.repo, ${role} AS role, r.visibility, r.created_at, r.head, r.refs, r.updated_at, r.last_push, r.open_reviews
