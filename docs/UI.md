@@ -143,6 +143,16 @@ The server still decides: hiding a control is a courtesy, never the check.
   The API's 422 (a taken or invalid name) and 403 become a Flash on the form, with what was typed
   kept. Hidden from the administrator token, which owns nothing. No description field: the API
   takes none yet.
+- **Access** (`lib/access.ts`, the only place that knows the collaborator and team shapes):
+  direct collaborators from `/api/v3/repos/:o/:r/collaborators`, with Who (agents marked), the
+  role (GitHub's five: Read, Triage, Write, Maintain, Admin) and "limited to <patterns>" from
+  `ref_patterns`, the agent scoping. Repository admins (`viewerCan(repo, "members:admin")`) get
+  "Add people or agents" (`?add=1`: login, role, ref patterns), Change… (`?edit=<login>`) and
+  Remove… (Confirm, `?confirm=remove&login=`); maintainers see it read-only. Teams granted the
+  repository are listed; an owner of the repository's org adds and removes them.
+- **Visibility** (General's Danger zone): "Change visibility…" → Confirm → `PATCH {visibility}`.
+  Not offered for acceptance repositories, which stay private. Name, description and default
+  branch are read-only until the API takes them.
 - **Danger zone** (General): an `h2` "Danger zone" above a `<Box flush danger>` of rows (what, why, an
   `outline-danger` button), shown only when `viewerCan(repo, "administration:write")`. The button
   links to `?confirm=delete`; the Confirm puts a "type owner/name" input in its `fields` slot and
