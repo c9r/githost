@@ -199,6 +199,16 @@ export const CONSUMERS: Record<string, Consumer> = {
   [Q.search]: searchConsumer,
 };
 
+/** The job kinds in a queue batch, for the audit line: `type.action` per envelope, distinct, joined by `+`. */
+function auditKinds(messages: readonly Message<unknown>[]): string {
+  const kinds = new Set<string>();
+  for (const m of messages) {
+    const b = m.body as { type?: string; action?: string } | null;
+    kinds.add(b?.type ? `${b.type}${b.action ? `.${b.action}` : ""}` : "unknown");
+  }
+  return [...kinds].sort().join("+") || "empty";
+}
+
 export default {
   // Every request gets its own subrequest budget; every binding it uses counts against it.
   async fetch(req, rawEnv, ctx): Promise<Response> {
@@ -245,6 +255,9 @@ export default {
     } catch (e) {
       console.error(`queue ${batch.queue}: ${(e as Error).message}${e instanceof SubrequestBudgetExceeded ? `: ${budget.log.join(", ")}` : ""}`);
       throw e;
+    } finally {
+      // test:api's subrequest audit (tests/api/audit.mjs) reads these from serve's log; off unless asked.
+      if (rawEnv.AUDIT === "1") console.log(`audit queue ${batch.queue} ${auditKinds(batch.messages)} ${budget.used}`);
     }
   },
 } satisfies ExportedHandler<Env, QueueBody>;
