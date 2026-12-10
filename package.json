@@ -8,13 +8,13 @@
   "scripts": {
     "postinstall": "cargo fetch --locked && node scripts/build.mjs --prebuild",
     "build": "node scripts/build.mjs",
+    "gate:quick": "node scripts/gate.mjs",
     "acceptance:serve": "node scripts/serve.mjs",
     "deploy:dry-run": "node scripts/deploy-dry-run.mjs",
     "test:api": "node tests/api/run.mjs --serve",
     "typecheck": "pnpm -r typecheck",
     "test": "cargo test --workspace && pnpm -r test",
     "test:web": "node tests/web/run.mjs --serve",
-    "gate:quick": "node scripts/gate.mjs",
     "demo:seed": "node scripts/seed-demo.mjs",
     "ui:shots": "node scripts/ui-shots.mjs --shoot"
   },
