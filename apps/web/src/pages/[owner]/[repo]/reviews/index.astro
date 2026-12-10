@@ -1,0 +1,9 @@
+---
+// Old URL: a repository's reviews are its pull requests now. Approved and rejected reviews are
+// open pull requests; merged ones are closed.
+import { repoPullsPath, repoParam } from "../../../../lib/format";
+
+const s = Astro.url.searchParams.get("state") ?? "";
+const state = s === "all" ? "all" : /^(merged|closed)$/.test(s) ? "closed" : undefined;
+return Astro.redirect(repoPullsPath(repoParam(Astro.params), state), 301);
+---
