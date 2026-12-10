@@ -417,11 +417,11 @@ export class Account extends DurableObject<Env> {
     });
   }
 
-  teams(): { slug: string; name: string; members: number }[] {
+  teams(): { id: number; slug: string; name: string; members: number }[] {
     this.org();
     return this.sql
-      .exec<{ slug: string; name: string; members: number }>(
-        "SELECT t.slug, t.name, (SELECT COUNT(*) FROM team_members m WHERE m.slug = t.slug) AS members FROM teams t ORDER BY t.slug LIMIT 500",
+      .exec<{ id: number; slug: string; name: string; members: number }>(
+        "SELECT t.tid AS id, t.slug, t.name, (SELECT COUNT(*) FROM team_members m WHERE m.slug = t.slug) AS members FROM teams t ORDER BY t.slug LIMIT 500",
       )
       .toArray();
   }

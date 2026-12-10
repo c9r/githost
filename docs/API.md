@@ -1002,7 +1002,13 @@ GitHub's [authenticated user](https://docs.github.com/rest/users/users#get-the-a
 `{login, id, node_id, type, site_admin, name, url, html_url, created_at, ...}`. `type` is
 `Bot` for agents (plus our `agent_owner`: the account that owns it), `User` for people. The
 `$ACCEPTANCE_TOKEN` administrator is `admin` with `site_admin: true`. 401 without a valid
-credential. Ids are provisional (derived from the login) until accounts get registry ids.
+credential. `id` is the account's Registry id, the same in every view (the `$ACCEPTANCE_TOKEN`
+administrator, which has no account, gets one derived from its login).
+
+**Ids** are real everywhere in `/api/v3`: accounts, organizations and repositories carry the
+id the Registry gave them at creation, the same in a single object, in every list and as an
+`owner`. A team's id is its org's id × 1,000,000 plus the team's own number, which is never
+reused within the org.
 
 ### Users and organizations
 
@@ -1018,7 +1024,8 @@ adds one (the caller's Account DO), and the built-in `acceptance` org one more o
 | `GET /api/v3/orgs/:org/teams` | members (others 404; anonymous 401) | GitHub's teams: `{id, slug, name, members_count, ...}`, by slug. At most 500 teams. 3 subrequests. |
 | `GET /api/v3/orgs/:org/repos` | anyone | the org's repositories the caller reads (below). 3 subrequests. |
 | `GET /api/v3/users/:login/repos` | anyone | that account's repositories the caller reads (an org's, for an org login). 2 subrequests (3 for an org). |
-| `GET /api/v3/user/repos` | signed in | every repository the caller reads directly. 1 subrequest. |
+| `GET /api/v3/user/repos` | signed in | every repository the caller reads directly. 2 subrequests (the index, and the owners' ids). |
+| `GET /api/v3/user/orgs` | signed in | the caller's organizations, by login (at most 500): GitHub's organization summary plus our `role` (`admin` for owners, `member`). 2 subrequests. |
 
 **Repository lists** are GitHub's repository objects, by full name, with the caller's
 `permissions` and our `role_name`. Pages: `per_page` ≤ 100. The `Link` header's `next` carries an
@@ -1037,8 +1044,6 @@ What a list holds comes from the cross-repository index (the Index DO, one call)
 The index is fed through a queue, so a repository created a moment ago can take a moment to
 appear. Known gaps until the index carries them:
 - Repositories reached only through a team grant are left out.
-- Ids in lists are provisional (derived from the full name). `GET /repos/:owner/:repo` has the
-  real one.
 - `/user/repos` reads `visibility: private`.
 
 ### Repositories
@@ -1049,7 +1054,8 @@ GitHub's [full repository](https://docs.github.com/rest/repos/repos#get-a-reposi
 default_branch, created_at, updated_at, pushed_at, permissions: {admin, maintain, push,
 triage, pull}, ...}`. `permissions` is the caller's role (`can()`), as GitHub shows it to a
 collaborator. Ours: `role_name` (the five-role name) and `protected_refs` (patterns). Needs
-`metadata:read`; 404 otherwise. Subrequests: 3.
+`metadata:read`; 404 otherwise. Subrequests: 3 (the Repo DO twice and the owner's Registry
+id, in parallel), plus `authorize()`'s.
 
 ## Code search (`/api/v3`, GitHub's shapes)
 
