@@ -1,0 +1,45 @@
+---
+/**
+ * The sidebar's facts in one compact row under an issue's or pull request's title, for widths where
+ * the sidebar drops below the conversation (base.css `.cols`, under 63.25rem): labels, assignees,
+ * milestone. Hidden where the sidebar sits beside the conversation. The sidebar keeps the edit
+ * controls; this row only reads.
+ *
+ * @example <Facts repo={name} issue={issue} />
+ */
+import type { Issue } from "../../lib/collab";
+import { kindOf } from "../../lib/collab";
+import { repoIssuesPath, repoPullsPath } from "../../lib/format";
+import Who from "../Who.astro";
+import IssueLabel from "./IssueLabel.astro";
+interface Props {
+  repo: string;
+  issue: Pick<Issue, "labels" | "assignees" | "milestone">;
+  pull?: boolean;
+}
+const { repo, issue, pull = false } = Astro.props;
+const list = (f: Parameters<typeof repoIssuesPath>[1]) => (pull ? repoPullsPath(repo, { state: "all", ...f }) : repoIssuesPath(repo, { state: "all", ...f }));
+const any = issue.labels.length > 0 || issue.assignees.length > 0 || !!issue.milestone;
+---
+{any && (
+  <dl class="facts">
+    {issue.assignees.length > 0 && (
+      <div><dt>Assignees</dt><dd>{issue.assignees.map((a) => <Who name={a.login} kind={kindOf(a)} size={16} />)}</dd></div>
+    )}
+    {issue.labels.length > 0 && (
+      <div><dt>Labels</dt><dd>{issue.labels.map((l) => <IssueLabel label={l} href={list({ label: l.name })} />)}</dd></div>
+    )}
+    {issue.milestone && (
+      <div><dt>Milestone</dt><dd><a href={list({ milestone: String(issue.milestone.number) })}>{issue.milestone.title}</a></dd></div>
+    )}
+  </dl>
+)}
+<style>
+  .facts { display: none; margin: 0; font-size: var(--text-sm); }
+  @media (max-width: 63.24rem) {
+    .facts { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-4); }
+  }
+  .facts > div { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); min-width: 0; }
+  .facts dt { color: var(--fg-muted); }
+  .facts dd { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); margin: 0; min-width: 0; }
+</style>

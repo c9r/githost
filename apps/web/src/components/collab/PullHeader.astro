@@ -16,6 +16,7 @@ import Ref from "../Ref.astro";
 import Time from "../Time.astro";
 import UnderlineNav from "../UnderlineNav.astro";
 import Who from "../Who.astro";
+import Facts from "./Facts.astro";
 import IssueState from "./IssueState.astro";
 interface Props {
   repo: string;
@@ -54,6 +55,7 @@ const count = commits && commits > 0 ? `${plural(commits, "commit")} ` : "";
     )}
   </p>
   {waitLine && <p class:list={["waiting", { "waiting-author": w?.kind === "author" }]}>{waitLine}.</p>}
+  {tab === "conversation" && <Facts repo={repo} issue={pull} pull />}
   {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
   <UnderlineNav label="Pull request" items={[
     { label: "Conversation", href: pullPath(repo, n), icon: "comment", count: pull.comments + pull.review_comments || null, countLabel: "comments", current: tab === "conversation" },

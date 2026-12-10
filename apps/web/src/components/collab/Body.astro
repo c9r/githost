@@ -51,5 +51,8 @@ const repo = Astro.params.repo;
   .suggestion table.code { width: 100%; font-family: var(--font-mono); font-size: var(--text-xs); }
   .body-text .suggestion table.code td { font-family: var(--font-mono); font-size: var(--text-xs); }
   .body-text .suggestion table.code td:last-child { white-space: pre-wrap; overflow-wrap: anywhere; }
+  /* The diff's add/del tint, also inside a line note (whose cells content.css paints with the canvas). */
+  .body-text .suggestion table.code tr.add td { background: var(--diff-add-bg); }
+  .body-text .suggestion table.code tr.del td { background: var(--diff-del-bg); }
   .body-text p code { font-family: var(--font-mono); font-size: 0.9em; padding: 0 var(--space-1); background: var(--bg-subtle); border-radius: var(--radius-sm); }
 </style>
