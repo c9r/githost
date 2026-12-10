@@ -45,7 +45,7 @@ const current: SectionKey | null = section === "reviews" ? "pulls" : section;
       {repo && <RepoHeader {...repo} />}
       <div class:list={["page", { narrow }]}>
         {crumbs.length > 0 && <Breadcrumbs items={crumbs} />}
-        {repo?.code && <SubNav label="Code" class="code-nav" items={CODE_VIEWS.map((v) => ({ label: v.label, href: v.href(repo.name), icon: v.icon, current: v.key === repo.code }))} />}
+        {repo?.code && <SubNav label="Code" class="code-nav" items={CODE_VIEWS.filter((v) => v.enabled).map((v) => ({ label: v.label, href: v.href(repo.name), icon: v.icon, current: v.key === repo.code }))} />}
         <slot />
       </div>
     </main>
@@ -102,6 +102,9 @@ const current: SectionKey | null = section === "reviews" ? "pulls" : section;
           }
         });
       }
+
+      // Read-only values to copy select whole on focus.
+      for (const i of document.querySelectorAll<HTMLInputElement>("input[data-select-all]")) i.addEventListener("focus", () => i.select());
 
       // 4. Copy buttons: [data-copy] copies the value of the element its value names.
       for (const b of document.querySelectorAll<HTMLButtonElement>("button[data-copy]")) {

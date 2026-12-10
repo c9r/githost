@@ -1,6 +1,7 @@
 ---
 // "Needs you": the steering front page. What's waiting on this person's decision, what's
 // blocked, and what each agent did since they last looked; decisions take one click here.
+import Icon from "../components/Icon.astro";
 import Badge from "../components/Badge.astro";
 import Time from "../components/Time.astro";
 import Who from "../components/Who.astro";
@@ -151,7 +152,7 @@ const rebaseNote = (r: Row) => `This conflicts with ${refName(r.target)}${r.conf
                       <div class="row">
                         <form method="post" action={reviewPath(r.repo, r.id)}>
                           <input type="hidden" name="action" value="verdict" /><input type="hidden" name="verdict" value="approve" /><input type="hidden" name="return" value={back} /><input type="hidden" name="title" value={r.title} />
-                          <button class="btn primary" type="submit">Approve<span class="sr-only"> {r.title}</span></button>
+                          <button class="btn btn-approve" type="submit"><Icon name="check" />Approve<span class="sr-only"> {r.title}</span></button>
                         </form>
                         <a class="btn" href={`${reviewPath(r.repo, r.id)}#decide`}>Reject…<span class="sr-only"> {r.title}</span></a>
                       </div>

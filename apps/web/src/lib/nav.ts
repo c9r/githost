@@ -34,7 +34,7 @@ export const SECTIONS: readonly Section[] = [
   { key: "home", label: "Needs you", href: dashboardPath(), icon: "inbox" },
   { key: "repos", label: "Repositories", href: reposPath(), icon: "repo" },
   { key: "pulls", label: "Pull requests", href: pullsPath(), icon: "git-pull-request" },
-  { key: "agents", label: "Agents and people", href: agentsPath(), icon: "people" },
+  { key: "agents", label: "Agents", href: agentsPath(), icon: "people" },
   { key: "activity", label: "Activity", href: activityPath(), icon: "pulse" },
 ];
 
@@ -109,11 +109,13 @@ export function repoTabs(ctx: RepoTabContext): (RepoTab & { url: string; n: numb
 }
 
 /** The Code tab's own sub-navigation (until code's browser replaces it). */
-export type CodeViewKey = "overview" | "files" | "commits" | "compare" | "log";
-export const CODE_VIEWS: readonly { key: CodeViewKey; label: string; icon: IconName; href: (repo: string) => string }[] = [
-  { key: "overview", label: "Overview", icon: "home", href: repoPath },
-  { key: "files", label: "Files", icon: "file-directory-fill", href: (r) => `${repoPath(r)}/tree` },
-  { key: "commits", label: "Commits", icon: "git-commit", href: (r) => `${repoPath(r)}/commits` },
-  { key: "compare", label: "Compare", icon: "git-compare", href: (r) => `${repoPath(r)}/compare` },
-  { key: "log", label: "Ref log", icon: "history", href: (r) => `${repoPath(r)}/log` },
+export type CodeViewKey = "overview" | "files" | "branches" | "commits" | "compare" | "log";
+/** `enabled: false` until the page exists (code-browse flips `branches` when it ships). */
+export const CODE_VIEWS: readonly { key: CodeViewKey; label: string; icon: IconName; href: (repo: string) => string; enabled: boolean }[] = [
+  { key: "overview", label: "Overview", icon: "home", href: repoPath, enabled: true },
+  { key: "files", label: "Files", icon: "file-directory-fill", href: (r) => `${repoPath(r)}/tree`, enabled: true },
+  { key: "branches", label: "Branches", icon: "git-branch", href: (r) => `${repoPath(r)}/branches`, enabled: false },
+  { key: "commits", label: "Commits", icon: "git-commit", href: (r) => `${repoPath(r)}/commits`, enabled: true },
+  { key: "compare", label: "Compare", icon: "git-compare", href: (r) => `${repoPath(r)}/compare`, enabled: true },
+  { key: "log", label: "Ref log", icon: "history", href: (r) => `${repoPath(r)}/log`, enabled: true },
 ];
