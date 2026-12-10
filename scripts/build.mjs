@@ -2,7 +2,7 @@
 // apps/gateway/build/wire.wasm), and the web UI (apps/web, Astro, into apps/web/dist).
 //
 // The three are independent and run in parallel. The wasm build has its own target directory
-// (target/wasm): cargo holds a lock on a build directory for a whole invocation, so sharing
+// (<target>/wasm): cargo holds a lock on a build directory for a whole invocation, so sharing
 // target/ would make it wait for the native build. Each piece is skipped when its inputs haven't
 // changed: cargo decides that itself; the web UI is skipped when a hash of its inputs matches the
 // stamp written beside its last output. Nothing here uses the network: cargo runs --offline
@@ -16,11 +16,13 @@ import { createHash } from "node:crypto";
 import {
   copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync,
 } from "node:fs";
-import { dirname, join, relative } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+/** Cargo's target directory: CARGO_TARGET_DIR (relative to the checkout) if set, else <root>/target. */
+export const targetDir = resolve(root, process.env.CARGO_TARGET_DIR || "target");
 const log = (s) => process.stderr.write(`[build] ${s}\n`);
 const since = (t0) => `${((performance.now() - t0) / 1000).toFixed(1)}s`;
 
@@ -45,7 +47,7 @@ function run(prefix, cmd, args, opts = {}) {
 
 const cargo = (prefix, args) => run(prefix, "cargo", ["build", "--release", "--locked", "--offline", ...args]);
 
-/** target/release/githost-engine and target/release/githost-runner. */
+/** <targetDir>/release/githost-engine and <targetDir>/release/githost-runner. */
 export async function buildNative() {
   const t0 = performance.now();
   // One invocation for both: builds shared dependencies once, with the same features each time.
@@ -56,8 +58,8 @@ export async function buildNative() {
 /** apps/gateway/build/wire.wasm. */
 export async function buildWasm() {
   const t0 = performance.now();
-  await cargo("[wasm]", ["--target", "wasm32-unknown-unknown", "--target-dir", join(root, "target/wasm"), "-p", "githost-wire"]);
-  const built = join(root, "target/wasm/wasm32-unknown-unknown/release/githost_wire.wasm");
+  await cargo("[wasm]", ["--target", "wasm32-unknown-unknown", "--target-dir", join(targetDir, "wasm"), "-p", "githost-wire"]);
+  const built = join(targetDir, "wasm/wasm32-unknown-unknown/release/githost_wire.wasm");
   const staged = join(root, "apps/gateway/build/wire.wasm");
   mkdirSync(dirname(staged), { recursive: true });
   // Copy only on change, so the staged file's mtime means something to whatever watches it.
@@ -110,10 +112,9 @@ export async function buildWeb() {
 
 // One build at a time per checkout: two serves starting together would otherwise run Astro into
 // the same dist. The lock is a directory holding the owner's pid; a dead owner's lock is taken over.
-const lockDir = join(root, "target/.githost-build.lock");
+const lockDir = join(root, "node_modules/.githost-build.lock");
 /** Take the checkout's build lock; resolves to the function that releases it. */
 export async function lock() {
-  mkdirSync(join(root, "target"), { recursive: true });
   for (let waited = false; ; ) {
     try {
       mkdirSync(lockDir);
