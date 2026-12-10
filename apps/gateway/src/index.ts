@@ -50,6 +50,12 @@ function isAdminRequest(req: Request, env: Env): boolean {
   return c !== null && c !== "invalid" && c.kind === "admin";
 }
 
+const ACCEPTANCE_LOG = /^\/acceptance\/repos\/([^/]+)\/log$/;
+
+/** POST /acceptance/agents, POST /acceptance/repos, GET /acceptance/repos/<name>/log. */
+export const isAcceptanceApi = (method: string, path: string): boolean =>
+  (method === "POST" && (path === "/acceptance/agents" || path === "/acceptance/repos")) || (method === "GET" && ACCEPTANCE_LOG.test(path));
+
 async function acceptance(req: Request, env: Env, url: URL): Promise<Response> {
   if (!isAdminRequest(req, env)) return json({ error: "unauthorized" }, 401);
   const path = url.pathname;
@@ -79,7 +85,7 @@ async function acceptance(req: Request, env: Env, url: URL): Promise<Response> {
     if (r === "no owner") return json({ error: "no acceptance org" }, 500);
     return json({ url: `${publicOrigin(env, url)}/${name}.git` }, 201);
   }
-  const m = /^\/acceptance\/repos\/([^/]+)\/log$/.exec(path);
+  const m = ACCEPTANCE_LOG.exec(path);
   if (req.method === "GET" && m) {
     const r = parseRepo(decodeURIComponent(m[1]));
     const log = r ? await repoStub(env, r.full).logIfExists() : null;
@@ -135,7 +141,9 @@ async function route(req: Request, env: Env): Promise<Response> {
       const dl = await browserDownload(req, env, url);
       if (dl) return dl;
     }
-    if (path.startsWith("/acceptance/")) return acceptance(req, env, url);
+    // The acceptance interface's three endpoints only: every other /acceptance/… path is the
+    // acceptance org's repositories (/acceptance/<name> pages, /acceptance/<name>.git), below.
+    if (isAcceptanceApi(req.method, path)) return acceptance(req, env, url);
     if (path === "/api/dev/clock") return devClock(req, env, isAdminRequest(req, env));
     // Every /api/v3 path: GitHub's REST shapes, one router (api/v3.ts).
     if (path === "/api/v3" || path.startsWith("/api/v3/")) return v3(req, env, url);
