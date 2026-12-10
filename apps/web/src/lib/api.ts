@@ -23,7 +23,11 @@ export interface RepoSummary {
   openReviews: number;
 }
 export interface Grant { name: string; kind: Kind; role: Role; refs: string[] | null }
+/** GitHub's repository permissions for the viewer (platform; optional until it ships). */
+export interface RepoPermissions { admin: boolean; maintain: boolean; push: boolean; triage: boolean; pull: boolean }
 export interface RepoDetail {
+  /** What the viewer may do (platform adds it; until then lib/can.ts falls back to role). */
+  permissions?: RepoPermissions;
   name: string;
   url: string;
   role: Role;
@@ -32,7 +36,14 @@ export interface RepoDetail {
   protected: string[];
   grants: Grant[];
 }
-export interface Ref { name: string; oid: string; peeled: string | null; protected: boolean }
+export interface Ref {
+  name: string;
+  oid: string;
+  peeled: string | null;
+  protected: boolean;
+  /** Whether the viewer may push to this ref directly (platform; optional until it ships). */
+  viewerCanPush?: boolean;
+}
 export interface LogEntry {
   seq: number;
   agent: string;
@@ -239,6 +250,8 @@ export function api(session?: string | null, budget?: Budget) {
     signIn: (name: string, token: string) => call<Session>("POST", "/session", undefined, { name, token }),
     signOut: () => call<void>("DELETE", "/session"),
     me: () => call<Me>("GET", "/me"),
+    /** A GitHub-shaped read from /api/v3 (lib/orgs.ts and other adapters own the shapes). */
+    v3: <T>(path: string) => call<T>("GET", `/v3${path}`),
     /** Platform's unread count for the header (GET /api/v3/notifications/count). */
     unreadCount: () => call<{ unread: number }>("GET", "/v3/notifications/count"),
 

@@ -1,30 +1,73 @@
 ---
 /**
- * The state of a review / pull request, or whether it merges: an icon, a word and a colour, so
- * state never rests on colour alone. Colours mean one thing each (docs/UI.md, "Status"):
- * accent open, success approved / mergeable, danger rejected / conflict, done merged,
- * attention pending / unknown.
+ * The state of an issue, pull request, review or run, or whether a change merges: an icon, a word
+ * and a colour, so state never rests on colour alone. Colours mean one thing each (docs/UI.md,
+ * "Status"): accent open, success approved / passed / mergeable, danger rejected / failed /
+ * conflict / closed pull, done merged / completed issue, attention pending / running / unknown,
+ * neutral draft / not planned / cancelled. `kind` picks the icons (default "pull"); the matrix is
+ * on /-/ui.
  *
  * @example <StateLabel state="open" />
+ * @example <StateLabel kind="issue" state="closed" />           (completed: issue-closed, done)
+ * @example <StateLabel kind="issue" state="not_planned" />      (skip icon, neutral)
  * @example <StateLabel state="conflict" label="conflicts" size="sm" />
  */
 import type { IconName } from "./icons";
 import Icon from "./Icon.astro";
-export type State = "open" | "approved" | "rejected" | "merged" | "closed" | "draft" | "clean" | "fast-forward" | "conflict" | "unknown" | "pending" | "success" | "failure";
+export type StateKind = "pull" | "issue" | "review" | "run";
+export type State =
+  | "open" | "approved" | "rejected" | "merged" | "closed" | "draft" | "clean" | "fast-forward" | "conflict" | "unknown" | "pending" | "success" | "failure"
+  | "completed" | "not_planned" | "reopened" | "changes_requested" | "commented" | "dismissed" | "queued" | "in_progress" | "cancelled" | "skipped";
 interface Props {
   state: State | string;
-  /** The word shown; defaults to the state. */
+  kind?: StateKind;
+  /** The word shown; defaults to the state, in words. */
   label?: string;
   size?: "sm" | "md";
 }
-const { state, label, size = "md" } = Astro.props;
-const look: Record<string, { v: string; icon: IconName }> = {
+type Look = { v: "accent" | "success" | "danger" | "done" | "attention" | "default"; icon: IconName; word?: string };
+const { state, kind = "pull", label, size = "md" } = Astro.props;
+
+/** Per kind; anything a kind doesn't name falls back to `common`. */
+const byKind: Record<StateKind, Record<string, Look>> = {
+  pull: {
+    open: { v: "accent", icon: "git-pull-request" },
+    draft: { v: "default", icon: "git-pull-request-draft" },
+    closed: { v: "danger", icon: "git-pull-request-closed" },
+    merged: { v: "done", icon: "git-merge" },
+  },
+  issue: {
+    open: { v: "accent", icon: "issue-opened" },
+    reopened: { v: "accent", icon: "issue-reopened" },
+    closed: { v: "done", icon: "issue-closed" },
+    completed: { v: "done", icon: "issue-closed", word: "closed" },
+    not_planned: { v: "default", icon: "skip", word: "not planned" },
+  },
+  review: {
+    approved: { v: "success", icon: "check-circle" },
+    changes_requested: { v: "danger", icon: "file-diff", word: "changes requested" },
+    rejected: { v: "danger", icon: "x-circle" },
+    commented: { v: "default", icon: "comment" },
+    dismissed: { v: "default", icon: "x", word: "dismissed" },
+    pending: { v: "attention", icon: "dot-fill" },
+  },
+  run: {
+    queued: { v: "attention", icon: "clock" },
+    in_progress: { v: "attention", icon: "dot-fill", word: "in progress" },
+    pending: { v: "attention", icon: "clock" },
+    success: { v: "success", icon: "check-circle" },
+    failure: { v: "danger", icon: "x-circle" },
+    cancelled: { v: "default", icon: "stop" },
+    skipped: { v: "default", icon: "skip" },
+  },
+};
+const common: Record<string, Look> = {
   open: { v: "accent", icon: "git-pull-request" },
   approved: { v: "success", icon: "check-circle" },
   rejected: { v: "danger", icon: "x-circle" },
   closed: { v: "danger", icon: "git-pull-request-closed" },
   merged: { v: "done", icon: "git-merge" },
-  draft: { v: "default", icon: "git-pull-request" },
+  draft: { v: "default", icon: "git-pull-request-draft" },
   clean: { v: "success", icon: "check" },
   "fast-forward": { v: "success", icon: "check" },
   success: { v: "success", icon: "check-circle" },
@@ -33,6 +76,6 @@ const look: Record<string, { v: string; icon: IconName }> = {
   unknown: { v: "attention", icon: "clock" },
   pending: { v: "attention", icon: "dot-fill" },
 };
-const l = look[state] ?? { v: "default", icon: "dot-fill" as IconName };
+const l: Look = byKind[kind]?.[state] ?? common[state] ?? { v: "default", icon: "dot-fill" };
 ---
-<span class:list={["state", `label-${l.v}`, { "state-sm": size === "sm" }]}><Icon name={l.icon} size={size === "sm" ? 12 : 16} />{label ?? state}</span>
+<span class:list={["state", `label-${l.v}`, { "state-sm": size === "sm" }]}><Icon name={l.icon} size={size === "sm" ? 12 : 16} />{label ?? l.word ?? state.replace(/_/g, " ")}</span>

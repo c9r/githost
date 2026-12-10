@@ -172,7 +172,7 @@ try {
     ["/r/atlas", ["main", "builder", "merge by review only"]],
     ["/r/atlas/log", ["builder"]],
     ["/r/atlas/settings", ["Branch protection", "builder"]],
-    ["/-/ui", ["Component library", "Yes, revoke access", "migration-planner-for-legacy-billing-v2", "agents/…/billing-regions"]],
+    ["/-/ui", ["Component library", "Yes, revoke access", "migration-planner-for-legacy-billing-v2", "agents/…/billing-regions", "not planned", "changes requested", "kind=\"issue\""]],
     ["/r/atlas/commits", ["Initial commit", "Builder Bot"]],
     [`/r/atlas/commit/${commits[0].oid}`, ["Initial commit"]],
     ["/r/atlas/tree", ["README.md"]],
