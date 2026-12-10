@@ -6,7 +6,7 @@ import { authorize } from "../auth/authorize";
 import { engineFetch } from "../budget";
 import { repoStub } from "../env";
 import { adopt } from "../forks/adopt";
-import { type CollabCtx, type Route, body, fail, int, nullStr, oneOf, optStr, page, paging, reply, str, strList, unwrap, user } from "../issues/http";
+import { type CollabCtx, type Route, body, fail, int, nullStr, oneOf, optStr, page, paging, part, reply, str, strList, unwrap, user } from "../issues/http";
 import { collaborators, issueRoutes } from "../issues/routes";
 import type { IssuePatch } from "../issues/store";
 import type { CollabOp } from "../repo";
@@ -121,6 +121,31 @@ const ownersOf = (m: WithOwners | null): { methods: Mergeability | null; owners:
  */
 type View = NonNullable<Awaited<ReturnType<CollabCtx["stub"]["pullView"]>>>;
 type Settled = { live: Live; pull: PullData; requested: View["requested"] };
+
+/**
+ * From a fork: is it still there (by storage key)? If not, the pull request keeps its head as
+ * "unknown repository" (pulls/forks.ts). 1 subrequest, 1 more the first time it's gone.
+ */
+async function forkCheck(c: CollabCtx, n: number, settled: Settled): Promise<Settled> {
+  const cur = settled.pull;
+  if (!cur.pull.headRepo || !cur.pull.headKey || cur.pull.headGone) return settled;
+  const rn = parseRepo(cur.pull.headRepo);
+  const now = rn ? await repoStub(c.env, rn.full).storageKeyHere() : null;
+  if (now === cur.pull.headKey) return settled;
+  return { ...settled, pull: (await c.stub.forkHeadGone(n, cur.pull.headKey)) ?? cur };
+}
+
+/** GET pull's body: the pull with its live state and what the viewer may do. */
+function withViewer(c: CollabCtx, { live: l, pull: cur, requested: rq }: Settled) {
+  const p = cur.pull;
+  const v = viewer({
+    login: c.actor.name,
+    decide: c.decide,
+    issue: { author: cur.issue.author, state: cur.issue.state, locked: !!cur.issue.locked, pull: true, merged: p.state === "merged" },
+    pull: { reviewState: p.state, target: p.target, headRef: p.headRef, blockers: l.blockers ?? [] },
+  });
+  return { ...pullJson(c, cur, l, rq), viewer: v };
+}
 
 async function live(c: CollabCtx, v: View): Promise<Settled> {
   const d = v.pull;
@@ -448,26 +473,33 @@ export const pullRoutes: Route[] = [
     async handler(c) {
       const n = int(c.params.number, "pull request");
       const view = (await c.stub.pullView(n)) ?? fail(404, "pull request not found");
-      const settled = await live(c, view);
-      const { live: l, requested: rq } = settled;
-      let cur = settled.pull;
-      // From a fork: is it still there (by storage key)? If not, the pull request keeps its head
-      // as "unknown repository" (pulls/forks.ts). 1 subrequest, 1 more the first time it's gone.
-      if (cur.pull.headRepo && cur.pull.headKey && !cur.pull.headGone) {
-        const rn = parseRepo(cur.pull.headRepo);
-        const now = rn ? await repoStub(c.env, rn.full).storageKeyHere() : null;
-        if (now !== cur.pull.headKey) {
-          cur = (await c.stub.forkHeadGone(n, cur.pull.headKey)) ?? cur;
-        }
-      }
-      const p = cur.pull;
-      const v = viewer({
-        login: c.actor.name,
-        decide: c.decide,
-        issue: { author: cur.issue.author, state: cur.issue.state, locked: !!cur.issue.locked, pull: true, merged: p.state === "merged" },
-        pull: { reviewState: p.state, target: p.target, headRef: p.headRef, blockers: l.blockers ?? [] },
+      return reply(withViewer(c, await forkCheck(c, n, await live(c, view))));
+    },
+  },
+  {
+    // Ours: the pull request page's own reads in one request: the pull as GET pull answers it
+    // (viewer, blockers, a fork that's gone), its first 100 reviews and first 100 review comments,
+    // all from the same Repo DO call (pullView), as {pull, reviews, review_comments}: {status,
+    // body, link} each, like a bundle (issues/http.ts). Fixed: GET pull's calls exactly;
+    // tests/api/audit.mjs holds it to its ceiling. The conversation is …/issues/:n/page, the
+    // sidebar's menus …/issues/:n/lists.
+    method: "GET",
+    pattern: "/pulls/:number/page",
+    action: "pulls:read",
+    async handler(c) {
+      const n = int(c.params.number, "pull request");
+      const first = { page: 1, perPage: 100 };
+      const view = (await c.stub.pullView(n, { reviews: first, reviewComments: first })) ?? fail(404, "pull request not found");
+      const settled = await forkCheck(c, n, await live(c, view));
+      // Each list's Link as its own GET would give it.
+      const at = (path: string) => new URL(`${c.apiBase}/pulls/${n}${path}`);
+      const rv = view.reviews!;
+      const rc = view.reviewComments!;
+      return reply({
+        pull: await part(reply(withViewer(c, settled))),
+        reviews: await part(page(at("/reviews"), rv.items.map((v) => reviewJson(c, n, v)), rv.total, first)),
+        review_comments: await part(page(at("/comments"), rc.items.map((m) => reviewCommentJson(c, m)), rc.total, first)),
       });
-      return reply({ ...pullJson(c, cur, l, rq), viewer: v });
     },
   },
   {

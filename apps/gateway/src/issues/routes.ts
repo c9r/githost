@@ -19,6 +19,7 @@ import {
   strList,
   unwrap,
   user,
+  bundle,
 } from "./http";
 import { commentJson, issueEventJson, issueJson, labelJson, milestoneJson, reactionJson } from "./shape";
 import { viewer } from "../pulls/viewer";
@@ -223,6 +224,41 @@ export const issueRoutes: Route[] = [
       const patch = await patchFrom(c, await body(c.req), issue);
       unwrap(await write(c, { op: "updateIssue", n, patch }));
       return reply(issueJson(c, (await c.stub.issue(n))!));
+    },
+  },
+  {
+    // Ours: an issue's conversation in one request (http.ts bundle): the issue, a page of its
+    // comments (?page=) and its events, each as its own GET. The issue page and the pull request
+    // page read it.
+    method: "GET",
+    pattern: "/issues/:number/page",
+    action: "issues:read",
+    handler: (c) => {
+      const n = encodeURIComponent(c.params.number);
+      const all = { per_page: "100" };
+      const pg = c.url.searchParams.get("page");
+      return bundle(c, [
+        { key: "issue", routes: issueRoutes, path: `/issues/${n}` },
+        { key: "comments", routes: issueRoutes, path: `/issues/${n}/comments`, query: pg ? { ...all, page: pg } : all },
+        { key: "events", routes: issueRoutes, path: `/issues/${n}/events`, query: all },
+      ]);
+    },
+  },
+  {
+    // Ours: the triage sidebar's menus in one request (http.ts bundle): the repository's labels,
+    // open milestones and assignees, each as its own GET. (Under an issue for the URL, and read
+    // with the issue's permission; the lists themselves are the repository's.)
+    method: "GET",
+    pattern: "/issues/:number/lists",
+    action: "issues:read",
+    handler: (c) => {
+      int(c.params.number, "issue");
+      const all = { per_page: "100" };
+      return bundle(c, [
+        { key: "labels", routes: issueRoutes, path: "/labels", query: all },
+        { key: "milestones", routes: issueRoutes, path: "/milestones", query: { ...all, state: "open" } },
+        { key: "assignees", routes: issueRoutes, path: "/assignees", query: all },
+      ]);
     },
   },
   {

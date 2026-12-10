@@ -51,6 +51,10 @@ export async function collabAudit(t) {
       await ok("GET", p("/labels?per_page=100"), { auth: bearer(reader) });
       await ok("GET", p("/milestones?state=all&per_page=100"), { auth: bearer(reader) });
       await ok("GET", p("/assignees?per_page=100"), { auth: bearer(reader) });
+      // The issue page's bundles: 100 comments naming 20 issues each, 30 labels, 10 assignees.
+      await ok("GET", p(`/issues/${n1}/page`), { auth: bearer(reader) });
+      await ok("GET", p(`/issues/${n1}/page?page=2`), { auth: bearer(reader) });
+      await ok("GET", p(`/issues/${n1}/lists`), { auth: bearer(reader) });
     }
     await ok("GET", v3(`/issues/${n1}/timeline?per_page=100`), { auth: bearer(reader) });
     await ok("GET", v3(`/issues/${n1}/events?per_page=100`), { auth: bearer(reader) });
@@ -97,6 +101,9 @@ export async function collabAudit(t) {
     await ok("GET", v3(`/pulls/${n}/threads/${threads[0].id}`), { auth: bearer(reader) });
     for (const p of [v3, legacy]) {
       await ok("GET", p(`/pulls/${n}`), { auth: bearer(walt) });
+      // The pull request page's bundles: 300 files, 51 owner sets, 100 threads, every rule on.
+      await ok("GET", p(`/pulls/${n}/page`), { auth: bearer(walt) });
+      await ok("GET", p(`/issues/${n}/page`), { auth: bearer(walt) });
       await ok("GET", p("/pulls?state=all&per_page=100"), { auth: bearer(reader) });
       await ok("GET", p(`/pulls/${n}/commits?per_page=100&page=2`), { auth: bearer(reader) });
       await ok("GET", p(`/pulls/${n}/files?per_page=100`), { auth: bearer(reader) });

@@ -476,7 +476,7 @@ export function api(session?: string | null, budget?: Budget) {
       status: (r: string, ref: string) => call<CombinedStatus>("GET", `${v3(r)}/commits/${seg(ref)}/status`, { per_page: 100 }),
     },
 
-    ...collabApi({ call, list, repo, seg }),
+    ...collabApi({ call, list, repo, seg, error: (status, message, body) => new ApiError(status, message, body) }),
     signIn: (name: string, token: string) => call<Session>("POST", "/session", undefined, { name, token }),
     signOut: () => call<void>("DELETE", "/session"),
     me: () => call<Me>("GET", "/me"),
