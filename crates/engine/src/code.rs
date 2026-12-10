@@ -851,6 +851,27 @@ mod tests {
     }
 
     #[test]
+    fn pull_diff_pages_build_only_their_files() {
+        let r = crate::merge::tests::Repo::new("diff-page");
+        let a = r.commit("seed.txt", "0\n", "seed");
+        for i in 0..5 {
+            r.write(&format!("f{i}.txt"), &format!("{i}\n{i}\n"));
+        }
+        let b = r.commit("seed.txt", "1\n", "five more");
+        let g = r.open();
+        let tree = |c: ObjectId| g.find_commit(c).unwrap().tree_id().unwrap().detach();
+        // Page 2 of 2 per page: the third and fourth paths, of 6; the sums cover every file.
+        let d = api::diff_paged(&g, Some(tree(a)), tree(b), Some((2, 2)), true, None).unwrap();
+        assert_eq!(d.total, 6);
+        assert_eq!(d.files.iter().map(|f| f["path"].as_str().unwrap()).collect::<Vec<_>>(), ["f2.txt", "f3.txt"]);
+        assert_eq!(d.stats, Some((11, 1)));
+        // No page (perPage 0): no files built, the count and sums still there; past the end: none.
+        let d = api::diff_paged(&g, Some(tree(a)), tree(b), Some((0, 0)), true, None).unwrap();
+        assert!(d.files.is_empty() && d.total == 6 && d.stats == Some((11, 1)));
+        assert!(api::diff_paged(&g, Some(tree(a)), tree(b), Some((10, 2)), false, None).unwrap().files.is_empty());
+    }
+
+    #[test]
     fn base64_matches_rfc4648() {
         for (i, o) in [("", ""), ("f", "Zg=="), ("fo", "Zm8="), ("foo", "Zm9v"), ("foobar", "Zm9vYmFy")] {
             assert_eq!(base64(i.as_bytes()), o);
