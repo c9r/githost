@@ -19,11 +19,14 @@ import { createServer } from "node:http";
 import { createHmac } from "node:crypto";
 import { servePort } from "../port.mjs";
 import { protection } from "./protection.mjs";
+import { auditCheck, budgetChecks, installRecorder } from "./budget.mjs";
 
 // --serve: PORT if given (and free), else a free port; without --serve, the host already at PORT.
 const PORT = process.argv.includes("--serve") ? await servePort() : Number(process.env.PORT || 8790);
 const TOKEN = process.env.ACCEPTANCE_TOKEN || "api-test-token";
 const BASE = `http://127.0.0.1:${PORT}`;
+// Platform's subrequest audit records every request this run makes (tests/api/budget.mjs).
+installRecorder(BASE);
 const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const tmp = mkdtempSync(join(tmpdir(), "githost-api-"));
 // Printed first, so a run killed outright (SIGKILL, which no handler sees) can be cleaned up by path.
@@ -633,6 +636,7 @@ async function main() {
   await ciChecks({ BASE, call, ok, check, expect, eq, git, sh, remote, basic, bearer, tmp, mk, runner, R });
   await v3Checks({ BASE, call, ok, check, expect, eq, tmp, mk, R, TOKEN, until });
   await acceptanceChecks({ BASE, TOKEN, call, check, expect, eq, git, sh, tmp, R });
+  await budgetChecks({ BASE, TOKEN, call, ok, check, expect, eq, until, git, tmp, R });
   runner.close();
   const t = { check, ok, call, git, sh, expect, eq, bearer, basic, remote, mk, R, tmp, until };
   const collabRepo = await collab(t).catch((e) => {
@@ -1011,6 +1015,7 @@ async function main() {
       expect(!existsSync(state), `${state} came back after serve stopped (a child still writing)`);
     });
   rmSync(tmp, { recursive: true, force: true });
+  await auditCheck({ check, expect });
   for (const [what, xs] of Object.entries(lags)) {
     xs.sort((a, b) => a - b);
     console.log(`lag ${what} (ms, write returned → visible): n=${xs.length} median=${xs[xs.length >> 1]} max=${xs[xs.length - 1]}`);
