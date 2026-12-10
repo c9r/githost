@@ -23,7 +23,9 @@ export type RepoAction =
   | "pulls:merge"
   | "actions:write"
   | "settings:write"
-  | "members:admin";
+  | "members:admin"
+  /** Delete the repository (and, later, rename, transfer, change visibility). */
+  | "administration:write";
 
 type Level = keyof RepoPermissions;
 const NEEDS: Record<RepoAction, Level> = {
@@ -39,6 +41,7 @@ const NEEDS: Record<RepoAction, Level> = {
   "actions:write": "push",
   "settings:write": "maintain",
   "members:admin": "admin",
+  "administration:write": "admin",
 };
 
 /** Today's roles (reader / writer / admin) and the model's (read … admin), as permissions. */
