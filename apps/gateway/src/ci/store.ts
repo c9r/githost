@@ -14,6 +14,7 @@ import { roleOf, type Subject } from "../auth/can";
 import { policyFor } from "../repo/access";
 import type { Env } from "../env";
 import { artifactOp, expireArtifacts, nextExpiry } from "./artifacts";
+import { annotationsForSha, appendAnnotations, listAnnotations, MAX_FOR_SHA, migrateAnnotations, runnerAnnotations, type Annotation } from "./annotations";
 import { CACHE_SCHEMA, cacheOp } from "./cache";
 import { MAX_JOB_TOKEN_MS, capPerms, mintJobToken } from "../auth/jobtoken";
 import { CONCURRENCY_SCHEMA, acquireForRun, concurrencyOp, jobCancelled, registeredAgain, sweepConcurrency } from "./concurrency";
@@ -183,6 +184,7 @@ export function ensureSchema(sql: SqlStorage): void {
     PRIMARY KEY (dispatch_id, workflow_path))`);
   sql.exec(CONCURRENCY_SCHEMA);
   sql.exec(CACHE_SCHEMA);
+  migrateAnnotations(sql);
   try {
     // A job's token permissions (JSON, auth/jobtoken.ts names), from its workflow's `permissions:`.
     sql.exec("ALTER TABLE ci_checks ADD COLUMN perms TEXT");
@@ -753,7 +755,7 @@ export class CiStore {
   /** `POST /internal/ci/jobs/<repo>/<id>`: a job's status and steps. → {cancel} */
   jobUpdate(
     id: number,
-    u: { status: string; conclusion?: string | null; startedAt?: string | null; completedAt?: string | null; steps?: unknown[] },
+    u: { status: string; conclusion?: string | null; startedAt?: string | null; completedAt?: string | null; steps?: unknown[]; annotations?: unknown[]; annotationsDropped?: number },
   ) {
     const now = Date.now();
     return this.tx(() => {
@@ -777,6 +779,9 @@ export class CiStore {
         now,
         id,
       );
+      // The job's ::error/::warning/::notice since its last report (masked by the runner).
+      const ann = runnerAnnotations(u.annotations);
+      appendAnnotations(this.sql, id, ann.list, ann.bad + (Number(u.annotationsDropped) || 0));
       if (u.status !== j.status) {
         const nj = this.checkRow(id)!;
         emit(this.sql, { type: "workflow_job", action: u.status, actor: this.actorOf(r), payload: { workflow_job: job(this.b, nj) } }, now);
@@ -1208,6 +1213,7 @@ export class CiStore {
   createCheck(
     c: { name: string; head_sha: string; status: string; conclusion: string | null; started_at: number | null; completed_at: number | null; details_url: string | null; external_id: string | null; output: string | null },
     by: Who,
+    annotations: Annotation[] = [],
   ) {
     const now = Date.now();
     return this.tx(() => {
@@ -1225,6 +1231,7 @@ export class CiStore {
         suite, c.head_sha, c.name, c.status, c.conclusion, c.started_at ?? now, c.completed_at, now, now, by.login, c.details_url, c.external_id, c.output,
       );
       const id = this.sql.exec<{ id: number }>("SELECT last_insert_rowid() AS id").one().id;
+      appendAnnotations(this.sql, id, annotations);
       const out = checkRun(this.b, this.checkRow(id)!);
       emit(this.sql, { type: "check_run", action: "created", actor: by, payload: { check_run: out } }, now);
       if (c.status === "completed") emit(this.sql, { type: "check_run", action: "completed", actor: by, payload: { check_run: out } }, now);
@@ -1237,6 +1244,7 @@ export class CiStore {
     id: number,
     p: Partial<{ name: string; status: string; conclusion: string | null; started_at: number | null; completed_at: number | null; details_url: string | null; external_id: string | null; output: string | null }>,
     by: Who,
+    annotations: Annotation[] = [],
   ) {
     const now = Date.now();
     return this.tx(() => {
@@ -1255,6 +1263,7 @@ export class CiStore {
         p.output !== undefined ? p.output : c.output,
         now, id,
       );
+      appendAnnotations(this.sql, id, annotations);
       this.sql.exec("UPDATE ci_suites SET updated_at = ? WHERE id = ?", now, c.suite_id);
       const out = checkRun(this.b, this.checkRow(id)!);
       if (status === "completed" && c.status !== "completed") emit(this.sql, { type: "check_run", action: "completed", actor: by, payload: { check_run: out } }, now);
@@ -1466,6 +1475,7 @@ const READ_OPS = new Set([
   "listSecrets", "getSecret", "publicKey", "runLogs", "listStatuses", "combinedStatus", "getCheck", "checksForRef",
   "checksForSuite", "suitesForRef", "getSuite", "events", "requiredChecks", "resolve",
   "artifactsForRun", "artifactZip", "listArtifacts", "getArtifact", "summaryInfo", "listVariables", "getVariable",
+  "listAnnotations", "annotationsForSha",
 ]);
 
 /** CI's change counter (ci_meta "version"): bumped around every write op and every alarm. */
@@ -1595,9 +1605,16 @@ async function ciOpRaw(storage: DurableObjectStorage, env: Env, op: string, args
     case "combinedStatus":
       return s.combinedStatus(String(args.ref), ...lim());
     case "createCheck":
-      return s.createCheck(args.check as never, args.actor as Who);
+      return s.createCheck(args.check as never, args.actor as Who, (args.annotations as Annotation[]) ?? []);
     case "updateCheck":
-      return s.updateCheck(n("id"), args.patch as never, args.actor as Who);
+      return s.updateCheck(n("id"), args.patch as never, args.actor as Who, (args.annotations as Annotation[]) ?? []);
+    case "listAnnotations":
+      return listAnnotations(s.sql, s.b.html, n("id"), ...lim());
+    case "annotationsForSha": {
+      const r = s.resolve(String(args.ref));
+      if (!r) return { $error: 404, message: `No commit found for SHA: ${String(args.ref)}` };
+      return annotationsForSha(s.sql, s.b.html, r.sha, typeof args.path === "string" ? args.path : null, Math.min(n("limit"), MAX_FOR_SHA), n("offset"));
+    }
     case "getCheck":
       return s.getCheck(n("id"));
     case "checksForRef":

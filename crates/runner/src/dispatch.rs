@@ -260,7 +260,7 @@ fn invalid_run(sh: &Arc<Shared>, d: &Dispatch, path: &str, name: &str, message: 
         eprintln!("runner: {e}");
     }
     sh.gw.log_whole(&d.repo, job_id, text.as_bytes()).ok();
-    let st = crate::gateway::JobStatus { status: "completed".into(), conclusion: Some("failure".into()), started_at: Some(now.clone()), completed_at: Some(now), steps: vec![] };
+    let st = crate::gateway::JobStatus { status: "completed".into(), conclusion: Some("failure".into()), started_at: Some(now.clone()), completed_at: Some(now), steps: vec![], annotations: vec![], annotations_dropped: 0 };
     sh.gw.job_status(&d.repo, job_id, &st).ok();
 }
 
@@ -683,7 +683,7 @@ fn complete_without_running(env: &RunEnv, p: &Plan, job_id: u64, conclusion: &st
             completed_at: None,
         })
         .collect();
-    let st = crate::gateway::JobStatus { status: "completed".into(), conclusion: Some(conclusion.into()), started_at: None, completed_at: Some(now), steps };
+    let st = crate::gateway::JobStatus { status: "completed".into(), conclusion: Some(conclusion.into()), started_at: None, completed_at: Some(now), steps, annotations: vec![], annotations_dropped: 0 };
     if let Err(e) = env.gw.job_status(&env.repo, job_id, &st) {
         eprintln!("runner: job {job_id}: {e}");
     }

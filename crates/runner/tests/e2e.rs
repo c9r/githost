@@ -1147,3 +1147,46 @@ jobs:
     }
     std::fs::remove_dir_all(&root).ok();
 }
+
+#[test]
+fn workflow_commands_make_annotations() {
+    let root = tmp("ann");
+    let repos = root.join("repos");
+    let fake = Fake::start(&repos);
+    // A failing step's ::error at a file and line (absolute under the workspace, as linters print),
+    // a ::warning without a file, a secret in a message, and more than one report's batch.
+    let wf = r#"on: push
+jobs:
+  build:
+    runs-on: x
+    steps:
+      - run: |
+          echo "::warning title=Heads up::no file here"
+          for i in $(seq 1 60); do echo "::notice file=src/n.rs,line=$i::n$i"; done
+      - run: |
+          echo "::error file=$GITHUB_WORKSPACE/src/lib.rs,line=3,endLine=3,col=5,endColumn=9,title=E%2C1::bad thing: ${{ secrets.TOKEN }}%0Asecond line"
+          exit 1
+"#;
+    let sha = commit(&repos, "acme/ann", &[(".github/workflows/a.yml", wf), ("src/lib.rs", "a\nb\nc\n")]);
+    let sh = shared(&fake, &root.join("data"));
+    fake.state.lock().unwrap().secrets.insert("TOKEN".into(), "s3cr3t-value".into());
+    dispatch::handle(&sh, push("acme/ann", &sha, None));
+    assert_eq!(fake.conclusion("build"), "failure", "{}", fake.log("build"));
+    let all: Vec<githost_runner::gateway::Annotation> = {
+        let s = fake.state.lock().unwrap();
+        s.statuses.iter().flat_map(|(_, st)| st.annotations.clone()).collect()
+    };
+    // Batched: no report carries more than 50.
+    assert!(fake.state.lock().unwrap().statuses.iter().all(|(_, st)| st.annotations.len() <= 50));
+    assert_eq!(all.len(), 62, "{all:#?}");
+    assert_eq!(all[0].path, ".github");
+    assert_eq!((all[0].annotation_level.as_str(), all[0].title.as_deref()), ("warning", Some("Heads up")));
+    assert_eq!((all[60].path.as_str(), all[60].start_line, all[60].annotation_level.as_str()), ("src/n.rs", 60, "notice"));
+    let e = &all[61];
+    assert_eq!((e.path.as_str(), e.start_line, e.end_line, e.start_column, e.end_column), ("src/lib.rs", 3, 3, Some(5), Some(9)));
+    assert_eq!((e.annotation_level.as_str(), e.title.as_deref()), ("failure", Some("E,1")));
+    assert_eq!(e.message, "bad thing: ***\nsecond line");
+    let log = fake.log("build");
+    assert!(!log.contains("s3cr3t-value"), "{log}");
+    std::fs::remove_dir_all(&root).ok();
+}

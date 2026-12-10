@@ -81,6 +81,8 @@ function validUpdate(v: Record<string, unknown>): string | null {
     if (!s || typeof s !== "object" || !Number.isInteger(s.number) || typeof s.name !== "string" || !STATUSES.includes(s.status as string)) return "bad step";
     if (!isTime(s.startedAt) || !isTime(s.completedAt)) return "step times must be ISO 8601";
   }
+  // ::error/::warning/::notice since the last report (the runner sends ≤ 50 at a time).
+  if (v.annotations !== undefined && (!Array.isArray(v.annotations) || v.annotations.length > 200)) return "annotations must be a list of at most 200";
   return null;
 }
 

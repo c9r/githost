@@ -429,3 +429,49 @@ describe("conditional reads (CI's change counter)", () => {
     expect(b.$body?.total_count).toBe(1);
   });
 });
+
+describe("check-run annotations", () => {
+  const ann = (line: number, extra: Record<string, unknown> = {}) => ({
+    path: "src/a.ts", start_line: line, end_line: line, annotation_level: "failure", message: `m${line}`, ...extra,
+  });
+  it("a job's annotations append, beyond the cap are counted not stored, and malformed ones count as dropped", async () => {
+    const { MAX_PER_CHECK } = await import("../src/ci/annotations");
+    const stub = fresh();
+    const reg = await register(stub);
+    const r = "acceptance/x";
+    const id = reg.jobIds.build;
+    await stub.ci("jobUpdate", { repo: r, id, update: { status: "in_progress", steps: [], annotations: [ann(3, { start_column: 5, end_column: 2, title: "t" }), { path: "", start_line: 1 }] } });
+    // Up to the cap, 200 a report (the runner sends ≤ 50).
+    for (let i = 0; i < Math.ceil(MAX_PER_CHECK / 200); i++)
+      await stub.ci("jobUpdate", { repo: r, id, update: { status: "in_progress", steps: [], annotations: Array.from({ length: 200 }, (_, k) => ann(10 + k)) } });
+    await stub.ci("jobUpdate", { repo: r, id, update: { status: "completed", conclusion: "failure", steps: [], annotationsDropped: 7 } });
+    const sent = 1 + 200 * Math.ceil(MAX_PER_CHECK / 200);
+    const check = (await stub.ci("getCheck", { repo: r, id })) as { output: { annotations_count: number; annotations_dropped: number } };
+    expect(check.output.annotations_count).toBe(sent + 1 + 7);
+    expect(check.output.annotations_dropped).toBe(sent + 1 + 7 - MAX_PER_CHECK);
+    const page = (await stub.ci("listAnnotations", { repo: r, id, limit: 2, offset: 0 })) as { total_count: number; annotations: Record<string, unknown>[] };
+    expect(page.total_count).toBe(MAX_PER_CHECK);
+    expect(page.annotations[0]).toMatchObject({ path: "src/a.ts", start_line: 3, start_column: 2, end_column: 5, annotation_level: "failure", title: "t", message: "m3" });
+    expect(page.annotations[0].blob_href).toMatch(new RegExp(`/blob/${SHA}/src/a\\.ts$`));
+    // A finished job takes no more.
+    await stub.ci("jobUpdate", { repo: r, id, update: { status: "in_progress", steps: [], annotations: [ann(1)] } });
+    expect(((await stub.ci("getCheck", { repo: r, id })) as { output: { annotations_count: number } }).output.annotations_count).toBe(sent + 1 + 7);
+  });
+  it("an agent's check run appends across updates; a commit's newest check run per name answers for the Files tab", async () => {
+    const stub = fresh();
+    const r = "acceptance/x";
+    const who = { login: "bot", type: "Bot" };
+    const check = { name: "lint", head_sha: SHA, status: "in_progress", conclusion: null, started_at: null, completed_at: null, details_url: null, external_id: null, output: null };
+    const a = (await stub.ci("createCheck", { repo: r, check, actor: who, annotations: [ann(2)] })) as { id: number };
+    await stub.ci("updateCheck", { repo: r, id: a.id, patch: {}, actor: who, annotations: [ann(1, { path: "b.md", annotation_level: "notice" })] });
+    expect(((await stub.ci("getCheck", { repo: r, id: a.id })) as { output: { annotations_count: number } }).output.annotations_count).toBe(2);
+    const forSha = async (path: string | null) =>
+      (await stub.ci("annotationsForSha", { repo: r, ref: SHA, path, limit: 30, offset: 0 })) as { total_count: number; annotations: { path: string; start_line: number; check_run: { name: string } }[] };
+    const all = await forSha(null);
+    expect(all.annotations.map((x) => [x.path, x.start_line])).toEqual([["b.md", 1], ["src/a.ts", 2]]);
+    expect((await forSha("b.md")).total_count).toBe(1);
+    // A newer check run of the same name replaces the older one's annotations.
+    await stub.ci("createCheck", { repo: r, check, actor: who, annotations: [ann(9)] });
+    expect((await forSha(null)).annotations.map((x) => x.start_line)).toEqual([9]);
+  });
+});

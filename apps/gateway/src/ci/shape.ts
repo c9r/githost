@@ -60,6 +60,9 @@ export interface CheckRow {
   log_job: number | null;
   log_parts: number;
   log_stored: number;
+  /** Annotations stored, and those counted past the cap (ci/annotations.ts). */
+  ann_stored?: number;
+  ann_dropped?: number;
   /** Joined from the run, for jobs. */
   workflow_name?: string | null;
   run_attempt?: number | null;
@@ -281,8 +284,11 @@ export function checkRun(b: Base, c: CheckRow) {
       title: out.title ?? null,
       summary: out.summary ?? null,
       text: out.text ?? null,
-      annotations_count: 0,
+      // Every annotation reported, including those past the per-check-run cap (counted, not stored).
+      annotations_count: (c.ann_stored ?? 0) + (c.ann_dropped ?? 0),
       annotations_url: `${b.api}/check-runs/${c.id}/annotations`,
+      // Ours: how many of them weren't stored (GET annotations_url lists the rest).
+      annotations_dropped: c.ann_dropped ?? 0,
     },
     name: c.name,
     check_suite: { id: c.suite_id },

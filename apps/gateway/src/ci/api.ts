@@ -8,6 +8,7 @@
 
 import type { Env } from "../env";
 import { conditional, linkHeader, paging as v3paging, type V3Ctx } from "../api/v3";
+import { apiAnnotations } from "./annotations";
 import { artifactRoutes } from "./artifacts";
 import { cacheRoutes } from "./cache";
 import { liveKey, logKey } from "./names";
@@ -369,8 +370,26 @@ function checkFields(v: Record<string, unknown>, creating: boolean) {
     const text = optString(o.text, "output.text", 65_535);
     if (title === null || summary === null) fail(422, "output needs a title and a summary");
     out.output = JSON.stringify({ title, summary, text });
+    // ≤ 50 per request, appended to those the check run has (ci/annotations.ts).
+    const ann = apiAnnotations(o.annotations);
+    if (typeof ann === "string") fail(422, ann);
+    else if (ann.length) out.annotations = ann;
   }
   return out;
+}
+
+/** The DO's patch (checkFields without the annotations) and the annotations to append. */
+function splitAnnotations(f: Record<string, unknown>) {
+  const { annotations, ...patch } = f;
+  return { patch, annotations: annotations ?? [] };
+}
+
+/** GET check-runs/:id/annotations: GitHub's plain array, paged with a Link header. */
+async function checkAnnotations(c: CiCtx): Promise<Response> {
+  const p = paging(c);
+  const v = await op<{ total_count: number; annotations: unknown[] }>(c, "listAnnotations", { id: idParam(c, "check_run_id"), limit: p.limit, offset: p.offset });
+  const link = linkHeader(c.url, c.origin, { page: p.page, perPage: p.limit }, false, Math.min(v.total_count, MAX_OFFSET + p.limit));
+  return jsonRes(v.annotations, 200, link ? { link } : {});
 }
 
 async function createCheck(c: CiCtx): Promise<Response> {
@@ -388,7 +407,7 @@ async function createCheck(c: CiCtx): Promise<Response> {
     external_id: (f.external_id as string) ?? null,
     output: (f.output as string) ?? null,
   };
-  return jsonRes(await op(c, "createCheck", { check, actor: c.subject }), 201);
+  return jsonRes(await op(c, "createCheck", { check, actor: c.subject, annotations: f.annotations ?? [] }), 201);
 }
 
 async function createStatus(c: CiCtx): Promise<Response> {
@@ -487,7 +506,15 @@ const table: Route[] = [
     method: "PATCH",
     pattern: `${R}/check-runs/:check_run_id`,
     action: "checks:write",
-    handler: async (c) => jsonRes(await op(c, "updateCheck", { id: idParam(c, "check_run_id"), patch: checkFields(await body(c), false), actor: c.subject })),
+    handler: async (c) => jsonRes(await op(c, "updateCheck", { id: idParam(c, "check_run_id"), ...splitAnnotations(checkFields(await body(c), false)), actor: c.subject })),
+  },
+  { method: "GET", pattern: `${R}/check-runs/:check_run_id/annotations`, action: "checks:read", handler: checkAnnotations },
+  // Ours: a commit's annotations, of its newest check run per name (the PR's Files tab).
+  {
+    method: "GET",
+    pattern: `${R}/commits/:ref/check-annotations`,
+    action: "checks:read",
+    handler: list("annotationsForSha", (c) => ({ ...ref(c), path: c.url.searchParams.get("path") || null })),
   },
   { method: "GET", pattern: `${R}/commits/:ref/check-runs`, action: "checks:read", handler: condList("checksForRef", (c) => ({ ...ref(c), filter: checkFilter(c) })) },
   { method: "GET", pattern: `${R}/commits/:ref/check-suites`, action: "checks:read", handler: condList("suitesForRef", ref) },
