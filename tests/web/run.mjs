@@ -188,6 +188,25 @@ try {
     });
   }
 
+  await check("a burst of pushes to one branch is one feed row, each push behind a disclosure, and stays axe-clean", async () => {
+    for (let i = 1; i <= 3; i++) {
+      writeFileSync(join(w, "burst.txt"), `${i}\n`);
+      await git(w, "add", "burst.txt");
+      await git(w, "commit", "-qam", `burst ${i}`);
+      await git(w, "push", "-q", remote, "HEAD:refs/heads/burst/a-rather-long-branch-name-for-truncation");
+    }
+    await git(w, "reset", "-q", "--hard", "HEAD~3");
+    for (const path of ["/activity", "/agents/builder"]) {
+      const r = await b.get(path);
+      const text = r.html.replace(/<!-- -->/g, "");
+      expect(r.status === 200, `${path}: status ${r.status}`);
+      expect(text.includes("3 times in") && text.includes("Each of the 3 updates"), `${path}: the three pushes aren't collapsed into one row`);
+      expect(text.includes('title="refs/heads/burst/a-rather-long-branch-name-for-truncation"'), `${path}: the ref has no title with its full name`);
+      const v = await audit(path, r.html);
+      expect(v.length === 0, `${path}: ${v.join("\n    ")}`);
+    }
+  });
+
   await check("an empty repository's pages show empty states, not errors, and are axe-clean", async () => {
     await api("POST", "/acceptance/repos", { body: { name: "blank", writers: ["builder"], readers: [] } });
     for (const [path, text] of [["/r/blank", "git push"], ["/r/blank/commits", "No commits yet"], ["/r/blank/tree", "empty"], ["/r/blank/log", "No ref updates"], ["/r/blank/reviews", "No reviews"]]) {

@@ -21,7 +21,7 @@ const { reviews, repo, caption } = Astro.props;
             <td><Badge value={r.state} /></td>
             <td>{r.state === "merged" ? <span class="muted">done</span> : <Badge value={r.mergeable} label={r.mergeable === "conflict" ? "conflicts" : r.mergeable} />}</td>
             <td><Who name={r.author} kind={r.authorKind} /></td>
-            <td data-label="into"><span class="ref">{refName(r.target)}</span></td>
+            <td data-label="into"><span class="ref" title={r.target}>{refName(r.target)}</span></td>
             <td class="nowrap muted"><Time at={r.updatedAt} /></td>
           </tr>
         );

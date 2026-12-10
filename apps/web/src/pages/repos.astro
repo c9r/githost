@@ -30,7 +30,7 @@ const latest = recent.events.slice(-8).reverse();
               {sorted.map((r) => (
                 <tr>
                   <th scope="row"><a href={repoPath(r.name)}>{r.name}</a></th>
-                  <td data-label="last push">{r.lastPush ? <span class="row tight"><Who name={r.lastPush.agent} /> <span>to <span class="ref">{refName(r.lastPush.ref)}</span></span> <span class="muted"><Time at={r.lastPush.at} /></span></span> : <span class="muted">never pushed</span>}</td>
+                  <td data-label="last push">{r.lastPush ? <span class="row tight"><Who name={r.lastPush.agent} /> <span>to <span class="ref" title={r.lastPush.ref}>{refName(r.lastPush.ref)}</span></span> <span class="muted"><Time at={r.lastPush.at} /></span></span> : <span class="muted">never pushed</span>}</td>
                   <td data-label="default">{r.defaultBranch ? <span class="ref">{refName(r.defaultBranch)}</span> : <span class="muted">none yet</span>}</td>
                   <td class="num" data-label="open reviews">{r.openReviews > 0 ? <a href={`${repoPath(r.name)}/reviews`}>{r.openReviews}</a> : <span class="muted">0</span>}</td>
                   <td><Badge value={r.role} plain /></td>
