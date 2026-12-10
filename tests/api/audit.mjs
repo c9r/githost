@@ -36,9 +36,11 @@ export function routeOf(method, path) {
 }
 
 /** Called for every response test:api gets. */
-export function record(method, path, headers) {
-  const k = routeOf(method, path);
-  if (!k) return;
+export function record(method, path, headers, status = 200) {
+  const route = routeOf(method, path);
+  if (!route) return;
+  // A 304 (an early conditional answer) is its own row: it should cost less than the 200.
+  const k = status === 304 ? `${route} (304)` : route;
   const h = headers.get("x-githost-subrequests");
   if (h === null || !/^\d+$/.test(h)) return void missing.push(`${method} ${path}`);
   costs.set(k, Math.max(costs.get(k) ?? 0, Number(h)));
@@ -54,6 +56,13 @@ export function queueCosts(log) {
 // Each route's ceiling: the most it can make at the worst cases collabAudit() drives (the table
 // in model.md says why each is fixed). v3 and legacy share handlers; both are listed.
 export const CEILINGS = {
+  // Early 304s (v3; api/v3.ts conditional with the Repo DO's version from the read the route
+  // makes anyway): auth 3 + that read. GET pull's skips the engine and settle (8–10 → 4).
+  "GET {v3}/pulls (304)": 4, "GET {v3}/pulls/{n} (304)": 4, "GET {v3}/pulls/{n}/reviews (304)": 4,
+  "GET {v3}/pulls/{n}/comments (304)": 4, "GET {v3}/pulls/{n}/threads (304)": 4,
+  "GET {v3}/issues (304)": 4, "GET {v3}/issues/{n} (304)": 4, "GET {v3}/issues/{n}/comments (304)": 4,
+  // platform's automatic ETag over a built body (conditionalize): no saving, same count.
+  "GET {v3}/labels (304)": 4,
   // GET pull (legacy and v3, both driven through a deleted fork): 8 from a branch (pullView, engine ×3, settlePull); a fork's pull adds its
   // fork check (1, and 1 more on the first read after the fork is deleted): 10.
   // Auto-merge (collab-engine's #35): enable/disable, one Repo DO call each plus pullOr404 and auth.
@@ -66,23 +75,23 @@ export const CEILINGS = {
   "DELETE {v3}/branches/{branch}/protection": 2, "DELETE {v3}/issues/{n}": 0,
   "DELETE {v3}/pulls/{n}/requested_reviewers": 6, "DELETE {v3}/pulls/{n}/threads/{n}/resolution": 6,
   "GET {repo}/assignees": 4, "GET {repo}/assignees/{login}": 4, "GET {repo}/branches/{branch}/protection": 3,
-  "GET {repo}/issues": 4, "GET {repo}/issues/{n}": 4, "GET {repo}/issues/{n}/comments": 5,
+  "GET {repo}/issues": 4, "GET {repo}/issues/{n}": 4, "GET {repo}/issues/{n}/comments": 4,
   "GET {repo}/issues/{n}/events": 5, "GET {repo}/issues/{n}/timeline": 5, "GET {repo}/issues/comments": 4,
   "GET {repo}/issues/comments/{n}": 4, "GET {repo}/labels": 4, "GET {repo}/labels/{name}": 4,
   "GET {repo}/milestones": 4, "GET {repo}/milestones/{n}": 4, "GET {repo}/pulls": 4,
-  "GET {repo}/pulls/{n}": 10, "GET {repo}/pulls/{n}/page": 10, "GET {repo}/issues/{n}/page": 8, "GET {repo}/issues/{n}/lists": 6, "GET {repo}/pulls/{n}/comments": 5, "GET {repo}/pulls/{n}/commits": 6,
+  "GET {repo}/pulls/{n}": 10, "GET {repo}/pulls/{n}/page": 10, "GET {repo}/issues/{n}/page": 8, "GET {repo}/issues/{n}/lists": 6, "GET {repo}/pulls/{n}/comments": 4, "GET {repo}/pulls/{n}/commits": 6,
   "GET {repo}/pulls/{n}/files": 6, "GET {repo}/pulls/{n}/merge": 4,
-  "GET {repo}/pulls/{n}/requested_reviewers": 5, "GET {repo}/pulls/{n}/reviews": 5,
-  "GET {repo}/pulls/{n}/reviews/{n}/comments": 4, "GET {repo}/pulls/{n}/threads": 5,
+  "GET {repo}/pulls/{n}/requested_reviewers": 5, "GET {repo}/pulls/{n}/reviews": 4,
+  "GET {repo}/pulls/{n}/reviews/{n}/comments": 4, "GET {repo}/pulls/{n}/threads": 4,
   "GET {repo}/pulls/{n}/threads/{n}": 5, "GET {repo}/pulls/comments": 4, "GET {repo}/reviews": 4,
   "GET {repo}/reviews/{n}": 9, "GET {repo}/rules/branches/{branch}": 4, "GET {v3}/assignees": 4,
   "GET {v3}/branches/{branch}/protection": 2, "GET {v3}/issues": 4, "GET {v3}/issues/{n}": 4,
-  "GET {v3}/issues/{n}/comments": 5, "GET {v3}/issues/{n}/events": 5, "GET {v3}/issues/{n}/timeline": 5,
+  "GET {v3}/issues/{n}/comments": 4, "GET {v3}/issues/{n}/events": 5, "GET {v3}/issues/{n}/timeline": 5,
   "GET {v3}/issues/comments": 4, "GET {v3}/labels": 4, "GET {v3}/labels/{name}": 4, "GET {v3}/milestones": 4,
-  "GET {v3}/pulls": 4, "GET {v3}/pulls/{n}": 10, "GET {v3}/pulls/{n}/page": 10, "GET {v3}/issues/{n}/page": 8, "GET {v3}/issues/{n}/lists": 6, "GET {v3}/pulls/{n}/comments": 5,
+  "GET {v3}/pulls": 4, "GET {v3}/pulls/{n}": 10, "GET {v3}/pulls/{n}/page": 10, "GET {v3}/issues/{n}/page": 8, "GET {v3}/issues/{n}/lists": 6, "GET {v3}/pulls/{n}/comments": 4,
   "GET {v3}/pulls/{n}/commits": 7, "GET {v3}/pulls/{n}/files": 6, "GET {v3}/pulls/{n}/requested_reviewers": 5,
-  "GET {v3}/pulls/{n}/reviews": 5, "GET {v3}/pulls/{n}/reviews/{n}/comments": 4,
-  "GET {v3}/pulls/{n}/threads": 5, "GET {v3}/pulls/{n}/threads/{n}": 5, "GET {v3}/pulls/comments": 4,
+  "GET {v3}/pulls/{n}/reviews": 4, "GET {v3}/pulls/{n}/reviews/{n}/comments": 4,
+  "GET {v3}/pulls/{n}/threads": 4, "GET {v3}/pulls/{n}/threads/{n}": 5, "GET {v3}/pulls/comments": 4,
   "GET {v3}/rules/branches/{branch}": 4, "GET /api/reviews": 2, "PATCH {repo}/issues/{n}": 6,
   "PATCH {repo}/issues/comments/{n}": 6, "PATCH {repo}/labels/{name}": 4, "PATCH {repo}/pulls/{n}": 7,
   "PATCH {v3}/issues/{n}": 7, "PATCH {v3}/pulls/{n}": 7, "POST {repo}/issues": 6,

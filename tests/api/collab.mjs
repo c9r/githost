@@ -726,5 +726,66 @@ export async function collab(t) {
     expect(files2.includes("g5.txt"), `files after the fork is gone: ${files2}`);
   });
 
+  await check("collab: polled v3 GETs answer 304 early when nothing changed (fewer subrequests), 200 with a new ETag after a comment, a push, a check", async () => {
+    const V = `/api/v3/repos/acceptance/${R}`;
+    await git(work, "fetch", "-q", remote(R, alice), "main");
+    await git(work, "checkout", "-q", "-B", "etag", "FETCH_HEAD");
+    writeFileSync(join(work, "etag.txt"), "one\n");
+    await git(work, "add", ".");
+    await git(work, "commit", "-qm", "etag one");
+    await git(work, "push", "-q", "-f", remote(R, alice), "etag");
+    const pr = await ok("POST", `${V}/pulls`, { auth: bearer(alice), body: { title: "ETags", head: "etag", base: "main" } });
+    const cost = (r) => Number(r.headers.get("x-githost-subrequests"));
+    // Poll as a client does: send the last ETag; writes that land after a read (the queue's code
+    // owners, the index flush) can change it a few times, so wait for an answer to settle.
+    const poll = async (path, tag = null) => {
+      for (let i = 0; i < 40; i++) {
+        const r = await call("GET", path, { auth: bearer(walt), headers: tag ? { "if-none-match": tag } : {} });
+        if (r.status === 304) return { tag, r, full: null };
+        eq(r.status, 200, `${path}: ${r.status} ${r.text}`);
+        expect(/^W\/"/.test(r.headers.get("etag") ?? ""), `${path}: a weak ETag, got ${r.headers.get("etag")}`);
+        if (r.headers.get("etag") === tag) return { tag, r, full: r };
+        tag = r.headers.get("etag");
+        await new Promise((res) => setTimeout(res, 150));
+      }
+      throw new Error(`${path}: never settled`);
+    };
+    const routes = [`/pulls/${pr.number}`, "/pulls?state=all&per_page=100", `/pulls/${pr.number}/reviews`, `/pulls/${pr.number}/comments`, `/pulls/${pr.number}/threads`, "/issues?state=all&per_page=100", `/issues/${pr.number}`, `/issues/${pr.number}/comments`];
+    const tags = {};
+    for (const path of routes) {
+      const first = await call("GET", V + path, { auth: bearer(walt) });
+      const settled = await poll(V + path, first.headers.get("etag"));
+      eq(settled.r.status, 304, `${path}: an unchanged poll is 304`);
+      eq(settled.r.text, "", `${path}: no body`);
+      expect(cost(settled.r) <= cost(first), `${path}: the 304 (${cost(settled.r)}) costs no more than the 200 (${cost(first)})`);
+      tags[path] = settled.tag;
+    }
+    // GET pull's 304 skips the engine (mergeability, diff, log) and the settle call.
+    const full = await call("GET", `${V}/pulls/${pr.number}`, { auth: bearer(walt) });
+    const same = await call("GET", `${V}/pulls/${pr.number}`, { auth: bearer(walt), headers: { "if-none-match": full.headers.get("etag") } });
+    if (same.status === 304) expect(cost(same) <= cost(full) - 4, `GET pull: 304 ${cost(same)} vs 200 ${cost(full)}`);
+    // Another caller's ETag isn't this one's (the viewer block is theirs).
+    eq((await call("GET", `${V}/pulls/${pr.number}`, { auth: bearer(alice), headers: { "if-none-match": tags[`/pulls/${pr.number}`] } })).status, 200, "another caller's tag");
+    const changed = async (what) => {
+      for (const path of [`/pulls/${pr.number}`, `/issues/${pr.number}`, `/issues/${pr.number}/comments`]) {
+        const r = await call("GET", V + path, { auth: bearer(walt), headers: { "if-none-match": tags[path] } });
+        eq(r.status, 200, `${path} after ${what}`);
+        expect(r.headers.get("etag") !== tags[path], `${path}: a new ETag after ${what}`);
+        tags[path] = (await poll(V + path, r.headers.get("etag"))).tag;
+      }
+    };
+    await ok("POST", `${V}/issues/${pr.number}/comments`, { auth: bearer(alice), body: { body: "a comment" } });
+    await changed("a comment");
+    writeFileSync(join(work, "etag.txt"), "two\n");
+    await git(work, "commit", "-qam", "etag two");
+    await git(work, "push", "-q", remote(R, alice), "etag");
+    for (let i = 0; i < 40 && (await ok("GET", `${V}/pulls/${pr.number}`, { auth: bearer(walt) })).head.sha !== (await git(work, "rev-parse", "HEAD")); i++) await new Promise((res) => setTimeout(res, 150));
+    await changed("a push");
+    const head = await git(work, "rev-parse", "HEAD");
+    eq((await call("POST", `${V}/statuses/${head}`, { auth: bearer(alice), body: { state: "success", context: "etag" } })).status, 201, "a status");
+    await changed("a check");
+    await ok("PATCH", `${V}/pulls/${pr.number}`, { auth: bearer(alice), body: { state: "closed" } });
+  });
+
   return { R, alice, walt, rita, olga, work, api, n1 };
 }
