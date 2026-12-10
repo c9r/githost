@@ -19,7 +19,7 @@ export async function notifyConsumer(batch: MessageBatch<QueueBody>, env: Env): 
   if (!evs.length || !env.NOTIFY_DELIVER) return;
   const wanted = evs.map((ev) => ({
     repo: handleOf(ev.repo.full_name),
-    logins: [...new Set(ev.notify!.participants.map((p) => p.login))].filter((l) => l !== ev.actor.login).slice(0, PER_EVENT),
+    logins: [...new Set(ev.notify!.participants.filter((p) => p.self || p.login !== ev.actor.login).map((p) => p.login))].slice(0, PER_EVENT),
   }));
   const readers = (await indexStub(env).readersOf(wanted.filter((w) => w.logins.length))) as Record<string, string[]>;
   const out: Delivery[] = [];
@@ -27,7 +27,7 @@ export async function notifyConsumer(batch: MessageBatch<QueueBody>, env: Env): 
     const ok = new Set(readers[handleOf(ev.repo.full_name)] ?? []);
     const seen = new Set<string>();
     for (const p of ev.notify!.participants) {
-      if (p.login === ev.actor.login || !ok.has(p.login) || seen.has(p.login) || seen.size >= PER_EVENT) continue;
+      if ((p.login === ev.actor.login && !p.self) || !ok.has(p.login) || seen.has(p.login) || seen.size >= PER_EVENT) continue;
       seen.add(p.login);
       out.push({ login: p.login, event: ev.id, repo: ev.repo, subject: ev.notify!.subject, reason: p.reason, at: Date.parse(ev.at) });
     }
