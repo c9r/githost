@@ -262,6 +262,14 @@ files, `path` relative to the repo root). 404 if the path isn't a directory.
 ### `GET /api/repos/:repo/raw?ref=<ref|oid>&path=<file>`
 The file's bytes, `content-type: application/octet-stream`, `etag` = blob oid.
 
+### `GET /api/repos/:repo/highlight?ref=<ref|oid>&path=<file>`
+`{"ref", "path", "oid", "language": string|null, "lines": [html]|null}`: the file syntax
+highlighted by the engine, one HTML string per line (`\n`-split; a final newline adds no line).
+Text is HTML-escaped; tokens are `<span class="t-K">` with K one of `c` comment, `s` string,
+`k` keyword, `n` number/constant, `f` function/entity, `t` type, `g` tag, `a` attribute,
+`v` variable, `p` punctuation, `d`/`i` diff deletion/insertion, `h` heading. `lines` is null
+for binary files, files over 128 KiB, and languages without a grammar. Cached by blob.
+
 `tree?recursive=1` plus `raw` is the cheap way to get one file or one subtree without cloning.
 
 `ref` accepts a full ref name (`refs/heads/main`), a short branch or tag name (`main`,
