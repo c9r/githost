@@ -2,8 +2,9 @@
 //! GITHUB_ENV / GITHUB_OUTPUT / GITHUB_PATH / GITHUB_STEP_SUMMARY files, the checkout builtin,
 //! timeouts and cancellation, status callbacks and the masked log.
 
+use crate::artifact;
 use crate::exec::{self, Limits, Sandbox};
-use crate::gateway::{Gateway, JobStatus, StepStatus};
+use crate::gateway::{ArtifactCreate, ArtifactCreated, ArtifactInfo, Gateway, JobStatus, StepStatus};
 use crate::git::Store;
 use crate::log::{self, JobLog, Masker};
 use crate::workflow::expr::{self, Scope, Status};
@@ -118,6 +119,11 @@ struct Runner<'a> {
     steps_ctx: Map<String, Value>,
     failed: bool,
 }
+
+/// A step's summary is at most this (GitHub's limit); the job's, stored, too.
+pub const SUMMARY_STEP_MAX: usize = 1 << 20;
+pub const SUMMARY_MAX: usize = 1 << 20;
+const SUMMARY_CUT: &str = "\n\n*This summary was truncated at 1 MiB.*\n";
 
 pub fn now() -> String {
     log::timestamp()
@@ -478,14 +484,7 @@ impl Runner<'_> {
                 Err(e) => self.line(&format!("##[warning]outputs.{name}: {e}")),
             }
         }
-        if !self.summary.is_empty() {
-            self.line("##[group]Job summary (GITHUB_STEP_SUMMARY)");
-            let s = std::mem::take(&mut self.summary);
-            for l in s.lines() {
-                self.line(l);
-            }
-            self.line("##[endgroup]");
-        }
+        self.store_summary();
         let conclusion = if self.cancelled() {
             "cancelled"
         } else if timed_out {
@@ -613,15 +612,19 @@ impl Runner<'_> {
         let step_env = self.eval_env(&step.env, scope)?;
         match &step.kind {
             StepKind::Uses { action, with } => {
-                if !workflow::is_checkout(action) {
+                let Some(builtin) = workflow::builtin(action) else {
                     self.line(&format!("##[group]Run {action}"));
                     self.line("##[endgroup]");
                     return Err(format!(
-                        "uses: {action} isn't supported by githost's runner: only actions/checkout is built in. Replace this step with run: commands that do the same."
+                        "uses: {action} isn't supported by githost's runner: the built-in actions are actions/checkout, actions/upload-artifact and actions/download-artifact. Replace this step with run: commands that do the same."
                     ));
-                }
+                };
                 let with = expr::eval_deep(&Value::Object(with.clone()), scope).map_err(|e| format!("with: {e}"))?;
-                self.checkout(action, &with)?;
+                match builtin {
+                    workflow::Builtin::Checkout => self.checkout(action, &with)?,
+                    workflow::Builtin::Upload => self.upload_artifact(action, number, &with)?,
+                    workflow::Builtin::Download => self.download_artifact(action, &with)?,
+                }
                 Ok(Proc::Exited(0))
             }
             StepKind::Run { script, shell, working_directory } => {
@@ -726,7 +729,10 @@ impl Runner<'_> {
         }
         let s = read("summary");
         if !s.is_empty() {
-            let s: String = s.chars().take(1 << 20).collect();
+            if s.len() > SUMMARY_STEP_MAX {
+                self.line(&format!("##[warning]This step's summary is {} KiB; a step's summary is at most 1 MiB, so it wasn't kept.", s.len() >> 10));
+                return;
+            }
             self.summary.push_str(&s);
             if !self.summary.ends_with('\n') {
                 self.summary.push('\n');
@@ -874,6 +880,211 @@ impl Runner<'_> {
             "save-state" | "echo" => {}
             _ => self.line(&text),
         }
+    }
+
+    /// The job's step summaries, masked and capped, to the gateway (our job JSON's `summary_url`).
+    fn store_summary(&mut self) {
+        let s = std::mem::take(&mut self.summary);
+        if s.is_empty() {
+            return;
+        }
+        let mut m = self.log.masker.mask_str(&s);
+        if m.len() > SUMMARY_MAX {
+            let mut cut = SUMMARY_MAX - SUMMARY_CUT.len();
+            while !m.is_char_boundary(cut) {
+                cut -= 1;
+            }
+            m.truncate(cut);
+            m.push_str(SUMMARY_CUT);
+        }
+        match self.env.gw.summary(&self.env.repo, self.job_id, m.as_bytes()) {
+            Ok(()) => self.line(&format!("Job summary stored ({} bytes)", m.len())),
+            Err(e) => self.line(&format!("##[warning]Could not store the job summary: {e}")),
+        }
+    }
+
+    fn with_str(with: &Value, k: &str) -> Option<String> {
+        with.get(k).filter(|v| !v.is_null()).map(expr::to_string).filter(|s| !s.is_empty())
+    }
+
+    fn with_bool(with: &Value, k: &str, default: bool) -> bool {
+        match with.get(k) {
+            None | Some(Value::Null) => default,
+            Some(Value::Bool(b)) => *b,
+            Some(v) => expr::to_string(v).eq_ignore_ascii_case("true"),
+        }
+    }
+
+    fn run_id(&self) -> Result<u64, String> {
+        expr::to_string(&self.env.github["run_id"]).parse().map_err(|_| "this job has no run id".to_string())
+    }
+
+    /// `actions/upload-artifact`: zip the selected files and upload them in parts.
+    fn upload_artifact(&mut self, action: &str, number: usize, with: &Value) -> Result<(), String> {
+        self.line(&format!("##[group]Run {action} (githost builtin)"));
+        let r = self.upload_inner(number, with);
+        self.line("##[endgroup]");
+        r
+    }
+
+    fn upload_inner(&mut self, number: usize, with: &Value) -> Result<(), String> {
+        let name = Self::with_str(with, "name").unwrap_or_else(|| "artifact".into());
+        artifact::valid_name(&name)?;
+        let paths = Self::with_str(with, "path").ok_or("actions/upload-artifact: with.path is required")?;
+        let if_none = Self::with_str(with, "if-no-files-found").unwrap_or_else(|| "warn".into());
+        if !matches!(if_none.as_str(), "warn" | "error" | "ignore") {
+            return Err(format!("if-no-files-found must be warn, error or ignore, not {if_none:?}"));
+        }
+        let retention = match Self::with_str(with, "retention-days") {
+            None => None,
+            Some(v) => match v.parse::<u32>() {
+                Ok(0) => None,
+                Ok(d) if d <= 90 => Some(d),
+                _ => return Err(format!("retention-days must be 1 to 90, not {v:?}")),
+            },
+        };
+        let level = match Self::with_str(with, "compression-level") {
+            None => 6,
+            Some(v) => v.parse::<u32>().ok().filter(|l| *l <= 9).ok_or_else(|| format!("compression-level must be 0 to 9, not {v:?}"))?,
+        };
+        let overwrite = Self::with_bool(with, "overwrite", false);
+        let hidden = Self::with_bool(with, "include-hidden-files", false);
+        for k in with.as_object().map(|m| m.keys().cloned().collect::<Vec<_>>()).unwrap_or_default() {
+            if !matches!(k.as_str(), "name" | "path" | "if-no-files-found" | "retention-days" | "compression-level" | "overwrite" | "include-hidden-files") {
+                self.line(&format!("with.{k}: ignored by githost's builtin upload-artifact"));
+            }
+        }
+        let (root, files) = artifact::select(&paths, &self.workspace, &self.root, hidden)?;
+        if files.is_empty() {
+            let msg = format!("No files were found with the provided path: {}. No artifacts will be uploaded.", paths.trim());
+            return match if_none.as_str() {
+                "error" => Err(msg),
+                "warn" => {
+                    self.line(&format!("##[warning]{msg}"));
+                    Ok(())
+                }
+                _ => {
+                    self.line(&msg);
+                    Ok(())
+                }
+            };
+        }
+        self.line(&format!("With the provided path, there will be {} files uploaded (relative to {})", files.len(), root.display()));
+        let zip_path = self.root.join("tmp").join(format!("artifact-{number}.zip"));
+        let t = Instant::now();
+        let (size, digest) = artifact::zip(&files, &zip_path, level)?;
+        self.line(&format!("Zipped {} files into {size} bytes ({digest}) in {} ms", files.len(), t.elapsed().as_millis()));
+        let res = self.send_artifact(&name, &zip_path, size, &digest, retention, overwrite);
+        std::fs::remove_file(&zip_path).ok();
+        let created = res?;
+        self.line(&format!("Artifact {name} has been successfully uploaded! Final size is {size} bytes. Artifact ID is {}", created.artifact_id));
+        self.step_outputs.insert("artifact-id".into(), json!(created.artifact_id.to_string()));
+        self.step_outputs.insert("artifact-url".into(), json!(created.url));
+        self.step_outputs.insert("artifact-digest".into(), json!(digest.trim_start_matches("sha256:")));
+        Ok(())
+    }
+
+    fn send_artifact(&mut self, name: &str, zip: &Path, size: u64, digest: &str, retention: Option<u32>, overwrite: bool) -> Result<ArtifactCreated, String> {
+        let gw = self.env.gw.clone();
+        let repo = self.env.repo.clone();
+        let req = ArtifactCreate { name: name.into(), size, digest: digest.into(), retention_days: retention, overwrite };
+        let created = gw.artifact_create(&repo, self.job_id, &req).map_err(|e| e.to_string())?;
+        let part_size = created.part_size.clamp(5 << 20, 64 << 20) as usize;
+        let sent = (|| -> Result<(), String> {
+            let mut f = std::fs::File::open(zip).map_err(|e| e.to_string())?;
+            let mut parts = Vec::new();
+            let mut buf = vec![0u8; part_size.min(size.max(1) as usize)];
+            let mut n = 1u32;
+            loop {
+                let mut filled = 0;
+                while filled < buf.len() {
+                    let k = f.read(&mut buf[filled..]).map_err(|e| e.to_string())?;
+                    if k == 0 {
+                        break;
+                    }
+                    filled += k;
+                }
+                if filled == 0 {
+                    break;
+                }
+                if self.cancelled() {
+                    return Err("cancelled".into());
+                }
+                parts.push(gw.artifact_part(&repo, self.job_id, created.artifact_id, &created.upload_id, n, &buf[..filled]).map_err(|e| e.to_string())?);
+                self.line(&format!("Uploaded part {n} ({filled} bytes)"));
+                self.heartbeat();
+                n += 1;
+                if filled < buf.len() {
+                    break;
+                }
+            }
+            gw.artifact_complete(&repo, self.job_id, created.artifact_id, &created.upload_id, &parts).map_err(|e| e.to_string())
+        })();
+        if let Err(e) = sent {
+            gw.artifact_abort(&repo, self.job_id, created.artifact_id, &created.upload_id).ok();
+            return Err(format!("uploading artifact {name}: {e}"));
+        }
+        Ok(created)
+    }
+
+    /// `actions/download-artifact`: artifacts of this run, by name, pattern, or all.
+    fn download_artifact(&mut self, action: &str, with: &Value) -> Result<(), String> {
+        self.line(&format!("##[group]Run {action} (githost builtin)"));
+        let r = self.download_inner(with);
+        self.line("##[endgroup]");
+        r
+    }
+
+    fn download_inner(&mut self, with: &Value) -> Result<(), String> {
+        for k in ["run-id", "github-token", "repository"] {
+            if Self::with_str(with, k).is_some() {
+                return Err(format!("with.{k}: githost's builtin download-artifact reads artifacts of this run only"));
+            }
+        }
+        let name = Self::with_str(with, "name");
+        let pattern = Self::with_str(with, "pattern");
+        let merge = Self::with_bool(with, "merge-multiple", false);
+        let rel = Self::with_str(with, "path").unwrap_or_default();
+        let dest = artifact::normalize(&self.workspace.join(&rel));
+        if !dest.starts_with(&self.root) {
+            return Err(format!("path {rel:?} is outside the job's directory"));
+        }
+        let all = self.env.gw.artifacts(&self.env.repo, self.run_id()?).map_err(|e| e.to_string())?;
+        let chosen: Vec<ArtifactInfo> = match &name {
+            Some(n) => match all.iter().find(|a| &a.name == n) {
+                Some(a) => vec![a.clone()],
+                None => {
+                    let have: Vec<&str> = all.iter().map(|a| a.name.as_str()).collect();
+                    return Err(format!("Unable to download artifact(s): Artifact not found for name: {n}. This run has: {}", if have.is_empty() { "no artifacts".into() } else { have.join(", ") }));
+                }
+            },
+            None => {
+                let mut seen = std::collections::HashSet::new();
+                all.iter().filter(|a| pattern.as_deref().is_none_or(|p| artifact::name_matches(p, &a.name))).filter(|a| seen.insert(a.name.clone())).cloned().collect()
+            }
+        };
+        if chosen.is_empty() {
+            self.line("No artifacts to download.");
+        }
+        for a in &chosen {
+            let zip = self.root.join("tmp").join(format!("download-{}.zip", a.id));
+            let t = Instant::now();
+            self.env.gw.artifact_download(&self.env.repo, a.id, &zip).map_err(|e| format!("downloading artifact {}: {e}", a.name))?;
+            if !a.digest.is_empty() {
+                let got = artifact::sha256_file(&zip)?;
+                if got != a.digest {
+                    std::fs::remove_file(&zip).ok();
+                    return Err(format!("artifact {} is corrupt: expected {}, got {got}", a.name, a.digest));
+                }
+            }
+            let target = if name.is_some() || merge { dest.clone() } else { dest.join(&a.name) };
+            let n = artifact::unzip(&zip, &target);
+            std::fs::remove_file(&zip).ok();
+            let n = n?;
+            self.line(&format!("Artifact {} ({} bytes, {n} files) downloaded to {} in {} ms", a.name, a.size, target.display(), t.elapsed().as_millis()));
+        }
+        self.step_outputs.insert("download-path".into(), json!(dest.to_string_lossy()));
+        Ok(())
     }
 
     fn checkout(&mut self, action: &str, with: &Value) -> Result<(), String> {
