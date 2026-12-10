@@ -9,6 +9,7 @@ import type { CollabOp } from "../repo";
 import type { Blocker } from "./gate";
 import { type Live, pullJson, reviewCommentJson, reviewJson, stored, threadJson } from "./shape";
 import { viewer } from "./viewer";
+import type { Owners } from "./owners";
 import type { LineComment, MergeMethod, PullData, ReviewEvent } from "./store";
 
 const write = (c: CollabCtx, op: CollabOp) => c.stub.collab(c.actor, op);
@@ -45,6 +46,14 @@ type DiffFile = { path: string; oldPath: string | null; status: string; addition
 
 type MethodState = { state: "up-to-date" | "fast-forward" | "clean" | "conflict"; conflicts: string[]; conflictCommit?: string | null };
 type Mergeability = { merge: MethodState; squash: MethodState; rebase: MethodState };
+/** The engine's mergeability answer when asked for code owners too. */
+type WithOwners = Mergeability & { owners?: Owners };
+/** Split the code owners off an engine answer (pulls/owners.ts). */
+const ownersOf = (m: WithOwners | null): { methods: Mergeability | null; owners: Owners | null } => {
+  if (!m) return { methods: null, owners: null };
+  const { owners, ...methods } = m;
+  return { methods, owners: owners ?? null };
+};
 
 /**
  * Mergeability per method (merge, squash, rebase: one engine dry run for all three) and size
@@ -57,12 +66,13 @@ async function live(c: CollabCtx, d: PullData): Promise<Live> {
   const s = await c.stub.state();
   const tip = s.refs.find((r) => r.name === p.target)?.oid ?? null;
   const [m, diff, log] = await Promise.all([
-    tip ? engine<Mergeability>(c, "mergeability", s.packs, { ours: tip, theirs: p.head }).catch(() => null) : null,
+    tip ? engine<WithOwners>(c, "mergeability", s.packs, { ours: tip, theirs: p.head, owners: true }).then(ownersOf).catch(() => null) : null,
     engine<{ files: DiffFile[] }>(c, "diff", s.packs, { base: tip, head: p.head }),
     engine<Commit[]>(c, "log", s.packs, { start: [p.head], hide: tip ? [tip] : [], limit: 250 }),
   ]);
   const ff: MethodState = { state: "fast-forward", conflicts: [] };
-  const methods: Mergeability | null = !tip ? { merge: ff, squash: { state: "clean", conflicts: [] }, rebase: ff } : m;
+  const methods: Mergeability | null = !tip ? { merge: ff, squash: { state: "clean", conflicts: [] }, rebase: ff } : (m?.methods ?? null);
+  const owners = m?.owners ?? null;
   const mergeable = !methods ? "unknown" : methods.merge.state === "conflict" ? "conflict" : methods.merge.state === "clean" ? "clean" : "fast-forward";
   const conflicts = methods?.merge.state === "conflict" ? methods.merge.conflicts : null;
   const size = {
@@ -70,7 +80,7 @@ async function live(c: CollabCtx, d: PullData): Promise<Live> {
     additions: diff.files.reduce((n, f) => n + (f.additions ?? 0), 0),
     deletions: diff.files.reduce((n, f) => n + (f.deletions ?? 0), 0),
   };
-  if (methods) await c.stub.noteCheck(p.id, { head: p.head, tip: tip ?? ZERO, mergeable, conflicts, size, methods });
+  if (methods) await c.stub.noteCheck(p.id, { head: p.head, tip: tip ?? ZERO, mergeable, conflicts, size, methods, ...(owners ? { owners } : {}) });
   // GitHub's mergeable_state and what blocks the merge, from the base's protection rule
   // (pulls/gate.ts, in the Repo DO): draft, dirty, blocked, behind, unstable, clean.
   const g = await c.stub.gate(p.id, who(c), methods);
@@ -83,6 +93,7 @@ async function live(c: CollabCtx, d: PullData): Promise<Live> {
     mergeability: methods,
     commits: log.length,
     size,
+    codeOwners: owners,
   };
 }
 
@@ -195,8 +206,13 @@ async function merge(c: CollabCtx, d: PullData, v: Record<string, unknown>): Pro
   const tip = s.refs.find((r) => r.name === p.target)?.oid ?? null;
   let g = await c.stub.gate(p.id, who(c));
   let methods: Mergeability | null = null;
-  if (g?.strict && !g.checked && tip) {
-    methods = await engine<Mergeability>(c, "mergeability", s.packs, { ours: tip, theirs: p.head });
+  // Code owners not yet known for this head and tip (nobody has opened the pull request since):
+  // the same dry run computes them; they're noted (and requested) before the gate looks again.
+  const ownersPending = !!g?.blockers.some((b) => b.rule === "require_code_owner_reviews" && b.reason === "code owners pending");
+  if (((g?.strict && !g.checked) || ownersPending) && tip) {
+    const m = ownersOf(await engine<WithOwners>(c, "mergeability", s.packs, { ours: tip, theirs: p.head, owners: ownersPending }));
+    methods = m.methods;
+    if (m.owners) await c.stub.noteCheck(p.id, { head: p.head, tip, mergeable: "unknown", conflicts: null, size: null, owners: m.owners });
     g = await c.stub.gate(p.id, who(c), methods);
   }
   if (g?.blockers.length) blocked(g.blockers);
@@ -505,7 +521,7 @@ export const pullRoutes: Route[] = [
         lineComment(x && typeof x === "object" ? (x as Record<string, unknown>) : fail(422, "bad comment"), null),
       );
       const commitId = optStr(v.commit_id, "commit_id", 40) ?? null;
-      const id = unwrap<number>(await write(c, { op: "review", n, event, body: text, commitId, comments: await withHunks(c, d, comments, commitId) }));
+      const id = unwrap<number>(await write(c, { op: "review", n, event, body: text, commitId, comments: await withHunks(c, d, comments, commitId), teams: c.teams }));
       return reply(reviewJson(c, n, (await c.stub.pullReview(n, id))!));
     },
   },
