@@ -50,6 +50,15 @@ pub struct Workflow {
     pub env: Map<String, Value>,
     pub defaults: RunDefaults,
     pub jobs: Vec<Job>,
+    pub concurrency: Option<Concurrency>,
+}
+
+/// `concurrency:` (workflow or job): a group (a template) and whether a newer run cancels the
+/// running one (a bool or a template).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Concurrency {
+    pub group: String,
+    pub cancel_in_progress: Option<Value>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -114,10 +123,11 @@ pub struct Job {
     pub env: Map<String, Value>,
     pub defaults: RunDefaults,
     pub steps: Vec<Step>,
+    pub concurrency: Option<Concurrency>,
     /// Keys githost doesn't run (container, services, a reusable workflow): the job fails with
     /// this message instead of running without them.
     pub unsupported: Option<String>,
-    /// Keys accepted and ignored (permissions, concurrency, environment): noted in the log.
+    /// Keys accepted and ignored (permissions, environment): noted in the log.
     pub ignored: Vec<String>,
 }
 
@@ -153,6 +163,26 @@ impl Workflow {
     }
     pub fn display_name(&self) -> String {
         self.name.clone().unwrap_or_else(|| self.path.clone())
+    }
+}
+
+impl Concurrency {
+    /// The group (trimmed) and cancel-in-progress, evaluated in `scope`. An empty group means
+    /// no concurrency, as on GitHub when the expression comes out empty.
+    pub fn eval(&self, scope: &expr::Scope) -> Result<Option<(String, bool)>, String> {
+        let group = expr::eval_string(&self.group, scope).map_err(|e| format!("concurrency.group: {e}"))?;
+        let group = group.trim().to_string();
+        if group.is_empty() {
+            return Ok(None);
+        }
+        if group.chars().count() > 400 {
+            return Err("concurrency.group is longer than 400 characters".into());
+        }
+        let cancel = match &self.cancel_in_progress {
+            None => false,
+            Some(v) => expr::truthy(&expr::eval_deep(v, scope).map_err(|e| format!("concurrency.cancel-in-progress: {e}"))?),
+        };
+        Ok(Some((group, cancel)))
     }
 }
 
@@ -226,6 +256,35 @@ impl P {
     fn check_cond(&mut self, line: usize, s: &str, what: &str) {
         if let Err(e) = expr::parse_condition(s) {
             self.err(line, format!("{what}: invalid expression: {e}"));
+        }
+    }
+
+    /// `concurrency: <group>` or `concurrency: {group, cancel-in-progress}`.
+    fn concurrency(&mut self, n: &Node, what: &str) -> Option<Concurrency> {
+        match &n.v {
+            N::Map(m) => {
+                let mut c = Concurrency::default();
+                let mut have_group = false;
+                for (k, v) in m {
+                    match k.key().as_str() {
+                        "group" => {
+                            have_group = true;
+                            c.group = self.string(v, &format!("{what}.group")).unwrap_or_default();
+                        }
+                        "cancel-in-progress" => c.cancel_in_progress = self.scalar_value(v, &format!("{what}.cancel-in-progress")),
+                        other => self.err(k.line, format!("unknown key {what}.{other} (allowed: group, cancel-in-progress)")),
+                    }
+                }
+                if !have_group {
+                    self.err(n.line, format!("{what} needs a group"));
+                }
+                Some(c)
+            }
+            N::Seq(_) | N::Null => {
+                self.err(n.line, format!("{what} must be a group name or a mapping with group and cancel-in-progress"));
+                None
+            }
+            _ => self.string(n, what).map(|group| Concurrency { group, cancel_in_progress: None }),
         }
     }
 
@@ -616,8 +675,9 @@ impl P {
                 }
                 "container" | "services" => j.unsupported = Some(format!("jobs.{id}.{key} isn't supported by githost's runner (no containers inside jobs); remove it and install what the job needs in a step")),
                 "uses" | "with" | "secrets" => j.unsupported = Some(format!("jobs.{id}.{key}: reusable workflows aren't supported by githost's runner yet; inline the called workflow's jobs")),
-                "permissions" | "concurrency" | "environment" => j.ignored.push(key),
-                other => self.err(k.line, format!("unknown key jobs.{id}.{other} (allowed: name, runs-on, needs, if, strategy, timeout-minutes, continue-on-error, outputs, env, defaults, steps)")),
+                "concurrency" => j.concurrency = self.concurrency(v, &format!("jobs.{id}.concurrency")),
+                "permissions" | "environment" => j.ignored.push(key),
+                other => self.err(k.line, format!("unknown key jobs.{id}.{other} (allowed: name, runs-on, needs, if, strategy, timeout-minutes, continue-on-error, outputs, env, defaults, concurrency, steps)")),
             }
         }
         let reusable = j.unsupported.as_deref().is_some_and(|u| u.contains("reusable"));
@@ -684,7 +744,8 @@ pub fn parse(path: &str, src: &str) -> Result<Workflow, Errors> {
                     p.err(v.line, "jobs: is empty; add at least one job");
                 }
             }
-            "permissions" | "concurrency" => {}
+            "concurrency" => w.concurrency = p.concurrency(v, "concurrency"),
+            "permissions" => {}
             other => p.err(k.line, format!("unknown top-level key {other:?} (allowed: name, run-name, on, env, defaults, jobs, permissions, concurrency)")),
         }
     }
