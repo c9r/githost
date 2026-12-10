@@ -135,15 +135,15 @@ async function main() {
       // Back on the real clock, the merged packs are past their grace: collection runs.
       await ok("PUT", "/api/dev/clock", { body: { at: null } });
       await until("the parent's collection", async () => (await net(parent)).garbage.length === 0);
+      // The fork's clone reads the shared pack from R2: it is still there.
+      const head = await fsckClone(fork, rita, "fork");
+      eq(head.length, 40, "fork head");
+      await fsckClone(parent, alice, "parent");
       // The parent let go; the fork still holds the shared pack, and nobody holds the others.
       const h = (await net(fork)).holders;
       eq(h[shared], [fork], "shared pack held by the fork alone");
       const p = await net(parent);
       for (const k of doomed) expect(!(k in p.holders) || p.holders[k].length === 0, `${k} still held`);
-      // The fork's clone reads the shared pack from R2: it is still there.
-      const head = await fsckClone(fork, rita, "fork");
-      eq(head.length, 40, "fork head");
-      await fsckClone(parent, alice, "parent");
     });
   } finally {
     await ok("PUT", "/api/dev/clock", { body: { at: null } }).catch(() => {});
