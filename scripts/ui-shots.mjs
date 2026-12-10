@@ -83,6 +83,7 @@ function shots(s) {
     { id: "issues-empty", title: "Issues, no match", path: "/acceptance/atlas/issues?label=docs&assignee=none&state=closed" },
     { id: "issue-new", title: "New issue (triage fields)", path: "/acceptance/atlas/issues/new" },
     { id: "issue", title: "Issue with labels, assignee, milestone, comments, reactions, events", path: I("diacritics") },
+    { id: "issue-fixed", title: "Issue closed by a merged pull request that mentioned it (Fixes #n)", path: I("fixed") },
     { id: "issue-edit", title: "Issue, editing the title and description", path: `${I("diacritics")}?edit=1` },
     { id: "issue-closed", title: "Issue closed as not planned", path: I("w3w") },
     { id: "issue-done", title: "Issue, after a comment was posted", path: `${I("ttl")}?done=Comment%20posted.` },

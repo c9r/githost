@@ -1,14 +1,15 @@
 ---
 /**
  * One event in an issue's or pull request's timeline, as a sentence with its actor (mark and
- * kind) and time: labelled, assigned, closed, reopened, renamed, milestoned, review requested,
- * merged, pushed.
+ * kind) and time: labelled, assigned, closed (by hand, by a commit, or by a merged pull request
+ * that fixes it), reopened, renamed, milestoned, review requested, merged, pushed, mentioned in
+ * another issue or pull request (cross-referenced), referenced from a commit.
  *
  * @example <EventRow repo={name} e={event} />
  */
 import type { IssueEvent } from "../../lib/collab";
 import { kindOf, ms } from "../../lib/collab";
-import { commitPath } from "../../lib/format";
+import { commitPath, issuePath, pullPath } from "../../lib/format";
 import Icon from "../Icon.astro";
 import type { IconName } from "../icons";
 import Oid from "../Oid.astro";
@@ -20,22 +21,31 @@ const { repo, e, milestones, pull = false } = Astro.props;
 const icons: Record<string, IconName> = {
   labeled: "tag", unlabeled: "tag", assigned: "person", unassigned: "person", closed: "issue-closed", reopened: "issue-reopened",
   renamed: "pencil", milestoned: "milestone", demilestoned: "milestone", review_requested: "eye", review_request_removed: "eye",
-  merged: "git-merge", head_ref_force_pushed: "git-commit", locked: "lock", unlocked: "unlock", ready_for_review: "eye", convert_to_draft: "git-pull-request-draft",
+  merged: "git-merge", referenced: "git-commit", "cross-referenced": "comment", head_ref_force_pushed: "git-commit", locked: "lock", unlocked: "unlock", ready_for_review: "eye", convert_to_draft: "git-pull-request-draft",
 };
 const ev = e.event === "edited" && e.rename ? "renamed" : pull && e.event === "closed" && e.commit_id ? "merged" : e.event;
 const msTitle = e.milestone ? (e.milestone.title ?? milestones?.get(e.milestone.number) ?? `milestone ${e.milestone.number}`) : "";
-const known = ev in icons;
+const known = ev in icons && (ev !== "cross-referenced" || !!e.source?.issue);
+// A cross-reference's source: here, a link within this repository and "#n"; elsewhere, its own
+// page (html_url's path) and "owner/name#n".
+const src = e.source?.issue;
+const here = !!src && (src.repository.full_name === repo || src.repository.full_name.endsWith(`/${repo}`));
+const srcHref = !src ? "" : here ? (src.pull_request ? pullPath(repo, src.number) : issuePath(repo, src.number)) : (() => { try { return new URL(src.html_url).pathname; } catch { return src.html_url; } })();
+const srcRef = !src ? "" : here ? `#${src.number}` : `${src.repository.full_name}#${src.number}`;
+const icon: IconName | undefined = ev === "cross-referenced" ? (src?.pull_request ? "git-pull-request" : "issue-opened") : icons[ev];
 ---
 {known && (
   <li class="ev" id={`event-${e.id}`}>
-    <span class="ev-icon" aria-hidden="true"><Icon name={icons[ev]!} /></span>
+    <span class="ev-icon" aria-hidden="true"><Icon name={icon!} /></span>
     <p class="ev-text">
       {e.actor ? <Who name={e.actor.login} kind={kindOf(e.actor)} size={16} /> : <span>Someone</span>}{" "}
       {ev === "labeled" && <>added the <IssueLabel label={e.label!} /> label</>}
       {ev === "unlabeled" && <>removed the <IssueLabel label={e.label!} /> label</>}
       {ev === "assigned" && e.assignee && (e.actor && e.assignee.login === e.actor.login ? <>self-assigned this</> : <>assigned <Who name={e.assignee.login} kind={kindOf(e.assignee)} size={16} /></>)}
       {ev === "unassigned" && e.assignee && <>unassigned <Who name={e.assignee.login} kind={kindOf(e.assignee)} size={16} /></>}
-      {ev === "closed" && <>closed this{e.state_reason === "not_planned" ? " as not planned" : e.state_reason === "completed" ? " as completed" : ""}{e.commit_id && <> in <Oid oid={e.commit_id} href={commitPath(repo, e.commit_id)} /></>}</>}
+      {ev === "closed" && <>closed this{e.state_reason === "not_planned" ? " as not planned" : e.state_reason === "completed" ? " as completed" : ""}{e.pull_request ? <> in <a href={pullPath(repo, e.pull_request.number)}>#{e.pull_request.number}</a>{e.commit_id && <>, merged as <Oid oid={e.commit_id} href={commitPath(repo, e.commit_id)} /></>}</> : e.commit_id && <> in <Oid oid={e.commit_id} href={commitPath(repo, e.commit_id)} /></>}</>}
+      {ev === "cross-referenced" && src && <>mentioned this in {src.pull_request ? "pull request" : "issue"} <a href={srcHref}><span class="ev-ref-title">{src.title}</span> <span class="muted">{srcRef}</span></a></>}
+      {ev === "referenced" && <>referenced this{e.commit_id && <> in commit <Oid oid={e.commit_id} href={commitPath(repo, e.commit_id)} /></>}</>}
       {ev === "reopened" && <>reopened this</>}
       {ev === "renamed" && <>changed the title from <del>{e.rename?.from}</del>{e.rename?.to && <> to <ins>{e.rename.to}</ins></>}</>}
       {ev === "milestoned" && <>added this to the <strong>{msTitle}</strong> milestone</>}

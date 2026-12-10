@@ -183,6 +183,22 @@ await clock(47);
 git(A, "push", "-q", "origin", "HEAD:refs/heads/agents/intern-bot/tiles");
 await clock(12);
 await api("DELETE", "/api/principals/intern-bot/token");
+// An issue fixed by a pull request: mentioned in it ("Fixes #n"), then closed by its merge.
+await clock(11);
+const i6 = await api("POST", "/api/repos/atlas/issues", { title: "Tile math rounds negative longitudes the wrong way", body: "`tile(-0.5, 51.5, 14)` lands one tile east of where it should." }, planner.token);
+git(A, "remote", "set-url", "origin", url("atlas", builder));
+git(A, "fetch", "-q", "origin"); git(A, "checkout", "-q", "-B", "fix/negative-lon", "origin/main");
+commit(A, builder, "Floor tile x for negative longitudes", { "src/tile-x.ts": "export const tileX = (lon: number, z: number) => Math.floor(((lon + 180) / 360) * 2 ** z);\n" }, ago(10));
+git(A, "push", "-q", "origin", "HEAD:refs/heads/fix/negative-lon");
+await clock(10);
+const fixPr = await api("POST", "/api/repos/atlas/pulls", { title: "Floor tile x for negative longitudes", head: "fix/negative-lon", base: "main", body: `Fixes #${i6.number}.` }, builder.token);
+await clock(9);
+await api("POST", `/api/repos/atlas/pulls/${fixPr.number}/reviews`, { event: "APPROVE", body: "" }, human.token);
+await clock(8);
+await api("PUT", `/api/repos/atlas/pulls/${fixPr.number}/merge`, { merge_method: "squash" }, human.token);
+// The consumer closes the issue about a second later.
+for (let t = Date.now(); Date.now() - t < 15_000; await new Promise((r) => setTimeout(r, 100)))
+  if ((await api("GET", `/api/repos/atlas/issues/${i6.number}`)).state === "closed") break;
 // An empty repository with a long name: no branches, no reviews, no log.
 await clock(5);
 await api("POST", "/api/repos", { name: "quarterly-close-reconciliation-and-audit-trail", writers: ["builder-7", "migration-planner-for-legacy-billing-v2"], readers: ["auditor"] });
@@ -190,5 +206,5 @@ await clock(null);
 // Compute mergeability for every open review so lists show it.
 for (const r of (await api("GET", "/api/repos/atlas/reviews?state=open,approved,rejected")).reviews ?? []) await api("GET", `/api/repos/atlas/reviews/${r.id}`);
 const all = await api("GET", "/api/repos/atlas/reviews"); const byTopic = Object.fromEntries((all.reviews ?? all).map(r => [r.topic, r.id]));
-writeFileSync(join(WORK, "seed.json"), JSON.stringify({ human: human.name, token: human.token, reviews: byTopic, issues: { diacritics: i1.number, ttl: i2.number, docs: i3.number, health: i4.number, w3w: i5.number }, pulls: { diacritics: pr.number, gated: gated.number }, merged: { oid: merged.mergedOid, method: merged.method } }, null, 2));
+writeFileSync(join(WORK, "seed.json"), JSON.stringify({ human: human.name, token: human.token, reviews: byTopic, issues: { diacritics: i1.number, ttl: i2.number, docs: i3.number, health: i4.number, w3w: i5.number, fixed: i6.number }, pulls: { diacritics: pr.number, gated: gated.number }, merged: { oid: merged.mergedOid, method: merged.method } }, null, 2));
 console.log("SEEDED", human.name, human.token);

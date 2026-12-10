@@ -73,6 +73,10 @@ export interface IssueEvent {
   rename?: { from: string; to?: string };
   milestone?: { number: number; title?: string };
   state_reason?: string | null;
+  /** closed by a merged pull request ("Fixes #n"): which one. */
+  pull_request?: { number: number; url: string };
+  /** cross-referenced: the issue or pull request that named this one. */
+  source?: { type: string; issue: { number: number; title: string; html_url: string; repository: { full_name: string }; pull_request?: { url: string } } };
 }
 export type WaitingOn = { kind: "author" | "reviewers" | "merger" | "nobody"; logins: string[] } | null;
 export interface Pull {
