@@ -28,6 +28,11 @@
   background: var(--bg-hover);
   text-decoration: none;
 }
+/* Pressed: a step darker than hover and the raised shadow gone, so a click shows before the page answers. */
+.btn:active {
+  background: var(--bg-active);
+  box-shadow: none;
+}
 .btn .octicon {
   color: var(--fg-muted);
   flex-shrink: 0;
@@ -59,6 +64,11 @@
 .btn.merge:hover {
   background: var(--bg-success-emphasis-hover);
 }
+.btn-primary:active,
+.btn.primary:active,
+.btn.merge:active {
+  background: var(--bg-success-emphasis-active);
+}
 .btn-primary .octicon,
 .btn.primary .octicon,
 .btn.merge .octicon {
@@ -74,6 +84,12 @@
 .btn-danger:hover,
 .btn.danger:hover {
   background: var(--bg-danger-emphasis-hover);
+}
+.btn-danger:active,
+.btn.danger:active,
+.btn-outline-danger:active,
+.btn.danger-outline:active {
+  background: var(--bg-danger-emphasis-active);
 }
 .btn-danger .octicon,
 .btn.danger .octicon {
