@@ -1,4 +1,4 @@
-//! Syntax highlighting for the file view: syntect grammars (pure-Rust regex), reduced to a
+//! Syntax highlighting for the file view: syntect with bat's grammars (two-face; pure-Rust regex), reduced to a
 //! small, theme-free set of token classes so the UI styles light and dark with its own colors.
 //!
 //! Output is one HTML string per line, text escaped, tokens wrapped in
@@ -10,14 +10,23 @@ use std::sync::OnceLock;
 
 use syntect::parsing::{ParseState, Scope, ScopeStack, ScopeStackOp, SyntaxReference, SyntaxSet};
 
-/// Larger files aren't highlighted (the view still shows them plain).
-pub const MAX_BYTES: usize = 512 * 1024;
+/// Larger files aren't highlighted (the view still shows them plain). fancy-regex runs about
+/// 80-100 KB/s on dense TypeScript (warm, release), so this bounds a cold highlight near
+/// 1.5 s; results are cached on disk by blob and extension.
+pub const MAX_BYTES: usize = 128 * 1024;
 /// Lines longer than this are left plain, as are any after it (minified files).
 const MAX_LINE: usize = 5_000;
 
 fn syntaxes() -> &'static SyntaxSet {
     static SET: OnceLock<SyntaxSet> = OnceLock::new();
-    SET.get_or_init(SyntaxSet::load_defaults_newlines)
+    SET.get_or_init(two_face::syntax::extra_newlines)
+}
+
+/// Load the grammars off the request path (they take a moment to deserialize).
+pub fn warm() {
+    std::thread::spawn(|| {
+        syntaxes();
+    });
 }
 
 /// Scope prefixes in priority order (first match on the innermost scope wins).
@@ -80,18 +89,18 @@ fn find_syntax<'a>(set: &'a SyntaxSet, path: &str, first_line: &str) -> Option<&
         return Some(s);
     }
     let ext = name.rsplit_once('.').map(|(_, e)| e).unwrap_or("");
-    let alias = match ext {
-        "ts" | "tsx" | "mts" | "cts" | "mjs" | "cjs" | "jsx" => "js",
-        "jsonc" | "json5" => "json",
-        "astro" | "vue" | "svelte" => "html",
-        "toml" | "lock" => "", // not in syntect's defaults; fall through
-        "yml" => "yaml",
-        "zsh" | "bash" => "sh",
-        "hpp" | "hh" | "cc" | "cxx" => "cpp",
-        e => e,
-    };
-    if !alias.is_empty() {
-        if let Some(s) = set.find_syntax_by_extension(alias) {
+    if !ext.is_empty() {
+        if let Some(s) = set.find_syntax_by_extension(ext) {
+            return Some(s);
+        }
+        let alias = match ext {
+            "mts" | "cts" => "ts",
+            "jsonc" | "json5" => "json",
+            "astro" | "vue" | "svelte" => "html",
+            "zsh" => "sh",
+            _ => "",
+        };
+        if let Some(s) = (!alias.is_empty()).then(|| set.find_syntax_by_extension(alias)).flatten() {
             return Some(s);
         }
     }
@@ -190,9 +199,14 @@ mod tests {
     }
 
     #[test]
-    fn typescript_uses_js_grammar() {
+    fn typescript_and_toml() {
         let (_, lines) = highlight("a.ts", b"const x = 1;\n").unwrap();
         assert!(lines[0].contains("t-n\">1"), "{}", lines[0]);
+        let (lang, lines) = highlight("a.ts", b"export default {\n  async f() {\n    const q = await g();\n    return q;\n  },\n};\n").unwrap();
+        assert_eq!(lang, "TypeScript");
+        assert!(lines[2].contains(">const<") && lines[2].contains(">await<"), "{}", lines[2]);
+        assert!(lines[3].contains(">return<"), "{}", lines[3]);
+        assert!(highlight("Cargo.toml", b"[a]\nb = 1\n").is_some());
     }
 
     #[test]
@@ -220,5 +234,27 @@ mod tests {
         };
         let unescaped = stripped.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&amp;", "&");
         assert_eq!(unescaped, src.trim_end());
+    }
+}
+
+#[cfg(test)]
+mod bench {
+    #[test]
+    #[ignore]
+    fn time_big_ts() {
+        let t0 = std::time::Instant::now();
+        super::syntaxes();
+        let load = t0.elapsed();
+        let src = std::fs::read("../../apps/gateway/src/repo.ts").unwrap().repeat(14);
+        let src = &src[..src.len().min(super::MAX_BYTES)];
+        for _ in 0..2 {
+            let t1 = std::time::Instant::now();
+            let (_, lines) = super::highlight("x.ts", src).unwrap();
+            eprintln!("load {load:?}; {} bytes, {} lines in {:?}", src.len(), lines.len(), t1.elapsed());
+        }
+        let small = &src[..20_000];
+        let t2 = std::time::Instant::now();
+        super::highlight("y.ts", small).unwrap();
+        eprintln!("20 KB in {:?}", t2.elapsed());
     }
 }
