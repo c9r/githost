@@ -1,6 +1,9 @@
 // Accounts increment 3 (platform): memberships copies, team repository lists, repository
 // deletion. Through the API in the Workers runtime (no engine: nothing here reads objects).
-import { SELF } from "cloudflare:test";
+import { env, runDurableObjectAlarm, runInDurableObject, SELF } from "cloudflare:test";
+import { repoStub } from "../src/env";
+import { packKey } from "../src/packstore";
+import type { Repo } from "../src/repo";
 import { describe, expect, it } from "vitest";
 
 const ADMIN = { authorization: "Bearer test-admin" };
@@ -61,6 +64,26 @@ describe("memberships, team repositories, deletion", () => {
     expect(got.json.grants.map((g: { name: string }) => g.name)).not.toContain("acc-dother");
     expect((await call("GET", "/api/repos/acc-downer%2Fgone", undefined, other.auth)).status).toBe(404);
     expect((await call("GET", "/api/repos/acc-downer%2Fgone/refs", undefined, owner.auth)).json).toEqual([]);
+  });
+
+  it("hands a deleted repository's packs to the garbage alarm, which deletes them from R2", async () => {
+    const owner = await user("acc-powner");
+    expect((await call("POST", "/api/repos", { owner: "acc-powner", name: "packs" }, owner.auth)).status).toBe(201);
+    const stub = repoStub(env as never, "acc-powner/packs");
+    const id = (await stub.policy(null))!.id;
+    const key = `r${id}/1-test.pack`;
+    await (env as unknown as { PACKS: R2Bucket }).PACKS.put(packKey(key), "PACK");
+    await stub.addPack(key, 1, 4, 0, "acc-powner");
+    expect((await call("DELETE", "/api/repos/acc-powner%2Fpacks", undefined, owner.auth)).status).toBe(204);
+    const queued = await runInDurableObject(stub, (_: Repo, state) => ({
+      keys: state.storage.sql.exec<{ key: string }>("SELECT key FROM pack_garbage").toArray().map((r) => r.key),
+      packs: state.storage.sql.exec("SELECT 1 FROM packs").toArray().length,
+    }));
+    expect(queued).toEqual({ keys: [key], packs: 0 });
+    // Past the grace period, the alarm deletes the object.
+    await runInDurableObject(stub, (_: Repo, state) => state.storage.sql.exec("UPDATE pack_garbage SET at = 0"));
+    await runDurableObjectAlarm(stub);
+    expect(await (env as unknown as { PACKS: R2Bucket }).PACKS.head(packKey(key))).toBeNull();
   });
 
   it("refuses to delete acceptance repositories", async () => {
