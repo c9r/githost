@@ -84,8 +84,12 @@ curl -H "Authorization: Bearer $TOKEN" "$HOST/api/repos/<repo>/pulls/<n>/comment
 ```
 
 - Pushing the branch again updates the pull request and dismisses earlier approvals.
-- Line comments (`/pulls/<n>/comments`) carry `path`, `line`, `side` and `commit_id`; answer
-  one with `POST …/comments/<id>/replies`.
+- Line comments (`/pulls/<n>/comments`) carry `path`, `line`, `side`, `commit_id` and
+  `diff_hunk`; answer one with `POST …/comments/<id>/replies`. A comment with a
+  ```` ```suggestion ```` block can be applied as a commit on your branch:
+  `POST /pulls/<n>/suggestions {"comments": [id, …]}` (one commit, suggesters as co-authors).
+- `GET /pulls/<n>` has `mergeability` per method (`merge`, `squash`, `rebase`): check
+  `rebase.state` before asking for a rebase merge.
 - Issues (`/issues`) share the numbers: open one when you find work you won't do now. The feed
   carries `issues`, `pull_request`, `issue_comment` and `pull_request_review*` events with a
   `notify` list; filter with `types=`. See `docs/API.md` "Issues and pull requests".

@@ -24,6 +24,7 @@ async function engine<T>(c: CollabCtx, action: string, packs: string[], payload:
   });
   const v = (await res.json()) as T & { error?: string };
   if (res.status === 404) fail(404, v.error ?? "not found");
+  if (res.status === 409) fail(409, (v as { reason?: string }).reason ?? v.error ?? "conflict", v as Record<string, unknown>);
   if (!res.ok) fail(502, `engine: ${v.error ?? res.status}`);
   return v;
 }
@@ -31,29 +32,43 @@ async function engine<T>(c: CollabCtx, action: string, packs: string[], payload:
 type Commit = { oid: string; parents: string[]; author: { name: string; email: string; at: number }; committer: { name: string; email: string; at: number }; message: string };
 type DiffFile = { path: string; oldPath: string | null; status: string; additions: number; deletions: number; binary: boolean; patch: string | null };
 
-/** Mergeability and size against the target's tip, computed now (and remembered for the index). */
+type MethodState = { state: "up-to-date" | "fast-forward" | "clean" | "conflict"; conflicts: string[]; conflictCommit?: string | null };
+type Mergeability = { merge: MethodState; squash: MethodState; rebase: MethodState };
+
+/**
+ * Mergeability per method (merge, squash, rebase: one engine dry run for all three) and size
+ * against the target's tip, computed now and remembered for the index. `mergeable` is GitHub's:
+ * whether the default method (merge) applies cleanly; `rebaseable` the same for rebase.
+ */
 async function live(c: CollabCtx, d: PullData): Promise<Live> {
   const p = d.pull;
   if (p.state === "merged" || p.state === "closed") return stored(d);
   const s = await c.stub.state();
   const tip = s.refs.find((r) => r.name === p.target)?.oid ?? null;
   const [m, diff, log] = await Promise.all([
-    tip ? engine<{ method: string; conflicts: string[] }>(c, "merge", s.packs, { ours: tip, theirs: p.head, dryRun: true }).catch(() => null) : null,
+    tip ? engine<Mergeability>(c, "mergeability", s.packs, { ours: tip, theirs: p.head }).catch(() => null) : null,
     engine<{ files: DiffFile[] }>(c, "diff", s.packs, { base: tip, head: p.head }),
     engine<Commit[]>(c, "log", s.packs, { start: [p.head], hide: tip ? [tip] : [], limit: 250 }),
   ]);
-  const mergeable = !tip ? "fast-forward" : m ? (m.method === "conflict" ? "conflict" : m.method === "merge" ? "clean" : "fast-forward") : "unknown";
+  const ff: MethodState = { state: "fast-forward", conflicts: [] };
+  const methods: Mergeability | null = !tip ? { merge: ff, squash: { state: "clean", conflicts: [] }, rebase: ff } : m;
+  const mergeable = !methods ? "unknown" : methods.merge.state === "conflict" ? "conflict" : methods.merge.state === "clean" ? "clean" : "fast-forward";
+  const conflicts = methods?.merge.state === "conflict" ? methods.merge.conflicts : null;
   const size = {
     files: diff.files.length,
     additions: diff.files.reduce((n, f) => n + (f.additions ?? 0), 0),
     deletions: diff.files.reduce((n, f) => n + (f.deletions ?? 0), 0),
   };
-  if (mergeable !== "unknown")
-    await c.stub.noteCheck(p.id, { head: p.head, tip: tip ?? ZERO, mergeable, conflicts: m?.method === "conflict" ? m.conflicts : null, size });
+  if (methods) await c.stub.noteCheck(p.id, { head: p.head, tip: tip ?? ZERO, mergeable, conflicts, size, methods });
+  // GitHub's mergeable_state: dirty (conflicts), blocked (a protected target still needs an
+  // approval of this head), clean; draft first.
+  const blocked = c.isProtected(p.target) && p.state !== "approved";
   return {
-    mergeable: mergeable === "unknown" ? null : mergeable !== "conflict",
-    mergeableState: p.draft ? "draft" : mergeable === "unknown" ? "unknown" : mergeable === "conflict" ? "dirty" : "clean",
-    conflicts: m?.method === "conflict" ? m.conflicts : null,
+    mergeable: methods ? mergeable !== "conflict" : null,
+    rebaseable: methods ? methods.rebase.state !== "conflict" : null,
+    mergeableState: p.draft ? "draft" : !methods ? "unknown" : mergeable === "conflict" ? "dirty" : blocked ? "blocked" : "clean",
+    conflicts,
+    mergeability: methods,
     commits: log.length,
     size,
   };
@@ -112,6 +127,28 @@ function lineComment(v: Record<string, unknown>, inReplyTo: number | null): Line
     inReplyTo: null,
     commitId: optStr(v.commit_id, "commit_id", 40) ?? null,
   };
+}
+
+/**
+ * GitHub's diff_hunk for new line comments, from one engine call: the pull request's diff
+ * (merge-base(target tip at this revision, commit)..commit) at each comment's line. Replies and
+ * file comments take none here (replies inherit their thread's in the store).
+ */
+async function withHunks(c: CollabCtx, d: PullData, comments: LineComment[], commitId: string | null): Promise<LineComment[]> {
+  const ask = comments.filter((x) => x.inReplyTo === null && x.line !== null);
+  if (!ask.length) return comments;
+  const s = await c.stub.state();
+  const hunks = await engine<({ diffHunk: string; position: number } | null)[]>(c, "hunks", s.packs, {
+    base: d.pull.base,
+    mergeBase: true,
+    head: commitId ?? d.pull.head,
+    comments: ask.map((x) => ({ path: x.path, line: x.line, side: x.side })),
+  }).catch(() => null);
+  if (!hunks) return comments;
+  return comments.map((x) => {
+    const i = ask.indexOf(x);
+    return i < 0 ? x : { ...x, diffHunk: hunks[i]?.diffHunk ?? null };
+  });
 }
 
 async function patchFrom(c: CollabCtx, v: Record<string, unknown>, d: PullData): Promise<IssuePatch> {
@@ -182,6 +219,58 @@ async function merge(c: CollabCtx, d: PullData, v: Record<string, unknown>): Pro
   if (res.error === "stale") fail(409, "Base branch was modified. Try the merge again.");
   if (res.error) fail(409, "Head branch was modified. Review and try the merge again.");
   return reply({ sha: merged, merged: true, message: "Pull Request successfully merged", merge_method: done });
+}
+
+/**
+ * The body of a review comment's ```suggestion block (the lines that replace the commented
+ * range; empty: delete them), or null if it has none.
+ */
+export function suggestionOf(body: string): string | null {
+  const lines = body.replace(/\r\n/g, "\n").split("\n");
+  const open = lines.findIndex((l) => /^\s*(`{3,}|~{3,})suggestion\s*$/.test(l));
+  if (open < 0) return null;
+  const fence = lines[open].trim().match(/^(`{3,}|~{3,})/)![1];
+  const close = lines.findIndex((l, i) => i > open && l.trim().startsWith(fence[0]) && l.trim().length >= fence.length && /^[`~]+$/.test(l.trim()));
+  if (close < 0) return null;
+  return lines.slice(open + 1, close).join("\n");
+}
+
+/**
+ * Apply the suggestions in review comments as one commit on the head (the engine writes it:
+ * committer the applier, co-authors the suggesters), then move the head by CAS. Who may: anyone
+ * who may write the head branch; for a refs/for pull request, its author or a reviewer of its
+ * target.
+ */
+async function applySuggestions(c: CollabCtx, n: number, v: Record<string, unknown>): Promise<Response> {
+  const ids = Array.isArray(v.comments) && v.comments.length > 0 && v.comments.length <= 100 && v.comments.every((x) => Number.isInteger(x)) ? [...new Set(v.comments as number[])] : fail(422, "comments must be a list of 1 to 100 review comment ids");
+  const d = await pullOr404(c, n);
+  const p = d.pull;
+  if (p.state === "merged" || d.issue.state === "closed") fail(422, "pull request is closed");
+  const may = p.headRef ? c.can("contents:write", p.headRef) : p.author === c.actor.name || c.can("pulls:review", p.target);
+  if (!may) fail(403, p.headRef ? "not permitted to push to the head branch" : "only the author or a reviewer of the target can apply suggestions");
+  const comments = await c.stub.lineCommentsById(n, ids);
+  const edits = ids.map((id) => {
+    const m = comments.find((x) => x.id === id) ?? fail(404, `review comment ${id} not found on this pull request`);
+    if (m.line === null || m.path === null) fail(422, `comment ${id} is not on a line`);
+    if ((m.side ?? "RIGHT") !== "RIGHT") fail(422, `comment ${id} is on the old side of the diff; suggestions apply to the new side`);
+    const replacement = suggestionOf(m.body) ?? fail(422, `comment ${id} has no suggestion block`);
+    return { path: m.path, startLine: m.startLine ?? m.line, endLine: m.line, replacement, expectedAt: m.commitId ?? m.originalCommitId ?? p.head };
+  });
+  const s = await c.stub.state();
+  const authors = [...new Set(comments.map((m) => m.author))];
+  const message = optStr(v.commit_message, "commit_message") ?? (ids.length === 1 ? "Apply suggestion from code review" : "Apply suggestions from code review");
+  const out = await engine<{ oid: string; pack: { key: string; objects: number; bytes: number } }>(c, "suggest", s.packs, {
+    key: `${c.repo}/${Date.now()}-${crypto.randomUUID()}.pack`,
+    head: p.head,
+    edits,
+    message,
+    name: c.actor.name,
+    email: `${c.actor.name}@githost`,
+    coAuthors: authors.map((a) => ({ name: a, email: `${a}@githost` })),
+  });
+  if (out.pack.objects) await c.stub.addPack(out.pack.key, out.pack.objects, out.pack.bytes, 1, c.actor.name, undefined, [out.oid]);
+  const revision = unwrap<number>(await write(c, { op: "applySuggestions", n, old: p.head, new: out.oid, comments: ids }));
+  return reply({ sha: out.oid, applied: ids, revision }, 201);
 }
 
 async function requested(c: CollabCtx, n: number) {
@@ -391,9 +480,8 @@ export const pullRoutes: Route[] = [
       const comments = (Array.isArray(v.comments) ? v.comments : v.comments === undefined ? [] : fail(422, "comments must be a list")).map((x: unknown) =>
         lineComment(x && typeof x === "object" ? (x as Record<string, unknown>) : fail(422, "bad comment"), null),
       );
-      const id = unwrap<number>(
-        await write(c, { op: "review", n, event, body: text, commitId: optStr(v.commit_id, "commit_id", 40) ?? null, comments }),
-      );
+      const commitId = optStr(v.commit_id, "commit_id", 40) ?? null;
+      const id = unwrap<number>(await write(c, { op: "review", n, event, body: text, commitId, comments: await withHunks(c, d, comments, commitId) }));
       return reply(reviewJson(c, n, (await c.stub.pullReview(n, id))!));
     },
   },
@@ -464,7 +552,9 @@ export const pullRoutes: Route[] = [
       const n = int(c.params.number, "pull request");
       const v = await body(c.req);
       const reply_to = v.in_reply_to === undefined ? null : Number.isInteger(v.in_reply_to) ? (v.in_reply_to as number) : fail(422, "in_reply_to must be a comment id");
-      const id = unwrap<number>(await write(c, { op: "lineComment", n, comment: lineComment(v, reply_to) }));
+      const comment = lineComment(v, reply_to);
+      const [withHunk] = reply_to === null ? await withHunks(c, await pullOr404(c, n), [comment], comment.commitId) : [comment];
+      const id = unwrap<number>(await write(c, { op: "lineComment", n, comment: withHunk }));
       return reply(reviewCommentJson(c, (await c.stub.commentById(id))!), 201, { location: `${c.apiBase}/pulls/comments/${id}` });
     },
   },
@@ -476,6 +566,16 @@ export const pullRoutes: Route[] = [
       const n = int(c.params.number, "pull request");
       const id = unwrap<number>(await write(c, { op: "lineComment", n, comment: lineComment(await body(c.req), int(c.params.id, "comment")) }));
       return reply(reviewCommentJson(c, (await c.stub.commentById(id))!), 201);
+    },
+  },
+
+  // ---- suggestions (githost: GitHub applies them only from its UI) ----
+  {
+    method: "POST",
+    pattern: "/pulls/:number/suggestions",
+    action: "pulls:write",
+    async handler(c) {
+      return applySuggestions(c, int(c.params.number, "pull request"), await body(c.req));
     },
   },
 
