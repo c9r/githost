@@ -60,6 +60,7 @@ describe("memberships, team repositories, deletion", () => {
     const team = { id: expect.any(Number), slug: "ops", name: "Ops" };
     const m = (login: string, role: string) => ({ membership: { user: { login }, role, state: "active" } });
     expect(rows.map(({ type, action, payload }) => ({ type, action, payload }))).toEqual([
+      { type: "account", action: "created", payload: { account: { id: expect.any(Number), login: "acc-eorg", type: "Organization" }, site_admin: false } },
       { type: "organization", action: "member_added", payload: m("acc-eowner", "admin") },
       { type: "organization", action: "member_added", payload: m("acc-emem", "member") },
       { type: "team", action: "created", payload: { team } },
@@ -69,7 +70,8 @@ describe("memberships, team repositories, deletion", () => {
       { type: "organization", action: "member_removed", payload: m("acc-emem", "member") },
       { type: "team", action: "deleted", payload: { team } },
     ]);
-    expect(rows.every((r) => r.actor === "acc-eowner" && r.sent === 1)).toBe(true);
+    expect(rows.slice(1).every((r) => r.actor === "acc-eowner" && r.sent === 1)).toBe(true);
+    expect(rows[0]).toMatchObject({ actor: "admin", sent: 1 });
   });
 
   it("lists a team's repositories, and refuses grants to a team that doesn't exist", async () => {
