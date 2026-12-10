@@ -3,7 +3,7 @@
 // /api/repos/:repo and, later, platform's /api/v3/repos/:owner/:name router (its Route
 // contract: {method, pattern, action, handler(ctx)}; projects/platform/MODEL.md §4).
 import type { Action } from "../auth/actions";
-import type { Decision } from "../auth/can";
+import type { Association, Decision } from "../auth/can";
 import type { Env } from "../env";
 import type { Kind } from "../registry";
 import type { Actor, Repo } from "../repo";
@@ -35,6 +35,8 @@ export interface CollabCtx {
   teams: string[];
   /** Is `ref` protected (changes only by merging a reviewed pull request)? */
   isProtected(ref: string): boolean;
+  /** The caller's author_association with this repository (auth/can.ts), stored on pull requests they open. */
+  association(): Association;
   /** Logins that may be assigned or requested as reviewers (one lookup, cached per request). */
   collaborators(): Promise<{ login: string; kind: Kind }[]>;
   /** `<origin>/api/repos/<repo>` today; `<origin>/api/v3/repos/<owner>/<name>` under v3. */
