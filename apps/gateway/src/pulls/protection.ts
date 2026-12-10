@@ -5,7 +5,8 @@
 // `PUT /protected` has always had: a pull request, one approval of the current head, stale
 // approvals dismissed, and the merger one of the approvers.
 // Bounded: one Repo DO call per request; at most MAX_RULES rules per repository.
-import { matchesAny, normalizePattern, validPattern } from "../patterns";
+import type { ProtectionSummary } from "../auth/can";
+import { mostSpecific, normalizePattern, validPattern } from "../patterns";
 import { type CollabCtx, ApiError, body, dispatch, fail, iso, reply, type Route, user } from "../issues/http";
 // Types only: api/v3.ts imports this module for its route table.
 import type { Route as V3Route, V3Ctx } from "../api/v3";
@@ -108,26 +109,23 @@ export function pruneRules(sql: SqlStorage, protectedPatterns: string[]): void {
 
 // ---- which rule applies ----
 
-/** More specific first: no wildcards, then more literal characters, then fewer wildcards. */
-function specificity(p: string): [number, number, number] {
-  const n = key(p);
-  const wild = (n.match(/\*/g) ?? []).length;
-  return [wild ? 0 : 1, n.replace(/\*/g, "").length, -wild];
-}
-
 /** The rule for `ref` (the most specific matching pattern), or null if it isn't protected. */
 export function effectiveRule(rules: StoredRule[], ref: string): StoredRule | null {
-  let best: StoredRule | null = null;
-  for (const r of rules) {
-    if (!matchesAny(ref, [r.pattern])) continue;
-    if (!best) {
-      best = r;
-      continue;
-    }
-    const [a, b] = [specificity(r.pattern), specificity(best.pattern)];
-    if (a[0] > b[0] || (a[0] === b[0] && (a[1] > b[1] || (a[1] === b[1] && a[2] > b[2])))) best = r;
-  }
-  return best;
+  return mostSpecific(ref, rules);
+}
+
+/** What can() and the push hook need of each rule (auth/can.ts `RepoPolicy.protection`). */
+export function protectionSummary(rules: StoredRule[]): ProtectionSummary[] {
+  return rules.slice(0, MAX_RULES).map(({ pattern, rule: r }) => ({
+    pattern,
+    pr: r.reviews !== null,
+    bypass: r.bypass,
+    enforceAdmins: r.enforceAdmins,
+    lock: r.lock,
+    deletions: r.deletions,
+    forcePushes: r.forcePushes,
+    linearHistory: r.linearHistory,
+  }));
 }
 
 // ---- GitHub's request and response shapes ----

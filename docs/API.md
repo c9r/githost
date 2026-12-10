@@ -198,13 +198,26 @@ patterns it leaves out, and keeps the rest.
   `deletion`, `required_linear_history`, `update` for a locked branch), each with its
   `pattern`; `[]` if unprotected. Ask this before pushing.
 - The most specific matching pattern wins: no wildcards first, then more literal characters.
-- Enforced today: every protected pattern refuses direct pushes. Merges go through one
-  evaluator (`merge_blockers` and `mergeable_state` on the pull request): approvals,
-  `dismiss_stale_reviews`, `require_last_push_approval`, changes requested,
-  `required_conversation_resolution` (every review thread resolved, on any revision, outdated
-  ones too), required checks and `strict`, `require_merger_approval`, `lock_branch`, bypass
-  allowances and `enforce_admins`. Code-owner reviews and the push-side settings (force pushes,
-  deletions, linear history) are stored and reported, and enforced as they land.
+- **Merges** (`PUT …/pulls/:n/merge`, and the older `POST …/reviews/:id/merge`) follow the
+  rule: approvals of the current head (or of any revision, when `dismiss_stale_reviews` is off;
+  the last pusher's own approval doesn't count with `require_last_push_approval`), no
+  outstanding change requests, every review conversation resolved when
+  `required_conversation_resolution` (any revision, outdated threads too), required checks passing at the head, the head containing the
+  base's tip when `strict`, the merger an approver when `require_merger_approval`, and no
+  `lock_branch`. `bypass_pull_request_allowances` users skip the review requirements;
+  repository admins skip everything (except lock, draft and conflicts) when `enforce_admins` is
+  off. A refused merge is `405` with `merge_blockers`. `GET …/pulls/:n` shows the same as
+  `merge_blockers: [{rule, reason, hint, scope: "pull"|"you"}]` (scope `you`: only the caller is
+  blocked, e.g. the author) and `mergeable_state`: `draft`, `dirty` (conflicts), `blocked`,
+  `behind` (strict, head lacks the base tip), `unstable` (non-required checks failing),
+  `clean` or `unknown`.
+- **Pushes** to a ref under a rule: refused if it requires pull requests, unless the pusher is
+  in its bypass list (or an admin with `enforce_admins` off); deletions need
+  `allow_deletions`, for everyone (admins and bypass actors included, as on GitHub); `lock_branch` refuses everything; force pushes need `allow_force_pushes`;
+  `required_linear_history` refuses merge commits. Bypass never widens a token's or an
+  agent's ref scope. A bypass push is logged with `reason: "bypass"` in
+  `GET /api/repos/:repo/log`. A rule without `required_pull_request_reviews` allows direct
+  pushes.
 
 **Ref patterns** match full ref names. `*` matches within one path component, `**` across
 components: `refs/heads/agents/alice/**`, `refs/heads/main`, `refs/tags/v*`. A short pattern
@@ -224,7 +237,8 @@ Every repository endpoint and git itself ask one function, `can(subject, repo, a
   matching one of its patterns; refs outside are refused per ref (`[remote rejected] … (not
   permitted)`). Any writer may open reviews (`refs/for/*`) against any branch.
 - **Protected refs** (matching a `protected` pattern) are refused to every direct push,
-  including admins'; they change only by merging a review.
+  including admins'; they change only by merging a review, unless their branch protection
+  rule says otherwise (bypass list, no pull request required; see "Branch protection").
 - **Verdicts and merges**: a writer whose patterns permit the review's target, or an admin
   (or admin human), other than the review's author.
 

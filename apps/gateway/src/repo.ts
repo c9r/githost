@@ -13,7 +13,7 @@ import * as pulls from "./pulls/store";
 import * as threads from "./pulls/threads";
 import { type Blocker, type Gate, gate, type Methods, type Who } from "./pulls/gate";
 import type { HeadChecks } from "./pulls/checks";
-import { MAX_RULES, PROTECTION_SCHEMA, listRules, pruneRules, putRule, type Rule, type StoredRule } from "./pulls/protection";
+import { MAX_RULES, PROTECTION_SCHEMA, listRules, protectionSummary, pruneRules, putRule, type Rule, type StoredRule } from "./pulls/protection";
 import {
   ACCESS_SCHEMA,
   migrateAccess,
@@ -60,6 +60,8 @@ export interface Update {
   new: string;
   /** For annotated tags: the object the tag points to, finally. */
   peeled?: string | null;
+  /** Logged as a bypass of branch protection (internal: not in the acceptance log). */
+  reason?: "bypass";
 }
 
 /** A pushed pack waiting to be recorded with the ref updates that need it. */
@@ -96,7 +98,7 @@ export interface Actor {
   kind: Kind;
 }
 
-export type Reason = "push" | "merge" | "review" | "release" | "fork" | "suggestion";
+export type Reason = "push" | "merge" | "review" | "release" | "fork" | "suggestion" | "bypass";
 export type ReviewState = "open" | "approved" | "rejected" | "merged" | "closed";
 /** How a review reached its target: the engine's answer for the method asked for. */
 export type MergeMethod = pulls.MergeMethod;
@@ -340,7 +342,8 @@ export class Repo extends DurableObject<Env> {
   policy(login: string | null, job?: { run: number; job: number; att: number }): RepoPolicyPart | null {
     const p = policyFor(this.sql, login);
     if (p && job) p.jobLive = jobLive(this.sql, job.run, job.job, job.att);
-    return p;
+    // Each protected pattern's rule, as far as can() and the push hook need it (pulls/protection.ts).
+    return p && { ...p, protection: protectionSummary(listRules(this.sql, p.protected)) };
   }
 
   accessInfo(): AccessInfo | null {
@@ -909,7 +912,7 @@ export class Repo extends DurableObject<Env> {
         this.insertPack(pack.key, pack.objects, pack.bytes, pack.duplicates, pack.agent, pack.known);
       }
       updates.forEach((u, i) => {
-        if (!results[i].error) this.apply(a, u, "push", now);
+        if (!results[i].error) this.apply(a, u, u.reason ?? "push", now);
       });
       if (pack?.commits?.length && results.some((r) => !r.error)) {
         const seq = this.sql.exec<{ seq: number }>("SELECT max(seq) AS seq FROM ref_log").one().seq;

@@ -81,6 +81,7 @@ export function gate(sql: SqlStorage, n: number, who: Who, tip: string | null, m
   const checked = methods !== null || !tip;
 
   if (r.draft) add({ rule: "draft", reason: "draft", hint: "mark it ready for review first", scope: "pull" });
+  if (rule?.lock) add({ rule: "lock_branch", reason: "locked", hint: `${branch(r.target)} is locked: a maintainer unlocks it in its protection rule`, scope: "pull" });
   if (methods?.merge.state === "conflict")
     add({ rule: "conflict", reason: "conflict", hint: `the author rebases onto ${branch(r.target)} and pushes a new revision (conflicts: ${methods.merge.conflicts.slice(0, 5).join(", ")})`, scope: "pull" });
 
@@ -184,7 +185,7 @@ export function gate(sql: SqlStorage, n: number, who: Who, tip: string | null, m
   const adminSkips = who.admin && rule !== null && !rule.enforceAdmins;
   const listed = !!who.name && !!rule?.bypass.includes(who.name);
   const skippable = (b: Blocker) =>
-    b.rule !== "draft" && b.rule !== "conflict" && (adminSkips || (listed && (b.rule === "required_pull_request_reviews" || b.rule === "require_code_owner_reviews" || b.rule === "require_merger_approval")));
+    b.rule !== "draft" && b.rule !== "conflict" && b.rule !== "lock_branch" && (adminSkips || (listed && (b.rule === "required_pull_request_reviews" || b.rule === "require_code_owner_reviews" || b.rule === "require_merger_approval")));
   const bypassed = blockers.filter(skippable);
 
   // GitHub's unstable: checks that aren't required are failing at the head.

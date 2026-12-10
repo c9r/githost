@@ -28,3 +28,29 @@ function compile(pattern: string): RegExp {
 export function matchesAny(ref: string, patterns: readonly string[]): boolean {
   return patterns.some((p) => compile(p).test(ref));
 }
+
+/** More specific first: no wildcards, then more literal characters, then fewer wildcards. */
+function specificity(p: string): [number, number, number] {
+  const n = normalizePattern(p);
+  const wild = (n.match(/\*/g) ?? []).length;
+  return [wild ? 0 : 1, n.replace(/\*/g, "").length, -wild];
+}
+
+/**
+ * The most specific of `items` whose pattern matches `ref` (branch protection), or null. Ties
+ * (equal specificity: no wildcards, literal length, wildcard count) go to the first in `items`,
+ * i.e. `protected` order: deterministic, and the only case where order matters.
+ */
+export function mostSpecific<T extends { pattern: string }>(ref: string, items: readonly T[]): T | null {
+  let best: T | null = null;
+  let bs: [number, number, number] | null = null;
+  for (const it of items) {
+    if (!compile(it.pattern).test(ref)) continue;
+    const s = specificity(it.pattern);
+    if (!bs || s[0] > bs[0] || (s[0] === bs[0] && (s[1] > bs[1] || (s[1] === bs[1] && s[2] > bs[2])))) {
+      best = it;
+      bs = s;
+    }
+  }
+  return best;
+}

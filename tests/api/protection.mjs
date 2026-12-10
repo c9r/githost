@@ -349,4 +349,71 @@ export async function protection(t, c) {
     eq([p.mergeable_state, owner(p)?.reason], ["blocked", "too many code-owner sets"], `truncated ${JSON.stringify(p.merge_blockers)}`);
     eq((await call("PUT", oa(`/pulls/${pr2.number}/merge`), { auth: bearer(bob), body: {} })).status, 405, "fails closed");
   });
+
+  // ---- increment 3: the push side (can() reads each rule; git.ts's hook checks the pack) ----
+  const push = (who, ...refspecs) => git(work, "push", remote(R, who), ...refspecs).then(() => "ok", (e) => String(e.message));
+  const tipOf = async (ref) => (await git(work, "ls-remote", remote(R, alice), ref)).split(/\s/)[0] ?? "";
+  const commitOn = async (base, file, text) => {
+    await git(work, "checkout", "-q", "--detach", base);
+    writeFileSync(join(work, file), text);
+    await git(work, "add", ".");
+    await git(work, "commit", "-qm", `${file}: ${text.trim()}`);
+    return git(work, "rev-parse", "HEAD");
+  };
+
+  await check("protection: a bypass actor pushes directly (logged as a bypass); others, force pushes and merge commits are refused", async () => {
+    await ok("PUT", api("/branches/main/protection"), {
+      body: { required_pull_request_reviews: { required_approving_review_count: 1, bypass_pull_request_allowances: { users: [walt.name] } }, required_linear_history: true, enforce_admins: true, required_status_checks: null, restrictions: null },
+    });
+    await git(work, "fetch", "-q", remote(R, walt), "main");
+    const main0 = await git(work, "rev-parse", "FETCH_HEAD");
+    const ff = await commitOn(main0, "bypass.txt", "walt\n");
+    const refused = await push(alice, `${ff}:refs/heads/main`);
+    expect(refused.includes("protected: merge a review instead"), `alice: ${refused}`);
+    const before = await ok("GET", `/acceptance/repos/${R}/log`);
+    eq(await push(walt, `${ff}:refs/heads/main`), "ok", "walt bypasses");
+    const log = await ok("GET", `/acceptance/repos/${R}/log`);
+    eq(log.slice(before.length), [{ agent: walt.name, ref: "refs/heads/main", old: main0, new: ff }], "acceptance log shape unchanged");
+    const [last] = await ok("GET", api("/log?limit=1"));
+    eq([last.agent, last.ref, last.reason], [walt.name, "refs/heads/main", "bypass"], "logged as a bypass");
+    // A rewrite: refused as a force push, even for the bypass actor.
+    const rewrite = await commitOn(main0, "other.txt", "rewrite\n");
+    const forced = await push(walt, `+${rewrite}:refs/heads/main`);
+    expect(forced.includes("force pushes are not allowed"), `force: ${forced}`);
+    // A merge commit: refused under required_linear_history.
+    await git(work, "checkout", "-q", "--detach", ff);
+    await git(work, "merge", "-q", "--no-ff", "-m", "merge", rewrite);
+    const merged = await git(work, "rev-parse", "HEAD");
+    const m = await push(walt, `${merged}:refs/heads/main`);
+    expect(m.includes("merge commits are not allowed"), `merge: ${m}`);
+    eq(await tipOf("refs/heads/main"), ff, "main unchanged by the refusals");
+    // allow_force_pushes (linear history off): the same rewrite goes through.
+    await ok("PUT", api("/branches/main/protection"), {
+      body: { required_pull_request_reviews: { required_approving_review_count: 1, bypass_pull_request_allowances: { users: [walt.name] } }, allow_force_pushes: true, enforce_admins: true, required_status_checks: null, restrictions: null },
+    });
+    eq(await push(walt, `+${rewrite}:refs/heads/main`), "ok", "force push allowed");
+    // Put main back (fast-forward over the rewrite is not needed: later checks fetch main afresh).
+    await ok("DELETE", api("/branches/main/protection"));
+    await ok("PUT", api("/protected"), { body: { patterns: ["main"] } });
+  });
+
+  await check("protection: rules without a pull request: direct pushes; deletion and lock are their own settings", async () => {
+    const body = (o) => ({ required_pull_request_reviews: null, required_status_checks: null, enforce_admins: true, restrictions: null, ...o });
+    await ok("PUT", api(`/branches/${enc("tmp/*")}/protection`), { body: body({}) });
+    await git(work, "fetch", "-q", remote(R, alice), "main");
+    const base = await git(work, "rev-parse", "FETCH_HEAD");
+    eq(await push(alice, `${base}:refs/heads/tmp/a`), "ok", "create under the rule");
+    const next = await commitOn(base, "tmp.txt", "a\n");
+    eq(await push(alice, `${next}:refs/heads/tmp/a`), "ok", "direct push: no pull request required");
+    const del = await push(alice, ":refs/heads/tmp/a");
+    expect(del.includes("deleting it is not allowed"), `delete: ${del}`);
+    await ok("PUT", api(`/branches/${enc("tmp/*")}/protection`), { body: body({ allow_deletions: true, lock_branch: false }) });
+    eq(await push(alice, ":refs/heads/tmp/a"), "ok", "allow_deletions");
+    await ok("PUT", api(`/branches/${enc("tmp/*")}/protection`), { body: body({ lock_branch: true }) });
+    const locked = await push(alice, `${base}:refs/heads/tmp/b`);
+    expect(locked.includes("the branch is locked"), `locked: ${locked}`);
+    eq((await ok("GET", api("/rules/branches/tmp/b"), { auth: bearer(rita) })).some((x) => x.type === "update"), true, "lock listed as an update rule");
+    await ok("DELETE", api(`/branches/${enc("tmp/*")}/protection`));
+  });
 }
+

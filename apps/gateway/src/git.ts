@@ -7,7 +7,9 @@ import type { Update } from "./repo";
 import { advertise, advertiseV2, lsRefs, v2Request, PackConcat, pkt, reportStatus, sideband, uploadRequest, validRefName, ZERO_ID, type Commands } from "./wire";
 import type { PackRow } from "./repo";
 import { commitSubjects } from "./api";
-import { pushPolicy, reviewTarget } from "./policy";
+import { pushCheck, reviewTarget } from "./policy";
+import { protectionOf } from "./auth/can";
+import { type PushCheck, protectedPush } from "./pulls/push";
 import type { Authorized } from "./auth/authorize";
 import type { RepoRef } from "./accounts/names";
 
@@ -131,6 +133,8 @@ interface EngineReceive {
   commits?: string[];
   /** The command list, parsed by the engine. */
   commands?: Commands;
+  /** Per update (not creations or deletions): force push? merge commits? (pulls/push.ts) */
+  protected?: PushCheck[];
 }
 
 /**
@@ -213,17 +217,26 @@ export async function receivePack(
   const updates: Update[] = [];
   const seen = new Set<string>();
   const reviews: typeof cmds.commands = [];
+  const protectedChecks = new Map((checked.protected ?? []).map((x) => [x.ref, x]));
   for (const c of cmds.commands) {
     let error: string | null = null;
+    let bypass: string | null = null;
     if (!validRefName(c.ref)) error = "funny refname";
     else if (c.new !== ZERO_ID && c.ref.startsWith("refs/heads/") && tipInfo.get(c.new)?.kind !== "commit")
       error = "branch must point to a commit";
     else if (seen.has(c.ref)) error = "duplicate ref";
-    else error = pushPolicy(c, auth, tipInfo.get(c.new)?.kind);
+    else {
+      const d = pushCheck(c, auth, tipInfo.get(c.new)?.kind);
+      error = d.error;
+      bypass = d.bypass;
+      // Branch protection's push hook (pulls/push.ts), for refs under a rule only.
+      const rule = !error && auth.policy && !reviewTarget(c.ref) ? protectionOf(auth.policy, c.ref) : null;
+      if (rule) error = protectedPush(c, rule, protectedChecks.get(c.ref));
+    }
     seen.add(c.ref);
     if (error) results.set(c.ref, error);
     else if (reviewTarget(c.ref)) reviews.push(c);
-    else updates.push({ ref: c.ref, old: c.old, new: c.new, peeled: tipInfo.get(c.new)?.peeled ?? null });
+    else updates.push({ ref: c.ref, old: c.old, new: c.new, peeled: tipInfo.get(c.new)?.peeled ?? null, ...(bypass ? { reason: "bypass" as const } : {}) });
   }
   if (reviews.length > MAX_REVIEW_REFS) {
     await settle();

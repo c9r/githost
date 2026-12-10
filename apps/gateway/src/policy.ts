@@ -18,11 +18,20 @@ export function reviewTarget(ref: string): { target: string; topic: string | nul
 
 /** Why `c` may not be applied as a direct ref update, or null. Reviews are checked here too. */
 export function pushPolicy(c: { ref: string; new: string }, auth: Pick<Authorized, "can">, kind: string | undefined): string | null {
+  return pushCheck(c, auth, kind).error;
+}
+
+/** pushPolicy, and the protected pattern the subject bypassed to get through (or null). */
+export function pushCheck(
+  c: { ref: string; new: string },
+  auth: Pick<Authorized, "can">,
+  kind: string | undefined,
+): { error: string | null; bypass: string | null } {
   if (c.ref.startsWith("refs/for/")) {
-    if (!reviewTarget(c.ref)) return "bad review ref; push to refs/for/<branch>";
-    if (c.new === ZERO_ID) return "nothing to delete: refs/for/* is not stored";
-    if (kind !== "commit") return "a review must point to a commit";
+    if (!reviewTarget(c.ref)) return { error: "bad review ref; push to refs/for/<branch>", bypass: null };
+    if (c.new === ZERO_ID) return { error: "nothing to delete: refs/for/* is not stored", bypass: null };
+    if (kind !== "commit") return { error: "a review must point to a commit", bypass: null };
   }
-  const d = auth.can("contents:write", c.ref);
-  return d.ok ? null : d.reason;
+  const d = auth.can("contents:write", c.ref, { delete: c.new === ZERO_ID });
+  return d.ok ? { error: null, bypass: d.bypass ?? null } : { error: d.reason, bypass: null };
 }
