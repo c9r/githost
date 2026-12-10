@@ -231,6 +231,49 @@ export async function v3Checks(t) {
     eq(await status(anon.rest.orgs.listForAuthenticatedUser()), 401, "anonymous");
   });
 
+  await check("v3: org writes: base permission, memberships, teams, team members and team repo grants", async () => {
+    // The base permission reaches every member at once.
+    eq((await asUma.rest.orgs.update({ org, default_repository_permission: "write" })).data.default_repository_permission, "write", "patch");
+    eq((await asMo.rest.repos.get({ owner: org, repo: "a1" })).data.permissions.push, true, "base write");
+    await asUma.rest.orgs.update({ org, default_repository_permission: "read" });
+    eq(await status(asMo.rest.orgs.update({ org, default_repository_permission: "admin" })), 403, "members can't");
+    eq(await status(asOlga.rest.orgs.update({ org, default_repository_permission: "admin" })), 404, "outsiders get 404");
+    // Memberships: owners add at once (no invitations); members can't; the role reads as GitHub's.
+    eq(await status(asMo.rest.orgs.setMembershipForUser({ org, username: olga.name, role: "member" })), 403, "member adds");
+    const m = (await asUma.rest.orgs.setMembershipForUser({ org, username: olga.name, role: "member" })).data;
+    eq([m.state, m.role, m.user.login, m.organization.login], ["active", "member", olga.name, org], "membership");
+    eq((await asMo.rest.orgs.checkMembershipForUser({ org, username: olga.name })).status, 204, "is a member");
+    eq((await asOlga.rest.orgs.getMembershipForUser({ org, username: uma.name })).data.role, "admin", "owner reads as admin");
+    // Teams: create, add a member, grant a repository; the member reads it through the team.
+    const team = (await asUma.rest.teams.create({ org, name: "Platform Team" })).data;
+    eq([team.slug, team.name, Number.isInteger(team.id)], ["platform-team", "Platform Team", true], "team");
+    eq((await asMo.rest.teams.getByName({ org, team_slug: "platform-team" })).data.id, team.id, "get team");
+    eq(await status(asUma.rest.teams.create({ org, name: "Platform Team" })), 422, "duplicate team");
+    eq((await asUma.rest.teams.addOrUpdateMembershipForUserInOrg({ org, team_slug: "platform-team", username: olga.name })).data.state, "active", "team member");
+    eq(await status(asUma.rest.teams.addOrUpdateMembershipForUserInOrg({ org, team_slug: "platform-team", username: alice.name })), 422, "non-member can't join a team");
+    eq((await asMo.rest.teams.listMembersInOrg({ org, team_slug: "platform-team" })).data.map((u) => u.login), [olga.name], "team members");
+    eq((await asUma.rest.teams.addOrUpdateRepoPermissionsInOrg({ org, team_slug: "platform-team", owner: org, repo: "a2", permission: "push" })).status, 204, "team repo grant");
+    eq((await asOlga.rest.repos.get({ owner: org, repo: "a2" })).data.permissions.push, true, "push through the team");
+    // Leaving: the team grant goes with the membership.
+    eq((await asUma.rest.teams.removeMembershipForUserInOrg({ org, team_slug: "platform-team", username: olga.name })).status, 204, "off the team");
+    eq((await asOlga.rest.repos.get({ owner: org, repo: "a2" })).data.permissions.push, false, "team grant gone, base read left");
+    eq((await asOlga.rest.orgs.removeMember({ org, username: olga.name })).status, 204, "a member leaves by themselves");
+    eq(await status(asOlga.rest.repos.get({ owner: org, repo: "a2" })), 404, "not a member: 404");
+    eq((await asUma.rest.teams.deleteInOrg({ org, team_slug: "platform-team" })).status, 204, "team deleted");
+    eq(await status(asMo.rest.teams.getByName({ org, team_slug: "platform-team" })), 404, "gone");
+  });
+
+  await check("v3: creating repositories: POST /user/repos and /orgs/:org/repos (owners only)", async () => {
+    const mine = await asMo.rest.repos.createForAuthenticatedUser({ name: "made", private: true });
+    eq([mine.status, mine.data.full_name, mine.data.private, mine.data.permissions.admin], [201, `${mo.name}/made`, true, true], "user repo");
+    eq((await asMo.rest.repos.get({ owner: mo.name, repo: "made" })).data.id, mine.data.id, "same id");
+    eq(await status(asMo.rest.repos.createForAuthenticatedUser({ name: "made" })), 422, "name taken");
+    eq(await status(asMo.rest.repos.createInOrg({ org, name: "nope" })), 403, "members can't create in the org");
+    const made = await asUma.rest.repos.createInOrg({ org, name: "made-in-org", visibility: "public" });
+    eq([made.status, made.data.full_name, made.data.visibility, made.data.owner.type], [201, `${org}/made-in-org`, "public", "Organization"], "org repo");
+    eq(await status(asUma.rest.repos.createInOrg({ org, name: "bad name!" })), 422, "invalid name");
+  });
+
   // gh: `gh api` with a full http:// URL (gh forces https for GH_HOST's relative paths; see
   // docs/API.md, "Using gh") and the token from GH_ENTERPRISE_TOKEN for that host.
   const gh = await findGh();
@@ -253,7 +296,7 @@ export async function v3Checks(t) {
 
   await check("v3: gh api --paginate follows Link through an org's repositories; gh api users/<login>", async () => {
     const r = await ghApi(mo.token, "--paginate", `${baseUrl}/orgs/${org}/repos?per_page=1`, "--jq", ".[].name");
-    eq([r.code, r.stdout.trim().split("\n")], [0, ["a1", "a2", "a3"]], `paginate (${r.stderr.trim()})`);
+    eq([r.code, r.stdout.trim().split("\n")], [0, ["a1", "a2", "a3", "made-in-org"]], `paginate (${r.stderr.trim()})`);
     const u = await ghApi(mo.token, `${baseUrl}/users/${org}`, "--jq", ".type");
     eq([u.code, u.stdout.trim()], [0, "Organization"], `users/<org> (${u.stderr.trim()})`);
   });
