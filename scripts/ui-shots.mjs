@@ -33,6 +33,9 @@ const ONLY = opt("--only")?.split(",");
 const THEMES = ["light", "dark"];
 const WIDTHS = [1440, 390];
 
+/** The merge banner, worded as the review page words it after a merge. */
+const banner = (s) => `Merged into main as ${s.merged.oid.slice(0, 8)}${s.merged.method === "fast-forward" ? ", a fast-forward" : ""}.`;
+
 /** Every page and state. `path` may use the seed's values via functions; `auth: false` shoots signed out. */
 function shots(s) {
   const R = (topic) => `/r/atlas/pull/${s.reviews[topic]}`;
@@ -84,6 +87,9 @@ function shots(s) {
     { id: "review-conflict", title: "Review with conflicts", path: R("intro") },
     { id: "review-merged", title: "Review merged", path: R("readme") },
     { id: "review-done", title: "Review, after an action succeeded", path: `${R("reverse")}?done=Comment%20posted.%20The%20author%20sees%20it%20in%20their%20event%20feed.` },
+    // The merge banner exists only after a POST; these show it as the redirect does, with the seed's real merge.
+    { id: "review-merged-done", title: "Review, just merged (the merge banner)", path: `${R("readme")}?done=${encodeURIComponent(banner(s))}` },
+    { id: "needs-you-merged", title: "Needs you, just merged a review from it", path: `/?done=${encodeURIComponent(banner(s).replace(/^Merged /, "Merged \u201cTighten README\u201d "))}` },
     { id: "agents", title: "Agents and people", path: "/agents" },
     { id: "agent-busy", title: "An agent with a lot of activity", path: "/agents/builder-7" },
     { id: "agent-long", title: "An agent with a long name", path: "/agents/migration-planner-for-legacy-billing-v2" },

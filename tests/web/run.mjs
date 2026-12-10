@@ -489,6 +489,30 @@ try {
     }).then(async (r) => expect((await r.text()).includes("Nothing new since you last looked"), "still shows old activity"));
   });
 
+  await check("a review whose author owes an answer is 'waiting on the author', not 'awaiting a verdict', until the author answers", async () => {
+    await git(w, "fetch", "-q", remote, "main");
+    await git(w, "checkout", "-q", "-B", "notes", "FETCH_HEAD");
+    writeFileSync(join(w, "NOTES.md"), "Dialects: RFC 4180.\n");
+    await git(w, "add", "NOTES.md");
+    await git(w, "commit", "-qm", "Add notes");
+    await git(w, "push", "-q", remote, "HEAD:refs/for/main%topic=notes", "-o", "title=Add dialect notes");
+    const r3 = (await api("GET", "/api/repos/atlas/reviews")).find((r) => r.title === "Add dialect notes");
+    expect(r3, "third review not opened");
+    const section = (html, id) => html.split(`id="${id}"`)[1]?.split("</section>")[0] ?? "";
+    let home = await b.get("/");
+    expect(section(home.html, "await-h").includes("Add dialect notes"), "a fresh review isn't awaiting a verdict");
+    await b.post(`/r/atlas/reviews/${r3.id}`, { action: "comment", body: "Which other dialects?" });
+    home = await b.get("/");
+    expect(!section(home.html, "await-h").includes("Add dialect notes"), "still listed as awaiting a verdict after ada asked a question");
+    const waiting = section(home.html, "author-h");
+    expect(waiting.includes("Add dialect notes") && waiting.includes("ada"), "not listed as waiting on the author, with who asked");
+    const v = await audit("/", home.html);
+    expect(v.length === 0, v.join("\n    "));
+    await api("POST", `/api/repos/atlas/reviews/${r3.id}/comments`, { auth: `Bearer ${builder.token}`, body: { body: "Only RFC 4180 for now." } });
+    home = await b.get("/");
+    expect(section(home.html, "await-h").includes("Add dialect notes") && !home.html.includes('id="author-h"'), "the author's answer didn't hand it back to the reviewer");
+  });
+
   await check("a reader agent can sign in, read and comment, but isn't offered a verdict", async () => {
     const c = browser();
     await c.post("/signin", { name: "critic", token: critic.token });
