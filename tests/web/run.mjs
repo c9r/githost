@@ -966,6 +966,12 @@ try {
       run: run.html_url,
       job: jobs.jobs[0]?.html_url,
       workflow: workflows.workflows[0]?.html_url,
+      // A notification thread's repository (the same repositoryObject webhook payloads carry).
+      notification: await (async () => {
+        await api("POST", `${v3}/issues`, { auth: `Bearer ${builder.token}`, body: { title: "html_url for ada", body: "@ada see the repository link" } });
+        const ts = await until(() => api("GET", "/api/v3/notifications?all=true", { auth: `Bearer ${ada.token}` }), (l) => l.some((t) => t.subject.title === "html_url for ada"), "ada's thread");
+        return ts.find((t) => t.subject.title === "html_url for ada").repository.html_url;
+      })(),
     };
     for (const [what, u] of Object.entries(urls)) {
       expect(typeof u === "string", `${what}: no html_url`);
