@@ -13,7 +13,7 @@
 // --check does everything except shooting: it fetches every URL with the session cookie and
 // checks its status. With neither flag it prints the shot list.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -140,6 +140,24 @@ const TOKEN = process.env.ACCEPTANCE_TOKEN || `shots-${process.pid}`;
 let BASE = opt("--base");
 let seedFile = opt("--seed");
 let server, browser, runner;
+// The seed's temp dir: its path is printed when made, and it is removed on every exit path
+// (success, failure, SIGINT, SIGTERM, SIGHUP), so a crashed run leaves nothing behind.
+let work = null;
+const removeWork = () => {
+  if (!work) return;
+  const w = work;
+  work = null;
+  try {
+    rmSync(w, { recursive: true, force: true, maxRetries: 3 });
+  } catch (e) {
+    console.error(`could not remove ${w}: ${e.message}`);
+  }
+};
+process.on("exit", () => {
+  server?.kill("SIGTERM");
+  removeWork();
+});
+for (const [sig, code] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]]) process.once(sig, () => process.exit(code));
 
 try {
   if (!BASE) {
@@ -162,7 +180,8 @@ try {
     console.error(`serving ${BASE}`);
   }
   if (!seedFile) {
-    const work = mkdtempSync(join(tmpdir(), "githost-shots-"));
+    work = mkdtempSync(join(tmpdir(), "githost-shots-"));
+    console.error(`temp dir ${work}`);
     const r = spawnSync(process.execPath, [join(root, "scripts/seed-demo.mjs"), work], { env: { ...process.env, BASE, ACCEPTANCE_TOKEN: TOKEN }, encoding: "utf8" });
     if (r.status !== 0) throw new Error(`seed failed:\n${r.stdout.split("\n").slice(-6).join("\n")}\n${r.stderr.replace(/^.*xcrun_db.*\n/gm, "")}`);
     seedFile = join(work, "seed.json");
@@ -218,6 +237,7 @@ try {
   await browser?.close();
   server?.kill("SIGTERM");
   runner?.close();
+  removeWork();
 }
 
 /** The README's three images, as WebP (Chrome's canvas encodes them; no image library needed), and their captions' SHAs. */
