@@ -122,7 +122,12 @@ function shots(s) {
       { id: "commit-checks", title: "A commit with checks (jobs, an agent's check run, a status)", path: `/r/atlas/commit/${s.ci.main}` },
     ] : []),
     { id: "not-found", title: "Not found", path: "/r/no-such-repo", status: 404 },
-  ];
+  ].filter((x) => {
+    // A seed step that couldn't run (seed-ci warns) leaves its ids out: skip its shots, shoot the rest.
+    if (!/\/undefined(\b|$)/.test(x.path)) return true;
+    console.warn(`ui-shots: warning: skipping ${x.id}: the seed has no ids for it`);
+    return false;
+  });
 }
 
 if (!CHECK && !SHOOT) {
