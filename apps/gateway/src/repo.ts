@@ -1435,6 +1435,14 @@ export class Repo extends DurableObject<Env> {
     return this.rel.get(w, drafts);
   }
 
+  /**
+   * Release-note autolinks in one call: which of these issue numbers exist (and are pull
+   * requests), and, when commit ids need resolving, the packs the engine reads.
+   */
+  linkFacts(numbers: number[], withPacks: boolean): { issues: { number: number; pull: boolean }[]; packs: string[] } {
+    return { issues: this.issueKinds(numbers), packs: withPacks ? this.state().packs : [] };
+  }
+
   /** Which of these issue numbers exist here, and whether each is a pull request (autolinks). */
   issueKinds(numbers: number[]): { number: number; pull: boolean }[] {
     const n = [...new Set(numbers.filter((x) => Number.isInteger(x) && x > 0))].slice(0, 2000);
