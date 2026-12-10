@@ -36,6 +36,7 @@ export async function agentsChecks({ call, ok, check, expect, eq, git, sh, tmp, 
     eq([rsv.status, rsv.json?.message], [422, 'invalid login: "github-actions" is reserved'], "reserved login");
     const listed = await ok("GET", v3("/user/agents"), { auth: bearer(ana) });
     eq(listed.map((a) => a.login), [bot], "listed");
+    eq([listed[0].repos_count, listed[0].pushed_at], [0, null], "no grants, never pushed");
 
     await ok("POST", "/api/repos", { auth: bearer(ana), body: { owner: ana.name, name: "x", collaborators: [{ login: bot, role: "write" }] } });
     const mint = (b) =>
@@ -51,6 +52,10 @@ export async function agentsChecks({ call, ok, check, expect, eq, git, sh, tmp, 
     await git(tmp, "init", "-q", "-b", "main", w);
     await sh("sh", ["-c", "git config user.email a@b && git config user.name a && echo 1 > f && git add f && git commit -qm one"], w);
     await git(w, "push", "-q", url(agent), "HEAD:refs/heads/main");
+    // repos_count and pushed_at come from the index: one call per page (MODEL.md §5; lag is reported).
+    const reach = await until(() => ok("GET", v3("/user/agents"), { auth: bearer(ana) }), (l) => l[0]?.pushed_at, "index: agent's last push");
+    eq(reach[0].repos_count, 1, "repos_count: the one direct grant");
+    expect(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(reach[0].pushed_at) && Date.now() - Date.parse(reach[0].pushed_at) < 600_000, `pushed_at: ${reach[0].pushed_at}`);
     const repoApi = v3(`/repos/${ana.name}/x`);
     eq((await call("GET", repoApi, { auth: bearer(agent) })).status, 200, "agent reads the repo over the API");
 

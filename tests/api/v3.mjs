@@ -426,6 +426,17 @@ export async function v3Checks(t) {
     eq(await status(viaToken.rest.users.getAuthenticated()), 401, "a revoked token is refused");
   });
 
+  await check("v3 (octokit): agents: repos_count and pushed_at on the list, paged by after", async () => {
+    // Two of uma's agents; one is a collaborator on a1. Neither has pushed.
+    const [b1, b2] = [`uma-b1-${R}`, `uma-b2-${R}`];
+    for (const login of [b1, b2]) eq((await asUma.request("POST /user/agents", { login })).status, 201, `created ${login}`);
+    await asUma.rest.repos.addCollaborator({ owner: org, repo: "a1", username: b1, permission: "push" });
+    const all = await t.until(async () => await asUma.paginate("GET /user/agents", { per_page: 1 }), (l) => l.find((a) => a.login === b1)?.repos_count === 1, "index: agent grants");
+    const [x1, x2] = [all.find((a) => a.login === b1), all.find((a) => a.login === b2)];
+    eq([x1.repos_count, x1.pushed_at, x2.repos_count, x2.pushed_at], [1, null, 0, null], "per agent, across pages");
+    await asUma.rest.repos.removeCollaborator({ owner: org, repo: "a1", username: b1 });
+  });
+
   await check("v3 (octokit): notifications: list, thread, mark read and done, per repository, count", async () => {
     // uma mentions mo in an issue on a1 (mo reads it through the org's base role).
     await asUma.rest.issues.create({ owner: org, repo: "a1", title: "ping", body: `@${mo.name} please look` });

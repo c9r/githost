@@ -6,13 +6,14 @@
 //   POST   /api/v3/user/agents/:login/restore            undo a revocation → Agent
 //   …and the same under /api/v3/orgs/:org/agents for the org's owners (members may list).
 // An agent's tokens are /api/v3/users/:agent/tokens (api/tokens.ts), which its owner manages.
+// Listing adds one Index call per page (repos_count, pushed_at).
 // Subrequests per request, besides the router's authentication: at most 5 (creating an org's
 // agent: the org's owner view, its list, the Registry, the agent's Account DO, the list again).
 import type { AccountInfo, OwnedAgent } from "../accounts/account";
 import { MAX_AGENTS } from "../accounts/account";
 import { createAccount } from "../accounts/create";
 import { ACCEPTANCE_ORG, invalidLogin, validLogin } from "../accounts/names";
-import { accountStub, type Env, registry } from "../env";
+import { accountStub, type Env, indexStub, registry } from "../env";
 import { actorOf, type EventActor } from "../events/emit";
 import { csrf, HttpError } from "./http";
 import { fullUser, iso } from "./shapes";
@@ -23,7 +24,9 @@ const MAX_BIO = 160;
 
 type Owner = { login: string; type: "User" | "Organization" };
 
-function agentShape(origin: string, owner: Owner, a: OwnedAgent) {
+type Stats = { repos: number; pushedAt: number | null };
+
+function agentShape(origin: string, owner: Owner, a: OwnedAgent, st?: Stats) {
   return {
     login: a.login,
     id: a.id,
@@ -33,6 +36,8 @@ function agentShape(origin: string, owner: Owner, a: OwnedAgent) {
     created_at: iso(a.createdAt),
     revoked: a.revoked,
     html_url: `${origin}/${encodeURIComponent(a.login)}`,
+    // Lists only: what it reaches and when it last pushed, from the index.
+    ...(st ? { repos_count: st.repos, pushed_at: iso(st.pushedAt) } : {}),
   };
 }
 
@@ -111,7 +116,9 @@ async function listAgents(c: V3Ctx): Promise<Response> {
   const rows = await accountStub(c.env, owner.login).agents(after, skip + pg.perPage + 1);
   const page = rows.slice(skip, skip + pg.perPage);
   const more = rows.length > skip + pg.perPage;
-  const res = pageResponse(c, pg, page.map((a) => agentShape(c.origin, owner, a)), more);
+  // What each can reach and when it last pushed: one Index call for the page.
+  const stats = page.length ? await indexStub(c.env).agentStats(page.map((a) => ({ login: a.login, id: a.id }))) : {};
+  const res = pageResponse(c, pg, page.map((a) => agentShape(c.origin, owner, a, stats[a.login] ?? { repos: 0, pushedAt: null })), more);
   // `next` continues after the page's last login, so every page costs one bounded call.
   const link = res.headers.get("link");
   if (more && link && page.length)
