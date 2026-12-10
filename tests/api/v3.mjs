@@ -266,7 +266,8 @@ export async function v3Checks(t) {
   });
 
   await check("v3: creating repositories: POST /user/repos and /orgs/:org/repos (owners only)", async () => {
-    const mine = await asMo.rest.repos.createForAuthenticatedUser({ name: "made", private: true });
+    const mine = await asMo.rest.repos.createForAuthenticatedUser({ name: "made", private: true, description: "made by mo" });
+    eq([mine.data.description, (await asMo.rest.repos.get({ owner: mo.name, repo: "made" })).data.description], ["made by mo", "made by mo"], "created with a description");
     eq([mine.status, mine.data.full_name, mine.data.private, mine.data.permissions.admin], [201, `${mo.name}/made`, true, true], "user repo");
     eq((await asMo.rest.repos.get({ owner: mo.name, repo: "made" })).data.id, mine.data.id, "same id");
     eq(await status(asMo.rest.repos.createForAuthenticatedUser({ name: "made" })), 422, "name taken");
@@ -301,7 +302,19 @@ export async function v3Checks(t) {
     eq((await anon.rest.repos.get(own)).data.permissions.pull, true, "anonymous reads it");
     eq((await asUma.rest.repos.update({ ...own, private: true })).data.private, true, "private again");
     eq(await status(anon.rest.repos.get(own)), 401, "anonymous: 401 again");
-    eq(await status(asUma.rest.repos.update({ ...own, description: "x" })), 422, "unsupported field");
+    eq(await status(asUma.rest.repos.update({ ...own, homepage: "x" })), 422, "unsupported field");
+    eq(await status(asUma.rest.repos.update({ ...own, name: "renamed" })), 422, "rename not supported yet");
+    // Description: set, read back, cleared with "".
+    eq((await asUma.rest.repos.update({ ...own, description: "uma's own" })).data.description, "uma's own", "description set");
+    eq((await asUma.rest.repos.get(own)).data.description, "uma's own", "description read back");
+    eq((await asUma.rest.repos.update({ ...own, description: "" })).data.description, null, "description cleared");
+    eq(await status(asUma.rest.repos.update({ ...own, description: 5 })), 422, "description must be a string");
+    // Default branch: must exist; HEAD follows it. The acceptance repository has main and bob/x.
+    const acc = { owner: "acceptance", repo: stamp };
+    eq(await status(asAdmin.rest.repos.update({ ...acc, default_branch: "no-such-branch" })), 422, "default_branch must exist");
+    eq((await asAdmin.rest.repos.update({ ...acc, default_branch: "bob/x" })).data.default_branch, "bob/x", "default_branch set");
+    eq((await asAdmin.rest.repos.get(acc)).data.default_branch, "bob/x", "default_branch read back");
+    eq((await asAdmin.rest.repos.update({ ...acc, default_branch: "main" })).data.default_branch, "main", "default_branch back to main");
     eq(await status(asMo.rest.repos.update({ owner: org, repo: "a1", visibility: "public" })), 403, "a reader can't");
     // Teams granted a repository.
     await asUma.rest.teams.create({ org, name: "Ops" });

@@ -769,7 +769,10 @@ export class Repo extends DurableObject<Env> {
       )
       .toArray();
     const names = new Set(refs.map((r) => r.name));
+    // The default branch set by PATCH /repos/:o/:r while it exists; otherwise main, master, the first.
+    const chosen = this.meta("default_branch");
     const head =
+      (chosen && names.has(chosen) ? chosen : undefined) ??
       ["refs/heads/main", "refs/heads/master"].find((n) => names.has(n)) ??
       refs.find((r) => r.name.startsWith("refs/heads/"))?.name ??
       null;
@@ -947,7 +950,42 @@ export class Repo extends DurableObject<Env> {
       .toArray()[0];
     const refs = this.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM refs WHERE name NOT LIKE 'refs/reviews/%'").one().n;
     const openReviews = this.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM reviews WHERE state IN ('open', 'approved')").one().n;
-    return { head: this.state().head, refs, updatedAt: r?.at ?? null, lastPush: r ?? null, openReviews };
+    return { head: this.state().head, refs, updatedAt: r?.at ?? null, lastPush: r ?? null, openReviews, description: this.meta("description") };
+  }
+
+  /**
+   * GitHub's repository settings (PATCH /repos/:o/:r): the description ("" clears it) and the
+   * default branch, which must exist ("no branch" otherwise). One `repository edited` event with
+   * GitHub's `changes`, which also brings the index's head up to date.
+   */
+  async editRepo(p: { description?: string | null; defaultBranch?: string }, by: Actor = SYSTEM): Promise<"ok" | "no branch"> {
+    const ref = p.defaultBranch === undefined ? null : `refs/heads/${p.defaultBranch}`;
+    if (ref && !this.sql.exec("SELECT 1 FROM refs WHERE name = ?", ref).toArray().length) return "no branch";
+    await this.accessChange(
+      by,
+      () => {
+        const changes: Record<string, { from: string | null }> = {};
+        if (p.description !== undefined) {
+          const from = this.meta("description");
+          const to = p.description || null;
+          if (from !== to) {
+            changes.description = { from };
+            if (to === null) this.sql.exec("DELETE FROM meta WHERE k = 'description'");
+            else this.setMeta("description", to);
+          }
+        }
+        if (ref) {
+          const from = this.state().head;
+          if (from !== ref) {
+            changes.default_branch = { from: from?.replace(/^refs\/heads\//, "") ?? null };
+            this.setMeta("default_branch", ref);
+          }
+        }
+        return changes;
+      },
+      (changes) => (Object.keys(changes).length ? { type: "repository", action: "edited", payload: { changes } } : null),
+    );
+    return "ok";
   }
 
   /** For each oid, the first log entry that made a ref point at it. */
