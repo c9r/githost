@@ -1,5 +1,19 @@
 ---
-interface Props { value: string; label?: string; plain?: boolean }
+/**
+ * Compatibility: today's pages pass a value and get the right look. States (open, approved,
+ * merged, clean, conflict …) render as StateLabel; anything else (roles, provenance such as
+ * push / review / merge) as a neutral Label: status colours are kept for states.
+ * New code uses StateLabel or Label directly.
+ */
+import Label from "./Label.astro";
+import StateLabel from "./StateLabel.astro";
+interface Props {
+  value: string;
+  label?: string;
+  /** Without the state icon (a plain neutral label). */
+  plain?: boolean;
+}
 const { value, label, plain = false } = Astro.props;
+const STATES = new Set(["open", "approved", "rejected", "merged", "closed", "clean", "fast-forward", "conflict", "unknown"]);
 ---
-<span class:list={["badge", value, { plain }]}>{label ?? value}</span>
+{STATES.has(value) && !plain ? <StateLabel state={value} label={label} size="sm" /> : <Label size="sm">{label ?? value}</Label>}

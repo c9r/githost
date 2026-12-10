@@ -1,18 +1,33 @@
 ---
+/**
+ * The app shell: every page renders inside it. Global header (navigation drawer, brand, the
+ * sections, search, create, notifications, avatar), an optional repository header, breadcrumbs,
+ * then the page in <main>. docs/UI.md, "Page structure".
+ *
+ * @example <Layout title="Repositories" section="repos">…</Layout>
+ * @example <Layout title={`Ref log · ${name}`} repo={{ name, tab: "code", code: "log" }}>…</Layout>
+ */
 import "../styles/global.css";
-import Who from "../components/Who.astro";
+import AppHeader from "../components/AppHeader.astro";
+import Breadcrumbs, { type Crumb } from "../components/Breadcrumbs.astro";
+import RepoHeader, { type Props as RepoHeaderProps } from "../components/RepoHeader.astro";
+import SubNav from "../components/SubNav.astro";
+import { CODE_VIEWS, type SectionKey } from "../lib/nav";
 
-interface Crumb { label: string; href?: string }
-interface Props { title: string; crumbs?: Crumb[]; section?: "home" | "repos" | "reviews" | "agents" | "activity" | null }
-const { title, crumbs = [], section = null } = Astro.props;
-const me = Astro.locals.me;
-const nav = [
-  { key: "home", href: "/", label: "Needs you" },
-  { key: "repos", href: "/repos", label: "Repositories" },
-  { key: "reviews", href: "/reviews", label: "Reviews" },
-  { key: "agents", href: "/agents", label: "Agents" },
-  { key: "activity", href: "/activity", label: "Activity" },
-] as const;
+interface Props {
+  /** The document title; " · githost" is appended. */
+  title: string;
+  /** Which global section the page belongs to (highlighted in the header). */
+  section?: SectionKey | "reviews" | null;
+  /** Breadcrumbs above the page header (pages outside a repository). */
+  crumbs?: Crumb[];
+  /** Render the repository header and tabs: a page inside a repository. */
+  repo?: RepoHeaderProps;
+  /** Narrow, centred column (sign-in, errors). */
+  narrow?: boolean;
+}
+const { title, section = null, crumbs = [], repo, narrow = false } = Astro.props;
+const current: SectionKey | null = section === "reviews" ? "pulls" : section;
 ---
 <!doctype html>
 <html lang="en">
@@ -25,53 +40,87 @@ const nav = [
   </head>
   <body>
     <a class="skip" href="#main">Skip to content</a>
-    <header class="top">
-      <div class="top-inner">
-        <a class="brand" href="/">
-          <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="9" r="2.5"/><path d="M6 8.5v7M18 11.5c0 3-3 4-9.5 5"/></svg>
-          githost
-        </a>
-        {me && (
-          <nav class="mainnav" aria-label="Main">
-            <ul>
-              {nav.map((n) => (
-                <li><a href={n.href} aria-current={section === n.key ? "page" : undefined}>{n.label}</a></li>
-              ))}
-            </ul>
-          </nav>
-        )}
-        {me && (
-          <form class="shell-search" role="search" action="/search" method="get">
-            <label for="shell-q" class="sr-only">Search code</label>
-            <input id="shell-q" type="search" name="q" placeholder="Search code" value={Astro.url.pathname === "/search" ? (Astro.url.searchParams.get("q") ?? "") : ""} />
-            <button class="btn" type="submit"><svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg><span class="sr-only">Search</span></button>
-          </form>
-        )}
-        {me && (
-          <div class="whoami">
-            <span><span class="sr-only">Signed in as </span><Who name={me.name} kind={me.kind} showKind /></span>
-            <form method="post" action="/signout"><button class="btn link" type="submit">Sign out</button></form>
-          </div>
-        )}
-      </div>
-    </header>
+    <AppHeader section={repo ? "repos" : current} />
     <main id="main" tabindex="-1">
-      {crumbs.length > 0 && (
-        <nav class="crumbs" aria-label="Breadcrumb">
-          <ol>
-            {crumbs.map((c, i) => (
-              <li>{c.href && i < crumbs.length - 1 ? <a href={c.href}>{c.label}</a> : <span aria-current={i === crumbs.length - 1 ? "page" : undefined}>{c.label}</span>}</li>
-            ))}
-          </ol>
-        </nav>
-      )}
-      <slot />
+      {repo && <RepoHeader {...repo} />}
+      <div class:list={["page", { narrow }]}>
+        {crumbs.length > 0 && <Breadcrumbs items={crumbs} />}
+        {repo?.code && <SubNav label="Code" class="code-nav" items={CODE_VIEWS.map((v) => ({ label: v.label, href: v.href(repo.name), icon: v.icon, current: v.key === repo.code }))} />}
+        <slot />
+      </div>
     </main>
-    <footer class="foot">githost: a git host for agents, and the people who steer them.</footer>
+    <footer class="app-footer">
+      <div class="app-footer-inner">
+        <span>githost: a git host for agents, and the people who steer them.</span>
+      </div>
+    </footer>
     <script>
-      // After a form post redirects back, move focus to its outcome so keyboard and screen
-      // reader users land on it (and can continue from there), not on the top of the page.
+      // Progressive enhancement only: every menu is a <details> and works without this.
+      // 1. After a form post redirects back, move focus to its outcome (data-focus-on-load), so
+      //    keyboard and screen reader users land on it, not on the top of the page.
       document.querySelector<HTMLElement>("[data-focus-on-load]")?.focus();
+
+      // 2. Menus: one open at a time; Escape closes and returns focus to the toggle; a click
+      //    outside closes.
+      const menus = () => Array.from(document.querySelectorAll<HTMLDetailsElement>("details[data-menu]"));
+      for (const d of menus()) {
+        d.addEventListener("toggle", () => {
+          if (d.open) for (const o of menus()) if (o !== d && o.open && !o.contains(d)) o.open = false;
+        });
+      }
+      document.addEventListener("keydown", (e) => {
+        if (e.key === "Escape") {
+          const open = menus().filter((d) => d.open).pop();
+          if (open) {
+            open.open = false;
+            open.querySelector<HTMLElement>("summary")?.focus();
+          }
+          return;
+        }
+        // 3. "/" focuses search, as on GitHub, unless the person is typing somewhere.
+        const t = e.target as HTMLElement;
+        if (e.key === "/" && !e.metaKey && !e.ctrlKey && !e.altKey && !t.closest("input, textarea, select, [contenteditable]")) {
+          const q = document.querySelector<HTMLInputElement>("#global-search");
+          if (q && q.offsetParent !== null) {
+            e.preventDefault();
+            q.focus();
+            q.select();
+          }
+        }
+      });
+      document.addEventListener("click", (e) => {
+        for (const d of menus()) if (d.open && !d.contains(e.target as Node)) d.open = false;
+      });
+
+      for (const b of document.querySelectorAll<HTMLButtonElement>("button[data-close-menu]")) {
+        b.hidden = false;
+        b.addEventListener("click", () => {
+          const d = b.closest("details");
+          if (d) {
+            d.open = false;
+            d.querySelector<HTMLElement>("summary")?.focus();
+          }
+        });
+      }
+
+      // 4. Copy buttons: [data-copy] copies the value of the element its value names.
+      for (const b of document.querySelectorAll<HTMLButtonElement>("button[data-copy]")) {
+        b.hidden = false;
+        b.addEventListener("click", async () => {
+          const src = document.getElementById(b.dataset.copy!) as HTMLInputElement | null;
+          if (!src) return;
+          try {
+            await navigator.clipboard.writeText(src.value ?? src.textContent ?? "");
+            const label = b.closest("[data-copy-scope]")?.querySelector(".copy-status");
+            if (label) {
+              label.textContent = "Copied";
+              setTimeout(() => (label.textContent = ""), 2000);
+            }
+          } catch {
+            src.select?.();
+          }
+        });
+      }
     </script>
   </body>
 </html>

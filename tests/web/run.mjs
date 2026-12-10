@@ -218,6 +218,29 @@ try {
     }
   });
 
+  await check("the shell: header search, notifications, create and avatar menus; repo header with registered tabs only", async () => {
+    const r = await b.get("/r/atlas");
+    const h = r.html;
+    expect(/<form[^>]*role="search"[^>]*action="\/search"/.test(h) || /<form[^>]*action="\/search"[^>]*role="search"/.test(h) || (h.includes('role="search"') && h.includes('action="/search"')), "no search form posting to /search");
+    expect(h.includes('name="q"') && h.includes('id="global-search"'), "no labelled q input");
+    expect(h.includes('href="/notifications"'), "no notifications entry");
+    expect(h.includes('aria-label="Create new…"') && h.includes('aria-label="Account: ada"'), "no create or avatar menu");
+    expect(h.includes('action="/signout"'), "no sign-out in the avatar menu");
+    const tabs = h.split('aria-label="Repository"')[1]?.split("</nav>")[0] ?? "";
+    for (const t of ["Code", "Pull requests", "Settings"]) expect(tabs.includes(`>${t}<`), `tab ${t} missing`);
+    for (const t of ["Issues", "Actions"]) expect(!tabs.includes(`>${t}<`), `disabled tab ${t} shown`);
+    expect(/aria-current="page"[^>]*>(?:(?!<\/a>)[\s\S])*>Code</.test(tabs), "Code tab not current");
+  });
+
+  await check("repository settings is read-only, lists access and protection, and is axe-clean", async () => {
+    const r = await b.get("/r/atlas/settings");
+    expect(r.status === 200, `status ${r.status}`);
+    for (const t of ["Access", "Branch protection", "builder", "critic", "refs/heads/main"]) expect(r.html.includes(t), `missing "${t}"`);
+    expect(!/<form[^>]*method="post"/i.test(r.html.split('id="main"')[1] ?? ""), "settings page has a form");
+    const v = await audit("/r/atlas/settings", r.html);
+    expect(v.length === 0, v.join("\n    "));
+  });
+
   await check("a page not visible to you is 404", async () => {
     const r = await b.get("/r/nope");
     expect(r.status === 404, `status ${r.status}`);

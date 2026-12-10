@@ -1,11 +1,28 @@
 ---
+/**
+ * An identity inline: its mark (square agent, round person) and its name, linked to its profile.
+ * Long names end in an ellipsis inside tables and feeds (the full name is the link's title).
+ *
+ * @example <Who name="builder-7" kind="agent" />
+ * @example <Who name="rhea" kind="human" showKind link={false} />
+ */
 import type { Kind } from "../lib/api";
-import { agentPath, hue } from "../lib/format";
-interface Props { name: string; kind?: Kind | null; link?: boolean; showKind?: boolean }
-const { name, kind, link = true, showKind = false } = Astro.props;
+import { profilePath } from "../lib/format";
+import IdentityMark from "./IdentityMark.astro";
+interface Props {
+  name: string;
+  kind?: Kind | "User" | "Bot" | "Organization" | null;
+  /** Link the name to the identity's page. Default true. */
+  link?: boolean;
+  /** Write the kind ("agent", "human") after the name. */
+  showKind?: boolean;
+  size?: 16 | 20 | 24 | 32 | 48 | 64;
+}
+const { name, kind, link = true, showKind = false, size = 20 } = Astro.props;
+const kindWord = kind === "User" ? "human" : kind === "Bot" ? "agent" : kind === "Organization" ? "org" : kind;
 ---
-<span class="who" style={`--hue:${hue(name)}`}>
-  <span class:list={["mark", { round: kind === "human" }]} aria-hidden="true">{name.slice(0, 1)}</span>
-  {link ? <a href={agentPath(name)} title={name}>{name}</a> : <span>{name}</span>}
-  {showKind && kind && <span class="kind">{kind}</span>}
+<span class="who">
+  <IdentityMark name={name} kind={kind} size={size} />
+  {link ? <a href={profilePath(name)} title={name}>{name}</a> : <span>{name}</span>}
+  {showKind && kindWord && <span class="kind">{kindWord}</span>}
 </span>

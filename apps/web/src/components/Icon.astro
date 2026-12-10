@@ -1,0 +1,20 @@
+---
+/**
+ * An Octicon-style 16px icon, inline SVG in currentColor. Decorative by default (hidden from
+ * assistive tech: the text beside it says the thing); give `label` when the icon stands alone,
+ * though a standalone icon control should rather carry its name on the control itself.
+ *
+ * @example <Icon name="git-pull-request" /> Pull requests
+ */
+import { ICONS, type IconName } from "./icons";
+interface Props {
+  name: IconName;
+  /** Rendered size in px; the drawing is 16px and scales. Default 16. */
+  size?: number;
+  /** Accessible name; omit for decorative icons. */
+  label?: string;
+  class?: string;
+}
+const { name, size = 16, label, class: cls } = Astro.props;
+---
+<svg class:list={["octicon", cls]} width={size} height={size} viewBox="0 0 16 16" fill="currentColor" {...(label ? { role: "img", "aria-label": label } : { "aria-hidden": "true", focusable: "false" })} set:html={ICONS[name]} />

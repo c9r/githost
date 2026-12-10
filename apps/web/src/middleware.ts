@@ -17,13 +17,18 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
   const path = ctx.url.pathname;
   const isPublic = PUBLIC.has(path) || path.startsWith("/_astro/") || path === "/favicon.svg";
 
+  ctx.locals.unread = null;
   if (session && !isPublic) {
-    try {
-      ctx.locals.me = await ctx.locals.api.me();
-    } catch (e) {
+    // Who's signed in, and their unread count for the header's dot, in parallel. A missing or
+    // failing count only means no dot.
+    const [me, unread] = await Promise.allSettled([ctx.locals.api.me(), ctx.locals.api.unreadCount()]);
+    if (me.status === "fulfilled") ctx.locals.me = me.value;
+    else {
+      const e = me.reason;
       if (!(e instanceof ApiError && e.status === 401)) throw e;
       ctx.cookies.delete(SESSION_COOKIE, { path: "/" });
     }
+    if (unread.status === "fulfilled" && typeof unread.value?.unread === "number") ctx.locals.unread = unread.value.unread;
   }
   if (!ctx.locals.me && !isPublic) {
     const back = path + ctx.url.search;

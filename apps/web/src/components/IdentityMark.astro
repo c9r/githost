@@ -1,0 +1,22 @@
+---
+/**
+ * The mark for an identity: a **square** for agents (and orgs, with a softer corner), a
+ * **round** one for people (shared decision 1), with the first letter on a hue derived from the
+ * name, so the same identity looks the same everywhere. Decorative: the name always sits beside
+ * it (see Who), so it is hidden from assistive tech.
+ *
+ * @example <IdentityMark name="builder-7" kind="agent" size={20} />
+ */
+import { hue } from "../lib/format";
+export type MarkKind = "agent" | "human" | "admin" | "User" | "Bot" | "Organization" | null | undefined;
+interface Props {
+  name: string;
+  kind?: MarkKind;
+  /** px: 16, 20 (default; inline with 14px text), 24, 32 (header), 48 or 64 (profile). */
+  size?: 16 | 20 | 24 | 32 | 48 | 64;
+  class?: string;
+}
+const { name, kind, size = 20, class: cls } = Astro.props;
+const shape = kind === "human" || kind === "User" ? "round" : kind === "Organization" ? "org" : "square";
+---
+<span class:list={["mark", shape, cls]} style={`--size:${size}px;--hue:${hue(name)}`} aria-hidden="true">{name.slice(0, 1)}</span>

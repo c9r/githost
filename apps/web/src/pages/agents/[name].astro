@@ -1,5 +1,6 @@
 ---
 import Badge from "../../components/Badge.astro";
+import Label from "../../components/Label.astro";
 import Time from "../../components/Time.astro";
 import Who from "../../components/Who.astro";
 import ActivityFeed from "../../islands/ActivityFeed.tsx";
@@ -52,7 +53,7 @@ const label: Record<string, string> = {
 };
 ---
 <Layout title={name} section="agents" crumbs={[{ label: "Agents", href: "/agents" }, { label: name }]}>
-  <div class="pagehead"><h1><Who name={p.name} kind={p.kind} link={false} /></h1><span class="kind">{p.kind}</span>{p.admin && <span class="kind">admin</span>}{p.revoked && <Badge value="rejected" label="revoked" />}<span class="sub">since <Time at={p.createdAt} /></span></div>
+  <div class="pagehead"><h1><Who name={p.name} kind={p.kind} link={false} /></h1><span class="kind">{p.kind}</span>{p.admin && <span class="kind">admin</span>}{p.revoked && <Label variant="danger" size="sm">revoked</Label>}<span class="sub">since <Time at={p.createdAt} /></span></div>
   {note && <div class:list={["notice", note.kind, "flash"]} role={note.kind === "bad" ? "alert" : "status"} tabindex="-1" data-focus-on-load><strong>{note.kind === "ok" ? "Done." : "Not done."}</strong> {note.text}</div>}
   {newToken && (
     <div class="notice warn flash stack" role="status" tabindex="-1" data-focus-on-load>

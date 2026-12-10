@@ -1,0 +1,83 @@
+---
+/**
+ * The repository header: `owner / name`, visibility and your role, the clone menu, and the tabs
+ * from the registry in lib/nav.ts (Code, Issues, Pull requests, Actions, Settings: each shows only
+ * when its page exists). Rendered by Layout when a page passes `repo`.
+ *
+ * Pages that already loaded the repository pass `detail` (and `openPulls`) so the header costs
+ * no extra subrequest; otherwise it loads them itself (two API calls), and if that fails it shows
+ * the name and tabs without the labels.
+ *
+ * @example <Layout title="…" repo={{ name, tab: "code", code: "log" }}>
+ */
+import type { RepoDetail } from "../lib/api";
+import { cloneUrl, orgPath, repoPath } from "../lib/format";
+import { repoTabs, type CodeViewKey, type RepoTabKey } from "../lib/nav";
+import Icon from "./Icon.astro";
+import Label from "./Label.astro";
+import Menu from "./Menu.astro";
+import UnderlineNav from "./UnderlineNav.astro";
+export interface Props {
+  /** The repository's full name (`name` today, `owner/name` with namespaces). */
+  name: string;
+  /** The selected tab. */
+  tab: RepoTabKey;
+  /** On the Code tab: which view (renders the Code sub-navigation at the top of the page). */
+  code?: CodeViewKey;
+  detail?: RepoDetail;
+  /** Open (and approved, unmerged) pull requests, for the tab's counter. */
+  openPulls?: number;
+  /** The repository's name is the page's h1 (the Code tab's front page). */
+  primary?: boolean;
+}
+const { name, tab, primary = false } = Astro.props;
+let { detail, openPulls } = Astro.props;
+const { api } = Astro.locals;
+if (!detail || openPulls === undefined) {
+  const [d, p] = await Promise.allSettled([detail ? Promise.resolve(detail) : api.repo(name), openPulls !== undefined ? Promise.resolve(null) : api.reviews(name, { state: "open,approved", limit: 100 })]);
+  if (d.status === "fulfilled") detail = d.value;
+  if (p.status === "fulfilled" && p.value) openPulls = p.value.length;
+}
+const ext = detail as (RepoDetail & { owner?: string | { login: string }; visibility?: "private" | "public"; full_name?: string }) | undefined;
+const slash = name.indexOf("/");
+const owner = typeof ext?.owner === "string" ? ext.owner : (ext?.owner?.login ?? (slash > 0 ? name.slice(0, slash) : null));
+const short = slash > 0 ? name.slice(slash + 1) : name;
+const visibility = ext?.visibility ?? "private";
+const role = detail?.role ?? null;
+const tabs = repoTabs({ name, role, openPulls });
+const url = detail ? cloneUrl(detail.url, Astro.url.origin) : null;
+const Title = primary ? "h1" : "p";
+---
+<div class="repo-header">
+  <div class="repo-header-inner">
+    <div class="repo-title-row">
+      <Title class="repo-title">
+        <Icon name={visibility === "public" ? "repo" : "lock"} class="repo-icon" />
+        {owner && <><a class="repo-owner" href={orgPath(owner)}>{owner}</a><span class="repo-sep" aria-hidden="true">/</span></>}
+        <a class="repo-name" href={repoPath(name)}>{short}</a>
+      </Title>
+      <span class="repo-labels">
+        <Label>{visibility === "public" ? "Public" : "Private"}</Label>
+        {role && <Label title="Your role in this repository"><span class="sr-only">Your role: </span><span aria-hidden="true">you: </span>{role}</Label>}
+      </span>
+      {url && (
+        <div class="repo-actions">
+          <Menu label="Code" align="end" class="clone-menu" summaryClass="btn btn-primary btn-sm has-caret">
+            <Icon slot="summary" name="code" /><span slot="summary">Code</span><Icon slot="summary" name="triangle-down" class="caret" />
+            <div class="clone-panel" data-copy-scope>
+              <p class="menu-title"><Icon name="code" /> Clone</p>
+              <label for="clone-url" class="clone-label">HTTPS</label>
+              <div class="input-group">
+                <input id="clone-url" class="input mono" type="text" readonly value={url} />
+                <button type="button" class="btn btn-sm" data-copy="clone-url" hidden><Icon name="copy" /><span class="sr-only">Copy the clone URL</span></button>
+              </div>
+              <p class="hint">Git asks for credentials: your name, and your token as the password.</p>
+              <p class="sr-only" role="status"><span class="copy-status"></span></p>
+            </div>
+          </Menu>
+        </div>
+      )}
+    </div>
+    <UnderlineNav label="Repository" class="repo-tabs" items={tabs.map((t) => ({ label: t.label, href: t.url, icon: t.icon, count: t.n, countLabel: "open", current: t.key === tab }))} />
+  </div>
+</div>

@@ -1,0 +1,25 @@
+---
+/**
+ * A segmented row of links between views of one thing (the Code tab's Overview / Files /
+ * Commits / Ref log; a list's state filters). Each segment is a page with its own URL; the
+ * current one is aria-current="page". Wraps on narrow screens.
+ *
+ * @example <SubNav label="Code" items={[{ label: "Files", href: "…/tree", current: true }]} />
+ */
+import type { IconName } from "./icons";
+import Counter from "./Counter.astro";
+import Icon from "./Icon.astro";
+interface Props {
+  label: string;
+  items: { label: string; href: string; icon?: IconName; count?: number | null; current?: boolean }[];
+  class?: string;
+}
+const { label, items, class: cls } = Astro.props;
+---
+<nav class:list={["subnav", cls]} aria-label={label}>
+  <ul>
+    {items.map((t) => (
+      <li><a href={t.href} aria-current={t.current ? "page" : undefined}>{t.icon && <Icon name={t.icon} />}{t.label}{t.count != null && <Counter n={t.count} />}</a></li>
+    ))}
+  </ul>
+</nav>

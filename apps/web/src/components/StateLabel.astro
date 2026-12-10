@@ -1,0 +1,38 @@
+---
+/**
+ * The state of a review / pull request, or whether it merges: an icon, a word and a colour, so
+ * state never rests on colour alone. Colours mean one thing each (docs/UI.md, "Status"):
+ * accent open, success approved / mergeable, danger rejected / conflict, done merged,
+ * attention pending / unknown.
+ *
+ * @example <StateLabel state="open" />
+ * @example <StateLabel state="conflict" label="conflicts" size="sm" />
+ */
+import type { IconName } from "./icons";
+import Icon from "./Icon.astro";
+export type State = "open" | "approved" | "rejected" | "merged" | "closed" | "draft" | "clean" | "fast-forward" | "conflict" | "unknown" | "pending" | "success" | "failure";
+interface Props {
+  state: State | string;
+  /** The word shown; defaults to the state. */
+  label?: string;
+  size?: "sm" | "md";
+}
+const { state, label, size = "md" } = Astro.props;
+const look: Record<string, { v: string; icon: IconName }> = {
+  open: { v: "accent", icon: "git-pull-request" },
+  approved: { v: "success", icon: "check-circle" },
+  rejected: { v: "danger", icon: "x-circle" },
+  closed: { v: "danger", icon: "git-pull-request-closed" },
+  merged: { v: "done", icon: "git-merge" },
+  draft: { v: "default", icon: "git-pull-request" },
+  clean: { v: "success", icon: "check" },
+  "fast-forward": { v: "success", icon: "check" },
+  success: { v: "success", icon: "check-circle" },
+  conflict: { v: "danger", icon: "alert" },
+  failure: { v: "danger", icon: "x-circle" },
+  unknown: { v: "attention", icon: "clock" },
+  pending: { v: "attention", icon: "dot-fill" },
+};
+const l = look[state] ?? { v: "default", icon: "dot-fill" as IconName };
+---
+<span class:list={["state", `label-${l.v}`, { "state-sm": size === "sm" }]}><Icon name={l.icon} size={size === "sm" ? 12 : 16} />{label ?? state}</span>

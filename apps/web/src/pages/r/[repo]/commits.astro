@@ -1,6 +1,5 @@
 ---
 import CommitTable from "../../../components/CommitTable.astro";
-import RepoTabs from "../../../components/RepoTabs.astro";
 import Layout from "../../../layouts/Layout.astro";
 import { refName, repoPath } from "../../../lib/format";
 import { load } from "../../../lib/page";
@@ -24,9 +23,8 @@ const branches = refs.filter((r) => r.name.startsWith("refs/heads/") || r.name.s
 const shown = ref ? refName(ref) : "the default branch";
 const next = commits.length === PAGE ? `${repoPath(name)}/commits?${new URLSearchParams({ ...(ref ? { ref } : {}), after: commits.at(-1)!.oid })}` : null;
 ---
-<Layout title={`Commits · ${name}`} section="repos" crumbs={[{ label: "Repositories", href: "/repos" }, { label: name, href: repoPath(name) }, { label: "Commits" }]}>
+<Layout title={`Commits · ${name}`} repo={{ name, tab: "code", code: "commits" }}>
   <div class="pagehead"><h1>Commits</h1><span class="sub">on {shown}</span></div>
-  <RepoTabs repo={name} current="commits" />
   <div class="stack">
     {branches.length > 0 && (
       <form method="get" class="row refpick">
