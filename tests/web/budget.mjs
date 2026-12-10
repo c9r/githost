@@ -40,7 +40,7 @@ export const CEILINGS = {
   "[owner]/[repo]/issues/new.astro": 7,
   "[owner]/[repo]/log.astro": 5,
   "[owner]/[repo]/pull/[n]/commits.astro": 6,
-  "[owner]/[repo]/pull/[n]/files.astro": 6, // repo, …/pulls/:n/page (pull, reviews, review comments), …/pulls/:n/files?hl=1, plus the shell's and page's fixed calls (was 8: pull, reviews, review comments each a call)
+  "[owner]/[repo]/pull/[n]/files.astro": 7, // +1 the head's check-run annotations (…/commits/:sha/check-annotations, ci-runner, collab-lead ok); repo, …/pulls/:n/page (pull, reviews, review comments), …/pulls/:n/files?hl=1, plus the shell's and page's fixed calls (was 8: pull, reviews, review comments each a call)
   "[owner]/[repo]/pull/[n]/index.astro": 9, // repo, …/pulls/:n/page (pull, reviews, review comments), …/issues/:n/page, …/issues/:n/lists, plus the shell's and page's fixed calls (was 15: one call per list)
   "[owner]/[repo]/pulls/index.astro": 6,
   "[owner]/[repo]/reviews/[id].astro": 2,

@@ -9,7 +9,7 @@ import ReviewForm from "../../../../../components/collab/ReviewForm.astro";
 import Layout from "../../../../../layouts/Layout.astro";
 import { abilities } from "../../../../../lib/collab";
 import { after, failure, issueAction, pullAction } from "../../../../../lib/collab-forms";
-import { plural, pullFilesPath, repoParam } from "../../../../../lib/format";
+import { plural, pullFilesPath, pullPath, repoParam } from "../../../../../lib/format";
 import { flash, load } from "../../../../../lib/page";
 import { threads } from "../../../../../lib/threads";
 
@@ -35,6 +35,11 @@ const data = await load(Astro, () => Promise.all([api.repo(name), api.pullPage(n
 if (data instanceof Response) return data;
 const [repo, { pull, reviews, reviewComments: comments }, files] = data;
 const can = abilities(me, repo, pull, reviews.items);
+// The head's check-run annotations (one call, the first 100 by path and line; CI's, not collab's):
+// each shows under its line where this page's diff has it. Without them the page still works.
+const notes = await api.ci.checkAnnotations(name, pull.head.sha).catch(() => null);
+const notesOf = (path: string) => notes?.annotations.filter((a) => a.path === path) ?? [];
+const notesMore = notes ? notes.total_count - notes.annotations.length + notes.dropped : 0;
 const ts = threads(comments.items, pull.head.sha);
 const open = Astro.url.searchParams.get("line");
 const [openFile, ...openAt] = (open ?? "").split(":");
@@ -50,7 +55,7 @@ const total = pull.changed_files ?? files.items.length;
     ) : (
       <section class="stack" aria-labelledby="files-h">
         <h2 id="files-h" class="sr-only">Changed files</h2>
-        <p class="muted small">{plural(total, "file")} changed{files.last > 1 ? ` (page ${pageNo} of ${files.last})` : ""}: <span class="adds">+{adds}<span class="sr-only"> lines added</span></span> <span class="dels">−{dels}<span class="sr-only"> lines removed</span></span>{ts.length > 0 && <> · {plural(ts.length, "review thread")}</>}</p>
+        <p class="muted small">{plural(total, "file")} changed{files.last > 1 ? ` (page ${pageNo} of ${files.last})` : ""}: <span class="adds">+{adds}<span class="sr-only"> lines added</span></span> <span class="dels">−{dels}<span class="sr-only"> lines removed</span></span>{ts.length > 0 && <> · {plural(ts.length, "review thread")}</>}{notes && notes.total_count + notes.dropped > 0 && <> · {plural(notes.total_count + notes.dropped, "check annotation")}{notesMore > 0 && <> ({plural(notesMore, "more annotation")} not shown here: <a href={`${pullPath(name, n)}#checks`}>see the checks</a>)</>}</>}</p>
         {files.items.length > 1 && (
           <nav aria-label="Changed files" class="small">
             <ul class="filelist">
@@ -59,7 +64,7 @@ const total = pull.changed_files ?? files.items.length;
           </nav>
         )}
         {files.items.map((f, i) => (
-          <FileDiff file={f} index={i} threads={ts.filter((t) => t.path === f.filename)} here={here} can={can} head={pull.head.sha} author={pull.user.login} open={openFile === String(i) ? openAt.join(":") : null} />
+          <FileDiff file={f} index={i} threads={ts.filter((t) => t.path === f.filename)} here={here} can={can} head={pull.head.sha} author={pull.user.login} open={openFile === String(i) ? openAt.join(":") : null} annotations={notesOf(f.filename)} />
         ))}
         <Pagination label="Changed file pages" newer={files.prev ? pullFilesPath(name, n) + `?page=${files.prev}` : undefined} older={files.next ? pullFilesPath(name, n) + `?page=${files.next}` : undefined} />
       </section>

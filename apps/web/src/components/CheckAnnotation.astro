@@ -1,0 +1,22 @@
+---
+/**
+ * A check run's annotation on lines of a file (an `::error` a workflow printed, a linter's
+ * warning): the shared Flash, static, its level in words (colour only repeats it), and the check
+ * run it came from.
+ *
+ * @example <CheckAnnotation annotation={a} />
+ */
+import type { CheckAnnotation } from "../lib/api";
+import Flash from "./Flash.astro";
+interface Props {
+  annotation: CheckAnnotation;
+}
+const { annotation: a } = Astro.props;
+const variant = { failure: "danger", warning: "attention", notice: "default" } as const;
+const word = { failure: "Error", warning: "Warning", notice: "Notice" }[a.annotation_level];
+const lines = a.end_line > a.start_line ? `lines ${a.start_line}–${a.end_line}` : `line ${a.start_line}`;
+---
+<Flash variant={variant[a.annotation_level]} title={`${word}:`} live={false} class="check-annotation">
+  {a.title && <strong>{a.title}</strong>} <span class="prose">{a.message}</span>
+  <span class="small muted">— <a href={a.check_run.html_url}>{a.check_run.name}</a>, {a.path} {lines}</span>
+</Flash>
