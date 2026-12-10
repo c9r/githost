@@ -262,6 +262,22 @@ function noneMatch(req: Request, tag: string): boolean {
   return ifNoneMatchHas(req.headers.get("if-none-match"), tag);
 }
 
+/**
+ * `Last-Modified` for a change at `ms`, or null while that second is still running: a later
+ * change in the same second would share the date, and `If-Modified-Since` would hide it.
+ */
+export function lastModified(ms: number | null, now = Date.now()): string | null {
+  if (ms === null || !Number.isFinite(ms) || Math.floor(ms / 1000) >= Math.floor(now / 1000)) return null;
+  return new Date(ms).toUTCString();
+}
+
+/** Whether the client's copy is current: `If-None-Match` decides when sent, else `If-Modified-Since`. */
+function fresh(req: Request, tag: string, modified: string | null): boolean {
+  if (req.headers.has("if-none-match")) return noneMatch(req, tag);
+  const since = Date.parse(req.headers.get("if-modified-since") ?? "");
+  return modified !== null && !Number.isNaN(since) && Date.parse(modified) <= since;
+}
+
 /** 304 with the validator and caching headers, no body. */
 function notModified(tag: string, extra: Headers | null = null): Response {
   const h = new Headers(CACHE_HEADERS);
@@ -282,7 +298,7 @@ async function conditionalize(req: Request, res: Response): Promise<Response> {
   if (res.status !== 200 || res.headers.has("etag") || !/^application\/json/.test(res.headers.get("content-type") ?? "")) return res;
   const body = await res.arrayBuffer();
   const tag = await weakTag(body);
-  if (noneMatch(req, tag)) return notModified(tag, res.headers);
+  if (fresh(req, tag, res.headers.get("last-modified"))) return notModified(tag, res.headers);
   const h = new Headers(res.headers);
   h.set("etag", tag);
   for (const [k, v] of Object.entries(CACHE_HEADERS)) h.set(k, v);
@@ -292,8 +308,8 @@ async function conditionalize(req: Request, res: Response): Promise<Response> {
 /**
  * For routes whose answer is fixed by a version they read first (a feed seq, an updated_at):
  * the validator for that version, as seen by this caller at this URL, and the 304 when the
- * client already has it. Call it before the expensive calls; on null, build the answer and add
- * `headers`. No subrequests.
+ * client already has it (`If-None-Match`, or `If-Modified-Since` against `changedAt`). Call it
+ * before the expensive calls; on null, build the answer and add `headers`. No subrequests.
  *
  *   const v = await c.repo.stateVersion();               // a call the handler makes anyway
  *   const cond = await conditional(c, v);
@@ -302,10 +318,17 @@ async function conditionalize(req: Request, res: Response): Promise<Response> {
  *   for (const [k, val] of Object.entries(cond.headers)) res.headers.set(k, val);
  *   return res;
  */
-export async function conditional(c: Pick<V3Ctx, "req" | "url" | "subject">, version: string | number): Promise<{ notModified: Response | null; headers: Record<string, string> }> {
+export async function conditional(
+  c: Pick<V3Ctx, "req" | "url" | "subject">,
+  version: string | number,
+  changedAt: number | null = null,
+  extra: Record<string, string> = {},
+): Promise<{ notModified: Response | null; headers: Record<string, string> }> {
   const tag = await conditionalTag(c.subject?.login ?? "", `${c.url.pathname}${c.url.search}`, version);
-  const headers = { ...CACHE_HEADERS, etag: tag };
-  return { notModified: c.req.method === "GET" && noneMatch(c.req, tag) ? notModified(tag) : null, headers };
+  const lm = lastModified(changedAt);
+  const headers: Record<string, string> = { ...CACHE_HEADERS, etag: tag, ...(lm ? { "last-modified": lm } : {}), ...extra };
+  if (c.req.method !== "GET" || !fresh(c.req, tag, lm)) return { notModified: null, headers };
+  return { notModified: notModified(tag, new Headers(headers)), headers };
 }
 
 async function dispatch(req: Request, env: Env, url: URL): Promise<Response> {
