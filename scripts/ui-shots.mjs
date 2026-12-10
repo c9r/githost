@@ -32,7 +32,7 @@ const CHECK = flag("--check");
 const SHOOT = flag("--shoot");
 const EXECUTABLE = opt("--executable");
 const ONLY = opt("--only")?.split(",");
-// --states: only the interaction-state crops (STATE_TARGETS), not the pages.
+// --states: the interaction-state crops (STATE_TARGETS); alone, or with --only, those pages too.
 const STATES_ONLY = flag("--states");
 const THEMES = ["light", "dark"];
 const WIDTHS = [1440, 390];
@@ -48,6 +48,8 @@ const STATE_TARGETS = [
   { id: "subnav-other", title: "SubNav, another item", path: "/acceptance/atlas/issues", frame: "nav.subnav", el: 'nav.subnav a:not([aria-current])' },
   { id: "settings-nav-current", title: "Settings side nav, the current item", path: "/settings/tokens", frame: ".settings-nav", el: '.settings-nav a[aria-current="page"]', ref: "underline-nav-current" },
   { id: "settings-nav-other", title: "Settings side nav, another item", path: "/settings/tokens", frame: ".settings-nav", el: '.settings-nav a:not([aria-current])' },
+  { id: "settings-nav-390-current", title: "Settings nav at 390 (tabs), the current item", width: 390, path: "/settings/agents", frame: ".settings-nav ul", el: '.settings-nav a[aria-current="page"]', ref: "underline-nav-current" },
+  { id: "drawer-current", title: "Header drawer at 390, the current section", width: 390, path: "/acceptance/atlas", open: "details.drawer > summary", frame: ".drawer .nav-list", el: '.drawer .nav-list a[aria-current="page"]', ref: "underline-nav-current" },
   { id: "button-primary", title: "Primary button", path: "/settings/tokens", frame: ".page-header-actions .btn-primary", pad: 16, el: ".page-header-actions .btn-primary" },
   { id: "button", title: "Button (filter menu toggle)", path: "/acceptance/atlas/issues", frame: "details.menu > summary.btn", pad: 16, el: "details.menu > summary.btn" },
   { id: "menu-item", title: "Menu item, in the open account menu", path: "/acceptance/atlas", open: ".avatar-menu > summary", frame: ".avatar-menu .menu-panel", pad: 12, el: ".avatar-menu .menu-list a" },
@@ -249,7 +251,7 @@ try {
   seed.commits = await findCommits(seed, cookie);
   if (!ONLY || ONLY.some((id) => id.startsWith("search"))) await waitForIndex(cookie);
 
-  const list = STATES_ONLY ? [] : shots(seed).filter((s) => !ONLY || ONLY.includes(s.id));
+  const list = STATES_ONLY && !ONLY ? [] : shots(seed).filter((s) => !ONLY || ONLY.includes(s.id));
   let bad = 0;
   for (const s of list) {
     const res = await fetch(BASE + s.path, { headers: s.auth === false ? {} : { cookie }, redirect: "manual" });
@@ -354,7 +356,7 @@ try {
 
 /**
  * Interaction states, cropped at 2x: each target in rest, hover, keyboard focus and active (mouse
- * held down), light and dark, at 1440. `frame` is the crop (the target with its siblings, so a
+ * held down), light and dark, at 1440 (or the target's `width`). `frame` is the crop (the target with its siblings, so a
  * selected item is seen beside unselected ones); `el` is the one put in each state. `ref` names
  * the system's reference for the role, to compare against (underline-nav's current tab for every
  * "selected" mark). Writes states/<id>.<state>.<theme>.png and a sheet per target,
@@ -366,15 +368,15 @@ async function stateShots(dir, sessionId, sha) {
   mkdirSync(sdir, { recursive: true });
   let bad = 0;
   const done = [];
-  for (const theme of THEMES) {
-    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2, colorScheme: theme, reducedMotion: "reduce" });
+  for (const theme of THEMES) for (const width of [1440, 390]) {
+    const ctx = await browser.newContext({ viewport: { width, height: width < 600 ? 844 : 900 }, deviceScaleFactor: 2, colorScheme: theme, reducedMotion: "reduce" });
     await ctx.addCookies([{ name: "githost_session", value: sessionId, url: BASE }]);
-    for (const t of STATE_TARGETS) for (const state of STATES) {
+    for (const t of STATE_TARGETS.filter((t) => (t.width ?? 1440) === width)) for (const state of STATES) {
       const page = await ctx.newPage();
       try {
         await page.goto(BASE + t.path, { waitUntil: "load" });
         await page.evaluate(() => document.fonts.ready);
-        await page.mouse.move(1439, 899);
+        await page.mouse.move(width - 1, width < 600 ? 843 : 899);
         if (t.open) await page.locator(t.open).first().click();
         const el = page.locator(t.el).first();
         // A row's state is the row's: hover the row itself, focus and press its link.
@@ -387,7 +389,8 @@ async function stateShots(dir, sessionId, sha) {
         await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
         const box = await page.locator(t.frame).first().boundingBox();
         const pad = t.pad ?? 8;
-        const clip = { x: Math.max(0, box.x - pad), y: Math.max(0, box.y - pad), width: Math.min(1440, box.width + 2 * pad), height: box.height + 2 * pad };
+        const x = Math.max(0, box.x - pad);
+        const clip = { x, y: Math.max(0, box.y - pad), width: Math.min(width - x, box.width + 2 * pad), height: box.height + 2 * pad };
         await page.screenshot({ path: join(sdir, `${t.id}.${state}.${theme}.png`), clip, animations: "disabled", caret: "hide" });
         done.push(`${t.id}.${state}.${theme}`);
       } catch (e) {
@@ -435,7 +438,7 @@ async function stateShots(dir, sessionId, sha) {
   }
   await page.close();
   const rows = STATE_TARGETS.map((t) => `| ${t.title} | \`${t.path}\` | ${t.ref ? `compare [${t.ref}](${t.ref}.png)` : ""} | [sheet](${t.id}.png) · ${THEMES.flatMap((th) => STATES.map((st) => `[${st} ${th}](${t.id}.${st}.${th}.png)`)).join(" · ")} |`);
-  writeFileSync(join(sdir, "README.md"), `# Interaction states at githost ${sha.slice(0, 12)}\n\nTaken ${new Date().toISOString().slice(0, 16)}Z by \`scripts/ui-shots.mjs\` (\`--states\` for these alone): 1440 wide at 2x, light and dark; each target at rest, hovered, keyboard-focused and active (mouse held down), cropped to its frame. The sheets put the states across, light above dark. Check each against [CHECKLIST.md](../../CHECKLIST.md) "States".\n\n| Target | Page | Reference | Crops |\n|---|---|---|---|\n${rows.join("\n")}\n`);
+  writeFileSync(join(sdir, "README.md"), `# Interaction states at githost ${sha.slice(0, 12)}\n\nTaken ${new Date().toISOString().slice(0, 16)}Z by \`scripts/ui-shots.mjs\` (\`--states\` for these alone): 1440 wide (390 where the target says so) at 2x, light and dark; each target at rest, hovered, keyboard-focused and active (mouse held down), cropped to its frame. The sheets put the states across, light above dark. Check each against [CHECKLIST.md](../../CHECKLIST.md) "States".\n\n| Target | Page | Reference | Crops |\n|---|---|---|---|\n${rows.join("\n")}\n`);
   console.error(`${done.length} state crops in ${sdir}${bad ? `, ${bad} failed` : ""}`);
   return bad;
 }
