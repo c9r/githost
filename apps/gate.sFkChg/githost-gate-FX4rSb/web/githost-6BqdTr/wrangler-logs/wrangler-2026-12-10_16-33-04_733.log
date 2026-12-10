@@ -1,0 +1,104 @@
+
+--- 2026-12-10T16:33:04.733Z debug
+🪵  Writing logs to "/Users/c9r/.agent-programs/githost/runs/capstone-2026-12-09T14-28/agents/web-shell/githost/apps/gate.sFkChg/githost-gate-FX4rSb/web/githost-6BqdTr/wrangler-logs/wrangler-2026-12-10_16-33-04_733.log"
+---
+
+--- 2026-12-10T16:33:04.733Z warn
+▲ [WARNING] Proxy environment variables detected. We'll use your proxy for fetch requests.
+
+
+---
+
+--- 2026-12-10T16:33:04.796Z debug
+Failed to parse config for metrics. Using defaults. TypeError: configPath.endsWith is not a function
+    at parseRawConfigFile (/Users/c9r/.agent-programs/githost/runs/capstone-2026-12-09T14-28/agents/web-shell/githost/node_modules/.pnpm/wrangler@4.171.1_@cloudflare+workers-types@5.20261207.1_vitest@5.1.2_jsdom@31.0.1_@nobl_22cf30921e2fd0a3152fc5139892e07f/node_modules/wrangler/wrangler-dist/cli.js:3604:18)
+    at experimental_readRawConfig (/Users/c9r/.agent-programs/githost/runs/capstone-2026-12-09T14-28/agents/web-shell/githost/node_modules/.pnpm/wrangler@4.171.1_@cloudflare+workers-types@5.20261207.1_vitest@5.1.2_jsdom@31.0.1_@nobl_22cf30921e2fd0a3152fc5139892e07f/node_modules/wrangler/wrangler-dist/cli.js:3611:15)
+    at /Users/c9r/.agent-programs/githost/runs/capstone-2026-12-09T14-28/agents/web-shell/githost/node_modules/.pnpm/wrangler@4.171.1_@cloudflare+workers-types@5.20261207.1_vitest@5.1.2_jsdom@31.0.1_@nobl_22cf30921e2fd0a3152fc5139892e07f/node_modules/wrangler/wrangler-dist/cli.js:215310:38
+    at /Users/c9r/.agent-programs/githost/runs/capstone-2026-12-09T14-28/agents/web-shell/githost/node_modules/.pnpm/wrangler@4.171.1_@cloudflare+workers-types@5.20261207.1_vitest@5.1.2_jsdom@31.0.1_@nobl_22cf30921e2fd0a3152fc5139892e07f/node_modules/wrangler/wrangler-dist/cli.js:90317:19
+    at Array.reduce (<anonymous>)
+    at applyMiddleware (/Users/c9r/.agent-programs/githost/runs/capstone-2026-12-09T14-28/agents/web-shell/githost/node_modules/.pnpm/wrangler@4.171.1_@cloudflare+workers-types@5.20261207.1_vitest@5.1.2_jsdom@31.0.1_@nobl_22cf30921e2fd0a3152fc5139892e07f/node_modules/wrangler/wrangler-dist/cli.js:90309:21)
+    at CommandInstance.applyMiddlewareAndGetResult (/Users/c9r/.agent-programs/githost/runs/capstone-2026-12-09T14-28/agents/web-shell/githost/node_modules/.pnpm/wrangler@4.171.1_@cloudflare+workers-types@5.20261207.1_vitest@5.1.2_jsdom@31.0.1_@nobl_22cf30921e2fd0a3152fc5139892e07f/node_modules/wrangler/wrangler-dist/cli.js:90614:29)
+    at CommandInstance.runCommand (/Users/c9r/.agent-programs/githost/runs/capstone-2026-12-09T14-28/agents/web-shell/githost/node_modules/.pnpm/wrangler@4.171.1_@cloudflare+workers-types@5.20261207.1_vitest@5.1.2_jsdom@31.0.1_@nobl_22cf30921e2fd0a3152fc5139892e07f/node_modules/wrangler/wrangler-dist/cli.js:90535:211)
+    at [runYargsParserAndExecuteCommands] (/Users/c9r/.agent-programs/githost/runs/capstone-2026-12-09T14-28/agents/web-shell/githost/node_modules/.pnpm/wrangler@4.171.1_@cloudflare+workers-types@5.20261207.1_vitest@5.1.2_jsdom@31.0.1_@nobl_22cf30921e2fd0a3152fc5139892e07f/node_modules/wrangler/wrangler-dist/cli.js:92947:87)
+    at YargsInstance.parse (/Users/c9r/.agent-programs/githost/runs/capstone-2026-12-09T14-28/agents/web-shell/githost/node_modules/.pnpm/wrangler@4.171.1_@cloudflare+workers-types@5.20261207.1_vitest@5.1.2_jsdom@31.0.1_@nobl_22cf30921e2fd0a3152fc5139892e07f/node_modules/wrangler/wrangler-dist/cli.js:92351:58)
+---
+
+--- 2026-12-10T16:33:04.798Z debug
+.env file not found at "/Users/c9r/.agent-programs/githost/runs/capstone-2026-12-09T14-28/agents/web-shell/githost/apps/gateway/.env". Continuing... For more details, refer to https://developers.cloudflare.com/workers/wrangler/system-environment-variables/
+---
+
+--- 2026-12-10T16:33:04.798Z debug
+.env file not found at "/Users/c9r/.agent-programs/githost/runs/capstone-2026-12-09T14-28/agents/web-shell/githost/apps/gateway/.env.local". Continuing... For more details, refer to https://developers.cloudflare.com/workers/wrangler/system-environment-variables/
+---
+
+--- 2026-12-10T16:33:04.810Z debug
+Metrics dispatcher: Dispatching disabled - would have sent {"deviceId":"9395b936-9145-49f4-a44c-12e8344b6f7f","event":"wrangler command started","timestamp":1796920384810,"properties":{"amplitude_session_id":1796920384803,"amplitude_event_id":0,"wranglerVersion":"4.171.1","wranglerMajorVersion":4,"wranglerMinorVersion":171,"wranglerPatchVersion":1,"osPlatform":"Mac OS","osVersion":"Darwin Kernel Version 25.4.0: Thu Mar 19 19:30:44 PDT 2026; root:xnu-12377.101.15~1/RELEASE_ARM64_T6000","nodeVersion":26,"packageManager":"pnpm","isFirstUsage":true,"configFileType":"none","isCI":false,"isPagesCI":false,"isWorkersCI":false,"isInteractive":false,"hasAssets":false,"agent":"claude-code","argsUsed":["c","config","inspectorPort","ip","persistTo","port","var"],"argsCombination":"c, config, inspectorPort, ip, persistTo, port, var","sanitizedCommand":"dev","sanitizedArgs":{},"currentAgentSkillsInstalled":null}}.
+---
+
+--- 2026-12-10T16:33:04.810Z debug
+setting config
+---
+
+--- 2026-12-10T16:33:04.811Z debug
+Updating config... undefined undefined
+---
+
+--- 2026-12-10T16:33:04.862Z debug
+local dev variables file not found at ".dev.vars". Continuing... For more details, refer to https://developers.cloudflare.com/workers/wrangler/system-environment-variables/
+---
+
+--- 2026-12-10T16:33:04.863Z debug
+.env file not found at "/Users/c9r/.agent-programs/githost/runs/capstone-2026-12-09T14-28/agents/web-shell/githost/apps/gateway/.env". Continuing... For more details, refer to https://developers.cloudflare.com/workers/wrangler/system-environment-variables/
+---
+
+--- 2026-12-10T16:33:04.863Z debug
+.env file not found at "/Users/c9r/.agent-programs/githost/runs/capstone-2026-12-09T14-28/agents/web-shell/githost/apps/gateway/.env.local". Continuing... For more details, refer to https://developers.cloudflare.com/workers/wrangler/system-environment-variables/
+---
+
+--- 2026-12-10T16:33:04.863Z log
+githost-gateway has access to the following bindings:
+---
+
+--- 2026-12-10T16:33:04.864Z log
+Binding                                              Resource                  Mode
+---
+
+--- 2026-12-10T16:33:04.864Z log
+env.REGISTRY (Registry)                              Durable Object            local
+---
+
+--- 2026-12-10T16:33:04.864Z log
+env.REPO (Repo)                                      Durable Object            local
+---
+
+--- 2026-12-10T16:33:04.864Z log
+env.SEARCH (Search)                                  Durable Object            local
+---
+
+--- 2026-12-10T16:33:04.864Z log
+env.ACCOUNT (Account)                                Durable Object            local
+---
+
+--- 2026-12-10T16:33:04.864Z log
+env.INDEX (Index)                                    Durable Object            local
+---
+
+--- 2026-12-10T16:33:04.864Z log
+env.INBOX (Inbox)                                    Durable Object            local
+---
+
+--- 2026-12-10T16:33:04.864Z log
+env.EVENTS (githost-events)                          Queue                     local
+---
+
+--- 2026-12-10T16:33:04.864Z log
+env.INDEX_QUEUE (githost-index)                      Queue                     local
+---
+
+--- 2026-12-10T16:33:04.864Z log
+env.CI_QUEUE (githost-ci)                            Queue                     local
+---
+
+--- 2026-12-10T16:33:04.864Z log
+env.COLLAB_QUEUE (githost-collab)                    Queue                     local
+---
