@@ -443,12 +443,17 @@ pub(crate) fn mergeability(g: gix::Repository, o: &Value) -> Res<Out> {
     Ok(Out::Json(200, Value::Object(res)))
 }
 
-/// `{base?, head, comments: [{path, line, side?}]}` → `[{diffHunk, position} | null]`: GitHub's
-/// diff_hunk and position for each comment on the diff base..head (null: line not in the diff).
+/// `{base?, head, mergeBase?, comments: [{path, line, side?}]}` → `[{diffHunk, position} | null]`:
+/// GitHub's diff_hunk and position for each comment on the diff base..head (null: line not in the
+/// diff). With `mergeBase: true`, the diff starts at merge-base(base, head) instead, as a pull
+/// request's diff does.
 fn hunks(g: &gix::Repository, o: &Value) -> Res<Out> {
     use super::review::{Side, hunk};
     let head = oid(o, "head")?;
-    let base = if o.get("base").is_some_and(|b| !b.is_null()) { Some(oid(o, "base")?) } else { None };
+    let mut base = if o.get("base").is_some_and(|b| !b.is_null()) { Some(oid(o, "base")?) } else { None };
+    if let (Some(b), Some(true)) = (base, o.get("mergeBase").and_then(Value::as_bool)) {
+        base = g.merge_base(b, head).ok().flatten().map(|i| i.detach());
+    }
     let comments = o.get("comments").and_then(Value::as_array).ok_or("comments required")?;
     if comments.len() > 300 {
         return Err("at most 300 comments".into());
@@ -466,9 +471,11 @@ fn hunks(g: &gix::Repository, o: &Value) -> Res<Out> {
     Ok(Out::Json(200, Value::Array(out)))
 }
 
-/// `{key, head, edits: [{path, startLine, endLine, replacement, expected?}], message?, name, email,
+/// `{key, head, edits: [{path, startLine, endLine, replacement, expected?, expectedAt?}], message?, name, email,
 /// coAuthors?: [{name, email}]}` → `{oid, pack}`, or `{error: "conflict", path, reason}` (409) when a
 /// suggestion no longer applies to the head. One commit on head; author and committer: name/email.
+/// `expectedAt` (a commit): the lines the suggestion was written against are taken from there, so
+/// a suggestion made on an older head applies only if those lines are unchanged.
 fn suggest(cfg: &Cfg, repo: &str, g: gix::Repository, o: &Value) -> Res<Out> {
     use super::review::{Applied, Edit, Who, apply};
     let head = oid(o, "head")?;
@@ -482,15 +489,23 @@ fn suggest(cfg: &Cfg, repo: &str, g: gix::Repository, o: &Value) -> Res<Out> {
         .map(|e| {
             let n = |k: &str| e.get(k).and_then(Value::as_u64).map(|n| n as usize).ok_or_else(|| format!("{k} required"));
             let start = n("startLine")?;
-            Ok(Edit {
-                path: s(e, "path").ok_or("path required")?.trim_matches('/').to_owned(),
-                start,
-                end: e.get("endLine").and_then(Value::as_u64).map(|n| n as usize).unwrap_or(start),
-                replacement: s(e, "replacement").ok_or("replacement required")?,
-                expected: s(e, "expected"),
-            })
+            let end = e.get("endLine").and_then(Value::as_u64).map(|n| n as usize).unwrap_or(start);
+            let path = s(e, "path").ok_or("path required")?.trim_matches('/').to_owned();
+            let expected = match e.get("expectedAt").and_then(Value::as_str) {
+                None => s(e, "expected"),
+                Some(at) => match super::review::lines_at(&g, ObjectId::from_hex(at.as_bytes())?, &path, start, end)? {
+                    Some(t) => Some(t),
+                    None => return Ok(Err((path, "the suggested lines are not in the commit it was made on".to_owned()))),
+                },
+            };
+            let replacement = s(e, "replacement").ok_or("replacement required")?;
+            Ok(Ok(Edit { path, start, end, replacement, expected }))
         })
-        .collect::<Res<Vec<_>>>()?;
+        .collect::<Res<Vec<Result<Edit, (String, String)>>>>()?;
+    let edits = match edits.into_iter().collect::<Result<Vec<Edit>, _>>() {
+        Ok(e) => e,
+        Err((path, reason)) => return Ok(Out::Json(409, json!({"error": "conflict", "path": path, "reason": reason}))),
+    };
     let by = Who { name: s(o, "name").unwrap_or("githost".into()), email: s(o, "email").unwrap_or("githost@githost".into()) };
     let co: Vec<Who> = o
         .get("coAuthors")
