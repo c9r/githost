@@ -424,6 +424,10 @@ h2 .counter {
   .subnav ul {
     flex-wrap: nowrap;
   }
+  /* Overflowing: the hidden side fades ("more this way"); SubNav's script sets data-more. */
+  .subnav[data-more="end"] { mask-image: linear-gradient(to right, #000 calc(100% - 3rem), transparent); }
+  .subnav[data-more="start"] { mask-image: linear-gradient(to left, #000 calc(100% - 3rem), transparent); }
+  .subnav[data-more="both"] { mask-image: linear-gradient(to right, transparent, #000 3rem, #000 calc(100% - 3rem), transparent); }
   .subnav ul:not(:has(> li:nth-child(5))) {
     display: grid;
     grid-auto-flow: column;
