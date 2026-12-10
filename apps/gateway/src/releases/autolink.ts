@@ -25,12 +25,14 @@ export interface Candidates {
 
 /** What one text might link: its local issue numbers, mentioned logins and commit id prefixes. */
 export function candidates(text: string, full: string): Candidates {
-  const numbers = references(text)
+  // Code spans and blocks out first, so a #n or @x in code doesn't take a lookup slot.
+  const t = prose(text);
+  const numbers = references(t)
     .filter((r) => r.repo === null || r.repo.toLowerCase() === full.toLowerCase())
     .map((r) => r.number)
     .slice(0, MAX_REFS);
-  const logins = mentions(text).slice(0, MAX_MENTIONS);
-  const shas = [...new Set([...prose(text).matchAll(SHA)].map((m) => m[1]!))].slice(0, MAX_SHAS);
+  const logins = mentions(t).slice(0, MAX_MENTIONS);
+  const shas = [...new Set([...t.matchAll(SHA)].map((m) => m[1]!))].slice(0, MAX_SHAS);
   return { numbers, logins, shas };
 }
 
@@ -85,14 +87,15 @@ function linkText(t: string, r: Resolved): string {
   return out + t.slice(at);
 }
 
-/** Sanitized HTML with its references linked: text nodes only, never inside a, code or pre. */
+/** Sanitized HTML with its references linked: text nodes only, never inside a, code, pre, kbd or samp. */
 export function link(html: string, r: Resolved): string {
   let skip = 0;
   return html
-    .split(/(<[^>]*>)/)
+    // Tags with quoted attributes: the serializer escapes `&` and `"` in values but not `>`.
+    .split(/(<(?:[^>"']|"[^"]*"|'[^']*')*>)/)
     .map((part) => {
       if (part.startsWith("<")) {
-        const m = /^<(\/?)(a|code|pre)\b/i.exec(part);
+        const m = /^<(\/?)(a|code|pre|kbd|samp)\b/i.exec(part);
         if (m) skip = Math.max(0, skip + (m[1] ? -1 : 1));
         return part;
       }
