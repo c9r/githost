@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
-import { all, buildNative, buildWasm, buildWeb, lock, stopBuilds } from "./build.mjs";
+import { all, buildNative, buildWasm, buildWeb, lock, stopBuilds, targetDir } from "./build.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const port = Number(process.env.PORT || 8787);
@@ -112,7 +112,7 @@ const runnerUrl = ownRunner ? `http://${runnerAddr}` : process.env.RUNNER_URL;
 /** Start a native service on `addr`; resolves once it says it is listening. */
 function startNative(name, bin, addr, data) {
   const c = spawn(
-    join(root, "target/release", bin),
+    join(targetDir, "release", bin),
     ["--listen", addr, "--data", join(state, data), "--gateway", `http://127.0.0.1:${port}`],
     { env: { ...process.env, GITHOST_INTERNAL_SECRET: secret }, stdio: ["ignore", "pipe", "pipe"], detached: true },
   );
