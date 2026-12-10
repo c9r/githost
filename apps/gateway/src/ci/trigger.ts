@@ -51,7 +51,13 @@ export function dispatchFor(ev: Envelope): NewDispatch | null {
   if (ev.type === "pull_request") {
     if (!ev.action || !PR_ACTIONS.has(ev.action)) return null;
     const pr = p.pull_request as
-      | { number?: unknown; head?: { ref?: unknown; sha?: unknown; repo?: { full_name?: unknown; fork?: unknown } | null }; base?: { ref?: unknown; sha?: unknown } }
+      | {
+          number?: unknown;
+          head?: { ref?: unknown; sha?: unknown; repo?: { full_name?: unknown; fork?: unknown } | null };
+          base?: { ref?: unknown; sha?: unknown };
+          user?: { login?: unknown } | null;
+          author_association?: unknown;
+        }
       | undefined;
     const number = Number(pr?.number ?? p.number);
     const head = pr?.head;
@@ -70,8 +76,15 @@ export function dispatchFor(ev: Envelope): NewDispatch | null {
       // head.ref is a branch, or refs/reviews/<n> for a PR opened by pushing to refs/for/*.
       pr: {
         number, baseRef: short(base.ref), baseSha: (base.sha as string | null) ?? ZERO, headRef: short(head.ref), action: ev.action,
-        // A head in another repository (a fork) runs without secrets and with a read-only token.
-        ...(fromFork(ev.repo.full_name, head.repo) ? { fork: true } : {}),
+        // A head in another repository (a fork) runs without secrets and with a read-only token,
+        // and waits for a writer's approval unless its author can write here (store.ts holdsFork).
+        ...(fromFork(ev.repo.full_name, head.repo)
+          ? {
+              fork: true,
+              author: typeof pr?.user?.login === "string" ? pr.user.login : ev.actor.login,
+              ...(typeof pr?.author_association === "string" ? { association: pr.author_association } : {}),
+            }
+          : {}),
       },
     };
   }

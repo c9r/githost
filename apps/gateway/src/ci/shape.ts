@@ -23,6 +23,8 @@ export interface RunRow {
   conclusion: string | null;
   suite_id: number;
   cancel_requested: number;
+  approved_by?: string | null;
+  approved_at?: number | null;
   created_at: number;
   updated_at: number;
   run_started_at: number;
@@ -191,6 +193,9 @@ export function run(b: Base, r: RunRow) {
     repository: repository(b),
     // Ours: a re-run or cancel has been asked for and the runner hasn't acted on it yet.
     cancel_requested: r.cancel_requested === 1,
+    // Ours: who approved this fork run that waited for approval (conclusion action_required), and when.
+    approved_by: r.approved_by ? { login: r.approved_by } : null,
+    approved_at: iso(r.approved_at ?? null),
     // Ours: the runner hasn't taken this run yet (down or starting); githost keeps trying.
     waiting_for_runner:
       r.dispatch_state === "pending"
