@@ -8,7 +8,7 @@ import { parseToken } from "../accounts/tokens";
 import { accountStub, type Env, repoStub, sha256Hex } from "../env";
 import type { Kind, Principal } from "../registry";
 import type { Action, Role } from "./actions";
-import { can, type Decision, type RepoPolicy, roleOf, type Subject } from "./can";
+import { can, type CanOpts, type Decision, type RepoPolicy, roleOf, type Subject } from "./can";
 import { type Credential, credential } from "./credentials";
 import { JOB_ACTOR, type JobClaims, verifyJobToken } from "./jobtoken";
 
@@ -35,7 +35,7 @@ export interface Authenticated {
 export interface Authorized extends Authenticated {
   /** null when the repository doesn't exist. */
   policy: RepoPolicy | null;
-  can(action: Action, ref?: string): Decision;
+  can(action: Action, ref?: string, opts?: CanOpts): Decision;
   role(): Role | null;
 }
 
@@ -48,9 +48,9 @@ export function legacyRole(r: Role | null): "reader" | "writer" | "admin" | null
 
 export const kindOf = (type: string): Kind => (type === "Bot" ? "agent" : "human");
 
-export function decide(subject: Subject, policy: RepoPolicy | null, action: Action, ref?: string): Decision {
+export function decide(subject: Subject, policy: RepoPolicy | null, action: Action, ref?: string, opts?: CanOpts): Decision {
   if (!policy) return subject.type === "Anonymous" ? { ok: false, status: 401, reason: "authentication required" } : { ok: false, status: 404, reason: "repository not found" };
-  return can(subject, policy, action, ref);
+  return can(subject, policy, action, ref, opts);
 }
 
 /** The login a credential claims, before it is verified (routes it to its Account DO). */
@@ -164,7 +164,7 @@ export async function authorizeAll(env: Env, req: Request, repos: RepoName[]): P
       : null;
     if (v && owner?.membership) auth.subject.orgs = { [owner.login]: owner.membership };
     const subject = auth.subject;
-    return { ...auth, policy, can: (action, ref) => decide(subject, policy, action, ref), role: () => (policy ? roleOf(subject, policy) : null) };
+    return { ...auth, policy, can: (action, ref, opts) => decide(subject, policy, action, ref, opts), role: () => (policy ? roleOf(subject, policy) : null) };
   });
 }
 
