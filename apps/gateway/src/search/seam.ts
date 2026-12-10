@@ -1,19 +1,30 @@
 // The seam between search and the platform. Today: the Registry's principals and grants, our
 // own SEARCH_INDEX queue. When platform's `authorize`/`can()`, the /api/v3 router and the
 // events → `search` queue land (projects/platform/MODEL.md), only this file changes.
+import { AsyncLocalStorage } from "node:async_hooks";
 import { authenticate } from "../api";
 import { type Env, registry } from "../env";
 import type { Principal } from "../registry";
 import type { Search } from "./do";
+import type { SearchMessage } from "./message";
 
-/** A message on the search queue: index `repo`'s default branch at its current tip. */
-export interface IndexMessage {
-  repo: string;
+export type { IndexMessage, SearchMessage } from "./message";
+
+/**
+ * Indexing waits this long after the push that asks for it, so it starts after the push and the
+ * fetches that follow it have settled, and a burst of pushes coalesces into one run.
+ */
+export const INDEX_DELAY_S = 10;
+
+/** The request's ExecutionContext, so a send can leave the response path (`waitUntil`). */
+const requestCtx = new AsyncLocalStorage<ExecutionContext>();
+export function withCtx<T>(ctx: ExecutionContext | undefined, fn: () => T): T {
+  return ctx ? requestCtx.run(ctx, fn) : fn();
 }
 
 export interface SearchEnv extends Env {
   SEARCH: DurableObjectNamespace<Search>;
-  SEARCH_INDEX?: Queue<IndexMessage>;
+  SEARCH_INDEX?: Queue<SearchMessage>;
 }
 
 export function searchStub(env: SearchEnv) {
@@ -37,15 +48,16 @@ export async function canRead(env: Env, p: Principal, repo: string): Promise<boo
 }
 
 /**
- * After a push that moved the default branch: ask for the repository to be (re)indexed. One
- * subrequest. Never fails the push: an index that lags is repaired by the next push.
+ * After a push or merge that moved the default branch: ask for the repository to be (re)indexed,
+ * INDEX_DELAY_S from now. One subrequest, counted when the send is made, but off the response
+ * path: the send runs under `waitUntil`, so git never waits for it. It never fails the push: an
+ * index that lags is repaired by the next push.
  */
 export async function enqueueIndex(env: Env, repo: string): Promise<void> {
   const q = (env as SearchEnv).SEARCH_INDEX;
   if (!q) return;
-  try {
-    await q.send({ repo });
-  } catch (e) {
-    console.error(`search: enqueue ${repo}: ${(e as Error).message}`);
-  }
+  const sent = q.send({ repo }, { delaySeconds: INDEX_DELAY_S }).catch((e: Error) => console.error(`search: enqueue ${repo}: ${e.message}`));
+  const ctx = requestCtx.getStore();
+  if (ctx) ctx.waitUntil(sent);
+  else await sent;
 }
