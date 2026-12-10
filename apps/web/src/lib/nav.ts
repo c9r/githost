@@ -13,6 +13,7 @@ import {
   notificationsPath,
   orgPath,
   orgPeoplePath,
+  orgSettingsPath,
   yourOrgsPath,
   newRepoPath,
   profilePath,
@@ -160,15 +161,17 @@ export const PROFILE_TABS: readonly { key: ProfileTabKey; label: string; icon: I
 ];
 
 /** An organization's tabs. */
-export type OrgTabKey = "overview" | "people" | "teams";
+export type OrgTabKey = "overview" | "people" | "teams" | "settings";
 /** An org's tabs. Teams are for members only, as on GitHub (the API refuses outsiders). */
-export function orgTabs(org: string, member = true): { key: OrgTabKey; label: string; icon: IconName; href: string }[] {
+/** An org's tabs for the viewer's role there: Teams for members, Settings for owners only. */
+export function orgTabs(org: string, role: "owner" | "member" | null): { key: OrgTabKey; label: string; icon: IconName; href: string }[] {
   const all: { key: OrgTabKey; label: string; icon: IconName; href: string }[] = [
     { key: "overview", label: "Overview", icon: "repo", href: orgPath(org) },
     { key: "people", label: "People", icon: "person", href: orgPeoplePath(org) },
     { key: "teams", label: "Teams", icon: "people", href: teamPath(org) },
+    { key: "settings", label: "Settings", icon: "gear", href: orgSettingsPath(org) },
   ];
-  return all.filter((t) => member || t.key !== "teams");
+  return all.filter((t) => (t.key === "teams" ? role !== null : t.key === "settings" ? role === "owner" : true));
 }
 
 /** Settings side navigation: one group per scope; entries show only when their page exists. */
