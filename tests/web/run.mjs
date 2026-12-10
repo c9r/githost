@@ -4,7 +4,7 @@
 // checking the results through the API. Every page must be axe-clean (jsdom; WCAG 2.2 A/AA).
 //   PORT=8795 ACCEPTANCE_TOKEN=t node tests/web/run.mjs [--serve]
 import { execFile, spawn } from "node:child_process";
-import { createWriteStream, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { createWriteStream, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -17,6 +17,11 @@ const TOKEN = process.env.ACCEPTANCE_TOKEN || "web-test-token";
 const BASE = `http://127.0.0.1:${PORT}`;
 const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const tmp = mkdtempSync(join(tmpdir(), "githost-web-"));
+// Removed on every exit path (success, failure, SIGINT, SIGTERM, SIGHUP); the path is printed so
+// cleanup goes by recorded path, never by glob.
+console.log(`INFO temp dir ${tmp}`);
+process.on("exit", () => rmSync(tmp, { recursive: true, force: true, maxRetries: 3 }));
+for (const [sig, code] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]]) process.once(sig, () => process.exit(code));
 const require = createRequire(join(root, "apps/web/package.json"));
 const { JSDOM, VirtualConsole } = require("jsdom");
 const axeSource = readFileSync(require.resolve("axe-core/axe.min.js"), "utf8");
@@ -654,6 +659,9 @@ try {
 } catch (e) {
   failures++;
   console.log(`FAIL setup: ${e.message}`);
+  try {
+    console.log(readFileSync(join(tmp, "serve.log"), "utf8").trimEnd().split("\n").slice(-20).join("\n"));
+  } catch {}
 } finally {
   stop();
 }
