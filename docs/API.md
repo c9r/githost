@@ -495,8 +495,10 @@ through platform's events router to collab's consumer, at most 3 per write.
 `closed` event with the commit's `commit_id`, attributed to whoever pushed or merged it, and
 `state_reason` `completed`. Any other `#n` in the message adds a `referenced` event with the
 `commit_id`. The same keywords in a pull request's description close the issues when the pull
-request merges into the default branch. Their `closed` event carries the merge `commit_id` and
-`"pull_request": {"number", "url"}`. Pull requests are never closed this way. A push reads at
+request merges into the default branch, and so do they in the pull request's own commits, even
+when it's squashed or rebased so those commits never reach the branch themselves. Either way
+the `closed` event carries the merge `commit_id` and `"pull_request": {"number", "url"}`, and
+is attributed to whoever merged it. Pull requests are never closed this way. A push reads at
 most its newest 100 commits. This runs on collab's queue consumer and takes about a second.
 
 ### Labels and milestones
