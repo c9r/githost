@@ -129,9 +129,13 @@ fn generate(dir: &Path) -> Gen {
     g
 }
 
+/// Peak resident set size of this process so far (getrusage; bytes on macOS, KiB on Linux).
 fn rss_mb() -> f64 {
-    let o = std::process::Command::new("ps").args(["-o", "rss=", "-p", &std::process::id().to_string()]).output().unwrap();
-    String::from_utf8_lossy(&o.stdout).trim().parse::<f64>().unwrap_or(0.0) / 1024.0
+    let mut u: libc::rusage = unsafe { std::mem::zeroed() };
+    // SAFETY: writes into `u`.
+    unsafe { libc::getrusage(libc::RUSAGE_SELF, &mut u) };
+    let unit = if cfg!(target_os = "macos") { 1.0 } else { 1024.0 };
+    u.ru_maxrss as f64 * unit / 1048576.0
 }
 
 fn median(mut v: Vec<Duration>) -> Duration {
@@ -158,7 +162,7 @@ fn search_bench() {
     }
     let head = ObjectId::from_hex(git(&dir, &["rev-parse", "HEAD"]).as_bytes()).unwrap();
     let db = gix::odb::at(dir.join(".git/objects"), gix::hash::Kind::Sha1).unwrap();
-    println!("rss before: {:.0} MB", rss_mb());
+    println!("peak rss before: {:.0} MB", rss_mb());
 
     // Full build.
     let t = Instant::now();
@@ -177,7 +181,7 @@ fn search_bench() {
         full_bytes as f64 / 1048576.0,
         full_bytes as f64 / text_bytes as f64
     );
-    println!("rss after full build: {:.0} MB", rss_mb());
+    println!("peak rss after full build: {:.0} MB", rss_mb());
 
     // Incremental: one more 6-file push, with a rare word.
     g.edit6(Some("zebracornflux42"));
@@ -227,7 +231,7 @@ fn search_bench() {
             last["total_count"], last["incomplete_results"], median(times)
         );
     }
-    println!("rss at end: {:.0} MB", rss_mb());
+    println!("peak rss at end: {:.0} MB", rss_mb());
     if keep.is_none() {
         std::fs::remove_dir_all(&dir).ok();
     }
