@@ -56,7 +56,10 @@ for (const theme of ["light", "dark"]) {
       need(t["border-strong"], t[bg], 3, `control border on ${bg}`);
       for (const k of Object.keys(t).filter((k) => k.startsWith("syntax-"))) need(t[k], t[bg], 4.5, `${k} on ${bg}`);
     }
-    for (const bg of ["add-bg", "del-bg"]) for (const fg of ["text", "muted"]) need(t[fg], t[bg], 4.5, `${fg} on ${bg}`);
+    for (const bg of ["add-bg", "del-bg"]) {
+      for (const fg of ["text", "muted"]) need(t[fg], t[bg], 4.5, `${fg} on ${bg}`);
+      for (const k of Object.keys(t).filter((k) => k.startsWith("syntax-"))) need(t[k], t[bg], 4.5, `${k} on ${bg}`);
+    }
     // Solid buttons and labels: fg-on-emphasis on every *-emphasis fill, at rest and on hover.
     for (const k of Object.keys(t).filter((k) => /^bg-[\w-]+-emphasis(-hover)?$/.test(k)))
       need(t["fg-on-emphasis"], t[k], 4.5, `button text on ${k}`);
