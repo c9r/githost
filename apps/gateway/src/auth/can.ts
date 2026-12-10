@@ -25,7 +25,7 @@ export interface Subject {
   /** A Bot's owner login. */
   owner: string | null;
   /** Memberships; only the repository owner's org needs to be loaded. Keyed by org login (any case). */
-  orgs: Record<string, { role: "member" | "owner"; teams: string[] }>;
+  orgs: Record<string, { role: "member" | "owner"; teams: string[]; slugs?: string[] }>;
   /** null: a session or full-access credential. */
   token: TokenLimits | null;
 }

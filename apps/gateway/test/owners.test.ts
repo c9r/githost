@@ -78,7 +78,9 @@ describe("ownersToRequest", () => {
 
 describe("teamsOf", () => {
   it("names the caller's teams in the owner's org as org/team", () => {
-    expect(teamsOf({ orgs: { Acme: { teams: ["Core", "web"] }, other: { teams: ["x"] } } }, "acme")).toEqual(["acme/core", "acme/web"]);
+    // By slug: `teams` are ids (for can()).
+    expect(teamsOf({ orgs: { Acme: { teams: ["7", "9"], slugs: ["Core", "web"] }, other: { teams: ["1"], slugs: ["x"] } } }, "acme")).toEqual(["acme/core", "acme/web"]);
+    expect(teamsOf({ orgs: { acme: { teams: ["7"] } } }, "acme")).toEqual([]);
     expect(teamsOf({ orgs: {} }, "acme")).toEqual([]);
   });
 });
