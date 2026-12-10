@@ -21,6 +21,7 @@ import {
   user,
 } from "./http";
 import { commentJson, issueEventJson, issueJson, labelJson, milestoneJson, reactionJson } from "./shape";
+import { viewer } from "../pulls/viewer";
 import { type IssueData, type IssuePatch, REACTIONS, type Reaction, type Who } from "./store";
 
 const write = (c: CollabCtx, op: CollabOp) => c.stub.collab(c.actor, op);
@@ -204,7 +205,12 @@ export const issueRoutes: Route[] = [
     pattern: "/issues/:number",
     action: "issues:read",
     async handler(c) {
-      return reply(issueJson(c, await issueOr404(c, int(c.params.number, "issue"))));
+      const d = await issueOr404(c, int(c.params.number, "issue"));
+      const merged = d.pr?.reviewState === "merged";
+      return reply({
+        ...issueJson(c, d),
+        viewer: viewer({ login: c.actor.name, decide: c.decide, issue: { author: d.author, state: d.state, locked: !!d.locked, pull: !!d.pull, merged } }),
+      });
     },
   },
   {
