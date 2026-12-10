@@ -276,6 +276,7 @@ leave it off, and then it is a 404). Administrator token. From then on the host'
 seeded events, ref updates, reviews and comments carry times spread over the past week in story
 order instead of all reading "just now". Process-wide and meant for a serial seed, never for
 concurrent use. See `apps/gateway/src/devclock.ts`.
+
 ## Code search (`/api/v3`, GitHub's shapes)
 
 Code search follows GitHub's REST API, not the conventions above: it lives under `/api/v3`
