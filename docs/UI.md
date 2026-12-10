@@ -112,14 +112,20 @@ The server still decides: hiding a control is a courtesy, never the check.
   column: UnderlineNav from `PROFILE_TABS` (Overview, Repositories, Activity: `?tab=`, built with
   `profileTabPath`). `/agents/<name>` uses it. An empty feed is a Blankslate "No activity yet";
   an admin's or owner's Repositories tab says "All repositories".
-- **Organizations**: `/<org>`, `/orgs/<org>/people`, `/orgs/<org>/teams` render on ProfileLayout
-  with `orgTabs(org)`, fed by `lib/orgs.ts` (reads `/api/v3/orgs/:org`). Off until the API
-  exists: `FEATURES.orgs` in `nav.ts` is `false`, so they are 404 and nothing links to them. When
-  platform lands orgs, flip the flag and add the pages to the tests.
+- **One namespace, `/<login>`**: people, agents and organizations share it, as on GitHub. An
+  organization renders there; a person's or agent's login redirects to `/agents/<name>`. So link
+  any account by `orgPath(login)` when you don't know its kind: the repo header's owner and a
+  bot's "Owned by" do.
+- **Organizations**: `/<org>` (its repositories the viewer can read), `/orgs/<org>/people` and
+  `/orgs/<org>/teams` render on ProfileLayout with `orgTabs(org, member)`, fed by `lib/orgs.ts`
+  (`/api/v3/orgs/:org`, its members, owners via `role=admin`, and teams). Membership is private:
+  an outsider sees no Teams tab (and `/teams` is 404, as the API refuses them), and People says
+  "Members only". Members also see their own role and the base role. `/orgs` is "Your
+  organizations" (`/api/me/orgs`), in the avatar menu. `FEATURES.orgs` in `nav.ts` turns all of
+  this off: 404s and no links.
 - **Accounts by login** (`lib/users.ts`): `loadAccount` reads `/api/v3/users/:login` (type User,
   Bot or Organization; a Bot's `agent_owner`) and `loadAccountRepos` its repositories, filtered
-  to the viewer. Behind `FEATURES.users` until plat-api's reads land; until then the profile uses
-  `/api/agents/:name`. The owner in the repo header links to `/<org>` once `FEATURES.orgs` is on.
+  to the viewer. Behind `FEATURES.users`. API ids in lists are provisional: key by login, never id.
 - **`layouts/SettingsLayout.astro`**: a side nav plus content. Repository settings
   (`repoSettingsNav`: General, Access, Branches at `/r/<name>/settings[/access\|/branches]`,
   `repoSettingsPath(repo, section?)`) and your settings (`userSettingsNav`: Profile, Tokens,
