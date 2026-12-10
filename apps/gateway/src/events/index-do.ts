@@ -446,6 +446,8 @@ export class Index extends DurableObject<Env> {
    * id-less envelope, which counts as the current one). A larger id than the row's is a new
    * repository under the name: the old one's rows go (`takeover`). `stale` is an envelope for a
    * repository the handle no longer names, or one deleted (by id; by seq for id-less ones).
+   * "Larger is newer" holds because the Registry's repository ids are `INTEGER PRIMARY KEY
+   * AUTOINCREMENT` (registry.ts, `repos`): they only grow and are never reused, even after a delete.
    */
   private current(repo: string, rid: number | null | undefined, seq: number | null): { id: number | null; stale: boolean } {
     this.sql.exec("INSERT OR IGNORE INTO repos (repo, owner) VALUES (?, ?)", repo, ownerOf(repo));
