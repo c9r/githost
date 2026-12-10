@@ -1010,6 +1010,20 @@ async function codeReads({ alice, rita, olga }) {
       eq([r.status, r.headers.get("content-type")], [200, type], kind);
     }
   });
+  await check("code: a blob over 1 MiB has its size and no content (the Worker doesn't hold it); raw has every byte", async () => {
+    await git(w, "checkout", "-qb", "big");
+    const big = "0123456789abcdef\n".repeat(96 * 1024); // 1.5 MiB of text
+    put("big.txt", big);
+    await commit("big file");
+    await git(w, "push", "-q", remote(R, alice), "big");
+    await git(w, "checkout", "-q", "main");
+    const r = await call("GET", `${A}/blob?ref=big&path=big.txt`, as);
+    eq([r.status, r.json.size, r.json.content, r.json.binary], [200, big.length, null, false], "large blob");
+    const small = await call("GET", `${A}/blob?ref=big&path=a.txt`, as);
+    eq([small.json.content, small.json.encoding], [await git(w, "show", "big:a.txt").then((t) => t + "\n"), "utf-8"], "small blob inline");
+    const raw = await fetch(`${BASE}${A}/raw?ref=big&path=big.txt`, { headers: { authorization: bearer(rita) } });
+    eq((await raw.arrayBuffer()).byteLength, big.length, "raw bytes");
+  });
   await check("v3: outsiders get 404, anonymous 401", async () => {
     eq((await call("GET", `${V}/contents/a.txt`, { auth: bearer(olga) })).status, 404, "outsider");
     eq((await call("GET", `${V}/contents/a.txt`, { auth: null })).status, 401, "anonymous");
