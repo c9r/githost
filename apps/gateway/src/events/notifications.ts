@@ -27,6 +27,8 @@ function threadOut(c: V3Ctx, t: Thread) {
     last_read_at: iso(t.last_read_at),
     url,
     subscription_url: `${url}/subscription`,
+    /** githost's addition: who caused the latest update. */
+    actor: t.actor,
   };
 }
 

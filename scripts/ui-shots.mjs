@@ -92,6 +92,10 @@ function shots(s) {
     { id: "agent-confirm-revoke", title: "Revoke confirmation", path: "/agents/docs-writer?confirm=revoke#credentials" },
     { id: "me", title: "My own page (human admin)", path: `/agents/${s.human}` },
     { id: "activity", title: "Activity (live feed)", path: "/activity" },
+    { id: "notifications", title: "Notifications: unread, grouped by repository", path: "/notifications" },
+    { id: "notifications-all", title: "Notifications: all, read and unread", path: "/notifications?view=all" },
+    { id: "notifications-done", title: "Notifications, after marking one done", path: `/notifications?view=all&done=${encodeURIComponent("Done with “Describe the parser”. It comes back if something new happens.")}` },
+    { id: "notifications-empty", title: "Notifications: inbox zero in one repository", path: "/notifications?view=participating&repo=acceptance%2Fquarterly-close-reconciliation-and-audit-trail" },
     ...(s.ci ? [
       { id: "actions", title: "Actions: workflow runs in every state", path: "/r/atlas/actions" },
       { id: "actions-filtered", title: "Actions: failed runs of CI on one branch", path: `/r/atlas/actions?workflow=ci.yml&status=failure&branch=${encodeURIComponent("agents/builder-7/reverse")}` },
