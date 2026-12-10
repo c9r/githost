@@ -1,6 +1,7 @@
 // Parsing repository and commit search queries (`q`) into what the Search DO runs: free text
 // (FTS5, each term quoted so user input can't inject FTS syntax) and typed filters.
-import { OWNER, terms } from "./query";
+import { qualifierHandle } from "./names";
+import { terms } from "./query";
 
 /** A time range in ms since the epoch: lo inclusive, hi exclusive; null for open ends. */
 export interface Range {
@@ -96,8 +97,7 @@ export function parseMeta(q: string, fields: Record<string, string>, inColumns: 
       continue;
     }
     if (key === "repo") {
-      const slash = val.indexOf("/");
-      (out.repos ??= []).push(slash < 0 ? val : val.slice(0, slash).toLowerCase() === OWNER ? val.slice(slash + 1) : `\0${val}`);
+      (out.repos ??= []).push(qualifierHandle(val) ?? `\0${val}`);
     } else if (key === "org" || key === "user") (out.owners ??= []).push(val.toLowerCase());
     else if (key === "in") {
       const pick = val.toLowerCase().split(",").filter((c) => inColumns.includes(c));

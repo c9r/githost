@@ -229,7 +229,7 @@ export interface CodeSearch {
     html_url: string;
     score: number;
     language: string | null;
-    repository: { name: string; full_name: string; html_url: string };
+    repository: { name: string; full_name: string; html_url: string; owner: { login: string } };
     text_matches?: { fragment: string; line?: number; matches: { text: string; indices: [number, number] }[] }[];
   }[];
 }
@@ -299,13 +299,13 @@ export interface CommitStatus { id: number; context: string; state: "success" | 
 /** A commit's checks rolled up (`actions/commit-states`, ours). */
 export interface CommitCheckState { state: "success" | "failure" | "pending" | "neutral"; total: number; failing: number; pending: number }
 export interface CombinedStatus { state: "success" | "failure" | "pending"; total_count: number; statuses: CommitStatus[] }
-export interface SearchRepo { name: string; full_name: string; html_url: string; description: string | null; default_branch: string | null; pushed_at: string | null; created_at: string | null; score: number }
+export interface SearchRepo { name: string; full_name: string; owner: { login: string }; html_url: string; description: string | null; default_branch: string | null; pushed_at: string | null; created_at: string | null; score: number }
 export interface SearchCommit {
   sha: string;
   html_url: string;
   commit: { message: string; author: { name: string; email: string; date: string }; committer: { name: string; email: string; date: string } };
   parents: { sha: string }[];
-  repository: { name: string; full_name: string };
+  repository: { name: string; full_name: string; owner: { login: string } };
   score: number;
 }
 export interface SearchIssue {
@@ -321,7 +321,7 @@ export interface SearchIssue {
   closed_at: string | null;
   draft?: boolean;
   pull_request?: { merged_at: string | null };
-  repository: { name: string; full_name: string };
+  repository: { name: string; full_name: string; owner: { login: string } };
   score: number;
 }
 export interface SearchPage<T> { total_count: number; incomplete_results: boolean; items: T[] }
