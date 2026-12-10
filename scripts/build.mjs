@@ -1,4 +1,4 @@
-// Build the native engine and the wire crate for wasm, stage the wasm for the gateway, and
+// Build the native engine and CI runner, the wire crate for wasm, stage the wasm for the gateway, and
 // build the web UI (apps/web, Astro) into apps/web/dist.
 import { execFileSync } from "node:child_process";
 import { copyFileSync, mkdirSync } from "node:fs";
@@ -9,7 +9,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const run = (args) => execFileSync("cargo", args, { cwd: root, stdio: ["ignore", process.stderr, process.stderr] });
 
 export function build() {
-  run(["build", "--release", "--locked", "-p", "githost-engine"]);
+  run(["build", "--release", "--locked", "-p", "githost-engine", "-p", "githost-runner"]);
   run(["build", "--release", "--locked", "--target", "wasm32-unknown-unknown", "-p", "githost-wire"]);
   mkdirSync(join(root, "apps/gateway/build"), { recursive: true });
   copyFileSync(
