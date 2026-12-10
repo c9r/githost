@@ -71,12 +71,12 @@ async function createFork(c: V3Ctx): Promise<Response> {
   const parent = { ...repoOut(c.env, c.url, c.repo.full), id: c.repo.id };
   const forkee = repoOut(c.env, c.url, fork.full, { id: fork.id, fork: true, parent, source: parent });
   // The parent records the fork and emits GitHub's `fork` event (payload `forkee`) at once.
-  const byParent = { repo: c.repo.handle, name: c.auth.actor.name, kind: c.auth.actor.kind };
+  const byParent = { repo: c.repo.handle, name: c.auth.actor.name, kind: c.auth.actor.kind, id: c.auth.actor.id };
   const snap = await c.stub.forkSnapshot(byParent, forkee, v.default_branch_only === true);
   const keys = snap.packs.map((p) => p.key);
   const ledger = repoStub(c.env, ledgerName(snap.network));
   await ledger.borrowPacks(c.repo.key, fork.key, keys);
-  const actor = { repo: fork.handle, name: c.auth.actor.name, kind: c.auth.actor.kind };
+  const actor = { repo: fork.handle, name: c.auth.actor.name, kind: c.auth.actor.kind, id: c.auth.actor.id };
   if (!(await repoStub(c.env, fork.full).initFork(actor, { parent: c.repo.full, parentId: c.repo.id, network: snap.network, refs: snap.refs, packs: snap.packs }))) {
     // On failure, let go of the borrowed packs again, or the ledger would keep them forever.
     await ledger.releasePacks(fork.key, keys);
@@ -143,7 +143,7 @@ async function mergeUpstream(c: V3Ctx): Promise<Response> {
     agent: c.auth.actor.name,
   });
   if (!a.fastForward) return ghError(409, `${branch} has diverged from the upstream; merge it locally and push`);
-  const actor = { repo: c.repo.handle, name: c.auth.actor.name, kind: c.auth.actor.kind };
+  const actor = { repo: c.repo.handle, name: c.auth.actor.name, kind: c.auth.actor.kind, id: c.auth.actor.id };
   const [r] = await c.stub.update(actor, [{ ref, old: cur ?? "0".repeat(40), new: up }], true, a.pack ?? undefined);
   if (r.error) {
     // Keep the engine's cache and the pack list in step (forks/adopt.ts).
