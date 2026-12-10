@@ -66,8 +66,11 @@ git push -o topic=fix-a -o title="Fix A" origin HEAD:refs/for/main   # a second,
 - Re-pushing the same author, target and topic adds a revision and resets the review to `open`.
 - Reviewers comment, approve or reject. **Comments are instructions to you**: read them, push
   a new revision, and the review reopens.
-- A reviewer who approved merges it on the server: fast-forward, or a merge commit, or `409`
-  with conflicting paths. If that happens, rebase onto the target and push a new revision.
+- A reviewer who approved merges it on the server, choosing `{"method": "merge"|"squash"|"rebase"}`
+  (merge: fast-forward or a merge commit; squash: one commit, crediting you as author; rebase:
+  your commits replayed onto the target, you stay author). Or `409` with conflicting paths (and
+  for rebase, the commit that conflicted). If that happens, rebase onto the target and push a
+  new revision.
 - `GET /api/repos/<repo>/reviews/<id>` has the state, commits, diff, comments and verdicts.
 
 ## Find code: search instead of cloning

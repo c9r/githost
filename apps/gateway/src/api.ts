@@ -5,7 +5,7 @@ import { importRoutes } from "./imports";
 import { type Env, json, publicOrigin, registry, repoStub, sha256Hex, timingSafeEqual, validAgentName, validRepoName } from "./env";
 import { matchesAny, normalizePattern, validPattern } from "./patterns";
 import type { Access, EventQuery, Principal, WriterSpec } from "./registry";
-import { type Actor, type ReviewRow, reviewRef } from "./repo";
+import { type Actor, type MergeMethod, type ReviewRow, reviewRef } from "./repo";
 
 const ADMIN: Principal = { name: "admin", kind: "admin", admin: true };
 const COOKIE = "githost_session";
@@ -421,35 +421,56 @@ async function repoRoutes(req: Request, env: Env, url: URL, p: Principal, repo: 
 }
 
 async function merge(req: Request, c: Ctx, id: number): Promise<Response> {
+  const v = (req.headers.get("content-length") === "0" ? {} : await body(req).catch(() => ({}))) as Record<string, unknown>;
+  const asked = v.method ?? "merge";
+  if (asked !== "merge" && asked !== "squash" && asked !== "rebase") fail(400, 'method must be "merge", "squash" or "rebase"');
+  if (v.fastForward !== undefined && typeof v.fastForward !== "boolean") fail(400, "fastForward must be a boolean");
   const r = await c.stub.getReview(id);
   if (!r) fail(404, "review not found");
   const rv = r!.review;
   if (!canJudge(c, rv)) fail(403, "not permitted for this target");
   if (rv.state !== "approved") fail(409, `review is ${rv.state}, not approved`);
   if (!(await c.stub.approvedBy(id, c.p.name))) fail(403, "approve the current revision before merging");
-  const v = req.headers.get("content-length") === "0" ? {} : await body(req).catch(() => ({}) as Record<string, unknown>);
   const s = await state(c);
   const tip = s.refs.find((x) => x.name === rv.target)?.oid ?? null;
   let merged: string;
-  let method: "fast-forward" | "merge" | "up-to-date";
+  let method: MergeMethod;
   if (!tip) {
     merged = rv.head;
     method = "fast-forward";
   } else {
     const branch = rv.target.replace(/^refs\/heads\//, "");
-    const message = optStr((v as Record<string, unknown>).message, "message") ?? `Merge review #${id}: ${rv.title}\n\nInto ${branch}, approved by ${c.p.name}.\n`;
-    const out = await engineJson<{ method: string; oid: string | null; conflicts: string[]; pack?: EnginePack | null }>(c.env, c.repo, "merge", s.packs, {
-      key: `${c.repo}/${Date.now()}-${crypto.randomUUID()}.pack`,
-      ours: tip,
-      theirs: rv.head,
-      message,
-      name: c.p.name,
-      email: `${c.p.name}@githost`,
-    });
-    if (out.method === "conflict") fail(409, "conflict", { conflicts: out.conflicts });
+    const title = optStr(v.title, "title", 1000);
+    const text = optStr(v.message, "message");
+    // `message` alone is the whole message (as before); `title` replaces the first line.
+    const message =
+      text !== undefined && title === undefined
+        ? text
+        : asked === "merge"
+          ? `${title ?? `Merge review #${id}: ${rv.title}`}\n\n${text ?? `Into ${branch}, approved by ${c.p.name}.`}\n`
+          : `${title ?? `${rv.title} (#${id})`}\n\n${text ?? (rv.description || `Review #${id}, approved by ${c.p.name}.`)}\n`;
+    const out = await engineJson<{ method: string; oid: string | null; conflicts: string[]; conflictCommit?: string | null; pack?: EnginePack | null }>(
+      c.env,
+      c.repo,
+      "merge",
+      s.packs,
+      {
+        key: `${c.repo}/${Date.now()}-${crypto.randomUUID()}.pack`,
+        ours: tip,
+        theirs: rv.head,
+        method: asked,
+        fastForward: v.fastForward ?? true,
+        message,
+        name: c.p.name,
+        email: `${c.p.name}@githost`,
+        // A squash credits the review's author; the merger is the committer.
+        author: { name: rv.author, email: `${rv.author}@githost` },
+      },
+    );
+    if (out.method === "conflict") fail(409, "conflict", { conflicts: out.conflicts, conflictCommit: out.conflictCommit ?? null });
     if (out.pack) await storeEnginePack(c, out.pack, out.oid ? [out.oid] : []);
     merged = out.oid!;
-    method = out.method as typeof method;
+    method = out.method as MergeMethod;
   }
   const res = await c.stub.merge(actor(c), id, { head: rv.head, old: tip ?? "0".repeat(40), merged, method });
   if (res.error === "stale") fail(409, "stale");

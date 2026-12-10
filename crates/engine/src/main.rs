@@ -17,6 +17,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 
 mod api;
+mod merge;
 
 use gix::ObjectId;
 use gix::objs::{Exists, Find, FindExt, Kind};
