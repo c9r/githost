@@ -8,6 +8,7 @@ import type { IssuePatch } from "../issues/store";
 import type { CollabOp } from "../repo";
 import type { Blocker } from "./gate";
 import { type Live, pullJson, reviewCommentJson, reviewJson, stored, threadJson } from "./shape";
+import { commitPeople, type Person } from "./people";
 import { viewer } from "./viewer";
 import type { Owners } from "./owners";
 import type { LineComment, MergeMethod, PullData, ReviewEvent } from "./store";
@@ -102,7 +103,7 @@ async function live(c: CollabCtx, d: PullData): Promise<Live> {
   };
 }
 
-function commitJson(c: CollabCtx, x: Commit) {
+function commitJson(c: CollabCtx, x: Commit, people: (email: string) => Person = () => null) {
   const sig = (s: Commit["author"]) => ({ name: s.name, email: s.email, date: new Date(s.at).toISOString() });
   return {
     sha: x.oid,
@@ -110,8 +111,8 @@ function commitJson(c: CollabCtx, x: Commit) {
     url: `${c.apiBase}/commits/${x.oid}`,
     html_url: `${c.htmlBase}/commit/${x.oid}`,
     commit: { author: sig(x.author), committer: sig(x.committer), message: x.message, tree: null, comment_count: 0 },
-    author: null,
-    committer: null,
+    author: people(x.author.email),
+    committer: people(x.committer.email),
     parents: x.parents.map((p) => ({ sha: p, url: `${c.apiBase}/commits/${p}` })),
   };
 }
@@ -457,7 +458,9 @@ export const pullRoutes: Route[] = [
       const log = await engine<Commit[]>(c, "log", s.packs, { start: [d.pull.head], hide: tip ? [tip] : [], limit: 250 });
       const pg = paging(c.url);
       const oldestFirst = [...log].reverse();
-      return page(c.url, oldestFirst.slice((pg.page - 1) * pg.perPage, pg.page * pg.perPage).map((x) => commitJson(c, x)), oldestFirst.length, pg);
+      const shown = oldestFirst.slice((pg.page - 1) * pg.perPage, pg.page * pg.perPage);
+      const people = await commitPeople(c.env, c.origin, shown.flatMap((x) => [x.author.email, x.committer.email]));
+      return page(c.url, shown.map((x) => commitJson(c, x, people)), oldestFirst.length, pg);
     },
   },
   {
