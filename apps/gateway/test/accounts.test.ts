@@ -1,7 +1,8 @@
 // Accounts increment 3 (platform): memberships copies, team repository lists, repository
 // deletion. Through the API in the Workers runtime (no engine: nothing here reads objects).
 import { env, runDurableObjectAlarm, runInDurableObject, SELF } from "cloudflare:test";
-import { repoStub } from "../src/env";
+import { accountStub, repoStub } from "../src/env";
+import type { Account } from "../src/accounts/account";
 import { packKey } from "../src/packstore";
 import type { Repo } from "../src/repo";
 import { ledgerName } from "../src/forks/store";
@@ -35,6 +36,40 @@ describe("memberships, team repositories, deletion", () => {
     expect((await call("GET", "/api/me/orgs", undefined, mem.auth)).json).toEqual([{ org: "acc-org", role: "member" }]);
     expect((await call("DELETE", "/api/orgs/acc-org/members/acc-mem", undefined, owner.auth)).status).toBe(204);
     expect((await call("GET", "/api/me/orgs", undefined, mem.auth)).json).toEqual([]);
+  });
+
+  it("an org's membership, team and base-role changes are events from its Account DO, in GitHub's shapes", async () => {
+    const owner = await user("acc-eowner");
+    await user("acc-emem");
+    expect((await call("POST", "/api/orgs", { login: "acc-eorg" }, owner.auth)).status).toBe(201);
+    expect((await call("PUT", "/api/orgs/acc-eorg/members/acc-emem", { role: "member" }, owner.auth)).status).toBe(200);
+    // Unchanged: no event.
+    expect((await call("PUT", "/api/orgs/acc-eorg/members/acc-emem", { role: "member" }, owner.auth)).status).toBe(200);
+    expect((await call("POST", "/api/orgs/acc-eorg/teams", { name: "Ops" }, owner.auth)).status).toBe(201);
+    expect((await call("PUT", "/api/orgs/acc-eorg/teams/ops/members/acc-emem", undefined, owner.auth)).status).toBe(200);
+    expect((await call("PATCH", "/api/orgs/acc-eorg", { baseRole: "write" }, owner.auth)).status).toBe(200);
+    expect((await call("DELETE", "/api/orgs/acc-eorg/teams/ops/members/acc-emem", undefined, owner.auth)).status).toBe(204);
+    expect((await call("DELETE", "/api/orgs/acc-eorg/members/acc-emem", undefined, owner.auth)).status).toBe(204);
+    expect((await call("DELETE", "/api/orgs/acc-eorg/teams/ops", undefined, owner.auth)).status).toBe(204);
+    const rows = await runInDurableObject(accountStub(env, "acc-eorg"), (_: Account, state) =>
+      state.storage.sql
+        .exec<{ type: string; action: string; actor: string; payload: string; sent: number }>("SELECT type, action, actor, payload, sent FROM repo_events ORDER BY seq")
+        .toArray()
+        .map((r) => ({ ...r, actor: JSON.parse(r.actor).login, payload: JSON.parse(r.payload) })),
+    );
+    const team = { id: expect.any(Number), slug: "ops", name: "Ops" };
+    const m = (login: string, role: string) => ({ membership: { user: { login }, role, state: "active" } });
+    expect(rows.map(({ type, action, payload }) => ({ type, action, payload }))).toEqual([
+      { type: "organization", action: "member_added", payload: m("acc-eowner", "admin") },
+      { type: "organization", action: "member_added", payload: m("acc-emem", "member") },
+      { type: "team", action: "created", payload: { team } },
+      { type: "membership", action: "added", payload: { scope: "team", member: { login: "acc-emem" }, team } },
+      { type: "organization", action: "edited", payload: { default_repository_permission: "write", changes: { default_repository_permission: { from: "read" } } } },
+      { type: "membership", action: "removed", payload: { scope: "team", member: { login: "acc-emem" }, team } },
+      { type: "organization", action: "member_removed", payload: m("acc-emem", "member") },
+      { type: "team", action: "deleted", payload: { team } },
+    ]);
+    expect(rows.every((r) => r.actor === "acc-eowner" && r.sent === 1)).toBe(true);
   });
 
   it("lists a team's repositories, and refuses grants to a team that doesn't exist", async () => {
