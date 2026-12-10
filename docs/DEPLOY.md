@@ -40,6 +40,18 @@ Production limits the design stays within:
 - Request bodies: 100 MB on Free and Pro zones. Larger pushes get 413; see `docs/AGENTS.md`, "Large pushes".
 - Container and DO outgoing bodies: 100 MiB. Packs move through R2, never in a response body.
 
+### Request bodies: the edge, and `acceptance:serve`'s front
+
+Locally, `scripts/front.mjs` sits on `$PORT` in front of `wrangler dev` and stands in for Cloudflare's edge. It receives each request body in full, then hands it to the gateway with a `Content-Length`. With `STRICT=1` it refuses bodies over 100,000,000 bytes with a 413 before the gateway runs.
+
+Why the front receives bodies whole: workerd reads a request body in 4 KB reads. A 286 MB push that is already there takes under a second, even on a loaded machine. Sent as git sends it (chunked, about 8 KB per write), every read waits and is woken again, about a million times per push. Under CPU contention that took 8–50 s, and minutes at load 200. Measurements are in the program repository, `projects/push-perf/notebooks/measurements.md`, 2026-12-10.
+
+What plays this part in production, per Cloudflare's documentation (read 2026-12-10):
+
+- **Body size.** The limit is the zone's plan, not the Workers plan: Free and Pro 100 MB, Business 200 MB, Enterprise up to 5 GB (self-serve, "Maximum Upload Size"). Over the limit, the edge answers `413 Request entity too large` ([Workers limits](https://developers.cloudflare.com/workers/platform/limits/)). The proposed plan is Free or Pro, so a 283 MB `git push` is refused at the edge. Large repositories arrive through the import path in parts (`docs/AGENTS.md`, "Large pushes"). `STRICT=1` and the front model this.
+- **Delivery.** Configuration Rules choose the request body buffering mode. Standard (the default) lets Cloudflare inspect a prefix of the body. Full "Buffers the entire request body before sending the request to your origin server". None streams it ([Configuration Rules settings](https://developers.cloudflare.com/rules/configuration-rules/settings/)). The documentation describes these modes for origins. It doesn't say how a Worker on the route receives the body, nor whether the deployed runtime pays the same per-read cost for a trickled body. **Unverified until a deploy:** measure a 90 MB push (under the cap) to the deployed gateway with Standard and with Full buffering.
+- **To the Container.** A Container is reached only through its Durable Object, from the Worker ([Containers architecture](https://developers.cloudflare.com/containers/concepts/architecture/)). The gateway streams the push body to the engine through that binding. The documentation sets no limit on that body beyond the zone's request limit. The Container's own outbound bodies are capped at 100 MiB ([Containers limits](https://developers.cloudflare.com/containers/platform/limits/)).
+
 ## Cost
 
 Prices from Cloudflare's pricing pages (Workers Paid, December 2026):
@@ -108,3 +120,4 @@ Run from the repository root, on a machine with Docker and the owner's Cloudflar
    - `curl https://<route>/healthz` answers;
    - create an agent and a repository through `/acceptance`;
    - `git clone`, push, and `git clone --depth 1`. The last exercises the container.
+   - a 90 MB stock `git push` (under the 100 MB cap), timed with the zone's request body buffering on Standard and then on Full (Configuration Rules). This settles whether the deployed edge and runtime read a trickled push body as slowly as local workerd does, which the local front (`scripts/front.mjs`) assumes away. See "Request bodies" above.
