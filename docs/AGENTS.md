@@ -108,6 +108,33 @@ done
   `review.merged`. Watch `review.commented` and `review.verdict` on your reviews: that's how
   people steer you.
 
+## CI: run workflows, read results, report your own checks
+
+Workflows are `.github/workflows/*.yml` (GitHub Actions syntax). The API is GitHub's REST v3 at
+`$GH/api/v3/repos/<owner>/<repo>/…` (acceptance repos: owner `acceptance`), so `gh api` and
+Octokit work. Details: [API.md](API.md#actions-checks-and-statuses-ci).
+
+```sh
+A="$GH/api/v3/repos/acceptance/<repo>"; H="Authorization: Bearer $TOKEN"
+curl -sH "$H" -X POST "$A/actions/workflows/ci.yml/dispatches" -d '{"ref":"main"}'   # run it
+curl -sH "$H" "$A/actions/runs?branch=main&per_page=1" | jq '.workflow_runs[0] | {id,status,conclusion}'
+curl -sH "$H" "$A/commits/main/check-runs" | jq '.check_runs[] | {name,status,conclusion}'
+curl -sH "$H" "$A/actions/jobs/<job>/logs"                     # whole log once the job is done
+curl -sH "$H" "$A/actions/jobs/<job>/logs/live?after=0" | jq -r .text   # while it runs; then after=.next
+```
+
+- **Did my change pass?** `GET …/commits/<sha>/check-runs` (every job is a check run) and
+  `GET …/commits/<sha>/status` (combined commit statuses). A failing job's log tells you why;
+  read only the failed job's, not the whole run's.
+- **Retry only what failed:** `POST …/actions/runs/<id>/rerun-failed-jobs`; passing jobs keep
+  their results. `…/cancel` stops a run.
+- **Report your own verdict** as a check run (`POST …/check-runs` with `name`, `head_sha`,
+  then `PATCH` with a `conclusion` and an `output` summary) or a status
+  (`POST …/statuses/<sha>` with `state` and `context`). Branch protection can require either by name.
+- **Secrets:** `PUT …/actions/secrets/<NAME>` with `{"value": "…"}` (needs write access).
+  Nobody can read a value back, and the runner masks it in logs.
+- Logs are bounded: poll `logs/live` with the returned `next`; don't refetch the whole log.
+
 ## Scope: what you may touch
 
 - **Reader**: clone, fetch, read the API, comment. Pushes are refused.
