@@ -5,6 +5,8 @@ import { describe, expect, it } from "vitest";
 import { repoStub } from "../src/env";
 import type { Repo } from "../src/repo";
 import { CiStore, DISPATCH_HORIZON_MS, requiredChecksState, STALL_MS } from "../src/ci/store";
+import { artifactKey, openUpload, sealUpload, summaryKey } from "../src/ci/artifacts";
+import { liveKey, logKey } from "../src/ci/names";
 
 const SHA = "a".repeat(40);
 let n = 0;
@@ -258,5 +260,42 @@ describe("fork pull requests and failure notifications", () => {
     expect(n.subject).toMatchObject({ type: "CheckSuite", title: "CI #1 failed on main" });
     expect(n.subject.url).toMatch(new RegExp(`/actions/runs/${r2.runId}$`));
     expect(n.participants).toEqual([{ login: "alice", reason: "ci_activity", self: true }]);
+  });
+});
+
+describe("R2 keys under the repository's storage key", () => {
+  it("CiStore reads r<id> from the Repo DO's meta, and log ops hand it to the runner's routes", async () => {
+    const stub = fresh();
+    await runInDurableObject(stub, (_: Repo, state) => {
+      state.storage.sql.exec("CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL)");
+      state.storage.sql.exec("INSERT OR REPLACE INTO meta VALUES ('key', 'r42')");
+    });
+    const reg = await register(stub);
+    const allowed = (await stub.ci("logAllowed", { repo: "acceptance/x", id: reg.jobIds.build })) as { key: string };
+    const stored = (await stub.ci("logStored", { repo: "acceptance/x", id: reg.jobIds.build, seq: 0 })) as { key: string };
+    expect([allowed.key, stored.key]).toEqual(["r42", "r42"]);
+    expect([liveKey("r42", 7, 0), logKey("r42", 7), artifactKey("r42", 3), summaryKey("r42", 7)]).toEqual([
+      "ci/live/r42/7/0",
+      "ci/r42/logs/7",
+      "ci/r42/artifacts/3.zip",
+      "ci/r42/summaries/7",
+    ]);
+  });
+
+  it("an artifact upload id carries its key, bound to the repository, artifact and job", async () => {
+    const e = { ...env, INTERNAL_SECRET: "s3cret" };
+    const tok = await sealUpload(e, "ci/r42/artifacts/3.zip", "r2-upload-xyz", "Acme/Widgets", 3, 9);
+    expect(await openUpload(e, tok, "acme/widgets", 3, 9)).toEqual({ key: "ci/r42/artifacts/3.zip", uploadId: "r2-upload-xyz" });
+    // Another repository, artifact or job, another secret, or any edit: refused.
+    expect(await openUpload(e, tok, "acme/other", 3, 9)).toBeNull();
+    expect(await openUpload(e, tok, "acme/widgets", 4, 9)).toBeNull();
+    expect(await openUpload(e, tok, "acme/widgets", 3, 8)).toBeNull();
+    expect(await openUpload({ ...e, INTERNAL_SECRET: "other" }, tok, "acme/widgets", 3, 9)).toBeNull();
+    const [k, u, mac] = tok.split(".");
+    const forged = `${btoa("ci/r7/artifacts/3.zip").replace(/=+$/, "")}.${u}.${mac}`;
+    expect(await openUpload(e, forged, "acme/widgets", 3, 9)).toBeNull();
+    expect(await openUpload(e, `${k}.${u}`, "acme/widgets", 3, 9)).toBeNull();
+    expect(await openUpload(e, `${k}.${u}.${mac}x`, "acme/widgets", 3, 9)).toBeNull();
+    expect(await openUpload(e, "garbage", "acme/widgets", 3, 9)).toBeNull();
   });
 });

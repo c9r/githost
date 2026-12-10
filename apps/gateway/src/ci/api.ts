@@ -60,6 +60,8 @@ function jsonRes(body: unknown, status = 200, headers: Record<string, string> = 
 }
 
 const full = (c: CiCtx) => `${c.params.owner}/${c.params.repo}`;
+/** The repository's storage key (`r<id>`): CI's R2 prefix. The router sets it on every repository route. */
+const rkey = (c: CiCtx): string => c.key ?? fail(404, "Not Found");
 
 /** One Repo DO call; a CiError becomes the HTTP error. */
 async function op<T>(c: CiCtx, name: string, args: Record<string, unknown> = {}): Promise<T> {
@@ -153,7 +155,7 @@ async function liveText(c: CiCtx, info: LogInfo, from: number): Promise<{ text: 
   const to = Math.min(info.parts, from + LIVE_PAGE);
   const seqs = [];
   for (let s = from; s < to; s++) seqs.push(s);
-  const objs = await Promise.all(seqs.map((s) => c.env.PACKS.get(liveKey(full(c), info.job, s))));
+  const objs = await Promise.all(seqs.map((s) => c.env.PACKS.get(liveKey(rkey(c), info.job, s))));
   const texts = await Promise.all(objs.map((o) => (o ? o.text() : "")));
   return { text: texts.join(""), next: Math.max(from, to) };
 }
@@ -162,7 +164,7 @@ async function jobLogs(c: CiCtx): Promise<Response> {
   const id = idParam(c, "job_id");
   const info = await op<LogInfo>(c, "logInfo", { id });
   if (info.stored) {
-    const obj = await c.env.PACKS.get(logKey(full(c), info.job));
+    const obj = await c.env.PACKS.get(logKey(rkey(c), info.job));
     if (obj)
       return new Response(obj.body, {
         headers: { "content-type": "text/plain; charset=utf-8", "content-length": String(obj.size), "x-githost-log-complete": "true" },
@@ -235,7 +237,7 @@ async function runLogs(c: CiCtx): Promise<Response> {
   });
   const jobs = r.jobs.filter((j) => j.stored);
   if (!jobs.length) fail(404, "no job of this run has a complete log yet; read live logs at actions/jobs/{id}/logs/live");
-  const objs = await Promise.all(jobs.map((j) => c.env.PACKS.get(logKey(full(c), j.log_job))));
+  const objs = await Promise.all(jobs.map((j) => c.env.PACKS.get(logKey(rkey(c), j.log_job))));
   const entries: ZipEntry[] = [];
   jobs.forEach((j, i) => {
     const o = objs[i];
