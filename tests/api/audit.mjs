@@ -54,6 +54,7 @@ export function queueCosts(log) {
 // Each route's ceiling: the most it can make at the worst cases collabAudit() drives (the table
 // in model.md says why each is fixed). v3 and legacy share handlers; both are listed.
 export const CEILINGS = {
+  // POST pulls: 6 from a branch here; 12 from a fork (the fork's auth, its pack adopted by the engine, the open).
   "DELETE {repo}/branches/{branch}/protection": 2, "DELETE {repo}/issues/{n}/assignees": 5,
   "DELETE {repo}/issues/{n}/labels/{name}": 5, "DELETE {repo}/issues/{n}/reactions/{id}": 4,
   "DELETE {repo}/issues/comments/{n}": 5, "DELETE {repo}/pulls/{n}/threads/{n}/resolution": 6,
@@ -83,12 +84,12 @@ export const CEILINGS = {
   "POST {repo}/issues/{n}/assignees": 6, "POST {repo}/issues/{n}/comments": 5,
   "POST {repo}/issues/{n}/labels": 5, "POST {repo}/issues/{n}/reactions": 6,
   "POST {repo}/issues/comments/{n}/reactions": 6, "POST {repo}/labels": 4, "POST {repo}/milestones": 4,
-  "POST {repo}/pulls": 6, "POST {repo}/pulls/{n}/comments": 8, "POST {repo}/pulls/{n}/comments/{n}/replies": 5,
+  "POST {repo}/pulls": 12, "POST {repo}/pulls/{n}/comments": 8, "POST {repo}/pulls/{n}/comments/{n}/replies": 5,
   "POST {repo}/pulls/{n}/requested_reviewers": 7, "POST {repo}/pulls/{n}/reviews": 8,
   "POST {repo}/pulls/{n}/suggestions": 9, "POST {repo}/reviews/{n}/comments": 4,
   "POST {repo}/reviews/{n}/merge": 7, "POST {repo}/reviews/{n}/verdicts": 5, "POST {v3}/issues": 6,
   "POST {v3}/issues/{n}/comments": 5, "POST {v3}/issues/{n}/labels": 5, "POST {v3}/labels": 4,
-  "POST {v3}/milestones": 4, "POST {v3}/pulls": 6, "POST {v3}/pulls/{n}/comments/{n}/replies": 5,
+  "POST {v3}/milestones": 4, "POST {v3}/pulls": 12, "POST {v3}/pulls/{n}/comments/{n}/replies": 5,
   "POST {v3}/pulls/{n}/requested_reviewers": 7, "POST {v3}/pulls/{n}/reviews": 8,
   "PUT {repo}/branches/{branch}/protection": 3, "PUT {repo}/issues/{n}/lock": 4, "PUT {repo}/protected": 2,
   "PUT {repo}/pulls/{n}/merge": 11, "PUT {repo}/pulls/{n}/reviews/{n}/dismissals": 6,
@@ -110,7 +111,12 @@ export const QUEUE_CEILINGS = {
   "pull_request.opened": 3,
   "pull_request.reopened": 3,
   "pull_request.synchronize": 3,
+  // push: commit refs (closing keywords); a fork's branch with outgoing pull requests re-syncs them within this.
   "push": 4,
+  // A deleted repository (pulls/forks.ts forkDeleted): one Repo DO call per outgoing pull request
+  // and per incoming fork, FORK_LINKS_ON_DELETE (5) each: 10 by construction. test:api measures 5
+  // (one of each kind, three repositories); the ceiling is the code's bound, not driven.
+  "repository.deleted": 10,
   // A public repository's issue naming others: one Repo DO call per target, at most MAX_FOREIGN_REFS (3).
   "collab.cross_reference_out": 3,
 };
