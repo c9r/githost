@@ -584,21 +584,26 @@ export async function collab(t) {
     const aliceId = await idOf(alice);
     await git(work, "fetch", "-q", remote(R, alice), "main");
     await git(work, "checkout", "-q", "-B", "people", "FETCH_HEAD");
-    const commitAs = async (file, author, committer) => {
+    // The runner's git commits as t@x (an unknown email: committer null); authors vary.
+    const commitAs = async (file, author) => {
       writeFileSync(join(work, file), `${file}\n`);
       await git(work, "add", ".");
-      await git(work, "-c", `user.name=${committer.split("@")[0]}`, "-c", `user.email=${committer}`, "commit", "-qm", file, `--author=${author.split("@")[0]} <${author}>`);
+      await git(work, "commit", "-qm", file, `--author=${author.split("@")[0]} <${author}>`);
     };
-    await commitAs("p1.txt", `${aliceId}+${alice.name}@users.noreply.${host}`, `${walt.name}@users.noreply.${host}`);
-    await commitAs("p2.txt", `${rita.name}@githost`, "someone@example.com");
-    await commitAs("p3.txt", `${aliceId + 1}+${alice.name}@users.noreply.${host}`, `${alice.name}@users.noreply.elsewhere.example`);
+    await commitAs("p1.txt", `${aliceId}+${alice.name}@users.noreply.${host}`);
+    await commitAs("p2.txt", `${walt.name}@users.noreply.${host}`);
+    await commitAs("p3.txt", `${rita.name}@githost`);
+    await commitAs("p4.txt", `${aliceId + 1}+${alice.name}@users.noreply.${host}`);
+    await commitAs("p5.txt", `${alice.name}@users.noreply.elsewhere.example`);
     await git(work, "push", "-q", "-f", remote(R, alice), "people");
     const pr = await ok("POST", `${V}/pulls`, { auth: bearer(alice), body: { title: "People", head: "people", base: "main" } });
     const who = (u) => (u ? [u.login, u.type] : null);
     const want = [
-      [[alice.name, "Bot"], [walt.name, "Bot"]], // id+login form; the older login-only form
-      [[rita.name, "Bot"], null], // githost's own address; an unknown email
-      [null, null], // an id that isn't the account's; another host's noreply
+      [[alice.name, "Bot"], null], // the id+login form
+      [[walt.name, "Bot"], null], // the older login-only form
+      [[rita.name, "Bot"], null], // githost's own address
+      [null, null], // an id that isn't the account's
+      [null, null], // another host's noreply
     ];
     const cs = await ok("GET", `${V}/pulls/${pr.number}/commits`, { auth: bearer(rita) });
     eq(cs.map((c) => [who(c.author), who(c.committer)]), want, `pull commits ${JSON.stringify(cs.map((c) => [c.commit.author.email, c.author?.login]))}`);
