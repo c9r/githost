@@ -1,0 +1,974 @@
+//! Running one job: a fresh workspace, its steps in order, workflow commands, the
+//! GITHUB_ENV / GITHUB_OUTPUT / GITHUB_PATH / GITHUB_STEP_SUMMARY files, the checkout builtin,
+//! timeouts and cancellation, status callbacks and the masked log.
+
+use crate::exec::{self, Limits, Sandbox};
+use crate::gateway::{Gateway, JobStatus, StepStatus};
+use crate::git::Store;
+use crate::log::{self, JobLog, Masker};
+use crate::workflow::expr::{self, Scope, Status};
+use crate::workflow::{self, Job, StepKind, Workflow};
+use serde_json::{Map, Value, json};
+use std::collections::BTreeMap;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+/// Runner-wide settings.
+pub struct Config {
+    pub data: PathBuf,
+    pub sandbox: Sandbox,
+    pub limits: Limits,
+    /// PATH jobs start with.
+    pub path: String,
+    pub name: String,
+    /// Grace between SIGTERM and SIGKILL.
+    pub kill_grace: Duration,
+    /// How often a running job reports (the gateway's watchdog wants ≤ 60 s).
+    pub heartbeat: Duration,
+}
+
+/// What every job of one run shares.
+pub struct RunEnv {
+    pub cfg: Arc<Config>,
+    pub gw: Arc<dyn Gateway>,
+    pub repo: String,
+    pub store: Arc<Store>,
+    pub sha: gix::ObjectId,
+    /// The branch checkout puts HEAD on (push to a branch), else detached.
+    pub branch: Option<String>,
+    pub workflow: Arc<Workflow>,
+    /// The github context, without the per-job fields.
+    pub github: Value,
+    pub inputs: Value,
+    pub secrets: BTreeMap<String, String>,
+    pub cancel: Arc<AtomicBool>,
+}
+
+/// One job to run: a workflow job, or one matrix combination of it.
+#[derive(Debug, Clone)]
+pub struct Plan {
+    pub key: String,
+    pub name: String,
+    pub job: usize,
+    pub matrix: Map<String, Value>,
+    pub strategy: Value,
+    /// Keys this job waits for.
+    pub needs: Vec<String>,
+    /// Why this job can't run at all (matrix error, invalid workflow): it fails with this.
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Outcome {
+    /// success, failure, cancelled, skipped, timed_out (what the gateway gets).
+    pub conclusion: String,
+    /// What dependents see as needs.<id>.result (continue-on-error turns failure into success).
+    pub result: String,
+    pub outputs: Map<String, Value>,
+}
+
+struct GwSink {
+    gw: Arc<dyn Gateway>,
+    repo: String,
+    job_id: u64,
+}
+
+impl log::Sink for GwSink {
+    fn part(&mut self, seq: u32, bytes: &[u8]) -> bool {
+        match self.gw.log_part(&self.repo, self.job_id, seq, bytes) {
+            Ok(c) => c,
+            Err(e) => {
+                eprintln!("runner: job {}: {e}", self.job_id);
+                false
+            }
+        }
+    }
+}
+
+enum Proc {
+    Exited(i32),
+    TimedOut,
+    Cancelled,
+}
+
+struct Runner<'a> {
+    env: &'a RunEnv,
+    plan: &'a Plan,
+    job: &'a Job,
+    job_id: u64,
+    log: JobLog<GwSink>,
+    steps: Vec<StepStatus>,
+    started_at: String,
+    last_report: Instant,
+    cancel: Arc<AtomicBool>,
+    root: PathBuf,
+    workspace: PathBuf,
+    pgids: Vec<u32>,
+    /// Set by GITHUB_ENV, carried to later steps.
+    added_env: Vec<(String, String)>,
+    /// Set by GITHUB_PATH, newest first.
+    added_path: Vec<String>,
+    step_outputs: Map<String, Value>,
+    stop_token: Option<String>,
+    summary: String,
+    steps_ctx: Map<String, Value>,
+    failed: bool,
+}
+
+pub fn now() -> String {
+    log::timestamp()
+}
+
+/// Run one job to completion and report it. Never panics outward; failures become the job's
+/// conclusion and its log.
+pub fn run(env: &RunEnv, plan: &Plan, job_id: u64, needs: Value, cancel: Arc<AtomicBool>) -> Outcome {
+    let job = &env.workflow.jobs[plan.job];
+    let mut masker = Masker::new();
+    for v in env.secrets.values() {
+        masker.add(v);
+    }
+    let sink = GwSink { gw: env.gw.clone(), repo: env.repo.clone(), job_id };
+    let root = env.cfg.data.join("work").join(format!("{}-{job_id}-{}", sanitize(&env.repo), unique()));
+    let mut r = Runner {
+        env,
+        plan,
+        job,
+        job_id,
+        log: JobLog::new(sink, masker),
+        steps: Vec::new(),
+        started_at: now(),
+        last_report: Instant::now(),
+        cancel,
+        workspace: root.join("workspace"),
+        root,
+        pgids: Vec::new(),
+        added_env: Vec::new(),
+        added_path: Vec::new(),
+        step_outputs: Map::new(),
+        stop_token: None,
+        summary: String::new(),
+        steps_ctx: Map::new(),
+        failed: false,
+    };
+    let out = r.run(needs);
+    r.cleanup();
+    out
+}
+
+fn unique() -> String {
+    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
+    format!("{:x}{:x}", t & 0xffff_ffff, N.fetch_add(1, Ordering::Relaxed))
+}
+
+pub fn sanitize(s: &str) -> String {
+    s.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect()
+}
+
+fn minutes(v: &Value) -> Option<Duration> {
+    let m = expr::to_number(v);
+    (m.is_finite() && m > 0.0).then(|| Duration::from_secs_f64(m * 60.0))
+}
+
+/// `NAME=value` lines and `NAME<<DELIM` heredocs, as GITHUB_ENV and GITHUB_OUTPUT hold them.
+pub fn parse_kv(s: &str) -> Result<Vec<(String, String)>, String> {
+    let mut out = Vec::new();
+    let mut lines = s.split('\n').map(|l| l.strip_suffix('\r').unwrap_or(l));
+    while let Some(line) = lines.next() {
+        if line.is_empty() {
+            continue;
+        }
+        let eq = line.find('=');
+        let hd = line.find("<<");
+        match (eq, hd) {
+            (_, Some(h)) if eq.is_none_or(|e| h < e) => {
+                let name = line[..h].to_string();
+                let delim = &line[h + 2..];
+                if name.is_empty() || delim.is_empty() {
+                    return Err(format!("invalid line {line:?}"));
+                }
+                let mut val: Vec<&str> = Vec::new();
+                let mut closed = false;
+                for l in lines.by_ref() {
+                    if l == delim {
+                        closed = true;
+                        break;
+                    }
+                    val.push(l);
+                }
+                if !closed {
+                    return Err(format!("{name}<<{delim}: no closing {delim:?} line"));
+                }
+                out.push((name, val.join("\n")));
+            }
+            (Some(e), _) => {
+                if e == 0 {
+                    return Err(format!("invalid line {line:?}: no name before '='"));
+                }
+                out.push((line[..e].to_string(), line[e + 1..].to_string()));
+            }
+            _ => return Err(format!("invalid line {line:?}: expected NAME=value or NAME<<DELIMITER")),
+        }
+    }
+    Ok(out)
+}
+
+fn unescape_data(s: &str) -> String {
+    s.replace("%0D", "\r").replace("%0A", "\n").replace("%25", "%")
+}
+
+fn unescape_prop(s: &str) -> String {
+    s.replace("%0D", "\r").replace("%0A", "\n").replace("%3A", ":").replace("%2C", ",").replace("%25", "%")
+}
+
+impl Runner<'_> {
+    fn cancelled(&self) -> bool {
+        self.cancel.load(Ordering::Relaxed) || self.env.cancel.load(Ordering::Relaxed) || self.log.cancel_requested
+    }
+
+    fn report(&mut self, status: &str, conclusion: Option<&str>) {
+        let s = JobStatus {
+            status: status.into(),
+            conclusion: conclusion.map(str::to_string),
+            started_at: Some(self.started_at.clone()),
+            completed_at: (status == "completed").then(now),
+            steps: self.steps.clone(),
+        };
+        match self.env.gw.job_status(&self.env.repo, self.job_id, &s) {
+            Ok(true) => self.cancel.store(true, Ordering::Relaxed),
+            Ok(false) => {}
+            Err(e) => eprintln!("runner: job {}: {e}", self.job_id),
+        }
+        self.last_report = Instant::now();
+    }
+
+    fn heartbeat(&mut self) {
+        if self.last_report.elapsed() >= self.env.cfg.heartbeat {
+            self.report("in_progress", None);
+        }
+    }
+
+    fn line(&mut self, s: &str) {
+        self.log.line(s);
+    }
+
+    fn scope(&self, env_ctx: &Map<String, Value>, needs: &Value, status: Status) -> Scope {
+        let mut s = Scope::default();
+        let mut github = self.env.github.clone();
+        if let Value::Object(g) = &mut github {
+            g.insert("job".into(), json!(self.job.id));
+            g.insert("workspace".into(), json!(self.workspace.to_string_lossy()));
+        }
+        s.set("github", github);
+        s.set("env", Value::Object(env_ctx.clone()));
+        s.set("matrix", Value::Object(self.plan.matrix.clone()));
+        s.set("strategy", self.plan.strategy.clone());
+        s.set("needs", needs.clone());
+        s.set("steps", Value::Object(self.steps_ctx.clone()));
+        let job_status = if status.cancelled { "cancelled" } else if status.failed { "failure" } else { "success" };
+        s.set("job", json!({"status": job_status, "container": {}, "services": {}}));
+        s.set("runner", self.runner_ctx());
+        s.set("secrets", Value::Object(self.env.secrets.iter().map(|(k, v)| (k.clone(), json!(v))).collect()));
+        s.set("inputs", self.env.inputs.clone());
+        s.set("vars", json!({}));
+        s.status = status;
+        s
+    }
+
+    fn runner_ctx(&self) -> Value {
+        json!({
+            "name": self.env.cfg.name,
+            "os": runner_os(),
+            "arch": runner_arch(),
+            "temp": self.root.join("tmp").to_string_lossy(),
+            "tool_cache": self.root.join("toolcache").to_string_lossy(),
+            "environment": "self-hosted",
+            "debug": "",
+        })
+    }
+
+    fn status(&self) -> Status {
+        Status { failed: self.failed, cancelled: self.cancelled(), blocked: false }
+    }
+
+    /// Evaluate an env mapping (values are templates; key "" is a whole-map expression).
+    fn eval_env(&self, m: &Map<String, Value>, scope: &Scope) -> Result<Vec<(String, String)>, String> {
+        let mut out = Vec::new();
+        for (k, v) in m {
+            let s = expr::to_string(v);
+            if k.is_empty() {
+                match expr::eval_template(&s, scope).map_err(|e| e.to_string())? {
+                    Value::Object(o) => out.extend(o.iter().map(|(k, v)| (k.clone(), expr::to_string(v)))),
+                    other => return Err(format!("env must evaluate to a mapping, got {}", expr::to_json(&other))),
+                }
+            } else {
+                out.push((k.clone(), expr::eval_string(&s, scope).map_err(|e| format!("env.{k}: {e}"))?));
+            }
+        }
+        Ok(out)
+    }
+
+    fn run(&mut self, needs: Value) -> Outcome {
+        let job = self.job;
+        let wf = self.env.workflow.clone();
+        // Initial step list.
+        let base_scope = self.scope(&Map::new(), &needs, Status::default());
+        self.steps = job
+            .steps
+            .iter()
+            .enumerate()
+            .map(|(i, s)| {
+                let name = s.name.as_ref().and_then(|n| expr::eval_string(n, &base_scope).ok()).unwrap_or_else(|| s.name.clone().unwrap_or_else(|| s.default_name()));
+                StepStatus { number: i as u32 + 1, name: self.log.masker.mask_str(&name), status: "queued".into(), conclusion: None, started_at: None, completed_at: None }
+            })
+            .collect();
+        self.report("in_progress", None);
+        self.line(&format!("##[group]Runner {}", self.env.cfg.name));
+        self.line(&format!("Job: {} ({}), runs-on: {} (recorded, not matched)", self.plan.name, self.plan.key, expr::to_string(&job.runs_on).replace("Array", &serde_json::to_string(&job.runs_on).unwrap_or_default())));
+        self.line(&format!("Workflow: {} at {}", wf.path, self.env.sha));
+        self.line(&format!("Sandbox: {}", self.env.cfg.sandbox.describe()));
+        if !job.ignored.is_empty() {
+            self.line(&format!("Ignored (not supported by githost): {}", job.ignored.join(", ")));
+        }
+        self.line("##[endgroup]");
+
+        let fail = |r: &mut Self, msg: &str| -> Outcome {
+            r.line(&format!("##[error]{msg}"));
+            for s in r.steps.iter_mut() {
+                s.status = "completed".into();
+                s.conclusion = Some("skipped".into());
+            }
+            r.finish("failure", Map::new())
+        };
+        if let Some(e) = &self.plan.error {
+            return fail(self, e);
+        }
+        if let Some(u) = &job.unsupported {
+            return fail(self, u);
+        }
+        if let Err(e) = self.setup_dirs() {
+            return fail(self, &format!("could not create the job's workspace: {e}"));
+        }
+
+        // Workflow and job env.
+        let scope0 = self.scope(&Map::new(), &needs, self.status());
+        let mut base_env: Map<String, Value> = Map::new();
+        match self.eval_env(&wf.env, &scope0) {
+            Ok(v) => base_env.extend(v.into_iter().map(|(k, v)| (k, json!(v)))),
+            Err(e) => return fail(self, &format!("workflow env: {e}")),
+        }
+        let scope1 = self.scope(&base_env, &needs, self.status());
+        match self.eval_env(&job.env, &scope1) {
+            Ok(v) => base_env.extend(v.into_iter().map(|(k, v)| (k, json!(v)))),
+            Err(e) => return fail(self, &format!("jobs.{}.env: {e}", job.id)),
+        }
+        let timeout = match &job.timeout_minutes {
+            Some(v) => match expr::eval_deep(v, &scope1) {
+                Ok(v) => minutes(&v).unwrap_or(Duration::from_secs(360 * 60)),
+                Err(e) => return fail(self, &format!("timeout-minutes: {e}")),
+            },
+            None => Duration::from_secs(360 * 60),
+        };
+        let deadline = Instant::now() + timeout;
+        let mut timed_out = false;
+
+        for i in 0..job.steps.len() {
+            let step = &job.steps[i];
+            let number = i + 1;
+            // env context for this step: workflow + job + GITHUB_ENV.
+            let mut env_ctx = base_env.clone();
+            for (k, v) in &self.added_env {
+                env_ctx.insert(k.clone(), json!(v));
+            }
+            let status = Status { failed: self.failed, cancelled: self.cancelled() || timed_out, blocked: false };
+            let scope = self.scope(&env_ctx, &needs, status);
+            let cond = step.cond.clone().unwrap_or_default();
+            let run_it = match expr::parse_condition(&cond).and_then(|e| e.eval(&scope)) {
+                Ok(v) => expr::truthy(&v),
+                Err(e) => {
+                    self.line(&format!("##[error]steps[{i}].if: {e}"));
+                    self.failed = true;
+                    false
+                }
+            };
+            if let Some(n) = &step.name {
+                if let Ok(n) = expr::eval_string(n, &scope) {
+                    self.steps[i].name = self.log.masker.mask_str(&n);
+                }
+            }
+            if !run_it || (timed_out && !cond.contains("always()")) {
+                self.steps[i].status = "completed".into();
+                self.steps[i].conclusion = Some("skipped".into());
+                if let Some(id) = &step.id {
+                    self.steps_ctx.insert(id.clone(), json!({"outputs": {}, "outcome": "skipped", "conclusion": "skipped"}));
+                }
+                continue;
+            }
+            self.steps[i].status = "in_progress".into();
+            self.steps[i].started_at = Some(now());
+            self.report("in_progress", None);
+            self.step_outputs = Map::new();
+
+            let step_timeout = match &step.timeout_minutes {
+                Some(v) => expr::eval_deep(v, &scope).ok().and_then(|v| minutes(&v)),
+                None => None,
+            };
+            let step_deadline = step_timeout.map_or(deadline, |t| deadline.min(Instant::now() + t));
+            let continue_on_error = match &step.continue_on_error {
+                Some(v) => expr::eval_deep(v, &scope).map(|v| expr::truthy(&v)).unwrap_or(false),
+                None => false,
+            };
+            let outcome = match self.step(number, step, &scope, &env_ctx, step_deadline) {
+                Ok(Proc::Exited(0)) => "success",
+                Ok(Proc::Exited(code)) => {
+                    self.line(&format!("##[error]Process completed with exit code {code}."));
+                    "failure"
+                }
+                Ok(Proc::TimedOut) => {
+                    if Instant::now() >= deadline {
+                        timed_out = true;
+                        self.line(&format!("##[error]The job has exceeded its maximum execution time of {} minutes.", timeout.as_secs() / 60));
+                    } else {
+                        self.line(&format!("##[error]The step has timed out after {} minutes.", step_timeout.map_or(0, |t| t.as_secs() / 60)));
+                    }
+                    "failure"
+                }
+                Ok(Proc::Cancelled) => {
+                    self.line("##[error]The operation was canceled.");
+                    "cancelled"
+                }
+                Err(e) => {
+                    self.line(&format!("##[error]{e}"));
+                    "failure"
+                }
+            };
+            let conclusion = if outcome == "failure" && continue_on_error { "success" } else { outcome };
+            if conclusion == "failure" {
+                self.failed = true;
+            }
+            self.steps[i].status = "completed".into();
+            self.steps[i].conclusion = Some(conclusion.into());
+            self.steps[i].completed_at = Some(now());
+            if let Some(id) = &step.id {
+                self.steps_ctx.insert(id.clone(), json!({"outputs": self.step_outputs, "outcome": outcome, "conclusion": conclusion}));
+            }
+            self.report("in_progress", None);
+        }
+
+        // Job outputs.
+        let mut env_ctx = base_env.clone();
+        for (k, v) in &self.added_env {
+            env_ctx.insert(k.clone(), json!(v));
+        }
+        let scope = self.scope(&env_ctx, &needs, self.status());
+        let mut outputs = Map::new();
+        for (name, tpl) in &job.outputs {
+            match expr::eval_string(tpl, &scope) {
+                Ok(v) => {
+                    if self.log.masker.mask_str(&v) != v {
+                        self.line(&format!("##[warning]Skip output '{name}' since it may contain secret."));
+                    } else {
+                        outputs.insert(name.clone(), json!(v));
+                    }
+                }
+                Err(e) => self.line(&format!("##[warning]outputs.{name}: {e}")),
+            }
+        }
+        if !self.summary.is_empty() {
+            self.line("##[group]Job summary (GITHUB_STEP_SUMMARY)");
+            let s = std::mem::take(&mut self.summary);
+            for l in s.lines() {
+                self.line(l);
+            }
+            self.line("##[endgroup]");
+        }
+        let conclusion = if self.cancelled() {
+            "cancelled"
+        } else if timed_out {
+            "timed_out"
+        } else if self.failed {
+            "failure"
+        } else {
+            "success"
+        };
+        self.finish(conclusion, outputs)
+    }
+
+    fn finish(&mut self, conclusion: &str, outputs: Map<String, Value>) -> Outcome {
+        for s in self.steps.iter_mut() {
+            if s.status != "completed" {
+                s.status = "completed".into();
+                s.conclusion = Some(if conclusion == "cancelled" { "cancelled".into() } else { "skipped".into() });
+            }
+        }
+        self.kill_all();
+        self.line(&format!("Job finished: {conclusion}"));
+        let sink = GwSink { gw: self.env.gw.clone(), repo: self.env.repo.clone(), job_id: self.job_id };
+        let log = std::mem::replace(&mut self.log, JobLog::new(sink, Masker::new()));
+        let whole = log.finish();
+        if let Err(e) = self.env.gw.log_whole(&self.env.repo, self.job_id, &whole) {
+            eprintln!("runner: job {}: {e}", self.job_id);
+        }
+        self.report("completed", Some(conclusion));
+        let continue_on_error = self
+            .job
+            .continue_on_error
+            .as_ref()
+            .and_then(|v| {
+                let s = self.scope(&Map::new(), &Value::Null, Status::default());
+                expr::eval_deep(v, &s).ok()
+            })
+            .is_some_and(|v| expr::truthy(&v));
+        let result = if conclusion == "timed_out" {
+            "failure"
+        } else {
+            conclusion
+        };
+        let result = if result == "failure" && continue_on_error { "success" } else { result };
+        Outcome { conclusion: conclusion.into(), result: result.into(), outputs }
+    }
+
+    fn setup_dirs(&self) -> std::io::Result<()> {
+        for d in ["workspace", "home", "tmp", "files", "toolcache"] {
+            std::fs::create_dir_all(self.root.join(d))?;
+        }
+        std::fs::write(self.root.join("files/event.json"), serde_json::to_vec_pretty(&self.env.github["event"]).unwrap_or_default())?;
+        Ok(())
+    }
+
+    fn kill_all(&mut self) {
+        for pg in self.pgids.drain(..) {
+            exec::signal_group(pg, libc::SIGKILL);
+        }
+    }
+
+    fn cleanup(&mut self) {
+        self.kill_all();
+        if std::fs::remove_dir_all(&self.root).is_err() {
+            // Read-only files a job made: make them writable and try again.
+            let _ = std::process::Command::new("chmod").args(["-R", "u+w"]).arg(&self.root).status();
+            std::fs::remove_dir_all(&self.root).ok();
+        }
+    }
+
+    fn base_process_env(&self, number: usize, step_id: Option<&str>) -> Vec<(String, String)> {
+        let g = &self.env.github;
+        let gs = |k: &str| expr::to_string(&g[k]);
+        let files = self.root.join("files");
+        let mut path = self.added_path.clone();
+        path.push(self.env.cfg.path.clone());
+        let mut v: Vec<(String, String)> = vec![
+            ("PATH".into(), path.join(":")),
+            ("HOME".into(), self.root.join("home").to_string_lossy().into()),
+            ("TMPDIR".into(), self.root.join("tmp").to_string_lossy().into()),
+            ("LANG".into(), "C.UTF-8".into()),
+            ("CI".into(), "true".into()),
+            ("GITHUB_ACTIONS".into(), "true".into()),
+            ("GITHUB_ACTOR".into(), gs("actor")),
+            ("GITHUB_TRIGGERING_ACTOR".into(), gs("triggering_actor")),
+            ("GITHUB_REPOSITORY".into(), gs("repository")),
+            ("GITHUB_REPOSITORY_OWNER".into(), gs("repository_owner")),
+            ("GITHUB_EVENT_NAME".into(), gs("event_name")),
+            ("GITHUB_EVENT_PATH".into(), files.join("event.json").to_string_lossy().into()),
+            ("GITHUB_SHA".into(), gs("sha")),
+            ("GITHUB_REF".into(), gs("ref")),
+            ("GITHUB_REF_NAME".into(), gs("ref_name")),
+            ("GITHUB_REF_TYPE".into(), gs("ref_type")),
+            ("GITHUB_HEAD_REF".into(), gs("head_ref")),
+            ("GITHUB_BASE_REF".into(), gs("base_ref")),
+            ("GITHUB_RUN_ID".into(), gs("run_id")),
+            ("GITHUB_RUN_NUMBER".into(), gs("run_number")),
+            ("GITHUB_RUN_ATTEMPT".into(), gs("run_attempt")),
+            ("GITHUB_WORKFLOW".into(), gs("workflow")),
+            ("GITHUB_WORKFLOW_REF".into(), gs("workflow_ref")),
+            ("GITHUB_SERVER_URL".into(), gs("server_url")),
+            ("GITHUB_JOB".into(), self.job.id.clone()),
+            ("GITHUB_ACTION".into(), step_id.map_or_else(|| format!("__run_{number}"), str::to_string)),
+            ("GITHUB_WORKSPACE".into(), self.workspace.to_string_lossy().into()),
+            ("GITHUB_ENV".into(), files.join("env").to_string_lossy().into()),
+            ("GITHUB_OUTPUT".into(), files.join("output").to_string_lossy().into()),
+            ("GITHUB_PATH".into(), files.join("path").to_string_lossy().into()),
+            ("GITHUB_STEP_SUMMARY".into(), files.join("summary").to_string_lossy().into()),
+            ("RUNNER_OS".into(), runner_os().into()),
+            ("RUNNER_ARCH".into(), runner_arch().into()),
+            ("RUNNER_NAME".into(), self.env.cfg.name.clone()),
+            ("RUNNER_TEMP".into(), self.root.join("tmp").to_string_lossy().into()),
+            ("RUNNER_TOOL_CACHE".into(), self.root.join("toolcache").to_string_lossy().into()),
+            ("RUNNER_ENVIRONMENT".into(), "self-hosted".into()),
+        ];
+        for k in ["USER", "LOGNAME"] {
+            if let Ok(u) = std::env::var(k) {
+                v.push((k.into(), u));
+            }
+        }
+        v
+    }
+
+    /// Run one step. Errors are the step's failure message.
+    fn step(&mut self, number: usize, step: &workflow::Step, scope: &Scope, env_ctx: &Map<String, Value>, deadline: Instant) -> Result<Proc, String> {
+        let step_env = self.eval_env(&step.env, scope)?;
+        match &step.kind {
+            StepKind::Uses { action, with } => {
+                if !workflow::is_checkout(action) {
+                    self.line(&format!("##[group]Run {action}"));
+                    self.line("##[endgroup]");
+                    return Err(format!(
+                        "uses: {action} isn't supported by githost's runner: only actions/checkout is built in. Replace this step with run: commands that do the same."
+                    ));
+                }
+                let with = expr::eval_deep(&Value::Object(with.clone()), scope).map_err(|e| format!("with: {e}"))?;
+                self.checkout(action, &with)?;
+                Ok(Proc::Exited(0))
+            }
+            StepKind::Run { script, shell, working_directory } => {
+                let script = expr::eval_string(script, scope).map_err(|e| format!("run: {e}"))?;
+                let shell = shell.clone().or_else(|| self.job.defaults.shell.clone()).or_else(|| self.env.workflow.defaults.shell.clone());
+                let wd = working_directory.clone().or_else(|| self.job.defaults.working_directory.clone()).or_else(|| self.env.workflow.defaults.working_directory.clone());
+                let wd = match wd {
+                    Some(w) => {
+                        let w = expr::eval_string(&w, scope).map_err(|e| format!("working-directory: {e}"))?;
+                        let p = self.workspace.join(&w);
+                        if !p.is_dir() {
+                            return Err(format!("working-directory {w} doesn't exist in the workspace"));
+                        }
+                        p
+                    }
+                    None => self.workspace.clone(),
+                };
+                let file = self.root.join("tmp").join(format!("step-{number}.sh"));
+                std::fs::write(&file, &script).map_err(|e| e.to_string())?;
+                let path_env = std::env::var("PATH").unwrap_or_default();
+                let find = |n: &str| {
+                    std::env::split_paths(&std::ffi::OsString::from(&self.env.cfg.path))
+                        .chain(std::env::split_paths(&std::ffi::OsString::from(&path_env)))
+                        .map(|d| d.join(n))
+                        .find(|p| p.is_file())
+                        .map(|p| p.to_string_lossy().to_string())
+                };
+                let f = file.to_string_lossy().to_string();
+                let (argv, shown): (Vec<String>, String) = match shell.as_deref() {
+                    Some("bash") => {
+                        let b = find("bash").ok_or("bash isn't installed on this runner; use shell: sh")?;
+                        (vec![b.clone(), "--noprofile".into(), "--norc".into(), "-eo".into(), "pipefail".into(), f], format!("{b} --noprofile --norc -eo pipefail {{0}}"))
+                    }
+                    Some("sh") => {
+                        let s = find("sh").unwrap_or_else(|| "/bin/sh".into());
+                        (vec![s.clone(), "-e".into(), f], format!("{s} -e {{0}}"))
+                    }
+                    _ => match find("bash") {
+                        Some(b) => (vec![b.clone(), "-e".into(), f], format!("{b} -e {{0}}")),
+                        None => (vec!["/bin/sh".into(), "-e".into(), f], "/bin/sh -e {0}".into()),
+                    },
+                };
+                let first = script.lines().find(|l| !l.trim().is_empty()).unwrap_or("").to_string();
+                self.line(&format!("##[group]Run {first}"));
+                for l in script.lines() {
+                    self.line(l);
+                }
+                self.line(&format!("shell: {shown}"));
+                if !step_env.is_empty() {
+                    self.line("env:");
+                    for (k, v) in &step_env {
+                        self.line(&format!("  {k}: {v}"));
+                    }
+                }
+                self.line("##[endgroup]");
+                for n in ["env", "output", "path", "summary"] {
+                    std::fs::write(self.root.join("files").join(n), b"").map_err(|e| e.to_string())?;
+                }
+                let mut penv = self.base_process_env(number, step.id.as_deref());
+                let overlay: Vec<(String, String)> = env_ctx.iter().map(|(k, v)| (k.clone(), expr::to_string(v))).chain(step_env.into_iter()).collect();
+                for (k, v) in overlay {
+                    if let Some(e) = penv.iter_mut().find(|e| e.0 == k) {
+                        e.1 = v;
+                    } else {
+                        penv.push((k, v));
+                    }
+                }
+                let argv = self.env.cfg.sandbox.wrap(argv, &self.root);
+                let res = self.process(&argv, &wd, &penv, deadline);
+                self.read_files();
+                res
+            }
+        }
+    }
+
+    fn read_files(&mut self) {
+        let files = self.root.join("files");
+        let read = |n: &str| std::fs::read_to_string(files.join(n)).unwrap_or_default();
+        match parse_kv(&read("env")) {
+            Ok(kv) => {
+                for (k, v) in kv {
+                    if k.starts_with("GITHUB_") || k.starts_with("RUNNER_") || k == "NODE_OPTIONS" {
+                        self.line(&format!("##[warning]GITHUB_ENV can't set {k}; ignored."));
+                        continue;
+                    }
+                    self.added_env.retain(|e| e.0 != k);
+                    self.added_env.push((k, v));
+                }
+            }
+            Err(e) => self.line(&format!("##[error]GITHUB_ENV: {e}")),
+        }
+        match parse_kv(&read("output")) {
+            Ok(kv) => {
+                for (k, v) in kv {
+                    self.step_outputs.insert(k, json!(v));
+                }
+            }
+            Err(e) => self.line(&format!("##[error]GITHUB_OUTPUT: {e}")),
+        }
+        for p in read("path").lines().map(str::trim).filter(|l| !l.is_empty()) {
+            self.added_path.insert(0, p.to_string());
+        }
+        let s = read("summary");
+        if !s.is_empty() {
+            let s: String = s.chars().take(1 << 20).collect();
+            self.summary.push_str(&s);
+            if !self.summary.ends_with('\n') {
+                self.summary.push('\n');
+            }
+        }
+    }
+
+    fn process(&mut self, argv: &[String], cwd: &Path, env: &[(String, String)], deadline: Instant) -> Result<Proc, String> {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        let limits = Limits { cpu_secs: remaining.as_secs().max(1) + 60, ..self.env.cfg.limits };
+        let mut child = exec::spawn(argv, cwd, env, limits).map_err(|e| format!("could not start {}: {e}", argv[0]))?;
+        self.pgids.push(child.id());
+        let (tx, rx) = mpsc::channel::<(usize, Option<Vec<u8>>)>();
+        let pipes: Vec<Box<dyn Read + Send>> = vec![Box::new(child.stdout.take().expect("stdout")), Box::new(child.stderr.take().expect("stderr"))];
+        for (i, mut p) in pipes.into_iter().enumerate() {
+            let tx = tx.clone();
+            std::thread::spawn(move || {
+                let mut buf = vec![0u8; 64 * 1024];
+                loop {
+                    match p.read(&mut buf) {
+                        Ok(0) | Err(_) => {
+                            tx.send((i, None)).ok();
+                            return;
+                        }
+                        Ok(n) => {
+                            if tx.send((i, Some(buf[..n].to_vec()))).is_err() {
+                                return;
+                            }
+                        }
+                    }
+                }
+            });
+        }
+        drop(tx);
+        let mut partial: [Vec<u8>; 2] = [Vec::new(), Vec::new()];
+        let mut open = 2;
+        let mut exited: Option<(Proc, Instant)> = None;
+        loop {
+            match rx.recv_timeout(Duration::from_millis(100)) {
+                Ok((i, Some(d))) => {
+                    partial[i].extend_from_slice(&d);
+                    while let Some(nl) = partial[i].iter().position(|&b| b == b'\n') {
+                        let line: Vec<u8> = partial[i].drain(..=nl).collect();
+                        self.handle_line(&line[..line.len() - 1]);
+                    }
+                    if partial[i].len() > 16 * 1024 {
+                        let chunk = std::mem::take(&mut partial[i]);
+                        self.handle_line(&chunk);
+                    }
+                }
+                Ok((i, None)) => {
+                    open -= 1;
+                    if !partial[i].is_empty() {
+                        let chunk = std::mem::take(&mut partial[i]);
+                        self.handle_line(&chunk);
+                    }
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => open = 0,
+            }
+            if exited.is_none() {
+                if let Ok(Some(st)) = child.try_wait() {
+                    exited = Some((Proc::Exited(exit_code(st)), Instant::now()));
+                } else if Instant::now() >= deadline {
+                    exec::kill_group(&mut child, self.env.cfg.kill_grace);
+                    exited = Some((Proc::TimedOut, Instant::now()));
+                } else if self.cancelled() {
+                    exec::kill_group(&mut child, self.env.cfg.kill_grace);
+                    exited = Some((Proc::Cancelled, Instant::now()));
+                }
+            }
+            if let Some((_, at)) = &exited {
+                // Background processes may hold the pipes open; don't wait on them for long.
+                if open == 0 || at.elapsed() > Duration::from_secs(2) {
+                    break;
+                }
+            }
+            self.log.tick();
+            self.heartbeat();
+        }
+        for i in 0..2 {
+            if !partial[i].is_empty() {
+                let chunk = std::mem::take(&mut partial[i]);
+                self.handle_line(&chunk);
+            }
+        }
+        Ok(exited.map(|e| e.0).unwrap_or(Proc::Exited(-1)))
+    }
+
+    /// One line of a step's output: a workflow command, or log text.
+    fn handle_line(&mut self, raw: &[u8]) {
+        let raw = raw.strip_suffix(b"\r").unwrap_or(raw);
+        let text = String::from_utf8_lossy(raw).to_string();
+        if let Some(tok) = &self.stop_token {
+            if text.trim() == format!("::{tok}::") {
+                self.stop_token = None;
+            } else {
+                self.line(&text);
+            }
+            return;
+        }
+        let Some(rest) = text.trim_start().strip_prefix("::") else {
+            self.line(&text);
+            return;
+        };
+        let Some(end) = rest.find("::") else {
+            self.line(&text);
+            return;
+        };
+        let (head, data) = (&rest[..end], &rest[end + 2..]);
+        let (cmd, props) = head.split_once(' ').unwrap_or((head, ""));
+        let prop = |name: &str| -> Option<String> {
+            props.split(',').filter_map(|p| p.split_once('=')).find(|(k, _)| k.trim() == name).map(|(_, v)| unescape_prop(v.trim()))
+        };
+        match cmd {
+            "add-mask" => {
+                let v = unescape_data(data);
+                self.log.masker.add(&v);
+            }
+            "set-output" => match prop("name") {
+                Some(n) => {
+                    self.step_outputs.insert(n, json!(unescape_data(data)));
+                    self.line("##[warning]The set-output command is deprecated; write to $GITHUB_OUTPUT instead.");
+                }
+                None => self.line("##[error]set-output needs name=..."),
+            },
+            "stop-commands" => self.stop_token = Some(data.to_string()),
+            "group" => self.line(&format!("##[group]{}", unescape_data(data))),
+            "endgroup" => self.line("##[endgroup]"),
+            "error" | "warning" | "notice" | "debug" => {
+                let mut loc = String::new();
+                if let Some(f) = prop("file") {
+                    loc = format!("{f}");
+                    if let Some(l) = prop("line") {
+                        loc.push_str(&format!(":{l}"));
+                    }
+                    loc.push_str(": ");
+                }
+                if let Some(t) = prop("title") {
+                    loc.push_str(&format!("{t}: "));
+                }
+                self.line(&format!("##[{cmd}]{loc}{}", unescape_data(data)));
+            }
+            "set-env" | "add-path" => self.line(&format!("##[error]The `{cmd}` command is disabled. Use $GITHUB_ENV or $GITHUB_PATH files instead.")),
+            "save-state" | "echo" => {}
+            _ => self.line(&text),
+        }
+    }
+
+    fn checkout(&mut self, action: &str, with: &Value) -> Result<(), String> {
+        self.line(&format!("##[group]Run {action} (githost builtin)"));
+        let w = |k: &str| with.get(k).filter(|v| !v.is_null());
+        let repo = &self.env.repo;
+        if let Some(r) = w("repository") {
+            let r = expr::to_string(r);
+            if !r.is_empty() && !r.eq_ignore_ascii_case(repo) {
+                self.line("##[endgroup]");
+                return Err(format!("actions/checkout: repository: {r} isn't supported; githost's builtin checks out this repository ({repo}) only"));
+            }
+        }
+        if let Some(r) = w("ref") {
+            let r = expr::to_string(r);
+            let g = &self.env.github;
+            let same = r.is_empty()
+                || [g["sha"].clone(), g["ref"].clone(), g["ref_name"].clone(), g["head_ref"].clone()].iter().any(|v| expr::to_string(v) == r)
+                || format!("refs/heads/{r}") == expr::to_string(&g["ref"]);
+            if !same {
+                self.line("##[endgroup]");
+                return Err(format!("actions/checkout: ref: {r} isn't supported; githost's builtin checks out the commit the run is for ({})", self.env.sha));
+            }
+        }
+        for k in with.as_object().map(|m| m.keys().cloned().collect::<Vec<_>>()).unwrap_or_default() {
+            if !matches!(k.as_str(), "repository" | "ref" | "path" | "fetch-depth") {
+                self.line(&format!("with.{k}: ignored by githost's builtin checkout"));
+            }
+        }
+        let rel = w("path").map(expr::to_string).unwrap_or_default();
+        if rel.split('/').any(|p| p == "..") {
+            self.line("##[endgroup]");
+            return Err("actions/checkout: path must stay inside the workspace".into());
+        }
+        let dest = if rel.is_empty() { self.workspace.clone() } else { self.workspace.join(&rel) };
+        if dest.exists() {
+            for e in std::fs::read_dir(&dest).map_err(|e| e.to_string())?.flatten() {
+                let p = e.path();
+                if p.is_dir() && !p.is_symlink() {
+                    std::fs::remove_dir_all(&p).ok();
+                } else {
+                    std::fs::remove_file(&p).ok();
+                }
+            }
+        }
+        let depth = w("fetch-depth").map(expr::to_number).filter(|n| n.is_finite() && *n >= 0.0).map(|n| n as u32).unwrap_or(1);
+        let t = Instant::now();
+        let result = if depth == 1 && self.env.store.has(&self.env.sha) {
+            self.env.store.checkout(&self.env.sha, &dest, self.env.branch.as_deref())
+        } else {
+            // A different depth (0 = all history): fetch it for this job.
+            let dir = self.root.join("objects");
+            self.line(&format!("Fetching {} with fetch-depth {depth}", self.env.sha));
+            crate::git::fetch(&self.env.gw.git_base(repo), self.env.gw.secret(), &[self.env.sha], depth, &dir)
+                .and_then(|s| s.checkout(&self.env.sha, &dest, self.env.branch.as_deref()))
+        };
+        match result {
+            Ok(files) => {
+                self.line(&format!("Checked out {} ({files} files) into {} in {} ms", self.env.sha, dest.display(), t.elapsed().as_millis()));
+                self.line("##[endgroup]");
+                Ok(())
+            }
+            Err(e) => {
+                self.line("##[endgroup]");
+                Err(format!("actions/checkout: {e}"))
+            }
+        }
+    }
+}
+
+fn exit_code(st: std::process::ExitStatus) -> i32 {
+    use std::os::unix::process::ExitStatusExt;
+    st.code().unwrap_or_else(|| 128 + st.signal().unwrap_or(0))
+}
+
+pub fn runner_os() -> &'static str {
+    if cfg!(target_os = "macos") { "macOS" } else { "Linux" }
+}
+
+pub fn runner_arch() -> &'static str {
+    if cfg!(target_arch = "aarch64") { "ARM64" } else { "X64" }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn kv_files() {
+        assert_eq!(parse_kv("A=1\nB=x=y\n\n").unwrap(), vec![("A".into(), "1".into()), ("B".into(), "x=y".into())]);
+        assert_eq!(parse_kv("M<<EOF\nl1\nl2\nEOF\nN=2").unwrap(), vec![("M".into(), "l1\nl2".into()), ("N".into(), "2".into())]);
+        assert_eq!(parse_kv("E<<X\nX\n").unwrap(), vec![("E".into(), "".into())]);
+        assert!(parse_kv("M<<EOF\nno end").is_err());
+        assert!(parse_kv("junk").is_err());
+        assert!(parse_kv("=v").is_err());
+        assert_eq!(parse_kv("W=a\r\n").unwrap(), vec![("W".into(), "a".into())]);
+    }
+}
