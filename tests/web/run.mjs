@@ -86,8 +86,7 @@ function browser() {
         redirect: "manual",
       });
       store(res);
-      await res.text();
-      return { status: res.status, location: res.headers.get("location") };
+      return { status: res.status, location: res.headers.get("location"), html: await res.text() };
     },
   };
 }
@@ -998,6 +997,35 @@ try {
     const gone = await fetch(`${BASE}/api/repos/ada%2Fscratch`, { headers: { authorization: `Bearer ${TOKEN}` } });
     expect(gone.status === 404, `still there: ${gone.status}`);
     expect((await b.get("/ada/scratch")).status === 404, "its page still opens");
+  });
+
+  await check("settings: create a token, see it once, use it, revoke it; profile and tokens axe-clean", async () => {
+    for (const path of ["/settings/profile", "/settings/tokens", "/settings/tokens?new=1"]) {
+      const r = await b.get(path);
+      expect(r.status === 200, `${path}: ${r.status}`);
+      const nav = r.html.split('aria-label="Your settings"')[1]?.split("</nav>")[0] ?? "";
+      expect(nav.includes(">Profile<") && nav.includes(">Tokens<"), `${path}: settings nav lacks Profile or Tokens`);
+      const v = await audit(path, r.html);
+      expect(v.length === 0, `${path}: ${v.join("\n    ")}`);
+    }
+    expect((await b.get("/settings")).location === "/settings/profile", "/settings doesn't go to Profile");
+    const made = await b.post("/settings/tokens", { action: "create", name: "e2e-reader", expires: "30", repositories: "selected", repos: "acceptance/atlas", "perm-contents": "read", "perm-metadata": "read" });
+    expect(made.status === 200, `create: ${made.status} ${made.location ?? ""}`);
+    const secret = /id="new-token"[^>]*value="([^"]+)"|value="([^"]+)"[^>]*id="new-token"/.exec(made.html);
+    const tok = secret?.[1] ?? secret?.[2];
+    expect(tok?.startsWith("ghp_"), "the new token isn't shown");
+    const as = (path) => fetch(`${BASE}${path}`, { headers: { authorization: `Bearer ${tok}` } });
+    expect((await as("/api/repos/atlas")).status === 200, "the token can't read atlas");
+    const list = await b.get("/settings/tokens");
+    expect(list.html.includes("e2e-reader") && !list.html.includes(tok), "the token isn't listed, or its secret is shown again");
+    const id = /confirm=revoke&amp;id=([^"&]+)/.exec(list.html.split("e2e-reader")[1] ?? "")?.[1];
+    expect(id, "no Revoke for the token");
+    const c = await b.get(`/settings/tokens?confirm=revoke&id=${id}`);
+    expect(c.html.includes("Yes, revoke it"), "no confirmation");
+    const gone = await b.post("/settings/tokens", { action: "revoke", id });
+    expect(gone.status === 303 && gone.location.includes("done="), `revoke: ${gone.status} ${gone.location}`);
+    expect((await as("/api/repos/atlas")).status === 401, "the revoked token still works");
+    expect((await b.get("/settings/tokens")).html.includes("revoked"), "not shown as revoked");
   });
 
   await check("sign out ends the session", async () => {
