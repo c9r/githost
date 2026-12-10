@@ -19,6 +19,7 @@ use std::thread;
 mod api;
 mod highlight;
 mod merge;
+mod protect;
 mod review;
 mod search;
 mod search_query;
@@ -140,7 +141,9 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
             skip: header(&req, "x-githost-skip").and_then(|v| v.parse().ok()).unwrap_or(0),
             packs: list("x-githost-packs"),
             tips: list("x-githost-tips"),
+            protect: Vec::new(),
         };
+
         // x-githost-parse: the body opens with the command list; parse it here (its new values
         // are the tips) and return it, so the gateway passes the request body through untouched.
         let mut commands = None;
@@ -150,6 +153,16 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
                     r.tips = c.commands.iter().map(|c| c.new.clone()).filter(|n| n.bytes().any(|b| b != b'0')).collect();
                     r.tips.sort();
                     r.tips.dedup();
+                    let zero = |s: &str| s.bytes().all(|b| b == b'0');
+                    // Every update (not creations or deletions) gets a force-push and merge-commit
+                    // check (protect.rs); the gateway decides which refs a rule covers.
+                    r.protect = c
+                        .commands
+                        .iter()
+                        .filter(|c| !zero(&c.old) && !zero(&c.new))
+                        .take(protect::MAX_REFS)
+                        .map(|c| (c.name.clone(), c.old.clone(), c.new.clone()))
+                        .collect();
                     commands = Some(c);
                 }
                 Err(e) => return respond_json(req, 400, &serde_json::json!({"error": e.to_string()})),
@@ -447,6 +460,8 @@ struct ReceiveReq {
     packs: Vec<String>,
     /// New ref values to check (excluding deletions).
     tips: Vec<String>,
+    /// Updates (ref, old, new): checked for force pushes and merges (branch protection).
+    protect: Vec<(String, String, String)>,
 }
 
 #[derive(Serialize, Default)]
@@ -466,6 +481,9 @@ struct ReceiveRes {
     /// The command list, when the engine parsed it (`parse`).
     #[serde(skip_serializing_if = "Option::is_none")]
     commands: Option<githost_wire::Commands>,
+    /// Per update: force push? merge commits? (protect.rs; the gateway applies the rules)
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    protected: Vec<protect::Check>,
 }
 
 /// Read the command list that opens a receive-pack body, pkt-line by pkt-line, so nothing past
@@ -627,6 +645,7 @@ fn receive(cfg: &Cfg, repo: &str, r: ReceiveReq, body: &mut dyn Read) -> Res<Rec
     let t1 = t0.elapsed();
     let mut duplicates = 0u32;
     let mut commits = Vec::new();
+    let mut protected = Vec::new();
     let checked = (|| -> Res<Vec<TipInfo>> {
         // `live`: every accepted pack. `new`: the staged pack alone (self-contained: no-thin).
         let live = odb(cfg, repo)?;
@@ -688,6 +707,15 @@ fn receive(cfg: &Cfg, repo: &str, r: ReceiveReq, body: &mut dyn Read) -> Res<Rec
             }
             tips.push(TipInfo { oid: tip.clone(), kind: kind.to_string(), peeled });
         }
+        let db = protect::Both { live: &live, new: new.as_ref() };
+        let mut budget = protect::BUDGET;
+        for (name, old, new_tip) in &r.protect {
+            let (o, n) = (ObjectId::from_hex(old.as_bytes())?, ObjectId::from_hex(new_tip.as_bytes())?);
+            match protect::check(db, name, o, n, &mut budget) {
+                Some(c) => protected.push(c),
+                None => break, // out of budget: the gateway refuses unchecked protected updates
+            }
+        }
         Ok(tips)
     })();
     eprintln!("receive {repo}: {} objects, index {:?}, check {:?}", res.objects, t1, t0.elapsed() - t1);
@@ -708,6 +736,7 @@ fn receive(cfg: &Cfg, repo: &str, r: ReceiveReq, body: &mut dyn Read) -> Res<Rec
             res.commits = std::mem::take(&mut commits);
             res.tips = tips;
             res.duplicates = duplicates;
+            res.protected = std::mem::take(&mut protected);
             Ok(res)
         }
         (Ok(tips), _) => {
@@ -715,6 +744,7 @@ fn receive(cfg: &Cfg, repo: &str, r: ReceiveReq, body: &mut dyn Read) -> Res<Rec
             std::fs::remove_dir_all(&stage).ok();
             res.tips = tips;
             res.duplicates = duplicates;
+            res.protected = protected;
             Ok(res)
         }
         (Err(e), _) => {
@@ -1123,7 +1153,7 @@ fn import(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<serde_json::Value> {
             }
         }
     }
-    let res = receive(cfg, repo, ReceiveReq { key: r.key, skip: 0, packs: r.packs, tips }, &mut reader)?;
+    let res = receive(cfg, repo, ReceiveReq { key: r.key, skip: 0, packs: r.packs, tips, protect: Vec::new() }, &mut reader)?;
     let mut v = serde_json::to_value(&res)?;
     v["refs"] = serde_json::Value::Array(refs);
     Ok(v)
