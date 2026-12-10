@@ -1,0 +1,146 @@
+// GitHub v3 JSON for pull requests, reviews and review comments.
+import { type CollabCtx, iso, user } from "../issues/http";
+import { labelJson, milestoneJson, reactionsJson } from "../issues/shape";
+import type { CommentData } from "../issues/store";
+import { type PullData, type VerdictRow, reviewRef } from "./store";
+
+type C = Pick<CollabCtx, "origin" | "apiBase" | "htmlBase" | "repo">;
+
+const short = (ref: string) => ref.replace(/^refs\/heads\//, "");
+
+function repoJson(c: C) {
+  return { name: c.repo.split("/").pop(), full_name: c.repo, url: c.apiBase, html_url: c.htmlBase, private: true };
+}
+
+export interface Live {
+  mergeable: boolean | null;
+  mergeableState: "clean" | "dirty" | "unknown" | "draft";
+  conflicts: string[] | null;
+  commits: number | null;
+  size: { files: number; additions: number; deletions: number } | null;
+}
+
+/** What's known without the engine: the last check, if it was for this head. */
+export function stored(d: PullData): Live {
+  const ch = d.checked ? (JSON.parse(d.checked) as { head: string; mergeable: string; conflicts: string[] | null; size: Live["size"] }) : null;
+  const fresh = ch && ch.head === d.pull.head && d.pull.state !== "merged";
+  return {
+    mergeable: fresh ? ch.mergeable !== "conflict" : null,
+    mergeableState: d.pull.draft ? "draft" : fresh ? (ch.mergeable === "conflict" ? "dirty" : "clean") : "unknown",
+    conflicts: fresh ? ch.conflicts : null,
+    commits: null,
+    size: ch && ch.head === d.pull.head ? ch.size : null,
+  };
+}
+
+export function pullJson(c: C, d: PullData, live: Live = stored(d), reviewers: { login: string; kind: string }[] = []) {
+  const p = d.pull;
+  const i = d.issue;
+  const url = `${c.apiBase}/pulls/${p.id}`;
+  const headRef = p.headRef ? short(p.headRef) : reviewRef(p.id);
+  const assignees = i.assignees.map((a) => user(c, a.login, a.kind));
+  const merged = p.state === "merged";
+  return {
+    url,
+    id: p.id,
+    node_id: btoa(`PR_${p.id}`),
+    html_url: `${c.htmlBase}/pull/${p.id}`,
+    diff_url: `${c.htmlBase}/pull/${p.id}.diff`,
+    patch_url: `${c.htmlBase}/pull/${p.id}.patch`,
+    issue_url: `${c.apiBase}/issues/${p.id}`,
+    commits_url: `${url}/commits`,
+    review_comments_url: `${url}/comments`,
+    review_comment_url: `${c.apiBase}/pulls/comments{/number}`,
+    comments_url: `${c.apiBase}/issues/${p.id}/comments`,
+    number: p.id,
+    state: i.state,
+    locked: i.locked === 1,
+    title: i.title,
+    user: user(c, p.author, p.authorKind),
+    body: i.body || null,
+    labels: i.labels.map((l) => labelJson(c, l)),
+    milestone: i.milestoneRow ? milestoneJson(c, i.milestoneRow) : null,
+    active_lock_reason: null,
+    created_at: iso(i.createdAt),
+    updated_at: iso(i.updatedAt),
+    closed_at: iso(i.closedAt),
+    merged_at: merged ? iso(i.closedAt) : null,
+    merge_commit_sha: p.mergedOid,
+    assignee: assignees[0] ?? null,
+    assignees,
+    requested_reviewers: reviewers.map((r) => user(c, r.login, r.kind)),
+    requested_teams: [],
+    head: { label: headRef, ref: headRef, sha: p.head, user: user(c, p.author, p.authorKind), repo: repoJson(c) },
+    base: { label: short(p.target), ref: short(p.target), sha: p.base, user: null, repo: repoJson(c) },
+    author_association: "COLLABORATOR",
+    auto_merge: null,
+    draft: p.draft === 1,
+    merged,
+    mergeable: merged ? null : live.mergeable,
+    rebaseable: merged ? null : live.mergeable,
+    mergeable_state: merged ? "unknown" : live.mergeableState,
+    merged_by: merged ? user(c, p.mergedBy, null) : null,
+    comments: i.comments,
+    review_comments: d.reviewComments,
+    maintainer_can_modify: false,
+    commits: live.commits,
+    additions: live.size?.additions ?? null,
+    deletions: live.size?.deletions ?? null,
+    changed_files: live.size?.files ?? null,
+    // githost additions: the review model behind the PR, and who it waits on.
+    review_state: p.state,
+    revision: p.revision,
+    source: reviewRef(p.id),
+    topic: p.topic,
+    merge_method: p.mergeMethod,
+    conflicts: live.conflicts,
+    waiting_on: p.waitingOn,
+  };
+}
+
+export function reviewJson(c: C, n: number, v: VerdictRow) {
+  return {
+    id: v.id,
+    node_id: btoa(`PRR_${v.id}`),
+    user: user(c, v.by, v.byKind),
+    body: v.body,
+    state: v.state,
+    html_url: `${c.htmlBase}/pull/${n}#pullrequestreview-${v.id}`,
+    pull_request_url: `${c.apiBase}/pulls/${n}`,
+    author_association: "COLLABORATOR",
+    submitted_at: iso(v.at),
+    commit_id: v.commitId,
+    // githost: the revision it judged (a later push dismisses approvals).
+    revision: v.revision,
+  };
+}
+
+export function reviewCommentJson(c: C, m: CommentData) {
+  const url = `${c.apiBase}/pulls/comments/${m.id}`;
+  return {
+    url,
+    id: m.id,
+    node_id: btoa(`PRRC_${m.id}`),
+    pull_request_review_id: m.pullReview,
+    diff_hunk: "",
+    path: m.path,
+    commit_id: m.commitId,
+    original_commit_id: m.originalCommitId,
+    user: user(c, m.author, m.authorKind),
+    body: m.body,
+    created_at: iso(m.at),
+    updated_at: iso(m.updatedAt ?? m.at),
+    html_url: `${c.htmlBase}/pull/${m.issue}#discussion_r${m.id}`,
+    pull_request_url: `${c.apiBase}/pulls/${m.issue}`,
+    author_association: "COLLABORATOR",
+    in_reply_to_id: m.inReplyTo ?? undefined,
+    start_line: m.startLine,
+    original_start_line: m.originalStartLine,
+    start_side: m.startSide,
+    line: m.line,
+    original_line: m.originalLine,
+    side: m.side ?? "RIGHT",
+    subject_type: m.line === null ? "file" : "line",
+    reactions: reactionsJson(c, url, m.reactions),
+  };
+}

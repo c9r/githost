@@ -141,5 +141,145 @@ export async function collab(t) {
     eq((await call("POST", api(`/issues/${i2}/comments`), { auth: bearer(rita), body: { body: "x" } })).status, 403, "locked");
   });
 
+  let pr;
+  await check("collab: open a PR from a branch; get, list, patch; it follows the branch", async () => {
+    await git(work, "fetch", "-q", remote(R, alice), "main").catch(() => {});
+    await git(work, "checkout", "-q", "-B", "feature", c1);
+    writeFileSync(join(work, "b.txt"), "bee\n");
+    await git(work, "add", ".");
+    await git(work, "commit", "-qm", "add b");
+    const h1 = await git(work, "rev-parse", "HEAD");
+    // main is protected and empty: seed it through a reviewed PR, then branch off.
+    await git(work, "push", "-q", remote(R, alice), "feature");
+    eq((await call("POST", api("/pulls"), { auth: bearer(alice), body: { title: "x", head: "nope", base: "main" } })).status, 422, "unknown head");
+    const r = await call("POST", api("/pulls"), { auth: bearer(alice), body: { title: "Add b", head: `${alice.name}:feature`, base: "refs/for/none" } });
+    eq(r.status, 422, "unknown base");
+    // Make main exist: merge the seed review (approved by walt).
+    await ok("POST", api(`/reviews/${n1}/verdicts`), { auth: bearer(walt), body: { verdict: "approve" } });
+    await ok("POST", api(`/reviews/${n1}/merge`), { auth: bearer(walt), body: {} });
+    const created = await call("POST", api("/pulls"), { auth: bearer(alice), body: { title: "Add b", head: "feature", base: "main", body: "please @" + walt.name } });
+    eq(created.status, 201, `create ${created.text}`);
+    pr = created.json;
+    eq([pr.number > i2, pr.state, pr.head.ref, pr.head.sha, pr.base.ref, pr.user.login, pr.merged, pr.draft], [true, "open", "feature", h1, "main", alice.name, false, false], "pr");
+    eq((await call("POST", api("/pulls"), { auth: bearer(alice), body: { title: "again", head: "feature", base: "main" } })).status, 422, "duplicate");
+    const got = await ok("GET", api(`/pulls/${pr.number}`), { auth: bearer(rita) });
+    eq([got.mergeable, got.commits, got.changed_files, got.additions, got.waiting_on.kind], [true, 1, 1, 1, "reviewers"], "live");
+    const asIssue = await ok("GET", api(`/issues/${pr.number}`), { auth: bearer(rita) });
+    expect(asIssue.pull_request, "PR as issue");
+    const list = await ok("GET", api("/pulls?state=open"), { auth: bearer(rita) });
+    eq(list.map((p) => p.number), [pr.number], "list open");
+    eq((await ok("GET", api("/pulls?state=all&head=feature"), { auth: bearer(rita) })).length, 1, "head filter");
+    // The legacy view sees it too, as a review.
+    eq((await ok("GET", api(`/reviews/${pr.number}`), { auth: bearer(rita) })).source, `refs/reviews/${pr.number}`, "as review");
+    const files = await ok("GET", api(`/pulls/${pr.number}/files`), { auth: bearer(rita) });
+    expect(files.some((f) => f.filename === "b.txt" && f.status && f.additions === 1), `files ${JSON.stringify(files)}`);
+    const commits = await ok("GET", api(`/pulls/${pr.number}/commits`), { auth: bearer(rita) });
+    eq(commits.map((x) => x.commit.message.trim()), ["add b"], "commits");
+    eq((await call("PATCH", api(`/pulls/${pr.number}`), { auth: bearer(rita), body: { title: "mine" } })).status, 403, "reader patch");
+    eq((await ok("PATCH", api(`/pulls/${pr.number}`), { auth: bearer(alice), body: { title: "Add b.txt" } })).title, "Add b.txt", "author patch");
+    // Pushing the branch moves the PR: a new revision.
+    writeFileSync(join(work, "b.txt"), "bee\nbuzz\n");
+    await git(work, "commit", "-qam", "buzz");
+    const h2 = await git(work, "rev-parse", "HEAD");
+    await git(work, "push", "-q", remote(R, alice), "feature");
+    const moved = await ok("GET", api(`/pulls/${pr.number}`), { auth: bearer(rita) });
+    eq([moved.head.sha, moved.revision], [h2, 2], "follows branch");
+    pr = moved;
+    const ls = await git(work, "ls-remote", remote(R, rita));
+    expect(ls.includes(`${h2}\trefs/pull/${pr.number}/head`), "refs/pull follows");
+  });
+
+  await check("collab: reviews, line comments and replies, dismissal, re-review on push", async () => {
+    const n = pr.number;
+    const self = await call("POST", api(`/pulls/${n}/reviews`), { auth: bearer(alice), body: { event: "APPROVE" } });
+    eq(self.status, 422, "author approves own");
+    eq((await call("POST", api(`/pulls/${n}/reviews`), { auth: bearer(rita), body: { event: "APPROVE" } })).status, 403, "reader approves");
+    // A reader may comment, in a review and on a line.
+    const rc = await ok("POST", api(`/pulls/${n}/reviews`), {
+      auth: bearer(rita),
+      body: { event: "COMMENT", body: "a few notes", comments: [{ path: "b.txt", line: 2, side: "RIGHT", body: "why buzz?" }] },
+    });
+    eq([rc.state, rc.user.login, rc.commit_id], ["COMMENTED", rita.name, pr.head.sha], "comment review");
+    const lc = await ok("GET", api(`/pulls/${n}/comments`), { auth: bearer(rita) });
+    eq([lc.length, lc[0].path, lc[0].line, lc[0].side, lc[0].pull_request_review_id, lc[0].commit_id], [1, "b.txt", 2, "RIGHT", rc.id, pr.head.sha], "line comment");
+    const multi = await ok("POST", api(`/pulls/${n}/comments`), {
+      auth: bearer(walt),
+      body: { body: "these two", path: "b.txt", start_line: 1, line: 2, side: "RIGHT", commit_id: pr.head.sha },
+    });
+    eq([multi.start_line, multi.line, multi.subject_type], [1, 2, "line"], "multi-line");
+    const rep = await ok("POST", api(`/pulls/${n}/comments/${lc[0].id}/replies`), { auth: bearer(alice), body: { body: "for the bees" } });
+    eq([rep.in_reply_to_id, rep.path, rep.line], [lc[0].id, "b.txt", 2], "reply");
+    const rep2 = await ok("POST", api(`/pulls/${n}/comments`), { auth: bearer(walt), body: { body: "ok", in_reply_to: rep.id } });
+    eq(rep2.in_reply_to_id, lc[0].id, "reply to a reply joins the thread");
+    eq((await call("POST", api(`/pulls/${n}/comments`), { auth: bearer(walt), body: { body: "x", path: "b.txt", line: 1, commit_id: "f".repeat(40) } })).status, 422, "unknown commit");
+    const ch = await ok("POST", api(`/pulls/${n}/reviews`), { auth: bearer(walt), body: { event: "REQUEST_CHANGES", body: "rename" } });
+    eq(ch.state, "CHANGES_REQUESTED", "changes requested");
+    eq((await ok("GET", api(`/pulls/${n}`), { auth: bearer(rita) })).waiting_on, { kind: "author", logins: [alice.name] }, "waiting on author");
+    const dis = await ok("PUT", api(`/pulls/${n}/reviews/${ch.id}/dismissals`), { auth: bearer(walt), body: { message: "fine" } });
+    eq(dis.state, "DISMISSED", "dismissed");
+    const ap = await ok("POST", api(`/pulls/${n}/reviews`), { auth: bearer(walt), body: { event: "APPROVE", commit_id: pr.head.sha } });
+    eq(ap.state, "APPROVED", "approved");
+    let got = await ok("GET", api(`/pulls/${n}`), { auth: bearer(rita) });
+    eq([got.review_state, got.waiting_on.kind], ["approved", "merger"], "approved PR");
+    // Re-review on push: the approval goes stale.
+    writeFileSync(join(work, "b.txt"), "bee\nbuzz\nhum\n");
+    await git(work, "commit", "-qam", "hum");
+    await git(work, "push", "-q", remote(R, alice), "feature");
+    got = await ok("GET", api(`/pulls/${n}`), { auth: bearer(rita) });
+    pr = got;
+    eq([got.review_state, got.revision, got.waiting_on.kind], ["open", 3, "reviewers"], "after push");
+    const rs = await ok("GET", api(`/pulls/${n}/reviews`), { auth: bearer(rita) });
+    eq(rs.map((r) => r.state), ["COMMENTED", "DISMISSED", "DISMISSED"], "stale approval dismissed");
+    // Requested reviewers.
+    const rr = await call("POST", api(`/pulls/${n}/requested_reviewers`), { auth: bearer(alice), body: { reviewers: [walt.name] } });
+    eq([rr.status, rr.json.requested_reviewers.map((u) => u.login)], [201, [walt.name]], "request review");
+    eq((await ok("GET", api(`/pulls/${n}`), { auth: bearer(rita) })).waiting_on, { kind: "reviewers", logins: [walt.name] }, "waiting on reviewer");
+    const f = await ok("GET", `/api/repos/${R}/events?types=pull_request,pull_request_review,pull_request_review_comment&limit=1000`, { auth: bearer(rita) });
+    for (const [t, a] of [["pull_request", "opened"], ["pull_request", "synchronize"], ["pull_request", "edited"], ["pull_request", "review_requested"], ["pull_request_review", "submitted"], ["pull_request_review", "dismissed"], ["pull_request_review_comment", "created"]])
+      expect(f.events.some((e) => e.type === t && e.action === a && e.number === n), `missing ${t}.${a}`);
+    const req = f.events.find((e) => e.action === "review_requested");
+    expect(req.notify.participants.some((p) => p.login === walt.name && p.reason === "review_requested"), "review_requested notify");
+  });
+
+  await check("collab: merge with merge_method; protected base keeps the review rule", async () => {
+    const n = pr.number;
+    // main is protected: needs walt's approval of this head, and walt merges.
+    const early = await call("PUT", api(`/pulls/${n}/merge`), { auth: bearer(walt), body: { merge_method: "merge" } });
+    eq(early.status, 405, `unapproved ${early.text}`);
+    await ok("POST", api(`/pulls/${n}/reviews`), { auth: bearer(walt), body: { event: "APPROVE" } });
+    eq((await call("PUT", api(`/pulls/${n}/merge`), { auth: bearer(alice), body: {} })).status, 405, "author merges protected");
+    eq((await call("PUT", api(`/pulls/${n}/merge`), { auth: bearer(rita), body: {} })).status, 403, "reader merges");
+    eq((await call("PUT", api(`/pulls/${n}/merge`), { auth: bearer(walt), body: { sha: "0".repeat(40) } })).status, 409, "sha mismatch");
+    const m = await call("PUT", api(`/pulls/${n}/merge`), { auth: bearer(walt), body: { merge_method: "merge", sha: pr.head.sha } });
+    eq([m.status, m.json.merged], [200, true], `merge ${m.text}`);
+    const got = await ok("GET", api(`/pulls/${n}`), { auth: bearer(rita) });
+    eq([got.state, got.merged, got.merged_by.login, got.merge_commit_sha, got.waiting_on.kind], ["closed", true, walt.name, m.json.sha, "nobody"], "merged");
+    eq((await call("GET", api(`/pulls/${n}/merge`), { auth: bearer(rita) })).status, 204, "is merged");
+    const log = await ok("GET", `/acceptance/repos/${R}/log`);
+    expect(log.some((e) => e.agent === walt.name && e.ref === "refs/heads/main" && e.new === m.json.sha), "log attributes the merge");
+    const f = await ok("GET", `/api/repos/${R}/events?types=pull_request,review.merged&limit=1000`, { auth: bearer(rita) });
+    expect(f.events.some((e) => e.type === "pull_request" && e.action === "closed" && e.merged && e.agent === walt.name), "pull_request.closed merged");
+    expect(f.events.some((e) => e.type === "review.merged" && e.review === n), "review.merged too");
+    eq((await call("PUT", api(`/pulls/${n}/merge`), { auth: bearer(walt), body: {} })).status, 405, "merge twice");
+    // Close and reopen a PR through the issues API.
+    await git(work, "fetch", "-q", remote(R, alice), "main");
+    await git(work, "checkout", "-q", "-B", "other", m.json.sha);
+    writeFileSync(join(work, "c.txt"), "see\n");
+    await git(work, "add", ".");
+    await git(work, "commit", "-qm", "add c");
+    await git(work, "push", "-q", remote(R, alice), "other");
+    const o = await ok("POST", api("/pulls"), { auth: bearer(alice), body: { title: "Add c", head: "other", base: "main" } });
+    eq((await ok("PATCH", api(`/issues/${o.number}`), { auth: bearer(alice), body: { state: "closed" } })).state, "closed", "close via issue");
+    const closed = await ok("GET", api(`/reviews/${o.number}`), { auth: bearer(rita) });
+    eq(closed.state, "closed", "review state closed");
+    eq((await ok("PATCH", api(`/pulls/${o.number}`), { auth: bearer(alice), body: { state: "open" } })).state, "open", "reopen");
+    // Subrequest budget on the expensive ones.
+    for (const [mth, path] of [["GET", api(`/pulls/${o.number}`)], ["GET", api(`/pulls/${o.number}/files`)], ["GET", api("/pulls?state=all&per_page=100")]]) {
+      const r = await call(mth, path, { auth: bearer(walt) });
+      const k = Number(r.headers.get("x-githost-subrequests"));
+      expect(r.status === 200 && k > 0 && k <= 16, `${mth} ${path}: ${r.status}, ${k} subrequests`);
+    }
+  });
+
   return { R, alice, walt, rita, olga, work, api, n1 };
 }
