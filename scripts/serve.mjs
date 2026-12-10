@@ -1,5 +1,6 @@
 // `pnpm acceptance:serve`: build, start the engine and the CI runner on loopback, start the gateway with
-// `wrangler dev` on 127.0.0.1:$PORT, and print a line containing "ready" once it accepts requests.
+// `wrangler dev` on an internal port behind the front on 127.0.0.1:$PORT (scripts/front.mjs, standing
+// in for Cloudflare's edge), and print a line containing "ready" once it accepts requests.
 //
 // Environment: PORT (default 8787), ACCEPTANCE_TOKEN (admin bearer token),
 // GITHOST_STATE_DIR (default: a fresh temporary directory per run), GITHOST_DEV_CLOCK=1 (demo
@@ -13,6 +14,7 @@ import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { all, buildNative, buildWasm, buildWeb, lock, stopBuilds } from "./build.mjs";
+import { startFront } from "./front.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const port = Number(process.env.PORT || 8787);
@@ -72,22 +74,22 @@ function forward(stream, prefix) {
   createInterface({ input: stream }).on("line", (l) => process.stderr.write(`${prefix} ${l.replace(/ready/gi, "up")}\n`));
 }
 
-// Refuse to start if the port is taken: otherwise whatever holds it would answer our
-// readiness probe and we would print "ready" for a host that isn't ours.
-await new Promise((resolve) => {
-  const probe = createServer();
-  probe.once("error", (e) => {
-    console.error(`error: 127.0.0.1:${port} is not available (${e.code ?? e.message})`);
-    process.exit(1);
-  });
-  probe.listen(port, "127.0.0.1", () => probe.close(resolve));
+// The front takes $PORT first, and serve refuses to start if it can't: otherwise whatever holds
+// the port would answer our readiness probe and we would print "ready" for a host that isn't
+// ours. Until the gateway is up, the front answers 502.
+let gatewayPort = 0;
+// STRICT=1: production's request-body cap, at the front as at Cloudflare's edge.
+const maxBody = process.env.STRICT === "1" ? 100_000_000 : undefined;
+await startFront({ port, upstream: () => gatewayPort, spoolDir: state, log, maxBody }).catch((e) => {
+  console.error(`error: 127.0.0.1:${port} is not available (${e.code ?? e.message})`);
+  process.exit(1);
 });
 const runId = randomBytes(16).toString("hex");
 
 // The engine's and runner's ports are chosen here, before anything is built, so the gateway can
 // start (it needs their URLs) while they are still building. A port is free when we pick it; if
 // something takes it before the engine binds, the engine exits and so does serve.
-// Both are held open until both are picked, so they differ.
+// They are held open until all are picked, so they differ. The gateway's (wrangler's) port too.
 const freePorts = async (n) => {
   const servers = await Promise.all(
     Array.from({ length: n }, () => new Promise((resolve, reject) => {
@@ -105,7 +107,8 @@ const freePorts = async (n) => {
 // then none is started here. Ours starts only after "ready", and nothing else waits for it: the
 // gateway treats a runner it can't reach as unavailable. Its failing doesn't stop serve.
 const ownRunner = !process.env.RUNNER_URL;
-const [enginePort, runnerPort] = await freePorts(2);
+const [enginePort, runnerPort, wranglerPort] = await freePorts(3);
+gatewayPort = wranglerPort;
 const engineAddr = `127.0.0.1:${enginePort}`;
 const runnerAddr = ownRunner ? `127.0.0.1:${runnerPort}` : "";
 const runnerUrl = ownRunner ? `http://${runnerAddr}` : process.env.RUNNER_URL;
@@ -117,7 +120,8 @@ const runnerUrl = ownRunner ? `http://${runnerAddr}` : process.env.RUNNER_URL;
 function startNative(name, bin, addr, data, { critical }) {
   const c = spawn(
     bin,
-    ["--listen", addr, "--data", join(state, data), "--gateway", `http://127.0.0.1:${port}`],
+    // The gateway's /internal door, directly: the engine's bodies come in whole already.
+    ["--listen", addr, "--data", join(state, data), "--gateway", `http://127.0.0.1:${gatewayPort}`],
     { env: { ...process.env, GITHOST_INTERNAL_SECRET: secret }, stdio: ["ignore", "pipe", "pipe"], detached: true },
   );
   children.push(c);
@@ -181,7 +185,7 @@ const wrangler = spawn(
     "-c", "wrangler.jsonc",
     "-c", join(root, "apps/web/dist/server/wrangler.json"),
     "--ip", "127.0.0.1",
-    "--port", String(port),
+    "--port", String(gatewayPort),
     // The devtools inspector otherwise defaults to 9229, which wrangler checks is free and binds
     // later: any other wrangler on the machine racing for it fails this start. 0: workerd picks.
     "--inspector-port", "0",
