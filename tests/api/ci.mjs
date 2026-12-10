@@ -267,10 +267,11 @@ export async function ciChecks(t) {
     eq((await fetch(`${BASE}/internal/ci/git/acceptance/${R}/info/refs?service=git-upload-pack`)).status, 403, "no secret");
   });
 
+  let reg3;
   await check("ci: lists page with Link headers; events recorded; no secret value in any response", async () => {
     await api("POST", "/actions/workflows/ci.yml/dispatches", alice, { ref: "main" }, 204);
     const d = runner.dispatches.at(-1);
-    await internal("POST", "/internal/ci/runs", {
+    reg3 = await internal("POST", "/internal/ci/runs", {
       dispatchId: d.dispatchId, repo: d.repo, workflowPath: ".github/workflows/ci.yml", workflowName: "CI", sha: c1, ref: d.ref,
       event: d.event, actor: d.actor, jobs: [{ key: "build", name: "build" }],
     }, { status: 201 });
@@ -286,6 +287,87 @@ export async function ciChecks(t) {
     for (const k of ["workflow_run.requested", "workflow_run.completed", "workflow_job.queued", "workflow_job.completed", "check_run.created", "check_suite.completed", "status.null"])
       expect(types.has(k), `event ${k}`);
     for (const text of seen) expect(!text.includes(SECRET_VALUE) && !text.includes(SEALED_VALUE), "a response carried a secret value");
+  });
+
+  await check("ci: artifacts: multipart upload through the runner's door, list, zip, overwrite, delete; job summaries", async () => {
+    const job = reg3.jobIds.build;
+    const A = `/internal/ci/artifacts/acceptance/${R}`;
+    const MiB = 1 << 20;
+    const bytes = Buffer.alloc(5 * MiB + 1000);
+    for (let i = 0; i < bytes.length; i++) bytes[i] = (i * 7919) & 0xff;
+    const create = (body, status) => internal("POST", `${A}/${job}`, body, { status });
+    const upload = async (id, uploadId, parts) => {
+      const out = [];
+      for (const [i, p] of parts.entries()) {
+        const res = await fetch(`${BASE}${A}/${job}/${id}/parts/${i + 1}`, { method: "PUT", headers: { "x-githost-secret": runner.secret, "x-githost-upload-id": uploadId }, body: p });
+        expect(res.status === 200, `part ${i + 1}: ${res.status}`);
+        expect(Number(res.headers.get("x-githost-subrequests")) <= 4, "part subrequests");
+        out.push(await res.json());
+      }
+      return out;
+    };
+    await create({ name: "a/b", size: 10 }, 400);
+    await create({ name: "bin", size: 0 }, 400);
+    await internal("POST", `/internal/ci/artifacts/acceptance/${R}/999999`, { name: "bin", size: 10 }, { status: 404 });
+    const c = await create({ name: "bin", size: bytes.length, digest: `sha256:${"0".repeat(64)}`, retentionDays: 3 }, 201);
+    eq(c.partSize, 64 * MiB, "part size");
+    expect(c.url.endsWith(`/acceptance/${R}/actions/runs/${reg3.runId}/artifacts/${c.artifactId}`), `artifact url ${c.url}`);
+    const parts = await upload(c.artifactId, c.uploadId, [bytes.subarray(0, 5 * MiB), bytes.subarray(5 * MiB)]);
+    eq(parts.map((p) => p.partNumber), [1, 2], "parts");
+    eq(await internal("POST", `${A}/${job}/${c.artifactId}/complete`, { uploadId: c.uploadId, parts }, { status: 200 }), { id: c.artifactId, size: bytes.length }, "complete");
+    await create({ name: "bin", size: 10 }, 409);
+    // A declared size the upload doesn't match fails, and leaves nothing behind.
+    const short = await create({ name: "short", size: 10 }, 201);
+    const sp = await upload(short.artifactId, short.uploadId, [Buffer.from("12345")]);
+    await internal("POST", `${A}/${job}/${short.artifactId}/complete`, { uploadId: short.uploadId, parts: sp }, { status: 400 });
+    // An abandoned upload.
+    const gone = await create({ name: "gone", size: 10 }, 201);
+    await internal("POST", `${A}/${job}/${gone.artifactId}/abort`, { uploadId: gone.uploadId }, { status: 200 });
+    eq((await internal("GET", `${A}/runs/${reg3.runId}`, undefined, { status: 200 })).artifacts, [{ id: c.artifactId, name: "bin", size: bytes.length, digest: `sha256:${"0".repeat(64)}` }], "runner's list");
+    const z = await fetch(`${BASE}${A}/zip/${c.artifactId}`, { headers: { "x-githost-secret": runner.secret } });
+    expect(z.status === 200 && Buffer.from(await z.arrayBuffer()).equals(bytes), "runner's download");
+
+    // The API.
+    const l = (await api("GET", `/actions/runs/${reg3.runId}/artifacts`, rita, undefined, 200)).json;
+    eq(l.total_count, 1, "one artifact listed");
+    const a = l.artifacts[0];
+    eq([a.id, a.name, a.size_in_bytes, a.expired, a.digest, a.workflow_run.id, a.workflow_run.head_sha, a.workflow_run.head_branch], [c.artifactId, "bin", bytes.length, false, `sha256:${"0".repeat(64)}`, reg3.runId, c1, "main"], "artifact");
+    expect(a.archive_download_url === `${a.url}/zip` && Date.parse(a.expires_at) - Date.parse(a.created_at) === 3 * 86_400_000, `urls and retention ${JSON.stringify(a)}`);
+    eq((await api("GET", `/actions/artifacts/${c.artifactId}`, rita, undefined, 200)).json, a, "one artifact");
+    eq((await api("GET", `/actions/artifacts?name=bin`, rita, undefined, 200)).json.total_count, 1, "repo list by name");
+    eq((await api("GET", `/actions/artifacts?name=nope`, rita, undefined, 200)).json.total_count, 0, "no such name");
+    await api("GET", `/actions/artifacts/${short.artifactId}`, rita, undefined, 404);
+    await api("GET", `/actions/artifacts/${c.artifactId}`, olga, undefined, 404);
+    const dl = await fetch(`${BASE}${V3}/actions/artifacts/${c.artifactId}/zip`, { headers: { authorization: bearer(rita) } });
+    expect(dl.status === 200 && dl.headers.get("content-type") === "application/zip" && /filename="bin.zip"/.test(dl.headers.get("content-disposition") ?? ""), `zip ${dl.status}`);
+    expect(Number(dl.headers.get("x-githost-subrequests")) <= BUDGET_API, "zip subrequests");
+    expect(Buffer.from(await dl.arrayBuffer()).equals(bytes), "zip bytes");
+    await api("GET", `/actions/artifacts/${c.artifactId}/tar`, rita, undefined, 404);
+
+    // overwrite: the new one replaces the old.
+    const o = await create({ name: "bin", size: 5, overwrite: true }, 201);
+    const op = await upload(o.artifactId, o.uploadId, [Buffer.from("fresh")]);
+    await internal("POST", `${A}/${job}/${o.artifactId}/complete`, { uploadId: o.uploadId, parts: op }, { status: 200 });
+    eq((await api("GET", `/actions/runs/${reg3.runId}/artifacts`, rita, undefined, 200)).json.artifacts.map((x) => [x.id, x.size_in_bytes]), [[o.artifactId, 5]], "replaced");
+    await api("GET", `/actions/artifacts/${c.artifactId}`, rita, undefined, 404);
+    await api("DELETE", `/actions/artifacts/${o.artifactId}`, rita, undefined, 403);
+    await api("DELETE", `/actions/artifacts/${o.artifactId}`, alice, undefined, 204);
+    await api("DELETE", `/actions/artifacts/${o.artifactId}`, alice, undefined, 404);
+    eq((await api("GET", `/actions/runs/${reg3.runId}/artifacts`, rita, undefined, 200)).json.total_count, 0, "deleted");
+
+    // Job summaries.
+    const S = `/internal/ci/summaries/acceptance/${R}/${job}`;
+    eq((await api("GET", `/actions/jobs/${job}`, rita, undefined, 200)).json.summary_url, null, "no summary yet");
+    await api("GET", `/actions/jobs/${job}/summary`, rita, undefined, 404);
+    await internal("PUT", S, undefined, { raw: "x".repeat((1 << 20) + 1), status: 413 });
+    await internal("PUT", S, undefined, { raw: "## Done\n- ok\n", status: 201 });
+    const j = (await api("GET", `/actions/jobs/${job}`, rita, undefined, 200)).json;
+    expect(j.summary_url === `${j.url}/summary`, `summary_url ${j.summary_url}`);
+    const s = await api("GET", `/actions/jobs/${job}/summary`, rita, undefined, 200);
+    eq([s.text, s.headers.get("content-type")], ["## Done\n- ok\n", "text/markdown; charset=utf-8"], "summary");
+    // A previous attempt's job may not write.
+    await internal("PUT", `/internal/ci/summaries/acceptance/${R}/${reg.jobIds.build}`, undefined, { raw: "late", status: 409 });
+    await internal("POST", `${A}/${reg.jobIds.build}`, { name: "late", size: 4 }, { status: 409 });
   });
 
   // End to end with the real runner (crates/runner), when it is built: the fake runner forwards
@@ -325,10 +407,23 @@ export async function ciChecks(t) {
           "    steps:",
           "      - run: echo \"hello from e2e\"",
           "      - run: echo \"token=${{ secrets.E2E_TOKEN }}\"",
+          "      - run: |",
+          "          mkdir -p out/sub && echo built > out/a.txt && echo deep > out/sub/b.txt",
+          "          echo \"## E2E summary\" >> \"$GITHUB_STEP_SUMMARY\"",
+          "          echo \"token ${{ secrets.E2E_TOKEN }}\" >> \"$GITHUB_STEP_SUMMARY\"",
+          "      - uses: actions/upload-artifact@v4",
+          "        with:",
+          "          name: out",
+          "          path: out/",
           "  after:",
           "    needs: hello",
           "    runs-on: ubuntu-latest",
           "    steps:",
+          "      - uses: actions/download-artifact@v4",
+          "        with:",
+          "          name: out",
+          "          path: got",
+          "      - run: test \"$(cat got/a.txt)\" = built && test \"$(cat got/sub/b.txt)\" = deep && echo downloaded-ok",
           "      - run: exit 3",
           "",
         ].join("\n"),
@@ -352,7 +447,22 @@ export async function ciChecks(t) {
       const jobs = (await ok("GET", `${A}/actions/runs/${run.id}/jobs`, { auth: bearer(rita) })).jobs;
       eq(jobs.map((j) => [j.name, j.conclusion]).sort(), [["after", "failure"], ["hello", "success"]], "jobs");
       const hello = jobs.find((j) => j.name === "hello");
-      expect(hello.steps.length === 2 && hello.steps.every((s) => s.conclusion === "success"), `steps ${JSON.stringify(hello.steps)}`);
+      expect(hello.steps.length === 4 && hello.steps.every((s) => s.conclusion === "success"), `steps ${JSON.stringify(hello.steps)}`);
+      const after = jobs.find((j) => j.name === "after");
+      eq(after.steps.map((s) => s.conclusion), ["success", "success", "failure"], "after: downloaded across needs, then failed");
+      const afterLog = await call("GET", `${A}/actions/jobs/${after.id}/logs`, { auth: bearer(rita) });
+      expect(afterLog.text.includes("downloaded-ok"), `after log: ${afterLog.text.slice(0, 1500)}`);
+      const arts = (await ok("GET", `${A}/actions/runs/${run.id}/artifacts`, { auth: bearer(rita) })).artifacts;
+      eq(arts.map((a) => [a.name, a.expired]), [["out", false]], "artifacts");
+      expect(/^sha256:[0-9a-f]{64}$/.test(arts[0].digest), `digest ${arts[0].digest}`);
+      const zres = await fetch(`${BASE}${A}/actions/artifacts/${arts[0].id}/zip`, { headers: { authorization: bearer(rita) } });
+      const zf = join(tmp, "e2e-artifact.zip");
+      writeFileSync(zf, Buffer.from(await zres.arrayBuffer()));
+      eq((await sh("unzip", ["-Z1", zf])).stdout.trim().split("\n").sort(), ["a.txt", "sub/b.txt"], "artifact entries");
+      eq((await sh("unzip", ["-p", zf, "sub/b.txt"])).stdout, "deep\n", "artifact entry");
+      expect(hello.summary_url, "hello has a summary");
+      const sum = await call("GET", `${A}/actions/jobs/${hello.id}/summary`, { auth: bearer(rita) });
+      eq(sum.text, "## E2E summary\ntoken ***\n", "summary, masked");
       const log = await call("GET", `${A}/actions/jobs/${hello.id}/logs`, { auth: bearer(rita) });
       expect(log.status === 200 && log.text.includes("hello from e2e"), `log: ${log.status} ${log.text.slice(0, 500)}`);
       expect(!log.text.includes(TOKEN_VALUE) && log.text.includes("token=***"), `secret masked: ${log.text.slice(0, 800)}`);
