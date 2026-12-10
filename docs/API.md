@@ -812,6 +812,43 @@ GitHub's [authenticated user](https://docs.github.com/rest/users/users#get-the-a
 `$ACCEPTANCE_TOKEN` administrator is `admin` with `site_admin: true`. 401 without a valid
 credential. Ids are provisional (derived from the login) until accounts get registry ids.
 
+### Users and organizations
+
+Anyone may call these; a credential, when given, must be valid (401 `Bad credentials`
+otherwise), and decides what the lists hold. Subrequests are the handler's own; a credential
+adds one (the caller's Account DO), and the built-in `acceptance` org one more on first use.
+
+| Endpoint | Who | Answer |
+|---|---|---|
+| `GET /api/v3/users/:login` | anyone | GitHub's [user](https://docs.github.com/rest/users/users#get-a-user) (`type` `User` or `Bot`, plus our `agent_owner` for a Bot), or for an organization GitHub's [organization](https://docs.github.com/rest/orgs/orgs#get-an-organization). 404 for an unknown login. 1 subrequest. |
+| `GET /api/v3/orgs/:org` | anyone | GitHub's organization. Members also get `default_repository_permission` (the base role: `none`, `read`, `write`, `admin`) and our `viewer_role` (`owner` or `member`). 404 if `:org` isn't an organization. 2 subrequests. |
+| `GET /api/v3/orgs/:org/members?role=all\|admin\|member` | members see every member; others see the public members, and no membership is public here, so they get `[]` | simple users (`type` `User` or `Bot`), by login. `role=admin` means the org's owners. The first 1000. 3 subrequests. |
+| `GET /api/v3/orgs/:org/teams` | members (others 404; anonymous 401) | GitHub's teams: `{id, slug, name, members_count, ...}`, by slug. At most 500 teams. 3 subrequests. |
+| `GET /api/v3/orgs/:org/repos` | anyone | the org's repositories the caller reads (below). 3 subrequests. |
+| `GET /api/v3/users/:login/repos` | anyone | that account's repositories the caller reads (an org's, for an org login). 2 subrequests (3 for an org). |
+| `GET /api/v3/user/repos` | signed in | every repository the caller reads directly. 1 subrequest. |
+
+**Repository lists** are GitHub's repository objects, by full name, with the caller's
+`permissions` and our `role_name`. Pages: `per_page` ≤ 100. The `Link` header's `next` carries an
+`after` cursor (the last repository of the page), so every page costs one index read; follow
+`next` (`octokit.paginate`, `gh api --paginate`). `page` alone reaches the first 1000.
+
+What a list holds comes from the cross-repository index (the Index DO, one call):
+- **All of an account's repositories:**
+  - for the account itself;
+  - for an org's owners (`admin`);
+  - for org members when the org has a base role (at least that role).
+- **Otherwise:** the repositories granted to the caller directly, and the public ones
+  (`pull` only). Anonymous callers get the public ones.
+- **`GET /user/repos`:** only direct grants.
+
+The index is fed through a queue, so a repository created a moment ago can take a moment to
+appear. Known gaps until the index carries them:
+- Repositories reached only through a team grant are left out.
+- Ids in lists are provisional (derived from the full name). `GET /repos/:owner/:repo` has the
+  real one.
+- `/user/repos` reads `visibility: private`.
+
 ### Repositories
 
 #### `GET /api/v3/repos/:owner/:repo`
