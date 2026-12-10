@@ -4,7 +4,7 @@
 
 use crate::artifact;
 use crate::exec::{self, Limits, Sandbox};
-use crate::gateway::{ArtifactCreate, ArtifactCreated, ArtifactInfo, Gateway, JobStatus, StepStatus, UploadedPart};
+use crate::gateway::{Annotation, ArtifactCreate, ArtifactCreated, ArtifactInfo, Gateway, JobStatus, StepStatus, UploadedPart};
 use crate::git::Store;
 use crate::log::{self, JobLog, Masker};
 use crate::workflow::expr::{self, Scope, Status};
@@ -126,7 +126,19 @@ struct Runner<'a> {
     failed: bool,
     /// actions/cache steps whose entry is saved after the job, if it succeeds (in step order).
     post_saves: Vec<PostSave>,
+    /// Annotations not yet reported (sent with the next status), those made in all, and those
+    /// past MAX_ANNOTATIONS not yet reported as dropped.
+    annotations: Vec<Annotation>,
+    annotations_made: usize,
+    annotations_dropped: u32,
 }
+
+/// Annotations a job sends at most (the gateway stores up to its own cap and counts the rest).
+const MAX_ANNOTATIONS: usize = 1000;
+/// Pending annotations that make the runner report at once (the gateway's per-request batch).
+const ANNOTATION_BATCH: usize = 50;
+/// Longest annotation message sent (GitHub's limit is 64 KB).
+const ANNOTATION_MESSAGE_MAX: usize = 4096;
 
 /// Uploads one part (number, bytes) of a multipart upload.
 type PutPart<'a> = dyn Fn(u32, &[u8]) -> Result<UploadedPart, String> + 'a;
@@ -189,6 +201,9 @@ pub fn run(env: &RunEnv, plan: &Plan, job_id: u64, needs: Value, cancel: Arc<Ato
         steps_ctx: Map::new(),
         failed: false,
         post_saves: Vec::new(),
+        annotations: Vec::new(),
+        annotations_made: 0,
+        annotations_dropped: 0,
     };
     let out = r.run(needs);
     r.cleanup();
@@ -273,6 +288,8 @@ impl Runner<'_> {
             started_at: Some(self.started_at.clone()),
             completed_at: (status == "completed").then(now),
             steps: self.steps.clone(),
+            annotations: std::mem::take(&mut self.annotations),
+            annotations_dropped: std::mem::take(&mut self.annotations_dropped),
         };
         match self.env.gw.job_status(&self.env.repo, self.job_id, &s) {
             Ok(r) => {
@@ -285,7 +302,13 @@ impl Runner<'_> {
                     self.token = Some(t);
                 }
             }
-            Err(e) => eprintln!("runner: job {}: {e}", self.job_id),
+            Err(e) => {
+                eprintln!("runner: job {}: {e}", self.job_id);
+                // Not delivered: they go with the next report.
+                let JobStatus { annotations, annotations_dropped, .. } = s;
+                self.annotations.splice(0..0, annotations);
+                self.annotations_dropped += annotations_dropped;
+            }
         }
         self.last_report = Instant::now();
     }
@@ -941,6 +964,9 @@ impl Runner<'_> {
             "group" => self.line(&format!("##[group]{}", unescape_data(data))),
             "endgroup" => self.line("##[endgroup]"),
             "error" | "warning" | "notice" | "debug" => {
+                if cmd != "debug" {
+                    self.annotate(cmd, &prop, data);
+                }
                 let mut loc = String::new();
                 if let Some(f) = prop("file") {
                     loc = format!("{f}");
@@ -957,6 +983,52 @@ impl Runner<'_> {
             "set-env" | "add-path" => self.line(&format!("##[error]The `{cmd}` command is disabled. Use $GITHUB_ENV or $GITHUB_PATH files instead.")),
             "save-state" | "echo" => {}
             _ => self.line(&text),
+        }
+    }
+
+    /// An `::error`/`::warning`/`::notice` as an annotation on the job's check run: masked like the
+    /// log, its file relative to the workspace (GitHub's `.github` when it names none), reported
+    /// with the next status, at once when a batch is full.
+    fn annotate(&mut self, cmd: &str, prop: &dyn Fn(&str) -> Option<String>, data: &str) {
+        self.annotations_made += 1;
+        if self.annotations_made > MAX_ANNOTATIONS {
+            self.annotations_dropped += 1;
+            return;
+        }
+        let num = |k: &str| prop(k).and_then(|v| v.trim().parse::<u32>().ok()).filter(|&n| n > 0);
+        let mask = |s: &str| self.log.masker.mask_str(s);
+        let ws = self.workspace.to_string_lossy().into_owned();
+        let path = match prop("file").map(|f| f.trim().replace('\\', "/")) {
+            Some(f) if !f.is_empty() => {
+                let rel = f.strip_prefix(&format!("{ws}/")).unwrap_or(&f).trim_start_matches("./").to_string();
+                mask(&rel)
+            }
+            _ => ".github".into(),
+        };
+        let start = num("line").unwrap_or(1);
+        let end = num("endLine").filter(|&e| e >= start).unwrap_or(start);
+        let one_line = start == end;
+        let col = num("col").filter(|_| one_line);
+        let end_col = num("endColumn").filter(|_| one_line);
+        let mut message = mask(&unescape_data(data));
+        if message.len() > ANNOTATION_MESSAGE_MAX {
+            let mut cut = ANNOTATION_MESSAGE_MAX;
+            while !message.is_char_boundary(cut) {
+                cut -= 1;
+            }
+            message.truncate(cut);
+        }
+        if message.is_empty() {
+            message = cmd.into();
+        }
+        let title = prop("title").map(|t| mask(&t)).filter(|t| !t.is_empty()).map(|t| t.chars().take(255).collect());
+        let level = match cmd {
+            "error" => "failure",
+            l => l,
+        };
+        self.annotations.push(Annotation { path, start_line: start, end_line: end, start_column: col, end_column: end_col, annotation_level: level.into(), title, message });
+        if self.annotations.len() >= ANNOTATION_BATCH {
+            self.report("in_progress", None);
         }
     }
 
