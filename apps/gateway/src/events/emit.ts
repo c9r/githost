@@ -1,0 +1,287 @@
+// Events and the outbox (program repository, projects/platform/MODEL.md §5).
+//
+// Every Repo DO state change appends a `RepoEvent` with `emit(sql, ev)` inside the transaction
+// that made the change. After the transaction, `Outbox.flush()` sends what is unsent to the
+// `events` queue with one `sendBatch` (at most 100 messages, under 256 KB), marks it sent, and
+// an alarm retries anything left. Delivery is at least once: every consumer is idempotent on `id`.
+
+/** GitHub's account type, plus `kind` (ours: agent, human or admin) for today's feed. */
+export interface EventActor {
+  id: number;
+  login: string;
+  type: "User" | "Bot";
+  kind?: string;
+}
+
+export interface NotifySpec {
+  subject: { type: "Issue" | "PullRequest" | "Commit" | "Release" | "CheckSuite" | "Discussion"; number?: number; title: string; url: string };
+  participants: {
+    login: string;
+    reason: "author" | "assign" | "comment" | "mention" | "review_requested" | "team_mention" | "state_change" | "ci_activity" | "manual";
+  }[];
+}
+
+export interface RepoRef {
+  id: number;
+  full_name: string;
+  visibility: "private" | "public";
+}
+
+/** The envelope every queue carries (MODEL.md §5). */
+export interface RepoEvent {
+  seq: number;
+  id: string;
+  repo: RepoRef;
+  type: string;
+  action: string | null;
+  actor: EventActor;
+  at: string;
+  payload: Record<string, unknown>;
+  notify?: NotifySpec;
+}
+
+/** What a Repo DO emits; the outbox fills in seq, id, repo and time. */
+export interface NewEvent {
+  type: string;
+  action?: string | null;
+  actor: EventActor;
+  payload: Record<string, unknown>;
+  notify?: NotifySpec;
+  at?: number;
+}
+
+/**
+ * The repository's own state for the cross-repository index: its summary and changed reviews,
+ * sent with the events (type `githost.state`; the router gives it to `index` only). `v` orders
+ * them per repository, so a late one never overwrites a newer one.
+ */
+export interface StateMessage {
+  type: "githost.state";
+  id: string;
+  repo: RepoRef;
+  v: number;
+  summary: unknown | null;
+  reviews: { id: number; kind: string; state: string; updated_at: number; data: unknown }[];
+}
+
+export type QueueBody = RepoEvent | StateMessage;
+
+/** Queue limits: a message is at most 128 KB, a sendBatch at most 100 messages and 256 KB. */
+export const MAX_MESSAGE = 120_000;
+export const MAX_BATCH_BYTES = 240_000;
+export const MAX_BATCH_MESSAGES = 100;
+
+const enc = new TextEncoder();
+export const byteSize = (v: unknown) => enc.encode(JSON.stringify(v)).length;
+
+export const actorOf = (login: string, kind: string, id = 0): EventActor => ({
+  id,
+  login,
+  type: kind === "agent" ? "Bot" : "User",
+  kind,
+});
+
+/** Create the event and meta tables (idempotent); call from the Repo DO's constructor. */
+export function ensureEventTables(sql: SqlStorage): void {
+  sql.exec(`
+    CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS repo_events (
+      seq INTEGER PRIMARY KEY AUTOINCREMENT,
+      type TEXT NOT NULL,
+      action TEXT,
+      actor TEXT NOT NULL,
+      at INTEGER NOT NULL,
+      payload TEXT NOT NULL,
+      notify TEXT,
+      sent INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX IF NOT EXISTS repo_events_unsent ON repo_events(sent, seq);
+  `);
+}
+
+const getMeta = (sql: SqlStorage, k: string) => sql.exec<{ v: string }>("SELECT v FROM meta WHERE k = ?", k).toArray()[0]?.v ?? null;
+const setMeta = (sql: SqlStorage, k: string, v: string) => sql.exec("INSERT OR REPLACE INTO meta VALUES (?, ?)", k, v);
+
+/** The repository this DO holds, as events name it. Set once it is known (creation, first write). */
+// The envelope's name is `owner/name` (meta `full_name`); meta `name` is the Repo DO's handle
+// (`<name>` for acceptance repositories), which older DOs have alone.
+export function setRepoIdentity(sql: SqlStorage, r: Partial<RepoRef> & { full_name: string }): void {
+  setMeta(sql, "full_name", r.full_name);
+  if (r.id !== undefined) setMeta(sql, "repo_id", String(r.id));
+  if (r.visibility) setMeta(sql, "visibility", r.visibility);
+}
+
+export function repoIdentity(sql: SqlStorage): RepoRef | null {
+  const named = getMeta(sql, "full_name") ?? getMeta(sql, "name");
+  if (!named) return null;
+  const full_name = named.includes("/") ? named : `acceptance/${named}`;
+  return {
+    id: Number(getMeta(sql, "repo_id") ?? 0),
+    full_name,
+    visibility: (getMeta(sql, "visibility") as RepoRef["visibility"]) ?? "private",
+  };
+}
+
+/** The name the index, `/api/*` and the UI use: `<name>` for acceptance repositories. */
+export const handleOf = (fullName: string): string => (fullName.toLowerCase().startsWith("acceptance/") ? fullName.slice("acceptance/".length) : fullName);
+
+/** Mark the index's view of this repository stale: the next flush sends a state message. */
+export function touchState(sql: SqlStorage): void {
+  setMeta(sql, "state_dirty", String(Number(getMeta(sql, "state_dirty") ?? 0) + 1));
+}
+
+/** Append an event. Call inside the transaction that made the change. Returns its seq. */
+export function emit(sql: SqlStorage, ev: NewEvent): number {
+  sql.exec(
+    "INSERT INTO repo_events (type, action, actor, at, payload, notify) VALUES (?, ?, ?, ?, ?, ?)",
+    ev.type,
+    ev.action ?? null,
+    JSON.stringify(ev.actor),
+    ev.at ?? Date.now(),
+    JSON.stringify(ev.payload),
+    ev.notify ? JSON.stringify(ev.notify) : null,
+  );
+  touchState(sql);
+  return sql.exec<{ s: number }>("SELECT last_insert_rowid() AS s").one().s;
+}
+
+type Row = { seq: number; type: string; action: string | null; actor: string; at: number; payload: string; notify: string | null };
+
+const eventId = (repo: RepoRef, seq: number) => `${repo.id || repo.full_name}:${seq}`;
+
+function envelope(repo: RepoRef, r: Row): RepoEvent {
+  const ev: RepoEvent = {
+    seq: r.seq,
+    id: eventId(repo, r.seq),
+    repo,
+    type: r.type,
+    action: r.action,
+    actor: JSON.parse(r.actor),
+    at: new Date(r.at).toISOString(),
+    payload: JSON.parse(r.payload),
+  };
+  if (r.notify) ev.notify = JSON.parse(r.notify);
+  return ev;
+}
+
+/** One stored event as the envelope, payload untruncated (consumers re-fetch truncated ones). */
+export function storedEvent(sql: SqlStorage, seq: number): RepoEvent | null {
+  const repo = repoIdentity(sql);
+  const r = sql.exec<Row>("SELECT seq, type, action, actor, at, payload, notify FROM repo_events WHERE seq = ?", seq).toArray()[0];
+  return repo && r ? envelope(repo, r) : null;
+}
+
+/** Fit an envelope in one queue message: past the cap the payload is `{truncated: true}`. */
+function fit(ev: RepoEvent): RepoEvent {
+  if (byteSize(ev) <= MAX_MESSAGE) return ev;
+  const small: RepoEvent = { ...ev, payload: { truncated: true } };
+  if (ev.notify && byteSize(small) > MAX_MESSAGE) delete small.notify;
+  return small;
+}
+
+export interface OutboxHost {
+  sql: SqlStorage;
+  queue: Queue | undefined;
+  storage: DurableObjectStorage;
+  /** The repository's summary and changed reviews for the index, or null for none. */
+  state(): { summary: unknown; reviews: StateMessage["reviews"]; clear: (sent: number[]) => boolean } | null;
+}
+
+/**
+ * The Repo DO's outbox. `flush()` is what a request awaits after its transaction: it coalesces
+ * concurrent callers, so a request's events are queued before it answers, with one sendBatch.
+ */
+export class Outbox {
+  private running: Promise<void> | null = null;
+  private again = false;
+
+  constructor(private readonly h: OutboxHost) {}
+
+  flush(): Promise<void> {
+    if (this.running) {
+      this.again = true;
+      return this.running;
+    }
+    this.running = (async () => {
+      try {
+        let rounds = 0;
+        do {
+          this.again = false;
+          const more = await this.once();
+          if (more) {
+            // Bounded per invocation: the rest goes out from the alarm.
+            await this.h.storage.setAlarm(Date.now());
+            break;
+          }
+        } while (this.again && ++rounds < 3);
+      } finally {
+        this.running = null;
+      }
+    })();
+    return this.running;
+  }
+
+  /** Send one batch. True if unsent events remain. */
+  private async once(): Promise<boolean> {
+    const { sql, queue } = this.h;
+    const repo = repoIdentity(sql);
+    if (!repo || !queue) return false;
+    const rows = sql
+      .exec<Row>("SELECT seq, type, action, actor, at, payload, notify FROM repo_events WHERE sent = 0 ORDER BY seq LIMIT ?", MAX_BATCH_MESSAGES - 1)
+      .toArray();
+    const dirtyMark = getMeta(sql, "state_dirty") ?? "0";
+    const dirty = dirtyMark !== "0";
+    if (!rows.length && !dirty) return false;
+    const bodies: QueueBody[] = [];
+    let bytes = 0;
+    let sentThrough = 0;
+    for (const r of rows) {
+      const ev = fit(envelope(repo, r));
+      const n = byteSize(ev);
+      if (bytes + n > MAX_BATCH_BYTES) break;
+      bodies.push(ev);
+      bytes += n;
+      sentThrough = r.seq;
+    }
+    const more = sentThrough !== (rows[rows.length - 1]?.seq ?? 0) || rows.length === MAX_BATCH_MESSAGES - 1;
+    let st: ReturnType<OutboxHost["state"]> = null;
+    const sentReviews: number[] = [];
+    if (dirty) {
+      st = this.h.state();
+      if (st) {
+        const v = Number(getMeta(sql, "state_v") ?? 0) + 1;
+        const msg: StateMessage = { type: "githost.state", id: `${eventId(repo, sentThrough)}:state:${v}`, repo, v, summary: st.summary, reviews: [] };
+        // Reviews go in as long as the message stays under the cap; the rest stay dirty.
+        let size = byteSize(msg);
+        const room = Math.min(MAX_MESSAGE, MAX_BATCH_BYTES - bytes);
+        for (const rv of st.reviews) {
+          const n = byteSize(rv) + 1;
+          if (size + n > room) break;
+          msg.reviews.push(rv);
+          sentReviews.push(rv.id);
+          size += n;
+        }
+        if (size <= room) {
+          bodies.push(msg);
+          setMeta(sql, "state_v", String(v));
+        } else st = null;
+      }
+    }
+    if (!bodies.length) return false;
+    try {
+      await queue.sendBatch(bodies.map((body) => ({ body, contentType: "json" as const })));
+    } catch (e) {
+      console.error(`outbox: sendBatch failed: ${(e as Error).message}`);
+      await this.h.storage.setAlarm(Date.now() + 2000);
+      return false;
+    }
+    if (sentThrough) sql.exec("UPDATE repo_events SET sent = 1 WHERE sent = 0 AND seq <= ?", sentThrough);
+    if (st) {
+      // Reviews changed since the snapshot stay dirty; so does the mark if anything emitted since.
+      const remaining = st.clear(sentReviews);
+      if (remaining) return true;
+      sql.exec("UPDATE meta SET v = '0' WHERE k = 'state_dirty' AND v = ?", dirtyMark);
+    }
+    return more;
+  }
+}

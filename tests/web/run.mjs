@@ -115,6 +115,18 @@ async function serve() {
 
 const runner = await startFakeRunner();
 const child = process.argv.includes("--serve") ? await serve() : null;
+// The cross-repository index (feeds, repo list, "Needs you") is fed by queues after a write
+// returns (MODEL.md §5): wait for it to catch up before reading pages built from it.
+async function until(f, okf, what = "index") {
+  const t = Date.now();
+  for (;;) {
+    const v = await f().catch(() => null);
+    if (v && okf(v)) return v;
+    if (Date.now() - t > 15_000) throw new Error(`${what}: not caught up after 15 s`);
+    await new Promise((r) => setTimeout(r, 25));
+  }
+}
+
 const stop = () => {
   runner.close();
   if (child) try { process.kill(-child.pid, "SIGTERM"); } catch {}
@@ -147,6 +159,8 @@ try {
   const r2 = reviews.find((r) => r.title !== "Describe the parser");
   expect(r1 && r2, `two reviews seeded, got ${JSON.stringify(reviews.map((r) => r.title))}`);
   const commits = await api("GET", "/api/repos/atlas/commits");
+  await until(() => api("GET", "/api/reviews?state=open&repo=atlas"), (p) => p.reviews.length === 2, "review index");
+  await until(() => api("GET", "/api/repos"), (rs) => rs.some((r) => r.name === "atlas" && r.defaultBranch === "refs/heads/main" && r.openReviews === 2), "repo index");
 
   const b = browser();
 
@@ -319,6 +333,11 @@ try {
       await git(w, "push", "-q", remote, "HEAD:refs/heads/burst/a-rather-long-branch-name-for-truncation");
     }
     await git(w, "reset", "-q", "--hard", "HEAD~3");
+    await until(
+      () => api("GET", "/api/events?last=20&types=ref.updated"),
+      (f) => f.events.filter((e) => e.ref === "refs/heads/burst/a-rather-long-branch-name-for-truncation").length === 3,
+      "feed",
+    );
     for (const path of ["/activity", "/agents/builder"]) {
       const r = await b.get(path);
       const text = r.html.replace(/<!-- -->/g, "");
@@ -378,7 +397,7 @@ try {
     const d = await api("GET", `/api/repos/atlas/reviews/${r1.id}`);
     expect(d.comments.some((c) => c.author === "ada" && c.body === "Mention RFC 4180 too."), "comment missing");
     const feed = await api("GET", "/api/agents/ada/activity", { auth: `Bearer ${builder.token}` }).catch(() => null);
-    const ev = await api("GET", "/api/events?types=review.commented", { auth: `Bearer ${builder.token}` });
+    const ev = await until(() => api("GET", "/api/events?types=review.commented", { auth: `Bearer ${builder.token}` }), (ev) => ev.events.some((e) => e.agent === "ada"), "feed");
     expect(ev.events.some((e) => e.agent === "ada"), `builder's feed lacks the comment ${JSON.stringify(feed)}`);
   });
 

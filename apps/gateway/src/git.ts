@@ -1,5 +1,4 @@
 import { engineFetch } from "./budget";
-import { enqueueIndex } from "./search/seam";
 import { capped, isStrict, MAX_REQUEST_BODY, PUSH_TOO_LARGE } from "./limits";
 // Git smart HTTP (protocol v0/v1): info/refs, git-upload-pack, git-receive-pack.
 import { type Env, repoStub, json } from "./env";
@@ -259,9 +258,6 @@ export async function receivePack(
     }
   }
   await settle();
-  // Search: a push that moved the default branch (or made the first branch) gets it indexed.
-  if (updates.some((u) => !results.get(u.ref) && u.ref.startsWith("refs/heads/") && (state.head === null || u.ref === state.head)))
-    await enqueueIndex(env, repo.handle);
   return respond(null, cmds.commands.map((c) => ({ ref: c.ref, error: results.get(c.ref) ?? null })));
 }
 

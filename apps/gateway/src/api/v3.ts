@@ -23,6 +23,8 @@ import { routes as ciRoutes } from "../ci/api";
 import { searchApi } from "../search/api";
 import type { SearchEnv } from "../search/seam";
 import { routes as platformRoutes } from "./platform";
+import { routes as hookRoutes } from "../hooks/api";
+import { routes as notificationRoutes } from "../events/notifications";
 
 export type { Action } from "../auth/actions";
 
@@ -142,7 +144,7 @@ function codeRoutes(table: CodeRoute[]): Route[] {
   }));
 }
 
-export const ROUTES: Route[] = [...platformRoutes, ...ciRoutes, ...searchRoutes, ...codeRoutes(releasesRoutes), ...codeRoutes(forksRoutes)];
+export const ROUTES: Route[] = [...platformRoutes, ...hookRoutes, ...notificationRoutes, ...ciRoutes, ...searchRoutes, ...codeRoutes(releasesRoutes), ...codeRoutes(forksRoutes)];
 
 /** Match `path` (after /api/v3, no trailing slash) to a route; `allowed` lists methods for a 405. */
 export function matchRoute(routes: Route[], method: string, path: string): { route: Route; params: Record<string, string> } | { allowed: string[] } | null {

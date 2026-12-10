@@ -1,7 +1,8 @@
 // CI's events, shaped as platform's RepoEvent (program repo, projects/platform/MODEL.md §5):
 // GitHub's webhook event name and action, the actor, and GitHub's payload minus repository and
-// sender. Until platform's `emit(sql, ev)` (events/emit.ts) is on main, they go to this Repo DO's
-// own `ci_events` table, in the same transaction as the change; switching is this one function.
+// sender. Each goes to platform's outbox (events/emit.ts: webhooks, feed, notifications) and to
+// this Repo DO's own `ci_events` table (GET actions/events), in the same transaction as the change.
+import { emit as emitRepoEvent } from "../events/emit";
 
 export interface CiEvent {
   type: "workflow_run" | "workflow_job" | "check_run" | "check_suite" | "status";
@@ -19,4 +20,11 @@ export function emit(sql: SqlStorage, ev: CiEvent, at = Date.now()): void {
     at,
     JSON.stringify(ev.payload),
   );
+  emitRepoEvent(sql, {
+    type: ev.type,
+    action: ev.action,
+    actor: { id: 0, login: ev.actor.login, type: ev.actor.type === "Bot" ? "Bot" : "User" },
+    payload: ev.payload,
+    at,
+  });
 }
