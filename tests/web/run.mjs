@@ -885,7 +885,7 @@ try {
     expect(r.status === 200, `got ${r.status}`);
     const box = r.html.split('id="merge-h"')[1]?.split("</section>")[0] ?? "";
     expect(box.includes('data-blocker="required_status_checks"') && box.includes("Required check failing") && box.includes('href="https://ci.example/gate/1"'), "the failing required check isn't listed with a link to its run");
-    expect(box.includes("needs 1 more approving review"), "the missing approval isn't listed");
+    expect(box.split("needs 1 more approving review").length === 2, "the missing approval isn't listed exactly once (the reason line repeats it?)");
     const head = r.html.split('class="pull-header')[1]?.split("</header>")[0] ?? "";
     expect(head.includes("Waiting on builder, the author") && !head.includes("Waiting on a review"), "the headline doesn't wait on the author");
     const v = await audit(path, r.html);

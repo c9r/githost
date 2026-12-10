@@ -41,6 +41,9 @@ const safe = (u: string | null | undefined) => (u && (u.startsWith("/") || /^htt
 const runs = new Map([...checks].sort((a, b) => a.id - b.id).map((c) => [c.name, c.workflow_run_id ? jobPath(repo, c.id) : safe(c.details_url)]));
 const hrefOf = (name: string) => runs.get(name) ?? safe(statuses.find((x) => x.context === name)?.target_url) ?? (checks.length || statuses.length ? "#checks" : null);
 const sha7 = pull.head.sha.slice(0, 7);
+// The viewer's can_merge reason is the first blocker's hint; don't say it again under the list.
+const norm = (t: string) => t.trim().replace(/\.$/, "").toLowerCase();
+const repeats = blockers.some((b) => norm(b.hint) === norm(can.why));
 const rowOf = (b: Blocker) =>
   b.rule === "required_status_checks"
     ? { cls: b.reason === "checks failing" ? "bad" : "wait", icon: b.reason === "checks failing" ? "x-circle" : "clock", lead: b.reason === "checks failing" ? (blockerChecks(b).length === 1 ? "Required check failing" : "Required checks failing") : "Waiting for required checks", names: blockerChecks(b), tail: b.reason === "checks failing" ? `${pull.user.login} fixes and pushes.` : "" }
@@ -139,7 +142,7 @@ const title = `Merge pull request #${pull.number} from ${pull.head.ref}`;
           <button type="submit" class="btn" title={rebaseNote}>Ask {pull.user.login} to rebase</button>
         </form>
       )
-    ) : <p class="mb-why"><Icon name="info" /> {can.why}</p>}
+    ) : !repeats && <p class="mb-why"><Icon name="info" /> {can.why}</p>}
   </section>
 )}
 <style>

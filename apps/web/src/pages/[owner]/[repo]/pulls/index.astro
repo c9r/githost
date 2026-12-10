@@ -51,7 +51,7 @@ const waits = (p: Pull) => {
 <Layout title={`Pull requests · ${name}`} repo={{ name, tab: "pulls", detail: repo, openPulls: nOpen }}>
   <div class="stack-lg">
     <PageHeader title="Pull requests">
-      <Fragment slot="description">Open one with <code>git push origin HEAD:refs/for/&lt;branch&gt;</code>, or from a branch through <code>POST /api/repos/{name}/pulls</code>.</Fragment>
+      <Fragment slot="description">Open one with <code>git push origin HEAD:refs/for/&lt;branch&gt;</code>, or from a branch through <code>POST /api/v3/repos/{Astro.params.owner}/{Astro.params.repo}/pulls</code>.</Fragment>
     </PageHeader>
     {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
     <SubNav label="Pull request state" items={[
