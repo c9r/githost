@@ -63,16 +63,16 @@ const editing = Astro.url.searchParams.get("edit") === "1" && can.can_edit.ok;
       ) : (
         <div class="title-row">
           <h1 class="issue-title">{issue.title} <span class="muted num">#{issue.number}</span></h1>
-          <div class="btn-group">
+          <p class="issue-meta">
+            <IssueState state={issue.state} reason={issue.state_reason} />
+            <span><Who name={issue.user.login} kind={kindOf(issue.user)} showKind /> opened this <Time at={ms(issue.created_at)} /> · {plural(issue.comments, "comment")}</span>
+          </p>
+          <div class="btn-group title-actions">
             {can.can_edit.ok && <Button size="sm" href={`${here}?edit=1`}>Edit</Button>}
             <Button size="sm" variant="primary" href={newIssuePath(name)}>New issue</Button>
           </div>
         </div>
       )}
-      <p class="issue-meta">
-        <IssueState state={issue.state} reason={issue.state_reason} />
-        <span><Who name={issue.user.login} kind={kindOf(issue.user)} showKind /> opened this <Time at={ms(issue.created_at)} /> · {plural(issue.comments, "comment")}</span>
-      </p>
       {issue.locked && <Flash variant="attention" live={false}>The conversation is locked: {can.can_comment.ok ? "only people with write access can comment." : can.can_comment.why}</Flash>}
       {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
     </header>
@@ -95,8 +95,15 @@ const editing = Astro.url.searchParams.get("edit") === "1" && can.can_edit.ok;
   </div>
 </Layout>
 <style>
-  .title-row { display: flex; gap: var(--space-3); justify-content: space-between; align-items: flex-start; flex-wrap: wrap; }
-  .issue-title { margin: 0; font-size: var(--text-xl); font-weight: var(--fw-normal); overflow-wrap: anywhere; min-width: 0; flex: 1 1 20rem; }
+  /* Title, then state and author, then the actions: on a phone in that order; wider, the actions sit
+     top right, beside the title. */
+  .title-row { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-areas: "title" "meta" "actions"; gap: var(--space-3); padding-bottom: var(--space-3); border-bottom: 1px solid var(--border-default); }
+  @media (min-width: 34rem) {
+    .title-row { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "title actions" "meta meta"; }
+  }
+  .issue-title { grid-area: title; margin: 0; font-size: var(--text-xl); font-weight: var(--fw-normal); overflow-wrap: anywhere; min-width: 0; }
+  .title-actions { grid-area: actions; align-self: start; }
+  .title-row .issue-meta { grid-area: meta; padding-bottom: 0; border-bottom: 0; }
   .issue-title .num { font-weight: var(--fw-normal); }
   .issue-meta { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; margin: 0; color: var(--fg-muted); font-size: var(--text-sm); padding-bottom: var(--space-3); border-bottom: 1px solid var(--border-default); }
   .tl { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-3); }

@@ -99,6 +99,8 @@ const verb = (r: PullReview) =>
   r.state === "APPROVED" ? "approved these changes" : r.state === "CHANGES_REQUESTED" ? "requested changes" : r.state === "DISMISSED" ? "reviewed (dismissed)" : "reviewed";
 const editing = Astro.url.searchParams.get("edit") === "1" && can.can_edit.ok;
 const requested = pull.requested_reviewers.filter((u) => !latest.has(u.login));
+// Reviewers who only commented (no verdict that still counts), listed once each, as GitHub does.
+const commenters = [...new Map(reviews.items.filter((r) => r.state === "COMMENTED" && r.user.login !== pull.user.login && !latest.has(r.user.login)).map((r) => [r.user.login, r.user])).values()].filter((u) => !requested.some((q) => q.login === u.login));
 ---
 <Layout title={`${pull.title} · Pull request #${pull.number} · ${name}`} repo={{ name, tab: "pulls", detail: repo }}>
   <div class="stack-lg">
@@ -140,13 +142,14 @@ const requested = pull.requested_reviewers.filter((u) => !latest.has(u.login));
       <Sidebar repo={name} issue={pull} labels={labels.items} milestones={milestones.items} assignees={people.items} can={can.can_label} pull>
         <section class="side-sec" aria-labelledby="side-reviewers">
           <h2 id="side-reviewers" class="side-h">Reviewers</h2>
-          {latest.size === 0 && requested.length === 0 ? <p class="muted small">No reviews yet</p> : (
+          {latest.size === 0 && requested.length === 0 && commenters.length === 0 ? <p class="muted small">No reviews yet</p> : (
             <ul class="side-list">
               {[...latest.values()].map((r) => (
                 <li class="reviewer"><Who name={r.user.login} kind={kindOf(r.user)} showKind />
                   {r.state === "APPROVED" ? (r.commit_id === head ? <StateLabel state="approved" size="sm" /> : <StateLabel state="pending" label="approved earlier head" size="sm" />) : <StateLabel state="rejected" label="changes requested" size="sm" />}
                 </li>
               ))}
+              {commenters.map((u) => <li class="reviewer"><Who name={u.login} kind={kindOf(u)} showKind /><StateLabel kind="review" state="commented" size="sm" /></li>)}
               {requested.map((u) => <li class="reviewer"><Who name={u.login} kind={kindOf(u)} showKind /><StateLabel state="pending" label="review requested" size="sm" /></li>)}
             </ul>
           )}
