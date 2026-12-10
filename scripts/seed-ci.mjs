@@ -115,24 +115,26 @@ export async function seedCi({ base, admin, human, runner }) {
   }
   const checkout = { name: "Check out", run: "git fetch --depth 1 origin $GITHUB_SHA && git checkout FETCH_HEAD", lines: ["From http://127.0.0.1/atlas", " * branch            HEAD       -> FETCH_HEAD", "HEAD is now at the pushed commit."], secs: 1 };
   const install = { name: "Install", run: "pnpm install --frozen-lockfile", lines: ["Lockfile is up to date, resolution step is skipped", "Packages: +212", "Progress: resolved 212, reused 212, downloaded 0, added 212, done", "Done in 2.4s"], secs: 3 };
-  const testsOk = ["", " ✓ src/geocode.test.ts (6 tests) 41ms", " ✓ src/cache.test.ts (3 tests) 12ms", " ✓ src/tiles.test.ts (9 tests) 88ms", "", " Test Files  3 passed (3)", "      Tests  18 passed (18)", "   Duration  1.32s"];
+  // Vitest's output under FORCE_COLOR, as real logs carry it (the job page maps SGR to theme colours).
+  const C = (code, t) => `\x1b[${code}m${t}\x1b[0m`;
+  const testsOk = ["", ` ${C(32, "✓")} src/geocode.test.ts ${C(2, "(6 tests)")} ${C(33, "41ms")}`, ` ${C(32, "✓")} src/cache.test.ts ${C(2, "(3 tests)")} ${C(33, "12ms")}`, ` ${C(32, "✓")} src/tiles.test.ts ${C(2, "(9 tests)")} ${C(33, "88ms")}`, "", ` ${C(2, "Test Files")}  ${C("1;32", "3 passed")} ${C(2, "(3)")}`, `      ${C(2, "Tests")}  ${C("1;32", "18 passed")} ${C(2, "(18)")}`, `   ${C(2, "Duration")}  1.32s`];
   const testsBad = [
     "",
-    " ✓ src/geocode.test.ts (6 tests) 41ms",
-    " ❯ src/reverse.test.ts (4 tests | 1 failed) 23ms",
-    "   × reverse > returns the nearest named place within 2 km",
-    "     → expected '51.501,-0.142' to be 'Westminster'",
+    ` ${C(32, "✓")} src/geocode.test.ts ${C(2, "(6 tests)")} ${C(33, "41ms")}`,
+    ` ${C(33, "❯")} src/reverse.test.ts ${C(2, "(4 tests | ")}${C(31, "1 failed")}${C(2, ")")} ${C(33, "23ms")}`,
+    `   ${C(31, "×")} reverse > returns the nearest named place within 2 km`,
+    `     ${C(31, "→ expected '51.501,-0.142' to be 'Westminster'")}`,
     "",
-    " FAIL  src/reverse.test.ts > reverse > returns the nearest named place within 2 km",
-    "AssertionError: expected '51.501,-0.142' to be 'Westminster'",
-    " ❯ src/reverse.test.ts:14:32",
-    "     12|   it(\"returns the nearest named place within 2 km\", () => {",
-    "     13|     const got = reverse(51.5014, -0.1419);",
-    "     14|     expect(got).toBe(\"Westminster\");",
-    "       |                                ^",
+    `${C("1;31", " FAIL ")} src/reverse.test.ts ${C(2, ">")} reverse ${C(2, ">")} returns the nearest named place within 2 km`,
+    `${C("1;31", "AssertionError")}: expected ${C(32, "'51.501,-0.142'")} to be ${C(31, "'Westminster'")}`,
+    ` ${C(36, "❯ src/reverse.test.ts:14:32")}`,
+    `     ${C(2, "12|")}   it("returns the nearest named place within 2 km", () => {`,
+    `     ${C(2, "13|")}     const got = reverse(51.5014, -0.1419);`,
+    `     ${C(2, "14|")}     expect(got).toBe("Westminster");`,
+    `       ${C(2, "|")}                                ${C(31, "^")}`,
     "",
-    " Test Files  1 failed | 1 passed (2)",
-    "      Tests  1 failed | 9 passed (10)",
+    ` ${C(2, "Test Files")}  ${C("1;31", "1 failed")} ${C(2, "|")} ${C("1;32", "1 passed")} ${C(2, "(2)")}`,
+    `      ${C(2, "Tests")}  ${C("1;31", "1 failed")} ${C(2, "|")} ${C("1;32", "9 passed")} ${C(2, "(10)")}`,
   ];
   const CI_JOBS = [
     { key: "lint", name: "lint", needs: [] },
