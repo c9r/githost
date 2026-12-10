@@ -37,6 +37,12 @@ export interface CollabCtx {
   isProtected(ref: string): boolean;
   /** The caller's author_association with this repository (auth/can.ts), stored on pull requests they open. */
   association(): Association;
+  /**
+   * An early 304 for a polled GET (api/v3.ts conditional): `version` is the Repo DO's (read in
+   * the call the route makes anyway); the caller's access is folded in here. notModified: answer
+   * it now, before the expensive part; else add `headers` to the 200. /api/repos: never 304.
+   */
+  conditional(version: string): Promise<{ notModified: Response | null; headers: Record<string, string> }>;
   /** Logins that may be assigned or requested as reviewers (one lookup, cached per request). */
   collaborators(): Promise<{ login: string; kind: Kind }[]>;
   /** `<origin>/api/repos/<repo>` today; `<origin>/api/v3/repos/<owner>/<name>` under v3. */
@@ -66,6 +72,12 @@ export class ApiError extends Error {
 export const fail = (status: number, message: string, extra?: Record<string, unknown>): never => {
   throw new ApiError(status, message, extra);
 };
+
+/** `res` with `headers` added (a conditional()'s validator on a 200). */
+export function withHeaders(res: Response, headers: Record<string, string>): Response {
+  for (const [k, v] of Object.entries(headers)) res.headers.set(k, v);
+  return res;
+}
 
 export function reply(body: unknown, status = 200, headers: Record<string, string> = {}): Response {
   return new Response(body === null ? null : JSON.stringify(body), {

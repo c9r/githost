@@ -242,6 +242,7 @@ function collabCtx(req: Request, c: Ctx, url: URL): Omit<CollabCtx, "params"> {
     teams: teamsOf(c.auth.subject, c.ref.owner),
     isProtected: (ref: string) => matchesAny(ref, c.auth.policy?.protected ?? []),
     association: () => association(c.auth.subject, c.auth.policy),
+    conditional: async () => ({ notModified: null, headers: {} }),
     collaborators: () =>
       (collab ??= c.stub.accessInfo().then((i) => {
         // The repository's direct collaborators (bounded: accessInfo lists at most 500).

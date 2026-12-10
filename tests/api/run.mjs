@@ -126,7 +126,7 @@ async function call(method, path, { auth = `Bearer ${TOKEN}`, body, raw, headers
   try {
     json = JSON.parse(text);
   } catch {}
-  record(method, path, res.headers); // collab's subrequest audit (tests/api/audit.mjs)
+  record(method, path, res.headers, res.status); // collab's subrequest audit (tests/api/audit.mjs)
   return { status: res.status, json, text, headers: res.headers };
 }
 async function ok(method, path, opts) {

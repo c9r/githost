@@ -1146,7 +1146,12 @@ or a plain `If-None-Match`, avoid sending the body again.
   so before the engine: `contents` (raw included), `readme`, `git/trees`, `git/blobs`,
   `commits/{sha}` and `compare` take their tag from the resolved commit or object ids (plus
   `Accept`), so a revalidation costs authorization and one Repo state read (authorization alone
-  for a tree or blob named by its sha), and a new tag follows a moved ref. Those feed routes add `Last-Modified` and honour
+  for a tree or blob named by its sha), and a new tag follows a moved ref.
+  So do collab's most-polled routes (the pulls list, a pull, its reviews, review comments and
+  threads, the issues list, an issue and its comments): they answer `304` from the repository's version alone, before building the body
+  (a pull's `304` skips the mergeability, diff and log work: 4 subrequests, not 8–10). The
+  version changes with any change in the repository, so a tag there can also go stale from an
+  unrelated change, never the other way round. A pull from a fork is checked for its fork first. The feed routes add `Last-Modified` and honour
   `If-Modified-Since`, and the notifications also send `X-Poll-Interval`, as GitHub's do.
 - **Rate limits:** there are none today. If one is added, `304`s don't count against it.
 - **Bodies are stable:** two identical `GET`s give the same body, and so the same tag, until

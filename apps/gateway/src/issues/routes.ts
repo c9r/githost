@@ -20,6 +20,7 @@ import {
   unwrap,
   user,
   bundle,
+  withHeaders,
 } from "./http";
 import { commentJson, issueEventJson, issueJson, labelJson, milestoneJson, reactionJson } from "./shape";
 import { viewer } from "../pulls/viewer";
@@ -100,7 +101,7 @@ export const issueRoutes: Route[] = [
     action: "issues:read",
     async handler(c) {
       const p = paging(c.url);
-      const r = await c.stub.issueComments(null, isoParam(c.url.searchParams.get("since"), "since"), p.page, p.perPage);
+      const r = (await c.stub.issueComments(null, isoParam(c.url.searchParams.get("since"), "since"), p.page, p.perPage))!;
       return page(c.url, r.items.map((m) => commentJson(c, m)), r.total, p);
     },
   },
@@ -174,7 +175,9 @@ export const issueRoutes: Route[] = [
         direction: oneOf(q.get("direction"), ["asc", "desc"] as const, "desc", "direction"),
         ...p,
       });
-      return page(c.url, r.items.map((i) => issueJson(c, i)), r.total, p);
+      const cond = await c.conditional(r.version);
+      if (cond.notModified) return cond.notModified;
+      return withHeaders(page(c.url, r.items.map((i) => issueJson(c, i)), r.total, p), cond.headers);
     },
   },
   {
@@ -206,12 +209,14 @@ export const issueRoutes: Route[] = [
     pattern: "/issues/:number",
     action: "issues:read",
     async handler(c) {
-      const d = await issueOr404(c, int(c.params.number, "issue"));
+      const d = (await c.stub.issue(int(c.params.number, "issue"))) ?? fail(404, "issue not found");
+      const cond = await c.conditional(d.version);
+      if (cond.notModified) return cond.notModified;
       const merged = d.pr?.reviewState === "merged";
-      return reply({
+      return withHeaders(reply({
         ...issueJson(c, d),
         viewer: viewer({ login: c.actor.name, decide: c.decide, issue: { author: d.author, state: d.state, locked: !!d.locked, pull: !!d.pull, merged } }),
-      });
+      }), cond.headers);
     },
   },
   {
@@ -289,10 +294,11 @@ export const issueRoutes: Route[] = [
     action: "issues:read",
     async handler(c) {
       const n = int(c.params.number, "issue");
-      await issueOr404(c, n);
       const p = paging(c.url);
-      const r = await c.stub.issueComments(n, isoParam(c.url.searchParams.get("since"), "since"), p.page, p.perPage);
-      return page(c.url, r.items.map((m) => commentJson(c, m)), r.total, p);
+      const r = (await c.stub.issueComments(n, isoParam(c.url.searchParams.get("since"), "since"), p.page, p.perPage)) ?? fail(404, "issue not found");
+      const cond = await c.conditional(r.version);
+      if (cond.notModified) return cond.notModified;
+      return withHeaders(page(c.url, r.items.map((m) => commentJson(c, m)), r.total, p), cond.headers);
     },
   },
   {
