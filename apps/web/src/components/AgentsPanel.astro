@@ -1,0 +1,121 @@
+---
+/**
+ * A list of agents with, for whoever manages them, the new-agent form and the revoke and restore
+ * confirmations: /settings/agents (yours) and /orgs/:org/agents (an org's, managed by its owners).
+ * The page does the POST (lib/agents.ts `agentsAction`) and passes what to show; without `manage`
+ * the list is read-only (no form, no Tokens, Revoke or Restore).
+ *
+ * @example <AgentsPanel agents={agents} here={here} tokensFor={tokensFor} manage heading="Your agents" />
+ */
+import type { OwnedAgent } from "../lib/agents";
+import { plural, profilePath } from "../lib/format";
+import Blankslate from "./Blankslate.astro";
+import Box from "./Box.astro";
+import Button from "./Button.astro";
+import Confirm from "./Confirm.astro";
+import Flash from "./Flash.astro";
+import IdentityMark from "./IdentityMark.astro";
+import Label from "./Label.astro";
+import Time from "./Time.astro";
+interface Props {
+  agents: OwnedAgent[];
+  /** The page's own URL, without a query: forms post here, confirmations link here. */
+  here: string;
+  /** An agent's tokens page (`?for=`), with an optional query. */
+  tokensFor: (login: string, q?: Record<string, string>) => string;
+  /** May create, revoke and restore (and see tokens). */
+  manage?: boolean;
+  /** The list's heading, an h2. */
+  heading: string;
+  /** Show the new-agent form (`?new=1`, or after a failed create). */
+  showForm?: boolean;
+  formError?: string | null;
+  /** `?confirm=revoke|restore&login=`: the confirmation to show. */
+  confirm?: string | null;
+  confirmLogin?: string | null;
+  /** The empty list's text. */
+  empty: string;
+}
+const { agents, here, tokensFor, manage = false, heading, showForm = false, formError = null, confirm = null, confirmLogin = null, empty } = Astro.props;
+const target = manage ? agents.find((a) => a.login === confirmLogin) : undefined;
+const confirmHref = (kind: "revoke" | "restore", login: string) => `${here}?${new URLSearchParams({ confirm: kind, login })}`;
+---
+{manage && showForm && (
+  <Box title="New agent" level={2} id="new">
+    <form method="post" action={here} class="stack">
+      {formError && <Flash variant="danger" title="Not yet." focus>{formError}</Flash>}
+      <div class="field">
+        <label for="agent-login">Login</label>
+        <input id="agent-login" name="login" type="text" required maxlength="39" autocomplete="off" spellcheck="false" autocapitalize="off" class="mono" placeholder="review-bot" aria-describedby="agent-login-hint" />
+        <span class="hint" id="agent-login-hint">Its name everywhere: in logs, commits, reviews. Letters, digits and hyphens; it can't be changed.</span>
+      </div>
+      <div class="field">
+        <label for="agent-name">Display name <span class="hint">(optional)</span></label>
+        <input id="agent-name" name="name" type="text" maxlength="255" autocomplete="off" placeholder="Review bot" />
+      </div>
+      <div class="row">
+        <Button type="submit" variant="primary" name="action" value="create">Create agent</Button>
+        <Button href={here}>Cancel</Button>
+      </div>
+    </form>
+  </Box>
+)}
+
+{target && confirm === "revoke" && !target.revoked && (
+  <Confirm level={2} id="revoke" title={`Revoke ${target.login}?`} action={here} value="revoke" confirm="Yes, revoke it" cancel={here}>
+    Every token and session of {target.login} ends now, and it can't get new ones until it's restored. Its account, grants and history stay.
+    <input slot="fields" type="hidden" name="login" value={target.login} />
+  </Confirm>
+)}
+{target && confirm === "restore" && target.revoked && (
+  <Confirm level={2} id="restore" title={`Restore ${target.login}?`} action={here} value="restore" confirm="Restore it" cancel={here} neutral>
+    Its grants work again once it has a token. Its old tokens and sessions stay ended: you'll give it a new token next.
+    <input slot="fields" type="hidden" name="login" value={target.login} />
+  </Confirm>
+)}
+
+<section aria-labelledby="agents-h" class="stack-sm">
+  <h2 id="agents-h">{heading}</h2>
+  {agents.length === 0 ? (
+    <Blankslate icon="cpu" title="No agents yet">{empty}</Blankslate>
+  ) : (
+    <Box flush>
+      <ul class="box-rows">
+        {agents.map((a) => (
+          <li class:list={["box-row", "agent-row", { "read-only": !manage }]}>
+            <IdentityMark name={a.login} kind="Bot" size={32} />
+            <span class="box-row-main">
+              <a href={profilePath(a.login)} class="agent-login">{a.login}</a> {a.revoked && <Label size="sm" variant="danger">revoked</Label>}
+              <span class="box-row-meta agent-meta">
+                {a.name && <>{a.name} · </>}
+                {a.reposCount !== null && <><a href={`${profilePath(a.login)}?tab=repositories`}>{plural(a.reposCount, "repository", "repositories")}</a> · </>}
+                {a.pushedAt !== null ? <>last push <Time at={a.pushedAt} /></> : a.reposCount !== null ? "never pushed" : a.createdAt ? <>created <Time at={a.createdAt} /></> : null}
+              </span>
+              {a.revoked && <span class="box-row-meta agent-meta">No token works, and none can be made, until it's restored.</span>}
+            </span>
+            {manage && (
+              <span class="box-row-side row tight">
+                {!a.revoked && <Button size="sm" href={tokensFor(a.login)} icon="key">Tokens</Button>}
+                {a.revoked
+                  ? <Button size="sm" href={confirmHref("restore", a.login)}>Restore…</Button>
+                  : <Button size="sm" variant="outline-danger" href={confirmHref("revoke", a.login)}>Revoke…</Button>}
+              </span>
+            )}
+          </li>
+        ))}
+      </ul>
+    </Box>
+  )}
+</section>
+<style>
+  .agent-login { font-weight: var(--fw-semibold); }
+  .agent-meta { display: block; }
+  /* A grid, so the mark keeps the first column on every row, whatever the text's length. */
+  .agent-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; }
+  .agent-row.read-only { grid-template-columns: auto minmax(0, 1fr); }
+  .agent-row .box-row-main { min-width: 0; }
+  @media (max-width: 30rem) {
+    .agent-row { grid-template-columns: auto minmax(0, 1fr); align-items: start; }
+    .agent-row .box-row-side { grid-column: 2; justify-content: flex-start; }
+  }
+</style>

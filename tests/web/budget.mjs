@@ -56,6 +56,7 @@ export const CEILINGS = {
   "index.astro": 6,
   "new.astro": 4,
   "notifications/index.astro": 4,
+  "orgs/[org]/agents.astro": 4, // the org (who you are in it) and its agents, plus the shell's fixed calls
   "orgs/[org]/people.astro": 5,
   "orgs/[org]/settings.astro": 7,
   "orgs/[org]/teams/index.astro": 4,

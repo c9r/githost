@@ -1,0 +1,67 @@
+---
+// An org's agents (/orgs/<org>/agents): the org's Bot accounts, managed by its owners: list,
+// create (`?new=1`, then on to giving it a token), revoke and restore, the same panel as your own
+// agents (AgentsPanel). Members see the list read-only; anyone else gets a 404, as the API answers.
+// On /api/v3/orgs/:org/agents (lib/agents.ts). Two calls: the org (who you are in it) and the list.
+import AgentsPanel from "../../../components/AgentsPanel.astro";
+import Button from "../../../components/Button.astro";
+import Flash from "../../../components/Flash.astro";
+import ProfileLayout from "../../../layouts/ProfileLayout.astro";
+import { agentsAction, listAgents } from "../../../lib/agents";
+import { orgAgentsPath, settingsPath } from "../../../lib/format";
+import { orgTabs } from "../../../lib/nav";
+import { loadOrg } from "../../../lib/orgs";
+import { flash } from "../../../lib/page";
+
+const { api } = Astro.locals;
+const o = await loadOrg(api, Astro.params.org!);
+if (!o || o.viewerRole === null) return Astro.rewrite("/404");
+const owner = o.viewerRole === "owner";
+const here = orgAgentsPath(o.login);
+const tokensFor = (login: string, q: Record<string, string> = {}) => `${settingsPath("tokens")}?${new URLSearchParams({ for: login, ...q })}`;
+
+let formError: string | null = null;
+if (Astro.request.method === "POST") {
+  // Only owners manage the org's agents; the API refuses anyone else too.
+  if (!owner) return Astro.rewrite("/404");
+  const r = await agentsAction(api, await Astro.request.formData(), { org: o.login, here, tokensFor });
+  if (r && "redirect" in r) return Astro.redirect(r.redirect, 303);
+  if (r) formError = r.formError;
+}
+
+const agents = await listAgents(api, o.login);
+if (agents === null) return Astro.rewrite("/404");
+const q = Astro.url.searchParams;
+const showForm = owner && (q.get("new") === "1" || formError !== null);
+const note = flash(Astro.url);
+const tabs = orgTabs(o.login, o.viewerRole).map((t) => ({ label: t.label, href: t.href, icon: t.icon, current: t.key === "agents", count: t.key === "agents" ? agents.length : null }));
+---
+<ProfileLayout login={o.login} name={o.name} kind="Organization" title={`Agents · ${o.login}`} tabs={tabs}>
+  <div class="stack-lg">
+    <div class="org-agents-head">
+      <p class="muted">
+        {owner
+          ? <>Agents owned by {o.login}. Each has its own login, tokens and history; it reaches only the repositories and teams you add it to. Owners of {o.login} manage them.</>
+          : <>Agents owned by {o.login}. Its owners create, revoke and restore them.</>}
+      </p>
+      {owner && !showForm && <Button variant="primary" href={`${here}?new=1`} icon="cpu">New agent</Button>}
+    </div>
+    {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
+    <AgentsPanel
+      agents={agents}
+      here={here}
+      tokensFor={tokensFor}
+      manage={owner}
+      heading={`${o.login}'s agents`}
+      showForm={showForm}
+      formError={formError}
+      confirm={q.get("confirm")}
+      confirmLogin={q.get("login")}
+      empty={owner ? `Create one for each job ${o.login} runs (reviewing, deploying, triage), so each has its own tokens and its own trail.` : `${o.login} has no agents yet.`}
+    />
+  </div>
+</ProfileLayout>
+<style>
+  .org-agents-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3); }
+  .org-agents-head p { margin: 0; max-width: 60ch; }
+</style>

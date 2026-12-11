@@ -231,6 +231,11 @@ commit(S, scout, "Start the notes", { "README.md": "# scout-notes\n\nWhat Scout 
 git(S, "push", "-q", url("scout-notes", scout), "main");
 await api("POST", "/api/v3/user/agents", { login: "rhea-nightly" }, human.token);
 await api("DELETE", "/api/v3/user/agents/rhea-nightly", undefined, human.token);
+// An org Rhea owns, with agents of its own for /orgs/routing/agents: one live, one revoked.
+await api("POST", "/api/orgs", { login: "routing", owners: [human.name] });
+await api("POST", "/api/v3/orgs/routing/agents", { login: "routing-triage", name: "Triage" }, human.token);
+await api("POST", "/api/v3/orgs/routing/agents", { login: "routing-deploy", name: "Deploys" }, human.token);
+await api("DELETE", "/api/v3/orgs/routing/agents/routing-deploy", undefined, human.token);
 // Compute mergeability for every open review so lists show it.
 for (const r of (await api("GET", "/api/repos/atlas/reviews?state=open,approved,rejected")).reviews ?? []) await api("GET", `/api/repos/atlas/reviews/${r.id}`);
 const all = await api("GET", "/api/repos/atlas/reviews"); const byTopic = Object.fromEntries((all.reviews ?? all).map(r => [r.topic, r.id]));
