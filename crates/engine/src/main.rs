@@ -745,6 +745,31 @@ struct TipInfo {
     oid: String,
     kind: String,
     peeled: Option<String>,
+    /// Whether the tip's commit (a tag's, peeled) has `.github/workflows/*.yml|*.yaml`: CI
+    /// dispatches nothing for a push to a tip without (apps/gateway/src/ci/trigger.ts). Absent
+    /// when not looked at (not a commit, or past WORKFLOW_TIPS), which dispatches as before.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    workflows: Option<bool>,
+}
+
+/// Tips a push is checked for workflow files, at most (a few object reads each). A push emits
+/// events for its default branch and 20 other refs at most (repo.ts quietRefs), so this covers them.
+const WORKFLOW_TIPS: usize = 64;
+
+/// Does commit `id`'s tree have `.github/workflows` with a `.yml` or `.yaml` file in it (as the
+/// runner reads them: code.rs workflows)? Four object reads at most; blobs aren't read.
+fn has_workflows(db: impl Find, id: &gix::oid) -> Res<bool> {
+    let mut buf = Vec::new();
+    let mut tree = db.find_commit(id, &mut buf)?.tree();
+    for name in [".github", "workflows"] {
+        let t = db.find_tree(&tree, &mut buf)?;
+        match t.entries.iter().find(|e| e.mode.is_tree() && &e.filename[..] == name.as_bytes()) {
+            Some(e) => tree = e.oid.to_owned(),
+            None => return Ok(false),
+        }
+    }
+    let t = db.find_tree(&tree, &mut buf)?;
+    Ok(t.entries.iter().any(|e| e.mode.is_blob() && (e.filename.ends_with(b".yml") || e.filename.ends_with(b".yaml"))))
 }
 
 /// Index a pushed pack straight from the request, then check that it is connected: every
@@ -870,6 +895,7 @@ fn receive(cfg: &Cfg, repo: &str, r: ReceiveReq, body: &mut dyn Read) -> Res<Rec
         }
         let mut buf = Vec::new();
         let mut tips = Vec::new();
+        let db = protect::Both { live: &live, new: new.as_ref() };
         for tip in &r.tips {
             let id = ObjectId::from_hex(tip.as_bytes())?;
             let find = |id: &gix::oid, buf: &mut Vec<u8>| -> Res<(Kind, Option<ObjectId>)> {
@@ -882,20 +908,23 @@ fn receive(cfg: &Cfg, repo: &str, r: ReceiveReq, body: &mut dyn Read) -> Res<Rec
             };
             let (kind, mut target) = find(&id, &mut buf)?;
             let mut peeled = None;
+            let mut commit = (kind == Kind::Commit).then_some(id);
             if kind == Kind::Tag {
                 let mut cur = target.take().ok_or("bad tag")?;
                 loop {
                     let (k, t) = find(&cur, &mut buf)?;
                     if k != Kind::Tag {
+                        commit = (k == Kind::Commit).then_some(cur);
                         break;
                     }
                     cur = t.ok_or("bad tag")?;
                 }
                 peeled = Some(cur.to_string());
             }
-            tips.push(TipInfo { oid: tip.clone(), kind: kind.to_string(), peeled });
+            // Unknown (absent) rather than wrong: an unreadable tree dispatches as before.
+            let workflows = commit.filter(|_| tips.len() < WORKFLOW_TIPS).and_then(|c| has_workflows(db, &c).ok());
+            tips.push(TipInfo { oid: tip.clone(), kind: kind.to_string(), peeled, workflows });
         }
-        let db = protect::Both { live: &live, new: new.as_ref() };
         let mut budget = protect::BUDGET;
         for (name, old, new_tip) in &r.protect {
             let (o, n) = (ObjectId::from_hex(old.as_bytes())?, ObjectId::from_hex(new_tip.as_bytes())?);
