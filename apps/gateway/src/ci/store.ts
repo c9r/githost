@@ -86,6 +86,8 @@ export interface Dispatch {
   vars?: Record<string, string>;
   /** A push's head commit subject, from the runner's registration: the run's display_title. */
   headTitle?: string;
+  /** A `merge_group` dispatch (sha and ref are the group's head): the branch it merges into. */
+  mergeGroup?: { baseRef: string; baseSha: string };
 }
 
 export interface Who {
@@ -454,7 +456,7 @@ export class CiStore {
        status, conclusion, suite_id, created_at, updated_at, run_started_at, last_seen, title)
        VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?, 'queued', NULL, ?, ?, ?, ?, ?, ?)`,
       wf, n + 1, d.dispatchId, JSON.stringify(d), d.event, d.sha, d.ref, d.actor, d.actor, suite, now, now, now, now,
-      (d.event === "pull_request" ? d.pr?.title : d.event === "push" ? d.headTitle : null) ?? null,
+      (d.event === "pull_request" ? d.pr?.title : d.event === "push" || d.event === "merge_group" ? d.headTitle : null) ?? null,
     );
     const id = this.sql.exec<{ id: number }>("SELECT last_insert_rowid() AS id").one().id;
     this.sql.exec("UPDATE ci_suites SET run_id = ? WHERE id = ?", id, suite);
@@ -467,18 +469,43 @@ export class CiStore {
    * New ones are pending and due now: the alarm sends them (≤ DISPATCH_RETRY_BATCH per alarm)
    * and retries them with backoff while no runner is up, like every other dispatch.
    */
-  async triggerDispatches(items: { eventId: string; dispatch: Omit<Dispatch, "dispatchId"> }[], now = Date.now()): Promise<Dispatch[]> {
+  async triggerDispatches(
+    items: ({ eventId: string; dispatch: Omit<Dispatch, "dispatchId"> } | { eventId: string; cancelGroup: string })[],
+    now = Date.now(),
+  ): Promise<(Dispatch | null)[]> {
     const out = this.tx(() =>
-      items.map(({ eventId, dispatch }) => {
-        const had = this.sql.exec<{ body: string }>("SELECT body FROM ci_dispatches WHERE event_id = ?", eventId).toArray()[0];
+      items.map((it) => {
+        if ("cancelGroup" in it) {
+          this.cancelMergeGroup(it.cancelGroup);
+          return null;
+        }
+        const had = this.sql.exec<{ body: string }>("SELECT body FROM ci_dispatches WHERE event_id = ?", it.eventId).toArray()[0];
         if (had) return JSON.parse(had.body) as Dispatch;
-        const d = this.newDispatch(dispatch);
-        this.sql.exec("UPDATE ci_dispatches SET event_id = ?, next_at = ? WHERE id = ?", eventId, now, d.dispatchId);
+        const d = this.newDispatch(it.dispatch);
+        this.sql.exec("UPDATE ci_dispatches SET event_id = ?, next_at = ? WHERE id = ?", it.eventId, now, d.dispatchId);
         return d;
       }),
     );
     await this.armWatchdog();
     return out;
+  }
+
+  /**
+   * A merge group is gone (`merge_group` `destroyed`): as on GitHub, its runs still going are
+   * cancelled. A dispatch no runner has taken ends here; one taken but not yet registered is
+   * marked, so the runs it registers start cancelled; registered runs are cancelled as through
+   * the API (the runner learns from its next callback). Idempotent, so a redelivery is harmless.
+   */
+  private cancelMergeGroup(ref: string): void {
+    const runs = this.sql
+      .exec<{ id: number }>("SELECT id FROM ci_runs WHERE event = 'merge_group' AND ref = ? AND status != 'completed'", ref)
+      .toArray();
+    for (const r of runs) this.cancel(r.id);
+    this.sql.exec(
+      `UPDATE ci_dispatches SET state = 'cancelled', next_at = NULL WHERE state IN ('pending', 'sent')
+       AND json_extract(body, '$.event') = 'merge_group' AND json_extract(body, '$.ref') = ?`,
+      ref,
+    );
   }
 
   /** The run (or attempt) a dispatch already registered for this workflow, as register answers. */
@@ -603,6 +630,12 @@ export class CiStore {
       this.sql.exec("INSERT OR REPLACE INTO ci_registrations (dispatch_id, workflow_path, run_id, attempt) VALUES (?, ?, ?, ?)", a.dispatchId, a.workflowPath, r.id, r.attempt);
       emit(this.sql, { type: "workflow_run", action: "requested", actor: this.actorOf(r), payload: this.runPayload(r) }, now);
       this.settle(r.id, now);
+      // Its dispatch was cancelled while a runner had it (a merge group destroyed meanwhile):
+      // the run ends here, its jobs cancelled before they start, and the runner runs nothing.
+      if (this.sql.exec("SELECT 1 FROM ci_dispatches WHERE id = ? AND state = 'cancelled'", a.dispatchId).toArray().length) {
+        this.cancelQueued(r.id, null, null, now);
+        return { runId: r.id, runNumber: r.run_number, attempt: r.attempt, jobIds, cancelled: true };
+      }
       const held = a.concurrency ? acquireForRun(this, r.id, a.concurrency, now) : null;
       return {
         runId: r.id, runNumber: r.run_number, attempt: r.attempt, jobIds, cancelled: false,

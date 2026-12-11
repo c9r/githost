@@ -87,6 +87,7 @@ fn handle_inner(sh: &Arc<Shared>, d: &Dispatch) -> Res<()> {
     let base: Option<ObjectId> = match d.event.as_str() {
         "push" => d.before.as_deref().and_then(oid),
         "pull_request" => d.pr.as_ref().and_then(|p| oid(&p.base_sha)),
+        "merge_group" => d.merge_group.as_ref().and_then(|m| oid(&m.base_sha)),
         _ => None,
     };
     // The workflow files first, read by the gateway's engine: a push without any fetches nothing.
@@ -171,6 +172,8 @@ fn handle_inner(sh: &Arc<Shared>, d: &Dispatch) -> Res<()> {
             let pr_action = d.pr.as_ref().and_then(|p| p.action.clone());
             let git_ref = match d.event.as_str() {
                 "pull_request" => d.pr.as_ref().map(|p| p.base_ref.clone()).unwrap_or_default(),
+                // As on GitHub: a merge group's branch filters match the branch it merges into.
+                "merge_group" => d.merge_group.as_ref().map(|m| m.base_ref.clone()).unwrap_or_default(),
                 _ => d.git_ref.clone(),
             };
             let ch = if filter::needs_paths(&wf.on, &d.event) { changed_files(&store.meta) } else { None };
@@ -331,6 +334,21 @@ fn github_context(d: &Dispatch, wf: &Workflow, store: &Store, sha: ObjectId, inp
                 "sender": sender,
             })
         }
+        "merge_group" => {
+            let m = d.merge_group.clone().unwrap_or_default();
+            json!({
+                "action": "checks_requested",
+                "merge_group": {
+                    "head_sha": d.sha,
+                    "head_ref": d.git_ref,
+                    "base_sha": m.base_sha,
+                    "base_ref": m.base_ref,
+                    "head_commit": head_commit,
+                },
+                "repository": repository,
+                "sender": sender,
+            })
+        }
         _ => json!({
             "inputs": inputs.as_object().map(|m| m.iter().map(|(k, v)| (k.clone(), json!(expr::to_string(v)))).collect::<Map<_, _>>()).unwrap_or_default(),
             "ref": d.git_ref,
@@ -424,9 +442,13 @@ pub fn plan(wf: &Workflow, scope: &Scope) -> Vec<Plan> {
     plans
 }
 
-/// The head commit's subject (its message's first line, ≤ 256 chars), from the github context.
+/// The head commit's subject (its message's first line, ≤ 256 chars), from the github context:
+/// a push's, or a merge group's (the queue's merge commit).
 fn subject(github: &Value) -> Option<String> {
-    let m = github.pointer("/event/head_commit/message")?.as_str()?;
+    let m = github
+        .pointer("/event/head_commit/message")
+        .or_else(|| github.pointer("/event/merge_group/head_commit/message"))?
+        .as_str()?;
     let line = m.lines().next()?.trim();
     (!line.is_empty()).then(|| line.chars().take(256).collect())
 }
