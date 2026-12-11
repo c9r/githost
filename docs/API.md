@@ -1246,6 +1246,8 @@ Wherever githost puts a decision to someone (a merge, a review, a fork run's app
 - An approved merge decision is for the head it approved, on the base it was approved for: a new commit, or a push by someone without write access, turns its auto-merge off and opens the decision again; auto-merge checks the approval again at the merge itself, so a retarget in between refuses it.
 - **Run approval:** a fork's run held for approval asks a `run_approval` decision of the repository's personal owner, else its first admin or writer; it can be delegated like any other. Approve the run itself (`POST …/actions/runs/{id}/approve`, which sends it to the runner); that settles the decision as the approver, with its chain. Approving it through `/decisions` answers 409. The pull request's author, the author's Bots and a Bot author's owner can't approve its run (403), delegated or not.
 - **Code owners' reviews can't be delegated yet:** under `require_code_owner_reviews`, an approval satisfies an owner set only when the approver is in it, so a code owner's review delegated to someone outside the set doesn't satisfy it. The delegate's approval still counts toward the review count.
+- The merge gate's reasons cite the chain: a counted approval as `kim (delegated by lee)`, one that doesn't count on this base as "not counted on main: …", and a self-approver's `require_merger_approval` hint says why.
+- **Not yet:** GraphQL reviews don't carry `delegated_by` (REST does), and standing rules are per repository (no organization-level rules).
 
 **The Decision:**
 ```json
@@ -1272,7 +1274,7 @@ Errors: 403 (not yours to make, the author rule, a missing role), 409 (already d
 
 **Standing delegation:** `POST …/decisions/rules {delegate, kinds: [...], refs?: [patterns], expires_at?, note?}` makes "always let builder-7 decide merges on agents/*" part of the repository's access policy (≤20 per person per repository; admins can turn standing delegation off). A matching decision asked of you is created already delegated, attributed to the rule (`standing_rule`), and you are notified; you can take it back while it is open. Rules say when they lapse (`expires_in_days`, `expiring` within 7 days) and warn with a `decision_rule` `expiring` event 7 days and 1 day before; a lapsed rule is removed (`expired`). Nothing stops silently.
 
-**Events:** `decision` with `action` `asked`, `delegated`, `decided`, `taken_back`, and `decision`, `actor_id`, `on_behalf_of` (the first delegator), `chain`, `note`, `standing_rule`, and `self_approval` when it applies. They reach webhooks (event `decision`; `decision_rule` for rules), notifications (the new holder with reason `delegated`; delegators when it is decided), and the issue or pull request timeline (`decision_asked`, `decision_delegated`, `decision_decided`, `decision_taken_back`).
+**Events:** `decision` with `action` `asked`, `delegated`, `decided`, `taken_back`, and `decision`, `actor_id`, `on_behalf_of` (the first delegator), `chain`, `note`, `standing_rule`, and `self_approval` when it applies. They reach the index feed (`/api/repos/:r/events?types=decision`), webhooks (event `decision`; `decision_rule` for rules), notifications (the new holder with reason `delegated`; delegators when it is decided), and the issue or pull request timeline (`decision_asked`, `decision_delegated`, `decision_decided`, `decision_taken_back`).
 
 ## Rate limits
 

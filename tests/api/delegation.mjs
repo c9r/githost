@@ -391,6 +391,9 @@ export async function run(t) {
       const m = await call("PUT", `${V}/pulls/${pr}/merge`, { ...as(bot1), body: { merge_method: "merge" } });
       eq(m.status, 405, `bot1 merges its own: ${m.text}`);
       expect(m.text.includes("require_merger_approval"), `why: ${m.text}`);
+      // The gate's reasons cite the chain (design: "the merge gate's reasons cite the chain").
+      const mine = (await ok("GET", `${V}/pulls/${pr}`, as(bot1))).merge_blockers ?? [];
+      expect(mine.some((b) => b.rule === "require_merger_approval" && b.hint.includes(`${bot1.name} (delegated by ${lee.name})`)), `merger hint cites the chain: ${JSON.stringify(mine)}`);
     } finally {
       await unprotect("agents/*");
     }
@@ -410,6 +413,10 @@ export async function run(t) {
       await ok("PATCH", `${V}/pulls/${pr}`, { auth: bearer(anaAuth), body: { base: "main" } });
       const after = await ok("GET", `${V}/pulls/${pr}`, as(lee));
       expect((after.merge_blockers ?? []).some((b) => b.reason === "approval required"), `by_owner kept, so main refuses it: ${JSON.stringify(after.merge_blockers)}`);
+      expect(
+        (after.merge_blockers ?? []).some((b) => b.hint.includes(`not counted on main: ${anaBot.name} (delegated by ${lee.name})`)),
+        `the blocker cites the chain of the approval that doesn't count: ${JSON.stringify(after.merge_blockers)}`,
+      );
     } finally {
       await unprotect("agents/*");
       await unprotect("main");
@@ -459,6 +466,18 @@ export async function run(t) {
     eq(p.head.sha, f2, "the fork push re-syncs the pull request");
     eq([p.auto_merge, p.merged], [null, false], "auto-merge off, not merged");
     eq((await ok("GET", `${PV}/decisions/${d.id}`, as(lee))).state, "open", "the decision is open again");
+  });
+  await check("delegation: decision events reach the index feed (/api/repos/:r/events?types=decision) with their chain", async () => {
+    let f;
+    for (let i = 0; i < 60; i++) {
+      f = await ok("GET", `/api/repos/${repo}/events?types=decision&limit=1000`, as(lee));
+      if ((f.events ?? []).some((e) => e.action === "delegated") && f.events.some((e) => e.action === "decided")) break;
+      await new Promise((res) => setTimeout(res, 500));
+    }
+    const evs = f.events ?? [];
+    const del = evs.find((e) => e.action === "delegated" && (e.chain ?? e.decision?.chain)?.length);
+    expect(del, `a delegated event in the feed: ${JSON.stringify(evs.slice(0, 3))}`);
+    expect(evs.some((e) => e.action === "decided"), "a decided event in the feed");
   });
   await hooks.close?.();
 }
