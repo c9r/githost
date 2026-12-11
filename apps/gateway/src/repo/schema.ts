@@ -13,6 +13,7 @@ import { migrateProvenance } from "../provenance/store";
 import { PROTECTION_SCHEMA } from "../pulls/protection";
 import { RELEASE_SCHEMA } from "../releases/store";
 import core0002 from "../../migrations/core/0002-r2-layout.sql";
+import ci0002 from "../../migrations/ci/0002-run-title.sql";
 import queue0001 from "../../migrations/queue/0001-merge-queue.sql";
 import { ACCESS_SCHEMA, migrateAccess } from "./access";
 import { migrateDecisions } from "./decisions";
@@ -158,5 +159,6 @@ export const REPO_MIGRATIONS: readonly Migration[] = [
     ensureCiSchema(s.sql);
   }),
   { aspect: "core", version: 2, name: "r2-layout", sql: core0002 },
+  { aspect: "ci", version: 2, name: "run-title", sql: ci0002 },
   { aspect: "queue", version: 1, name: "merge-queue", sql: queue0001 },
 ];
