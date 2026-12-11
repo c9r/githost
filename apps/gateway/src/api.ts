@@ -34,6 +34,7 @@ import {
 import { parseToken } from "./accounts/tokens";
 import { orgRoutes } from "./api/orgs";
 import { body, csrf, fail, HttpError, intParam, optStr, parseRole, patterns, str } from "./api/http";
+import { exportRoutes, restoreRoutes } from "./repo/export-routes";
 import { type Actor, type MergeMethod, type ReviewRow, reviewRef } from "./repo";
 import { type CollabCtx, dispatch } from "./issues/http";
 import { issueRoutes } from "./issues/routes";
@@ -341,6 +342,12 @@ async function repoRoutes(req: Request, env: Env, url: URL, name: string, rest: 
     await c.stub.setProtected(pats, actor(c));
     return json({ patterns: pats });
   }
+  if (a === "export" || a === "restore") {
+    // Export and restore (docs/BACKUP.md): everything in the repository, so its admins only.
+    need(c, "members:admin");
+    const who = { key: c.key, stub: c.stub };
+    return a === "export" ? exportRoutes(req, env, url, who, rest.slice(1)) : restoreRoutes(req, env, url, who, rest.slice(1));
+  }
   if (a === "imports") {
     if (!canWrite(c)) fail(403, "writers only");
     return importRoutes(req, env, { repo: c.key, handle: c.repo, auth: c.auth, stub: c.stub }, rest.slice(1));
@@ -627,6 +634,8 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     const name = parts[1];
     if (m === "POST") {
       if (!p.admin && p.name.toLowerCase() !== name.toLowerCase()) fail(403, "administrators, or the principal itself");
+      // Rotation mints a full-access token: a fine-grained one may not widen itself (as api/tokens.ts).
+      if (auth.subject.token) fail(403, "fine-grained tokens can't rotate; use a session or a full-access token");
       const stub = accountStub(env, name);
       // Rotation ends every credential, then (an explicit administrator's or the principal's own
       // act) restores the account so the new token works: the one documented way an

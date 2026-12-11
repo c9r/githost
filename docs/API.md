@@ -229,6 +229,18 @@ today's behaviour: a pull request, 1 approval of the current head, stale approva
 the merger one of the approvers, admins included. Replacing the list drops the rules of the
 patterns it leaves out, and keeps the rest.
 
+### Export and restore: `/api/repos/:repo/export`, `/api/repos/:repo/restore` (repository admins)
+A whole repository, out and back in bounded pieces. `pnpm backup` drives these (`scripts/backup.mjs`), and `docs/BACKUP.md` describes the format and what a restore keeps.
+- `POST …/export` → `201` manifest: `{format, id, repo, exported_at, migrations, r2_layout, tables: [{name, columns, rows}], packs: [{key, r2, bytes, objects}], prefixes, not_exported}`. The repository's tables are snapshotted in one transaction, and the snapshot is kept for a day.
+- `GET …/export/:id/tables/:table?after=<n>` → `{columns, rows, next}`, at most 4 MiB of rows. Pass `next` as `after` until it's `null`.
+- `GET …/export/:id/objects?prefix=<i>&cursor=` → `{objects: [{path, size}], cursor}`, the R2 objects under `prefixes[i]`, 1,000 at a time.
+- `GET …/export/:id/object?path=<path>` → the bytes of a pack (`packs/{key}/…`) or an object.
+- `DELETE …/export/:id` → `204`.
+- `POST …/restore` `{manifest}` → `201 {id}`. The repository must be empty. An export from a newer githost answers `422`.
+- `POST …/restore/:id/tables/:table` `{columns, rows}` → `{staged}`, at most 8 MiB per request.
+- `PUT …/restore/:id/object?path=` with the bytes (at most 64 MiB), or in parts: `POST …/restore/:id/uploads?path=` → `{upload, partSize}`, then `PUT …/uploads/:upload/parts/:n?path=` → `{partNumber, etag}`, then `POST …/uploads/:upload/complete?path=` `{parts}`.
+- `POST …/restore/:id/commit` → `{rows}`. Replaces the repository's tables with the export's in one transaction.
+
 ### Branch protection (GitHub's shapes; under `/api/repos/:repo` and `/api/v3/repos/:owner/:name`)
 - `GET|PUT|DELETE …/branches/{branch}/protection` (maintainers and admins). `{branch}` may be
   a branch or a pattern (`release/*`, URL-encoded or not). GET returns the rule written for
@@ -397,7 +409,7 @@ number of branches: Repo state, one engine call, one Repo query for open pull re
 Registry lookup when an author email is a noreply address. A repository has at most 100 000
 branches listed.
 
-### `GET /api/repos/:repo/readme?ref=<ref|oid>&path=<dir>`
+### `GET /api/repos/:repo/readme?ref=<ref|oid>&path=<dir|file>`
 The README of `path` (default the root), rendered: `{"ref", "commit", "path", "name", "oid",
 "size", "markup": "markdown"|"text", "html", "truncated"}`. The pick follows GitHub: `README.md`
 (any case, any Markdown extension) first, then `README`, `README.txt` and other `README.*`,
@@ -406,7 +418,10 @@ footnotes, sanitized (no scripts, styles, event handlers or unknown schemes). He
 `#fragment` links carry GitHub's `user-content-` prefix. Relative links point at this host's
 pages at `ref` (`/r/<repo>/blob?…` for files, `/r/<repo>/tree?…` for directories) and relative
 images at `raw`. Source past 512 KiB is cut (`truncated: true`). 404 `README not found` when the
-directory has none.
+directory has none. `path` may also name a Markdown file (`.md`, `.markdown`, `.mdown`, `.mkdn`,
+`.mkd`, any case), which renders the same way, its relative links resolved from its own directory:
+how a file page shows Markdown. Any other file is a 422. (The v3 `readme` stays directory-only, as
+on GitHub.)
 
 ### `GET /api/repos/:repo/archive/<ref>.tar.gz` and `…/archive/<ref>.zip`
 The tree at `ref` as an archive, every path under `<repo>-<ref>/` (a commit id is shortened

@@ -26,6 +26,10 @@ A git host for AI agents on Cloudflare. The design rationale, including where th
 
 ## Durable Objects (SQLite storage)
 
+Every class's tables change only through its versioned, append-only migration list (`src/migrate.ts`: `applyAspectMigrations` on every start, entries per aspect, recorded in `_migrations`). Never edit a migration that has landed, and only expand in one release (see `docs/UPGRADING.md`, which also covers D1 and the classes' `exports`).
+
+A repository exports and restores whole (`src/repo/export.ts`, `src/repo/export-routes.ts`, `scripts/backup.mjs`; `docs/BACKUP.md`): a one-transaction snapshot of the Repo DO's tables read out in pages of at most 4 MiB, with packs and R2 objects one per request.
+
 **Registry**, a singleton (`idFromName("registry")`), in `src/registry.ts`:
 - `agents(name PK, token_hash, created_at)`. The token is `ghat_` plus 256 random bits, stored as its SHA-256 hex.
 - `repos(name PK, created_at)`
