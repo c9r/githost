@@ -1,6 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { applyAspectMigrations, baseline, type Migration } from "../migrate";
 import type { Env } from "../env";
+import { migrateD1 } from "../d1migrate";
 import type { ReviewRow } from "../repo";
 import type { HeadChecks } from "../pulls/checks";
 import { handleOf, isOrgEvent, type OrgEvent, type QueueBody, type RepoEvent, type StateMessage } from "./emit";
@@ -311,11 +312,21 @@ export class Index extends DurableObject<Env> {
     this.sql = ctx.storage.sql;
     applyAspectMigrations(ctx.storage, INDEX_MIGRATIONS);
 
+    // DB_INDEX, the read copy this DO writes (src/d1migrate.ts): current before any call.
+    void ctx.blockConcurrencyWhile(() => migrateD1(this.sql, env.DB_INDEX, "index").catch((e) => console.error("DB_INDEX migration", e)));
     this.done = this.meta("rid_backfill") === "done";
     if (!this.done) {
       if (this.backfillLeft()) void ctx.storage.setAlarm(Date.now());
       else this.finishBackfill();
     }
+  }
+
+  /**
+   * Apply this DO's pending D1 migrations now and return the versions (admin, after a deploy:
+   * Workers read DB_INDEX before a quiet DO would wake and migrate it). Throws if D1 refuses.
+   */
+  async migrate(): Promise<Record<string, number>> {
+    return { "d1:index": await migrateD1(this.sql, this.env.DB_INDEX, "index") };
   }
 
   // ---- the rid backfill: bounded, one alarm at a time ----

@@ -93,7 +93,8 @@ describe("DO schema migrations", () => {
         if (c.apply) applyAspectMigrations(s.storage, c.list);
         const after = schemaOf(sql);
         expect(after.length).toBeGreaterThan(1);
-        expect(appliedMigrations(sql).size).toBe(c.list.length);
+        // Records of the class's own list; a D1 writer also records its D1 files there (aspect "d1:…", src/d1migrate.ts).
+        expect([...appliedMigrations(sql)].filter((k) => !k.startsWith("d1:")).length).toBe(c.list.length);
         dropAll(sql);
         expect(schemaOf(sql)).toEqual([]);
         const baselines = c.list.filter((m) => m.name === "baseline");
