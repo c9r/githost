@@ -555,7 +555,9 @@ and files, the Code tab, a pull request list, Actions, notifications and setting
    an element with `border-radius`**; and a **bar has square ends** (no `border-radius` of its own). Checked from computed styles in Chrome
    (`tests/ui/rule.mjs`), at rest and with every interactive item forced into `:hover`,
    `:focus-visible` and `:active` through CDP, with every `<details>` open (menus, the phone
-   drawer). A fill is a background that differs from the one behind the item (or a gradient, or a
+   drawer). The rule runs on the key pages and, with `--all-pages` (as `pnpm test:ui` and the gate
+   run it), on every other page in `scripts/ui-pages.mjs`, the list `scripts/ui-shots.mjs` shoots:
+   add a new page there. A fill is a background that differs from the one behind the item (or a
    pseudo-element covering it); a bar is a border side ≥ 2px thicker than its opposite, a one-sided
    box-shadow (offset ≥ 2px, no blur or spread), or a `::before`/`::after` ≤ 4px thick and ≥ 8px
    long (on the item, or on a parent it is the only child of). Borders and outlines all round a
