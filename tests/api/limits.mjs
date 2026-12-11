@@ -285,10 +285,18 @@ async function main() {
 
   await check("anonymous callers are limited per IP (60 a minute, the ANON_LIMITER binding)", async () => {
     const ip = { "cf-connecting-ip": `10.9.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250)}` };
-    const seen = [];
-    for (let i = 0; i < 61; i++) seen.push((await call("GET", v3("/users/acceptance"), { auth: null, headers: ip })).status);
-    eq(seen.slice(0, 60).filter((s) => s !== 200), [], "the first 60");
-    const r = await call("GET", v3("/users/acceptance"), { auth: null, headers: ip });
+    // The binding counts in fixed 60 s windows aligned to the wall clock (miniflare's
+    // RateLimiterObject), so a window may roll over while this runs and start
+    // the count again: one fixed count of requests flakes under load. Ask until refused (for up
+    // to 3 minutes): never before the 61st request, and some window always fills.
+    let r, n = 0;
+    const until = Date.now() + 180_000;
+    do {
+      r = await call("GET", v3("/users/acceptance"), { auth: null, headers: ip });
+      n++;
+    } while (r.status === 200 && Date.now() < until);
+    expect(r.status !== 200, `never refused in ${n} requests`);
+    expect(n > 60, `refused at request ${n}: before the limit of 60`);
     eq([r.status, r.rate.remaining, r.rate.limit], [403, "0", "60"], "refused");
     expect(r.json.message.startsWith("API rate limit exceeded for your IP address."), r.json.message);
     eq((await call("GET", v3("/users/acceptance"), { auth: null, headers: { "cf-connecting-ip": "10.250.0.1" } })).status, 200, "another IP");
