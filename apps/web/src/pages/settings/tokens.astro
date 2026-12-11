@@ -174,7 +174,7 @@ const isAgent = !!agent || me?.kind === "agent";
                         </p>
                       </div>
                     </div>
-                    {!t.revokedAt && confirming !== t && <div class="set-row-side"><Button size="sm" variant="outline-danger" href={withQ({ confirm: "revoke", id: t.id })} aria-label={`Revoke ${t.name}`}>Revoke…</Button></div>}
+                    {!t.revokedAt && confirming !== t && <div class="set-row-side"><Button size="sm" href={withQ({ confirm: "revoke", id: t.id })} aria-label={`Revoke ${t.name}`}>Revoke…</Button></div>}
                   </div>
                   {confirming === t && (
                     <Confirm id="revoke" title={`Revoke “${t.name}”?`} action={here} value="revoke" confirm="Yes, revoke it" cancel={here}>
