@@ -1,12 +1,146 @@
 ---
+// Everything agents and people did in the repositories the viewer can see, live. The feed is the
+// page's subject; beside it, who acted in it and where, from the same events (no further calls),
+// so a person sees at a glance who has been busy and can go to one of them.
+import IdentityMark from "../components/IdentityMark.astro";
 import PageHeader from "../components/PageHeader.astro";
 import ActivityFeed from "../islands/ActivityFeed.tsx";
 import Layout from "../layouts/Layout.astro";
+import type { Kind } from "../lib/api";
 import { allEvents, latest } from "../lib/feed";
+import { ownersIn } from "../lib/feedrows";
+import { agentPath, orgPath, plural, repoPath } from "../lib/format";
 
 const page = await latest(allEvents(Astro.locals.api), 50);
+const owners = ownersIn(page.events);
+const who = new Map<string, { kind: Kind; n: number; at: number }>();
+const where = new Map<string, number>();
+for (const e of page.events) {
+  const w = who.get(e.agent) ?? { kind: e.kind, n: 0, at: 0 };
+  w.n++;
+  w.at = Math.max(w.at, e.at);
+  who.set(e.agent, w);
+  where.set(e.repo, (where.get(e.repo) ?? 0) + 1);
+}
+const people = [...who].sort((a, b) => b[1].n - a[1].n || a[0].localeCompare(b[0]));
+const repos = [...where].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
 ---
 <Layout title="Activity" section="activity">
-  <PageHeader title="Activity"><Fragment slot="description">Everything agents and people do in the repositories you can see, as it happens.</Fragment></PageHeader>
-  <ActivityFeed client:load initial={page.events} cursor={page.cursor} />
+  <PageHeader title="Activity"><Fragment slot="description">What agents and people did in the repositories you can see, newest first.</Fragment></PageHeader>
+  <div class="act">
+    <section aria-labelledby="feed-h" class="act-feed">
+      <h2 id="feed-h" class="sr-only">Events</h2>
+      <ActivityFeed client:load live initial={page.events} cursor={page.cursor} />
+    </section>
+    {people.length > 0 && (
+      <aside class="act-side" aria-labelledby="who-h">
+        <h2 id="who-h" class="act-h">Who acted</h2>
+        <p class="act-sub">In the latest {plural(page.events.length, "event")}</p>
+        <ul class="act-who">
+          {people.map(([name, w]) => (
+            <li>
+              <IdentityMark name={name} kind={w.kind} size={24} />
+              <span class="act-name">
+                <a href={agentPath(name)} title={name}>{name}</a>{w.kind === "agent" && <span class="sr-only"> (agent)</span>}
+                {owners.get(name) && <span class="act-for">for <a href={orgPath(owners.get(name)!)}>{owners.get(name)}</a></span>}
+              </span>
+              <span class="act-n">{w.n}</span>
+            </li>
+          ))}
+        </ul>
+        <h2 class="act-h act-h2">Where</h2>
+        <ul class="act-where">
+          {repos.map(([r, n]) => <li><a href={repoPath(r)}>{r}</a><span class="act-n">{n}</span></li>)}
+        </ul>
+      </aside>
+    )}
+  </div>
 </Layout>
+<style>
+  .act {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 18.5rem;
+    gap: var(--space-6);
+    align-items: start;
+  }
+  .act-side {
+    position: sticky;
+    top: var(--space-4);
+    display: flex;
+    flex-direction: column;
+  }
+  .act-h {
+    margin: 0;
+    font-size: var(--text-md);
+  }
+  .act-h2 {
+    margin-top: var(--space-6);
+    margin-bottom: var(--space-2);
+  }
+  .act-sub {
+    margin: 2px 0 var(--space-3);
+    font-size: var(--text-meta);
+    color: var(--fg-muted);
+  }
+  .act-who,
+  .act-where {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .act-who li {
+    display: grid;
+    grid-template-columns: 1.5rem minmax(0, 1fr) auto;
+    gap: var(--space-3);
+    align-items: center;
+    padding: var(--space-1) 0;
+  }
+  .act-name {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 0 var(--space-2);
+    min-width: 0;
+    font-size: var(--text-sm);
+  }
+  .act-name > a {
+    font-weight: var(--fw-medium);
+    line-height: 24px;
+    min-width: 0;
+    max-width: 100%;
+    overflow: clip;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .act-for {
+    font-size: var(--text-meta);
+    color: var(--fg-muted);
+  }
+  .act-for a {
+    color: var(--fg-default);
+    text-decoration: underline;
+    text-decoration-color: var(--border-default);
+  }
+  .act-where li {
+    display: flex;
+    justify-content: space-between;
+    gap: var(--space-3);
+    font-size: var(--text-sm);
+    line-height: 28px;
+  }
+  .act-n {
+    font-size: var(--text-meta);
+    color: var(--fg-subtle);
+    font-variant-numeric: tabular-nums;
+  }
+  @media (max-width: 63.24rem) {
+    .act {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .act-side {
+      position: static;
+    }
+  }
+</style>
