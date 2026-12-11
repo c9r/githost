@@ -8,7 +8,7 @@
 //
 // Tiny limits keep it fast, so it serves its own host with GITHOST_RATE_LIMITS (scripts/serve.mjs
 // passes it as RATE_LIMITS; tests only, never set in production): core 6, graphql 4, 3 writes a
-// minute, a 5-second window. run.mjs runs this as a child on a free port of its own.
+// minute, 20 page views, a 5-second window. run.mjs runs this as a child on a free port of its own.
 //   node tests/api/limits.mjs --serve        (or PORT=… against a host served with those limits)
 import { execFile, spawn } from "node:child_process";
 import { createWriteStream, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -21,7 +21,7 @@ import { throttling } from "@octokit/plugin-throttling";
 import { servePort } from "../port.mjs";
 import { auditCheck, installRecorder } from "./budget.mjs";
 
-export const LIMITS = { core: 6, graphql: 4, minute: 3, hour: 100, windowS: 5 };
+export const LIMITS = { core: 6, graphql: 4, minute: 3, hour: 100, windowS: 5, web: 20 };
 
 const PORT = process.argv.includes("--serve") ? await servePort() : Number(process.env.PORT || 8792);
 const TOKEN = process.env.ACCEPTANCE_TOKEN || "api-test-token";
@@ -243,6 +243,36 @@ async function main() {
       }
     eq((await ok("GET", v3("/rate_limit"), { auth: bearer(ivy) })).rate.used, before, "X-RateLimit-Used unchanged");
     eq((await call("GET", v3("/user"), { auth: bearer(ivy) })).status, 200, "the API still answers");
+  });
+
+  await check("an agent scraping the UI's pages meets the page-view limit: a 429 githost page with Retry-After", async () => {
+    const a = await agent("scrape");
+    const s = await ok("POST", "/api/session", { auth: null, body: { name: a.name, token: a.token } });
+    const cookie = `githost_session=${s.session}`;
+    const page = async () => {
+      const r = await fetch(BASE + "/settings/tokens", { headers: { cookie } });
+      return { status: r.status, retry: r.headers.get("retry-after"), type: r.headers.get("content-type"), html: await r.text() };
+    };
+    let first = null;
+    for (let i = 0; i < 50 && !first; i++) {
+      const p = await page();
+      if (p.status === 429) first = { ...p, n: i + 1 };
+      else eq(p.status, 200, `page ${i + 1}`);
+    }
+    expect(first, "never limited in 50 pages");
+    // The window (5 s here) may roll over while it browses: at least the limit's worth went through.
+    expect(first.n > LIMITS.web, `limited after ${first.n - 1} pages; the limit is ${LIMITS.web}`);
+    expect(Number(first.retry) >= 1, `Retry-After: ${first.retry}`);
+    expect(/^text\/html/.test(first.type ?? ""), `content-type ${first.type}`);
+    expect(/<title>Too many requests/.test(first.html) && /pages are paused until/.test(first.html), "githost's 429 page");
+    // A form post is an action, not browsing: it isn't charged or refused, so nothing typed is lost.
+    const post = await fetch(BASE + "/settings/tokens", { method: "POST", redirect: "manual", headers: { cookie, origin: BASE, "content-type": "application/x-www-form-urlencoded" }, body: "action=create&name=" });
+    const html = await post.text();
+    eq(post.status, 200, "a form post past the limit");
+    expect(/Give the token a name/.test(html), "the form's own answer");
+    eq((await page()).status, 429, "pages are still paused");
+    // The API is a separate limit: still open to the agent.
+    eq((await call("GET", v3("/user"), { auth: bearer(a) })).status, 200, "the API answers");
   });
 
   await check("the admin token is exempt", async () => {

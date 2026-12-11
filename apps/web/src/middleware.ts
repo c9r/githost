@@ -21,10 +21,18 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
   if (session && !isPublic) {
     // Who's signed in, and their unread count for the header's dot, in parallel. A missing or
     // failing count only means no dot.
-    const [me, unread] = await Promise.allSettled([ctx.locals.api.me(), ctx.locals.api.unreadCount()]);
+    const [me, unread] = await Promise.allSettled([ctx.locals.api.me(ctx.request.method === "GET" || ctx.request.method === "HEAD"), ctx.locals.api.unreadCount()]);
     if (me.status === "fulfilled") ctx.locals.me = me.value;
     else {
       const e = me.reason;
+      // Too many pages in a short time (the gateway's page-view limit): GitHub-style 429, in HTML.
+      if (e instanceof ApiError && e.status === 429) {
+        ctx.locals.retryAfter = Number(e.body.retry_after) || 60;
+        ctx.locals.retryPath = path + ctx.url.search;
+        const res = await next("/429");
+        res.headers.set("x-githost-web-subrequests", String(budget.used));
+        return res;
+      }
       if (!(e instanceof ApiError && e.status === 401)) throw e;
       ctx.cookies.delete(SESSION_COOKIE, { path: "/" });
     }
@@ -44,3 +52,4 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
   if (!res.headers.has("cache-control")) res.headers.set("cache-control", "private, no-store");
   return res;
 });
+
