@@ -242,6 +242,8 @@ pub(crate) fn tree(g: &gix::Repository, o: &Value) -> Res<Out> {
     Ok(Out::Json(200, json!({"commit": commit.to_string(), "path": path, "entries": entries, "truncated": truncated, "total": total})))
 }
 
+/// `{commit, path, head?}` → the file's bytes (at most `head` of them), `x-githost-oid` and
+/// `x-githost-size` (the whole size).
 pub(crate) fn blob(g: &gix::Repository, o: &Value) -> Res<Out> {
     let commit = oid(o, "commit")?;
     let path = clean_path(o);
@@ -251,7 +253,12 @@ pub(crate) fn blob(g: &gix::Repository, o: &Value) -> Res<Out> {
         return Ok(not_found("file"));
     }
     let b = g.find_blob(e.object_id())?;
-    Ok(Out::Bytes(b.data.clone(), e.object_id().to_string()))
+    // `head`: only the first `head` bytes cross (the gateway's /api blob inlines at most 1 MiB);
+    // `x-githost-size` always carries the whole size. Large answers go out chunked, with no
+    // content-length, so without it the gateway had to read every byte to count them (#104).
+    let size = b.data.len();
+    let n = o.get("head").and_then(Value::as_u64).map_or(size, |h| (h as usize).min(size));
+    Ok(Out::Blob { data: b.data[..n].to_vec(), oid: e.object_id().to_string(), size })
 }
 
 /// `{commit, path}` → `{oid, language, lines}`: the file as highlighted HTML lines

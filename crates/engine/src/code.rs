@@ -1037,6 +1037,17 @@ mod tests {
     }
 
     #[test]
+    fn blob_head_sends_only_the_head_and_the_whole_size() {
+        let r = crate::merge::tests::Repo::new("blob-head");
+        let c = r.commit("big.txt", &"0123456789\n".repeat(1000), "11,000 bytes");
+        let g = r.open();
+        let Out::Blob { data, size, .. } = api::blob(&g, &json!({"commit": c.to_string(), "path": "big.txt", "head": 100})).unwrap() else { panic!() };
+        assert_eq!((data.len(), size), (100, 11_000));
+        let Out::Blob { data, size, .. } = api::blob(&g, &json!({"commit": c.to_string(), "path": "big.txt"})).unwrap() else { panic!() };
+        assert_eq!((data.len(), size), (11_000, 11_000));
+    }
+
+    #[test]
     fn pull_diff_pages_build_only_their_files() {
         let r = crate::merge::tests::Repo::new("diff-page");
         let a = r.commit("seed.txt", "0\n", "seed");

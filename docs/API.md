@@ -421,7 +421,9 @@ builds it once per (tree, prefix) and stores it in R2 for at least 12 hours.
 files, `path` relative to the repo root). 404 if the path isn't a directory. At most `limit`
 entries (default and most 10,000); past it `truncated` is true. `total` is the directory's
 entry count, or null when a recursive listing was truncated (it stops walking at the limit).
-For a whole tree past 10,000 entries, use v3 `git/trees` (100,000) or clone.
+The 10,000 cap is a Worker memory bound: a recursive listing at 100,000 entries measured
++62 MB of Worker memory. GitHub-shaped clients use v3 `git/trees`, which truncates at 100,000
+entries as GitHub does; past that, clone.
 
 ### `GET /api/repos/:repo/blob?ref=<ref|oid>&path=<file>`
 `{"path", "oid", "size", "binary": bool, "content": string|null, "encoding": "utf-8"|"base64"}`

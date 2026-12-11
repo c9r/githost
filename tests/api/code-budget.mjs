@@ -229,9 +229,11 @@ export async function run(t) {
     eq([ten.entries.length, ten.truncated, ten.total], [10, true, 1001], "/tree?limit=10 of 1,001 entries");
     const rec = (await get(`${A}/tree?ref=main&recursive=1&limit=50`)).json();
     eq([rec.entries.length, rec.truncated, rec.total], [50, true, null], "/tree?recursive=1&limit=50");
-    await get(`${A}/blob?ref=main&path=big.txt`);
+    // #104: past INLINE, the engine sends only the head and the whole size (x-githost-size).
+    const bb = (await get(`${A}/blob?ref=main&path=big.txt`)).json();
+    eq([bb.size, bb.content], [17 * 96 * 1024, null], "/blob of a 1.6 MB file: its size, no content");
     await get(`${A}/blob?ref=main&path=src%2Fnear-cap.ts`);
-    await get(`${A}/raw?ref=main&path=big.txt`);
+    eq((await get(`${A}/raw?ref=main&path=big.txt`)).body.length, 17 * 96 * 1024, "/raw streams the whole file");
     await get(`${A}/highlight?ref=main&path=src%2Fnear-cap.ts`);
     await get(`${A}/highlight?ref=main&path=src%2Fover-cap.ts`);
     await get(`${A}/readme?ref=main`);
@@ -250,7 +252,8 @@ export async function run(t) {
     await get(`${A}/branches?per_page=100&page=11`);
     for (const ext of ["tar.gz", "zip"]) {
       await get(`${A}/archive/main.${ext}`); // built by the engine
-      await get(`${A}/archive/main.${ext}`); // stored
+      const st = await get(`${A}/archive/main.${ext}`); // stored: re-sliced, content-length kept (#104)
+      eq(Number(st.res.headers.get("content-length")), st.body.length, `stored ${ext}: content-length is the body's length`);
     }
   });
 
