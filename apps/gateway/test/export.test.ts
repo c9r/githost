@@ -63,6 +63,28 @@ describe("repository export and restore (DO side)", () => {
     expect(m.tables.some((t) => /_fts(_|$)/.test(t.name))).toBe(false);
   });
 
+  // Retention (PRODUCT.md): what githost keeps forever, an export must carry. Every table is
+  // exported unless NOT_EXPORTED names it with a reason, so a new table from any stream is
+  // exported by default; this catches the other ways out: a stale entry, an empty reason, or a
+  // table whose name starts with "_" (export skips those as its own and SQLite's).
+  it("covers every table of a Repo DO: exported, or not exported with a reason", async () => {
+    await runInDurableObject(repoStub(env, "exp/cover"), async (r: Repo, s) => {
+      const sql = s.storage.sql;
+      const m = await r.exportStart();
+      const all = sql
+        .exec<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' AND name NOT LIKE '\\_cf\\_%' ESCAPE '\\' AND name NOT LIKE '\\_x\\_%' ESCAPE '\\' AND name NOT LIKE '\\_r\\_%' ESCAPE '\\'")
+        .toArray()
+        .map((t) => t.name)
+        .sort();
+      const exported = new Set(m.tables.map((t) => t.name));
+      const unaccounted = all.filter((t) => !exported.has(t) && !(t in NOT_EXPORTED));
+      expect(unaccounted, "tables neither exported nor in NOT_EXPORTED (src/repo/export.ts)").toEqual([]);
+      const stale = Object.keys(NOT_EXPORTED).filter((t) => !all.includes(t));
+      expect(stale, "NOT_EXPORTED names tables a Repo DO doesn't have").toEqual([]);
+      for (const [t, why] of Object.entries(NOT_EXPORTED)) expect(why.length, `NOT_EXPORTED.${t} needs a reason`).toBeGreaterThan(10);
+    });
+  });
+
   it("pins the snapshot's packs against a repack's clean-up until the export is dropped", async () => {
     await runInDurableObject(repoStub(env, "exp/pin"), async (r: Repo, s) => {
       const sql = s.storage.sql;
