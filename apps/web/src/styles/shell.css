@@ -75,8 +75,10 @@
 .sections a[aria-current="page"] {
   font-weight: var(--fw-semibold);
 }
+/* Square, as the tab's: the section carries a bar. */
 .sections a:focus-visible {
   outline-offset: -2px;
+  border-radius: 0;
 }
 /* Reserve the bold width so the row doesn't shift when the current section changes. */
 .sections .section-label {
