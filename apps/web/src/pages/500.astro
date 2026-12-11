@@ -1,6 +1,6 @@
 ---
 import Button from "../components/Button.astro";
-import Flash from "../components/Flash.astro";
+import ErrorState from "../components/ErrorState.astro";
 import Layout from "../layouts/Layout.astro";
 import { dashboardPath, reposPath } from "../lib/format";
 interface Props { error: unknown }
@@ -8,10 +8,12 @@ const { error } = Astro.props;
 const message = error instanceof Error ? error.message : String(error ?? "unknown error");
 ---
 <Layout title="Something went wrong">
-  <div class="stack">
-    <h1>Something went wrong</h1>
-    <Flash variant="danger" title="The page couldn't be built." live>{message}</Flash>
-    <p class="muted">Reloading may work; if it keeps happening, the message above is what to report.</p>
-    <div class="row"><Button variant="primary" href={dashboardPath()}>Go to Overview</Button><Button href={reposPath()}>Repositories</Button></div>
-  </div>
+  <ErrorState status={500} title="Something went wrong" icon="alert">
+    <p>This page couldn't be built. Reloading may work; if it keeps happening, this is the message to report:</p>
+    <pre class="err-msg" role="alert">{message}</pre>
+    <Fragment slot="actions"><Button variant="primary" href={dashboardPath()}>Go to Overview</Button><Button href={reposPath()}>Repositories</Button></Fragment>
+  </ErrorState>
 </Layout>
+<style>
+  .err-msg { margin: 0; padding: var(--space-3); border-left: 2px solid var(--border-danger); background: var(--bg-inset); font-family: var(--font-mono); font-size: var(--text-xs); white-space: pre-wrap; overflow-wrap: anywhere; }
+</style>

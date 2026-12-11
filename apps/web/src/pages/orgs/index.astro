@@ -23,7 +23,7 @@ const orgs = await loadMyOrgs(Astro.locals.api);
           <IdentityMark name={o.org} kind="Organization" size={32} />
           <span class="oi-body">
             <a class="oi-name" href={orgPath(o.org)}>{o.org}</a>
-            <span class="oi-meta">{o.role === "owner" ? "You're an owner" : "You're a member"} · <a href={orgPeoplePath(o.org)}>People</a></span>
+            <span class="oi-meta">{o.role === "owner" ? "Owner" : "Member"} · <a href={orgPeoplePath(o.org)}>People</a></span>
           </span>
         </li>
       ))}
