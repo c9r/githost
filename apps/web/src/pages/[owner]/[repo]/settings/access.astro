@@ -154,7 +154,7 @@ const writes = (p: Permission) => order[p] <= order.push;
                   {manage && removing !== c && (
                     <div class="set-row-side">
                       <Button size="sm" href={`${withQ({ edit: c.login })}#grant`} aria-label={`Change ${c.login}'s access`}>Change…</Button>
-                      <Button size="sm" variant="outline-danger" href={`${withQ({ confirm: "remove", login: c.login })}#remove`} aria-label={`Remove ${c.login}`}>Remove…</Button>
+                      <Button size="sm" href={`${withQ({ confirm: "remove", login: c.login })}#remove`} aria-label={`Remove ${c.login}`}>Remove…</Button>
                     </div>
                   )}
                 </div>
@@ -189,7 +189,7 @@ const writes = (p: Permission) => order[p] <= order.push;
                         <p class="set-row-d"><span class="ac-perm">{permissionLabel(t.permission)}</span> · {PERMISSIONS.find((p) => p.key === t.permission)?.hint}</p>
                       </div>
                     </div>
-                    {ownsOrg && removingTeam !== t && <div class="set-row-side"><Button size="sm" variant="outline-danger" href={`${withQ({ confirm: "remove-team", team: t.slug })}#remove-team`} aria-label={`Remove the ${t.name} team`}>Remove…</Button></div>}
+                    {ownsOrg && removingTeam !== t && <div class="set-row-side"><Button size="sm" href={`${withQ({ confirm: "remove-team", team: t.slug })}#remove-team`} aria-label={`Remove the ${t.name} team`}>Remove…</Button></div>}
                   </div>
                   {removingTeam === t && (
                     <Confirm id="remove-team" title={`Remove the ${t.name} team?`} action={here} value="remove-team" confirm="Yes, remove the team" cancel={here}>
