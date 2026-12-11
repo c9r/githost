@@ -6,14 +6,14 @@ import type { IndexedReview, RepoSummaryRow } from "./events/index-do";
 import { ZERO_ID } from "./wire";
 import { deletePacks, repackPlan } from "./packstore";
 import { engineFetch } from "./budget";
-import { ciAlarm, ciOp, forgetSchema, jobLive } from "./ci/store";
+import { CiStore, ciAlarm, ciOp, forgetSchema, jobLive } from "./ci/store";
 import { migrateCollab } from "./issues/schema";
 import * as issues from "./issues/store";
 import { type Result, StoreError } from "./issues/store";
 import * as pulls from "./pulls/store";
 import * as threads from "./pulls/threads";
 import * as automerge from "./pulls/automerge";
-import { type Blocker, type Gate, gate, type Methods, type Who } from "./pulls/gate";
+import { type Blocker, type Gate, gate, type Methods, ruleFor, type Who } from "./pulls/gate";
 import type { HeadChecks } from "./pulls/checks";
 import { MAX_RULES, PROTECTION_SCHEMA, listRules, protectionSummary, pruneRules, putRule, type Rule, type StoredRule } from "./pulls/protection";
 import {
@@ -1260,10 +1260,23 @@ export class Repo extends DurableObject<Env> {
    * requested reviewers and, when asked, a page of its reviews. With settlePull after the engine,
    * an open pull costs two Repo DO calls (audit: tests/api/audit.mjs).
    */
-  pullView(n: number, include: { reviews?: { page: number; perPage: number }; reviewComments?: { page: number; perPage: number } } = {}) {
+  pullView(
+    n: number,
+    include: {
+      reviews?: { page: number; perPage: number };
+      reviewComments?: { page: number; perPage: number };
+      /** The pull's conversation comments (the issues store's, as GET …/issues/:n/comments). */
+      comments?: { perPage: number };
+      /** The head commit's latest check runs and combined status, from CI's store on this sql (GET …/pulls/:n/view). */
+      checks?: { perPage: number };
+      /** The base branch's required status check contexts (gate.ts's rule lookup). */
+      required?: boolean;
+    } = {},
+  ) {
     const d = pulls.getPull(this.sql, n);
     if (!d) return null;
     const s = this.state();
+    const ci = include.checks ? new CiStore(this.ctx.storage, this.env, "") : null;
     return {
       version: this.version(),
       pull: d,
@@ -1273,7 +1286,28 @@ export class Repo extends DurableObject<Env> {
       ...(include.reviews ? { reviews: pulls.verdicts(this.sql, n, include.reviews.page, include.reviews.perPage) } : {}),
       // The pull request page's review comments (GET …/pulls/:n/page), in the same call.
       ...(include.reviewComments ? { reviewComments: pulls.reviewComments(this.sql, n, null, include.reviewComments.page, include.reviewComments.perPage) } : {}),
+      ...(include.comments ? this.commentEnds(n, include.comments.perPage) : {}),
+      ...(ci && include.checks
+        ? {
+            checkRuns: ci.checksForRef(d.pull.head, { latest: true }, include.checks.perPage, 0),
+            status: ci.combinedStatus(d.pull.head, include.checks.perPage, 0),
+          }
+        : {}),
+      ...(include.required ? { required: ruleFor(this.sql, d.pull.target)?.rule.checks?.contexts ?? [] } : {}),
     };
+  }
+  /**
+   * pullView's comments: the first page and, past it, the last two pages (at least the last
+   * `perPage` comments, for `comments(last: N)`), at most 3 pages read.
+   */
+  private commentEnds(n: number, perPage: number) {
+    const comments = issues.issueComments(this.sql, n, null, 1, perPage);
+    const k = Math.ceil(comments.total / perPage);
+    if (k <= 1) return { comments, commentsLast: { offset: 0, items: comments.items } };
+    const from = Math.max(2, k - 1);
+    const items = [];
+    for (let p = from; p <= k; p++) items.push(...issues.issueComments(this.sql, n, null, p, perPage).items);
+    return { comments, commentsLast: { offset: (from - 1) * perPage, items } };
   }
   /**
    * After the engine: note what it found (noteCheck; may request code owners), evaluate the

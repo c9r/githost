@@ -28,14 +28,18 @@ import {
   type SelectionSetNode,
   valueFromASTUntyped,
 } from "graphql";
-import { BUDGET } from "../../budget";
 import { parseRepo, type RepoName } from "../../accounts/names";
 import { parseNodeId } from "./ids";
-import { CALLS, CALLS_AFTER, LEVEL_IMPLIES, levelSource, NEEDS, PROVIDES, SOURCE, type Source } from "./sources";
+import { CALLS, CALLS_AFTER, FREE_WITH, LEVEL_IMPLIES, levelSource, NEEDS, PROVIDES, SOURCE, type Source, STICKY } from "./sources";
 
 export const MAX_NODES = 100_000;
 export const MAX_DEPTH = 12;
 export const MAX_PAGE = 100;
+/**
+ * The most subrequests a request may plan: the program holds every route to 10 of the
+ * 16-subrequest budget (budget.ts), and a GraphQL request is one route.
+ */
+export const MAX_PLAN = 10;
 /** Repositories one request may touch (authorize: 1 + repos + owners Durable Object calls). */
 export const MAX_REPOS = 3;
 
@@ -121,9 +125,17 @@ export function planOf(schema: GraphQLSchema, doc: DocumentNode, op: OperationDe
         routeCost += src.cost;
         plan.sources.push(src.name);
       };
+      // Pull requests from a fork's branch are REST's (POST …/pulls: the fork's own authorization
+      // and pack adoption cost more than a GraphQL request may plan).
+      if (key === "Mutation.createPullRequest") {
+        const i = (a.input ?? {}) as { headRepositoryId?: unknown; repositoryId?: unknown };
+        if (i.headRepositoryId != null && i.headRepositoryId !== i.repositoryId)
+          plan.errors.push(err("RESOURCE_LIMITS_EXCEEDED", "Pull requests from another repository's branch are opened with POST /repos/{owner}/{repo}/pulls (head: \"owner:branch\").", f, fieldPath));
+      }
       const call = CALLS[key];
-      if (call) charge(SOURCE[call], `/${f.alias?.value ?? name}${JSON.stringify(a)}`);
-      if (CALLS_AFTER[key] && a.after) charge(SOURCE[CALLS_AFTER[key]], `/${f.alias?.value ?? name}${JSON.stringify(a)}`);
+      const free = !!FREE_WITH[key] && have.has(FREE_WITH[key]);
+      if (call && !free) charge(SOURCE[call], `/${f.alias?.value ?? name}${JSON.stringify(a)}`);
+      if (CALLS_AFTER[key] && (!call || free) && (a.after || a.before)) charge(SOURCE[CALLS_AFTER[key]], `/${f.alias?.value ?? name}${JSON.stringify(a)}`);
       const need = NEEDS[key];
       if (need && !have.has(need)) {
         const src = levelSource(owner.name, need);
@@ -136,6 +148,7 @@ export function planOf(schema: GraphQLSchema, doc: DocumentNode, op: OperationDe
       // A connection's nodes/edges (and an edge's node) are the connection's objects: same levels.
       const through = (type.name.endsWith("Connection") && (name === "nodes" || name === "edges")) || (type.name.endsWith("Edge") && name === "node");
       const childHave = PROVIDES[key] ? new Set(PROVIDES[key]) : through ? have : new Set<string>();
+      for (const l of STICKY) if (have.has(l)) childHave.add(l);
 
       const named = getNamedType(def.type);
       if (!f.selectionSet) continue;
@@ -180,9 +193,9 @@ export function planOf(schema: GraphQLSchema, doc: DocumentNode, op: OperationDe
   if (plan.repos.length > MAX_REPOS)
     plan.errors.push(new GraphQLError(`This query touches ${plan.repos.length} repositories; at most ${MAX_REPOS} are allowed per request.`, { extensions: { type: "RESOURCE_LIMITS_EXCEEDED" } }));
   plan.subrequests = authorizeCost(plan.repos.length) + routeCost;
-  if (plan.subrequests > BUDGET)
+  if (plan.subrequests > MAX_PLAN)
     plan.errors.push(
-      new GraphQLError(`This query could make up to ${plan.subrequests} subrequests, more than the ${BUDGET} a request may make; split it into smaller queries.`, { extensions: { type: "RESOURCE_LIMITS_EXCEEDED" } }),
+      new GraphQLError(`This query could make up to ${plan.subrequests} subrequests, more than the ${MAX_PLAN} a request may make; split it into smaller queries.`, { extensions: { type: "RESOURCE_LIMITS_EXCEEDED" } }),
     );
   return plan;
 }

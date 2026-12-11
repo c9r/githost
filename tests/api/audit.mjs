@@ -84,7 +84,7 @@ export const CEILINGS = {
   "GET {repo}/issues/{n}/events": 5, "GET {repo}/issues/{n}/timeline": 5, "GET {repo}/issues/comments": 4,
   "GET {repo}/issues/comments/{n}": 4, "GET {repo}/labels": 4, "GET {repo}/labels/{name}": 4,
   "GET {repo}/milestones": 4, "GET {repo}/milestones/{n}": 4, "GET {repo}/pulls": 4,
-  "GET {repo}/pulls/{n}": 10, "GET {repo}/pulls/{n}/page": 10, "GET {repo}/issues/{n}/page": 8, "GET {repo}/issues/{n}/lists": 6, "GET {repo}/pulls/{n}/comments": 4, "GET {repo}/pulls/{n}/commits": 6,
+  "GET {repo}/pulls/{n}": 10, "GET {repo}/pulls/{n}/page": 10, "GET {repo}/pulls/{n}/view": 10, "GET {repo}/issues/{n}/page": 8, "GET {repo}/issues/{n}/lists": 6, "GET {repo}/pulls/{n}/comments": 4, "GET {repo}/pulls/{n}/commits": 6,
   "GET {repo}/pulls/{n}/files": 6, "GET {repo}/pulls/{n}/merge": 4,
   "GET {repo}/pulls/{n}/requested_reviewers": 5, "GET {repo}/pulls/{n}/reviews": 4,
   "GET {repo}/pulls/{n}/reviews/{n}/comments": 4, "GET {repo}/pulls/{n}/threads": 4,
@@ -93,7 +93,7 @@ export const CEILINGS = {
   "GET {v3}/branches/{branch}/protection": 2, "GET {v3}/issues": 4, "GET {v3}/issues/{n}": 4,
   "GET {v3}/issues/{n}/comments": 4, "GET {v3}/issues/{n}/events": 5, "GET {v3}/issues/{n}/timeline": 5,
   "GET {v3}/issues/comments": 4, "GET {v3}/labels": 4, "GET {v3}/labels/{name}": 4, "GET {v3}/milestones": 4,
-  "GET {v3}/pulls": 4, "GET {v3}/pulls/{n}": 10, "GET {v3}/pulls/{n}/page": 10, "GET {v3}/issues/{n}/page": 8, "GET {v3}/issues/{n}/lists": 6, "GET {v3}/pulls/{n}/comments": 4,
+  "GET {v3}/pulls": 4, "GET {v3}/pulls/{n}": 10, "GET {v3}/pulls/{n}/page": 10, "GET {v3}/pulls/{n}/view": 10, "GET {v3}/issues/{n}/page": 8, "GET {v3}/issues/{n}/lists": 6, "GET {v3}/pulls/{n}/comments": 4,
   "GET {v3}/pulls/{n}/commits": 7, "GET {v3}/pulls/{n}/files": 6, "GET {v3}/pulls/{n}/requested_reviewers": 5,
   "GET {v3}/pulls/{n}/reviews": 4, "GET {v3}/pulls/{n}/reviews/{n}/comments": 4,
   "GET {v3}/pulls/{n}/threads": 4, "GET {v3}/pulls/{n}/threads/{n}": 5, "GET {v3}/pulls/comments": 4,
@@ -154,8 +154,9 @@ export const ROUTES = [
   "GET /issues/{n}/comments", "POST /issues/{n}/comments", "GET /issues/{n}/timeline", "GET /issues/{n}/events",
   "GET /issues/{n}/labels", "POST /issues/{n}/labels", "PUT /issues/{n}/labels", "DELETE /issues/{n}/labels", "DELETE /issues/{n}/labels/{name}",
   "PUT /issues/{n}/lock", "DELETE /issues/{n}/lock",
-  // Ours: the pages' bundles, each a fixed set of parts (pull page: GET pull's calls exactly, fork check included; conversation; menus).
-  "GET /issues/{n}/page", "GET /issues/{n}/lists", "GET /pulls/{n}/page",
+  // Ours: the pages' bundles, each a fixed set of parts (pull page: GET pull's calls exactly, fork check included; conversation; menus;
+  // the pull's view for GraphQL: the page's calls, with comments, head checks and required contexts from the same Repo DO read).
+  "GET /issues/{n}/page", "GET /issues/{n}/lists", "GET /pulls/{n}/page", "GET /pulls/{n}/view",
   "GET /issues/{n}/reactions", "POST /issues/{n}/reactions", "DELETE /issues/{n}/reactions/{id}",
   "GET /issues/comments", "GET /issues/comments/{n}", "PATCH /issues/comments/{n}", "DELETE /issues/comments/{n}",
   "GET /issues/comments/{n}/reactions", "POST /issues/comments/{n}/reactions", "DELETE /issues/comments/{n}/reactions/{id}",

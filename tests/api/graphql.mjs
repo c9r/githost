@@ -22,17 +22,18 @@ export const GRAPHQL_CEILINGS = {
   CommentCreate: 7, // 5; two aliased addComment in one request: 3 + 2 + 2
   IssueClose: 7,
   PullRequestForBranch: 7, // + list 1 + GET repo 3
-  PullRequestCreate: 12,
+  PullRequestCreate: 6, // + createPullRequest 3 (same repository; forks open over REST)
   PullRequestList: 4,
-  PullRequestByNumber: 13, // pr view: + pull page 7 + comments 1 + checks 2
+  PullRequestByNumber: 10, // pr view: + the pull's view 7 (comments, head checks in it)
   PullRequestProjectItems: 10,
-  PullRequestStatusChecks: 13, // + pull page 7 + checks 2 + rules 1
+  PullRequestStatusChecks: 10, // + the pull's view 7 (head checks, required contexts in it)
   PullRequest_fields: 1,
   PullRequest_fields2: 1,
   PullRequestReviewAdd: 8,
   PullRequestMerge: 8,
   PullRequestAutoMerge: 7,
   PullRequestForRun: 4,
+  PullRequestCommentEnds: 10, // + the pull's view 7: first 100 and last 100 comments in it
   ViewerAndRepo: 3, // gh api graphql: { viewer { login } repository { nameWithOwner isPrivate } }
 };
 
@@ -205,6 +206,20 @@ export async function graphqlChecks(t) {
     const pr = data(await gql(rita, Q.prView, { ...V, pr_number: feat }), "pr view").repository.pullRequest;
     const ctx = pr.statusCheckRollup.nodes[0].commit.statusCheckRollup.contexts.nodes;
     eq([pr.state, pr.mergeable, pr.comments.totalCount, pr.reviews.totalCount, pr.commits.totalCount, ctx.length, ctx.filter((c) => c.__typename === "StatusContext").length], ["OPEN", "MERGEABLE", 20, 20, 1, 60, 20], "pr view");
+    // The view bundle answers as the separate routes do (pull, reviews, comments, head checks, required contexts).
+    const view = await ok("GET", v3(`/pulls/${feat}/view`), { auth: bearer(rita) });
+    const same = async (what, got, path) => eq(JSON.stringify(got), JSON.stringify(await ok("GET", v3(path), { auth: bearer(rita) })), `view ${what} = GET ${path}`);
+    await same("comments", view.comments.body, `/issues/${feat}/comments?per_page=100`);
+    await same("reviews", view.reviews.body, `/pulls/${feat}/reviews?per_page=100`);
+    await same("check runs", view.check_runs, `/commits/${heads.feat}/check-runs?per_page=100`);
+    await same("status", view.status, `/commits/${heads.feat}/status?per_page=100`);
+    const lone = await ok("GET", v3(`/pulls/${feat}`), { auth: bearer(rita) });
+    eq([view.pull.body.head.sha, view.pull.body.mergeable, view.pull.body.comments, view.required_checks], [lone.head.sha, lone.mergeable, lone.comments, ["build"]], "view pull, required contexts");
+    // Past 100 comments: comments(last: 1) from the view's tail, first: 100 from its head, no more calls.
+    for (let i = 20; i < 105; i++) await ok("POST", v3(`/issues/${feat}/comments`), { auth: bearer(bob), body: { body: `p${i}` } });
+    const ends = await gql(rita, `query PullRequestCommentEnds($owner: String!, $repo: String!, $pr_number: Int!) { repository(owner: $owner, name: $repo) { pullRequest(number: $pr_number) { last: comments(last: 1) { totalCount nodes { body } } first: comments(first: 100) { nodes { body } pageInfo { hasNextPage } } } } }`, { ...V, pr_number: feat });
+    const ce = data(ends, "comment ends").repository.pullRequest;
+    eq([ce.last.totalCount, ce.last.nodes.map((c) => c.body), ce.first.nodes.length, ce.first.nodes[99].body, ce.first.pageInfo.hasNextPage], [105, ["p104"], 100, "p99", true], "comments past 100");
     data(await gql(alice, Q.prProjects, { ...V, number: feat }), "pr project items");
     const ref = data(await gql(alice, Q.prRef("number,headRefName,id"), { ...V, pr_number: feat }), "pr checks ref").repository.pullRequest;
     expect(data(await gql(alice, Q.fields), "fields").PullRequest.fields.some((f) => f.name === "isInMergeQueue"), "introspection lists isInMergeQueue");
@@ -248,14 +263,14 @@ export async function graphqlChecks(t) {
     eq([e.json.errors?.[0]?.type, e.headers.get("x-githost-subrequests")], ["RESOURCE_LIMITS_EXCEEDED", "0"], "per-object call on a list");
   });
 
-  await check("graphql: subrequests per operation, measured ≤ plan ≤ ceiling ≤ 16 (an unaudited operation fails)", async () => {
+  await check("graphql: subrequests per operation, measured ≤ plan ≤ ceiling ≤ 10 (an unaudited operation fails)", async () => {
     const rows = Object.entries(measured).sort();
     const bad = [
       ...missing,
       ...rows.flatMap(([op, m]) => [
         ...m.over.map((o) => `${op}: measured ${o}`),
         ...(!(op in GRAPHQL_CEILINGS) ? [`${op}: no ceiling: audit it`] : m.plan > GRAPHQL_CEILINGS[op] ? [`${op}: plan ${m.plan} > ceiling ${GRAPHQL_CEILINGS[op]}`] : []),
-        ...(m.plan > 16 ? [`${op}: plan ${m.plan} > 16`] : []),
+        ...(m.plan > 10 ? [`${op}: plan ${m.plan} > 10`] : []),
       ]),
     ];
     writeFileSync(join(tmp, "graphql-audit.txt"), rows.map(([op, m]) => `${op}\tplan ${m.plan}\tmeasured ${m.used}\tceiling ${GRAPHQL_CEILINGS[op] ?? "-"}`).join("\n") + "\n");
