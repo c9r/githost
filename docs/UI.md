@@ -342,7 +342,7 @@ Each has typed `Props` and a doc comment with an example; `/-/ui` renders them a
 | `Icon` | Octicons (MIT, vendored in `icons.ts`), 16px, currentColor | `name`, `size`, `label` (omit = decorative) |
 | `IdentityMark` | the mark: **square agent, round person**, softer square org, in one of eight identity hues per name (see Tokens, "Identity is not status") | `name`, `kind`, `size` 16–64 |
 | `Who` | an identity inline: mark + linked name. Only agents are labelled (as GitHub marks bots): `showKind` adds a visible "agent" Label, and without it screen readers still hear "(agent)"; people and organizations get none, their mark is the cue | `name`, `kind`, `link`, `showKind`, `size` |
-| `Button` | actions; with `href`, a link that looks like one. Default is a sheet-coloured square button; primary is ink (clay in dark); `.btn-merge` is the one green | `variant` default/primary/danger/outline-danger/invisible/link, `size` sm/md/lg, `icon`, `block`, `disabled`, `type`, `name`, `value` |
+| `Button` | actions; with `href`, a link that looks like one. Default is a sheet-coloured square button; primary is ink (clay in dark); invisible is muted, clay on hover (a quiet act beside its thing); `.btn-merge` is the one green | `variant` default/primary/danger/outline-danger/invisible/link, `size` sm/md/lg, `icon`, `block`, `disabled`, `type`, `name`, `value` |
 | `Label` | a neutral fact (Private, a role, push/review/merge) | `variant`, `size` |
 | `StateLabel` | a state: icon + word + colour; `kind` picks the icons (table below) | `state`, `kind` pull/issue/review/run (default pull), `label`, `size` (sm in tables) |
 | `Badge` | compatibility: routes states to StateLabel, the rest to Label | `value`, `label`, `plain` |
