@@ -1,6 +1,7 @@
 ---
 import Pagination from "../../../components/Pagination.astro";
 import Flash from "../../../components/Flash.astro";
+import Oid from "../../../components/Oid.astro";
 import PageHeader from "../../../components/PageHeader.astro";
 import CommitTable from "../../../components/CommitTable.astro";
 import Layout from "../../../layouts/Layout.astro";
@@ -59,8 +60,8 @@ const timedOut = "timedOut" in page;
       </form>
     )}
     {timedOut ? (
-      <Flash variant="attention" live title="This is too far back to page to.">
-        Paging this deep walks too much history at once. {after && <><a href={commitsPath(name, { ref: after, path })}>List the history from this commit</a>, or </>}<a href={commitsPath(name, { ref })}>{after ? "start" : "Start"} again from the newest commits</a>.
+      <Flash variant="attention" live title="This page of history is too far back to list.">
+        Paging this deep walks too much history at once. {after && <><a href={commitsPath(name, { ref: after, path })}>List the history from <Oid oid={after} /></a>, or </>}<a href={commitsPath(name, { ref })}>{after ? "start" : "Start"} again from the newest commits</a>.
       </Flash>
     ) : commits.length === 0 ? <p class="empty">{branches.length === 0 ? "No commits yet: nothing has been pushed to this repository." : path && next ? "No changes to this path in this stretch of history; look further back." : `No commits${path ? ` change ${path}` : ""}${paged ? " after this point" : ""}.`}</p> : <CommitTable repo={name} commits={commits} checks={checks} caption={path ? `Commits that changed ${path} on ${shown}, newest first` : `History of ${shown}, newest first`} />}
     <Pagination label="Commit pages" newest={paged ? commitsPath(name, { ref, path }) : undefined} older={next ?? undefined} />
