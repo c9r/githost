@@ -1,10 +1,13 @@
 // Export and restore of one repository (docs/BACKUP.md): the Repo DO's side.
 //
-// Export: `exportStart` copies every exported table into a snapshot (`_x_<table>`) in one
-// transaction, so the export is one consistent moment however long the download takes. The client
-// then reads it a page at a time (`exportRows`, at most PAGE_BYTES each) and fetches the git packs
-// and other R2 objects one per request (repo/export-routes.ts). `exportDrop` (or the alarm, a day
-// later) removes the snapshot.
+// Export: `exportStart` fixes one consistent moment without copying the repository. In one
+// transaction it records each exported table's highest rowid and installs triggers, so that from
+// then on the first change to a row that existed (update, delete, or a REPLACE that removes it)
+// first saves the row as it was into a shadow table (`_x_o_<table>`). `exportRows` pages the live
+// table up to that rowid and prefers a row's saved copy: every page belongs to the moment, and the
+// extra storage is only the rows changed while the export is open. The client fetches the git
+// packs (pinned against deletion meanwhile) and other R2 objects one per request
+// (repo/export-routes.ts). `exportDrop` (or the alarm, a day later) removes triggers and shadows.
 //
 // Restore, into an empty repository: `restoreStart` checks the export can be restored here (this
 // githost knows every migration it records), `restoreRows` stages pages of rows, the client uploads
@@ -13,8 +16,7 @@
 // the migrations the export predates (the same path an upgrade takes), then puts back this
 // repository's identity and access.
 //
-// The copies are local SQLite work (no subrequests); everything that crosses a boundary is a
-// bounded page.
+// Everything that crosses a boundary is a bounded page; the rest is local SQLite work.
 import { ftsRebuild } from "../search/repo";
 import { appliedMigrations, applyAspectMigrations, type Migration } from "../migrate";
 import { r2Layout } from "../layout";
@@ -80,7 +82,6 @@ export type ExportManifest = {
 };
 
 const q = (name: string) => `"${name.replace(/"/g, '""')}"`;
-const snap = (t: string) => `_x_${t}`;
 type Row = Record<string, SqlStorageValue>;
 
 /**
@@ -107,10 +108,38 @@ const meta = (sql: SqlStorage, k: string) => {
 
 const STATE = "CREATE TABLE IF NOT EXISTS _x_state (k TEXT PRIMARY KEY, v TEXT NOT NULL)";
 
-/** Drop the snapshot, if any. */
+/** The shadow table that keeps `t`'s rows as they were at the moment, once changed. */
+const shadow = (t: string) => `_x_o_${t}`;
+
+/** Drop the snapshot, if any: its triggers on the live tables, its shadows, pins and state. */
 export function exportDrop(sql: SqlStorage): void {
   sql.exec(STATE);
-  for (const t of sql.exec<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE '\\_x\\_%' ESCAPE '\\'").toArray()) sql.exec(`DROP TABLE ${q(t.name)}`);
+  for (const t of sql.exec<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name LIKE '\\_x\\_%' ESCAPE '\\'").toArray()) sql.exec(`DROP TRIGGER ${q(t.name)}`);
+  for (const t of sql.exec<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE '\\_x\\_%' ESCAPE '\\' AND name != '_x_state'").toArray()) sql.exec(`DROP TABLE ${q(t.name)}`);
+  sql.exec("DELETE FROM _x_state");
+}
+
+/**
+ * SQL matching the rows of `t` that a new row (NEW) would collide with on its primary key or a
+ * unique index: the rows a REPLACE deletes without firing delete triggers. "0" when none.
+ */
+function collisions(sql: SqlStorage, t: string): string {
+  const keys: string[][] = [];
+  const pk = sql.exec<{ name: string; pk: number }>("SELECT name, pk FROM pragma_table_info(?) WHERE pk > 0 ORDER BY pk", t).toArray().map((c) => c.name);
+  if (pk.length) keys.push(pk);
+  for (const ix of sql.exec<{ name: string }>("SELECT name FROM pragma_index_list(?) WHERE \"unique\" = 1 AND origin != 'pk'", t).toArray())
+    keys.push(sql.exec<{ name: string | null }>("SELECT name FROM pragma_index_info(?) ORDER BY seqno", ix.name).toArray().map((c) => c.name ?? ""));
+  const usable = keys.filter((k) => k.length && k.every((c) => c));
+  return usable.length ? usable.map((k) => "(" + k.map((c) => `${q(c)} = NEW.${q(c)}`).join(" AND ") + ")").join(" OR ") : "0";
+}
+
+/** Before any change to a row that existed at the moment (rowid <= top), save it once. */
+function installTriggers(sql: SqlStorage, t: string, top: number): void {
+  const save = (where: string) => `INSERT OR IGNORE INTO ${q(shadow(t))} SELECT rowid, * FROM ${q(t)} WHERE rowid <= ${top} AND (${where});`;
+  const hit = collisions(sql, t);
+  sql.exec(`CREATE TRIGGER ${q(`_x_u_${t}`)} BEFORE UPDATE ON ${q(t)} BEGIN ${save(`rowid = OLD.rowid OR ${hit}`)} END`);
+  sql.exec(`CREATE TRIGGER ${q(`_x_d_${t}`)} BEFORE DELETE ON ${q(t)} WHEN OLD.rowid <= ${top} BEGIN ${save("rowid = OLD.rowid")} END`);
+  if (hit !== "0") sql.exec(`CREATE TRIGGER ${q(`_x_i_${t}`)} BEFORE INSERT ON ${q(t)} BEGIN ${save(hit)} END`);
 }
 
 /** Snapshot every exported table (one transaction) and describe it. Replaces any earlier snapshot. */
@@ -120,12 +149,19 @@ export function exportStart(storage: DurableObjectStorage, repo: { full_name: st
     exportDrop(sql);
     sql.exec(STATE);
     const tables: ExportTable[] = [];
+    const tops: Record<string, number> = {};
     for (const t of userTables(sql)) {
       if (t in NOT_EXPORTED) continue;
-      sql.exec(`CREATE TABLE ${q(snap(t))} AS SELECT rowid AS _rowid_, * FROM ${q(t)}`);
-      const rows = sql.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM ${q(snap(t))}`).one().n;
-      tables.push({ name: t, columns: columnsOf(sql, t), rows });
+      // The moment: rows up to the highest rowid now. Later inserts get higher rowids (SQLite
+      // gives max + 1, and AUTOINCREMENT never reuses), so paging up to it leaves them out.
+      const top = sql.exec<{ top: number | null; n: number }>(`SELECT max(rowid) AS top, COUNT(*) AS n FROM ${q(t)}`).one();
+      tops[t] = top.top ?? 0;
+      sql.exec(`CREATE TABLE ${q(shadow(t))} AS SELECT rowid AS _rowid_, * FROM ${q(t)} WHERE 0`);
+      sql.exec(`CREATE UNIQUE INDEX ${q(`_x_ix_${t}`)} ON ${q(shadow(t))} (_rowid_)`);
+      installTriggers(sql, t, tops[t]);
+      tables.push({ name: t, columns: columnsOf(sql, t), rows: top.n });
     }
+    sql.exec("INSERT INTO _x_state VALUES ('tops', ?)", JSON.stringify(tops));
     // AUTOINCREMENT counters: a restored repository must not reuse an id the export had used.
     sql.exec("CREATE TABLE _x_sqlite_sequence AS SELECT rowid AS _rowid_, name, seq FROM sqlite_sequence");
     tables.push({ name: "sqlite_sequence", columns: ["name", "seq"], rows: sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM _x_sqlite_sequence").one().n });
@@ -133,6 +169,9 @@ export function exportStart(storage: DurableObjectStorage, repo: { full_name: st
       .exec<{ key: string; bytes: number; objects: number }>("SELECT key, bytes, objects FROM packs ORDER BY seq")
       .toArray()
       .map((p) => ({ ...p, r2: p.key, key: p.key.replace(/^[^/]+\//, "{key}/") }));
+    // The packs the moment's refs need: kept from deletion until the export ends (pinnedUntil).
+    sql.exec("CREATE TABLE _x_pins (key TEXT PRIMARY KEY)");
+    for (const p of packs) sql.exec("INSERT OR IGNORE INTO _x_pins (key) VALUES (?)", p.r2);
     const m: ExportManifest = {
       format: EXPORT_FORMAT,
       id: crypto.randomUUID(),
@@ -190,16 +229,33 @@ function scrub(table: string, cols: string[], row: unknown[]): unknown[] {
   return row;
 }
 
-/** Rows of `table` after `after` (a snapshot rowid), at most PAGE_BYTES of them. */
+export class ExportGone extends Error {}
+
+/**
+ * The moment's rows of `table` after `after` (a rowid): the live rows up to the moment's highest
+ * rowid, each replaced by its saved copy if it has changed since. At most PAGE_BYTES of them.
+ */
 export function exportRows(sql: SqlStorage, id: string, table: string, after: number): { columns: string[]; rows: unknown[][]; next: number | null } | null {
   const m = exportManifest(sql, id);
   const t = m?.tables.find((x) => x.name === table);
   if (!t) return null;
+  // An upgrade in the middle may have changed tables under the triggers: the moment is lost.
+  if ([...appliedMigrations(sql)].sort().join() !== m!.migrations.join()) throw new ExportGone("githost was upgraded during this export; start it again");
+  const page =
+    table === "sqlite_sequence"
+      ? `SELECT * FROM _x_sqlite_sequence WHERE _rowid_ > ?1 ORDER BY _rowid_ LIMIT 5000`
+      : `SELECT * FROM (
+           SELECT rowid AS _rowid_, * FROM ${q(table)} WHERE rowid > ?1 AND rowid <= ?2 AND rowid NOT IN (SELECT _rowid_ FROM ${q(shadow(table))} WHERE _rowid_ > ?1)
+           UNION ALL SELECT * FROM ${q(shadow(table))} WHERE _rowid_ > ?1
+         ) ORDER BY _rowid_ LIMIT 5000`;
+  const top = (JSON.parse(sql.exec<{ v: string }>("SELECT v FROM _x_state WHERE k = 'tops'").one().v) as Record<string, number>)[table] ?? 0;
   const rows: unknown[][] = [];
   let bytes = 0;
   let last = after;
   let more = false;
-  for (const r of sql.exec<Row>(`SELECT * FROM ${q(snap(table))} WHERE _rowid_ > ? ORDER BY _rowid_ LIMIT 5000`, after)) {
+  let seen = 0;
+  for (const r of table === "sqlite_sequence" ? sql.exec<Row>(page, after) : sql.exec<Row>(page, after, top)) {
+    seen++;
     const row = scrub(table, t.columns, t.columns.map((c) => enc(r[c])));
     const n = JSON.stringify(row).length;
     if (rows.length && bytes + n > PAGE_BYTES) {
@@ -210,7 +266,8 @@ export function exportRows(sql: SqlStorage, id: string, table: string, after: nu
     bytes += n;
     last = r._rowid_ as number;
   }
-  if (!more && rows.length === 5000) more = sql.exec(`SELECT 1 FROM ${q(snap(table))} WHERE _rowid_ > ? LIMIT 1`, last).toArray().length > 0;
+  // A full batch of 5,000 may have more after it: the next page says.
+  if (!more && seen === 5000) more = true;
   return { columns: t.columns, rows, next: more ? last : null };
 }
 
@@ -360,17 +417,18 @@ export function restoreCommit(storage: DurableObjectStorage, id: string, list: r
 
 /**
  * Until when the live snapshot pins its packs, or null when there is none. While it lives, the
- * packs it lists (`_x_packs`) are kept even after a repack retires them, so an export that has
+ * packs it lists are kept even after a repack retires them, so an export that has
  * started can always finish, however slow its client: until it's dropped or its day is up.
+ * The pins are `_x_pins`, the packs the manifest lists.
  */
 export function pinnedUntil(sql: SqlStorage, now: number): number | null {
-  if (sql.exec("SELECT 1 FROM sqlite_master WHERE name IN ('_x_state', '_x_packs')").toArray().length < 2) return null;
+  if (sql.exec("SELECT 1 FROM sqlite_master WHERE name IN ('_x_state', '_x_pins')").toArray().length < 2) return null;
   const until = Number(sql.exec<{ v: string }>("SELECT v FROM _x_state WHERE k = 'until'").toArray()[0]?.v ?? 0);
   return until > now ? until : null;
 }
 
 /** The SQL condition that leaves out pinned packs (`key` is the R2 key), for pinnedUntil's answer. */
-export const unpinned = (until: number | null): string => (until === null ? "1" : "key NOT IN (SELECT key FROM _x_packs)");
+export const unpinned = (until: number | null): string => (until === null ? "1" : "key NOT IN (SELECT key FROM _x_pins)");
 
 /** Drop a snapshot or a restore whose time is up (the Repo DO's alarm). */
 export function expireExportState(sql: SqlStorage, now: number): void {

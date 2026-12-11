@@ -63,6 +63,35 @@ describe("repository export and restore (DO side)", () => {
     expect(m.tables.some((t) => /_fts(_|$)/.test(t.name))).toBe(false);
   });
 
+  it("pages one moment without copying the repository: later changes, deletes, replaces and inserts don't show", async () => {
+    await runInDurableObject(repoStub(env, "exp/cow"), async (r: Repo, s) => {
+      const sql = s.storage.sql;
+      sql.exec("INSERT OR REPLACE INTO meta (k, v) VALUES ('key', 'r404'), ('full_name', 'exp/cow'), ('note', 'before')");
+      for (const [n, c] of [["bug", "f00"], ["docs", "0f0"], ["perf", "00f"]]) sql.exec("INSERT INTO labels (name, color, created_at) VALUES (?, ?, 1)", n, c);
+      const size0 = s.storage.sql.databaseSize;
+      const m = await r.exportStart();
+      // No copy of the tables: the snapshot is triggers and empty shadows.
+      expect(s.storage.sql.databaseSize - size0).toBeLessThan(2 << 20);
+      sql.exec("UPDATE labels SET color = 'fff' WHERE name = 'bug'");
+      sql.exec("UPDATE labels SET color = 'eee' WHERE name = 'bug'"); // a second change keeps the first copy
+      sql.exec("DELETE FROM labels WHERE name = 'docs'");
+      sql.exec("INSERT INTO labels (name, color, created_at) VALUES ('later', '123', 2)");
+      sql.exec("INSERT OR REPLACE INTO meta (k, v) VALUES ('note', 'after')"); // REPLACE: delete triggers don't fire
+      const read = (t: string) => {
+        const p = r.exportRows(m.id, t, 0) as { columns: string[]; rows: unknown[][] };
+        return p.rows.map((row) => Object.fromEntries(p.columns.map((c, i) => [c, row[i]])));
+      };
+      expect(read("labels").map((l) => [l.name, l.color])).toEqual([["bug", "f00"], ["docs", "0f0"], ["perf", "00f"]]);
+      expect(read("meta").find((x) => x.k === "note")?.v).toBe("before");
+      expect(m.tables.find((t) => t.name === "labels")?.rows).toBe(3);
+      // The live tables are as written; dropping the export removes triggers and shadows.
+      expect(await r.exportDrop(m.id)).toBe(true);
+      sql.exec("UPDATE labels SET color = '000' WHERE name = 'perf'");
+      const left = sql.exec("SELECT name FROM sqlite_master WHERE name LIKE '\\_x\\_%' ESCAPE '\\' AND name != '_x_state'").toArray();
+      expect(left).toEqual([]);
+    });
+  });
+
   // Retention (PRODUCT.md): what githost keeps forever, an export must carry. Every table is
   // exported unless NOT_EXPORTED names it with a reason, so a new table from any stream is
   // exported by default; this catches the other ways out: a stale entry, an empty reason, or a

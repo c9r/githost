@@ -686,8 +686,13 @@ export class Repo extends DurableObject<Env> {
     return exp.exportManifest(this.sql, id);
   }
   /** One page of a snapshot table; null when the export or table is unknown. */
-  exportRows(id: string, table: string, after: number): ReturnType<typeof exp.exportRows> {
-    return exp.exportRows(this.sql, id, table, after);
+  exportRows(id: string, table: string, after: number): ReturnType<typeof exp.exportRows> | { gone: string } {
+    try {
+      return exp.exportRows(this.sql, id, table, after);
+    } catch (e) {
+      if (e instanceof exp.ExportGone) return { gone: e.message };
+      throw e;
+    }
   }
   async exportDrop(id: string): Promise<boolean> {
     if (!exp.exportManifest(this.sql, id)) return false;
