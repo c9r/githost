@@ -153,10 +153,10 @@ const authorDiffers = latest && (!latest.pushedBy || latest.pushedBy.agent !== l
       <section class="panel panel-pad stack" aria-labelledby="access-h">
         <h2 id="access-h">Who has access</h2>
         {sortedGrants.length === 0 ? <p class="muted">Only administrators.</p> : (
-          <ul class="grants">
+          <ul class="grants access">
             {sortedGrants.map((g) => (
               <li>
-                <Who name={g.name} kind={g.kind} /> <Badge value={g.role} plain />
+                <span class="grant"><Who name={g.name} kind={g.kind} /><Badge value={g.role} plain /></span>
                 {g.refs && <div class="small muted">limited to {g.refs.map((p) => <span class="ref">{p}</span>)}</div>}
               </li>
             ))}
@@ -174,11 +174,6 @@ const authorDiffers = latest && (!latest.pushedBy || latest.pushedBy.agent !== l
     </aside>
   </div>
 </Layout>
-<script>
-  // About's clone URL is narrower than most URLs: show its end (the repository's path), not the
-  // origin every URL here shares. The whole URL is still selected and copied.
-  for (const el of document.querySelectorAll<HTMLInputElement>(".about-clone input")) el.scrollLeft = el.scrollWidth;
-</script>
 <style>
   .grants,
   .activity { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.55rem; }
@@ -186,6 +181,27 @@ const authorDiffers = latest && (!latest.pushedBy || latest.pushedBy.agent !== l
   /* An icon and its words as one link: the underline starts at the words, not a space. */
   .icon-text { display: inline-flex; align-items: center; gap: 0.25rem; }
   .about-clone :global(.clone-label) { color: var(--fg-muted); }
+  /* The clone URL reads from its start, as written, across the sheet's whole width (the copy button
+     sits up by its label); a longer URL scrolls, and focus selects it whole (CloneUrl). */
+  .about-clone { position: relative; }
+  .about-clone :global(.clone-label) { display: block; line-height: var(--control-sm); margin-bottom: var(--space-1); }
+  .about-clone :global(.input-group) { display: block; }
+  .about-clone :global(.input-group input) { width: 100%; min-width: 0; border-radius: var(--radius-md); padding-inline: var(--space-2); }
+  .about-clone :global(.input-group button) { position: absolute; top: 0; right: 0; border-radius: var(--radius-md); }
+  /* Who has access: a long name gives way (ellipsis, the full name in its title), never the role. */
+  .grant { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
+  .grant > :global(.who) { flex: 0 1 auto; min-width: 0; }
+  .grant > :global(.who > a) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .grant > :global(:last-child) { flex: none; }
+  /* Every sheet's head has the same air under it (the lists' own margin: 0 had cancelled the stack's). */
+  aside .panel > :is(h2, .section-head) { margin-bottom: 0; }
+  aside .panel > :is(h2, .section-head) + :is(ul, p, .clone-url) { margin-top: var(--space-4); }
+  /* About: the clone field sits as far from "Default" as the facts sit from each other. */
+  .about-clone + .facts { margin-top: var(--space-3); }
+  /* The files bar's counts and downloads are meta links: ink, regular, a hairline underline; clay
+     stays for prose and hover. */
+  .filesbar a { color: var(--fg-default); font-weight: var(--fw-normal); text-decoration-line: underline; text-decoration-color: var(--border-default); }
+  .filesbar a:is(:hover, :focus-visible) { color: var(--fg-accent); text-decoration-color: currentColor; }
   .filesbar { flex-wrap: wrap; gap: var(--space-2) var(--space-4); align-items: center; }
   .refpick { gap: var(--space-2); align-items: center; }
   .refpick select { max-width: 14rem; }
