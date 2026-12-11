@@ -1249,9 +1249,10 @@ Its one http exception is the host name `github.localhost`, which it maps to
 So point gh's proxy at the serve port:
 
 ```sh
-export GH_HOST=github.localhost GH_TOKEN=<token>        # not GH_ENTERPRISE_TOKEN: gh counts github.localhost as github.com
+export GH_HOST=github.localhost GH_TOKEN=<token>   # gh counts github.localhost as github.com: GH_TOKEN
+export GH_ENTERPRISE_TOKEN=<token>                 # for the URLs githost builds (Link pages, jobs_url): http://127.0.0.1:$PORT
 export HTTP_PROXY=http://127.0.0.1:$PORT HTTPS_PROXY=http://127.0.0.1:$PORT NO_PROXY=
-export GH_TELEMETRY=false                               # gh would send telemetry for this host type
+export GH_TELEMETRY=false                          # see "Telemetry" below
 # gh's git credential helper serves only https hosts; give git the token for http://github.localhost:
 git config --global credential.http://github.localhost.helper store
 printf 'http://%s:%s@github.localhost\n' "$NAME" "$TOKEN" >> ~/.git-credentials
@@ -1269,6 +1270,17 @@ host names and rewrites them onto the production paths:
 | `http://github.localhost/<path>` | `/<path>` (git, the UI) |
 
 Any other absolute-form target, and `CONNECT`, gets `403`: the front is not an open proxy.
+gh follows the URLs githost builds (pagination `Link`s, a run's `jobs_url`). Locally these are
+`PUBLIC_ORIGIN` (`http://127.0.0.1:$PORT`). Go doesn't proxy loopback addresses, so gh reaches them
+directly, and treats them as an enterprise host, sending `GH_ENTERPRISE_TOKEN`. Hence both tokens.
+In production they are on `GH_HOST` itself.
+
+**Telemetry.** gh 2.107 sends usage telemetry to `https://cafe.github.com` for github.com-type
+hosts, which includes `github.localhost`. It doesn't for enterprise hosts, nor whenever
+`GH_ENTERPRISE_TOKEN` is set. Turn it off when you point gh at githost: `GH_TELEMETRY=false`,
+`DO_NOT_TRACK=1`, or `gh config set telemetry disabled`. If it isn't off, it goes through
+`HTTPS_PROXY` as `CONNECT cafe.github.com:443`, which the local front refuses. `tests/gh` sets
+`GH_TELEMETRY=false` and `GH_ENTERPRISE_TOKEN`.
 Production has no front, and nothing in the gateway depends on this mapping. URLs the gateway
 builds still use `PUBLIC_ORIGIN` (`http://127.0.0.1:$PORT` locally), which gh reaches directly.
 

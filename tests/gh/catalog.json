@@ -1,6 +1,135 @@
 {
   "gh": "2.107.0",
   "about": "Every GraphQL operation and REST call the pinned gh sends in tests/gh (docs/API.md, \"gh\"). tests/gh/run.mjs fails on any operation not listed here; `node tests/gh/run.mjs --serve --record` adds new ones. sha256: the first 16 hex of SHA-256 over the query with whitespace collapsed (run.mjs normalize()). REST paths use {R} for the run's suffix, {n} for numbers, {sha} for object ids.",
-  "graphql": [],
-  "rest": []
+  "graphql": [
+    {
+      "operation": "PullRequestForRun",
+      "sha256": "598579bfebb58c30",
+      "commands": [
+        "gh run watch",
+        "gh run view"
+      ],
+      "query": "query PullRequestForRun($owner: String!, $repo: String!, $headRefName: String!) {\n      repository(owner: $owner, name: $repo) {\n        pullRequests(headRefName: $headRefName, first: 1, orderBy: { field: CREATED_AT, direction: DESC }) {\n          nodes {\n            number\n            headRepository {\n              owner {\n                login\n              }\n              name\n            }\n          }\n        }\n      }\n    }",
+      "variables": {
+        "headRefName": "main",
+        "owner": "acceptance",
+        "repo": "run-ghmxi91fg6"
+      }
+    }
+  ],
+  "rest": [
+    {
+      "method": "GET",
+      "path": "/user",
+      "commands": [
+        "gh api"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/repos/acceptance/api-{R}",
+      "commands": [
+        "gh api"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/user/repos",
+      "commands": [
+        "gh api"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/user/repos",
+      "commands": [
+        "gh api"
+      ]
+    },
+    {
+      "method": "PATCH",
+      "path": "/repos/gina-{R}/own-{R}",
+      "commands": [
+        "gh api"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/repos/gina-{R}/own-{R}",
+      "commands": [
+        "gh api"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/repos/acceptance/run-{R}/actions/runs",
+      "commands": [
+        "gh api",
+        "gh run list"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/repos/acceptance/run-{R}/actions/workflows",
+      "commands": [
+        "gh run list"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/repos/acceptance/run-{R}/actions/runs/{n}",
+      "commands": [
+        "gh run watch",
+        "gh api",
+        "gh run view",
+        "gh run rerun"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/repos/acceptance/run-{R}/actions/workflows/{n}",
+      "commands": [
+        "gh run watch",
+        "gh run view",
+        "gh run rerun"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/repos/acceptance/run-{R}/actions/runs/{n}/jobs",
+      "commands": [
+        "gh run watch",
+        "gh run view"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/repos/acceptance/run-{R}/check-runs/{n}/annotations",
+      "commands": [
+        "gh run watch",
+        "gh run view"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/repos/acceptance/run-{R}/actions/runs/{n}/artifacts",
+      "commands": [
+        "gh run view"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/repos/acceptance/run-{R}/actions/runs/{n}/logs",
+      "commands": [
+        "gh run view"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/repos/acceptance/run-{R}/actions/runs/{n}/rerun",
+      "commands": [
+        "gh run rerun"
+      ]
+    }
+  ]
 }
