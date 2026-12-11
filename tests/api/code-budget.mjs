@@ -381,6 +381,13 @@ export async function run(t) {
     const pushDelete = await sh("git", ["push", url(B, alice), ":refs/heads/keep"], bw);
     expect(pushDelete.code !== 0, "git push :keep is refused too");
     eq((await get(`${V(B)}/branches/keep`)).json().commit.sha, tip, "protected branch still there");
+    // Deletion of a protected branch needs the rule's allow_deletions, for everyone (bypass actors
+    // and admins included, docs/API.md "Branch protection"): with it, the REST delete goes through.
+    await ok("PUT", `${V(B)}/branches/keep/protection`, {
+      body: { required_status_checks: null, enforce_admins: false, required_pull_request_reviews: null, restrictions: null, allow_deletions: true },
+    });
+    await send("DELETE", `${V(B)}/git/refs/heads/keep`, alice, undefined, 204);
+    eq((await call("GET", `${V(B)}/branches/keep`, { auth: bearer(rita) })).status, 404, "allowed deletion of a protected branch");
   });
 
   await check("budget: every code-stream route within its audited ceiling", async () => {
