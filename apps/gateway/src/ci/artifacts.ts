@@ -26,8 +26,9 @@
 // delete (DELETE). Expiry runs in the Repo DO's alarm: one R2 delete of at most EXPIRE_BATCH keys.
 
 import type { Env } from "../env";
-import { json, repoStub, timingSafeEqual } from "../env";
+import { json, timingSafeEqual } from "../env";
 import type { CiCtx, Route } from "./api";
+import { type DispatchScope, type ScopeNames, scopeCovers, scopedCi } from "./dispatchtoken";
 import { fullName, repoDoName } from "./names";
 import { branchOf, iso, nodeId } from "./shape";
 import type { CiError, CiStore } from "./store";
@@ -311,16 +312,17 @@ const partsValid = (p: unknown): p is R2UploadedPart[] =>
   Array.isArray(p) && p.length > 0 && p.length <= 10_000 && p.every((x) => Number.isInteger(x?.partNumber) && typeof x?.etag === "string");
 
 /** `/internal/ci/artifacts/...` and `/internal/ci/summaries/...`. */
-export async function artifactInternal(req: Request, env: Env, url: URL): Promise<Response> {
+export async function artifactInternal(req: Request, env: Env, url: URL, scope: DispatchScope): Promise<Response> {
   const m = /^\/internal\/ci\/(artifacts|summaries)\/([^/]+)\/([^/]+)\/(.+)$/.exec(url.pathname);
   if (!m) return bad(404, "not found");
   const owner = decodeURIComponent(m[2]);
   const name = decodeURIComponent(m[3]);
   const doName = repoDoName(owner, name);
-  if (!doName) return bad(404, "repository not found");
+  if (!doName || !scopeCovers(scope, doName)) return bad(404, "repository not found");
   const full = fullName(owner, name);
-  const stub = repoStub(env, doName);
-  const ci = (op: string, args: Record<string, unknown>) => stub.ci(op, { repo: full, ...args });
+  // `names`: what a runner's request names, checked against its dispatch (scopeArgs).
+  const scoped = scopedCi(env, doName, scope);
+  const ci = (op: string, args: Record<string, unknown>, names: ScopeNames) => scoped(op, { repo: full, ...args }, names);
   const rest = m[4].split("/");
   const method = req.method;
 
@@ -332,7 +334,7 @@ export async function artifactInternal(req: Request, env: Env, url: URL): Promis
     if (len > MAX_SUMMARY) return bad(413, `a summary is at most ${MAX_SUMMARY} bytes; truncate it with a line saying so`);
     const body = new Uint8Array(await req.arrayBuffer());
     if (body.byteLength > MAX_SUMMARY) return bad(413, `a summary is at most ${MAX_SUMMARY} bytes`);
-    const r = await ci("summaryPut", { jobId, bytes: body.byteLength });
+    const r = await ci("summaryPut", { jobId, bytes: body.byteLength }, { job: jobId });
     if (isErr(r)) return out(r);
     await env.PACKS.put((r as { key: string }).key, body, { httpMetadata: { contentType: "text/markdown; charset=utf-8" } });
     return json({}, 201);
@@ -342,14 +344,14 @@ export async function artifactInternal(req: Request, env: Env, url: URL): Promis
   if (rest[0] === "runs" && rest.length === 2 && method === "GET") {
     const runId = Number(rest[1]);
     if (!Number.isSafeInteger(runId)) return bad(404, "not found");
-    return out(await ci("artifactsForRun", { runId }));
+    return out(await ci("artifactsForRun", { runId }, { run: runId }));
   }
 
   // zip/<id>: one artifact, streamed from one R2 get.
   if (rest[0] === "zip" && rest.length === 2 && method === "GET") {
     const id = Number(rest[1]);
     if (!Number.isSafeInteger(id)) return bad(404, "not found");
-    const a = await ci("artifactZip", { id });
+    const a = await ci("artifactZip", { id }, { artifact: id });
     if (isErr(a)) return out(a);
     const obj = await env.PACKS.get((a as { key: string }).key);
     if (!obj) return bad(404, "the artifact's archive is missing");
@@ -363,7 +365,7 @@ export async function artifactInternal(req: Request, env: Env, url: URL): Promis
   if (rest.length === 1 && method === "POST") {
     const v = await smallJson(req);
     if (!v) return bad(400, "body must be a JSON object");
-    const r = await ci("artifactCreate", { jobId, name: v.name, size: v.size, digest: v.digest, retentionDays: v.retentionDays, overwrite: v.overwrite === true });
+    const r = await ci("artifactCreate", { jobId, name: v.name, size: v.size, digest: v.digest, retentionDays: v.retentionDays, overwrite: v.overwrite === true }, { job: jobId });
     if (isErr(r)) return out(r);
     const c = r as { id: number; runId: number; key: string; expiresAt: string };
     const up = await env.PACKS.createMultipartUpload(c.key, { httpMetadata: { contentType: "application/zip" } });
@@ -399,11 +401,11 @@ export async function artifactInternal(req: Request, env: Env, url: URL): Promis
     const upload = env.PACKS.resumeMultipartUpload(key, up.uploadId);
     if (rest[2] === "abort") {
       await upload.abort().catch(() => {});
-      return out(await ci("artifactAbort", { id, jobId }));
+      return out(await ci("artifactAbort", { id, jobId }, { job: jobId }));
     }
     if (!partsValid(v.parts)) return bad(400, "parts must be [{partNumber, etag}]");
     const obj = await upload.complete(v.parts);
-    const r = await ci("artifactDone", { id, jobId, size: obj.size });
+    const r = await ci("artifactDone", { id, jobId, size: obj.size }, { job: jobId });
     if (isErr(r)) {
       await env.PACKS.delete(key);
       return out(r);

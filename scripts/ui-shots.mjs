@@ -127,7 +127,7 @@ try {
     BASE = `http://127.0.0.1:${port}`;
     // CI's runner side is played by the seed (scripts/seed-ci.mjs) through a stand-in runner.
     runner = await startFakeRunner();
-    server = spawn(process.execPath, [join(root, "scripts/serve.mjs")], { cwd: root, env: { ...process.env, PORT: String(port), ACCEPTANCE_TOKEN: TOKEN, GITHOST_DEV_CLOCK: "1", RUNNER_URL: runner.url }, stdio: ["ignore", "pipe", "pipe"] });
+    server = spawn(process.execPath, [join(root, "scripts/serve.mjs")], { cwd: root, env: { ...process.env, PORT: String(port), ACCEPTANCE_TOKEN: TOKEN, GITHOST_DEV_CLOCK: "1", RUNNER_URL: runner.url, INTERNAL_SECRET: runner.secret }, stdio: ["ignore", "pipe", "pipe"] });
     server.stderr.pipe(process.stderr);
     await new Promise((ok, bad) => {
       createInterface({ input: server.stdout }).on("line", (l) => l.includes("ready") && ok());
