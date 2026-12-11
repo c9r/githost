@@ -109,7 +109,12 @@ const NOT_IN_FEED = new Set(["repository", "member", "create", "delete", "workfl
 export function feedRow(ev: RepoEvent): { type: string; data: Record<string, unknown> } | null {
   if (NOT_IN_FEED.has(ev.type)) return null;
   const p = ev.payload as Record<string, unknown>;
-  if (ev.type === "push") return { type: "ref.updated", data: { ref: p.ref, old: p.before, new: p.after, reason: p.reason ?? "push" } };
+  if (ev.type === "push") {
+    // Ours (provenance): for whom, and the push's sessions (option, trailers ≤20).
+    const pv = p.provenance as { on_behalf_of?: unknown; session?: unknown; sessions?: unknown; sessions_truncated?: unknown } | undefined;
+    const prov = pv ? { on_behalf_of: pv.on_behalf_of ?? null, session: pv.session ?? null, sessions: pv.sessions ?? [], ...(pv.sessions_truncated ? { sessions_truncated: true } : {}) } : {};
+    return { type: "ref.updated", data: { ref: p.ref, old: p.before, new: p.after, reason: p.reason ?? "push", ...prov } };
+  }
   let payload = p;
   if (ev.type === "workflow_run") {
     const r = (p.workflow_run ?? {}) as Record<string, unknown>;

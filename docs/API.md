@@ -565,12 +565,17 @@ recorded pusher, that pusher's owner, or a repository admin, and the commit must
 session yet. Otherwise nothing is applied: 403 (not yours) or 422 (already has one, unknown, or
 an invalid URL), with `commits` naming the commits at fault. Readers get 403, outsiders 404.
 
-### Squash merges
-A squash merge's commit message gains one `Agent-Session:` trailer per distinct session in the
-squashed commits' own trailers (at most 20; past that, one `Agent-Session-Truncated: true`), as
-GitHub appends `Co-authored-by`. So the session follows the change through plain git too
-(`git log`, any blame), not only through githost. Today only trailer sessions are carried; the
-pull's stored sessions (push option, API) join them in a later change.
+### Merges carry sessions
+- **Squash:** the squash commit's message gains one `Agent-Session:` trailer per distinct session
+  of the squashed commits' trailers and of the pull request's stored sessions (push option, API):
+  at most 20, then one `Agent-Session-Truncated: true`. This is how GitHub appends `Co-authored-by`. So the
+  session follows the change through plain git too (`git log`, any blame), not only through
+  githost. The squash commit shows them with `via: "squash"`; its `pushed_by` is the merger.
+- **Rebase:** each new commit keeps its original's message (so its trailers), and its stored
+  session is copied with `via: "rebase"` and `origin` set to the original commit. `pushed_by` is
+  the merger.
+- **Merge commit:** the original commits stay in history, so blame reaches them and their
+  provenance.
 
 ### Valid session URLs
 `http:` or `https:` only; at most 2048 bytes; no whitespace or control characters; no user or
@@ -596,8 +601,15 @@ file (`tests/vectors/session-urls.json`).
 - `GET /api/v3/repos/{owner}/{repo}/provenance/{ref}`: one commit's provenance without the
   commit, `{sha, commit_url, pushed_by, on_behalf_of, sessions, origin?}` (≤5 subrequests). Reading
   provenance follows reading the commit (`contents: read`): readers see it; outsiders get 404.
+- The `push` event and webhook (GitHub's `PushEvent`; `pusher` unchanged) gain `provenance:
+  {pushed_by, on_behalf_of, session, sessions, sessions_truncated}`: the push's option and its
+  new commits' trailer sessions (≤20). The feed's `ref.updated` rows (`/api/events`,
+  `/api/repos/:repo/events`) carry `agent_id`, `on_behalf_of`, `session` and `sessions`, and
+  `GET /api/repos/:repo/log` rows carry `agent_id`, `on_behalf_of` and `session`. The acceptance
+  log (`/acceptance/repos/<name>/log`) is unchanged: exactly `agent, ref, old, new`.
 - Each attachment by API emits a `provenance` event (`action: "session_attached"`, the actor,
-  `session`, `commits`) in the repository's events.
+  `session`, `commits`) in the repository's events, the feed and webhooks (subscribe to
+  `provenance`, or `*`).
 
 Bounds: 8 trailers per commit; 20 distinct trailer sessions per push; 20 sessions per pull
 request; 2000 commits per blame join; 100 commits per attach.

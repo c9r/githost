@@ -119,6 +119,23 @@ export function refLogProvenance(a: Actor): [number | null, string | null, numbe
   return [a.id ?? null, o.owner, o.owner_id, a.session ?? null];
 }
 
+/** A squash commit made by a merge: its trailer sessions show `via: "squash"`. */
+export function markSquash(sql: SqlStorage, oid: string): void {
+  sql.exec("UPDATE commit_pushes SET session_via = 'squash' WHERE oid = ? AND session IS NULL", oid);
+}
+
+/** The push event's (and webhook's) `provenance`: from the principal and the push being applied. */
+export function pushEventProvenance(a: Actor, p: PushProvenance | null) {
+  const o = ownerOf(a);
+  return {
+    pushed_by: { login: a.name, id: a.id ?? null, type: a.kind === "agent" ? "Bot" : "User", kind: a.kind },
+    on_behalf_of: o.owner ? { login: o.owner, id: o.owner_id } : null,
+    session: a.session ?? null,
+    sessions: p?.trailers ?? [],
+    sessions_truncated: !!p?.truncated,
+  };
+}
+
 /** Stored provenance per oid (at most MAX_JOIN oids read; the caller says the rest were cut). */
 export function provenanceRows(sql: SqlStorage, oids: string[]): Record<string, ProvRow> {
   const out: Record<string, ProvRow> = {};

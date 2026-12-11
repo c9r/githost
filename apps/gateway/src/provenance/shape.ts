@@ -12,7 +12,9 @@ export type Provenance = {
 
 /** `row`: the stored record (or null: not pushed through githost's records); `trailers`: the engine's `sessions`. */
 export function provenanceJson(row: ProvRow | null | undefined, trailers: string[] | undefined): Provenance {
-  const sessions: { url: string; via: Via }[] = (trailers ?? []).map((url) => ({ url, via: "trailer" as const }));
+  // A squash commit's trailers are the sessions githost carried into it (merge.rs).
+  const tv: Via = row?.session_via === "squash" ? "squash" : "trailer";
+  const sessions: { url: string; via: Via }[] = (trailers ?? []).map((url) => ({ url, via: tv }));
   if (row?.session && !sessions.some((s) => s.url === row.session)) sessions.push({ url: row.session, via: row.session_via ?? "push" });
   return {
     pushed_by: row ? { login: row.agent, id: row.agent_id, type: row.kind === "agent" ? "Bot" : "User", kind: row.kind } : null,
