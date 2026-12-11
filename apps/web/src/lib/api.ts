@@ -192,7 +192,8 @@ export interface TreeEntry {
   oid: string;
   size: number | null;
 }
-export interface Tree { ref: string; commit: string; path: string; entries: TreeEntry[] }
+/** `truncated`: more than `limit` entries; `total` counts a directory's (null when recursive). */
+export interface Tree { ref: string; commit: string; path: string; entries: TreeEntry[]; truncated?: boolean; total?: number | null }
 export interface Blob {
   path: string;
   oid: string;
@@ -610,7 +611,7 @@ export function api(session?: string | null, budget?: Budget) {
     commits: (r: string, q: { ref?: string; limit?: number; after?: string } = {}) =>
       call<Commit[]>("GET", `${repo(r)}/commits`, q),
     commit: (r: string, oid: string) => call<CommitDetail>("GET", `${repo(r)}/commits/${seg(oid)}`),
-    tree: (r: string, q: { ref?: string; path?: string }) => call<Tree>("GET", `${repo(r)}/tree`, q),
+    tree: (r: string, q: { ref?: string; path?: string; limit?: number }) => call<Tree>("GET", `${repo(r)}/tree`, q),
     /** The directory's README, or null when it has none. */
     readme: (r: string, q: { ref?: string; path?: string }) =>
       call<Readme>("GET", `${repo(r)}/readme`, q).catch((e) => {
