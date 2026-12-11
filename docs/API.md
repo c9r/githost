@@ -1337,6 +1337,45 @@ depends on something githost doesn't have.
 `gh repo view/clone/create`, all of `gh issue`, all of `gh pr`, and `gh api graphql`.
 `tests/gh/run.mjs` lists them as `PENDING`, with what each still needs.
 
+## GraphQL (`POST /api/graphql`)
+
+GitHub's GraphQL API, the subset `gh` sends (pinned gh 2.107.0: repo view/clone/create, issue create/list/view/comment/close, pr create/list/view/checks/diff/review/merge, `--auto` included, and run view/watch's pull-request lookup). Types and fields use GitHub's names and shapes. The schema is `apps/gateway/src/api/graphql/schema.ts`, and introspection (`__type`, `__schema`) answers from it. It costs no Durable Object call.
+
+- **Request:** `POST /api/graphql` with `{"query", "variables"?, "operationName"?}`. Without `operationName`, the query's only operation runs, as gh sends it. A credential is required, in any form the REST API takes (`Authorization: token …`, `Bearer`, Basic, the session cookie). Without one the answer is 401 `This endpoint requires you to be authenticated.`, and a bad one gets 401 `Bad credentials`. Queries are at most 64 KiB.
+- **Answers:** HTTP 200 with `{"data", "errors"}` as GitHub writes them. Each error is `{type?, path, locations, message}`:
+  - `NOT_FOUND` for anything the caller can't read. Repositories get GitHub's message, `Could not resolve to a Repository with the name 'owner/name'.`, and an outsider can't tell a private repository from a missing one.
+  - `FORBIDDEN` when a role or token doesn't allow the operation.
+  - `UNPROCESSABLE` when the REST route refuses the change (not mergeable, a validation failure).
+  Partial data comes with the errors, as on GitHub.
+- **Access:** before anything runs, every repository the query names is authorized once. A repository is named by `repository(owner, name)`, by a node id in the arguments, or by `repo:`. Every field is then answered by the same `/api/v3` route a REST client would call (`api/graphql/dispatch.ts`), with that route's `can()` check. GraphQL adds no permissions of its own: an operation is allowed exactly when its REST route is.
+
+**Limits, checked from the query alone before any call** (`api/graphql/plan.ts`). An over-limit query gets only `errors` and makes no subrequest:
+
+| Limit | Value | Error `type` |
+|---|---|---|
+| `first` or `last` on a connection whose `nodes` or `edges` are selected | required, 1–100 | `MISSING_PAGINATION_BOUNDARIES`, `EXCESSIVE_PAGINATION` |
+| Nodes: each connection's `first`/`last` times its parents' | ≤ 100,000 | `MAX_NODE_LIMIT_EXCEEDED` |
+| Depth (introspection exempt) | ≤ 12 | `MAX_DEPTH_EXCEEDED` |
+| Repositories per request | ≤ 3 | `RESOURCE_LIMITS_EXCEEDED` |
+| Worst-case subrequests: authorize (1 + 2 per repository) plus each route the query can reach, at that route's audited ceiling (`api/graphql/sources.ts`) | ≤ 16 | `RESOURCE_LIMITS_EXCEEDED` |
+| A field that needs its own route call (comments, reviews, a pull request's merge state, status checks) under a list of more than one object | refused | `RESOURCE_LIMITS_EXCEEDED` |
+
+So a request's subrequests can't grow with the data. A list is one REST page, whatever the page holds. Per-item detail is asked about one object at a time, as gh does (`pr view`, `issue view`). Every answer carries `x-githost-graphql-plan`, the plan's worst case, beside `x-githost-subrequests`, the measured count. tests/api/graphql.mjs holds measured ≤ plan ≤ each operation's ceiling for every operation gh sends. gh's heaviest operations: `pr view` plans 13 (authorize 3, the pull request page 7, comments 1, checks 2), and `pr checks` plans 13 (rules 1 in place of comments).
+
+**Node ids** are `<GitHub's type prefix>_<base64url("<repository id>:<owner>/<name>[:<key>]")>`, e.g. `PR_…` for a pull request, keyed by number. They are stable and opaque, and need no lookup: the name routes to the repository, and the id makes the node id `NOT_FOUND` once the name belongs to another repository. A rename would also end old ids. Accounts' ids are the REST `node_id`. REST answers' `node_id` for issues and pull requests isn't a GraphQL id: take ids from GraphQL.
+
+**Not served here:**
+- `search`, Projects (always empty `projectItems`), sub-issues, issue types and dependencies (empty or null);
+- reactions' users (counts only);
+- `commits` beyond the head commit (use `GET …/pulls/{n}/commits`);
+- creating repositories for an organization (use `POST /orgs/{org}/repos`), template repositories;
+- `assigneeIds` and `projectIds` on `createIssue`, review comments by diff position (use `threads`);
+- `isRequired` for a pull request other than the one the commit was reached from;
+- `CheckRun.checkSuite.workflowRun.workflow.name` is empty for now.
+GitHub's REST API covers `gh run …`.
+
+**Totals:** collab's list routes now also send `x-total-count` (githost's addition, the list's size), which GraphQL uses for `totalCount`.
+
 ## Development only: the demo seed's clock
 
 ### `PUT /api/dev/clock` `{"at": "<ISO time>" | null}`

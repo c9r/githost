@@ -1,0 +1,129 @@
+// What each field costs in route calls, for the static plan (plan.ts) and the resolvers
+// (resolvers.ts), which must agree: a resolver loads only what its field names here.
+//
+// A *source* is one /api/v3 route call (dispatch.ts). Its cost is that route's worst case in
+// Durable Object and engine calls past authorize(): the audits' measured ceiling minus the
+// router's authorize() (3), from tests/api/audit.mjs (collab), tests/api/ci.mjs (CI) and
+// tests/api/budget.mjs (platform). tests/api/graphql.mjs checks that every request's measured
+// subrequests stay within its plan, so a ceiling that grows shows up there.
+//
+// An object carries *levels* of data from the field that made it (PROVIDES). A field that needs a
+// level its object lacks (NEEDS) loads it with that level's source, once per object. A field
+// that always makes its own call (CALLS) costs its source each time it is selected (per object).
+
+export interface Source {
+  name: string;
+  /** Worst-case subrequests past authorize(). */
+  cost: number;
+  /** The route, for the docs and the audit table. */
+  route: string;
+  /** One call serves every object in a list (none yet). */
+  batch?: boolean;
+}
+
+const S = (name: string, cost: number, route: string): Source => ({ name, cost, route });
+
+export const SOURCE: Record<string, Source> = {
+  // Platform (tests/api/budget.mjs): GET repo 6 = authorize 3 + accessInfo, summary, and a one-time owner id backfill (2).
+  repo: S("repo", 3, "GET /repos/{o}/{r}"),
+  // Collab (tests/api/audit.mjs).
+  issue: S("issue", 1, "GET /repos/{o}/{r}/issues/{n}"),
+  pull: S("pull", 7, "GET /repos/{o}/{r}/pulls/{n}/page"),
+  issueList: S("issueList", 1, "GET /repos/{o}/{r}/issues"),
+  pullList: S("pullList", 1, "GET /repos/{o}/{r}/pulls"),
+  comments: S("comments", 1, "GET /repos/{o}/{r}/issues/{n}/comments"),
+  // One call per base branch, whichever check contexts ask (memoized): batched over the list.
+  reviewsPage: S("reviewsPage", 1, "GET /repos/{o}/{r}/pulls/{n}/reviews"),
+  rules: { ...S("rules", 1, "GET /repos/{o}/{r}/rules/branches/{b}"), batch: true },
+  // CI (tests/api/ci.mjs): check-runs 4 and statuses 4, each authorize 3 + one Repo.ci call.
+  checks: S("checks", 2, "GET /repos/{o}/{r}/commits/{sha}/check-runs + /statuses"),
+  // Mutations.
+  createRepository: S("createRepository", 3, "POST /user/repos"), // 4 = authenticate 1 + 3
+  createIssue: S("createIssue", 3, "POST /repos/{o}/{r}/issues"),
+  addComment: S("addComment", 2, "POST /repos/{o}/{r}/issues/{n}/comments"),
+  closeIssue: S("closeIssue", 4, "PATCH /repos/{o}/{r}/issues/{n}"),
+  reopenIssue: S("reopenIssue", 4, "PATCH /repos/{o}/{r}/issues/{n}"),
+  closePullRequest: S("closePullRequest", 4, "PATCH /repos/{o}/{r}/pulls/{n}"),
+  createPullRequest: S("createPullRequest", 9, "POST /repos/{o}/{r}/pulls"),
+  addPullRequestReview: S("addPullRequestReview", 5, "POST /repos/{o}/{r}/pulls/{n}/reviews"),
+  mergePullRequest: S("mergePullRequest", 5, "PUT /repos/{o}/{r}/pulls/{n}/merge"),
+  enablePullRequestAutoMerge: S("enablePullRequestAutoMerge", 4, "PUT /repos/{o}/{r}/pulls/{n}/auto-merge"),
+  disablePullRequestAutoMerge: S("disablePullRequestAutoMerge", 2, "DELETE /repos/{o}/{r}/pulls/{n}/auto-merge"),
+};
+
+/** Levels: `policy` (authorize's access table), `repo`, `issue` (an issue's or a PR's issue part), `pullBase` (a PR as lists give it), `pull` (as GET pull gives it). */
+const LEVEL_SOURCE: Record<string, string> = { repo: "repo", issue: "issue", pullBase: "pull", pull: "pull" };
+
+/** Levels a field's object(s) carry. */
+export const PROVIDES: Record<string, string[]> = {
+  "Query.repository": ["policy"],
+  "Repository.issue": ["issue"],
+  "Repository.issueOrPullRequest": ["issue"],
+  "Repository.pullRequest": ["issue", "pullBase", "pull"],
+  "Repository.issues": ["issue"],
+  "Repository.pullRequests": ["issue", "pullBase"],
+  "Issue.repository": ["policy"],
+  // Always empty or null here (githost has no sub-issues, dependencies or parents): nothing to load.
+  "Issue.subIssues": ["issue", "policy", "repo"],
+  "Issue.blockedBy": ["issue", "policy", "repo"],
+  "Issue.blocking": ["issue", "policy", "repo"],
+  "Issue.parent": ["issue", "policy", "repo"],
+  "Repository.parent": ["policy", "repo"], // forks are created over REST; parent is null here
+  "PullRequest.repository": ["policy"],
+  "PullRequest.headRepository": ["policy", "repo"],
+  "CreateRepositoryPayload.repository": ["policy", "repo"],
+  "CreateIssuePayload.issue": ["issue"],
+  "CloseIssuePayload.issue": ["issue"],
+  "ReopenIssuePayload.issue": ["issue"],
+  "CreatePullRequestPayload.pullRequest": ["issue", "pullBase"],
+  "ClosePullRequestPayload.pullRequest": ["issue", "pullBase"],
+};
+
+const fields = (type: string, names: string, level: string) => Object.fromEntries(names.split(/\s+/).filter(Boolean).map((n) => [`${type}.${n}`, level]));
+
+const SHARED = "databaseId title body state closed closedAt createdAt updatedAt author authorAssociation locked milestone assignees labels reactionGroups viewerDidAuthor";
+
+/** The level a field needs from its object (absent: free with the object). */
+export const NEEDS: Record<string, string> = {
+  ...fields("Repository", "description defaultBranchRef createdAt pushedAt updatedAt owner", "repo"),
+  ...fields("Issue", `${SHARED} stateReason comments`, "issue"),
+  ...fields("PullRequest", `${SHARED} comments`, "issue"),
+  ...fields("PullRequest", "merged mergedAt isDraft maintainerCanModify baseRefName headRefName headRefOid baseRefOid isCrossRepository headRepository headRepositoryOwner autoMergeRequest", "pullBase"),
+  ...fields("PullRequest", "mergeable mergeStateStatus additions deletions changedFiles commits reviewRequests reviews latestReviews reviewDecision", "pull"),
+};
+
+/** Fields that make their own call each time (per object). */
+export const CALLS: Record<string, string> = {
+  "Repository.issue": "issue",
+  "Repository.issueOrPullRequest": "issue",
+  "Repository.pullRequest": "pull",
+  "Repository.issues": "issueList",
+  "Repository.pullRequests": "pullList",
+  "Issue.comments": "comments",
+  "PullRequest.comments": "comments",
+  "Commit.statusCheckRollup": "checks",
+  "CheckRun.isRequired": "rules",
+  "StatusContext.isRequired": "rules",
+  "Mutation.createRepository": "createRepository",
+  "Mutation.createIssue": "createIssue",
+  "Mutation.addComment": "addComment",
+  "Mutation.closeIssue": "closeIssue",
+  "Mutation.reopenIssue": "reopenIssue",
+  "Mutation.closePullRequest": "closePullRequest",
+  "Mutation.createPullRequest": "createPullRequest",
+  "Mutation.addPullRequestReview": "addPullRequestReview",
+  "Mutation.mergePullRequest": "mergePullRequest",
+  "Mutation.enablePullRequestAutoMerge": "enablePullRequestAutoMerge",
+  "Mutation.disablePullRequestAutoMerge": "disablePullRequestAutoMerge",
+};
+
+/** The source that loads `level` on an object of `type` (a pull request loads every level from its page). */
+export const levelSource = (type: string, level: string): Source | null =>
+  type === "PullRequest" && level !== "repo" ? SOURCE.pull : LEVEL_SOURCE[level] ? SOURCE[LEVEL_SOURCE[level]] : null;
+
+/** Fields that make a call of their own only when given `after` (past what their level carries). */
+export const CALLS_AFTER: Record<string, string> = { "PullRequest.reviews": "reviewsPage" };
+
+/** Levels a level brings along (loading `pull` gives `issue` and `pullBase` too). */
+export const LEVEL_IMPLIES: Record<string, string[]> = { pull: ["issue", "pullBase", "pull"], pullBase: ["issue", "pullBase", "pull"], issue: ["issue"], repo: ["repo"] };
+

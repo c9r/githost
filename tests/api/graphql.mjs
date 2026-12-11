@@ -1,0 +1,262 @@
+// /api/graphql (docs/API.md, "GraphQL"): gh 2.107.0's operations end to end, in GitHub's shapes,
+// as writers, a reader and an outsider, and the subrequest audit. Every GraphQL answer must
+// carry the gateway's measured count (x-githost-subrequests) and the plan's worst case
+// (x-githost-graphql-plan): measured ≤ plan ≤ 16 on every request, and each operation's plan
+// within its ceiling below at the worst cases driven here (a full page of 100 issues with labels,
+// 100 comments, 40 check runs and 20 status contexts on a head, 20 reviews). An operation with no
+// ceiling fails: audit it, then add it. The texts are gh's (program repo
+// projects/platform/gh/catalog-draft.json; tests/gh/catalog.json records them from the wire).
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+/** Each operation's worst-case subrequests: authorize (3 for one repository) + its sources (api/graphql/sources.ts). */
+export const GRAPHQL_CEILINGS = {
+  UserCurrent: 1, // authenticate only
+  RepositoryInfo: 6, // + GET repo (3)
+  RepositoryCreate: 4, // authenticate 1 + POST /user/repos 3
+  IssueRepositoryInfo: 6,
+  IssueCreate: 6,
+  IssueList: 4,
+  IssueByNumber: 5, // + issue 1 + comments 1
+  IssueProjectItems: 4,
+  CommentCreate: 5,
+  IssueClose: 7,
+  PullRequestForBranch: 7, // + list 1 + GET repo 3
+  PullRequestCreate: 12,
+  PullRequestList: 4,
+  PullRequestByNumber: 13, // pr view: + pull page 7 + comments 1 + checks 2
+  PullRequestProjectItems: 10,
+  PullRequestStatusChecks: 13, // + pull page 7 + checks 2 + rules 1
+  PullRequest_fields: 1,
+  PullRequest_fields2: 1,
+  PullRequestReviewAdd: 8,
+  PullRequestMerge: 8,
+  PullRequestAutoMerge: 7,
+  PullRequestForRun: 4,
+  ViewerAndRepo: 3, // gh api graphql: { viewer { login } repository { nameWithOwner isPrivate } }
+};
+
+const OP = /(?:^|[\s}])(?:query|mutation)\s+([A-Za-z_][A-Za-z0-9_]*)/;
+
+export async function graphqlChecks(t) {
+  const { check, ok, call, git, expect, eq, bearer, remote, mk, tmp, R } = t;
+  const measured = {}; // op → { plan, used, worst }
+  const missing = [];
+  const G = `gql-${R}`;
+  const [alice, bob, rita, oscar] = [await mk("gqa"), await mk("gqb"), await mk("gqr"), await mk("gqo")];
+  await ok("POST", "/api/repos", { body: { name: G, writers: [alice.name, bob.name], readers: [rita.name] } });
+  const v3 = (p) => `/api/v3/repos/acceptance/${G}${p}`;
+  const token = (a) => `token ${a.token}`;
+
+  /** POST /api/graphql as gh sends it (no operationName in the body); records the audit. */
+  async function gql(a, query, variables = null, name = null) {
+    const r = await call("POST", "/api/graphql", { auth: a ? token(a) : undefined, body: { query, variables } });
+    const op = name ?? OP.exec(query)?.[1] ?? "(anonymous)";
+    const used = r.headers.get("x-githost-subrequests");
+    const plan = r.headers.get("x-githost-graphql-plan");
+    if (used === null) missing.push(`${op}: no x-githost-subrequests`);
+    if (r.status === 200 && plan === null) missing.push(`${op}: no x-githost-graphql-plan`);
+    // Refused before execution (no data): no call made; the refusal checks hold those to 0.
+    if (r.status === 200 && plan !== null && r.json?.data !== undefined) {
+      const m = (measured[op] ??= { plan: 0, used: 0, over: [] });
+      m.plan = Math.max(m.plan, Number(plan));
+      m.used = Math.max(m.used, Number(used));
+      if (Number(used) > Number(plan)) m.over.push(`${used} > plan ${plan}`);
+    }
+    return r;
+  }
+  const data = (r, what) => {
+    expect(r.status === 200, `${what}: HTTP ${r.status} ${r.text.slice(0, 300)}`);
+    expect(!r.json.errors, `${what}: errors ${String(JSON.stringify(r.json.errors)).slice(0, 400)}`);
+    return r.json.data;
+  };
+
+  // gh 2.107.0's texts (whitespace as gh sends them doesn't matter to the server).
+  const Q = {
+    repoView: `query RepositoryInfo($owner: String!, $name: String!) { repository(owner: $owner, name: $name) {name,owner{id,login},description} }`,
+    repoClone: `fragment repo on Repository { id databaseId name owner { login } sshUrl hasIssuesEnabled description hasWikiEnabled viewerPermission defaultBranchRef { name } } query RepositoryInfo($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { ...repo parent { ...repo } mergeCommitAllowed rebaseMergeAllowed squashMergeAllowed } }`,
+    repoCreate: `mutation RepositoryCreate($input: CreateRepositoryInput!) { createRepository(input: $input) { repository { id name owner { login } url } } }`,
+    issueRepo: `query IssueRepositoryInfo($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { id databaseId name owner { login } hasIssuesEnabled viewerPermission } }`,
+    issueCreate: `mutation IssueCreate($input: CreateIssueInput!) { createIssue(input: $input) { issue { id url } } }`,
+    issueList: `fragment issue on Issue {number,title,url,state,updatedAt,labels(first:100){nodes{id,name,description,color},totalCount},stateReason} query IssueList($owner: String!, $repo: String!, $limit: Int, $endCursor: String, $states: [IssueState!] = OPEN, $assignee: String, $author: String, $mention: String) { repository(owner: $owner, name: $repo) { hasIssuesEnabled issues(first: $limit, after: $endCursor, orderBy: {field: CREATED_AT, direction: DESC}, states: $states, filterBy: {assignee: $assignee, createdBy: $author, mentioned: $mention}) { totalCount nodes { ...issue } pageInfo { hasNextPage endCursor } } } }`,
+    issueView: (comments) =>
+      `query IssueByNumber($owner: String!, $repo: String!, $number: Int!) { repository(owner: $owner, name: $repo) { hasIssuesEnabled issue: issueOrPullRequest(number: $number) { __typename ...on Issue{number,url,state,createdAt,title,body,author{login,...on User{id,name}},milestone{number,title,description,dueOn},assignees(first:100){nodes{id,login,name,databaseId},totalCount},labels(first:100){nodes{id,name,description,color},totalCount},reactionGroups{content,users{totalCount}},${comments},stateReason,issueType{id,name,description,color},parent{id,number,title,url,state,repository{nameWithOwner}},subIssues(first:100){nodes{id,number,title,url,state,repository{nameWithOwner}},totalCount},subIssuesSummary{total,completed,percentCompleted},blockedBy(first:50){nodes{id,number,title,url,state,repository{nameWithOwner}},totalCount},blocking(first:50){nodes{id,number,title,url,state,repository{nameWithOwner}},totalCount},id} ...on PullRequest{number,url,state,createdAt,title,body,author{login,...on User{id,name}},milestone{number,title,description,dueOn},assignees(first:100){nodes{id,login,name,databaseId},totalCount},labels(first:100){nodes{id,name,description,color},totalCount},reactionGroups{content,users{totalCount}},${comments},id} } } }`,
+    lastComment: `comments(last: 1) {nodes {author{login,...on User{id,name}},authorAssociation,body,createdAt,includesCreatedEdit,isMinimized,minimizedReason,reactionGroups{content,users{totalCount}}},totalCount}`,
+    allComments: `comments(first: 100) {nodes {id,author{login,...on User{id,name}},authorAssociation,body,createdAt,includesCreatedEdit,isMinimized,minimizedReason,reactionGroups{content,users{totalCount}},url,viewerDidAuthor},pageInfo{hasNextPage,endCursor},totalCount}`,
+    issueRef: `query IssueByNumber($owner: String!, $repo: String!, $number: Int!) { repository(owner: $owner, name: $repo) { hasIssuesEnabled issue: issueOrPullRequest(number: $number) { __typename ...on Issue{id,number,title,state} ...on PullRequest{id,number,title,state} } } }`,
+    issueProjects: `query IssueProjectItems($endCursor:String$name:String!$number:Int!$owner:String!){repository(owner: $owner, name: $name){issue(number: $number){projectItems(first: 100, after: $endCursor){totalCount,nodes{id,project{id,title},status:fieldValueByName(name: "Status"){... on ProjectV2ItemFieldSingleSelectValue{optionId,name}}},pageInfo{hasNextPage,endCursor}}}}}`,
+    comment: `mutation CommentCreate($input:AddCommentInput!){addComment(input: $input){commentEdge{node{url}}}}`,
+    close: `mutation IssueClose($input:CloseIssueInput!){closeIssue(input: $input){issue{id}}}`,
+    forBranch: `query PullRequestForBranch($owner: String!, $repo: String!, $headRefName: String!, $states: [PullRequestState!]) { repository(owner: $owner, name: $repo) { pullRequests(headRefName: $headRefName, states: $states, first: 30, orderBy: { field: CREATED_AT, direction: DESC }) { nodes {url,id,number,state,baseRefName,headRefName,isCrossRepository,headRepositoryOwner{id,login,...on User{name}}} } defaultBranchRef { name } } }`,
+    prCreate: `mutation PullRequestCreate($input: CreatePullRequestInput!) { createPullRequest(input: $input) { pullRequest { id url } } }`,
+    prList: `fragment pr on PullRequest{number,title,state,url,headRefName,headRepositoryOwner{id,login,...on User{name}},isCrossRepository,isDraft,createdAt} query PullRequestList( $owner: String!, $repo: String!, $limit: Int!, $endCursor: String, $baseBranch: String, $headBranch: String, $state: [PullRequestState!] = OPEN ) { repository(owner: $owner, name: $repo) { pullRequests( states: $state, baseRefName: $baseBranch, headRefName: $headBranch, first: $limit, after: $endCursor, orderBy: {field: CREATED_AT, direction: DESC} ) { totalCount nodes { ...pr } pageInfo { hasNextPage endCursor } } } }`,
+    prView: `query PullRequestByNumber($owner: String!, $repo: String!, $pr_number: Int!) { repository(owner: $owner, name: $repo) { pullRequest(number: $pr_number) {url,number,title,state,body,author{login,...on User{id,name}},autoMergeRequest {authorEmail,commitBody,commitHeadline,mergeMethod,enabledAt,enabledBy{login,...on User{id,name}}},isDraft,maintainerCanModify,mergeable,additions,deletions,commits{totalCount},baseRefName,headRefName,headRepositoryOwner{id,login,...on User{name}},headRepository{id,name,nameWithOwner},isCrossRepository,reviewRequests(first: 100) {nodes {requestedReviewer {__typename,...on User{login,name},...on Bot{login},...on Team{organization{login}name,slug}}}},reviews(first: 100) {nodes {id,author{login},authorAssociation,submittedAt,body,state,commit{oid},reactionGroups{content,users{totalCount}}}pageInfo{hasNextPage,endCursor}totalCount},assignees(first:100){nodes{id,login,name,databaseId},totalCount},labels(first:100){nodes{id,name,description,color},totalCount},milestone{number,title,description,dueOn},comments(first: 100) {nodes {id,author{login,...on User{id,name}},authorAssociation,body,createdAt,includesCreatedEdit,isMinimized,minimizedReason,reactionGroups{content,users{totalCount}},url,viewerDidAuthor},pageInfo{hasNextPage,endCursor},totalCount},reactionGroups{content,users{totalCount}},createdAt,statusCheckRollup: commits(last: 1) {nodes {commit {statusCheckRollup {contexts(first:100) {nodes {__typename...on StatusContext {context,state,targetUrl,createdAt,description},...on CheckRun {name,checkSuite{workflowRun{workflow{name}}},status,conclusion,startedAt,completedAt,detailsUrl}},pageInfo{hasNextPage,endCursor}}}}}},id} } }`,
+    prProjects: `query PullRequestProjectItems($endCursor:String$name:String!$number:Int!$owner:String!){repository(owner: $owner, name: $name){pullRequest(number: $number){projectItems(first: 100, after: $endCursor){totalCount,nodes{id,project{id,title},status:fieldValueByName(name: "Status"){... on ProjectV2ItemFieldSingleSelectValue{optionId,name}}},pageInfo{hasNextPage,endCursor}}}}}`,
+    prRef: (fields) => `query PullRequestByNumber($owner: String!, $repo: String!, $pr_number: Int!) { repository(owner: $owner, name: $repo) { pullRequest(number: $pr_number) {${fields}} } }`,
+    fields: `query PullRequest_fields{PullRequest: __type(name: "PullRequest"){fields(includeDeprecated: true){name}},StatusCheckRollupContextConnection: __type(name: "StatusCheckRollupContextConnection"){fields(includeDeprecated: true){name}}}`,
+    fields2: `query PullRequest_fields2{WorkflowRun: __type(name: "WorkflowRun"){fields(includeDeprecated: true){name}}}`,
+    checks: `query PullRequestStatusChecks($id: ID!, $endCursor: String) { node(id: $id) { ...on PullRequest { statusCheckRollup: commits(last: 1) {nodes {commit {statusCheckRollup {contexts(first:100,after:$endCursor) {nodes {__typename...on StatusContext {context,state,targetUrl,createdAt,description,isRequired(pullRequestId: $id)},...on CheckRun {name,checkSuite{workflowRun{event,workflow{name}}},status,conclusion,startedAt,completedAt,detailsUrl,isRequired(pullRequestId: $id)}},pageInfo{hasNextPage,endCursor}}}}}} } } }`,
+    review: `mutation PullRequestReviewAdd($input:AddPullRequestReviewInput!){addPullRequestReview(input:$input){clientMutationId}}`,
+    merge: `mutation PullRequestMerge($input:MergePullRequestInput!){mergePullRequest(input: $input){clientMutationId}}`,
+    auto: `mutation PullRequestAutoMerge($input:EnablePullRequestAutoMergeInput!){enablePullRequestAutoMerge(input: $input){clientMutationId}}`,
+    forRun: `query PullRequestForRun($owner: String!, $repo: String!, $headRefName: String!) { repository(owner: $owner, name: $repo) { pullRequests(headRefName: $headRefName, first: 1, orderBy: { field: CREATED_AT, direction: DESC }) { nodes { number headRepository { owner { login } name } } } } }`,
+  };
+  const mergeRef = `id,number,state,title,commits(last:1){nodes{commit{oid}}},mergeStateStatus,headRefName,baseRefName,headRefOid,isCrossRepository,isInMergeQueue,isMergeQueueEnabled`;
+  const V = { owner: "acceptance", name: G, repo: G };
+
+  // A repository with main, three topic branches, labels and 100 issues.
+  const w = join(tmp, "gql");
+  await git(tmp, "init", "-q", "-b", "main", w);
+  writeFileSync(join(w, "README.md"), "gql\n");
+  await git(w, "add", ".");
+  await git(w, "commit", "-qm", "first");
+  await git(w, "push", "-q", remote(G, alice), "main");
+  const heads = {};
+  for (const b of ["feat", "auto", "late"]) {
+    await git(w, "checkout", "-q", "-b", b, "main");
+    mkdirSync(join(w, b), { recursive: true });
+    writeFileSync(join(w, b, "f.txt"), `${b}\n`);
+    await git(w, "add", ".");
+    await git(w, "commit", "-qm", b);
+    await git(w, "push", "-q", remote(G, alice), b);
+    heads[b] = await git(w, "rev-parse", "HEAD");
+  }
+
+  await check("graphql: viewer, repository, and refusals (outsider NOT_FOUND as GitHub words it; 401s)", async () => {
+    eq(data(await gql(alice, `query UserCurrent{viewer{login}}`), "viewer").viewer.login, alice.name, "viewer");
+    const v = data(await gql(alice, Q.repoView, V), "repo view").repository;
+    eq([v.name, v.owner.login, v.description], [G, "acceptance", null], "repo view");
+    const c = data(await gql(rita, Q.repoClone, V), "repo clone").repository;
+    eq([c.viewerPermission, c.defaultBranchRef.name, c.hasIssuesEnabled, c.parent], ["READ", "main", true, null], "repo clone as reader");
+    expect(/^R_/.test(c.id) && c.databaseId > 0, `ids: ${c.id} ${c.databaseId}`);
+    const out = await gql(oscar, `query ViewerAndRepo { viewer { login } repository(owner: "acceptance", name: "${G}") { nameWithOwner isPrivate } }`);
+    eq(out.json.data.repository, null, "outsider's repository");
+    eq(out.json.errors, [{ type: "NOT_FOUND", path: ["repository"], locations: [{ line: 1, column: 40 }], message: `Could not resolve to a Repository with the name 'acceptance/${G}'.` }], "outsider's error");
+    const mine = data(await gql(alice, `query ViewerAndRepo { viewer { login } repository(owner: "acceptance", name: "${G}") { nameWithOwner isPrivate } }`), "gh api graphql");
+    eq(mine.repository, { nameWithOwner: `acceptance/${G}`, isPrivate: true }, "gh api graphql");
+    eq((await call("POST", "/api/graphql", { auth: null, body: { query: "{ viewer { login } }" } })).status, 401, "anonymous");
+    eq((await call("POST", "/api/graphql", { auth: "token ghp_nope", body: { query: "{ viewer { login } }" } })).status, 401, "bad token");
+  });
+
+  await check("graphql: createRepository (gh repo create NAME --private) creates the viewer's repository", async () => {
+    const r = data(await gql(alice, Q.repoCreate, { input: { name: `made-${R}`, visibility: "PRIVATE", hasIssuesEnabled: true, hasWikiEnabled: false } }), "create").createRepository.repository;
+    eq([r.name, r.owner.login], [`made-${R}`, alice.name], "created");
+    const got = await ok("GET", `/api/v3/repos/${alice.name}/made-${R}`, { auth: bearer(alice) });
+    eq(got.private, true, "REST sees it");
+  });
+
+  // Worst cases: 30 labels, 100 issues with 3 labels each, 100 comments on #1.
+  for (let i = 0; i < 30; i++) await ok("POST", v3("/labels"), { auth: bearer(alice), body: { name: `l${i}`, color: "aaaaaa" } });
+  for (let i = 0; i < 100; i++) await ok("POST", v3("/issues"), { auth: bearer(alice), body: { title: `i${i}`, body: "b", labels: ["l0", "l1", "l2"] } });
+  for (let i = 0; i < 100; i++) await ok("POST", v3("/issues/1/comments"), { auth: bearer(i % 2 ? bob : alice), body: { body: `c${i}` } });
+
+  await check("graphql: issue create, list, view (--comments), comment, close (gh issue …), as REST sees them", async () => {
+    const repo = data(await gql(rita, Q.issueRepo, V), "issue repo").repository;
+    // GitHub lets readers open issues (MODEL.md §2: issues:write is read).
+    const made = data(await gql(rita, Q.issueCreate, { input: { repositoryId: repo.id, title: "from gql", body: "hello" } }), "create").createIssue.issue;
+    const n = Number(made.url.split("/").pop());
+    eq((await ok("GET", v3(`/issues/${n}`), { auth: bearer(alice) })).user.login, rita.name, "REST author");
+    const list = data(await gql(alice, Q.issueList, { ...V, limit: 100, states: ["OPEN"] }), "list").repository.issues;
+    eq([list.totalCount, list.nodes.length, list.pageInfo.hasNextPage], [101, 100, true], "issue list page 1");
+    eq(list.nodes[1].labels.totalCount, 3, "labels");
+    const page2 = data(await gql(alice, Q.issueList, { ...V, limit: 100, endCursor: list.pageInfo.endCursor }), "list 2").repository.issues;
+    eq([page2.nodes.length, page2.nodes[0].number, page2.pageInfo.hasNextPage], [1, 1, false], "issue list page 2");
+    const view = data(await gql(alice, Q.issueView(Q.lastComment), { ...V, number: 1 }), "view").repository.issue;
+    eq([view.__typename, view.comments.totalCount, view.comments.nodes.length, view.comments.nodes[0].body, view.subIssues.totalCount], ["Issue", 100, 1, "c99", 0], "issue view");
+    const all = data(await gql(alice, Q.issueView(Q.allComments), { ...V, number: 1 }), "view --comments").repository.issue;
+    eq([all.comments.nodes.length, all.comments.nodes[0].body, all.comments.pageInfo.hasNextPage], [100, "c0", false], "issue view --comments");
+    data(await gql(alice, Q.issueProjects, { ...V, number: 1 }), "project items");
+    const ref = data(await gql(alice, Q.issueRef, { ...V, number: n }), "ref").repository.issue;
+    data(await gql(bob, Q.comment, { input: { subjectId: ref.id, body: "via gql" } }), "comment");
+    eq((await ok("GET", v3(`/issues/${n}/comments`), { auth: bearer(alice) })).map((c) => [c.user.login, c.body]), [[bob.name, "via gql"]], "REST comment");
+    data(await gql(alice, Q.close, { input: { issueId: ref.id } }), "close");
+    eq((await ok("GET", v3(`/issues/${n}`), { auth: bearer(alice) })).state, "closed", "REST closed");
+    // An outsider can't reach it by id, and a reader can't close someone else's issue.
+    const o = await gql(oscar, Q.comment, { input: { subjectId: ref.id, body: "x" } });
+    eq(o.json.errors?.[0]?.type, "NOT_FOUND", "outsider comment");
+    const other = data(await gql(alice, Q.issueRef, { ...V, number: 2 }), "ref 2").repository.issue;
+    const rc = await gql(rita, Q.close, { input: { issueId: other.id } });
+    eq(rc.json.errors?.[0]?.type, "FORBIDDEN", "reader close");
+    const missingIssue = await gql(alice, Q.issueRef, { ...V, number: 9999 });
+    eq(missingIssue.json.errors?.[0]?.message, "Could not resolve to an issue or pull request with the number of 9999.", "missing issue");
+  });
+
+  // Checks on the feat head: 40 check runs, 20 status contexts; `build` required on main.
+  // Protection is the administrator's (call's default credential).
+  await ok("PUT", v3("/branches/main/protection"), { body: { required_status_checks: { strict: false, contexts: ["build"] }, enforce_admins: false, required_pull_request_reviews: null, restrictions: null } });
+  for (let i = 0; i < 40; i++) await ok("POST", v3("/check-runs"), { auth: bearer(alice), body: { name: i ? `c${i}` : "build", head_sha: heads.feat, status: "completed", conclusion: "success" } });
+  for (let i = 0; i < 20; i++) await ok("POST", v3(`/statuses/${heads.feat}`), { auth: bearer(alice), body: { state: "success", context: `s${i}` } });
+
+  let feat;
+  await check("graphql: pr create, list, view, checks (isRequired), review --approve, merge (gh pr …)", async () => {
+    const empty = data(await gql(alice, Q.forBranch, { ...V, headRefName: "feat", states: ["OPEN"] }), "for branch").repository;
+    eq([empty.pullRequests.nodes, empty.defaultBranchRef.name], [[], "main"], "no PR yet");
+    const repoId = data(await gql(alice, Q.issueRepo, V), "repo").repository.id;
+    const made = data(await gql(alice, Q.prCreate, { input: { repositoryId: repoId, title: "feat", body: "B", draft: false, baseRefName: "main", headRefName: "feat", maintainerCanModify: true } }), "pr create").createPullRequest.pullRequest;
+    feat = Number(made.url.split("/").pop());
+    eq((await ok("GET", v3(`/pulls/${feat}`), { auth: bearer(alice) })).head.ref, "feat", "REST pull");
+    const list = data(await gql(alice, Q.prList, { ...V, limit: 30 }), "pr list").repository.pullRequests;
+    eq([list.totalCount, list.nodes[0].number, list.nodes[0].headRefName, list.nodes[0].isCrossRepository, list.nodes[0].headRepositoryOwner.login], [1, feat, "feat", false, alice.name], "pr list");
+    for (let i = 0; i < 20; i++) await ok("POST", v3(`/issues/${feat}/comments`), { auth: bearer(bob), body: { body: `p${i}` } });
+    for (let i = 0; i < 20; i++) await ok("POST", v3(`/pulls/${feat}/reviews`), { auth: bearer(bob), body: { body: `r${i}`, event: "COMMENT" } });
+    const pr = data(await gql(rita, Q.prView, { ...V, pr_number: feat }), "pr view").repository.pullRequest;
+    const ctx = pr.statusCheckRollup.nodes[0].commit.statusCheckRollup.contexts.nodes;
+    eq([pr.state, pr.mergeable, pr.comments.totalCount, pr.reviews.totalCount, pr.commits.totalCount, ctx.length, ctx.filter((c) => c.__typename === "StatusContext").length], ["OPEN", "MERGEABLE", 20, 20, 1, 60, 20], "pr view");
+    data(await gql(alice, Q.prProjects, { ...V, number: feat }), "pr project items");
+    const ref = data(await gql(alice, Q.prRef("number,headRefName,id"), { ...V, pr_number: feat }), "pr checks ref").repository.pullRequest;
+    expect(data(await gql(alice, Q.fields), "fields").PullRequest.fields.some((f) => f.name === "isInMergeQueue"), "introspection lists isInMergeQueue");
+    expect(data(await gql(alice, Q.fields2), "fields2").WorkflowRun.fields.some((f) => f.name === "event"), "introspection lists event");
+    const checks = data(await gql(alice, Q.checks, { id: ref.id, endCursor: null }), "pr checks").node.statusCheckRollup.nodes[0].commit.statusCheckRollup.contexts.nodes;
+    eq(checks.filter((c) => c.isRequired).map((c) => c.name ?? c.context), ["build"], "required checks");
+    data(await gql(alice, Q.prRef("number,id"), { ...V, pr_number: feat }), "pr diff ref");
+    // A reader can't approve or merge; a writer approves; the author merges.
+    eq((await gql(rita, Q.review, { input: { pullRequestId: ref.id, body: "", event: "APPROVE" } })).json.errors?.[0]?.type, "FORBIDDEN", "reader review");
+    data(await gql(bob, Q.review, { input: { pullRequestId: ref.id, body: "", event: "APPROVE" } }), "approve");
+    expect((await ok("GET", v3(`/pulls/${feat}/reviews?per_page=100`), { auth: bearer(alice) })).some((r) => r.state === "APPROVED" && r.user.login === bob.name), "REST approval");
+    eq((await gql(rita, Q.merge, { input: { pullRequestId: ref.id, mergeMethod: "MERGE" } })).json.errors?.[0]?.type, "FORBIDDEN", "reader merge");
+    const m = data(await gql(alice, Q.prRef(mergeRef), { ...V, pr_number: feat }), "merge ref").repository.pullRequest;
+    eq([m.mergeStateStatus, m.headRefOid, m.commits.nodes[0].commit.oid], ["CLEAN", heads.feat, heads.feat], "merge lookup");
+    data(await gql(alice, Q.merge, { input: { pullRequestId: ref.id, mergeMethod: "MERGE" } }), "merge");
+    eq((await ok("GET", v3(`/pulls/${feat}`), { auth: bearer(alice) })).merged, true, "REST merged");
+    const forRun = data(await gql(alice, Q.forRun, { ...V, headRefName: "feat" }), "pr for run").repository.pullRequests.nodes;
+    eq(forRun.map((p) => [p.number, p.headRepository.owner.login, p.headRepository.name]), [[feat, "acceptance", G]], "pr for run");
+  });
+
+  await check("graphql: pr merge --auto waits on a required check, then merges as the enabler", async () => {
+    const repoId = data(await gql(alice, Q.issueRepo, V), "repo").repository.id;
+    const made = data(await gql(alice, Q.prCreate, { input: { repositoryId: repoId, title: "auto", body: "", draft: false, baseRefName: "main", headRefName: "auto", maintainerCanModify: true } }), "pr create").createPullRequest.pullRequest;
+    const n = Number(made.url.split("/").pop());
+    const run = await ok("POST", v3("/check-runs"), { auth: bearer(alice), body: { name: "build", head_sha: heads.auto, status: "in_progress" } });
+    const m = data(await gql(alice, Q.prRef(mergeRef), { ...V, pr_number: n }), "merge ref").repository.pullRequest;
+    expect(!["CLEAN", "HAS_HOOKS", "UNSTABLE"].includes(m.mergeStateStatus), `gh sends auto-merge only when not clean: ${m.mergeStateStatus}`);
+    data(await gql(alice, Q.auto, { input: { pullRequestId: m.id, mergeMethod: "SQUASH" } }), "auto-merge");
+    const on = data(await gql(alice, Q.prView, { ...V, pr_number: n }), "pr view").repository.pullRequest;
+    eq([on.autoMergeRequest?.mergeMethod, on.autoMergeRequest?.enabledBy?.login, on.state], ["SQUASH", alice.name, "OPEN"], "auto-merge on");
+    await ok("PATCH", v3(`/check-runs/${run.id}`), { auth: bearer(alice), body: { status: "completed", conclusion: "success" } });
+    await t.until(() => ok("GET", v3(`/pulls/${n}`), { auth: bearer(alice) }), (p) => p.merged, "auto-merge");
+  });
+
+  await check("graphql: cost is refused before any call, in GitHub's error shape", async () => {
+    const r = await gql(alice, `query Big { repository(owner: "acceptance", name: "${G}") { a: pullRequest(number: 1) { title } b: pullRequest(number: 2) { title } } }`);
+    eq([r.status, r.json.errors?.[0]?.type, r.headers.get("x-githost-subrequests")], [200, "RESOURCE_LIMITS_EXCEEDED", "0"], "over budget");
+    const p = await gql(alice, `query Pages { repository(owner: "acceptance", name: "${G}") { issues { nodes { number } } } }`);
+    eq([p.json.errors?.[0]?.type, p.json.errors?.[0]?.path, p.headers.get("x-githost-subrequests")], ["MISSING_PAGINATION_BOUNDARIES", ["repository", "issues"], "0"], "no first");
+    const e = await gql(alice, `query Pages { repository(owner: "acceptance", name: "${G}") { pullRequests(first: 5) { nodes { reviews(first: 5) { totalCount } } } } }`);
+    eq([e.json.errors?.[0]?.type, e.headers.get("x-githost-subrequests")], ["RESOURCE_LIMITS_EXCEEDED", "0"], "per-object call on a list");
+  });
+
+  await check("graphql: subrequests per operation, measured ≤ plan ≤ ceiling ≤ 16 (an unaudited operation fails)", async () => {
+    const rows = Object.entries(measured).sort();
+    const bad = [
+      ...missing,
+      ...rows.flatMap(([op, m]) => [
+        ...m.over.map((o) => `${op}: measured ${o}`),
+        ...(!(op in GRAPHQL_CEILINGS) ? [`${op}: no ceiling: audit it`] : m.plan > GRAPHQL_CEILINGS[op] ? [`${op}: plan ${m.plan} > ceiling ${GRAPHQL_CEILINGS[op]}`] : []),
+        ...(m.plan > 16 ? [`${op}: plan ${m.plan} > 16`] : []),
+      ]),
+    ];
+    writeFileSync(join(tmp, "graphql-audit.txt"), rows.map(([op, m]) => `${op}\tplan ${m.plan}\tmeasured ${m.used}\tceiling ${GRAPHQL_CEILINGS[op] ?? "-"}`).join("\n") + "\n");
+    console.log(`INFO graphql audit: ${rows.map(([op, m]) => `${op} ${m.used}/${m.plan}`).join(", ")}`);
+    expect(!bad.length, bad.join("; "));
+  });
+}

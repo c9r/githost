@@ -55,7 +55,7 @@ let failures = 0;
 // earlier part left: a shard with such a part must have what it needs too (they run in PARTS order).
 // The final checks (serve leaves no state; the subrequest audit of every request this run made) end
 // every shard. Without --shard every part runs, in this order, as one run.
-const PARTS = ["core", "accounts", "code", "ci", "v3", "acceptance", "budget", "agents", "tokens", "collab", "releases", "forks", "search"];
+const PARTS = ["core", "accounts", "code", "ci", "v3", "acceptance", "budget", "agents", "tokens", "collab", "graphql", "releases", "forks", "search"];
 const NEEDS = {
   v3: ["core"], // its repository events check lists R's events, which core's review flow makes
   search: ["accounts"], // rita reads 60+ repositories (accounts' scale check) when search caps at 50
@@ -713,6 +713,8 @@ async function main() {
     });
     await collabAudit(t);
   } // part "collab"
+  // /api/graphql: gh's operations end to end and their subrequest audit (tests/api/graphql.mjs).
+  if (part("graphql")) await (await import("./graphql.mjs")).graphqlChecks(t);
   const helpers = { check, expect, eq, ok, call, git, sh, tmp, mk, bearer, basic, remote, BASE, R };
   if (part("releases")) await (await import("./releases.mjs")).run(helpers);
   if (part("forks")) {
