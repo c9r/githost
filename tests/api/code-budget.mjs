@@ -351,7 +351,9 @@ export async function run(t) {
     expect(page.length > 0 && page.some((b) => b.name === "main"), `branches: ${JSON.stringify(page).slice(0, 200)}`);
     expect(page.every((b) => /^[0-9a-f]{40}$/.test(b.commit.sha) && typeof b.protected === "boolean"), "branch shape");
     const B = `${repo}-br`;
-    await ok("POST", "/api/repos", { body: { name: B, writers: [alice.name], readers: [rita.name] } });
+    const scoped = await mk("bud-scoped"); // a writer limited to refs/heads/scoped/**
+    await ok("POST", "/api/repos", { body: { name: B, writers: [alice.name, { name: scoped.name, refs: ["refs/heads/scoped/**"] }], readers: [rita.name] } });
+    const logLen = async () => (await ok("GET", `/acceptance/repos/${B}/log`)).length;
     const bw = join(tmp, "bud-branches");
     await git(tmp, "init", "-q", "-b", "main", bw);
     writeFileSync(join(bw, "f"), "f\n");
@@ -367,8 +369,12 @@ export async function run(t) {
     eq(names, ["feat/x", "keep", "main"], "branches by name");
     eq((await get(`${V(B)}/branches?protected=true`)).json().map((b) => b.name), ["keep"], "protected=true");
     // Deletion: readers refused; a writer deletes (as gh sends it, the slash encoded); then it's gone.
+    const before = await logLen();
     const reader = await call("DELETE", `${V(B)}/git/refs/heads%2Ffeat%2Fx`, { auth: bearer(rita) });
     expect(reader.status === 403 || reader.status === 404, `reader delete: ${reader.status}`);
+    const outOfScope = await call("DELETE", `${V(B)}/git/refs/heads%2Ffeat%2Fx`, { auth: bearer(scoped) });
+    expect(outOfScope.status === 403 || outOfScope.status === 404, `scoped writer, another branch: ${outOfScope.status} ${outOfScope.text}`);
+    eq(await logLen(), before, "refused deletions log nothing");
     await send("DELETE", `${V(B)}/git/refs/heads%2Ffeat%2Fx`, alice, undefined, 204);
     await send("DELETE", `${V(B)}/git/refs/heads/feat/x`, alice, undefined, 422);
     const gone = await call("GET", `${V(B)}/branches/feat%2Fx`, { auth: bearer(rita) });
@@ -377,6 +383,7 @@ export async function run(t) {
     eq([log.at(-1).agent, log.at(-1).ref, log.at(-1).old, log.at(-1).new], [alice.name, "refs/heads/feat/x", tip, "0".repeat(40)], "acceptance log");
     // Branch protection holds over REST as over git: no deleting a protected branch.
     const kept = await send("DELETE", `${V(B)}/git/refs/heads/keep`, alice, undefined, 422);
+    eq(await logLen(), before + 1, "only the allowed deletion was logged");
     eq(kept.json?.message, "Cannot delete this protected branch", `protected delete (as git push :keep is refused): ${kept.text}`);
     const pushDelete = await sh("git", ["push", url(B, alice), ":refs/heads/keep"], bw);
     expect(pushDelete.code !== 0, "git push :keep is refused too");
@@ -387,6 +394,7 @@ export async function run(t) {
       body: { required_status_checks: null, enforce_admins: false, required_pull_request_reviews: null, restrictions: null, allow_deletions: true },
     });
     await send("DELETE", `${V(B)}/git/refs/heads/keep`, alice, undefined, 204);
+    eq((await ok("GET", `/acceptance/repos/${B}/log`)).at(-1), { agent: alice.name, ref: "refs/heads/keep", old: tip, new: "0".repeat(40) }, "logged");
     eq((await call("GET", `${V(B)}/branches/keep`, { auth: bearer(rita) })).status, 404, "allowed deletion of a protected branch");
   });
 
