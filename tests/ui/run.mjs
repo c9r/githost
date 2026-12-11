@@ -5,7 +5,8 @@
 //   node tests/ui/run.mjs --serve --update    shoot new baselines (pnpm ui:baselines), then commit them
 //   node tests/ui/run.mjs --dry-run           the plan and its capture count, with no browser, serve or seed
 //   node tests/ui/run.mjs --serve --rule baseline|state|all [--paths /a,/b]
-//                                             the DOM rules alone (pnpm ui:rule): no captures, no self-test
+//                                             the DOM rules alone (pnpm ui:rule): no captures, no self-test;
+//                                             --debug lists every component measured, passing or not
 //   [--only ui,needs-you] [--plant fill-bar|bar-radius|shift|baseline] [--base URL --seed FILE] [--keep]
 //
 // 1. Self-test (tests/ui/selftest.mjs): planted state-rule violations and a 1px shift must fail.
@@ -201,8 +202,9 @@ try {
             if (RULE !== "baseline") for (const v of await checkStates(page, cdp))
               rules.push(`${p.id} (${p.path}) ${theme} ${width} [${v.states.join(", ")}]: ${v.problem}: ${v.selector}\n    ${v.indicators.join("; ")}`);
             else await page.evaluate(() => { for (const d of document.querySelectorAll("details:not([open])")) d.open = true; });
-            if (RULE !== "state") for (const v of await page.evaluate(baselineRule, {}))
-              baselines.push(`${p.id} (${p.path}) ${theme} ${width}: ${v.offset > 0 ? "+" : ""}${v.offset}px ${v.mark ? "off the name's middle" : "off the line's baseline"}: ${v.selector} "${v.text}"`);
+            if (RULE !== "state") for (const v of await page.evaluate(baselineRule, { debug: flag("--debug") }))
+              if (v.ok) console.log(`  ok ${p.id} ${theme} ${width}: ${v.offset}px ${v.selector} "${v.text}"`);
+              else baselines.push(`${p.id} (${p.path}) ${theme} ${width}: ${v.offset > 0 ? "+" : ""}${v.offset}px ${v.mark ? "off the name's middle" : "off the line's baseline"}: ${v.selector} "${v.text}"`);
             continue;
           }
           const png = pack(await fullShot(page));
