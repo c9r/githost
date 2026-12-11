@@ -2,7 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import { applyAspectMigrations, baseline, type Migration } from "../migrate";
 import type { Env } from "../env";
 import { migrateD1 } from "../d1migrate";
-import { Mirror, mirrorMigrations, type MirrorTable } from "../mirror";
+import { Mirror, mirrorMigrations, type MirrorStatus, type MirrorTable } from "../mirror";
 import type { ReviewRow } from "../repo";
 import type { HeadChecks } from "../pulls/checks";
 import { handleOf, isOrgEvent, type OrgEvent, type QueueBody, type RepoEvent, type StateMessage } from "./emit";
@@ -349,11 +349,15 @@ export class Index extends DurableObject<Env> {
   }
 
   /**
-   * Apply this DO's pending D1 migrations now and return the versions (admin, after a deploy:
-   * Workers read DB_INDEX before a quiet DO would wake and migrate it). Throws if D1 refuses.
+   * The post-deploy call (src/mirror-sync.ts: POST /api/admin/mirror/sync, or /internal/mirror/sync
+   * on loopback for serve). Reads never wake this DO, so until something does, DB_INDEX lacks
+   * the tables and rows it holds. Applies the D1 migrations and drains one flush's worth of the
+   * outbox (bounded); the caller repeats until `pending` is 0.
    */
-  async migrate(): Promise<Record<string, number>> {
-    return { "d1:index": await migrateD1(this.sql, this.env.DB_INDEX, "index") };
+  async sync(): Promise<MirrorStatus> {
+    await migrateD1(this.sql, this.env.DB_INDEX, "index");
+    await this.mirror.flush();
+    return this.mirror.status();
   }
 
   // ---- the rid backfill: bounded, one alarm at a time ----
@@ -421,14 +425,22 @@ export class Index extends DurableObject<Env> {
 
   /**
    * Every row (or one repository's, by handle) back to DB_INDEX, by the alarm: D1 rebuilds from
-   * here. Local SQL only.
+   * here. Local SQL only. `prune`: also delete what D1 has and this DO doesn't (after a recovery
+   * to an earlier moment); returns at once, and mirrorStatus() says when it's done.
    */
-  async remirror(repo?: string): Promise<number> {
-    if (repo === undefined) return this.mirror.remirror();
+  async remirror(arg?: string | { repo?: string; prune?: boolean }): Promise<{ queued: number }> {
+    const o = typeof arg === "string" ? { repo: arg } : (arg ?? {});
+    if (o.prune) return this.mirror.prune();
+    if (o.repo === undefined) return { queued: await this.mirror.remirror() };
     let n = 0;
     for (const table of ["repos", "access", "review_index", "team_grants", "feed"])
-      n += await this.mirror.remirror({ table, where: "repo = ?", args: [repo] });
-    return n;
+      n += await this.mirror.remirror({ table, where: "repo = ?", args: [o.repo] });
+    return { queued: n };
+  }
+
+  /** The mirror's progress: keys waiting for D1, and whether a prune is under way or when it finished. */
+  mirrorStatus(): MirrorStatus {
+    return this.mirror.status();
   }
 
   // ---- writes: the `index` consumer, one call per batch ----
