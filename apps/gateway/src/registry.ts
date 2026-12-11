@@ -106,6 +106,8 @@ export const REGISTRY_MIGRATIONS: readonly Migration[] = [
   // The outbox of the mirror to DB_ACCOUNTS, and every row from before it (src/mirror.ts).
   ...mirrorMigrations(REGISTRY_MIRROR),
   { aspect: "registry", version: 2, name: "repo-facts", sql: registry0002 },
+  // Sign-in (src/signin/): identities, settings, invites.
+  ...SignInSql.migrations,
 ];
 
 /**

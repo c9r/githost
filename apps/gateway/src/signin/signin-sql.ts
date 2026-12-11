@@ -2,24 +2,11 @@
 // SignInSetting and SignInInvite. Every statement is indexed and touches a bounded number of rows.
 
 import migration0001 from "../../migrations/signin/0001-initial.sql";
+import type { Migration } from "../migrate";
 import type * as SignIn from "./signin";
 
-interface Migration {
-  readonly aspect: string;
-  readonly version: number;
-  readonly name: string;
-  readonly sql: string;
-}
-
+/** The signin aspect's migrations, appended to REGISTRY_MIGRATIONS (src/registry.ts). Append only. */
 const signInMigrations: readonly Migration[] = [{ aspect: "signin", version: 1, name: "initial", sql: migration0001 }];
-
-/**
- * Until the shared runner (applyAspectMigrations) is on main: apply this aspect's steps, each
- * idempotent DDL. Then this becomes a spread of `migrations` into the Registry's one call.
- */
-function applySignInMigrations(sql: SqlStorage): void {
-  for (const m of signInMigrations) sql.exec(m.sql);
-}
 
 const IDENTITY_COLUMNS = "provider, issuer, subject, login, email, createdAt, lastUsedAt";
 const INVITE_COLUMNS = "email, invitedBy, createdAt, usedBy, usedAt";
@@ -133,7 +120,6 @@ function deleteInvite(sql: SqlStorage, ref: SignIn.InviteRef): SignIn.InviteVal 
 
 export {
   signInMigrations as migrations,
-  applySignInMigrations as applyMigrations,
   MAX_INVITES,
   MAX_IDENTITIES,
   selectIdentity,
