@@ -378,8 +378,10 @@ h2 .counter {
 .underline-nav a .counter {
   margin-left: 0;
 }
+/* A square focus ring: the tab carries a bar, and a bar never sits on a rounded box (tests/ui gate). */
 .underline-nav a:focus-visible {
   outline-offset: -2px;
+  border-radius: 0;
 }
 /* Reserve the bold width so the row doesn't shift when the current tab changes. */
 .underline-nav-label {

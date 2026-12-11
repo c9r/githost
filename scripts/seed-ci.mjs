@@ -16,7 +16,7 @@
 const iso = (ms) => new Date(ms).toISOString();
 
 export async function seedCi({ base, admin, human, runner }) {
-  const T0 = Date.now();
+  const T0 = process.env.SEED_NOW ? Date.parse(process.env.SEED_NOW) : Date.now();
   const at = (m) => T0 - m * 60_000;
   const bearer = (t) => ({ authorization: `Bearer ${t}` });
   const basic = (who) => ({ authorization: `Basic ${Buffer.from(`${who.name}:${who.token}`).toString("base64")}` });

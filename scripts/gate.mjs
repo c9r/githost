@@ -58,6 +58,9 @@ const SUITES = [
   },
   // The real GitHub CLI (pinned; tests/gh/fetch-gh.mjs fetches it once per machine) against its own serve.
   { name: "gh", cmd: [node, "tests/gh/run.mjs", "--serve"], prebuilt: true },
+  // The UI gate (tests/ui/run.mjs): /-/ui and the key pages against tests/ui/baselines, and the
+  // state rule in the DOM. Diff images go beside the logs (the suite's TMPDIR is removed).
+  { name: "ui", cmd: [node, "tests/ui/run.mjs", "--serve"], prebuilt: true, env: () => ({ UI_DIFF_DIR: join(run, "ui-diff") }) },
   // Its serve builds (it must: it tests a cold engine), and a build of the web UI can't run beside
   // unit's (apps/web/test/ui.test.mjs runs `astro build` into the same apps/web/dist): after unit.
   { name: "serve", cmd: [node, "tests/serve/run.mjs"], when: () => existsSync(join(root, "tests/serve/run.mjs")), after: "unit" },

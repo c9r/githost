@@ -23,7 +23,9 @@ function commit(dir, who, msg, files, date) {
   write(dir, files); git(dir, "add", "-A");
   execFileSync("git", ["commit", "-qm", msg], { cwd: dir, env: { ...env, GIT_AUTHOR_NAME: who.name, GIT_AUTHOR_EMAIL: `${who.name}@githost`, GIT_COMMITTER_NAME: who.name, GIT_COMMITTER_EMAIL: `${who.name}@githost`, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date } });
 }
-const T0 = Date.now(), H = 60, D = 24 * H;
+// SEED_NOW (ISO) fixes "now" for the whole story, so commit ids and every recorded time repeat run to run
+// (scripts/ui-gate.mjs sets it); unset, the story ends at the real now.
+const T0 = process.env.SEED_NOW ? Date.parse(process.env.SEED_NOW) : Date.now(), H = 60, D = 24 * H;
 /** `m` minutes before the seed started, as ISO. */
 const ago = (m) => new Date(T0 - m * 60_000).toISOString();
 let clockOk = true;
@@ -218,7 +220,9 @@ for (let t = Date.now(); Date.now() - t < 15_000; await new Promise((r) => setTi
 // An empty repository with a long name: no branches, no reviews, no log.
 await clock(5);
 await api("POST", "/api/repos", { name: "quarterly-close-reconciliation-and-audit-trail", writers: ["builder-7", "migration-planner-for-legacy-billing-v2"], readers: ["auditor"] });
-await clock(null);
+// Not the real clock yet: what follows (Rhea's agents, Scout's push) happens two minutes before the story's end,
+// so its times read "2 min ago" like the rest, never "just now" (and repeat under SEED_NOW).
+await clock(2);
 // Rhea's own agents for /settings/agents: one active, one revoked (sticky until restored); and a
 // profile with a name and bio for /settings/profile.
 await api("PATCH", "/api/v3/user", { name: "Rhea Okafor", bio: "Runs the routing agents. Reviews what they push." }, human.token);
@@ -239,5 +243,6 @@ await api("DELETE", "/api/v3/orgs/routing/agents/routing-deploy", undefined, hum
 // Compute mergeability for every open review so lists show it.
 for (const r of (await api("GET", "/api/repos/atlas/reviews?state=open,approved,rejected")).reviews ?? []) await api("GET", `/api/repos/atlas/reviews/${r.id}`);
 const all = await api("GET", "/api/repos/atlas/reviews"); const byTopic = Object.fromEntries((all.reviews ?? all).map(r => [r.topic, r.id]));
+await clock(null);
 writeFileSync(join(WORK, "seed.json"), JSON.stringify({ human: human.name, token: human.token, reviews: byTopic, issues: { diacritics: i1.number, ttl: i2.number, docs: i3.number, health: i4.number, w3w: i5.number, fixed: i6.number }, pulls: { diacritics: pr.number, gated: gated.number }, merged: { oid: merged.mergedOid, method: merged.method } }, null, 2));
 console.log("SEEDED", human.name, human.token);
