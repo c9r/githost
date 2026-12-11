@@ -588,8 +588,8 @@ export function submitReview(
   );
   const id = db.sql.exec<{ id: number }>("SELECT last_insert_rowid() AS id").one().id;
   db.sql.exec(
-    "UPDATE verdicts SET by_id = ?, by_owner = ?, delegated_by = ? WHERE id = ?",
-    a.id ?? null, a.owner ?? null, p.via?.delegatedBy.length ? JSON.stringify(p.via.delegatedBy) : null, id,
+    "UPDATE verdicts SET by_id = ?, by_owner = ?, by_owner_id = ?, delegated_by = ? WHERE id = ?",
+    a.id ?? null, a.owner ?? null, a.owner ? (a.ownerId ?? null) : null, p.via?.delegatedBy.length ? JSON.stringify(p.via.delegatedBy) : null, id,
   );
   db.sql.exec("DELETE FROM pull_reviewers WHERE pull = ? AND login = ?", n, a.name);
   // A review submitted directly answers the reviewer's open review decision too.

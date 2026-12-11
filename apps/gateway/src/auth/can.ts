@@ -24,6 +24,8 @@ export interface Subject {
   siteAdmin: boolean;
   /** A Bot's owner login. */
   owner: string | null;
+  /** That owner's account id, when known (the author rule matches by it). */
+  ownerId?: number | null;
   /** Memberships; only the repository owner's org needs to be loaded. Keyed by org login (any case). */
   orgs: Record<string, { role: "member" | "owner"; teams: string[]; slugs?: string[] }>;
   /** null: a session or full-access credential. */
@@ -256,6 +258,8 @@ export interface Decider {
   type: "User" | "Bot" | "Anonymous";
   /** A Bot's owner login. */
   owner: string | null;
+  /** That owner's account id, when known; the author rule matches by it before the login. */
+  ownerId?: number | null;
   role: Role | null;
   siteAdmin?: boolean;
 }
@@ -273,16 +277,16 @@ export const DECISION_ROLE: Record<DecisionKind, Role | null> = { review: "write
  * Is `who` the change's author for approval's purposes: the author itself, or a Bot the author
  * owns (a person doesn't approve their own work through their own agent). An agent's owner is
  * not: a person's review of their agent's work counts, and agents with one owner may review
- * each other; whether more is needed is the repository's policy. Logins compare
- * case-insensitively; where the author's id is known it must match too (a re-registered login
- * is someone else).
+ * each other; whether more is needed is the repository's policy. By id where both ids are
+ * known (a re-registered login is someone else); by login, case-insensitively, only for rows
+ * from before ids were kept.
  */
-export function isAuthorish(who: Pick<Decider, "id" | "login" | "type" | "owner">, author: DecisionFacts["author"]): boolean {
+export function isAuthorish(who: Pick<Decider, "id" | "login" | "type" | "owner" | "ownerId">, author: DecisionFacts["author"]): boolean {
   if (!author) return false;
-  const me = lc(who.login);
-  if (me === lc(author.login) && (author.id == null || author.id === who.id)) return true;
-  if (who.type === "Bot" && who.owner && lc(who.owner) === lc(author.login)) return true;
-  return false;
+  if (lc(who.login) === lc(author.login) && (author.id == null || author.id === who.id)) return true;
+  if (who.type !== "Bot") return false;
+  if (author.id != null && who.ownerId != null) return who.ownerId === author.id;
+  return !!who.owner && lc(who.owner) === lc(author.login);
 }
 
 /**

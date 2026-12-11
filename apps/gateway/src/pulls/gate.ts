@@ -118,8 +118,8 @@ export function gate(sql: SqlStorage, n: number, who: Who, tip: string | null, m
       ? (sql.exec<{ by: string }>("SELECT by FROM revisions WHERE review = ? AND revision = ?", n, r.revision).toArray()[0]?.by ?? r.author)
       : null;
     const latest = sql
-      .exec<{ by: string; byKind: string; byId: number | null; byOwner: string | null; state: string; revision: number; via: string | null }>(
-        `SELECT v.by, v.by_kind AS byKind, v.by_id AS byId, v.by_owner AS byOwner, v.state, v.revision, v.delegated_by AS via FROM verdicts v
+      .exec<{ by: string; byKind: string; byId: number | null; byOwner: string | null; byOwnerId: number | null; state: string; revision: number; via: string | null }>(
+        `SELECT v.by, v.by_kind AS byKind, v.by_id AS byId, v.by_owner AS byOwner, v.by_owner_id AS byOwnerId, v.state, v.revision, v.delegated_by AS via FROM verdicts v
          WHERE v.review = ? AND v.verdict IN ('approve', 'reject')
            AND v.id = (SELECT MAX(id) FROM verdicts w WHERE w.review = v.review AND w.by = v.by AND w.verdict IN ('approve', 'reject'))
          LIMIT 100`,
@@ -135,7 +135,7 @@ export function gate(sql: SqlStorage, n: number, who: Who, tip: string | null, m
           // ≤100 verdicts, each a few indexed single-row reads in this DO: no subrequests.
           (v.byId == null
             ? legacyVerdictCounts({ login: v.by, kind: v.byKind, owner: v.byOwner }, { login: r.author })
-            : reviewCheck(sql, n, { id: v.byId, login: v.by, type: v.byKind === "agent" ? "Bot" : "User", owner: v.byOwner, role: "write" }).ok) &&
+            : reviewCheck(sql, n, { id: v.byId, login: v.by, type: v.byKind === "agent" ? "Bot" : "User", owner: v.byOwner, ownerId: v.byOwnerId, role: "write" }).ok) &&
           (!rv.dismissStale || v.revision === r.revision) &&
           (!pusher || v.by !== pusher),
       )
