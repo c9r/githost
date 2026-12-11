@@ -13,17 +13,18 @@ import { conditionalTag, ifNoneMatchHas } from "../api/etag";
 import { roleOf, type Subject } from "../auth/can";
 import { policyFor } from "../repo/access";
 import type { Env } from "../env";
-import { artifactOp, expireArtifacts, nextExpiry } from "./artifacts";
+import { artifactOp, expireArtifacts, MAX_RETENTION_DAYS, nextExpiry } from "./artifacts";
 import { annotationsForSha, appendAnnotations, listAnnotations, MAX_FOR_SHA, migrateAnnotations, runnerAnnotations, type Annotation } from "./annotations";
 import { CACHE_SCHEMA, cacheOp } from "./cache";
 import { MAX_JOB_TOKEN_MS, capPerms, mintJobToken } from "../auth/jobtoken";
 import { CONCURRENCY_SCHEMA, acquireForRun, concurrencyOp, jobCancelled, registeredAgain, sweepConcurrency } from "./concurrency";
 import type { NotifySpec } from "../events/emit";
-import { emit } from "./events";
+import { ciEventsPrunedThrough, emit } from "./events";
+import { readCheckArchive, retentionDays, setRetentionDays } from "./retention";
 import { headChecksChanged } from "../pulls/store";
 import { approveRun, askRunApproval } from "../repo/decisions";
 import { b64, newKeyPair, sealOpen, unb64 } from "./sealed";
-import { type Base, type CheckRow, type RunRow, type StatusRow, type SuiteRow, type WorkflowRow, baseFor, checkRun, closeSteps, repository as repoObject, checkSuite, job, run, status as statusShape, workflow } from "./shape";
+import { type Base, type CheckRow, type RunRow, type StatusRow, type SuiteRow, type WorkflowRow, baseFor, checkRun, closeSteps, repository as repoObject, checkSuite, job, run, status as statusShape, steps, workflow } from "./shape";
 
 /** A run whose runner sends nothing for this long is failed by the watchdog (alarm). */
 export const STALL_MS = 10 * 60_000;
@@ -366,7 +367,7 @@ export class CiStore {
       attempt: r.attempt,
       jobs: jobs.map((j) => {
         const src = j.log_job ? this.checkRow(j.log_job) : j;
-        return { id: j.id, name: j.name, log_job: j.log_job ?? j.id, stored: src?.log_stored === 1 };
+        return { id: j.id, name: j.name, log_job: j.log_job ?? j.id, stored: src?.log_stored === 1, expired: !!src?.expired_at };
       }),
     };
   }
@@ -376,7 +377,7 @@ export class CiStore {
     const j = this.checkRow(id);
     if (!j || j.kind !== "job") return err(404, "job not found");
     const src = j.log_job ? this.checkRow(j.log_job) : j;
-    return { job: j.log_job ?? j.id, status: j.status, parts: src?.log_parts ?? 0, stored: src?.log_stored === 1 };
+    return { job: j.log_job ?? j.id, status: j.status, parts: src?.log_parts ?? 0, stored: src?.log_stored === 1, expired: !!src?.expired_at, days: retentionDays(this.sql) };
   }
 
   private workflowRow(idOrFile: string): WorkflowRow | null {
@@ -611,10 +612,10 @@ export class CiStore {
         if (c) {
           this.sql.exec(
             `INSERT INTO ci_checks (kind, run_id, attempt, job_key, needs, suite_id, head_sha, head_branch, name, status, conclusion, steps,
-             started_at, completed_at, created_at, updated_at, creator, log_job, log_parts, log_stored)
-             VALUES ('job', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'github-actions', ?, ?, ?)`,
+             started_at, completed_at, created_at, updated_at, creator, log_job, log_parts, log_stored, archived_at)
+             VALUES ('job', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'github-actions', ?, ?, ?, ?)`,
             r.id, r.attempt, j.key, JSON.stringify(j.needs ?? []), r.suite_id, r.sha, r.ref, j.name, c.status, c.conclusion, c.steps,
-            c.started_at, c.completed_at, now, now, c.log_job ?? c.id, c.log_parts, c.log_stored,
+            c.started_at, c.completed_at, now, now, c.log_job ?? c.id, c.log_parts, c.log_stored, c.archived_at ?? null,
           );
         } else {
           this.sql.exec(
@@ -1322,6 +1323,8 @@ export class CiStore {
         p.output !== undefined ? p.output : c.output,
         now, id,
       );
+      // New output past 90 days replaces the archived one; the archive pass moves it again.
+      if (p.output !== undefined && c.archived_at) this.sql.exec("UPDATE ci_checks SET archived_at = NULL WHERE id = ?", id);
       appendAnnotations(this.sql, id, annotations);
       this.sql.exec("UPDATE ci_suites SET updated_at = ? WHERE id = ?", now, c.suite_id);
       const out = checkRun(this.b, this.checkRow(id)!);
@@ -1380,8 +1383,13 @@ export class CiStore {
     return s ? checkSuite(this.b, s) : err(404, "check suite not found");
   }
 
-  /** Events since `after` (ours, until platform's outbox carries them). */
+  /**
+   * Events since `after` (ours, until platform's outbox carries them), kept 90 days
+   * (ci/events.ts). A cursor older than that gets 410: what it missed is gone.
+   */
   events(after: number, limit: number) {
+    if (after > 0 && after < ciEventsPrunedThrough(this.sql))
+      return err(410, "CI events past 90 days have expired, including some after this cursor. Read the current state (GET actions/runs), then start again without after.");
     return this.sql
       .exec<{ seq: number; type: string; action: string | null; actor: string; at: number; payload: string }>(
         "SELECT * FROM ci_events WHERE seq > ? ORDER BY seq LIMIT ?",
@@ -1529,7 +1537,7 @@ export function jobLive(sql: SqlStorage, run: number, job: number, att: number):
 // ---- conditional reads (docs/API.md, "Conditional requests"; ci/api.ts condPage) ----
 
 /** Ops that only read CI's tables. Every other op bumps CI's change counter (over-bumping only costs a cache miss). */
-const READ_OPS = new Set([
+const READ_OPS = new Set(["logRetention", 
   "logAllowed", "listRuns", "getRun", "runJobs", "getJob", "logInfo", "commitStates", "listWorkflows", "getWorkflow",
   "listSecrets", "getSecret", "publicKey", "runLogs", "listStatuses", "combinedStatus", "getCheck", "checksForRef",
   "checksForSuite", "suitesForRef", "getSuite", "events", "requiredChecks", "resolve",
@@ -1607,6 +1615,22 @@ export async function ciOp(storage: DurableObjectStorage, env: Env, op: string, 
   return { $version: version, $body: out };
 }
 
+/**
+ * A job or check run as one GET answers it: past 90 days its steps and output.text come back from
+ * the archive in R2 (ci/retention.ts), one read. Lists leave them out (each says `archived_at`).
+ */
+async function withArchive<T>(s: CiStore, id: number, out: T): Promise<T> {
+  if (isErr(out)) return out;
+  const row = s.checkRow(id);
+  if (!row?.archived_at) return out;
+  const a = await readCheckArchive(s.env.PACKS, s.key, row);
+  if (!a) return out;
+  const o = out as Record<string, unknown>;
+  if ("steps" in o && a.steps) o.steps = steps(JSON.stringify(a.steps));
+  if ("output" in o && o.output && a.text !== null) (o.output as Record<string, unknown>).text = a.text;
+  return out;
+}
+
 async function ciOpRaw(storage: DurableObjectStorage, env: Env, op: string, args: Record<string, unknown>): Promise<unknown> {
   const s = new CiStore(storage, env, String(args.repo ?? ""));
   const n = (k: string) => Number(args[k]);
@@ -1636,7 +1660,7 @@ async function ciOpRaw(storage: DurableObjectStorage, env: Env, op: string, args
     case "runJobs":
       return s.runJobs(n("id"), args.all === true, args.attempt === null || args.attempt === undefined ? null : n("attempt"), ...lim());
     case "getJob":
-      return s.getJob(n("id"));
+      return withArchive(s, n("id"), s.getJob(n("id")));
     case "logInfo":
       return s.logInfo(n("id"));
     case "commitStates":
@@ -1710,7 +1734,7 @@ async function ciOpRaw(storage: DurableObjectStorage, env: Env, op: string, args
       return annotationsForSha(s.sql, s.b.html, r.sha, typeof args.path === "string" ? args.path : null, Math.min(n("limit"), MAX_FOR_SHA), n("offset"));
     }
     case "getCheck":
-      return s.getCheck(n("id"));
+      return withArchive(s, n("id"), s.getCheck(n("id")));
     case "checksForRef":
       return s.checksForRef(String(args.ref), args.filter as never, ...lim());
     case "checksForSuite":
@@ -1721,6 +1745,16 @@ async function ciOpRaw(storage: DurableObjectStorage, env: Env, op: string, args
       return s.getSuite(n("id"));
     case "events":
       return s.events(n("after"), n("limit"));
+    // GitHub's artifact-and-log-retention (ci/retention.ts): days, and the most allowed.
+    case "logRetention":
+      return { days: retentionDays(s.sql), maximum_allowed_days: MAX_RETENTION_DAYS };
+    case "setLogRetention": {
+      const days = args.days;
+      if (!Number.isInteger(days) || (days as number) < 1 || (days as number) > MAX_RETENTION_DAYS)
+        return err(422, `days must be a whole number of days from 1 to ${MAX_RETENTION_DAYS}`);
+      setRetentionDays(s.sql, days as number);
+      return { days, maximum_allowed_days: MAX_RETENTION_DAYS };
+    }
     case "requiredChecks":
       return requiredChecksState(s.sql, String(args.sha), args.contexts as string[]);
     case "resolve":
