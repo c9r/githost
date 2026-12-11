@@ -15,6 +15,7 @@ import type { CheckRun, CommitStatus } from "../lib/api";
 import { ciState, ciWord, jobPath, runPath, span } from "../lib/format";
 import Button from "./Button.astro";
 import Box from "./Box.astro";
+import Icon from "./Icon.astro";
 import StateLabel from "./StateLabel.astro";
 import Who from "./Who.astro";
 
@@ -26,8 +27,10 @@ interface Props {
   level?: 2 | 3;
   /** The viewer can write here (actions:write): runs waiting for approval get an Approve button. */
   canApprove?: boolean;
+  /** As one requirement in the merge box (a disc, "Checks", the roll-up, the runs), not a box of its own. */
+  row?: boolean;
 }
-const { repo, checks, statuses, level = 2, canApprove = false } = Astro.props;
+const { repo, checks, statuses, level = 2, canApprove = false, row = false } = Astro.props;
 // The latest check run of each name (a re-run or a second run of a workflow replaces the first).
 const latest = [...new Map([...checks].sort((a, b) => a.id - b.id).map((c) => [c.name, c])).values()];
 const took = (c: CheckRun) => (c.status === "queued" || c.conclusion === "skipped" ? "" : span(c.started_at, c.completed_at));
@@ -64,7 +67,32 @@ const order = (s: string) => (BAD.has(s) ? 0 : WAIT.has(s) ? 1 : s === "success"
 rows.sort((a, b) => order(a.state) - order(b.state) || a.name.localeCompare(b.name));
 const safe = (u: string | null) => (u && (u.startsWith("/") || /^https?:\/\//.test(u)) ? u : null);
 ---
-{rows.length > 0 && (
+{rows.length > 0 && row && (
+  <div class:list={["checks-req", `checks-${overall}`]} id="checks">
+    <span class="disc" aria-hidden="true"><Icon name={overall === "failure" ? "x" : overall === "in_progress" ? "dot-fill" : overall === "success" ? "check" : "dot-fill"} /></span>
+    <div class="checks-req-main">
+      <h3 class="checks-req-t">Checks</h3>
+      <p class="checks-req-d">{parts.join(", ")}</p>
+    <ul class="checks-req-list">
+      {rows.map((r) => {
+        const href = safe(r.href);
+        return (
+          <li class="check-row">
+            <StateLabel kind="run" state={r.state} label={ciWord(r.state)} size="sm" />
+            <span class="check-name">{href ? <a href={href}>{r.name}</a> : r.name}{r.detail && <span class="muted small"> · {r.detail}</span>}</span>
+            <span class="check-side small muted"><Who name={r.by.login} kind={r.by.type} size={16} />{r.took && <span class="nowrap">{r.took}</span>}</span>
+            {canApprove && r.approve && (
+              <form method="post" action={runPath(repo, r.approve)}><input type="hidden" name="action" value="approve" /><Button type="submit" size="sm" icon="check">Approve and run</Button></form>
+            )}
+          </li>
+        );
+      })}
+    </ul>
+    </div>
+  </div>
+)}
+{rows.length > 0 && !row && (
+
   <Box title="Checks" level={level} flush class="checks" id="checks">
     <p class="checks-roll"><StateLabel kind="run" state={overall} label={overall === "failure" ? "failing" : overall === "in_progress" ? "running" : overall === "success" ? "passing" : "neutral"} size="sm" /> <span>{parts.join(", ")}</span></p>
     <ul class="box-rows">
@@ -85,6 +113,15 @@ const safe = (u: string | null) => (u && (u.startsWith("/") || /^https?:\/\//.te
   </Box>
 )}
 <style>
+  .checks-req { display: grid; grid-template-columns: 1.75rem minmax(0, 1fr); gap: var(--space-3); align-items: start; }
+  .checks-success .disc { --tone: var(--fg-success); --tint: var(--bg-success-subtle); }
+  .checks-failure .disc { --tone: var(--fg-danger); --tint: var(--bg-danger-subtle); }
+  .checks-in_progress .disc { --tone: var(--fg-attention); --tint: var(--bg-attention-subtle); }
+  .checks-req-main { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+  .checks-req-t { margin: 0; font-size: var(--text-sm); font-weight: var(--fw-semibold); color: var(--fg-default); }
+  .checks-req-d { margin: 0; color: var(--fg-muted); font-size: var(--text-meta); }
+  .checks-req-list { list-style: none; margin: var(--space-2) 0 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-1); font-size: var(--text-meta); }
+  .checks-req-list :global(.state-sm) { background: none; border: 0; padding: 0; min-height: 0; }
   :global(.checks .box-header) { background: transparent; border-bottom: 0; padding: var(--space-4) var(--card-pad) 0; }
   :global(.checks .box-title) { font-size: var(--text-sm); font-weight: var(--fw-semibold); }
   .checks-roll { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin: 0; padding: var(--space-1) var(--card-pad) var(--space-3); color: var(--fg-muted); font-size: var(--text-meta); }

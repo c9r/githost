@@ -69,7 +69,7 @@ const total = pull.changed_files ?? files.items.length;
         <Pagination label="Changed file pages" newer={files.prev ? pullFilesPath(name, n) + `?page=${files.prev}` : undefined} older={files.next ? pullFilesPath(name, n) + `?page=${files.next}` : undefined} />
       </section>
     )}
-    <ReviewForm pull={pull} can={can} id="review-files" />
+    <ReviewForm pull={pull} can={can} id="review-files" me={me?.name} />
   </div>
 </Layout>
 <style>

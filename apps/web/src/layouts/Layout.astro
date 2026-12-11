@@ -9,7 +9,6 @@
  */
 import "@fontsource-variable/hanken-grotesk";
 import "@fontsource-variable/jetbrains-mono";
-import "@fontsource-variable/source-serif-4";
 import "../styles/global.css";
 import AppHeader from "../components/AppHeader.astro";
 import Breadcrumbs, { type Crumb } from "../components/Breadcrumbs.astro";
@@ -21,7 +20,7 @@ interface Props {
   /** The document title; " · githost" is appended. */
   title: string;
   /** Which global section the page belongs to (highlighted in the header). */
-  section?: SectionKey | "reviews" | null;
+  section?: SectionKey | "reviews" | "pulls" | null;
   /** Breadcrumbs above the page header (pages outside a repository). */
   crumbs?: Crumb[];
   /** Render the repository header and tabs: a page inside a repository. */
@@ -30,7 +29,8 @@ interface Props {
   narrow?: boolean;
 }
 const { title, section = null, crumbs = [], repo, narrow = false } = Astro.props;
-const current: SectionKey | null = section === "reviews" ? "pulls" : section;
+// The cross-repository pull request lists belong to the Overview: that is the section they mark.
+const current: SectionKey | null = section === "reviews" || section === "pulls" ? "home" : section;
 ---
 <!doctype html>
 <html lang="en">
