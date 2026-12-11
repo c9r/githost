@@ -33,6 +33,17 @@ export const CEILINGS = {
   "DELETE /api/v3/orgs/{org}/teams/{t}/repos/{o}/{r}": 5,
   "DELETE /api/v3/repos/{o}/{r}": 5,
   "DELETE /api/v3/repos/{o}/{r}/collaborators/{u}": 4,
+  // Delegation (api/decisions.ts): authorize ≤3 + 1 Repo DO call. The DO's own Account DO call
+  // (≤1, a new principal's id) is reported in x-githost-do-subrequests and held in delegation.mjs.
+  "DELETE /api/v3/repos/{o}/{r}/decisions/rules/{id}": 4,
+  "GET /api/v3/repos/{o}/{r}/decisions": 4,
+  "GET /api/v3/repos/{o}/{r}/decisions/{id}": 4,
+  "GET /api/v3/repos/{o}/{r}/decisions/rules": 4,
+  "GET /api/v3/repos/{o}/{r}/decisions/settings": 4,
+  "POST /api/v3/repos/{o}/{r}/decisions": 4,
+  "POST /api/v3/repos/{o}/{r}/decisions/{id}": 4,
+  "POST /api/v3/repos/{o}/{r}/decisions/rules": 4,
+  "PUT /api/v3/repos/{o}/{r}/decisions/settings": 4,
   "DELETE /api/v3/repos/{o}/{r}/hooks/{n}": 5,
   "DELETE /api/v3/user": 1, // a 405: unmatched methods authenticate, so they're charged and carry the rate headers
   "DELETE /api/v3/user/agents/{a}": 5,
@@ -153,10 +164,11 @@ export function routeOf(method, path) {
       .replace(/\/tokens\/[^/]+/, "/tokens/{id}")
       .replace(/\/agents\/[^/]+/, "/agents/{a}")
       .replace(/\/threads\/[^/]+/, "/threads/{id}")
-      .replace(/\/(hooks|deliveries)\/\d+/g, "/$1/{n}");
+      .replace(/\/(hooks|deliveries)\/\d+/g, "/$1/{n}")
+      .replace(/\/decisions\/(rules\/)?\d+/, (_m, r) => `/decisions/${r ?? ""}{id}`);
     const platform =
       /^\/(user|users\/\{u\}|orgs\/\{org\}|notifications|rate_limit|admin\/users\/\{u\}\/rate_limit)(\/|$)/.test(s) ||
-      /^\/repos\/\{o\}\/\{r\}(\/(collaborators|teams|events|notifications|hooks)(\/|$)|$)/.test(s);
+      /^\/repos\/\{o\}\/\{r\}(\/(collaborators|teams|events|notifications|hooks|decisions)(\/|$)|$)/.test(s);
     // Other streams' routes under /users and /orgs (none today) would show here as platform's.
     return platform ? `${method} /api/v3${s}` : null;
   }

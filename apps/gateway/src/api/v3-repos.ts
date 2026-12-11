@@ -191,7 +191,7 @@ async function putCollaborator(c: V3Ctx): Promise<Response> {
   if (!validLogin(c.params.username)) ghFail(404, "Not Found");
   const [a] = await registry(c.env).accounts([c.params.username]);
   if (!a || a.type === "Organization") ghFail(404, "Not Found");
-  const prev = await c.repo.setCollaborator({ login: a!.login, type: a!.type as Collaborator["type"], role, refs }, actor(c));
+  const prev = await c.repo.setCollaborator({ login: a!.login, type: a!.type as Collaborator["type"], role, refs, id: a!.id }, actor(c));
   if (prev) return noContent();
   return ghJson(
     {

@@ -319,7 +319,7 @@ async function repoRoutes(req: Request, env: Env, url: URL, name: string, rest: 
     const refs = v.refs === undefined || v.refs === null ? null : patterns(v.refs, "refs");
     const [acct] = await registry(env).accounts([b]);
     if (!acct || acct.type === "Organization") fail(404, "no such user or agent");
-    await c.stub.setCollaborator({ login: acct!.login, type: acct!.type, role, refs }, actor(c));
+    await c.stub.setCollaborator({ login: acct!.login, type: acct!.type, role, refs, id: acct!.id }, actor(c));
     return json({ name: acct!.login, role: legacyRole(role), permission: role, refs });
   }
   if (a === "teams" && b && !d && (m === "PUT" || m === "DELETE")) {

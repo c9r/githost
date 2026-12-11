@@ -26,6 +26,7 @@ import { searchApi } from "../search/api";
 import type { SearchEnv } from "../search/seam";
 import { routes as platformRoutes } from "./platform";
 import { routes as hookRoutes } from "../hooks/api";
+import { routes as decisionRoutes } from "./decisions";
 import { routes as notificationRoutes } from "../events/notifications";
 import { routes as accountRoutes } from "./v3-accounts";
 import { v3Routes as protectionRoutes } from "../pulls/protection";
@@ -181,6 +182,7 @@ export const ROUTES: Route[] = [
   ...orgRoutes,
   ...repoRoutes,
   ...hookRoutes,
+  ...decisionRoutes,
   ...notificationRoutes,
   ...ciRoutes,
   ...searchRoutes,
