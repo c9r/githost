@@ -46,6 +46,10 @@ Every table of the repository is exported, including issues, pull requests, revi
 - **CI secrets**, which are encrypted to the instance's key. Enter them again after a restore.
 - **Search indexes**, which are derived: the issue and comment indexes are rebuilt from the restored rows during the restore's commit, and the commit and code indexes (code-search segments in R2 included) are rebuilt from git by the search queue the first time the repository is searched.
 
+An export carries everything githost keeps forever (PRODUCT.md, "How long githost keeps things"): the ref log with provenance, issues, pull requests, comments, reviews, releases, run records and check runs. A test fails if a Repo table is neither exported nor listed in `not_exported` with a reason, so a new table can't silently drop out. **When archiving lands**, older history moves to R2 archive segments. The export must carry those segments too, and whoever builds archiving adds them here.
+
+CI logs and artifacts keep their original age through a restore. Their retention windows count from times in the exported rows, such as an artifact's `expires_at`, never from when R2 received the object. A restore re-uploads every object, so an age based on upload time would start the window again.
+
 Webhook secrets are removed from the export. A blob value in a row is written as `{"$base64": "…"}`.
 
 Treat an export like the repository itself. It holds private code, issues and logs.
