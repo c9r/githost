@@ -20,6 +20,7 @@ import { cookie, SESSION_COOKIE } from "../auth/credentials";
 import { accountStub, type Env, publicOrigin, registry, timingSafeEqual } from "../env";
 import { type External, authorizeUrl, githubCallback, oidcCallback, SignInError } from "./oidc";
 import { callbackUrl, type Provider, provider, type ProviderId } from "./providers";
+import { safeNext } from "./next";
 import { randomToken, seal, sha256b64url, unseal } from "./seal";
 
 const FLOW_COOKIE = "githost_signin";
@@ -38,12 +39,24 @@ interface Flow extends Record<string, unknown> {
   i: Intent;
   /** link: the signed-in login the identity is for. */
   l?: string;
+  /** claim: the hash of the claim code it started with (checked again against the current one). */
+  c?: string;
   x: string;
 }
 interface Pending extends Record<string, unknown> {
   ext: External;
-  claim: boolean;
+  /** The claim code's hash, for the first administrator; null otherwise. */
+  claim: string | null;
   x: string;
+}
+
+/** Shortest ADMIN_CLAIM accepted (setup makes 43 base64url characters): shorter ones don't claim. */
+const MIN_CLAIM = 32;
+
+/** Is `hash` the hash of the claim code configured now? (Rotating or removing it stops a claim in progress.) */
+async function claimCurrent(env: Env, hash: string | null | undefined): Promise<boolean> {
+  const c = env.ADMIN_CLAIM ?? "";
+  return !!hash && c.length >= MIN_CLAIM && timingSafeEqual(hash, await sha256b64url(c));
 }
 
 const PATH = /^\/signin\/(github|google|oidc)(\/callback)?$/;
@@ -55,10 +68,7 @@ export function isSignInFlow(method: string, path: string): boolean {
   return method === "POST" && path === "/signin/join";
 }
 
-/** A same-site path to go to afterwards; anything else is "/". */
-export function safeNext(v: unknown): string {
-  return typeof v === "string" && /^\/(?![/\\])/.test(v) && !/[\r\n]/.test(v) && v.length <= 2000 ? v : "/";
-}
+export { safeNext };
 
 const secure = (origin: string) => (origin.startsWith("https:") ? "; Secure" : "");
 
@@ -80,7 +90,15 @@ const errorPage = (i: Intent, code: string, extra = "") =>
 function sameOrigin(req: Request, origin: string, url: URL): boolean {
   const o = req.headers.get("origin");
   if (o) return o === origin || o === url.origin;
-  return req.headers.get("sec-fetch-site") !== "cross-site";
+  const site = req.headers.get("sec-fetch-site");
+  if (site) return site !== "cross-site";
+  // Neither header (old browsers): the Referer must be ours.
+  const ref = req.headers.get("referer");
+  try {
+    return !!ref && (new URL(ref).origin === origin || new URL(ref).origin === url.origin);
+  } catch {
+    return false;
+  }
 }
 
 async function form(req: Request): Promise<URLSearchParams> {
@@ -113,11 +131,15 @@ async function start(req: Request, env: Env, url: URL, origin: string, secret: s
     if (!a.viaCookie || !a.account || a.account.type !== "User") return redirect(`/signin?next=${encodeURIComponent("/settings/sign-in")}`);
     login = a.account.login;
   }
+  let claimHash: string | undefined;
   if (intent === "claim") {
-    const code = f.get("code") ?? "";
-    if (!env.ADMIN_CLAIM || !code || !timingSafeEqual(code, env.ADMIN_CLAIM)) return redirect(errorPage("claim", "code"));
+    // Guessing is refused per address, like any anonymous caller (accounts/ratelimit.ts).
+    const ip = req.headers.get("cf-connecting-ip") ?? "local";
+    if (env.ANON_LIMITER && !(await env.ANON_LIMITER.limit({ key: `claim:${ip}` })).success) return redirect(errorPage("claim", "busy"));
+    claimHash = await sha256b64url(f.get("code") ?? "");
+    if (!(await claimCurrent(env, claimHash))) return redirect(errorPage("claim", "code"));
   }
-  const flow: Flow = { p: id, s: randomToken(), n: randomToken(), v: randomToken(), i: intent, x: next, ...(login ? { l: login } : {}) };
+  const flow: Flow = { p: id, s: randomToken(), n: randomToken(), v: randomToken(), i: intent, x: next, ...(login ? { l: login } : {}), ...(claimHash ? { c: claimHash } : {}) };
   let to: string;
   try {
     to = await authorizeUrl(p, { redirectUri: callbackUrl(origin, id), state: flow.s, nonce: flow.n, challenge: await sha256b64url(flow.v) });
@@ -155,12 +177,12 @@ async function callback(req: Request, env: Env, url: URL, origin: string, secret
     const a = await authenticate(env, req);
     if (!a.viaCookie || !a.account || a.account.login !== flow.l) return redirect(errorPage("link", "session"), [done]);
     const r = await registry(env).signinLink(a.account.login, ext);
-    return redirect(r === "other" ? errorPage("link", "linked_other") : `/settings/sign-in?linked=${id}`, [done]);
+    return redirect(r === "other" ? errorPage("link", "linked_other") : r === "full" ? errorPage("link", "linked_full") : `/settings/sign-in?linked=${id}`, [done]);
   }
 
   const claim = intent === "claim";
-  // The claim code was checked at the start; it's checked again here in case it was rotated.
-  if (claim && !env.ADMIN_CLAIM) return redirect(errorPage("claim", "code"), [done]);
+  // The claim code was checked at the start; again here, in case it was rotated or removed since.
+  if (claim && !(await claimCurrent(env, flow.c))) return redirect(errorPage("claim", "code"), [done]);
   const r = await registry(env).signinResolve(ext, { claim });
   if (r.login !== null) {
     if (claim && !r.claimed) return redirect(errorPage("claim", "claimed"), [done]);
@@ -171,7 +193,12 @@ async function callback(req: Request, env: Env, url: URL, origin: string, secret
   if (claim && !r.claimable) return redirect(errorPage("claim", "claimed"), [done]);
   if (!r.admit.ok) return redirect(`/signin/refused?reason=${r.admit.reason}&provider=${id}`, [done]);
   // A new person: choose a username, then join (POST /signin/join).
-  const pending: Pending = { ext, claim, x: flow.x };
+  // Only what joining needs, bounded so the cookie stays well under browsers' 4 KB.
+  const pending: Pending = {
+    ext: { ...ext, name: ext.name.slice(0, 100), suggest: ext.suggest.slice(0, 39), emails: ext.emails.slice(0, 5) },
+    claim: claim ? flow.c! : null,
+    x: flow.x,
+  };
   const suggest = suggestLogin(ext.suggest);
   return redirect(`/signin/username?provider=${id}${suggest ? `&login=${encodeURIComponent(suggest)}` : ""}${claim ? "&claim=1" : ""}`, [
     done,
@@ -187,7 +214,8 @@ async function join(req: Request, env: Env, url: URL, origin: string, secret: st
   const login = (f.get("login") ?? "").trim();
   const back = (error: string) => `/signin/username?provider=${pending.ext.provider}&login=${encodeURIComponent(login.slice(0, 39))}&error=${error}${pending.claim ? "&claim=1" : ""}`;
   if (!validLogin(login)) return redirect(back("invalid"));
-  const r = await registry(env).signinJoin(login, pending.ext, { claim: pending.claim });
+  if (pending.claim && !(await claimCurrent(env, pending.claim))) return redirect(errorPage("claim", "code"), [clearCookie(JOIN_COOKIE, origin)]);
+  const r = await registry(env).signinJoin(login, pending.ext, { claim: !!pending.claim });
   if ("error" in r) {
     if (r.error === "taken") return redirect(back("taken"));
     const done = clearCookie(JOIN_COOKIE, origin);

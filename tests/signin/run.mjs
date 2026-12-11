@@ -22,7 +22,7 @@ import { startMockIdp } from "./mock-idp.mjs";
 const PORT = process.argv.includes("--serve") ? await servePort() : Number(process.env.PORT || 8795);
 const TOKEN = process.env.ACCEPTANCE_TOKEN || "signin-test-token";
 const BASE = `http://127.0.0.1:${PORT}`;
-const CLAIM = "claim-" + Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2);
+const CLAIM = (await import("node:crypto")).randomBytes(32).toString("base64url");
 const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const tmp = mkdtempSync(join(tmpdir(), "githost-signin-"));
 console.log(`INFO temp dir ${tmp}`);
@@ -54,7 +54,9 @@ const idp = await startMockIdp({
   },
   users: {
     ada: { sub: "00u-ada", login: "ada", githubId: 501, email: "ada@acme.test", name: "Ada Lovelace" },
-    bob: { sub: "00u-bob", login: "bob-gh", githubId: 502, email: "bob@acme.test", name: "Bob" },
+    bob: { sub: "00u-bob", login: "bob-gh", githubId: 502, email: "bob@acme.test", name: "Bob", hd: "acme.test" },
+    // A personal Google account registered with a company address: no `hd`, so the address proves nothing.
+    mallory: { sub: "00u-mallory", login: "mallory", email: "mallory@acme.test" },
     eve: { sub: "00u-eve", login: "eve", githubId: 503, email: "eve@elsewhere.test" },
     una: { sub: "00u-una", login: "una", githubId: 504, email: "una@acme.test", emailVerified: false },
     carol: { sub: "00u-carol", login: "carol", githubId: 505, email: "carol@partner.test", extraEmails: [{ email: "carol@old.test", verified: false }] },
@@ -329,9 +331,20 @@ try {
     expect(loc(r) === "/signin?error=denied", loc(r));
   });
 
-  await check("next: only same-site paths", async () => {
-    const f = await signIn("github", "bob", { next: "//evil.example/x" });
-    expect(f.to === "/", f.to);
+  await check("next: only same-site paths (not //host, /\\host, or a tab browsers strip)", async () => {
+    for (const next of ["//evil.example/x", "/\\evil.example", "/\t/evil.example", "/\n/evil.example"]) {
+      const f = await signIn("github", "bob", { next });
+      expect(f.to === "/", `${JSON.stringify(next)} → ${f.to}`);
+    }
+    const r = await req("POST", "/signin", { form: { name: "tokenperson", token: "x" } });
+    expect(r.status !== 303, "token form redirected without a token");
+  });
+
+  await check("Google: a company address on a personal account (no hd) isn't verified for the domain", async () => {
+    await api("PUT", "/api/admin/signin", { join: "domains", domains: ["acme.test"] });
+    const f = await signIn("google", "mallory");
+    expect(f.to === "/signin/refused?reason=email_unverified&provider=google", f.to);
+    await api("PUT", "/api/admin/signin", { join: "invite", domains: [] });
   });
 
   await check("agents keep their tokens: git-style Basic and Bearer", async () => {
