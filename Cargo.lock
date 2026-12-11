@@ -518,6 +518,7 @@ dependencies = [
  "tiny_http",
  "two-face",
  "ureq",
+ "url",
 ]
 
 [[package]]
