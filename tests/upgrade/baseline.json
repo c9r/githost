@@ -1,0 +1,4 @@
+{
+  "commit": "7d8d38ef4b986c00b8a97f182bee2e1c60d18ae4",
+  "note": "githost main before schema versions began (2026-12-11). Re-pin to each release tag's commit: tests/upgrade/run.mjs."
+}
