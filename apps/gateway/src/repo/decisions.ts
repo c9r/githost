@@ -277,10 +277,10 @@ export function mergeDecisionHolds(sql: SqlStorage, decision: number, head: stri
 }
 
 /** A new head after a merge decision was approved: the decision opens again for its holder (it approved another head). */
-export function reopenMerge(db: Db, a: Actor, decision: number, now: number): void {
+export function reopenMerge(db: Db, a: Actor, decision: number, now: number, reason = "the head changed after the merge was approved"): void {
   db.sql.exec("UPDATE decisions SET state = 'open', decided_by_id = NULL, decided_by_login = NULL, decided_by_type = NULL, decided_by_owner = NULL, decided_at = NULL, counts = NULL, head = NULL, updated_at = ? WHERE id = ? AND state = 'approved'", now, decision);
   const d = getDecision(db.sql, decision);
-  if (d) emitDecision(decisionDbOf(db), a, "reopened", d, now, { reason: "the head changed after the merge was approved" }, [[d.holder.login, "state_change"]]);
+  if (d) emitDecision(decisionDbOf(db), a, "reopened", d, now, { reason }, [[d.holder.login, "state_change"]]);
 }
 
 // ---- settings ----
