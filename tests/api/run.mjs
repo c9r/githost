@@ -1272,7 +1272,8 @@ async function codeReads({ alice, rita, olga }) {
     const want = (await git(w, "blame", "--line-porcelain", "main", "--", "a.txt")).split("\n").filter((l) => l.startsWith("summary ")).map((l) => l.slice(8));
     eq(lines, want, "blame by line");
     eq(b.lines, 5, "lines");
-    expect(sub(r) <= 5, `subrequests ${sub(r)}`);
+    // auth, state, engine, + 1 Repo DO call joining provenance (docs/API.md "Provenance").
+    expect(sub(r) <= 6, `subrequests ${sub(r)}`);
     eq((await ok("GET", `${A}/blame?ref=main&path=a.txt`, as)).cached, true, "second blame cached");
     const part = await ok("GET", `${A}/blame?ref=main&path=a.txt&ranges=2-3`, as);
     eq(part.ranges.reduce((n, h) => n + h.lines, 0), 2, "ranged blame lines");
