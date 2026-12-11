@@ -27,6 +27,8 @@ pub enum Out {
     Bytes(Vec<u8>, String),
     /// A blob's bytes (or their encoding), its id and its decoded size.
     Blob { data: Vec<u8>, oid: String, size: usize },
+    /// A 200 JSON body already serialized (the gateway streams it through without parsing).
+    JsonBytes(Vec<u8>),
 }
 
 pub fn handle(cfg: &Cfg, repo: &str, action: &str, body: &[u8]) -> Out {

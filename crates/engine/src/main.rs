@@ -87,6 +87,10 @@ fn respond_api(req: tiny_http::Request, out: api::Out) {
             let h = tiny_http::Header::from_bytes("x-githost-oid", oid).unwrap();
             req.respond(tiny_http::Response::from_data(data).with_header(h)).ok();
         }
+        api::Out::JsonBytes(data) => {
+            let h = tiny_http::Header::from_bytes("content-type", "application/json; charset=utf-8").unwrap();
+            req.respond(tiny_http::Response::from_data(data).with_header(h)).ok();
+        }
         api::Out::Blob { data, oid, size } => {
             let h = |k: &str, v: &str| tiny_http::Header::from_bytes(k, v).unwrap();
             req.respond(tiny_http::Response::from_data(data).with_header(h("x-githost-oid", &oid)).with_header(h("x-githost-size", &size.to_string()))).ok();

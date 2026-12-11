@@ -638,8 +638,55 @@ fn workflows(g: &gix::Repository, o: &Value) -> Res<Value> {
     Ok(json!({"files": files, "truncated": truncated}))
 }
 
+/// One entry of a git/trees answer, before it's written.
+struct TreeEntry {
+    path: String,
+    mode: gix::objs::tree::EntryMode,
+    oid: ObjectId,
+    size: Option<u64>,
+}
+
+/// GitHub's git/trees body, written here so the gateway streams it through without parsing (a
+/// recursive tree at `MAX_TREE` is ~23 MB of JSON, which held in the Worker cost +34–99 MB).
+/// Byte for byte what the gateway's `JSON.stringify` wrote before: the same key order, numbers
+/// and string escapes (serde_json's escapes match JSON.stringify's for valid UTF-8, which
+/// `to_str_lossy` guarantees). `api` is the repository's v3 base URL, `…/api/v3/repos/{o}/{r}`.
+fn git_tree_json(api: &str, sha: &gix::oid, entries: &[TreeEntry], truncated: bool) -> Vec<u8> {
+    let mut b = Vec::with_capacity(64 + entries.len() * (160 + api.len()));
+    let s = |b: &mut Vec<u8>, v: &str| serde_json::to_writer(&mut *b, v).expect("string to a Vec");
+    b.extend_from_slice(br#"{"sha":""#);
+    b.extend_from_slice(sha.to_string().as_bytes());
+    b.extend_from_slice(br#"","url":"#);
+    s(&mut b, &format!("{api}/git/trees/{sha}"));
+    b.extend_from_slice(br#","tree":["#);
+    for (i, e) in entries.iter().enumerate() {
+        if i > 0 {
+            b.push(b',');
+        }
+        b.extend_from_slice(br#"{"path":"#);
+        s(&mut b, &e.path);
+        let kind = api::kind_str(e.mode);
+        write!(b, r#","mode":"{}","type":"{kind}","sha":"{}""#, api::mode_str(e.mode), e.oid).expect("write to a Vec");
+        match kind {
+            "blob" => {
+                write!(b, r#","size":{},"url":"#, e.size.unwrap_or(0)).expect("write to a Vec");
+                s(&mut b, &format!("{api}/git/blobs/{}", e.oid));
+            }
+            "tree" => {
+                b.extend_from_slice(br#","url":"#);
+                s(&mut b, &format!("{api}/git/trees/{}", e.oid));
+            }
+            _ => {}
+        }
+        b.push(b'}');
+    }
+    write!(b, r#"],"truncated":{truncated}}}"#).expect("write to a Vec");
+    b
+}
+
 /// Objects by id, for GitHub's git database API.
-/// `{oid, kind: "tree", recursive?}` → `{sha, tree: [{path, mode, type, sha, size}], truncated}`
+/// `{oid, kind: "tree", recursive?, api}` → GitHub's git/trees body, `{sha, url, tree: [{path,
+/// mode, type, sha, size?, url?}], truncated}`, at most `MAX_TREE` entries, URLs under `api`
 /// (a commit or tag id peels to its tree);
 /// `{oid, kind: "blob", encoding?: "base64"}` → the blob's bytes (base64 text with `encoding`), with
 /// `x-githost-oid` and `x-githost-size` (the decoded size), for the gateway to stream; 413 past
@@ -666,7 +713,8 @@ fn object(g: &gix::Repository, o: &Value) -> Res<Out> {
         "tree" => {
             let Ok(tree) = obj.peel_to_tree() else { return Ok(api::not_found("tree")) };
             let recursive = o.get("recursive").and_then(Value::as_bool).unwrap_or(false);
-            let mut out = Vec::new();
+            let api_base = o.get("api").and_then(Value::as_str).unwrap_or("");
+            let mut out: Vec<TreeEntry> = Vec::new();
             let mut truncated = false;
             let mut stack = vec![(String::new(), tree.id)];
             'walk: while let Some((dir, tid)) = stack.pop() {
@@ -677,9 +725,8 @@ fn object(g: &gix::Repository, o: &Value) -> Res<Out> {
                     if recursive && e.mode.is_tree() {
                         stack.push((p.clone(), e.oid.to_owned()));
                     }
-                    let mut v = entry_json(g, "", &p, e.mode, e.oid);
-                    v.as_object_mut().map(|m| m.remove("name"));
-                    out.push(v);
+                    let size = if e.mode.is_blob() || e.mode.is_link() { g.find_header(e.oid).ok().map(|h| h.size()) } else { None };
+                    out.push(TreeEntry { path: p, mode: e.mode, oid: e.oid.to_owned(), size });
                     if out.len() >= MAX_TREE {
                         truncated = true;
                         break 'walk;
@@ -687,9 +734,9 @@ fn object(g: &gix::Repository, o: &Value) -> Res<Out> {
                 }
             }
             if recursive {
-                out.sort_by(|a, b| a["path"].as_str().cmp(&b["path"].as_str()));
+                out.sort_by(|a, b| a.path.cmp(&b.path));
             }
-            Ok(Out::Json(200, json!({"sha": tree.id.to_string(), "tree": out, "truncated": truncated})))
+            Ok(Out::JsonBytes(git_tree_json(api_base, &tree.id, &out, truncated)))
         }
         _ => Ok(Out::Json(400, json!({"error": "kind must be tree or blob"}))),
     }

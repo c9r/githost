@@ -116,6 +116,47 @@ async function git(cwd, ...args) {
   return r.stdout.trim();
 }
 
+/**
+ * v3 git/trees as the Worker wrote it before the engine did (gateway treeAt up to 96c3e2f): the
+ * engine's walk (a stack of trees, every entry counted, stop at 100,000 and say truncated), sorted
+ * by path bytes when recursive, mapped with URLs under `api` and JSON.stringify'd. Each tree's
+ * entries come from `git ls-tree -z -l`, so this is git's reading, not the engine's.
+ */
+async function oldTreeBody(cwd, rev, recursive, api, cap = 100_000) {
+  const root = await git(cwd, "rev-parse", `${rev}^{tree}`);
+  const out = [];
+  let truncated = false;
+  const stack = [["", root]];
+  walk: while (stack.length) {
+    const [dir, tid] = stack.pop();
+    const r = await new Promise((res, rej) => execFile("git", ["ls-tree", "-z", "-l", tid], { cwd, maxBuffer: 1 << 28 }, (e, so) => (e ? rej(e) : res(so))));
+    for (const line of r.split("\0").filter(Boolean)) {
+      const [meta, name] = [line.slice(0, line.indexOf("\t")), line.slice(line.indexOf("\t") + 1)];
+      const [mode, type, oid, size] = meta.split(/ +/);
+      const path = dir ? `${dir}/${name}` : name;
+      if (recursive && type === "tree") stack.push([path, oid]);
+      out.push({ path, mode, type, oid, size: size === "-" ? null : Number(size) });
+      if (out.length >= cap) {
+        truncated = true;
+        break walk;
+      }
+    }
+  }
+  if (recursive) out.sort((a, b) => Buffer.compare(Buffer.from(a.path), Buffer.from(b.path)));
+  return JSON.stringify({
+    sha: root,
+    url: `${api}/git/trees/${root}`,
+    tree: out.map((e) => ({
+      path: e.path,
+      mode: e.mode,
+      type: e.type,
+      sha: e.oid,
+      ...(e.type === "blob" ? { size: e.size ?? 0, url: `${api}/git/blobs/${e.oid}` } : e.type === "tree" ? { url: `${api}/git/trees/${e.oid}` } : {}),
+    })),
+    truncated,
+  });
+}
+
 async function call(method, path, { auth = `Bearer ${TOKEN}`, body, raw, headers = {} } = {}) {
   const res = await fetch(BASE + path, {
     method,
@@ -1260,6 +1301,31 @@ async function codeReads({ alice, rita, olga }) {
     const lsTree = (await git(w, "ls-tree", "-r", "-t", "main")).split("\n").map((l) => l.split("\t")[1]).sort();
     eq(t.tree.map((e) => e.path), lsTree, "recursive tree");
     eq(t.sha, await git(w, "rev-parse", "main^{tree}"), "tree sha");
+    // The engine writes the body now and the Worker streams it: byte for byte what the Worker's
+    // own JSON.stringify wrote before (oldTreeBody), flat and recursive.
+    for (const q of ["", "?recursive=1"]) {
+      const r = await call("GET", `${V}/git/trees/main${q}`, as);
+      eq([r.status, r.headers.get("content-type")], [200, "application/json; charset=utf-8"], `git/trees${q}`);
+      expect(r.text === (await oldTreeBody(w, "main", !!q, `${BASE}${V}`)), `git/trees${q}: not the old bytes: ${r.text.slice(0, 300)}`);
+    }
+    eq((await call("GET", `${V}/git/trees/${"0".repeat(40)}`, as)).json?.message, "Not Found", "missing tree");
+    eq((await call("GET", `${V}/git/trees/${await git(w, "rev-parse", "main:a.txt")}`, as)).status, 404, "a blob is not a tree");
+    // At the cap: 100,002 entries (one blob shared; a path with quotes, a backslash, a tab, a
+    // control character and non-ASCII, which serde_json must escape as JSON.stringify does) truncate at 100,000, in the engine's walk order.
+    const big = `${R}-big`;
+    await ok("POST", "/api/repos", { body: { name: big, writers: [alice.name], readers: [rita.name] } });
+    const bw = join(tmp, "big-tree");
+    await git(tmp, "init", "-q", "-b", "main", bw);
+    const files = Array.from({ length: 100_000 }, (_, i) => `M 100644 :1 d/f${String(i).padStart(6, "0")}\n`).join("");
+    const stream = `blob\nmark :1\ndata 2\nx\ncommit refs/heads/main\ncommitter T <t@x> 0 +0000\ndata 3\nbig\nM 100644 :1 a.txt\nM 100644 :1 "w/q\\"b\\\\s\\tt\\001\u00e9\u{1F600}"\n${files}done\n`;
+    const { execFileSync } = await import("node:child_process");
+    execFileSync("git", ["fast-import", "--quiet", "--done"], { cwd: bw, input: stream, maxBuffer: 1 << 26 });
+    await git(bw, "push", "-q", remote(big, alice), "main");
+    const BV = `/api/v3/repos/acceptance/${big}`;
+    const bt = await call("GET", `${BV}/git/trees/main?recursive=1`, as);
+    eq([bt.status, bt.json?.tree.length, bt.json?.truncated], [200, 100_000, true], "recursive tree at the cap");
+    expect(bt.text === (await oldTreeBody(bw, "main", true, `${BASE}${BV}`)), "truncated git/trees: not the old bytes");
+    rmSync(bw, { recursive: true, force: true });
     const blob = await ok("GET", `${V}/git/blobs/${await git(w, "rev-parse", "main:a.txt")}`, as);
     eq(Buffer.from(blob.content, "base64").toString(), "zero\none\nTWO\nthree\nfour\n", "blob");
     // Streamed through the Worker: the same object as JSON (GitHub's fields) and raw.
