@@ -28,7 +28,7 @@ export const SOURCE: Record<string, Source> = {
   repo: S("repo", 3, "GET /repos/{o}/{r}"),
   // Collab (tests/api/audit.mjs).
   issue: S("issue", 1, "GET /repos/{o}/{r}/issues/{n}"),
-  pull: S("pull", 7, "GET /repos/{o}/{r}/pulls/{n}/page"),
+  pull: S("pull", 7, "GET /repos/{o}/{r}/pulls/{n}/view"),
   issueList: S("issueList", 1, "GET /repos/{o}/{r}/issues"),
   pullList: S("pullList", 1, "GET /repos/{o}/{r}/pulls"),
   comments: S("comments", 1, "GET /repos/{o}/{r}/issues/{n}/comments"),
@@ -44,7 +44,8 @@ export const SOURCE: Record<string, Source> = {
   closeIssue: S("closeIssue", 4, "PATCH /repos/{o}/{r}/issues/{n}"),
   reopenIssue: S("reopenIssue", 4, "PATCH /repos/{o}/{r}/issues/{n}"),
   closePullRequest: S("closePullRequest", 4, "PATCH /repos/{o}/{r}/pulls/{n}"),
-  createPullRequest: S("createPullRequest", 9, "POST /repos/{o}/{r}/pulls"),
+  // From a branch here: 6 = authorize 3 + state, the open, the re-read (forks are refused by the plan).
+  createPullRequest: S("createPullRequest", 3, "POST /repos/{o}/{r}/pulls"),
   addPullRequestReview: S("addPullRequestReview", 5, "POST /repos/{o}/{r}/pulls/{n}/reviews"),
   mergePullRequest: S("mergePullRequest", 5, "PUT /repos/{o}/{r}/pulls/{n}/merge"),
   enablePullRequestAutoMerge: S("enablePullRequestAutoMerge", 4, "PUT /repos/{o}/{r}/pulls/{n}/auto-merge"),
@@ -59,7 +60,7 @@ export const PROVIDES: Record<string, string[]> = {
   "Query.repository": ["policy"],
   "Repository.issue": ["issue"],
   "Repository.issueOrPullRequest": ["issue"],
-  "Repository.pullRequest": ["issue", "pullBase", "pull"],
+  "Repository.pullRequest": ["issue", "pullBase", "pull", "prView"],
   "Repository.issues": ["issue"],
   "Repository.pullRequests": ["issue", "pullBase"],
   "Issue.repository": ["policy"],
@@ -71,6 +72,7 @@ export const PROVIDES: Record<string, string[]> = {
   "Repository.parent": ["policy", "repo"], // forks are created over REST; parent is null here
   "PullRequest.repository": ["policy"],
   "PullRequest.headRepository": ["policy", "repo"],
+  "PullRequest.commits": ["prHead"],
   "CreateRepositoryPayload.repository": ["policy", "repo"],
   "CreateIssuePayload.issue": ["issue"],
   "CloseIssuePayload.issue": ["issue"],
@@ -122,7 +124,20 @@ export const levelSource = (type: string, level: string): Source | null =>
   type === "PullRequest" && level !== "repo" ? SOURCE.pull : LEVEL_SOURCE[level] ? SOURCE[LEVEL_SOURCE[level]] : null;
 
 /** Fields that make a call of their own only when given `after` (past what their level carries). */
-export const CALLS_AFTER: Record<string, string> = { "PullRequest.reviews": "reviewsPage" };
+export const CALLS_AFTER: Record<string, string> = { "PullRequest.reviews": "reviewsPage", "PullRequest.comments": "comments" };
+
+/**
+ * Calls a level makes unneeded: a pull request's head commit (`commits(last: 1)`, the only commit
+ * PullRequest.commits gives) has its checks and its base's required contexts in the pull's view.
+ */
+export const FREE_WITH: Record<string, string> = {
+  // A pull request asked for by number: its comments come with its view (past 100: CALLS_AFTER).
+  // Reached otherwise (issueOrPullRequest, a payload), they're GET …/issues/:n/comments.
+  "PullRequest.comments": "prView",
+  "Commit.statusCheckRollup": "prHead", "CheckRun.isRequired": "prHead", "StatusContext.isRequired": "prHead" };
+
+/** Levels every descendant keeps (a head commit's rollup, its contexts, their isRequired). */
+export const STICKY = ["prHead"];
 
 /** Levels a level brings along (loading `pull` gives `issue` and `pullBase` too). */
 export const LEVEL_IMPLIES: Record<string, string[]> = { pull: ["issue", "pullBase", "pull"], pullBase: ["issue", "pullBase", "pull"], issue: ["issue"], repo: ["repo"] };
