@@ -14,7 +14,7 @@
 //
 // `stateRule({ state, scope })` returns [{ selector, state, current, indicators, problem }].
 // state "rest" checks current items only; "hover" | "focus" | "active" (forced by the runner
-// through CDP) checks every interactive item too. Self-contained: it is serialised into the page.
+// through CDP) checks every interactive item too. Self-contained: it is serialized into the page.
 
 export function stateRule({ state, scope }) {
   const root = scope ? document.querySelector(scope) : document;
@@ -58,7 +58,7 @@ export function stateRule({ state, scope }) {
     }
     return parts.join(" > ");
   };
-  // Box-shadow list: "rgb(…) 0px -2px 0px 0px inset, …" (computed style always puts the colour first).
+  // Box-shadow list: "rgb(…) 0px -2px 0px 0px inset, …" (computed style always puts the color first).
   const shadows = (v) => {
     if (!v || v === "none") return [];
     const out = [];

@@ -6,7 +6,7 @@
 //   [--only ui,needs-you] [--plant fill-bar|bar-radius|shift] [--base URL --seed FILE] [--keep]
 //
 // 1. Self-test (tests/ui/selftest.mjs): planted state-rule violations and a 1px shift must fail.
-// 2. Serve githost (scripts/serve.mjs, GITHOST_PREBUILT honoured) with the dev clock, seed it with
+// 2. Serve githost (scripts/serve.mjs, GITHOST_PREBUILT honored) with the dev clock, seed it with
 //    scripts/seed-demo.mjs and seed-ci.mjs at a fixed SEED_NOW, so commit ids and recorded times repeat.
 // 3. For every page, light and dark, 1440 and 390: load it signed in as the seeded admin, freeze
 //    relative times at SEED_NOW (shoot.mjs normalize), shoot the full page at 1x and compare it with
