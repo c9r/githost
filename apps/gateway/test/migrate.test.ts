@@ -73,8 +73,14 @@ describe("DO schema migrations", () => {
     { name: "Search", list: SEARCH_MIGRATIONS, stub: () => env.SEARCH.get(env.SEARCH.idFromName("migrate-old")) },
     { name: "Repo with a new aspect", list: [...REPO_MIGRATIONS, PLAIN], stub: () => repoStub(env, "migrate/plain"), apply: true },
   ];
+  // The mirror's triggers are not in the list: the Mirror constructor recreates them on every
+  // start (src/mirror.ts), after the list has run, so they are left out here.
   const schemaOf = (sql: SqlStorage) =>
-    sql.exec<{ name: string; sql: string }>("SELECT name, sql FROM sqlite_master WHERE name NOT LIKE '\\_%' ESCAPE '\\' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' ORDER BY name").toArray();
+    sql
+      .exec<{ name: string; sql: string }>(
+        "SELECT name, sql FROM sqlite_master WHERE name NOT LIKE '\\_%' ESCAPE '\\' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' AND NOT (type = 'trigger' AND name LIKE 'mirror\\_%' ESCAPE '\\') ORDER BY name",
+      )
+      .toArray();
   /** Drop everything this DO's code made (not SQLite's or Cloudflare's own objects). */
   const dropAll = (sql: SqlStorage) => {
     for (const { type, name } of sql

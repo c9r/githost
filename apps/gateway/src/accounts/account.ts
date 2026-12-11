@@ -2,13 +2,14 @@ import { DurableObject } from "cloudflare:workers";
 import { applyAspectMigrations, baseline, type Migration } from "../migrate";
 import type { Role } from "../auth/actions";
 import type { TokenLimits } from "../auth/can";
-import { type Env, registry } from "../env";
+import { type Env } from "../env";
 import { actorOf, emit, ensureEventTables, type EventActor, Outbox, orgIdentity, setOrgIdentity } from "../events/emit";
 import { type Caps, charge, chargeLate, ensureRateTables, limitsOf, type Meter, type RateState, type Resource } from "./ratelimit";
 import { mintToken, SESSION_MS, type TokenKind } from "./tokens";
 import retention0001 from "../../migrations/retention/0001-due.sql";
 import account0002 from "../../migrations/account/0002-tokens-ended.sql";
 import { pruneByTime, retain, retainBy } from "../retention";
+import { lookupAccounts } from "../registry-client";
 
 export type AccountType = "User" | "Bot" | "Organization";
 
@@ -597,7 +598,7 @@ export class Account extends DurableObject<Env> {
   private async backfillOwnerId(): Promise<void> {
     const owner = this.needsOwnerId();
     if (!owner) return;
-    const [o] = await registry(this.env).accounts([owner]);
+    const [o] = await lookupAccounts(this.env, [owner]);
     if (o) this.sql.exec("UPDATE account SET owner_id = ? WHERE owner_id IS NULL", o.id);
   }
 

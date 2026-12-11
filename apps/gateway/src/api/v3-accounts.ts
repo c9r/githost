@@ -7,11 +7,12 @@ import type { AccountInfo } from "../accounts/account";
 import { ensureAcceptanceOrg } from "../accounts/create";
 import { ACCEPTANCE_ORG, parseRepo, validLogin } from "../accounts/names";
 import { rank, type Role } from "../auth/actions";
-import { accountStub, type Env, indexStub, registry } from "../env";
+import { accountStub, type Env, indexStub } from "../env";
 import type { RepoListItem } from "../events/index-do";
 import type { AccountRef, Principal } from "../registry";
 import { fullUser, iso, nodeId, provisionalId, repoShape, simpleUser } from "./shapes";
 import { ghFail, ghJson, pageResponse, paging, type Route, type V3Ctx } from "./v3";
+import { lookupAccounts } from "../registry-client";
 
 /** An account's profile, or 404. The built-in org is made on first use. 1 call (2 for it). */
 export async function profile(env: Env, login: string): Promise<AccountInfo> {
@@ -154,7 +155,7 @@ async function repoList(c: V3Ctx, p: Principal | null, owner?: AccountInfo, view
 export async function ownerIds(c: V3Ctx, logins: string[]): Promise<Map<string, AccountRef>> {
   const uniq = [...new Set(logins.map((l) => l.toLowerCase()))];
   if (!uniq.length) return new Map();
-  return new Map((await registry(c.env).accounts(uniq)).map((a) => [a.login.toLowerCase(), a]));
+  return new Map((await lookupAccounts(c.env, uniq)).map((a) => [a.login.toLowerCase(), a]));
 }
 
 function repoItem(c: V3Ctx, r: Row, owner: AccountInfo | undefined, floor: Role | null, owners: Map<string, AccountRef> | null) {
@@ -244,7 +245,7 @@ async function listMembers(c: V3Ctx): Promise<Response> {
   const all = await accountStub(c.env, v.org.login).members("", 1001);
   const rows = all.filter((m) => want === "all" || (want === "admin") === (m.role === "owner"));
   const slice = rows.slice((p.page - 1) * p.perPage, end);
-  const ids = new Map((slice.length ? await registry(c.env).accounts(slice.map((m) => m.login)) : []).map((a) => [a.login.toLowerCase(), a]));
+  const ids = new Map((slice.length ? await lookupAccounts(c.env, slice.map((m) => m.login)) : []).map((a) => [a.login.toLowerCase(), a]));
   const page = slice.map((m) => {
     const a = ids.get(m.login.toLowerCase());
     return simpleUser(c.origin, { login: m.login, id: a?.id, type: a?.type === "Bot" ? "Bot" : "User", owner: a?.owner ?? null });
