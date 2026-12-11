@@ -1,0 +1,47 @@
+/* ---- Sidebar and its sections (components/collab/Sidebar.astro): one sheet beside a pull
+   request's or an issue's conversation, staying in view as it scrolls, its sections divided by
+   hairlines, each heading with its edit control at the right. Global, not scoped to Sidebar,
+   because pages put sections of their own in its slot (changes, sessions, reviewers, people). */
+.side { min-width: 0; }
+.side:not(.side-top) { position: sticky; top: var(--space-5); background: var(--bg-canvas); border: 1px solid var(--border-default); border-radius: var(--radius-card); box-shadow: var(--shadow-card); }
+/* Sidebar's own sections (.facts-sec) sit flush; a section a page puts in the slot keeps .stack's
+   margin above it, and so does the first of Sidebar's own after one, as when these rules were
+   scoped to Sidebar. */
+.side.stack > .facts-sec + .facts-sec { margin-top: 0; }
+.side-sec { position: relative; padding: var(--space-4) var(--card-pad); border-bottom: 1px solid var(--border-muted); display: flex; flex-direction: column; gap: var(--space-2); }
+.side:not(.side-top) > .side-sec:last-of-type { border-bottom: 0; }
+.side-sec p, .side p { margin: 0; }
+.side-h { font-size: var(--text-meta); font-weight: var(--fw-semibold); color: var(--fg-muted); margin: 0; padding-right: var(--space-6); }
+/* A count in a section's head takes the head's size. */
+.side-h .count-quiet { font-size: inherit; }
+.side-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); font-size: var(--text-sm); }
+/* A name and its state, apart (reviewers and their verdicts). */
+.side-pair { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--space-1); align-items: center; }
+.side-labels { display: flex; flex-wrap: wrap; gap: var(--space-1); margin: 0; }
+.side-edit > summary { position: absolute; top: calc(var(--space-4) - 0.3rem); right: calc(var(--card-pad) - var(--space-2)); display: inline-flex; align-items: center; justify-content: center; min-height: 1.75rem; padding: 0 var(--space-2); border-radius: var(--radius-md); color: var(--fg-muted); font-size: var(--text-meta); font-weight: var(--fw-medium); cursor: pointer; list-style: none; }
+.side-edit > summary::-webkit-details-marker { display: none; }
+.side-edit > summary:hover, .side-edit[open] > summary { color: var(--fg-default); background: var(--bg-hover); }
+.side-edit form { padding-top: var(--space-2); }
+.side-edit fieldset { display: flex; flex-direction: column; gap: var(--space-1); max-height: 16rem; overflow-y: auto; }
+/* Facts link quietly: clay is kept for links inside what people wrote. */
+.side-sec > p a { color: var(--fg-default); }
+.side .small { font-size: var(--text-sm); }
+.side .muted.small { color: var(--fg-subtle); }
+/* Under the title: only where the sidebar stacks below the conversation, as a wrapping row. */
+.side-top { display: none; }
+@media (max-width: 63.24rem) {
+  .side-top { display: flex; flex-wrap: wrap; gap: var(--space-3) var(--space-5); padding-bottom: var(--space-3); border-bottom: 1px solid var(--border-muted); }
+  .side-top .side-sec { padding: 0; border-bottom: 0; min-width: 0; }
+  .side-top .side-edit > summary { position: static; }
+  .side-top > .hint { flex-basis: 100%; }
+  .side:not(.side-top) { position: static; }
+  .side:not(.side-top) .facts-sec { display: none; }
+}
+
+/* ---- PeopleList: who's in a conversation, each name with whom it acts for under it and its kind
+   at the right. */
+.people-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); font-size: var(--text-sm); }
+.people-list li { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
+.people-who { display: flex; flex-direction: column; gap: 0; min-width: 0; }
+.people-for { font-size: var(--text-meta); color: var(--fg-muted); padding-left: calc(24px + var(--space-2)); line-height: 1.3; }
+.people-kind { font-size: var(--text-meta); color: var(--fg-subtle); white-space: nowrap; flex-shrink: 0; }
