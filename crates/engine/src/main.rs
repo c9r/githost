@@ -170,7 +170,10 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
                         .collect();
                     commands = Some(c);
                 }
-                Err(e) => return respond_json(req, 400, &serde_json::json!({"error": e.to_string()})),
+                Err(e) => {
+                    let caps = e.downcast_ref::<TooManyCommands>().map(|t| t.0.clone());
+                    return respond_json(req, 400, &serde_json::json!({"error": e.to_string(), "capabilities": caps}));
+                }
             }
         }
         let res = receive(cfg, &repo, r, req.as_reader());
@@ -505,6 +508,32 @@ fn chain(e: &(dyn std::error::Error + 'static)) -> String {
     s
 }
 
+/// Largest receive-pack command list read (about 10,000 ref updates); past it the push is refused.
+const MAX_COMMANDS: usize = 1 << 20;
+
+/// A command list over `MAX_COMMANDS`, with the capabilities its first command carried, so the
+/// gateway can refuse it in the client's own protocol (report-status, side-band) and not with a bare 400.
+#[derive(Debug)]
+struct TooManyCommands(Vec<String>);
+
+impl std::fmt::Display for TooManyCommands {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "command list too long: over {} KiB of ref updates (about 10,000 refs); push fewer refs at a time", MAX_COMMANDS >> 10)
+    }
+}
+
+impl std::error::Error for TooManyCommands {}
+
+/// The capabilities after the NUL of the first pkt-line (`<old> <new> <ref>\0<caps>`).
+fn first_capabilities(buf: &[u8]) -> Vec<String> {
+    let n = std::str::from_utf8(buf.get(..4).unwrap_or_default()).ok().and_then(|h| usize::from_str_radix(h, 16).ok()).unwrap_or(0);
+    let line = buf.get(4..n.max(4)).unwrap_or_default();
+    match line.iter().position(|&b| b == 0) {
+        Some(i) => String::from_utf8_lossy(&line[i + 1..]).split_whitespace().map(str::to_owned).collect(),
+        None => Vec::new(),
+    }
+}
+
 fn read_commands(body: &mut dyn Read) -> Res<githost_wire::Commands> {
     let mut buf = Vec::new();
     loop {
@@ -517,8 +546,8 @@ fn read_commands(body: &mut dyn Read) -> Res<githost_wire::Commands> {
             buf.resize(at + n - 4, 0);
             body.read_exact(&mut buf[at..])?;
         }
-        if buf.len() > 1 << 20 {
-            return Err("command list too long".into());
+        if buf.len() > MAX_COMMANDS {
+            return Err(Box::new(TooManyCommands(first_capabilities(&buf))));
         }
         match githost_wire::receive_commands(&buf) {
             Ok(c) => return Ok(c),
