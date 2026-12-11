@@ -39,7 +39,7 @@ export async function orgRoutes(req: Request, env: Env, url: URL, auth: Authenti
     const found = owners.length ? await accountsForWrite(env, owners as string[]) : [];
     if (found.length !== owners.length || found.some((a) => a.type !== "User")) fail(422, "owners must be existing people");
     const role = v.baseRole === undefined ? "read" : baseRole(v.baseRole);
-    const id = await createAccount(env, { login, type: "Organization", name: optStr(v.fullName, "fullName", 200) ?? "", baseRole: role });
+    const id = await createAccount(env, { login, type: "Organization", name: optStr(v.fullName, "fullName", 200) ?? "", bio: optStr(v.bio, "bio", 160) ?? "", baseRole: role });
     if (id === null) fail(409, "name taken");
     const org = accountStub(env, login);
     if (v.baseRole !== undefined) await org.setBaseRole(role, by);

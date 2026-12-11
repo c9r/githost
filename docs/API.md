@@ -61,6 +61,17 @@ access to whatever its account can reach. (`POST /acceptance/agents` is the same
 agents.) Bootstrapping locally: use `$ACCEPTANCE_TOKEN` to create the first human with
 `admin: true`, then sign in as them.
 
+`"token": false` makes the account with no credential at all, and `token` is `null` in the answer. A restore does this (docs/BACKUP.md): people sign in through their provider, and agents get tokens later. An agent owned by a person or an organization is also listed under its owner, like one the owner made.
+
+### `GET /api/admin/accounts?after=<login>&limit=500` (admin)
+Every account (people, agents, organizations) by login: `[{"name", "id", "type", "owner",
+"siteAdmin", "revoked", "createdAt"}]`, with `Link: rel="next"` when the page is full.
+
+### `GET /api/admin/accounts/:login` (admin)
+One account's profile, for the accounts backup: `{"login", "id", "type", "name", "bio", "owner",
+"siteAdmin", "baseRole" (organizations), "rateLimit" (people and agents), "revoked",
+"createdAt"}`. Never a token, session or secret.
+
 ### `POST /api/users` (admin)
 `{"login", "admin"?: bool}`: the same as `POST /api/principals` with `kind: "human"`.
 

@@ -47,7 +47,7 @@ import { issueRoutes } from "./issues/routes";
 import { pullRoutes } from "./pulls/routes";
 import { permissionsOf } from "./api/permissions";
 import { protectionRoutes } from "./pulls/protection";
-import { accountsForWrite, lookupAccounts, principals, registryWrite } from "./registry-client";
+import { accountPage, accountsForWrite, lookupAccounts, principals, registryWrite } from "./registry-client";
 import * as IndexReads from "./events/index-reads";
 const HEX40 = /^[0-9a-f]{40}$/;
 /** Page cap for name-keyed lists (`/api/repos`, `/api/agents`). */
@@ -686,16 +686,31 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     const owner = kind === "agent" ? (optStr(v.owner, "owner", 100) ?? ACCEPTANCE_ORG) : null;
     if (owner && owner.toLowerCase() !== ACCEPTANCE_ORG && !(await accountsForWrite(env, [owner])).some((x) => x.type !== "Bot"))
       fail(422, "owner must be a user or organization");
+    const fullName = optStr(v.fullName ?? v.display_name, "fullName", 200) ?? "";
+    // An agent of a person or org goes in its owner's list too, as one its owner made would
+    // (api/agents.ts createAgent): its place reserved first, so a full list leaves no stray agent.
+    const list = owner && owner.toLowerCase() !== ACCEPTANCE_ORG ? accountStub(env, owner) : null;
+    if (list) {
+      const r = await list.addAgent(name);
+      if (r === "full") fail(422, "the owner has as many agents as it may");
+      if (r === "exists") fail(409, "name taken");
+    }
     const id = await createAccount(env, {
       login: name,
       type: kind === "human" ? "User" : "Bot",
       owner,
       siteAdmin: kind === "human" && v.admin === true,
-      name: optStr(v.fullName ?? v.display_name, "fullName", 200) ?? "",
+      name: fullName,
+      bio: optStr(v.bio, "bio", 160) ?? "",
     });
-    if (id === null) fail(409, "name taken");
-    const t = await accountStub(env, name).createToken({ name: "initial", full: true });
-    return json({ name, kind, admin: kind === "human" && v.admin === true, id, type: kind === "human" ? "User" : "Bot", owner, token: t!.token }, 201);
+    if (id === null) {
+      await list?.dropAgent(name);
+      fail(409, "name taken");
+    }
+    await list?.agentMade(name, id!, fullName);
+    // `"token": false`: no credential at all (a restore; people sign in through their provider).
+    const t = v.token === false ? null : await accountStub(env, name).createToken({ name: "initial", full: true });
+    return json({ name, kind, admin: kind === "human" && v.admin === true, id, type: kind === "human" ? "User" : "Bot", owner, token: t?.token ?? null }, 201);
   }
 
   if (parts[0] === "principals" && parts.length === 3 && parts[2] === "token") {
@@ -710,17 +725,50 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
       // administrator un-revokes a principal.
       const by = actorOf(auth.actor.name, auth.actor.kind, auth.subject.id);
       if (!(await stub.revokeAll(by))) fail(404, "not found");
-      await stub.restore(by);
+      const a = await stub.restore(by);
       const t = await stub.createToken({ name: "rotated", full: true });
       if (!t) fail(404, "not found");
-      await registryWrite(env, (r) => r.setRevoked(name, false));
+      await Promise.all([registryWrite(env, (r) => r.setRevoked(name, false)), a?.owner && a.owner.toLowerCase() !== ACCEPTANCE_ORG ? accountStub(env, a.owner).markAgent(name, false) : null]);
       return json({ name, token: t!.token }, 201);
     }
     if (m === "DELETE") {
       if (!p.admin) fail(403, "administrators only");
-      if (!(await accountStub(env, name).revokeAll(actorOf(auth.actor.name, auth.actor.kind, auth.subject.id)))) fail(404, "not found");
-      await registryWrite(env, (r) => r.setRevoked(name, true));
+      const stub = accountStub(env, name);
+      if (!(await stub.revokeAll(actorOf(auth.actor.name, auth.actor.kind, auth.subject.id)))) fail(404, "not found");
+      // The owner's list says so too, as when the owner revokes it (api/agents.ts revokeAgent).
+      const owner = (await stub.profile())?.owner;
+      await Promise.all([registryWrite(env, (r) => r.setRevoked(name, true)), owner && owner.toLowerCase() !== ACCEPTANCE_ORG ? accountStub(env, owner).markAgent(name, true) : null]);
       return new Response(null, { status: 204 });
+    }
+  }
+
+  // An instance's accounts, for its backup (docs/BACKUP.md): every account by login, then one
+  // account's profile. Never a token, session or secret. Restore goes through the ordinary
+  // create, member and team calls, so their events and indexes follow.
+  if (parts[0] === "admin" && parts[1] === "accounts" && m === "GET") {
+    if (!p.admin) fail(403, "administrators only");
+    if (parts.length === 2) {
+      const limit = intParam(url.searchParams.get("limit"), PAGE, PAGE) || PAGE;
+      return namePage(url, await accountPage(env, url.searchParams.get("after") ?? "", limit), limit);
+    }
+    if (parts.length === 3) {
+      if (parts[2].toLowerCase() === ACCEPTANCE_ORG) await ensureAcceptanceOrg(env);
+      const stub = accountStub(env, parts[2]);
+      const a = await stub.profile();
+      if (!a) fail(404, "not found");
+      return json({
+        login: a!.login,
+        id: a!.id,
+        type: a!.type,
+        name: a!.name,
+        bio: a!.bio,
+        owner: a!.owner,
+        siteAdmin: a!.siteAdmin,
+        baseRole: a!.type === "Organization" ? (a!.baseRole ?? "none") : null,
+        rateLimit: a!.type === "Organization" ? null : await stub.rateLimit(),
+        revoked: a!.revokedAt !== null,
+        createdAt: a!.createdAt,
+      });
     }
   }
 

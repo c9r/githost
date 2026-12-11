@@ -395,6 +395,16 @@ export type SignInResolved =
   | { login: string; claimed: boolean }
   | { login: null; admit: SignIn.Admission; claimable: boolean };
 
+export interface AccountItem {
+  name: string;
+  id: number;
+  type: AccountRef["type"];
+  owner: string | null;
+  siteAdmin: boolean;
+  revoked: boolean;
+  createdAt: number;
+}
+
 export interface PrincipalItem {
   name: string;
   kind: string;
