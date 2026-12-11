@@ -971,7 +971,7 @@ try {
     expect(r.status === 200 && r.html.includes("Not opened.") && /already|exists|open/i.test(r.html.split("Not opened.")[1]?.slice(0, 400) ?? ""), `a second pull for the head: ${r.status} ${r.html.split("Not opened.")[1]?.slice(0, 200)}`);
     // Nothing to propose, and not between branches: one line, no form.
     c = await b.get("/acceptance/propose/compare?base=main&head=main");
-    expect(c.html.includes("nothing to propose") && !c.html.includes('id="propose-h"'), "identical branches offer a form");
+    expect(c.html.includes("Nothing to propose") && !c.html.includes('id="propose-h"'), "identical branches offer a form");
     c = await b.get(`/acceptance/propose/compare?base=main&head=${encodeURIComponent("refs/tags/v0.1")}`);
     expect(c.html.includes("Pull requests are between branches") && !c.html.includes('id="propose-h"'), "a tag offers a form");
     // A reader: no prompt, no New pull request, and compare says why.
