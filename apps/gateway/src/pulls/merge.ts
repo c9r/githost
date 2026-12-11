@@ -68,7 +68,7 @@ export async function mergePullNow(env: Env, stub: Stub, key: string, actor: Act
       m.method === "squash"
         ? `${m.title ?? `${p.title} (#${p.id})`}\n\n${m.message ?? ""}`.trimEnd() + "\n"
         : `${m.title ?? `Merge pull request #${p.id}: ${p.title}`}\n\n${m.message ?? `Into ${p.target.replace(/^refs\/heads\//, "")}, merged by ${actor.name}.`}\n`;
-    const r = await engine<{ method: string; oid: string | null; conflicts: string[]; pack?: { key: string; objects: number; bytes: number } | null }>(env, key, "merge", {
+    const r = await engine<{ method: string; oid: string | null; conflicts: string[]; pack?: { key: string; objects: number; bytes: number } | null; rewritten?: [string, string][] }>(env, key, "merge", {
       packs: s.packs,
       key: `${key}/${Date.now()}-${crypto.randomUUID()}.pack`,
       ours: tip,
@@ -80,12 +80,20 @@ export async function mergePullNow(env: Env, stub: Stub, key: string, actor: Act
       name: actor.name,
       email: `${actor.name}@githost`,
       author: { name: p.author, email: `${p.author}@githost` },
+      // Provenance: a squash appends the pull's stored sessions with its commits' trailers.
+      ...(m.method === "squash" ? { sessions: s.sessions } : {}),
     });
     if (!r.ok) return r;
     const out = r.v;
     if (out.method === "conflict") return { ok: false, status: 405, message: "Pull Request is not mergeable", conflicts: out.conflicts };
     if (m.method !== "merge" && out.method === "merge") return { ok: false, status: 422, message: `merge_method ${m.method} is not supported by this engine yet` };
-    if (out.pack?.objects) await stub.addPack(out.pack.key, out.pack.objects, out.pack.bytes, 1, actor.name, undefined, out.oid ? [out.oid] : []);
+    // Provenance in the same call: a rebase's new commits carry their originals' sessions, and
+    // the merger is their pusher (origin links the original); a squash commit is marked as one.
+    if (out.pack?.objects)
+      await stub.addPack(out.pack.key, out.pack.objects, out.pack.bytes, 1, actor.name, undefined, out.oid ? [out.oid] : [], actor, null, {
+        rewritten: out.method === "rebase" ? (out.rewritten ?? []) : [],
+        squash: out.method === "squash",
+      });
     merged = out.oid!;
     done = out.method as MergeMethod;
   }

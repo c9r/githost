@@ -955,10 +955,16 @@ export class Repo extends DurableObject<Env> {
     commits?: string[],
     by?: Actor,
     session: string | null = null,
+    rewrite?: { rewritten?: [string, string][]; squash?: boolean },
   ): Promise<void> {
     this.ctx.storage.transactionSync(() => {
       this.insertPack(key, objects, bytes, duplicates, agent, known);
-      prov.recordCommits(this.sql, commits ?? [], by ?? { repo: "", name: agent, kind: "agent" }, null, Date.now(), session);
+      const a = by ?? { repo: "", name: agent, kind: "agent" as const };
+      const now = Date.now();
+      // A server rebase: each new commit carries its original's session (origin = the original).
+      if (rewrite?.rewritten?.length) prov.recordRewrites(this.sql, rewrite.rewritten, a, null, now);
+      prov.recordCommits(this.sql, commits ?? [], a, null, now, session);
+      if (rewrite?.squash) for (const c of commits ?? []) prov.markSquash(this.sql, c);
     });
     await this.scheduleRepack();
   }
@@ -1040,6 +1046,9 @@ export class Repo extends DurableObject<Env> {
         head_commit: deleted ? null : { id: u.new },
         pusher: { name: a.name, email: null },
         reason,
+        // Ours: provenance (docs/API.md "Provenance"): who pushed (by id), for whom, the push's
+        // session option, and its commits' trailer sessions (≤20).
+        provenance: prov.pushEventProvenance(a, deleted ? null : this.pushing),
         // Ours: the repository's default branch after this update (search indexes only it).
         default_branch: this.headRef()?.replace(/^refs\/heads\//, "") ?? null,
         // Ours: this fork branch's pull requests into the network, so the router hands the push
@@ -1062,6 +1071,24 @@ export class Repo extends DurableObject<Env> {
    * `actor` may be a bare agent name (attributed as an agent; no event is emitted without a repo).
    */
   async update(
+    actor: string | Actor,
+    updates: Update[],
+    atomic: boolean,
+    pack?: NewPack,
+    pushed?: prov.PushProvenance,
+  ): Promise<{ ref: string; error: string | null }[]> {
+    this.pushing = pushed ?? null;
+    try {
+      return await this.updateNow(actor, updates, atomic, pack, pushed);
+    } finally {
+      this.pushing = null;
+    }
+  }
+
+  /** The push being applied (its option and trailer sessions), for its push events. */
+  private pushing: prov.PushProvenance | null = null;
+
+  private async updateNow(
     actor: string | Actor,
     updates: Update[],
     atomic: boolean,
@@ -1109,13 +1136,16 @@ export class Repo extends DurableObject<Env> {
 
   /** The log for the API, newest first. */
   history(limit: number, before: number | null) {
+    type Row = { seq: number; agent: string; kind: Kind; ref: string; old: string; new: string; at: number; reason: Reason; agent_id: number | null; owner: string | null; owner_id: number | null; session: string | null };
     return this.sql
-      .exec<{ seq: number; agent: string; kind: Kind; ref: string; old: string; new: string; at: number; reason: Reason }>(
-        "SELECT seq, agent, kind, ref, old, new, at, reason FROM ref_log WHERE seq < ? ORDER BY seq DESC LIMIT ?",
+      .exec<Row>(
+        "SELECT seq, agent, kind, ref, old, new, at, reason, agent_id, owner, owner_id, session FROM ref_log WHERE seq < ? ORDER BY seq DESC LIMIT ?",
         before ?? Number.MAX_SAFE_INTEGER,
         limit,
       )
-      .toArray();
+      .toArray()
+      // Ours (provenance): who by id, for whom, and the push's session option.
+      .map(({ owner, owner_id, ...r }) => ({ ...r, on_behalf_of: owner ? { login: owner, id: owner_id } : null }));
   }
 
   summary(): RepoSummaryRow {
@@ -1342,7 +1372,7 @@ export class Repo extends DurableObject<Env> {
     who: Who,
     head: string,
     checked: { tip: string; methods: Methods; owners: Owners | null } | null = null,
-  ): Promise<{ tip: string | null; packs: string[]; gate: Gate; needEngine: { owners: boolean } | null } | null> {
+  ): Promise<{ tip: string | null; packs: string[]; gate: Gate; needEngine: { owners: boolean } | null; sessions: string[] } | null> {
     const t = this.sql.exec<{ target: string; head: string }>("SELECT target, head FROM reviews WHERE id = ?", n).toArray()[0];
     if (!t || t.head !== head) return null;
     const cur = this.cur(t.target);
@@ -1354,7 +1384,8 @@ export class Repo extends DurableObject<Env> {
     const needEngine = !checked && tip && ((g.strict && !g.checked) || ownersPending) ? { owners: ownersPending } : null;
     if (!needEngine && g.blockers.length) this.sql.exec("UPDATE reviews SET auto_merge_due = NULL WHERE id = ?", n);
     const packs = this.sql.exec<{ key: string }>("SELECT key FROM packs ORDER BY seq").toArray().map((p) => p.key);
-    return { tip, packs, gate: g, needEngine };
+    // Provenance: the pull's stored sessions, which a squash appends as trailers (≤20).
+    return { tip, packs, gate: g, needEngine, sessions: prov.pullSessionUrls(this.sql, n) };
   }
 
   /** Did `name` approve the review's current revision (as its latest verdict on it)? */
