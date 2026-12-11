@@ -5,3 +5,10 @@
 @import "./shell.css";
 @import "./components.css";
 @import "./content.css";
+/* The component library: one file per component, after the layers it builds on. */
+@import "./components/sheet.css";
+@import "./components/item-row.css";
+@import "./components/meta-line.css";
+@import "./components/disc.css";
+@import "./components/section-head.css";
+@import "./components/blankslate.css";
