@@ -83,6 +83,8 @@ function shots(s) {
     { id: "ui", title: "Component library (/-/ui)", path: "/-/ui" },
     { id: "settings-profile", title: "Your settings: Profile (editable)", path: "/settings/profile" },
     { id: "settings-agents", title: "Your settings: Agents (one active, one revoked)", path: "/settings/agents" },
+    { id: "org-agents", title: "An org's agents, as its owner (one active, one revoked)", path: "/orgs/routing/agents" },
+    { id: "org-agents-new", title: "An org's agents: the new-agent form", path: "/orgs/routing/agents?new=1" },
     { id: "repo-settings", title: "Repository settings: General", path: "/acceptance/atlas/settings" },
     { id: "repo-settings-access", title: "Repository settings: Access", path: "/acceptance/atlas/settings/access" },
     { id: "repo-settings-branches", title: "Repository settings: Branches", path: "/acceptance/atlas/settings/branches" },

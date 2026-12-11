@@ -97,6 +97,8 @@ export const newRepoPath = (owner?: string) => `/new${owner ? `?${new URLSearchP
 export const yourOrgsPath = () => "/orgs";
 /** Target: `/orgs/<org>/people`. */
 /** An organization's settings (owners): base role, people, teams. GitHub: /organizations/<org>/settings. */
+/** An org's agents (members see them; owners manage them). */
+export const orgAgentsPath = (org: string, q?: Record<string, string>) => `/orgs/${seg(org)}/agents${q ? `?${new URLSearchParams(q)}` : ""}`;
 export const orgSettingsPath = (org: string, q?: Record<string, string>) => `/orgs/${seg(org)}/settings${q ? `?${new URLSearchParams(q)}` : ""}`;
 export const orgPeoplePath = (org: string) => `/orgs/${seg(org)}/people`;
 /** The signed-in person's settings: `/settings[/profile|tokens|agents]`. */
