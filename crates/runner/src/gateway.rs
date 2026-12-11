@@ -173,6 +173,9 @@ fn is_zero(n: &u32) -> bool {
     *n == 0
 }
 
+/// Why a dispatch runs nothing when its commit's workflow files exceed the engine's caps.
+pub const WORKFLOWS_TOO_BIG: &str = "The workflow files exceed what githost reads per commit (at most 100 files in .github/workflows, 512 KiB each, 4 MiB in all), so none of them ran. Remove or shrink some and push again.";
+
 /// A check-run annotation (GitHub's checks API field names).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Annotation {
@@ -301,7 +304,7 @@ pub trait Gateway: Send + Sync {
     /// `kind` is "runs" or "jobs". Returns running, pending or cancelled.
     fn concurrency(&self, repo: &str, kind: &str, id: u64, req: Option<&ConcurrencyReq>) -> Res<String>;
     /// A commit's workflow files, `(path, content)` sorted, read by the gateway's engine: the
-    /// dispatch asks before it fetches anything.
+    /// dispatch asks before it fetches anything. Err when they exceed the engine's caps.
     fn workflows(&self, repo: &str, sha: &str) -> Res<Vec<(String, Vec<u8>)>>;
     /// Base URL of the read-only smart HTTP door for `repo`.
     fn git_base(&self, repo: &str) -> String;
@@ -474,7 +477,7 @@ impl Gateway for Http {
         let url = format!("{}/internal/ci/workflows/{repo}/{sha}", self.base);
         let f: Files = self.retry("reading the workflow files", || self.agent.get(&url).header("x-githost-secret", &self.secret).call()?.body_mut().read_json::<Files>())?;
         if f.truncated {
-            eprintln!("runner: {repo}@{sha}: more workflow files than the gateway reads at once; the rest are skipped");
+            return Err(WORKFLOWS_TOO_BIG.into());
         }
         Ok(f.files.into_iter().map(|f| (f.path, f.content.into_bytes())).collect())
     }

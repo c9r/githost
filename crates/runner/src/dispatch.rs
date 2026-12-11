@@ -90,7 +90,15 @@ fn handle_inner(sh: &Arc<Shared>, d: &Dispatch) -> Res<()> {
         _ => None,
     };
     // The workflow files first, read by the gateway's engine: a push without any fetches nothing.
-    let files: Vec<(String, Vec<u8>)> = sh.gw.workflows(&d.repo, &d.sha)?.into_iter().filter(|(p, _)| d.workflow.as_ref().is_none_or(|w| w == p)).collect();
+    // Past the engine's caps: none run (never a silent subset), and the failure shows as a run.
+    let files = match sh.gw.workflows(&d.repo, &d.sha) {
+        Err(e) if e.to_string() == crate::gateway::WORKFLOWS_TOO_BIG => {
+            invalid_run(sh, d, ".github/workflows", ".github/workflows", crate::gateway::WORKFLOWS_TOO_BIG);
+            return Ok(());
+        }
+        r => r?,
+    };
+    let files: Vec<(String, Vec<u8>)> = files.into_iter().filter(|(p, _)| d.workflow.as_ref().is_none_or(|w| w == p)).collect();
     if files.is_empty() {
         return Ok(());
     }

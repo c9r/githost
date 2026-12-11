@@ -122,8 +122,9 @@ export async function ciInternal(req: Request, env: Env, url: URL): Promise<Resp
     const part = await stub.policy(null);
     if (!part) return bad(404, "repository not found");
     const ref = repoRef(parseRepo(doName)!, part.id);
-    const state = await stub.state();
-    const res = await codeEngine(env, ref.key, "workflows", state.packs, { commit: w[3] });
+    // The pack list, not state(): state() reads every ref (code-lead; as receivePack, #98).
+    const packs = (await stub.packList()).map((p) => p.key);
+    const res = await codeEngine(env, ref.key, "workflows", packs, { commit: w[3] });
     if (!res.ok) return bad(res.status === 404 ? 404 : 502, `engine: ${res.status}`);
     return new Response(res.body, { headers: { "content-type": "application/json" } });
   }
