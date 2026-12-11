@@ -344,6 +344,8 @@ export interface CiWorkflow { id: number; name: string; path: string }
 export interface CiRun {
   id: number;
   name: string;
+  /** What ran, as GitHub titles a run (a commit subject, a pull request's title); today the workflow's name. */
+  display_title?: string;
   path: string;
   workflow_id: number;
   run_number: number;

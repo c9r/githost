@@ -19,7 +19,7 @@ import SubNav from "../../../../components/SubNav.astro";
 import Time from "../../../../components/Time.astro";
 import Who from "../../../../components/Who.astro";
 import Layout from "../../../../layouts/Layout.astro";
-import { actionsPath, ciState, ciWord, commitPath, ms, runPath, span, repoParam } from "../../../../lib/format";
+import { actionsPath, ciState, ciWord, runTitle, commitPath, ms, runPath, span, repoParam } from "../../../../lib/format";
 import { load } from "../../../../lib/page";
 
 const PER_PAGE = 25;
@@ -92,8 +92,9 @@ const title = wf ? wf.name : "All workflows";
             : r.cancel_requested && r.status !== "completed" ? { text: "Canceling", tone: null, icon: "stop" as const }
             : null;
           return (
-            <ListRow kind="run" class="run-row" look={{ ...lookOf(st, "run"), word: ciWord(st) }} state={st} href={runPath(name, r.id)} title={`${r.name} #${r.run_number}`} whyTone={why?.tone} whyIcon={why?.icon}>
+            <ListRow kind="run" class="run-row" look={{ ...lookOf(st, "run"), word: ciWord(st) }} state={st} href={runPath(name, r.id)} title={runTitle(r)} whyTone={why?.tone} whyIcon={why?.icon}>
               <Fragment slot="meta">
+                {runTitle(r) !== `${r.name} #${r.run_number}` && <><span>{r.name} #{r.run_number}</span><span aria-hidden="true">·</span></>}
                 <span>{r.event.replace(/_/g, " ")}</span><span aria-hidden="true">·</span>
                 <Ref name={r.head_branch} href={at({ branch: r.head_branch })} /><span aria-hidden="true">·</span>
                 <Oid oid={r.head_sha} href={commitPath(name, r.head_sha)} /><span aria-hidden="true">·</span>
