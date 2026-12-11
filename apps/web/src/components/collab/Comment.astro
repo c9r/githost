@@ -29,14 +29,16 @@ interface Props {
   /** Shown when there's no body; "" with a null body shows no body at all (a card around a thread). */
   empty?: string;
   variant?: "default" | "success" | "danger";
+  /** Whom the author acts for, when it's an agent and that's known: "builder-7 for ines". */
+  forWhom?: string | null;
 }
-const { id, user, at, verb = "commented", body, reactions, target, canReact = false, isAuthor = false, empty, variant = "default" } = Astro.props;
+const { id, user, at, verb = "commented", body, reactions, target, canReact = false, isAuthor = false, empty, variant = "default", forWhom = null } = Astro.props;
 ---
 <div class:list={["comment-item", `comment-${variant}`]}>
   <span class="comment-avatar"><IdentityMark name={user.login} kind={kindOf(user)} size={32} /></span>
   <article class="comment" id={id} aria-labelledby={`${id}-h`}>
     <header class="comment-head">
-      <p class="comment-who" id={`${id}-h`}><Who name={user.login} kind={kindOf(user)} showKind /> <span class="comment-verb">{verb} <a href={`#${id}`}><Time at={ms(at)} /></a></span></p>
+      <p class="comment-who" id={`${id}-h`}><Who name={user.login} kind={kindOf(user)} showKind forWhom={forWhom} /> <span class="comment-verb">{verb} <a href={`#${id}`}><Time at={ms(at)} /></a></span></p>
       {variant === "success" && <span class="verdict verdict-success"><Icon name="check-circle" size={16} />Approved</span>}
       {variant === "danger" && <span class="verdict verdict-danger"><Icon name="x-circle" size={16} />Changes requested</span>}
       {isAuthor && <Label size="sm">Author</Label>}
