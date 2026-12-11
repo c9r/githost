@@ -748,7 +748,7 @@ async function main() {
 
   // ---- part "limits": the production defaults here; the rest on a host of its own with tiny limits (tests/api/limits.mjs) ----
   if (part("limits"))
-    await check("limits: an ordinary agent on this host runs on the production defaults: core 5000, graphql 5000, and 80 writes a minute", async () => {
+    await check("limits: an ordinary agent on this host runs on the production defaults: core 5000, graphql 5000, 80 writes a minute, and browsing never meets the page-view limit", async () => {
       // Made directly, not by mk(), which lifts every principal past the limits (tests/api/unthrottle.mjs).
       const a = await ok("POST", "/acceptance/agents", { body: { name: `plain-${R}` } });
       const auth = `Bearer ${a.token}`;
@@ -766,6 +766,14 @@ async function main() {
       const over = await call("PATCH", "/api/v3/user", { auth, body: { bio: "81" } });
       eq(over.status, 429, "the 81st write in a minute");
       expect(Number(over.headers.get("retry-after")) >= 1, "Retry-After");
+      // Browsing quickly never meets the page-view limit (2000 an hour): 60 pages in a burst.
+      const s = await ok("POST", "/api/session", { auth: null, body: { name: a.name, token: a.token } });
+      for (let i = 0; i < 30; i++)
+        for (const page of ["/settings/tokens", "/settings/profile"]) {
+          const r = await fetch(BASE + page, { headers: { cookie: `githost_session=${s.session}` } });
+          await r.text();
+          eq(r.status, 200, `${page} #${i + 1}`);
+        }
     });
   if (partName === "limits" && server)
     await check("limits: rate limits end to end (own host, tiny limits): headers, 403/429, reset, free 304s, caps, admin, anonymous, git unthrottled, Octokit throttling", async () => {

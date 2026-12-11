@@ -15,5 +15,9 @@ declare namespace App {
     api: import("./lib/api").Api;
     /** Unread notifications for the header's dot; null when unknown (platform's count isn't there). */
     unread: number | null;
+    /** Set when the gateway refused the page view (429): seconds to wait (pages/429.astro). */
+    retryAfter?: number;
+    /** With retryAfter: the page that was refused, for the 429 page's "Try again". */
+    retryPath?: string;
   }
 }
