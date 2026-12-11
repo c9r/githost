@@ -319,8 +319,10 @@ try {
   const webSecrets = await secretNames(webDir, webCfgName);
   const put = {};
   for (const [k, gen] of Object.entries(GENERATED)) if (!gwSecrets.names.has(k) || rotate.has(k)) put[k] = gen();
-  // A fresh one every run, so nothing long-lived can call the setup routes; they answer only to it.
-  put.SETUP_TOKEN = randomBytes(32).toString("hex");
+  // A fresh one every run, so nothing long-lived can call the setup route; it answers only to it.
+  // Good for 30 minutes (the route checks the prefix), enough for the deploy and the wait for a new
+  // domain's certificate; a run that takes longer is rerun, which makes a new one.
+  put.SETUP_TOKEN = `${Date.now() + 30 * 60_000}.${randomBytes(32).toString("hex")}`;
   let claim = null;
   if (!gwSecrets.names.has("ADMIN_CLAIM") || flags["new-claim"] || rotate.has("ADMIN_CLAIM")) claim = put.ADMIN_CLAIM = randomBytes(24).toString("base64url");
   let acceptanceToken = null;
@@ -432,7 +434,7 @@ async function migrate(origin, token) {
       continue;
     }
     // Not reachable yet (a new custom domain's DNS and certificate take a few minutes), or the new
-    // version isn't serving everywhere yet (404 from the old one, or 401 before the secret is live).
+    // version isn't serving everywhere yet (404 until the new SETUP_TOKEN is live).
     if (Date.now() > deadline)
       fail(`${origin}/-/setup/migrate answered ${r.status} ${await r.text()} for 5 minutes. Check the hostname resolves (docs/SELFHOST.md, "Troubleshooting"), then rerun \`pnpm selfhost\`.`);
     say(`  waiting for ${origin} (${r.status || (await r.text())})…`);
