@@ -67,9 +67,13 @@ export default async function pr({ R, tmp, admin, mkAgent, ghUser, check, checkU
     const r = await gina.gh(["pr", "checks", String(n), "-R", full, "--watch", "--interval", "1"]);
     expect(/\btest\b/.test(r.stdout) && /\bpass\b/.test(r.stdout), `checks:\n${r.stdout}`);
   });
-  await checkUnlessPending("pr:diff", "gh pr diff: the PR's patch", async () => {
+  await checkUnlessPending("pr:diff", "gh pr diff (also --patch, --name-only): the PR's diff", async () => {
     const r = await gina.gh(["pr", "diff", String(n), "-R", full]);
     expect(r.stdout.includes("diff --git a/b.txt b/b.txt") && r.stdout.includes("+added by the feature"), `diff:\n${r.stdout}`);
+    const p = await gina.gh(["pr", "diff", String(n), "-R", full, "--patch"]);
+    expect(/^From [0-9a-f]{40} /m.test(p.stdout) && p.stdout.includes("Subject: [PATCH] change b.txt") && p.stdout.includes("+added by the feature"), `--patch:\n${p.stdout}`);
+    const names = await gina.gh(["pr", "diff", String(n), "-R", full, "--name-only"]);
+    eq(names.stdout.trim(), "b.txt", "--name-only");
   });
   await check("gh pr review --approve: a second writer approves", async () => {
     await will.gh(["pr", "review", String(n), "-R", full, "--approve"]);
