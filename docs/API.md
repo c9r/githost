@@ -409,7 +409,7 @@ number of branches: Repo state, one engine call, one Repo query for open pull re
 Registry lookup when an author email is a noreply address. A repository has at most 100 000
 branches listed.
 
-### `GET /api/repos/:repo/readme?ref=<ref|oid>&path=<dir>`
+### `GET /api/repos/:repo/readme?ref=<ref|oid>&path=<dir|file>`
 The README of `path` (default the root), rendered: `{"ref", "commit", "path", "name", "oid",
 "size", "markup": "markdown"|"text", "html", "truncated"}`. The pick follows GitHub: `README.md`
 (any case, any Markdown extension) first, then `README`, `README.txt` and other `README.*`,
@@ -418,7 +418,10 @@ footnotes, sanitized (no scripts, styles, event handlers or unknown schemes). He
 `#fragment` links carry GitHub's `user-content-` prefix. Relative links point at this host's
 pages at `ref` (`/r/<repo>/blob?…` for files, `/r/<repo>/tree?…` for directories) and relative
 images at `raw`. Source past 512 KiB is cut (`truncated: true`). 404 `README not found` when the
-directory has none.
+directory has none. `path` may also name a Markdown file (`.md`, `.markdown`, `.mdown`, `.mkdn`,
+`.mkd`, any case), which renders the same way, its relative links resolved from its own directory:
+how a file page shows Markdown. Any other file is a 422. (The v3 `readme` stays directory-only, as
+on GitHub.)
 
 ### `GET /api/repos/:repo/archive/<ref>.tar.gz` and `…/archive/<ref>.zip`
 The tree at `ref` as an archive, every path under `<repo>-<ref>/` (a commit id is shortened

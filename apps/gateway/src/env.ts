@@ -14,6 +14,9 @@ export interface Env {
   INDEX: DurableObjectNamespace<Index>;
   /** Per-account notification inboxes (src/events/inbox.ts), filled by `notify-deliver`. */
   INBOX: DurableObjectNamespace<Inbox>;
+  /** Global read copies (program reads.md; src/mirror.ts): the Registry's, and the index's. */
+  DB_ACCOUNTS: D1Database;
+  DB_INDEX: D1Database;
   /** Queues (MODEL.md §5, src/events/queue.ts). Repo DOs produce to EVENTS; the router to the rest. */
   EVENTS?: Queue<QueueBody>;
   INDEX_QUEUE?: Queue<QueueBody>;
