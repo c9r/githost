@@ -28,6 +28,8 @@ export interface Env {
   HOOK_DELIVERIES?: Queue<unknown>;
   /** Webhook retry delays in seconds, comma-separated (default 60,300,1800,7200,21600). */
   HOOK_BACKOFF?: string;
+  /** At most this many dispatches of one repository in flight at once (default 20; 0: no limit). docs/CI.md. */
+  CI_MAX_INFLIGHT_DISPATCHES?: string;
   /** Bearer token for /acceptance/* (administrator). */
   ACCEPTANCE_TOKEN?: string;
   /** Shared secret between the gateway and the engine. */

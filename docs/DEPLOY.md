@@ -26,6 +26,10 @@ Secrets, set with `wrangler secret put … -c wrangler.production.jsonc`:
 
 Placeholders to fill in `wrangler.production.jsonc`: the route (`git.example.com`) and `PUBLIC_ORIGIN`, which must match it.
 
+Optional settings, as `vars` in `wrangler.production.jsonc`:
+
+- `CI_MAX_INFLIGHT_DISPATCHES`: at most this many CI dispatches of one repository in flight at once (default 20; `0` means no limit). The rest wait, queued (`docs/CI.md`, *Limits*).
+
 Never set `DEV_CLOCK` in production (it isn't in `wrangler.production.jsonc`, and must stay out). It is the local demo switch: it turns on `/api/dev/clock`, which moves the clock of every timestamp the host records, and `/api/dev/r2`, which lists R2 object keys (storage keys, artifact and log names). Both are administrator-only, but neither belongs on a real host. Without it both answer 404, and test:api checks that.
 
 `pnpm deploy:dry-run` results (wrangler 4.171.1):
