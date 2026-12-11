@@ -223,6 +223,12 @@ await clock(null);
 // profile with a name and bio for /settings/profile.
 await api("PATCH", "/api/v3/user", { name: "Rhea Okafor", bio: "Runs the routing agents. Reviews what they push." }, human.token);
 await api("POST", "/api/v3/user/agents", { login: "rhea-scout", name: "Scout" }, human.token);
+// Scout reaches one repository and has pushed to it: its row reads "1 repository · last push … ago".
+await api("POST", "/api/repos", { name: "scout-notes", writers: ["rhea-scout"], readers: [] });
+const scout = { name: "rhea-scout", token: (await api("POST", "/api/v3/users/rhea-scout/tokens", { name: "seed", permissions: { contents: "write", metadata: "read" }, repositories: "all", expires_at: null }, human.token)).token };
+const S = join(WORK, "scout-notes"); git(WORK, "init", "-q", "-b", "main", S);
+commit(S, scout, "Start the notes", { "README.md": "# scout-notes\n\nWhat Scout found on its rounds.\n" }, ago(30));
+git(S, "push", "-q", url("scout-notes", scout), "main");
 await api("POST", "/api/v3/user/agents", { login: "rhea-nightly" }, human.token);
 await api("DELETE", "/api/v3/user/agents/rhea-nightly", undefined, human.token);
 // Compute mergeability for every open review so lists show it.
