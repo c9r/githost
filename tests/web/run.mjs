@@ -1323,7 +1323,7 @@ try {
     const add = await b.post(page, { action: "add", login: "ada-bot", permission: "push", patterns: "refs/heads/bot/*" });
     expect(add.status === 303 && add.location.includes("done="), `add: ${add.status} ${add.location ?? /Not yet\.[\s\S]{0,200}/.exec(add.html.replace(/<[^>]+>/g, " "))?.[0]}`);
     const list = await b.get(page);
-    const rowOf = (html) => html.split("<tr").find((r) => r.includes(">ada-bot<"))?.split("</tr>")[0] ?? "";
+    const rowOf = (html) => html.split("<li class=\"ac-row").find((r) => r.includes(">ada-bot<"))?.split("</li>")[0] ?? "";
     const row = rowOf(list.html);
     expect(row.includes("Write") && row.includes("limited to") && row.includes("refs/heads/bot/*"), `ada-bot isn't listed as Write, limited to refs/heads/bot/*: ${row.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").slice(0, 300)}`);
     const edit = await b.get(`${page}?edit=ada-bot`);
