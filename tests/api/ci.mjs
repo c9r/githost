@@ -1,7 +1,7 @@
 // CI's API checks (docs/API.md, "Actions, checks and statuses"), run from run.mjs. The fake
 // runner (fake-runner.mjs) receives dispatches; these checks then play the runner's side of the
 // contract through /internal/ci/* with the gateway's secret (the fake runner made it; serve took it).
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { createServer, request as httpRequest } from "node:http";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
@@ -1298,9 +1298,11 @@ export async function ciChecks(t) {
       expect(run.conclusion === "success" && probes("fds").length === 1, `the probe ran: ${run.conclusion}\n${log.slice(0, 3000)}`);
       expect(!log.includes(runner.secret), "INTERNAL_SECRET appears nowhere a job can reach");
       expect(!probes("envnames")[0].includes("GITHOST_INTERNAL_SECRET"), `the runner holds no INTERNAL_SECRET: ${probes("envnames")}`);
-      // stdio, ls's own directory handle, and the shell's own script (bash holds it at 255).
+      // What the same listing shows from a fresh shell on this machine (stdio, and ls's own
+      // handles, which differ by platform), plus the shell's script (bash may hold it at 255).
+      const base = execFileSync("bash", ["-c", "ls /dev/fd | tr '\\n' ','"], { stdio: ["ignore", "pipe", "ignore"], encoding: "utf8" }).split(",").filter(Boolean);
       const fds = probes("fds")[0].split(",").filter(Boolean);
-      expect(fds.every((f) => ["0", "1", "2", "3", "255"].includes(f)), `no file descriptors past stdio, ls's and the shell's own: ${fds}`);
+      expect(fds.every((f) => base.includes(f) || f === "255"), `no file descriptors past a fresh shell's (${base}): ${fds}`);
       eq(probes("runner"), ["403"], "the runner's door refuses a job without its secret");
       const opened = [...probes("packs"), ...probes("imports"), ...probes("othergit")];
       expect(opened.length >= 3 && opened.every((c) => c === "403" || c === "404"), `nothing the job holds opens /internal: ${opened}`);
