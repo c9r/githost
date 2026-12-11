@@ -93,9 +93,10 @@ const mergedAs = new Set(events.items.filter((e) => e.event === "merged" && e.co
 const timeline: Item[] = [
   ...comments.items.map((c) => ({ k: "c" as const, at: ms(c.created_at), c })),
   // A merge is recorded as `merged` then `closed`; the merge alone tells it.
-  // One merge is one row. The API sends it as GitHub does: merged, closed and referenced, all with the
-  // merge commit, in no promised order; the closed and the reference to the merge commit say it again.
-  ...events.items.filter((e) => !["opened", "submitted", "created"].includes(e.event) && !(mergedAs.has(e.commit_id ?? "") && (e.event === "closed" || e.event === "referenced"))).map((e) => ({ k: "e" as const, at: ms(e.created_at), e })),
+  // One merge is said once, by the Merged card that ends the timeline (who, into, as). The API sends
+  // it as GitHub does: merged, closed and referenced, all with the merge commit, in no promised
+  // order; none of them gets a row of its own.
+  ...events.items.filter((e) => !["opened", "submitted", "created"].includes(e.event) && !(pull.merged && (e.event === "merged" || ((e.event === "closed" || e.event === "referenced") && mergedAs.has(e.commit_id ?? ""))))).map((e) => ({ k: "e" as const, at: ms(e.created_at), e })),
   ...reviews.items.filter((r) => r.state !== "COMMENTED" || r.body || byReview.has(r.id)).map((r) => ({ k: "r" as const, at: ms(r.submitted_at), r })),
   ...loose.map((t) => ({ k: "t" as const, at: ms(t.root.created_at), t })),
 ].sort((a, b) => a.at - b.at);
