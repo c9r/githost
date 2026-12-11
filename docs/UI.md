@@ -286,17 +286,25 @@ greens, reds or ambers, nor the olive and tan that read as them), so a mark neve
 with a soft vertical light; people a round, lighter disc with the letter in its ink (`.mark` in
 components.css). `--mark-agent|human|org` remain for flat uses.
 
-**Type.** Hanken Grotesk for the UI and JetBrains Mono for code, hashes, refs and paths, self-hosted
-as static cuts only (Hanken 400/500/600, JetBrains 400/500, latin woff2, ~84 KB, imported in
-`Layout.astro`); `font-synthesis: none` means a weight we don't ship falls back rather than being
-faked, so `--fw-*` are 400/500/600 and bold elements are 600. Ligatures are off in code. The scale is
-by role: `--text-title` 30 (a PR's or issue's title, tight tracking) · `--text-2xl` 32 (blankslate,
-sign-in) · `--text-xl` 24 h1 · `--text-lg` 20 h2 and panel headlines · `--text-md` 16 section titles ·
+**Type.** Red Hat Text for the UI and JetBrains Mono for code, hashes, refs and paths, self-hosted
+as static cuts only (Red Hat Text 400/500/600, JetBrains 400/500, latin woff2, imported in
+`Layout.astro`). Red Hat Text was chosen over fourteen others set on the PR page (program repo,
+`projects/design/type-trial/NOTES.md`): the lightest and evenest Regular on a whole page, with the
+least bloom in dark. `font-synthesis: none` means a weight we don't ship falls back rather than
+being faked, so `--fw-*` are 400/500/600. Ligatures are off in code. The scale is by role:
+`--text-title` 30 (a PR's or issue's title, tight tracking) · `--text-2xl` 32 (blankslate, sign-in)
+· `--text-xl` 24 h1 · `--text-lg` 20 h2 and panel headlines · `--text-md` 16 section titles ·
 `--text-body` 15 what people and agents wrote, at `--lh-body` 1.6 · `--text-sm` 14 UI, tables,
-controls · `--text-meta` 13 meta and sidebar · `--text-xs` 12 counters and labels. Hierarchy comes
-from size and position; weight 600 is for names and headings, 500 for controls and labels, 400 for
-everything read. A serif title was tried and dropped: most titles here are written by agents, and a
-serif reads as "written by a person, to be read".
+controls · `--text-meta` 13 meta and sidebar · `--text-xs` 12 counters and labels.
+
+**Weight by role matters more than the face.** Semibold (600) is only for page and section heads:
+a title, a panel's headline ("Review required"), "Weigh in", a sheet's head, table column heads.
+Medium (500) is for names (every person and agent: `.who a`, a feed's names, the sidebar's
+people), the current tab and section, row titles (pull requests, issues, runs in lists; the merge
+panel's and Weigh in's rows), "Next" and its sentence, labels and controls. Regular (400) is for
+everything read. Bold everywhere was what made pages heavy; hierarchy comes from size and position.
+A serif title was tried and dropped: most titles here are written by agents, and a serif reads as
+"written by a person, to be read".
 
 **Corners.** A border already draws an edge, so everything bordered is square: cards, panels, Boxes,
 inputs, buttons, code, labels, small state chips, focus rings (`--radius-md`, `--radius-lg`,
