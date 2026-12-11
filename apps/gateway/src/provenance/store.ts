@@ -51,6 +51,8 @@ export const PROVENANCE_SCHEMA = `
 /** Additive columns, null by default: rows from before provenance read as unknown. */
 export function migrateProvenance(sql: SqlStorage): void {
   sql.exec(PROVENANCE_SCHEMA);
+  // A pull's agent list reads its head branch's updates in order (pullProvenance).
+  sql.exec("CREATE INDEX IF NOT EXISTS ref_log_ref ON ref_log(ref, seq)");
   for (const stmt of [
     "ALTER TABLE ref_log ADD COLUMN agent_id INTEGER",
     "ALTER TABLE ref_log ADD COLUMN owner TEXT",
@@ -185,6 +187,16 @@ export function pullSessionUrls(sql: SqlStorage, pull: number): string[] {
   return sql.exec<{ url: string }>("SELECT url FROM pull_sessions WHERE pull = ? ORDER BY at, url LIMIT ?", pull, MAX_PULL_SESSIONS).toArray().map((r) => r.url);
 }
 
+/** Most ref_log rows a pull's agent list reads. */
+export const PULL_AGENTS_SCAN = 200;
+const AGENTS = (inner: string) =>
+  `SELECT agent, max(agent_id) AS agent_id, max(owner) AS owner, max(owner_id) AS owner_id FROM (${inner}) GROUP BY agent ORDER BY min(seq) LIMIT ?`;
+const LIVE = "new != '0000000000000000000000000000000000000000'";
+/** (ref, from seq, limit): through the ref_log(ref, seq) index, ≤ PULL_AGENTS_SCAN rows. */
+export const PULL_AGENTS_FROM = AGENTS(`SELECT agent, agent_id, owner, owner_id, seq FROM ref_log WHERE ref = ? AND seq >= ? AND ${LIVE} ORDER BY seq LIMIT ${PULL_AGENTS_SCAN}`);
+/** (ref, limit): the branch's latest pushes. */
+export const PULL_AGENTS_LATEST = AGENTS(`SELECT agent, agent_id, owner, owner_id, seq FROM ref_log WHERE ref = ? AND ${LIVE} ORDER BY seq DESC LIMIT ${PULL_AGENTS_SCAN}`);
+
 export type PullProvenance = {
   sessions: { url: string; via: Via; pushed_by: { login: string; id: number | null } }[];
   agents: { login: string; id: number | null; on_behalf_of: { login: string; id: number | null } | null }[];
@@ -198,26 +210,18 @@ export function pullProvenance(sql: SqlStorage, pull: { id: number; headRef: str
     .toArray()
     .map((r) => ({ url: r.url, via: r.via, pushed_by: { login: r.agent, id: r.agent_id } }));
   type A = { agent: string; agent_id: number | null; owner: string | null; owner_id: number | null };
-  // The agents that pushed its head branch from the push that made its first head on: that
-  // update's seq (indexed by `new`), or for a pull whose first head no update made (an older
-  // row), pushes from when it opened.
+  // The agents that pushed its head branch from the push that made its first head on (that
+  // update's seq, found by `new`); a pull whose first head no update made (an older row): its
+  // branch's latest pushes. Either way at most PULL_AGENTS_SCAN rows, through ref_log(ref, seq).
   const from = pull.headRef
     ? (sql
         .exec<{ seq: number | null }>(
-          "SELECT min(seq) AS seq FROM ref_log WHERE ref = ? AND new = (SELECT head FROM revisions WHERE review = ? ORDER BY revision LIMIT 1)",
-          pull.headRef, pull.id,
+          "SELECT min(seq) AS seq FROM ref_log WHERE new = (SELECT head FROM revisions WHERE review = ? ORDER BY revision LIMIT 1) AND ref = ?",
+          pull.id, pull.headRef,
         )
         .toArray()[0]?.seq ?? null)
     : null;
-  const rows = pull.headRef
-    ? sql
-        .exec<A>(
-          `SELECT agent, max(agent_id) AS agent_id, max(owner) AS owner, max(owner_id) AS owner_id FROM ref_log
-           WHERE ref = ? AND ${from === null ? "at >= ?" : "seq >= ?"} AND new != '0000000000000000000000000000000000000000' GROUP BY agent ORDER BY min(seq) LIMIT ?`,
-          pull.headRef, from ?? pull.createdAt, MAX_PULL_AGENTS,
-        )
-        .toArray()
-    : [];
+  const rows = pull.headRef ? sql.exec<A>(from === null ? PULL_AGENTS_LATEST : PULL_AGENTS_FROM, pull.headRef, ...(from === null ? [] : [from]), MAX_PULL_AGENTS).toArray() : [];
   const truncated = !!sql.exec<{ t: number }>("SELECT sessions_truncated AS t FROM reviews WHERE id = ?", pull.id).toArray()[0]?.t;
   return {
     sessions,
