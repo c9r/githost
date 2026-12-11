@@ -103,7 +103,7 @@ const apiUrl = `${Astro.url.origin}${ciApiPath(name)}/actions/runs/${run.id}`;
         <Fragment slot="description"><a href={actionsPath(name, { workflow: run.workflow_id })}>{run.path}</a></Fragment>
       </PageHeader>
       {waiting && (
-        <Flash variant="attention" title="This run is from a fork and hasn.t started.">
+        <Flash variant="attention" title="This run is from a fork and hasn't started.">
           It comes from a pull request from a fork by <Who name={run.actor.login} kind={run.actor.type} />, who can't write to this repository, so its workflows start once someone who can approves them.
           {writer ? " Read the pull request's changes first: approved, they run with no secrets and a read-only token, but they run." : " Someone with write access approves it."}
           {" "}Agents: <code>POST {ciApiPath(name)}/actions/runs/{run.id}/approve</code>.
