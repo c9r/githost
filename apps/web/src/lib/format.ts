@@ -120,7 +120,7 @@ export const orgAgentsPath = (org: string, q?: Record<string, string>) => `/orgs
 export const orgSettingsPath = (org: string, q?: Record<string, string>) => `/orgs/${seg(org)}/settings${q ? `?${new URLSearchParams(q)}` : ""}`;
 export const orgPeoplePath = (org: string) => `/orgs/${seg(org)}/people`;
 /** The signed-in person's settings: `/settings[/profile|tokens|agents]`. */
-export const settingsPath = (section?: "profile" | "tokens" | "agents") => `/settings${section ? `/${section}` : ""}`;
+export const settingsPath = (section?: "profile" | "sign-in" | "tokens" | "agents") => `/settings${section ? `/${section}` : ""}`;
 /** The notifications inbox (platform). */
 export const notificationsPath = () => "/notifications";
 /** Search (search stream); `q` is the query. */

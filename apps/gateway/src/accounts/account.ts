@@ -415,6 +415,26 @@ export class Account extends DurableObject<Env> {
     return out && { session: out.token, expiresAt, account: v.account };
   }
 
+  /**
+   * A session for a person who signed in with a linked external identity (signin/flow.ts, which
+   * has verified it). With `admin`, they have just claimed the instance as its first
+   * administrator: the flag is set (and announced, for the index's list) in the same call.
+   */
+  async openSession(o: { admin?: boolean } = {}): Promise<{ session: string; expiresAt: number; account: AccountInfo } | null> {
+    const a = this.info();
+    if (!a || a.type !== "User" || a.revokedAt !== null) return null;
+    if (o.admin && !a.siteAdmin) {
+      this.ctx.storage.transactionSync(() => {
+        this.sql.exec("UPDATE account SET site_admin = 1");
+        emit(this.sql, { type: "account", action: "edited", actor: SYSTEM, payload: { account: { id: a.id, login: a.login, type: a.type }, site_admin: true } });
+      });
+      await this.outbox.flush();
+    }
+    const expiresAt = Date.now() + SESSION_MS;
+    const out = await this.createToken({ kind: "s", full: true, expiresAt });
+    return out && { session: out.token, expiresAt, account: this.info()! };
+  }
+
   endSession(hash: string): void {
     this.sql.exec("DELETE FROM tokens WHERE kind = 's' AND hash = ?", hash);
   }

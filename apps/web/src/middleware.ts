@@ -4,7 +4,8 @@ import { ApiError, api } from "./lib/api";
 import { BOOKMARK_COOKIE, Bookmarks } from "./lib/bookmark";
 
 export const SESSION_COOKIE = "githost_session";
-const PUBLIC = new Set(["/signin"]);
+// The sign-in pages, including a new person choosing a username and the first-admin claim.
+const PUBLIC = new Set(["/signin", "/signin/username", "/signin/refused", "/signin/claim"]);
 
 export const onRequest = defineMiddleware(async (ctx, next) => {
   const session = ctx.cookies.get(SESSION_COOKIE)?.value ?? null;

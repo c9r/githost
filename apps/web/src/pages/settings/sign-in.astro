@@ -1,0 +1,113 @@
+---
+// Your sign-in methods: the identities (GitHub, Google, your organization's OIDC) linked to your
+// account. Link another (the gateway's flow, intent "link"), or unlink one (never the last:
+// the API refuses, so nobody locks themselves out).
+import Blankslate from "../../components/Blankslate.astro";
+import Box from "../../components/Box.astro";
+import Button from "../../components/Button.astro";
+import Confirm from "../../components/Confirm.astro";
+import Flash from "../../components/Flash.astro";
+import PageHeader from "../../components/PageHeader.astro";
+import Time from "../../components/Time.astro";
+import SettingsLayout from "../../layouts/SettingsLayout.astro";
+import { ApiError, type LinkedIdentity, type SignInInfo } from "../../lib/api";
+import { settingsPath } from "../../lib/format";
+import { flash } from "../../lib/page";
+import { errorText } from "../../lib/signin";
+
+const { api, me } = Astro.locals;
+if (me?.kind !== "human") return Astro.rewrite("/404");
+const here = settingsPath("sign-in");
+
+if (Astro.request.method === "POST") {
+  const form = await Astro.request.formData();
+  const provider = String(form.get("provider") ?? "");
+  const subject = String(form.get("subject") ?? "");
+  try {
+    await api.unlinkIdentity(provider, subject);
+    return Astro.redirect(`${here}?${new URLSearchParams({ done: "Unlinked. That sign-in method no longer reaches your account." })}`, 303);
+  } catch (e) {
+    if (!(e instanceof ApiError) || e.status >= 500) throw e;
+    return Astro.redirect(`${here}?${new URLSearchParams({ failed: e.status === 409 ? "That's your only sign-in method. Link another before removing it." : `That didn't work: ${e.message}.` })}`, 303);
+  }
+}
+
+const [identities, info] = await Promise.all([api.identities(), api.signInInfo().catch((): SignInInfo => ({ providers: [], claim: false }))]);
+const q = Astro.url.searchParams;
+const note = flash(Astro.url);
+const linked = q.get("linked");
+const linkedName = info.providers.find((p) => p.id === linked)?.name ?? linked;
+const err = errorText(q.get("error"));
+const confirm = q.get("confirm") === "unlink" ? identities.find((i) => i.provider === q.get("provider") && i.subject === q.get("subject")) : undefined;
+const describe = (i: LinkedIdentity) => i.email ?? `${i.providerName} account ${i.subject}`;
+---
+<SettingsLayout title="Sign-in methods" current="sign-in">
+  <PageHeader title="Sign-in methods">
+    <Fragment slot="description">The accounts you sign in to githost with. Link more than one, so losing one doesn't lock you out.</Fragment>
+  </PageHeader>
+  <div class="stack-lg">
+    {linked && <Flash variant="success" title="Linked." focus>You can now sign in with {linkedName}.</Flash>}
+    {err && <Flash variant="danger" title="Not linked." focus>{err}</Flash>}
+    {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
+
+    {confirm && (
+      <Confirm id="unlink" title={`Unlink ${confirm.providerName}?`} action={here} value="unlink" confirm="Yes, unlink it" cancel={here}>
+        You won't be able to sign in with {describe(confirm)} until you link it again.
+        <Fragment slot="fields">
+          <input type="hidden" name="provider" value={confirm.provider} />
+          <input type="hidden" name="subject" value={confirm.subject} />
+        </Fragment>
+      </Confirm>
+    )}
+
+    <section aria-labelledby="linked-h" class="stack-sm">
+      <h2 id="linked-h">Linked</h2>
+      {identities.length === 0 ? (
+        <Blankslate icon="shield-lock" title="No linked sign-in methods">You sign in with a token. Link a provider below to sign in with it instead.</Blankslate>
+      ) : (
+        <Box flush>
+          <ul class="box-rows">
+            {identities.map((i) => (
+              <li class="box-row">
+                <span class="box-row-main">
+                  <strong>{i.providerName}</strong> <span>{describe(i)}</span>
+                  <span class="box-row-meta signin-meta">
+                    Linked <Time at={i.createdAt} />{" · "}{i.lastUsedAt ? <>last used <Time at={i.lastUsedAt} /></> : "never used"}
+                    {!i.enabled && " · this provider is no longer enabled here"}
+                  </span>
+                </span>
+                {identities.length > 1 && (
+                  <span class="box-row-side">
+                    <Button size="sm" variant="outline-danger" href={`${here}?${new URLSearchParams({ confirm: "unlink", provider: i.provider, subject: i.subject })}`}>Unlink…</Button>
+                  </span>
+                )}
+              </li>
+            ))}
+          </ul>
+        </Box>
+      )}
+      {identities.length === 1 && <p class="muted small">This is your only linked method, so it can't be unlinked. Link another first.</p>}
+    </section>
+
+    {info.providers.length > 0 && (
+      <section aria-labelledby="link-h" class="stack-sm">
+        <h2 id="link-h">Link another</h2>
+        <p class="muted">You'll sign in at the provider, then come back here.</p>
+        <ul class="link-list">
+          {info.providers.map((p) => (
+            <li>
+              <form method="post" action={`/signin/${p.id}`}>
+                <input type="hidden" name="intent" value="link" />
+                <button class="btn" type="submit">Link {p.name}</button>
+              </form>
+            </li>
+          ))}
+        </ul>
+      </section>
+    )}
+  </div>
+</SettingsLayout>
+<style>
+  .signin-meta { display: block; }
+  .link-list { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--space-2); }
+</style>
