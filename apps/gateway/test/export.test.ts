@@ -12,7 +12,7 @@ describe("repository export and restore (DO side)", () => {
   it("round-trips rows, scrubs webhook secrets, and lands under the new repository's identity", async () => {
     const a = repoStub(env, "exp/a");
     const b = repoStub(env, "exp/b");
-    const m = await runInDurableObject(a, (r: Repo, s) => {
+    const m = await runInDurableObject(a, async (r: Repo, s) => {
       const sql = s.storage.sql;
       sql.exec("INSERT OR REPLACE INTO meta (k, v) VALUES ('key', 'r101'), ('full_name', 'exp/a')");
       sql.exec("INSERT INTO labels (name, color, created_at) VALUES ('bug', 'ff0000', 1), ('docs', '00ff00', 2)");
@@ -21,7 +21,7 @@ describe("repository export and restore (DO side)", () => {
       // Searchable text: its indexes aren't exported, the restore rebuilds them from the rows.
       sql.exec("INSERT INTO issues (number, title, body, author, author_kind, created_at, updated_at) VALUES (1, 'Wombat burrow', '', 'ann', 'human', 1, 1)");
       sql.exec("INSERT INTO comments (review, author, author_kind, body, revision, at) VALUES (1, 'bob', 'human', 'echidna spotted', 0, 1)");
-      const man = r.exportStart();
+      const man = await r.exportStart();
       // Writes after the snapshot aren't in it.
       sql.exec("INSERT INTO labels (name, color, created_at) VALUES ('later', '0000ff', 3)");
       return man;
@@ -36,7 +36,7 @@ describe("repository export and restore (DO side)", () => {
 
     const out = await runInDurableObject(b, async (r: Repo, s) => {
       s.storage.sql.exec("INSERT OR REPLACE INTO meta (k, v) VALUES ('key', 'r202'), ('full_name', 'exp/b')");
-      const start = r.restoreStart(m);
+      const start = await r.restoreStart(m);
       if (!("ok" in start)) throw new Error(start.error);
       for (const p of pages) if (p.rows.length) r.restoreRows(start.ok, p.name, p.columns, p.rows);
       const done = await r.restoreCommit(start.ok);
@@ -63,14 +63,34 @@ describe("repository export and restore (DO side)", () => {
     expect(m.tables.some((t) => /_fts(_|$)/.test(t.name))).toBe(false);
   });
 
+  it("pins the snapshot's packs against a repack's clean-up until the export is dropped", async () => {
+    await runInDurableObject(repoStub(env, "exp/pin"), async (r: Repo, s) => {
+      const sql = s.storage.sql;
+      sql.exec("INSERT OR REPLACE INTO meta (k, v) VALUES ('key', 'r303'), ('full_name', 'exp/pin')");
+      sql.exec("INSERT INTO packs (key, objects, bytes, agent, at) VALUES ('r303/old.pack', 3, 100, 'x', 1)");
+      const m = await r.exportStart();
+      // A repack retires the pack long ago (past the grace period): the snapshot still holds it.
+      sql.exec("DELETE FROM packs");
+      sql.exec("INSERT INTO pack_garbage (key, at) VALUES ('r303/old.pack', 1), ('r303/other.pack', 1)");
+      const collect = () => (r as unknown as { collectPacks(): Promise<void> }).collectPacks();
+      await collect();
+      const left = () => sql.exec<{ key: string }>("SELECT key FROM pack_garbage ORDER BY key").toArray().map((x) => x.key);
+      expect(left()).toEqual(["r303/old.pack"]);
+      expect(await s.storage.getAlarm()).not.toBeNull();
+      // Dropping the export lets it go.
+      expect(await r.exportDrop(m.id)).toBe(true);
+      expect(left()).toEqual([]);
+    });
+  });
+
   it("refuses another format, an export from a newer githost, and a repository that isn't empty", async () => {
     const base: ExportManifest = await runInDurableObject(repoStub(env, "exp/c"), (r: Repo) => r.exportStart());
-    await runInDurableObject(repoStub(env, "exp/d"), (r: Repo, s) => {
+    await runInDurableObject(repoStub(env, "exp/d"), async (r: Repo, s) => {
       const err = (x: { ok: string } | { error: string }) => ("error" in x ? x.error : "");
-      expect(err(r.restoreStart({ ...base, format: EXPORT_FORMAT + 1 }))).toMatch(/format/);
-      expect(err(r.restoreStart({ ...base, migrations: [...base.migrations, "core/999"] }))).toMatch(/newer githost.*upgrade this instance first/);
+      expect(err(await r.restoreStart({ ...base, format: EXPORT_FORMAT + 1 }))).toMatch(/format/);
+      expect(err(await r.restoreStart({ ...base, migrations: [...base.migrations, "core/999"] }))).toMatch(/newer githost.*upgrade this instance first/);
       s.storage.sql.exec("INSERT INTO refs (name, oid) VALUES ('refs/heads/main', ?)", "a".repeat(40));
-      expect(err(r.restoreStart(base))).toMatch(/empty repository/);
+      expect(err(await r.restoreStart(base))).toMatch(/empty repository/);
     });
   });
 });
