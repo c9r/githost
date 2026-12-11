@@ -1392,7 +1392,7 @@ try {
     const rv = await b.post(page, { action: "revoke", login: "ada-helper" });
     expect(rv.status === 303 && rv.location.includes("done="), `revoke: ${rv.status} ${rv.location}`);
     const revoked = row((await b.get(page)).html);
-    expect(revoked.includes("revoked") && revoked.includes("until you restore it") && revoked.includes("confirm=restore"), "not shown as revoked, with why and Restore");
+    expect(revoked.includes("revoked") && revoked.includes("until it's restored") && revoked.includes("confirm=restore"), "not shown as revoked, with why and Restore");
     const mint = await b.post("/settings/tokens?for=ada-helper", { action: "create", name: "after-revoke", expires: "30", repositories: "all", "perm-metadata": "read" });
     expect(mint.status !== 200 || !/id="new-token"/.test(mint.html), "a revoked agent got a token");
     v = await audit(`${page}?confirm=restore&login=ada-helper`, (await b.get(`${page}?confirm=restore&login=ada-helper`)).html);
@@ -1407,6 +1407,57 @@ try {
     expect(ph.html.includes('value="Ada Lovelace"') && ph.html.includes("Steers the e2e agents."), "the profile wasn't saved");
     v = await audit(prof, ph.html);
     expect(v.length === 0, v.join("\n    "));
+  });
+
+  await check("an org's agents: its owner creates, revokes and restores one; a member only reads; an outsider gets 404; axe-clean", async () => {
+    const page = "/orgs/guild/agents";
+    // The Agents tab, beside People and Teams, for members.
+    const r = await b.get(page);
+    expect(r.status === 200 && /guild(&#39;|')s agents/.test(r.html), `${page}: ${r.status}`);
+    expect((await b.get("/orgs/guild/people")).html.includes(`href="${page}"`), "no Agents tab on guild's pages");
+    let v = await audit(page, r.html);
+    expect(v.length === 0, v.join("\n    "));
+    const form = await b.get(`${page}?new=1`);
+    expect(form.html.includes('name="login"'), "the owner has no new-agent form");
+    v = await audit(`${page}?new=1`, form.html);
+    expect(v.length === 0, v.join("\n    "));
+    const made = await b.post(page, { action: "create", login: "guild-triage", name: "Triage" });
+    expect(made.status === 303 && made.location.includes("for=guild-triage"), `create: ${made.status} ${made.location}`);
+    const listed = (await api("GET", "/api/v3/orgs/guild/agents", { auth: `Bearer ${ada.token}` })).find((x) => x.login === "guild-triage");
+    expect(listed?.agent_owner?.login === "guild", `guild-triage isn't guild's: ${JSON.stringify(listed?.agent_owner)}`);
+    const row = (html) => html.split("<li").find((l) => l.includes(">guild-triage<")) ?? "";
+    expect(row((await b.get(page)).html).includes("Triage"), "guild-triage isn't listed");
+    const bad = await b.post(page, { action: "create", login: "", name: "" });
+    expect(bad.status === 200 && bad.html.includes("Give the agent a login"), `an empty login: ${bad.status}`);
+    expect((await b.get(`${page}?confirm=revoke&login=guild-triage`)).html.includes("Yes, revoke it"), "no revoke confirmation");
+    const rv = await b.post(page, { action: "revoke", login: "guild-triage" });
+    expect(rv.status === 303 && rv.location.includes("done="), `revoke: ${rv.status} ${rv.location}`);
+    const revoked = row((await b.get(page)).html);
+    expect(revoked.includes(">revoked<") && revoked.includes("until it's restored") && revoked.includes("confirm=restore"), "not shown as revoked, with why and Restore");
+    const rs = await b.post(page, { action: "restore", login: "guild-triage" });
+    expect(rs.status === 303 && rs.location.includes("for=guild-triage"), `restore: ${rs.status} ${rs.location}`);
+    expect(!row((await b.get(page)).html).includes(">revoked<"), "still revoked after a restore");
+    // A member sees the list, read-only, and can't change it.
+    await api("PUT", "/api/orgs/guild/members/critic", { body: { role: "member" } });
+    const mb = browser();
+    await mb.post("/signin", { name: "critic", token: critic.token });
+    const seen = await mb.get(page);
+    expect(seen.status === 200 && seen.html.includes(">guild-triage<"), `a member can't see guild's agents: ${seen.status}`);
+    expect(!seen.html.includes("New agent") && !seen.html.includes("Revoke…") && !seen.html.includes("Restore…") && !seen.html.includes("for=guild-triage"), "a member is offered to manage guild's agents");
+    expect(!(await mb.get(`${page}?new=1`)).html.includes('name="login"'), "a member gets the new-agent form");
+    const tried = await mb.post(page, { action: "revoke", login: "guild-triage" });
+    expect(tried.status === 404, `a member's revoke: ${tried.status} ${tried.location ?? ""}`);
+    const tried2 = await mb.post(page, { action: "create", login: "critic-made", name: "" });
+    expect(tried2.status === 404, `a member's create: ${tried2.status}`);
+    expect(!(await api("GET", "/api/v3/orgs/guild/agents", { auth: `Bearer ${ada.token}` })).some((x) => x.login === "critic-made" || (x.login === "guild-triage" && x.revoked)), "a member changed guild's agents");
+    v = await audit(page, seen.html);
+    expect(v.length === 0, v.join("\n    "));
+    await api("DELETE", "/api/orgs/guild/members/critic");
+    // An outsider: no tab, and a 404.
+    const ob = browser();
+    await ob.post("/signin", { name: "builder", token: builder.token });
+    expect((await ob.get(page)).status === 404, "an outsider opens guild's agents");
+    expect(!(await ob.get("/orgs/guild/people")).html.includes(`href="${page}"`), "an outsider is shown the Agents tab");
   });
 
   await check("feeds say \"created\" for a new ref, never a zero oid", async () => {
