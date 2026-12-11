@@ -180,14 +180,14 @@ const authorDiffers = latest && (!latest.pushedBy || latest.pushedBy.agent !== l
   .facts .ref + .ref { margin-left: 0.3rem; }
   /* An icon and its words as one link: the underline starts at the words, not a space. */
   .icon-text { display: inline-flex; align-items: center; gap: 0.25rem; }
-  .about-clone :global(.clone-label) { color: var(--fg-muted); }
+  :global(.about-clone .clone-label) { color: var(--fg-muted); }
   /* The clone URL reads from its start, as written, across the sheet's whole width (the copy button
      sits up by its label); a longer URL scrolls, and focus selects it whole (CloneUrl). */
-  .about-clone { position: relative; }
-  .about-clone :global(.clone-label) { display: block; line-height: var(--control-sm); margin-bottom: var(--space-1); }
-  .about-clone :global(.input-group) { display: block; }
-  .about-clone :global(.input-group input) { width: 100%; min-width: 0; border-radius: var(--radius-md); padding-inline: var(--space-2); }
-  .about-clone :global(.input-group button) { position: absolute; top: 0; right: 0; border-radius: var(--radius-md); }
+  :global(.clone-url.about-clone) { position: relative; }
+  :global(.about-clone .clone-label) { display: block; line-height: var(--control-sm); margin-bottom: var(--space-1); }
+  :global(.about-clone .input-group) { display: block; }
+  :global(.about-clone .input-group input) { width: 100%; min-width: 0; border-radius: var(--radius-md); padding-inline: var(--space-2); }
+  :global(.about-clone .input-group button) { position: absolute; top: 0; right: 0; border-radius: var(--radius-md); }
   /* Who has access: a long name gives way (ellipsis, the full name in its title), never the role. */
   .grant { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
   .grant > :global(.who) { flex: 0 1 auto; min-width: 0; }
@@ -197,7 +197,7 @@ const authorDiffers = latest && (!latest.pushedBy || latest.pushedBy.agent !== l
   aside .panel > :is(h2, .section-head) { margin-bottom: 0; }
   aside .panel > :is(h2, .section-head) + :is(ul, p, .clone-url) { margin-top: var(--space-4); }
   /* About: the clone field sits as far from "Default" as the facts sit from each other. */
-  .about-clone + .facts { margin-top: var(--space-3); }
+  :global(.about-clone) + .facts { margin-top: var(--space-3); }
   /* The files bar's counts and downloads are meta links: ink, regular, a hairline underline; clay
      stays for prose and hover. */
   .filesbar a { color: var(--fg-default); font-weight: var(--fw-normal); text-decoration-line: underline; text-decoration-color: var(--border-default); }
