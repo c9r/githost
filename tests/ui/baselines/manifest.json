@@ -1,0 +1,22 @@
+{
+  "browser": "158.0.8127.108",
+  "seedNow": "2026-12-01T12:00:00.000Z",
+  "widths": [
+    1440,
+    390
+  ],
+  "themes": [
+    "light",
+    "dark"
+  ],
+  "pages": [
+    "ui",
+    "needs-you",
+    "pull",
+    "pull-files",
+    "code",
+    "actions",
+    "notifications",
+    "settings"
+  ]
+}
