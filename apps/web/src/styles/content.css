@@ -167,7 +167,7 @@ table.code tr.hunk td {
 }
 /* Token classes from the engine's highlighter (crates/engine/src/highlight.rs), on file, blame
    and diff tables with class "hl". */
-.hl .t-c { color: var(--syntax-comment); font-style: italic; }
+.hl .t-c { color: var(--syntax-comment); }
 .hl .t-k { color: var(--syntax-keyword); }
 .hl .t-s { color: var(--syntax-string); }
 .hl .t-n, .hl .t-a, .hl .t-h { color: var(--syntax-constant); }
@@ -175,7 +175,7 @@ table.code tr.hunk td {
 .hl .t-t { color: var(--syntax-type); }
 .hl .t-g, .hl .t-i { color: var(--syntax-tag); }
 .hl .t-d { color: var(--syntax-deleted); }
-.hl .t-h { font-weight: 600; }
+.hl .t-h { font-weight: 500; }
 /* Keep a line comment in view while the code scrolls sideways under it. */
 table.code tr.note td > div {
   position: sticky;
