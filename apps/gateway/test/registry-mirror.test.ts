@@ -62,8 +62,33 @@ describe("Registry → DB_ACCOUNTS", () => {
   it("remirror rebuilds a wiped D1 from the DO", async () => {
     for (const t of REGISTRY_MIRROR) await e.DB_ACCOUNTS.prepare(`DELETE FROM ${t.name}`).run();
     expect(await d1Rows("accounts", "id")).toEqual([]);
-    expect(await reg().remirror()).toBeGreaterThan(0);
+    expect((await reg().remirror()).queued).toBeGreaterThan(0);
     while (await runDurableObjectAlarm(reg()));
+    for (const t of REGISTRY_MIRROR) expect(await d1Rows(t.name, ORDER[t.name])).toEqual(await doRows(t.name, t.cols, ORDER[t.name]));
+  });
+
+  it("remirror({ prune }) deletes from D1 what the DO doesn't have (a DO recovered to an earlier moment)", async () => {
+    // As after a point-in-time recovery: the DO lost a grant and an account, with no outbox entry
+    // (the change never happened, as far as it knows), and D1 holds rows made after that moment:
+    // more than one prune page of them.
+    await runInDurableObject(reg(), (_i, state) => {
+      state.storage.sql.exec("DELETE FROM grants WHERE repo = 'mir-fail'");
+      state.storage.sql.exec("DELETE FROM accounts WHERE login_lc = 'mir-lag'");
+      state.storage.sql.exec("DELETE FROM mirror_outbox");
+    });
+    const later = Array.from({ length: 1200 }, (_, i) => [`later-${i}`, "mir-a", "reader"]);
+    await e.DB_ACCOUNTS.prepare("INSERT INTO grants (repo, agent, role) SELECT value->>0, value->>1, value->>2 FROM json_each(?)").bind(JSON.stringify(later)).run();
+    expect(await e.DB_ACCOUNTS.prepare("SELECT count(*) AS n FROM grants WHERE repo = 'mir-fail' OR repo LIKE 'later-%'").first("n")).toBe(1201);
+
+    const { queued } = await reg().remirror({ prune: true });
+    expect(queued).toBeGreaterThan(0);
+    expect(await reg().mirrorStatus()).toMatchObject({ pruning: true, done_at: null });
+    while (await runDurableObjectAlarm(reg()));
+    const st = await reg().mirrorStatus();
+    expect(st).toMatchObject({ pending: 0, pruning: false });
+    expect(st.done_at).toBeGreaterThan(0);
+    expect(await e.DB_ACCOUNTS.prepare("SELECT count(*) AS n FROM grants WHERE repo = 'mir-fail' OR repo LIKE 'later-%'").first("n")).toBe(0);
+    expect(await e.DB_ACCOUNTS.prepare("SELECT count(*) AS n FROM accounts WHERE login_lc = 'mir-lag'").first("n")).toBe(0);
     for (const t of REGISTRY_MIRROR) expect(await d1Rows(t.name, ORDER[t.name])).toEqual(await doRows(t.name, t.cols, ORDER[t.name]));
   });
 

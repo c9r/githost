@@ -2,7 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import { applyAspectMigrations, baseline, type Migration } from "./migrate";
 import type { Env } from "./env";
 import { migrateD1 } from "./d1migrate";
-import { Mirror, mirrorMigrations, type MirrorTable } from "./mirror";
+import { Mirror, mirrorMigrations, type MirrorStatus, type MirrorTable } from "./mirror";
 
 /** What the Registry mirrors to DB_ACCOUNTS (migrations/accounts): every row of these tables. */
 export const REGISTRY_MIRROR: readonly MirrorTable[] = [
@@ -112,14 +112,26 @@ export class Registry extends DurableObject<Env> {
     await this.mirror.alarm();
   }
 
-  /** Every row (or one account's, by login) back to DB_ACCOUNTS, by the alarm: D1 rebuilds from here. */
-  async remirror(login?: string): Promise<number> {
-    if (login === undefined) return this.mirror.remirror();
-    const lc = login.toLowerCase();
-    return (
-      (await this.mirror.remirror({ table: "accounts", where: "login_lc = ?", args: [lc] })) +
-      (await this.mirror.remirror({ table: "grants", where: "lower(agent) = ?", args: [lc] }))
-    );
+  /**
+   * Every row (or one account's, by login) back to DB_ACCOUNTS, by the alarm: D1 rebuilds from
+   * here. `prune`: also delete what D1 has and this DO doesn't (after a recovery to an earlier
+   * moment); returns at once, and mirrorStatus() says when it's done.
+   */
+  async remirror(arg?: string | { login?: string; prune?: boolean }): Promise<{ queued: number }> {
+    const o = typeof arg === "string" ? { login: arg } : (arg ?? {});
+    if (o.prune) return this.mirror.prune();
+    if (o.login === undefined) return { queued: await this.mirror.remirror() };
+    const lc = o.login.toLowerCase();
+    return {
+      queued:
+        (await this.mirror.remirror({ table: "accounts", where: "login_lc = ?", args: [lc] })) +
+        (await this.mirror.remirror({ table: "grants", where: "lower(agent) = ?", args: [lc] })),
+    };
+  }
+
+  /** The mirror's progress: keys waiting for D1, and whether a prune is under way or when it finished. */
+  mirrorStatus(): MirrorStatus {
+    return this.mirror.status();
   }
 
   /** The value, once this call's changes are in DB_ACCOUNTS (or queued for the alarm). */
