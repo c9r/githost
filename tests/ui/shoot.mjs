@@ -65,75 +65,85 @@ export async function normalize(page, { now, mask = [] }) {
 
 export const settle = (page) => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
 
-/** Every screenshot the gate takes goes through capture(), which counts them (run.mjs prints the count). */
-export const captures = { n: 0 };
-export async function capture(page, opts = {}) {
+/**
+ * Every image the gate takes goes through capture(), counted. It is one frame of a DevTools
+ * screencast (Page.startScreencast), not Page.captureScreenshot: a screenshot makes Chromium take a
+ * "Capturing" display-sleep wake lock (WebContentsImpl::IncrementCapturerCount, stay_awake), which
+ * keeps the owner's display awake; a screencast frame comes from a frame-sink video capturer and
+ * takes none (measured with pmset: 0 assertions, and frames byte-identical to screenshots). The
+ * frame is the window's surface, so its size is checked against the viewport; on a mismatch the
+ * window is resized once, and failing that it falls back to a screenshot, counted apart.
+ */
+export const captures = { n: 0, screenshots: 0 };
+export async function capture(page) {
   captures.n++;
-  return page.screenshot({ animations: "disabled", caret: "hide", ...opts });
-}
-
-// Above this a page is shot in strips: a viewport stretched to a very tall page has come out tiled
-// in this CDP Chrome (design-signal's studies; why ui-shots stitches). Below it, one capture.
-export const SAFE_HEIGHT = 4000;
-
-/**
- * Whether single tall captures can be trusted in this browser. Checked once per run, on the first
- * page that needs a tall viewport (one extra capture), and on every page for free (see fullShot).
- * Once false, every page is shot in strips for the rest of the run.
- */
-export const tall = { ok: true, checked: false, why: "" };
-
-const rowsEqual = (png, y0, y1, n) => {
-  const w = png.width * 4;
-  return png.data.subarray(y0 * w, (y0 + n) * w).equals(png.data.subarray(y1 * w, (y1 + n) * w));
-};
-
-/**
- * A full-page PNG. Up to SAFE_HEIGHT: one capture, the viewport made as tall as the page and put
- * back after (anything sized in vh grows with it, the same way every run). Checked: the second
- * window-height of the capture must not repeat the first exactly (the tiling seen before), and, once
- * a run, its top must equal a plain viewport capture. Taller pages, or after a failed check: strips,
- * a viewport at a time, stitched (sticky made static, fixed hidden after the first strip).
- */
-export async function fullShot(page) {
-  const before = page.viewportSize();
-  const vh = before.height;
-  const h = await page.evaluate(() => Math.ceil(document.documentElement.scrollHeight));
-  if (h <= vh) return capture(page);
-  if (h > SAFE_HEIGHT || !tall.ok) return stripShot(page);
-  let top = null;
-  if (!tall.checked) top = PNG.sync.read(await capture(page)); // the once-a-run reference
-  let png;
+  const vp = page.viewportSize();
+  let why = "no frame";
+  const cdp = await page.context().newCDPSession(page);
   try {
-    await page.setViewportSize({ width: before.width, height: h });
-    await settle(page);
-    png = await capture(page);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const img = await screencastFrame(page, cdp);
+      if (!img) break;
+      // A window can't be narrower than 500px: a 390px viewport comes in a wider frame, the page at
+      // its left. Crop to the viewport.
+      if (img.width >= vp.width && img.height === vp.height) {
+        if (img.width === vp.width) return PNG.sync.write(img);
+        const out = new PNG({ width: vp.width, height: vp.height });
+        PNG.bitblt(img, out, 0, 0, vp.width, vp.height, 0, 0);
+        return PNG.sync.write(out);
+      }
+      why = `frame ${img.width}x${img.height}, viewport ${vp.width}x${vp.height}`;
+      // The window's surface isn't the viewport: make the window the viewport plus its chrome, once.
+      const { windowId, bounds } = await cdp.send("Browser.getWindowForTarget");
+      await cdp.send("Browser.setWindowBounds", { windowId, bounds: { windowState: "normal", width: bounds.width + Math.max(0, vp.width - img.width), height: bounds.height + vp.height - img.height } });
+      await settle(page);
+    }
+  } catch (e) {
+    why = e.message.split("\n")[0];
   } finally {
-    await page.setViewportSize(before);
-    await settle(page);
+    await cdp.detach().catch(() => {});
   }
-  const img = PNG.sync.read(png);
-  const band = Math.min(vh, img.height - vh);
-  if (band > 50 && rowsEqual(img, 0, vh, band)) { tall.ok = false; tall.why = "the second window-height repeated the first (tiled)"; }
-  if (top && tall.ok) {
-    tall.checked = true;
-    // The top window-height, less its bottom 100px (content sized in vh may differ there). Not byte
-    // for byte: a stretched viewport rasterizes flat colors a unit off in some tiles (measured);
-    // tiling or misplaced content differs by far more than pixelmatch's 0.1.
-    const n = Math.max(0, vh - 100);
-    const crop = (p) => { const o = new PNG({ width: p.width, height: n }); PNG.bitblt(p, o, 0, 0, p.width, n, 0, 0); return o; };
-    const a = crop(top), c = crop(img);
-    const same = top.width === img.width && pixelmatch(a.data, c.data, null, a.width, n, { threshold: 0.1, includeAA: false }) === 0;
-    if (!same) { tall.ok = false; tall.why = "the tall capture's top differed from a plain viewport capture"; }
-  }
-  if (!tall.ok) {
-    console.log(`WARN ui: single tall captures disabled for this run: ${tall.why}; shooting in strips`);
-    return stripShot(page);
-  }
-  return png;
+  captures.screenshots++;
+  console.log(`WARN ui: screencast gave no usable frame (${why}); a screenshot instead`);
+  return page.screenshot({ animations: "disabled", caret: "hide" });
 }
 
-/** The strip stitcher (one capture per window-height), for pages above SAFE_HEIGHT and as the fallback. */
+/**
+ * One current screencast frame, decoded, or null. A frame carries the scroll offset it was
+ * composited at, so one from before the last scroll is skipped: the first frame whose offset is the
+ * page's is kept, waiting up to 5 s for it (a scroll paints a new one).
+ */
+async function screencastFrame(page, cdp) {
+  const y = Math.round(await page.evaluate(() => window.scrollY));
+  let on;
+  try {
+    return await new Promise((ok) => {
+      const timer = setTimeout(() => ok(null), 15_000);
+      on = async (f) => {
+        await cdp.send("Page.screencastFrameAck", { sessionId: f.sessionId }).catch(() => {});
+        if (Math.round(f.metadata.scrollOffsetY) !== y) return;
+        clearTimeout(timer);
+        ok(PNG.sync.read(Buffer.from(f.data, "base64")));
+      };
+      cdp.on("Page.screencastFrame", on);
+      cdp.send("Page.startScreencast", { format: "png", everyNthFrame: 1 }).catch(() => ok(null));
+    });
+  } finally {
+    cdp.off("Page.screencastFrame", on);
+    await cdp.send("Page.stopScreencast").catch(() => {});
+  }
+}
+
+/** A full-page PNG: one capture when the page fits the viewport, else strips stitched. */
+export async function fullShot(page) {
+  const vh = page.viewportSize().height;
+  const h = await page.evaluate(() => Math.ceil(document.documentElement.scrollHeight));
+  // Strips: every capture is a viewport-sized screencast frame, which holds no display-sleep
+  // assertion, so their number costs the display nothing, and strips repeat exactly run to run.
+  return h <= vh ? capture(page) : stripShot(page);
+}
+
+/** The strip stitcher: one capture per window-height (sticky made static, fixed hidden after the first strip). */
 async function stripShot(page) {
   const { h, vh, w } = await page.evaluate(() => ({ h: Math.ceil(document.documentElement.scrollHeight), vh: window.innerHeight, w: window.innerWidth }));
   await page.evaluate(() => { for (const el of document.querySelectorAll("body *")) if (getComputedStyle(el).position === "sticky") el.style.position = "static"; });
