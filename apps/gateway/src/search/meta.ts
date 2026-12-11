@@ -2,6 +2,8 @@
 // (projects/search/notebooks/metadata.md). Issues and reviews add a pair the same way.
 import type { MetaQuery, Range } from "./metaquery";
 
+// Frozen: version 1 of the Search DO's migrations (search/do.ts).
+// Change these tables with a new migration there, never here (src/migrate.ts, docs/UPGRADING.md).
 export const META_SCHEMA = `
   CREATE TABLE IF NOT EXISTS repos (
     repo TEXT PRIMARY KEY, owner TEXT NOT NULL, name TEXT NOT NULL, description TEXT,
