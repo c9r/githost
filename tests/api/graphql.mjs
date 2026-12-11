@@ -123,6 +123,17 @@ export async function graphqlChecks(t) {
     heads[b] = await git(w, "rev-parse", "HEAD");
   }
 
+  await check("graphql: the pull's view on a repository CI has never seen names it as CI's routes do", async () => {
+    const F = `${G}-fresh`;
+    await ok("POST", "/api/repos", { body: { name: F, writers: [alice.name], readers: [rita.name] } });
+    for (const b of ["main", "late"]) await git(w, "push", "-q", remote(F, alice), b);
+    const f3 = (p) => `/api/v3/repos/acceptance/${F}${p}`;
+    const late = await ok("POST", f3("/pulls"), { auth: bearer(alice), body: { title: "late", head: "late", base: "main" } });
+    const view = await ok("GET", f3(`/pulls/${late.number}/view`), { auth: bearer(rita) });
+    const status = await ok("GET", f3(`/commits/${heads.late}/status`), { auth: bearer(rita) });
+    eq([view.status.url, view.status.repository.full_name, view.status.commit_url], [status.url, status.repository.full_name, status.commit_url], "status names the repository");
+  });
+
   await check("graphql: viewer, repository, and refusals (outsider NOT_FOUND as GitHub words it; 401s)", async () => {
     eq(data(await gql(alice, `query UserCurrent{viewer{login}}`), "viewer").viewer.login, alice.name, "viewer");
     const v = data(await gql(alice, Q.repoView, V), "repo view").repository;
@@ -217,9 +228,11 @@ export async function graphqlChecks(t) {
     eq([view.pull.body.head.sha, view.pull.body.mergeable, view.pull.body.comments, view.required_checks], [lone.head.sha, lone.mergeable, lone.comments, ["build"]], "view pull, required contexts");
     // Past 100 comments: comments(last: 1) from the view's tail, first: 100 from its head, no more calls.
     for (let i = 20; i < 105; i++) await ok("POST", v3(`/issues/${feat}/comments`), { auth: bearer(bob), body: { body: `p${i}` } });
-    const ends = await gql(rita, `query PullRequestCommentEnds($owner: String!, $repo: String!, $pr_number: Int!) { repository(owner: $owner, name: $repo) { pullRequest(number: $pr_number) { last: comments(last: 1) { totalCount nodes { body } } first: comments(first: 100) { nodes { body } pageInfo { hasNextPage } } } } }`, { ...V, pr_number: feat });
+    const ends = await gql(rita, `query PullRequestCommentEnds($owner: String!, $repo: String!, $pr_number: Int!) { repository(owner: $owner, name: $repo) { pullRequest(number: $pr_number) { last: comments(last: 1) { totalCount nodes { body } } last50: comments(last: 50) { nodes { body } pageInfo { hasPreviousPage } } first: comments(first: 100) { nodes { body } pageInfo { hasNextPage } } } } }`, { ...V, pr_number: feat });
     const ce = data(ends, "comment ends").repository.pullRequest;
     eq([ce.last.totalCount, ce.last.nodes.map((c) => c.body), ce.first.nodes.length, ce.first.nodes[99].body, ce.first.pageInfo.hasNextPage], [105, ["p104"], 100, "p99", true], "comments past 100");
+    eq([ce.last50.nodes.length, ce.last50.nodes[0].body, ce.last50.nodes[49].body, ce.last50.pageInfo.hasPreviousPage], [50, "p55", "p104", true], "comments(last: 50) past 100");
+    eq(Number(ends.headers.get("x-githost-subrequests")) <= Number(ends.headers.get("x-githost-graphql-plan")), true, "comment ends within the plan");
     data(await gql(alice, Q.prProjects, { ...V, number: feat }), "pr project items");
     const ref = data(await gql(alice, Q.prRef("number,headRefName,id"), { ...V, pr_number: feat }), "pr checks ref").repository.pullRequest;
     expect(data(await gql(alice, Q.fields), "fields").PullRequest.fields.some((f) => f.name === "isInMergeQueue"), "introspection lists isInMergeQueue");
