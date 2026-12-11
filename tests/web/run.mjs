@@ -297,7 +297,7 @@ try {
   await check("notifications: a mention lands in the inbox grouped by repository, axe-clean; done removes it", async () => {
     // ada reads atlas as a site admin (no grant): the index counts that for notifications.
     const empty = await b.get("/notifications?view=participating&repo=acceptance%2Fatlas");
-    expect(empty.status === 200 && empty.html.includes("Nothing you"), `blankslate: ${empty.status}`);
+    expect(empty.status === 200 && empty.html.includes("No threads you take part in"), `blankslate: ${empty.status}`);
     await api("POST", `/api/repos/atlas/reviews/${r1.id}/comments`, { auth: `Bearer ${builder.token}`, body: { body: "@ada the parser notes are in; take a look?" } });
     const r = await until(() => b.get("/notifications"), (x) => x.status === 200 && x.html.includes("Describe the parser"), "inbox");
     for (const t of ["atlas", "mentioned", "builder", 'value="done"', 'value="read"', "Mark all read"]) expect(r.html.includes(t), `missing "${t}"`);
@@ -309,7 +309,7 @@ try {
     expect(p.status === 303 && p.location.startsWith("/notifications?done="), `done: ${p.status} ${p.location}`);
     const after = await b.get(p.location);
     expect(after.status === 200 && after.html.includes("Done.") && !after.html.includes('name="id"'), "thread still listed after done");
-    expect(after.html.includes("all caught up"), "no blankslate at inbox zero");
+    expect(after.html.includes("No unread notifications"), "no blankslate at inbox zero");
     const v2 = await audit("/notifications", after.html);
     expect(v2.length === 0, v2.join("\n    "));
   });
@@ -354,7 +354,7 @@ try {
   const ciPages = () => [
     ["/acceptance/atlas/actions", ["CI #1", "CI #2", "failure", "in progress", "ci.yml"]],
     ["/acceptance/atlas/actions?status=failure", ["CI #1"]],
-    [`/acceptance/atlas/actions/runs/${ci.done.runId}`, ["CI #1", "Re-run failed jobs", "needs build", "Download all logs", `/actions/runs/${ci.done.runId}"`, `gh run view ${ci.done.runId} -R `]],
+    [`/acceptance/atlas/actions/runs/${ci.done.runId}`, ["CI #1", "Re-run failed jobs", "after build", "Download all logs", `/actions/runs/${ci.done.runId}"`, `gh run view ${ci.done.runId} -R `]],
     [`/acceptance/atlas/actions/runs/${ci.live.runId}`, ["CI #2", "Cancel run"]],
     [`/acceptance/atlas/actions/jobs/${ci.done.jobIds.test}`, ["Run the tests", '<span class="a-red a-b">FAIL</span> parser_test: quoted comma', "Process completed with exit code 2.", "View the raw log"]],
     [`/acceptance/atlas/actions/jobs/${ci.live.jobIds.build}`, ["compiling 3 of 12", "Still running.", "astro-island"]],
@@ -427,7 +427,7 @@ try {
     for (const path of [prPath, runPage]) {
       const r = await b.get(path);
       expect(r.status === 200 && r.html.includes("Approve and run"), `${path}: no Approve for a writer (${r.status})`);
-      if (path === runPage) expect(r.html.includes("This run waits for approval."), "no explanation on the run page");
+      if (path === runPage) expect(r.html.includes("This run is from a fork and hasn't started."), "no explanation on the run page");
       else expect(r.html.includes("Approval required"), "no approval check on the PR");
       const v = await audit(path, r.html);
       expect(v.length === 0, v.join("\n    "));
@@ -458,7 +458,7 @@ try {
     expect(run?.waiting_for_runner?.tries === 1, `no waiting run: ${JSON.stringify(runs.workflow_runs.map((r) => [r.path, r.waiting_for_runner]))}`);
     const path = `/acceptance/atlas/actions/runs/${run.id}`;
     const r = await b.get(path);
-    expect(r.status === 200 && r.html.includes("Waiting for a runner.") && r.html.includes("answered 503"), "no waiting note");
+    expect(r.status === 200 && r.html.includes("No runner has picked this up yet.") && r.html.includes("answered 503"), "no waiting note");
     const v = await audit(path, r.html);
     expect(v.length === 0, v.join("\n    "));
   });
@@ -842,7 +842,7 @@ try {
     home = await homeWhen((h) => !awaiting(h) && section(h.html, "author-h").includes("Add dialect notes"));
     expect(!section(home.html, "await-h").includes("Add dialect notes"), "still listed as awaiting a verdict after ada asked a question");
     const waiting = section(home.html, "author-h");
-    expect(waiting.includes("Add dialect notes") && waiting.includes("a reviewer asked"), "not listed as waiting on the author, with why");
+    expect(waiting.includes("Add dialect notes") && waiting.includes("new review comments"), "not listed as waiting on the author, with why");
     const v = await audit("/", home.html);
     expect(v.length === 0, v.join("\n    "));
     // The author answers with a new revision: the review is the reviewers' move again.
@@ -1036,10 +1036,10 @@ try {
     expect(box.includes('data-blocker="required_status_checks"') && box.includes("Required check failing") && box.includes('href="https://ci.example/gate/1"'), "the failing required check isn't listed with a link to its run");
     expect(box.split("needs 1 more approving review").length === 2, "the missing approval isn't listed exactly once (the reason line repeats it?)");
     const head = r.html.split('class="pull-header')[1]?.split("</header>")[0] ?? "";
-    expect(head.includes("Waiting on builder, the author") && !head.includes("Waiting on a review"), "the headline doesn't wait on the author");
-    const list = await until(() => b.get(path.replace(/\/pull\/\d+$/, "/pulls")), (x) => x.html.includes("required check"), "pulls list");
+    expect(head.includes("Required checks are failing") && !head.includes("Ready for review"), "the headline doesn't say the required checks are failing");
+    const list = await until(() => b.get(path.replace(/\/pull\/\d+$/, "/pulls")), (x) => x.html.includes("Required check"), "pulls list");
     const row = list.html.split("Say what it is")[1]?.split("</li>")[0] ?? "";
-    expect(row.includes("Waiting on builder") && /required check <a href="\/acceptance\/gated\/runs\/\d+"[^>]*>gate<\/a> failing/.test(row), "the pulls list doesn't say the required check gate is failing, linked");
+    expect(/Required check <a href="\/acceptance\/gated\/runs\/\d+"[^>]*>gate<\/a> failing/.test(row), "the pulls list doesn't say the required check gate is failing, linked");
     const lv = await audit(path.replace(/\/pull\/\d+$/, "/pulls"), list.html);
     expect(lv.length === 0, lv.join("\n    "));
     const v = await audit(path, r.html);

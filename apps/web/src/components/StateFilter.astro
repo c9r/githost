@@ -12,10 +12,10 @@ interface Props {
 }
 const { base, current } = Astro.props;
 const states = [
-  { v: "open,approved", label: "Needs action" },
+  { v: "open,approved", label: "Open and approved" },
   { v: "open", label: "Open" },
   { v: "approved", label: "Approved" },
-  { v: "rejected", label: "Rejected" },
+  { v: "rejected", label: "Changes requested" },
   { v: "merged", label: "Merged" },
   { v: "all", label: "All" },
 ];
