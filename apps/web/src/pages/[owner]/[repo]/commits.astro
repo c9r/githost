@@ -1,5 +1,6 @@
 ---
 import Pagination from "../../../components/Pagination.astro";
+import Flash from "../../../components/Flash.astro";
 import PageHeader from "../../../components/PageHeader.astro";
 import CommitTable from "../../../components/CommitTable.astro";
 import Layout from "../../../layouts/Layout.astro";
@@ -24,7 +25,7 @@ const data = await load(Astro, () => Promise.all([
   ).catch((e) => {
     if (!ref && e instanceof ApiError && e.status === 404) return { commits: [], next: null };
     // Past the engine's walk caps (paging very deep): GitHub's "Timeout" and what to do, shown.
-    if (e instanceof ApiError && e.status === 422) return { commits: [], next: null, timedOut: e.message };
+    if (e instanceof ApiError && e.status === 422) return { commits: [], next: null, timedOut: true };
     throw e;
   }),
 ]));
@@ -42,7 +43,7 @@ const next = path
   ? page.next ? commitsPath(name, { ref, path, cursor: page.next }) : null
   : commits.length === PAGE ? commitsPath(name, { ref, after: commits.at(-1)!.oid }) : null;
 const paged = !!(after || cursor);
-const timedOut = "timedOut" in page ? (page.timedOut as string) : null;
+const timedOut = "timedOut" in page;
 ---
 <Layout title={`${path ? `History of ${path}` : "Commits"} · ${name}`} repo={{ name, tab: "code", code: "commits" }}>
   <PageHeader title={path ? `History of ${path}` : "Commits"}><Fragment slot="description">on {shown}{path && <> · <a href={commitsPath(name, { ref })}>all commits</a> · <a href={treePath(name, ref ?? "", path)}>browse</a></>}</Fragment></PageHeader>
@@ -57,7 +58,11 @@ const timedOut = "timedOut" in page ? (page.timedOut as string) : null;
         <button class="btn" type="submit">Show history</button>
       </form>
     )}
-    {timedOut ? <p class="panel-pad" role="alert">{timedOut}</p> : commits.length === 0 ? <p class="empty">{branches.length === 0 ? "No commits yet: nothing has been pushed to this repository." : path && next ? "No changes to this path in this stretch of history; look further back." : `No commits${path ? ` change ${path}` : ""}${paged ? " after this point" : ""}.`}</p> : <CommitTable repo={name} commits={commits} checks={checks} caption={path ? `Commits that changed ${path} on ${shown}, newest first` : `History of ${shown}, newest first`} />}
+    {timedOut ? (
+      <Flash variant="attention" live title="This is too far back to page to.">
+        Paging this deep walks too much history at once. <a href={commitsPath(name, { ref })}>Start again from the newest commits</a>, or open an older commit and follow its history from there.
+      </Flash>
+    ) : commits.length === 0 ? <p class="empty">{branches.length === 0 ? "No commits yet: nothing has been pushed to this repository." : path && next ? "No changes to this path in this stretch of history; look further back." : `No commits${path ? ` change ${path}` : ""}${paged ? " after this point" : ""}.`}</p> : <CommitTable repo={name} commits={commits} checks={checks} caption={path ? `Commits that changed ${path} on ${shown}, newest first` : `History of ${shown}, newest first`} />}
     <Pagination label="Commit pages" newest={paged ? commitsPath(name, { ref, path }) : undefined} older={next ?? undefined} />
   </div>
 </Layout>
