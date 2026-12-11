@@ -1,6 +1,6 @@
-// Standing delegation rules share the Repo DO's one alarm (repo.ts alarm()): the rule warnings
-// arm it only when sooner, and re-arm after everything else ran, so CI's watchdog and pack
-// collection keep their times. The API end to end is in tests/api/delegation.mjs.
+// The Repo DO's one alarm is shared (repo.ts alarm()): CI's watchdog, pack collection and
+// sweeps each arm it only when sooner, so none holds another back. Delegation end to end is in
+// tests/api/delegation.mjs.
 import { env, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { repoStub } from "../src/env";
@@ -10,18 +10,6 @@ import { STALL_MS } from "../src/ci/store";
 const DAY = 86_400_000;
 let n = 0;
 const fresh = () => repoStub(env, `dec-unit-${++n}-${Date.now()}`);
-
-async function rule(stub: ReturnType<typeof fresh>, expiresIn: number) {
-  await runInDurableObject(stub, (_: Repo, state) => {
-    state.storage.sql.exec(
-      "INSERT INTO decision_rules (delegator_id, delegator_login, delegate_id, delegate_login, kinds, refs, expires_at, created_at) VALUES (1, 'lee', 2, 'kim', '[\"merge\"]', '[]', ?, ?)",
-      Date.now() + expiresIn,
-      Date.now(),
-    );
-  });
-}
-const warned = (stub: ReturnType<typeof fresh>) =>
-  runInDurableObject(stub, (_: Repo, state) => state.storage.sql.exec<{ warned: number }>("SELECT warned FROM decision_rules").one().warned);
 const alarmAt = (stub: ReturnType<typeof fresh>) => runInDurableObject(stub, (_: Repo, state) => state.storage.getAlarm());
 
 async function register(stub: ReturnType<typeof fresh>) {
@@ -32,45 +20,29 @@ async function register(stub: ReturnType<typeof fresh>) {
   await stub.ci("jobUpdate", { repo: "acceptance/x", id: reg.jobIds.build, update: { status: "in_progress", steps: [] } });
 }
 
-describe("standing rules and the Repo DO's alarm", () => {
-  it("a rule lapsing within 7 days warns on the alarm, and CI's watchdog keeps its earlier time", async () => {
+describe("the Repo DO's shared alarm", () => {
+  it("a far alarm doesn't hold CI back: registering a run arms it sooner", async () => {
     const stub = fresh();
-    await register(stub);
-    const ci = await alarmAt(stub);
-    expect(ci).not.toBeNull();
-    await rule(stub, 3 * DAY);
-    await runInDurableObject(stub, (_: Repo, state) => state.storage.setAlarm(Date.now()));
-    expect(await runDurableObjectAlarm(stub)).toBe(true);
-    expect(await warned(stub)).toBe(1);
-    // Next: CI's watchdog (≈ STALL_MS), not the rule's 1-day warning two days out.
-    const at = await alarmAt(stub);
-    expect(at).not.toBeNull();
-    expect(at! - Date.now()).toBeLessThanOrEqual(STALL_MS + 60_000);
-  });
-
-  it("a far rule doesn't hold CI back: registering a run arms the alarm sooner", async () => {
-    const stub = fresh();
-    await rule(stub, 30 * DAY);
     await runInDurableObject(stub, (_: Repo, state) => state.storage.setAlarm(Date.now() + 23 * DAY));
     await register(stub);
     const at = await alarmAt(stub);
     expect(at! - Date.now()).toBeLessThanOrEqual(STALL_MS + 60_000);
-    expect(await warned(stub)).toBe(0);
   });
 
-  it("an expired rule is removed by the alarm", async () => {
+  it("the alarm runs and re-arms CI's watchdog", async () => {
     const stub = fresh();
-    await rule(stub, -1000);
+    await register(stub);
     await runInDurableObject(stub, (_: Repo, state) => state.storage.setAlarm(Date.now()));
-    await runDurableObjectAlarm(stub);
-    const left = await runInDurableObject(stub, (_: Repo, state) => state.storage.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM decision_rules").one().n);
-    expect(left).toBe(0);
+    expect(await runDurableObjectAlarm(stub)).toBe(true);
+    const at = await alarmAt(stub);
+    expect(at).not.toBeNull();
+    expect(at! - Date.now()).toBeLessThanOrEqual(STALL_MS + 60_000);
   });
 });
 
 // Auto-merge queued by an approved merge decision re-checks it inside the merge's transaction
-// (pulls/store.ts mergePull): a retarget between queueing and merging (here: a base the
-// self-approval isn't allowed on) refuses the merge, while a person's own merge isn't held by it.
+// (pulls/store.ts mergePull): an approval that no longer holds (here: seeded as the author's
+// own, which canDecide refuses) refuses the merge.
 describe("a decision's auto-merge, at the merge", () => {
   const H = "b".repeat(40);
   async function seed(stub: ReturnType<typeof fresh>) {
@@ -84,8 +56,8 @@ describe("a decision's auto-merge, at the merge", () => {
       sql.exec("INSERT INTO issues (number, pull, title, author, author_kind, created_at, updated_at) VALUES (1, 1, 't', 'bot1', 'agent', ?, ?)", now, now);
       sql.exec(
         `INSERT INTO decisions (id, kind, subject, state, asked_by_id, asked_by_login, asked_by_type, asked_of_id, asked_of_login, holder_id, holder_login, holder_type,
-           decided_by_id, decided_by_login, decided_by_type, head, self_approval, created_at, updated_at)
-         VALUES (1, 'merge', 1, 'approved', 10, 'bot1', 'Bot', 1, 'lee', 10, 'bot1', 'Bot', 10, 'bot1', 'Bot', ?, 1, ?, ?)`,
+           decided_by_id, decided_by_login, decided_by_type, head, created_at, updated_at)
+         VALUES (1, 'merge', 1, 'approved', 10, 'bot1', 'Bot', 1, 'lee', 10, 'bot1', 'Bot', 10, 'bot1', 'Bot', ?, ?, ?)`,
         H, now, now,
       );
       sql.exec("INSERT INTO decision_hops (decision, seq, from_id, from_login, to_id, to_login, to_type, at) VALUES (1, 1, 1, 'lee', 10, 'bot1', 'Bot', ?)", now);
@@ -109,8 +81,8 @@ describe("a decision's auto-merge, at the merge", () => {
 });
 
 // Run approval (step 3; ci/store.ts approve → repo/decisions.ts approveRun). Invariants:
-// R1 the pull request's author never approves its fork's run, nor the author's Bots, nor a Bot
-//    author's owner, delegated or not; R2 a refusal settles nothing; R3 the holder's approval
+// R1 the pull request's author never approves its fork's run, nor the author's own Bots,
+//    delegated or not (a Bot author's owner may: R1'); R2 a refusal settles nothing; R3 the holder's approval
 //    settles the decision with its chain; R4 any other approver settles it directly, with no
 //    chain. R5 (no role raised: a reader delegate is refused by the route's write check) and
 //    R6 (approving through /decisions → 409) are end to end in tests/api/ci.mjs.
@@ -139,10 +111,17 @@ describe("run approval: the author rule and settling", () => {
       return { refused, state: d.state, by: d.by };
     });
 
-  it("R1/R2: a Bot author's owner, delegated the approval, is refused and nothing settles", async () => {
+  it("R1': a Bot author's owner, delegated the approval, approves the run and settles it", async () => {
     const stub = fresh();
     await seedRun(stub, { login: "anabot", kind: "agent", id: 20, owner: "ana" }, { id: 21, login: "ana", type: "User" });
     const out = await approve(stub, { id: 21, login: "ana", type: "User" });
+    expect([out.refused, out.state, out.by]).toEqual([null, "approved", "ana"]);
+  });
+
+  it("R1/R2: the author's own Bot, delegated the approval, is refused and nothing settles", async () => {
+    const stub = fresh();
+    await seedRun(stub, { login: "ana", kind: "human", id: 21, owner: null }, { id: 20, login: "anabot", type: "Bot" });
+    const out = await approve(stub, { id: 20, login: "anabot", type: "Bot", owner: "ana" });
     expect(out.refused).toMatch(/can't approve its own run/);
     expect([out.state, out.by]).toEqual(["open", null]);
   });

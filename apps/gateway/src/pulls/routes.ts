@@ -768,7 +768,7 @@ export const pullRoutes: Route[] = [
       const event = oneOf(v.event as string, ["APPROVE", "REQUEST_CHANGES", "COMMENT"] as const, "COMMENT", "event") as ReviewEvent;
       const text = nullStr(v.body, "body") ?? "";
       if (event !== "COMMENT") {
-        // The author rule (the author, its Bots, a Bot author's owner) is checked in the store
+        // The author rule (the author and the author's own Bots) is checked in the store
         // by canDecide (pulls/store.ts submitReview), the same check every review path uses.
         if (!c.can("pulls:review", d.pull.target)) fail(403, "not permitted to review changes into this branch");
       }

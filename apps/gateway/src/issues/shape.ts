@@ -1,6 +1,6 @@
 // GitHub v3 JSON for issues, comments, labels, milestones, reactions and issue events.
 import { repoHtmlUrl } from "../accounts/names";
-import { type CollabCtx, iso, user } from "./http";
+import { authorUser, type CollabCtx, iso, user } from "./http";
 import type { Kind } from "../registry";
 import type { CommentData, IssueData, IssueEventRow, LabelRow, MilestoneRow, ReactionCounts, ReactionRow } from "./store";
 
@@ -97,7 +97,7 @@ export function commentJson(c: C, m: CommentData) {
     html_url: `${c.htmlBase}/issues/${m.issue}#issuecomment-${m.id}`,
     issue_url: `${c.apiBase}/issues/${m.issue}`,
     body: m.body,
-    user: user(c, m.author, m.authorKind),
+    user: authorUser(c, m.author, m.authorKind, { id: m.authorId, owner: m.authorOwner }),
     created_at: iso(m.at),
     updated_at: iso(m.updatedAt ?? m.at),
     author_association: "COLLABORATOR",
@@ -140,18 +140,16 @@ type U = { login: string; type: string };
 /** A decision's timeline entry: who holds it, the chain as users, the note, and the outcome. */
 function decisionEventJson(c: C, d: Record<string, unknown>) {
   const u = (x: unknown) => (x && typeof x === "object" ? user(c, (x as U).login, (x as U).type === "Bot" ? "agent" : "human") : null);
-  const chain = (Array.isArray(d.chain) ? d.chain : []) as { from: U; to: U; note: string | null; standing_rule: number | null }[];
+  const chain = (Array.isArray(d.chain) ? d.chain : []) as { from: U; to: U; note: string | null }[];
   return {
     id: d.decision,
     kind: d.kind,
     holder: u(d.holder),
     delegated_to: u(d.delegated_to),
     note: (d.delegate_note as string | undefined) ?? (d.note as string | undefined) ?? null,
-    chain: chain.map((h) => ({ from: u(h.from), to: u(h.to), note: h.note, standing_rule: h.standing_rule })),
-    standing_rule: d.standing_rule ?? null,
+    chain: chain.map((h) => ({ from: u(h.from), to: u(h.to), note: h.note })),
     decided_by: u(d.decided_by),
     outcome: d.outcome ?? null,
-    ...(d.self_approval ? { self_approval: true } : {}),
     ...(d.reason ? { reason: d.reason } : {}),
   };
 }
