@@ -133,14 +133,17 @@
 .btn.danger-outline:hover .octicon {
   color: inherit;
 }
+/* Invisible: a quiet act beside the thing it acts on (Mark as read, Clear, Edit). Muted at rest so
+   a row of them doesn't stripe the page in clay; clay on hover and focus, like a link. */
 .btn-invisible {
   background: transparent;
   border-color: transparent;
   box-shadow: none;
-  color: var(--fg-accent);
+  color: var(--fg-muted);
 }
-.btn-invisible:hover {
+.btn-invisible:is(:hover, :focus-visible) {
   background: var(--bg-hover);
+  color: var(--fg-accent);
 }
 .btn-link,
 .btn.link {
