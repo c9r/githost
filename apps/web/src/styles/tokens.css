@@ -103,10 +103,13 @@
   --focus-width: 2px;
   --focus-offset: 2px;
 
-  /* ---- Type. Hanken Grotesk: a warm grotesque with humanist details, set by role. Body text
-     in a conversation is 15px on a generous leading; UI text 14px; meta 13px; weight 600 only for
-     names and headings, 500 for controls, 400 for everything read. */
-  --font-sans: "Hanken Grotesk", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  /* ---- Type. Red Hat Text: the lightest, evenest Regular of the faces tried on the PR page, with
+     the least bloom in dark (program repo, projects/design/type-trial/NOTES.md). Set by role: body
+     text in a conversation is 15px on a generous leading; UI text 14px; meta 13px. Weight by role,
+     which matters more than the face: 600 only for page and section heads (a title, a panel's
+     headline, a sheet's head); 500 for names, the current tab and section, row titles and controls;
+     400 for everything read. */
+  --font-sans: "Red Hat Text", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-display: var(--font-sans);
   --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   --text-xs: 0.75rem; /* 12px: counters, labels */

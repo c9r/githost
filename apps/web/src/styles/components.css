@@ -195,10 +195,15 @@
 /* A label in running text sits on its baseline: the text aligns by baseline (so the pill's
    baseline is its text's, not its swatch's), and a swatch or icon is centered on its own. The
    pill's height is its border and line-height, so the text stays centered in it. */
-.label {
+/* In a line of text a label and a small state sit on the line's baseline, not its middle:
+   "middle" puts the box's center at the parent's x-height midpoint, so where its text lands
+   depends on the face's metrics (with Red Hat Text, 0.58px off the line). */
+.label,
+.state.state-sm {
   align-items: baseline;
+  vertical-align: baseline;
 }
-.label > :is(.swatch, svg, .dot, .mark) {
+:is(.label, .state.state-sm) > :is(.swatch, svg, .dot, .mark) {
   align-self: center;
 }
 .label-sm {
@@ -398,7 +403,7 @@ h2 .counter {
   border-bottom-color: var(--border-default);
 }
 .underline-nav a[aria-current="page"] {
-  font-weight: var(--fw-semibold);
+  font-weight: var(--fw-medium);
 }
 .underline-nav a[aria-current="page"] .octicon {
   color: var(--fg-default);
@@ -417,7 +422,7 @@ h2 .counter {
 }
 .underline-nav-label::after {
   content: attr(data-text);
-  font-weight: var(--fw-semibold);
+  font-weight: var(--fw-medium);
   height: 0;
   visibility: hidden;
   overflow: hidden;
@@ -757,7 +762,7 @@ table.data caption + thead th {
   background: var(--bg-canvas);
 }
 table.data tbody th {
-  font-weight: var(--fw-semibold);
+  font-weight: var(--fw-medium);
 }
 table.data tbody tr:last-child > * {
   border-bottom: 0;
@@ -945,7 +950,7 @@ legend {
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--fg-default);
-  font-weight: var(--fw-semibold);
+  font-weight: var(--fw-medium);
 }
 /* The kind after a name ("agent"): a quiet tag with its chip, lighter than the name it qualifies. */
 .who > .kind-label {
