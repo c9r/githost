@@ -668,7 +668,7 @@ try {
   await check("Danger zone: an admin sees it on General, an acceptance repository can't be deleted, a writer sees no settings", async () => {
     const g = await b.get("/acceptance/atlas/settings");
     const zone = g.html.split('id="danger"')[1]?.split("</section>")[0] ?? "";
-    expect(zone.includes("Danger zone") && zone.includes("box-danger"), "no Danger zone box for an admin");
+    expect(zone.includes("Danger zone") && zone.includes("set-sheet danger"), "no Danger zone box for an admin");
     expect(zone.includes("be deleted: the acceptance battery owns them") && !zone.includes("confirm=delete"), "an acceptance repository offers delete");
     const c = await b.get("/acceptance/atlas/settings?confirm=delete");
     expect(!c.html.includes('name="verify"'), "the delete form renders for an acceptance repository");
