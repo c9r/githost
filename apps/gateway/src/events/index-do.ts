@@ -1,5 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
+import { applyAspectMigrations, baseline, type Migration } from "../migrate";
 import type { Env } from "../env";
+import { migrateD1 } from "../d1migrate";
 import type { ReviewRow } from "../repo";
 import type { HeadChecks } from "../pulls/checks";
 import { handleOf, isOrgEvent, type OrgEvent, type QueueBody, type RepoEvent, type StateMessage } from "./emit";
@@ -189,6 +191,116 @@ export const TEAM_MEMBERS = 50;
 /** `readersOf`'s answer: readers by repository, `behind` repositories, and expanded team mentions. */
 export type Readers = Record<string, string[]> & { behind?: string[]; teams?: Record<string, Record<string, string[]>> };
 
+/**
+ * The index schema from before versions began (githost 1e8d7149), frozen: version 1 of
+ * INDEX_MIGRATIONS (src/migrate.ts). A change is a new entry at the end of the list.
+ */
+function indexBaseline(sql: SqlStorage): void {
+  sql.exec(`
+    CREATE TABLE IF NOT EXISTS feed (
+      seq INTEGER PRIMARY KEY AUTOINCREMENT,
+      repo TEXT NOT NULL,
+      repo_seq INTEGER NOT NULL,
+      type TEXT NOT NULL,
+      agent TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      at INTEGER NOT NULL,
+      data TEXT NOT NULL,
+      UNIQUE (repo, repo_seq)
+    );
+    CREATE INDEX IF NOT EXISTS feed_repo ON feed(repo, seq);
+    CREATE INDEX IF NOT EXISTS feed_agent ON feed(agent, seq);
+    CREATE TABLE IF NOT EXISTS repos (
+      repo TEXT PRIMARY KEY,
+      created_at INTEGER,
+      visibility TEXT NOT NULL DEFAULT 'private',
+      head TEXT,
+      refs INTEGER NOT NULL DEFAULT 0,
+      updated_at INTEGER,
+      last_push TEXT,
+      open_reviews INTEGER NOT NULL DEFAULT 0,
+      state_v INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE IF NOT EXISTS access (
+      repo TEXT NOT NULL,
+      login TEXT NOT NULL,
+      role TEXT,
+      refs TEXT,
+      seq INTEGER NOT NULL,
+      PRIMARY KEY (repo, login)
+    );
+    CREATE INDEX IF NOT EXISTS access_login ON access(login, repo);
+    CREATE INDEX IF NOT EXISTS repos_visibility ON repos(visibility, repo);
+    CREATE TABLE IF NOT EXISTS review_index (
+      repo TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      number INTEGER NOT NULL,
+      state TEXT NOT NULL,
+      updated_at INTEGER NOT NULL,
+      data TEXT NOT NULL,
+      v INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (repo, kind, number)
+    );
+    CREATE INDEX IF NOT EXISTS review_index_state ON review_index(state, updated_at);
+  `);
+  sql.exec(`
+    CREATE TABLE IF NOT EXISTS accounts (login TEXT PRIMARY KEY, id INTEGER, type TEXT, site_admin INTEGER NOT NULL DEFAULT 0, seq INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS org_members (org TEXT NOT NULL, login TEXT NOT NULL, role TEXT, seq INTEGER NOT NULL, PRIMARY KEY (org, login));
+    CREATE INDEX IF NOT EXISTS org_members_login ON org_members(login, org);
+    CREATE TABLE IF NOT EXISTS org_base (org TEXT PRIMARY KEY, base TEXT, seq INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS teams (org TEXT NOT NULL, tid INTEGER NOT NULL, slug TEXT, deleted INTEGER NOT NULL DEFAULT 0, seq INTEGER NOT NULL, PRIMARY KEY (org, tid));
+    CREATE TABLE IF NOT EXISTS team_members (org TEXT NOT NULL, tid INTEGER NOT NULL, login TEXT NOT NULL, present INTEGER NOT NULL, seq INTEGER NOT NULL, PRIMARY KEY (org, tid, login));
+    CREATE INDEX IF NOT EXISTS team_members_login ON team_members(login, org, tid);
+    CREATE TABLE IF NOT EXISTS team_grants (repo TEXT NOT NULL, tid INTEGER NOT NULL, org TEXT NOT NULL, role TEXT, seq INTEGER NOT NULL, PRIMARY KEY (repo, tid));
+    CREATE INDEX IF NOT EXISTS team_grants_team ON team_grants(org, tid);
+  `);
+  // Added after the first index: each repository's owner (lowercased), for the org union.
+  if (!sql.exec("SELECT 1 FROM pragma_table_info('repos') WHERE name = 'owner'").toArray().length) {
+    sql.exec("ALTER TABLE repos ADD COLUMN owner TEXT");
+    sql.exec(`UPDATE repos SET owner = ${OWNER_OF("repo")}`);
+  }
+  sql.exec("CREATE INDEX IF NOT EXISTS repos_owner ON repos(owner, repo)");
+  // Repositories by name in any case (reposByName: team grants keep the name as typed).
+  sql.exec("CREATE INDEX IF NOT EXISTS repos_lc ON repos(lower(repo))");
+  // Added after the first index: the actor's account id per feed row (v3 events need no Registry call).
+  if (!sql.exec("SELECT 1 FROM pragma_table_info('feed') WHERE name = 'agent_id'").toArray().length)
+    sql.exec("ALTER TABLE feed ADD COLUMN agent_id INTEGER");
+  // Added after the first index: the highest event seq applied per repository (notify waits on it).
+  if (!sql.exec("SELECT 1 FROM pragma_table_info('repos') WHERE name = 'seen_seq'").toArray().length)
+    sql.exec("ALTER TABLE repos ADD COLUMN seen_seq INTEGER NOT NULL DEFAULT 0");
+  // Added after the first index: the seq of the repository's last `repository deleted`.
+  if (!sql.exec("SELECT 1 FROM pragma_table_info('repos') WHERE name = 'gone_seq'").toArray().length)
+    sql.exec("ALTER TABLE repos ADD COLUMN gone_seq INTEGER NOT NULL DEFAULT 0");
+  // Added later (plat-api): the repository's Registry id, from the envelopes, for /api/v3 lists.
+  if (!sql.exec("SELECT 1 FROM pragma_table_info('repos') WHERE name = 'id'").toArray().length)
+    sql.exec("ALTER TABLE repos ADD COLUMN id INTEGER");
+  // Added after the first index: a Bot's owner (lowercased), from its account `created` event.
+  if (!sql.exec("SELECT 1 FROM pragma_table_info('accounts') WHERE name = 'bot_owner'").toArray().length)
+    sql.exec("ALTER TABLE accounts ADD COLUMN bot_owner TEXT");
+  sql.exec("CREATE INDEX IF NOT EXISTS accounts_bot_owner ON accounts(bot_owner) WHERE bot_owner IS NOT NULL");
+  // Added after the first index: rows keyed by repository id (`rid`), and the id of the
+  // handle's last deleted repository (`gone_id`; late events for it apply nothing).
+  for (const t of ["access", "team_grants", "review_index", "feed"])
+    if (!sql.exec(`SELECT 1 FROM pragma_table_info('${t}') WHERE name = 'rid'`).toArray().length) sql.exec(`ALTER TABLE ${t} ADD COLUMN rid INTEGER`);
+  if (!sql.exec("SELECT 1 FROM pragma_table_info('repos') WHERE name = 'gone_id'").toArray().length) sql.exec("ALTER TABLE repos ADD COLUMN gone_id INTEGER");
+  sql.exec(`
+    CREATE INDEX IF NOT EXISTS repos_id ON repos(id);
+    CREATE INDEX IF NOT EXISTS access_rid ON access(rid, login);
+    CREATE INDEX IF NOT EXISTS team_grants_rid ON team_grants(rid);
+    CREATE INDEX IF NOT EXISTS review_index_rid ON review_index(rid);
+    CREATE INDEX IF NOT EXISTS feed_rid ON feed(rid, seq);
+    CREATE TABLE IF NOT EXISTS ix_meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);
+  `);
+  // An agent's last ref update (agentStats): by its id, and by login for rows from before agent_id.
+  sql.exec(`
+    CREATE INDEX IF NOT EXISTS feed_agent_id_at ON feed(agent_id, type, at) WHERE agent_id IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS feed_agent_at ON feed(agent, type, at);
+  `);
+}
+
+/** This class's schema migrations, in the order they apply. Append only (docs/UPGRADING.md). */
+export const INDEX_MIGRATIONS: readonly Migration[] = [baseline("index", (s) => indexBaseline(s.sql))];
+
 export class Index extends DurableObject<Env> {
   private sql: SqlStorage;
   /** The rid backfill is done: reads take `rid` as it is. */
@@ -198,111 +310,23 @@ export class Index extends DurableObject<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     this.sql = ctx.storage.sql;
-    this.sql.exec(`
-      CREATE TABLE IF NOT EXISTS feed (
-        seq INTEGER PRIMARY KEY AUTOINCREMENT,
-        repo TEXT NOT NULL,
-        repo_seq INTEGER NOT NULL,
-        type TEXT NOT NULL,
-        agent TEXT NOT NULL,
-        kind TEXT NOT NULL,
-        at INTEGER NOT NULL,
-        data TEXT NOT NULL,
-        UNIQUE (repo, repo_seq)
-      );
-      CREATE INDEX IF NOT EXISTS feed_repo ON feed(repo, seq);
-      CREATE INDEX IF NOT EXISTS feed_agent ON feed(agent, seq);
-      CREATE TABLE IF NOT EXISTS repos (
-        repo TEXT PRIMARY KEY,
-        created_at INTEGER,
-        visibility TEXT NOT NULL DEFAULT 'private',
-        head TEXT,
-        refs INTEGER NOT NULL DEFAULT 0,
-        updated_at INTEGER,
-        last_push TEXT,
-        open_reviews INTEGER NOT NULL DEFAULT 0,
-        state_v INTEGER NOT NULL DEFAULT 0
-      );
-      CREATE TABLE IF NOT EXISTS access (
-        repo TEXT NOT NULL,
-        login TEXT NOT NULL,
-        role TEXT,
-        refs TEXT,
-        seq INTEGER NOT NULL,
-        PRIMARY KEY (repo, login)
-      );
-      CREATE INDEX IF NOT EXISTS access_login ON access(login, repo);
-      CREATE INDEX IF NOT EXISTS repos_visibility ON repos(visibility, repo);
-      CREATE TABLE IF NOT EXISTS review_index (
-        repo TEXT NOT NULL,
-        kind TEXT NOT NULL,
-        number INTEGER NOT NULL,
-        state TEXT NOT NULL,
-        updated_at INTEGER NOT NULL,
-        data TEXT NOT NULL,
-        v INTEGER NOT NULL DEFAULT 0,
-        PRIMARY KEY (repo, kind, number)
-      );
-      CREATE INDEX IF NOT EXISTS review_index_state ON review_index(state, updated_at);
-    `);
-    this.sql.exec(`
-      CREATE TABLE IF NOT EXISTS accounts (login TEXT PRIMARY KEY, id INTEGER, type TEXT, site_admin INTEGER NOT NULL DEFAULT 0, seq INTEGER NOT NULL);
-      CREATE TABLE IF NOT EXISTS org_members (org TEXT NOT NULL, login TEXT NOT NULL, role TEXT, seq INTEGER NOT NULL, PRIMARY KEY (org, login));
-      CREATE INDEX IF NOT EXISTS org_members_login ON org_members(login, org);
-      CREATE TABLE IF NOT EXISTS org_base (org TEXT PRIMARY KEY, base TEXT, seq INTEGER NOT NULL);
-      CREATE TABLE IF NOT EXISTS teams (org TEXT NOT NULL, tid INTEGER NOT NULL, slug TEXT, deleted INTEGER NOT NULL DEFAULT 0, seq INTEGER NOT NULL, PRIMARY KEY (org, tid));
-      CREATE TABLE IF NOT EXISTS team_members (org TEXT NOT NULL, tid INTEGER NOT NULL, login TEXT NOT NULL, present INTEGER NOT NULL, seq INTEGER NOT NULL, PRIMARY KEY (org, tid, login));
-      CREATE INDEX IF NOT EXISTS team_members_login ON team_members(login, org, tid);
-      CREATE TABLE IF NOT EXISTS team_grants (repo TEXT NOT NULL, tid INTEGER NOT NULL, org TEXT NOT NULL, role TEXT, seq INTEGER NOT NULL, PRIMARY KEY (repo, tid));
-      CREATE INDEX IF NOT EXISTS team_grants_team ON team_grants(org, tid);
-    `);
-    // Added after the first index: each repository's owner (lowercased), for the org union.
-    if (!this.sql.exec("SELECT 1 FROM pragma_table_info('repos') WHERE name = 'owner'").toArray().length) {
-      this.sql.exec("ALTER TABLE repos ADD COLUMN owner TEXT");
-      this.sql.exec(`UPDATE repos SET owner = ${OWNER_OF("repo")}`);
-    }
-    this.sql.exec("CREATE INDEX IF NOT EXISTS repos_owner ON repos(owner, repo)");
-    // Repositories by name in any case (reposByName: team grants keep the name as typed).
-    this.sql.exec("CREATE INDEX IF NOT EXISTS repos_lc ON repos(lower(repo))");
-    // Added after the first index: the actor's account id per feed row (v3 events need no Registry call).
-    if (!this.sql.exec("SELECT 1 FROM pragma_table_info('feed') WHERE name = 'agent_id'").toArray().length)
-      this.sql.exec("ALTER TABLE feed ADD COLUMN agent_id INTEGER");
-    // Added after the first index: the highest event seq applied per repository (notify waits on it).
-    if (!this.sql.exec("SELECT 1 FROM pragma_table_info('repos') WHERE name = 'seen_seq'").toArray().length)
-      this.sql.exec("ALTER TABLE repos ADD COLUMN seen_seq INTEGER NOT NULL DEFAULT 0");
-    // Added after the first index: the seq of the repository's last `repository deleted`.
-    if (!this.sql.exec("SELECT 1 FROM pragma_table_info('repos') WHERE name = 'gone_seq'").toArray().length)
-      this.sql.exec("ALTER TABLE repos ADD COLUMN gone_seq INTEGER NOT NULL DEFAULT 0");
-    // Added later (plat-api): the repository's Registry id, from the envelopes, for /api/v3 lists.
-    if (!this.sql.exec("SELECT 1 FROM pragma_table_info('repos') WHERE name = 'id'").toArray().length)
-      this.sql.exec("ALTER TABLE repos ADD COLUMN id INTEGER");
-    // Added after the first index: a Bot's owner (lowercased), from its account `created` event.
-    if (!this.sql.exec("SELECT 1 FROM pragma_table_info('accounts') WHERE name = 'bot_owner'").toArray().length)
-      this.sql.exec("ALTER TABLE accounts ADD COLUMN bot_owner TEXT");
-    this.sql.exec("CREATE INDEX IF NOT EXISTS accounts_bot_owner ON accounts(bot_owner) WHERE bot_owner IS NOT NULL");
-    // Added after the first index: rows keyed by repository id (`rid`), and the id of the
-    // handle's last deleted repository (`gone_id`; late events for it apply nothing).
-    for (const t of ["access", "team_grants", "review_index", "feed"])
-      if (!this.sql.exec(`SELECT 1 FROM pragma_table_info('${t}') WHERE name = 'rid'`).toArray().length) this.sql.exec(`ALTER TABLE ${t} ADD COLUMN rid INTEGER`);
-    if (!this.sql.exec("SELECT 1 FROM pragma_table_info('repos') WHERE name = 'gone_id'").toArray().length) this.sql.exec("ALTER TABLE repos ADD COLUMN gone_id INTEGER");
-    this.sql.exec(`
-      CREATE INDEX IF NOT EXISTS repos_id ON repos(id);
-      CREATE INDEX IF NOT EXISTS access_rid ON access(rid, login);
-      CREATE INDEX IF NOT EXISTS team_grants_rid ON team_grants(rid);
-      CREATE INDEX IF NOT EXISTS review_index_rid ON review_index(rid);
-      CREATE INDEX IF NOT EXISTS feed_rid ON feed(rid, seq);
-      CREATE TABLE IF NOT EXISTS ix_meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);
-    `);
-    // An agent's last ref update (agentStats): by its id, and by login for rows from before agent_id.
-    this.sql.exec(`
-      CREATE INDEX IF NOT EXISTS feed_agent_id_at ON feed(agent_id, type, at) WHERE agent_id IS NOT NULL;
-      CREATE INDEX IF NOT EXISTS feed_agent_at ON feed(agent, type, at);
-    `);
+    applyAspectMigrations(ctx.storage, INDEX_MIGRATIONS);
+
+    // DB_INDEX, the read copy this DO writes (src/d1migrate.ts): current before any call.
+    void ctx.blockConcurrencyWhile(() => migrateD1(this.sql, env.DB_INDEX, "index").catch((e) => console.error("DB_INDEX migration", e)));
     this.done = this.meta("rid_backfill") === "done";
     if (!this.done) {
       if (this.backfillLeft()) void ctx.storage.setAlarm(Date.now());
       else this.finishBackfill();
     }
+  }
+
+  /**
+   * Apply this DO's pending D1 migrations now and return the versions (admin, after a deploy:
+   * Workers read DB_INDEX before a quiet DO would wake and migrate it). Throws if D1 refuses.
+   */
+  async migrate(): Promise<Record<string, number>> {
+    return { "d1:index": await migrateD1(this.sql, this.env.DB_INDEX, "index") };
   }
 
   // ---- the rid backfill: bounded, one alarm at a time ----

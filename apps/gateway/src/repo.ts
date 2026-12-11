@@ -10,9 +10,11 @@ import type { IndexedReview, RepoSummaryRow } from "./events/index-do";
 import { advertisePage, lsRefsPage, ZERO_ID } from "./wire";
 import { deletePacks, repackMax, repackPlan } from "./packstore";
 import { engineFetch } from "./budget";
-import { CiStore, ciAlarm, ciOp, forgetSchema, jobLive } from "./ci/store";
-import { charge, chargeLate, ensureRateTables, limitsOf, type Meter, type Resource } from "./accounts/ratelimit";
-import { migrateCollab } from "./issues/schema";
+import { CiStore, ciAlarm, ciOp, forgetSchema, jobLive, markSchemaReady } from "./ci/store";
+import { applyAspectMigrations } from "./migrate";
+import { REPO_MIGRATIONS } from "./repo/schema";
+import * as exp from "./repo/export";
+import { charge, chargeLate, limitsOf, type Meter, type Resource } from "./accounts/ratelimit";
 import * as issues from "./issues/store";
 import { type Result, StoreError } from "./issues/store";
 import * as pulls from "./pulls/store";
@@ -20,10 +22,8 @@ import * as threads from "./pulls/threads";
 import * as automerge from "./pulls/automerge";
 import { type Blocker, type Gate, gate, type Methods, ruleFor, type Who } from "./pulls/gate";
 import type { HeadChecks } from "./pulls/checks";
-import { MAX_RULES, PROTECTION_SCHEMA, listRules, protectionSummary, pruneRules, putRule, type Rule, type StoredRule } from "./pulls/protection";
+import { MAX_RULES, listRules, protectionSummary, pruneRules, putRule, type Rule, type StoredRule } from "./pulls/protection";
 import {
-  ACCESS_SCHEMA,
-  migrateAccess,
   type AccessInfo,
   accessInfo,
   type Collaborator,
@@ -44,11 +44,11 @@ import type { Role } from "./auth/actions";
 import { parseRepo, storageKey } from "./accounts/names";
 import { kindOf } from "./auth/authorize";
 import { type Owners, ownersToRequest } from "./pulls/owners";
-import { FORK_SCHEMA, ledgerName } from "./forks/store";
+import { ledgerName } from "./forks/store";
 import { FORK_LINKS_ON_DELETE, FORK_PULLS_FOLLOWED, type ForkLinks } from "./pulls/forks";
 import { type NewRelease, type Release, type ReleasePatch, type Which, ReleaseStore } from "./releases/store";
 import { type Base as ShapeBase, releaseJson } from "./releases/shape";
-import { actorOf, emit, ensureEventTables, type NewEvent, type NotifySpec, Outbox, repoIdentity, setRepoIdentity, storedEvent, touchState } from "./events/emit";
+import { actorOf, emit, type NewEvent, type NotifySpec, Outbox, repoIdentity, setRepoIdentity, storedEvent, touchState } from "./events/emit";
 import type { RepoEvent, StateMessage } from "./events/emit";
 import * as hooks from "./hooks/store";
 import type { PreparedDelivery } from "./hooks/deliver";
@@ -185,138 +185,16 @@ export class Repo extends DurableObject<Env> {
     this.schema();
   }
 
-  /** Every table this DO keeps (IF NOT EXISTS): at start, and again after deleteRepo empties it. */
+  /** Bring the storage to this code's schema (repo/schema.ts): at start, and again after deleteRepo empties it. */
   private schema(): void {
-    this.rel.init();
-    this.sql.exec(FORK_SCHEMA);
-    ensureEventTables(this.sql);
-    ensureRateTables(this.sql);
-    hooks.ensureHookTables(this.sql);
+    applyAspectMigrations(this.ctx.storage, REPO_MIGRATIONS);
+    markSchemaReady(this.sql);
     this.outbox = new Outbox({
       sql: this.sql,
       queue: this.env.EVENTS,
       storage: this.ctx.storage,
       state: () => this.indexState(),
     });
-    this.sql.exec(`
-      CREATE TABLE IF NOT EXISTS refs (
-        name TEXT PRIMARY KEY,
-        oid TEXT NOT NULL,
-        peeled TEXT
-      );
-      CREATE TABLE IF NOT EXISTS ref_log (
-        seq INTEGER PRIMARY KEY AUTOINCREMENT,
-        agent TEXT NOT NULL,
-        ref TEXT NOT NULL,
-        old TEXT NOT NULL,
-        new TEXT NOT NULL,
-        at INTEGER NOT NULL
-      );
-      CREATE TABLE IF NOT EXISTS packs (
-        seq INTEGER PRIMARY KEY AUTOINCREMENT,
-        key TEXT NOT NULL UNIQUE,
-        objects INTEGER NOT NULL,
-        bytes INTEGER NOT NULL,
-        duplicates INTEGER NOT NULL DEFAULT 1,
-        agent TEXT NOT NULL,
-        at INTEGER NOT NULL
-      );
-      CREATE TABLE IF NOT EXISTS commit_pushes (
-        oid TEXT PRIMARY KEY,
-        agent TEXT NOT NULL,
-        seq INTEGER,
-        at INTEGER NOT NULL
-      );
-      CREATE TABLE IF NOT EXISTS pack_garbage (key TEXT PRIMARY KEY, at INTEGER NOT NULL);
-      -- R2 prefixes of deleted repositories, emptied by the alarm a page at a time (deleteRepo).
-      CREATE TABLE IF NOT EXISTS sweeps (prefix TEXT PRIMARY KEY, at INTEGER NOT NULL);
-      -- A deleted networked repository's packs, released to its network's ledger (which deletes
-      -- those no fork still holds) by the alarm.
-      CREATE TABLE IF NOT EXISTS pack_releases (
-        key TEXT NOT NULL,
-        holder TEXT NOT NULL,
-        network TEXT NOT NULL,
-        at INTEGER NOT NULL,
-        PRIMARY KEY (key, holder)
-      );
-      CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS events (
-        seq INTEGER PRIMARY KEY AUTOINCREMENT,
-        type TEXT NOT NULL,
-        agent TEXT NOT NULL,
-        kind TEXT NOT NULL,
-        at INTEGER NOT NULL,
-        data TEXT NOT NULL
-      );
-      CREATE TABLE IF NOT EXISTS reviews (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        title TEXT NOT NULL,
-        description TEXT NOT NULL DEFAULT '',
-        target TEXT NOT NULL,
-        topic TEXT NOT NULL DEFAULT '',
-        author TEXT NOT NULL,
-        author_kind TEXT NOT NULL,
-        state TEXT NOT NULL,
-        head TEXT NOT NULL,
-        base TEXT,
-        revision INTEGER NOT NULL,
-        merged_oid TEXT,
-        merged_by TEXT,
-        created_at INTEGER NOT NULL,
-        updated_at INTEGER NOT NULL
-      );
-      CREATE TABLE IF NOT EXISTS revisions (
-        review INTEGER NOT NULL,
-        revision INTEGER NOT NULL,
-        head TEXT NOT NULL,
-        base TEXT,
-        by TEXT NOT NULL,
-        at INTEGER NOT NULL,
-        PRIMARY KEY (review, revision)
-      );
-      CREATE TABLE IF NOT EXISTS comments (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        review INTEGER NOT NULL,
-        author TEXT NOT NULL,
-        author_kind TEXT NOT NULL,
-        body TEXT NOT NULL,
-        path TEXT,
-        line INTEGER,
-        revision INTEGER NOT NULL,
-        at INTEGER NOT NULL
-      );
-      CREATE TABLE IF NOT EXISTS verdicts (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        review INTEGER NOT NULL,
-        by TEXT NOT NULL,
-        by_kind TEXT NOT NULL,
-        verdict TEXT NOT NULL,
-        body TEXT NOT NULL DEFAULT '',
-        revision INTEGER NOT NULL,
-        at INTEGER NOT NULL
-      );
-    `);
-    for (const stmt of [
-      "ALTER TABLE ref_log ADD COLUMN kind TEXT NOT NULL DEFAULT 'agent'",
-      "ALTER TABLE ref_log ADD COLUMN reason TEXT NOT NULL DEFAULT 'push'",
-      // Nonzero (a change count) while the Registry's index lacks this review's latest state.
-      "ALTER TABLE reviews ADD COLUMN dirty INTEGER NOT NULL DEFAULT 1",
-      // Last computed mergeability and size: {head, tip, mergeable, conflicts, size}.
-      "ALTER TABLE reviews ADD COLUMN checked TEXT",
-    ]) {
-      try {
-        this.sql.exec(stmt);
-      } catch {
-        // already there
-      }
-    }
-    this.sql.exec("CREATE INDEX IF NOT EXISTS ref_log_new ON ref_log(new)");
-    prov.migrateProvenance(this.sql);
-    this.sql.exec(ACCESS_SCHEMA);
-    migrateAccess(this.sql);
-    this.sql.exec(PROTECTION_SCHEMA);
-    migrateCollab(this.ctx.storage);
-    dec.migrateDecisions(this.sql);
   }
 
   /** What the issue and pull request stores (issues/, pulls/) need from the DO. */
@@ -693,6 +571,56 @@ export class Repo extends DurableObject<Env> {
     await this.repack();
     await this.collectPacks();
     await this.sweep();
+    exp.expireExportState(this.sql, Date.now());
+  }
+
+  // ---- export and restore (repo/export.ts, docs/BACKUP.md) ----
+
+  /** Snapshot the repository for an export (one transaction) and describe it. */
+  exportStart(): exp.ExportManifest {
+    exp.expireExportState(this.sql, Date.now());
+    const s = this.state();
+    return exp.exportStart(this.ctx.storage, exp.exportedRepo(this.sql, s.key ?? this.meta("key") ?? "", s.head));
+  }
+  exportManifest(id: string): exp.ExportManifest | null {
+    return exp.exportManifest(this.sql, id);
+  }
+  /** One page of a snapshot table; null when the export or table is unknown. */
+  exportRows(id: string, table: string, after: number): ReturnType<typeof exp.exportRows> {
+    return exp.exportRows(this.sql, id, table, after);
+  }
+  exportDrop(id: string): boolean {
+    if (!exp.exportManifest(this.sql, id)) return false;
+    exp.exportDrop(this.sql);
+    return true;
+  }
+  private restoring<T>(fn: () => T): Result<T> {
+    try {
+      return { ok: fn() };
+    } catch (e) {
+      if (e instanceof exp.RestoreError) return { error: e.message, status: 422 };
+      throw e;
+    }
+  }
+  restoreStart(m: exp.ExportManifest): Result<string> {
+    exp.expireExportState(this.sql, Date.now());
+    return this.restoring(() => exp.restoreStart(this.ctx.storage, m, REPO_MIGRATIONS));
+  }
+  restoreManifest(id: string): Result<exp.ExportManifest> {
+    return this.restoring(() => exp.restoreManifest(this.sql, id));
+  }
+  restoreRows(id: string, table: string, columns: string[], rows: unknown[][]): Result<number> {
+    return this.restoring(() => exp.restoreRows(this.sql, id, table, columns, rows));
+  }
+  /** Replace the tables with the staged export; then the index hears the repository afresh. */
+  async restoreCommit(id: string): Promise<Result<number>> {
+    const key = this.meta("key") ?? "";
+    const out = this.restoring(() => exp.restoreCommit(this.ctx.storage, id, REPO_MIGRATIONS, key));
+    if ("ok" in out) {
+      touchState(this.sql);
+      await this.flush();
+    }
+    return out;
   }
 
   private nextSweep(): number | null {

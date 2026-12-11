@@ -1,5 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
+import { applyAspectMigrations, baseline, type Migration } from "./migrate";
 import type { Env } from "./env";
+import { migrateD1 } from "./d1migrate";
 
 export type Role = "reader" | "writer";
 
@@ -21,6 +23,55 @@ export interface Principal {
 export type WriterSpec = string | { name: string; refs?: string[] | null };
 
 /**
+ * The registry schema from before versions began (githost 1e8d7149), frozen: version 1 of
+ * REGISTRY_MIGRATIONS (src/migrate.ts). A change is a new entry at the end of the list.
+ */
+function registryBaseline(sql: SqlStorage): void {
+  // Name lookups (MODEL.md §1): used on create and in directory listings, never on the git
+  // or per-repository API path. Credentials live in Account DOs, access in Repo DOs.
+  sql.exec(`
+    CREATE TABLE IF NOT EXISTS accounts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      login_lc TEXT NOT NULL UNIQUE,
+      login TEXT NOT NULL,
+      type TEXT NOT NULL,
+      owner TEXT,
+      site_admin INTEGER NOT NULL DEFAULT 0,
+      revoked INTEGER NOT NULL DEFAULT 0,
+      created_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS repos (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      full_name_lc TEXT NOT NULL UNIQUE,
+      owner TEXT NOT NULL,
+      name TEXT NOT NULL,
+      handle TEXT NOT NULL UNIQUE,
+      created_at INTEGER NOT NULL
+    );
+    -- The index's copy of direct grants, by repository handle, for filtering cross-repo views
+    -- (the Index DO replaces it). Roles in the old names: reader, writer, admin.
+    CREATE TABLE IF NOT EXISTS grants (
+      repo TEXT NOT NULL,
+      agent TEXT NOT NULL,
+      role TEXT NOT NULL,
+      PRIMARY KEY (repo, agent)
+    );
+    INSERT OR IGNORE INTO accounts (login_lc, login, type, created_at) VALUES ('acceptance', 'acceptance', 'Organization', 0);
+    CREATE VIEW IF NOT EXISTS agents AS
+      SELECT login AS name, CASE type WHEN 'Bot' THEN 'agent' ELSE 'human' END AS kind, site_admin AS admin, revoked, created_at
+      FROM accounts WHERE type != 'Organization';
+  `);
+  sql.exec("CREATE INDEX IF NOT EXISTS grants_agent ON grants(agent, repo)");
+  sql.exec("CREATE TABLE IF NOT EXISTS grant_seq (repo TEXT NOT NULL, agent TEXT NOT NULL, seq INTEGER NOT NULL, PRIMARY KEY (repo, agent))");
+  // The cross-repository index (feed, repo summaries, reviews) moved to the Index DO
+  // (src/events/index-do.ts), fed by the `index` queue; drop what is left of it here.
+  sql.exec("DROP TABLE IF EXISTS events; DROP TABLE IF EXISTS repo_index; DROP TABLE IF EXISTS review_index;");
+}
+
+/** This class's schema migrations, in the order they apply. Append only (docs/UPGRADING.md). */
+export const REGISTRY_MIGRATIONS: readonly Migration[] = [baseline("registry", (s) => registryBaseline(s.sql))];
+
+/**
  * Singleton (idFromName("registry")): name lookups (accounts and repositories, with numeric
  * ids) and, until the Index DO takes it, the cross-repository index.
  */
@@ -30,45 +81,17 @@ export class Registry extends DurableObject<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     this.sql = ctx.storage.sql;
-    // Name lookups (MODEL.md §1): used on create and in directory listings, never on the git
-    // or per-repository API path. Credentials live in Account DOs, access in Repo DOs.
-    this.sql.exec(`
-      CREATE TABLE IF NOT EXISTS accounts (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        login_lc TEXT NOT NULL UNIQUE,
-        login TEXT NOT NULL,
-        type TEXT NOT NULL,
-        owner TEXT,
-        site_admin INTEGER NOT NULL DEFAULT 0,
-        revoked INTEGER NOT NULL DEFAULT 0,
-        created_at INTEGER NOT NULL
-      );
-      CREATE TABLE IF NOT EXISTS repos (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        full_name_lc TEXT NOT NULL UNIQUE,
-        owner TEXT NOT NULL,
-        name TEXT NOT NULL,
-        handle TEXT NOT NULL UNIQUE,
-        created_at INTEGER NOT NULL
-      );
-      -- The index's copy of direct grants, by repository handle, for filtering cross-repo views
-      -- (the Index DO replaces it). Roles in the old names: reader, writer, admin.
-      CREATE TABLE IF NOT EXISTS grants (
-        repo TEXT NOT NULL,
-        agent TEXT NOT NULL,
-        role TEXT NOT NULL,
-        PRIMARY KEY (repo, agent)
-      );
-      INSERT OR IGNORE INTO accounts (login_lc, login, type, created_at) VALUES ('acceptance', 'acceptance', 'Organization', 0);
-      CREATE VIEW IF NOT EXISTS agents AS
-        SELECT login AS name, CASE type WHEN 'Bot' THEN 'agent' ELSE 'human' END AS kind, site_admin AS admin, revoked, created_at
-        FROM accounts WHERE type != 'Organization';
-    `);
-    this.sql.exec("CREATE INDEX IF NOT EXISTS grants_agent ON grants(agent, repo)");
-    this.sql.exec("CREATE TABLE IF NOT EXISTS grant_seq (repo TEXT NOT NULL, agent TEXT NOT NULL, seq INTEGER NOT NULL, PRIMARY KEY (repo, agent))");
-    // The cross-repository index (feed, repo summaries, reviews) moved to the Index DO
-    // (src/events/index-do.ts), fed by the `index` queue; drop what is left of it here.
-    this.sql.exec("DROP TABLE IF EXISTS events; DROP TABLE IF EXISTS repo_index; DROP TABLE IF EXISTS review_index;");
+    applyAspectMigrations(ctx.storage, REGISTRY_MIGRATIONS);
+    // DB_ACCOUNTS, the read copy this DO writes (src/d1migrate.ts): current before any call.
+    void ctx.blockConcurrencyWhile(() => migrateD1(this.sql, env.DB_ACCOUNTS, "accounts").catch((e) => console.error("DB_ACCOUNTS migration", e)));
+  }
+
+  /**
+   * Apply this DO's pending D1 migrations now and return the versions (admin, after a deploy:
+   * Workers read DB_ACCOUNTS before a quiet DO would wake and migrate it). Throws if D1 refuses.
+   */
+  async migrate(): Promise<Record<string, number>> {
+    return { "d1:accounts": await migrateD1(this.sql, this.env.DB_ACCOUNTS, "accounts") };
   }
 
   /** Repositories `p` reads, as SQL over `repo` (admins: all). */

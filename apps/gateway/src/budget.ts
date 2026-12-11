@@ -4,7 +4,7 @@
 //
 // `budgeted(env, budget)` returns an Env whose bindings count every call: Durable Object stub
 // calls (RPC methods and fetch), R2 operations (including multipart parts), service bindings,
-// and engine fetches made through `engineFetch`. A stray global `fetch()` inside the request is
+// D1 statements and batches, and engine fetches made through `engineFetch`. A stray global `fetch()` inside the request is
 // counted too, through AsyncLocalStorage.
 
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -134,7 +134,38 @@ function countedNamespace<T extends DurableObjectNamespace>(ns: T, budget: Budge
   });
 }
 
-export type BindingKind = "durable-object" | "r2" | "service";
+/**
+ * D1: every statement run (`first`, `all`, `run`, `raw`), every `batch` (one subrequest, however
+ * many statements) and `exec` count; `prepare`, `bind` and `withSession` are local. Statements
+ * stay the runtime's own objects (D1's batch reads their private state), so `prepare` and `bind`
+ * return them unproxied and the run methods are counted by wrapping each statement's own.
+ */
+const D1_RUNS = ["first", "all", "run", "raw"] as const;
+function countedStatement(st: D1PreparedStatement, budget: Budget, label: string): D1PreparedStatement {
+  const s = st as unknown as Record<string, unknown>;
+  for (const m of D1_RUNS) {
+    const f = st[m] as (...a: unknown[]) => unknown;
+    s[m] = (...a: unknown[]) => (budget.spend(`${label}.${m}`), Reflect.apply(f, st, a));
+  }
+  const bind = st.bind;
+  s.bind = (...a: unknown[]) => countedStatement(Reflect.apply(bind, st, a) as D1PreparedStatement, budget, label);
+  return st;
+}
+
+function countedD1<T extends D1Database | D1DatabaseSession>(db: T, budget: Budget, label: string): T {
+  return new Proxy(db, {
+    get(t, p) {
+      const v = Reflect.get(t, p, t);
+      if (typeof v !== "function") return v;
+      if (p === "prepare") return (q: string) => countedStatement((v as D1Database["prepare"]).call(t, q), budget, label);
+      if (p === "withSession") return (...a: unknown[]) => countedD1(Reflect.apply(v, t, a) as D1DatabaseSession, budget, label);
+      if (p === "batch" || p === "exec") return (...a: unknown[]) => (budget.spend(`${label}.${p}`), Reflect.apply(v, t, a));
+      return (...a: unknown[]) => Reflect.apply(v, t, a);
+    },
+  });
+}
+
+export type BindingKind = "durable-object" | "r2" | "service" | "d1";
 
 /**
  * An Env whose every binding counts its calls against `budget`. Bindings are classified by
@@ -148,6 +179,7 @@ export function budgeted<E extends object>(env: E, budget: Budget, kinds: Record
     if (!v || (typeof v !== "object" && typeof v !== "function")) out[k] = v;
     else if (kinds[k] === "durable-object") out[k] = countedNamespace(v as DurableObjectNamespace, budget, k);
     else if (kinds[k] === "r2") out[k] = countedR2(v as R2Bucket, budget, k);
+    else if (kinds[k] === "d1") out[k] = countedD1(v as D1Database, budget, k);
     else out[k] = counted(v, budget, k, null);
   }
   budgets.set(out, budget);

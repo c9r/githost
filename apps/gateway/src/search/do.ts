@@ -1,4 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
+import { applyAspectMigrations, baseline, type Migration } from "../migrate";
 import type { IssueDoc } from "../issues/search";
 import { ISSUE_SCHEMA, searchIssues, upsertIssues } from "./issues";
 import { addCommits, type EngineCommit, META_SCHEMA, type RepoRow, type Search as MetaSearch, searchCommits, searchRepos, upsertRepo } from "./meta";
@@ -47,24 +48,35 @@ const DELETE_MAX = 1000;
 /** Rows per table one dropRepo() call deletes. */
 const DROP_PAGE = 2000;
 
+/**
+ * The search schema from before versions began (githost 1e8d7149), frozen: version 1 of
+ * SEARCH_MIGRATIONS (src/migrate.ts). A change is a new entry at the end of the list.
+ */
+function searchBaseline(sql: SqlStorage): void {
+  sql.exec(`
+    CREATE TABLE IF NOT EXISTS code_index (
+      repo TEXT PRIMARY KEY, indexed TEXT NOT NULL, segments TEXT NOT NULL,
+      updated_at INTEGER NOT NULL, stats TEXT
+    );
+    CREATE TABLE IF NOT EXISTS garbage (key TEXT PRIMARY KEY, at INTEGER NOT NULL);
+  `);
+  sql.exec(META_SCHEMA);
+  // #102: walks by this code mark their row v = 2; a row without it is the earlier walker's.
+  if (!sql.exec<{ name: string }>("PRAGMA table_info(commit_walk)").toArray().some((c) => c.name === "v"))
+    sql.exec("ALTER TABLE commit_walk ADD COLUMN v INTEGER");
+  sql.exec(ISSUE_SCHEMA);
+}
+
+/** This class's schema migrations, in the order they apply. Append only (docs/UPGRADING.md). */
+export const SEARCH_MIGRATIONS: readonly Migration[] = [baseline("search", (s) => searchBaseline(s.sql))];
+
 export class Search extends DurableObject {
   private sql: SqlStorage;
 
   constructor(ctx: DurableObjectState, env: unknown) {
     super(ctx, env as never);
     this.sql = ctx.storage.sql;
-    this.sql.exec(`
-      CREATE TABLE IF NOT EXISTS code_index (
-        repo TEXT PRIMARY KEY, indexed TEXT NOT NULL, segments TEXT NOT NULL,
-        updated_at INTEGER NOT NULL, stats TEXT
-      );
-      CREATE TABLE IF NOT EXISTS garbage (key TEXT PRIMARY KEY, at INTEGER NOT NULL);
-    `);
-    this.sql.exec(META_SCHEMA);
-    // #102: walks by this code mark their row v = 2; a row without it is the earlier walker's.
-    if (!this.sql.exec<{ name: string }>("PRAGMA table_info(commit_walk)").toArray().some((c) => c.name === "v"))
-      this.sql.exec("ALTER TABLE commit_walk ADD COLUMN v INTEGER");
-    this.sql.exec(ISSUE_SCHEMA);
+    applyAspectMigrations(ctx.storage, SEARCH_MIGRATIONS);
   }
 
   private row(r: { repo: string; indexed: string; segments: string; updated_at: number; stats: string | null }): Manifest {

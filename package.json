@@ -11,6 +11,7 @@
     "gate:quick": "node scripts/gate.mjs",
     "acceptance:serve": "node scripts/serve.mjs",
     "deploy:dry-run": "node scripts/deploy-dry-run.mjs",
+    "backup": "node scripts/backup.mjs",
     "test:api": "node tests/api/run.mjs --serve",
     "typecheck": "pnpm -r typecheck",
     "test": "cargo test --workspace && pnpm -r test",
