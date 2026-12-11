@@ -744,8 +744,28 @@ async function main() {
 
   } // part "forks"
 
-  // ---- part "limits": rate limits, on a host of its own with tiny limits (tests/api/limits.mjs) ----
-  if (part("limits") && server)
+  // ---- part "limits": the production defaults here; the rest on a host of its own with tiny limits (tests/api/limits.mjs) ----
+  if (part("limits"))
+    await check("limits: an ordinary agent on this host runs on the production defaults: core 5000, graphql 5000, and 80 writes a minute", async () => {
+      // Made directly, not by mk(), which lifts every principal past the limits (tests/api/unthrottle.mjs).
+      const a = await ok("POST", "/acceptance/agents", { body: { name: `plain-${R}` } });
+      const auth = `Bearer ${a.token}`;
+      const u = await call("GET", "/api/v3/user", { auth });
+      eq([u.status, u.headers.get("x-ratelimit-limit"), u.headers.get("x-ratelimit-used"), u.headers.get("x-ratelimit-resource")], [200, "5000", "1", "core"], "headers");
+      const rl = (await call("GET", "/api/v3/rate_limit", { auth })).json;
+      eq([rl.resources.core.limit, rl.resources.graphql.limit], [5000, 5000], "GET /rate_limit");
+      const g = await call("POST", "/api/graphql", { auth, body: { query: "query { viewer { login } }" } });
+      eq([g.headers.get("x-ratelimit-limit"), g.headers.get("x-ratelimit-resource")], ["5000", "graphql"], "graphql");
+      // The secondary limit: 80 content-creating writes a minute, the 81st refused.
+      for (let i = 0; i < 80; i++) {
+        const w = await call("PATCH", "/api/v3/user", { auth, body: { bio: `w${i}` } });
+        expect(w.status === 200, `write ${i + 1}: ${w.status} ${w.text}`);
+      }
+      const over = await call("PATCH", "/api/v3/user", { auth, body: { bio: "81" } });
+      eq(over.status, 429, "the 81st write in a minute");
+      expect(Number(over.headers.get("retry-after")) >= 1, "Retry-After");
+    });
+  if (partName === "limits" && server)
     await check("limits: rate limits end to end (own host, tiny limits): headers, 403/429, reset, free 304s, caps, admin, anonymous, git unthrottled, Octokit throttling", async () => {
       const r = await new Promise((resolve) => {
         const c = spawn(process.execPath, [join(root, "tests/api/limits.mjs"), "--serve"], { cwd: root, env: { ...process.env, PORT: "", ACCEPTANCE_TOKEN: TOKEN }, stdio: ["ignore", "pipe", "pipe"] });
