@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // The UI gate: visual regressions and the state rule, on /-/ui and the key pages.
 //
-//   node tests/ui/run.mjs --serve             check against tests/ui/baselines (gate.mjs suite "ui")
+//   node tests/ui/run.mjs --serve [--all-pages]  check against tests/ui/baselines; --all-pages also checks
+//                                             the state rule on every page scripts/ui-pages.mjs lists (gate.mjs suite "ui")
 //   node tests/ui/run.mjs --serve --update    shoot new baselines (pnpm ui:baselines), then commit them
 //   [--only ui,needs-you] [--plant fill-bar|bar-radius|shift] [--base URL --seed FILE] [--keep]
 //
@@ -27,6 +28,7 @@ import { seedCi } from "../../scripts/seed-ci.mjs";
 import { servePort } from "../port.mjs";
 import { checkStates, compare, fullShot, normalize, pack } from "./shoot.mjs";
 import { selfTest } from "./selftest.mjs";
+import { findCommits, shots as allPages } from "../../scripts/ui-pages.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const BASELINES = join(root, "tests/ui/baselines");
@@ -36,6 +38,8 @@ const flag = (k) => args.includes(k);
 const UPDATE = flag("--update");
 const ONLY = opt("--only")?.split(",");
 const PLANT = opt("--plant");
+// --all-pages: also the state rule (no shots) on every other page scripts/ui-pages.mjs lists.
+const ALL_PAGES = flag("--all-pages");
 // The story's "now": every seeded time is before it, and relative times are read at it.
 const SEED_NOW = "2026-12-01T12:00:00.000Z";
 const THEMES = ["light", "dark"];
@@ -127,6 +131,13 @@ try {
   const seed = JSON.parse(readFileSync(seedFile, "utf8"));
   const session = await (await fetch(`${BASE}/api/session`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: seed.human, token: seed.token }) })).json();
   const pages = PAGES(seed).filter((p) => !ONLY || ONLY.includes(p.id));
+  let rulePages = [];
+  if (ALL_PAGES) {
+    seed.commits = await findCommits(BASE, seed, `githost_session=${session.session}`);
+    const shot = new Set(pages.map((p) => p.path));
+    // Focus shots are the same pages again; ui-shots' list keeps its own ids and expected statuses.
+    rulePages = allPages(seed).filter((p) => !p.focus && !shot.has(p.path) && (!ONLY || ONLY.includes(p.id)));
+  }
 
   // 3. Shoot, compare, check.
   const diffDir = process.env.UI_DIFF_DIR ? resolve(process.env.UI_DIFF_DIR) : mkdtempSync(join(resolve(tmpdir()), "githost-ui-diff-"));
@@ -180,11 +191,29 @@ try {
           await page.close();
         }
       }
+      for (const p of rulePages) {
+        if (p.auth === false) await ctx.clearCookies();
+        const page = await ctx.newPage();
+        try {
+          const res = await page.goto(BASE + p.path, { waitUntil: "load" });
+          if (res?.status() !== (p.status ?? 200)) { rules.push(`${p.id} (${p.path}) ${theme} ${width}: answered ${res?.status()}, expected ${p.status ?? 200}`); continue; }
+          await page.evaluate(() => document.fonts.ready);
+          const cdp = await ctx.newCDPSession(page);
+          for (const v of await checkStates(page, cdp))
+            rules.push(`${p.id} (${p.path}) ${theme} ${width} [${v.states.join(", ")}]: ${v.problem}: ${v.selector}\n    ${v.indicators.join("; ")}`);
+        } catch (e) {
+          rules.push(`${p.id} (${p.path}) ${theme} ${width}: ${e.message.split("\n")[0]}`);
+        } finally {
+          await page.close();
+          if (p.auth === false) await ctx.addCookies([{ name: "githost_session", value: session.session, url: BASE }]);
+        }
+      }
     } finally {
       await ctx.close();
     }
   })));
   const shots = pages.length * THEMES.length * WIDTHS.length;
+  const views = (pages.length + rulePages.length) * THEMES.length * WIDTHS.length;
   if (UPDATE) {
     // Baselines no page makes any more go, so the folder holds only what is checked.
     if (!ONLY) for (const f of readdirSync(BASELINES)) if (f.endsWith(".png") && !written.includes(f)) unlinkSync(join(BASELINES, f));
@@ -197,7 +226,7 @@ try {
   if (rules.length) {
     console.log(`\nFAIL state rule: ${rules.length} items break the state rule (docs/UI.md "Checking your page"):`);
     for (const r of rules) console.log(`  ${r}`);
-  } else say(`state rule: clean on ${shots} page views at rest, hover, focus and active`);
+  } else say(`state rule: clean on ${views} page views at rest, hover, focus and active`);
   failures += (UPDATE ? 0 : visual.length) + rules.length;
 } catch (e) {
   failures++;
