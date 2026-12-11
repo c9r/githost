@@ -1298,7 +1298,7 @@ and the resulting state over REST:
   `gh api graphql` (variables; an outsider gets GitHub's `NOT_FOUND`);
 - `gh repo view` (also `--json`), `gh repo clone`, `gh repo create --private [--clone]`;
 - `gh issue create`, `list` (also `--state`, `--json`), `view` (also `--comments`), `comment`, `close`;
-- `gh pr create -H -B`, `list` (also `--json`), `view`, `checks --watch`, `diff` (also `--patch`,
+- `gh pr create -H -B` (also from a fork, `-H <owner>:<branch>`), `list` (also `--json`), `view`, `checks --watch`, `diff` (also `--patch`,
   `--name-only`), `review --approve`,
   `merge --merge | --squash --delete-branch | --auto` (auto-merge waits on a required check);
 - `gh run list` (also `--json`), `view` (also `--log`), `watch --exit-status`, `rerun`.
@@ -1328,9 +1328,6 @@ depends on something githost doesn't have.
 - `gh pr merge --disable-auto` (`PullRequestAutoMergeDisable`), `gh pr checkout`, `gh pr ready`,
   `gh pr close` / `reopen`, `gh pr comment`, `gh pr review --request-changes` / `--comment`,
   and PR and issue templates (`Repository_fields`).
-- `gh pr create` from a fork (`-H <owner>:<branch>`): gh sends `createPullRequest` with
-  `headRepositoryId`, whose plan exceeds `/api/graphql`'s cost limit. Open the pull request with
-  REST, `POST /repos/{owner}/{repo}/pulls` with `head: "<owner>:<branch>"` (or `gh api`).
 - `gh run download` (artifacts), `gh run cancel`, `gh run delete`, `gh workflow …`, `gh cache …`,
   `gh secret …`, `gh variable …`, `gh ruleset …`, `gh release …`, `gh label …`.
   Several of these have REST endpoints here, but gh's use of them isn't tested.
