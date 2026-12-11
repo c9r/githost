@@ -300,7 +300,14 @@
   line-height: 1.125rem;
   text-align: center;
   font-variant-numeric: tabular-nums;
-  /* On the text's baseline, no raise, in a heading too (tests/ui: the baseline rule). */
+  /* A count is a box beside text, so, like a mark, it centers on the text's cap height (tests/ui:
+     the baseline rule's mark check): its own middle sits about 4.3px above its baseline, so a
+     raise lifts it to half the cap height of 14px text, and more beside a heading's. */
+  vertical-align: 0.1em;
+}
+h2 .count,
+h2 .counter {
+  vertical-align: 0.2em;
 }
 .counter-primary {
   background: var(--bg-accent-emphasis);

@@ -477,12 +477,27 @@ and the files with highlighting); the rest is the shell's and the page's fixed c
 `node scripts/ui-shots.mjs --shoot --only <ids>` shoots light and dark at 1440 and 390 through
 the platform browser; add your page to its list. `--shoot --rows` crops dense text rows (Lately, a
 review timeline, a table) at 2x (`--scales 1,2` adds 1x), to check names, refs and labels sitting on
-the text's baseline up close; the UI gate's baseline rule checks the same thing in the DOM on every run
-(an inline component's text more than 0.5px off its line's baseline fails, and so does a mark more than
-1px off the middle of its name's cap height). To check it on any branch without the rest of the gate:
-`pnpm ui:rule` (the gate's pages), `pnpm ui:rule --only needs-you,pull`, or `pnpm ui:rule --paths
-/pulls,/acceptance/atlas/commits` (any paths, on the seeded host). It serves and seeds, then reads the
-DOM: no captures. `node tests/ui/run.mjs --serve --rule all` adds the state rule. `pnpm test:web` runs axe on every listed page in jsdom, and, when `$PROGRAM_BROWSER` is set, again
+the text's baseline up close.
+
+**Alignment in a line: two classes, both checked by the UI gate's baseline rule** (`tests/ui/rule.mjs`
+`baselineRule`, measured in the DOM from Range rects and the fonts' metrics on every gate run):
+
+1. **Text sits on the line's baseline, within ±0.5px.** Names, refs, oids, links and label pills in a
+   sentence: any atomic inline (`display: inline-block | inline-flex | inline-grid | inline-table`) with
+   text of its own, e.g. `.who`, `.who > a`, `.ref`, `.oid`, `.label`, `.state`. Its text's baseline
+   is compared with the baseline of the nearest text of the line around it. An inline-flex box takes
+   its baseline from its first item, so align by `baseline` and center a swatch or icon on its own;
+   an `overflow: hidden` inline-block takes it from its bottom edge, so clip with `overflow: clip`.
+2. **Boxes and marks are centered on the adjacent text's cap-height middle, within ±1px.** Avatars
+   and agent marks beside a name (`.who > .mark`, against the name), and count pills (`.counter`,
+   `.count`, against the text of their line, a heading's too). A box isn't on the baseline: its middle
+   is half the text's cap height above the text's baseline. Icons in text aren't measured yet.
+
+No exceptions or allowances: a page that breaks either fails the gate. To check any branch without
+the rest of the gate: `pnpm ui:rule` (the gate's pages), `pnpm ui:rule --only needs-you,pull`, or
+`pnpm ui:rule --paths /pulls,/acceptance/atlas/commits` (any paths, on the seeded host); `--debug`
+lists every measurement, passing or not. It serves and seeds, then reads the DOM: no captures.
+`node tests/ui/run.mjs --serve --rule all` adds the state rule. `pnpm test:web` runs axe on every listed page in jsdom, and, when `$PROGRAM_BROWSER` is set, again
 in the real Chrome (light at 390, dark at 1440): that run also fails any page wider than its
 viewport and catches what jsdom can't compute (contrast, link-in-text-block,
 scrollable-region-focusable). Run it with `$PROGRAM_BROWSER` set before landing UI changes.
