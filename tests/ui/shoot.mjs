@@ -42,6 +42,11 @@ export async function normalize(page, { now, mask = [] }) {
       .replace(/\b\d{2,} h \d\d m\b/g, "1 h 00 m");
     const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
     for (let n = walk.nextNode(); n; n = walk.nextNode()) { const v = fix(n.nodeValue); if (v !== n.nodeValue) n.nodeValue = v; }
+    // An id that happens to be all digits ("64242990") has no letter to tell it from a number:
+    // inside a link to a commit, any 7–40 hex token is an id.
+    for (const a of document.querySelectorAll('a[href*="/commit/"], a[href*="/commits/"], a[href*="/tree/"], a[href*="/blob/"]'))
+      for (const t of [...a.childNodes].concat([...a.querySelectorAll("*")].flatMap((e) => [...e.childNodes])))
+        if (t.nodeType === 3 && /\b[0-9a-f]{7,40}\b/.test(t.nodeValue)) t.nodeValue = t.nodeValue.replace(/\b[0-9a-f]{7,40}\b/g, (m) => "0".repeat(m.length));
     for (const el of document.querySelectorAll("input, textarea")) { const v = fix(el.value); if (v !== el.value) el.value = v; }
     const style = document.createElement("style");
     // Aliased text: the same layout and glyphs, but no anti-aliasing noise, and PNGs about 5x smaller
@@ -109,9 +114,13 @@ export async function fullShot(page) {
   if (band > 50 && rowsEqual(img, 0, vh, band)) { tall.ok = false; tall.why = "the second window-height repeated the first (tiled)"; }
   if (top && tall.ok) {
     tall.checked = true;
-    // The top window-height, less its bottom 100px (content sized in vh may differ there).
+    // The top window-height, less its bottom 100px (content sized in vh may differ there). Not byte
+    // for byte: a stretched viewport rasterizes flat colors a unit off in some tiles (measured);
+    // tiling or misplaced content differs by far more than pixelmatch's 0.1.
     const n = Math.max(0, vh - 100);
-    const same = top.width === img.width && top.data.subarray(0, n * top.width * 4).equals(img.data.subarray(0, n * img.width * 4));
+    const crop = (p) => { const o = new PNG({ width: p.width, height: n }); PNG.bitblt(p, o, 0, 0, p.width, n, 0, 0); return o; };
+    const a = crop(top), c = crop(img);
+    const same = top.width === img.width && pixelmatch(a.data, c.data, null, a.width, n, { threshold: 0.1, includeAA: false }) === 0;
     if (!same) { tall.ok = false; tall.why = "the tall capture's top differed from a plain viewport capture"; }
   }
   if (!tall.ok) {
@@ -154,14 +163,42 @@ export function pack(buf) {
   return PNG.sync.write(PNG.sync.read(buf), { colorType: 2, deflateLevel: 9 });
 }
 
-/** Compare two PNGs: { ok, pixels, size, diff (PNG buffer, or null when sizes differ) }. */
+// Raster noise: a page shot in one stretched capture can differ run to run by a few isolated
+// anti-aliased edge pixels (rounded corners, borders), a few units off (measured: ≤ 11). A differing
+// pixel is noise when its cluster (8-connected) has at most NOISE_CLUSTER pixels and none differs by
+// more than NOISE_DELTA in a channel. A faint fill (a region) and a 1px shift (lines) are never noise.
+export const NOISE_CLUSTER = 3;
+export const NOISE_DELTA = 16;
+
+/** Compare two PNGs: { ok, pixels (counted, noise excluded), noise, why, diff (PNG, or null when sizes differ) }. */
 export function compare(actualBuf, baselineBuf) {
   const a = PNG.sync.read(actualBuf), b = PNG.sync.read(baselineBuf);
   if (a.width !== b.width || a.height !== b.height)
     return { ok: false, pixels: null, why: `size ${a.width}x${a.height}, baseline ${b.width}x${b.height}`, diff: null };
-  const diff = new PNG({ width: a.width, height: a.height });
-  const pixels = pixelmatch(a.data, b.data, diff.data, a.width, a.height, { threshold: THRESHOLD, includeAA: false, alpha: 0.2 });
-  return { ok: pixels <= MAX_DIFF_PIXELS, pixels, why: `${pixels} pixels differ`, diff: pixels ? PNG.sync.write(diff) : null };
+  const W = a.width, H = a.height;
+  const diff = new PNG({ width: W, height: H });
+  const flagged = pixelmatch(a.data, b.data, diff.data, W, H, { threshold: THRESHOLD, includeAA: false, alpha: 0.2 });
+  if (!flagged) return { ok: true, pixels: 0, noise: 0, why: "0 pixels differ", diff: null };
+  const isDiff = (i) => diff.data[i * 4] === 255 && diff.data[i * 4 + 1] === 0 && diff.data[i * 4 + 2] === 0;
+  const delta = (i) => Math.max(Math.abs(a.data[i * 4] - b.data[i * 4]), Math.abs(a.data[i * 4 + 1] - b.data[i * 4 + 1]), Math.abs(a.data[i * 4 + 2] - b.data[i * 4 + 2]));
+  const seen = new Uint8Array(W * H);
+  let pixels = 0, noise = 0;
+  for (let i = 0; i < W * H; i++) {
+    if (seen[i] || !isDiff(i)) continue;
+    const stack = [i], cluster = [];
+    seen[i] = 1;
+    while (stack.length) {
+      const j = stack.pop(); cluster.push(j);
+      const x = j % W, y = (j - x) / W;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        const nx = x + dx, ny = y + dy, k = ny * W + nx;
+        if (nx >= 0 && ny >= 0 && nx < W && ny < H && !seen[k] && isDiff(k)) { seen[k] = 1; stack.push(k); }
+      }
+    }
+    if (cluster.length <= NOISE_CLUSTER && cluster.every((j) => delta(j) <= NOISE_DELTA)) noise += cluster.length;
+    else pixels += cluster.length;
+  }
+  return { ok: pixels <= MAX_DIFF_PIXELS, pixels, noise, why: `${pixels} pixels differ${noise ? ` (+${noise} isolated noise pixels ignored)` : ""}`, diff: pixels ? PNG.sync.write(diff) : null };
 }
 
 /**
