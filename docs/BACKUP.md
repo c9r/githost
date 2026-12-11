@@ -116,6 +116,7 @@ In order, from the least to the most drastic:
      This calls `POST /api/admin/pitr`. The object's next session starts at that moment, and the command restarts it. The answer includes `undo`, a bookmark for the state just before the recovery: `pnpm backup pitr … --bookmark <undo>` puts it back. Cloudflare's point-in-time recovery restores the object's SQLite only. Three things follow from that:
      - **Git data lives in R2.** A repack deletes old packs 15 minutes after it runs. If a repack ran after the moment you recover to, the recovered refs can point into packs that are gone. The command checks this and reports `missing_packs`. If any are missing, restore that repository from its export instead.
      - **Cross-repository views follow.** A recovered repository tells the index its state afresh. The cross-repository feed may still show events from after the moment. A recovered account's place in those lists catches up with its next change.
+     - **The D1 read copies catch up.** Recovering the Registry starts a re-mirror of its D1 copy (`remirror({prune: true})`). It re-sends every row and deletes the rows the recovered Registry no longer has. `pnpm backup pitr registry` waits until it's done. Until then, reads can briefly show accounts from after the moment.
      - **Recover related objects to the same moment.** A repository's access rows and the accounts they name are separate objects, so recover them together.
 
      Source: Cloudflare, *SQLite-backed Durable Object Storage*, point-in-time recovery.

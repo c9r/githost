@@ -9,7 +9,7 @@ import { teamsOf } from "./pulls/owners";
 import { importRoutes } from "./imports";
 // The JSON API for people and agents: docs/API.md.
 import { actorOf } from "./events/emit";
-import { accountStub, type Env, json, publicOrigin, repoStub, sha256Hex } from "./env";
+import { accountStub, type Env, json, publicOrigin, registry, repoStub, sha256Hex } from "./env";
 import { matchesAny, normalizePattern, validPattern } from "./patterns";
 import type { Kind, Principal } from "./registry";
 import type { EventQuery, Reader } from "./events/index-do";
@@ -803,7 +803,17 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     }
     await stub.restart().catch(() => {}); // the object ends its session: this call always fails
     const after = object === "repo" ? await repoStub(env, name).recovered() : null;
-    return json({ object, name, bookmark: done.bookmark, undo: done.undo, ...(after ? { packs: after.packs, missing_packs: after.missing } : {}) });
+    // The Registry's D1 read copy is now ahead of it: re-send every row and delete what the
+    // recovered object no longer has, from its alarm. POST /api/admin/mirror/sync reports progress.
+    const mirror = object === "registry" ? await registry(env).remirror({ prune: true }) : null;
+    return json({
+      object,
+      name,
+      bookmark: done.bookmark,
+      undo: done.undo,
+      ...(after ? { packs: after.packs, missing_packs: after.missing } : {}),
+      ...(mirror ? { mirror_queued: mirror.queued } : {}),
+    });
   }
 
   if (parts[0] === "orgs") return orgRoutes(req, env, url, auth, parts.slice(1));
