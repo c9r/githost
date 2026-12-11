@@ -52,7 +52,8 @@ async function getBranch(c: V3Ctx): Promise<Response> {
 
 /**
  * `DELETE /repos/{o}/{r}/git/refs/{ref}`, `{ref}` as `heads/<branch>` or `tags/<tag>`, its
- * slashes plain or encoded (gh sends `heads%2F<branch>`). 204; 422 "Reference does not exist".
+ * slashes plain or encoded (gh sends `heads%2F<branch>`). 204; 422 "Reference does not exist";
+ * 422 "Cannot delete this protected branch"; 403 for a ref the caller may not push.
  */
 async function deleteRef(c: V3Ctx): Promise<Response> {
   const rest = c.params.ref.replace(/^refs\//, "");
@@ -63,7 +64,8 @@ async function deleteRef(c: V3Ctx): Promise<Response> {
   if (!cur) return ghError(422, "Reference does not exist");
   const d = pushCheck({ ref, new: ZERO_ID }, c.auth as Authorized, undefined);
   // GitHub's message for a protected branch; our reason (which rule, what to do) as the hint.
-  if (d.error) return isProtected(c, ref) ? ghError(422, "Cannot delete this protected branch", { hint: d.error }) : ghError(422, d.error);
+  // A ref outside the caller's reach (a writer scoped to other refs) is a permission refusal: 403.
+  if (d.error) return isProtected(c, ref) ? ghError(422, "Cannot delete this protected branch", { hint: d.error }) : ghError(403, d.error);
   const full = c.full!;
   const [r] = await c.repo.update(
     { repo: full.handle, name: c.actor.name, kind: c.actor.kind, ...(c.actor.id !== undefined ? { id: c.actor.id } : {}) },
