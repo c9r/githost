@@ -1259,6 +1259,7 @@ fn repack(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<serde_json::Value> {
         }
     }
     if ids.is_empty() {
+        drop_merged(cfg, repo, &r, None);
         return Ok(serde_json::json!({"key": r.key, "objects": 0, "bytes": 0}));
     }
     let db = odb(cfg, repo)?;
@@ -1276,8 +1277,50 @@ fn repack(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<serde_json::Value> {
     upload(cfg, &r.key, &path)?;
     let o = index_into(cfg, repo, &mut BufReader::with_capacity(1 << 20, std::fs::File::open(&path)?))?;
     record(cfg, repo, &r.key, &o)?;
-    eprintln!("repack {repo}: {} packs into {} objects, {bytes} bytes, in {:?}", r.merge.len(), o.index.num_objects, t.elapsed());
+    let new_name = o.index.data_hash.to_string();
+    let freed = drop_merged(cfg, repo, &r, Some(&new_name));
+    eprintln!("repack {repo}: {} packs into {} objects, {bytes} bytes, in {:?}; {freed} cache bytes freed", r.merge.len(), o.index.num_objects, t.elapsed());
     Ok(serde_json::json!({"key": r.key, "objects": o.index.num_objects, "bytes": bytes}))
+}
+
+/// Drop the merged packs from this repository's cache once the repack output holds their
+/// objects (LANDING #108): without it the cache grows to Σ pushed + Σ repack outputs while R2
+/// holds only the live packs. Marker first, so a request that still lists a merged key refills
+/// it from R2 (kept there for the gateway's grace period) instead of trusting missing files;
+/// then .idx before .pack, so a reader never sees an index without its pack. Open readers keep
+/// their mappings. A file a kept pack or the output still names (same checksum) is left alone;
+/// a fork's copy is its own hard link (forks::link_from_owner). Also swept: any other key not
+/// in the live list whose marker is over a minute old (a fetch that raced an earlier swap
+/// refilled it). Whatever is dropped wrongly is refilled from R2 on the next request that lists
+/// it. Best-effort: a failure leaves the files in the cache, as before. → bytes freed.
+fn drop_merged(cfg: &Cfg, repo: &str, r: &RepackReq, new_name: Option<&str>) -> u64 {
+    let name_of = |k: &String| std::fs::read_to_string(marker(cfg, repo, k)).ok().map(|n| n.trim().to_owned());
+    let mut keep: HashSet<String> = r.packs.iter().filter(|k| !r.merge.contains(k)).filter_map(name_of).collect();
+    keep.extend(new_name.map(str::to_owned));
+    let pack_dir = objects_dir(cfg, repo).join("pack");
+    // The merged keys, plus any other key no longer live: a fetch that raced an earlier swap
+    // refilled it. A marker younger than a minute may be a push not yet in the pack list.
+    let live: HashSet<String> = r.packs.iter().chain([&r.key]).map(|k| k.replace('/', "_")).collect();
+    let mut doomed: Vec<PathBuf> = r.merge.iter().map(|k| marker(cfg, repo, k)).collect();
+    if let Ok(dir) = std::fs::read_dir(cfg.data.join(repo).join("keys")) {
+        let old = |e: &std::fs::DirEntry| e.metadata().and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|a| a.as_secs() > 60));
+        doomed.extend(dir.flatten().filter(|e| !live.contains(&*e.file_name().to_string_lossy()) && old(e)).map(|e| e.path()));
+    }
+    let mut freed = 0;
+    for m in doomed {
+        let Some(name) = std::fs::read_to_string(&m).ok().map(|n| n.trim().to_owned()) else { continue };
+        if std::fs::remove_file(&m).is_err() || !keep.insert(name.clone()) {
+            continue;
+        }
+        for ext in ["idx", "pack"] {
+            let f = pack_dir.join(format!("pack-{name}.{ext}"));
+            let len = std::fs::metadata(&f).map(|m| m.len()).unwrap_or(0);
+            if std::fs::remove_file(&f).is_ok() {
+                freed += len;
+            }
+        }
+    }
+    freed
 }
 
 fn parse_oids(list: &[String]) -> Vec<ObjectId> {
@@ -1532,5 +1575,49 @@ mod read_commands_tests {
         let e = read_commands(&mut &b[..]).unwrap_err();
         assert!(e.to_string().starts_with("command list too long: over 1024 KiB"), "{e}");
         assert!(!e.downcast_ref::<TooManyCommands>().unwrap().capabilities.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod drop_merged_tests {
+    use super::*;
+
+    fn put(cfg: &Cfg, repo: &str, key: &str, name: &str) {
+        let pack = objects_dir(cfg, repo).join("pack");
+        std::fs::create_dir_all(&pack).unwrap();
+        for ext in ["pack", "idx"] {
+            std::fs::write(pack.join(format!("pack-{name}.{ext}")), name).unwrap();
+        }
+        let m = marker(cfg, repo, key);
+        std::fs::create_dir_all(m.parent().unwrap()).unwrap();
+        std::fs::write(m, name).unwrap();
+    }
+
+    #[test]
+    fn drops_merged_packs_but_not_kept_or_output() {
+        let data = std::env::temp_dir().join(format!("drop-merged-{}", std::process::id()));
+        let cfg = Cfg { data: data.clone(), gateway: String::new(), secret: String::new(), fill: Arc::default() };
+        let (r, k) = ("r", |n: &str| format!("r/{n}.pack"));
+        put(&cfg, r, &k("kept"), "aaaa");
+        put(&cfg, r, &k("m1"), "bbbb");
+        put(&cfg, r, &k("m2"), "cccc");
+        put(&cfg, r, &k("same"), "aaaa"); // same checksum as a kept pack
+        put(&cfg, r, &k("out"), "dddd");
+        put(&cfg, r, &k("stray"), "eeee"); // refilled by a fetch that raced an earlier swap
+        put(&cfg, r, &k("fresh"), "ffff"); // a push not yet in the pack list
+        let hour_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+        std::fs::File::options().write(true).open(marker(&cfg, r, &k("stray"))).unwrap().set_modified(hour_ago).unwrap();
+        let req = RepackReq { packs: vec![k("kept"), k("m1"), k("m2"), k("same")], merge: vec![k("m1"), k("m2"), k("same")], key: k("out") };
+        let freed = drop_merged(&cfg, r, &req, Some("dddd"));
+        let pack = objects_dir(&cfg, r).join("pack");
+        let has = |n: &str| pack.join(format!("pack-{n}.pack")).exists() && pack.join(format!("pack-{n}.idx")).exists();
+        assert!(has("aaaa") && has("dddd") && has("ffff"), "kept, output and a fresh push stay");
+        assert!(!pack.join("pack-bbbb.pack").exists() && !pack.join("pack-cccc.idx").exists() && !pack.join("pack-eeee.pack").exists(), "merged and stray go");
+        assert_eq!(freed, 24);
+        for m in ["m1", "m2", "same", "stray"] {
+            assert!(!marker(&cfg, r, &k(m)).exists(), "{m}'s marker goes");
+        }
+        assert!(marker(&cfg, r, &k("kept")).exists());
+        std::fs::remove_dir_all(data).ok();
     }
 }
