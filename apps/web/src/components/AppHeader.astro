@@ -52,7 +52,7 @@ const q = Astro.url.pathname === "/search" ? (Astro.url.searchParams.get("q") ??
       <nav class="sections" aria-label="Main">
         <ul>
           {SECTIONS.map((s) => (
-            <li><a href={s.href} aria-current={section === s.key ? "page" : undefined}>{s.label}</a></li>
+            <li><a href={s.href} aria-current={section === s.key ? "page" : undefined}><span class="section-label" data-text={s.label}>{s.label}</span></a></li>
           ))}
         </ul>
       </nav>
