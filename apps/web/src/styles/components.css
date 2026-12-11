@@ -398,7 +398,7 @@ h2 .counter {
   border-bottom-color: var(--border-default);
 }
 .underline-nav a[aria-current="page"] {
-  font-weight: var(--fw-semibold);
+  font-weight: var(--fw-medium);
 }
 .underline-nav a[aria-current="page"] .octicon {
   color: var(--fg-default);
@@ -417,7 +417,7 @@ h2 .counter {
 }
 .underline-nav-label::after {
   content: attr(data-text);
-  font-weight: var(--fw-semibold);
+  font-weight: var(--fw-medium);
   height: 0;
   visibility: hidden;
   overflow: hidden;
@@ -757,7 +757,7 @@ table.data caption + thead th {
   background: var(--bg-canvas);
 }
 table.data tbody th {
-  font-weight: var(--fw-semibold);
+  font-weight: var(--fw-medium);
 }
 table.data tbody tr:last-child > * {
   border-bottom: 0;
@@ -945,7 +945,7 @@ legend {
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--fg-default);
-  font-weight: var(--fw-semibold);
+  font-weight: var(--fw-medium);
 }
 /* The kind after a name ("agent"): a quiet tag with its chip, lighter than the name it qualifies. */
 .who > .kind-label {
