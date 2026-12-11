@@ -11,6 +11,9 @@ Each Durable Object's storage, and each D1 database, holds at most 10 GB. Anythi
 |---|---|---|
 | Events waiting to go to the queues (the outbox of each repository and organization) | 7 days after they're sent. That's longer than the queues retry. Unsent events are kept until they're sent. | Deleted. The repository's event feed, webhooks and notifications have their own copies. |
 | CI events (`GET …/actions/events`) | 90 days, the same as the event feed. | Deleted. A cursor older than that gets `410`: read the current state (`GET …/actions/runs`), then start again without `after`. |
+| Webhook deliveries (the request and response, for redelivery) | 30 days after `delivered_at`, and at most the last 500 per hook. Stored bodies stop at 64 KB, followed by a marker that says so. | Deleted. The hook's `last_response` stays. A cut request is redelivered by rebuilding it from its event while the event is kept (7 days). After that the redelivery answers `422`. |
+| Notification threads | 5 months (152 days) after their last update, read or not. | Deleted. |
+| Personal access tokens, once revoked or expired | 90 days after they ended (the earlier of `revoked_at` and `expires_at`). | Deleted. They had already stopped working. Sessions are deleted as soon as they expire, when new ones are made. |
 
 ## How it works
 
