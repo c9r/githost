@@ -275,6 +275,8 @@ const wrangler = spawn(
     "--var", `SUBREQUEST_BUDGET:${process.env.SUBREQUEST_BUDGET ?? "enforce"}`,
     // Webhook retry delays (seconds, comma-separated); tests shorten them.
     ...(process.env.HOOK_BACKOFF ? ["--var", `HOOK_BACKOFF:${process.env.HOOK_BACKOFF}`] : []),
+    // Webhooks to loopback and private addresses (tests' local receivers): refused unless set.
+    ...(process.env.WEBHOOK_PRIVATE_TARGETS ? ["--var", `WEBHOOK_PRIVATE_TARGETS:${process.env.WEBHOOK_PRIVATE_TARGETS}`] : []),
     // The repack merge cap in bytes (apps/gateway/src/packstore.ts; default 4 GiB); the engine reads the same variable.
     ...(process.env.GITHOST_REPACK_MAX_BYTES ? ["--var", `REPACK_MAX_BYTES:${process.env.GITHOST_REPACK_MAX_BYTES}`] : []),
     // Rate limits, tests only (tests/api/limits.mjs): JSON overrides of the defaults (apps/gateway/src/accounts/ratelimit.ts). Never in production.
