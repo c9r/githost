@@ -36,7 +36,7 @@ a {
 /* Links that stand on their own (navigation, tables, lists, names, headings, controls) aren't
    underlined until hovered; links inside running text keep the underline, since there color
    alone would be the only cue (WCAG 1.4.1). */
-:where(nav, table, .list, .timeline, .who, .section-head, .menu-panel, h1, h2, h3, h4, .box, .repo-header, .app-header, .filelist, .event) a:not(:hover) {
+:where(nav, table, aside, .list, .timeline, .who, .section-head, .menu-panel, h1, h2, h3, h4, .box, .panel, .repo-header, .app-header, .filelist, .event) a:not(:hover):not(:focus-visible) {
   text-decoration: none;
 }
 /* Clay stays rare so it means something: a title or name that stands as a list's or table's item
@@ -57,8 +57,16 @@ a {
 }
 /* Exceptions inside those: a link sharing its line with other words (a meta line, a path, prose)
    keeps its underline. axe-core's link-in-text-block checks this in a real browser. */
-:is(.muted, .small, .hint, .pathnav, .markdown) a:not(:hover) {
+:is(.muted, .small, .hint, .pathnav, .markdown, .body-text) a:not(:hover) {
   text-decoration: underline;
+}
+/* ...but not in lists, feeds, tables and sidebars, where an underline on every repository name
+   and "latest:" target stripes each row. There a meta-line link is told from its words by weight
+   (axe's link-in-text-block accepts a weight difference) and is underlined on hover and focus.
+   Prose keeps its underlines. */
+:where(table, aside, .list, .timeline, .box, .panel, .filelist, .event) :is(.muted, .small, .hint) a:not(:is(.markdown, .body-text) a):not(:hover):not(:focus-visible) {
+  text-decoration: none;
+  font-weight: var(--fw-medium);
 }
 
 :focus-visible {
