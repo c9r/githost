@@ -17,7 +17,7 @@
 //
 // The run directory (logs) is $TMPDIR/githost-gate-<random>; each suite's TMPDIR inside it is
 // removed when the suite ends, its log is kept. Node built-ins only.
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { copyFileSync, cpSync, createWriteStream, existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -100,6 +100,18 @@ if (only) {
   chosen = available.filter((s) => names.some((n) => is(s, n)));
 }
 const cargoJobs = opt("--cargo-jobs");
+
+// Preflight: nothing named node_modules is tracked (a symlink by that name once was: .gitignore's
+// "node_modules" matches it, "node_modules/" only a directory).
+// Cheap, so it runs before the run dir and the load wait.
+{
+  const tracked = execFileSync("git", ["ls-files", "-z"], { cwd: root, encoding: "utf8", maxBuffer: 1 << 28 }).split("\0");
+  const bad = tracked.filter((p) => p.split("/").includes("node_modules"));
+  if (bad.length) {
+    console.error(`error: tracked paths under node_modules (git rm --cached them):\n  ${bad.slice(0, 20).join("\n  ")}`);
+    process.exit(1);
+  }
+}
 
 const t0 = performance.now();
 const secs = (t) => ((performance.now() - t) / 1000).toFixed(0);
