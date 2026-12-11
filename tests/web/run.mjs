@@ -843,6 +843,8 @@ try {
     expect(!section(home.html, "await-h").includes("Add dialect notes"), "still listed as awaiting a verdict after ada asked a question");
     const waiting = section(home.html, "author-h");
     expect(waiting.includes("Add dialect notes") && waiting.includes("new review comments"), "not listed as waiting on the author, with why");
+    const act = waiting.split("Add dialect notes")[1]?.split("</tr>")[0] ?? "";
+    expect(/#comments"[^>]*>View comments</.test(act) && !act.includes("View check"), "a row waiting on review comments doesn't offer View comments");
     const v = await audit("/", home.html);
     expect(v.length === 0, v.join("\n    "));
     // The author answers with a new revision: the review is the reviewers' move again.
@@ -872,6 +874,8 @@ try {
       let home = await homeWhen(blocked);
       const why = section(home.html, "author-h");
       expect(blocked(home) && why.includes("required check failing") && />lint<\/a>/.test(why), "a failing required check isn't listed as waiting on the author, with the check named and linked");
+      const act = why.split("Turn lint on")[1]?.split("</tr>")[0] ?? "";
+      expect(/href="https:\/\/ci\.example\/lint\/1"[^>]*>View check</.test(act) && !act.includes("View comments"), "a row blocked by a failing required check doesn't offer View check, linked to the check");
       expect(!section(home.html, "await-h").includes("Turn lint on"), "a review whose required check fails is offered for a verdict");
       const v = await audit("/", home.html);
       expect(v.length === 0, v.join("\n    "));
