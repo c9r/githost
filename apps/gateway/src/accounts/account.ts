@@ -554,12 +554,14 @@ export class Account extends DurableObject<Env> {
   }
 
   /**
-   * Retries what the outbox couldn't send (it sets the alarm), and fills a Bot's owner id when
+   * Retries what the outbox couldn't send (it sets the alarm), deletes sent events past 7 days
+   * (one page, events/emit.ts), and fills a Bot's owner id when
    * it was made before ids were kept: one Registry lookup, once per account, never on a request.
    */
   async alarm(): Promise<void> {
     await this.backfillOwnerId();
     await this.outbox.flush();
+    await this.outbox.prune();
   }
 
   /** A Bot with an owner login and no owner id (made before provenance). */
