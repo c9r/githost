@@ -568,7 +568,9 @@ and files, the Code tab, a pull request list, Actions, notifications and setting
 3. **Self-test.** Every run first proves itself on fixtures (`tests/ui/selftest.mjs`): a planted
    fill+bar, a bar on a rounded box, a bar with rounded ends and a hover that adds both must fail the rule, clean controls
    (underline tab, filled pill, rounded bordered buttons, focus rings) must pass, a box moved
-   1px and a faint background change must fail the diff. `pnpm test:ui --plant fill-bar|bar-radius|round-bar|shift` plants one of these in
+   1px and a faint background change must fail the diff, a planted late raster (text drawn after
+   the first frame) must be retaken and come out complete, and a page that changes after every
+   frame must fail the capture. `pnpm test:ui --plant fill-bar|bar-radius|round-bar|shift` plants one of these in
    every real page to see a failing run.
 
 **Captures and the owner's display.** `Page.captureScreenshot` makes Chromium take a macOS
@@ -578,7 +580,21 @@ neither does a DevTools screencast frame (`Page.startScreencast`, a frame-sink c
 byte-identical to a screenshot. So the gate takes every image as one screencast frame
 (`tests/ui/shoot.mjs` `capture()`), checks its size and scroll offset, crops a 390px viewport out of
 Chrome's 500px minimum window, and fails the run when no usable frame comes: there is no screenshot
-fallback. A run prints `ui: N captures`. `ui` also runs in
+fallback.
+
+**Trustworthy under load.** A gate that needs reruns to go green trains everyone to ignore red, so
+the flakes a loaded machine makes are handled inside one run, never by rerunning:
+- *A frame from before the last tiles rasterize* (a code block blank at a strip's edge): every
+  strip is a frame that the next frame, taken after the page settles again, matches pixel for
+  pixel. A frame that differs from the one before it is retaken, up to 5 frames, then the capture
+  fails (`AGREE_FRAMES` in `tests/ui/shoot.mjs`).
+- *A whole load drawn differently* (every glyph's anti-aliasing, once): its frames agree with each
+  other, so a view that differs from its baseline is shot again on a fresh load and fails only if
+  that differs too. A real change differs on every load; the run lists any view that matched only
+  the second time.
+- *A screencast that sends nothing* is restarted once.
+
+A run prints `ui: N captures (F frames, R retaken until two agreed)`. `ui` also runs in
 gate:quick only when the change touches `apps/web`, `tests/ui` or the seeds, and otherwise passes as
 "skipped". `node tests/ui/run.mjs --dry-run` prints the plan with no browser. In gate:quick, `web`'s
 in-browser axe pass and `unit`'s in-browser checks (axe and keyboard, in the platform browser) run only

@@ -121,7 +121,7 @@ const cleanup = () => {
 const closeBrowser = () => browser ? Promise.race([browser.close().catch(() => {}), new Promise((r) => setTimeout(r, 5000))]).then(() => { browser = null; }) : Promise.resolve();
 process.on("exit", () => {
   cleanup();
-  console.log(`ui: ${captures.n} captures, all screencast frames (no display-sleep assertions; a frame that won't come fails the run, never a screenshot)`);
+  console.log(`ui: ${captures.n} captures, all screencast frames (${captures.frames} frames, ${captures.retakes} retaken until two agreed; no display-sleep assertions; a frame that won't come fails the run, never a screenshot)`);
 });
 for (const [sig, code] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]])
   process.once(sig, () => { closeBrowser().finally(() => process.exit(code)); });
@@ -138,7 +138,7 @@ try {
   const st = RULE ? [] : await selfTest(browser);
   for (const f of st) console.log(`FAIL self-test: ${f}`);
   failures += st.length;
-  if (!RULE) say(st.length ? "self-test FAILED" : "self-test passed: planted fill+bar, bar on a rounded box, rounded bar ends, hover fill+bar, a name 3px low, an ellipsis ref off its baseline, a mark 3px below its name's middle, a count 3px low, an icon 3px low, a 1px shift and a faint fill each fail; clean controls pass");
+  if (!RULE) say(st.length ? "self-test FAILED" : "self-test passed: planted fill+bar, bar on a rounded box, rounded bar ends, hover fill+bar, a name 3px low, an ellipsis ref off its baseline, a mark 3px below its name's middle, a count 3px low, an icon 3px low, a 1px shift and a faint fill each fail; a planted late raster is retaken, a page that never settles fails capture; clean controls pass");
 
   // 2. A seeded host.
   if (!BASE) {
@@ -197,7 +197,7 @@ try {
   if (!UPDATE && manifest && manifest.browser !== version)
     console.log(`WARN baselines were shot with ${manifest.browser}, this browser is ${version}: anti-aliasing may differ (pnpm ui:baselines to reshoot)`);
   const visual = [], rules = [], baselines = [];
-  const written = [], changed = [];
+  const written = [], changed = [], retaken = [];
   await Promise.all(THEMES.flatMap((theme) => WIDTHS.map(async (width) => {
     const ctx = await browser.newContext({ viewport: { width, height: width < 600 ? 844 : 900 }, deviceScaleFactor: 1, colorScheme: theme, reducedMotion: "reduce" });
     ctx.setDefaultTimeout(120_000); // a loaded machine (the gate runs beside its other suites)
@@ -225,7 +225,7 @@ try {
           // Under load a page once came out with none of normalize()'s changes (live times, raw ids,
           // smoothed text): fail loudly rather than compare an unnormalized page.
           if (!(await normalized(page))) throw new Error(`${name}: the page lost its normalization before it was captured (it reloaded?)`);
-          const png = pack(shot);
+          let png = pack(shot);
           const file = `${name}.png`;
           if (UPDATE) {
             // Rewrite only what changed: an unchanged page leaves its file (and git) alone.
@@ -237,7 +237,21 @@ try {
             writeFileSync(join(diffDir, `${name}.actual.png`), png);
             visual.push(`${name}: no baseline tests/ui/baselines/${file} (pnpm ui:baselines makes it)\n    actual   ${join(diffDir, `${name}.actual.png`)}`);
           } else {
-            const r = compare(png, readFileSync(join(BASELINES, file)));
+            let r = compare(png, readFileSync(join(BASELINES, file)));
+            // A whole load can draw differently under load (every glyph's anti-aliasing once), and
+            // frames of that load agree with each other: a mismatch is shot again on a fresh load,
+            // and fails only if that one differs too (a real change differs on every load).
+            if (!r.ok) {
+              const first = r.why;
+              await page.goto(BASE + p.path, { waitUntil: "load" });
+              await normalize(page, { now: Date.parse(SEED_NOW), mask: p.mask });
+              if (PLANT) await page.addStyleTag({ content: PLANTS[PLANT] });
+              const again = pack(await fullShot(page));
+              if (!(await normalized(page))) throw new Error(`${name}: the page lost its normalization before it was captured (it reloaded?)`);
+              r = compare(again, readFileSync(join(BASELINES, file)));
+              if (r.ok) retaken.push(`${name} (first load: ${first})`);
+              else png = again;
+            }
             if (!r.ok) {
               writeFileSync(join(diffDir, `${name}.actual.png`), png);
               writeFileSync(join(diffDir, `${name}.baseline.png`), readFileSync(join(BASELINES, file)));
@@ -291,6 +305,7 @@ try {
     console.log(`\nFAIL visual: ${visual.length} of ${shots} shots differ from tests/ui/baselines. If the change is intended, \`pnpm ui:baselines\` and commit the new PNGs with it.`);
     for (const v of visual) console.log(`  ${v}`);
   } else say(`visual: ${shots} shots match their baselines`);
+  if (retaken.length) say(`visual: ${retaken.length} matched only on a second load (a flake, not a change):\n    ${retaken.join("\n    ")}`);
   if (rules.length) {
     console.log(`\nFAIL state rule: ${rules.length} items break the state rule (docs/UI.md "Checking your page"):`);
     for (const r of rules) console.log(`  ${r}`);
