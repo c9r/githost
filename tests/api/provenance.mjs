@@ -112,6 +112,30 @@ export async function run(t) {
     eq((await ok("GET", `${V}/provenance/${cPush}`, as(kai))).sessions, [{ url: S("push"), via: "push" }], "first push wins");
   });
 
+  await check("provenance 1+2: another writer's -o session can't land on a commit someone else pushed; its own pusher's can", async () => {
+    // A (bot) pushes X with no session to a branch, then deletes it: X is here but unreachable,
+    // so a later push of anything built on X carries X in its pack again.
+    await git(work, "checkout", "-q", "-b", "x-base", "main");
+    const x = await commit("x.txt", "x");
+    eq((await push(bot, [], "x-base:x-a")).code, 0, "A pushes X");
+    eq((await push(bot, [], ":x-a")).code, 0, "A deletes the branch");
+    const y = await commit("y.txt", "y");
+    const r = await push(kai, [`session=${S("evil")}`], "x-base:x-b");
+    eq(r.code, 0, r.stderr);
+    let px = await ok("GET", `${V}/provenance/${x}`, as(rdr));
+    eq([px.pushed_by.login, px.sessions], [botLogin, []], "X keeps A as pusher and no session");
+    eq((await ok("GET", `${V}/provenance/${y}`, as(rdr))).sessions, [{ url: S("evil"), via: "push" }], "B's own commit Y has B's session");
+    // A re-pushes X with a new commit on top and -o session (X unreachable again once x-b
+    // goes, so the pack carries it): its own pusher may set it.
+    eq((await push(kai, [], ":x-b")).code, 0, "delete x-b");
+    await git(work, "checkout", "-q", "-b", "x-again", x);
+    await commit("z.txt", "z");
+    eq((await push(bot, [`session=${S("mine")}`], "x-again")).code, 0, "A re-pushes X under Z");
+    px = await ok("GET", `${V}/provenance/${x}`, as(rdr));
+    eq(px.sessions, [{ url: S("mine"), via: "push" }], "A's own re-push sets X's session");
+  });
+  await git(work, "checkout", "-q", "main");
+
   await check("provenance 3: an invalid -o session refuses the whole push and no ref moves", async () => {
     const was = (await ok("GET", `${V}/branches/main`, as(kai))).commit.sha;
     await commit("d.txt", "refused");

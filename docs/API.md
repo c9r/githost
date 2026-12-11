@@ -553,7 +553,9 @@ Three ways, each shown with its `via`:
   `{"commits": [<sha>, …≤100], "session": "<url>"}` → 201 `{session, via, commits}`.
 
 A commit's stored session (push option or API) is **write-once**: the first push that carried
-one sets it, and the API attaches only while there is none. A trailer adds a session whatever
+one sets it, and the API attaches only while there is none. A push option lands only on commits
+that push brought in first, or that its own pusher (the same account) brought in earlier: a pack
+can carry commits githost already has, and another writer's push can't attach a session to them. A trailer adds a session whatever
 is stored. Push-option and API sessions belong to the objects githost received: a local
 `git rebase` makes new commits without them, so **use the trailer if your history gets
 rewritten** (git keeps messages through a rebase).
@@ -562,6 +564,13 @@ Attaching needs `contents: write`; and for **every** listed commit the caller mu
 recorded pusher, that pusher's owner, or a repository admin, and the commit must have no stored
 session yet. Otherwise nothing is applied: 403 (not yours) or 422 (already has one, unknown, or
 an invalid URL), with `commits` naming the commits at fault. Readers get 403, outsiders 404.
+
+### Squash merges
+A squash merge's commit message gains one `Agent-Session:` trailer per distinct session in the
+squashed commits' own trailers (at most 20; past that, one `Agent-Session-Truncated: true`), as
+GitHub appends `Co-authored-by`. So the session follows the change through plain git too
+(`git log`, any blame), not only through githost. Today only trailer sessions are carried; the
+pull's stored sessions (push option, API) join them in a later change.
 
 ### Valid session URLs
 `http:` or `https:` only; at most 2048 bytes; no whitespace or control characters; no user or
@@ -583,7 +592,7 @@ file (`tests/vectors/session-urls.json`).
 - Pull requests (`GET …/pulls/{n}` and the list): `provenance: {sessions: [{url, via, pushed_by:
   {login, id}}], agents: [{login, id, on_behalf_of}], truncated}`: the sessions of pushes to its
   head branch since it opened (≤20; then `truncated`) and of API attachments to its head commit,
-  and the agents that pushed the branch (≤20).
+  and the agents that pushed the branch (≤20), from the push that made its first head on.
 - `GET /api/v3/repos/{owner}/{repo}/provenance/{ref}`: one commit's provenance without the
   commit, `{sha, commit_url, pushed_by, on_behalf_of, sessions, origin?}` (≤5 subrequests). Reading
   provenance follows reading the commit (`contents: read`): readers see it; outsiders get 404.
