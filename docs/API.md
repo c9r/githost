@@ -1872,7 +1872,10 @@ Off unless the operator configures plans (`PLANS`; docs/DEPLOY.md, "Plans and li
 What a plan limits, metered only at the moments that cost money (never per API request, never on a read):
 
 - **CI minutes**, per calendar month in UTC: each job's own run time, from its start to its end, rounded up to a minute per job, as GitHub counts Actions minutes. Charged when the run completes. The runner's idle tail is the operator's, not the account's.
-- **Storage**: one figure for everything kept for the account's repositories: live packs, release assets (reserved or uploaded), CI artifacts and CI cache entries (uploading or ready). CI logs aren't counted, because retention bounds them. Deleting a repository, a release, an asset, an artifact or a cache entry frees its bytes. Artifacts free them when they expire, and caches when they're evicted.
+- **Storage**: one figure for everything kept for the account's repositories:
+  - **Counted:** live packs, release assets, CI artifacts and CI cache entries. An upload in progress counts at its declared size for 6 hours, so concurrent reservations count; after that, an abandoned upload no longer does.
+  - **Not counted:** CI logs (kept 90 days, and nobody can predict their size), generated download archives (githost's own cache), records kept forever or archived to R2 (the ref log, issues, pull requests, reviews, run records), packs awaiting collection, and unfinished imports.
+  - **Freeing it:** deleting a repository, a release, an asset, an artifact or a cache entry frees its bytes. Artifacts free them when they expire, and caches when they're evicted.
 - **Repositories and agents**: counted when one is created, if the plan limits them (exactly, with no grace).
 
 Pushes are never charged or refused for time. Clones and fetches are never charged.
