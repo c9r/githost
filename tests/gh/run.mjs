@@ -44,7 +44,6 @@ const RECORD = process.argv.includes("--record");
 // reason, so nothing passes silently. `--pending` runs them anyway (for whoever is making them
 // work). A group (`repo`) or a group's part (`api:graphql`). Remove an entry when it passes.
 const PENDING = new Map([
-  ["pr:fork", "createPullRequest with headRepositoryId plans 12 > /api/graphql's cost limit 10 (plat-graphql): REST POST …/pulls with head \"owner:branch\" works"],
 ]);
 const RUN_PENDING = process.argv.includes("--pending");
 const pendingReason = (key) => (RUN_PENDING ? null : PENDING.get(key) ?? null);
