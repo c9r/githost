@@ -188,3 +188,58 @@ describe("can(): branch protection rules (RepoPolicy.protection)", () => {
   });
 });
 
+
+// ---- canDecide (delegation: program projects/platform/notebooks/delegation.md) ----
+import { canDecide, type DecisionFacts, type Decider } from "../src/auth/can";
+
+describe("canDecide", () => {
+  const P = (id: number, login: string) => ({ id, login });
+  const lee = P(1, "lee"), bot = P(2, "bot"), kim = P(3, "kim"), ana = P(4, "ana");
+  const dec = (over: Partial<DecisionFacts> = {}): DecisionFacts => ({
+    kind: "merge", ref: "refs/heads/main", state: "open", asked_of: lee, holder: lee, chain: [],
+    author: { login: "bot", id: 2, owner: null }, ...over,
+  });
+  const as = (p: { id: number; login: string }, over: Partial<Decider> = {}): Decider => ({ ...p, type: "User", owner: null, role: "write", ...over });
+
+  it("only the holder decides; approval by a writer counts", () => {
+    expect(canDecide(dec(), as(kim), "approve")).toMatchObject({ ok: false, status: 403 });
+    expect(canDecide(dec(), as(lee), "approve")).toEqual({ ok: true, counts: true, selfApproval: false });
+  });
+  it("the author never approves, delegated or not, through any chain", () => {
+    const chain = [{ from: lee, to: kim }, { from: kim, to: bot }];
+    expect(canDecide(dec({ holder: bot }), as(bot, { type: "Bot" }), "approve").ok).toBe(false);
+    expect(canDecide(dec({ holder: bot, chain }), as(bot, { type: "Bot" }), "approve").ok).toBe(false);
+  });
+  it("the author's Bots and a Bot author's owner are the author's side", () => {
+    const bySelfsBot = dec({ author: { login: "ana", id: 4, owner: null }, holder: bot, chain: [{ from: lee, to: bot }] });
+    expect(canDecide(bySelfsBot, as(bot, { type: "Bot", owner: "ana" }), "approve").ok).toBe(false);
+    const byBot = dec({ author: { login: "bot", id: 2, owner: "ana" }, holder: ana, chain: [{ from: lee, to: ana }] });
+    expect(canDecide(byBot, as(ana), "approve").ok).toBe(false);
+  });
+  it("a re-registered author login (another id) isn't the author", () => {
+    expect(canDecide(dec({ holder: P(9, "bot") }), as(P(9, "bot")), "approve").ok).toBe(true);
+  });
+  it("allow_delegated_self_approval: only delegated, only on matching refs, marked", () => {
+    const allowSelf = ["refs/heads/agents/*"];
+    const onAgents = dec({ ref: "refs/heads/agents/x", holder: bot, chain: [{ from: lee, to: bot }] });
+    expect(canDecide(onAgents, as(bot, { type: "Bot" }), "approve", { allowSelf })).toEqual({ ok: true, counts: true, selfApproval: true });
+    expect(canDecide({ ...onAgents, chain: [], holder: bot }, as(bot, { type: "Bot" }), "approve", { allowSelf }).ok).toBe(false);
+    expect(canDecide({ ...onAgents, ref: "refs/heads/main" }, as(bot, { type: "Bot" }), "approve", { allowSelf }).ok).toBe(false);
+  });
+  it("no role is raised: a reader can't approve a merge; a reader's review approval doesn't count", () => {
+    const d = dec({ holder: kim, chain: [{ from: lee, to: kim }] });
+    expect(canDecide(d, as(kim, { role: "read" }), "approve")).toMatchObject({ ok: false, status: 403 });
+    expect(canDecide({ ...d, kind: "review" }, as(kim, { role: "read" }), "approve")).toMatchObject({ ok: true, counts: false });
+  });
+  it("delegation: ≤3 hops, no cycles, not to oneself; take back by a delegator only", () => {
+    const d = dec({ holder: kim, chain: [{ from: lee, to: kim }] });
+    expect(canDecide(d, as(kim), "delegate", { to: lee }).ok).toBe(false);
+    expect(canDecide(d, as(kim), "delegate", { to: kim }).ok).toBe(false);
+    expect(canDecide(d, as(kim), "delegate", { to: ana }).ok).toBe(true);
+    const full = dec({ holder: P(7, "z"), chain: [{ from: lee, to: kim }, { from: kim, to: ana }, { from: ana, to: P(7, "z") }] });
+    expect(canDecide(full, as(P(7, "z")), "delegate", { to: P(8, "y") }).ok).toBe(false);
+    expect(canDecide(d, as(lee), "take_back").ok).toBe(true);
+    expect(canDecide(d, as(ana), "take_back").ok).toBe(false);
+    expect(canDecide({ ...d, state: "approved" }, as(kim), "approve")).toMatchObject({ status: 409 });
+  });
+});

@@ -21,6 +21,8 @@ export interface Collaborator {
   type: string;
   role: Role;
   refs: string[] | null;
+  /** The account's id, kept from when ids were (delegation pins principals by id); absent on older rows. */
+  id?: number | null;
 }
 
 export interface AccessInfo extends RepoMeta {
@@ -74,6 +76,9 @@ export function migrateAccess(sql: SqlStorage): void {
   // access_meta.owner_id: the owner's account id; rows from before get it on first read (setOwnerId).
   if (!sql.exec("SELECT 1 FROM pragma_table_info('access_meta') WHERE name = 'owner_id'").toArray().length)
     sql.exec("ALTER TABLE access_meta ADD COLUMN owner_id INTEGER");
+  // collaborators.account_id: the account's id (delegation's stable principal); rows from before have none.
+  if (!sql.exec("SELECT 1 FROM pragma_table_info('collaborators') WHERE name = 'account_id'").toArray().length)
+    sql.exec("ALTER TABLE collaborators ADD COLUMN account_id INTEGER");
 }
 
 /** Record the owner's account id (the lazy backfill for rows from before it was kept). */
@@ -143,13 +148,19 @@ export function accessInfo(sql: SqlStorage): AccessInfo | null {
   return { ...m, collaborators, teams };
 }
 
+/** A collaborator's pinned account id, or null (not a collaborator, or granted before ids were kept). */
+export function collaboratorId(sql: SqlStorage, login: string): { id: number | null; login: string; type: string } | null {
+  const r = sql.exec<{ account_id: number | null; login: string; type: string }>("SELECT account_id, login, type FROM collaborators WHERE login_lc = ?", login.toLowerCase()).toArray()[0];
+  return r ? { id: r.account_id ?? null, login: r.login, type: r.type } : null;
+}
+
 /** Add or change a collaborator; returns the previous role, or null if new. */
 export function setCollaborator(sql: SqlStorage, c: Collaborator): Role | null {
   const lc = c.login.toLowerCase();
   const prev = sql.exec<{ role: Role }>("SELECT role FROM collaborators WHERE login_lc = ?", lc).toArray()[0]?.role ?? null;
   sql.exec(
-    "INSERT OR REPLACE INTO collaborators (login_lc, login, type, role, refs) VALUES (?, ?, ?, ?, ?)",
-    lc, c.login, c.type, c.role, c.refs ? JSON.stringify(c.refs) : null,
+    "INSERT OR REPLACE INTO collaborators (login_lc, login, type, role, refs, account_id) VALUES (?, ?, ?, ?, ?, ?)",
+    lc, c.login, c.type, c.role, c.refs ? JSON.stringify(c.refs) : null, c.id ?? null,
   );
   return prev;
 }

@@ -18,7 +18,7 @@ export interface NotifySpec {
   subject: { type: "Issue" | "PullRequest" | "Commit" | "Release" | "CheckSuite" | "Discussion"; number?: number; title: string; url: string };
   participants: {
     login: string;
-    reason: "author" | "assign" | "comment" | "mention" | "review_requested" | "team_mention" | "state_change" | "ci_activity" | "manual";
+    reason: "author" | "assign" | "comment" | "mention" | "review_requested" | "team_mention" | "state_change" | "ci_activity" | "manual" | "delegated";
     /** Notify this participant even when they are the event's actor (ci_activity: your run failed). */
     self?: boolean;
   }[];
