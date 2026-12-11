@@ -21,6 +21,7 @@ import { accountStub, type Env, publicOrigin, registry, timingSafeEqual } from "
 import { type External, authorizeUrl, githubCallback, oidcCallback, SignInError } from "./oidc";
 import { callbackUrl, type Provider, provider, type ProviderId } from "./providers";
 import { safeNext } from "./next";
+import { registryWrite } from "../registry-client";
 import { randomToken, seal, sha256b64url, unseal } from "./seal";
 
 const FLOW_COOKIE = "githost_signin";
@@ -184,7 +185,7 @@ async function callback(req: Request, env: Env, url: URL, origin: string, secret
   const claim = intent === "claim";
   // The claim code was checked at the start; again here, in case it was rotated or removed since.
   if (claim && !(await claimCurrent(env, flow.c))) return redirect(errorPage("claim", "code"), [done]);
-  const r = await registry(env).signinResolve(ext, { claim });
+  const r = await registryWrite(env, (g) => g.signinResolve(ext, { claim }));
   if (r.login !== null) {
     if (claim && !r.claimed) return redirect(errorPage("claim", "claimed"), [done]);
     const s = await accountStub(env, r.login).openSession({ admin: r.claimed });
@@ -216,7 +217,7 @@ async function join(req: Request, env: Env, url: URL, origin: string, secret: st
   const back = (error: string) => usernameUrl(pending.ext, login, !!pending.claim, error);
   if (!validLogin(login)) return redirect(back("invalid"));
   if (pending.claim && !(await claimCurrent(env, pending.claim))) return redirect(errorPage("claim", "code"), [clearCookie(JOIN_COOKIE, origin)]);
-  const r = await registry(env).signinJoin(login, pending.ext, { claim: !!pending.claim });
+  const r = await registryWrite(env, (g) => g.signinJoin(login, pending.ext, { claim: !!pending.claim }));
   if ("error" in r) {
     if (r.error === "taken") return redirect(back("taken"));
     const done = clearCookie(JOIN_COOKIE, origin);

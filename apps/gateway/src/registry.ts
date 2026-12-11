@@ -301,8 +301,8 @@ export class Registry extends DurableObject<Env> {
    * A callback's identity: the login it's linked to (with `claim`, that person claims the
    * instance in this call if nobody has), or whether this new person may join.
    */
-  signinResolve(ext: SignIn.External, o: { claim: boolean }): SignInResolved {
-    return this.ctx.storage.transactionSync((): SignInResolved => {
+  async signinResolve(ext: SignIn.External, o: { claim: boolean }): Promise<Written<SignInResolved>> {
+    const r = this.ctx.storage.transactionSync((): SignInResolved => {
       const login = SignInOps.lookup(this.sql, ext);
       const claimable = o.claim && !SignInOps.settings(this.sql).claimed;
       if (login) {
@@ -312,14 +312,20 @@ export class Registry extends DurableObject<Env> {
       }
       return { login: null, admit: SignInOps.admit(this.sql, ext, claimable), claimable };
     });
+    // Only a claim changes a mirrored row (accounts.site_admin).
+    return r.login !== null && r.claimed ? this.written(r) : { value: r, bookmark: null };
   }
 
   /**
    * A new person, in one transaction: the policy again (it may have changed since the callback),
    * the claim (for the first administrator), the account's name and its first identity.
    */
-  signinJoin(login: string, ext: SignIn.External, o: { claim: boolean }): { id: number; admin: boolean } | { error: "taken" | "linked" | "claimed" | SignIn.Refusal } {
-    return this.ctx.storage.transactionSync(() => {
+  async signinJoin(
+    login: string,
+    ext: SignIn.External,
+    o: { claim: boolean },
+  ): Promise<Written<{ id: number; admin: boolean } | { error: "taken" | "linked" | "claimed" | SignIn.Refusal }>> {
+    const r = this.ctx.storage.transactionSync(() => {
       if (o.claim && SignInOps.settings(this.sql).claimed) return { error: "claimed" as const };
       const a = SignInOps.admit(this.sql, ext, o.claim);
       if (!a.ok) return { error: a.reason };
@@ -330,6 +336,7 @@ export class Registry extends DurableObject<Env> {
       if (o.claim) SignInOps.claim(this.sql, login);
       return { id, admin: o.claim };
     });
+    return "error" in r ? { value: r, bookmark: null } : this.written(r);
   }
 
   signinLink(login: string, ext: SignIn.External): "ok" | "already" | "other" | "full" {
