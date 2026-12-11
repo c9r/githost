@@ -2,6 +2,7 @@
 // MODEL.md §1): create, list (paged by login, capped at 100), mint the agent a token, revoke
 // (sticky: git and the API answer 401, minting answers 409), restore. Run from run.mjs.
 import { join } from "node:path";
+import { unthrottle } from "./unthrottle.mjs";
 
 export async function agentsChecks({ call, ok, check, expect, eq, git, sh, tmp, R, PORT, until }) {
   const bearer = (a) => `Bearer ${a.token}`;
@@ -87,6 +88,7 @@ export async function agentsChecks({ call, ok, check, expect, eq, git, sh, tmp, 
 
   await check("agents: an owner has at most 100; the list pages by login with Link rel=next", async () => {
     const cy = await ok("POST", "/api/users", { body: { login: `cy-${R}` } });
+    await unthrottle(call, cy.name); // 100 agents in a burst: past the secondary limit (tests/api/unthrottle.mjs)
     const logins = Array.from({ length: 100 }, (_, i) => `cy${String(i).padStart(3, "0")}-${R}`);
     for (let i = 0; i < logins.length; i += 10)
       await Promise.all(logins.slice(i, i + 10).map((login) => ok("POST", v3("/user/agents"), { auth: bearer(cy), body: { login } })));

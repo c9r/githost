@@ -15,6 +15,8 @@ import { type BindingKind, budgeted, newBudget, runWith, SubrequestBudgetExceede
 import { consume } from "./search/consumer";
 import { type SearchEnv, type SearchMessage, withCtx } from "./search/seam";
 
+import { WorkerEntrypoint } from "cloudflare:workers";
+import { asUi } from "./auth/meter";
 export { Registry } from "./registry";
 export { Repo } from "./repo";
 export { Account } from "./accounts/account";
@@ -183,6 +185,8 @@ export const BINDINGS: Record<string, BindingKind> = {
   HOOKS_QUEUE: "service",
   HOOK_DELIVERIES: "service",
   SEARCH_INDEX: "service",
+  // Rate limits: anonymous API callers (auth/authorize.ts), one call each.
+  ANON_LIMITER: "service",
 };
 
 /** The search stream's consumer (src/search/consumer.ts) takes the router's `push` envelopes as they are. */
@@ -212,7 +216,7 @@ function auditKinds(messages: readonly Message<unknown>[]): string {
   return [...kinds].sort().join("+") || "empty";
 }
 
-export default {
+const handler = {
   // Every request gets its own subrequest budget; every binding it uses counts against it.
   async fetch(req, rawEnv, ctx): Promise<Response> {
     const path = new URL(req.url).pathname;
@@ -264,3 +268,18 @@ export default {
     }
   },
 } satisfies ExportedHandler<Env, QueueBody>;
+
+export default handler;
+
+/**
+ * The web UI's way in (apps/web's `API` service binding names this entrypoint): the same
+ * handler, but its /api/v3 and /api/graphql calls are the UI rendering pages for a signed-in
+ * person, not an API client, so they aren't rate limited (docs/API.md "Rate limits"). A named
+ * entrypoint is reachable only through a service binding, never from outside, so nothing a
+ * client sends can claim it.
+ */
+export class UiApi extends WorkerEntrypoint<Env> {
+  fetch(req: Request): Promise<Response> {
+    return asUi(() => handler.fetch(req as Parameters<typeof handler.fetch>[0], this.env, this.ctx));
+  }
+}

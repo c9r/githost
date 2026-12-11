@@ -3,6 +3,7 @@ import type { Role } from "../auth/actions";
 import type { TokenLimits } from "../auth/can";
 import type { Env } from "../env";
 import { actorOf, emit, ensureEventTables, type EventActor, Outbox, orgIdentity, setOrgIdentity } from "../events/emit";
+import { type Caps, charge, chargeLate, ensureRateTables, limitsOf, type Meter, type RateState, type Resource } from "./ratelimit";
 import { mintToken, SESSION_MS, type TokenKind } from "./tokens";
 
 export type AccountType = "User" | "Bot" | "Organization";
@@ -58,6 +59,10 @@ export interface Verified {
   kind: TokenKind;
   /** null: a session or a full-access token. */
   token: TokenLimits | null;
+  /** The token row's id (sessions too): where a later charge goes. */
+  tokenId: string;
+  /** With a meter (api/v3, api/graphql): the rate-limit state after charging, or the refusal. */
+  rate?: RateState;
 }
 
 /** What the repository owner's Account DO says about a caller (auth/authorize.ts). */
@@ -175,9 +180,12 @@ export class Account extends DurableObject<Env> {
         revoked INTEGER NOT NULL DEFAULT 0
       );
     `);
+    ensureRateTables(this.sql);
     for (const [col, ddl] of [
       ["bio", "ALTER TABLE account ADD COLUMN bio TEXT NOT NULL DEFAULT ''"],
       ["revoked_at", "ALTER TABLE account ADD COLUMN revoked_at INTEGER"],
+      // An owner's caps on this agent's rate limits (JSON Caps), or null: the defaults.
+      ["rate_limit", "ALTER TABLE account ADD COLUMN rate_limit TEXT"],
     ]) {
       try {
         this.sql.exec(`SELECT ${col} FROM account LIMIT 0`);
@@ -238,8 +246,12 @@ export class Account extends DurableObject<Env> {
 
   // ---- credentials ----
 
-  /** A token or session by hash → the account and the token's limits, or null. */
-  verify(hash: string): Verified | null {
+  /**
+   * A token or session by hash → the account and the token's limits, or null. With a meter (the
+   * request is /api/v3 or /api/graphql), also charges the rate limits (accounts/ratelimit.ts) in
+   * this same call: the caller reads `rate` and refuses when it says so.
+   */
+  verify(hash: string, meter?: Meter | null): Verified | null {
     const account = this.info();
     if (!account || account.type === "Organization" || account.revokedAt !== null) return null;
     const t = this.sql.exec<Row>("SELECT * FROM tokens WHERE hash = ?", hash).toArray()[0];
@@ -247,10 +259,14 @@ export class Account extends DurableObject<Env> {
     if (!t || !tokenLive(t as { revoked_at: number | null; expires_at: number | null }, now)) return null;
     if (t.last_used_at === null || now - (t.last_used_at as number) > TOUCH_MS) this.sql.exec("UPDATE tokens SET last_used_at = ? WHERE id = ?", now, t.id);
     const kind = t.kind as TokenKind;
-    if (kind === "s" || t.full) return { account, kind, token: null };
+    const tokenId = t.id as string;
+    const rate = meter ? charge(this.sql, { limits: limitsOf(this.env), caps: this.caps(), tokenId, meter, now }) : undefined;
+    if (kind === "s" || t.full) return { account, kind, token: null, tokenId, rate };
     return {
       account,
       kind,
+      tokenId,
+      rate,
       token: {
         id: t.id as string,
         permissions: JSON.parse(t.permissions as string),
@@ -259,6 +275,33 @@ export class Account extends DurableObject<Env> {
         refs: t.refs ? JSON.parse(t.refs as string) : null,
       },
     };
+  }
+
+  private caps(): Caps | null {
+    const r = this.sql.exec<{ rate_limit: string | null }>("SELECT rate_limit FROM account LIMIT 1").toArray()[0];
+    return r?.rate_limit ? (JSON.parse(r.rate_limit) as Caps) : null;
+  }
+
+  /** A conditional request that answered 200 after all (charged 0 at verify): its 1, afterwards. */
+  chargeLate(tokenId: string | null, resource: Resource, cost: number): void {
+    chargeLate(this.sql, { limits: limitsOf(this.env), caps: this.caps(), tokenId, resource, cost });
+  }
+
+  /**
+   * Set (or with null, clear) an agent's caps. `owner`: the login the caller says owns it (its
+   * owner person or org; checked here, so the person's form is one call), or null for a site
+   * administrator. The caller has validated `caps` (validCaps).
+   */
+  setRateLimit(owner: string | null, caps: Caps | null): { ok: true; caps: Caps | null; login: string } | { ok: false; status: 404 } {
+    const a = this.info();
+    // An owner's form: its own agent. A site administrator's (owner null): any person or agent.
+    if (!a || a.type === "Organization" || (owner !== null && (a.type !== "Bot" || (a.owner ?? "").toLowerCase() !== owner.toLowerCase()))) return { ok: false, status: 404 };
+    this.sql.exec("UPDATE account SET rate_limit = ?", caps ? JSON.stringify(caps) : null);
+    return { ok: true, caps, login: a.login };
+  }
+
+  rateLimit(): Caps | null {
+    return this.caps();
   }
 
   private row(t: Row): TokenRow {
