@@ -147,7 +147,27 @@ Limits of rolling back:
 
 ## Backup and restore
 
-Exporting repositories with their issues, pull requests and CI history, backing up the whole instance, and restoring to a point in time arrive with githost's backup release, along with a guide. Until then, Cloudflare's own recovery is the safety net: [D1 Time Travel](https://developers.cloudflare.com/d1/reference/time-travel/) restores a database to any minute in the last 30 days (on Workers Paid), and SQLite-backed Durable Objects have [point-in-time recovery](https://developers.cloudflare.com/durable-objects/api/sqlite-storage-api/) ("PITR") over the same 30 days.
+[BACKUP.md](BACKUP.md) covers exporting a repository whole, with its issues, pull requests and CI history (`pnpm backup`), restoring it on this instance or another, backing up every repository, and what to do on a bad day with Cloudflare's own point-in-time recovery for D1 and Durable Objects.
+
+## Rotating secrets
+
+```sh
+pnpm selfhost --rotate INTERNAL_SECRET
+```
+
+`--rotate` replaces the secrets it names with new random values in the same run, and leaves the rest as they are. You can repeat it (`--rotate INTERNAL_SECRET --rotate AUTH_SECRET`). It works for the secrets `pnpm selfhost` generates:
+
+| Secret | What rotating it does |
+|---|---|
+| `INTERNAL_SECRET` | The gateway's secret with the engine. The CI runner's credential is derived from it, so that rotates too. Rotate it if it may have leaked. |
+| `AUTH_SECRET` | Signs the short-lived sign-in flow. Anyone in the middle of signing in starts again. Sessions stay. |
+| `JOB_TOKEN_KEYS` | Signs CI jobs' `GITHUB_TOKEN`s. The old keys are replaced, not kept beside the new ones, so jobs running at that moment lose their token. Rotate it when no jobs are running. |
+| `ADMIN_CLAIM` | The first-admin claim (the same as `--new-claim`). |
+| `ACCEPTANCE_TOKEN` | The acceptance interface's token, when it's on. The new one is printed once. |
+
+A sign-in provider's client secret comes from the provider. Generate a new one there, then set it with `pnpm exec wrangler secret put AUTH_GITHUB_CLIENT_SECRET -c wrangler.selfhost.jsonc` in `apps/gateway` (or the Google or OIDC equivalent).
+
+> **Rotate `INTERNAL_SECRET` when you upgrade past githost 8f92dcec.** Earlier CI runners held it in their environment, and a workflow could read it wherever jobs ran without a sandbox. So anyone who could push a workflow to your instance may have it, and with it, every repository, CI secret and stored object was reachable. `pnpm selfhost --rotate INTERNAL_SECRET` sets a new one. The runner now derives its own credential from it, so nothing else changes. While you're at it, rotate the CI secrets of any repository whose workflows untrusted people could change. CHANGELOG.md flags this.
 
 ## Container images
 
@@ -190,6 +210,7 @@ pnpm selfhost --dry-run --host git.example.com
 - **The command waits for `https://<host>` for minutes**: the custom domain is still being set up. Check in the Cloudflare dashboard (Workers & Pages → githost-gateway → Settings → Domains & Routes) that the domain is active and that no other DNS record already uses the hostname. When it's active, rerun `pnpm selfhost`.
 - **A custom domain error at deploy**: the hostname's zone must be on the same account, and nothing else (a DNS record, another Worker) can already own the hostname.
 - **"account … isn't one this login can use"**: `githost.config.jsonc` names an account your current login can't reach. Log in as the right user, or change `accountId`.
+- **CI runs fail with a job called "No sandbox on this runner"**: the runner found no working sandbox, and it refuses to run jobs without one, so that a job can't read other jobs' files. Every job log's first lines say which isolation it ran under. In githost's Container image, if bubblewrap can't start there, every job is refused until a coming release makes the container itself the boundary in that case (one container per dispatch, no internet, the gateway its only way out). A runner you run yourself on Linux needs bubblewrap (`bwrap`) and unprivileged user namespaces ([CI.md](CI.md), *Isolation*).
 - **A push fails with 413**: the push is over your zone plan's request limit (100 MB on Free and Pro). See [AGENTS.md](AGENTS.md), "Large pushes".
 - **Something else**: rerun `pnpm selfhost`. It's safe, and it picks up where a failed run stopped. Worker logs are in the dashboard (observability is on), or stream them with `pnpm exec wrangler tail githost-gateway` in `apps/gateway`.
 
@@ -204,6 +225,8 @@ Everything above runs in githost's gate except what needs a Cloudflare account. 
 - **First deploy order:** whether wrangler would have accepted the gateway's binding to a web Worker that doesn't exist yet. `pnpm selfhost` avoids the question by deploying the gateway without it first.
 - **Secrets through `wrangler deploy --secrets-file`** on the first deploy, and kept across later deploys.
 - **The custom domain** coming up, and the wait for it before migrating.
+- **The CI sandbox in a Container:** whether bubblewrap starts inside a Cloudflare Container (it needs user namespaces). The runner logs its isolation mode in every job's log. If bubblewrap doesn't start, CI refuses every job until the coming container-as-boundary mode lands. If it does start, that mode never triggers.
+- **Rotating `INTERNAL_SECRET` with containers running:** engine and runner containers started before the rotation may hold the old credential until they stop (10 idle minutes). Watch for refused internal calls in that window.
 - **Container startup** in production: the engine and runner starting from the copied images, reaching the gateway, and `git clone --depth 1` (the engine path) working.
 - **Rollback** with `wrangler rollback` putting back a version whose containers and Durable Objects behave, and point-in-time recovery of D1 and Durable Objects.
 - **Sign-in round-trips** with real GitHub, Google and OIDC providers, beyond the local mock.

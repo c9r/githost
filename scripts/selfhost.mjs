@@ -4,7 +4,7 @@
 //
 //   pnpm selfhost [--host git.example.com] [--account <id>] [--prefix githost]
 //                 [--images prebuilt|docker] [--image-source ghcr.io/<owner>]
-//                 [--acceptance | --no-acceptance] [--new-claim] [--dry-run]
+//                 [--acceptance | --no-acceptance] [--new-claim] [--rotate NAME]... [--dry-run]
 //
 // Every step finds what exists before creating anything, so rerunning is safe, and rerunning after
 // `git pull` is the upgrade. In order:
@@ -53,6 +53,9 @@ const GENERATED = {
   JOB_TOKEN_KEYS: () => JSON.stringify([{ kid: "k1", key: randomBytes(32).toString("base64") }]),
 };
 
+/** What --rotate can replace: the generated secrets, the claim and the acceptance token. */
+const ROTATABLE = [...Object.keys(GENERATED), "ADMIN_CLAIM", "ACCEPTANCE_TOKEN"];
+
 /** Sign-in providers: the config block, its client secret's name, its callback path. */
 const PROVIDERS = [
   { id: "github", configured: (s) => s?.github?.clientId, secret: "AUTH_GITHUB_CLIENT_SECRET" },
@@ -70,6 +73,7 @@ const { values: flags } = parseArgs({
     "image-source": { type: "string" },
     acceptance: { type: "boolean" },
     "new-claim": { type: "boolean", default: false },
+    rotate: { type: "string", multiple: true, default: [] },
     config: { type: "string", default: join(root, "githost.config.jsonc") },
     template: { type: "string", default: join(root, "apps/gateway/wrangler.production.jsonc") },
     state: { type: "string", default: join(root, ".wrangler/selfhost-dry-run.json") },
@@ -112,6 +116,10 @@ if (!cfg.host) {
 if (!validHost(cfg.host)) fail(`"${cfg.host}" isn't a hostname (e.g. git.example.com, no https:// or path).`);
 if (!validPrefix(cfg.prefix)) fail(`prefix "${cfg.prefix}" must be lowercase letters, digits and dashes (2-32), starting with a letter.`);
 if (!["prebuilt", "docker"].includes(cfg.images.from)) fail(`images.from must be "prebuilt" or "docker", not "${cfg.images.from}".`);
+for (const k of flags.rotate)
+  if (!ROTATABLE.includes(k)) fail(`--rotate ${k}: only ${ROTATABLE.join(", ")} (a provider's client secret comes from the provider: \`pnpm exec wrangler secret put\`).`);
+if (flags.rotate.includes("ACCEPTANCE_TOKEN") && !cfg.acceptance) fail("--rotate ACCEPTANCE_TOKEN: the acceptance interface is off (--acceptance turns it on).");
+const rotate = new Set(flags.rotate);
 const origin = `https://${cfg.host}`;
 const rn = renamer(cfg.prefix);
 say(`  ${origin}, resources named ${cfg.prefix}-*, images ${cfg.images.from === "prebuilt" ? `from ${cfg.images.source}` : "built with Docker"}`);
@@ -310,13 +318,13 @@ try {
   const gwSecrets = await secretNames(gatewayDir, gatewayCfgName);
   const webSecrets = await secretNames(webDir, webCfgName);
   const put = {};
-  for (const [k, gen] of Object.entries(GENERATED)) if (!gwSecrets.names.has(k)) put[k] = gen();
+  for (const [k, gen] of Object.entries(GENERATED)) if (!gwSecrets.names.has(k) || rotate.has(k)) put[k] = gen();
   // A fresh one every run, so nothing long-lived can call the setup routes; they answer only to it.
   put.SETUP_TOKEN = randomBytes(32).toString("hex");
   let claim = null;
-  if (!gwSecrets.names.has("ADMIN_CLAIM") || flags["new-claim"]) claim = put.ADMIN_CLAIM = randomBytes(24).toString("base64url");
+  if (!gwSecrets.names.has("ADMIN_CLAIM") || flags["new-claim"] || rotate.has("ADMIN_CLAIM")) claim = put.ADMIN_CLAIM = randomBytes(24).toString("base64url");
   let acceptanceToken = null;
-  if (cfg.acceptance && !gwSecrets.names.has("ACCEPTANCE_TOKEN")) acceptanceToken = put.ACCEPTANCE_TOKEN = randomBytes(32).toString("hex");
+  if (cfg.acceptance && (!gwSecrets.names.has("ACCEPTANCE_TOKEN") || rotate.has("ACCEPTANCE_TOKEN"))) acceptanceToken = put.ACCEPTANCE_TOKEN = randomBytes(32).toString("hex");
   for (const p of PROVIDERS) {
     if (!p.configured(cfg.signin) || gwSecrets.names.has(p.secret)) continue;
     const env = process.env[`GITHOST_${p.secret}`];
@@ -329,6 +337,7 @@ try {
   if (!cfg.acceptance && gwSecrets.names.has("ACCEPTANCE_TOKEN"))
     say(`  ⚠ ACCEPTANCE_TOKEN is set but acceptance is off: remove it with \`pnpm exec wrangler secret delete ACCEPTANCE_TOKEN -c ${gatewayCfgName}\` in apps/gateway.`);
   const kept = [...gwSecrets.names].filter((k) => !(k in put));
+  for (const k of rotate) if (gwSecrets.names.has(k)) say(`  rotating ${k}`);
   say(`  setting ${Object.keys(put).join(", ")}${kept.length ? `; keeping ${kept.join(", ")}` : ""}`);
   // Secrets reach wrangler in a file only this user can read, removed as soon as the deploy ends.
   const secretsDir = mkdtempSync(join(tmpdir(), "githost-selfhost-"));
