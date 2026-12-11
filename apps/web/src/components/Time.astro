@@ -5,15 +5,14 @@
  *
  * @example <Time at={c.author.at} />
  */
-import { absolute, iso, relative } from "../lib/format";
+import { absolute, iso, longDate, relative } from "../lib/format";
 interface Props {
   /** Milliseconds since the epoch. */
   at: number;
   title?: string;
-  /** "long": the date, written out ("3 December 2026"), for facts that are dates, not events. */
+  /** "long": the date, written out ("December 3, 2026"), for facts that are dates, not events. */
   format?: "relative" | "long";
 }
 const { at, title, format = "relative" } = Astro.props;
-const long = (ms: number) => new Date(ms).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
 ---
-<time datetime={iso(at)} title={title ?? absolute(at)}>{format === "long" ? long(at) : relative(at)}</time>
+<time datetime={iso(at)} title={title ?? absolute(at)}>{format === "long" ? longDate(at) : relative(at)}</time>
