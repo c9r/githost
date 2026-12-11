@@ -262,7 +262,7 @@ on the primary.
 | success | approved, passing, clean; the Merge button | `--fg-success`, `--bg-success-subtle`, `--bg-success-emphasis` |
 | danger | rejected, conflict, failing, destructive | `--fg-danger`, `--bg-danger-subtle`, `--bg-danger-emphasis`, `--border-danger` (in dark, the danger color at border strength; the button inside keeps the full red) |
 | done | merged, completed: purple, as merged is on GitHub, but a warm plum that sits with the sand | `--fg-done`, `--bg-done-subtle`, `--bg-done-emphasis` |
-| attention | waiting, pending, unknown | `--fg-attention`, `--bg-attention-subtle` |
+| attention | waiting, pending, unknown | `--fg-attention`, `--bg-attention-subtle`, `--bg-attention-emphasis` (a solid tile, white at 4.5:1) |
 | neutral | draft, not planned, cancelled, skipped, dismissed | `--bg-neutral`, `--fg-muted` |
 
 Clay is the accent and stays rare, so that it means something. Links inside prose (what people
@@ -292,7 +292,7 @@ as static cuts only (Red Hat Text 400/500/600, JetBrains 400/500, latin woff2, i
 `projects/design/type-trial/NOTES.md`): the lightest and evenest Regular on a whole page, with the
 least bloom in dark. `font-synthesis: none` means a weight we don't ship falls back rather than
 being faked, so `--fw-*` are 400/500/600. Ligatures are off in code. The scale is by role:
-`--text-title` 30 (a PR's or issue's title, tight tracking) · `--text-2xl` 32 (blankslate, sign-in)
+`--text-title` 30 (a PR's or issue's title, `--tracking-title`) · `--text-2xl` 32 (blankslate, sign-in)
 · `--text-xl` 24 h1 · `--text-lg` 20 h2 and panel headlines · `--text-md` 16 section titles ·
 `--text-body` 15 what people and agents wrote, at `--lh-body` 1.6 · `--text-sm` 14 UI, tables,
 controls · `--text-meta` 13 meta and sidebar · `--text-xs` 12 counters and labels.
