@@ -32,8 +32,9 @@ export function asUi<T>(fn: () => T): T {
 }
 
 export function metered<T>(meter: Meter, fn: (m: MeterCtx) => T): T {
-  // Taken already when the UI asks: nothing is charged, refused or reported.
-  const m: MeterCtx = { meter, taken: ui.getStore() === true, rate: null, who: null, userId: null };
+  // Taken already when the UI asks (its API calls aren't charged, refused or reported), except
+  // for the UI's own page-view meter (index.ts UiApi).
+  const m: MeterCtx = { meter, taken: ui.getStore() === true && meter.resource !== "web", rate: null, who: null, userId: null };
   return als.run(m, () => fn(m));
 }
 
@@ -76,7 +77,8 @@ export class RateLimited extends Error {
 
 /** Throw if the meter's charge was refused. */
 export function enforce(m: MeterCtx | null): void {
-  if (m?.rate?.refused) throw new RateLimited(m);
+  // A page view's refusal is UiApi's to answer (as the page's 429), not the route's.
+  if (m?.rate?.refused && m.meter.resource !== "web") throw new RateLimited(m);
 }
 
 /** GitHub's X-RateLimit-* headers (and Retry-After on a refusal) from the meter's state. */
@@ -95,3 +97,7 @@ export function rateHeaders(m: MeterCtx): Record<string, string> {
   if (r.refused) out["retry-after"] = String(r.retryAfter);
   return out;
 }
+
+/** The header the web UI sets on the first gateway call of each page it renders (honored only through UiApi). */
+export const PAGE_VIEW_HEADER = "x-githost-page-view";
+export const PAGE_VIEW: Meter = { resource: "web", cost: 1, write: false, conditional: false };

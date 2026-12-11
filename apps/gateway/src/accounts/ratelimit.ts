@@ -15,7 +15,8 @@
 // RATE_LIMITS (a JSON var) overrides the defaults for tests only (tests/api/limits.mjs starts its
 // own serve with GITHOST_RATE_LIMITS); production config never sets it (docs/DEPLOY.md).
 
-export type Resource = "core" | "graphql";
+/** "web": page views of the web UI (index.ts UiApi), charged once a page, never shown in the API's headers. */
+export type Resource = "core" | "graphql" | "web";
 
 /** What a request costs, set by the router before it authenticates (auth/meter.ts). */
 export interface Meter {
@@ -39,6 +40,7 @@ export interface Bucket {
 export interface RateState {
   core: Bucket;
   graphql: Bucket;
+  web: Bucket;
   /** The bucket this request was charged to. */
   resource: Resource;
   refused: null | "primary" | "secondary";
@@ -60,9 +62,11 @@ export interface Limits {
   job: number;
   /** Anonymous callers per IP per minute (the ANON_LIMITER binding's config holds the real one). */
   anon: number;
+  /** Web UI page views per account per window: far past browsing, so a person never meets it; it binds scrapers. */
+  web: number;
 }
 
-export const DEFAULTS: Limits = { core: 5000, graphql: 5000, minute: 80, hour: 500, windowS: 3600, job: 1000, anon: 60 };
+export const DEFAULTS: Limits = { core: 5000, graphql: 5000, minute: 80, hour: 500, windowS: 3600, job: 1000, anon: 60, web: 2000 };
 
 /** Caps on an account's limits (null: the defaults). Owners set core and graphql on their agents; a site administrator sets any, on anyone. */
 export interface Caps {
@@ -131,10 +135,11 @@ export function charge(
   const now = o.now ?? Date.now();
   const { limits, meter } = o;
   const prefix = o.prefix ?? "";
-  const limitOf = (r: Resource) => o.jobLimit ?? Math.min(o.caps?.[r] ?? limits[r], Number.MAX_SAFE_INTEGER);
+  const limitOf = (r: Resource) => o.jobLimit ?? Math.min((r === "web" ? undefined : o.caps?.[r]) ?? limits[r], Number.MAX_SAFE_INTEGER);
   const state: RateState = {
     core: read(sql, `${prefix}core`, limitOf("core"), now, limits.windowS),
     graphql: read(sql, `${prefix}graphql`, limitOf("graphql"), now, limits.windowS),
+    web: read(sql, `${prefix}web`, limitOf("web"), now, limits.windowS),
     resource: meter.resource,
     refused: null,
     retryAfter: 0,
@@ -176,7 +181,7 @@ export function charge(
 export function chargeLate(sql: SqlStorage, o: { limits: Limits; caps: Caps | null; tokenId: string | null; resource: Resource; cost: number; prefix?: string; jobLimit?: number }): void {
   const now = Date.now();
   const prefix = o.prefix ?? "";
-  const limit = o.jobLimit ?? o.caps?.[o.resource] ?? o.limits[o.resource];
+  const limit = o.jobLimit ?? (o.resource === "web" ? undefined : o.caps?.[o.resource]) ?? o.limits[o.resource];
   add(sql, `${prefix}${o.resource}`, read(sql, `${prefix}${o.resource}`, limit, now, o.limits.windowS), o.cost);
   if (o.tokenId) {
     const k = `${prefix}${o.resource}:t:${o.tokenId}`;
@@ -195,14 +200,14 @@ export function peek(sql: SqlStorage, limits: Limits, caps: Caps | null, now = D
 /** What an exempt caller (the administrator token) sees: the defaults, never decreasing. */
 export function exempt(limits: Limits, resource: Resource, now = Date.now()): RateState {
   const full = (limit: number): Bucket => ({ limit, used: 0, remaining: limit, reset: sec(now) + limits.windowS });
-  return { core: full(limits.core), graphql: full(limits.graphql), resource, refused: null, retryAfter: 0 };
+  return { core: full(limits.core), graphql: full(limits.graphql), web: full(limits.web), resource, refused: null, retryAfter: 0 };
 }
 
 /** An anonymous caller, from the ANON_LIMITER binding's answer (`ok`): per IP, per minute. */
 export function anonymous(limits: Limits, resource: Resource, ok: boolean, now = Date.now()): RateState {
   const reset = (sec(now) - (sec(now) % 60)) + 60;
   const b = (limit: number): Bucket => ({ limit, used: ok ? 0 : limit, remaining: ok ? limit : 0, reset });
-  return { core: b(limits.anon), graphql: b(0), resource, refused: ok ? null : "primary", retryAfter: Math.max(1, reset - sec(now)), anonymous: true };
+  return { core: b(limits.anon), graphql: b(0), web: b(0), resource, refused: ok ? null : "primary", retryAfter: Math.max(1, reset - sec(now)), anonymous: true };
 }
 
 /**

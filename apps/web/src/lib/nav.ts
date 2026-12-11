@@ -155,7 +155,7 @@ export const FEATURES = {
  * ways. Adding a top-level page? Add it here, and tell plat-accounts to reserve it. (`-`, for
  * /-/ui, can't be a login anyway: logins start with a letter or digit.)
  */
-export const TOP_LEVEL = ["-", "404", "500", "activity", "agents", "notifications", "orgs", "pulls", "r", "repos", "reviews", "new", "search", "seen", "settings", "signin", "signout"] as const;
+export const TOP_LEVEL = ["-", "404", "429", "500", "activity", "agents", "notifications", "orgs", "pulls", "r", "repos", "reviews", "new", "search", "seen", "settings", "signin", "signout"] as const;
 
 /** A profile's tabs (people and agents): Overview, Repositories, Activity. */
 export type ProfileTabKey = "overview" | "repositories" | "activity";
