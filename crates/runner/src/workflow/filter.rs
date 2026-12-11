@@ -176,6 +176,14 @@ pub fn triggers(t: &Triggers, ev: &Event<'_>) -> bool {
             }
             None => false,
         },
+        // GitHub runs workflows only for checks_requested; branch filters match the base branch.
+        "merge_group" => match &t.merge_group {
+            Some(PrFilter { refs, .. }) => {
+                let base = if ev.git_ref.starts_with("refs/") { ev.git_ref.to_string() } else { format!("refs/heads/{}", ev.git_ref) };
+                ev.action.is_none_or(|a| a == "checks_requested") && refs_pass(refs, &base, false)
+            }
+            None => false,
+        },
         "workflow_dispatch" => t.workflow_dispatch.is_some(),
         _ => false,
     }
@@ -286,5 +294,17 @@ mod tests {
         let d = Triggers { workflow_dispatch: Some(Default::default()), ..Default::default() };
         assert!(triggers(&d, &Event { name: "workflow_dispatch", ..Default::default() }));
         assert!(!triggers(&d, &ev("main", None)));
+    }
+
+    #[test]
+    fn merge_group_rules() {
+        let mut t = Triggers { merge_group: Some(PrFilter::default()), ..Default::default() };
+        let ev = |base: &'static str| Event { name: "merge_group", git_ref: base, ..Default::default() };
+        assert!(triggers(&t, &ev("refs/heads/main")));
+        assert!(!triggers(&t, &Event { name: "merge_group", git_ref: "refs/heads/main", action: Some("destroyed"), ..Default::default() }));
+        t.merge_group = Some(PrFilter { types: None, refs: RefFilter { branches: strs(&["main"]), ..Default::default() } });
+        assert!(triggers(&t, &ev("refs/heads/main")));
+        assert!(!triggers(&t, &ev("refs/heads/dev")));
+        assert!(!triggers(&Triggers { pull_request: Some(PrFilter::default()), ..Default::default() }, &ev("refs/heads/main")));
     }
 }

@@ -12,6 +12,8 @@ export interface RunRow {
   run_number: number;
   attempt: number;
   dispatch_id: string;
+  /** The PR's title (pull_request) or the head commit's subject (push), when known. */
+  title?: string | null;
   event: string;
   sha: string;
   ref: string;
@@ -161,6 +163,15 @@ export function workflow(b: Base, w: WorkflowRow) {
   };
 }
 
+/**
+ * GitHub's display_title: the pull request's title for pull_request, the head commit's subject for
+ * push (both kept on the run when it's made), and the workflow's name otherwise (workflow_dispatch)
+ * or when neither is known.
+ */
+export function displayTitle(r: Pick<RunRow, "workflow_name" | "title">): string {
+  return r.title || r.workflow_name;
+}
+
 export function run(b: Base, r: RunRow) {
   const url = `${b.api}/actions/runs/${r.id}`;
   return {
@@ -170,7 +181,7 @@ export function run(b: Base, r: RunRow) {
     head_branch: branchOf(r.ref),
     head_sha: r.sha,
     path: r.workflow_path,
-    display_title: r.workflow_name,
+    display_title: displayTitle(r),
     run_number: r.run_number,
     event: r.event,
     status: r.status,
@@ -216,6 +227,23 @@ interface Step {
   conclusion?: string | null;
   startedAt?: string | null;
   completedAt?: string | null;
+}
+
+/**
+ * A job's stored steps, closed as the watchdog ends the job: the step that was running ends with
+ * the job's conclusion, and steps that never started end as skipped, so a finished job never shows
+ * a step still running.
+ */
+export function closeSteps(raw: string | null, conclusion: string, at: string): string | null {
+  if (!raw) return raw;
+  const s = JSON.parse(raw) as Step[];
+  return JSON.stringify(
+    s.map((x) =>
+      x.status === "completed"
+        ? x
+        : { ...x, status: "completed", conclusion: x.status === "in_progress" ? conclusion : "skipped", completedAt: x.status === "in_progress" ? at : (x.completedAt ?? null) },
+    ),
+  );
 }
 
 export function steps(raw: string | null) {

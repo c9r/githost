@@ -261,3 +261,16 @@ fn permissions_forms_and_defaults() {
     let e = errs("on: push\npermissions: all\njobs:\n  a:\n    runs-on: x\n    steps: [{run: x}]\n");
     assert!(e.contains(":2:") && e.contains("read-all, write-all"), "{e}");
 }
+
+#[test]
+fn merge_group_trigger() {
+    let w = ok("on:\n  merge_group:\n    types: [checks_requested]\n    branches: [main]\njobs:\n  a:\n    runs-on: x\n    steps: [{run: 'true'}]\n");
+    let m = w.on.merge_group.unwrap();
+    assert_eq!(m.types.unwrap(), vec!["checks_requested".to_string()]);
+    assert_eq!(m.refs.branches.unwrap(), vec!["main".to_string()]);
+    assert!(ok("on: [pull_request, merge_group]\njobs:\n  a:\n    runs-on: x\n    steps: [{run: 'true'}]\n").on.merge_group.is_some());
+    let e = errs("on:\n  merge_group:\n    types: [destroyed]\njobs:\n  a:\n    runs-on: x\n    steps: [{run: x}]\n");
+    assert!(e.contains("only checks_requested"), "{e}");
+    let e = errs("on:\n  merge_group:\n    paths: [src/**]\njobs:\n  a:\n    runs-on: x\n    steps: [{run: x}]\n");
+    assert!(e.contains("unknown key on.merge_group.paths"), "{e}");
+}

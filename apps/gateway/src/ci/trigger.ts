@@ -1,5 +1,5 @@
 // Triggering: the `ci` queue's consumer (program repo, projects/platform/MODEL.md §5). The events
-// router gives it `push` and `pull_request` envelopes unchanged; each one that can start
+// router gives it `push`, `pull_request` and `merge_group` envelopes unchanged; each one that can start
 // workflows becomes a dispatch to the runner, which reads `.github/workflows/*.yml` at the
 // commit and decides which workflows its `on:` filters select (the gateway never reads trees).
 //
@@ -34,6 +34,24 @@ export interface Envelope {
 }
 
 type NewDispatch = Omit<Dispatch, "dispatchId">;
+const SHA = /^[0-9a-f]{40}$/;
+
+/** A merge group's fields, as GitHub's `merge_group` payload spells them. */
+function mergeGroupOf(p: Record<string, unknown>) {
+  const m = p.merge_group as { head_sha?: unknown; head_ref?: unknown; base_sha?: unknown; base_ref?: unknown } | undefined;
+  if (typeof m?.head_ref !== "string" || !m.head_ref.startsWith("refs/heads/")) return null;
+  return m as { head_sha?: unknown; head_ref: string; base_sha?: unknown; base_ref?: unknown };
+}
+
+/**
+ * The merge group whose runs an event ends, or null: `merge_group` `destroyed` (merged,
+ * invalidated or dequeued). As on GitHub, its runs still going are cancelled. Pure.
+ */
+export function cancelFor(ev: Envelope): { ref: string } | null {
+  if (ev.type !== "merge_group" || ev.action !== "destroyed") return null;
+  const m = mergeGroupOf(ev.payload ?? {});
+  return m ? { ref: m.head_ref } : null;
+}
 
 /** The dispatch an event asks for, or null when it can't start a workflow. Pure. */
 export function dispatchFor(ev: Envelope): NewDispatch | null {
@@ -56,6 +74,7 @@ export function dispatchFor(ev: Envelope): NewDispatch | null {
           head?: { ref?: unknown; sha?: unknown; repo?: { full_name?: unknown; fork?: unknown } | null };
           base?: { ref?: unknown; sha?: unknown };
           user?: { login?: unknown } | null;
+          title?: unknown;
         }
       | undefined;
     const number = Number(pr?.number ?? p.number);
@@ -75,6 +94,7 @@ export function dispatchFor(ev: Envelope): NewDispatch | null {
       // head.ref is a branch, or refs/reviews/<n> for a PR opened by pushing to refs/for/*.
       pr: {
         number, baseRef: short(base.ref), baseSha: (base.sha as string | null) ?? ZERO, headRef: short(head.ref), action: ev.action,
+        ...(typeof pr?.title === "string" && pr.title ? { title: pr.title.slice(0, 256) } : {}),
         // A head in another repository (a fork) runs without secrets and with a read-only token,
         // and waits for a writer's approval unless its author can write here (store.ts holdsFork).
         ...(fromFork(ev.repo.full_name, head.repo)
@@ -86,6 +106,16 @@ export function dispatchFor(ev: Envelope): NewDispatch | null {
           : {}),
       },
     };
+  }
+  // The merge queue (collab) asks for its required checks on the group's temporary ref:
+  // `merge_group` workflows run at head_sha, their check runs land on it, and the queue reads them.
+  if (ev.type === "merge_group") {
+    if (ev.action !== "checks_requested") return null;
+    const m = mergeGroupOf(p);
+    if (!m || typeof m.head_sha !== "string" || !SHA.test(m.head_sha)) return null;
+    if (typeof m.base_ref !== "string" || typeof m.base_sha !== "string" || !SHA.test(m.base_sha)) return null;
+    const baseRef = m.base_ref.startsWith("refs/") ? m.base_ref : `refs/heads/${m.base_ref}`;
+    return { repo: ev.repo.full_name, event: "merge_group", sha: m.head_sha, ref: m.head_ref, actor: ev.actor.login, mergeGroup: { baseRef, baseSha: m.base_sha } };
   }
   return null;
 }
@@ -106,31 +136,36 @@ export function fromFork(base: string, repo: { full_name?: unknown; fork?: unkno
 /** The `ci` queue consumer. */
 export async function ciConsumer(batch: MessageBatch<unknown>, env: Env): Promise<void> {
   // Decide per message; ack what runs nothing; take at most MAX_REPOS repositories; retry the rest.
-  const byRepo = new Map<string, { msg: Message<unknown>; eventId: string; dispatch: NewDispatch }[]>();
+  type Item = { msg: Message<unknown>; eventId: string; repo: string } & ({ dispatch: NewDispatch } | { cancelGroup: string });
+  const byRepo = new Map<string, Item[]>();
   for (const msg of batch.messages) {
     const ev = msg.body as Envelope;
-    const d = ev && typeof ev === "object" && typeof ev.id === "string" && ev.repo?.full_name ? dispatchFor(ev) : null;
-    const r = d && splitRepo(d.repo);
+    const ok = ev && typeof ev === "object" && typeof ev.id === "string" && ev.repo?.full_name;
+    const d = ok ? dispatchFor(ev) : null;
+    const c = ok && !d ? cancelFor(ev) : null;
+    const r = (d || c) && splitRepo(ev.repo.full_name);
     const doName = r && repoDoName(r.owner, r.name);
-    if (!d || !r || !doName) {
+    if (!(d || c) || !r || !doName) {
       msg.ack();
       continue;
     }
     // The runner's paths are owner/name; today's envelopes may name acceptance repos flat.
-    d.repo = fullName(r.owner, r.name);
+    const repo = fullName(r.owner, r.name);
+    if (d) d.repo = repo;
     const list = byRepo.get(doName);
     if (!list && byRepo.size >= MAX_REPOS) {
       msg.retry({ delaySeconds: 1 });
       continue;
     }
-    if (list) list.push({ msg, eventId: ev.id, dispatch: d });
-    else byRepo.set(doName, [{ msg, eventId: ev.id, dispatch: d }]);
+    const item: Item = d ? { msg, eventId: ev.id, repo, dispatch: d } : { msg, eventId: ev.id, repo, cancelGroup: c!.ref };
+    if (list) list.push(item);
+    else byRepo.set(doName, [item]);
   }
   for (const [doName, items] of byRepo) {
     try {
       await repoStub(env, doName).ci("triggerDispatches", {
-        repo: items[0].dispatch.repo,
-        items: items.map(({ eventId, dispatch }) => ({ eventId, dispatch })),
+        repo: items[0].repo,
+        items: items.map((it) => ("dispatch" in it ? { eventId: it.eventId, dispatch: it.dispatch } : { eventId: it.eventId, cancelGroup: it.cancelGroup })),
       });
     } catch (e) {
       console.error(`ci trigger: ${doName}: ${(e as Error).message}`);
