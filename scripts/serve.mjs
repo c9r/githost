@@ -282,6 +282,12 @@ const wrangler = spawn(
     ...(process.env.GITHOST_REPACK_MAX_BYTES ? ["--var", `REPACK_MAX_BYTES:${process.env.GITHOST_REPACK_MAX_BYTES}`] : []),
     // Rate limits, tests only (tests/api/limits.mjs): JSON overrides of the defaults (apps/gateway/src/accounts/ratelimit.ts). Never in production.
     ...(process.env.GITHOST_RATE_LIMITS ? ["--var", `RATE_LIMITS:${process.env.GITHOST_RATE_LIMITS}`] : []),
+    // Sign-in providers (docs/SIGNIN.md): AUTH_* and ADMIN_CLAIM pass through as given (tests/signin
+    // points them at its mock IdP). AUTH_SECRET signs the flow's cookies: fresh each start unless given.
+    "--var", `AUTH_SECRET:${process.env.AUTH_SECRET || randomBytes(32).toString("base64")}`,
+    ...Object.entries(process.env)
+      .filter(([k, v]) => v && (/^AUTH_(GITHUB|GOOGLE|OIDC)_[A-Z_]+$/.test(k) || k === "ADMIN_CLAIM"))
+      .flatMap(([k, v]) => ["--var", `${k}:${v}`]),
   ],
   {
     cwd: join(root, "apps/gateway"),

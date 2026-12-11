@@ -1,0 +1,133 @@
+---
+// The instance's sign-in settings (administrators): who may join (anyone who signs in with an
+// enabled provider, people with verified emails at listed domains, or only those invited), the
+// invites, and which providers the operator enabled (configuration, shown, not edited here).
+// People who already have an account can always sign in; this decides only who may join.
+import Box from "../../../components/Box.astro";
+import Button from "../../../components/Button.astro";
+import Flash from "../../../components/Flash.astro";
+import Label from "../../../components/Label.astro";
+import PageHeader from "../../../components/PageHeader.astro";
+import Time from "../../../components/Time.astro";
+import SettingsLayout from "../../../layouts/SettingsLayout.astro";
+import { ApiError, type JoinMode } from "../../../lib/api";
+import { flash } from "../../../lib/page";
+
+const { api, me } = Astro.locals;
+if (!me?.admin) return Astro.rewrite("/404");
+const here = "/settings/instance/sign-in";
+const back = (k: "done" | "failed", text: string) => Astro.redirect(`${here}?${new URLSearchParams({ [k]: text })}`, 303);
+
+if (Astro.request.method === "POST") {
+  const form = await Astro.request.formData();
+  const action = String(form.get("action") ?? "");
+  try {
+    if (action === "policy") {
+      const join = String(form.get("join") ?? "") as JoinMode;
+      const domains = String(form.get("domains") ?? "").split(/[\s,]+/).map((d) => d.trim()).filter(Boolean);
+      await api.setJoinPolicy(join, domains);
+      return back("done", "Saved. It applies from the next sign-in.");
+    }
+    if (action === "invite") {
+      const email = String(form.get("email") ?? "").trim();
+      await api.invite(email);
+      return back("done", `Invited ${email}. They can join by signing in with a provider that has verified that address.`);
+    }
+    if (action === "uninvite") {
+      const email = String(form.get("email") ?? "");
+      await api.uninvite(email);
+      return back("done", `Removed the invite for ${email}.`);
+    }
+  } catch (e) {
+    if (!(e instanceof ApiError) || e.status >= 500) throw e;
+    return back("failed", `Not saved: ${e.message}.`);
+  }
+}
+
+const s = await api.signInSettings();
+const note = flash(Astro.url);
+const justClaimed = Astro.url.searchParams.get("claimed") === "1";
+const MODES: { value: JoinMode; label: string; hint: string }[] = [
+  { value: "invite", label: "Invite only", hint: "Only people whose verified email address an administrator invited below." },
+  { value: "domains", label: "Email domains", hint: "Anyone with a verified email address at one of these domains." },
+  { value: "open", label: "Open", hint: "Anyone who signs in with an enabled provider." },
+];
+---
+<SettingsLayout title="Instance sign-in" current="instance-sign-in">
+  <div class="stack-lg">
+    <PageHeader title="Instance sign-in">
+      <Fragment slot="description">How people sign in to this instance, and who may join. Everyone who already has an account can always sign in.</Fragment>
+    </PageHeader>
+    {justClaimed && <Flash variant="success" title="This instance is yours." focus>You're its administrator. Choose who may join, then invite people.</Flash>}
+    {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
+
+    <Box title="Who may join" level={2}>
+      <form method="post" action={here} class="stack">
+        <fieldset>
+          <legend class="sr-only">Join policy</legend>
+          {MODES.map((m) => (
+            <label class="choice">
+              <input type="radio" name="join" value={m.value} checked={s.join === m.value} aria-describedby={`join-${m.value}-hint`} />
+              {m.label}
+              <span class="hint" id={`join-${m.value}-hint`}>{m.hint}</span>
+            </label>
+          ))}
+        </fieldset>
+        <div class="field">
+          <label for="domains">Allowed email domains</label>
+          <textarea id="domains" name="domains" class="mono" rows="3" placeholder="example.com" aria-describedby="domains-hint">{s.domains.join("\n")}</textarea>
+          <span class="hint" id="domains-hint">One per line, used with “Email domains”. Only addresses the provider has verified count.</span>
+        </div>
+        <div class="row"><Button type="submit" variant="primary" name="action" value="policy">Save</Button></div>
+      </form>
+    </Box>
+
+    <Box title="Invites" level={2}>
+      <div class="stack">
+        <form method="post" action={here} class="row invite-form">
+          <div class="field">
+            <label for="invite-email">Email address</label>
+            <input id="invite-email" name="email" type="email" required autocomplete="off" spellcheck="false" />
+          </div>
+          <Button type="submit" name="action" value="invite">Invite</Button>
+        </form>
+        {s.invites.length === 0 ? (
+          <p class="muted">No invites yet.</p>
+        ) : (
+          <ul class="box-rows invites">
+            {s.invites.map((i) => (
+              <li class="box-row">
+                <span class="box-row-main">
+                  <strong>{i.email}</strong> {i.usedBy ? <Label size="sm" variant="success">joined as {i.usedBy}</Label> : <Label size="sm">waiting</Label>}
+                  <span class="box-row-meta">Invited by {i.invitedBy} <Time at={i.createdAt} /></span>
+                </span>
+                <span class="box-row-side">
+                  <form method="post" action={here}>
+                    <input type="hidden" name="email" value={i.email} />
+                    <Button type="submit" size="sm" variant="outline-danger" name="action" value="uninvite" aria-label={`Remove the invite for ${i.email}`}>Remove</Button>
+                  </form>
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </Box>
+
+    <Box title="Providers" level={2}>
+      {s.providers.length ? (
+        <ul class="providers">{s.providers.map((p) => <li>{p.name}</li>)}</ul>
+      ) : (
+        <p class="muted">None enabled: people sign in with tokens only.</p>
+      )}
+      <p class="muted small">Providers are configuration, set by whoever runs this instance (docs/SIGNIN.md).</p>
+    </Box>
+  </div>
+</SettingsLayout>
+<style>
+  .choice { display: block; margin-bottom: var(--space-2); }
+  .choice .hint { display: block; margin-left: 1.5rem; }
+  .invite-form { align-items: end; }
+  .invites { list-style: none; margin: 0; padding: 0; }
+  .providers { margin: 0 0 var(--space-2); }
+</style>
