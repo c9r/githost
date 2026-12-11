@@ -41,6 +41,8 @@ const CSS = `
   .low .who { position: relative; top: 3px; }
   /* planted: the old ellipsis box (overflow: hidden puts an inline-block's baseline at its bottom edge) */
   .hidden .ref { overflow: hidden; }
+  /* planted: a mark 3px below the name's middle */
+  .sunk .who > .mark { position: relative; top: 3px; }
 `;
 
 const page = (body) => `<!doctype html><html><head><style>${CSS}</style></head><body>${body}</body></html>`;
@@ -82,7 +84,7 @@ export async function selfTest(browser) {
     await p.setContent(page(line("")));
     const ok = await p.evaluate(baselineRule, {});
     if (ok.length) fails.push(`baseline rule on a clean line: ${JSON.stringify(ok)}`);
-    for (const [cls, name, want] of [["low", "a name 3px low", ".who"], ["hidden", "a ref with overflow: hidden", ".ref"]]) {
+    for (const [cls, name, want] of [["low", "a name 3px low", ".who"], ["hidden", "a ref with overflow: hidden", ".ref"], ["sunk", "a mark 3px below its name's middle", ".mark"]]) {
       await p.setContent(page(line(cls)));
       const found = await p.evaluate(baselineRule, {});
       if (!found.some((v) => v.selector.includes(want))) fails.push(`planted ${name}: not caught by the baseline rule (found: ${JSON.stringify(found)})`);

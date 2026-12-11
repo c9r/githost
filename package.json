@@ -19,6 +19,7 @@
     "demo:seed": "node scripts/seed-demo.mjs",
     "ui:shots": "node scripts/ui-shots.mjs --shoot",
     "test:ui": "node tests/ui/run.mjs --serve",
+    "ui:rule": "node tests/ui/run.mjs --serve --rule baseline",
     "ui:baselines": "node tests/ui/run.mjs --serve --update"
   },
   "devDependencies": {
