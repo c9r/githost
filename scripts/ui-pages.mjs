@@ -1,6 +1,6 @@
 // The pages of the web UI that scripts/ui-shots.mjs shoots and tests/ui/run.mjs checks, from the
 // seed's ids (scripts/seed-demo.mjs, seed-ci.mjs). One list, so a page added here is shot for
-// review and checked against the state rule.
+// review and checked by the UI gate (it loads and fits its width).
 /** The merge banner, worded as the review page words it after a merge. */
 export const banner = (s) => `Merged into main as ${s.merged.oid.slice(0, 8)}${s.merged.method === "fast-forward" ? ", a fast-forward" : ""}.`;
 
