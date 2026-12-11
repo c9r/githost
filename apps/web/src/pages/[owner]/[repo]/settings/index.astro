@@ -89,7 +89,7 @@ const url = cloneUrl(repo.url, Astro.url.origin);
           <dt>Name</dt><dd class="gen-name">{fullName}</dd>
           {!canEdit && <><dt>Description</dt><dd>{about.description ?? <span class="muted">none</span>}</dd></>}
           <dt>Visibility</dt><dd><Label>{visibility === "public" ? "Public" : "Private"}</Label> <span class="muted">{visibility === "public" ? "anyone signed in can read it" : "only those with access can read it"}</span></dd>
-          <dt>Default branch</dt><dd>{repo.defaultBranch ? <Ref name={repo.defaultBranch} /> : <span class="muted">none yet: the first push to a branch sets it</span>}</dd>
+          {!canEdit && <><dt>Default branch</dt><dd>{repo.defaultBranch ? <Ref name={repo.defaultBranch} /> : <span class="muted">none yet: the first push to a branch sets it</span>}</dd></>}
           <dt>Clone</dt><dd><CloneUrl id="gen-clone" url={url} label="Clone URL" labelHidden /></dd>
         </dl>
       </div>

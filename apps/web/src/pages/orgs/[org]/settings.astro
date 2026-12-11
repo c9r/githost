@@ -147,7 +147,7 @@ const BASE: { key: BaseRole; label: string }[] = [
                         <input type="hidden" name="role" value={m.role === "owner" ? "member" : "owner"} />
                         <Button size="sm" type="submit" name="action" value="member" aria-label={m.role === "owner" ? `Make ${m.login} a member` : `Make ${m.login} an owner`}>{m.role === "owner" ? "Make member" : "Make owner"}</Button>
                       </form>
-                      <Button size="sm" variant="outline-danger" href={`${orgSettingsPath(o.login, { confirm: "remove-member", login: m.login })}#remove-member`} aria-label={`Remove ${m.login}`}>Remove…</Button>
+                      <Button size="sm" href={`${orgSettingsPath(o.login, { confirm: "remove-member", login: m.login })}#remove-member`} aria-label={`Remove ${m.login}`}>Remove…</Button>
                     </div>
                   )}
                 </div>
@@ -224,7 +224,7 @@ const BASE: { key: BaseRole; label: string }[] = [
                       <IdentityMark name={m.login} kind={m.type} size={24} />
                       <p class="set-row-h"><a href={profilePath(m.login)} class="set-name">{m.login}</a> <span class="set-kind">{m.type === "Bot" ? "agent" : "person"}</span></p>
                     </div>
-                    {removingFromTeam !== m && <div class="set-row-side"><Button size="sm" variant="outline-danger" href={`${back({ confirm: "remove-team-member", login: m.login })}#remove-team-member`} aria-label={`Remove ${m.login} from ${current.name}`}>Remove…</Button></div>}
+                    {removingFromTeam !== m && <div class="set-row-side"><Button size="sm" href={`${back({ confirm: "remove-team-member", login: m.login })}#remove-team-member`} aria-label={`Remove ${m.login} from ${current.name}`}>Remove…</Button></div>}
                   </div>
                   {removingFromTeam === m && (
                     <Confirm id="remove-team-member" title={`Remove ${m.login} from ${current.name}?`} action={back({})} value="remove-team-member" confirm="Yes, remove them" cancel={back({})}>

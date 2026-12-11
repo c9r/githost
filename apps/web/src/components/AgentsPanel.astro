@@ -93,7 +93,7 @@ const confirmHref = (kind: "revoke" | "restore", login: string) => `${here}?${ne
                   {!a.revoked && <Button size="sm" href={tokensFor(a.login)} icon="key" aria-label={`Tokens for ${a.login}`}>Tokens</Button>}
                   {a.revoked
                     ? <Button size="sm" href={confirmHref("restore", a.login)} aria-label={`Restore ${a.login}`}>Restore…</Button>
-                    : <Button size="sm" variant="outline-danger" href={confirmHref("revoke", a.login)} aria-label={`Revoke ${a.login}`}>Revoke…</Button>}
+                    : <Button size="sm" href={confirmHref("revoke", a.login)} aria-label={`Revoke ${a.login}`}>Revoke…</Button>}
                 </div>
               )}
             </div>

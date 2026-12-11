@@ -1271,6 +1271,17 @@ a.set-name:hover {
   font-weight: var(--fw-normal);
   color: var(--fg-subtle);
 }
+/* A link in a row's meta line: ink, with a hairline underline (it shares its line with words). */
+.set-row-d a {
+  color: var(--fg-default);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-decoration-color: var(--border-default);
+}
+.set-row-d a:hover {
+  color: var(--fg-accent);
+  text-decoration-color: currentColor;
+}
 .set-count {
   margin: 0;
   font-size: var(--text-sm);
