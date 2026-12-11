@@ -1289,12 +1289,14 @@ builds still use `PUBLIC_ORIGIN` (`http://127.0.0.1:$PORT` locally), which gh re
 `tests/gh` runs these commands as agents (writers, readers and outsiders) and checks their output
 and the resulting state over REST:
 
-- `gh api`: REST (GET, `--paginate`, `-f`/`-F` fields, `-X PATCH`, `--jq`) and `gh api graphql`;
-- `gh repo view` (also `--json`), `gh repo clone`, `gh repo create --private [--clone]`;
-- `gh issue create`, `list` (also `--state`, `--json`), `view` (also `--comments`), `comment`, `close`;
-- `gh pr create -H -B`, `list`, `view`, `checks` (also `--watch`), `diff`, `review --approve`,
-  `merge --merge | --squash [--delete-branch] | --auto`;
-- `gh run list`, `view` (also `--log`), `watch --exit-status`, `rerun`.
+- `gh api`, REST: GET, `--paginate`, `-f`/`-F` fields (POST), `-X PATCH`, `--jq`; 401 and 404 refusals;
+- `gh run list` (also `--json`), `view` (also `--log`), `watch --exit-status`, `rerun`.
+
+Written and waiting on `/api/graphql` (listed as `PENDING` in `tests/gh/run.mjs`):
+`gh api graphql`; `gh repo view` (also `--json`), `clone`, `create --private [--clone]`;
+`gh issue create`, `list` (also `--state`, `--json`), `view` (also `--comments`), `comment`, `close`;
+`gh pr create -H -B`, `list`, `view`, `checks --watch`, `diff`, `review --approve`,
+`merge --merge | --squash --delete-branch | --auto`.
 
 **The query catalog.** `tests/gh/catalog.json` lists every GraphQL operation (by a hash of its
 whitespace-normalized text) and REST call that these commands send. The suite fails if gh sends
