@@ -30,12 +30,21 @@ Every class's tables change only through its versioned, append-only migration li
 
 A repository exports and restores whole (`src/repo/export.ts`, `src/repo/export-routes.ts`, `scripts/backup.mjs`; `docs/BACKUP.md`): a one-transaction snapshot of the Repo DO's tables read out in pages of at most 4 MiB, with packs and R2 objects one per request.
 
-**Registry**, a singleton (`idFromName("registry")`), in `src/registry.ts`:
-- `agents(name PK, token_hash, created_at)`. The token is `ghat_` plus 256 random bits, stored as its SHA-256 hex.
-- `repos(name PK, created_at)`
-- `grants(repo, agent, role ∈ {reader, writer}, PK(repo, agent))`
-- RPC: `createAgent`, `createRepo`, `repoExists`, `authorize(repo, agent, tokenHash) → {authenticated, repoExists, role}`
+**Registry**, a singleton (`idFromName("registry")`), in `src/registry.ts`: the writer of names, and only that. Its SQLite is the source of truth; every read comes from D1 (below), so no request reads through it.
+- `accounts(id PK, login_lc UNIQUE, login, type, owner, site_admin, revoked, created_at)`: users, bots and orgs by login, with their never-reused numeric ids (credentials live in Account DOs).
+- `repos(id PK, full_name_lc UNIQUE, owner, name, handle UNIQUE, created_at)`
+- `grants(repo, agent, role, PK(repo, agent))`: direct grants, for listings (access itself is the Repo DO's); `grant_seq` keeps the index consumer's changes in order.
+- RPC (writes, and writes' own checks: `accountsForWrite`): `createAccountWithOwner`, `createRepo`, `deleteRepo`, `setRevoked`, `indexGrants`. Each returns `{value, bookmark}` once its rows are in `DB_ACCOUNTS`; `src/registry-client.ts`'s `registryWrite` passes the bookmark to the response. Name uniqueness and "owner exists, name free, insert the repository and its grants" stay one decision point here.
+- `sync()` (after every deploy, through `src/mirror-sync.ts`: `POST /api/admin/mirror/sync` for site administrators, `POST /internal/mirror/sync` on loopback for serve) applies its D1 migrations and drains a bounded batch of the outbox; `remirror(login? | {prune})` copies every row (or one account's) back to D1, and with `prune` also deletes what D1 has and the DO doesn't (after a recovery); `mirrorStatus()` reports progress.
 - It no longer holds the cross-repository index: see **Index** below.
+
+**D1, the global read copies** (program `projects/platform/notebooks/reads.md`). What every request reads across repositories or accounts comes from D1, which spreads reads over read replicas instead of one object. Each database is a copy its writer DO mirrors to, with the same tables and keys:
+- `DB_ACCOUNTS` (writer: Registry; `migrations/d1-accounts/`): `accounts`, `repos`, `grants` and the `agents` view. Read by `src/registry-client.ts`: `lookupAccounts(logins)` (commit listings' people, v3 users, orgs, collaborators) and `principals()` (GET /api/agents), one query each.
+- `DB_INDEX` (writer: Index; `migrations/d1-index/`): the cross-repository index (see **Index**).
+- **The mirror** (`src/mirror.ts`): AFTER INSERT/UPDATE/DELETE triggers on each mirrored table put the row's key in `mirror_outbox`, in the writing transaction. After each write the DO drains the outbox in pages (≤ 500 keys, ≤ 512 KB each, up to eight per write), each one `batch()`: per table, one upsert of the current rows as one JSON parameter, and one delete of the keys whose rows are gone. A failed drain stays in the outbox, and the DO's alarm retries it. D1 always gets the DO's current row, so it converges and never diverges.
+- **Migrations** (`src/d1migrate.ts`): `migrations/d1-<db>/NNNN-*.sql`, bundled as text, applied by the writer DO on first use and by the post-deploy sync (`src/mirror-sync.ts`) (one batch per file, recorded in the DO's `_migrations` as aspect `d1:<db>`). Append-only. There is no `wrangler d1 migrations` step.
+- **Reads** (`src/d1.ts`): `Query<T>` builders run through the request's session per database, `first-unconstrained`, or from the client's `x-githost-bookmark`. Responses carry the newest bookmark the request read or wrote (`accounts=…,index=…`), so a client that sends it back reads its own writes. Locally there are no replicas, so every read is the primary's. In production a read without a bookmark may lag the write by replica delay. Reads never ask a writer DO. A write that validates an account an earlier request made asks the Registry DO (`accountsForWrite`: PUT collaborator, org owners and members, an agent's owner), because a client creating an account and then using it, without a bookmark, must not see a lagging replica's 404. Writes are rare and already call a DO.
+- Each D1 statement run or `batch()` is one subrequest (`src/budget.ts`, kind `d1`). Every replaced DO call is one D1 query.
 
 **Repo**, one per repository (`idFromName(name)`), in `src/repo.ts`:
 - `refs(name PK, oid, peeled)`. `peeled` is set for annotated tags and advertised as `^{}`.

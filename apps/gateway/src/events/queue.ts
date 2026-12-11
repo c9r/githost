@@ -9,11 +9,12 @@
 //                 └──▶ hooks  ──▶ hook-deliveries ──▶ one fetch per message
 
 import type { Env } from "../env";
-import { indexStub, registry, repoStub } from "../env";
+import { indexStub, repoStub } from "../env";
 import { legacyRole } from "./index-do";
 import { INDEX_DELAY_S } from "../search/seam";
 import { SEARCH_EVENT_TYPES } from "../issues/search";
 import { handleOf, isOrgEvent, isRepoEvent, byteSize, MAX_BATCH_BYTES, MAX_BATCH_MESSAGES, type QueueBody, type RepoEvent } from "./emit";
+import { registryWrite } from "../registry-client";
 
 /** Queue names (wrangler.jsonc). */
 export const Q = {
@@ -138,7 +139,7 @@ export async function indexConsumer(batch: MessageBatch<QueueBody>, env: Env): P
   if (ready.length) await indexStub(env).ingest(ready);
   // The Registry's copy of direct grants (the agents directory reads it): one call, if any.
   const grants = ready.flatMap(grantChanges);
-  if (grants.length) await registry(env).indexGrants(grants);
+  if (grants.length) await registryWrite(env, (r) => r.indexGrants(grants));
 }
 
 /** Direct grants a `repository` created or `member` event sets, by repository handle and old role names. */

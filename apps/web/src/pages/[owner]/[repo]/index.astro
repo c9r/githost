@@ -13,6 +13,7 @@ import Oid from "../../../components/Oid.astro";
 import Ref from "../../../components/Ref.astro";
 import Time from "../../../components/Time.astro";
 import Who from "../../../components/Who.astro";
+import RecentPushes from "../../../components/collab/RecentPushes.astro";
 import Layout from "../../../layouts/Layout.astro";
 import { ApiError, type Commit, type Readme, type Tree } from "../../../lib/api";
 import {
@@ -34,10 +35,12 @@ import {
   treePath,
 } from "../../../lib/format";
 import { viewerCan } from "../../../lib/can";
+import { kindOf, type ListPage, type Pull } from "../../../lib/collab";
+import { recentPushes } from "../../../lib/propose";
 import { load } from "../../../lib/page";
 
 const name = repoParam(Astro.params);
-const { api } = Astro.locals;
+const { api, me } = Astro.locals;
 const asked = Astro.url.searchParams.get("ref") || undefined;
 // An empty repository has no tree: the page shows how to push the first branch instead.
 const orEmpty = <T,>(p: Promise<T>): Promise<T | null> =>
@@ -49,19 +52,20 @@ const data = await load(Astro, () =>
   Promise.all([
     api.repo(name),
     api.refs(name),
-    api.log(name, { limit: 5 }),
-    api.reviews(name, { state: "open,approved" }),
+    // Recent activity shows 5; the rest finds the viewer's recently pushed branches (lib/propose.ts).
+    api.log(name, { limit: 30 }),
+    api.pulls(name, { state: "open", sort: "updated", per_page: 100 }),
     orEmpty(api.tree(name, { ref: asked })),
     orEmpty(api.commits(name, { ref: asked, limit: 1 })),
     orEmpty(api.readme(name, { ref: asked })),
   ]),
 );
 if (data instanceof Response) return data;
-const [repo, refs, log, reviews, tree, latestList, readme] = data as [
+const [repo, refs, log, openPulls, tree, latestList, readme] = data as [
   Awaited<ReturnType<typeof api.repo>>,
   Awaited<ReturnType<typeof api.refs>>,
   Awaited<ReturnType<typeof api.log>>,
-  Awaited<ReturnType<typeof api.reviews>>,
+  ListPage<Pull>,
   Tree | null,
   Commit[] | null,
   Readme | null,
@@ -76,6 +80,9 @@ const sortedGrants = [...repo.grants].sort((a, b) => (a.role === b.role ? a.name
 const pickable = [...branches, ...tags];
 const current = refs.find((r) => r.name === ref || refName(r.name) === ref)?.name ?? ref;
 const verb = { created: "created", deleted: "deleted", updated: "pushed to" } as const;
+// "Compare & pull request" for the viewer's own recent pushes (writers: GitHub offers it to whoever can open one here).
+const pushes = viewerCan(repo, "contents:write") ? recentPushes(me?.name, log, refs, openPulls.items.map((p) => p.head.ref), repo.defaultBranch) : { shown: [], more: 0 };
+const reviews = openPulls.items;
 const authorDiffers = latest && (!latest.pushedBy || latest.pushedBy.agent !== latest.author.name);
 ---
 <Layout title={repo.name} repo={{ name, tab: "code", code: "files", detail: repo, primary: true }}>
@@ -87,6 +94,7 @@ const authorDiffers = latest && (!latest.pushedBy || latest.pushedBy.agent !== l
           : <p class="empty">This repository is empty. A writer creates the first branch by pushing.</p>
       ) : (
         <>
+          <RecentPushes repo={name} base={repo.defaultBranch} pushes={pushes} />
           <div class="row filesbar">
             <form method="get" class="row refpick" action={Astro.url.pathname}>
               <label for="ref-pick" class="sr-only">Branch or tag</label>
@@ -167,7 +175,7 @@ const authorDiffers = latest && (!latest.pushedBy || latest.pushedBy.agent !== l
         <section class="panel panel-pad stack" aria-labelledby="pending-h">
           <h2 id="pending-h">Open pull requests</h2>
           <ul class="grants">
-            {reviews.map((r) => <li><a href={pullPath(name, r.id)}>{r.title}</a> <Badge value={r.state} /> <div class="small muted">by <Who name={r.author} kind={r.authorKind} link={false} /> into <span class="ref">{refName(r.target)}</span></div></li>)}
+            {reviews.map((r) => <li><a href={pullPath(name, r.number)}>{r.title}</a> <Badge value={r.review_state} label={r.review_state === "rejected" ? "changes requested" : undefined} /> <div class="small muted">by <Who name={r.user.login} kind={kindOf(r.user)} link={false} /> into <span class="ref">{r.base.ref}</span></div></li>)}
           </ul>
         </section>
       )}

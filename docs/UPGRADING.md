@@ -47,9 +47,11 @@ A new aspect in an existing class starts at version 1 with a plain `CREATE TABLE
 
 ## D1
 
-Each D1 database has exactly one Durable Object that writes it, and that object owns its schema. Its migrations are numbered `.sql` files in `apps/gateway/migrations/<database>/`, recorded in that object's `_migrations` (aspect `d1:<database>`). The writer applies them on first use, the same way it applies its own. The rules above apply unchanged, and one more applies too:
+Each D1 database has exactly one Durable Object that writes it, and that object owns its schema. Its migrations are numbered `.sql` files in `apps/gateway/migrations/d1-<database>/` (`src/d1migrate.ts`), recorded in that object's `_migrations` (aspect `d1:<database>`). The writer applies them on first use, the same way it applies its own. The rules above apply unchanged, and one more applies too:
 
-- **Readers stay one release behind.** Workers read D1 directly, but a migration runs only when its writer wakes. So after a deploy, `pnpm selfhost` calls each writer's admin migrate call before it reports success. Even so, don't make a read path depend on a column in the same release that adds it.
+- **Readers stay one release behind.** Workers read D1 directly, but a migration runs only when its writer wakes, and reads never wake it. So after a deploy, `pnpm selfhost` calls `POST /api/admin/mirror/sync` until nothing is pending, before it reports success (`scripts/serve.mjs` does the same before "ready"). Even so, don't make a read path depend on a column in the same release that adds it.
+- **A re-seed opens a window.** The first deploy of a mirror, or a migration that re-queues rows (the `mirror` aspect's seed), leaves D1 empty or partial until sync reports `pending: 0`. Reads in that window see the partial copy; none falls back to the DO.
+- **A mirrored table changes in three places, in one landing.** A column added to a table the writer mirrors to D1 (`src/mirror.ts`; `REGISTRY_MIRROR`, `INDEX_MIRROR`) needs its DO migration entry, its `d1-<database>` file and its `MirrorTable` `cols`. The mirror's triggers come from the key columns in code and are recreated on every start.
 
 ## R2
 

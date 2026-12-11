@@ -10,13 +10,14 @@ import { setTeamGrant } from "../accounts/grants";
 import { ACCEPTANCE_ORG, parseRepo, slugify, validLogin, validRepoName, validTeamSlug } from "../accounts/names";
 import { setMembership } from "../accounts/orgs";
 import type { Role } from "../auth/actions";
-import { accountStub, indexStub, registry, repoStub } from "../env";
+import { accountStub, indexStub, repoStub } from "../env";
 import { actorOf, type EventActor } from "../events/emit";
 import type { AccountRef } from "../registry";
 import { orgShape, orgView, teamShape } from "./v3-accounts";
 import { repoShape, simpleUser } from "./shapes";
 import { descriptionOf } from "./v3-repos";
 import { ghBody, ghFail, ghJson, noContent, pageResponse, paging, type Route, type V3Ctx } from "./v3";
+import { accountsForWrite, lookupAccounts } from "../registry-client";
 
 /** The caller as the events name them. */
 const by = (c: V3Ctx): EventActor => actorOf(c.actor.name, c.actor.kind, c.subject.id);
@@ -41,9 +42,9 @@ const login = (c: V3Ctx) => {
   return validLogin(v) || v.toLowerCase() === ACCEPTANCE_ORG ? v : ghFail(404, "Not Found");
 };
 
-/** A user or agent by login (not an org), or 404. 1 call. */
-async function person(c: V3Ctx, name: string): Promise<AccountRef> {
-  const [a] = await registry(c.env).accounts([name]);
+/** A user or agent by login (not an org), or 404. 1 call: D1, or the Registry DO for a write's check. */
+async function person(c: V3Ctx, name: string, forWrite = false): Promise<AccountRef> {
+  const [a] = forWrite ? await accountsForWrite(c.env, [name]) : await lookupAccounts(c.env, [name]);
   return a && a.type !== "Organization" ? a : ghFail(404, "Not Found");
 }
 
@@ -108,7 +109,7 @@ async function putMembership(c: V3Ctx): Promise<Response> {
   needOwner(v);
   const b = await ghBody(c.req);
   const role = b.role === undefined || b.role === "member" ? "member" : b.role === "admin" ? "owner" : ghFail(422, "role must be member or admin");
-  const a = await person(c, login(c));
+  const a = await person(c, login(c), true);
   await setMembership(c.env, v.org.login, a.login, role, by(c));
   return ghJson(membershipShape(c, v.org, a, role));
 }
@@ -166,7 +167,7 @@ async function teamMembers(c: V3Ctx): Promise<Response> {
   const ms = (validTeamSlug(c.params.team_slug) ? await accountStub(c.env, v.org.login).teamMembers(c.params.team_slug) : null) ?? ghFail(404, "Not Found");
   const p = paging(c.url);
   const slice = ms.slice((p.page - 1) * p.perPage, p.page * p.perPage);
-  const ids = new Map((slice.length ? await registry(c.env).accounts(slice.map((m) => m.login)) : []).map((a) => [a.login.toLowerCase(), a]));
+  const ids = new Map((slice.length ? await lookupAccounts(c.env, slice.map((m) => m.login)) : []).map((a) => [a.login.toLowerCase(), a]));
   return pageResponse(
     c,
     p,

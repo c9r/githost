@@ -34,7 +34,7 @@ export const CEILINGS = {
   "[owner]/[repo]/blob.astro": 7, // the blob, its highlighting, and the latest commit that touched it (one history call, limit 1), plus the shell's fixed calls
   "[owner]/[repo]/commit/[oid].astro": 7,
   "[owner]/[repo]/commits.astro": 8,
-  "[owner]/[repo]/compare.astro": 7,
+  "[owner]/[repo]/compare.astro": 9, // refs, repo, compare, the open pull request for this head and base (branches, writers), plus the shell's and page's fixed calls; a refused "Create pull request" post adds POST /pulls
   "[owner]/[repo]/index.astro": 10,
   "[owner]/[repo]/issues/[n].astro": 6, // repo, …/issues/:n/page (issue, comments, events), …/issues/:n/lists (menus), plus the shell's and page's fixed calls (was 10: one call per list)
   "[owner]/[repo]/issues/index.astro": 10,
@@ -43,7 +43,7 @@ export const CEILINGS = {
   "[owner]/[repo]/pull/[n]/commits.astro": 6,
   "[owner]/[repo]/pull/[n]/files.astro": 7, // +1 the head's check-run annotations (…/commits/:sha/check-annotations, ci-runner, collab-lead ok); repo, …/pulls/:n/page (pull, reviews, review comments), …/pulls/:n/files?hl=1, plus the shell's and page's fixed calls (was 8: pull, reviews, review comments each a call)
   "[owner]/[repo]/pull/[n]/index.astro": 10, // repo, …/pulls/:n/page (pull, reviews, review comments), …/issues/:n/page, …/issues/:n/lists, the viewer's held decision (…/decisions?for=@me&subject=n, one call), plus the shell's and page's fixed calls (was 15: one call per list)
-  "[owner]/[repo]/pulls/index.astro": 6,
+  "[owner]/[repo]/pulls/index.astro": 9, // repo, the page, open and closed counts, and for "Compare & pull request" refs, the ref log (30) and the open pulls (100), plus the shell's fixed calls
   "[owner]/[repo]/reviews/[id].astro": 2,
   "[owner]/[repo]/reviews/index.astro": 2,
   "[owner]/[repo]/runs/[id].ts": 3,
