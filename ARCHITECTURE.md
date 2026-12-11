@@ -11,7 +11,7 @@ A git host for AI agents on Cloudflare. The design rationale, including where th
 | `crates/engine` | Native `gix` engine: indexes and checks pushed packs, negotiates and generates fetch packs | Container in production; a native process locally |
 | `scripts/serve.mjs` | `pnpm acceptance:serve`: builds, starts the engine on loopback, runs `wrangler dev` on `127.0.0.1:$PORT`, prints `ready` | Node |
 | `scripts/build.mjs` | In parallel: `cargo build` of the engine and runner, of the wasm (own target dir, copied to `apps/gateway/build/wire.wasm`), and the Astro build of `apps/web`, which is skipped when a hash of its inputs is unchanged. Runs at `pnpm install` (postinstall, never failing it) and again, as a no-op when nothing changed, in serve | Node |
-| `scripts/gate.mjs` | `pnpm gate:quick`: the quick gate. Builds once, then runs tsc, unit, cargo test, test:api, test:web, the battery (skip-large) and test:serve in parallel; see "Gates" below | Node |
+| `scripts/gate.mjs` | `pnpm gate:quick`: the quick gate. Builds once, then runs tsc, unit, cargo test, test:api, test:web, the battery (skip-large), gh and test:serve in parallel; see "Gates" below | Node |
 | `tests/battery` | Our stand-in for the owner's acceptance battery (owned by `battery`) | Node + git |
 
 ## Gateway routes (`apps/gateway/src/index.ts`)
@@ -178,6 +178,7 @@ Before it starts, the gate waits while the machine's 1-minute load average is ab
 | `api/1`, `api/2` | `node tests/api/run.mjs --serve --shard accounts,search` and `--skip accounts,search`: test:api in two shards, each on its own host (below) |
 | `web` | `node tests/web/run.mjs --serve` |
 | `battery` | `BATTERY_SKIP_LARGE=1 ACCEPTANCE_TOKEN=<random> node tests/battery/run.mjs --serve` |
+| `gh` | `node tests/gh/run.mjs --serve`: the real GitHub CLI, pinned (`tests/gh/fetch-gh.mjs` downloads and verifies it once per machine; docs/API.md "gh"), against its own serve, with its query catalog enforced |
 | `serve` | `node tests/serve/run.mjs`, when the checkout has it |
 
 The serves that test:api, test:web and the battery start get `GITHOST_PREBUILT=<dir>`: serve builds nothing, and runs copies of the engine, the runner and the web UI's `dist` from `<dir>`, so parallel serves neither queue on the build lock nor lose files to another suite's build (unit's `apps/web/test/ui.test.mjs` runs `astro build` into `apps/web/dist`). test:serve runs without it, since it deletes the engine binary to test a cold start, and it starts after unit, since both build the web UI.
