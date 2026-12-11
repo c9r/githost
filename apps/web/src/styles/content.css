@@ -383,7 +383,7 @@ table.code tr.note td {
   padding: var(--space-1) var(--space-3);
   border: 1px solid var(--border-default);
 }
-.markdown th { font-weight: var(--fw-semibold); background: var(--bg-subtle); }
+.markdown th { font-weight: var(--fw-semibold); background: var(--bg-subtle); text-align: start; } /* as GitHub: left unless the column asks (:---: writes an inline text-align) */
 .markdown tr:nth-child(2n) td { background: var(--bg-subtle); }
 .markdown img { max-width: 100%; height: auto; box-sizing: content-box; }
 .markdown hr {
