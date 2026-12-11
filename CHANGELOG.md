@@ -19,4 +19,4 @@ Everything on `main` so far. There's no tag yet, so deploy `main`.
 - **Action — Secrets:** rotate `INTERNAL_SECRET` when you upgrade past 8f92dcec: `pnpm selfhost --rotate INTERNAL_SECRET`. Earlier CI runners held it, and a workflow could read it wherever jobs ran without a sandbox. Also rotate the CI secrets of repositories whose workflows untrusted people could change. See SELFHOST.md, "Rotating secrets".
 - **CI:** runners refuse jobs without a working sandbox (bubblewrap on Linux). A runner you run yourself needs bubblewrap, or `GITHOST_RUNNER_ALLOW_UNISOLATED=1` where every workflow is trusted (docs/CI.md).
 - **`pnpm backup`** exports and restores a repository whole: docs/BACKUP.md.
-- **Secrets:** `pnpm selfhost` generates `INTERNAL_SECRET`, `AUTH_SECRET`, `JOB_TOKEN_KEYS` and `ADMIN_CLAIM` when they're missing. It replaces `SETUP_TOKEN` on every run, and that token opens only `/internal/setup/*`.
+- **Secrets:** `pnpm selfhost` generates `INTERNAL_SECRET`, `AUTH_SECRET`, `JOB_TOKEN_KEYS` and `ADMIN_CLAIM` when they're missing. It replaces `SETUP_TOKEN` on every run, and that token opens only `/-/setup/*`.

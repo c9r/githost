@@ -32,7 +32,7 @@ export interface Env {
   WEBHOOK_PRIVATE_TARGETS?: string;
   /** Bearer token for /acceptance/* (administrator). Unset, those three routes answer 404. */
   ACCEPTANCE_TOKEN?: string;
-  /** `pnpm selfhost`'s token for /internal/setup/* only, new on every run (src/setup/migrate.ts). */
+  /** `pnpm selfhost`'s token for /-/setup/* only, new on every run (src/setup/migrate.ts). */
   SETUP_TOKEN?: string;
   /** Shared secret between the gateway and the engine. */
   INTERNAL_SECRET?: string;

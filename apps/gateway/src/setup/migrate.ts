@@ -1,7 +1,7 @@
 import { type Env, json, timingSafeEqual } from "../env";
 
 /**
- * `POST /internal/setup/migrate`: `pnpm selfhost` calls it right after deploying, so every store's
+ * `POST /-/setup/migrate`: `pnpm selfhost` calls it right after deploying, so every store's
  * schema is current before the command reports success. Workers read D1 directly, and a writer
  * that applies its migrations only when it next wakes might stay asleep for hours after a deploy.
  *
@@ -27,7 +27,7 @@ export async function setupRoute(req: Request, env: Env, url: URL): Promise<Resp
   if (!env.SETUP_TOKEN) return json({ error: "not found" }, 404);
   const bearer = /^Bearer (.+)$/.exec(req.headers.get("authorization") ?? "")?.[1] ?? "";
   if (!timingSafeEqual(bearer, env.SETUP_TOKEN)) return json({ error: "unauthorized" }, 401);
-  if (url.pathname !== "/internal/setup/migrate" || req.method !== "POST") return json({ error: "not found" }, 404);
+  if (url.pathname !== "/-/setup/migrate" || req.method !== "POST") return json({ error: "not found" }, 404);
   let start = 0;
   try {
     const body = (await req.json()) as { next?: unknown } | null;

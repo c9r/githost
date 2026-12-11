@@ -372,7 +372,7 @@ try {
   // ---- 8. Migrate ----
 
   step("Migrations");
-  if (dryRun) say(`  would POST ${origin}/internal/setup/migrate with the new SETUP_TOKEN until it reports no next page`);
+  if (dryRun) say(`  would POST ${origin}/-/setup/migrate with the new SETUP_TOKEN until it reports no next page`);
   else {
     const migrated = await migrate(origin, put.SETUP_TOKEN);
     say(migrated.length ? `  ${migrated.map(([k, v]) => `${k} v${v}`).join(", ")}` : "  nothing to migrate in this release");
@@ -408,7 +408,7 @@ try {
   await finish();
 }
 
-/** POST /internal/setup/migrate until it reports no next page; retries while a new domain comes up. */
+/** POST /-/setup/migrate until it reports no next page; retries while a new domain comes up. */
 async function migrate(origin, token) {
   const out = [];
   let next = null;
@@ -416,7 +416,7 @@ async function migrate(origin, token) {
   for (;;) {
     let r;
     try {
-      r = await fetch(`${origin}/internal/setup/migrate`, {
+      r = await fetch(`${origin}/-/setup/migrate`, {
         method: "POST",
         headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
         body: JSON.stringify({ next }),
@@ -434,7 +434,7 @@ async function migrate(origin, token) {
     // Not reachable yet (a new custom domain's DNS and certificate take a few minutes), or the new
     // version isn't serving everywhere yet (404 from the old one, or 401 before the secret is live).
     if (Date.now() > deadline)
-      fail(`${origin}/internal/setup/migrate answered ${r.status} ${await r.text()} for 5 minutes. Check the hostname resolves (docs/SELFHOST.md, "Troubleshooting"), then rerun \`pnpm selfhost\`.`);
+      fail(`${origin}/-/setup/migrate answered ${r.status} ${await r.text()} for 5 minutes. Check the hostname resolves (docs/SELFHOST.md, "Troubleshooting"), then rerun \`pnpm selfhost\`.`);
     say(`  waiting for ${origin} (${r.status || (await r.text())})…`);
     await new Promise((res) => setTimeout(res, 10_000));
   }
