@@ -34,6 +34,7 @@ import {
 import { parseToken } from "./accounts/tokens";
 import { orgRoutes } from "./api/orgs";
 import { body, csrf, fail, HttpError, intParam, optStr, parseRole, patterns, str } from "./api/http";
+import { exportRoutes, restoreRoutes } from "./repo/export-routes";
 import { type Actor, type MergeMethod, type ReviewRow, reviewRef } from "./repo";
 import { type CollabCtx, dispatch } from "./issues/http";
 import { issueRoutes } from "./issues/routes";
@@ -340,6 +341,12 @@ async function repoRoutes(req: Request, env: Env, url: URL, name: string, rest: 
     const pats = patterns((await body(req)).patterns, "patterns");
     await c.stub.setProtected(pats, actor(c));
     return json({ patterns: pats });
+  }
+  if (a === "export" || a === "restore") {
+    // Export and restore (docs/BACKUP.md): everything in the repository, so its admins only.
+    need(c, "members:admin");
+    const who = { key: c.key, stub: c.stub };
+    return a === "export" ? exportRoutes(req, env, url, who, rest.slice(1)) : restoreRoutes(req, env, url, who, rest.slice(1));
   }
   if (a === "imports") {
     if (!canWrite(c)) fail(403, "writers only");

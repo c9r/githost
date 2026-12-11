@@ -13,6 +13,7 @@ import { engineFetch } from "./budget";
 import { CiStore, ciAlarm, ciOp, forgetSchema, jobLive, markSchemaReady } from "./ci/store";
 import { applyAspectMigrations } from "./migrate";
 import { REPO_MIGRATIONS } from "./repo/schema";
+import * as exp from "./repo/export";
 import { charge, chargeLate, limitsOf, type Meter, type Resource } from "./accounts/ratelimit";
 import * as issues from "./issues/store";
 import { type Result, StoreError } from "./issues/store";
@@ -570,6 +571,56 @@ export class Repo extends DurableObject<Env> {
     await this.repack();
     await this.collectPacks();
     await this.sweep();
+    exp.expireExportState(this.sql, Date.now());
+  }
+
+  // ---- export and restore (repo/export.ts, docs/BACKUP.md) ----
+
+  /** Snapshot the repository for an export (one transaction) and describe it. */
+  exportStart(): exp.ExportManifest {
+    exp.expireExportState(this.sql, Date.now());
+    const s = this.state();
+    return exp.exportStart(this.ctx.storage, exp.exportedRepo(this.sql, s.key ?? this.meta("key") ?? "", s.head));
+  }
+  exportManifest(id: string): exp.ExportManifest | null {
+    return exp.exportManifest(this.sql, id);
+  }
+  /** One page of a snapshot table; null when the export or table is unknown. */
+  exportRows(id: string, table: string, after: number): ReturnType<typeof exp.exportRows> {
+    return exp.exportRows(this.sql, id, table, after);
+  }
+  exportDrop(id: string): boolean {
+    if (!exp.exportManifest(this.sql, id)) return false;
+    exp.exportDrop(this.sql);
+    return true;
+  }
+  private restoring<T>(fn: () => T): Result<T> {
+    try {
+      return { ok: fn() };
+    } catch (e) {
+      if (e instanceof exp.RestoreError) return { error: e.message, status: 422 };
+      throw e;
+    }
+  }
+  restoreStart(m: exp.ExportManifest): Result<string> {
+    exp.expireExportState(this.sql, Date.now());
+    return this.restoring(() => exp.restoreStart(this.ctx.storage, m, REPO_MIGRATIONS));
+  }
+  restoreManifest(id: string): Result<exp.ExportManifest> {
+    return this.restoring(() => exp.restoreManifest(this.sql, id));
+  }
+  restoreRows(id: string, table: string, columns: string[], rows: unknown[][]): Result<number> {
+    return this.restoring(() => exp.restoreRows(this.sql, id, table, columns, rows));
+  }
+  /** Replace the tables with the staged export; then the index hears the repository afresh. */
+  async restoreCommit(id: string): Promise<Result<number>> {
+    const key = this.meta("key") ?? "";
+    const out = this.restoring(() => exp.restoreCommit(this.ctx.storage, id, REPO_MIGRATIONS, key));
+    if ("ok" in out) {
+      touchState(this.sql);
+      await this.flush();
+    }
+    return out;
   }
 
   private nextSweep(): number | null {
