@@ -1444,7 +1444,9 @@ try {
     expect((await mb.post("/signin", { name: "guild-reader", token: member.token })).status === 303, "guild-reader can't sign in");
     const seen = await mb.get(page);
     expect(seen.status === 200 && seen.html.includes(">guild-triage<"), `a member can't see guild's agents: ${seen.status}`);
-    expect(!seen.html.includes("New agent") && !seen.html.includes("Revoke…") && !seen.html.includes("Restore…") && !seen.html.includes("for=guild-triage"), "a member is offered to manage guild's agents");
+    // The page itself, not the header (whose create menu offers "New agent" to everyone).
+    const main = seen.html.split("<main")[1] ?? "";
+    expect(main && !main.includes("New agent") && !main.includes("Revoke…") && !main.includes("Restore…") && !main.includes("for=guild-triage"), `a member is offered to manage guild's agents: ${["New agent", "Revoke…", "Restore…", "for=guild-triage"].filter((x) => main.includes(x)).join(", ")}`);
     expect(!(await mb.get(`${page}?new=1`)).html.includes('name="login"'), "a member gets the new-agent form");
     const tried = await mb.post(page, { action: "revoke", login: "guild-triage" });
     expect(tried.status === 404, `a member's revoke: ${tried.status} ${tried.location ?? ""}`);
