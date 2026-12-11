@@ -27,9 +27,11 @@ interface Props {
   canComment?: boolean;
   /** The head's check runs and statuses, to link a required check to its run. */
   checks?: CheckRun[];
+  /** The viewer's answer counts toward the rule (said in the head's subline). */
+  counts?: boolean;
   statuses?: CommitStatus[];
 }
-const { repo, pull, reviews, can, protectedBase, canComment = false, checks = [], statuses = [] } = Astro.props;
+const { repo, pull, reviews, can, protectedBase, canComment = false, checks = [], statuses = [], counts = false } = Astro.props;
 const blockers = (pull.merge_blockers ?? []).filter((b) => b.scope === "pull");
 const reviewBlock = blockers.filter((b) => b.rule === "required_pull_request_reviews");
 const needMore = reviewBlock.find((b) => b.reason === "approval required");
@@ -94,7 +96,7 @@ const title = `Merge pull request #${pull.number} from ${pull.head.ref}`;
     <div class="mb-head">
       <div class="mb-head-text">
         <h2 id="merge-h" class="mb-title">{headline}</h2>
-        <p class="mb-sub">{sub}{Astro.slots.has("act") && !can.ok ? " Your answer counts." : ""}</p>
+        <p class="mb-sub">{sub}{counts && !can.ok ? " Your answer counts." : ""}</p>
       </div>
       {Astro.slots.has("act") && <div class="mb-act"><slot name="act" /></div>}
     </div>

@@ -60,10 +60,10 @@ importers:
       '@astrojs/react':
         specifier: ^7.1.9
         version: 7.1.9(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(vite@8.4.2(esbuild@0.28.2)(yaml@2.9.1))
-      '@fontsource-variable/hanken-grotesk':
+      '@fontsource/hanken-grotesk':
         specifier: ^5.3.1
         version: 5.3.1
-      '@fontsource-variable/jetbrains-mono':
+      '@fontsource/jetbrains-mono':
         specifier: ^5.3.1
         version: 5.3.1
       astro:
@@ -596,11 +596,11 @@ packages:
       '@noble/hashes':
         optional: true
 
-  '@fontsource-variable/hanken-grotesk@5.3.1':
-    resolution: {integrity: sha512-ySeVPck2WO9F12RQchVM102SIfKWVR7mnP0cMBMO9XN2hKduqluDJkZ3mCVKRcWP9YaZj4ZZ9gKNitzGc9izFA==}
+  '@fontsource/hanken-grotesk@5.3.1':
+    resolution: {integrity: sha512-y52alRCQgLPrl7ugQZd7COvLfp4oSzgKJtKE/7Gry3gGQa2dsK1yrsHPGQvI3n2aFS83AZSg/kLyhfg/TTZyhQ==}
 
-  '@fontsource-variable/jetbrains-mono@5.3.1':
-    resolution: {integrity: sha512-vMT6GZLekHGSS+WxmiIcIiA7rStudDPKVMNezDVonS/8cVB12vyF0bhGAHWWBJuTq4c8VYf36/N+eMLhlPsQBg==}
+  '@fontsource/jetbrains-mono@5.3.1':
+    resolution: {integrity: sha512-3OfoLKmS/+uhTMWUhJRlrzkw/1L0fFQ76nMa6KEa4XooF2vI1h8kFIf2G7LOt9GMiYnXWHBfFKwDjrpjqy/5bQ==}
 
   '@img/colour@1.1.0':
     resolution: {integrity: sha512-Td76q7j57o/tLVdgS746cYARfSyxk8iEfRxewL9h4OMzYhbW4TAcppl0mT4eyqXddh6L/jwoM75mo7ixa/pCeQ==}
@@ -2913,9 +2913,9 @@ snapshots:
     optionalDependencies:
       '@noble/hashes': 2.5.0
 
-  '@fontsource-variable/hanken-grotesk@5.3.1': {}
+  '@fontsource/hanken-grotesk@5.3.1': {}
 
-  '@fontsource-variable/jetbrains-mono@5.3.1': {}
+  '@fontsource/jetbrains-mono@5.3.1': {}
 
   '@img/colour@1.1.0': {}
 
