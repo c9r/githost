@@ -59,9 +59,9 @@ const mineKind = !named || !w || w.kind === "nobody" ? null : w.kind === "author
 const count = commits && commits > 0 ? `${plural(commits, "commit")} ` : "";
 ---
 <header class="pull-header stack">
-  <div class="title-row">
-    <h1 class="pull-title title-with-number">{pull.title} <span class="muted num">#{n}</span></h1>
-    <p class="pull-meta">
+  <div class="item-head-row">
+    <h1 class="item-head-title title-with-number">{pull.title} <span class="muted num">#{n}</span></h1>
+    <p class="item-head-meta">
       <IssueState state={pull.state} pull={pull} />
       {pull.merged ? (
         <span><Who name={pull.merged_by?.login ?? pull.user.login} kind={kindOf(pull.merged_by ?? pull.user)} showKind /> merged {count}into <Ref name={pull.base.ref} /> from <Ref name={pull.head.ref} />{pull.merge_commit_sha && <> as <Oid oid={pull.merge_commit_sha} href={commitPath(repo, pull.merge_commit_sha)} /></>} <Time at={ms(pull.merged_at)} /></span>
@@ -76,7 +76,7 @@ const count = commits && commits > 0 ? `${plural(commits, "commit")} ` : "";
         {mine && <a slot="action" class="btn btn-sm" href={w.kind === "merger" ? "#merge" : "#review"}>{w.kind === "merger" ? "Go to merge" : "Weigh in"}</a>}
       </NextBand>
     )}
-    {editHref && <div class="title-actions"><Button size="sm" href={editHref}>Edit</Button></div>}
+    {editHref && <div class="item-head-acts"><Button size="sm" href={editHref}>Edit</Button></div>}
   </div>
   {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
   <UnderlineNav label="Pull request" items={[
@@ -86,17 +86,5 @@ const count = commits && commits > 0 ? `${plural(commits, "commit")} ` : "";
   ]} />
 </header>
 <style>
-  /* Title, state and author, whose move it is, then Edit: in that order on a phone; wider, Edit sits
-     top right beside the title. */
-  .title-row { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-areas: "title" "meta" "waiting" "actions"; gap: var(--space-3); }
-  @media (min-width: 34rem) {
-    .title-row { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "title actions" "meta meta" "waiting waiting"; }
-  }
-  .title-actions { grid-area: actions; align-self: start; padding-top: var(--space-1); }
-  /* The page's one large line: the title, set in a tight, calm 30px. */
-  .pull-title { grid-area: title; margin: 0; font-size: var(--text-title); font-weight: var(--fw-semibold); line-height: 1.2; letter-spacing: -0.024em; overflow-wrap: anywhere; min-width: 0; text-wrap: balance; }
-  .pull-title .num { color: var(--fg-subtle); font-weight: var(--fw-normal); letter-spacing: 0; }
-  .pull-meta { grid-area: meta; display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-3); align-items: center; margin: 0; color: var(--fg-muted); font-size: var(--text-sm); }
   .pull-header :global(.underline-nav) { border-bottom: 1px solid var(--border-default); }
-  @media (max-width: 47.99rem) { .pull-title { font-size: var(--text-xl); } }
 </style>
