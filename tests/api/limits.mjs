@@ -264,7 +264,7 @@ async function main() {
     expect(first.n > LIMITS.web, `limited after ${first.n - 1} pages; the limit is ${LIMITS.web}`);
     expect(Number(first.retry) >= 1, `Retry-After: ${first.retry}`);
     expect(/^text\/html/.test(first.type ?? ""), `content-type ${first.type}`);
-    expect(/<title>Too many requests/.test(first.html) && /pages are paused until/.test(first.html), "githost's 429 page");
+    expect(/<title>Too many requests/.test(first.html) && /pages are paused for/.test(first.html), "githost's 429 page");
     // A form post is an action, not browsing: it isn't charged or refused, so nothing typed is lost.
     const post = await fetch(BASE + "/settings/tokens", { method: "POST", redirect: "manual", headers: { cookie, origin: BASE, "content-type": "application/x-www-form-urlencoded" }, body: "action=create&name=" });
     const html = await post.text();
