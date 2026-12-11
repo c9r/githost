@@ -31,6 +31,9 @@ export interface Written<T> {
   value: T;
   bookmark: string | null;
 }
+import type * as SignIn from "./signin/signin";
+import * as SignInOps from "./signin/signin-ops";
+import * as SignInSql from "./signin/signin-sql";
 
 export type Role = "reader" | "writer";
 
@@ -290,12 +293,86 @@ export class Registry extends DurableObject<Env> {
     return handle === null ? { value: null, bookmark: null } : this.written(handle);
   }
 
+  // ---- the signin aspect (src/signin/): one call per sign-in callback or settings page ----
+
+  /**
+   * A callback's identity: the login it's linked to (with `claim`, that person claims the
+   * instance in this call if nobody has), or whether this new person may join.
+   */
+  signinResolve(ext: SignIn.External, o: { claim: boolean }): SignInResolved {
+    return this.ctx.storage.transactionSync((): SignInResolved => {
+      const login = SignInOps.lookup(this.sql, ext);
+      const claimable = o.claim && !SignInOps.settings(this.sql).claimed;
+      if (login) {
+        const claimed = claimable && SignInOps.claim(this.sql, login);
+        if (claimed) this.sql.exec("UPDATE accounts SET site_admin = 1 WHERE login_lc = ?", login.toLowerCase());
+        return { login, claimed };
+      }
+      return { login: null, admit: SignInOps.admit(this.sql, ext, claimable), claimable };
+    });
+  }
+
+  /**
+   * A new person, in one transaction: the policy again (it may have changed since the callback),
+   * the claim (for the first administrator), the account's name and its first identity.
+   */
+  signinJoin(login: string, ext: SignIn.External, o: { claim: boolean }): { id: number; admin: boolean } | { error: "taken" | "linked" | "claimed" | SignIn.Refusal } {
+    return this.ctx.storage.transactionSync(() => {
+      if (o.claim && SignInOps.settings(this.sql).claimed) return { error: "claimed" as const };
+      const a = SignInOps.admit(this.sql, ext, o.claim);
+      if (!a.ok) return { error: a.reason };
+      if (SignInSql.selectIdentity(this.sql, ext)) return { error: "linked" as const };
+      const id = this.createAccount({ login, type: "User", siteAdmin: o.claim });
+      if (id === null) return { error: "taken" as const };
+      SignInOps.link(this.sql, login, ext, a.email);
+      if (o.claim) SignInOps.claim(this.sql, login);
+      return { id, admin: o.claim };
+    });
+  }
+
+  signinLink(login: string, ext: SignIn.External): "ok" | "already" | "other" {
+    return this.ctx.storage.transactionSync(() => SignInOps.link(this.sql, login, ext, ext.email));
+  }
+
+  signinUnlink(login: string, ref: SignIn.IdentityRef): "ok" | "last" | "missing" {
+    return this.ctx.storage.transactionSync(() => SignInOps.unlink(this.sql, login, ref));
+  }
+
+  signinIdentities(login: string): SignIn.IdentityVal[] {
+    return SignInSql.selectIdentitiesOf(this.sql, login);
+  }
+
+  signinSettings(): SignIn.Settings {
+    return SignInOps.settings(this.sql);
+  }
+
+  /** The settings and the invites, for the instance's sign-in settings page. */
+  signinAdmin(): SignIn.Settings & { invites: SignIn.InviteVal[] } {
+    return { ...SignInOps.settings(this.sql), invites: SignInSql.selectInvites(this.sql) };
+  }
+
+  setSigninPolicy(p: SignIn.Policy): SignIn.Settings {
+    return this.ctx.storage.transactionSync(() => SignInOps.setPolicy(this.sql, p));
+  }
+
+  signinInvite(def: SignIn.InviteDef): "ok" | "exists" | "full" {
+    return SignInOps.invite(this.sql, def);
+  }
+
+  signinUninvite(ref: SignIn.InviteRef): boolean {
+    return SignInSql.deleteInvite(this.sql, ref) !== undefined;
+  }
+
   /** Mark an account's credentials revoked (or live again) for listings. */
   async setRevoked(login: string, revoked: boolean): Promise<Written<boolean>> {
     const changed = this.sql.exec("UPDATE accounts SET revoked = ? WHERE login_lc = ?", revoked ? 1 : 0, login.toLowerCase()).rowsWritten > 0;
     return changed ? this.written(true) : { value: false, bookmark: null };
   }
 }
+
+export type SignInResolved =
+  | { login: string; claimed: boolean }
+  | { login: null; admit: SignIn.Admission; claimable: boolean };
 
 export interface PrincipalItem {
   name: string;

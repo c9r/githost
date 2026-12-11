@@ -68,6 +68,29 @@ export interface Env {
   ANON_LIMITER?: RateLimit;
   /** Tests only (tests/api/limits.mjs, through GITHOST_RATE_LIMITS): JSON overrides of the rate limits. Never set in production. */
   RATE_LIMITS?: string;
+  /**
+   * Sign-in with providers (src/signin/, docs/SIGNIN.md). Each provider is enabled when its client
+   * id (a var) and secret (a secret) are set, and AUTH_SECRET (a secret: ≥ 32 random bytes) signs
+   * the flow's short-lived cookies.
+   */
+  AUTH_SECRET?: string;
+  AUTH_GITHUB_CLIENT_ID?: string;
+  AUTH_GITHUB_CLIENT_SECRET?: string;
+  /** GitHub Enterprise Server (or the local mock): its web origin, and its API base if not <origin>/api/v3. */
+  AUTH_GITHUB_URL?: string;
+  AUTH_GITHUB_API_URL?: string;
+  AUTH_GOOGLE_CLIENT_ID?: string;
+  AUTH_GOOGLE_CLIENT_SECRET?: string;
+  /** Tests only: the local mock IdP standing in for https://accounts.google.com. */
+  AUTH_GOOGLE_ISSUER?: string;
+  /** A generic OIDC provider (Okta, Entra ID, Google Workspace, Keycloak, …) by issuer URL. */
+  AUTH_OIDC_ISSUER?: string;
+  AUTH_OIDC_CLIENT_ID?: string;
+  AUTH_OIDC_CLIENT_SECRET?: string;
+  /** What the sign-in page calls it ("Okta", "Acme SSO"); default "Single sign-on". */
+  AUTH_OIDC_NAME?: string;
+  /** Secret: the setup command's one-time code for claiming the instance as its first administrator. */
+  ADMIN_CLAIM?: string;
 }
 
 export function registry(env: Env) {
