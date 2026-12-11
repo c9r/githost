@@ -1,6 +1,6 @@
 // GitHub v3 JSON for issues, comments, labels, milestones, reactions and issue events.
 import { repoHtmlUrl } from "../accounts/names";
-import { type CollabCtx, iso, user } from "./http";
+import { authorUser, type CollabCtx, iso, user } from "./http";
 import type { Kind } from "../registry";
 import type { CommentData, IssueData, IssueEventRow, LabelRow, MilestoneRow, ReactionCounts, ReactionRow } from "./store";
 
@@ -97,7 +97,7 @@ export function commentJson(c: C, m: CommentData) {
     html_url: `${c.htmlBase}/issues/${m.issue}#issuecomment-${m.id}`,
     issue_url: `${c.apiBase}/issues/${m.issue}`,
     body: m.body,
-    user: user(c, m.author, m.authorKind),
+    user: authorUser(c, m.author, m.authorKind, { id: m.authorId, owner: m.authorOwner }),
     created_at: iso(m.at),
     updated_at: iso(m.updatedAt ?? m.at),
     author_association: "COLLABORATOR",
