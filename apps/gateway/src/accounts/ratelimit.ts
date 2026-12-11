@@ -101,6 +101,8 @@ export function limitsOf(env: { RATE_LIMITS?: string }): Limits {
   return l;
 }
 
+// Frozen: version 1 of the Repo and Account DOs' migrations (repo/schema.ts, accounts/account.ts).
+// Change these tables with a new migration there, never here (src/migrate.ts, docs/UPGRADING.md).
 export function ensureRateTables(sql: SqlStorage): void {
   sql.exec(`
     CREATE TABLE IF NOT EXISTS rate (k TEXT PRIMARY KEY, reset INTEGER NOT NULL, used INTEGER NOT NULL);

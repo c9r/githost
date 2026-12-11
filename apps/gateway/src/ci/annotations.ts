@@ -44,6 +44,8 @@ export const ANNOTATIONS_SCHEMA = `
   CREATE INDEX IF NOT EXISTS ci_annotations_check ON ci_annotations(check_id, id);
 `;
 
+// Frozen: version 1 of the Repo DO's "ci" migrations (repo/schema.ts).
+// Change these tables with a new migration there, never here (src/migrate.ts, docs/UPGRADING.md).
 /** The columns ci_checks gained for annotations (store.ts ensureSchema adds them once). */
 export function migrateAnnotations(sql: SqlStorage): void {
   sql.exec(ANNOTATIONS_SCHEMA);
