@@ -4,10 +4,12 @@
 //   completed_at, or sooner if the repository shortens it (GitHub's artifact-and-log-retention);
 // - artifact rows 90 days after the artifact expired or was deleted (their zips went then);
 // - cache rows 90 days after the entry was evicted or deleted.
+// And what's kept forever but needn't stay in the row: past 90 days a check run's output.text and
+// steps move to R2 (`ci/{key}/checks/<id>.json`, exported), served from there in one get.
 // Each window counts from a time in the row, never from R2's upload time or a lifecycle rule.
 // Each pass is one bounded page (src/retention.ts), with at most one batched R2 delete.
 import { pruneByTime } from "../retention";
-import { logKey } from "./names";
+import { checkArchiveKey, logKey } from "./names";
 import { DEFAULT_RETENTION_DAYS, MAX_RETENTION_DAYS } from "./artifacts";
 
 const DAY = 86_400_000;
@@ -97,4 +99,53 @@ export function pruneCacheRows(sql: SqlStorage, now: number): number | null {
   const gone = pruneByTime(sql, { table: "ci_caches", time: "deleted_at", where: "status = 'deleted'", cutoff: now - GONE_KEEP_MS, keepMs: GONE_KEEP_MS, page: ROW_PAGE, now });
   const stale = pruneByTime(sql, { table: "ci_caches", time: "accessed_at", where: "status = 'uploading'", cutoff: now - STALE_UPLOAD_KEEP_MS, keepMs: STALE_UPLOAD_KEEP_MS, page: ROW_PAGE, now });
   return gone === null ? stale : stale === null ? gone : Math.min(gone, stale);
+}
+
+/** When a check run's output.text and steps move to R2: 90 days after completed_at (fixed). */
+export const ARCHIVE_AFTER_MS = 90 * DAY;
+/** Check runs one archive pass moves at most: one R2 put each. */
+export const ARCHIVE_PAGE = 20;
+
+/** What moved: the check run's output.text and its steps (as stored), or null for none. */
+export type CheckArchive = { text: string | null; steps: unknown[] | null };
+
+/**
+ * One page of check runs past 90 days: each one's output.text and steps written to R2, then taken
+ * out of its row in one transaction (title, summary, conclusion and times stay). A re-run's
+ * carried-over job has the same steps as the job it copies (`log_job`), so it writes nothing and
+ * reads that job's object; it's archived after it (same completed_at, higher id).
+ */
+export async function archiveChecks(storage: DurableObjectStorage, packs: R2Bucket, key: string, now: number): Promise<number | null> {
+  const sql = storage.sql;
+  if (!hasCi(sql) || !key) return null;
+  const rows = sql
+    .exec<{ id: number; log_job: number | null; output: string | null; steps: string | null }>(
+      "SELECT id, log_job, output, steps FROM ci_checks WHERE archived_at IS NULL AND completed_at IS NOT NULL AND completed_at < ? ORDER BY completed_at, id LIMIT ?",
+      now - ARCHIVE_AFTER_MS,
+      ARCHIVE_PAGE,
+    )
+    .toArray();
+  if (rows.length) {
+    for (const r of rows) {
+      if (r.log_job !== null) continue;
+      const text = r.output ? ((JSON.parse(r.output) as { text?: string | null }).text ?? null) : null;
+      const steps = r.steps ? (JSON.parse(r.steps) as unknown[]) : null;
+      if (text === null && steps === null) continue;
+      // R2 first: a failed put leaves the row whole, and the pass runs again (retain).
+      await packs.put(checkArchiveKey(key, r.id), JSON.stringify({ text, steps } satisfies CheckArchive), { httpMetadata: { contentType: "application/json" } });
+    }
+    storage.transactionSync(() => {
+      for (const r of rows)
+        sql.exec("UPDATE ci_checks SET output = CASE WHEN output IS NULL THEN NULL ELSE json_remove(output, '$.text') END, steps = NULL, archived_at = ? WHERE id = ?", now, r.id);
+    });
+  }
+  if (rows.length === ARCHIVE_PAGE) return now;
+  const oldest = sql.exec<{ t: number | null }>("SELECT completed_at AS t FROM ci_checks WHERE archived_at IS NULL AND completed_at IS NOT NULL ORDER BY completed_at, id LIMIT 1").toArray()[0]?.t ?? null;
+  return oldest === null ? null : oldest + ARCHIVE_AFTER_MS;
+}
+
+/** A check run's archived output.text and steps: one R2 get (null if it had none). */
+export async function readCheckArchive(packs: R2Bucket, key: string, c: { id: number; log_job: number | null }): Promise<CheckArchive | null> {
+  const obj = await packs.get(checkArchiveKey(key, c.log_job ?? c.id));
+  return obj ? ((await obj.json()) as CheckArchive) : null;
 }

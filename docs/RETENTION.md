@@ -19,6 +19,12 @@ Each Durable Object's storage, and each D1 database, holds at most 10 GB. Anythi
 | Notification threads | 5 months (152 days) after their last update, read or not. | Deleted. |
 | Personal access tokens, once revoked or expired | 90 days after they ended (the earlier of `revoked_at` and `expires_at`). | Deleted. They had already stopped working. Sessions are deleted as soon as they expire, when new ones are made. |
 
+## Kept forever, moved out of the row
+
+| What | Where it moves | How it's read |
+|---|---|---|
+| A check run's `output.text` and a job's `steps`, 90 days after `completed_at` | R2 `ci/{key}/checks/<id>.json`, which is exported. The row keeps the name, title, summary, conclusion and times. | `GET …/actions/jobs/:id` and `GET …/check-runs/:id` read them back in one R2 get. Lists show `steps: []` and `output.text: null`, with `archived_at` saying where they went. |
+
 ## How it works
 
 - **Each window counts from a time stored in the row,** such as an event's `at`. It never counts from when an object was uploaded to R2 or from a bucket lifecycle rule. A restore uploads every object again (docs/BACKUP.md), so an upload time would restart every window.
