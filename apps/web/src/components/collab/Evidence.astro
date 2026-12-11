@@ -68,7 +68,9 @@ const shown = sets.slice(0, look === "band" ? 2 : 6);
 // The session: the latest push's, and how many came before it.
 const sessions = pull.provenance?.sessions ?? [];
 const session = sessions.at(-1) ?? null;
+// Who pushed it, said only when it isn't the author (the head line already names the author).
 const by = session?.pushed_by?.login;
+const other = by && by !== pull.user.login ? by : null;
 // Only what githost actually knows: a cell with nothing measured is left out (a merged pull's counts
 // are null, a closed one's owners were never checked), and so is the strip when none has a fact.
 const open = pull.state === "open" && !pull.merged;
@@ -98,12 +100,12 @@ const any = Object.values(has).filter(Boolean).length > 0;
       <dt>Touches</dt>
       <dd>
         {!co ? <span class="ev-sub ev-quiet">Owners not checked yet</span> : !sets.length ? <><span class="ev-lead">No owned paths</span><span class="ev-sub ev-quiet">{co.file ? `Nothing in ${co.file} matches` : "No CODEOWNERS file"}</span></> : (
-          look === "band" ? <>
+          look === "band" && sets.length === 1 ? <>
             <span class="ev-lead">{sets[0].path ? <code class="ev-path">{sets[0].path}</code> : "Default owners"}</span>
-            <span class="ev-sub ev-quiet">owned by {sets[0].owners.map((o, i) => <>{i > 0 && ", "}<span class:list={["ev-owner", approved.has(o) && "is-approved"]}>{o}{approved.has(o) && <Icon name="check" size={12} label="approved" />}</span></>)}{sets.length > 1 && ` · ${sets.length - 1} more ${sets.length === 2 ? "path" : "paths"}`}{co.truncated && " · more than githost could match"}</span>
+            <span class="ev-sub ev-quiet">owned by {sets[0].owners.map((o, i) => <>{i > 0 && ", "}<span class:list={["ev-owner", approved.has(o) && "is-approved"]}>{o}{approved.has(o) && <Icon name="check" size={12} label="approved" />}</span></>)}{co.truncated && " · more than githost could match"}</span>
           </> : <ul class="ev-sets">
             {shown.map((s) => <li>{s.path ? <code class="ev-path">{s.path}</code> : "Default owners"} <span class="ev-quiet">owned by {s.owners.map((o, i) => <>{i > 0 && ", "}<span class:list={["ev-owner", approved.has(o) && "is-approved"]}>{o}{approved.has(o) && <Icon name="check" size={12} label="approved" />}</span></>)}</span></li>)}
-            {sets.length > shown.length && <li class="ev-quiet">and {sets.length - shown.length} more {sets.length - shown.length === 1 ? "path" : "paths"}</li>}
+            {sets.length > shown.length && <li><a class="ev-quiet" href={pullFilesPath(repo, n)}>and {sets.length - shown.length} more owned {sets.length - shown.length === 1 ? "area" : "areas"}</a></li>}
             {co.truncated && <li class="ev-quiet">More than githost could match</li>}
           </ul>
         )}
@@ -114,7 +116,7 @@ const any = Object.values(has).filter(Boolean).length > 0;
       <dd>
         {session ? <>
           <span class="ev-lead"><Session url={session.url} /></span>
-          <span class="ev-sub ev-quiet">{by ? `pushed by ${by}${forWhom.get(by) ? ` for ${forWhom.get(by)}` : ""}` : "linked to the head"}{sessions.length > 1 && ` · ${sessions.length - 1} earlier`}</span>
+          {(other || sessions.length > 1) && <span class="ev-sub ev-quiet">{[other && `pushed by ${other}${forWhom.get(other) ? ` for ${forWhom.get(other)}` : ""}`, sessions.length > 1 && `${sessions.length - 1} earlier`].filter(Boolean).join(" · ")}</span>}
         </> : null}
       </dd>
     </div>}
@@ -147,6 +149,9 @@ const any = Object.values(has).filter(Boolean).length > 0;
   .ds-b.ds-add { background: var(--bg-success-emphasis); }
   .ds-b.ds-del { background: var(--bg-danger-emphasis); }
   .ev-sets { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; font-size: var(--text-meta); }
+  .ev-sets li { display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
+  .ev-sets li + li { margin-top: var(--space-1); }
+  .ev-sets .ev-path { font-size: var(--text-sm); }
   .ev-path { font-family: var(--font-mono); font-size: 0.92em; color: var(--fg-default); background: none; padding: 0; }
   .ev-who { color: var(--fg-muted); }
   .ev-owner.is-approved { color: var(--fg-default); }
