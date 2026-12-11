@@ -51,7 +51,7 @@ const raw = `${ciApiPath(name)}/actions/jobs/${job.id}/logs`;
         {started && <div><dt>Started</dt><dd><Time at={started} /></dd></div>}
         <div><dt>Commit</dt><dd class="row"><Oid oid={job.head_sha} href={commitPath(name, job.head_sha)} />{job.head_branch && <Ref name={job.head_branch} />}</dd></div>
         {job.needs.length > 0 && <div><dt>After</dt><dd>{job.needs.join(", ")}</dd></div>}
-        <div><dt>Log</dt><dd>{job.log.expired_at ? <span class="muted">expired <Time at={ms(job.log.expired_at)!} /></span> : live ? <span class="muted">still being written</span> : <a href={raw}>View the raw log</a>}{cut && <span class="muted"> · ends early: the runner stopped reporting</span>}</dd></div>
+        <div><dt>Log</dt><dd>{job.log.expired_at ? <span class="muted">expired <Time at={ms(job.log.expired_at)!} /></span> : live ? <span class="muted">still being written</span> : <a href={raw}>View the raw log</a>}</dd></div>
       </dl>
     </div>
     <section aria-labelledby="log-h" class="stack">
