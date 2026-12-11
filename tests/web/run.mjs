@@ -5,7 +5,7 @@
 //   [PORT=<port>] node tests/web/run.mjs --serve   (starts the host on PORT, or a free port)
 //   PORT=8795 ACCEPTANCE_TOKEN=t node tests/web/run.mjs   (against a host already running)
 import { execFile, spawn } from "node:child_process";
-import { createWriteStream, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createWriteStream, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -1078,6 +1078,24 @@ try {
     expect(/Closed|closed/.test(r.html.split('class="title-row"')[1]?.slice(0, 2000) ?? ""), "the issue doesn't show as closed");
     const v = await audit(path, r.html);
     expect(v.length === 0, v.join("\n    "));
+  });
+
+  await check("a directory over 1,000 entries: the tree page lists the first 1,000 by name and says so above the table, with a tree API link for the ref", async () => {
+    const { url: wurl } = await api("POST", "/acceptance/repos", { body: { name: "wide", writers: ["builder"], readers: [] } });
+    const wremote = wurl.replace("://", `://builder:${encodeURIComponent(builder.token)}@`);
+    const ww = join(tmp, "wide");
+    await git(tmp, "init", "-q", "-b", "main", ww);
+    mkdirSync(join(ww, "big dir"), { recursive: true });
+    for (let i = 0; i < 1001; i++) writeFileSync(join(ww, "big dir", `f${String(i).padStart(4, "0")}.txt`), "x\n");
+    await git(ww, "add", ".");
+    await git(ww, "commit", "-qm", "1,001 files");
+    await git(ww, "push", "-q", wremote, "main:topic");
+    const r = await b.get(`/acceptance/wide/tree?ref=topic&path=${encodeURIComponent("big dir")}`);
+    expect(r.status === 200, `got ${r.status}`);
+    const flash = r.html.indexOf("Showing the first 1,000 of 1,001 entries, by name."), table = r.html.indexOf("<table");
+    expect(flash > 0 && flash < table, "the truncation note comes before the table");
+    expect(r.html.includes(`href="/api/repos/wide/tree?ref=topic&amp;path=big+dir"`) || r.html.includes(`href="/api/repos/wide/tree?ref=topic&path=big+dir"`), "a tree API link with the ref and the encoded path");
+    expect(r.html.includes("f0999.txt") && !r.html.includes("f1000.txt"), "the first 1,000 by name");
   });
 
   await check("the Files tab highlights code: diff lines, an outdated thread's hunk and a suggestion's removed line carry syntax classes, as text", async () => {

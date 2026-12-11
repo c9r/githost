@@ -1,11 +1,12 @@
 ---
+import Flash from "../../../components/Flash.astro";
 import PageHeader from "../../../components/PageHeader.astro";
 import Icon from "../../../components/Icon.astro";
 import Oid from "../../../components/Oid.astro";
 import Layout from "../../../layouts/Layout.astro";
 import type { Tree } from "../../../lib/api";
 import { ApiError } from "../../../lib/api";
-import { archivePath, blobPath, bytes, commitPath, commitsPath, refName, treePath, repoParam } from "../../../lib/format";
+import { archivePath, blobPath, bytes, commitPath, commitsPath, refName, treeApiPath, treePath, repoParam } from "../../../lib/format";
 import { load } from "../../../lib/page";
 
 /** Most entries the page lists of a directory (as GitHub's contents API); the rest: API or clone. */
@@ -29,6 +30,7 @@ const parts = path ? path.split("/") : [];
 const entries = tree ? [...tree.entries].sort((a, b) => (a.type === b.type ? a.name.localeCompare(b.name) : a.type === "tree" ? -1 : 1)) : [];
 const parent = parts.slice(0, -1).join("/");
 const more = tree?.truncated ? (tree.total ?? 0) - tree.entries.length : 0;
+const n = (x: number) => x.toLocaleString("en");
 ---
 <Layout title={`${path || "Files"} · ${name}`} repo={{ name, tab: "code", code: "files" }}>
   <PageHeader title="Files">{tree && <Fragment slot="description">at <span class="ref">{refName(ref)}</span> · <Oid oid={tree.commit} href={commitPath(name, tree.commit)} /></Fragment>}</PageHeader>
@@ -42,6 +44,13 @@ const more = tree?.truncated ? (tree.total ?? 0) - tree.entries.length : 0;
         <a href={treePath(name, ref)}>{name}</a>
         {parts.map((p, i) => <> / {i === parts.length - 1 ? <span aria-current="page">{p}</span> : <a href={treePath(name, ref, parts.slice(0, i + 1).join("/"))}>{p}</a>}</>)}
       </nav>
+      {more > 0 && (
+        <Flash variant="attention" title={`Showing the first ${n(tree.entries.length)} of ${n(tree.total!)} entries, by name.`}>
+          The other {n(more)} aren't listed here: folders past the cut too, so the folders-first order
+          covers only these. Get every entry from the <a href={treeApiPath(name, ref, path)}>tree API</a>
+          (up to 10,000), v3 <code>git/trees</code> (up to 100,000), or a clone.
+        </Flash>
+      )}
       <div class="table-wrap">
         <table class="data">
           <caption class="sr-only">Contents of {path || "the repository root"}</caption>
@@ -60,12 +69,7 @@ const more = tree?.truncated ? (tree.total ?? 0) - tree.entries.length : 0;
           </tbody>
         </table>
       </div>
-      {more > 0 && (
-        <p class="muted small more">
-          {more.toLocaleString("en")} more {more === 1 ? "entry" : "entries"} not listed: this page shows the first {tree!.entries.length.toLocaleString("en")} of {tree!.total!.toLocaleString("en")}.
-          List them all with the API (<code>GET /api/repos/{name}/tree?path={path}</code>, or v3 <code>git/trees</code>), or clone the repository.
-        </p>
-      )}
+      {more > 0 && <p class="muted small more">{n(more)} more {more === 1 ? "entry" : "entries"} not listed; see above.</p>}
     </div>
   )}
 </Layout>
