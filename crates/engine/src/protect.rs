@@ -26,11 +26,17 @@ pub struct Both<'a> {
 }
 
 impl gix::objs::Find for Both<'_> {
+    /// Every pushed commit misses the live packs, and a plain `exists` miss lists the pack
+    /// directory again (gix's default refresh mode): 70–400 µs per pushed commit with 1–10
+    /// packs, 7–41 s for a 100k-commit push at 1M commits. So live is asked without a refresh,
+    /// and the staged pack answers what it has; anything else (a live pack this handle hasn't
+    /// loaded yet) falls through to live with its refresh.
     fn try_find<'a>(&self, id: &gix::oid, buffer: &'a mut Vec<u8>) -> gix::Result<Option<gix::objs::Data<'a>>> {
-        if let Some(n) = self.new {
-            if !self.live.exists(id) {
-                return n.try_find(id, buffer);
-            }
+        if let Some(n) = self.new
+            && !self.live.exists_without_refresh(id)
+            && n.exists(id)
+        {
+            return n.try_find(id, buffer);
         }
         self.live.try_find(id, buffer)
     }
@@ -42,8 +48,12 @@ pub struct Check {
     pub name: String,
     /// The old tip is not an ancestor of the new one (or couldn't be found within the cap).
     pub forced: bool,
-    /// Commits new..old include a merge; null if more than MERGES_CAP commits came in.
+    /// Commits new..old include a merge; null if they couldn't all be checked.
     pub merges: Option<bool>,
+    /// With merges null: the commit cap the check stopped at (MERGES_CAP, or ANCESTRY_CAP for
+    /// the walk back from a force push's old tip, or less when the push's budget ran low).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub limit: Option<usize>,
 }
 
 /// Check one update `old` → `new` (both non-zero) of `name`, spending from `budget` (commits
@@ -66,9 +76,15 @@ pub fn check(db: Both<'_>, name: &str, old: ObjectId, new: ObjectId, budget: &mu
         }
     }
     *budget = budget.saturating_sub(walked);
-    let merges = merges(db, old, new, forced, budget);
-    Some(Check { name: name.to_owned(), forced, merges })
+    let (merges, limit) = match merges(db, old, new, forced, budget) {
+        Ok(m) => (Some(m), None),
+        Err(Unknown(limit)) => (None, limit),
+    };
+    Some(Check { name: name.to_owned(), forced, merges, limit })
 }
+
+/// The merge scan couldn't finish: the commit cap it stopped at, if that was why.
+struct Unknown(Option<usize>);
 
 /// One commit's parents and committer time; None if it can't be read as a commit.
 fn parse(db: Both<'_>, id: &gix::oid, buf: &mut Vec<u8>) -> Option<(Vec<ObjectId>, i64)> {
@@ -82,11 +98,11 @@ fn parse(db: Both<'_>, id: &gix::oid, buf: &mut Vec<u8>) -> Option<(Vec<ObjectId
 }
 
 /// Do the commits `new` brings over `old` (reachable from new, not from old) include a merge?
-/// None if more than MERGES_CAP of them (or the budget) come first, or one can't be read.
+/// Unknown(Some(cap)) if more than `cap` commits (MERGES_CAP, or the budget) come first;
+/// Unknown(None) if one can't be read.
 ///
 /// The answer is the one `Simple::new([new]).hide([old])` gave, commit for commit and in the
-/// same order, without painting old's history first (that cost ~0.2–0.4 ms per pushed commit:
-/// 14–72 s for a 100k-commit fast-forward at 1M commits). Until its first merge, new..old is a
+/// same order, without painting old's history first. Until its first merge, new..old is a
 /// single-parent chain from `new`, and it ends where that chain enters old's ancestry. So: walk
 /// the chain (at most MERGES_CAP + 1 commits, stopping at a merge or a root), then find the
 /// first chain commit `old` reaches. For a fast-forward that is `old` itself (if a chain commit
@@ -94,7 +110,7 @@ fn parse(db: Both<'_>, id: &gix::oid, buf: &mut Vec<u8>) -> Option<(Vec<ObjectId
 /// same commit). For a force push, a walk back from `old` newest first, which stops once
 /// everything left is older than every chain commit still in question (git's date cut-off, with
 /// its five commits of slop for clock skew), and after ANCESTRY_CAP commits answers None.
-fn merges(db: Both<'_>, old: ObjectId, new: ObjectId, forced: bool, budget: &mut usize) -> Option<bool> {
+fn merges(db: Both<'_>, old: ObjectId, new: ObjectId, forced: bool, budget: &mut usize) -> Result<bool, Unknown> {
     let cap = MERGES_CAP.min(*budget);
     let mut buf = Vec::new();
     // (id, time, merge); None in place of an unreadable commit, which ends the chain.
@@ -113,19 +129,19 @@ fn merges(db: Both<'_>, old: ObjectId, new: ObjectId, forced: bool, budget: &mut
     }
     let hidden = if forced { first_reached(db, old, &chain, budget)? } else { chain.len() };
     let mut n = 0usize;
-    let mut out = Some(false);
+    let mut out = Ok(false);
     for c in &chain[..hidden] {
         let Some((_, _, merge)) = c else {
-            out = None;
+            out = Err(Unknown(None));
             break;
         };
         n += 1;
         if n > cap {
-            out = None;
+            out = Err(Unknown(Some(cap)));
             break;
         }
         if *merge {
-            out = Some(true);
+            out = Ok(true);
             break;
         }
     }
@@ -134,8 +150,15 @@ fn merges(db: Both<'_>, old: ObjectId, new: ObjectId, forced: bool, budget: &mut
 }
 
 /// The index of the first `chain` commit reachable from `old` (chain.len() if none), by a walk
-/// back from `old` in committer-time order; None past ANCESTRY_CAP (or the budget) commits.
-fn first_reached(db: Both<'_>, old: ObjectId, chain: &[Option<(ObjectId, i64, bool)>], budget: &mut usize) -> Option<usize> {
+/// back from `old` in committer-time order; Unknown past ANCESTRY_CAP (or the budget) commits.
+///
+/// Errors go one way only. The date cut-off (or an unreadable commit) can only stop this walk
+/// early, so the index it returns can only be too large, never too small: the merge scan then
+/// covers a superset of new..old, the true set being a prefix of it. A superset can turn
+/// "no merges" into "merges" or into None (over MERGES_CAP), and never the reverse. Both
+/// refuse under required_linear_history (pulls/push.ts protectedPush refuses unless merges is
+/// exactly false), so a miss fails closed: never a false "no merges".
+fn first_reached(db: Both<'_>, old: ObjectId, chain: &[Option<(ObjectId, i64, bool)>], budget: &mut usize) -> Result<usize, Unknown> {
     use std::collections::{BinaryHeap, HashMap, HashSet};
     let index: HashMap<ObjectId, usize> = chain.iter().enumerate().filter_map(|(i, c)| c.map(|(id, ..)| (id, i))).collect();
     // The oldest committer time among chain[..first]: below it, nothing in question is reachable.
@@ -146,7 +169,7 @@ fn first_reached(db: Both<'_>, old: ObjectId, chain: &[Option<(ObjectId, i64, bo
     let mut buf = Vec::new();
     let mut queue = BinaryHeap::new();
     let mut seen = HashSet::new();
-    let Some((_, t)) = parse(db, &old, &mut buf) else { return Some(first) };
+    let Some((_, t)) = parse(db, &old, &mut buf) else { return Ok(first) };
     queue.push((t, old));
     seen.insert(old);
     let (mut walked, mut slop) = (0usize, 5);
@@ -163,7 +186,7 @@ fn first_reached(db: Both<'_>, old: ObjectId, chain: &[Option<(ObjectId, i64, bo
         walked += 1;
         if walked > cap {
             *budget = budget.saturating_sub(walked);
-            return None;
+            return Err(Unknown(Some(cap)));
         }
         // Unreadable history can't reach the chain as far as this walk can tell; the earlier
         // walk likewise stopped painting there.
@@ -184,7 +207,7 @@ fn first_reached(db: Both<'_>, old: ObjectId, chain: &[Option<(ObjectId, i64, bo
         }
     }
     *budget = budget.saturating_sub(walked);
-    Some(first)
+    Ok(first)
 }
 
 #[cfg(test)]
@@ -266,6 +289,25 @@ mod tests {
         ids
     }
 
+    /// Pushed commits come from the staged pack, older ones from the live packs.
+    #[test]
+    fn live_and_staged_packs() {
+        let r = Repo::new("protect-staged");
+        let base = r.commit("a", "1", "base");
+        let live_dir = r.dir.join("live.git");
+        r.git(&["clone", "-q", "--bare", ".", live_dir.to_str().unwrap()]);
+        r.commit("a", "2", "two");
+        let ff = r.commit("a", "3", "three");
+        let live = gix::odb::at(live_dir.join("objects"), gix::hash::Kind::Sha1).unwrap();
+        let staged = gix::odb::at(r.dir.join(".git/objects"), gix::hash::Kind::Sha1).unwrap();
+        let db = Both { live: &live, new: Some(&staged) };
+        let c = check(db, "refs/heads/main", base, ff, &mut BUDGET.clone()).unwrap();
+        assert_eq!((c.forced, c.merges, c.limit), (false, Some(false), None));
+        // Without the staged pack the new commits can't be read: unknown, and no cap to name.
+        let c = check(Both { live: &live, new: None }, "refs/heads/main", base, ff, &mut BUDGET.clone()).unwrap();
+        assert_eq!((c.forced, c.merges, c.limit), (true, None, None));
+    }
+
     /// The bounded walk answers as the hide walk did, for every pair of commits in random
     /// histories with branches, merges, octopus merges and several roots.
     #[test]
@@ -321,7 +363,25 @@ mod tests {
             let mut b = BUDGET;
             let c = check(db, "refs/heads/x", ids[old], ids[new], &mut b).unwrap();
             assert_eq!((c.forced, c.merges), reference(db, ids[old], ids[new]), "{old} -> {new}");
+            assert_eq!(c.limit, (c.merges.is_none()).then_some(MERGES_CAP), "{old} -> {new}: the cap that stopped it");
             assert!(BUDGET - b <= 2 * n + 2, "walked {} commits", BUDGET - b);
         }
+    }
+}
+
+#[cfg(test)]
+mod bench {
+    /// PROTECT_BENCH=<objects dir> PROTECT_OLD=<id> PROTECT_NEW=<id>: time one check.
+    #[test]
+    #[ignore]
+    fn time_check() {
+        let dir = std::env::var("PROTECT_BENCH").unwrap();
+        let id = |k: &str| gix::ObjectId::from_hex(std::env::var(k).unwrap().as_bytes()).unwrap();
+        let live = gix::odb::at(dir, gix::hash::Kind::Sha1).unwrap();
+        let db = super::Both { live: &live, new: None };
+        let t = std::time::Instant::now();
+        let mut b = super::BUDGET;
+        let c = super::check(db, "x", id("PROTECT_OLD"), id("PROTECT_NEW"), &mut b);
+        eprintln!("check {c:?} in {:?}, walked {}", t.elapsed(), super::BUDGET - b);
     }
 }
