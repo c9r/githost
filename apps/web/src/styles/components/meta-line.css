@@ -1,0 +1,33 @@
+/* ---- MetaLine: the line under a title. 13px, muted, 24px tall, so its names and links are 24px
+   targets.
+   Ink links (.meta-line, and .ink-links for a sentence at any size): ink at regular weight with a
+   hairline underline in the border's color (ink on muted is under 3:1, so color alone can't mark
+   them, WCAG 1.4.1), clay with its underline on hover and focus. A name (Who) keeps its own medium
+   weight and no underline; prose keeps its own links.
+   Specificity: the :not() makes these (0,2,2), the same as base.css's list rules, and this file
+   comes later, so it wins wherever it's used. */
+.meta-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--space-1);
+  min-height: 24px;
+  font-size: var(--text-meta);
+  color: var(--fg-muted);
+}
+.meta-line a:not(:is(.markdown, .body-text) a) {
+  display: inline-block;
+  line-height: 24px;
+}
+:is(.meta-line, .ink-links) a:not(:is(.markdown, .body-text, .who) a) {
+  color: var(--fg-default);
+  font-weight: var(--fw-normal);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-decoration-color: var(--border-default);
+  text-underline-offset: 0.15em;
+}
+:is(.meta-line, .ink-links) a:not(:is(.markdown, .body-text, .who) a):is(:hover, :focus-visible) {
+  color: var(--fg-accent);
+  text-decoration-color: currentColor;
+}

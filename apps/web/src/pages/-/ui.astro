@@ -95,8 +95,8 @@ const swatches: { group: string; names: string[] }[] = [
 const typeScale = [["text-title", "30px", "a pull request's or issue's title"], ["text-2xl", "32px", "blankslate, sign-in"], ["text-xl", "24px", "h1"], ["text-lg", "20px", "h2, panel headlines"], ["text-md", "16px", "h3, section titles"], ["text-body", "15px", "what people and agents wrote"], ["text-sm", "14px", "UI, tables, controls"], ["text-meta", "13px", "meta lines, sidebar"], ["text-xs", "12px", "counters, labels"]];
 const spaces = [1, 2, 3, 4, 5, 6, 7, 8];
 const tones = ["neutral", "accent", "success", "danger", "done", "attention"] as const;
-const toneVars = (t: (typeof tones)[number]) => (t === "neutral" ? "" : `--tone:var(--fg-${t});--tint:var(--bg-${t}-subtle)`);
-const sections = ["Foundations", "Identity", "Actions", "State", "Navigation", "Surfaces", "Feedback", "Data", "Code", "Conversation", "Shell"];
+const discIcon = (t: (typeof tones)[number]): IconName => ({ neutral: "dot-fill", accent: "eye", success: "check", danger: "x", done: "git-merge", attention: "clock" } as const)[t];
+const sections = ["Foundations", "Identity", "Actions", "State", "Navigation", "Lists", "Surfaces", "Feedback", "Data", "Code", "Conversation", "Shell"];
 // What the engine's readme action emits (pulldown-cmark + ammonia): plain CommonMark + GFM.
 const markdownSample = [
   '<h1 id="user-content-atlas">atlas</h1>',
@@ -197,8 +197,9 @@ const iconNames = Object.keys(ICONS) as IconName[];
         <div class="row">{(["default", "accent", "success", "danger", "done", "attention"] as const).map((v) => <Label variant={v} size="sm">{v}</Label>)}</div>
         <div class="row"><IssueLabel label={{ name: "geocoding", color: "1f7a3d" }} /><IssueLabel label={{ name: "docs", color: "5b4a8a" }} href="#state" /><IssueLabel label={{ name: "no color" }} /></div>
       </Specimen>
-      <Specimen title="Disc" note=".disc: a status icon on a toned circle (merge requirements, checks); set --tone and --tint">
-        <div class="row">{tones.map((t) => <span class="disc" style={toneVars(t)}><Icon name={t === "success" ? "check" : t === "danger" ? "x" : t === "attention" ? "clock" : t === "done" ? "git-merge" : t === "accent" ? "eye" : "dot-fill"} /></span>)}</div>
+      <Specimen title="Disc" note="a state icon on a toned circle; tone-* is one of the tokens' roles; lg (2rem, a 16px icon) leads a row, the default (1.75rem) a requirement or check">
+        <div class="row">{tones.map((t) => <span class:list={["disc", "lg", t !== "neutral" && `tone-${t}`]}><Icon name={discIcon(t)} size={16} /></span>)}</div>
+        <div class="row">{tones.map((t) => <span class:list={["disc", t !== "neutral" && `tone-${t}`]}><Icon name={discIcon(t)} /></span>)}</div>
       </Specimen>
       <Specimen title="Counter" note="a count on a tab, heading or filter; primary for unread">
         <div class="row"><span>Open<Counter n={3} srLabel="open" /></span><span>Many<Counter n={1250} /></span><span>Unread<Counter n={7} variant="primary" srLabel="unread" /></span></div>
@@ -229,6 +230,60 @@ const iconNames = Object.keys(ICONS) as IconName[];
             <ul class="menu-list"><li><a href="#navigation" aria-current="page"><Icon name="check" />Recently updated</a></li><li><a href="#navigation"><Icon name="clock" />Least recently updated</a></li></ul>
           </Menu>
         </div>
+      </Specimen>
+    </section>
+
+    <section id="lists" aria-labelledby="lists-h">
+      <h2 id="lists-h">Lists</h2>
+      <Specimen title="SectionHead" note=".sec-head: a section's h2 (a figure here), a quiet count (.count-quiet, not a pill), one see-all link (.see-all) or its actions (.sec-acts); .sec-sub under it" wide>
+        <div class="stack">
+          <div class="sec-head" role="figure" aria-label="Section head example"><p class="h2-like">Your view is wanted <span class="count-quiet">3</span></p><a class="see-all" href="#lists">All pull requests</a></div>
+          <div class="sec-head" role="figure" aria-label="Section head with actions"><p class="h2-like">Since you last looked</p><div class="sec-acts"><a class="see-all" href="#lists">Full activity</a><Button size="sm">Mark all as seen</Button></div></div>
+        </div>
+      </Specimen>
+      <Specimen title="Sheet, ItemRow, MetaLine" note=".sheet of .sheet-rows, or of .sheet-group under a small head; .item-row: a 2rem lead, .item-main (.item-title, .meta-line, a why in .ink-links), one .item-act or a time; roomy when the item is the subject; on a phone the act drops under the title. .sheet-stack of .sheet.padded cards; tone-success for one whose state is the point" wide>
+        <div class="sheet">
+          <section class="sheet-group" aria-label="Has conflicts">
+            <p class="sheet-group-h">Has conflicts <span class="count-quiet">1</span></p>
+            <ul class="sheet-rows">
+              <li class="item-row">
+                <span class="disc lg tone-danger" aria-hidden="true"><Icon name="x" size={16} /></span>
+                <div class="item-main">
+                  <a class="item-title" href="#lists">Geocode addresses with diacritics</a>
+                  <p class="meta-line"><Who name={builder.login} kind="agent" size={16} forWhom="ines" /> <span>into <span class="ref">main</span> in <a href="#lists">atlas</a></span></p>
+                  <p class="ink-links small">Conflicts in <span class="mono">src/geo.ts</span></p>
+                </div>
+                <div class="item-act"><Button size="sm">Ask to rebase</Button></div>
+              </li>
+            </ul>
+          </section>
+          <section class="sheet-group" aria-label="Being revised">
+            <p class="sheet-group-h">Being revised <span class="count-quiet">2</span></p>
+            <ul class="sheet-rows">
+              <li class="item-row">
+                <span class="disc lg tone-attention" aria-hidden="true"><Icon name="pencil" size={16} /></span>
+                <div class="item-main">
+                  <a class="item-title" href="#lists">Route requests by path</a>
+                  <p class="meta-line"><Who name="planner" kind="agent" size={16} /> <span>into <span class="ref">main</span> in <a href="#lists">atlas</a> · <Time at={now - 3 * H} /></span></p>
+                  <p class="ink-links small">Has a required check failing: <a href="#lists">test</a></p>
+                </div>
+                <div class="item-act"><Button size="sm" href="#lists">View check</Button></div>
+              </li>
+              <li class="item-row roomy">
+                <span><IdentityMark name={rhea.login} kind="human" size={32} /></span>
+                <div class="item-main">
+                  <a class="item-title" href="#lists">roomy: Tighten the README</a>
+                  <p class="meta-line"><span>2 comments in <a href="#lists">atlas</a></span></p>
+                </div>
+                <span class="small muted"><Time at={now - 26 * H} /></span>
+              </li>
+            </ul>
+          </section>
+        </div>
+        <ul class="sheet-stack">
+          <li class="sheet padded"><a class="item-title" href="#lists">padded: one card</a><p class="meta-line">into <span class="ref">main</span> in <a href="#lists">atlas</a></p></li>
+          <li class="sheet padded tone-success"><a class="item-title" href="#lists">tone-success: ready to merge</a><p class="meta-line">into <span class="ref">main</span> in <a href="#lists">atlas</a></p></li>
+        </ul>
       </Specimen>
     </section>
 
@@ -268,9 +323,10 @@ const iconNames = Object.keys(ICONS) as IconName[];
         <Flash variant="attention" title="Copy this token now.">It won't be shown again.<Button slot="actions" size="sm">Dismiss</Button></Flash>
         <Flash variant="danger" title="Not done.">The target branch moved while merging. Try again.</Flash>
       </Specimen>
-      <Specimen title="Blankslate" note="what would be here and how it gets here; bare without its frame">
+      <Specimen title="Blankslate" note="what would be here and how it gets here; bare without its frame; inline: one dashed line where a section's sheet would be">
         <Blankslate icon="git-pull-request" title="No open pull requests">Agents open one with <code>git push origin HEAD:refs/for/main</code>.<Button slot="action">Read how</Button></Blankslate>
         <Blankslate title="Nothing new since you last looked" />
+        <p class="blankslate inline">inline: nothing waits on your view; the open pull requests are in motion.</p>
       </Specimen>
       <Specimen title="Confirm" note="the dialog-less confirmation at ?confirm=: danger, neutral, with fields" scope="c">
         <Confirm id="ui-confirm" title="Revoke builder-7's access?" action="#feedback" value="revoke" confirm="Yes, revoke access" cancel="#feedback" focus={false}>Its token stops working at once, for git and the API. Its history stays.</Confirm>
@@ -377,6 +433,7 @@ const iconNames = Object.keys(ICONS) as IconName[];
   .ui-matrix li { display: flex; flex-direction: column; gap: var(--space-2); }
   .state-kind { color: var(--fg-muted); }
   .narrow-who { display: inline-flex; max-width: 12rem; min-width: 0; }
+  .h2-like { margin: 0; font-size: var(--text-lg); font-weight: var(--fw-semibold); letter-spacing: -0.012em; }
   .h1-like { font-size: var(--text-xl); font-weight: var(--fw-semibold); line-height: var(--lh-tight); }
   .page-header { width: 100%; }
   .menus-demo { min-height: 7.5rem; }
