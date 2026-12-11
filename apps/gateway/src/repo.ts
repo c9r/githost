@@ -1081,7 +1081,12 @@ export class Repo extends DurableObject<Env> {
     }
   }
 
-  /** The push being applied (its option and trailer sessions), for its push events. */
+  /**
+   * The push being applied (its option and trailer sessions), for its push events. Safe as an
+   * instance field: it is set just before updateNow(), whose transactionSync runs apply() and so
+   * emitRefUpdate() synchronously, before its first await; no other call can interleave there.
+   * Cleared in `finally`.
+   */
   private pushing: prov.PushProvenance | null = null;
 
   private async updateNow(
