@@ -6,8 +6,10 @@ import { type Env, json, timingSafeEqual } from "../env";
  * that applies its migrations only when it next wakes might stay asleep for hours after a deploy.
  *
  * It answers only to `SETUP_TOKEN`, a secret the command generates afresh on every run and
- * uploads with the deploy. That token is good for these routes and nothing else. Without it set,
- * the route doesn't exist (404).
+ * uploads with the deploy, shaped `<expires at, ms since the epoch>.<64 hex>`: good for these
+ * routes only, and only for 30 minutes after the run made it, though the secret itself stays
+ * until the next run. Anything else, including no SETUP_TOKEN, a wrong token or an expired one,
+ * gets the same 404, so the route says nothing about itself.
  *
  * Each entry of MIGRATORS wakes one writer and applies its pending migrations, idempotently,
  * returning `{ "<aspect>": version }`. The list is fixed, so the request's subrequests are too
@@ -24,10 +26,14 @@ export const MIGRATORS: Migrator[] = [
 const PAGE = 8;
 
 export async function setupRoute(req: Request, env: Env, url: URL): Promise<Response> {
-  if (!env.SETUP_TOKEN) return json({ error: "not found" }, 404);
+  const notFound = () => json({ error: "not found" }, 404);
+  if (!env.SETUP_TOKEN) return notFound();
   const bearer = /^Bearer (.+)$/.exec(req.headers.get("authorization") ?? "")?.[1] ?? "";
-  if (!timingSafeEqual(bearer, env.SETUP_TOKEN)) return json({ error: "unauthorized" }, 401);
-  if (url.pathname !== "/-/setup/migrate" || req.method !== "POST") return json({ error: "not found" }, 404);
+  if (!timingSafeEqual(bearer, env.SETUP_TOKEN)) return notFound();
+  // After the compare, so the expiry check can't tell anyone anything about the token.
+  const expires = Number(/^(\d+)\./.exec(env.SETUP_TOKEN)?.[1]);
+  if (!Number.isFinite(expires) || Date.now() > expires) return notFound();
+  if (url.pathname !== "/-/setup/migrate" || req.method !== "POST") return notFound();
   let start = 0;
   try {
     const body = (await req.json()) as { next?: unknown } | null;
