@@ -627,6 +627,8 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     const name = parts[1];
     if (m === "POST") {
       if (!p.admin && p.name.toLowerCase() !== name.toLowerCase()) fail(403, "administrators, or the principal itself");
+      // Rotation mints a full-access token: a fine-grained one may not widen itself (as api/tokens.ts).
+      if (auth.subject.token) fail(403, "fine-grained tokens can't rotate; use a session or a full-access token");
       const stub = accountStub(env, name);
       // Rotation ends every credential, then (an explicit administrator's or the principal's own
       // act) restores the account so the new token works: the one documented way an
