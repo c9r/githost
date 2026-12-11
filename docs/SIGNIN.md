@@ -8,8 +8,8 @@ This page is for whoever runs a githost instance. `docs/SELFHOST.md` covers setu
 
 - **Each provider is enabled by configuration.** A provider is on when its client ID (a var) and its client secret (a secret) are both set. `AUTH_SECRET` must be set too, because it signs the short-lived cookies the sign-in flow uses.
 - **Flows.** The sign-in uses OAuth 2.0's authorization code flow with PKCE (S256) and `state`. For Google and generic OIDC, githost also uses the OIDC nonce and verifies the ID token itself: its signature against the issuer's JWKS (RS256 or ES256), `iss`, `aud`/`azp`, `exp`, `iat` and `nonce`. For GitHub, which isn't OIDC, githost reads the user and their verified email addresses from GitHub's API.
-- **Identities and accounts.** An external identity (provider plus the provider's stable user ID) links to one githost account. Someone signing in for the first time chooses a username, which is permanent. A signed-in person can link more providers under **Settings → Sign-in methods**, and unlink any of them except the last.
-- **Email addresses** count only when the provider has verified them. githost never links accounts by email address. If a newcomer's verified address is one an existing account already signs in with, githost refuses the newcomer and tells them to sign in as before and link the new provider.
+- **Identities and accounts.** An external identity (the provider, its issuer, and the provider's stable user ID) links to one githost account. Pointing a provider at a different issuer (another Okta tenant, github.com to GitHub Enterprise) doesn't carry identities over: people link the new one. Someone signing in for the first time chooses a username, which is permanent. A signed-in person can link more providers under **Settings → Sign-in methods**, and unlink any of them except the last.
+- **Email addresses** count only when the provider has verified them, and only plain ASCII ones. For Google, an address at a company domain counts only when that company's Workspace manages the account (the ID token's `hd` claim): a personal Google account registered with `alice@corp.example` proves nothing about being at corp.example now. GitHub keeps an address verified after its owner leaves the company, so with GitHub enabled the **Email domains** policy admits anyone who once verified such an address; prefer your own OIDC provider, or **Invite only**, where that matters. githost never links accounts by email address. If a newcomer's verified address is one an existing account already signs in with, githost refuses the newcomer and tells them to sign in as before and link the new provider.
 - **Who may join** is the instance's policy, set by an administrator at **/settings/instance/sign-in**:
   - **Invite only** (the default): an administrator invites email addresses, and a person joins by signing in with a provider that has verified one of them.
   - **Email domains**: anyone with a verified address at a listed domain.
@@ -23,7 +23,7 @@ This page is for whoever runs a githost instance. `docs/SELFHOST.md` covers setu
 | Name | Kind | What |
 |---|---|---|
 | `AUTH_SECRET` | secret | At least 32 random bytes (e.g. `openssl rand -base64 32`). It signs the sign-in flow's cookies. Keep it stable; changing it only cancels sign-ins in progress. |
-| `ADMIN_CLAIM` | secret | The one-time claim code. The setup command makes it and prints the claim link. |
+| `ADMIN_CLAIM` | secret | The one-time claim code, at least 32 characters (shorter ones don't work). The setup command makes it and prints the claim link. Changing or removing it stops a claim already in progress. |
 | `AUTH_GITHUB_CLIENT_ID` | var | GitHub OAuth app's client ID |
 | `AUTH_GITHUB_CLIENT_SECRET` | secret | Its client secret |
 | `AUTH_GITHUB_URL` | var | Optional: a GitHub Enterprise Server's origin (default `https://github.com`) |
@@ -42,7 +42,7 @@ The callback (redirect) URLs to register are below, where `https://git.example.c
 | Google | `https://git.example.com/signin/google/callback` |
 | OIDC | `https://git.example.com/signin/oidc/callback` |
 
-Set secrets with `wrangler secret put <NAME>` and vars in your generated `wrangler` config (the setup command does both).
+Provider URLs must be https (plain http is accepted only on loopback, for local testing). Set secrets with `wrangler secret put <NAME>` and vars in your generated `wrangler` config (the setup command does both).
 
 ## Registering githost with each provider
 
