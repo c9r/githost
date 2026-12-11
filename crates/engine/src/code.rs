@@ -102,6 +102,9 @@ pub fn handle(cfg: &Cfg, action: &str, body: &[u8]) -> Out {
             "highlight" => api::highlight(cfg, &g, o)?,
             "readme" => readme(&g, o)?,
             "branches" => Out::Json(200, branches(&g, o)?),
+            // CI's dispatch: a commit's workflow files, read here so the runner fetches nothing
+            // for a push without any (LANDING #107).
+            "workflows" => Out::Json(200, workflows(&g, o)?),
             _ => Out::Json(404, json!({"error": "unknown action"})),
         })
     })() {
@@ -588,6 +591,49 @@ fn contents(g: &gix::Repository, o: &Value) -> Res<Out> {
         v["content"] = json!(base64(&b.data));
     }
     Ok(Out::Json(200, v))
+}
+
+/// Workflow files a commit carries, at most.
+const MAX_WORKFLOWS: usize = 100;
+/// Bytes of one workflow file, and of all of them, at most.
+const MAX_WORKFLOW_BYTES: usize = 512 * 1024;
+const MAX_WORKFLOWS_BYTES: usize = 4 << 20;
+
+/// `{commit}` → `{files: [{path, content}], truncated}`: `.github/workflows/*.yml|*.yaml` at the
+/// commit (not subdirectories), sorted, as text. A file past MAX_WORKFLOW_BYTES, or past the total,
+/// is left out and `truncated` set. A commit without the directory has none.
+fn workflows(g: &gix::Repository, o: &Value) -> Res<Value> {
+    let id = api::oid(o, "commit")?;
+    let tree = g.find_object(id)?.peel_to_commit()?.tree()?;
+    let mut files = Vec::new();
+    let mut truncated = false;
+    let entry = tree.lookup_entry_by_path(".github/workflows")?;
+    if let Some(e) = entry.filter(|e| e.mode().is_tree()) {
+        let dir = g.find_tree(e.object_id())?;
+        let mut total = 0;
+        let mut names: Vec<(String, ObjectId)> = Vec::new();
+        for e in dir.decode()?.entries.iter() {
+            let n = e.filename.to_str_lossy().into_owned();
+            if e.mode.is_blob() && (n.ends_with(".yml") || n.ends_with(".yaml")) {
+                names.push((n, e.oid.to_owned()));
+            }
+        }
+        names.sort();
+        for (n, oid) in names {
+            if files.len() >= MAX_WORKFLOWS {
+                truncated = true;
+                break;
+            }
+            let b = g.find_object(oid)?;
+            if b.data.len() > MAX_WORKFLOW_BYTES || total + b.data.len() > MAX_WORKFLOWS_BYTES {
+                truncated = true;
+                continue;
+            }
+            total += b.data.len();
+            files.push(json!({"path": format!(".github/workflows/{n}"), "content": String::from_utf8_lossy(&b.data)}));
+        }
+    }
+    Ok(json!({"files": files, "truncated": truncated}))
 }
 
 /// Objects by id, for GitHub's git database API.

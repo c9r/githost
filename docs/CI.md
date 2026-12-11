@@ -263,6 +263,9 @@ Each job gets a token of its own, as on GitHub: `${{ secrets.GITHUB_TOKEN }}` an
 - A pull request from a fork gets it **read-only**, whatever `permissions:` asks (see [Secrets](#secrets)).
 - It works only while the job runs: refused once the job completes, is cancelled, or a newer
   attempt starts, and after 24 hours in any case. It is masked in every log byte.
+- Its API calls are rate-limited per job: 1,000 an hour (`docs/API.md`,
+  *Rate limits*). Past it, calls get GitHub's 403 with `X-RateLimit-Remaining: 0`
+  until the window resets.
 - Use it as `Authorization: Bearer <token>`, or with git over HTTP as Basic with any user name
   (`x-access-token`).
 - Its `/api/v3` and `/api/graphql` calls from workflow steps are rate limited **per job, 1,000 an
@@ -365,6 +368,14 @@ the `ci` queue; `workflow_dispatch` comes through the API.
 
 The runner reads every workflow file at that commit and runs the ones whose `on:` filters
 match (branches, tags, paths, PR `types`).
+
+It reads them before fetching anything. The gateway's engine reads `.github/workflows` at the
+commit (`GET /internal/ci/workflows/<owner>/<name>/<sha>`, one engine call; at most 100 files,
+512 KiB each, 4 MiB in all). A commit without workflow files costs no git fetch at all. With
+some, the dispatch fetches no file contents: only the commit (`filter tree:0`), or, when a
+workflow has a `paths` filter, the commit, the one to compare it with and their trees
+(`filter blob:none`). A job's `actions/checkout` fetches the commit's whole tree once per
+dispatch, when the first job asks for it, so a run that never checks out never fetches it.
 
 **Pull requests differ from GitHub here.** GitHub runs `pull_request` workflows on a test-merge
 commit of the head into the base (`refs/pull/<n>/merge`, `GITHUB_SHA` = that merge). githost

@@ -5,7 +5,6 @@
 use crate::artifact;
 use crate::exec::{self, Limits, Sandbox};
 use crate::gateway::{Annotation, ArtifactCreate, ArtifactCreated, ArtifactInfo, Gateway, JobStatus, StepStatus, UploadedPart};
-use crate::git::Store;
 use crate::log::{self, JobLog, Masker};
 use crate::workflow::expr::{self, Scope, Status};
 use crate::workflow::{self, Job, StepKind, Workflow};
@@ -39,7 +38,8 @@ pub struct RunEnv {
     pub cfg: Arc<Config>,
     pub gw: Arc<dyn Gateway>,
     pub repo: String,
-    pub store: Arc<Store>,
+    /// The dispatch's objects; jobs check out from its full tree (fetched by the first that asks).
+    pub store: Arc<crate::git::Snapshot>,
     pub sha: gix::ObjectId,
     /// The branch checkout puts HEAD on (push to a branch), else detached.
     pub branch: Option<String>,
@@ -1432,8 +1432,8 @@ impl Runner<'_> {
         }
         let depth = w("fetch-depth").map(expr::to_number).filter(|n| n.is_finite() && *n >= 0.0).map(|n| n as u32).unwrap_or(1);
         let t = Instant::now();
-        let result = if depth == 1 && self.env.store.has(&self.env.sha) {
-            self.env.store.checkout(&self.env.sha, &dest, self.env.branch.as_deref())
+        let result = if depth == 1 {
+            self.env.store.full(&self.env.sha).and_then(|s| s.checkout(&self.env.sha, &dest, self.env.branch.as_deref()))
         } else {
             // A different depth (0 = all history): fetch it for this job.
             let dir = self.root.join("objects");

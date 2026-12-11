@@ -16,6 +16,36 @@ use std::sync::atomic::AtomicBool;
 pub type Res<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
 /// A local object store holding the commits a dispatch fetched.
+/// A dispatch's objects. `meta` is what it fetched to decide which workflows run: the commit
+/// (and, for `paths` filters, the trees to diff), no blobs. `full` is the commit's whole tree,
+/// fetched once, when the first job checks out at depth 1.
+pub struct Snapshot {
+    pub meta: Store,
+    full: std::sync::Mutex<Option<std::sync::Arc<Store>>>,
+    base: String,
+    secret: String,
+    dir: PathBuf,
+}
+
+impl Snapshot {
+    pub fn new(meta: Store, base: String, secret: String, dir: PathBuf) -> Snapshot {
+        Snapshot { meta, full: std::sync::Mutex::new(None), base, secret, dir }
+    }
+
+    /// The commit's whole tree, one deep: fetched by the first job that asks, shared after.
+    pub fn full(&self, sha: &ObjectId) -> Res<std::sync::Arc<Store>> {
+        let mut g = self.full.lock().unwrap();
+        if let Some(s) = g.as_ref() {
+            return Ok(s.clone());
+        }
+        let dir = self.dir.join("full");
+        std::fs::remove_dir_all(&dir).ok();
+        let s = std::sync::Arc::new(fetch(&self.base, &self.secret, &[*sha], 1, &dir)?);
+        *g = Some(s.clone());
+        Ok(s)
+    }
+}
+
 pub struct Store {
     pub dir: PathBuf,
     /// The handle caches per thread state; a mutex makes the store shareable across jobs.
@@ -42,20 +72,29 @@ fn read_pkt(r: &mut dyn Read) -> Res<Option<Vec<u8>>> {
 }
 
 /// Fetch `wants` (and history `depth` deep; 0 = all of it) from `base` (the gateway's
-/// `/internal/ci/git/<owner>/<name>`) into `dir`.
+/// `/internal/ci/git/<owner>/<name>`) into `dir`, with a partial-clone `filter` if given
+/// (`blob:none`: commits and trees; `tree:0`: commits only).
 pub fn fetch(base: &str, secret: &str, wants: &[ObjectId], depth: u32, dir: &Path) -> Res<Store> {
+    fetch_filtered(base, secret, wants, depth, None, dir)
+}
+
+pub fn fetch_filtered(base: &str, secret: &str, wants: &[ObjectId], depth: u32, filter: Option<&str>, dir: &Path) -> Res<Store> {
     let pack_dir = dir.join("pack");
     std::fs::create_dir_all(&pack_dir)?;
     let mut body = Vec::new();
     for (i, w) in wants.iter().enumerate() {
         if i == 0 {
-            body.extend(pkt(&format!("want {w} side-band-64k ofs-delta shallow no-progress agent=githost-runner\n")));
+            let f = if filter.is_some() { " filter" } else { "" };
+            body.extend(pkt(&format!("want {w} side-band-64k ofs-delta shallow no-progress{f} agent=githost-runner\n")));
         } else {
             body.extend(pkt(&format!("want {w}\n")));
         }
     }
     if depth > 0 {
         body.extend(pkt(&format!("deepen {depth}\n")));
+    }
+    if let Some(f) = filter {
+        body.extend(pkt(&format!("filter {f}\n")));
     }
     body.extend_from_slice(b"0000");
     body.extend(pkt("done\n"));

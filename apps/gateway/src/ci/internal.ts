@@ -4,6 +4,7 @@
 //
 //   GET  /internal/ci/git/<owner>/<name>/info/refs?service=git-upload-pack   Repo 1
 //   POST /internal/ci/git/<owner>/<name>/git-upload-pack                     as a git fetch
+//   GET  /internal/ci/workflows/<owner>/<name>/<sha>                          Repo 2 + engine 1
 //   POST /internal/ci/runs                                                   Repo 1
 //   POST /internal/ci/jobs/<owner>/<name>/<jobId>                            Repo 1
 //   POST /internal/ci/logs/<owner>/<name>/<jobId>/<seq>   (≤ 1 MiB)          Repo 1 + R2 put 1
@@ -15,6 +16,7 @@
 
 import { type Env, json, repoStub } from "../env";
 import { infoRefs, uploadPack, wantsV2 } from "../git";
+import { codeEngine } from "../code/engine";
 import { parseRepo, repoRef } from "../accounts/names";
 import { JOB_PERMISSIONS } from "../auth/jobtoken";
 import { artifactInternal } from "./artifacts";
@@ -108,6 +110,22 @@ export async function ciInternal(req: Request, env: Env, url: URL): Promise<Resp
     }
     if (g[3] === "git-upload-pack" && m === "POST") return uploadPack(env, ref, req);
     return bad(404, "not found");
+  }
+
+  // A commit's workflow files, read by the engine (its tree and blob reads, capped): the runner
+  // asks before it fetches, so a push without workflows fetches nothing (LANDING #107).
+  const w = /^\/internal\/ci\/workflows\/([^/]+)\/([^/]+)\/([0-9a-f]{40})$/.exec(path);
+  if (w && m === "GET") {
+    const doName = repoDoName(decodeURIComponent(w[1]), decodeURIComponent(w[2]));
+    if (!doName) return bad(404, "repository not found");
+    const stub = repoStub(env, doName);
+    const part = await stub.policy(null);
+    if (!part) return bad(404, "repository not found");
+    const ref = repoRef(parseRepo(doName)!, part.id);
+    const state = await stub.state();
+    const res = await codeEngine(env, ref.key, "workflows", state.packs, { commit: w[3] });
+    if (!res.ok) return bad(res.status === 404 ? 404 : 502, `engine: ${res.status}`);
+    return new Response(res.body, { headers: { "content-type": "application/json" } });
   }
 
   if (path === "/internal/ci/runs" && m === "POST") {
