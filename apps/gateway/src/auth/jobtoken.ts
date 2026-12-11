@@ -39,8 +39,8 @@ export const JOB_ACTOR = "github-actions";
 export const isJobToken = (s: string | null | undefined): s is string => typeof s === "string" && s.startsWith(JOB_TOKEN_PREFIX);
 
 const enc = new TextEncoder();
-const b64url = (b: Uint8Array) => btoa(String.fromCharCode(...b)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-function unb64url(s: string): Uint8Array | null {
+export const b64url = (b: Uint8Array) => btoa(String.fromCharCode(...b)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+export function unb64url(s: string): Uint8Array | null {
   if (!/^[A-Za-z0-9_-]*$/.test(s)) return null;
   try {
     const bin = atob(s.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (s.length % 4)) % 4));

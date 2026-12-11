@@ -1,5 +1,8 @@
 // The runner's door into the gateway (contract: program repo projects/ci/PLAN.md). Behind
-// `x-githost-secret`, checked by internal.ts before this is called. Each handler makes at most
+// `x-githost-secret`, checked by internal.ts before this is called: the runner's dispatch token
+// (scope: that dispatch of that repository, ci/dispatchtoken.ts) or the gateway's own secret
+// (scope null: tests). A scoped request reaches only its repository, and the Repo DO refuses
+// any job, run or artifact outside its dispatch, or a dispatch that has ended. Each handler makes at most
 // 3 subrequests (the contract allows 4), whatever the run's size:
 //
 //   GET  /internal/ci/git/<owner>/<name>/info/refs?service=git-upload-pack   Repo 1
@@ -24,6 +27,7 @@ import { cacheInternal } from "./cache";
 import { concurrencyInternal, notifyCancels, parseGroup } from "./concurrency";
 import { liveKey, logKey, repoDoName, splitRepo, fullName } from "./names";
 import { type CiError, isErr, MAX_JOBS, MAX_STEPS, RUN_CONCLUSIONS } from "./store";
+import { type DispatchScope, scopeArgs, scopeCovers } from "./dispatchtoken";
 
 export const MAX_JSON = 1 << 20;
 export const MAX_LOG_PART = 1 << 20;
@@ -88,17 +92,17 @@ function validUpdate(v: Record<string, unknown>): string | null {
   return null;
 }
 
-export async function ciInternal(req: Request, env: Env, url: URL): Promise<Response> {
+export async function ciInternal(req: Request, env: Env, url: URL, scope: DispatchScope): Promise<Response> {
   const path = url.pathname;
   const m = req.method;
-  if (/^\/internal\/ci\/(artifacts|summaries)\//.test(path)) return artifactInternal(req, env, url);
-  if (path.startsWith("/internal/ci/caches/")) return cacheInternal(req, env, url);
-  if (path.startsWith("/internal/ci/concurrency/")) return concurrencyInternal(req, env, url);
+  if (/^\/internal\/ci\/(artifacts|summaries)\//.test(path)) return artifactInternal(req, env, url, scope);
+  if (path.startsWith("/internal/ci/caches/")) return cacheInternal(req, env, url, scope);
+  if (path.startsWith("/internal/ci/concurrency/")) return concurrencyInternal(req, env, url, scope);
 
   const g = /^\/internal\/ci\/git\/([^/]+)\/([^/]+?)(?:\.git)?\/(info\/refs|git-upload-pack)$/.exec(path);
   if (g) {
     const doName = repoDoName(decodeURIComponent(g[1]), decodeURIComponent(g[2]));
-    if (!doName) return bad(404, "repository not found");
+    if (!doName || !scopeCovers(scope, doName)) return bad(404, "repository not found");
     // The engine stores the repository under its id (r<id>); its Repo DO knows it.
     const part = await repoStub(env, doName).policy(null);
     if (!part) return bad(404, "repository not found");
@@ -117,7 +121,7 @@ export async function ciInternal(req: Request, env: Env, url: URL): Promise<Resp
   const w = /^\/internal\/ci\/workflows\/([^/]+)\/([^/]+)\/([0-9a-f]{40})$/.exec(path);
   if (w && m === "GET") {
     const doName = repoDoName(decodeURIComponent(w[1]), decodeURIComponent(w[2]));
-    if (!doName) return bad(404, "repository not found");
+    if (!doName || !scopeCovers(scope, doName)) return bad(404, "repository not found");
     const stub = repoStub(env, doName);
     const part = await stub.policy(null);
     if (!part) return bad(404, "repository not found");
@@ -134,7 +138,8 @@ export async function ciInternal(req: Request, env: Env, url: URL): Promise<Resp
     if (v instanceof Response) return v;
     const r = typeof v.repo === "string" ? splitRepo(v.repo) : null;
     const doName = r && repoDoName(r.owner, r.name);
-    if (!r || !doName) return bad(404, "repository not found");
+    if (!r || !doName || !scopeCovers(scope, doName)) return bad(404, "repository not found");
+    if (scope && v.dispatchId !== scope.d) return bad(403, "dispatchId isn't this token's dispatch");
     const jobs = v.jobs;
     if (!Array.isArray(jobs) || !jobs.length || jobs.length > MAX_JOBS) return bad(400, `jobs must be a list of 1..${MAX_JOBS}`);
     for (const j of jobs as Record<string, unknown>[])
@@ -168,6 +173,7 @@ export async function ciInternal(req: Request, env: Env, url: URL): Promise<Resp
       })),
       concurrency,
       title: typeof v.title === "string" ? v.title.slice(0, 256) : null,
+      ...scopeArgs(scope, { register: true }),
     });
     if (isErr(res)) return out(res);
     await notifyCancels(env, res);
@@ -180,9 +186,10 @@ export async function ciInternal(req: Request, env: Env, url: URL): Promise<Resp
   if (j) {
     const [, kind, owner, name, idStr, seqStr] = j;
     const doName = repoDoName(decodeURIComponent(owner), decodeURIComponent(name));
-    if (!doName) return bad(404, "repository not found");
+    if (!doName || !scopeCovers(scope, doName)) return bad(404, "repository not found");
     const full = fullName(decodeURIComponent(owner), decodeURIComponent(name));
     const id = Number(idStr);
+    const $ = scopeArgs(scope, { job: id });
     const stub = repoStub(env, doName);
 
     if (kind === "jobs" && !seqStr && m === "POST") {
@@ -190,14 +197,14 @@ export async function ciInternal(req: Request, env: Env, url: URL): Promise<Resp
       if (v instanceof Response) return v;
       const why = validUpdate(v);
       if (why) return bad(400, why);
-      return out(await stub.ci("jobUpdate", { repo: full, id, update: v }));
+      return out(await stub.ci("jobUpdate", { repo: full, id, update: v, ...$ }));
     }
 
     if (kind === "logs" && seqStr && m === "POST") {
       const seq = Number(seqStr);
       const body = await readCapped(req, MAX_LOG_PART);
       if (!body) return bad(413, `a log part is at most ${MAX_LOG_PART} bytes`);
-      const res = (await stub.ci("logStored", { repo: full, id, seq })) as { cancel: boolean; store: boolean; key: string } | CiError;
+      const res = (await stub.ci("logStored", { repo: full, id, seq, ...$ })) as { cancel: boolean; store: boolean; key: string } | CiError;
       if (isErr(res)) return out(res);
       if (res.store) await env.PACKS.put(liveKey(res.key, id, seq), body, { httpMetadata: { contentType: "text/plain; charset=utf-8" } });
       return json({ cancel: res.cancel });
@@ -207,14 +214,14 @@ export async function ciInternal(req: Request, env: Env, url: URL): Promise<Resp
       const len = Number(req.headers.get("content-length"));
       if (!req.body || !Number.isInteger(len) || len < 0) return bad(411, "a whole log needs a content-length");
       if (len > MAX_LOG) return bad(413, `a whole log is at most ${MAX_LOG} bytes; truncate it with a line saying so`);
-      const allowed = (await stub.ci("logAllowed", { repo: full, id })) as { ok: boolean; cancel: boolean; key: string } | CiError;
+      const allowed = (await stub.ci("logAllowed", { repo: full, id, ...$ })) as { ok: boolean; cancel: boolean; key: string } | CiError;
       if (isErr(allowed)) return out(allowed);
       if (!allowed.ok) {
         await req.body.cancel();
         return json({ cancel: true });
       }
       await env.PACKS.put(logKey(allowed.key, id), req.body, { httpMetadata: { contentType: "text/plain; charset=utf-8" } });
-      const done = (await stub.ci("logStored", { repo: full, id, seq: null })) as { cancel: boolean; store: boolean; key: string } | CiError;
+      const done = (await stub.ci("logStored", { repo: full, id, seq: null, ...$ })) as { cancel: boolean; store: boolean; key: string } | CiError;
       if (isErr(done)) return out(done);
       return json({ cancel: done.cancel, store: done.store }, 201);
     }

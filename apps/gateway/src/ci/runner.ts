@@ -4,13 +4,18 @@
 // In production it is the RUNNER Container binding: one container per dispatch (the `Runner`
 // Durable Object, named by the dispatch id), so a run's jobs share one machine and nothing is
 // shared between dispatches. Its only way out is http://gateway.internal, routed to RunnerEgress:
-// the gateway's /internal routes (/internal/ci/* for state and logs, /internal/ci/git for the
-// checkout), served with this Worker's bindings. Modelled on container.ts (the engine).
+// the gateway's /internal/ci routes (state and logs, /internal/ci/git for the checkout), served
+// with this Worker's bindings. Modelled on container.ts (the engine).
+//
+// The runner never holds INTERNAL_SECRET (ci/dispatchtoken.ts): each dispatch carries a token for
+// that dispatch alone, and the runner's own door takes a derived secret.
 
 import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
 import type { Env } from "../env";
 import { internal } from "../internal";
 import type { Dispatch } from "./store";
+import { isDispatchToken, mintDispatchToken, runnerSecret } from "./dispatchtoken";
+import { repoDoName, splitRepo } from "./names";
 
 /** Where the runner listens inside its container (its Dockerfile: --listen 0.0.0.0:8080). */
 const PORT = 8080;
@@ -26,7 +31,7 @@ export class RunnerUnavailable extends Error {}
 export async function runnerFetch(env: Env, dispatchId: string, path: "/dispatch" | "/cancel", body: unknown): Promise<Response> {
   const init: RequestInit = {
     method: "POST",
-    headers: { "x-githost-secret": env.INTERNAL_SECRET ?? "", "content-type": "application/json" },
+    headers: { "x-githost-secret": await runnerSecret(env), "content-type": "application/json" },
     body: JSON.stringify(body),
   };
   if (env.RUNNER) return env.RUNNER.get(env.RUNNER.idFromName(dispatchId)).fetch(new Request(`http://runner${path}`, init));
@@ -40,7 +45,7 @@ export async function runnerFetch(env: Env, dispatchId: string, path: "/dispatch
 
 /** Send a dispatch; true when the runner accepted it (202). */
 export async function dispatch(env: Env, d: Dispatch): Promise<boolean> {
-  const res = await runnerFetch(env, d.dispatchId, "/dispatch", d);
+  const res = await runnerFetch(env, d.dispatchId, "/dispatch", await withToken(env, d));
   await res.body?.cancel();
   return res.ok;
 }
@@ -48,13 +53,20 @@ export async function dispatch(env: Env, d: Dispatch): Promise<boolean> {
 /** Send a dispatch: null when the runner took it, else why not (unreachable, refused). */
 export async function trySend(env: Env, d: Dispatch): Promise<string | null> {
   try {
-    const res = await runnerFetch(env, d.dispatchId, "/dispatch", d);
+    const res = await runnerFetch(env, d.dispatchId, "/dispatch", await withToken(env, d));
     const text = res.ok ? "" : (await res.text()).slice(0, 200);
     if (res.ok) await res.body?.cancel();
     return res.ok ? null : `the runner answered ${res.status}${text ? `: ${text}` : ""}`;
   } catch (e) {
     return (e as Error).message;
   }
+}
+
+/** The dispatch as the runner gets it: with its token, the runner's only key to /internal/ci for it. */
+async function withToken(env: Env, d: Dispatch): Promise<Dispatch & { token: string }> {
+  const r = splitRepo(d.repo);
+  const doName = r && repoDoName(r.owner, r.name);
+  return { ...d, token: (doName && (await mintDispatchToken(env, doName, d.dispatchId))) || "" };
 }
 
 /** Best effort: the runner also learns of a cancel from its next callback's reply. */
@@ -86,7 +98,8 @@ export class Runner extends DurableObject<Env> {
         image: c.images.runner,
         instance: INSTANCE,
         enableInternet: false,
-        env: { GITHOST_INTERNAL_SECRET: this.env.INTERNAL_SECRET ?? "", GITHOST_GATEWAY: `http://${RUNNER_EGRESS_HOST}` },
+        // Never INTERNAL_SECRET: the runner's door takes the derived secret, its calls carry tokens.
+        env: { GITHOST_RUNNER_SECRET: await runnerSecret(this.env), GITHOST_GATEWAY: `http://${RUNNER_EGRESS_HOST}` },
       });
       await c.setInactivityTimeout(IDLE_MS);
     }
@@ -113,9 +126,15 @@ export class Runner extends DurableObject<Env> {
   }
 }
 
-/** The runner container's egress: the gateway's /internal routes, with this Worker's bindings. */
+/**
+ * The runner container's egress: the gateway's /internal/ci routes, with this Worker's bindings,
+ * for requests carrying a dispatch token (internal() scopes them). Nothing else: not the engine's
+ * R2 door, and not INTERNAL_SECRET, which no runner has.
+ */
 export class RunnerEgress extends WorkerEntrypoint<Env> {
   async fetch(req: Request): Promise<Response> {
-    return internal(req, this.env, new URL(req.url));
+    const url = new URL(req.url);
+    if (!url.pathname.startsWith("/internal/ci/") || !isDispatchToken(req.headers.get("x-githost-secret"))) return new Response("forbidden\n", { status: 403 });
+    return internal(req, this.env, url);
   }
 }

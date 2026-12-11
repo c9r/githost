@@ -33,6 +33,7 @@ import type { Env } from "../env";
 import { json, repoStub, timingSafeEqual } from "../env";
 import type { CiCtx, Route } from "./api";
 import type { ApiHelpers } from "./artifacts";
+import { type DispatchScope, scopeArgs, scopeCovers } from "./dispatchtoken";
 import { fullName, repoDoName } from "./names";
 import { iso } from "./shape";
 import type { CiError, CiStore, Dispatch } from "./store";
@@ -323,17 +324,18 @@ async function smallJson(req: Request): Promise<Record<string, unknown> | null> 
 }
 
 /** `/internal/ci/caches/<o>/<n>/<jobId>/...` */
-export async function cacheInternal(req: Request, env: Env, url: URL): Promise<Response> {
+export async function cacheInternal(req: Request, env: Env, url: URL, scope: DispatchScope): Promise<Response> {
   const m = /^\/internal\/ci\/caches\/([^/]+)\/([^/]+)\/(\d+)(?:\/(.+))?$/.exec(url.pathname);
   if (!m) return bad(404, "not found");
   const owner = decodeURIComponent(m[1]);
   const name = decodeURIComponent(m[2]);
   const doName = repoDoName(owner, name);
-  if (!doName) return bad(404, "repository not found");
+  if (!doName || !scopeCovers(scope, doName)) return bad(404, "repository not found");
   const full = fullName(owner, name);
   const stub = repoStub(env, doName);
-  const ci = (op: string, args: Record<string, unknown>) => stub.ci(op, { repo: full, ...args });
   const jobId = Number(m[3]);
+  // A runner's request: the job must be its dispatch's (scopeArgs).
+  const ci = (op: string, args: Record<string, unknown>) => stub.ci(op, { repo: full, ...args, ...scopeArgs(scope, { job: jobId }) });
   const rest = m[4] ? m[4].split("/") : [];
   const method = req.method;
 

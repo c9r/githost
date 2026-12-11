@@ -1552,6 +1552,36 @@ function ciVersion(s: CiStore, ref: unknown): string {
   return typeof ref === "string" ? `${n}:${s.resolve(ref)?.sha ?? "-"}` : n;
 }
 
+/** How long a dispatch's token still works after its last run completed: the runner's last log and artifact uploads. */
+export const SCOPE_GRACE_MS = 15 * 60_000;
+
+/**
+ * Why a runner's request for dispatch `args.$dispatch` is refused, or null. The dispatch must be
+ * known here and live (a run not yet completed, or one completed within SCOPE_GRACE_MS), and the
+ * request must name something of its own: `$job`, `$run`, `$artifact`, or `$register` (a run of
+ * this dispatch; a re-run only of the run the dispatch was made for). Indexed lookups only.
+ */
+export function dispatchScope(sql: SqlStorage, args: Record<string, unknown>, now = Date.now()): string | null {
+  const d = String(args.$dispatch);
+  const row = sql.exec<{ run_id: number | null }>("SELECT run_id FROM ci_dispatches WHERE id = ?", d).toArray()[0];
+  if (!row) return "this token's dispatch isn't known here";
+  const runs = sql.exec<{ n: number; live: number | null; last: number | null }>(
+    "SELECT COUNT(*) AS n, SUM(status != 'completed') AS live, MAX(updated_at) AS last FROM ci_runs WHERE dispatch_id = ?", d,
+  ).one();
+  if (runs.n > 0 && !runs.live && (runs.last ?? 0) < now - SCOPE_GRACE_MS) return "this token's dispatch has ended";
+  const dispatchOf = (q: string, id: unknown) => (Number.isSafeInteger(Number(id)) ? sql.exec<{ d: string }>(q, Number(id)).toArray()[0]?.d : undefined);
+  if (args.$register === true) {
+    const rerun = args.runId === undefined || args.runId === null ? null : Number(args.runId);
+    return rerun === null || rerun === row.run_id ? null : "that run isn't this token's dispatch's";
+  }
+  if (args.$job !== undefined)
+    return dispatchOf("SELECT r.dispatch_id AS d FROM ci_checks c JOIN ci_runs r ON r.id = c.run_id WHERE c.id = ?", args.$job) === d ? null : "that job isn't this token's dispatch's";
+  if (args.$run !== undefined) return dispatchOf("SELECT dispatch_id AS d FROM ci_runs WHERE id = ?", args.$run) === d ? null : "that run isn't this token's dispatch's";
+  if (args.$artifact !== undefined)
+    return dispatchOf("SELECT r.dispatch_id AS d FROM ci_artifacts a JOIN ci_runs r ON r.id = a.run_id WHERE a.id = ?", args.$artifact) === d ? null : "that artifact isn't this token's dispatch's";
+  return "a runner's request names its job, run or artifact";
+}
+
 /**
  * Every CI op through the Repo DO. A write bumps the counter before and after it, so no read can
  * pair a new body with an old version. A read sent with `$cond` (the caller's login, the URL, its
@@ -1560,6 +1590,12 @@ function ciVersion(s: CiStore, ref: unknown): string {
  * crosses the call. One call either way.
  */
 export async function ciOp(storage: DurableObjectStorage, env: Env, op: string, args: Record<string, unknown>): Promise<unknown> {
+  // A runner's request (its dispatch token, ci/dispatchtoken.ts): only its own dispatch's things.
+  if (args.$dispatch !== undefined) {
+    ensureSchema(storage.sql);
+    const why = dispatchScope(storage.sql, args);
+    if (why) return err(403, why);
+  }
   const write = !READ_OPS.has(op);
   if (write) bumpCiVersion(storage.sql);
   const out = await ciOpRaw(storage, env, op, args);
