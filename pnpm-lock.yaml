@@ -60,27 +60,12 @@ importers:
       '@astrojs/react':
         specifier: ^7.1.9
         version: 7.1.9(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(vite@8.4.2(esbuild@0.28.2)(yaml@2.9.1))
-      '@fontsource-variable/figtree':
-        specifier: ^5.3.1
-        version: 5.3.1
       '@fontsource-variable/hanken-grotesk':
-        specifier: ^5.3.1
-        version: 5.3.1
-      '@fontsource-variable/instrument-sans':
         specifier: ^5.3.1
         version: 5.3.1
       '@fontsource-variable/jetbrains-mono':
         specifier: ^5.3.1
         version: 5.3.1
-      '@fontsource-variable/newsreader':
-        specifier: ^5.3.1
-        version: 5.3.1
-      '@fontsource-variable/onest':
-        specifier: ^5.3.2
-        version: 5.3.2
-      '@fontsource-variable/source-serif-4':
-        specifier: ^5.3.2
-        version: 5.3.2
       astro:
         specifier: ~7.4.14
         version: 7.4.14(esbuild@0.28.2)(yaml@2.9.1)
@@ -611,26 +596,11 @@ packages:
       '@noble/hashes':
         optional: true
 
-  '@fontsource-variable/figtree@5.3.1':
-    resolution: {integrity: sha512-TIXA8zIYPrUg5Vk3dNvKxRcQdUxx8rXs4UWPg6/YCb1C5WhxQjsVc9KUMRAtyjiD1+Q7MZi13/34AbGTJWkiLw==}
-
   '@fontsource-variable/hanken-grotesk@5.3.1':
     resolution: {integrity: sha512-ySeVPck2WO9F12RQchVM102SIfKWVR7mnP0cMBMO9XN2hKduqluDJkZ3mCVKRcWP9YaZj4ZZ9gKNitzGc9izFA==}
 
-  '@fontsource-variable/instrument-sans@5.3.1':
-    resolution: {integrity: sha512-wzGCv+XcXpLmEGHols6perKNHgP9yzf4Qvrr2Q7z10wb2SxAHmYJDsVzXSGhBrabKMalfFHBC0zOIL6MiGkK9A==}
-
   '@fontsource-variable/jetbrains-mono@5.3.1':
     resolution: {integrity: sha512-vMT6GZLekHGSS+WxmiIcIiA7rStudDPKVMNezDVonS/8cVB12vyF0bhGAHWWBJuTq4c8VYf36/N+eMLhlPsQBg==}
-
-  '@fontsource-variable/newsreader@5.3.1':
-    resolution: {integrity: sha512-4Q0C5ZKVhL2s6H89ZGsbqdSkA7mc4mcbjw1281TLggSU5ukNrCmF4Ut+4FQmirV/uXzqJ8bw68oe6xRs+tDf3A==}
-
-  '@fontsource-variable/onest@5.3.2':
-    resolution: {integrity: sha512-rxvxSvCVTwzIX8tg6GCrvhlumgTmLF1ehIVlUXrw+uiX4neFgS5g8eT3zalksoXjlUzY3igg9Rr72h3hKbwc4w==}
-
-  '@fontsource-variable/source-serif-4@5.3.2':
-    resolution: {integrity: sha512-Ln8jJcT7PsLnzDs2t3VdebJxi6VLGaRdHSpeuKq5rAj3i4hBLloJtC66t087eMi3SolETmmXKEh8XsmdmLopAg==}
 
   '@img/colour@1.1.0':
     resolution: {integrity: sha512-Td76q7j57o/tLVdgS746cYARfSyxk8iEfRxewL9h4OMzYhbW4TAcppl0mT4eyqXddh6L/jwoM75mo7ixa/pCeQ==}
@@ -2943,19 +2913,9 @@ snapshots:
     optionalDependencies:
       '@noble/hashes': 2.5.0
 
-  '@fontsource-variable/figtree@5.3.1': {}
-
   '@fontsource-variable/hanken-grotesk@5.3.1': {}
 
-  '@fontsource-variable/instrument-sans@5.3.1': {}
-
   '@fontsource-variable/jetbrains-mono@5.3.1': {}
-
-  '@fontsource-variable/newsreader@5.3.1': {}
-
-  '@fontsource-variable/onest@5.3.2': {}
-
-  '@fontsource-variable/source-serif-4@5.3.2': {}
 
   '@img/colour@1.1.0': {}
 
