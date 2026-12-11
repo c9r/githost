@@ -1371,7 +1371,6 @@ So a request's subrequests can't grow with the data. A list is one REST page, wh
 - creating repositories for an organization (use `POST /orgs/{org}/repos`), template repositories;
 - `assigneeIds` and `projectIds` on `createIssue`, review comments by diff position (use `threads`);
 - `isRequired` for a pull request other than the one the commit was reached from;
-- `CheckRun.checkSuite.workflowRun.workflow.name` is empty for now.
 GitHub's REST API covers `gh run …`.
 
 **Totals:** collab's list routes now also send `x-total-count` (githost's addition, the list's size), which GraphQL uses for `totalCount`.
@@ -1645,7 +1644,7 @@ statuses too.
 - `GET …/check-runs/:check_run_id`.
 - `GET …/check-runs/:check_run_id/annotations?per_page=&page=` → `[{"path", "blob_href", "start_line", "start_column", "end_line", "end_column", "annotation_level", "title", "message", "raw_details"}]`, in the order they were made, paged with a `Link` header (GitHub's shape: a plain array).
 - **Ours:** `GET …/commits/:ref/check-annotations?path=&per_page=&page=` → `{"total_count", "dropped", "annotations": [annotation + "check_run": {"id", "name", "conclusion", "html_url"}]}`. This is not a GitHub route: it reads a commit's annotations in one call, for review (the pull request's Files tab uses it). It covers the newest check run per name and only the current attempt's jobs, sorted by path, then line. `path` narrows it to one file. It is paged (at most 100 a page, as every list). `dropped` counts those the check runs didn't store.
-- `GET …/commits/:ref/check-runs?check_name=&status=&filter=latest|all` → `{"total_count", "check_runs": [check run]}`. `:ref` is a branch, tag or commit id. `latest` (default): the newest check run per name and suite, and only the current attempt's jobs.
+- `GET …/commits/:ref/check-runs?check_name=&status=&filter=latest|all` → `{"total_count", "check_runs": [check run]}`. `:ref` is a branch, tag or commit id. `latest` (default): the newest check run per name and suite, and only the current attempt's jobs. A job's check run also carries ours: `workflow_run_id`, `workflow_name` (its workflow's name) and `event` (its run's event).
 - `GET …/commits/:ref/check-suites` → `{"total_count", "check_suites": [{id, head_sha, head_branch, status, conclusion, app, latest_check_runs_count, …}]}`, plus ours: `workflow_run_id`.
 - `GET …/check-suites/:id`, `GET …/check-suites/:id/check-runs`.
 
