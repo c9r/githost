@@ -624,11 +624,13 @@ fn workflows(g: &gix::Repository, o: &Value) -> Res<Value> {
                 truncated = true;
                 break;
             }
-            let b = g.find_object(oid)?;
-            if b.data.len() > MAX_WORKFLOW_BYTES || total + b.data.len() > MAX_WORKFLOWS_BYTES {
+            // The size from the header first: a huge file is skipped without being loaded.
+            let size = g.find_header(oid)?.size() as usize;
+            if size > MAX_WORKFLOW_BYTES || total + size > MAX_WORKFLOWS_BYTES {
                 truncated = true;
                 continue;
             }
+            let b = g.find_object(oid)?;
             total += b.data.len();
             files.push(json!({"path": format!(".github/workflows/{n}"), "content": String::from_utf8_lossy(&b.data)}));
         }
