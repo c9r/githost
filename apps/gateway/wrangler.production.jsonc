@@ -82,6 +82,9 @@
   "services": [{ "binding": "WEB", "service": "githost-web" }],
   // Pack objects under packs/, temporary fetch packs under tmp/, CI logs under ci/ (lifecycle
   // rules: docs/DEPLOY.md; ci/live/ parts expire after 7 days).
+  // Anonymous /api/v3 and /api/graphql callers, per IP (src/auth/authorize.ts; docs/DEPLOY.md
+  // "Rate limits"). The binding's period is 10 or 60 s: 60 a minute, not GitHub's 60 an hour.
+  "ratelimits": [{ "name": "ANON_LIMITER", "namespace_id": "1001", "simple": { "limit": 60, "period": 60 } }],
   "r2_buckets": [{ "binding": "PACKS", "bucket_name": "githost-packs" }],
   "rules": [{ "type": "CompiledWasm", "globs": ["**/*.wasm"], "fallthrough": true }],
   "vars": {

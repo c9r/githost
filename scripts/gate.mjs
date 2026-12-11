@@ -34,7 +34,8 @@ const node = process.execPath;
 // Two hosts, not more: with four, every CPU-bound part slowed 3-7x and test:api took longer than
 // whole (projects/code/notebooks/gate-speed.md on the program repository). `--no-api-shards` runs
 // test:api whole instead.
-const API_FIRST = "accounts,search";
+// limits (tests/api/limits.mjs) serves its own host; it runs while search's queue wait leaves the CPU idle.
+const API_FIRST = "accounts,search,limits";
 const apiSuites = process.argv.includes("--no-api-shards")
   ? [{ name: "api", group: "api", cmd: [node, "tests/api/run.mjs", "--serve"], prebuilt: true }]
   : ["--shard", "--skip"].map((flag, i) => ({
