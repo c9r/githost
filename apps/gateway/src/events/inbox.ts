@@ -5,6 +5,7 @@ import type { NotifySpec, RepoRef } from "./emit";
 import { pruneByTime, retain, retainBy } from "../retention";
 import inbox0002 from "../../migrations/inbox/0002-threads-age.sql";
 import retention0001 from "../../migrations/retention/0001-due.sql";
+import { warnIfLarge } from "../storagewatch";
 
 /**
  * One per account (`idFromName(login.toLowerCase())`): its notification threads, GitHub's way
@@ -134,6 +135,7 @@ export class Inbox extends DurableObject<Env> {
   /** Threads past 5 months, a page at a time (src/retention.ts). */
   async alarm(): Promise<void> {
     await retain(this.ctx.storage, "threads", Date.now(), (t) => pruneThreads(this.sql, t));
+    await warnIfLarge(this.ctx.storage, `Inbox DO ${this.ctx.id.toString()}`);
   }
 
   /** Record a change now (monotonic: never earlier than the last). */
