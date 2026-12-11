@@ -51,7 +51,7 @@ import { ledgerName } from "./forks/store";
 import { FORK_LINKS_ON_DELETE, FORK_PULLS_FOLLOWED, type ForkLinks } from "./pulls/forks";
 import { type NewRelease, type Release, type ReleasePatch, type Which, ReleaseStore } from "./releases/store";
 import { type Base as ShapeBase, releaseJson } from "./releases/shape";
-import { actorOf, emit, type NewEvent, type NotifySpec, Outbox, repoIdentity, setRepoIdentity, storedEvent, touchState } from "./events/emit";
+import { actorOf, emit, type NewEvent, type NotifySpec, Outbox, recentEvents, REPO_EVENTS_MAX, repoIdentity, setRepoIdentity, storedEvent, touchState } from "./events/emit";
 import { PUSHED_AT_STEP_MS, type RepoEvent, type RepoFacts, type StateMessage } from "./events/emit";
 import * as hooks from "./hooks/store";
 import type { PreparedDelivery } from "./hooks/deliver";
@@ -226,6 +226,8 @@ export class Repo extends DurableObject<Env> {
       sql: this.sql,
       queue: this.env.EVENTS,
       storage: this.ctx.storage,
+      // GET /repos/:o/:r/events reads the newest of them, for up to 90 days (events/emit.ts).
+      keepNewest: REPO_EVENTS_MAX,
       state: () => this.indexState(),
     });
   }
@@ -540,6 +542,11 @@ export class Repo extends DurableObject<Env> {
     if (prev && prev.d === description && prev.b === branch && !moved) return null;
     const p = moved ? pushed : (prev?.p ?? null);
     return { facts: { description, default_branch: branch, pushed_at: p }, mark: JSON.stringify({ d: description, b: branch, p }) };
+  }
+
+  /** A page of recent events, newest first, payloads whole (GET /repos/:o/:r/events; events/emit.ts recentEvents). */
+  recentEvents(offset: number, limit: number): ReturnType<typeof recentEvents> {
+    return recentEvents(this.sql, offset, limit, Date.now());
   }
 
   /** One event, payload untruncated: consumers re-fetch payloads the queue message left out. */

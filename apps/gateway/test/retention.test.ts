@@ -1,11 +1,11 @@
 // Retention (src/retention.ts, docs/RETENTION.md): what githost keeps only for a while goes in
 // bounded alarm pages, judged by each row's own time.
-import { env, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
+import { SELF, env, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { accountStub, repoStub } from "../src/env";
 import type { Repo } from "../src/repo";
 import type { Account } from "../src/accounts/account";
-import { OUTBOX_KEEP_MS, PRUNE_PAGE, pruneOutbox, prunedThrough } from "../src/events/emit";
+import { OUTBOX_KEEP_MS, PRUNE_PAGE, REPO_EVENTS_MAX, REPO_EVENTS_MS, pruneOutbox, prunedThrough } from "../src/events/emit";
 import { CI_EVENTS_KEEP_MS, pruneCiEvents } from "../src/ci/events";
 
 const DAY = 86_400_000;
@@ -48,12 +48,46 @@ describe("outbox prune", () => {
     });
   });
 
+  it("a repository keeps its newest REPO_EVENTS_MAX sent events past 7 days, up to 90 (GET /repos/:o/:r/events)", async () => {
+    await runInDurableObject(repoStub(env, "ret/keep"), (_: Repo, state) => {
+      const sql = state.storage.sql;
+      const now = Date.now();
+      put(sql, 4, now - REPO_EVENTS_MS - DAY, 1); // past 90 days: gone, newest or not
+      put(sql, REPO_EVENTS_MAX + 5, now - OUTBOX_KEEP_MS - DAY, 1); // 8 days old: the newest 300 stay
+      const top = rows(sql).at(-1)!.seq;
+      expect(pruneOutbox(sql, now, REPO_EVENTS_MAX)).toBe(now - OUTBOX_KEEP_MS - DAY + REPO_EVENTS_MS);
+      const left = rows(sql);
+      expect(left.length).toBe(REPO_EVENTS_MAX);
+      expect(left.at(-1)!.seq).toBe(top);
+      expect(prunedThrough(sql)).toBe(top - REPO_EVENTS_MAX);
+    });
+  });
+
+  it("GET /repos/:o/:r/events reads the newest REPO_EVENTS_MAX, none past 90 days, newest first", async () => {
+    const made = await SELF.fetch("http://h/api/repos", { method: "POST", headers: { authorization: "Bearer test-admin", "content-type": "application/json" }, body: JSON.stringify({ name: "recent", writers: [] }) });
+    expect(made.status).toBeLessThan(300);
+    await runInDurableObject(repoStub(env, "acceptance/recent"), (r: Repo, state) => {
+      const sql = state.storage.sql;
+      const now = Date.now();
+      put(sql, 3, now - REPO_EVENTS_MS - DAY, 1);
+      put(sql, REPO_EVENTS_MAX + 20, now - DAY, 1);
+      const p1 = r.recentEvents(0, 100);
+      expect(p1.events.length).toBe(100);
+      expect(p1.events[0].seq).toBe(p1.top!.seq);
+      expect(p1.events[0].seq).toBeGreaterThan(p1.events[1].seq);
+      expect(r.recentEvents(REPO_EVENTS_MAX - 10, 100).events.length).toBe(10);
+      expect(r.recentEvents(REPO_EVENTS_MAX, 100).events.length).toBe(0);
+      sql.exec("DELETE FROM repo_events WHERE at >= ?", now - REPO_EVENTS_MS);
+      expect(r.recentEvents(0, 100)).toEqual({ top: null, events: [] });
+    });
+  });
+
   it("runs from the Repo DO's alarm and keeps the alarm set for the next page", async () => {
     const stub = repoStub(env, "ret/alarm");
     const now = Date.now();
     await runInDurableObject(stub, async (_: Repo, state) => {
       const sql = state.storage.sql;
-      put(sql, 10, now - OUTBOX_KEEP_MS - DAY, 1);
+      put(sql, 10, now - REPO_EVENTS_MS - DAY, 1);
       put(sql, 1, now - DAY, 1);
       put(sql, 1, now, 1);
       await state.storage.setAlarm(now);
@@ -62,7 +96,7 @@ describe("outbox prune", () => {
     await runInDurableObject(stub, async (_: Repo, state) => {
       expect(rows(state.storage.sql).length).toBe(2);
       const due = state.storage.sql.exec<{ due: number }>("SELECT due FROM _retention WHERE pass = 'outbox'").one().due;
-      expect(due).toBe(now - DAY + OUTBOX_KEEP_MS);
+      expect(due).toBe(now - DAY + REPO_EVENTS_MS);
       const alarm = await state.storage.getAlarm();
       expect(alarm).not.toBeNull();
       expect(alarm!).toBeLessThanOrEqual(due);

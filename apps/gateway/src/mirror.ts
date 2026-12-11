@@ -22,6 +22,7 @@
 // per prune page; a write drains at most MIRROR_PAGES_PER_FLUSH pages, the alarm
 // MIRROR_PAGES_PER_ALARM pages of either, then re-arms.
 
+import { SIZE_WARN_BYTES } from "./storagewatch";
 import type { Migration } from "./migrate";
 import outbox0001 from "../migrations/mirror/0001-outbox.sql";
 import prune0003 from "../migrations/mirror/0003-prune.sql";
@@ -86,6 +87,9 @@ function seed(sql: SqlStorage, tables: readonly MirrorTable[], only?: RemirrorFi
 
 export class Mirror {
   private chain: Promise<unknown> = Promise.resolve();
+  /** DB_*'s size after the last drain (D1's `meta.size_after`), for d1SizeCheck(). */
+  private d1Bytes: number | null = null;
+  private d1Warned = 0;
 
   constructor(
     private readonly ctx: DurableObjectState,
@@ -197,6 +201,19 @@ export class Mirror {
     return { queued };
   }
 
+  /**
+   * Log, at most once a day per wake, when this DO's D1 copy (its size after the last drain) passes
+   * `limit`: D1 caps a database at 10 GB, so its split is due (program reads.md, storage audit).
+   * The DO's own SQLite is warnIfLarge's (src/storagewatch.ts). No subrequest.
+   */
+  d1SizeCheck(label: string, now = Date.now(), limit = SIZE_WARN_BYTES): string | null {
+    if (this.d1Bytes === null || this.d1Bytes <= limit || now - this.d1Warned < 86_400_000) return null;
+    this.d1Warned = now;
+    const msg = `storage: ${label}'s D1 copy holds ${this.d1Bytes} bytes (past ${limit}): plan its split`;
+    console.warn(msg);
+    return msg;
+  }
+
   status(): MirrorStatus {
     const p = this.ctx.storage.sql.exec<{ pruning: number; done_at: number | null }>("SELECT pruning, done_at FROM mirror_prune WHERE id = 1").toArray()[0];
     return { pending: this.pending(), pruning: !!p?.pruning, done_at: p?.done_at ?? null };
@@ -281,7 +298,7 @@ export class Mirror {
         stmts.push(db.prepare(`DELETE FROM ${t.name} WHERE ${tuple(t.key)} IN (SELECT ${pick(t.key.length)} FROM json_each(?))`).bind(`[${gone.join(",")}]`));
       if (bytes > MIRROR_BYTES) break;
     }
-    if (stmts.length) await db.batch(stmts);
+    if (stmts.length) this.d1Bytes = (await db.batch(stmts)).at(-1)?.meta.size_after ?? this.d1Bytes;
     // Only the outbox rows read here: a key changed again meanwhile has a newer row, and stays.
     sql.exec("DELETE FROM mirror_outbox WHERE n IN (SELECT value FROM json_each(?))", JSON.stringify(sent));
     return { empty: sent.length === page.length && page.length < MIRROR_KEYS, bookmark: db.getBookmark() };
