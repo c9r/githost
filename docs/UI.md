@@ -475,7 +475,10 @@ and the files with highlighting); the rest is the shell's and the page's fixed c
 ## Checking your page
 
 `node scripts/ui-shots.mjs --shoot --only <ids>` shoots light and dark at 1440 and 390 through
-the platform browser; add your page to its list. `pnpm test:web` runs axe on every listed page in jsdom, and, when `$PROGRAM_BROWSER` is set, again
+the platform browser; add your page to its list. `--shoot --rows` crops dense text rows (Lately, a
+review timeline, a table) at 2x (`--scales 1,2` adds 1x), to check names, refs and labels sitting on
+the text's baseline up close; the UI gate's baseline rule checks the same thing in the DOM on every run
+(an inline component's text more than 0.5px off its line's baseline fails). `pnpm test:web` runs axe on every listed page in jsdom, and, when `$PROGRAM_BROWSER` is set, again
 in the real Chrome (light at 390, dark at 1440): that run also fails any page wider than its
 viewport and catches what jsdom can't compute (contrast, link-in-text-block,
 scrollable-region-focusable). Run it with `$PROGRAM_BROWSER` set before landing UI changes.
