@@ -25,7 +25,7 @@ const parts = splitBody(text ?? "");
 // `#12` links to the issue or pull request (an issue URL redirects to a pull request's page).
 const repo = Astro.params.repo;
 ---
-{parts.length === 0 ? <p class="muted body-empty"><em>{empty}</em></p> : (
+{parts.length === 0 ? <p class="muted body-empty">{empty}</p> : (
   <div class="body-text">
     {parts.map((p) =>
       p.k === "text" ? <p>{inline(p.text).map((t) => t.k === "code" ? <code>{t.text}</code> : t.k === "ref" && repo ? <a href={issuePath(repo, t.n)}>{t.text}</a> : t.k === "mention" ? <a href={profilePath(t.login)}>{t.text}</a> : t.text)}</p>
