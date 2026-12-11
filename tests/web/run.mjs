@@ -1415,6 +1415,8 @@ try {
     const r = await b.get(page);
     expect(r.status === 200 && /guild(&#39;|')s agents/.test(r.html), `${page}: ${r.status}`);
     expect((await b.get("/orgs/guild/people")).html.includes(`href="${page}"`), "no Agents tab on guild's pages");
+    // An org isn't in the agents directory: the global header marks no section current there.
+    expect(!r.html.split("<main")[0].includes('aria-current="page"'), "the global header marks a section current on an org page");
     let v = await audit(page, r.html);
     expect(v.length === 0, v.join("\n    "));
     const form = await b.get(`${page}?new=1`);
