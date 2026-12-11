@@ -29,6 +29,7 @@ import { routes as hookRoutes } from "../hooks/api";
 import { routes as notificationRoutes } from "../events/notifications";
 import { routes as accountRoutes } from "./v3-accounts";
 import { v3Routes as protectionRoutes } from "../pulls/protection";
+import { branchRoutes } from "../code/branches";
 import { routes as orgRoutes } from "./v3-orgs";
 import { routes as repoRoutes } from "./v3-repos";
 
@@ -74,8 +75,9 @@ export interface V3Ctx {
 export interface Route {
   method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   /**
-   * `/repos/:owner/:repo/...`: `:name` segments become params; a last segment `*name` captures the
-   * rest of the path (may be empty). Matched in order.
+   * `/repos/:owner/:repo/...`: `:name` segments become params; a `*name` segment captures a run of
+   * segments: the rest of the path when last (may be empty), else up to the literal segments after
+   * it (at least one). Matched in order.
    */
   pattern: string;
   action: Requirement;
@@ -182,8 +184,10 @@ export const ROUTES: Route[] = [
   ...codeRoutes(forksRoutes),
   // Issues, labels, milestones, assignees and pull requests (issues/v3.ts).
   ...collabRoutes,
-  // Branch protection rules (pulls/protection.ts).
+  // Branch protection rules (pulls/protection.ts): `branches/*rest/protection`, before the branches.
   ...protectionRoutes,
+  // Branches and ref deletion (code/branches.ts).
+  ...branchRoutes,
   // Code reads: contents, git trees and blobs, commits, compare, archives, blame (code/v3.ts).
   ...codeRoutes(codeReadRoutes),
 ];
@@ -192,29 +196,36 @@ export const ROUTES: Route[] = [
 export function matchRoute(routes: Route[], method: string, path: string): { route: Route; params: Record<string, string> } | { allowed: string[] } | null {
   const segs = path.split("/");
   const allowed: string[] = [];
+  const decode = (s: string): string | null => {
+    try {
+      return decodeURIComponent(s);
+    } catch {
+      return null;
+    }
+  };
   for (const route of routes) {
     const ps = route.pattern.split("/");
-    // A last segment `*name` captures the rest of the path, slashes and all (may be empty).
-    const rest = ps[ps.length - 1].startsWith("*");
-    if (rest ? segs.length < ps.length - 1 : ps.length !== segs.length) continue;
+    // A segment `*name` captures a run of segments, slashes and all: as the last segment, the rest
+    // of the path (may be empty); before literal segments (`branches/*branch/protection`), what
+    // lies between them (at least one segment).
+    const w = ps.findIndex((p) => p.startsWith("*"));
+    const tail = w < 0 ? 0 : ps.length - 1 - w;
+    if (w < 0 ? ps.length !== segs.length : segs.length < ps.length - (tail ? 0 : 1)) continue;
     const params: Record<string, string> = {};
     let ok = true;
+    // Pattern segment i lines up with path segment at(i): before the wildcard from the start,
+    // after it from the end.
+    const at = (i: number) => (w >= 0 && i > w ? segs.length - (ps.length - i) : i);
     for (let i = 0; i < ps.length && ok; i++) {
-      if (rest && i === ps.length - 1) {
-        try {
-          params[ps[i].slice(1)] = decodeURIComponent(segs.slice(i).join("/"));
-        } catch {
-          ok = false;
-        }
+      if (i === w) {
+        const v = decode(segs.slice(w, segs.length - tail).join("/"));
+        if (v === null || (tail && !v)) ok = false;
+        else params[ps[i].slice(1)] = v;
       } else if (ps[i].startsWith(":")) {
-        if (!segs[i]) ok = false;
-        else
-          try {
-            params[ps[i].slice(1)] = decodeURIComponent(segs[i]);
-          } catch {
-            ok = false;
-          }
-      } else ok = ps[i] === segs[i];
+        const v = segs[at(i)] ? decode(segs[at(i)]) : null;
+        if (v === null) ok = false;
+        else params[ps[i].slice(1)] = v;
+      } else ok = ps[i] === segs[at(i)];
     }
     if (!ok) continue;
     if (route.method === method || (method === "HEAD" && route.method === "GET")) return { route, params };
