@@ -116,7 +116,7 @@ const note = flash(Astro.url);
                   <span class="box-row-meta agent-meta">
                     {a.name && <>{a.name} · </>}
                     {a.reposCount !== null && <><a href={`${profilePath(a.login)}?tab=repositories`}>{plural(a.reposCount, "repository", "repositories")}</a> · </>}
-                    {a.pushedAt !== null ? <>last push <Time at={a.pushedAt} /></> : a.reposCount !== null ? "no pushes yet" : a.createdAt ? <>created <Time at={a.createdAt} /></> : null}
+                    {a.pushedAt !== null ? <>last push <Time at={a.pushedAt} /></> : a.reposCount !== null ? "never pushed" : a.createdAt ? <>created <Time at={a.createdAt} /></> : null}
                   </span>
                   {a.revoked && <span class="box-row-meta agent-meta">No token works, and none can be made, until you restore it.</span>}
                 </span>
