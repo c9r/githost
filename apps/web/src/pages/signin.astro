@@ -45,11 +45,16 @@ try {
   // An older gateway, or none: the token form still works.
 }
 const providers = info.providers;
+const instance = info.name || "githost";
+// From the front page's "Create an account" (only offered when joining is possible): the same
+// sign-in, said as what it does for someone new.
+const joining = Astro.url.searchParams.get("join") === "1" && providers.length > 0 && info.join !== "invite";
 if (!providers.length) tokenOpen = true;
 ---
-<Layout title="Sign in">
+<Layout title={joining ? "Create your account" : "Sign in"}>
   <div class="signin">
-    <h1>Sign in to githost</h1>
+    <h1>{joining ? "Create your account" : `Sign in to ${instance}`}</h1>
+    {joining && <p class="muted">Continue with {providers.length === 1 ? providers[0].name : "a provider"}: your account on {instance} is made the first time you sign in.</p>}
     {error && <div class="notice bad" role="alert" id="signin-error" tabindex="-1" data-focus-on-load><strong>Couldn't sign in.</strong> {error}</div>}
     {providers.length > 0 && (
       <ul class="providers panel panel-pad" aria-label="Sign in with">
