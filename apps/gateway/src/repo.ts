@@ -10,6 +10,7 @@ import type { IndexedReview, RepoSummaryRow } from "./events/index-do";
 import { advertisePage, lsRefsPage, ZERO_ID } from "./wire";
 import { deletePacks, repackMax, repackPlan } from "./packstore";
 import { engineFetch } from "./budget";
+import { pruneCiEvents } from "./ci/events";
 import { CiStore, ciAlarm, ciOp, forgetSchema, jobLive, markSchemaReady } from "./ci/store";
 import { applyAspectMigrations } from "./migrate";
 import { REPO_MIGRATIONS } from "./repo/schema";
@@ -56,6 +57,7 @@ import type { PreparedDelivery } from "./hooks/deliver";
 /** Who changes access when no caller is named (the acceptance administrator, migrations). */
 const SYSTEM: Actor = { repo: "", name: "admin", kind: "admin" };
 import { searchDocs } from "./issues/search";
+import { retain } from "./retention";
 import { normalizePattern } from "./patterns";
 
 /** Refs per page of a streamed advertisement (~80 bytes each on the wire). */
@@ -572,6 +574,13 @@ export class Repo extends DurableObject<Env> {
     await this.collectPacks();
     await this.sweep();
     exp.expireExportState(this.sql, Date.now());
+    await this.retention(Date.now());
+  }
+
+  /** What this repository keeps only for a while (src/retention.ts, docs/RETENTION.md): one bounded page of each, when due. */
+  private async retention(now: number): Promise<void> {
+    await this.outbox.prune(now);
+    await retain(this.ctx.storage, "ci_events", now, (t) => pruneCiEvents(this.sql, t));
   }
 
   // ---- export and restore (repo/export.ts, docs/BACKUP.md) ----
@@ -619,6 +628,8 @@ export class Repo extends DurableObject<Env> {
     if ("ok" in out) {
       touchState(this.sql);
       await this.flush();
+      // The restored rows keep their own times: what's already past a window goes now.
+      await this.retention(Date.now());
     }
     return out;
   }

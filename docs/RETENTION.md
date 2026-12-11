@@ -1,0 +1,24 @@
+# How long githost keeps things
+
+Each Durable Object's storage, and each D1 database, holds at most 10 GB. Anything that grows forever eventually fills its object. So githost follows one rule:
+
+- **The record of who did what, and the work itself, are kept forever.** That covers the ref log and its attribution, issues, pull requests, reviews, comments, releases, and run records.
+- **What only notifies or helps debug expires.** When it's gone, the answer says so. Nothing goes silently missing.
+
+## Windows
+
+| What | Kept | After that |
+|---|---|---|
+| Events waiting to go to the queues (the outbox of each repository and organization) | 7 days after they're sent. That's longer than the queues retry. Unsent events are kept until they're sent. | Deleted. The repository's event feed, webhooks and notifications have their own copies. |
+| CI events (`GET …/actions/events`) | 90 days, the same as the event feed. | Deleted. A cursor older than that gets `410`: read the current state (`GET …/actions/runs`), then start again without `after`. |
+
+## How it works
+
+- **Each window counts from a time stored in the row,** such as an event's `at`. It never counts from when an object was uploaded to R2 or from a bucket lifecycle rule. A restore uploads every object again (docs/BACKUP.md), so an upload time would restart every window.
+  - For the same reason, a restored repository keeps its rows' original times. Anything already past its window goes on the first pass after the restore.
+- **A Durable Object's alarm does the deleting, one bounded page at a time.**
+  - A page is at most 2,000 rows of the object's own SQL.
+  - It walks the oldest rows first and stops at the first row still inside its window.
+  - If a page fills, the alarm comes back at once. Otherwise it comes back when the oldest kept row falls due.
+  - The next due time for each window is in the object's `_retention` table. That table is scheduling state and isn't exported.
+- **An export carries what's still inside its window,** wherever it's stored.
