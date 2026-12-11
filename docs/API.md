@@ -1270,7 +1270,7 @@ Errors: 403 (not yours to make, the author rule, a missing role), 409 (already d
 
 ## Rate limits
 
-`/api/v3` and `/api/graphql` are rate limited as GitHub's are, with GitHub's headers and refusals, so GitHub's clients (Octokit's `@octokit/plugin-throttling`, gh) back off on their own. Git (`info/refs`, `git-upload-pack`, `git-receive-pack`), the acceptance endpoints and the UI's `/api/*` routes are never limited. Neither is browsing: the web UI's server side calls the API through the gateway's `UiApi` entrypoint, which only its service binding can reach, and those calls aren't counted. The browser's own calls (islands, with the session cookie) are.
+`/api/v3` and `/api/graphql` are rate limited as GitHub's are, with GitHub's headers and refusals, so GitHub's clients (Octokit's `@octokit/plugin-throttling`, gh) back off on their own. Git (`info/refs`, `git-upload-pack`, `git-receive-pack`), the acceptance endpoints and the UI's `/api/*` routes are never limited. Neither is browsing, which has its own page-view limit (below). The browser's own calls (islands, with the session cookie) count as API calls.
 
 **Limits.**
 
@@ -1278,7 +1278,7 @@ Errors: 403 (not yours to make, the author rule, a missing role), 409 (already d
 |---|---|---|
 | `core` (every `/api/v3` request) | a person or agent, all its tokens and sessions together | 5,000 an hour |
 | `graphql` (points) | the same | 5,000 points an hour |
-| `core` | a job's `GITHUB_TOKEN` | 1,000 an hour, per job |
+| `core` | a job's `GITHUB_TOKEN` (calls from workflow steps; docs/CI.md) | 1,000 an hour, per job |
 | `core` | anonymous, per IP | 60 a minute (see below) |
 | secondary | a person or agent: content-creating writes (`POST`, `PATCH`, `PUT`, `DELETE` under `/api/v3`; GraphQL mutations) | 80 a minute and 500 an hour |
 | none | the administrator token (`$ACCEPTANCE_TOKEN`) | exempt |
@@ -1320,6 +1320,8 @@ The administrator token sees the defaults, never decreasing. Anonymous callers g
 - `PATCH /api/v3/admin/users/:login/rate_limit` with `{"rate_limit": {"core", "graphql", "writes_per_minute", "writes_per_hour"} | null}` sets any person's or agent's caps.
 - Above the defaults, and on the secondary limit, it is the only way. Anyone else gets 403.
 
+**Pages of the web UI.** Browsing doesn't count against the API's limits: the web UI's server side calls the API through the gateway's `UiApi` entrypoint, which only its service binding reaches. To keep pages from becoming a way around them, each page a signed-in account opens (a GET or HEAD) counts once against a separate limit, 2,000 pages an hour, far past what a person browsing needs. The page's first gateway call (`GET /api/me`) is marked as the page view, and the `verify()` it makes anyway counts it, so there's no extra call. Past the limit, the page is githost's "Too many requests" page: status 429, `Retry-After`, and when to come back. Form posts aren't counted or refused, so nothing typed is lost, and neither are signed-out pages. Tests set it with `RATE_LIMITS`' `web`.
+
 **Anonymous callers** are limited per IP by the Workers rate-limiting binding (`ANON_LIMITER`), which counts per Cloudflare location and allows a 10- or 60-second period only. So the limit is 60 a minute, not GitHub's 60 an hour (docs/DEPLOY.md, "Rate limits"). A request with no `CF-Connecting-IP` header came from inside, not from a client: the web UI's server side, through its service binding. It is not limited, because Cloudflare sets that header on every request from outside.
 
 **Cost in subrequests.** The counting is part of a call each request makes anyway:
@@ -1329,7 +1331,7 @@ The administrator token sees the defaults, never decreasing. Anonymous callers g
 
 A conditional request that answers 200 makes one more call, the late charge. The audits hold each route's "conditional 200" to its ceiling + 1 (tests/api/budget.mjs, tests/api/ci.mjs). An unknown `/api/v3` path now authenticates (1 call), so its 404 is charged and carries the headers.
 
-**Tests only.** `GITHOST_RATE_LIMITS` makes `scripts/serve.mjs` pass `RATE_LIMITS`, JSON overrides of the defaults, for example `{"core": 6, "graphql": 4, "minute": 3, "hour": 100, "windowS": 5, "job": 1000}`. Only tests/api/limits.mjs sets it, on a serve of its own. Production configuration never sets it. Suites that write in bulk as one account lift that account's caps through the administrator's form (tests/api/unthrottle.mjs), so every other account runs on the defaults.
+**Tests only.** `GITHOST_RATE_LIMITS` makes `scripts/serve.mjs` pass `RATE_LIMITS`, JSON overrides of the defaults, for example `{"core": 6, "graphql": 4, "minute": 3, "hour": 100, "windowS": 5, "job": 1000, "web": 20}`. Only tests/api/limits.mjs sets it, on a serve of its own. Production configuration never sets it. Suites that write in bulk as one account lift that account's caps through the administrator's form (tests/api/unthrottle.mjs), so every other account runs on the defaults.
 
 ## gh (the GitHub CLI)
 

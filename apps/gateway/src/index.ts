@@ -16,7 +16,7 @@ import { consume } from "./search/consumer";
 import { type SearchEnv, type SearchMessage, withCtx } from "./search/seam";
 
 import { WorkerEntrypoint } from "cloudflare:workers";
-import { asUi } from "./auth/meter";
+import { asUi, metered, PAGE_VIEW, PAGE_VIEW_HEADER } from "./auth/meter";
 export { Registry } from "./registry";
 export { Repo } from "./repo";
 export { Account } from "./accounts/account";
@@ -280,6 +280,22 @@ export default handler;
  */
 export class UiApi extends WorkerEntrypoint<Env> {
   fetch(req: Request): Promise<Response> {
-    return asUi(() => handler.fetch(req as Parameters<typeof handler.fetch>[0], this.env, this.ctx));
+    const run = () => handler.fetch(req as Parameters<typeof handler.fetch>[0], this.env, this.ctx);
+    // A page view (the web UI marks the first call of each page it renders): charged once to the
+    // signed-in account's "web" bucket by the verify() that call makes anyway; past it, the page
+    // gets 429 with Retry-After (apps/web's middleware renders it). Anonymous pages aren't counted.
+    if (req.headers.get(PAGE_VIEW_HEADER) !== "1") return asUi(run);
+    return asUi(() =>
+      metered(PAGE_VIEW, async (m) => {
+        const res = await run();
+        const r = m.rate;
+        if (!r?.refused) return res;
+        await res.body?.cancel();
+        return new Response(JSON.stringify({ message: "You have viewed too many pages in a short time. Please wait before you try again.", retry_after: r.retryAfter }), {
+          status: 429,
+          headers: { "content-type": "application/json; charset=utf-8", "retry-after": String(r.retryAfter) },
+        });
+      }),
+    );
   }
 }

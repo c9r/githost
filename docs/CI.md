@@ -265,6 +265,10 @@ Each job gets a token of its own, as on GitHub: `${{ secrets.GITHUB_TOKEN }}` an
   attempt starts, and after 24 hours in any case. It is masked in every log byte.
 - Use it as `Authorization: Bearer <token>`, or with git over HTTP as Basic with any user name
   (`x-access-token`).
+- Its `/api/v3` and `/api/graphql` calls from workflow steps are rate limited **per job, 1,000 an
+  hour** (GitHub's GITHUB_TOKEN figure), with GitHub's `X-RateLimit-*` headers and a 403 past it
+  ([docs/API.md, "Rate limits"](API.md#rate-limits)). Git with it is never limited, and neither are
+  the runner's own calls (`/internal/ci/*`).
 - Its ref updates are logged under `github-actions`, and like GitHub, what it pushes or
   opens **starts no workflow runs** (so a job can't trigger itself in a loop).
 
