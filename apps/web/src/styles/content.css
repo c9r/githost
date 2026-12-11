@@ -131,6 +131,7 @@ table.code {
   border-collapse: collapse;
   width: 100%;
   font-family: var(--font-mono);
+  font-variant-ligatures: none;
   font-size: var(--text-xs);
   line-height: 1.6;
 }
