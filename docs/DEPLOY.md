@@ -20,7 +20,7 @@ Instance type: `standard-2` (1 vCPU, 6 GiB memory, 12 GB disk), for delta resolu
 
 Secrets, set with `wrangler secret put … -c wrangler.production.jsonc`:
 
-- `INTERNAL_SECRET`: gateway ↔ engine. A random 32 bytes.
+- `INTERNAL_SECRET`: gateway ↔ engine. A random 32 bytes. The CI runner never gets it: its containers get `GITHOST_RUNNER_SECRET`, derived from it, and each dispatch's own token (`docs/CI.md`, *Isolation*). Rotating it rotates both.
 - `ACCEPTANCE_TOKEN`: the administrator token for `/acceptance/*`. Optional: without it those endpoints refuse everything.
 - `JOB_TOKEN_KEYS`: keys that sign CI jobs' `GITHUB_TOKEN`s, as JSON `[{"kid": "k1", "key": "<base64 of 32 random bytes>"}]`. The first key signs and every key verifies, so to rotate: put the new key first, deploy, wait a day (tokens live at most 24 h), then drop the old one. Without it, jobs get no token.
 
