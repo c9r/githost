@@ -7,7 +7,7 @@
 // seeding only: enables PUT /api/dev/clock, apps/gateway/src/devclock.ts; off otherwise),
 // GITHOST_PREBUILT=<dir> (build nothing; see below).
 import { spawn } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { createHmac, randomBytes } from "node:crypto";
 import { createServer } from "node:net";
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -34,7 +34,12 @@ const removeState = () => {
   }
 };
 mkdirSync(state, { recursive: true });
-const secret = randomBytes(32).toString("hex");
+// The gateway's INTERNAL_SECRET: fresh each start, or the caller's (tests that play the runner's
+// side call /internal/ci with it).
+const secret = process.env.INTERNAL_SECRET?.length >= 32 ? process.env.INTERNAL_SECRET : randomBytes(32).toString("hex");
+// The runner's own door: derived as the gateway derives it (apps/gateway/src/ci/dispatchtoken.ts).
+// The runner never gets INTERNAL_SECRET; its calls carry each dispatch's token.
+const runnerSecret = createHmac("sha256", secret).update("githost/ci/runner-inbound/v1").digest("base64url");
 // Signs CI jobs' GITHUB_TOKENs (apps/gateway/src/auth/jobtoken.ts): fresh each start, like the secret.
 const jobTokenKeys = JSON.stringify([{ kid: randomBytes(4).toString("hex"), key: randomBytes(32).toString("base64") }]);
 const log = (s) => process.stderr.write(`[serve] ${s}\n`);
@@ -159,12 +164,12 @@ const runnerUrl = ownRunner ? `http://${runnerAddr}` : process.env.RUNNER_URL;
  * Start a native service on `addr`; resolves once it says it is listening. A critical one
  * exiting stops serve; any other is only logged.
  */
-function startNative(name, bin, addr, data, { critical }) {
+function startNative(name, bin, addr, data, { critical, env }) {
   const c = spawn(
     bin,
     // The gateway's /internal door, directly: the engine's bodies come in whole already.
     ["--listen", addr, "--data", join(state, data), "--gateway", `http://127.0.0.1:${gatewayPort}`],
-    { env: { ...process.env, GITHOST_INTERNAL_SECRET: secret }, stdio: ["ignore", "pipe", "pipe"], detached: true },
+    { env: { ...process.env, INTERNAL_SECRET: undefined, GITHOST_INTERNAL_SECRET: undefined, ...env }, stdio: ["ignore", "pipe", "pipe"], detached: true },
   );
   children.push(c);
   forward(c.stderr, `[${name}]`);
@@ -226,7 +231,7 @@ const nativeBinary = (name) =>
 try {
   await all([
     nativeBinary("githost-engine").then(async (bin) => {
-      await startNative("engine", bin, engineAddr, "engine", { critical: true });
+      await startNative("engine", bin, engineAddr, "engine", { critical: true, env: { GITHOST_INTERNAL_SECRET: secret } });
       log(`engine on ${engineAddr} (${since()})`);
     }),
     workers.then(() => {
@@ -326,7 +331,9 @@ console.log(`githost ready on http://127.0.0.1:${port}`);
 // The runner, after "ready": its build may still be running (cargo builds it beside the engine).
 if (ownRunner)
   nativeBinary("githost-runner")
-    .then((bin) => startNative("runner", bin, runnerAddr, "runner", { critical: false }))
+    // GITHOST_RUNNER_ALLOW_UNISOLATED passes through from serve's own environment: never set here.
+    // Without it, a runner with no working sandbox runs no jobs and each run says why.
+    .then((bin) => startNative("runner", bin, runnerAddr, "runner", { critical: false, env: { GITHOST_RUNNER_SECRET: runnerSecret } }))
     .then(
       () => log(`runner up on ${runnerUrl} (${since()})`),
       (e) => log(`runner not started: ${e.message}; serving on without it`),
