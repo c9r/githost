@@ -766,7 +766,9 @@ review_requested, review_request_removed, and the issue actions), `issue_comment
 edited, deleted), `label`, `milestone`, `reaction`. Each carries `number`, `title`, `pull`,
 action-specific fields, and `notify: {"subject": {"type": "Issue"|"PullRequest", "number",
 "title"}, "participants": [{"login", "reason"}]}` (reason: `author`, `assign`, `mention` for
-`@login` in a body, `comment`, `review_requested`, `state_change`; the actor is left out).
+`@login` in a body, `team_mention` for `@org/team` (the participant's `login` is `org/team`;
+the notify consumer expands it), `comment`, `review_requested`, `state_change`; the actor is
+left out).
 Pull request actions that the reviews API also has still emit their `review.*` event.
 
 ### Issues
@@ -1321,11 +1323,13 @@ Needs `hooks:admin` (today: an administrator, or a writer without ref scoping).
 
 The hook shape is GitHub's: `type`, `id`, `name`, `active`, `events`, `config` (`secret` shown as `********`), `created_at`, `updated_at`, `url`, `ping_url`, `deliveries_url`, and `last_response`. A delivery is `POST config.url` with GitHub's headers: `X-GitHub-Event`, `X-GitHub-Delivery` (the same for every attempt and redelivery of one event to one hook), `X-GitHub-Hook-ID`, `X-GitHub-Hook-Installation-Target-Type/-ID`, `User-Agent: GitHub-Hookshot/githost`, and, when there is a secret, `X-Hub-Signature-256: sha256=<HMAC-SHA256(secret, body)>` (and the legacy SHA-1 `X-Hub-Signature`). The body is GitHub's payload for the event plus `repository` and `sender`.
 
+`issue_comment` and `pull_request_review_comment` (created, edited, deleted) carry GitHub's payload: `action`, `changes` when edited, `comment` as the REST API shapes it (`GET …/issues/comments/:id`, `GET …/pulls/comments/:id`), and `issue` (an issue comment; on a pull request's conversation it has `pull_request` links) or `pull_request` (a review comment) as `GET …/issues/:n` and `GET …/pulls/:n` shape them. The comment's `body` is the event's own: what was written, or edited to; a deleted comment is sent as it was. The issue or pull request is as it stands when the delivery is prepared, which is usually within a second of the event.
+
 Events delivered: `push` (`ref`, `before`, `after`, `created`, `deleted`, `head_commit`, `pusher`, plus our `reason`), `create` and `delete` for branches and tags, `repository`, `member`, `ping`, and our `review.*` until pull requests replace them. A `5xx`, a timeout (10 s) or a failed connection is retried after 1 min, 5 min, 30 min, 2 h and 6 h, then given up. A `4xx` isn't retried. Every attempt is in the delivery log. The last 500 deliveries per hook are kept.
 
 ### Notifications: `/api/v3/notifications`
 
-The caller's own inbox, in GitHub's thread shape: `id`, `repository`, `subject` (`title`, `url`, `type`), `reason`, `unread`, `updated_at`, `last_read_at`, `url`. Review activity (comments, verdicts, new revisions, merges) notifies the review's author and the people who commented on it or gave a verdict, except whoever acted and anyone who can't read the repository.
+The caller's own inbox, in GitHub's thread shape: `id`, `repository`, `subject` (`title`, `url`, `type`), `reason`, `unread`, `updated_at`, `last_read_at`, `url`. Review activity (comments, verdicts, new revisions, merges) notifies the review's author and the people who commented on it or gave a verdict, except whoever acted and anyone who can't read the repository. An `@org/team` mention in a comment notifies the team's members (reason `team_mention`, at most 50 per team and 10 teams per comment) when the commenter is a member of that organization, as GitHub only lets members mention its teams. Someone who is also the author, assigned, or mentioned by name keeps that reason.
 
 - `GET /api/v3/notifications?all=&participating=&since=&before=&per_page=&page=`: unread threads, newest first (`all=true` includes read ones).
 - `PUT /api/v3/notifications` `{"last_read_at"?}` → `202`: marks everything up to then read.

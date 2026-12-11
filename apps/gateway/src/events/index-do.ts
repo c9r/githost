@@ -182,6 +182,13 @@ const rankArgs = (name: string) => [name, ...Array(4).fill(name.toLowerCase())];
 
 const kindOf = (ev: RepoEvent) => ev.actor.kind ?? (ev.actor.type === "Bot" ? "agent" : "human");
 
+/** Teams one event may mention, and members one team mention reaches (the notify consumer caps recipients at 50 anyway). */
+export const MAX_TEAMS = 10;
+export const TEAM_MEMBERS = 50;
+
+/** `readersOf`'s answer: readers by repository, `behind` repositories, and expanded team mentions. */
+export type Readers = Record<string, string[]> & { behind?: string[]; teams?: Record<string, Record<string, string[]>> };
+
 export class Index extends DurableObject<Env> {
   private sql: SqlStorage;
   /** The rid backfill is done: reads take `rid` as it is. */
@@ -645,9 +652,15 @@ export class Index extends DurableObject<Env> {
    * read it, by any path, and site admins; a public repository's participants all read it. With
    * `seq` (the notifying event's), a repository whose earlier events the Index hasn't applied
    * yet is listed in `behind` instead.
+   *
+   * `teams` (`org/slug`, from `@org/team` mentions) expand here, in the same call: each to its
+   * present members (≤ TEAM_MEMBERS) who read the repository, under `teams[repo][org/slug]`. As
+   * on GitHub, a team mention reaches the team only when `actor` can see it: a member of its
+   * organization (or a site admin), so an outsider can't page a whole team from a public repository.
    */
-  readersOf(items: { repo: string; logins: string[]; seq?: number }[]): Record<string, string[]> & { behind?: string[] } {
+  readersOf(items: { repo: string; logins: string[]; seq?: number; teams?: string[]; actor?: string }[]): Readers {
     const out: Record<string, string[]> & { behind?: string[] } = {};
+    const teams: Record<string, Record<string, string[]>> = {};
     for (const it of items.slice(0, 100)) {
       // The Index hasn't applied the events before this one yet (a grant may be among them): the
       // caller retries rather than drop recipients it can't vouch for yet.
@@ -659,23 +672,42 @@ export class Index extends DurableObject<Env> {
         }
       }
       const pub = this.sql.exec<{ v: string }>("SELECT visibility AS v FROM repos WHERE repo = ?", it.repo).toArray()[0]?.v === "public";
-      const logins = it.logins.slice(0, 500);
-      if (pub) {
-        out[it.repo] = logins;
-        continue;
+      out[it.repo] = this.readable(it.repo, pub, it.logins.slice(0, 500));
+      const ts = (it.teams ?? []).slice(0, MAX_TEAMS);
+      if (!ts.length || !it.actor) continue;
+      const actor = it.actor.toLowerCase();
+      const admin = !!this.sql.exec("SELECT 1 FROM accounts WHERE login = ? AND site_admin = 1", actor).toArray().length;
+      for (const team of ts) {
+        const [org, slug] = team.toLowerCase().split("/", 2);
+        if (!org || !slug) continue;
+        if (!admin && !this.sql.exec("SELECT 1 FROM org_members WHERE org = ? AND login = ? AND role IS NOT NULL", org, actor).toArray().length) continue;
+        const members = this.sql
+          .exec<{ login: string }>(
+            `SELECT tm.login FROM teams t JOIN team_members tm ON tm.org = t.org AND tm.tid = t.tid AND tm.present = 1
+             WHERE t.org = ? AND lower(t.slug) = ? AND t.deleted = 0 ORDER BY tm.login LIMIT ?`,
+            org, slug, TEAM_MEMBERS,
+          )
+          .toArray()
+          .map((r) => r.login);
+        (teams[it.repo] ??= {})[team] = members.length ? this.readable(it.repo, pub, members) : [];
       }
-      out[it.repo] = this.sql
-        .exec<{ login: string }>(
-          `SELECT j.value AS login FROM json_each(?) j JOIN repos r ON r.repo = ?
-           WHERE EXISTS (SELECT 1 FROM accounts ac WHERE ac.login = lower(j.value) AND ac.site_admin = 1)
-              OR ${rankSql("j.value", "lower(j.value)", this.done)} > 0`,
-          JSON.stringify(logins),
-          it.repo,
-        )
-        .toArray()
-        .map((r) => r.login);
     }
-    return out;
+    return Object.keys(teams).length ? (Object.assign(out, { teams }) as Readers) : out;
+  }
+
+  /** Those of `logins` who read `repo` (all of them when it's public). */
+  private readable(repo: string, pub: boolean, logins: string[]): string[] {
+    if (pub) return logins;
+    return this.sql
+      .exec<{ login: string }>(
+        `SELECT j.value AS login FROM json_each(?) j JOIN repos r ON r.repo = ?
+         WHERE EXISTS (SELECT 1 FROM accounts ac WHERE ac.login = lower(j.value) AND ac.site_admin = 1)
+            OR ${rankSql("j.value", "lower(j.value)", this.done)} > 0`,
+        JSON.stringify(logins),
+        repo,
+      )
+      .toArray()
+      .map((r) => r.login);
   }
 
   /** `GET /api/repos`: one page of visible repositories with their summaries, by name. */
