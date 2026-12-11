@@ -24,6 +24,8 @@ export interface Subject {
   siteAdmin: boolean;
   /** A Bot's owner login. */
   owner: string | null;
+  /** That owner's account id, when known (the author rule matches by it). */
+  ownerId?: number | null;
   /** Memberships; only the repository owner's org needs to be loaded. Keyed by org login (any case). */
   orgs: Record<string, { role: "member" | "owner"; teams: string[]; slugs?: string[] }>;
   /** null: a session or full-access credential. */
@@ -243,10 +245,10 @@ export interface DecisionFacts {
   asked_of: PrincipalRef;
   /** Who decides now: asked_of, or the last hop's delegate. */
   holder: PrincipalRef;
-  /** Delegators in order (asked_of first); ≤ MAX_CHAIN hops. `rule`: made by a standing rule. */
-  chain: { from: PrincipalRef; to: PrincipalRef; rule?: boolean }[];
-  /** The change's author (null for an ask). `owner`: the author's owner login when it is a Bot. */
-  author: { login: string; id: number | null; owner: string | null } | null;
+  /** Delegators in order (asked_of first); ≤ MAX_CHAIN hops. */
+  chain: { from: PrincipalRef; to: PrincipalRef }[];
+  /** The change's author (null for an ask). */
+  author: { login: string; id: number | null } | null;
 }
 
 /** Who is acting: from authorize() (role from roleOf, so a delegation never raises it). */
@@ -256,6 +258,8 @@ export interface Decider {
   type: "User" | "Bot" | "Anonymous";
   /** A Bot's owner login. */
   owner: string | null;
+  /** That owner's account id, when known; the author rule matches by it before the login. */
+  ownerId?: number | null;
   role: Role | null;
   siteAdmin?: boolean;
 }
@@ -263,41 +267,41 @@ export interface Decider {
 export const MAX_CHAIN = 3;
 
 export type DecideResult =
-  | { ok: true; counts: boolean; selfApproval: boolean; reason?: string }
+  | { ok: true; counts: boolean; reason?: string }
   | { ok: false; status: 403 | 409 | 422; reason: string };
 
 /** The role a decision kind's "yes" needs to count (and, for merge and run approval, to be given at all). */
 export const DECISION_ROLE: Record<DecisionKind, Role | null> = { review: "write", merge: "write", run_approval: "write", ask: null };
 
 /**
- * Is `who` the change's author for delegation's purposes: the author itself, one of the
- * author's Bots, or (when the author is a Bot) its owner. Logins compare case-insensitively;
- * where the author's id is known it must match too (a re-registered login is someone else).
+ * Is `who` the change's author for approval's purposes: the author itself, or a Bot the author
+ * owns (a person doesn't approve their own work through their own agent). An agent's owner is
+ * not: a person's review of their agent's work counts, and agents with one owner may review
+ * each other; whether more is needed is the repository's policy. By id where both ids are
+ * known (a re-registered login is someone else); by login, case-insensitively, only for rows
+ * from before ids were kept.
  */
-export function isAuthorish(who: Pick<Decider, "id" | "login" | "type" | "owner">, author: DecisionFacts["author"]): boolean {
+export function isAuthorish(who: Pick<Decider, "id" | "login" | "type" | "owner" | "ownerId">, author: DecisionFacts["author"]): boolean {
   if (!author) return false;
-  const me = lc(who.login);
-  if (me === lc(author.login) && (author.id == null || author.id === who.id)) return true;
-  if (who.type === "Bot" && who.owner && lc(who.owner) === lc(author.login)) return true;
-  if (author.owner && lc(author.owner) === me) return true;
-  return false;
+  if (lc(who.login) === lc(author.login) && (author.id == null || author.id === who.id)) return true;
+  if (who.type !== "Bot") return false;
+  if (author.id != null && who.ownerId != null) return who.ownerId === author.id;
+  return !!who.owner && lc(who.owner) === lc(author.login);
 }
 
 /**
  * May `who` take `act` on the decision `d`? Pure. Delegation transfers the decision, never a
  * bypass: the final decider is checked against the author rule whatever the chain was, and
- * its own role decides whether a "yes" counts. `allowSelf`: the repository's
- * allow_delegated_self_approval ref patterns (admin-set); only a delegated decision on a
- * matching ref lets the author's side approve, marked `selfApproval` for the audit.
+ * its own role decides whether a "yes" counts.
  */
-export function canDecide(d: DecisionFacts, who: Decider, act: DecisionAct, opts: { allowSelf?: string[]; to?: PrincipalRef } = {}): DecideResult {
+export function canDecide(d: DecisionFacts, who: Decider, act: DecisionAct, opts: { to?: PrincipalRef } = {}): DecideResult {
   const no = (status: 403 | 409 | 422, reason: string): DecideResult => ({ ok: false, status, reason });
   if (who.type === "Anonymous" || !who.id) return no(403, "sign in to decide");
   if (d.state !== "open") return no(409, `this decision is already ${d.state.replace("_", " ")}`);
   if (act === "take_back") {
     // Anyone earlier in the chain (whoever delegated it) takes it back while it is open.
     if (!d.chain.some((h) => h.from.id === who.id)) return no(403, "only someone who delegated this decision can take it back");
-    return { ok: true, counts: false, selfApproval: false };
+    return { ok: true, counts: false };
   }
   if (who.id !== d.holder.id) return no(403, `this decision is ${d.holder.login}'s to make`);
   if (act === "delegate") {
@@ -306,27 +310,16 @@ export function canDecide(d: DecisionFacts, who: Decider, act: DecisionAct, opts
     if (to.id === who.id) return no(422, "delegate: you already decide this");
     if (d.chain.length >= MAX_CHAIN) return no(422, `delegate: a decision is delegated at most ${MAX_CHAIN} times`);
     if (to.id === d.asked_of.id || d.chain.some((h) => h.from.id === to.id || h.to.id === to.id)) return no(422, `delegate: ${to.login} already had this decision`);
-    return { ok: true, counts: false, selfApproval: false };
+    return { ok: true, counts: false };
   }
-  if (act === "feedback") return { ok: true, counts: false, selfApproval: false };
+  if (act === "feedback") return { ok: true, counts: false };
   // approve
-  const delegated = d.chain.length > 0;
-  let selfApproval = false;
-  if (isAuthorish(who, d.author)) {
-    // Only a person's explicit "let <author agent> decide" (the last hop, to this decider, not a
-    // standing rule), on a ref the admin allowed: never through a rule, never undelegated.
-    const last = d.chain[d.chain.length - 1];
-    const explicit = !!last && last.to.id === who.id && !last.rule && last.from.type !== "Bot";
-    const allowed = explicit && d.ref !== null && (opts.allowSelf ?? []).length > 0 && matchesAny(d.ref, opts.allowSelf!);
-    if (!allowed)
-      return no(403, delegated ? "the author's side can't approve its own change, even when delegated (allow_delegated_self_approval doesn't cover this ref)" : "the author can't approve its own change");
-    selfApproval = true;
-  }
+  if (isAuthorish(who, d.author)) return no(403, d.chain.length > 0 ? "the author's side can't approve its own change, even when delegated" : "the author can't approve its own change");
   const need = DECISION_ROLE[d.kind];
   if (need && rank(who.role) < rank(need) && !who.siteAdmin) {
     // Never raised by delegation: a review approval without write is recorded but doesn't count.
-    if (d.kind === "review") return { ok: true, counts: false, selfApproval, reason: `${who.login} doesn't have write access, so the approval doesn't count toward required reviews` };
+    if (d.kind === "review") return { ok: true, counts: false, reason: `${who.login} doesn't have write access, so the approval doesn't count toward required reviews` };
     return no(403, `${d.kind === "merge" ? "merging" : "approving a run"} needs the ${need} role (${who.login} has ${who.role ?? "none"})`);
   }
-  return { ok: true, counts: true, selfApproval };
+  return { ok: true, counts: true };
 }

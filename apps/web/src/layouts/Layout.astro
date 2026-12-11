@@ -119,7 +119,13 @@ const current: SectionKey | null = section === "reviews" || section === "pulls" 
           else nav.dataset.more = atStart ? "end" : atEnd ? "start" : "both";
         };
         const cur = nav.querySelector<HTMLElement>("[aria-current=page]");
-        if (cur && nav.scrollWidth > nav.clientWidth) nav.scrollLeft = cur.offsetLeft + cur.offsetWidth / 2 - nav.clientWidth / 2;
+        const center = () => {
+          if (cur && nav.scrollWidth > nav.clientWidth) nav.scrollLeft = cur.offsetLeft + cur.offsetWidth / 2 - nav.clientWidth / 2;
+          return nav.scrollLeft;
+        };
+        // Center again once the face has loaded (tab widths change with it), unless the reader has scrolled.
+        const first = center();
+        document.fonts?.ready.then(() => { if (nav.scrollLeft === first) { center(); mark(); } });
         mark();
         nav.addEventListener("scroll", mark, { passive: true });
         addEventListener("resize", mark);
