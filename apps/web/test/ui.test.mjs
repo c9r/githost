@@ -162,11 +162,11 @@ after(async () => {
 });
 
 describe("server rendering", () => {
-  test("the front page sorts reviews into ready, awaiting and blocked, with one-click actions", async () => {
+  test("the front page sorts pull requests into yours to merge, your view wanted and in motion, each with its act", async () => {
     const html = await (await fetch(`${base}/`, { headers: { cookie: "githost_session=s-ada" } })).text();
     const section = (id) => html.split(`id="${id}"`)[1]?.split("</section>")[0] ?? "";
     assert.match(section("ready-h"), /Document the parse API[\s\S]*Merge<span class="sr-only"[^>]*> Document the parse API/);
-    assert.match(section("await-h"), /Speed up quoting[\s\S]*Approve<span class="sr-only"[^>]*> Speed up quoting/);
+    assert.match(section("await-h"), /Speed up quoting[\s\S]*Weigh in<span class="sr-only"[^>]*> on Speed up quoting/);
     assert.match(section("blocked-h"), /Quote-aware CSV parsing[\s\S]*src\/parse\.ts[\s\S]*Ask to rebase/);
     assert.match(section("since-h"), /builder-1/);
   });
