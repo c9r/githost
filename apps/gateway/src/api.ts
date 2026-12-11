@@ -1,4 +1,5 @@
 import { provenanceJson } from "./provenance/shape";
+import { mirrorSync } from "./mirror-sync";
 import { engineFetch } from "./budget";
 import { type Association, association } from "./auth/can";
 import { CODE_AREAS, codeApi } from "./code/routes";
@@ -7,7 +8,7 @@ import { teamsOf } from "./pulls/owners";
 import { importRoutes } from "./imports";
 // The JSON API for people and agents: docs/API.md.
 import { actorOf } from "./events/emit";
-import { accountStub, type Env, indexStub, json, publicOrigin, registry, repoStub, sha256Hex } from "./env";
+import { accountStub, type Env, indexStub, json, publicOrigin, repoStub, sha256Hex } from "./env";
 import { matchesAny, normalizePattern, validPattern } from "./patterns";
 import type { Kind, Principal } from "./registry";
 import type { EventQuery } from "./events/index-do";
@@ -41,6 +42,7 @@ import { issueRoutes } from "./issues/routes";
 import { pullRoutes } from "./pulls/routes";
 import { permissionsOf } from "./api/permissions";
 import { protectionRoutes } from "./pulls/protection";
+import { accountsForWrite, lookupAccounts, principals, registryWrite } from "./registry-client";
 const HEX40 = /^[0-9a-f]{40}$/;
 /** Page cap for name-keyed lists (`/api/repos`, `/api/agents`). */
 const PAGE = 500;
@@ -323,7 +325,7 @@ async function repoRoutes(req: Request, env: Env, url: URL, name: string, rest: 
     const v = await body(req);
     const role = parseRole(v.role);
     const refs = v.refs === undefined || v.refs === null ? null : patterns(v.refs, "refs");
-    const [acct] = await registry(env).accounts([b]);
+    const [acct] = await accountsForWrite(env, [b]);
     if (!acct || acct.type === "Organization") fail(404, "no such user or agent");
     await c.stub.setCollaborator({ login: acct!.login, type: acct!.type, role, refs, id: acct!.id }, actor(c));
     return json({ name: acct!.login, role: legacyRole(role), permission: role, refs });
@@ -609,6 +611,14 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
   }
   if (parts[0] === "me" && parts.length === 1 && m === "GET") return json({ ...me(p), login: p.name, type: auth.account?.type ?? "User", id: auth.account?.id ?? 0 });
 
+  // The post-deploy call for the D1 read copies (src/mirror-sync.ts): site administrators, never a
+  // fine-grained token. Repeat until "pending" is 0 (docs/DEPLOY.md).
+  if (parts[0] === "admin" && parts[1] === "mirror" && parts[2] === "sync" && parts.length === 3 && m === "POST") {
+    if (!p.admin) fail(403, "administrators only");
+    if (auth.subject.token) fail(403, "fine-grained tokens can't sync the read copies; use a session or a full-access token");
+    return mirrorSync(env);
+  }
+
   if ((parts[0] === "principals" || parts[0] === "users") && parts.length === 1 && m === "POST") {
     if (!p.admin) fail(403, "administrators only");
     const v = await body(req);
@@ -616,7 +626,7 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     const kind = parts[0] === "users" || v.kind === "human" ? "human" : v.kind === "agent" || v.kind === undefined ? "agent" : fail(400, "kind must be agent or human");
     if (kind === "human" ? !validLogin(name) : !validAcceptanceLogin(name)) fail(400, invalidLogin("invalid name", name));
     const owner = kind === "agent" ? (optStr(v.owner, "owner", 100) ?? ACCEPTANCE_ORG) : null;
-    if (owner && owner.toLowerCase() !== ACCEPTANCE_ORG && !(await registry(env).accounts([owner])).some((x) => x.type !== "Bot"))
+    if (owner && owner.toLowerCase() !== ACCEPTANCE_ORG && !(await accountsForWrite(env, [owner])).some((x) => x.type !== "Bot"))
       fail(422, "owner must be a user or organization");
     const id = await createAccount(env, {
       login: name,
@@ -645,13 +655,13 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
       await stub.restore(by);
       const t = await stub.createToken({ name: "rotated", full: true });
       if (!t) fail(404, "not found");
-      await registry(env).setRevoked(name, false);
+      await registryWrite(env, (r) => r.setRevoked(name, false));
       return json({ name, token: t!.token }, 201);
     }
     if (m === "DELETE") {
       if (!p.admin) fail(403, "administrators only");
       if (!(await accountStub(env, name).revokeAll(actorOf(auth.actor.name, auth.actor.kind, auth.subject.id)))) fail(404, "not found");
-      await registry(env).setRevoked(name, true);
+      await registryWrite(env, (r) => r.setRevoked(name, true));
       return new Response(null, { status: 204 });
     }
   }
@@ -727,12 +737,12 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
   if (parts[0] === "agents" && m === "GET") {
     if (parts.length === 1) {
       const limit = intParam(url.searchParams.get("limit"), PAGE, PAGE) || PAGE;
-      return namePage(url, await registry(env).principals(p, url.searchParams.get("after") ?? "", limit), limit);
+      return namePage(url, await principals(env, p, url.searchParams.get("after") ?? "", limit), limit);
     }
     // Activity is the feed filtered by agent: visibility comes from the repositories, so an
     // unknown or invisible name just has no events.
     if (parts[2] === "activity" && parts.length === 3) return events(env, url, p, null, parts[1]);
-    const [one] = await registry(env).principals(p, "", 1, parts[1]);
+    const [one] = await principals(env, p, "", 1, parts[1]);
     if (!one) fail(404, "not found");
     if (parts.length === 2) return json(one);
   }

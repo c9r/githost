@@ -323,6 +323,29 @@ await until(async () => {
   const html = await res.text();
   return res.status < 500 && /<html/i.test(html);
 });
+// The D1 read copies, current before the first request (state from an earlier run or an older
+// githost): reads never wake their writer DOs, so wake them here, one bounded drain per call,
+// until nothing is pending (POST /internal/mirror/sync, src/internal.ts; the deploy step does the same).
+// Within 60 s, or it fails loudly: "ready" over an empty or partial mirror would serve wrong reads.
+{
+  const deadline = Date.now() + 60_000;
+  let last = "no answer";
+  for (;;) {
+    try {
+      const res = await fetch(`http://127.0.0.1:${gatewayPort}/internal/mirror/sync`, { method: "POST", headers: { "x-githost-secret": secret } });
+      const body = res.ok ? await res.json() : null;
+      if (body?.pending === 0) break;
+      last = body ? `${body.pending} rows pending` : `HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`;
+    } catch (e) {
+      last = e.message;
+    }
+    if (Date.now() > deadline) {
+      console.error(`error: the D1 read copies didn't sync in 60 s (POST /internal/mirror/sync: ${last})`);
+      await shutdown(1);
+    }
+    await new Promise((r) => setTimeout(r, 200));
+  }
+}
 // Requests the front has been holding go through now; then the front's own path is checked.
 gatewayUp();
 await until(async () => (await fetch(`http://127.0.0.1:${port}/healthz`)).ok);
