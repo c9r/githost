@@ -67,3 +67,43 @@ describe("standing rules and the Repo DO's alarm", () => {
     expect(left).toBe(0);
   });
 });
+
+// Auto-merge queued by an approved merge decision re-checks it inside the merge's transaction
+// (pulls/store.ts mergePull): a retarget between queueing and merging (here: a base the
+// self-approval isn't allowed on) refuses the merge, while a person's own merge isn't held by it.
+describe("a decision's auto-merge, at the merge", () => {
+  const H = "b".repeat(40);
+  async function seed(stub: ReturnType<typeof fresh>) {
+    await runInDurableObject(stub, (_: Repo, state) => {
+      const sql = state.storage.sql;
+      const now = Date.now();
+      sql.exec(
+        "INSERT INTO reviews (id, title, target, author, author_kind, author_id, state, head, revision, created_at, updated_at, auto_merge) VALUES (1, 't', 'refs/heads/main', 'bot1', 'agent', 10, 'open', ?, 1, ?, ?, ?)",
+        H, now, now, JSON.stringify({ by: "bot1", byKind: "agent", id: 10, method: "merge", decision: 1, approvedHead: H }),
+      );
+      sql.exec("INSERT INTO issues (number, pull, title, author, author_kind, created_at, updated_at) VALUES (1, 1, 't', 'bot1', 'agent', ?, ?)", now, now);
+      sql.exec(
+        `INSERT INTO decisions (id, kind, subject, state, asked_by_id, asked_by_login, asked_by_type, asked_of_id, asked_of_login, holder_id, holder_login, holder_type,
+           decided_by_id, decided_by_login, decided_by_type, head, self_approval, created_at, updated_at)
+         VALUES (1, 'merge', 1, 'approved', 10, 'bot1', 'Bot', 1, 'lee', 10, 'bot1', 'Bot', 10, 'bot1', 'Bot', ?, 1, ?, ?)`,
+        H, now, now,
+      );
+      sql.exec("INSERT INTO decision_hops (decision, seq, from_id, from_login, to_id, to_login, to_type, at) VALUES (1, 1, 1, 'lee', 10, 'bot1', 'Bot', ?)", now);
+    });
+  }
+  const merge = (stub: ReturnType<typeof fresh>, auto: boolean) =>
+    runInDurableObject(stub, (r: Repo) =>
+      r.merge({ repo: "acceptance/x", name: "bot1", kind: "agent", id: 10 }, 1, {
+        head: H, old: "0".repeat(40), merged: "c".repeat(40), method: "merge", requireApproval: false, who: { name: "bot1", admin: false, auto },
+      }),
+    );
+
+  it("refuses auto-merge when the approval no longer holds on the base", async () => {
+    const stub = fresh();
+    await seed(stub);
+    const out = await merge(stub, true);
+    expect(out.error).toBe("blocked");
+    expect(out.blockers?.[0]?.reason).toBe("decision no longer holds");
+    expect(out.review?.state).toBe("open");
+  });
+});

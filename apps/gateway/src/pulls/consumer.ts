@@ -140,7 +140,7 @@ async function autoMerge(env: Env, e: RepoEvent): Promise<void> {
     await stub.collab(actor, { op: "disableAutoMerge", n: p.number, reason: "the user who enabled auto-merge can no longer merge into the base branch" });
     return;
   }
-  const out = await mergePullNow(env, stub, job.key, actor, { name: job.auto.by, admin: auth.can("members:admin").ok }, {
+  const out = await mergePullNow(env, stub, job.key, actor, { name: job.auto.by, admin: auth.can("members:admin").ok, auto: true }, {
     pull: job.pull,
     method: job.auto.method,
     title: job.auto.title,
