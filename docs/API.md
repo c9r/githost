@@ -150,13 +150,14 @@ under `/api/v3`, with `{"message"}` errors. Changing them needs a session or a f
 
 - `PATCH /api/v3/user` `{"name"?, "bio"?}` (at most 255 and 160 characters) → the User, as
   `GET /api/v3/user` shows it (with `bio`).
-- `GET /api/v3/user/agents?per_page=&after=` → `[Agent]` by login. An owner has at most 100;
-  `Link: rel="next"` continues `after` the page's last login.
+- `GET /api/v3/user/agents?per_page=&after=` → `[Agent]` by login. An owner has at most 10,000
+  (a guard against runaway minting, not a budget); `Link: rel="next"` continues `after` the
+  page's last login, so every page is one bounded read however many there are.
   Each Agent in a list also has `repos_count` (repositories it holds a direct grant on) and
   `pushed_at` (ISO 8601, its last ref update anywhere, or `null`). Both come from the index in
   one call per page, so they lag a write briefly.
 - `POST /api/v3/user/agents` `{"login", "name"?}` → `201 Agent`. `422` for an invalid,
-  reserved or taken login, or past 100.
+  reserved or taken login, or past 10,000.
 - `DELETE /api/v3/user/agents/:login` → `204`: **revoke**. Every token and session ends, and
   the agent stays revoked: git and the API answer `401` for it, and minting it a token answers
   `409 "agent revoked"`. Its name, grants and history stay.
@@ -737,6 +738,12 @@ snake_case fields, ISO 8601 times, and users as `{"login", "id", "node_id", "typ
 stable hash of the login until accounts get numeric ids). Errors are `{"message",
 "documentation_url", …}`.
 
+**An agent's owner, on what it wrote:** the `user` of a comment, a review and a review comment
+that an agent wrote also carries our `agent_owner` (the owner's login, as
+`GET /api/v3/users/:login` shows it), so "builder-7 for ines" reads on every action without
+another call. It is kept when the comment or review is written; people's users never carry it,
+and rows written before it was kept show none. GitHub's clients ignore the extra field.
+
 They live at GitHub's paths, `/api/v3/repos/:owner/:name/{issues,pulls,labels,milestones,assignees}…`,
 where `:owner` is `acceptance` for the acceptance repositories (a GitHub client pointed at
 `<origin>/api/v3` works as is). `/api/repos/:repo/…` is an alias for the same handlers, and the
@@ -766,7 +773,9 @@ review_requested, review_request_removed, and the issue actions), `issue_comment
 edited, deleted), `label`, `milestone`, `reaction`. Each carries `number`, `title`, `pull`,
 action-specific fields, and `notify: {"subject": {"type": "Issue"|"PullRequest", "number",
 "title"}, "participants": [{"login", "reason"}]}` (reason: `author`, `assign`, `mention` for
-`@login` in a body, `comment`, `review_requested`, `state_change`; the actor is left out).
+`@login` in a body, `team_mention` for `@org/team` (the participant's `login` is `org/team`;
+the notify consumer expands it), `comment`, `review_requested`, `state_change`; the actor is
+left out).
 Pull request actions that the reviews API also has still emit their `review.*` event.
 
 ### Issues
@@ -1321,11 +1330,13 @@ Needs `hooks:admin` (today: an administrator, or a writer without ref scoping).
 
 The hook shape is GitHub's: `type`, `id`, `name`, `active`, `events`, `config` (`secret` shown as `********`), `created_at`, `updated_at`, `url`, `ping_url`, `deliveries_url`, and `last_response`. A delivery is `POST config.url` with GitHub's headers: `X-GitHub-Event`, `X-GitHub-Delivery` (the same for every attempt and redelivery of one event to one hook), `X-GitHub-Hook-ID`, `X-GitHub-Hook-Installation-Target-Type/-ID`, `User-Agent: GitHub-Hookshot/githost`, and, when there is a secret, `X-Hub-Signature-256: sha256=<HMAC-SHA256(secret, body)>` (and the legacy SHA-1 `X-Hub-Signature`). The body is GitHub's payload for the event plus `repository` and `sender`.
 
+`issue_comment` and `pull_request_review_comment` (created, edited, deleted) carry GitHub's payload: `action`, `changes` when edited, `comment` as the REST API shapes it (`GET …/issues/comments/:id`, `GET …/pulls/comments/:id`), and `issue` (an issue comment; on a pull request's conversation it has `pull_request` links) or `pull_request` (a review comment) as `GET …/issues/:n` and `GET …/pulls/:n` shape them. The comment's `body` is the event's own: what was written, or edited to; a deleted comment is sent as it was. The issue or pull request is as it stands when the delivery is prepared, which is usually within a second of the event.
+
 Events delivered: `push` (`ref`, `before`, `after`, `created`, `deleted`, `head_commit`, `pusher`, plus our `reason`), `create` and `delete` for branches and tags, `repository`, `member`, `ping`, and our `review.*` until pull requests replace them. A `5xx`, a timeout (10 s) or a failed connection is retried after 1 min, 5 min, 30 min, 2 h and 6 h, then given up. A `4xx` isn't retried. Every attempt is in the delivery log. The last 500 deliveries per hook are kept.
 
 ### Notifications: `/api/v3/notifications`
 
-The caller's own inbox, in GitHub's thread shape: `id`, `repository`, `subject` (`title`, `url`, `type`), `reason`, `unread`, `updated_at`, `last_read_at`, `url`. Review activity (comments, verdicts, new revisions, merges) notifies the review's author and the people who commented on it or gave a verdict, except whoever acted and anyone who can't read the repository.
+The caller's own inbox, in GitHub's thread shape: `id`, `repository`, `subject` (`title`, `url`, `type`), `reason`, `unread`, `updated_at`, `last_read_at`, `url`. Review activity (comments, verdicts, new revisions, merges) notifies the review's author and the people who commented on it or gave a verdict, except whoever acted and anyone who can't read the repository. An `@org/team` mention in a comment notifies the team's members (reason `team_mention`, at most 50 per team and 10 teams per comment) when the commenter is a member of that organization, as GitHub only lets members mention its teams. Someone who is also the author, assigned, or mentioned by name keeps that reason.
 
 - `GET /api/v3/notifications?all=&participating=&since=&before=&per_page=&page=`: unread threads, newest first (`all=true` includes read ones).
 - `PUT /api/v3/notifications` `{"last_read_at"?}` → `202`: marks everything up to then read.
@@ -1341,24 +1352,24 @@ Wherever githost puts a decision to someone (a merge, a review, a fork run's app
 
 **Delegation never bypasses protection** (`canDecide` in `auth/can.ts`):
 - Only the current **holder** acts, matched by account id (a re-registered login is someone else).
-- The final decider is checked against the **author rule** whatever the chain: the change's author, the author's own Bots, and a Bot author's owner can't approve it, delegated or not.
-- The one exception: a repository admin sets `allow_delegated_self_approval` (ref patterns, e.g. `agents/*`); on a matching base ref, a decision **delegated** back to the author's side may be approved. It is marked `self_approval: true` on the decision and its event.
+- The final decider is checked against the **author rule** whatever the chain: the change's author, and Bots the author owns, can't approve it, delegated or not (a person doesn't approve their own work through their own agent). A Bot's owner is matched by account id where both ids are kept (a re-registered login is someone else), and by login only on rows from before. The same rule holds for direct reviews and fork-run approval.
+- **An agent's owner may approve the agent's work, and it counts** toward required approvals: a person's review of their agent's change is the review that matters most. Agents with the same owner may review each other; they are different principals. Whether a repository wants more than that (two approvals, a code owner, a merger who approved) is its protection's to say.
 - **No role is raised:** a merge or run approval needs the decider's own write access; a review approval without write is recorded with `counts: false`.
 - A decision is delegated at most 3 times, never back to someone already in the chain; anyone who delegated it can **take it back** while it is open.
-- A self-approval counts toward the required number of approving reviews, **never** toward `require_merger_approval`: whoever self-approved can't be the approving merger.
 - An approved merge decision is for the head it approved, on the base it was approved for: a new commit, or a push by someone without write access, turns its auto-merge off and opens the decision again; auto-merge checks the approval again at the merge itself, so a retarget in between refuses it.
-- **Run approval:** a fork's run held for approval asks a `run_approval` decision of the repository's personal owner, else its first admin or writer; it can be delegated like any other. Approve the run itself (`POST …/actions/runs/{id}/approve`, which sends it to the runner); that settles the decision as the approver, with its chain. Approving it through `/decisions` answers 409. The pull request's author, the author's Bots and a Bot author's owner can't approve its run (403), delegated or not.
+- **Run approval:** a fork's run held for approval asks a `run_approval` decision of the repository's personal owner, else its first admin or writer; it can be delegated like any other. Approve the run itself (`POST …/actions/runs/{id}/approve`, which sends it to the runner); that settles the decision as the approver, with its chain. Approving it through `/decisions` answers 409. The pull request's author and the author's own Bots can't approve its run (403), delegated or not.
 - **Code owners' reviews can't be delegated yet:** under `require_code_owner_reviews`, an approval satisfies an owner set only when the approver is in it, so a code owner's review delegated to someone outside the set doesn't satisfy it. The delegate's approval still counts toward the review count.
-- The merge gate's reasons cite the chain: a counted approval as `kim (delegated by lee)`, one that doesn't count on this base as "not counted on main: …", and a self-approver's `require_merger_approval` hint says why.
-- **Not yet:** GraphQL reviews don't carry `delegated_by` (REST does), and standing rules are per repository (no organization-level rules).
+- The merge gate's reasons cite the chain: a counted approval as `kim (delegated by lee)`, one that doesn't count on this base as "not counted on main: …".
+- **Not yet:** GraphQL reviews don't carry `delegated_by` (REST does).
+- There are no standing rules: to hand someone a kind of decision for good, request their review, name them in CODEOWNERS, or say so in AGENTS.md.
 
 **The Decision:**
 ```json
 { "id": 7, "kind": "merge", "subject": {"type": "PullRequest", "number": 12, "title": "…", "url": "…"}, "ref": "refs/heads/main",
   "question": null, "state": "open", "asked_by": {user}, "asked_of": {user}, "holder": {user},
-  "chain": [{"from": {user}, "to": {user}, "note": "you know this code", "standing_rule": null, "at": "…"}],
-  "delegated_by": [{user}], "decided_by": null, "decided_at": null, "note": "…", "counts": null, "self_approval": false,
-  "standing_rule": null, "author": {"login": "builder-7"}, "created_at": "…", "updated_at": "…",
+  "chain": [{"from": {user}, "to": {user}, "note": "you know this code", "at": "…"}],
+  "delegated_by": [{user}], "decided_by": null, "decided_at": null, "note": "…", "counts": null,
+  "author": {"login": "builder-7"}, "created_at": "…", "updated_at": "…",
   "viewer": { "approve": {"allowed": true, "counts": true}, "feedback": {"allowed": true},
               "delegate": {"allowed": true, "asker": {user}, "suggested": [{user}, …≤5]}, "take_back": {"allowed": false} } }
 ```
@@ -1370,14 +1381,10 @@ Wherever githost puts a decision to someone (a merge, a review, a fork run's app
 | `GET …/decisions/{id}` | one decision | 4 |
 | `POST …/decisions` `{kind: "merge"\|"ask", subject, asked_of, question?}` | ask (needs issues write). Approving a merge turns on auto-merge **as the decider**; the merge gate still applies. | 4 (+1 in the DO) |
 | `POST …/decisions/{id}` `{action: "approve"\|"feedback"\|"delegate"\|"take_back", to?, note?}` | act; `to` is a login or `"@asker"` | 4 (+≤1 in the DO) |
-| `GET\|POST …/decisions/rules`, `DELETE …/decisions/rules/{id}` | standing delegation (below) | 4 |
-| `GET\|PUT …/decisions/settings` `{allow_delegated_self_approval: [patterns], standing: bool}` | admin settings (PUT: admin) | 4 |
 
-Errors: 403 (not yours to make, the author rule, a missing role), 409 (already decided), 422 (a cycle, a 4th hop, an unknown or revoked delegate). "+1 in the DO": naming someone new (a delegate, an addressee) or approving a Bot's change makes one Account DO call inside the Repo DO, reported in `x-githost-do-subrequests`.
+Errors: 403 (not yours to make, the author rule, a missing role), 409 (already decided), 422 (a cycle, a 4th hop, an unknown or revoked delegate). "+1 in the DO": naming someone new (a delegate, an addressee) makes one Account DO call inside the Repo DO, reported in `x-githost-do-subrequests`.
 
-**Standing delegation:** `POST …/decisions/rules {delegate, kinds: [...], refs?: [patterns], expires_at?, note?}` makes "always let builder-7 decide merges on agents/*" part of the repository's access policy (≤20 per person per repository; admins can turn standing delegation off). A matching decision asked of you is created already delegated, attributed to the rule (`standing_rule`), and you are notified; you can take it back while it is open. Rules say when they lapse (`expires_in_days`, `expiring` within 7 days) and warn with a `decision_rule` `expiring` event 7 days and 1 day before; a lapsed rule is removed (`expired`). Nothing stops silently.
-
-**Events:** `decision` with `action` `asked`, `delegated`, `decided`, `taken_back`, and `decision`, `actor_id`, `on_behalf_of` (the first delegator), `chain`, `note`, `standing_rule`, and `self_approval` when it applies. They reach the index feed (`/api/repos/:r/events?types=decision`), webhooks (event `decision`; `decision_rule` for rules), notifications (the new holder with reason `delegated`; delegators when it is decided), and the issue or pull request timeline (`decision_asked`, `decision_delegated`, `decision_decided`, `decision_taken_back`).
+**Events:** `decision` with `action` `asked`, `delegated`, `decided`, `taken_back`, and `decision`, `actor_id`, `on_behalf_of` (the first delegator), `chain` and `note`. They reach the index feed (`/api/repos/:r/events?types=decision`), webhooks (event `decision`), notifications (the new holder with reason `delegated`; delegators when it is decided), and the issue or pull request timeline (`decision_asked`, `decision_delegated`, `decision_decided`, `decision_taken_back`).
 
 ## Rate limits
 

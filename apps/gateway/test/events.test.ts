@@ -7,6 +7,7 @@ import type { Env } from "../src/env";
 import type { QueueBody, RepoEvent } from "../src/events/emit";
 import { fitting, ROUTES, router } from "../src/events/queue";
 import { notifyConsumer } from "../src/events/notify";
+import { MAX_TEAM_MENTIONS, mentions, teamMentions } from "../src/issues/store";
 import { backoff, DEFAULT_BACKOFF, deliveryConsumer, sign } from "../src/hooks/deliver";
 import type { DeliveryMessage } from "../src/hooks/store";
 
@@ -82,6 +83,16 @@ describe("webhook signatures", () => {
   });
 });
 
+describe("mentions", () => {
+  it("@org/team is a team mention, not a mention of the org; code spans and emails aren't mentions", () => {
+    const t = "cc @Acme/Docs-Team. and @ann, not `@acme/x` nor a@acme/y";
+    expect(teamMentions(t)).toEqual(["acme/docs-team"]);
+    expect(mentions(t)).toContain("ann");
+    const many = Array.from({ length: 15 }, (_, i) => `@o/t${i}`).join(" ");
+    expect(teamMentions(many).length).toBe(MAX_TEAM_MENTIONS);
+  });
+});
+
 describe("queues", () => {
   it("notify skips the actor unless a participant is marked self (ci_activity)", async () => {
     const out: { login: string; reason: string }[] = [];
@@ -100,6 +111,27 @@ describe("queues", () => {
     out.length = 0;
     await notifyConsumer(fakeBatch("githost-notify", [fakeMessage(ev(true), 1)]) as unknown as MessageBatch<QueueBody>, e);
     expect(out.map((d) => [d.login, d.reason])).toEqual([["trig", "ci_activity"], ["other", "author"]]);
+  });
+
+  it("notify expands @org/team participants (team_mention) through the same Index call; direct reasons win", async () => {
+    const out: { login: string; reason: string }[] = [];
+    const calls: unknown[] = [];
+    const e = {
+      INDEX: { idFromName: () => "i", get: () => ({ readersOf: async (xs: { repo: string; logins: string[]; teams?: string[]; actor?: string }[]) => {
+        calls.push(xs);
+        return { ...Object.fromEntries(xs.map((x) => [x.repo, x.logins])), teams: { t: { "acme/docs": ["ann", "bob", "me"] } } };
+      } }) },
+      NOTIFY_DELIVER: { sendBatch: async (xs: { body: { login: string; reason: string } }[]) => void out.push(...xs.map((x) => x.body)) },
+    } as unknown as Env;
+    const ev = {
+      seq: 1, id: "t:1", repo: { id: 1, full_name: "acceptance/t", visibility: "private" }, type: "issue_comment", action: "created",
+      actor: { id: 0, login: "me", type: "User" }, at: new Date().toISOString(), payload: {},
+      notify: { subject: { type: "Issue", number: 1, title: "t", url: "/x" }, participants: [{ login: "ann", reason: "author" }, { login: "acme/docs", reason: "team_mention" }] },
+    } as unknown as QueueBody;
+    await notifyConsumer(fakeBatch("githost-notify", [fakeMessage(ev, 1)]) as unknown as MessageBatch<QueueBody>, e);
+    expect(calls).toEqual([[{ repo: "t", seq: 1, logins: ["ann"], teams: ["acme/docs"], actor: "me" }]]);
+    // ann keeps "author"; bob hears as a team member; the actor never hears their own mention.
+    expect(out.map((d) => [d.login, d.reason])).toEqual([["ann", "author"], ["bob", "team_mention"]]);
   });
 
   it("notify waits (retries) while the index hasn't applied a repository's earlier events, then delivers", async () => {
@@ -423,6 +455,32 @@ describe("index: org facts (who reads a repository, as can() says)", () => {
     // Site admins read everything.
     await ix().ingest([orgEv("account", "created", { account: { id: 72, login: "Sam", type: "User" }, site_admin: true })]);
     expect(await readers("sam", "zed")).toEqual(["sam"]);
+  });
+
+  it("readersOf expands @org/team mentions to members who read, only for an actor in the org", async () => {
+    await ix().ingest([
+      orgEv("account", "created", { account: { id: 70, login: "Acme2", type: "Organization" }, site_admin: false }),
+      repoEv("repository", "created", { collaborators: [] }),
+      orgEv("organization", "member_added", member("Olive", "admin")),
+      orgEv("organization", "edited", { default_repository_permission: "none", changes: {} }),
+      orgEv("team", "created", { team: team(9, "Docs") }),
+      orgEv("organization", "member_added", member("dee", "member")),
+      orgEv("organization", "member_added", member("eve", "member")),
+      orgEv("membership", "added", { scope: "team", member: { login: "dee" }, team: team(9, "Docs") }),
+      orgEv("membership", "added", { scope: "team", member: { login: "eve" }, team: team(9, "Docs") }),
+      repoEv("team", "added_to_repository", { team: { id: 9, slug: "Docs" }, permission: "pull" }),
+    ]);
+    const teamsOf = async (actor: string, ...teams: string[]) =>
+      ((await ix().readersOf([{ repo: "acme2/proj", logins: [], teams, actor }])) as { teams?: Record<string, Record<string, string[]>> }).teams?.["acme2/proj"] ?? null;
+    // An org member mentions the team (slug in any case): its members who read the repository.
+    expect((await teamsOf("Olive", "acme2/docs"))?.["acme2/docs"].sort()).toEqual(["dee", "eve"]);
+    // A team that doesn't exist reaches no one.
+    expect(await teamsOf("olive", "acme2/nope")).toEqual({ "acme2/nope": [] });
+    // An outsider's mention reaches no one: the team isn't theirs to see.
+    expect(await teamsOf("zed", "acme2/docs")).toEqual(null);
+    // Off the team, eve no longer hears its mentions.
+    await ix().ingest([orgEv("membership", "removed", { scope: "team", member: { login: "eve" }, team: team(9, "Docs") })]);
+    expect((await teamsOf("olive", "acme2/docs"))?.["acme2/docs"]).toEqual(["dee"]);
   });
 
   it("a Bot's owner administers its repositories only when the owner is a User", async () => {
