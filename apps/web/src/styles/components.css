@@ -685,7 +685,7 @@ h2 .counter {
 }
 /* Label links in a title line: 20px pills with 2px above and below, so wrapped onto a second line
    they keep 24px between them. */
-:is(.pull-title, .issue-title) .label {
+:is(.item-head-title, .pull-title) .label {
   margin-block: 2px;
 }
 .box-row-meta {
