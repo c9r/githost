@@ -113,6 +113,8 @@ pub struct Triggers {
     pub push: Option<RefFilter>,
     pub pull_request: Option<PrFilter>,
     pub workflow_dispatch: Option<Dispatch>,
+    /// `merge_group`: `types` (only checks_requested) and branch filters on the queue's base branch.
+    pub merge_group: Option<PrFilter>,
     /// Events GitHub knows that githost doesn't trigger on (schedule, issues, ...): accepted, ignored.
     pub ignored: Vec<String>,
 }
@@ -248,7 +250,7 @@ impl Step {
 /// the rest are accepted so existing workflows parse, and never fire here.
 const GITHUB_EVENTS: &[&str] = &[
     "branch_protection_rule", "check_run", "check_suite", "create", "delete", "deployment", "deployment_status",
-    "discussion", "discussion_comment", "fork", "gollum", "issue_comment", "issues", "label", "merge_group",
+    "discussion", "discussion_comment", "fork", "gollum", "issue_comment", "issues", "label",
     "milestone", "page_build", "public", "pull_request_review", "pull_request_review_comment",
     "pull_request_target", "registry_package", "release", "repository_dispatch", "schedule", "status", "watch",
     "workflow_call", "workflow_run",
@@ -520,6 +522,25 @@ impl P {
                 self.check_filter(line, name, &f.refs);
                 t.pull_request = Some(f);
             }
+            "merge_group" => {
+                let mut f = PrFilter::default();
+                if let Some(c) = cfg {
+                    for (k, v) in self.map(c, "on.merge_group") {
+                        let key = k.key();
+                        if key == "types" {
+                            let ts = self.strings(v, "on.merge_group.types");
+                            if let Some(bad) = ts.iter().find(|t| *t != "checks_requested") {
+                                self.err(v.line, format!("on.merge_group.types: {bad:?} isn't a merge_group type that runs workflows (only checks_requested)"));
+                            }
+                            f.types = Some(ts);
+                        } else if key.starts_with("tags") || key.starts_with("paths") || !self.ref_filter(&key, v, &mut f.refs) {
+                            self.err(k.line, format!("unknown key on.merge_group.{key} (allowed: types, branches, branches-ignore)"));
+                        }
+                    }
+                }
+                self.check_filter(line, name, &f.refs);
+                t.merge_group = Some(f);
+            }
             "workflow_dispatch" => {
                 let mut d = Dispatch::default();
                 if let Some(c) = cfg {
@@ -538,7 +559,7 @@ impl P {
                 t.workflow_dispatch = Some(d);
             }
             other if GITHUB_EVENTS.contains(&other) => t.ignored.push(other.to_string()),
-            other => self.err(line, format!("unknown event {other:?} in on: (githost runs push, pull_request and workflow_dispatch)")),
+            other => self.err(line, format!("unknown event {other:?} in on: (githost runs push, pull_request, merge_group and workflow_dispatch)")),
         }
     }
 
