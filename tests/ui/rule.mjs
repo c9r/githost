@@ -165,7 +165,7 @@ export const FORCE_SELECTOR = 'a[href], button, summary, [role="tab"], [role="me
 //
 // `baselineRule({ scope, tolerance, markTolerance })` returns [{ selector, text, offset, mark? }],
 // offset in px (positive: lower than it should be). Self-contained: serialized into the page.
-export function baselineRule({ scope, tolerance = 0.5, markTolerance = 1 } = {}) {
+export function baselineRule({ scope, tolerance = 0.5, markTolerance = 1, debug = false } = {}) {
   const root = scope ? document.querySelector(scope) : document.body;
   const g = document.createElement("canvas").getContext("2d");
   const ascents = new Map();
@@ -227,8 +227,8 @@ export function baselineRule({ scope, tolerance = 0.5, markTolerance = 1 } = {})
       .sort((a, b) => Math.min(Math.abs(a.rect.left - box.right), Math.abs(a.rect.right - box.left)) - Math.min(Math.abs(b.rect.left - box.right), Math.abs(b.rect.right - box.left)))[0];
     if (!line) continue;
     const offset = Math.round((own.baseline - line.baseline) * 100) / 100;
-    if (Math.abs(offset) > tolerance)
-      out.push({ selector: describe(el), text: el.textContent.trim().replace(/\s+/g, " ").slice(0, 40), offset });
+    if (debug || Math.abs(offset) > tolerance)
+      out.push({ selector: describe(el), text: el.textContent.trim().replace(/\s+/g, " ").slice(0, 40), offset, ok: Math.abs(offset) <= tolerance });
   }
   // A mark beside a name is centered on the name's cap height: its middle within `markTolerance`
   // px of half the cap height above the name's baseline (cap height from canvas metrics, "H").
@@ -247,8 +247,8 @@ export function baselineRule({ scope, tolerance = 0.5, markTolerance = 1 } = {})
     if (!f) continue;
     const m = mark.getBoundingClientRect();
     const offset = Math.round(((m.top + m.bottom) / 2 - (f.baseline - capHeight(t.parentElement) / 2)) * 100) / 100;
-    if (Math.abs(offset) > markTolerance)
-      out.push({ selector: describe(mark), text: `mark beside "${t.nodeValue.trim().slice(0, 30)}"`, offset, mark: true });
+    if (debug || Math.abs(offset) > markTolerance)
+      out.push({ selector: describe(mark), text: `mark beside "${t.nodeValue.trim().slice(0, 30)}"`, offset, mark: true, ok: Math.abs(offset) <= markTolerance });
   }
   return out;
 }
