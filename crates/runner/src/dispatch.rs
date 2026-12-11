@@ -89,23 +89,43 @@ fn handle_inner(sh: &Arc<Shared>, d: &Dispatch) -> Res<()> {
         "pull_request" => d.pr.as_ref().and_then(|p| oid(&p.base_sha)),
         _ => None,
     };
+    // The workflow files first, read by the gateway's engine: a push without any fetches nothing.
+    let files: Vec<(String, Vec<u8>)> = sh.gw.workflows(&d.repo, &d.sha)?.into_iter().filter(|(p, _)| d.workflow.as_ref().is_none_or(|w| w == p)).collect();
+    if files.is_empty() {
+        return Ok(());
+    }
+    let parsed: Vec<(String, Result<Workflow, String>)> = files
+        .into_iter()
+        .map(|(path, bytes)| {
+            let src = String::from_utf8_lossy(&bytes).to_string();
+            let wf = workflow::parse(&path, &src).map_err(|errs| errs.to_string());
+            (path, wf)
+        })
+        .collect();
+    // No blobs: the commit for the github context, and for `paths` filters the trees to diff
+    // (with the base, or the parent); jobs fetch the whole tree when they check out.
+    let paths = d.rerun.is_none() && parsed.iter().any(|(_, w)| w.as_ref().is_ok_and(|w| filter::needs_paths(&w.on, &d.event)));
     let dir = sh.cfg.data.join("dispatch").join(job::sanitize(&d.dispatch_id));
     std::fs::remove_dir_all(&dir).ok();
     let git_base = sh.gw.git_base(&d.repo);
-    // The commit and the one to diff against, one deep; with no base, two deep (the parent).
+    let meta_dir = dir.join("meta");
     let mut wants = vec![sha];
-    wants.extend(base.filter(|b| *b != sha));
-    let depth = if base.is_some() || d.event != "push" { 1 } else { 2 };
-    let store = match git::fetch(&git_base, sh.gw.secret(), &wants, depth, &dir) {
+    let (depth, filter) = if paths {
+        wants.extend(base.filter(|b| *b != sha));
+        (if base.is_some() || d.event != "push" { 1 } else { 2 }, "blob:none")
+    } else {
+        (1, "tree:0")
+    };
+    let store = match git::fetch_filtered(&git_base, sh.gw.secret(), &wants, depth, Some(filter), &meta_dir) {
         Ok(s) => s,
         Err(e) if wants.len() > 1 => {
             eprintln!("runner: dispatch {}: fetching with the base failed ({e}); without it", d.dispatch_id);
-            std::fs::remove_dir_all(&dir).ok();
-            git::fetch(&git_base, sh.gw.secret(), &[sha], 1, &dir)?
+            std::fs::remove_dir_all(&meta_dir).ok();
+            git::fetch_filtered(&git_base, sh.gw.secret(), &[sha], 1, Some(filter), &meta_dir)?
         }
         Err(e) => return Err(e),
     };
-    let store = Arc::new(store);
+    let store = Arc::new(git::Snapshot::new(store, git_base, sh.gw.secret().to_string(), dir.clone()));
 
     // Changed files, for paths filters: lazily, once.
     let mut changed: Option<Option<Vec<String>>> = None;
@@ -127,14 +147,9 @@ fn handle_inner(sh: &Arc<Shared>, d: &Dispatch) -> Res<()> {
             .clone()
     };
 
-    let files = store.workflows(&sha)?;
     let mut threads = Vec::new();
-    for (path, bytes) in files {
-        if d.workflow.as_ref().is_some_and(|w| w != &path) {
-            continue;
-        }
-        let src = String::from_utf8_lossy(&bytes).to_string();
-        let wf = match workflow::parse(&path, &src) {
+    for (path, wf) in parsed {
+        let wf = match wf {
             Ok(w) => w,
             Err(errs) => {
                 invalid_run(sh, d, &path, &path, &format!("Invalid workflow file: {}\n{errs}", path));
@@ -150,7 +165,7 @@ fn handle_inner(sh: &Arc<Shared>, d: &Dispatch) -> Res<()> {
                 "pull_request" => d.pr.as_ref().map(|p| p.base_ref.clone()).unwrap_or_default(),
                 _ => d.git_ref.clone(),
             };
-            let ch = if filter::needs_paths(&wf.on, &d.event) { changed_files(&store) } else { None };
+            let ch = if filter::needs_paths(&wf.on, &d.event) { changed_files(&store.meta) } else { None };
             filter::triggers(&wf.on, &filter::Event { name: &d.event, git_ref: &git_ref, changed: ch.as_deref(), action: pr_action.as_deref() })
         };
         if !fires {
@@ -405,8 +420,8 @@ fn vars_context(d: &Dispatch) -> Value {
     Value::Object(d.vars.iter().map(|(k, v)| (k.clone(), json!(v))).collect())
 }
 
-fn run_workflow(sh: &Arc<Shared>, d: &Dispatch, store: Arc<Store>, sha: ObjectId, wf: Workflow, inputs: Value) -> Res<()> {
-    let github = github_context(d, &wf, &store, sha, &inputs);
+fn run_workflow(sh: &Arc<Shared>, d: &Dispatch, store: Arc<git::Snapshot>, sha: ObjectId, wf: Workflow, inputs: Value) -> Res<()> {
+    let github = github_context(d, &wf, &store.meta, sha, &inputs);
     let mut scope = Scope::default();
     scope.set("github", github.clone());
     scope.set("inputs", inputs.clone());
