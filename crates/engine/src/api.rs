@@ -196,16 +196,31 @@ pub(crate) fn tree_at<'r>(g: &'r gix::Repository, commit: ObjectId, path: &str) 
     }
 }
 
+/// `{commit, path, recursive?, limit?}` → `{commit, path, entries, truncated, total}`. At most
+/// `limit` entries (default and most: `MAX_TREE`, GitHub's git/trees limit); past it `truncated`.
+/// `total` counts a directory's entries (cheap: no object reads past the limit), or is null for
+/// a truncated recursive listing, which stops walking at the limit.
 pub(crate) fn tree(g: &gix::Repository, o: &Value) -> Res<Out> {
     let commit = oid(o, "commit")?;
     let path = clean_path(o);
     let recursive = o.get("recursive").and_then(Value::as_bool).unwrap_or(false);
+    let limit = o.get("limit").and_then(Value::as_u64).map_or(MAX_TREE, |n| (n as usize).min(MAX_TREE));
     let Some(t) = tree_at(g, commit, &path)? else { return Ok(not_found("directory")) };
     let mut entries = Vec::new();
+    let mut total = 0usize;
+    let mut truncated = false;
     let mut stack = vec![(path.clone(), t.id)];
-    while let Some((dir, id)) = stack.pop() {
+    'walk: while let Some((dir, id)) = stack.pop() {
         let t = g.find_tree(id)?;
         for e in t.decode()?.entries.iter() {
+            total += 1;
+            if entries.len() >= limit {
+                truncated = true;
+                if recursive {
+                    break 'walk;
+                }
+                continue;
+            }
             let name = e.filename.to_str_lossy().into_owned();
             let p = if dir.is_empty() { name.clone() } else { format!("{dir}/{name}") };
             let size = if e.mode.is_blob() || e.mode.is_link() {
@@ -218,15 +233,13 @@ pub(crate) fn tree(g: &gix::Repository, o: &Value) -> Res<Out> {
             }
             entries.push(json!({"name": name, "path": p, "type": kind_str(e.mode), "mode": mode_str(e.mode),
                 "oid": e.oid.to_string(), "size": size}));
-            if entries.len() > 100_000 {
-                return Err("tree too large".into());
-            }
         }
     }
     if recursive {
         entries.sort_by(|a, b| a["path"].as_str().cmp(&b["path"].as_str()));
     }
-    Ok(Out::Json(200, json!({"commit": commit.to_string(), "path": path, "entries": entries})))
+    let total = if recursive && truncated { Value::Null } else { json!(total) };
+    Ok(Out::Json(200, json!({"commit": commit.to_string(), "path": path, "entries": entries, "truncated": truncated, "total": total})))
 }
 
 pub(crate) fn blob(g: &gix::Repository, o: &Value) -> Res<Out> {
@@ -272,6 +285,9 @@ pub(crate) fn highlight(cfg: &Cfg, g: &gix::Repository, o: &Value) -> Res<Out> {
     }
     Ok(Out::Json(200, v))
 }
+
+/// Most entries a tree listing returns before it says `truncated` (GitHub's git/trees: 100,000).
+pub(crate) const MAX_TREE: usize = 100_000;
 
 pub(crate) const PATCH_LIMIT: usize = 1 << 20;
 

@@ -15,7 +15,7 @@ use gix::ObjectId;
 use gix::bstr::ByteSlice;
 use serde_json::{Value, json};
 
-use super::api::{self, Out};
+use super::api::{self, MAX_TREE, Out};
 use super::{Cfg, Res, ensure_packs, highlight, markdown};
 
 /// Most commits one history request walks before returning a continuation.
@@ -34,8 +34,6 @@ const INLINE: u64 = 1 << 20;
 /// Largest blob `object` returns (GitHub's git blobs API: 100 MB; past it, 403 `too_large`).
 /// The gateway streams the answer through, so this bounds the engine, not the Worker.
 const MAX_BLOB: u64 = 100 << 20;
-/// Most entries a tree listing returns before it says `truncated` (GitHub: 100,000).
-const MAX_TREE: usize = 100_000;
 /// How long a cached archive's marker is trusted. Must stay under the R2 lifecycle rule that
 /// expires `tmp/` (docs/DEPLOY.md: 1 day); the gateway rebuilds (`force`) if the object is gone.
 const ARCHIVE_TTL: std::time::Duration = std::time::Duration::from_secs(12 * 3600);
@@ -544,9 +542,11 @@ fn entry_json(g: &gix::Repository, name: &str, path: &str, mode: gix::objs::tree
         "oid": id.to_string(), "size": size})
 }
 
-/// `{commit, path}` → one of
-/// `{type: "dir", path, oid, entries}`, `{type: "file"|"symlink", path, oid, mode, size,
-/// content (base64, absent past 1 MiB), target (symlinks)}`, `{type: "submodule", path, oid}`.
+/// `{commit, path, limit?}` → one of
+/// `{type: "dir", path, oid, entries, truncated, total}` (at most `limit` entries, default and
+/// most `MAX_TREE`; `total` counts them all without reading the objects past the limit),
+/// `{type: "file"|"symlink", path, oid, mode, size, content (base64, absent past 1 MiB),
+/// target (symlinks)}`, `{type: "submodule", path, oid}`.
 fn contents(g: &gix::Repository, o: &Value) -> Res<Out> {
     let commit = api::oid(o, "commit")?;
     let path = api::clean_path(o);
@@ -561,17 +561,18 @@ fn contents(g: &gix::Repository, o: &Value) -> Res<Out> {
     };
     let name = path.rsplit('/').next().unwrap_or("").to_owned();
     if mode.is_tree() {
+        let limit = o.get("limit").and_then(Value::as_u64).map_or(MAX_TREE, |n| (n as usize).min(MAX_TREE));
         let t = g.find_tree(id)?;
+        let decoded = t.decode()?;
         let mut entries = Vec::new();
-        for e in t.decode()?.entries.iter() {
+        for e in decoded.entries.iter().take(limit) {
             let n = e.filename.to_str_lossy().into_owned();
             let p = if path.is_empty() { n.clone() } else { format!("{path}/{n}") };
             entries.push(entry_json(g, &n, &p, e.mode, e.oid));
-            if entries.len() >= MAX_TREE {
-                break;
-            }
         }
-        return Ok(Out::Json(200, json!({"type": "dir", "name": name, "path": path, "oid": id.to_string(), "entries": entries})));
+        let total = decoded.entries.len();
+        return Ok(Out::Json(200, json!({"type": "dir", "name": name, "path": path, "oid": id.to_string(), "entries": entries,
+            "truncated": total > entries.len(), "total": total})));
     }
     if mode.is_commit() {
         return Ok(Out::Json(200, json!({"type": "submodule", "name": name, "path": path, "oid": id.to_string()})));
@@ -1011,6 +1012,28 @@ mod tests {
         let files = api::diff_trees(&g, Some(tree(a)), tree(b), Some(&mut spent)).unwrap();
         assert!(files[0].get("hl").is_none());
         let _ = std::fs::remove_dir_all(&cache);
+    }
+
+    #[test]
+    fn big_directories_list_up_to_the_limit_and_say_truncated() {
+        let r = crate::merge::tests::Repo::new("big-dir");
+        for i in 0..12 {
+            r.write(&format!("big/f{i:02}.txt"), &format!("{i}\n"));
+        }
+        r.write("big/sub/x.txt", "x\n");
+        let c = r.commit("README.md", "# r\n", "twelve and a subdirectory");
+        let g = r.open();
+        let Out::Json(200, v) = contents(&g, &json!({"commit": c.to_string(), "path": "big", "limit": 5})).unwrap() else { panic!() };
+        assert_eq!((v["entries"].as_array().unwrap().len(), &v["truncated"], &v["total"]), (5, &json!(true), &json!(13)));
+        let Out::Json(200, v) = contents(&g, &json!({"commit": c.to_string(), "path": "big"})).unwrap() else { panic!() };
+        assert_eq!((v["entries"].as_array().unwrap().len(), &v["truncated"]), (13, &json!(false)));
+        // /api tree: a directory counts all; recursive stops at the limit, total unknown (null).
+        let Out::Json(200, v) = api::tree(&g, &json!({"commit": c.to_string(), "path": "big", "limit": 5})).unwrap() else { panic!() };
+        assert_eq!((v["entries"].as_array().unwrap().len(), &v["truncated"], &v["total"]), (5, &json!(true), &json!(13)));
+        let Out::Json(200, v) = api::tree(&g, &json!({"commit": c.to_string(), "recursive": true, "limit": 4})).unwrap() else { panic!() };
+        assert_eq!((v["entries"].as_array().unwrap().len(), &v["truncated"], &v["total"]), (4, &json!(true), &Value::Null));
+        let Out::Json(200, v) = api::tree(&g, &json!({"commit": c.to_string(), "recursive": true})).unwrap() else { panic!() };
+        assert_eq!((v["entries"].as_array().unwrap().len(), &v["truncated"], &v["total"]), (16, &json!(false), &json!(16)));
     }
 
     #[test]

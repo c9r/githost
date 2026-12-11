@@ -8,6 +8,8 @@ import { ApiError } from "../../../lib/api";
 import { archivePath, blobPath, bytes, commitPath, commitsPath, refName, treePath, repoParam } from "../../../lib/format";
 import { load } from "../../../lib/page";
 
+/** Most entries the page lists of a directory (as GitHub's contents API); the rest: API or clone. */
+const PAGE_MAX = 1000;
 const name = repoParam(Astro.params);
 const path = (Astro.url.searchParams.get("path") ?? "").replace(/^\/+|\/+$/g, "");
 const repo = await load(Astro, () => Astro.locals.api.repo(name));
@@ -16,7 +18,7 @@ const ref = Astro.url.searchParams.get("ref") ?? repo.defaultBranch ?? "";
 let tree: Tree | null = null;
 if (ref) {
   try {
-    tree = await Astro.locals.api.tree(name, { ref, path: path || undefined });
+    tree = await Astro.locals.api.tree(name, { ref, path: path || undefined, limit: PAGE_MAX });
   } catch (e) {
     if (!(e instanceof ApiError && e.status === 404)) throw e;
     if (path) return Astro.redirect(blobPath(name, ref, path), 303);
@@ -26,6 +28,7 @@ if (ref) {
 const parts = path ? path.split("/") : [];
 const entries = tree ? [...tree.entries].sort((a, b) => (a.type === b.type ? a.name.localeCompare(b.name) : a.type === "tree" ? -1 : 1)) : [];
 const parent = parts.slice(0, -1).join("/");
+const more = tree?.truncated ? (tree.total ?? 0) - tree.entries.length : 0;
 ---
 <Layout title={`${path || "Files"} · ${name}`} repo={{ name, tab: "code", code: "files" }}>
   <PageHeader title="Files">{tree && <Fragment slot="description">at <span class="ref">{refName(ref)}</span> · <Oid oid={tree.commit} href={commitPath(name, tree.commit)} /></Fragment>}</PageHeader>
@@ -57,10 +60,17 @@ const parent = parts.slice(0, -1).join("/");
           </tbody>
         </table>
       </div>
+      {more > 0 && (
+        <p class="muted small more">
+          {more.toLocaleString("en")} more {more === 1 ? "entry" : "entries"} not listed: this page shows the first {tree!.entries.length.toLocaleString("en")} of {tree!.total!.toLocaleString("en")}.
+          List them all with the API (<code>GET /api/repos/{name}/tree?path={path}</code>, or v3 <code>git/trees</code>), or clone the repository.
+        </p>
+      )}
     </div>
   )}
 </Layout>
 <style>
   .pathnav { font-size: 0.95rem; }
   .treebar { justify-content: space-between; flex-wrap: wrap; }
+  .more { margin-top: 0.75rem; }
 </style>

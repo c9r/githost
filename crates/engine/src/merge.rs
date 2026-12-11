@@ -366,6 +366,7 @@ pub(crate) mod tests {
         }
         pub(crate) fn write(&self, path: &str, content: &str) {
             let p: &Path = &self.dir.join(path);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
             std::fs::write(p, content).unwrap();
         }
         pub(crate) fn commit(&self, path: &str, content: &str, msg: &str) -> ObjectId {

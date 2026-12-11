@@ -146,6 +146,13 @@ function contentEntry(c: V3Ctx, ref: string, e: { name: string; path: string; ty
   };
 }
 
+/**
+ * Most entries v3 contents lists of a directory (GitHub's documented limit). Each is ~880 B of
+ * JSON with its URLs, so 1,000 is ~0.9 MB; uncapped, 50k entries was 44 MB and +212 MB of
+ * workerd (#103), and ~25–30k reached 128 MB.
+ */
+export const CONTENTS_DIR_MAX = 1000;
+
 const wantsRaw = (req: Request) => /application\/vnd\.github(\.v3)?\.raw/.test(req.headers.get("accept") ?? "");
 
 /** `?per_page` (≤100, default 30) and `?page` (1-based). */
@@ -186,8 +193,17 @@ async function contentsAt(c: V3Ctx, s: RepoState, r: { ref: string; oid: string 
     content?: string;
     target?: string;
     entries?: { name: string; path: string; type: string; oid: string; size: number | null; mode: string }[];
-  }>(c, s, "contents", { commit: r.oid, path });
-  if (v.type === "dir") return v3json(v.entries!.map((e) => contentEntry(c, r.ref, e)));
+    truncated?: boolean;
+    total?: number;
+  }>(c, s, "contents", { commit: r.oid, path, limit: CONTENTS_DIR_MAX });
+  if (v.type === "dir") {
+    // GitHub lists at most 1,000 entries of a directory, silently; past that, git/trees. The
+    // body stays GitHub's (a bare array), and these headers say what was left out and where.
+    const more: Record<string, string> = v.truncated
+      ? { "x-githost-truncated": `${v.entries!.length} of ${v.total} entries`, link: `<${links(c).api}/git/trees/${v.oid}>; rel="tree"` }
+      : {};
+    return v3json(v.entries!.map((e) => contentEntry(c, r.ref, e)), 200, more);
+  }
   const base = contentEntry(c, r.ref, { name: v.name, path: v.path, type: v.type === "submodule" ? "commit" : "blob", oid: v.oid, size: v.size ?? 0, mode: v.mode });
   if (v.type === "submodule") return v3json({ ...base, submodule_git_url: null });
   if (v.type === "symlink") return v3json({ ...base, target: v.target ?? "" });

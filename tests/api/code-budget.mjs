@@ -114,8 +114,9 @@ export async function run(t) {
     await git(w, "commit", "-qm", msg, ...(email ? [`--author=T <${email}>`] : []));
     return git(w, "rev-parse", "HEAD");
   };
-  // A wide, deep tree: 1000 entries in one directory, 2000 more nested 5 deep.
+  // A wide, deep tree: 1001 entries in one directory (one past v3 contents' 1,000), 2000 more nested 5 deep.
   for (let i = 0; i < 1000; i++) put(`wide/f${String(i).padStart(4, "0")}.txt`, `${i}\n`);
+  put("wide/zz-over.txt", "one past 1,000\n");
   for (let i = 0; i < 2000; i++) put(`deep/a${i % 10}/b${i % 7}/c${i % 5}/d${i % 3}/f${i}.txt`, `${i}\n`);
   // Text just under the highlight cap (128 KiB), just over, and over the inline blob cap (1 MiB).
   put("src/near-cap.ts", "export const x: number = 1; // a line of TypeScript\n".repeat(2400).slice(0, 127 * 1024));
@@ -221,7 +222,13 @@ export async function run(t) {
 
   await check("budget: /api code reads at the worst cases (wide tree, long history, 300-commit compare, big blobs, archives, README)", async () => {
     await get(`${A}/tree?ref=main&recursive=1`);
-    await get(`${A}/tree?ref=main&path=wide`);
+    const wide = (await get(`${A}/tree?ref=main&path=wide`)).json();
+    eq([wide.entries.length, wide.truncated, wide.total], [1001, false, 1001], "/tree of a 1,001-entry directory");
+    // #103: a limit (the web tree page asks for 1,000) truncates and counts; recursive truncates.
+    const ten = (await get(`${A}/tree?ref=main&path=wide&limit=10`)).json();
+    eq([ten.entries.length, ten.truncated, ten.total], [10, true, 1001], "/tree?limit=10 of 1,001 entries");
+    const rec = (await get(`${A}/tree?ref=main&recursive=1&limit=50`)).json();
+    eq([rec.entries.length, rec.truncated, rec.total], [50, true, null], "/tree?recursive=1&limit=50");
     await get(`${A}/blob?ref=main&path=big.txt`);
     await get(`${A}/blob?ref=main&path=src%2Fnear-cap.ts`);
     await get(`${A}/raw?ref=main&path=big.txt`);
@@ -249,7 +256,9 @@ export async function run(t) {
 
   await check("budget: /api/v3 contents, git data, commits, compare, archives, blame and readme at the worst cases", async () => {
     await get(`${V()}/contents/`);
-    await get(`${V()}/contents/wide`);
+    // #103: GitHub lists at most 1,000 entries of a directory; the headers say so and where to go.
+    const cw = await get(`${V()}/contents/wide`);
+    eq([cw.json().length, cw.res.headers.get("x-githost-truncated"), /\/git\/trees\/[0-9a-f]{40}>; rel="tree"/.test(cw.res.headers.get("link") ?? "")], [1000, "1000 of 1001 entries", true], "v3 contents of 1,001 entries");
     await get(`${V()}/contents/big.txt`);
     await get(`${V()}/contents/big.txt`, rita, { accept: "application/vnd.github.raw+json" });
     const tree = (await get(`${V()}/git/trees/main?recursive=1`)).json();
