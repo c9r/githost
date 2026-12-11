@@ -26,6 +26,7 @@ import { fileURLToPath } from "node:url";
 import { startFakeRunner } from "../api/fake-runner.mjs";
 import { seedCi } from "../../scripts/seed-ci.mjs";
 import { servePort } from "../port.mjs";
+import { baselineRule } from "./rule.mjs";
 import { captures, checkStates, compare, fullShot, normalize, pack } from "./shoot.mjs";
 import { SELFTEST_CAPTURES, selfTest } from "./selftest.mjs";
 
@@ -60,6 +61,8 @@ const PLANTS = {
   "bar-radius": '.sections a[aria-current="page"], .underline-nav a[aria-current="page"] { border-radius: 6px !important; }',
   // The current tab's and section's bar, with rounded ends (the "pinched" underline).
   "round-bar": '.sections a[aria-current="page"]::after, .underline-nav a[aria-current="page"]::after { border-radius: 2px !important; }',
+  // Every name and ref in running text, 3px below the line's baseline.
+  baseline: ".who, .ref { position: relative; top: 3px; }",
   // Every page's first heading, 1px down.
   shift: "main h1, main h2 { position: relative; top: 1px; }",
 };
@@ -121,7 +124,7 @@ try {
   const st = await selfTest(browser);
   for (const f of st) console.log(`FAIL self-test: ${f}`);
   failures += st.length;
-  say(st.length ? "self-test FAILED" : "self-test passed: planted fill+bar, bar on a rounded box, rounded bar ends, hover fill+bar, a 1px shift and a faint fill each fail; clean controls pass");
+  say(st.length ? "self-test FAILED" : "self-test passed: planted fill+bar, bar on a rounded box, rounded bar ends, hover fill+bar, a name 3px low, an ellipsis ref off its baseline, a 1px shift and a faint fill each fail; clean controls pass");
 
   // 2. A seeded host.
   if (!BASE) {
@@ -168,7 +171,7 @@ try {
   const manifest = existsSync(manifestPath) ? JSON.parse(readFileSync(manifestPath, "utf8")) : null;
   if (!UPDATE && manifest && manifest.browser !== version)
     console.log(`WARN baselines were shot with ${manifest.browser}, this browser is ${version}: anti-aliasing may differ (pnpm ui:baselines to reshoot)`);
-  const visual = [], rules = [];
+  const visual = [], rules = [], baselines = [];
   const written = [], changed = [];
   await Promise.all(THEMES.flatMap((theme) => WIDTHS.map(async (width) => {
     const ctx = await browser.newContext({ viewport: { width, height: width < 600 ? 844 : 900 }, deviceScaleFactor: 1, colorScheme: theme, reducedMotion: "reduce" });
@@ -208,6 +211,9 @@ try {
           const cdp = await ctx.newCDPSession(page);
           for (const v of await checkStates(page, cdp))
             rules.push(`${p.id} (${p.path}) ${theme} ${width} [${v.states.join(", ")}]: ${v.problem}: ${v.selector}\n    ${v.indicators.join("; ")}`);
+          // checkStates left every <details> open, so their contents are checked too.
+          for (const v of await page.evaluate(baselineRule, {}))
+            baselines.push(`${p.id} (${p.path}) ${theme} ${width}: ${v.offset > 0 ? "+" : ""}${v.offset}px off the line's baseline: ${v.selector} "${v.text}"`);
         } finally {
           await page.close();
         }
@@ -230,7 +236,11 @@ try {
     console.log(`\nFAIL state rule: ${rules.length} items break the state rule (docs/UI.md "Checking your page"):`);
     for (const r of rules) console.log(`  ${r}`);
   } else say(`state rule: clean on ${shots} page views at rest, hover, focus and active`);
-  failures += (UPDATE ? 0 : visual.length) + rules.length;
+  if (baselines.length) {
+    console.log(`\nFAIL baseline rule: ${baselines.length} inline components sit off their line's baseline (more than 0.5px; docs/UI.md "Checking your page"):`);
+    for (const b of baselines) console.log(`  ${b}`);
+  } else say(`baseline rule: every name, ref and label in running text on its line's baseline, on ${shots} page views`);
+  failures += (UPDATE ? 0 : visual.length) + rules.length + baselines.length;
 } catch (e) {
   failures++;
   console.log(`FAIL ${e.stack ?? e.message}`);

@@ -1,8 +1,10 @@
 // The gate's proof that it catches what it is for, run before every check (tests/ui/run.mjs):
 // planted fill+bar, a bar on a rounded box and a hover that adds both must each fail the state
 // rule; the clean controls beside them (an underline tab, a filled pill, rounded bordered buttons
-// and cards, a focus ring) must pass; and a 1px shift must fail the visual diff while an unchanged
-// reshoot passes. No host needed: fixtures in a blank page. Returns a list of failures (empty = ok).
+// and cards, a focus ring) must pass; a name 3px low and a ref whose ellipsis box drops its baseline
+// must fail the baseline rule while a clean line passes; and a 1px shift must fail the visual diff
+// while an unchanged reshoot passes. No host needed: fixtures in a blank page. Returns a list of failures (empty = ok).
+import { baselineRule } from "./rule.mjs";
 import { capture, checkStates, compare, settle } from "./shoot.mjs";
 
 const CSS = `
@@ -30,6 +32,15 @@ const CSS = `
   .pinched[aria-current]::after { content: ""; position: absolute; left: 8px; right: 8px; bottom: -1px; height: 2px; background: #c33; border-radius: 2px; }
   /* planted: a hover that adds a fill and a bar to an item at rest */
   .hoverboth:hover { background: #eee; border-bottom: 2px solid #c33; }
+  /* the baseline rule: a name and a ref in running text, on the line's baseline */
+  .who { display: inline-flex; align-items: baseline; gap: 4px; max-width: 100%; }
+  .who > .mark { align-self: center; display: inline-grid; place-items: center; width: 20px; height: 20px; font-size: 10px; line-height: 1; background: #446; color: #fff; }
+  .who > a { min-width: 0; overflow: clip; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+  .ref { display: inline-block; max-width: 100%; overflow: clip; text-overflow: ellipsis; white-space: nowrap; font: 12px/18px ui-monospace, monospace; padding: 0 4px; background: #eef; }
+  /* planted: the name 3px low */
+  .low .who { position: relative; top: 3px; }
+  /* planted: the old ellipsis box (overflow: hidden puts an inline-block's baseline at its bottom edge) */
+  .hidden .ref { overflow: hidden; }
 `;
 
 const page = (body) => `<!doctype html><html><head><style>${CSS}</style></head><body>${body}</body></html>`;
@@ -64,6 +75,17 @@ export async function selfTest(browser) {
       const hit = found.find((v) => v.problem === t.want && (!t.state || v.states.includes(t.state)));
       if (!hit) fails.push(`planted ${t.name}: not caught (found: ${JSON.stringify(found)})`);
       else if (found.length !== 1) fails.push(`planted ${t.name}: expected one violation, found ${found.length}`);
+    }
+    // The baseline rule: names and refs on the line's baseline pass; 3px low, or an ellipsis box
+    // that puts its baseline at its bottom edge, fails.
+    const line = (cls) => `<p class="${cls}">Merged by <span class="who"><span class="mark">A</span><a href="#n">ada-lovelace</a></span> into <code class="ref">main</code> today.</p>`;
+    await p.setContent(page(line("")));
+    const ok = await p.evaluate(baselineRule, {});
+    if (ok.length) fails.push(`baseline rule on a clean line: ${JSON.stringify(ok)}`);
+    for (const [cls, name, want] of [["low", "a name 3px low", ".who"], ["hidden", "a ref with overflow: hidden", ".ref"]]) {
+      await p.setContent(page(line(cls)));
+      const found = await p.evaluate(baselineRule, {});
+      if (!found.some((v) => v.selector.includes(want))) fails.push(`planted ${name}: not caught by the baseline rule (found: ${JSON.stringify(found)})`);
     }
     // The visual diff: an unchanged reshoot passes, a box moved 1px down fails.
     const shot = async (shift) => {
