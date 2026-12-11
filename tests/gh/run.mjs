@@ -168,7 +168,7 @@ async function check(name, fn) {
     console.log(`PASS ${name} (${Date.now() - t} ms)`);
   } catch (e) {
     failures++;
-    console.log(`FAIL ${name}: ${String(e.message).split("\n").slice(0, 30).join("\n  ")}`);
+    console.log(`FAIL ${name}: ${String(e.message).split("\n").slice(0, 400).join("\n  ")}`);
   }
 }
 const expect = (c, msg) => {
@@ -236,15 +236,18 @@ function ghEnv(home, token) {
 function ghUser(agent) {
   const home = join(tmp, `home-${agent.name}`);
   mkdirSync(join(home, ".config/gh"), { recursive: true });
-  // gh's own git credential helper serves only https hosts, so on this http path git gets the
-  // token from a credential store, as a user would set up (docs/API.md "gh").
+  // gh's own git credential helper serves only https hosts, and for `gh repo clone` gh clears
+  // every other helper for the host (`-c credential.http://github.localhost.helper=`). So on this
+  // http path git gets the agent's name and token from GIT_ASKPASS, which git asks before giving
+  // up (GIT_TERMINAL_PROMPT=0) and gh leaves alone (docs/API.md "gh").
   writeFileSync(
     join(home, ".gitconfig"),
-    `[user]\n\tname = ${agent.name}\n\temail = ${agent.name}@users.noreply.github.localhost\n[init]\n\tdefaultBranch = main\n` +
-      `[credential "http://github.localhost"]\n\thelper = store\n`,
+    `[user]\n\tname = ${agent.name}\n\temail = ${agent.name}@users.noreply.github.localhost\n[init]\n\tdefaultBranch = main\n`,
   );
-  writeFileSync(join(home, ".git-credentials"), `http://${encodeURIComponent(agent.name)}:${encodeURIComponent(agent.token)}@github.localhost\n`, { mode: 0o600 });
-  const env = ghEnv(home, agent.token);
+  const askpass = join(home, "git-askpass.sh");
+  const q = (v) => `'${String(v).replace(/'/g, "'\\''")}'`;
+  writeFileSync(askpass, `#!/bin/sh\ncase "$1" in\n  Username*) printf '%s\\n' ${q(agent.name)} ;;\n  *) printf '%s\\n' ${q(agent.token)} ;;\nesac\n`, { mode: 0o700 });
+  const env = { ...ghEnv(home, agent.token), GIT_ASKPASS: askpass };
   /** Run gh; resolves {code, stdout, stderr, calls}. Throws if it sent an operation not in the catalog. */
   const gh = (args, { cwd = tmp, input, ok = true } = {}) =>
     new Promise((resolve, reject) => {
@@ -254,7 +257,7 @@ function ghUser(agent) {
         const command = args[0] === "api" ? "gh api" : `gh ${args.slice(0, 2).join(" ")}`;
         const problems = checkCatalog(calls, command);
         const r = { code, stdout, stderr, calls };
-        const tail = () => `\n--- stdout\n${stdout.slice(-1500)}\n--- stderr (tail)\n${stderr.slice(-3000)}`;
+        const tail = () => `\n--- stdout\n${stdout.slice(-1500)}\n--- stderr (tail)\n${stderr.slice(-20000)}`;
         if (problems.length) return reject(new Error(`gh ${args.join(" ")}: ${problems.join("; ")}${tail()}`));
         if (ok && code !== 0) return reject(new Error(`gh ${args.join(" ")} exited ${code}${tail()}`));
         resolve(r);

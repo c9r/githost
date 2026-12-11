@@ -91,8 +91,7 @@ export default async function pr({ R, tmp, admin, mkAgent, ghUser, check, expect
     await gina.gh(["pr", "merge", String(m), "-R", full, "--squash", "--delete-branch"]);
     const j = await rest(`repos/${full}/pulls/${m}`);
     eq(j.merged, true, "merged");
-    const b = await gina.gh(["api", `repos/${full}/branches/squashme`], { ok: false });
-    expect(b.code !== 0 && /HTTP 404/.test(b.stderr), "branch deleted");
+    eq(gina.git(["ls-remote", "--heads", "origin", "squashme"], dir), "", "the head branch is gone");
   });
   await check("gh pr merge --auto: waits for the required check, then merges", async () => {
     await admin("PUT", `/api/v3/repos/${full}/branches/main/protection`, {
