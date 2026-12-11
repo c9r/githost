@@ -2,10 +2,10 @@
 // API (test/mock), drive it with a real Chrome, and require every page to be axe-clean
 // (WCAG 2.2 A/AA plus best practices) in both light and dark themes.
 //
-// Chrome: $CHROME_PATH, else the usual install locations. Without one, the browser tests skip.
-// UI_TEST_BROWSER=0 skips them too (gate.mjs, unless the change touches pages);
-// UI_TEST_PROGRAM_BROWSER=1 uses the platform browser instead of launching a local Chrome;
-// UI_TEST_AXE_OFF=rule,rule turns named axe rules off (gate.mjs: target-size, until its fix lands).
+// The in-browser checks are opt-in: they run only with UI_TEST_BROWSER=1 (scripts/gate.mjs sets it
+// when the change touches pages), so a bare `node --test` starts no Chrome. Then the platform
+// browser ($PROGRAM_BROWSER) when set, else a local Chrome ($CHROME_PATH or the usual install
+// locations); without either they skip. UI_TEST_AXE_OFF=rule,rule turns named axe rules off.
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -123,13 +123,12 @@ before(async () => {
     if (Date.now() > deadline || server.exitCode !== null) throw new Error(`wrangler dev didn't come up:\n${out}`);
     await new Promise((r) => setTimeout(r, 250));
   }
-  if (process.env.UI_TEST_BROWSER === "0") {
-    // Off (scripts/gate.mjs sets it unless the change touches pages): no browser at all, so
-    // nothing keeps the owner's display awake; the jsdom audit below still runs.
-    browserError = "UI_TEST_BROWSER=0: in-browser checks off";
-  } else if (process.env.PROGRAM_BROWSER && process.env.UI_TEST_PROGRAM_BROWSER) {
-    // Opt-in (UI_TEST_PROGRAM_BROWSER=1): the platform browser, a DevTools endpoint that reaches
-    // loopback, so no local Chrome is needed.
+  if (process.env.UI_TEST_BROWSER !== "1") {
+    // Off unless asked for (scripts/gate.mjs asks when the change touches pages): no browser at
+    // all, so nothing keeps the owner's display awake; the jsdom audit below still runs.
+    browserError = "in-browser checks off (UI_TEST_BROWSER=1 runs them)";
+  } else if (process.env.PROGRAM_BROWSER) {
+    // The platform browser, a DevTools endpoint that reaches loopback: no local Chrome launch.
     const { chromium } = require("playwright-core");
     try {
       browser = await chromium.connectOverCDP(process.env.PROGRAM_BROWSER);

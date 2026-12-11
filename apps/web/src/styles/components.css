@@ -629,6 +629,16 @@ h2 .counter {
   flex: 1 1 auto;
   min-width: 0;
 }
+/* 24px targets (WCAG 2.2 2.5.8) in list rows, from padding on the hit area, not larger type: a
+   row's title link (inline: block padding grows the target, not the line) and the names in its
+   meta line (negative margins keep the line's height). */
+.pull-title a {
+  padding-block: 0.25rem;
+}
+.box-row-meta .who > a {
+  padding-block: 3px;
+  margin-block: -3px;
+}
 .box-row-meta {
   color: var(--fg-muted);
   font-size: var(--text-xs);
