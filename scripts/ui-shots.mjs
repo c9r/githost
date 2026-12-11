@@ -54,6 +54,9 @@ const ROW_TARGETS = [
   { id: "labels", title: "Labels in a timeline", shot: "pull-branch", rows: "li.ev:has(.label)" },
   { id: "pull-rows", title: "Pull request list rows", shot: "pulls", rows: "li.pull-row" },
   { id: "files", title: "A commit's changed files", shot: "commit", rows: "ul.filelist" },
+  { id: "icon-rows", title: "Two-line rows with a leading icon (/-/ui)", shot: "ui", rows: "li.box-row:has(> .octicon:first-child + .box-row-main > .box-row-meta)" },
+  { id: "merge-checks", title: "A pull request's merge checks", shot: "pull-branch", rows: "ul.mb-checks" },
+  { id: "history", title: "The Code tab's latest-commit bar (History)", shot: "repo", rows: ".box-header.latest" },
 ];
 const ROWS_PER_TARGET = 6;
 const THEMES = ["light", "dark"];
