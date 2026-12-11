@@ -90,7 +90,7 @@ Creating one is refused and says why, in the caller's spelling:
 **Tokens** look like GitHub's: `ghp_` + 43 characters + the account's login (sessions:
 `gho_…`). The login on the end routes the token to its account with no lookup. A job's
 `GITHUB_TOKEN` is `ghs_…` (docs/CI.md): signed rather than stored, it acts as `github-actions`
-with the write role on its own repository only, capped by the job's `permissions:`. It is
+with the write role on its own repository only, capped by the job's `permissions:`. Its calls are rate-limited per job, 1,000 an hour (*Rate limits*). It is
 accepted as Bearer, `token`, or Basic with any username, and refused (401) once the job has
 finished. On account endpoints such as `/user` it is refused.
 
