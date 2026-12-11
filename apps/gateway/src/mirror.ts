@@ -13,12 +13,18 @@
 //   copy is current when the write returns), and the alarm retries what failed or was left.
 // - remirror(): every row (or a filter's) back into the outbox, drained a page per alarm step;
 //   D1 is rebuildable from the DO (backup and restore rely on it).
+// - remirror({ prune: true }) also removes what D1 has and the DO doesn't (a DO recovered to an
+//   earlier moment): once the outbox is empty, the alarm pages D1's keys table by table by keyset
+//   (≤ MIRROR_KEYS per query), and queues the ones absent here; the drain deletes them. The cursor
+//   is in `mirror_prune`, so a restart resumes it. mirrorStatus() says when it's done.
 //
-// Subrequests (the DO's own, never the Worker request's): one batch() per drain page; a write
-// drains at most MIRROR_PAGES_PER_FLUSH pages, the alarm MIRROR_PAGES_PER_ALARM, then re-arms.
+// Subrequests (the DO's own, never the Worker request's): one batch() per drain page, one query
+// per prune page; a write drains at most MIRROR_PAGES_PER_FLUSH pages, the alarm
+// MIRROR_PAGES_PER_ALARM pages of either, then re-arms.
 
 import type { Migration } from "./migrate";
 import outbox0001 from "../migrations/mirror/0001-outbox.sql";
+import prune0003 from "../migrations/mirror/0003-prune.sql";
 
 export interface MirrorTable {
   /** Table name, the same in the DO and in D1. */
@@ -34,6 +40,17 @@ export const MIRROR_BYTES = 512 * 1024;
 export const MIRROR_PAGES_PER_ALARM = 8;
 export const MIRROR_PAGES_PER_FLUSH = 8;
 
+export interface MirrorStatus {
+  /** Keys waiting to reach D1. */
+  pending: number;
+  /** A prune (remirror({ prune: true })) is under way. */
+  pruning: boolean;
+  /** When the last prune finished (ms since the epoch): D1 then held exactly the DO's rows. */
+  done_at: number | null;
+}
+
+export type RemirrorFilter = { table: string; where: string; args: unknown[] };
+
 const keyJson = (t: MirrorTable, row: "NEW" | "OLD") => `json_array(${t.key.map((k) => `${row}.${k}`).join(", ")})`;
 /** `value->>0, value->>1, …` over json_each's rows. */
 const pick = (n: number) => Array.from({ length: n }, (_, i) => `value->>${i}`).join(", ");
@@ -42,16 +59,17 @@ const tuple = (cols: readonly string[]) => (cols.length === 1 ? cols[0] : `(${co
 /**
  * The mirror's schema entries for a writer DO's migration list (src/migrate.ts), aspect "mirror":
  * v1 the outbox; v2 every existing row's key into it, once, so D1 gets rows from before the mirror
- * (local SQL, bounded by this object's rows; the alarm drains it).
+ * (local SQL, bounded by this object's rows; the alarm drains it); v3 the prune cursor.
  */
 export function mirrorMigrations(tables: readonly MirrorTable[]): Migration[] {
   return [
     { aspect: "mirror", version: 1, name: "outbox", sql: outbox0001 },
     { aspect: "mirror", version: 2, name: "seed", run: (st) => seed(st.sql, tables) },
+    { aspect: "mirror", version: 3, name: "prune", sql: prune0003 },
   ];
 }
 
-function seed(sql: SqlStorage, tables: readonly MirrorTable[], only?: { table: string; where: string; args: unknown[] }): number {
+function seed(sql: SqlStorage, tables: readonly MirrorTable[], only?: RemirrorFilter): number {
   let n = 0;
   for (const t of tables) {
     if (only && only.table !== t.name) continue;
@@ -127,20 +145,24 @@ export class Mirror {
     return bookmark;
   }
 
-  /** The alarm's part: up to MIRROR_PAGES_PER_ALARM pages; re-arms if anything is left. */
+  /**
+   * The alarm's part: up to MIRROR_PAGES_PER_ALARM pages, each a drain page or, once the outbox
+   * is empty, a prune page; re-arms if anything is left.
+   */
   async alarm(): Promise<void> {
     for (let i = 0; i < MIRROR_PAGES_PER_ALARM; i++) {
-      const run = this.chain.then(() => this.drainPage());
+      // A page drained (more may follow), or, with the outbox empty, a prune page.
+      const run = this.chain.then(async () => ((await this.drainPage()).empty ? this.prunePage() : true));
       this.chain = run.catch(() => {});
-      let empty = false;
+      let more = false;
       try {
-        empty = (await run).empty;
+        more = await run;
       } catch (e) {
-        console.error("mirror: drain failed; retrying in 5 s", e);
+        console.error("mirror: drain or prune failed; retrying in 5 s", e);
         await this.ctx.storage.setAlarm(Date.now() + 5000);
         return;
       }
-      if (empty) return;
+      if (!more) return;
     }
     await this.arm();
   }
@@ -154,10 +176,62 @@ export class Mirror {
    * Every row of every table (or of `only`, filtered by `where`) back into the outbox, then
    * drained by the alarm. Local SQL only (no subrequests): the outbox is the DO's own.
    */
-  async remirror(only?: { table: string; where: string; args: unknown[] }): Promise<number> {
+  async remirror(only?: RemirrorFilter): Promise<number> {
     const n = seed(this.ctx.storage.sql, this.tables, only);
     await this.arm();
     return n;
+  }
+
+  /**
+   * Every row back into the outbox (as remirror()), then, alarm-driven, delete from D1 every row
+   * the DO doesn't have. Returns at once; mirrorStatus() reports progress. Restarts a prune
+   * already under way from the first table.
+   */
+  async prune(): Promise<{ queued: number }> {
+    const queued = seed(this.ctx.storage.sql, this.tables);
+    this.ctx.storage.sql.exec("INSERT OR REPLACE INTO mirror_prune (id, tbl, after, pruning, done_at) VALUES (1, 0, NULL, 1, NULL)");
+    await this.arm();
+    return { queued };
+  }
+
+  status(): MirrorStatus {
+    const p = this.ctx.storage.sql.exec<{ pruning: number; done_at: number | null }>("SELECT pruning, done_at FROM mirror_prune WHERE id = 1").toArray()[0];
+    return { pending: this.pending(), pruning: !!p?.pruning, done_at: p?.done_at ?? null };
+  }
+
+  /**
+   * One prune page, with the outbox empty: the next ≤ MIRROR_KEYS of D1's keys in the cursor's
+   * table, after its last key; those the DO lacks go into the outbox (the drain deletes them).
+   * At the end of the last table, and with nothing left to drain, the prune is done.
+   * Returns whether there is more to do.
+   */
+  private async prunePage(): Promise<boolean> {
+    const sql = this.ctx.storage.sql;
+    const cur = sql.exec<{ tbl: number; after: string | null }>("SELECT tbl, after FROM mirror_prune WHERE id = 1 AND pruning = 1").toArray()[0];
+    if (!cur) return false;
+    const t = this.tables[cur.tbl];
+    if (!t) {
+      sql.exec("UPDATE mirror_prune SET pruning = 0, done_at = ? WHERE id = 1", Date.now());
+      return false;
+    }
+    await this.ready();
+    const after: unknown[] | null = cur.after === null ? null : JSON.parse(cur.after);
+    const { results } = await this.db()
+      .withSession("first-primary")
+      .prepare(
+        `SELECT json_array(${t.key.join(", ")}) AS k FROM ${t.name} ${after ? `WHERE ${tuple(t.key)} > ${tuple(t.key.map(() => "?"))}` : ""} ORDER BY ${t.key.join(", ")} LIMIT ?`,
+      )
+      .bind(...(after ?? []), MIRROR_KEYS)
+      .all<{ k: string }>();
+    const keys = `[${results.map((r) => r.k).join(",")}]`;
+    sql.exec(
+      `INSERT OR IGNORE INTO mirror_outbox (tbl, k) SELECT '${t.name}', value FROM json_each(?) AS j
+       WHERE NOT EXISTS (SELECT 1 FROM ${t.name} WHERE ${tuple(t.key)} = ${tuple(t.key.map((_, i) => `j.value->>${i}`))})`,
+      keys,
+    );
+    if (results.length < MIRROR_KEYS) sql.exec("UPDATE mirror_prune SET tbl = tbl + 1, after = NULL WHERE id = 1");
+    else sql.exec("UPDATE mirror_prune SET after = ? WHERE id = 1", results[results.length - 1]!.k);
+    return true;
   }
 
   /** One page: read the keys' current rows, send one batch, clear what was sent. */
