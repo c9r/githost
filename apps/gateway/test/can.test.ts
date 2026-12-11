@@ -76,7 +76,7 @@ describe("can", () => {
     const rita = bot("rita", "acme");
     expect(can(rita, scoped, "contents:read")).toEqual({ ok: true, role: "read" });
     expect(can(rita, scoped, "issues:write").ok).toBe(true); // readers open issues
-    expect(can(rita, scoped, "contents:write")).toMatchObject({ ok: false, status: 403, reason: "pushing to this repository needs the write role (you have read)", hint: "open a review or ask an admin for write access" });
+    expect(can(rita, scoped, "contents:write")).toMatchObject({ ok: false, status: 403, reason: "pushing to this repository needs the write role (you have read)", hint: "open a review or ask an admin for write access", readOnly: true });
     expect(can(rita, scoped, "issues:triage")).toMatchObject({ ok: false, status: 403 });
     const m = orgRepo({ collaborators: { mia: { role: "maintain", refs: null } } });
     expect(can(user("mia"), m, "settings:write").ok).toBe(true);
