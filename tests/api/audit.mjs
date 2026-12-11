@@ -40,7 +40,9 @@ export function record(method, path, headers, status = 200) {
   const route = routeOf(method, path);
   if (!route) return;
   // A 304 (an early conditional answer) is its own row: it should cost less than the 200.
-  const k = status === 304 ? `${route} (304)` : route;
+  // GET pull as text (Accept: …diff/…patch, its 406 included) is its own row too: it reads the engine's text.
+  const text = route.endsWith("/pulls/{n}") && ((headers.get("content-type") ?? "").startsWith("text/plain") || status === 406);
+  const k = status === 304 ? `${route} (304)` : text ? `${route} (text)` : route;
   const h = headers.get("x-githost-subrequests");
   if (h === null || !/^\d+$/.test(h)) return void missing.push(`${method} ${path}`);
   costs.set(k, Math.max(costs.get(k) ?? 0, Number(h)));
@@ -60,6 +62,8 @@ export const CEILINGS = {
   // makes anyway): auth 3 + that read. GET pull's skips the engine and settle (8–10 → 4).
   "GET {v3}/pulls (304)": 4, "GET {v3}/pulls/{n} (304)": 4, "GET {v3}/pulls/{n}/reviews (304)": 4,
   "GET {v3}/pulls/{n}/comments (304)": 4, "GET {v3}/pulls/{n}/threads (304)": 4,
+  // GET pull as .diff or .patch: auth 3, the pull, the state, the engine's text (streamed; 406 past 300 files or 3 MB).
+  "GET {v3}/pulls/{n} (text)": 6, "GET {repo}/pulls/{n} (text)": 6,
   "GET {v3}/issues (304)": 4, "GET {v3}/issues/{n} (304)": 4, "GET {v3}/issues/{n}/comments (304)": 4,
   // platform's automatic ETag over a built body (conditionalize): no saving, same count.
   "GET {v3}/labels (304)": 4,

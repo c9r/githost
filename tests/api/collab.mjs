@@ -787,5 +787,62 @@ export async function collab(t) {
     await ok("PATCH", `${V}/pulls/${pr.number}`, { auth: bearer(alice), body: { state: "closed" } });
   });
 
+  await check("collab: GET pull as application/vnd.github.v3.diff and .patch (gh pr diff), streamed from the engine; 406 past 300 files", async () => {
+    const V = `/api/v3/repos/acceptance/${R}`;
+    await git(work, "fetch", "-q", remote(R, alice), "main");
+    await git(work, "checkout", "-q", "-B", "text", "FETCH_HEAD");
+    const base = await git(work, "rev-parse", "HEAD");
+    writeFileSync(join(work, "text-a.txt"), "alpha\nbeta\n");
+    await git(work, "add", ".");
+    await git(work, "commit", "-qm", "text: add a\n\nWith a body line.");
+    writeFileSync(join(work, "text-a.txt"), "alpha\nBETA\n");
+    writeFileSync(join(work, "text-b.txt"), "gamma\n");
+    await git(work, "add", ".");
+    await git(work, "commit", "-qm", "text: change a, add b");
+    const head = await git(work, "rev-parse", "HEAD");
+    await git(work, "push", "-q", "-f", remote(R, alice), "text");
+    const pr = await ok("POST", `${V}/pulls`, { auth: bearer(alice), body: { title: "as text", head: "text", base: "main" } });
+    const as = (type, n = pr.number) => call("GET", `${V}/pulls/${n}`, { auth: bearer(rita), headers: { accept: `application/vnd.github.${type}` } });
+    // The diff: merge-base..head, as `git diff` writes it.
+    const d = await as("v3.diff");
+    eq([d.status, d.headers.get("content-type")], [200, "text/plain; charset=utf-8"], `diff: ${d.status} ${d.text}`);
+    const want = await git(work, "diff", "--no-color", "--no-renames", `${base}..${head}`);
+    eq(d.text.trimEnd(), want.trimEnd(), "the diff is git diff's");
+    expect(Number(d.headers.get("x-githost-subrequests")) <= 4, `diff: ${d.headers.get("x-githost-subrequests")} subrequests`);
+    // The patch: one mail per commit, oldest first, as `git format-patch` writes them.
+    const p = await as("v3.patch");
+    eq(p.status, 200, `patch: ${p.status} ${p.text}`);
+    const mails = p.text.split(/^From [0-9a-f]{40} Mon Sep 17 00:00:00 2001$/m).slice(1);
+    eq(mails.length, 2, `two patches: ${p.text.slice(0, 400)}`);
+    expect(/^Subject: \[PATCH 1\/2\] text: add a$/m.test(mails[0]) && /With a body line\./.test(mails[0]) && /^\+beta$/m.test(mails[0]), `first patch ${mails[0]}`);
+    expect(/^Subject: \[PATCH 2\/2\] text: change a, add b$/m.test(mails[1]) && /^-beta\n\+BETA$/m.test(mails[1]) && /^new file mode 100644$/m.test(mails[1]), `second patch ${mails[1]}`);
+    expect(/^From: .+ <.+>$/m.test(mails[0]) && /^Date: \w{3}, \d{1,2} \w{3} \d{4} \d\d:\d\d:\d\d [+-]\d{4}$/m.test(mails[0]), "From and Date headers");
+    // `git am` takes it back.
+    const am = join(tmp, "collab-am");
+    await git(tmp, "clone", "-q", remote(R, alice), am);
+    await git(am, "checkout", "-q", base);
+    writeFileSync(join(tmp, "collab.patch"), p.text);
+    await git(am, "-c", "user.name=t", "-c", "user.email=t@example.com", "am", "-q", join(tmp, "collab.patch"));
+    eq(await git(am, "rev-parse", "HEAD^{tree}"), await git(work, "rev-parse", "HEAD^{tree}"), "git am of the patch gives head's tree");
+    // JSON is still the default, and an outsider is refused the text too.
+    eq((await ok("GET", `${V}/pulls/${pr.number}`, { auth: bearer(rita) })).number, pr.number, "JSON by default");
+    expect([403, 404].includes((await call("GET", `${V}/pulls/${pr.number}`, { auth: bearer(olga), headers: { accept: "application/vnd.github.v3.diff" } })).status), "an outsider gets no diff");
+    // Past 300 files: 406 with GitHub's message, and nothing built.
+    await git(work, "checkout", "-q", "-B", "wide", base);
+    for (let i = 0; i < 301; i++) writeFileSync(join(work, `wide-${i}.txt`), `${i}\n`);
+    await git(work, "add", ".");
+    await git(work, "commit", "-qm", "301 files");
+    await git(work, "push", "-q", "-f", remote(R, alice), "wide");
+    const wide = await ok("POST", `${V}/pulls`, { auth: bearer(alice), body: { title: "too wide", head: "wide", base: "main" } });
+    for (const type of ["v3.diff", "diff", "v3.patch"]) {
+      const r = await as(type, wide.number);
+      eq(r.status, 406, `${type} of 301 files: ${r.status}`);
+      const v = JSON.parse(r.text);
+      expect(/^Sorry, the diff exceeded the maximum number of files \(300\)/.test(v.message) && v.errors?.[0]?.code === "too_large", `406 body ${r.text}`);
+    }
+    await ok("PATCH", `${V}/pulls/${pr.number}`, { auth: bearer(alice), body: { state: "closed" } });
+    await ok("PATCH", `${V}/pulls/${wide.number}`, { auth: bearer(alice), body: { state: "closed" } });
+  });
+
   return { R, alice, walt, rita, olga, work, api, n1 };
 }

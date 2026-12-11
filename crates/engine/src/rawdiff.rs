@@ -66,6 +66,7 @@ fn tree_diff(g: &gix::Repository, old: Option<ObjectId>, new: ObjectId, cap: &mu
     changes.sort_by(|a, b| a.location().cmp(b.location()));
     // The file count is known before any patch is built: past the cap, nothing is.
     if changes.len() + cap.files > cap.max_files {
+        cap.files += changes.len();
         return Ok(Err(TooLarge));
     }
     for c in changes {
