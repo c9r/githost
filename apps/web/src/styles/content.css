@@ -33,7 +33,6 @@
 }
 .event .who > a {
   display: inline-block;
-  vertical-align: bottom;
   max-width: 16rem;
 }
 .event .ref {
