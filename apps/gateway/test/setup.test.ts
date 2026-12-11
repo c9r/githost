@@ -27,9 +27,12 @@ describe("/-/setup/migrate", () => {
     // Not under /internal, which stays one boundary: SETUP_TOKEN opens nothing there.
     expect((await call(T, "POST", "/internal/setup/migrate", auth(T.SETUP_TOKEN))).status).not.toBe(200);
   });
-  it("runs every migrator, page by page, and says when it's done", async () => {
-    const r = await call(T, "POST", "/-/setup/migrate", auth(T.SETUP_TOKEN), { next: null });
-    expect(r).toEqual({ status: 200, json: { migrated: expect.any(Object), next: null } });
+  it("is the D1 sync: repeated, it reaches pending 0", async () => {
+    let r = await call(T, "POST", "/-/setup/migrate", auth(T.SETUP_TOKEN));
+    for (let i = 0; r.status === 200 && (r.json as { pending: number }).pending > 0 && i < 20; i++)
+      r = await call(T, "POST", "/-/setup/migrate", auth(T.SETUP_TOKEN));
+    expect(r.status).toBe(200);
+    expect(r.json).toMatchObject({ pending: 0, accounts: { pending: 0 } });
     expect((await call(T, "GET", "/-/setup/migrate", auth(T.SETUP_TOKEN))).status).toBe(404);
   });
 });
