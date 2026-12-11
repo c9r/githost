@@ -838,9 +838,14 @@ pull request shows a `merged` event (with the merge `commit_id`) immediately bef
 
 **References.** `#n` or `owner/repo#n` in an issue's or pull request's body (when opened or
 edited) or in a comment adds a `cross-referenced` event to issue `n`, once per referring issue:
-`{"event": "cross-referenced", "actor", "source": {"type": "issue", "issue": {"number", "title",
-"url", "html_url", "repository": {"full_name"}, "pull_request"?}}}`. Its participants are
-notified as for a mention. Code spans and fenced blocks don't count. References to another
+`{"event": "cross-referenced", "actor", "source": {"type": "issue", "issue": {…}}}`. A source in
+the same repository is GitHub's whole issue object as it is now (`state`, `state_reason`,
+`closed_at`, `user`, `labels`…, and for a pull request `pull_request.merged_at`), plus
+`repository: {full_name, url}`, so a reader can tell the referring pull request has since
+merged or closed. Another repository's source is what was recorded when it referred:
+`{"number", "title", "url", "html_url", "repository": {"full_name"}, "pull_request"?}`, without
+its state (reading it live would cost a call per source). Its participants are notified as for
+a mention. Code spans and fenced blocks don't count. References to another
 repository's issues are recorded there only when this repository is public. They go
 through platform's events router to collab's consumer, at most 3 per write.
 

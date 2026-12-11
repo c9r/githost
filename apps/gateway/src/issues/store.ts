@@ -768,7 +768,7 @@ export function deleteMilestone(db: Db, a: Actor, n: number, now: number): void 
 
 // ---- timeline ----
 
-export function issueEvents(sql: SqlStorage, n: number, page: number, perPage: number) {
+export function issueEvents(sql: SqlStorage, n: number, page: number, perPage: number, full: string | null = null) {
   const rows = sql
     .exec<{ id: number; issue: number; event: string; actor: string; actorKind: Kind; at: number; data: string }>(
       "SELECT id, issue, event, actor, actor_kind AS actorKind, at, data FROM issue_events WHERE issue = ? ORDER BY id LIMIT ? OFFSET ?",
@@ -780,7 +780,26 @@ export function issueEvents(sql: SqlStorage, n: number, page: number, perPage: n
   return {
     items: rows as IssueEventRow[],
     total: sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM issue_events WHERE issue = ?", n).one().n,
+    sources: full ? crossSources(sql, rows, full) : [],
   };
+}
+
+/**
+ * The issues and pull requests of this repository that cross-referenced issue events on this
+ * page name as their source, as they are now (state, closed_at, merged_at…), so the timeline
+ * shows GitHub's whole `source.issue`. At most one per event on the page: a fixed number of
+ * queries (issueData), no subrequests. Another repository's source keeps what was recorded.
+ */
+function crossSources(sql: SqlStorage, rows: { event: string; data: string }[], full: string): IssueData[] {
+  const nums = new Set<number>();
+  for (const r of rows) {
+    if (r.event !== "cross-referenced") continue;
+    const src = (JSON.parse(r.data) as { source?: { repo?: string; number?: number } }).source;
+    if (src?.repo === full && typeof src.number === "number") nums.add(src.number);
+  }
+  if (!nums.size) return [];
+  const found = sql.exec<IssueRow>(`SELECT ${ISSUE_COLS} FROM issues WHERE number IN (SELECT value FROM json_each(?))`, json([...nums])).toArray();
+  return issueData(sql, found);
 }
 
 // ---- references between issues (issues/refs.ts) ----
