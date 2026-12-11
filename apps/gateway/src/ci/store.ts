@@ -90,6 +90,7 @@ export interface Who {
   /** The account id and a Bot's owner, when the caller is a Subject (delegation's author rule). */
   id?: number;
   owner?: string | null;
+  ownerId?: number | null;
 }
 
 const SCHEMA = `
