@@ -1,6 +1,8 @@
 import { DurableObject } from "cloudflare:workers";
 import type { Association } from "./auth/can";
-import { type Env, repoStub } from "./env";
+import { accountStub, type Env, repoStub } from "./env";
+import * as dec from "./repo/decisions";
+import type { Decider, DecisionAct, DecisionKind, PrincipalRef } from "./auth/can";
 import type { Kind } from "./registry";
 import type { IndexedReview, RepoSummaryRow } from "./events/index-do";
 import { advertisePage, lsRefsPage, ZERO_ID } from "./wire";
@@ -34,6 +36,7 @@ import {
   setProtected,
   setTeamGrant,
   setVisibility,
+  collaboratorId,
 } from "./repo/access";
 import type { Role } from "./auth/actions";
 import { parseRepo, storageKey } from "./accounts/names";
@@ -304,6 +307,7 @@ export class Repo extends DurableObject<Env> {
     migrateAccess(this.sql);
     this.sql.exec(PROTECTION_SCHEMA);
     migrateCollab(this.ctx.storage);
+    dec.migrateDecisions(this.sql);
   }
 
   /** What the issue and pull request stores (issues/, pulls/) need from the DO. */
@@ -680,6 +684,7 @@ export class Repo extends DurableObject<Env> {
     await this.repack();
     await this.collectPacks();
     await this.sweep();
+    await this.decisionRulesDue();
   }
 
   private nextSweep(): number | null {
@@ -758,8 +763,9 @@ export class Repo extends DurableObject<Env> {
     });
     if (!swapped || !out.objects) this.sql.exec("INSERT OR REPLACE INTO pack_garbage (key, at) VALUES (?, ?)", key, now);
     await this.scheduleRepack();
+    // Sooner than whatever else is armed (a standing delegation's warning may be days away).
     const at = await this.ctx.storage.getAlarm();
-    if (at === null) await this.ctx.storage.setAlarm(now + PACK_GRACE_MS);
+    if (at === null || at > now + PACK_GRACE_MS) await this.ctx.storage.setAlarm(now + PACK_GRACE_MS);
   }
 
   /** Delete merged packs from R2 once no fetch can still be reading them: one batched call. */
@@ -776,7 +782,10 @@ export class Repo extends DurableObject<Env> {
       for (const k of due) this.sql.exec("DELETE FROM pack_garbage WHERE key = ?", k);
     }
     const next = this.sql.exec<{ at: number }>("SELECT min(at) AS at FROM pack_garbage").toArray()[0]?.at;
-    if (next != null && (await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(next + PACK_GRACE_MS);
+    if (next != null) {
+      const at = await this.ctx.storage.getAlarm();
+      if (at === null || at > next + PACK_GRACE_MS) await this.ctx.storage.setAlarm(next + PACK_GRACE_MS);
+    }
   }
 
   /** A page of issue and pull request search documents (src/issues/search.ts), read-only. */
@@ -1459,6 +1468,180 @@ export class Repo extends DurableObject<Env> {
   /** Every issue and pull request change: one transaction, its events in it. */
   async collab(a: Actor, op: CollabOp): Promise<Result<unknown>> {
     return this.tx((db, now) => collabOp(db, a, op, now));
+  }
+
+  // ---- decisions and delegation (platform: repo/decisions.ts) ----
+
+  private get ddb(): dec.DecisionDb {
+    return {
+      sql: this.sql,
+      emit: (a, type, data, at) => this.emit(a, type, data, at),
+      timeline: (a, n, event, data, now) => issues.timeline(this.db, a, n, event, data, now),
+    };
+  }
+
+  /**
+   * A principal by login, id pinned: the asker of `d`, a collaborator with a kept id (no call), or
+   * the account itself (one Account DO call: the only call a decision act makes from here).
+   */
+  private async principal(login: string, d: dec.DecisionRecord | null, calls: { n: number }): Promise<PrincipalRef> {
+    if (d && (login === "@asker" || login.toLowerCase() === d.asked_by.login.toLowerCase()) && d.asked_by.id) return d.asked_by;
+    if (login === "@asker") throw new StoreError(422, "this decision's asker isn't known by id; name them");
+    const c = collaboratorId(this.sql, login);
+    if (c?.id) return { id: c.id, login: c.login, type: c.type === "Bot" ? "Bot" : "User" };
+    if (calls.n >= 1) throw new StoreError(500, "decisions: one account lookup per act");
+    calls.n++;
+    const a = await accountStub(this.env, login).profile();
+    if (!a || a.type === "Organization") throw new StoreError(422, `${login} is not a user or agent`);
+    if (a.revokedAt != null) throw new StoreError(422, `${a.login} is revoked`);
+    const m = readMeta(this.sql);
+    // A private personal repository: only its owner and collaborators can read it (org repositories: membership decides, checked when they act).
+    if (m && m.visibility === "private" && m.ownerType !== "Organization" && !c && a.login.toLowerCase() !== m.owner.toLowerCase())
+      throw new StoreError(422, `${a.login} has no access to this repository`);
+    return { id: a.id, login: a.login, type: a.type === "Bot" ? "Bot" : "User" };
+  }
+
+  private decisionJson(d: dec.DecisionRecord, who: Decider | null) {
+    const base = dec.withDelegators(d);
+    if (!who) return base;
+    return { ...base, viewer: dec.viewerOf(this.sql, d, who, dec.settings(this.sql), dec.writerSuggestions(this.sql)) };
+  }
+
+  /** List decisions (≤100 a page), with what the caller may do on each. */
+  decisionsList(who: Decider, f: dec.ListFilter & { forLogin?: string | null }) {
+    const holder = f.forLogin ? (f.forLogin.toLowerCase() === who.login.toLowerCase() ? { id: who.id, login: who.login } : { id: collaboratorId(this.sql, f.forLogin)?.id ?? -1, login: f.forLogin }) : null;
+    const out = dec.listDecisions(this.sql, { ...f, holder });
+    return { items: out.items.map((d) => this.decisionJson(d, who)), total: out.total, version: out.version };
+  }
+
+  decisionGet(id: number, who: Decider) {
+    const d = dec.getDecision(this.sql, id);
+    return d ? this.decisionJson(d, who) : null;
+  }
+
+  /** Ask a decision of someone (kinds ask and merge; reviews and runs are asked by their own flows). */
+  async decisionAsk(a: Actor, who: Decider, q: { kind: DecisionKind; subject: number; asked_of: string; question: string | null }): Promise<Result<{ decision: unknown; calls: number }>> {
+    const calls = { n: 0 };
+    const issue = issues.issueRow(this.sql, q.subject);
+    if (!issue) return { error: "issue or pull request not found", status: 404 };
+    const pull = issue.pull ? pulls.pullRow(this.sql, q.subject) : null;
+    if (q.kind === "merge" && (!pull || pull.state === "merged" || issue.state === "closed")) return { error: "merge: the subject must be an open pull request", status: 422 };
+    let of: PrincipalRef;
+    try {
+      of = await this.principal(q.asked_of, null, calls);
+    } catch (e) {
+      if (e instanceof StoreError) return { error: e.message, status: e.status };
+      throw e;
+    }
+    const out = await this.tx((db, now) => {
+      const r = dec.askDecision(this.ddb, a, {
+        kind: q.kind,
+        subject: q.subject,
+        ref: pull?.target ?? null,
+        title: issue.title,
+        question: q.question,
+        asked_by: { id: who.id, login: who.login, type: who.type === "Bot" ? "Bot" : "User" },
+        asked_of: of,
+        author: q.kind === "merge" && pull ? { login: pull.author, id: null, owner: null, kind: pull.authorKind } : null,
+      }, now);
+      return this.decisionJson(r.decision, who);
+    });
+    if ("error" in out) return out;
+    return { ok: { decision: out.ok, calls: calls.n } };
+  }
+
+  /** Approve, send feedback, delegate or take back (canDecide first); the kind's own effect in the same transaction. */
+  async decisionAct(a: Actor, who: Decider, input: { id: number; action: DecisionAct; to?: string | null; note?: string | null }): Promise<Result<{ decision: unknown; calls: number }>> {
+    const calls = { n: 0 };
+    const d = dec.getDecision(this.sql, input.id);
+    if (!d) return { error: "decision not found", status: 404 };
+    let to: PrincipalRef | null = null;
+    let author: { id: number | null; owner: string | null } | null = null;
+    try {
+      if (input.action === "delegate") {
+        if (!input.to) return { error: "delegate: name who decides (to), or \"@asker\"", status: 422 };
+        to = await this.principal(input.to, d, calls);
+      } else if (input.action === "approve" && d.author && d.author.kind === "agent" && d.author.owner === null && d.state === "open") {
+        // A Bot author's owner is the author's side too (canDecide): one lookup, kept on the decision.
+        calls.n++;
+        const p = await accountStub(this.env, d.author.login).profile();
+        author = { id: p?.id ?? null, owner: p?.owner ?? null };
+      }
+    } catch (e) {
+      if (e instanceof StoreError) return { error: e.message, status: e.status };
+      throw e;
+    }
+    const out = await this.tx((db, now) => {
+      const r = dec.actOn(this.ddb, a, who, { id: input.id, action: input.action, to, note: input.note ?? null, author }, now);
+      this.decisionEffect(db, a, who, r, now);
+      return this.decisionJson(r.decision, who);
+    });
+    if ("error" in out) return out;
+    return { ok: { decision: out.ok, calls: calls.n } };
+  }
+
+  /** What deciding does to the thing decided, in the act's transaction. */
+  private decisionEffect(db: pulls.PullDb, a: Actor, who: Decider, r: dec.ActOutcome, now: number): void {
+    const d = r.decision;
+    if (d.kind === "merge" && d.state === "approved" && r.result.counts)
+      // Approving a merge: auto-merge as the decider. The gate still applies, and automerge
+      // re-checks the decider's write access when it merges (pulls/consumer.ts).
+      automerge.enableAutoMerge(db, a, d.subject, { method: "merge", title: null, message: null, admin: false, id: who.id }, now);
+  }
+
+  decisionRules(who: Decider, all: boolean) {
+    const now = Date.now();
+    return dec.listRules(this.sql, all ? null : { id: who.id, login: who.login }).map((r) => dec.ruleJson(r, now));
+  }
+
+  async decisionRuleCreate(a: Actor, who: Decider, r: { delegate: string; kinds: DecisionKind[]; refs: string[]; expires_at: number | null; note: string | null }): Promise<Result<{ rule: unknown; calls: number }>> {
+    const calls = { n: 0 };
+    let to: PrincipalRef;
+    try {
+      to = await this.principal(r.delegate, null, calls);
+    } catch (e) {
+      if (e instanceof StoreError) return { error: e.message, status: e.status };
+      throw e;
+    }
+    const out = await this.tx((_db, now) =>
+      dec.ruleJson(dec.createRule(this.ddb, a, { delegator: { id: who.id, login: who.login }, delegate: to, kinds: r.kinds, refs: r.refs, expires_at: r.expires_at, note: r.note }, now), now),
+    );
+    if ("error" in out) return out;
+    await this.armRuleAlarm();
+    return { ok: { rule: out.ok, calls: calls.n } };
+  }
+
+  async decisionRuleDelete(a: Actor, who: Decider, id: number, admin: boolean): Promise<Result<boolean>> {
+    return this.tx((_db, now) => dec.deleteRule(this.ddb, a, id, { id: who.id, login: who.login }, admin, now));
+  }
+
+  decisionSettings(): dec.Settings {
+    return dec.settings(this.sql);
+  }
+
+  async decisionSettingsPut(a: Actor, s: Partial<dec.Settings>): Promise<Result<dec.Settings>> {
+    return this.tx((_db, now) => dec.putSettings(this.ddb, a, s, now));
+  }
+
+  /** Arm the DO's one alarm for the next rule warning, unless something else wants it sooner. */
+  private async armRuleAlarm(): Promise<void> {
+    const due = dec.nextRuleDue(this.sql, Date.now());
+    if (due === null) return;
+    const at = await this.ctx.storage.getAlarm();
+    if (at === null || at > due) await this.ctx.storage.setAlarm(due);
+  }
+
+  /** The alarm's part for standing rules: warn at 7 d and 1 d, remove lapsed ones, then re-arm. */
+  private async decisionRulesDue(): Promise<void> {
+    try {
+      const full = repoIdentity(this.sql)?.full_name;
+      const a: Actor = { repo: full ? (parseRepo(full)?.handle ?? full) : "", name: "admin", kind: "admin" };
+      this.ctx.storage.transactionSync(() => dec.ruleAlarm(this.ddb, a, Date.now()));
+      await this.flush();
+      await this.armRuleAlarm();
+    } catch (e) {
+      console.error(`decision rules: ${(e as Error).message}`);
+    }
   }
 
   // ---- pull requests from forks (pulls/forks.ts) ----
