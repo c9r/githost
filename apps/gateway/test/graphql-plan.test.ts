@@ -1,8 +1,7 @@
 // /api/graphql's plan (api/graphql/plan.ts): computed from the query alone, before any call.
 import { describe, expect, it } from "vitest";
 import { getOperationAST, parse, validate, specifiedRules, OverlappingFieldsCanBeMergedRule } from "graphql";
-import { BUDGET } from "../src/budget";
-import { planOf, MAX_REPOS } from "../src/api/graphql/plan";
+import { planOf, MAX_PLAN, MAX_REPOS } from "../src/api/graphql/plan";
 import { schema } from "../src/api/graphql/schema";
 import { nodeId, parseNodeId } from "../src/api/graphql/ids";
 import { GH } from "./graphql-gh-texts";
@@ -20,14 +19,21 @@ describe("gh's texts plan within the budget", () => {
     it(k, () => {
       const p = plan(q, V);
       expect(p.errors.map((e) => e.message)).toEqual([]);
-      expect(p.subrequests).toBeLessThanOrEqual(BUDGET);
+      expect(p.subrequests).toBeLessThanOrEqual(MAX_PLAN);
       expect(p.repos.map((r) => r.full)).toEqual(["acceptance/demo"]);
     });
-  it("pr view: authorize 3 + pull page 7 + comments 1 + checks 2", () => {
-    expect(plan(GH.prView, V).subrequests).toBe(13);
+  it("pr view: authorize 3 + the pull's view 7 (comments, head checks within it)", () => {
+    expect(plan(GH.prView, V).subrequests).toBe(10);
   });
-  it("pr checks: the pull page once, checks, rules batched over 100 contexts", () => {
-    expect(plan(GH.prChecks, V).subrequests).toBe(3 + 7 + 2 + 1);
+  it("pr checks: the pull's view once (head checks, required contexts)", () => {
+    expect(plan(GH.prChecks, V).subrequests).toBe(3 + 7);
+  });
+  it("past the view: comments after a cursor, another commit's checks", () => {
+    const pr = (sel: string) => `query${sel.includes("$after") ? "($after: String)" : ""} { repository(owner:"a", name:"b") { pullRequest(number: 1) { ${sel} } } }`;
+    expect(plan(pr(`comments(first: 10, after: $after) { totalCount }`), { after: "Y3Vyc29yOjk5" }).subrequests).toBe(3 + 7 + 1);
+    expect(plan(pr(`comments(last: 1) { totalCount }`)).subrequests).toBe(3 + 7);
+    const other = pr(`reviews(first: 1) { nodes { commit { statusCheckRollup { state } } } }`);
+    expect(plan(other).subrequests).toBe(3 + 7 + 2);
   });
   it("issue and pr lists: one list call whatever the page size", () => {
     expect(plan(GH.issueList, V).subrequests).toBe(4);
@@ -50,7 +56,7 @@ describe("refusals, before any call", () => {
     const q = `{ ${Array.from({ length: MAX_REPOS + 1 }, (_, i) => `r${i}: repository(owner:"a", name:"b${i}") { name }`).join(" ")} }`;
     expect(errs(q)).toContain("RESOURCE_LIMITS_EXCEEDED");
   });
-  it("more subrequests than the budget", () => {
+  it("more subrequests than the planner's limit", () => {
     const q = `{ a: repository(owner:"a", name:"b") { p1: pullRequest(number: 1) { title } p2: pullRequest(number: 2) { title } } }`;
     expect(plan(q).subrequests).toBe(3 + 14);
     expect(errs(q)).toContain("RESOURCE_LIMITS_EXCEEDED");

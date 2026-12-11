@@ -540,23 +540,38 @@ const REVIEW_STATE: Record<string, string> = { APPROVED: "APPROVED", CHANGES_REQ
 export class PullRequestNode extends Conversation {
   readonly __typename = "PullRequest";
   protected kind: NodeType = "PullRequest";
-  private page: { pull: any; reviews: any; review_comments: any } | null = null;
+  private page: { pull: any; reviews: any; review_comments: any; comments: any; comments_last: any; check_runs: any; status: any; required_checks: string[] | null } | null = null;
   private issue: any;
   private base: any;
   constructor(ctx: GqlCtx, scope: RepoScope, number: number, d: { issue?: any; base?: any }) {
     super(ctx, scope, number);
     this.issue = d.issue ?? null;
     this.base = d.base ?? null;
+    this.byNumber = !d.issue && !d.base;
   }
-  /** GET …/pulls/:n/page: the pull as GET pull answers it, its first 100 reviews (one Repo DO read). */
+  /** Asked for by number or id (its view will be read): comments come from the view, as the plan has it. */
+  private byNumber: boolean;
+  /**
+   * GET …/pulls/:n/view: the pull as GET pull answers it, its first 100 reviews and comments (and
+   * the last 100), its head's checks and its base's required contexts (one Repo DO read).
+   */
   async loadPage() {
     if (this.page) return this.page;
-    const b = await this.ctx.dispatch.ok(this.scope, "GET", `/pulls/${this.number}/page`);
+    const b = await this.ctx.dispatch.ok(this.scope, "GET", `/pulls/${this.number}/view`);
     const part = (p: any) => {
       if (!p || p.status >= 400) throw new GqlFail(p?.status === 404 ? "NOT_FOUND" : "UNPROCESSABLE", p?.body?.message ?? "pull request not found");
       return p;
     };
-    this.page = { pull: part(b.pull).body, reviews: b.reviews, review_comments: b.review_comments };
+    this.page = {
+      pull: part(b.pull).body,
+      reviews: b.reviews,
+      review_comments: b.review_comments,
+      comments: b.comments,
+      comments_last: b.comments_last,
+      check_runs: b.check_runs,
+      status: b.status,
+      required_checks: b.required_checks,
+    };
     this.base = this.page.pull;
     return this.page;
   }
@@ -694,14 +709,36 @@ export class PullRequestNode extends Conversation {
     for (const r of items) if (r.user?.login && r.state !== "COMMENTED") latest.set(r.user.login.toLowerCase(), r);
     return sliceConnection([...latest.values()].map((j) => new ReviewNode(this.ctx, this.scope, j)), a);
   }
-  /** The base branch's required check names (rules/branches), once per pull request. */
+  /**
+   * By number, the view's comments: `first` (no cursor) from its first 100, `last` (no cursor) from its last
+   * 100; past them (`after`/`before`), GET …/issues/:n/comments by page.
+   */
+  override async comments(a: Args): Promise<Connection<CommentNode>> {
+    if (!this.byNumber) return super.comments(a);
+    const page = await this.loadPage();
+    const head: any[] | null = Array.isArray(page.comments?.body) ? page.comments.body : null;
+    const tail = page.comments_last;
+    const total = page.pull.comments ?? head?.length ?? 0;
+    const make = (j: any): CommentNode => new CommentNode(this.ctx, this.scope, j);
+    if (head && !a.after && !a.before) {
+      if (typeof a.last === "number" && a.first == null && tail && Array.isArray(tail.body) && a.last <= tail.body.length) {
+        const items = tail.body.slice(tail.body.length - a.last);
+        return connection(items.map(make), tail.offset + tail.body.length - items.length, Math.max(total, tail.offset + tail.body.length));
+      }
+      const n = a.first ?? 30;
+      if (a.last == null && (n <= head.length || head.length >= total)) return connection(head.slice(0, n).map(make), 0, Math.max(total, head.length));
+    }
+    return listConnection(this.ctx, this.scope, `/issues/${this.number}/comments`, new URLSearchParams(), a, make, undefined, total);
+  }
+  /** The base branch's required check names (the view's, from its rule). */
   async requiredChecks(): Promise<Set<string>> {
-    const branch = (await this.pull()).base.ref as string;
-    const rules = await this.ctx.dispatch.ok(this.scope, "GET", `/rules/branches/${enc(branch)}`);
-    const out = new Set<string>();
-    for (const r of Array.isArray(rules) ? rules : [])
-      if (r?.type === "required_status_checks") for (const c of r.parameters?.required_status_checks ?? []) if (c?.context) out.add(c.context);
-    return out;
+    return new Set((await this.loadPage()).required_checks ?? []);
+  }
+  /** The head commit's latest check runs and combined status (the view's), or null without checks:read. */
+  async headChecks(): Promise<{ check_runs: any[]; statuses: any[] } | null> {
+    const page = await this.loadPage();
+    if (!page.check_runs && !page.status) return null;
+    return { check_runs: page.check_runs?.check_runs ?? [], statuses: page.status?.statuses ?? [] };
   }
 }
 
@@ -775,6 +812,14 @@ export class CommitNode {
   }
   /** GET …/commits/:sha/check-runs and …/statuses (100 each, the latest status per context). */
   async statusCheckRollup() {
+    // A pull request's head commit (the only one PullRequest.commits gives): from its view.
+    const fromView = this.pr ? await this.pr.headChecks() : null;
+    if (this.pr && !fromView) throw new GqlFail("FORBIDDEN", "Resource not accessible by integration");
+    if (fromView) {
+      const latest = fromView.statuses;
+      const contexts = [...fromView.check_runs.map((c) => new CheckRunNode(this.ctx, this.scope, c, this.pr)), ...latest.map((s) => new StatusContextNode(this.ctx, this.scope, s, this.pr))];
+      return new RollupNode(this.scope, this.sha, contexts, fromView.check_runs, latest);
+    }
     const [runs, statuses] = await Promise.all([
       this.ctx.dispatch.ok(this.scope, "GET", `/commits/${this.sha}/check-runs?per_page=100`),
       this.ctx.dispatch.ok(this.scope, "GET", `/commits/${this.sha}/statuses?per_page=100`),
@@ -985,12 +1030,9 @@ export const rootValue = {
   },
   async createPullRequest({ input: i }: Args, ctx: GqlCtx) {
     const { scope } = scopeOfNode(ctx, i.repositoryId, ["Repository"]);
-    let head = i.headRefName as string;
-    if (i.headRepositoryId && i.headRepositoryId !== i.repositoryId) {
-      const h = parseNodeId(i.headRepositoryId);
-      if (!h || h.type !== "Repository") throw new GqlFail("NOT_FOUND", `Could not resolve to a node with the global id of '${i.headRepositoryId}'`);
-      head = `${h.owner}:${i.headRefName}`;
-    }
+    // Same-repository heads only (plan.ts refuses another repository's; REST opens those).
+    if (i.headRepositoryId && i.headRepositoryId !== i.repositoryId) throw new GqlFail("UNPROCESSABLE", "pull requests from another repository's branch are opened over REST");
+    const head = String(i.headRefName).replace(/^[^:]*:/, "");
     const j = await ctx.dispatch
       .ok(scope, "POST", "/pulls", { title: i.title, body: i.body ?? "", head, base: i.baseRefName, draft: !!i.draft })
       .catch(mutationFail("create the pull request"));
