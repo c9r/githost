@@ -91,7 +91,7 @@ export interface CanOpts {
 
 export type Decision =
   | { ok: true; role: Role; bypass?: string }
-  | { ok: false; status: 401 | 403 | 404; reason: string; hint?: string };
+  | { ok: false; status: 401 | 403 | 404; reason: string; hint?: string; readOnly?: true };
 
 const lc = (s: string) => s.toLowerCase();
 
@@ -208,7 +208,9 @@ export function can(s: Subject, r: RepoPolicy, action: Action, ref?: string, opt
   if (rank(role) < rank(rule.min)) {
     // What was tried and the role it needs, in plain words (never the action's internal name).
     const ro = rank(role) < rank("write") && rank(rule.min) >= rank("write");
-    return deny(403, `${rule.does} needs the ${rule.min} role (you have ${role})`, ro ? "open a review or ask an admin for write access" : undefined);
+    const reason = `${rule.does} needs the ${rule.min} role (you have ${role})`;
+    // `readOnly`: git's refusal keeps its old words in front (index.ts), for clients that match them.
+    return ro ? { ok: false, status: 403, reason, hint: "open a review or ask an admin for write access", readOnly: true } : deny(403, reason);
   }
   if (!rule.ref) return { ok: true, role };
   // Without a ref this is the coarse check (may the subject do it to some ref?); callers
