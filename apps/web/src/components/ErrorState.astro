@@ -1,0 +1,81 @@
+---
+/**
+ * A page that couldn't show what was asked (404, 429, 500): what happened, in a sentence, on one
+ * calm sheet in a narrow column, with the status as a quiet label above the heading and the ways
+ * on below. The heading is the page's h1. Nothing here is the reader's fault, so nothing is red
+ * but a 500's message.
+ *
+ * @example <ErrorState status={404} title="Nothing here" icon="alert">…<Fragment slot="actions">…</Fragment></ErrorState>
+ */
+import Icon from "./Icon.astro";
+import type { IconName } from "./icons";
+interface Props { status: number; title: string; icon: IconName }
+const { status, title, icon } = Astro.props;
+---
+<section class="err" aria-labelledby="err-h">
+  <span class="err-icon"><Icon name={icon} size={24} /></span>
+  <p class="err-status">{status}</p>
+  <h1 id="err-h" class="err-h">{title}</h1>
+  <div class="err-body"><slot /></div>
+  {Astro.slots.has("actions") && <div class="err-actions"><slot name="actions" /></div>}
+</section>
+<style>
+  .err {
+    margin: var(--space-7) auto 0;
+    max-width: 32rem;
+    padding: var(--space-7) var(--space-6) var(--space-6);
+    border: 1px solid var(--border-default);
+    background: var(--bg-canvas);
+    box-shadow: var(--shadow-card);
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--space-2);
+  }
+  .err-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2.75rem;
+    height: 2.75rem;
+    border-radius: var(--radius-full);
+    background: var(--bg-neutral);
+    color: var(--fg-muted);
+    margin-bottom: var(--space-2);
+  }
+  .err-status {
+    margin: 0;
+    font-family: var(--font-mono);
+    font-size: var(--text-meta);
+    color: var(--fg-muted);
+    letter-spacing: 0.04em;
+  }
+  .err-h {
+    margin: 0;
+    font-size: var(--text-xl);
+    line-height: 1.25;
+  }
+  .err-body {
+    font-size: var(--text-body);
+    line-height: var(--lh-body);
+    color: var(--fg-default);
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+  }
+  .err-body :global(p) {
+    margin: 0;
+  }
+  .err-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    margin-top: var(--space-4);
+  }
+  @media (max-width: 33.99rem) {
+    .err {
+      margin-top: var(--space-4);
+      padding: var(--space-5) var(--space-4);
+    }
+  }
+</style>
