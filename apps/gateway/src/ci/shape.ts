@@ -67,6 +67,8 @@ export interface CheckRow {
   ann_dropped?: number;
   /** When its log and annotations expired (ci/retention.ts), or null. */
   expired_at?: number | null;
+  /** When its output.text and steps moved to R2 (ci/retention.ts), or null. */
+  archived_at?: number | null;
   /** Joined from the run, for jobs. */
   workflow_name?: string | null;
   /** Joined from the run, for jobs: the event that triggered it. */
@@ -293,6 +295,9 @@ export function job(b: Base, j: CheckRow) {
     // Ours: the job's key in the workflow, and the keys it waits for (the run's job graph).
     key: j.job_key,
     needs: j.needs ? (JSON.parse(j.needs) as string[]) : [],
+    // Ours: when its steps moved to the archive, past 90 days (docs/RETENTION.md). A list then shows
+    // `steps: []`; GET the job for them (one R2 read). Null while they're in the row.
+    archived_at: j.archived_at ? iso(j.archived_at) : null,
     // Ours: the job's step summary (markdown), or null if it wrote none.
     summary_url: j.summary_bytes === null || j.summary_bytes === undefined ? null : `${url}/summary`,
   };
@@ -327,6 +332,9 @@ export function checkRun(b: Base, c: CheckRow) {
       annotations_expired_at: c.expired_at ? iso(c.expired_at) : null,
     },
     name: c.name,
+    // Ours: when output.text moved to the archive, past 90 days (docs/RETENTION.md). A list then shows
+    // `output.text: null`; GET the check run for it (one R2 read). Null while it's in the row.
+    archived_at: c.archived_at ? iso(c.archived_at) : null,
     check_suite: { id: c.suite_id },
     app: isJob ? ACTIONS_APP : { id: 0, slug: c.creator, name: c.creator, owner: user(c.creator, c.creator_type) },
     pull_requests: [],
