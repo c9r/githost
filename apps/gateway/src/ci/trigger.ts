@@ -56,6 +56,7 @@ export function dispatchFor(ev: Envelope): NewDispatch | null {
           head?: { ref?: unknown; sha?: unknown; repo?: { full_name?: unknown; fork?: unknown } | null };
           base?: { ref?: unknown; sha?: unknown };
           user?: { login?: unknown } | null;
+          title?: unknown;
         }
       | undefined;
     const number = Number(pr?.number ?? p.number);
@@ -75,6 +76,7 @@ export function dispatchFor(ev: Envelope): NewDispatch | null {
       // head.ref is a branch, or refs/reviews/<n> for a PR opened by pushing to refs/for/*.
       pr: {
         number, baseRef: short(base.ref), baseSha: (base.sha as string | null) ?? ZERO, headRef: short(head.ref), action: ev.action,
+        ...(typeof pr?.title === "string" && pr.title ? { title: pr.title.slice(0, 256) } : {}),
         // A head in another repository (a fork) runs without secrets and with a read-only token,
         // and waits for a writer's approval unless its author can write here (store.ts holdsFork).
         ...(fromFork(ev.repo.full_name, head.repo)

@@ -92,6 +92,9 @@ pub struct RegisterReq {
     /// The workflow's `concurrency:`, evaluated.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub concurrency: Option<ConcurrencyReq>,
+    /// The head commit's subject (its message's first line): a push run's display_title, as on GitHub.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub title: Option<String>,
 }
 
 /// A concurrency group to hold (a run at registration, a job before it starts).
