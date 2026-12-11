@@ -9,7 +9,7 @@
 // Handlers add a small fixed number of their own.
 
 import { conditionalTag, ifNoneMatchHas, weakTag } from "./etag";
-import { type Env, publicOrigin, repoStub } from "../env";
+import { accountStub, type Env, publicOrigin, repoStub } from "../env";
 import type { Kind, Principal } from "../registry";
 import { parseRepo, type RepoName, repoName, repoRef, storageKey } from "../accounts/names";
 import type { Action } from "../auth/actions";
@@ -32,6 +32,9 @@ import { v3Routes as protectionRoutes } from "../pulls/protection";
 import { branchRoutes } from "../code/branches";
 import { routes as orgRoutes } from "./v3-orgs";
 import { routes as repoRoutes } from "./v3-repos";
+import { routes as rateRoutes } from "./ratelimit";
+import { type MeterCtx, metered, RateLimited, rateHeaders } from "../auth/meter";
+import { afterResponse } from "../search/seam";
 
 export type { Action } from "../auth/actions";
 
@@ -172,6 +175,7 @@ function codeRoutes(table: CodeRoute[]): Route[] {
 }
 
 export const ROUTES: Route[] = [
+  ...rateRoutes,
   ...platformRoutes,
   ...accountRoutes,
   ...orgRoutes,
@@ -258,9 +262,38 @@ const publicCtx = (c: Pick<V3Ctx, "env" | "req" | "url" | "origin" | "params">):
 export async function v3(req: Request, env: Env, url: URL): Promise<Response> {
   const head = req.method === "HEAD";
   const r = head ? new Request(req.url, { method: "GET", headers: req.headers }) : req;
-  const res = await dispatch(r, env, url);
-  const out = r.method === "GET" ? await conditionalize(r, res) : res;
-  return head ? new Response(null, { status: out.status, headers: out.headers }) : out;
+  const path = url.pathname.slice("/api/v3".length).replace(/\/+$/, "") || "/";
+  // Rate limits (docs/API.md "Rate limits"): a conditional request is charged 0 now, and 1 below
+  // if it answers 200; GET /rate_limit is free; writes count toward the secondary limit.
+  const conditionalReq = r.headers.has("if-none-match") || r.headers.has("if-modified-since");
+  const write = r.method !== "GET";
+  const meter = { resource: "core" as const, cost: conditionalReq || path === "/rate_limit" ? 0 : 1, write, conditional: conditionalReq };
+  return metered(meter, async (m) => {
+    const res = await dispatch(r, env, url);
+    const out = r.method === "GET" ? await conditionalize(r, res) : res;
+    if (conditionalReq && out.status === 200 && path !== "/rate_limit") await chargeAfter(env, m);
+    const h = new Headers(out.headers);
+    for (const [k, v] of Object.entries(rateHeaders(m))) h.set(k, v);
+    return new Response(head ? null : out.body, { status: out.status, statusText: out.statusText, headers: h });
+  });
+}
+
+/**
+ * A conditional request that answered 200 after all: its 1, charged after the response with
+ * one call (to the DO that verified it), made now so this request's subrequests count it. The
+ * headers show it already.
+ */
+export async function chargeAfter(env: Env, m: MeterCtx): Promise<void> {
+  const w = m.who;
+  if (!w || !m.rate || m.rate.refused) return;
+  let p: Promise<unknown> | null = null;
+  if (w.kind === "account") p = accountStub(env, w.login).chargeLate(w.tokenId, m.meter.resource, 1);
+  else if (w.kind === "job") p = repoStub(env, w.repo).chargeJobLate(w.job, m.meter.resource, 1);
+  if (!p) return;
+  const b = m.rate[m.meter.resource];
+  m.rate = { ...m.rate, [m.meter.resource]: { ...b, used: b.used + 1, remaining: Math.max(0, b.remaining - 1) } };
+  const pending = afterResponse(p);
+  if (pending) await pending;
 }
 
 // ---- conditional requests (docs/API.md, "Conditional requests") ----
@@ -369,6 +402,15 @@ export function repoContext(base: Pick<V3Ctx, "env" | "req" | "url" | "origin" |
 async function dispatch(req: Request, env: Env, url: URL): Promise<Response> {
   const path = url.pathname.slice("/api/v3".length).replace(/\/+$/, "") || "/";
   const m = matchRoute(ROUTES, req.method, path);
+  // No route: still the caller's request, charged and answered with its rate headers (1 call).
+  if (!m || !("route" in m)) {
+    try {
+      await authenticate(env, req);
+    } catch (e) {
+      if (e instanceof RateLimited) return ghJson({ message: e.message, documentation_url: e.documentationUrl, status: String(e.status) }, e.status);
+      throw e;
+    }
+  }
   if (!m) return ghError(404, "Not Found");
   if (!("route" in m))
     return new Response(JSON.stringify({ message: `Method not allowed; use ${m.allowed.join(", ")}`, documentation_url: DOCS, status: "405" }), {
@@ -401,6 +443,7 @@ async function dispatch(req: Request, env: Env, url: URL): Promise<Response> {
     return await route.handler(repoContext(base, auth, rn));
   } catch (e) {
     if (e instanceof GhError) return ghError(e.status, e.message, e.extra);
+    if (e instanceof RateLimited) return ghJson({ message: e.message, documentation_url: e.documentationUrl, status: String(e.status) }, e.status);
     console.error(e);
     return ghError(500, "internal error");
   }

@@ -6,6 +6,7 @@
 // counts are recorded by run.mjs's call() and checked by collabAuditCheck(). /api/graphql's
 // operations over these routes are audited in tests/api/graphql.mjs (GRAPHQL_CEILINGS).
 import { mkdirSync, writeFileSync } from "node:fs";
+import { unthrottle } from "./unthrottle.mjs";
 import { dirname, join } from "node:path";
 
 export async function collabAudit(t) {
@@ -16,6 +17,8 @@ export async function collabAudit(t) {
     const legacy = (p) => `/api/repos/${W}${p}`;
     const people = [];
     for (let i = 0; i < 10; i++) people.push(await mk(`aud${i}`));
+    // 100 comments and 100 issues in a burst: past the secondary limit (tests/api/unthrottle.mjs).
+    await unthrottle(call, ...people.map((p) => p.name));
     const [alice, walt] = people;
     const reader = await mk("audr");
     await ok("POST", "/api/repos", { body: { name: W, writers: people.map((p) => p.name), readers: [reader.name] } });

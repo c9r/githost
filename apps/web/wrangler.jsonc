@@ -5,6 +5,7 @@
   "compatibility_date": "2026-12-01",
   "compatibility_flags": ["nodejs_compat"],
   "assets": { "binding": "ASSETS", "directory": "./dist" },
-  // The UI reads and writes only through the gateway's JSON API.
-  "services": [{ "binding": "API", "service": "githost-gateway" }]
+  // The UI reads and writes only through the gateway's JSON API, by its UiApi entrypoint: the UI's
+  // own calls aren't rate limited (apps/gateway/src/index.ts, docs/API.md "Rate limits").
+  "services": [{ "binding": "API", "service": "githost-gateway", "entrypoint": "UiApi" }]
 }

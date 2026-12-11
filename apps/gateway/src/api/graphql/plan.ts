@@ -58,6 +58,11 @@ export interface Plan {
   repos: RepoName[];
   /** Worst-case subrequests: authorize()'s plus every planned source's. */
   subrequests: number;
+  /**
+   * The rate-limit cost in points, GitHub's way: the requests each connection needs (one per
+   * parent object, at its parents' first/last), summed, divided by 100 and rounded, at least 1.
+   */
+  cost: number;
   /** Distinct sources planned (for the runtime check and tests). */
   sources: string[];
   errors: GraphQLError[];
@@ -73,7 +78,8 @@ function err(type: string, message: string, node: FieldNode | null, path: (strin
 export function planOf(schema: GraphQLSchema, doc: DocumentNode, op: OperationDefinitionNode, variables: Record<string, unknown>): Plan {
   const fragments = new Map<string, FragmentDefinitionNode>();
   for (const d of doc.definitions) if (d.kind === Kind.FRAGMENT_DEFINITION) fragments.set(d.name.value, d);
-  const plan: Plan = { nodes: 0, depth: 0, repos: [], subrequests: 0, sources: [], errors: [] };
+  const plan: Plan = { nodes: 0, depth: 0, repos: [], subrequests: 0, cost: 1, sources: [], errors: [] };
+  let requests = 0;
   const repoKeys = new Map<string, RepoName>();
   const sourceKeys = new Set<string>();
   let routeCost = 0;
@@ -170,6 +176,7 @@ export function planOf(schema: GraphQLSchema, doc: DocumentNode, op: OperationDe
         for (const [k, v] of [["first", first], ["last", last]] as const)
           if (v !== null && v !== undefined && (typeof v !== "number" || v < 0 || v > MAX_PAGE))
             plan.errors.push(err("EXCESSIVE_PAGINATION", `Requesting ${v} records on the \`${name}\` connection exceeds the \`${k}\` limit of ${MAX_PAGE} records.`, f, fieldPath));
+        requests += mult;
         childMult = mult * Math.max(1, Math.min(MAX_PAGE, Number(n) || 1));
         plan.nodes += childMult;
         childList = childList || Number(n) > 1;
@@ -197,6 +204,7 @@ export function planOf(schema: GraphQLSchema, doc: DocumentNode, op: OperationDe
   if (plan.repos.length > MAX_REPOS)
     plan.errors.push(new GraphQLError(`This query touches ${plan.repos.length} repositories; at most ${MAX_REPOS} are allowed per request.`, { extensions: { type: "RESOURCE_LIMITS_EXCEEDED" } }));
   plan.subrequests = authorizeCost(plan.repos.length) + routeCost;
+  plan.cost = Math.max(1, Math.round(requests / 100));
   if (plan.subrequests > MAX_PLAN)
     plan.errors.push(
       new GraphQLError(`This query could make up to ${plan.subrequests} subrequests, more than the ${MAX_PLAN} a request may make; split it into smaller queries.`, { extensions: { type: "RESOURCE_LIMITS_EXCEEDED" } }),
