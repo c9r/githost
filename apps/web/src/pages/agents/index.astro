@@ -75,7 +75,7 @@ const active = agents.filter((a) => !a.revoked).length;
                   </p>
                 </div>
                 <span class="ag-side">
-                  {lastBy.get(p.name) && <span class="ag-last">{lastAct(lastBy.get(p.name)!)} in <a href={repoPath(lastBy.get(p.name)!.repo)}>{lastBy.get(p.name)!.repo}</a> <Time at={lastBy.get(p.name)!.at} /></span>}
+                  {lastBy.get(p.name) && <span class="ag-last">{lastAct(lastBy.get(p.name)!)} in <a href={repoPath(lastBy.get(p.name)!.repo)}>{lastBy.get(p.name)!.repo}</a> <Time at={lastBy.get(p.name)!.at} format="words" /></span>}
                   <span class="ag-since">joined <Time at={p.createdAt} format="long" /></span>
                 </span>
               </li>
