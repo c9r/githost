@@ -57,6 +57,8 @@ const PLANTS = {
   "fill-bar": '.sections a[aria-current="page"], .underline-nav a[aria-current="page"] { background: rgb(221, 221, 238) !important; }',
   // The header's current section, rounded: its bar now sits on a rounded box.
   "bar-radius": '.sections a[aria-current="page"], .underline-nav a[aria-current="page"] { border-radius: 6px !important; }',
+  // The current tab's and section's bar, with rounded ends (the "pinched" underline).
+  "round-bar": '.sections a[aria-current="page"]::after, .underline-nav a[aria-current="page"]::after { border-radius: 2px !important; }',
   // Every page's first heading, 1px down.
   shift: "main h1, main h2 { position: relative; top: 1px; }",
 };
@@ -87,7 +89,7 @@ try {
   const st = await selfTest(browser);
   for (const f of st) console.log(`FAIL self-test: ${f}`);
   failures += st.length;
-  say(st.length ? "self-test FAILED" : "self-test passed: planted fill+bar, bar on a rounded box, hover fill+bar, a 1px shift and a faint fill each fail; clean controls pass");
+  say(st.length ? "self-test FAILED" : "self-test passed: planted fill+bar, bar on a rounded box, rounded bar ends, hover fill+bar, a 1px shift and a faint fill each fail; clean controls pass");
 
   // 2. A seeded host.
   if (!BASE) {
@@ -193,7 +195,7 @@ try {
     for (const v of visual) console.log(`  ${v}`);
   } else say(`visual: ${shots} shots match their baselines`);
   if (rules.length) {
-    console.log(`\nFAIL state rule: ${rules.length} items show two indicators or a bar on a rounded box (docs/UI.md "Checking your page"):`);
+    console.log(`\nFAIL state rule: ${rules.length} items break the state rule (docs/UI.md "Checking your page"):`);
     for (const r of rules) console.log(`  ${r}`);
   } else say(`state rule: clean on ${shots} page views at rest, hover, focus and active`);
   failures += (UPDATE ? 0 : visual.length) + rules.length;
