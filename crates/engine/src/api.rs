@@ -60,6 +60,22 @@ pub(crate) fn not_found(what: &str) -> Out {
     Out::Json(404, json!({"error": format!("{what} not found")}))
 }
 
+/// Create `path` with `data` unless it exists, atomically: written to a temporary name, then
+/// renamed, so a concurrent first open sees no file or the whole file, never an empty one
+/// (a plain `fs::write` truncates first: "The reference at HEAD could not be decoded").
+fn write_once(path: &std::path::Path, data: &str) -> std::io::Result<()> {
+    if path.exists() {
+        return Ok(());
+    }
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("file");
+    let tmp = path.with_file_name(format!(".{name}.{}", super::unique_id()));
+    std::fs::write(&tmp, data)?;
+    // Racing writers rename the same contents over each other: whichever lands, it's whole.
+    std::fs::rename(&tmp, path).inspect_err(|_| {
+        std::fs::remove_file(&tmp).ok();
+    })
+}
+
 /// The cache is objects only; give it the minimum around them to open as a bare repository.
 pub(crate) fn open(cfg: &Cfg, repo: &str) -> Res<gix::Repository> {
     let objects = objects_dir(cfg, repo);
@@ -67,12 +83,8 @@ pub(crate) fn open(cfg: &Cfg, repo: &str) -> Res<gix::Repository> {
     std::fs::create_dir_all(objects.join("pack"))?;
     std::fs::create_dir_all(dir.join("refs/heads"))?;
     std::fs::create_dir_all(dir.join("refs/tags"))?;
-    if !dir.join("HEAD").exists() {
-        std::fs::write(dir.join("HEAD"), "ref: refs/heads/main\n")?;
-    }
-    if !dir.join("config").exists() {
-        std::fs::write(dir.join("config"), "[core]\n\trepositoryformatversion = 0\n\tbare = true\n")?;
-    }
+    write_once(&dir.join("HEAD"), "ref: refs/heads/main\n")?;
+    write_once(&dir.join("config"), "[core]\n\trepositoryformatversion = 0\n\tbare = true\n")?;
     let mut r = gix::open_opts(&dir, gix::open::Options::isolated())?;
     r.object_cache_size_if_unset(64 << 20);
     Ok(r)
@@ -647,5 +659,39 @@ fn suggest(cfg: &Cfg, repo: &str, g: gix::Repository, o: &Value) -> Res<Out> {
             let pack = store_pack(cfg, repo, o, c, &[head])?;
             Ok(Out::Json(200, json!({"oid": c.to_string(), "pack": pack})))
         }
+    }
+}
+
+#[cfg(test)]
+mod open_tests {
+    use super::*;
+
+    /// Many first opens of one new repository at once (the gateway's parallel engine reads of a
+    /// fresh repo) all succeed: none reads a HEAD or config another is still writing.
+    #[test]
+    fn concurrent_first_opens_never_see_a_partial_head() {
+        let root = std::env::temp_dir().join(format!("githost-open-race-{}", crate::unique_id()));
+        let cfg = std::sync::Arc::new(Cfg { data: root.join("data"), gateway: String::new(), secret: String::new(), fill: Default::default() });
+        for round in 0..300 {
+            let repo = format!("race{round}");
+            let barrier = std::sync::Arc::new(std::sync::Barrier::new(16));
+            let threads: Vec<_> = (0..16)
+                .map(|_| {
+                    let (cfg, repo, barrier) = (cfg.clone(), repo.clone(), barrier.clone());
+                    std::thread::spawn(move || {
+                        barrier.wait();
+                        // Read HEAD as the request did (open alone doesn't).
+                        open(&cfg, &repo).map_err(|e| e.to_string()).and_then(|g| g.head_name().map(|_| ()).map_err(|e| e.to_string()))
+                    })
+                })
+                .collect();
+            for t in threads {
+                t.join().unwrap().unwrap_or_else(|e| panic!("round {round}: {e}"));
+            }
+            let dir = objects_dir(&cfg, &repo).parent().unwrap().to_owned();
+            assert_eq!(std::fs::read_to_string(dir.join("HEAD")).unwrap(), "ref: refs/heads/main\n");
+            assert!(std::fs::read_dir(&dir).unwrap().all(|e| !e.unwrap().file_name().to_string_lossy().starts_with('.')), "temp files left");
+        }
+        std::fs::remove_dir_all(&root).ok();
     }
 }
