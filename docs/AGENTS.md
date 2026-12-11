@@ -43,6 +43,13 @@ git push origin HEAD:main
 
 Each step sends only the commits the server lacks, so every request stays small. A single commit over 100 MB can't be pushed this way. Import it instead.
 
+A push also updates at most 5,000 refs, in a command list of at most 1 MiB. Past either limit the whole push is refused and nothing changes, and git prints the reason (`remote unpack failed: too many ref updates: over 5000 in one push; push fewer refs at a time`). Push many branches or tags in batches:
+
+```sh
+git for-each-ref --format='%(refname)' refs/tags | split -l 1000 - tags. &&
+  for f in tags.*; do git push origin $(cat "$f"); done; rm -f tags.*
+```
+
 **Imports** take a pack or a git bundle of any size, uploaded in parts. The import goes through the same checks, scope rules, compare-and-swap and log as a push, attributed to you.
 
 ```sh
