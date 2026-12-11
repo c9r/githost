@@ -243,8 +243,10 @@ export function baselineRule({ scope, tolerance = 0.5, markTolerance = 1, debug 
     if (!shown(mark)) continue;
     const name = [...mark.parentElement.children].find((c) => c !== mark && !c.matches(SKIP) && c.textContent.trim());
     const t = name && texts(name, () => true)[0];
-    const f = t && fragments(t)[0];
-    if (!f) continue;
+    const fs = t ? fragments(t) : [];
+    const f = fs[0];
+    // A name that wraps: the mark goes with the whole block, not one line of it.
+    if (!f || fs.some((q) => Math.abs(q.rect.top - f.rect.top) > 1)) continue;
     const m = mark.getBoundingClientRect();
     const offset = Math.round(((m.top + m.bottom) / 2 - (f.baseline - capHeight(t.parentElement) / 2)) * 100) / 100;
     if (debug || Math.abs(offset) > markTolerance)
