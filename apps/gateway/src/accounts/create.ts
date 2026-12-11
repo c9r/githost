@@ -39,8 +39,8 @@ export async function createRepo(
   const r = await registry(env).createRepo(owner, name, handle, o.grants.map((g) => ({ login: g.login, role: legacyRole(g.role)! })));
   if ("error" in r) return r.error;
   const rn = repoRef(repoName(r.owner.login, name), r.id);
-  const types = new Map(r.grantees.map((a) => [a.login.toLowerCase(), a.type]));
-  const collaborators: Collaborator[] = o.grants.map((g) => ({ ...g, type: types.get(g.login.toLowerCase()) ?? "Bot" }));
+  const byLogin = new Map(r.grantees.map((a) => [a.login.toLowerCase(), a]));
+  const collaborators: Collaborator[] = o.grants.map((g) => ({ ...g, type: byLogin.get(g.login.toLowerCase())?.type ?? "Bot", id: byLogin.get(g.login.toLowerCase())?.id ?? null }));
   await repoStub(env, rn.full).initRepo(
     {
       id: r.id,
