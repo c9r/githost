@@ -18,6 +18,7 @@ export const HEADER = "x-githost-web-subrequests";
 export const CEILINGS = {
   "-/ui.astro": 2,
   "404.astro": 2,
+  "429.astro": 2, // the page-view limit's answer, a rewrite from the middleware; requested directly, a 404
   "500.astro": 2,
   "[org].astro": 5,
   "[owner]/[repo]/actions/index.astro": 6,
@@ -145,9 +146,9 @@ export function budgetRecorder(pagesDir) {
       for (const m of missing) problems.push(`no ${HEADER} header: ${m}`);
       for (const f of files) if (CEILINGS[f] === undefined) problems.push(`unaudited page: ${f} (add it to CEILINGS in tests/web/budget.mjs)`);
       for (const f of Object.keys(CEILINGS)) if (!files.includes(f)) problems.push(`a ceiling for a page that doesn't exist: ${f}`);
-      // 404.astro and 500.astro render inside another page's invocation (a rewrite, a throw), so
-      // they're counted there; their ceilings bind only a URL no route matches.
-      for (const f of files) if (!max.has(f) && f !== "404.astro" && f !== "500.astro") problems.push(`never requested: ${f} (request it at its worst case in tests/web/run.mjs)`);
+      // 404.astro, 429.astro and 500.astro render inside another page's invocation (a rewrite, a
+      // throw), so they're counted there; their ceilings bind only a direct request.
+      for (const f of files) if (!max.has(f) && f !== "404.astro" && f !== "429.astro" && f !== "500.astro") problems.push(`never requested: ${f} (request it at its worst case in tests/web/run.mjs)`);
       problems.push(...over, ...grew);
       for (const u of unknown) problems.push(`no page matches ${u}`);
       const table = files.map((f) => `${String(max.get(f) ?? "-").padStart(3)} / ${String(CEILINGS[f] ?? "-").padStart(2)}  ${f}`).join("\n");
