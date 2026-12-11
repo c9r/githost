@@ -47,7 +47,10 @@ const apiSuites = process.argv.includes("--no-api-shards")
 const SUITES = [
   { name: "tsc", cmd: ["pnpm", "-r", "typecheck"] },
   { name: "unit", cmd: ["pnpm", "-r", "test"] },
-  { name: "cargo", cmd: ["cargo", "test", "--workspace", "--offline"], build: false },
+  // Its own target dir (<target>/gate-cargo, kept between runs): beside the build stage, tests/serve's
+  // cold rebuild and any other cargo in <target>, a test that spawns CARGO_BIN_EXE_* (crates/runner
+  // e2e) could find it gone mid-uplift (NotFound, seen only when the build stage rebuilt).
+  { name: "cargo", cmd: ["cargo", "test", "--workspace", "--offline"], build: false, env: () => ({ CARGO_TARGET_DIR: join(targetDir, "gate-cargo") }) },
   ...apiSuites,
   { name: "web", cmd: [node, "tests/web/run.mjs", "--serve"], prebuilt: true },
   {
@@ -145,7 +148,7 @@ process.on("exit", () => {
 // 0. A quieter machine first (tests/load.mjs: 1-minute load ≤ 30, GATE_NO_WAIT=1 skips).
 await waitForLoad(say);
 
-// 1. One build. Suites that don't need it (cargo test: its own debug profile) start now, beside it.
+// 1. One build. Suites that don't need it (cargo test: its own target dir) start now, beside it.
 const results = [];
 const early = chosen.filter((s) => s.build === false).map(runSuite);
 if (chosen.some((s) => s.build !== false)) {
