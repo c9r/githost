@@ -17,6 +17,7 @@ pulldown-cmark = { version = "0.13", default-features = false, features = ["html
 ammonia = "4.1"
 githost-wire = { path = "../wire" }
 regex = "1"
+url = "2"
 regex-syntax = "0.8"
 memchr = "2"
 libc = "0.2"

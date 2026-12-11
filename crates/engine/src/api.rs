@@ -114,14 +114,21 @@ pub(crate) fn sig(s: gix::actor::SignatureRef<'_>) -> Value {
 
 pub(crate) fn commit_json(c: &gix::Commit<'_>) -> Res<Value> {
     let d = c.decode()?;
-    Ok(json!({
+    let mut v = json!({
         "oid": c.id.to_string(),
         "tree": d.tree().to_string(),
         "parents": d.parents().map(|p| p.to_string()).collect::<Vec<_>>(),
         "author": sig(d.author()?),
         "committer": sig(d.committer()?),
         "message": d.message.to_str_lossy(),
-    }))
+    });
+    // Provenance: the message's `Agent-Session` trailers (≤8, valid ones only), read here
+    // rather than stored, so every path a commit arrives by carries them (session.rs).
+    let (sessions, _) = super::session::trailers(d.message);
+    if !sessions.is_empty() {
+        v["sessions"] = json!(sessions);
+    }
+    Ok(v)
 }
 
 /// The log's caps (time, and commits read: skipped, listed or hidden).
@@ -476,9 +483,10 @@ fn merge(cfg: &Cfg, repo: &str, g: gix::Repository, o: &Value) -> Res<Out> {
         author,
         now: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_secs() as i64,
         write: !dry,
+        sessions: o.get("sessions").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).take(20).map(str::to_owned).collect()).unwrap_or_default(),
     };
     let g = if dry { g.with_object_memory() } else { g };
-    let (method, commit, commits) = match run(&g, ours, theirs, &opts)? {
+    let (method, commit, commits, rewritten) = match run(&g, ours, theirs, &opts)? {
         Outcome::UpToDate => return Ok(Out::Json(200, json!({"method": "up-to-date", "oid": ours.to_string(), "conflicts": []}))),
         Outcome::FastForward(t) => {
             return Ok(Out::Json(200, json!({"method": "fast-forward", "oid": t.to_string(), "conflicts": []})));
@@ -489,15 +497,19 @@ fn merge(cfg: &Cfg, repo: &str, g: gix::Repository, o: &Value) -> Res<Out> {
                 json!({"method": "conflict", "oid": null, "conflicts": paths, "conflictCommit": commit.map(|c| c.to_string())}),
             ));
         }
-        Outcome::Created { method, oid, commits } => match oid {
+        Outcome::Created { method, oid, commits, rewritten } => match oid {
             None => return Ok(Out::Json(200, json!({"method": method.as_str(), "oid": null, "conflicts": [], "commits": commits}))),
-            Some(c) => (method, c, commits),
+            Some(c) => (method, c, commits, rewritten),
         },
     };
     let pack = store_pack(cfg, repo, o, commit, &[ours, theirs])?;
     Ok(Out::Json(
         200,
-        json!({"method": method.as_str(), "oid": commit.to_string(), "conflicts": [], "commits": commits, "pack": pack}),
+        json!({
+            "method": method.as_str(), "oid": commit.to_string(), "conflicts": [], "commits": commits, "pack": pack,
+            // Provenance: rebase's [old, new] pairs, so the gateway copies each original's session.
+            "rewritten": rewritten.iter().map(|(a, b)| [a.to_string(), b.to_string()]).collect::<Vec<_>>(),
+        }),
     ))
 }
 
@@ -549,6 +561,7 @@ pub(crate) fn mergeability(g: gix::Repository, o: &Value) -> Res<Out> {
         author: None,
         now: 0,
         write: false,
+        sessions: Vec::new(),
     };
     let state = |out: Outcome| match out {
         Outcome::UpToDate => json!({"state": "up-to-date", "conflicts": []}),
