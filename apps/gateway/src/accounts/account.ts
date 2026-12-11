@@ -39,8 +39,22 @@ export interface OwnedAgent {
   revoked: boolean;
 }
 
-/** Most agents one owner may have (people and orgs; the built-in acceptance org has no list). */
-export const MAX_AGENTS = 100;
+/**
+ * Most agents one owner may have (people and orgs; the built-in acceptance org has no list).
+ * Agents are many: this is only a guard against a runaway (an agent minting agents in a loop;
+ * the secondary write rate limit catches that sooner). The count is kept, not counted, and the
+ * list is read a page at a time by its primary key, so nothing scans the list per request.
+ */
+export const MAX_AGENTS = 10_000;
+/** The kept agents count, from the list once (owners from before it was kept). */
+/**
+ * Fills the kept agents count once, for owners from before it was kept: a keyed read on every
+ * wake, and the one COUNT only when the row is missing.
+ */
+export function initAgentsCount(sql: SqlStorage): void {
+  if (sql.exec("SELECT 1 FROM counters WHERE k = 'agents'").toArray().length) return;
+  sql.exec("INSERT OR IGNORE INTO counters (k, v) SELECT 'agents', COUNT(*) FROM agents");
+}
 
 export interface TokenRow {
   id: string;
@@ -201,6 +215,8 @@ export class Account extends DurableObject<Env> {
     if (this.needsOwnerId()) ctx.blockConcurrencyWhile(async () => {
       if ((await ctx.storage.getAlarm()) === null) await ctx.storage.setAlarm(Date.now() + 1000);
     });
+    // The agents count, kept (addAgent checks it against MAX_AGENTS without counting the list).
+    initAgentsCount(this.sql);
     // teams.tid: the team's id, never reused (Repo DOs' team grants and can() match by it).
     try {
       this.sql.exec("SELECT tid FROM teams LIMIT 0");
@@ -437,9 +453,15 @@ export class Account extends DurableObject<Env> {
   addAgent(login: string): "ok" | "full" | "exists" {
     const lc = login.toLowerCase();
     if (this.sql.exec("SELECT 1 FROM agents WHERE login_lc = ?", lc).toArray().length) return "exists";
-    if (this.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM agents").one().n >= MAX_AGENTS) return "full";
+    if (this.agentCount() >= MAX_AGENTS) return "full";
     this.sql.exec("INSERT INTO agents (login_lc, login, created_at) VALUES (?, ?, ?)", lc, login, Date.now());
+    this.sql.exec("UPDATE counters SET v = v + 1 WHERE k = 'agents'");
     return "ok";
+  }
+
+  /** How many agents this owner has (kept, one row read). */
+  agentCount(): number {
+    return this.sql.exec<{ v: number }>("SELECT v FROM counters WHERE k = 'agents'").toArray()[0]?.v ?? 0;
   }
 
   /** Fill in a reserved agent's id and name once it is made. */
@@ -448,7 +470,7 @@ export class Account extends DurableObject<Env> {
   }
 
   dropAgent(login: string): void {
-    this.sql.exec("DELETE FROM agents WHERE login_lc = ?", login.toLowerCase());
+    if (this.sql.exec("DELETE FROM agents WHERE login_lc = ?", login.toLowerCase()).rowsWritten > 0) this.sql.exec("UPDATE counters SET v = v - 1 WHERE k = 'agents'");
   }
 
   /** Mark an agent in this owner's list revoked or not; false if it isn't this owner's. */
@@ -460,12 +482,17 @@ export class Account extends DurableObject<Env> {
     return this.sql.exec("SELECT 1 FROM agents WHERE login_lc = ?", login.toLowerCase()).toArray().length > 0;
   }
 
-  agents(after: string, limit: number): OwnedAgent[] {
+  /**
+   * One page of agents by login, after `after` (the Link header's cursor: a primary-key seek), or
+   * `offset` rows in (GitHub's `page=`). At most 101 rows cross the call either way.
+   */
+  agents(after: string, limit: number, offset = 0): OwnedAgent[] {
     return this.sql
       .exec<{ login: string; id: number; name: string; created_at: number; revoked: number }>(
-        "SELECT login, id, name, created_at, revoked FROM agents WHERE login_lc > ? ORDER BY login_lc LIMIT ?",
+        "SELECT login, id, name, created_at, revoked FROM agents WHERE login_lc > ? ORDER BY login_lc LIMIT ? OFFSET ?",
         after.toLowerCase(),
-        Math.max(1, Math.min(limit, MAX_AGENTS)),
+        Math.max(1, Math.min(limit, 101)),
+        Math.max(0, Math.min(offset, MAX_AGENTS)),
       )
       .toArray()
       .map((r) => ({ login: r.login, id: r.id, name: r.name, createdAt: r.created_at, revoked: !!r.revoked }));
