@@ -246,3 +246,13 @@ describe("canDecide", () => {
     expect(canDecide({ ...d, state: "approved" }, as(kim), "approve")).toMatchObject({ status: 409 });
   });
 });
+
+import { legacyVerdictCounts } from "../src/repo/decisions";
+describe("legacy verdicts (no reviewer id kept)", () => {
+  it("don't count from the author or a Bot author's owner; others still count", () => {
+    expect(legacyVerdictCounts("Bot1", { login: "bot1", owner: "ana" })).toBe(false);
+    expect(legacyVerdictCounts("ana", { login: "bot1", owner: "ana" })).toBe(false);
+    expect(legacyVerdictCounts("kim", { login: "bot1", owner: "ana" })).toBe(true);
+    expect(legacyVerdictCounts("kim", { login: "lee", owner: null })).toBe(true);
+  });
+});

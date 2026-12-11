@@ -161,6 +161,17 @@ export function pullAuthor(sql: SqlStorage, n: number): { login: string; id: num
   return r ? { login: r.author, id: r.author_id ?? null, owner: r.author_owner ?? null, kind: r.author_kind, target: r.target } : null;
 }
 
+/**
+ * A verdict from before reviewers' ids were kept (by_id NULL): its author rule can't be checked by
+ * id, so it is conservative where it can be: it doesn't count when the login is the author's or
+ * a Bot author's owner. (A Bot's old approval of its owner's change can't be recognized without
+ * the Bot's owner; such rows predate delegation and counted before it too.)
+ */
+export function legacyVerdictCounts(by: string, author: { login: string; owner: string | null }): boolean {
+  const me = by.toLowerCase();
+  return me !== author.login.toLowerCase() && (!author.owner || me !== author.owner.toLowerCase());
+}
+
 /** The actor of a store write as canDecide's Decider. `role` is what the route already checked. */
 export function actorDecider(a: Actor, role: Decider["role"] = "write"): Decider {
   return { id: a.id || -1, login: a.name, type: a.kind === "agent" ? "Bot" : "User", owner: a.owner ?? null, role };
