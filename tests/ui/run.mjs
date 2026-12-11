@@ -51,6 +51,7 @@ const flag = (k) => args.includes(k);
 const root = process.env.UI_ROOT ? resolve(process.env.UI_ROOT) : join(dirname(fileURLToPath(import.meta.url)), "../..");
 const BASELINES = opt("--baselines") ? resolve(opt("--baselines")) : join(root, "tests/ui/baselines");
 const EVERY_PAGE = flag("--every-page");
+const BASE_NAME = opt("--baselines") ? BASELINES : "tests/ui/baselines";
 const UPDATE = flag("--update");
 const ONLY = opt("--only")?.split(",");
 const PLANT = opt("--plant");
@@ -247,7 +248,7 @@ try {
           }
           else if (!existsSync(join(BASELINES, file))) {
             writeFileSync(join(diffDir, `${name}.actual.png`), png);
-            visual.push(`${name}: no baseline tests/ui/baselines/${file} (pnpm ui:baselines makes it)\n    actual   ${join(diffDir, `${name}.actual.png`)}`);
+            visual.push(`${name}: no baseline ${join(BASE_NAME, file)}${opt("--baselines") ? "" : " (pnpm ui:baselines makes it)"}\n    actual   ${join(diffDir, `${name}.actual.png`)}`);
           } else {
             let r = compare(png, readFileSync(join(BASELINES, file)));
             // A whole load can draw differently under load (every glyph's anti-aliasing once), and
@@ -312,11 +313,11 @@ try {
     // Baselines no page makes any more go, so the folder holds only what is checked.
     if (!ONLY) for (const f of readdirSync(BASELINES)) if (f.endsWith(".png") && !written.includes(f)) unlinkSync(join(BASELINES, f));
     writeFileSync(manifestPath, JSON.stringify({ browser: version, seedNow: SEED_NOW, widths: WIDTHS, themes: THEMES, pages: (EVERY_PAGE ? pages : PAGES(seed)).map((p) => p.id) }, null, 2) + "\n");
-    say(`${changed.length} of ${written.length} baselines changed in tests/ui/baselines (${version})${changed.length ? `: ${changed.join(", ")}` : ""}; review them (git diff --stat, open the PNGs) and commit them with the change`);
+    say(`${changed.length} of ${written.length} baselines changed in ${BASE_NAME} (${version})${changed.length && !opt("--baselines") ? `: ${changed.join(", ")}; review them (git diff --stat, open the PNGs) and commit them with the change` : ""}`);
   } else if (RULE) {
     if (visual.length) for (const v of visual) console.log(`FAIL ${v}`);
   } else if (visual.length) {
-    console.log(`\nFAIL visual: ${visual.length} of ${shots} shots differ from tests/ui/baselines. If the change is intended, \`pnpm ui:baselines\` and commit the new PNGs with it.`);
+    console.log(`\nFAIL visual: ${visual.length} of ${shots} shots differ from ${BASE_NAME}. If the change is intended, \`pnpm ui:baselines\` and commit the new PNGs with it.`);
     for (const v of visual) console.log(`  ${v}`);
   } else say(`visual: ${shots} shots match their baselines`);
   if (retaken.length) say(`visual: ${retaken.length} matched only on a second load (a flake, not a change):\n    ${retaken.join("\n    ")}`);
