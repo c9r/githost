@@ -24,7 +24,7 @@ import {
 } from "./http";
 import { commentJson, issueEventJson, issueJson, labelJson, milestoneJson, reactionJson } from "./shape";
 import { viewer } from "../pulls/viewer";
-import { type IssueData, type IssuePatch, REACTIONS, type Reaction, type Who } from "./store";
+import { fullOf, type IssueData, type IssuePatch, REACTIONS, type Reaction, type Who } from "./store";
 
 const write = (c: CollabCtx, op: CollabOp) => c.stub.collab(c.actor, op);
 
@@ -418,8 +418,9 @@ export const issueRoutes: Route[] = [
         const n = int(c.params.number, "issue");
         await issueOr404(c, n);
         const p = paging(c.url);
-        const r = await c.stub.issueEvents(n, p.page, p.perPage);
-        return page(c.url, r.items.map((e) => issueEventJson(c, e)), r.total, p);
+        const r = await c.stub.issueEvents(n, p.page, p.perPage, fullOf(c.repo));
+        const live = new Map(r.sources.map((i) => [i.number, i]));
+        return page(c.url, r.items.map((e) => issueEventJson(c, e, live)), r.total, p);
       },
     }),
   ),
