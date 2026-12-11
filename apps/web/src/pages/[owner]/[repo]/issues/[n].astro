@@ -69,7 +69,9 @@ for (const e of events.items) {
 const pulls = [...linked.values()].sort((a, b) => b.at - a.at);
 const pullWord = (x: Src) => (x.pull_request?.merged_at ? "merged" : x.state === "closed" ? "closed" : x.state === "open" ? "open" : null);
 // The one to name first: by whoever the issue is assigned to (that's who's on it), else the newest.
-const moving = pulls.filter((p) => p.src.state !== "closed").sort((a, b) => Number(issue.assignees.some((u) => u.login === b.by)) - Number(issue.assignees.some((u) => u.login === a.by)));
+const byAssignee = (p: { by: string }) => Number(issue.assignees.some((u) => u.login === p.by));
+pulls.sort((a, b) => byAssignee(b) - byAssignee(a));
+const moving = pulls.filter((p) => p.src.state !== "closed");
 // Whose move on an issue: the viewer's when it's assigned to them; else a linked pull request in
 // motion (who's on it, where); else whom it's assigned to; else that no one is on it yet.
 const meName = me?.name;
