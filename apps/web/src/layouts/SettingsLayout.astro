@@ -73,24 +73,15 @@ const label = repo ? "Repository settings" : "Your settings";
     background: var(--bg-hover);
     text-decoration: none;
   }
+  /* The current item: one indicator, the rounded selected fill (no bar on a rounded box), here
+     and in the phone tabs below. */
   .settings-nav a[aria-current="page"] {
     background: var(--bg-selected);
+    color: var(--fg-default);
     font-weight: var(--fw-semibold);
   }
-  /* The current-item bar: vertical here, flush on the item's left edge, its full height, square
-     ends (the item's left corners square, so it isn't inside a rounded corner); horizontal on phones below. */
-  .settings-nav a[aria-current="page"] {
-    border-top-left-radius: 0;
-    border-bottom-left-radius: 0;
-  }
-  .settings-nav a[aria-current="page"]::before {
-    content: "";
-    position: absolute;
-    left: 0;
-    top: 0;
-    bottom: 0;
-    border-left: 3px solid var(--border-current);
-    pointer-events: none;
+  .settings-nav a[aria-current="page"] :global(.octicon) {
+    color: var(--fg-default);
   }
   .settings-main {
     min-width: 0;
@@ -113,17 +104,6 @@ const label = repo ? "Repository settings" : "Your settings";
     }
     .settings-nav a {
       white-space: nowrap;
-    }
-    .settings-nav a[aria-current="page"] {
-      border-radius: var(--radius-md);
-    }
-    .settings-nav a[aria-current="page"]::before {
-      top: auto;
-      left: var(--space-2);
-      right: var(--space-2);
-      bottom: 0;
-      border-left: 0;
-      border-bottom: 2px solid var(--border-current);
     }
   }
 </style>
