@@ -277,8 +277,12 @@ describe("CI logs, annotations, artifacts and caches", () => {
       cache("evicted-old", "deleted", gone);
       cache("evicted-recent", "deleted", now - DAY);
       cache("live", "ready", null);
-      expect(pruneCacheRows(sql, now)).toBe(now - DAY + GONE_KEEP_MS);
-      expect(sql.exec<{ key: string }>("SELECT key FROM ci_caches ORDER BY key").toArray().map((r) => r.key)).toEqual(["evicted-recent", "live"]);
+      const upload = (key: string, at: number) =>
+        sql.exec("INSERT INTO ci_caches (scope, key, version, size, status, created_at, accessed_at) VALUES ('refs/heads/main', ?, 'v', 1, 'uploading', ?, ?)", key, at, at);
+      upload("upload-stale", now - 2 * DAY);
+      upload("upload-running", now - 3600_000);
+      expect(pruneCacheRows(sql, now)).toBe(now - 3600_000 + DAY);
+      expect(sql.exec<{ key: string }>("SELECT key FROM ci_caches ORDER BY key").toArray().map((r) => r.key)).toEqual(["evicted-recent", "live", "upload-running"]);
     });
   });
 });
