@@ -53,6 +53,10 @@ export interface Env {
   JOB_TOKEN_KEYS?: string;
   /** The web UI Worker (apps/web). Optional so the gateway runs without it. */
   WEB?: Fetcher;
+  /** Rate limits: anonymous callers per IP (the Workers rate-limiting binding; accounts/ratelimit.ts). */
+  ANON_LIMITER?: RateLimit;
+  /** Tests only (tests/api/limits.mjs, through GITHOST_RATE_LIMITS): JSON overrides of the rate limits. Never set in production. */
+  RATE_LIMITS?: string;
 }
 
 export function registry(env: Env) {

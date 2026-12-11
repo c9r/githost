@@ -1,3 +1,4 @@
+import { WorkerEntrypoint } from "cloudflare:workers";
 import { collab } from "./collab.js";
 
 // Mock of docs/API.md with fixed fixtures. Accepts the session "s-ada" (admin human) and
@@ -86,7 +87,7 @@ const detail = (r) => ({
 const json = (v, status = 200) => new Response(JSON.stringify(v), { status, headers: { "content-type": "application/json" } });
 const me = { name: "ada", kind: "human", admin: true };
 
-export default {
+const handler = {
   async fetch(req, env) {
     const url = new URL(req.url);
     if (!url.pathname.startsWith("/api/")) return env.WEB.fetch(req);
@@ -189,3 +190,12 @@ export default {
     return json({ error: "not found" }, 404);
   },
 };
+
+export default handler;
+
+/** The gateway's UiApi entrypoint (the UI's service binding names it; apps/gateway/src/index.ts): the same API here. */
+export class UiApi extends WorkerEntrypoint {
+  fetch(req) {
+    return handler.fetch(req, this.env);
+  }
+}

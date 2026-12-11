@@ -20,6 +20,7 @@
     "ui:shots": "node scripts/ui-shots.mjs --shoot"
   },
   "devDependencies": {
+    "@octokit/plugin-throttling": "^11.0.5",
     "@octokit/rest": "^22.0.1",
     "playwright-core": "^1.65.2"
   }

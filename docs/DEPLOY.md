@@ -55,6 +55,16 @@ What plays this part in production, per Cloudflare's documentation (read 2026-12
 - **Delivery.** Configuration Rules choose the request body buffering mode. Standard (the default) lets Cloudflare inspect a prefix of the body. Full "Buffers the entire request body before sending the request to your origin server". None streams it ([Configuration Rules settings](https://developers.cloudflare.com/rules/configuration-rules/settings/)). The documentation describes these modes for origins. It doesn't say how a Worker on the route receives the body, nor whether the deployed runtime pays the same per-read cost for a trickled body. **Unverified until a deploy:** measure a 90 MB push (under the cap) to the deployed gateway with Standard and with Full buffering.
 - **To the Container.** A Container is reached only through its Durable Object, from the Worker ([Containers architecture](https://developers.cloudflare.com/containers/concepts/architecture/)). The gateway streams the push body to the engine through that binding. The documentation sets no limit on that body beyond the zone's request limit. The Container's own outbound bodies are capped at 100 MiB ([Containers limits](https://developers.cloudflare.com/containers/platform/limits/)).
 
+### Rate limits: anonymous callers
+
+`/api/v3` and `/api/graphql` count people, agents and jobs in their Durable Objects (docs/API.md, "Rate limits"); nothing to deploy for those. Anonymous callers are limited per IP by the Workers rate-limiting binding `ANON_LIMITER` (`ratelimits` in both wrangler configurations, `namespace_id` 1001, 60 requests per 60 s), which `wrangler dev` emulates locally. At deploy time:
+
+- **The period.** The binding allows a period of 10 or 60 seconds only ([Rate Limiting binding](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/), read 2026-12-10). So the production setting is 60 a minute, not GitHub's 60 an hour. If GitHub's figure matters, add a WAF rate-limiting rule on `/api/v3/*` and `/api/graphql` for requests without an `Authorization` header (counting period 1 hour, 60 requests per IP). That is a zone setting the owner configures and may bill, and nothing in the Worker changes.
+- **Per location.** The binding counts per Cloudflare location, so an IP spread over locations gets more. That's the same caveat as GitHub's own anonymous limit being approximate.
+- **`namespace_id`.** It must be unique in the account; change 1001 if the account already uses it.
+- **Check after deploying:** 61 anonymous `curl https://<route>/api/v3/users/acceptance` within a minute from one IP gives a 403 on the 61st, with `X-RateLimit-Remaining: 0`.
+- **The web UI's pages** call the gateway through its `UiApi` entrypoint (apps/web/wrangler.jsonc's service binding names it), which isn't metered at all. So browsing, signed in or not, counts against no API limit. Deploy the gateway first, so the entrypoint exists when the web Worker binds to it (step 8 before step 7, as below).
+
 ## Cost
 
 Prices from Cloudflare's pricing pages (Workers Paid, December 2026):

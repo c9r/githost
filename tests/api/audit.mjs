@@ -36,13 +36,15 @@ export function routeOf(method, path) {
 }
 
 /** Called for every response test:api gets. */
-export function record(method, path, headers, status = 200) {
+export function record(method, path, headers, status = 200, conditional = false) {
   const route = routeOf(method, path);
   if (!route) return;
   // A 304 (an early conditional answer) is its own row: it should cost less than the 200.
   // GET pull as text (Accept: …diff/…patch, its 406 included) is its own row too: it reads the engine's text.
   const text = route.endsWith("/pulls/{n}") && ((headers.get("content-type") ?? "").startsWith("text/plain") || status === 406);
-  const k = status === 304 ? `${route} (304)` : text ? `${route} (text)` : route;
+  // A conditional request that answered 200 pays its rate limit after the answer: one more call,
+  // its own row, held to the route's ceiling + 1 (docs/API.md "Rate limits").
+  const k = status === 304 ? `${route} (304)` : text ? `${route} (text)` : conditional && status === 200 ? `${route} (conditional 200)` : route;
   const h = headers.get("x-githost-subrequests");
   if (h === null || !/^\d+$/.test(h)) return void missing.push(`${method} ${path}`);
   costs.set(k, Math.max(costs.get(k) ?? 0, Number(h)));
@@ -77,7 +79,7 @@ export const CEILINGS = {
   "DELETE {repo}/branches/{branch}/protection": 2, "DELETE {repo}/issues/{n}/assignees": 5,
   "DELETE {repo}/issues/{n}/labels/{name}": 5, "DELETE {repo}/issues/{n}/reactions/{id}": 4,
   "DELETE {repo}/issues/comments/{n}": 5, "DELETE {repo}/pulls/{n}/threads/{n}/resolution": 6,
-  "DELETE {v3}/branches/{branch}/protection": 2, "DELETE {v3}/issues/{n}": 0,
+  "DELETE {v3}/branches/{branch}/protection": 2, "DELETE {v3}/issues/{n}": 1, // a 405: the router authenticates it (rate limits)
   "DELETE {v3}/pulls/{n}/requested_reviewers": 6, "DELETE {v3}/pulls/{n}/threads/{n}/resolution": 6,
   "GET {repo}/assignees": 4, "GET {repo}/assignees/{login}": 4, "GET {repo}/branches/{branch}/protection": 3,
   "GET {repo}/issues": 4, "GET {repo}/issues/{n}": 4, "GET {repo}/issues/{n}/comments": 4,
@@ -183,7 +185,11 @@ export function collabAuditCheck(t, log) {
     const queue = [...queueCosts(log)].sort(([a], [b]) => a.localeCompare(b));
     console.log(`collab subrequests (most seen per route):\n${table.map(([k, n]) => `  ${String(n).padStart(2)}  ${k}`).join("\n")}`);
     console.log(`collab queue (most seen per job kind):\n${queue.map(([k, n]) => `  ${String(n).padStart(2)}  ${k}`).join("\n")}`);
-    const over = table.filter(([k, n]) => !(k in CEILINGS) || n > CEILINGS[k]).map(([k, n]) => `${k}: ${n}, ceiling ${CEILINGS[k] ?? "none: audit the route"}`);
+    const ceiling = (k) => {
+      const c = CEILINGS[k.replace(/ \(conditional 200\)$/, "")];
+      return c === undefined ? undefined : / \(conditional 200\)$/.test(k) ? c + 1 : c;
+    };
+    const over = table.filter(([k, n]) => ceiling(k) === undefined || n > ceiling(k)).map(([k, n]) => `${k}: ${n}, ceiling ${ceiling(k) ?? "none: audit the route"}`);
     const qover = queue.filter(([k, n]) => !(k in QUEUE_CEILINGS) || n > QUEUE_CEILINGS[k]).map(([k, n]) => `queue ${k}: ${n}, ceiling ${QUEUE_CEILINGS[k] ?? "none: audit the job"}`);
     const seen = new Set(table.map(([k]) => k.replace(/ \{(repo|v3)\}/, " ")));
     const unmeasured = ROUTES.filter((r) => !seen.has(r));

@@ -10,6 +10,7 @@
 
 import { createHash } from "node:crypto";
 import { writeFileSync } from "node:fs";
+import { unthrottle } from "./unthrottle.mjs";
 import { join } from "node:path";
 
 const HEADER = "x-githost-subrequests";
@@ -33,7 +34,7 @@ export const CEILINGS = {
   "DELETE /api/v3/repos/{o}/{r}": 5,
   "DELETE /api/v3/repos/{o}/{r}/collaborators/{u}": 4,
   "DELETE /api/v3/repos/{o}/{r}/hooks/{n}": 5,
-  "DELETE /api/v3/user": 0,
+  "DELETE /api/v3/user": 1, // a 405: unmatched methods authenticate, so they're charged and carry the rate headers
   "DELETE /api/v3/user/agents/{a}": 5,
   "DELETE /api/v3/user/tokens/{id}": 2,
   "GET /acceptance/repos/{n}/log": 1,
@@ -79,7 +80,15 @@ export const CEILINGS = {
   "GET /api/v3/user/orgs": 3,
   "GET /api/v3/user/repos": 3,
   "GET /api/v3/user/tokens": 2,
-  "GET /api/v3/users/{u}": 1,
+  // Authenticated since rate limits (verify, or anonymous from outside: the ANON_LIMITER binding),
+  // then the profile; for the built-in `acceptance` org, its ensure call too.
+  "GET /api/v3/users/{u}": 3,
+  // Rate limits (docs/API.md "Rate limits"): GET /rate_limit is verify's answer; caps cost the
+  // agent's Account DO (and for an org, its owner view); the admin form, the account's DO.
+  "GET /api/v3/rate_limit": 1,
+  "PATCH /api/v3/user/agents/{a}": 2,
+  "PATCH /api/v3/orgs/{org}/agents/{a}": 3,
+  "PATCH /api/v3/admin/users/{u}/rate_limit": 2,
   "GET /api/v3/users/{u}/repos": 4,
   "GET /api/v3/users/{u}/tokens": 2,
   "GET {git}/info/refs": 4,
@@ -136,6 +145,7 @@ export function routeOf(method, path) {
     s = s
       .replace(/^\/repos\/[^/]+\/[^/]+/, "/repos/{o}/{r}")
       .replace(/^\/users\/[^/]+/, "/users/{u}")
+      .replace(/^\/admin\/users\/[^/]+/, "/admin/users/{u}")
       .replace(/^\/orgs\/[^/]+/, "/orgs/{org}")
       .replace(/\/teams\/[^/]+/, "/teams/{t}")
       .replace(/\/(members|memberships|collaborators)\/[^/]+/, "/$1/{u}")
@@ -145,7 +155,7 @@ export function routeOf(method, path) {
       .replace(/\/threads\/[^/]+/, "/threads/{id}")
       .replace(/\/(hooks|deliveries)\/\d+/g, "/$1/{n}");
     const platform =
-      /^\/(user|users\/\{u\}|orgs\/\{org\}|notifications)(\/|$)/.test(s) ||
+      /^\/(user|users\/\{u\}|orgs\/\{org\}|notifications|rate_limit|admin\/users\/\{u\}\/rate_limit)(\/|$)/.test(s) ||
       /^\/repos\/\{o\}\/\{r\}(\/(collaborators|teams|events|notifications|hooks)(\/|$)|$)/.test(s);
     // Other streams' routes under /users and /orgs (none today) would show here as platform's.
     return platform ? `${method} /api/v3${s}` : null;
@@ -184,7 +194,11 @@ export function installRecorder(base) {
       const method = (init?.method ?? (typeof input === "object" && "method" in input ? input.method : "GET")).toUpperCase();
       const r = routeOf(method, u.pathname);
       // A 304 is its own entry, held to its route's ceiling (it must never cost more than the 200).
-      const k = r && res.status === 304 ? `${r} (304)` : r;
+      // A conditional request that answered 200 is charged its rate limit after the answer: one
+      // more call, its own entry, held to the route's ceiling + 1 (docs/API.md "Rate limits").
+      const hdrs = new Headers(init?.headers ?? (typeof input === "object" && "headers" in input ? input.headers : undefined));
+      const cond = hdrs.has("if-none-match") || hdrs.has("if-modified-since");
+      const k = r && res.status === 304 ? `${r} (304)` : r && cond && res.status === 200 ? `${r} (conditional 200)` : r;
       if (k) {
         const h = res.headers.get(HEADER);
         if (h === null || !/^\d+$/.test(h)) missing.push(`${k} (${u.pathname}${u.search}) → ${res.status}`);
@@ -211,6 +225,8 @@ export async function budgetChecks({ BASE, TOKEN, call, ok, check, expect, eq, u
   };
   const range = (n) => [...Array(n).keys()];
   const owner = await ok("POST", "/api/users", { body: { login: `bw-own-${R}` } });
+  // Hundreds of writes as one owner: past the secondary limit, as on GitHub (tests/api/unthrottle.mjs).
+  await unthrottle(call, owner.name);
   const org = `bw-org-${R}`;
   const V = "/api/v3";
   let people = [];
@@ -371,8 +387,12 @@ export async function auditCheck({ check, expect }) {
   if (process.env.BUDGET_TABLE) for (const [k, c] of table) console.log(`budget ${c.max}\t${k}\t${c.path} → ${c.status}`);
   await check(`budget: ${table.length} platform routes held to their ceilings; the counter header on every response`, async () => {
     expect(!missing.length, `no ${HEADER} header: ${missing.slice(0, 10).join("; ")}`);
-    // A 304, and HEAD (GET without the body), are held to the GET's ceiling.
-    const ceiling = (k) => CEILINGS[k.replace(/ \(304\)$/, "").replace(/^HEAD /, "GET ")];
+    // A 304, and HEAD (GET without the body), are held to the GET's ceiling; a conditional 200 to
+    // the ceiling + 1 (its late rate-limit charge).
+    const ceiling = (k) => {
+      const c = CEILINGS[k.replace(/ \((304|conditional 200)\)$/, "").replace(/^HEAD /, "GET ")];
+      return c === undefined ? undefined : / \(conditional 200\)$/.test(k) ? c + 1 : c;
+    };
     const over = table.filter(([k, c]) => ceiling(k) === undefined || c.max > ceiling(k));
     expect(!over.length, over.map(([k, c]) => `${k}: ${c.max} (${c.path}), ceiling ${ceiling(k) ?? "none: audit the route"}`).join("; "));
   });

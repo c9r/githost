@@ -1,0 +1,97 @@
+// The rate-limit meter for one /api/v3 or /api/graphql request (accounts/ratelimit.ts). The
+// router opens it before dispatching; the first credential check in the request (authorize.ts
+// start()) takes it and passes it to the call it makes anyway (Account DO verify(), or for a job
+// token Repo DO policy()), so counting costs no call of its own. Later checks in the same request
+// (a handler authorizing another repository) don't charge again. Without a meter (git transport,
+// the UI's /api/*, /acceptance) nothing is counted or refused.
+import { AsyncLocalStorage } from "node:async_hooks";
+import type { Meter, RateState } from "../accounts/ratelimit";
+
+/** Who was charged, so a conditional request that answers 200 can be charged afterwards. */
+export type Charged =
+  | { kind: "account"; login: string; tokenId: string | null }
+  | { kind: "job"; repo: string; job: { run: number; job: number; att: number } }
+  | { kind: "admin" }
+  | { kind: "anonymous" };
+
+export interface MeterCtx {
+  meter: Meter;
+  taken: boolean;
+  rate: RateState | null;
+  who: Charged | null;
+  /** The account's id, for GitHub's "API rate limit exceeded for user ID …". */
+  userId: number | null;
+}
+
+const als = new AsyncLocalStorage<MeterCtx>();
+
+/** The web UI's server side (index.ts UiApi, reached only by its service binding): never metered. */
+const ui = new AsyncLocalStorage<true>();
+export function asUi<T>(fn: () => T): T {
+  return ui.run(true, fn);
+}
+
+export function metered<T>(meter: Meter, fn: (m: MeterCtx) => T): T {
+  // Taken already when the UI asks: nothing is charged, refused or reported.
+  const m: MeterCtx = { meter, taken: ui.getStore() === true, rate: null, who: null, userId: null };
+  return als.run(m, () => fn(m));
+}
+
+/** The request's meter (GET /rate_limit reads what the charge said). */
+export function currentMeter(): MeterCtx | null {
+  return als.getStore() ?? null;
+}
+
+/** The request's meter, once: the first credential check charges, later ones don't. */
+export function takeMeter(): MeterCtx | null {
+  const m = als.getStore();
+  if (!m || m.taken) return null;
+  m.taken = true;
+  return m;
+}
+
+export const DOCS_PRIMARY = "https://docs.github.com/rest/overview/rate-limits-for-the-rest-api";
+export const DOCS_SECONDARY = "https://docs.github.com/rest/overview/rate-limits-for-the-rest-api#about-secondary-rate-limits";
+
+/** A refusal: primary 403, secondary 429 (with Retry-After), in GitHub's words. */
+export class RateLimited extends Error {
+  readonly status: number;
+  readonly documentationUrl: string;
+  constructor(readonly m: MeterCtx) {
+    const r = m.rate!;
+    const secondary = r.refused === "secondary";
+    super(
+      secondary
+        ? "You have exceeded a secondary rate limit. Please wait a few minutes before you try again. If you reach out to GitHub Support for help, please include the request ID."
+        : m.who?.kind === "anonymous"
+          ? "API rate limit exceeded for your IP address. (But here's the good news: Authenticated requests get a higher rate limit. Check out the documentation for more details.)"
+          : m.who?.kind === "job"
+            ? "API rate limit exceeded for installation. If you reach out to GitHub Support for help, please include the request ID."
+            : `API rate limit exceeded for user ID ${m.userId ?? 0}. If you reach out to GitHub Support for help, please include the request ID.`,
+    );
+    this.status = secondary ? 429 : 403;
+    this.documentationUrl = secondary ? DOCS_SECONDARY : DOCS_PRIMARY;
+  }
+}
+
+/** Throw if the meter's charge was refused. */
+export function enforce(m: MeterCtx | null): void {
+  if (m?.rate?.refused) throw new RateLimited(m);
+}
+
+/** GitHub's X-RateLimit-* headers (and Retry-After on a refusal) from the meter's state. */
+export function rateHeaders(m: MeterCtx): Record<string, string> {
+  const r = m.rate;
+  if (!r) return {};
+  const b = r[r.resource];
+  const out: Record<string, string> = { "x-ratelimit-limit": String(b.limit) };
+  // Anonymous callers: the binding says only yes or no, so Remaining and Used are sent on a refusal only.
+  if (!r.anonymous || r.refused) {
+    out["x-ratelimit-remaining"] = String(r.refused === "primary" ? 0 : b.remaining);
+    out["x-ratelimit-used"] = String(b.used);
+  }
+  out["x-ratelimit-reset"] = String(b.reset);
+  out["x-ratelimit-resource"] = r.resource;
+  if (r.refused) out["retry-after"] = String(r.retryAfter);
+  return out;
+}

@@ -6,6 +6,7 @@
 // 100 comments, 40 check runs and 20 status contexts on a head, 20 reviews). An operation with no
 // ceiling fails: audit it, then add it. The texts are gh's (program repo
 // projects/platform/gh/catalog-draft.json; tests/gh/catalog.json records them from the wire).
+import { unthrottle } from "./unthrottle.mjs";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -157,7 +158,9 @@ export async function graphqlChecks(t) {
     eq(got.private, true, "REST sees it");
   });
 
-  // Worst cases: 30 labels, 100 issues with 3 labels each, 100 comments on #1.
+  // Worst cases: 30 labels, 100 issues with 3 labels each, 100 comments on #1. That many writes
+  // in a burst pass the secondary rate limit, as on GitHub (tests/api/unthrottle.mjs).
+  await unthrottle(call, alice.name, bob.name);
   for (let i = 0; i < 30; i++) await ok("POST", v3("/labels"), { auth: bearer(alice), body: { name: `l${i}`, color: "aaaaaa" } });
   for (let i = 0; i < 100; i++) await ok("POST", v3("/issues"), { auth: bearer(alice), body: { title: `i${i}`, body: "b", labels: ["l0", "l1", "l2"] } });
   for (let i = 0; i < 100; i++) await ok("POST", v3("/issues/1/comments"), { auth: bearer(i % 2 ? bob : alice), body: { body: `c${i}` } });

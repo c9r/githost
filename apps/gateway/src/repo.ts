@@ -7,6 +7,7 @@ import { advertisePage, lsRefsPage, ZERO_ID } from "./wire";
 import { deletePacks, repackPlan } from "./packstore";
 import { engineFetch } from "./budget";
 import { CiStore, ciAlarm, ciOp, forgetSchema, jobLive } from "./ci/store";
+import { charge, chargeLate, ensureRateTables, limitsOf, type Meter, type Resource } from "./accounts/ratelimit";
 import { migrateCollab } from "./issues/schema";
 import * as issues from "./issues/store";
 import { type Result, StoreError } from "./issues/store";
@@ -178,6 +179,7 @@ export class Repo extends DurableObject<Env> {
     this.rel.init();
     this.sql.exec(FORK_SCHEMA);
     ensureEventTables(this.sql);
+    ensureRateTables(this.sql);
     hooks.ensureHookTables(this.sql);
     this.outbox = new Outbox({
       sql: this.sql,
@@ -355,10 +357,15 @@ export class Repo extends DurableObject<Env> {
   }
 
   /** The access table as `login` needs it for can() (null: no such repository). */
-  /** authorize()'s call. With `job` (a job token): also whether that job is still running here. */
-  policy(login: string | null, job?: { run: number; job: number; att: number }): RepoPolicyPart | null {
+  /**
+   * authorize()'s call. With `job` (a job token): also whether that job is still running here,
+   * and with a meter (api/v3, api/graphql), the job's rate limit charged in this same call
+   * (accounts/ratelimit.ts: per job, `limits.job` a window; no secondary limit).
+   */
+  policy(login: string | null, job?: { run: number; job: number; att: number }, meter?: Meter | null): RepoPolicyPart | null {
     const p = policyFor(this.sql, login);
     if (p && job) p.jobLive = jobLive(this.sql, job.run, job.job, job.att);
+    if (p && job && meter && p.jobLive) p.rate = this.rated(() => charge(this.sql, { limits: limitsOf(this.env), caps: null, tokenId: null, meter, prefix: jobRateKey(job), secondary: false, jobLimit: limitsOf(this.env).job }));
     // Each protected pattern's rule, as far as can() and the push hook need it (pulls/protection.ts).
     return p && { ...p, protection: protectionSummary(listRules(this.sql, p.protected)) };
   }
@@ -1275,7 +1282,31 @@ export class Repo extends DurableObject<Env> {
    * expensive part. Coarse (any write anywhere in the repository changes it), never stale.
    */
   version(): string {
-    return `${this.boot}.${this.sql.exec<{ n: number }>("SELECT total_changes() AS n").one().n}`;
+    return `${this.boot}.${this.totalChanges() - this.rateChanges}`;
+  }
+
+  private totalChanges(): number {
+    return this.sql.exec<{ n: number }>("SELECT total_changes() AS n").one().n;
+  }
+
+  /** Rows the rate counters changed since boot: left out of version(), so counting a job's requests doesn't end every 304. */
+  private rateChanges = 0;
+
+  /** Run a rate-counter write, keeping its changes out of version(). Expired jobs' counters go first. */
+  private rated<T>(fn: () => T): T {
+    const before = this.totalChanges();
+    try {
+      this.sql.exec("DELETE FROM rate WHERE k LIKE 'job:%' AND reset <= ?", Math.floor(Date.now() / 1000));
+      return fn();
+    } finally {
+      this.rateChanges += this.totalChanges() - before;
+    }
+  }
+
+  /** A job token's conditional request that answered 200 after all: its 1, afterwards. */
+  chargeJobLate(job: { run: number; job: number; att: number }, resource: Resource, cost: number): void {
+    const limits = limitsOf(this.env);
+    this.rated(() => chargeLate(this.sql, { limits, caps: null, tokenId: null, resource, cost, prefix: jobRateKey(job), jobLimit: limits.job }));
   }
 
   issue(n: number) {
@@ -1940,3 +1971,6 @@ function collabOp(db: pulls.PullDb, a: Actor, o: CollabOp, now: number): unknown
   }
 
 }
+
+/** A job's rate-limit buckets in its Repo DO (accounts/ratelimit.ts). */
+const jobRateKey = (j: { run: number; job: number; att: number }) => `job:${j.run}:${j.job}:${j.att}:`;

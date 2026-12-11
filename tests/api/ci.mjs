@@ -88,10 +88,12 @@ export async function ciChecks(t) {
     "GET /{repo}/actions": 1, "GET /{repo}/actions/runs/{n}": 1, "GET /{repo}/actions/jobs/{n}": 1,
     "GET /{repo}/actions (web)": 6, "GET /{repo}/actions/runs/{n} (web)": 7, "GET /{repo}/actions/jobs/{n} (web)": 7,
   };
-  const cost = (method, path, res, header = "x-githost-subrequests") => {
+  // `conditional`: the request sent If-None-Match; answered 200, it's charged its rate limit after
+  // the answer, one more call (docs/API.md "Rate limits"): its own entry, held to the ceiling + 1.
+  const cost = (method, path, res, header = "x-githost-subrequests", conditional = false) => {
     const h = res.headers.get(header);
     expect(h !== null && /^\d+$/.test(h), `${method} ${path}: no ${header} header`);
-    const k = `${routeOf(method, path)}${header === "x-githost-subrequests" ? "" : " (web)"}`;
+    const k = `${routeOf(method, path)}${header === "x-githost-subrequests" ? "" : " (web)"}${conditional && res.status === 200 ? " (conditional 200)" : ""}`;
     costs.set(k, Math.max(costs.get(k) ?? 0, Number(h)));
     return Number(h);
   };
@@ -715,7 +717,7 @@ export async function ciChecks(t) {
     const get = async (path, etag, who = rita) => {
       const r = await call("GET", V3 + path, { auth: bearer(who), headers: etag ? { "if-none-match": etag } : {} });
       seen.push(r.text);
-      return { r, n: cost("GET", V3 + path, r), etag: r.headers.get("etag") };
+      return { r, n: cost("GET", V3 + path, r, undefined, !!etag), etag: r.headers.get("etag") };
     };
     const job = reg3.jobIds.build;
     const paths = [`/actions/runs?per_page=1`, `/actions/runs/${reg3.runId}/jobs`, `/commits/main/check-runs`, `/commits/main/check-suites`, `/commits/main/status`, `/commits/main/statuses`];
@@ -812,7 +814,11 @@ export async function ciChecks(t) {
     // projects/ci/notebooks/gateway.md says why each is fixed). A new route fails here until it's audited.
     const table = [...costs].sort(([a], [b]) => a.localeCompare(b));
     console.log(`ci subrequests (most seen per route):\n${table.map(([k, n]) => `  ${String(n).padStart(2)}  ${k}`).join("\n")}`);
-    for (const [k, n] of table) expect(k in CEILINGS && n <= CEILINGS[k], `${k}: ${n} subrequests, ceiling ${CEILINGS[k] ?? "none: audit the route"}`);
+    const ceiling = (k) => {
+      const c = CEILINGS[k.replace(/ \(conditional 200\)$/, "")];
+      return c === undefined ? undefined : / \(conditional 200\)$/.test(k) ? c + 1 : c;
+    };
+    for (const [k, n] of table) expect(ceiling(k) !== undefined && n <= ceiling(k), `${k}: ${n} subrequests, ceiling ${ceiling(k) ?? "none: audit the route"}`);
   });
 
   await check("ci: concurrency groups: one running, one pending, newer pending replaces older, cancel-in-progress, job groups, deadlock", async () => {

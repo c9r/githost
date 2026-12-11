@@ -1212,6 +1212,69 @@ The caller's own inbox, in GitHub's thread shape: `id`, `repository`, `subject` 
 
 Notifications and webhook deliveries are fed by queues, like the cross-repository index (see "Consistency" above). They arrive shortly after the write, not inside it.
 
+## Rate limits
+
+`/api/v3` and `/api/graphql` are rate limited as GitHub's are, with GitHub's headers and refusals, so GitHub's clients (Octokit's `@octokit/plugin-throttling`, gh) back off on their own. Git (`info/refs`, `git-upload-pack`, `git-receive-pack`), the acceptance endpoints and the UI's `/api/*` routes are never limited. Neither is browsing: the web UI's server side calls the API through the gateway's `UiApi` entrypoint, which only its service binding can reach, and those calls aren't counted. The browser's own calls (islands, with the session cookie) are.
+
+**Limits.**
+
+| Resource | Who | Limit |
+|---|---|---|
+| `core` (every `/api/v3` request) | a person or agent, all its tokens and sessions together | 5,000 an hour |
+| `graphql` (points) | the same | 5,000 points an hour |
+| `core` | a job's `GITHUB_TOKEN` | 1,000 an hour, per job |
+| `core` | anonymous, per IP | 60 a minute (see below) |
+| secondary | a person or agent: content-creating writes (`POST`, `PATCH`, `PUT`, `DELETE` under `/api/v3`; GraphQL mutations) | 80 a minute and 500 an hour |
+| none | the administrator token (`$ACCEPTANCE_TOKEN`) | exempt |
+
+The hour is GitHub's fixed window. It starts at the first counted request and ends at `X-RateLimit-Reset`, in epoch seconds. A new window starts at the next request after that. The secondary limit is a sliding window. A refused request is not counted.
+
+**Headers** on every `/api/v3` answer, and on every `/api/graphql` answer past parsing and planning:
+
+- `X-RateLimit-Limit`, `X-RateLimit-Remaining`, `X-RateLimit-Used`;
+- `X-RateLimit-Reset` (epoch seconds);
+- `X-RateLimit-Resource` (`core` or `graphql`).
+
+The administrator token sees the defaults, never decreasing. Anonymous callers get `Limit`, `Reset` and `Resource`; `Remaining` (0) and `Used` come only on a refusal, because the limiter counts nowhere we can read.
+
+**What a request costs.**
+
+- REST: 1.
+- `GET /api/v3/rate_limit`: 0.
+- A conditional request (`If-None-Match` or `If-Modified-Since`): 0 if it answers `304 Not Modified`, and 1 if it answers 200. The 1 is charged after the answer, and its headers already count it. It is still refused once nothing remains.
+- GraphQL: GitHub's points. The planner counts the requests each connection needs (one per parent object, at its parents' `first`/`last`), sums them, divides by 100 and rounds, at least 1. It computes them before any call (see "GraphQL").
+
+**Exceeding.**
+
+- Primary: `403` with GitHub's message, `X-RateLimit-Remaining: 0` and `Retry-After` (seconds to the reset):
+  - `{"message": "API rate limit exceeded for user ID 123. If you reach out to GitHub Support for help, please include the request ID.", "documentation_url": "https://docs.github.com/rest/overview/rate-limits-for-the-rest-api", "status": "403"}`;
+  - "…for installation." for a job token;
+  - "…for your IP address. …" for anonymous callers.
+- Secondary: `429` with `Retry-After` (seconds until the oldest write in the window leaves it) and GitHub's message: `"You have exceeded a secondary rate limit. Please wait a few minutes before you try again. …"`, `documentation_url` …`#about-secondary-rate-limits`. GitHub's documentation says a secondary limit answers 403 or 429; we always answer 429, which tells the two refusals apart by status as well as by message.
+
+**`GET /api/v3/rate_limit`.** Free, and answered even when nothing remains. Returns GitHub's shape for the caller's account:
+`{"resources": {"core": {"limit", "used", "remaining", "reset"}, "graphql": {…}}, "rate": {…core}}`. The numbers are the account's, which all its tokens share. Each token's own use is kept beside them and is not shown.
+
+**Caps an owner sets on an agent** (our addition).
+- `PATCH /api/v3/user/agents/:login` with `{"rate_limit": {"core": 1000, "graphql": 500}}` (either field, or `null` for the defaults) returns `{"login", "rate_limit"}`.
+- The org form is `PATCH /api/v3/orgs/:org/agents/:login`, for the org's owners only.
+- Caps can't exceed the defaults (422) and need a full-access credential, as other agent management does.
+
+**A site administrator's caps** (our addition, GitHub Enterprise's `/admin` prefix).
+- `PATCH /api/v3/admin/users/:login/rate_limit` with `{"rate_limit": {"core", "graphql", "writes_per_minute", "writes_per_hour"} | null}` sets any person's or agent's caps.
+- Above the defaults, and on the secondary limit, it is the only way. Anyone else gets 403.
+
+**Anonymous callers** are limited per IP by the Workers rate-limiting binding (`ANON_LIMITER`), which counts per Cloudflare location and allows a 10- or 60-second period only. So the limit is 60 a minute, not GitHub's 60 an hour (docs/DEPLOY.md, "Rate limits"). A request with no `CF-Connecting-IP` header came from inside, not from a client: the web UI's server side, through its service binding. It is not limited, because Cloudflare sets that header on every request from outside.
+
+**Cost in subrequests.** The counting is part of a call each request makes anyway:
+- for a person or agent, the Account DO's `verify()`;
+- for a job token, the Repo DO's `policy()`;
+- for an anonymous caller, the binding: 1 call where there were none.
+
+A conditional request that answers 200 makes one more call, the late charge. The audits hold each route's "conditional 200" to its ceiling + 1 (tests/api/budget.mjs, tests/api/ci.mjs). An unknown `/api/v3` path now authenticates (1 call), so its 404 is charged and carries the headers.
+
+**Tests only.** `GITHOST_RATE_LIMITS` makes `scripts/serve.mjs` pass `RATE_LIMITS`, JSON overrides of the defaults, for example `{"core": 6, "graphql": 4, "minute": 3, "hour": 100, "windowS": 5, "job": 1000}`. Only tests/api/limits.mjs sets it, on a serve of its own. Production configuration never sets it. Suites that write in bulk as one account lift that account's caps through the administrator's form (tests/api/unthrottle.mjs), so every other account runs on the defaults.
+
 ## gh (the GitHub CLI)
 
 The real GitHub CLI works against githost: an unmodified, pinned `gh` release, as an agent with
