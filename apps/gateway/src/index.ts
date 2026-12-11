@@ -28,6 +28,7 @@ import { indexConsumer, Q, router } from "./events/queue";
 import { ciConsumer } from "./ci/consumer";
 import { collabConsumer } from "./pulls/consumer";
 import type { QueueBody } from "./events/emit";
+import { BOOKMARK_HEADER, bookmark, withReads } from "./d1";
 export { Engine, EngineEgress } from "./container";
 export { Search } from "./search/do";
 export { Runner, RunnerEgress } from "./ci/runner";
@@ -154,7 +155,10 @@ async function route(req: Request, env: Env): Promise<Response> {
     // GraphQL: the subset gh sends, bounded before it runs (api/graphql/).
     if (path === "/api/graphql") return graphqlHttp(req, env, url);
     if (path.startsWith("/api/")) return api(req, env, url);
-    if (path.startsWith("/internal/")) return internal(req, env, url);
+    // The engine's and runner's door, on the public route only where they are native processes on
+    // loopback (wrangler.jsonc, serve). With the ENGINE Container binding (wrangler.production.jsonc)
+    // it doesn't exist here at all: containers reach it through EngineEgress and RunnerEgress.
+    if (path.startsWith("/internal/") && !env.ENGINE) return internal(req, env, url);
     const m = GIT_PATH.exec(path);
     const repo = m && parseRepo(m[2] === undefined ? m[1] : `${m[1]}/${m[2]}`);
     if (m && repo) return git(req, env, url, repo, m[3]);
@@ -232,8 +236,14 @@ const handler = {
       return new Response(`request body exceeds ${MAX_REQUEST_BODY} bytes\n`, { status: 413 });
     const env = budgeted(rawEnv, budget, BINDINGS);
     let res: Response;
+    let bm: string | null = null;
     try {
-      res = await runWith(budget, () => withCtx(ctx, () => route(req, env)));
+      // D1 reads go through this request's sessions (src/d1.ts); the response says how far they read.
+      res = await withReads(req, async () => {
+        const r = await runWith(budget, () => withCtx(ctx, () => route(req, env)));
+        bm = bookmark();
+        return r;
+      });
     } catch (e) {
       if (e instanceof BodyTooLarge) return new Response(`${e.message}\n`, { status: 502 });
       if (!(e instanceof SubrequestBudgetExceeded)) throw e;
@@ -245,6 +255,7 @@ const handler = {
     if (res.status === 101 || res.webSocket) return res;
     const out = new Response(res.body, res);
     out.headers.set("x-githost-subrequests", String(budget.used));
+    if (bm) out.headers.set(BOOKMARK_HEADER, bm);
     return out;
   },
 

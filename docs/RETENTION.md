@@ -1,0 +1,37 @@
+# How long githost keeps things
+
+Each Durable Object's storage, and each D1 database, holds at most 10 GB. Anything that grows forever eventually fills its object. So githost follows one rule:
+
+- **The record of who did what, and the work itself, are kept forever.** That covers the ref log and its attribution, issues, pull requests, reviews, comments, releases, and run records.
+- **What only notifies or helps debug expires.** When it's gone, the answer says so. Nothing goes silently missing.
+
+## Windows
+
+| What | Kept | After that |
+|---|---|---|
+| Events waiting to go to the queues (the outbox of each repository and organization) | 7 days after they're sent. That's longer than the queues retry. Unsent events are kept until they're sent. | Deleted. The repository's event feed, webhooks and notifications have their own copies. |
+| CI events (`GET …/actions/events`) | 90 days, the same as the event feed. | Deleted. A cursor older than that gets `410`: read the current state (`GET …/actions/runs`), then start again without `after`. |
+| Webhook deliveries (the request and response, for redelivery) | 30 days after `delivered_at`, and at most the last 500 per hook. Stored bodies stop at 64 KB, followed by a marker that says so. | Deleted. The hook's `last_response` stays. A cut request is redelivered by rebuilding it from its event while the event is kept (7 days). After that the redelivery answers `422`. |
+| CI job logs (R2 `ci/{key}/logs/<job>`) | 90 days after the job's `completed_at`, as on GitHub. A repository can shorten it (`PUT …/actions/permissions/artifact-and-log-retention`). Live parts go after 7 days under a bucket lifecycle rule. They're never exported. | Deleted. The log answers `410`, and the job's `log.expired_at` says when it expired. The run, its jobs, conclusions and check runs are kept forever. |
+| Check run annotations | With the log: 90 days after the check run's `completed_at`, or the repository's shorter setting. | Deleted. `output.annotations_count` still says how many there were, `output.annotations_expired_at` says when they went, and `…/annotations` answers `410`. |
+| CI artifact rows | 90 days after the artifact expired (`expires_at`) or was deleted. Its zip goes when it expires. | Deleted from the list. |
+| CI cache rows | 90 days after the entry was evicted or deleted (`deleted_at`). An upload that never finished: 1 day after it began. | Deleted. |
+| Notification threads | 5 months (152 days) after their last update, read or not. | Deleted. |
+| Personal access tokens, once revoked or expired | 90 days after they ended (the earlier of `revoked_at` and `expires_at`). | Deleted. They had already stopped working. Sessions are deleted as soon as they expire, when new ones are made. |
+
+## Kept forever, moved out of the row
+
+| What | Where it moves | How it's read |
+|---|---|---|
+| A check run's `output.text`, 90 days after `completed_at`, and a job's `steps` when they're over 8 KB | R2 `ci/{key}/checks/<id>.json`, which is exported. The row keeps the name, title, summary, conclusion, times and ordinary steps. | `GET …/actions/jobs/:id` and `GET …/check-runs/:id` read them back in one R2 get. Lists show `output.text: null`, and `steps: []` for the rare oversized steps, with `archived_at` saying when they moved. |
+
+## How it works
+
+- **Each window counts from a time stored in the row,** such as an event's `at`. It never counts from when an object was uploaded to R2 or from a bucket lifecycle rule. A restore uploads every object again (docs/BACKUP.md), so an upload time would restart every window.
+  - For the same reason, a restored repository keeps its rows' original times. Anything already past its window goes on the first pass after the restore.
+- **A Durable Object's alarm does the deleting, one bounded page at a time.**
+  - A page is at most 2,000 rows of the object's own SQL.
+  - It walks the oldest rows first and stops at the first row still inside its window.
+  - If a page fills, the alarm comes back at once. Otherwise it comes back when the oldest kept row falls due.
+  - The next due time for each window is in the object's `_retention` table, made by its `retention` migration. That table is scheduling state and isn't exported: losing it costs one early pass.
+- **An export carries what's still inside its window,** wherever it's stored.

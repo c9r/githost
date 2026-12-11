@@ -329,11 +329,29 @@ Each job runs in a fresh directory (workspace, HOME, TMPDIR) removed afterwards,
 environment, in its own process group: a timeout or cancel sends SIGTERM to the group, then
 SIGKILL after 2.5 s, and the job's leftover processes are killed when it ends. Resource limits:
 no core files, CPU time per process bounded by the job's timeout, 8 GiB per file, 4096 open
-files (on Linux also address space and process count where configured). Where an OS sandbox
-works (macOS `sandbox-exec`, Linux `bwrap`), jobs write only inside their directory, can't
-read home directories or the runner's data, and reach only loopback; each job log's first
-lines say which isolation it ran under. Production runs each dispatch in its own Container
-with egress only to the gateway.
+files (on Linux also address space and process count where configured). An OS sandbox
+(macOS `sandbox-exec`, Linux `bwrap`) keeps jobs writing only inside their directory, unable
+to read home directories, the runner's data or other jobs' workspaces, or (on Linux) the
+runner's processes, and reaching only loopback; each job log's first lines say which isolation
+it ran under. Production runs each dispatch in its own Container with egress only to the
+gateway.
+
+**A runner without a working sandbox runs no jobs.** Each run fails with a job, *No sandbox on
+this runner*, whose log says why: without one, a job could read other jobs' files and the
+runner's own process. Install bubblewrap (Linux; it needs unprivileged user namespaces). Only
+where every workflow is trusted (one person's machine, never an instance others can sign up to)
+start the runner with `GITHOST_RUNNER_ALLOW_UNISOLATED=1`: then jobs run **without isolation**,
+the runner says so loudly when it starts, and every job's log carries a warning. Agents'
+sessions on macOS can't nest `sandbox-exec`, so a runner started inside one refuses jobs unless
+given that variable.
+
+**What the runner holds.** Never the gateway's `INTERNAL_SECRET` (it refuses to start with
+`GITHOST_INTERNAL_SECRET` set). Each dispatch carries a token for that dispatch alone: the
+gateway takes it only on `/internal/ci/*`, only for that repository, and only for that dispatch's
+own runs, jobs and artifacts, while the dispatch is live (until 15 minutes after its last run
+completes, and never past 24 hours). The runner's own door (`POST /dispatch`, `/cancel`) takes
+`GITHOST_RUNNER_SECRET`, which the gateway derives from `INTERNAL_SECRET`; it opens nothing in the
+gateway. So a job that escaped its sandbox would find only its own dispatch's reach.
 
 ### Differences from GitHub, in short
 
@@ -430,6 +448,15 @@ While a job runs, its log arrives in parts: read them with `…/actions/jobs/<id
 Once the job is done, `…/actions/jobs/<id>/logs` is the whole log, up to 64 MiB, with a line saying
 so if the runner cut it. `…/actions/runs/<id>/logs` is a ZIP of a run's job logs, for runs of up
 to 8 jobs.
+
+A job's log and its annotations are kept 90 days after the job completes, as on GitHub. A
+repository can shorten that with `PUT …/actions/permissions/artifact-and-log-retention`
+`{"days"}`, which also caps new artifacts' `retention-days`. After that the log answers `410`,
+the job says when it expired (`log.expired_at`), and the check run keeps its conclusion, title
+and summary, with how many annotations it had (docs/RETENTION.md). Rows for expired artifacts and
+evicted caches go 90 days after they ended. A check run's `output.text`, and a job's `steps` when they're
+over 8 KB, move to R2 90 days after it completes. A `GET` of the job or check run still returns
+them, and lists leave them out.
 
 ### Secrets
 
