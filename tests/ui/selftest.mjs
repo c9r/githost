@@ -3,7 +3,7 @@
 // rule; the clean controls beside them (an underline tab, a filled pill, rounded bordered buttons
 // and cards, a focus ring) must pass; and a 1px shift must fail the visual diff while an unchanged
 // reshoot passes. No host needed: fixtures in a blank page. Returns a list of failures (empty = ok).
-import { checkStates, compare, settle } from "./shoot.mjs";
+import { capture, checkStates, compare, settle } from "./shoot.mjs";
 
 const CSS = `
   body { margin: 0; padding: 24px; font: 14px/20px system-ui, sans-serif; background: #fff; color: #111; }
@@ -38,6 +38,9 @@ const CLEAN = `
   <nav aria-label="clean pills"><a class="pill" href="#c" aria-current="page">Open</a><a class="pill" href="#d">Closed</a></nav>
   <p><button class="btn">Save</button> <button class="btn ring" aria-pressed="true">Watch</button></p>
   <div class="card"><a href="#e">A link in a card</a></div>`;
+/** Captures the self-test takes: base, unchanged reshoot, 1px shift, faint fill (tests/ui/run.mjs --dry-run). */
+export const SELFTEST_CAPTURES = 4;
+
 const PLANTS = [
   { name: "fill and bar on a current item", body: `<nav><a class="fillbar" href="#x" aria-current="page">Pulls</a></nav>`, want: "fill and bar" },
   { name: "bar on a rounded box", body: `<nav><a class="roundbar" href="#y" aria-current="page">Actions</a></nav>`, want: "bar on a rounded element" },
@@ -66,7 +69,7 @@ export async function selfTest(browser) {
     const shot = async (shift) => {
       await p.setContent(page(`<div class="card" style="position: relative; top: ${shift}px; width: 200px">A card</div>`));
       await settle(p);
-      return p.screenshot({ animations: "disabled", caret: "hide" });
+      return capture(p);
     };
     const base = await shot(0);
     const same = compare(await shot(0), base);
@@ -76,7 +79,7 @@ export async function selfTest(browser) {
     // A faint fill (a token a few steps lighter) must fail too.
     await p.setContent(page(`<div class="card" style="position: relative; top: 0px; width: 200px; background: rgb(250, 250, 251)">A card</div>`));
     await settle(p);
-    const faint = compare(await p.screenshot({ animations: "disabled", caret: "hide" }), base);
+    const faint = compare(await capture(p), base);
     if (faint.ok) fails.push("a faint background change passed the diff");
   } finally {
     await ctx.close();
