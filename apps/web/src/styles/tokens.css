@@ -56,7 +56,7 @@
      accent = links / selection (githost's clay), open = an open pull request or issue,
      success = approved / clean, danger = rejected / conflict, done = merged,
      attention = pending / unchecked. */
-  --fg-accent: light-dark(#a8431f, #f39a74);
+  --fg-accent: light-dark(#a3401d, #f39a74);
   --fg-open: light-dark(#1f7a3d, #6dd08a);
   --fg-success: light-dark(#1f7a3d, #6dd08a);
   --fg-danger: light-dark(#b8302a, #ff8a7e);
@@ -67,7 +67,7 @@
   --bg-danger-subtle: light-dark(#fbeae6, #35191a);
   --bg-done-subtle: light-dark(#f2ebfb, #261d36);
   --bg-attention-subtle: light-dark(#fbf1dc, #2f2412);
-  --bg-accent-emphasis: light-dark(#b4481f, #c75a30);
+  --bg-accent-emphasis: light-dark(#b4481f, #b24f29);
   --bg-accent-emphasis-hover: light-dark(#9c3e1a, #b24f29);
   --bg-open-emphasis: light-dark(#1f7a3d, #237a3e);
   --bg-success-emphasis: light-dark(#1f7a3d, #237a3e);
@@ -104,9 +104,9 @@
   /* ---- Type. Hanken Grotesk: a warm grotesque with humanist details, set by role. Body text
      in a conversation is 15px on a generous leading; UI text 14px; meta 13px; weight 600 only for
      names and headings, 500 for controls, 400 for everything read. */
-  --font-sans: "Hanken Grotesk Variable", "Hanken Grotesk", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-sans: "Hanken Grotesk", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-display: var(--font-sans);
-  --font-mono: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   --text-xs: 0.75rem; /* 12px: counters, labels */
   --text-meta: 0.8125rem; /* 13px: meta lines, hints, sidebar */
   --text-sm: 0.875rem; /* 14px: UI, tables, controls */
@@ -136,10 +136,13 @@
   --space-8: 3rem; /* 48 */
 
   /* ---- Radius */
-  --radius-sm: 4px;
-  --radius-md: 8px;
-  --radius-lg: 12px;
-  --radius-card: 10px;
+  /* Corners. A border already draws an edge, so bordered things are square (md, lg, card): cards,
+     panels, inputs, buttons, code, labels. Filled tokens with no border keep a shape of their own:
+     sm for small filled chips (refs, kinds, agent tiles), full for pills, discs and people. */
+  --radius-sm: 2px;
+  --radius-md: 0;
+  --radius-lg: 0;
+  --radius-card: 0;
   /* A card's inner margin, the same for every sheet on a page. */
   --card-pad: 1.25rem;
   --radius-full: 9999px;

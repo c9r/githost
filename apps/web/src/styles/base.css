@@ -12,7 +12,8 @@ html {
   line-height: var(--lh-normal);
   background: var(--bg-page);
   color: var(--fg-default);
-  font-optical-sizing: auto;
+  /* Only the cuts we ship: never a synthesized bold or italic. */
+  font-synthesis: none;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   -webkit-text-size-adjust: 100%;
@@ -52,9 +53,14 @@ a {
 :focus-visible {
   outline: var(--focus-width) solid var(--focus-color);
   outline-offset: var(--focus-offset);
-  border-radius: 2px;
+  border-radius: 0;
 }
 
+b,
+strong,
+th {
+  font-weight: var(--fw-semibold);
+}
 h1,
 h2,
 h3,

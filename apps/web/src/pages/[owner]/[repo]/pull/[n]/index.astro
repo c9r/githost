@@ -149,8 +149,7 @@ const commenters = [...new Map(reviews.items.filter((r) => r.state === "COMMENTE
         <div class="gutter-item station">
           <span class:list={["station-icon", `tone-${tone}`]} aria-hidden="true"><Icon name={pull.merged ? "git-merge" : pull.state === "closed" ? "git-pull-request-closed" : tone === "success" ? "check" : tone === "danger" ? "x" : "git-pull-request"} /></span>
           <div class="station-card">
-            <MergeBox repo={name} pull={pull} reviews={counting} can={can.can_merge} protectedBase={protectedBase} canComment={can.can_comment.ok} checks={checks?.check_runs ?? []} statuses={status?.statuses ?? []}>
-              {reviewAct && <Button slot="act" href="#review" variant="primary">Make your call</Button>}
+            <MergeBox repo={name} pull={pull} reviews={counting} can={can.can_merge} protectedBase={protectedBase} canComment={can.can_comment.ok} checks={checks?.check_runs ?? []} statuses={status?.statuses ?? []} counts={reviewAct}>
               {pull.state === "open" && !pull.merged && ((checks?.check_runs.length ?? 0) + (status?.statuses.length ?? 0)) > 0 && <ChecksSummary slot="checks" row repo={name} checks={checks?.check_runs ?? []} statuses={status?.statuses ?? []} canApprove={!!me && viewerCan(repo, "actions:write")} />}
             </MergeBox>
             {(pull.state !== "open" || pull.merged) && <ChecksSummary repo={name} checks={checks?.check_runs ?? []} statuses={status?.statuses ?? []} canApprove={!!me && viewerCan(repo, "actions:write")} />}
@@ -160,7 +159,7 @@ const commenters = [...new Map(reviews.items.filter((r) => r.state === "COMMENTE
           <span class="gutter-mark"><IdentityMark name={me.name} kind={me.kind} size={32} /></span>
           <div class="stack-lg">
             <ReviewForm pull={pull} can={can} me={me?.name} decision={held} />
-            <Composer noun="pull request" state={pull.state} merged={pull.merged} can={can} />
+            <Composer noun="pull request" state={pull.state} merged={pull.merged} can={can} quiet={pull.state === "open" && !pull.merged} />
           </div>
         </div>}
         {!me && <Composer noun="pull request" state={pull.state} merged={pull.merged} can={can} />}
@@ -214,7 +213,7 @@ const commenters = [...new Map(reviews.items.filter((r) => r.state === "COMMENTE
      the viewer's own mark beside what they are about to write. */
   .gutter-item { display: grid; grid-template-columns: 2rem minmax(0, 1fr); gap: var(--space-4); align-items: start; }
   .gutter-mark { padding-top: var(--space-3); }
-  .station-icon { display: inline-flex; align-items: center; justify-content: center; width: 2rem; height: 2rem; margin-top: var(--space-3); border-radius: var(--radius-md); color: var(--fg-on-emphasis); background: var(--bg-neutral); }
+  .station-icon { display: inline-flex; align-items: center; justify-content: center; width: 2rem; height: 2rem; margin-top: var(--space-3); border-radius: var(--radius-sm); color: var(--fg-on-emphasis); background: var(--bg-neutral); }
   .station-icon.tone-success { background: var(--bg-success-emphasis); }
   .station-icon.tone-danger { background: var(--bg-danger-emphasis); }
   .station-icon.tone-done { background: var(--bg-done-emphasis); }
@@ -236,7 +235,7 @@ const commenters = [...new Map(reviews.items.filter((r) => r.state === "COMMENTE
   .side-h { font-size: var(--text-meta); font-weight: var(--fw-semibold); color: var(--fg-muted); margin: 0; }
   .side-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); font-size: var(--text-sm); }
   .side-n { font-weight: var(--fw-normal); color: var(--fg-subtle); margin-left: var(--space-1); }
-  .ds-row { display: flex; align-items: center; gap: var(--space-2); font-family: var(--font-mono); font-size: var(--text-sm); font-weight: var(--fw-semibold); }
+  .ds-row { display: flex; align-items: center; gap: var(--space-2); font-family: var(--font-mono); font-size: var(--text-sm); font-weight: var(--fw-medium); }
   .ds-add { color: var(--fg-success); }
   .ds-del { color: var(--fg-danger); }
   .ds-bar { display: inline-flex; gap: 2px; margin-left: auto; }

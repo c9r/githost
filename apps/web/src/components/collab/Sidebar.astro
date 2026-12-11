@@ -31,6 +31,8 @@ const { repo, issue, labels, milestones, assignees, can, pull = false, place = "
 const top = place === "top";
 const id = (s: string) => (top ? `top-${s}` : s);
 const Tag = top ? "div" : "aside";
+// Under the title the facts repeat the sidebar's: plain groups there, so each landmark is named once.
+const Sec = top ? "div" : "section";
 const list = (f: Parameters<typeof repoIssuesPath>[1]) => (pull ? repoPullsPath(repo, { state: "all", ...f }) : repoIssuesPath(repo, { state: "all", ...f }));
 const has = new Set(issue.labels.map((l) => l.name));
 const assigned = new Set(issue.assignees.map((a) => a.login));
@@ -39,7 +41,7 @@ const people = [...assignees, ...issue.assignees.filter((a) => !assignees.some((
 ---
 <Tag class:list={["side", top ? "side-top" : "stack"]} aria-label={top ? undefined : "Details"}>
   {!top && <slot />}
-  <section class="side-sec facts-sec" aria-labelledby={id("side-assignees")}>
+  <Sec class="side-sec facts-sec" aria-labelledby={top ? undefined : id("side-assignees")}>
     <h2 id={id("side-assignees")} class="side-h">Assignees</h2>
     {issue.assignees.length === 0 ? <p class="muted small">No one</p> : (
       <ul class="side-list">{issue.assignees.map((a) => <li><Who name={a.login} kind={kindOf(a)} showKind /></li>)}</ul>
@@ -56,8 +58,8 @@ const people = [...assignees, ...issue.assignees.filter((a) => !assignees.some((
         </form>
       </details>
     )}
-  </section>
-  <section class="side-sec facts-sec" aria-labelledby={id("side-labels")}>
+  </Sec>
+  <Sec class="side-sec facts-sec" aria-labelledby={top ? undefined : id("side-labels")}>
     <h2 id={id("side-labels")} class="side-h">Labels</h2>
     {issue.labels.length === 0 ? <p class="muted small">None yet</p> : (
       <p class="side-labels">{issue.labels.map((l) => <IssueLabel label={l} href={list({ label: l.name })} />)}</p>
@@ -78,8 +80,8 @@ const people = [...assignees, ...issue.assignees.filter((a) => !assignees.some((
         </form>
       </details>
     )}
-  </section>
-  <section class="side-sec facts-sec" aria-labelledby={id("side-milestone")}>
+  </Sec>
+  <Sec class="side-sec facts-sec" aria-labelledby={top ? undefined : id("side-milestone")}>
     <h2 id={id("side-milestone")} class="side-h">Milestone</h2>
     {issue.milestone ? <p class="small"><a href={list({ milestone: String(issue.milestone.number) })}>{issue.milestone.title}</a></p> : <p class="muted small">No milestone</p>}
     {can.ok && (milestones.length > 0 || issue.milestone) && (
@@ -95,7 +97,7 @@ const people = [...assignees, ...issue.assignees.filter((a) => !assignees.some((
         </form>
       </details>
     )}
-  </section>
+  </Sec>
   {!can.ok && <p class="hint facts-sec">{can.why}</p>}
 </Tag>
 <style>
