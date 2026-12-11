@@ -56,7 +56,12 @@ export function ghPath() {
   const part = `${archive}.part-${process.pid}`;
   const url = `https://github.com/cli/cli/releases/download/v${VERSION}/${name}`;
   process.stderr.write(`fetch-gh: downloading ${url}\n`);
-  execFileSync("curl", ["-fsSL", "--retry", "3", "-m", "600", "-o", part, url], { stdio: ["ignore", "inherit", "inherit"] });
+  try {
+    execFileSync("curl", ["-fsSL", "--retry", "2", "--connect-timeout", "20", "-m", "300", "-o", part, url], { stdio: ["ignore", "inherit", "inherit"] });
+  } catch {
+    rmSync(part, { force: true });
+    throw new Error(`fetch-gh: couldn't download ${url}`);
+  }
   const got = sha256(part);
   if (got !== want) {
     rmSync(part, { force: true });
