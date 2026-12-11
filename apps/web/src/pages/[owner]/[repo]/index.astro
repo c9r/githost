@@ -181,7 +181,7 @@ const authorDiffers = latest && (!latest.pushedBy || latest.pushedBy.agent !== l
       </section>
       {reviews.length > 0 && (
         <section class="panel panel-pad stack" aria-labelledby="pending-h">
-          <h2 id="pending-h">Waiting on review</h2>
+          <h2 id="pending-h">Open pull requests</h2>
           <ul class="grants">
             {reviews.map((r) => <li><a href={pullPath(name, r.id)}>{r.title}</a> <Badge value={r.state} /> <div class="small muted">by <Who name={r.author} kind={r.authorKind} link={false} /> into <span class="ref">{refName(r.target)}</span></div></li>)}
           </ul>

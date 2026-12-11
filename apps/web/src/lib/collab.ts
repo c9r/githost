@@ -329,9 +329,9 @@ function roleRules(me: Me | null, repo: Pick<RepoDetail, "role" | "protected">, 
     else if (closed) merge = no("It's closed. Reopen it to merge.");
     else if (pull.draft) merge = no("It's a draft. Mark it ready for review first.");
     else if (!writer) merge = no(`Only people with write access to ${pull.base.ref} can merge.`);
-    else if (pull.mergeable === false) merge = no(`It conflicts with ${pull.base.ref}. The author needs to rebase or merge ${pull.base.ref} into the branch.`);
-    else if (isProtected && author) merge = no(`${pull.base.ref} is protected: someone other than the author has to approve and merge.`);
-    else if (isProtected && !iApproved) merge = no(`${pull.base.ref} is protected: approve the current head yourself, then merge.`);
+    else if (pull.mergeable === false) merge = no(`It has conflicts with ${pull.base.ref}; the branch needs a rebase onto it.`);
+    else if (isProtected && author) merge = no(`${pull.base.ref} is protected: someone other than the author approves and merges.`);
+    else if (isProtected && !iApproved) merge = no(`${pull.base.ref} is protected: merging takes your approval of the current head.`);
   } else merge = no("Not a pull request.");
   const base = () => ({ can_comment: comment, can_edit: edit, can_close: close, can_label: label, can_review: review, can_merge: merge });
   const apply = pull && !merged && !closed && (author || writer) ? yes : no(pull ? "Only the author and people with write access can apply suggestions to an open pull request." : "Not a pull request.");

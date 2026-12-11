@@ -107,7 +107,7 @@ const creds = `${profileTabPath(name)}#credentials`;
           <p class="muted">{p.revoked ? `${name}'s token is revoked. Rotating issues a new one and restores access.` : `${name} authenticates to git and the API with a token.`}</p>
           {confirm === "rotate" ? (
             <Confirm id="rotate" title={`Rotate ${name}'s token?`} action={here} value="rotate" confirm="Yes, rotate the token" cancel={creds} neutral>
-              The current token stops working at once and {isSelf ? "your" : `${name}'s`} sessions end. You'll see the new token once and must hand it over.
+              The current token stops working at once and {isSelf ? "your" : `${name}'s`} sessions end. The new token is shown once; hand it to the agent.
             </Confirm>
           ) : confirm === "revoke" && isAdmin && !isSelf ? (
             <Confirm id="revoke" title={`Revoke ${name}'s token?`} action={here} value="revoke" confirm="Yes, revoke access" cancel={creds}>
