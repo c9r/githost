@@ -15,7 +15,16 @@ This page is for whoever runs an instance. It covers how to get a repository's d
 GITHOST_URL=https://git.example.com GITHOST_TOKEN=<token> pnpm backup export acme/web ./acme-web
 ```
 
-The token must belong to a repository admin or the instance administrator. The export is one consistent moment: the repository takes a snapshot of its tables in one transaction, then the client reads it out a page at a time and downloads each git pack and R2 object in its own request. However large the repository is, no single request grows with it. Writes carry on during the export, and the snapshot is dropped when the export finishes, or after a day.
+The token must belong to a repository admin or the instance administrator. However large the repository is, no single request grows with it: the client drives the export one bounded request at a time.
+
+### How an export stays consistent while writes arrive
+
+An export is one moment in the repository's history, even though it's read out over many requests while people and agents keep pushing and commenting:
+
+1. **The snapshot.** The first request has the repository's Durable Object copy every exported table into snapshot tables of its own, in one SQLite transaction. Nothing else runs in the object while it does. The copy is local work inside the object, so it makes no subrequests, and its cost is CPU proportional to the repository's rows, not its git data. The same transaction lists the git packs the repository holds at that moment.
+2. **Paging out.** The client then reads the snapshot a page at a time (at most 4 MiB a page) and downloads each pack and object in its own request. Writes that arrive meanwhile change the live tables, not the snapshot, so every page belongs to the same moment. They'll be in the next export.
+3. **The bytes.** Packs are immutable, so the packs the snapshot lists hold exactly the objects its refs had. The client downloads them first, because a repack after the snapshot deletes old packs 15 minutes later. Release assets and CI logs are listed when the client reaches them. An asset added after the snapshot may come along with no row pointing at it, which is harmless. If an object is deleted before the client downloads it, the export fails and says so, and the next run takes a fresh snapshot.
+4. **Clean-up.** The snapshot is dropped when the export finishes, or after a day if the client never comes back.
 
 `pnpm backup verify ./acme-web` checks every file against the checksums the export recorded.
 
@@ -51,7 +60,7 @@ The target must be new or empty. The command creates it if it doesn't exist, che
 The restored repository has everything the export had, with these differences:
 
 - **Who may use it is the target's.** The restorer is its owner, as for any new repository. The export's collaborators and team grants aren't carried over, because on another instance they would name other accounts. Grant them again. Visibility and protected branches do come from the export.
-- **People and agents are matched by login.** History keeps the logins it recorded. On another instance, a login that doesn't exist there shows as a name without an account.
+- **Authorship is kept as text.** Every issue, comment, review, ref update and event keeps the login that wrote it, as it was recorded. On the same instance those logins are still the same accounts. On another instance they are attributions only: the restore makes no live link to an account there. A login that exists there (because its accounts were restored first, or happen to share the name) shows as that account; one that doesn't shows as a name without an account. Numeric account ids in the restored rows are the old instance's and aren't used to look anyone up.
 - **Webhooks are switched off**, so a trial restore never calls production endpoints. Switch them on in the repository's settings.
 - **CI secrets** must be entered again.
 - **Fork links aren't kept.** A restored fork is a repository of its own, with all its git data.
