@@ -77,15 +77,19 @@ const label = repo ? "Repository settings" : "Your settings";
     background: var(--bg-selected);
     font-weight: var(--fw-semibold);
   }
-  /* The current-item bar (components.css): flat, vertical here; horizontal on phones below. */
+  /* The current-item bar: vertical here, flush on the item's left edge, its full height, square
+     ends (the item's left corners square, so it isn't inside a rounded corner); horizontal on phones below. */
+  .settings-nav a[aria-current="page"] {
+    border-top-left-radius: 0;
+    border-bottom-left-radius: 0;
+  }
   .settings-nav a[aria-current="page"]::before {
     content: "";
     position: absolute;
     left: 0;
-    top: var(--space-1);
-    bottom: var(--space-1);
+    top: 0;
+    bottom: 0;
     border-left: 3px solid var(--border-current);
-    border-radius: 2px;
     pointer-events: none;
   }
   .settings-main {
@@ -109,6 +113,9 @@ const label = repo ? "Repository settings" : "Your settings";
     }
     .settings-nav a {
       white-space: nowrap;
+    }
+    .settings-nav a[aria-current="page"] {
+      border-radius: var(--radius-md);
     }
     .settings-nav a[aria-current="page"]::before {
       top: auto;
