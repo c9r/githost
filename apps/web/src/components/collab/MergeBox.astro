@@ -199,6 +199,10 @@ const title = `Merge pull request #${pull.number} from ${pull.head.ref}`;
   .mb-checks .bad > .disc { --tone: var(--fg-danger); --tint: var(--bg-danger-subtle); }
   .mb-checks .wait > .disc { --tone: var(--fg-attention); --tint: var(--bg-attention-subtle); }
   .mb-form { border-top: 1px solid var(--border-muted); padding-top: var(--space-4); }
+  /* In the open panel (no padding of its own) the form and the reason keep the card's margin. */
+  .mb-open .mb-form, .mb-open .mb-why { padding: var(--space-4) var(--card-pad); }
+  /* No checks on the head: no row for them (the slot renders nothing). */
+  .mb-open > .mb-checks > li.mb-checkrow:not(:has(*)) { display: none; }
   .mb-form .choice { flex-wrap: wrap; }
   .mb-msg { padding-top: var(--space-2); }
   .mb-why { display: flex; gap: var(--space-2); align-items: flex-start; color: var(--fg-muted); font-size: var(--text-meta); border-top: 1px solid var(--border-muted); padding-top: var(--space-3); }

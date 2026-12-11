@@ -59,9 +59,15 @@ const shown = REACTIONS.filter((r) => count(r.content) > 0);
   /* One smiley under every comment repeats down the page. Where a pointer can hover, the add
      control appears with its comment's hover or focus (it stays in the tab order, so focusing it
      shows it), and always where the comment already has reactions or the picker is open. Opacity,
-     not display, so it keeps its place and nothing shifts. Touch screens keep it shown. */
+     not display, so nothing shifts; and with no reactions yet it sits in the comment's bottom-right
+     corner, out of the flow, so a comment ends where its text does rather than with a blank strip.
+     Touch screens keep it shown, in the flow. */
   @media (hover: hover) {
     .react-more { transition: opacity 120ms ease; }
+    :global(:is(.comment, .thread-comment)) { position: relative; }
+    .reactions:not(:has(.reaction.has)) { position: absolute; right: var(--space-2); bottom: var(--space-1); z-index: var(--z-sticky); }
+    .reactions:not(:has(.reaction.has)) .reaction.add { margin-left: 0; }
+    .reactions:not(:has(.reaction.has)) .react-panel { position: absolute; right: 0; top: 100%; width: max-content; }
     :global(:is(.comment, .thread-comment):not(:hover):not(:focus-within)) .reactions:not(:has(.reaction.has)) .react-more:not([open]) { opacity: 0; }
   }
   span.reaction { cursor: default; }
