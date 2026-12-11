@@ -53,7 +53,7 @@ for (const f of ["tests/ui", "tests/api/fake-runner.mjs", "tests/port.mjs", "scr
 const only = opt("--only") ? ["--only", opt("--only")] : [];
 const run = (runner, extra, env = {}) => spawnSync(process.execPath, [runner, "--serve", "--every-page", "--baselines", shots, ...only, "--visual-only", ...extra], {
   cwd: root, stdio: "inherit", env: { ...process.env, UI_ROOT: root, UI_DIFF_DIR: join(work, "diff"), ...env },
-}).status;
+}).status; // null when a signal stopped it
 
 let status = 1;
 let returned = false;
@@ -69,7 +69,7 @@ try {
   say(`checking ${headSha} (${back}) against it`);
   rmSync(join(work, "diff"), { recursive: true, force: true });
   status = run(join(root, "tests/ui/run.mjs"), ["--no-selftest"]);
-  say(status === 0
+  say(status === null ? "interrupted: no verdict" : status === 0
     ? `same: every page view at ${headSha} matches ${baseSha} pixel for pixel`
     : `DIFFERENT: ${headSha} moves pixels against ${baseSha} (above; images in ${join(work, "diff")})`);
 } catch (e) {
