@@ -271,7 +271,7 @@ try {
         });
       } catch (e) {
         if (/^no image /.test(e.message))
-          fail(`${e.message}. CI hasn't published the ${img.key} image for this checkout yet (.github/workflows/images.yml builds it on every push to main that changes it). Wait for it, check out a release tag, or build it yourself with --images docker (needs Docker).`);
+          fail(`${e.message}. CI hasn't published the ${img.key} image for this checkout yet (.github/workflows/images.yml builds it on every push to main that changes it). Wait for it, or build it yourself with --images docker (needs Docker).`);
         throw e;
       }
       images[`${img.className}/${img.key}`] = `${CF_REGISTRY}/${dstRepo}@${digest}`;
