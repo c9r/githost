@@ -20,7 +20,7 @@ import Sidebar from "../../../../../components/collab/Sidebar.astro";
 import Icon from "../../../../../components/Icon.astro";
 import Layout from "../../../../../layouts/Layout.astro";
 import { abilities, kindOf, ms, ownersOf, type PullReview } from "../../../../../lib/collab";
-import Session from "../../../../../components/Session.astro";
+import Evidence from "../../../../../components/collab/Evidence.astro";
 import { after, failure, issueAction, mergeFailure, pullAction } from "../../../../../lib/collab-forms";
 import { pullCommitsPath, pullFilesPath, pullPath, short, repoParam } from "../../../../../lib/format";
 import { flash, load } from "../../../../../lib/page";
@@ -61,7 +61,6 @@ const head = pull.head.sha;
 // Provenance (GET pull's, inside …/pulls/:n/page: 0 calls): whom each agent that pushed acts for,
 // and the sessions of the pushes to this branch, which say why.
 const owners = ownersOf(pull.provenance, [pull.user, ...comments.items.map((c) => c.user), ...reviews.items.map((r) => r.user), ...reviewComments.items.map((c) => c.user)]);
-const sessions = pull.provenance?.sessions ?? [];
 // The review or merge decision the viewer holds on this pull, if any: its `viewer` fields drive the
 // decision (one call; none if it fails).
 const held = me ? (await api.decisionsOn(name, n).catch(() => [])).find((d) => d.kind === "review" || d.kind === "merge") ?? null : null;
@@ -112,11 +111,9 @@ const tone = pull.merged ? "done" : pull.state === "closed" ? "danger" : countin
 const reviewAct = !!me && pull.state === "open" && !pull.merged && !can.can_merge.ok && (held?.viewer ? held.viewer.approve.allowed || held.viewer.feedback.allowed : can.can_review.ok);
 // Everyone who has spoken here, agents and people, in order of first appearance.
 const participants = [...new Map([pull.user, ...comments.items.map((c) => c.user), ...reviews.items.map((r) => r.user), ...reviewComments.items.map((c) => c.user)].map((u) => [u.login, u])).values()];
-// The diffstat's five blocks, GitHub's way: added, deleted, and the rest unchanged.
-const changed = (pull.additions ?? 0) + (pull.deletions ?? 0);
-const addBlocks = changed ? Math.round((5 * (pull.additions ?? 0)) / Math.max(changed, 5)) : 0;
-const delBlocks = changed ? Math.min(5 - addBlocks, Math.round((5 * (pull.deletions ?? 0)) / Math.max(changed, 5)) || (pull.deletions ? 1 : 0)) : 0;
-const blocks = [...Array(addBlocks).fill("add"), ...Array(delBlocks).fill("del"), ...Array(Math.max(0, 5 - addBlocks - delBlocks)).fill("none")];
+// V5's alternate, for judging beside the band: the evidence leads the conversation as its first entry
+// and the description moves down under it (?v=b).
+const lead = Astro.url.searchParams.get("v") === "b";
 const editing = Astro.url.searchParams.get("edit") === "1" && can.can_edit.ok;
 const requested = pull.requested_reviewers.filter((u) => !latest.has(u.login));
 // Reviewers who only commented (no verdict that still counts), listed once each, as GitHub does.
@@ -131,13 +128,16 @@ const commenters = [...new Map(reviews.items.filter((r) => r.state === "COMMENTE
         <div class="field"><label for="edit-body">Description</label><textarea id="edit-body" name="body" rows="8">{pull.body ?? ""}</textarea></div>
         <div class="btn-group"><Button type="submit" variant="primary">Save</Button><Button href={here}>Cancel</Button></div>
       </form>
-    ) : <PullHeader me={Astro.locals.me?.name} canWeighIn={can.can_review.ok} repo={name} pull={pull} tab="conversation" note={note} editHref={can.can_edit.ok ? `${here}?edit=1` : undefined} />}
+    ) : <PullHeader me={Astro.locals.me?.name} canWeighIn={can.can_review.ok} repo={name} pull={pull} tab="conversation" note={note} editHref={can.can_edit.ok ? `${here}?edit=1` : undefined}>
+      {!lead && <Evidence slot="evidence" repo={name} pull={pull} checks={checks?.check_runs ?? []} statuses={status?.statuses ?? []} reviews={counting} forWhom={owners} />}
+    </PullHeader>}
     <Sidebar place="top" repo={name} issue={pull} labels={labels.items} milestones={milestones.items} assignees={people.items} can={can.can_label} pull />
 
     <div class="cols">
       <div class="stack-lg conv-col">
         <section aria-labelledby="conv-h" class="conv" id="comments">
           <h2 id="conv-h" class="sr-only">Conversation</h2>
+          {lead && <div class="gutter-item ev-entry"><span class="gutter-mark ev-mark" aria-hidden="true"><Icon name="git-branch" /></span><Evidence look="card" repo={name} pull={pull} checks={checks?.check_runs ?? []} statuses={status?.statuses ?? []} reviews={counting} forWhom={owners} /></div>}
           <Comment id="issue-body" user={pull.user} forWhom={owners.get(pull.user.login)} at={pull.created_at} verb="opened this" body={pull.body} reactions={issue.reactions} target={`issue:${pull.number}`} canReact={can.can_comment.ok} isAuthor />
           <ol class="conv-list">
             {timeline.map((it) =>
@@ -178,22 +178,7 @@ const commenters = [...new Map(reviews.items.filter((r) => r.state === "COMMENTE
         {!me && <Composer noun="pull request" state={pull.state} merged={pull.merged} can={can} />}
       </div>
       <Sidebar repo={name} issue={pull} labels={labels.items} milestones={milestones.items} assignees={people.items} can={can.can_label} pull>
-        {pull.additions != null && pull.deletions != null && (
-          <section class="side-sec diffstat" aria-labelledby="side-diff">
-            <h2 id="side-diff" class="sr-only">Changes</h2>
-            <p class="ds-row"><span class="ds-add">+{pull.additions}</span> <span class="ds-del">−{pull.deletions}</span><span class="ds-bar" aria-hidden="true">{blocks.map((b) => <span class={`ds-b ds-${b}`} />)}</span></p>
-            <p class="ds-meta"><a href={pullFilesPath(name, n)}>{pull.changed_files ?? 0} {pull.changed_files === 1 ? "file" : "files"}</a>{pull.commits != null && <> · <a href={pullCommitsPath(name, n)}>{pull.commits} {pull.commits === 1 ? "commit" : "commits"}</a></>}</p>
-          </section>
-        )}
-        {sessions.length > 0 && (
-          <section class="side-sec" aria-labelledby="side-sessions">
-            <h2 id="side-sessions" class="side-h">Agent sessions</h2>
-            <ul class="side-list sessions">
-              {[...sessions].reverse().map((x) => <li><Session url={x.url} />{x.pushed_by && <span class="session-by">{x.pushed_by.login}{owners.get(x.pushed_by.login) ? ` for ${owners.get(x.pushed_by.login)}` : ""}</span>}</li>)}
-            </ul>
-            {pull.provenance?.truncated && <p class="muted small">The first 20 are shown.</p>}
-          </section>
-        )}
+        {/* The diffstat and the sessions are in What githost saw (Evidence), at the top of the page. */}
         <section class="side-sec" aria-labelledby="side-reviewers">
           <h2 id="side-reviewers" class="side-h">Reviewers</h2>
           {latest.size === 0 && requested.length === 0 && commenters.length === 0 ? <p class="muted small">No reviews yet</p> : (
@@ -221,6 +206,9 @@ const commenters = [...new Map(reviews.items.filter((r) => r.state === "COMMENTE
 <style>
   /* The merge station sits in the conversation's gutter (styles/components/conversation.css): its
      state on the rail, the panel beside it. */
+  /* githost's own entry on the rail: its mark on an inset disc, not a person's or agent's. */
+  .ev-mark { display: inline-flex; align-items: center; justify-content: center; width: 2rem; height: 2rem; margin-top: var(--space-2); padding: 0; border-radius: var(--radius-full); background: var(--bg-inset); border: 1px solid var(--border-muted); color: var(--fg-accent); }
+  .ev-entry { margin-bottom: var(--space-5); }
   .station-icon { display: inline-flex; align-items: center; justify-content: center; width: 2rem; height: 2rem; margin-top: var(--space-3); border-radius: var(--radius-sm); color: var(--fg-on-emphasis); background: var(--bg-neutral); }
   .station-icon.tone-success { background: var(--bg-success-emphasis); }
   .station-icon.tone-danger { background: var(--bg-danger-emphasis); }
@@ -240,15 +228,4 @@ const commenters = [...new Map(reviews.items.filter((r) => r.state === "COMMENTE
   @media (max-width: 47.99rem) {
     .gutter-item > .station-icon { display: none; }
   }
-  .ds-row { display: flex; align-items: center; gap: var(--space-2); font-family: var(--font-mono); font-size: var(--text-sm); font-weight: var(--fw-medium); }
-  .ds-add { color: var(--fg-success); }
-  .ds-del { color: var(--fg-danger); }
-  .ds-bar { display: inline-flex; gap: 2px; margin-left: auto; }
-  .ds-b { width: 9px; height: 9px; border-radius: 2px; background: var(--bg-neutral); }
-  .ds-add.ds-b, .ds-b.ds-add { background: var(--bg-success-emphasis); }
-  .ds-b.ds-del { background: var(--bg-danger-emphasis); }
-  .ds-meta { font-size: var(--text-meta); color: var(--fg-muted); }
-  .ds-meta a { color: inherit; }
-  .sessions li { display: flex; flex-direction: column; gap: 2px; }
-  .session-by { font-size: var(--text-meta); color: var(--fg-subtle); padding-left: calc(16px + var(--space-1)); }
 </style>

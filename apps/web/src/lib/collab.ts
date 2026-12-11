@@ -183,6 +183,8 @@ export interface Pull {
   checks?: { state: "failing" | "pending" | "passing"; failing: { name: string; required: boolean; url: string | null }[] } | null;
   /** What stands between it and its merge under the base's protection rule, in order (open pulls only). */
   merge_blockers?: Blocker[];
+  /** CODEOWNERS sets for the changed paths (docs/API.md "Code owners"; absent while unknown). */
+  code_owners?: { file: string | null; sets: { pattern: string; owners: string[] }[]; truncated: boolean };
   merged_at: string | null;
   merged_by: User | null;
   merge_commit_sha: string | null;

@@ -86,6 +86,7 @@ const queued = open ? (pull.merge_queue_entry ?? null) : null;
     )}
     {editHref && <div class="item-head-acts"><Button size="sm" href={editHref}>Edit</Button></div>}
   </div>
+  <slot name="evidence" />
   {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
   <UnderlineNav label="Pull request" items={[
     { label: "Conversation", href: pullPath(repo, n), icon: "comment", count: pull.comments + pull.review_comments || null, countLabel: "comments", current: tab === "conversation" },
