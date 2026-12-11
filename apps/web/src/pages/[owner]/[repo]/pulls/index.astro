@@ -20,6 +20,7 @@ import ListSheet from "../../../../components/collab/ListSheet.astro";
 import Layout from "../../../../layouts/Layout.astro";
 import { kindOf, ms, names, ownersOf, type Pull } from "../../../../lib/collab";
 import { pullPath, repoIssuesPath, repoPullsPath, repoParam } from "../../../../lib/format";
+import { viewerCan } from "../../../../lib/can";
 import { flash, load } from "../../../../lib/page";
 
 const name = repoParam(Astro.params);
@@ -42,6 +43,7 @@ const nClosed = closedP.items.length ? closedP.last : 0;
 const note = flash(Astro.url);
 const at = (s: string, page?: number) => repoPullsPath(name, { state: s === "open" ? undefined : s, page });
 // Whose move, as a sentence with its toned icon (the pull request page's Next band, in a row).
+const canReview = viewerCan(repo, "pulls:review");
 const waits = (p: Pull) => {
   const w = p.waiting_on;
   if (p.state !== "open" || !w || w.kind === "nobody") return null;
@@ -52,7 +54,8 @@ const waits = (p: Pull) => {
     return { text: f ? "" : `${p.user.login} is on the review comments`, tone: (f ? "bad" : "author") as "bad" | "author", icon: (f ? "x-circle" : "pencil") as "x-circle" | "pencil", check: f ? { name: f.name, url } : null };
   }
   const me = Astro.locals.me?.name;
-  if (w.kind === "reviewers" && me && w.logins.includes(me)) return { text: "Your view is wanted", mine: true, tone: "reviewers" as const, icon: "eye" as const, check: null };
+  // As the pull request page's Next band says it: named, or open to anyone who may review and didn't write it.
+  if (w.kind === "reviewers" && me && (w.logins.includes(me) || (w.logins.length === 0 && canReview && p.user.login !== me))) return { text: "Your view is wanted", mine: true, tone: "reviewers" as const, icon: "eye" as const, check: null };
   if (w.kind === "merger" && me && w.logins.includes(me)) return { text: "Yours to merge", mine: true, tone: "merger" as const, icon: "git-merge" as const, check: null };
   if (w.kind === "reviewers") return { text: w.logins.length ? `Ready for review: ${names(w.logins)}` : "Ready for review", tone: "reviewers" as const, icon: "eye" as const, check: null };
   return { text: w.logins.length ? `Ready to merge: ${names(w.logins)}` : "Ready to merge", tone: "merger" as const, icon: "git-merge" as const, check: null };
