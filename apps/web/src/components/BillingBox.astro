@@ -1,0 +1,86 @@
+---
+/**
+ * An account's billing (docs/API.md "Billing"), under its plan: upgrade through Stripe Checkout,
+ * or manage the subscription in Stripe's customer portal. Shown only on hosts with billing
+ * (Me.billing) and only to the account's person or its org's owners. The forms post `action`
+ * (billing-checkout with `plan`, or billing-portal) to the page, which sends the person on to
+ * Stripe (lib/billing.ts billingRedirect).
+ *
+ * @example <BillingBox billing={view} action={here} />
+ */
+import Box from "./Box.astro";
+import Button from "./Button.astro";
+import Flash from "./Flash.astro";
+import Time from "./Time.astro";
+import type { BillingView } from "../lib/api";
+import { ENTITLED } from "../lib/billing";
+
+interface Props {
+  billing: BillingView;
+  /** Where the forms post: the page itself. */
+  action: string;
+  /** Heading level of the box title. Default 2. */
+  level?: 2 | 3;
+  /** An organization's billing (its owners see it): the text speaks of the organization, not "you". */
+  org?: boolean;
+}
+const { billing: b, action, level = 2, org = false } = Astro.props;
+const [Who, who, pays, is] = org ? ["This organization", "it", "pays", "it's"] : ["You", "you", "pay", "you're"];
+const labelOf = (name: string | null) => b.plans.find((p) => p.name === name)?.label ?? name ?? "a paid plan";
+const s = b.subscription;
+const entitled = !!s && ENTITLED.has(s.status);
+const ends = s?.currentPeriodEnd ? s.currentPeriodEnd * 1000 : null;
+const offers = entitled ? [] : b.plans.filter((p) => p.purchasable);
+/** The plan a lapse falls back to: the first one that isn't sold. */
+const free = b.plans.find((p) => !p.purchasable)?.name ?? null;
+---
+<Box title="Billing" level={level} id="billing" flush>
+  <div class="box-body stack">
+    {entitled && s!.status === "past_due" && (
+      <Flash variant="attention" title="The last payment failed.">
+        Stripe tries the card again over the next few days. Update it under Manage billing to keep {labelOf(s!.plan)}; if every try fails, {is} back on {labelOf(free)}, and nothing is deleted.
+      </Flash>
+    )}
+    {entitled ? (
+      <p>
+        {Who} {pays} for <strong>{labelOf(s!.plan)}</strong> through Stripe.
+        {ends && (s!.cancelAtPeriodEnd ? <> It ends on <Time at={ends} format="long" />, and then {is} back on {labelOf(free)}.</> : <> It renews on <Time at={ends} format="long" />.</>)}
+      </p>
+    ) : s ? (
+      <p>The subscription has ended ({s.status.replace(/_/g, " ")}), so {is} on {labelOf(b.plan)}. Nothing was deleted: over a limit, what's over waits until usage is back under it or {who} upgrade{org ? "s" : ""}.</p>
+    ) : (
+      <p>{org ? "This organization is" : "You're"} on {labelOf(b.plan)}. Upgrading takes you to Stripe to pay; you come back here after.</p>
+    )}
+  </div>
+  {offers.length > 0 && (
+    <ul class="box-rows billing-offers">
+      {offers.map((p) => (
+        <li class="box-row billing-offer">
+          <span class="box-row-main">
+            <strong>{p.label}</strong>
+            {/* The price before the button: nobody should learn it only on Stripe's page. */}
+            {p.price && <span class="box-row-meta billing-price">{p.price}</span>}
+            {p.description && <span class="box-row-meta billing-price">{p.description}</span>}
+          </span>
+          <form method="post" action={action} class="box-row-side">
+            <input type="hidden" name="plan" value={p.name} />
+            {/* One primary per view: with a single offer it's the action; with several, none is pushed. */}
+            <Button type="submit" variant={offers.length === 1 ? "primary" : "default"} name="action" value="billing-checkout">Upgrade to {p.label}</Button>
+          </form>
+        </li>
+      ))}
+    </ul>
+  )}
+  {b.hasCustomer && (
+    <form method="post" action={action} class="box-body row billing-manage">
+      <Button type="submit" name="action" value="billing-portal" icon="link-external">Manage billing</Button>
+      <span class="muted">Opens Stripe, where {who} can change the card or plan, see invoices, or cancel.</span>
+    </form>
+  )}
+</Box>
+<style>
+  .billing-offers { border-top: 1px solid var(--border-muted); }
+  .billing-offer { align-items: center; }
+  .billing-price { display: block; }
+  .billing-manage { align-items: center; flex-wrap: wrap; gap: var(--space-3); border-top: 1px solid var(--border-muted); }
+</style>
