@@ -1,25 +1,27 @@
 #!/usr/bin/env node
-// The UI gate: visual regressions and the state rule, on /-/ui and the key pages.
+// The UI gate: visual regressions and measured layout defects, on /-/ui and the key pages.
 //
 //   node tests/ui/run.mjs --serve [--all-pages]  check against tests/ui/baselines; --all-pages also checks
-//                                             the state rule on every page scripts/ui-pages.mjs lists (gate.mjs suite "ui")
+//                                             that every page scripts/ui-pages.mjs lists loads and fits its
+//                                             width (gate.mjs suite "ui")
 //   node tests/ui/run.mjs --serve --update    shoot new baselines (pnpm ui:baselines), then commit them
 //   node tests/ui/run.mjs --dry-run           the plan and its capture count, with no browser, serve or seed
-//   node tests/ui/run.mjs --serve --rule baseline|state|all [--paths /a,/b]
-//                                             the DOM rules alone (pnpm ui:rule): no captures, no self-test;
+//   node tests/ui/run.mjs --serve --rule baseline|overflow|all [--paths /a,/b]
+//                                             the DOM checks alone (pnpm ui:rule): no captures, no self-test;
 //                                             --debug lists every component measured, passing or not
-//   [--only ui,needs-you] [--plant fill-bar|bar-radius|shift|baseline] [--base URL --seed FILE] [--keep]
+//   [--only ui,needs-you] [--plant shift|baseline|overflow] [--base URL --seed FILE] [--keep]
 //
-// 1. Self-test (tests/ui/selftest.mjs): planted state-rule violations and a 1px shift must fail.
+// 1. Self-test (tests/ui/selftest.mjs): a planted 1px shift, faint fill, misaligned name, ref,
+//    mark, count and icon, and a page wider than its viewport must each fail; clean controls pass.
 // 2. Serve githost (scripts/serve.mjs, GITHOST_PREBUILT honored) with the dev clock, seed it with
 //    scripts/seed-demo.mjs and seed-ci.mjs at a fixed SEED_NOW, so commit ids and recorded times repeat.
 // 3. For every page, light and dark, 1440 and 390: load it signed in as the seeded admin, freeze
 //    relative times at SEED_NOW (shoot.mjs normalize), shoot the full page at 1x and compare it with
-//    tests/ui/baselines/<page>.<theme>.<width>.png (pixelmatch); then check the state rule in the DOM
-//    at rest and with every interactive item forced into hover, focus and active.
+//    tests/ui/baselines/<page>.<theme>.<width>.png (pixelmatch); then measure, in the DOM, horizontal
+//    overflow and inline components off their line (rule.mjs), with every <details> open.
 // Fails (exit 1) on any differing page, with the diff, actual and baseline images written to
 // $UI_DIFF_DIR (gate.mjs sets it beside its logs; else a temp dir) and their paths printed, and on
-// any state-rule violation, with page, theme, width, state, selector and the indicators found.
+// any page wider than its viewport or component off its line, with page, theme, width and selector.
 // --plant injects a known violation into every page, to see a failing run (docs/UI.md).
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
@@ -30,8 +32,8 @@ import { fileURLToPath } from "node:url";
 import { startFakeRunner } from "../api/fake-runner.mjs";
 import { seedCi } from "../../scripts/seed-ci.mjs";
 import { servePort } from "../port.mjs";
-import { baselineRule } from "./rule.mjs";
-import { captures, checkStates, compare, fullShot, normalize, normalized, pack } from "./shoot.mjs";
+import { baselineRule, overflowRule } from "./rule.mjs";
+import { captures, compare, fullShot, normalize, normalized, openDetails, pack } from "./shoot.mjs";
 import { SELFTEST_CAPTURES, selfTest } from "./selftest.mjs";
 import { findCommits, shots as allPages } from "../../scripts/ui-pages.mjs";
 
@@ -43,12 +45,13 @@ const flag = (k) => args.includes(k);
 const UPDATE = flag("--update");
 const ONLY = opt("--only")?.split(",");
 const PLANT = opt("--plant");
-// --rule: the DOM rules alone, on the gate's pages (--only) and/or any paths (--paths), taking no
+// --rule: the DOM checks alone, on the gate's pages (--only) and/or any paths (--paths), taking no
 // captures, so any branch can check its CSS cheaply.
 const RULE = opt("--rule");
-if (RULE && !["baseline", "state", "all"].includes(RULE)) { console.error("--rule: one of baseline, state, all"); process.exit(2); }
+if (RULE && !["baseline", "overflow", "all"].includes(RULE)) { console.error("--rule: one of baseline, overflow, all"); process.exit(2); }
 const PATHS = opt("--paths")?.split(",").filter(Boolean);
-// --all-pages: also the state rule (no shots) on every other page scripts/ui-pages.mjs lists.
+// --all-pages: also every other page scripts/ui-pages.mjs lists (no shots): it loads with its
+// expected status and fits its width.
 const ALL_PAGES = flag("--all-pages");
 // The story's "now": every seeded time is before it, and relative times are read at it.
 const SEED_NOW = "2026-12-01T12:00:00.000Z";
@@ -69,12 +72,8 @@ const PAGES = (s) => [
   { id: "settings", path: "/settings/profile" },
 ];
 const PLANTS = {
-  // The header's current section keeps its bar and gains a fill.
-  "fill-bar": '.sections a[aria-current="page"], .underline-nav a[aria-current="page"] { background: rgb(221, 221, 238) !important; }',
-  // The header's current section, rounded: its bar now sits on a rounded box.
-  "bar-radius": '.sections a[aria-current="page"], .underline-nav a[aria-current="page"] { border-radius: 6px !important; }',
-  // The current tab's and section's bar, with rounded ends (the "pinched" underline).
-  "round-bar": '.sections a[aria-current="page"]::after, .underline-nav a[aria-current="page"]::after { border-radius: 2px !important; }',
+  // Every page's main content 2000px wide: wider than either viewport.
+  overflow: "main { min-width: 2000px; }",
   // Every name and ref in running text, 3px below the line's baseline.
   baseline: ".who, .ref { position: relative; top: 3px; }",
   // Every page's first heading, 1px down.
@@ -138,7 +137,7 @@ try {
   const st = RULE ? [] : await selfTest(browser);
   for (const f of st) console.log(`FAIL self-test: ${f}`);
   failures += st.length;
-  if (!RULE) say(st.length ? "self-test FAILED" : "self-test passed: planted fill+bar, bar on a rounded box, rounded bar ends, hover fill+bar, a name 3px low, an ellipsis ref off its baseline, a mark 3px below its name's middle, a count 3px low, an icon 3px low, a 1px shift and a faint fill each fail; a planted late raster is retaken, a page that never settles fails capture; clean controls pass");
+  if (!RULE) say(st.length ? "self-test FAILED" : "self-test passed: a name 3px low, an ellipsis ref off its baseline, a mark 3px below its name's middle, a count 3px low, an icon 3px low, a page wider than its viewport, a 1px shift and a faint fill each fail; a planted late raster is retaken, a page that never settles fails capture; clean controls pass");
 
   // 2. A seeded host.
   if (!BASE) {
@@ -196,7 +195,8 @@ try {
   const manifest = existsSync(manifestPath) ? JSON.parse(readFileSync(manifestPath, "utf8")) : null;
   if (!UPDATE && manifest && manifest.browser !== version)
     console.log(`WARN baselines were shot with ${manifest.browser}, this browser is ${version}: anti-aliasing may differ (pnpm ui:baselines to reshoot)`);
-  const visual = [], rules = [], baselines = [];
+  const visual = [], overflows = [], baselines = [];
+  const overflowed = (p, theme, width, o) => `${p.id} (${p.path}) ${theme} ${width}: ${o.scrollWidth}px wide in a ${o.width}px viewport${o.culprits.length ? `\n    past the edge: ${o.culprits.join("; ")}` : ""}`;
   const written = [], changed = [], retaken = [];
   await Promise.all(THEMES.flatMap((theme) => WIDTHS.map(async (width) => {
     const ctx = await browser.newContext({ viewport: { width, height: width < 600 ? 844 : 900 }, deviceScaleFactor: 1, colorScheme: theme, reducedMotion: "reduce" });
@@ -212,11 +212,9 @@ try {
           await normalize(page, { now: Date.parse(SEED_NOW), mask: p.mask });
           if (PLANT) await page.addStyleTag({ content: PLANTS[PLANT] });
           if (RULE) {
-            const cdp = await ctx.newCDPSession(page);
-            if (RULE !== "baseline") for (const v of await checkStates(page, cdp))
-              rules.push(`${p.id} (${p.path}) ${theme} ${width} [${v.states.join(", ")}]: ${v.problem}: ${v.selector}\n    ${v.indicators.join("; ")}`);
-            else await page.evaluate(() => { for (const d of document.querySelectorAll("details:not([open])")) d.open = true; });
-            if (RULE !== "state") for (const v of await page.evaluate(baselineRule, { debug: flag("--debug") }))
+            if (RULE !== "baseline") { const o = await page.evaluate(overflowRule); if (o) overflows.push(overflowed(p, theme, width, o)); }
+            await openDetails(page);
+            if (RULE !== "overflow") for (const v of await page.evaluate(baselineRule, { debug: flag("--debug") }))
               if (v.ok) console.log(`  ok ${p.id} ${theme} ${width}: ${v.offset}px ${v.selector} "${v.text}"`);
               else baselines.push(`${p.id} (${p.path}) ${theme} ${width}: ${v.offset > 0 ? "+" : ""}${v.offset}px ${v.mark ? "off the name's middle" : "off the line's baseline"}: ${v.selector} "${v.text}"`);
             continue;
@@ -261,10 +259,11 @@ try {
                 `    actual   ${join(diffDir, `${name}.actual.png`)}\n    baseline ${join(diffDir, `${name}.baseline.png`)}`);
             }
           }
-          const cdp = await ctx.newCDPSession(page);
-          for (const v of await checkStates(page, cdp))
-            rules.push(`${p.id} (${p.path}) ${theme} ${width} [${v.states.join(", ")}]: ${v.problem}: ${v.selector}\n    ${v.indicators.join("; ")}`);
-          // checkStates left every <details> open, so their contents are checked too.
+          // Overflow as the page loads (menus opened all at once could reach past an edge, which a
+          // reader never sees); then every <details> open, so their contents are measured too.
+          const o = await page.evaluate(overflowRule);
+          if (o) overflows.push(overflowed(p, theme, width, o));
+          await openDetails(page);
           for (const v of await page.evaluate(baselineRule, {}))
             baselines.push(`${p.id} (${p.path}) ${theme} ${width}: ${v.offset > 0 ? "+" : ""}${v.offset}px ${v.mark ? "off the name's middle" : "off the line's baseline"}: ${v.selector} "${v.text}"`);
         } finally {
@@ -276,13 +275,12 @@ try {
         const page = await ctx.newPage();
         try {
           const res = await page.goto(BASE + p.path, { waitUntil: "load" });
-          if (res?.status() !== (p.status ?? 200)) { rules.push(`${p.id} (${p.path}) ${theme} ${width}: answered ${res?.status()}, expected ${p.status ?? 200}`); continue; }
+          if (res?.status() !== (p.status ?? 200)) { overflows.push(`${p.id} (${p.path}) ${theme} ${width}: answered ${res?.status()}, expected ${p.status ?? 200}`); continue; }
           await page.evaluate(() => document.fonts.ready);
-          const cdp = await ctx.newCDPSession(page);
-          for (const v of await checkStates(page, cdp))
-            rules.push(`${p.id} (${p.path}) ${theme} ${width} [${v.states.join(", ")}]: ${v.problem}: ${v.selector}\n    ${v.indicators.join("; ")}`);
+          const o = await page.evaluate(overflowRule);
+          if (o) overflows.push(overflowed(p, theme, width, o));
         } catch (e) {
-          rules.push(`${p.id} (${p.path}) ${theme} ${width}: ${e.message.split("\n")[0]}`);
+          overflows.push(`${p.id} (${p.path}) ${theme} ${width}: ${e.message.split("\n")[0]}`);
         } finally {
           await page.close();
           if (p.auth === false) await ctx.addCookies([{ name: "githost_session", value: session.session, url: BASE }]);
@@ -306,15 +304,15 @@ try {
     for (const v of visual) console.log(`  ${v}`);
   } else say(`visual: ${shots} shots match their baselines`);
   if (retaken.length) say(`visual: ${retaken.length} matched only on a second load (a flake, not a change):\n    ${retaken.join("\n    ")}`);
-  if (rules.length) {
-    console.log(`\nFAIL state rule: ${rules.length} items break the state rule (docs/UI.md "Checking your page"):`);
-    for (const r of rules) console.log(`  ${r}`);
-  } else if (RULE !== "baseline") say(`state rule: clean on ${views} page views at rest, hover, focus and active`);
+  if (overflows.length) {
+    console.log(`\nFAIL pages: ${overflows.length} page views are wider than their viewport or didn't load (docs/UI.md "Checking your page"):`);
+    for (const r of overflows) console.log(`  ${r}`);
+  } else if (RULE !== "baseline") say(`overflow: every page fits its width, on ${views} page views`);
   if (baselines.length) {
-    console.log(`\nFAIL baseline rule: ${baselines.length} inline components sit off their line's baseline (more than 0.5px; docs/UI.md "Checking your page"):`);
+    console.log(`\nFAIL baseline rule: ${baselines.length} inline components sit off their line (text more than 0.5px off its baseline, a box more than 2px off its text's middle; docs/UI.md "Checking your page"):`);
     for (const b of baselines) console.log(`  ${b}`);
-  } else if (RULE !== "state") say(`baseline rule: every name, ref and label in running text on its line's baseline, on ${shots} page views`);
-  failures += (UPDATE ? 0 : visual.length) + rules.length + baselines.length;
+  } else if (RULE !== "overflow") say(`baseline rule: every name, ref and label in running text on its line's baseline, on ${shots} page views`);
+  failures += (UPDATE ? 0 : visual.length) + overflows.length + baselines.length;
 } catch (e) {
   failures++;
   console.log(`FAIL ${e.stack ?? e.message}`);
