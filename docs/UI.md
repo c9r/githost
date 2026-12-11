@@ -551,7 +551,7 @@ Each page's ceiling (the shell's 2 included), measured at the worst case:
 | `[owner]/[repo]/actions/workflows/[file].ts` | 2 |
 | `[owner]/[repo]/branches.astro` | 6 |
 | `[owner]/[repo]/blame.astro` | 7 |
-| `[owner]/[repo]/blob.astro` | 6 |
+| `[owner]/[repo]/blob.astro` | 7 |
 | `[owner]/[repo]/commit/[oid].astro` | 7 |
 | `[owner]/[repo]/commits.astro` | 8 |
 | `[owner]/[repo]/compare.astro` | 7 |
