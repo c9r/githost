@@ -58,6 +58,7 @@ const dark = hrefs(suffix(html, scope ? `-${scope}-dark` : "-dark"), scope ? `-$
   @media (max-width: 47.99rem) {
     .specimen-pair { grid-template-columns: minmax(0, 1fr); }
     .specimen-pane + .specimen-pane { border-left: 0; border-top: 1px solid var(--border-default); }
-    .specimen-pane { padding: var(--space-6) var(--space-4) var(--space-4); }
+    /* On a phone a specimen gets nearly the width a page gives it, not a frame's inset of it. */
+    .specimen-pane { padding: var(--space-6) var(--space-2) var(--space-4); }
   }
 </style>
