@@ -15,6 +15,7 @@ import { matchesAny } from "../patterns";
 import { canDecide, isAuthorish, type DecideResult, type Decider, type DecisionAct, type DecisionFacts, type DecisionKind, MAX_CHAIN, type PrincipalRef } from "../auth/can";
 import type { Kind } from "../registry";
 import { readMeta } from "./access";
+import { actorOf as eventActor, emit as emitRepoEvent, type NotifySpec } from "../events/emit";
 import { refuse, timeline as issueTimeline, type Db } from "../issues/store";
 
 /** The most standing rules one delegator keeps in one repository. */
@@ -761,3 +762,87 @@ export function nextRuleDue(sql: SqlStorage, now: number): number | null {
 }
 
 export const kindType = kindToType;
+
+// ---- run approval (ci/store.ts: a fork's run waiting for approval) ----
+
+/** Decisions from a store with only SQL (CI's): events straight to the outbox; runs have no timeline. */
+export function rawDecisionDb(sql: SqlStorage): DecisionDb {
+  return {
+    sql,
+    emit: (a, type, data, at) => {
+      const { action, notify, ...payload } = data as Record<string, unknown> & { action?: string; notify?: NotifySpec };
+      emitRepoEvent(sql, { type, action: action ?? null, actor: eventActor(a.name, a.kind, a.id ?? 0), payload, at: at ?? Date.now(), ...(notify ? { notify } : {}) });
+    },
+    timeline: () => {},
+  };
+}
+
+/**
+ * Whom a fork run's approval is asked of: a personal repository's owner, else its first admin,
+ * else its first writer (direct grants with a kept id; one bounded SELECT). Null: nobody known
+ * here, and the run waits for any writer, as before.
+ */
+function approverHere(sql: SqlStorage): PrincipalRef | null {
+  const m = readMeta(sql);
+  if (!m) return null;
+  if (m.ownerType !== "Organization" && m.ownerId) return { id: m.ownerId, login: m.owner, type: m.ownerType === "Bot" ? "Bot" : "User" };
+  const c = sql
+    .exec<{ login: string; type: string; id: number }>(
+      "SELECT login, type, account_id AS id FROM collaborators WHERE role IN ('admin', 'maintain', 'write') AND account_id IS NOT NULL ORDER BY CASE role WHEN 'admin' THEN 0 WHEN 'maintain' THEN 1 ELSE 2 END, login_lc LIMIT 1",
+    )
+    .toArray()[0];
+  return c ? { id: c.id, login: c.login, type: c.type === "Bot" ? "Bot" : "User" } : null;
+}
+
+/** A fork's run is held for approval: ask it as a run_approval decision (a standing rule may delegate it at once). */
+export function askRunApproval(sql: SqlStorage, run: { id: number; workflow: string }, pr: { number: number; author: string | null }, now: number): void {
+  const of = approverHere(sql);
+  if (!of || !pr.author) return;
+  const au = pullAuthor(sql, pr.number);
+  const full = sql.exec<{ v: string }>("SELECT v FROM meta WHERE k = 'name'").toArray()[0]?.v ?? "";
+  const a: Actor = { repo: full, name: pr.author, kind: au?.kind ?? "human", id: au?.id ?? 0 };
+  askDecision(rawDecisionDb(sql), a, {
+    kind: "run_approval",
+    subject: run.id,
+    ref: null,
+    title: `${run.workflow} for pull request #${pr.number}`,
+    asked_by: { id: au?.id ?? 0, login: pr.author, type: au?.kind === "agent" ? "Bot" : "User" },
+    asked_of: of,
+    author: { login: pr.author, id: au?.id ?? null, owner: au?.owner ?? null, kind: au?.kind ?? "human" },
+  }, now);
+}
+
+/**
+ * Someone approves a fork's run (POST actions/runs/{id}/approve; the route checked write). The
+ * author rule by canDecide: the pull request's author, its Bots and a Bot author's owner never
+ * let its code run, delegated or not. Then the run's open approval decision is settled by them
+ * (decided_by, with its chain). Returns the refusal, or null.
+ */
+export function approveRun(sql: SqlStorage, runId: number, prNumber: number | null, approver: { id?: number; login: string; type: string; owner?: string | null }, now: number): string | null {
+  const who: Decider = { id: approver.id || -1, login: approver.login, type: approver.type === "Bot" ? "Bot" : "User", owner: approver.owner ?? null, role: "write" };
+  const au = prNumber ? pullAuthor(sql, prNumber) : null;
+  const author = au ? { login: au.login, id: au.id, owner: au.owner } : null;
+  if (author && isAuthorish(who, author)) return "the pull request's author (or its agent, or its owner) can't approve its own run";
+  let rows: Row[];
+  try {
+    rows = sql.exec<Row>("SELECT * FROM decisions WHERE kind = 'run_approval' AND subject = ? AND state = 'open' LIMIT 1", runId).toArray();
+  } catch {
+    return null;
+  }
+  const db = rawDecisionDb(sql);
+  const a: Actor = { repo: "", name: approver.login, kind: who.type === "Bot" ? "agent" : "human", id: approver.id, owner: approver.owner ?? null };
+  for (const r of rows) {
+    const d = getDecision(sql, r.id as number)!;
+    // The holder decides as itself (its chain recorded); anyone else with write answers it directly.
+    const asHolder = d.holder.id === who.id || (d.holder.id === 0 && d.holder.login.toLowerCase() === who.login.toLowerCase());
+    const f = asHolder ? facts({ ...d, holder: { ...d.holder, id: who.id } }) : { ...facts(d), holder: { id: who.id, login: who.login }, chain: [] };
+    if (!canDecide(f, who, "approve").ok) continue;
+    sql.exec(
+      "UPDATE decisions SET state = 'approved', decided_by_id = ?, decided_by_login = ?, decided_by_type = ?, decided_by_owner = ?, decided_at = ?, counts = 1, updated_at = ? WHERE id = ?",
+      who.id, who.login, who.type, who.owner, now, now, d.id,
+    );
+    const done = getDecision(sql, d.id)!;
+    emitDecision(db, a, "decided", done, now, { outcome: "approved" }, [[done.asked_by.login, "state_change"], ...done.chain.map((h) => [h.from.login, "delegated"] as [string, NotifyReason])]);
+  }
+  return null;
+}
