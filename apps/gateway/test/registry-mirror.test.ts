@@ -92,6 +92,51 @@ describe("Registry → DB_ACCOUNTS", () => {
     for (const t of REGISTRY_MIRROR) expect(await d1Rows(t.name, ORDER[t.name])).toEqual(await doRows(t.name, t.cols, ORDER[t.name]));
   });
 
+  it("POST /internal/mirror/sync (after a deploy or upgrade) migrates D1 and drains, until nothing is pending", async () => {
+    // As after the first deploy of the mirror: D1 is new (no tables), and the DO's rows are all
+    // queued (the seed); nothing has woken the DO since, and reads never do.
+    const names = (await e.DB_ACCOUNTS.prepare("SELECT type, name FROM sqlite_master WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%'").all<{ type: string; name: string }>()).results;
+    for (const n of names) await e.DB_ACCOUNTS.exec(`DROP ${n.type.toUpperCase()} ${n.name}`);
+    await runInDurableObject(reg(), (_i, state) => {
+      state.storage.sql.exec("DELETE FROM _migrations WHERE aspect = 'd1:accounts'");
+      state.storage.sql.exec("INSERT OR IGNORE INTO mirror_outbox (tbl, k) SELECT 'accounts', json_array(id) FROM accounts");
+      state.storage.sql.exec("INSERT OR IGNORE INTO mirror_outbox (tbl, k) SELECT 'grants', json_array(repo, agent) FROM grants");
+      state.storage.sql.exec("INSERT OR IGNORE INTO mirror_outbox (tbl, k) SELECT 'repos', json_array(id) FROM repos");
+    });
+    const sync = () => SELF.fetch("http://h/internal/mirror/sync", { method: "POST", headers: { "x-githost-secret": "s" } });
+    expect((await SELF.fetch("http://h/internal/mirror/sync", { method: "POST" })).status).toBe(403);
+    let body: { pending: number; accounts: { pending: number } } | undefined;
+    for (let i = 0; i < 10 && body?.pending !== 0; i++) {
+      const r = await sync();
+      expect(r.status).toBe(200);
+      body = await r.json();
+    }
+    expect(body).toMatchObject({ pending: 0, accounts: { pending: 0 } });
+    for (const t of REGISTRY_MIRROR) expect(await d1Rows(t.name, ORDER[t.name])).toEqual(await doRows(t.name, t.cols, ORDER[t.name]));
+  });
+
+  it("POST /api/admin/mirror/sync is the same call for site administrators (production's door), and no one else's", async () => {
+    const r = await SELF.fetch("http://h/api/admin/mirror/sync", { method: "POST", headers: ADMIN });
+    expect(r.status).toBe(200);
+    expect(await r.json()).toMatchObject({ pending: 0, accounts: { pending: 0, pruning: false } });
+    const a = (await (await post("/acceptance/agents", { name: "mir-not-admin" })).json()) as { token: string };
+    const no = await SELF.fetch("http://h/api/admin/mirror/sync", { method: "POST", headers: { authorization: `Bearer ${a.token}` } });
+    expect(no.status).toBe(403);
+    await no.text();
+    expect((await SELF.fetch("http://h/api/admin/mirror/sync", { method: "POST" })).status).toBe(401);
+    // A site administrator's fine-grained token is refused; their full-access token isn't.
+    const boss = (await (await post("/api/users", { login: "mir-boss", admin: true })).json()) as { token: string };
+    const minted = await SELF.fetch("http://h/api/v3/user/tokens", { method: "POST", headers: { authorization: `Bearer ${boss.token}`, "content-type": "application/json" }, body: JSON.stringify({ name: "narrow", permissions: { metadata: "read" } }) });
+    expect(minted.status).toBe(201);
+    const narrow = ((await minted.json()) as { token: string }).token;
+    const fg = await SELF.fetch("http://h/api/admin/mirror/sync", { method: "POST", headers: { authorization: `Bearer ${narrow}` } });
+    expect(fg.status).toBe(403);
+    await fg.text();
+    const full = await SELF.fetch("http://h/api/admin/mirror/sync", { method: "POST", headers: { authorization: `Bearer ${boss.token}` } });
+    expect(full.status).toBe(200);
+    await full.text();
+  });
+
   it("reads before the writer has ever started find nothing, not an error", async () => {
     // A fresh database: drop what migrations made, as if the Registry hadn't woken yet.
     const names = (await e.DB_ACCOUNTS.prepare("SELECT type, name FROM sqlite_master WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%'").all<{ type: string; name: string }>()).results;
