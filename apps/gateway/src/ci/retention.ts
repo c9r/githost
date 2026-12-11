@@ -84,8 +84,17 @@ export function pruneArtifactRows(sql: SqlStorage, now: number): number | null {
   });
 }
 
-/** One page of cache rows 90 days past their eviction or deletion. */
+/** How long an upload that never finished keeps its row: failed uploads, not data. */
+export const STALE_UPLOAD_KEEP_MS = DAY;
+
+/**
+ * One page of cache rows 90 days past their eviction or deletion, and one of uploads still
+ * unfinished a day after they began (an upload's accessed_at is its created_at until it's ready,
+ * so the LRU index serves it). Their parts are aborted by the bucket's multipart rule.
+ */
 export function pruneCacheRows(sql: SqlStorage, now: number): number | null {
   if (!hasCi(sql)) return null;
-  return pruneByTime(sql, { table: "ci_caches", time: "deleted_at", where: "status = 'deleted'", cutoff: now - GONE_KEEP_MS, keepMs: GONE_KEEP_MS, page: ROW_PAGE, now });
+  const gone = pruneByTime(sql, { table: "ci_caches", time: "deleted_at", where: "status = 'deleted'", cutoff: now - GONE_KEEP_MS, keepMs: GONE_KEEP_MS, page: ROW_PAGE, now });
+  const stale = pruneByTime(sql, { table: "ci_caches", time: "accessed_at", where: "status = 'uploading'", cutoff: now - STALE_UPLOAD_KEEP_MS, keepMs: STALE_UPLOAD_KEEP_MS, page: ROW_PAGE, now });
+  return gone === null ? stale : stale === null ? gone : Math.min(gone, stale);
 }

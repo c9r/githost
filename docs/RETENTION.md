@@ -15,7 +15,7 @@ Each Durable Object's storage, and each D1 database, holds at most 10 GB. Anythi
 | CI job logs (R2 `ci/{key}/logs/<job>`) | 90 days after the job's `completed_at`, as on GitHub. A repository can shorten it (`PUT …/actions/permissions/artifact-and-log-retention`). Live parts go after 7 days under a bucket lifecycle rule. They're never exported. | Deleted. The log answers `410`, and the job's `log.expired_at` says when it expired. The run, its jobs, conclusions and check runs are kept forever. |
 | Check run annotations | With the log: 90 days after the check run's `completed_at`, or the repository's shorter setting. | Deleted. `output.annotations_count` still says how many there were, `output.annotations_expired_at` says when they went, and `…/annotations` answers `410`. |
 | CI artifact rows | 90 days after the artifact expired (`expires_at`) or was deleted. Its zip goes when it expires. | Deleted from the list. |
-| CI cache rows | 90 days after the entry was evicted or deleted (`deleted_at`). | Deleted. |
+| CI cache rows | 90 days after the entry was evicted or deleted (`deleted_at`). An upload that never finished: 1 day after it began. | Deleted. |
 | Notification threads | 5 months (152 days) after their last update, read or not. | Deleted. |
 | Personal access tokens, once revoked or expired | 90 days after they ended (the earlier of `revoked_at` and `expires_at`). | Deleted. They had already stopped working. Sessions are deleted as soon as they expire, when new ones are made. |
 
