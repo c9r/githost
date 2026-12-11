@@ -22,7 +22,7 @@
 // Cloudflare refuses it before the Worker does; otherwise 4 GiB, only to keep the disk safe.
 import http from "node:http";
 import net from "node:net";
-import { createReadStream, createWriteStream, rmSync } from "node:fs";
+import { appendFileSync, createReadStream, createWriteStream, rmSync } from "node:fs";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
 
@@ -51,7 +51,10 @@ export function startFront({ port, upstream, ready = Promise.resolve(), spoolDir
       res.end(text);
     };
     const path = ghLocalPath(req.url);
-    if (path === null) return fail(403, "this front proxies only github.localhost and api.github.localhost\n");
+    if (path === null) {
+      refused(`${req.method} ${req.url}`);
+      return fail(403, "this front proxies only github.localhost and api.github.localhost\n");
+    }
     const headers = {};
     for (const [k, v] of Object.entries(req.headers)) if (!HOP.has(k)) headers[k] = v;
     const hasBody = req.headers["transfer-encoding"] !== undefined || Number(req.headers["content-length"] ?? 0) > 0;
@@ -78,7 +81,10 @@ export function startFront({ port, upstream, ready = Promise.resolve(), spoolDir
   // WebSocket and other upgrades: a plain tunnel.
   server.on("upgrade", async (req, socket, head) => {
     const path = ghLocalPath(req.url);
-    if (path === null) return socket.end("HTTP/1.1 403 Forbidden\r\nconnection: close\r\ncontent-length: 0\r\n\r\n");
+    if (path === null) {
+      refused(`${req.method} ${req.url} (upgrade)`);
+      return socket.end("HTTP/1.1 403 Forbidden\r\nconnection: close\r\ncontent-length: 0\r\n\r\n");
+    }
     if (!(await whenReady())) return socket.destroy();
     const s = net.connect(upstream(), "127.0.0.1", () => {
       const lines = [`${req.method} ${path} HTTP/1.1`];
@@ -92,7 +98,10 @@ export function startFront({ port, upstream, ready = Promise.resolve(), spoolDir
   });
   // CONNECT (an https tunnel) is refused: gh reaches github.localhost over plain http, and the
   // front is no proxy to anywhere else.
-  server.on("connect", (_req, socket) => socket.end("HTTP/1.1 403 Forbidden\r\nconnection: close\r\ncontent-length: 0\r\n\r\n"));
+  server.on("connect", (req, socket) => {
+    refused(`CONNECT ${req.url}`);
+    socket.end("HTTP/1.1 403 Forbidden\r\nconnection: close\r\ncontent-length: 0\r\n\r\n");
+  });
   server.on("clientError", (_e, socket) => socket.destroy());
   // Node's 5 s default closes idle client sockets sooner than workerd did before the front:
   // a client that blocks its event loop (a synchronous `git` call between fetches) can't see the
@@ -124,6 +133,13 @@ export function startFront({ port, upstream, ready = Promise.resolve(), spoolDir
 // requests for any other host are refused (403) and never forwarded: the front is not an open
 // proxy. docs/API.md, "gh".
 const GH_LOCAL = "github.localhost";
+// GITHOST_FRONT_REFUSED_LOG=<file>: every refused proxy request (another host, CONNECT) is appended
+// there as a line, so a test (tests/gh) can fail on any attempt to reach beyond the host.
+function refused(what) {
+  const file = process.env.GITHOST_FRONT_REFUSED_LOG;
+  if (file) try { appendFileSync(file, `${what}\n`); } catch {}
+}
+
 /** The origin-form path for `url`: itself unless absolute-form; null to refuse. */
 export function ghLocalPath(url) {
   if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(url)) return url;
