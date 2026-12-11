@@ -388,10 +388,10 @@ function v3(handler: (c: PCtx) => Promise<Response>, suffix: string | null) {
   };
 }
 
-/** GitHub's paths; a branch may hold slashes, so each captures the rest of the path. */
+/** GitHub's paths; a branch may hold slashes, so each captures the run of segments up to `/protection` (or the rest). */
 export const v3Routes: V3Route[] = [
-  { method: "GET", pattern: "/repos/:owner/:repo/branches/*rest", action: "settings:write", handler: v3(getProtection, "/protection") },
-  { method: "PUT", pattern: "/repos/:owner/:repo/branches/*rest", action: "settings:write", handler: v3(putProtection, "/protection") },
-  { method: "DELETE", pattern: "/repos/:owner/:repo/branches/*rest", action: "settings:write", handler: v3(deleteProtection, "/protection") },
+  { method: "GET", pattern: "/repos/:owner/:repo/branches/*rest/protection", action: "settings:write", handler: v3(getProtection, null) },
+  { method: "PUT", pattern: "/repos/:owner/:repo/branches/*rest/protection", action: "settings:write", handler: v3(putProtection, null) },
+  { method: "DELETE", pattern: "/repos/:owner/:repo/branches/*rest/protection", action: "settings:write", handler: v3(deleteProtection, null) },
   { method: "GET", pattern: "/repos/:owner/:repo/rules/branches/*rest", action: "contents:read", handler: v3(branchRules, null) },
 ];
