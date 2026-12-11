@@ -1,0 +1,71 @@
+// /api/graphql's plan (api/graphql/plan.ts): computed from the query alone, before any call.
+import { describe, expect, it } from "vitest";
+import { getOperationAST, parse, validate, specifiedRules, OverlappingFieldsCanBeMergedRule } from "graphql";
+import { BUDGET } from "../src/budget";
+import { planOf, MAX_REPOS } from "../src/api/graphql/plan";
+import { schema } from "../src/api/graphql/schema";
+import { nodeId, parseNodeId } from "../src/api/graphql/ids";
+import { GH } from "./graphql-gh-texts";
+
+const RULES = specifiedRules.filter((r) => r !== OverlappingFieldsCanBeMergedRule);
+const plan = (q: string, v: Record<string, unknown> = {}) => {
+  const doc = parse(q);
+  expect(validate(schema, doc, RULES)).toEqual([]);
+  return planOf(schema, doc, getOperationAST(doc)!, v);
+};
+const V = { owner: "acceptance", repo: "demo", name: "demo", pr_number: 1, number: 1, limit: 100, id: nodeId("PullRequest", { id: 1, owner: "acceptance", name: "demo" }, 1) };
+
+describe("gh's texts plan within the budget", () => {
+  for (const [k, q] of Object.entries(GH))
+    it(k, () => {
+      const p = plan(q, V);
+      expect(p.errors.map((e) => e.message)).toEqual([]);
+      expect(p.subrequests).toBeLessThanOrEqual(BUDGET);
+      expect(p.repos.map((r) => r.full)).toEqual(["acceptance/demo"]);
+    });
+  it("pr view: authorize 3 + pull page 7 + comments 1 + checks 2", () => {
+    expect(plan(GH.prView, V).subrequests).toBe(13);
+  });
+  it("pr checks: the pull page once, checks, rules batched over 100 contexts", () => {
+    expect(plan(GH.prChecks, V).subrequests).toBe(3 + 7 + 2 + 1);
+  });
+  it("issue and pr lists: one list call whatever the page size", () => {
+    expect(plan(GH.issueList, V).subrequests).toBe(4);
+    expect(plan(GH.prList, V).subrequests).toBe(4);
+  });
+});
+
+describe("refusals, before any call", () => {
+  const errs = (q: string, v = {}) => plan(q, v).errors.map((e) => e.extensions.type);
+  it("connections need first or last, ≤ 100", () => {
+    expect(errs(`{ repository(owner:"a", name:"b") { issues { nodes { number } } } }`)).toEqual(["MISSING_PAGINATION_BOUNDARIES"]);
+    expect(errs(`{ repository(owner:"a", name:"b") { issues(first: 101) { nodes { number } } } }`)).toEqual(["EXCESSIVE_PAGINATION"]);
+    expect(errs(`{ repository(owner:"a", name:"b") { issues { totalCount } } }`)).toEqual([]);
+  });
+  it("a per-object call under a list", () => {
+    expect(errs(`{ repository(owner:"a", name:"b") { pullRequests(first: 5) { nodes { reviews(first: 5) { totalCount } } } } }`)).toContain("RESOURCE_LIMITS_EXCEEDED");
+    expect(errs(`{ repository(owner:"a", name:"b") { issues(first: 5) { nodes { comments(first: 5) { totalCount } } } } }`)).toContain("RESOURCE_LIMITS_EXCEEDED");
+  });
+  it("too many repositories", () => {
+    const q = `{ ${Array.from({ length: MAX_REPOS + 1 }, (_, i) => `r${i}: repository(owner:"a", name:"b${i}") { name }`).join(" ")} }`;
+    expect(errs(q)).toContain("RESOURCE_LIMITS_EXCEEDED");
+  });
+  it("more subrequests than the budget", () => {
+    const q = `{ a: repository(owner:"a", name:"b") { p1: pullRequest(number: 1) { title } p2: pullRequest(number: 2) { title } } }`;
+    expect(plan(q).subrequests).toBe(3 + 14);
+    expect(errs(q)).toContain("RESOURCE_LIMITS_EXCEEDED");
+  });
+  it("repositories named only by node ids count", () => {
+    const id = nodeId("Issue", { id: 9, owner: "o", name: "r" }, 3);
+    expect(plan(`mutation($i: AddCommentInput!) { addComment(input: $i) { clientMutationId } }`, { i: { subjectId: id, body: "x" } }).repos.map((r) => r.full)).toEqual(["o/r"]);
+  });
+});
+
+describe("node ids", () => {
+  it("round-trip with the repository's id and name", () => {
+    const id = nodeId("Label", { id: 12, owner: "Acme", name: "w.x" }, "needs: review/now");
+    expect(parseNodeId(id)).toEqual({ type: "Label", repoId: 12, owner: "Acme", name: "w.x", key: "needs: review/now" });
+    expect(parseNodeId("VV8x")).toBeNull();
+    expect(parseNodeId("I_!!")).toBeNull();
+  });
+});

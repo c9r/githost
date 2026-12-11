@@ -1,0 +1,60 @@
+// Node ids for /api/graphql (docs/API.md, "GraphQL"): `<prefix>_<base64url(payload)>`, with
+// GitHub's type prefixes. The payload names the repository by id and name, `<repoId>:<owner>/<name>`,
+// then the object's key within it (`:<number>` or `:<id>`). The name routes the id to its Repo DO
+// with no lookup (the Registry stays off the request path); the id makes an old node id NOT_FOUND
+// once its name is reused by another repository. A rename, when there is one, ends old ids too.
+// Accounts keep the REST node_id (api/shapes.ts), which needs no repository.
+
+const PREFIX = {
+  Repository: "R",
+  Issue: "I",
+  PullRequest: "PR",
+  IssueComment: "IC",
+  PullRequestReview: "PRR",
+  PullRequestReviewComment: "PRRC",
+  Label: "LA",
+  Milestone: "MI",
+  Commit: "C",
+  CheckRun: "CR",
+  CheckSuite: "CS",
+  StatusContext: "SC",
+  WorkflowRun: "WFR",
+  Workflow: "W",
+  Ref: "REF",
+} as const;
+
+export type NodeType = keyof typeof PREFIX;
+const TYPE_OF = Object.fromEntries(Object.entries(PREFIX).map(([t, p]) => [p, t as NodeType]));
+
+export interface NodeRef {
+  type: NodeType;
+  repoId: number;
+  owner: string;
+  name: string;
+  /** The object within the repository ("" for the repository itself). */
+  key: string;
+}
+
+const b64u = (s: string) => btoa(String.fromCharCode(...new TextEncoder().encode(s))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+function unb64u(s: string): string | null {
+  try {
+    const bin = atob(s.replace(/-/g, "+").replace(/_/g, "/"));
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(Uint8Array.from(bin, (ch) => ch.charCodeAt(0)));
+  } catch {
+    return null;
+  }
+}
+
+export function nodeId(type: NodeType, repo: { id: number; owner: string; name: string }, key: string | number = ""): string {
+  return `${PREFIX[type]}_${b64u(`${repo.id}:${repo.owner}/${repo.name}${key === "" ? "" : `:${key}`}`)}`;
+}
+
+/** The node an id names, or null for anything that isn't one of ours. */
+export function parseNodeId(id: string): NodeRef | null {
+  const m = /^([A-Z]+)_([A-Za-z0-9_-]+)$/.exec(id);
+  if (!m || !(m[1] in TYPE_OF)) return null;
+  const s = unb64u(m[2]);
+  const p = s && /^(\d+):([^/:]+)\/([^/:]+)(?::(.+))?$/.exec(s);
+  if (!p) return null;
+  return { type: TYPE_OF[m[1]], repoId: Number(p[1]), owner: p[2], name: p[3], key: p[4] ?? "" };
+}
