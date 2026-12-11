@@ -268,6 +268,8 @@ async function gitBlob(c: V3Ctx): Promise<Response> {
  * A blob by id, as base64 JSON or raw with `Accept: application/vnd.github.raw`. The engine sends
  * the bytes (or their base64) and the Worker streams them through, so the Worker's memory doesn't
  * grow with the blob. Past 100 MB, 403 `too_large`, as GitHub's git blobs API does.
+ * Accepted limit: the status is sent before the body, so if the engine fails mid-stream the
+ * client gets a 200 with truncated JSON (or raw bytes) and a broken connection, not an error.
  */
 async function blobAt(c: V3Ctx, sha: string): Promise<Response> {
   const s = await c.stub.state();
