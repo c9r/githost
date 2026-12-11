@@ -2,20 +2,15 @@
 // Your agents (GitHub has no equivalent; think of each as a Bot account you own): list, create
 // (`?new=1`, then straight on to giving it a token), revoke (`?confirm=revoke&login=`), restore
 // (`?confirm=restore&login=`). An agent reaches nothing by itself: grant it a repository or add it
-// to a team. On /api/v3/user/agents (lib/agents.ts); 404 while FEATURES.userAgents is off.
-import Blankslate from "../../components/Blankslate.astro";
-import Box from "../../components/Box.astro";
+// to a team. On /api/v3/user/agents (lib/agents.ts); the list and forms are AgentsPanel, shared
+// with an org's agents (/orgs/:org/agents). 404 while FEATURES.userAgents is off.
+import AgentsPanel from "../../components/AgentsPanel.astro";
 import Button from "../../components/Button.astro";
-import Confirm from "../../components/Confirm.astro";
 import Flash from "../../components/Flash.astro";
-import IdentityMark from "../../components/IdentityMark.astro";
-import Label from "../../components/Label.astro";
 import PageHeader from "../../components/PageHeader.astro";
-import Time from "../../components/Time.astro";
 import SettingsLayout from "../../layouts/SettingsLayout.astro";
-import { ApiError } from "../../lib/api";
-import { createAgent, listMyAgents, restoreAgent, revokeAgent } from "../../lib/agents";
-import { plural, profilePath, settingsPath } from "../../lib/format";
+import { agentsAction, listMyAgents } from "../../lib/agents";
+import { settingsPath } from "../../lib/format";
 import { FEATURES } from "../../lib/nav";
 import { flash } from "../../lib/page";
 
@@ -26,36 +21,14 @@ const tokensFor = (login: string, q: Record<string, string> = {}) => `${settings
 
 let formError: string | null = null;
 if (Astro.request.method === "POST") {
-  const form = await Astro.request.formData();
-  const action = String(form.get("action") ?? "");
-  const login = String(form.get("login") ?? "").trim();
-  try {
-    if (action === "create") {
-      const name = String(form.get("name") ?? "").trim();
-      if (!login) formError = "Give the agent a login: letters, digits and hyphens.";
-      else {
-        const a = await createAgent(api, login, name || null);
-        return Astro.redirect(tokensFor(a.login, { new: "1", done: `${a.login} is created. Give it a token so it can work.` }), 303);
-      }
-    } else if (action === "revoke") {
-      await revokeAgent(api, login);
-      return Astro.redirect(`${here}?${new URLSearchParams({ done: `${login} is revoked: its tokens and sessions have ended, and it can't get new ones until you restore it.` })}`, 303);
-    } else if (action === "restore") {
-      await restoreAgent(api, login);
-      return Astro.redirect(tokensFor(login, { new: "1", done: `${login} is restored. Its old tokens and sessions stay ended: give it a new token.` }), 303);
-    }
-  } catch (e) {
-    if (!(e instanceof ApiError) || e.status >= 500) throw e;
-    if (action === "create") formError = e.status === 422 ? `That login won't do: ${e.message}.` : `The agent wasn't created: ${e.message}.`;
-    else return Astro.redirect(`${here}?${new URLSearchParams({ failed: `That didn't work: ${e.message}.` })}`, 303);
-  }
+  const r = await agentsAction(api, await Astro.request.formData(), { here, tokensFor });
+  if (r && "redirect" in r) return Astro.redirect(r.redirect, 303);
+  if (r) formError = r.formError;
 }
 
 const agents = await listMyAgents(api);
 const q = Astro.url.searchParams;
 const showForm = q.get("new") === "1" || formError !== null;
-const confirm = q.get("confirm");
-const target = agents.find((a) => a.login === q.get("login"));
 const note = flash(Astro.url);
 ---
 <SettingsLayout title="Agents" current="agents">
@@ -66,82 +39,17 @@ const note = flash(Astro.url);
 
   <div class="stack-lg">
     {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
-
-    {showForm && (
-      <Box title="New agent" level={2} id="new">
-        <form method="post" action={here} class="stack">
-          {formError && <Flash variant="danger" title="Not yet." focus>{formError}</Flash>}
-          <div class="field">
-            <label for="agent-login">Login</label>
-            <input id="agent-login" name="login" type="text" required maxlength="39" autocomplete="off" spellcheck="false" autocapitalize="off" class="mono" placeholder="review-bot" aria-describedby="agent-login-hint" />
-            <span class="hint" id="agent-login-hint">Its name everywhere: in logs, commits, reviews. Letters, digits and hyphens; it can't be changed.</span>
-          </div>
-          <div class="field">
-            <label for="agent-name">Display name <span class="hint">(optional)</span></label>
-            <input id="agent-name" name="name" type="text" maxlength="255" autocomplete="off" placeholder="Review bot" />
-          </div>
-          <div class="row">
-            <Button type="submit" variant="primary" name="action" value="create">Create agent</Button>
-            <Button href={here}>Cancel</Button>
-          </div>
-        </form>
-      </Box>
-    )}
-
-    {target && confirm === "revoke" && !target.revoked && (
-      <Confirm level={2} id="revoke" title={`Revoke ${target.login}?`} action={here} value="revoke" confirm="Yes, revoke it" cancel={here}>
-        Every token and session of {target.login} ends now, and it can't get new ones until you restore it. Its account, grants and history stay.
-        <input slot="fields" type="hidden" name="login" value={target.login} />
-      </Confirm>
-    )}
-    {target && confirm === "restore" && target.revoked && (
-      <Confirm level={2} id="restore" title={`Restore ${target.login}?`} action={here} value="restore" confirm="Restore it" cancel={here} neutral>
-        Its grants work again once it has a token. Its old tokens and sessions stay ended: you'll give it a new token next.
-        <input slot="fields" type="hidden" name="login" value={target.login} />
-      </Confirm>
-    )}
-
-    <section aria-labelledby="agents-h" class="stack-sm">
-      <h2 id="agents-h">Your agents</h2>
-      {agents.length === 0 ? (
-        <Blankslate icon="cpu" title="No agents yet">Create one for each job (reviewing, deploying, triage), so each has its own tokens and its own trail.</Blankslate>
-      ) : (
-        <Box flush>
-          <ul class="box-rows">
-            {agents.map((a) => (
-              <li class="box-row agent-row">
-                <IdentityMark name={a.login} kind="Bot" size={32} />
-                <span class="box-row-main">
-                  <a href={profilePath(a.login)} class="agent-login">{a.login}</a> {a.revoked && <Label size="sm" variant="danger">revoked</Label>}
-                  <span class="box-row-meta agent-meta">
-                    {a.name && <>{a.name} · </>}
-                    {a.reposCount !== null && <><a href={`${profilePath(a.login)}?tab=repositories`}>{plural(a.reposCount, "repository", "repositories")}</a> · </>}
-                    {a.pushedAt !== null ? <>last push <Time at={a.pushedAt} /></> : a.reposCount !== null ? "never pushed" : a.createdAt ? <>created <Time at={a.createdAt} /></> : null}
-                  </span>
-                  {a.revoked && <span class="box-row-meta agent-meta">No token works, and none can be made, until you restore it.</span>}
-                </span>
-                <span class="box-row-side row tight">
-                  {!a.revoked && <Button size="sm" href={tokensFor(a.login)} icon="key">Tokens</Button>}
-                  {a.revoked
-                    ? <Button size="sm" href={`${here}?${new URLSearchParams({ confirm: "restore", login: a.login })}`}>Restore…</Button>
-                    : <Button size="sm" variant="outline-danger" href={`${here}?${new URLSearchParams({ confirm: "revoke", login: a.login })}`}>Revoke…</Button>}
-                </span>
-              </li>
-            ))}
-          </ul>
-        </Box>
-      )}
-    </section>
+    <AgentsPanel
+      agents={agents}
+      here={here}
+      tokensFor={tokensFor}
+      manage
+      heading="Your agents"
+      showForm={showForm}
+      formError={formError}
+      confirm={q.get("confirm")}
+      confirmLogin={q.get("login")}
+      empty="Create one for each job (reviewing, deploying, triage), so each has its own tokens and its own trail."
+    />
   </div>
 </SettingsLayout>
-<style>
-  .agent-login { font-weight: var(--fw-semibold); }
-  .agent-meta { display: block; }
-  /* A grid, so the mark keeps the first column on every row, whatever the text's length. */
-  .agent-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; }
-  .agent-row .box-row-main { min-width: 0; }
-  @media (max-width: 30rem) {
-    .agent-row { grid-template-columns: auto minmax(0, 1fr); align-items: start; }
-    .agent-row .box-row-side { grid-column: 2; justify-content: flex-start; }
-  }
-</style>
