@@ -24,7 +24,7 @@ export function routeOf(method, path) {
   else if ((m = /^\/api\/repos\/[^/]+(\/.*)?$/.exec(p))) (base = "api"), (p = m[1] ?? "");
   else if (/^\/api\/reviews\/?$/.test(p)) return `${method} /api/reviews`;
   else return null;
-  if (!/^\/(issues|pulls|reviews|labels|milestones|assignees|branches\/.+\/protection|rules\/branches|protected)(\/|$)/.test(p)) return null;
+  if (!/^\/(issues|pulls|reviews|labels|milestones|assignees|branches\/.+\/protection|rules\/branches|protected|merge-queue)(\/|$)/.test(p)) return null;
   p = p
     .replace(/^\/branches\/.+\/protection/, "/branches/{branch}/protection")
     .replace(/^\/rules\/branches\/.+$/, "/rules/branches/{branch}")
@@ -74,6 +74,9 @@ export const CEILINGS = {
   // Auto-merge (collab-engine's #35): enable/disable, one Repo DO call each plus pullOr404 and auth.
   "PUT {repo}/pulls/{n}/auto-merge": 7, "DELETE {repo}/pulls/{n}/auto-merge": 5,
   "PUT {v3}/pulls/{n}/auto-merge": 7, "DELETE {v3}/pulls/{n}/auto-merge": 5,
+  // The merge queue (pulls/queue.ts): enter and leave are auth 3, the pull 1, the Repo DO 1; the
+  // queue is auth 3 and one Repo DO read, however many entries it has.
+  "PUT {v3}/pulls/{n}/queue": 5, "DELETE {v3}/pulls/{n}/queue": 5, "GET {v3}/merge-queue": 4,
   // POST pulls: 6 from a branch here; 10 from a fork (auth 3, the fork's auth, its source, the base's state,
   // the engine's adopt, the open; the base DO links the fork and returns the pull: was 12).
   "DELETE {repo}/branches/{branch}/protection": 2, "DELETE {repo}/issues/{n}/assignees": 5,
@@ -145,12 +148,19 @@ export const QUEUE_CEILINGS = {
   "collab.auto_merge": 10,
   // A public repository's issue naming others: one Repo DO call per target, at most MAX_FOREIGN_REFS (3).
   "collab.cross_reference_out": 3,
+  // The merge queue's steps (pulls/queue.ts), one entry each: build = queueBuildJob, engine merge,
+  // queueBuilt; land = queueLandJob ‖ authorizeAs (3), queueLand; enqueue and tick one Repo DO call.
+  "collab.queue.build": 3,
+  "collab.queue.land": 5,
+  "collab.queue.enqueue": 1,
+  "collab.queue.tick": 1,
 };
 
 // Every collab route (issues/routes.ts, pulls/routes.ts, pulls/protection.ts, api.ts's review
 // routes, issues timeline/events): each must be measured, under /api/repos or /api/v3.
 export const ROUTES = [
   "PUT /pulls/{n}/auto-merge", "DELETE /pulls/{n}/auto-merge",
+  "PUT /pulls/{n}/queue", "DELETE /pulls/{n}/queue", "GET /merge-queue",
   "GET /assignees", "GET /assignees/{login}",
   "GET /branches/{branch}/protection", "PUT /branches/{branch}/protection", "DELETE /branches/{branch}/protection", "GET /rules/branches/{branch}", "PUT /protected",
   "GET /issues", "POST /issues", "GET /issues/{n}", "PATCH /issues/{n}",

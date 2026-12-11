@@ -1019,6 +1019,73 @@ pushes a new head. Each change is a `pull_request` event (`auto_merge_enabled`,
 `auto_merge_disabled` with `"reason"`) and a timeline entry of the same name; the merge itself
 is the usual `closed`/`merged`, by the enabler.
 
+#### Merge queue
+GitHub's merge queue in GitHub's shapes (`src/pulls/queue.ts`).
+
+**Turning it on.** A branch's protection rule takes
+`"merge_queue": {"check_response_timeout_minutes", "grouping_strategy": "ALLGREEN"|"HEADGREEN",
+"max_entries_to_build", "max_entries_to_merge", "min_entries_to_merge",
+"min_entries_to_merge_wait_minutes", "merge_method": "MERGE"|"SQUASH"|"REBASE"}`. These are GitHub's
+ruleset rule parameters, all seven required (`PUT …/branches/{branch}/protection`). GitHub sets
+this in a ruleset; here it belongs to the branch's rule. `GET /rules/branches/{branch}` reports
+it as `{"type": "merge_queue", "parameters"}`.
+
+**Entering.** On such a branch, a direct merge is blocked for everyone except admins when admins
+aren't enforced. The blocker is `merge_queue`, scope `you`, so `mergeable_state` doesn't change.
+A pull request enters the queue in one of two ways:
+- **auto-merge** (`PUT …/auto-merge`, GraphQL `enablePullRequestAutoMerge`, `gh pr merge --auto`):
+  it enters once nothing else blocks the enabler. `merge_method` is ignored, as on GitHub.
+- **`PUT /pulls/:number/queue {"expected_head_sha"?, "jump"?}`** (GraphQL `enqueuePullRequest`):
+  it enters now, or the request fails with 422 and the blockers.
+
+Either way, the pull request must satisfy the rest of the rule first, including the required
+checks at its head.
+
+**Leaving.** `DELETE /pulls/:number/queue` (GraphQL `dequeuePullRequest`) takes it out; the
+enqueuer, the author, or anyone who may merge can do this. It returns the entry as it was.
+
+**Reading the queue.**
+- `GET /merge-queue?branch=` (`Repository.mergeQueue`): `{branch, configuration, entries}`.
+- Every pull request JSON has `merge_queue_required` (`isMergeQueueEnabled`) and
+  `merge_queue_entry`, which is `{pull_number, position, state, enqueued_at, enqueuer, jump,
+  base_ref, head_sha, merge_group: {head_sha, head_ref, base_sha} | null}` or null.
+- `state` is GitHub's `MergeQueueEntryState`: QUEUED, AWAITING_CHECKS, MERGEABLE, UNMERGEABLE or
+  LOCKED.
+
+**How it runs.** Entries build in order, one at a time per branch, and at most
+`max_entries_to_build` are built.
+- **Groups.** Each entry's group merges it onto the group ahead of it (or onto the branch's tip),
+  with the queue's merge method. The group goes on
+  `refs/heads/gh-readonly-queue/<branch>/pr-<n>-<head sha>` and is announced as `merge_group`
+  `checks_requested`:
+  `{"merge_group": {"head_sha", "head_ref", "base_sha", "base_ref", "head_commit"}}`.
+- **Landing.** Once the rule's required checks pass at the group's `head_sha` and every entry
+  ahead has landed, the branch fast-forwards to the group. The pull request is merged by its
+  enqueuer, `merge_commit_sha` is the group's head, and `merge_group` `destroyed`
+  `{"reason": "merged"}` follows.
+- **A failing entry.** It leaves when one of these happens:
+  - a required check fails at its group (`CI_FAILURE`);
+  - the checks don't finish within `check_response_timeout_minutes` (`CI_TIMEOUT`);
+  - its group conflicts (`MERGE_CONFLICT`).
+
+  The groups behind it are destroyed (`invalidated`) and rebuilt without it.
+- **Other removals.**
+  - **A new head** removes the entry; auto-merge stays on, so the new head enters when it's ready.
+  - **Closing, retargeting, or turning auto-merge off** removes the entry (`MANUAL`).
+  - **The branch moving outside the queue** (a bypass push) rebuilds every group.
+- **Events.** Each entry and removal is a `pull_request` event (`enqueued`, and `dequeued` with
+  GitHub's `reason`). The timeline gets `added_to_merge_queue` and `removed_from_merge_queue`.
+
+**Who owns the temporary refs.** They are the queue's alone: pushes to them are refused
+wherever the branch has a queue. Elsewhere such a name is an ordinary branch. Their creation,
+their deletion and the branch's fast-forward are ref updates attributed to the enqueuer, so they
+appear in the acceptance log (`GET /acceptance/repos/<name>/log`) and in `push` events. A
+repository without a queue has none of this.
+
+**Not yet.** `HEADGREEN` is accepted and behaves as `ALLGREEN`. `min_entries_to_merge` only
+holds the first build until that many entries wait (or the wait runs out). Estimated times are
+null.
+
 #### `GET|POST /api/repos/:repo/pulls/:number/reviews`, `GET|PUT …/reviews/:id`
 `{"event": "APPROVE"|"REQUEST_CHANGES"|"COMMENT", "body"?, "commit_id"?, "comments"?: [{"path",
 "line", "side"?, "start_line"?, "start_side"?, "body"}]}` → review: `{"id", "user", "body",
