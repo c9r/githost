@@ -62,6 +62,7 @@ const undecided = rows.filter((r) => r.mergeable !== "conflict" && !ready.includ
 const awaiting = undecided.filter((r) => !onAuthorsMove(r));
 const onAuthor = undecided.filter(onAuthorsMove);
 const truncated = page.cursor !== null;
+const motion = blocked.length + onAuthor.length;
 // An empty "Ready for review" doesn't hold the second place above groups that have rows: it
 // becomes one muted line after them. With nothing open at all it stays, with how to open one.
 const awaitingInPlace = awaiting.length > 0 || (blocked.length === 0 && onAuthor.length === 0);
@@ -119,7 +120,6 @@ const summary = [...byAgent].map(([agent, g]) => {
 const back = "/";
 const rebaseNote = (r: Row) => `This conflicts with ${refName(r.target)}${r.conflicts?.length ? ` in ${r.conflicts.join(", ")}` : ""}. Please rebase onto ${refName(r.target)} and push a new revision.`;
 const pushes = feed.events.filter((e) => e.type === "ref.updated" && e.agent !== me?.name).length;
-const motion = blocked.length + onAuthor.length;
 // The lede says the page in one sentence: what happened, what wants you.
 const lede = [
   summary.length ? `${plural(summary.length, "agent")} worked ${seen ? "since you last looked" : "lately"}${pushes ? `, ${plural(pushes, "push", "pushes")}` : ""}` : seen ? "Nothing new since you last looked" : "No activity yet",
@@ -172,11 +172,11 @@ const lede = [
 
       {motion > 0 && (
         <section aria-labelledby="motion-h" class="ov-sec">
-          <div class="ov-sec-head"><h2 id="motion-h">In motion <span class="ov-n">{motion}</span></h2></div>
+          <div class="ov-sec-head"><h2 id="motion-h">In motion</h2></div>
           <div class="ov-sheet">
             {blocked.length > 0 && (
               <section aria-labelledby="blocked-h" class="ov-group">
-                <h3 id="blocked-h" class="ov-group-h">Has conflicts <span class="ov-n">{blocked.length}</span></h3>
+                <h3 id="blocked-h" class="ov-group-h">Has conflicts</h3>
                 <ul class="ov-rows">
                   {blocked.map((r) => (
                     <li class="ov-row">
@@ -198,7 +198,7 @@ const lede = [
             )}
             {onAuthor.length > 0 && (
               <section aria-labelledby="author-h" class="ov-group">
-                <h3 id="author-h" class="ov-group-h">Being revised <span class="ov-n">{onAuthor.length}</span></h3>
+                <h3 id="author-h" class="ov-group-h">Being revised</h3>
                 <ul class="ov-rows">
                   {onAuthor.map((r) => (
                     <li class="ov-row">
@@ -225,7 +225,7 @@ const lede = [
 
     <aside class="ov-side" aria-label="For you">
       <section aria-labelledby="await-h" class="ov-sec">
-        <div class="ov-sec-head"><h2 id="await-h">Your view is wanted <span class="ov-n">{awaiting.length}</span></h2><a class="ov-more" href={pullsPath()}>All pull requests</a></div>
+        <div class="ov-sec-head"><h2 id="await-h">Your view is wanted</h2><a class="ov-more" href={pullsPath()}>All pull requests</a></div>
         {awaiting.length === 0 ? (
           <p class="ov-empty">{rows.length === 0 ? <>No open pull requests. Agents open them with <code>git push origin HEAD:refs/for/&lt;branch&gt;</code>.</> : "Nothing waits on your view; the open pull requests are in motion."}</p>
         ) : (
@@ -251,7 +251,7 @@ const lede = [
 
       {ready.length > 0 && (
         <section aria-labelledby="ready-h" class="ov-sec">
-          <div class="ov-sec-head"><h2 id="ready-h">Yours to merge <span class="ov-n">{ready.length}</span></h2></div>
+          <div class="ov-sec-head"><h2 id="ready-h">Yours to merge</h2></div>
           <p class="ov-sub">You approved these and nothing else stands in the way.</p>
           <ul class="ov-cards">
             {ready.map((r) => { const sz = size(r); return (
@@ -290,7 +290,6 @@ const lede = [
   .ov-more:is(:hover, :focus-visible) { color: var(--fg-accent); text-decoration: underline; }
   .ov-sec-acts { display: flex; align-items: center; gap: var(--space-3); }
   .ov-sec-acts form { margin: 0; }
-  .ov-n { font-size: var(--text-sm); font-weight: var(--fw-normal); color: var(--fg-subtle); margin-left: var(--space-1); letter-spacing: 0; }
   .ov-sub { margin: calc(-1 * var(--space-2)) 0 0; font-size: var(--text-sm); color: var(--fg-muted); }
   .ov-empty { margin: 0; padding: var(--space-4) var(--card-pad); border: 1px dashed var(--border-default); color: var(--fg-muted); font-size: var(--text-sm); }
   .ov-sheet { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border-default); background: var(--bg-canvas); box-shadow: var(--shadow-card); }
