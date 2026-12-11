@@ -5,7 +5,7 @@
 // must fail the baseline rule while a clean line passes; and a 1px shift must fail the visual diff
 // while an unchanged reshoot passes. No host needed: fixtures in a blank page. Returns a list of failures (empty = ok).
 import { baselineRule } from "./rule.mjs";
-import { capture, checkStates, compare, settle } from "./shoot.mjs";
+import { AGREE_FRAMES, capture, captures, checkStates, compare, settle } from "./shoot.mjs";
 
 const CSS = `
   body { margin: 0; padding: 24px; font: 14px/20px system-ui, sans-serif; background: #fff; color: #111; }
@@ -58,8 +58,9 @@ const CLEAN = `
   <nav aria-label="clean pills"><a class="pill" href="#c" aria-current="page">Open</a><a class="pill" href="#d">Closed</a></nav>
   <p><button class="btn">Save</button> <button class="btn ring" aria-pressed="true">Watch</button></p>
   <div class="card"><a href="#e">A link in a card</a></div>`;
-/** Captures the self-test takes: base, unchanged reshoot, 1px shift, faint fill (tests/ui/run.mjs --dry-run). */
-export const SELFTEST_CAPTURES = 4;
+/** Captures the self-test takes: base, unchanged reshoot, 1px shift, faint fill, late raster and its
+ * reference, a page that never settles (tests/ui/run.mjs --dry-run). */
+export const SELFTEST_CAPTURES = 7;
 
 const PLANTS = [
   { name: "fill and bar on a current item", body: `<nav><a class="fillbar" href="#x" aria-current="page">Pulls</a></nav>`, want: "fill and bar" },
@@ -112,6 +113,25 @@ export async function selfTest(browser) {
     await settle(p);
     const faint = compare(await capture(p), base);
     if (faint.ok) fails.push("a faint background change passed the diff");
+    // A planted flake: the first frame comes before a late raster (the card's text drawn after it,
+    // as a code block's text was under load). capture() must retake and return the complete page,
+    // the same as a capture of it at rest; a page that changes after every frame must fail it.
+    const card = () => `<div class="card" style="width: 200px">A card</div>`;
+    const lateText = () => p.evaluate(() => { document.querySelector(".card").append(" and its late text"); });
+    await p.setContent(page(card()));
+    await lateText();
+    await settle(p);
+    const complete = await capture(p);
+    await p.setContent(page(card()));
+    await settle(p);
+    const before = captures.retakes;
+    const late = await capture(p, { onFrame: (i) => i === 0 && lateText() });
+    if (captures.retakes === before) fails.push("planted late raster: the frame before it was accepted without a retake");
+    const lateDiff = compare(late, complete);
+    if (!lateDiff.ok) fails.push(`planted late raster: capture() returned the incomplete frame (${lateDiff.why})`);
+    let n = 0;
+    const unsettled = await capture(p, { onFrame: () => p.evaluate((k) => { document.querySelector(".card").style.width = `${200 + k}px`; }, ++n) }).then(() => null, (e) => e);
+    if (!unsettled) fails.push(`planted unsettled page: capture() accepted a frame though no two of ${AGREE_FRAMES} agreed`);
   } finally {
     await ctx.close();
   }
