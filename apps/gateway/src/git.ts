@@ -159,7 +159,8 @@ export async function receivePack(
   const whole = cap?.body ?? raw;
 
   const stub = repoStub(env, repo.full);
-  const state = await stub.state();
+  // The live packs only (one indexed read): not every ref through state().
+  const state = { packs: (await stub.packList()).map((p) => p.key) };
   const key = `${repo.key}/${Date.now()}-${crypto.randomUUID()}.pack`;
   let checked: EngineReceive;
   try {
@@ -173,7 +174,17 @@ export async function receivePack(
       },
       body: whole,
     });
-    if (res.status === 400) return new Response(`bad request: ${((await res.json()) as { error: string }).error}`, { status: 400 });
+    if (res.status === 400) {
+      const e = (await res.json()) as { error: string; capabilities?: string[] | null };
+      // Over the engine's command-list cap: refused in git's own terms (report-status `unpack
+      // <reason>`, side-band framed as the client asked), so git prints the reason.
+      if (e.capabilities?.includes("report-status")) {
+        const c = new Set(e.capabilities);
+        const sideband = c.has("side-band-64k") ? 65515 : c.has("side-band") ? 995 : 0;
+        return new Response(reportStatus({ unpack_error: e.error, results: [], sideband }), { headers: noCache("application/x-git-receive-pack-result") });
+      }
+      return new Response(`bad request: ${e.error}`, { status: 400 });
+    }
     checked = (await res.json()) as EngineReceive;
   } catch (e) {
     if (cap?.over()) return tooLarge();
