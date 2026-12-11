@@ -3,7 +3,8 @@
 // references, a pull request of 120 commits and 300 files under 51 code-owner sets with every
 // protection rule on, 100 review threads, and a merge that brings 120 "Fixes #n" commits to the
 // default branch (the collab queue's push job at MAX_PUSH_COMMITS). Run after collab.mjs; the
-// counts are recorded by run.mjs's call() and checked by collabAuditCheck().
+// counts are recorded by run.mjs's call() and checked by collabAuditCheck(). /api/graphql's
+// operations over these routes are audited in tests/api/graphql.mjs (GRAPHQL_CEILINGS).
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 

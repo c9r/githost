@@ -2,8 +2,8 @@
 // (no fetch) with the request's one authorization per repository. Each call goes through
 // matchRoute and can(route.action) exactly as a REST request would, so collab's and ci's
 // semantics (pullView, settlePull, prepareMerge, auto-merge, the gate, Repo.ci ops, CI's shapes)
-// stay in one place. Calls are memoized per (repository, method, path, body): a route runs at
-// most once per GraphQL request for the same arguments, and the static plan (plan.ts) bounds how
+// stay in one place. GETs are memoized per (repository, path): a read runs at most once per
+// GraphQL request for the same arguments; writes always run, and the static plan (plan.ts) bounds how
 // many distinct calls a query can make before any of them runs.
 import type { RepoName } from "../../accounts/names";
 import type { Authorized } from "../../auth/authorize";
@@ -57,7 +57,9 @@ export class Dispatcher {
    * may carry a query string. Only GitHub-shaped JSON is expected back.
    */
   call(scope: RepoScope, method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE", sub: string, body?: unknown): Promise<Answer> {
-    const key = `${scope.rn.full.toLowerCase()} ${method} ${sub} ${body === undefined ? "" : JSON.stringify(body)}`;
+    // Reads are memoized; every write runs (two identical mutations make two changes, as on GitHub).
+    if (method !== "GET") return this.run(scope, method, sub, body);
+    const key = `${scope.rn.full.toLowerCase()} ${sub}`;
     let p = this.memo.get(key);
     if (!p) {
       p = this.run(scope, method, sub, body);

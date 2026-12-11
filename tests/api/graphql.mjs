@@ -19,7 +19,7 @@ export const GRAPHQL_CEILINGS = {
   IssueList: 4,
   IssueByNumber: 5, // + issue 1 + comments 1
   IssueProjectItems: 4,
-  CommentCreate: 5,
+  CommentCreate: 7, // 5; two aliased addComment in one request: 3 + 2 + 2
   IssueClose: 7,
   PullRequestForBranch: 7, // + list 1 + GET repo 3
   PullRequestCreate: 12,
@@ -169,6 +169,9 @@ export async function graphqlChecks(t) {
     const ref = data(await gql(alice, Q.issueRef, { ...V, number: n }), "ref").repository.issue;
     data(await gql(bob, Q.comment, { input: { subjectId: ref.id, body: "via gql" } }), "comment");
     eq((await ok("GET", v3(`/issues/${n}/comments`), { auth: bearer(alice) })).map((c) => [c.user.login, c.body]), [[bob.name, "via gql"]], "REST comment");
+    // Two identical mutations in one request are two changes (writes aren't memoized).
+    data(await gql(bob, `mutation CommentCreate($input:AddCommentInput!){a: addComment(input: $input){commentEdge{node{url}}} b: addComment(input: $input){commentEdge{node{url}}}}`, { input: { subjectId: ref.id, body: "twice" } }), "two comments");
+    eq((await ok("GET", v3(`/issues/${n}/comments`), { auth: bearer(alice) })).filter((c) => c.body === "twice").length, 2, "both comments made");
     data(await gql(alice, Q.close, { input: { issueId: ref.id } }), "close");
     eq((await ok("GET", v3(`/issues/${n}`), { auth: bearer(alice) })).state, "closed", "REST closed");
     // An outsider can't reach it by id, and a reader can't close someone else's issue.
