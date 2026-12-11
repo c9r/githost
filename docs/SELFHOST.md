@@ -61,12 +61,12 @@ pnpm selfhost --host git.example.com --account <account-id>
 What it does, in order. Each step finds what already exists before creating anything:
 
 1. **Builds** the WebAssembly protocol module and the web UI.
-2. **D1 databases, the R2 bucket and its lifecycle rules, and the queues**, all named `githost-*`. The list comes from `apps/gateway/wrangler.production.jsonc`, so whatever a release adds is created the next time you run it.
+2. **D1 databases, the R2 bucket and its lifecycle rules, and the queues**, all named `githost-*`. The list comes from `apps/gateway/wrangler.production.jsonc`, so whatever a release adds is created the next time you run it. It turns on read replication for each D1 database, so reads are served near whoever makes them.
 3. **Container images.** It copies this release's engine and runner images from GitHub's registry into your account's Cloudflare registry, and pins them by digest ([below](#container-images)).
 4. **Configuration.** It writes your instance's wrangler config to `apps/gateway/wrangler.selfhost.jsonc` (gitignored, regenerated every run; don't edit it).
 5. **Secrets.** It generates the ones that don't exist yet: the gateway–engine secret, the key that signs sign-in, the keys that sign CI job tokens, and the one-time first-admin claim. Secrets are written straight to Cloudflare and never stored on your machine.
 6. **Deploys** the gateway Worker, with its Durable Objects and containers, then the web UI Worker.
-7. **Migrates.** It asks the deployed gateway to bring every database's schema up to date before it reports success.
+7. **Migrates.** It asks the deployed gateway to bring every database's schema up to date, and to fill the D1 read copies, and it waits until they're complete before it reports success. Until then, lists and searches could show partial results.
 8. **Prints** your instance's URL and the **first-admin claim link**.
 
 ```

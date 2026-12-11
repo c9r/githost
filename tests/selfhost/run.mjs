@@ -98,6 +98,7 @@ let r2;
 check("D1, prefix, sign-in and acceptance: databases created and rendered, names prefixed, secrets generated", () => {
   r2 = selfhost("acme", acmeArgs);
   assert(r2.created.includes("D1 acme-accounts") && r2.created.includes("D1 acme-index"), `D1 not created: ${r2.created}`);
+  assert(r2.created.includes("D1 acme-accounts read replication") && r2.created.includes("D1 acme-index read replication"), `read replication not turned on: ${r2.created}`);
   assert(!r2.created.some((c) => /githost-/.test(c)), `unprefixed resource: ${r2.created.filter((c) => /githost-/.test(c))}`);
   eqSet(r2.put, ["INTERNAL_SECRET", "AUTH_SECRET", "JOB_TOKEN_KEYS", "SETUP_TOKEN", "ADMIN_CLAIM", "ACCEPTANCE_TOKEN", "AUTH_GITHUB_CLIENT_SECRET", "AUTH_OIDC_CLIENT_SECRET"], "secrets set");
   const gw = generated("apps/gateway/wrangler.selfhost-dry-run.jsonc");
