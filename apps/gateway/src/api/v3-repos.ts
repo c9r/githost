@@ -7,7 +7,7 @@ import { deleteRepo } from "../accounts/create";
 import { ACCEPTANCE_ORG, repoHtmlUrl, validLogin } from "../accounts/names";
 import { rank, type Role } from "../auth/actions";
 import { roleOf, type Subject } from "../auth/can";
-import { accountStub, indexStub } from "../env";
+import { accountStub } from "../env";
 import type { OutEvent } from "../events/index-do";
 import { normalizePattern, validPattern } from "../patterns";
 import type { AccountRef } from "../registry";
@@ -18,6 +18,7 @@ import { iso, repoShape, simpleUser } from "./shapes";
 import { teamId } from "./v3-accounts";
 import { conditional, ghBody, ghFail, ghJson, noContent, pageResponse, paging, type Route, type V3Ctx } from "./v3";
 import { accountsForWrite, lookupAccounts } from "../registry-client";
+import * as IndexReads from "../events/index-reads";
 
 const R = "/repos/:owner/:repo";
 
@@ -301,7 +302,7 @@ async function repoEvents(c: V3Ctx): Promise<Response> {
   if (from >= MAX_EVENTS) return pageResponse(c, p, [], false);
   const n = Math.min(p.page * p.perPage + 1, MAX_EVENTS);
   // The router checked metadata:read on this repository, so its rows are read as an admin.
-  const res = await indexStub(c.env).events({ name: "", admin: true }, { after: 0, limit: n, repo: c.full!.handle, last: n });
+  const res = await IndexReads.events(c.env, { name: "", admin: true }, { after: 0, limit: n, repo: c.full!.handle, last: n });
   // RPC typing turns OutEvent's index signature into never: cast back to the DO's own type.
   const newest = [...((res as unknown as { events: OutEvent[] }).events)].reverse();
   const slice = newest.slice(from, from + p.perPage);

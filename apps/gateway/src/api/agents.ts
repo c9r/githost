@@ -14,13 +14,14 @@ import type { AccountInfo, OwnedAgent } from "../accounts/account";
 import { MAX_AGENTS } from "../accounts/account";
 import { createAccount } from "../accounts/create";
 import { ACCEPTANCE_ORG, invalidLogin, validLogin } from "../accounts/names";
-import { accountStub, type Env, indexStub } from "../env";
+import { accountStub, type Env } from "../env";
 import { actorOf, type EventActor } from "../events/emit";
 import { csrf, HttpError } from "./http";
 import { limitsOf, validCaps } from "../accounts/ratelimit";
 import { fullUser, iso } from "./shapes";
 import { ghFail, ghJson, pageResponse, paging, type Route, type V3Ctx } from "./v3";
 import { registryWrite } from "../registry-client";
+import * as IndexReads from "../events/index-reads";
 
 const MAX_NAME = 255;
 const MAX_BIO = 160;
@@ -120,7 +121,7 @@ async function listAgents(c: V3Ctx): Promise<Response> {
   const page = rows.slice(0, pg.perPage);
   const more = rows.length > pg.perPage;
   // What each can reach and when it last pushed: one Index call for the page.
-  const stats: Record<string, Stats> = page.length ? await indexStub(c.env).agentStats(page.map((a) => ({ login: a.login, id: a.id }))) : {};
+  const stats: Record<string, Stats> = page.length ? await IndexReads.agentStats(c.env, page.map((a) => ({ login: a.login, id: a.id }))) : {};
   const res = pageResponse(c, pg, page.map((a) => agentShape(c.origin, owner, a, stats[a.login] ?? { repos: 0, pushedAt: null })), more);
   // `next` continues after the page's last login, so every page costs one bounded call.
   const link = res.headers.get("link");

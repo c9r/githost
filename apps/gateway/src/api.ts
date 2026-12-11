@@ -8,7 +8,7 @@ import { teamsOf } from "./pulls/owners";
 import { importRoutes } from "./imports";
 // The JSON API for people and agents: docs/API.md.
 import { actorOf } from "./events/emit";
-import { accountStub, type Env, indexStub, json, publicOrigin, repoStub, sha256Hex } from "./env";
+import { accountStub, type Env, json, publicOrigin, repoStub, sha256Hex } from "./env";
 import { matchesAny, normalizePattern, validPattern } from "./patterns";
 import type { Kind, Principal } from "./registry";
 import type { EventQuery, Reader } from "./events/index-do";
@@ -43,6 +43,7 @@ import { pullRoutes } from "./pulls/routes";
 import { permissionsOf } from "./api/permissions";
 import { protectionRoutes } from "./pulls/protection";
 import { accountsForWrite, lookupAccounts, principals, registryWrite } from "./registry-client";
+import * as IndexReads from "./events/index-reads";
 const HEX40 = /^[0-9a-f]{40}$/;
 /** Page cap for name-keyed lists (`/api/repos`, `/api/agents`). */
 const PAGE = 500;
@@ -544,7 +545,7 @@ async function merge(req: Request, c: Ctx, id: number): Promise<Response> {
   return json({ mergedOid: merged, method: method === "up-to-date" ? "fast-forward" : method, review: reviewOut(res.review!) });
 }
 
-/** One Index call, filtered there to what `reader` reads; `wait` long-polls inside the DO. */
+/** One DB_INDEX batch, filtered to what `reader` reads (a fine-grained token's list narrows it); `wait` long-polls by at most 3 such probes (events/index-reads.ts). */
 async function events(env: Env, url: URL, reader: Reader, repo: string | null, agent: string | null): Promise<Response> {
   const q = url.searchParams;
   const after = q.get("after");
@@ -559,7 +560,7 @@ async function events(env: Env, url: URL, reader: Reader, repo: string | null, a
     wait: intParam(q.get("wait"), 0, 30),
     last: q.get("last") ? intParam(q.get("last"), 0, 1000) || null : null,
   };
-  return json(await indexStub(env).events(reader, fq));
+  return json(await IndexReads.events(env, reader, fq));
 }
 
 /** A page of a list keyed by name: `?after=<name>&limit=`, and a `Link: rel="next"` when full. */
@@ -683,7 +684,7 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
   if (parts[0] === "repos" && parts.length === 1) {
     if (m === "GET") {
       const limit = intParam(url.searchParams.get("limit"), PAGE, PAGE) || PAGE;
-      return namePage(url, await indexStub(env).repoPage(reader, url.searchParams.get("after") ?? "", limit), limit);
+      return namePage(url, await IndexReads.repoPage(env, reader, url.searchParams.get("after") ?? "", limit), limit);
     }
     if (m === "POST") {
       const v = await body(req);
@@ -735,7 +736,7 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     const order = q.get("order") ?? "recent";
     if (order !== "recent" && order !== "waiting") fail(400, "order must be recent or waiting");
     return json(
-      await indexStub(env).reviewPage(reader, {
+      await IndexReads.reviewPage(env, reader, {
         kind: q.get("kind"),
         states: st && st !== "all" ? st.split(",") : null,
         repo: q.get("repo"),
