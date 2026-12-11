@@ -115,9 +115,9 @@ async function listAgents(c: V3Ctx): Promise<Response> {
   const after = c.url.searchParams.get("after") ?? "";
   const skip = after ? 0 : (pg.page - 1) * pg.perPage;
   if (skip >= MAX_AGENTS) return pageResponse(c, pg, [], false);
-  const rows = await accountStub(c.env, owner.login).agents(after, skip + pg.perPage + 1);
-  const page = rows.slice(skip, skip + pg.perPage);
-  const more = rows.length > skip + pg.perPage;
+  const rows = await accountStub(c.env, owner.login).agents(after, pg.perPage + 1, skip);
+  const page = rows.slice(0, pg.perPage);
+  const more = rows.length > pg.perPage;
   // What each can reach and when it last pushed: one Index call for the page.
   const stats: Record<string, Stats> = page.length ? await indexStub(c.env).agentStats(page.map((a) => ({ login: a.login, id: a.id }))) : {};
   const res = pageResponse(c, pg, page.map((a) => agentShape(c.origin, owner, a, stats[a.login] ?? { repos: 0, pushedAt: null })), more);
