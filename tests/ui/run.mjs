@@ -3,6 +3,7 @@
 //
 //   node tests/ui/run.mjs --serve             check against tests/ui/baselines (gate.mjs suite "ui")
 //   node tests/ui/run.mjs --serve --update    shoot new baselines (pnpm ui:baselines), then commit them
+//   node tests/ui/run.mjs --dry-run           the plan and its capture count, with no browser, serve or seed
 //   [--only ui,needs-you] [--plant fill-bar|bar-radius|shift] [--base URL --seed FILE] [--keep]
 //
 // 1. Self-test (tests/ui/selftest.mjs): planted state-rule violations and a 1px shift must fail.
@@ -25,8 +26,8 @@ import { fileURLToPath } from "node:url";
 import { startFakeRunner } from "../api/fake-runner.mjs";
 import { seedCi } from "../../scripts/seed-ci.mjs";
 import { servePort } from "../port.mjs";
-import { checkStates, compare, fullShot, normalize, pack } from "./shoot.mjs";
-import { selfTest } from "./selftest.mjs";
+import { SAFE_HEIGHT, captures, checkStates, compare, fullShot, normalize, pack } from "./shoot.mjs";
+import { SELFTEST_CAPTURES, selfTest } from "./selftest.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const BASELINES = join(root, "tests/ui/baselines");
@@ -64,6 +65,32 @@ const PLANTS = {
 };
 if (PLANT && !PLANTS[PLANT]) { console.error(`--plant: one of ${Object.keys(PLANTS).join(", ")}`); process.exit(2); }
 
+// --dry-run: walk the plan (self-test, pages × themes × widths) and count the captures a real run
+// takes, one per page view (fullShot) plus the self-test's, launching nothing.
+if (flag("--dry-run")) {
+  const placeholder = { pulls: new Proxy({}, { get: (_, k) => `<${String(k)}>` }) };
+  const plan = PAGES(placeholder).filter((p) => !ONLY || ONLY.includes(p.id));
+  // Page heights from the committed baselines (their PNG header); a page without one counts as one capture.
+  const heightOf = (name) => {
+    const f = join(BASELINES, `${name}.png`);
+    return existsSync(f) ? readFileSync(f).readUInt32BE(20) : null;
+  };
+  let n = SELFTEST_CAPTURES, old = SELFTEST_CAPTURES, check = 0;
+  console.log(`ui --dry-run: self-test ${SELFTEST_CAPTURES} captures`);
+  for (const p of plan) for (const theme of THEMES) for (const width of WIDTHS) {
+    const vh = width < 600 ? 844 : 900, h = heightOf(`${p.id}.${theme}.${width}`) ?? vh;
+    const strips = Math.ceil(h / vh);
+    const now = h <= vh ? 1 : h > SAFE_HEIGHT ? strips : 1;
+    if (h > vh && h <= SAFE_HEIGHT && !check) check = 1;
+    n += now; old += strips;
+    console.log(`  ${`${p.id}.${theme}.${width}`.padEnd(26)} ${String(h).padStart(5)}px  ${now === 1 ? "1 capture" : `${now} strips (over ${SAFE_HEIGHT}px)`}`);
+  }
+  n += check;
+  console.log(`  once-a-run tall-capture check: ${check} capture`);
+  console.log(`ui: ${n} captures (dry run; strips everywhere, as before this change: ${old})`);
+  process.exit(0);
+}
+
 const t0 = performance.now();
 const say = (s) => console.log(`[ui ${((performance.now() - t0) / 1000).toFixed(0).padStart(4)}s] ${s}`);
 const TOKEN = process.env.ACCEPTANCE_TOKEN || `ui-gate-${process.pid}`;
@@ -74,8 +101,17 @@ const cleanup = () => {
   if (work) rmSync(work, { recursive: true, force: true, maxRetries: 3 });
   work = null;
 };
-process.on("exit", cleanup);
-for (const [sig, code] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]]) process.once(sig, () => process.exit(code));
+// The browser is closed on every exit path: the finally below on success, failure and exceptions;
+// on a signal, here, before exiting (process.exit skips finally), with a 5 s cap so a hung
+// browser can't hold the exit. A connected platform browser also ends when its socket closes.
+// Nothing retries a capture.
+const closeBrowser = () => browser ? Promise.race([browser.close().catch(() => {}), new Promise((r) => setTimeout(r, 5000))]).then(() => { browser = null; }) : Promise.resolve();
+process.on("exit", () => {
+  cleanup();
+  console.log(`ui: ${captures.n} captures`);
+});
+for (const [sig, code] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]])
+  process.once(sig, () => { closeBrowser().finally(() => process.exit(code)); });
 
 let failures = 0;
 try {
@@ -203,7 +239,7 @@ try {
   failures++;
   console.log(`FAIL ${e.stack ?? e.message}`);
 } finally {
-  await browser?.close().catch(() => {});
+  await closeBrowser();
   runner?.close();
   cleanup();
 }
