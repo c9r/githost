@@ -177,6 +177,8 @@ pub fn run(env: &RunEnv, plan: &Plan, job_id: u64, needs: Value, cancel: Arc<Ato
     for v in env.secrets.values() {
         masker.add(v);
     }
+    // The dispatch's token never reaches a job, but if it ever showed in a log line, it's masked.
+    masker.add(env.gw.secret());
     let sink = GwSink { gw: env.gw.clone(), repo: env.repo.clone(), job_id };
     let root = env.cfg.data.join("work").join(format!("{}-{job_id}-{}", sanitize(&env.repo), unique()));
     let mut r = Runner {
@@ -405,6 +407,9 @@ impl Runner<'_> {
         self.line(&format!("Job: {} ({}), runs-on: {} (recorded, not matched)", self.plan.name, self.plan.key, expr::to_string(&job.runs_on).replace("Array", &serde_json::to_string(&job.runs_on).unwrap_or_default())));
         self.line(&format!("Workflow: {} at {}", wf.path, self.env.sha));
         self.line(&format!("Sandbox: {}", self.env.cfg.sandbox.describe()));
+        if matches!(self.env.cfg.sandbox.kind, crate::exec::Kind::None(_)) {
+            self.line("##[warning]This job is not isolated: the runner has no sandbox and was told to run jobs anyway (GITHOST_RUNNER_ALLOW_UNISOLATED=1).");
+        }
         if !job.ignored.is_empty() {
             self.line(&format!("Ignored (not supported by githost): {}", job.ignored.join(", ")));
         }

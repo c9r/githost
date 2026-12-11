@@ -1,6 +1,8 @@
 import { type Env, json, timingSafeEqual } from "./env";
+import { mirrorSync } from "./mirror-sync";
 import { importKey, validImportObject } from "./imports";
 import { ciInternal } from "./ci/internal";
+import { isDispatchToken, verifyDispatchToken } from "./ci/dispatchtoken";
 import { PART, packKey as storedPackKey, sliced, validPackKey } from "./packstore";
 
 /** Search segment keys, after `search/`: `<repo>/<name>.seg`. */
@@ -20,9 +22,18 @@ const validSegmentKey = (key: string) => /^[^/]+\/[A-Za-z0-9-]+\.seg$/.test(key)
  * routes at /internal/search/<repo>/<name>.seg; the R2 key is the path after /internal/.
  */
 export async function internal(req: Request, env: Env, url: URL): Promise<Response> {
-  if (!env.INTERNAL_SECRET || !timingSafeEqual(req.headers.get("x-githost-secret") ?? "", env.INTERNAL_SECRET))
-    return new Response("forbidden\n", { status: 403 });
-  if (url.pathname.startsWith("/internal/ci/")) return ciInternal(req, env, url); // the CI runner's door
+  const cred = req.headers.get("x-githost-secret") ?? "";
+  // The CI runner's door: its dispatch's token, scoped to that dispatch (ci/dispatchtoken.ts).
+  // The runner never holds INTERNAL_SECRET, so nothing a job finds opens the routes below.
+  if (isDispatchToken(cred)) {
+    const scope = url.pathname.startsWith("/internal/ci/") ? await verifyDispatchToken(env, cred) : null;
+    return scope ? ciInternal(req, env, url, scope) : new Response("forbidden\n", { status: 403 });
+  }
+  if (!env.INTERNAL_SECRET || !timingSafeEqual(cred, env.INTERNAL_SECRET)) return new Response("forbidden\n", { status: 403 });
+  if (url.pathname.startsWith("/internal/ci/")) return ciInternal(req, env, url, null);
+  // The D1 read copies' writers, woken after a deploy or upgrade (src/mirror-sync.ts); the same
+  // handler as the site administrator's POST /api/admin/mirror/sync, which production uses.
+  if (url.pathname === "/internal/mirror/sync" && req.method === "POST") return mirrorSync(env);
   const imp = /^\/internal\/imports\/(.+)$/.exec(url.pathname);
   if (imp && req.method === "GET") {
     if (!validImportObject(imp[1])) return new Response("not found\n", { status: 404 });
