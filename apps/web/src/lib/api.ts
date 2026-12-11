@@ -80,6 +80,8 @@ export interface Commit {
   committer: Signature;
   message: string;
   pushedBy: { agent: string; at: number } | null;
+  /** Who pushed it, for whom, and the sessions behind it (docs/API.md "Provenance"), where the API joins it. */
+  provenance?: import("./collab").CommitProvenance;
 }
 export interface DiffFile {
   path: string;
