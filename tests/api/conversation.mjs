@@ -33,6 +33,7 @@ export async function run(t) {
   await ok("PUT", `${V}/collaborators/${out.name}`, { ...as(own), body: { permission: "push" } });
 
   const inbox = (u) => ok("GET", "/api/v3/notifications?all=true", as(u));
+  let pr; // the webhook check's pull, reused below
   const threadOn = (n) => (l) => l.find((x) => x.repository.full_name === `${org}/conv` && x.subject.url?.endsWith(`/${n}`));
 
   await check("conversation: an @org/team mention notifies the team's members (team_mention), not the org or others", async () => {
@@ -94,7 +95,7 @@ export async function run(t) {
       writeFileSync(join(work, "a.txt"), "one\nTWO\n");
       await git(work, "commit", "-qam", "two");
       await git(work, "push", "-q", remote, "HEAD:refs/heads/topic");
-      const pr = await ok("POST", `${V}/pulls`, { ...as(own), body: { title: "Change two", head: "topic", base: "main", body: "please" } });
+      pr = await ok("POST", `${V}/pulls`, { ...as(own), body: { title: "Change two", head: "topic", base: "main", body: "please" } });
       const pc = await ok("POST", `${V}/issues/${pr.number}/comments`, { ...as(tm2), body: { body: "on the pull" } });
       const pi = (await hooks.next((x) => x.event === "issue_comment" && x.payload?.comment?.id === pc.id, "issue_comment on a pull")).payload;
       eq([pi.issue.number, pi.issue.pull_request?.html_url], [pr.number, pr.html_url], "issue.pull_request links the pull");
@@ -106,5 +107,28 @@ export async function run(t) {
     } finally {
       await hooks.close();
     }
+  });
+
+  await check("conversation: a Bot's comments, reviews and review comments name its owner (user.agent_owner); people's don't", async () => {
+    const botLogin = `cv-tm1bot-${R}`;
+    await ok("POST", "/api/v3/user/agents", { ...as(tm1), body: { login: botLogin } });
+    await ok("PUT", `${V}/collaborators/${botLogin}`, { ...as(own), body: { permission: "push" } });
+    const minted = await ok("POST", `/api/v3/users/${botLogin}/tokens`, {
+      ...as(tm1),
+      body: { name: "cv", permissions: { contents: "write", pull_requests: "write", issues: "write", metadata: "read" }, repositories: [`${org}/conv`], expires_at: null },
+    });
+    const bot = { name: botLogin, token: minted.token };
+    const c = await ok("POST", `${V}/issues/${pr.number}/comments`, { ...as(bot), body: { body: "from the bot" } });
+    eq([c.user.login, c.user.type, c.user.agent_owner], [botLogin, "Bot", tm1.name], "comment as posted");
+    const lc = await ok("POST", `${V}/pulls/${pr.number}/comments`, { ...as(bot), body: { body: "a line", path: "a.txt", line: 2, side: "RIGHT", commit_id: pr.head.sha } });
+    eq(lc.user.agent_owner, tm1.name, "review comment as posted");
+    const rv = await ok("POST", `${V}/pulls/${pr.number}/reviews`, { ...as(bot), body: { event: "COMMENT", body: "looked" } });
+    eq(rv.user.agent_owner, tm1.name, "review as posted");
+    // Read back: lists carry it too; a person's comment has no agent_owner.
+    const list = await ok("GET", `${V}/issues/${pr.number}/comments`, as(own));
+    const mine = list.find((x) => x.id === c.id), theirs = list.find((x) => x.user.login === tm2.name);
+    eq([mine.user.agent_owner, "agent_owner" in theirs.user], [tm1.name, false], "issue comments list");
+    eq((await ok("GET", `${V}/pulls/${pr.number}/comments`, as(own))).find((x) => x.id === lc.id).user.agent_owner, tm1.name, "review comments list");
+    eq((await ok("GET", `${V}/pulls/${pr.number}/reviews`, as(own))).find((x) => x.id === rv.id).user.agent_owner, tm1.name, "reviews list");
   });
 }
