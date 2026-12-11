@@ -454,7 +454,9 @@ repository can shorten that with `PUT …/actions/permissions/artifact-and-log-r
 `{"days"}`, which also caps new artifacts' `retention-days`. After that the log answers `410`,
 the job says when it expired (`log.expired_at`), and the check run keeps its conclusion, title
 and summary, with how many annotations it had (docs/RETENTION.md). Rows for expired artifacts and
-evicted caches go 90 days after they ended.
+evicted caches go 90 days after they ended. A check run's `output.text` and a job's `steps` move to
+R2 90 days after it completes. A `GET` of the job or check run still returns them, and lists leave
+them out.
 
 ### Secrets
 

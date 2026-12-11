@@ -286,3 +286,43 @@ describe("CI logs, annotations, artifacts and caches", () => {
     });
   });
 });
+
+describe("check runs past 90 days", () => {
+  it("move output.text and steps to R2, keep title, summary, conclusion and times, and serve them back in one GET", async () => {
+    const { archiveChecks, ARCHIVE_AFTER_MS } = await import("../src/ci/retention");
+    const { checkArchiveKey } = await import("../src/ci/names");
+    const stub = repoStub(env, "ret/ciarchive");
+    const now = Date.now();
+    await runInDurableObject(stub, async (inst: Repo, state) => {
+      await inst.ci("events", { repo: "ret/ciarchive", after: 0, limit: 1 });
+      const sql = state.storage.sql;
+      // An uninitialized test repository's CI storage key is r0 (ci/store.ts storageKeyOf).
+      const k = "r0";
+      const steps = JSON.stringify([{ name: "build", status: "completed", conclusion: "success", number: 1 }]);
+      const output = JSON.stringify({ title: "Build", summary: "ok", text: "long details" });
+      const add = (completed: number, logJob: number | null = null) =>
+        sql
+          .exec<{ id: number }>(
+            "INSERT INTO ci_checks (kind, suite_id, head_sha, name, status, conclusion, steps, output, completed_at, created_at, updated_at, creator, log_job) VALUES ('job', 1, ?, 'build', 'completed', 'success', ?, ?, ?, ?, ?, 'github-actions', ?) RETURNING id",
+            "b".repeat(40), steps, output, completed, completed, completed, logJob,
+          )
+          .one().id;
+      const old = add(now - ARCHIVE_AFTER_MS - DAY);
+      const carried = add(now - ARCHIVE_AFTER_MS - DAY, old);
+      const young = add(now - DAY);
+      expect(await archiveChecks(state.storage, env.PACKS, k, now)).toBe(now - DAY + ARCHIVE_AFTER_MS);
+      expect(await (await env.PACKS.get(checkArchiveKey(k, old)))!.json()).toEqual({ text: "long details", steps: JSON.parse(steps) });
+      expect(await env.PACKS.get(checkArchiveKey(k, carried))).toBeNull(); // reads the job it copies
+      const row = sql.exec<{ steps: string | null; output: string; archived_at: number | null }>("SELECT steps, output, archived_at FROM ci_checks WHERE id = ?", old).one();
+      expect(row).toEqual({ steps: null, output: JSON.stringify({ title: "Build", summary: "ok" }), archived_at: now });
+      expect(sql.exec<{ a: number | null }>("SELECT archived_at AS a FROM ci_checks WHERE id = ?", young).one().a).toBeNull();
+      for (const id of [old, carried]) {
+        const job = (await inst.ci("getJob", { repo: "ret/ciarchive", id })) as { steps: { name: string }[]; archived_at: string | null };
+        expect(job.steps.map((s) => s.name)).toEqual(["build"]);
+        expect(job.archived_at).not.toBeNull();
+      }
+      const run = (await inst.ci("getCheck", { repo: "ret/ciarchive", id: old })) as { conclusion: string; output: { title: string; summary: string; text: string } };
+      expect(run).toMatchObject({ conclusion: "success", output: { title: "Build", summary: "ok", text: "long details" } });
+    });
+  });
+});
