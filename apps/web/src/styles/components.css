@@ -619,6 +619,21 @@ h2 .counter {
   padding: var(--space-3) var(--space-4);
   border-top: 1px solid var(--border-muted);
 }
+/* A two-line row's leading icon (a title, then a meta line) belongs to the title line: the icon and
+   the title share the line's baseline, and the icon drops by half its height less half the cap
+   height, so its middle is the title's cap-height middle (docs/UI.md "Checking your page", boxes).
+   `1cap` reads the icon's own font, which it inherits from the row. One-line rows center instead. */
+.box-row:has(> .octicon:first-child + .box-row-main > .box-row-meta) {
+  align-items: baseline;
+}
+.box-row:has(> .box-row-main > .box-row-meta) > .octicon:first-child {
+  flex-shrink: 0;
+  position: relative;
+  top: calc((16px - 1cap) / 2);
+}
+.box-row:has(> .octicon:first-child + .box-row-main > .box-row-meta) > .box-row-side {
+  align-self: flex-start;
+}
 .box-rows > .box-row:first-child {
   border-top: 0;
 }
