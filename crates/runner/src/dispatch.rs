@@ -43,10 +43,10 @@ pub struct Shared {
     pub cfg: Arc<Config>,
     pub gw: Arc<dyn Gateway>,
     pub slots: Arc<Slots>,
-    /// Cancel flags of runs in progress, by run id.
-    pub runs: Mutex<HashMap<u64, Arc<AtomicBool>>>,
+    /// Cancel flags of runs in progress, by run id (shared by every dispatch's view).
+    pub runs: Arc<Mutex<HashMap<u64, Arc<AtomicBool>>>>,
     /// Runs cancelled before (or while) they registered.
-    pub cancelled: Mutex<HashSet<u64>>,
+    pub cancelled: Arc<Mutex<HashSet<u64>>>,
 }
 
 impl Shared {
@@ -75,6 +75,8 @@ fn oid(s: &str) -> Option<ObjectId> {
 /// Handle one dispatch to completion (blocking). Errors that stop it are logged; runs already
 /// registered get their jobs failed with the reason.
 pub fn handle(sh: &Arc<Shared>, d: Dispatch) {
+    // Everything this dispatch asks of the gateway carries its own token, never another's.
+    let sh = &Arc::new(Shared { cfg: sh.cfg.clone(), gw: sh.gw.scoped(&d.token), slots: sh.slots.clone(), runs: sh.runs.clone(), cancelled: sh.cancelled.clone() });
     if let Err(e) = handle_inner(sh, &d) {
         eprintln!("runner: dispatch {}: {e}", d.dispatch_id);
     }
@@ -101,6 +103,14 @@ fn handle_inner(sh: &Arc<Shared>, d: &Dispatch) -> Res<()> {
     };
     let files: Vec<(String, Vec<u8>)> = files.into_iter().filter(|(p, _)| d.workflow.as_ref().is_none_or(|w| w == p)).collect();
     if files.is_empty() {
+        return Ok(());
+    }
+    // No sandbox, and no operator's GITHOST_RUNNER_ALLOW_UNISOLATED: nothing runs, and each
+    // workflow's run says why (fail closed, visibly). Nothing is fetched.
+    if let Some(why) = sh.cfg.sandbox.refusal() {
+        for (path, _) in &files {
+            failed_run(sh, d, path, path, "No sandbox on this runner", &why);
+        }
         return Ok(());
     }
     let parsed: Vec<(String, Result<Workflow, String>)> = files
@@ -251,6 +261,11 @@ fn inputs(wf: &Workflow, d: &Dispatch) -> Result<Value, String> {
 
 /// A run for a workflow that can't run: one "(workflow)" job, failed with the reason.
 fn invalid_run(sh: &Arc<Shared>, d: &Dispatch, path: &str, name: &str, message: &str) {
+    failed_run(sh, d, path, name, "Invalid workflow file", message)
+}
+
+/// A run of one failed job, `job_name`, whose log is `message`: nothing ran.
+fn failed_run(sh: &Arc<Shared>, d: &Dispatch, path: &str, name: &str, job_name: &str, message: &str) {
     let req = RegisterReq {
         dispatch_id: d.dispatch_id.clone(),
         repo: d.repo.clone(),
@@ -261,7 +276,7 @@ fn invalid_run(sh: &Arc<Shared>, d: &Dispatch, path: &str, name: &str, message: 
         event: d.event.clone(),
         actor: d.actor.clone(),
         run_id: d.rerun.as_ref().map(|r| r.run_id),
-        jobs: vec![JobEntry { key: "(workflow)".into(), name: "Invalid workflow file".into(), needs: vec![], permissions: None }],
+        jobs: vec![JobEntry { key: "(workflow)".into(), name: job_name.into(), needs: vec![], permissions: None }],
         concurrency: None,
         title: None,
     };

@@ -78,7 +78,7 @@ async function serve() {
   const log = createWriteStream(join(tmp, "serve.log"));
   const child = spawn("pnpm", ["acceptance:serve"], {
     cwd: root,
-    env: { ...process.env, PORT: String(PORT), ACCEPTANCE_TOKEN: TOKEN, GITHOST_DEV_CLOCK: "1", RUNNER_URL: runner.url },
+    env: { ...process.env, PORT: String(PORT), ACCEPTANCE_TOKEN: TOKEN, GITHOST_DEV_CLOCK: "1", RUNNER_URL: runner.url, INTERNAL_SECRET: runner.secret },
     stdio: ["ignore", "pipe", "pipe"],
     detached: true,
   });

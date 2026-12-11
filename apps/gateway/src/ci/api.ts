@@ -131,6 +131,14 @@ async function body(c: CiCtx): Promise<Record<string, unknown>> {
 
 const optString = (v: unknown, field: string, max: number): string | null =>
   v === undefined || v === null ? null : typeof v === "string" && v.length <= max ? v : fail(422, `${field} must be a string of at most ${max} characters`);
+/** GitHub's cap on a check run's output.summary and output.text, and its 422 when it's passed. */
+export const MAX_OUTPUT_TEXT = 65_535;
+const outputText = (v: unknown, field: string): string | null => {
+  if (v === undefined || v === null) return null;
+  if (typeof v !== "string") return fail(422, `${field} must be a string`);
+  if (v.length > MAX_OUTPUT_TEXT) fail(422, `Invalid request.\n\nOnly ${MAX_OUTPUT_TEXT} characters are allowed; ${v.length} were supplied.`);
+  return v;
+};
 const optTime = (v: unknown, field: string): number | null => {
   if (v === undefined || v === null) return null;
   const t = typeof v === "string" ? Date.parse(v) : NaN;
@@ -174,7 +182,14 @@ interface LogInfo {
   status: string;
   parts: number;
   stored: boolean;
+  /** Past the repository's log retention (ci/retention.ts): deleted. */
+  expired: boolean;
+  days: number;
 }
+
+/** 410 for a log past its retention: it's gone, and the answer says so (docs/RETENTION.md). */
+const logExpired = (days: number): never =>
+  fail(410, `This job's log has expired: this repository keeps logs ${days} days after a job completes.`);
 
 /** Live parts [from, from + LIVE_PAGE), concatenated; missing parts (a failed put) are skipped. */
 async function liveText(c: CiCtx, info: LogInfo, from: number): Promise<{ text: string; next: number }> {
@@ -189,6 +204,7 @@ async function liveText(c: CiCtx, info: LogInfo, from: number): Promise<{ text: 
 async function jobLogs(c: CiCtx): Promise<Response> {
   const id = idParam(c, "job_id");
   const info = await op<LogInfo>(c, "logInfo", { id });
+  if (info.expired) logExpired(info.days);
   if (info.stored) {
     const obj = await c.env.PACKS.get(logKey(rkey(c), info.job));
     if (obj)
@@ -212,6 +228,7 @@ async function jobLogsLive(c: CiCtx): Promise<Response> {
   const after = a === null ? 0 : Number(a);
   if (!Number.isSafeInteger(after) || after < 0) fail(422, "after must be a part number");
   const info = await op<LogInfo>(c, "logInfo", { id });
+  if (info.expired) logExpired(info.days);
   const { text, next } = await liveText(c, info, after);
   return jsonRes({
     job_id: id,
@@ -264,11 +281,12 @@ async function workflowDispatch(c: CiCtx): Promise<Response> {
  */
 async function runLogs(c: CiCtx): Promise<Response> {
   const id = idParam(c, "run_id");
-  const r = await op<{ run_number: number; attempt: number; jobs: { id: number; name: string; log_job: number; stored: boolean }[] }>(c, "runLogs", {
+  const r = await op<{ run_number: number; attempt: number; jobs: { id: number; name: string; log_job: number; stored: boolean; expired: boolean }[] }>(c, "runLogs", {
     id,
     max: LOG_ZIP_JOBS,
   });
-  const jobs = r.jobs.filter((j) => j.stored);
+  const jobs = r.jobs.filter((j) => j.stored && !j.expired);
+  if (!jobs.length && r.jobs.some((j) => j.expired)) fail(410, "This run's logs have expired (docs/RETENTION.md).");
   if (!jobs.length) fail(404, "no job of this run has a complete log yet; read live logs at actions/jobs/{id}/logs/live");
   const objs = await Promise.all(jobs.map((j) => c.env.PACKS.get(logKey(rkey(c), j.log_job))));
   const entries: ZipEntry[] = [];
@@ -366,8 +384,8 @@ function checkFields(v: Record<string, unknown>, creating: boolean) {
     const o = v.output as Record<string, unknown>;
     if (typeof o !== "object") fail(422, "output must be an object");
     const title = optString(o.title, "output.title", 1024);
-    const summary = optString(o.summary, "output.summary", 65_535);
-    const text = optString(o.text, "output.text", 65_535);
+    const summary = outputText(o.summary, "output.summary");
+    const text = outputText(o.text, "output.text");
     if (title === null || summary === null) fail(422, "output needs a title and a summary");
     out.output = JSON.stringify({ title, summary, text });
     // ≤ 50 per request, appended to those the check run has (ci/annotations.ts).
@@ -547,6 +565,18 @@ const table: Route[] = [
   ...artifactRoutes({ op, idParam, paging, page, jsonRes, fail }, R),
   // Caches (cache.ts)
   ...cacheRoutes({ op, idParam, paging, page, jsonRes, fail }, R),
+  // GitHub's artifact and log retention (ci/retention.ts, docs/RETENTION.md): 1..90 days.
+  { method: "GET", pattern: `${R}/actions/permissions/artifact-and-log-retention`, action: "actions:read", handler: async (c) => jsonRes(await op(c, "logRetention")) },
+  {
+    method: "PUT",
+    pattern: `${R}/actions/permissions/artifact-and-log-retention`,
+    action: "settings:write",
+    handler: async (c) => {
+      const v = await body(c);
+      await op(c, "setLogRetention", { days: v.days });
+      return new Response(null, { status: 204 });
+    },
+  },
   // Ours: CI's events, until platform's outbox carries them to /repos/:o/:r/events and webhooks.
   {
     method: "GET",

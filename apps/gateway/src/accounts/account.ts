@@ -6,6 +6,9 @@ import { type Env, registry } from "../env";
 import { actorOf, emit, ensureEventTables, type EventActor, Outbox, orgIdentity, setOrgIdentity } from "../events/emit";
 import { type Caps, charge, chargeLate, ensureRateTables, limitsOf, type Meter, type RateState, type Resource } from "./ratelimit";
 import { mintToken, SESSION_MS, type TokenKind } from "./tokens";
+import retention0001 from "../../migrations/retention/0001-due.sql";
+import account0002 from "../../migrations/account/0002-tokens-ended.sql";
+import { pruneByTime, retain, retainBy } from "../retention";
 
 export type AccountType = "User" | "Bot" | "Organization";
 
@@ -218,7 +221,21 @@ function accountBaseline(sql: SqlStorage): void {
 }
 
 /** This class's schema migrations, in the order they apply. Append only (docs/UPGRADING.md). */
-export const ACCOUNT_MIGRATIONS: readonly Migration[] = [baseline("account", (s) => accountBaseline(s.sql))];
+export const ACCOUNT_MIGRATIONS: readonly Migration[] = [
+  baseline("account", (s) => accountBaseline(s.sql)),
+  { aspect: "retention", version: 1, name: "due", sql: retention0001 },
+  { aspect: "account", version: 2, name: "tokens-ended", sql: account0002 },
+];
+
+/** How long a revoked or expired personal access token is kept after it ended (docs/RETENTION.md). */
+export const ENDED_TOKEN_KEEP_MS = 90 * 86_400_000;
+/** When a token ended: the earlier of its revocation and its expiry (the tokens_ended index's expression). */
+const ENDED = "min(coalesce(revoked_at, expires_at), coalesce(expires_at, revoked_at))";
+
+/** One page of personal access tokens that ended more than 90 days ago (src/retention.ts). */
+export function pruneEndedTokens(sql: SqlStorage, now: number): number | null {
+  return pruneByTime(sql, { table: "tokens", time: ENDED, where: "kind = 'p'", cutoff: now - ENDED_TOKEN_KEEP_MS, keepMs: ENDED_TOKEN_KEEP_MS, page: 2_000, now });
+}
 
 /**
  * One per account (idFromName(login lowercased)), SQLite: the profile; for people and agents,
@@ -380,6 +397,7 @@ export class Account extends DurableObject<Env> {
     );
     // Sessions are short-lived: drop the expired ones as new ones come.
     if (kind === "s") this.sql.exec("DELETE FROM tokens WHERE kind = 's' AND expires_at < ?", now);
+    else if (o.expiresAt) await retainBy(this.ctx.storage, "tokens", o.expiresAt + ENDED_TOKEN_KEEP_MS);
     return { token, row: this.row(this.sql.exec<Row>("SELECT * FROM tokens WHERE id = ?", id).one()) };
   }
 
@@ -403,8 +421,11 @@ export class Account extends DurableObject<Env> {
     return this.sql.exec<Row>("SELECT * FROM tokens WHERE kind = 'p' ORDER BY created_at, id LIMIT 500").toArray().map((t) => this.row(t));
   }
 
-  revokeToken(id: string): boolean {
-    return this.sql.exec("UPDATE tokens SET revoked_at = ? WHERE id = ? AND kind = 'p' AND revoked_at IS NULL", Date.now(), id).rowsWritten > 0;
+  async revokeToken(id: string): Promise<boolean> {
+    const now = Date.now();
+    const ok = this.sql.exec("UPDATE tokens SET revoked_at = ? WHERE id = ? AND kind = 'p' AND revoked_at IS NULL", now, id).rowsWritten > 0;
+    if (ok) await retainBy(this.ctx.storage, "tokens", now + ENDED_TOKEN_KEEP_MS);
+    return ok;
   }
 
   /**
@@ -424,6 +445,7 @@ export class Account extends DurableObject<Env> {
         this.accountEvent(a, "revoked", by);
       }
     });
+    await retainBy(this.ctx.storage, "tokens", now + ENDED_TOKEN_KEEP_MS);
     await this.outbox.flush();
     return true;
   }
@@ -554,12 +576,16 @@ export class Account extends DurableObject<Env> {
   }
 
   /**
-   * Retries what the outbox couldn't send (it sets the alarm), and fills a Bot's owner id when
+   * Retries what the outbox couldn't send (it sets the alarm), deletes sent events past 7 days
+   * and tokens 90 days after they ended (a page of each, docs/RETENTION.md), and fills a Bot's owner id when
    * it was made before ids were kept: one Registry lookup, once per account, never on a request.
    */
   async alarm(): Promise<void> {
     await this.backfillOwnerId();
     await this.outbox.flush();
+    const now = Date.now();
+    await this.outbox.prune(now);
+    await retain(this.ctx.storage, "tokens", now, (t) => pruneEndedTokens(this.sql, t));
   }
 
   /** A Bot with an owner login and no owner id (made before provenance). */

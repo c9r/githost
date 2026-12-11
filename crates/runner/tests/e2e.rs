@@ -14,7 +14,10 @@ use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+/// What the fake gateway takes: the dispatch's token (the runner holds no credential of its own).
 const SECRET: &str = "test-internal-secret";
+/// The runner's own door (GITHOST_RUNNER_SECRET).
+const RUNNER_SECRET: &str = "test-runner-secret-0123456789abcdef0123456789";
 
 #[derive(Default)]
 struct State {
@@ -395,7 +398,7 @@ fn shared(fake: &Fake, data: &Path) -> Arc<Shared> {
         heartbeat: Duration::from_secs(1),
         concurrency_poll: Duration::from_millis(100),
     });
-    Arc::new(Shared { cfg, gw: Arc::new(Http::new(&fake.url, SECRET)), slots: Slots::new(4), runs: Mutex::default(), cancelled: Mutex::default() })
+    Arc::new(Shared { cfg, gw: Arc::new(Http::new(&fake.url, "")), slots: Slots::new(4), runs: Arc::default(), cancelled: Arc::default() })
 }
 
 fn push(repo: &str, sha: &str, before: Option<&str>) -> Dispatch {
@@ -407,6 +410,8 @@ fn push(repo: &str, sha: &str, before: Option<&str>) -> Dispatch {
         git_ref: "refs/heads/main".into(),
         before: before.map(str::to_string),
         actor: "agent-1".into(),
+        // The fake gateway takes only this; the runner holds no credential of its own.
+        token: SECRET.into(),
         ..Default::default()
     }
 }
@@ -1038,8 +1043,10 @@ fn binary_serves_the_contract() {
         .args(["--listen", "127.0.0.1:0", "--data"])
         .arg(root.join("data"))
         .args(["--gateway", &fake.url])
-        .env("GITHOST_INTERNAL_SECRET", SECRET)
-        .env("GITHOST_RUNNER_SANDBOX", "auto")
+        .env_remove("GITHOST_INTERNAL_SECRET")
+        .env("GITHOST_RUNNER_SECRET", RUNNER_SECRET)
+        // Explicit: where no sandbox works (an agent's session), only this runs the job.
+        .env("GITHOST_RUNNER_ALLOW_UNISOLATED", "1")
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
@@ -1055,10 +1062,13 @@ fn binary_serves_the_contract() {
     assert_eq!(ureq::get(format!("{base}/health")).call().unwrap().status(), 200);
     let forbidden = ureq::post(format!("{base}/dispatch")).send_json(json!({}));
     assert!(matches!(forbidden, Err(ureq::Error::StatusCode(403))));
-    let d = json!({"dispatchId": "bin-1", "repo": "acme/b", "event": "push", "sha": sha, "ref": "refs/heads/main", "actor": "x"});
-    let r = ureq::post(format!("{base}/dispatch")).header("x-githost-secret", SECRET).send_json(&d).unwrap();
+    // The runner's door takes its own secret; the dispatch's token isn't it.
+    let d = json!({"dispatchId": "bin-1", "repo": "acme/b", "event": "push", "sha": sha, "ref": "refs/heads/main", "actor": "x", "token": SECRET});
+    let wrong = ureq::post(format!("{base}/dispatch")).header("x-githost-secret", SECRET).send_json(&d);
+    assert!(matches!(wrong, Err(ureq::Error::StatusCode(403))));
+    let r = ureq::post(format!("{base}/dispatch")).header("x-githost-secret", RUNNER_SECRET).send_json(&d).unwrap();
     assert_eq!(r.status(), 202);
-    let bad = ureq::post(format!("{base}/dispatch")).header("x-githost-secret", SECRET).send_json(json!({"dispatchId": "x"}));
+    let bad = ureq::post(format!("{base}/dispatch")).header("x-githost-secret", RUNNER_SECRET).send_json(json!({"dispatchId": "x"}));
     assert!(matches!(bad, Err(ureq::Error::StatusCode(400))));
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {
@@ -1070,7 +1080,7 @@ fn binary_serves_the_contract() {
     }
     assert_eq!(fake.conclusion("hello"), "success");
     assert!(fake.log("hello").contains("hello from the binary"));
-    let c = ureq::post(format!("{base}/cancel")).header("x-githost-secret", SECRET).send_json(json!({"runId": 99})).unwrap();
+    let c = ureq::post(format!("{base}/cancel")).header("x-githost-secret", RUNNER_SECRET).send_json(json!({"runId": 99})).unwrap();
     assert_eq!(c.status(), 200);
     child.kill().ok();
     child.wait().ok();
@@ -1245,5 +1255,46 @@ fn dispatch_reads_workflows_before_fetching() {
     let run = s.runs.iter().rev().find(|r| r["repo"] == "acme/toobig").expect("no run for the failure");
     assert_eq!(run["workflowPath"], ".github/workflows", "{run}");
     drop(s);
+    std::fs::remove_dir_all(&root).ok();
+}
+
+/// The runner never holds the gateway's secret: with GITHOST_INTERNAL_SECRET set it won't start.
+#[test]
+fn refuses_to_hold_the_gateways_secret() {
+    let out = Command::new(env!("CARGO_BIN_EXE_githost-runner"))
+        .args(["--listen", "127.0.0.1:0", "--data"])
+        .arg(tmp("held").join("data"))
+        .env("GITHOST_INTERNAL_SECRET", "x".repeat(40))
+        .env("GITHOST_RUNNER_SECRET", RUNNER_SECRET)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("must never hold the gateway's secret"));
+}
+
+/// Without a sandbox and without the operator's GITHOST_RUNNER_ALLOW_UNISOLATED, nothing runs:
+/// each workflow's run fails, saying why. (Where a sandbox works, the job runs in it.)
+#[test]
+fn no_sandbox_refuses_jobs_visibly() {
+    let root = tmp("nosandbox");
+    let repos = root.join("repos");
+    let fake = Fake::start(&repos);
+    let sha = commit(&repos, "acme/ns", &[(".github/workflows/n.yml", "on: push\njobs:\n  hello:\n    runs-on: x\n    steps:\n      - run: echo ran-anyway\n")]);
+    let data = root.join("data");
+    let sb = Sandbox::probe(false, &data.join("probe"), vec![data.clone()], vec![], false).unwrap();
+    let refused = sb.refusal().is_some();
+    let base = shared(&fake, &data);
+    let c = &base.cfg;
+    let cfg = Arc::new(Config { data: c.data.clone(), sandbox: sb, limits: c.limits, path: c.path.clone(), name: c.name.clone(), kill_grace: c.kill_grace, heartbeat: c.heartbeat, concurrency_poll: c.concurrency_poll });
+    let sh = Arc::new(Shared { cfg, gw: base.gw.clone(), slots: Slots::new(1), runs: Arc::default(), cancelled: Arc::default() });
+    dispatch::handle(&sh, push("acme/ns", &sha, None));
+    if refused {
+        assert_eq!(fake.conclusion("(workflow)"), "failure");
+        let log = fake.log("(workflow)");
+        assert!(log.contains("runs no jobs") && log.contains("GITHOST_RUNNER_ALLOW_UNISOLATED=1"), "{log}");
+        assert!(!fake.state.lock().unwrap().whole.values().any(|l| String::from_utf8_lossy(l).contains("ran-anyway")));
+    } else {
+        assert_eq!(fake.conclusion("hello"), "success");
+    }
     std::fs::remove_dir_all(&root).ok();
 }

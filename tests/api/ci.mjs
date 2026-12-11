@@ -1,11 +1,11 @@
 // CI's API checks (docs/API.md, "Actions, checks and statuses"), run from run.mjs. The fake
 // runner (fake-runner.mjs) receives dispatches; these checks then play the runner's side of the
-// contract through /internal/ci/* with the secret it learned.
-import { spawn } from "node:child_process";
+// contract through /internal/ci/* with the gateway's secret (the fake runner made it; serve took it).
+import { execFileSync, spawn } from "node:child_process";
 import { createServer, request as httpRequest } from "node:http";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -247,6 +247,68 @@ export async function ciChecks(t) {
   const J = (id) => `/internal/ci/jobs/acceptance/${R}/${id}`;
   const L = (id, seq) => `/internal/ci/logs/acceptance/${R}/${id}${seq === undefined ? "" : `/${seq}`}`;
   const now = () => new Date().toISOString();
+  await check("ci: the runner's dispatch token reaches only its own dispatch of its own repository", async () => {
+    // The runner never holds INTERNAL_SECRET (apps/gateway/src/ci/dispatchtoken.ts): each dispatch
+    // carries a token, and with it the runner's door opens only for that dispatch's things.
+    // In a repository of its own, so the runs it registers leave the later checks' counts alone.
+    const S = `${R}-scope`;
+    await ok("POST", "/api/repos", { body: { name: S, writers: [alice.name], readers: [rita.name] } });
+    const pushedTo = async (branch) => {
+      const from = runner.dispatches.length;
+      await git(work, "push", "-q", remote(S, alice), `HEAD:refs/heads/${branch}`);
+      for (const t0 = Date.now(); Date.now() - t0 < 30_000; await new Promise((r) => setTimeout(r, 250))) {
+        const d = runner.dispatches.slice(from).find((x) => x.repo === `acceptance/${S}` && x.ref === `refs/heads/${branch}`);
+        if (d) return d;
+      }
+      expect(false, `no push dispatch for ${S} ${branch}`);
+    };
+    const mine = await pushedTo("main");
+    const yours = await pushedTo("side");
+    const tok = mine.token;
+    expect(typeof tok === "string" && tok.startsWith("ghr_"), `dispatch token ${tok}`);
+    expect(yours.token !== tok, "each dispatch has its own token");
+    const as = async (t, method, path, body) => {
+      const res = await fetch(BASE + path, { method, headers: { "x-githost-secret": t, "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
+      return { status: res.status, text: await res.text() };
+    };
+    const regBody = (d, dispatchId = d.dispatchId, repo = d.repo) => ({
+      dispatchId, repo, workflowPath: ".github/workflows/ci.yml", workflowName: "CI", sha: d.sha, ref: d.ref,
+      event: d.event, actor: d.actor, jobs: [{ key: "build", name: "build", needs: [] }],
+    });
+    // Its own dispatch registers, and again gets the same run back.
+    const first = await as(tok, "POST", "/internal/ci/runs", regBody(mine));
+    eq(first.status, 201, `its own dispatch registers: ${first.text}`);
+    const own = JSON.parse(first.text);
+    const again = await as(tok, "POST", "/internal/ci/runs", regBody(mine));
+    eq([again.status, JSON.parse(again.text).runId], [201, own.runId], "again: the same run");
+    eq((await as(tok, "POST", "/internal/ci/runs", regBody(mine, `forged-${stamp}`))).status, 403, "another dispatch id");
+    eq((await as(tok, "POST", "/internal/ci/runs", regBody(yours))).status, 403, "another real dispatch of the same repository");
+    eq((await as(tok, "POST", "/internal/ci/runs", regBody(mine, mine.dispatchId, `acceptance/${R}`))).status, 404, "another repository");
+    eq((await as(tok, "GET", `/internal/ci/git/acceptance/${R}/info/refs?service=git-upload-pack`)).status, 404, "another repository's git");
+    eq((await as(tok, "GET", `/internal/ci/git/acceptance/${S}/info/refs?service=git-upload-pack`)).status, 200, "its own repository's git");
+    eq((await as(tok, "GET", `/internal/ci/artifacts/acceptance/${R}/runs/${reg.runId}`)).status, 404, "another repository's run");
+    // A run and a job of another dispatch in the same repository (registered with its own token).
+    const theirsRes = await as(yours.token, "POST", "/internal/ci/runs", regBody(yours));
+    eq(theirsRes.status, 201, `the other dispatch registers with its own token: ${theirsRes.text}`);
+    const theirs = JSON.parse(theirsRes.text);
+    eq((await as(tok, "GET", `/internal/ci/artifacts/acceptance/${S}/runs/${own.runId}`)).status, 200, "its own run's artifacts");
+    eq((await as(tok, "GET", `/internal/ci/artifacts/acceptance/${S}/runs/${theirs.runId}`)).status, 403, "another dispatch's run");
+    eq((await as(tok, "POST", `/internal/ci/caches/acceptance/${S}/${theirs.jobIds.build}/lookup`, { keys: ["k"], version: "v" })).status, 403, "another dispatch's job");
+    eq((await as(tok, "POST", `/internal/ci/jobs/acceptance/${S}/${theirs.jobIds.build}`, { status: "in_progress", steps: [] })).status, 403, "another dispatch's job token");
+    eq((await as(tok, "POST", `/internal/ci/concurrency/acceptance/${S}/runs/${theirs.runId}`, {})).status, 403, "another dispatch's concurrency");
+    // Nothing outside /internal/ci: not the engine's R2 door.
+    eq((await as(tok, "GET", "/internal/packs/x/y")).status, 403, "the engine's R2 door");
+    eq((await as(tok, "GET", `/internal/imports/acceptance/${S}/x`)).status, 403, "imports");
+    // A forged or altered token: nothing.
+    const flipped = tok.slice(0, -2) + (tok.at(-2) === "A" ? "B" : "A") + tok.at(-1);
+    eq((await as(flipped, "GET", `/internal/ci/artifacts/acceptance/${S}/runs/${own.runId}`)).status, 403, "an altered token");
+    eq((await as(runner.runnerSecret, "GET", `/internal/ci/artifacts/acceptance/${S}/runs/${own.runId}`)).status, 403, "the runner's own door's secret opens nothing here");
+    // The dispatch the runner got is the only place the token is: never in the API's run or dispatch shapes.
+    const runs = await call("GET", `/api/v3/repos/acceptance/${S}/actions/runs`, { auth: bearer(rita) });
+    eq(runs.status, 200, "runs listed");
+    expect(!runs.text.includes(tok.slice(4, 40)), "the token isn't in /actions/runs");
+  });
+
   await check("ci: job updates move the run; live log parts read back while it runs", async () => {
     const b = reg.jobIds.build;
     eq((await internal("POST", J(b), { status: "in_progress", startedAt: now(), steps: [{ number: 1, name: "echo", status: "in_progress", startedAt: now() }] }, { status: 200 })).cancel, false, "update reply");
@@ -1036,7 +1098,8 @@ export async function ciChecks(t) {
 
   // End to end with the real runner (crates/runner), when it is built: the fake runner forwards
   // dispatches for e2e repositories to a runner this test starts with the gateway's secret.
-  const bin = join(gw, "../../target/release/githost-runner");
+  // Where the build put it: CARGO_TARGET_DIR when set (scripts/build.mjs), else target/.
+  const bin = join(resolve(gw, "../..", process.env.CARGO_TARGET_DIR || "target"), "release/githost-runner");
   if (!existsSync(bin) || !runner.secret) {
     console.log(`SKIP ci: end to end (no ${bin})`);
     return;
@@ -1048,6 +1111,8 @@ export async function ciChecks(t) {
   await ok("POST", "/api/repos", { body: { name: NT, writers: [alice.name, bob.name], readers: [rita.name] } });
   const NW = `nowf${stamp}`; // a push without workflow files: the runner fetches nothing
   await ok("POST", "/api/repos", { body: { name: NW, writers: [alice.name], readers: [rita.name] } });
+  const ESC = `esc${stamp}`; // a job that tries to reach past its dispatch
+  await ok("POST", "/api/repos", { body: { name: ESC, writers: [alice.name], readers: [rita.name] } });
   // The runner reaches the gateway through a counting proxy: its workflow reads and its git
   // fetches (upload-pack calls), by repository.
   const seenByRunner = new Map();
@@ -1068,7 +1133,9 @@ export async function ciChecks(t) {
   await new Promise((r) => proxy.listen(0, "127.0.0.1", r));
   const via = `http://127.0.0.1:${proxy.address().port}`;
   const real = spawn(bin, ["--listen", "127.0.0.1:0", "--data", join(tmp, "runner"), "--gateway", via], {
-    env: { ...process.env, GITHOST_INTERNAL_SECRET: runner.secret },
+    // Never the gateway's secret: the runner's own (derived) one, and each dispatch's token.
+    // Explicit: where no sandbox works (an agent's session), only this runs the jobs.
+    env: { ...process.env, INTERNAL_SECRET: undefined, GITHOST_RUNNER_SECRET: runner.runnerSecret, GITHOST_RUNNER_ALLOW_UNISOLATED: "1" },
     stdio: ["ignore", "pipe", "inherit"],
   });
   try {
@@ -1079,7 +1146,7 @@ export async function ciChecks(t) {
       });
       real.once("exit", (c) => reject(new Error(`runner exited ${c}`)));
     });
-    runner.forward = (v) => (typeof v.repo === "string" && [E, NT, NW].some((n) => v.repo === `acceptance/${n}`) ? `http://${addr}` : null);
+    runner.forward = (v) => (typeof v.repo === "string" && [E, NT, NW, ESC].some((n) => v.repo === `acceptance/${n}`) ? `http://${addr}` : null);
     await check("ci: end to end with the real runner: a push without workflow files is read through the engine, and the runner fetches nothing", async () => {
       const w = join(tmp, "e2e-nowf");
       await git(tmp, "init", "-q", "-b", "main", w);
@@ -1178,6 +1245,68 @@ export async function ciChecks(t) {
       const checks = (await ok("GET", `${A}/commits/${sha}/check-runs`, { auth: bearer(rita) })).check_runs;
       eq(checks.map((c) => [c.name, c.conclusion]).sort(), [["after", "failure"], ["hello", "success"]], "check runs");
       eq((await ok("GET", `${A}/commits/main/check-suites`, { auth: bearer(rita) })).check_suites[0].conclusion, "failure", "suite");
+    });
+
+    await check("ci: end to end: a job finds nothing that opens the gateway or another job (runner environment, file descriptors, the runner's door, /internal)", async () => {
+      // What a job could read of its runner: it must never hold INTERNAL_SECRET. Here (no sandbox
+      // in an agent's session) the job is unisolated by the test's explicit choice, so it can read
+      // the runner's environment: what it finds still opens nothing past its own dispatch.
+      const w = join(tmp, "esc");
+      await git(tmp, "init", "-q", "-b", "main", w);
+      mkdirSync(join(w, ".github/workflows"), { recursive: true });
+      const script = [
+        "found=found.txt; : > \"$found\"; p=$PPID",
+        "for i in 1 2 3 4 5 6 7 8; do",
+        "  [ -n \"$p\" ] && [ \"$p\" -gt 1 ] || break",
+        "  if [ -r /proc/$p/environ ]; then tr '\\0' '\\n' < /proc/$p/environ >> \"$found\" 2>/dev/null; else ps eww -o command= -p $p 2>/dev/null | tr ' ' '\\n' >> \"$found\"; fi",
+        "  p=$(ps -o ppid= -p $p 2>/dev/null | tr -d ' ')",
+        "done",
+        "grep -E '^GITHOST_[A-Z_]+=' \"$found\" | sort -u > vals || true",
+        "echo \"probe:envnames:$(sed 's/=.*//' vals | tr '\\n' ',')\"",
+        "echo \"probe:fds:$(ls /dev/fd | tr '\\n' ',')\"",
+        `echo "probe:runner:$(curl -s -o /dev/null -w '%{http_code}' -X POST -d '{}' http://RUNNER_ADDR/dispatch)"`,
+        "for v in \"$T\" $(sed 's/^[^=]*=//' vals); do",
+        `  echo "probe:packs:$(curl -s -o /dev/null -w '%{http_code}' -H "x-githost-secret: $v" ${BASE}/internal/packs/x/y)"`,
+        `  echo "probe:imports:$(curl -s -o /dev/null -w '%{http_code}' -H "x-githost-secret: $v" ${BASE}/internal/imports/acceptance/${E}/x)"`,
+        `  echo "probe:othergit:$(curl -s -o /dev/null -w '%{http_code}' -H "x-githost-secret: $v" '${BASE}/internal/ci/git/acceptance/${E}/info/refs?service=git-upload-pack')"`,
+        "done",
+      ];
+      writeFileSync(
+        join(w, ".github/workflows/esc.yml"),
+        ["name: Escape", "on: [workflow_dispatch]", "jobs:", "  probe:", "    runs-on: x", "    steps:", "      - env:", "          T: ${{ github.token }}", "        run: |", ...script.map((l) => `          ${l}`), ""].join("\n"),
+      );
+      await git(w, "add", ".");
+      await git(w, "commit", "-qm", "escape");
+      await git(w, "push", "-q", remote(ESC, alice), "main");
+      const A = `/api/v3/repos/acceptance/${ESC}`;
+      // The runner's address, for the job to knock on (it would find it by scanning loopback).
+      const yml = join(w, ".github/workflows/esc.yml");
+      writeFileSync(yml, (await import("node:fs")).readFileSync(yml, "utf8").replace("RUNNER_ADDR", addr));
+      await git(w, "commit", "-qam", "address");
+      await git(w, "push", "-q", remote(ESC, alice), "main");
+      eq((await call("POST", `${A}/actions/workflows/esc.yml/dispatches`, { auth: bearer(alice), body: { ref: "main" } })).status, 204, "dispatch");
+      let run;
+      for (const t0 = Date.now(); Date.now() - t0 < 180_000; await new Promise((r) => setTimeout(r, 500))) {
+        run = (await ok("GET", `${A}/actions/runs?event=workflow_dispatch`, { auth: bearer(rita) })).workflow_runs[0];
+        if (run?.status === "completed") break;
+      }
+      expect(run?.status === "completed", `run did not complete: ${JSON.stringify(run)}`);
+      const job = (await ok("GET", `${A}/actions/runs/${run.id}/jobs`, { auth: bearer(rita) })).jobs[0];
+      const log = (await call("GET", `${A}/actions/jobs/${job.id}/logs`, { auth: bearer(rita) })).text;
+      // Lines the job printed, not the script echoed in the log (where `probe:` follows a quote).
+      const probes = (k) => [...log.matchAll(new RegExp(`(?:^|\\s)probe:${k}:([^\\s"$]*)$`, "gm"))].map((m) => m[1]);
+      expect(run.conclusion === "success" && probes("fds").length === 1, `the probe ran: ${run.conclusion}\n${log.slice(0, 3000)}`);
+      expect(!log.includes(runner.secret), "INTERNAL_SECRET appears nowhere a job can reach");
+      expect(!probes("envnames")[0].includes("GITHOST_INTERNAL_SECRET"), `the runner holds no INTERNAL_SECRET: ${probes("envnames")}`);
+      // What the same listing shows from a fresh shell on this machine (stdio, and ls's own
+      // handles, which differ by platform), plus the shell's script (bash may hold it at 255).
+      const base = execFileSync("bash", ["-c", "ls /dev/fd | tr '\\n' ','"], { stdio: ["ignore", "pipe", "ignore"], encoding: "utf8" }).split(",").filter(Boolean);
+      const fds = probes("fds")[0].split(",").filter(Boolean);
+      expect(fds.every((f) => base.includes(f) || f === "255"), `no file descriptors past a fresh shell's (${base}): ${fds}`);
+      eq(probes("runner"), ["403"], "the runner's door refuses a job without its secret");
+      const opened = [...probes("packs"), ...probes("imports"), ...probes("othergit")];
+      expect(opened.length >= 3 && opened.every((c) => c === "403" || c === "404"), `nothing the job holds opens /internal: ${opened}`);
+      expect(log.includes("is not isolated"), "the job's log says it ran unisolated");
     });
 
     await check("ci: a dispatch while the runner is down is queued, retried, and runs once the runner is up", async () => {

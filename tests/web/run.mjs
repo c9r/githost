@@ -111,7 +111,7 @@ async function audit(path, html) {
 async function serve() {
   const log = createWriteStream(join(tmp, "serve.log"));
   // CI's runner is played by the tests (the Actions pages) through a stand-in at RUNNER_URL.
-  const child = spawn("pnpm", ["acceptance:serve"], { cwd: root, env: { ...process.env, PORT: String(PORT), ACCEPTANCE_TOKEN: TOKEN, RUNNER_URL: runner.url }, stdio: ["ignore", "pipe", "pipe"], detached: true });
+  const child = spawn("pnpm", ["acceptance:serve"], { cwd: root, env: { ...process.env, PORT: String(PORT), ACCEPTANCE_TOKEN: TOKEN, RUNNER_URL: runner.url, INTERNAL_SECRET: runner.secret }, stdio: ["ignore", "pipe", "pipe"], detached: true });
   child.stderr.pipe(log);
   await new Promise((resolve, reject) => {
     const t = setTimeout(() => reject(new Error("no ready line")), 600_000);
@@ -471,11 +471,18 @@ try {
       if ((await api("GET", "/api/v3/search/index/atlas")).indexed === head) break;
       expect(Date.now() - t < 60_000, "atlas never indexed");
     }
+    // The fork (an earlier check) holds the same README.md: wait for its index too, so the page
+    // always has two results with one path (each labelled by its repository; landmark-unique).
+    for (let t = Date.now(); ; await new Promise((r) => setTimeout(r, 250))) {
+      if ((await api("GET", "/api/v3/search/index/critic/atlas-fork")).indexed) break;
+      expect(Date.now() - t < 60_000, "critic/atlas-fork never indexed");
+    }
     for (const path of ["/search", "/search?q=toolkit&type=code", "/search?q=%2F%5B%2F&type=code"]) {
       const r = await b.get(path);
       expect(r.status === 200, `${path}: status ${r.status}`);
       expect(r.html.includes("Search"), `${path}: heading`);
       if (path.includes("toolkit")) expect(r.html.includes("README.md") && /<mark[^>]*>toolkit<\/mark>/i.test(r.html), `${path}: result with highlight`);
+      if (path.includes("toolkit")) expect(r.html.includes('aria-label="Matches in acceptance/atlas/README.md"') && r.html.includes('aria-label="Matches in critic/atlas-fork/README.md"'), `${path}: both README.md results, labelled by repository`);
       // The regex parser's message keeps its lines, so its caret points at the query.
       if (path.includes("%5B")) expect(/<pre class="query-error[^>]*>[^<]*\n[^<]*\^/.test(r.html), `${path}: query error in a <pre>`);
       const v = await audit(path, r.html);
