@@ -51,6 +51,8 @@ const ROW_TARGETS = [
   { id: "counts", title: "Overview, section headings with a count", shot: "needs-you", rows: "h2:has(.count)" },
   { id: "counters", title: "Counters (/-/ui)", shot: "ui", rows: "#counters .row" },
   { id: "labels", title: "Labels in a timeline", shot: "pull-branch", rows: "li.ev:has(.label)" },
+  { id: "pull-rows", title: "Pull request list rows", shot: "pulls", rows: "li.pull-row" },
+  { id: "files", title: "A commit's changed files", shot: "commit", rows: "ul.filelist" },
 ];
 const ROWS_PER_TARGET = 6;
 const THEMES = ["light", "dark"];
