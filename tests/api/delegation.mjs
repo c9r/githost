@@ -270,6 +270,10 @@ export async function run(t) {
     const pr2 = await branch(anaAuth, "main");
     eq((await call("POST", `${V}/pulls/${pr2}/reviews`, { auth: bearer(anaBot), body: { event: "APPROVE" } })).status, 422, "the human author's agent");
     eq((await call("POST", `${V}/pulls/${pr2}/reviews`, { auth: bearer(anaBot), body: { event: "REQUEST_CHANGES", body: "x" } })).status, 422, "nor requests changes");
+    // And through /decisions: the human author's own agent, handed ana's merge decision.
+    const dm = (await ask(anaAuth, { kind: "merge", subject: pr2, asked_of: lee.name })).json;
+    await act(lee, dm.id, { action: "delegate", to: anaBot.name });
+    eq((await act(anaBot, dm.id, { action: "approve" })).status, 403, "the author's Bot via /decisions");
   });
 
   await check("delegation: a self-approval under delegation counts only while the base matches allow_delegated_self_approval: retargeting to main needs a review again", async () => {
