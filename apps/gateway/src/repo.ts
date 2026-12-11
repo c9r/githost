@@ -807,6 +807,59 @@ export class Repo extends DurableObject<Env> {
   }
 
   /**
+   * `state()` narrowed to what resolving `names` needs (code/engine.ts `resolveRef`): HEAD, the
+   * packs and key, and only the ref rows a name can resolve to: the name itself, refs/heads/ and
+   * refs/tags/ under it, HEAD's target (for null), and for an abbreviated id one row per distinct
+   * commit it prefixes (two at most: enough to tell unique from ambiguous). Indexed reads, so a
+   * read costs the same at 100,000 refs as at 10. Pull heads (refs/pull/<n>/head) resolve too.
+   */
+  stateFor(names: (string | null)[]): { refs: RefRow[]; head: string | null; packs: string[]; key: string | null } {
+    const head = this.headRef();
+    const rows = new Map<string, RefRow>();
+    const add = (r: RefRow | null | undefined) => {
+      if (r) rows.set(r.name, r);
+    };
+    const named = (n: string): RefRow | null => {
+      const pull = /^refs\/pull\/(\d+)\/head$/.exec(n);
+      if (pull) {
+        const h = this.sql.exec<{ head: string }>("SELECT head FROM reviews WHERE id = ?", Number(pull[1])).toArray()[0];
+        return h ? { name: n, oid: h.head, peeled: null } : null;
+      }
+      return this.sql.exec<RefRow>("SELECT name, oid, peeled FROM refs WHERE name = ?", n).toArray()[0] ?? null;
+    };
+    for (const name of names.slice(0, 8)) {
+      const ref = name ?? head;
+      if (!ref) continue;
+      for (const n of [ref, `refs/heads/${ref}`, `refs/tags/${ref}`]) add(named(n));
+      if (/^[0-9a-f]{7,39}$/.test(ref)) {
+        const hit = `substr(coalesce(peeled, oid), 1, ${ref.length}) = ?`;
+        for (const r of this.sql
+          .exec<RefRow>(
+            `SELECT name, oid, peeled FROM (
+               SELECT name, oid, peeled FROM refs WHERE ${hit}
+               UNION ALL SELECT 'refs/pull/' || id || '/head', head, NULL FROM reviews WHERE substr(head, 1, ${ref.length}) = ?
+             ) GROUP BY coalesce(peeled, oid) LIMIT 2`,
+            ref,
+            ref,
+          )
+          .toArray())
+          add(r);
+      }
+    }
+    if (head) add(named(head));
+    const packs = this.sql.exec<{ key: string }>("SELECT key FROM packs ORDER BY seq").toArray().map((p) => p.key);
+    return { refs: [...rows.values()].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)), head, packs, key: this.meta("key") };
+  }
+
+  /** What an engine fetch needs: the live packs and the annotated tags (oid, peeled), not every branch. */
+  fetchState(): { packs: string[]; tags: { oid: string; peeled: string }[] } {
+    return {
+      packs: this.sql.exec<{ key: string }>("SELECT key FROM packs ORDER BY seq").toArray().map((p) => p.key),
+      tags: this.sql.exec<{ oid: string; peeled: string }>("SELECT oid, peeled FROM refs WHERE peeled IS NOT NULL ORDER BY name").toArray(),
+    };
+  }
+
+  /**
    * HEAD's target: the default branch set by PATCH /repos/:o/:r while it exists; otherwise main,
    * master, the first branch by name. A few indexed lookups, whatever the number of refs.
    */
@@ -1061,7 +1114,7 @@ export class Repo extends DurableObject<Env> {
       .toArray()[0];
     const refs = this.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM refs WHERE name NOT LIKE 'refs/reviews/%'").one().n;
     const openReviews = this.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM reviews WHERE state IN ('open', 'approved')").one().n;
-    return { head: this.state().head, refs, updatedAt: r?.at ?? null, lastPush: r ?? null, openReviews, description: this.meta("description") };
+    return { head: this.headRef(), refs, updatedAt: r?.at ?? null, lastPush: r ?? null, openReviews, description: this.meta("description") };
   }
 
   /**
@@ -1086,7 +1139,7 @@ export class Repo extends DurableObject<Env> {
           }
         }
         if (ref) {
-          const from = this.state().head;
+          const from = this.headRef();
           if (from !== ref) {
             changes.default_branch = { from: from?.replace(/^refs\/heads\//, "") ?? null };
             this.setMeta("default_branch", ref);
@@ -1164,13 +1217,14 @@ export class Repo extends DurableObject<Env> {
       .map((r) => pulls.parseRow<ReviewRow>(r));
   }
 
-  /** A review with its history; `withState`: the repository's state too, so GET reviews/{n} needs no second call. */
+  /** A review with its history; `withState`: the repository's state for its target too, so GET reviews/{n} needs no second call. */
   getReview(id: number, withState = false) {
     const review = this.review(id);
     if (!review) return null;
     return {
       review,
-      ...(withState ? { state: this.state() } : {}),
+      // Narrowed to the target (all GET reviews/{n} reads): not every ref.
+      ...(withState ? { state: this.stateFor([review.target]) } : {}),
       revisions: this.sql
         .exec("SELECT revision, head, base, by, at FROM revisions WHERE review = ? ORDER BY revision", id)
         .toArray(),
@@ -1269,7 +1323,7 @@ export class Repo extends DurableObject<Env> {
     id: number,
     m: { head: string; old: string; merged: string; method: pulls.MergeMethod; requireApproval?: boolean; who?: Who; methods?: Methods | null },
   ): Promise<{ error: "stale" | "not approved" | "changed" | "blocked" | null; review: ReviewRow | null; blockers?: Blocker[] }> {
-    const intoDefault = pulls.review(this.sql, id)?.target === this.state().head;
+    const intoDefault = pulls.review(this.sql, id)?.target === this.headRef();
     const out = await this.tx((db, now) => pulls.mergePull(db, a, id, { ...m, requireApproval: m.requireApproval ?? true, intoDefault }, now));
     if ("error" in out) return { error: "not approved", review: this.review(id) };
     // Blocked at the last look: an auto-merge waits for the next change to queue it again.
@@ -1380,7 +1434,7 @@ export class Repo extends DurableObject<Env> {
   ) {
     const d = pulls.getPull(this.sql, n);
     if (!d) return null;
-    const s = this.state();
+    const s = this.stateFor([d.pull.target]);
     const ci = include.checks ? new CiStore(this.ctx.storage, this.env, include.checks.repo) : null;
     return {
       version: this.version(),
@@ -1438,7 +1492,7 @@ export class Repo extends DurableObject<Env> {
   autoMergeJob(n: number): { pull: { id: number; head: string; target: string; author: string; title: string }; auto: automerge.AutoMerge; key: string } | null {
     const am = automerge.autoMergeOf(this.sql, n);
     const p = pulls.pullRow(this.sql, n);
-    const key = this.state().key;
+    const key = this.meta("key");
     if (!am || !p || !key || p.state === "merged" || p.state === "closed") return null;
     return { pull: { id: p.id, head: p.head, target: p.target, author: p.author, title: p.title }, auto: am, key };
   }
@@ -1764,7 +1818,7 @@ export class Repo extends DurableObject<Env> {
    * requests), and, when commit ids need resolving, the packs the engine reads.
    */
   linkFacts(numbers: number[], withPacks: boolean): { issues: { number: number; pull: boolean }[]; packs: string[] } {
-    return { issues: this.issueKinds(numbers), packs: withPacks ? this.state().packs : [] };
+    return { issues: this.issueKinds(numbers), packs: withPacks ? this.packList().map((p) => p.key) : [] };
   }
 
   /** Which of these issue numbers exist here, and whether each is a pull request (autolinks). */

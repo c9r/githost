@@ -93,8 +93,9 @@ export async function uploadPack(env: Env, repo: RepoRef, req: Request): Promise
       return result(streamPacks(env, packs, objects, max, v2 ? "packfile\n" : "NAK\n"), "stream");
     }
   }
-  const state = await stub.state();
-  const tags = state.refs.filter((r) => r.peeled).map((r) => `${r.oid}:${r.peeled}`);
+  // Packs and annotated tags (include-tag) only: not every branch through state().
+  const state = await stub.fetchState();
+  const tags = state.tags.map((r) => `${r.oid}:${r.peeled}`);
   const res = await engineFetch(env, `${env.ENGINE_URL}/repos/${repo.key}/upload-pack`, {
     method: "POST",
     headers: {

@@ -15,7 +15,11 @@ export interface CodeCtx {
   /** Storage key for the engine and R2 (`r<id>`). */
   key: string;
   stub: ReturnType<typeof repoStub>;
-  state(): Promise<RepoState>;
+  /**
+   * The Repo state. With `names`, narrowed to what resolving them needs (Repo.stateFor: HEAD,
+   * packs, the matching refs; indexed, flat in the number of refs); without, every ref (listings).
+   */
+  state(names?: (string | null)[]): Promise<RepoState>;
   /** Whether branch protection covers a ref (the caller's policy). */
   isProtected?(ref: string): boolean;
 }
@@ -62,8 +66,7 @@ export async function withPushedBy(c: { stub: CodeCtx["stub"] }, commits: Commit
   return commits.map(({ tree: _tree, ...x }) => ({ ...x, pushedBy: by[x.oid] ?? null }));
 }
 
-async function resolve(c: CodeCtx, ref: string | null) {
-  const s = await c.state();
+function resolve(s: RepoState, ref: string | null) {
   if (!ref && !s.head) fail(404, "repository is empty");
   return resolveRef(s, ref) ?? fail(404, `unknown ref ${ref}`);
 }
@@ -156,14 +159,14 @@ async function route(req: Request, c: CodeCtx, url: URL, a: string, b: string | 
   const q = url.searchParams;
 
   if (a === "commits") {
-    const s = await c.state();
+    const s = await c.state(b ? [] : [q.get("ref")]);
     if (b) {
       if (!HEX40.test(b) || more.length) fail(404, "unknown commit");
       const commit = await codeJson<Commit & { files: unknown[] }>(env, key, "commit", s.packs, { oid: b });
       return json((await withPushedBy(c, [commit]))[0]);
     }
     if (!s.head && !q.get("ref")) return json([]);
-    const { oid } = await resolve(c, q.get("ref"));
+    const { oid } = resolve(s, q.get("ref"));
     const limit = intParam(q.get("limit"), 50, 500) || 50;
     const path = q.get("path");
     if (path !== null || q.get("cursor") !== null) {
@@ -187,9 +190,9 @@ async function route(req: Request, c: CodeCtx, url: URL, a: string, b: string | 
   }
 
   if (a === "compare" && !b) {
-    const s = await c.state();
-    const base = await resolve(c, q.get("base"));
-    const head = await resolve(c, q.get("head") ?? fail(400, "head is required"));
+    const s = await c.state([q.get("base"), q.get("head")]);
+    const base = resolve(s, q.get("base"));
+    const head = resolve(s, q.get("head") ?? fail(400, "head is required"));
     const cmp = await codeJson<{ commits: Commit[] } & Record<string, unknown>>(env, key, "compare", s.packs, {
       base: base.oid,
       head: head.oid,
@@ -202,8 +205,8 @@ async function route(req: Request, c: CodeCtx, url: URL, a: string, b: string | 
   }
 
   if ((a === "tree" || a === "blob" || a === "raw") && !b) {
-    const s = await c.state();
-    const { ref, oid } = await resolve(c, q.get("ref"));
+    const s = await c.state([q.get("ref")]);
+    const { ref, oid } = resolve(s, q.get("ref"));
     const path = q.get("path") ?? "";
     if (a === "tree") {
       // At most `limit` entries (default and most TREE_MAX); past it `truncated` (#103).
@@ -225,22 +228,22 @@ async function route(req: Request, c: CodeCtx, url: URL, a: string, b: string | 
   // code-lead's syntax highlighting: `{ref, path, oid, language, lines}` (lines null when the
   // file isn't highlighted; docs/API.md).
   if (a === "highlight" && !b) {
-    const s = await c.state();
-    const { ref, oid } = await resolve(c, q.get("ref"));
+    const s = await c.state([q.get("ref")]);
+    const { ref, oid } = resolve(s, q.get("ref"));
     const path = q.get("path") ?? "";
     const h = await codeJson<Record<string, unknown>>(env, key, "highlight", s.packs, { commit: oid, path });
     return json({ ref, path, ...h });
   }
 
   if (a === "readme" && !b) {
-    const s = await c.state();
-    const { ref, oid } = await resolve(c, q.get("ref"));
+    const s = await c.state([q.get("ref")]);
+    const { ref, oid } = resolve(s, q.get("ref"));
     const out = await codeJson<Record<string, unknown>>(env, key, "readme", s.packs, { commit: oid, path: q.get("path") ?? "", links: readmeLinks(repo, ref) });
     return json({ ref, commit: oid, ...out });
   }
   if (a === "blame" && !b) {
-    const s = await c.state();
-    const { ref, oid } = await resolve(c, q.get("ref"));
+    const s = await c.state([q.get("ref")]);
+    const { ref, oid } = resolve(s, q.get("ref"));
     const path = q.get("path") || fail(400, "path is required");
     const out = await codeJson<{ commits: Record<string, { author: { email: string } }> } & Record<string, unknown>>(env, key, "blame", s.packs, {
       commit: oid,
@@ -326,8 +329,8 @@ async function route(req: Request, c: CodeCtx, url: URL, a: string, b: string | 
   if (a === "archive" && b && !more.length) {
     // /archive/<ref>.tar.gz | /archive/<ref>.zip (a ref with slashes: encode them as %2F)
     const m = /^(.+)\.(tar\.gz|zip)$/.exec(b) ?? fail(404, "use archive/<ref>.tar.gz or archive/<ref>.zip");
-    const s = await c.state();
-    const r = await resolve(c, m![1]);
+    const s = await c.state([m![1]]);
+    const r = resolve(s, m![1]);
     return archiveResponse(env, key, s.packs, r.oid, m![2] as ArchiveFormat, `${repo.replace("/", "-")}-${shortRef(r.ref, r.oid)}`, req.method);
   }
   return null;

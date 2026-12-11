@@ -166,7 +166,7 @@ function paging(url: URL) {
 }
 
 async function contents(c: V3Ctx): Promise<Response> {
-  const s = await c.stub.state();
+  const s = await c.stub.stateFor([c.url.searchParams.get("ref")]);
   const r = resolve(s, c.url.searchParams.get("ref"));
   const path = c.params.path.replace(/^\/+|\/+$/g, "");
   return cached(c, `contents ${r.oid} ${path}`, () => contentsAt(c, s, r, path));
@@ -221,7 +221,7 @@ async function contentsAt(c: V3Ctx, s: RepoState, r: { ref: string; oid: string 
  * at this host's pages), or raw with `application/vnd.github.raw`.
  */
 async function readme(c: V3Ctx): Promise<Response> {
-  const s = await c.stub.state();
+  const s = await c.stub.stateFor([c.url.searchParams.get("ref")]);
   const r = resolve(s, c.url.searchParams.get("ref"));
   const dir = (c.params.dir ?? "").replace(/^\/+|\/+$/g, "");
   return cached(c, `readme ${r.oid} ${dir}`, () => readmeAt(c, s, r, dir));
@@ -246,13 +246,13 @@ async function gitTree(c: V3Ctx): Promise<Response> {
   const rec = c.url.searchParams.get("recursive");
   // A tree named by its sha is the same tree forever: answer 304 before even reading state.
   if (HEX40.test(sha)) return cached(c, `tree ${sha} ${rec}`, () => treeAt(c, sha, rec));
-  const s = await c.stub.state();
+  const s = await c.stub.stateFor([sha]);
   const oid = resolve(s, sha).oid;
   return cached(c, `tree ${oid} ${rec}`, () => treeAt(c, oid, rec, s));
 }
 
 async function treeAt(c: V3Ctx, oid: string, rec: string | null, state?: RepoState): Promise<Response> {
-  const s = state ?? (await c.stub.state());
+  const s = state ?? (await c.stub.stateFor([]));
   const t = await engineCall<{ sha: string; truncated: boolean; tree: { path: string; mode: string; type: string; oid: string; size: number | null }[] }>(
     c,
     s,
@@ -288,7 +288,7 @@ async function gitBlob(c: V3Ctx): Promise<Response> {
  * client gets a 200 with truncated JSON (or raw bytes) and a broken connection, not an error.
  */
 async function blobAt(c: V3Ctx, sha: string): Promise<Response> {
-  const s = await c.stub.state();
+  const s = await c.stub.stateFor([]);
   const raw = wantsRaw(c.req);
   const res = await codeEngine(c.env, c.repo.key, "object", s.packs, { oid: sha, kind: "blob", ...(raw ? {} : { encoding: "base64" }) });
   if (!res.ok || !res.body) {
@@ -327,8 +327,8 @@ function around(head: string, body: ReadableStream<Uint8Array>, tail: string): R
 }
 
 async function listCommits(c: V3Ctx): Promise<Response> {
-  const s = await c.stub.state();
   const q = c.url.searchParams;
+  const s = await c.stub.stateFor([q.get("sha")]);
   if (!s.head && !q.get("sha")) return v3json([]);
   const r = resolve(s, q.get("sha"));
   const { perPage, page } = paging(c.url);
@@ -358,7 +358,7 @@ async function listCommits(c: V3Ctx): Promise<Response> {
 }
 
 async function oneCommit(c: V3Ctx): Promise<Response> {
-  const s = await c.stub.state();
+  const s = await c.stub.stateFor([c.params.ref]);
   const r = resolve(s, c.params.ref);
   return cached(c, `commit ${r.oid}`, async () => {
     const x = await engineCall<EngineCommit & { files: EngineFile[]; stats: unknown }>(c, s, "commit", { oid: r.oid });
@@ -371,7 +371,7 @@ async function compare(c: V3Ctx): Promise<Response> {
   const m = /^(.+?)(\.\.\.?)(.+)$/.exec(c.params.basehead) ?? v3fail(404, "Not Found");
   // `owner:branch` names the branch in a fork on GitHub; repositories are flat here.
   const strip = (x: string) => x.replace(/^[^:]+:/, "");
-  const s = await c.stub.state();
+  const s = await c.stub.stateFor([strip(m![1]), strip(m![3])]);
   const base = resolve(s, strip(m![1]));
   const head = resolve(s, strip(m![3]));
   const { perPage, page } = { perPage: Math.min(Number(c.url.searchParams.get("per_page")) || 250, 250), page: Number(c.url.searchParams.get("page")) || 1 };
@@ -431,7 +431,7 @@ async function compareAt(
 
 function archive(format: ArchiveFormat) {
   return async (c: V3Ctx): Promise<Response> => {
-    const s = await c.stub.state();
+    const s = await c.stub.stateFor([c.params.ref || null]);
     const r = resolve(s, c.params.ref || null);
     try {
       return await archiveResponse(c.env, c.repo.key, s.packs, r.oid, format, `${c.repo.owner}-${c.repo.name}-${shortRef(r.ref, r.oid)}`, c.req.method);
@@ -444,7 +444,7 @@ function archive(format: ArchiveFormat) {
 
 async function blame(c: V3Ctx): Promise<Response> {
   // Ours (GitHub has blame only in GraphQL): `/repos/{o}/{r}/blame/{path}?ref=&ranges=1-10`.
-  const s = await c.stub.state();
+  const s = await c.stub.stateFor([c.url.searchParams.get("ref")]);
   const r = resolve(s, c.url.searchParams.get("ref"));
   const path = c.params.path.replace(/^\/+|\/+$/g, "") || v3fail(422, "path is required");
   let ranges: [number, number][] | null;

@@ -106,7 +106,9 @@ async function state(c: Ctx) {
 
 /** A ref name, short branch/tag name, or commit id → commit id. */
 async function resolve(c: Ctx, ref: string | null): Promise<{ ref: string; oid: string }> {
-  const s = await state(c);
+  // Only the refs this name can resolve to (Repo.stateFor), not every ref. A state already read
+  // is every ref (state(c)), except GET reviews/{n}'s, narrowed to its target, which resolves nothing.
+  const s = c.state ?? (await c.stub.stateFor([ref]));
   if (!ref) {
     if (!s.head) fail(404, "repository is empty");
     ref = s.head!;
@@ -155,7 +157,7 @@ function reviewOut(r: ReviewRow, extra: Record<string, unknown> = {}) {
 
 async function mergeability(c: Ctx, r: ReviewRow): Promise<{ mergeable: string; conflicts: string[] | null }> {
   if (r.state === "merged") return { mergeable: "unknown", conflicts: null };
-  const s = await state(c);
+  const s = c.state ?? (await c.stub.stateFor([r.target]));
   const tip = s.refs.find((x) => x.name === r.target)?.oid;
   if (!tip) return { mergeable: "fast-forward", conflicts: null };
   try {
@@ -173,7 +175,7 @@ async function mergeability(c: Ctx, r: ReviewRow): Promise<{ mergeable: string; 
 
 async function commitSubject(c: Ctx, oid: string): Promise<string | null> {
   try {
-    const [commit] = await engineJson<(Commit | null)[]>(c.env, c.key, "commits", (await state(c)).packs, { oids: [oid] });
+    const [commit] = await engineJson<(Commit | null)[]>(c.env, c.key, "commits", (c.state ?? (await c.stub.stateFor([]))).packs, { oids: [oid] });
     return commit?.message.split("\n")[0].slice(0, 200) || null;
   } catch {
     return null;
@@ -280,7 +282,7 @@ async function repoRoutes(req: Request, env: Env, url: URL, name: string, rest: 
       permission: c.auth.role(),
       // GitHub's shape, which the UI's viewerCan() reads.
       permissions: permissionsOf(c.auth.role()),
-      defaultBranch: (await state(c)).head,
+      defaultBranch: (c.state ?? (await c.stub.stateFor([]))).head,
       createdAt: info.createdAt,
       protected: info.protected,
       grants: info.collaborators.map((g) => ({ name: g.login, kind: kindOf(g.type), role: legacyRole(g.role), permission: g.role, refs: g.refs })),
@@ -359,7 +361,7 @@ async function repoRoutes(req: Request, env: Env, url: URL, name: string, rest: 
   }
   const code = await codeApi(
     req,
-    { env, repo: c.repo, key: c.key, stub: c.stub, state: () => state(c), isProtected: (ref) => matchesAny(ref, c.auth.policy?.protected ?? []) },
+    { env, repo: c.repo, key: c.key, stub: c.stub, state: (names) => (names ? c.stub.stateFor(names) : state(c)), isProtected: (ref) => matchesAny(ref, c.auth.policy?.protected ?? []) },
     url,
     rest,
   );
@@ -476,7 +478,7 @@ async function merge(req: Request, c: Ctx, id: number): Promise<Response> {
   need(c, "pulls:merge", rv.target);
   if (rv.state !== "approved") fail(409, `review is ${rv.state}, not approved`);
   if (!(await c.stub.approvedBy(id, c.p.name))) fail(403, "approve the current revision before merging");
-  const s = await state(c);
+  const s = c.state ?? (await c.stub.stateFor([rv.target]));
   const tip = s.refs.find((x) => x.name === rv.target)?.oid ?? null;
   let merged: string;
   let method: MergeMethod;
