@@ -48,9 +48,8 @@ const SUITES = [
   { name: "tsc", cmd: ["pnpm", "-r", "typecheck"] },
   // apps/web's in-browser checks (apps/web/test/ui.test.mjs: axe and keyboard) run, in the platform
   // browser, only when the change touches pages (PAGE_PATHS); a page-free change starts no Chrome.
-  // axe's target-size rule is off until the target-size fix lands (LANDING.md, the row after #121).
   { name: "unit", cmd: ["pnpm", "-r", "test"],
-    env: () => (touches(PAGE_PATHS) ? { UI_TEST_PROGRAM_BROWSER: "1", UI_TEST_AXE_OFF: "target-size" } : { UI_TEST_BROWSER: "0" }) },
+    env: () => (touches(PAGE_PATHS) ? { UI_TEST_BROWSER: "1" } : { UI_TEST_BROWSER: "0" }) },
   // Its own target dir (<target>/gate-cargo, kept between runs): beside the build stage, tests/serve's
   // cold rebuild and any other cargo in <target>, a test that spawns CARGO_BIN_EXE_* (crates/runner
   // e2e) could find it gone mid-uplift (NotFound, seen only when the build stage rebuilt).
