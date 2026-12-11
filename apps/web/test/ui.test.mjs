@@ -3,8 +3,9 @@
 // (WCAG 2.2 A/AA plus best practices) in both light and dark themes.
 //
 // Chrome: $CHROME_PATH, else the usual install locations. Without one, the browser tests skip.
-// UI_TEST_BROWSER=0 skips them too (gate.mjs, unless the change touches apps/web);
-// UI_TEST_PROGRAM_BROWSER=1 uses the platform browser instead of launching a local Chrome.
+// UI_TEST_BROWSER=0 skips them too (gate.mjs, unless the change touches pages);
+// UI_TEST_PROGRAM_BROWSER=1 uses the platform browser instead of launching a local Chrome;
+// UI_TEST_AXE_OFF=rule,rule turns named axe rules off (gate.mjs: target-size, until its fix lands).
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -123,7 +124,7 @@ before(async () => {
     await new Promise((r) => setTimeout(r, 250));
   }
   if (process.env.UI_TEST_BROWSER === "0") {
-    // Off (scripts/gate.mjs sets it unless the change touches apps/web): no browser at all, so
+    // Off (scripts/gate.mjs sets it unless the change touches pages): no browser at all, so
     // nothing keeps the owner's display awake; the jsdom audit below still runs.
     browserError = "UI_TEST_BROWSER=0: in-browser checks off";
   } else if (process.env.PROGRAM_BROWSER && process.env.UI_TEST_PROGRAM_BROWSER) {
@@ -274,6 +275,7 @@ describe("axe in jsdom (structure, names, ARIA; no layout, so contrast is checke
 });
 
 describe("in a browser", () => {
+  const AXE_OFF = (process.env.UI_TEST_AXE_OFF ?? "").split(",").filter(Boolean);
   const axeSource = readFileSync(require.resolve("axe-core/axe.min.js"), "utf8");
 
   async function signedIn(colorScheme) {
@@ -297,9 +299,14 @@ describe("in a browser", () => {
         // Open collapsed content so it's audited too.
         await page.evaluate(() => document.querySelectorAll("details").forEach((d) => (d.open = true)));
         await page.addScriptTag({ content: axeSource });
-        const result = await page.evaluate(() =>
-          // eslint-disable-next-line no-undef
-          axe.run(document, { runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"] } }),
+        const result = await page.evaluate(
+          (off) =>
+            // eslint-disable-next-line no-undef
+            axe.run(document, {
+              runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"] },
+              rules: Object.fromEntries(off.map((id) => [id, { enabled: false }])),
+            }),
+          AXE_OFF,
         );
         for (const v of result.violations)
           failures.push(`${path} [${scheme}] ${v.id} (${v.impact}): ${v.help}\n    ${v.nodes.slice(0, 3).map((n) => n.target.join(" ") + " — " + n.failureSummary.replace(/\n/g, " ")).join("\n    ")}`);

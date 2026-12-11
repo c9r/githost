@@ -46,18 +46,18 @@ const apiSuites = process.argv.includes("--no-api-shards")
     }));
 const SUITES = [
   { name: "tsc", cmd: ["pnpm", "-r", "typecheck"] },
-  // apps/web's in-browser checks (apps/web/test/ui.test.mjs) are off here (jsdom only): a local
-  // Chrome launch keeps the display awake when it starts and fails in the sandbox when it doesn't,
-  // and in the platform browser (UI_TEST_PROGRAM_BROWSER=1) they find real target-size failures
-  // that are being fixed first (program repo, projects/design/notebooks/gate.md).
-  { name: "unit", cmd: ["pnpm", "-r", "test"], env: () => ({ UI_TEST_BROWSER: "0" }) },
+  // apps/web's in-browser checks (apps/web/test/ui.test.mjs: axe and keyboard) run, in the platform
+  // browser, only when the change touches pages (PAGE_PATHS); a page-free change starts no Chrome.
+  // axe's target-size rule is off until the target-size fix lands (LANDING.md, the row after #121).
+  { name: "unit", cmd: ["pnpm", "-r", "test"],
+    env: () => (touches(PAGE_PATHS) ? { UI_TEST_PROGRAM_BROWSER: "1", UI_TEST_AXE_OFF: "target-size" } : { UI_TEST_BROWSER: "0" }) },
   // Its own target dir (<target>/gate-cargo, kept between runs): beside the build stage, tests/serve's
   // cold rebuild and any other cargo in <target>, a test that spawns CARGO_BIN_EXE_* (crates/runner
   // e2e) could find it gone mid-uplift (NotFound, seen only when the build stage rebuilt).
   { name: "cargo", cmd: ["cargo", "test", "--workspace", "--offline"], build: false, env: () => ({ CARGO_TARGET_DIR: join(targetDir, "gate-cargo") }) },
   ...apiSuites,
-  // Its real-browser pass (axe in the platform Chrome) only when the change touches apps/web.
-  { name: "web", cmd: [node, "tests/web/run.mjs", "--serve"], prebuilt: true, env: () => (touches(["apps/web/"]) ? {} : { PROGRAM_BROWSER: "" }) },
+  // Its real-browser pass (axe in the platform Chrome) only when the change touches pages.
+  { name: "web", cmd: [node, "tests/web/run.mjs", "--serve"], prebuilt: true, env: () => (touches(PAGE_PATHS) ? {} : { PROGRAM_BROWSER: "" }) },
   {
     name: "battery",
     cmd: [node, "tests/battery/run.mjs", "--serve"],
@@ -78,6 +78,7 @@ const SUITES = [
 ];
 
 // What the ui suite checks: the web UI, the gate itself, and the seed its pages are shot from.
+const PAGE_PATHS = ["apps/web/", "tests/web/", "tests/ui/"];
 const UI_PATHS = ["apps/web/", "tests/ui/", "scripts/seed-demo.mjs", "scripts/seed-ci.mjs"];
 /** Whether this checkout's change (commits since origin/main, staged, unstaged, untracked) touches any of `paths`. Unknown: yes. */
 function touches(paths) {
