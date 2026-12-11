@@ -67,7 +67,11 @@
   // "Rate limits"). The binding's period is 10 or 60 s: 60 a minute, not GitHub's 60 an hour.
   "ratelimits": [{ "name": "ANON_LIMITER", "namespace_id": "1001", "simple": { "limit": 60, "period": 60 } }],
   "r2_buckets": [{ "binding": "PACKS", "bucket_name": "githost-packs" }],
-  "rules": [{ "type": "CompiledWasm", "globs": ["**/*.wasm"], "fallthrough": true }],
+  "rules": [
+    { "type": "CompiledWasm", "globs": ["**/*.wasm"], "fallthrough": true },
+    // Migration SQL (migrations/<aspect>/NNNN-name.sql), imported as strings (src/migrate.ts).
+    { "type": "Text", "globs": ["**/*.sql"], "fallthrough": true }
+  ],
   // Set at dev time with --var (see scripts/serve.mjs); secrets in production.
   "vars": { "ENGINE_URL": "http://127.0.0.1:8788", "RUNNER_URL": "" }
 }
