@@ -631,13 +631,19 @@ h2 .counter {
 }
 /* 24px targets (WCAG 2.2 2.5.8) in list rows, from padding on the hit area, not larger type: a
    row's title link (inline: block padding grows the target, not the line) and the names in its
-   meta line (negative margins keep the line's height). */
+   meta line (grown downward only, away from the title line's links and labels; a negative margin
+   keeps the line's height). */
 .pull-title a {
   padding-block: 0.25rem;
 }
 .box-row-meta .who > a {
-  padding-block: 3px;
-  margin-block: -3px;
+  padding-bottom: 6px;
+  margin-bottom: -6px;
+}
+/* Label links in a title line: 20px pills with 2px above and below, so wrapped onto a second line
+   they keep 24px between them. */
+:is(.pull-title, .issue-title) .label {
+  margin-block: 2px;
 }
 .box-row-meta {
   color: var(--fg-muted);
