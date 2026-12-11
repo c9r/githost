@@ -260,19 +260,29 @@ on the primary.
 | primary | the one action a view is for | `--bg-primary` (warm ink in light, clay in dark), `-hover`, `-active`, `--fg-on-primary` |
 | open | an open pull request or issue (green, as on GitHub) | `--fg-open`, `--bg-open-emphasis` |
 | success | approved, passing, clean; the Merge button | `--fg-success`, `--bg-success-subtle`, `--bg-success-emphasis` |
-| danger | rejected, conflict, failing, destructive | `--fg-danger`, `--bg-danger-subtle`, `--bg-danger-emphasis`, `--border-danger` |
-| done | merged, completed | `--fg-done`, `--bg-done-subtle`, `--bg-done-emphasis` |
+| danger | rejected, conflict, failing, destructive | `--fg-danger`, `--bg-danger-subtle`, `--bg-danger-emphasis`, `--border-danger` (in dark, the danger color at border strength; the button inside keeps the full red) |
+| done | merged, completed: purple, as merged is on GitHub, but a warm plum that sits with the sand | `--fg-done`, `--bg-done-subtle`, `--bg-done-emphasis` |
 | attention | waiting, pending, unknown | `--fg-attention`, `--bg-attention-subtle` |
 | neutral | draft, not planned, cancelled, skipped, dismissed | `--bg-neutral`, `--fg-muted` |
 
-Clay is the accent and nothing else: sidebar facts, Reply and Edit are ink or muted, not clay. The
+Clay is the accent and stays rare, so that it means something. Links inside prose (what people
+and agents wrote: comment bodies, READMEs, "Fixes #6") are clay and underlined; that is where a
+reader needs to see a link in a sentence. A title or name that stands as an item of a list, table,
+feed or sidebar (pull request, issue and run titles, file and repository names, a feed's counts and
+"latest:" targets) is ink, and turns clay with its underline on hover and focus (base.css, the
+`:where(nav, table, .list, …) a` rule; a component that colors its own links still wins). Sidebar
+facts, Reply and Edit are ink or muted. The current tab's underline and the brand are the other
+clay. **Selected is quiet:** a selected segment or side-nav item (the Code views, Open/Closed,
+settings) is the neutral `--bg-selected` fill with ink text at medium weight, never a solid clay
+block. A flash focused after a post rings in its own state's color. The
 primary is ink in light because a coloured primary would also read as a state; in dark it is clay
 because a paper-white button glared. Green is only for open and good states, and Merge is the only
 green button. Provenance (push, review, merge), roles and kinds are not statuses: neutral `Label`s.
 
-**Identity is not status.** A person's or agent's mark takes one of eight hues, slate, steel, indigo,
-iris, plum, mauve, umber, stone (`TONES` in `IdentityMark.astro`, one per name, always the same), that
-never meet a state colour, so a mark never reads as "passing" or "blocked". Agents are a square tile
+**Identity is not status.** A person's or agent's mark takes one of eight muted hues, teal-slate,
+slate, steel, indigo, iris, plum, mauve, rose-mauve (`identityHue` in `lib/format.ts`, one per name,
+always the same, used by IdentityMark and the activity feed), that never meet a state colour (no
+greens, reds or ambers, nor the olive and tan that read as them), so a mark never reads as "passing" or "blocked". Agents are a square tile
 with a soft vertical light; people a round, lighter disc with the letter in its ink (`.mark` in
 components.css). `--mark-agent|human|org` remain for flat uses.
 

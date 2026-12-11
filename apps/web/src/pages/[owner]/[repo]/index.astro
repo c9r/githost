@@ -213,7 +213,7 @@ const authorDiffers = latest && (!latest.pushedBy || latest.pushedBy.agent !== l
   /* The History icon is inline in its link's text: its middle on the cap-height middle. */
   .latest .end a > :global(.octicon) { vertical-align: calc((1cap - 16px) / 2); }
   .files .box-row { align-items: center; padding-block: var(--space-2); }
-  .files :global(.dir-icon) { color: var(--fg-accent, currentColor); }
+  .files :global(.dir-icon) { color: var(--fg-muted); }
   .readme-body { padding: var(--space-4) var(--space-5); overflow-wrap: anywhere; }
   .readme-cut { padding: 0 var(--space-5) var(--space-4); }
   @media (max-width: 40rem) {
