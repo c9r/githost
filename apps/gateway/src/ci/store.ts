@@ -206,7 +206,7 @@ const RUN_SELECT = `SELECT r.*, w.path AS workflow_path, w.name AS workflow_name
   FROM ci_runs r JOIN ci_workflows w ON w.id = r.workflow_id
   LEFT JOIN ci_dispatches d ON d.id = r.dispatch_id
   LEFT JOIN ci_actors a ON a.login = r.actor LEFT JOIN ci_actors t ON t.login = r.triggering_actor`;
-const CHECK_SELECT = `SELECT c.*, COALESCE(a.type, 'Bot') AS creator_type, w.name AS workflow_name, sm.bytes AS summary_bytes
+const CHECK_SELECT = `SELECT c.*, COALESCE(a.type, 'Bot') AS creator_type, w.name AS workflow_name, r.event AS run_event, sm.bytes AS summary_bytes
   FROM ci_checks c LEFT JOIN ci_actors a ON a.login = c.creator
   LEFT JOIN ci_summaries sm ON sm.job_id = COALESCE(c.log_job, c.id)
   LEFT JOIN ci_runs r ON r.id = c.run_id LEFT JOIN ci_workflows w ON w.id = r.workflow_id`;

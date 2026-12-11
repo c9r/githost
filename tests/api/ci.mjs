@@ -276,6 +276,8 @@ export async function ciChecks(t) {
     const suites = (await api("GET", `/commits/${c1}/check-suites`, rita, undefined, 200)).json;
     eq(suites.check_suites.map((s) => [s.status, s.conclusion, s.workflow_run_id, s.latest_check_runs_count]), [["completed", "failure", reg.runId, 2]], "suite");
     eq((await api("GET", `/check-runs/${b}`, rita, undefined, 200)).json.check_suite.id, run.check_suite_id, "check run's suite");
+    // Ours, on job check runs: the workflow's name and the run's event (GraphQL's checkSuite.workflowRun).
+    eq(checks.check_runs.map((c) => [c.name, c.workflow_name, c.event]).sort(), [["build", "CI", "workflow_dispatch"], ["test", "CI", "workflow_dispatch"]], "job check runs' workflow and event");
   });
 
   await check("ci: a run's logs as a ZIP (jobs with a whole log)", async () => {
