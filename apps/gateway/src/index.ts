@@ -160,10 +160,10 @@ async function route(req: Request, env: Env): Promise<Response> {
     if (path === "/api/v3" || path.startsWith("/api/v3/")) return v3(req, env, url);
     // GraphQL: the subset gh sends, bounded before it runs (api/graphql/).
     if (path === "/api/graphql") return graphqlHttp(req, env, url);
+    // `pnpm selfhost`'s route (src/setup/migrate.ts), on its own public path: the command calls it
+    // over the instance's hostname. It answers only to that run's SETUP_TOKEN (404 without one).
+    if (path.startsWith("/-/setup/")) return setupRoute(req, env, url);
     if (path.startsWith("/api/")) return api(req, env, url);
-    // `pnpm selfhost`'s door (src/setup/migrate.ts): public in production too, because the command
-    // calls it over the instance's hostname, and it answers only to that run's SETUP_TOKEN.
-    if (path.startsWith("/internal/setup/")) return setupRoute(req, env, url);
     // The engine's and runner's door, on the public route only where they are native processes on
     // loopback (wrangler.jsonc, serve). With the ENGINE Container binding (wrangler.production.jsonc)
     // it doesn't exist here at all: containers reach it through EngineEgress and RunnerEgress.
