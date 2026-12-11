@@ -45,7 +45,7 @@ export async function warnIfLarge(storage: DurableObjectStorage, who: string, no
   const tables = largestTables(storage.sql)
     .map((t) => `${t.table} ≈${t.rows.toLocaleString("en-US")}`)
     .join(", ");
-  const msg = `storage: ${who} holds ${(size / 1024 ** 3).toFixed(2)} GB of SQLite (warning at 2 GB; the cap is 10 GB; see docs/RETENTION.md). Largest tables by rows: ${tables || "none counted"}.`;
+  const msg = `storage: ${who} holds ${(size / 1024 ** 3).toFixed(2)} GB of SQLite (warning at 2 GB; the cap is 10 GB; see docs/RETENTION.md). Largest tables by row count: ${tables || "none counted"}.`;
   console.warn(msg);
   return msg;
 }
