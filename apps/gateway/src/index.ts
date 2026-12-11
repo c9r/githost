@@ -16,6 +16,7 @@ import { browserDownload } from "./releases/routes";
 import { BodyTooLarge, isStrict, MAX_REQUEST_BODY } from "./limits";
 import { type BindingKind, budgeted, newBudget, runWith, SubrequestBudgetExceeded } from "./budget";
 import { consume } from "./search/consumer";
+import { billingRoutes } from "./billing/billing-service";
 import { type SearchEnv, type SearchMessage, withCtx } from "./search/seam";
 
 import { WorkerEntrypoint } from "cloudflare:workers";
@@ -202,6 +203,11 @@ async function route(req: Request, env: Env): Promise<Response> {
     // `pnpm selfhost`'s route (src/setup/migrate.ts), on its own public path: the command calls it
     // over the instance's hostname. It answers only to that run's SETUP_TOKEN (404 without one).
     if (path.startsWith("/-/setup/")) return setupRoute(req, env, url);
+    // Billing (billing/billing-service.ts): 404 unless Stripe is configured. Stripe's webhook calls are
+    // signed, not authenticated, so they skip the meter (an anonymous caller's limit would refuse
+    // Stripe's retries); an account's checkout and portal are metered as writes.
+    if (path === "/api/billing/webhook") return billingRoutes(req, env, url);
+    if (path.startsWith("/api/billing/")) return limited(req.method !== "GET" && req.method !== "HEAD", false, () => billingRoutes(req, env, url));
     // Legacy /api/* is metered as /api/v3 is (H4 1): 1 per request, writes toward the secondary limit.
     if (path.startsWith("/api/")) return limited(req.method !== "GET" && req.method !== "HEAD", false, () => api(req, env, url));
     // The engine's and runner's door, on the public route only where they are native processes on
