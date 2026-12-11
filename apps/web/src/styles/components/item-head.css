@@ -1,0 +1,13 @@
+/* ---- ItemHeader: a pull request's or an issue's head (PullHeader, the issue page). The title and
+   its number, the state and author line, whose move it is, then the actions: in that order on a
+   phone; wider, the actions sit top right beside the title. The title is the page's one large
+   line, a tight, calm 30px; size and position lead, not weight. */
+.item-head-row { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-areas: "title" "meta" "waiting" "actions"; gap: var(--space-3); }
+@media (min-width: 34rem) {
+  .item-head-row { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "title actions" "meta meta" "waiting waiting"; }
+}
+.item-head-acts { grid-area: actions; align-self: start; padding-top: var(--space-1); }
+.item-head-title { grid-area: title; margin: 0; font-size: var(--text-title); font-weight: var(--fw-semibold); line-height: 1.2; letter-spacing: var(--tracking-title); overflow-wrap: anywhere; min-width: 0; text-wrap: balance; }
+.item-head-title .num { color: var(--fg-subtle); font-weight: var(--fw-normal); letter-spacing: 0; }
+.item-head-meta { grid-area: meta; display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-3); align-items: center; margin: 0; color: var(--fg-muted); font-size: var(--text-sm); }
+@media (max-width: 47.99rem) { .item-head-title { font-size: var(--text-xl); } }

@@ -91,9 +91,9 @@ const participants = [...new Map([issue.user, ...comments.items.map((c) => c.use
           <div class="btn-group"><Button type="submit" variant="primary">Save</Button><Button href={here}>Cancel</Button></div>
         </form>
       ) : (
-        <div class="title-row">
-          <h1 class="issue-title title-with-number">{issue.title} <span class="muted num">#{issue.number}</span></h1>
-          <p class="issue-meta">
+        <div class="item-head-row">
+          <h1 class="item-head-title title-with-number">{issue.title} <span class="muted num">#{issue.number}</span></h1>
+          <p class="item-head-meta">
             <IssueState state={issue.state} reason={issue.state_reason} />
             <span><Who name={issue.user.login} kind={kindOf(issue.user)} showKind forWhom={owners.get(issue.user.login)} /> opened this <Time at={ms(issue.created_at)} /> · {plural(issue.comments, "comment")}</span>
           </p>
@@ -111,7 +111,7 @@ const participants = [...new Map([issue.user, ...comments.items.map((c) => c.use
           ) : (
             <NextBand tone="idle" icon="issue-opened"><span>No one is on this yet.</span></NextBand>
           ))}
-          <div class="btn-group title-actions">
+          <div class="btn-group item-head-acts">
             {can.can_edit.ok && <Button size="sm" href={`${here}?edit=1`}>Edit</Button>}
             <Button size="sm" href={newIssuePath(name)}>New issue</Button>
           </div>
@@ -162,17 +162,6 @@ const participants = [...new Map([issue.user, ...comments.items.map((c) => c.use
   </div>
 </Layout>
 <style>
-  /* Title, state and author, whose move it is, then the actions: on a phone in that order; wider, the
-     actions sit top right, beside the title. The same header as a pull request's. */
-  .title-row { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-areas: "title" "meta" "waiting" "actions"; gap: var(--space-3); }
-  @media (min-width: 34rem) {
-    .title-row { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "title actions" "meta meta" "waiting waiting"; }
-  }
-  .issue-title { grid-area: title; margin: 0; font-size: var(--text-title); font-weight: var(--fw-semibold); line-height: 1.2; letter-spacing: -0.024em; overflow-wrap: anywhere; min-width: 0; text-wrap: balance; }
-  .issue-title .num { color: var(--fg-subtle); font-weight: var(--fw-normal); letter-spacing: 0; }
-  @media (max-width: 47.99rem) { .issue-title { font-size: var(--text-xl); } }
-  .title-actions { grid-area: actions; align-self: start; padding-top: var(--space-1); }
-  .issue-meta { grid-area: meta; display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-3); align-items: center; margin: 0; color: var(--fg-muted); font-size: var(--text-sm); }
   /* The conversation: one rail down the gutter, from the description to the last word, as on a pull
      request; it ends where the viewer's own mark begins what they're about to write. */
   .main-col { position: relative; min-width: 0; }

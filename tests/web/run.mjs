@@ -1160,7 +1160,7 @@ try {
     expect(mention.includes(prHref) && mention.includes("Say what this is") && mention.includes(`#${pr.number}`), "no 'mentioned this in pull request' linking to it");
     const closing = r.html.split("closed this as completed in")[1]?.split("</li>")[0] ?? "";
     expect(closing.includes(prHref) && closing.includes(`/acceptance/fixes/commit/${merged.sha}`), "no 'closed this as completed in #n, merged as <commit>' with both links");
-    expect(/Closed|closed/.test(r.html.split('class="title-row"')[1]?.slice(0, 2000) ?? ""), "the issue doesn't show as closed");
+    expect(/Closed|closed/.test(r.html.split('class="item-head-row"')[1]?.slice(0, 2000) ?? ""), "the issue doesn't show as closed");
     const v = await audit(path, r.html);
     expect(v.length === 0, v.join("\n    "));
   });
