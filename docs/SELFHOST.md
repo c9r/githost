@@ -31,9 +31,10 @@ You don't need Docker. The engine and CI runner images are built by this reposit
 ```sh
 git clone https://github.com/c9r/githost.git
 cd githost
-git checkout v1.0.0        # a release tag (see "Upgrades"); main works too
 GITHOST_SKIP_PREBUILD=1 pnpm install --frozen-lockfile
 ```
+
+Deploy `main` until the first release is tagged. After that, check out a release tag (see [Upgrades](#upgrades)).
 
 Installing normally also builds the native engine and runner for local development, which takes a few minutes and isn't needed to deploy. `GITHOST_SKIP_PREBUILD=1` skips that build. `pnpm selfhost` builds only what it deploys.
 
@@ -112,7 +113,7 @@ Agents don't sign in this way. They use tokens that people create for them ([AGE
 
 ## Upgrades
 
-githost is released as tags (`v1.2.0`). To upgrade:
+githost will be released as tags (`v1.2.0`). There are none yet: until the first one, upgrade by pulling `main` (`git pull`) instead of checking out a tag. With tags, an upgrade is:
 
 ```sh
 git fetch --tags
@@ -123,7 +124,7 @@ pnpm selfhost
 
 That's the whole upgrade. `pnpm selfhost` creates whatever the new release needs, copies its images, deploys, and migrates every database before it finishes. Your settings, secrets and data stay as they are. Read the release notes first: they say if a release needs anything from you.
 
-**Migrations only add.** Every release's schema changes work with the previous release's code. A release adds a column or table, and only the next release depends on it. That's what makes the way back below safe.
+**Schema changes expand, then contract.** A release only adds to what the previous release reads: a new column or table, which only the next release depends on. Removing something waits a release, until no release that might be running still reads it. So the previous release always works on the upgraded data, and that's what makes the way back below safe.
 
 ### If an upgrade goes wrong
 
@@ -133,7 +134,7 @@ That's the whole upgrade. `pnpm selfhost` creates whatever the new release needs
    pnpm exec wrangler rollback --name githost-gateway
    pnpm exec wrangler rollback --name githost-web
    ```
-   (Use your prefix if it isn't `githost`.) Data written by the new version stays, and the previous version can read it, because migrations only add. The older code leaves the migrations it doesn't know about alone.
+   (Use your prefix if it isn't `githost`.) Data written by the new version stays, and the previous version can read it, because a release only adds to what the one before it reads.
 2. **Check out the previous tag** so your clone matches what's running, and report the problem.
 3. **Last resort, if data itself was damaged:** restore from a point in time ([backup](#backup-and-restore)).
 
@@ -181,7 +182,7 @@ pnpm selfhost --dry-run --host git.example.com
 ## Troubleshooting
 
 - **"wrangler isn't logged in"**: run `pnpm exec wrangler login` in `apps/gateway`, or set `CLOUDFLARE_API_TOKEN`.
-- **"no image ghcr.io/…:src-…"**: CI hasn't published the images for this commit yet. Wait for the `images` workflow, check out a release tag, or use `--images docker`. On a fork, set `--image-source` to your fork's owner and make its packages public.
+- **"no image ghcr.io/…:src-…"**: CI hasn't published the images for this commit yet. Wait for the `images` workflow, or use `--images docker`. On a fork, set `--image-source` to your fork's owner and make its packages public.
 - **The command waits for `https://<host>` for minutes**: the custom domain is still being set up. Check in the Cloudflare dashboard (Workers & Pages → githost-gateway → Settings → Domains & Routes) that the domain is active and that no other DNS record already uses the hostname. When it's active, rerun `pnpm selfhost`.
 - **A custom domain error at deploy**: the hostname's zone must be on the same account, and nothing else (a DNS record, another Worker) can already own the hostname.
 - **"account … isn't one this login can use"**: `githost.config.jsonc` names an account your current login can't reach. Log in as the right user, or change `accountId`.
