@@ -53,6 +53,15 @@ async function due(full: string, send: (d: Dispatch) => Promise<string | null> =
   return sent;
 }
 
+describe("a pull request's title", () => {
+  it("goes with the dispatch: the run's display_title, as on GitHub", () => {
+    const ev = pr("acceptance/x", "t", "opened");
+    expect(dispatchFor(ev)?.pr && "title" in dispatchFor(ev)!.pr!).toBe(false);
+    Object.assign(ev.payload.pull_request as object, { title: "Match queries without diacritics" });
+    expect(dispatchFor(ev)?.pr?.title).toBe("Match queries without diacritics");
+  });
+});
+
 describe("fork pull requests", () => {
   it("a head in another repository is a fork: event payloads mark it, REST names another repository", () => {
     expect(fromFork("acceptance/x", undefined)).toBe(false);

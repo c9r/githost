@@ -150,6 +150,7 @@ export async function ciInternal(req: Request, env: Env, url: URL): Promise<Resp
       if (typeof v[k] !== "string" || !(v[k] as string).length) return bad(400, `${k} is required`);
     if (!/^[0-9a-f]{40}$/.test(v.sha as string)) return bad(400, "sha must be a commit id");
     if (v.runId !== undefined && v.runId !== null && !Number.isInteger(v.runId)) return bad(400, "runId must be an integer");
+    if (v.title !== undefined && v.title !== null && typeof v.title !== "string") return bad(400, "title must be a string");
     const concurrency = parseGroup(v.concurrency);
     if (typeof concurrency === "string") return bad(400, concurrency);
     const res = await repoStub(env, doName).ci("register", {
@@ -166,6 +167,7 @@ export async function ciInternal(req: Request, env: Env, url: URL): Promise<Resp
         key: j.key, name: j.name, needs: j.needs ?? [], permissions: j.permissions ?? null,
       })),
       concurrency,
+      title: typeof v.title === "string" ? v.title.slice(0, 256) : null,
     });
     if (isErr(res)) return out(res);
     await notifyCancels(env, res);
