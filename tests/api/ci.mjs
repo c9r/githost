@@ -2,6 +2,7 @@
 // runner (fake-runner.mjs) receives dispatches; these checks then play the runner's side of the
 // contract through /internal/ci/* with the secret it learned.
 import { spawn } from "node:child_process";
+import { createServer, request as httpRequest } from "node:http";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { dirname, join } from "node:path";
@@ -52,6 +53,7 @@ export async function ciChecks(t) {
       .replace(`acceptance/${R}`, "{repo}")
       .replace(/\/commits\/[^/]+/, "/commits/{ref}")
       .replace(/\/statuses\/[0-9a-f]{40}$/, "/statuses/{sha}")
+      .replace(/^(\/internal\/ci\/workflows\/\{repo\})\/[0-9a-f]{40}$/, "$1/{sha}")
       .replace(/\/secrets\/(?!public-key)[^/]+/, "/secrets/{name}")
       .replace(/\/variables\/[^/]+/, "/variables/{name}")
       .replace(/\/workflows\/[^/]*\.[a-z]+/, "/workflows/{file}")
@@ -85,6 +87,7 @@ export async function ciChecks(t) {
     "PUT /internal/ci/caches/{repo}/{n}/{n}/parts/{n}": 1, "POST /internal/ci/caches/{repo}/{n}/{n}/complete": 3, "POST /internal/ci/caches/{repo}/{n}/{n}/abort": 2,
     "GET {repo}/actions/caches": 4, "DELETE {repo}/actions/caches": 5, "DELETE {repo}/actions/caches/{n}": 5,
     "GET {repo}/actions/cache/usage": 4, "GET {repo}/actions/cache/usage-policy": 4, "PATCH {repo}/actions/cache/usage-policy": 4,
+    "GET /internal/ci/workflows/{repo}/{sha}": 3,
     "GET /{repo}/actions": 1, "GET /{repo}/actions/runs/{n}": 1, "GET /{repo}/actions/jobs/{n}": 1,
     "GET /{repo}/actions (web)": 6, "GET /{repo}/actions/runs/{n} (web)": 7, "GET /{repo}/actions/jobs/{n} (web)": 7,
   };
@@ -1028,7 +1031,28 @@ export async function ciChecks(t) {
   const NT = `nt${stamp}`; // failure notifications: two writers
   const bob = await mk("ci-bob");
   await ok("POST", "/api/repos", { body: { name: NT, writers: [alice.name, bob.name], readers: [rita.name] } });
-  const real = spawn(bin, ["--listen", "127.0.0.1:0", "--data", join(tmp, "runner"), "--gateway", BASE], {
+  const NW = `nowf${stamp}`; // a push without workflow files: the runner fetches nothing
+  await ok("POST", "/api/repos", { body: { name: NW, writers: [alice.name], readers: [rita.name] } });
+  // The runner reaches the gateway through a counting proxy: its workflow reads and its git
+  // fetches (upload-pack calls), by repository.
+  const seenByRunner = new Map();
+  const proxy = createServer((req, res) => {
+    const m = /^\/internal\/ci\/(git|workflows)\/([^/]+)\/([^/]+)/.exec(req.url);
+    if (m && (m[1] === "workflows" || req.url.endsWith("/git-upload-pack"))) {
+      const k = `${m[1]} ${m[2]}/${m[3]}`;
+      seenByRunner.set(k, (seenByRunner.get(k) ?? 0) + 1);
+    }
+    const u = new URL(req.url, BASE);
+    const out = httpRequest(u, { method: req.method, headers: { ...req.headers, host: u.host } }, (r) => {
+      res.writeHead(r.statusCode, r.headers);
+      r.pipe(res);
+    });
+    out.on("error", (e) => res.destroy(e));
+    req.pipe(out);
+  });
+  await new Promise((r) => proxy.listen(0, "127.0.0.1", r));
+  const via = `http://127.0.0.1:${proxy.address().port}`;
+  const real = spawn(bin, ["--listen", "127.0.0.1:0", "--data", join(tmp, "runner"), "--gateway", via], {
     env: { ...process.env, GITHOST_INTERNAL_SECRET: runner.secret },
     stdio: ["ignore", "pipe", "inherit"],
   });
@@ -1040,7 +1064,27 @@ export async function ciChecks(t) {
       });
       real.once("exit", (c) => reject(new Error(`runner exited ${c}`)));
     });
-    runner.forward = (v) => (typeof v.repo === "string" && (v.repo === `acceptance/${E}` || v.repo === `acceptance/${NT}`) ? `http://${addr}` : null);
+    runner.forward = (v) => (typeof v.repo === "string" && [E, NT, NW].some((n) => v.repo === `acceptance/${n}`) ? `http://${addr}` : null);
+    await check("ci: end to end with the real runner: a push without workflow files is read through the engine, and the runner fetches nothing", async () => {
+      const w = join(tmp, "e2e-nowf");
+      await git(tmp, "init", "-q", "-b", "main", w);
+      writeFileSync(join(w, "README.md"), "# no workflows\n");
+      writeFileSync(join(w, "big.bin"), "x".repeat(1 << 20));
+      await git(w, "add", ".");
+      await git(w, "commit", "-qm", "no workflows");
+      await git(w, "push", "-q", remote(NW, alice), "main");
+      const read = () => seenByRunner.get(`workflows acceptance/${NW}`) ?? 0;
+      for (const t0 = Date.now(); Date.now() - t0 < 60_000 && read() === 0; ) await new Promise((r) => setTimeout(r, 200));
+      await new Promise((r) => setTimeout(r, 1000));
+      eq([read(), seenByRunner.get(`git acceptance/${NW}`) ?? 0], [1, 0], "one workflow read, no fetch");
+      eq((await ok("GET", `/api/v3/repos/acceptance/${NW}/actions/runs`, { auth: bearer(rita) })).total_count, 0, "no runs");
+      // The engine's read, as the runner's door serves it (in CEILINGS).
+      const sha = await git(w, "rev-parse", "HEAD");
+      const r = await internal("GET", `/internal/ci/workflows/acceptance/${NW}/${sha}`, undefined, { status: 200 });
+      eq(r, { files: [], truncated: false }, "no files");
+      const k = "GET /internal/ci/workflows/{repo}/{sha}";
+      expect(costs.get(k) <= CEILINGS[k], `${k}: ${costs.get(k)} subrequests, ceiling ${CEILINGS[k]}`);
+    });
     await check("ci: end to end with the real runner: dispatch, jobs, masked logs, checks", async () => {
       const w = join(tmp, "e2e");
       await git(tmp, "init", "-q", "-b", "main", w);
@@ -1593,5 +1637,6 @@ export async function ciChecks(t) {
     runner.forward = null;
     runner.down = false;
     real.kill("SIGTERM");
+    proxy.close();
   }
 }

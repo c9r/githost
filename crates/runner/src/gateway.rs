@@ -300,6 +300,9 @@ pub trait Gateway: Send + Sync {
     /// Hold (with `req`) or ask again about (without) a concurrency group for run or job `id`;
     /// `kind` is "runs" or "jobs". Returns running, pending or cancelled.
     fn concurrency(&self, repo: &str, kind: &str, id: u64, req: Option<&ConcurrencyReq>) -> Res<String>;
+    /// A commit's workflow files, `(path, content)` sorted, read by the gateway's engine: the
+    /// dispatch asks before it fetches anything.
+    fn workflows(&self, repo: &str, sha: &str) -> Res<Vec<(String, Vec<u8>)>>;
     /// Base URL of the read-only smart HTTP door for `repo`.
     fn git_base(&self, repo: &str) -> String;
     fn secret(&self) -> &str;
@@ -454,6 +457,26 @@ impl Gateway for Http {
             self.agent.post(&url).header("x-githost-secret", &self.secret).send_json(&body)?.body_mut().read_json::<ConcurrencyState>()
         })?;
         Ok(s.state)
+    }
+
+    fn workflows(&self, repo: &str, sha: &str) -> Res<Vec<(String, Vec<u8>)>> {
+        #[derive(Deserialize)]
+        struct File {
+            path: String,
+            content: String,
+        }
+        #[derive(Deserialize)]
+        struct Files {
+            files: Vec<File>,
+            #[serde(default)]
+            truncated: bool,
+        }
+        let url = format!("{}/internal/ci/workflows/{repo}/{sha}", self.base);
+        let f: Files = self.retry("reading the workflow files", || self.agent.get(&url).header("x-githost-secret", &self.secret).call()?.body_mut().read_json::<Files>())?;
+        if f.truncated {
+            eprintln!("runner: {repo}@{sha}: more workflow files than the gateway reads at once; the rest are skipped");
+        }
+        Ok(f.files.into_iter().map(|f| (f.path, f.content.into_bytes())).collect())
     }
 
     fn cache_lookup(&self, repo: &str, job_id: u64, keys: &[String], version: &str) -> Res<Option<CacheHit>> {
