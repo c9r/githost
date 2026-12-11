@@ -148,9 +148,23 @@ export class Runner extends DurableObject<Env> {
     throw new Error("Runner: container did not become healthy");
   }
 
+  /**
+   * The one dispatch this container serves: its own name (idFromName(dispatchId)) where the
+   * runtime gives it, else runnerFetch's header. Never empty, and the two never disagree, so no
+   * two containers share a door secret.
+   */
+  private dispatchOf(req: Request): string {
+    const named = this.ctx.id.name;
+    const said = req.headers.get("x-githost-dispatch");
+    const d = named ?? said;
+    if (!d) throw new Error("Runner: no dispatch id (neither the object's name nor x-githost-dispatch)");
+    if (named && said && named !== said) throw new Error("Runner: x-githost-dispatch isn't this container's dispatch");
+    return d;
+  }
+
   async fetch(req: Request): Promise<Response> {
     if (!this.container().running) this.starting = null;
-    this.starting ??= this.start(req.headers.get("x-githost-dispatch") ?? "").catch((e) => {
+    this.starting ??= this.start(this.dispatchOf(req)).catch((e) => {
       this.starting = null;
       throw e;
     });
