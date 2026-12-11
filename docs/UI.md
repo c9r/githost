@@ -574,8 +574,8 @@ and files, the Code tab, a pull request list, Actions, notifications and setting
 neither does a DevTools screencast frame (`Page.startScreencast`, a frame-sink capturer), which is
 byte-identical to a screenshot. So the gate takes every image as one screencast frame
 (`tests/ui/shoot.mjs` `capture()`), checks its size and scroll offset, crops a 390px viewport out of
-Chrome's 500px minimum window, and falls back to a screenshot only when no usable frame comes (counted
-and warned). A run prints `ui: N captures, M of them screenshots` (M is 0, measured). `ui` also runs in
+Chrome's 500px minimum window, and fails the run when no usable frame comes: there is no screenshot
+fallback. A run prints `ui: N captures`. `ui` also runs in
 gate:quick only when the change touches `apps/web`, `tests/ui` or the seeds, and otherwise passes as
 "skipped". `node tests/ui/run.mjs --dry-run` prints the plan with no browser. In gate:quick, `web`'s
 in-browser axe pass and `unit`'s in-browser checks (axe and keyboard, in the platform browser) run only
@@ -587,7 +587,7 @@ when the change touches `apps/web`, `tests/web` or `tests/ui`; otherwise no Chro
 `import { capture, fullShot, captures } from "<githost>/tests/ui/shoot.mjs"`. `capture(page)` is the
 viewport, and `capture(page, { clip })` a crop (CSS px relative to the viewport, as `boundingBox()`
 gives), both at the page's devicePixelRatio. `fullShot(page)` is the whole page, in strips. Each returns
-a PNG Buffer; `captures` counts them (`.screenshots` the fallbacks). Close the browser on every exit
+a PNG Buffer, or throws when no usable frame comes (never a screenshot); `captures.n` counts them. Close the browser on every exit
 path. No `screenshot()` anywhere in tests/web, apps/web/test or scripts:
 `apps/web/test/no-capture.test.mjs`.
 

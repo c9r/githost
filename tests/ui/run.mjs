@@ -30,7 +30,7 @@ import { startFakeRunner } from "../api/fake-runner.mjs";
 import { seedCi } from "../../scripts/seed-ci.mjs";
 import { servePort } from "../port.mjs";
 import { baselineRule } from "./rule.mjs";
-import { captures, checkStates, compare, fullShot, normalize, pack } from "./shoot.mjs";
+import { captures, checkStates, compare, fullShot, normalize, normalized, pack } from "./shoot.mjs";
 import { SELFTEST_CAPTURES, selfTest } from "./selftest.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -96,7 +96,7 @@ if (flag("--dry-run")) {
     n += strips;
     console.log(`  ${`${p.id}.${theme}.${width}`.padEnd(26)} ${String(h).padStart(5)}px  ${strips} capture${strips > 1 ? "s" : ""}`);
   }
-  console.log(`ui: ${n} captures (dry run), screencast frames: 0 display-sleep assertions; any that fall back to a screenshot hold one each`);
+  console.log(`ui: ${n} captures (dry run), all screencast frames (no display-sleep assertions; no screenshot fallback)`);
   process.exit(0);
 }
 
@@ -117,7 +117,7 @@ const cleanup = () => {
 const closeBrowser = () => browser ? Promise.race([browser.close().catch(() => {}), new Promise((r) => setTimeout(r, 5000))]).then(() => { browser = null; }) : Promise.resolve();
 process.on("exit", () => {
   cleanup();
-  console.log(`ui: ${captures.n} captures, ${captures.screenshots} of them screenshots (each screenshot holds a display-sleep assertion; screencast frames hold none)`);
+  console.log(`ui: ${captures.n} captures, all screencast frames (no display-sleep assertions; a frame that won't come fails the run, never a screenshot)`);
 });
 for (const [sig, code] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]])
   process.once(sig, () => { closeBrowser().finally(() => process.exit(code)); });
@@ -209,7 +209,11 @@ try {
               else baselines.push(`${p.id} (${p.path}) ${theme} ${width}: ${v.offset > 0 ? "+" : ""}${v.offset}px ${v.mark ? "off the name's middle" : "off the line's baseline"}: ${v.selector} "${v.text}"`);
             continue;
           }
-          const png = pack(await fullShot(page));
+          const shot = await fullShot(page);
+          // Under load a page once came out with none of normalize()'s changes (live times, raw ids,
+          // smoothed text): fail loudly rather than compare an unnormalized page.
+          if (!(await normalized(page))) throw new Error(`${name}: the page lost its normalization before it was captured (it reloaded?)`);
+          const png = pack(shot);
           const file = `${name}.png`;
           if (UPDATE) {
             // Rewrite only what changed: an unchanged page leaves its file (and git) alone.

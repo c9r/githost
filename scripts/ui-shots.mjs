@@ -345,7 +345,7 @@ try {
     process.exitCode = bad ? 1 : 0;
   }
 } finally {
-  if (browser) console.error(`ui-shots: ${captures.n} captures, ${captures.screenshots} of them screenshots`);
+  if (browser) console.error(`ui-shots: ${captures.n} captures, all screencast frames`);
   await browser?.close();
   server?.kill("SIGTERM");
   runner?.close();

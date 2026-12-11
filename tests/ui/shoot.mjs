@@ -58,6 +58,8 @@ export async function normalize(page, { now, mask = [] }) {
       html { scrollbar-width: none; } html::-webkit-scrollbar { display: none; }
       ${mask.length ? `${mask.join(", ")} { visibility: hidden !important; }` : ""}`;
     document.head.append(style);
+    // A mark that this document was normalized: a page that reloads itself afterwards loses it.
+    document.documentElement.dataset.uiNormalized = String(now);
   }, { now, mask });
   await page.evaluate(() => document.fonts.ready);
   await settle(page);
@@ -72,9 +74,10 @@ export const settle = (page) => page.evaluate(() => new Promise((r) => requestAn
  * keeps the owner's display awake; a screencast frame comes from a frame-sink video capturer and
  * takes none (measured with pmset: 0 assertions, and frames byte-identical to screenshots). The
  * frame is the window's surface, so its size is checked against the viewport; on a mismatch the
- * window is resized once, and failing that it falls back to a screenshot, counted apart.
+ * window is resized once, and failing that capture() throws: never a screenshot (no fallback, so
+ * nothing can take the lock unnoticed).
  */
-export const captures = { n: 0, screenshots: 0 };
+export const captures = { n: 0 };
 /**
  * A PNG of the viewport (or of `clip`, in CSS pixels relative to the viewport, as boundingBox()
  * gives), at the page's devicePixelRatio. For a batch of your own: `import { capture, fullShot }
@@ -121,9 +124,7 @@ export async function capture(page, { clip } = {}) {
     // (A same-size call is a no-op, hence the step through another size.)
     if (dpr > 1) { await page.setViewportSize({ width: vp.width + 1, height: vp.height }); await page.setViewportSize(vp); }
   }
-  captures.screenshots++;
-  console.log(`WARN ui: screencast gave no usable frame (${why}); a screenshot instead`);
-  return page.screenshot({ animations: "disabled", caret: "hide", ...(clip ? { clip } : {}) });
+  throw new Error(`capture: the screencast gave no usable frame (${why}); no screenshot is taken instead`);
 }
 
 /**
