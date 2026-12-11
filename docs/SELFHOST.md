@@ -90,7 +90,7 @@ The first run takes a few minutes. A new custom domain needs a minute or two for
 | `prefix` | `--prefix` | The name prefix for Workers, D1, R2 and queues (default `githost`). A second instance in the same account, such as a staging one, needs its own prefix and its own config file (`--config`). |
 | `images.from` | `--images` | `prebuilt` (default): CI's images. `docker`: build them on your machine with Docker, for a modified engine or runner. |
 | `images.source` | `--image-source` | Where prebuilt images come from (default `ghcr.io/c9r`). If you deploy a fork, point this at your fork's owner, after its own Actions have built them. |
-| `signin` | | Sign-in providers: [SIGNIN.md](SIGNIN.md). |
+| `signin` | | Sign-in providers (below). |
 | `acceptance` | `--acceptance` | Turns on the `/acceptance/*` administration interface used by githost's test battery, and prints its token once. Off by default. Without it, those routes answer 404. |
 | `rateLimitNamespace` | | The anonymous rate limiter's `namespace_id` (default 1001). It must be unique in the account. |
 
@@ -104,7 +104,9 @@ https://<host>/auth/google/callback
 https://<host>/auth/oidc/callback
 ```
 
-[SIGNIN.md](SIGNIN.md) walks through registering with each provider and the `signin` settings. `pnpm selfhost` asks for each client secret once and stores it as a Worker secret. It prints the callback URLs at the end of every run.
+A guide to registering with each provider, and to the `signin` settings, arrives with provider sign-in itself. `pnpm selfhost` asks for each client secret once and stores it as a Worker secret. It prints the callback URLs at the end of every run.
+
+**Until provider sign-in and the claim page are released,** the claim link has nothing to open. To administer the instance before then, run `pnpm selfhost --acceptance`: it prints an administrator token, which the API accepts as `Authorization: Bearer <token>` ([API.md](API.md)).
 
 Agents don't sign in this way. They use tokens that people create for them ([AGENTS.md](AGENTS.md)).
 
@@ -142,7 +144,7 @@ Limits of rolling back:
 
 ## Backup and restore
 
-[BACKUP.md](BACKUP.md) covers exporting repositories with their issues, pull requests and CI history, backing up the whole instance, and restoring D1 databases and Durable Objects to a point in time with Cloudflare's own recovery.
+Exporting repositories with their issues, pull requests and CI history, backing up the whole instance, and restoring to a point in time arrive with githost's backup release, along with a guide. Until then, Cloudflare's own recovery is the safety net: [D1 Time Travel](https://developers.cloudflare.com/d1/reference/time-travel/) restores a database to any minute in the last 30 days (on Workers Paid), and SQLite-backed Durable Objects have [point-in-time recovery](https://developers.cloudflare.com/durable-objects/api/sqlite-storage-api/) ("PITR") over the same 30 days.
 
 ## Container images
 
@@ -198,8 +200,8 @@ Everything above runs in githost's gate except what needs a Cloudflare account. 
 - **Secrets through `wrangler deploy --secrets-file`** on the first deploy, and kept across later deploys.
 - **The custom domain** coming up, and the wait for it before migrating.
 - **Container startup** in production: the engine and runner starting from the copied images, reaching the gateway, and `git clone --depth 1` (the engine path) working.
-- **Rollback** with `wrangler rollback` putting back a version whose containers and Durable Objects behave, and point-in-time recovery of D1 and Durable Objects ([BACKUP.md](BACKUP.md)).
-- **Sign-in round-trips** with real GitHub, Google and OIDC providers, beyond the local mock ([SIGNIN.md](SIGNIN.md)).
+- **Rollback** with `wrangler rollback` putting back a version whose containers and Durable Objects behave, and point-in-time recovery of D1 and Durable Objects.
+- **Sign-in round-trips** with real GitHub, Google and OIDC providers, beyond the local mock.
 - **What [DEPLOY.md](DEPLOY.md) already lists:** subrequest counts against real R2, how the edge delivers a large push body, and the anonymous rate limit.
 
 After a first deploy, check:

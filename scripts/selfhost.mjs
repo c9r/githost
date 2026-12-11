@@ -377,14 +377,17 @@ try {
   say(`\n  githost: ${origin}`);
   let claimed = null;
   if (!dryRun) claimed = await signinStatus(origin);
-  if (claim) {
+  if (claim && !dryRun && claimed === null) {
+    say("\n  This release has no claim page yet (GET /api/signin doesn't answer). Rerun with --new-claim after upgrading to one;");
+    say("  until then, `pnpm selfhost --acceptance` prints an administrator token for the API.");
+  } else if (claim) {
     say(`\n  Claim the first administrator account (one use; anyone with this link can claim it):`);
     say(`  ${origin}/signin/claim?code=${claim}`);
   } else if (claimed?.claim === true) say("\n  The instance is unclaimed, and its claim link was printed by an earlier run. `pnpm selfhost --new-claim` issues a new one.");
   else if (claimed?.claim === false) say("\n  The first administrator has claimed this instance.");
   if (acceptanceToken) say(`\n  ACCEPTANCE_TOKEN (shown once; /acceptance/* answers to it): ${acceptanceToken}`);
   const configured = PROVIDERS.filter((p) => p.configured(cfg.signin));
-  say(`\n  Sign-in providers register these callback URLs (docs/SIGNIN.md):`);
+  say(`\n  Sign-in providers register these callback URLs:`);
   for (const p of PROVIDERS) say(`    ${p.id.padEnd(7)}${origin}/auth/${p.id}/callback${configured.includes(p) ? "" : "   (not configured)"}`);
   say(`  Clone URLs look like ${origin}/<owner>/<repo>.git`);
   if (dryRun) {
