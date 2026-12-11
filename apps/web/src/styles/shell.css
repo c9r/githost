@@ -3,7 +3,7 @@
 
 /* ---- Global header */
 .app-header {
-  background: var(--bg-header);
+  background: var(--bg-chrome);
   border-bottom: 1px solid var(--border-default);
   position: relative;
   z-index: var(--z-header);
@@ -194,7 +194,7 @@ summary::-webkit-details-marker {
    box, inside the 1px border), ringed 2px in the button's own background in each state so it
    reads as cut out of the button, not pinned on its corner. The glyph stays centered. */
 .notif {
-  --notif-ring: var(--bg-header);
+  --notif-ring: var(--bg-chrome);
 }
 .notif:hover {
   --notif-ring: var(--bg-hover);

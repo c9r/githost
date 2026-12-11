@@ -1,57 +1,138 @@
 ---
 /**
- * Submit a review of the current head: a comment, an approval, or a request for changes. Approve
- * and request changes are offered only to whoever may review (never the author); everyone who may
- * comment can leave a review comment. When the verdicts are withheld, a line says why.
+ * The decision: githost's three equal answers to "should this head merge?", driven by the
+ * decision's `viewer` fields wherever the viewer holds an open review or merge decision on this
+ * pull (docs/API.md "Delegation"), and by role otherwise:
+ * - a writer who isn't the author: Approve, Send feedback, Ask ‹who› to decide;
+ * - the author: one plain line ("You opened this, so someone else decides") and Ask ‹who› to
+ *   decide; no disabled buttons. A decision delegated back to the author under
+ *   allow_delegated_self_approval gives the full row, because `viewer` says so;
+ * - a reader: the reason only.
+ * Delegating posts to the decisions API (lib/collab-forms.ts): the held decision is delegated, or
+ * with none held a merge decision is asked of the named person. Behavior ported from 8eed329a.
  *
- * @example <ReviewForm pull={pull} can={can} />
+ * @example <ReviewForm pull={pull} can={can} me={me?.name} decision={held} />
  */
 import type { Abilities, Pull } from "../../lib/collab";
+import type { Decision } from "../../lib/api";
 import { short } from "../../lib/format";
-interface Props { pull: Pull; can: Abilities; id?: string }
-const { pull, can, id = "review" } = Astro.props;
+import Icon from "../Icon.astro";
+interface Props { pull: Pull; can: Abilities; id?: string; me?: string | null; decision?: Decision | null }
+const { pull, can, id = "review", me = null, decision = null } = Astro.props;
 const open = pull.state === "open" && !pull.merged;
+const v = decision?.viewer;
+const author = !!me && me === pull.user.login;
+const approve = v ? v.approve.allowed : can.can_review.ok;
+const feedback = v ? v.feedback.allowed : can.can_review.ok;
+const delegate = v ? v.delegate.allowed : can.can_review.ok || author;
+const full = approve || feedback;
+// Who to ask by default: the asker (for a held decision), else the author (a writer's row), else
+// the first suggested or requested reviewer (the author's row).
+const who = v?.delegate.asker?.login ?? (!author ? pull.user.login : v?.delegate.suggested?.[0]?.login ?? pull.requested_reviewers?.[0]?.login ?? "");
 ---
-{open && can.can_comment.ok && (
-  <section class="review-form" aria-labelledby={`${id}-h`} id={id}>
-    <h2 id={`${id}-h`} class="rf-title">Review changes <span class="rf-head">at <span class="mono">{short(pull.head.sha)}</span></span></h2>
-    <form method="post" class="stack">
-      <input type="hidden" name="action" value="review" />
-      <input type="hidden" name="head" value={pull.head.sha} />
-      <div class="field">
-        <label for={`${id}-body`} class="sr-only">Your review of {short(pull.head.sha)}</label>
-        <textarea id={`${id}-body`} name="body" rows="4" placeholder="Summarize your review" aria-describedby={`${id}-hint`}></textarea>
-        <span class="hint" id={`${id}-hint`}>Requesting changes takes a note saying what to change; it appears in the author's event feed.</span>
-      </div>
-      <fieldset class="rf-choices">
-        <legend class="sr-only">Review</legend>
-        <label class="rf-choice"><input type="radio" name="event" value="COMMENT" checked /><span class="rf-c-t">Comment</span><span class="rf-c-h">Feedback only</span></label>
-        {can.can_review.ok && (
-          <>
-            <label class="rf-choice rf-approve"><input type="radio" name="event" value="APPROVE" /><span class="rf-c-t">Approve</span><span class="rf-c-h">Ready to merge at this head</span></label>
-            <label class="rf-choice rf-changes"><input type="radio" name="event" value="REQUEST_CHANGES" /><span class="rf-c-t">Request changes</span><span class="rf-c-h">Asks for a new revision</span></label>
-          </>
-        )}
-      </fieldset>
-      {!can.can_review.ok && <p class="hint">{can.can_review.why}</p>}
-      <div class="rf-actions"><button type="submit" class="btn btn-primary">Submit review</button></div>
-    </form>
+{open && (full || delegate || me) && (
+  <section class:list={["review-form", { "rf-full": full }]} aria-labelledby={`${id}-h`} id={id}>
+    <header class="rf-head">
+      <h2 id={`${id}-h`} class="rf-title">{full ? "Your call" : "Who decides"} <span class="rf-on">on <span class="mono">{short(pull.head.sha)}</span></span></h2>
+      <p class="rf-lede">{full ? "Three answers, each recorded in the conversation. A hand-off can be taken back while it's open." : !delegate ? "Only writers decide on this repository." : "You opened this, so someone else decides."}</p>
+    </header>
+    {(full || delegate) && (
+      <form method="post" class="rf-form">
+        <input type="hidden" name="action" value="review" />
+        <input type="hidden" name="head" value={pull.head.sha} />
+        {decision && <input type="hidden" name="decision" value={decision.id} />}
+        {who && <input type="hidden" name="delegate_default" value={who} />}
+        <fieldset class="rf-choices">
+          <legend class="sr-only">{full ? "Your decision" : "Who decides"}</legend>
+          {approve && (
+            <label class="rf-choice rf-approve">
+              <input type="radio" name="event" value="APPROVE" aria-keyshortcuts="A" />
+              <span class="rf-icon" aria-hidden="true"><Icon name="check" /></span>
+              <span class="rf-name">Approve<kbd class="rf-key" aria-hidden="true">A</kbd></span>
+              <span class="rf-what">Ready to merge at this head{v && v.approve.counts === false ? " (recorded; it doesn't count toward the rule)" : ""}.</span>
+            </label>
+          )}
+          {feedback && (
+            <label class="rf-choice rf-feedback">
+              <input type="radio" name="event" value="REQUEST_CHANGES" aria-keyshortcuts="F" />
+              <span class="rf-icon" aria-hidden="true"><Icon name="comment" /></span>
+              <span class="rf-name">Send feedback<kbd class="rf-key" aria-hidden="true">F</kbd></span>
+              <span class="rf-what">Send {pull.user.login} a change or a question.</span>
+            </label>
+          )}
+          {delegate && (
+            <label class="rf-choice rf-delegate">
+              <input type="radio" name="event" value="DELEGATE" aria-keyshortcuts="D" checked={!full} />
+              <span class="rf-icon" aria-hidden="true"><Icon name="people" /></span>
+              <span class="rf-name">Ask {who || "someone"} to decide<kbd class="rf-key" aria-hidden="true">D</kbd></span>
+              <span class="rf-what">Hand this decision to {who ? <>{who}, or to </> : <>an agent or a person: </>}<input class="rf-who" type="text" name="delegate" aria-label={who ? "Or someone else: an agent or a person" : "Who should decide: an agent or a person"} placeholder="planner" size="8" />.</span>
+            </label>
+          )}
+        </fieldset>
+        <div class="rf-note">
+          <label for={`${id}-body`} class="rf-note-l">Note <span class="hint">optional; needed for feedback</span></label>
+          <textarea id={`${id}-body`} name="body" rows="3" placeholder="What should they know?"></textarea>
+        </div>
+        <div class="rf-actions">
+          <p class="hint rf-after">The author is told at once; agents see it in their event feed.</p>
+          <button type="submit" class="btn btn-primary rf-send">{full && <span class="rf-l0">Choose an answer</span>}{approve && <span class="rf-l rf-l-APPROVE">Approve</span>}{feedback && <span class="rf-l rf-l-REQUEST_CHANGES">Send feedback</span>}<span class="rf-l rf-l-DELEGATE">Ask {who || "them"} to decide</span></button>
+        </div>
+      </form>
+    )}
   </section>
 )}
+<script>
+  // Keys for the decision, shown on each choice: A, F, D. Active only while focus is in the decision
+  // (WCAG 2.1.4: single-key shortcuts only on focus), and never while typing the note.
+  for (const form of document.querySelectorAll<HTMLElement>(".review-form")) {
+    form.addEventListener("keydown", (e) => {
+      if (e.metaKey || e.ctrlKey || e.altKey || (e.target as HTMLElement).closest("textarea, input[type=text]")) return;
+      const v = ({ a: "APPROVE", f: "REQUEST_CHANGES", d: "DELEGATE" } as Record<string, string>)[e.key.toLowerCase()];
+      const input = v && form.querySelector<HTMLInputElement>(`input[name="event"][value="${v}"]`);
+      if (input) { e.preventDefault(); input.checked = true; input.focus(); }
+    });
+  }
+</script>
 <style>
-  .review-form { border: 1px solid var(--border-default); border-radius: var(--radius-card); padding: var(--space-4) var(--card-pad) var(--card-pad); background: var(--bg-canvas); box-shadow: var(--shadow-card); display: flex; flex-direction: column; gap: var(--space-3); }
-  .rf-title { font-size: var(--text-md); font-weight: var(--fw-semibold); margin: 0; }
-  .rf-head { font-size: var(--text-meta); font-weight: var(--fw-normal); color: var(--fg-muted); margin-left: var(--space-1); }
-  .review-form p { margin: 0; }
-  /* The verdict: three choices side by side, each a small card; the chosen one takes its color. */
-  .rf-choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: var(--space-2); }
-  .rf-choice { --tone: var(--fg-accent); --tint: var(--bg-accent-subtle); display: grid; grid-template-columns: auto 1fr; column-gap: var(--space-2); align-items: center; padding: var(--space-2) var(--space-3); border: 1px solid var(--border-default); border-radius: var(--radius-md); cursor: pointer; font-weight: var(--fw-normal); }
-  .rf-choice:hover { background: var(--bg-hover); }
+  /* The decision is the page's signature: a sheet set apart by a warm ink edge, its question, then
+     three equal answers side by side, each named by its effect, then the note and the act. */
+  .review-form { position: relative; border: 1px solid var(--border-default); border-radius: var(--radius-card); background: var(--bg-canvas); box-shadow: var(--shadow-card); overflow: hidden; }
+  .review-form::before { content: ""; position: absolute; inset: 0 0 auto; height: 3px; background: var(--fg-default); }
+  .rf-head { padding: var(--space-5) var(--card-pad) var(--space-3); display: flex; flex-direction: column; gap: var(--space-1); }
+  .rf-title { margin: 0; font-size: var(--text-lg); font-weight: var(--fw-semibold); letter-spacing: -0.012em; }
+  .rf-on { font-size: var(--text-sm); font-weight: var(--fw-normal); color: var(--fg-muted); margin-left: var(--space-1); letter-spacing: 0; }
+  .rf-lede { margin: 0; color: var(--fg-muted); font-size: var(--text-sm); }
+  .rf-form { display: flex; flex-direction: column; gap: var(--space-4); padding: var(--space-1) var(--card-pad) var(--card-pad); }
+  .rf-choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); gap: var(--space-3); border: 0; padding: 0; margin: 0; min-width: 0; }
+  .rf-choice { --tone: var(--fg-default); --tint: var(--bg-neutral); position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-areas: "icon name" "icon what"; column-gap: var(--space-3); row-gap: 2px; align-items: start; padding: var(--space-3) var(--space-4); border: 1px solid var(--border-default); border-radius: var(--radius-md); background: var(--bg-canvas); cursor: pointer; font-weight: var(--fw-normal); transition: border-color 120ms, background-color 120ms; }
   .rf-approve { --tone: var(--fg-success); --tint: var(--bg-success-subtle); }
-  .rf-changes { --tone: var(--fg-danger); --tint: var(--bg-danger-subtle); }
-  .rf-choice input { margin: 0; width: 1rem; height: 1rem; accent-color: var(--tone); }
-  .rf-c-t { font-weight: var(--fw-medium); font-size: var(--text-sm); }
-  .rf-c-h { grid-column: 2; color: var(--fg-muted); font-size: var(--text-meta); }
-  .rf-choice:has(input:checked) { border-color: var(--tone); background: var(--tint); box-shadow: inset 0 0 0 1px var(--tone); }
-  .rf-actions { display: flex; justify-content: flex-end; }
+  .rf-feedback { --tone: var(--fg-accent); --tint: var(--bg-accent-subtle); }
+  .rf-delegate { --tone: var(--fg-default); --tint: var(--bg-neutral); }
+  .rf-choice:hover { border-color: var(--border-control); background: var(--bg-subtle); }
+  .rf-choice > input[type="radio"] { position: absolute; inset: 0; opacity: 0; margin: 0; cursor: pointer; }
+  .rf-choice:has(input:focus-visible) { outline: var(--focus-width) solid var(--focus-color); outline-offset: var(--focus-offset); }
+  .rf-icon { grid-area: icon; display: inline-flex; align-items: center; justify-content: center; width: 2rem; height: 2rem; border-radius: var(--radius-full); color: var(--tone); background: var(--tint); }
+  .rf-name { grid-area: name; display: flex; align-items: center; gap: var(--space-2); font-size: var(--text-sm); font-weight: var(--fw-semibold); padding-top: 0.125rem; }
+  .rf-what { grid-area: what; font-size: var(--text-meta); color: var(--fg-muted); }
+  .rf-key { margin-left: auto; font: 500 var(--text-xs) / 1 var(--font-mono); color: var(--fg-subtle); border: 1px solid var(--border-default); border-radius: var(--radius-sm); padding: 2px 5px; background: var(--bg-subtle); }
+  /* Chosen: an ink edge on a selected fill. The answer's own color stays in its icon. */
+  .rf-choice:has(input:checked) { border-color: var(--fg-default); background: var(--bg-selected); box-shadow: inset 0 0 0 1px var(--fg-default); }
+  .rf-choice:has(input:checked) .rf-icon { color: var(--fg-on-emphasis); background: var(--tone); }
+  .rf-who { position: relative; z-index: 1; width: auto; min-height: 0; padding: 0 var(--space-1); font-family: var(--font-mono); font-size: var(--text-xs); color: var(--fg-default); background: var(--bg-canvas); }
+  .rf-note { display: flex; flex-direction: column; gap: var(--space-1); }
+  .rf-note-l { font-size: var(--text-meta); }
+  .rf-note-l .hint { margin-left: var(--space-1); }
+  .rf-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-4); }
+  .rf-after { margin: 0; }
+  /* The act names the answer once one is chosen. */
+  .rf-l { display: none; }
+  .review-form:has(input[value="APPROVE"]:checked) .rf-l-APPROVE,
+  .review-form:has(input[value="REQUEST_CHANGES"]:checked) .rf-l-REQUEST_CHANGES,
+  .review-form:has(input[value="DELEGATE"]:checked) .rf-l-DELEGATE { display: inline; }
+  .review-form:has(input[name="event"]:checked) .rf-l0 { display: none; }
+  @media (pointer: coarse) { .rf-key { display: none; } }
+  @media (max-width: 47.99rem) { .rf-choices { grid-template-columns: minmax(0, 1fr); } }
+  @media (forced-colors: active) {
+    .rf-choice:has(input:checked) { forced-color-adjust: none; background: Highlight; color: HighlightText; }
+  }
 </style>

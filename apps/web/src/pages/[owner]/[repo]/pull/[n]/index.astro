@@ -21,7 +21,7 @@ import Icon from "../../../../../components/Icon.astro";
 import Layout from "../../../../../layouts/Layout.astro";
 import { abilities, kindOf, ms, type PullReview } from "../../../../../lib/collab";
 import { after, failure, issueAction, mergeFailure, pullAction } from "../../../../../lib/collab-forms";
-import { pullPath, short, repoParam } from "../../../../../lib/format";
+import { pullCommitsPath, pullFilesPath, pullPath, short, repoParam } from "../../../../../lib/format";
 import { flash, load } from "../../../../../lib/page";
 import { threads } from "../../../../../lib/threads";
 
@@ -57,6 +57,9 @@ const [repo, { pull, reviews, reviewComments }, { issue, comments, events }, { l
 const can = abilities(me, repo, pull, reviews.items);
 const note = flash(Astro.url);
 const head = pull.head.sha;
+// The review or merge decision the viewer holds on this pull, if any: its `viewer` fields drive the
+// decision (one call; none if it fails).
+const held = me ? (await api.decisionsOn(name, n).catch(() => [])).find((d) => d.kind === "review" || d.kind === "merge") ?? null : null;
 // The head's checks (two calls; none shown if they fail).
 const [checks, status] = await Promise.all([api.ci.checkRuns(name, head).catch(() => null), api.ci.status(name, head).catch(() => null)]);
 const ts = threads(reviewComments.items, head);
@@ -92,6 +95,15 @@ const verb = (r: PullReview) =>
   r.state === "APPROVED" ? "approved these changes" : r.state === "CHANGES_REQUESTED" ? "requested changes" : r.state === "DISMISSED" ? "reviewed (dismissed)" : "reviewed";
 // The merge station's tone, for its icon on the rail: what the merge box's first line says.
 const tone = pull.merged ? "done" : pull.state === "closed" ? "danger" : counting.some((r) => r.state === "CHANGES_REQUESTED") || pull.mergeable === false ? "danger" : can.can_merge.ok ? "success" : "attention";
+// The merge station leads to the act: a reviewer who could unblock it is sent to the review form.
+const reviewAct = !!me && pull.state === "open" && !pull.merged && !can.can_merge.ok && (held?.viewer ? held.viewer.approve.allowed || held.viewer.feedback.allowed : can.can_review.ok);
+// Everyone who has spoken here, agents and people, in order of first appearance.
+const participants = [...new Map([pull.user, ...comments.items.map((c) => c.user), ...reviews.items.map((r) => r.user), ...reviewComments.items.map((c) => c.user)].map((u) => [u.login, u])).values()];
+// The diffstat's five blocks, GitHub's way: added, deleted, and the rest unchanged.
+const changed = (pull.additions ?? 0) + (pull.deletions ?? 0);
+const addBlocks = changed ? Math.round((5 * (pull.additions ?? 0)) / Math.max(changed, 5)) : 0;
+const delBlocks = changed ? Math.min(5 - addBlocks, Math.round((5 * (pull.deletions ?? 0)) / Math.max(changed, 5)) || (pull.deletions ? 1 : 0)) : 0;
+const blocks = [...Array(addBlocks).fill("add"), ...Array(delBlocks).fill("del"), ...Array(Math.max(0, 5 - addBlocks - delBlocks)).fill("none")];
 const editing = Astro.url.searchParams.get("edit") === "1" && can.can_edit.ok;
 const requested = pull.requested_reviewers.filter((u) => !latest.has(u.login));
 // Reviewers who only commented (no verdict that still counts), listed once each, as GitHub does.
@@ -137,20 +149,30 @@ const commenters = [...new Map(reviews.items.filter((r) => r.state === "COMMENTE
         <div class="gutter-item station">
           <span class:list={["station-icon", `tone-${tone}`]} aria-hidden="true"><Icon name={pull.merged ? "git-merge" : pull.state === "closed" ? "git-pull-request-closed" : tone === "success" ? "check" : tone === "danger" ? "x" : "git-pull-request"} /></span>
           <div class="station-card">
-            <MergeBox repo={name} pull={pull} reviews={counting} can={can.can_merge} protectedBase={protectedBase} canComment={can.can_comment.ok} checks={checks?.check_runs ?? []} statuses={status?.statuses ?? []} />
-            <ChecksSummary repo={name} checks={checks?.check_runs ?? []} statuses={status?.statuses ?? []} canApprove={!!me && viewerCan(repo, "actions:write")} />
+            <MergeBox repo={name} pull={pull} reviews={counting} can={can.can_merge} protectedBase={protectedBase} canComment={can.can_comment.ok} checks={checks?.check_runs ?? []} statuses={status?.statuses ?? []}>
+              {reviewAct && <Button slot="act" href="#review" variant="primary">Make your call</Button>}
+              {pull.state === "open" && !pull.merged && ((checks?.check_runs.length ?? 0) + (status?.statuses.length ?? 0)) > 0 && <ChecksSummary slot="checks" row repo={name} checks={checks?.check_runs ?? []} statuses={status?.statuses ?? []} canApprove={!!me && viewerCan(repo, "actions:write")} />}
+            </MergeBox>
+            {(pull.state !== "open" || pull.merged) && <ChecksSummary repo={name} checks={checks?.check_runs ?? []} statuses={status?.statuses ?? []} canApprove={!!me && viewerCan(repo, "actions:write")} />}
           </div>
         </div>
         {me && <div class="gutter-item">
           <span class="gutter-mark"><IdentityMark name={me.name} kind={me.kind} size={32} /></span>
           <div class="stack-lg">
-            <ReviewForm pull={pull} can={can} />
+            <ReviewForm pull={pull} can={can} me={me?.name} decision={held} />
             <Composer noun="pull request" state={pull.state} merged={pull.merged} can={can} />
           </div>
         </div>}
         {!me && <Composer noun="pull request" state={pull.state} merged={pull.merged} can={can} />}
       </div>
       <Sidebar repo={name} issue={pull} labels={labels.items} milestones={milestones.items} assignees={people.items} can={can.can_label} pull>
+        {pull.additions != null && pull.deletions != null && (
+          <section class="side-sec diffstat" aria-labelledby="side-diff">
+            <h2 id="side-diff" class="sr-only">Changes</h2>
+            <p class="ds-row"><span class="ds-add">+{pull.additions}</span> <span class="ds-del">−{pull.deletions}</span><span class="ds-bar" aria-hidden="true">{blocks.map((b) => <span class={`ds-b ds-${b}`} />)}</span></p>
+            <p class="ds-meta"><a href={pullFilesPath(name, n)}>{pull.changed_files ?? 0} {pull.changed_files === 1 ? "file" : "files"}</a> · <a href={pullCommitsPath(name, n)}>{pull.commits ?? 0} {pull.commits === 1 ? "commit" : "commits"}</a></p>
+          </section>
+        )}
         <section class="side-sec" aria-labelledby="side-reviewers">
           <h2 id="side-reviewers" class="side-h">Reviewers</h2>
           {latest.size === 0 && requested.length === 0 && commenters.length === 0 ? <p class="muted small">No reviews yet</p> : (
@@ -164,6 +186,12 @@ const commenters = [...new Map(reviews.items.filter((r) => r.state === "COMMENTE
               {requested.map((u) => <li class="reviewer"><Who name={u.login} kind={kindOf(u)} showKind /><StateLabel state="pending" label="review requested" size="sm" /></li>)}
             </ul>
           )}
+        </section>
+        <section class="side-sec" aria-labelledby="side-people">
+          <h2 id="side-people" class="side-h">In this conversation <span class="side-n">{participants.length}</span></h2>
+          <ul class="people">
+            {participants.map((u) => <li><Who name={u.login} kind={kindOf(u)} size={24} /><span class:list={["people-kind", kindOf(u) === "agent" ? "is-agent" : "is-human"]}>{kindOf(u) === "agent" ? "agent" : "person"}{u.login === pull.user.login ? " · author" : ""}</span></li>)}
+          </ul>
         </section>
       </Sidebar>
     </div>
@@ -194,13 +222,32 @@ const commenters = [...new Map(reviews.items.filter((r) => r.state === "COMMENTE
   .station-card { border: 1px solid var(--border-default); border-radius: var(--radius-card); background: var(--bg-canvas); box-shadow: var(--shadow-card); overflow: hidden; }
   .station-card :global(> *) { border: 0; border-radius: 0; box-shadow: none; background: transparent; }
   .station-card :global(> * + *) { border-top: 1px solid var(--border-muted); }
+  .station-card { border-color: color-mix(in oklab, var(--station-tone, var(--fg-attention)) 30%, var(--border-default)); }
+  .station-act { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-4); padding: var(--space-3) var(--card-pad); background: var(--bg-subtle); }
+  .act-text { margin: 0; color: var(--fg-muted); font-size: var(--text-sm); }
+  /* Checks inside the station read as more of its requirements: an icon and a word, no pills. */
+  .station-card :global(.checks .state-sm) { background: none; border: 0; padding: 0; min-height: 0; font-size: var(--text-meta); }
+  .station-card :global(.checks-roll .state-sm) { display: none; }
   @media (max-width: 47.99rem) {
     .gutter-item { grid-template-columns: minmax(0, 1fr); }
     .gutter-item > .gutter-mark, .gutter-item > .station-icon { display: none; }
   }
-  .side-sec { padding-bottom: var(--space-4); border-bottom: 1px solid var(--border-default); display: flex; flex-direction: column; gap: var(--space-2); }
-  .side-h { font-size: var(--text-meta); font-weight: var(--fw-semibold); color: var(--fg-default); margin: 0; }
+  .side-sec { padding: var(--space-4) var(--card-pad); border-bottom: 1px solid var(--border-muted); display: flex; flex-direction: column; gap: var(--space-2); }
+  .side-h { font-size: var(--text-meta); font-weight: var(--fw-semibold); color: var(--fg-muted); margin: 0; }
   .side-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); font-size: var(--text-sm); }
+  .side-n { font-weight: var(--fw-normal); color: var(--fg-subtle); margin-left: var(--space-1); }
+  .ds-row { display: flex; align-items: center; gap: var(--space-2); font-family: var(--font-mono); font-size: var(--text-sm); font-weight: var(--fw-semibold); }
+  .ds-add { color: var(--fg-success); }
+  .ds-del { color: var(--fg-danger); }
+  .ds-bar { display: inline-flex; gap: 2px; margin-left: auto; }
+  .ds-b { width: 9px; height: 9px; border-radius: 2px; background: var(--bg-neutral); }
+  .ds-add.ds-b, .ds-b.ds-add { background: var(--bg-success-emphasis); }
+  .ds-b.ds-del { background: var(--bg-danger-emphasis); }
+  .ds-meta { font-size: var(--text-meta); color: var(--fg-muted); }
+  .ds-meta a { color: inherit; }
+  .people { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); font-size: var(--text-sm); }
+  .people li { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
+  .people-kind { font-size: var(--text-meta); color: var(--fg-subtle); }
   .reviewer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--space-1); align-items: center; }
   .side-sec p { margin: 0; }
 </style>
