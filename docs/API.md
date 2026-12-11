@@ -1298,12 +1298,10 @@ and the resulting state over REST:
   `gh api graphql` (variables; an outsider gets GitHub's `NOT_FOUND`);
 - `gh repo view` (also `--json`), `gh repo clone`, `gh repo create --private [--clone]`;
 - `gh issue create`, `list` (also `--state`, `--json`), `view` (also `--comments`), `comment`, `close`;
-- `gh pr create -H -B`, `list` (also `--json`), `view`, `checks --watch`, `review --approve`,
+- `gh pr create -H -B`, `list` (also `--json`), `view`, `checks --watch`, `diff` (also `--patch`,
+  `--name-only`), `review --approve`,
   `merge --merge | --squash --delete-branch | --auto` (auto-merge waits on a required check);
 - `gh run list` (also `--json`), `view` (also `--log`), `watch --exit-status`, `rerun`.
-
-Written and waiting (listed as `PENDING` in `tests/gh/run.mjs`): `gh pr diff`, which needs
-`GET …/pulls/:n` as `application/vnd.github.v3.diff`.
 
 **The query catalog.** `tests/gh/catalog.json` lists every GraphQL operation (by a hash of its
 whitespace-normalized text) and REST call that these commands send. The suite fails if gh sends
@@ -1338,7 +1336,6 @@ depends on something githost doesn't have.
   asked for, so an unknown field set is a new operation, and may ask for fields githost lacks.
 - Interactive flows (prompts, `--web`, editors): the suite runs with `GH_PROMPT_DISABLED=1`.
 
-**Not yet working (in progress):** `gh pr diff` (above).
 
 ## GraphQL (`POST /api/graphql`)
 
