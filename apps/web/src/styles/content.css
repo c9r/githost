@@ -358,7 +358,7 @@ table.code tr.note td {
   position: relative; /* contains its absolutely placed sr-only text, so that can't widen the page */
   font-size: 85%;
   line-height: 1.45;
-  background: var(--bg-subtle);
+  background: var(--bg-inset);
   border: 1px solid var(--border-muted);
   border-radius: var(--radius-md);
 }
