@@ -34,6 +34,8 @@ struct State {
     /// Every concurrency ask: (kind, id, body); a job's group from its first ask.
     conc: Vec<(String, u64, Value)>,
     conc_groups: BTreeMap<(String, u64), String>,
+    /// Every upload-pack request: its filter line, if any ("" for none).
+    fetches: Vec<String>,
 }
 
 /// The fake's concurrency answers, by group name: "wait…" is pending for two asks, then
@@ -128,10 +130,27 @@ fn serve(st: &Arc<Mutex<State>>, repos: &Path, mut req: tiny_http::Request) {
     };
     let parts: Vec<&str> = url.trim_start_matches('/').split('/').collect();
     match parts.as_slice() {
+        ["internal", "ci", "workflows", owner, name, sha] => {
+            // As the engine answers: .github/workflows/*.yml|yaml at the commit, sorted.
+            let dir = repos.join(owner).join(name);
+            let ls = Command::new("git").args(["ls-tree", &format!("{sha}:.github/workflows")]).current_dir(&dir).output().unwrap();
+            let mut files = Vec::new();
+            for l in String::from_utf8_lossy(&ls.stdout).lines() {
+                let (meta, n) = l.split_once('\t').unwrap();
+                let f: Vec<&str> = meta.split(' ').collect();
+                if f[1] == "blob" && (n.ends_with(".yml") || n.ends_with(".yaml")) {
+                    let b = Command::new("git").args(["cat-file", "blob", f[2]]).current_dir(&dir).output().unwrap();
+                    files.push(json!({"path": format!(".github/workflows/{n}"), "content": String::from_utf8_lossy(&b.stdout)}));
+                }
+            }
+            json_resp(req, json!({"files": files, "truncated": false}));
+        }
         ["internal", "ci", "git", owner, name, "git-upload-pack"] => {
             let dir = repos.join(owner).join(name);
+            let filter = String::from_utf8_lossy(&body).lines().find_map(|l| l.get(4..).and_then(|l| l.strip_prefix("filter ")).map(str::to_string)).unwrap_or_default();
+            st.lock().unwrap().fetches.push(filter);
             let mut child = Command::new("git")
-                .args(["-c", "uploadpack.allowAnySHA1InWant=true", "upload-pack", "--stateless-rpc"])
+                .args(["-c", "uploadpack.allowAnySHA1InWant=true", "-c", "uploadpack.allowFilter=true", "upload-pack", "--stateless-rpc"])
                 .arg(&dir)
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
@@ -1188,5 +1207,33 @@ jobs:
     assert_eq!(e.message, "bad thing: ***\nsecond line");
     let log = fake.log("build");
     assert!(!log.contains("s3cr3t-value"), "{log}");
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[test]
+fn dispatch_reads_workflows_before_fetching() {
+    let root = tmp("nowf");
+    let repos = root.join("repos");
+    let fake = Fake::start(&repos);
+    let sh = shared(&fake, &root.join("data"));
+    // A push without workflow files: nothing fetched, nothing registered.
+    let sha = commit(&repos, "acme/nowf", &[("README", "x"), ("big.bin", &"y".repeat(1 << 20))]);
+    dispatch::handle(&sh, push("acme/nowf", &sha, None));
+    {
+        let s = fake.state.lock().unwrap();
+        assert!(s.fetches.is_empty(), "fetched {:?}", s.fetches);
+        assert!(s.runs.is_empty());
+    }
+    // With a workflow that doesn't fire (a paths filter the push misses): commits and trees, no
+    // blobs; no job, so no checkout.
+    let wf = "on:\n  push:\n    paths: ['src/**']\njobs:\n  a:\n    runs-on: x\n    steps:\n      - uses: actions/checkout@v4\n";
+    let sha2 = commit(&repos, "acme/nowf", &[(".github/workflows/p.yml", wf), ("README", "z")]);
+    dispatch::handle(&sh, push("acme/nowf", &sha2, Some(&sha)));
+    assert_eq!(fake.state.lock().unwrap().fetches, vec!["blob:none".to_string()]);
+    // One that fires and checks out: commits only for the dispatch, the whole tree for the job.
+    let sha3 = commit(&repos, "acme/nowf", &[(".github/workflows/p.yml", &wf.replace("paths: ['src/**']", "branches: [main]")), ("README", "w")]);
+    dispatch::handle(&sh, push("acme/nowf", &sha3, Some(&sha2)));
+    assert_eq!(fake.conclusion("a"), "success", "{}", fake.log("a"));
+    assert_eq!(fake.state.lock().unwrap().fetches[1..], ["tree:0".to_string(), String::new()]);
     std::fs::remove_dir_all(&root).ok();
 }
