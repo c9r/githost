@@ -8,10 +8,12 @@
   position: relative;
   z-index: var(--z-header);
 }
+/* No vertical padding: the sections take the header's full height, so the current one's bar sits
+   on the header's bottom border; everything else is centred in the 3.5rem row. */
 .app-header-inner {
   max-width: var(--page-max);
   margin: 0 auto;
-  padding: var(--space-3) var(--page-pad);
+  padding: 0 var(--page-pad);
   display: flex;
   align-items: center;
   gap: var(--space-2);
@@ -37,9 +39,14 @@
 }
 
 /* Sections, inline beside the brand at lg and up. */
+/* Sections, inline beside the brand at lg and up. Each link is the header's full height with its
+   text centred; the current one is marked only by a 2px --border-current bar ON the header's
+   bottom border (overlapping it, as the repository tabs' bar sits on theirs), the item's full
+   width. No background, current or hovered. Hover: a --border-default bar in the same place. */
 .sections {
   margin-left: var(--space-3);
   min-width: 0;
+  align-self: stretch;
 }
 .sections ul {
   list-style: none;
@@ -47,25 +54,40 @@
   padding: 0;
   display: flex;
   gap: var(--space-1);
+  height: 100%;
+}
+.sections li {
+  display: flex;
 }
 .sections a {
   position: relative;
   display: inline-flex;
   align-items: center;
-  min-height: var(--control-md);
+  min-height: 3.5rem;
   padding: 0 var(--space-2);
-  border-radius: var(--radius-md);
   color: var(--fg-default);
   font-weight: var(--fw-medium);
   white-space: nowrap;
 }
 .sections a:hover {
-  background: var(--bg-hover);
   text-decoration: none;
 }
 .sections a[aria-current="page"] {
   font-weight: var(--fw-semibold);
-  background: var(--bg-selected);
+}
+.sections a:focus-visible {
+  outline-offset: -2px;
+}
+/* Reserve the bold width so the row doesn't shift when the current section changes. */
+.sections .section-label {
+  display: inline-grid;
+}
+.sections .section-label::after {
+  content: attr(data-text);
+  font-weight: var(--fw-semibold);
+  height: 0;
+  visibility: hidden;
+  overflow: hidden;
 }
 
 .app-header-tools {
@@ -92,16 +114,18 @@
   cursor: pointer;
   font: inherit;
 }
-/* The header button for the page you are on (the bell on /notifications): the sections' selected
-   tint, and the shared flat current-item bar (components.css), not an outline. */
-.icon-btn[aria-current="page"] {
-  background: var(--bg-selected);
-  color: var(--fg-default);
-}
 .icon-btn:hover {
   background: var(--bg-hover);
   color: var(--fg-default);
   text-decoration: none;
+}
+/* The header button for the page you are on (the bell on /notifications): the button's selected
+   style, a fill and a stronger border; no bar under a bordered square. Hovered, it stays selected. */
+.icon-btn[aria-current="page"],
+.icon-btn[aria-current="page"]:hover {
+  background: var(--bg-selected);
+  border-color: var(--border-emphasis);
+  color: var(--fg-default);
 }
 summary.icon-btn,
 summary.btn,
@@ -359,15 +383,19 @@ summary::-webkit-details-marker {
   background: var(--bg-selected);
   font-weight: var(--fw-semibold);
 }
-/* The current-item bar (components.css), vertical: a flat border, not an inset shadow. */
+/* The current-item bar, vertical: flush on the item's left edge, its full height, square ends; the
+   item's left corners are square so the bar isn't inside a rounded corner. */
+.nav-list a[aria-current="page"] {
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+}
 .nav-list a[aria-current="page"]::before {
   content: "";
   position: absolute;
   left: 0;
-  top: var(--space-1);
-  bottom: var(--space-1);
+  top: 0;
+  bottom: 0;
   border-left: 3px solid var(--border-current);
-  border-radius: 2px;
   pointer-events: none;
 }
 

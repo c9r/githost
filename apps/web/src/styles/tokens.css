@@ -43,6 +43,8 @@
   --border-control: light-dark(#818b98, #6e7884);
   /* The current tab's underline (≥ 3:1; the tab is also bold and aria-current). */
   --border-current: light-dark(#cf4a2e, #f78166);
+  /* A selected control's border (the bell on its own page): stronger than --border-default. */
+  --border-emphasis: light-dark(#59636e, #9198a1);
 
   /* ---- Roles. Each status colour means one thing everywhere (docs/UI.md, "Status"):
      accent = open / links / selection, success = approved / clean, danger = rejected / conflict,
