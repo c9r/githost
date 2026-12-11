@@ -3,7 +3,7 @@
 // next version, never an edit to one that has shipped. The order of REPO_MIGRATIONS is the
 // order entries apply in.
 import { ensureRateTables } from "../accounts/ratelimit";
-import { ensureSchema as ensureCiSchema } from "../ci/store";
+import { ensureSchema as ensureCiSchema, forgetSchema as forgetCiSchema } from "../ci/store";
 import { ensureEventTables } from "../events/emit";
 import { FORK_SCHEMA } from "../forks/store";
 import { ensureHookTables } from "../hooks/store";
@@ -150,7 +150,11 @@ export const REPO_MIGRATIONS: readonly Migration[] = [
   baseline("protection", (s) => s.sql.exec(PROTECTION_SCHEMA)),
   baseline("collab", migrateCollab),
   baseline("decisions", (s) => migrateDecisions(s.sql)),
-  // CI's tables, made lazily before versions began (ci/store.ts ensureSchema).
-  baseline("ci", (s) => ensureCiSchema(s.sql)),
+  // CI's tables, made lazily before versions began (ci/store.ts ensureSchema). Forgotten first: its
+  // made-once cache must not skip the tables when they are made again (a restore drops them).
+  baseline("ci", (s) => {
+    forgetCiSchema(s.sql);
+    ensureCiSchema(s.sql);
+  }),
   { aspect: "core", version: 2, name: "r2-layout", sql: core0002 },
 ];
