@@ -105,7 +105,20 @@ In order, from the least to the most drastic:
 1. **A bad upgrade.** Roll back the Workers: `npx wrangler rollback` for the gateway and the web Worker. This is safe back to the release you upgraded from, because every release's migrations leave data the previous release can still serve (`docs/UPGRADING.md`). Older code ignores migrations it doesn't know and serves the state anyway. It isn't safe two releases back, and Cloudflare refuses a rollback across a change to the Durable Object classes themselves. A release's notes say when it has one.
 2. **One repository damaged or deleted by mistake.** Restore its latest export into a new repository, or into the same name once you've deleted the damaged one.
 3. **Damage across the instance, within the last 30 days.** Use Cloudflare's point-in-time recovery:
-   - **SQLite Durable Objects** (repositories, accounts, the Registry) can each be restored to any point in the last 30 days. The object asks for a bookmark (`ctx.storage.getBookmarkForTime(time)`), calls `ctx.storage.onNextSessionRestoreBookmark(bookmark)`, and restarts (`ctx.abort()`). The call returns a bookmark for the moment just before the recovery, so a recovery can itself be undone. githost doesn't yet have an administrator command that does this for a given repository or account, so for now it takes a small Worker change. Source: Cloudflare, *SQLite-backed Durable Object Storage*, point-in-time recovery.
+   - **SQLite Durable Objects** (repositories, accounts, the Registry) can each be recovered to any moment in the last 30 days, with an administrator's token:
+
+     ```sh
+     pnpm backup pitr repo acme/web --at 2026-12-10T09:00:00Z
+     pnpm backup pitr account ada --at 2026-12-10T09:00:00Z
+     pnpm backup pitr registry --at 2026-12-10T09:00:00Z
+     ```
+
+     This calls `POST /api/admin/pitr`. The object's next session starts at that moment, and the command restarts it. The answer includes `undo`, a bookmark for the state just before the recovery: `pnpm backup pitr … --bookmark <undo>` puts it back. Cloudflare's point-in-time recovery restores the object's SQLite only. Three things follow from that:
+     - **Git data lives in R2.** A repack deletes old packs 15 minutes after it runs. If a repack ran after the moment you recover to, the recovered refs can point into packs that are gone. The command checks this and reports `missing_packs`. If any are missing, restore that repository from its export instead.
+     - **Cross-repository views follow.** A recovered repository tells the index its state afresh. The cross-repository feed may still show events from after the moment. A recovered account's place in those lists catches up with its next change.
+     - **Recover related objects to the same moment.** A repository's access rows and the accounts they name are separate objects, so recover them together.
+
+     Source: Cloudflare, *SQLite-backed Durable Object Storage*, point-in-time recovery.
    - **D1** (the mirrors): `npx wrangler d1 time-travel restore <database> --timestamp=<unix time>`. Retention is 30 days on Workers Paid, 7 on Free. The restore overwrites the database in place and prints a bookmark that undoes it. Because the D1 databases mirror the Durable Objects, restore them to the same moment, or have their writers mirror again after restoring the objects. Source: Cloudflare, *D1 Time Travel*.
 4. **Older than 30 days, or the account is gone.** Set up a new instance (`docs/SELFHOST.md`) and run `pnpm backup restore-all` on the latest backup.
 
@@ -113,6 +126,6 @@ In order, from the least to the most drastic:
 
 Locally, githost proves that an export is consistent and whole, and that a restore brings back everything it holds, on the same instance and on a second one (`tests/upgrade/`, and the export tests). It also proves that state written by an older githost is served by the current one and back again. These steps can't be run locally, and stay unproven until an instance runs on Cloudflare:
 
-- Durable Object point-in-time recovery (Cloudflare doesn't support it in local development) and D1 Time Travel.
+- Durable Object point-in-time recovery: locally, `pnpm backup pitr` reaches the object and is refused, because workerd keeps no history. That the recovered object serves, and that `undo` restores it, can only be shown on Cloudflare. The same goes for D1 Time Travel.
 - `wrangler rollback` of a real deployment onto migrated state.
 - Export and restore timings against R2 and the Workers limits in production, for a large repository.

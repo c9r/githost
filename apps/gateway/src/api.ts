@@ -772,6 +772,40 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     }
   }
 
+  // Point-in-time recovery of one repository's or account's Durable Object, or the Registry's
+  // (src/pitr.ts, docs/BACKUP.md): 3 calls. The answer's `undo` recovers to just before.
+  if (parts[0] === "admin" && parts[1] === "pitr" && parts.length === 2 && m === "POST") {
+    if (!p.admin) fail(403, "administrators only");
+    const v = await body(req);
+    const object = v.object === "repo" || v.object === "account" || v.object === "registry" ? v.object : fail(400, "object must be repo, account or registry");
+    const to =
+      typeof v.bookmark === "string" && v.bookmark
+        ? { bookmark: v.bookmark }
+        : typeof v.at === "string" && !Number.isNaN(Date.parse(v.at))
+          ? { at: Date.parse(v.at) }
+          : fail(400, "give at (an ISO 8601 time in the last 30 days) or bookmark");
+    let name = "registry";
+    let stub: { pitr(t: typeof to): Promise<{ bookmark: string; undo: string }>; restart(): Promise<void> };
+    if (object === "repo") {
+      const r = parseRepo(str(v.name, "name", 200)) ?? fail(400, "name must be owner/name");
+      name = r!.full;
+      stub = repoStub(env, r!.full) as never;
+    } else if (object === "account") {
+      name = str(v.name, "name", 100);
+      stub = accountStub(env, name) as never;
+    } else stub = registry(env) as never;
+    let done: { bookmark: string; undo: string };
+    try {
+      done = await stub.pitr(to);
+    } catch (e) {
+      // workerd keeps no history; Cloudflare refuses times outside the last 30 days.
+      return json({ error: `point-in-time recovery refused: ${(e as Error).message}` }, 422);
+    }
+    await stub.restart().catch(() => {}); // the object ends its session: this call always fails
+    const after = object === "repo" ? await repoStub(env, name).recovered() : null;
+    return json({ object, name, bookmark: done.bookmark, undo: done.undo, ...(after ? { packs: after.packs, missing_packs: after.missing } : {}) });
+  }
+
   if (parts[0] === "orgs") return orgRoutes(req, env, url, auth, parts.slice(1));
 
   if (parts[0] === "repos" && parts.length === 1) {

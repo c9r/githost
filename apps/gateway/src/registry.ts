@@ -1,4 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
+import { pitrPrepare, type PitrResult, type PitrTarget } from "./pitr";
 import { applyAspectMigrations, baseline, type Migration } from "./migrate";
 import type { Env } from "./env";
 import { migrateD1 } from "./d1migrate";
@@ -119,6 +120,17 @@ export const REGISTRY_MIGRATIONS: readonly Migration[] = [
  * (src/registry-client.ts). It's on write paths only: no request reads through it.
  */
 export class Registry extends DurableObject<Env> {
+  // ---- point-in-time recovery (src/pitr.ts): an administrator's, through /api/admin/pitr ----
+
+  /** Have the next session start at `to` (a time or a bookmark); the bookmark that undoes it. */
+  pitr(to: PitrTarget): Promise<PitrResult> {
+    return pitrPrepare(this.ctx.storage, to);
+  }
+  /** End this session, so the next request opens the recovered state. The caller sees an error. */
+  restart(): void {
+    this.ctx.abort("point-in-time recovery");
+  }
+
   private sql: SqlStorage;
   private mirror: Mirror;
 
