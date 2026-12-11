@@ -15,6 +15,7 @@ import { RELEASE_SCHEMA } from "../releases/store";
 import core0002 from "../../migrations/core/0002-r2-layout.sql";
 import ci0002 from "../../migrations/ci/0002-run-title.sql";
 import retention0001 from "../../migrations/retention/0001-due.sql";
+import ci0003 from "../../migrations/ci/0003-retention.sql";
 import { ACCESS_SCHEMA, migrateAccess } from "./access";
 import { migrateDecisions } from "./decisions";
 
@@ -161,4 +162,5 @@ export const REPO_MIGRATIONS: readonly Migration[] = [
   { aspect: "core", version: 2, name: "r2-layout", sql: core0002 },
   { aspect: "ci", version: 2, name: "run-title", sql: ci0002 },
   { aspect: "retention", version: 1, name: "due", sql: retention0001 },
+  { aspect: "ci", version: 3, name: "retention", sql: ci0003 },
 ];

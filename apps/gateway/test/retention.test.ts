@@ -194,3 +194,91 @@ describe("personal access tokens", () => {
     });
   });
 });
+
+describe("CI logs, annotations, artifacts and caches", () => {
+  /** A completed check run straight into ci_checks, with a whole log and `ann` annotations. */
+  function check(sql: SqlStorage, completed: number, o: { ann?: number; logJob?: number | null } = {}) {
+    const id = sql
+      .exec<{ id: number }>(
+        "INSERT INTO ci_checks (kind, suite_id, head_sha, name, status, conclusion, completed_at, created_at, updated_at, creator, log_job, log_stored, ann_stored) VALUES ('job', 1, ?, 'build', 'completed', 'success', ?, ?, ?, 'github-actions', ?, 1, ?) RETURNING id",
+        "a".repeat(40), completed, completed, completed, o.logJob ?? null, o.ann ?? 0,
+      )
+      .one().id;
+    for (let i = 0; i < (o.ann ?? 0); i++)
+      sql.exec("INSERT INTO ci_annotations (check_id, path, start_line, end_line, level, message) VALUES (?, 'a.ts', 1, 1, 'warning', 'm')", id);
+    return id;
+  }
+
+  it("delete a log and its annotations 90 days after completed_at, keep the run record, and say so", async () => {
+    const { expireCiLogs } = await import("../src/ci/retention");
+    const { logKey } = await import("../src/ci/names");
+    const stub = repoStub(env, "ret/cilogs");
+    const now = Date.now();
+    await runInDurableObject(stub, async (inst: Repo, state) => {
+      await inst.ci("events", { repo: "ret/cilogs", after: 0, limit: 1 });
+      const sql = state.storage.sql;
+      const old = check(sql, now - 91 * DAY, { ann: 3 });
+      const carried = check(sql, now - 91 * DAY, { logJob: old }); // a re-run's copy: it doesn't own the key
+      const kept = check(sql, now - DAY, { ann: 1 });
+      for (const id of [old, kept]) await env.PACKS.put(logKey("rtest", id), "log");
+      expect(await expireCiLogs(state.storage, env.PACKS, "rtest", now)).toBe(now - DAY + 90 * DAY);
+      expect(await env.PACKS.get(logKey("rtest", old))).toBeNull();
+      expect(await env.PACKS.get(logKey("rtest", kept))).not.toBeNull();
+      expect(sql.exec<{ id: number }>("SELECT check_id AS id FROM ci_annotations").toArray().map((r) => r.id)).toEqual([kept]);
+      expect(sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM ci_checks WHERE expired_at IS NOT NULL").one().n).toBe(2);
+      // What the API answers: the log has expired, and so have the 3 annotations, still counted.
+      expect(await inst.ci("logInfo", { repo: "ret/cilogs", id: carried })).toMatchObject({ expired: true, days: 90 });
+      expect(await inst.ci("listAnnotations", { repo: "ret/cilogs", id: old, limit: 10, offset: 0 })).toMatchObject({ $error: 410 });
+      const run = (await inst.ci("getCheck", { repo: "ret/cilogs", id: old })) as { conclusion: string; output: { annotations_count: number; annotations_expired_at: string | null } };
+      expect(run.conclusion).toBe("success");
+      expect(run.output.annotations_count).toBe(3);
+      expect(run.output.annotations_expired_at).not.toBeNull();
+      const job = (await inst.ci("getJob", { repo: "ret/cilogs", id: old })) as { log: { expired_at: string | null } };
+      expect(job.log.expired_at).not.toBeNull();
+    });
+  });
+
+  it("a shorter repository setting expires logs sooner, and caps new artifacts' retention", async () => {
+    const { expireCiLogs } = await import("../src/ci/retention");
+    const stub = repoStub(env, "ret/cishort");
+    const now = Date.now();
+    await runInDurableObject(stub, async (inst: Repo, state) => {
+      await inst.ci("events", { repo: "ret/cishort", after: 0, limit: 1 });
+      const sql = state.storage.sql;
+      const id = check(sql, now - 8 * DAY);
+      expect(await inst.ci("setLogRetention", { repo: "ret/cishort", days: 91 })).toMatchObject({ $error: 422 });
+      expect(await inst.ci("setLogRetention", { repo: "ret/cishort", days: 7 })).toEqual({ days: 7, maximum_allowed_days: 90 });
+      expect(await inst.ci("logRetention", { repo: "ret/cishort" })).toEqual({ days: 7, maximum_allowed_days: 90 });
+      // Setting it makes the pass due at once.
+      expect(sql.exec<{ due: number }>("SELECT due FROM _retention WHERE pass = 'ci_logs'").one().due).toBeLessThanOrEqual(Date.now());
+      await expireCiLogs(state.storage, env.PACKS, "rtest", now);
+      expect(sql.exec<{ e: number | null }>("SELECT expired_at AS e FROM ci_checks WHERE id = ?", id).one().e).toBe(now);
+    });
+  });
+
+  it("delete expired and deleted artifact rows, and evicted cache rows, 90 days after they ended", async () => {
+    const { pruneArtifactRows, pruneCacheRows, GONE_KEEP_MS } = await import("../src/ci/retention");
+    const stub = repoStub(env, "ret/ciarts");
+    const now = Date.now();
+    await runInDurableObject(stub, async (inst: Repo, state) => {
+      await inst.ci("events", { repo: "ret/ciarts", after: 0, limit: 1 });
+      const sql = state.storage.sql;
+      const gone = now - GONE_KEEP_MS - DAY;
+      const art = (name: string, status: string, expires: number, updated: number) =>
+        sql.exec("INSERT INTO ci_artifacts (run_id, attempt, job_id, name, size, status, created_at, updated_at, expires_at) VALUES (1, 1, 1, ?, 1, ?, 0, ?, ?)", name, status, updated, expires);
+      art("expired-old", "expired", gone, gone);
+      art("deleted-old", "deleted", now + DAY, gone); // deleted before it would have expired: counts from the delete
+      art("expired-recent", "expired", now - DAY, now - DAY);
+      art("ready", "ready", gone, gone); // the watchdog expires it first; this pass leaves it
+      expect(pruneArtifactRows(sql, now)).toBe(now - DAY + GONE_KEEP_MS);
+      expect(sql.exec<{ name: string }>("SELECT name FROM ci_artifacts ORDER BY name").toArray().map((r) => r.name)).toEqual(["expired-recent", "ready"]);
+      const cache = (key: string, status: string, deleted: number | null) =>
+        sql.exec("INSERT INTO ci_caches (scope, key, version, size, status, created_at, accessed_at, deleted_at) VALUES ('refs/heads/main', ?, 'v', 1, ?, 0, 0, ?)", key, status, deleted);
+      cache("evicted-old", "deleted", gone);
+      cache("evicted-recent", "deleted", now - DAY);
+      cache("live", "ready", null);
+      expect(pruneCacheRows(sql, now)).toBe(now - DAY + GONE_KEEP_MS);
+      expect(sql.exec<{ key: string }>("SELECT key FROM ci_caches ORDER BY key").toArray().map((r) => r.key)).toEqual(["evicted-recent", "live"]);
+    });
+  });
+});
