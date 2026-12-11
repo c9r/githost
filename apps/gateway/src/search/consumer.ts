@@ -1,8 +1,8 @@
 // The search queue's consumer. Per `{repo}` message, at most 7 subrequests: the code index
 // (Search DO manifest, Repo DO state, engine index, Search DO swap, R2 delete), the repository
 // row (Search DO), and the commit walk's first message (queue send). Per `{repo, kind:
-// "commits"}`, at most 7: Repo DO state, Search DO walk state, two pages of engine log + Search
-// DO insert, and a re-enqueue if the walk isn't done. Per `{repo, kind: "issues"}`, at most 5:
+// "commits"}`, at most 7: Repo DO state, Search DO walk state, two steps of engine log (a page
+// from the walk's frontier) + Search DO insert, and a re-enqueue if the walk isn't done. Per `{repo, kind: "issues"}`, at most 5:
 // Search DO cursor (+ a restart for a full reindex), one Repo DO page of documents, Search DO
 // insert, and a re-enqueue if there's more. Batches hold at most 2 messages (wrangler.jsonc), so
 // an invocation makes at most 14 of its 16.
@@ -11,7 +11,7 @@ import { repoStub } from "../env";
 import type { EngineCommit } from "./meta";
 import { fullOf, ownerOf } from "./names";
 import { repoFullName } from "./seam";
-import type { Manifest, Segment } from "./do";
+import type { CommitWalk, Manifest, Segment } from "./do";
 import { type IndexMessage, type SearchMessage, work } from "./message";
 import { type SearchEnv, searchStub } from "./seam";
 
@@ -28,7 +28,7 @@ export interface IndexResult {
 export type IndexOutcome = "current" | "empty" | "indexed" | "raced";
 type RepoState = Awaited<ReturnType<ReturnType<typeof repoStub>["state"]>>;
 
-/** Commits per engine `log` page, and pages per message, of a commit walk. */
+/** Commits per engine `log` page, and pages (steps) per message, of a commit walk. */
 export const LOG_PAGE = 500;
 export const LOG_PAGES = 2;
 
@@ -79,24 +79,35 @@ async function indexAll(env: SearchEnv, repo: string, at: number): Promise<Index
   return outcome;
 }
 
-/** Up to LOG_PAGES pages of the commit walk from the default-branch tip; re-enqueue if not done. */
+/**
+ * Up to LOG_PAGES steps of the commit walk; re-enqueue if not done. A walk goes from a tip to
+ * the commits already indexed, a page at a time from its frontier (Search.addCommitPage), so
+ * each step costs one page whatever the depth, and indexing N commits costs N/LOG_PAGE steps.
+ * A walk in progress finishes before the next starts at the new tip, so a push mid-walk adds
+ * one walk over just its new commits. A force push walks the new tip down to the commits it
+ * shares with what's indexed; commits that left the branch stay searchable (their objects stay
+ * readable: nothing prunes them).
+ */
 export async function walkCommits(env: SearchEnv, repo: string): Promise<void> {
   const search = searchStub(env);
-  const [st, walk] = await Promise.all([repoStub(env, repoFullName(repo)).state(), search.commitWalk(repo)]);
+  const [st, walk0] = await Promise.all([repoStub(env, repoFullName(repo)).state(), search.commitWalk(repo)]);
   const tip = tipOf(st);
-  if (!tip || tip === walk.indexedTip) return;
-  let cursor = walk.walkTip === tip ? walk.cursor : null;
+  let walk = walk0 as CommitWalk;
   for (let i = 0; i < LOG_PAGES; i++) {
+    if (!walk.walkTip) {
+      if (!tip || tip === walk.indexedTip) return;
+      walk = { ...walk, walkTip: tip, frontier: [tip] };
+    }
     const res = await engineFetch(env, `${env.ENGINE_URL}/repos/${encodeURIComponent(st.key ?? repo)}/log`, {
       method: "POST",
       headers: { "x-githost-secret": env.INTERNAL_SECRET ?? "", "content-type": "application/json" },
-      body: JSON.stringify({ packs: st.packs, start: [tip], limit: LOG_PAGE, after: cursor }),
+      body: JSON.stringify({ packs: st.packs, start: walk.frontier, limit: LOG_PAGE }),
     });
     if (!res.ok) throw new Error(`engine log ${repo}: ${res.status} ${(await res.text()).slice(0, 200)}`);
     const page = (await res.json()) as EngineCommit[];
-    const r = await search.addCommitPage(repo, tip, page, page.length === LOG_PAGE);
-    if (r.done) return;
-    cursor = r.cursor;
+    const r = await search.addCommitPage(repo, walk.walkTip as string, walk.frontier, page);
+    if (!r.ok) return; // another consumer took this step; it carries the walk on
+    walk = r.walk;
   }
   await env.SEARCH_INDEX?.send({ repo, kind: "commits" });
 }

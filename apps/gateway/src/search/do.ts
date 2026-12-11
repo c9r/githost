@@ -10,6 +10,13 @@ export interface Segment {
   bytes: number;
 }
 
+/** A repository's commit walk (Search.commitWalk). */
+export interface CommitWalk {
+  indexedTip: string | null;
+  walkTip: string | null;
+  frontier: string[];
+}
+
 /** A repository's code index: the default branch at commit `indexed`, as at most 8 segments. */
 export interface Manifest {
   repo: string;
@@ -124,27 +131,55 @@ export class Search extends DurableObject {
     upsertRepo(this.sql, row);
   }
 
-  /** Where `repo`'s commit walk stands. */
-  commitWalk(repo: string): { indexedTip: string | null; walkTip: string | null; cursor: string | null } {
+  /**
+   * Where `repo`'s commit walk stands: the tip whose history is fully indexed, and the walk in
+   * progress, if any (`walkTip` and its frontier). A cursor that isn't a JSON array (the earlier
+   * walk's single oid) reads as no walk in progress, so that walk restarts from the tip.
+   */
+  commitWalk(repo: string): CommitWalk {
     const r = this.sql.exec<{ indexed_tip: string | null; walk_tip: string | null; cursor: string | null }>("SELECT * FROM commit_walk WHERE repo = ?", repo).toArray()[0];
-    return { indexedTip: r?.indexed_tip ?? null, walkTip: r?.walk_tip ?? null, cursor: r?.cursor ?? null };
+    let frontier: unknown = null;
+    try {
+      frontier = r?.cursor ? JSON.parse(r.cursor) : null;
+    } catch {}
+    const ok = r?.walk_tip && Array.isArray(frontier) && frontier.length > 0;
+    return { indexedTip: r?.indexed_tip ?? null, walkTip: ok ? r.walk_tip : null, frontier: ok ? (frontier as string[]) : [] };
   }
 
   /**
-   * One page of the walk from `walkTip`. The walk is done when the page wasn't full (history
-   * ended) or added nothing (it reached commits already indexed); then `walkTip` is indexed.
+   * One step of the walk toward `walkTip`, which read `commits` (at most a page) from the engine
+   * starting at `frontier`. Compare-and-swap: the step applies only if the walk is still at
+   * `frontier` (or, for `frontier = [walkTip]`, if no walk is in progress), so a duplicate
+   * consumer's step is refused (`ok: false`).
+   *
+   * The indexed commits are closed under ancestry once a walk is done, so every unindexed commit
+   * reachable from the tip is reachable through unindexed commits. The next frontier is the old
+   * one plus the parents of the commits this page added, minus everything now indexed: an
+   * already-indexed commit's parents are indexed too, and need no walk. The walk is done when the
+   * frontier is empty; each step costs one page however deep the history is.
    */
-  addCommitPage(repo: string, walkTip: string, commits: EngineCommit[], full: boolean): { done: boolean; cursor: string | null; added: number } {
+  addCommitPage(repo: string, walkTip: string, frontier: string[], commits: EngineCommit[]): { ok: boolean; added: number; walk: CommitWalk } {
     return this.ctx.storage.transactionSync(() => {
+      const cur = this.commitWalk(repo);
+      const same = cur.walkTip === walkTip && cur.frontier.length === frontier.length && cur.frontier.every((o, i) => o === frontier[i]);
+      const fresh = cur.walkTip === null && frontier.length === 1 && frontier[0] === walkTip;
+      if (!same && !fresh) return { ok: false, added: 0, walk: cur };
       const added = addCommits(this.sql, repo, commits);
-      const done = !full || added === 0;
-      const cursor = done ? null : (commits.at(-1)?.oid ?? null);
+      const candidates = [...new Set([...frontier, ...added.flatMap((c) => c.parents)])];
+      const indexed = new Set(
+        this.sql
+          .exec<{ sha: string }>("SELECT sha FROM commits WHERE repo = ? AND sha IN (SELECT value FROM json_each(?))", repo, JSON.stringify(candidates))
+          .toArray()
+          .map((r) => r.sha),
+      );
+      const next = candidates.filter((o) => !indexed.has(o));
+      const done = next.length === 0;
       this.sql.exec(
         `INSERT INTO commit_walk (repo, indexed_tip, walk_tip, cursor) VALUES (?, ?, ?, ?)
          ON CONFLICT (repo) DO UPDATE SET indexed_tip = COALESCE(excluded.indexed_tip, indexed_tip), walk_tip = excluded.walk_tip, cursor = excluded.cursor`,
-        repo, done ? walkTip : null, done ? null : walkTip, cursor,
+        repo, done ? walkTip : null, done ? null : walkTip, done ? null : JSON.stringify(next),
       );
-      return { done, cursor, added };
+      return { ok: true, added: added.length, walk: this.commitWalk(repo) };
     });
   }
 
