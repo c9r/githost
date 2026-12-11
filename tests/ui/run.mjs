@@ -138,7 +138,7 @@ try {
   const st = RULE ? [] : await selfTest(browser);
   for (const f of st) console.log(`FAIL self-test: ${f}`);
   failures += st.length;
-  if (!RULE) say(st.length ? "self-test FAILED" : "self-test passed: planted fill+bar, bar on a rounded box, rounded bar ends, hover fill+bar, a name 3px low, an ellipsis ref off its baseline, a mark 3px below its name's middle, a count 3px low, a 1px shift and a faint fill each fail; clean controls pass");
+  if (!RULE) say(st.length ? "self-test FAILED" : "self-test passed: planted fill+bar, bar on a rounded box, rounded bar ends, hover fill+bar, a name 3px low, an ellipsis ref off its baseline, a mark 3px below its name's middle, a count 3px low, an icon 3px low, a 1px shift and a faint fill each fail; clean controls pass");
 
   // 2. A seeded host.
   if (!BASE) {
