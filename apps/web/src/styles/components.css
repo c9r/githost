@@ -334,14 +334,13 @@ h2 .counter {
   color: var(--fg-muted);
 }
 /* The current-item bar, one rule for every selected tab: .underline-nav (repository, profile and
-   org tabs), the header's sections and the header's icon buttons (the bell on /notifications).
+   org tabs) and the header's sections (shell.css places theirs on the header's bottom border).
    A flat 2px line along the bottom edge, drawn as the ::after's border (not an inset box-shadow
    on the rounded box, which follows the corners and tapers at both ends; not a background, which
    forced-colors mode drops: a border stays, in the system's text colour). On a rounded box it is
    inset by the box's padding, so it runs along the straight part of the edge only. */
 .underline-nav a::after,
-.sections a::after,
-.icon-btn[aria-current="page"]::after {
+.sections a::after {
   content: "";
   position: absolute;
   left: 0;
@@ -352,15 +351,17 @@ h2 .counter {
   border-radius: 2px;
   pointer-events: none;
 }
-.sections a::after,
-.icon-btn[aria-current="page"]::after {
-  left: var(--space-2);
-  right: var(--space-2);
+/* The header's: on the header's 1px bottom border, the item's full width, square ends. */
+.sections a::after {
+  bottom: -1px;
+  border-radius: 0;
 }
 .underline-nav a[aria-current="page"]::after,
-.sections a[aria-current="page"]::after,
-.icon-btn[aria-current="page"]::after {
+.sections a[aria-current="page"]::after {
   border-bottom-color: var(--border-current);
+}
+.sections a:not([aria-current="page"]):hover::after {
+  border-bottom-color: var(--border-default);
 }
 .underline-nav a:hover {
   text-decoration: none;
