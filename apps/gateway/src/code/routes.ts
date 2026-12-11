@@ -76,7 +76,8 @@ const INLINE = 1 << 20;
  * comes from content-length (and the rest is cancelled), or by counting the rest unkept.
  */
 async function readCapped(res: Response, cap: number): Promise<{ head: Uint8Array; size: number }> {
-  const declared = Number(res.headers.get("content-length") ?? NaN);
+  // The engine states the whole size (x-githost-size) and, asked for `head`, sends no more.
+  const declared = Number(res.headers.get("x-githost-size") ?? res.headers.get("content-length") ?? NaN);
   const chunks: Uint8Array[] = [];
   let kept = 0;
   let size = 0;
@@ -210,7 +211,8 @@ async function route(req: Request, c: CodeCtx, url: URL, a: string, b: string | 
       const t = await codeJson<Record<string, unknown>>(env, key, "tree", s.packs, { commit: oid, path, recursive: q.get("recursive") === "1", limit });
       return json({ ref, ...t });
     }
-    const res = await codeEngine(env, key, "blob", s.packs, { commit: oid, path });
+    // /api blob needs only INLINE + 1 bytes and the size; raw streams the whole file (#104).
+    const res = await codeEngine(env, key, "blob", s.packs, { commit: oid, path, ...(a === "blob" ? { head: INLINE + 1 } : {}) });
     if (res.status === 404) fail(404, "file not found");
     if (!res.ok) fail(502, "engine error");
     const oidHdr = res.headers.get("x-githost-oid") ?? "";
