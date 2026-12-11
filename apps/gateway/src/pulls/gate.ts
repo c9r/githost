@@ -3,7 +3,7 @@
 // inside the Repo DO on rows it already holds (the rule, verdicts, revisions, CI checks, the
 // last mergeability check), so it costs no subrequests. GET /pulls/:n shows it (merge_blockers,
 // mergeable_state, viewer.can_merge), and the merge runs it again inside its transaction.
-import { reviewCheck } from "../repo/decisions";
+import { legacyVerdictCounts, pullAuthor, reviewCheck } from "../repo/decisions";
 import { requiredChecksState } from "../ci/store";
 import { readMeta } from "../repo/access";
 import { ZERO_ID } from "../wire";
@@ -110,6 +110,8 @@ export function gate(sql: SqlStorage, n: number, who: Who, tip: string | null, m
     const pusher = rv.lastPush
       ? (sql.exec<{ by: string }>("SELECT by FROM revisions WHERE review = ? AND revision = ?", n, r.revision).toArray()[0]?.by ?? r.author)
       : null;
+    let au: { login: string; owner: string | null } | null = null;
+    const authorOf = () => (au ??= pullAuthor(sql, n) ?? { login: r.author, owner: null });
     const latest = sql
       .exec<{ by: string; byKind: string; byId: number | null; byOwner: string | null; state: string; revision: number; self: number | null; via: string | null }>(
         `SELECT v.by, v.by_kind AS byKind, v.by_id AS byId, v.by_owner AS byOwner, v.state, v.revision, v.self_approval AS self, v.delegated_by AS via FROM verdicts v
@@ -127,7 +129,10 @@ export function gate(sql: SqlStorage, n: number, who: Who, tip: string | null, m
           v.state === "APPROVED" &&
           (v.by !== r.author || v.self === 1) &&
           // The author rule by canDecide on the current base and settings (a retarget re-decides).
-          reviewCheck(sql, n, { id: v.byId || -1, login: v.by, type: v.byKind === "agent" ? "Bot" : "User", owner: v.byOwner, role: "write" }, v.self === 1).ok &&
+          // ≤100 verdicts, each a few indexed single-row reads in this DO: no subrequests.
+          (v.byId == null
+            ? legacyVerdictCounts(v.by, authorOf())
+            : reviewCheck(sql, n, { id: v.byId, login: v.by, type: v.byKind === "agent" ? "Bot" : "User", owner: v.byOwner, role: "write" }, v.self === 1).ok) &&
           (!rv.dismissStale || v.revision === r.revision) &&
           (!pusher || v.by !== pusher || v.self === 1),
       )
