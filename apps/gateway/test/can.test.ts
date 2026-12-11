@@ -197,37 +197,36 @@ describe("canDecide", () => {
   const lee = P(1, "lee"), bot = P(2, "bot"), kim = P(3, "kim"), ana = P(4, "ana");
   const dec = (over: Partial<DecisionFacts> = {}): DecisionFacts => ({
     kind: "merge", ref: "refs/heads/main", state: "open", asked_of: lee, holder: lee, chain: [],
-    author: { login: "bot", id: 2, owner: null }, ...over,
+    author: { login: "bot", id: 2 }, ...over,
   });
   const as = (p: { id: number; login: string }, over: Partial<Decider> = {}): Decider => ({ ...p, type: "User", owner: null, role: "write", ...over });
 
   it("only the holder decides; approval by a writer counts", () => {
     expect(canDecide(dec(), as(kim), "approve")).toMatchObject({ ok: false, status: 403 });
-    expect(canDecide(dec(), as(lee), "approve")).toEqual({ ok: true, counts: true, selfApproval: false });
+    expect(canDecide(dec(), as(lee), "approve")).toEqual({ ok: true, counts: true });
   });
   it("the author never approves, delegated or not, through any chain", () => {
     const chain = [{ from: lee, to: kim }, { from: kim, to: bot }];
     expect(canDecide(dec({ holder: bot }), as(bot, { type: "Bot" }), "approve").ok).toBe(false);
     expect(canDecide(dec({ holder: bot, chain }), as(bot, { type: "Bot" }), "approve").ok).toBe(false);
   });
-  it("the author's Bots and a Bot author's owner are the author's side", () => {
-    const bySelfsBot = dec({ author: { login: "ana", id: 4, owner: null }, holder: bot, chain: [{ from: lee, to: bot }] });
+  it("the author's own Bots are the author's side; an agent's owner and its sibling agents are not", () => {
+    // A person doesn't approve their own work through their own agent.
+    const bySelfsBot = dec({ author: { login: "ana", id: 4 }, holder: bot, chain: [{ from: lee, to: bot }] });
     expect(canDecide(bySelfsBot, as(bot, { type: "Bot", owner: "ana" }), "approve").ok).toBe(false);
-    const byBot = dec({ author: { login: "bot", id: 2, owner: "ana" }, holder: ana, chain: [{ from: lee, to: ana }] });
-    expect(canDecide(byBot, as(ana), "approve").ok).toBe(false);
+    // ana owns bot, the author: her review of her agent's work counts.
+    const byBot = dec({ author: { login: "bot", id: 2 }, holder: ana, chain: [{ from: lee, to: ana }] });
+    expect(canDecide(byBot, as(ana), "approve")).toEqual({ ok: true, counts: true });
+    // bot2, also ana's, reviews bot's work: another principal, and it counts.
+    const sib = P(5, "bot2");
+    expect(canDecide(dec({ holder: sib, chain: [{ from: lee, to: sib }] }), as(sib, { type: "Bot", owner: "ana" }), "approve")).toEqual({ ok: true, counts: true });
   });
   it("a re-registered author login (another id) isn't the author", () => {
     expect(canDecide(dec({ holder: P(9, "bot") }), as(P(9, "bot")), "approve").ok).toBe(true);
   });
-  it("allow_delegated_self_approval: only delegated, only on matching refs, marked", () => {
-    const allowSelf = ["refs/heads/agents/*"];
+  it("a decision delegated back to the author is refused on any ref (no self-approval exception)", () => {
     const onAgents = dec({ ref: "refs/heads/agents/x", holder: bot, chain: [{ from: lee, to: bot }] });
-    expect(canDecide(onAgents, as(bot, { type: "Bot" }), "approve", { allowSelf })).toEqual({ ok: true, counts: true, selfApproval: true });
-    expect(canDecide({ ...onAgents, chain: [], holder: bot }, as(bot, { type: "Bot" }), "approve", { allowSelf }).ok).toBe(false);
-    expect(canDecide({ ...onAgents, ref: "refs/heads/main" }, as(bot, { type: "Bot" }), "approve", { allowSelf }).ok).toBe(false);
-    // Only a person's explicit last hop: never a standing rule's, never an agent's.
-    expect(canDecide({ ...onAgents, chain: [{ from: lee, to: bot, rule: true }] }, as(bot, { type: "Bot" }), "approve", { allowSelf }).ok).toBe(false);
-    expect(canDecide({ ...onAgents, chain: [{ from: { ...kim, type: "Bot" }, to: bot }] }, as(bot, { type: "Bot" }), "approve", { allowSelf }).ok).toBe(false);
+    expect(canDecide(onAgents, as(bot, { type: "Bot" }), "approve")).toMatchObject({ ok: false, status: 403 });
   });
   it("no role is raised: a reader can't approve a merge; a reader's review approval doesn't count", () => {
     const d = dec({ holder: kim, chain: [{ from: lee, to: kim }] });
@@ -249,10 +248,13 @@ describe("canDecide", () => {
 
 import { legacyVerdictCounts } from "../src/repo/decisions";
 describe("legacy verdicts (no reviewer id kept)", () => {
-  it("don't count from the author or a Bot author's owner; others still count", () => {
-    expect(legacyVerdictCounts("Bot1", { login: "bot1", owner: "ana" })).toBe(false);
-    expect(legacyVerdictCounts("ana", { login: "bot1", owner: "ana" })).toBe(false);
-    expect(legacyVerdictCounts("kim", { login: "bot1", owner: "ana" })).toBe(true);
-    expect(legacyVerdictCounts("kim", { login: "lee", owner: null })).toBe(true);
+  it("don't count from the author or the author's own Bot; others (a Bot author's owner included) still count", () => {
+    const u = (login: string) => ({ login, kind: "user", owner: null });
+    expect(legacyVerdictCounts({ login: "Bot1", kind: "agent", owner: "ana" }, { login: "bot1" })).toBe(false);
+    expect(legacyVerdictCounts({ login: "anaBot", kind: "agent", owner: "Ana" }, { login: "ana" })).toBe(false);
+    expect(legacyVerdictCounts({ login: "kimBot", kind: "agent", owner: "kim" }, { login: "ana" })).toBe(true);
+    expect(legacyVerdictCounts({ login: "anaBot", kind: "agent", owner: null }, { login: "ana" })).toBe(true);
+    expect(legacyVerdictCounts(u("ana"), { login: "bot1" })).toBe(true);
+    expect(legacyVerdictCounts(u("kim"), { login: "lee" })).toBe(true);
   });
 });

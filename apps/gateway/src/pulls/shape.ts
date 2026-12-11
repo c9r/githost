@@ -152,7 +152,6 @@ export function reviewJson(c: C, n: number, v: VerdictRow) {
     revision: v.revision,
     // githost (delegation): who delegated the decision this review answered, in order.
     delegated_by: v.delegatedBy ? (JSON.parse(v.delegatedBy) as string[]).map((l) => user(c, l, null)) : [],
-    ...(v.selfApproval ? { self_approval: true } : {}),
   };
 }
 

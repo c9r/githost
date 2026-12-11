@@ -35,19 +35,14 @@ export const CEILINGS = {
   "DELETE /api/v3/repos/{o}/{r}/collaborators/{u}": 4,
   // Delegation (api/decisions.ts): authorize ≤3 + 1 Repo DO call. The DO's own Account DO call
   // (≤1, a new principal's id) is reported in x-githost-do-subrequests and held in delegation.mjs.
-  "DELETE /api/v3/repos/{o}/{r}/decisions/rules/{id}": 4,
   "GET /api/v3/repos/{o}/{r}/decisions": 4,
   // Provenance (provenance/routes.ts): one commit's = authorize ≤3 + 1 Repo DO (ref and record
   // together) + 1 engine (its trailers); attach = authorize ≤3 + 1 Repo DO (all or nothing).
   "GET /api/v3/repos/{o}/{r}/provenance/{sha}": 5,
   "POST /api/v3/repos/{o}/{r}/provenance/sessions": 4,
   "GET /api/v3/repos/{o}/{r}/decisions/{id}": 4,
-  "GET /api/v3/repos/{o}/{r}/decisions/rules": 4,
-  "GET /api/v3/repos/{o}/{r}/decisions/settings": 4,
   "POST /api/v3/repos/{o}/{r}/decisions": 4,
   "POST /api/v3/repos/{o}/{r}/decisions/{id}": 4,
-  "POST /api/v3/repos/{o}/{r}/decisions/rules": 4,
-  "PUT /api/v3/repos/{o}/{r}/decisions/settings": 4,
   "DELETE /api/v3/repos/{o}/{r}/hooks/{n}": 5,
   "DELETE /api/v3/user": 1, // a 405: unmatched methods authenticate, so they're charged and carry the rate headers
   "DELETE /api/v3/user/agents/{a}": 5,
@@ -170,7 +165,7 @@ export function routeOf(method, path) {
       .replace(/\/threads\/[^/]+/, "/threads/{id}")
       .replace(/\/(hooks|deliveries)\/\d+/g, "/$1/{n}")
       .replace(/\/provenance\/(?!sessions$).+$/, "/provenance/{sha}")
-      .replace(/\/decisions\/(rules\/)?\d+/, (_m, r) => `/decisions/${r ?? ""}{id}`);
+      .replace(/\/decisions\/[^/]+$/, "/decisions/{id}");
     const platform =
       /^\/(user|users\/\{u\}|orgs\/\{org\}|notifications|rate_limit|admin\/users\/\{u\}\/rate_limit)(\/|$)/.test(s) ||
       /^\/repos\/\{o\}\/\{r\}(\/(collaborators|teams|events|notifications|hooks|decisions|provenance)(\/|$)|$)/.test(s);

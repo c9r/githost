@@ -3,7 +3,7 @@
 // inside the Repo DO on rows it already holds (the rule, verdicts, revisions, CI checks, the
 // last mergeability check), so it costs no subrequests. GET /pulls/:n shows it (merge_blockers,
 // mergeable_state, viewer.can_merge), and the merge runs it again inside its transaction.
-import { legacyVerdictCounts, pullAuthor, reviewCheck } from "../repo/decisions";
+import { legacyVerdictCounts, reviewCheck } from "../repo/decisions";
 import { requiredChecksState } from "../ci/store";
 import { readMeta } from "../repo/access";
 import { ZERO_ID } from "../wire";
@@ -93,7 +93,6 @@ export function gate(sql: SqlStorage, n: number, who: Who, tip: string | null, m
   // Approvals that count: each reviewer's latest approve/reject verdict, not dismissed; on the
   // current revision unless stale approvals are kept; never the author's.
   let approvals: string[] = [];
-  const selfApproved = new Set<string>();
   /** Delegation: an approval's chain of delegators, by approver (the gate's reasons cite it). */
   const delegated: Record<string, string[]> = {};
   /** "kim (delegated by lee → bot2)": how the gate's reasons cite an approval's chain. */
@@ -118,11 +117,9 @@ export function gate(sql: SqlStorage, n: number, who: Who, tip: string | null, m
     const pusher = rv.lastPush
       ? (sql.exec<{ by: string }>("SELECT by FROM revisions WHERE review = ? AND revision = ?", n, r.revision).toArray()[0]?.by ?? r.author)
       : null;
-    let au: { login: string; owner: string | null } | null = null;
-    const authorOf = () => (au ??= pullAuthor(sql, n) ?? { login: r.author, owner: null });
     const latest = sql
-      .exec<{ by: string; byKind: string; byId: number | null; byOwner: string | null; state: string; revision: number; self: number | null; via: string | null }>(
-        `SELECT v.by, v.by_kind AS byKind, v.by_id AS byId, v.by_owner AS byOwner, v.state, v.revision, v.self_approval AS self, v.delegated_by AS via FROM verdicts v
+      .exec<{ by: string; byKind: string; byId: number | null; byOwner: string | null; state: string; revision: number; via: string | null }>(
+        `SELECT v.by, v.by_kind AS byKind, v.by_id AS byId, v.by_owner AS byOwner, v.state, v.revision, v.delegated_by AS via FROM verdicts v
          WHERE v.review = ? AND v.verdict IN ('approve', 'reject')
            AND v.id = (SELECT MAX(id) FROM verdicts w WHERE w.review = v.review AND w.by = v.by AND w.verdict IN ('approve', 'reject'))
          LIMIT 100`,
@@ -130,27 +127,23 @@ export function gate(sql: SqlStorage, n: number, who: Who, tip: string | null, m
       )
       .toArray();
     approvals = latest
-      // An author's approval counts only as a self-approval under delegation (repo/decisions.ts,
-      // allowed by an admin's allow_delegated_self_approval for this ref; canDecide decided it).
       .filter(
         (v) =>
           v.state === "APPROVED" &&
-          (v.by !== r.author || v.self === 1) &&
-          // The author rule by canDecide on the current base and settings (a retarget re-decides).
+          v.by !== r.author &&
+          // The author rule by canDecide (the author and the author's own Bots never count).
           // ≤100 verdicts, each a few indexed single-row reads in this DO: no subrequests.
           (v.byId == null
-            ? legacyVerdictCounts(v.by, authorOf())
-            : reviewCheck(sql, n, { id: v.byId, login: v.by, type: v.byKind === "agent" ? "Bot" : "User", owner: v.byOwner, role: "write" }, v.self === 1).ok) &&
+            ? legacyVerdictCounts({ login: v.by, kind: v.byKind, owner: v.byOwner }, { login: r.author })
+            : reviewCheck(sql, n, { id: v.byId, login: v.by, type: v.byKind === "agent" ? "Bot" : "User", owner: v.byOwner, role: "write" }).ok) &&
           (!rv.dismissStale || v.revision === r.revision) &&
-          (!pusher || v.by !== pusher || v.self === 1),
+          (!pusher || v.by !== pusher),
       )
       .map((v) => v.by)
       .sort();
     for (const v of latest)
       if (v.via && approvals.includes(v.by)) delegated[v.by] = JSON.parse(v.via);
       else if (v.via && v.state === "APPROVED" && (!rv.dismissStale || v.revision === r.revision)) refusedDelegated.push(via(v.by, JSON.parse(v.via)));
-    // A self-approval counts toward the review count, never toward require_merger_approval.
-    for (const v of latest) if (v.self === 1 && approvals.includes(v.by)) selfApproved.add(v.by);
     const changes = latest.filter((v) => v.state === "CHANGES_REQUESTED").map((v) => v.by);
     if (changes.length)
       add({
@@ -219,17 +212,10 @@ export function gate(sql: SqlStorage, n: number, who: Who, tip: string | null, m
     add({ rule: "strict", reason: "behind", hint: `the head is behind ${branch(r.target)}: merge or rebase ${branch(r.target)} into it and push, so checks run on what will land`, scope: "pull" });
 
   // This caller: whoever merges must have approved (githost's rule), so never the author.
-  if (rule?.reviews?.mergerApproval && who.name && (!approvals.includes(who.name) || selfApproved.has(who.name)))
+  if (rule?.reviews?.mergerApproval && who.name && !approvals.includes(who.name))
     add(
-      who.name === r.author || selfApproved.has(who.name)
-        ? {
-            rule: "require_merger_approval",
-            reason: "author",
-            hint: selfApproved.has(who.name)
-              ? `your approval was a self-approval under delegation (${via(who.name, delegated[who.name] ?? [])}): it counts as a review, but another approver merges`
-              : "on a protected branch an approver merges, never the author",
-            scope: "you",
-          }
+      who.name === r.author
+        ? { rule: "require_merger_approval", reason: "author", hint: "on a protected branch an approver merges, never the author", scope: "you" }
         : { rule: "require_merger_approval", reason: "approval required", hint: "approve the current head yourself, then merge", scope: "you" },
     );
 

@@ -219,19 +219,15 @@ export function requestReviewers(db: PullDb, a: Actor, n: number, who: { login: 
     record(db, a, issue, "pull_request", remove ? "review_request_removed" : "review_requested", { requested_reviewer: w.login, requested_reviewer_kind: w.kind }, now, {
       also: remove ? [] : [[w.login, "review_requested"]],
     });
-    // Delegation (repo/decisions.ts): each request is a review decision; a standing rule may
-    // hand it on at once, and then the delegate is the one requested.
+    // Delegation (repo/decisions.ts): each request is a review decision.
     if (remove) withdrawReview(db, a, n, w.login, now);
-    else {
-      const hop = askReview(db, a, n, { title: issue.title, target: r.target, author: r.author, authorKind: r.authorKind }, w, now);
-      if (hop) swapReviewer(db, a, n, w.login, { login: hop.to.login, kind: hop.to.type === "Bot" ? "agent" : "human" }, now);
-    }
+    else askReview(db, a, n, { title: issue.title, target: r.target, author: r.author, authorKind: r.authorKind }, w, now);
   }
   db.sql.exec("UPDATE reviews SET updated_at = ?, dirty = dirty + 1 WHERE id = ?", now, n);
 }
 
 /**
- * A review decision changed hands (delegated, taken back, or a standing rule): the requested
+ * A review decision changed hands (delegated or taken back): the requested
  * reviewer moves from `from` to `to`, with GitHub's events, so `gh pr status` and
  * review-requested searches show the new holder. The author is never requested.
  */
@@ -521,11 +517,10 @@ export type VerdictRow = {
   revision: number;
   commitId: string | null;
   at: number;
-  /** Delegation: who delegated the decision this review answered (JSON logins), and a self-approval under allow_delegated_self_approval. */
+  /** Delegation: who delegated the decision this review answered (JSON logins). */
   delegatedBy?: string | null;
-  selfApproval?: number;
 };
-export const VERDICT_COLS = "id, by, by_kind AS byKind, verdict, state, body, revision, commit_id AS commitId, at, delegated_by AS delegatedBy, self_approval AS selfApproval";
+export const VERDICT_COLS = "id, by, by_kind AS byKind, verdict, state, body, revision, commit_id AS commitId, at, delegated_by AS delegatedBy";
 
 export function verdicts(sql: SqlStorage, n: number, page: number, perPage: number): { items: VerdictRow[]; total: number } {
   return {
@@ -560,15 +555,14 @@ export function submitReview(
   db: PullDb,
   a: Actor,
   n: number,
-  p: { event: ReviewEvent; body: string; commitId: string | null; comments: LineComment[]; teams?: string[]; via?: { self: boolean; delegatedBy: string[] } },
+  p: { event: ReviewEvent; body: string; commitId: string | null; comments: LineComment[]; teams?: string[]; via?: { delegatedBy: string[] } },
   now: number,
 ): number {
   const r = mustPull(db.sql, n);
   // The author rule, by the same check deciding through /decisions uses (repo/decisions.ts
-  // reviewCheck → canDecide): the author, the author's Bots and a Bot author's owner never
-  // approve or request changes, except a self-approval under a person's explicit delegation.
+  // reviewCheck → canDecide): the author and the author's own Bots never approve or request changes.
   if (p.event !== "COMMENT") {
-    const chk = reviewCheck(db.sql, n, actorDecider(a), !!p.via?.self);
+    const chk = reviewCheck(db.sql, n, actorDecider(a));
     if (!chk.ok) refuse(422, `you can't approve or request changes on this pull request: ${chk.reason}`);
   }
   if (r.state === "merged") refuse(409, "review is merged");
@@ -591,8 +585,8 @@ export function submitReview(
   );
   const id = db.sql.exec<{ id: number }>("SELECT last_insert_rowid() AS id").one().id;
   db.sql.exec(
-    "UPDATE verdicts SET by_id = ?, by_owner = ?, delegated_by = ?, self_approval = ? WHERE id = ?",
-    a.id ?? null, a.owner ?? null, p.via?.delegatedBy.length ? JSON.stringify(p.via.delegatedBy) : null, p.via?.self ? 1 : 0, id,
+    "UPDATE verdicts SET by_id = ?, by_owner = ?, delegated_by = ? WHERE id = ?",
+    a.id ?? null, a.owner ?? null, p.via?.delegatedBy.length ? JSON.stringify(p.via.delegatedBy) : null, id,
   );
   db.sql.exec("DELETE FROM pull_reviewers WHERE pull = ? AND login = ?", n, a.name);
   // A review submitted directly answers the reviewer's open review decision too.
