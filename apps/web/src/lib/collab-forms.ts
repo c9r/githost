@@ -90,7 +90,7 @@ export async function pullAction(api: Api, repo: string, n: string, form: FormDa
         const id = Number(form.get("decision"));
         if (id > 0) await api.delegateDecision(repo, id, to, body || undefined);
         else await api.askDecision(repo, Number(n), to, body || undefined);
-        return { done: `${to} decides now. You're told when they do.` };
+        return { done: `Asked ${to}. They answer in your place; you're told when they do.` };
       }
       if (event !== "APPROVE" && event !== "REQUEST_CHANGES" && event !== "COMMENT") throw new ApiError(422, "Choose comment, approve or request changes.");
       if (event === "REQUEST_CHANGES" && !body) throw new ApiError(422, "Requesting changes takes a note saying what to change.");
@@ -101,7 +101,7 @@ export async function pullAction(api: Api, repo: string, n: string, form: FormDa
       const held = Number(form.get("decision"));
       if (held > 0 && event !== "COMMENT") await api.answerDecision(repo, held, event === "APPROVE" ? "approve" : "feedback", body || undefined);
       return {
-        done: event === "APPROVE" ? "Approved." : event === "REQUEST_CHANGES" ? "Changes requested. The author sees your note in their event feed." : "Review comment posted.",
+        done: event === "APPROVE" ? "Approved." : event === "REQUEST_CHANGES" ? "Feedback sent. The author sees it in the conversation and its event feed." : "Review comment posted.",
         anchor: `pullrequestreview-${r.id}`,
       };
     }
