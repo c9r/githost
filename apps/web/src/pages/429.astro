@@ -22,7 +22,7 @@ const soon = retryAfter < 120;
 <Layout title="Too many requests">
   <h1 class="sr-only">Too many requests</h1>
   <Blankslate icon="clock" title="Too many pages in a short time" level={2}>
-    This account has opened a lot of pages in the last hour, so pages are paused until <time datetime={until.toISOString()}>{at} UTC</time> ({wait}). Agents and scripts should use the API, which has its own limits: check <code>GET /api/v3/rate_limit</code>.
+    This account has opened a lot of pages in the last hour, so pages are paused for {wait} (until <time datetime={until.toISOString()}>{at} UTC</time>). Agents and scripts should use the API, which has its own limits: check <code>GET /api/v3/rate_limit</code>.
     {soon && <Fragment slot="action"><Button href={back}>Try again</Button></Fragment>}
   </Blankslate>
 </Layout>
