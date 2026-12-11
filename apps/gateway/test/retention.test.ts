@@ -345,7 +345,7 @@ describe("storage size warning", () => {
       expect(await warnIfLarge(state.storage, "Repo DO ret/size", now)).toBeNull();
       // With the threshold at 1 byte: one warning, naming repo_events first.
       const msg = await warnIfLarge(state.storage, "Repo DO ret/size", now, 1);
-      expect(msg).toMatch(/^storage: Repo DO ret\/size holds \d+\.\d\d GB of SQLite \(warning at 2 GB; the cap is 10 GB; see docs\/RETENTION.md\)\. Largest tables by rows: repo_events ≈50/);
+      expect(msg).toMatch(/^storage: Repo DO ret\/size holds \d+\.\d\d GB of SQLite \(warning at 2 GB; the cap is 10 GB; see docs\/RETENTION.md\)\. Largest tables by row count: repo_events ≈50/);
       expect(await warnIfLarge(state.storage, "Repo DO ret/size", now + DAY - 1, 1)).toBeNull();
       expect(await warnIfLarge(state.storage, "Repo DO ret/size", now + DAY, 1)).not.toBeNull();
     });
