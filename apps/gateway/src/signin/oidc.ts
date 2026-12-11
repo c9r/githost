@@ -107,6 +107,8 @@ export async function verifyIdToken(idToken: string, o: { issuer: string; jwksUr
   if (parts.length !== 3) throw new SignInError("token", "ID token isn't a JWS");
   const header = decodePart(parts[0]);
   const claims = decodePart(parts[1]);
+  // A critical extension we don't understand means the token mustn't be accepted (RFC 7515 §4.1.11).
+  if (header.crit !== undefined) throw new SignInError("token", "ID token has critical header extensions");
   const alg = ALGS[String(header.alg)];
   if (!alg) throw new SignInError("token", `ID token algorithm ${String(header.alg)} isn't accepted`);
   const sig = unb64url(parts[2]);
@@ -199,12 +201,20 @@ export async function oidcCallback(p: Provider, o: { code: string; redirectUri: 
   if (typeof tok.id_token !== "string") throw new SignInError("token", "the provider sent no ID token");
   const c = await verifyIdToken(tok.id_token, { issuer: d.issuer, jwksUri: d.jwks_uri, clientId: p.clientId, nonce: o.nonce });
   const raw = typeof c.email === "string" ? c.email.trim().toLowerCase() : null;
-  // Only an email the provider says it verified counts (a string "true" too: some IdPs send one).
-  const verified = raw !== null && (c.email_verified === true || c.email_verified === "true");
+  // Only an email the provider says it verified counts (a string "true" too: some IdPs send one),
+  // and only plain ASCII (no Unicode lookalikes matching a domain or an invite).
+  let verified = raw !== null && /^[\x21-\x7e]+@[\x21-\x7e]+$/.test(raw) && (c.email_verified === true || c.email_verified === "true");
+  // Google: an address at a company's domain proves membership only when that company's Workspace
+  // manages the account (`hd`). A personal Google account registered with alice@corp.example is
+  // "verified" but says nothing about being at corp.example now.
+  if (verified && p.id === "google") {
+    const domain = raw!.slice(raw!.lastIndexOf("@") + 1);
+    verified = domain === "gmail.com" || domain === "googlemail.com" || c.hd === domain;
+  }
   const email = verified ? raw : null;
   const name = typeof c.name === "string" ? c.name : "";
   const pref = typeof c.preferred_username === "string" ? c.preferred_username.replace(/@.*$/, "") : "";
-  return { provider: p.id, subject: c.sub as string, email, emails: email ? [email] : [], unverifiedEmail: raw !== null && !verified, name, suggest: pref || localPart(email) || name };
+  return { provider: p.id, issuer: d.issuer, subject: c.sub as string, email, emails: email ? [email] : [], unverifiedEmail: raw !== null && !verified, name, suggest: pref || localPart(email) || name };
 }
 
 /** Finish a GitHub sign-in: exchange the code, read the user and their verified emails. */
@@ -218,10 +228,11 @@ export async function githubCallback(p: Provider, o: { code: string; redirectUri
   ];
   if (typeof user.id !== "number" && typeof user.id !== "string") throw new SignInError("provider", "GitHub's user has no id");
   const list = Array.isArray(emails) ? (emails as { email?: unknown; verified?: unknown; primary?: unknown }[]) : [];
-  const ok = list.filter((e) => typeof e.email === "string" && e.verified === true).map((e) => ({ email: (e.email as string).toLowerCase(), primary: e.primary === true }));
+  const ok = list.filter((e) => typeof e.email === "string" && e.verified === true && /^[\x21-\x7e]+@[\x21-\x7e]+$/.test(e.email)).map((e) => ({ email: (e.email as string).toLowerCase(), primary: e.primary === true }));
   const email = ok.find((e) => e.primary)?.email ?? ok[0]?.email ?? null;
   return {
     provider: p.id,
+    issuer: p.web!,
     subject: String(user.id),
     email,
     emails: [...new Set(ok.map((e) => e.email))].slice(0, 20),
