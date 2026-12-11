@@ -595,7 +595,8 @@ export const pullRoutes: Route[] = [
           reviews: first,
           reviewComments: first,
           ...(comments ? { comments: { perPage: 100 } } : {}),
-          ...(checks ? { checks: { perPage: 100 }, required: true } : {}),
+          // CI's shapes name the repository as CI's routes do (ci/api.ts full()), not from ci_meta, unset before any CI call.
+          ...(checks ? { checks: { perPage: 100, repo: c.params.owner ? `${c.params.owner}/${c.params.repo}` : (parseRepo(c.repo)?.full ?? "") }, required: true } : {}),
         })) ?? fail(404, "pull request not found");
       // As GET pull: a fork's head can go without this repository changing, so look before any 304.
       const p = view.pull.pull;

@@ -1267,8 +1267,8 @@ export class Repo extends DurableObject<Env> {
       reviewComments?: { page: number; perPage: number };
       /** The pull's conversation comments (the issues store's, as GET …/issues/:n/comments). */
       comments?: { perPage: number };
-      /** The head commit's latest check runs and combined status, from CI's store on this sql (GET …/pulls/:n/view). */
-      checks?: { perPage: number };
+      /** The head commit's latest check runs and combined status, from CI's store on this sql (GET …/pulls/:n/view); `repo`: owner/name as CI's routes name it. */
+      checks?: { perPage: number; repo: string };
       /** The base branch's required status check contexts (gate.ts's rule lookup). */
       required?: boolean;
     } = {},
@@ -1276,7 +1276,7 @@ export class Repo extends DurableObject<Env> {
     const d = pulls.getPull(this.sql, n);
     if (!d) return null;
     const s = this.state();
-    const ci = include.checks ? new CiStore(this.ctx.storage, this.env, "") : null;
+    const ci = include.checks ? new CiStore(this.ctx.storage, this.env, include.checks.repo) : null;
     return {
       version: this.version(),
       pull: d,
@@ -1297,14 +1297,14 @@ export class Repo extends DurableObject<Env> {
     };
   }
   /**
-   * pullView's comments: the first page and, past it, the last two pages (at least the last
+   * pullView's comments: the first page and, past it, the last two pages (on their own, at least the last
    * `perPage` comments, for `comments(last: N)`), at most 3 pages read.
    */
   private commentEnds(n: number, perPage: number) {
     const comments = issues.issueComments(this.sql, n, null, 1, perPage);
     const k = Math.ceil(comments.total / perPage);
     if (k <= 1) return { comments, commentsLast: { offset: 0, items: comments.items } };
-    const from = Math.max(2, k - 1);
+    const from = Math.max(1, k - 1);
     const items = [];
     for (let p = from; p <= k; p++) items.push(...issues.issueComments(this.sql, n, null, p, perPage).items);
     return { comments, commentsLast: { offset: (from - 1) * perPage, items } };
