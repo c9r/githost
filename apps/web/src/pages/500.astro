@@ -12,6 +12,6 @@ const message = error instanceof Error ? error.message : String(error ?? "unknow
     <h1>Something went wrong</h1>
     <Flash variant="danger" title="The page couldn't be built." live>{message}</Flash>
     <p class="muted">Reloading may work; if it keeps happening, the message above is what to report.</p>
-    <div class="row"><Button variant="primary" href={dashboardPath()}>Go to Needs you</Button><Button href={reposPath()}>Repositories</Button></div>
+    <div class="row"><Button variant="primary" href={dashboardPath()}>Go to Overview</Button><Button href={reposPath()}>Repositories</Button></div>
   </div>
 </Layout>

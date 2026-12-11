@@ -46,7 +46,7 @@ const q = Astro.url.pathname === "/search" ? (Astro.url.searchParams.get("q") ??
         </div>
       </details>
     )}
-    <a class="brand" href={dashboardPath()} aria-label={me ? "githost, Needs you" : "githost"}><Icon name="git-branch" size={20} /><span class="brand-name">githost</span></a>
+    <a class="brand" href={dashboardPath()} aria-label={me ? "githost, Overview" : "githost"}><Icon name="git-branch" size={20} /><span class="brand-name">githost</span></a>
     {me && current && <span class="section-title">{current.label}</span>}
     {me && (
       <nav class="sections" aria-label="Main">

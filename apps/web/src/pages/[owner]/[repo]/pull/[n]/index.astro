@@ -1,7 +1,7 @@
 ---
 // A pull request's conversation: the description, then comments, reviews (with their line
 // threads), and events in time order; the merge box and the review form; the sidebar (reviewers,
-// assignees, labels, milestone). Forms post back here, including the "Needs you" page's quick
+// assignees, labels, milestone). Forms post back here, including the Overview's quick
 // actions (approve, reject, merge, comment with `return`).
 import Button from "../../../../../components/Button.astro";
 import IdentityMark from "../../../../../components/IdentityMark.astro";
@@ -31,7 +31,7 @@ const here = pullPath(name, n);
 
 if (Astro.request.method === "POST") {
   const form = await Astro.request.formData();
-  // Forms elsewhere (the "Needs you" page) act here and come back to where they were.
+  // Forms elsewhere (the Overview) act here and come back to where they were.
   const ret = String(form.get("return") ?? "");
   const back = ret.startsWith("/") && !ret.startsWith("//") ? ret : here;
   const label = `“${String(form.get("title") ?? `pull request #${n}`)}”`;

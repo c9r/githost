@@ -194,7 +194,7 @@ export function ciState(status: string, conclusion: string | null | undefined): 
 }
 /** The word a person reads for a ciState. */
 export const ciWord = (state: string) =>
-  (({ in_progress: "in progress", timed_out: "timed out", action_required: "action required", cancelled: "cancelled", success: "success", failure: "failure" }) as Record<string, string>)[state] ??
+  (({ in_progress: "in progress", timed_out: "timed out", action_required: "needs action", cancelled: "canceled", success: "success", failure: "failure" }) as Record<string, string>)[state] ??
   state.replace(/_/g, " ");
 
 /** "1 m 05 s", "42 s", "2 h 03 m": an elapsed time. */

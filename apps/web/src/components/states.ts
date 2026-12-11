@@ -1,5 +1,5 @@
-// How each state looks, by kind (StateLabel, and islands that draw the same labels): a colour
-// role, an icon, and the word when it isn't the state's own. Colours mean one thing each
+// How each state looks, by kind (StateLabel, and islands that draw the same labels): a color
+// role, an icon, and the word when it isn't the state's own. Colors mean one thing each
 // (docs/UI.md, "Status"; the matrix is on /-/ui).
 import type { IconName } from "./icons";
 
@@ -39,7 +39,7 @@ export const BY_KIND: Record<StateKind, Record<string, Look>> = {
     failure: { v: "danger", icon: "x-circle" },
     error: { v: "danger", icon: "alert" },
     timed_out: { v: "danger", icon: "clock", word: "timed out" },
-    action_required: { v: "danger", icon: "alert", word: "not yet approved" },
+    action_required: { v: "danger", icon: "alert", word: "needs action" },
     cancelled: { v: "default", icon: "stop" },
     skipped: { v: "default", icon: "skip" },
     neutral: { v: "default", icon: "dot-fill" },

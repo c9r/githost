@@ -118,7 +118,7 @@ const iconNames = Object.keys(ICONS) as IconName[];
   <div class="stack-lg ui">
     <section id="tokens" aria-labelledby="tokens-h" class="stack">
       <h2 id="tokens-h">Tokens</h2>
-      <p class="muted">styles/tokens.css. Colours are light-dark() pairs; use the role, never a hex value.</p>
+      <p class="muted">styles/tokens.css. Colors are light-dark() pairs; use the role, never a hex value.</p>
       {swatches.map((g) => (
         <div class="stack-sm">
           <h3>{g.group}</h3>
@@ -201,7 +201,7 @@ const iconNames = Object.keys(ICONS) as IconName[];
       <h3>The current-item bar</h3>
       <p class="muted">One rule for every selected tab: a flat 2px bar along the straight part of the bottom edge (components.css). The header's sections and its icon buttons use it too, on the selected tint.</p>
       <div class="row ui-bar-demo">
-        <nav class="sections" aria-label="Example sections"><ul><li><a href="#navigation">Needs you</a></li><li><a href="#navigation" aria-current="page">Repositories</a></li><li><a href="#navigation">Pull requests</a></li></ul></nav>
+        <nav class="sections" aria-label="Example sections"><ul><li><a href="#navigation">Overview</a></li><li><a href="#navigation" aria-current="page">Repositories</a></li><li><a href="#navigation">Pull requests</a></li></ul></nav>
         <a class="icon-btn" href="#navigation" aria-current="page" aria-label="Example: notifications, the current page"><Icon name="bell" /></a>
       </div>
       <h3>SubNav</h3>
@@ -227,7 +227,7 @@ const iconNames = Object.keys(ICONS) as IconName[];
 
     <section id="flash" aria-labelledby="flash-h" class="stack">
       <h2 id="flash-h">Flash</h2>
-      <Flash title="Heads up.">Reviews opened by agents show up in Needs you.</Flash>
+      <Flash title="Heads up.">Reviews opened by agents show up in the Overview.</Flash>
       <Flash variant="success" title="Done.">Merged into <Ref name="main" /> as <Oid oid={oid("3c4d")} />.</Flash>
       <Flash variant="attention" title="Copy this token now.">It won't be shown again.<Button slot="actions" size="sm">Dismiss</Button></Flash>
       <Flash variant="danger" title="Not done.">The target branch moved while merging. Try again.</Flash>

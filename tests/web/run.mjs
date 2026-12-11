@@ -126,7 +126,7 @@ async function serve() {
 
 const runner = await startFakeRunner();
 const child = process.argv.includes("--serve") ? await serve() : null;
-// The cross-repository index (feeds, repo list, "Needs you") is fed by queues after a write
+// The cross-repository index (feeds, repo list, "Overview") is fed by queues after a write
 // returns (MODEL.md §5): wait for it to catch up before reading pages built from it.
 async function until(f, okf, what = "index") {
   const t = Date.now();
@@ -211,7 +211,7 @@ try {
   });
 
   const pages = [
-    ["/", ["Needs you", "Describe the parser", "Approve"]],
+    ["/", ["Overview", "Describe the parser", "Approve"]],
     ["/repos", ["atlas", "builder"]],
     ["/pulls", ["Describe the parser", "Pull requests"]],
     ["/pulls?state=closed", ["Pull requests"]],
@@ -283,7 +283,7 @@ try {
   });
   for (const [path, texts] of pages) {
     await check(`page ${path} renders real data and is axe-clean`, async () => {
-      // Some pages read the cross-repository index (Needs you, /pulls, agents, activity), which the
+      // Some pages read the cross-repository index (the Overview, /pulls, agents, activity), which the
       // events queue feeds after the write: wait (bounded) for the expected text, then check as usual.
       const r = await until(() => b.get(path), (x) => x.status === 200 && texts.every((t) => x.html.includes(t)), path).catch(() => b.get(path));
       expect(r.status === 200, `status ${r.status} ${r.location ?? ""}`);
@@ -392,10 +392,10 @@ try {
     const d = runner.dispatches.at(-1);
     expect(runner.dispatches.length === before + 1 && d.rerun?.runId === ci.done.runId && d.rerun.jobs?.join() === "test", `dispatch ${JSON.stringify(d?.rerun)}`);
     const c = await b.post(`/acceptance/atlas/actions/runs/${ci.live.runId}`, { action: "cancel" });
-    expect(new URL(c.location, BASE).searchParams.get("done")?.includes("Cancelling"), `cancel: ${c.location}`);
+    expect(new URL(c.location, BASE).searchParams.get("done")?.includes("Canceling"), `cancel: ${c.location}`);
     expect(runner.cancels.at(-1)?.runId === ci.live.runId, "runner got no /cancel");
     const after = await b.get(`${c.location}`);
-    expect(after.html.includes("Cancelling") && after.html.includes('data-focus-on-load'), "no outcome shown after cancel");
+    expect(after.html.includes("Canceling") && after.html.includes('data-focus-on-load'), "no outcome shown after cancel");
   });
 
   await check("Actions: a fork's run waits for approval; the PR and the run page offer Approve to writers only, and it's axe-clean", async () => {
@@ -831,9 +831,9 @@ try {
     const r3 = (await api("GET", "/api/repos/atlas/reviews")).find((r) => r.title === "Add dialect notes");
     expect(r3, "third review not opened");
     const section = (html, id) => html.split(`id="${id}"`)[1]?.split("</section>")[0] ?? "";
-    // Needs you reads the review index, which events reach through a queue: poll until it shows
+    // The Overview reads the review index, which events reach through a queue: poll until it shows
     // the expected state (or 15 s), then assert on the last page read.
-    const homeWhen = async (ok) => { let last; await until(async () => (last = await b.get("/")), ok, "Needs you").catch(() => {}); return last; };
+    const homeWhen = async (ok) => { let last; await until(async () => (last = await b.get("/")), ok, "Overview").catch(() => {}); return last; };
     const awaiting = (h) => section(h.html, "await-h").includes("Add dialect notes");
     let home = await homeWhen(awaiting);
     expect(awaiting(home), "a fresh review isn't awaiting a verdict");
@@ -866,7 +866,7 @@ try {
       const sha = (await git(w, "rev-parse", "HEAD")).trim();
       const status = (state) => api("POST", `${A}/statuses/${sha}`, { auth: `Bearer ${builder.token}`, body: { state, context: "lint", target_url: "https://ci.example/lint/1" } });
       const section = (html, id) => html.split(`id="${id}"`)[1]?.split("</section>")[0] ?? "";
-      const homeWhen = async (ok) => { let last; await until(async () => (last = await b.get("/")), ok, "Needs you").catch(() => {}); return last; };
+      const homeWhen = async (ok) => { let last; await until(async () => (last = await b.get("/")), ok, "Overview").catch(() => {}); return last; };
       await status("failure");
       const blocked = (h) => section(h.html, "author-h").includes("Turn lint on");
       let home = await homeWhen(blocked);

@@ -31,7 +31,7 @@ if (Astro.request.method === "POST") {
   try {
     if (action === "rerun") (await api.ci.rerun(name, id), (done = "Re-running every job. A new attempt has started."));
     else if (action === "rerun-failed") (await api.ci.rerunFailed(name, id), (done = "Re-running the failed jobs and the jobs that need them."));
-    else if (action === "cancel") (await api.ci.cancel(name, id), (done = "Cancelling. Running jobs stop within a few seconds."));
+    else if (action === "cancel") (await api.ci.cancel(name, id), (done = "Canceling. Running jobs stop within a few seconds."));
     else if (action === "approve") (await api.ci.approve(name, id), (done = "Approved. The run starts as soon as a runner takes it."));
     else throw new ApiError(400, "Unknown action.");
   } catch (e) {
@@ -83,14 +83,14 @@ const apiUrl = `${Astro.url.origin}${ciApiPath(name)}/actions/runs/${run.id}`;
     <div class="stack">
       {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
       <PageHeader title={`${run.name} #${run.run_number}`}>
-        <StateLabel kind="run" slot="status" state={st} label={ciWord(st)} />
+        <StateLabel kind="run" slot="status" state={st} label={waiting ? "not yet approved" : ciWord(st)} />
         <Fragment slot="actions">
           {writer && !attempt && (
             <div class="row run-actions">
               {waiting ? (
                 <form method="post" action={here}><input type="hidden" name="action" value="approve" /><Button type="submit" variant="primary" icon="check">Approve and run</Button></form>
               ) : live ? (
-                <form method="post" action={here}><input type="hidden" name="action" value="cancel" /><Button type="submit" variant="outline-danger" icon="stop" disabled={run.cancel_requested}>{run.cancel_requested ? "Cancelling…" : "Cancel run"}</Button></form>
+                <form method="post" action={here}><input type="hidden" name="action" value="cancel" /><Button type="submit" variant="outline-danger" icon="stop" disabled={run.cancel_requested}>{run.cancel_requested ? "Canceling…" : "Cancel run"}</Button></form>
               ) : (
                 <>
                   {failed && <form method="post" action={here}><input type="hidden" name="action" value="rerun-failed" /><Button type="submit" icon="history">Re-run failed jobs</Button></form>}

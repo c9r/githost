@@ -30,12 +30,12 @@ a {
   text-underline-offset: 0.15em;
 }
 /* Links that stand on their own (navigation, tables, lists, names, headings, controls) aren't
-   underlined until hovered; links inside running text keep the underline, since there colour
+   underlined until hovered; links inside running text keep the underline, since there color
    alone would be the only cue (WCAG 1.4.1). */
 :where(nav, table, .list, .timeline, .who, .section-head, .menu-panel, h1, h2, h3, h4, .box, .repo-header, .app-header, .filelist, .event) a:not(:hover) {
   text-decoration: none;
 }
-/* Inside sentences (feeds, timelines), weight tells a link from its text, not colour alone. */
+/* Inside sentences (feeds, timelines), weight tells a link from its text, not color alone. */
 .list a,
 .timeline a {
   font-weight: var(--fw-semibold);
