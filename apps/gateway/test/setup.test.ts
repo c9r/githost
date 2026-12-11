@@ -12,21 +12,25 @@ const call = async (e: Partial<Env>, method: string, path: string, headers: Reco
 };
 
 describe("/-/setup/migrate", () => {
-  const T = { SETUP_TOKEN: "setup-test-token" };
-  it("answers only to SETUP_TOKEN, and doesn't exist without it", async () => {
-    expect((await call({ SETUP_TOKEN: undefined }, "POST", "/-/setup/migrate", { authorization: "Bearer x" })).status).toBe(404);
-    expect((await call(T, "POST", "/-/setup/migrate")).status).toBe(401);
-    expect((await call(T, "POST", "/-/setup/migrate", { authorization: "Bearer wrong" })).status).toBe(401);
+  const token = (expires: number) => `${expires}.${"ab".repeat(32)}`;
+  const T = { SETUP_TOKEN: token(Date.now() + 30 * 60_000) };
+  const auth = (t: string) => ({ authorization: `Bearer ${t}` });
+  it("answers only to an unexpired SETUP_TOKEN, and 404 to everything else", async () => {
+    expect((await call({ SETUP_TOKEN: undefined }, "POST", "/-/setup/migrate", auth("x"))).status).toBe(404);
+    expect((await call(T, "POST", "/-/setup/migrate")).status).toBe(404);
+    expect((await call(T, "POST", "/-/setup/migrate", auth("wrong"))).status).toBe(404);
+    const expired = { SETUP_TOKEN: token(Date.now() - 1) };
+    expect((await call(expired, "POST", "/-/setup/migrate", auth(expired.SETUP_TOKEN))).status, "expired").toBe(404);
     // Not an admin credential: the acceptance and admin APIs refuse it.
-    expect((await call(T, "POST", "/acceptance/agents", { authorization: `Bearer ${T.SETUP_TOKEN}` }, { name: "x" })).status).toBe(401);
-    expect((await call(T, "POST", "/api/users", { authorization: `Bearer ${T.SETUP_TOKEN}` }, { login: "x" })).status).toBeGreaterThanOrEqual(401);
+    expect((await call(T, "POST", "/acceptance/agents", auth(T.SETUP_TOKEN), { name: "x" })).status).toBe(401);
+    expect((await call(T, "POST", "/api/users", auth(T.SETUP_TOKEN), { login: "x" })).status).toBeGreaterThanOrEqual(401);
+    // Not under /internal, which stays one boundary: SETUP_TOKEN opens nothing there.
+    expect((await call(T, "POST", "/internal/setup/migrate", auth(T.SETUP_TOKEN))).status).not.toBe(200);
   });
   it("runs every migrator, page by page, and says when it's done", async () => {
-    const r = await call(T, "POST", "/-/setup/migrate", { authorization: `Bearer ${T.SETUP_TOKEN}` }, { next: null });
+    const r = await call(T, "POST", "/-/setup/migrate", auth(T.SETUP_TOKEN), { next: null });
     expect(r).toEqual({ status: 200, json: { migrated: expect.any(Object), next: null } });
-    expect((await call(T, "GET", "/-/setup/migrate", { authorization: `Bearer ${T.SETUP_TOKEN}` })).status).toBe(404);
-    // Not under /internal, which stays one boundary: SETUP_TOKEN opens nothing there.
-    expect((await call(T, "POST", "/internal/setup/migrate", { authorization: `Bearer ${T.SETUP_TOKEN}` })).status).not.toBe(200);
+    expect((await call(T, "GET", "/-/setup/migrate", auth(T.SETUP_TOKEN))).status).toBe(404);
   });
 });
 
