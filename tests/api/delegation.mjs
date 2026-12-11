@@ -321,6 +321,24 @@ export async function run(t) {
     }
   });
 
+  await check("delegation: a Bot's self-approved merge (allowed on agents/*) doesn't merge once the PR is retargeted to main", async () => {
+    await ok("PUT", `${V}/decisions/settings`, { body: { allow_delegated_self_approval: ["agents/*"] } });
+    await protect("agents/*", 1); // holds the merge on agents/rel, so the retarget comes first
+    try {
+      const pr = await branch(anaAuth, "agents/rel");
+      const d = (await ask(anaAuth, { kind: "merge", subject: pr, asked_of: lee.name })).json;
+      await act(lee, d.id, { action: "delegate", to: anaBot.name });
+      const a = await act(anaBot, d.id, { action: "approve" });
+      eq([a.status, a.json.self_approval], [200, true], `the author's Bot, allowed on agents/*: ${a.text}`);
+      expect((await ok("GET", `${V}/pulls/${pr}`, as(lee))).auto_merge, "auto-merge on");
+      await ok("PATCH", `${V}/pulls/${pr}`, { auth: bearer(anaAuth), body: { base: "main" } });
+      await new Promise((r) => setTimeout(r, 3000));
+      eq((await ok("GET", `${V}/pulls/${pr}`, as(lee))).merged, false, "main isn't covered: not merged");
+    } finally {
+      await unprotect("agents/*");
+    }
+  });
+
   await check("delegation: closing a pull request withdraws its open decisions (taken_back); the delegate's list is empty", async () => {
     const pr = await branch(bot1, "main");
     await request(bot1, pr, [lee.name]);
