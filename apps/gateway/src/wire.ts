@@ -8,6 +8,8 @@ interface WireExports {
   wire_free(ptr: number, cap: number): void;
   wire_receive_commands(ptr: number, len: number): bigint;
   wire_advertise(ptr: number, len: number): bigint;
+  wire_advertise_page(ptr: number, len: number): bigint;
+  wire_ls_refs_page(ptr: number, len: number): bigint;
   wire_report_status(ptr: number, len: number): bigint;
   wire_valid_ref_name(ptr: number, len: number): number;
   wire_upload_request(ptr: number, len: number): bigint;
@@ -31,6 +33,8 @@ function call(fn: (ptr: number, len: number) => bigint, input: Uint8Array): Uint
   wasm.wire_free(ptr, input.length);
   const outPtr = Number(ret >> 32n);
   const outLen = Number(ret & 0xffffffffn);
+  // An empty result is an empty Vec, whose pointer was never allocated: nothing to free.
+  if (!outLen) return new Uint8Array(0);
   const out = new Uint8Array(wasm.memory.buffer, outPtr, outLen).slice();
   wasm.wire_free(outPtr, outLen);
   return out;
@@ -76,6 +80,26 @@ export function advertise(a: {
   capabilities: string[];
 }): Uint8Array {
   return call(wasm.wire_advertise, enc.encode(JSON.stringify(a)));
+}
+
+/**
+ * One page of a v0 advertisement (crates/wire `advertise_page`): `first` adds the service header
+ * and the capabilities (and HEAD, `head` being its target ref), `last` the closing flush.
+ */
+export function advertisePage(a: {
+  service: string;
+  capabilities: string[];
+  head: AdvertisedRef | null;
+  refs: AdvertisedRef[];
+  first: boolean;
+  last: boolean;
+}): Uint8Array {
+  return call(wasm.wire_advertise_page, enc.encode(JSON.stringify(a)));
+}
+
+/** One page of an `ls-refs` response (crates/wire `ls_refs_page`): HEAD first, flush last. */
+export function lsRefsPage(r: { args: string[]; head: AdvertisedRef | null; refs: AdvertisedRef[]; first: boolean; last: boolean }): Uint8Array {
+  return call(wasm.wire_ls_refs_page, enc.encode(JSON.stringify(r)));
 }
 
 export function reportStatus(r: {
