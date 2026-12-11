@@ -151,3 +151,81 @@ export function stateRule({ state, scope }) {
 
 /** Selectors of the items the runner forces into hover/focus/active (the same set stateRule reads). */
 export const FORCE_SELECTOR = 'a[href], button, summary, [role="tab"], [role="menuitem"], [role="option"], [role="button"], [role="link"], [aria-current]:not([aria-current="false"]), [aria-selected="true"], [aria-pressed="true"]';
+
+// The baseline rule (the owner's): an inline component in running text (a name, a ref, an oid, a
+// chip, a state label: any atomic inline, inline-block/-flex/-grid, with text of its own) sits with
+// its text on the baseline of the line around it, within `tolerance` px. Read-only, from Range
+// rects: a text fragment's client rect starts at its font's ascent above the baseline, so
+// baseline = rect.top + ascent, the ascent read from canvas metrics for the computed font (rounded,
+// as layout rounds it). A mark (the identity square or circle) is centered on its own by the same
+// rule and is skipped. Multi-line components are skipped (their baseline is their last line's).
+//
+// `baselineRule({ scope, tolerance })` returns [{ selector, text, line, offset }], offset in px
+// (positive: the component's text sits lower than the line's). Self-contained: serialized into the page.
+export function baselineRule({ scope, tolerance = 0.5 } = {}) {
+  const root = scope ? document.querySelector(scope) : document.body;
+  const g = document.createElement("canvas").getContext("2d");
+  const ascents = new Map();
+  const ascent = (el) => {
+    const s = getComputedStyle(el);
+    const font = `${s.fontStyle} ${s.fontWeight} ${s.fontSize} ${s.fontFamily}`;
+    if (!ascents.has(font)) { g.font = font; ascents.set(font, Math.round(g.measureText("x").fontBoundingBoxAscent)); }
+    return ascents.get(font);
+  };
+  const ATOMIC = /^inline-(block|flex|grid|table)$/;
+  const SKIP = ".mark, .sr-only, svg, script, style, template, [hidden], [aria-hidden='true']";
+  const describe = (el) => {
+    const parts = [];
+    for (let e = el; e && e !== document.body && parts.length < 4; e = e.parentElement) {
+      if (e.id) { parts.unshift(`${e.tagName.toLowerCase()}#${e.id}`); break; }
+      parts.unshift(e.tagName.toLowerCase() + [...e.classList].slice(0, 2).map((c) => `.${c}`).join(""));
+    }
+    return parts.join(" > ");
+  };
+  // A text node's first fragment: its rect and its baseline.
+  const fragment = (t) => {
+    const r = document.createRange();
+    r.selectNodeContents(t);
+    const rect = [...r.getClientRects()].find((q) => q.width > 0 && q.height > 0);
+    return rect ? { rect, baseline: rect.top + ascent(t.parentElement) } : null;
+  };
+  // Every fragment of a text node (one per line it runs over).
+  const fragments = (t) => {
+    const r = document.createRange();
+    r.selectNodeContents(t);
+    const a = ascent(t.parentElement);
+    return [...r.getClientRects()].filter((q) => q.width > 0 && q.height > 0).map((rect) => ({ rect, baseline: rect.top + a }));
+  };
+  const texts = (el, filter) => {
+    const out = [];
+    const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, { acceptNode: (t) => (t.nodeValue.trim() && !t.parentElement.closest(SKIP) && filter(t) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT) });
+    for (let t = w.nextNode(); t; t = w.nextNode()) out.push(t);
+    return out;
+  };
+  const shown = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility === "visible"; };
+  const blockOf = (el) => { let e = el.parentElement; while (e && /^(inline|contents)$/.test(getComputedStyle(e).display)) e = e.parentElement; return e; };
+  // The atomic inline a text node belongs to, below `block` (null: the block's own line text).
+  const atomicOf = (t, block) => { for (let e = t.parentElement; e && e !== block; e = e.parentElement) if (ATOMIC.test(getComputedStyle(e).display)) return e; return null; };
+  const lineTexts = new Map();
+  const out = [];
+  for (const el of root.querySelectorAll("*")) {
+    if (!ATOMIC.test(getComputedStyle(el).display) || el.closest(SKIP) || !shown(el)) continue;
+    const own = texts(el, () => true).map(fragment).find(Boolean);
+    if (!own) continue;
+    const box = el.getBoundingClientRect();
+    const lh = parseFloat(getComputedStyle(el).lineHeight) || parseFloat(getComputedStyle(el).fontSize) * 1.5;
+    if (box.height > 1.8 * lh + 8) continue; // wraps: more than one line
+    const block = blockOf(el);
+    if (!block) continue;
+    if (!lineTexts.has(block)) lineTexts.set(block, texts(block, (t) => atomicOf(t, block) === null).flatMap(fragments));
+    // The line around it: text of the block's own whose fragment overlaps the component's middle.
+    const mid = (box.top + box.bottom) / 2;
+    const line = lineTexts.get(block).filter((f) => f.rect.top <= mid && f.rect.bottom >= mid)
+      .sort((a, b) => Math.min(Math.abs(a.rect.left - box.right), Math.abs(a.rect.right - box.left)) - Math.min(Math.abs(b.rect.left - box.right), Math.abs(b.rect.right - box.left)))[0];
+    if (!line) continue;
+    const offset = Math.round((own.baseline - line.baseline) * 100) / 100;
+    if (Math.abs(offset) > tolerance)
+      out.push({ selector: describe(el), text: el.textContent.trim().replace(/\s+/g, " ").slice(0, 40), offset });
+  }
+  return out;
+}
