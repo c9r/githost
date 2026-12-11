@@ -421,7 +421,10 @@ match (branches, tags, paths, PR `types`).
 
 It reads them before fetching anything. The gateway's engine reads `.github/workflows` at the
 commit (`GET /internal/ci/workflows/<owner>/<name>/<sha>`, one engine call; at most 100 files,
-512 KiB each, 4 MiB in all). A commit without workflow files costs no git fetch at all. With
+512 KiB each, 4 MiB in all). A push of a commit without workflow files starts no runner at
+all: the engine checks each new tip for `.github/workflows/*.yml|*.yaml` as it receives the push,
+and CI dispatches nothing for a tip without them. A commit without workflow files that reaches
+the runner some other way (a merge, a release's tag) costs no git fetch. With
 some, the dispatch fetches no file contents: only the commit (`filter tree:0`), or, when a
 workflow has a `paths` filter, the commit, the one to compare it with and their trees
 (`filter blob:none`). A job's `actions/checkout` fetches the commit's whole tree once per
