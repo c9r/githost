@@ -8,7 +8,7 @@ import { authorize } from "../auth/authorize";
 import { parseRepo, storageKey } from "../accounts/names";
 import { engineFetch } from "../budget";
 import { codeJson } from "../code/engine";
-import { type Env, json, publicOrigin, registry, repoStub } from "../env";
+import { type Env, json, publicOrigin, repoStub } from "../env";
 import { MAX_REQUEST_BODY } from "../limits";
 import { PART } from "../packstore";
 import type { Kind } from "../registry";
@@ -18,6 +18,7 @@ import { validRefName, ZERO_ID } from "../wire";
 import { type AssetRow, assetKey, type NewRelease, type Release, type ReleasePatch } from "./store";
 import { assetJson, type Base, releaseJson, user } from "./shape";
 import { candidates, link, type Resolved } from "./autolink";
+import { lookupAccounts } from "../registry-client";
 
 /** R2's smallest multipart part (all but the last). */
 const MIN_PART = 5 << 20;
@@ -57,7 +58,7 @@ async function withHtml(c: V3Ctx, rs: ReturnType<typeof releaseOut>[]): Promise<
   const shas = [...new Set(cand.flatMap((x) => x.shas))].slice(0, 100);
   const [facts, accounts] = await Promise.all([
     numbers.length || shas.length ? c.stub.linkFacts(numbers, shas.length > 0) : { issues: [], packs: [] },
-    logins.length ? registry(c.env).accounts(logins) : [],
+    logins.length ? lookupAccounts(c.env, logins) : [],
   ]);
   const kinds = facts.issues;
   const out = await codeJson<{ html: string[]; commits?: Record<string, string | null> }>(c.env, c.repo.key, "markdown", facts.packs, {

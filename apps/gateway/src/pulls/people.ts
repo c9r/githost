@@ -7,8 +7,9 @@
 // (plat-accounts). Display only: anyone can write any email into a commit, so never use this for
 // access.
 import { simpleUser } from "../api/shapes";
-import { type Env, registry } from "../env";
+import { type Env } from "../env";
 import type { AccountRef } from "../registry";
+import { lookupAccounts } from "../registry-client";
 
 const NOREPLY = /^(?:(\d+)\+)?([^@+\s]+)@users\.noreply\.(.+)$/;
 const OWN = /^([^@+\s]+)@githost$/;
@@ -41,7 +42,7 @@ export async function commitPeople(env: Env, origin: string, emails: string[]): 
   }
   const logins = [...new Set([...named.values()].map((l) => l.login))].slice(0, 1000);
   const accounts = new Map<string, AccountRef>();
-  if (logins.length) for (const a of await registry(env).accounts(logins)) accounts.set(a.login.toLowerCase(), a);
+  if (logins.length) for (const a of await lookupAccounts(env, logins)) accounts.set(a.login.toLowerCase(), a);
   return (email) => {
     const l = named.get(email.trim().toLowerCase());
     const a = l && accounts.get(l.login);
