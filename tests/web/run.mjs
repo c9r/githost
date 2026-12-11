@@ -1438,9 +1438,10 @@ try {
     expect(rs.status === 303 && rs.location.includes("for=guild-triage"), `restore: ${rs.status} ${rs.location}`);
     expect(!row((await b.get(page)).html).includes(">revoked<"), "still revoked after a restore");
     // A member sees the list, read-only, and can't change it.
-    await api("PUT", "/api/orgs/guild/members/critic", { body: { role: "member" } });
+    const member = await api("POST", "/acceptance/agents", { body: { name: "guild-reader" } });
+    await api("PUT", "/api/orgs/guild/members/guild-reader", { body: { role: "member" } });
     const mb = browser();
-    await mb.post("/signin", { name: "critic", token: critic.token });
+    expect((await mb.post("/signin", { name: "guild-reader", token: member.token })).status === 303, "guild-reader can't sign in");
     const seen = await mb.get(page);
     expect(seen.status === 200 && seen.html.includes(">guild-triage<"), `a member can't see guild's agents: ${seen.status}`);
     expect(!seen.html.includes("New agent") && !seen.html.includes("Revoke…") && !seen.html.includes("Restore…") && !seen.html.includes("for=guild-triage"), "a member is offered to manage guild's agents");
@@ -1452,7 +1453,7 @@ try {
     expect(!(await api("GET", "/api/v3/orgs/guild/agents", { auth: `Bearer ${ada.token}` })).some((x) => x.login === "critic-made" || (x.login === "guild-triage" && x.revoked)), "a member changed guild's agents");
     v = await audit(page, seen.html);
     expect(v.length === 0, v.join("\n    "));
-    await api("DELETE", "/api/orgs/guild/members/critic");
+    await api("DELETE", "/api/orgs/guild/members/guild-reader");
     // An outsider: no tab, and a 404.
     const ob = browser();
     await ob.post("/signin", { name: "builder", token: builder.token });
