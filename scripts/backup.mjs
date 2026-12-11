@@ -241,7 +241,8 @@ export async function exportAccounts(c, file) {
   const out = createWriteStream(tmp);
   out.write(JSON.stringify({ format: ACCOUNTS_FORMAT, exported_at: new Date().toISOString(), base: c.base }) + "\n");
   let n = 0;
-  for await (const page of pages(c, "/api/admin/accounts?limit=500")) {
+  // From the Registry itself (GET /api/admin/export/accounts), not its D1 read copy.
+  for await (const page of pages(c, "/api/admin/export/accounts?limit=500")) {
     for (const item of page) {
       const a = await c.json("GET", `/api/admin/accounts/${encodeURIComponent(item.name)}`);
       if (a.type === "Organization") {
@@ -343,7 +344,7 @@ export async function backupAll(c, dir) {
   const done = [], failed = [];
   // The accounts first (an administrator's token; anyone else's backup is of repositories only).
   let accounts = null;
-  const admin = await c.req("GET", "/api/admin/accounts?limit=1", { ok: [200, 403] });
+  const admin = await c.req("GET", "/api/admin/export/accounts?limit=1", { ok: [200, 403] });
   await admin.arrayBuffer();
   if (admin.status === 200) {
     try {
