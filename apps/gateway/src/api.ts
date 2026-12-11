@@ -745,6 +745,13 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
   // An instance's accounts, for its backup (docs/BACKUP.md): every account by login, then one
   // account's profile. Never a token, session or secret. Restore goes through the ordinary
   // create, member and team calls, so their events and indexes follow.
+  // The accounts export's pages come from the Registry DO, the source of truth (a backup must
+  // not miss what the D1 copy lags or lost): one call a page.
+  if (parts[0] === "admin" && parts[1] === "export" && parts[2] === "accounts" && parts.length === 3 && m === "GET") {
+    if (!p.admin) fail(403, "administrators only");
+    const limit = intParam(url.searchParams.get("limit"), PAGE, PAGE) || PAGE;
+    return namePage(url, await registry(env).exportAccounts(url.searchParams.get("after") ?? "", limit), limit);
+  }
   if (parts[0] === "admin" && parts[1] === "accounts" && m === "GET") {
     if (!p.admin) fail(403, "administrators only");
     if (parts.length === 2) {
