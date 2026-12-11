@@ -113,7 +113,7 @@ const participants = [...new Map([issue.user, ...comments.items.map((c) => c.use
           ))}
           <div class="btn-group title-actions">
             {can.can_edit.ok && <Button size="sm" href={`${here}?edit=1`}>Edit</Button>}
-            <Button size="sm" variant="primary" href={newIssuePath(name)}>New issue</Button>
+            <Button size="sm" href={newIssuePath(name)}>New issue</Button>
           </div>
         </div>
       )}
