@@ -1866,12 +1866,12 @@ export class Repo extends DurableObject<Env> {
   }
 
   /** In the base: a fork pull request as its re-sync needs it. */
-  forkPullInfo(n: number): { open: boolean; headRepo: string | null; head: string; key: string; packs: string[]; have: string[] } | null {
+  forkPullInfo(n: number): { open: boolean; headRepo: string | null; head: string; author: string; key: string; packs: string[]; have: string[] } | null {
     const r = pulls.pullRow(this.sql, n);
     if (!r) return null;
     const open = r.state !== "merged" && this.sql.exec<{ state: string }>("SELECT state FROM issues WHERE number = ?", n).one().state === "open";
     const have = this.sql.exec<{ oid: string }>("SELECT DISTINCT oid FROM refs WHERE name NOT LIKE 'refs/reviews/%' LIMIT 1000").toArray().map((x) => x.oid);
-    return { open, headRepo: r.headRepo, head: r.head, key: this.meta("key") ?? "", packs: this.packList().map((p) => p.key), have: [...have, r.head] };
+    return { open, headRepo: r.headRepo, head: r.head, author: r.author, key: this.meta("key") ?? "", packs: this.packList().map((p) => p.key), have: [...have, r.head] };
   }
 
   /** In the base: the fork's branch moved to `head` (adopted as `pack`): a new revision. */
