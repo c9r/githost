@@ -47,6 +47,10 @@ const diffSample: DiffFile[] = [{
     [["", "  "], ["t-t", "const"], ["", " hit = cache."], ["t-f", "get"], ["", "(q); "], ["t-c", "// \"<script>\" stays text"]],
     [["", "  "], ["t-k", "return"], ["", " "], ["t-f", "lookup"], ["", "(q);"]],
   ],
+}, {
+  // A second file, so the changed-files list above the diffs shows too.
+  path: "docs/geocoding/cache.md", oldPath: null, status: "added", additions: 1, deletions: 0, binary: false,
+  patch: "@@ -0,0 +1 @@\n+Lookups are cached for an hour.\n",
 }];
 const H = 3600_000;
 const oid = (c: string) => c.repeat(40).slice(0, 40);
