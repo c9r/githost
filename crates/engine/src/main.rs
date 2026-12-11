@@ -31,6 +31,7 @@ mod code;
 mod owners;
 mod markdown;
 mod rawdiff;
+mod session;
 
 use gix::ObjectId;
 use gix::objs::{Exists, Find, FindExt, Kind};
@@ -490,12 +491,24 @@ struct ReceiveRes {
     tips: Vec<TipInfo>,
     /// Every commit in the pack, for per-commit attribution.
     commits: Vec<String>,
+    /// Provenance: the pack's distinct valid `Agent-Session` trailer URLs (≤20, sorted), whether
+    /// more were left out, and how many trailers were invalid (ignored: the history is the client's).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    sessions: Vec<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    sessions_truncated: bool,
+    #[serde(skip_serializing_if = "is_zero")]
+    sessions_ignored: usize,
     /// The command list, when the engine parsed it (`parse`).
     #[serde(skip_serializing_if = "Option::is_none")]
     commands: Option<githost_wire::Commands>,
     /// Per update: force push? merge commits? (protect.rs; the gateway applies the rules)
     #[serde(skip_serializing_if = "Vec::is_empty")]
     protected: Vec<protect::Check>,
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
 }
 
 /// Read the command list that opens a receive-pack body, pkt-line by pkt-line, so nothing past
@@ -591,6 +604,9 @@ struct Found {
     /// Every object referenced from inside the pack, sorted and deduplicated.
     refs: Vec<ObjectId>,
     commits: Vec<String>,
+    /// Valid `Agent-Session` trailer URLs of the commits (≤8 each), and the invalid ones' count.
+    sessions: Vec<String>,
+    sessions_ignored: usize,
 }
 
 /// Decode every object of a pack once, in parallel, walking its delta trees (each base is
@@ -603,8 +619,9 @@ fn references(idx_path: &Path, data_path: &Path) -> Res<Found> {
     let refs = Arc::new(Mutex::new(Vec::<ObjectId>::new()));
     let commits = Arc::new(Mutex::new(Vec::<String>::new()));
     let failed = Arc::new(Mutex::new(None::<String>));
+    let sessions = Arc::new(Mutex::new((Vec::<String>::new(), 0usize)));
     let processor = {
-        let (refs, commits, failed) = (refs.clone(), commits.clone(), failed.clone());
+        let (refs, commits, failed, sessions) = (refs.clone(), commits.clone(), failed.clone(), sessions.clone());
         let mut local = Vec::<ObjectId>::new();
         move |kind: Kind, data: &[u8], entry: &gix_pack::index::Entry, _: &dyn gix::progress::Progress| {
             local.clear();
@@ -615,6 +632,12 @@ fn references(idx_path: &Path, data_path: &Path) -> Res<Found> {
                     local.push(c.tree());
                     local.extend(c.parents());
                     commits.lock().unwrap().push(entry.oid.to_string());
+                    let (found, ignored) = session::trailers(c.message);
+                    if !found.is_empty() || ignored > 0 {
+                        let mut s = sessions.lock().unwrap();
+                        s.0.extend(found);
+                        s.1 += ignored;
+                    }
                 }
                 (Kind::Tree, Ok(gix::objs::ObjectRef::Tree(t))) => {
                     local.extend(t.entries.iter().filter(|e| !e.mode.is_commit()).map(|e| e.oid.to_owned()));
@@ -651,7 +674,8 @@ fn references(idx_path: &Path, data_path: &Path) -> Res<Found> {
     refs.sort_unstable();
     refs.dedup();
     let commits = std::mem::take(&mut *commits.lock().unwrap());
-    Ok(Found { refs, commits })
+    let (sessions, sessions_ignored) = std::mem::take(&mut *sessions.lock().unwrap());
+    Ok(Found { refs, commits, sessions, sessions_ignored })
 }
 
 /// The indexes of every live (accepted) pack of a repository.
@@ -708,6 +732,7 @@ fn receive(cfg: &Cfg, repo: &str, r: ReceiveReq, body: &mut dyn Read) -> Res<Rec
     let t1 = t0.elapsed();
     let mut duplicates = 0u32;
     let mut commits = Vec::new();
+    let (mut sessions, mut sessions_truncated, mut sessions_ignored) = (Vec::new(), false, 0);
     let mut protected = Vec::new();
     let checked = (|| -> Res<Vec<TipInfo>> {
         // `live`: every accepted pack. `new`: the staged pack alone (self-contained: no-thin).
@@ -722,6 +747,8 @@ fn receive(cfg: &Cfg, repo: &str, r: ReceiveReq, body: &mut dyn Read) -> Res<Rec
             let tc = std::time::Instant::now();
             let found = references(idx_path, data_path)?;
             commits = found.commits;
+            (sessions, sessions_truncated) = session::distinct(found.sessions);
+            sessions_ignored = found.sessions_ignored;
             // Existence is answered by the pack indexes themselves (binary search), not through
             // an object database: a miss there rescans the pack directory, once per object.
             let idx = gix_pack::index::File::at(idx_path, gix::hash::Kind::Sha1)?;
@@ -797,6 +824,9 @@ fn receive(cfg: &Cfg, repo: &str, r: ReceiveReq, body: &mut dyn Read) -> Res<Rec
             eprintln!("receive {repo}: stored {} bytes in {:?} ({duplicates} duplicates)", res.bytes, t.elapsed());
             res.stored = true;
             res.commits = std::mem::take(&mut commits);
+            res.sessions = std::mem::take(&mut sessions);
+            res.sessions_truncated = sessions_truncated;
+            res.sessions_ignored = sessions_ignored;
             res.tips = tips;
             res.duplicates = duplicates;
             res.protected = std::mem::take(&mut protected);
