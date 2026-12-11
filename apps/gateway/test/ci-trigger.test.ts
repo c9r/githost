@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { Budget, budgeted } from "../src/budget";
 import { repoStub } from "../src/env";
 import { CiStore, type Dispatch } from "../src/ci/store";
-import { ciConsumer, dispatchFor, type Envelope, fromFork, MAX_REPOS } from "../src/ci/trigger";
+import { cancelFor, ciConsumer, dispatchFor, type Envelope, fromFork, MAX_REPOS } from "../src/ci/trigger";
 import type { Repo } from "../src/repo";
 
 const A = "a".repeat(40);
@@ -31,6 +31,22 @@ const pr = (full: string, id: string, action: string): Envelope => ({
   payload: { number: 7, pull_request: { number: 7, head: { ref: "feature", sha: B }, base: { ref: "main", sha: A } } },
 });
 
+const QREF = `refs/heads/gh-readonly-queue/main/pr-7-${B}`;
+const C = "c".repeat(40);
+/** collab's merge queue event, in GitHub's `merge_group` shape. */
+const group = (full: string, id: string, action: string, reason?: string): Envelope => ({
+  id,
+  type: "merge_group",
+  action,
+  repo: { full_name: full },
+  actor: { login: "bob" },
+  payload: {
+    action,
+    ...(reason ? { reason } : {}),
+    merge_group: { head_sha: C, head_ref: QREF, base_sha: A, base_ref: "refs/heads/main", head_commit: { id: C, message: "Merge pull request #7 from feature" } },
+  },
+});
+
 function batch(bodies: unknown[]) {
   const log = { acked: [] as number[], retried: [] as number[] };
   const messages = bodies.map((body, i) => ({
@@ -52,6 +68,15 @@ async function due(full: string, send: (d: Dispatch) => Promise<string | null> =
   );
   return sent;
 }
+
+describe("a pull request's title", () => {
+  it("goes with the dispatch: the run's display_title, as on GitHub", () => {
+    const ev = pr("acceptance/x", "t", "opened");
+    expect(dispatchFor(ev)?.pr && "title" in dispatchFor(ev)!.pr!).toBe(false);
+    Object.assign(ev.payload.pull_request as object, { title: "Match queries without diacritics" });
+    expect(dispatchFor(ev)?.pr?.title).toBe("Match queries without diacritics");
+  });
+});
 
 describe("fork pull requests", () => {
   it("a head in another repository is a fork: event payloads mark it, REST names another repository", () => {
@@ -102,6 +127,59 @@ describe("dispatchFor", () => {
     expect(dispatchFor(fresh)?.pr).toEqual({ number: 7, baseRef: "main", baseSha: Z, headRef: "refs/reviews/3", action: "opened" });
     for (const action of ["closed", "edited", "labeled"]) expect(dispatchFor(pr("acceptance/x", "e", action))).toBeNull();
     expect(dispatchFor({ ...push("acceptance/x", "e"), type: "issues" })).toBeNull();
+  });
+});
+
+describe("merge_group", () => {
+  it("checks_requested dispatches the group's head on its ref, with the base; destroyed cancels, never dispatches", () => {
+    expect(dispatchFor(group("acceptance/x", "g", "checks_requested"))).toEqual({
+      repo: "acceptance/x", event: "merge_group", sha: C, ref: QREF, actor: "bob", mergeGroup: { baseRef: "refs/heads/main", baseSha: A },
+    });
+    expect(dispatchFor(group("acceptance/x", "g", "destroyed", "merged"))).toBeNull();
+    expect(cancelFor(group("acceptance/x", "g", "destroyed", "dequeued"))).toEqual({ ref: QREF });
+    expect(cancelFor(group("acceptance/x", "g", "checks_requested"))).toBeNull();
+    expect(cancelFor(push("acceptance/x", "p"))).toBeNull();
+  });
+
+  const reg = (r: string, dispatchId: string, workflowPath = ".github/workflows/ci.yml") => ({
+    repo: r, dispatchId, workflowPath, workflowName: "CI", sha: C, ref: QREF, event: "merge_group", actor: "bob",
+    jobs: [{ key: "gate", name: "gate", needs: [] }], title: "Merge pull request #7 from feature",
+  });
+  type Reg = { runId: number; jobIds: Record<string, number>; cancelled: boolean };
+  type Run = { status: string; conclusion: string | null; display_title: string; event: string; head_branch: string };
+
+  it("destroyed cancels the group's running runs and ends a dispatch no runner took", async () => {
+    const r = repo();
+    const stub = repoStub(env, r);
+    await ciConsumer(batch([group(r, `${r}:g1`, "checks_requested")]).b, env);
+    const [d] = await due(r);
+    expect([d.event, d.ref, d.mergeGroup]).toEqual(["merge_group", QREF, { baseRef: "refs/heads/main", baseSha: A }]);
+    const one = (await stub.ci("register", reg(r, d.dispatchId))) as Reg;
+    const run = (await stub.ci("getRun", { id: one.runId })) as Run;
+    expect([run.event, run.display_title, run.head_branch]).toEqual(["merge_group", "Merge pull request #7 from feature", QREF.slice("refs/heads/".length)]);
+    // A second group, not yet taken by a runner, on another ref: untouched by the first's end.
+    await ciConsumer(batch([{ ...group(r, `${r}:g2`, "checks_requested"), payload: { merge_group: { head_sha: B, head_ref: `${QREF}-2`, base_sha: A, base_ref: "refs/heads/main" } } }]).b, env);
+    const { b, log } = batch([group(r, `${r}:g3`, "destroyed", "invalidated")]);
+    await ciConsumer(b, env);
+    expect(log.acked).toEqual([0]);
+    // The runner learns from its next callback, as with the API's cancel.
+    const upd = (await stub.ci("jobUpdate", { repo: r, id: one.jobIds.gate, update: { status: "in_progress", steps: [] } })) as { cancel?: boolean };
+    expect(upd.cancel).toBe(true);
+    expect((await due(r)).map((x) => x.ref)).toEqual([`${QREF}-2`]);
+    // Redelivered: harmless.
+    await ciConsumer(batch([group(r, `${r}:g3`, "destroyed", "invalidated")]).b, env);
+  });
+
+  it("a group destroyed while a runner has its dispatch: what it registers ends cancelled, nothing runs", async () => {
+    const r = repo();
+    const stub = repoStub(env, r);
+    await ciConsumer(batch([group(r, `${r}:g1`, "checks_requested")]).b, env);
+    const [d] = await due(r);
+    await ciConsumer(batch([group(r, `${r}:g2`, "destroyed", "dequeued")]).b, env);
+    const late = (await stub.ci("register", reg(r, d.dispatchId))) as Reg;
+    expect(late.cancelled).toBe(true);
+    const run = (await stub.ci("getRun", { id: late.runId })) as Run;
+    expect([run.status, run.conclusion]).toEqual(["completed", "cancelled"]);
   });
 });
 
