@@ -72,13 +72,14 @@ export async function registryWrite<T>(env: Parameters<typeof registry>[0], f: (
 }
 
 /**
- * Every account (people, agents, organizations), by login, a page at a time: an instance's
- * accounts export (docs/BACKUP.md). Names and flags only; credentials live in Account DOs. One D1 query.
+ * Every account (people, agents, organizations), by login, a page at a time: the instance's
+ * admin listing. Names and flags only; credentials live in Account DOs. One D1 query, at most 500 rows.
+ * (The accounts export reads the Registry DO instead: Registry.exportAccounts.)
  */
 export async function accountPage(env: object, after = "", limit = 500): Promise<AccountItem[]> {
   const rows = await query(env, "accounts", {
     sql: "SELECT login AS name, id, type, owner, site_admin, revoked, created_at FROM accounts WHERE login_lc > lower(?) ORDER BY login_lc LIMIT ?",
-    params: [after, limit],
+    params: [after, Math.max(1, Math.min(limit, 500))],
   } as Query<{ name: string; id: number; type: AccountRef["type"]; owner: string | null; site_admin: number; revoked: number; created_at: number }[]>);
   return rows.map((a) => ({ name: a.name, id: a.id, type: a.type, owner: a.owner, siteAdmin: !!a.site_admin, revoked: !!a.revoked, createdAt: a.created_at }));
 }
