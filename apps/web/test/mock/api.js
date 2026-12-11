@@ -42,18 +42,18 @@ const reviews = [
 
 const log = [
   { seq: 4, agent: "ada", kind: "human", ref: "refs/heads/main", old: oid(0x9f), new: oid(0xa0), at: now - 25 * H, reason: "merge" },
-  { seq: 3, agent: "builder-1", kind: "agent", ref: "refs/reviews/3", old: oid(0), new: oid(0xa1), at: now - 2 * H, reason: "review" },
+  { seq: 3, agent: "builder-1", kind: "agent", ref: "refs/pull/3/head", old: oid(0), new: oid(0xa1), at: now - 2 * H, reason: "pull_request", pull_request: 3 },
   { seq: 2, agent: "builder-1", kind: "agent", ref: "refs/heads/agents/builder-1/csv", old: "0".repeat(40), new: oid(0xa1), at: now - 3 * H, reason: "push" },
   { seq: 1, agent: "builder-1", kind: "agent", ref: "refs/heads/main", old: "0".repeat(40), new: oid(0x9f), at: now - 50 * H, reason: "push" },
 ];
 
 const events = [
   { type: "ref.updated", agent: "builder-1", kind: "agent", repo: "atlas", ref: "refs/heads/main", old: "0".repeat(40), new: oid(0x9f), reason: "push", at: now - 50 * H },
-  { type: "review.opened", agent: "builder-1", kind: "agent", repo: "atlas", review: 3, title: "Quote-aware CSV parsing", target: "refs/heads/main", head: oid(0xa1), at: now - 5 * H },
-  { type: "review.verdict", agent: "ada", kind: "human", repo: "atlas", review: 3, verdict: "reject", body: "Handle escaped quotes too, then push a new revision.", at: now - 4 * H },
-  { type: "review.updated", agent: "builder-1", kind: "agent", repo: "atlas", review: 3, head: oid(0xa1), revision: 2, at: now - 2 * H },
-  { type: "review.commented", agent: "reviewer-2", kind: "agent", repo: "atlas", review: 3, comment: 7, body: "Line 3 needs a test for empty input.", path: "src/parse.ts", line: 3, at: now - 1 * H },
-  { type: "review.merged", agent: "ada", kind: "human", repo: "atlas", review: 1, mergedOid: oid(0xa0), method: "fast-forward", target: "refs/heads/main", at: now - 25 * H },
+  { type: "pull_request", action: "opened", agent: "builder-1", kind: "agent", repo: "atlas", number: 3, title: "Quote-aware CSV parsing", pull: true, at: now - 5 * H },
+  { type: "pull_request_review", action: "submitted", agent: "ada", kind: "human", repo: "atlas", number: 3, title: "Quote-aware CSV parsing", pull: true, state: "CHANGES_REQUESTED", body: "Handle escaped quotes too, then push a new revision.", at: now - 4 * H },
+  { type: "pull_request", action: "synchronize", agent: "builder-1", kind: "agent", repo: "atlas", number: 3, title: "Quote-aware CSV parsing", pull: true, revision: 2, at: now - 2 * H },
+  { type: "pull_request_review_comment", action: "created", agent: "reviewer-2", kind: "agent", repo: "atlas", number: 3, title: "Quote-aware CSV parsing", pull: true, comment: 7, body: "Line 3 needs a test for empty input.", path: "src/parse.ts", line: 3, at: now - 1 * H },
+  { type: "pull_request", action: "closed", agent: "ada", kind: "human", repo: "atlas", number: 1, title: "Document the parse API", pull: true, merged: true, merge_commit_sha: oid(0xa0), merge_method: "fast-forward", pull_request: { base: { ref: "main" } }, at: now - 25 * H },
 ].map((e, i) => ({ id: i + 1, cursor: `c${i + 1}`, ...e }));
 
 const repos = [
@@ -105,7 +105,7 @@ const handler = {
     if (p === "/me") return json(me);
     if (p === "/repos") return json(repos);
     if (p === "/agents") return json(principals);
-    if (p === "/reviews") {
+    if (p === "/pulls" || p === "/reviews") {
       const states = q.get("state") && q.get("state") !== "all" ? q.get("state").split(",") : null;
       const list = reviews
         .filter((r) => !states || states.includes(r.state))
@@ -115,7 +115,7 @@ const handler = {
           return { ...r, repo: "atlas", role: "admin", verdicts: d.verdicts.filter((v) => v.revision === r.revision), commentCount: d.comments.length, size };
         })
         .sort((a, b) => (q.get("order") === "waiting" ? a.updatedAt - b.updatedAt : b.updatedAt - a.updatedAt));
-      return json({ reviews: list, cursor: null });
+      return json(p === "/pulls" ? { pulls: list, cursor: null } : { reviews: list, cursor: null });
     }
     let t;
     if ((t = /^\/principals\/([^/]+)\/token$/.exec(p))) {
