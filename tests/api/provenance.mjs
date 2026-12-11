@@ -4,9 +4,19 @@
 // invariants each have checks here, named "provenance <n>: …".
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { receiver } from "./hookserver.mjs";
 
 export async function run(t) {
   const { check, expect, eq, ok, call, git, sh, tmp, mk, bearer, remote, R } = t;
+  const poll = async (f, okf, what) => {
+    const t0 = Date.now();
+    for (;;) {
+      const v = await f();
+      if (okf(v)) return v;
+      if (Date.now() - t0 > 15_000) throw new Error(`${what}: not after 15 s: ${JSON.stringify(v).slice(0, 300)}`);
+      await new Promise((r) => setTimeout(r, 50));
+    }
+  };
   // A person and the agent it owns (on_behalf_of), a second writer, a reader and an outsider.
   const ana = await ok("POST", "/api/users", { body: { login: `pv-ana-${R}` } });
   const botLogin = `pv-bot-${R}`;
@@ -238,4 +248,115 @@ export async function run(t) {
     const p = await call("POST", `${V}/provenance/sessions`, { ...as(kai), body: { commits: [c], session: S("cost") } });
     expect(cost(p) <= 4, `POST attach: ${cost(p)} (${p.status})`);
   });
+
+  // ---- landing 2: events, feed, webhooks, and server rewrites ----
+  const hooks = await receiver("pv-secret");
+  await ok("POST", `${V}/hooks`, { body: { name: "web", events: ["push", "provenance"], config: { url: hooks.url, content_type: "json", secret: "pv-secret" } } });
+  const sync = async () => {
+    await git(work, "fetch", "-q", remote(repo, bot), "+refs/heads/*:refs/remotes/o/*");
+    await git(work, "checkout", "-q", "-B", "main", "o/main");
+  };
+  await sync();
+
+  await check("provenance 6: the push event and its webhook carry provenance (pusher, owner, option, trailers); so do the feed and the log", async () => {
+    await commit("h1.txt", `h1\n\nAgent-Session: ${S("hook-trailer")}`);
+    eq((await push(bot, [`session=${S("hook-push")}`], "main")).code, 0, "push");
+    const after = await git(work, "rev-parse", "HEAD");
+    const d = await hooks.next((x) => x.event === "push" && x.payload?.after === after, "push webhook");
+    eq(d.payload.provenance, {
+      pushed_by: { login: botLogin, id: made.id, type: "Bot", kind: "agent" },
+      on_behalf_of: { login: ana.name, id: ana.id },
+      session: S("hook-push"),
+      sessions: [S("hook-trailer")],
+      sessions_truncated: false,
+    }, "webhook provenance");
+    eq(d.payload.pusher.name, botLogin, "GitHub's pusher unchanged");
+    const log = await ok("GET", `${A}/log?limit=5`, as(rdr));
+    const row = log.find((r) => r.new === after);
+    eq([row.agent_id, row.on_behalf_of, row.session], [made.id, { login: ana.name, id: ana.id }, S("hook-push")], "/api log row");
+    const feed = await poll(() => ok("GET", `${A}/events?limit=50`, as(rdr)), (f) => f.events.some((e) => e.type === "ref.updated" && e.new === after), "feed");
+    const e = feed.events.find((e) => e.type === "ref.updated" && e.new === after);
+    eq([e.agent_id, e.on_behalf_of, e.session, e.sessions], [made.id, { login: ana.name, id: ana.id }, S("hook-push"), [S("hook-trailer")]], "feed row");
+    // The acceptance log is still exactly the four fields.
+    for (const x of await ok("GET", `/acceptance/repos/${repo}/log`)) eq(Object.keys(x), ["agent", "ref", "old", "new"], "acceptance keys");
+  });
+
+  await check("provenance 6: an API attachment is its own provenance event, in the feed and to webhooks", async () => {
+    await commit("h2.txt", "h2");
+    eq((await push(bot, [], "main")).code, 0, "push");
+    const c = await git(work, "rev-parse", "HEAD");
+    eq((await call("POST", `${V}/provenance/sessions`, { ...as(bot), body: { commits: [c], session: S("hook-api") } })).status, 201, "attach");
+    const d = await hooks.next((x) => x.event === "provenance" && x.payload?.commits?.[0] === c, "provenance webhook");
+    eq([d.payload.action, d.payload.session, d.payload.sender?.login], ["session_attached", S("hook-api"), botLogin], "payload");
+    await poll(() => ok("GET", `${A}/events?limit=50`, as(rdr)), (f) => f.events.some((e) => e.type === "provenance" && e.session === S("hook-api")), "feed");
+  });
+
+  // Branches for the rewrites, all from today's main.
+  const base = await git(work, "rev-parse", "HEAD");
+  const branchOff = async (name, files) => {
+    await git(work, "checkout", "-q", "-B", name, base);
+    const out = [];
+    for (const [f, msg] of files) out.push(await commit(f, msg));
+    return out;
+  };
+  const [sq1] = await branchOff("sq", [["sq1.txt", `sq1\n\nAgent-Session: ${S("sq-trailer")}`], ["sq2.txt", "sq2"]]);
+  eq((await push(bot, [], "sq")).code, 0, "push sq");
+  const sqN = (await ok("POST", `${V}/pulls`, { ...as(bot), body: { title: "squash me", head: "sq", base: "main" } })).number;
+  await commit("sq3.txt", "sq3");
+  eq((await push(bot, [`session=${S("sq-push")}`], "sq")).code, 0, "push sq3");
+  const [rb1, rb2] = await branchOff("rb", [["rb1.txt", "rb1"], ["rb2.txt", `rb2\n\nAgent-Session: ${S("rb-trailer")}`]]);
+  eq((await push(bot, [`session=${S("rb-push")}`], "rb")).code, 0, "push rb");
+  const rbN = (await ok("POST", `${V}/pulls`, { ...as(bot), body: { title: "rebase me", head: "rb", base: "main" } })).number;
+  const [mc1] = await branchOff("mc", [["mc.txt", "mc line\n"]]);
+  eq((await push(bot, [`session=${S("mc-push")}`], "mc")).code, 0, "push mc");
+  const mcN = (await ok("POST", `${V}/pulls`, { ...as(bot), body: { title: "merge me", head: "mc", base: "main" } })).number;
+  await git(work, "checkout", "-q", "main");
+
+  await check("provenance 5: a squash commit carries the sessions as its own Agent-Session trailers, visible to plain git log", async () => {
+    const m = await call("PUT", `${V}/pulls/${sqN}/merge`, { ...as(kai), body: { merge_method: "squash" } });
+    eq(m.status, 200, m.text);
+    await sync();
+    const msg = await git(work, "log", "-1", "--format=%B", m.json.sha);
+    for (const u of [S("sq-trailer"), S("sq-push")]) expect(msg.includes(`Agent-Session: ${u}`), `trailer ${u} in: ${msg}`);
+    const p = await ok("GET", `${V}/provenance/${m.json.sha}`, as(rdr));
+    eq(p.pushed_by.login, kai.name, "the merger pushed it");
+    eq(p.sessions.map((s) => s.via), p.sessions.map(() => "squash"), "via squash");
+    eq(new Set(p.sessions.map((s) => s.url)), new Set([S("sq-trailer"), S("sq-push")]), "sessions");
+    expect(sq1, "kept");
+  });
+
+  await check("provenance 5: a rebase merge's commits carry their originals' sessions, with origin", async () => {
+    const m = await call("PUT", `${V}/pulls/${rbN}/merge`, { ...as(kai), body: { merge_method: "rebase" } });
+    eq(m.status, 200, m.text);
+    await sync();
+    const [n2, n1] = (await git(work, "log", "-2", "--format=%H", m.json.sha)).split("\n");
+    expect(n1 !== rb1 && n2 !== rb2, "rewritten");
+    const p1 = await ok("GET", `${V}/provenance/${n1}`, as(rdr));
+    eq([p1.origin, p1.sessions, p1.pushed_by.login], [rb1, [{ url: S("rb-push"), via: "rebase" }], kai.name], "first");
+    const p2 = await ok("GET", `${V}/provenance/${n2}`, as(rdr));
+    eq([p2.origin, p2.sessions], [rb2, [{ url: S("rb-trailer"), via: "trailer" }, { url: S("rb-push"), via: "rebase" }]], "second (its trailer survives too)");
+  });
+
+  await check("provenance 5: after a merge commit, blame still reaches the original commit and its session", async () => {
+    const m = await call("PUT", `${V}/pulls/${mcN}/merge`, { ...as(kai), body: { merge_method: "merge" } });
+    eq(m.status, 200, m.text);
+    const b = await ok("GET", `${V}/blame/mc.txt?ref=main`, as(rdr));
+    eq(b.ranges[0].commit, mc1, "blamed on the original");
+    eq(b.commits[mc1].provenance.sessions, [{ url: S("mc-push"), via: "push" }], "its session");
+  });
+
+  await check("provenance 5: a local rebase and force push keeps trailer sessions", async () => {
+    await sync();
+    await git(work, "checkout", "-q", "-B", "lr", base);
+    const old = await commit("lr.txt", `lr\n\nAgent-Session: ${S("lr-trailer")}`);
+    eq((await push(bot, [`session=${S("lr-push")}`], "lr")).code, 0, "push lr");
+    await git(work, "rebase", "-q", "main");
+    const neu = await git(work, "rev-parse", "HEAD");
+    expect(neu !== old, "rebased");
+    eq((await push(bot, [], "+lr")).code, 0, "force push");
+    const p = await ok("GET", `${V}/provenance/${neu}`, as(rdr));
+    eq(p.sessions, [{ url: S("lr-trailer"), via: "trailer" }], "the trailer follows; the option doesn't (docs say so)");
+    await git(work, "checkout", "-q", "main");
+  });
+  await hooks.close();
 }
