@@ -21,7 +21,7 @@ const open = pull.state === "open" && !pull.merged;
       <div class="field">
         <label for={`${id}-body`}>Your review of <span class="mono">{short(pull.head.sha)}</span></label>
         <textarea id={`${id}-body`} name="body" rows="4" aria-describedby={`${id}-hint`}></textarea>
-        <span class="hint" id={`${id}-hint`}>Requesting changes takes a note saying what to change; it appears in the author.s event feed.</span>
+        <span class="hint" id={`${id}-hint`}>Requesting changes takes a note saying what to change; it appears in the author's event feed.</span>
       </div>
       <fieldset class="stack-sm">
         <legend>Review</legend>
