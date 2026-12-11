@@ -37,6 +37,8 @@ export interface Env {
   RUN_ID?: string;
   /** Origin clients reach the host at (repo URLs are built from it); default: the request's. */
   PUBLIC_ORIGIN?: string;
+  /** The repack merge cap R_max in bytes (src/packstore.ts repackMax; default 4 GiB). The engine reads the same value. */
+  REPACK_MAX_BYTES?: string;
   /** "1": enforce production's body caps locally (src/limits.ts). */
   STRICT?: string;
   /** "enforce": fail a request past the subrequest budget (src/budget.ts); otherwise only count. */

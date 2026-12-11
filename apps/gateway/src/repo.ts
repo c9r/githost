@@ -6,7 +6,7 @@ import type { Decider, DecisionAct, DecisionKind, PrincipalRef } from "./auth/ca
 import type { Kind } from "./registry";
 import type { IndexedReview, RepoSummaryRow } from "./events/index-do";
 import { advertisePage, lsRefsPage, ZERO_ID } from "./wire";
-import { deletePacks, repackPlan } from "./packstore";
+import { deletePacks, repackMax, repackPlan } from "./packstore";
 import { engineFetch } from "./budget";
 import { CiStore, ciAlarm, ciOp, forgetSchema, jobLive } from "./ci/store";
 import { charge, chargeLate, ensureRateTables, limitsOf, type Meter, type Resource } from "./accounts/ratelimit";
@@ -726,23 +726,24 @@ export class Repo extends DurableObject<Env> {
   // ---- packs: geometric repack (charter: bounded subrequests; PLAN.md "Bounded subrequests") ----
 
   private async scheduleRepack(): Promise<void> {
-    if (repackPlan(this.packList()) === null) return;
+    if (repackPlan(this.packList(), undefined, repackMax(this.env)) === null) return;
     const at = await this.ctx.storage.getAlarm();
     if (at === null || at > Date.now()) await this.ctx.storage.setAlarm(Date.now());
   }
 
   /**
-   * One geometric step: the engine merges the newest packs into one (objects held by kept packs
-   * left out), stores it in R2, and the pack list swaps in one transaction. The merged packs'
+   * One geometric step: the engine merges the planned packs into one (objects held by kept packs
+   * left out; never more than the merge cap, repackPlan), stores it in R2, and the pack list
+   * swaps in one transaction. The merged packs'
    * R2 objects are deleted later (collectPacks), so a clone already streaming them finishes.
    * A failure throws, and the alarm retries.
    */
   private async repack(): Promise<void> {
     const packs = this.packList();
-    const from = repackPlan(packs);
+    const plan = repackPlan(packs, undefined, repackMax(this.env));
     const repo = this.meta("key");
-    if (from === null || !repo) return;
-    const merge = packs.slice(from).map((p) => p.key);
+    if (plan === null || !repo) return;
+    const merge = plan.map((i) => packs[i].key);
     const key = `${repo}/${Date.now()}-${crypto.randomUUID()}.pack`;
     const res = await engineFetch(this.env, `${this.env.ENGINE_URL}/repos/${repo}/repack`, {
       method: "POST",
