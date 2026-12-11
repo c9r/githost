@@ -27,7 +27,7 @@ export interface Grant { name: string; kind: Kind; role: Role; refs: string[] | 
 /** A decision put to someone (docs/API.md "Delegation"); only what the UI reads. */
 export type Decision = {
   id: number;
-  kind: "review" | "merge" | "run_approval" | "ask";
+  kind: "review" | "merge" | "run_approval";
   state: string;
   subject: { type: string; number?: number } | null;
   viewer?: {
@@ -604,7 +604,7 @@ export function api(session?: string | null, budget?: Budget) {
     v3send: <T>(method: "POST" | "PATCH" | "PUT" | "DELETE", path: string, body?: unknown) => call<T>(method, `/v3${path}`, undefined, body),
     /** Open decisions waiting on the viewer in one repository (docs/API.md "Delegation"): kind and
      *  subject only matter to the shell (which tab carries the waiting mark). One call. */
-    decisionsForMe: (r: string) => call<{ kind: "review" | "merge" | "run_approval" | "ask"; subject: { type: string } | null }[]>("GET", `${v3(r)}/decisions`, { state: "open", for: "@me", per_page: 100 }),
+    decisionsForMe: (r: string) => call<{ kind: "review" | "merge" | "run_approval"; subject: { type: string } | null }[]>("GET", `${v3(r)}/decisions`, { state: "open", for: "@me", per_page: 100 }),
     /** The open review or merge decision on one pull request held by the viewer, with what the
      *  viewer may do (`viewer`, docs/API.md "Delegation"). One call; [] if none. */
     decisionsOn: (r: string, n: string | number) => call<Decision[]>("GET", `${v3(r)}/decisions`, { state: "open", for: "@me", subject: String(n), per_page: 10 }),
