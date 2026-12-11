@@ -520,9 +520,10 @@ the text's baseline up close.
    its baseline from its first item, so align by `baseline` and center a swatch or icon on its own;
    an `overflow: hidden` inline-block takes it from its bottom edge, so clip with `overflow: clip`.
 2. **Boxes and marks are centered on the adjacent text's cap-height middle, within ±1px.** Avatars
-   and agent marks beside a name (`.who > .mark`, against the name), and count pills (`.counter`,
-   `.count`, against the text of their line, a heading's too). A box isn't on the baseline: its middle
-   is half the text's cap height above the text's baseline. Icons in text aren't measured yet.
+   and agent marks beside a name (`.who > .mark`, against the name), count pills (`.counter`,
+   `.count`, against the text of their line, a heading's too), and icons in a line of text (any `svg`
+   up to 24px tall with text beside it; an icon-only button has none). A box isn't on the baseline: its
+   middle is half the text's cap height above the text's baseline.
 
 No exceptions or allowances: a page that breaks either fails the gate. To check any branch without
 the rest of the gate: `pnpm ui:rule` (the gate's pages), `pnpm ui:rule --only needs-you,pull`, or

@@ -160,9 +160,9 @@ export const FORCE_SELECTOR = 'a[href], button, summary, [role="tab"], [role="me
 // as layout rounds it). A mark (the identity square or circle) is centered on its own by the same
 // rule and is skipped. Multi-line components are skipped (their baseline is their last line's).
 //
-// It also checks the other half of the rule: a mark beside a name (`.who > .mark`), and a count
-// beside text (`.counter`, `.count`), is a box centered on that text's cap height, within
-// `markTolerance` px.
+// It also checks the other half of the rule: a mark beside a name (`.who > .mark`), a count
+// beside text (`.counter`, `.count`) and an icon in a line of text (an `svg` up to 24px) is a box
+// centered on that text's cap height, within `markTolerance` px.
 //
 // `baselineRule({ scope, tolerance, markTolerance })` returns [{ selector, text, offset, mark? }],
 // offset in px (positive: lower than it should be). Self-contained: serialized into the page.
@@ -200,7 +200,7 @@ export function baselineRule({ scope, tolerance = 0.5, markTolerance = 1, debug 
     const r = document.createRange();
     r.selectNodeContents(t);
     const a = ascent(t.parentElement);
-    return [...r.getClientRects()].filter((q) => q.width > 0 && q.height > 0).map((rect) => ({ rect, baseline: rect.top + a, el: t.parentElement }));
+    return [...r.getClientRects()].filter((q) => q.width > 0 && q.height > 0).map((rect) => ({ rect, baseline: rect.top + a, el: t.parentElement, text: t.nodeValue.trim() }));
   };
   const texts = (el, filter) => {
     const out = [];
@@ -258,16 +258,19 @@ export function baselineRule({ scope, tolerance = 0.5, markTolerance = 1, debug 
     if (debug || Math.abs(offset) > markTolerance)
       out.push({ selector: describe(mark), text: `mark beside "${t.nodeValue.trim().slice(0, 30)}"`, offset, mark: true, ok: Math.abs(offset) <= markTolerance });
   }
-  // A count beside text (a heading's, a tab's) is a box like a mark: centered on the cap height of
-  // the text beside it.
-  for (const box of root.querySelectorAll(BOXES)) {
-    if (box.closest(SKIP) || !shown(box)) continue;
+  // A count beside text (a heading's, a tab's) is a box like a mark, and so is an icon in a line of
+  // text (an svg beside its label, decorative or not): centered on the cap height of the text
+  // beside it. An icon with no text in its line (an icon-only button) has nothing to center on.
+  const icons = [...root.querySelectorAll("svg")].filter((svg) => !svg.parentElement.closest("svg, .mark, .sr-only, [hidden]") && svg.getBoundingClientRect().height <= 24);
+  for (const box of [...root.querySelectorAll(BOXES), ...icons]) {
+    if (box.matches(BOXES) && box.closest(SKIP)) continue;
+    if (!shown(box)) continue;
     const b = box.getBoundingClientRect();
     const line = lineAround(box, b);
     if (!line) continue;
     const offset = Math.round(((b.top + b.bottom) / 2 - (line.baseline - capHeight(line.el) / 2)) * 100) / 100;
     if (debug || Math.abs(offset) > markTolerance)
-      out.push({ selector: describe(box), text: `count "${box.textContent.trim().slice(0, 20)}"`, offset, mark: true, ok: Math.abs(offset) <= markTolerance });
+      out.push({ selector: describe(box), text: box.matches("svg") ? `icon beside "${line.text.slice(0, 20)}"` : `count "${box.textContent.trim().slice(0, 20)}"`, offset, mark: true, ok: Math.abs(offset) <= markTolerance });
   }
   return out;
 }

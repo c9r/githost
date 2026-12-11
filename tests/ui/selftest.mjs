@@ -44,6 +44,10 @@ const CSS = `
   .count { display: inline-block; padding: 0 6px; border-radius: 9px; font-size: 12px; line-height: 18px; background: #eee; vertical-align: 0.1em; }
   /* planted: a count 3px below the cap-height middle of its line */
   .countlow .count { position: relative; top: 3px; }
+  /* an icon in text, centered on the cap height of 14px text (its middle 8px above its bottom) */
+  .ico { width: 16px; height: 16px; vertical-align: -3px; }
+  /* planted: the icon 3px low */
+  .iconlow .ico { position: relative; top: 3px; }
   /* planted: a mark 3px below the name's middle */
   .sunk .who > .mark { position: relative; top: 3px; }
 `;
@@ -83,11 +87,11 @@ export async function selfTest(browser) {
     }
     // The baseline rule: names and refs on the line's baseline pass; 3px low, or an ellipsis box
     // that puts its baseline at its bottom edge, fails.
-    const line = (cls) => `<p class="${cls}">Merged by <span class="who"><span class="mark">A</span><a href="#n">ada-lovelace</a></span> into <code class="ref">main</code> today.</p><p class="${cls}">Open <span class="count">3</span></p>`;
+    const line = (cls) => `<p class="${cls}">Merged by <span class="who"><span class="mark">A</span><a href="#n">ada-lovelace</a></span> into <code class="ref">main</code> today.</p><p class="${cls}">Open <span class="count">3</span></p><p class="${cls}"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><circle cx="8" cy="8" r="7"/></svg> 2 comments</p>`;
     await p.setContent(page(line("")));
     const ok = await p.evaluate(baselineRule, {});
     if (ok.length) fails.push(`baseline rule on a clean line: ${JSON.stringify(ok)}`);
-    for (const [cls, name, want] of [["low", "a name 3px low", ".who"], ["hidden", "a ref with overflow: hidden", ".ref"], ["sunk", "a mark 3px below its name's middle", ".mark"], ["countlow", "a count 3px below its line's cap-height middle", ".count"]]) {
+    for (const [cls, name, want] of [["low", "a name 3px low", ".who"], ["hidden", "a ref with overflow: hidden", ".ref"], ["sunk", "a mark 3px below its name's middle", ".mark"], ["countlow", "a count 3px below its line's cap-height middle", ".count"], ["iconlow", "an icon 3px below its line's cap-height middle", "svg"]]) {
       await p.setContent(page(line(cls)));
       const found = await p.evaluate(baselineRule, {});
       if (!found.some((v) => v.selector.includes(want))) fails.push(`planted ${name}: not caught by the baseline rule (found: ${JSON.stringify(found)})`);
