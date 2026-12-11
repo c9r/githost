@@ -6,7 +6,7 @@
  * class="language-mermaid">`, nothing more let through. This island runs on every page but costs a
  * query: only when the page has such a block does it import mermaid (self-hosted from npm, its own
  * chunk), and it renders each with securityLevel "strict" (no HTML labels, no click handlers), themed
- * from the page's tokens: paper nodes on a sand panel, ink text, muted lines, clay only for notes. It redraws when
+ * from the page's tokens: paper nodes on a sunk (inset) panel, ink text, muted lines, clay only for notes. It redraws when
  * the system switches light and dark. Without JavaScript, or if a diagram fails to parse, the code
  * stays as it is.
  *
@@ -37,7 +37,7 @@
 
   function theme() {
     const canvas = hex("--bg-canvas", "#fefdfb");
-    const subtle = hex("--bg-subtle", "#f8f6f2");
+    const subtle = hex("--bg-inset", "#f0ede8");
     const ink = hex("--fg-default", "#2a2622");
     const muted = hex("--fg-muted", "#66605a");
     const border = hex("--border-emphasis", "#a39b90");
@@ -118,6 +118,6 @@
   void start();
 </script>
 <style is:global>
-  .mermaid-figure { margin: 0 0 var(--space-4); padding: var(--space-4); overflow-x: auto; text-align: center; background: var(--bg-subtle); border-radius: var(--radius-md); }
+  .mermaid-figure { margin: 0 0 var(--space-4); padding: var(--space-4); overflow-x: auto; text-align: center; background: var(--bg-inset); border-radius: var(--radius-md); }
   .mermaid-figure svg { max-width: 100%; height: auto; }
 </style>
