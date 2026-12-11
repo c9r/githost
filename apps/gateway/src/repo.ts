@@ -178,6 +178,31 @@ export const reviewRef = pulls.reviewRef;
 /** How long a merged pack stays in R2 after a repack, for fetches that listed it. */
 const PACK_GRACE_MS = 15 * 60_000;
 
+/** Ref updates in one push past which only the default branch and the first few get events. */
+export const MAX_PUSH_EVENTS = 20;
+/** As GitHub: a push of more tags than this creates no events for its tags. */
+export const MAX_PUSH_TAG_EVENTS = 3;
+
+/**
+ * The refs of one push that get no events (push, create, delete; so no webhooks, workflows or
+ * feed entries): every tag when it carries more than MAX_PUSH_TAG_EVENTS, and every other ref past
+ * the first MAX_PUSH_EVENTS. The default branch always gets its events (search indexes it). Each
+ * ref still updates and is in the ref log. Bounds what one push fans out to (hardening.md M2).
+ */
+export function quietRefs(updates: { ref: string }[], head: string | null): Set<string> {
+  const quiet = new Set<string>();
+  const isDefault = (ref: string) => ref === (head ?? "refs/heads/main") || (head === null && ref === "refs/heads/master");
+  const tags = updates.filter((u) => u.ref.startsWith("refs/tags/")).length;
+  let left = MAX_PUSH_EVENTS;
+  for (const u of updates) {
+    if (isDefault(u.ref)) continue;
+    if (u.ref.startsWith("refs/tags/") && tags > MAX_PUSH_TAG_EVENTS) quiet.add(u.ref);
+    else if (left > 0) left--;
+    else quiet.add(u.ref);
+  }
+  return quiet;
+}
+
 export class Repo extends DurableObject<Env> {
   private sql: SqlStorage;
   private rel: ReleaseStore;
@@ -1016,7 +1041,7 @@ export class Repo extends DurableObject<Env> {
   }
 
   /** Apply one checked update and record it in the log and the event log. Inside a transaction. */
-  private apply(a: Actor, u: Update, reason: Reason, now: number): void {
+  private apply(a: Actor, u: Update, reason: Reason, now: number, quiet = false): void {
     if (u.new === ZERO_ID) this.sql.exec("DELETE FROM refs WHERE name = ?", u.ref);
     else this.sql.exec("INSERT OR REPLACE INTO refs VALUES (?, ?, ?)", u.ref, u.new, u.peeled ?? null);
     this.sql.exec(
@@ -1030,7 +1055,8 @@ export class Repo extends DurableObject<Env> {
       reason,
       ...prov.refLogProvenance(a),
     );
-    this.emitRefUpdate(a, u, reason, now);
+    // A push of very many refs emits events for a bounded few (quietRefs): the rest update, logged.
+    if (!quiet) this.emitRefUpdate(a, u, reason, now);
     // Their mergeability was computed against the old tip.
     this.sql.exec("UPDATE reviews SET dirty = dirty + 1 WHERE target = ? AND state != 'merged'", u.ref);
     // Pull requests opened from this branch follow it.
@@ -1144,8 +1170,9 @@ export class Repo extends DurableObject<Env> {
       if (pack && results.some((r) => !r.error)) {
         this.insertPack(pack.key, pack.objects, pack.bytes, pack.duplicates, pack.agent, pack.known);
       }
+      const quiet = quietRefs(updates.filter((_, i) => !results[i].error), this.headRef());
       updates.forEach((u, i) => {
-        if (!results[i].error) this.apply(a, u, u.reason ?? "push", now);
+        if (!results[i].error) this.apply(a, u, u.reason ?? "push", now, quiet.has(u.ref));
       });
       if (pack?.commits?.length && results.some((r) => !r.error)) {
         const seq = this.sql.exec<{ seq: number }>("SELECT max(seq) AS seq FROM ref_log").one().seq;
