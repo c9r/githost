@@ -20,6 +20,7 @@ import { type Result, StoreError } from "./issues/store";
 import * as pulls from "./pulls/store";
 import * as threads from "./pulls/threads";
 import * as automerge from "./pulls/automerge";
+import * as queue from "./pulls/queue";
 import { type Blocker, type Gate, gate, type Methods, ruleFor, type Who } from "./pulls/gate";
 import type { HeadChecks } from "./pulls/checks";
 import { MAX_RULES, listRules, protectionSummary, pruneRules, putRule, type Rule, type StoredRule } from "./pulls/protection";
@@ -119,7 +120,7 @@ export interface Actor {
   session?: string | null;
 }
 
-export type Reason = "push" | "merge" | "review" | "release" | "fork" | "suggestion" | "bypass";
+export type Reason = "push" | "merge" | "review" | "release" | "fork" | "suggestion" | "bypass" | "queue";
 export type ReviewState = "open" | "approved" | "rejected" | "merged" | "closed";
 /** How a review reached its target: the engine's answer for the method asked for. */
 export type MergeMethod = pulls.MergeMethod;
@@ -340,6 +341,8 @@ export class Repo extends DurableObject<Env> {
         // Required checks may have changed: open pull requests recompute checks and waitingOn on the next flush.
         this.sql.exec("UPDATE reviews SET dirty = dirty + 1 WHERE state NOT IN ('merged', 'closed')");
         automerge.autoMergeDueWhere(this.sql, "all", now);
+        // A merge queue taken off a rule clears it; one changed may start or land something.
+        for (const base of queue.queuedBases(this.sql)) queue.tick(this.db, base, now);
         const s = rule ? listRules(this.sql, after).find((r) => normalizePattern(r.pattern) === normalizePattern(pattern))! : null;
         // GitHub's branch_protection_rule event, attributed to the caller.
         this.emit({ ...a, repo: this.meta("name") ?? a.repo }, "branch_protection_rule", { action: !rule ? "deleted" : had ? "edited" : "created", rule: { pattern: had?.pattern ?? pattern, ...(rule ?? {}) } }, now);
@@ -567,6 +570,7 @@ export class Repo extends DurableObject<Env> {
 
   async alarm(): Promise<void> {
     await ciAlarm(this.ctx.storage, this.env).catch((e) => console.error(`ci watchdog: ${(e as Error).message}`));
+    await this.queueAlarm().catch((e) => console.error(`merge queue: ${(e as Error).message}`));
     await this.flush();
     await this.repack();
     await this.collectPacks();
@@ -618,7 +622,10 @@ export class Repo extends DurableObject<Env> {
     const out = this.restoring(() => exp.restoreCommit(this.ctx.storage, id, REPO_MIGRATIONS, key));
     if ("ok" in out) {
       touchState(this.sql);
+      // No queue step survives a restore: every merge queue group is built again (docs/BACKUP.md).
+      this.ctx.storage.transactionSync(() => queue.restored(this.db, Date.now()));
       await this.flush();
+      await this.armQueueAlarm();
     }
     return out;
   }
@@ -934,6 +941,9 @@ export class Repo extends DurableObject<Env> {
     pulls.trackBranch(this.db, a, u.ref, u.new, now);
     // A base that moved may clear an auto-merge's last blocker (strict: behind).
     automerge.autoMergeDueWhere(this.sql, { target: u.ref }, now);
+    // A merge queue's base that moved outside the queue: its groups are built again (one
+    // indexed read when the ref has no queue).
+    queue.baseMoved(this.db, u.ref, u.new, now);
   }
 
 
@@ -1521,6 +1531,115 @@ export class Repo extends DurableObject<Env> {
   /** The queued auto-merge for (head:tip) `token` didn't happen: let the next trigger queue it again. */
   autoMergeMissed(n: number, token: string): void {
     this.sql.exec("UPDATE reviews SET auto_merge_due = NULL WHERE id = ? AND auto_merge_due = ?", n, token);
+  }
+
+  // ---- the merge queue (pulls/queue.ts; its steps run in pulls/consumer.ts) ----
+
+  /** Arm the shared alarm for the queues' next deadline (check timeouts, min-entries waits), if sooner. */
+  private async armQueueAlarm(): Promise<void> {
+    const next = queue.nextDeadline(this.sql);
+    if (next === null) return;
+    const set = await this.ctx.storage.getAlarm();
+    const want = Math.max(next, Date.now());
+    if (set === null || set > want) await this.ctx.storage.setAlarm(want);
+  }
+
+  /** The alarm: each queue's timeouts and waits (local writes only), then the next deadline. */
+  private async queueAlarm(): Promise<void> {
+    const now = Date.now();
+    const bases = queue.queuedBases(this.sql);
+    if (!bases.length) return;
+    this.ctx.storage.transactionSync(() => {
+      for (const base of bases) queue.tick(this.db, base, now);
+    });
+    await this.flush();
+    await this.armQueueAlarm();
+  }
+
+  /** Add pull request `n` to its base's merge queue as `a` (the route authorized pulls:merge). */
+  async queueEnqueue(a: Actor, n: number, o: queue.EnqueueOpts): Promise<Result<queue.Entry & { position: number }>> {
+    const out = await this.tx((db, now) => {
+      queue.enqueue(db, a, n, o, now);
+      return queue.entryWithPosition(this.sql, n)!;
+    });
+    await this.armQueueAlarm();
+    return out;
+  }
+
+  /** Take pull request `n` out of its merge queue (dequeuePullRequest); false if it wasn't in one. */
+  async queueDequeue(a: Actor, n: number): Promise<Result<boolean>> {
+    return this.tx((db, now) => queue.dequeue(db, a, n, "MANUAL", now, `removed by ${a.name}`));
+  }
+
+  /**
+   * Step `enqueue` (pulls/automerge.ts on a queue base): enter the queue as the auto-merge's
+   * enabler, if it is still on, by them, at `head`. Not ready any more: the next change queues
+   * the step again (its due mark is cleared).
+   */
+  async queueStepEnqueue(a: Actor, n: number, head: string): Promise<Result<boolean>> {
+    return this.tx((db, now) => {
+      const am = automerge.autoMergeOf(this.sql, n);
+      const p = pulls.pullRow(this.sql, n);
+      if (!am || !p || p.head !== head || am.by.toLowerCase() !== a.name.toLowerCase() || p.state === "merged" || p.state === "closed") return false;
+      if (queue.entryOf(this.sql, n)) return true;
+      const blockers = queue.enqueueBlockers(this.sql, n, { name: am.by, admin: am.admin }, p.target);
+      if (!blockers || blockers.length || !queue.queueOf(this.sql, p.target)) {
+        this.sql.exec("UPDATE reviews SET auto_merge_due = NULL WHERE id = ?", n);
+        return false;
+      }
+      queue.enqueue(db, { ...a, name: am.by, kind: am.byKind, id: am.id ?? undefined }, n, { admin: am.admin, id: am.id }, now);
+      return true;
+    });
+  }
+
+  /** Step `tick`: failed and timed-out entries leave, a queue its rule dropped is cleared. */
+  async queueTick(base: string): Promise<void> {
+    await this.tx((db, now) => queue.tick(db, base, now));
+    await this.armQueueAlarm();
+  }
+
+  /** Step `build`, first half: what the engine needs, or null when the step is stale. */
+  queueBuildJob(n: number, gen: number): (queue.BuildJob & { key: string; packs: string[] }) | null {
+    const j = queue.buildJob(this.sql, n, gen);
+    const key = this.meta("key");
+    if (!j || !key) return null;
+    return { ...j, key, packs: this.sql.exec<{ key: string }>("SELECT key FROM packs ORDER BY seq").toArray().map((p) => p.key) };
+  }
+
+  /**
+   * Step `build`, second half: the engine's result. Its pack (if any) becomes visible in the
+   * transaction that creates the group's ref; a stale step adds nothing.
+   */
+  async queueBuilt(n: number, gen: number, r: queue.BuildResult, pack: { key: string; objects: number; bytes: number } | null): Promise<Result<ReturnType<typeof queue.built>>> {
+    let packed = false;
+    const out = await this.tx((db, now) => {
+      if (pack?.objects && r.ok && queue.buildJob(this.sql, n, gen)) {
+        this.insertPack(pack.key, pack.objects, pack.bytes, 1, queue.entryOf(this.sql, n)!.enqueuer, undefined);
+        packed = true;
+      }
+      return queue.built(db, n, gen, r, now);
+    });
+    if (packed) await this.scheduleRepack();
+    await this.armQueueAlarm();
+    return out;
+  }
+
+  /** Step `land`, first half: whose authorization to check, or null when the step is stale. */
+  queueLandJob(n: number, gen: number): queue.LandJob | null {
+    return queue.landJob(this.sql, n, gen);
+  }
+
+  /** Step `land`, second half: fast-forward the base to the group (pulls/queue.ts land). */
+  async queueLand(n: number, gen: number, mayMerge: boolean): Promise<Result<ReturnType<typeof queue.land>>> {
+    const intoDefault = queue.entryOf(this.sql, n)?.base === this.headRef();
+    return this.tx((db, now) => queue.land(db, n, gen, mayMerge, now, pulls.mergePull, intoDefault));
+  }
+
+  /** A base's merge queue (GET /queue/{branch}): its configuration and entries, in order. */
+  mergeQueue(base: string | null): { base: string | null; config: ReturnType<typeof queue.queueOf>; entries: (queue.Entry & { position: number })[] } {
+    const b = base ?? this.headRef();
+    if (!b) return { base: null, config: null, entries: [] };
+    return { base: b, config: queue.queueOf(this.sql, b), entries: queue.entriesOf(this.sql, b).map((e, i) => ({ ...e, position: i + 1 })) };
   }
 
   /** A page of pull request `n`'s threads with its head (for `outdated`), or null when there's no such pull request. */

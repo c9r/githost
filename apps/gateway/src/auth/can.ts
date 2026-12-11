@@ -81,6 +81,8 @@ export interface ProtectionSummary {
   /** Read by the push hook (pulls/push.ts), not by can(). */
   forcePushes: boolean;
   linearHistory: boolean;
+  /** The branch has a merge queue: its refs/heads/gh-readonly-queue/<branch>/* are the queue's alone. */
+  queue?: boolean;
 }
 
 /** `delete`: the write deletes the ref (its own check: allow_deletions). */
@@ -197,6 +199,8 @@ export function can(s: Subject, r: RepoPolicy, action: Action, ref?: string, opt
   if (outside)
     return deny(403, "not permitted: outside this agent's ref scope", `push to ${outside.join(" or ")}, or open a review (git push origin HEAD:refs/for/<branch>)`);
   if (rule.ref === "write") {
+    // A merge queue's temporary branches (pulls/queue.ts) are written by the queue only, as on GitHub.
+    if (queueOwns(r, ref)) return deny(403, "refs/heads/gh-readonly-queue/* is managed by the merge queue", "add the pull request to the merge queue instead (gh pr merge --auto)");
     // Branch protection, last: it never widens a token's or an agent's ref scope (above).
     const p = protectionOf(r, ref);
     if (p) {
@@ -222,6 +226,20 @@ export function protectionOf(r: RepoPolicy, ref: string): ProtectionSummary | nu
   if (!p) return null;
   const n = (x: string) => (x.startsWith("refs/") ? x : `refs/heads/${x}`);
   return r.protection?.find((x) => n(x.pattern) === n(p.pattern)) ?? { pattern: p.pattern, ...MIGRATED };
+}
+
+const QUEUE_PREFIX = "refs/heads/gh-readonly-queue/";
+
+/**
+ * Is `ref` under refs/heads/gh-readonly-queue/<base>/ for a base whose rule has a merge queue?
+ * A base may hold slashes, so each split point is tried (bounded by the ref's slashes). Without
+ * a merge queue on the base, such a ref is an ordinary branch, as it always was.
+ */
+export function queueOwns(r: RepoPolicy, ref: string): boolean {
+  if (!ref.startsWith(QUEUE_PREFIX) || !r.protection?.some((p) => p.queue)) return false;
+  const rest = ref.slice(QUEUE_PREFIX.length);
+  for (let i = rest.indexOf("/"); i > 0; i = rest.indexOf("/", i + 1)) if (protectionOf(r, `refs/heads/${rest.slice(0, i)}`)?.queue) return true;
+  return false;
 }
 
 // ---- delegation (program projects/platform/notebooks/delegation.md) ----
