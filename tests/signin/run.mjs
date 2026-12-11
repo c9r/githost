@@ -115,6 +115,12 @@ async function req(method, url, { jar, form, json, auth, origin = BASE } = {}) {
   jar?.take(res);
   return res;
 }
+/** A refusal for `reason`, naming the provider and (when given) the address refused. */
+const refused = (to, reason, provider, as) => {
+  const u = new URL(to, BASE);
+  expect(u.pathname === "/signin/refused" && u.searchParams.get("reason") === reason && u.searchParams.get("provider") === provider, `expected refused ${reason}/${provider}: ${to}`);
+  if (as) expect(u.searchParams.get("as") === as, `refused as ${u.searchParams.get("as")}, expected ${as}`);
+};
 const loc = (res) => res.headers.get("location") ?? "";
 const api = async (method, path, body, auth = `Bearer ${TOKEN}`) => {
   const res = await req(method, path, { json: body, auth });
@@ -150,6 +156,11 @@ const me = async (jar) => {
 };
 
 const child = process.argv.includes("--serve") ? await serve() : null;
+// Every exit path (a signal from bounded.sh included) stops the serve's whole process group, so
+// no wrangler or workerd outlives this run.
+process.on("exit", () => {
+  if (child) try { process.kill(-child.pid, "SIGTERM"); } catch {}
+});
 const stop = () => {
   idp.close();
   if (child) try { process.kill(-child.pid, "SIGTERM"); } catch {}
@@ -157,7 +168,8 @@ const stop = () => {
 
 try {
   await check("providers: the configured three, by name, without credentials", async () => {
-    const r = await api("GET", "/api/signin", undefined, undefined);
+    const r = await api("GET", "/api/instance", undefined, undefined);
+    expect(r.body.name === "githost" && r.body.join === "invite" && !("domains" in r.body), `instance: ${JSON.stringify(r.body)}`);
     expect(r.status === 200, `status ${r.status}`);
     expect(JSON.stringify(r.body.providers) === JSON.stringify([{ id: "github", name: "GitHub" }, { id: "google", name: "Google" }, { id: "oidc", name: "Acme SSO" }]), JSON.stringify(r.body));
     expect(r.body.claim === true, "claim should be open on a fresh instance");
@@ -165,7 +177,7 @@ try {
 
   await check("a fresh instance is invite only: nobody joins before the claim", async () => {
     const f = await signIn("google", "bob");
-    expect(f.to === "/signin/refused?reason=invite&provider=google", f.to);
+    refused(f.to, "invite", "google");
   });
 
   await check("claim: a wrong code is refused before leaving for the provider", async () => {
@@ -178,7 +190,7 @@ try {
     console.log("SKIP real-browser flows: $PROGRAM_BROWSER is not set; claiming over HTTP instead");
     await check("claim over HTTP: ada claims with Acme SSO and becomes administrator", async () => {
       const f = await signIn("oidc", "ada", { intent: "claim", code: CLAIM });
-      expect(f.to.startsWith("/signin/username?provider=oidc&login=ada&claim=1"), f.to);
+      expect(f.to.startsWith("/signin/username?provider=oidc&login=ada&as=ada%40acme.test&claim=1"), f.to);
       expect((await joinAs(f.jar, "ada")) === "/settings/instance/sign-in?claimed=1", "join");
       const m = await me(f.jar);
       expect(m?.name === "ada" && m.admin === true, JSON.stringify(m));
@@ -202,20 +214,24 @@ try {
     expect(r.status === 403, `non-admin: ${r.status}`);
     const s = await api("PUT", "/api/admin/signin", { join: "domains", domains: ["acme.test", "@Partner.TEST"] });
     expect(s.status === 200 && s.body.join === "domains" && s.body.domains.join() === "acme.test,partner.test", JSON.stringify(s.body));
+    const n = await api("PUT", "/api/admin/instance", { name: "  Acme   Git " });
+    expect(n.status === 200 && n.body.name === "Acme Git", `name: ${JSON.stringify(n.body)}`);
+    expect((await api("GET", "/api/instance", undefined, undefined)).body.name === "Acme Git", "public name");
+    expect((await api("PUT", "/api/admin/instance", { name: "x" }, `Bearer ${bobby.body.token}`)).status === 403, "non-admin renamed");
     const bad = await api("PUT", "/api/admin/signin", { join: "domains", domains: [] });
     expect(bad.status === 422, `empty domain list: ${bad.status}`);
   });
 
   await check("domains: an address elsewhere is refused, and nothing is created", async () => {
     const f = await signIn("github", "eve");
-    expect(f.to === "/signin/refused?reason=domain&provider=github", f.to);
+    refused(f.to, "domain", "github", "eve@elsewhere.test");
     expect(!(await me(f.jar)), "signed in anyway");
     expect(!f.jar.m.has("githost_join"), "a join cookie was set");
   });
 
   await check("domains: an unverified address doesn't count", async () => {
     const f = await signIn("google", "una");
-    expect(f.to === "/signin/refused?reason=email_unverified&provider=google", f.to);
+    refused(f.to, "email_unverified", "google");
   });
 
   await check("domains: bob joins with GitHub (suggested username from GitHub's login), and signs in again later", async () => {
@@ -236,7 +252,7 @@ try {
 
   await check("an email someone else signs in with can't start a second account", async () => {
     const f = await signIn("google", "bob");
-    expect(f.to === "/signin/refused?reason=email_in_use&provider=google", f.to);
+    refused(f.to, "email_in_use", "google");
   });
 
   await check("link: bob links Google; then signs in with either", async () => {
@@ -271,7 +287,7 @@ try {
   await check("invite only: carol joins once invited, by her verified address", async () => {
     await api("PUT", "/api/admin/signin", { join: "invite", domains: [] });
     let f = await signIn("github", "carol");
-    expect(f.to === "/signin/refused?reason=invite&provider=github", f.to);
+    refused(f.to, "invite", "github");
     const inv = await api("POST", "/api/admin/signin/invites", { email: "Carol@Partner.test" });
     expect(inv.status === 201 && inv.body.email === "carol@partner.test", JSON.stringify(inv));
     // An invite for an address the provider hasn't verified doesn't let anyone in.
@@ -340,10 +356,17 @@ try {
     expect(r.status !== 303, "token form redirected without a token");
   });
 
+  await check("open, with verified emails required: an account without one is refused", async () => {
+    await api("PUT", "/api/admin/signin", { join: "open", domains: [], verifiedEmail: true });
+    const f = await signIn("oidc", "una");
+    refused(f.to, "email_unverified", "oidc");
+    await api("PUT", "/api/admin/signin", { join: "invite", domains: [] });
+  });
+
   await check("Google: a company address on a personal account (no hd) isn't verified for the domain", async () => {
     await api("PUT", "/api/admin/signin", { join: "domains", domains: ["acme.test"] });
     const f = await signIn("google", "mallory");
-    expect(f.to === "/signin/refused?reason=email_unverified&provider=google", f.to);
+    refused(f.to, "email_unverified", "google");
     await api("PUT", "/api/admin/signin", { join: "invite", domains: [] });
   });
 
@@ -378,21 +401,30 @@ async function browserFlows() {
     if (!shots) return;
     const { mkdirSync, writeFileSync } = await import("node:fs");
     mkdirSync(shots, { recursive: true });
-    const cdp = await page.context().newCDPSession(page);
     const size = page.viewportSize();
     for (const scheme of ["light", "dark"])
       for (const width of [1440, 390]) {
         await page.emulateMedia({ colorScheme: scheme });
         await page.setViewportSize({ width, height: 900 });
         await page.waitForTimeout(150);
+        // One screencast frame per shot (a fresh session per size, so the first frame is this size).
+        const shot = await page.context().newCDPSession(page);
         const data = await new Promise((resolve) => {
-          cdp.once("Page.screencastFrame", async (f) => {
-            await cdp.send("Page.screencastFrameAck", { sessionId: f.sessionId });
+          const t = setTimeout(() => resolve(null), 5000);
+          shot.once("Page.screencastFrame", (f) => {
+            clearTimeout(t);
+            shot.send("Page.screencastFrameAck", { sessionId: f.sessionId }).catch(() => {});
             resolve(f.data);
           });
-          cdp.send("Page.startScreencast", { format: "png", maxWidth: width, maxHeight: 4000 });
+          shot.send("Page.startScreencast", { format: "png", maxWidth: width, maxHeight: 4000 });
         });
-        await cdp.send("Page.stopScreencast");
+        await shot.send("Page.stopScreencast").catch(() => {});
+        await shot.detach().catch(() => {});
+        // Frames are for review, never a reason to fail the flow.
+        if (!data) {
+          console.log(`WARN no frame for ${name} at ${width} ${scheme}`);
+          continue;
+        }
         writeFileSync(join(shots, `${name}-${width}-${scheme}.png`), Buffer.from(data, "base64"));
       }
     if (size) await page.setViewportSize(size);
@@ -424,8 +456,17 @@ async function browserFlows() {
       await axe(page, "sign-in settings");
       await page.getByLabel(/Email domains/).check();
       await page.getByLabel("Allowed email domains").fill("acme.test\npartner.test");
-      await page.getByRole("button", { name: "Save" }).click();
+      await page.getByRole("button", { name: "Save" }).nth(1).click();
       await page.getByText("Saved.").waitFor();
+      // Sign-in methods with one identity (its unlink withheld, with the reason), then two.
+      await page.goto(`${BASE}/settings/sign-in`);
+      await page.getByText("only linked method").waitFor();
+      await axe(page, "sign-in methods, one");
+      await page.getByRole("button", { name: "Link Google" }).click();
+      await page.getByRole("button", { name: "Continue as ada" }).click();
+      await waitUrl(page, /\/settings\/sign-in\?linked=google/);
+      await page.getByRole("link", { name: /Unlink/ }).first().waitFor();
+      await axe(page, "sign-in methods, two");
       const cookies = await ctx.cookies(BASE);
       adaJar = new Jar();
       for (const c of cookies) adaJar.m.set(c.name, c.value);
@@ -440,7 +481,7 @@ async function browserFlows() {
       await page.getByRole("button", { name: "Continue with GitHub" }).click();
       await page.getByRole("button", { name: "Continue as eve" }).click();
       await waitUrl(page, /\/signin\/refused/);
-      await page.getByRole("heading", { name: /isn't one this instance accepts/ }).waitFor();
+      await page.getByRole("heading", { name: /eve@elsewhere.test isn't an address this instance accepts/ }).waitFor();
       await axe(page, "refused page");
       await ctx.close();
     });

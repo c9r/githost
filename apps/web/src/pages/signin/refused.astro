@@ -4,22 +4,23 @@
 import Layout from "../../layouts/Layout.astro";
 
 const reason = Astro.url.searchParams.get("reason") ?? "";
+const as = (Astro.url.searchParams.get("as") ?? "").slice(0, 254);
 const REASONS: Record<string, { title: string; body: string }> = {
   invite: {
     title: "This instance is invite only",
-    body: "Nobody has invited the email address your provider gave githost. Ask an administrator here to invite it, then sign in again.",
+    body: `${as ? `${as} hasn't` : "The address your provider gave hasn't"} been invited. Ask an administrator here to invite it, or sign in with an account whose address was invited.`,
   },
   domain: {
-    title: "Your email address isn't one this instance accepts",
+    title: `${as ? `${as} isn't` : "Your email address isn't"} an address this instance accepts`,
     body: "This instance lets people join with email addresses at certain domains. Sign in with an account that has a verified address at one of them, or ask an administrator.",
   },
   email_unverified: {
-    title: "Your provider didn't confirm your email address",
-    body: "This instance decides who may join by email address, and only accepts addresses the provider has verified. Verify your address with the provider, then sign in again.",
+    title: "Your provider didn't confirm an email address",
+    body: `${as ? `The account ${as} has` : "That account has"} no email address the provider has verified, and this instance decides who may join by verified address. Verify an address with the provider, or sign in with another account.`,
   },
   email_in_use: {
-    title: "That email address already has an account here",
-    body: "Someone already signs in here with that verified email address. If it's you, sign in the way you did before, then link this sign-in method under Settings → Sign-in methods.",
+    title: `${as ? as : "That email address"} already has an account here`,
+    body: "Someone already signs in here with that verified address. If it's you, sign in the way you did before, then link this sign-in method under Settings → Sign-in methods.",
   },
 };
 const r = REASONS[reason] ?? { title: "You can't join this instance", body: "Its administrator decides who may join. Ask them for access." };
