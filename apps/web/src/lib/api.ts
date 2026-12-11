@@ -3,7 +3,7 @@
 // session as a bearer token; in the browser (islands) it uses same-origin fetch and the cookie.
 import { env } from "cloudflare:workers";
 import type { Budget } from "../../../gateway/src/budget";
-import { collabApi, type ListPage } from "./collab";
+import { collabApi, type ListPage, type Pull } from "./collab";
 
 export type Kind = "agent" | "human" | "admin";
 export type Role = "reader" | "writer" | "admin";
@@ -71,6 +71,8 @@ export interface LogEntry {
   new: string;
   at: number;
   reason: "push" | "merge" | "review";
+  /** Whom the agent acted for (provenance), or null. */
+  on_behalf_of?: { login: string; id: number | null } | null;
 }
 export interface Signature { name: string; email: string; at: number }
 export interface Commit {
@@ -601,6 +603,8 @@ export function api(session?: string | null, budget?: Budget) {
     /** A GitHub-shaped read from /api/v3 (lib/orgs.ts and other adapters own the shapes). */
     v3: <T>(path: string) => call<T>("GET", `/v3${path}`),
     /** A GitHub-shaped write to /api/v3 (POST, PATCH, PUT, DELETE); the adapters own the shapes. */
+    /** Open a pull request from a branch (GitHub's POST /repos/:o/:r/pulls, as gh and Octokit post it). */
+    createPull: (r: string, b: { title: string; head: string; base: string; body?: string; draft?: boolean }) => call<Pull>("POST", `${v3(r)}/pulls`, undefined, b),
     v3send: <T>(method: "POST" | "PATCH" | "PUT" | "DELETE", path: string, body?: unknown) => call<T>(method, `/v3${path}`, undefined, body),
     /** Open decisions waiting on the viewer in one repository (docs/API.md "Delegation"): kind and
      *  subject only matter to the shell (which tab carries the waiting mark). One call. */
