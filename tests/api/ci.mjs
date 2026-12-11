@@ -1641,7 +1641,8 @@ export async function ciChecks(t) {
       const page = `/acceptance/${E}/pull/${pr.number}/files`;
       const r = await call("GET", page, { auth: null, headers: { cookie: `githost_session=${session}` } });
       eq(r.status, 200, page);
-      const f = /id="f(\d+)-h"[^>]*>src\/calc\.txt</.exec(r.text);
+      // The heading's text, not its markup: the header sets the directory and the name apart.
+      const f = [...r.text.matchAll(/id="f(\d+)-h"[^>]*>([\s\S]*?)<\/h3>/g)].find((m) => m[2].replace(/<[^>]+>/g, "") === "src/calc.txt");
       expect(f, `no src/calc.txt on the Files tab`);
       const row = r.text.indexOf(`id="f${f[1]}-RIGHT3"`);
       const next = r.text.indexOf(`id="f${f[1]}-RIGHT4"`);
