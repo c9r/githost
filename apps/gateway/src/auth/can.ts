@@ -243,8 +243,8 @@ export interface DecisionFacts {
   asked_of: PrincipalRef;
   /** Who decides now: asked_of, or the last hop's delegate. */
   holder: PrincipalRef;
-  /** Delegators in order (asked_of first); ≤ MAX_CHAIN hops. */
-  chain: { from: PrincipalRef; to: PrincipalRef }[];
+  /** Delegators in order (asked_of first); ≤ MAX_CHAIN hops. `rule`: made by a standing rule. */
+  chain: { from: PrincipalRef; to: PrincipalRef; rule?: boolean }[];
   /** The change's author (null for an ask). `owner`: the author's owner login when it is a Bot. */
   author: { login: string; id: number | null; owner: string | null } | null;
 }
@@ -313,7 +313,11 @@ export function canDecide(d: DecisionFacts, who: Decider, act: DecisionAct, opts
   const delegated = d.chain.length > 0;
   let selfApproval = false;
   if (isAuthorish(who, d.author)) {
-    const allowed = delegated && d.ref !== null && (opts.allowSelf ?? []).length > 0 && matchesAny(d.ref, opts.allowSelf!);
+    // Only a person's explicit "let <author agent> decide" (the last hop, to this decider, not a
+    // standing rule), on a ref the admin allowed: never through a rule, never undelegated.
+    const last = d.chain[d.chain.length - 1];
+    const explicit = !!last && last.to.id === who.id && !last.rule && last.from.type !== "Bot";
+    const allowed = explicit && d.ref !== null && (opts.allowSelf ?? []).length > 0 && matchesAny(d.ref, opts.allowSelf!);
     if (!allowed)
       return no(403, delegated ? "the author's side can't approve its own change, even when delegated (allow_delegated_self_approval doesn't cover this ref)" : "the author can't approve its own change");
     selfApproval = true;

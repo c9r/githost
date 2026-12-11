@@ -249,5 +249,100 @@ export async function run(t) {
     eq(await reviewers(pr2), [lee.name], "taken back: lee requested again");
     await ok("DELETE", `${V}/decisions/rules/${rule.id}`, as(lee)).catch(() => {});
   });
+
+  // ---- collab review of step 2: the author rule on every path, retarget, close, head binding, rules ----
+  const anaAuth = { name: ana.name, token: ana.token };
+  const protect = (pattern, count) =>
+    ok("PUT", `${V}/branches/${encodeURIComponent(pattern)}/protection`, {
+      body: { required_pull_request_reviews: { required_approving_review_count: count, dismiss_stale_reviews: true }, enforce_admins: false, required_status_checks: null, restrictions: null },
+    });
+  const unprotect = (pattern) => call("DELETE", `${V}/branches/${encodeURIComponent(pattern)}/protection`);
+
+  await check("delegation: a direct review from the author's side is refused by canDecide (a Bot author's owner; a human author's Bot), and leaves the decision open", async () => {
+    const pr = await branch(anaBot, "main");
+    await request(anaBot, pr, [lee.name]);
+    const d = await reviewDecision(pr, lee);
+    await act(lee, d.id, { action: "delegate", to: ana.name });
+    const r = await call("POST", `${V}/pulls/${pr}/reviews`, { auth: bearer(anaAuth), body: { event: "APPROVE" } });
+    eq(r.status, 422, `owner's direct approve: ${r.text}`);
+    eq((await ok("GET", `${V}/decisions/${d.id}`, as(lee))).state, "open", "decision still open");
+    expect(!(await ok("GET", `${V}/pulls/${pr}/reviews`, as(lee))).some((x) => x.user.login === ana.name), "no review recorded");
+    const pr2 = await branch(anaAuth, "main");
+    eq((await call("POST", `${V}/pulls/${pr2}/reviews`, { auth: bearer(anaBot), body: { event: "APPROVE" } })).status, 422, "the human author's agent");
+    eq((await call("POST", `${V}/pulls/${pr2}/reviews`, { auth: bearer(anaBot), body: { event: "REQUEST_CHANGES", body: "x" } })).status, 422, "nor requests changes");
+  });
+
+  await check("delegation: a self-approval under delegation counts only while the base matches allow_delegated_self_approval: retargeting to main needs a review again", async () => {
+    await protect("main", 1);
+    await protect("agents/*", 1);
+    try {
+      const pr = await branch(bot1, "agents/rel");
+      await request(bot1, pr, [lee.name]);
+      const d = await reviewDecision(pr, lee);
+      await act(lee, d.id, { action: "delegate", to: "@asker" });
+      const a = await act(bot1, d.id, { action: "approve" });
+      eq([a.status, a.json.self_approval], [200, true], `self-approve: ${a.text}`);
+      const before = await ok("GET", `${V}/pulls/${pr}`, as(lee));
+      expect(!(before.merge_blockers ?? []).some((b) => b.reason === "approval required"), `agents/rel counts it: ${JSON.stringify(before.merge_blockers)}`);
+      await ok("PATCH", `${V}/pulls/${pr}`, { ...as(bot1), body: { base: "main" } });
+      const after = await ok("GET", `${V}/pulls/${pr}`, as(lee));
+      expect((after.merge_blockers ?? []).some((b) => b.reason === "approval required"), `main needs a review: ${JSON.stringify(after.merge_blockers)}`);
+    } finally {
+      await unprotect("agents/*");
+    }
+  });
+
+  await check("delegation: an approved merge decision is for its head: a push turns auto-merge off and reopens the decision; nothing merges", async () => {
+    // main is protected (1 review): the approved merge waits on the gate, so the push lands first.
+    try {
+      const pr = await branch(bot1, "main");
+      const d = (await ask(bot1, { kind: "merge", subject: pr, asked_of: kim.name })).json;
+      const a = await act(kim, d.id, { action: "approve" });
+      eq(a.status, 200, `approve: ${a.text}`);
+      expect((await ok("GET", `${V}/pulls/${pr}`, as(kim))).auto_merge, "auto-merge on");
+      const name = `f${n}`;
+      await git(work, "checkout", "-q", name);
+      writeFileSync(join(work, `${name}-2.txt`), "more\n");
+      await git(work, "add", ".");
+      await git(work, "commit", "-qm", "more");
+      await git(work, "push", "-q", remote(repo, bot1), `${name}:${name}`);
+      await git(work, "checkout", "-q", "main");
+      const pull = await ok("GET", `${V}/pulls/${pr}`, as(kim));
+      eq([pull.auto_merge, pull.merged], [null, false], "auto-merge off, not merged");
+      eq((await ok("GET", `${V}/decisions/${d.id}`, as(kim))).state, "open", "the decision is open again");
+      const tl = await ok("GET", `${V}/issues/${pr}/timeline`, as(kim));
+      expect(tl.some((e) => e.event === "auto_merge_disabled") && tl.some((e) => e.event === "decision_reopened"), `timeline: ${tl.map((e) => e.event).join(",")}`);
+    } finally {
+      await unprotect("main");
+    }
+  });
+
+  await check("delegation: closing a pull request withdraws its open decisions (taken_back); the delegate's list is empty", async () => {
+    const pr = await branch(bot1, "main");
+    await request(bot1, pr, [lee.name]);
+    const d = await reviewDecision(pr, lee);
+    await act(lee, d.id, { action: "delegate", to: bot2.name });
+    expect((await ok("GET", `${V}/decisions?for=@me`, as(bot2))).some((x) => x.id === d.id), "bot2 holds it");
+    await ok("PATCH", `${V}/pulls/${pr}`, { ...as(bot1), body: { state: "closed" } });
+    expect(!(await ok("GET", `${V}/decisions?for=@me`, as(bot2))).some((x) => x.id === d.id), "gone from bot2's list");
+    eq((await ok("GET", `${V}/decisions/${d.id}`, as(bot2))).state, "taken_back", "withdrawn");
+    const ev = await hooks.next((h) => h.event === "decision" && h.payload?.action === "taken_back" && h.payload?.decision?.id === d.id, "taken_back webhook");
+    eq(ev.payload.reason, "closed", "why");
+  });
+
+  await check("delegation: a standing rule never hands a decision to the author's side (skipped: the delegator stays requested) nor to someone who can't read (422)", async () => {
+    const rule = await ok("POST", `${V}/decisions/rules`, { ...as(kim), body: { delegate: bot1.name, kinds: ["review"] } });
+    const pr = await branch(bot1, "main");
+    await request(bot2, pr, [kim.name]);
+    eq(await reviewers(pr), [kim.name], "kim stays requested");
+    eq((await reviewDecision(pr, kim))?.standing_rule ?? null, null, "not delegated by the rule");
+    await ok("DELETE", `${V}/decisions/rules/${rule.id}`, as(kim));
+    // A personal private repository: an outsider can't read it, so no rule can name them.
+    const own = `dl-own-${R}`;
+    await ok("POST", "/api/repos", { auth: bearer(anaAuth), body: { owner: ana.name, name: own, collaborators: [{ login: lee.name, role: "write" }] } });
+    const r = await call("POST", `/api/v3/repos/${ana.name}/${own}/decisions/rules`, { auth: bearer(anaAuth), body: { delegate: out.name, kinds: ["merge"] } });
+    eq(r.status, 422, `no read: ${r.text}`);
+    eq((await call("POST", `/api/v3/repos/${ana.name}/${own}/decisions/rules`, { auth: bearer(anaAuth), body: { delegate: lee.name, kinds: ["merge"] } })).status, 201, "a collaborator is fine");
+  });
   await hooks.close?.();
 }

@@ -12,8 +12,9 @@
 // for a collaborator granted before ids were kept), pinned the first time that login acts.
 
 import { matchesAny } from "../patterns";
-import { canDecide, type DecideResult, type Decider, type DecisionAct, type DecisionFacts, type DecisionKind, MAX_CHAIN, type PrincipalRef } from "../auth/can";
+import { canDecide, isAuthorish, type DecideResult, type Decider, type DecisionAct, type DecisionFacts, type DecisionKind, MAX_CHAIN, type PrincipalRef } from "../auth/can";
 import type { Kind } from "../registry";
+import { readMeta } from "./access";
 import { refuse, timeline as issueTimeline, type Db } from "../issues/store";
 
 /** The most standing rules one delegator keeps in one repository. */
@@ -89,6 +90,8 @@ export interface DecisionRecord {
   self_approval: boolean;
   /** Whether an approval counted toward the requirement (null until approved). */
   counts: boolean | null;
+  /** A merge decision: the head it approved. */
+  head: string | null;
   created_at: number;
   updated_at: number;
 }
@@ -97,6 +100,8 @@ export interface Rule {
   id: number;
   delegator: PrincipalRef;
   delegate: PrincipalRef;
+  /** The delegate's owner when it is a Bot (the author rule at ask time). */
+  delegateOwner: string | null;
   kinds: DecisionKind[];
   refs: string[];
   expires_at: number | null;
@@ -125,13 +130,63 @@ export function migrateDecisions(sql: SqlStorage): void {
   sql.exec(DECISIONS_SCHEMA);
   // A review submitted through a decision: who delegated it (JSON logins) and whether it was a
   // self-approval under allow_delegated_self_approval (pulls/gate.ts counts those).
-  for (const col of ["delegated_by TEXT", "self_approval INTEGER NOT NULL DEFAULT 0"]) {
+  // The reviewer's id and Bot owner, so the gate can apply the author rule (isAuthorish).
+  // The pull request's author id and Bot owner, kept at open (pulls/store.ts openPull).
+  for (const [t, col] of [
+    ["verdicts", "delegated_by TEXT"],
+    ["verdicts", "self_approval INTEGER NOT NULL DEFAULT 0"],
+    ["verdicts", "by_id INTEGER"],
+    ["verdicts", "by_owner TEXT"],
+    ["reviews", "author_id INTEGER"],
+    ["reviews", "author_owner TEXT"],
+    ["decisions", "head TEXT"],
+    ["decision_rules", "delegate_owner TEXT"],
+  ]) {
     try {
-      sql.exec(`ALTER TABLE verdicts ADD COLUMN ${col}`);
+      sql.exec(`ALTER TABLE ${t} ADD COLUMN ${col}`);
     } catch {
-      // there already, or no verdicts table in this DO
+      // there already, or no such table in this DO
     }
   }
+}
+
+/** A pull request's author as the author rule needs it (id and Bot owner kept at open; null on older rows). */
+export function pullAuthor(sql: SqlStorage, n: number): { login: string; id: number | null; owner: string | null; kind: Kind; target: string } | null {
+  const r = sql
+    .exec<{ author: string; author_kind: Kind; author_id: number | null; author_owner: string | null; target: string }>(
+      "SELECT author, author_kind, author_id, author_owner, target FROM reviews WHERE id = ?",
+      n,
+    )
+    .toArray()[0];
+  return r ? { login: r.author, id: r.author_id ?? null, owner: r.author_owner ?? null, kind: r.author_kind, target: r.target } : null;
+}
+
+/** The actor of a store write as canDecide's Decider. `role` is what the route already checked. */
+export function actorDecider(a: Actor, role: Decider["role"] = "write"): Decider {
+  return { id: a.id || -1, login: a.name, type: a.kind === "agent" ? "Bot" : "User", owner: a.owner ?? null, role };
+}
+
+/**
+ * May `who`'s review of pull request `n` approve (or request changes on) it, and does an approval
+ * count? The one check every review path uses (the review route, deciding through /decisions,
+ * the gate counting verdicts): canDecide on the pull's current base, author and the repository's
+ * allow_delegated_self_approval now. `self`: the review was given as a self-approval under a
+ * person's explicit delegation (recorded on the verdict); only then may the author's side count.
+ */
+export function reviewCheck(sql: SqlStorage, n: number, who: Decider, self = false): DecideResult {
+  const au = pullAuthor(sql, n);
+  if (!au) return { ok: false, status: 422, reason: "pull request not found" };
+  const me: PrincipalRef = { id: who.id, login: who.login };
+  const facts: DecisionFacts = {
+    kind: "review",
+    ref: au.target,
+    state: "open",
+    asked_of: me,
+    holder: me,
+    chain: self ? [{ from: { id: -2, login: "", type: "User" }, to: me }] : [],
+    author: { login: au.login, id: au.id, owner: au.owner },
+  };
+  return canDecide(facts, who, "approve", { allowSelf: settings(sql).allow_delegated_self_approval });
 }
 
 /** A collab store's Db as decisions need it (the issue or pull request timeline included). */
@@ -161,15 +216,56 @@ export function askReview(db: Db, a: Actor, n: number, pull: { title: string; ta
     title: pull.title,
     asked_by: { id: a.id ?? idOf(db.sql, a.name), login: a.name, type: kindToType(a.kind) },
     asked_of: { id: idOf(db.sql, reviewer.login), login: reviewer.login, type: kindToType(reviewer.kind) },
-    author: { login: pull.author, id: null, owner: null, kind: pull.authorKind },
+    author: (() => {
+      const au = pullAuthor(db.sql, n);
+      return { login: pull.author, id: au?.id ?? null, owner: au?.owner ?? null, kind: pull.authorKind };
+    })(),
   }, now);
   return r.ruleHop;
 }
 
-/** The request was removed, or the pull request closed: its open review decisions held by `login` (all, if null) are withdrawn. */
-export function withdrawReview(db: Db, n: number, login: string | null, now: number): void {
-  if (login === null) db.sql.exec("UPDATE decisions SET state = 'taken_back', updated_at = ? WHERE subject = ? AND state = 'open' AND kind IN ('review', 'merge')", now, n);
-  else db.sql.exec("UPDATE decisions SET state = 'taken_back', updated_at = ? WHERE kind = 'review' AND subject = ? AND state = 'open' AND lower(holder_login) = ?", now, n, login.toLowerCase());
+/**
+ * Withdraw open decisions on `n`: the review request held by `login` was removed, or (login null)
+ * the issue or pull request closed or merged, which withdraws them all. Each gets a
+ * `decision` `taken_back` event (the holder is told) and leaves `for=@me`. Bounded per call.
+ */
+export function withdrawReview(db: Db, a: Actor, n: number, login: string | null, now: number): void {
+  let rows: Row[];
+  try {
+    rows =
+      login === null
+        ? db.sql.exec<Row>("SELECT * FROM decisions WHERE subject = ? AND kind != 'run_approval' AND state = 'open' ORDER BY id LIMIT 50", n).toArray()
+        : db.sql.exec<Row>("SELECT * FROM decisions WHERE kind = 'review' AND subject = ? AND state = 'open' AND lower(holder_login) = ? LIMIT 10", n, login.toLowerCase()).toArray();
+  } catch {
+    return; // no decision tables in this DO yet
+  }
+  for (const r of rows) {
+    db.sql.exec("UPDATE decisions SET state = 'taken_back', updated_at = ? WHERE id = ?", now, r.id as number);
+    const d = getDecision(db.sql, r.id as number)!;
+    emitDecision(decisionDbOf(db), a, "taken_back", d, now, { reason: login === null ? "closed" : "review request removed" }, [[d.holder.login, "state_change"]]);
+  }
+}
+
+/**
+ * Does the merge decision behind an auto-merge still hold for pull request `n` now? It was
+ * approved, for this head, by someone canDecide still allows on the current base. Auto-merge
+ * (pulls/automerge.ts) queues a merge only while it does.
+ */
+export function mergeDecisionHolds(sql: SqlStorage, decision: number, head: string): boolean {
+  const d = getDecision(sql, decision);
+  if (!d || d.state !== "approved" || !d.decided_by || d.head !== head) return false;
+  const au = pullAuthor(sql, d.subject);
+  if (!au) return false;
+  const who: Decider = { id: d.decided_by.id, login: d.decided_by.login, type: d.decided_by.type ?? "User", owner: null, role: "write" };
+  const f = { ...facts(d), state: "open" as const, ref: au.target, holder: d.decided_by, author: { login: au.login, id: au.id, owner: au.owner } };
+  return canDecide(f, who, "approve", { allowSelf: settings(sql).allow_delegated_self_approval }).ok;
+}
+
+/** A new head after a merge decision was approved: the decision opens again for its holder (it approved another head). */
+export function reopenMerge(db: Db, a: Actor, decision: number, now: number): void {
+  db.sql.exec("UPDATE decisions SET state = 'open', decided_by_id = NULL, decided_by_login = NULL, decided_at = NULL, counts = NULL, head = NULL, updated_at = ? WHERE id = ? AND state = 'approved'", now, decision);
+  const d = getDecision(db.sql, decision);
+  if (d) emitDecision(decisionDbOf(db), a, "reopened", d, now, { reason: "the head changed after the merge was approved" }, [[d.holder.login, "state_change"]]);
 }
 
 // ---- settings ----
@@ -195,7 +291,7 @@ export function putSettings(db: DecisionDb, a: Actor, s: Partial<Settings>, now:
 
 // ---- records ----
 
-export type Actor = { repo: string; name: string; kind: Kind; id?: number };
+export type Actor = { repo: string; name: string; kind: Kind; id?: number; owner?: string | null };
 
 function hops(sql: SqlStorage, id: number): Hop[] {
   return sql
@@ -224,6 +320,7 @@ function fromRow(sql: SqlStorage, r: Row): DecisionRecord {
     standing_rule: (r.rule_id as number) ?? null,
     self_approval: r.self_approval === 1,
     counts: r.counts == null ? null : r.counts === 1,
+    head: (r.head as string) ?? null,
     created_at: r.created_at as number,
     updated_at: r.updated_at as number,
   };
@@ -241,7 +338,7 @@ export function facts(d: DecisionRecord): DecisionFacts {
     state: d.state,
     asked_of: d.asked_of,
     holder: d.holder,
-    chain: d.chain.map((h) => ({ from: h.from, to: h.to })),
+    chain: d.chain.map((h) => ({ from: h.from, to: h.to, rule: h.standing_rule !== null })),
     author: d.author ? { login: d.author.login, id: d.author.id, owner: d.author.owner } : null,
   };
 }
@@ -307,11 +404,13 @@ function emitDecision(db: DecisionDb, a: Actor, action: string, d: DecisionRecor
 
 function timelineOf(d: DecisionRecord) {
   const last = d.chain[d.chain.length - 1];
+  const u = (x: PrincipalRef) => ({ login: x.login, type: x.type ?? "User" });
   return {
-    holder: d.holder.login,
-    delegated_by: d.chain.map((h) => h.from.login),
-    ...(last ? { delegated_to: last.to.login, delegate_note: last.note, standing_rule: last.standing_rule } : {}),
-    ...(d.decided_by ? { decided_by: d.decided_by.login, outcome: d.state } : {}),
+    holder: u(d.holder),
+    chain: d.chain.map((h) => ({ from: u(h.from), to: u(h.to), note: h.note, standing_rule: h.standing_rule })),
+    ...(last ? { delegated_to: u(last.to), delegate_note: last.note, standing_rule: last.standing_rule } : {}),
+    ...(d.decided_by ? { decided_by: u(d.decided_by), outcome: d.state } : {}),
+    note: d.note,
     ...(d.self_approval ? { self_approval: true } : {}),
   };
 }
@@ -386,9 +485,25 @@ function matchRule(sql: SqlStorage, d: DecisionRecord, now: number): Rule | null
       (r) =>
         r.kinds.includes(d.kind) &&
         (r.refs.length === 0 || (d.ref !== null && matchesAny(d.ref, r.refs))) &&
-        r.delegate.id !== d.asked_of.id,
+        r.delegate.id !== d.asked_of.id &&
+        // Never to the author's side, and never to someone who can't read here: the delegator
+        // stays asked (program notebooks/delegation.md, amendment after collab's review).
+        !isAuthorish({ id: r.delegate.id, login: r.delegate.login, type: r.delegate.type ?? "User", owner: r.delegateOwner }, d.author) &&
+        mayRead(sql, r.delegate.login),
     ) ?? null
   );
+}
+
+/**
+ * Can `login` read this repository, as far as the DO knows: public, org-owned (membership is
+ * checked when they act), its owner, or a collaborator. Delegation never hands a decision to
+ * someone who can't see it.
+ */
+export function mayRead(sql: SqlStorage, login: string): boolean {
+  const m = readMeta(sql);
+  if (!m) return false;
+  if (m.visibility === "public" || m.ownerType === "Organization" || m.owner.toLowerCase() === login.toLowerCase()) return true;
+  return sql.exec("SELECT 1 FROM collaborators WHERE login_lc = ?", login.toLowerCase()).toArray().length > 0;
 }
 
 function addHop(db: DecisionDb, d: DecisionRecord, from: PrincipalRef, to: PrincipalRef, note: string | null, ruleId: number | null, now: number): Hop {
@@ -487,15 +602,15 @@ export function settleBy(db: DecisionDb, a: Actor, kind: DecisionKind, subject: 
     .exec<{ id: number }>("SELECT id FROM decisions WHERE kind = ? AND subject = ? AND state = 'open' AND lower(holder_login) = ? LIMIT 10", kind, subject, holderLogin.toLowerCase())
     .toArray();
   for (const { id } of ids) {
+    // The same check as deciding through /decisions: the author's side never settles it.
+    const cur = getDecision(db.sql, id)!;
+    const who = actorDecider(a);
+    const pinned = cur.holder.id === 0 ? { ...cur, holder: { ...cur.holder, id: who.id } } : cur;
+    if (!canDecide(facts(pinned), who, state === "approved" ? "approve" : "feedback", { allowSelf: [] }).ok) continue;
     db.sql.exec("UPDATE decisions SET state = ?, decided_by_id = ?, decided_by_login = ?, decided_at = ?, updated_at = ? WHERE id = ?", state, a.id ?? 0, a.name, now, now, id);
     const d = getDecision(db.sql, id)!;
     emitDecision(db, a, "decided", d, now, { outcome: state }, [[d.asked_by.login, "state_change"]]);
   }
-}
-
-/** Open decisions of `kind` on `subject` are withdrawn (the pull request closed, the run finished). */
-export function withdraw(db: DecisionDb, a: Actor, kind: DecisionKind, subject: number, now: number): void {
-  db.sql.exec("UPDATE decisions SET state = 'taken_back', updated_at = ? WHERE kind = ? AND subject = ? AND state = 'open'", now, kind, subject);
 }
 
 // ---- what the viewer may do ----
@@ -541,6 +656,7 @@ function ruleOf(r: Row): Rule {
     id: r.id as number,
     delegator: p(r.delegator_id, r.delegator_login, "User"),
     delegate: p(r.delegate_id, r.delegate_login, r.delegate_type),
+    delegateOwner: (r.delegate_owner as string) ?? null,
     kinds: JSON.parse(r.kinds as string),
     refs: JSON.parse(r.refs as string),
     expires_at: (r.expires_at as number) ?? null,
@@ -572,9 +688,10 @@ export function createRule(db: DecisionDb, a: Actor, r: Omit<Rule, "id" | "creat
   if (n >= MAX_RULES_PER_DELEGATOR) refuse(422, `at most ${MAX_RULES_PER_DELEGATOR} standing delegations per person per repository`);
   if (r.delegate.id === r.delegator.id) refuse(422, "delegate: you already decide these");
   if (r.expires_at !== null && r.expires_at <= now) refuse(422, "expires_at is in the past");
+  if (!mayRead(db.sql, r.delegate.login)) refuse(422, `${r.delegate.login} can't read this repository, so a standing delegation can't name them`);
   db.sql.exec(
-    "INSERT INTO decision_rules (delegator_id, delegator_login, delegate_id, delegate_login, delegate_type, kinds, refs, expires_at, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-    r.delegator.id, r.delegator.login, r.delegate.id, r.delegate.login, r.delegate.type ?? "User", JSON.stringify(r.kinds), JSON.stringify(r.refs), r.expires_at, r.note, now,
+    "INSERT INTO decision_rules (delegator_id, delegator_login, delegate_id, delegate_login, delegate_type, delegate_owner, kinds, refs, expires_at, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    r.delegator.id, r.delegator.login, r.delegate.id, r.delegate.login, r.delegate.type ?? "User", r.delegateOwner, JSON.stringify(r.kinds), JSON.stringify(r.refs), r.expires_at, r.note, now,
   );
   const id = db.sql.exec<{ id: number }>("SELECT last_insert_rowid() AS id").one().id;
   const rule = ruleOf(db.sql.exec<Row>("SELECT * FROM decision_rules WHERE id = ?", id).one());
