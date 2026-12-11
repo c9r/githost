@@ -489,7 +489,7 @@ repeat run to run), signs in as the seeded admin and, for /-/ui, Needs you, a PR
 and files, the Code tab, Actions, notifications and settings, light and dark, 1440 and 390:
 
 1. **Visual diff.** A full-page shot at 1x, compared with `tests/ui/baselines/<page>.<theme>.<width>.png`
-   (pixelmatch, exact colors (threshold 0), anti-aliased pixels ignored, 0 differing pixels allowed). Before the
+   (pixelmatch, exact colors (threshold 0), anti-aliased pixels ignored, 0 differing pixels allowed apart from isolated raster noise: clusters of ≤ 3 pixels each ≤ 16 off). Before the
    shot, relative times are read at `SEED_NOW`, the serve's port, commit ids and a running job's
    elapsed time are fixed (`tests/ui/shoot.mjs` `normalize`), and text is drawn without smoothing:
    same layout and glyphs, no anti-aliasing noise, PNGs five times smaller. A failure prints, per
@@ -513,6 +513,17 @@ and files, the Code tab, Actions, notifications and settings, light and dark, 14
    (underline tab, filled pill, rounded bordered buttons, focus rings) must pass, a box moved
    1px and a faint background change must fail the diff. `pnpm test:ui --plant fill-bar|bar-radius|round-bar|shift` plants one of these in
    every real page to see a failing run.
+
+**Captures keep the owner's display awake.** Every `Page.captureScreenshot` takes a macOS
+"Capturing" display-sleep assertion for its duration (Chromium `WebContentsImpl::IncrementCapturerCount`;
+measured with `pmset -g log | grep Capturing`, one per capture). Page loads take none. So the gate
+captures as little as it can. `ui` runs in gate:quick only when the change touches `apps/web`,
+`tests/ui` or the seeds, and otherwise passes as "skipped". A page up to 4000px is one capture, the
+viewport stretched to the page; taller pages (/-/ui) go in strips. `node tests/ui/run.mjs --dry-run`
+prints the plan and its count (95) with no browser, and a real run prints `ui: N captures` at the
+end. In gate:quick, `unit`'s and `web`'s in-browser checks also run only when `apps/web` changed
+(`UI_TEST_BROWSER=0` otherwise; then `UI_TEST_PROGRAM_BROWSER=1`, the platform browser, never a local
+Chrome launch). No screenshots anywhere else in tests: `apps/web/test/no-capture.test.mjs`.
 
 **When your change moves pixels on purpose** (tokens, components, a page): run
 `pnpm ui:baselines` (it rewrites only the PNGs whose pixels changed and removes ones no page makes),
