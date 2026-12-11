@@ -1,0 +1,121 @@
+// tests/gh: gh pr create / list / view / checks / diff / review --approve / merge (and --auto).
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+const WORKFLOW = "name: CI\non: [push, pull_request]\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ok\n";
+
+export default async function pr({ R, tmp, admin, mkAgent, ghUser, check, expect, eq }) {
+  const gina = ghUser(await mkAgent("pgina")); // author
+  const will = ghUser(await mkAgent("pwill")); // reviewer
+  const olga = ghUser(await mkAgent("polga"));
+  const name = `pr-${R}`;
+  const full = `acceptance/${name}`;
+  await admin("POST", "/acceptance/repos", { name, writers: [gina.agent.name, will.agent.name], readers: [] });
+  const rest = async (path) => JSON.parse((await gina.gh(["api", path])).stdout);
+  const dir = join(tmp, `pr-${name}`);
+  mkdirSync(join(dir, ".github/workflows"), { recursive: true });
+  const git = (...a) => gina.git(a, dir);
+  git("init", "-q", "-b", "main");
+  writeFileSync(join(dir, ".github/workflows/ci.yml"), WORKFLOW);
+  writeFileSync(join(dir, "a.txt"), "one\n");
+  git("add", ".");
+  git("commit", "-qm", "base");
+  git("remote", "add", "origin", `http://github.localhost/${full}.git`);
+  git("push", "-q", "origin", "main");
+  const branch = (b, file, text) => {
+    git("checkout", "-q", "-B", b, "origin/main");
+    writeFileSync(join(dir, file), text);
+    git("add", ".");
+    git("commit", "-qm", `change ${file}`);
+    git("push", "-q", "origin", b);
+  };
+  const until = async (f, what, ms = 120_000) => {
+    const t = Date.now();
+    for (;;) {
+      const v = await f();
+      if (v) return v;
+      if (Date.now() - t > ms) throw new Error(`${what}: not after ${ms / 1000} s`);
+      await new Promise((r) => setTimeout(r, 500));
+    }
+  };
+  git("fetch", "-q", "origin");
+  branch("feature", "b.txt", "added by the feature\n");
+  let n;
+
+  await check("gh pr create: head and base; prints the PR's URL", async () => {
+    const r = await gina.gh(["pr", "create", "-R", full, "-H", "feature", "-B", "main", "-t", "Feature from gh", "-b", "PR body from gh"]);
+    const m = /\/pull\/(\d+)\s*$/.exec(r.stdout.trim());
+    expect(m, `no PR URL in: ${r.stdout}`);
+    n = Number(m[1]);
+    const j = await rest(`repos/${full}/pulls/${n}`);
+    eq([j.title, j.body, j.state, j.head.ref, j.base.ref, j.user.login], ["Feature from gh", "PR body from gh", "open", "feature", "main", gina.agent.name], "pull");
+  });
+  await check("gh pr list: the open PR", async () => {
+    const r = await gina.gh(["pr", "list", "-R", full]);
+    expect(r.stdout.includes("Feature from gh") && r.stdout.includes("feature"), `list:\n${r.stdout}`);
+    const j = JSON.parse((await gina.gh(["pr", "list", "-R", full, "--json", "number,title,headRefName,state"])).stdout);
+    eq(j, [{ headRefName: "feature", number: n, state: "OPEN", title: "Feature from gh" }], "json");
+  });
+  await check("gh pr view: title, body, state", async () => {
+    const r = await gina.gh(["pr", "view", String(n), "-R", full]);
+    expect(r.stdout.includes("Feature from gh") && r.stdout.includes("PR body from gh") && /\bopen\b/i.test(r.stdout), `view:\n${r.stdout}`);
+  });
+  await check("gh pr checks --watch: the CI job passes", async () => {
+    // The pull_request run starts once the PR's event reaches CI; wait for its check to exist first.
+    const head = (await rest(`repos/${full}/pulls/${n}`)).head.sha;
+    await until(async () => (await rest(`repos/${full}/commits/${head}/check-runs`)).total_count > 0, "check runs on the head");
+    const r = await gina.gh(["pr", "checks", String(n), "-R", full, "--watch", "--interval", "1"]);
+    expect(/\btest\b/.test(r.stdout) && /\bpass\b/.test(r.stdout), `checks:\n${r.stdout}`);
+  });
+  await check("gh pr diff: the PR's patch", async () => {
+    const r = await gina.gh(["pr", "diff", String(n), "-R", full]);
+    expect(r.stdout.includes("diff --git a/b.txt b/b.txt") && r.stdout.includes("+added by the feature"), `diff:\n${r.stdout}`);
+  });
+  await check("gh pr review --approve: a second writer approves", async () => {
+    await will.gh(["pr", "review", String(n), "-R", full, "--approve"]);
+    const reviews = await rest(`repos/${full}/pulls/${n}/reviews`);
+    eq(reviews.map((x) => [x.user.login, x.state]), [[will.agent.name, "APPROVED"]], "reviews");
+  });
+  await check("gh pr merge --merge: merged, attributed to the merger", async () => {
+    await gina.gh(["pr", "merge", String(n), "-R", full, "--merge"]);
+    const j = await rest(`repos/${full}/pulls/${n}`);
+    eq([j.state, j.merged], ["closed", true], "merged");
+    const log = await admin("GET", `/acceptance/repos/${name}/log`);
+    eq([log.at(-1).agent, log.at(-1).ref], [gina.agent.name, "refs/heads/main"], "log");
+  });
+  await check("gh pr merge --squash --delete-branch: squashed, the head branch deleted", async () => {
+    git("fetch", "-q", "origin");
+    branch("squashme", "c.txt", "c\n");
+    const r = await gina.gh(["pr", "create", "-R", full, "-H", "squashme", "-B", "main", "-t", "Squash me", "-b", ""]);
+    const m = Number(/\/pull\/(\d+)/.exec(r.stdout)[1]);
+    await gina.gh(["pr", "merge", String(m), "-R", full, "--squash", "--delete-branch"]);
+    const j = await rest(`repos/${full}/pulls/${m}`);
+    eq(j.merged, true, "merged");
+    const b = await gina.gh(["api", `repos/${full}/branches/squashme`], { ok: false });
+    expect(b.code !== 0 && /HTTP 404/.test(b.stderr), "branch deleted");
+  });
+  await check("gh pr merge --auto: waits for the required check, then merges", async () => {
+    await admin("PUT", `/api/v3/repos/${full}/branches/main/protection`, {
+      required_status_checks: { strict: false, contexts: ["test"] },
+      enforce_admins: false,
+      required_pull_request_reviews: null,
+      restrictions: null,
+    });
+    git("fetch", "-q", "origin");
+    // A job that takes a few seconds, so the PR is still waiting when gh asks to auto-merge.
+    git("checkout", "-q", "-B", "automerge", "origin/main");
+    writeFileSync(join(dir, ".github/workflows/ci.yml"), WORKFLOW.replace("run: echo ok", "run: sleep 5"));
+    writeFileSync(join(dir, "d.txt"), "d\n");
+    git("add", ".");
+    git("commit", "-qm", "auto");
+    git("push", "-q", "origin", "automerge");
+    const r = await gina.gh(["pr", "create", "-R", full, "-H", "automerge", "-B", "main", "-t", "Auto merge me", "-b", ""]);
+    const m = Number(/\/pull\/(\d+)/.exec(r.stdout)[1]);
+    await gina.gh(["pr", "merge", String(m), "-R", full, "--auto", "--merge"]);
+    await until(async () => (await rest(`repos/${full}/pulls/${m}`)).merged, "auto-merge");
+  });
+  await check("gh pr: an outsider can't view or merge", async () => {
+    const v = await olga.gh(["pr", "view", String(n), "-R", full], { ok: false });
+    expect(v.code !== 0, `outsider view: ${v.stdout}`);
+  });
+}

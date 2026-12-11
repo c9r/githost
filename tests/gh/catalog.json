@@ -1,0 +1,6 @@
+{
+  "gh": "2.107.0",
+  "about": "Every GraphQL operation and REST call the pinned gh sends in tests/gh (docs/API.md, \"gh\"). tests/gh/run.mjs fails on any operation not listed here; `node tests/gh/run.mjs --serve --record` adds new ones. sha256: the first 16 hex of SHA-256 over the query with whitespace collapsed (run.mjs normalize()). REST paths use {R} for the run's suffix, {n} for numbers, {sha} for object ids.",
+  "graphql": [],
+  "rest": []
+}
