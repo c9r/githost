@@ -15,6 +15,452 @@
         "owner": "acceptance",
         "repo": "run-ghmxi91fg6"
       }
+    },
+    {
+      "operation": null,
+      "sha256": "ec80e41f83231e5b",
+      "commands": [
+        "gh api"
+      ],
+      "query": "query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { nameWithOwner isPrivate } }",
+      "variables": {
+        "name": "api-ghmxi9caid",
+        "owner": "acceptance"
+      }
+    },
+    {
+      "operation": null,
+      "sha256": "4f7f56ed26fa7e61",
+      "commands": [
+        "gh api"
+      ],
+      "query": "query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { nameWithOwner } }",
+      "variables": {
+        "name": "api-ghmxi9caid",
+        "owner": "acceptance"
+      }
+    },
+    {
+      "operation": "RepositoryInfo",
+      "sha256": "3921c4f530d83853",
+      "commands": [
+        "gh repo view"
+      ],
+      "query": "query RepositoryInfo($owner: String!, $name: String!) {\n    repository(owner: $owner, name: $name) {name,owner{id,login},description}\n  }",
+      "variables": {
+        "name": "repo-ghmxi9caid",
+        "owner": "acceptance"
+      }
+    },
+    {
+      "operation": "RepositoryInfo",
+      "sha256": "d2880796fcb1cc35",
+      "commands": [
+        "gh repo view"
+      ],
+      "query": "query RepositoryInfo($owner: String!, $name: String!) {\n    repository(owner: $owner, name: $name) {name,owner{id,login},isPrivate,defaultBranchRef{name},viewerPermission}\n  }",
+      "variables": {
+        "name": "repo-ghmxi9caid",
+        "owner": "acceptance"
+      }
+    },
+    {
+      "operation": "RepositoryInfo",
+      "sha256": "c2ecded2dc8f9889",
+      "commands": [
+        "gh repo clone",
+        "gh pr create"
+      ],
+      "query": "fragment repo on Repository {\n    id\n    databaseId\n    name\n    owner { login }\n    sshUrl\n    hasIssuesEnabled\n    description\n    hasWikiEnabled\n    viewerPermission\n    defaultBranchRef {\n      name\n    }\n  }\n\n  query RepositoryInfo($owner: String!, $name: String!) {\n    repository(owner: $owner, name: $name) {\n      ...repo\n      parent {\n        ...repo\n      }\n      mergeCommitAllowed\n      rebaseMergeAllowed\n      squashMergeAllowed\n    }\n  }",
+      "variables": {
+        "name": "repo-ghmxi9caid",
+        "owner": "acceptance"
+      }
+    },
+    {
+      "operation": "RepositoryCreate",
+      "sha256": "25af38e15bd5c884",
+      "commands": [
+        "gh repo create"
+      ],
+      "query": "mutation RepositoryCreate($input: CreateRepositoryInput!) {\n    createRepository(input: $input) {\n      repository {\n        id\n        name\n        owner { login }\n        url\n      }\n    }\n  }",
+      "variables": {
+        "input": {
+          "name": "made-ghmxi9caid",
+          "description": "from gh",
+          "visibility": "PRIVATE",
+          "hasIssuesEnabled": true,
+          "hasWikiEnabled": true
+        }
+      }
+    },
+    {
+      "operation": "IssueRepositoryInfo",
+      "sha256": "832b8edaf4b765db",
+      "commands": [
+        "gh issue create"
+      ],
+      "query": "query IssueRepositoryInfo($owner: String!, $name: String!) {\n    repository(owner: $owner, name: $name) {\n      id\n      databaseId\n      name\n      owner { login }\n      hasIssuesEnabled\n      viewerPermission\n    }\n  }",
+      "variables": {
+        "name": "issue-ghmxi9caid",
+        "owner": "acceptance"
+      }
+    },
+    {
+      "operation": "IssueCreate",
+      "sha256": "ba86623c36d92ea4",
+      "commands": [
+        "gh issue create"
+      ],
+      "query": "mutation IssueCreate($input: CreateIssueInput!) {\n    createIssue(input: $input) {\n      issue {\n        id\n        url\n      }\n    }\n  }",
+      "variables": {
+        "input": {
+          "body": "Body from gh",
+          "repositoryId": "R_ODphY2NlcHRhbmNlL2lzc3VlLWdobXhpOWNhaWQ",
+          "title": "First from gh"
+        }
+      }
+    },
+    {
+      "operation": "IssueList",
+      "sha256": "2f63eaf0d57bb746",
+      "commands": [
+        "gh issue list"
+      ],
+      "query": "fragment issue on Issue {number,title,url,state,updatedAt,labels(first:100){nodes{id,name,description,color},totalCount},stateReason}\n  query IssueList($owner: String!, $repo: String!, $limit: Int, $endCursor: String, $states: [IssueState!] = OPEN, $assignee: String, $author: String, $mention: String) {\n    repository(owner: $owner, name: $repo) {\n      hasIssuesEnabled\n      issues(first: $limit, after: $endCursor, orderBy: {field: CREATED_AT, direction: DESC}, states: $states, filterBy: {assignee: $assignee, createdBy: $author, mentioned: $mention}) {\n        totalCount\n        nodes {\n          ...issue\n        }\n        pageInfo {\n          hasNextPage\n          endCursor\n        }\n      }\n    }\n  }",
+      "variables": {
+        "limit": 30,
+        "owner": "acceptance",
+        "repo": "issue-ghmxi9caid",
+        "states": [
+          "OPEN"
+        ]
+      }
+    },
+    {
+      "operation": "IssueList",
+      "sha256": "50e701db8300add3",
+      "commands": [
+        "gh issue list"
+      ],
+      "query": "fragment issue on Issue {number,title,state}\n  query IssueList($owner: String!, $repo: String!, $limit: Int, $endCursor: String, $states: [IssueState!] = OPEN, $assignee: String, $author: String, $mention: String) {\n    repository(owner: $owner, name: $repo) {\n      hasIssuesEnabled\n      issues(first: $limit, after: $endCursor, orderBy: {field: CREATED_AT, direction: DESC}, states: $states, filterBy: {assignee: $assignee, createdBy: $author, mentioned: $mention}) {\n        totalCount\n        nodes {\n          ...issue\n        }\n        pageInfo {\n          hasNextPage\n          endCursor\n        }\n      }\n    }\n  }",
+      "variables": {
+        "limit": 30,
+        "owner": "acceptance",
+        "repo": "issue-ghmxi9caid",
+        "states": [
+          "OPEN"
+        ]
+      }
+    },
+    {
+      "operation": "IssueList",
+      "sha256": "d2a5031d50fa134f",
+      "commands": [
+        "gh issue list"
+      ],
+      "query": "fragment issue on Issue {number}\n  query IssueList($owner: String!, $repo: String!, $limit: Int, $endCursor: String, $states: [IssueState!] = OPEN, $assignee: String, $author: String, $mention: String) {\n    repository(owner: $owner, name: $repo) {\n      hasIssuesEnabled\n      issues(first: $limit, after: $endCursor, orderBy: {field: CREATED_AT, direction: DESC}, states: $states, filterBy: {assignee: $assignee, createdBy: $author, mentioned: $mention}) {\n        totalCount\n        nodes {\n          ...issue\n        }\n        pageInfo {\n          hasNextPage\n          endCursor\n        }\n      }\n    }\n  }",
+      "variables": {
+        "limit": 30,
+        "owner": "acceptance",
+        "repo": "issue-ghmxi9caid",
+        "states": [
+          "CLOSED"
+        ]
+      }
+    },
+    {
+      "operation": "IssueByNumber",
+      "sha256": "f1be1e0e571f133d",
+      "commands": [
+        "gh issue view"
+      ],
+      "query": "query IssueByNumber($owner: String!, $repo: String!, $number: Int!) {\n    repository(owner: $owner, name: $repo) {\n      hasIssuesEnabled\n      issue: issueOrPullRequest(number: $number) {\n        __typename\n        ...on Issue{number,url,state,createdAt,title,body,author{login,...on User{id,name}},milestone{number,title,description,dueOn},assignees(first:100){nodes{id,login,name,databaseId},totalCount},labels(first:100){nodes{id,name,description,color},totalCount},reactionGroups{content,users{totalCount}},comments(last: 1) {nodes {author{login,...on User{id,name}},authorAssociation,body,createdAt,includesCreatedEdit,isMinimized,minimizedReason,reactionGroups{content,users{totalCount}}},totalCount},stateReason,issueType{id,name,description,color},parent{id,number,title,url,state,repository{nameWithOwner}},subIssues(first:100){nodes{id,number,title,url,state,repository{nameWithOwner}},totalCount},subIssuesSummary{total,completed,percentCompleted},blockedBy(first:50){nodes{id,number,title,url,state,repository{nameWithOwner}},totalCount},blocking(first:50){nodes{id,number,title,url,state,repository{nameWithOwner}},totalCount},id}\n        ...on PullRequest{number,url,state,createdAt,title,body,author{login,...on User{id,name}},milestone{number,title,description,dueOn},assignees(first:100){nodes{id,login,name,databaseId},totalCount},labels(first:100){nodes{id,name,description,color},totalCount},reactionGroups{content,users{totalCount}},comments(last: 1) {nodes {author{login,...on User{id,name}},authorAssociation,body,createdAt,includesCreatedEdit,isMinimized,minimizedReason,reactionGroups{content,users{totalCount}}},totalCount},id}\n      }\n    }\n  }",
+      "variables": {
+        "number": 1,
+        "owner": "acceptance",
+        "repo": "issue-ghmxi9caid"
+      }
+    },
+    {
+      "operation": "IssueProjectItems",
+      "sha256": "559f16f773c499d2",
+      "commands": [
+        "gh issue view"
+      ],
+      "query": "query IssueProjectItems($endCursor:String$name:String!$number:Int!$owner:String!){repository(owner: $owner, name: $name){issue(number: $number){projectItems(first: 100, after: $endCursor){totalCount,nodes{id,project{id,title},status:fieldValueByName(name: \"Status\"){... on ProjectV2ItemFieldSingleSelectValue{optionId,name}}},pageInfo{hasNextPage,endCursor}}}}}",
+      "variables": {
+        "endCursor": null,
+        "name": "issue-ghmxi9caid",
+        "number": 1,
+        "owner": "acceptance"
+      }
+    },
+    {
+      "operation": "IssueByNumber",
+      "sha256": "e3009f8788d2c584",
+      "commands": [
+        "gh issue comment"
+      ],
+      "query": "query IssueByNumber($owner: String!, $repo: String!, $number: Int!) {\n    repository(owner: $owner, name: $repo) {\n      hasIssuesEnabled\n      issue: issueOrPullRequest(number: $number) {\n        __typename\n        ...on Issue{id,url}\n        ...on PullRequest{id,url}\n      }\n    }\n  }",
+      "variables": {
+        "number": 1,
+        "owner": "acceptance",
+        "repo": "issue-ghmxi9caid"
+      }
+    },
+    {
+      "operation": "CommentCreate",
+      "sha256": "3993023a78a6894e",
+      "commands": [
+        "gh issue comment"
+      ],
+      "query": "mutation CommentCreate($input:AddCommentInput!){addComment(input: $input){commentEdge{node{url}}}}",
+      "variables": {
+        "input": {
+          "subjectId": "I_ODphY2NlcHRhbmNlL2lzc3VlLWdobXhpOWNhaWQ6MQ",
+          "body": "A comment from gh"
+        }
+      }
+    },
+    {
+      "operation": "IssueByNumber",
+      "sha256": "d0b43bcc67794941",
+      "commands": [
+        "gh issue view"
+      ],
+      "query": "query IssueByNumber($owner: String!, $repo: String!, $number: Int!) {\n    repository(owner: $owner, name: $repo) {\n      hasIssuesEnabled\n      issue: issueOrPullRequest(number: $number) {\n        __typename\n        ...on Issue{number,url,state,createdAt,title,body,author{login,...on User{id,name}},milestone{number,title,description,dueOn},assignees(first:100){nodes{id,login,name,databaseId},totalCount},labels(first:100){nodes{id,name,description,color},totalCount},reactionGroups{content,users{totalCount}},stateReason,issueType{id,name,description,color},parent{id,number,title,url,state,repository{nameWithOwner}},subIssues(first:100){nodes{id,number,title,url,state,repository{nameWithOwner}},totalCount},subIssuesSummary{total,completed,percentCompleted},comments(first: 100) {nodes {id,author{login,...on User{id,name}},authorAssociation,body,createdAt,includesCreatedEdit,isMinimized,minimizedReason,reactionGroups{content,users{totalCount}},url,viewerDidAuthor},pageInfo{hasNextPage,endCursor},totalCount},blockedBy(first:50){nodes{id,number,title,url,state,repository{nameWithOwner}},totalCount},blocking(first:50){nodes{id,number,title,url,state,repository{nameWithOwner}},totalCount},id}\n        ...on PullRequest{number,url,state,createdAt,title,body,author{login,...on User{id,name}},milestone{number,title,description,dueOn},assignees(first:100){nodes{id,login,name,databaseId},totalCount},labels(first:100){nodes{id,name,description,color},totalCount},reactionGroups{content,users{totalCount}},comments(first: 100) {nodes {id,author{login,...on User{id,name}},authorAssociation,body,createdAt,includesCreatedEdit,isMinimized,minimizedReason,reactionGroups{content,users{totalCount}},url,viewerDidAuthor},pageInfo{hasNextPage,endCursor},totalCount},id}\n      }\n    }\n  }",
+      "variables": {
+        "number": 1,
+        "owner": "acceptance",
+        "repo": "issue-ghmxi9caid"
+      }
+    },
+    {
+      "operation": "IssueByNumber",
+      "sha256": "5670f5e5eaff0505",
+      "commands": [
+        "gh issue close"
+      ],
+      "query": "query IssueByNumber($owner: String!, $repo: String!, $number: Int!) {\n    repository(owner: $owner, name: $repo) {\n      hasIssuesEnabled\n      issue: issueOrPullRequest(number: $number) {\n        __typename\n        ...on Issue{id,number,title,state}\n        ...on PullRequest{id,number,title,state}\n      }\n    }\n  }",
+      "variables": {
+        "number": 1,
+        "owner": "acceptance",
+        "repo": "issue-ghmxi9caid"
+      }
+    },
+    {
+      "operation": "IssueClose",
+      "sha256": "45a8a2df7df20847",
+      "commands": [
+        "gh issue close"
+      ],
+      "query": "mutation IssueClose($input:CloseIssueInput!){closeIssue(input: $input){issue{id}}}",
+      "variables": {
+        "input": {
+          "issueId": "I_ODphY2NlcHRhbmNlL2lzc3VlLWdobXhpOWNhaWQ6MQ"
+        }
+      }
+    },
+    {
+      "operation": "PullRequestForBranch",
+      "sha256": "5f24059dc96394fb",
+      "commands": [
+        "gh pr create"
+      ],
+      "query": "query PullRequestForBranch($owner: String!, $repo: String!, $headRefName: String!, $states: [PullRequestState!]) {\n    repository(owner: $owner, name: $repo) {\n      pullRequests(headRefName: $headRefName, states: $states, first: 30, orderBy: { field: CREATED_AT, direction: DESC }) {\n        nodes {url,id,number,state,baseRefName,headRefName,isCrossRepository,headRepositoryOwner{id,login,...on User{name}}}\n      }\n      defaultBranchRef { name }\n    }\n  }",
+      "variables": {
+        "headRefName": "feature",
+        "owner": "acceptance",
+        "repo": "pr-ghmxi9caid",
+        "states": [
+          "OPEN"
+        ]
+      }
+    },
+    {
+      "operation": "PullRequestCreate",
+      "sha256": "c99d5e9f22d484b0",
+      "commands": [
+        "gh pr create"
+      ],
+      "query": "mutation PullRequestCreate($input: CreatePullRequestInput!) {\n      createPullRequest(input: $input) {\n        pullRequest {\n          id\n          url\n        }\n      }\n  }",
+      "variables": {
+        "input": {
+          "baseRefName": "main",
+          "body": "PR body from gh",
+          "draft": false,
+          "headRefName": "feature",
+          "maintainerCanModify": true,
+          "repositoryId": "R_OTphY2NlcHRhbmNlL3ByLWdobXhpOWNhaWQ",
+          "title": "Feature from gh"
+        }
+      }
+    },
+    {
+      "operation": "PullRequestList",
+      "sha256": "e3719da5dd2098e4",
+      "commands": [
+        "gh pr list"
+      ],
+      "query": "fragment pr on PullRequest{number,title,state,url,headRefName,headRepositoryOwner{id,login,...on User{name}},isCrossRepository,isDraft,createdAt}\n    query PullRequestList(\n      $owner: String!,\n      $repo: String!,\n      $limit: Int!,\n      $endCursor: String,\n      $baseBranch: String,\n      $headBranch: String,\n      $state: [PullRequestState!] = OPEN\n    ) {\n      repository(owner: $owner, name: $repo) {\n        pullRequests(\n          states: $state,\n          baseRefName: $baseBranch,\n          headRefName: $headBranch,\n          first: $limit,\n          after: $endCursor,\n          orderBy: {field: CREATED_AT, direction: DESC}\n        ) {\n          totalCount\n          nodes {\n            ...pr\n          }\n          pageInfo {\n            hasNextPage\n            endCursor\n          }\n        }\n      }\n    }",
+      "variables": {
+        "limit": 30,
+        "owner": "acceptance",
+        "repo": "pr-ghmxi9caid",
+        "state": [
+          "OPEN"
+        ]
+      }
+    },
+    {
+      "operation": "PullRequestList",
+      "sha256": "6e2eaeca91b1878f",
+      "commands": [
+        "gh pr list"
+      ],
+      "query": "fragment pr on PullRequest{number,title,headRefName,state}\n    query PullRequestList(\n      $owner: String!,\n      $repo: String!,\n      $limit: Int!,\n      $endCursor: String,\n      $baseBranch: String,\n      $headBranch: String,\n      $state: [PullRequestState!] = OPEN\n    ) {\n      repository(owner: $owner, name: $repo) {\n        pullRequests(\n          states: $state,\n          baseRefName: $baseBranch,\n          headRefName: $headBranch,\n          first: $limit,\n          after: $endCursor,\n          orderBy: {field: CREATED_AT, direction: DESC}\n        ) {\n          totalCount\n          nodes {\n            ...pr\n          }\n          pageInfo {\n            hasNextPage\n            endCursor\n          }\n        }\n      }\n    }",
+      "variables": {
+        "limit": 30,
+        "owner": "acceptance",
+        "repo": "pr-ghmxi9caid",
+        "state": [
+          "OPEN"
+        ]
+      }
+    },
+    {
+      "operation": "PullRequestByNumber",
+      "sha256": "5950aaec88a52783",
+      "commands": [
+        "gh pr view"
+      ],
+      "query": "query PullRequestByNumber($owner: String!, $repo: String!, $pr_number: Int!) {\n    repository(owner: $owner, name: $repo) {\n      pullRequest(number: $pr_number) {url,number,title,state,body,author{login,...on User{id,name}},autoMergeRequest {authorEmail,commitBody,commitHeadline,mergeMethod,enabledAt,enabledBy{login,...on User{id,name}}},isDraft,maintainerCanModify,mergeable,additions,deletions,commits{totalCount},baseRefName,headRefName,headRepositoryOwner{id,login,...on User{name}},headRepository{id,name,nameWithOwner},isCrossRepository,reviewRequests(first: 100) {nodes {requestedReviewer {__typename,...on User{login,name},...on Bot{login},...on Team{organization{login}name,slug}}}},reviews(first: 100) {nodes {id,author{login},authorAssociation,submittedAt,body,state,commit{oid},reactionGroups{content,users{totalCount}}}pageInfo{hasNextPage,endCursor}totalCount},assignees(first:100){nodes{id,login,name,databaseId},totalCount},labels(first:100){nodes{id,name,description,color},totalCount},milestone{number,title,description,dueOn},comments(first: 100) {nodes {id,author{login,...on User{id,name}},authorAssociation,body,createdAt,includesCreatedEdit,isMinimized,minimizedReason,reactionGroups{content,users{totalCount}},url,viewerDidAuthor},pageInfo{hasNextPage,endCursor},totalCount},reactionGroups{content,users{totalCount}},createdAt,statusCheckRollup: commits(last: 1) {nodes {commit {statusCheckRollup {contexts(first:100) {nodes {__typename...on StatusContext {context,state,targetUrl,createdAt,description},...on CheckRun {name,checkSuite{workflowRun{workflow{name}}},status,conclusion,startedAt,completedAt,detailsUrl}},pageInfo{hasNextPage,endCursor}}}}}},id}\n    }\n  }",
+      "variables": {
+        "owner": "acceptance",
+        "pr_number": 1,
+        "repo": "pr-ghmxi9caid"
+      }
+    },
+    {
+      "operation": "PullRequestProjectItems",
+      "sha256": "4d5eec607e8780dd",
+      "commands": [
+        "gh pr view"
+      ],
+      "query": "query PullRequestProjectItems($endCursor:String$name:String!$number:Int!$owner:String!){repository(owner: $owner, name: $name){pullRequest(number: $number){projectItems(first: 100, after: $endCursor){totalCount,nodes{id,project{id,title},status:fieldValueByName(name: \"Status\"){... on ProjectV2ItemFieldSingleSelectValue{optionId,name}}},pageInfo{hasNextPage,endCursor}}}}}",
+      "variables": {
+        "endCursor": null,
+        "name": "pr-ghmxi9caid",
+        "number": 1,
+        "owner": "acceptance"
+      }
+    },
+    {
+      "operation": "PullRequestByNumber",
+      "sha256": "ca07dccde268facd",
+      "commands": [
+        "gh pr checks"
+      ],
+      "query": "query PullRequestByNumber($owner: String!, $repo: String!, $pr_number: Int!) {\n    repository(owner: $owner, name: $repo) {\n      pullRequest(number: $pr_number) {number,headRefName,id}\n    }\n  }",
+      "variables": {
+        "owner": "acceptance",
+        "pr_number": 1,
+        "repo": "pr-ghmxi9caid"
+      }
+    },
+    {
+      "operation": "PullRequestStatusChecks",
+      "sha256": "60fc13f6dbc6876d",
+      "commands": [
+        "gh pr checks"
+      ],
+      "query": "query PullRequestStatusChecks($id: ID!, $endCursor: String) {\n    node(id: $id) {\n      ...on PullRequest {\n        statusCheckRollup: commits(last: 1) {nodes {commit {statusCheckRollup {contexts(first:100,after:$endCursor) {nodes {__typename...on StatusContext {context,state,targetUrl,createdAt,description,isRequired(pullRequestId: $id)},...on CheckRun {name,checkSuite{workflowRun{event,workflow{name}}},status,conclusion,startedAt,completedAt,detailsUrl,isRequired(pullRequestId: $id)}},pageInfo{hasNextPage,endCursor}}}}}}\n      }\n    }\n  }",
+      "variables": {
+        "id": "PR_OTphY2NlcHRhbmNlL3ByLWdobXhpOWNhaWQ6MQ"
+      }
+    },
+    {
+      "operation": "PullRequestByNumber",
+      "sha256": "a6dcfaaa8fdfeda3",
+      "commands": [
+        "gh pr diff"
+      ],
+      "query": "query PullRequestByNumber($owner: String!, $repo: String!, $pr_number: Int!) {\n    repository(owner: $owner, name: $repo) {\n      pullRequest(number: $pr_number) {number,id}\n    }\n  }",
+      "variables": {
+        "owner": "acceptance",
+        "pr_number": 1,
+        "repo": "pr-ghmxi9caid"
+      }
+    },
+    {
+      "operation": "PullRequestByNumber",
+      "sha256": "4ada4f96a515ded5",
+      "commands": [
+        "gh pr review"
+      ],
+      "query": "query PullRequestByNumber($owner: String!, $repo: String!, $pr_number: Int!) {\n    repository(owner: $owner, name: $repo) {\n      pullRequest(number: $pr_number) {id,number}\n    }\n  }",
+      "variables": {
+        "owner": "acceptance",
+        "pr_number": 1,
+        "repo": "pr-ghmxi9caid"
+      }
+    },
+    {
+      "operation": "PullRequestReviewAdd",
+      "sha256": "cfb0b0337989c179",
+      "commands": [
+        "gh pr review"
+      ],
+      "query": "mutation PullRequestReviewAdd($input:AddPullRequestReviewInput!){addPullRequestReview(input:$input){clientMutationId}}",
+      "variables": {
+        "input": {
+          "pullRequestId": "PR_OTphY2NlcHRhbmNlL3ByLWdobXhpOWNhaWQ6MQ",
+          "body": "",
+          "event": "APPROVE"
+        }
+      }
+    },
+    {
+      "operation": "PullRequestByNumber",
+      "sha256": "dde337df3d884262",
+      "commands": [
+        "gh pr merge"
+      ],
+      "query": "query PullRequestByNumber($owner: String!, $repo: String!, $pr_number: Int!) {\n    repository(owner: $owner, name: $repo) {\n      pullRequest(number: $pr_number) {id,number,state,title,commits(last:1){nodes{commit{oid}}},mergeStateStatus,headRefName,baseRefName,headRefOid,isCrossRepository,isInMergeQueue,isMergeQueueEnabled}\n    }\n  }",
+      "variables": {
+        "owner": "acceptance",
+        "pr_number": 1,
+        "repo": "pr-ghmxi9caid"
+      }
+    },
+    {
+      "operation": "PullRequestMerge",
+      "sha256": "db762efc68ec2a31",
+      "commands": [
+        "gh pr merge"
+      ],
+      "query": "mutation PullRequestMerge($input:MergePullRequestInput!){mergePullRequest(input: $input){clientMutationId}}",
+      "variables": {
+        "input": {
+          "pullRequestId": "PR_OTphY2NlcHRhbmNlL3ByLWdobXhpOWNhaWQ6MQ",
+          "mergeMethod": "MERGE"
+        }
+      }
+    },
+    {
+      "operation": "PullRequestAutoMerge",
+      "sha256": "eaa3f1cd194b4a63",
+      "commands": [
+        "gh pr merge"
+      ],
+      "query": "mutation PullRequestAutoMerge($input:EnablePullRequestAutoMergeInput!){enablePullRequestAutoMerge(input: $input){clientMutationId}}",
+      "variables": {
+        "input": {
+          "pullRequestId": "PR_OTphY2NlcHRhbmNlL3ByLWdobXhpOWNhaWQ6Mw",
+          "mergeMethod": "MERGE"
+        }
+      }
     }
   ],
   "rest": [
@@ -129,6 +575,79 @@
       "path": "/repos/acceptance/run-{R}/actions/runs/{n}/rerun",
       "commands": [
         "gh run rerun"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/graphql",
+      "commands": [
+        "gh api",
+        "gh pr checks",
+        "gh pr merge"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/repos/acceptance/repo-{R}/readme",
+      "commands": [
+        "gh repo view"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/repos/rgina-{R}/made-{R}",
+      "commands": [
+        "gh api"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/repos/acceptance/issue-{R}/issues/{n}",
+      "commands": [
+        "gh api"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/repos/acceptance/issue-{R}/issues/{n}/comments",
+      "commands": [
+        "gh api"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/repos/acceptance/pr-{R}/pulls/{n}",
+      "commands": [
+        "gh api",
+        "gh pr diff"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/repos/acceptance/pr-{R}/commits/{sha}/check-runs",
+      "commands": [
+        "gh api"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/repos/acceptance/pr-{R}/pulls/{n}/reviews",
+      "commands": [
+        "gh api"
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/repos/acceptance/pr-{R}/git/refs/heads%2Fsquashme",
+      "commands": [
+        "gh pr merge"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/repos/acceptance/pr-{R}/branches/squashme",
+      "commands": [
+        "gh api"
       ]
     }
   ]
