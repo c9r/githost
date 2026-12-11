@@ -1,4 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
+import { applyAspectMigrations, baseline, type Migration } from "../migrate";
 import type { Env } from "../env";
 import type { NotifySpec, RepoRef } from "./emit";
 
@@ -48,33 +49,44 @@ const COLS = "id, repo, subject, reason, unread, updated_at, last_read_at, actor
 
 const PARTICIPATING = ["author", "comment", "mention", "review_requested", "assign", "state_change", "team_mention", "delegated"];
 
+/**
+ * The inbox schema from before versions began (githost 1e8d7149), frozen: version 1 of
+ * INBOX_MIGRATIONS (src/migrate.ts). A change is a new entry at the end of the list.
+ */
+function inboxBaseline(sql: SqlStorage): void {
+  sql.exec(`
+    CREATE TABLE IF NOT EXISTS threads (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      key TEXT NOT NULL UNIQUE,
+      repo_name TEXT NOT NULL,
+      repo TEXT NOT NULL,
+      subject TEXT NOT NULL,
+      reason TEXT NOT NULL,
+      unread INTEGER NOT NULL DEFAULT 1,
+      done INTEGER NOT NULL DEFAULT 0,
+      updated_at INTEGER NOT NULL,
+      last_read_at INTEGER,
+      last_event TEXT
+    );
+    CREATE INDEX IF NOT EXISTS threads_updated ON threads(done, updated_at);
+    CREATE TABLE IF NOT EXISTS seen (event TEXT PRIMARY KEY, at INTEGER NOT NULL);
+  `);
+  // When anything in the inbox last changed (Last-Modified for the notifications API).
+  sql.exec("CREATE TABLE IF NOT EXISTS changed (k INTEGER PRIMARY KEY CHECK (k = 1), at INTEGER NOT NULL)");
+  // Added after the first inboxes were made: the last event's actor.
+  if (!sql.exec("SELECT 1 FROM pragma_table_info('threads') WHERE name = 'actor'").toArray().length) sql.exec("ALTER TABLE threads ADD COLUMN actor TEXT");
+}
+
+/** This class's schema migrations, in the order they apply. Append only (docs/UPGRADING.md). */
+export const INBOX_MIGRATIONS: readonly Migration[] = [baseline("inbox", (s) => inboxBaseline(s.sql))];
+
 export class Inbox extends DurableObject<Env> {
   private sql: SqlStorage;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     this.sql = ctx.storage.sql;
-    this.sql.exec(`
-      CREATE TABLE IF NOT EXISTS threads (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        key TEXT NOT NULL UNIQUE,
-        repo_name TEXT NOT NULL,
-        repo TEXT NOT NULL,
-        subject TEXT NOT NULL,
-        reason TEXT NOT NULL,
-        unread INTEGER NOT NULL DEFAULT 1,
-        done INTEGER NOT NULL DEFAULT 0,
-        updated_at INTEGER NOT NULL,
-        last_read_at INTEGER,
-        last_event TEXT
-      );
-      CREATE INDEX IF NOT EXISTS threads_updated ON threads(done, updated_at);
-      CREATE TABLE IF NOT EXISTS seen (event TEXT PRIMARY KEY, at INTEGER NOT NULL);
-    `);
-    // When anything in the inbox last changed (Last-Modified for the notifications API).
-    this.sql.exec("CREATE TABLE IF NOT EXISTS changed (k INTEGER PRIMARY KEY CHECK (k = 1), at INTEGER NOT NULL)");
-    // Added after the first inboxes were made: the last event's actor.
-    if (!this.sql.exec("SELECT 1 FROM pragma_table_info('threads') WHERE name = 'actor'").toArray().length) this.sql.exec("ALTER TABLE threads ADD COLUMN actor TEXT");
+    applyAspectMigrations(ctx.storage, INBOX_MIGRATIONS);
   }
 
   /** Upsert the event's thread: unread again, newest reason and title. Idempotent per event. */

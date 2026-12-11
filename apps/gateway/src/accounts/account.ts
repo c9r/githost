@@ -1,4 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
+import { applyAspectMigrations, baseline, type Migration } from "../migrate";
 import type { Role } from "../auth/actions";
 import type { TokenLimits } from "../auth/can";
 import { type Env, registry } from "../env";
@@ -108,6 +109,118 @@ export function tokenLive(t: { revoked_at: number | null; expires_at: number | n
 const TOUCH_MS = 60_000;
 
 /**
+ * The account schema from before versions began (githost 1e8d7149), frozen: version 1 of
+ * ACCOUNT_MIGRATIONS (src/migrate.ts). A change is a new entry at the end of the list.
+ */
+function accountBaseline(sql: SqlStorage): void {
+  // An org's membership and team changes are events (MODEL.md §5), from its own outbox:
+  // repo null, organization {id, login}; the router gives them to the index.
+  ensureEventTables(sql);
+  sql.exec(`
+    CREATE TABLE IF NOT EXISTS account (
+      id INTEGER NOT NULL,
+      login TEXT NOT NULL,
+      type TEXT NOT NULL,
+      name TEXT NOT NULL DEFAULT '',
+      owner TEXT,
+      site_admin INTEGER NOT NULL DEFAULT 0,
+      base_role TEXT,
+      created_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS tokens (
+      id TEXT PRIMARY KEY,
+      kind TEXT NOT NULL,
+      name TEXT NOT NULL DEFAULT '',
+      hash TEXT NOT NULL UNIQUE,
+      full INTEGER NOT NULL,
+      permissions TEXT NOT NULL DEFAULT '{}',
+      repositories TEXT NOT NULL DEFAULT '"all"',
+      refs TEXT,
+      expires_at INTEGER,
+      last_used_at INTEGER,
+      revoked_at INTEGER,
+      created_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS members (
+      login_lc TEXT PRIMARY KEY,
+      login TEXT NOT NULL,
+      role TEXT NOT NULL CHECK (role IN ('member', 'owner'))
+    );
+    CREATE TABLE IF NOT EXISTS teams (
+      slug TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      tid INTEGER
+    );
+    -- Counters (next_team: teams.tid, never reused even after a team is deleted).
+    CREATE TABLE IF NOT EXISTS counters (k TEXT PRIMARY KEY, v INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS team_members (
+      slug TEXT NOT NULL,
+      login_lc TEXT NOT NULL,
+      PRIMARY KEY (slug, login_lc)
+    );
+    CREATE INDEX IF NOT EXISTS team_members_login ON team_members(login_lc);
+    -- A person's or agent's own copy of the orgs it belongs to (GET /user/orgs), written by
+    -- accounts/orgs.ts setMembership after the org's members row.
+    CREATE TABLE IF NOT EXISTS memberships (
+      org_lc TEXT PRIMARY KEY,
+      org TEXT NOT NULL,
+      role TEXT NOT NULL
+    );
+    -- An org's copy of the repositories each team is granted (GET /orgs/:org/teams/:slug/repos),
+    -- written by accounts/grants.ts setTeamGrant before the Repo DO's team_grants row.
+    CREATE TABLE IF NOT EXISTS team_repos (
+      slug TEXT NOT NULL,
+      repo_lc TEXT NOT NULL,
+      repo TEXT NOT NULL,
+      role TEXT NOT NULL,
+      PRIMARY KEY (slug, repo_lc)
+    );
+    CREATE INDEX IF NOT EXISTS team_repos_repo ON team_repos(repo_lc);
+  `);
+  // An owner's agents (accounts/agents.ts): a copy for listing in one call, written by the
+  // owner's routes alongside the agent's own Account DO.
+  sql.exec(`
+    CREATE TABLE IF NOT EXISTS agents (
+      login_lc TEXT PRIMARY KEY,
+      login TEXT NOT NULL,
+      id INTEGER NOT NULL DEFAULT 0,
+      name TEXT NOT NULL DEFAULT '',
+      created_at INTEGER NOT NULL,
+      revoked INTEGER NOT NULL DEFAULT 0
+    );
+  `);
+  ensureRateTables(sql);
+  for (const [col, ddl] of [
+    ["bio", "ALTER TABLE account ADD COLUMN bio TEXT NOT NULL DEFAULT ''"],
+    ["revoked_at", "ALTER TABLE account ADD COLUMN revoked_at INTEGER"],
+    // An owner's caps on this agent's rate limits (JSON Caps), or null: the defaults.
+    ["rate_limit", "ALTER TABLE account ADD COLUMN rate_limit TEXT"],
+    // A Bot's owner's account id (provenance). Set at creation; older Bots get it from alarm().
+    ["owner_id", "ALTER TABLE account ADD COLUMN owner_id INTEGER"],
+  ]) {
+    try {
+      sql.exec(`SELECT ${col} FROM account LIMIT 0`);
+    } catch {
+      sql.exec(ddl);
+    }
+  }
+  // The agents count, kept (addAgent checks it against MAX_AGENTS without counting the list).
+  initAgentsCount(sql);
+  // teams.tid: the team's id, never reused (Repo DOs' team grants and can() match by it).
+  try {
+    sql.exec("SELECT tid FROM teams LIMIT 0");
+  } catch {
+    sql.exec("ALTER TABLE teams ADD COLUMN tid INTEGER");
+    for (const t of sql.exec<{ slug: string }>("SELECT slug FROM teams ORDER BY created_at, slug").toArray())
+      sql.exec("UPDATE teams SET tid = ? WHERE slug = ?", sql.exec<{ v: number }>("INSERT INTO counters (k, v) VALUES ('next_team', 1) ON CONFLICT (k) DO UPDATE SET v = v + 1 RETURNING v").one().v, t.slug);
+  }
+}
+
+/** This class's schema migrations, in the order they apply. Append only (docs/UPGRADING.md). */
+export const ACCOUNT_MIGRATIONS: readonly Migration[] = [baseline("account", (s) => accountBaseline(s.sql))];
+
+/**
  * One per account (idFromName(login lowercased)), SQLite: the profile; for people and agents,
  * their tokens and sessions (hashed); for orgs, members, teams and the base role.
  */
@@ -118,113 +231,12 @@ export class Account extends DurableObject<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     this.sql = ctx.storage.sql;
-    // An org's membership and team changes are events (MODEL.md §5), from its own outbox:
-    // repo null, organization {id, login}; the router gives them to the index.
-    ensureEventTables(this.sql);
+    applyAspectMigrations(ctx.storage, ACCOUNT_MIGRATIONS);
     this.outbox = new Outbox({ sql: this.sql, queue: env.EVENTS, storage: ctx.storage, state: () => null });
-    this.sql.exec(`
-      CREATE TABLE IF NOT EXISTS account (
-        id INTEGER NOT NULL,
-        login TEXT NOT NULL,
-        type TEXT NOT NULL,
-        name TEXT NOT NULL DEFAULT '',
-        owner TEXT,
-        site_admin INTEGER NOT NULL DEFAULT 0,
-        base_role TEXT,
-        created_at INTEGER NOT NULL
-      );
-      CREATE TABLE IF NOT EXISTS tokens (
-        id TEXT PRIMARY KEY,
-        kind TEXT NOT NULL,
-        name TEXT NOT NULL DEFAULT '',
-        hash TEXT NOT NULL UNIQUE,
-        full INTEGER NOT NULL,
-        permissions TEXT NOT NULL DEFAULT '{}',
-        repositories TEXT NOT NULL DEFAULT '"all"',
-        refs TEXT,
-        expires_at INTEGER,
-        last_used_at INTEGER,
-        revoked_at INTEGER,
-        created_at INTEGER NOT NULL
-      );
-      CREATE TABLE IF NOT EXISTS members (
-        login_lc TEXT PRIMARY KEY,
-        login TEXT NOT NULL,
-        role TEXT NOT NULL CHECK (role IN ('member', 'owner'))
-      );
-      CREATE TABLE IF NOT EXISTS teams (
-        slug TEXT PRIMARY KEY,
-        name TEXT NOT NULL,
-        created_at INTEGER NOT NULL,
-        tid INTEGER
-      );
-      -- Counters (next_team: teams.tid, never reused even after a team is deleted).
-      CREATE TABLE IF NOT EXISTS counters (k TEXT PRIMARY KEY, v INTEGER NOT NULL);
-      CREATE TABLE IF NOT EXISTS team_members (
-        slug TEXT NOT NULL,
-        login_lc TEXT NOT NULL,
-        PRIMARY KEY (slug, login_lc)
-      );
-      CREATE INDEX IF NOT EXISTS team_members_login ON team_members(login_lc);
-      -- A person's or agent's own copy of the orgs it belongs to (GET /user/orgs), written by
-      -- accounts/orgs.ts setMembership after the org's members row.
-      CREATE TABLE IF NOT EXISTS memberships (
-        org_lc TEXT PRIMARY KEY,
-        org TEXT NOT NULL,
-        role TEXT NOT NULL
-      );
-      -- An org's copy of the repositories each team is granted (GET /orgs/:org/teams/:slug/repos),
-      -- written by accounts/grants.ts setTeamGrant before the Repo DO's team_grants row.
-      CREATE TABLE IF NOT EXISTS team_repos (
-        slug TEXT NOT NULL,
-        repo_lc TEXT NOT NULL,
-        repo TEXT NOT NULL,
-        role TEXT NOT NULL,
-        PRIMARY KEY (slug, repo_lc)
-      );
-      CREATE INDEX IF NOT EXISTS team_repos_repo ON team_repos(repo_lc);
-    `);
-    // An owner's agents (accounts/agents.ts): a copy for listing in one call, written by the
-    // owner's routes alongside the agent's own Account DO.
-    this.sql.exec(`
-      CREATE TABLE IF NOT EXISTS agents (
-        login_lc TEXT PRIMARY KEY,
-        login TEXT NOT NULL,
-        id INTEGER NOT NULL DEFAULT 0,
-        name TEXT NOT NULL DEFAULT '',
-        created_at INTEGER NOT NULL,
-        revoked INTEGER NOT NULL DEFAULT 0
-      );
-    `);
-    ensureRateTables(this.sql);
-    for (const [col, ddl] of [
-      ["bio", "ALTER TABLE account ADD COLUMN bio TEXT NOT NULL DEFAULT ''"],
-      ["revoked_at", "ALTER TABLE account ADD COLUMN revoked_at INTEGER"],
-      // An owner's caps on this agent's rate limits (JSON Caps), or null: the defaults.
-      ["rate_limit", "ALTER TABLE account ADD COLUMN rate_limit TEXT"],
-      // A Bot's owner's account id (provenance). Set at creation; older Bots get it from alarm().
-      ["owner_id", "ALTER TABLE account ADD COLUMN owner_id INTEGER"],
-    ]) {
-      try {
-        this.sql.exec(`SELECT ${col} FROM account LIMIT 0`);
-      } catch {
-        this.sql.exec(ddl);
-      }
-    }
     // Bots from before owner ids were kept: the alarm fills theirs, off every request path.
     if (this.needsOwnerId()) ctx.blockConcurrencyWhile(async () => {
       if ((await ctx.storage.getAlarm()) === null) await ctx.storage.setAlarm(Date.now() + 1000);
     });
-    // The agents count, kept (addAgent checks it against MAX_AGENTS without counting the list).
-    initAgentsCount(this.sql);
-    // teams.tid: the team's id, never reused (Repo DOs' team grants and can() match by it).
-    try {
-      this.sql.exec("SELECT tid FROM teams LIMIT 0");
-    } catch {
-      this.sql.exec("ALTER TABLE teams ADD COLUMN tid INTEGER");
-      for (const t of this.sql.exec<{ slug: string }>("SELECT slug FROM teams ORDER BY created_at, slug").toArray())
-        this.sql.exec("UPDATE teams SET tid = ? WHERE slug = ?", this.nextTeamId(), t.slug);
-    }
   }
 
   private info(): AccountInfo | null {

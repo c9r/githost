@@ -109,7 +109,8 @@ export function reactionJson(c: C, r: ReactionRow) {
   return { id: r.id, node_id: btoa(`REA_${r.id}`), user: user(c, r.user, r.userKind), content: r.content, created_at: iso(r.at) };
 }
 
-export function issueEventJson(c: C, e: IssueEventRow) {
+/** `live`: this repository's cross-reference sources as they are now (issues/store.ts issueEvents). */
+export function issueEventJson(c: C, e: IssueEventRow, live?: Map<number, IssueData>) {
   const d = JSON.parse(e.data) as Record<string, unknown>;
   return {
     id: e.id,
@@ -127,7 +128,7 @@ export function issueEventJson(c: C, e: IssueEventRow) {
     ...(d.milestone !== undefined ? { milestone: { number: d.milestone } } : {}),
     ...(d.state_reason !== undefined ? { state_reason: d.state_reason } : {}),
     ...(d.pull_request !== undefined ? { pull_request: { number: d.pull_request, url: `${c.apiBase}/pulls/${d.pull_request}` } } : {}),
-    ...(e.event === "cross-referenced" && d.source ? { source: crossSource(c, d.source as CrossSource) } : {}),
+    ...(e.event === "cross-referenced" && d.source ? { source: crossSource(c, d.source as CrossSource, live) } : {}),
     ...(e.event.startsWith("review_thread_") ? { thread_id: d.thread_id, path: d.path } : {}),
     // githost (delegation, repo/decisions.ts): decision_asked, _delegated, _decided, _taken_back, _reopened.
     ...(e.event.startsWith("decision_") ? { decision: decisionEventJson(c, d) } : {}),
@@ -157,10 +158,14 @@ function decisionEventJson(c: C, d: Record<string, unknown>) {
 type CrossSource = { type: string; number: number; title: string; pull: boolean; repo: string };
 
 /** GitHub's `source` of a cross-referenced timeline event: the issue (or pull request) that named this one. */
-function crossSource(c: C, s: CrossSource) {
+function crossSource(c: C, s: CrossSource, live?: Map<number, IssueData>) {
   const enc = s.repo.split("/").map(encodeURIComponent).join("/");
   const api = `${c.origin}/api/v3/repos/${enc}`;
   const [owner, name] = s.repo.split("/");
+  // From this repository: GitHub's whole issue as it is now (state, state_reason, closed_at, and
+  // a pull request's merged_at), so a reader can tell the reference has since merged or closed.
+  const now = live?.get(s.number);
+  if (now) return { type: "issue", issue: { ...issueJson(c, now), repository: { full_name: s.repo, url: api } } };
   return {
     type: "issue",
     issue: {

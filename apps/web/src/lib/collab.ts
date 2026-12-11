@@ -82,7 +82,7 @@ export interface IssueEvent {
   /** closed by a merged pull request ("Fixes #n"): which one. */
   pull_request?: { number: number; url: string };
   /** cross-referenced: the issue or pull request that named this one. */
-  source?: { type: string; issue: { number: number; title: string; html_url: string; repository: { full_name: string }; pull_request?: { url: string } } };
+  source?: { type: string; issue: { number: number; title: string; html_url: string; repository: { full_name: string }; pull_request?: { url: string; merged_at?: string | null }; state?: "open" | "closed"; state_reason?: string | null; closed_at?: string | null } };
 }
 export type WaitingOn = { kind: "author" | "reviewers" | "merger" | "nobody"; logins: string[] } | null;
 export interface Pull {

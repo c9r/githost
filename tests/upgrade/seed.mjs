@@ -1,0 +1,236 @@
+// The upgrade test's seed (tests/upgrade/run.mjs): write a little of everything githost stores into a
+// fresh host, through the API and git only, using endpoints that exist at the pinned old commit
+// (1e8d7149). Returns a JSON-serializable manifest of what it made, for snapshot.mjs.
+//
+//   seed({ base, admin, work }) → manifest
+//     base:  "http://127.0.0.1:PORT"; admin: the ACCEPTANCE_TOKEN; work: a scratch dir for clones.
+//
+// CLI (debugging): node tests/upgrade/seed.mjs <base> <admin> <work>  → the manifest on stdout.
+//
+// Deterministic where it can be: fixed names, fixed commit/tag dates and authors (so the pushed
+// shas repeat run to run). Server-made things (squash commit, ids, times) are whatever the host gives.
+// Node built-ins plus the git CLI.
+import { execFileSync } from "node:child_process";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+export const WORKFLOW = "name: CI\non: workflow_dispatch\njobs:\n  hello:\n    runs-on: ubuntu-latest\n    steps:\n      - name: Say ok\n        run: echo ok\n";
+const CI_WAIT_MS = 90_000;
+
+export async function seed({ base, admin, work, log = (s) => process.stderr.write(`[seed] ${s}\n`) }) {
+  const t0 = Date.now();
+  rmSync(work, { recursive: true, force: true });
+  mkdirSync(work, { recursive: true });
+
+  async function call(method, path, body, token = admin, headers = {}) {
+    const r = await fetch(base + path, {
+      method,
+      headers: { authorization: `Bearer ${token}`, ...(body !== undefined && !(body instanceof Buffer) ? { "content-type": "application/json" } : {}), ...headers },
+      body: body === undefined ? undefined : body instanceof Buffer ? body : JSON.stringify(body),
+    });
+    const t = await r.text();
+    let json = null;
+    try { json = t ? JSON.parse(t) : null; } catch { json = t; }
+    return { status: r.status, json };
+  }
+  async function api(method, path, body, token = admin, headers) {
+    const r = await call(method, path, body, token, headers);
+    if (r.status >= 300) throw new Error(`seed: ${method} ${path} -> ${r.status} ${JSON.stringify(r.json)}`);
+    return r.json;
+  }
+
+  const env = { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", HOME: work };
+  const git = (cwd, args, extra = {}) => execFileSync("git", args, { cwd, env: { ...env, ...extra }, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  const remote = (path, who) => base.replace("://", `://${encodeURIComponent(who.name)}:${encodeURIComponent(who.token)}@`) + `/${path}.git`;
+  let tick = 0;
+  /** Commit `files` as `who`, at a fixed date that advances by a minute per commit. */
+  function commit(dir, who, msg, files) {
+    for (const [p, c] of Object.entries(files)) { mkdirSync(join(dir, p, ".."), { recursive: true }); writeFileSync(join(dir, p), c); }
+    git(dir, ["add", "-A"]);
+    const date = new Date(Date.UTC(2026, 0, 1, 12, tick++)).toISOString();
+    const id = { GIT_AUTHOR_NAME: who.name, GIT_AUTHOR_EMAIL: `${who.name}@githost`, GIT_COMMITTER_NAME: who.name, GIT_COMMITTER_EMAIL: `${who.name}@githost`, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date };
+    git(dir, ["commit", "-qm", msg], id);
+    return git(dir, ["rev-parse", "HEAD"]);
+  }
+  const lines = (n, tag = "") => Array.from({ length: n }, (_, i) => `line ${i + 1}${tag}`).join("\n") + "\n";
+
+  const m = { base, principals: {}, org: null, repos: {}, notes: [] };
+
+  // ---- Principals ----
+  const human = async (name, isAdmin) => ({ name, token: (await api("POST", "/api/principals", { name, kind: "human", admin: isAdmin })).token, kind: "human", admin: isAdmin });
+  const ada = await human("ada", true); // a human administrator
+  const hal = await human("hal", false); // a plain human
+  const accAgent = async (name) => ({ name, token: (await api("POST", "/acceptance/agents", { name })).token, kind: "agent" });
+  const botA = await accAgent("bot-a"); // an agent of the built-in acceptance org
+  const botB = { name: "bot-b", token: (await api("POST", "/api/principals", { name: "bot-b", kind: "agent", owner: "hal" })).token, kind: "agent", owner: "hal" };
+  const rot = await accAgent("rot");
+  const rotOld = rot.token;
+  rot.token = (await api("POST", "/api/principals/rot/token")).token; // rotated: the old token must stay refused
+  rot.oldToken = rotOld;
+  const gone = await accAgent("gone");
+  await api("DELETE", "/api/principals/gone/token"); // revoked
+  gone.revoked = true;
+  Object.assign(m.principals, { ada, hal, "bot-a": botA, "bot-b": botB, rot, gone });
+
+  // A fine-grained token for bot-b, minted by its owner. Read-only on everything, never expiring: the
+  // snapshot uses it for git (ls-remote, clone) and reads, which proves stored tokens still work.
+  const fg = await api("POST", "/api/v3/users/bot-b/tokens", { name: "upgrade-seed", permissions: { contents: "read", metadata: "read", issues: "read", pull_requests: "read", checks: "read", actions: "read" }, repositories: "all", expires_at: null }, hal.token);
+  botB.fineGrained = { id: fg.id, token: fg.token, name: fg.name };
+
+  // ---- An organization with a team ----
+  await api("POST", "/api/orgs", { login: "uporg" }, hal.token); // hal becomes its owner
+  await api("PUT", "/api/orgs/uporg/members/bot-b", { role: "member" }, hal.token);
+  await api("PUT", "/api/orgs/uporg/members/ada", { role: "member" }, hal.token);
+  await api("POST", "/api/orgs/uporg/teams", { name: "core" }, hal.token);
+  await api("PUT", "/api/orgs/uporg/teams/core/members/bot-b", {}, hal.token);
+  await api("PUT", "/api/orgs/uporg/teams/core/members/ada", {}, hal.token);
+  m.org = { login: "uporg", owners: ["hal"], members: ["ada", "bot-b"], teams: { core: ["ada", "bot-b"] } };
+
+  // ---- Repositories ----
+  await api("POST", "/acceptance/repos", { name: "upa", writers: ["bot-a", "bot-b"], readers: ["hal", "rot"] });
+  await api("POST", "/api/repos", { name: "svc", owner: "uporg" }, hal.token);
+  await api("PUT", `/api/repos/${encodeURIComponent("uporg/svc")}/teams/core`, { role: "write" }, hal.token);
+  const upa = { name: "upa", full: "acceptance/upa", api: "upa", v3: "/api/v3/repos/acceptance/upa", git: "upa" };
+  const svc = { name: "uporg/svc", full: "uporg/svc", api: encodeURIComponent("uporg/svc"), v3: "/api/v3/repos/uporg/svc", git: "uporg/svc" };
+  m.repos.upa = upa;
+  m.repos.svc = svc;
+
+  // ---- Git: upa, as bot-a and bot-b ----
+  const A = join(work, "upa");
+  git(work, ["init", "-q", "-b", "main", A]);
+  const c1 = commit(A, botA, "Start upa", { "README.md": "# upa\n\nSeeded by the upgrade test.\n", ".github/workflows/ci.yml": WORKFLOW, "src/app.txt": lines(12) });
+  const c2 = commit(A, botA, "Add notes", { "docs/notes.md": "Notes.\n" });
+  const c3 = commit(A, botA, "Tune line 5", { "src/app.txt": lines(12).replace("line 5\n", "line 5 tuned\n") });
+  git(A, ["push", "-q", remote(upa.git, botA), "main"]);
+  git(A, ["tag", "v0.1", c1]); // lightweight
+  git(A, ["tag", "-a", "v0.2", "-m", "Release 0.2", c3], { GIT_COMMITTER_NAME: "bot-a", GIT_COMMITTER_EMAIL: "bot-a@githost", GIT_COMMITTER_DATE: "2026-01-01T13:00:00Z" });
+  git(A, ["push", "-q", remote(upa.git, botA), "v0.1", "v0.2"]);
+  git(A, ["checkout", "-q", "-b", "feature"]);
+  const c4 = commit(A, botA, "Feature: extend app", { "src/app.txt": lines(12).replace("line 5\n", "line 5 tuned\n").replace("line 9\n", "line 9 feature\n"), "src/feature.txt": "feature\n" });
+  git(A, ["push", "-q", remote(upa.git, botA), "feature"]);
+  git(A, ["checkout", "-q", "-b", "wip", "main"]);
+  const c5 = commit(A, botB, "WIP: rework notes", { "docs/notes.md": "Notes, reworked.\n" });
+  git(A, ["push", "-q", remote(upa.git, botB), "wip"]);
+  upa.commits = { c1, c2, c3, c4, c5 };
+  upa.branches = ["main", "feature", "wip"];
+  upa.tags = { lightweight: "v0.1", annotated: "v0.2" };
+  upa.ciSha = c3;
+
+  // ---- Git: uporg/svc, as hal (owner of the org) ----
+  const S = join(work, "svc");
+  git(work, ["init", "-q", "-b", "main", S]);
+  const s1 = commit(S, hal, "Start svc", { "README.md": "# svc\n" });
+  const s2 = commit(S, hal, "Add config", { "config.toml": "port = 8080\n" });
+  git(S, ["push", "-q", remote(svc.git, hal), "main"]);
+  git(S, ["checkout", "-q", "-b", "dev"]);
+  const s3 = commit(S, hal, "Dev tweak", { "config.toml": "port = 8081\n" });
+  git(S, ["push", "-q", remote(svc.git, hal), "dev"]);
+  svc.commits = { s1, s2, s3 };
+  svc.branches = ["main", "dev"];
+  log(`principals, org, repos, git: ${Date.now() - t0} ms`);
+
+  // ---- CI: a real workflow run, dispatched now so it runs while the rest is seeded ----
+  let dispatched = false;
+  {
+    const r = await call("POST", `${upa.v3}/actions/workflows/ci.yml/dispatches`, { ref: "main" }, ada.token);
+    dispatched = r.status === 204;
+    if (!dispatched) m.notes.push(`workflow dispatch refused: ${r.status} ${JSON.stringify(r.json)}`);
+  }
+
+  // ---- Issues: labels, a milestone, assignees, comments, reactions, one closed ----
+  const R = `/api/repos/${upa.api}`;
+  for (const [name, color, description] of [["bug", "d73a4a", "Something isn't working"], ["docs", "0075ca", null]])
+    await api("POST", `${R}/labels`, { name, color, ...(description ? { description } : {}) }, ada.token);
+  const ms = await api("POST", `${R}/milestones`, { title: "v1", description: "The first one.", due_on: "2027-01-01T00:00:00Z" }, ada.token);
+  const i1 = await api("POST", `${R}/issues`, { title: "App crashes on line 5", body: "Seen twice. cc @bot-a" }, hal.token);
+  await api("PATCH", `${R}/issues/${i1.number}`, { labels: ["bug"], assignees: ["bot-a"], milestone: ms.number }, ada.token);
+  const ic1 = await api("POST", `${R}/issues/${i1.number}/comments`, { body: "Reproduced; looking." }, botA.token);
+  const ic2 = await api("POST", `${R}/issues/${i1.number}/comments`, { body: "Thanks!" }, hal.token);
+  await api("POST", `${R}/issues/${i1.number}/reactions`, { content: "+1" }, botB.token);
+  await api("POST", `${R}/issues/comments/${ic1.id}/reactions`, { content: "rocket" }, hal.token);
+  const i2 = await api("POST", `${R}/issues`, { title: "Document the notes", body: "" }, botB.token);
+  await api("PATCH", `${R}/issues/${i2.number}`, { labels: ["docs"] }, ada.token);
+  const i3 = await api("POST", `${R}/issues`, { title: "Support emoji", body: "Not now." }, hal.token);
+  await api("PATCH", `${R}/issues/${i3.number}`, { state: "closed", state_reason: "not_planned" }, ada.token);
+  m.issues = { upa: { crash: i1.number, docs: i2.number, closed: i3.number } };
+  m.issueComments = { upa: { [i1.number]: [ic1.id, ic2.id] } };
+  m.milestones = { upa: [ms.number] };
+  m.labels = { upa: ["bug", "docs"] };
+  // svc gets one issue too, so a second repository's collab state is covered.
+  const si = await api("POST", `/api/repos/${svc.api}/issues`, { title: "Pick a port", body: "8080 or 8081?" }, hal.token);
+  await api("POST", `/api/repos/${svc.api}/issues/${si.number}/comments`, { body: "8081." }, botB.token);
+  m.issues.svc = { port: si.number };
+
+  // ---- Pull requests ----
+  const pr1 = await api("POST", `${R}/pulls`, { title: "Extend the app", head: "feature", base: "main", body: `Fixes #${i1.number}.` }, botA.token);
+  const pr2 = await api("POST", `${R}/pulls`, { title: "Rework notes", head: "wip", base: "main", body: "Work in progress." }, botB.token);
+  await api("POST", `${R}/pulls/${pr2.number}/requested_reviewers`, { reviewers: ["bot-a"] }, ada.token);
+  // Branch protection on main: one approval; set after the pushes to main.
+  await api("PUT", `${upa.v3}/branches/main/protection`, { required_pull_request_reviews: { required_approving_review_count: 1, dismiss_stale_reviews: true }, required_status_checks: null, enforce_admins: false, restrictions: null }, ada.token);
+  const rv1 = await api("POST", `${R}/pulls/${pr1.number}/reviews`, { event: "APPROVE", body: "Looks right.", comments: [{ path: "src/app.txt", line: 9, body: "Is this the right line?" }] }, ada.token);
+  const root = (await api("GET", `${R}/pulls/${pr1.number}/comments`, undefined, ada.token)).find((c) => c.pull_request_review_id === rv1.id);
+  const reply = await api("POST", `${R}/pulls/${pr1.number}/comments/${root.id}/replies`, { body: "Yes, line 9." }, botA.token);
+  const merged = await api("PUT", `${R}/pulls/${pr1.number}/merge`, { merge_method: "squash" }, ada.token);
+  const rv2 = await api("POST", `${R}/pulls/${pr2.number}/reviews`, { event: "REQUEST_CHANGES", body: "Please keep the first sentence." }, ada.token);
+  m.pulls = { upa: { merged: pr1.number, open: pr2.number } };
+  m.reviews = { upa: { approve: rv1.id, changes: rv2.id } };
+  m.reviewComments = { upa: [root.id, reply.id] };
+  upa.mergeSha = merged.sha;
+  m.protection = { upa: ["main"] };
+  // The fixing issue closes on merge, by collab's queue (about a second): wait so the snapshot is stable.
+  for (const t = Date.now(); Date.now() - t < 15_000; await new Promise((r) => setTimeout(r, 200)))
+    if ((await api("GET", `${R}/issues/${i1.number}`, undefined, ada.token)).state === "closed") break;
+
+  // ---- Releases: one published with an asset, one draft ----
+  const rel = await api("POST", `${upa.v3}/releases`, { tag_name: "v0.2", name: "Upa 0.2", body: "First release.\n\n- tuned line 5\n" }, botA.token);
+  const assetBytes = Buffer.from("upa 0.2 release notes\n".repeat(20));
+  const asset = await api("POST", `${upa.v3}/releases/${rel.id}/assets?name=notes.txt`, assetBytes, botA.token, { "content-type": "text/plain" });
+  const draft = await api("POST", `${upa.v3}/releases`, { tag_name: "v0.3", name: "Upa 0.3", body: "Draft.", draft: true }, botA.token);
+  m.releases = { upa: { published: rel.id, draft: draft.id, asset: asset.id, assetName: "notes.txt" } };
+
+  // ---- CI: statuses and an agent's check run with annotations on main's pre-merge tip ----
+  const st1 = await api("POST", `${upa.v3}/statuses/${c3}`, { state: "success", context: "lint", description: "Lint passed", target_url: "https://ci.example/upa/lint/1" }, botA.token);
+  const st2 = await api("POST", `${upa.v3}/statuses/${c3}`, { state: "pending", context: "deploy", description: "Deploying" }, botA.token);
+  const cr = await api("POST", `${upa.v3}/check-runs`, {
+    name: "audit", head_sha: c3, status: "completed", conclusion: "neutral", external_id: "audit-1", details_url: "https://ci.example/upa/audit/1",
+    output: { title: "1 warning", summary: "One warning in src/app.txt", text: "Details.", annotations: [{ path: "src/app.txt", start_line: 5, end_line: 5, annotation_level: "warning", title: "tuned", message: "Line 5 was tuned by hand." }] },
+  }, botA.token);
+  m.ci = { upa: { sha: c3, statuses: [st1.id, st2.id], checkRuns: [cr.id], workflowRuns: [] } };
+
+  // ---- A webhook to a dead local URL (deliveries fail quietly and retry; only its config is snapshot) ----
+  const hook = await call("POST", `${upa.v3}/hooks`, { name: "web", events: ["push", "issues"], active: true, config: { url: "http://127.0.0.1:9/upgrade-hook", content_type: "json", secret: "upgrade-secret" } }, ada.token);
+  if (hook.status === 201) m.hooks = { upa: [hook.json.id] };
+  else m.notes.push(`webhook not created: ${hook.status} ${JSON.stringify(hook.json)}`);
+  log(`issues, pulls, releases, checks, hook: ${Date.now() - t0} ms`);
+
+  // ---- Wait (bounded) for the real workflow run ----
+  if (dispatched) {
+    const tw = Date.now();
+    let run = null;
+    for (; Date.now() - tw < CI_WAIT_MS; await new Promise((r) => setTimeout(r, 1000))) {
+      const runs = (await api("GET", `${upa.v3}/actions/runs`, undefined, ada.token)).workflow_runs;
+      run = runs.find((x) => x.event === "workflow_dispatch") ?? null;
+      if (run?.status === "completed") break;
+    }
+    if (run?.status === "completed") {
+      m.ci.upa.workflowRuns.push(run.id);
+      m.ci.upa.runSha = run.head_sha;
+      if (run.conclusion !== "success") m.notes.push(`workflow run ${run.id} concluded ${run.conclusion}`);
+      log(`workflow run ${run.id} ${run.conclusion} after ${Date.now() - tw} ms`);
+    } else {
+      // Recorded anyway if it exists, so the snapshot still covers whatever state it reached... but a
+      // run still moving would make two snapshots differ: leave it out and say so.
+      m.notes.push(`workflow run not completed within ${CI_WAIT_MS / 1000} s (last: ${run ? `${run.id} ${run.status}` : "none"}); check runs and statuses only`);
+      log(m.notes.at(-1));
+    }
+  }
+  m.seedMs = Date.now() - t0;
+  return m;
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) {
+  const [base, admin, work] = process.argv.slice(2);
+  if (!base || !admin || !work) { console.error("usage: node tests/upgrade/seed.mjs <base> <admin token> <work dir>"); process.exit(2); }
+  const m = await seed({ base, admin, work });
+  process.stdout.write(JSON.stringify(m, null, 2) + "\n");
+}

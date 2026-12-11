@@ -1,0 +1,316 @@
+// The upgrade test's reader (tests/upgrade/run.mjs): read back everything seed.mjs made, as a plain
+// object, so two serves of the same state (old code, new code) can be compared.
+//
+//   snapshot({ base, admin, manifest, work }) → object
+//   compare(before, after) → [difference] (human-readable strings; [] when nothing seeded was lost)
+//
+// CLI (debugging):
+//   node tests/upgrade/snapshot.mjs <base> <admin> <manifest.json> <work>   → the snapshot on stdout
+//   node tests/upgrade/snapshot.mjs --compare <before.json> <after.json>    → differences, exit 1 if any
+//
+// What differs legitimately between two serves is normalized here: the origin inside URLs is
+// replaced with <BASE> (and host:port with <HOST>), arrays of objects are sorted (and compared) by
+// identity (id, number, name, …), and the few volatile fields are listed in RULES below.
+// Node built-ins plus the git CLI.
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { mkdirSync, readFileSync, rmSync } from "node:fs";
+import { join } from "node:path";
+
+const sha256 = (buf) => createHash("sha256").update(buf).digest("hex");
+
+export async function snapshot({ base, admin, manifest: m, work }) {
+  const P = m.principals;
+  async function get(path, token = admin, { raw = false, accept } = {}) {
+    const r = await fetch(path.startsWith("http") ? path : base + path, { headers: { authorization: `Bearer ${token}`, ...(accept ? { accept } : {}) } });
+    if (raw) {
+      const b = Buffer.from(await r.arrayBuffer());
+      return { status: r.status, sha256: r.status === 200 ? sha256(b) : null, bytes: b.length };
+    }
+    const t = await r.text();
+    let json = null;
+    try { json = t ? JSON.parse(t) : null; } catch { json = t; }
+    return { status: r.status, json };
+  }
+  /** The body of a GET that must succeed (else the status, recorded so a compare shows it). */
+  async function body(path, token) {
+    const r = await get(path, token);
+    return r.status === 200 ? r.json : { __status: r.status, __body: r.json };
+  }
+  const status = async (path, token) => (await get(path, token)).status;
+
+  const s = { principals: {}, refused: {}, tokens: {}, org: {}, repos: {} };
+
+  // ---- Principals: each token-bearing one, as itself; and as everyone sees it ----
+  for (const [name, p] of Object.entries(P)) {
+    const e = (s.principals[name] = {});
+    if (!p.revoked) e.user = await body("/api/v3/user", p.token);
+    e.me = p.revoked ? undefined : await body("/api/me", p.token);
+    e.public = await body(`/api/v3/users/${name}`);
+    if (p.fineGrained) e.fineGrainedUser = await body("/api/v3/user", p.fineGrained.token);
+  }
+  const agents = await body("/api/agents?limit=500");
+  s.agents = Array.isArray(agents) ? agents.filter((a) => a.name in P) : agents;
+  // Refusals: the revoked principal's token, and the rotated one's old token (401 both, and stays so).
+  s.refused.revoked = await status("/api/v3/user", P.gone.token);
+  s.refused.rotatedOld = await status("/api/v3/user", P.rot.oldToken);
+  s.refused.revokedGit = gitStatus(base, "upa", { name: "gone", token: P.gone.token }, work);
+  // Tokens: bot-b's, listed by its owner.
+  s.tokens["bot-b"] = await body("/api/v3/users/bot-b/tokens", P.hal.token);
+  s.tokens.hal = await body("/api/v3/user/tokens", P.hal.token);
+
+  // ---- The organization ----
+  if (m.org) {
+    const o = m.org.login, hal = P.hal.token;
+    s.org = {
+      api: await body(`/api/orgs/${o}`, hal),
+      members: await body(`/api/orgs/${o}/members?limit=500`, hal),
+      teams: await body(`/api/orgs/${o}/teams`, hal),
+      v3: await body(`/api/v3/orgs/${o}`, hal),
+      v3members: await body(`/api/v3/orgs/${o}/members?per_page=100`, hal),
+      v3teams: await body(`/api/v3/orgs/${o}/teams`, hal),
+      teamMembers: {},
+      teamRepos: {},
+      memberOrgs: {},
+    };
+    for (const t of Object.keys(m.org.teams)) {
+      s.org.teamMembers[t] = await body(`/api/orgs/${o}/teams/${t}/members`, hal);
+      s.org.teamRepos[t] = await body(`/api/orgs/${o}/teams/${t}/repos`, hal);
+    }
+    for (const who of m.org.members) s.org.memberOrgs[who] = await body("/api/me/orgs", P[who].token);
+  }
+
+  // ---- Repositories ----
+  const reader = { name: "bot-b", token: P["bot-b"].fineGrained.token }; // git and reads with a stored fine-grained token
+  for (const [key, repo] of Object.entries(m.repos)) {
+    const R = `/api/repos/${repo.api}`, V = repo.v3;
+    const r = (s.repos[key] = {});
+    r.git = gitState(base, repo.git, reader, join(work, `snap-${key}`));
+    if (repo.full.startsWith("acceptance/")) r.acceptanceLog = await body(`/acceptance/repos/${repo.name}/log`);
+    r.log = await body(`${R}/log?limit=200`);
+    r.repo = await body(R);
+    r.v3 = await body(V);
+    r.v3AsReader = await body(V, reader.token);
+    r.refs = await body(`${R}/refs`);
+    r.commits = await body(`${R}/commits?ref=main&limit=100`);
+    r.branches = await body(`${R}/branches?per_page=100`);
+    r.collaborators = await body(`${V}/collaborators?per_page=100`);
+    if (!repo.full.startsWith("acceptance/")) r.teams = await body(`${V}/teams`); // acceptance repositories have no teams (404)
+    r.tags = await body(`${V}/tags?per_page=100`);
+    r.tagRefs = await body(`${V}/git/refs/tags`);
+    r.tagObjects = {};
+    if (Array.isArray(r.tagRefs)) for (const t of r.tagRefs) if (t.object?.type === "tag") r.tagObjects[t.ref] = await body(`${V}/git/tags/${t.object.sha}`);
+    r.protection = {};
+    for (const b of m.protection?.[key] ?? []) {
+      r.protection[b] = await body(`${V}/branches/${b}/protection`);
+      r.protection[`${b} rules`] = await body(`${V}/rules/branches/${b}`);
+    }
+    // Collab: labels, milestones, issues (pulls included), comments, reactions, timelines.
+    r.labels = await body(`${R}/labels?per_page=100`);
+    r.milestones = await body(`${R}/milestones?state=all&per_page=100`);
+    r.issues = await body(`${R}/issues?state=all&per_page=100`);
+    r.issue = {};
+    for (const i of Array.isArray(r.issues) ? r.issues : []) {
+      const x = (r.issue[i.number] = {});
+      x.one = await body(`${R}/issues/${i.number}`);
+      x.comments = await body(`${R}/issues/${i.number}/comments?per_page=100`);
+      x.reactions = await body(`${R}/issues/${i.number}/reactions?per_page=100`);
+      x.events = await body(`${R}/issues/${i.number}/events?per_page=100`);
+      x.commentReactions = {};
+      for (const c of Array.isArray(x.comments) ? x.comments : []) x.commentReactions[c.id] = await body(`${R}/issues/comments/${c.id}/reactions`);
+    }
+    // A pull's mergeability and size are computed when it is read alone and stored; lists show what was
+    // last computed. So read each pull first, then the list, which then shows stored values on any serve.
+    const pulls = await body(`${R}/pulls?state=all&per_page=100`);
+    r.pull = {};
+    for (const p of Array.isArray(pulls) ? pulls : []) {
+      const x = (r.pull[p.number] = {});
+      x.one = await body(`${R}/pulls/${p.number}`);
+      x.reviews = await body(`${R}/pulls/${p.number}/reviews?per_page=100`);
+      x.comments = await body(`${R}/pulls/${p.number}/comments?per_page=100`);
+      x.threads = await body(`${R}/pulls/${p.number}/threads?per_page=100`);
+      x.requestedReviewers = await body(`${R}/pulls/${p.number}/requested_reviewers`);
+      x.merged = await status(`${R}/pulls/${p.number}/merge`); // 204 merged, 404 not
+      x.commits = await body(`${R}/pulls/${p.number}/commits?per_page=100`);
+      x.files = await body(`${R}/pulls/${p.number}/files?per_page=100`);
+      x.reviewComments = {};
+      for (const rv of Array.isArray(x.reviews) ? x.reviews : []) x.reviewComments[rv.id] = await body(`${R}/pulls/${p.number}/reviews/${rv.id}/comments`);
+    }
+    r.pulls = await body(`${R}/pulls?state=all&per_page=100`);
+    // Releases and their assets' bytes (the published asset through its download URL).
+    r.releases = await body(`${V}/releases?per_page=100`);
+    r.release = {};
+    for (const rel of Array.isArray(r.releases) ? r.releases : []) {
+      const x = (r.release[rel.id] = { one: await body(`${V}/releases/${rel.id}`), assets: await body(`${V}/releases/${rel.id}/assets`), bytes: {} });
+      for (const a of Array.isArray(x.assets) ? x.assets : []) x.bytes[a.name] = await get(a.browser_download_url, admin, { raw: true });
+    }
+    // CI on the seeded sha(s): check runs (and annotations), statuses, suites, workflow runs, jobs, logs.
+    const ci = m.ci?.[key];
+    if (ci) {
+      r.ci = {};
+      for (const sha of new Set([ci.sha, ci.runSha].filter(Boolean))) {
+        const c = (r.ci[sha] = {});
+        c.checkRuns = await body(`${V}/commits/${sha}/check-runs?filter=all&per_page=100`);
+        c.statuses = await body(`${V}/commits/${sha}/statuses?per_page=100`);
+        c.status = await body(`${V}/commits/${sha}/status`);
+        c.suites = await body(`${V}/commits/${sha}/check-suites`);
+        c.annotations = {};
+        for (const cr of c.checkRuns?.check_runs ?? []) c.annotations[cr.id] = await body(`${V}/check-runs/${cr.id}/annotations`);
+        c.runs = await body(`${V}/actions/runs?head_sha=${sha}&per_page=100`);
+      }
+      r.ci.run = {};
+      for (const id of ci.workflowRuns ?? []) {
+        const x = (r.ci.run[id] = { one: await body(`${V}/actions/runs/${id}`), jobs: await body(`${V}/actions/runs/${id}/jobs?filter=all`), logs: {} });
+        for (const j of x.jobs?.jobs ?? []) x.logs[j.id] = await get(`${V}/actions/jobs/${j.id}/logs`, admin, { raw: true });
+      }
+      r.ci.workflows = await body(`${V}/actions/workflows`);
+    }
+    if (m.hooks?.[key]) {
+      r.hooks = await body(`${V}/hooks`);
+      r.hook = {};
+      for (const id of m.hooks[key]) r.hook[id] = { one: await body(`${V}/hooks/${id}`), config: await body(`${V}/hooks/${id}/config`) };
+    }
+  }
+  return canonical(normalize(s, base));
+}
+
+/** `git ls-remote`, a fresh mirror clone's refs, and `git fsck`, with `who`'s token over HTTP Basic. */
+function gitState(base, path, who, dir) {
+  rmSync(dir, { recursive: true, force: true });
+  mkdirSync(dir, { recursive: true });
+  const url = base.replace("://", `://${encodeURIComponent(who.name)}:${encodeURIComponent(who.token)}@`) + `/${path}.git`;
+  const env = { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", HOME: dir };
+  const git = (args, cwd = dir) => execFileSync("git", args, { cwd, env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  const out = {};
+  try {
+    out.lsRemote = Object.fromEntries(git(["ls-remote", url]).split("\n").filter(Boolean).map((l) => l.split("\t").reverse()));
+  } catch (e) {
+    out.lsRemote = { __error: String(e.stderr || e.message).trim().split("\n")[0] };
+  }
+  const M = join(dir, "mirror.git");
+  try {
+    git(["clone", "-q", "--mirror", url, M]);
+    out.refs = Object.fromEntries(git(["for-each-ref", "--format=%(refname) %(objectname) %(*objectname)"], M).split("\n").filter(Boolean).map((l) => { const [ref, oid, peeled] = l.split(" "); return [ref, peeled ? { oid, peeled } : oid]; }));
+    out.revParse = Object.fromEntries(Object.keys(out.refs).map((ref) => [ref, git(["rev-parse", `${ref}^{commit}`], M)]));
+    try {
+      git(["fsck", "--strict", "--no-dangling"], M);
+      out.fsck = "ok";
+    } catch (e) {
+      out.fsck = String(e.stdout || "") + String(e.stderr || e.message);
+    }
+    out.objects = Number(git(["rev-list", "--all", "--objects"], M).split("\n").filter(Boolean).length);
+  } catch (e) {
+    out.clone = { __error: String(e.stderr || e.message).trim().split("\n")[0] };
+  }
+  rmSync(dir, { recursive: true, force: true });
+  return out;
+}
+
+/** git's answer to `who` (exit status and first line), for a principal whose token must be refused. */
+function gitStatus(base, path, who, work) {
+  const url = base.replace("://", `://${encodeURIComponent(who.name)}:${encodeURIComponent(who.token)}@`) + `/${path}.git`;
+  try {
+    execFileSync("git", ["ls-remote", url], { cwd: work, env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" }, stdio: ["ignore", "pipe", "pipe"] });
+    return "accepted";
+  } catch (e) {
+    const m = /returned error: (\d+)|(Authentication failed)/.exec(String(e.stderr));
+    return m ? `refused ${m[1] ?? "auth"}` : "refused";
+  }
+}
+
+/** Replace this serve's origin (and host:port) in every string, so two serves on different ports compare. */
+function normalize(obj, base) {
+  const u = new URL(base);
+  const esc = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const reBase = new RegExp(esc(base.replace(/\/$/, "")), "g"), reHost = new RegExp(esc(u.host), "g");
+  return JSON.parse(JSON.stringify(obj), (_, v) => (typeof v === "string" ? v.replace(reBase, "<BASE>").replace(reHost, "<HOST>") : v));
+}
+
+// Identity keys for arrays of objects, in order of preference: an array whose elements all carry one
+// is sorted by it here and matched by it in compare().
+const ID_KEYS = ["id", "number", "ref", "name", "login", "slug", "tag_name", "context", "path", "seq", "oid", "sha"];
+// unique within the array, so it is an identity, not a grouping (a ref log's `ref` repeats).
+const idKey = (arr) =>
+  arr.length && arr.every((x) => x && typeof x === "object" && !Array.isArray(x))
+    ? ID_KEYS.find((k) => arr.every((x) => x[k] !== undefined && x[k] !== null && typeof x[k] !== "object") && new Set(arr.map((x) => String(x[k]))).size === arr.length)
+    : undefined;
+const cmp = (a, b) => (typeof a === "number" && typeof b === "number" ? a - b : String(a) < String(b) ? -1 : String(a) > String(b) ? 1 : 0);
+function canonical(v) {
+  if (Array.isArray(v)) {
+    const a = v.map(canonical), k = idKey(a);
+    return k ? a.sort((x, y) => cmp(x[k], y[k])) : a;
+  }
+  if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).filter(([, x]) => x !== undefined).map(([k, x]) => [k, canonical(x)]));
+  return v;
+}
+
+// The volatile fields: what legitimately differs between two reads of the same stored state. Each is
+// matched against the difference's path (`repos.upa.pull.4.one.mergeable_state`); keep this minimal,
+// every entry is something an upgrade could lose without the test noticing.
+//   ignore: not compared;  gte: `after` may be greater (ISO times and counters only grow).
+export const RULES = [
+  // The snapshot itself downloads each asset once, which counts.
+  { re: /\.download_count$/, kind: "gte", why: "the previous snapshot's own download counts" },
+  // The snapshot authenticates with the stored tokens, which stamps them.
+  { re: /^tokens\..*\.last_used_at$/, kind: "gte", why: "the previous snapshot's own use of the token" },
+  // A webhook to a dead URL keeps retrying on its schedule (1 min, 5 min, …): its last answer moves.
+  { re: /^repos\.[^.]+\.(hooks\.[^.]+|hook\.[^.]+\.one)\.last_response\./, kind: "ignore", why: "dead-URL delivery retries move it" },
+];
+
+/** Every leaf of `before` must be in `after` with the same value (after may add keys and elements). */
+export function compare(before, after, rules = RULES) {
+  const out = [];
+  const rule = (path) => rules.find((r) => r.re.test(path));
+  const show = (v) => { const t = JSON.stringify(v); return t === undefined ? "undefined" : t.length > 120 ? t.slice(0, 117) + "..." : t; };
+  function walk(a, b, path) {
+    const r = rule(path);
+    if (r?.kind === "ignore") return;
+    if (Array.isArray(a)) {
+      if (!Array.isArray(b)) return out.push(`${path}: was an array of ${a.length}, now ${show(b)}`);
+      const k = idKey(a);
+      if (k && (b.length === 0 || idKey(b) === k)) {
+        const byId = new Map(b.map((x) => [String(x[k]), x]));
+        for (const x of a) {
+          const y = byId.get(String(x[k]));
+          if (y === undefined) out.push(`${path}[${k}=${x[k]}]: missing (was ${show(x)})`);
+          else walk(x, y, `${path}.${x[k]}`);
+        }
+      } else {
+        if (b.length < a.length) out.push(`${path}: had ${a.length} elements, now ${b.length}`);
+        a.forEach((x, i) => i < b.length && walk(x, b[i], `${path}.${i}`));
+      }
+      return;
+    }
+    if (a && typeof a === "object") {
+      if (!b || typeof b !== "object" || Array.isArray(b)) return out.push(`${path}: was an object, now ${show(b)}`);
+      for (const [key, x] of Object.entries(a)) {
+        const p = path ? `${path}.${key}` : key;
+        if (!(key in b)) { if (rule(p)?.kind !== "ignore") out.push(`${p}: missing (was ${show(x)})`); continue; }
+        walk(x, b[key], p);
+      }
+      return;
+    }
+    if (a === b) return;
+    if (r?.kind === "gte" && b !== null && b !== undefined && (a === null || cmp(b, a) >= 0)) return;
+    out.push(`${path}: ${show(a)} → ${show(b)}`);
+  }
+  walk(before, after, "");
+  return out;
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) {
+  const args = process.argv.slice(2);
+  if (args[0] === "--compare") {
+    const d = compare(JSON.parse(readFileSync(args[1], "utf8")), JSON.parse(readFileSync(args[2], "utf8")));
+    for (const x of d) console.log(x);
+    console.error(`${d.length} difference(s)`);
+    process.exit(d.length ? 1 : 0);
+  }
+  const [base, admin, manifestPath, work] = args;
+  if (!base || !admin || !manifestPath || !work) { console.error("usage: node tests/upgrade/snapshot.mjs <base> <admin> <manifest.json> <work> | --compare <a.json> <b.json>"); process.exit(2); }
+  mkdirSync(work, { recursive: true });
+  const t = Date.now();
+  const snap = await snapshot({ base, admin, manifest: JSON.parse(readFileSync(manifestPath, "utf8")), work });
+  console.error(`[snapshot] ${Date.now() - t} ms`);
+  process.stdout.write(JSON.stringify(snap, null, 2) + "\n");
+}

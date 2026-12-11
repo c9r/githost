@@ -3,6 +3,8 @@
 // commit together (PLAN.md shared decision 5). Asset bytes live in R2 under assetKey().
 import type { Kind } from "../registry";
 
+// Frozen: version 1 of the Repo DO's "releases" migrations (repo/schema.ts).
+// Change these tables with a new migration there, never here (src/migrate.ts, docs/UPGRADING.md).
 export const RELEASE_SCHEMA = `
   CREATE TABLE IF NOT EXISTS releases (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -94,10 +96,6 @@ export type ReleasePatch = Partial<NewRelease>;
 
 export class ReleaseStore {
   constructor(private sql: SqlStorage) {}
-
-  init(): void {
-    this.sql.exec(RELEASE_SCHEMA);
-  }
 
   private withAssets(r: ReleaseRow | undefined): Release | null {
     if (!r) return null;

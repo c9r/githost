@@ -165,6 +165,8 @@ const INDEXES = `
   CREATE INDEX IF NOT EXISTS verdicts_review ON verdicts(review, id);
 `;
 
+// Frozen: version 1 of the Repo DO's "collab" migrations (repo/schema.ts), with the TABLES, COLUMNS and INDEXES it runs.
+// Change these tables with a new migration there, never here (src/migrate.ts, docs/UPGRADING.md).
 /**
  * Bring a Repo DO's storage to the collab schema. Runs in the constructor after the core tables
  * exist. The copy step runs once (meta.collab_schema), inside one transaction, and is itself
