@@ -3,6 +3,8 @@
 
 import type { RepoEvent } from "../events/emit";
 import { repoHtmlUrl } from "../accounts/names";
+import { handleOf } from "../events/emit";
+import { CONVERSATION_EVENTS, conversationPayload } from "./conversation";
 
 export interface HookConfig {
   url: string;
@@ -212,11 +214,12 @@ export async function deliveryGuid(eventId: string, hookId: number): Promise<str
 }
 
 /** The repository and sender objects GitHub adds to every payload. */
-export function deliveryBody(ev: RepoEvent, origin: string): Record<string, unknown> {
+export function deliveryBody(ev: RepoEvent, origin: string, sql?: SqlStorage): Record<string, unknown> {
   const [owner, name] = ev.repo.full_name.includes("/") ? ev.repo.full_name.split("/", 2) : ["acceptance", ev.repo.full_name];
+  // Comments: GitHub's `comment` and `issue` / `pull_request` objects (hooks/conversation.ts).
+  const shaped = sql && CONVERSATION_EVENTS.has(ev.type) ? conversationPayload(sql, ev, handleOf(ev.repo.full_name), owner, name, origin) : null;
   return {
-    ...(ev.action ? { action: ev.action } : {}),
-    ...ev.payload,
+    ...(shaped ?? { ...(ev.action ? { action: ev.action } : {}), ...ev.payload }),
     repository: repositoryObject(ev.repo.id, owner, name, ev.repo.visibility, origin),
     sender: { login: ev.actor.login, id: ev.actor.id, type: ev.actor.type },
   };

@@ -81,6 +81,8 @@ export const CEILINGS = {
   "DELETE {repo}/issues/comments/{n}": 5, "DELETE {repo}/pulls/{n}/threads/{n}/resolution": 6,
   "DELETE {v3}/branches/{branch}/protection": 2, "DELETE {v3}/issues/{n}": 1, // a 405: the router authenticates it (rate limits)
   "DELETE {v3}/pulls/{n}/requested_reviewers": 6, "DELETE {v3}/pulls/{n}/threads/{n}/resolution": 6,
+  // The same handlers as their {repo} forms, audited there at the worst case (tests/api/conversation.mjs calls these).
+  "DELETE {v3}/issues/comments/{n}": 5, "PATCH {v3}/issues/comments/{n}": 6, "POST {v3}/pulls/{n}/comments": 8,
   "GET {repo}/assignees": 4, "GET {repo}/assignees/{login}": 4, "GET {repo}/branches/{branch}/protection": 3,
   "GET {repo}/issues": 4, "GET {repo}/issues/{n}": 4, "GET {repo}/issues/{n}/comments": 4,
   "GET {repo}/issues/{n}/events": 5, "GET {repo}/issues/{n}/timeline": 5, "GET {repo}/issues/comments": 4,

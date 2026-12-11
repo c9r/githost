@@ -1,5 +1,5 @@
 // Agents people and organizations own, and the profile (docs/API.md "Agents you own";
-// MODEL.md §1): create, list (paged by login, capped at 100), mint the agent a token, revoke
+// MODEL.md §1): create, list (paged by login; at most 10,000), mint the agent a token, revoke
 // (sticky: git and the API answer 401, minting answers 409), restore. Run from run.mjs.
 import { join } from "node:path";
 import { unthrottle } from "./unthrottle.mjs";
@@ -86,15 +86,12 @@ export async function agentsChecks({ call, ok, check, expect, eq, git, sh, tmp, 
     eq((await ok("GET", v3("/user/agents"), { auth: bearer(ana) }))[0].revoked, false, "still listed live");
   });
 
-  await check("agents: an owner has at most 100; the list pages by login with Link rel=next", async () => {
+  await check("agents: the list pages by login with Link rel=next, and by page= (the 10,000 cap is unit-tested: test/agents-cap.test.ts)", async () => {
     const cy = await ok("POST", "/api/users", { body: { login: `cy-${R}` } });
     await unthrottle(call, cy.name); // 100 agents in a burst: past the secondary limit (tests/api/unthrottle.mjs)
     const logins = Array.from({ length: 100 }, (_, i) => `cy${String(i).padStart(3, "0")}-${R}`);
     for (let i = 0; i < logins.length; i += 10)
       await Promise.all(logins.slice(i, i + 10).map((login) => ok("POST", v3("/user/agents"), { auth: bearer(cy), body: { login } })));
-    const full = await call("POST", v3("/user/agents"), { auth: bearer(cy), body: { login: `cy-over-${R}` } });
-    eq([full.status, full.json?.message], [422, "an owner has at most 100 agents"], "cap");
-    eq((await call("POST", "/api/users", { body: { login: `cy-over-${R}` } })).status < 300, true, "the refused login stays free");
     const p1 = await call("GET", v3("/user/agents?per_page=60"), { auth: bearer(cy) });
     eq(p1.json.length, 60, "page 1");
     const next = /<([^>]+)>; rel="next"/.exec(p1.headers.get("link") ?? "")?.[1];
@@ -103,6 +100,8 @@ export async function agentsChecks({ call, ok, check, expect, eq, git, sh, tmp, 
     eq(p2.json.length, 40, "page 2");
     expect(!/rel="next"/.test(p2.headers.get("link") ?? ""), "no next after the last page");
     eq([...p1.json, ...p2.json].map((a) => a.login), [...logins].sort(), "every agent once, by login");
+    const p3 = await ok("GET", v3("/user/agents?per_page=30&page=3"), { auth: bearer(cy) });
+    eq(p3.map((a) => a.login), [...logins].sort().slice(60, 90), "page=3 of 30");
   });
 
   await check("agents: an organization's owners manage its agents; members list them; others get 404", async () => {

@@ -1,0 +1,38 @@
+// GitHub's webhook payloads for the conversation: `issue_comment` carries `comment` and `issue`,
+// `pull_request_review_comment` carries `comment` and `pull_request`, shaped exactly as the REST
+// API shapes them (issues/shape.ts, pulls/shape.ts). Built in the Repo DO when a delivery is
+// prepared, from its own SQL: no subrequests, and nothing larger rides the events queue.
+//
+// The comment's body is the event's (what it said when it was written or edited); the rest is the
+// comment, issue or pull request as it is when the delivery is prepared. A deleted comment is gone
+// from the table, so its event keeps the row (`removed`).
+
+import { repoHtmlUrl } from "../accounts/names";
+import type { RepoEvent } from "../events/emit";
+import { commentJson, issueJson } from "../issues/shape";
+import { type CommentData, commentById, getIssue } from "../issues/store";
+import { pullJson, reviewCommentJson } from "../pulls/shape";
+import { getPull } from "../pulls/store";
+
+export const CONVERSATION_EVENTS = new Set(["issue_comment", "pull_request_review_comment"]);
+
+/**
+ * `{action, changes?, comment, issue | pull_request}` for a conversation event, or null when the
+ * subject is gone (the generic body is sent then, as before).
+ */
+export function conversationPayload(sql: SqlStorage, ev: RepoEvent, handle: string, owner: string, name: string, origin: string): Record<string, unknown> | null {
+  const p = ev.payload as { comment?: number; number?: number; body?: string; changes?: unknown; removed?: CommentData };
+  if (typeof p.comment !== "number" || typeof p.number !== "number") return null;
+  const enc = encodeURIComponent;
+  const c = { origin, apiBase: `${origin}/api/v3/repos/${enc(owner)}/${enc(name)}`, htmlBase: repoHtmlUrl(origin, { owner, name }), repo: handle };
+  const row = commentById(sql, p.comment) ?? p.removed ?? null;
+  if (!row) return null;
+  const comment = { ...row, body: typeof p.body === "string" ? p.body : row.body };
+  const head = { ...(ev.action ? { action: ev.action } : {}), ...(p.changes ? { changes: p.changes } : {}) };
+  if (ev.type === "pull_request_review_comment") {
+    const pull = getPull(sql, p.number);
+    return pull ? { ...head, comment: reviewCommentJson(c, comment), pull_request: pullJson(c, pull) } : null;
+  }
+  const issue = getIssue(sql, p.number);
+  return issue ? { ...head, comment: commentJson(c, comment), issue: issueJson(c, issue) } : null;
+}
