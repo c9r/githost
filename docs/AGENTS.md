@@ -43,7 +43,7 @@ git push origin HEAD:main
 
 Each step sends only the commits the server lacks, so every request stays small. A single commit over 100 MB can't be pushed this way. Import it instead.
 
-A push also updates at most 5,000 refs, in a command list of at most 1 MiB. Past either limit the whole push is refused and nothing changes, and git prints the reason (`remote unpack failed: too many ref updates: over 5000 in one push; push fewer refs at a time`). Push many branches or tags in batches:
+A push also updates at most 5,000 refs, in a command list of at most 1 MiB. Past either limit the whole push is refused and nothing changes, and git prints the reason (`remote unpack failed: too many ref updates: over 5000 in one push (githost's limit, docs/AGENTS.md); push fewer refs at a time`). GitHub has no such limit by default: a repository admin may set one ([Managing the push policy for your repository](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/managing-repository-settings/managing-the-push-policy-for-your-repository)). Our 5,000 matches the point past which GitHub creates no webhook events for a push ("Events will not be created if more than 5,000 branches are pushed at once", [Webhook events and payloads](https://docs.github.com/en/webhooks/webhook-events-and-payloads#push)). The Repo DO applies a push's updates in one transaction, so the limit keeps that within its CPU time. Push many branches or tags in batches:
 
 ```sh
 git for-each-ref --format='%(refname)' refs/tags | split -l 1000 - tags. &&

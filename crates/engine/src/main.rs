@@ -528,7 +528,7 @@ struct TooManyCommands {
 impl std::fmt::Display for TooManyCommands {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         if self.commands {
-            write!(f, "too many ref updates: over {MAX_REF_UPDATES} in one push; push fewer refs at a time")
+            write!(f, "too many ref updates: over {MAX_REF_UPDATES} in one push (githost's limit, docs/AGENTS.md); push fewer refs at a time")
         } else {
             write!(f, "command list too long: over {} KiB of ref updates; push fewer refs at a time", MAX_COMMANDS >> 10)
         }
@@ -1518,7 +1518,7 @@ mod read_commands_tests {
         let e = read_commands(&mut &b[..]).unwrap_err();
         let t = e.downcast_ref::<TooManyCommands>().expect("TooManyCommands");
         assert_eq!(t.capabilities, ["report-status", "side-band-64k"]);
-        assert_eq!(e.to_string(), "too many ref updates: over 5000 in one push; push fewer refs at a time");
+        assert_eq!(e.to_string(), "too many ref updates: over 5000 in one push (githost's limit, docs/AGENTS.md); push fewer refs at a time");
     }
 
     #[test]
