@@ -107,3 +107,62 @@ describe("a decision's auto-merge, at the merge", () => {
     expect(out.review?.state).toBe("open");
   });
 });
+
+// Run approval (step 3; ci/store.ts approve → repo/decisions.ts approveRun). Invariants:
+// R1 the pull request's author never approves its fork's run, nor the author's Bots, nor a Bot
+//    author's owner, delegated or not; R2 a refusal settles nothing; R3 the holder's approval
+//    settles the decision with its chain; R4 any other approver settles it directly, with no
+//    chain. R5 (no role raised: a reader delegate is refused by the route's write check) and
+//    R6 (approving through /decisions → 409) are end to end in tests/api/ci.mjs.
+describe("run approval: the author rule and settling", () => {
+  async function seedRun(stub: ReturnType<typeof fresh>, author: { login: string; kind: string; id: number; owner: string | null }, holder: { id: number; login: string; type: string }) {
+    await runInDurableObject(stub, (_: Repo, state) => {
+      const sql = state.storage.sql;
+      const now = Date.now();
+      sql.exec(
+        "INSERT INTO reviews (id, title, target, author, author_kind, author_id, author_owner, state, head, revision, created_at, updated_at) VALUES (5, 't', 'refs/heads/main', ?, ?, ?, ?, 'open', ?, 1, ?, ?)",
+        author.login, author.kind, author.id, author.owner, "d".repeat(40), now, now,
+      );
+      sql.exec(
+        `INSERT INTO decisions (id, kind, subject, state, asked_by_id, asked_by_login, asked_by_type, asked_of_id, asked_of_login, holder_id, holder_login, holder_type, created_at, updated_at)
+         VALUES (1, 'run_approval', 77, 'open', ?, ?, ?, 1, 'lee', ?, ?, ?, ?, ?)`,
+        author.id, author.login, author.kind === "agent" ? "Bot" : "User", holder.id, holder.login, holder.type, now, now,
+      );
+      if (holder.id !== 1) sql.exec("INSERT INTO decision_hops (decision, seq, from_id, from_login, to_id, to_login, to_type, at) VALUES (1, 1, 1, 'lee', ?, ?, ?, ?)", holder.id, holder.login, holder.type, now);
+    });
+  }
+  const approve = (stub: ReturnType<typeof fresh>, who: { id: number; login: string; type: string; owner?: string | null }) =>
+    runInDurableObject(stub, async (_: Repo, state) => {
+      const { approveRun } = await import("../src/repo/decisions");
+      const refused = approveRun(state.storage.sql, 77, 5, who, Date.now());
+      const d = state.storage.sql.exec<{ state: string; by: string | null }>("SELECT state, decided_by_login AS by FROM decisions WHERE id = 1").one();
+      return { refused, state: d.state, by: d.by };
+    });
+
+  it("R1/R2: a Bot author's owner, delegated the approval, is refused and nothing settles", async () => {
+    const stub = fresh();
+    await seedRun(stub, { login: "anabot", kind: "agent", id: 20, owner: "ana" }, { id: 21, login: "ana", type: "User" });
+    const out = await approve(stub, { id: 21, login: "ana", type: "User" });
+    expect(out.refused).toMatch(/can't approve its own run/);
+    expect([out.state, out.by]).toEqual(["open", null]);
+  });
+
+  it("R1: a human author's Bot is refused; so is the author", async () => {
+    const stub = fresh();
+    await seedRun(stub, { login: "ana", kind: "human", id: 21, owner: null }, { id: 1, login: "lee", type: "User" });
+    expect((await approve(stub, { id: 20, login: "anabot", type: "Bot", owner: "ana" })).refused).toBeTruthy();
+    expect((await approve(stub, { id: 21, login: "ana", type: "User" })).refused).toBeTruthy();
+    expect((await approve(stub, { id: 21, login: "ana", type: "User" })).state).toBe("open");
+  });
+
+  it("R3: the delegate holding it settles it, with the chain; R4: another writer answers it directly", async () => {
+    const stub = fresh();
+    await seedRun(stub, { login: "rita", kind: "human", id: 30, owner: null }, { id: 40, login: "dlg", type: "User" });
+    const out = await approve(stub, { id: 40, login: "dlg", type: "User" });
+    expect([out.refused, out.state, out.by]).toEqual([null, "approved", "dlg"]);
+    const other = fresh();
+    await seedRun(other, { login: "rita", kind: "human", id: 30, owner: null }, { id: 40, login: "dlg", type: "User" });
+    const o2 = await approve(other, { id: 50, login: "kim", type: "User" });
+    expect([o2.refused, o2.state, o2.by]).toEqual([null, "approved", "kim"]);
+  });
+});
