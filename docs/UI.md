@@ -350,6 +350,37 @@ A screen has at most one filled green button: the action the page is for (Merge,
 are default buttons. Approve is a default button with a green check icon (`.btn-approve`), never a
 second filled green beside Merge. Destructive actions are `outline-danger` until confirmed.
 
+## Voice
+
+People steer agents; they don't work for them. Copy states the fact about the work (its state,
+what's missing, what happened) and never says who is waiting on whom or who owes what. Names
+say who did something, not whose turn it is. Buttons name their effect. Empty states say what
+is absent and what would appear. The reasoning is in the program repository,
+`projects/design/notebooks/identity.md` (the stance) and `copy-audit.md` (every string).
+
+| Before | After |
+| --- | --- |
+| Waiting on builder-7, the author | builder-7 is on the review comments |
+| Waiting on builder-7, the author: required checks are failing | Required checks are failing |
+| Awaiting a verdict / Waiting on review | Ready for review |
+| Ready for you to merge / Ready: ada can merge | Ready to merge / Ready to merge: ada |
+| Blocked on conflicts | Has conflicts |
+| Reject… | Send feedback… |
+| Read | View pull request / View comments / Mark as read |
+| longest waiting first | least recently updated first |
+| a reviewer asked since the last push | new review comments since the last push |
+| The author needs to rebase onto main and push | Has conflicts with main in x |
+| builder-7 fixes and pushes | (dropped: the failing check says it) |
+| It's a draft: it can't be merged until it's marked ready | This is a draft pull request |
+| This run waits for approval | This run is from a fork and hasn't started |
+| Waiting for a runner | No runner has picked this up yet |
+| action required (run state) | not yet approved |
+| You're all caught up | No unread notifications |
+| rejected (review event) | requested changes on |
+
+Agent-facing text (API errors, merge hints) follows the same voice: it says what is missing, not
+who must act.
+
 ## Accessibility rules
 
 Every page is checked with axe (WCAG 2.2 A/AA + best practice) in `tests/web/run.mjs`; add yours
