@@ -141,4 +141,29 @@ export default async function pr({ R, tmp, admin, mkAgent, ghUser, check, checkU
     const v = await olga.gh(["pr", "view", String(n), "-R", full], { ok: false });
     expect(v.code !== 0, `outsider view: ${v.stdout}`);
   });
+  // Last: it puts main behind a merge queue (docs/API.md "Merge queue"). gh reads
+  // isMergeQueueEnabled and calls enablePullRequestAutoMerge; the queue builds the group on a
+  // gh-readonly-queue branch, whose push runs the workflow there, and lands it once `test` passes.
+  await check("gh pr merge --auto on a merge queue base: queued, built on gh-readonly-queue, lands once CI passes on the group", async () => {
+    await admin("PUT", `/api/v3/repos/${full}/branches/main/protection`, {
+      required_status_checks: { strict: false, contexts: ["test"] },
+      enforce_admins: false,
+      required_pull_request_reviews: null,
+      restrictions: null,
+      merge_queue: { check_response_timeout_minutes: 30, grouping_strategy: "ALLGREEN", max_entries_to_build: 5, max_entries_to_merge: 5, min_entries_to_merge: 1, min_entries_to_merge_wait_minutes: 0, merge_method: "MERGE" },
+    });
+    git("fetch", "-q", "origin");
+    branch("queued", "q.txt", "queued\n");
+    const r = await gina.gh(["pr", "create", "-R", full, "-H", "queued", "-B", "main", "-t", "Queue me", "-b", ""]);
+    const m = Number(/\/pull\/(\d+)/.exec(r.stdout)[1]);
+    const out = await gina.gh(["pr", "merge", String(m), "-R", full, "--auto", "--merge"]);
+    expect(/merge queue/.test(`${out.stdout}\n${out.stderr}`), `gh: ${out.stdout}`);
+    const group = await until(async () => (await rest(`repos/${full}/pulls/${m}`)).merge_queue_entry?.merge_group, "queued and its group built");
+    expect(group.head_ref.startsWith(`refs/heads/gh-readonly-queue/main/pr-${m}-`), `group ref ${group.head_ref}`);
+    const j = await until(async () => {
+      const p = await rest(`repos/${full}/pulls/${m}`);
+      return p.merged ? p : null;
+    }, "landed through the queue");
+    eq([j.merge_commit_sha, j.merged_by?.login], [group.head_sha, gina.agent.name], "merged as its group, by the enqueuer");
+  });
 }
