@@ -215,7 +215,8 @@ export function page(url: URL, items: unknown[], total: number, p: { page: numbe
   const links: string[] = [];
   if (p.page < last) links.push(`${at(p.page + 1)}; rel="next"`, `${at(last)}; rel="last"`);
   if (p.page > 1) links.push(`${at(1)}; rel="first"`, `${at(Math.min(p.page - 1, last))}; rel="prev"`);
-  return reply(items, 200, links.length ? { link: links.join(", ") } : {});
+  // x-total-count (githost's addition): the list's size, for GraphQL's totalCount (api/graphql).
+  return reply(items, 200, { "x-total-count": String(total), ...(links.length ? { link: links.join(", ") } : {}) });
 }
 
 // ---- shapes shared by issues and pulls ----

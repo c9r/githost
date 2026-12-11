@@ -7,6 +7,7 @@ import { infoRefs, receivePack, uploadPack, wantsV2 } from "./git";
 import { devClock, devR2 } from "./devclock";
 import { internal } from "./internal";
 import { v3 } from "./api/v3";
+import { graphqlHttp } from "./api/graphql";
 import { authorize } from "./auth/authorize";
 import { browserDownload } from "./releases/routes";
 import { BodyTooLarge, isStrict, MAX_REQUEST_BODY } from "./limits";
@@ -148,6 +149,8 @@ async function route(req: Request, env: Env): Promise<Response> {
     if (path === "/api/dev/r2" && req.method === "GET") return devR2(url, env, isAdminRequest(req, env));
     // Every /api/v3 path: GitHub's REST shapes, one router (api/v3.ts).
     if (path === "/api/v3" || path.startsWith("/api/v3/")) return v3(req, env, url);
+    // GraphQL: the subset gh sends, bounded before it runs (api/graphql/).
+    if (path === "/api/graphql") return graphqlHttp(req, env, url);
     if (path.startsWith("/api/")) return api(req, env, url);
     if (path.startsWith("/internal/")) return internal(req, env, url);
     const m = GIT_PATH.exec(path);
