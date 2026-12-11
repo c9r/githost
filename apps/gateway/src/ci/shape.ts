@@ -65,6 +65,8 @@ export interface CheckRow {
   ann_dropped?: number;
   /** Joined from the run, for jobs. */
   workflow_name?: string | null;
+  /** Joined from the run, for jobs: the event that triggered it. */
+  run_event?: string | null;
   run_attempt?: number | null;
   /** Joined from ci_summaries: the job's GITHUB_STEP_SUMMARY, if it wrote one. */
   summary_bytes?: number | null;
@@ -297,6 +299,8 @@ export function checkRun(b: Base, c: CheckRow) {
     // Ours: who posted it (agents post their own check runs), and for jobs, the workflow run.
     creator: user(c.creator, c.creator_type),
     workflow_run_id: c.run_id,
+    // Ours, for jobs: the workflow's name and the run's event (GraphQL's checkSuite.workflowRun).
+    ...(isJob ? { workflow_name: c.workflow_name ?? null, event: c.run_event ?? null } : {}),
   };
 }
 
