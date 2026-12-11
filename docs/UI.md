@@ -1,8 +1,9 @@
 # The githost UI: conventions, tokens and components
 
 For anyone building a page in `apps/web` (Astro 7.4, server-rendered; React islands only where
-state changes live). The live library is **`/-/ui`** (sign in, then open it): every component in
-every state, light and dark. This file says what each one is for and how to use it.
+state changes live). The live library is **`/-/ui`** (sign in, then open it): every component on
+main in every variant and state, each shown in light and dark side by side. This file says what
+each one is for and how to use it.
 
 ## Page structure
 
@@ -363,6 +364,7 @@ Each has typed `Props` and a doc comment with an example; `/-/ui` renders them a
 | `Ref` | a ref, middle-shortened (`agents/…/billing-regions`), full in title | `name`, `href`, `max` |
 | `CloneUrl` | a URL to copy: read-only input on one line (scrolls, never wraps), copy button, "Copied" announced; selects all on focus. The Code ▾ menu and About use it | `id`, `url`, `label`, `labelHidden`, `copyLabel`, `size` |
 | `AppHeader`, `RepoHeader` | the shell (rendered by Layout): the chrome band and the repository band | |
+| `Specimen` | /-/ui's frame: a component's name and purpose, then it twice, light and dark side by side, by each pane's `color-scheme` (every color is a `light-dark()` token). The dark copy is `inert` and hidden from assistive tech; its ids end in `-dark` | `title`, `note`, `wide`, `scope` (for a component with fixed ids shown more than once) |
 | `.disc` (class) | a status icon on a tinted circle (merge requirements, checks); set `--tone` and `--tint` | |
 | `LogTable`, `CommitTable`, `ReviewTable`, `EventItem`, `Diff` | domain lists built on the above | see each file |
 
@@ -705,6 +707,16 @@ gives), both at the page's devicePixelRatio. `fullShot(page)` is the whole page,
 a PNG Buffer, or throws when no usable frame comes (never a screenshot); `captures.n` counts them. Close the browser on every exit
 path. No `screenshot()` anywhere in tests/web, apps/web/test or scripts:
 `apps/web/test/no-capture.test.mjs`.
+
+**When your change should move no pixels** (a component factored out of page styles, a
+stylesheet split): `pnpm ui:same <base>` (scripts/ui-same.mjs) proves it on every page, not only
+the gate's nine. It shoots every page and state in `scripts/ui-pages.mjs` (focus shots aside),
+light and dark, 1440 and 390, at `<base>` and at your committed tree, with the gate's capture,
+normalization and comparison, and fails on any changed pixel, naming the page and writing its
+diff to `.ui-same/diff/`. Nothing is committed. It checks the base out in place (commit first; it
+always returns to your branch), and before shooting it opens every open pull request, since
+lists show mergeability as last computed. It takes about twenty minutes a tree: run it under a
+time bound.
 
 **When your change moves pixels on purpose** (tokens, components, a page): run
 `pnpm ui:baselines` (it rewrites only the PNGs whose pixels changed and removes ones no page makes),
