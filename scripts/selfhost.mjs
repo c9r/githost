@@ -4,7 +4,7 @@
 //
 //   pnpm selfhost [--host git.example.com] [--account <id>] [--prefix githost]
 //                 [--images prebuilt|docker] [--image-source ghcr.io/<owner>]
-//                 [--acceptance] [--new-claim] [--dry-run]
+//                 [--acceptance | --no-acceptance] [--new-claim] [--dry-run]
 //
 // Every step finds what exists before creating anything, so rerunning is safe, and rerunning after
 // `git pull` is the upgrade. In order:
@@ -76,6 +76,8 @@ const { values: flags } = parseArgs({
     "no-build": { type: "boolean", default: false },
     help: { type: "boolean", short: "h", default: false },
   },
+  // --no-acceptance turns the acceptance interface back off.
+  allowNegative: true,
 });
 
 const dryRun = flags["dry-run"];
