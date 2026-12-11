@@ -129,8 +129,6 @@ const picker = (id: string, label: string, value: string) => ({
         <div class="box-header"><h2 id="propose-h" class="box-title">Open a pull request</h2></div>
         <form method="post" class="box-body stack" action={comparePath(name, base, head)}>
           {refused && <Flash variant="danger" title="Not opened." focus>{refused}</Flash>}
-          <input type="hidden" name="base" value={refName(base)} />
-          <input type="hidden" name="head" value={refName(head)} />
           <div class="field">
             <label for="pr-title">Title</label>
             <input id="pr-title" name="title" type="text" required maxlength="1024" value={defaults.title} autocomplete="off" aria-describedby="pr-what" />
@@ -142,16 +140,19 @@ const picker = (id: string, label: string, value: string) => ({
             <span class="hint" id="pr-body-hint">Markdown. Say what changes and why; mention someone with @name to ask for their view; "Fixes #12" closes that issue on merge.</span>
           </div>
           <div class="btn-group propose-actions">
+            <input type="hidden" name="base" value={refName(base)} />
+            <input type="hidden" name="head" value={refName(head)} />
             <Button type="submit" variant="primary">Create pull request</Button>
             <Button type="submit" name="draft" value="1">Create draft pull request</Button>
           </div>
         </form>
       </section>
     )}
+    {refused && propose !== "form" && <Flash variant="danger" title="Not opened." focus>{refused}</Flash>}
     {propose === "existing" && existing && (
-      <p class="propose-line panel panel-pad"><Icon name="git-pull-request" /> <a href={pullPath(name, existing.number)}>#{existing.number} {existing.title}</a> is already open for <Ref name={head} />. <Button size="sm" href={pullPath(name, existing.number)}>View pull request</Button></p>
+      <p class="propose-line panel panel-pad"><Icon name="git-pull-request" /><span class="grow"><a href={pullPath(name, existing.number)}>#{existing.number} {existing.title}</a> is already open for <Ref name={head} />.</span><Button size="sm" href={pullPath(name, existing.number)}>View pull request</Button></p>
     )}
-    {propose === "nothing" && <p class="propose-line muted"><Ref name={head} /> has nothing <Ref name={base} /> doesn't: nothing to propose.</p>}
+    {propose === "nothing" && <p class="propose-line muted"><span>Nothing to propose: a pull request needs commits on <Ref name={head} /> that <Ref name={base} /> doesn't have.</span></p>}
     {propose === "not-branches" && <p class="propose-line muted">Pull requests are between branches: choose a branch on each side to propose one.</p>}
     {propose === "no-access" && <p class="propose-line muted">Opening a pull request takes write access to {name}.</p>}
     {cmp && (
@@ -186,5 +187,6 @@ const picker = (id: string, label: string, value: string) => ({
   .propose .field { max-width: 48rem; }
   .propose-what { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); overflow-wrap: anywhere; }
   .propose-actions { flex-wrap: wrap; gap: var(--space-2); }
-  .propose-line { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); overflow-wrap: anywhere; }
+  .propose-line { margin-bottom: 0; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); overflow-wrap: anywhere; }
+  .propose-line .grow { flex: 1 1 16rem; }
 </style>

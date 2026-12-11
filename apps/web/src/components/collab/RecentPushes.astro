@@ -20,7 +20,8 @@ interface Props {
   base: string | null | undefined;
   pushes: { shown: RecentPush[]; more: number };
 }
-const { repo, base, pushes } = Astro.props;
+const { repo, pushes } = Astro.props;
+const base = Astro.props.base?.replace(/^refs\/heads\//, "");
 ---
 {pushes.shown.length > 0 && (
   <section class="box recent-pushes" aria-labelledby="recent-pushes-h">
