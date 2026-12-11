@@ -70,7 +70,7 @@ const METHODS = ["merge", "squash", "rebase"] as const;
 
 /**
  * The pull request actions: review (comment, approve, request changes), merge with a method,
- * line comments, replies, applying a suggestion. Also the action names the "Needs you" page
+ * line comments, replies, applying a suggestion. Also the action names the Overview
  * posts (approve, reject, verdict, merge). Returns null if `action` isn't one of them.
  */
 export async function pullAction(api: Api, repo: string, n: string, form: FormData): Promise<Outcome | null> {
@@ -99,7 +99,7 @@ export async function pullAction(api: Api, repo: string, n: string, form: FormDa
       const message = String(form.get("commit_message") ?? body).trim();
       const sha = String(form.get("head") ?? "");
       const r = await api.mergePull(repo, n, { merge_method: method, ...(title ? { commit_title: title } : {}), ...(message ? { commit_message: message } : {}), ...(/^[0-9a-f]{40}$/.test(sha) ? { sha } : {}) });
-      // The "Needs you" page's quick merge doesn't say the base; ask (one call) to say where it went.
+      // The Overview's quick merge doesn't say the base; ask (one call) to say where it went.
       const into = String(form.get("base") ?? "") || (await api.pull(repo, n).then((p) => p.base.ref).catch(() => ""));
       const how = method === "squash" ? ", squashed into one commit" : method === "rebase" ? ", rebased" : "";
       return { done: `Merged${into ? ` into ${into}` : ""} as ${r.sha.slice(0, 8)}${how}.` };
