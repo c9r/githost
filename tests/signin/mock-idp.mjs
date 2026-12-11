@@ -20,7 +20,7 @@ const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
 /**
  * @param {{ users: Record<string, {sub?: string, githubId?: number, login?: string, email?: string,
  *   emailVerified?: boolean, extraEmails?: {email: string, verified: boolean}[], name?: string,
- *   nonce?: "wrong", expired?: boolean, badSig?: boolean}>,
+ *   hd?: string, nonce?: "wrong", expired?: boolean, badSig?: boolean}>,
  *   clients: Record<"google"|"oidc"|"github", {id: string, secret: string, redirect: string}> }} config
  */
 export async function startMockIdp(config) {
@@ -121,6 +121,7 @@ export async function startMockIdp(config) {
       ...(u.email ? { email: u.email, email_verified: u.emailVerified !== false } : {}),
       ...(u.name ? { name: u.name } : {}),
       ...(u.login ? { preferred_username: u.login } : {}),
+      ...(u.hd ? { hd: u.hd } : {}),
     };
     const idToken = u.badSig ? signJwt(claims, rogue.privateKey) : signJwt(claims);
     return send(res, 200, { access_token: b64u(randomBytes(18)), token_type: "Bearer", expires_in: 3600, id_token: idToken });

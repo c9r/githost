@@ -21,15 +21,15 @@ function applySignInMigrations(sql: SqlStorage): void {
   for (const m of signInMigrations) sql.exec(m.sql);
 }
 
-const IDENTITY_COLUMNS = "provider, subject, login, email, createdAt, lastUsedAt";
+const IDENTITY_COLUMNS = "provider, issuer, subject, login, email, createdAt, lastUsedAt";
 const INVITE_COLUMNS = "email, invitedBy, createdAt, usedBy, usedAt";
 
 /** Most identities one person may link, and most invites listed. */
-const MAX_IDENTITIES = 20;
+const MAX_IDENTITIES = 10;
 const MAX_INVITES = 1000;
 
 function selectIdentity(sql: SqlStorage, ref: SignIn.IdentityRef): SignIn.IdentityVal | undefined {
-  return sql.exec("SELECT " + IDENTITY_COLUMNS + " FROM SignInIdentity WHERE provider = ? AND subject = ?", ref.provider, ref.subject).next().value as
+  return sql.exec("SELECT " + IDENTITY_COLUMNS + " FROM SignInIdentity WHERE provider = ? AND issuer = ? AND subject = ?", ref.provider, ref.issuer, ref.subject).next().value as
     | SignIn.IdentityVal
     | undefined;
 }
@@ -50,8 +50,9 @@ function insertIdentity(sql: SqlStorage, p: SignIn.IdentityDef & Partial<SignIn.
   const now = Date.now();
   return sql
     .exec(
-      "INSERT INTO SignInIdentity (provider, subject, login, loginLc, email, createdAt, lastUsedAt) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING " + IDENTITY_COLUMNS,
+      "INSERT INTO SignInIdentity (provider, issuer, subject, login, loginLc, email, createdAt, lastUsedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING " + IDENTITY_COLUMNS,
       p.provider,
+      p.issuer,
       p.subject,
       p.login,
       p.login.toLowerCase(),
@@ -66,17 +67,18 @@ function insertIdentity(sql: SqlStorage, p: SignIn.IdentityDef & Partial<SignIn.
 function touchIdentity(sql: SqlStorage, ref: SignIn.IdentityRef, email: string | null): SignIn.IdentityVal | undefined {
   return sql
     .exec(
-      "UPDATE SignInIdentity SET lastUsedAt = ?, email = COALESCE(?, email) WHERE provider = ? AND subject = ? RETURNING " + IDENTITY_COLUMNS,
+      "UPDATE SignInIdentity SET lastUsedAt = ?, email = COALESCE(?, email) WHERE provider = ? AND issuer = ? AND subject = ? RETURNING " + IDENTITY_COLUMNS,
       Date.now(),
       email,
       ref.provider,
+      ref.issuer,
       ref.subject,
     )
     .next().value as SignIn.IdentityVal | undefined;
 }
 
 function deleteIdentity(sql: SqlStorage, ref: SignIn.IdentityRef): SignIn.IdentityVal | undefined {
-  return sql.exec("DELETE FROM SignInIdentity WHERE provider = ? AND subject = ? RETURNING " + IDENTITY_COLUMNS, ref.provider, ref.subject).next().value as
+  return sql.exec("DELETE FROM SignInIdentity WHERE provider = ? AND issuer = ? AND subject = ? RETURNING " + IDENTITY_COLUMNS, ref.provider, ref.issuer, ref.subject).next().value as
     | SignIn.IdentityVal
     | undefined;
 }
@@ -133,6 +135,7 @@ export {
   signInMigrations as migrations,
   applySignInMigrations as applyMigrations,
   MAX_INVITES,
+  MAX_IDENTITIES,
   selectIdentity,
   selectIdentitiesOf,
   anyIdentityWithEmail,

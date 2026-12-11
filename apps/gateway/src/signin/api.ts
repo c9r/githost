@@ -13,13 +13,14 @@ import type { Authenticated } from "../auth/authorize";
 import { type Env, json, registry } from "../env";
 import { body, fail, str } from "../api/http";
 import { MAX_DOMAINS, normalizeDomain, normalizeEmail } from "./signin-ops";
-import { providers } from "./providers";
+import { issuerOf, providers } from "./providers";
 
 const publicProviders = (env: Env) => providers(env).map((p) => ({ id: p.id, name: p.name }));
 
 /** GET /api/signin: no credential needed, no subrequest unless a claim code is configured. */
 export async function signInInfo(env: Env): Promise<Response> {
-  const claim = env.ADMIN_CLAIM ? !(await registry(env).signinSettings()).claimed : false;
+  // Open only while unclaimed and with a code long enough to count (signin/flow.ts MIN_CLAIM).
+  const claim = (env.ADMIN_CLAIM ?? "").length >= 32 ? !(await registry(env).signinSettings()).claimed : false;
   return json({ providers: publicProviders(env), claim });
 }
 
@@ -31,11 +32,12 @@ export async function signInRoutes(req: Request, env: Env, parts: string[], auth
     if (!a || a.type !== "User") fail(403, "only people have linked identities");
     if (parts.length === 2 && m === "GET") {
       const ids = await registry(env).signinIdentities(a!.login);
-      const names = new Map(providers(env).map((p) => [p.id as string, p.name]));
-      return json(ids.map((i) => ({ ...i, providerName: names.get(i.provider) ?? i.provider, enabled: names.has(i.provider) })));
+      const on = providers(env);
+      const names = new Map(on.map((p) => [p.id as string, p.name]));
+      return json(ids.map((i) => ({ ...i, providerName: names.get(i.provider) ?? i.provider, enabled: on.some((p) => p.id === i.provider && issuerOf(p) === i.issuer) })));
     }
     if (parts.length === 4 && m === "DELETE") {
-      const r = await registry(env).signinUnlink(a!.login, { provider: parts[2], subject: parts[3] });
+      const r = await registry(env).signinUnlink(a!.login, { provider: parts[2], subject: parts[3] }, providers(env).map((p) => ({ provider: p.id, issuer: issuerOf(p) })));
       if (r === "missing") fail(404, "no such linked identity");
       if (r === "last") fail(409, "that's your only linked identity: link another before removing it");
       return new Response(null, { status: 204 });

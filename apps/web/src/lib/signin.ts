@@ -15,10 +15,10 @@ export const SIGNIN_ERRORS: Record<string, string> = {
   linked: "That identity is already linked to an account. Sign in with it again.",
   session: "Your session changed while linking. Sign in and try again.",
   linked_other: "That identity is already linked to another account here. Sign in with it to use that account, or unlink it there first.",
-  code_invalid: "That claim link isn't valid.",
+  linked_full: "You've linked as many sign-in methods as an account may have. Unlink one first.",
+  busy: "Too many attempts from here. Wait a minute, then try again.",
 };
 
 export const errorText = (code: string | null): string | null => (code ? (SIGNIN_ERRORS[code] ?? "Signing in didn't work. Start again.") : null);
 
-/** A same-site path to go to after signing in; anything else is "/". */
-export const safeNext = (v: string | null): string => (v && /^\/(?![/\\])/.test(v) ? v : "/");
+export { safeNext } from "../../../gateway/src/signin/next";

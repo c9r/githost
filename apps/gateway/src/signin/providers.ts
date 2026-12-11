@@ -35,19 +35,36 @@ export function providers(env: Env): Provider[] {
     const web = trim(env.AUTH_GITHUB_URL).replace(/\/+$/, "") || "https://github.com";
     // github.com's API is api.github.com; a GitHub Enterprise Server's is <origin>/api/v3.
     const api = trim(env.AUTH_GITHUB_API_URL).replace(/\/+$/, "") || (web === "https://github.com" ? "https://api.github.com" : `${web}/api/v3`);
-    out.push({ id: "github", name: "GitHub", kind: "github", clientId: gh.id, clientSecret: gh.secret, web, api });
+    if (trusted(web) && trusted(api)) out.push({ id: "github", name: "GitHub", kind: "github", clientId: gh.id, clientSecret: gh.secret, web, api });
+    else console.warn("signin: AUTH_GITHUB_URL / AUTH_GITHUB_API_URL must be https; GitHub sign-in is off");
   }
   const go = { id: trim(env.AUTH_GOOGLE_CLIENT_ID), secret: trim(env.AUTH_GOOGLE_CLIENT_SECRET) };
-  if (go.id && go.secret)
+  if (go.id && go.secret && trusted(trim(env.AUTH_GOOGLE_ISSUER) || GOOGLE_ISSUER))
     out.push({ id: "google", name: "Google", kind: "oidc", clientId: go.id, clientSecret: go.secret, issuer: trim(env.AUTH_GOOGLE_ISSUER) || GOOGLE_ISSUER });
   const oi = { issuer: trim(env.AUTH_OIDC_ISSUER), id: trim(env.AUTH_OIDC_CLIENT_ID), secret: trim(env.AUTH_OIDC_CLIENT_SECRET) };
-  if (oi.issuer && oi.id && oi.secret)
+  if (oi.issuer && oi.id && oi.secret && !trusted(oi.issuer)) console.warn("signin: AUTH_OIDC_ISSUER must be https; OIDC sign-in is off");
+  else if (oi.issuer && oi.id && oi.secret)
     out.push({ id: "oidc", name: trim(env.AUTH_OIDC_NAME) || "Single sign-on", kind: "oidc", clientId: oi.id, clientSecret: oi.secret, issuer: oi.issuer });
   return out;
 }
 
 export function provider(env: Env, id: string): Provider | null {
   return providers(env).find((p) => p.id === id) ?? null;
+}
+
+/** Who vouches for a provider's subjects: the OIDC issuer, or GitHub's web origin. */
+export function issuerOf(p: Provider): string {
+  return p.kind === "github" ? p.web! : p.issuer!;
+}
+
+/** https, or http only on loopback (the local mock IdP): never a provider over plain http. */
+function trusted(u: string): boolean {
+  try {
+    const x = new URL(u);
+    return x.protocol === "https:" || (x.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(x.hostname));
+  } catch {
+    return false;
+  }
 }
 
 /** Where a provider sends the browser back: registered with the provider by the operator. */
