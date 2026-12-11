@@ -356,6 +356,6 @@ export const routes: Route[] = [
   { method: "GET", pattern: `${T}/repos`, action: "user", handler: teamRepos },
   { method: "PUT", pattern: `${T}/repos/:owner/:repo`, action: "user", handler: teamRepoGrant },
   { method: "DELETE", pattern: `${T}/repos/:owner/:repo`, action: "user", handler: teamRepoGrant },
-  { method: "POST", pattern: "/user/repos", action: "user", handler: createUserRepo },
-  { method: "POST", pattern: "/orgs/:org/repos", action: "user", handler: createOrgRepo },
+  { method: "POST", pattern: "/user/repos", action: "user", fineGrained: "create-repository", handler: createUserRepo },
+  { method: "POST", pattern: "/orgs/:org/repos", action: "user", fineGrained: "create-repository", handler: createOrgRepo },
 ];
