@@ -1,6 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import type { Association } from "./auth/can";
-import type { Env } from "./env";
+import { type Env, repoStub } from "./env";
 import type { Kind } from "./registry";
 import type { IndexedReview, RepoSummaryRow } from "./events/index-do";
 import { ZERO_ID } from "./wire";
@@ -1401,11 +1401,11 @@ export class Repo extends DurableObject<Env> {
   ): Promise<Result<{ n: number; pull: pulls.PullData }>> {
     if (pack) await this.addPack(pack.key, pack.objects, pack.bytes, pack.duplicates, pack.agent, pack.known, pack.commits);
     if (!network || network !== this.meta("network")) return { error: "the head repository is not in this repository's fork network", status: 422 };
-    const r = this.tx((db, now) => pulls.openPull(db, a, pull, now));
+    const r = await this.tx((db, now) => pulls.openPull(db, a, pull, now));
     if ("error" in r) return r;
     // The fork's outgoing link, from here: this call's subrequest, not the Worker's, so POST
     // /pulls from a fork stays within its fixed count (tests/api/audit.mjs).
-    await this.env.REPO.get(this.env.REPO.idFromName(link.fork.toLowerCase())).linkPull(pull.headRef, link.base, link.baseKey, r.ok);
+    await repoStub(this.env, link.fork).linkPull(pull.headRef!, link.base, link.baseKey, r.ok);
     return { ok: { n: r.ok, pull: pulls.getPull(this.sql, r.ok)! } };
   }
 
