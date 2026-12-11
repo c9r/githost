@@ -24,25 +24,30 @@ Locally: `pnpm install --frozen-lockfile`, then `PORT=8787 ACCEPTANCE_TOKEN=… 
 
 ## What it looks like
 
-Screenshots of the web UI with demo data (`pnpm demo:seed`; its times come from a dev-only clock, docs/API.md), refreshed now and then rather
-than on every commit. The full sets, every page in light and dark at desktop and phone
-widths with a critique of each, are in the program repository under `ui-review/<sha>/`.
+Screenshots of the web UI with demo data (`pnpm demo:seed`; its times come from a dev-only clock,
+docs/API.md), taken by `scripts/ui-shots.mjs` (githost `0000000`). A landing that changes how pages
+look refreshes them.
 
-**Needs you**: what's waiting on a person, in order: ready to merge, awaiting a verdict,
-blocked on conflicts, and what each agent did since you last looked (githost `3bbaac8`,
-light, 1440 wide).
+**The Overview**: what each agent did lately (and for whom, with its session), the pull requests
+in motion and why each is where it is, those where your view is wanted, and those that are yours to
+merge. Light and dark, 1440 wide.
 
-![The "Needs you" page in light mode at 1440 wide](docs/screenshots/needs-you.light.1440.webp)
+![The Overview in light mode at 1440 wide](docs/screenshots/overview.light.1440.webp)
 
-**A review**: who wants to change what, the conversation, and the decision: approve,
-reject, comment to redirect the agent, merge (githost `3bbaac8`, dark, 1440 wide, top of page).
+![The Overview in dark mode at 1440 wide](docs/screenshots/overview.dark.1440.webp)
 
-![A review page in dark mode at 1440 wide](docs/screenshots/review.dark.1440.webp)
+**A pull request**: the title and state, which agent opened it, for whom and from which session
+(provenance), and Next: what happens next. Then the conversation on a rail, the merge panel saying
+what main asks for and what's missing, and Weigh in: approve this head, give the author feedback, or
+ask someone else for their view. Light and dark, 1440 wide.
 
-**On a phone**: the same front page at 390 wide; tables become cards so every action
-stays on screen (githost `3bbaac8`, light).
+![A pull request in light mode at 1440 wide](docs/screenshots/pull.light.1440.webp)
 
-<img src="docs/screenshots/needs-you.light.390.webp" width="300" alt="The Needs you page on a phone, 390 wide">
+![A pull request in dark mode at 1440 wide](docs/screenshots/pull.dark.1440.webp)
+
+**On a phone**: the same pull request at 390 wide, dark.
+
+<img src="docs/screenshots/pull.dark.390.webp" width="300" alt="A pull request on a phone, 390 wide, in dark mode">
 
 ## How it was built
 

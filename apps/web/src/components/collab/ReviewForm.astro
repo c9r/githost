@@ -113,7 +113,7 @@ const who = v?.delegate.asker?.login ?? (!author ? pull.user.login : v?.delegate
   .rf-choice > input[type="radio"] { position: absolute; inset: 0; opacity: 0; margin: 0; cursor: pointer; }
   .rf-choice:has(input:focus-visible) { outline: var(--focus-width) solid var(--focus-color); outline-offset: var(--focus-offset); }
   .rf-icon { grid-area: icon; display: inline-flex; align-items: center; justify-content: center; width: 2rem; height: 2rem; border-radius: var(--radius-full); color: var(--tone); background: var(--tint); }
-  .rf-name { grid-area: name; display: flex; align-items: center; gap: var(--space-2); font-size: var(--text-sm); font-weight: var(--fw-semibold); padding-top: 0.125rem; }
+  .rf-name { grid-area: name; display: flex; align-items: center; gap: var(--space-2); font-size: var(--text-sm); font-weight: var(--fw-medium); padding-top: 0.125rem; }
   .rf-what { grid-area: what; font-size: var(--text-meta); color: var(--fg-muted); }
   .rf-key { opacity: 0; transition: opacity 120ms; margin-left: auto; font: 500 var(--text-xs) / 1 var(--font-mono); color: var(--fg-subtle); border: 1px solid var(--border-default); border-radius: var(--radius-sm); padding: 2px 5px; background: var(--bg-subtle); }
   /* The keys show while the decision is in use (hover or focus), so at rest each card is a name and its effect. */
