@@ -86,7 +86,8 @@ async function indexAll(env: SearchEnv, repo: string, at: number): Promise<Index
  * A walk in progress finishes before the next starts at the new tip, so a push mid-walk adds
  * one walk over just its new commits. A force push walks the new tip down to the commits it
  * shares with what's indexed; commits that left the branch stay searchable (their objects stay
- * readable: nothing prunes them).
+ * readable: nothing prunes them). An index the earlier walker left (it paged down from the tip
+ * and could stop early) is deleted a page a step first, then walked afresh.
  */
 export async function walkCommits(env: SearchEnv, repo: string): Promise<void> {
   const search = searchStub(env);
@@ -94,6 +95,11 @@ export async function walkCommits(env: SearchEnv, repo: string): Promise<void> {
   const tip = tipOf(st);
   let walk = walk0 as CommitWalk;
   for (let i = 0; i < LOG_PAGES; i++) {
+    // The earlier walker's index (no closure under ancestry): delete it a page a step, then walk.
+    if (walk.legacy) {
+      walk = await search.resetCommitWalk(repo);
+      continue;
+    }
     if (!walk.walkTip) {
       if (!tip || tip === walk.indexedTip) return;
       walk = { ...walk, walkTip: tip, frontier: [tip] };
