@@ -17,6 +17,10 @@ export async function collab(t) {
   await git(work, "commit", "-qm", "first");
   const c1 = await git(work, "rev-parse", "HEAD");
   const api = (p) => `/api/repos/${R}${p}`;
+  // The repository's own events, payloads whole (the Repo DO's; the cross-repository feed slims
+  // them), as GitHub's PullRequestEvent payloads.
+  const pullEvents = async (who) =>
+    (await ok("GET", `/api/v3/repos/acceptance/${R}/events?per_page=100`, { auth: bearer(who) })).filter((e) => e.type === "PullRequestEvent").map((e) => e.payload);
 
   let n1;
   await check("collab: a refs/for push is a pull request; refs/pull/<n>/head is advertised", async () => {
@@ -250,6 +254,7 @@ export async function collab(t) {
     for (const [t, a] of [["pull_request", "opened"], ["pull_request", "synchronize"], ["pull_request", "edited"], ["pull_request", "review_requested"], ["pull_request_review", "submitted"], ["pull_request_review", "dismissed"], ["pull_request_review_comment", "created"]])
       expect(f.events.some((e) => e.type === t && e.action === a && e.number === n), `missing ${t}.${a}`);
     // GitHub's payload core, as the CI trigger reads it, on open and on every new head.
+    // The feed keeps what names them (`ref`, `sha`), so this reads the feed's own row.
     const sync = f.events.filter((e) => e.type === "pull_request" && e.action === "synchronize" && e.number === n).pop();
     eq([sync.pull_request.number, sync.pull_request.head.ref, sync.pull_request.head.sha, sync.pull_request.base.ref], [n, "feature", pr.head.sha, "main"], "pull_request payload");
     expect(/^[0-9a-f]{40}$/.test(sync.pull_request.base.sha), "base sha");
@@ -674,11 +679,12 @@ export async function collab(t) {
     }
     expect(ev.events.some((e) => e.action === "synchronize" && e.number === n && e.agent === rita.name), `synchronize attributed to the pusher ${JSON.stringify(ev.events.filter((e) => e.number === n).map((e) => [e.action, e.agent]))}`);
     // CI tells fork runs apart only by pull_request.head.repo (no secrets, read-only token): required on fork events.
+    const whole = await pullEvents(walt);
     for (const action of ["opened", "synchronize"]) {
-      const e = ev.events.find((x) => x.action === action && x.number === n);
+      const e = whole.find((x) => x.action === action && x.number === n);
       eq([e?.pull_request?.head?.repo?.full_name, e?.pull_request?.head?.repo?.fork], [fork, true], `${action}: pull_request.head.repo ${JSON.stringify(e)}`);
     }
-    const sync = ev.events.find((e) => e.action === "synchronize" && e.number === n);
+    const sync = whole.find((e) => e.action === "synchronize" && e.number === n);
     eq(sync.pull_request?.author_association, "NONE", `synchronize carries the stored author_association ${JSON.stringify(sync)}`);
     // Merge in the base; the fork's commits land there.
     await ok("POST", api(`/pulls/${n}/reviews`), { auth: bearer(walt), body: { event: "APPROVE" } });
