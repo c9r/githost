@@ -8,6 +8,7 @@ import { repoStub } from "../env";
 import { adopt } from "../forks/adopt";
 import { type CollabCtx, type Route, body, fail, int, nullStr, oneOf, optStr, page, paging, part, reply, str, strList, unwrap, user, withHeaders } from "../issues/http";
 import { collaborators, issueRoutes } from "../issues/routes";
+import { commentJson } from "../issues/shape";
 import type { IssuePatch } from "../issues/store";
 import type { CollabOp } from "../repo";
 import type { Blocker } from "./gate";
@@ -570,6 +571,67 @@ export const pullRoutes: Route[] = [
         reviews: await part(page(at("/reviews"), rv.items.map((v) => reviewJson(c, n, v)), rv.total, first)),
         review_comments: await part(page(at("/comments"), rc.items.map((m) => reviewCommentJson(c, m)), rc.total, first)),
       });
+    },
+  },
+  {
+    // Ours: everything `gh pr view` / `gh pr checks` (GraphQL, api/graphql) read about one pull
+    // request in one Repo DO call (pullView): the pull as GET pull answers it (viewer, blockers, a
+    // fork that's gone), its first 100 reviews, review comments and conversation comments (each
+    // {status, body, link} as its own GET would answer; the last 100 conversation comments too), the head commit's latest 100 check runs
+    // and combined status (CI's store on the same sql, as GET …/commits/:sha/check-runs and
+    // …/status answer them; null without checks:read), and the base's required check contexts.
+    // Fixed: GET pull's calls exactly, a 304 before the engine as GET pull does; the validator
+    // is the Repo DO's version, which CI's writes move too. tests/api/audit.mjs holds it.
+    method: "GET",
+    pattern: "/pulls/:number/view",
+    action: "pulls:read",
+    async handler(c) {
+      const n = int(c.params.number, "pull request");
+      const first = { page: 1, perPage: 100 };
+      const comments = c.can("issues:read");
+      const checks = c.can("checks:read");
+      let view =
+        (await c.stub.pullView(n, {
+          reviews: first,
+          reviewComments: first,
+          ...(comments ? { comments: { perPage: 100 } } : {}),
+          ...(checks ? { checks: { perPage: 100 }, required: true } : {}),
+        })) ?? fail(404, "pull request not found");
+      // As GET pull: a fork's head can go without this repository changing, so look before any 304.
+      const p = view.pull.pull;
+      let fresh = true;
+      if (p.headRepo && p.headKey && !p.headGone) {
+        const rn = parseRepo(p.headRepo);
+        if ((rn ? await repoStub(c.env, rn.full).storageKeyHere() : null) !== p.headKey) {
+          view = { ...view, pull: (await c.stub.forkHeadGone(n, p.headKey)) ?? view.pull };
+          fresh = false;
+        }
+      }
+      if (fresh) {
+        const cond = await c.conditional(view.version);
+        if (cond.notModified) return cond.notModified;
+      }
+      const settled = await live(c, view);
+      const at = (path: string) => new URL(`${c.apiBase}${path}`);
+      const rv = view.reviews!;
+      const rc = view.reviewComments!;
+      const cm = view.comments;
+      const cl = view.commentsLast;
+      const ok = <T,>(v: T) => (v && typeof v === "object" && "$error" in v ? null : v);
+      return withHeaders(
+        reply({
+          pull: await part(reply(withViewer(c, settled))),
+          reviews: await part(page(at(`/pulls/${n}/reviews`), rv.items.map((v) => reviewJson(c, n, v)), rv.total, first)),
+          review_comments: await part(page(at(`/pulls/${n}/comments`), rc.items.map((m) => reviewCommentJson(c, m)), rc.total, first)),
+          comments: cm ? await part(page(at(`/issues/${n}/comments`), cm.items.map((m) => commentJson(c, m)), cm.total, first)) : null,
+          // The last 100 or more (to the end), from `offset`: for a reader that wants the newest.
+          comments_last: cl ? { offset: cl.offset, body: cl.items.map((m) => commentJson(c, m)) } : null,
+          check_runs: checks ? ok(view.checkRuns) : null,
+          status: checks ? ok(view.status) : null,
+          required_checks: checks ? (view.required ?? []) : null,
+        }),
+        (await c.conditional(settled.version)).headers,
+      );
     },
   },
   {

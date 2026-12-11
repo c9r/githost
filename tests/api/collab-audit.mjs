@@ -104,6 +104,7 @@ export async function collabAudit(t) {
       await ok("GET", p(`/pulls/${n}`), { auth: bearer(walt) });
       // The pull request page's bundles: 300 files, 51 owner sets, 100 threads, every rule on.
       await ok("GET", p(`/pulls/${n}/page`), { auth: bearer(walt) });
+      await ok("GET", p(`/pulls/${n}/view`), { auth: bearer(walt) });
       await ok("GET", p(`/issues/${n}/page`), { auth: bearer(walt) });
       await ok("GET", p("/pulls?state=all&per_page=100"), { auth: bearer(reader) });
       await ok("GET", p(`/pulls/${n}/commits?per_page=100&page=2`), { auth: bearer(reader) });
