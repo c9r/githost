@@ -363,7 +363,11 @@ are where the lines were in `commit`, following renames. Each commit appears onc
 `commits`. Results are cached by (commit, path, ranges), so a repeat costs nothing in the
 engine. Each commit carries `account`: `{"login", "type": "User"|"Bot"}` where its author email
 is this host's noreply address for an account, else null (a claim, as on GitHub; who pushed is
-the verified fact). 404 if `path` isn't a file at `ref`.
+the verified fact). 404 if `path` isn't a file at `ref`. Blame is capped, as GitHub times blame
+out: past 10 s or 50,000 commits of history it stops and answers 422 `{"error": "Timeout: blame
+of <path> took too long to compute (<which cap>). Narrow it: …", "cap": "time"|"commits",
+"commitsTraversed", "ms"}`. A range of lines (`ranges`) or an older starting commit (`ref`)
+walks less.
 
 ### `GET /api/repos/:repo/tags?page=1&per_page=30`
 A page of tags (at most 100), newest commit first (by the peeled commit's time, then name):

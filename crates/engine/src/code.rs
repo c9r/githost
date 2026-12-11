@@ -789,7 +789,8 @@ fn blame_capped(path: &str, cap: BlameCap, walked: usize, took: std::time::Durat
     };
     json!({
         "error": format!("Timeout: blame of {path} took too long to compute ({why}). \
-            Blame a narrower line range, or at an older commit."),
+            Narrow it: blame a range of lines (ranges=10-20), or a range of commits by starting \
+            from an older one (ref=<commit>)."),
         "cap": name, "commitsTraversed": walked, "ms": took.as_millis() as u64,
     })
 }
@@ -1027,7 +1028,13 @@ mod tests {
         assert!(out.is_err());
         let v = blame_capped("hot.txt", BlameCap::Commits, 50_001, std::time::Duration::from_millis(1500));
         assert_eq!((v["cap"].as_str(), v["commitsTraversed"].as_u64()), (Some("commits"), Some(50_001)));
-        assert!(v["error"].as_str().unwrap().starts_with("Timeout: blame of hot.txt took too long"));
+        assert_eq!(
+            v["error"].as_str().unwrap(),
+            "Timeout: blame of hot.txt took too long to compute (it walked more than 50000 commits of history). \
+             Narrow it: blame a range of lines (ranges=10-20), or a range of commits by starting from an older one (ref=<commit>)."
+        );
+        let v = blame_capped("hot.txt", BlameCap::Time, 7, std::time::Duration::from_secs(10));
+        assert!(v["error"].as_str().unwrap().contains("(it took longer than 10 s)"), "{v}");
     }
 
     #[test]
