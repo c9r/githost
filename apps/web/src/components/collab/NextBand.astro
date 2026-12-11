@@ -1,0 +1,39 @@
+---
+/**
+ * Whose move it is, under a pull request's or issue's title: the page's most useful sentence, in a
+ * band of its own at reading size, its icon toned by whose move it is, and the clay of "yours" (the
+ * app's own voice) when the move is the viewer's. The sentence is the default slot; an action (a
+ * button or link) may follow in `action`.
+ *
+ * @example <NextBand tone="author" icon="pencil">builder-7 is on the review comments.</NextBand>
+ */
+import Icon from "../Icon.astro";
+import type { IconName } from "../icons";
+interface Props {
+  tone: "author" | "reviewers" | "merger" | "bad" | "progress" | "idle";
+  icon: IconName;
+  mine?: boolean;
+}
+const { tone, icon, mine = false } = Astro.props;
+---
+<div class:list={["next", `next-${mine ? "mine" : tone}`]}>
+  <span class="next-icon" aria-hidden="true"><Icon name={icon} size={16} /></span>
+  <p class="next-line"><span class="next-k">Next</span> <slot /></p>
+  <slot name="action" />
+</div>
+<style>
+  .next { grid-area: waiting; display: flex; align-items: center; gap: var(--space-3); padding: var(--space-3) var(--space-4); border: 1px solid var(--border-default); background: var(--bg-canvas); }
+  .next-icon { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 2rem; height: 2rem; border-radius: var(--radius-full); background: var(--bg-neutral); color: var(--fg-muted); }
+  .next-line { flex: 1 1 auto; margin: 0; font-size: var(--text-md); line-height: 1.45; color: var(--fg-default); min-width: 0; }
+  .next-line :global(strong) { font-weight: var(--fw-medium); }
+  .next-k { font-size: var(--text-meta); font-weight: var(--fw-medium); letter-spacing: 0.06em; text-transform: uppercase; color: var(--fg-muted); margin-right: var(--space-2); }
+  .next-author .next-icon { background: var(--bg-attention-subtle); color: var(--fg-attention); }
+  .next-bad .next-icon { background: var(--bg-danger-subtle); color: var(--fg-danger); }
+  .next-reviewers .next-icon { background: var(--bg-accent-subtle); color: var(--fg-accent); }
+  .next-merger .next-icon, .next-progress .next-icon { background: var(--bg-success-subtle); color: var(--fg-success); }
+  .next-mine { border-color: color-mix(in oklab, var(--fg-accent) 40%, var(--border-default)); background: color-mix(in oklab, var(--bg-accent-subtle) 55%, var(--bg-canvas)); }
+  .next-mine .next-icon { background: var(--bg-accent-subtle); color: var(--fg-accent); }
+  .next-line :global(a) { color: var(--fg-default); text-decoration-line: underline; text-decoration-color: var(--border-default); }
+  .next-line :global(a:is(:hover, :focus-visible)) { color: var(--fg-accent); text-decoration-color: currentColor; }
+  @media (max-width: 33.99rem) { .next { flex-wrap: wrap; } }
+</style>

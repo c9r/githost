@@ -10,9 +10,12 @@ import Comment from "../../../../components/collab/Comment.astro";
 import Composer from "../../../../components/collab/Composer.astro";
 import EventRow from "../../../../components/collab/EventRow.astro";
 import IssueState from "../../../../components/collab/IssueState.astro";
+import NextBand from "../../../../components/collab/NextBand.astro";
+import IdentityMark from "../../../../components/IdentityMark.astro";
+import Icon from "../../../../components/Icon.astro";
 import Sidebar from "../../../../components/collab/Sidebar.astro";
 import Layout from "../../../../layouts/Layout.astro";
-import { abilities, kindOf, ms } from "../../../../lib/collab";
+import { abilities, kindOf, ms, names, ownersOf } from "../../../../lib/collab";
 import { after, failure, issueAction } from "../../../../lib/collab-forms";
 import { issuePath, newIssuePath, plural, pullPath, repoParam } from "../../../../lib/format";
 import { flash, load } from "../../../../lib/page";
@@ -50,6 +53,30 @@ const timeline: Item[] = [
   ...events.items.filter((e) => e.event !== "opened").map((e) => ({ k: "e" as const, at: ms(e.created_at), e })),
 ].sort((a, b) => a.at - b.at);
 const editing = Astro.url.searchParams.get("edit") === "1" && can.can_edit.ok;
+// Whom each agent here acts for, from its account (agent_owner on what it wrote).
+const owners = ownersOf(undefined, [issue.user, ...comments.items.map((c) => c.user)]);
+// The pull requests that named this issue, newest first, from the conversation already loaded. A
+// source's state shows when the API gives it; until then a linked pull counts as in motion.
+type Src = NonNullable<(typeof events.items)[number]["source"]>["issue"] & { state?: string; pull_request?: { url: string; merged_at?: string | null } };
+const linked = new Map<number, { src: Src; by: string; at: number }>();
+for (const e of events.items) {
+  const src = e.source?.issue as Src | undefined;
+  // This repository's own pull requests only: the source's page is this repository's pull path.
+  const here = (u: string) => { try { return new URL(u).pathname; } catch { return u; } };
+  if (e.event !== "cross-referenced" || !src?.pull_request || here(src.html_url) !== pullPath(name, src.number)) continue;
+  linked.set(src.number, { src, by: e.actor?.login ?? "", at: ms(e.created_at) });
+}
+const pulls = [...linked.values()].sort((a, b) => b.at - a.at);
+const pullWord = (x: Src) => (x.pull_request?.merged_at ? "merged" : x.state === "closed" ? "closed" : x.state === "open" ? "open" : null);
+// The one to name first: by whoever the issue is assigned to (that's who's on it), else the newest.
+const moving = pulls.filter((p) => p.src.state !== "closed").sort((a, b) => Number(issue.assignees.some((u) => u.login === b.by)) - Number(issue.assignees.some((u) => u.login === a.by)));
+// Whose move on an issue: the viewer's when it's assigned to them; else a linked pull request in
+// motion (who's on it, where); else whom it's assigned to; else that no one is on it yet.
+const meName = me?.name;
+const assigned = issue.assignees.map((a) => a.login);
+const isMine = !!meName && assigned.includes(meName);
+const open = issue.state === "open";
+const participants = [...new Map([issue.user, ...comments.items.map((c) => c.user)].map((u) => [u.login, u])).values()];
 ---
 <Layout title={`${issue.title} · Issue #${issue.number} · ${name}`} repo={{ name, tab: "issues", detail: repo }}>
   <div class="stack-lg">
@@ -66,8 +93,22 @@ const editing = Astro.url.searchParams.get("edit") === "1" && can.can_edit.ok;
           <h1 class="issue-title title-with-number">{issue.title} <span class="muted num">#{issue.number}</span></h1>
           <p class="issue-meta">
             <IssueState state={issue.state} reason={issue.state_reason} />
-            <span><Who name={issue.user.login} kind={kindOf(issue.user)} showKind /> opened this <Time at={ms(issue.created_at)} /> · {plural(issue.comments, "comment")}</span>
+            <span><Who name={issue.user.login} kind={kindOf(issue.user)} showKind forWhom={owners.get(issue.user.login)} /> opened this <Time at={ms(issue.created_at)} /> · {plural(issue.comments, "comment")}</span>
           </p>
+          {open && (isMine ? (
+            <NextBand tone="author" icon="person" mine>
+              <strong>It's yours.</strong>{moving[0] ? <> {moving[0].by} is on it in <a href={pullPath(name, moving[0].src.number)}>#{moving[0].src.number}</a>.</> : assigned.length > 1 ? <> With {names(assigned.filter((l) => l !== meName))}.</> : null}
+              <a slot="action" class="btn btn-sm" href="#new-comment">Comment</a>
+            </NextBand>
+          ) : moving[0] ? (
+            <NextBand tone="progress" icon="git-pull-request">
+              <span>{moving[0].by} is on it in <a href={pullPath(name, moving[0].src.number)}>{moving[0].src.title} <span class="muted">#{moving[0].src.number}</span></a>.{moving.length > 1 ? <> {moving.length === 2 ? `${moving[1].by}'s #${moving[1].src.number} mentions it too.` : `${moving.length - 1} more pull requests mention it.`}</> : null}</span>
+            </NextBand>
+          ) : assigned.length ? (
+            <NextBand tone="author" icon="person"><span>Assigned to {names(assigned)}.</span></NextBand>
+          ) : (
+            <NextBand tone="idle" icon="issue-opened"><span>No one is on this yet.</span></NextBand>
+          ))}
           <div class="btn-group title-actions">
             {can.can_edit.ok && <Button size="sm" href={`${here}?edit=1`}>Edit</Button>}
             <Button size="sm" variant="primary" href={newIssuePath(name)}>New issue</Button>
@@ -81,33 +122,83 @@ const editing = Astro.url.searchParams.get("edit") === "1" && can.can_edit.ok;
 
     <div class="cols">
       <div class="stack-lg main-col">
-        <section aria-labelledby="conv-h" class="stack" id="comments">
+        <section aria-labelledby="conv-h" class="conv" id="comments">
           <h2 id="conv-h" class="sr-only">Conversation</h2>
-          <Comment id="issue-body" user={issue.user} at={issue.created_at} verb="opened this" body={issue.body} reactions={issue.reactions} target={`issue:${issue.number}`} canReact={can.can_comment.ok} isAuthor />
+          <Comment id="issue-body" user={issue.user} forWhom={owners.get(issue.user.login)} at={issue.created_at} verb="opened this" body={issue.body} reactions={issue.reactions} target={`issue:${issue.number}`} canReact={can.can_comment.ok} isAuthor />
           <ol class="tl">
             {timeline.map((it) => it.k === "c" ? (
-              <li class="tl-c"><Comment id={`issuecomment-${it.c.id}`} user={it.c.user} at={it.c.created_at} body={it.c.body} reactions={it.c.reactions} target={`comment:${it.c.id}`} canReact={can.can_comment.ok} isAuthor={isAuthor(it.c.user.login)} /></li>
+              <li class="tl-c"><Comment id={`issuecomment-${it.c.id}`} user={it.c.user} forWhom={owners.get(it.c.user.login)} at={it.c.created_at} body={it.c.body} reactions={it.c.reactions} target={`comment:${it.c.id}`} canReact={can.can_comment.ok} isAuthor={isAuthor(it.c.user.login)} /></li>
             ) : <EventRow repo={name} e={it.e} milestones={msNames} />)}
           </ol>
         </section>
-        <Composer noun="issue" state={issue.state} reason={issue.state_reason} can={can} />
+        {me ? (
+          <div class="gutter-item" id="new-comment">
+            <span class="gutter-mark"><IdentityMark name={me.name} kind={me.kind} size={32} /></span>
+            <Composer noun="issue" state={issue.state} reason={issue.state_reason} can={can} />
+          </div>
+        ) : <Composer noun="issue" state={issue.state} reason={issue.state_reason} can={can} />}
       </div>
-      <Sidebar repo={name} issue={issue} labels={labels.items} milestones={milestones.items} assignees={people.items} can={can.can_label} />
+      <Sidebar repo={name} issue={issue} labels={labels.items} milestones={milestones.items} assignees={people.items} can={can.can_label}>
+        <section class="side-sec" aria-labelledby="side-dev">
+          <h2 id="side-dev" class="side-h">Development</h2>
+          {pulls.length === 0 ? <p class="muted small">No pull request mentions this yet</p> : (
+            <ul class="side-list">
+              {pulls.map(({ src, by }) => (
+                <li class="dev"><Icon name="git-pull-request" /><span class="dev-main"><a href={pullPath(name, src.number)}>{src.title}</a><span class="dev-meta">#{src.number} · {by}{owners.get(by) ? ` for ${owners.get(by)}` : ""}{pullWord(src) ? ` · ${pullWord(src)}` : ""}</span></span></li>
+              ))}
+            </ul>
+          )}
+        </section>
+        <section class="side-sec" aria-labelledby="side-people">
+          <h2 id="side-people" class="side-h">In this conversation <span class="side-n">{participants.length}</span></h2>
+          <ul class="people">
+            {participants.map((u) => <li><span class="people-who"><Who name={u.login} kind={kindOf(u)} size={24} />{owners.get(u.login) && <span class="people-for">for {owners.get(u.login)}</span>}</span><span class="people-kind">{kindOf(u) === "agent" ? "agent" : "person"}{u.login === issue.user.login ? " · author" : ""}</span></li>)}
+          </ul>
+        </section>
+      </Sidebar>
     </div>
   </div>
 </Layout>
 <style>
-  /* Title, then state and author, then the actions: on a phone in that order; wider, the actions sit
-     top right, beside the title. */
-  .title-row { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-areas: "title" "meta" "actions"; gap: var(--space-3); padding-bottom: var(--space-3); border-bottom: 1px solid var(--border-default); }
+  /* Title, state and author, whose move it is, then the actions: on a phone in that order; wider, the
+     actions sit top right, beside the title. The same header as a pull request's. */
+  .title-row { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-areas: "title" "meta" "waiting" "actions"; gap: var(--space-3); }
   @media (min-width: 34rem) {
-    .title-row { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "title actions" "meta meta"; }
+    .title-row { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "title actions" "meta meta" "waiting waiting"; }
   }
-  .issue-title { grid-area: title; margin: 0; font-size: var(--text-xl); font-weight: var(--fw-normal); overflow-wrap: anywhere; min-width: 0; }
-  .title-actions { grid-area: actions; align-self: start; }
-  .title-row .issue-meta { grid-area: meta; padding-bottom: 0; border-bottom: 0; }
-  .issue-title .num { font-weight: var(--fw-normal); }
-  .issue-meta { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; margin: 0; color: var(--fg-muted); font-size: var(--text-sm); padding-bottom: var(--space-3); border-bottom: 1px solid var(--border-default); }
-  .tl { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-3); }
-  .main-col { min-width: 0; }
+  .issue-title { grid-area: title; margin: 0; font-size: var(--text-title); font-weight: var(--fw-semibold); line-height: 1.2; letter-spacing: -0.024em; overflow-wrap: anywhere; min-width: 0; text-wrap: balance; }
+  .issue-title .num { color: var(--fg-subtle); font-weight: var(--fw-normal); letter-spacing: 0; }
+  @media (max-width: 47.99rem) { .issue-title { font-size: var(--text-xl); } }
+  .title-actions { grid-area: actions; align-self: start; padding-top: var(--space-1); }
+  .issue-meta { grid-area: meta; display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-3); align-items: center; margin: 0; color: var(--fg-muted); font-size: var(--text-sm); }
+  /* The conversation: one rail down the gutter, from the description to the last word, as on a pull
+     request; it ends where the viewer's own mark begins what they're about to write. */
+  .main-col { position: relative; min-width: 0; }
+  .conv { position: relative; display: flex; flex-direction: column; gap: var(--space-4); }
+  .conv::before { content: ""; position: absolute; left: calc(1rem - 1px); top: var(--space-5); bottom: var(--space-5); width: 2px; background: var(--border-default); }
+  .conv > :global(*) { position: relative; }
+  .tl { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-4); }
+  .gutter-item { display: grid; grid-template-columns: 2rem minmax(0, 1fr); gap: var(--space-4); align-items: start; }
+  .gutter-mark { padding-top: var(--space-3); }
+  @media (max-width: 47.99rem) {
+    .conv::before { display: none; }
+    .gutter-item { grid-template-columns: minmax(0, 1fr); }
+    .gutter-mark { display: none; }
+  }
+  .side-sec { padding: var(--space-4) var(--card-pad); border-bottom: 1px solid var(--border-muted); display: flex; flex-direction: column; gap: var(--space-2); }
+  .side-sec p { margin: 0; }
+  .side-h { font-size: var(--text-meta); font-weight: var(--fw-semibold); color: var(--fg-muted); margin: 0; }
+  .side-n { font-weight: var(--fw-normal); color: var(--fg-subtle); margin-left: var(--space-1); }
+  .side-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-3); font-size: var(--text-sm); }
+  .dev { display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: var(--space-2); align-items: start; }
+  .dev > :global(svg) { margin-top: 3px; color: var(--fg-success); }
+  .dev-main { display: flex; flex-direction: column; min-width: 0; }
+  .dev-main a { color: var(--fg-default); font-weight: var(--fw-medium); overflow-wrap: anywhere; min-height: 24px; display: inline-flex; align-items: center; }
+  .dev-main a:hover { color: var(--fg-accent); }
+  .dev-meta { font-size: var(--text-meta); color: var(--fg-muted); }
+  .people { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); font-size: var(--text-sm); }
+  .people li { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
+  .people-kind { font-size: var(--text-meta); color: var(--fg-subtle); white-space: nowrap; flex-shrink: 0; }
+  .people-who { display: flex; flex-direction: column; min-width: 0; }
+  .people-for { font-size: var(--text-meta); color: var(--fg-muted); padding-left: calc(24px + var(--space-2)); line-height: 1.3; }
 </style>
