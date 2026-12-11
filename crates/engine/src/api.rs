@@ -40,6 +40,7 @@ pub fn handle(cfg: &Cfg, repo: &str, action: &str, body: &[u8]) -> Out {
             "blob" => blob(&g, o)?,
             "highlight" => highlight(cfg, &g, o)?,
             "diff" => diff(cfg, &g, o)?,
+            "rawdiff" => super::rawdiff::rawdiff(&g, o)?,
             "merge" => merge(cfg, repo, g, o)?,
             "mergeability" => mergeability(g, o)?,
             "hunks" => hunks(&g, o)?,
