@@ -1,27 +1,33 @@
 // The sign-in API (docs/API.md "Sign-in"): what the sign-in pages show, a person's linked
 // identities, and an administrator's join policy and invites. One Registry call each.
 //
-//   GET    /api/signin                          providers enabled, whether the claim is open (public)
+//   GET    /api/instance (= /api/signin)        the instance's public facts (no credential): its name,
+//                                               join mode, providers, whether the claim is open
+//   PUT    /api/admin/instance                  {name}
 //   GET    /api/me/identities                   the signed-in person's linked identities
 //   DELETE /api/me/identities/<provider>/<sub>  unlink one (never the last)
 //   GET    /api/admin/signin                    join policy, domains, invites, providers
-//   PUT    /api/admin/signin                    {join: open|domains|invite, domains: [...]}
+//   PUT    /api/admin/signin                    {join: open|domains|invite, domains: [...], verifiedEmail?: bool}
 //   POST   /api/admin/signin/invites            {email}
 //   DELETE /api/admin/signin/invites/<email>
 
 import type { Authenticated } from "../auth/authorize";
 import { type Env, json, registry } from "../env";
 import { body, fail, str } from "../api/http";
-import { MAX_DOMAINS, normalizeDomain, normalizeEmail } from "./signin-ops";
+import { MAX_DOMAINS, normalizeDomain, normalizeEmail, normalizeName } from "./signin-ops";
 import { issuerOf, providers } from "./providers";
 
 const publicProviders = (env: Env) => providers(env).map((p) => ({ id: p.id, name: p.name }));
 
-/** GET /api/signin: no credential needed, no subrequest unless a claim code is configured. */
+/**
+ * GET /api/instance (also /api/signin): no credential needed, one Registry read. The join mode is
+ * public (it says whether to ask for an invite); the domain list and invites never are.
+ */
 export async function signInInfo(env: Env): Promise<Response> {
-  // Open only while unclaimed and with a code long enough to count (signin/flow.ts MIN_CLAIM).
-  const claim = (env.ADMIN_CLAIM ?? "").length >= 32 ? !(await registry(env).signinSettings()).claimed : false;
-  return json({ providers: publicProviders(env), claim });
+  const s = await registry(env).signinSettings();
+  // The claim is open only while unclaimed and with a code long enough to count (flow.ts MIN_CLAIM).
+  const claim = (env.ADMIN_CLAIM ?? "").length >= 32 && !s.claimed;
+  return json({ name: s.name, join: s.join, providers: publicProviders(env), claim });
 }
 
 /** Routes needing a principal; null when the path isn't one of these. */
@@ -44,6 +50,13 @@ export async function signInRoutes(req: Request, env: Env, parts: string[], auth
     }
     return null;
   }
+  if (parts[0] === "admin" && parts[1] === "instance" && parts.length === 2 && m === "PUT") {
+    if (!auth.principal?.admin) fail(403, "administrators only");
+    const v = await body(req);
+    const name = normalizeName(str(v.name, "name", 1000)) ?? fail(400, "name must be 1 to 60 characters");
+    const s = await registry(env).setInstanceName(name!);
+    return json({ name: s.name });
+  }
   if (parts[0] === "admin" && parts[1] === "signin") {
     if (!auth.principal?.admin) fail(403, "administrators only");
     const by = auth.principal!.name;
@@ -55,7 +68,8 @@ export async function signInRoutes(req: Request, env: Env, parts: string[], auth
       if (raw.length > MAX_DOMAINS) fail(400, `at most ${MAX_DOMAINS} domains`);
       const domains = [...new Set(raw.map((d) => (typeof d === "string" ? normalizeDomain(d) : null) ?? fail(400, `not a domain: ${String(d)}`)))];
       if (join === "domains" && !domains.length) fail(422, "list at least one domain, or choose another policy");
-      return json(await registry(env).setSigninPolicy({ join, domains }));
+      const verifiedEmail = v.verifiedEmail === undefined ? false : typeof v.verifiedEmail === "boolean" ? v.verifiedEmail : fail(400, "verifiedEmail must be true or false");
+      return json(await registry(env).setSigninPolicy({ join, domains, verifiedEmail }));
     }
     if (parts[2] === "invites" && parts.length === 3 && m === "POST") {
       const v = await body(req);

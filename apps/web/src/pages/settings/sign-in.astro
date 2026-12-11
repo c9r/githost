@@ -76,17 +76,22 @@ const describe = (i: LinkedIdentity) => i.email ?? `${i.providerName} account ${
                     {!i.enabled && " · this provider is no longer enabled here"}
                   </span>
                 </span>
-                {identities.length > 1 && (
-                  <span class="box-row-side">
+                <span class="box-row-side">
+                  {identities.length > 1 ? (
                     <Button size="sm" variant="outline-danger" href={`${here}?${new URLSearchParams({ confirm: "unlink", provider: i.provider, subject: i.subject })}`}>Unlink…</Button>
-                  </span>
-                )}
+                  ) : (
+                    <>
+                      <span class="hint" id="last-reason">Your only sign-in method</span>
+                      <Button size="sm" disabled aria-describedby="last-reason">Unlink…</Button>
+                    </>
+                  )}
+                </span>
               </li>
             ))}
           </ul>
         </Box>
       )}
-      {identities.length === 1 && <p class="muted small">This is your only linked method, so it can't be unlinked. Link another first.</p>}
+      {identities.length === 1 && <p class="muted small">This is your only linked method, so it can't be unlinked: link another first.</p>}
     </section>
 
     {info.providers.length > 0 && (

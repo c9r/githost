@@ -25,14 +25,25 @@ const { title, repo, current } = Astro.props;
 const me = Astro.locals.me;
 const links: SettingsLink[] = repo ? repoSettingsNav(repo.name) : userSettingsNav({ admin: me?.admin, human: me?.kind === "human" });
 const label = repo ? "Repository settings" : "Your settings";
+// Ungrouped entries first, under the scope's title; then each group under its own heading.
+const groups: { title: string; links: SettingsLink[] }[] = [{ title: repo ? "Settings" : "Your settings", links: links.filter((l) => !l.group) }];
+for (const l of links.filter((x) => x.group)) {
+  const g = groups.find((x) => x.title === l.group);
+  if (g) g.links.push(l);
+  else groups.push({ title: l.group!, links: [l] });
+}
 ---
 <Layout title={repo ? `${title} · Settings · ${repo.name}` : `${title} · Settings`} repo={repo ? { name: repo.name, tab: "settings", detail: repo.detail } : undefined} section={repo ? undefined : null}>
   <div class="settings">
     <nav class="settings-nav" aria-label={label}>
-      <p class="settings-nav-title" aria-hidden="true">{repo ? "Settings" : "Your settings"}</p>
-      <ul>
-        {links.map((l) => <li><a href={l.href} aria-current={l.key === current ? "page" : undefined}><Icon name={l.icon} />{l.label}</a></li>)}
-      </ul>
+      {groups.map((g, i) => (
+        <>
+          <p class="settings-nav-title" aria-hidden="true">{g.title}</p>
+          <ul aria-label={i > 0 ? g.title : undefined}>
+            {g.links.map((l) => <li><a href={l.href} aria-current={l.key === current ? "page" : undefined}><Icon name={l.icon} />{l.label}</a></li>)}
+          </ul>
+        </>
+      ))}
     </nav>
     <div class="settings-main">
       <slot />
@@ -45,6 +56,9 @@ const label = repo ? "Repository settings" : "Your settings";
     grid-template-columns: minmax(0, 14rem) minmax(0, 1fr);
     gap: var(--space-6);
     align-items: start;
+  }
+  .settings-nav ul + .settings-nav-title {
+    margin-top: var(--space-4);
   }
   .settings-nav-title {
     font-size: var(--text-xs);
