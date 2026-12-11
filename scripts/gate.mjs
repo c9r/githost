@@ -46,13 +46,17 @@ const apiSuites = process.argv.includes("--no-api-shards")
     }));
 const SUITES = [
   { name: "tsc", cmd: ["pnpm", "-r", "typecheck"] },
-  { name: "unit", cmd: ["pnpm", "-r", "test"] },
+  // apps/web's in-browser checks (apps/web/test/ui.test.mjs) only when the change touches apps/web,
+  // and then in the platform browser rather than a local Chrome launch; otherwise jsdom only.
+  { name: "unit", cmd: ["pnpm", "-r", "test"],
+    env: () => (touches(["apps/web/"]) ? { UI_TEST_PROGRAM_BROWSER: "1" } : { UI_TEST_BROWSER: "0" }) },
   // Its own target dir (<target>/gate-cargo, kept between runs): beside the build stage, tests/serve's
   // cold rebuild and any other cargo in <target>, a test that spawns CARGO_BIN_EXE_* (crates/runner
   // e2e) could find it gone mid-uplift (NotFound, seen only when the build stage rebuilt).
   { name: "cargo", cmd: ["cargo", "test", "--workspace", "--offline"], build: false, env: () => ({ CARGO_TARGET_DIR: join(targetDir, "gate-cargo") }) },
   ...apiSuites,
-  { name: "web", cmd: [node, "tests/web/run.mjs", "--serve"], prebuilt: true },
+  // Its real-browser pass (axe in the platform Chrome) only when the change touches apps/web.
+  { name: "web", cmd: [node, "tests/web/run.mjs", "--serve"], prebuilt: true, env: () => (touches(["apps/web/"]) ? {} : { PROGRAM_BROWSER: "" }) },
   {
     name: "battery",
     cmd: [node, "tests/battery/run.mjs", "--serve"],
@@ -63,11 +67,31 @@ const SUITES = [
   { name: "gh", cmd: [node, "tests/gh/run.mjs", "--serve"], prebuilt: true },
   // The UI gate (tests/ui/run.mjs): /-/ui and the key pages against tests/ui/baselines, and the
   // state rule in the DOM. Diff images go beside the logs (the suite's TMPDIR is removed).
-  { name: "ui", cmd: [node, "tests/ui/run.mjs", "--serve"], prebuilt: true, env: () => ({ UI_DIFF_DIR: join(run, "ui-diff") }) },
+  // It shoots (32 captures, one per page view), and every capture keeps the owner's display awake:
+  // it runs only when the change touches what it checks (UI_PATHS), else it passes as skipped.
+  { name: "ui", cmd: [node, "tests/ui/run.mjs", "--serve"], prebuilt: true, env: () => ({ UI_DIFF_DIR: join(run, "ui-diff") }),
+    skip: () => (touches(UI_PATHS) ? null : "no apps/web or tests/ui changes") },
   // Its serve builds (it must: it tests a cold engine), and a build of the web UI can't run beside
   // unit's (apps/web/test/ui.test.mjs runs `astro build` into the same apps/web/dist): after unit.
   { name: "serve", cmd: [node, "tests/serve/run.mjs"], when: () => existsSync(join(root, "tests/serve/run.mjs")), after: "unit" },
 ];
+
+// What the ui suite checks: the web UI, the gate itself, and the seed its pages are shot from.
+const UI_PATHS = ["apps/web/", "tests/ui/", "scripts/seed-demo.mjs", "scripts/seed-ci.mjs"];
+/** Whether this checkout's change (commits since origin/main, staged, unstaged, untracked) touches any of `paths`. Unknown: yes. */
+function touches(paths) {
+  const git = (...a) => execFileSync("git", a, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+  try {
+    const files = [
+      git("diff", "--name-only", "origin/main...HEAD"),
+      git("diff", "--name-only", "HEAD"),
+      git("ls-files", "--others", "--exclude-standard"),
+    ].join("\n").split("\n").filter(Boolean);
+    return files.some((f) => paths.some((p) => (p.endsWith("/") ? f.startsWith(p) : f === p)));
+  } catch {
+    return true;
+  }
+}
 
 const args = process.argv.slice(2);
 const opt = (k) => {
@@ -103,6 +127,13 @@ if (only) {
   chosen = available.filter((s) => names.some((n) => is(s, n)));
 }
 const cargoJobs = opt("--cargo-jobs");
+// Suites with nothing to check pass as skipped, before anything is built for them.
+const skipped = [];
+chosen = chosen.filter((s) => {
+  const why = s.skip?.();
+  if (why) skipped.push({ name: s.name, ok: true, secs: "0", log: `skipped (${why})` });
+  return !why;
+});
 
 // Preflight: nothing named node_modules is tracked (a symlink by that name once was: .gitignore's
 // "node_modules" matches it, "node_modules/" only a directory).
@@ -148,8 +179,11 @@ process.on("exit", () => {
 // 0. A quieter machine first (tests/load.mjs: 1-minute load ≤ 30, GATE_NO_WAIT=1 skips).
 await waitForLoad(say);
 
+for (const r of skipped) say(`${r.name}: ${r.log}`);
+if (!chosen.length) { results.push(...skipped); finish(); }
+
 // 1. One build. Suites that don't need it (cargo test: its own target dir) start now, beside it.
-const results = [];
+const results = [...skipped];
 const early = chosen.filter((s) => s.build === false).map(runSuite);
 if (chosen.some((s) => s.build !== false)) {
   const tb = performance.now();
