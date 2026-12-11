@@ -97,6 +97,15 @@ export async function run(t) {
     eq(await ok("GET", `${V}/provenance/${cTrailer}`, as(kai)), before, "the other commit is untouched (all or nothing)");
   });
 
+  await check("provenance 4: a repository admin attaches to another agent's commit", async () => {
+    await commit("k.txt", "kai's");
+    eq((await push(kai, [], "main")).code, 0, "kai pushes");
+    const c = await git(work, "rev-parse", "HEAD");
+    eq((await call("POST", `${V}/provenance/sessions`, { ...as(bot), body: { commits: [c], session: S("bot-on-kai") } })).status, 403, "bot can't");
+    eq((await call("POST", `${V}/provenance/sessions`, { ...as(adm), body: { commits: [c], session: S("admin") } })).status, 201, "admin can");
+    eq((await ok("GET", `${V}/provenance/${c}`, as(rdr))).pushed_by.login, kai.name, "pusher unchanged");
+  });
+
   await check("provenance 2: re-pushing a commit with another -o session doesn't change its session", async () => {
     const r = await push(bot, [`session=${S("second")}`], `${cPush}:refs/heads/again`);
     eq(r.code, 0, r.stderr);
@@ -104,6 +113,7 @@ export async function run(t) {
   });
 
   await check("provenance 3: an invalid -o session refuses the whole push and no ref moves", async () => {
+    const was = (await ok("GET", `${V}/branches/main`, as(kai))).commit.sha;
     await commit("d.txt", "refused");
     const long = `https://agents.example/${"a".repeat(2049 - "https://agents.example/".length)}`;
     for (const bad of ["ftp://agents.example/s", "https://user:pw@agents.example/s", `https://agents.example/s?token=abc`, long]) {
@@ -111,7 +121,7 @@ export async function run(t) {
       expect(r.code !== 0, `pushed with ${bad.slice(0, 60)}`);
       expect(/remote: session: /.test(r.stderr), `stderr: ${r.stderr}`);
     }
-    eq((await ok("GET", `${V}/branches/main`, as(kai))).commit.sha, cApi, "main unmoved");
+    eq((await ok("GET", `${V}/branches/main`, as(kai))).commit.sha, was, "main unmoved");
     const ok2048 = `https://agents.example/${"a".repeat(2048 - "https://agents.example/".length)}`;
     const r = await push(bot, [`session=${ok2048}`], "main");
     eq(r.code, 0, `2048 bytes is accepted: ${r.stderr}`);
@@ -154,6 +164,15 @@ export async function run(t) {
     eq(pull.provenance.agents, [{ login: botLogin, id: made.id, on_behalf_of: { login: ana.name, id: ana.id } }], "summary agents");
     const listed = await ok("GET", `${V}/pulls?state=open`, as(rdr));
     eq(listed.find((p) => p.number === n).provenance.sessions.length, 1, "in the list too");
+    // An API attachment to the pull's head commit joins its summary.
+    const head = await git(work, "rev-parse", "HEAD");
+    eq((await call("POST", `${V}/provenance/sessions`, { ...as(bot), body: { commits: [head], session: S("feat-api") } })).status, 422, "the head has the push's session already");
+    await commit("g.txt", "feat 3");
+    eq((await push(bot, [], "feat")).code, 0, "push feat 3");
+    const g = await git(work, "rev-parse", "HEAD");
+    eq((await call("POST", `${V}/provenance/sessions`, { ...as(bot), body: { commits: [g], session: S("feat-api") } })).status, 201, "attach to the head");
+    const after = await ok("GET", `${A}/pulls/${n}`, as(rdr));
+    eq(after.provenance.sessions.map((s) => [s.url, s.via]), [[S("feat-push"), "push"], [S("feat-api"), "api"]], "summary has the API session");
     await git(work, "checkout", "-q", "main");
   });
 
