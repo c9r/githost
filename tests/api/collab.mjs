@@ -464,6 +464,7 @@ export async function collab(t) {
     expect(tl3.some((e) => e.event === "cross-referenced" && e.source?.issue?.number === pr.number && e.source?.issue?.pull_request), `issue ← pull request ${JSON.stringify(tl3.map((e) => e.event))}`);
     const xs = tl3.find((e) => e.event === "cross-referenced" && e.source?.issue?.number === pr.number);
     eq(new URL(xs.source.issue.html_url).pathname, `/acceptance/${X}/pull/${pr.number}`, "source html_url");
+    eq([xs.source.issue.state, xs.source.issue.pull_request?.merged_at, xs.source.issue.user?.login], ["open", null, alice.name], "source as it is: open");
     await ok("POST", xa(`/issues/${a3}/comments`), { auth: bearer(rita), body: { body: `Being fixed in #${pr.number}` } });
     const tlp = await ok("GET", xa(`/issues/${pr.number}/timeline`), { auth: bearer(rita) });
     expect(tlp.some((e) => e.event === "cross-referenced" && e.source?.issue?.number === a3), `pull request ← issue ${JSON.stringify(tlp.map((e) => e.event))}`);
@@ -471,6 +472,9 @@ export async function collab(t) {
     eq(m.status, 200, `merge ${m.text}`);
     const i3 = await ok("GET", xa(`/issues/${a3}`), { auth: bearer(rita) });
     eq([i3.state, i3.closed_by?.login], ["closed", walt.name], "closed by the merge");
+    // The issue's cross-reference now shows its source as merged (GitHub's whole source.issue, as it is now).
+    const xm = (await ok("GET", xa(`/issues/${a3}/timeline`), { auth: bearer(rita) })).find((e) => e.event === "cross-referenced" && e.source?.issue?.number === pr.number);
+    eq([xm?.source?.issue?.state, typeof xm?.source?.issue?.pull_request?.merged_at, typeof xm?.source?.issue?.closed_at], ["closed", "string", "string"], `source merged ${JSON.stringify(xm?.source)}`);
     const ce3 = (await ok("GET", xa(`/issues/${a3}/timeline`), { auth: bearer(rita) })).find((e) => e.event === "closed");
     eq([ce3?.commit_id, ce3?.pull_request?.number], [m.json.sha, pr.number], `closed by the pull request ${JSON.stringify(ce3)}`);
     const i4 = await until("the pull request's commit to close the issue", async () => {
