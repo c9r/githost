@@ -160,8 +160,9 @@ export const FORCE_SELECTOR = 'a[href], button, summary, [role="tab"], [role="me
 // as layout rounds it). A mark (the identity square or circle) is centered on its own by the same
 // rule and is skipped. Multi-line components are skipped (their baseline is their last line's).
 //
-// It also checks the other half of the rule: a mark beside a name (`.who > .mark`) is centered on
-// the name's cap height, within `markTolerance` px.
+// It also checks the other half of the rule: a mark beside a name (`.who > .mark`), and a count
+// beside text (`.counter`, `.count`), is a box centered on that text's cap height, within
+// `markTolerance` px.
 //
 // `baselineRule({ scope, tolerance, markTolerance })` returns [{ selector, text, offset, mark? }],
 // offset in px (positive: lower than it should be). Self-contained: serialized into the page.
@@ -177,6 +178,8 @@ export function baselineRule({ scope, tolerance = 0.5, markTolerance = 1, debug 
   };
   const ATOMIC = /^inline-(block|flex|grid|table)$/;
   const SKIP = ".mark, .sr-only, svg, script, style, template, [hidden], [aria-hidden='true']";
+  // Boxes beside text (counts): checked as marks, centered on the text's cap height, below.
+  const BOXES = ".counter, .count";
   const describe = (el) => {
     const parts = [];
     for (let e = el; e && e !== document.body && parts.length < 4; e = e.parentElement) {
@@ -197,7 +200,7 @@ export function baselineRule({ scope, tolerance = 0.5, markTolerance = 1, debug 
     const r = document.createRange();
     r.selectNodeContents(t);
     const a = ascent(t.parentElement);
-    return [...r.getClientRects()].filter((q) => q.width > 0 && q.height > 0).map((rect) => ({ rect, baseline: rect.top + a }));
+    return [...r.getClientRects()].filter((q) => q.width > 0 && q.height > 0).map((rect) => ({ rect, baseline: rect.top + a, el: t.parentElement }));
   };
   const texts = (el, filter) => {
     const out = [];
@@ -210,21 +213,24 @@ export function baselineRule({ scope, tolerance = 0.5, markTolerance = 1, debug 
   // The atomic inline a text node belongs to, below `block` (null: the block's own line text).
   const atomicOf = (t, block) => { for (let e = t.parentElement; e && e !== block; e = e.parentElement) if (ATOMIC.test(getComputedStyle(e).display)) return e; return null; };
   const lineTexts = new Map();
+  // The line around a component: the nearest fragment of its block's own text overlapping its middle.
+  const lineAround = (el, box) => {
+    const block = blockOf(el);
+    if (!block) return null;
+    if (!lineTexts.has(block)) lineTexts.set(block, texts(block, (t) => atomicOf(t, block) === null).flatMap(fragments));
+    const mid = (box.top + box.bottom) / 2;
+    return lineTexts.get(block).filter((f) => f.rect.top <= mid && f.rect.bottom >= mid)
+      .sort((a, b) => Math.min(Math.abs(a.rect.left - box.right), Math.abs(a.rect.right - box.left)) - Math.min(Math.abs(b.rect.left - box.right), Math.abs(b.rect.right - box.left)))[0] ?? null;
+  };
   const out = [];
   for (const el of root.querySelectorAll("*")) {
-    if (!ATOMIC.test(getComputedStyle(el).display) || el.closest(SKIP) || !shown(el)) continue;
+    if (!ATOMIC.test(getComputedStyle(el).display) || el.closest(SKIP) || el.matches(BOXES) || !shown(el)) continue;
     const own = texts(el, () => true).map(fragment).find(Boolean);
     if (!own) continue;
     const box = el.getBoundingClientRect();
     const lh = parseFloat(getComputedStyle(el).lineHeight) || parseFloat(getComputedStyle(el).fontSize) * 1.5;
     if (box.height > 1.8 * lh + 8) continue; // wraps: more than one line
-    const block = blockOf(el);
-    if (!block) continue;
-    if (!lineTexts.has(block)) lineTexts.set(block, texts(block, (t) => atomicOf(t, block) === null).flatMap(fragments));
-    // The line around it: text of the block's own whose fragment overlaps the component's middle.
-    const mid = (box.top + box.bottom) / 2;
-    const line = lineTexts.get(block).filter((f) => f.rect.top <= mid && f.rect.bottom >= mid)
-      .sort((a, b) => Math.min(Math.abs(a.rect.left - box.right), Math.abs(a.rect.right - box.left)) - Math.min(Math.abs(b.rect.left - box.right), Math.abs(b.rect.right - box.left)))[0];
+    const line = lineAround(el, box);
     if (!line) continue;
     const offset = Math.round((own.baseline - line.baseline) * 100) / 100;
     if (debug || Math.abs(offset) > tolerance)
@@ -251,6 +257,17 @@ export function baselineRule({ scope, tolerance = 0.5, markTolerance = 1, debug 
     const offset = Math.round(((m.top + m.bottom) / 2 - (f.baseline - capHeight(t.parentElement) / 2)) * 100) / 100;
     if (debug || Math.abs(offset) > markTolerance)
       out.push({ selector: describe(mark), text: `mark beside "${t.nodeValue.trim().slice(0, 30)}"`, offset, mark: true, ok: Math.abs(offset) <= markTolerance });
+  }
+  // A count beside text (a heading's, a tab's) is a box like a mark: centered on the cap height of
+  // the text beside it.
+  for (const box of root.querySelectorAll(BOXES)) {
+    if (box.closest(SKIP) || !shown(box)) continue;
+    const b = box.getBoundingClientRect();
+    const line = lineAround(box, b);
+    if (!line) continue;
+    const offset = Math.round(((b.top + b.bottom) / 2 - (line.baseline - capHeight(line.el) / 2)) * 100) / 100;
+    if (debug || Math.abs(offset) > markTolerance)
+      out.push({ selector: describe(box), text: `count "${box.textContent.trim().slice(0, 20)}"`, offset, mark: true, ok: Math.abs(offset) <= markTolerance });
   }
   return out;
 }
