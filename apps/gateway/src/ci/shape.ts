@@ -295,8 +295,8 @@ export function job(b: Base, j: CheckRow) {
     // Ours: the job's key in the workflow, and the keys it waits for (the run's job graph).
     key: j.job_key,
     needs: j.needs ? (JSON.parse(j.needs) as string[]) : [],
-    // Ours: when its steps moved to the archive, past 90 days (docs/RETENTION.md). A list then shows
-    // `steps: []`; GET the job for them (one R2 read). Null while they're in the row.
+    // Ours: when it was archived, past 90 days (docs/RETENTION.md). Steps over 8 KB moved then: a list
+    // shows `steps: []` for those; GET the job for them (one R2 read). Null until then.
     archived_at: j.archived_at ? iso(j.archived_at) : null,
     // Ours: the job's step summary (markdown), or null if it wrote none.
     summary_url: j.summary_bytes === null || j.summary_bytes === undefined ? null : `${url}/summary`,

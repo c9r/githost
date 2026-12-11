@@ -23,7 +23,7 @@ Each Durable Object's storage, and each D1 database, holds at most 10 GB. Anythi
 
 | What | Where it moves | How it's read |
 |---|---|---|
-| A check run's `output.text` and a job's `steps`, 90 days after `completed_at` | R2 `ci/{key}/checks/<id>.json`, which is exported. The row keeps the name, title, summary, conclusion and times. | `GET …/actions/jobs/:id` and `GET …/check-runs/:id` read them back in one R2 get. Lists show `steps: []` and `output.text: null`, with `archived_at` saying where they went. |
+| A check run's `output.text`, 90 days after `completed_at`, and a job's `steps` when they're over 8 KB | R2 `ci/{key}/checks/<id>.json`, which is exported. The row keeps the name, title, summary, conclusion, times and ordinary steps. | `GET …/actions/jobs/:id` and `GET …/check-runs/:id` read them back in one R2 get. Lists show `output.text: null`, and `steps: []` for the rare oversized steps, with `archived_at` saying when they moved. |
 
 ## How it works
 
