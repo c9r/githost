@@ -19,6 +19,12 @@ export function iso(ms: number): string {
 export function absolute(ms: number): string {
   return new Date(ms).toISOString().replace("T", " ").slice(0, 16) + " UTC";
 }
+/** A date written out, in American English: "December 3, 2026" (UTC). The locale is explicit so a
+ * runtime's default can't change it. */
+export function longDate(ms: number): string {
+  return new Date(ms).toLocaleDateString("en-US", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+}
+
 export function relative(ms: number, now = Date.now()): string {
   const s = Math.round((now - ms) / 1000);
   if (s < 45) return "just now";
