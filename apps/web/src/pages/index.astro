@@ -139,7 +139,7 @@ const lede = [
         <div class="ov-sec-head">
           <h2 id="since-h">{seen ? "Since you last looked" : "What the agents did"}</h2>
           <div class="ov-sec-acts">
-            <a class="small" href="/activity">Full activity</a>
+            <a class="ov-more" href="/activity">Full activity</a>
             {feed.cursor && byAgent.size > 0 && (
               <form method="post" action="/seen">
                 <input type="hidden" name="cursor" value={feed.cursor} />
@@ -225,7 +225,7 @@ const lede = [
 
     <aside class="ov-side" aria-label="For you">
       <section aria-labelledby="await-h" class="ov-sec">
-        <div class="ov-sec-head"><h2 id="await-h">Your view is wanted <span class="ov-n">{awaiting.length}</span></h2><a class="small" href={pullsPath()}>All pull requests</a></div>
+        <div class="ov-sec-head"><h2 id="await-h">Your view is wanted <span class="ov-n">{awaiting.length}</span></h2><a class="ov-more" href={pullsPath()}>All pull requests</a></div>
         {awaiting.length === 0 ? (
           <p class="ov-empty">{rows.length === 0 ? <>No open pull requests. Agents open them with <code>git push origin HEAD:refs/for/&lt;branch&gt;</code>.</> : "Nothing waits on your view; the open pull requests are in motion."}</p>
         ) : (
@@ -285,6 +285,9 @@ const lede = [
   .ov-sec { display: flex; flex-direction: column; gap: var(--space-3); }
   .ov-sec-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; }
   .ov-sec-head h2 { margin: 0; font-size: var(--text-lg); font-weight: var(--fw-semibold); letter-spacing: -0.012em; }
+  /* A section's "see all" link: one quiet style wherever it sits, ink at UI size, clay on hover. */
+  .ov-more { font-size: var(--text-sm); color: var(--fg-muted); text-decoration: none; min-height: 24px; display: inline-flex; align-items: center; }
+  .ov-more:is(:hover, :focus-visible) { color: var(--fg-accent); text-decoration: underline; }
   .ov-sec-acts { display: flex; align-items: center; gap: var(--space-3); }
   .ov-sec-acts form { margin: 0; }
   .ov-n { font-size: var(--text-sm); font-weight: var(--fw-normal); color: var(--fg-subtle); margin-left: var(--space-1); letter-spacing: 0; }
