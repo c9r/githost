@@ -9,14 +9,14 @@ export type Look = { v: "accent" | "success" | "danger" | "done" | "attention" |
 /** Per kind; anything a kind doesn't name falls back to `COMMON`. */
 export const BY_KIND: Record<StateKind, Record<string, Look>> = {
   pull: {
-    open: { v: "accent", icon: "git-pull-request" },
+    open: { v: "success", icon: "git-pull-request" },
     draft: { v: "default", icon: "git-pull-request-draft" },
     closed: { v: "danger", icon: "git-pull-request-closed" },
     merged: { v: "done", icon: "git-merge" },
   },
   issue: {
-    open: { v: "accent", icon: "issue-opened" },
-    reopened: { v: "accent", icon: "issue-reopened" },
+    open: { v: "success", icon: "issue-opened" },
+    reopened: { v: "success", icon: "issue-reopened" },
     closed: { v: "done", icon: "issue-closed" },
     completed: { v: "done", icon: "issue-closed", word: "closed" },
     not_planned: { v: "default", icon: "skip", word: "not planned" },
@@ -48,7 +48,7 @@ export const BY_KIND: Record<StateKind, Record<string, Look>> = {
 };
 
 export const COMMON: Record<string, Look> = {
-  open: { v: "accent", icon: "git-pull-request" },
+  open: { v: "success", icon: "git-pull-request" },
   approved: { v: "success", icon: "check-circle" },
   rejected: { v: "danger", icon: "x-circle", word: "changes requested" },
   closed: { v: "danger", icon: "git-pull-request-closed" },

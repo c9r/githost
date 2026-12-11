@@ -63,7 +63,13 @@ const icon: IconName | undefined = ev === "cross-referenced" ? (src?.pull_reques
   </li>
 )}
 <style>
-  .ev { display: flex; gap: var(--space-2); align-items: flex-start; padding: var(--space-1) 0 var(--space-1) var(--space-4); font-size: var(--text-sm); }
-  .ev-icon { display: inline-flex; align-items: center; justify-content: center; width: 1.75rem; height: 1.75rem; border-radius: var(--radius-full); background: var(--bg-subtle); border: 1px solid var(--border-default); color: var(--fg-muted); flex-shrink: 0; }
-  .ev-text { margin: 0; padding-top: 0.2rem; min-width: 0; overflow-wrap: anywhere; }
+  /* An event is a line in the conversation's margin: its icon on the rail, a quiet sentence. */
+  .ev { display: grid; grid-template-columns: 2rem minmax(0, 1fr); gap: var(--space-4); align-items: center; padding: var(--space-1) 0; font-size: var(--text-meta); color: var(--fg-muted); position: relative; }
+  .ev-icon { display: inline-flex; align-items: center; justify-content: center; justify-self: center; width: 1.75rem; height: 1.75rem; border-radius: var(--radius-full); background: var(--bg-neutral); color: var(--fg-muted); box-shadow: 0 0 0 4px var(--bg-page); position: relative; z-index: 1; }
+  .ev-text { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+  .ev-text :global(.who > a) { font-weight: var(--fw-semibold); color: var(--fg-default); }
+  .ev-text :global(strong) { font-weight: var(--fw-medium); color: var(--fg-default); }
+  @media (max-width: 47.99rem) {
+    .ev { grid-template-columns: 1.75rem minmax(0, 1fr); gap: var(--space-2); }
+  }
 </style>

@@ -7,6 +7,8 @@
  */
 import type { Reactions as R, User } from "../../lib/collab";
 import { kindOf, ms } from "../../lib/collab";
+import Icon from "../Icon.astro";
+import IdentityMark from "../IdentityMark.astro";
 import Label from "../Label.astro";
 import Time from "../Time.astro";
 import Who from "../Who.astro";
@@ -30,22 +32,43 @@ interface Props {
 }
 const { id, user, at, verb = "commented", body, reactions, target, canReact = false, isAuthor = false, empty, variant = "default" } = Astro.props;
 ---
-<article class:list={["comment", `comment-${variant}`]} id={id} aria-labelledby={`${id}-h`}>
-  <header class="comment-head">
-    <p class="comment-who" id={`${id}-h`}><Who name={user.login} kind={kindOf(user)} showKind /> <span class="muted">{verb} <a href={`#${id}`} class="muted"><Time at={ms(at)} /></a></span></p>
-    {isAuthor && <Label size="sm">Author</Label>}
-  </header>
-  <div class="comment-body">
-    {!(body === null && empty === "") && <Body text={body} empty={empty} />}
-    <slot />
-    {target && <Reactions reactions={reactions} target={target} can={canReact} anchor={id} />}
-  </div>
-</article>
+<div class:list={["comment-item", `comment-${variant}`]}>
+  <span class="comment-avatar"><IdentityMark name={user.login} kind={kindOf(user)} size={32} /></span>
+  <article class="comment" id={id} aria-labelledby={`${id}-h`}>
+    <header class="comment-head">
+      <p class="comment-who" id={`${id}-h`}><Who name={user.login} kind={kindOf(user)} showKind /> <span class="comment-verb">{verb} <a href={`#${id}`}><Time at={ms(at)} /></a></span></p>
+      {variant === "success" && <span class="verdict verdict-success"><Icon name="check-circle" size={16} />Approved</span>}
+      {variant === "danger" && <span class="verdict verdict-danger"><Icon name="x-circle" size={16} />Changes requested</span>}
+      {isAuthor && <Label size="sm">Author</Label>}
+    </header>
+    <div class="comment-body">
+      {!(body === null && empty === "") && <Body text={body} empty={empty} />}
+      <slot />
+      {target && <Reactions reactions={reactions} target={target} can={canReact} anchor={id} />}
+    </div>
+  </article>
+</div>
 <style>
-  .comment { border: 1px solid var(--border-default); border-radius: var(--radius-md); background: var(--bg-canvas); min-width: 0; }
-  .comment-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); flex-wrap: wrap; padding: var(--space-2) var(--space-3); background: var(--bg-subtle); border-bottom: 1px solid var(--border-default); border-radius: var(--radius-md) var(--radius-md) 0 0; }
-  .comment-success .comment-head { background: var(--bg-success-subtle); }
-  .comment-danger .comment-head { background: var(--bg-danger-subtle); }
-  .comment-who { margin: 0; font-size: var(--text-sm); min-width: 0; }
-  .comment-body { padding: var(--space-3); display: flex; flex-direction: column; gap: var(--space-3); }
+  /* A comment is a sheet with its author's mark beside it, in the conversation's gutter. */
+  .comment-item { display: grid; grid-template-columns: 2rem minmax(0, 1fr); gap: var(--space-4); align-items: start; position: relative; }
+  .comment-avatar { padding-top: 0.375rem; position: relative; z-index: 1; }
+  .comment-avatar :global(.mark) { box-shadow: 0 0 0 4px var(--bg-page); }
+  .comment { border: 1px solid var(--border-default); border-radius: var(--radius-card); background: var(--bg-canvas); box-shadow: var(--shadow-card); min-width: 0; }
+  .comment-success .comment { border-color: color-mix(in oklab, var(--fg-success) 35%, var(--border-default)); }
+  .comment-danger .comment { border-color: color-mix(in oklab, var(--fg-danger) 35%, var(--border-default)); }
+  .comment-head { display: flex; align-items: center; gap: var(--space-2) var(--space-3); flex-wrap: wrap; padding: var(--space-3) var(--card-pad) 0; }
+  .comment-who { margin: 0; font-size: var(--text-sm); min-width: 0; flex: 1 1 auto; }
+  .comment-who :global(.who > .mark) { display: none; }
+  .comment-verb { color: var(--fg-muted); }
+  .comment-verb a { color: inherit; text-decoration: none; }
+  .comment-verb a:hover { text-decoration: underline; color: var(--fg-default); }
+  .verdict { display: inline-flex; align-items: center; gap: var(--space-1); font-size: var(--text-meta); font-weight: var(--fw-medium); padding: 0.125rem var(--space-2); border-radius: var(--radius-full); }
+  .verdict-success { color: var(--fg-success); background: var(--bg-success-subtle); }
+  .verdict-danger { color: var(--fg-danger); background: var(--bg-danger-subtle); }
+  .comment-body { padding: var(--space-2) var(--card-pad) var(--card-pad); display: flex; flex-direction: column; gap: var(--space-3); font-size: var(--text-body); line-height: var(--lh-body); }
+  @media (max-width: 47.99rem) {
+    .comment-item { grid-template-columns: minmax(0, 1fr); }
+    .comment-avatar { display: none; }
+    .comment-who :global(.who > .mark) { display: inline-grid; }
+  }
 </style>

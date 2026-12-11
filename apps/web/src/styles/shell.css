@@ -37,6 +37,9 @@
 .brand .octicon {
   color: var(--fg-accent);
 }
+.brand-name {
+  letter-spacing: -0.01em;
+}
 
 /* Sections, inline beside the brand at lg and up. */
 /* Sections, inline beside the brand at lg and up. Each link is the header's full height with its
@@ -493,13 +496,13 @@ summary::-webkit-details-marker {
   flex-shrink: 0;
 }
 .repo-owner {
-  color: var(--fg-accent);
+  color: var(--fg-muted);
 }
 .repo-sep {
   color: var(--fg-muted);
 }
 .repo-name {
-  color: var(--fg-accent);
+  color: var(--fg-default);
   font-weight: var(--fw-semibold);
 }
 .repo-labels {
