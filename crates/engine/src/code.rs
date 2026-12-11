@@ -26,6 +26,9 @@ const MAX_FILES: usize = 300;
 const MAX_COMPARE_COMMITS: usize = 250;
 /// Most commits a compare counts in each direction; past it, counts are lower bounds.
 const MAX_COUNT: usize = 100_000;
+/// Compare's caps on the walks behind it (merge base, ahead and behind counts).
+const COMPARE_TIME: std::time::Duration = std::time::Duration::from_secs(10);
+const COMPARE_COMMITS: usize = 300_000;
 /// Files larger than this come back without inline content (GitHub's contents API: 1 MB).
 const INLINE: u64 = 1 << 20;
 /// Largest blob `object` returns (GitHub's git blobs API: 100 MB; past it, 403 `too_large`).
@@ -88,14 +91,14 @@ pub fn handle(cfg: &Cfg, action: &str, body: &[u8]) -> Out {
             "log" => match o.get("path").and_then(Value::as_str) {
                 Some(_) => Out::Json(200, history(&g, o)?),
                 None if o.get("cursor").is_some() => Out::Json(200, history(&g, o)?),
-                None => Out::Json(200, api::log(&g, o)?),
+                None => api::log(&g, o)?,
             },
             "history" => Out::Json(200, history(&g, o)?),
             "commit" => commit(&g, o)?,
             "contents" => contents(&g, o)?,
             "object" => object(&g, o)?,
             "blame" => blame(cfg, repo, &g, o)?,
-            "compare" => Out::Json(200, compare(cfg, &g, o)?),
+            "compare" => compare(cfg, &g, o)?,
             "archive" => archive(cfg, repo, &g, o)?,
             // code-lead's syntax highlighting (highlight.rs; cached by blob).
             "highlight" => api::highlight(cfg, &g, o)?,
@@ -461,7 +464,11 @@ fn sums(files: &Value) -> (u64, u64) {
 /// `{base, head, page?, perPage?, files?}` → `{base, head, mergeBase, status, aheadBy, behindBy,
 /// totalCommits, commits (oldest first, one page), files, filesTruncated, totalFiles}`.
 /// `files` (default true) is computed on page 1 only, as GitHub does.
-fn compare(cfg: &Cfg, g: &gix::Repository, o: &Value) -> Res<Value> {
+fn compare(cfg: &Cfg, g: &gix::Repository, o: &Value) -> Res<Out> {
+    compare_capped(cfg, g, o, COMPARE_TIME, COMPARE_COMMITS)
+}
+
+fn compare_capped(cfg: &Cfg, g: &gix::Repository, o: &Value, time: std::time::Duration, max_commits: usize) -> Res<Out> {
     let base = api::oid(o, "base")?;
     let head = api::oid(o, "head")?;
     let per_page = u64_of(o, "perPage").unwrap_or(MAX_COMPARE_COMMITS as u64).clamp(1, MAX_COMPARE_COMMITS as u64) as usize;
@@ -469,20 +476,32 @@ fn compare(cfg: &Cfg, g: &gix::Repository, o: &Value) -> Res<Value> {
     let want_files = o.get("files").and_then(Value::as_bool).unwrap_or(true) && page == 1;
     g.find_commit(base)?;
     let hc = g.find_commit(head)?;
-    let mb = g.merge_base(base, head).ok().flatten().map(|i| i.detach());
-    let walk = |from: ObjectId, hide: ObjectId| -> Res<(Vec<(i64, ObjectId)>, bool)> {
-        let mut v = Vec::new();
-        for info in g.rev_walk([from]).with_hidden([hide]).all()? {
-            let info = info?;
-            if v.len() >= MAX_COUNT {
-                return Ok((v, true));
+    // The merge base and both counts read their commits through the caps: past either, a 422
+    // "Timeout" (a 900k-commit compare took 8–26 s and +0.5 GB of engine uncapped).
+    let caps = Caps::new(g, time, max_commits);
+    let walks = (|| -> Res<_> {
+        let mut graph = gix::revwalk::Graph::new(&caps, None);
+        let mb = gix::revision::plumbing::merge_base(base, &[head], &mut graph).ok().flatten().map(|b| *b.first());
+        let walk = |from: ObjectId, hide: ObjectId| -> Res<(Vec<(i64, ObjectId)>, bool)> {
+            let mut v = Vec::new();
+            for info in gix::traverse::commit::Simple::new([from], &caps).hide([hide])? {
+                let info = info?;
+                if v.len() >= MAX_COUNT {
+                    return Ok((v, true));
+                }
+                v.push((info.commit_time.unwrap_or(0), info.id));
             }
-            v.push((info.commit_time.unwrap_or(0), info.id));
-        }
-        Ok((v, false))
-    };
-    let (mut ahead, ahead_capped) = if base == head { (vec![], false) } else { walk(head, base)? };
-    let (behind, behind_capped) = if base == head { (vec![], false) } else { walk(base, head)? };
+            Ok((v, false))
+        };
+        let ahead = if base == head { (vec![], false) } else { walk(head, base)? };
+        let behind = if base == head { (vec![], false) } else { walk(base, head)? };
+        Ok((mb, ahead, behind))
+    })();
+    let advice = "Compare commits closer together, or fewer of them: compare an older head with a newer base.";
+    if let Some(v) = caps.timeout(&format!("comparing {base}...{head}"), advice) {
+        return Ok(Out::Json(422, v));
+    }
+    let (mb, (mut ahead, ahead_capped), (behind, behind_capped)) = walks?;
     let status = match (ahead.len(), behind.len()) {
         (0, 0) => "identical",
         (_, 0) => "ahead",
@@ -516,7 +535,7 @@ fn compare(cfg: &Cfg, g: &gix::Repository, o: &Value) -> Res<Value> {
         v["filesTruncated"] = f["truncated"].clone();
         v["totalFiles"] = f["totalFiles"].clone();
     }
-    Ok(v)
+    Ok(Out::Json(200, v))
 }
 
 fn entry_json(g: &gix::Repository, name: &str, path: &str, mode: gix::objs::tree::EntryMode, id: &gix::oid) -> Value {
@@ -743,7 +762,7 @@ fn blame(cfg: &Cfg, repo: &str, g: &gix::Repository, o: &Value) -> Res<Out> {
         opts.ranges = gix::blame::BlameRanges::from_one_based_inclusive_ranges(ranges.iter().map(|&(a, b)| a..=b).collect())?;
     }
     let t = std::time::Instant::now();
-    let caps = BlameCaps::new(g, BLAME_TIME, BLAME_COMMITS);
+    let caps = Caps::new(g, BLAME_TIME, BLAME_COMMITS);
     let res = caps.blame(g, path.as_bytes().as_bstr(), commit, opts);
     // Checked before the result: a capped read ends the blame whether gix reports it or not.
     if let Some(cap) = caps.hit.get() {
@@ -782,39 +801,57 @@ const BLAME_TIME: std::time::Duration = std::time::Duration::from_secs(10);
 const BLAME_COMMITS: usize = 50_000;
 
 /// The 422 body of a capped blame: GitHub's "Timeout", which cap, and how to narrow it.
-fn blame_capped(path: &str, cap: BlameCap, walked: usize, took: std::time::Duration) -> Value {
+fn blame_capped(path: &str, cap: Cap, walked: usize, took: std::time::Duration) -> Value {
+    timeout_json(
+        &format!("blame of {path}"),
+        (cap, BLAME_TIME, BLAME_COMMITS, walked, took),
+        "Narrow it: blame a range of lines (ranges=10-20), or a range of commits by starting from an older one (ref=<commit>).",
+    )
+}
+
+/// A capped walk's 422 body, as GitHub times out: `Timeout: <what> took too long to compute
+/// (<which cap>). <advice>`, plus `{cap: "time"|"commits", commitsTraversed, ms}`.
+pub(crate) fn timeout_json(what: &str, (cap, time, max, walked, took): (Cap, std::time::Duration, usize, usize, std::time::Duration), advice: &str) -> Value {
     let (name, why) = match cap {
-        BlameCap::Time => ("time", format!("it took longer than {} s", BLAME_TIME.as_secs())),
-        BlameCap::Commits => ("commits", format!("it walked more than {BLAME_COMMITS} commits of history")),
+        Cap::Time => ("time", format!("it took longer than {} s", time.as_secs())),
+        Cap::Commits => ("commits", format!("it walked more than {max} commits of history")),
     };
     json!({
-        "error": format!("Timeout: blame of {path} took too long to compute ({why}). \
-            Narrow it: blame a range of lines (ranges=10-20), or a range of commits by starting \
-            from an older one (ref=<commit>)."),
+        "error": format!("Timeout: {what} took too long to compute ({why}). {advice}"),
         "cap": name, "commitsTraversed": walked, "ms": took.as_millis() as u64,
     })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum BlameCap {
+pub(crate) enum Cap {
     Time,
     Commits,
 }
 
 /// The repository's objects, counting the commits blame reads and refusing reads past a cap,
 /// which ends gix's blame with an error (it has no interrupt of its own).
-struct BlameCaps {
+pub(crate) struct Caps {
+    started: std::time::Instant,
+    time: std::time::Duration,
     deadline: std::time::Instant,
     max_commits: usize,
     commits: std::cell::Cell<usize>,
-    hit: std::cell::Cell<Option<BlameCap>>,
+    hit: std::cell::Cell<Option<Cap>>,
     odb: gix::OdbHandle,
 }
 
-impl BlameCaps {
-    fn new(g: &gix::Repository, time: std::time::Duration, max_commits: usize) -> Self {
+impl Caps {
+    pub(crate) fn new(g: &gix::Repository, time: std::time::Duration, max_commits: usize) -> Self {
         let odb = g.objects.clone();
-        BlameCaps { deadline: std::time::Instant::now() + time, max_commits, commits: 0.into(), hit: None.into(), odb }
+        let started = std::time::Instant::now();
+        Caps { started, time, deadline: started + time, max_commits, commits: 0.into(), hit: None.into(), odb }
+    }
+
+    /// The 422 body if a cap was hit (whether or not the walk reported the refused read).
+    pub(crate) fn timeout(&self, what: &str, advice: &str) -> Option<Value> {
+        let cap = self.hit.get()?;
+        eprintln!("{what}: over the {cap:?} cap after {} commits, {:?}", self.commits.get(), self.started.elapsed());
+        Some(timeout_json(what, (cap, self.time, self.max_commits, self.commits.get(), self.started.elapsed()), advice))
     }
 
     /// `g.blame_file`, through the caps.
@@ -833,32 +870,32 @@ impl BlameCaps {
         Ok(gix::blame::file(self, gix::blame::Start::Commit(commit), g.commit_graph_if_enabled()?, &mut cache, path, options)?)
     }
 
-    fn stop(&self, cap: BlameCap) -> gix::Error {
+    fn stop(&self, cap: Cap) -> gix::Error {
         self.hit.set(Some(cap));
         gix::Error::from_error(std::io::Error::other(format!("blame over its {cap:?} cap")))
     }
 }
 
-impl gix::objs::Find for BlameCaps {
+impl gix::objs::Find for Caps {
     fn try_find<'a>(&self, id: &gix::oid, buffer: &'a mut Vec<u8>) -> gix::Result<Option<gix::objs::Data<'a>>> {
         if let Some(cap) = self.hit.get() {
             return Err(self.stop(cap));
         }
         if std::time::Instant::now() > self.deadline {
-            return Err(self.stop(BlameCap::Time));
+            return Err(self.stop(Cap::Time));
         }
         let found = self.odb.try_find(id, buffer)?;
         if found.as_ref().is_some_and(|d| d.kind == gix::objs::Kind::Commit) {
             self.commits.set(self.commits.get() + 1);
             if self.commits.get() > self.max_commits {
-                return Err(self.stop(BlameCap::Commits));
+                return Err(self.stop(Cap::Commits));
             }
         }
         Ok(found)
     }
 }
 
-impl gix::objs::FindHeader for BlameCaps {
+impl gix::objs::FindHeader for Caps {
     fn try_header(&self, id: &gix::oid) -> gix::Result<Option<gix::objs::Header>> {
         self.odb.try_header(id)
     }
@@ -1009,7 +1046,7 @@ mod tests {
         }
         let (g, head, path) = (r.open(), r.head(), "hot.txt".as_bytes().as_bstr());
         let blame = |time, commits| {
-            let caps = BlameCaps::new(&g, time, commits);
+            let caps = Caps::new(&g, time, commits);
             let out = caps.blame(&g, path, head, Default::default());
             (out, caps.hit.get(), caps.commits.get())
         };
@@ -1021,20 +1058,77 @@ mod tests {
         assert_eq!(format!("{:?}", out.entries), format!("{:?}", plain.entries));
         assert_eq!(out.entries[0].commit_id, first.unwrap(), "line 1 is the first commit's");
         let (out, hit, walked) = blame(std::time::Duration::from_secs(60), 10);
-        assert_eq!(hit, Some(BlameCap::Commits));
+        assert_eq!(hit, Some(Cap::Commits));
         assert!(out.is_err() && walked == 11, "stopped at the 11th commit, walked {walked}");
         let (out, hit, _) = blame(std::time::Duration::ZERO, 1000);
-        assert_eq!(hit, Some(BlameCap::Time));
+        assert_eq!(hit, Some(Cap::Time));
         assert!(out.is_err());
-        let v = blame_capped("hot.txt", BlameCap::Commits, 50_001, std::time::Duration::from_millis(1500));
+        let v = blame_capped("hot.txt", Cap::Commits, 50_001, std::time::Duration::from_millis(1500));
         assert_eq!((v["cap"].as_str(), v["commitsTraversed"].as_u64()), (Some("commits"), Some(50_001)));
         assert_eq!(
             v["error"].as_str().unwrap(),
             "Timeout: blame of hot.txt took too long to compute (it walked more than 50000 commits of history). \
              Narrow it: blame a range of lines (ranges=10-20), or a range of commits by starting from an older one (ref=<commit>)."
         );
-        let v = blame_capped("hot.txt", BlameCap::Time, 7, std::time::Duration::from_secs(10));
+        let v = blame_capped("hot.txt", Cap::Time, 7, std::time::Duration::from_secs(10));
         assert!(v["error"].as_str().unwrap().contains("(it took longer than 10 s)"), "{v}");
+    }
+
+    /// Log and compare under their caps: with room, the answers walks gave before (rev_walk's
+    /// order, merge base and counts); past a cap, a 422 that says which and what to do.
+    #[test]
+    fn log_and_compare_stop_at_their_caps() {
+        let r = crate::merge::tests::Repo::new("walk-caps");
+        let base = r.commit("a", "0\n", "base");
+        for i in 1..20 {
+            r.commit("a", &format!("{i}\n"), &format!("main {i}"));
+        }
+        let main = r.head();
+        r.git(&["checkout", "-q", "-b", "side", &base.to_string()]);
+        for i in 0..5 {
+            r.commit("b", &format!("{i}\n"), &format!("side {i}"));
+        }
+        r.git(&["merge", "-q", "--no-ff", "-m", "merge", "main"]);
+        let side = r.head();
+        let g = r.open();
+        let json = |out: Out| match out {
+            Out::Json(status, v) => (status, v),
+            _ => panic!("not json"),
+        };
+        let long = std::time::Duration::from_secs(60);
+        // Log: the same commits in the same order as rev_walk by commit time, hidden excluded.
+        let o = json!({"start": [side.to_string()], "hide": [base.to_string()], "limit": 1000});
+        let (status, v) = json(api::log_capped(&g, &o, long, 1000).unwrap());
+        assert_eq!(status, 200);
+        let want: Vec<String> = g
+            .rev_walk([side])
+            .sorting(gix::revision::walk::Sorting::ByCommitTime(Default::default()))
+            .with_hidden([base])
+            .all()
+            .unwrap()
+            .map(|i| i.unwrap().id.to_string())
+            .collect();
+        let got: Vec<String> = v.as_array().unwrap().iter().map(|c| c["oid"].as_str().unwrap().to_owned()).collect();
+        assert_eq!(got, want);
+        let deep = json!({"start": [side.to_string()], "limit": 5, "after": want[20]});
+        let (status, v) = json(api::log_capped(&g, &deep, long, 10).unwrap());
+        assert_eq!((status, v["cap"].as_str()), (422, Some("commits")), "{v}");
+        assert_eq!(
+            v["error"].as_str().unwrap(),
+            "Timeout: listing this page of history took too long to compute (it walked more than 10 commits of history). \
+             Start nearer: list from an older commit (ref=<commit id>) rather than paging deep with after."
+        );
+        let (status, v) = json(api::log_capped(&g, &deep, std::time::Duration::ZERO, 1000).unwrap());
+        assert_eq!((status, v["cap"].as_str()), (422, Some("time")));
+        // Compare: merge base and counts as before; past the cap, a 422.
+        let cfg = Cfg { data: r.dir.join("data"), gateway: String::new(), secret: String::new(), fill: Default::default() };
+        let o = json!({"base": main.to_string(), "head": side.to_string(), "files": false});
+        let (status, v) = json(compare_capped(&cfg, &g, &o, long, 1000).unwrap());
+        assert_eq!(status, 200);
+        assert_eq!((v["mergeBase"].as_str(), v["aheadBy"].as_u64(), v["behindBy"].as_u64()), (Some(main.to_string().as_str()), Some(6), Some(0)));
+        let (status, v) = json(compare_capped(&cfg, &g, &o, long, 10).unwrap());
+        assert_eq!((status, v["cap"].as_str()), (422, Some("commits")), "{v}");
+        assert!(v["error"].as_str().unwrap().starts_with(&format!("Timeout: comparing {main}...{side} took too long to compute (it walked more than 10 commits")), "{v}");
     }
 
     #[test]

@@ -313,7 +313,11 @@ by commit time. `after` continues a page from the last oid returned (exclusive).
 "message", "pushedBy": {"agent", "at", "seq"}|null}]`. `pushedBy` is the push or merge that
 brought the commit into the repository, recorded for every commit in each accepted pack, not
 only the tips. `seq` is that push's entry in the ref log, or null for a push that opened a
-review. Commits from before this was recorded fall back to the first ref update to them.
+review. Commits from before this was recorded fall back to the first ref update to them. A
+request reads at most 100,000 commits (what `after` skips included) in at most 10 s: past
+either it answers 422 `{"error": "Timeout: listing this page of history took too long to compute
+(…). Start nearer: …", "cap": "time"|"commits", "commitsTraversed", "ms"}`. Page from an older
+`ref` (a commit id) instead of paging very deep with `after`.
 
 ### `GET /api/repos/:repo/commits?ref=<ref|oid>&path=<path>&limit=50&cursor=<cursor>`
 History of a file or directory: the same commit objects, newest first, listing a commit when
@@ -335,7 +339,10 @@ empty tree, at most 300 files), `"stats": {"additions", "deletions", "total"}`,
 "totalFiles"}`. `commits` are the commits in `head` not in `base`, oldest first, one page of at
 most 250 (as GitHub). `files` are the changes from the merge base to `head`, sorted by path:
 at most 300, on page 1 only (`null` on later pages). `aheadBy` and `behindBy` stop counting at
-100,000 (`countsCapped`).
+100,000 (`countsCapped`). The walks behind a compare (merge base, both counts) read at most
+300,000 commits in at most 10 s: past either, 422 `{"error": "Timeout: comparing <base>...<head>
+took too long to compute (…). Compare commits closer together, …", "cap", "commitsTraversed",
+"ms"}` (the v3 compare answers the same message as a 422).
 
 **Diff file**: `{"path", "oldPath": string|null, "status": "added"|"modified"|"deleted"|
 "renamed"|"copied", "additions", "deletions", "changes", "binary": bool, "patch": string|null,
