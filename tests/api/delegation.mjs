@@ -214,7 +214,7 @@ export async function run(t) {
     eq(pull.delegated_approvals?.map((x) => [x.user.login, x.delegated_by.map((u) => u.login)]), [[kim.name, [lee.name]]], "pull: delegated approvals");
     const tl = await ok("GET", `${V}/issues/${pr}/timeline`, as(lee));
     const ev = tl.find((e) => e.event === "decision_delegated");
-    eq([ev?.decision?.delegated_to, ev?.decision?.delegate_note], [kim.name, "kim knows this"], "timeline carries the delegation");
+    eq([ev?.decision?.delegated_to?.login, ev?.decision?.note, ev?.decision?.chain?.[0]?.from?.login], [kim.name, "kim knows this", lee.name], "timeline carries the delegation");
   });
 
   await check("delegation: a review delegated back to the author agent can't be approved; a reader delegate's approval is recorded as a comment that doesn't count", async () => {
