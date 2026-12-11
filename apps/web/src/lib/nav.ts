@@ -20,7 +20,6 @@ import {
   yourOrgsPath,
   newRepoPath,
   profilePath,
-  pullsPath,
   repoActionsPath,
   repoIssuesPath,
   repoPath,
@@ -33,7 +32,9 @@ import {
 import type { IconName } from "../components/icons";
 
 /** The global sections, shown in the navigation drawer (and, wide, beside the brand). */
-export type SectionKey = "home" | "repos" | "pulls" | "agents" | "activity";
+/** No "Pull requests" section: the words mean one repository's tab. Every pull request across your
+ *  repositories is /pulls, reached from the Overview ("All pull requests"), which it belongs to. */
+export type SectionKey = "home" | "repos" | "agents" | "activity";
 export interface Section {
   key: SectionKey;
   label: string;
@@ -43,7 +44,6 @@ export interface Section {
 export const SECTIONS: readonly Section[] = [
   { key: "home", label: "Overview", href: dashboardPath(), icon: "inbox" },
   { key: "repos", label: "Repositories", href: reposPath(), icon: "repo" },
-  { key: "pulls", label: "Pull requests", href: pullsPath(), icon: "git-pull-request" },
   { key: "agents", label: "Agents", href: agentsPath(), icon: "people" },
   { key: "activity", label: "Activity", href: activityPath(), icon: "pulse" },
 ];
