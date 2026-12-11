@@ -51,6 +51,15 @@ export const DISPATCH_RETRY_BATCH = 4;
 export const retryDelay = (tries: number) => Math.min(15_000 * 2 ** Math.max(0, tries - 1), 5 * 60_000);
 /** A dispatch no runner has taken for this long fails its run (with a job saying why). */
 export const DISPATCH_HORIZON_MS = 6 * 3600_000;
+/** Dispatches of one repository in flight at once, unless CI_MAX_INFLIGHT_DISPATCHES says otherwise (0: no limit). */
+export const MAX_INFLIGHT_DISPATCHES = 20;
+/** A dispatch the runner took but registered no run for (no workflow matched) stops counting after this. */
+const INFLIGHT_NO_RUN_MS = 10 * 60_000;
+export function maxInFlight(env: Pick<Env, "CI_MAX_INFLIGHT_DISPATCHES">): number {
+  const n = Number(env.CI_MAX_INFLIGHT_DISPATCHES ?? MAX_INFLIGHT_DISPATCHES);
+  return Number.isInteger(n) && n >= 0 ? n : MAX_INFLIGHT_DISPATCHES;
+}
+const waiting = (n: number) => `waiting: this repository already has ${n} dispatches in progress, the most it runs at once`;
 /** A new dispatch is the API's to send first; the alarm only looks after this long. */
 const FIRST_TRY_MS = 60_000;
 
@@ -89,6 +98,11 @@ export interface Dispatch {
   headTitle?: string;
   /** A `merge_group` dispatch (sha and ref are the group's head): the branch it merges into. */
   mergeGroup?: { baseRef: string; baseSha: string };
+  /**
+   * Not stored or sent: set on a new dispatch when the repository already has its most in flight
+   * (inFlight). Its maker doesn't send it; it waits, pending, for the alarm, with this reason.
+   */
+  held?: string;
 }
 
 export interface Who {
@@ -416,12 +430,26 @@ export class CiStore {
       "INSERT INTO ci_dispatches (id, body, at, state, tries, next_at, run_id) VALUES (?, ?, ?, 'pending', 0, ?, ?)",
       full.dispatchId, JSON.stringify(full), now, now + FIRST_TRY_MS, runId,
     );
-    return full;
+    const max = maxInFlight(this.env);
+    return max && this.inFlight(now) >= max ? { ...full, held: waiting(max) } : full;
+  }
+
+  /**
+   * Dispatches in flight: the runner took them and they have a run not yet completed, or took
+   * them lately and no run has registered yet. One indexed count, inside the call being made.
+   */
+  inFlight(now = Date.now()): number {
+    return this.sql.exec<{ n: number }>(
+      `SELECT count(*) AS n FROM ci_dispatches d WHERE d.state = 'sent' AND (
+         EXISTS (SELECT 1 FROM ci_runs r WHERE r.dispatch_id = d.id AND r.status != 'completed')
+         OR (COALESCE(d.sent_at, d.at) > ? AND NOT EXISTS (SELECT 1 FROM ci_runs r WHERE r.dispatch_id = d.id)))`,
+      now - INFLIGHT_NO_RUN_MS,
+    ).one().n;
   }
 
   /** The runner took dispatch `id` (202). Its run's silence counts from now. */
   dispatchSent(id: string, now = Date.now()) {
-    this.sql.exec("UPDATE ci_dispatches SET state = 'sent', next_at = NULL, error = NULL WHERE id = ? AND state = 'pending'", id);
+    this.sql.exec("UPDATE ci_dispatches SET state = 'sent', sent_at = ?, next_at = NULL, error = NULL WHERE id = ? AND state = 'pending'", now, id);
     this.sql.exec("UPDATE ci_runs SET last_seen = ? WHERE dispatch_id = ? AND status != 'completed'", now, id);
     return {};
   }
@@ -1010,6 +1038,9 @@ export class CiStore {
         now, DISPATCH_RETRY_BATCH,
       )
       .toArray();
+    // Room under the repository's limit on dispatches in flight; past it, due ones wait (not a try).
+    const max = maxInFlight(this.env);
+    let room = max ? max - this.inFlight(now) : Number.POSITIVE_INFINITY;
     for (const d of due) {
       if (now - d.at > DISPATCH_HORIZON_MS) {
         this.tx(() => {
@@ -1025,9 +1056,15 @@ export class CiStore {
         });
         continue;
       }
+      if (room <= 0) {
+        this.sql.exec("UPDATE ci_dispatches SET next_at = ?, error = ? WHERE id = ? AND state = 'pending'", now + retryDelay(1), waiting(max), d.id);
+        continue;
+      }
       const error = await send(JSON.parse(d.body) as Dispatch);
-      if (error === null) this.dispatchSent(d.id, Date.now());
-      else this.sql.exec("UPDATE ci_dispatches SET tries = tries + 1, next_at = ?, error = ? WHERE id = ? AND state = 'pending'", Date.now() + retryDelay(d.tries + 1), error.slice(0, 500), d.id);
+      if (error === null) {
+        this.dispatchSent(d.id, Date.now());
+        room--;
+      } else this.sql.exec("UPDATE ci_dispatches SET tries = tries + 1, next_at = ?, error = ? WHERE id = ? AND state = 'pending'", Date.now() + retryDelay(d.tries + 1), error.slice(0, 500), d.id);
     }
     return due.length;
   }
