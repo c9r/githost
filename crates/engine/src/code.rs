@@ -28,8 +28,9 @@ const MAX_COMPARE_COMMITS: usize = 250;
 const MAX_COUNT: usize = 100_000;
 /// Files larger than this come back without inline content (GitHub's contents API: 1 MB).
 const INLINE: u64 = 1 << 20;
-/// Largest blob `object` returns base64-encoded (bounded bodies: < 100 MiB once encoded).
-const MAX_BLOB: u64 = 64 << 20;
+/// Largest blob `object` returns (GitHub's git blobs API: 100 MB; past it, 403 `too_large`).
+/// The gateway streams the answer through, so this bounds the engine, not the Worker.
+const MAX_BLOB: u64 = 100 << 20;
 /// Most entries a tree listing returns before it says `truncated` (GitHub: 100,000).
 const MAX_TREE: usize = 100_000;
 /// How long a cached archive's marker is trusted. Must stay under the R2 lifecycle rule that
@@ -572,7 +573,9 @@ fn contents(g: &gix::Repository, o: &Value) -> Res<Out> {
 /// Objects by id, for GitHub's git database API.
 /// `{oid, kind: "tree", recursive?}` → `{sha, tree: [{path, mode, type, sha, size}], truncated}`
 /// (a commit or tag id peels to its tree);
-/// `{oid, kind: "blob"}` → `{sha, size, content (base64)}`.
+/// `{oid, kind: "blob", encoding?: "base64"}` → the blob's bytes (base64 text with `encoding`), with
+/// `x-githost-oid` and `x-githost-size` (the decoded size), for the gateway to stream; 413 past
+/// `MAX_BLOB`.
 fn object(g: &gix::Repository, o: &Value) -> Res<Out> {
     let id = api::oid(o, "oid")?;
     let kind = o.get("kind").and_then(Value::as_str).unwrap_or("");
@@ -582,10 +585,15 @@ fn object(g: &gix::Repository, o: &Value) -> Res<Out> {
             if obj.kind != gix::object::Kind::Blob {
                 return Ok(api::not_found("blob"));
             }
-            if obj.data.len() as u64 > MAX_BLOB {
-                return Ok(Out::Json(413, json!({"error": "blob too large for the JSON API; fetch it raw"})));
+            let size = obj.data.len();
+            if size as u64 > MAX_BLOB {
+                return Ok(Out::Json(413, json!({"error": "blob too large", "size": size})));
             }
-            Ok(Out::Json(200, json!({"sha": id.to_string(), "size": obj.data.len(), "content": base64(&obj.data)})))
+            let data = match o.get("encoding").and_then(Value::as_str) {
+                Some("base64") => base64(&obj.data).into_bytes(),
+                _ => obj.detach().data,
+            };
+            Ok(Out::Blob { data, oid: id.to_string(), size })
         }
         "tree" => {
             let Ok(tree) = obj.peel_to_tree() else { return Ok(api::not_found("tree")) };
