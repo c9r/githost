@@ -7,7 +7,7 @@ import { deleteRepo } from "../accounts/create";
 import { ACCEPTANCE_ORG, repoHtmlUrl, validLogin } from "../accounts/names";
 import { rank, type Role } from "../auth/actions";
 import { roleOf, type Subject } from "../auth/can";
-import { accountStub, indexStub, registry } from "../env";
+import { accountStub, indexStub } from "../env";
 import type { OutEvent } from "../events/index-do";
 import { normalizePattern, validPattern } from "../patterns";
 import type { AccountRef } from "../registry";
@@ -17,6 +17,7 @@ import { permissionsOf } from "./permissions";
 import { iso, repoShape, simpleUser } from "./shapes";
 import { teamId } from "./v3-accounts";
 import { conditional, ghBody, ghFail, ghJson, noContent, pageResponse, paging, type Route, type V3Ctx } from "./v3";
+import { accountsForWrite, lookupAccounts } from "../registry-client";
 
 const R = "/repos/:owner/:repo";
 
@@ -47,7 +48,7 @@ export async function repoNow(c: V3Ctx) {
   if (!info) return ghFail(404, "Not Found");
   let ownerId = info.ownerId ?? null;
   if (ownerId === null) {
-    const [o] = await registry(c.env).accounts([info.owner]);
+    const [o] = await lookupAccounts(c.env, [info.owner]);
     if (o) {
       ownerId = o.id;
       await c.repo.setOwnerId(o.id);
@@ -135,7 +136,7 @@ async function listCollaborators(c: V3Ctx): Promise<Response> {
   const all = [...info.collaborators].sort((x, y) => x.login.toLowerCase().localeCompare(y.login.toLowerCase())).slice(0, 500);
   const p = paging(c.url);
   const slice = all.slice((p.page - 1) * p.perPage, p.page * p.perPage);
-  const ids = new Map((slice.length ? await registry(c.env).accounts(slice.map((x) => x.login)) : []).map((a) => [a.login.toLowerCase(), a]));
+  const ids = new Map((slice.length ? await lookupAccounts(c.env, slice.map((x) => x.login)) : []).map((a) => [a.login.toLowerCase(), a]));
   return pageResponse(c, p, slice.map((x) => collaboratorShape(c, x, ids.get(x.login.toLowerCase()))), false, all.length);
 }
 
@@ -146,7 +147,7 @@ async function listCollaborators(c: V3Ctx): Promise<Response> {
 async function roleOfLogin(c: V3Ctx, login: string): Promise<{ account: AccountRef | null; role: Role | null }> {
   if (!validLogin(login)) return { account: null, role: null };
   const owner = c.policy!.owner;
-  const [[a], part, view] = await Promise.all([registry(c.env).accounts([login]), c.repo.policy(login), accountStub(c.env, owner).ownerView(login)]);
+  const [[a], part, view] = await Promise.all([lookupAccounts(c.env, [login]), c.repo.policy(login), accountStub(c.env, owner).ownerView(login)]);
   if (!a || a.type === "Organization" || !part) return { account: a ?? null, role: null };
   const subject: Subject = {
     id: a.id,
@@ -189,7 +190,7 @@ async function putCollaborator(c: V3Ctx): Promise<Response> {
   const pats = b.ref_patterns;
   const refs = pats === undefined || pats === null ? null : Array.isArray(pats) && pats.length && pats.every(validPattern) ? (pats as string[]).map(normalizePattern) : ghFail(422, "ref_patterns must be a non-empty list of ref patterns, or null");
   if (!validLogin(c.params.username)) ghFail(404, "Not Found");
-  const [a] = await registry(c.env).accounts([c.params.username]);
+  const [a] = await accountsForWrite(c.env, [c.params.username]);
   if (!a || a.type === "Organization") ghFail(404, "Not Found");
   const prev = await c.repo.setCollaborator({ login: a!.login, type: a!.type as Collaborator["type"], role, refs, id: a!.id }, actor(c));
   if (prev) return noContent();
@@ -310,7 +311,7 @@ async function repoEvents(c: V3Ctx): Promise<Response> {
   if (cond.notModified) return cond.notModified;
   // Rows carry the actor's id since it was kept; older ones ask the Registry, once per page.
   const logins = [...new Set(slice.filter((e) => !e.agent_id).map((e) => e.agent.toLowerCase()))];
-  const actors = new Map((logins.length ? await registry(c.env).accounts(logins) : []).map((a) => [a.login.toLowerCase(), a]));
+  const actors = new Map((logins.length ? await lookupAccounts(c.env, logins) : []).map((a) => [a.login.toLowerCase(), a]));
   const more = newest.length > from + p.perPage && from + p.perPage < MAX_EVENTS;
   const out = pageResponse(c, p, slice.map((e) => eventShape(c, e, actors)), more);
   for (const [k, v] of Object.entries(cond.headers)) out.headers.set(k, v);
