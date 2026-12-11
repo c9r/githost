@@ -1,6 +1,8 @@
 // Forks (code-releases): tables in the Repo DO. Design: program repository,
 // projects/code/notebooks/releases-forks.md.
 
+// Frozen: version 1 of the Repo DO's "forks" migrations (repo/schema.ts).
+// Change these tables with a new migration there, never here (src/migrate.ts, docs/UPGRADING.md).
 export const FORK_SCHEMA = `
   CREATE TABLE IF NOT EXISTS forks (name TEXT PRIMARY KEY, by TEXT NOT NULL, at INTEGER NOT NULL);
   CREATE TABLE IF NOT EXISTS pack_holders (key TEXT NOT NULL, repo TEXT NOT NULL, PRIMARY KEY (key, repo));

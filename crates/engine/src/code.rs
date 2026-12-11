@@ -745,34 +745,56 @@ fn object(g: &gix::Repository, o: &Value) -> Res<Out> {
 /// Largest README source rendered; past it the rest is cut (and `truncated` set).
 const README_MAX: usize = 512 << 10;
 
+/// The extensions GitHub renders as Markdown.
+const MARKDOWN_EXT: [&str; 5] = [".md", ".markdown", ".mdown", ".mkdn", ".mkd"];
+
 /// `{commit, path (a directory, default the root), links: {blob, tree, raw}}` →
 /// `{path, name, oid, size, markup: "markdown"|"text", html, truncated}`, or 404 when the directory
 /// has no README. The pick follows GitHub: `README.md` (any case, any Markdown extension) first,
 /// then any other `README*` (rendered as text). `links` are URL templates with `{path}` (the
 /// repository path, percent-encoded): relative links go to `tree` for directories and `blob`
 /// otherwise, relative images to `raw`. Without templates, relative URLs are left as written.
+///
+/// With `file: true`, `path` may also name a Markdown file (any extension in `MARKDOWN_EXT`), which
+/// is rendered the same way, its relative links resolved from its own directory; any other file is
+/// a 422. Same bounds: one blob, at most `README_MAX` of it.
 fn readme(g: &gix::Repository, o: &Value) -> Res<Out> {
     let commit = api::oid(o, "commit")?;
-    let dir = api::clean_path(o);
-    let Some(tree) = api::tree_at(g, commit, &dir)? else { return Ok(api::not_found("directory")) };
-    let mut best: Option<(u8, String, ObjectId)> = None;
-    for e in tree.decode()?.entries.iter() {
-        if !e.mode.is_blob() {
-            continue;
+    let mut dir = api::clean_path(o);
+    let is_md = |lower: &str| MARKDOWN_EXT.iter().any(|x| lower.ends_with(x));
+    let found = if o.get("file").and_then(Value::as_bool) == Some(true)
+        && !dir.is_empty()
+        && let Some(e) = g.find_commit(commit)?.tree()?.lookup_entry_by_path(&dir)?
+        && e.mode().is_blob()
+    {
+        let (parent, name) = dir.rsplit_once('/').map(|(p, n)| (p.to_owned(), n.to_owned())).unwrap_or((String::new(), dir.clone()));
+        if !is_md(&name.to_ascii_lowercase()) {
+            return Ok(Out::Json(422, json!({"error": "not a Markdown file"})));
         }
-        let name = e.filename.to_str_lossy();
-        let lower = name.to_ascii_lowercase();
-        let rank = match lower.strip_prefix("readme") {
-            Some("") => 3,
-            Some(ext) if [".md", ".markdown", ".mdown", ".mkdn", ".mkd"].contains(&ext) => 1,
-            Some(ext) if ext.starts_with('.') => if ext == ".txt" { 2 } else { 4 },
-            _ => continue,
-        };
-        if best.as_ref().is_none_or(|(r, n, _)| (rank, lower.as_str()) < (*r, n.to_ascii_lowercase().as_str())) {
-            best = Some((rank, name.into_owned(), e.oid.to_owned()));
+        dir = parent;
+        Some((1, name, e.object_id()))
+    } else {
+        let Some(tree) = api::tree_at(g, commit, &dir)? else { return Ok(api::not_found("directory")) };
+        let mut best: Option<(u8, String, ObjectId)> = None;
+        for e in tree.decode()?.entries.iter() {
+            if !e.mode.is_blob() {
+                continue;
+            }
+            let name = e.filename.to_str_lossy();
+            let lower = name.to_ascii_lowercase();
+            let rank = match lower.strip_prefix("readme") {
+                Some("") => 3,
+                Some(ext) if MARKDOWN_EXT.contains(&ext) => 1,
+                Some(ext) if ext.starts_with('.') => if ext == ".txt" { 2 } else { 4 },
+                _ => continue,
+            };
+            if best.as_ref().is_none_or(|(r, n, _)| (rank, lower.as_str()) < (*r, n.to_ascii_lowercase().as_str())) {
+                best = Some((rank, name.into_owned(), e.oid.to_owned()));
+            }
         }
-    }
-    let Some((rank, name, id)) = best else { return Ok(api::not_found("README")) };
+        best
+    };
+    let Some((rank, name, id)) = found else { return Ok(api::not_found("README")) };
     let blob = g.find_blob(id)?;
     let size = blob.data.len();
     let truncated = size > README_MAX;
@@ -1107,6 +1129,33 @@ mod tests {
         let files = api::diff_trees(&g, Some(tree(a)), tree(b), Some(&mut spent)).unwrap();
         assert!(files[0].get("hl").is_none());
         let _ = std::fs::remove_dir_all(&cache);
+    }
+
+    #[test]
+    fn markdown_files_render_like_readmes_when_asked() {
+        let r = crate::merge::tests::Repo::new("md-file");
+        r.write("README.md", "# top\n");
+        r.write("docs/b.md", "x\n");
+        r.write("docs/notes.txt", "plain\n");
+        let c = r.commit("docs/Guide.MD", "# Guide\n\n[b](b.md) ![i](img.png)\n\n```mermaid\ngraph TD; A-->B\n```\n", "docs");
+        let g = r.open();
+        let links = json!({"blob": "/b/{path}", "tree": "/t/{path}", "raw": "/r/{path}"});
+        let ask = |path: &str, file: bool| match readme(&g, &json!({"commit": c.to_string(), "path": path, "file": file, "links": links})).unwrap() {
+            Out::Json(s, v) => (s, v),
+            _ => panic!("not json"),
+        };
+        let (s, v) = ask("docs/Guide.MD", true);
+        assert_eq!(s, 200);
+        assert_eq!((v["path"].as_str(), v["name"].as_str(), v["markup"].as_str()), (Some("docs/Guide.MD"), Some("Guide.MD"), Some("markdown")));
+        let html = v["html"].as_str().unwrap();
+        assert!(html.contains("<h1") && html.contains("href=\"/b/docs/b.md\"") && html.contains("src=\"/r/docs/img.png\""), "{html}");
+        assert!(html.contains("language-mermaid"), "{html}");
+        // Not Markdown: 422. Without `file`, a file path is still "no such directory".
+        assert_eq!(ask("docs/notes.txt", true).0, 422);
+        assert_eq!(ask("docs/Guide.MD", false).0, 404);
+        // Directories still pick their README.
+        let (s, v) = ask("", true);
+        assert_eq!((s, v["path"].as_str()), (200, Some("README.md")));
     }
 
     #[test]
