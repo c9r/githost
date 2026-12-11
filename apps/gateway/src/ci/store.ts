@@ -19,7 +19,7 @@ import { CACHE_SCHEMA, cacheOp } from "./cache";
 import { MAX_JOB_TOKEN_MS, capPerms, mintJobToken } from "../auth/jobtoken";
 import { CONCURRENCY_SCHEMA, acquireForRun, concurrencyOp, jobCancelled, registeredAgain, sweepConcurrency } from "./concurrency";
 import type { NotifySpec } from "../events/emit";
-import { emit } from "./events";
+import { ciEventsPrunedThrough, emit } from "./events";
 import { headChecksChanged } from "../pulls/store";
 import { approveRun, askRunApproval } from "../repo/decisions";
 import { b64, newKeyPair, sealOpen, unb64 } from "./sealed";
@@ -1380,8 +1380,13 @@ export class CiStore {
     return s ? checkSuite(this.b, s) : err(404, "check suite not found");
   }
 
-  /** Events since `after` (ours, until platform's outbox carries them). */
+  /**
+   * Events since `after` (ours, until platform's outbox carries them), kept 90 days
+   * (ci/events.ts). A cursor older than that gets 410: what it missed is gone.
+   */
   events(after: number, limit: number) {
+    if (after > 0 && after < ciEventsPrunedThrough(this.sql))
+      return err(410, "CI events past 90 days have expired, including some after this cursor. Read the current state (GET actions/runs), then start again without after.");
     return this.sql
       .exec<{ seq: number; type: string; action: string | null; actor: string; at: number; payload: string }>(
         "SELECT * FROM ci_events WHERE seq > ? ORDER BY seq LIMIT ?",
