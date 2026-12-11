@@ -259,5 +259,16 @@ git(A, "fetch", "-q", "origin", "main"); git(A, "checkout", "-q", "-B", "docs/fo
 commit(A, docs, "Say that lookups ignore diacritics\n\nAgent-Session: https://claude.ai/code/session_01Dw2Fk8Qa", { "docs/api.md": "# Query API\n\n`GET /?q=<place>` returns `{name, lat, lon}` or 404. Queries match without diacritics: `Zurich` finds Zürich.\n" }, ago(8));
 git(A, "push", "-q", "origin", "HEAD:refs/heads/docs/folding");
 await api("POST", "/api/repos/atlas/pulls", { title: "Say in the API doc that lookups ignore diacritics", head: "docs/folding", base: "main", body: "One sentence in docs/api.md, for #6." }, docs.token);
+// The Overview checks a few unindexed reviews per view (a fixed number, for its budget), so the first
+// views after seeding say "unchecked" for the rest. Look at it as the viewer until it has them all
+// (bounded), so every shot shows the settled page, not whichever view came first.
+{
+  const { session } = await fetch(`${BASE}/api/session`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: human.name, token: human.token }) }).then((r) => r.json());
+  for (let i = 0; i < 8; i++) {
+    const html = await fetch(`${BASE}/`, { headers: { cookie: `githost_session=${session}` } }).then((r) => r.text());
+    if (!html.includes("unchecked")) break;
+    await new Promise((ok) => setTimeout(ok, 250));
+  }
+}
 writeFileSync(join(WORK, "seed.json"), JSON.stringify({ human: human.name, token: human.token, reviews: byTopic, issues: { diacritics: i1.number, ttl: i2.number, docs: i3.number, health: i4.number, w3w: i5.number, fixed: i6.number }, pulls: { diacritics: pr.number, gated: gated.number }, merged: { oid: merged.mergedOid, method: merged.method } }, null, 2));
 console.log("SEEDED", human.name, human.token);
