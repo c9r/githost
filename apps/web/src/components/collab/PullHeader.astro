@@ -53,6 +53,13 @@ const session = pull.provenance?.sessions.at(-1) ?? null;
 const named = !!me && !!w && w.kind !== "nobody" && w.logins.includes(me);
 const wanted = !named && w?.kind === "reviewers" && w.logins.length === 0 && canWeighIn && pull.user.login !== me;
 const mine = named || wanted;
+// Said plainly when the move is the viewer's own: what's theirs to do, not a list with their name in it.
+const others = (w && w.kind !== "nobody" ? w.logins : []).filter((l) => l !== me);
+const mineLine = !named || !w ? null
+  : w.kind === "merger" ? <><strong>It's yours to merge.</strong></>
+  : w.kind === "reviewers" ? <><strong>Your view is wanted.</strong>{others.length ? ` ${names(others)} ${others.length === 1 ? "is" : "are"} asked too.` : ""}</>
+  : checksFailing(pull) ? <><strong>It's yours:</strong> required checks are failing.</>
+  : <><strong>It's yours:</strong> the review comments are waiting on you.</>;
 const count = commits && commits > 0 ? `${plural(commits, "commit")} ` : "";
 ---
 <header class="pull-header stack">
@@ -69,7 +76,7 @@ const count = commits && commits > 0 ? `${plural(commits, "commit")} ` : "";
     </p>
     {waitLine && w && w.kind !== "nobody" && (
       <NextBand tone={w.kind} mine={mine} icon={w.kind === "author" ? (checksFailing(pull) ? "x-circle" : "pencil") : w.kind === "reviewers" ? "eye" : "git-merge"}>
-        {wanted ? <span>{waitLine}. <strong>Your view is wanted.</strong></span> : named ? <span><strong>It's yours.</strong> {waitLine}.</span> : <span>{waitLine}.</span>}
+        {wanted ? <span>{waitLine}. <strong>Your view is wanted.</strong></span> : named ? <span>{mineLine}</span> : <span>{waitLine}.</span>}
         {mine && <a slot="action" class="btn btn-sm" href={w.kind === "merger" ? "#merge" : "#review"}>{w.kind === "merger" ? "Go to merge" : "Weigh in"}</a>}
       </NextBand>
     )}
