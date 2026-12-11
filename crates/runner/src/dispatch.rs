@@ -260,6 +260,7 @@ fn invalid_run(sh: &Arc<Shared>, d: &Dispatch, path: &str, name: &str, message: 
         run_id: d.rerun.as_ref().map(|r| r.run_id),
         jobs: vec![JobEntry { key: "(workflow)".into(), name: "Invalid workflow file".into(), needs: vec![], permissions: None }],
         concurrency: None,
+        title: None,
     };
     let reg = match sh.gw.register(&req) {
         Ok(r) => r,
@@ -423,6 +424,13 @@ pub fn plan(wf: &Workflow, scope: &Scope) -> Vec<Plan> {
     plans
 }
 
+/// The head commit's subject (its message's first line, ≤ 256 chars), from the github context.
+fn subject(github: &Value) -> Option<String> {
+    let m = github.pointer("/event/head_commit/message")?.as_str()?;
+    let line = m.lines().next()?.trim();
+    (!line.is_empty()).then(|| line.chars().take(256).collect())
+}
+
 /// The `vars` context: the repository's variables as of the dispatch.
 fn vars_context(d: &Dispatch) -> Value {
     Value::Object(d.vars.iter().map(|(k, v)| (k.clone(), json!(v))).collect())
@@ -457,6 +465,7 @@ fn run_workflow(sh: &Arc<Shared>, d: &Dispatch, store: Arc<git::Snapshot>, sha: 
             .map(|p| JobEntry { key: p.key.clone(), name: p.name.clone(), needs: p.needs.clone(), permissions: Some(crate::workflow::job_permissions(&wf, &wf.jobs[p.job])) })
             .collect(),
         concurrency,
+        title: subject(&github),
     };
     let reg = sh.gw.register(&req)?;
     if reg.cancelled || sh.cancelled.lock().unwrap().contains(&reg.run_id) {

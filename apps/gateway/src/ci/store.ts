@@ -23,7 +23,7 @@ import { emit } from "./events";
 import { headChecksChanged } from "../pulls/store";
 import { approveRun, askRunApproval } from "../repo/decisions";
 import { b64, newKeyPair, sealOpen, unb64 } from "./sealed";
-import { type Base, type CheckRow, type RunRow, type StatusRow, type SuiteRow, type WorkflowRow, baseFor, checkRun, repository as repoObject, checkSuite, job, run, status as statusShape, workflow } from "./shape";
+import { type Base, type CheckRow, type RunRow, type StatusRow, type SuiteRow, type WorkflowRow, baseFor, checkRun, closeSteps, repository as repoObject, checkSuite, job, run, status as statusShape, workflow } from "./shape";
 
 /** A run whose runner sends nothing for this long is failed by the watchdog (alarm). */
 export const STALL_MS = 10 * 60_000;
@@ -76,12 +76,16 @@ export interface Dispatch {
     number: number; baseRef: string; baseSha: string; headRef: string; action?: string; fork?: boolean;
     /** For a fork: the pull request's author (approval is decided on them, live: holdsFork), and the head repository. */
     author?: string; headRepo?: string;
+    /** The pull request's title when the event was sent: the run's display_title, as on GitHub. */
+    title?: string;
   };
   inputs?: Record<string, unknown>;
   workflow?: string;
   rerun?: { runId: number; jobs?: string[] };
   /** The repository's configuration variables when the dispatch was made (the `vars` context). */
   vars?: Record<string, string>;
+  /** A push's head commit subject, from the runner's registration: the run's display_title. */
+  headTitle?: string;
 }
 
 export interface Who {
@@ -447,9 +451,10 @@ export class CiStore {
     const suite = this.sql.exec<{ id: number }>("SELECT last_insert_rowid() AS id").one().id;
     this.sql.exec(
       `INSERT INTO ci_runs (workflow_id, run_number, attempt, dispatch_id, dispatch, event, sha, ref, actor, triggering_actor,
-       status, conclusion, suite_id, created_at, updated_at, run_started_at, last_seen)
-       VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?, 'queued', NULL, ?, ?, ?, ?, ?)`,
+       status, conclusion, suite_id, created_at, updated_at, run_started_at, last_seen, title)
+       VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?, 'queued', NULL, ?, ?, ?, ?, ?, ?)`,
       wf, n + 1, d.dispatchId, JSON.stringify(d), d.event, d.sha, d.ref, d.actor, d.actor, suite, now, now, now, now,
+      (d.event === "pull_request" ? d.pr?.title : d.event === "push" ? d.headTitle : null) ?? null,
     );
     const id = this.sql.exec<{ id: number }>("SELECT last_insert_rowid() AS id").one().id;
     this.sql.exec("UPDATE ci_suites SET run_id = ? WHERE id = ?", id, suite);
@@ -509,6 +514,8 @@ export class CiStore {
     jobs: { key: string; name: string; needs?: string[]; permissions?: Record<string, string> | null }[];
     /** The run's `concurrency:` group, evaluated by the runner. */
     concurrency?: { group: string; cancelInProgress: boolean } | null;
+    /** The head commit's subject (a push run's display_title). */
+    title?: string | null;
   }) {
     const now = Date.now();
     const keys = new Set(a.jobs.map((j) => j.key));
@@ -564,7 +571,7 @@ export class CiStore {
         } else {
           const d = this.sql.exec<{ body: string }>("SELECT body FROM ci_dispatches WHERE id = ?", a.dispatchId).toArray()[0]?.body;
           const dispatch: Dispatch = d ? JSON.parse(d) : { dispatchId: a.dispatchId, repo: this.repo, event: a.event, sha: a.sha, ref: a.ref, actor: a.actor };
-          id = this.insertRun(wf, { ...dispatch, event: a.event, sha: a.sha, ref: a.ref, actor: a.actor }, now);
+          id = this.insertRun(wf, { ...dispatch, event: a.event, sha: a.sha, ref: a.ref, actor: a.actor, ...(a.title ? { headTitle: a.title } : {}) }, now);
         }
         r = this.runRow(id)!;
       }
@@ -1383,8 +1390,8 @@ export class CiStore {
         const live = this.jobsOf(id, r.attempt).filter((j) => j.status !== "completed");
         for (const j of live) {
           this.sql.exec(
-            "UPDATE ci_checks SET status = 'completed', conclusion = ?, completed_at = ?, updated_at = ?, output = ? WHERE id = ?",
-            conclusion, now, now,
+            "UPDATE ci_checks SET status = 'completed', conclusion = ?, completed_at = ?, updated_at = ?, steps = ?, output = ? WHERE id = ?",
+            conclusion, now, now, closeSteps(j.steps, conclusion, new Date(now).toISOString()),
             JSON.stringify({ title: "Runner stopped reporting", summary: `No word from the runner for ${STALL_MS / 60_000} minutes; githost ended this job.` }),
             j.id,
           );
