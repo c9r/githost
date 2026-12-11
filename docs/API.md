@@ -806,6 +806,8 @@ cleanly), `rebaseable` the same for rebase; `mergeable_state` is `dirty` on conf
 endpoint computes mergeability and size now (three engine calls, one dry run for all three
 methods); lists show what was last computed (`null` / `"unknown"` until then).
 
+**As text** (GitHub's; what `gh pr diff` and `gh pr diff --patch` ask for): with `Accept: application/vnd.github.v3.diff` (or `.diff`), the pull request's unified diff, merge-base..head as `git diff` writes it; with `application/vnd.github.v3.patch` (or `.patch`), one `git format-patch` mail per non-merge commit, oldest first, which `git am` applies. `text/plain; charset=utf-8`. The engine writes the text and the Worker streams it (3 subrequests after auth). Past 300 changed files, 250 commits or 3 MB the answer is GitHub's `406` (`Sorry, the diff exceeded the maximum number of files (300). …`, `errors: [{resource: "PullRequest", field: "diff", code: "too_large"}]`): list the files with `GET …/pulls/:number/files` or clone.
+
 **Viewer** (ours, on `GET …/pulls/:number` and `GET …/issues/:number` only): what the caller may
 do now, and why not, so a UI or an agent can act or explain without trying:
 `"viewer": {"can_comment", "can_edit", "can_close", "can_label", "can_review"*,

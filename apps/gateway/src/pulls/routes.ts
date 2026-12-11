@@ -100,6 +100,48 @@ async function engine<T>(c: CollabCtx, action: string, packs: string[], payload:
   return v;
 }
 
+/** GitHub's media types for a pull request as text: `application/vnd.github[.v3].diff` or `.patch`. */
+function textFormat(req: Request): "diff" | "patch" | null {
+  const m = /application\/vnd\.github(?:\.v3)?\.(diff|patch)\b/.exec(req.headers.get("accept") ?? "");
+  return m ? (m[1] as "diff" | "patch") : null;
+}
+
+/** GitHub's caps on a pull request's diff: past them, 406 and the files API instead. */
+const TEXT_MAX_FILES = 300;
+const TEXT_MAX_BYTES = 3 << 20;
+
+/**
+ * GET pull with `Accept: …diff` or `…patch`: the engine writes the text (merge-base..head as one
+ * `git diff`, or `git format-patch` per commit), capped at 300 files or 3 MB there (406 past
+ * either, as GitHub does), and the body streams through: this Worker never holds it. 3 subrequests.
+ */
+async function pullText(c: CollabCtx, n: number, format: "diff" | "patch"): Promise<Response> {
+  const d = await pullOr404(c, n);
+  const s = await c.stub.state();
+  const tip = d.pull.state === "merged" ? d.pull.base : (s.refs.find((r) => r.name === d.pull.target)?.oid ?? null);
+  const res = await engineFetch(c.env, `${c.env.ENGINE_URL}/repos/${c.key}/rawdiff`, {
+    method: "POST",
+    headers: { "x-githost-secret": c.env.INTERNAL_SECRET ?? "", "content-type": "application/json" },
+    body: JSON.stringify({ base: tip, head: d.pull.head, format, maxFiles: TEXT_MAX_FILES, maxBytes: TEXT_MAX_BYTES, packs: s.packs }),
+  });
+  if (res.status === 406) {
+    const v = (await res.json()) as { files?: number };
+    const files = (v.files ?? 0) > TEXT_MAX_FILES;
+    fail(
+      406,
+      files
+        ? `Sorry, the diff exceeded the maximum number of files (${TEXT_MAX_FILES}). Consider using 'List pull requests files' API or locally cloning the repository instead.`
+        : `Sorry, the diff exceeded the maximum number of bytes (${TEXT_MAX_BYTES}). Consider using 'List pull requests files' API or locally cloning the repository instead.`,
+      { errors: [{ resource: "PullRequest", field: "diff", code: "too_large" }] },
+    );
+  }
+  if (!res.ok) {
+    await res.body?.cancel();
+    fail(502, `engine: ${res.status}`);
+  }
+  return new Response(res.body, { headers: { "content-type": "text/plain; charset=utf-8" } });
+}
+
 type Commit = { oid: string; parents: string[]; author: { name: string; email: string; at: number }; committer: { name: string; email: string; at: number }; message: string };
 /** The engine diff's sums (`stats`, `perPage: 0`): no files, whatever the pull request's size. */
 type DiffStats = { totalFiles: number; additions: number; deletions: number };
@@ -479,6 +521,8 @@ export const pullRoutes: Route[] = [
     action: "pulls:read",
     async handler(c) {
       const n = int(c.params.number, "pull request");
+      const as = textFormat(c.req);
+      if (as) return pullText(c, n, as);
       let view = (await c.stub.pullView(n)) ?? fail(404, "pull request not found");
       // A fork's head can go without this repository changing, so look before any 304 (1
       // subrequest; found gone: marked here, the answer changed, no 304).
