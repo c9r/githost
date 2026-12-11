@@ -5,6 +5,7 @@ import { migrateD1 } from "../d1migrate";
 import type { ReviewRow } from "../repo";
 import type { HeadChecks } from "../pulls/checks";
 import { handleOf, isOrgEvent, type OrgEvent, type QueueBody, type RepoEvent, type StateMessage } from "./emit";
+import { warnIfLarge } from "../storagewatch";
 
 /**
  * The cross-repository index (MODEL.md §5, `index` consumer): a singleton DO
@@ -386,6 +387,7 @@ export class Index extends DurableObject<Env> {
 
   async alarm(): Promise<void> {
     if (this.backfill().left) await this.ctx.storage.setAlarm(Date.now() + 1000);
+    await warnIfLarge(this.ctx.storage, "the Index DO");
   }
 
   // ---- writes: the `index` consumer, one call per batch ----
