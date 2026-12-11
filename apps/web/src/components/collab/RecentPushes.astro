@@ -1,0 +1,61 @@
+---
+/**
+ * "Compare & pull request" for the viewer's recently pushed branches (lib/propose.ts picks them),
+ * as GitHub offers it on a repository's code and pull request pages. An invitation, not a
+ * warning: a plain sheet, one row per branch, a default button each (the page keeps its one
+ * primary). Renders nothing when there's nothing to offer.
+ *
+ * @example <RecentPushes repo={name} base={repo.defaultBranch} pushes={recentPushes(me?.name, log, refs, heads, repo.defaultBranch)} viewer={me?.name} />
+ */
+import Button from "../Button.astro";
+import Icon from "../Icon.astro";
+import Ref from "../Ref.astro";
+import Time from "../Time.astro";
+import Who from "../Who.astro";
+import type { RecentPush } from "../../lib/propose";
+import { branchesPath, comparePath, plural } from "../../lib/format";
+
+interface Props {
+  repo: string;
+  base: string | null | undefined;
+  pushes: { shown: RecentPush[]; more: number };
+}
+const { repo, base, pushes } = Astro.props;
+---
+{pushes.shown.length > 0 && (
+  <section class="box recent-pushes" aria-labelledby="recent-pushes-h">
+    <h2 id="recent-pushes-h" class="sr-only">Your recently pushed branches</h2>
+    <ul class="box-rows">
+      {pushes.shown.map((p) => (
+        <li class="box-row recent-push">
+          <span class="disc" aria-hidden="true"><Icon name="git-branch" /></span>
+          <p class="box-row-main recent-text">
+            <Ref name={p.branch} max={40} /> <span class="muted">· pushed <Time at={p.at} /> by {p.forViewer ? <><Who name={p.agent} kind={p.kind as never} size={16} /> for you</> : "you"}</span>
+          </p>
+          <Button size="sm" href={comparePath(repo, base, p.branch)} icon="git-pull-request" aria-label={`Compare & pull request: ${p.branch}`}>Compare &amp; pull request</Button>
+        </li>
+      ))}
+      {pushes.more > 0 && (
+        <li class="box-row recent-more small">
+          <a href={branchesPath(repo)}>and {plural(pushes.more, "more recently pushed branch", "more recently pushed branches")}</a>
+        </li>
+      )}
+    </ul>
+  </section>
+)}
+<style>
+  .recent-pushes { box-shadow: var(--shadow-sm); }
+  .recent-push { align-items: center; flex-wrap: wrap; }
+  .recent-push:hover, .recent-more:hover { background: none; }
+  .disc {
+    display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
+    width: 28px; height: 28px; border-radius: 50%;
+    color: var(--fg-accent); background: var(--bg-accent-subtle);
+  }
+  .recent-text { margin: 0; overflow-wrap: anywhere; font-size: var(--text-sm); }
+  .recent-more a { display: inline-block; padding-block: 0.25rem; }
+  @media (max-width: 40rem) {
+    .recent-text { flex-basis: calc(100% - 28px - var(--space-3)); }
+    .recent-push :global(.btn) { margin-left: calc(28px + var(--space-3)); }
+  }
+</style>
