@@ -56,7 +56,7 @@ let failures = 0;
 // earlier part left: a shard with such a part must have what it needs too (they run in PARTS order).
 // The final checks (serve leaves no state; the subrequest audit of every request this run made) end
 // every shard. Without --shard every part runs, in this order, as one run.
-const PARTS = ["core", "accounts", "code", "ci", "v3", "acceptance", "budget", "agents", "tokens", "collab", "graphql", "releases", "forks", "limits", "search", "delegation"];
+const PARTS = ["core", "accounts", "code", "ci", "v3", "acceptance", "budget", "agents", "tokens", "collab", "graphql", "releases", "forks", "limits", "search", "delegation", "provenance"];
 const NEEDS = {
   v3: ["core"], // its repository events check lists R's events, which core's review flow makes
   search: ["accounts"], // rita reads 60+ repositories (accounts' scale check) when search caps at 50
@@ -768,6 +768,8 @@ async function main() {
   if (part("releases")) await (await import("./releases.mjs")).run(helpers);
   // Decisions and delegation (tests/api/delegation.mjs).
   if (part("delegation")) await (await import("./delegation.mjs")).run(helpers);
+  // Provenance: who pushed, for whom, and why (tests/api/provenance.mjs).
+  if (part("provenance")) await (await import("./provenance.mjs")).run(helpers);
   if (part("forks")) {
   await (await import("./forks.mjs")).run(helpers);
   // The code stream's subrequest audit: every code route held to a fixed ceiling at worst cases.

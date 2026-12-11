@@ -1,6 +1,7 @@
 // The pull part of a pull request, in the Repo DO. A pull request is an issue (../issues/store.ts)
 // plus a `reviews` row with the same number: the review model refs/for pushes always used,
 // extended. Synchronous, inside the caller's transaction.
+import { type PullProvenance, pullProvenance } from "../provenance/store";
 import type { Kind } from "../registry";
 import type { Association } from "../auth/can";
 import type { Actor, Reason, ReviewRow, Update } from "../repo";
@@ -58,7 +59,7 @@ export type PullRow = ReviewRow & {
 };
 const PULL_COLS = `${REVIEW_COLS}, r.head_ref AS headRef, r.draft, r.merge_method AS mergeMethod, r.checks, r.head_repo AS headRepo, r.head_key AS headKey, r.head_gone AS headGone, r.auto_merge AS autoMerge, r.author_association AS authorAssociation`;
 
-export type PullData = { pull: PullRow; issue: IssueData; reviewComments: number; commits: number; checked: string | null; codeOwnersRequired?: boolean };
+export type PullData = { pull: PullRow; issue: IssueData; reviewComments: number; commits: number; checked: string | null; codeOwnersRequired?: boolean; provenance?: PullProvenance };
 
 /** Rows as SQL returns them: `waitingOn` is JSON text. */
 type Raw<T> = Omit<T, "waitingOn"> & { waitingOn: string | null };
@@ -256,6 +257,8 @@ export function pullData(sql: SqlStorage, rows: PullRow[], issues: IssueData[]):
     reviewComments: sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM comments WHERE review = ? AND path IS NOT NULL", p.id).one().n,
     commits: 0,
     checked: sql.exec<{ checked: string | null }>("SELECT checked FROM reviews WHERE id = ?", p.id).one().checked,
+    // Ours: the pull's sessions and pushing agents (provenance/store.ts; bounded per pull).
+    provenance: pullProvenance(sql, p),
   }));
 }
 

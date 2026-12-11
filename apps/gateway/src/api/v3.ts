@@ -18,6 +18,7 @@ import type { Route as CodeRoute } from "../v3mount";
 import { routes as releasesRoutes } from "../releases/routes";
 import { routes as forksRoutes } from "../forks/routes";
 import { codeRoutes as codeReadRoutes } from "../code/v3";
+import { provenanceRoutes } from "../provenance/routes";
 import type { Decision, RepoPolicy, Subject } from "../auth/can";
 import { credential } from "../auth/credentials";
 import { routes as collabRoutes } from "../issues/v3";
@@ -194,6 +195,8 @@ export const ROUTES: Route[] = [
   ...protectionRoutes,
   // Branches and ref deletion (code/branches.ts).
   ...branchRoutes,
+  // Provenance: one commit's, and attaching sessions (provenance/routes.ts).
+  ...codeRoutes(provenanceRoutes),
   // Code reads: contents, git trees and blobs, commits, compare, archives, blame (code/v3.ts).
   ...codeRoutes(codeReadRoutes),
 ];

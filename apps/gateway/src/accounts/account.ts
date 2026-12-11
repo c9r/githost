@@ -1,7 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import type { Role } from "../auth/actions";
 import type { TokenLimits } from "../auth/can";
-import type { Env } from "../env";
+import { type Env, registry } from "../env";
 import { actorOf, emit, ensureEventTables, type EventActor, Outbox, orgIdentity, setOrgIdentity } from "../events/emit";
 import { type Caps, charge, chargeLate, ensureRateTables, limitsOf, type Meter, type RateState, type Resource } from "./ratelimit";
 import { mintToken, SESSION_MS, type TokenKind } from "./tokens";
@@ -15,6 +15,8 @@ export interface AccountInfo {
   name: string;
   /** A Bot's owner login. */
   owner: string | null;
+  /** That owner's account id (provenance's on_behalf_of); null until known (backfilled by the alarm). */
+  ownerId: number | null;
   siteAdmin: boolean;
   createdAt: number;
   /** Organizations: the role every member gets on the org's repositories. */
@@ -186,6 +188,8 @@ export class Account extends DurableObject<Env> {
       ["revoked_at", "ALTER TABLE account ADD COLUMN revoked_at INTEGER"],
       // An owner's caps on this agent's rate limits (JSON Caps), or null: the defaults.
       ["rate_limit", "ALTER TABLE account ADD COLUMN rate_limit TEXT"],
+      // A Bot's owner's account id (provenance). Set at creation; older Bots get it from alarm().
+      ["owner_id", "ALTER TABLE account ADD COLUMN owner_id INTEGER"],
     ]) {
       try {
         this.sql.exec(`SELECT ${col} FROM account LIMIT 0`);
@@ -193,6 +197,10 @@ export class Account extends DurableObject<Env> {
         this.sql.exec(ddl);
       }
     }
+    // Bots from before owner ids were kept: the alarm fills theirs, off every request path.
+    if (this.needsOwnerId()) ctx.blockConcurrencyWhile(async () => {
+      if ((await ctx.storage.getAlarm()) === null) await ctx.storage.setAlarm(Date.now() + 1000);
+    });
     // teams.tid: the team's id, never reused (Repo DOs' team grants and can() match by it).
     try {
       this.sql.exec("SELECT tid FROM teams LIMIT 0");
@@ -212,6 +220,7 @@ export class Account extends DurableObject<Env> {
       type: r.type as AccountType,
       name: r.name as string,
       owner: (r.owner as string | null) ?? null,
+      ownerId: (r.owner_id as number | null | undefined) ?? null,
       siteAdmin: !!r.site_admin,
       createdAt: r.created_at as number,
       baseRole: (r.base_role as Role | null) ?? null,
@@ -226,12 +235,12 @@ export class Account extends DurableObject<Env> {
    * list of site admins, for notification recipients) comes from its own outbox; the envelope's
    * `organization` is the account itself, users and bots too.
    */
-  async create(a: { id: number; login: string; type: AccountType; name?: string; owner?: string | null; siteAdmin?: boolean; baseRole?: Role | null }): Promise<boolean> {
+  async create(a: { id: number; login: string; type: AccountType; name?: string; owner?: string | null; ownerId?: number | null; siteAdmin?: boolean; baseRole?: Role | null }): Promise<boolean> {
     if (this.info()) return false;
     this.ctx.storage.transactionSync(() => {
       this.sql.exec(
-        "INSERT INTO account (id, login, type, name, owner, site_admin, base_role, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-        a.id, a.login, a.type, a.name ?? "", a.owner ?? null, a.siteAdmin ? 1 : 0, a.type === "Organization" ? (a.baseRole ?? "read") : null, Date.now(),
+        "INSERT INTO account (id, login, type, name, owner, owner_id, site_admin, base_role, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        a.id, a.login, a.type, a.name ?? "", a.owner ?? null, a.owner ? (a.ownerId ?? null) : null, a.siteAdmin ? 1 : 0, a.type === "Organization" ? (a.baseRole ?? "read") : null, Date.now(),
       );
       setOrgIdentity(this.sql, { id: a.id, login: a.login });
       emit(this.sql, { type: "account", action: "created", actor: SYSTEM, payload: { account: { id: a.id, login: a.login, type: a.type, ...(a.type === "Bot" ? { owner: a.owner ?? null } : {}) }, site_admin: !!a.siteAdmin } });
@@ -505,9 +514,26 @@ export class Account extends DurableObject<Env> {
     return out;
   }
 
-  /** Retries what the outbox couldn't send (it sets the alarm). */
+  /**
+   * Retries what the outbox couldn't send (it sets the alarm), and fills a Bot's owner id when
+   * it was made before ids were kept: one Registry lookup, once per account, never on a request.
+   */
   async alarm(): Promise<void> {
+    await this.backfillOwnerId();
     await this.outbox.flush();
+  }
+
+  /** A Bot with an owner login and no owner id (made before provenance). */
+  private needsOwnerId(): string | null {
+    const r = this.sql.exec<{ owner: string | null; owner_id: number | null }>("SELECT owner, owner_id FROM account WHERE type = 'Bot' LIMIT 1").toArray()[0];
+    return r?.owner && r.owner_id === null ? r.owner : null;
+  }
+
+  private async backfillOwnerId(): Promise<void> {
+    const owner = this.needsOwnerId();
+    if (!owner) return;
+    const [o] = await registry(this.env).accounts([owner]);
+    if (o) this.sql.exec("UPDATE account SET owner_id = ? WHERE owner_id IS NULL", o.id);
   }
 
   setBaseRole(role: Role | null, by: EventActor = SYSTEM): Promise<void> {

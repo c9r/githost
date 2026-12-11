@@ -11,7 +11,7 @@ import { type Route, type V3Ctx, v3json } from "../v3mount";
 const V3_BASE = "/api/v3";
 import { type ArchiveFormat, archiveResponse } from "./archive";
 import { codeEngine, codeJson, EngineError, type RepoState, resolveRef, shortRef } from "./engine";
-import { type Commit, parseRanges, readmeLinks, withPushedBy } from "./routes";
+import { type Commit, parseRanges, readmeLinks, withBlameProvenance, withPushedBy } from "./routes";
 import { commitPeople, type Person } from "../pulls/people";
 
 const HEX40 = /^[0-9a-f]{40}$/;
@@ -69,7 +69,7 @@ function resolve(s: RepoState, ref: string | null): { ref: string; oid: string }
   return resolveRef(s, ref || null) ?? v3fail(404, `No commit found for the ref ${ref}`);
 }
 
-function commitOut(c: V3Ctx, x: EngineCommit & { pushedBy?: unknown }, people: (email: string) => Person = () => null) {
+function commitOut(c: V3Ctx, x: EngineCommit & { pushedBy?: unknown; provenance?: unknown }, people: (email: string) => Person = () => null) {
   const l = links(c);
   const person = (p: Sig) => ({ name: p.name, email: p.email, date: iso(p.at) });
   return {
@@ -92,6 +92,8 @@ function commitOut(c: V3Ctx, x: EngineCommit & { pushedBy?: unknown }, people: (
     parents: x.parents.map((p) => ({ sha: p, url: `${l.api}/commits/${p}`, html_url: `${l.html}/commit/${p}` })),
     // Ours: who pushed it (the authenticated principal), beside who authored it.
     pushed_by: x.pushedBy ?? null,
+    // Ours: provenance (docs/API.md "Provenance"): who pushed it, for whom, and its sessions.
+    provenance: x.provenance ?? null,
   };
 }
 
@@ -102,7 +104,7 @@ async function commitsOut(c: V3Ctx, commits: EngineCommit[]) {
     withPushedBy(c, commits),
     commitPeople(c.env, publicOrigin(c.env, c.url), commits.flatMap((x) => [x.author.email, x.committer.email])),
   ]);
-  return commits.map((x, i) => commitOut(c, { ...x, pushedBy: by[i].pushedBy }, people));
+  return commits.map((x, i) => commitOut(c, { ...x, pushedBy: by[i].pushedBy, provenance: by[i].provenance }, people));
 }
 
 function fileOut(c: V3Ctx, head: string, f: EngineFile) {
@@ -449,7 +451,8 @@ async function blame(c: V3Ctx): Promise<Response> {
   } catch (e) {
     return v3fail(422, (e as Error).message);
   }
-  return v3json({ ref: r.ref, ...(await engineCall<Record<string, unknown>>(c, s, "blame", { commit: r.oid, path, ranges })) });
+  const out = await engineCall<{ commits: Record<string, { sessions?: string[] }> } & Record<string, unknown>>(c, s, "blame", { commit: r.oid, path, ranges });
+  return v3json({ ref: r.ref, ...(await withBlameProvenance(c.stub, out)) });
 }
 
 const R = "/repos/:owner/:repo";

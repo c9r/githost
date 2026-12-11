@@ -12,6 +12,7 @@ import { association, protectionOf } from "./auth/can";
 import { type PushCheck, protectedPush } from "./pulls/push";
 import type { Authorized } from "./auth/authorize";
 import type { RepoRef } from "./accounts/names";
+import { sessionError, validateSession } from "./provenance/session";
 
 const AGENT = "agent=githost/0.1";
 const UPLOAD_CAPS = [
@@ -130,6 +131,21 @@ interface EngineReceive {
   commands?: Commands;
   /** Per update (not creations or deletions): force push? merge commits? (pulls/push.ts) */
   protected?: PushCheck[];
+  /** Provenance: the pack's distinct valid Agent-Session trailers (≤20), and the cut and invalid ones. */
+  sessions?: string[];
+  sessions_truncated?: boolean;
+  sessions_ignored?: number;
+}
+
+/** A side-band progress line (band 2): git prints it as `remote: <text>`. */
+function remoteLine(text: string, sideband: number): Uint8Array {
+  if (!sideband) return new Uint8Array();
+  const body = new TextEncoder().encode(`\x02${text}\n`);
+  const head = new TextEncoder().encode((body.length + 4).toString(16).padStart(4, "0"));
+  const out = new Uint8Array(head.length + body.length);
+  out.set(head);
+  out.set(body, head.length);
+  return out;
 }
 
 /**
@@ -196,13 +212,38 @@ export async function receivePack(
   if (!cmds) return new Response(`receive failed: ${checked.error ?? "no command list"}\n`, { status: 500 });
   const caps = new Set(cmds.capabilities);
   const sideband = caps.has("side-band-64k") ? 65515 : caps.has("side-band") ? 995 : 0;
-  const respond = (unpackError: string | null, results: { ref: string; error: string | null }[]) => {
-    const body = caps.has("report-status") ? reportStatus({ unpack_error: unpackError, results, sideband }) : new Uint8Array();
+  const respond = (unpackError: string | null, results: { ref: string; error: string | null }[], remote: string | null = null) => {
+    const status = caps.has("report-status") ? reportStatus({ unpack_error: unpackError, results, sideband }) : new Uint8Array();
+    const pre = remote ? remoteLine(remote, sideband) : new Uint8Array();
+    const body = new Uint8Array(pre.length + status.length);
+    body.set(pre);
+    body.set(status, pre.length);
     return new Response(body, { headers: noCache("application/x-git-receive-pack-result") });
   };
   if (checked.error) {
     return respond(checked.error, cmds.commands.map((c) => ({ ref: c.ref, error: "unpacker error" })));
   }
+  const opts = new Map<string, string>();
+  for (const o of cmds.options ?? []) {
+    const i = o.indexOf("=");
+    if (i > 0) opts.set(o.slice(0, i), o.slice(i + 1));
+  }
+  // Provenance: `git push -o session=<url>` (docs/API.md "Provenance"). Checked before anything
+  // changes: an invalid one refuses the whole push, so nothing is half-applied.
+  let session: string | null = null;
+  if (opts.has("session")) {
+    const v = validateSession(opts.get("session")!);
+    if (!v.ok) {
+      const error = `session: ${sessionError(v.reason)}`;
+      if (checked.stored) {
+        await engineFetch(env, `${env.ENGINE_URL}/repos/${repo.key}/discard`, { method: "POST", headers: { ...engineHeaders(env), "x-githost-key": key } }).catch(() => {});
+        await deletePacks(env, [key]).catch(() => {});
+      }
+      return respond(null, cmds.commands.map((c) => ({ ref: c.ref, error })), error);
+    }
+    session = v.href;
+  }
+  const pushed = { session, trailers: checked.sessions ?? [], truncated: !!checked.sessions_truncated };
   // A stored pack is staged: recorded only with a ref update or review that needs it.
   const pack = checked.stored
     ? { key, objects: checked.objects, bytes: checked.bytes, duplicates: checked.duplicates ?? 1, agent, known: state.packs, commits: checked.commits ?? [] }
@@ -254,23 +295,18 @@ export async function receivePack(
     await settle();
     return respond(null, cmds.commands.map((c) => ({ ref: c.ref, error: results.get(c.ref) ?? "atomic push failed" })));
   }
-  const actor = { repo: repo.handle, ...auth.actor };
-  for (const r of await stub.update(actor, updates, atomic, pack)) {
+  const actor = { repo: repo.handle, ...auth.actor, session };
+  for (const r of await stub.update(actor, updates, atomic, pack, pushed)) {
     results.set(r.ref, r.error);
     if (!r.error) kept = true;
   }
   if (pack && !kept && reviews.length && !(atomic && updates.some((u) => results.get(u.ref)))) {
     // Reviews read the pushed objects; record the pack before opening them.
-    await stub.addPack(pack.key, pack.objects, pack.bytes, pack.duplicates, pack.agent, pack.known, pack.commits);
+    await stub.addPack(pack.key, pack.objects, pack.bytes, pack.duplicates, pack.agent, pack.known, pack.commits, actor, session);
     kept = true;
   }
   // Pushes to refs/for/<branch> open or update reviews; refs/for/* itself is never created.
   if (!(atomic && updates.some((u) => results.get(u.ref)))) {
-    const opts = new Map<string, string>();
-    for (const o of cmds.options ?? []) {
-      const i = o.indexOf("=");
-      if (i > 0) opts.set(o.slice(0, i), o.slice(i + 1));
-    }
     if (reviews.length) {
       // Fixed work for any number of refs (≤ MAX_REVIEW_REFS): one engine call for the titles
       // (none with -o title=), one Repo DO transaction for the reviews.
@@ -301,7 +337,10 @@ export async function receivePack(
     }
   }
   await settle();
-  return respond(null, cmds.commands.map((c) => ({ ref: c.ref, error: results.get(c.ref) ?? null })));
+  // Invalid trailers are the client's history: ignored, and counted here (sessions_ignored).
+  const ignored = checked.sessions_ignored ?? 0;
+  const note = ignored ? `provenance: sessions_ignored=${ignored} (Agent-Session trailers that aren't valid session URLs)` : null;
+  return respond(null, cmds.commands.map((c) => ({ ref: c.ref, error: results.get(c.ref) ?? null })), note);
 }
 
 export { json };
