@@ -87,6 +87,9 @@ export type CommentRow = {
   issue: number;
   author: string;
   authorKind: Kind;
+  /** The author's account id and, for a Bot, its owner's login, kept at write (null on older rows). */
+  authorId: number | null;
+  authorOwner: string | null;
   body: string;
   at: number;
   updatedAt: number | null;
@@ -110,7 +113,7 @@ export type CommentRow = {
   /** The thread's state, for any of its comments (the root's resolved_at). */
   threadResolvedAt: number | null;
 };
-export const COMMENT_COLS = `id, review AS issue, author, author_kind AS authorKind, body, at, updated_at AS updatedAt, path, line, side,
+export const COMMENT_COLS = `id, review AS issue, author, author_kind AS authorKind, author_id AS authorId, author_owner AS authorOwner, body, at, updated_at AS updatedAt, path, line, side,
   start_line AS startLine, start_side AS startSide, commit_id AS commitId, original_commit_id AS originalCommitId,
   original_line AS originalLine, original_start_line AS originalStartLine, in_reply_to AS inReplyTo, pull_review AS pullReview, revision, diff_hunk AS diffHunk,
   resolved_at AS resolvedAt, resolved_by AS resolvedBy, resolved_by_kind AS resolvedByKind,
@@ -266,7 +269,21 @@ export function mentions(text: string | null | undefined): string[] {
   return [...out];
 }
 
-type Reason = "author" | "assign" | "comment" | "mention" | "review_requested" | "state_change";
+/** `@org/team` mentions in text, as `org/slug` (lowercased; GitHub's org and team slug characters). */
+const TEAM_MENTION = /(?:^|[^\w`])@([A-Za-z0-9][A-Za-z0-9-]{0,38})\/([A-Za-z0-9][A-Za-z0-9._-]{0,99})/g;
+/** At most this many teams from one text: each expands to ≤50 members in the notify consumer. */
+export const MAX_TEAM_MENTIONS = 10;
+export function teamMentions(text: string | null | undefined): string[] {
+  const out = new Set<string>();
+  for (const m of (text ?? "").matchAll(TEAM_MENTION)) out.add(`${m[1]}/${m[2].replace(/[._-]+$/, "")}`.toLowerCase());
+  return [...out].slice(0, MAX_TEAM_MENTIONS);
+}
+/** People mentioned in text: `@login`, but not the org half of an `@org/team`. */
+function peopleMentions(text: string | null | undefined): string[] {
+  return mentions((text ?? "").replace(TEAM_MENTION, (m) => m.slice(0, m.indexOf("@"))));
+}
+
+type Reason = "author" | "assign" | "comment" | "mention" | "review_requested" | "team_mention" | "state_change";
 
 /**
  * Emit a GitHub-named event (`issues`, `pull_request`, `issue_comment`, …) with its `action`,
@@ -318,10 +335,13 @@ export function record(
   const participants = new Map<string, Reason>();
   participants.set(issue.author, "author");
   for (const r of db.sql.exec<{ login: string }>("SELECT login FROM issue_assignees WHERE issue = ?", issue.number)) participants.set(r.login, "assign");
-  for (const m of mentions(opts.text)) participants.set(m, "mention");
+  for (const m of peopleMentions(opts.text)) participants.set(m, "mention");
   if (opts.reason) for (const [k] of participants) if (participants.get(k) === "author") participants.set(k, opts.reason);
   for (const [login, reason] of opts.also ?? []) participants.set(login, reason);
   participants.delete(a.name);
+  // Teams last, as `org/slug`: the notify consumer expands them to their members (events/notify.ts),
+  // and anyone already a participant keeps their own reason, as on GitHub.
+  for (const t of teamMentions(opts.text)) if (!participants.has(t)) participants.set(t, "team_mention");
   // Every attributed change to an issue or pull request moves its updated_at (search indexes by it).
   db.sql.exec("UPDATE issues SET updated_at = MAX(updated_at, ?) WHERE number = ?", now, issue.number);
   db.emit(
@@ -568,7 +588,10 @@ export function addComment(db: Db, a: Actor, n: number, body: string, now: numbe
   const issue = mustIssue(db.sql, n);
   if (issue.locked) refuse(403, "issue is locked");
   const revision = issue.pull ? (db.sql.exec<{ revision: number }>("SELECT revision FROM reviews WHERE id = ?", n).toArray()[0]?.revision ?? 0) : 0;
-  db.sql.exec("INSERT INTO comments (review, author, author_kind, body, path, line, revision, at) VALUES (?, ?, ?, ?, NULL, NULL, ?, ?)", n, a.name, a.kind, body, revision, now);
+  db.sql.exec(
+    "INSERT INTO comments (review, author, author_kind, author_id, author_owner, body, path, line, revision, at) VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?)",
+    n, a.name, a.kind, a.id ?? null, a.kind === "agent" ? (a.owner ?? null) : null, body, revision, now,
+  );
   const id = db.sql.exec<{ id: number }>("SELECT last_insert_rowid() AS id").one().id;
   touch(db.sql, n, now);
   if (issue.pull) db.emit(a, "review.commented", { review: n, comment: id, body, path: null, line: null }, now);
@@ -581,7 +604,7 @@ export function editComment(db: Db, a: Actor, id: number, body: string, now: num
   const c = commentById(db.sql, id) ?? refuse(404, "comment not found");
   db.sql.exec("UPDATE comments SET body = ?, updated_at = ? WHERE id = ?", body, now, id);
   const issue = mustIssue(db.sql, c.issue);
-  record(db, a, issue, c.path ? "pull_request_review_comment" : "issue_comment", "edited", { comment: id, changes: { body: { from: c.body } } }, now, {
+  record(db, a, issue, c.path ? "pull_request_review_comment" : "issue_comment", "edited", { comment: id, body, changes: { body: { from: c.body } } }, now, {
     timeline: false,
   });
 }
@@ -590,7 +613,7 @@ export function deleteComment(db: Db, a: Actor, id: number, now: number): void {
   const c = commentById(db.sql, id) ?? refuse(404, "comment not found");
   db.sql.exec("DELETE FROM comments WHERE id = ?", id);
   db.sql.exec("DELETE FROM reactions WHERE subject = 'comment' AND subject_id = ?", id);
-  record(db, a, mustIssue(db.sql, c.issue), c.path ? "pull_request_review_comment" : "issue_comment", "deleted", { comment: id }, now, { timeline: false });
+  record(db, a, mustIssue(db.sql, c.issue), c.path ? "pull_request_review_comment" : "issue_comment", "deleted", { comment: id, removed: c }, now, { timeline: false });
 }
 
 // ---- reactions ----

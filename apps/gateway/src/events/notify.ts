@@ -1,15 +1,18 @@
 // Notifications (MODEL.md §5, `notify`).
 //
 // `notify` consumer (batch ≤ 10 events): recipients = `notify.participants` (≤ 50 per event),
-// minus the actor, minus anyone who can't read the repository (one Index DO call for the whole
+// then the members of `@org/team` mentions (expanded by the Index in the same call), minus the actor, minus anyone who can't read the repository (one Index DO call for the whole
 // batch), → one `notify-deliver` message each, in sendBatches of ≤ 100: at most 6 subrequests.
 // `notify-deliver` consumer (batch ≤ 10): one Inbox DO call per message.
 // Watchers aren't a thing yet; when they are, the Repo DO pages them (500 per step) here.
 
 import type { Env } from "../env";
 import { indexStub } from "../env";
-import { handleOf, type QueueBody, type RepoEvent } from "./emit";
+import { handleOf, type NotifySpec, type QueueBody, type RepoEvent } from "./emit";
+import type { Readers } from "./index-do";
 import type { Delivery } from "./inbox";
+
+type Participant = NotifySpec["participants"][number];
 
 const PER_EVENT = 50;
 const SEND = 100;
@@ -27,12 +30,21 @@ export async function notifyConsumer(batch: MessageBatch<QueueBody>, env: Env): 
   if (!msgs.length || !env.NOTIFY_DELIVER) return;
   // The router sends each event to the index and here at once: who may read the repository is
   // only known once the Index has applied the events before this one (a new repository's grants).
-  const wanted = msgs.map((m) => ({
-    repo: handleOf(m.body.repo.full_name),
-    seq: m.attempts < CATCH_UP_TRIES ? m.body.seq : undefined,
-    logins: [...new Set(m.body.notify!.participants.filter((p) => p.self || p.login !== m.body.actor.login).map((p) => p.login))].slice(0, PER_EVENT),
-  }));
-  const readers = (await indexStub(env).readersOf(wanted.filter((w) => w.logins.length))) as Record<string, string[]> & { behind?: string[] };
+  // `@org/team` participants (reason team_mention) are teams, not logins: the Index expands them to
+  // their members in the same call, so a mention costs no subrequest of its own.
+  const isTeam = (p: Participant) => p.reason === "team_mention" && p.login.includes("/");
+  const wanted = msgs.map((m) => {
+    const ps = m.body.notify!.participants;
+    const teams = [...new Set(ps.filter(isTeam).map((p) => p.login.toLowerCase()))];
+    return {
+      repo: handleOf(m.body.repo.full_name),
+      seq: m.attempts < CATCH_UP_TRIES ? m.body.seq : undefined,
+      logins: [...new Set(ps.filter((p) => !isTeam(p) && (p.self || p.login !== m.body.actor.login)).map((p) => p.login))].slice(0, PER_EVENT),
+      ...(teams.length ? { teams, actor: m.body.actor.login } : {}),
+    };
+  });
+  const readers = (await indexStub(env).readersOf(wanted.filter((w) => w.logins.length || w.teams))) as Readers;
+  const teamsOf = (readers as { teams?: Record<string, Record<string, string[]>> }).teams ?? {};
   const behind = new Set(readers.behind ?? []);
   const evs: RepoEvent[] = [];
   msgs.forEach((m, i) => {
@@ -41,13 +53,19 @@ export async function notifyConsumer(batch: MessageBatch<QueueBody>, env: Env): 
   });
   const out: Delivery[] = [];
   for (const ev of evs) {
-    const ok = new Set(readers[handleOf(ev.repo.full_name)] ?? []);
+    const repo = handleOf(ev.repo.full_name);
+    const ok = new Set(readers[repo] ?? []);
     const seen = new Set<string>();
-    for (const p of ev.notify!.participants) {
-      if ((p.login === ev.actor.login && !p.self) || !ok.has(p.login) || seen.has(p.login) || seen.size >= PER_EVENT) continue;
-      seen.add(p.login);
-      out.push({ login: p.login, event: ev.id, repo: ev.repo, subject: ev.notify!.subject, reason: p.reason, actor: { login: ev.actor.login, type: ev.actor.type }, at: Date.parse(ev.at) });
-    }
+    const add = (login: string, reason: Participant["reason"]) => {
+      if (seen.has(login.toLowerCase()) || seen.size >= PER_EVENT) return;
+      seen.add(login.toLowerCase());
+      out.push({ login, event: ev.id, repo: ev.repo, subject: ev.notify!.subject, reason, actor: { login: ev.actor.login, type: ev.actor.type }, at: Date.parse(ev.at) });
+    };
+    // People first, with their own reasons; then each mentioned team's members who aren't yet.
+    for (const p of ev.notify!.participants)
+      if (!isTeam(p) && !(p.login === ev.actor.login && !p.self) && ok.has(p.login)) add(p.login, p.reason);
+    for (const p of ev.notify!.participants)
+      if (isTeam(p)) for (const login of teamsOf[repo]?.[p.login.toLowerCase()] ?? []) if (login !== ev.actor.login.toLowerCase()) add(login, "team_mention");
   }
   for (let i = 0; i < out.length; i += SEND)
     await env.NOTIFY_DELIVER.sendBatch(out.slice(i, i + SEND).map((body) => ({ body, contentType: "json" as const })));
