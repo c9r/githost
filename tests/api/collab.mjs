@@ -26,6 +26,9 @@ export async function collab(t) {
     eq(rv.waitingOn, { kind: "reviewers", logins: [] }, "waitingOn");
     const ls = await git(work, "ls-remote", remote(R, rita));
     expect(ls.includes(`${c1}\trefs/pull/${n1}/head`) && !ls.includes("refs/reviews/"), `ls-remote: ${ls}`);
+    // What `gh pr checkout` and people do: fetch the head by its client name.
+    await git(work, "fetch", "-q", remote(R, rita), `pull/${n1}/head`);
+    eq(await git(work, "rev-parse", "FETCH_HEAD"), c1, "git fetch origin pull/<n>/head");
     const p1 = await ok("GET", api(`/pulls/${n1}`), { auth: bearer(rita) });
     eq([p1.head.ref, p1.head.sha], [`pull/${n1}/head`, c1], "refs/for head.ref is fetchable");
     await ok("POST", api(`/reviews/${n1}/verdicts`), { auth: bearer(walt), body: { verdict: "reject", body: "no" } });
