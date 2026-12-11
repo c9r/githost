@@ -4,7 +4,9 @@
 //   node tests/ui/run.mjs --serve             check against tests/ui/baselines (gate.mjs suite "ui")
 //   node tests/ui/run.mjs --serve --update    shoot new baselines (pnpm ui:baselines), then commit them
 //   node tests/ui/run.mjs --dry-run           the plan and its capture count, with no browser, serve or seed
-//   [--only ui,needs-you] [--plant fill-bar|bar-radius|shift] [--base URL --seed FILE] [--keep]
+//   node tests/ui/run.mjs --serve --rule baseline|state|all [--paths /a,/b]
+//                                             the DOM rules alone (pnpm ui:rule): no captures, no self-test
+//   [--only ui,needs-you] [--plant fill-bar|bar-radius|shift|baseline] [--base URL --seed FILE] [--keep]
 //
 // 1. Self-test (tests/ui/selftest.mjs): planted state-rule violations and a 1px shift must fail.
 // 2. Serve githost (scripts/serve.mjs, GITHOST_PREBUILT honored) with the dev clock, seed it with
@@ -38,6 +40,11 @@ const flag = (k) => args.includes(k);
 const UPDATE = flag("--update");
 const ONLY = opt("--only")?.split(",");
 const PLANT = opt("--plant");
+// --rule: the DOM rules alone, on the gate's pages (--only) and/or any paths (--paths), taking no
+// captures, so any branch can check its CSS cheaply.
+const RULE = opt("--rule");
+if (RULE && !["baseline", "state", "all"].includes(RULE)) { console.error("--rule: one of baseline, state, all"); process.exit(2); }
+const PATHS = opt("--paths")?.split(",").filter(Boolean);
 // The story's "now": every seeded time is before it, and relative times are read at it.
 const SEED_NOW = "2026-12-01T12:00:00.000Z";
 const THEMES = ["light", "dark"];
@@ -120,11 +127,11 @@ try {
     : await chromium.launch(opt("--executable") ? { executablePath: opt("--executable") } : { channel: "chrome" });
   const version = browser.version();
 
-  // 1. The gate's own proof.
-  const st = await selfTest(browser);
+  // 1. The gate's own proof (not in --rule: it captures).
+  const st = RULE ? [] : await selfTest(browser);
   for (const f of st) console.log(`FAIL self-test: ${f}`);
   failures += st.length;
-  say(st.length ? "self-test FAILED" : "self-test passed: planted fill+bar, bar on a rounded box, rounded bar ends, hover fill+bar, a name 3px low, an ellipsis ref off its baseline, a 1px shift and a faint fill each fail; clean controls pass");
+  if (!RULE) say(st.length ? "self-test FAILED" : "self-test passed: planted fill+bar, bar on a rounded box, rounded bar ends, hover fill+bar, a name 3px low, an ellipsis ref off its baseline, a 1px shift and a faint fill each fail; clean controls pass");
 
   // 2. A seeded host.
   if (!BASE) {
@@ -161,7 +168,10 @@ try {
   }
   const seed = JSON.parse(readFileSync(seedFile, "utf8"));
   const session = await (await fetch(`${BASE}/api/session`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: seed.human, token: seed.token }) })).json();
-  const pages = PAGES(seed).filter((p) => !ONLY || ONLY.includes(p.id));
+  const pages = [
+    ...PAGES(seed).filter((p) => (ONLY ? ONLY.includes(p.id) : !PATHS)),
+    ...(PATHS ?? []).map((path) => ({ id: path, path })),
+  ];
 
   // 3. Shoot, compare, check.
   const diffDir = process.env.UI_DIFF_DIR ? resolve(process.env.UI_DIFF_DIR) : mkdtempSync(join(resolve(tmpdir()), "githost-ui-diff-"));
@@ -186,6 +196,15 @@ try {
           if (res?.status() !== 200) { visual.push(`${name}: ${p.path} answered ${res?.status()}`); continue; }
           await normalize(page, { now: Date.parse(SEED_NOW), mask: p.mask });
           if (PLANT) await page.addStyleTag({ content: PLANTS[PLANT] });
+          if (RULE) {
+            const cdp = await ctx.newCDPSession(page);
+            if (RULE !== "baseline") for (const v of await checkStates(page, cdp))
+              rules.push(`${p.id} (${p.path}) ${theme} ${width} [${v.states.join(", ")}]: ${v.problem}: ${v.selector}\n    ${v.indicators.join("; ")}`);
+            else await page.evaluate(() => { for (const d of document.querySelectorAll("details:not([open])")) d.open = true; });
+            if (RULE !== "state") for (const v of await page.evaluate(baselineRule, {}))
+              baselines.push(`${p.id} (${p.path}) ${theme} ${width}: ${v.offset > 0 ? "+" : ""}${v.offset}px ${v.mark ? "off the name's middle" : "off the line's baseline"}: ${v.selector} "${v.text}"`);
+            continue;
+          }
           const png = pack(await fullShot(page));
           const file = `${name}.png`;
           if (UPDATE) {
@@ -213,7 +232,7 @@ try {
             rules.push(`${p.id} (${p.path}) ${theme} ${width} [${v.states.join(", ")}]: ${v.problem}: ${v.selector}\n    ${v.indicators.join("; ")}`);
           // checkStates left every <details> open, so their contents are checked too.
           for (const v of await page.evaluate(baselineRule, {}))
-            baselines.push(`${p.id} (${p.path}) ${theme} ${width}: ${v.offset > 0 ? "+" : ""}${v.offset}px off the line's baseline: ${v.selector} "${v.text}"`);
+            baselines.push(`${p.id} (${p.path}) ${theme} ${width}: ${v.offset > 0 ? "+" : ""}${v.offset}px ${v.mark ? "off the name's middle" : "off the line's baseline"}: ${v.selector} "${v.text}"`);
         } finally {
           await page.close();
         }
@@ -228,6 +247,8 @@ try {
     if (!ONLY) for (const f of readdirSync(BASELINES)) if (f.endsWith(".png") && !written.includes(f)) unlinkSync(join(BASELINES, f));
     writeFileSync(manifestPath, JSON.stringify({ browser: version, seedNow: SEED_NOW, widths: WIDTHS, themes: THEMES, pages: PAGES(seed).map((p) => p.id) }, null, 2) + "\n");
     say(`${changed.length} of ${written.length} baselines changed in tests/ui/baselines (${version})${changed.length ? `: ${changed.join(", ")}` : ""}; review them (git diff --stat, open the PNGs) and commit them with the change`);
+  } else if (RULE) {
+    if (visual.length) for (const v of visual) console.log(`FAIL ${v}`);
   } else if (visual.length) {
     console.log(`\nFAIL visual: ${visual.length} of ${shots} shots differ from tests/ui/baselines. If the change is intended, \`pnpm ui:baselines\` and commit the new PNGs with it.`);
     for (const v of visual) console.log(`  ${v}`);
@@ -235,11 +256,11 @@ try {
   if (rules.length) {
     console.log(`\nFAIL state rule: ${rules.length} items break the state rule (docs/UI.md "Checking your page"):`);
     for (const r of rules) console.log(`  ${r}`);
-  } else say(`state rule: clean on ${shots} page views at rest, hover, focus and active`);
+  } else if (RULE !== "baseline") say(`state rule: clean on ${shots} page views at rest, hover, focus and active`);
   if (baselines.length) {
     console.log(`\nFAIL baseline rule: ${baselines.length} inline components sit off their line's baseline (more than 0.5px; docs/UI.md "Checking your page"):`);
     for (const b of baselines) console.log(`  ${b}`);
-  } else say(`baseline rule: every name, ref and label in running text on its line's baseline, on ${shots} page views`);
+  } else if (RULE !== "state") say(`baseline rule: every name, ref and label in running text on its line's baseline, on ${shots} page views`);
   failures += (UPDATE ? 0 : visual.length) + rules.length + baselines.length;
 } catch (e) {
   failures++;

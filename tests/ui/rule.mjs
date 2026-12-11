@@ -160,9 +160,12 @@ export const FORCE_SELECTOR = 'a[href], button, summary, [role="tab"], [role="me
 // as layout rounds it). A mark (the identity square or circle) is centered on its own by the same
 // rule and is skipped. Multi-line components are skipped (their baseline is their last line's).
 //
-// `baselineRule({ scope, tolerance })` returns [{ selector, text, line, offset }], offset in px
-// (positive: the component's text sits lower than the line's). Self-contained: serialized into the page.
-export function baselineRule({ scope, tolerance = 0.5 } = {}) {
+// It also checks the other half of the rule: a mark beside a name (`.who > .mark`) is centered on
+// the name's cap height, within `markTolerance` px.
+//
+// `baselineRule({ scope, tolerance, markTolerance })` returns [{ selector, text, offset, mark? }],
+// offset in px (positive: lower than it should be). Self-contained: serialized into the page.
+export function baselineRule({ scope, tolerance = 0.5, markTolerance = 1 } = {}) {
   const root = scope ? document.querySelector(scope) : document.body;
   const g = document.createElement("canvas").getContext("2d");
   const ascents = new Map();
@@ -226,6 +229,26 @@ export function baselineRule({ scope, tolerance = 0.5 } = {}) {
     const offset = Math.round((own.baseline - line.baseline) * 100) / 100;
     if (Math.abs(offset) > tolerance)
       out.push({ selector: describe(el), text: el.textContent.trim().replace(/\s+/g, " ").slice(0, 40), offset });
+  }
+  // A mark beside a name is centered on the name's cap height: its middle within `markTolerance`
+  // px of half the cap height above the name's baseline (cap height from canvas metrics, "H").
+  const caps = new Map();
+  const capHeight = (el) => {
+    const s = getComputedStyle(el);
+    const font = `${s.fontStyle} ${s.fontWeight} ${s.fontSize} ${s.fontFamily}`;
+    if (!caps.has(font)) { g.font = font; caps.set(font, g.measureText("H").actualBoundingBoxAscent); }
+    return caps.get(font);
+  };
+  for (const mark of root.querySelectorAll(".who > .mark")) {
+    if (!shown(mark)) continue;
+    const name = [...mark.parentElement.children].find((c) => c !== mark && !c.matches(SKIP) && c.textContent.trim());
+    const t = name && texts(name, () => true)[0];
+    const f = t && fragments(t)[0];
+    if (!f) continue;
+    const m = mark.getBoundingClientRect();
+    const offset = Math.round(((m.top + m.bottom) / 2 - (f.baseline - capHeight(t.parentElement) / 2)) * 100) / 100;
+    if (Math.abs(offset) > markTolerance)
+      out.push({ selector: describe(mark), text: `mark beside "${t.nodeValue.trim().slice(0, 30)}"`, offset, mark: true });
   }
   return out;
 }
