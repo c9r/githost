@@ -1,5 +1,6 @@
 ---
-import PageHeader from "../../../components/PageHeader.astro";
+import FileHead from "../../../components/FileHead.astro";
+import LatestCommit from "../../../components/LatestCommit.astro";
 import Layout from "../../../layouts/Layout.astro";
 import { blamePath, bytes, commitsPath, rawPath, refName, treePath, repoParam } from "../../../lib/format";
 import { load } from "../../../lib/page";
@@ -8,8 +9,14 @@ const name = repoParam(Astro.params);
 const ref = Astro.url.searchParams.get("ref") ?? "";
 const path = Astro.url.searchParams.get("path") ?? "";
 if (!path) return Astro.redirect(treePath(name, ref), 303);
-const blob = await load(Astro, () => Astro.locals.api.blob(name, { ref: ref || undefined, path }));
-if (blob instanceof Response) return blob;
+// The file, and the latest commit that changed it (one history call: who pushed it, for whom, why).
+const data = await load(Astro, () => Promise.all([
+  Astro.locals.api.blob(name, { ref: ref || undefined, path }),
+  Astro.locals.api.history(name, { ref: ref || undefined, path, limit: 1 }).catch(() => null),
+]));
+if (data instanceof Response) return data;
+const [blob, hist] = data;
+const latest = hist?.commits[0] ?? null;
 // Highlighting is an extra: if it fails, the file still shows plain.
 const hl = !blob.binary && blob.content !== null
   ? await Astro.locals.api.highlight(name, { ref: ref || undefined, path }).catch(() => null)
@@ -20,14 +27,11 @@ const html = hl?.lines && lines && hl.oid === blob.oid && hl.lines.length === li
 const raw = rawPath(name, ref, path);
 ---
 <Layout title={`${parts.at(-1)} · ${name}`} repo={{ name, tab: "code", code: "files" }}>
-  <PageHeader title={parts.at(-1)!} mono><Fragment slot="description">at <span class="ref">{refName(ref)}</span> · {bytes(blob.size)}</Fragment></PageHeader>
+  <FileHead repo={name} ref={ref} path={path} view="code" meta={[lines ? `${lines.length} lines` : null, hl?.language, bytes(blob.size)].filter(Boolean).join(" · ")} />
   <div class="stack">
-    <nav aria-label="Path" class="pathnav mono">
-      <a href={treePath(name, ref)}>{name}</a>
-      {parts.map((p, i) => <> / {i === parts.length - 1 ? <span aria-current="page">{p}</span> : <a href={treePath(name, ref, parts.slice(0, i + 1).join("/"))}>{p}</a>}</>)}
-    </nav>
     <section class="file" aria-label={`Contents of ${path}`}>
-      <header><h2 class="sr-only">Contents</h2><span class="small muted">{lines ? `${lines.length} lines` : ""}{hl?.language ? ` · ${hl.language}` : ""}</span><span class="row small"><a href={blamePath(name, ref, path)}>Blame</a><a href={commitsPath(name, { ref: ref || null, path })}>History</a><a href={raw}>Raw bytes</a></span></header>
+      {latest && <LatestCommit repo={name} commit={latest} />}
+      <h2 class="sr-only">Contents</h2>
       <div class="body" tabindex="0" role="region" aria-label="File contents, scrollable">
         {lines ? (
           <table class="code hl"><tbody>{html

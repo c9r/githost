@@ -54,6 +54,47 @@ const msgs = ["Tune index load", "Normalise diacritics in queries", "Add reverse
 for (let i = 0; i < 8; i++) commit(A, i % 2 ? builder : planner, msgs[i], { [`src/part${i}.ts`]: `export const part${i} = ${i};\n` }, ago(4 * D + 9 * H - i * 40));
 await clock(4 * D + 3 * H);
 git(A, "push", "-q", "origin", "main"); git(A, "push", "-q", "origin", "main:refs/heads/agents/builder-7/reverse");
+// A file many hands wrote, each pushing their own change (so blame shows who pushed which lines, for
+// whom, and the session behind it): builder-7 and planner for ines, rhea herself, docs-writer.
+{
+  const R1 = `import { forward } from "./geocode";
+
+export type Handler = (req: Request, url: URL) => Promise<Response>;
+
+const routes: Record<string, Handler> = {
+  "/": async (_req, url) => {
+    const q = url.searchParams.get("q") ?? "";
+    const place = await forward(q, new Map());
+    return Response.json(place ?? { error: "not found" }, { status: place ? 200 : 404 });
+  },
+};
+
+export async function route(req: Request): Promise<Response> {
+  const url = new URL(req.url);
+  const handler = routes[url.pathname];
+  if (!handler) return new Response("not found", { status: 404 });
+  return handler(req, url);
+}
+`;
+  const R2 = R1.replace(`  },\n};`, `  },\n  "/health": async () => Response.json({ ok: true }),\n};`);
+  const R3 = R2.replace(`  const url = new URL(req.url);\n`, `  if (req.method !== "GET") return new Response("method not allowed", { status: 405, headers: { allow: "GET" } });\n  const url = new URL(req.url);\n`);
+  const R4 = R3.replace(`  return handler(req, url);\n`, `  const started = Date.now();\n  const res = await handler(req, url);\n  res.headers.set("server-timing", \`total;dur=\${Date.now() - started}\`);\n  return res;\n`);
+  const R5 = `// The route table: one handler per path. Unknown paths answer 404;\n// anything but GET answers 405 with an Allow header.\n` + R4;
+  const steps = [
+    [builder, "Route requests by path\n\nAgent-Session: https://claude.ai/code/session_01Rt5Gm2Kd", R1, 4 * D + 2 * H],
+    [planner, "Add a health route\n\nAgent-Session: https://claude.ai/code/session_01Hc4Np7Yb", R2, 4 * D],
+    [human, "Answer 405 for anything but GET", R3, 3 * D + 20 * H],
+    [builder, "Time each request\n\nAgent-Session: https://agents.ines.dev/runs/route-timing-0409", R4, 3 * D + 16 * H],
+    [docs, "Explain the route table", R5, 3 * D + 12 * H],
+  ];
+  for (const [who, msg, body, m] of steps) {
+    commit(A, who, msg, { "src/routes.ts": body }, ago(m + 5));
+    await clock(m);
+    git(A, "remote", "set-url", "origin", url("atlas", who));
+    git(A, "push", "-q", "origin", "main");
+  }
+  git(A, "remote", "set-url", "origin", url("atlas", planner));
+}
 await api("PUT", "/api/repos/atlas/protected", { patterns: ["main"] });
 async function review(who, base, files, msg, title, description, topic, m) {
   git(A, "checkout", "-q", "-B", `w-${topic}`, base); commit(A, who, msg, files, ago(m + 25));
@@ -62,7 +103,7 @@ async function review(who, base, files, msg, title, description, topic, m) {
   git(A, "push", "-q", "origin", `HEAD:refs/for/main%topic=${topic}`, "-o", `title=${title}`, "-o", `description=${description}`);
 }
 await review(builder, "main", { "src/reverse.ts": "export function reverse(lat: number, lon: number): string {\n  // nearest named place within 2 km\n  return `${lat.toFixed(3)},${lon.toFixed(3)}`;\n}\n" }, "Implement reverse geocoding", "Implement reverse geocoding", "Adds /reverse?lat=&lon=. Nearest named place within 2 km; falls back to coordinates.", "reverse", 2 * D + 5 * H);
-await review(docs, "main", { "README.md": "# atlas\n\nGeocoding for routing agents. See docs/api.md.\n" }, "Tighten README", "Tighten README", "Shorter intro; links the API doc.", "readme", 2 * D + 3 * H);
+await review(docs, "main", { "README.md": "# atlas\n\nGeocoding for routing agents. See docs/api.md.\n\n```mermaid\nflowchart LR\n  agent([Routing agent]) -- \"GET /?q=place\" --> atlas[atlas]\n  atlas -- folds diacritics --> index[(Place index)]\n  index -- \"name, lat, lon\" --> atlas\n  atlas -- \"200 or 404\" --> agent\n```\n" }, "Tighten README", "Tighten README", "Shorter intro; links the API doc; a diagram of a lookup.", "readme", 2 * D + 3 * H);
 await review(planner, "main~3", { "README.md": "# atlas (planner's rewrite)\n\nCompletely different intro.\n" }, "Rewrite README intro", "Rewrite README intro", "Overlaps docs-writer's README change.", "intro", 2 * D + H);
 await review(builder, "main", { "src/cache.ts": "export const TTL_SECONDS = 3600;\n" }, "Cache for an hour", "Cache lookups for an hour", "Raises TTL from 10 min to 1 h.", "ttl", D + 22 * H);
 const list = await api("GET", "/api/repos/atlas/reviews?state=open"); const rs = list.reviews ?? list;
