@@ -9,7 +9,7 @@ import Time from "../../../components/Time.astro";
 import Who from "../../../components/Who.astro";
 import Layout from "../../../layouts/Layout.astro";
 import { blamePath, blobPath, commitPath, commitsPath, plural, rawPath, refName, subject, treePath, repoParam } from "../../../lib/format";
-import { ApiError, type Blame } from "../../../lib/api";
+import { ApiError, overCap, type Blame } from "../../../lib/api";
 import { load } from "../../../lib/page";
 
 const name = repoParam(Astro.params);
@@ -20,13 +20,13 @@ const data = await load(Astro, () =>
   Promise.all([
     Astro.locals.api.blob(name, { ref: ref || undefined, path }),
     // Over the engine's caps blame answers 422 with GitHub's "Timeout" and the reason: shown here.
-    Astro.locals.api.blame(name, { ref: ref || undefined, path }).catch((e) => (e instanceof ApiError && e.status === 422 ? e : Promise.reject(e))),
+    Astro.locals.api.blame(name, { ref: ref || undefined, path }).catch((e) => (overCap(e) ? e : Promise.reject(e))),
   ]),
 );
 if (data instanceof Response) return data;
 const [blob, blameOr] = data;
 // Over the engine's caps (a long history): the page's own words and the ways on, not the API's.
-const timedOut = blameOr instanceof ApiError;
+const timedOut = overCap(blameOr);
 const blame: Blame = blameOr instanceof ApiError ? { ref, commit: "", path, lines: 0, ranges: [], commits: {} } : blameOr;
 // Highlighting is an extra, as on the file page: if it fails or is for another blob, lines show plain.
 const hl = !blob.binary && blob.content !== null
