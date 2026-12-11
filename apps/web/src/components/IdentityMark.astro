@@ -7,7 +7,7 @@
  *
  * @example <IdentityMark name="builder-7" kind="agent" size={20} />
  */
-import { hue } from "../lib/format";
+import { identityHue } from "../lib/format";
 export type MarkKind = "agent" | "human" | "admin" | "User" | "Bot" | "Organization" | null | undefined;
 interface Props {
   name: string;
@@ -17,10 +17,8 @@ interface Props {
   class?: string;
 }
 const { name, kind, size = 20, class: cls } = Astro.props;
-// Identity, not status: eight hues that never meet the state colors (no greens, no reds, no
-// ambers): slate, steel, indigo, iris, plum, mauve, umber and stone. One per name, always the same.
-const TONES = [215, 235, 255, 275, 300, 325, 55, 85];
-const tone = TONES[hue(name) % TONES.length];
+// Identity, not status: one of eight hues apart from the state colors (lib/format.ts identityHue).
+const tone = identityHue(name);
 const shape = kind === "human" || kind === "User" ? "round" : kind === "Organization" ? "org" : "square";
 ---
 <span class:list={["mark", shape, cls]} style={`--size:${size}px;--hue:${tone}`} aria-hidden="true">{name.slice(0, 1)}</span>

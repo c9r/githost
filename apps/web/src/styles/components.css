@@ -52,37 +52,40 @@
   width: 100%;
 }
 .btn-primary,
-.btn.primary,
-.btn.merge {
+.btn.primary {
   color: var(--fg-on-primary);
   background: var(--bg-primary);
   border-color: transparent;
   font-weight: var(--fw-semibold);
 }
 .btn-primary:hover,
-.btn.primary:hover,
-.btn.merge:hover {
+.btn.primary:hover {
   background: var(--bg-primary-hover);
 }
 .btn-primary:active,
-.btn.primary:active,
-.btn.merge:active {
+.btn.primary:active {
   background: var(--bg-primary-active);
 }
 /* Merging is the one green action: it is what "approved and clean" leads to. */
-.btn.btn-merge {
+.btn.btn-merge,
+.btn.merge {
+  border-color: transparent;
+  font-weight: var(--fw-semibold);
   color: var(--fg-on-emphasis);
   background: var(--bg-success-emphasis);
 }
-.btn.btn-merge:hover {
+.btn.btn-merge:hover,
+.btn.merge:hover {
   background: var(--bg-success-emphasis-hover);
 }
-.btn.btn-merge:active {
+.btn.btn-merge:active,
+.btn.merge:active {
   background: var(--bg-success-emphasis-active);
 }
 .btn-primary .octicon,
 .btn.primary .octicon,
-.btn.merge .octicon {
+.btn.merge .octicon,
+.btn.btn-merge .octicon {
   color: inherit;
 }
 .btn-danger,
@@ -902,6 +905,7 @@ legend {
   width: 1rem;
   height: 1rem;
   margin: 0;
+  flex-shrink: 0;
   accent-color: var(--fg-accent);
 }
 
