@@ -130,6 +130,8 @@ export function pullJson(c: C, d: PullData, live: Live = stored(d), reviewers: {
     // The head's checks, as the review index has them: {state, failing: [{name, required, url}]} | null.
     checks: p.checks ? (JSON.parse(p.checks) as HeadChecks) : null,
     // GitHub's auto_merge: who enabled it and how (pulls/automerge.ts), or null.
+    // Ours: provenance (docs/API.md "Provenance"): the pull's sessions and the agents that pushed it.
+    ...(d.provenance ? { provenance: d.provenance } : {}),
     auto_merge: autoMergeJson(p.autoMerge ? (JSON.parse(p.autoMerge) as AutoMerge) : null, (login, kind) => user(c, login, kind)),
   };
 }

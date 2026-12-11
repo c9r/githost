@@ -1,6 +1,8 @@
 // GitHub v3 pull request endpoints, relative to a repository (docs/API.md "Pull requests").
 // A pull request is the same row refs/for pushes open, so /reviews and /pulls see one thing.
 // Bounded: at most one state read, three engine calls and two Repo DO writes per request.
+import { provenanceJson } from "../provenance/shape";
+import type { ProvRow } from "../provenance/store";
 import { type RepoName, parseRepo, storageKey } from "../accounts/names";
 import { authorize } from "../auth/authorize";
 import { engineFetch } from "../budget";
@@ -144,7 +146,7 @@ async function pullText(c: CollabCtx, n: number, format: "diff" | "patch"): Prom
   return new Response(res.body, { headers: { "content-type": "text/plain; charset=utf-8" } });
 }
 
-type Commit = { oid: string; parents: string[]; author: { name: string; email: string; at: number }; committer: { name: string; email: string; at: number }; message: string };
+type Commit = { oid: string; parents: string[]; author: { name: string; email: string; at: number }; committer: { name: string; email: string; at: number }; message: string; sessions?: string[] };
 /** The engine diff's sums (`stats`, `perPage: 0`): no files, whatever the pull request's size. */
 type DiffStats = { totalFiles: number; additions: number; deletions: number };
 /** `hl` (engine diff with hl): per patch line `[[class, text], …]` or null, as compare's files[] carry it. */
@@ -662,8 +664,12 @@ export const pullRoutes: Route[] = [
       const pg = paging(c.url);
       const oldestFirst = [...log].reverse();
       const shown = oldestFirst.slice((pg.page - 1) * pg.perPage, pg.page * pg.perPage);
-      const people = await commitPeople(c.env, c.origin, shown.flatMap((x) => [x.author.email, x.committer.email]));
-      return page(c.url, shown.map((x) => commitJson(c, x, people)), oldestFirst.length, pg);
+      // Provenance (one Repo DO call, beside the people lookup): this page's commits only.
+      const [people, prov] = await Promise.all([
+        commitPeople(c.env, c.origin, shown.flatMap((x) => [x.author.email, x.committer.email])),
+        shown.length ? c.stub.provenance(shown.map((x) => x.oid)) : Promise.resolve({} as Record<string, ProvRow>),
+      ]);
+      return page(c.url, shown.map((x) => ({ ...commitJson(c, x, people), provenance: provenanceJson(prov[x.oid], x.sessions) })), oldestFirst.length, pg);
     },
   },
   {
