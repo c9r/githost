@@ -146,11 +146,12 @@ export interface CommitProvenance {
   origin?: string;
 }
 /** Whom each agent that pushed acts for, by login (from a pull's provenance; 0 calls). */
+// The built-in acceptance org owns every agent the battery makes: "for acceptance" tells no one anything.
 export const ownersOf = (p?: PullProvenance, users: User[] = []) =>
-  new Map([
+  new Map<string, string>([
     ...users.filter((u) => u.type === "Bot" && u.agent_owner).map((u) => [u.login, u.agent_owner!] as [string, string]),
     ...(p?.agents ?? []).filter((a) => a.on_behalf_of).map((a) => [a.login, a.on_behalf_of!.login] as [string, string]),
-  ]);
+  ].filter(([, o]) => o !== "acceptance"));
 export interface PullReview {
   id: number;
   user: User;
