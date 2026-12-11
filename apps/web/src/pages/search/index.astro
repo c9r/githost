@@ -122,13 +122,13 @@ const ms = (d: string | null) => (d ? Date.parse(d) : null);
           <ol class="results stack" aria-labelledby="results-h">
             {(code as CodeSearch).items.map((it) => (
               <li>
-                <article class="file" aria-label={`${it.repository.name}: ${it.path}`}>
+                <article class="file" aria-label={`${it.repository.full_name}: ${it.path}`}>
                   <header>
                     <h3><a href={repoPath(repoOf(it.repository))}>{it.repository.name}</a> <span aria-hidden="true">·</span> <a href={blobPath(repoOf(it.repository), refOf(it.url), it.path)}>{it.path}</a></h3>
                     {it.language && <Label size="sm">{it.language}</Label>}
                   </header>
                   {it.text_matches && it.text_matches.length > 0 && (
-                    <div class="body" tabindex="0" role="region" aria-label={`Matches in ${it.repository.name}/${it.path}`}>
+                    <div class="body" tabindex="0" role="region" aria-label={`Matches in ${it.repository.full_name}/${it.path}`}>
                       <table class="code">
                         <tbody>
                           {it.text_matches.map((m) => (
