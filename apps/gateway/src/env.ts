@@ -30,8 +30,10 @@ export interface Env {
   HOOK_BACKOFF?: string;
   /** `allow`: webhooks may deliver to loopback and private addresses (hooks/target.ts). Off by default. */
   WEBHOOK_PRIVATE_TARGETS?: string;
-  /** Bearer token for /acceptance/* (administrator). */
+  /** Bearer token for /acceptance/* (administrator). Unset, those three routes answer 404. */
   ACCEPTANCE_TOKEN?: string;
+  /** `pnpm selfhost`'s token for /internal/setup/* only, new on every run (src/setup/migrate.ts). */
+  SETUP_TOKEN?: string;
   /** Shared secret between the gateway and the engine. */
   INTERNAL_SECRET?: string;
   /** Where the engine listens locally (a native process). Unused when ENGINE is bound. */

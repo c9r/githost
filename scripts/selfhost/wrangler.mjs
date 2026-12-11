@@ -1,0 +1,176 @@
+// How `pnpm selfhost` talks to Cloudflare: through wrangler, the CLI Cloudflare maintains, never
+// its API directly. Two implementations of one interface:
+//
+// - realWrangler: runs the workspace's own wrangler (apps/gateway/node_modules/wrangler).
+// - recordingWrangler (--dry-run): a stand-in for wrangler's account commands (whoami, d1, r2,
+//   queues, secret list, containers registries credentials). It keeps a pretend account in a JSON
+//   file, answers in wrangler's own output formats, and records every command. `deploy` it hands to
+//   the real wrangler with --dry-run, so the generated configuration is built and checked by
+//   wrangler itself; nothing is uploaded.
+//
+// `run(args, { cwd, input, show })` resolves to { code, stdout, stderr }. With `show`, output also
+// streams to the terminal.
+import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { root } from "./images.mjs";
+import { parseJsonc } from "./jsonc.mjs";
+
+export const WRANGLER = join(root, "apps/gateway/node_modules/wrangler/bin/wrangler.js");
+
+function spawnWrangler(args, { cwd = root, input, show = false, env = {} } = {}) {
+  return new Promise((resolve, reject) => {
+    const c = spawn(process.execPath, [WRANGLER, ...args], {
+      cwd,
+      env: { ...process.env, WRANGLER_SEND_METRICS: "false", ...env },
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    let stdout = "";
+    let stderr = "";
+    c.stdout.on("data", (d) => ((stdout += d), show && process.stdout.write(d)));
+    c.stderr.on("data", (d) => ((stderr += d), show && process.stderr.write(d)));
+    c.on("error", reject);
+    c.on("close", (code) => resolve({ code, stdout, stderr }));
+    c.stdin.end(input ?? "");
+  });
+}
+
+/** wrangler against the operator's account. `accountId` pins it so wrangler never asks. */
+export function realWrangler({ accountId } = {}) {
+  return {
+    dryRun: false,
+    setAccount(id) {
+      accountId = id;
+    },
+    run: (args, opts = {}) => spawnWrangler(args, { ...opts, env: accountId ? { CLOUDFLARE_ACCOUNT_ID: accountId } : {} }),
+  };
+}
+
+// ---- The stand-in ----
+
+const notFound = (what, code) => ({
+  code: 1,
+  stdout: "",
+  stderr: `✘ [ERROR] A request to the Cloudflare API (${what}) failed.\n\n  ${code === 10007 ? "This Worker does not exist on your account." : code === 10006 ? "The specified bucket does not exist." : "Queue does not exist."} [code: ${code}]\n`,
+});
+const ok = (stdout = "") => ({ code: 0, stdout, stderr: "" });
+
+/** The pretend account: what exists, kept in `stateFile` so a second run sees the first's. */
+function loadState(stateFile) {
+  const fresh = { account: { id: "0123456789abcdef0123456789abcdef", name: "Dry run" }, d1: [], r2: {}, queues: [], workers: {} };
+  return stateFile && existsSync(stateFile) ? JSON.parse(readFileSync(stateFile, "utf8")) : fresh;
+}
+
+/**
+ * A recording stand-in for wrangler's account commands. `log` collects
+ * `{ args, effect }`, where effect is "read", "create" or "deploy".
+ */
+export function recordingWrangler({ stateFile, registryHost, accountId } = {}) {
+  const state = loadState(stateFile);
+  if (accountId) state.account.id = accountId;
+  const log = [];
+  const save = () => stateFile && writeFileSync(stateFile, JSON.stringify(state, null, 2));
+  const workerName = (args, cwd) => {
+    const i = args.findIndex((a) => a === "-c" || a === "--config");
+    const n = args.indexOf("--name");
+    if (n >= 0) return args[n + 1];
+    return parseJsonc(readFileSync(join(cwd, args[i + 1]), "utf8")).name;
+  };
+
+  async function run(args, opts = {}) {
+    const cwd = opts.cwd ?? root;
+    const a = args.filter((x) => x !== "--json" && x !== "-y" && x !== "--force");
+    const json = args.includes("--json");
+    const rec = (effect) => log.push({ args, effect });
+    const [c0, c1, c2] = a;
+    if (c0 === "whoami") {
+      rec("read");
+      return ok(JSON.stringify({ loggedIn: true, authType: "OAuth Token", email: "operator@example.com", accounts: [state.account] }));
+    }
+    if (c0 === "d1" && c1 === "list") {
+      rec("read");
+      return ok(JSON.stringify(state.d1.map((d) => ({ uuid: d.uuid, name: d.name, created_at: d.created, version: "production" }))));
+    }
+    if (c0 === "d1" && c1 === "create") {
+      rec("create");
+      const d = { uuid: randomUUID(), name: c2, created: new Date().toISOString() };
+      state.d1.push(d);
+      save();
+      return ok(`✅ Successfully created DB '${c2}'\n{\n  "d1_databases": [\n    {\n      "binding": "DB",\n      "database_name": "${c2}",\n      "database_id": "${d.uuid}"\n    }\n  ]\n}\n`);
+    }
+    if (c0 === "r2" && c1 === "bucket" && c2 === "info") {
+      rec("read");
+      const b = state.r2[a[3]];
+      if (!b) return notFound(`/accounts/${state.account.id}/r2/buckets/${a[3]}`, 10006);
+      const info = { name: a[3], created: b.created, location: "ENAM", default_storage_class: "Standard", object_count: "0", bucket_size: "0 B" };
+      return ok(json ? JSON.stringify(info) : Object.entries(info).map(([k, v]) => `${k}: ${v}`).join("\n"));
+    }
+    if (c0 === "r2" && c1 === "bucket" && c2 === "create") {
+      rec("create");
+      // A new bucket carries R2's default rule that aborts incomplete multipart uploads after 7 days.
+      state.r2[a[3]] = { created: new Date().toISOString(), lifecycle: [{ id: "Default Multipart Abort Rule", prefix: "", action: "Abort incomplete multipart uploads after 7 days" }] };
+      save();
+      return ok(`Creating bucket '${a[3]}'...\n✅ Created bucket '${a[3]}' with default storage class of Standard.\n`);
+    }
+    if (c0 === "r2" && c1 === "bucket" && c2 === "lifecycle" && a[3] === "list") {
+      rec("read");
+      const b = state.r2[a[4]];
+      if (!b) return notFound(`/accounts/${state.account.id}/r2/buckets/${a[4]}/lifecycle`, 10006);
+      if (b.lifecycle.length === 0) return ok(`Listing lifecycle rules for bucket '${a[4]}'...\nThere are no lifecycle rules for bucket '${a[4]}'.\n`);
+      const rows = b.lifecycle.map((r) => `name:     ${r.id}\nenabled:  Yes\nprefix:   ${r.prefix || "(all prefixes)"}\naction:   ${r.action}`);
+      return ok(`Listing lifecycle rules for bucket '${a[4]}'...\n${rows.join("\n\n")}\n`);
+    }
+    if (c0 === "r2" && c1 === "bucket" && c2 === "lifecycle" && a[3] === "add") {
+      rec("create");
+      const [bucket, id, prefix] = a.slice(4);
+      const days = a[a.indexOf("--expire-days") + 1];
+      state.r2[bucket].lifecycle.push({ id, prefix, action: `Expire objects after ${days} days` });
+      save();
+      return ok(`✨ Added lifecycle rule '${id}' to bucket '${bucket}'.\n`);
+    }
+    if (c0 === "queues" && c1 === "info") {
+      rec("read");
+      if (!state.queues.includes(c2)) return notFound(`/accounts/${state.account.id}/queues?name=${c2}`, 11000);
+      return ok(`Queue Name: ${c2}\nQueue ID: ${randomUUID().replace(/-/g, "")}\nNumber of Producers: 0\nNumber of Consumers: 0\n`);
+    }
+    if (c0 === "queues" && c1 === "create") {
+      rec("create");
+      state.queues.push(c2);
+      save();
+      return ok(`🌀 Creating queue '${c2}'\n✅ Created queue '${c2}'.\n`);
+    }
+    if (c0 === "secret" && c1 === "list") {
+      rec("read");
+      const name = workerName(args, cwd);
+      const w = state.workers[name];
+      if (!w) return notFound(`/accounts/${state.account.id}/workers/scripts/${name}/secrets`, 10007);
+      return ok(JSON.stringify(w.secrets.map((s) => ({ name: s, type: "secret_text" }))));
+    }
+    if (c0 === "containers" && c1 === "registries" && c2 === "credentials") {
+      rec("read");
+      return ok(JSON.stringify({ username: "v1", password: "dry-run-registry-password" }));
+    }
+    if (c0 === "deploy") {
+      rec("deploy");
+      // Wrangler builds and checks the generated configuration for real; --dry-run uploads nothing.
+      const res = await spawnWrangler([...args, "--dry-run"], { ...opts, env: registryHost ? { CLOUDFLARE_CONTAINER_REGISTRY: registryHost } : {} });
+      if (res.code === 0) {
+        const name = workerName(args, cwd);
+        const w = (state.workers[name] ??= { secrets: [] });
+        const sf = args.indexOf("--secrets-file");
+        if (sf >= 0) for (const k of Object.keys(JSON.parse(readFileSync(args[sf + 1], "utf8")))) if (!w.secrets.includes(k)) w.secrets.push(k);
+        w.deploys = (w.deploys ?? 0) + 1;
+        save();
+      }
+      return res;
+    }
+    throw new Error(`the dry run's wrangler stand-in has no ${args.join(" ")}`);
+  }
+  return { dryRun: true, log, state, setAccount() {}, run };
+}
+
+/** Did a wrangler command fail because the thing it asked about doesn't exist? */
+export function isNotFound(res) {
+  return res.code !== 0 && /\[code: (10006|10007|11000)\]|does not exist|not found/i.test(res.stderr + res.stdout);
+}

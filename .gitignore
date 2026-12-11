@@ -7,3 +7,7 @@ apps/gateway/build/
 # Gate and test temp dirs, should one ever be made inside the checkout (a relative TMPDIR).
 gate.*/
 **/githost-gate-*/
+
+# pnpm selfhost (docs/SELFHOST.md): the instance's settings and the configs rendered from them.
+/githost.config.jsonc
+apps/gateway/wrangler.selfhost*.jsonc
