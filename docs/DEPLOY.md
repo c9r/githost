@@ -32,6 +32,10 @@ Secrets (`pnpm selfhost` generates each one that the Worker doesn't have yet, an
 
 `WEBHOOK_PRIVATE_TARGETS`: unset by default, so webhooks deliver only to public addresses (`docs/API.md`, *Webhooks*), on every instance: anyone who can create a repository can set a hook's URL, and the delivery log shows the response. Set it to `allow` only where hooks must reach a private network (an internal CI server) and everyone who can create repositories is trusted.
 
+Optional settings, as `vars` in `wrangler.production.jsonc`:
+
+- `CI_MAX_INFLIGHT_DISPATCHES`: at most this many CI dispatches of one repository in flight at once (default 20; `0` means no limit). The rest wait, queued (`docs/CI.md`, *Limits*).
+
 Never set `DEV_CLOCK` in production (it isn't in `wrangler.production.jsonc`, and must stay out). It is the local demo switch: it turns on `/api/dev/clock`, which moves the clock of every timestamp the host records, and `/api/dev/r2`, which lists R2 object keys (storage keys, artifact and log names). Both are administrator-only, but neither belongs on a real host. Without it both answer 404, and test:api checks that.
 
 `pnpm deploy:dry-run` results (wrangler 4.171.1):
