@@ -187,6 +187,8 @@ export interface SettingsLink {
   icon: IconName;
   href: string;
   enabled: boolean;
+  /** A heading the entry is listed under (e.g. "Instance", an administrator's settings); none = the first group. */
+  group?: string;
 }
 export function userSettingsNav(): SettingsLink[] {
   const all: SettingsLink[] = [

@@ -1056,15 +1056,59 @@ dl.facts dd {
 }
 
 /* ---- Confirm (a dialog-less confirmation: the page itself asks, at a URL) */
+/* A sheet that asks one thing: its question in a head tinted by what's at stake (danger, or
+   neutral for what's undoable), what happens in reading-size words, then the act and Cancel. */
 .confirm {
-  border: 1px solid color-mix(in oklab, var(--fg-danger) 45%, transparent);
-  border-radius: var(--radius-md);
+  border: 1px solid var(--border-danger);
+  background: var(--bg-canvas);
+  box-shadow: var(--shadow-card);
+}
+.confirm-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--card-pad);
   background: var(--bg-danger-subtle);
-  padding: var(--space-4);
+  border-bottom: 1px solid color-mix(in oklab, var(--border-danger) 40%, var(--border-default));
+  color: var(--fg-danger);
+}
+.confirm-title {
+  margin: 0;
+  font-size: var(--text-md);
+  font-weight: var(--fw-semibold);
+  color: var(--fg-default);
+  overflow-wrap: anywhere;
+}
+.confirm-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  padding: var(--space-4) var(--card-pad) var(--card-pad);
+}
+.confirm-text {
+  margin: 0;
+  font-size: var(--text-body);
+  line-height: var(--lh-body);
+  max-width: 44rem;
+}
+.confirm-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin: 0;
+}
+.confirm-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
 }
 .confirm.confirm-neutral {
   border-color: var(--border-default);
+}
+.confirm.confirm-neutral .confirm-head {
   background: var(--bg-subtle);
+  border-bottom-color: var(--border-default);
+  color: var(--fg-muted);
 }
 
 /* ---- Approve: outlined, with a green check; Merge stays the one filled green. */
@@ -1098,4 +1142,117 @@ dl.facts dd {
 .disc .octicon {
   width: 14px;
   height: 14px;
+}
+
+/* ---- Settings sheets: a section's h2 above a sheet of rows, each row what it is and does on the
+   left and its control on the right; a form's actions in the sheet's foot. The Danger zone is the
+   same sheet with a danger edge. Used by the settings pages (user, repository, organization). */
+.set-sec {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+.set-sec > h2,
+.set-sec > .set-head > h2 {
+  margin: 0;
+  font-size: var(--text-md);
+}
+.set-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+.set-sub {
+  margin: calc(-1 * var(--space-2)) 0 0;
+  font-size: var(--text-sm);
+  color: var(--fg-muted);
+}
+.set-sheet {
+  border: 1px solid var(--border-default);
+  background: var(--bg-canvas);
+  box-shadow: var(--shadow-card);
+  min-width: 0;
+}
+.set-sheet.danger {
+  border-color: var(--border-danger);
+}
+.set-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  padding: var(--card-pad);
+}
+.set-rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.set-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-5);
+  padding: var(--space-4) var(--card-pad);
+}
+.set-row + .set-row,
+.set-rows > li + li {
+  border-top: 1px solid var(--border-muted);
+}
+.set-row-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.set-row-main > p {
+  margin: 0;
+}
+.set-row-h {
+  font-size: var(--text-sm);
+  font-weight: var(--fw-medium);
+  color: var(--fg-default);
+}
+.set-row-d {
+  font-size: var(--text-meta);
+  color: var(--fg-muted);
+}
+.set-row-side {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex: none;
+}
+.set-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--card-pad);
+  border-top: 1px solid var(--border-default);
+  background: var(--bg-subtle);
+}
+.set-foot .set-foot-note {
+  margin: 0 auto 0 0;
+  font-size: var(--text-meta);
+  color: var(--fg-muted);
+}
+.set-sheet > .confirm,
+.set-rows > li > .confirm {
+  border-width: 1px 0 0;
+  box-shadow: none;
+}
+@media (max-width: 33.99rem) {
+  .set-row {
+    flex-direction: column;
+    align-items: flex-start;
+    padding: var(--space-3) var(--space-4);
+  }
+  .set-body {
+    padding: var(--space-4);
+  }
+  .set-foot {
+    padding-inline: var(--space-4);
+  }
 }
