@@ -846,13 +846,17 @@ legend {
 }
 
 /* ---- Identity (Who, IdentityMark) */
+/* The owner's baseline rule: a name in running text sits on the text's baseline; its mark is
+   centered on its own. No vertical-align: bottom (tests/ui: the baseline rule). */
 .who {
   display: inline-flex;
-  align-items: center;
+  align-items: baseline;
   gap: var(--space-1);
   min-width: 0;
   max-width: 100%;
-  vertical-align: bottom;
+}
+.who > .mark {
+  align-self: center;
 }
 /* Long names: a linked name ends in an ellipsis where it runs out of room, in flow, so what
    follows comes right after it; a bare one (a heading) wraps. */
@@ -861,7 +865,9 @@ legend {
 }
 .who > a {
   min-width: 0;
-  overflow: hidden;
+  /* clip, not hidden: a box that clips without being a scroll container keeps its text's
+     baseline, so the ellipsis needs no vertical-align. */
+  overflow: clip;
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--fg-default);
@@ -904,10 +910,9 @@ legend {
   /* One line, ellipsis past the width it's given; the full ref is in its title. */
   display: inline-block;
   max-width: 100%;
-  overflow: hidden;
+  overflow: clip;
   text-overflow: ellipsis;
   white-space: nowrap;
-  vertical-align: bottom;
 }
 a.ref:hover {
   text-decoration: underline;
