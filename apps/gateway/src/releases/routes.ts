@@ -182,7 +182,7 @@ type TagObject = {
 async function gitTag(c: V3Ctx): Promise<Response> {
   const sha = c.params.sha;
   if (!HEX40.test(sha)) return ghError(404, "Not Found");
-  const state = await c.stub.state();
+  const state = await c.stub.stateFor([]); // packs only
   const [t] = await engineJson<(TagObject | null)[]>(c, "tags", state.packs, { oids: [sha] });
   if (!t) return ghError(404, "Not Found");
   const b = base(c);
@@ -205,7 +205,8 @@ const canWrite = (c: V3Ctx) => c.can("contents:write");
 
 /** `target_commitish` (branch, tag, full ref or commit id; default: the default branch) → a commit id. */
 async function resolveTarget(c: V3Ctx, target: string | null): Promise<{ oid: string; target: string } | Response> {
-  const state = await c.stub.state();
+  // The target's candidate refs (and HEAD) only (Repo.stateFor), not every ref.
+  const state = await c.stub.stateFor([target ?? null]);
   const t = target ?? state.head?.replace(/^refs\/heads\//, "") ?? null;
   if (!t) return validationFailed("target_commitish", "invalid", "the repository is empty; push a commit first");
   for (const name of [t, `refs/heads/${t}`, `refs/tags/${t}`]) {
@@ -291,7 +292,7 @@ async function createRelease(c: V3Ctx): Promise<Response> {
     if (t instanceof Response) return t;
     tag = t;
   }
-  if (!r.target) r.target = ((await c.stub.state()).head ?? "refs/heads/main").replace(/^refs\/heads\//, "");
+  if (!r.target) r.target = ((await c.stub.stateFor([])).head ?? "refs/heads/main").replace(/^refs\/heads\//, "");
   return saved(c, await c.stub.saveRelease(actorOf(c), null, r, tag, shapeBase(c)), 201);
 }
 

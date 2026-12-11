@@ -81,7 +81,7 @@ function harness(repo: string, g: Map<string, Node>) {
     ENGINE_URL: "http://engine",
     INTERNAL_SECRET: "s",
     SEARCH: { idFromName: (n: string) => real.SEARCH.idFromName(n), get: (id: DurableObjectId) => count(real.SEARCH.get(id)) },
-    REPO: { idFromName: () => ({}), get: () => count({ state: async () => ({ head: "refs/heads/main", refs: [{ name: "refs/heads/main", oid: tip }], packs: [], key: repo }) }) },
+    REPO: { idFromName: () => ({}), get: () => count({ stateFor: async () => ({ head: "refs/heads/main", refs: [{ name: "refs/heads/main", oid: tip }], packs: [], key: repo }) }) },
     ENGINE: { idFromName: () => ({}), get: () => count({ fetch: engine(g, calls) }) },
     SEARCH_INDEX: count({ send: async () => void queue.push(repo) }),
   } as unknown as SearchEnv;

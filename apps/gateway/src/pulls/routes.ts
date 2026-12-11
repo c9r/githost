@@ -119,7 +119,7 @@ const TEXT_MAX_BYTES = 3 << 20;
  */
 async function pullText(c: CollabCtx, n: number, format: "diff" | "patch"): Promise<Response> {
   const d = await pullOr404(c, n);
-  const s = await c.stub.state();
+  const s = await c.stub.stateFor([d.pull.target]); // the target and packs only (Repo.stateFor)
   const tip = d.pull.state === "merged" ? d.pull.base : (s.refs.find((r) => r.name === d.pull.target)?.oid ?? null);
   const res = await engineFetch(c.env, `${c.env.ENGINE_URL}/repos/${c.key}/rawdiff`, {
     method: "POST",
@@ -304,7 +304,7 @@ function lineComment(v: Record<string, unknown>, inReplyTo: number | null): Line
 async function withHunks(c: CollabCtx, d: PullData, comments: LineComment[], commitId: string | null): Promise<LineComment[]> {
   const ask = comments.filter((x) => x.inReplyTo === null && x.line !== null);
   if (!ask.length) return comments;
-  const s = await c.stub.state();
+  const s = await c.stub.stateFor([]); // packs only
   const hunks = await engine<({ diffHunk: string; position: number } | null)[]>(c, "hunks", s.packs, {
     base: d.pull.base,
     mergeBase: true,
@@ -392,7 +392,7 @@ async function applySuggestions(c: CollabCtx, n: number, v: Record<string, unkno
     const replacement = suggestionOf(m.body) ?? fail(422, `comment ${id} has no suggestion block`);
     return { path: m.path, startLine: m.startLine ?? m.line, endLine: m.line, replacement, expectedAt: m.commitId ?? m.originalCommitId ?? p.head };
   });
-  const s = await c.stub.state();
+  const s = await c.stub.stateFor([]); // packs only
   const authors = [...new Set(comments.map((m) => m.author))];
   const message = optStr(v.commit_message, "commit_message") ?? (ids.length === 1 ? "Apply suggestion from code review" : "Apply suggestions from code review");
   const out = await engine<{ oid: string; pack: { key: string; objects: number; bytes: number } }>(c, "suggest", s.packs, {
@@ -504,7 +504,7 @@ export const pullRoutes: Route[] = [
       if (fork) return openFromFork(c, fork, { title, body: nullStr(v.body, "body") ?? "", target: branch(str(v.base, "base", 1000)), draft: v.draft === true });
       const headRef = branch(spec.includes(":") ? spec.slice(spec.indexOf(":") + 1) : spec);
       const target = branch(str(v.base, "base", 1000));
-      const s = await c.stub.state();
+      const s = await c.stub.stateFor([headRef, target]); // the two branches only (Repo.stateFor)
       const head = s.refs.find((r) => r.name === headRef)?.oid ?? fail(422, `head: no branch ${headRef.replace(/^refs\/heads\//, "")}; push it first`);
       if (!s.refs.some((r) => r.name === target)) fail(422, `base: no branch ${target.replace(/^refs\/heads\//, "")}`);
       if (s.refs.find((r) => r.name === target)?.oid === head) fail(422, `No commits between ${target.replace(/^refs\/heads\//, "")} and ${headRef.replace(/^refs\/heads\//, "")}`);
@@ -655,7 +655,7 @@ export const pullRoutes: Route[] = [
     action: "pulls:read",
     async handler(c) {
       const d = await pullOr404(c, int(c.params.number, "pull request"));
-      const s = await c.stub.state();
+      const s = await c.stub.stateFor([d.pull.target]);
       const tip = d.pull.state === "merged" ? d.pull.base : (s.refs.find((r) => r.name === d.pull.target)?.oid ?? null);
       const log = await engine<Commit[]>(c, "log", s.packs, { start: [d.pull.head], hide: tip ? [tip] : [], limit: 250 });
       const pg = paging(c.url);
@@ -671,7 +671,7 @@ export const pullRoutes: Route[] = [
     action: "pulls:read",
     async handler(c) {
       const d = await pullOr404(c, int(c.params.number, "pull request"));
-      const s = await c.stub.state();
+      const s = await c.stub.stateFor([d.pull.target]);
       const tip = d.pull.state === "merged" ? d.pull.base : (s.refs.find((r) => r.name === d.pull.target)?.oid ?? null);
       // `?hl=1` (ours, /api only; /api/v3 stays GitHub's shape): each file's highlighting tokens,
       // from the engine's DiffHl (its cache, and its per-call budget: past it, files go plain).
