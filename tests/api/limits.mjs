@@ -289,6 +289,7 @@ async function main() {
     // Still paused, while the refusal's window surely lasts (it began no earlier than the burst).
     const paused = await page();
     if (Date.now() < started + (Number(first.retry) - 1) * 1000) eq(paused.status, 429, "pages are still paused");
+    else console.log(`  limits: skipped "pages are still paused": the refusal's window may have ended (${Date.now() - started} ms since the burst began; Retry-After ${first.retry})`);
     // The API is a separate limit: still open to the agent.
     eq((await call("GET", v3("/user"), { auth: bearer(a) })).status, 200, "the API answers");
   });
