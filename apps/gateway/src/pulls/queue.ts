@@ -113,7 +113,7 @@ export function enqueuerOf(sql: SqlStorage, e: Entry): Actor {
 }
 
 function emitStep(sql: SqlStorage, e: Pick<Entry, "enqueuer" | "enqueuer_kind" | "enqueuer_id">, step: QueueStep, now: number): void {
-  emitRaw(sql, { type: "collab.queue", action: null, actor: actorOf(e.enqueuer, e.enqueuer_kind, e.enqueuer_id ?? 0), payload: step, at: now });
+  emitRaw(sql, { type: "collab.queue", action: step.op, actor: actorOf(e.enqueuer, e.enqueuer_kind, e.enqueuer_id ?? 0), payload: step, at: now });
 }
 
 /** The group's ref: GitHub's name, with the pull request's head. */
