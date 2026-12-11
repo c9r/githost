@@ -32,12 +32,13 @@ type RepoState = Awaited<ReturnType<ReturnType<typeof repoStub>["state"]>>;
 export const LOG_PAGE = 500;
 export const LOG_PAGES = 2;
 
+// States here come from Repo.stateFor([]): HEAD, its row, packs and key; not every ref.
 const tipOf = (st: RepoState) => (st.head ? st.refs.find((r) => r.name === st.head)?.oid : undefined);
 
 /** Index `repo`'s code at its current default-branch tip, if the index isn't there already. */
 export async function indexRepo(env: SearchEnv, repo: string): Promise<{ outcome: IndexOutcome; st: RepoState }> {
   const search = searchStub(env);
-  const [m, st] = await Promise.all([search.manifest(repo) as Promise<Manifest | null>, repoStub(env, repoFullName(repo)).state()]);
+  const [m, st] = await Promise.all([search.manifest(repo) as Promise<Manifest | null>, repoStub(env, repoFullName(repo)).stateFor([])]);
   const tip = tipOf(st);
   if (!tip) return { outcome: "empty", st };
   if (m?.indexed === tip) return { outcome: "current", st };
@@ -91,7 +92,7 @@ async function indexAll(env: SearchEnv, repo: string, at: number): Promise<Index
  */
 export async function walkCommits(env: SearchEnv, repo: string): Promise<void> {
   const search = searchStub(env);
-  const [st, walk0] = await Promise.all([repoStub(env, repoFullName(repo)).state(), search.commitWalk(repo)]);
+  const [st, walk0] = await Promise.all([repoStub(env, repoFullName(repo)).stateFor([]), search.commitWalk(repo)]);
   const tip = tipOf(st);
   let walk = walk0 as CommitWalk;
   for (let i = 0; i < LOG_PAGES; i++) {
