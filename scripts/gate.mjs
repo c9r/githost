@@ -178,14 +178,14 @@ process.on("exit", () => {
   for (const c of live) try { process.kill(-c.pid, "SIGKILL"); } catch {}
 });
 
+const results = [...skipped];
+for (const r of skipped) say(`${r.name}: ${r.log}`);
+if (!chosen.length) finish();
+
 // 0. A quieter machine first (tests/load.mjs: 1-minute load ≤ 30, GATE_NO_WAIT=1 skips).
 await waitForLoad(say);
 
-for (const r of skipped) say(`${r.name}: ${r.log}`);
-if (!chosen.length) { results.push(...skipped); finish(); }
-
 // 1. One build. Suites that don't need it (cargo test: its own target dir) start now, beside it.
-const results = [...skipped];
 const early = chosen.filter((s) => s.build === false).map(runSuite);
 if (chosen.some((s) => s.build !== false)) {
   const tb = performance.now();
