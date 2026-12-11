@@ -1254,9 +1254,10 @@ export GH_ENTERPRISE_TOKEN=<token>                 # for the URLs githost builds
 export HTTP_PROXY=http://127.0.0.1:$PORT HTTPS_PROXY=http://127.0.0.1:$PORT NO_PROXY=
 export GH_TELEMETRY=false                          # see "Telemetry" below
 export GH_NO_UPDATE_NOTIFIER=1 GH_PROMPT_DISABLED=1 # no update check (it asks api.github.com); no prompts
-# gh's git credential helper serves only https hosts; give git the token for http://github.localhost:
-git config --global credential.http://github.localhost.helper store
-printf 'http://%s:%s@github.localhost\n' "$NAME" "$TOKEN" >> ~/.git-credentials
+# gh's git credential helper serves only https hosts, and `gh repo clone` clears any other helper
+# for the host. git still asks GIT_ASKPASS (before giving up), which gh leaves alone:
+printf '#!/bin/sh\ncase "$1" in Username*) echo "%s";; *) echo "%s";; esac\n' "$NAME" "$TOKEN" > ~/.githost-askpass
+chmod 700 ~/.githost-askpass && export GIT_ASKPASS=~/.githost-askpass
 gh repo clone acceptance/demo
 ```
 
