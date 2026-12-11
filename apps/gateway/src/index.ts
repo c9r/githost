@@ -28,6 +28,7 @@ import { indexConsumer, Q, router } from "./events/queue";
 import { ciConsumer } from "./ci/consumer";
 import { collabConsumer } from "./pulls/consumer";
 import type { QueueBody } from "./events/emit";
+import { BOOKMARK_HEADER, bookmark, withReads } from "./d1";
 export { Engine, EngineEgress } from "./container";
 export { Search } from "./search/do";
 export { Runner, RunnerEgress } from "./ci/runner";
@@ -235,8 +236,14 @@ const handler = {
       return new Response(`request body exceeds ${MAX_REQUEST_BODY} bytes\n`, { status: 413 });
     const env = budgeted(rawEnv, budget, BINDINGS);
     let res: Response;
+    let bm: string | null = null;
     try {
-      res = await runWith(budget, () => withCtx(ctx, () => route(req, env)));
+      // D1 reads go through this request's sessions (src/d1.ts); the response says how far they read.
+      res = await withReads(req, async () => {
+        const r = await runWith(budget, () => withCtx(ctx, () => route(req, env)));
+        bm = bookmark();
+        return r;
+      });
     } catch (e) {
       if (e instanceof BodyTooLarge) return new Response(`${e.message}\n`, { status: 502 });
       if (!(e instanceof SubrequestBudgetExceeded)) throw e;
@@ -248,6 +255,7 @@ const handler = {
     if (res.status === 101 || res.webSocket) return res;
     const out = new Response(res.body, res);
     out.headers.set("x-githost-subrequests", String(budget.used));
+    if (bm) out.headers.set(BOOKMARK_HEADER, bm);
     return out;
   },
 
