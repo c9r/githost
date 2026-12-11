@@ -1494,8 +1494,9 @@ export class Repo extends DurableObject<Env> {
   milestone(n: number) {
     return issues.milestone(this.sql, n);
   }
-  issueEvents(n: number, page: number, perPage: number) {
-    return issues.issueEvents(this.sql, n, page, perPage);
+  /** `full`: this repository's owner/name, so cross-references from here come with their source as it is now. */
+  issueEvents(n: number, page: number, perPage: number, full: string | null = null) {
+    return issues.issueEvents(this.sql, n, page, perPage, full);
   }
   pull(n: number) {
     return pulls.getPull(this.sql, n);
