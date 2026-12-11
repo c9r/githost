@@ -1031,7 +1031,7 @@ export const rootValue = {
   async createPullRequest({ input: i }: Args, ctx: GqlCtx) {
     const { scope } = scopeOfNode(ctx, i.repositoryId, ["Repository"]);
     // Same-repository heads only (plan.ts refuses another repository's; REST opens those).
-    if (i.headRepositoryId && i.headRepositoryId !== i.repositoryId) throw new GqlFail("UNPROCESSABLE", "pull requests from another repository's branch are opened over REST");
+    if (i.headRepositoryId && i.headRepositoryId !== i.repositoryId) throw new GqlFail("UNPROCESSABLE", "githost opens pull requests from a fork over REST only (through GraphQL it would cost more than the 10 subrequests a request may make): POST /api/v3/repos/{owner}/{repo}/pulls with head \"owner:branch\", e.g. gh api repos/{owner}/{repo}/pulls -f head=owner:branch -f base=main -f title=…");
     const head = String(i.headRefName).replace(/^[^:]*:/, "");
     const j = await ctx.dispatch
       .ok(scope, "POST", "/pulls", { title: i.title, body: i.body ?? "", head, base: i.baseRefName, draft: !!i.draft })
