@@ -6,6 +6,7 @@ import { type Env, registry } from "../env";
 import { actorOf, emit, ensureEventTables, type EventActor, Outbox, orgIdentity, setOrgIdentity } from "../events/emit";
 import { type Caps, charge, chargeLate, ensureRateTables, limitsOf, type Meter, type RateState, type Resource } from "./ratelimit";
 import { mintToken, SESSION_MS, type TokenKind } from "./tokens";
+import retention0001 from "../../migrations/retention/0001-due.sql";
 
 export type AccountType = "User" | "Bot" | "Organization";
 
@@ -218,7 +219,10 @@ function accountBaseline(sql: SqlStorage): void {
 }
 
 /** This class's schema migrations, in the order they apply. Append only (docs/UPGRADING.md). */
-export const ACCOUNT_MIGRATIONS: readonly Migration[] = [baseline("account", (s) => accountBaseline(s.sql))];
+export const ACCOUNT_MIGRATIONS: readonly Migration[] = [
+  baseline("account", (s) => accountBaseline(s.sql)),
+  { aspect: "retention", version: 1, name: "due", sql: retention0001 },
+];
 
 /**
  * One per account (idFromName(login lowercased)), SQLite: the profile; for people and agents,

@@ -20,5 +20,5 @@ Each Durable Object's storage, and each D1 database, holds at most 10 GB. Anythi
   - A page is at most 2,000 rows of the object's own SQL.
   - It walks the oldest rows first and stops at the first row still inside its window.
   - If a page fills, the alarm comes back at once. Otherwise it comes back when the oldest kept row falls due.
-  - The next due time for each window is in the object's `_retention` table. That table is scheduling state and isn't exported.
+  - The next due time for each window is in the object's `_retention` table, made by its `retention` migration. That table is scheduling state and isn't exported: losing it costs one early pass.
 - **An export carries what's still inside its window,** wherever it's stored.
