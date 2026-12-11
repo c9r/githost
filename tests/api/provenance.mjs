@@ -197,7 +197,7 @@ export async function run(t) {
     eq(pull.provenance.sessions.map((s) => [s.url, s.via]), [[S("feat-push"), "push"]], "summary sessions (pushes since it opened)");
     eq(pull.provenance.agents, [{ login: botLogin, id: made.id, on_behalf_of: { login: ana.name, id: ana.id } }], "summary agents");
     const listed = await ok("GET", `${V}/pulls?state=open`, as(rdr));
-    eq(listed.find((p) => p.number === n).provenance.sessions.length, 1, "in the list too");
+    eq(listed.find((p) => p.number === n).provenance, undefined, "not in lists (single-pull reads only)");
     // An API attachment to the pull's head commit joins its summary.
     const head = await git(work, "rev-parse", "HEAD");
     eq((await call("POST", `${V}/provenance/sessions`, { ...as(bot), body: { commits: [head], session: S("feat-api") } })).status, 422, "the head has the push's session already");
@@ -205,7 +205,7 @@ export async function run(t) {
     eq((await push(bot, [], "feat")).code, 0, "push feat 3");
     const g = await git(work, "rev-parse", "HEAD");
     eq((await call("POST", `${V}/provenance/sessions`, { ...as(bot), body: { commits: [g], session: S("feat-api") } })).status, 201, "attach to the head");
-    const after = await ok("GET", `${A}/pulls/${n}`, as(rdr));
+    const after = await ok("GET", `${V}/pulls/${n}`, as(rdr));
     eq(after.provenance.sessions.map((s) => [s.url, s.via]), [[S("feat-push"), "push"], [S("feat-api"), "api"]], "summary has the API session");
     await git(work, "checkout", "-q", "main");
   });

@@ -65,7 +65,8 @@ pub enum Outcome {
     /// The target moves to the head.
     FastForward(ObjectId),
     /// New commits; `oid` is the new tip (None on a dry run). `commits` is how many were made.
-    /// `rewritten`: rebase only, each replayed commit and its new oid (≤ REBASE_LIMIT).
+    /// `rewritten`: rebase only, each replayed commit and its new oid (≤ REBASE_LIMIT). A commit
+    /// dropped as already applied has no pair, so it can be shorter than the range.
     Created {
         method: Method,
         oid: Option<ObjectId>,
@@ -142,6 +143,8 @@ pub fn run(g: &gix::Repository, ours: ObjectId, theirs: ObjectId, o: &Opts) -> R
 /// commits (ours..theirs, at most REBASE_LIMIT read) and of the pull (`o.sessions`), ≤20, so the
 /// session follows the change through plain git too (session.rs).
 fn squash_message(g: &gix::Repository, ours: ObjectId, theirs: ObjectId, o: &Opts) -> Res<String> {
+    // The pull's own sessions first, then the commits' in walk order; deduplicated and capped
+    // by append_trailers (≤20, then Agent-Session-Truncated).
     let mut all = o.sessions.iter().filter_map(|s| crate::session::validate(s).ok()).collect::<Vec<_>>();
     let mut read = 0;
     let mut truncated = false;
@@ -154,8 +157,7 @@ fn squash_message(g: &gix::Repository, ours: ObjectId, theirs: ObjectId, o: &Opt
         }
         all.extend(crate::session::trailers(g.find_commit(info.id)?.decode()?.message).0);
     }
-    let (sessions, over) = crate::session::distinct(all);
-    Ok(crate::session::append_trailers(&o.message, &sessions, over || truncated))
+    Ok(crate::session::append_trailers(&o.message, &all, truncated))
 }
 
 /// The tree of merging `theirs` into `ours` (written to the object store), or None on conflict.

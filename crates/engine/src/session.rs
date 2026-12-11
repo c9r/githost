@@ -201,13 +201,33 @@ pub fn append_trailers(message: &str, sessions: &[String], truncated: bool) -> S
     out
 }
 
-/// Distinct sessions, sorted, at most `MAX_DISTINCT`; whether any were left out.
-pub fn distinct(mut all: Vec<String>) -> (Vec<String>, bool) {
-    all.sort();
-    all.dedup();
-    let truncated = all.len() > MAX_DISTINCT;
-    all.truncate(MAX_DISTINCT);
-    (all, truncated)
+/// Distinct sessions collected one at a time (a push's commits, in any order): never more than
+/// `MAX_DISTINCT` + 1 held, the largest dropped past the cap, so memory is flat in the number of
+/// commits and the kept set (the first `MAX_DISTINCT` in sort order) doesn't depend on order.
+#[derive(Default)]
+pub struct Distinct {
+    set: std::collections::BTreeSet<String>,
+    pub truncated: bool,
+}
+
+impl Distinct {
+    pub fn add(&mut self, url: String) {
+        if self.set.contains(&url) {
+            return;
+        }
+        self.set.insert(url);
+        if self.set.len() > MAX_DISTINCT {
+            self.set.pop_last();
+            self.truncated = true;
+        }
+    }
+    #[cfg(test)]
+    pub fn len(&self) -> usize {
+        self.set.len()
+    }
+    pub fn into_vec(self) -> Vec<String> {
+        self.set.into_iter().collect()
+    }
 }
 
 #[cfg(test)]
@@ -305,10 +325,25 @@ mod tests {
     }
 
     #[test]
-    fn distinct_caps_at_twenty() {
-        let ss = |n: usize| (0..n).map(|i| format!("https://a.example/{i:02}")).collect::<Vec<_>>();
-        assert_eq!(distinct(ss(20)).1, false);
-        let (d, t) = distinct([ss(21), ss(3)].concat());
-        assert_eq!((d.len(), t), (20, true));
+    fn a_push_holds_at_most_twenty_one_sessions_whatever_its_size() {
+        // 100,000 commits sharing one trailer: one entry.
+        let mut d = Distinct::default();
+        for _ in 0..100_000 {
+            d.add("https://a.example/same".into());
+        }
+        assert_eq!((d.len(), d.truncated), (1, false));
+        // Exactly 20 distinct: all, not truncated; then 10,000 more distinct, in reverse order.
+        let mut d = Distinct::default();
+        for i in 0..20 {
+            d.add(format!("https://a.example/{i:05}"));
+        }
+        assert_eq!((d.len(), d.truncated), (20, false));
+        for i in (20..10_020).rev() {
+            d.add(format!("https://a.example/{i:05}"));
+            assert!(d.len() <= MAX_DISTINCT);
+        }
+        assert!(d.truncated);
+        assert_eq!(d.into_vec(), (0..20).map(|i| format!("https://a.example/{i:05}")).collect::<Vec<_>>());
     }
+
 }

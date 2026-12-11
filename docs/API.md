@@ -546,8 +546,8 @@ Three ways, each shown with its `via`:
   `Agent-Session: https://…` (key case-insensitive; at most 8 per commit). It's part of the
   object, so it travels with the commit everywhere, including forks and plain `git log`. An
   invalid trailer is ignored, and the push says how many: `remote: provenance: sessions_ignored=N`.
-- **A push option** (`push`): `git push -o session=<url>` applies to every commit the push
-  brings in, and is recorded on the push's ref updates. An invalid one refuses the whole push
+- **A push option** (`push`): `git push -o session=<url>` (given twice, the last wins) applies
+  to every commit the push brings in, and is recorded on the push's ref updates. An invalid one refuses the whole push
   (`remote: session: …`, every ref rejected): nothing moves.
 - **The API** (`api`): `POST /api/v3/repos/{owner}/{repo}/provenance/sessions`
   `{"commits": [<sha>, …≤100], "session": "<url>"}` → 201 `{session, via, commits}`.
@@ -593,11 +593,13 @@ file (`tests/vectors/session-urls.json`).
 - `GET …/pulls/{n}/commits` (v3 and `/api`): each commit's `provenance` (one more Repo DO call).
 - Blame (`GET /api/v3/repos/{owner}/{repo}/blame/{path}` and `/api/repos/:repo/blame`): each
   `commits[oid]` has `provenance`, joined in one Repo DO call over the distinct commits shown, at
-  most 2000 (past that, `provenance_truncated: true`; use `ranges` to ask for the lines you need).
-- Pull requests (`GET …/pulls/{n}` and the list): `provenance: {sessions: [{url, via, pushed_by:
+  most 2000 (past that, `provenance_truncated: true` and the rest have no `provenance`; use
+  `ranges` to ask for the lines you need).
+- A pull request (`GET …/pulls/{n}`; not the list): `provenance: {sessions: [{url, via, pushed_by:
   {login, id}}], agents: [{login, id, on_behalf_of}], truncated}`: the sessions of pushes to its
   head branch since it opened (≤20; then `truncated`) and of API attachments to its head commit,
-  and the agents that pushed the branch (≤20), from the push that made its first head on.
+  and the agents that pushed the branch (≤20, from the push that made its first head on; at most
+  the 200 updates after it are read).
 - `GET /api/v3/repos/{owner}/{repo}/provenance/{ref}`: one commit's provenance without the
   commit, `{sha, commit_url, pushed_by, on_behalf_of, sessions, origin?}` (≤5 subrequests). Reading
   provenance follows reading the commit (`contents: read`): readers see it; outsiders get 404.

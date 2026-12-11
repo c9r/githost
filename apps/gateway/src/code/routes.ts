@@ -91,6 +91,8 @@ export async function withBlameProvenance<T extends { commits: Record<string, ob
     delete x.sessions;
     x.provenance = provenanceJson(rows[oid], sessions);
   }
+  // Past the cap the rest have no provenance, and drop their raw `sessions` too: one shape.
+  for (const oid of oids.slice(MAX_JOIN)) delete (out.commits[oid] as { sessions?: string[] }).sessions;
   return oids.length > MAX_JOIN ? { ...out, provenance_truncated: true as const } : out;
 }
 
