@@ -95,6 +95,10 @@ samp,
   font-variant-ligatures: none;
   font-size: 0.857em; /* 12px in 14px text */
 }
+/* A heading set in mono (a file's name as the page's title) keeps its heading's size. */
+h1.mono {
+  font-size: var(--text-xl);
+}
 kbd {
   display: inline-block;
   padding: 0 var(--space-1);
