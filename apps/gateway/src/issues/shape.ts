@@ -129,10 +129,30 @@ export function issueEventJson(c: C, e: IssueEventRow) {
     ...(d.pull_request !== undefined ? { pull_request: { number: d.pull_request, url: `${c.apiBase}/pulls/${d.pull_request}` } } : {}),
     ...(e.event === "cross-referenced" && d.source ? { source: crossSource(c, d.source as CrossSource) } : {}),
     ...(e.event.startsWith("review_thread_") ? { thread_id: d.thread_id, path: d.path } : {}),
-    // githost (delegation, repo/decisions.ts): decision_asked, _delegated, _decided, _taken_back.
-    ...(e.event.startsWith("decision_") ? { decision: d } : {}),
-    ...(e.event === "review_requested" && d.delegated_by ? { delegated_by: d.delegated_by } : {}),
+    // githost (delegation, repo/decisions.ts): decision_asked, _delegated, _decided, _taken_back, _reopened.
+    ...(e.event.startsWith("decision_") ? { decision: decisionEventJson(c, d) } : {}),
+    ...(e.event === "review_requested" && d.delegated_by ? { delegated_by: user(c, d.delegated_by as string, (d.delegated_by_kind as Kind | undefined) ?? null) } : {}),
     issue_number: e.issue,
+  };
+}
+
+type U = { login: string; type: string };
+/** A decision's timeline entry: who holds it, the chain as users, the note, and the outcome. */
+function decisionEventJson(c: C, d: Record<string, unknown>) {
+  const u = (x: unknown) => (x && typeof x === "object" ? user(c, (x as U).login, (x as U).type === "Bot" ? "agent" : "human") : null);
+  const chain = (Array.isArray(d.chain) ? d.chain : []) as { from: U; to: U; note: string | null; standing_rule: number | null }[];
+  return {
+    id: d.decision,
+    kind: d.kind,
+    holder: u(d.holder),
+    delegated_to: u(d.delegated_to),
+    note: (d.delegate_note as string | undefined) ?? (d.note as string | undefined) ?? null,
+    chain: chain.map((h) => ({ from: u(h.from), to: u(h.to), note: h.note, standing_rule: h.standing_rule })),
+    standing_rule: d.standing_rule ?? null,
+    decided_by: u(d.decided_by),
+    outcome: d.outcome ?? null,
+    ...(d.self_approval ? { self_approval: true } : {}),
+    ...(d.reason ? { reason: d.reason } : {}),
   };
 }
 

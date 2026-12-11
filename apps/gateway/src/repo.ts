@@ -109,6 +109,8 @@ export interface Actor {
   kind: Kind;
   /** The actor's account id, when the caller knows it (authorize's subject); events carry it. */
   id?: number;
+  /** A Bot actor's owner login (delegation's author rule: auth/can.ts isAuthorish). */
+  owner?: string | null;
 }
 
 export type Reason = "push" | "merge" | "review" | "release" | "fork" | "suggestion" | "bypass";
@@ -1538,7 +1540,7 @@ export class Repo extends DurableObject<Env> {
    * A principal by login, id pinned: the asker of `d`, a collaborator with a kept id (no call), or
    * the account itself (one Account DO call: the only call a decision act makes from here).
    */
-  private async principal(login: string, d: dec.DecisionRecord | null, calls: { n: number }): Promise<PrincipalRef> {
+  private async principal(login: string, d: dec.DecisionRecord | null, calls: { n: number }, needOwner = false): Promise<PrincipalRef & { owner?: string | null }> {
     if (d && (login === "@asker" || login.toLowerCase() === d.asked_by.login.toLowerCase()) && d.asked_by.id) return d.asked_by;
     // An asker not yet known by id (a request made for the author, a grant from before ids): look them up.
     if (login === "@asker") {
@@ -1546,7 +1548,7 @@ export class Repo extends DurableObject<Env> {
       login = d.asked_by.login;
     }
     const c = collaboratorId(this.sql, login);
-    if (c?.id) return { id: c.id, login: c.login, type: c.type === "Bot" ? "Bot" : "User" };
+    if (c?.id && (!needOwner || c.type !== "Bot")) return { id: c.id, login: c.login, type: c.type === "Bot" ? "Bot" : "User", owner: null };
     if (calls.n >= 1) throw new StoreError(500, "decisions: one account lookup per act");
     calls.n++;
     const a = await accountStub(this.env, login).profile();
@@ -1556,7 +1558,7 @@ export class Repo extends DurableObject<Env> {
     // A private personal repository: only its owner and collaborators can read it (org repositories: membership decides, checked when they act).
     if (m && m.visibility === "private" && m.ownerType !== "Organization" && !c && a.login.toLowerCase() !== m.owner.toLowerCase())
       throw new StoreError(422, `${a.login} has no access to this repository`);
-    return { id: a.id, login: a.login, type: a.type === "Bot" ? "Bot" : "User" };
+    return { id: a.id, login: a.login, type: a.type === "Bot" ? "Bot" : "User", owner: a.owner ?? null };
   }
 
   private decisionJson(d: dec.DecisionRecord, who: Decider | null) {
@@ -1642,15 +1644,18 @@ export class Repo extends DurableObject<Env> {
   private decisionEffect(db: pulls.PullDb, a: Actor, who: Decider, r: dec.ActOutcome & { action: DecisionAct }, now: number): void {
     const input = (x: { action: DecisionAct }) => x.action;
     const d = r.decision;
-    const via = JSON.stringify(d.chain.map((h) => h.from.login));
+    const kindOfP = (t?: string): Kind => (t === "Bot" ? "agent" : "human");
     if (d.kind === "merge" && d.state === "approved" && r.result.counts) {
-      // Approving a merge: auto-merge as the decider. The gate still applies, and automerge
-      // re-checks the decider's write access when it merges (pulls/consumer.ts).
+      // Approving a merge: auto-merge as the decider, for the head approved. The gate still
+      // applies, automerge re-checks the decider's write access when it merges
+      // (pulls/consumer.ts), and queues it only while the decision holds for that head (canDecide).
+      const head = pulls.pullRow(this.sql, d.subject)?.head ?? null;
+      this.sql.exec("UPDATE decisions SET head = ? WHERE id = ?", head, d.id);
       automerge.enableAutoMerge(db, a, d.subject, { method: "merge", title: null, message: null, admin: false, id: who.id }, now);
-      this.sql.exec("UPDATE reviews SET auto_merge = json_set(auto_merge, '$.delegatedBy', json(?), '$.decision', ?) WHERE id = ?", via, d.id, d.subject);
+      const via = JSON.stringify(d.chain.map((h) => ({ login: h.from.login, kind: kindOfP(h.from.type) })));
+      this.sql.exec("UPDATE reviews SET auto_merge = json_set(auto_merge, '$.delegatedBy', json(?), '$.decision', ?, '$.approvedHead', ?) WHERE id = ?", via, d.id, head, d.subject);
     }
     if (d.kind !== "review") return;
-    const kindOfP = (t?: string): Kind => (t === "Bot" ? "agent" : "human");
     if ((input(r) === "delegate" || input(r) === "take_back") && r.from)
       pulls.swapReviewer(db, a, d.subject, r.from.login, { login: d.holder.login, kind: kindOfP(d.holder.type) }, now);
     if (d.state === "approved" || d.state === "feedback") {
@@ -1658,8 +1663,7 @@ export class Repo extends DurableObject<Env> {
       // doesn't count (no write) is a comment; feedback without write is a comment too.
       const write = (who.role === "write" || who.role === "maintain" || who.role === "admin" || !!who.siteAdmin);
       const event = d.state === "approved" ? (r.result.counts ? "APPROVE" : "COMMENT") : write ? "REQUEST_CHANGES" : "COMMENT";
-      const id = pulls.submitReview(db, a, d.subject, { event, body: d.note ?? "", commitId: null, comments: [] }, now);
-      this.sql.exec("UPDATE verdicts SET delegated_by = ?, self_approval = ? WHERE id = ?", d.chain.length ? via : null, d.self_approval ? 1 : 0, id);
+      pulls.submitReview(db, a, d.subject, { event, body: d.note ?? "", commitId: null, comments: [], via: { self: d.self_approval, delegatedBy: d.chain.map((h) => h.from.login) } }, now);
     }
   }
 
@@ -1670,15 +1674,15 @@ export class Repo extends DurableObject<Env> {
 
   async decisionRuleCreate(a: Actor, who: Decider, r: { delegate: string; kinds: DecisionKind[]; refs: string[]; expires_at: number | null; note: string | null }): Promise<Result<{ rule: unknown; calls: number }>> {
     const calls = { n: 0 };
-    let to: PrincipalRef;
+    let to: PrincipalRef & { owner?: string | null };
     try {
-      to = await this.principal(r.delegate, null, calls);
+      to = await this.principal(r.delegate, null, calls, true);
     } catch (e) {
       if (e instanceof StoreError) return { error: e.message, status: e.status };
       throw e;
     }
     const out = await this.tx((_db, now) =>
-      dec.ruleJson(dec.createRule(this.ddb, a, { delegator: { id: who.id, login: who.login }, delegate: to, kinds: r.kinds, refs: r.refs, expires_at: r.expires_at, note: r.note }, now), now),
+      dec.ruleJson(dec.createRule(this.ddb, a, { delegator: { id: who.id, login: who.login }, delegate: { id: to.id, login: to.login, type: to.type }, delegateOwner: to.owner ?? null, kinds: r.kinds, refs: r.refs, expires_at: r.expires_at, note: r.note }, now), now),
     );
     if ("error" in out) return out;
     await this.armRuleAlarm();

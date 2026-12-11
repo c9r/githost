@@ -1,5 +1,6 @@
 // Issue storage in the Repo DO: synchronous functions run inside the DO's transaction (one per
 // request), so each change and its event commit together. Tables: ./schema.ts.
+import { withdrawReview } from "../repo/decisions";
 import { type Ref, closingReferences, isLocal, references } from "./refs";
 import type { Kind } from "../registry";
 import type { Actor } from "../repo";
@@ -468,6 +469,8 @@ export function setState(
     // Closing ends auto-merge (pulls/automerge.ts; the pulls route records why first).
     if (state === "closed") db.sql.exec("UPDATE reviews SET auto_merge = NULL, auto_merge_due = NULL WHERE id = ?", issue.number);
   }
+  // Closing withdraws its open decisions (repo/decisions.ts), each with a taken_back event.
+  if (state === "closed") withdrawReview(db, a, issue.number, null, now);
   if (state === "closed")
     db.sql.exec(
       "UPDATE issues SET state = 'closed', state_reason = ?, closed_at = ?, closed_by = ?, closed_by_kind = ?, updated_at = ? WHERE number = ?",

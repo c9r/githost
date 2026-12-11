@@ -762,7 +762,8 @@ export const pullRoutes: Route[] = [
       const event = oneOf(v.event as string, ["APPROVE", "REQUEST_CHANGES", "COMMENT"] as const, "COMMENT", "event") as ReviewEvent;
       const text = nullStr(v.body, "body") ?? "";
       if (event !== "COMMENT") {
-        if (d.pull.author === c.actor.name) fail(422, "you can't approve or request changes on your own pull request");
+        // The author rule (the author, its Bots, a Bot author's owner) is checked in the store
+        // by canDecide (pulls/store.ts submitReview), the same check every review path uses.
         if (!c.can("pulls:review", d.pull.target)) fail(403, "not permitted to review changes into this branch");
       }
       if (event !== "APPROVE" && !text.trim() && !(Array.isArray(v.comments) && v.comments.length)) fail(422, "body is required for REQUEST_CHANGES and COMMENT");
