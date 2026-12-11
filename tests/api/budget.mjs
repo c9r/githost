@@ -37,6 +37,10 @@ export const CEILINGS = {
   // (≤1, a new principal's id) is reported in x-githost-do-subrequests and held in delegation.mjs.
   "DELETE /api/v3/repos/{o}/{r}/decisions/rules/{id}": 4,
   "GET /api/v3/repos/{o}/{r}/decisions": 4,
+  // Provenance (provenance/routes.ts): one commit's = authorize ≤3 + 1 Repo DO (ref and record
+  // together) + 1 engine (its trailers); attach = authorize ≤3 + 1 Repo DO (all or nothing).
+  "GET /api/v3/repos/{o}/{r}/provenance/{sha}": 5,
+  "POST /api/v3/repos/{o}/{r}/provenance/sessions": 4,
   "GET /api/v3/repos/{o}/{r}/decisions/{id}": 4,
   "GET /api/v3/repos/{o}/{r}/decisions/rules": 4,
   "GET /api/v3/repos/{o}/{r}/decisions/settings": 4,
@@ -165,10 +169,11 @@ export function routeOf(method, path) {
       .replace(/\/agents\/[^/]+/, "/agents/{a}")
       .replace(/\/threads\/[^/]+/, "/threads/{id}")
       .replace(/\/(hooks|deliveries)\/\d+/g, "/$1/{n}")
+      .replace(/\/provenance\/(?!sessions$).+$/, "/provenance/{sha}")
       .replace(/\/decisions\/(rules\/)?\d+/, (_m, r) => `/decisions/${r ?? ""}{id}`);
     const platform =
       /^\/(user|users\/\{u\}|orgs\/\{org\}|notifications|rate_limit|admin\/users\/\{u\}\/rate_limit)(\/|$)/.test(s) ||
-      /^\/repos\/\{o\}\/\{r\}(\/(collaborators|teams|events|notifications|hooks|decisions)(\/|$)|$)/.test(s);
+      /^\/repos\/\{o\}\/\{r\}(\/(collaborators|teams|events|notifications|hooks|decisions|provenance)(\/|$)|$)/.test(s);
     // Other streams' routes under /users and /orgs (none today) would show here as platform's.
     return platform ? `${method} /api/v3${s}` : null;
   }
