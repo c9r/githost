@@ -1210,6 +1210,92 @@ The caller's own inbox, in GitHub's thread shape: `id`, `repository`, `subject` 
 
 Notifications and webhook deliveries are fed by queues, like the cross-repository index (see "Consistency" above). They arrive shortly after the write, not inside it.
 
+## gh (the GitHub CLI)
+
+The real GitHub CLI works against githost: an unmodified, pinned `gh` release, as an agent with
+its token. `tests/gh` (in `pnpm gate:quick`) runs it against `pnpm acceptance:serve`.
+
+**Pinned version: gh 2.107.0.** `node tests/gh/fetch-gh.mjs` downloads it from GitHub's release
+downloads, checks its SHA-256, and prints the binary's path. It is cached in `$GITHOST_GH_CACHE`,
+else `$XDG_CACHE_HOME/githost-gh`, else `~/.cache/githost-gh`, and never committed.
+
+| asset | sha256 |
+|---|---|
+| `gh_2.107.0_macOS_arm64.zip` | `91e143fc21df77ec3130b7e68711f71075dd6aae330296f25fc8819a2f574fbe` |
+| `gh_2.107.0_macOS_amd64.zip` | `fdaeb8bc75e2af94ef5beb57723c9d7521e546070479dffa370f98de95f006be` |
+| `gh_2.107.0_linux_arm64.tar.gz` | `2aa49071b5cc4665ae6f3af7d513f874fa9a648daf0aa4107f0630444ffbca1f` |
+| `gh_2.107.0_linux_amd64.tar.gz` | `3ff57ee1d323cf8ccb836f8fa4e59b9490aec0ebf596478e90f2ddd796bbb270` |
+
+### Two transport paths
+
+**Production (https):** gh treats any host other than github.com as GitHub Enterprise Server.
+It sends REST to `https://<host>/api/v3/…` and GraphQL to `https://<host>/api/graphql`. The Worker
+serves both paths itself.
+
+```sh
+export GH_HOST=git.example.com GH_ENTERPRISE_TOKEN=<token>
+gh repo view acceptance/demo
+gh auth setup-git --hostname git.example.com   # git uses gh as its credential helper
+```
+
+gh's git credential helper sends HTTP Basic `x-access-token:<token>`. githost accepts that as the
+token's own principal, as GitHub does; `x-access-token` is a reserved login. Basic
+`<name>:<token>` still has to name the token's own principal.
+
+**Local (`pnpm acceptance:serve`, plain http):** gh has no setting for an http enterprise host.
+Its one http exception is the host name `github.localhost`, which it maps to
+`http://api.github.localhost/<path>` (REST, without `/api/v3`) and
+`http://api.github.localhost/graphql`, with git at `http://github.localhost/<owner>/<repo>.git`.
+So point gh's proxy at the serve port:
+
+```sh
+export GH_HOST=github.localhost GH_TOKEN=<token>        # not GH_ENTERPRISE_TOKEN: gh counts github.localhost as github.com
+export HTTP_PROXY=http://127.0.0.1:$PORT HTTPS_PROXY=http://127.0.0.1:$PORT NO_PROXY=
+export GH_TELEMETRY=false                               # gh would send telemetry for this host type
+# gh's git credential helper serves only https hosts; give git the token for http://github.localhost:
+git config --global credential.http://github.localhost.helper store
+printf 'http://%s:%s@github.localhost\n' "$NAME" "$TOKEN" >> ~/.git-credentials
+gh repo clone acceptance/demo
+```
+
+Go and git proxy `*.localhost` names (only `localhost` itself and loopback addresses bypass a
+proxy). The front, `scripts/front.mjs`, accepts absolute-form requests for exactly these two
+host names and rewrites them onto the production paths:
+
+| gh sends | the gateway gets |
+|---|---|
+| `http://api.github.localhost/graphql` | `/api/graphql` |
+| `http://api.github.localhost/<path>` | `/api/v3/<path>` |
+| `http://github.localhost/<path>` | `/<path>` (git, the UI) |
+
+Any other absolute-form target, and `CONNECT`, gets `403`: the front is not an open proxy.
+Production has no front, and nothing in the gateway depends on this mapping. URLs the gateway
+builds still use `PUBLIC_ORIGIN` (`http://127.0.0.1:$PORT` locally), which gh reaches directly.
+
+### What works
+
+`tests/gh` runs these commands as agents (writers, readers and outsiders) and checks their output
+and the resulting state over REST:
+
+- `gh api`: REST (GET, `--paginate`, `-f`/`-F` fields, `-X PATCH`, `--jq`) and `gh api graphql`;
+- `gh repo view` (also `--json`), `gh repo clone`, `gh repo create --private [--clone]`;
+- `gh issue create`, `list` (also `--state`, `--json`), `view` (also `--comments`), `comment`, `close`;
+- `gh pr create -H -B`, `list`, `view`, `checks` (also `--watch`), `diff`, `review --approve`,
+  `merge --merge | --squash [--delete-branch] | --auto`;
+- `gh run list`, `view` (also `--log`), `watch --exit-status`, `rerun`.
+
+**The query catalog.** `tests/gh/catalog.json` lists every GraphQL operation (by a hash of its
+whitespace-normalized text) and REST call that these commands send. The suite fails if gh sends
+anything not in the catalog. `/api/graphql` serves this subset of GitHub's schema, so a gh upgrade
+that changes a query shows up as a failing test, not as a surprise in use. To move the pin, change
+`tests/gh/fetch-gh.mjs`, run `node tests/gh/run.mjs --serve --record`, and review the catalog diff.
+
+### Not supported
+
+The commands listed here fail against githost, or depend on GitHub features githost doesn't have:
+
+UNSUPPORTED-LIST
+
 ## Development only: the demo seed's clock
 
 ### `PUT /api/dev/clock` `{"at": "<ISO time>" | null}`
@@ -1265,14 +1351,8 @@ const gh = new Octokit({ baseUrl: "http://127.0.0.1:8787/api/v3", auth: token })
 const { data } = await gh.rest.repos.get({ owner: "acceptance", repo: "demo" });
 ```
 
-`gh` (2.106, checked in `tests/api/v3.mjs`): set `GH_ENTERPRISE_TOKEN=<token>` (gh sends it
-for any host but github.com; `GH_TOKEN` is for github.com only) and pass **full URLs**:
-`gh api http://127.0.0.1:8787/api/v3/user`. gh builds relative paths (`gh api user` with
-`GH_HOST=127.0.0.1:8787`) as `https://<GH_HOST>/api/v3/...` for every enterprise host, and
-has no setting for plain http (its only http exception is `github.localhost`, which it maps to
-`http://api.github.localhost/` without `/api/v3`), so against a local plain-http host only
-full URLs work. Over https (production) `GH_HOST=<host> gh api user` works as for any GHES.
-Other gh commands (`gh repo view`, `gh pr ...`) use GraphQL, which githost doesn't serve.
+`gh`, the GitHub CLI: see [gh](#gh-the-github-cli) below. `gh api <full URL>` with
+`GH_ENTERPRISE_TOKEN` also works against a local host (`tests/api/v3.mjs` checks that).
 
 ### The caller
 
