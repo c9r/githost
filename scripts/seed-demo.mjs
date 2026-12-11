@@ -45,11 +45,13 @@ const planner = await mk("planner", "agent", false, "ines"), builder = await mk(
 const human = await mk("rhea", "human", true);
 await api("POST", "/api/repos", { name: "atlas", writers: ["planner", "builder-7", "docs-writer"], readers: ["auditor"] });
 await api("POST", "/api/repos", { name: "ledger", writers: [{ name: "builder-7", refs: ["refs/heads/agents/builder-7/**", "refs/for/**"] }], readers: ["auditor", "planner"] });
+// The API doc: a table and a sequence diagram, so the Markdown preview (and mermaid in it) has something to show.
+const API_TAIL = "\n## Parameters\n\n| Name | Required | Meaning |\n| --- | --- | --- |\n| `q` | yes | The place to look up, as written. |\n\n## A lookup\n\n```mermaid\nsequenceDiagram\n  participant A as Routing agent\n  participant S as atlas\n  A->>S: GET /?q=Zürich\n  S-->>A: 200 {name, lat, lon}\n```\n";
 const A = join(WORK, "atlas"); git(WORK, "clone", "-q", url("atlas", planner), A); git(A, "checkout", "-q", "-b", "main");
 commit(A, planner, "Scaffold the atlas service\n\nAgent-Session: https://claude.ai/code/session_01Pn4Rt8Lw", { "README.md": "# atlas\n\nGeocoding service used by the routing agents.\n\n## Running\n\n```sh\npnpm dev\n```\n", "package.json": JSON.stringify({ name: "atlas", version: "0.1.0", type: "module", scripts: { dev: "wrangler dev", test: "vitest" } }, null, 2) + "\n", "src/index.ts": "export default {\n  async fetch(req: Request): Promise<Response> {\n    return new Response(\"atlas\");\n  },\n};\n" }, ago(7 * D));
 commit(A, builder, "Add forward geocoding endpoint", { "src/geocode.ts": "export interface Place { name: string; lat: number; lon: number }\n\nexport async function forward(q: string, index: Map<string, Place>): Promise<Place | null> {\n  return index.get(q.trim().toLowerCase()) ?? null;\n}\n", "src/index.ts": "import { forward } from \"./geocode\";\n\nexport default {\n  async fetch(req: Request): Promise<Response> {\n    const q = new URL(req.url).searchParams.get(\"q\") ?? \"\";\n    const place = await forward(q, new Map());\n    return Response.json(place ?? { error: \"not found\" }, { status: place ? 200 : 404 });\n  },\n};\n" }, ago(6 * D + 20 * H));
 commit(A, builder, "Cache lookups for 10 minutes", { "src/cache.ts": "export const TTL_SECONDS = 600;\n" }, ago(6 * D));
-commit(A, docs, "Document the query API", { "docs/api.md": "# Query API\n\n`GET /?q=<place>` returns `{name, lat, lon}` or 404.\n" }, ago(5 * D));
+commit(A, docs, "Document the query API", { "docs/api.md": "# Query API\n\n`GET /?q=<place>` returns `{name, lat, lon}` or 404.\n" + API_TAIL }, ago(5 * D));
 const msgs = ["Tune index load", "Normalise diacritics in queries", "Add reverse geocoding stub", "Fix off-by-one in tile math", "Log cache hit ratio", "Bump wrangler", "Split handlers by route", "Add health check"];
 for (let i = 0; i < 8; i++) commit(A, i % 2 ? builder : planner, msgs[i], { [`src/part${i}.ts`]: `export const part${i} = ${i};\n` }, ago(4 * D + 9 * H - i * 40));
 await clock(4 * D + 3 * H);
@@ -297,7 +299,7 @@ await clock(null);
 await clock(1);
 git(A, "remote", "set-url", "origin", url("atlas", docs));
 git(A, "fetch", "-q", "origin", "main"); git(A, "checkout", "-q", "-B", "docs/folding", "FETCH_HEAD");
-commit(A, docs, "Say that lookups ignore diacritics\n\nAgent-Session: https://claude.ai/code/session_01Dw2Fk8Qa", { "docs/api.md": "# Query API\n\n`GET /?q=<place>` returns `{name, lat, lon}` or 404. Queries match without diacritics: `Zurich` finds Zürich.\n" }, ago(8));
+commit(A, docs, "Say that lookups ignore diacritics\n\nAgent-Session: https://claude.ai/code/session_01Dw2Fk8Qa", { "docs/api.md": "# Query API\n\n`GET /?q=<place>` returns `{name, lat, lon}` or 404. Queries match without diacritics: `Zurich` finds Zürich.\n" + API_TAIL }, ago(8));
 git(A, "push", "-q", "origin", "HEAD:refs/heads/docs/folding");
 await api("POST", "/api/repos/atlas/pulls", { title: "Say in the API doc that lookups ignore diacritics", head: "docs/folding", base: "main", body: "One sentence in docs/api.md, for #6." }, docs.token);
 writeFileSync(join(WORK, "seed.json"), JSON.stringify({ human: human.name, token: human.token, reviews: byTopic, issues: { diacritics: i1.number, ttl: i2.number, docs: i3.number, health: i4.number, w3w: i5.number, fixed: i6.number }, pulls: { diacritics: pr.number, gated: gated.number }, merged: { oid: merged.mergedOid, method: merged.method } }, null, 2));

@@ -3,7 +3,6 @@
 // highlighting); the engine caches blame by (commit, path) and highlighting by blob, so revisiting
 // is cheap.
 import Flash from "../../../components/Flash.astro";
-import Oid from "../../../components/Oid.astro";
 import FileHead from "../../../components/FileHead.astro";
 import Time from "../../../components/Time.astro";
 import Who from "../../../components/Who.astro";
@@ -68,7 +67,6 @@ for (const h of blame.ranges) {
 const people = [...byWho.values()].sort((a, b) => b.lines - a.lines);
 // A commit's provenance shows where its lines first appear; later, its mark and subject alone.
 const seen = new Set<string>();
-const variant = Astro.url.searchParams.get("v") === "bands" ? "bands" : "gutter";
 ---
 <Layout title={`Blame ${parts.at(-1)} · ${name}`} repo={{ name, tab: "code", code: "files" }}>
   <FileHead repo={name} ref={shownRef} path={path} view="blame" meta={timedOut ? undefined : [plural(blame.lines, "line"), `${plural(Object.keys(blame.commits).length, "commit")} by ${plural(authors, "author")}`, hl?.language].filter(Boolean).join(" · ")} />
@@ -94,7 +92,7 @@ const variant = Astro.url.searchParams.get("v") === "bands" ? "bands" : "gutter"
           </ul>
         </div>
         <div class="body" tabindex="0" role="region" aria-label="Blame, scrollable">
-          <table class:list={["code", "blame", "hl", `v-${variant}`]}>
+          <table class:list={["code", "blame", "hl", "v-gutter"]}>
             <thead class="sr-only"><tr><th scope="col">Last changed in</th><th scope="col">Line</th><th scope="col">Content</th></tr></thead>
             {blame.ranges.map((h) => {
               const p = prov(h.commit);
@@ -111,27 +109,7 @@ const variant = Astro.url.searchParams.get("v") === "bands" ? "bands" : "gutter"
                   {p.session && <><span class="bl-dot" aria-hidden="true"> · </span><Session url={p.session} /></>}
                 </span>
               );
-              return variant === "bands" ? (
-                <tbody class="hunk-group" style={`--hue:${identityHue(p.who)}`}>
-                  <tr class:list={["bl-head", again && "again"]}><td colspan="2" class="bl-head-cell">
-                    <div class="bl-head-in">
-                      <IdentityMark name={p.who} kind={p.kind} size={20} />
-                      <a class="bl-subj" href={commitPath(name, h.commit)} title={`${subj}${moved}`}>{subj}</a>
-                      {meta}
-                      <Oid oid={h.commit} href={commitPath(name, h.commit)} />
-                    </div>
-                  </td></tr>
-                  {Array.from({ length: h.lines }, (_, j) => {
-                    const n = h.start + j;
-                    return (
-                      <tr id={`L${n}`} class="bl-line">
-                        <td class="ln">{n}</td>
-                        {html ? <td class="src" set:html={html[n - 1] ?? ""} /> : <td class="src">{text[n - 1] ?? ""}</td>}
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              ) : (
+              return (
                 <tbody class="hunk-group">
                   {Array.from({ length: h.lines }, (_, j) => {
                     const n = h.start + j;
@@ -185,7 +163,7 @@ const variant = Astro.url.searchParams.get("v") === "bands" ? "bands" : "gutter"
   table.blame td.src { width: 100%; }
   table.blame td { line-height: 24px; }
 
-  /* A: the gutter. Per change, the pusher's mark, the subject and one line of provenance; a recency
+  /* The gutter. Per change, the pusher's mark, the subject and one line of provenance; a recency
      tone on its edge. The gutter is one cell spanning the change's lines, so nothing repeats. */
   table.v-gutter td.bl-gut { vertical-align: top; width: 24rem; min-width: 24rem; max-width: 24rem; padding: 0 var(--space-3); font-family: var(--font-sans); white-space: normal; background: var(--bg-canvas); }
   table.v-gutter .who-in { display: grid; grid-template-columns: 20px minmax(0, 1fr); column-gap: var(--space-2); align-items: start; }
@@ -193,8 +171,7 @@ const variant = Astro.url.searchParams.get("v") === "bands" ? "bands" : "gutter"
   table.v-gutter .bl-text { display: flex; flex-direction: column; min-width: 0; font-size: var(--text-sm); }
   table.v-gutter .bl-subj { line-height: 24px; }
   table.v-gutter .who-in.one .bl-meta { display: none; }
-  table.v-gutter .who-in.again .bl-subj, table.v-bands .again .bl-subj { color: var(--fg-muted); font-weight: var(--fw-normal); }
-  table.v-bands .again .bl-meta { display: none; }
+  table.v-gutter .who-in.again .bl-subj { color: var(--fg-muted); font-weight: var(--fw-normal); }
   table.v-gutter td.age { width: 3px; min-width: 3px; padding: 0; background: var(--border-muted); }
   table.v-gutter td.age-1 { background: color-mix(in oklab, var(--fg-accent) 25%, var(--border-muted)); }
   table.v-gutter td.age-2 { background: color-mix(in oklab, var(--fg-accent) 45%, var(--border-muted)); }
@@ -203,19 +180,8 @@ const variant = Astro.url.searchParams.get("v") === "bands" ? "bands" : "gutter"
   table.v-gutter tbody.hunk-group + tbody.hunk-group { border-top: 1px solid var(--border-muted); }
   table.v-gutter td.ln { padding-left: var(--space-3); }
 
-  /* B: bands. Each change opens with a quiet header row (mark, subject, provenance, commit), its
-     lines below on a rail in the pusher's tone: the file reads as sections by who wrote them. */
-  table.v-bands .bl-head-cell { padding: 0; white-space: normal; font-family: var(--font-sans); background: var(--bg-subtle); border-top: 1px solid var(--border-muted); }
-  table.v-bands tbody:first-of-type .bl-head-cell { border-top: 0; }
-  table.v-bands .bl-head-in { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-1) var(--space-4); min-height: 32px; font-size: var(--text-sm); }
-  table.v-bands .bl-head-in .bl-subj { flex: 0 1 auto; }
-  table.v-bands .bl-head-in .bl-meta { flex: 0 1 auto; }
-  table.v-bands .bl-head-in :global(.oid) { margin-left: auto; flex: none; }
-  table.v-bands tr.bl-line td.ln { box-shadow: inset 3px 0 0 oklch(0.62 0.09 var(--hue)); padding-left: var(--space-4); }
-
   @media (max-width: 40rem) {
     table.v-gutter td.bl-gut { width: 9rem; min-width: 9rem; max-width: 9rem; }
     table.v-gutter .bl-meta { display: none; }
-    table.v-bands .bl-head-in { flex-wrap: wrap; }
   }
 </style>
