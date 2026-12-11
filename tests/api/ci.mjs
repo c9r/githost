@@ -30,7 +30,8 @@ export async function ciChecks(t) {
   const alice = await mk("ci-alice"); // writer
   const rita = await mk("ci-rita"); // reader
   const olga = await mk("ci-olga"); // outsider
-  await ok("POST", "/api/repos", { body: { name: R, writers: [alice.name], readers: [rita.name] } });
+  const dlg = await mk("ci-dlg"); // writer, a delegate for fork-run approval
+  await ok("POST", "/api/repos", { body: { name: R, writers: [alice.name, dlg.name], readers: [rita.name] } });
   const work = join(tmp, "ci");
   await git(tmp, "init", "-q", "-b", "main", work);
   mkdirSync(join(work, ".github/workflows"), { recursive: true });
@@ -62,6 +63,8 @@ export async function ciChecks(t) {
   // run, 1 MiB live part, 50 artifacts, cancel and re-run of every job). Why each is fixed:
   // the table in the program repo, projects/ci/notebooks/gateway.md. A route not listed fails.
   const CEILINGS = {
+    // Delegation's routes this part calls (platform's ceilings: tests/api/budget.mjs).
+    "GET {repo}/decisions": 4, "GET {repo}/decisions/{n}": 4, "POST {repo}/decisions/{n}": 4,
     "GET {repo}/actions/runs": 4, "GET {repo}/actions/runs/{n}": 4, "GET {repo}/actions/runs/{n}/jobs": 4,
     "GET {repo}/actions/runs/{n}/attempts/{n}/jobs": 4, "GET {repo}/actions/runs/{n}/artifacts": 4, "GET {repo}/actions/runs/{n}/logs": 5,
     "GET {repo}/actions/jobs/{n}": 4, "GET {repo}/actions/jobs/{n}/logs": 5, "GET {repo}/actions/jobs/{n}/logs/live": 5, "GET {repo}/actions/jobs/{n}/summary": 5,
@@ -555,17 +558,29 @@ export async function ciChecks(t) {
       event: d.event, actor: d.actor, jobs: [{ key: "build", name: "build", needs: [] }],
     }, { status: 201 })).cancelled, true, "still held");
     await api("POST", `/actions/runs/${held.runId}/rerun`, alice, undefined, 403);
+    // Delegation (docs/API.md "Delegation"): the approval is a run_approval decision, asked of a
+    // writer; it can be delegated, and approving the run settles it, attributed with its chain.
+    const decs = (await api("GET", `/decisions?kind=run_approval&subject=${held.runId}`, alice, undefined, 200)).json;
+    eq(decs.map((x) => [x.kind, x.state, x.asked_by.login, x.subject.id]), [["run_approval", "open", rita.name, held.runId]], "a run_approval decision");
+    const dec = decs[0];
+    eq(dec.holder.login, alice.name, "asked of the first writer");
+    await api("POST", `/decisions/${dec.id}`, alice, { action: "approve" }, 409); // the run's own endpoint approves
+    await api("POST", `/decisions/${dec.id}`, alice, { action: "delegate", to: dlg.name, note: "you watch CI" }, 200);
+    await api("POST", `/decisions/${dec.id}`, dlg, { action: "delegate", to: alice.name }, 422); // a cycle
     // Only a writer approves: the author (a reader) and an outsider are refused, and nothing is sent.
     const n1 = runner.dispatches.length;
     await api("POST", `/actions/runs/${held.runId}/approve`, rita, undefined, 403);
     await api("POST", `/actions/runs/${held.runId}/approve`, olga, undefined, 404);
     eq(runner.dispatches.length, n1, "no dispatch before approval");
-    await api("POST", `/actions/runs/${held.runId}/approve`, alice, undefined, 201);
-    await api("POST", `/actions/runs/${held.runId}/approve`, alice, undefined, 403);
+    const approver = dlg;
+    await api("POST", `/actions/runs/${held.runId}/approve`, approver, undefined, 201);
+    await api("POST", `/actions/runs/${held.runId}/approve`, approver, undefined, 403);
+    const settled = (await api("GET", `/decisions/${dec.id}`, alice, undefined, 200)).json;
+    eq([settled.state, settled.decided_by?.login, settled.delegated_by.length > 0], ["approved", approver.name, true], "the decision settled by the delegate's approval");
     const again = runner.dispatches.slice(n1).find((x) => x.rerun?.runId === held.runId);
     expect(again, "approval sent the run to the runner");
     const approved = (await api("GET", `/actions/runs/${held.runId}`, rita, undefined, 200)).json;
-    eq([approved.status, approved.approved_by?.login], ["queued", alice.name], "approved, on record");
+    eq([approved.status, approved.approved_by?.login], ["queued", approver.name], "approved, on record");
     // The runner runs it in the same attempt, still without secrets (a fork).
     const reg = await internal("POST", "/internal/ci/runs", {
       dispatchId: again.dispatchId, repo: again.repo, runId: held.runId, workflowPath: ".github/workflows/ci.yml", workflowName: "CI", sha: head, ref: again.ref,
@@ -583,7 +598,7 @@ export async function ciChecks(t) {
       ev = got.find((e) => e.type === "workflow_run" && e.action === "approved" && e.payload?.workflow_run?.id === held.runId);
       after = got.at(-1).seq;
     }
-    eq(ev?.actor?.login, alice.name, "the approval is logged with the approver");
+    eq(ev?.actor?.login, dlg.name, "the approval is logged with the approver (the delegate)");
 
     // Decided live, not as of the PR's opening: wanda writes, opens a PR from her fork, and her
     // run goes ahead; she loses write, pushes again, and the new run waits.
