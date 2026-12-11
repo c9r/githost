@@ -14,12 +14,10 @@ export async function alarmBy(storage: DurableObjectStorage, at: number): Promis
   if (set === null || set > at) await storage.setAlarm(at);
 }
 
-const TABLE = "CREATE TABLE IF NOT EXISTS _retention (pass TEXT PRIMARY KEY, due INTEGER NOT NULL)";
-
-const dueOf = (sql: SqlStorage, pass: string): number | null => {
-  sql.exec(TABLE);
-  return sql.exec<{ due: number }>("SELECT due FROM _retention WHERE pass = ?", pass).toArray()[0]?.due ?? null;
-};
+// Due times live in `_retention`, made by each class's "retention" migration
+// (migrations/retention/0001-due.sql); a class that runs passes lists it.
+const dueOf = (sql: SqlStorage, pass: string): number | null =>
+  sql.exec<{ due: number }>("SELECT due FROM _retention WHERE pass = ?", pass).toArray()[0]?.due ?? null;
 
 /**
  * Run `pass` if it is due (or has never run), record when it's next due, and keep the alarm set
