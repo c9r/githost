@@ -22,7 +22,7 @@ export function routeOf(method, path) {
   let m;
   if ((m = /^\/api\/v3\/repos\/[^/]+\/[^/]+(\/.*)?$/.exec(p))) (base = "v3"), (p = m[1] ?? "");
   else if ((m = /^\/api\/repos\/[^/]+(\/.*)?$/.exec(p))) (base = "api"), (p = m[1] ?? "");
-  else if (/^\/api\/reviews\/?$/.test(p)) return `${method} /api/reviews`;
+  else if ((m = /^\/api\/(reviews|pulls)\/?$/.exec(p))) return `${method} /api/${m[1]}`;
   else return null;
   if (!/^\/(issues|pulls|reviews|labels|milestones|assignees|branches\/.+\/protection|rules\/branches|protected)(\/|$)/.test(p)) return null;
   p = p
@@ -101,7 +101,7 @@ export const CEILINGS = {
   "GET {v3}/pulls/{n}/commits": 8, "GET {v3}/pulls/{n}/files": 6, "GET {v3}/pulls/{n}/requested_reviewers": 5,
   "GET {v3}/pulls/{n}/reviews": 4, "GET {v3}/pulls/{n}/reviews/{n}/comments": 4,
   "GET {v3}/pulls/{n}/threads": 4, "GET {v3}/pulls/{n}/threads/{n}": 5, "GET {v3}/pulls/comments": 4,
-  "GET {v3}/rules/branches/{branch}": 4, "GET /api/reviews": 2, "PATCH {repo}/issues/{n}": 6,
+  "GET {v3}/rules/branches/{branch}": 4, "GET /api/reviews": 2, "GET /api/pulls": 2, "PATCH {repo}/issues/{n}": 6,
   "PATCH {repo}/issues/comments/{n}": 6, "PATCH {repo}/labels/{name}": 4, "PATCH {repo}/pulls/{n}": 7,
   "PATCH {v3}/issues/{n}": 7, "PATCH {v3}/pulls/{n}": 7, "POST {repo}/issues": 6,
   "POST {repo}/issues/{n}/assignees": 6, "POST {repo}/issues/{n}/comments": 5,

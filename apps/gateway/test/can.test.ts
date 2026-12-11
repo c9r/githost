@@ -102,7 +102,7 @@ describe("can", () => {
     const root = user("root", { siteAdmin: true });
     const d = can(root, orgRepo(), "contents:write", "refs/heads/main");
     expect(d).toMatchObject({ ok: false, status: 403 });
-    expect(d.ok === false && d.reason).toMatch(/^protected: merge a review instead/);
+    expect(d.ok === false && d.reason).toMatch(/^protected: merge a pull request instead/);
     expect(can(root, orgRepo(), "contents:write", "refs/heads/dev").ok).toBe(true);
     expect(can(root, orgRepo(), "pulls:merge", "refs/heads/main").ok).toBe(true);
   });
@@ -146,7 +146,7 @@ describe("can(): branch protection rules (RepoPolicy.protection)", () => {
 
   it("a protected pattern without a summary keeps the migrated rule", () => {
     const r = orgRepo({ protected: ["refs/heads/main"], collaborators: { walt: { role: "write", refs: null } } });
-    expect(w(writer, r)).toMatchObject({ ok: false, reason: expect.stringMatching(/^protected: merge a review instead/) });
+    expect(w(writer, r)).toMatchObject({ ok: false, reason: expect.stringMatching(/^protected: merge a pull request instead/) });
     expect(w(writer, r, "refs/heads/main", { delete: true })).toMatchObject({ ok: false, reason: "protected: deleting it is not allowed" });
   });
   it("pr: false lets writers push directly; pr: true refuses them", () => {

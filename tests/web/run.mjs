@@ -177,7 +177,7 @@ try {
   const r2 = reviews.find((r) => r.title !== "Describe the parser");
   expect(r1 && r2, `two reviews seeded, got ${JSON.stringify(reviews.map((r) => r.title))}`);
   const commits = await api("GET", "/api/repos/atlas/commits");
-  await until(() => api("GET", "/api/reviews?state=open&repo=atlas"), (p) => p.reviews.length === 2, "review index");
+  await until(() => api("GET", "/api/pulls?state=open&repo=atlas"), (p) => p.pulls.length === 2, "pull request index");
   await until(() => api("GET", "/api/repos"), (rs) => rs.some((r) => r.name === "atlas" && r.defaultBranch === "refs/heads/main" && r.openReviews === 2), "repo index");
   // Releases (builder writes): a release with notes and an asset, a pre-release, a draft, and a
   // tag with a slash in it. The release pages are checked below, and every html_url is followed.
@@ -222,7 +222,7 @@ try {
     ["/acceptance/atlas", ["main", "builder", "README.md", 'id="user-content-atlas"', "CSV toolkit", "Recent activity", "2 branches", "id=\"about-clone\"", "id=\"clone-url\"", "class=\"repo-owner\" href=\"/acceptance\">acceptance<"]],
     ["/acceptance", ["Repositories", "href=\"/acceptance/atlas\""]],
     ["/orgs", ["Your organizations"]],
-    ["/acceptance/atlas/branches", ["main", "merge by review only", "default", "Last commit", "Against main", "Pull request", "direct push"]],
+    ["/acceptance/atlas/branches", ["main", "merge by pull request only", "default", "Last commit", "Against main", "Pull request", "direct push"]],
     ["/acceptance/atlas/log", ["builder"]],
     ["/acceptance/atlas/settings", ["General", "Default branch", "Repository settings"]],
     ["/acceptance/atlas/settings/access", ["builder", "critic"]],
@@ -763,7 +763,7 @@ try {
     const d = await api("GET", `/api/repos/atlas/reviews/${r1.id}`);
     expect(d.comments.some((c) => c.author === "ada" && c.body === "Mention RFC 4180 too."), "comment missing");
     const feed = await api("GET", "/api/agents/ada/activity", { auth: `Bearer ${builder.token}` }).catch(() => null);
-    const ev = await until(() => api("GET", "/api/events?types=review.commented", { auth: `Bearer ${builder.token}` }), (ev) => ev.events.some((e) => e.agent === "ada"), "feed");
+    const ev = await until(() => api("GET", "/api/events?types=issue_comment,pull_request_review_comment", { auth: `Bearer ${builder.token}` }), (ev) => ev.events.some((e) => e.agent === "ada"), "feed");
     expect(ev.events.some((e) => e.agent === "ada"), `builder's feed lacks the comment ${JSON.stringify(feed)}`);
   });
 

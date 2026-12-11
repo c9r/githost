@@ -182,7 +182,7 @@ export function can(s: Subject, r: RepoPolicy, action: Action, ref?: string, opt
   }
   if (rank(role) < rank(rule.min)) {
     const ro = rank(role) < rank("write") && rank(rule.min) >= rank("write");
-    return deny(403, ro ? "forbidden: read-only access" : `${action} needs the ${rule.min} role (you have ${role})`, ro ? "open a review or ask an admin for write access" : undefined);
+    return deny(403, ro ? "forbidden: read-only access" : `${action} needs the ${rule.min} role (you have ${role})`, ro ? "open a pull request or ask an admin for write access" : undefined);
   }
   if (!rule.ref) return { ok: true, role };
   // Without a ref this is the coarse check (may the subject do it to some ref?); callers
@@ -195,7 +195,7 @@ export function can(s: Subject, r: RepoPolicy, action: Action, ref?: string, opt
   }
   const outside = refScopes(s, r).find((scope) => !matchesAny(ref, scope));
   if (outside)
-    return deny(403, "not permitted: outside this agent's ref scope", `push to ${outside.join(" or ")}, or open a review (git push origin HEAD:refs/for/<branch>)`);
+    return deny(403, "not permitted: outside this agent's ref scope", `push to ${outside.join(" or ")}, or open a pull request (git push origin HEAD:refs/for/<branch>)`);
   if (rule.ref === "write") {
     // Branch protection, last: it never widens a token's or an agent's ref scope (above).
     const p = protectionOf(r, ref);
@@ -206,7 +206,7 @@ export function can(s: Subject, r: RepoPolicy, action: Action, ref?: string, opt
         return p.deletions ? { ok: true, role } : deny(403, "protected: deleting it is not allowed", "a maintainer allows it in its protection rule (allow_deletions)");
       if (p.pr) {
         const bypass = p.bypass.some((b) => lc(b) === lc(s.login)) || (role === "admin" && !p.enforceAdmins);
-        if (!bypass) return deny(403, `protected: merge a review instead (git push origin HEAD:refs/for/${short})`, `git push origin HEAD:refs/for/${short}`);
+        if (!bypass) return deny(403, `protected: merge a pull request instead (git push origin HEAD:refs/for/${short})`, `git push origin HEAD:refs/for/${short}`);
         return { ok: true, role, bypass: p.pattern };
       }
     }
