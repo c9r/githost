@@ -7,8 +7,8 @@ import Flash from "../../../components/Flash.astro";
 import Oid from "../../../components/Oid.astro";
 import Layout from "../../../layouts/Layout.astro";
 import type { Compare } from "../../../lib/api";
-import { ApiError } from "../../../lib/api";
-import { archivePath, commitPath, comparePath, plural, refName, repoParam } from "../../../lib/format";
+import { ApiError, overCap } from "../../../lib/api";
+import { archivePath, commitPath, commitsPath, comparePath, plural, refName, repoParam } from "../../../lib/format";
 import { load } from "../../../lib/page";
 
 const name = repoParam(Astro.params);
@@ -23,12 +23,15 @@ const base = q.get("base") || repo.defaultBranch || "";
 const head = q.get("head") || "";
 let cmp: Compare | null = null;
 let error: string | null = null;
+// Over the engine's walk caps (refs too far apart): its own words and each side's history.
+let tooFar = false;
 if (base && head) {
   try {
     cmp = await Astro.locals.api.compare(name, { base, head, hl: 1 });
   } catch (e) {
     if (!(e instanceof ApiError) || e.status >= 500) throw e;
-    error = e.message;
+    if (overCap(e)) tooFar = true;
+    else error = e.message;
   }
 }
 const say = cmp && {
@@ -62,7 +65,12 @@ const picker = (id: string, label: string, value: string) => ({
       <button class="btn" type="submit">Compare</button>
     </form>
     {error && <Flash variant="danger" title="Can't compare.">{error}</Flash>}
-    {!cmp && !error && <p class="empty">Choose a base and a ref to compare: a branch, a tag, or a commit id.</p>}
+    {tooFar && (
+      <Flash variant="attention" live title="These refs are too far apart to compare here.">
+        Follow each side on its own: <a href={commitsPath(name, { ref: base })}>the history of {refName(base)}</a> and <a href={commitsPath(name, { ref: head })}>the history of {refName(head)}</a>, or compare commits closer together.
+      </Flash>
+    )}
+    {!cmp && !error && !tooFar && <p class="empty">Choose a base and a ref to compare: a branch, a tag, or a commit id.</p>}
     {cmp && (
       <>
         <section class="stack" aria-labelledby="sum-h">
