@@ -2,7 +2,7 @@
 //
 // One indicator per state: a selected, current or pressed item (and any interactive item while
 // hovered, focused or pressed) shows a fill or a bar, never both; and a bar sits only on a straight
-// edge, never on an element with border-radius. Borders and outlines all round a rounded button,
+// edge, never on an element with border-radius, and has square ends (no radius of its own). Borders and outlines all round a rounded button,
 // field or card are not state indicators and are allowed (docs/UI.md "Checking your page").
 //
 // - fill: the item's background differs from the backdrop behind it (the nearest ancestor with a
@@ -76,7 +76,7 @@ export function stateRule({ state, scope }) {
     });
   };
   const pseudoIndicators = (el, rect, who) => {
-    const out = { fill: [], bar: [] };
+    const out = { fill: [], bar: [], rounded: [] };
     for (const which of ["::before", "::after"]) {
       const s = getComputedStyle(el, which);
       if (s.content === "none" || s.content === "normal" || s.display === "none" || s.visibility === "hidden" || px(s.opacity) <= 0.01) continue;
@@ -89,14 +89,19 @@ export function stateRule({ state, scope }) {
         [["Top", bt], ["Bottom", bb], ["Left", bl], ["Right", br]].some(([side, n]) => n > 0 && s[`border${side}Style`] !== "none" && visibleColor(s[`border${side}Color`]));
       if (!painted || W < 1 || H < 1) continue;
       const thin = Math.min(W, H), long = Math.max(W, H), along = W >= H ? rect.width : rect.height;
-      if (thin <= 4 && long >= 8 && long >= 0.3 * along) out.bar.push(`${who}${which} ${Math.round(thin)}px ${W >= H ? "horizontal" : "vertical"} bar`);
+      if (thin <= 4 && long >= 8 && long >= 0.3 * along) {
+        const bar = `${who}${which} ${Math.round(thin)}px ${W >= H ? "horizontal" : "vertical"} bar`;
+        out.bar.push(bar);
+        const r = Math.max(...["TopLeft", "TopRight", "BottomRight", "BottomLeft"].map((c) => px(s[`border${c}Radius`])));
+        if (r > 0) out.rounded.push(`${bar} with border-radius ${r}px`);
+      }
       else if (W >= 0.6 * rect.width && H >= 0.6 * rect.height) out.fill.push(`${who}${which} fill ${s.backgroundColor}`);
     }
     return out;
   };
   const indicators = (el) => {
     const s = getComputedStyle(el), rect = el.getBoundingClientRect();
-    const fill = [], bar = [];
+    const fill = [], bar = [], rounded = [];
     const bg = rgba(s.backgroundColor), back = backdrop(el);
     if (bg && bg.a > 0.02 && !same(bg, back)) fill.push(`background ${s.backgroundColor} on ${`rgb(${back.r}, ${back.g}, ${back.b})`}`);
     if (/gradient/.test(s.backgroundImage)) fill.push("background gradient");
@@ -116,10 +121,15 @@ export function stateRule({ state, scope }) {
     const own = pseudoIndicators(el, rect, "");
     fill.push(...own.fill);
     bar.push(...own.bar);
+    rounded.push(...own.rounded);
     const parent = el.parentElement;
-    if (parent && parent.children.length === 1 && parent !== document.body) bar.push(...pseudoIndicators(parent, parent.getBoundingClientRect(), "parent").bar);
+    if (parent && parent.children.length === 1 && parent !== document.body) {
+      const p = pseudoIndicators(parent, parent.getBoundingClientRect(), "parent");
+      bar.push(...p.bar);
+      rounded.push(...p.rounded);
+    }
     const radius = ["TopLeft", "TopRight", "BottomRight", "BottomLeft"].map((c) => px(s[`border${c}Radius`]));
-    return { fill, bar, radius: Math.max(...radius) };
+    return { fill, bar, rounded, radius: Math.max(...radius) };
   };
   const isCurrent = (el) => el.matches(CURRENT);
   const items = new Set(root.querySelectorAll(CURRENT));
@@ -133,6 +143,8 @@ export function stateRule({ state, scope }) {
       out.push({ ...base, problem: "fill and bar", indicators: [...ind.fill, ...ind.bar] });
     if (ind.bar.length && ind.radius > 0)
       out.push({ ...base, problem: "bar on a rounded element", indicators: [...ind.bar, `border-radius ${ind.radius}px`] });
+    if (ind.rounded.length)
+      out.push({ ...base, problem: "bar with rounded ends", indicators: ind.rounded });
   }
   return out;
 }

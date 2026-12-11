@@ -26,6 +26,8 @@ const CSS = `
   /* planted: a bar on a rounded box */
   .roundbar { border-radius: 6px; }
   .roundbar[aria-current] { box-shadow: inset 0 -2px 0 #c33; }
+  /* planted: a bar with rounded ends (the pinched underline) */
+  .pinched[aria-current]::after { content: ""; position: absolute; left: 8px; right: 8px; bottom: -1px; height: 2px; background: #c33; border-radius: 2px; }
   /* planted: a hover that adds a fill and a bar to an item at rest */
   .hoverboth:hover { background: #eee; border-bottom: 2px solid #c33; }
 `;
@@ -39,6 +41,7 @@ const CLEAN = `
 const PLANTS = [
   { name: "fill and bar on a current item", body: `<nav><a class="fillbar" href="#x" aria-current="page">Pulls</a></nav>`, want: "fill and bar" },
   { name: "bar on a rounded box", body: `<nav><a class="roundbar" href="#y" aria-current="page">Actions</a></nav>`, want: "bar on a rounded element" },
+  { name: "bar with rounded ends", body: `<nav><a class="pinched" href="#w" aria-current="page">Wiki</a></nav>`, want: "bar with rounded ends" },
   { name: "hover adds fill and bar", body: `<nav><a class="hoverboth" href="#z">Wiki</a></nav>`, want: "fill and bar", state: "hover" },
 ];
 

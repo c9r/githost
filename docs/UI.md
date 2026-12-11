@@ -497,8 +497,8 @@ and files, the Code tab, Actions, notifications and settings, light and dark, 14
    and `.baseline.png` (in `ui-diff/` beside the gate's logs, or a temp dir run alone).
 2. **State rule.** One indicator per state: a current, selected or pressed item
    (`aria-current`, `aria-selected="true"`, `aria-pressed="true"`), and any link, button or tab
-   while hovered, focused or pressed, shows a **fill or a bar, never both**; and a **bar never sits on
-   an element with `border-radius`**. Checked from computed styles in Chrome
+   while hovered, focused or pressed, shows a **fill or a bar, never both**; a **bar never sits on
+   an element with `border-radius`**; and a **bar has square ends** (no `border-radius` of its own). Checked from computed styles in Chrome
    (`tests/ui/rule.mjs`), at rest and with every interactive item forced into `:hover`,
    `:focus-visible` and `:active` through CDP, with every `<details>` open (menus, the phone
    drawer). A fill is a background that differs from the one behind the item (or a gradient, or a
@@ -509,9 +509,9 @@ and files, the Code tab, Actions, notifications and settings, light and dark, 14
    the item's selector and the indicators found, e.g.
    `code (/acceptance/atlas) light 1440 [rest, hover]: fill and bar: nav.sections > ul > li > a[aria-current="page"]…  background rgb(221, 221, 238) on rgb(…); ::after 2px horizontal bar`.
 3. **Self-test.** Every run first proves itself on fixtures (`tests/ui/selftest.mjs`): a planted
-   fill+bar, a bar on a rounded box and a hover that adds both must fail the rule, clean controls
+   fill+bar, a bar on a rounded box, a bar with rounded ends and a hover that adds both must fail the rule, clean controls
    (underline tab, filled pill, rounded bordered buttons, focus rings) must pass, a box moved
-   1px and a faint background change must fail the diff. `pnpm test:ui --plant fill-bar|bar-radius|shift` plants one of these in
+   1px and a faint background change must fail the diff. `pnpm test:ui --plant fill-bar|bar-radius|round-bar|shift` plants one of these in
    every real page to see a failing run.
 
 **When your change moves pixels on purpose** (tokens, components, a page): run
