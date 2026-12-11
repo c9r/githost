@@ -76,7 +76,7 @@
   text-decoration: none;
 }
 .sections a[aria-current="page"] {
-  font-weight: var(--fw-semibold);
+  font-weight: var(--fw-medium);
 }
 /* Square, as the tab's: the section carries a bar. */
 .sections a:focus-visible {
@@ -89,7 +89,7 @@
 }
 .sections .section-label::after {
   content: attr(data-text);
-  font-weight: var(--fw-semibold);
+  font-weight: var(--fw-medium);
   height: 0;
   visibility: hidden;
   overflow: hidden;
@@ -302,7 +302,7 @@ summary::-webkit-details-marker {
 }
 .menu-list a[aria-current="page"] {
   background: var(--bg-selected);
-  font-weight: var(--fw-semibold);
+  font-weight: var(--fw-medium);
 }
 .menu-head {
   display: flex;
@@ -411,7 +411,7 @@ summary::-webkit-details-marker {
 .nav-list a[aria-current="page"] {
   background: var(--bg-selected);
   color: var(--fg-default);
-  font-weight: var(--fw-semibold);
+  font-weight: var(--fw-medium);
 }
 .nav-list a[aria-current="page"] .octicon {
   color: var(--fg-default);
@@ -424,7 +424,7 @@ summary::-webkit-details-marker {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-weight: var(--fw-semibold);
+  font-weight: var(--fw-medium);
   padding-left: var(--space-2);
   border-left: 1px solid color-mix(in oklab, currentColor 30%, transparent);
 }

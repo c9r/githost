@@ -118,7 +118,7 @@ const safe = (u: string | null) => (u && (u.startsWith("/") || /^https?:\/\//.te
   .checks-failure .disc { --tone: var(--fg-danger); --tint: var(--bg-danger-subtle); }
   .checks-in_progress .disc { --tone: var(--fg-attention); --tint: var(--bg-attention-subtle); }
   .checks-req-main { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
-  .checks-req-t { margin: 0; font-size: var(--text-sm); font-weight: var(--fw-semibold); color: var(--fg-default); }
+  .checks-req-t { margin: 0; font-size: var(--text-sm); font-weight: var(--fw-medium); color: var(--fg-default); }
   .checks-req-d { margin: 0; color: var(--fg-muted); font-size: var(--text-meta); }
   .checks-req-list { list-style: none; margin: var(--space-2) 0 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-1); font-size: var(--text-meta); }
   .checks-req-list :global(.state-sm) { background: none; border: 0; padding: 0; min-height: 0; }
