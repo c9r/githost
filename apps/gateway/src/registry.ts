@@ -143,8 +143,16 @@ export class Registry extends DurableObject<Env> {
    * Apply this DO's pending D1 migrations now and return the versions (admin, after a deploy:
    * Workers read DB_ACCOUNTS before a quiet DO would wake and migrate it). Throws if D1 refuses.
    */
-  async migrate(): Promise<Record<string, number>> {
-    return { "d1:accounts": await migrateD1(this.sql, this.env.DB_ACCOUNTS, "accounts") };
+  /**
+   * The post-deploy call (POST /internal/mirror/sync; serve, the deploy step and `pnpm selfhost`
+   * make it after every deploy or upgrade). Reads never wake this DO, so until
+   * something does, DB_ACCOUNTS lacks the tables and rows it holds. Applies the D1 migrations and
+   * drains one flush's worth of the outbox (bounded); the caller repeats until `pending` is 0.
+   */
+  async sync(): Promise<MirrorStatus> {
+    await migrateD1(this.sql, this.env.DB_ACCOUNTS, "accounts");
+    await this.mirror.flush();
+    return this.mirror.status();
   }
 
   // ---- writes: each returns once its changes are mirrored, with DB_ACCOUNTS's bookmark ----
