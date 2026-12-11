@@ -46,17 +46,18 @@ const base = Astro.props.base?.replace(/^refs\/heads\//, "");
 )}
 <style>
   .recent-pushes { box-shadow: var(--shadow-sm); }
-  .recent-push { align-items: center; flex-wrap: wrap; }
+  .recent-push { align-items: center; flex-wrap: wrap; padding-block: var(--space-2); }
   .recent-push:hover, .recent-more:hover { background: none; }
   .disc {
     display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
-    width: 28px; height: 28px; border-radius: 50%;
+    width: 24px; height: 24px; border-radius: 50%;
     color: var(--fg-accent); background: var(--bg-accent-subtle);
   }
   .recent-text { margin: 0; overflow-wrap: anywhere; font-size: var(--text-sm); }
-  .recent-more a { display: inline-block; padding-block: 0.25rem; }
+  .recent-more { padding-block: var(--space-2); }
+  .recent-more a { display: inline-block; padding-block: 0.125rem; }
   @media (max-width: 40rem) {
-    .recent-text { flex-basis: calc(100% - 28px - var(--space-3)); }
-    .recent-push :global(.btn) { margin-left: calc(28px + var(--space-3)); }
+    .recent-text { flex-basis: calc(100% - 24px - var(--space-3)); }
+    .recent-push :global(.btn) { margin-left: calc(24px + var(--space-3)); }
   }
 </style>
