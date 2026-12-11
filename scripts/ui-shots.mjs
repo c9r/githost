@@ -22,6 +22,7 @@ import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { startFakeRunner } from "../tests/api/fake-runner.mjs";
+import { capture, captures, fullShot as fullPng } from "../tests/ui/shoot.mjs";
 import { seedCi } from "./seed-ci.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -217,7 +218,9 @@ process.on("exit", () => {
   server?.kill("SIGTERM");
   removeWork();
 });
-for (const [sig, code] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]]) process.once(sig, () => process.exit(code));
+// On a signal the browser is closed first (at most 5 s), so no Chrome outlives the run.
+for (const [sig, code] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]])
+  process.once(sig, () => Promise.race([browser?.close(), new Promise((r) => setTimeout(r, 5000))]).catch(() => {}).finally(() => process.exit(code)));
 
 try {
   if (!BASE) {
@@ -273,48 +276,12 @@ try {
     browser = process.env.PROGRAM_BROWSER && !EXECUTABLE
       ? await chromium.connectOverCDP(process.env.PROGRAM_BROWSER) // the platform's headless Chrome, outside the sandbox
       : await chromium.launch(EXECUTABLE ? { executablePath: EXECUTABLE } : { channel: "chrome" });
-    // The browser's first full-page capture can come out corrupt (the site header painted again over
-    // the bottom of the page; code-browse saw it, program project/code c824c53). Take a throwaway one first.
-    {
-      const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
-      const page = await ctx.newPage();
-      await page.goto(`${BASE}/signin`, { waitUntil: "load" });
-      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
-      await page.screenshot({ fullPage: true });
-      await ctx.close();
-    }
-    // A full-page shot. Playwright's fullPage over CDP (the platform's Chrome) sometimes tiles the
-    // first window-height down the page, so: scroll a viewport at a time, shoot each, and stitch
-    // them in a canvas. Sticky things are made static first; fixed ones are hidden after the first strip.
+    // Every image is a screencast frame (tests/ui/shoot.mjs capture()), never a screenshot: a
+    // screenshot holds a display-sleep assertion that keeps the owner's display awake. Pages taller
+    // than the viewport are strips, one frame per window-height, stitched.
     const fullShot = async (page, path) => {
-      const opts = { animations: "disabled", caret: "hide" };
-      const { h, vh, w } = await page.evaluate(() => ({ h: Math.ceil(document.documentElement.scrollHeight), vh: window.innerHeight, w: window.innerWidth }));
-      if (h <= vh) return page.screenshot({ path, ...opts });
       await page.addStyleTag({ content: "html { scrollbar-width: none; } html::-webkit-scrollbar { display: none; }" });
-      // Sticky things sit where the flow puts them (as in a full-page shot), not stuck to each strip.
-      await page.evaluate(() => { for (const el of document.querySelectorAll("body *")) if (getComputedStyle(el).position === "sticky") el.style.position = "static"; });
-      const strips = [];
-      for (let y = 0; y < h; y += vh) {
-        const at = await page.evaluate((y) => { window.scrollTo(0, y); return window.scrollY; }, y);
-        if (strips.length === 1)
-          await page.evaluate(() => { for (const el of document.querySelectorAll("body *")) if (getComputedStyle(el).position === "fixed") el.style.visibility = "hidden"; });
-        await page.waitForTimeout(50);
-        strips.push({ at, data: (await page.screenshot(opts)).toString("base64") });
-      }
-      const scale = await page.evaluate(() => window.devicePixelRatio || 1);
-      const png = await page.evaluate(async ({ strips, w, h, scale }) => {
-        const c = document.createElement("canvas");
-        c.width = w * scale; c.height = h * scale;
-        const g = c.getContext("2d");
-        for (const s of strips) {
-          const img = new Image();
-          img.src = `data:image/png;base64,${s.data}`;
-          await img.decode();
-          g.drawImage(img, 0, s.at * scale);
-        }
-        return c.toDataURL("image/png");
-      }, { strips, w, h, scale });
-      writeFileSync(path, Buffer.from(png.slice(png.indexOf(",") + 1), "base64"));
+      writeFileSync(path, await fullPng(page));
     };
     for (const theme of THEMES) for (const width of WIDTHS) {
       const ctx = await browser.newContext({ viewport: { width, height: width < 600 ? 844 : 900 }, colorScheme: theme, reducedMotion: "reduce" });
@@ -339,7 +306,7 @@ try {
           await el.scrollIntoViewIfNeeded();
         }
         const shot = join(out, `${s.id}.${theme}.${width}.png`);
-        if (s.focus) await page.screenshot({ path: shot, animations: "disabled", caret: "hide" });
+        if (s.focus) writeFileSync(shot, await capture(page));
         else await fullShot(page, shot);
         await page.close();
       }
@@ -355,6 +322,7 @@ try {
     process.exitCode = bad ? 1 : 0;
   }
 } finally {
+  if (browser) console.error(`ui-shots: ${captures.n} captures, ${captures.screenshots} of them screenshots`);
   await browser?.close();
   server?.kill("SIGTERM");
   runner?.close();
@@ -398,7 +366,7 @@ async function stateShots(dir, sessionId, sha) {
         const pad = t.pad ?? 8;
         const x = Math.max(0, box.x - pad);
         const clip = { x, y: Math.max(0, box.y - pad), width: Math.min(width - x, box.width + 2 * pad), height: box.height + 2 * pad };
-        await page.screenshot({ path: join(sdir, `${t.id}.${state}.${theme}.png`), clip, animations: "disabled", caret: "hide" });
+        writeFileSync(join(sdir, `${t.id}.${state}.${theme}.png`), await capture(page, { clip }));
         done.push(`${t.id}.${state}.${theme}`);
       } catch (e) {
         bad++;

@@ -1,6 +1,7 @@
 // No screenshots in the web suites: tests/web (axe in the platform's Chrome) and these unit tests
 // read styles and the DOM only. A capture keeps the owner's display awake, so screenshots live in
-// one place, the UI gate (tests/ui, which counts them), and in scripts/ui-shots.mjs for review.
+// one place, tests/ui/shoot.mjs capture(): a screencast frame (no display-sleep assertion), counted,
+// which the UI gate and scripts/ui-shots.mjs both use.
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -16,9 +17,9 @@ const files = (dir) => readdirSync(dir).flatMap((n) => {
   return statSync(p).isDirectory() ? files(p) : /\.(mjs|js|ts|tsx)$/.test(n) ? [p] : [];
 });
 
-test("tests/web and apps/web/test take no screenshots", () => {
-  const hits = [join(root, "tests/web"), join(root, "apps/web/test")].flatMap(files)
+test("tests/web, apps/web/test and scripts take no screenshots", () => {
+  const hits = [join(root, "tests/web"), join(root, "apps/web/test"), join(root, "scripts")].flatMap(files)
     .filter((f) => CAPTURE.test(readFileSync(f, "utf8")))
     .map((f) => relative(root, f));
-  assert.deepEqual(hits, [], `screenshots in ${hits.join(", ")}: shoot in tests/ui (counted) or scripts/ui-shots.mjs, not here`);
+  assert.deepEqual(hits, [], `screenshots in ${hits.join(", ")}: use capture() from tests/ui/shoot.mjs (a screencast frame, counted)`);
 });

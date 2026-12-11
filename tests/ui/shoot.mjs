@@ -75,9 +75,16 @@ export const settle = (page) => page.evaluate(() => new Promise((r) => requestAn
  * window is resized once, and failing that it falls back to a screenshot, counted apart.
  */
 export const captures = { n: 0, screenshots: 0 };
-export async function capture(page) {
+/**
+ * A PNG of the viewport (or of `clip`, in CSS pixels relative to the viewport, as boundingBox()
+ * gives), at the page's devicePixelRatio. For a batch of your own: `import { capture, fullShot }
+ * from "<githost>/tests/ui/shoot.mjs"`, then `writeFileSync(path, await capture(page))`.
+ */
+export async function capture(page, { clip } = {}) {
   captures.n++;
   const vp = page.viewportSize();
+  const dpr = await page.evaluate(() => window.devicePixelRatio || 1);
+  const W = Math.round(vp.width * dpr), H = Math.round(vp.height * dpr);
   let why = "no frame";
   const cdp = await page.context().newCDPSession(page);
   try {
@@ -85,17 +92,18 @@ export async function capture(page) {
       const img = await screencastFrame(page, cdp);
       if (!img) break;
       // A window can't be narrower than 500px: a 390px viewport comes in a wider frame, the page at
-      // its left. Crop to the viewport.
-      if (img.width >= vp.width && img.height === vp.height) {
-        if (img.width === vp.width) return PNG.sync.write(img);
-        const out = new PNG({ width: vp.width, height: vp.height });
-        PNG.bitblt(img, out, 0, 0, vp.width, vp.height, 0, 0);
+      // its left. Crop to the viewport (or the clip).
+      if (img.width >= W && img.height === H) {
+        const r = clip ? clipRect(clip, vp, dpr) : { x: 0, y: 0, width: W, height: H };
+        if (r.x === 0 && r.y === 0 && r.width === img.width && r.height === img.height) return PNG.sync.write(img);
+        const out = new PNG({ width: r.width, height: r.height });
+        PNG.bitblt(img, out, r.x, r.y, r.width, r.height, 0, 0);
         return PNG.sync.write(out);
       }
-      why = `frame ${img.width}x${img.height}, viewport ${vp.width}x${vp.height}`;
+      why = `frame ${img.width}x${img.height}, viewport ${W}x${H} device px`;
       // The window's surface isn't the viewport: make the window the viewport plus its chrome, once.
       const { windowId, bounds } = await cdp.send("Browser.getWindowForTarget");
-      await cdp.send("Browser.setWindowBounds", { windowId, bounds: { windowState: "normal", width: bounds.width + Math.max(0, vp.width - img.width), height: bounds.height + vp.height - img.height } });
+      await cdp.send("Browser.setWindowBounds", { windowId, bounds: { windowState: "normal", width: bounds.width + Math.max(0, Math.ceil((W - img.width) / dpr)), height: bounds.height + Math.round((H - img.height) / dpr) } });
       await settle(page);
     }
   } catch (e) {
@@ -105,7 +113,15 @@ export async function capture(page) {
   }
   captures.screenshots++;
   console.log(`WARN ui: screencast gave no usable frame (${why}); a screenshot instead`);
-  return page.screenshot({ animations: "disabled", caret: "hide" });
+  return page.screenshot({ animations: "disabled", caret: "hide", ...(clip ? { clip } : {}) });
+}
+
+/** A clip (CSS px, viewport-relative) in device pixels, kept inside the viewport. */
+function clipRect(clip, vp, dpr) {
+  const x0 = Math.max(0, clip.x), y0 = Math.max(0, clip.y);
+  const x1 = Math.min(vp.width, clip.x + clip.width), y1 = Math.min(vp.height, clip.y + clip.height);
+  const x = Math.round(x0 * dpr), y = Math.round(y0 * dpr);
+  return { x, y, width: Math.max(1, Math.round(x1 * dpr) - x), height: Math.max(1, Math.round(y1 * dpr) - y) };
 }
 
 /**
@@ -141,7 +157,7 @@ async function screencastFrame(page, cdp) {
 }
 const QUIET = 250;
 
-/** A full-page PNG: one capture when the page fits the viewport, else strips stitched. */
+/** A full-page PNG at the page's devicePixelRatio: one capture when the page fits the viewport, else strips stitched. */
 export async function fullShot(page) {
   const vh = page.viewportSize().height;
   const h = await page.evaluate(() => Math.ceil(document.documentElement.scrollHeight));
@@ -152,7 +168,7 @@ export async function fullShot(page) {
 
 /** The strip stitcher: one capture per window-height (sticky made static, fixed hidden after the first strip). */
 async function stripShot(page) {
-  const { h, vh, w } = await page.evaluate(() => ({ h: Math.ceil(document.documentElement.scrollHeight), vh: window.innerHeight, w: window.innerWidth }));
+  const { h, vh, w, scale } = await page.evaluate(() => ({ h: Math.ceil(document.documentElement.scrollHeight), vh: window.innerHeight, w: window.innerWidth, scale: window.devicePixelRatio || 1 }));
   await page.evaluate(() => { for (const el of document.querySelectorAll("body *")) if (getComputedStyle(el).position === "sticky") el.style.position = "static"; });
   const strips = [];
   for (let y = 0; y < h; y += vh) {
@@ -163,18 +179,18 @@ async function stripShot(page) {
     strips.push({ at, data: (await capture(page)).toString("base64") });
   }
   await page.evaluate(() => window.scrollTo(0, 0));
-  const png = await page.evaluate(async ({ strips, w, h }) => {
+  const png = await page.evaluate(async ({ strips, w, h, scale }) => {
     const c = document.createElement("canvas");
-    c.width = w; c.height = h;
+    c.width = w * scale; c.height = h * scale;
     const g = c.getContext("2d");
     for (const s of strips) {
       const img = new Image();
       img.src = `data:image/png;base64,${s.data}`;
       await img.decode();
-      g.drawImage(img, 0, s.at);
+      g.drawImage(img, 0, s.at * scale);
     }
     return c.toDataURL("image/png");
-  }, { strips, w, h });
+  }, { strips, w, h, scale });
   return Buffer.from(png.slice(png.indexOf(",") + 1), "base64");
 }
 
