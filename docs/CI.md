@@ -353,6 +353,34 @@ completes, and never past 24 hours). The runner's own door (`POST /dispatch`, `/
 `GITHOST_RUNNER_SECRET`, which the gateway derives from `INTERNAL_SECRET`; it opens nothing in the
 gateway. So a job that escaped its sandbox would find only its own dispatch's reach.
 
+**In production, the container can be the boundary.** Whether Cloudflare Containers allow
+bubblewrap's user namespaces isn't known yet. The runner's image sets
+`GITHOST_RUNNER_ISOLATION=container`, so where bubblewrap can't start, the runner still runs jobs,
+with the container as their boundary, and each job's log says so. This is never the native
+runner's fallback: it needs the runner to start as root, and refuses jobs otherwise.
+- **One container per dispatch, never shared.** The gateway's Runner Durable Object is named by
+  the dispatch id (`ci/runner.ts`, `idFromName(dispatchId)`), so each dispatch gets its own
+  container. A re-run is a new dispatch, so a new container. The container sleeps 5 minutes after
+  its last request, and its disk goes with it.
+- **No way out but the gateway.** It has no internet (`enableInternet: false`). Its only egress
+  is `gateway.internal`, which serves `/internal/ci/*` and takes nothing but the dispatch's token.
+- **Each job is a user of its own.** The runner runs as root and starts each job's processes as a
+  user of its own (20000 and up), with the job's directory handed to that user and closed to
+  others. So a job can't read the runner's environment, memory or files: not its door secret and
+  not the dispatch's token. Nor can it read another job's processes, environment or workspace,
+  which also covers their `GITHUB_TOKEN`s and secrets. The data directory lets jobs through to
+  their own directory and lists nothing.
+- **The runner's door secret is this dispatch's own.** It is derived from `INTERNAL_SECRET` and
+  the dispatch id, so even if read it would open no other dispatch's container. The gateway
+  doesn't take it at all.
+- **What jobs of one dispatch still share:** the container's CPU, memory and disk, its loopback
+  network and its `/tmp`. Two jobs of one run can reach each other's listening ports, as on one
+  GitHub runner machine.
+- **What a job can do is what its own `GITHUB_TOKEN` allows,** as on GitHub. Logs, artifacts,
+  caches and check runs are written by the runner, through the gateway, with the dispatch's
+  token, which jobs can't read. So a job can't write another run's records, or its own run's
+  except through its steps' output.
+
 ### Differences from GitHub, in short
 
 - One kind of runner: `runs-on` is recorded, not matched.
