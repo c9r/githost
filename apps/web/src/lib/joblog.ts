@@ -16,7 +16,7 @@ export interface LogLine {
   n: number;
   /** The line's text, with terminal escape sequences removed. */
   text: string;
-  /** The text in styled runs, when the line had ANSI colours (SGR); absent for plain lines. */
+  /** The text in styled runs, when the line had ANSI colors (SGR); absent for plain lines. */
   spans?: Span[];
   /** The line opens a group (`##[group]`), a heading the reader can scan for. */
   group?: boolean;
@@ -35,10 +35,10 @@ export interface LogSection {
 const STAMP = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z ?/;
 
 // ---- ANSI ----
-// Tools write colour under FORCE_COLOR (vitest, cargo, pnpm). SGR colours map to the theme's
+// Tools write color under FORCE_COLOR (vitest, cargo, pnpm). SGR colors map to the theme's
 // text tokens (held at 4.5:1 or more in both themes by test/contrast.test.mjs), not xterm's
 // palette: red → danger, green → success, yellow → attention, blue and cyan → accent,
-// magenta → done, black and dim → muted, white → default. Backgrounds and 256/true colours
+// magenta → done, black and dim → muted, white → default. Backgrounds and 256/true colors
 // other than the basic 16 are dropped; every other escape sequence and control byte is removed.
 
 /** CSI (ESC [ … final), OSC/DCS/APC/PM strings (to BEL or ST), two-byte escapes, C0 controls but tab. */
@@ -91,7 +91,7 @@ const classOf = (st: Sgr): string | undefined => {
 };
 
 /**
- * One raw line → its plain text and, if it had colour, styled spans. `st` is the SGR state the
+ * One raw line → its plain text and, if it had color, styled spans. `st` is the SGR state the
  * line starts in; the state it ends in is returned. A carriage return keeps what follows it
  * (a progress bar's last frame).
  */
@@ -129,7 +129,7 @@ export function ansi(raw: string, st: Sgr = {}): { text: string; spans?: Span[];
 
 /**
  * Lines of `text`, numbered from `from`. An unfinished last line is returned as `rest`, and the
- * colour state the last whole line ended in as `st` (pass it back with the next chunk).
+ * color state the last whole line ended in as `st` (pass it back with the next chunk).
  */
 export function lines(text: string, from = 1, st: Sgr = {}): { lines: LogLine[]; rest: string; st: Sgr } {
   const parts = text.split("\n");
