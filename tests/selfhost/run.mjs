@@ -10,7 +10,7 @@
 //    carries the prefix, and the right secrets are generated.
 // 3. Rerun on the same account (the upgrade): nothing is created, no secret but SETUP_TOKEN is
 //    replaced, the gateway deploys before the web UI.
-// 4. --new-claim issues a new claim, and only that.
+// 4. --new-claim issues a new claim, and only that; --rotate replaces exactly what it names.
 // 5. Image tags: the hash covers every input of each Dockerfile, and the workflow builds every
 //    image the template names.
 //
@@ -134,6 +134,18 @@ check("rerun (the upgrade): creates nothing, keeps every secret but SETUP_TOKEN,
 check("--new-claim: a new claim, nothing else new", () => {
   const r4 = selfhost("acme-claim", [...acmeArgs, "--new-claim"]);
   eqSet(r4.put, ["SETUP_TOKEN", "ADMIN_CLAIM"], "secrets set");
+});
+
+check("--rotate: replaces exactly the secrets named; refuses ones it can't make", () => {
+  const r = selfhost("acme-rotate", [...acmeArgs, "--rotate", "INTERNAL_SECRET", "--rotate", "JOB_TOKEN_KEYS"]);
+  eqSet(r.put, ["SETUP_TOKEN", "INTERNAL_SECRET", "JOB_TOKEN_KEYS"], "secrets set");
+  let refused = false;
+  try {
+    selfhost("acme-rotate-bad", [...acmeArgs, "--rotate", "AUTH_GITHUB_CLIENT_SECRET"]);
+  } catch (e) {
+    refused = /exited 1/.test(e.message);
+  }
+  assert(refused, "--rotate of a provider's secret wasn't refused");
 });
 
 check("the instance config keeps what it was given, and other projects' keys", () => {
