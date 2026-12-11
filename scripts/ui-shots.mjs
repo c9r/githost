@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// `node scripts/ui-shots.mjs --shoot [--states] [--executable PATH] [--out DIR] [--only id,id] [--base URL --seed FILE]`
+// `node scripts/ui-shots.mjs --shoot [--states | --rows [--scales 1,2]] [--executable PATH] [--out DIR] [--only id,id] [--base URL --seed FILE]`
 // `node scripts/ui-shots.mjs --check [...]`
 //
 // Screenshot every page and state of the web UI, in light and dark, at 1440 and 390 wide,
@@ -14,6 +14,10 @@
 // checks its status. With neither flag it prints the shot list.
 // A whole shoot (no --only) also crops every interaction state (STATE_TARGETS: rest, hover, focus,
 // active, at 2x) into states/; --states shoots those alone.
+// --rows crops dense text rows (ROW_TARGETS: Lately, a review timeline, a table) into rows/, one
+// page load per page, the first rows of each cut out of screencast frames at 2x (--scales 1,2 for
+// 1x as well), light and dark, 1440 and 390. Alone, it shoots nothing else: for checking text on
+// its baseline, a mark beside a name, a row's rhythm, up close.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
@@ -35,6 +39,15 @@ const EXECUTABLE = opt("--executable");
 const ONLY = opt("--only")?.split(",");
 // --states: the interaction-state crops (STATE_TARGETS); alone, or with --only, those pages too.
 const STATES_ONLY = flag("--states");
+const ROWS_ONLY = flag("--rows");
+const SCALES = (opt("--scales") ?? "2").split(",").map(Number);
+// Dense text rows (rowShots below): a page (by shot id, so seeded paths resolve) and the rows on it.
+const ROW_TARGETS = [
+  { id: "lately", title: "Overview, Lately", shot: "needs-you", rows: 'section[aria-labelledby="since-h"] li.event' },
+  { id: "timeline", title: "A review's timeline", shot: "pull-branch", rows: "li.ev" },
+  { id: "table", title: "A table (commits)", shot: "commits", rows: "table.data tbody tr" },
+];
+const ROWS_PER_TARGET = 6;
 const THEMES = ["light", "dark"];
 const WIDTHS = [1440, 390];
 // Interaction-state targets (see stateShots below).
@@ -261,7 +274,7 @@ try {
   seed.commits = await findCommits(seed, cookie);
   if (!ONLY || ONLY.some((id) => id.startsWith("search"))) await waitForIndex(cookie);
 
-  const list = STATES_ONLY && !ONLY ? [] : shots(seed).filter((s) => !ONLY || ONLY.includes(s.id));
+  const list = (STATES_ONLY || ROWS_ONLY) && !ONLY ? [] : shots(seed).filter((s) => !ONLY || ONLY.includes(s.id));
   let bad = 0;
   for (const s of list) {
     const res = await fetch(BASE + s.path, { headers: s.auth === false ? {} : { cookie }, redirect: "manual" });
@@ -317,8 +330,11 @@ try {
       writeReadme(out, list, sha, dirty);
       console.error(`${list.length * THEMES.length * WIDTHS.length} shots in ${out}${bad ? `, ${bad} failed` : ""}`);
     }
-    if (!ONLY && !STATES_ONLY) await readmeImages(out, sha);
-    if (!ONLY || STATES_ONLY) bad += await stateShots(out, session.session, sha);
+    if (ROWS_ONLY) bad += await rowShots(out, session.session, sha, shots(seed));
+    else {
+      if (!ONLY && !STATES_ONLY) await readmeImages(out, sha);
+      if (!ONLY || STATES_ONLY) bad += await stateShots(out, session.session, sha);
+    }
     process.exitCode = bad ? 1 : 0;
   }
 } finally {
@@ -415,6 +431,57 @@ async function stateShots(dir, sessionId, sha) {
   const rows = STATE_TARGETS.map((t) => `| ${t.title} | \`${t.path}\` | ${t.ref ? `compare [${t.ref}](${t.ref}.png)` : ""} | [sheet](${t.id}.png) · ${THEMES.flatMap((th) => STATES.map((st) => `[${st} ${th}](${t.id}.${st}.${th}.png)`)).join(" · ")} |`);
   writeFileSync(join(sdir, "README.md"), `# Interaction states at githost ${sha.slice(0, 12)}\n\nTaken ${new Date().toISOString().slice(0, 16)}Z by \`scripts/ui-shots.mjs\` (\`--states\` for these alone): 1440 wide (390 where the target says so) at 2x, light and dark; each target at rest, hovered, keyboard-focused and active (mouse held down), cropped to its frame. The sheets put the states across, light above dark. Check each against [CHECKLIST.md](../../CHECKLIST.md) "States".\n\n| Target | Page | Reference | Crops |\n|---|---|---|---|\n${rows.join("\n")}\n`);
   console.error(`${done.length} state crops in ${sdir}${bad ? `, ${bad} failed` : ""}`);
+  return bad;
+}
+
+/**
+ * Dense text rows, up close: for each ROW_TARGETS page, one load per theme, width and scale, then
+ * the first ROWS_PER_TARGET rows, each scrolled to the middle and cut out of a screencast frame
+ * (capture with a clip). Writes rows/<id>.<n>.<theme>.<width>@<scale>x.png and rows/README.md.
+ */
+async function rowShots(dir, sessionId, sha, all) {
+  const rdir = join(dir, "rows");
+  mkdirSync(rdir, { recursive: true });
+  let bad = 0;
+  const done = [];
+  for (const scale of SCALES) for (const theme of THEMES) for (const width of WIDTHS) {
+    const ctx = await browser.newContext({ viewport: { width, height: width < 600 ? 844 : 900 }, deviceScaleFactor: scale, colorScheme: theme, reducedMotion: "reduce" });
+    await ctx.addCookies([{ name: "githost_session", value: sessionId, url: BASE }]);
+    for (const t of ROW_TARGETS) {
+      const path = all.find((s) => s.id === t.shot)?.path;
+      const page = await ctx.newPage();
+      try {
+        if (!path) throw new Error(`no shot "${t.shot}"`);
+        await page.goto(BASE + path, { waitUntil: "load" });
+        await page.evaluate(() => document.fonts.ready);
+        await page.mouse.move(width - 1, 1);
+        // Sticky headers would cover a row scrolled under them.
+        await page.evaluate(() => { for (const el of document.querySelectorAll("body *")) if (getComputedStyle(el).position === "sticky") el.style.position = "static"; });
+        const rows = page.locator(t.rows);
+        const n = Math.min(ROWS_PER_TARGET, await rows.count());
+        if (!n) throw new Error(`no rows match ${t.rows}`);
+        for (let i = 0; i < n; i++) {
+          const row = rows.nth(i);
+          await row.evaluate((el) => el.scrollIntoView({ block: "center" }));
+          await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
+          const box = await row.boundingBox();
+          const pad = 6;
+          const name = `${t.id}.${i + 1}.${theme}.${width}@${scale}x.png`;
+          writeFileSync(join(rdir, name), await capture(page, { clip: { x: box.x - pad, y: box.y - pad, width: box.width + 2 * pad, height: box.height + 2 * pad } }));
+          done.push(name);
+        }
+      } catch (e) {
+        bad++;
+        console.error(`FAIL rows ${t.id} ${theme} ${width} @${scale}x: ${e.message.split("\n")[0]}`);
+      } finally {
+        await page.close();
+      }
+    }
+    await ctx.close();
+  }
+  const rows = ROW_TARGETS.map((t) => `| ${t.title} | \`${t.rows}\` | ${done.filter((f) => f.startsWith(`${t.id}.`)).map((f) => `[${f.slice(t.id.length + 1, -4)}](${f})`).join(" · ")} |`);
+  writeFileSync(join(rdir, "README.md"), `# Dense rows at githost ${sha.slice(0, 12)}\n\nTaken ${new Date().toISOString().slice(0, 16)}Z by \`scripts/ui-shots.mjs --rows\`: the first ${ROWS_PER_TARGET} rows of each page, light and dark, 1440 and 390, at ${SCALES.map((s) => `${s}x`).join(" and ")}, each cut out of one screencast frame. Check text on its baseline, marks beside names, and each row's rhythm.\n\n| Rows | Selector | Crops (row.theme.width@scale) |\n|---|---|---|\n${rows.join("\n")}\n`);
+  console.error(`${done.length} row crops in ${rdir}${bad ? `, ${bad} failed` : ""}`);
   return bad;
 }
 
