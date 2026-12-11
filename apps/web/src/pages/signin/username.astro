@@ -2,12 +2,14 @@
 // A new person's first sign-in: choose a username. The provider's answer waits in a signed,
 // short-lived cookie the gateway set (src/signin/flow.ts); the form posts to /signin/join there.
 import Layout from "../../layouts/Layout.astro";
+import type { SignInInfo } from "../../lib/api";
 
 const q = Astro.url.searchParams;
 const login = (q.get("login") ?? "").slice(0, 39);
 const claim = q.get("claim") === "1";
-const names: Record<string, string> = { github: "GitHub", google: "Google", oidc: "your organization's sign-in" };
-const via = names[q.get("provider") ?? ""] ?? "your provider";
+const info: SignInInfo = await Astro.locals.api.signInInfo().catch(() => ({ providers: [], claim: false }));
+const via = info.providers.find((p) => p.id === q.get("provider"))?.name ?? "your provider";
+const as = (q.get("as") ?? "").slice(0, 254);
 const ERRORS: Record<string, string> = {
   taken: "That username is taken. Choose another.",
   invalid: "Usernames are 1 to 39 letters, digits, dots, hyphens or underscores, starting with a letter or digit, and some words are reserved.",
@@ -18,8 +20,8 @@ const error = ERRORS[q.get("error") ?? ""] ?? null;
   <div class="signin">
     <h1>{claim ? "Set up your administrator account" : "Welcome to githost"}</h1>
     <p class="muted">
-      You signed in with {via}. Choose the username people and agents will see on your work here.
-      It's permanent, so pick one you'll keep.
+      You signed in with {via}{as ? <> as <strong>{as}</strong></> : null}. Choose the username people and
+      agents will see on your work here. It's permanent, so pick one you'll keep.
     </p>
     {error && <div class="notice bad" role="alert" id="username-error" tabindex="-1" data-focus-on-load><strong>Not yet.</strong> {error}</div>}
     <form method="post" action="/signin/join" class="stack panel panel-pad">

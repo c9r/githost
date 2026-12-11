@@ -187,6 +187,8 @@ export interface SettingsLink {
   icon: IconName;
   href: string;
   enabled: boolean;
+  /** A heading the entry sits under, after the ungrouped ones ("Instance"). */
+  group?: string;
 }
 /** The viewer's settings; `admin`: also the instance's (administrators only). */
 export function userSettingsNav(viewer: { admin?: boolean; human?: boolean } = {}): SettingsLink[] {
@@ -196,7 +198,7 @@ export function userSettingsNav(viewer: { admin?: boolean; human?: boolean } = {
     { key: "tokens", label: "Tokens", icon: "key", href: settingsPath("tokens"), enabled: true },
     { key: "agents", label: "Agents", icon: "cpu", href: settingsPath("agents"), enabled: FEATURES.userAgents },
     // The instance (administrators): who may join, invites, providers.
-    { key: "instance-sign-in", label: "Instance sign-in", icon: "shield-check", href: "/settings/instance/sign-in", enabled: !!viewer.admin },
+    { key: "instance-sign-in", label: "Instance sign-in", icon: "shield-check", href: "/settings/instance/sign-in", enabled: !!viewer.admin, group: "Instance" },
   ];
   return all.filter((l) => l.enabled);
 }

@@ -69,10 +69,18 @@ export const CEILINGS = {
   "search/index.astro": 3,
   "seen.ts": 2,
   "settings/agents.astro": 3,
+  // Sign-in (src/signin/): the shell's 2, then the instance's settings (and a form's one write).
+  "settings/instance/sign-in.astro": 4,
+  // The shell's 2, the person's identities, the enabled providers.
+  "settings/sign-in.astro": 4,
   "settings/index.astro": 2,
   "settings/profile.astro": 3,
   "settings/tokens.astro": 4,
-  "signin.astro": 1,
+  // The enabled providers, and a token sign-in's one call.
+  "signin.astro": 2,
+  "signin/claim.astro": 1,
+  "signin/refused.astro": 0,
+  "signin/username.astro": 1,
   "signout.astro": 3,
 };
 

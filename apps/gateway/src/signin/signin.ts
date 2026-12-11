@@ -53,10 +53,14 @@ interface SignInPolicy {
   readonly join: JoinMode;
   /** Allowed email domains (mode "domains"), lowercased, without "@". */
   readonly domains: readonly string[];
+  /** Mode "open": only people whose provider verified an email address (the other modes always need one). */
+  readonly verifiedEmail: boolean;
 }
 
 interface SignInSettings extends SignInPolicy {
   readonly claimed: SignInClaim | null;
+  /** What the instance calls itself (pages, emails); an administrator's runtime setting. */
+  readonly name: string;
 }
 
 /** Why a new person may not join: the refusal page explains each. */

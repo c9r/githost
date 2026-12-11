@@ -8,6 +8,19 @@ import * as SignInSql from "./signin-sql";
 /** A fresh instance lets nobody join until its administrator says otherwise (the claim aside). */
 const DEFAULT_JOIN: SignIn.JoinMode = "invite";
 const MAX_DOMAINS = 50;
+const DEFAULT_NAME = "githost";
+const MAX_NAME = 60;
+
+/** An instance name as an administrator may set it: trimmed, 1 to 60 characters, no control characters; null if not. */
+function normalizeName(n: string): string | null {
+  const s = n.trim().replace(/\s+/g, " ");
+  return s.length >= 1 && s.length <= MAX_NAME && !/[\x00-\x1f\x7f]/.test(s) ? s : null;
+}
+
+function setName(sql: SqlStorage, name: string): SignIn.Settings {
+  SignInSql.upsertSetting(sql, "name", name);
+  return settings(sql);
+}
 
 function settings(sql: SqlStorage): SignIn.Settings {
   const join = SignInSql.selectSetting(sql, "join");
@@ -15,13 +28,16 @@ function settings(sql: SqlStorage): SignIn.Settings {
   return {
     join: join === "open" || join === "domains" || join === "invite" ? join : DEFAULT_JOIN,
     domains: Array.isArray(domains) ? (domains as string[]) : [],
+    verifiedEmail: SignInSql.selectSetting(sql, "verifiedEmail") === true,
     claimed: (SignInSql.selectSetting(sql, "claimed") as SignIn.Claim | undefined) ?? null,
+    name: (SignInSql.selectSetting(sql, "name") as string | undefined) ?? DEFAULT_NAME,
   };
 }
 
 function setPolicy(sql: SqlStorage, p: SignIn.Policy): SignIn.Settings {
   SignInSql.upsertSetting(sql, "join", p.join);
   SignInSql.upsertSetting(sql, "domains", p.domains);
+  SignInSql.upsertSetting(sql, "verifiedEmail", p.verifiedEmail);
   return settings(sql);
 }
 
@@ -51,8 +67,9 @@ function admit(sql: SqlStorage, ext: SignIn.External, claim: boolean): SignIn.Ad
   if (SignInSql.anyIdentityWithEmail(sql, ext.emails)) return { ok: false, reason: "email_in_use" };
   if (claim) return { ok: true, email: ext.email };
   const s = settings(sql);
-  if (s.join === "open") return { ok: true, email: ext.email };
+  if (s.join === "open" && !s.verifiedEmail) return { ok: true, email: ext.email };
   if (!ext.emails.length) return { ok: false, reason: "email_unverified" };
+  if (s.join === "open") return { ok: true, email: ext.email };
   if (s.join === "domains") {
     const hit = ext.emails.find((e) => s.domains.includes(e.slice(e.lastIndexOf("@") + 1)));
     return hit ? { ok: true, email: hit } : { ok: false, reason: "domain" };
@@ -106,4 +123,4 @@ function invite(sql: SqlStorage, def: SignIn.InviteDef): "ok" | "exists" | "full
 }
 
 export type { UnlinkRef };
-export { DEFAULT_JOIN, MAX_DOMAINS, settings, setPolicy, normalizeDomain, normalizeEmail, lookup, admit, link, unlink, claim, invite };
+export { DEFAULT_JOIN, MAX_DOMAINS, normalizeName, setName, settings, setPolicy, normalizeDomain, normalizeEmail, lookup, admit, link, unlink, claim, invite };
