@@ -26,6 +26,7 @@ import { createServer } from "node:http";
 import { createHmac } from "node:crypto";
 import { servePort } from "../port.mjs";
 import { protection } from "./protection.mjs";
+import { mergeQueue } from "./queue.mjs";
 import { auditCheck, budgetChecks, installRecorder } from "./budget.mjs";
 import { unthrottle } from "./unthrottle.mjs";
 
@@ -759,6 +760,11 @@ async function main() {
     await protection(t, collabRepo).catch((e) => {
       failures++;
       console.log(`FAIL protection setup: ${e.message}`);
+    });
+    // The merge queue end to end, on a repository of its own (tests/api/queue.mjs).
+    await mergeQueue(t).catch((e) => {
+      failures++;
+      console.log(`FAIL merge queue setup: ${e.message}`);
     });
     await collabAudit(t);
   } // part "collab"
