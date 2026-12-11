@@ -1210,6 +1210,13 @@ async function codeReads({ alice, rita, olga }) {
     eq(t.sha, await git(w, "rev-parse", "main^{tree}"), "tree sha");
     const blob = await ok("GET", `${V}/git/blobs/${await git(w, "rev-parse", "main:a.txt")}`, as);
     eq(Buffer.from(blob.content, "base64").toString(), "zero\none\nTWO\nthree\nfour\n", "blob");
+    // Streamed through the Worker: the same object as JSON (GitHub's fields) and raw.
+    const binSha = await git(w, "rev-parse", "main:bin.dat");
+    const bj = await ok("GET", `${V}/git/blobs/${binSha}`, as);
+    eq([bj.sha, bj.node_id, bj.size, bj.encoding, [...Buffer.from(bj.content, "base64")], bj.url.endsWith(`/git/blobs/${binSha}`)], [binSha, binSha, 4, "base64", [0, 1, 2, 3], true], "blob JSON");
+    const br = await call("GET", `${V}/git/blobs/${binSha}`, { ...as, headers: { accept: "application/vnd.github.raw" } });
+    eq([br.status, [...Buffer.from(br.text, "latin1")]], [200, [0, 1, 2, 3]], "blob raw");
+    eq((await call("GET", `${V}/git/blobs/${"0".repeat(40)}`, as)).status, 404, "missing blob");
   });
   await check("v3: commits (sha, path, Link pages), one commit, compare, tarball/zipball", async () => {
     const all = await subjects("main");

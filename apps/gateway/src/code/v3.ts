@@ -264,16 +264,48 @@ async function gitBlob(c: V3Ctx): Promise<Response> {
   return cached(c, `blob ${sha}`, () => blobAt(c, sha));
 }
 
+/**
+ * A blob by id, as base64 JSON or raw with `Accept: application/vnd.github.raw`. The engine sends
+ * the bytes (or their base64) and the Worker streams them through, so the Worker's memory doesn't
+ * grow with the blob. Past 100 MB, 403 `too_large`, as GitHub's git blobs API does.
+ */
 async function blobAt(c: V3Ctx, sha: string): Promise<Response> {
   const s = await c.stub.state();
-  const b = await engineCall<{ sha: string; size: number; content: string }>(c, s, "object", { oid: sha, kind: "blob" });
-  if (wantsRaw(c.req)) {
-    const bin = atob(b.content);
-    const out = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
-    return new Response(out, { headers: { "content-type": "application/vnd.github.raw" } });
+  const raw = wantsRaw(c.req);
+  const res = await codeEngine(c.env, c.repo.key, "object", s.packs, { oid: sha, kind: "blob", ...(raw ? {} : { encoding: "base64" }) });
+  if (!res.ok || !res.body) {
+    await res.body?.cancel();
+    if (res.status === 404) v3fail(404, "Not Found");
+    if (res.status === 413)
+      v3fail(403, "This API returns blobs up to 100 MB in size. The requested blob is too large to fetch via the API; clone the repository or use the raw contents endpoint.", {
+        errors: [{ resource: "Blob", field: "data", code: "too_large" }],
+      });
+    return v3fail(502, "engine error");
   }
-  return v3json({ sha: b.sha, node_id: b.sha, size: b.size, url: `${links(c).api}/git/blobs/${b.sha}`, content: b.content, encoding: "base64" });
+  const oid = res.headers.get("x-githost-oid") ?? sha;
+  if (raw) return new Response(res.body, { headers: { "content-type": "application/vnd.github.raw" } });
+  const size = Number(res.headers.get("x-githost-size") ?? 0);
+  const head = `${JSON.stringify({ sha: oid, node_id: oid, size, url: `${links(c).api}/git/blobs/${oid}` }).slice(0, -1)},"content":"`;
+  return new Response(around(head, res.body, `","encoding":"base64"}`), { headers: { "content-type": "application/json; charset=utf-8" } });
+}
+
+/**
+ * `head`, then `body` chunk by chunk, then `tail`, through workerd's native byte stream (no JS
+ * transform, so nothing of `body` is held or copied in the isolate).
+ */
+function around(head: string, body: ReadableStream<Uint8Array>, tail: string): ReadableStream<Uint8Array> {
+  const enc = new TextEncoder();
+  const { readable, writable } = new IdentityTransformStream();
+  (async () => {
+    const w = writable.getWriter();
+    await w.write(enc.encode(head));
+    w.releaseLock();
+    await body.pipeTo(writable, { preventClose: true });
+    const t = writable.getWriter();
+    await t.write(enc.encode(tail));
+    await t.close();
+  })().catch((e) => writable.abort(e).catch(() => {}));
+  return readable;
 }
 
 async function listCommits(c: V3Ctx): Promise<Response> {
