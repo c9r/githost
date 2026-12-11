@@ -26,7 +26,7 @@ import { fileURLToPath } from "node:url";
 import { startFakeRunner } from "../api/fake-runner.mjs";
 import { seedCi } from "../../scripts/seed-ci.mjs";
 import { servePort } from "../port.mjs";
-import { SAFE_HEIGHT, captures, checkStates, compare, fullShot, normalize, pack } from "./shoot.mjs";
+import { captures, checkStates, compare, fullShot, normalize, pack } from "./shoot.mjs";
 import { SELFTEST_CAPTURES, selfTest } from "./selftest.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -75,19 +75,15 @@ if (flag("--dry-run")) {
     const f = join(BASELINES, `${name}.png`);
     return existsSync(f) ? readFileSync(f).readUInt32BE(20) : null;
   };
-  let n = SELFTEST_CAPTURES, old = SELFTEST_CAPTURES, check = 0;
+  let n = SELFTEST_CAPTURES;
   console.log(`ui --dry-run: self-test ${SELFTEST_CAPTURES} captures`);
   for (const p of plan) for (const theme of THEMES) for (const width of WIDTHS) {
     const vh = width < 600 ? 844 : 900, h = heightOf(`${p.id}.${theme}.${width}`) ?? vh;
     const strips = Math.ceil(h / vh);
-    const now = h <= vh ? 1 : h > SAFE_HEIGHT ? strips : 1;
-    if (h > vh && h <= SAFE_HEIGHT && !check) check = 1;
-    n += now; old += strips;
-    console.log(`  ${`${p.id}.${theme}.${width}`.padEnd(26)} ${String(h).padStart(5)}px  ${now === 1 ? "1 capture" : `${now} strips (over ${SAFE_HEIGHT}px)`}`);
+    n += strips;
+    console.log(`  ${`${p.id}.${theme}.${width}`.padEnd(26)} ${String(h).padStart(5)}px  ${strips} capture${strips > 1 ? "s" : ""}`);
   }
-  n += check;
-  console.log(`  once-a-run tall-capture check: ${check} capture`);
-  console.log(`ui: ${n} captures (dry run; strips everywhere, as before this change: ${old})`);
+  console.log(`ui: ${n} captures (dry run), screencast frames: 0 display-sleep assertions; any that fall back to a screenshot hold one each`);
   process.exit(0);
 }
 
@@ -108,7 +104,7 @@ const cleanup = () => {
 const closeBrowser = () => browser ? Promise.race([browser.close().catch(() => {}), new Promise((r) => setTimeout(r, 5000))]).then(() => { browser = null; }) : Promise.resolve();
 process.on("exit", () => {
   cleanup();
-  console.log(`ui: ${captures.n} captures`);
+  console.log(`ui: ${captures.n} captures, ${captures.screenshots} of them screenshots (each screenshot holds a display-sleep assertion; screencast frames hold none)`);
 });
 for (const [sig, code] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]])
   process.once(sig, () => { closeBrowser().finally(() => process.exit(code)); });
