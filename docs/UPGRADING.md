@@ -7,6 +7,7 @@ An instance holds people's repositories, issues and history. An upgrade that los
 | Store | What changes it | Where the version is recorded |
 |---|---|---|
 | Durable Object SQLite (Repo, Account, Registry, Index, Inbox, Search) | each class's migration list, applied by the object itself on start (`src/migrate.ts`) | `_migrations` in each object |
+| R2 layout (where a repository's bytes live) | `R2_LAYOUT` in `src/layout.ts`, moved by the Repo DO's alarm in pages | `meta.r2_layout` in each Repo DO |
 | D1 databases | numbered `.sql` files per database under `apps/gateway/migrations/<database>/`, applied by the one Durable Object that writes that database | `_migrations` in that writer object |
 | Durable Object classes themselves | `exports` in `apps/gateway/wrangler.production.jsonc` (see below) | Cloudflare |
 
@@ -47,6 +48,12 @@ A new aspect in an existing class starts at version 1 with a plain `CREATE TABLE
 Each D1 database has exactly one Durable Object that writes it, and that object owns its schema. Its migrations are numbered `.sql` files in `apps/gateway/migrations/<database>/`, recorded in that object's `_migrations` (aspect `d1:<database>`). The writer applies them on first use, the same way it applies its own. The rules above apply unchanged, and one more applies too:
 
 - **Readers stay one release behind.** Workers read D1 directly, but a migration runs only when its writer wakes. So after a deploy, `pnpm selfhost` calls each writer's admin migrate call before it reports success. Even so, don't make a read path depend on a column in the same release that adds it.
+
+## R2
+
+`src/layout.ts` describes the layout: packs, release assets, CI logs and artifacts, and search segments, each under the repository's storage key. Each Repo DO records the layout its objects are in (`meta.r2_layout`, which the `core` migrations set), and an export names it.
+
+To change the layout, bump `R2_LAYOUT` and add a migration that marks repositories as pending. Then the Repo DO's alarm moves objects a bounded page at a time (a fixed number of R2 calls per alarm run), and records the new version when it's done. Until then, readers look in both places. Never move objects in one request, or in a migration: a bucket's size has no bound, and a request's subrequests must not grow with it.
 
 ## Durable Object classes
 
