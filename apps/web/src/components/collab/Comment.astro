@@ -44,7 +44,7 @@ const { id, user, at, verb = "commented", body, reactions, target, canReact = fa
       {isAuthor && <Label size="sm">Author</Label>}
     </header>
     <div class="comment-body">
-      {!(body === null && empty === "") && <Body text={body} empty={empty} />}
+      {!(!body?.trim() && empty === "") && <Body text={body} empty={empty} />}
       <slot />
       {target && <Reactions reactions={reactions} target={target} can={canReact} anchor={id} />}
     </div>
@@ -73,4 +73,6 @@ const { id, user, at, verb = "commented", body, reactions, target, canReact = fa
     .comment-avatar { display: none; }
     .comment-who :global(.who > .mark) { display: inline-grid; }
   }
+  /* A review that is only its verdict (no body, nothing below) is its head alone. */
+  .comment-body:not(:has(*)) { display: none; }
 </style>
