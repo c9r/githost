@@ -10,8 +10,11 @@
 html {
   font-family: var(--font-sans);
   line-height: var(--lh-normal);
-  background: var(--bg-canvas);
+  background: var(--bg-page);
   color: var(--fg-default);
+  font-optical-sizing: auto;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
 }
@@ -62,6 +65,7 @@ h4 {
 }
 h1 {
   font-size: var(--text-xl);
+  letter-spacing: var(--tracking-tight);
   overflow-wrap: anywhere;
 }
 h2 {
@@ -82,6 +86,7 @@ pre,
 samp,
 .mono {
   font-family: var(--font-mono);
+  font-variant-ligatures: none;
   font-size: 0.857em; /* 12px in 14px text */
 }
 kbd {

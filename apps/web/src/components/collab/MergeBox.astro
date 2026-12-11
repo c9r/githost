@@ -83,7 +83,7 @@ const title = `Merge pull request #${pull.number} from ${pull.head.ref}`;
   </section>
 ) : (
   <section class="merge-box" aria-labelledby="merge-h" id="merge">
-    <h2 id="merge-h" class="mb-title">Merge</h2>
+    <h2 id="merge-h" class="mb-title">{can.ok ? "Ready to merge" : conflict ? "This branch has conflicts" : "Merging is blocked"}</h2>
     <ul class="mb-checks">
       <li class:list={[approved.length && !changes.length && !needMore ? "ok" : changes.length ? "bad" : "wait"]}>
         <Icon name={changes.length ? "x-circle" : approved.length && !needMore ? "check-circle" : "clock"} />
@@ -131,7 +131,7 @@ const title = `Merge pull request #${pull.number} from ${pull.head.ref}`;
             <div class="field"><label for="commit-message">Message</label><textarea id="commit-message" name="commit_message" rows="3"></textarea></div>
           </div>
         </details>
-        <div><button type="submit" class="btn btn-primary"><Icon name="git-merge" />Merge into {pull.base.ref}</button></div>
+        <div><button type="submit" class="btn btn-merge"><Icon name="git-merge" />Merge into {pull.base.ref}</button></div>
         <p class="hint">The update to {pull.base.ref} is attributed to you.</p>
       </form>
     ) : conflict ? (
@@ -146,23 +146,24 @@ const title = `Merge pull request #${pull.number} from ${pull.head.ref}`;
   </section>
 )}
 <style>
-  .merge-box { border: 1px solid var(--border-default); border-radius: var(--radius-md); padding: var(--space-3) var(--space-4); display: flex; flex-direction: column; gap: var(--space-3); background: var(--bg-canvas); }
+  .merge-box { border: 1px solid var(--border-default); border-radius: var(--radius-card); padding: var(--space-4) var(--card-pad); display: flex; flex-direction: column; gap: var(--space-3); background: var(--bg-canvas); }
   .merge-box.merged { border-color: var(--fg-done); }
   .merge-box p { margin: 0; }
-  .mb-title { display: flex; align-items: center; gap: var(--space-2); font-size: var(--text-md); margin: 0; }
+  .mb-title { display: flex; align-items: center; gap: var(--space-2); font-size: var(--text-md); font-weight: var(--fw-semibold); margin: 0; }
   .merged .mb-title { color: var(--fg-done); }
   .closed .mb-title { color: var(--fg-danger); }
-  .mb-checks { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); font-size: var(--text-sm); }
+  .mb-checks { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); font-size: var(--text-sm); color: var(--fg-muted); }
   /* Each check's icon sits on its text's first line, its middle on the cap-height middle
      (docs/UI.md "Checking your page", boxes). */
   .mb-checks li { display: flex; gap: var(--space-2); align-items: baseline; }
+  .mb-checks li > span { color: var(--fg-default); }
   .mb-checks li > :global(svg) { flex-shrink: 0; position: relative; top: calc((16px - 1cap) / 2); }
   .mb-checks .ok > :global(svg) { color: var(--fg-success); }
   .mb-checks .bad > :global(svg) { color: var(--fg-danger); }
   .mb-checks .wait > :global(svg) { color: var(--fg-attention); }
-  .mb-form { border-top: 1px solid var(--border-muted); padding-top: var(--space-3); }
+  .mb-form { border-top: 1px solid var(--border-muted); padding-top: var(--space-4); }
   .mb-form .choice { flex-wrap: wrap; }
   .mb-msg { padding-top: var(--space-2); }
-  .mb-why { display: flex; gap: var(--space-2); align-items: flex-start; color: var(--fg-muted); font-size: var(--text-sm); border-top: 1px solid var(--border-muted); padding-top: var(--space-3); }
+  .mb-why { display: flex; gap: var(--space-2); align-items: flex-start; color: var(--fg-muted); font-size: var(--text-meta); border-top: 1px solid var(--border-muted); padding-top: var(--space-3); }
   details summary { cursor: pointer; color: var(--fg-accent); min-height: 24px; }
 </style>
