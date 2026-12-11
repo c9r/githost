@@ -45,8 +45,8 @@ const at = c.pushedBy?.at ?? c.author.at;
 </span>
 <style>
   .cw { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0 var(--space-2); min-width: 0; font-size: var(--text-meta); color: var(--fg-muted); }
-  .cw > * + *::before { content: "·"; color: var(--fg-subtle); margin-right: var(--space-2); }
-  .cw > :global(.session)::before { content: "·"; color: var(--fg-subtle); margin-right: var(--space-1); }
+  /* Each separator ends the item before it, so a wrapped line never starts with one. */
+  .cw > :not(:last-child)::after { content: "·"; color: var(--fg-subtle); margin-left: var(--space-2); }
   .cw-who { display: inline-flex; align-items: center; gap: var(--space-1); min-width: 0; }
   .cw-who :global(.mark) { margin-right: 2px; }
   .cw-name { color: var(--fg-default); font-weight: var(--fw-medium); text-decoration: none; min-height: 24px; display: inline-flex; align-items: center; }
