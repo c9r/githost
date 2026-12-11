@@ -3,7 +3,13 @@
 // requests"), the client calls the pages make, and what the viewer may do on each.
 import type { Kind, Me, RepoDetail } from "./api";
 
-export interface User { login: string; type: "Bot" | "User" | "Organization"; site_admin?: boolean }
+export interface User {
+  login: string;
+  type: "Bot" | "User" | "Organization";
+  site_admin?: boolean;
+  /** A Bot's owner, whom it acts for (platform is adding it to comments and reviews; older rows have none). */
+  agent_owner?: string | null;
+}
 export interface Label { id: number; name: string; color: string; description: string | null }
 export interface Milestone {
   number: number;
@@ -122,7 +128,29 @@ export interface Pull {
   /** Per merge method, once the engine has checked (collab-engine). */
   mergeability?: Partial<Record<"merge" | "squash" | "rebase", { state: string; conflicts: string[] | null }>>;
   viewer?: Viewer;
+  /** Provenance (docs/API.md "Provenance"; GET pull, not the list): the sessions of pushes to the
+   * head branch since it opened, and the agents that pushed it, with whom each acts for. */
+  provenance?: PullProvenance;
 }
+export interface SessionLink { url: string; via: "trailer" | "push" | "api" | "rebase" | "squash"; pushed_by?: { login: string; id: number | null } }
+export interface PullProvenance {
+  sessions: SessionLink[];
+  agents: { login: string; id: number | null; on_behalf_of: { login: string; id: number | null } | null }[];
+  truncated: boolean;
+}
+/** A commit's provenance: who pushed it, for whom, and the sessions that say why. */
+export interface CommitProvenance {
+  pushed_by: { login: string; id: number | null; type: "Bot" | "User"; kind: "agent" | "human" | "admin" } | null;
+  on_behalf_of: { login: string; id: number | null } | null;
+  sessions: SessionLink[];
+  origin?: string;
+}
+/** Whom each agent that pushed acts for, by login (from a pull's provenance; 0 calls). */
+export const ownersOf = (p?: PullProvenance, users: User[] = []) =>
+  new Map([
+    ...users.filter((u) => u.type === "Bot" && u.agent_owner).map((u) => [u.login, u.agent_owner!] as [string, string]),
+    ...(p?.agents ?? []).filter((a) => a.on_behalf_of).map((a) => [a.login, a.on_behalf_of!.login] as [string, string]),
+  ]);
 export interface PullReview {
   id: number;
   user: User;
@@ -156,6 +184,7 @@ export interface PullCommit {
   commit: { message: string; author: { name: string; email: string; date: string }; committer: { name: string; email: string; date: string } };
   author: User | null;
   parents: { sha: string }[];
+  provenance?: CommitProvenance;
 }
 export interface PullFile {
   filename: string;
