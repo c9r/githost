@@ -1304,9 +1304,34 @@ that changes a query shows up as a failing test, not as a surprise in use. To mo
 
 ### Not supported
 
-The commands listed here fail against githost, or depend on GitHub features githost doesn't have:
+Only the commands under "What works" are tested. Everything below is known not to work, or
+depends on something githost doesn't have.
 
-UNSUPPORTED-LIST
+**Known not to work:**
+- `gh codespace`, `gh gist`, `gh project`, `gh copilot`, `gh attestation`, `gh ssh-key`, `gh gpg-key`,
+  `gh org`: githost has no Codespaces, gists, Projects, Copilot, attestations or SSH access.
+- `gh search …` and `gh status`: GitHub's search GraphQL (`search(type: …)`) isn't served.
+  `gh issue list` / `gh pr list` with `--search`, `--label`, `--author`, `--assignee`,
+  `--mention` or `--milestone` go through the same search (`IssueSearch`, `PullRequestSearch`).
+- Metadata on create or edit: `--label`, `--assignee`, `--reviewer`, `--milestone`, `--project`
+  (`RepoMetadata`, `ReplaceActorsForAssignable`, `RequestReviewsByLogin`, `UpdateProjectV2Items`),
+  and `gh issue edit` / `gh pr edit` in general.
+- `gh repo create --template`, `--add-readme`, `--gitignore`, `--license`; `gh repo fork`,
+  `gh repo edit`, `gh repo delete`, `gh repo list`, `gh repo sync`.
+- `gh pr merge --disable-auto` (`PullRequestAutoMergeDisable`), `gh pr checkout`, `gh pr ready`,
+  `gh pr close` / `reopen`, `gh pr comment`, `gh pr review --request-changes` / `--comment`,
+  and PR and issue templates (`Repository_fields`).
+- `gh run download` (artifacts), `gh run cancel`, `gh run delete`, `gh workflow …`, `gh cache …`,
+  `gh secret …`, `gh variable …`, `gh ruleset …`, `gh release …`, `gh label …`.
+  Several of these have REST endpoints here, but gh's use of them isn't tested.
+- `gh auth login` / `gh auth status`: untested. Use `GH_TOKEN` (and `GH_ENTERPRISE_TOKEN`) instead.
+- Any `--json` field outside the catalog's queries: gh builds those queries from the fields
+  asked for, so an unknown field set is a new operation, and may ask for fields githost lacks.
+- Interactive flows (prompts, `--web`, editors): the suite runs with `GH_PROMPT_DISABLED=1`.
+
+**Not yet working (in progress):** every command above that needs `/api/graphql`:
+`gh repo view/clone/create`, all of `gh issue`, all of `gh pr`, and `gh api graphql`.
+`tests/gh/run.mjs` lists them as `PENDING`, with what each still needs.
 
 ## Development only: the demo seed's clock
 
