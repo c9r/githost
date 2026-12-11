@@ -4,7 +4,7 @@
 // owner/name. Shown only to who may change settings; the Danger zone only to who may administer
 // it (lib/can.ts). Acceptance repositories can't be deleted (the API answers 422). The Danger zone
 // also changes visibility (?confirm=visibility; PATCH), except for acceptance's, which stay private.
-import Box from "../../../../components/Box.astro";
+import CloneUrl from "../../../../components/CloneUrl.astro";
 import Button from "../../../../components/Button.astro";
 import Confirm from "../../../../components/Confirm.astro";
 import Flash from "../../../../components/Flash.astro";
@@ -79,90 +79,97 @@ const note = flash(Astro.url);
 const url = cloneUrl(repo.url, Astro.url.origin);
 ---
 <SettingsLayout title="General" repo={{ name, detail: repo }} current="general">
-  <PageHeader title="General" description="The repository itself. Administrators edit its description and default branch here, and change its visibility in the Danger zone." />
+  <PageHeader title="General" description="The repository itself: what it's called, who can see it, and where clones start." />
   {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus={confirm !== "delete"} class="settings-flash">{note.text}</Flash>}
   <div class="stack-lg">
-    <div class="box box-body">
-      <dl class="facts">
-        <dt>Name</dt><dd>{fullName}</dd>
-        {!canEdit && <><dt>Description</dt><dd>{about.description ?? <span class="muted">none</span>}</dd></>}
-        <dt>Visibility</dt><dd><Label>{visibility === "public" ? "Public" : "Private"}</Label> <span class="muted">{visibility === "public" ? "anyone can read it" : "only identities with access can read it"}</span></dd>
-        <dt>Default branch</dt><dd>{repo.defaultBranch ? <Ref name={repo.defaultBranch} /> : <span class="muted">none yet: the first push to a branch sets it</span>}</dd>
-        <dt>Clone URL</dt><dd><code>{url}</code></dd>
-      </dl>
-    </div>
+    <section class="set-sec" aria-labelledby="repo-h">
+      <h2 id="repo-h">Repository</h2>
+      <div class="set-sheet">
+        <dl class="facts set-body gen-facts">
+          <dt>Name</dt><dd class="gen-name">{fullName}</dd>
+          {!canEdit && <><dt>Description</dt><dd>{about.description ?? <span class="muted">none</span>}</dd></>}
+          <dt>Visibility</dt><dd><Label>{visibility === "public" ? "Public" : "Private"}</Label> <span class="muted">{visibility === "public" ? "anyone signed in can read it" : "only those with access can read it"}</span></dd>
+          <dt>Default branch</dt><dd>{repo.defaultBranch ? <Ref name={repo.defaultBranch} /> : <span class="muted">none yet: the first push to a branch sets it</span>}</dd>
+          <dt>Clone</dt><dd><CloneUrl id="gen-clone" url={url} label="Clone URL" labelHidden /></dd>
+        </dl>
+      </div>
+    </section>
 
     {canEdit && (
-      <Box title="About" level={2}>
-        <form method="post" action={here} class="stack">
-          <div class="field">
-            <label for="about-description">Description</label>
-            <input id="about-description" name="description" type="text" maxlength="350" value={about.description ?? ""} />
+      <section class="set-sec" aria-labelledby="about-h">
+        <h2 id="about-h">About</h2>
+        <form method="post" action={here} class="set-sheet">
+          <div class="set-body">
+            <div class="field">
+              <label for="about-description">Description</label>
+              <input id="about-description" name="description" type="text" maxlength="350" value={about.description ?? ""} aria-describedby="about-description-hint" />
+              <span class="hint" id="about-description-hint">One line on the repository's page and in lists.</span>
+            </div>
+            <div class="field">
+              <label for="about-branch">Default branch</label>
+              <input id="about-branch" name="default_branch" type="text" list="about-branches" autocomplete="off" spellcheck="false" class="mono" value={about.defaultBranch ?? ""} aria-describedby="about-branch-hint" />
+              <datalist id="about-branches">{branches.map((b) => <option value={b} />)}</datalist>
+              <span class="hint" id="about-branch-hint">What clones check out, and what pull requests target unless they say otherwise. It must already exist.</span>
+            </div>
           </div>
-          <div class="field">
-            <label for="about-branch">Default branch</label>
-            <input id="about-branch" name="default_branch" type="text" list="about-branches" autocomplete="off" spellcheck="false" value={about.defaultBranch ?? ""} aria-describedby="about-branch-hint" />
-            <datalist id="about-branches">{branches.map((b) => <option value={b} />)}</datalist>
-            <span class="hint" id="about-branch-hint">What clones check out, and what pull requests target unless they say otherwise. It must already exist.</span>
-          </div>
-          <div class="row"><Button type="submit" variant="primary" name="action" value="about">Save</Button></div>
+          <div class="set-foot"><Button type="submit" variant="primary" name="action" value="about">Save</Button></div>
         </form>
-      </Box>
+      </section>
     )}
 
     {canDelete && (
-      <section id="danger" aria-labelledby="danger-h" class="stack-sm">
+      <section id="danger" aria-labelledby="danger-h" class="set-sec">
         <h2 id="danger-h">Danger zone</h2>
-        <Box flush danger>
-          <ul class="box-rows">
+        <div class="set-sheet danger">
+          <ul class="set-rows">
             {deletable && (
-              <li class="box-row">
-                <span class="box-row-main">
-                  <strong>Change repository visibility</strong>
-                  <span class="muted small danger-desc">This repository is {visibility}.</span>
-                </span>
-                {confirm !== "visibility" && <span class="box-row-side"><Button variant="outline-danger" href={`${here}?confirm=visibility#danger`}>Change visibility…</Button></span>}
+              <li>
+                <div class="set-row">
+                  <div class="set-row-main">
+                    <p class="set-row-h">Change visibility</p>
+                    <p class="set-row-d">This repository is {visibility}. {visibility === "public" ? "Making it private hides it from everyone without access." : "Making it public lets anyone signed in read and clone it."}</p>
+                  </div>
+                  {confirm !== "visibility" && <div class="set-row-side"><Button variant="outline-danger" href={`${here}?confirm=visibility#danger`}>Change visibility…</Button></div>}
+                </div>
+                {confirm === "visibility" && (
+                  <Confirm id="visibility" title={`Make ${fullName} ${other}?`} action={here} value="visibility" confirm={`Make it ${other}`} cancel={`${here}#danger`}>
+                    {other === "public" ? "Anyone signed in will be able to see and clone it, its history included. Only those with access can push." : "Only the people, agents and teams with access will see it. Anyone else loses it at once."}
+                  </Confirm>
+                )}
               </li>
             )}
-            <li class="box-row">
-              <span class="box-row-main">
-                <strong>Delete this repository</strong>
-                <span class="muted small danger-desc">
-                  {deletable ? "Once you delete a repository, there is no going back. Its name is free at once; its contents are removed after 15 minutes." : "Acceptance repositories can't be deleted: the acceptance battery owns them."}
-                </span>
-              </span>
-              {deletable && confirm !== "delete" && (
-                <span class="box-row-side"><Button variant="outline-danger" href={`${here}?confirm=delete#danger`}>Delete this repository…</Button></span>
+            <li>
+              <div class="set-row">
+                <div class="set-row-main">
+                  <p class="set-row-h">Delete this repository</p>
+                  <p class="set-row-d">
+                    {deletable ? "There is no going back. Its name is free at once; its contents are removed after 15 minutes." : "Acceptance repositories can't be deleted: the acceptance battery owns them."}
+                  </p>
+                </div>
+                {deletable && confirm !== "delete" && (
+                  <div class="set-row-side"><Button variant="outline-danger" href={`${here}?confirm=delete#danger`}>Delete this repository…</Button></div>
+                )}
+              </div>
+              {deletable && confirm === "delete" && (
+                <Confirm id="delete" title={`Delete ${fullName}?`} action={here} value="delete" confirm="Delete this repository" cancel={`${here}#danger`}>
+                  This deletes {fullName}, its branches, tags, pull requests, issues and runs. Clones elsewhere keep their copies. It can't be undone.
+                  <Fragment slot="fields">
+                    <div class="field">
+                      <label for="verify">To confirm, type <strong class="mono">{fullName}</strong></label>
+                      <input id="verify" name="verify" type="text" class="mono" required autocomplete="off" spellcheck="false" autocapitalize="off" />
+                    </div>
+                  </Fragment>
+                </Confirm>
               )}
             </li>
           </ul>
-          {deletable && confirm === "visibility" && (
-            <div class="box-body danger-confirm">
-              <Confirm id="visibility" title={`Make ${fullName} ${other}?`} action={here} value="visibility" confirm={`Make it ${other}`} cancel={`${here}#danger`}>
-                {other === "public" ? "Anyone signed in will be able to see and clone it, its history included. Only those with access can push." : "Only the people, agents and teams with access will see it. Anyone else loses it at once."}
-              </Confirm>
-            </div>
-          )}
-          {deletable && confirm === "delete" && (
-            <div class="box-body danger-confirm">
-              <Confirm id="delete" title={`Delete ${fullName}?`} action={here} value="delete" confirm="Delete this repository" cancel={`${here}#danger`}>
-                This deletes {fullName}, its branches, tags, pull requests, issues and runs. Clones elsewhere keep their copies. It can't be undone.
-                <Fragment slot="fields">
-                  <div class="field">
-                    <label for="verify">To confirm, type <strong class="mono">{fullName}</strong></label>
-                    <input id="verify" name="verify" type="text" class="mono" required autocomplete="off" spellcheck="false" autocapitalize="off" />
-                  </div>
-                </Fragment>
-              </Confirm>
-            </div>
-          )}
-        </Box>
+        </div>
       </section>
     )}
   </div>
 </SettingsLayout>
 <style>
   .settings-flash { margin-bottom: var(--space-4); }
-  .danger-desc { display: block; }
-  .danger-confirm { border-top: 1px solid var(--border-default); }
+  .gen-facts { font-size: var(--text-sm); align-items: center; }
+  .gen-name { font-weight: var(--fw-medium); }
 </style>
