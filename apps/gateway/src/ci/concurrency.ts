@@ -17,8 +17,8 @@
 //     → {state: running | pending | cancelled}                       Repo 1 + runner ≤ 1 (/cancel)
 
 import type { Env } from "../env";
-import { json, repoStub } from "../env";
-import { type DispatchScope, scopeArgs, scopeCovers } from "./dispatchtoken";
+import { json } from "../env";
+import { type DispatchScope, scopeCovers, scopedCi } from "./dispatchtoken";
 import { fullName, repoDoName } from "./names";
 import type { CiError, CiStore } from "./store";
 
@@ -226,13 +226,12 @@ export async function concurrencyInternal(req: Request, env: Env, url: URL, scop
   }
   const c = parseGroup(Object.keys(body).length ? body : null);
   if (typeof c === "string") return bad(400, c);
-  const res = (await repoStub(env, doName).ci("concurrency", {
+  const res = (await scopedCi(env, doName, scope)("concurrency", {
     repo: fullName(owner, name),
     kind: m[3],
     id: Number(m[4]),
     ...(c ?? {}),
-    ...scopeArgs(scope, m[3] === "runs" ? { run: Number(m[4]) } : { job: Number(m[4]) }),
-  })) as Held | CiError;
+  }, m[3] === "runs" ? { run: Number(m[4]) } : { job: Number(m[4]) })) as Held | CiError;
   if ("$error" in res) return bad(res.$error, res.message);
   await notifyCancels(env, res);
   return json({ state: res.state });
