@@ -191,5 +191,63 @@ export async function run(t) {
     eq((await call("DELETE", `${V}/decisions/rules/${r.json.id}`, as(kim))).status, 403, "not kim's rule");
     eq((await call("DELETE", `${V}/decisions/rules/${r.json.id}`, as(lee))).status, 204, "lee removes it");
   });
+
+  // ---- step 2: review requests are decisions; delegating swaps requested reviewers ----
+  const request = (who, pr, logins) => ok("POST", `${V}/pulls/${pr}/requested_reviewers`, { ...as(who), body: { reviewers: logins } });
+  const reviewers = async (pr) => (await ok("GET", `${V}/pulls/${pr}/requested_reviewers`, as(lee))).users.map((u) => u.login);
+  const reviewDecision = async (pr, holder) => (await ok("GET", `${V}/decisions?kind=review&subject=${pr}`, as(holder))).find((d) => d.holder.login === holder.name);
+
+  await check("delegation: a review request is a decision; delegating it requests the delegate instead; their approval is a review delegated_by the requester's pick", async () => {
+    const pr = await branch(bot1, "main");
+    await request(bot1, pr, [lee.name]);
+    const d = await reviewDecision(pr, lee);
+    expect(d, "lee's review decision");
+    eq([d.kind, d.asked_by.login, d.ref], ["review", bot1.name, "refs/heads/main"], "asked");
+    const r = await act(lee, d.id, { action: "delegate", to: kim.name, note: "kim knows this" });
+    eq(r.status, 200, `delegate: ${r.text}`);
+    eq(await reviewers(pr), [kim.name], "kim requested, lee not");
+    const a = await act(kim, d.id, { action: "approve", note: "LGTM" });
+    eq(a.status, 200, `approve: ${a.text}`);
+    const rv = (await ok("GET", `${V}/pulls/${pr}/reviews`, as(lee))).find((x) => x.user.login === kim.name);
+    eq([rv?.state, rv?.body, rv?.delegated_by?.map((u) => u.login)], ["APPROVED", "LGTM", [lee.name]], "the review");
+    const pull = await ok("GET", `${V}/pulls/${pr}`, as(lee));
+    eq(pull.delegated_approvals?.map((x) => [x.user.login, x.delegated_by.map((u) => u.login)]), [[kim.name, [lee.name]]], "pull: delegated approvals");
+    const tl = await ok("GET", `${V}/issues/${pr}/timeline`, as(lee));
+    const ev = tl.find((e) => e.event === "decision_delegated");
+    eq([ev?.decision?.delegated_to, ev?.decision?.delegate_note], [kim.name, "kim knows this"], "timeline carries the delegation");
+  });
+
+  await check("delegation: a review delegated back to the author agent can't be approved; a reader delegate's approval is recorded as a comment that doesn't count", async () => {
+    const pr = await branch(bot1, "main");
+    await request(bot1, pr, [lee.name]);
+    const d = await reviewDecision(pr, lee);
+    await act(lee, d.id, { action: "delegate", to: "@asker" });
+    expect(!(await reviewers(pr)).includes(bot1.name), "the author is never a requested reviewer");
+    eq((await act(bot1, d.id, { action: "approve" })).status, 403, "author");
+    await act(bot1, d.id, { action: "delegate", to: rdr.name });
+    const v = await ok("GET", `${V}/decisions/${d.id}`, as(rdr));
+    eq([v.viewer.approve.allowed, v.viewer.approve.counts], [true, false], "viewer says it won't count");
+    const a = await act(rdr, d.id, { action: "approve" });
+    eq([a.status, a.json.counts], [200, false], `reader: ${a.text}`);
+    const rv = (await ok("GET", `${V}/pulls/${pr}/reviews`, as(lee))).find((x) => x.user.login === rdr.name);
+    eq(rv?.state, "COMMENTED", "not an approval");
+  });
+
+  await check("delegation: reviewing directly answers the review decision; a standing review rule requests the delegate at once", async () => {
+    const pr = await branch(bot1, "main");
+    await request(bot1, pr, [kim.name]);
+    const d = await reviewDecision(pr, kim);
+    await ok("POST", `${V}/pulls/${pr}/reviews`, { ...as(kim), body: { event: "APPROVE", body: "ok" } });
+    eq((await ok("GET", `${V}/decisions/${d.id}`, as(kim))).state, "approved", "settled by the review");
+    const rule = await ok("POST", `${V}/decisions/rules`, { ...as(lee), body: { delegate: bot2.name, kinds: ["review"] } });
+    const pr2 = await branch(bot1, "main");
+    await request(bot1, pr2, [lee.name]);
+    eq(await reviewers(pr2), [bot2.name], "bot2 requested under lee's rule");
+    const d2 = (await ok("GET", `${V}/decisions?kind=review&subject=${pr2}`, as(lee)))[0];
+    eq([d2.holder.login, d2.standing_rule], [bot2.name, rule.id], "decision delegated by the rule");
+    await act(lee, d2.id, { action: "take_back" });
+    eq(await reviewers(pr2), [lee.name], "taken back: lee requested again");
+    await ok("DELETE", `${V}/decisions/rules/${rule.id}`, as(lee)).catch(() => {});
+  });
   await hooks.close?.();
 }
