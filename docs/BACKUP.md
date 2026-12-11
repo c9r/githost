@@ -65,7 +65,7 @@ The target must be new or empty. The command creates it if it doesn't exist, che
 
 The restored repository has everything the export had, with these differences:
 
-- **Who may use it is the target's.** The restorer is its owner, as for any new repository. The export's collaborators and team grants aren't carried over, because on another instance they would name other accounts. Grant them again. Visibility and protected branches do come from the export.
+- **Who may use it is the target's.** The restorer is its owner, as for any new repository. A single restore doesn't carry the export's collaborators and team grants over, because on another instance they could name other accounts. `restore-all` grants them again by login, once the accounts are back. Visibility and protected branches do come from the export.
 - **Authorship is kept as text.** Every issue, comment, review, ref update and event keeps the login that wrote it, as it was recorded. On the same instance those logins are still the same accounts. On another instance they are attributions only: the restore makes no live link to an account there. A login that exists there (because its accounts were restored first, or happen to share the name) shows as that account; one that doesn't shows as a name without an account. Numeric account ids in the restored rows are the old instance's and aren't used to look anyone up.
 - **Webhooks are switched off**, so a trial restore never calls production endpoints. Switch them on in the repository's settings.
 - **CI secrets** must be entered again.
@@ -81,7 +81,22 @@ GITHOST_URL=https://git.example.com GITHOST_TOKEN=<instance admin token> pnpm ba
 
 This exports each repository in turn into `./backups/<owner>/<name>/`, one bounded request at a time. A repository's previous backup is replaced only once its new export is complete. `backups/backup.json` lists what was backed up and what failed, and the command exits non-zero if anything failed. Run it from a machine you trust, on a schedule (cron, a CI job), and keep older copies the way you keep any backup: a daily snapshot of the directory works.
 
-What it doesn't cover yet: **accounts.** People, agents, organizations, teams and tokens live in Account Durable Objects, not in repositories. Losing them means restoring with point-in-time recovery (below). After restoring repositories on a new instance, recreate the accounts.
+With an administrator's token it backs up the **accounts** first, into `backups/accounts.jsonl` (`pnpm backup accounts <file>` does only that). The first line says the format and when it was taken. Then there is one JSON line per account: its login, type, name, bio, owner (for an agent), whether it's a site administrator or revoked, an organization's base role, members and teams, an agent's rate-limit caps, and the sign-in identities linked to a person (provider, issuer, subject, email). It holds **no token, session or secret of any kind**: githost keeps only hashes of those, and the export doesn't include even the hashes. Each account is one bounded request (an organization adds one per page of members and one per team).
+
+## Restore a whole instance
+
+```sh
+GITHOST_URL=https://new.example.com GITHOST_TOKEN=<admin token> pnpm backup restore-all ./backups
+```
+
+This puts a whole backup onto an instance, usually a new one. First the accounts: people, then organizations, then agents (whose owners must exist by then), then members, teams and revocations. They're made through the same calls an administrator would use, so events, the cross-repository lists and owners' agent lists all follow. Then each repository, under its own name. Then each repository's collaborators and team grants again, by login and slug. An account whose login is already taken on the target is left as it is, and so is any repository that isn't empty.
+
+Nobody has a working credential after a restore:
+
+- **People sign in again** through their provider. Their linked identities came back, so the same Google or GitHub account lands on the same login.
+- **Agents get new tokens** from an administrator (`POST /api/principals/:name/token`) or from their owners. Revoked accounts stay revoked.
+
+Account ids are the new instance's own. Names are what carries over (see "Authorship is kept as text", above).
 
 ## On a bad day
 
@@ -92,7 +107,7 @@ In order, from the least to the most drastic:
 3. **Damage across the instance, within the last 30 days.** Use Cloudflare's point-in-time recovery:
    - **SQLite Durable Objects** (repositories, accounts, the Registry) can each be restored to any point in the last 30 days. The object asks for a bookmark (`ctx.storage.getBookmarkForTime(time)`), calls `ctx.storage.onNextSessionRestoreBookmark(bookmark)`, and restarts (`ctx.abort()`). The call returns a bookmark for the moment just before the recovery, so a recovery can itself be undone. githost doesn't yet have an administrator command that does this for a given repository or account, so for now it takes a small Worker change. Source: Cloudflare, *SQLite-backed Durable Object Storage*, point-in-time recovery.
    - **D1** (the mirrors): `npx wrangler d1 time-travel restore <database> --timestamp=<unix time>`. Retention is 30 days on Workers Paid, 7 on Free. The restore overwrites the database in place and prints a bookmark that undoes it. Because the D1 databases mirror the Durable Objects, restore them to the same moment, or have their writers mirror again after restoring the objects. Source: Cloudflare, *D1 Time Travel*.
-4. **Older than 30 days, or the account is gone.** Set up a new instance (`docs/SELFHOST.md`), recreate accounts, and restore each repository from the backups.
+4. **Older than 30 days, or the account is gone.** Set up a new instance (`docs/SELFHOST.md`) and run `pnpm backup restore-all` on the latest backup.
 
 ## What only a real deploy can prove
 
