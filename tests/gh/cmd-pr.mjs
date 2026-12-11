@@ -117,6 +117,23 @@ export default async function pr({ R, tmp, admin, mkAgent, ghUser, check, checkU
     await gina.gh(["pr", "merge", String(m), "-R", full, "--auto", "--merge"]);
     await until(async () => (await rest(`repos/${full}/pulls/${m}`)).merged, "auto-merge");
   });
+  await checkUnlessPending("pr:fork", "gh pr create from a fork (-H <owner>:<branch>)", async () => {
+    const fred = ghUser(await mkAgent("pfred"));
+    await admin("POST", "/acceptance/repos", { name: `${name}-fk`, writers: [gina.agent.name], readers: [fred.agent.name] });
+    const parent = `acceptance/${name}-fk`;
+    git("push", "-q", `http://github.localhost/${parent}.git`, "origin/main:refs/heads/main");
+    const fork = JSON.parse((await fred.gh(["api", "-X", "POST", `repos/${parent}/forks`])).stdout);
+    const fdir = join(tmp, `pr-fork-${R}`);
+    fred.git(["clone", "-q", `http://github.localhost/${fork.full_name}.git`, fdir], tmp);
+    writeFileSync(join(fdir, "f.txt"), "from the fork\n");
+    fred.git(["add", "."], fdir);
+    fred.git(["commit", "-qm", "from the fork"], fdir);
+    fred.git(["push", "-q", "origin", "HEAD:refs/heads/fix"], fdir);
+    const r = await fred.gh(["pr", "create", "-R", parent, "-H", `${fred.agent.name}:fix`, "-B", "main", "-t", "From a fork", "-b", ""]);
+    const m = Number(/\/pull\/(\d+)/.exec(r.stdout)?.[1]);
+    const j = await rest(`repos/${parent}/pulls/${m}`);
+    eq([j.head.repo?.full_name, j.head.ref], [fork.full_name, "fix"], "fork pull");
+  });
   await check("gh pr: an outsider can't view or merge", async () => {
     const v = await olga.gh(["pr", "view", String(n), "-R", full], { ok: false });
     expect(v.code !== 0, `outsider view: ${v.stdout}`);

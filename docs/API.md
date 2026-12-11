@@ -1328,6 +1328,9 @@ depends on something githost doesn't have.
 - `gh pr merge --disable-auto` (`PullRequestAutoMergeDisable`), `gh pr checkout`, `gh pr ready`,
   `gh pr close` / `reopen`, `gh pr comment`, `gh pr review --request-changes` / `--comment`,
   and PR and issue templates (`Repository_fields`).
+- `gh pr create` from a fork (`-H <owner>:<branch>`): gh sends `createPullRequest` with
+  `headRepositoryId`, whose plan exceeds `/api/graphql`'s cost limit. Open the pull request with
+  REST, `POST /repos/{owner}/{repo}/pulls` with `head: "<owner>:<branch>"` (or `gh api`).
 - `gh run download` (artifacts), `gh run cancel`, `gh run delete`, `gh workflow …`, `gh cache …`,
   `gh secret …`, `gh variable …`, `gh ruleset …`, `gh release …`, `gh label …`.
   Several of these have REST endpoints here, but gh's use of them isn't tested.
