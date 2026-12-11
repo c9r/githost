@@ -1,4 +1,5 @@
 ---
+import LatestCommit from "../../../components/LatestCommit.astro";
 /**
  * A repository's front page (Code → Files): the tree at a ref (the default branch unless
  * `?ref=`), the latest commit on top, the README rendered below; About, recent ref updates and
@@ -101,24 +102,7 @@ const authorDiffers = latest && (!latest.pushedBy || latest.pushedBy.agent !== l
           </div>
           <section class="box" aria-labelledby="files-h">
             <h2 id="files-h" class="sr-only">Files at {refName(ref)}</h2>
-            {latest && (
-              <div class="box-header latest">
-                <span class="who">
-                  {latest.pushedBy ? (
-                    <span title={`pushed ${absolute(latest.pushedBy.at)}`}><Who name={latest.pushedBy.agent} /> <span class="muted small">pushed</span></span>
-                  ) : (
-                    <span class="muted small">pushed within a push</span>
-                  )}
-                  {authorDiffers && <span class="muted small" title={latest.author.email}> · authored by {latest.author.name}</span>}
-                </span>
-                <a class="truncate subject" href={commitPath(name, latest.oid)} title={subject(latest.message)}>{subject(latest.message) || "(no message)"}</a>
-                <span class="row small muted end">
-                  <Oid oid={latest.oid} href={commitPath(name, latest.oid)} />
-                  <Time at={latest.author.at} title={`authored ${absolute(latest.author.at)}`} />
-                  <a href={commitsPath(name, { ref })}><Icon name="history" /> History</a>
-                </span>
-              </div>
-            )}
+            {latest && <LatestCommit repo={name} commit={latest} history={commitsPath(name, { ref })} />}
             <ul class="box-rows files" aria-label={`Files at ${refName(ref)}`}>
               {entries.length === 0 && <li class="box-row muted">No files.</li>}
               {entries.map((e) => (

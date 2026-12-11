@@ -4,11 +4,14 @@
 // is cheap.
 import Flash from "../../../components/Flash.astro";
 import Oid from "../../../components/Oid.astro";
-import PageHeader from "../../../components/PageHeader.astro";
+import FileHead from "../../../components/FileHead.astro";
 import Time from "../../../components/Time.astro";
 import Who from "../../../components/Who.astro";
+import IdentityMark from "../../../components/IdentityMark.astro";
+import Session from "../../../components/Session.astro";
 import Layout from "../../../layouts/Layout.astro";
-import { blamePath, blobPath, commitPath, commitsPath, plural, rawPath, refName, subject, treePath, repoParam } from "../../../lib/format";
+import { blamePath, blobPath, commitPath, commitsPath, identityHue, plural, rawPath, refName, subject, treePath, repoParam } from "../../../lib/format";
+import type { CommitProvenance } from "../../../lib/collab";
 import { ApiError, overCap, type Blame } from "../../../lib/api";
 import { load } from "../../../lib/page";
 
@@ -37,46 +40,115 @@ const parts = path.split("/");
 const text = !blob.binary && blob.content !== null && blob.encoding === "utf-8" ? blob.content.replace(/\n$/, "").split("\n") : null;
 const html = hl?.lines && text && hl.oid === blob.oid && hl.lines.length === text.length ? hl.lines : null;
 const authors = new Set(Object.values(blame.commits).map((c) => c.author.name)).size;
+// Provenance per commit (joined by blame itself, no extra call): who pushed it, for whom, and the
+// session behind it. Author and committer stay claims; the pusher is what githost saw.
+type C = (typeof blame.commits)[string] & { provenance?: CommitProvenance };
+const prov = (oid: string) => {
+  const c = blame.commits[oid] as C;
+  const p = c.provenance;
+  const who = p?.pushed_by?.login ?? c.account?.login ?? c.author.name;
+  const kind = p?.pushed_by ? (p.pushed_by.kind === "agent" ? "agent" : "human") : c.account?.type === "Bot" ? "agent" : "human";
+  const owner = p?.on_behalf_of?.login && p.on_behalf_of.login !== "acceptance" ? p.on_behalf_of.login : null;
+  const session = p?.sessions.at(-1)?.url ?? null;
+  const author = c.account?.login ?? c.author.name;
+  return { c, who, kind: kind as "agent" | "human", owner, session, author: author !== who ? author : null };
+};
+// Recency, as GitHub's blame shows it: newer changes in a stronger tone, in five steps.
+const times = Object.values(blame.commits).map((c) => c.committer.at);
+const t0 = Math.min(...times), t1 = Math.max(...times);
+const age = (at: number) => (t1 === t0 ? 4 : Math.round(((at - t0) / (t1 - t0)) * 4));
+// Who wrote this file: lines and commits per pusher (and whom they act for), most lines first.
+const byWho = new Map<string, { who: string; kind: "agent" | "human"; owner: string | null; lines: number; commits: Set<string>; sessions: Set<string> }>();
+for (const h of blame.ranges) {
+  const p = prov(h.commit);
+  const e = byWho.get(p.who) ?? { who: p.who, kind: p.kind, owner: p.owner, lines: 0, commits: new Set<string>(), sessions: new Set<string>() };
+  e.lines += h.lines; e.commits.add(h.commit); if (p.session) e.sessions.add(p.session);
+  byWho.set(p.who, e);
+}
+const people = [...byWho.values()].sort((a, b) => b.lines - a.lines);
+// A commit's provenance shows where its lines first appear; later, its mark and subject alone.
+const seen = new Set<string>();
+const variant = Astro.url.searchParams.get("v") === "bands" ? "bands" : "gutter";
 ---
 <Layout title={`Blame ${parts.at(-1)} · ${name}`} repo={{ name, tab: "code", code: "files" }}>
-  <PageHeader title={`Blame of ${path}`}><Fragment slot="description">at <span class="ref">{refName(shownRef)}</span>{!timedOut && <> · {plural(blame.lines, "line")} · {plural(Object.keys(blame.commits).length, "commit")} by {plural(authors, "author")}{hl?.language ? ` · ${hl.language}` : ""}</>}</Fragment></PageHeader>
+  <FileHead repo={name} ref={shownRef} path={path} view="blame" meta={timedOut ? undefined : [plural(blame.lines, "line"), `${plural(Object.keys(blame.commits).length, "commit")} by ${plural(authors, "author")}`, hl?.language].filter(Boolean).join(" · ")} />
   <div class="stack">
-    <nav aria-label="Path" class="pathnav mono">
-      <a href={treePath(name, shownRef)}>{name}</a>
-      {parts.map((p, i) => <> / {i === parts.length - 1 ? <span aria-current="page">{p}</span> : <a href={treePath(name, shownRef, parts.slice(0, i + 1).join("/"))}>{p}</a>}</>)}
-    </nav>
-    <p class="row small">
-      <a href={blobPath(name, shownRef, path)}>View file</a>
-      <a href={commitsPath(name, { ref: shownRef, path })}>History of this file</a>
-    </p>
     <section class="file" aria-label={`Blame of ${path}`}>
       {timedOut ? (
         <Flash variant="attention" live title="This file's history is too long to blame in one go.">
           Follow its changes in <a href={commitsPath(name, { ref: shownRef, path })}>the history of this file</a>, or read <a href={rawPath(name, shownRef, path)}>the raw file</a>.
         </Flash>
       ) : !text ? <p class="panel-pad muted">{blob.binary ? "Binary file: no lines to blame." : "File too large to show here."}</p> : (
+        <>
+        <div class="by-strip" aria-label="Who wrote this file">
+          <p class="by-k">Pushed by</p>
+          <ul class="by-list">
+            {people.map((p) => (
+              <li>
+                <IdentityMark name={p.who} kind={p.kind} size={20} />
+                <span class="by-name">{p.who}</span>{p.owner && <span class="by-for">for {p.owner}</span>}
+                <span class="by-n">{plural(p.lines, "line")}</span>
+                <span class="by-bar" aria-hidden="true" style={`--w:${Math.max(4, Math.round((p.lines / blame.lines) * 100))}%;--hue:${identityHue(p.who)}`} />
+              </li>
+            ))}
+          </ul>
+        </div>
         <div class="body" tabindex="0" role="region" aria-label="Blame, scrollable">
-          <table class="code blame hl">
+          <table class:list={["code", "blame", "hl", `v-${variant}`]}>
             <thead class="sr-only"><tr><th scope="col">Last changed in</th><th scope="col">Line</th><th scope="col">Content</th></tr></thead>
-            {blame.ranges.map((h, k) => {
-              const c = blame.commits[h.commit];
+            {blame.ranges.map((h) => {
+              const p = prov(h.commit);
+              const c = p.c;
+              const again = seen.has(h.commit);
+              seen.add(h.commit);
               const moved = h.origPath !== path ? ` (as ${h.origPath})` : "";
-              return (
-                <tbody class:list={["hunk-group", k % 2 ? "odd" : "even"]}>
+              const subj = subject(c.message) || "(no message)";
+              const meta = (
+                <span class="bl-meta">
+                  <span class="bl-who">{p.who}</span>{p.owner && <span class="bl-for"> for {p.owner}</span>}
+                  {p.author && <span class="bl-claim"> · by {p.author}</span>}
+                  <span class="bl-dot" aria-hidden="true"> · </span><Time at={c.committer.at} />
+                  {p.session && <><span class="bl-dot" aria-hidden="true"> · </span><Session url={p.session} /></>}
+                </span>
+              );
+              return variant === "bands" ? (
+                <tbody class="hunk-group" style={`--hue:${identityHue(p.who)}`}>
+                  <tr class:list={["bl-head", again && "again"]}><td colspan="2" class="bl-head-cell">
+                    <div class="bl-head-in">
+                      <IdentityMark name={p.who} kind={p.kind} size={20} />
+                      <a class="bl-subj" href={commitPath(name, h.commit)} title={`${subj}${moved}`}>{subj}</a>
+                      {meta}
+                      <Oid oid={h.commit} href={commitPath(name, h.commit)} />
+                    </div>
+                  </td></tr>
+                  {Array.from({ length: h.lines }, (_, j) => {
+                    const n = h.start + j;
+                    return (
+                      <tr id={`L${n}`} class="bl-line">
+                        <td class="ln">{n}</td>
+                        {html ? <td class="src" set:html={html[n - 1] ?? ""} /> : <td class="src">{text[n - 1] ?? ""}</td>}
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              ) : (
+                <tbody class="hunk-group">
                   {Array.from({ length: h.lines }, (_, j) => {
                     const n = h.start + j;
                     return (
                       <tr id={`L${n}`}>
-                        <td class="who">
-                          {j === 0 && (
-                            <div class="who-in small">
-                              <Oid oid={h.commit} href={commitPath(name, h.commit)} />
-                              <span class="by" title={c.account?.login ?? c.author.name}><Who name={c.account?.login ?? c.author.name} kind={c.account?.type} link={false} size={16} /></span>
-                              <a class="subj" href={commitPath(name, h.commit)} title={`${subject(c.message)} (${c.author.name})${moved}`}>{subject(c.message) || "(no message)"}</a>
-                              <span class="muted when"><Time at={c.committer.at} /></span>
+                        {j === 0 && (
+                          <td class="bl-gut" rowspan={h.lines}>
+                            <div class:list={["who-in", (h.lines < 2 || again) && "one", again && "again"]}>
+                              <span class="bl-mark"><IdentityMark name={p.who} kind={p.kind} size={20} /></span>
+                              <div class="bl-text">
+                                <a class="bl-subj" href={commitPath(name, h.commit)} title={`${subj}${moved}`}>{subj}</a>
+                                {meta}
+                              </div>
                             </div>
-                          )}
-                        </td>
+                          </td>
+                        )}
+                        {j === 0 && <td class={`age age-${age(c.committer.at)}`} rowspan={h.lines} title="Newer changes in a stronger tone" />}
                         <td class="ln">{n}</td>
                         {html ? <td class="src" set:html={html[n - 1] ?? ""} /> : <td class="src">{text[n - 1] ?? ""}</td>}
                       </tr>
@@ -87,37 +159,63 @@ const authors = new Set(Object.values(blame.commits).map((c) => c.author.name)).
             })}
           </table>
         </div>
+        </>
       )}
     </section>
   </div>
 </Layout>
 <style>
-  table.blame td.who {
-    vertical-align: top;
-    width: 22rem;
-    max-width: 22rem;
-    padding: 0 0.5rem;
-    border-right: 1px solid var(--border-muted);
-    font-family: var(--font);
-    white-space: normal;
-    overflow: hidden;
-  }
-  table.blame .who-in { display: flex; gap: 0.5rem; align-items: baseline; min-width: 0; white-space: nowrap; }
-  table.blame .who-in .subj { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-  table.blame .who-in .when { flex: none; }
-  /* The author beside the commit: kept short so the subject keeps room (the full name is its title). */
-  table.blame .who-in .by { flex: none; display: flex; min-width: 0; max-width: 8rem; }
-  /* The code column takes the slack, so the line numbers sit next to the commit column. */
+  /* Who wrote this file: each pusher (and whom they act for) with their share of its lines. */
+  .by-strip { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-5); padding: var(--space-3) var(--space-4); border-bottom: 1px solid var(--border-default); background: var(--bg-subtle); }
+  .by-k { margin: 0; font-size: var(--text-meta); font-weight: var(--fw-medium); color: var(--fg-muted); }
+  .by-list { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-5); }
+  .by-list li { display: inline-grid; grid-template-columns: auto auto auto auto; grid-template-rows: auto 3px; column-gap: var(--space-2); row-gap: 3px; align-items: center; font-size: var(--text-sm); }
+  .by-name { font-weight: var(--fw-medium); }
+  .by-for, .by-n { color: var(--fg-muted); font-size: var(--text-meta); }
+  .by-bar { grid-column: 1 / -1; height: 3px; border-radius: 2px; background: linear-gradient(to right, oklch(0.62 0.09 var(--hue)) var(--w), var(--border-muted) var(--w)); }
+
+  table.blame .bl-subj { color: var(--fg-default); font-weight: var(--fw-medium); text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  table.blame .bl-subj:hover { color: var(--fg-accent); text-decoration: underline; }
+  table.blame .bl-meta { display: flex; align-items: center; flex-wrap: nowrap; min-width: 0; overflow: hidden; white-space: nowrap; color: var(--fg-muted); font-size: var(--text-meta); line-height: 24px; }
+  table.blame .bl-meta > * { flex: none; }
+  table.blame .bl-who { color: var(--fg-default); }
+  table.blame .bl-for { color: var(--fg-muted); white-space: pre; }
+  table.blame .bl-claim { color: var(--fg-subtle); white-space: pre; }
+  table.blame .bl-dot { color: var(--fg-subtle); white-space: pre; }
   table.blame td.src { width: 100%; }
-  table.blame tbody.hunk-group { border-top: 1px solid var(--border-muted); }
-  table.blame tbody.odd td.who { background: var(--bg-subtle); }
+  table.blame td { line-height: 24px; }
+
+  /* A: the gutter. Per change, the pusher's mark, the subject and one line of provenance; a recency
+     tone on its edge. The gutter is one cell spanning the change's lines, so nothing repeats. */
+  table.v-gutter td.bl-gut { vertical-align: top; width: 24rem; min-width: 24rem; max-width: 24rem; padding: 0 var(--space-3); font-family: var(--font-sans); white-space: normal; background: var(--bg-canvas); }
+  table.v-gutter .who-in { display: grid; grid-template-columns: 20px minmax(0, 1fr); column-gap: var(--space-2); align-items: start; }
+  table.v-gutter .bl-mark { padding-top: 2px; line-height: 0; }
+  table.v-gutter .bl-text { display: flex; flex-direction: column; min-width: 0; font-size: var(--text-sm); }
+  table.v-gutter .bl-subj { line-height: 24px; }
+  table.v-gutter .who-in.one .bl-meta { display: none; }
+  table.v-gutter .who-in.again .bl-subj, table.v-bands .again .bl-subj { color: var(--fg-muted); font-weight: var(--fw-normal); }
+  table.v-bands .again .bl-meta { display: none; }
+  table.v-gutter td.age { width: 3px; min-width: 3px; padding: 0; background: var(--border-muted); }
+  table.v-gutter td.age-1 { background: color-mix(in oklab, var(--fg-accent) 25%, var(--border-muted)); }
+  table.v-gutter td.age-2 { background: color-mix(in oklab, var(--fg-accent) 45%, var(--border-muted)); }
+  table.v-gutter td.age-3 { background: color-mix(in oklab, var(--fg-accent) 70%, var(--border-muted)); }
+  table.v-gutter td.age-4 { background: var(--fg-accent); }
+  table.v-gutter tbody.hunk-group + tbody.hunk-group { border-top: 1px solid var(--border-muted); }
+  table.v-gutter td.ln { padding-left: var(--space-3); }
+
+  /* B: bands. Each change opens with a quiet header row (mark, subject, provenance, commit), its
+     lines below on a rail in the pusher's tone: the file reads as sections by who wrote them. */
+  table.v-bands .bl-head-cell { padding: 0; white-space: normal; font-family: var(--font-sans); background: var(--bg-subtle); border-top: 1px solid var(--border-muted); }
+  table.v-bands tbody:first-of-type .bl-head-cell { border-top: 0; }
+  table.v-bands .bl-head-in { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-1) var(--space-4); min-height: 32px; font-size: var(--text-sm); }
+  table.v-bands .bl-head-in .bl-subj { flex: 0 1 auto; }
+  table.v-bands .bl-head-in .bl-meta { flex: 0 1 auto; }
+  table.v-bands .bl-head-in :global(.oid) { margin-left: auto; flex: none; }
+  table.v-bands tr.bl-line td.ln { box-shadow: inset 3px 0 0 oklch(0.62 0.09 var(--hue)); padding-left: var(--space-4); }
+
   @media (max-width: 40rem) {
-    table.blame td.who { width: 9rem; max-width: 9rem; }
-    table.blame .who-in .when { display: none; }
-    /* Phones: the author's badge alone; the name stays in the accessible text and the title. */
-    table.blame .who-in .by :global(.who > :not(.mark)) {
-      position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0;
-      overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap;
-    }
+    table.v-gutter td.bl-gut { width: 9rem; min-width: 9rem; max-width: 9rem; }
+    table.v-gutter .bl-meta { display: none; }
+    table.v-bands .bl-head-in { flex-wrap: wrap; }
   }
 </style>

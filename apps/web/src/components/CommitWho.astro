@@ -1,0 +1,57 @@
+---
+/**
+ * Who a commit is from, as githost saw it: the pusher's mark and name (verified: the host recorded
+ * the push), whom they act for, and the session behind it; the author the commit claims only when
+ * it names someone else. One line, the same wherever a commit is listed (the Code tab, a file,
+ * commits, a commit).
+ *
+ * @example <CommitWho repo={name} commit={c} />
+ */
+import type { Commit } from "../lib/api";
+import { absolute, profilePath } from "../lib/format";
+import IdentityMark from "./IdentityMark.astro";
+import Session from "./Session.astro";
+import Time from "./Time.astro";
+interface Props {
+  commit: Commit;
+  /** Show when it was pushed (or authored, without a recorded push). */
+  when?: boolean;
+  /** Show the session link (the commits list and the Code tab do; it's the "why"). */
+  session?: boolean;
+  size?: 16 | 20;
+  class?: string;
+}
+const { commit: c, when = true, session = true, size = 20, class: cls } = Astro.props;
+const p = c.provenance;
+const pusher = p?.pushed_by?.login ?? c.pushedBy?.agent ?? null;
+const kind = p?.pushed_by ? (p.pushed_by.kind === "agent" ? "agent" : "human") : null;
+const owner = p?.on_behalf_of?.login && p.on_behalf_of.login !== "acceptance" ? p.on_behalf_of.login : null;
+const sessionUrl = p?.sessions.at(-1)?.url ?? null;
+// The claim, said only when it differs from who pushed (an agent pushing a person's commit, a merge).
+const claimed = !pusher || c.author.name !== pusher ? c.author.name : null;
+const at = c.pushedBy?.at ?? c.author.at;
+---
+<span class:list={["cw", cls]}>
+  {pusher ? (
+    <span class="cw-who" title={`pushed ${absolute(at)}: recorded by the host`}>
+      <IdentityMark name={pusher} kind={kind} size={size} />
+      <a class="cw-name" href={profilePath(pusher)}>{pusher}</a>
+      {owner && <span class="cw-for">for <a href={profilePath(owner)}>{owner}</a></span>}
+    </span>
+  ) : <span class="cw-none" title="This commit arrived in the same push as a newer one; the ref log names who pushed it.">within a push</span>}
+  {claimed && <span class="cw-claim" title={c.author.email}>{pusher ? "authored by" : "author claims"} {claimed}</span>}
+  {when && <span class="cw-when"><Time at={at} /></span>}
+  {session && sessionUrl && <Session url={sessionUrl} />}
+</span>
+<style>
+  .cw { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0 var(--space-2); min-width: 0; font-size: var(--text-meta); color: var(--fg-muted); }
+  .cw > * + *::before { content: "·"; color: var(--fg-subtle); margin-right: var(--space-2); }
+  .cw > :global(.session)::before { content: "·"; color: var(--fg-subtle); margin-right: var(--space-1); }
+  .cw-who { display: inline-flex; align-items: center; gap: var(--space-1); min-width: 0; }
+  .cw-who :global(.mark) { margin-right: 2px; }
+  .cw-name { color: var(--fg-default); font-weight: var(--fw-medium); text-decoration: none; min-height: 24px; display: inline-flex; align-items: center; }
+  .cw-name:hover { color: var(--fg-accent); text-decoration: underline; }
+  .cw-for a { color: var(--fg-default); text-decoration-line: underline; text-decoration-color: var(--border-default); }
+  .cw-for a:hover { color: var(--fg-accent); text-decoration-color: currentColor; }
+  .cw-claim { color: var(--fg-subtle); }
+</style>
