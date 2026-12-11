@@ -6,7 +6,7 @@ import CommitTable from "../../../components/CommitTable.astro";
 import Layout from "../../../layouts/Layout.astro";
 import { commitsPath, refName, treePath, repoParam } from "../../../lib/format";
 import { load } from "../../../lib/page";
-import { ApiError } from "../../../lib/api";
+import { ApiError, overCap } from "../../../lib/api";
 
 const name = repoParam(Astro.params);
 const ref = Astro.url.searchParams.get("ref") ?? undefined;
@@ -25,7 +25,7 @@ const data = await load(Astro, () => Promise.all([
   ).catch((e) => {
     if (!ref && e instanceof ApiError && e.status === 404) return { commits: [], next: null };
     // Past the engine's walk caps (paging very deep): GitHub's "Timeout" and what to do, shown.
-    if (e instanceof ApiError && e.status === 422) return { commits: [], next: null, timedOut: true };
+    if (overCap(e)) return { commits: [], next: null, timedOut: true };
     throw e;
   }),
 ]));
@@ -60,7 +60,7 @@ const timedOut = "timedOut" in page;
     )}
     {timedOut ? (
       <Flash variant="attention" live title="This is too far back to page to.">
-        Paging this deep walks too much history at once. <a href={commitsPath(name, { ref })}>Start again from the newest commits</a>, or open an older commit and follow its history from there.
+        Paging this deep walks too much history at once. {after && <><a href={commitsPath(name, { ref: after, path })}>List the history from this commit</a>, or </>}<a href={commitsPath(name, { ref })}>{after ? "start" : "Start"} again from the newest commits</a>.
       </Flash>
     ) : commits.length === 0 ? <p class="empty">{branches.length === 0 ? "No commits yet: nothing has been pushed to this repository." : path && next ? "No changes to this path in this stretch of history; look further back." : `No commits${path ? ` change ${path}` : ""}${paged ? " after this point" : ""}.`}</p> : <CommitTable repo={name} commits={commits} checks={checks} caption={path ? `Commits that changed ${path} on ${shown}, newest first` : `History of ${shown}, newest first`} />}
     <Pagination label="Commit pages" newest={paged ? commitsPath(name, { ref, path }) : undefined} older={next ?? undefined} />
