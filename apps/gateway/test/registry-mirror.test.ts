@@ -1,0 +1,80 @@
+// The Registry's mirror to DB_ACCOUNTS (program reads.md; src/mirror.ts): writes reach D1 before
+// they return, carry a bookmark, survive a D1 failure through the alarm, and D1 rebuilds from the DO.
+import { env, runDurableObjectAlarm, runInDurableObject, SELF } from "cloudflare:test";
+import { describe, expect, it } from "vitest";
+import { statements, D1_MIGRATIONS } from "../src/d1migrate";
+import type { Env } from "../src/env";
+import { REGISTRY_MIRROR } from "../src/registry";
+
+const e = env as unknown as Env;
+const ADMIN = { authorization: "Bearer test-admin", "content-type": "application/json" };
+const reg = () => e.REGISTRY.get(e.REGISTRY.idFromName("registry"));
+const post = (path: string, body: unknown) => SELF.fetch(`http://h${path}`, { method: "POST", headers: ADMIN, body: JSON.stringify(body) });
+const d1Rows = async (t: string, order: string) => (await e.DB_ACCOUNTS.prepare(`SELECT * FROM ${t} ORDER BY ${order}`).all()).results;
+const doRows = (t: string, cols: readonly string[], order: string) =>
+  runInDurableObject(reg(), (_i, state) => state.storage.sql.exec(`SELECT ${cols.join(", ")} FROM ${t} ORDER BY ${order}`).toArray());
+const ORDER: Record<string, string> = { accounts: "id", repos: "id", grants: "repo, agent" };
+
+describe("Registry → DB_ACCOUNTS", () => {
+  it("a write is in D1 when it returns, and its response carries the bookmark", async () => {
+    const res = await post("/acceptance/agents", { name: "mir-a" });
+    expect(res.status).toBe(201);
+    await res.text();
+    expect(res.headers.get("x-githost-bookmark")).toMatch(/^accounts=[0-9a-f-]+$/);
+    expect(await e.DB_ACCOUNTS.prepare("SELECT login, type FROM accounts WHERE login_lc = 'mir-a'").first()).toEqual({ login: "mir-a", type: "Bot" });
+    const r = await post("/acceptance/repos", { name: "mir-r", writers: ["mir-a"], readers: [] });
+    expect(r.status).toBe(201);
+    await r.text();
+    expect((await e.DB_ACCOUNTS.prepare("SELECT agent, role FROM grants WHERE repo = 'mir-r'").all()).results).toEqual([{ agent: "mir-a", role: "writer" }]);
+    // A read sent with that bookmark reads from it on (locally: the primary, always).
+    const g = await SELF.fetch("http://h/api/agents?limit=500", { headers: { ...ADMIN, "x-githost-bookmark": r.headers.get("x-githost-bookmark")! } });
+    expect(g.status).toBe(200);
+    expect(((await g.json()) as { name: string }[]).map((a) => a.name)).toContain("mir-a");
+  });
+
+  it("a write that checks an account an earlier request made asks the DO, not a replica that may lag", async () => {
+    expect((await post("/acceptance/agents", { name: "mir-lag" })).status).toBe(201);
+    // As if the replica this request reads hadn't caught up: the account is only in the DO.
+    await e.DB_ACCOUNTS.prepare("DELETE FROM accounts WHERE login_lc = 'mir-lag'").run();
+    const res = await SELF.fetch("http://h/api/repos/mir-r/grants/mir-lag", { method: "PUT", headers: ADMIN, body: JSON.stringify({ role: "reader" }) });
+    expect(res.status, await res.text()).toBe(200);
+    await reg().remirror("mir-lag");
+    while (await runDurableObjectAlarm(reg()));
+  });
+
+  it("D1 matches the DO, table by table", async () => {
+    for (const t of REGISTRY_MIRROR) expect(await d1Rows(t.name, ORDER[t.name])).toEqual(await doRows(t.name, t.cols, ORDER[t.name]));
+  });
+
+  it("a failed mirror stays in the outbox, and the alarm delivers it", async () => {
+    await e.DB_ACCOUNTS.exec("ALTER TABLE grants RENAME TO grants_away");
+    const r = await post("/acceptance/repos", { name: "mir-fail", writers: ["mir-a"], readers: [] });
+    expect(r.status).toBe(201); // the DO is the truth: the write stands
+    await r.text();
+    expect(r.headers.get("x-githost-bookmark")).toBeNull();
+    expect(await runInDurableObject(reg(), (_i, state) => state.storage.sql.exec<{ n: number }>("SELECT count(*) AS n FROM mirror_outbox").one().n)).toBeGreaterThan(0);
+    await e.DB_ACCOUNTS.exec("ALTER TABLE grants_away RENAME TO grants");
+    await runDurableObjectAlarm(reg());
+    expect(await runInDurableObject(reg(), (_i, state) => state.storage.sql.exec<{ n: number }>("SELECT count(*) AS n FROM mirror_outbox").one().n)).toBe(0);
+    expect(await e.DB_ACCOUNTS.prepare("SELECT agent FROM grants WHERE repo = 'mir-fail'").first("agent")).toBe("mir-a");
+  });
+
+  it("remirror rebuilds a wiped D1 from the DO", async () => {
+    for (const t of REGISTRY_MIRROR) await e.DB_ACCOUNTS.prepare(`DELETE FROM ${t.name}`).run();
+    expect(await d1Rows("accounts", "id")).toEqual([]);
+    expect(await reg().remirror()).toBeGreaterThan(0);
+    while (await runDurableObjectAlarm(reg()));
+    for (const t of REGISTRY_MIRROR) expect(await d1Rows(t.name, ORDER[t.name])).toEqual(await doRows(t.name, t.cols, ORDER[t.name]));
+  });
+
+  it("reads before the writer has ever started find nothing, not an error", async () => {
+    // A fresh database: drop what migrations made, as if the Registry hadn't woken yet.
+    const names = (await e.DB_ACCOUNTS.prepare("SELECT type, name FROM sqlite_master WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%'").all<{ type: string; name: string }>()).results;
+    for (const n of names) await e.DB_ACCOUNTS.exec(`DROP ${n.type.toUpperCase()} ${n.name}`);
+    const g = await SELF.fetch("http://h/api/agents", { headers: ADMIN });
+    expect(g.status).toBe(200);
+    expect(await g.json()).toEqual([]);
+    // Put it back (the rest of this file's isolated storage doesn't care, but be tidy).
+    await e.DB_ACCOUNTS.batch(D1_MIGRATIONS.accounts.flatMap((f) => statements(f.sql)).map((s) => e.DB_ACCOUNTS.prepare(s)));
+  });
+});

@@ -14,12 +14,13 @@ import type { AccountInfo, OwnedAgent } from "../accounts/account";
 import { MAX_AGENTS } from "../accounts/account";
 import { createAccount } from "../accounts/create";
 import { ACCEPTANCE_ORG, invalidLogin, validLogin } from "../accounts/names";
-import { accountStub, type Env, indexStub, registry } from "../env";
+import { accountStub, type Env, indexStub } from "../env";
 import { actorOf, type EventActor } from "../events/emit";
 import { csrf, HttpError } from "./http";
 import { limitsOf, validCaps } from "../accounts/ratelimit";
 import { fullUser, iso } from "./shapes";
 import { ghFail, ghJson, pageResponse, paging, type Route, type V3Ctx } from "./v3";
+import { registryWrite } from "../registry-client";
 
 const MAX_NAME = 255;
 const MAX_BIO = 160;
@@ -165,7 +166,7 @@ async function revokeAgent(c: V3Ctx): Promise<Response> {
   if (!(await list.ownsAgent(login))) ghFail(404, "Not Found");
   // The security-critical step first: the agent's credentials end before any list says so.
   await accountStub(c.env, login).revokeAll(by(c));
-  await Promise.all([list.markAgent(login, true), registry(c.env).setRevoked(login, true)]);
+  await Promise.all([list.markAgent(login, true), registryWrite(c.env, (r) => r.setRevoked(login, true))]);
   return new Response(null, { status: 204 });
 }
 
@@ -176,7 +177,7 @@ async function restoreAgent(c: V3Ctx): Promise<Response> {
   const list = accountStub(c.env, owner.login);
   if (!(await list.ownsAgent(login))) ghFail(404, "Not Found");
   const a = (await accountStub(c.env, login).restore(by(c))) ?? ghFail(404, "Not Found");
-  await Promise.all([list.markAgent(login, false), registry(c.env).setRevoked(login, false)]);
+  await Promise.all([list.markAgent(login, false), registryWrite(c.env, (r) => r.setRevoked(login, false))]);
   return ghJson(agentShape(c.origin, owner, { login: a.login, id: a.id, name: a.name, createdAt: a.createdAt, revoked: false }));
 }
 
