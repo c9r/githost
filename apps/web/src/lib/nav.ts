@@ -41,7 +41,7 @@ export interface Section {
   icon: IconName;
 }
 export const SECTIONS: readonly Section[] = [
-  { key: "home", label: "Needs you", href: dashboardPath(), icon: "inbox" },
+  { key: "home", label: "Overview", href: dashboardPath(), icon: "inbox" },
   { key: "repos", label: "Repositories", href: reposPath(), icon: "repo" },
   { key: "pulls", label: "Pull requests", href: pullsPath(), icon: "git-pull-request" },
   { key: "agents", label: "Agents", href: agentsPath(), icon: "people" },

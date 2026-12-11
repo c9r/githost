@@ -9,7 +9,7 @@
   z-index: var(--z-header);
 }
 /* No vertical padding: the sections take the header's full height, so the current one's bar sits
-   on the header's bottom border; everything else is centred in the 3.5rem row. */
+   on the header's bottom border; everything else is centered in the 3.5rem row. */
 .app-header-inner {
   max-width: var(--page-max);
   margin: 0 auto;
@@ -40,7 +40,7 @@
 
 /* Sections, inline beside the brand at lg and up. */
 /* Sections, inline beside the brand at lg and up. Each link is the header's full height with its
-   text centred; the current one is marked only by a 2px --border-current bar ON the header's
+   text centered; the current one is marked only by a 2px --border-current bar ON the header's
    bottom border (overlapping it, as the repository tabs' bar sits on theirs), the item's full
    width. No background, current or hovered. Hover: a --border-default bar in the same place. */
 .sections {
@@ -189,7 +189,7 @@ summary::-webkit-details-marker {
 
 /* The unread dot: inside the button, 8px, 5px in from its top and right edges (4px from the padding
    box, inside the 1px border), ringed 2px in the button's own background in each state so it
-   reads as cut out of the button, not pinned on its corner. The glyph stays centred. */
+   reads as cut out of the button, not pinned on its corner. The glyph stays centered. */
 .notif {
   --notif-ring: var(--bg-header);
 }
@@ -624,7 +624,7 @@ main:focus {
   padding: var(--space-5) var(--page-pad);
 }
 
-/* Forced colours drop background fills, and with them a current item's only indicator. Keep that
+/* Forced colors drop background fills, and with them a current item's only indicator. Keep that
    one indicator as the system's selected fill (still a fill, still no bar or border). */
 @media (forced-colors: active) {
   .nav-list a[aria-current="page"],

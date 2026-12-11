@@ -638,8 +638,8 @@ export class CiStore {
        VALUES ('job', ?, ?, ?, '[]', ?, ?, ?, 'Approval required', 'completed', 'action_required', '[]', ?, ?, ?, ?, 'github-actions', ?)`,
       r.id, r.attempt, APPROVAL_JOB, r.suite_id, r.sha, r.ref, now, now, now, now,
       JSON.stringify({
-        title: "This run waits for approval",
-        summary: `Pull request #${pr.number} comes from a fork, and ${who} can't write to this repository, so its workflows don't run until someone who can approves them: Approve on this run's page or the pull request, or POST /repos/{owner}/{repo}/actions/runs/${r.id}/approve.`,
+        title: "This run is from a fork and hasn't started",
+        summary: `Pull request #${pr.number} comes from a fork, and ${who} can't write to this repository, so its workflows run once someone with write access approves them: Approve on this run's page or the pull request, or POST /repos/{owner}/{repo}/actions/runs/${r.id}/approve.`,
         text: null,
       }),
     );
@@ -663,7 +663,7 @@ export class CiStore {
       if (!r) return err(404, "workflow run not found");
       const jobs = this.jobsOf(id, r.attempt);
       if (r.conclusion !== "action_required" || !jobs.length || !jobs.every((j) => j.job_key === APPROVAL_JOB))
-        return err(403, "This workflow run is not waiting for approval");
+        return err(403, "This workflow run has no pending approval");
       const prev = JSON.parse(this.sql.exec<{ d: string }>("SELECT dispatch AS d FROM ci_runs WHERE id = ?", id).one().d) as Dispatch;
       // The author rule (canDecide's), then the run's approval decision is settled by the approver.
       const refused = approveRun(this.sql, id, prev.pr?.number ?? null, actor, now);
@@ -857,7 +857,7 @@ export class CiStore {
       if (!r) return err(404, "workflow run not found");
       if (r.status !== "completed") return err(403, "This workflow run is not completed; cancel it or wait for it to finish");
       // Approval is its own step (approve), so who let a fork's code run is always on record.
-      if (r.conclusion === "action_required") return err(403, "This workflow run is waiting for approval; approve it to run it");
+      if (r.conclusion === "action_required") return err(403, "This workflow run has not been approved yet");
       let jobs: string[] | undefined;
       if (failedOnly) {
         jobs = this.jobsOf(id, r.attempt)

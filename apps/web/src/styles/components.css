@@ -349,7 +349,7 @@ h2 .counter {
    org tabs) and the header's sections (shell.css places theirs on the header's bottom border).
    A flat 2px line along the bottom edge, drawn as the ::after's border (not an inset box-shadow
    on the rounded box, which follows the corners and tapers at both ends; not a background, which
-   forced-colors mode drops: a border stays, in the system's text colour). Only on straight edges
+   forced-colors mode drops: a border stays, in the system's text color). Only on straight edges
    with no fill: never a bar on a rounded box. */
 .underline-nav a::after,
 .sections a::after {
