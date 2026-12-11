@@ -81,6 +81,7 @@ export async function exportRoutes(req: Request, env: Env, url: URL, who: Who, r
     const after = Number(url.searchParams.get("after") ?? 0);
     if (!Number.isSafeInteger(after) || after < 0) return err(400, "after must be a row number");
     const page = await who.stub.exportRows(id, arg, after);
+    if (page && "gone" in page) return err(409, page.gone);
     return page ? json(page) : err(404, "no such table in this export");
   }
   if (what === "objects" && m === "GET") {
