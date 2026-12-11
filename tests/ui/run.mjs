@@ -1,0 +1,209 @@
+#!/usr/bin/env node
+// The UI gate: visual regressions and the state rule, on /-/ui and the key pages.
+//
+//   node tests/ui/run.mjs --serve             check against tests/ui/baselines (gate.mjs suite "ui")
+//   node tests/ui/run.mjs --serve --update    shoot new baselines (pnpm ui:baselines), then commit them
+//   [--only ui,needs-you] [--plant fill-bar|bar-radius|shift] [--base URL --seed FILE] [--keep]
+//
+// 1. Self-test (tests/ui/selftest.mjs): planted state-rule violations and a 1px shift must fail.
+// 2. Serve githost (scripts/serve.mjs, GITHOST_PREBUILT honoured) with the dev clock, seed it with
+//    scripts/seed-demo.mjs and seed-ci.mjs at a fixed SEED_NOW, so commit ids and recorded times repeat.
+// 3. For every page, light and dark, 1440 and 390: load it signed in as the seeded admin, freeze
+//    relative times at SEED_NOW (shoot.mjs normalize), shoot the full page at 1x and compare it with
+//    tests/ui/baselines/<page>.<theme>.<width>.png (pixelmatch); then check the state rule in the DOM
+//    at rest and with every interactive item forced into hover, focus and active.
+// Fails (exit 1) on any differing page, with the diff, actual and baseline images written to
+// $UI_DIFF_DIR (gate.mjs sets it beside its logs; else a temp dir) and their paths printed, and on
+// any state-rule violation, with page, theme, width, state, selector and the indicators found.
+// --plant injects a known violation into every page, to see a failing run (docs/UI.md).
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { createInterface } from "node:readline";
+import { fileURLToPath } from "node:url";
+import { startFakeRunner } from "../api/fake-runner.mjs";
+import { seedCi } from "../../scripts/seed-ci.mjs";
+import { servePort } from "../port.mjs";
+import { checkStates, compare, fullShot, normalize, pack } from "./shoot.mjs";
+import { selfTest } from "./selftest.mjs";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
+const BASELINES = join(root, "tests/ui/baselines");
+const args = process.argv.slice(2);
+const opt = (k) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : undefined; };
+const flag = (k) => args.includes(k);
+const UPDATE = flag("--update");
+const ONLY = opt("--only")?.split(",");
+const PLANT = opt("--plant");
+// The story's "now": every seeded time is before it, and relative times are read at it.
+const SEED_NOW = "2026-12-01T12:00:00.000Z";
+const THEMES = ["light", "dark"];
+const WIDTHS = [1440, 390];
+
+/** The pages, from the seed's ids. `mask`: selectors hidden in the shot (what the seed can't freeze). */
+const PAGES = (s) => [
+  { id: "ui", path: "/-/ui" },
+  { id: "needs-you", path: "/" },
+  { id: "pull", path: `/acceptance/atlas/pull/${s.pulls.diacritics}` },
+  { id: "pull-files", path: `/acceptance/atlas/pull/${s.pulls.diacritics}/files` },
+  { id: "code", path: "/acceptance/atlas" },
+  { id: "actions", path: "/acceptance/atlas/actions" },
+  { id: "notifications", path: "/notifications" },
+  { id: "settings", path: "/settings/profile" },
+];
+const PLANTS = {
+  // The header's current section keeps its bar and gains a fill.
+  "fill-bar": '.sections a[aria-current="page"], .underline-nav a[aria-current="page"] { background: rgb(221, 221, 238) !important; }',
+  // The header's current section, rounded: its bar now sits on a rounded box.
+  "bar-radius": '.sections a[aria-current="page"], .underline-nav a[aria-current="page"] { border-radius: 6px !important; }',
+  // Every page's first heading, 1px down.
+  shift: "main h1, main h2 { position: relative; top: 1px; }",
+};
+if (PLANT && !PLANTS[PLANT]) { console.error(`--plant: one of ${Object.keys(PLANTS).join(", ")}`); process.exit(2); }
+
+const t0 = performance.now();
+const say = (s) => console.log(`[ui ${((performance.now() - t0) / 1000).toFixed(0).padStart(4)}s] ${s}`);
+const TOKEN = process.env.ACCEPTANCE_TOKEN || `ui-gate-${process.pid}`;
+let BASE = opt("--base"), seedFile = opt("--seed");
+let server, runner, browser, work;
+const cleanup = () => {
+  server?.kill("SIGTERM");
+  if (work) rmSync(work, { recursive: true, force: true, maxRetries: 3 });
+  work = null;
+};
+process.on("exit", cleanup);
+for (const [sig, code] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]]) process.once(sig, () => process.exit(code));
+
+let failures = 0;
+try {
+  const { chromium } = await import("playwright-core");
+  browser = process.env.PROGRAM_BROWSER
+    ? await chromium.connectOverCDP(process.env.PROGRAM_BROWSER)
+    : await chromium.launch(opt("--executable") ? { executablePath: opt("--executable") } : { channel: "chrome" });
+  const version = browser.version();
+
+  // 1. The gate's own proof.
+  const st = await selfTest(browser);
+  for (const f of st) console.log(`FAIL self-test: ${f}`);
+  failures += st.length;
+  say(st.length ? "self-test FAILED" : "self-test passed: planted fill+bar, bar on a rounded box, hover fill+bar, a 1px shift and a faint fill each fail; clean controls pass");
+
+  // 2. A seeded host.
+  if (!BASE) {
+    const port = await servePort();
+    BASE = `http://127.0.0.1:${port}`;
+    runner = await startFakeRunner();
+    server = spawn(process.execPath, [join(root, "scripts/serve.mjs")], {
+      cwd: root,
+      env: { ...process.env, PORT: String(port), ACCEPTANCE_TOKEN: TOKEN, GITHOST_DEV_CLOCK: "1", RUNNER_URL: runner.url },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    server.stderr.on("data", () => {});
+    await new Promise((ok, bad) => {
+      createInterface({ input: server.stdout }).on("line", (l) => l.includes("ready") && ok());
+      server.on("exit", (c) => bad(new Error(`serve exited (${c})`)));
+    });
+    for (let i = 0; i < 30; i++) {
+      if (await fetch(`${BASE}/signin`).then((r) => r.ok, () => false)) break;
+      await new Promise((ok) => setTimeout(ok, 500));
+    }
+    say(`serving ${BASE}`);
+  }
+  if (!seedFile) {
+    work = mkdtempSync(join(resolve(tmpdir()), "githost-ui-"));
+    const env = { ...process.env, BASE, ACCEPTANCE_TOKEN: TOKEN, SEED_NOW };
+    const r = spawnSync(process.execPath, [join(root, "scripts/seed-demo.mjs"), work], { env, encoding: "utf8" });
+    if (r.status !== 0) throw new Error(`seed failed:\n${r.stdout.split("\n").slice(-6).join("\n")}\n${r.stderr}`);
+    seedFile = join(work, "seed.json");
+    const demo = JSON.parse(readFileSync(seedFile, "utf8"));
+    process.env.SEED_NOW = SEED_NOW; // seed-ci reads it
+    if (runner) demo.ci = await seedCi({ base: BASE, admin: TOKEN, human: { name: demo.human, token: demo.token }, runner });
+    writeFileSync(seedFile, JSON.stringify(demo));
+    say("seeded");
+  }
+  const seed = JSON.parse(readFileSync(seedFile, "utf8"));
+  const session = await (await fetch(`${BASE}/api/session`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: seed.human, token: seed.token }) })).json();
+  const pages = PAGES(seed).filter((p) => !ONLY || ONLY.includes(p.id));
+
+  // 3. Shoot, compare, check.
+  const diffDir = process.env.UI_DIFF_DIR ? resolve(process.env.UI_DIFF_DIR) : mkdtempSync(join(resolve(tmpdir()), "githost-ui-diff-"));
+  mkdirSync(diffDir, { recursive: true });
+  if (UPDATE) mkdirSync(BASELINES, { recursive: true });
+  const manifestPath = join(BASELINES, "manifest.json");
+  const manifest = existsSync(manifestPath) ? JSON.parse(readFileSync(manifestPath, "utf8")) : null;
+  if (!UPDATE && manifest && manifest.browser !== version)
+    console.log(`WARN baselines were shot with ${manifest.browser}, this browser is ${version}: anti-aliasing may differ (pnpm ui:baselines to reshoot)`);
+  const visual = [], rules = [];
+  const written = [], changed = [];
+  await Promise.all(THEMES.flatMap((theme) => WIDTHS.map(async (width) => {
+    const ctx = await browser.newContext({ viewport: { width, height: width < 600 ? 844 : 900 }, deviceScaleFactor: 1, colorScheme: theme, reducedMotion: "reduce" });
+    ctx.setDefaultTimeout(120_000); // a loaded machine (the gate runs beside its other suites)
+    await ctx.addCookies([{ name: "githost_session", value: session.session, url: BASE }]);
+    try {
+      for (const p of pages) {
+        const name = `${p.id}.${theme}.${width}`;
+        const page = await ctx.newPage();
+        try {
+          const res = await page.goto(BASE + p.path, { waitUntil: "load" });
+          if (res?.status() !== 200) { visual.push(`${name}: ${p.path} answered ${res?.status()}`); continue; }
+          await normalize(page, { now: Date.parse(SEED_NOW), mask: p.mask });
+          if (PLANT) await page.addStyleTag({ content: PLANTS[PLANT] });
+          const png = pack(await fullShot(page));
+          const file = `${name}.png`;
+          if (UPDATE) {
+            // Rewrite only what changed: an unchanged page leaves its file (and git) alone.
+            const old = existsSync(join(BASELINES, file)) ? readFileSync(join(BASELINES, file)) : null;
+            if (!old || compare(png, old).pixels !== 0) { writeFileSync(join(BASELINES, file), png); changed.push(file); }
+            written.push(file);
+          }
+          else if (!existsSync(join(BASELINES, file))) {
+            writeFileSync(join(diffDir, `${name}.actual.png`), png);
+            visual.push(`${name}: no baseline tests/ui/baselines/${file} (pnpm ui:baselines makes it)\n    actual   ${join(diffDir, `${name}.actual.png`)}`);
+          } else {
+            const r = compare(png, readFileSync(join(BASELINES, file)));
+            if (!r.ok) {
+              writeFileSync(join(diffDir, `${name}.actual.png`), png);
+              writeFileSync(join(diffDir, `${name}.baseline.png`), readFileSync(join(BASELINES, file)));
+              if (r.diff) writeFileSync(join(diffDir, `${name}.diff.png`), r.diff);
+              visual.push(`${name} (${p.path}): ${r.why}\n` +
+                (r.diff ? `    diff     ${join(diffDir, `${name}.diff.png`)}\n` : "") +
+                `    actual   ${join(diffDir, `${name}.actual.png`)}\n    baseline ${join(diffDir, `${name}.baseline.png`)}`);
+            }
+          }
+          const cdp = await ctx.newCDPSession(page);
+          for (const v of await checkStates(page, cdp))
+            rules.push(`${p.id} (${p.path}) ${theme} ${width} [${v.states.join(", ")}]: ${v.problem}: ${v.selector}\n    ${v.indicators.join("; ")}`);
+        } finally {
+          await page.close();
+        }
+      }
+    } finally {
+      await ctx.close();
+    }
+  })));
+  const shots = pages.length * THEMES.length * WIDTHS.length;
+  if (UPDATE) {
+    // Baselines no page makes any more go, so the folder holds only what is checked.
+    if (!ONLY) for (const f of readdirSync(BASELINES)) if (f.endsWith(".png") && !written.includes(f)) unlinkSync(join(BASELINES, f));
+    writeFileSync(manifestPath, JSON.stringify({ browser: version, seedNow: SEED_NOW, widths: WIDTHS, themes: THEMES, pages: PAGES(seed).map((p) => p.id) }, null, 2) + "\n");
+    say(`${changed.length} of ${written.length} baselines changed in tests/ui/baselines (${version})${changed.length ? `: ${changed.join(", ")}` : ""}; review them (git diff --stat, open the PNGs) and commit them with the change`);
+  } else if (visual.length) {
+    console.log(`\nFAIL visual: ${visual.length} of ${shots} shots differ from tests/ui/baselines. If the change is intended, \`pnpm ui:baselines\` and commit the new PNGs with it.`);
+    for (const v of visual) console.log(`  ${v}`);
+  } else say(`visual: ${shots} shots match their baselines`);
+  if (rules.length) {
+    console.log(`\nFAIL state rule: ${rules.length} items show two indicators or a bar on a rounded box (docs/UI.md "Checking your page"):`);
+    for (const r of rules) console.log(`  ${r}`);
+  } else say(`state rule: clean on ${shots} page views at rest, hover, focus and active`);
+  failures += (UPDATE ? 0 : visual.length) + rules.length;
+} catch (e) {
+  failures++;
+  console.log(`FAIL ${e.stack ?? e.message}`);
+} finally {
+  await browser?.close().catch(() => {});
+  runner?.close();
+  cleanup();
+}
+say(failures ? `FAILED (${failures})` : "passed");
+process.exit(failures ? 1 : 0);

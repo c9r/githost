@@ -479,3 +479,46 @@ the platform browser; add your page to its list. `pnpm test:web` runs axe on eve
 in the real Chrome (light at 390, dark at 1440): that run also fails any page wider than its
 viewport and catches what jsdom can't compute (contrast, link-in-text-block,
 scrollable-region-focusable). Run it with `$PROGRAM_BROWSER` set before landing UI changes.
+
+### The UI gate: visual regressions and the state rule (`pnpm test:ui`)
+
+`pnpm gate:quick` runs it as the suite `ui` (`tests/ui/run.mjs`); `pnpm test:ui` runs it alone
+(`--only ui,code` for some pages). It serves githost, seeds it with `scripts/seed-demo.mjs` and
+`seed-ci.mjs` at a fixed `SEED_NOW` (2026-12-01 12:00 UTC: commit ids and every recorded time
+repeat run to run), signs in as the seeded admin and, for /-/ui, Needs you, a PR's conversation
+and files, the Code tab, Actions, notifications and settings, light and dark, 1440 and 390:
+
+1. **Visual diff.** A full-page shot at 1x, compared with `tests/ui/baselines/<page>.<theme>.<width>.png`
+   (pixelmatch, exact colours (threshold 0), anti-aliased pixels ignored, 0 differing pixels allowed). Before the
+   shot, relative times are read at `SEED_NOW`, the serve's port, commit ids and a running job's
+   elapsed time are fixed (`tests/ui/shoot.mjs` `normalize`), and text is drawn without smoothing:
+   same layout and glyphs, no anti-aliasing noise, PNGs five times smaller. A failure prints, per
+   page, the number of pixels and the paths of `<page>.diff.png` (red: what changed), `.actual.png`
+   and `.baseline.png` (in `ui-diff/` beside the gate's logs, or a temp dir run alone).
+2. **State rule.** One indicator per state: a current, selected or pressed item
+   (`aria-current`, `aria-selected="true"`, `aria-pressed="true"`), and any link, button or tab
+   while hovered, focused or pressed, shows a **fill or a bar, never both**; and a **bar never sits on
+   an element with `border-radius`**. Checked from computed styles in Chrome
+   (`tests/ui/rule.mjs`), at rest and with every interactive item forced into `:hover`,
+   `:focus-visible` and `:active` through CDP, with every `<details>` open (menus, the phone
+   drawer). A fill is a background that differs from the one behind the item (or a gradient, or a
+   pseudo-element covering it); a bar is a border side ≥ 2px thicker than its opposite, a one-sided
+   box-shadow (offset ≥ 2px, no blur or spread), or a `::before`/`::after` ≤ 4px thick and ≥ 8px
+   long (on the item, or on a parent it is the only child of). Borders and outlines all round a
+   rounded button, field or card are not indicators. A failure names page, theme, width, states,
+   the item's selector and the indicators found, e.g.
+   `code (/acceptance/atlas) light 1440 [rest, hover]: fill and bar: nav.sections > ul > li > a[aria-current="page"]…  background rgb(221, 221, 238) on rgb(…); ::after 2px horizontal bar`.
+3. **Self-test.** Every run first proves itself on fixtures (`tests/ui/selftest.mjs`): a planted
+   fill+bar, a bar on a rounded box and a hover that adds both must fail the rule, clean controls
+   (underline tab, filled pill, rounded bordered buttons, focus rings) must pass, a box moved
+   1px and a faint background change must fail the diff. `pnpm test:ui --plant fill-bar|bar-radius|shift` plants one of these in
+   every real page to see a failing run.
+
+**When your change moves pixels on purpose** (tokens, components, a page): run
+`pnpm ui:baselines` (it rewrites only the PNGs whose pixels changed and removes ones no page makes),
+open the changed PNGs (`git status tests/ui/baselines`), and commit them in the same commit as the
+change, saying in the message which pages moved and why. Reviewers see the before and after in the
+diff. Baselines come from the platform browser (`$PROGRAM_BROWSER`; `manifest.json` records its
+version, and a check on another version warns); shoot them on this machine, never by hand. A new key
+page: add it to `PAGES` in `tests/ui/run.mjs` and run `pnpm ui:baselines`. They cost ~4 MB in
+the tree, and each refresh adds only the pages that changed to the history.
