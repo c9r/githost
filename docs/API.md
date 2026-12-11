@@ -67,6 +67,10 @@ agents.) Bootstrapping locally: use `$ACCEPTANCE_TOKEN` to create the first huma
 Every account (people, agents, organizations) by login: `[{"name", "id", "type", "owner",
 "siteAdmin", "revoked", "createdAt"}]`, with `Link: rel="next"` when the page is full.
 
+### `GET /api/admin/export/accounts?after=<login>&limit=500` (admin)
+The same list, from the Registry Durable Object rather than its D1 read copy, for the accounts
+backup: a backup must not miss an account the copy lags behind. One call a page.
+
 ### `GET /api/admin/accounts/:login` (admin)
 One account's profile, for the accounts backup: `{"login", "id", "type", "name", "bio", "owner",
 "siteAdmin", "baseRole" (organizations), "rateLimit" (people and agents), "revoked",

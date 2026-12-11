@@ -177,6 +177,21 @@ export class Registry extends DurableObject<Env> {
   }
 
   /**
+   * Every account by login, a page at a time, for the accounts export (docs/BACKUP.md): from
+   * this object, the source of truth, not the D1 copy, which can lag or miss rows. Admin-only,
+   * rare and bounded (at most 500 a call, a keyset on login_lc); the client drives the pages.
+   */
+  exportAccounts(after = "", limit = 500): AccountItem[] {
+    return this.sql
+      .exec<{ name: string; id: number; type: AccountRef["type"]; owner: string | null; site_admin: number; revoked: number; created_at: number }>(
+        "SELECT login AS name, id, type, owner, site_admin, revoked, created_at FROM accounts WHERE login_lc > lower(?) ORDER BY login_lc LIMIT ?",
+        after, Math.max(1, Math.min(limit, 500)),
+      )
+      .toArray()
+      .map((a) => ({ name: a.name, id: a.id, type: a.type, owner: a.owner, siteAdmin: !!a.site_admin, revoked: !!a.revoked, createdAt: a.created_at }));
+  }
+
+  /**
    * The post-deploy call (src/mirror-sync.ts: POST /api/admin/mirror/sync for a site administrator
    * after a deploy by hand, POST /internal/mirror/sync on loopback for serve). Reads never wake this DO,
    * so until something does, DB_ACCOUNTS lacks the tables and rows it holds. Applies the D1 migrations and
