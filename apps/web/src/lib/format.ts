@@ -268,6 +268,12 @@ export function comparePath(repo: string, base?: string | null, head?: string | 
 export function archivePath(repo: string, ref: string, format: "tar.gz" | "zip"): string {
   return `/api/repos/${seg(repo)}/archive/${seg(ref)}.${format}`;
 }
+/** The /api listing of a directory at `ref` (JSON; up to 10,000 entries, docs/API.md). */
+export function treeApiPath(repo: string, ref: string, path = ""): string {
+  const q = new URLSearchParams({ ref });
+  if (path) q.set("path", path);
+  return `/api/repos/${seg(repo)}/tree?${q}`;
+}
 /** The raw bytes of a file at `ref`. */
 export function rawPath(repo: string, ref: string, path: string): string {
   return `/api/repos/${seg(repo)}/raw?${new URLSearchParams({ ref, path })}`;
