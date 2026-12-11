@@ -12,7 +12,10 @@ export async function mergeQueue(t) {
   const R = `${t.R}-mq`;
   const alice = await mk("mqalice");
   const bob = await mk("mqbob");
-  await ok("POST", "/api/repos", { body: { name: R, writers: [alice.name, bob.name], readers: [] } });
+  // CI's identity: a third writer, whose check posts trigger the landings. The queue's steps must
+  // still act as each entry's enqueuer (the land step authorizes the event's actor).
+  const carol = await mk("mqcarol");
+  await ok("POST", "/api/repos", { body: { name: R, writers: [alice.name, bob.name, carol.name], readers: [] } });
   const api = (p) => `/api/repos/${R}${p}`;
   const v3 = (p) => `/api/v3/repos/acceptance/${R}${p}`;
   const work = join(tmp, "mq");
@@ -44,7 +47,7 @@ export async function mergeQueue(t) {
     return ok("POST", api("/pulls"), { auth: bearer(who), body: { title: `Add ${name}`, head: name, base: "main" } });
   };
   /** CI's verdict at `sha`, as the CI service would post it. */
-  const ci = (sha, state) => ok("POST", v3(`/statuses/${sha}`), { auth: bearer(alice), body: { state, context: "ci" } });
+  const ci = (sha, state) => ok("POST", v3(`/statuses/${sha}`), { auth: bearer(carol), body: { state, context: "ci" } });
   const gql = async (who, query, variables) => {
     const r = await call("POST", "/api/graphql", { auth: `token ${who.token}`, body: { query, variables } });
     eq(r.status, 200, `graphql ${r.text}`);
@@ -123,7 +126,9 @@ export async function mergeQueue(t) {
     eq(await tip(), g2.head_sha, "main is #2's group");
     // The repository's ref log, newest first: main's last two moves.
     const log = (await ok("GET", api("/log"))).filter((e) => e.ref === "refs/heads/main").slice(0, 2).reverse();
+    // Attributed to each enqueuer, not to carol, whose check posts triggered both landings.
     eq(log.map((e) => [e.agent, e.old, e.new]), [[alice.name, base, g1.head_sha], [bob.name, g1.head_sha, g2.head_sha]], "main fast-forwarded twice, attributed");
+    eq((await pull(p2.number)).merged_by?.login, bob.name, "#2 merged by bob");
     eq((await queue()).entries, [], "queue empty");
     eq((await git(work, "ls-remote", remote(R, bob), "refs/heads/gh-readonly-queue/*")).trim(), "", "group refs gone");
   });
@@ -157,6 +162,29 @@ export async function mergeQueue(t) {
     await ci(gc2.head_sha, "success");
     await wait(() => pull(c.number), (p) => p.merged, "#c merged");
     eq([(await pull(a.number)).merged, await tip()], [true, gc2.head_sha], "#a then #c landed");
+  });
+
+  await check("merge queue: REBASE onto an unchanged base fast-forwards: the group is the pull request's own head", async () => {
+    await ok("PUT", api("/branches/main/protection"), {
+      body: {
+        required_status_checks: { strict: true, contexts: ["ci"] },
+        required_pull_request_reviews: null,
+        enforce_admins: true,
+        restrictions: null,
+        merge_queue: { check_response_timeout_minutes: 30, grouping_strategy: "ALLGREEN", max_entries_to_build: 5, max_entries_to_merge: 5, min_entries_to_merge: 1, min_entries_to_merge_wait_minutes: 0, merge_method: "REBASE" },
+      },
+    });
+    const p = await branchPr("rebased", bob);
+    const base = await tip();
+    await ci(p.head.sha, "success");
+    await call("PUT", v3(`/pulls/${p.number}/queue`), { auth: bearer(bob), body: {} });
+    const g = await groupOf(p.number);
+    eq([g.head_sha, g.base_sha], [p.head.sha, base], "the group is the head itself");
+    const ls = await git(work, "ls-remote", remote(R, carol), g.head_ref);
+    expect(ls.startsWith(p.head.sha), `group ref at the head: ${ls}`);
+    // Its checks already passed at that sha (the pull's own): it lands without another run.
+    const m = await wait(() => pull(p.number), (x) => x.merged, "rebased #p merged");
+    eq([m.merge_commit_sha, m.merged_by?.login, await tip()], [p.head.sha, bob.name, p.head.sha], "fast-forwarded to the head, by its enqueuer");
   });
 
   await check("merge queue: dequeue, and the routes' subrequests", async () => {
