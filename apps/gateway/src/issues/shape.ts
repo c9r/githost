@@ -140,18 +140,16 @@ type U = { login: string; type: string };
 /** A decision's timeline entry: who holds it, the chain as users, the note, and the outcome. */
 function decisionEventJson(c: C, d: Record<string, unknown>) {
   const u = (x: unknown) => (x && typeof x === "object" ? user(c, (x as U).login, (x as U).type === "Bot" ? "agent" : "human") : null);
-  const chain = (Array.isArray(d.chain) ? d.chain : []) as { from: U; to: U; note: string | null; standing_rule: number | null }[];
+  const chain = (Array.isArray(d.chain) ? d.chain : []) as { from: U; to: U; note: string | null }[];
   return {
     id: d.decision,
     kind: d.kind,
     holder: u(d.holder),
     delegated_to: u(d.delegated_to),
     note: (d.delegate_note as string | undefined) ?? (d.note as string | undefined) ?? null,
-    chain: chain.map((h) => ({ from: u(h.from), to: u(h.to), note: h.note, standing_rule: h.standing_rule })),
-    standing_rule: d.standing_rule ?? null,
+    chain: chain.map((h) => ({ from: u(h.from), to: u(h.to), note: h.note })),
     decided_by: u(d.decided_by),
     outcome: d.outcome ?? null,
-    ...(d.self_approval ? { self_approval: true } : {}),
     ...(d.reason ? { reason: d.reason } : {}),
   };
 }

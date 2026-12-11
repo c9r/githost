@@ -693,7 +693,6 @@ export class Repo extends DurableObject<Env> {
     await this.repack();
     await this.collectPacks();
     await this.sweep();
-    await this.decisionRulesDue();
   }
 
   private nextSweep(): number | null {
@@ -773,7 +772,7 @@ export class Repo extends DurableObject<Env> {
     });
     if (!swapped || !out.objects) this.sql.exec("INSERT OR REPLACE INTO pack_garbage (key, at) VALUES (?, ?)", key, now);
     await this.scheduleRepack();
-    // Sooner than whatever else is armed (a standing delegation's warning may be days away).
+    // Sooner than whatever else is armed (the DO's one alarm is shared: CI's watchdog, sweeps).
     const at = await this.ctx.storage.getAlarm();
     if (at === null || at > now + PACK_GRACE_MS) await this.ctx.storage.setAlarm(now + PACK_GRACE_MS);
   }
@@ -1631,7 +1630,7 @@ export class Repo extends DurableObject<Env> {
    * A principal by login, id pinned: the asker of `d`, a collaborator with a kept id (no call), or
    * the account itself (one Account DO call: the only call a decision act makes from here).
    */
-  private async principal(login: string, d: dec.DecisionRecord | null, calls: { n: number }, needOwner = false): Promise<PrincipalRef & { owner?: string | null }> {
+  private async principal(login: string, d: dec.DecisionRecord | null, calls: { n: number }): Promise<PrincipalRef> {
     if (d && (login === "@asker" || login.toLowerCase() === d.asked_by.login.toLowerCase()) && d.asked_by.id) return d.asked_by;
     // An asker not yet known by id (a request made for the author, a grant from before ids): look them up.
     if (login === "@asker") {
@@ -1639,7 +1638,7 @@ export class Repo extends DurableObject<Env> {
       login = d.asked_by.login;
     }
     const c = collaboratorId(this.sql, login);
-    if (c?.id && (!needOwner || c.type !== "Bot")) return { id: c.id, login: c.login, type: c.type === "Bot" ? "Bot" : "User", owner: null };
+    if (c?.id) return { id: c.id, login: c.login, type: c.type === "Bot" ? "Bot" : "User" };
     if (calls.n >= 1) throw new StoreError(500, "decisions: one account lookup per act");
     calls.n++;
     const a = await accountStub(this.env, login).profile();
@@ -1649,13 +1648,13 @@ export class Repo extends DurableObject<Env> {
     // A private personal repository: only its owner and collaborators can read it (org repositories: membership decides, checked when they act).
     if (m && m.visibility === "private" && m.ownerType !== "Organization" && !c && a.login.toLowerCase() !== m.owner.toLowerCase())
       throw new StoreError(422, `${a.login} has no access to this repository`);
-    return { id: a.id, login: a.login, type: a.type === "Bot" ? "Bot" : "User", owner: a.owner ?? null };
+    return { id: a.id, login: a.login, type: a.type === "Bot" ? "Bot" : "User" };
   }
 
   private decisionJson(d: dec.DecisionRecord, who: Decider | null) {
     const base = dec.withDelegators(d);
     if (!who) return base;
-    return { ...base, viewer: dec.viewerOf(this.sql, d, who, dec.settings(this.sql), dec.writerSuggestions(this.sql)) };
+    return { ...base, viewer: dec.viewerOf(this.sql, d, who, dec.writerSuggestions(this.sql)) };
   }
 
   /** List decisions (≤100 a page), with what the caller may do on each. */
@@ -1711,23 +1710,17 @@ export class Repo extends DurableObject<Env> {
     if (d.kind === "run_approval" && input.action === "approve" && d.state === "open")
       return { error: `approve the run itself: POST /repos/{owner}/{repo}/actions/runs/${d.subject}/approve (this decision is settled by it)`, status: 409 };
     let to: PrincipalRef | null = null;
-    let author: { id: number | null; owner: string | null } | null = null;
     try {
       if (input.action === "delegate") {
         if (!input.to) return { error: "delegate: name who decides (to), or \"@asker\"", status: 422 };
         to = await this.principal(input.to, d, calls);
-      } else if (input.action === "approve" && d.author && d.author.kind === "agent" && d.author.owner === null && d.state === "open") {
-        // A Bot author's owner is the author's side too (canDecide): one lookup, kept on the decision.
-        calls.n++;
-        const p = await accountStub(this.env, d.author.login).profile();
-        author = { id: p?.id ?? null, owner: p?.owner ?? null };
       }
     } catch (e) {
       if (e instanceof StoreError) return { error: e.message, status: e.status };
       throw e;
     }
     const out = await this.tx((db, now) => {
-      const r = dec.actOn(this.ddb, a, who, { id: input.id, action: input.action, to, note: input.note ?? null, author }, now);
+      const r = dec.actOn(this.ddb, a, who, { id: input.id, action: input.action, to, note: input.note ?? null }, now);
       this.decisionEffect(db, a, who, { ...r, action: input.action }, now);
       return this.decisionJson(r.decision, who);
     });
@@ -1758,62 +1751,7 @@ export class Repo extends DurableObject<Env> {
       // doesn't count (no write) is a comment; feedback without write is a comment too.
       const write = (who.role === "write" || who.role === "maintain" || who.role === "admin" || !!who.siteAdmin);
       const event = d.state === "approved" ? (r.result.counts ? "APPROVE" : "COMMENT") : write ? "REQUEST_CHANGES" : "COMMENT";
-      pulls.submitReview(db, a, d.subject, { event, body: d.note ?? "", commitId: null, comments: [], via: { self: d.self_approval, delegatedBy: d.chain.map((h) => h.from.login) } }, now);
-    }
-  }
-
-  decisionRules(who: Decider, all: boolean) {
-    const now = Date.now();
-    return dec.listRules(this.sql, all ? null : { id: who.id, login: who.login }).map((r) => dec.ruleJson(r, now));
-  }
-
-  async decisionRuleCreate(a: Actor, who: Decider, r: { delegate: string; kinds: DecisionKind[]; refs: string[]; expires_at: number | null; note: string | null }): Promise<Result<{ rule: unknown; calls: number }>> {
-    const calls = { n: 0 };
-    let to: PrincipalRef & { owner?: string | null };
-    try {
-      to = await this.principal(r.delegate, null, calls, true);
-    } catch (e) {
-      if (e instanceof StoreError) return { error: e.message, status: e.status };
-      throw e;
-    }
-    const out = await this.tx((_db, now) =>
-      dec.ruleJson(dec.createRule(this.ddb, a, { delegator: { id: who.id, login: who.login }, delegate: { id: to.id, login: to.login, type: to.type }, delegateOwner: to.owner ?? null, kinds: r.kinds, refs: r.refs, expires_at: r.expires_at, note: r.note }, now), now),
-    );
-    if ("error" in out) return out;
-    await this.armRuleAlarm();
-    return { ok: { rule: out.ok, calls: calls.n } };
-  }
-
-  async decisionRuleDelete(a: Actor, who: Decider, id: number, admin: boolean): Promise<Result<boolean>> {
-    return this.tx((_db, now) => dec.deleteRule(this.ddb, a, id, { id: who.id, login: who.login }, admin, now));
-  }
-
-  decisionSettings(): dec.Settings {
-    return dec.settings(this.sql);
-  }
-
-  async decisionSettingsPut(a: Actor, s: Partial<dec.Settings>): Promise<Result<dec.Settings>> {
-    return this.tx((_db, now) => dec.putSettings(this.ddb, a, s, now));
-  }
-
-  /** Arm the DO's one alarm for the next rule warning, unless something else wants it sooner. */
-  private async armRuleAlarm(): Promise<void> {
-    const due = dec.nextRuleDue(this.sql, Date.now());
-    if (due === null) return;
-    const at = await this.ctx.storage.getAlarm();
-    if (at === null || at > due) await this.ctx.storage.setAlarm(due);
-  }
-
-  /** The alarm's part for standing rules: warn at 7 d and 1 d, remove lapsed ones, then re-arm. */
-  private async decisionRulesDue(): Promise<void> {
-    try {
-      const full = repoIdentity(this.sql)?.full_name;
-      const a: Actor = { repo: full ? (parseRepo(full)?.handle ?? full) : "", name: "admin", kind: "admin" };
-      this.ctx.storage.transactionSync(() => dec.ruleAlarm(this.ddb, a, Date.now()));
-      await this.flush();
-      await this.armRuleAlarm();
-    } catch (e) {
-      console.error(`decision rules: ${(e as Error).message}`);
+      pulls.submitReview(db, a, d.subject, { event, body: d.note ?? "", commitId: null, comments: [], via: { delegatedBy: d.chain.map((h) => h.from.login) } }, now);
     }
   }
 
