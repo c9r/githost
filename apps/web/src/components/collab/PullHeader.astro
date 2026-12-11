@@ -101,8 +101,8 @@ const count = commits && commits > 0 ? `${plural(commits, "commit")} ` : "";
   .next { grid-area: waiting; display: flex; align-items: center; gap: var(--space-3); padding: var(--space-3) var(--space-4); border: 1px solid var(--border-default); background: var(--bg-canvas); }
   .next-icon { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 2rem; height: 2rem; border-radius: var(--radius-full); background: var(--bg-neutral); color: var(--fg-muted); }
   .next-line { flex: 1 1 auto; margin: 0; font-size: var(--text-md); line-height: 1.45; color: var(--fg-default); min-width: 0; }
-  .next-line strong { font-weight: var(--fw-semibold); }
-  .next-k { font-size: var(--text-meta); font-weight: var(--fw-semibold); letter-spacing: 0.06em; text-transform: uppercase; color: var(--fg-muted); margin-right: var(--space-2); }
+  .next-line strong { font-weight: var(--fw-medium); }
+  .next-k { font-size: var(--text-meta); font-weight: var(--fw-medium); letter-spacing: 0.06em; text-transform: uppercase; color: var(--fg-muted); margin-right: var(--space-2); }
   .next-author .next-icon { background: var(--bg-attention-subtle); color: var(--fg-attention); }
   .next-reviewers .next-icon { background: var(--bg-accent-subtle); color: var(--fg-accent); }
   .next-merger .next-icon { background: var(--bg-success-subtle); color: var(--fg-success); }
