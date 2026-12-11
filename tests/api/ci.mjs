@@ -5,7 +5,7 @@ import { spawn } from "node:child_process";
 import { createServer, request as httpRequest } from "node:http";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -1098,7 +1098,8 @@ export async function ciChecks(t) {
 
   // End to end with the real runner (crates/runner), when it is built: the fake runner forwards
   // dispatches for e2e repositories to a runner this test starts with the gateway's secret.
-  const bin = join(gw, "../../target/release/githost-runner");
+  // Where the build put it: CARGO_TARGET_DIR when set (scripts/build.mjs), else target/.
+  const bin = join(resolve(gw, "../..", process.env.CARGO_TARGET_DIR || "target"), "release/githost-runner");
   if (!existsSync(bin) || !runner.secret) {
     console.log(`SKIP ci: end to end (no ${bin})`);
     return;
