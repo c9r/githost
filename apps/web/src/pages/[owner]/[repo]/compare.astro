@@ -126,13 +126,12 @@ const picker = (id: string, label: string, value: string) => ({
     {!cmp && !error && !tooFar && <p class="empty">Choose a base and a ref to compare: a branch, a tag, or a commit id.</p>}
     {propose === "form" && (
       <section class="box propose" aria-labelledby="propose-h">
-        <div class="box-header"><h2 id="propose-h" class="box-title">Open a pull request</h2></div>
+        <div class="box-header"><h2 id="propose-h" class="box-title">Open a pull request</h2><span class="propose-what small muted"><Icon name="git-pull-request" /> <Ref name={base} /> ← <Ref name={head} />{counts && <> · {counts}</>}</span></div>
         <form method="post" class="box-body stack" action={comparePath(name, base, head)}>
           {refused && <Flash variant="danger" title="Not opened." focus>{refused}</Flash>}
           <div class="field">
             <label for="pr-title">Title</label>
-            <input id="pr-title" name="title" type="text" required maxlength="1024" value={defaults.title} autocomplete="off" aria-describedby="pr-what" />
-            <span class="hint propose-what" id="pr-what"><Icon name="git-pull-request" /> <Ref name={base} /> ← <Ref name={head} />{counts && <> · {counts}</>}</span>
+            <input id="pr-title" name="title" type="text" required maxlength="1024" value={defaults.title} autocomplete="off" />
           </div>
           <div class="field">
             <label for="pr-body">Description</label>
