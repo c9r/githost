@@ -61,6 +61,10 @@ const s: { icon: IconName; tone: string; word: string } =
   .lr-title > a:hover { text-decoration: underline; }
   .lr-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--space-1); font-size: var(--text-meta); color: var(--fg-muted); min-height: 24px; }
   .lr-meta :global(a) { display: inline-block; line-height: 24px; }
+  /* A meta-line link (a milestone, a branch) as land-1 sets them in lists: ink at regular weight with a
+     hairline underline (the cue that isn't color), clay on hover and focus. Names keep Who's style. */
+  .lr-meta > :global(a) { color: var(--fg-default); font-weight: var(--fw-normal); text-decoration-line: underline; text-decoration-color: var(--border-default); }
+  .lr-meta > :global(a:is(:hover, :focus-visible)) { color: var(--fg-accent); text-decoration-color: currentColor; }
   /* Why: whose move, or what stands in the way, as a short sentence with its toned icon (the pull
      request page's Next band, in a row). */
   .lr-why { display: flex; align-items: center; gap: var(--space-2); font-size: var(--text-sm); color: var(--fg-default); min-width: 0; }
