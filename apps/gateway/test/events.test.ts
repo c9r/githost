@@ -178,6 +178,12 @@ describe("queues", () => {
     expect(sent.search).toEqual([push]);
   });
 
+  it("ci gets pushes, pull requests and merge groups (the merge queue's required checks)", () => {
+    const wants = ROUTES.find((r) => r.binding === "CI_QUEUE")!.wants;
+    const ev = (type: string) => ({ type, payload: {} }) as unknown as QueueBody;
+    expect(["push", "pull_request", "merge_group", "issues", "check_run"].map((t) => wants(ev(t)))).toEqual([true, true, true, false, false]);
+  });
+
   it("collab gets only pushes that name outgoing fork pull requests", () => {
     const wants = ROUTES.find((r) => r.binding === "COLLAB_QUEUE")!.wants;
     const push = (payload: Record<string, unknown>) => ({ type: "push", payload }) as unknown as QueueBody;
