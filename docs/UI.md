@@ -365,8 +365,25 @@ Each has typed `Props` and a doc comment with an example; `/-/ui` renders them a
 | `CloneUrl` | a URL to copy: read-only input on one line (scrolls, never wraps), copy button, "Copied" announced; selects all on focus. The Code ▾ menu and About use it | `id`, `url`, `label`, `labelHidden`, `copyLabel`, `size` |
 | `AppHeader`, `RepoHeader` | the shell (rendered by Layout): the chrome band and the repository band | |
 | `Specimen` | /-/ui's frame: a component's name and purpose, then it twice, light and dark side by side, by each pane's `color-scheme` (every color is a `light-dark()` token). The dark copy is `inert` and hidden from assistive tech; its ids end in `-dark` | `title`, `note`, `wide`, `scope` (for a component with fixed ids shown more than once) |
-| `.disc` (class) | a status icon on a tinted circle (merge requirements, checks); set `--tone` and `--tint` | |
+| `.disc` (class) | a state icon on a toned circle (merge requirements, checks, a row's lead) | `tone-success/danger/attention/done/accent` (neutral without), `lg` (2rem, a 16px icon: a row's lead) |
 | `LogTable`, `CommitTable`, `ReviewTable`, `EventItem`, `Diff` | domain lists built on the above | see each file |
+
+**The library's classes (`styles/components/`, one file each).** Shapes a page composes from,
+with variants instead of overrides: a page that needs to reach into one is a sign it's missing
+a variant. They load after `content.css`, and their link rules carry the same specificity as
+base.css's, so they win wherever they're used. `/-/ui` shows each one under "Lists".
+
+| class | use it for | variants |
+|---|---|---|
+| `.sheet` | the surface: hairline, canvas, the card's lift, square. Holds `.sheet-rows`, or `.sheet-group`s (each a small muted `.sheet-group-h` over its rows) | `padded` (a card: one item, not rows), `tone-success` (the edge mixed toward a role) |
+| `.sheet-stack` | a list of separate sheets (cards), 12px apart | |
+| `.item-row` | one item in a sheet: a 2rem lead (a mark or `.disc.lg`), `.item-main` (`.item-title`, then `.meta-line`s and a why), and one `.item-act` or a time; a hairline between rows. On a phone the act drops under the title | `roomy` (16px: rows whose item is the subject: agents, repositories) |
+| `.meta-line` | the line under a title: 13px, muted, 24px tall so its links are 24px targets. Its links are **ink links** | |
+| `.ink-links` | ink links in any line of words: ink, regular weight, a hairline underline in `--border-default` (ink on muted is under 3:1, so the underline is the cue that isn't color), clay on hover and focus. A `Who` keeps its own name style; prose keeps its own links | |
+| `.sec-head` | a section's head above its sheet: the h2 (20px), a `.count-quiet` after it, and at its right one `.see-all` link or `.sec-acts`; `.sec-sub` under it | |
+| `.count-quiet` | a count after a head: a quiet number. `Counter` (the pill) is for tabs and filters | |
+| `.see-all` | a section's one "see all" link: muted, no underline, clay and underlined on hover | |
+| `.blankslate.inline` | one dashed line where a section's sheet would be, for a section that's empty for now | |
 
 **The conversation (`components/collab/`)**, composed on the pull request page and shared with
 issues. Its reading order is the design: the title and its state, with a "Next ·" line saying what
