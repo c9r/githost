@@ -25,6 +25,8 @@ pub struct Req {
 pub enum Out {
     Json(u16, Value),
     Bytes(Vec<u8>, String),
+    /// A blob's bytes (or their encoding), its id and its decoded size.
+    Blob { data: Vec<u8>, oid: String, size: usize },
 }
 
 pub fn handle(cfg: &Cfg, repo: &str, action: &str, body: &[u8]) -> Out {
