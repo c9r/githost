@@ -251,5 +251,13 @@ await api("DELETE", "/api/v3/orgs/routing/agents/routing-deploy", undefined, hum
 for (const r of (await api("GET", "/api/repos/atlas/reviews?state=open,approved,rejected")).reviews ?? []) await api("GET", `/api/repos/atlas/reviews/${r.id}`);
 const all = await api("GET", "/api/repos/atlas/reviews"); const byTopic = Object.fromEntries((all.reviews ?? all).map(r => [r.topic, r.id]));
 await clock(null);
+// A pull request that waits on a reviewer's view (the Overview's "Your view is wanted"): docs-writer's
+// note on folded lookups, opened last.
+await clock(1);
+git(A, "remote", "set-url", "origin", url("atlas", docs));
+git(A, "fetch", "-q", "origin", "main"); git(A, "checkout", "-q", "-B", "docs/folding", "FETCH_HEAD");
+commit(A, docs, "Say that lookups ignore diacritics\n\nAgent-Session: https://claude.ai/code/session_01Dw2Fk8Qa", { "docs/api.md": "# Query API\n\n`GET /?q=<place>` returns `{name, lat, lon}` or 404. Queries match without diacritics: `Zurich` finds Zürich.\n" }, ago(8));
+git(A, "push", "-q", "origin", "HEAD:refs/heads/docs/folding");
+await api("POST", "/api/repos/atlas/pulls", { title: "Say in the API doc that lookups ignore diacritics", head: "docs/folding", base: "main", body: "One sentence in docs/api.md, for #6." }, docs.token);
 writeFileSync(join(WORK, "seed.json"), JSON.stringify({ human: human.name, token: human.token, reviews: byTopic, issues: { diacritics: i1.number, ttl: i2.number, docs: i3.number, health: i4.number, w3w: i5.number, fixed: i6.number }, pulls: { diacritics: pr.number, gated: gated.number }, merged: { oid: merged.mergedOid, method: merged.method } }, null, 2));
 console.log("SEEDED", human.name, human.token);

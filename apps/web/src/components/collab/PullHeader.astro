@@ -26,11 +26,15 @@ interface Props {
   note?: { kind: "ok" | "bad"; text: string } | null;
   /** Show an Edit button (the title and description), to the author and triagers. */
   editHref?: string;
+  /** The viewer's login: the Next line says when the move is theirs. */
+  me?: string;
+  /** The viewer may review: a pull ready for review with no one named wants their view too. */
+  canWeighIn?: boolean;
   /** Counts the page knows better than the pull's own fields (e.g. after loading the list). */
   commits?: number | null;
   files?: number | null;
 }
-const { repo, pull, tab, note, editHref } = Astro.props;
+const { repo, pull, tab, note, editHref, me, canWeighIn = false } = Astro.props;
 const commits = Astro.props.commits ?? pull.commits;
 const files = Astro.props.files ?? pull.changed_files;
 const n = pull.number;
@@ -45,6 +49,10 @@ const waitLine = !open || !w || w.kind === "nobody" ? null
 // Provenance: whom the author acts for, and the latest session that says why (from GET pull).
 const owners = ownersOf(pull.provenance, [pull.user]);
 const session = pull.provenance?.sessions.at(-1) ?? null;
+// Whose move, said as the viewer's when it is: they're among those it waits on.
+const named = !!me && !!w && w.kind !== "nobody" && w.logins.includes(me);
+const wanted = !named && w?.kind === "reviewers" && w.logins.length === 0 && canWeighIn && pull.user.login !== me;
+const mine = named || wanted;
 const count = commits && commits > 0 ? `${plural(commits, "commit")} ` : "";
 ---
 <header class="pull-header stack">
@@ -59,7 +67,13 @@ const count = commits && commits > 0 ? `${plural(commits, "commit")} ` : "";
       )}
       {session && <Session url={session.url} />}
     </p>
-    {waitLine && <p class:list={["waiting", `waiting-${w?.kind}`]}><Icon name={w?.kind === "author" ? "pencil" : w?.kind === "reviewers" ? "eye" : "git-merge"} size={16} /><span><span class="waiting-k">Next</span> {waitLine}</span></p>}
+    {waitLine && (
+      <div class:list={["next", `next-${mine ? "mine" : w?.kind}`]}>
+        <span class="next-icon" aria-hidden="true"><Icon name={w?.kind === "author" ? (checksFailing(pull) ? "x-circle" : "pencil") : w?.kind === "reviewers" ? "eye" : "git-merge"} size={16} /></span>
+        <p class="next-line"><span class="next-k">Next</span> {wanted ? <span>{waitLine}. <strong>Your view is wanted.</strong></span> : named ? <span><strong>It's yours.</strong> {waitLine}.</span> : <span>{waitLine}.</span>}</p>
+        {mine && <a class="btn btn-sm" href={w?.kind === "merger" ? "#merge" : "#review"}>{w?.kind === "merger" ? "Go to merge" : "Weigh in"}</a>}
+      </div>
+    )}
     {editHref && <div class="title-actions"><Button size="sm" href={editHref}>Edit</Button></div>}
   </div>
   {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
@@ -81,14 +95,20 @@ const count = commits && commits > 0 ? `${plural(commits, "commit")} ` : "";
   .pull-title { grid-area: title; margin: 0; font-size: var(--text-title); font-weight: var(--fw-semibold); line-height: 1.2; letter-spacing: -0.024em; overflow-wrap: anywhere; min-width: 0; text-wrap: balance; }
   .pull-title .num { color: var(--fg-subtle); font-weight: var(--fw-normal); letter-spacing: 0; }
   .pull-meta { grid-area: meta; display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-3); align-items: center; margin: 0; color: var(--fg-muted); font-size: var(--text-sm); }
-  /* Whose move it is: the line an agent or a person acts on, a tinted strip with its icon. */
-  .waiting { grid-area: waiting; justify-self: start; display: inline-flex; align-items: center; gap: var(--space-2); margin: 0; padding: var(--space-1) var(--space-3) var(--space-1) var(--space-2); border-radius: var(--radius-full); font-size: var(--text-sm); color: var(--fg-default); background: var(--bg-neutral); }
-  .waiting-k { font-weight: var(--fw-semibold); }
-  .waiting-k::after { content: " ·"; font-weight: var(--fw-normal); color: var(--fg-muted); }
-  .waiting-author { background: var(--bg-attention-subtle); }
-  .waiting-author > :global(svg) { color: var(--fg-attention); }
-  .waiting-reviewers > :global(svg) { color: var(--fg-accent); }
-  .waiting-merger > :global(svg) { color: var(--fg-success); }
+  /* Whose move it is: the page's most useful sentence, so it gets a band of its own under the
+     title at reading size, its icon toned by whose move it is, and the clay of "yours" (the app's own
+     voice) when the move is the viewer's. */
+  .next { grid-area: waiting; display: flex; align-items: center; gap: var(--space-3); padding: var(--space-3) var(--space-4); border: 1px solid var(--border-default); background: var(--bg-canvas); }
+  .next-icon { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 2rem; height: 2rem; border-radius: var(--radius-full); background: var(--bg-neutral); color: var(--fg-muted); }
+  .next-line { flex: 1 1 auto; margin: 0; font-size: var(--text-md); line-height: 1.45; color: var(--fg-default); min-width: 0; }
+  .next-line strong { font-weight: var(--fw-semibold); }
+  .next-k { font-size: var(--text-meta); font-weight: var(--fw-semibold); letter-spacing: 0.06em; text-transform: uppercase; color: var(--fg-muted); margin-right: var(--space-2); }
+  .next-author .next-icon { background: var(--bg-attention-subtle); color: var(--fg-attention); }
+  .next-reviewers .next-icon { background: var(--bg-accent-subtle); color: var(--fg-accent); }
+  .next-merger .next-icon { background: var(--bg-success-subtle); color: var(--fg-success); }
+  .next-mine { border-color: color-mix(in oklab, var(--fg-accent) 40%, var(--border-default)); background: color-mix(in oklab, var(--bg-accent-subtle) 55%, var(--bg-canvas)); }
+  .next-mine .next-icon { background: var(--bg-accent-subtle); color: var(--fg-accent); }
+  @media (max-width: 33.99rem) { .next { flex-wrap: wrap; } }
   .pull-header :global(.underline-nav) { border-bottom: 1px solid var(--border-default); }
   @media (max-width: 47.99rem) { .pull-title { font-size: var(--text-xl); } }
 </style>

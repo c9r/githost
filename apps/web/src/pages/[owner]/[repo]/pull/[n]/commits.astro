@@ -21,7 +21,7 @@ const total = commits.items.length ? (commits.next ? null : commits.items.length
 ---
 <Layout title={`Commits · ${pull.title} · Pull request #${pull.number} · ${name}`} repo={{ name, tab: "pulls", detail: repo }}>
   <div class="stack-lg">
-    <PullHeader repo={name} pull={pull} tab="commits" note={flash(Astro.url)} commits={total ?? pull.commits} />
+    <PullHeader me={Astro.locals.me?.name} repo={name} pull={pull} tab="commits" note={flash(Astro.url)} commits={total ?? pull.commits} />
     {commits.items.length === 0 ? (
       <Blankslate level={2} icon="git-commit" title={pull.merged ? "Its commits are in the base branch" : "No commits beyond the base"}>
         {pull.merged ? <>Merged{pull.merge_commit_sha && <> as <Oid oid={pull.merge_commit_sha} href={commitPath(name, pull.merge_commit_sha)} /></>}: its commits are in the history of {pull.base.ref}.</> : <>The head is already in {pull.base.ref}.</>}

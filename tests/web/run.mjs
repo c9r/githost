@@ -211,7 +211,8 @@ try {
   });
 
   const pages = [
-    ["/", ["Overview", "Describe the parser", "Approve"]],
+    // The Overview asks for a view ("Weigh in", to the pull request's review); it doesn't press a one-click verdict.
+    ["/", ["Overview", "Describe the parser", "Weigh in"]],
     ["/repos", ["atlas", "builder"]],
     ["/pulls", ["Describe the parser", "Pull requests"]],
     ["/pulls?state=closed", ["Pull requests"]],

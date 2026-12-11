@@ -49,7 +49,7 @@ const total = pull.changed_files ?? files.items.length;
 ---
 <Layout title={`Files changed · ${pull.title} · Pull request #${pull.number} · ${name}`} repo={{ name, tab: "pulls", detail: repo }}>
   <div class="stack-lg">
-    <PullHeader repo={name} pull={pull} tab="files" note={flash(Astro.url)} files={total} />
+    <PullHeader me={Astro.locals.me?.name} repo={name} pull={pull} tab="files" note={flash(Astro.url)} files={total} />
     {files.items.length === 0 ? (
       <Blankslate level={2} icon="file" title="No changed files">{pull.merged ? `Merged: the changes are in ${pull.base.ref}.` : `The head changes nothing against ${pull.base.ref}.`}</Blankslate>
     ) : (
