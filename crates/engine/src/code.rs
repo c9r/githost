@@ -743,7 +743,14 @@ fn blame(cfg: &Cfg, repo: &str, g: &gix::Repository, o: &Value) -> Res<Out> {
         opts.ranges = gix::blame::BlameRanges::from_one_based_inclusive_ranges(ranges.iter().map(|&(a, b)| a..=b).collect())?;
     }
     let t = std::time::Instant::now();
-    let out = g.blame_file(path.as_bytes().as_bstr(), commit, opts)?;
+    let caps = BlameCaps::new(g, BLAME_TIME, BLAME_COMMITS);
+    let res = caps.blame(g, path.as_bytes().as_bstr(), commit, opts);
+    // Checked before the result: a capped read ends the blame whether gix reports it or not.
+    if let Some(cap) = caps.hit.get() {
+        eprintln!("blame {repo} {path}: over the {cap:?} cap after {} commits, {:?}", caps.commits.get(), t.elapsed());
+        return Ok(Out::Json(422, blame_capped(&path, cap, caps.commits.get(), t.elapsed())));
+    }
+    let out = res?;
     let lines = if out.blob.is_empty() { 0 } else { out.blob.lines_with_terminator().count() };
     let mut commits = serde_json::Map::new();
     let mut hunks = Vec::with_capacity(out.entries.len());
@@ -766,6 +773,94 @@ fn blame(cfg: &Cfg, repo: &str, g: &gix::Repository, o: &Value) -> Res<Out> {
     v.as_object_mut().map(|m| m.remove("key"));
     v["cached"] = json!(false);
     Ok(Out::Json(200, v))
+}
+
+/// Blame's caps, as GitHub times blame out: past either, blame stops and answers 422 with the
+/// cap it hit. Commits read bound both time and memory (at 1M commits an uncapped blame of a
+/// line that never changed took 43–95 s and +4.6 GB of engine: ~4.6 KB per commit walked).
+const BLAME_TIME: std::time::Duration = std::time::Duration::from_secs(10);
+const BLAME_COMMITS: usize = 50_000;
+
+/// The 422 body of a capped blame: GitHub's "Timeout", which cap, and how to narrow it.
+fn blame_capped(path: &str, cap: BlameCap, walked: usize, took: std::time::Duration) -> Value {
+    let (name, why) = match cap {
+        BlameCap::Time => ("time", format!("it took longer than {} s", BLAME_TIME.as_secs())),
+        BlameCap::Commits => ("commits", format!("it walked more than {BLAME_COMMITS} commits of history")),
+    };
+    json!({
+        "error": format!("Timeout: blame of {path} took too long to compute ({why}). \
+            Blame a narrower line range, or at an older commit."),
+        "cap": name, "commitsTraversed": walked, "ms": took.as_millis() as u64,
+    })
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum BlameCap {
+    Time,
+    Commits,
+}
+
+/// The repository's objects, counting the commits blame reads and refusing reads past a cap,
+/// which ends gix's blame with an error (it has no interrupt of its own).
+struct BlameCaps {
+    deadline: std::time::Instant,
+    max_commits: usize,
+    commits: std::cell::Cell<usize>,
+    hit: std::cell::Cell<Option<BlameCap>>,
+    odb: gix::OdbHandle,
+}
+
+impl BlameCaps {
+    fn new(g: &gix::Repository, time: std::time::Duration, max_commits: usize) -> Self {
+        let odb = g.objects.clone();
+        BlameCaps { deadline: std::time::Instant::now() + time, max_commits, commits: 0.into(), hit: None.into(), odb }
+    }
+
+    /// `g.blame_file`, through the caps.
+    fn blame(&self, g: &gix::Repository, path: &gix::bstr::BStr, commit: ObjectId, o: gix::repository::blame_file::Options) -> Res<gix::blame::Outcome> {
+        let options = gix::blame::Options {
+            diff_algorithm: match o.diff_algorithm {
+                Some(a) => a,
+                None => g.diff_algorithm()?,
+            },
+            ranges: o.ranges,
+            since: o.since,
+            rewrites: o.rewrites,
+            debug_track_path: false,
+        };
+        let mut cache = g.diff_resource_cache_for_tree_diff()?;
+        Ok(gix::blame::file(self, gix::blame::Start::Commit(commit), g.commit_graph_if_enabled()?, &mut cache, path, options)?)
+    }
+
+    fn stop(&self, cap: BlameCap) -> gix::Error {
+        self.hit.set(Some(cap));
+        gix::Error::from_error(std::io::Error::other(format!("blame over its {cap:?} cap")))
+    }
+}
+
+impl gix::objs::Find for BlameCaps {
+    fn try_find<'a>(&self, id: &gix::oid, buffer: &'a mut Vec<u8>) -> gix::Result<Option<gix::objs::Data<'a>>> {
+        if let Some(cap) = self.hit.get() {
+            return Err(self.stop(cap));
+        }
+        if std::time::Instant::now() > self.deadline {
+            return Err(self.stop(BlameCap::Time));
+        }
+        let found = self.odb.try_find(id, buffer)?;
+        if found.as_ref().is_some_and(|d| d.kind == gix::objs::Kind::Commit) {
+            self.commits.set(self.commits.get() + 1);
+            if self.commits.get() > self.max_commits {
+                return Err(self.stop(BlameCap::Commits));
+            }
+        }
+        Ok(found)
+    }
+}
+
+impl gix::objs::FindHeader for BlameCaps {
+    fn try_header(&self, id: &gix::oid) -> gix::Result<Option<gix::objs::Header>> {
+        self.odb.try_header(id)
+    }
 }
 
 /// `{commit, format: "tar.gz"|"zip", prefix, force?}` → `{key, bytes, cached}`.
@@ -899,6 +994,40 @@ mod tests {
         let d = api::diff_paged(&g, Some(tree(a)), tree(b), Some((0, 0)), true, None).unwrap();
         assert!(d.files.is_empty() && d.total == 6 && d.stats == Some((11, 1)));
         assert!(api::diff_paged(&g, Some(tree(a)), tree(b), Some((10, 2)), false, None).unwrap().files.is_empty());
+    }
+
+    /// Blame under its caps: a line that never changed walks the whole history; with room the
+    /// answer is gix's own, and past the commit or time cap it stops and says which.
+    #[test]
+    fn blame_stops_at_its_caps() {
+        let r = crate::merge::tests::Repo::new("blame-caps");
+        let mut first = None;
+        for i in 0..30 {
+            let c = r.commit("hot.txt", &format!("stays\nline {i}\n"), &format!("c{i}"));
+            first.get_or_insert(c);
+        }
+        let (g, head, path) = (r.open(), r.head(), "hot.txt".as_bytes().as_bstr());
+        let blame = |time, commits| {
+            let caps = BlameCaps::new(&g, time, commits);
+            let out = caps.blame(&g, path, head, Default::default());
+            (out, caps.hit.get(), caps.commits.get())
+        };
+        let (out, hit, walked) = blame(std::time::Duration::from_secs(60), 1000);
+        let out = out.unwrap();
+        assert_eq!(hit, None);
+        assert!(walked >= 30, "walked {walked}");
+        let plain = g.blame_file(path, head, Default::default()).unwrap();
+        assert_eq!(format!("{:?}", out.entries), format!("{:?}", plain.entries));
+        assert_eq!(out.entries[0].commit_id, first.unwrap(), "line 1 is the first commit's");
+        let (out, hit, walked) = blame(std::time::Duration::from_secs(60), 10);
+        assert_eq!(hit, Some(BlameCap::Commits));
+        assert!(out.is_err() && walked == 11, "stopped at the 11th commit, walked {walked}");
+        let (out, hit, _) = blame(std::time::Duration::ZERO, 1000);
+        assert_eq!(hit, Some(BlameCap::Time));
+        assert!(out.is_err());
+        let v = blame_capped("hot.txt", BlameCap::Commits, 50_001, std::time::Duration::from_millis(1500));
+        assert_eq!((v["cap"].as_str(), v["commitsTraversed"].as_u64()), (Some("commits"), Some(50_001)));
+        assert!(v["error"].as_str().unwrap().starts_with("Timeout: blame of hot.txt took too long"));
     }
 
     #[test]
