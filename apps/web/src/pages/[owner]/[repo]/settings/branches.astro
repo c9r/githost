@@ -20,7 +20,7 @@ if (!viewerCan(repo, "settings:write")) return Astro.rewrite("/404");
   ) : (
     <ul class="box box-rows">
       {repo.protected.map((p) => (
-        <li class="box-row"><span class="box-row-main"><span class="ref" title={p}>{p}</span></span><span class="box-row-side"><Label variant="attention" size="sm">merge by review only</Label></span></li>
+        <li class="box-row"><span class="box-row-main"><span class="ref" title={p}>{p}</span></span><span class="box-row-side"><Label variant="attention" size="sm">merge by pull request only</Label></span></li>
       ))}
     </ul>
   )}

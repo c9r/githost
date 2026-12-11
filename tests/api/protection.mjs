@@ -374,7 +374,7 @@ export async function protection(t, c) {
     const main0 = await git(work, "rev-parse", "FETCH_HEAD");
     const ff = await commitOn(main0, "bypass.txt", "walt\n");
     const refused = await push(alice, `${ff}:refs/heads/main`);
-    expect(refused.includes("protected: merge a review instead"), `alice: ${refused}`);
+    expect(refused.includes("protected: merge a pull request instead"), `alice: ${refused}`);
     const before = await ok("GET", `/acceptance/repos/${R}/log`);
     eq(await push(walt, `${ff}:refs/heads/main`), "ok", "walt bypasses");
     const log = await ok("GET", `/acceptance/repos/${R}/log`);

@@ -7,6 +7,7 @@ import Who from "../components/Who.astro";
 import Layout from "../layouts/Layout.astro";
 import type { EventPage, RepoSummary } from "../lib/api";
 import { activityPath, refName, repoPath, repoPullsPath } from "../lib/format";
+import { shown } from "../lib/feed";
 
 const { api } = Astro.locals;
 const [repos, recent] = await Promise.all([
@@ -14,7 +15,7 @@ const [repos, recent] = await Promise.all([
   api.events({ last: 8 }).catch((): EventPage => ({ events: [], cursor: "" })),
 ]);
 const sorted = [...repos].sort((a: RepoSummary, b: RepoSummary) => (b.updatedAt ?? b.createdAt) - (a.updatedAt ?? a.createdAt));
-const latest = recent.events.slice(-8).reverse();
+const latest = recent.events.filter(shown).slice(-8).reverse();
 ---
 <Layout title="Repositories" section="repos">
   <PageHeader title="Repositories"><Fragment slot="description">{repos.length} visible to you, most recently pushed first</Fragment></PageHeader>
@@ -26,14 +27,14 @@ const latest = recent.events.slice(-8).reverse();
       ) : (
         <div class="table-wrap cards">
           <table class="data">
-            <thead><tr><th scope="col">Name</th><th scope="col">Last push</th><th scope="col">Default branch</th><th scope="col" class="num">Open reviews</th><th scope="col">Your access</th></tr></thead>
+            <thead><tr><th scope="col">Name</th><th scope="col">Last push</th><th scope="col">Default branch</th><th scope="col" class="num">Open pull requests</th><th scope="col">Your access</th></tr></thead>
             <tbody>
               {sorted.map((r) => (
                 <tr>
                   <th scope="row"><a href={repoPath(r.name)}>{r.name}</a></th>
                   <td data-label="last push">{r.lastPush ? <span class="row tight"><Who name={r.lastPush.agent} /> <span>to <span class="ref" title={r.lastPush.ref}>{refName(r.lastPush.ref)}</span></span> <span class="muted"><Time at={r.lastPush.at} /></span></span> : <span class="muted">never pushed</span>}</td>
                   <td data-label="default">{r.defaultBranch ? <span class="ref">{refName(r.defaultBranch)}</span> : <span class="muted">none yet</span>}</td>
-                  <td class="num" data-label="open reviews">{r.openReviews > 0 ? <a href={repoPullsPath(r.name)}>{r.openReviews}</a> : <span class="muted">0</span>}</td>
+                  <td class="num" data-label="open pull requests">{r.openReviews > 0 ? <a href={repoPullsPath(r.name)}>{r.openReviews}</a> : <span class="muted">0</span>}</td>
                   <td><Badge value={r.role} plain /></td>
                 </tr>
               ))}
