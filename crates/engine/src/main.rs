@@ -1300,6 +1300,9 @@ fn drop_merged(cfg: &Cfg, repo: &str, r: &RepackReq, new_name: Option<&str>) -> 
     let pack_dir = objects_dir(cfg, repo).join("pack");
     // The merged keys, plus any other key no longer live: a fetch that raced an earlier swap
     // refilled it. A marker younger than a minute may be a push not yet in the pack list.
+    // Invariant the sweep relies on: a key gets a marker only once its pack is stored in R2
+    // (commit_staged after the upload, record after fetch_and_index, repack and forks::adopt, link_from_owner from the
+    // owner's), so a marker not in the live list is either garbage or refillable from R2.
     let live: HashSet<String> = r.packs.iter().chain([&r.key]).map(|k| k.replace('/', "_")).collect();
     let mut doomed: Vec<PathBuf> = r.merge.iter().map(|k| marker(cfg, repo, k)).collect();
     if let Ok(dir) = std::fs::read_dir(cfg.data.join(repo).join("keys")) {
