@@ -13,13 +13,14 @@ import { conditionalTag, ifNoneMatchHas } from "../api/etag";
 import { roleOf, type Subject } from "../auth/can";
 import { policyFor } from "../repo/access";
 import type { Env } from "../env";
-import { artifactOp, expireArtifacts, nextExpiry } from "./artifacts";
+import { artifactOp, expireArtifacts, MAX_RETENTION_DAYS, nextExpiry } from "./artifacts";
 import { annotationsForSha, appendAnnotations, listAnnotations, MAX_FOR_SHA, migrateAnnotations, runnerAnnotations, type Annotation } from "./annotations";
 import { CACHE_SCHEMA, cacheOp } from "./cache";
 import { MAX_JOB_TOKEN_MS, capPerms, mintJobToken } from "../auth/jobtoken";
 import { CONCURRENCY_SCHEMA, acquireForRun, concurrencyOp, jobCancelled, registeredAgain, sweepConcurrency } from "./concurrency";
 import type { NotifySpec } from "../events/emit";
 import { ciEventsPrunedThrough, emit } from "./events";
+import { retentionDays, setRetentionDays } from "./retention";
 import { headChecksChanged } from "../pulls/store";
 import { approveRun, askRunApproval } from "../repo/decisions";
 import { b64, newKeyPair, sealOpen, unb64 } from "./sealed";
@@ -366,7 +367,7 @@ export class CiStore {
       attempt: r.attempt,
       jobs: jobs.map((j) => {
         const src = j.log_job ? this.checkRow(j.log_job) : j;
-        return { id: j.id, name: j.name, log_job: j.log_job ?? j.id, stored: src?.log_stored === 1 };
+        return { id: j.id, name: j.name, log_job: j.log_job ?? j.id, stored: src?.log_stored === 1, expired: !!src?.expired_at };
       }),
     };
   }
@@ -376,7 +377,7 @@ export class CiStore {
     const j = this.checkRow(id);
     if (!j || j.kind !== "job") return err(404, "job not found");
     const src = j.log_job ? this.checkRow(j.log_job) : j;
-    return { job: j.log_job ?? j.id, status: j.status, parts: src?.log_parts ?? 0, stored: src?.log_stored === 1 };
+    return { job: j.log_job ?? j.id, status: j.status, parts: src?.log_parts ?? 0, stored: src?.log_stored === 1, expired: !!src?.expired_at, days: retentionDays(this.sql) };
   }
 
   private workflowRow(idOrFile: string): WorkflowRow | null {
@@ -1534,7 +1535,7 @@ export function jobLive(sql: SqlStorage, run: number, job: number, att: number):
 // ---- conditional reads (docs/API.md, "Conditional requests"; ci/api.ts condPage) ----
 
 /** Ops that only read CI's tables. Every other op bumps CI's change counter (over-bumping only costs a cache miss). */
-const READ_OPS = new Set([
+const READ_OPS = new Set(["logRetention", 
   "logAllowed", "listRuns", "getRun", "runJobs", "getJob", "logInfo", "commitStates", "listWorkflows", "getWorkflow",
   "listSecrets", "getSecret", "publicKey", "runLogs", "listStatuses", "combinedStatus", "getCheck", "checksForRef",
   "checksForSuite", "suitesForRef", "getSuite", "events", "requiredChecks", "resolve",
@@ -1726,6 +1727,16 @@ async function ciOpRaw(storage: DurableObjectStorage, env: Env, op: string, args
       return s.getSuite(n("id"));
     case "events":
       return s.events(n("after"), n("limit"));
+    // GitHub's artifact-and-log-retention (ci/retention.ts): days, and the most allowed.
+    case "logRetention":
+      return { days: retentionDays(s.sql), maximum_allowed_days: MAX_RETENTION_DAYS };
+    case "setLogRetention": {
+      const days = args.days;
+      if (!Number.isInteger(days) || (days as number) < 1 || (days as number) > MAX_RETENTION_DAYS)
+        return err(422, `days must be a whole number of days from 1 to ${MAX_RETENTION_DAYS}`);
+      setRetentionDays(s.sql, days as number);
+      return { days, maximum_allowed_days: MAX_RETENTION_DAYS };
+    }
     case "requiredChecks":
       return requiredChecksState(s.sql, String(args.sha), args.contexts as string[]);
     case "resolve":
