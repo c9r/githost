@@ -140,13 +140,9 @@ export class Registry extends DurableObject<Env> {
   }
 
   /**
-   * Apply this DO's pending D1 migrations now and return the versions (admin, after a deploy:
-   * Workers read DB_ACCOUNTS before a quiet DO would wake and migrate it). Throws if D1 refuses.
-   */
-  /**
-   * The post-deploy call (POST /internal/mirror/sync; serve, the deploy step and `pnpm selfhost`
-   * make it after every deploy or upgrade). Reads never wake this DO, so until
-   * something does, DB_ACCOUNTS lacks the tables and rows it holds. Applies the D1 migrations and
+   * The post-deploy call (src/mirror-sync.ts: POST /api/admin/mirror/sync for the deploy step and
+   * `pnpm selfhost`, POST /internal/mirror/sync on loopback for serve). Reads never wake this DO,
+   * so until something does, DB_ACCOUNTS lacks the tables and rows it holds. Applies the D1 migrations and
    * drains one flush's worth of the outbox (bounded); the caller repeats until `pending` is 0.
    */
   async sync(): Promise<MirrorStatus> {
