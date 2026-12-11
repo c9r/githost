@@ -12,6 +12,7 @@ import { baseline, type Migration, tryExec } from "../migrate";
 import { migrateProvenance } from "../provenance/store";
 import { PROTECTION_SCHEMA } from "../pulls/protection";
 import { RELEASE_SCHEMA } from "../releases/store";
+import core0002 from "../../migrations/core/0002-r2-layout.sql";
 import { ACCESS_SCHEMA, migrateAccess } from "./access";
 import { migrateDecisions } from "./decisions";
 
@@ -151,4 +152,5 @@ export const REPO_MIGRATIONS: readonly Migration[] = [
   baseline("decisions", (s) => migrateDecisions(s.sql)),
   // CI's tables, made lazily before versions began (ci/store.ts ensureSchema).
   baseline("ci", (s) => ensureCiSchema(s.sql)),
+  { aspect: "core", version: 2, name: "r2-layout", sql: core0002 },
 ];

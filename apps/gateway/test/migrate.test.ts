@@ -8,6 +8,7 @@ import { ACCOUNT_MIGRATIONS } from "../src/accounts/account";
 import { INBOX_MIGRATIONS } from "../src/events/inbox";
 import { INDEX_MIGRATIONS } from "../src/events/index-do";
 import { REGISTRY_MIGRATIONS } from "../src/registry";
+import { R2_LAYOUT, r2Layout } from "../src/layout";
 import { REPO_MIGRATIONS } from "../src/repo/schema";
 import { SEARCH_MIGRATIONS } from "../src/search/do";
 import demo1 from "./fixtures/migrations/demo/0001-initial.sql";
@@ -51,6 +52,13 @@ describe("DO schema migrations", () => {
     expect(() => checkMigrations([DEMO[1]])).toThrow(/demo version 2 where 1/);
     expect(() => checkMigrations([DEMO[0], DEMO[0]])).toThrow(/version 1 where 2/);
     expect(() => checkMigrations(REPO_MIGRATIONS)).not.toThrow();
+  });
+
+  it("a Repo DO records the R2 layout its objects are in", async () => {
+    await runInDurableObject(repoStub(env, "migrate/layout"), (_: Repo, s) => {
+      expect(r2Layout(s.storage.sql)).toBe(R2_LAYOUT);
+      expect(appliedMigrations(s.storage.sql).has("core/2")).toBe(true);
+    });
   });
 
   // Every Durable Object class with SQLite, its migrations, and an instance of it.
