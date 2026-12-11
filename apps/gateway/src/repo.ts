@@ -2225,7 +2225,7 @@ export class Repo extends DurableObject<Env> {
     } else {
       const ev = m.seq === null ? null : storedEvent(this.sql, m.seq);
       if (!ev) return null;
-      body = JSON.stringify(hooks.deliveryBody(ev, origin));
+      body = JSON.stringify(hooks.deliveryBody(ev, origin, this.sql));
     }
     return { url: h.config.url, contentType: h.config.content_type, secret: h.config.secret, body, hookId: h.id, repoId: repo.id };
   }
