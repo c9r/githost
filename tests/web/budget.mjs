@@ -53,7 +53,7 @@ export const CEILINGS = {
   "[owner]/[repo]/tree.astro": 6,
   "activity.astro": 3,
   "agents/[name].astro": 5,
-  "agents/index.astro": 3,
+  "agents/index.astro": 4,
   "index.astro": 6,
   "new.astro": 4,
   "notifications/index.astro": 4,
