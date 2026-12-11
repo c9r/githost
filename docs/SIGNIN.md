@@ -10,12 +10,13 @@ This page is for whoever runs a githost instance. `docs/SELFHOST.md` covers setu
 - **Flows.** The sign-in uses OAuth 2.0's authorization code flow with PKCE (S256) and `state`. For Google and generic OIDC, githost also uses the OIDC nonce and verifies the ID token itself: its signature against the issuer's JWKS (RS256 or ES256), `iss`, `aud`/`azp`, `exp`, `iat` and `nonce`. For GitHub, which isn't OIDC, githost reads the user and their verified email addresses from GitHub's API.
 - **Identities and accounts.** An external identity (the provider, its issuer, and the provider's stable user ID) links to one githost account. Pointing a provider at a different issuer (another Okta tenant, github.com to GitHub Enterprise) doesn't carry identities over: people link the new one. Someone signing in for the first time chooses a username, which is permanent. A signed-in person can link more providers under **Settings → Sign-in methods**, and unlink any of them except the last.
 - **Email addresses** count only when the provider has verified them, and only plain ASCII ones. For Google, an address at a company domain counts only when that company's Workspace manages the account (the ID token's `hd` claim): a personal Google account registered with `alice@corp.example` proves nothing about being at corp.example now. GitHub keeps an address verified after its owner leaves the company, so with GitHub enabled the **Email domains** policy admits anyone who once verified such an address; prefer your own OIDC provider, or **Invite only**, where that matters. githost never links accounts by email address. If a newcomer's verified address is one an existing account already signs in with, githost refuses the newcomer and tells them to sign in as before and link the new provider.
-- **Who may join** is the instance's policy, set by an administrator at **/settings/instance/sign-in**:
+- **Who may join** is the instance's policy, set by an administrator at **Settings → Instance sign-in** (`/settings/instance/sign-in`), with the instance's name:
   - **Invite only** (the default): an administrator invites email addresses, and a person joins by signing in with a provider that has verified one of them.
   - **Email domains**: anyone with a verified address at a listed domain.
   - **Open**: anyone who signs in with an enabled provider.
 
   People who already have an account can always sign in. The policy decides only who may join. To keep someone out, revoke their account.
+- **Strangers.** Any instance can have strangers on it, so every sign-in start is rate-limited per address, and so is the claim.
 - **The first administrator** is whoever follows the setup command's one-time claim link, `https://<your host>/signin/claim?code=<ADMIN_CLAIM>`, and signs in. That works exactly once; after it, the link does nothing. Nobody becomes administrator by being first to sign up.
 
 ## Configuration
@@ -81,8 +82,8 @@ Any provider that publishes `/.well-known/openid-configuration`, issues authoriz
 
 ## Recovery
 
-- **Lost access to every linked provider?** An administrator can create a token for the account (the API's `POST /api/users/<login>/tokens`, or Settings → Tokens for themselves), and the person signs in with **Sign in with a token**, then links a provider again.
-- **Lost the only administrator?** Use the acceptance token (`ACCEPTANCE_TOKEN`, an administrator credential) to make a person an administrator, or rerun the setup command, which issues a new claim code only if the instance hasn't been claimed.
+- **Lost access to every linked provider?** An administrator issues the person a token (`POST /api/principals/<login>/token`, docs/API.md), and the person signs in with **Sign in with a token**, then links a provider again under Settings → Sign-in methods.
+- **Lost the only administrator?** With the acceptance token (`ACCEPTANCE_TOKEN`, an administrator credential), create a new administrator (`POST /api/principals` with `"kind": "human", "admin": true`, docs/API.md), who signs in with the token it returns and links a provider.
 
 ## What's proven where
 
