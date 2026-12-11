@@ -224,6 +224,18 @@ describe("canDecide", () => {
   it("a re-registered author login (another id) isn't the author", () => {
     expect(canDecide(dec({ holder: P(9, "bot") }), as(P(9, "bot")), "approve").ok).toBe(true);
   });
+  it("the author's own Bot is matched by the owner's id where both ids are known, by login only on old rows", () => {
+    const byAna = (id: number | null) => dec({ author: { login: "ana", id }, holder: bot, chain: [{ from: lee, to: bot }] });
+    // Owner id 4 is ana's: refused, whatever login the Bot kept.
+    expect(canDecide(byAna(4), as(bot, { type: "Bot", owner: "ana", ownerId: 4 }), "approve").ok).toBe(false);
+    expect(canDecide(byAna(4), as(bot, { type: "Bot", owner: "old-name", ownerId: 4 }), "approve").ok).toBe(false);
+    // "ana" re-registered (id 40): the Bot's owner id 4 is someone else, so its approval counts.
+    expect(canDecide(byAna(40), as(bot, { type: "Bot", owner: "ana", ownerId: 4 }), "approve")).toEqual({ ok: true, counts: true });
+    // Old rows without ids (either side) fall back to the login.
+    expect(canDecide(byAna(null), as(bot, { type: "Bot", owner: "Ana", ownerId: 4 }), "approve").ok).toBe(false);
+    expect(canDecide(byAna(4), as(bot, { type: "Bot", owner: "Ana" }), "approve").ok).toBe(false);
+    expect(canDecide(byAna(4), as(bot, { type: "Bot", owner: "kim" }), "approve")).toEqual({ ok: true, counts: true });
+  });
   it("a decision delegated back to the author is refused on any ref (no self-approval exception)", () => {
     const onAgents = dec({ ref: "refs/heads/agents/x", holder: bot, chain: [{ from: lee, to: bot }] });
     expect(canDecide(onAgents, as(bot, { type: "Bot" }), "approve")).toMatchObject({ ok: false, status: 403 });

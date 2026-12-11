@@ -1352,7 +1352,7 @@ Wherever githost puts a decision to someone (a merge, a review, a fork run's app
 
 **Delegation never bypasses protection** (`canDecide` in `auth/can.ts`):
 - Only the current **holder** acts, matched by account id (a re-registered login is someone else).
-- The final decider is checked against the **author rule** whatever the chain: the change's author, and Bots the author owns, can't approve it, delegated or not (a person doesn't approve their own work through their own agent). The same rule holds for direct reviews and fork-run approval.
+- The final decider is checked against the **author rule** whatever the chain: the change's author, and Bots the author owns, can't approve it, delegated or not (a person doesn't approve their own work through their own agent). A Bot's owner is matched by account id where both ids are kept (a re-registered login is someone else), and by login only on rows from before. The same rule holds for direct reviews and fork-run approval.
 - **An agent's owner may approve the agent's work, and it counts** toward required approvals: a person's review of their agent's change is the review that matters most. Agents with the same owner may review each other; they are different principals. Whether a repository wants more than that (two approvals, a code owner, a merger who approved) is its protection's to say.
 - **No role is raised:** a merge or run approval needs the decider's own write access; a review approval without write is recorded with `counts: false`.
 - A decision is delegated at most 3 times, never back to someone already in the chain; anyone who delegated it can **take it back** while it is open.

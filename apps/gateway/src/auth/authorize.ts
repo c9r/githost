@@ -144,7 +144,7 @@ function finish(p: Pending, v: Verified | null): Authenticated {
   const a = v.account;
   const kind = kindOf(a.type);
   return {
-    subject: { id: a.id, login: a.login, type: a.type === "Bot" ? "Bot" : "User", siteAdmin: a.siteAdmin, owner: a.owner, orgs: {}, token: v.token },
+    subject: { id: a.id, login: a.login, type: a.type === "Bot" ? "Bot" : "User", siteAdmin: a.siteAdmin, owner: a.owner, ownerId: a.ownerId ?? null, orgs: {}, token: v.token },
     account: a,
     badCredentials: false,
     viaCookie,
@@ -258,7 +258,7 @@ export async function authorizeAs(env: Env, who: { login: string; id: number | n
     login === "admin"
       ? SITE_ADMIN
       : a && a.id === who.id && a.revokedAt == null && a.type !== "Organization"
-        ? { id: a.id, login: a.login, type: a.type === "Bot" ? "Bot" : "User", siteAdmin: a.siteAdmin, owner: a.owner, orgs: owner?.membership ? { [owner.login]: owner.membership } : {}, token: null }
+        ? { id: a.id, login: a.login, type: a.type === "Bot" ? "Bot" : "User", siteAdmin: a.siteAdmin, owner: a.owner, ownerId: a.ownerId ?? null, orgs: owner?.membership ? { [owner.login]: owner.membership } : {}, token: null }
         : ANONYMOUS;
   const policy: RepoPolicy | null = part
     ? { ...part, baseRole: part.ownerType === "Organization" ? (owner?.baseRole ?? null) : null, botOwner: owner?.botOwner ?? null }
