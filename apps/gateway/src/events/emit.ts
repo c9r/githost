@@ -5,6 +5,9 @@
 // (`setOrgIdentity` once, then `emit`; its envelopes have `repo: null` and `organization`). After the transaction, `Outbox.flush()` sends what is unsent to the
 // `events` queue with one `sendBatch` (at most 100 messages, under 256 KB), marks it sent, and
 // an alarm retries anything left. Delivery is at least once: every consumer is idempotent on `id`.
+// The outbox isn't a record: sent events go after 7 days (`pruneOutbox`, from the alarm).
+
+import { prunePrefix, retain, retainBy } from "../retention";
 
 /** GitHub's account type, plus `kind` (ours: agent, human or admin) for today's feed. */
 export interface EventActor {
@@ -222,6 +225,35 @@ function fit(ev: RepoEvent | OrgEvent): RepoEvent | OrgEvent {
   return small;
 }
 
+/** How long a sent event stays in the outbox: the queue's redelivery horizon (PRODUCT.md "How long githost keeps things"). */
+export const OUTBOX_KEEP_MS = 7 * 86_400_000;
+/** Rows one prune pass deletes at most: one alarm's bounded page. */
+export const PRUNE_PAGE = 2_000;
+
+/**
+ * Delete one page of sent events older than OUTBOX_KEEP_MS by their own `at`, oldest first. The
+ * page is a prefix in seq order that stops at the first event still inside the window, so a late
+ * `at` never lets a younger event go first. Unsent events are never deleted, and neither is the newest event:
+ * MAX(seq) is how a wiped or restored repository continues its sequence (Repo DO deleteRepo,
+ * repo/export.ts). The highest seq deleted is kept in meta `events_pruned_through`, so a reader
+ * whose cursor falls behind it knows it missed events (issues/search.ts). Returns when to come
+ * back: `now` while more are due, the time the oldest kept sent event comes due, or null.
+ */
+export function pruneOutbox(sql: SqlStorage, now: number): number | null {
+  const top = sql.exec<{ s: number | null }>("SELECT MAX(seq) AS s FROM repo_events").one().s ?? 0;
+  const { through, next } = prunePrefix(sql, {
+    table: "repo_events", key: "seq", time: "at", where: "sent = 1", keepAbove: top,
+    cutoff: now - OUTBOX_KEEP_MS, keepMs: OUTBOX_KEEP_MS, page: PRUNE_PAGE, now,
+  });
+  if (through > prunedThrough(sql)) setMeta(sql, "events_pruned_through", String(through));
+  return next;
+}
+
+/** The highest event seq the outbox has deleted (0 for none): a cursor below it has a gap. */
+export function prunedThrough(sql: SqlStorage): number {
+  return Number(getMeta(sql, "events_pruned_through") ?? 0);
+}
+
 export interface OutboxHost {
   sql: SqlStorage;
   queue: Queue | undefined;
@@ -262,6 +294,11 @@ export class Outbox {
       }
     })();
     return this.running;
+  }
+
+  /** One prune pass (pruneOutbox) if it's due, from the DO's alarm (src/retention.ts). */
+  prune(now = Date.now()): Promise<void> {
+    return retain(this.h.storage, "outbox", now, (t) => pruneOutbox(this.h.sql, t));
   }
 
   /** Send one batch. True if unsent events remain. */
@@ -320,7 +357,11 @@ export class Outbox {
       await this.h.storage.setAlarm(Date.now() + 2000);
       return false;
     }
-    if (sentThrough) sql.exec("UPDATE repo_events SET sent = 1 WHERE sent = 0 AND seq <= ?", sentThrough);
+    if (sentThrough) {
+      sql.exec("UPDATE repo_events SET sent = 1 WHERE sent = 0 AND seq <= ?", sentThrough);
+      // The alarm comes back when these are due to go, unless a prune pass is due sooner.
+      await retainBy(this.h.storage, "outbox", Date.now() + OUTBOX_KEEP_MS);
+    }
     if (st) {
       // Reviews changed since the snapshot stay dirty; so does the mark if anything emitted since.
       const remaining = st.clear(sentReviews);
