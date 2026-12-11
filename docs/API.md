@@ -413,11 +413,15 @@ to 7 hex; a ref with `/` in it is written `%2F`). `content-disposition: attachme
 builds it once per (tree, prefix) and stores it in R2 for at least 12 hours.
 `x-githost-archive-cached: true` says this one was reused.
 
-### `GET /api/repos/:repo/tree?ref=<ref|oid>&path=<dir>&recursive=0|1`
+### `GET /api/repos/:repo/tree?ref=<ref|oid>&path=<dir>&recursive=0|1&limit=<n>`
 `{"ref", "commit": oid, "path", "entries": [{"name", "path", "type": "tree"|"blob"|"commit",
-"mode": "100644"|"100755"|"120000"|"040000"|"160000", "oid", "size": number|null}]}`.
+"mode": "100644"|"100755"|"120000"|"040000"|"160000", "oid", "size": number|null}],
+"truncated": bool, "total": number|null}`.
 `path` defaults to the root. With `recursive=1`, every entry below `path` (directories and
-files, `path` relative to the repo root). 404 if the path isn't a directory.
+files, `path` relative to the repo root). 404 if the path isn't a directory. At most `limit`
+entries (default and most 10,000); past it `truncated` is true. `total` is the directory's
+entry count, or null when a recursive listing was truncated (it stops walking at the limit).
+For a whole tree past 10,000 entries, use v3 `git/trees` (100,000) or clone.
 
 ### `GET /api/repos/:repo/blob?ref=<ref|oid>&path=<file>`
 `{"path", "oid", "size", "binary": bool, "content": string|null, "encoding": "utf-8"|"base64"}`
@@ -463,6 +467,9 @@ A directory: `[{"type": "file"|"dir"|"symlink"|"submodule", "size", "name", "pat
 `"content"` (base64) and `"encoding": "base64"`. Above 1 MB, `"content": ""` and
 `"encoding": "none"` (fetch it raw). Symlinks have `"target"`. With
 `Accept: application/vnd.github.raw` (or `.raw+json`), a file's bytes.
+A directory lists at most 1,000 entries, as GitHub's does. Past that the body is the first
+1,000, `x-githost-truncated: 1000 of <N> entries` says so, and
+`Link: <…/git/trees/{tree sha}>; rel="tree"` points at the full listing.
 
 ### `GET /api/v3/repos/{owner}/{repo}/git/trees/{sha}?recursive=1`
 `{"sha", "url", "tree": [{"path", "mode", "type": "blob"|"tree"|"commit", "sha", "size"?,
