@@ -36,7 +36,7 @@ pub fn handle(cfg: &Cfg, repo: &str, action: &str, body: &[u8]) -> Out {
         let g = open(cfg, repo)?;
         let o = &r.op;
         Ok(match action {
-            "log" => Out::Json(200, log(&g, o)?),
+            "log" => log(&g, o)?,
             "commits" => Out::Json(200, commits(&g, o)?),
             "tree" => tree(&g, o)?,
             "blob" => blob(&g, o)?,
@@ -110,34 +110,50 @@ pub(crate) fn commit_json(c: &gix::Commit<'_>) -> Res<Value> {
     }))
 }
 
+/// The log's caps (time, and commits read: skipped, listed or hidden).
+pub(crate) const LOG_TIME: std::time::Duration = std::time::Duration::from_secs(10);
+pub(crate) const LOG_COMMITS: usize = 100_000;
+
 /// History from `start` (minus everything reachable from `hide`), newest first by commit time,
 /// skipping through `after` (exclusive), at most `limit`.
-pub(crate) fn log(g: &gix::Repository, o: &Value) -> Res<Value> {
+pub(crate) fn log(g: &gix::Repository, o: &Value) -> Res<Out> {
+    log_capped(g, o, LOG_TIME, LOG_COMMITS)
+}
+
+pub(crate) fn log_capped(g: &gix::Repository, o: &Value, time: std::time::Duration, max_commits: usize) -> Res<Out> {
     let start = oids(o, "start")?;
     let hide = oids(o, "hide")?;
     let limit = o.get("limit").and_then(Value::as_u64).unwrap_or(50).min(1000) as usize;
     let after = o.get("after").and_then(Value::as_str).map(str::to_owned);
-    let walk = g
-        .rev_walk(start)
-        .sorting(gix::revision::walk::Sorting::ByCommitTime(Default::default()))
-        .with_hidden(hide)
-        .all()?;
-    let mut skipping = after.is_some();
-    let mut out = Vec::new();
-    for info in walk {
-        let info = info?;
-        if skipping {
-            if Some(info.id.to_string()) == after {
-                skipping = false;
+    // Every commit read (skipped through `after`, or painted hidden) counts against the caps: an
+    // `after` 900k commits deep took 3.0–3.4 s uncapped.
+    let caps = super::code::Caps::new(g, time, max_commits);
+    let res = (|| -> Res<Vec<Value>> {
+        let walk = gix::traverse::commit::Simple::new(start, &caps)
+            .sorting(gix::traverse::commit::simple::Sorting::ByCommitTime(Default::default()))?
+            .hide(hide)?;
+        let mut skipping = after.is_some();
+        let mut out = Vec::new();
+        for info in walk {
+            let info = info?;
+            if skipping {
+                if Some(info.id.to_string()) == after {
+                    skipping = false;
+                }
+                continue;
             }
-            continue;
+            out.push(commit_json(&g.find_commit(info.id)?)?);
+            if out.len() >= limit {
+                break;
+            }
         }
-        out.push(commit_json(&g.find_commit(info.id)?)?);
-        if out.len() >= limit {
-            break;
-        }
+        Ok(out)
+    })();
+    let advice = "Start nearer: list from an older commit (ref=<commit id>) rather than paging deep with after.";
+    if let Some(v) = caps.timeout("listing this page of history", advice) {
+        return Ok(Out::Json(422, v));
     }
-    Ok(Value::Array(out))
+    Ok(Out::Json(200, Value::Array(res?)))
 }
 
 pub(crate) fn commits(g: &gix::Repository, o: &Value) -> Res<Value> {
