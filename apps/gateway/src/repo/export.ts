@@ -358,6 +358,20 @@ export function restoreCommit(storage: DurableObjectStorage, id: string, list: r
   });
 }
 
+/**
+ * Until when the live snapshot pins its packs, or null when there is none. While it lives, the
+ * packs it lists (`_x_packs`) are kept even after a repack retires them, so an export that has
+ * started can always finish, however slow its client: until it's dropped or its day is up.
+ */
+export function pinnedUntil(sql: SqlStorage, now: number): number | null {
+  if (sql.exec("SELECT 1 FROM sqlite_master WHERE name IN ('_x_state', '_x_packs')").toArray().length < 2) return null;
+  const until = Number(sql.exec<{ v: string }>("SELECT v FROM _x_state WHERE k = 'until'").toArray()[0]?.v ?? 0);
+  return until > now ? until : null;
+}
+
+/** The SQL condition that leaves out pinned packs (`key` is the R2 key), for pinnedUntil's answer. */
+export const unpinned = (until: number | null): string => (until === null ? "1" : "key NOT IN (SELECT key FROM _x_packs)");
+
 /** Drop a snapshot or a restore whose time is up (the Repo DO's alarm). */
 export function expireExportState(sql: SqlStorage, now: number): void {
   for (const [t, drop] of [
