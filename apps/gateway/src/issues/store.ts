@@ -87,6 +87,9 @@ export type CommentRow = {
   issue: number;
   author: string;
   authorKind: Kind;
+  /** The author's account id and, for a Bot, its owner's login, kept at write (null on older rows). */
+  authorId: number | null;
+  authorOwner: string | null;
   body: string;
   at: number;
   updatedAt: number | null;
@@ -110,7 +113,7 @@ export type CommentRow = {
   /** The thread's state, for any of its comments (the root's resolved_at). */
   threadResolvedAt: number | null;
 };
-export const COMMENT_COLS = `id, review AS issue, author, author_kind AS authorKind, body, at, updated_at AS updatedAt, path, line, side,
+export const COMMENT_COLS = `id, review AS issue, author, author_kind AS authorKind, author_id AS authorId, author_owner AS authorOwner, body, at, updated_at AS updatedAt, path, line, side,
   start_line AS startLine, start_side AS startSide, commit_id AS commitId, original_commit_id AS originalCommitId,
   original_line AS originalLine, original_start_line AS originalStartLine, in_reply_to AS inReplyTo, pull_review AS pullReview, revision, diff_hunk AS diffHunk,
   resolved_at AS resolvedAt, resolved_by AS resolvedBy, resolved_by_kind AS resolvedByKind,
@@ -585,7 +588,10 @@ export function addComment(db: Db, a: Actor, n: number, body: string, now: numbe
   const issue = mustIssue(db.sql, n);
   if (issue.locked) refuse(403, "issue is locked");
   const revision = issue.pull ? (db.sql.exec<{ revision: number }>("SELECT revision FROM reviews WHERE id = ?", n).toArray()[0]?.revision ?? 0) : 0;
-  db.sql.exec("INSERT INTO comments (review, author, author_kind, body, path, line, revision, at) VALUES (?, ?, ?, ?, NULL, NULL, ?, ?)", n, a.name, a.kind, body, revision, now);
+  db.sql.exec(
+    "INSERT INTO comments (review, author, author_kind, author_id, author_owner, body, path, line, revision, at) VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?)",
+    n, a.name, a.kind, a.id ?? null, a.kind === "agent" ? (a.owner ?? null) : null, body, revision, now,
+  );
   const id = db.sql.exec<{ id: number }>("SELECT last_insert_rowid() AS id").one().id;
   touch(db.sql, n, now);
   if (issue.pull) db.emit(a, "review.commented", { review: n, comment: id, body, path: null, line: null }, now);

@@ -738,6 +738,12 @@ snake_case fields, ISO 8601 times, and users as `{"login", "id", "node_id", "typ
 stable hash of the login until accounts get numeric ids). Errors are `{"message",
 "documentation_url", …}`.
 
+**An agent's owner, on what it wrote:** the `user` of a comment, a review and a review comment
+that an agent wrote also carries our `agent_owner` (the owner's login, as
+`GET /api/v3/users/:login` shows it), so "builder-7 for ines" reads on every action without
+another call. It is kept when the comment or review is written; people's users never carry it,
+and rows written before it was kept show none. GitHub's clients ignore the extra field.
+
 They live at GitHub's paths, `/api/v3/repos/:owner/:name/{issues,pulls,labels,milestones,assignees}…`,
 where `:owner` is `acceptance` for the acceptance repositories (a GitHub client pointed at
 `<origin>/api/v3` works as is). `/api/repos/:repo/…` is an alias for the same handlers, and the

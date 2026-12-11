@@ -1,5 +1,5 @@
 // GitHub v3 JSON for pull requests, reviews and review comments.
-import { type CollabCtx, iso, user } from "../issues/http";
+import { authorUser, type CollabCtx, iso, user } from "../issues/http";
 import { labelJson, milestoneJson, reactionsJson } from "../issues/shape";
 import type { CommentData } from "../issues/store";
 import { type PullData, type VerdictRow, reviewRef } from "./store";
@@ -140,7 +140,7 @@ export function reviewJson(c: C, n: number, v: VerdictRow) {
   return {
     id: v.id,
     node_id: btoa(`PRR_${v.id}`),
-    user: user(c, v.by, v.byKind),
+    user: authorUser(c, v.by, v.byKind, { id: v.byId, owner: v.byOwner }),
     body: v.body,
     state: v.state,
     html_url: `${c.htmlBase}/pull/${n}#pullrequestreview-${v.id}`,
@@ -166,7 +166,7 @@ export function reviewCommentJson(c: C, m: CommentData) {
     path: m.path,
     commit_id: m.commitId,
     original_commit_id: m.originalCommitId,
-    user: user(c, m.author, m.authorKind),
+    user: authorUser(c, m.author, m.authorKind, { id: m.authorId, owner: m.authorOwner }),
     body: m.body,
     created_at: iso(m.at),
     updated_at: iso(m.updatedAt ?? m.at),
