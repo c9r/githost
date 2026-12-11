@@ -17,11 +17,15 @@
     "test:web": "node tests/web/run.mjs --serve",
     "test:serve": "node tests/serve/run.mjs",
     "demo:seed": "node scripts/seed-demo.mjs",
-    "ui:shots": "node scripts/ui-shots.mjs --shoot"
+    "ui:shots": "node scripts/ui-shots.mjs --shoot",
+    "test:ui": "node tests/ui/run.mjs --serve",
+    "ui:baselines": "node tests/ui/run.mjs --serve --update"
   },
   "devDependencies": {
     "@octokit/plugin-throttling": "^11.0.5",
     "@octokit/rest": "^22.0.1",
-    "playwright-core": "^1.65.2"
+    "pixelmatch": "^7.2.0",
+    "playwright-core": "^1.65.2",
+    "pngjs": "^7.0.0"
   }
 }
