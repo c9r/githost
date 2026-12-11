@@ -259,11 +259,22 @@ export class Registry extends DurableObject<Env> {
     return handle === null ? { value: null, bookmark: null } : this.written(handle);
   }
 
+
   /** Mark an account's credentials revoked (or live again) for listings. */
   async setRevoked(login: string, revoked: boolean): Promise<Written<boolean>> {
     const changed = this.sql.exec("UPDATE accounts SET revoked = ? WHERE login_lc = ?", revoked ? 1 : 0, login.toLowerCase()).rowsWritten > 0;
     return changed ? this.written(true) : { value: false, bookmark: null };
   }
+}
+
+export interface AccountItem {
+  name: string;
+  id: number;
+  type: AccountRef["type"];
+  owner: string | null;
+  siteAdmin: boolean;
+  revoked: boolean;
+  createdAt: number;
 }
 
 export interface PrincipalItem {
