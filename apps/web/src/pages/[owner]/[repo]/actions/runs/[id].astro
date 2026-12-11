@@ -16,7 +16,7 @@ import Time from "../../../../../components/Time.astro";
 import Who from "../../../../../components/Who.astro";
 import Layout from "../../../../../layouts/Layout.astro";
 import { ApiError, type CiJob } from "../../../../../lib/api";
-import { actionsPath, ciApiPath, ciState, ciWord, commitPath, duration, jobPath, ms, runPath, span, repoParam } from "../../../../../lib/format";
+import { actionsPath, ciApiPath, ciState, ciWord, settledSteps, commitPath, duration, jobPath, ms, runPath, span, repoParam } from "../../../../../lib/format";
 import { viewerCan } from "../../../../../lib/can";
 import { flash, load } from "../../../../../lib/page";
 
@@ -142,6 +142,11 @@ const apiUrl = `${Astro.url.origin}${ciApiPath(name)}/actions/runs/${run.id}`;
                       <span class="jc-state" title={ciWord(js)}><Icon name={lookOf(js, "run").icon} /><span class="sr-only">{ciWord(js)}:</span></span>
                       <a class="job-name" href={jobPath(name, j.id)}>{j.name}</a>
                       <span class="small muted">{j.status === "queued" ? "queued" : j.conclusion === "skipped" ? "" : span(j.started_at, j.completed_at)}</span>
+                      {(() => {
+                        // Where it failed: the first step that didn't succeed (the job's steps are on the response).
+                        const at = js === "failure" || js === "timed_out" || js === "cancelled" ? settledSteps(j).find((x) => x.conclusion === "failure" || x.conclusion === "timed_out" || x.conclusion === "cancelled") : null;
+                        return at ? <span class="small failed-at">{js === "cancelled" ? "stopped" : "failed"} at {at.name}</span> : null;
+                      })()}
                       {j.needs.length > 0 && <span class="small muted needs">after {j.needs.join(", ")}</span>}
                     </li>
                   );
@@ -234,5 +239,6 @@ const apiUrl = `${Astro.url.origin}${ciApiPath(name)}/actions/runs/${run.id}`;
   }
   .job-name { font-weight: var(--fw-medium); overflow-wrap: anywhere; flex: 1 1 8rem; color: var(--fg-default); text-decoration: none; }
   .job-name:is(:hover, :focus-visible) { color: var(--fg-accent); text-decoration: underline; }
-  .needs { flex-basis: 100%; }
+  .needs, .failed-at { flex-basis: 100%; }
+  .failed-at { color: var(--fg-danger); }
 </style>
