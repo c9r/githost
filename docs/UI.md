@@ -25,7 +25,7 @@ footer
 | prop | meaning |
 |---|---|
 | `title` | document title; " · githost" is appended |
-| `section` | the global section to highlight: `home`, `repos`, `pulls`, `agents`, `activity` |
+| `section` | the global section to highlight: `home`, `repos`, `agents`, `activity` (`pulls` and `reviews`, the cross-repository lists, mark `home`) |
 | `crumbs` | breadcrumbs above the page header (pages outside a repository) |
 | `repo` | renders the repository header: `{ name, tab, code?, detail?, openPulls?, primary? }` (see "Repository pages") |
 | `narrow` | a narrow centred column (sign-in, errors) |
@@ -44,9 +44,12 @@ Then, in the page:
 URLs for the move to `/<owner>/<repo>`). Page-only styles go in the page's `<style>` and use tokens;
 anything a second page needs becomes a component.
 
-**Global sections.** Wide (≥ 1012px) the five sections (Needs you, Repositories, Reviews,
-Agents and people, Activity) sit beside the brand; narrower, they move into the ☰ drawer. Both
-come from `SECTIONS` in `lib/nav.ts`.
+**Global sections.** Wide (≥ 1012px) the four sections, Overview, Repositories, Agents and
+Activity, sit beside the brand; narrower, they move into the ☰ drawer. Both come from `SECTIONS` in
+`lib/nav.ts`. There is no "Pull requests" section: the words appeared at two levels and said
+nothing about where you were, so now they mean only a repository's tab. Every pull request across
+your repositories is still `/pulls`, reached from the Overview's "All pull requests", and it marks
+Overview as current.
 
 **Header menus.** The create menu (`createMenu()`) and avatar menu (`avatarMenu()`) in
 `lib/nav.ts` are registries: an entry has `enabled`, and is shown only when its page exists.
@@ -219,47 +222,93 @@ sample (repo, pull, issue, commit, run, job, workflow).
 
 ## Tokens (`styles/tokens.css`)
 
-Never write a raw colour, size or shadow in component or page CSS: use a token. Colours are
-`light-dark()` pairs, so one declaration covers both themes.
+Every colour, size and depth comes from a token; component and page CSS don't write raw values.
+Colours are `light-dark()` pairs, so one declaration covers both themes and dark is never a second
+stylesheet that drifts. The system below was composed on the pull request page (milestone 1, the
+program repo's `projects/design/milestone-1/README.md` and `pr-type/NOTES.md` have the frames and
+the rounds that led to it); other pages inherit it and are composed page by page.
 
-- **Surfaces:** `--bg-canvas` (page, cards), `--bg-subtle` (headers of boxes and tables),
-  `--bg-inset`, `--bg-overlay` (menus), `--bg-header`, `--bg-hover`, `--bg-selected`, `--bg-neutral`.
-- **Text:** `--fg-default`, `--fg-muted` (meta; never for content), `--fg-on-emphasis` (on solid fills).
-- **Borders:** `--border-default`, `--border-muted` (row dividers), `--border-control` (inputs,
-  buttons: ≥ 3:1), `--border-current` (the current tab).
-- **Status roles**, one meaning each, everywhere:
+**Ground and planes.** The page is not white. It is a neutral warm sand (`--bg-page`), and what you
+read and act on sits on lighter sheets above it (`--bg-canvas`, a warm hairline `--border-default`
+and `--shadow-card`, a soft two-step warm lift). Above the page, two bands: the app header
+(`--bg-chrome`, the deepest) and the repository band (`--bg-header`). Code sinks below the sheet
+(`--bg-inset`). Dark keeps the same order in warm charcoal, the planes stepping lighter toward the
+viewer (`#0b0a09` chrome, `#110f0d` band, `#161412` page, `#201d1a` sheets). So a page reads as
+ground, then the things on it; a page that puts content straight on the ground (no sheet) reads as
+unfinished, and is a thing to compose in the rollout.
 
-  | role | means | tokens |
-  |---|---|---|
-  | accent | open, links, selection | `--fg-accent`, `--bg-accent-subtle`, `--bg-accent-emphasis` |
-  | success | approved, mergeable, the primary action | `--fg-success`, `--bg-success-subtle`, `--bg-success-emphasis` |
-  | danger | rejected, conflict, destructive | `--fg-danger`, `--bg-danger-subtle`, `--bg-danger-emphasis` |
-  | done | merged | `--fg-done`, `--bg-done-subtle`, `--bg-done-emphasis` |
-  | attention | pending, unknown, warnings | `--fg-attention`, `--bg-attention-subtle` |
-  | neutral | draft, not planned, cancelled, skipped, dismissed | `--bg-neutral`, `--fg-muted` |
+| token | is |
+|---|---|
+| `--bg-page` | the ground under everything (`html`) |
+| `--bg-canvas` | sheets: cards, Boxes, the conversation, forms, inputs, secondary buttons |
+| `--bg-subtle` | a sheet's head or a quieter region in it (box headers, the decision's head) |
+| `--bg-inset` | below the sheet: code, diffs' gutters |
+| `--bg-overlay` | menus and popovers (with `--shadow-overlay`) |
+| `--bg-chrome`, `--bg-header` | the app header; the repository band |
+| `--bg-hover`, `--bg-active`, `--bg-selected`, `--bg-neutral` | hover; pressed; selected; a neutral filled chip |
 
-  Provenance (push, review, merge), roles and kinds are **not** statuses: show them as neutral `Label`s.
-- **Diffs:** `--diff-add-bg`, `--diff-del-bg`, `--diff-hunk-bg`.
-- **Syntax:** `--syntax-comment`, `--syntax-keyword`, `--syntax-string`, `--syntax-constant`
-  (numbers, constants, attributes), `--syntax-function`, `--syntax-type`, `--syntax-tag` (tags,
-  inserted lines), `--syntax-deleted`, for the engine's token classes `t-c t-k t-s t-n t-a t-f t-t
-  t-g t-i t-d t-h` (`GET /api/repos/:repo/highlight`). Each is ≥ 4.5:1 on every surface and on
-  both diff backgrounds; comments too, never dimmer.
-- **Identity:** `--mark-agent`, `--mark-human`, `--mark-org`.
-- **Type:** `--text-xs` 12 · `--text-sm` 14 (body) · `--text-md` 16 · `--text-lg` 20 · `--text-xl` 24
-  · `--text-2xl` 32; `--lh-tight`, `--lh-normal`; `--fw-normal|medium|semibold`;
-  `--font-sans`, `--font-mono` (code, hashes, refs, paths only).
-- **Space:** `--space-1` … `--space-8` = 4, 8, 12, 16, 24, 32, 40, 48 px.
-- **Radius:** `--radius-sm` 4, `--radius-md` 6, `--radius-lg` 12, `--radius-full`.
-- **Elevation:** `--shadow-sm`, `--shadow-overlay` (menus only). **Layers:** `--z-sticky`,
-  `--z-header`, `--z-overlay`, `--z-skip`.
-- **Controls:** `--control-sm` 28, `--control-md` 32, `--control-lg` 40 px. **Focus:**
-  `--focus-color`, `--focus-width`, `--focus-offset`.
-- **Layout:** `--page-max` (80rem), `--page-pad`. Breakpoints (literal in media queries):
-  sm 34rem (544), md 48rem (768), lg 63.25rem (1012), xl 80rem (1280).
+**Ink.** Text is warm ink, never pure black or white: `--fg-default`; `--fg-muted` for meta (never for
+what someone wrote); `--fg-subtle` for placeholders and the quietest controls. Each is ≥ 4.5:1 on
+canvas, subtle and overlay in both themes. `--fg-on-emphasis` on solid state fills, `--fg-on-primary`
+on the primary.
 
-The names from before the split (`--bg`, `--surface`, `--accent`, `--muted` …) remain as aliases
-at the end of tokens.css for older page styles; don't use them in new code.
+**Colour has jobs, one each.** The less colour carries, the more it says when it appears.
+
+| role | means | tokens |
+|---|---|---|
+| accent (clay) | links in what people wrote, the current tab, focus | `--fg-accent`, `--bg-accent-subtle`, `--bg-accent-emphasis`, `--border-current`, `--focus-color` |
+| primary | the one action a view is for | `--bg-primary` (warm ink in light, clay in dark), `-hover`, `-active`, `--fg-on-primary` |
+| open | an open pull request or issue (green, as on GitHub) | `--fg-open`, `--bg-open-emphasis` |
+| success | approved, passing, clean; the Merge button | `--fg-success`, `--bg-success-subtle`, `--bg-success-emphasis` |
+| danger | rejected, conflict, failing, destructive | `--fg-danger`, `--bg-danger-subtle`, `--bg-danger-emphasis`, `--border-danger` |
+| done | merged, completed | `--fg-done`, `--bg-done-subtle`, `--bg-done-emphasis` |
+| attention | waiting, pending, unknown | `--fg-attention`, `--bg-attention-subtle` |
+| neutral | draft, not planned, cancelled, skipped, dismissed | `--bg-neutral`, `--fg-muted` |
+
+Clay is the accent and nothing else: sidebar facts, Reply and Edit are ink or muted, not clay. The
+primary is ink in light because a coloured primary would also read as a state; in dark it is clay
+because a paper-white button glared. Green is only for open and good states, and Merge is the only
+green button. Provenance (push, review, merge), roles and kinds are not statuses: neutral `Label`s.
+
+**Identity is not status.** A person's or agent's mark takes one of eight hues, slate, steel, indigo,
+iris, plum, mauve, umber, stone (`TONES` in `IdentityMark.astro`, one per name, always the same), that
+never meet a state colour, so a mark never reads as "passing" or "blocked". Agents are a square tile
+with a soft vertical light; people a round, lighter disc with the letter in its ink (`.mark` in
+components.css). `--mark-agent|human|org` remain for flat uses.
+
+**Type.** Hanken Grotesk for the UI and JetBrains Mono for code, hashes, refs and paths, self-hosted
+as static cuts only (Hanken 400/500/600, JetBrains 400/500, latin woff2, ~84 KB, imported in
+`Layout.astro`); `font-synthesis: none` means a weight we don't ship falls back rather than being
+faked, so `--fw-*` are 400/500/600 and bold elements are 600. Ligatures are off in code. The scale is
+by role: `--text-title` 30 (a PR's or issue's title, tight tracking) · `--text-2xl` 32 (blankslate,
+sign-in) · `--text-xl` 24 h1 · `--text-lg` 20 h2 and panel headlines · `--text-md` 16 section titles ·
+`--text-body` 15 what people and agents wrote, at `--lh-body` 1.6 · `--text-sm` 14 UI, tables,
+controls · `--text-meta` 13 meta and sidebar · `--text-xs` 12 counters and labels. Hierarchy comes
+from size and position; weight 600 is for names and headings, 500 for controls and labels, 400 for
+everything read. A serif title was tried and dropped: most titles here are written by agents, and a
+serif reads as "written by a person, to be read".
+
+**Corners.** A border already draws an edge, so everything bordered is square: cards, panels, Boxes,
+inputs, buttons, code, labels, small state chips, focus rings (`--radius-md`, `--radius-lg`,
+`--radius-card` are 0). Shapes that mean something keep them: pills (the PR's state, counters) are
+`--radius-full`; discs and people's marks are round; small filled chips with no border (kbd keys, the
+agent tag, agent tiles, refs) take `--radius-sm` 2px, because a hard 0 looks chipped at 12–20px.
+
+**Diffs and syntax.** `--diff-add-bg`, `--diff-del-bg`, `--diff-hunk-bg` (three distinguishable
+backgrounds in both themes; dark diffs lighter than before). `--syntax-comment|keyword|string|constant|
+function|type|tag|deleted` for the engine's token classes (`t-c t-k t-s t-n t-a t-f t-t t-g t-i t-d
+t-h`, `GET /api/repos/:repo/highlight`), each ≥ 4.5:1 on every surface and both diff backgrounds;
+comments too, and not italic (no italic cut ships).
+
+**Space, size, depth, layers.** `--space-1` … `--space-8` = 4, 8, 12, 16, 24, 32, 40, 48 px;
+`--card-pad` 20px, the same inside every sheet on a page. `--control-sm|md|lg` 28/32/40. `--shadow-sm`,
+`--shadow-card` (sheets on the ground), `--shadow-overlay` (menus). In dark, overlays rely on a
+lighter surface and a border more than a shadow. `--z-sticky`, `--z-header`, `--z-overlay`, `--z-skip`.
+`--focus-color`, `--focus-width`, `--focus-offset`. `--page-max` (80rem), `--page-pad`; breakpoints
+(literal in media queries): sm 34rem (544), md 48rem (768), lg 63.25rem (1012), xl 80rem (1280).
+
+The names from before the token split (`--bg`, `--surface`, `--accent`, `--muted` …) remain as
+aliases at the end of tokens.css for older page styles; new code uses the names above.
 
 Stylesheets, in cascade order: `tokens.css`, `base.css` (reset, type, links, focus, utilities),
 `shell.css` (header, menus, drawer, repo header, page frame), `components.css`, `content.css`
@@ -272,9 +321,9 @@ Each has typed `Props` and a doc comment with an example; `/-/ui` renders them a
 | component | use it for | key props |
 |---|---|---|
 | `Icon` | Octicons (MIT, vendored in `icons.ts`), 16px, currentColor | `name`, `size`, `label` (omit = decorative) |
-| `IdentityMark` | the mark: **square agent, round person**, softer square org | `name`, `kind`, `size` 16–64 |
+| `IdentityMark` | the mark: **square agent, round person**, softer square org, in one of eight identity hues per name (see Tokens, "Identity is not status") | `name`, `kind`, `size` 16–64 |
 | `Who` | an identity inline: mark + linked name. Only agents are labelled (as GitHub marks bots): `showKind` adds a visible "agent" Label, and without it screen readers still hear "(agent)"; people and organizations get none, their mark is the cue | `name`, `kind`, `link`, `showKind`, `size` |
-| `Button` | actions; with `href`, a link that looks like one | `variant` default/primary/danger/outline-danger/invisible/link, `size` sm/md/lg, `icon`, `block`, `disabled`, `type`, `name`, `value` |
+| `Button` | actions; with `href`, a link that looks like one. Default is a sheet-coloured square button; primary is ink (clay in dark); `.btn-merge` is the one green | `variant` default/primary/danger/outline-danger/invisible/link, `size` sm/md/lg, `icon`, `block`, `disabled`, `type`, `name`, `value` |
 | `Label` | a neutral fact (Private, a role, push/review/merge) | `variant`, `size` |
 | `StateLabel` | a state: icon + word + colour; `kind` picks the icons (table below) | `state`, `kind` pull/issue/review/run (default pull), `label`, `size` (sm in tables) |
 | `Badge` | compatibility: routes states to StateLabel, the rest to Label | `value`, `label`, `plain` |
@@ -286,7 +335,7 @@ Each has typed `Props` and a doc comment with an example; `/-/ui` renders them a
 | `PageHeader` | the page's h1, status, actions, context | `title`, `description`, `mono`; slots `status`, `actions`, `description` |
 | `Flash` | outcome of a form post, warnings, info | `variant` default/success/danger/attention, `title`, `focus`, `live`; slot `actions` |
 | `Blankslate` | an empty state: what would be here and how it gets here | `title`, `icon`, `level`, `bare`; slot `action` |
-| `Box` | bordered container, optional header; `.box-rows` / `.box-row` lists | `title`, `level`, `flush`, `danger` (Danger zone border), `id`; slots `actions`, `footer` |
+| `Box` | a sheet: bordered container on `--bg-canvas`, optional header on `--bg-subtle`; `.box-rows` / `.box-row` lists | `title`, `level`, `flush`, `danger` (Danger zone border), `id`; slots `actions`, `footer` |
 | `DataTable` | tables of records; cards on phones | `caption`, `captionHidden`, `cards`; cell classes `wide`, `clip`, `num`, `data-label` |
 | `Pagination` | cursor paging links | `label`, `newest`, `newer`, `older` |
 | `Menu` | dropdown on native `<details>` | `label`, `icon`, `caret`, `align`, `summaryClass`, `open`; slot `summary` |
@@ -295,8 +344,24 @@ Each has typed `Props` and a doc comment with an example; `/-/ui` renders them a
 | `Oid` | short object id, full in title | `oid`, `href` |
 | `Ref` | a ref, middle-shortened (`agents/…/billing-regions`), full in title | `name`, `href`, `max` |
 | `CloneUrl` | a URL to copy: read-only input on one line (scrolls, never wraps), copy button, "Copied" announced; selects all on focus. The Code ▾ menu and About use it | `id`, `url`, `label`, `labelHidden`, `copyLabel`, `size` |
-| `AppHeader`, `RepoHeader` | the shell (rendered by Layout) | |
+| `AppHeader`, `RepoHeader` | the shell (rendered by Layout): the chrome band and the repository band | |
+| `.disc` (class) | a status icon on a tinted circle (merge requirements, checks); set `--tone` and `--tint` | |
 | `LogTable`, `CommitTable`, `ReviewTable`, `EventItem`, `Diff` | domain lists built on the above | see each file |
+
+**The conversation (`components/collab/`)**, composed on the pull request page and shared with
+issues. Its reading order is the design: the title and its state, with a "Next ·" line saying what
+happens next; then the conversation on a rail, each author's mark in the gutter; then the merge
+panel; then the viewer's own review. Each piece and why it is the way it is:
+
+| component | what it is, and why |
+|---|---|
+| `PullHeader` | the 30px title (`--text-title`, sans, tight tracking), the state pill, and "Next · …". Size and position lead, not weight |
+| `Comment`, `EventRow`, `ReviewThread` | the rail: comments are sheets with prose at 15/1.6; events are a quieter 14px line of the same document, not fine print. Reply has its icon and a gap, and darkens on hover |
+| `Reactions` | reaction counts as square bordered chips; the add control (a smiley) appears on its comment's hover or focus, and always where reactions exist, so it doesn't repeat down the page. Touch screens keep it shown |
+| `MergeBox` | the second landing: a head tinted in the verdict's colour with a 20px headline in the state's words ("Review required", "Ready to merge"), a subline saying what's needed, then each requirement as a two-line row on a `.disc`, with the checks folded in as the last row (`ChecksSummary row`). Its state icon also ends the rail |
+| `ReviewForm` | **Weigh in**, the page's signature, below the merge panel: "Weigh in on ‹sha›", then three equal answers, Approve, Give feedback, Ask ‹who› (for their view, answered in your place), each named by its effect, from the decisions API's `viewer` fields (the author gets "Bring someone in" with Ask only; a reader the reason, and that comments are still open). The sheet has a firmer edge and its head on `--bg-subtle`, so it reads as a different kind of surface, not a louder one. Keys A/F/D show on hover or focus. The act reads "Send", muted, until a choice is made, then names it in the primary: the one primary on the page |
+| `Composer` | the comment box at the end. `quiet` makes Comment secondary when another act leads the view |
+| `Sidebar` | one sticky sheet beside the conversation: diffstat, reviewers, who's in the conversation (agents and people side by side, with their kind), then assignees, labels and milestone with Edit at the heading's right |
 
 **StateLabel by kind.** The word defaults to the state (underscores become spaces); pass `label`
 to change it. A state a kind doesn't list falls back to the merge states (clean, fast-forward,
@@ -346,9 +411,12 @@ tables scroll sideways inside their own frame, so the page never does. /-/ui has
 
 ## Actions: one primary
 
-A screen has at most one filled green button: the action the page is for (Merge, Create). Others
-are default buttons. Approve is a default button with a green check icon (`.btn-approve`), never a
-second filled green beside Merge. Destructive actions are `outline-danger` until confirmed.
+A view has one primary: the action it is for (Create, Submit review), in `--bg-primary`, warm ink
+in light and clay in dark, so the eye finds it without it reading as a state. Merge is the one green
+button (`.btn-merge`): green means good, and merging is what approved and clean lead to. Everything
+else is a default button; where another act leads a view, a form that would otherwise be primary
+steps back (Composer's `quiet`). Approve is never a second filled button beside Merge. Destructive
+actions are `outline-danger` until confirmed.
 
 ## Voice
 
@@ -463,7 +531,7 @@ Each page's ceiling (the shell's 2 included), measured at the worst case:
 | `[owner]/[repo]/log.astro` | 5 |
 | `[owner]/[repo]/pull/[n]/commits.astro` | 6 |
 | `[owner]/[repo]/pull/[n]/files.astro` | 6 |
-| `[owner]/[repo]/pull/[n]/index.astro` | 9 |
+| `[owner]/[repo]/pull/[n]/index.astro` | 10 |
 | `[owner]/[repo]/pulls/index.astro` | 6 |
 | `[owner]/[repo]/reviews/[id].astro` | 2 |
 | `[owner]/[repo]/reviews/index.astro` | 2 |

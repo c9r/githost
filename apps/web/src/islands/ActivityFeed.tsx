@@ -2,7 +2,7 @@
 // GET /api/events?after=<cursor>&wait=25 (same origin, session cookie) and prepends what's new.
 import { useEffect, useRef, useState } from "react";
 import type { EventPage, GitEvent } from "../lib/api";
-import { describeUpdate, hue, middleRef, refName, relative, reviewPath, repoPath, commitPath, short, absolute, agentPath } from "../lib/format";
+import { describeUpdate, identityHue, middleRef, refName, relative, reviewPath, repoPath, commitPath, short, absolute, agentPath } from "../lib/format";
 
 /** The event types this feed renders (lib/api.ts SHOWN_TYPES); issue and PR events aren't shown yet. */
 const SHOWN_TYPES = "ref.updated,review.opened,review.updated,review.commented,review.verdict,review.merged";
@@ -20,7 +20,7 @@ function Change({ how, repo, old, now }: { how: string; repo: string; old: strin
 
 function Who({ name, kind }: { name: string; kind?: string }) {
   return (
-    <span className="who" style={{ ["--hue" as string]: hue(name) }}>
+    <span className="who" style={{ ["--hue" as string]: identityHue(name) }}>
       <span className={kind === "human" ? "mark round" : "mark"} aria-hidden="true">{name.slice(0, 1)}</span>
       <a href={agentPath(name)} title={name}>{name}</a>
     </span>
