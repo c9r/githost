@@ -36,6 +36,7 @@ import type { ApiHelpers } from "./artifacts";
 import { type DispatchScope, scopeCovers, scopedCi } from "./dispatchtoken";
 import { fullName, repoDoName } from "./names";
 import { iso } from "./shape";
+import * as PlansCi from "../plans/plans-ci";
 import type { CiError, CiStore, Dispatch } from "./store";
 
 /** Bytes per uploaded part (the last may be shorter). */
@@ -242,7 +243,7 @@ function remove(s: CiStore, a: Record<string, unknown>) {
 /** This repository's cap: its usage policy (PATCH actions/cache/usage-policy), else MAX_CACHE_BYTES. */
 export const capOf = (s: CiStore) => Number(s.meta("cache_max_bytes")) || MAX_CACHE_BYTES;
 
-export function cacheOp(s: CiStore, op: string, args: Record<string, unknown>): unknown {
+export async function cacheOp(s: CiStore, op: string, args: Record<string, unknown>): Promise<unknown> {
   const n = (k: string) => Number(args[k]);
   const now = Date.now();
   const cap = capOf(s);
@@ -251,8 +252,14 @@ export function cacheOp(s: CiStore, op: string, args: Record<string, unknown>): 
       return lookup(s, { jobId: n("jobId"), keys: args.keys, version: args.version }, now);
     case "cacheDownload":
       return download(s, n("jobId"), n("id"));
-    case "cacheReserve":
+    case "cacheReserve": {
+      // Plans (M6): room in the owner's storage, checked at the entry's full size (conservative:
+      // an eviction within this repository's cap may free some). Refused, actions/cache warns
+      // and the job goes on.
+      const refused = await PlansCi.uploadRefusal(s.sql, s.env, n("size"), "cache entry");
+      if (refused) return err(403, refused);
       return reserve(s, { jobId: n("jobId"), key: args.key, version: args.version, size: args.size }, now, cap);
+    }
     case "cacheDone":
       return done(s, n("id"), n("jobId"), n("size"));
     case "cacheAbort": {
