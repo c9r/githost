@@ -243,6 +243,32 @@ Agent: `{"login", "id", "type": "Bot", "name", "agent_owner": {"login", "type"},
 `POST /api/v3/users/:agent/tokens` (above). Revoking and restoring emit `account` events
 (`revoked`, `restored`).
 
+## Billing (only where the operator turned it on)
+
+On an instance that runs paid plans with Stripe (docs/DEPLOY.md "Billing with Stripe"), an
+account's owner manages its plan here. Everywhere else these routes answer 404. `:login` is a
+person (only that person) or an organization (only its owners). The caller must be signed in, or
+use a full-access token. Agents and fine-grained tokens get 403: paying is a person's act. Anyone
+else gets 404.
+
+- `GET /api/billing/accounts/:login`: `{plan, plans: [{name, label, price, description, purchasable}],
+  hasCustomer, subscription: {status, plan, cancelAtPeriodEnd, currentPeriodEnd} | null,
+  paymentFailedAt}`. `plan` is the plan in force. `subscription` is Stripe's latest word on it
+  (`currentPeriodEnd` in Unix seconds, as Stripe gives it).
+- `POST /api/billing/accounts/:login/checkout` `{plan}` → 201 `{url}`: a Stripe Checkout Session for
+  that plan. Send the person to `url`. Stripe returns them to the page they came from (Plan settings, or the org's settings) with
+  `?checkout=done` or `?checkout=canceled`. 422 for a plan that isn't sold. 409 if the account
+  already has a subscription (change it in the portal).
+- `POST /api/billing/accounts/:login/portal` → 201 `{url}`: a Stripe customer portal session. 409
+  before the account's first Checkout.
+- `POST /api/billing/webhook`: Stripe's events, signed. It takes no githost credential.
+  Responses: 400 for a bad signature, 200 for everything else, with `{received, outcome}`, where
+  `outcome` is `queued`, `duplicate`, `ignored` or `refused`.
+
+The plan changes asynchronously: a webhook is applied by the account's queue a moment after
+Stripe's delivery is answered, so after Checkout the billing page may show the old plan for a
+second or two.
+
 ## Repositories
 
 ### `GET /api/repos?after=<name>&limit=500`

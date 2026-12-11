@@ -288,8 +288,12 @@ const wrangler = spawn(
     ...Object.entries(process.env)
       .filter(([k, v]) => v && (/^AUTH_(GITHUB|GOOGLE|OIDC)_[A-Z_]+$/.test(k) || k === "ADMIN_CLAIM"))
       .flatMap(([k, v]) => ["--var", `${k}:${v}`]),
-    // Plans (apps/gateway/src/plans; docs/DEPLOY.md "Plans and limits"): off unless set. tests/api/plans.mjs sets them.
-    ...(process.env.GITHOST_PLANS ? ["--var", `PLANS:${process.env.GITHOST_PLANS}`] : []),
+    // Plans and billing (apps/gateway/src/plans, src/billing; docs/DEPLOY.md "Plans and limits", "Billing with Stripe"), off unless set: GITHOST_PLANS,
+    // GITHOST_STRIPE_SECRET_KEY, … become PLANS, STRIPE_SECRET_KEY, … (tests/billing, scripts/stripe-check.mjs).
+    // Prefixed, so a STRIPE_SECRET_KEY in someone's shell never turns billing on by accident.
+    ...["PLANS", "STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET", "STRIPE_PORTAL_CONFIGURATION", "STRIPE_API_BASE"].flatMap((k) =>
+      process.env[`GITHOST_${k}`] ? ["--var", `${k}:${process.env[`GITHOST_${k}`]}`] : [],
+    ),
     ...(process.env.GITHOST_ENGINE_IDLE_MS ? ["--var", `ENGINE_IDLE_MS:${process.env.GITHOST_ENGINE_IDLE_MS}`] : []),
   ],
   {

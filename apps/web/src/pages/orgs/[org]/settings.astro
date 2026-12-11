@@ -13,9 +13,11 @@ import Flash from "../../../components/Flash.astro";
 import Label from "../../../components/Label.astro";
 import Who from "../../../components/Who.astro";
 import PlanUsage, { type PlanJson } from "../../../components/PlanUsage.astro";
+import BillingBox from "../../../components/BillingBox.astro";
+import { billingRedirect, checkoutNote, isBillingAction } from "../../../lib/billing";
 import ProfileLayout from "../../../layouts/ProfileLayout.astro";
 import { PERMISSIONS } from "../../../lib/access";
-import { ApiError } from "../../../lib/api";
+import { ApiError, type BillingView } from "../../../lib/api";
 import { orgSettingsPath, plural } from "../../../lib/format";
 import { orgTabs } from "../../../lib/nav";
 import { flash } from "../../../lib/page";
@@ -41,6 +43,8 @@ if (Astro.request.method === "POST") {
   const t = slug || team || "";
   const go = (done: string, q: Record<string, string> = {}) => Astro.redirect(`${orgSettingsPath(o.login, { ...q, done })}`, 303);
   try {
+    // Billing (Me.billing): off to Stripe Checkout or the customer portal for the org.
+    if (Astro.locals.me?.billing && isBillingAction(action)) return Astro.redirect(await billingRedirect(api, o.login, action, form), 303);
     switch (action) {
       case "base": {
         const role = String(form.get("role") ?? "none") as BaseRole;
@@ -82,23 +86,26 @@ if (Astro.request.method === "POST") {
       }
     }
   } catch (e) {
-    if (!(e instanceof ApiError) || e.status >= 500) throw e;
+    // 502: Stripe refused or was unreachable (the gateway says which); worth saying, not a crash.
+    if (!(e instanceof ApiError) || (e.status >= 500 && e.status !== 502)) throw e;
     return Astro.redirect(back({ failed: `That didn't work: ${e.message}.` }), 303);
   }
 }
 
-// Plans: the org's plan, only on a host that has plans (Me.plans), so other hosts make no call.
-const [members, teams, teamMembers, plan] = await Promise.all([
+// Plans: the org's plan, only on a host that has plans (Me.plans), so other hosts make no
+// call; its billing likewise only where the host has billing (Me.billing).
+const [members, teams, teamMembers, plan, billing] = await Promise.all([
   loadOrgMembers(api, o.login),
   loadOrgTeams(api, o.login),
   team ? loadTeamMembers(api, o.login, team) : Promise.resolve(null),
   Astro.locals.me?.plans ? api.v3<PlanJson>(`/orgs/${encodeURIComponent(o.login)}/plan`).catch(() => null) : Promise.resolve(null),
+  Astro.locals.me?.billing ? api.billing.view(o.login).catch((): BillingView | null => null) : Promise.resolve(null),
 ]);
 const current = team ? teams?.find((t) => t.slug === team) : undefined;
 const removing = q.get("confirm") === "remove-member" ? members?.find((m) => m.login === q.get("login")) : undefined;
 const deleting = q.get("confirm") === "delete-team" ? current : undefined;
 const removingFromTeam = q.get("confirm") === "remove-team-member" ? teamMembers?.find((m) => m.login === q.get("login")) : undefined;
-const note = flash(Astro.url);
+const note = flash(Astro.url) ?? checkoutNote(Astro.url);
 const tabs = orgTabs(o.login, o.viewerRole).map((t) => ({ label: t.label, href: t.href, icon: t.icon, current: t.key === "settings" }));
 const BASE: { key: BaseRole; label: string }[] = [
   { key: "none", label: "No access: only what teams and grants give" },
@@ -110,9 +117,10 @@ const BASE: { key: BaseRole; label: string }[] = [
 <ProfileLayout login={o.login} name={o.name} kind="Organization" title={`Settings · ${o.login}`} tabs={tabs}>
   <div class="stack-lg">
     <h2 class="sr-only">Settings</h2>
-    {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
+    {note && <Flash variant={note.kind === "ok" ? "success" : note.kind === "bad" ? "danger" : "default"} title={note.kind === "ok" ? "Done." : note.kind === "bad" ? "Not done." : "Canceled."} focus>{note.text}</Flash>}
 
     {plan && <PlanUsage plan={plan} level={3} id="plan" />}
+    {billing && <BillingBox billing={billing} action={here} level={3} org />}
 
     <Box title="Base role" level={3}>
       <form method="post" action={here} class="row org-form">
