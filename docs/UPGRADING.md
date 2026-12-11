@@ -32,7 +32,7 @@ Version 1 of every aspect that existed before versions began (githost 1e8d7149) 
    // …
    { aspect: "collab", version: 2, name: "issue-pinned", sql: collab0002 },
    ```
-3. That's all. `applyAspectMigrations` checks that each aspect's versions climb 1, 2, 3, with no gaps or repeats. `apps/gateway/test/migrate.test.ts` runs every class's list over existing state, and the upgrade test (below) serves state from an older githost through your entry.
+3. That's all. `applyAspectMigrations` checks that each aspect's versions climb 1, 2, 3, with no gaps or repeats. `apps/gateway/test/migrate.test.ts` builds each class's state from before versions (the baselines alone, nothing recorded) and runs the whole list over it, so only the baselines need to be idempotent and your entry is applied once, and the upgrade test (below) serves state from an older githost through your entry.
 
 A new aspect in an existing class starts at version 1 with a plain `CREATE TABLE`, not `IF NOT EXISTS`: no object has it yet.
 

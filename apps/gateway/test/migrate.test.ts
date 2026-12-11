@@ -62,6 +62,8 @@ describe("DO schema migrations", () => {
   });
 
   // Every Durable Object class with SQLite, its migrations, and an instance of it.
+  // A new aspect's first entry is plain DDL, applied once (not idempotent): the last row checks that.
+  const PLAIN: Migration = { aspect: "plain", version: 1, name: "initial", sql: "CREATE TABLE plain (id INTEGER PRIMARY KEY)" };
   const CLASSES = [
     { name: "Repo", list: REPO_MIGRATIONS, stub: () => repoStub(env, "migrate/old") },
     { name: "Account", list: ACCOUNT_MIGRATIONS, stub: () => env.ACCOUNT.get(env.ACCOUNT.idFromName("migrate-old")) },
@@ -69,21 +71,36 @@ describe("DO schema migrations", () => {
     { name: "Index", list: INDEX_MIGRATIONS, stub: () => env.INDEX.get(env.INDEX.idFromName("migrate-old")) },
     { name: "Inbox", list: INBOX_MIGRATIONS, stub: () => env.INBOX.get(env.INBOX.idFromName("migrate-old")) },
     { name: "Search", list: SEARCH_MIGRATIONS, stub: () => env.SEARCH.get(env.SEARCH.idFromName("migrate-old")) },
+    { name: "Repo with a new aspect", list: [...REPO_MIGRATIONS, PLAIN], stub: () => repoStub(env, "migrate/plain"), apply: true },
   ];
   const schemaOf = (sql: SqlStorage) =>
-    sql.exec<{ name: string; sql: string }>("SELECT name, sql FROM sqlite_master WHERE name NOT LIKE '\\_%' ESCAPE '\\' ORDER BY name").toArray();
+    sql.exec<{ name: string; sql: string }>("SELECT name, sql FROM sqlite_master WHERE name NOT LIKE '\\_%' ESCAPE '\\' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' ORDER BY name").toArray();
+  /** Drop everything this DO's code made (not SQLite's or Cloudflare's own objects). */
+  const dropAll = (sql: SqlStorage) => {
+    for (const { type, name } of sql
+      .exec<{ type: string; name: string }>("SELECT type, name FROM sqlite_master WHERE type IN ('view', 'table') AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' AND name NOT LIKE '\\_cf\\_%' ESCAPE '\\' ORDER BY type = 'table'")
+      .toArray())
+      sql.exec(`DROP ${type === "view" ? "VIEW" : "TABLE"} IF EXISTS "${name}"`);
+  };
 
+  // A state from before versions has the baselines' tables and no record. Every later entry is
+  // applied once, on top of it, so only the baselines need be idempotent (docs/UPGRADING.md).
   for (const c of CLASSES)
-    it(`a ${c.name} DO from before versions (its tables, no record) upgrades through the baselines`, async () => {
+    it(`a ${c.name} DO from before versions (its tables, no record) upgrades through the list`, async () => {
       expect(() => checkMigrations(c.list)).not.toThrow();
       await runInDurableObject(c.stub() as DurableObjectStub, (_: unknown, s) => {
         const sql = s.storage.sql;
-        const before = schemaOf(sql);
-        expect(before.length).toBeGreaterThan(1);
+        if (c.apply) applyAspectMigrations(s.storage, c.list);
+        const after = schemaOf(sql);
+        expect(after.length).toBeGreaterThan(1);
         expect(appliedMigrations(sql).size).toBe(c.list.length);
-        sql.exec("DROP TABLE _migrations");
+        dropAll(sql);
+        expect(schemaOf(sql)).toEqual([]);
+        const baselines = c.list.filter((m) => m.name === "baseline");
+        for (const m of baselines) s.storage.transactionSync(() => ("sql" in m ? sql.exec(m.sql) : m.run(s.storage)));
+        expect(appliedMigrations(sql).size).toBe(0);
         expect(applyAspectMigrations(s.storage, c.list).length).toBe(c.list.length);
-        expect(schemaOf(sql)).toEqual(before);
+        expect(schemaOf(sql)).toEqual(after);
       });
     });
 });
