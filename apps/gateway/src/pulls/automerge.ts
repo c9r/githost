@@ -6,6 +6,7 @@
 // consumer (pulls/consumer.ts) then merges as the enabler, with the merge the merge route uses
 // (pulls/merge.ts), and the Repo DO checks the gate again inside the transaction that moves the
 // base. No subrequests here: everything is the DO's own tables.
+import { mergeDecisionHolds } from "../repo/decisions";
 import type { Actor } from "../repo";
 import { actorOf, emit as emitRaw } from "../events/emit";
 import { mustIssue, record, refuse, timeline } from "../issues/store";
@@ -76,7 +77,9 @@ export function autoMergeDue(sql: SqlStorage, n: number, now: number): boolean {
       )
       .toArray()[0];
     if (!r?.auto || r.state === "merged" || r.state === "closed" || r.draft) return false;
-    const am = JSON.parse(r.auto) as AutoMerge;
+    const am = JSON.parse(r.auto) as AutoMerge & { decision?: number };
+    // Enabled by approving a merge decision: only while that decision holds for this head (canDecide).
+    if (am.decision && !mergeDecisionHolds(sql, am.decision, r.head)) return false;
     const tip = sql.exec<{ oid: string }>("SELECT oid FROM refs WHERE name = ?", r.target).toArray()[0]?.oid ?? null;
     const token = `${r.head}:${tip ?? ZERO_ID}`;
     if (r.due === token) return false;
@@ -108,14 +111,14 @@ export function autoMergeDueWhere(sql: SqlStorage, where: "all" | { target: stri
 /** GitHub's `auto_merge` object on a pull request. */
 export function autoMergeJson(am: AutoMerge | null, user: (login: string, kind: Kind) => unknown) {
   if (!am) return null;
-  const d = am as AutoMerge & { delegatedBy?: string[]; decision?: number };
+  const d = am as AutoMerge & { delegatedBy?: { login: string; kind: Kind }[]; decision?: number };
   return {
     enabled_by: user(am.by, am.byKind),
     merge_method: am.method,
     commit_title: am.title,
     commit_message: am.message,
     // githost (delegation): enabled by approving a merge decision, delegated by these.
-    ...(d.decision ? { decision: d.decision, delegated_by: (d.delegatedBy ?? []).map((l) => user(l, "human")) } : {}),
+    ...(d.decision ? { decision: d.decision, delegated_by: (d.delegatedBy ?? []).map((x) => user(x.login, x.kind)) } : {}),
   };
 }
 
