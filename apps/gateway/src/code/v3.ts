@@ -251,27 +251,23 @@ async function gitTree(c: V3Ctx): Promise<Response> {
   return cached(c, `tree ${oid} ${rec}`, () => treeAt(c, oid, rec, s));
 }
 
+/**
+ * The engine writes GitHub's body (entries with their URLs under `api`, at most 100,000, then
+ * `truncated`) and the Worker streams it through unparsed: a recursive tree at the cap is ~23 MB
+ * of JSON, which parsed, mapped and re-serialized here cost +34–99 MB of the isolate's 128 MB.
+ * Errors are small JSON and map as engineCall's do.
+ */
 async function treeAt(c: V3Ctx, oid: string, rec: string | null, state?: RepoState): Promise<Response> {
   const s = state ?? (await c.stub.stateFor([]));
-  const t = await engineCall<{ sha: string; truncated: boolean; tree: { path: string; mode: string; type: string; oid: string; size: number | null }[] }>(
-    c,
-    s,
-    "object",
-    { oid, kind: "tree", recursive: rec !== null && rec !== "0" && rec !== "false" },
-  );
-  const l = links(c);
-  return v3json({
-    sha: t.sha,
-    url: `${l.api}/git/trees/${t.sha}`,
-    tree: t.tree.map((e) => ({
-      path: e.path,
-      mode: e.mode === "040000" ? "040000" : e.mode,
-      type: e.type,
-      sha: e.oid,
-      ...(e.type === "blob" ? { size: e.size ?? 0, url: `${l.api}/git/blobs/${e.oid}` } : e.type === "tree" ? { url: `${l.api}/git/trees/${e.oid}` } : {}),
-    })),
-    truncated: t.truncated,
-  });
+  const recursive = rec !== null && rec !== "0" && rec !== "false";
+  const res = await codeEngine(c.env, c.repo.key, "object", s.packs, { oid, kind: "tree", recursive, api: links(c).api });
+  if (res.status !== 200 || !res.body) {
+    const v = (await res.json().catch(() => ({}))) as { error?: string };
+    if (res.status === 404) v3fail(404, "Not Found");
+    if (res.status >= 400 && res.status < 500) v3fail(422, v.error ?? "not found");
+    return v3fail(502, `engine: ${v.error ?? res.status}`);
+  }
+  return new Response(res.body, { headers: { "content-type": "application/json; charset=utf-8" } });
 }
 
 async function gitBlob(c: V3Ctx): Promise<Response> {
