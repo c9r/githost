@@ -60,6 +60,7 @@ export async function mergePullNow(env: Env, stub: Stub, key: string, actor: Act
   const tip = pre.tip;
   let merged: string;
   let done: MergeMethod;
+  let rewritten: [string, string][] = [];
   if (!tip) {
     merged = p.head;
     done = "fast-forward";
@@ -87,17 +88,13 @@ export async function mergePullNow(env: Env, stub: Stub, key: string, actor: Act
     const out = r.v;
     if (out.method === "conflict") return { ok: false, status: 405, message: "Pull Request is not mergeable", conflicts: out.conflicts };
     if (m.method !== "merge" && out.method === "merge") return { ok: false, status: 422, message: `merge_method ${m.method} is not supported by this engine yet` };
-    // Provenance in the same call: a rebase's new commits carry their originals' sessions, and
-    // the merger is their pusher (origin links the original); a squash commit is marked as one.
-    if (out.pack?.objects)
-      await stub.addPack(out.pack.key, out.pack.objects, out.pack.bytes, 1, actor.name, undefined, out.oid ? [out.oid] : [], actor, null, {
-        rewritten: out.method === "rebase" ? (out.rewritten ?? []) : [],
-        squash: out.method === "squash",
-      });
+    // A rebase's new commits are recorded by stub.merge below, with their originals (provenance).
+    if (out.pack?.objects) await stub.addPack(out.pack.key, out.pack.objects, out.pack.bytes, 1, actor.name, undefined, out.oid && out.method !== "rebase" ? [out.oid] : [], actor);
+    rewritten = out.method === "rebase" ? (out.rewritten ?? []) : [];
     merged = out.oid!;
     done = out.method as MergeMethod;
   }
-  const res = await stub.merge(actor, p.id, { head: p.head, old: tip ?? ZERO_ID, merged, method: done, requireApproval: false, who, methods });
+  const res = await stub.merge(actor, p.id, { head: p.head, old: tip ?? ZERO_ID, merged, method: done, requireApproval: false, who, methods, rewritten });
   if (res.error === "stale") return { ok: false, status: 409, message: "Base branch was modified. Try the merge again." };
   if (res.error === "blocked") return { ok: false, status: 405, message: "protected branch", blockers: res.blockers ?? [] };
   if (res.error) return { ok: false, status: 409, message: "Head branch was modified. Review and try the merge again." };

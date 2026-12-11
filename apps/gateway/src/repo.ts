@@ -955,16 +955,12 @@ export class Repo extends DurableObject<Env> {
     commits?: string[],
     by?: Actor,
     session: string | null = null,
-    rewrite?: { rewritten?: [string, string][]; squash?: boolean },
   ): Promise<void> {
     this.ctx.storage.transactionSync(() => {
       this.insertPack(key, objects, bytes, duplicates, agent, known);
       const a = by ?? { repo: "", name: agent, kind: "agent" as const };
       const now = Date.now();
-      // A server rebase: each new commit carries its original's session (origin = the original).
-      if (rewrite?.rewritten?.length) prov.recordRewrites(this.sql, rewrite.rewritten, a, null, now);
       prov.recordCommits(this.sql, commits ?? [], a, null, now, session);
-      if (rewrite?.squash) for (const c of commits ?? []) prov.markSquash(this.sql, c);
     });
     await this.scheduleRepack();
   }
@@ -1401,10 +1397,22 @@ export class Repo extends DurableObject<Env> {
   async merge(
     a: Actor,
     id: number,
-    m: { head: string; old: string; merged: string; method: pulls.MergeMethod; requireApproval?: boolean; who?: Who; methods?: Methods | null },
+    m: { head: string; old: string; merged: string; method: pulls.MergeMethod; requireApproval?: boolean; who?: Who; methods?: Methods | null; rewritten?: [string, string][] },
   ): Promise<{ error: "stale" | "not approved" | "changed" | "blocked" | null; review: ReviewRow | null; blockers?: Blocker[] }> {
     const intoDefault = pulls.review(this.sql, id)?.target === this.headRef();
-    const out = await this.tx((db, now) => pulls.mergePull(db, a, id, { ...m, requireApproval: m.requireApproval ?? true, intoDefault }, now));
+    const { rewritten, ...mm } = m;
+    const out = await this.tx((db, now) => {
+      const r = pulls.mergePull(db, a, id, { ...mm, requireApproval: mm.requireApproval ?? true, intoDefault }, now);
+      // Provenance, in the transaction that moves the base: a rebase's new commits carry their
+      // originals' sessions (origin = the original; the merger pushed them), and a squash commit
+      // is marked as one (its trailers show `via: "squash"`).
+      if (r.error === null) {
+        const seq = this.sql.exec<{ seq: number }>("SELECT max(seq) AS seq FROM ref_log").one().seq;
+        if (m.method === "rebase" && rewritten?.length) prov.recordRewrites(this.sql, rewritten, a, seq, now);
+        if (m.method === "squash") prov.markSquash(this.sql, m.merged);
+      }
+      return r;
+    });
     if ("error" in out) return { error: "not approved", review: this.review(id) };
     // Blocked at the last look: an auto-merge waits for the next change to queue it again.
     if (out.ok.error === "blocked") this.sql.exec("UPDATE reviews SET auto_merge_due = NULL WHERE id = ?", id);
