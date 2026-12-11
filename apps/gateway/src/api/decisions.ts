@@ -2,14 +2,12 @@
 // (program repository, projects/platform/notebooks/delegation.md; docs/API.md "Delegation").
 //
 // Subrequests: authorize() (≤3) + 1 Repo DO call = 4 on every route. Inside the Repo DO, an act
-// that names a new principal (a delegate, a standing rule's delegate, an ask's addressee) or
-// approves a Bot's change makes at most one Account DO call of its own, reported in
-// `x-githost-do-subrequests` (tests/api/budget.mjs holds both).
+// that names a new principal (a delegate, an ask's addressee) makes at most one Account DO call
+// of its own, reported in `x-githost-do-subrequests` (tests/api/budget.mjs holds both).
 
 import { ghBody, ghFail, ghJson, noContent, type Route, type V3Ctx } from "./v3";
 import { perPage } from "../events/paging";
 import { roleOf, type Decider, type DecisionAct, type DecisionKind } from "../auth/can";
-import { normalizePattern, validPattern } from "../patterns";
 import { simpleUser } from "./shapes";
 
 const R = "/repos/:owner/:repo/decisions";
@@ -58,11 +56,10 @@ export function decisionOut(c: V3Ctx, d: any) {
     asked_by: who(c, d.asked_by),
     asked_of: who(c, d.asked_of),
     holder: who(c, d.holder),
-    chain: d.chain.map((h: { from: P; to: P; note: string | null; standing_rule: number | null; at: number }) => ({
+    chain: d.chain.map((h: { from: P; to: P; note: string | null; at: number }) => ({
       from: who(c, h.from),
       to: who(c, h.to),
       note: h.note,
-      standing_rule: h.standing_rule,
       at: iso(h.at),
     })),
     delegated_by: d.chain.map((h: { from: P }) => who(c, h.from)),
@@ -70,29 +67,10 @@ export function decisionOut(c: V3Ctx, d: any) {
     decided_at: iso(d.decided_at),
     note: d.note,
     counts: d.counts,
-    self_approval: d.self_approval,
-    standing_rule: d.standing_rule,
     author: d.author ? { login: d.author.login } : null,
     created_at: iso(d.created_at),
     updated_at: iso(d.updated_at),
     ...(viewer ? { viewer } : {}),
-  };
-}
-
-// biome-ignore lint/suspicious/noExplicitAny: plain data from the DO
-function ruleOut(c: V3Ctx, r: any) {
-  return {
-    id: r.id,
-    url: `${base(c)}/decisions/rules/${r.id}`,
-    delegator: who(c, r.delegator),
-    delegate: who(c, r.delegate),
-    kinds: r.kinds,
-    refs: r.refs,
-    expires_at: iso(r.expires_at),
-    expires_in_days: r.expires_in_days,
-    expiring: r.expiring,
-    note: r.note,
-    created_at: iso(r.created_at),
   };
 }
 
@@ -108,12 +86,6 @@ const str = (v: unknown, field: string, max: number): string | null => {
   if (typeof v !== "string" || v.length > max) ghFail(422, `${field} must be a string of at most ${max} characters`);
   return v as string;
 };
-
-function patterns(v: unknown, field: string): string[] {
-  if (v === undefined || v === null) return [];
-  if (!Array.isArray(v) || v.length > 20 || !v.every((x) => validPattern(x))) ghFail(422, `${field} must be a list of at most 20 ref patterns`);
-  return (v as string[]).map((x) => normalizePattern(x));
-}
 
 function needUser(c: V3Ctx): void {
   if (c.subject.type === "Anonymous" || !c.subject.id) ghFail(401, "Requires authentication");
@@ -155,68 +127,6 @@ export const routes: Route[] = [
       if (kind === "ask" && !question) ghFail(422, "an ask needs a question");
       const out = unwrap<{ decision: unknown; calls: number }>(await c.repo.decisionAsk(actorOf(c), deciderOf(c), { kind, subject, asked_of: askedOf!, question }));
       return ghJson(decisionOut(c, out.decision), 201, { [DO_HEADER]: String(out.calls) });
-    },
-  },
-  {
-    method: "GET",
-    pattern: `${R}/rules`,
-    action: "metadata:read",
-    async handler(c) {
-      needUser(c);
-      const all = c.url.searchParams.get("all") === "1" && c.can("members:admin").ok;
-      return ghJson((await c.repo.decisionRules(deciderOf(c), all)).map((r) => ruleOut(c, r)));
-    },
-  },
-  {
-    method: "POST",
-    pattern: `${R}/rules`,
-    action: "issues:write",
-    async handler(c) {
-      needUser(c);
-      const b = await ghBody(c.req);
-      const delegate = str(b.delegate, "delegate", 100) ?? ghFail(422, "delegate is required");
-      const kinds = Array.isArray(b.kinds) && b.kinds.length && b.kinds.every((k) => KINDS.includes(k as DecisionKind)) ? (b.kinds as DecisionKind[]) : ghFail(422, `kinds: a list of ${KINDS.join(", ")}`);
-      let expires: number | null = null;
-      if (b.expires_at != null) {
-        expires = typeof b.expires_at === "string" ? Date.parse(b.expires_at) : NaN;
-        if (Number.isNaN(expires)) ghFail(422, "expires_at must be an ISO 8601 time");
-      }
-      const out = unwrap<{ rule: unknown; calls: number }>(
-        await c.repo.decisionRuleCreate(actorOf(c), deciderOf(c), { delegate: delegate!, kinds: [...new Set(kinds)], refs: patterns(b.refs, "refs"), expires_at: expires, note: str(b.note, "note", 2000) }),
-      );
-      return ghJson(ruleOut(c, out.rule), 201, { [DO_HEADER]: String(out.calls) });
-    },
-  },
-  {
-    method: "DELETE",
-    pattern: `${R}/rules/:id`,
-    action: "issues:write",
-    async handler(c) {
-      needUser(c);
-      const id = Number(c.params.id);
-      if (!Number.isInteger(id)) ghFail(404, "Not Found");
-      if (!unwrap(await c.repo.decisionRuleDelete(actorOf(c), deciderOf(c), id, c.can("members:admin").ok))) ghFail(404, "Not Found");
-      return noContent();
-    },
-  },
-  {
-    method: "GET",
-    pattern: `${R}/settings`,
-    action: "metadata:read",
-    async handler(c) {
-      return ghJson(await c.repo.decisionSettings());
-    },
-  },
-  {
-    method: "PUT",
-    pattern: `${R}/settings`,
-    action: "members:admin",
-    async handler(c) {
-      const b = await ghBody(c.req);
-      const s: { allow_delegated_self_approval?: string[]; standing?: boolean } = {};
-      if (b.allow_delegated_self_approval !== undefined) s.allow_delegated_self_approval = patterns(b.allow_delegated_self_approval, "allow_delegated_self_approval");
-      if (b.standing !== undefined) s.standing = typeof b.standing === "boolean" ? b.standing : ghFail(422, "standing must be true or false");
-      return ghJson(unwrap(await c.repo.decisionSettingsPut(actorOf(c), s)));
     },
   },
   {

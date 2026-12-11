@@ -247,4 +247,14 @@ export function user(c: Pick<CollabCtx, "origin">, login: string | null, kind: K
   };
 }
 
+/**
+ * An author's user (comments, reviews, review comments): GitHub's simple user, plus our
+ * `agent_owner` (the owner's login, as GET /users/:login shows it) on a Bot whose row kept it at
+ * write. Older rows (`id` null) show none.
+ */
+export function authorUser(c: Pick<CollabCtx, "origin">, login: string, kind: Kind | string | null, kept: { id: number | null | undefined; owner: string | null | undefined }) {
+  const u = user(c, login, kind)!;
+  return kind === "agent" && kept.id != null ? { ...u, agent_owner: kept.owner ?? null } : u;
+}
+
 export const iso = (ms: number | null | undefined): string | null => (ms === null || ms === undefined ? null : new Date(ms).toISOString());
