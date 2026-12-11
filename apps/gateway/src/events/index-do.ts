@@ -3,6 +3,9 @@ import { applyAspectMigrations, baseline, type Migration } from "../migrate";
 import type { Env } from "../env";
 import { migrateD1 } from "../d1migrate";
 import { Mirror, mirrorMigrations, type MirrorStatus, type MirrorTable } from "../mirror";
+import { prunePrefix, pruneByTime, retain, retainBy } from "../retention";
+import retention0001 from "../../migrations/retention/0001-due.sql";
+import index0002 from "../../migrations/index/0002-window.sql";
 import type { ReviewRow } from "../repo";
 import type { HeadChecks } from "../pulls/checks";
 import { handleOf, isOrgEvent, type OrgEvent, type QueueBody, type RepoEvent, type StateMessage } from "./emit";
@@ -127,6 +130,55 @@ export function feedRow(ev: RepoEvent): { type: string; data: Record<string, unk
     payload = { workflow_run: { id: r.id, name: r.name, head_branch: r.head_branch, head_sha: r.head_sha, status: r.status, conclusion: r.conclusion } };
   }
   return { type: ev.type, data: { ...(ev.action ? { action: ev.action } : {}), ...payload, ...(ev.notify ? { notify: ev.notify } : {}) } };
+}
+
+/** A feed row's text fields are cut to this many characters (the full payload is the repository's). */
+export const FEED_TEXT = 280;
+/** What a nested object keeps in a feed row: who or what it is, not its content. */
+const IDENTITY = new Set(["id", "number", "login", "name", "full_name", "tag_name", "title", "state", "merged", "status", "conclusion", "url", "reason", "type", "sha", "ref", "head_branch", "head_sha", "at"]);
+/** Participants a feed row's `notify` keeps (the inbox has them all). */
+export const FEED_PARTICIPANTS = 20;
+/** Items a feed row's list keeps: the first FEED_LIST - 1 and the last. */
+export const FEED_LIST = 5;
+
+const cut = (v: unknown): unknown => (typeof v === "string" && v.length > FEED_TEXT ? v.slice(0, FEED_TEXT - 1) + "…" : v);
+/** An object's identity fields, in its own key order; `depth` more levels of objects so reduced. */
+const identity = (o: unknown, depth = 1): unknown => {
+  if (o === null || typeof o !== "object" || Array.isArray(o)) return cut(o);
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(o as Record<string, unknown>)) {
+    if (v === null || Array.isArray(v)) continue;
+    if (typeof v !== "object") {
+      if (IDENTITY.has(k)) out[k] = cut(v);
+    } else if (depth > 0) {
+      const inner = identity(v, depth - 1) as Record<string, unknown>;
+      if (Object.keys(inner).length) out[k] = inner;
+    }
+  }
+  return out;
+};
+const ends = <T>(a: T[]): T[] => (a.length > FEED_LIST ? [...a.slice(0, FEED_LIST - 1), a[a.length - 1]] : a);
+
+/**
+ * A feed row's data, slim (~300 B; the storage audit, program reads.md): the global feed says who
+ * did what where, and the repository keeps the payload (GET /repos/:o/:r/events reads the Repo
+ * DO). Top-level scalars stay (text cut to FEED_TEXT), nested objects keep their identity fields
+ * (and their objects', one level down), lists FEED_LIST items so reduced (the first ones and the
+ * last), and `notify` its first FEED_PARTICIPANTS participants and its subject's identity.
+ */
+export function slimData(data: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(data)) {
+    if (k === "notify") {
+      const n = v as { participants?: { login?: unknown; reason?: unknown }[]; subject?: unknown } | null;
+      out.notify = {
+        participants: (n?.participants ?? []).slice(0, FEED_PARTICIPANTS).map((p) => ({ login: p.login, reason: p.reason })),
+        ...(n?.subject && typeof n.subject === "object" ? { subject: identity(n.subject) } : {}),
+      };
+    } else if (Array.isArray(v)) out[k] = ends(v).map((x) => identity(x));
+    else out[k] = identity(v);
+  }
+  return out;
 }
 
 /** Collaborator roles (GitHub's, or the old ones) as the index and `/api/*` name them. */
@@ -318,14 +370,25 @@ export const INDEX_MIRROR: readonly MirrorTable[] = [
   { name: "teams", key: ["org", "tid"], cols: ["org", "tid", "slug", "deleted", "seq"] },
   { name: "team_members", key: ["org", "tid", "login"], cols: ["org", "tid", "login", "present", "seq"] },
   { name: "team_grants", key: ["repo", "tid"], cols: ["repo", "tid", "org", "role", "seq", "rid"] },
+  { name: "feed_window", key: ["id"], cols: ["id", "through", "at"] },
 ];
 
 /** This class's schema migrations, in the order they apply. Append only (docs/UPGRADING.md). */
 export const INDEX_MIGRATIONS: readonly Migration[] = [
   baseline("index", (s) => indexBaseline(s.sql)),
+  // The feed's window and closed reviews by age (the retention passes below). Before the mirror's
+  // entries: its seed reads every mirrored table, feed_window included.
+  { aspect: "index", version: 2, name: "window", sql: index0002 },
   // The outbox of the mirror to DB_INDEX, and every row from before it (src/mirror.ts).
   ...mirrorMigrations(INDEX_MIRROR),
+  // When each retention pass is next due (src/retention.ts).
+  { aspect: "retention", version: 1, name: "due", sql: retention0001 },
 ];
+
+/** How long the feed keeps an event, and the index a closed review (the storage audit, program reads.md). */
+export const FEED_KEEP_MS = 90 * 86_400_000;
+/** Rows one retention pass deletes (their mirror deletes are one drain page). */
+export const FEED_PRUNE_PAGE = 500;
 
 export class Index extends DurableObject<Env> {
   private sql: SqlStorage;
@@ -341,6 +404,12 @@ export class Index extends DurableObject<Env> {
     // DB_INDEX, the read copy this DO writes (src/d1migrate.ts): current before any call.
     void ctx.blockConcurrencyWhile(() => migrateD1(this.sql, env.DB_INDEX, "index").catch((e) => console.error("DB_INDEX migration", e)));
     this.mirror = new Mirror(ctx, () => this.env.DB_INDEX, INDEX_MIRROR, () => migrateD1(this.sql, this.env.DB_INDEX, "index"));
+    // The retention passes' first run, once: rows already past the window go now, not 90 days on.
+    if (this.meta("retention_started") !== "1") {
+      this.sql.exec("INSERT OR REPLACE INTO _retention (pass, due) VALUES ('feed', 0), ('reviews', 0)");
+      this.setMetaRow("retention_started", "1");
+      void ctx.storage.setAlarm(Date.now());
+    }
     this.done = this.meta("rid_backfill") === "done";
     if (!this.done) {
       if (this.backfillLeft()) void ctx.storage.setAlarm(Date.now());
@@ -416,6 +485,12 @@ export class Index extends DurableObject<Env> {
   async alarm(): Promise<void> {
     // The mirror first: it re-arms itself while it has work; the backfill's re-arm comes after.
     await this.mirror.alarm();
+    const now = Date.now();
+    await retain(this.ctx.storage, "feed", now, (n) => this.pruneFeed(n));
+    await retain(this.ctx.storage, "reviews", now, (n) =>
+      pruneByTime(this.sql, { table: "review_index", time: "updated_at", where: "state IN ('closed', 'merged')", cutoff: n - FEED_KEEP_MS, keepMs: FEED_KEEP_MS, page: FEED_PRUNE_PAGE, now: n }),
+    );
+    this.mirror.d1SizeCheck("DB_INDEX");
     if (this.backfill().left) {
       const at = await this.ctx.storage.getAlarm();
       if (at === null || at > Date.now() + 1000) await this.ctx.storage.setAlarm(Date.now() + 1000);
@@ -458,7 +533,26 @@ export class Index extends DurableObject<Env> {
         else added += this.applyEvent(b as RepoEvent);
       }
     });
+    // Whatever was added expires FEED_KEEP_MS from now at the earliest: the passes are due by then.
+    if (added) await retainBy(this.ctx.storage, "feed", Date.now() + FEED_KEEP_MS);
+    await retainBy(this.ctx.storage, "reviews", Date.now() + FEED_KEEP_MS);
     return { added, bookmark: await this.mirror.flush() };
+  }
+
+  /**
+   * One page of the feed's oldest rows past FEED_KEEP_MS (by `at`, walked in seq order), and the
+   * window's new start: a cursor below `through` has lost events, and answers 410. The mirror's
+   * triggers queue the deletes for DB_INDEX.
+   */
+  private pruneFeed(now: number): number | null {
+    // The window first, then the deletes: the mirror sends them to DB_INDEX in that order, so a
+    // drain split between them never shows a reader the rows gone with the old window (its cursor
+    // would miss events without the 410).
+    return prunePrefix(this.sql, {
+      table: "feed", key: "seq", time: "at", cutoff: now - FEED_KEEP_MS, keepMs: FEED_KEEP_MS, page: FEED_PRUNE_PAGE, now,
+      before: (through) =>
+        this.sql.exec("INSERT INTO feed_window (id, through, at) VALUES (1, ?, ?) ON CONFLICT (id) DO UPDATE SET through = max(through, excluded.through), at = excluded.at", through, now),
+    }).next;
   }
 
   /** Membership, teams and base roles from an organization's Account DO (list queries use them). */
@@ -653,7 +747,7 @@ export class Index extends DurableObject<Env> {
       ev.actor.id || null,
       kindOf(ev),
       at,
-      JSON.stringify(row.data),
+      JSON.stringify(slimData(row.data)),
     ).rowsWritten;
   }
 
