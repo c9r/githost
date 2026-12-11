@@ -38,12 +38,29 @@ function spawnWrangler(args, { cwd = root, input, show = false, env = {} } = {})
 
 /** wrangler against the operator's account. `accountId` pins it so wrangler never asks. */
 export function realWrangler({ accountId } = {}) {
+  const run = (args, opts = {}) => spawnWrangler(args, { ...opts, env: accountId ? { CLOUDFLARE_ACCOUNT_ID: accountId } : {} });
   return {
     dryRun: false,
     setAccount(id) {
       accountId = id;
     },
-    run: (args, opts = {}) => spawnWrangler(args, { ...opts, env: accountId ? { CLOUDFLARE_ACCOUNT_ID: accountId } : {} }),
+    run,
+    /**
+     * One call to Cloudflare's API with wrangler's own credentials (`wrangler auth token`), for the
+     * one setting wrangler has no command for (D1 read replication). Path is under /client/v4.
+     */
+    async api(method, path, body) {
+      const t = await run(["auth", "token", "--json"]);
+      if (t.code !== 0) throw new Error(`wrangler auth token: ${t.stderr || t.stdout}`);
+      const cred = JSON.parse(t.stdout);
+      const headers = { "content-type": "application/json" };
+      if (cred.type === "api_key") Object.assign(headers, { "x-auth-key": cred.key, "x-auth-email": cred.email });
+      else headers.authorization = `Bearer ${cred.token}`;
+      const r = await fetch(`https://api.cloudflare.com/client/v4${path}`, { method, headers, body: JSON.stringify(body) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || j.success === false) throw new Error(`${method} ${path}: ${r.status} ${JSON.stringify(j.errors ?? j)}`);
+      return j.result;
+    },
   };
 }
 
@@ -98,6 +115,12 @@ export function recordingWrangler({ stateFile, registryHost, accountId } = {}) {
       state.d1.push(d);
       save();
       return ok(`✅ Successfully created DB '${c2}'\n{\n  "d1_databases": [\n    {\n      "binding": "DB",\n      "database_name": "${c2}",\n      "database_id": "${d.uuid}"\n    }\n  ]\n}\n`);
+    }
+    if (c0 === "d1" && c1 === "info") {
+      rec("read");
+      const d = state.d1.find((x) => x.name === c2);
+      if (!d) return notFound(`/accounts/${state.account.id}/d1/database/${c2}`, 7404);
+      return ok(JSON.stringify({ uuid: d.uuid, name: d.name, created_at: d.created, version: "production", num_tables: 0, file_size: 0, read_replication: { mode: d.replication ?? "disabled" } }));
     }
     if (c0 === "r2" && c1 === "bucket" && c2 === "info") {
       rec("read");
@@ -167,7 +190,17 @@ export function recordingWrangler({ stateFile, registryHost, accountId } = {}) {
     }
     throw new Error(`the dry run's wrangler stand-in has no ${args.join(" ")}`);
   }
-  return { dryRun: true, log, state, setAccount() {}, run };
+  /** The API calls the command makes beside wrangler: recorded, and applied to the pretend account. */
+  async function api(method, path, body) {
+    log.push({ args: ["api", method, path, JSON.stringify(body)], effect: "create" });
+    const m = /^\/accounts\/[^/]+\/d1\/database\/([^/]+)$/.exec(path);
+    const d = m && state.d1.find((x) => x.uuid === m[1]);
+    if (method !== "PUT" || !d || !body?.read_replication) throw new Error(`the dry run's API stand-in has no ${method} ${path}`);
+    d.replication = body.read_replication.mode;
+    save();
+    return { uuid: d.uuid, read_replication: body.read_replication };
+  }
+  return { dryRun: true, log, state, setAccount() {}, run, api };
 }
 
 /** Did a wrangler command fail because the thing it asked about doesn't exist? */
