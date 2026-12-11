@@ -14,7 +14,7 @@
 import { matchesAny } from "../patterns";
 import { canDecide, type DecideResult, type Decider, type DecisionAct, type DecisionFacts, type DecisionKind, MAX_CHAIN, type PrincipalRef } from "../auth/can";
 import type { Kind } from "../registry";
-import { refuse } from "../issues/store";
+import { refuse, timeline as issueTimeline, type Db } from "../issues/store";
 
 /** The most standing rules one delegator keeps in one repository. */
 export const MAX_RULES_PER_DELEGATOR = 20;
@@ -123,6 +123,53 @@ const kindToType = (k: Kind | string | undefined) => (k === "agent" ? "Bot" : "U
 
 export function migrateDecisions(sql: SqlStorage): void {
   sql.exec(DECISIONS_SCHEMA);
+  // A review submitted through a decision: who delegated it (JSON logins) and whether it was a
+  // self-approval under allow_delegated_self_approval (pulls/gate.ts counts those).
+  for (const col of ["delegated_by TEXT", "self_approval INTEGER NOT NULL DEFAULT 0"]) {
+    try {
+      sql.exec(`ALTER TABLE verdicts ADD COLUMN ${col}`);
+    } catch {
+      // there already, or no verdicts table in this DO
+    }
+  }
+}
+
+/** A collab store's Db as decisions need it (the issue or pull request timeline included). */
+export function decisionDbOf(db: Db): DecisionDb {
+  return { sql: db.sql, emit: (a, t, d, at) => db.emit(a as never, t, d, at), timeline: (a, n, e, d, now) => issueTimeline(db, a as never, n, e, d, now) };
+}
+
+/** A login's pinned id from the access table (0: not known yet, pinned when they act). */
+function idOf(sql: SqlStorage, login: string): number {
+  try {
+    return sql.exec<{ id: number | null }>("SELECT account_id AS id FROM collaborators WHERE login_lc = ?", login.toLowerCase()).toArray()[0]?.id ?? 0;
+  } catch {
+    return 0;
+  }
+}
+
+/**
+ * A reviewer was requested on pull request `n` (pulls/store.ts requestReviewers): ask them a
+ * review decision. Returns the standing rule's hop when one delegated it at once (the caller
+ * then requests the delegate instead).
+ */
+export function askReview(db: Db, a: Actor, n: number, pull: { title: string; target: string; author: string; authorKind: Kind }, reviewer: { login: string; kind: Kind }, now: number): Hop | null {
+  const r = askDecision(decisionDbOf(db), a, {
+    kind: "review",
+    subject: n,
+    ref: pull.target,
+    title: pull.title,
+    asked_by: { id: a.id ?? idOf(db.sql, a.name), login: a.name, type: kindToType(a.kind) },
+    asked_of: { id: idOf(db.sql, reviewer.login), login: reviewer.login, type: kindToType(reviewer.kind) },
+    author: { login: pull.author, id: null, owner: null, kind: pull.authorKind },
+  }, now);
+  return r.ruleHop;
+}
+
+/** The request was removed, or the pull request closed: its open review decisions held by `login` (all, if null) are withdrawn. */
+export function withdrawReview(db: Db, n: number, login: string | null, now: number): void {
+  if (login === null) db.sql.exec("UPDATE decisions SET state = 'taken_back', updated_at = ? WHERE subject = ? AND state = 'open' AND kind IN ('review', 'merge')", now, n);
+  else db.sql.exec("UPDATE decisions SET state = 'taken_back', updated_at = ? WHERE kind = 'review' AND subject = ? AND state = 'open' AND lower(holder_login) = ?", now, n, login.toLowerCase());
 }
 
 // ---- settings ----
