@@ -45,8 +45,11 @@ const fail = (status: number, message: string): never => {
 };
 
 const HEX40 = /^[0-9a-f]{40}$/;
-/** Most entries `/tree` lists (the engine's MAX_TREE, GitHub's git/trees limit). */
-const TREE_MAX = 100_000;
+/**
+ * Most entries `/tree` lists (#103). At the engine's 100,000 a recursive listing was 14 MB of
+ * JSON and +62 MB of workerd; the UI asks for 1,000, and a whole big tree is v3 git/trees' job.
+ */
+const TREE_MAX = 10_000;
 const intParam = (v: string | null, def: number, max: number): number => {
   const n = v === null ? def : Number(v);
   return Number.isInteger(n) && n >= 0 ? Math.min(n, max) : fail(400, "bad integer parameter");
@@ -202,7 +205,7 @@ async function route(req: Request, c: CodeCtx, url: URL, a: string, b: string | 
     const { ref, oid } = await resolve(c, q.get("ref"));
     const path = q.get("path") ?? "";
     if (a === "tree") {
-      // At most `limit` entries (default and most 100,000, as git/trees); past it `truncated` (#103).
+      // At most `limit` entries (default and most TREE_MAX); past it `truncated` (#103).
       const limit = intParam(q.get("limit"), TREE_MAX, TREE_MAX) || TREE_MAX;
       const t = await codeJson<Record<string, unknown>>(env, key, "tree", s.packs, { commit: oid, path, recursive: q.get("recursive") === "1", limit });
       return json({ ref, ...t });
