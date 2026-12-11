@@ -35,15 +35,16 @@ const raw = `${ciApiPath(name)}/actions/jobs/${job.id}/logs`;
 <Layout title={`${job.name} · ${run.name} #${run.run_number} · ${name}`} repo={{ name, tab: "actions" }}>
   <div class="stack-lg">
     <div class="stack">
-      <nav aria-label="Run" class="small"><a href={runPath(name, run.id, job.run_attempt !== run.run_attempt ? job.run_attempt : undefined)}>← {run.name} #{run.run_number}{job.run_attempt > 1 ? `, attempt ${job.run_attempt}` : ""}</a></nav>
+      <nav aria-label="Run" class="small back"><a href={runPath(name, run.id, job.run_attempt !== run.run_attempt ? job.run_attempt : undefined)}>← {run.name} #{run.run_number}{job.run_attempt > 1 ? `, attempt ${job.run_attempt}` : ""}</a></nav>
       <PageHeader title={job.name}>
         <StateLabel kind="run" slot="status" state={st} label={ciWord(st)} />
       </PageHeader>
-      <dl class="facts panel panel-pad">
-        <dt>{job.status === "completed" ? "Took" : "Running for"}</dt><dd>{span(job.started_at, job.completed_at) || "not started"}{started && <span class="muted"> · started <Time at={started} /></span>}</dd>
-        <dt>Commit</dt><dd><span class="row"><Oid oid={job.head_sha} href={commitPath(name, job.head_sha)} />{job.head_branch && <Ref name={job.head_branch} />}</span></dd>
-        {job.needs.length > 0 && <><dt>Needs</dt><dd>{job.needs.join(", ")}</dd></>}
-        <dt>Log</dt><dd>{live ? <span class="muted">still being written</span> : <a href={raw}>View the raw log</a>}</dd>
+      <dl class="sum panel">
+        <div><dt>{job.status === "completed" ? "Took" : "Running for"}</dt><dd>{span(job.started_at, job.completed_at) || "not started"}</dd></div>
+        {started && <div><dt>Started</dt><dd><Time at={started} /></dd></div>}
+        <div><dt>Commit</dt><dd class="row"><Oid oid={job.head_sha} href={commitPath(name, job.head_sha)} />{job.head_branch && <Ref name={job.head_branch} />}</dd></div>
+        {job.needs.length > 0 && <div><dt>After</dt><dd>{job.needs.join(", ")}</dd></div>}
+        <div><dt>Log</dt><dd>{live ? <span class="muted">still being written</span> : <a href={raw}>View the raw log</a>}</dd></div>
       </dl>
     </div>
     <section aria-labelledby="log-h" class="stack">
@@ -58,13 +59,26 @@ const raw = `${ciApiPath(name)}/actions/jobs/${job.id}/logs`;
     </section>
   </div>
 </Layout>
+<style>
+  /* The job at a glance: a row of facts, small labels over values (as the run page). */
+  .sum { display: flex; flex-wrap: wrap; gap: var(--space-3) var(--space-7, 3rem); margin: 0; padding: var(--space-4) var(--card-pad); }
+  .sum > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .sum dt { font-size: var(--text-meta); color: var(--fg-muted); }
+  .sum dd { margin: 0; display: flex; align-items: center; gap: var(--space-2); min-height: 24px; }
+  .back a { color: var(--fg-muted); text-decoration: none; }
+  .back a:is(:hover, :focus-visible) { color: var(--fg-accent); text-decoration: underline; }
+</style>
 <style is:global>
+  /* The steps as one sheet, each a row that opens onto its log, as GitHub's job view reads. */
   .job-log .step {
-    border: 1px solid var(--border-default);
-    border-radius: var(--radius-md);
     background: var(--bg-canvas);
+    border: 1px solid var(--border-default);
+    border-radius: 0;
   }
-  .job-log .step + .step { margin-top: var(--space-2); }
+  .job-log .step + .step { margin-top: -1px; }
+  .job-log .step:first-of-type { border-radius: var(--radius-card) var(--radius-card) 0 0; }
+  .job-log .step:last-of-type { border-radius: 0 0 var(--radius-card) var(--radius-card); }
+  .job-log .step:only-of-type { border-radius: var(--radius-card); }
   .job-log summary {
     display: flex;
     align-items: center;
@@ -72,13 +86,14 @@ const raw = `${ciApiPath(name)}/actions/jobs/${job.id}/logs`;
     min-height: 2.5rem;
     padding: var(--space-2) var(--space-3);
     cursor: pointer;
-    background: var(--bg-subtle);
-    border-radius: var(--radius-md);
+    background: transparent;
   }
-  .job-log details[open] > summary { border-bottom: 1px solid var(--border-default); border-radius: var(--radius-md) var(--radius-md) 0 0; }
+  .job-log summary:hover { background: color-mix(in oklab, var(--bg-subtle) 70%, transparent); }
+  .job-log details[open] > summary { border-bottom: 1px solid var(--border-muted); background: var(--bg-subtle); }
   .job-log summary:focus-visible { outline: var(--focus-width) solid var(--focus-color); outline-offset: var(--focus-offset); }
-  .job-log .step-name { flex: 1; min-width: 0; font-weight: var(--fw-medium); overflow-wrap: anywhere; }
-  .job-log .step-time { font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .job-log .step-name { flex: 1; min-width: 0; font-weight: var(--fw-normal); overflow-wrap: anywhere; }
+  .job-log details[open] > summary .step-name { font-weight: var(--fw-medium); }
+  .job-log .step-time { font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--fg-muted); font-size: var(--text-meta); }
   .job-log .state-icon { padding: 0; border: 0; background: none; }
   .job-log .step-empty { margin: 0; padding: var(--space-2) var(--space-3); }
   /* No vertical cap: the page scrolls (a nested scroller is a trap on phones). Long lines wrap
