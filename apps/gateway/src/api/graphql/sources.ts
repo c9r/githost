@@ -44,8 +44,11 @@ export const SOURCE: Record<string, Source> = {
   closeIssue: S("closeIssue", 4, "PATCH /repos/{o}/{r}/issues/{n}"),
   reopenIssue: S("reopenIssue", 4, "PATCH /repos/{o}/{r}/issues/{n}"),
   closePullRequest: S("closePullRequest", 4, "PATCH /repos/{o}/{r}/pulls/{n}"),
-  // From a branch here: 6 = authorize 3 + state, the open, the re-read (forks are refused by the plan).
+  // From a branch here: 6 = authorize 3 + state, the open, the re-read.
   createPullRequest: S("createPullRequest", 3, "POST /repos/{o}/{r}/pulls"),
+  // From a fork's branch (headRepositoryId another repository's): POST …/pulls' fork path, 10 with
+  // authorize (tests/api/audit.mjs "POST {v3}/pulls"); the route authorizes the fork itself.
+  createForkPullRequest: S("createForkPullRequest", 7, "POST /repos/{o}/{r}/pulls (head owner:branch)"),
   addPullRequestReview: S("addPullRequestReview", 5, "POST /repos/{o}/{r}/pulls/{n}/reviews"),
   mergePullRequest: S("mergePullRequest", 5, "PUT /repos/{o}/{r}/pulls/{n}/merge"),
   enablePullRequestAutoMerge: S("enablePullRequestAutoMerge", 4, "PUT /repos/{o}/{r}/pulls/{n}/auto-merge"),
