@@ -1238,6 +1238,73 @@ dl.facts dd {
   font-size: var(--text-meta);
   color: var(--fg-muted);
 }
+/* A row's identity: a 32px mark (IdentityMark, or .set-icon for a team, token or rule) beside its
+   name (.set-name, ink, underlined on hover) and kind (.set-kind); the head's count (.set-count);
+   a sheet with nothing in it yet (.set-empty). */
+.set-who {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+}
+.set-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  flex: none;
+  border: 1px solid var(--border-default);
+  background: var(--bg-subtle);
+  color: var(--fg-muted);
+}
+.set-name {
+  color: var(--fg-default);
+  font-size: var(--text-body);
+  font-weight: var(--fw-medium);
+  text-decoration: none;
+}
+a.set-name:hover {
+  text-decoration: underline;
+}
+.set-kind {
+  font-weight: var(--fw-normal);
+  color: var(--fg-subtle);
+}
+.set-count {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--fg-muted);
+}
+.set-empty {
+  margin: 0;
+  padding: var(--space-4) var(--card-pad);
+  display: flex;
+  gap: var(--space-2);
+  align-items: flex-start;
+  font-size: var(--text-sm);
+  color: var(--fg-muted);
+}
+.set-empty .octicon {
+  flex: none;
+  margin-top: 2px;
+}
+/* An inline add form at the foot of a sheet of rows (a login and a role, then Add). */
+.set-add {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-3);
+  padding: var(--space-4) var(--card-pad);
+  border-top: 1px solid var(--border-default);
+  background: var(--bg-subtle);
+}
+.set-add .field {
+  margin: 0;
+}
+.set-add + .set-add {
+  border-top-color: var(--border-muted);
+}
 .set-sheet > .confirm,
 .set-rows > li > .confirm {
   border-width: 1px 0 0;
@@ -1252,7 +1319,16 @@ dl.facts dd {
   .set-body {
     padding: var(--space-4);
   }
-  .set-foot {
+  .set-foot,
+  .set-add {
     padding-inline: var(--space-4);
+  }
+  .set-empty {
+    padding-inline: var(--space-4);
+  }
+  /* Controls line up under the name, not under the mark. */
+  .set-row:has(> .set-who) > .set-row-side {
+    margin-left: calc(32px + var(--space-3));
+    flex-wrap: wrap;
   }
 }
