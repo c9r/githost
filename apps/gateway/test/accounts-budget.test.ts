@@ -37,6 +37,7 @@ it("accounts endpoints stay within their measured subrequest counts", async () =
   await call("admin revoke", "DELETE", "/api/principals/bud-bot/token", ADMIN);
   await call("admin agent create, owned, no token", "POST", "/api/principals", ADMIN, { name: "bud-abot", kind: "agent", owner: "bud0", token: false });
   await call("accounts page", "GET", "/api/admin/accounts", ADMIN);
+  await call("accounts export page", "GET", "/api/admin/export/accounts", ADMIN);
   await call("account profile", "GET", "/api/admin/accounts/bud0", ADMIN);
   const max: Record<string, number> = {
     "user create": 3,
@@ -56,6 +57,7 @@ it("accounts endpoints stay within their measured subrequest counts", async () =
     "admin revoke": 4, // + the owner (profile) and its agents list
     "admin agent create, owned, no token": 6,
     "accounts page": 1,
+    "accounts export page": 1,
     "account profile": 2,
   };
   for (const [k, n] of Object.entries(max)) expect(seen[k], k).toBeLessThanOrEqual(n);
