@@ -33,12 +33,16 @@ flowchart LR
   subgraph DOs["Durable Objects (SQLite)"]
     repo["Repo, one per repository:<br/>refs, ref log, packs, issues,<br/>pull requests, reviews, events"]
     acct["Account: people, agents,<br/>orgs, teams, tokens"]
+    reg["Registry: names and ids (writes)"]
     idx["Index: cross-repository views"]
     inbox["Inbox: notifications"]
     search["Search: code index manifests"]
   end
 
   gw --> repo & acct & idx & inbox & search
+  gw -->|writes| reg
+  reg -->|mirror| d1acc[("D1 DB_ACCOUNTS:<br/>accounts, repos, grants")]
+  gw -->|global reads, sessions| d1acc
   gw -->|stream stored packs| r2[("R2: packs, archives,<br/>logs, assets, search segments")]
 
   repo -->|outbox| q[["Queues: events → index, notify,<br/>webhooks, CI, search"]]
