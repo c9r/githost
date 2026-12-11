@@ -97,9 +97,10 @@ export async function capture(page, { clip } = {}) {
       why = `no frame at ${dpr}x`;
       throw null;
     }
-    for (let attempt = 0; attempt < 2; attempt++) {
+    for (let attempt = 0, empty = 0; attempt < 2; attempt++) {
       const img = await screencastFrame(page, cdp);
-      if (!img) break;
+      // On a loaded machine a screencast once sent no frame in 15s: restart it once more, then fail.
+      if (!img) { if (++empty > 1) break; attempt--; continue; }
       // A window can't be narrower than 500px: a 390px viewport comes in a wider frame, the page at
       // its left. Crop to the viewport (or the clip).
       if (img.width >= W && img.height === H) {
