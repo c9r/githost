@@ -128,7 +128,7 @@ const ms = (d: string | null) => (d ? Date.parse(d) : null);
                     {it.language && <Label size="sm">{it.language}</Label>}
                   </header>
                   {it.text_matches && it.text_matches.length > 0 && (
-                    <div class="body" tabindex="0" role="region" aria-label={`Matches in ${it.path}`}>
+                    <div class="body" tabindex="0" role="region" aria-label={`Matches in ${it.repository.name}/${it.path}`}>
                       <table class="code">
                         <tbody>
                           {it.text_matches.map((m) => (
