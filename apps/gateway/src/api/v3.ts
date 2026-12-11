@@ -331,6 +331,30 @@ export async function conditional(
   return { notModified: notModified(tag, new Headers(headers)), headers };
 }
 
+/** A "user" route's context, from one authenticate() answer (/api/graphql's createRepository). */
+export function userContext(base: Pick<V3Ctx, "env" | "req" | "url" | "origin" | "params">, a: Authenticated): V3Ctx {
+  return { ...publicCtx(base), subject: a.subject, principal: a.principal, auth: a, actor: a.actor };
+}
+
+/**
+ * A repository route's context, from one authorize() answer. Also used by /api/graphql
+ * (api/graphql/dispatch.ts), which calls the same route handlers in process.
+ */
+export function repoContext(base: Pick<V3Ctx, "env" | "req" | "url" | "origin" | "params">, auth: Authorized, rn: RepoName): V3Ctx {
+  return {
+    ...base,
+    subject: auth.subject,
+    principal: auth.principal,
+    auth,
+    actor: auth.actor,
+    policy: auth.policy,
+    can: (action, ref) => decide(auth.subject, auth.policy, action, ref),
+    repo: repoStub(base.env, rn.full),
+    full: rn,
+    key: auth.policy ? storageKey(auth.policy.id) : null,
+  };
+}
+
 async function dispatch(req: Request, env: Env, url: URL): Promise<Response> {
   const path = url.pathname.slice("/api/v3".length).replace(/\/+$/, "") || "/";
   const m = matchRoute(ROUTES, req.method, path);
@@ -363,18 +387,7 @@ async function dispatch(req: Request, env: Env, url: URL): Promise<Response> {
     if (auth.viaCookie && write && crossSite(req, url)) return ghError(403, "cross-site request refused");
     const d = auth.can(route.action);
     if (!d.ok) return refusal(d);
-    return await route.handler({
-      ...base,
-      subject: auth.subject,
-      principal: auth.principal,
-      auth,
-      actor: auth.actor,
-      policy: auth.policy,
-      can: (action, ref) => decide(auth.subject, auth.policy, action, ref),
-      repo: repoStub(env, rn.full),
-      full: rn,
-      key: auth.policy ? storageKey(auth.policy.id) : null,
-    });
+    return await route.handler(repoContext(base, auth, rn));
   } catch (e) {
     if (e instanceof GhError) return ghError(e.status, e.message, e.extra);
     console.error(e);
