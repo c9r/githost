@@ -28,14 +28,15 @@ interface Props {
   owner?: string | null;
   /** Document title; defaults to the login. */
   title?: string;
-  /** The global section to highlight. */
-  section?: SectionKey;
+  /** The global section to highlight: Agents for a person's or an agent's profile (they're listed
+   *  under /agents); none for an organization (it isn't in the agents directory). */
+  section?: SectionKey | null;
   /** Labels after the kind (e.g. "administrator", "revoked"). */
   labels?: { text: string; variant?: "default" | "danger" | "attention" | "accent" }[];
   /** The tabs, with the current one marked. */
   tabs: UnderlineItem[];
 }
-const { login, kind, name, owner, title, section = "agents", labels = [], tabs } = Astro.props;
+const { login, kind, name, owner, title, section = kind === "Organization" ? null : "agents", labels = [], tabs } = Astro.props;
 const kindWord = kind === "human" || kind === "User" ? "Person" : kind === "Organization" ? "Organization" : kind === "admin" ? "Administrator" : "Agent";
 ---
 <Layout title={title ?? login} section={section}>
