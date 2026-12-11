@@ -524,10 +524,18 @@ Chrome's 500px minimum window, and falls back to a screenshot only when no usabl
 and warned). A run prints `ui: N captures, M of them screenshots` (M is 0, measured). `ui` also runs in
 gate:quick only when the change touches `apps/web`, `tests/ui` or the seeds, and otherwise passes as
 "skipped". `node tests/ui/run.mjs --dry-run` prints the plan with no browser. In gate:quick, `web`'s
-in-browser axe pass runs only when `apps/web` changed, and `unit`'s in-browser checks are off
-(`UI_TEST_BROWSER=0`); run them yourself with `UI_TEST_PROGRAM_BROWSER=1 pnpm --filter web test` (the
-platform browser, never a local Chrome launch). No screenshots anywhere else in tests:
-`apps/web/test/no-capture.test.mjs`. `scripts/ui-shots.mjs` still takes screenshots: shoot for review sparingly.
+in-browser axe pass and `unit`'s in-browser checks (axe and keyboard, in the platform browser) run only
+when the change touches `apps/web`, `tests/web` or `tests/ui`; otherwise no Chrome starts
+(`UI_TEST_BROWSER=0`). Run unit's yourself with `UI_TEST_PROGRAM_BROWSER=1 pnpm --filter web test`
+(the platform browser, never a local Chrome launch).
+
+`scripts/ui-shots.mjs` takes its images the same way, and so should any batch of your own:
+`import { capture, fullShot, captures } from "<githost>/tests/ui/shoot.mjs"`. `capture(page)` is the
+viewport, and `capture(page, { clip })` a crop (CSS px relative to the viewport, as `boundingBox()`
+gives), both at the page's devicePixelRatio. `fullShot(page)` is the whole page, in strips. Each returns
+a PNG Buffer; `captures` counts them (`.screenshots` the fallbacks). Close the browser on every exit
+path. No `screenshot()` anywhere in tests/web, apps/web/test or scripts:
+`apps/web/test/no-capture.test.mjs`.
 
 **When your change moves pixels on purpose** (tokens, components, a page): run
 `pnpm ui:baselines` (it rewrites only the PNGs whose pixels changed and removes ones no page makes),
