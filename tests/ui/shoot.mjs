@@ -118,12 +118,18 @@ async function screencastFrame(page, cdp) {
   let on;
   try {
     return await new Promise((ok) => {
-      const timer = setTimeout(() => ok(null), 15_000);
+      // The first frame at the right scroll offset can still lack tiles that are rasterized later
+      // (a code block's box drawn, its text not yet): a frame is taken only once QUIET ms pass with
+      // no newer one, so a later, complete frame replaces it.
+      let last = null, quiet;
+      const done = () => { clearTimeout(timer); ok(last && PNG.sync.read(Buffer.from(last, "base64"))); };
+      const timer = setTimeout(done, 15_000);
       on = async (f) => {
         await cdp.send("Page.screencastFrameAck", { sessionId: f.sessionId }).catch(() => {});
         if (Math.round(f.metadata.scrollOffsetY) !== y) return;
-        clearTimeout(timer);
-        ok(PNG.sync.read(Buffer.from(f.data, "base64")));
+        last = f.data;
+        clearTimeout(quiet);
+        quiet = setTimeout(done, QUIET);
       };
       cdp.on("Page.screencastFrame", on);
       cdp.send("Page.startScreencast", { format: "png", everyNthFrame: 1 }).catch(() => ok(null));
@@ -133,6 +139,7 @@ async function screencastFrame(page, cdp) {
     await cdp.send("Page.stopScreencast").catch(() => {});
   }
 }
+const QUIET = 250;
 
 /** A full-page PNG: one capture when the page fits the viewport, else strips stitched. */
 export async function fullShot(page) {
