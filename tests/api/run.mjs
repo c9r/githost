@@ -443,7 +443,7 @@ async function main() {
     const t0 = Date.now();
     const waiting = ok("GET", `/api/events?after=${all.cursor}&wait=10`, { auth: bearer(rita) });
     await new Promise((r) => setTimeout(r, 500));
-    await ok("POST", `/api/repos/${R}/reviews/${all.events.find((e) => e.review).review}/comments`, { auth: bearer(alice), body: { body: "ping" } });
+    await ok("POST", `/api/repos/${R}/issues/${all.events.find((e) => e.type === "pull_request").number}/comments`, { auth: bearer(alice), body: { body: "ping" } });
     const w = await waiting;
     expect(w.events.length >= 1 && w.events[0].body === "ping" && Date.now() - t0 < 9000, `long-poll ${JSON.stringify(w)}`);
     const act = await ok("GET", `/api/agents/${rita.name}/activity`, { auth: bearer(alice) });
