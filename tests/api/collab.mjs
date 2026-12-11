@@ -808,7 +808,7 @@ export async function collab(t) {
     eq([d.status, d.headers.get("content-type")], [200, "text/plain; charset=utf-8"], `diff: ${d.status} ${d.text}`);
     const want = await git(work, "diff", "--no-color", "--no-renames", `${base}..${head}`);
     eq(d.text.trimEnd(), want.trimEnd(), "the diff is git diff's");
-    expect(Number(d.headers.get("x-githost-subrequests")) <= 4, `diff: ${d.headers.get("x-githost-subrequests")} subrequests`);
+    expect(Number(d.headers.get("x-githost-subrequests")) <= 6, `diff (auth 3, pull, state, engine): ${d.headers.get("x-githost-subrequests")} subrequests`);
     // The patch: one mail per commit, oldest first, as `git format-patch` writes them.
     const p = await as("v3.patch");
     eq(p.status, 200, `patch: ${p.status} ${p.text}`);
