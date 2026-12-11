@@ -50,8 +50,26 @@ describe("Index → DB_INDEX", () => {
     await seed();
     for (const t of INDEX_MIRROR) await e.DB_INDEX.prepare(`DELETE FROM ${t.name}`).run();
     expect(await IR.repoPage(e, { name: "mo", admin: false }, "", 10)).toEqual([]);
-    expect(await ix().remirror()).toBeGreaterThan(0);
+    expect((await ix().remirror()).queued).toBeGreaterThan(0);
     while (await runDurableObjectAlarm(ix() as unknown as DurableObjectStub));
+    for (const t of INDEX_MIRROR) expect(await d1Rows(t), t.name).toEqual(await doRows(t));
+  });
+
+  it("remirror({ prune }) deletes from DB_INDEX what the DO doesn't have (after a recovery)", async () => {
+    await seed();
+    while (await runDurableObjectAlarm(ix() as unknown as DurableObjectStub));
+    // As after a point-in-time recovery: the DO's newest feed row is gone, with no outbox entry.
+    const gone = await runInDurableObject(ix() as unknown as DurableObjectStub, (_i, state) => {
+      const seq = state.storage.sql.exec<{ seq: number }>("SELECT max(seq) AS seq FROM feed").one().seq;
+      state.storage.sql.exec("DELETE FROM feed WHERE seq = ?", seq);
+      state.storage.sql.exec("DELETE FROM mirror_outbox");
+      return seq;
+    });
+    expect(await e.DB_INDEX.prepare("SELECT count(*) AS n FROM feed WHERE seq = ?").bind(gone).first("n")).toBe(1);
+    await ix().remirror({ prune: true });
+    while (await runDurableObjectAlarm(ix() as unknown as DurableObjectStub));
+    expect(await ix().mirrorStatus()).toMatchObject({ pending: 0, pruning: false });
+    expect(await e.DB_INDEX.prepare("SELECT count(*) AS n FROM feed WHERE seq = ?").bind(gone).first("n")).toBe(0);
     for (const t of INDEX_MIRROR) expect(await d1Rows(t), t.name).toEqual(await doRows(t));
   });
 });
