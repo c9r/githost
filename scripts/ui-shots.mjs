@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// `node scripts/ui-shots.mjs --shoot [--states | --rows [--scales 1,2]] [--executable PATH] [--out DIR] [--only id,id] [--base URL --seed FILE]`
+// `node scripts/ui-shots.mjs --shoot [--states | --rows [ids] [--scales 1,2]] [--executable PATH] [--out DIR] [--only id,id] [--base URL --seed FILE]`
 // `node scripts/ui-shots.mjs --check [...]`
 //
 // Screenshot every page and state of the web UI, in light and dark, at 1440 and 390 wide,
@@ -40,12 +40,17 @@ const ONLY = opt("--only")?.split(",");
 // --states: the interaction-state crops (STATE_TARGETS); alone, or with --only, those pages too.
 const STATES_ONLY = flag("--states");
 const ROWS_ONLY = flag("--rows");
+// `--rows counts,labels`: those ROW_TARGETS alone.
+const ROW_IDS = opt("--rows") && !opt("--rows").startsWith("--") ? opt("--rows").split(",") : null;
 const SCALES = (opt("--scales") ?? "2").split(",").map(Number);
 // Dense text rows (rowShots below): a page (by shot id, so seeded paths resolve) and the rows on it.
 const ROW_TARGETS = [
   { id: "lately", title: "Overview, Lately", shot: "needs-you", rows: 'section[aria-labelledby="since-h"] li.event' },
   { id: "timeline", title: "A review's timeline", shot: "pull-branch", rows: "li.ev" },
   { id: "table", title: "A table (commits)", shot: "commits", rows: "table.data tbody tr" },
+  { id: "counts", title: "Overview, section headings with a count", shot: "needs-you", rows: "h2:has(.count)" },
+  { id: "counters", title: "Counters (/-/ui)", shot: "ui", rows: "#counters .row" },
+  { id: "labels", title: "Labels in a timeline", shot: "pull-branch", rows: "li.ev:has(.label)" },
 ];
 const ROWS_PER_TARGET = 6;
 const THEMES = ["light", "dark"];
@@ -447,7 +452,7 @@ async function rowShots(dir, sessionId, sha, all) {
   for (const scale of SCALES) for (const theme of THEMES) for (const width of WIDTHS) {
     const ctx = await browser.newContext({ viewport: { width, height: width < 600 ? 844 : 900 }, deviceScaleFactor: scale, colorScheme: theme, reducedMotion: "reduce" });
     await ctx.addCookies([{ name: "githost_session", value: sessionId, url: BASE }]);
-    for (const t of ROW_TARGETS) {
+    for (const t of ROW_TARGETS.filter((t) => !ROW_IDS || ROW_IDS.includes(t.id))) {
       const path = all.find((s) => s.id === t.shot)?.path;
       const page = await ctx.newPage();
       try {
@@ -479,7 +484,7 @@ async function rowShots(dir, sessionId, sha, all) {
     }
     await ctx.close();
   }
-  const rows = ROW_TARGETS.map((t) => `| ${t.title} | \`${t.rows}\` | ${done.filter((f) => f.startsWith(`${t.id}.`)).map((f) => `[${f.slice(t.id.length + 1, -4)}](${f})`).join(" · ")} |`);
+  const rows = ROW_TARGETS.filter((t) => !ROW_IDS || ROW_IDS.includes(t.id)).map((t) => `| ${t.title} | \`${t.rows}\` | ${done.filter((f) => f.startsWith(`${t.id}.`)).map((f) => `[${f.slice(t.id.length + 1, -4)}](${f})`).join(" · ")} |`);
   writeFileSync(join(rdir, "README.md"), `# Dense rows at githost ${sha.slice(0, 12)}\n\nTaken ${new Date().toISOString().slice(0, 16)}Z by \`scripts/ui-shots.mjs --rows\`: the first ${ROWS_PER_TARGET} rows of each page, light and dark, 1440 and 390, at ${SCALES.map((s) => `${s}x`).join(" and ")}, each cut out of one screencast frame. Check text on its baseline, marks beside names, and each row's rhythm.\n\n| Rows | Selector | Crops (row.theme.width@scale) |\n|---|---|---|\n${rows.join("\n")}\n`);
   console.error(`${done.length} row crops in ${rdir}${bad ? `, ${bad} failed` : ""}`);
   return bad;
