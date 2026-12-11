@@ -184,7 +184,15 @@ try {
   }
   const seed = JSON.parse(readFileSync(seedFile, "utf8"));
   const session = await (await fetch(`${BASE}/api/session`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: seed.human, token: seed.token }) })).json();
-  if (EVERY_PAGE) seed.commits = await findCommits(BASE, seed, `githost_session=${session.session}`);
+  if (EVERY_PAGE) {
+    const cookie = `githost_session=${session.session}`;
+    seed.commits = await findCommits(BASE, seed, cookie);
+    // A list shows a pull request's mergeability as last computed, and GET pull computes it: which
+    // page a run reaches first would decide what the Overview says ("unchecked" or "fast-forward").
+    // Open every open pull request first, so every run shoots the same state.
+    const open = await (await fetch(`${BASE}/api/reviews?state=open&limit=100`, { headers: { cookie } })).json();
+    for (const r of open.reviews ?? []) await fetch(`${BASE}/api/repos/${r.repo}/pulls/${r.number ?? r.id}`, { headers: { cookie } });
+  }
   const pages = EVERY_PAGE
     // Every page and state ui-shots lists, by its id; focus shots are the same pages again.
     ? allPages(seed).filter((p) => !p.focus && (!ONLY || ONLY.includes(p.id)))
