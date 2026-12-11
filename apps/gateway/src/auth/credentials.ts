@@ -7,7 +7,7 @@ export const SESSION_COOKIE = "githost_session";
 export type Credential =
   /** `$ACCEPTANCE_TOKEN`: the built-in site admin. */
   | { kind: "admin" }
-  /** HTTP Basic `login:token` (git); the login must match the token's. */
+  /** HTTP Basic `login:token` (git); the login must match the token's (or be `x-access-token`). */
   | { kind: "basic"; login: string; token: string }
   /** `Authorization: Bearer <t>` or `Authorization: token <t>`. */
   | { kind: "bearer"; token: string }
@@ -45,6 +45,10 @@ export function credential(req: Request, env: Env): Credential | null | "invalid
     const password = d.slice(i + 1);
     // git sends `x-access-token:<ghs_…>`, as on GitHub: the username is ignored for job tokens.
     if (isJobToken(password)) return { kind: "job", token: password };
+    // gh's git credential helper (`gh auth git-credential`, `gh auth setup-git`) sends the token
+    // as `x-access-token:<token>`, as GitHub accepts: the token alone names the principal. No
+    // principal can be called that (accounts/names.ts reserves it).
+    if (d.slice(0, i) === "x-access-token") return { kind: "bearer", token: password };
     return { kind: "basic", login: d.slice(0, i), token: password };
   }
   if (h) return "invalid";
