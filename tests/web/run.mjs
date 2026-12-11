@@ -985,6 +985,8 @@ try {
     const rp = await rb.get("/acceptance/propose/pulls");
     expect(!rp.html.includes('id="recent-pushes-h"') && !rp.html.includes("New pull request<"), "a reader is offered a pull request");
     const rc = await rb.get(`/acceptance/propose/compare?base=main&head=${encodeURIComponent("ada-scout/second")}`);
+    // The same URL as a writer (one more call: the open pull request): the budget's "grows with data" pass re-requests it as ada.
+    expect((await b.get(`/acceptance/propose/compare?base=main&head=${encodeURIComponent("ada-scout/second")}`)).html.includes('id="propose-h"'), "a writer gets no form for ada-scout/second");
     expect(rc.html.includes("Opening a pull request takes write access") && !rc.html.includes('id="propose-h"'), "a reader gets the form");
     v = await audit("/acceptance/propose/compare", rc.html);
     expect(v.length === 0, v.join("\n    "));
