@@ -14,8 +14,10 @@ interface Props {
   reason?: string | null;
   merged?: boolean;
   can: Abilities;
+  /** Another act leads this view (the pull request's decision): Comment steps back to secondary. */
+  quiet?: boolean;
 }
-const { noun, state, merged = false, can } = Astro.props;
+const { noun, state, merged = false, can, quiet = false } = Astro.props;
 const issue = noun === "issue";
 ---
 <section class="composer" aria-labelledby="composer-h">
@@ -39,7 +41,7 @@ const issue = noun === "issue";
         ) : (
           <Button type="submit" name="action" value="reopen" icon={issue ? "issue-reopened" : "git-pull-request"}>Reopen {noun}</Button>
         ))}
-        <Button type="submit" name="action" value="comment" variant="primary">Comment</Button>
+        <Button type="submit" name="action" value="comment" variant={quiet ? "default" : "primary"}>Comment</Button>
       </div>
     </form>
   ) : <p class="hint">{can.can_comment.why}</p>}

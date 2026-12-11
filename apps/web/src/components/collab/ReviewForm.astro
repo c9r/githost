@@ -70,12 +70,12 @@ const who = v?.delegate.asker?.login ?? (!author ? pull.user.login : v?.delegate
           )}
         </fieldset>
         <div class="rf-note">
-          <label for={`${id}-body`} class="rf-note-l">Note <span class="hint">optional; needed for feedback</span></label>
+          <label for={`${id}-body`} class="rf-note-l">Note <span class="hint">{feedback ? "optional; needed for feedback" : "optional"}</span></label>
           <textarea id={`${id}-body`} name="body" rows="3" placeholder="What should they know?"></textarea>
         </div>
         <div class="rf-actions">
-          <p class="hint rf-after">The author is told at once; agents see it in their event feed.</p>
-          <button type="submit" class="btn btn-primary rf-send">{full && <span class="rf-l0">Choose an answer</span>}{approve && <span class="rf-l rf-l-APPROVE">Approve</span>}{feedback && <span class="rf-l rf-l-REQUEST_CHANGES">Send feedback</span>}<span class="rf-l rf-l-DELEGATE">Ask {who || "them"} to decide</span></button>
+          <p class="hint rf-after">{full ? "The author is told at once; agents see it in their event feed." : "They're told at once, and decide in your place."}</p>
+          <button type="submit" class="btn btn-primary rf-send">{full && <span class="rf-l0">Answer</span>}{approve && <span class="rf-l rf-l-APPROVE">Approve</span>}{feedback && <span class="rf-l rf-l-REQUEST_CHANGES">Send feedback</span>}<span class="rf-l rf-l-DELEGATE">Ask {who || "them"}</span></button>
         </div>
       </form>
     )}
@@ -96,11 +96,12 @@ const who = v?.delegate.asker?.login ?? (!author ? pull.user.login : v?.delegate
 <style>
   /* The decision is the page's signature: a sheet set apart by a warm ink edge, its question, then
      three equal answers side by side, each named by its effect, then the note and the act. */
-  .review-form { position: relative; border: 1px solid var(--border-default); border-radius: var(--radius-card); background: var(--bg-canvas); box-shadow: var(--shadow-card); overflow: hidden; }
-  .review-form::before { content: ""; position: absolute; inset: 0 0 auto; height: 3px; background: var(--fg-default); }
-  .rf-head { padding: var(--space-5) var(--card-pad) var(--space-3); display: flex; flex-direction: column; gap: var(--space-1); }
+  /* Yours: a firmer edge than the conversation's sheets, and a head on the selected tone. */
+  .review-form { position: relative; border: 1px solid color-mix(in oklab, var(--fg-default) 30%, var(--border-default)); border-radius: var(--radius-card); background: var(--bg-canvas); box-shadow: var(--shadow-card); overflow: hidden; }
+  .rf-head { padding: var(--space-4) var(--card-pad) var(--space-3); margin-bottom: var(--space-3); background: var(--bg-subtle); border-bottom: 1px solid var(--border-muted); display: flex; flex-direction: column; gap: var(--space-1); }
   .rf-title { margin: 0; font-size: var(--text-lg); font-weight: var(--fw-semibold); letter-spacing: -0.012em; }
   .rf-on { font-size: var(--text-sm); font-weight: var(--fw-normal); color: var(--fg-muted); margin-left: var(--space-1); letter-spacing: 0; }
+  .rf-head:last-child { margin-bottom: 0; border-bottom: 0; }
   .rf-lede { margin: 0; color: var(--fg-muted); font-size: var(--text-sm); }
   .rf-form { display: flex; flex-direction: column; gap: var(--space-4); padding: var(--space-1) var(--card-pad) var(--card-pad); }
   .rf-choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); gap: var(--space-3); border: 0; padding: 0; margin: 0; min-width: 0; }
@@ -114,7 +115,9 @@ const who = v?.delegate.asker?.login ?? (!author ? pull.user.login : v?.delegate
   .rf-icon { grid-area: icon; display: inline-flex; align-items: center; justify-content: center; width: 2rem; height: 2rem; border-radius: var(--radius-full); color: var(--tone); background: var(--tint); }
   .rf-name { grid-area: name; display: flex; align-items: center; gap: var(--space-2); font-size: var(--text-sm); font-weight: var(--fw-semibold); padding-top: 0.125rem; }
   .rf-what { grid-area: what; font-size: var(--text-meta); color: var(--fg-muted); }
-  .rf-key { margin-left: auto; font: 500 var(--text-xs) / 1 var(--font-mono); color: var(--fg-subtle); border: 1px solid var(--border-default); border-radius: var(--radius-sm); padding: 2px 5px; background: var(--bg-subtle); }
+  .rf-key { opacity: 0; transition: opacity 120ms; margin-left: auto; font: 500 var(--text-xs) / 1 var(--font-mono); color: var(--fg-subtle); border: 1px solid var(--border-default); border-radius: var(--radius-sm); padding: 2px 5px; background: var(--bg-subtle); }
+  /* The keys show while the decision is in use (hover or focus), so at rest each card is a name and its effect. */
+  .review-form:is(:hover, :focus-within) .rf-key { opacity: 1; }
   /* Chosen: an ink edge on a selected fill. The answer's own color stays in its icon. */
   .rf-choice:has(input:checked) { border-color: var(--fg-default); background: var(--bg-selected); box-shadow: inset 0 0 0 1px var(--fg-default); }
   .rf-choice:has(input:checked) .rf-icon { color: var(--fg-on-emphasis); background: var(--tone); }
@@ -130,6 +133,8 @@ const who = v?.delegate.asker?.login ?? (!author ? pull.user.login : v?.delegate
   .review-form:has(input[value="REQUEST_CHANGES"]:checked) .rf-l-REQUEST_CHANGES,
   .review-form:has(input[value="DELEGATE"]:checked) .rf-l-DELEGATE { display: inline; }
   .review-form:has(input[name="event"]:checked) .rf-l0 { display: none; }
+  /* Before a choice the act waits: quiet, and not yet a target. */
+  .review-form:not(:has(input[name="event"]:checked)) .rf-send { background: var(--bg-neutral); color: var(--fg-muted); pointer-events: none; }
   @media (pointer: coarse) { .rf-key { display: none; } }
   @media (max-width: 47.99rem) { .rf-choices { grid-template-columns: minmax(0, 1fr); } }
   @media (forced-colors: active) {
