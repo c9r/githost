@@ -68,6 +68,8 @@ describe("repository export and restore (DO side)", () => {
       const sql = s.storage.sql;
       sql.exec("INSERT OR REPLACE INTO meta (k, v) VALUES ('key', 'r404'), ('full_name', 'exp/cow'), ('note', 'before')");
       for (const [n, c] of [["bug", "f00"], ["docs", "0f0"], ["perf", "00f"]]) sql.exec("INSERT INTO labels (name, color, created_at) VALUES (?, ?, 1)", n, c);
+      sql.exec("CREATE TABLE plain (x TEXT)");
+      sql.exec("INSERT INTO plain (x) VALUES ('one'), ('two')");
       const size0 = s.storage.sql.databaseSize;
       const m = await r.exportStart();
       // No copy of the tables: the snapshot is triggers and empty shadows.
@@ -77,12 +79,18 @@ describe("repository export and restore (DO side)", () => {
       sql.exec("DELETE FROM labels WHERE name = 'docs'");
       sql.exec("INSERT INTO labels (name, color, created_at) VALUES ('later', '123', 2)");
       sql.exec("INSERT OR REPLACE INTO meta (k, v) VALUES ('note', 'after')"); // REPLACE: delete triggers don't fire
+      // Without AUTOINCREMENT, a new row can take the moment's highest rowid after that row is
+      // deleted: its saved copy hides the newcomer.
+      sql.exec("DELETE FROM plain WHERE rowid = (SELECT max(rowid) FROM plain)");
+      sql.exec("INSERT INTO plain (x) VALUES ('newcomer')");
+      expect(sql.exec<{ r: number }>("SELECT max(rowid) AS r FROM plain").one().r).toBe(2);
       const read = (t: string) => {
         const p = r.exportRows(m.id, t, 0) as { columns: string[]; rows: unknown[][] };
         return p.rows.map((row) => Object.fromEntries(p.columns.map((c, i) => [c, row[i]])));
       };
       expect(read("labels").map((l) => [l.name, l.color])).toEqual([["bug", "f00"], ["docs", "0f0"], ["perf", "00f"]]);
       expect(read("meta").find((x) => x.k === "note")?.v).toBe("before");
+      expect(read("plain").map((x) => x.x)).toEqual(["one", "two"]);
       expect(m.tables.find((t) => t.name === "labels")?.rows).toBe(3);
       // The live tables are as written; dropping the export removes triggers and shadows.
       expect(await r.exportDrop(m.id)).toBe(true);
@@ -111,6 +119,9 @@ describe("repository export and restore (DO side)", () => {
       const stale = Object.keys(NOT_EXPORTED).filter((t) => !all.includes(t));
       expect(stale, "NOT_EXPORTED names tables a Repo DO doesn't have").toEqual([]);
       for (const [t, why] of Object.entries(NOT_EXPORTED)) expect(why.length, `NOT_EXPORTED.${t} needs a reason`).toBeGreaterThan(10);
+      // Paging bounds the moment by rowid: an exported table without rowids can't be exported.
+      const noRowid = sql.exec<{ name: string; sql: string }>("SELECT name, sql FROM sqlite_master WHERE type = 'table'").toArray().filter((t) => exported.has(t.name) && /without\s+rowid/i.test(t.sql)).map((t) => t.name);
+      expect(noRowid, "exported tables WITHOUT ROWID").toEqual([]);
     });
   });
 
