@@ -649,6 +649,13 @@
       "commands": [
         "gh api"
       ]
+    },
+    {
+      "method": "POST",
+      "path": "/repos/acceptance/pr-{R}/forks",
+      "commands": [
+        "gh api"
+      ]
     }
   ]
 }

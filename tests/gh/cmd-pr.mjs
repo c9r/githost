@@ -1,4 +1,4 @@
-// tests/gh: gh pr create / list / view / checks / diff / review --approve / merge (and --auto).
+// tests/gh: gh pr create (also from a fork) / list / view / checks / diff / review --approve / merge (and --auto).
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -8,9 +8,10 @@ export default async function pr({ R, tmp, admin, mkAgent, ghUser, check, checkU
   const gina = ghUser(await mkAgent("pgina")); // author
   const will = ghUser(await mkAgent("pwill")); // reviewer
   const olga = ghUser(await mkAgent("polga"));
+  const fern = ghUser(await mkAgent("pfern")); // a reader who forks
   const name = `pr-${R}`;
   const full = `acceptance/${name}`;
-  await admin("POST", "/acceptance/repos", { name, writers: [gina.agent.name, will.agent.name], readers: [] });
+  await admin("POST", "/acceptance/repos", { name, writers: [gina.agent.name, will.agent.name], readers: [fern.agent.name] });
   const rest = async (path) => JSON.parse((await gina.gh(["api", path])).stdout);
   const dir = join(tmp, `pr-${name}`);
   mkdirSync(join(dir, ".github/workflows"), { recursive: true });
@@ -116,6 +117,25 @@ export default async function pr({ R, tmp, admin, mkAgent, ghUser, check, checkU
     const m = Number(/\/pull\/(\d+)/.exec(r.stdout)[1]);
     await gina.gh(["pr", "merge", String(m), "-R", full, "--auto", "--merge"]);
     await until(async () => (await rest(`repos/${full}/pulls/${m}`)).merged, "auto-merge");
+  });
+  await check("gh pr create from a fork: a reader forks, pushes a branch there, opens the PR on the parent", async () => {
+    const made = JSON.parse((await fern.gh(["api", "-X", "POST", `repos/${full}/forks`])).stdout);
+    const forkFull = made.full_name;
+    expect(forkFull?.startsWith(`${fern.agent.name}/`), `fork: ${JSON.stringify(made)}`);
+    const fdir = join(tmp, `pr-fork-${name}`);
+    mkdirSync(fdir, { recursive: true });
+    const fgit = (...a) => fern.git(a, fdir);
+    fgit("clone", "-q", `http://github.localhost/${forkFull}.git`, ".");
+    fgit("checkout", "-q", "-b", "outside");
+    writeFileSync(join(fdir, "outside.txt"), "from a fork\n");
+    fgit("add", ".");
+    fgit("commit", "-qm", "from a fork");
+    fgit("push", "-q", "origin", "outside");
+    const r = await fern.gh(["pr", "create", "-R", full, "-H", `${fern.agent.name}:outside`, "-B", "main", "-t", "From a fork", "-b", "fork body"]);
+    const m = /\/pull\/(\d+)\s*$/.exec(r.stdout.trim());
+    expect(m, `no PR URL in: ${r.stdout}\n${r.stderr ?? ""}`);
+    const j = await rest(`repos/${full}/pulls/${m[1]}`);
+    eq([j.title, j.state, j.head.label, j.head.repo?.full_name, j.user.login, j.base.ref], ["From a fork", "open", `${fern.agent.name}:outside`, forkFull, fern.agent.name, "main"], "fork pull");
   });
   await check("gh pr: an outsider can't view or merge", async () => {
     const v = await olga.gh(["pr", "view", String(n), "-R", full], { ok: false });
