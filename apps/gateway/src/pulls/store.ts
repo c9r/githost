@@ -407,10 +407,13 @@ export function newRevision(db: PullDb, a: Actor, n: number, head: string, descr
   record(db, a, mustIssue(db.sql, n), "pull_request", "synchronize", { before: r.head, after: head, revision }, now);
   // Auto-merge: a push by someone who can't merge into the base turns it off (GitHub's rule);
   // otherwise the new head may already be mergeable.
-  if (!pusherMayMerge(db.sql, a.name)) disableAutoMerge(db, a, n, "a new commit was pushed by someone without write access", now);
-  else {
-    // An auto-merge turned on by approving a merge decision is for the head that was approved.
-    const am = autoMergeOfRaw(db.sql, n);
+  // An auto-merge turned on by approving a merge decision is for the head that was approved:
+  // whenever it is turned off by a push, the decision opens again.
+  const am = autoMergeOfRaw(db.sql, n);
+  if (!pusherMayMerge(db.sql, a.name)) {
+    if (disableAutoMerge(db, a, n, "a new commit was pushed by someone without write access", now) && am?.decision)
+      reopenMerge(db, a, am.decision, now, "a commit was pushed by someone without write access, which turned auto-merge off");
+  } else {
     if (am?.decision && am.approvedHead !== head) {
       disableAutoMerge(db, a, n, "a new commit was pushed after the merge was approved: ask again", now);
       reopenMerge(db, a, am.decision, now);
@@ -764,6 +767,15 @@ export function mergePull(
   if (m.who) {
     const g = gate(db.sql, n, m.who, m.old === ZERO_ID ? null : m.old, m.methods ?? null);
     if (g?.pattern && g.blockers.length) return { error: "blocked", review: r, blockers: g.blockers };
+    // An auto-merge a merge decision turned on merges only while that approval holds for this
+    // head on the current base (a retarget since it was queued re-decides; canDecide).
+    const am = m.who.auto ? autoMergeOfRaw(db.sql, n) : null;
+    if (am?.decision && !mergeDecisionHolds(db.sql, am.decision, r.head))
+      return {
+        error: "blocked",
+        review: r,
+        blockers: [{ rule: "required_pull_request_reviews", reason: "decision no longer holds", hint: "the merge decision's approval doesn't hold for this head and base: ask again", scope: "pull" }],
+      };
   }
   if (m.merged !== m.old) db.apply(a, { ref: r.target, old: m.old, new: m.merged }, "merge", now);
   db.sql.exec(

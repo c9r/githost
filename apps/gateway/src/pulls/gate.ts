@@ -49,6 +49,8 @@ export interface Who {
   name: string | null;
   /** Repository admin (or site admin). */
   admin: boolean;
+  /** Set when auto-merge merges as its enabler: one a merge decision turned on must still hold. */
+  auto?: boolean;
 }
 
 const short = (s: string) => s.slice(0, 7);
@@ -91,6 +93,7 @@ export function gate(sql: SqlStorage, n: number, who: Who, tip: string | null, m
   // Approvals that count: each reviewer's latest approve/reject verdict, not dismissed; on the
   // current revision unless stale approvals are kept; never the author's.
   let approvals: string[] = [];
+  const selfApproved = new Set<string>();
   /** Delegation: an approval's chain of delegators, by approver (the gate's reasons cite it). */
   const delegated: Record<string, string[]> = {};
   let required = 0;
@@ -139,6 +142,8 @@ export function gate(sql: SqlStorage, n: number, who: Who, tip: string | null, m
       .map((v) => v.by)
       .sort();
     for (const v of latest) if (v.via && approvals.includes(v.by)) delegated[v.by] = JSON.parse(v.via);
+    // A self-approval counts toward the review count, never toward require_merger_approval.
+    for (const v of latest) if (v.self === 1 && approvals.includes(v.by)) selfApproved.add(v.by);
     const changes = latest.filter((v) => v.state === "CHANGES_REQUESTED").map((v) => v.by);
     if (changes.length)
       add({
@@ -205,9 +210,9 @@ export function gate(sql: SqlStorage, n: number, who: Who, tip: string | null, m
     add({ rule: "strict", reason: "behind", hint: `the head is behind ${branch(r.target)}: merge or rebase ${branch(r.target)} into it and push, so checks run on what will land`, scope: "pull" });
 
   // This caller: whoever merges must have approved (githost's rule), so never the author.
-  if (rule?.reviews?.mergerApproval && who.name && !approvals.includes(who.name))
+  if (rule?.reviews?.mergerApproval && who.name && (!approvals.includes(who.name) || selfApproved.has(who.name)))
     add(
-      who.name === r.author
+      who.name === r.author || selfApproved.has(who.name)
         ? { rule: "require_merger_approval", reason: "author", hint: "on a protected branch an approver merges, never the author", scope: "you" }
         : { rule: "require_merger_approval", reason: "approval required", hint: "approve the current head yourself, then merge", scope: "you" },
     );
