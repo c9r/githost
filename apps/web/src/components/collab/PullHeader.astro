@@ -73,7 +73,7 @@ const count = commits && commits > 0 ? `${plural(commits, "commit")} ` : "";
   }
   .title-actions { grid-area: actions; align-self: start; padding-top: var(--space-1); }
   /* The page's one large line: the title, set in a tight, calm 30px. */
-  .pull-title { grid-area: title; margin: 0; font-size: var(--text-title); font-weight: var(--fw-semibold); line-height: 1.2; letter-spacing: -0.022em; overflow-wrap: anywhere; min-width: 0; text-wrap: balance; }
+  .pull-title { grid-area: title; margin: 0; font-family: var(--font-display); font-size: var(--text-title); font-weight: var(--fw-semibold); line-height: 1.2; letter-spacing: -0.012em; overflow-wrap: anywhere; min-width: 0; text-wrap: balance; }
   .pull-title .num { color: var(--fg-subtle); font-weight: var(--fw-normal); letter-spacing: 0; }
   .pull-meta { grid-area: meta; display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-3); align-items: center; margin: 0; color: var(--fg-muted); font-size: var(--text-sm); }
   /* Whose move it is: the line an agent or a person acts on, a tinted strip with its icon. */
