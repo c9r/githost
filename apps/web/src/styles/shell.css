@@ -185,16 +185,39 @@ summary::-webkit-details-marker {
   display: none;
 }
 
+/* The unread dot: inside the button, 8px, 5px in from its top and right edges (4px from the padding
+   box, inside the 1px border), ringed 2px in the button's own background in each state so it
+   reads as cut out of the button, not pinned on its corner. The glyph stays centred. */
+.notif {
+  --notif-ring: var(--bg-header);
+}
+.notif:hover {
+  --notif-ring: var(--bg-hover);
+}
+.notif[aria-current="page"],
+.notif[aria-current="page"]:hover {
+  --notif-ring: var(--bg-selected);
+}
 .notif-dot {
   position: absolute;
-  top: 3px;
-  right: 3px;
-  width: 9px;
-  height: 9px;
+  top: 4px;
+  right: 4px;
+  width: 8px;
+  height: 8px;
   border-radius: 50%;
   background: var(--bg-accent-emphasis);
-  border: 2px solid var(--bg-header);
-  box-sizing: content-box;
+  box-shadow: 0 0 0 2px var(--notif-ring);
+  pointer-events: none;
+}
+@media (forced-colors: active) {
+  .notif-dot {
+    forced-color-adjust: none;
+    background: Highlight;
+    box-shadow: 0 0 0 2px Canvas;
+  }
+  .notif[aria-current="page"] .notif-dot {
+    box-shadow: 0 0 0 2px SelectedItem;
+  }
 }
 
 .avatar-btn {
