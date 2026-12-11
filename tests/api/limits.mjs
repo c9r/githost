@@ -253,15 +253,31 @@ async function main() {
       const r = await fetch(BASE + "/settings/tokens", { headers: { cookie } });
       return { status: r.status, retry: r.headers.get("retry-after"), type: r.headers.get("content-type"), html: await r.text() };
     };
-    let first = null;
-    for (let i = 0; i < 50 && !first; i++) {
-      const p = await page();
-      if (p.status === 429) first = { ...p, n: i + 1 };
-      else eq(p.status, 200, `page ${i + 1}`);
+    // The bucket's window is LIMITS.windowS (5 s) from its first page. One page at a time, a loaded
+    // machine renders fewer than LIMITS.web pages in a window, which then rolls over and is never
+    // filled (seen at load 100+). So ask in bursts of more than the limit, all in flight at
+    // once: each is charged as it starts (the page's first call), so a burst fills one window
+    // however slowly the pages render. Burst until refused (for up to 2 minutes); a burst
+    // straddling a rollover is followed by one inside a single window.
+    let first = null, served = 0, asked = 0;
+    const until = Date.now() + 120_000;
+    let started = 0;
+    while (!first && Date.now() < until) {
+      started = Date.now();
+      const burst = await Promise.all(Array.from({ length: LIMITS.web + 5 }, page));
+      for (const p of burst) {
+        asked++;
+        if (p.status === 429) {
+          first ??= p;
+          continue;
+        }
+        eq(p.status, 200, `page ${asked}`);
+        served++;
+      }
     }
-    expect(first, "never limited in 50 pages");
-    // The window (5 s here) may roll over while it browses: at least the limit's worth went through.
-    expect(first.n > LIMITS.web, `limited after ${first.n - 1} pages; the limit is ${LIMITS.web}`);
+    expect(first, `never limited in ${asked} pages`);
+    // At least the limit's worth went through before (and beside) the first refusal.
+    expect(served >= LIMITS.web, `limited after ${served} pages; the limit is ${LIMITS.web}`);
     expect(Number(first.retry) >= 1, `Retry-After: ${first.retry}`);
     expect(/^text\/html/.test(first.type ?? ""), `content-type ${first.type}`);
     expect(/<title>Too many requests/.test(first.html) && /pages are paused for/.test(first.html), "githost's 429 page");
@@ -270,7 +286,9 @@ async function main() {
     const html = await post.text();
     eq(post.status, 200, "a form post past the limit");
     expect(/Give the token a name/.test(html), "the form's own answer");
-    eq((await page()).status, 429, "pages are still paused");
+    // Still paused, while the refusal's window surely lasts (it began no earlier than the burst).
+    const paused = await page();
+    if (Date.now() < started + (Number(first.retry) - 1) * 1000) eq(paused.status, 429, "pages are still paused");
     // The API is a separate limit: still open to the agent.
     eq((await call("GET", v3("/user"), { auth: bearer(a) })).status, 200, "the API answers");
   });
