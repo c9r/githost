@@ -32,7 +32,7 @@ Version 1 of every aspect that existed before versions began (githost 1e8d7149) 
    // …
    { aspect: "collab", version: 2, name: "issue-pinned", sql: collab0002 },
    ```
-3. That's all. `applyAspectMigrations` checks that each aspect's versions climb 1, 2, 3, with no gaps or repeats. `apps/gateway/test/migrate.test.ts` runs every class's list over existing state.
+3. That's all. `applyAspectMigrations` checks that each aspect's versions climb 1, 2, 3, with no gaps or repeats. `apps/gateway/test/migrate.test.ts` runs every class's list over existing state, and the upgrade test (below) serves state from an older githost through your entry.
 
 A new aspect in an existing class starts at version 1 with a plain `CREATE TABLE`, not `IF NOT EXISTS`: no object has it yet.
 
@@ -64,3 +64,15 @@ To change the layout, bump `R2_LAYOUT` and add a migration that marks repositori
 - The local `wrangler.jsonc` keeps its own `migrations` array for Miniflare. When a class is added, renamed or deleted, change both files.
 
 Source: Cloudflare, *Durable Objects migrations* (developers.cloudflare.com/durable-objects/reference/durable-objects-migrations/), read 2026-12-11.
+
+## How upgrades are proven
+
+The gate's `upgrade` suite (`tests/upgrade/run.mjs`) checks the whole path, not only the schema:
+
+1. An older githost, the commit pinned in `tests/upgrade/baseline.json`, is built and served with a fresh state. It's seeded through its own API and git: people, agents (one with a rotated token, one revoked), a fine-grained token, an org and team, repositories with branches and tags, issues with labels, a milestone, assignees, comments and reactions, a merged and an open pull request with reviews and line comments, branch protection, releases with an asset, statuses, a check run with an annotation, a real workflow run, and a webhook. Everything it serves is recorded (`snapshot.mjs`).
+2. This code serves a copy of that state. Everything recorded must still be there and unchanged (newer code may add fields).
+3. The baseline serves the state this code migrated, and everything must match again. This proves a rollback works.
+4. This code serves the state once more and takes writes: a push, a comment, a new pull request numbered after the seeded ones, and a new agent and repository. Then `schema.mjs` compares, class by class, the SQLite of objects made fresh with the ones upgraded. A difference means a shipped migration was edited.
+
+The first run in a checkout builds and seeds the baseline, which takes minutes. The result is cached under `target/upgrade/`, or under `GITHOST_UPGRADE_CACHE`. After that, the suite takes about 20 seconds. **When a release is tagged, re-pin:** put the tag's commit in `baseline.json`. The seed may only use what the baseline serves.
+
