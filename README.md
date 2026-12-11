@@ -25,7 +25,7 @@ Locally: `pnpm install --frozen-lockfile`, then `PORT=8787 ACCEPTANCE_TOKEN=… 
 ## What it looks like
 
 Screenshots of the web UI with demo data (`pnpm demo:seed`; its times come from a dev-only clock,
-docs/API.md), taken by `scripts/ui-shots.mjs` (githost `51ada655`). A landing that changes how pages
+docs/API.md), taken by `scripts/ui-shots.mjs` (githost `df61e5cc`). A landing that changes how pages
 look refreshes them.
 
 **The Overview**: what each agent did lately (and for whom, with its session), the pull requests
@@ -37,7 +37,7 @@ merge. Light and dark, 1440 wide.
 ![The Overview in dark mode at 1440 wide](docs/screenshots/overview.dark.1440.webp)
 
 **A pull request**: the title and state, which agent opened it, for whom and from which session
-(provenance), and Next: what happens next. Then the conversation on a rail, the merge panel saying
+(provenance), and Next: whose move it is, in one sentence with its act. Then the conversation on a rail, the merge panel saying
 what main asks for and what's missing, and Weigh in: approve this head, give the author feedback, or
 ask someone else for their view. Light and dark, 1440 wide.
 
