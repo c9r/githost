@@ -46,7 +46,7 @@ const people = [...assignees, ...issue.assignees.filter((a) => !assignees.some((
     )}
     {can.ok && people.length > 0 && (
       <details class="side-edit">
-        <summary>Edit assignees</summary>
+        <summary>Edit<span class="sr-only"> assignees</span></summary>
         <form method="post" class="stack-sm">
           <input type="hidden" name="action" value="assignees" />
           <fieldset><legend class="sr-only">Assignees</legend>
@@ -64,7 +64,7 @@ const people = [...assignees, ...issue.assignees.filter((a) => !assignees.some((
     )}
     {can.ok && (
       <details class="side-edit">
-        <summary>Edit labels</summary>
+        <summary>Edit<span class="sr-only"> labels</span></summary>
         <form method="post" class="stack-sm">
           <input type="hidden" name="action" value="labels" />
           <fieldset><legend class="sr-only">Labels</legend>
@@ -84,7 +84,7 @@ const people = [...assignees, ...issue.assignees.filter((a) => !assignees.some((
     {issue.milestone ? <p class="small"><a href={list({ milestone: String(issue.milestone.number) })}>{issue.milestone.title}</a></p> : <p class="muted small">No milestone</p>}
     {can.ok && (milestones.length > 0 || issue.milestone) && (
       <details class="side-edit">
-        <summary>Edit milestone</summary>
+        <summary>Edit<span class="sr-only"> milestone</span></summary>
         <form method="post" class="stack-sm">
           <input type="hidden" name="action" value="milestone" />
           <fieldset><legend class="sr-only">Milestone</legend>
@@ -100,23 +100,33 @@ const people = [...assignees, ...issue.assignees.filter((a) => !assignees.some((
 </Tag>
 <style>
   .side { min-width: 0; }
-  .side-sec { padding-bottom: var(--space-4); border-bottom: 1px solid var(--border-default); display: flex; flex-direction: column; gap: var(--space-2); }
-  .side.stack > * + * { margin-top: var(--space-4); }
-  .side-h { font-size: var(--text-meta); font-weight: var(--fw-semibold); color: var(--fg-default); margin: 0; }
-  .side-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-1); font-size: var(--text-sm); }
+  /* The sidebar is one sheet beside the conversation, staying in view as it scrolls: its sections
+     divided by hairlines, each heading with its edit control at the right. */
+  .side:not(.side-top) { position: sticky; top: var(--space-5); background: var(--bg-canvas); border: 1px solid var(--border-default); border-radius: var(--radius-card); box-shadow: var(--shadow-card); }
+  .side.stack > * + * { margin-top: 0; }
+  .side-sec { position: relative; padding: var(--space-4) var(--card-pad); border-bottom: 1px solid var(--border-muted); display: flex; flex-direction: column; gap: var(--space-2); }
+  .side:not(.side-top) > :global(.side-sec:last-of-type) { border-bottom: 0; }
+  .side-h { font-size: var(--text-meta); font-weight: var(--fw-semibold); color: var(--fg-muted); margin: 0; padding-right: var(--space-6); }
+  .side-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); font-size: var(--text-sm); }
   .side-labels { display: flex; flex-wrap: wrap; gap: var(--space-1); margin: 0; }
-  .side-edit summary { cursor: pointer; color: var(--fg-muted); font-size: var(--text-meta); min-height: 24px; display: inline-flex; align-items: center; }
+  .side-edit > summary { position: absolute; top: calc(var(--space-4) - 0.3rem); right: calc(var(--card-pad) - var(--space-2)); display: inline-flex; align-items: center; justify-content: center; min-height: 1.75rem; padding: 0 var(--space-2); border-radius: var(--radius-md); color: var(--fg-muted); font-size: var(--text-meta); font-weight: var(--fw-medium); cursor: pointer; list-style: none; }
+  .side-edit > summary::-webkit-details-marker { display: none; }
+  .side-edit > summary:hover, .side-edit[open] > summary { color: var(--fg-default); background: var(--bg-hover); }
   .side-edit form { padding-top: var(--space-2); }
   .side-edit fieldset { display: flex; flex-direction: column; gap: var(--space-1); max-height: 16rem; overflow-y: auto; }
   .side p { margin: 0; }
-  .side-edit summary:hover { color: var(--fg-accent); }
-  .side :global(.muted.small) { font-size: var(--text-meta); }
+  /* Facts link quietly: clay is kept for links inside what people wrote. */
+  .side-sec > p a { color: var(--fg-default); }
+  .side :global(.muted.small) { font-size: var(--text-sm); color: var(--fg-subtle); }
+  .side :global(.small) { font-size: var(--text-sm); }
   /* Under the title: only where the sidebar stacks below the conversation, as a wrapping row. */
   .side-top { display: none; }
   @media (max-width: 63.24rem) {
     .side-top { display: flex; flex-wrap: wrap; gap: var(--space-3) var(--space-5); padding-bottom: var(--space-3); border-bottom: 1px solid var(--border-muted); }
-    .side-top .side-sec { padding-bottom: 0; border-bottom: 0; min-width: 0; }
+    .side-top .side-sec { padding: 0; border-bottom: 0; min-width: 0; }
+    .side-top .side-edit > summary { position: static; }
     .side-top > .hint { flex-basis: 100%; }
+    .side:not(.side-top) { position: static; }
     .side:not(.side-top) .facts-sec { display: none; }
   }
 </style>

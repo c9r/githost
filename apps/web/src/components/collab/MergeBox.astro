@@ -69,6 +69,14 @@ const why = (m: M) => {
   return c?.state === "conflict" ? `conflicts${c.conflicts?.length ? ` in ${c.conflicts.join(", ")}` : ""}` : c?.state === "fast-forward" && m === "rebase" ? "a fast-forward: the base moves to the head" : null;
 };
 const rebaseNote = `This conflicts with ${pull.base.ref}${pull.conflicts?.length ? ` in ${pull.conflicts.join(", ")}` : ""}. Please rebase onto ${pull.base.ref} and push.`;
+// The headline's tone and how many things stand between this and the merge (rows not yet ok).
+const reviewsOk = approved.length > 0 && !changes.length && !needMore;
+const reviewCls = reviewsOk ? "ok" : changes.length ? "bad" : "wait";
+const headline = can.ok ? "Ready to merge" : conflict ? `Conflicts with ${pull.base.ref}` : changes.length ? "Changes requested" : needMore || !reviewsOk ? "Review required" : "Merging is blocked";
+const open = reviewsOk ? 0 : 1;
+const left = open + others.length + (pull.draft ? 1 : 0) + (conflict ? 1 : 0);
+const tone = can.ok ? "ok" : conflict || changes.length ? "bad" : "wait";
+const sub = can.ok ? `Everything ${pull.base.ref} asks for is in place.` : conflict ? `Rebase onto ${pull.base.ref} to resolve them.` : changes.length ? `${pull.user.login} has changes to make first.` : needMore || !reviewsOk ? `${pull.base.ref} needs an approving review of this head.` : left > 0 ? `${left === 1 ? "One thing stands" : `${left} things stand`} between this and ${pull.base.ref}.` : `It can't be merged by you yet.`;
 const title = `Merge pull request #${pull.number} from ${pull.head.ref}`;
 ---
 {pull.merged ? (
@@ -82,36 +90,49 @@ const title = `Merge pull request #${pull.number} from ${pull.head.ref}`;
     <p class="muted">Reopen it to review and merge it.</p>
   </section>
 ) : (
-  <section class="merge-box" aria-labelledby="merge-h" id="merge">
-    <h2 id="merge-h" class="mb-title">{can.ok ? "Ready to merge" : conflict ? "This branch has conflicts" : "Merging is blocked"}</h2>
+  <section class:list={["merge-box", "mb-open", `mb-${tone}`]} aria-labelledby="merge-h" id="merge">
+    <div class="mb-head">
+      <div class="mb-head-text">
+        <h2 id="merge-h" class="mb-title">{headline}</h2>
+        <p class="mb-sub">{sub}{Astro.slots.has("act") && !can.ok ? " Your answer counts." : ""}</p>
+      </div>
+      {Astro.slots.has("act") && <div class="mb-act"><slot name="act" /></div>}
+    </div>
     <ul class="mb-checks">
-      <li class:list={[approved.length && !changes.length && !needMore ? "ok" : changes.length ? "bad" : "wait"]}>
-        <Icon name={changes.length ? "x-circle" : approved.length && !needMore ? "check-circle" : "clock"} />
-        <span>
-          {changes.length > 0 && <>Changes requested by {changes.map((r, i) => <>{i > 0 && ", "}<Who name={r.user.login} kind={kindOf(r.user)} size={16} /></>)}. </>}
-          {approved.length > 0 && <>Approved by {approved.map((r, i) => <>{i > 0 && ", "}<Who name={r.user.login} kind={kindOf(r.user)} size={16} /></>)} at the current head.</>}
-          {approved.length === 0 && changes.length === 0 && !needMore && <>No approval at the current head{protectedBase ? <>; <span class="ref">{pull.base.ref}</span> is protected and needs one</> : ""}.</>}
-          {needMore && <>{needMore.hint}.</>}
-        </span>
+      <li class={reviewCls}>
+        <span class="disc" aria-hidden="true"><Icon name={changes.length ? "x" : reviewsOk ? "check" : "clock"} /></span>
+        <div class="mb-row">
+          <span class="mb-row-t">{changes.length ? "Changes requested" : reviewsOk ? "Approved" : needMore ? "Approval needed" : "No approval yet"}</span>
+          <span class="mb-row-d">
+            {changes.length > 0 && <>Changes requested by {changes.map((r, i) => <>{i > 0 && ", "}<Who name={r.user.login} kind={kindOf(r.user)} size={16} /></>)}. </>}
+            {approved.length > 0 && <>Approved by {approved.map((r, i) => <>{i > 0 && ", "}<Who name={r.user.login} kind={kindOf(r.user)} size={16} /></>)} at the current head.</>}
+            {approved.length === 0 && changes.length === 0 && !needMore && <>No approval at the current head{protectedBase ? <>; <span class="ref">{pull.base.ref}</span> is protected and needs one</> : ""}.</>}
+            {needMore && <>{needMore.hint}.</>}
+          </span>
+        </div>
       </li>
       {others.map((b) => {
         const r = rowOf(b);
         return (
           <li class={r.cls} data-blocker={b.rule}>
-            <Icon name={r.icon} />
-            <span>
-              {r.lead && <>{r.lead} at <span class="mono">{sha7}</span>: {r.names.map((n, i) => { const h = hrefOf(n); return <>{i > 0 && ", "}{h ? <a href={h} class="mono">{n}</a> : <span class="mono">{n}</span>}</>; })}. </>}
-              {r.tail}
-            </span>
+            <span class="disc" aria-hidden="true"><Icon name={r.icon} /></span>
+            <div class="mb-row">
+              <span class="mb-row-t">{r.lead || (b.rule === "strict" ? `Behind ${pull.base.ref}` : `${b.reason[0].toUpperCase()}${b.reason.slice(1)}`)}</span>
+              <span class="mb-row-d">
+                {r.lead && <>At <span class="mono">{sha7}</span>: {r.names.map((n, i) => { const h = hrefOf(n); return <>{i > 0 && ", "}{h ? <a href={h} class="mono">{n}</a> : <span class="mono">{n}</span>}</>; })}. </>}
+                {r.tail}
+              </span>
+            </div>
           </li>
         );
       })}
-      {pull.draft && <li class="wait"><Icon name="git-pull-request" /><span>This is a draft pull request.</span></li>}
+      {pull.draft && <li class="wait"><span class="disc" aria-hidden="true"><Icon name="git-pull-request-draft" /></span><div class="mb-row"><span class="mb-row-t">Draft</span><span class="mb-row-d">This is a draft pull request.</span></div></li>}
       {conflict ? (
-        <li class="bad"><Icon name="alert" /><span>Has conflicts with <span class="ref">{pull.base.ref}</span>{pull.conflicts?.length ? <> in <span class="mono">{pull.conflicts.join(", ")}</span></> : ""}.</span></li>
+        <li class="bad"><span class="disc" aria-hidden="true"><Icon name="alert" /></span><div class="mb-row"><span class="mb-row-t">Conflicts</span><span class="mb-row-d">Has conflicts with <span class="ref">{pull.base.ref}</span>{pull.conflicts?.length ? <> in <span class="mono">{pull.conflicts.join(", ")}</span></> : ""}.</span></div></li>
       ) : clean ? (
-        <li class="ok"><Icon name="check" /><span>No conflicts with <span class="ref">{pull.base.ref}</span>.</span></li>
+        <li class="ok"><span class="disc" aria-hidden="true"><Icon name="check" /></span><div class="mb-row"><span class="mb-row-t">No conflicts</span><span class="mb-row-d">Merges cleanly into <span class="ref">{pull.base.ref}</span>.</span></div></li>
       ) : null}
+      {Astro.slots.has("checks") && <li class="mb-checkrow"><slot name="checks" /></li>}
     </ul>
     {can.ok ? (
       <form method="post" class="stack mb-form">
@@ -149,18 +170,32 @@ const title = `Merge pull request #${pull.number} from ${pull.head.ref}`;
   .merge-box { border: 1px solid var(--border-default); border-radius: var(--radius-card); padding: var(--space-4) var(--card-pad); display: flex; flex-direction: column; gap: var(--space-3); background: var(--bg-canvas); }
   .merge-box.merged { border-color: var(--fg-done); }
   .merge-box p { margin: 0; }
+  /* An open pull request's merge box is the page's second subject: a tinted head in the verdict's
+     color, its headline in the title's serif, then what stands in the way, then the act. */
+  .mb-open { padding: 0; gap: 0; }
+  .mb-head { --tone: var(--fg-attention); --tint: var(--bg-attention-subtle); padding: var(--space-4) var(--card-pad); background: var(--tint); border-bottom: 1px solid color-mix(in oklab, var(--tone) 22%, transparent); display: flex; flex-direction: column; gap: 2px; }
+  .mb-ok .mb-head { --tone: var(--fg-success); --tint: var(--bg-success-subtle); }
+  .mb-bad .mb-head { --tone: var(--fg-danger); --tint: var(--bg-danger-subtle); }
+  .mb-open .mb-title { font-size: var(--text-lg); letter-spacing: -0.014em; color: var(--fg-default); }
+  .mb-sub { color: var(--fg-muted); font-size: var(--text-sm); }
+  .mb-open > .mb-checks { padding: var(--space-2) 0; gap: 0; }
+  .mb-open > .mb-checks > li { display: grid; grid-template-columns: 1.75rem minmax(0, 1fr); gap: var(--space-3); align-items: start; padding: var(--space-2) var(--card-pad); }
+  .mb-open > .mb-checks > li.mb-checkrow { display: block; margin-top: var(--space-2); padding-top: var(--space-3); border-top: 1px solid var(--border-muted); }
+  .mb-row { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+  .mb-row-t { font-weight: var(--fw-semibold); color: var(--fg-default); font-size: var(--text-sm); }
+  .mb-row-d { color: var(--fg-muted); font-size: var(--text-meta); overflow-wrap: anywhere; }
+  .mb-head { flex-direction: row; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--space-3) var(--space-4); }
+  .mb-head-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .mb-act { flex-shrink: 0; }
   .mb-title { display: flex; align-items: center; gap: var(--space-2); font-size: var(--text-md); font-weight: var(--fw-semibold); margin: 0; }
   .merged .mb-title { color: var(--fg-done); }
   .closed .mb-title { color: var(--fg-danger); }
   .mb-checks { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); font-size: var(--text-sm); color: var(--fg-muted); }
   /* Each check's icon sits on its text's first line, its middle on the cap-height middle
      (docs/UI.md "Checking your page", boxes). */
-  .mb-checks li { display: flex; gap: var(--space-2); align-items: baseline; }
-  .mb-checks li > span { color: var(--fg-default); }
-  .mb-checks li > :global(svg) { flex-shrink: 0; position: relative; top: calc((16px - 1cap) / 2); }
-  .mb-checks .ok > :global(svg) { color: var(--fg-success); }
-  .mb-checks .bad > :global(svg) { color: var(--fg-danger); }
-  .mb-checks .wait > :global(svg) { color: var(--fg-attention); }
+  .mb-checks .ok > .disc { --tone: var(--fg-success); --tint: var(--bg-success-subtle); }
+  .mb-checks .bad > .disc { --tone: var(--fg-danger); --tint: var(--bg-danger-subtle); }
+  .mb-checks .wait > .disc { --tone: var(--fg-attention); --tint: var(--bg-attention-subtle); }
   .mb-form { border-top: 1px solid var(--border-muted); padding-top: var(--space-4); }
   .mb-form .choice { flex-wrap: wrap; }
   .mb-msg { padding-top: var(--space-2); }

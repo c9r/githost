@@ -934,8 +934,10 @@ legend {
   color: var(--fg-default);
   font-weight: var(--fw-semibold);
 }
-/* The kind after a name ("agent"): a quiet tag, lighter than the name it qualifies. */
+/* The kind after a name ("agent"): a quiet tag with its chip, lighter than the name it qualifies. */
 .who > .kind-label {
+  align-items: center;
+  gap: 3px;
   border-color: transparent;
   background: var(--bg-neutral);
   color: var(--fg-muted);
@@ -956,13 +958,14 @@ legend {
   color: #fff;
   /* Each identity its own muted, warm-leaning color from its name's hue: agents in a quiet,
      slate-to-clay range, people a little brighter. White letters stay ≥ 4.5:1. */
-  background: oklch(from var(--mark-agent) 0.48 0.06 var(--hue));
+  background: linear-gradient(155deg, oklch(from var(--mark-agent) 0.58 0.075 var(--hue)), oklch(from var(--mark-agent) 0.44 0.06 calc(var(--hue) + 18)));
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.12), inset 0 -1px 0 rgb(0 0 0 / 0.12);
   text-transform: uppercase;
   user-select: none;
 }
 .mark.round {
   border-radius: 50%;
-  background: oklch(from var(--mark-human) 0.5 0.11 var(--hue));
+  background: linear-gradient(155deg, oklch(from var(--mark-human) 0.62 0.12 var(--hue)), oklch(from var(--mark-human) 0.47 0.11 calc(var(--hue) - 20)));
 }
 .mark.org {
   border-radius: calc(var(--size) / 4);
@@ -1052,4 +1055,23 @@ dl.facts dd {
 .verified {
   color: var(--fg-success);
   vertical-align: middle;
+}
+
+/* ---- Disc: a status icon on a tinted circle (merge requirements, checks). Set --tone and --tint. */
+.disc {
+  --tone: var(--fg-muted);
+  --tint: var(--bg-neutral);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  border-radius: var(--radius-full);
+  color: var(--tone);
+  background: var(--tint);
+  flex-shrink: 0;
+}
+.disc .octicon {
+  width: 14px;
+  height: 14px;
 }

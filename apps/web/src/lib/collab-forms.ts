@@ -82,11 +82,24 @@ export async function pullAction(api: Api, repo: string, n: string, form: FormDa
   if (action === "verdict") (action = "review"), (event = String(form.get("verdict")) === "reject" ? "REQUEST_CHANGES" : "APPROVE");
   switch (action) {
     case "review": {
+      // Delegate (docs/API.md "Delegation"): hand the decision you hold to someone (or back to the
+      // asker), or, with none held (the author's row), ask someone to decide the merge.
+      if (event === "DELEGATE") {
+        const to = String(form.get("delegate") ?? "").trim().replace(/^@/, "") || String(form.get("delegate_default") ?? "").trim();
+        if (!to) throw new ApiError(422, "Name who should decide: an agent or a person.");
+        const id = Number(form.get("decision"));
+        if (id > 0) await api.delegateDecision(repo, id, to, body || undefined);
+        else await api.askDecision(repo, Number(n), to, body || undefined);
+        return { done: `${to} decides now. You're told when they do.` };
+      }
       if (event !== "APPROVE" && event !== "REQUEST_CHANGES" && event !== "COMMENT") throw new ApiError(422, "Choose comment, approve or request changes.");
       if (event === "REQUEST_CHANGES" && !body) throw new ApiError(422, "Requesting changes takes a note saying what to change.");
       if (event === "COMMENT" && !body) throw new ApiError(422, "A review comment needs some text.");
       const head = String(form.get("head") ?? "");
       const r = await api.submitReview(repo, n, { event, ...(body ? { body } : {}), ...(/^[0-9a-f]{40}$/.test(head) ? { commit_id: head } : {}) });
+      // A decision the viewer holds on this pull is answered too, so it closes with the review.
+      const held = Number(form.get("decision"));
+      if (held > 0 && event !== "COMMENT") await api.answerDecision(repo, held, event === "APPROVE" ? "approve" : "feedback", body || undefined);
       return {
         done: event === "APPROVE" ? "Approved." : event === "REQUEST_CHANGES" ? "Changes requested. The author sees your note in their event feed." : "Review comment posted.",
         anchor: `pullrequestreview-${r.id}`,
