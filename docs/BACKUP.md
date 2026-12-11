@@ -37,7 +37,7 @@ acme-web/
   tables/<table>.jsonl the first line is {"columns": […]}, then one JSON array per row, in column order
   objects/packs/…      the git packs, byte for byte
   objects/assets/…     release assets
-  objects/ci/…         CI logs, summaries and artifacts
+  objects/ci/…         CI logs (still inside their window), summaries, artifacts, and archived check output and steps
 ```
 
 Every table of the repository is exported, including issues, pull requests, reviews, comments, labels, milestones, reactions, releases, CI runs, checks and statuses, the ref log, events, webhooks and their deliveries, and decisions. The exceptions are listed in the manifest's `not_exported`, each with its reason:

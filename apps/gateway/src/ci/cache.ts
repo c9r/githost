@@ -180,7 +180,7 @@ function reserve(s: CiStore, a: { jobId: number; key: unknown; version: unknown;
         free += c.size;
       }
       if (free < size) return err(413, `the cache is full (${cap} bytes, uploads in progress included); try again later`);
-      for (const id of evicted) s.sql.exec("UPDATE ci_caches SET status = 'deleted' WHERE id = ?", id);
+      for (const id of evicted) s.sql.exec("UPDATE ci_caches SET status = 'deleted', deleted_at = ? WHERE id = ?", now, id);
     }
     const id = s.sql
       .exec<{ id: number }>(
@@ -235,7 +235,7 @@ function remove(s: CiStore, a: Record<string, unknown>) {
     ).toArray();
   }
   if (!rows.length) return err(404, "Not Found");
-  for (const c of rows) s.sql.exec("UPDATE ci_caches SET status = 'deleted' WHERE id = ?", c.id);
+  for (const c of rows) s.sql.exec("UPDATE ci_caches SET status = 'deleted', deleted_at = ? WHERE id = ?", Date.now(), c.id);
   return { deleted: rows.map(shape), keys: rows.map((c) => cacheKey(s.key, c.id)) };
 }
 
