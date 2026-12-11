@@ -2,6 +2,7 @@
 // /rules/branches/{branch}, per ref pattern, with `PUT /protected` mapped onto them. Run by
 // tests/api/run.mjs last, on collab.mjs's repository (main protected; alice and walt write,
 // rita reads); it leaves main protected as it found it.
+import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
@@ -399,6 +400,34 @@ export async function protection(t, c) {
     // Put main back (fast-forward over the rewrite is not needed: later checks fetch main afresh).
     await ok("DELETE", api("/branches/main/protection"));
     await ok("PUT", api("/protected"), { body: { patterns: ["main"] } });
+  });
+
+  await check("protection: required_linear_history fails closed past the engine's merge-scan cap, and says why", async () => {
+    // 10,001 new commits (protect.rs MERGES_CAP 10,000 + 1): the engine stops counting and the
+    // push is refused with the cap, never let through unchecked.
+    await ok("PUT", api(`/branches/${enc("lin/*")}/protection`), {
+      body: { required_pull_request_reviews: null, required_status_checks: null, enforce_admins: true, restrictions: null, required_linear_history: true },
+    });
+    await git(work, "fetch", "-q", remote(R, alice), "main");
+    const base = await git(work, "rev-parse", "FETCH_HEAD");
+    eq(await push(alice, `${base}:refs/heads/lin/a`), "ok", "create under the rule");
+    let stream = "";
+    for (let i = 0; i < 10_001; i++) {
+      const msg = `lin ${i}\n`;
+      stream += `commit refs/heads/lin-long\ncommitter A <a@example.invalid> ${1_700_000_000 + i} +0000\ndata ${msg.length}\n${msg}${i === 0 ? `from ${base}\n` : ""}\n`;
+    }
+    execFileSync("git", ["fast-import", "--quiet", "--force"], { cwd: work, input: stream + "done\n" });
+    const long = await git(work, "rev-parse", "refs/heads/lin-long");
+    const refused = await push(alice, `${long}:refs/heads/lin/a`);
+    expect(
+      refused.includes("protected: couldn't verify linear history within 10000 commits (required_linear_history); push in smaller steps or ask an admin"),
+      `over the cap: ${refused}`,
+    );
+    eq(await tipOf("refs/heads/lin/a"), base, "lin/a unchanged");
+    // In steps under the cap it goes through.
+    eq(await push(alice, `${long}~5001:refs/heads/lin/a`), "ok", "5,000 commits");
+    eq(await push(alice, `${long}:refs/heads/lin/a`), "ok", "the other 5,001");
+    await ok("DELETE", api(`/branches/${enc("lin/*")}/protection`));
   });
 
   await check("protection: rules without a pull request: direct pushes; deletion and lock are their own settings", async () => {
