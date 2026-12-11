@@ -519,8 +519,11 @@ export type VerdictRow = {
   at: number;
   /** Delegation: who delegated the decision this review answered (JSON logins). */
   delegatedBy?: string | null;
+  /** The reviewer's account id and, for a Bot, its owner's login (null on older rows). */
+  byId?: number | null;
+  byOwner?: string | null;
 };
-export const VERDICT_COLS = "id, by, by_kind AS byKind, verdict, state, body, revision, commit_id AS commitId, at, delegated_by AS delegatedBy";
+export const VERDICT_COLS = "id, by, by_kind AS byKind, verdict, state, body, revision, commit_id AS commitId, at, delegated_by AS delegatedBy, by_id AS byId, by_owner AS byOwner";
 
 export function verdicts(sql: SqlStorage, n: number, page: number, perPage: number): { items: VerdictRow[]; total: number } {
   return {
@@ -658,11 +661,13 @@ export function lineComment(db: PullDb, a: Actor, r: PullRow, c: LineComment, re
     db.sql.exec<{ revision: number }>("SELECT revision FROM revisions WHERE review = ? AND head = ? ORDER BY revision DESC LIMIT 1", r.id, commit).toArray()[0]
       ?.revision ?? refuse(422, "commit_id is not a head of this pull request");
   db.sql.exec(
-    `INSERT INTO comments (review, author, author_kind, body, path, line, revision, at, side, start_line, start_side, commit_id, original_commit_id,
-       original_line, original_start_line, in_reply_to, pull_review, diff_hunk) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO comments (review, author, author_kind, author_id, author_owner, body, path, line, revision, at, side, start_line, start_side, commit_id, original_commit_id,
+       original_line, original_start_line, in_reply_to, pull_review, diff_hunk) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     r.id,
     a.name,
     a.kind,
+    a.id ?? null,
+    a.kind === "agent" ? (a.owner ?? null) : null,
     c.body,
     path,
     line,
