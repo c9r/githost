@@ -489,7 +489,7 @@ repeat run to run), signs in as the seeded admin and, for /-/ui, Needs you, a PR
 and files, the Code tab, Actions, notifications and settings, light and dark, 1440 and 390:
 
 1. **Visual diff.** A full-page shot at 1x, compared with `tests/ui/baselines/<page>.<theme>.<width>.png`
-   (pixelmatch, exact colors (threshold 0), anti-aliased pixels ignored, 0 differing pixels allowed apart from isolated raster noise: clusters of ≤ 3 pixels each ≤ 16 off). Before the
+   (pixelmatch, exact colors (threshold 0), anti-aliased pixels ignored, 0 differing pixels allowed apart from isolated raster noise: clusters of ≤ 3 pixels each ≤ 16 off) on full pages stitched from viewport-height strips. Before the
    shot, relative times are read at `SEED_NOW`, the serve's port, commit ids and a running job's
    elapsed time are fixed (`tests/ui/shoot.mjs` `normalize`), and text is drawn without smoothing:
    same layout and glyphs, no anti-aliasing noise, PNGs five times smaller. A failure prints, per
@@ -514,16 +514,20 @@ and files, the Code tab, Actions, notifications and settings, light and dark, 14
    1px and a faint background change must fail the diff. `pnpm test:ui --plant fill-bar|bar-radius|round-bar|shift` plants one of these in
    every real page to see a failing run.
 
-**Captures keep the owner's display awake.** Every `Page.captureScreenshot` takes a macOS
-"Capturing" display-sleep assertion for its duration (Chromium `WebContentsImpl::IncrementCapturerCount`;
-measured with `pmset -g log | grep Capturing`, one per capture). Page loads take none. So the gate
-captures as little as it can. `ui` runs in gate:quick only when the change touches `apps/web`,
-`tests/ui` or the seeds, and otherwise passes as "skipped". A page up to 4000px is one capture, the
-viewport stretched to the page; taller pages (/-/ui) go in strips. `node tests/ui/run.mjs --dry-run`
-prints the plan and its count (95) with no browser, and a real run prints `ui: N captures` at the
-end. In gate:quick, `web`'s in-browser axe pass runs only when `apps/web` changed, and `unit`'s in-browser
-checks are off (`UI_TEST_BROWSER=0`). Run them yourself with `UI_TEST_PROGRAM_BROWSER=1 pnpm --filter web test`
-(the platform browser, never a local Chrome launch). No screenshots anywhere else in tests: `apps/web/test/no-capture.test.mjs`.
+**Captures and the owner's display.** `Page.captureScreenshot` makes Chromium take a macOS
+"Capturing" display-sleep assertion for its duration (`WebContentsImpl::IncrementCapturerCount` with
+`stay_awake`; `pmset -g log | grep Capturing` shows one per screenshot). Page loads take none, and
+neither does a DevTools screencast frame (`Page.startScreencast`, a frame-sink capturer), which is
+byte-identical to a screenshot. So the gate takes every image as one screencast frame
+(`tests/ui/shoot.mjs` `capture()`), checks its size and scroll offset, crops a 390px viewport out of
+Chrome's 500px minimum window, and falls back to a screenshot only when no usable frame comes (counted
+and warned). A run prints `ui: N captures, M of them screenshots` (M is 0, measured). `ui` also runs in
+gate:quick only when the change touches `apps/web`, `tests/ui` or the seeds, and otherwise passes as
+"skipped". `node tests/ui/run.mjs --dry-run` prints the plan with no browser. In gate:quick, `web`'s
+in-browser axe pass runs only when `apps/web` changed, and `unit`'s in-browser checks are off
+(`UI_TEST_BROWSER=0`); run them yourself with `UI_TEST_PROGRAM_BROWSER=1 pnpm --filter web test` (the
+platform browser, never a local Chrome launch). No screenshots anywhere else in tests:
+`apps/web/test/no-capture.test.mjs`. `scripts/ui-shots.mjs` still takes screenshots: shoot for review sparingly.
 
 **When your change moves pixels on purpose** (tokens, components, a page): run
 `pnpm ui:baselines` (it rewrites only the PNGs whose pixels changed and removes ones no page makes),
