@@ -1,0 +1,136 @@
+// The pages of the web UI that scripts/ui-shots.mjs shoots and tests/ui/run.mjs checks, from the
+// seed's ids (scripts/seed-demo.mjs, seed-ci.mjs). One list, so a page added here is shot for
+// review and checked against the state rule.
+/** The merge banner, worded as the review page words it after a merge. */
+export const banner = (s) => `Merged into main as ${s.merged.oid.slice(0, 8)}${s.merged.method === "fast-forward" ? ", a fast-forward" : ""}.`;
+
+/** Every page and state. `path` may use the seed's values via functions; `auth: false` shoots signed out. */
+export function shots(s) {
+  const R = (topic) => `/acceptance/atlas/pull/${s.reviews[topic]}`;
+  const I = (k) => `/acceptance/atlas/issues/${s.issues?.[k]}`;
+  const PR = (k) => `/acceptance/atlas/pull/${s.pulls?.[k]}`;
+  return [
+    { id: "signin", title: "Sign in", path: "/signin", auth: false },
+    { id: "signin-next", title: "Sign in, redirected from a deep link", path: "/signin?next=%2Facceptance%2Fatlas", auth: false },
+    { id: "needs-you", title: "Needs you (front page)", path: "/" },
+    { id: "needs-you-flash", title: "Needs you, after an action failed", path: "/?failed=%E2%80%9CCache%20lookups%20for%20an%20hour%E2%80%9D%3A%20The%20target%20branch%20moved%20while%20merging.%20Try%20again." },
+    { id: "repos", title: "Repositories", path: "/repos" },
+    { id: "repo", title: "Repository front page: files and README (atlas)", path: "/acceptance/atlas" },
+    { id: "branches", title: "Branches", path: "/acceptance/atlas/branches" },
+    { id: "tags", title: "Tags", path: "/acceptance/atlas/tags" },
+    { id: "releases", title: "Releases", path: "/acceptance/atlas/releases" },
+    { id: "release", title: "A release: notes, assets, the tag's commit", path: "/acceptance/atlas/releases/tag/v1.0.0" },
+    { id: "repo-scoped", title: "Repository overview, scoped writer, many pushes (ledger)", path: "/acceptance/ledger" },
+    { id: "repo-empty", title: "Repository overview, empty, long name", path: "/acceptance/quarterly-close-reconciliation-and-audit-trail" },
+    { id: "ui", title: "Component library (/-/ui)", path: "/-/ui" },
+    { id: "settings-profile", title: "Your settings: Profile (editable)", path: "/settings/profile" },
+    { id: "settings-agents", title: "Your settings: Agents (one active, one revoked)", path: "/settings/agents" },
+    { id: "org-agents", title: "An org's agents, as its owner (one active, one revoked)", path: "/orgs/routing/agents" },
+    { id: "org-agents-new", title: "An org's agents: the new-agent form", path: "/orgs/routing/agents?new=1" },
+    { id: "repo-settings", title: "Repository settings: General", path: "/acceptance/atlas/settings" },
+    { id: "repo-settings-access", title: "Repository settings: Access", path: "/acceptance/atlas/settings/access" },
+    { id: "repo-settings-branches", title: "Repository settings: Branches", path: "/acceptance/atlas/settings/branches" },
+    { id: "log", title: "Ref log", path: "/acceptance/atlas/log" },
+    { id: "log-many", title: "Ref log, many updates", path: "/acceptance/ledger/log" },
+    { id: "commits", title: "Commits on main", path: "/acceptance/atlas/commits" },
+    { id: "commits-many", title: "Commits, 60+ on an agent branch", path: `/acceptance/ledger/commits?ref=${encodeURIComponent("refs/heads/agents/builder-7/init")}` },
+    { id: "commit", title: "A commit with a body, a binary file and a long path", path: `/acceptance/atlas/commit/${s.commits.migration}` },
+    { id: "commit-merge", title: "The commit a merged review landed", path: `/acceptance/atlas/commit/${s.commits.merged}` },
+    { id: "tree", title: "Files at the root", path: "/acceptance/atlas/tree?ref=main" },
+    { id: "tree-deep", title: "Files, deep directory", path: `/acceptance/atlas/tree?ref=${encodeURIComponent("agents/migration/billing-regions")}&path=src%2Fintegrations%2Flegacy-billing%2Fregion-lookup` },
+    { id: "blob", title: "A file", path: "/acceptance/atlas/blob?ref=main&path=src%2Findex.ts" },
+    { id: "blob-binary", title: "A binary file", path: `/acceptance/atlas/blob?ref=${encodeURIComponent("agents/migration/billing-regions")}&path=assets%2Fmarker.png` },
+    { id: "search-repos", title: "Search: repositories", path: "/search?q=atlas&type=repositories" },
+    { id: "search-commits", title: "Search: commits", path: "/search?q=README&type=commits" },
+    { id: "search-issues", title: "Search: issues and pull requests", path: "/search?q=is%3Aopen&type=issues" },
+    { id: "search-code", title: "Search: code", path: "/search?q=export&type=code" },
+    { id: "blame", title: "Blame of a file", path: "/acceptance/atlas/blame?ref=main&path=src%2Findex.ts" },
+    { id: "history-path", title: "History of one file", path: "/acceptance/atlas/commits?ref=main&path=src%2Findex.ts" },
+    { id: "compare", title: "Compare a branch with main", path: `/acceptance/atlas/compare?base=main&head=${encodeURIComponent("agents/migration/billing-regions")}` },
+    { id: "compare-empty", title: "Compare, nothing chosen yet", path: "/acceptance/atlas/compare" },
+    { id: "reviews", title: "Pull requests across repositories, open", path: "/pulls" },
+    { id: "reviews-all", title: "Pull requests across repositories, all states", path: "/pulls?state=all" },
+    { id: "reviews-empty", title: "Pull requests, empty filter", path: "/acceptance/ledger/pulls?state=closed" },
+    { id: "repo-reviews", title: "A repository's pull requests (all states)", path: "/acceptance/atlas/pulls?state=all" },
+    { id: "pulls", title: "Pull requests, open", path: "/acceptance/atlas/pulls" },
+    { id: "issues", title: "Issues, open", path: "/acceptance/atlas/issues" },
+    { id: "issues-closed", title: "Issues, closed (completed and not planned)", path: "/acceptance/atlas/issues?state=closed" },
+    { id: "issues-filtered", title: "Issues filtered by label and milestone, menus", path: "/acceptance/atlas/issues?label=geocoding&milestone=1" },
+    { id: "issues-empty", title: "Issues, no match", path: "/acceptance/atlas/issues?label=docs&assignee=none&state=closed" },
+    { id: "issue-new", title: "New issue (triage fields)", path: "/acceptance/atlas/issues/new" },
+    { id: "issue", title: "Issue with labels, assignee, milestone, comments, reactions, events", path: I("diacritics") },
+    { id: "issue-fixed", title: "Issue closed by a merged pull request that mentioned it (Fixes #n)", path: I("fixed") },
+    { id: "issue-edit", title: "Issue, editing the title and description", path: `${I("diacritics")}?edit=1` },
+    { id: "issue-closed", title: "Issue closed as not planned", path: I("w3w") },
+    { id: "issue-done", title: "Issue, after a comment was posted", path: `${I("ttl")}?done=Comment%20posted.` },
+    { id: "pull-branch", title: "Pull request from a branch: review thread with a suggestion, a loose line comment", path: PR("diacritics") },
+    { id: "pull-blocked", title: "Pull request into a protected branch: a required check failing and an approval missing", path: PR("gated") },
+    { id: "pull-commits", title: "Pull request commits", path: `${PR("diacritics")}/commits` },
+    { id: "pull-files", title: "Pull request files changed, threads under lines", path: `${PR("diacritics")}/files` },
+    { id: "pull-files-comment", title: "Files changed, line comment form open", path: `${PR("diacritics")}/files?line=0:RIGHT:6#f0-RIGHT6` },
+    { id: "pull-merged-commits", title: "Merged pull request commits", path: `${R("readme")}/commits` },
+    { id: "review-open", title: "Review open, with line and general comments", path: R("reverse") },
+    { id: "review-approved", title: "Review approved by me, ready to merge, long title", path: R("billing-regions") },
+    { id: "review-rejected", title: "Review rejected", path: R("ttl") },
+    { id: "review-conflict", title: "Review with conflicts", path: R("intro") },
+    { id: "review-merged", title: "Review merged", path: R("readme") },
+    { id: "review-done", title: "Review, after an action succeeded", path: `${R("reverse")}?done=Comment%20posted.%20The%20author%20sees%20it%20in%20their%20event%20feed.` },
+    // The merge banner exists only after a POST; these show it as the redirect does, with the seed's real merge.
+    { id: "review-merged-done", title: "Review, just merged (the merge banner)", path: `${R("readme")}?done=${encodeURIComponent(banner(s))}` },
+    { id: "needs-you-merged", title: "Needs you, just merged a review from it", path: `/?done=${encodeURIComponent(banner(s).replace(/^Merged /, "Merged \u201cTighten README\u201d "))}` },
+    { id: "search", title: "Code search, no query yet", path: "/search" },
+    { id: "search-results", title: "Code search with a query", path: "/search?q=forward&type=code" },
+    { id: "search-scoped", title: "Code search, qualified (repo, path)", path: `/search?q=${encodeURIComponent("repo:atlas path:src/ geocode")}&type=code` },
+    { id: "search-bad", title: "Code search, a query it can't run", path: `/search?q=${encodeURIComponent("/[unclosed/")}&type=code` },
+    { id: "agents", title: "Agents and people", path: "/agents" },
+    { id: "agent-busy", title: "An agent with a lot of activity", path: "/agents/builder-7" },
+    { id: "agent-repos", title: "An agent's repositories tab", path: "/agents/builder-7?tab=repositories" },
+    { id: "agent-activity", title: "An agent's activity tab", path: "/agents/builder-7?tab=activity" },
+    { id: "agent-long", title: "An agent with a long name", path: "/agents/migration-planner-for-legacy-billing-v2" },
+    { id: "agent-revoked", title: "A revoked agent", path: "/agents/intern-bot" },
+    { id: "agent-quiet", title: "An agent with no activity", path: "/agents/auditor" },
+    { id: "agent-confirm-revoke", title: "Revoke confirmation", path: "/agents/docs-writer?confirm=revoke#credentials" },
+    { id: "me", title: "My own page (human admin)", path: `/agents/${s.human}` },
+    { id: "activity", title: "Activity (live feed)", path: "/activity" },
+    // Keyboard focus (focus-visible rings): Tab once for keyboard modality, then focus the selector;
+    // a viewport shot around it rather than the full page.
+    { id: "focus-search", title: "Focus ring: header search", path: "/acceptance/atlas", focus: "#global-search" },
+    { id: "focus-bell", title: "Focus ring: notifications bell", path: "/acceptance/atlas", focus: ".icon-btn.notif" },
+    { id: "focus-tab", title: "Focus ring: a repository tab", path: "/acceptance/atlas", focus: 'nav[aria-label="Repository"] a[href$="/issues"]' },
+    { id: "focus-table", title: "Focus ring: a link in a table", path: "/acceptance/atlas/commits", focus: "table a[href*='/commit/']" },
+    { id: "focus-button", title: "Focus ring: a primary button", path: "/settings/tokens", focus: ".page-header-actions .btn-primary" },
+    { id: "notifications", title: "Notifications: unread, grouped by repository", path: "/notifications" },
+    { id: "notifications-all", title: "Notifications: all, read and unread", path: "/notifications?view=all" },
+    { id: "notifications-done", title: "Notifications, after marking one done", path: `/notifications?view=all&done=${encodeURIComponent("Done with “Describe the parser”. It comes back if something new happens.")}` },
+    { id: "notifications-empty", title: "Notifications: inbox zero in one repository", path: "/notifications?view=participating&repo=acceptance%2Fledger" },
+    ...(s.ci ? [
+      { id: "actions", title: "Actions: workflow runs in every state", path: "/acceptance/atlas/actions" },
+      { id: "actions-filtered", title: "Actions: failed runs of CI on one branch", path: `/acceptance/atlas/actions?workflow=ci.yml&status=failure&branch=${encodeURIComponent("agents/builder-7/reverse")}` },
+      { id: "actions-empty", title: "Actions: no runs match", path: "/acceptance/atlas/actions?actor=nobody" },
+      { id: "run-ok", title: "Workflow run, success, jobs in stages", path: `/acceptance/atlas/actions/runs/${s.ci.runs.ok}` },
+      { id: "run-failed", title: "Workflow run, failed, second attempt (re-run failed jobs)", path: `/acceptance/atlas/actions/runs/${s.ci.runs.failed}` },
+      { id: "run-attempt", title: "Workflow run, its first attempt", path: `/acceptance/atlas/actions/runs/${s.ci.runs.failed}?attempt=1` },
+      { id: "run-live", title: "Workflow run in progress (cancel)", path: `/acceptance/atlas/actions/runs/${s.ci.runs.live}` },
+      { id: "run-done", title: "Workflow run, after a re-run was asked for", path: `/acceptance/atlas/actions/runs/${s.ci.runs.ok}?done=${encodeURIComponent("Re-running every job. A new attempt has started.")}` },
+      { id: "job-failed", title: "Job log, a failed step open", path: `/acceptance/atlas/actions/jobs/${s.ci.jobs.failed}` },
+      { id: "job-ok", title: "Job log, success", path: `/acceptance/atlas/actions/jobs/${s.ci.jobs.ok}` },
+      { id: "job-live", title: "Job log, live (tailing)", path: `/acceptance/atlas/actions/jobs/${s.ci.jobs.live}` },
+      { id: "job-cancelled", title: "Job log, cancelled, with a warning", path: `/acceptance/atlas/actions/jobs/${s.ci.jobs.cancelled}` },
+      { id: "commit-checks", title: "A commit with checks (jobs, an agent's check run, a status)", path: `/acceptance/atlas/commit/${s.ci.main}` },
+    ] : []),
+    { id: "not-found", title: "Not found", path: "/acceptance/no-such-repo", status: 404 },
+  ].filter((x) => {
+    // A seed step that couldn't run (seed-ci warns) leaves its ids out: skip its shots, shoot the rest.
+    if (!/\/undefined(\b|$)/.test(x.path)) return true;
+    console.warn(`ui-shots: warning: skipping ${x.id}: the seed has no ids for it`);
+    return false;
+  });
+}
+
+/** Commits the shot list needs, found through the API: the migration commit and the merge of the merged review. */
+export async function findCommits(BASE, seed, cookie) {
+  const get = async (p) => { const r = await fetch(BASE + p, { headers: { cookie } }); if (!r.ok) throw new Error(`GET ${p} -> ${r.status}`); return r.json(); };
+  const [migration] = await get(`/api/repos/atlas/commits?ref=${encodeURIComponent("agents/migration/billing-regions")}&limit=1`);
+  const merged = (await get(`/api/repos/atlas/reviews/${seed.reviews.readme}`)).mergedOid;
+  return { migration: migration.oid, merged };
+}
