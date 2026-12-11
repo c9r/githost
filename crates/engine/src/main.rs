@@ -171,7 +171,7 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
                     commands = Some(c);
                 }
                 Err(e) => {
-                    let caps = e.downcast_ref::<TooManyCommands>().map(|t| t.0.clone());
+                    let caps = e.downcast_ref::<TooManyCommands>().map(|t| t.capabilities.clone());
                     return respond_json(req, 400, &serde_json::json!({"error": e.to_string(), "capabilities": caps}));
                 }
             }
@@ -508,17 +508,30 @@ fn chain(e: &(dyn std::error::Error + 'static)) -> String {
     s
 }
 
-/// Largest receive-pack command list read (about 10,000 ref updates); past it the push is refused.
+/// Largest receive-pack command list read, in bytes; past it the push is refused.
 const MAX_COMMANDS: usize = 1 << 20;
 
-/// A command list over `MAX_COMMANDS`, with the capabilities its first command carried, so the
-/// gateway can refuse it in the client's own protocol (report-status, side-band) and not with a bare 400.
+/// Most ref updates in one push; past it the push is refused. CPU, not memory, sets it: the Repo
+/// DO applies every update in one transaction (two events, pull tracking, auto-merge each), and
+/// 9,000 took 9–18 s locally against a 30 s CPU limit (scale-worker notebook, #98 follow-up).
+const MAX_REF_UPDATES: usize = 5_000;
+
+/// A command list over `MAX_COMMANDS` bytes or `MAX_REF_UPDATES` commands, with the capabilities
+/// its first command carried, so the gateway can refuse it in the client's own protocol
+/// (report-status, side-band) and not with a bare 400.
 #[derive(Debug)]
-struct TooManyCommands(Vec<String>);
+struct TooManyCommands {
+    capabilities: Vec<String>,
+    commands: bool,
+}
 
 impl std::fmt::Display for TooManyCommands {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "command list too long: over {} KiB of ref updates (about 10,000 refs); push fewer refs at a time", MAX_COMMANDS >> 10)
+        if self.commands {
+            write!(f, "too many ref updates: over {MAX_REF_UPDATES} in one push; push fewer refs at a time")
+        } else {
+            write!(f, "command list too long: over {} KiB of ref updates; push fewer refs at a time", MAX_COMMANDS >> 10)
+        }
     }
 }
 
@@ -534,8 +547,12 @@ fn first_capabilities(buf: &[u8]) -> Vec<String> {
     }
 }
 
+/// Read the command list (and push options) that opens a receive-pack body. Parsed only at a
+/// flush, so reading is linear in the list: the commands end at the first flush, push options at
+/// the second.
 fn read_commands(body: &mut dyn Read) -> Res<githost_wire::Commands> {
     let mut buf = Vec::new();
+    let (mut lines, mut flushes) = (0usize, 0usize);
     loop {
         let mut len = [0u8; 4];
         body.read_exact(&mut len)?;
@@ -546,9 +563,17 @@ fn read_commands(body: &mut dyn Read) -> Res<githost_wire::Commands> {
             buf.resize(at + n - 4, 0);
             body.read_exact(&mut buf[at..])?;
         }
-        if buf.len() > MAX_COMMANDS {
-            return Err(Box::new(TooManyCommands(first_capabilities(&buf))));
+        if flushes == 0 && n > 0 {
+            lines += 1;
         }
+        let (bytes, commands) = (buf.len() > MAX_COMMANDS, lines > MAX_REF_UPDATES);
+        if bytes || commands {
+            return Err(Box::new(TooManyCommands { capabilities: first_capabilities(&buf), commands: commands && !bytes }));
+        }
+        if n != 0 {
+            continue;
+        }
+        flushes += 1;
         match githost_wire::receive_commands(&buf) {
             Ok(c) => return Ok(c),
             Err(githost_wire::Error::Incomplete) => continue,
@@ -1437,4 +1462,71 @@ pub(crate) fn unique_id() -> String {
     static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
     format!("{t:x}-{:x}-{:x}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+}
+
+
+#[cfg(test)]
+mod read_commands_tests {
+    use super::{read_commands, TooManyCommands, MAX_REF_UPDATES};
+
+    fn body(n: usize, name_pad: usize, options: &[&str]) -> Vec<u8> {
+        let z = "0".repeat(40);
+        let mut b = Vec::new();
+        let mut pkt = |s: &str| {
+            b.extend_from_slice(format!("{:04x}", s.len() + 4).as_bytes());
+            b.extend_from_slice(s.as_bytes());
+        };
+        for i in 0..n {
+            let caps = if i > 0 { "" } else if options.is_empty() { "\0report-status side-band-64k" } else { "\0report-status push-options" };
+            pkt(&format!("{z} b9ef8041c5e2539355464ed67e151904f836981a refs/heads/{}{i:06}{caps}\n", "x".repeat(name_pad)));
+        }
+        let mut b = { b.extend_from_slice(b"0000"); b };
+        for o in options {
+            b.extend_from_slice(format!("{:04x}{o}\n", o.len() + 5).as_bytes());
+        }
+        if !options.is_empty() {
+            b.extend_from_slice(b"0000");
+        }
+        b.extend_from_slice(b"PACK");
+        b
+    }
+
+    #[test]
+    fn reads_the_cap_in_linear_time() {
+        // Parsed only at the flush: 5,000 commands used to take minutes (a full parse per line).
+        let b = body(MAX_REF_UPDATES, 0, &[]);
+        let t = std::time::Instant::now();
+        let c = read_commands(&mut &b[..]).unwrap();
+        assert_eq!(c.commands.len(), MAX_REF_UPDATES);
+        assert_eq!(c.capabilities, ["report-status", "side-band-64k"]);
+        assert_eq!(&b[c.consumed..], b"PACK");
+        assert!(t.elapsed() < std::time::Duration::from_secs(5), "{:?}", t.elapsed());
+    }
+
+    #[test]
+    fn push_options_follow_the_first_flush() {
+        let b = body(3, 0, &["title=x", "topic=y"]);
+        let c = read_commands(&mut &b[..]).unwrap();
+        assert_eq!(c.commands.len(), 3);
+        assert_eq!(c.options, ["title=x", "topic=y"]);
+        assert_eq!(&b[c.consumed..], b"PACK");
+    }
+
+    #[test]
+    fn refuses_one_update_past_the_cap_with_its_capabilities() {
+        let b = body(MAX_REF_UPDATES + 1, 0, &[]);
+        let e = read_commands(&mut &b[..]).unwrap_err();
+        let t = e.downcast_ref::<TooManyCommands>().expect("TooManyCommands");
+        assert_eq!(t.capabilities, ["report-status", "side-band-64k"]);
+        assert_eq!(e.to_string(), "too many ref updates: over 5000 in one push; push fewer refs at a time");
+    }
+
+    #[test]
+    fn refuses_a_list_over_1_mib() {
+        // 4,000 commands with 200-byte names: under the count, over the bytes.
+        let b = body(4_000, 200, &[]);
+        let e = read_commands(&mut &b[..]).unwrap_err();
+        assert!(e.to_string().starts_with("command list too long: over 1024 KiB"), "{e}");
+        assert!(!e.downcast_ref::<TooManyCommands>().unwrap().capabilities.is_empty());
+    }
 }
