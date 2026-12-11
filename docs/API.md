@@ -1365,7 +1365,7 @@ GitHub's GraphQL API, the subset `gh` sends (pinned gh 2.107.0: repo view/clone/
 
 So a request's subrequests can't grow with the data. A list is one REST page, whatever the page holds. Per-item detail is asked about one object at a time, as gh does (`pr view`, `issue view`). Every answer carries `x-githost-graphql-plan`, the plan's worst case, beside `x-githost-subrequests`, the measured count. tests/api/graphql.mjs holds measured ≤ plan ≤ each operation's ceiling for every operation gh sends. gh's heaviest operations, `pr view` and `pr checks`, plan 10: authorize 3 and the pull request's view 7 (below), which carries its comments, its head commit's checks and its base's required contexts. They measure 8.
 
-A pull request asked for by number or id is read through `GET /api/v3/repos/{owner}/{repo}/pulls/{n}/view` (ours; also `/api/repos/:repo/…`), one Repo Durable Object read, with GET pull's calls exactly (at most 10 with authorize; 304 when unchanged, as GET pull). It answers `{pull, reviews, review_comments, comments, comments_last, check_runs, status, required_checks}`:
+A pull request asked for by number or id is read through `GET /api/v3/repos/{owner}/{repo}/pulls/{n}/view`: a githost extension, not a GitHub route (also `/api/repos/:repo/…`), one Repo Durable Object read, with GET pull's calls exactly (at most 10 with authorize; 304 when unchanged, as GET pull). It answers `{pull, reviews, review_comments, comments, comments_last, check_runs, status, required_checks}`:
 - `pull`, `reviews`, `review_comments`, `comments`: each `{status, body, link}` as its own GET would answer it (GET pull with `viewer`; the first 100 reviews, review comments and conversation comments);
 - `comments_last`: `{offset, body}`, at least the last 100 conversation comments, from `offset`;
 - `check_runs` and `status`: the head commit's, as `GET …/commits/{sha}/check-runs?per_page=100` (latest) and `…/status?per_page=100` answer them; null without `checks:read`;
@@ -1382,7 +1382,7 @@ So `comments(first: N)` and `comments(last: N)` (N ≤ 100) and the head commit'
 - creating repositories for an organization (use `POST /orgs/{org}/repos`), template repositories;
 - `assigneeIds` and `projectIds` on `createIssue`, review comments by diff position (use `threads`);
 - `isRequired` for a pull request other than the one the commit was reached from;
-- `createPullRequest` from a fork (`headRepositoryId` another repository's): open it with REST `POST …/pulls` and `head: "owner:branch"`;
+- `createPullRequest` from a fork (`headRepositoryId` another repository's): refused, since it would plan more than 10. `gh pr create` from a fork has no fallback of its own, so the user sees the error, which names the way: REST `POST …/pulls` with `head: "owner:branch"` (e.g. `gh api`);
 - check runs and statuses past a head commit's first 100 each;
 GitHub's REST API covers `gh run …`.
 
