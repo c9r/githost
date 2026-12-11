@@ -21,12 +21,20 @@ interface Props {
   /** Show an "agent" Label after an agent's name (people and organizations get none). */
   showKind?: boolean;
   size?: 16 | 20 | 24 | 32 | 48 | 64;
+  /** Whom an agent acts for (provenance's on_behalf_of, or its account's owner): "builder-7 for ines". */
+  forWhom?: string | null;
 }
-const { name, kind, link = true, showKind = false, size = 20 } = Astro.props;
+const { name, kind, link = true, showKind = false, size = 20, forWhom = null } = Astro.props;
 const agent = kind === "agent" || kind === "Bot";
 ---
 <span class="who">
   <IdentityMark name={name} kind={kind} size={size} />
   {link ? <a href={profilePath(name)} title={name}>{name}</a> : <span>{name}</span>}
   {agent && (showKind ? <Label size="sm" class="kind-label">agent</Label> : <span class="sr-only"> (agent)</span>)}
+  {agent && forWhom && <span class="who-for">for {link ? <a href={profilePath(forWhom)}>{forWhom}</a> : forWhom}</span>}
 </span>
+<style>
+  /* For whom an agent acts: part of who it is, said quietly after its name. */
+  .who-for { color: var(--fg-muted); font-weight: var(--fw-normal); white-space: nowrap; }
+  .who-for a { color: var(--fg-default); font-weight: var(--fw-medium); }
+</style>

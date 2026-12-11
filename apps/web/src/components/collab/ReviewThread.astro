@@ -20,6 +20,8 @@ import Who from "../Who.astro";
 import Body from "./Body.astro";
 import Reactions from "./Reactions.astro";
 interface Props {
+  /** Whom each agent acts for, by login (provenance), shown after its name. */
+  owners?: Map<string, string>;
   thread: Thread;
   canReply: Can;
   canApply: Can;
@@ -32,7 +34,7 @@ interface Props {
   /** The file's highlighting by line (the Files tab, with hl=1): absent, everything is plain. */
   tokensAt?: (side: "LEFT" | "RIGHT", line: number, text: string) => Tokens | null;
 }
-const { thread: t, canReply, canApply, context = false, original, head, author, tokensAt } = Astro.props;
+const { thread: t, canReply, canApply, context = false, original, head, author, tokensAt, owners } = Astro.props;
 const hunk = context && t.root.diff_hunk ? parsePatch(t.root.diff_hunk).filter((l) => l.t !== "meta").slice(-5) : [];
 const lines = original ?? anchoredLines(t.root);
 const tk = (side: "LEFT" | "RIGHT", n: number | null, text: string) => (tokensAt && n !== null ? tokensAt(side, n, text) : null);
@@ -66,7 +68,7 @@ const replyId = `reply-${t.id}`;
   <ol class="thread-comments">
     {t.comments.map((c) => (
       <li class="thread-comment" id={`discussion_r${c.id}`}>
-        <p class="tc-head"><Who name={c.user.login} kind={kindOf(c.user)} showKind /> <a class="muted" href={`#discussion_r${c.id}`}><Time at={ms(c.created_at)} /></a>{author === c.user.login && <> <Label size="sm">Author</Label></>}</p>
+        <p class="tc-head"><Who name={c.user.login} kind={kindOf(c.user)} showKind forWhom={owners?.get(c.user.login)} /> <a class="muted" href={`#discussion_r${c.id}`}><Time at={ms(c.created_at)} /></a>{author === c.user.login && <> <Label size="sm">Author</Label></>}</p>
         <Body text={c.body} original={lines} originalTokens={originalTokens} path={t.path} />
         {hasSuggestion(c.body) && (canApply.ok && !t.outdated ? (
           <form method="post" class="apply">

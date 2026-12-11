@@ -4,6 +4,7 @@ import Blankslate from "../../../../../components/Blankslate.astro";
 import Oid from "../../../../../components/Oid.astro";
 import Time from "../../../../../components/Time.astro";
 import Who from "../../../../../components/Who.astro";
+import Session from "../../../../../components/Session.astro";
 import PullHeader from "../../../../../components/collab/PullHeader.astro";
 import Layout from "../../../../../layouts/Layout.astro";
 import { kindOf, ms } from "../../../../../lib/collab";
@@ -34,8 +35,11 @@ const total = commits.items.length ? (commits.next ? null : commits.items.length
               <div class="box-row-main">
                 <p class="c-title"><a href={commitPath(name, c.sha)}>{subject(c.commit.message)}</a></p>
                 <p class="box-row-meta">
-                  {c.author ? <Who name={c.author.login} kind={kindOf(c.author)} size={16} showKind /> : <span>{c.commit.author.name}</span>} committed <Time at={ms(c.commit.committer.date)} />
+                  {c.author ? <Who name={c.author.login} kind={kindOf(c.author)} size={16} showKind forWhom={c.provenance?.pushed_by?.login === c.author.login ? c.provenance?.on_behalf_of?.login : null} /> : <span>{c.commit.author.name}</span>} committed <Time at={ms(c.commit.committer.date)} />
+                  {/* Provenance: who githost saw push it, when that isn't the author it claims. */}
+                  {c.provenance?.pushed_by && c.provenance.pushed_by.login !== c.author?.login && <span class="c-pushed">· pushed by <Who name={c.provenance.pushed_by.login} kind={c.provenance.pushed_by.kind} size={16} forWhom={c.provenance.on_behalf_of?.login} /></span>}
                 </p>
+                {(c.provenance?.sessions.length ?? 0) > 0 && <p class="c-why">{c.provenance!.sessions.map((x) => <Session url={x.url} note={x.via === "push" ? "(push)" : x.via === "api" ? "(attached)" : x.via === "rebase" || x.via === "squash" ? `(${x.via})` : undefined} />)}</p>}
               </div>
               <div class="box-row-side"><Oid oid={c.sha} href={commitPath(name, c.sha)} /></div>
             </li>
@@ -49,5 +53,7 @@ const total = commits.items.length ? (commits.next ? null : commits.items.length
   .box-header.box-title { margin: 0; font-size: var(--text-sm); }
   .c-title { margin: 0; font-weight: var(--fw-semibold); overflow-wrap: anywhere; }
   .c-title a { color: var(--fg-default); }
-  .box-row-meta { margin: var(--space-1) 0 0; }
+  .box-row-meta { margin: var(--space-1) 0 0; line-height: 24px; }
+  .c-pushed { color: var(--fg-muted); }
+  .c-why { margin: 0; display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); }
 </style>

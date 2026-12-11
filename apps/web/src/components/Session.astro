@@ -1,0 +1,27 @@
+---
+/**
+ * A link to an agent session: why a commit or a push happened. Session URLs are user-supplied, so
+ * the host is shown plainly ("session · claude.ai") and the link is never fetched or previewed;
+ * it opens in the reader's own browser, with no referrer.
+ *
+ * @example <Session url="https://claude.ai/code/session_01Hq7Vx3Mz" />
+ */
+import Icon from "./Icon.astro";
+interface Props { url: string; /** Shown after the host, e.g. "by builder-7". */ note?: string; class?: string }
+const { url, note, class: cls } = Astro.props;
+let host = "";
+try { host = new URL(url).host.replace(/^www\./, ""); } catch { host = ""; }
+---
+{host && (
+  <a class:list={["session", cls]} href={url} rel="nofollow noopener noreferrer external" title={url}>
+    <Icon name="link-external" size={16} /><span>session <span class="session-dot" aria-hidden="true">·</span> <span class="session-host">{host}</span></span>{note && <span class="session-note"> {note}</span>}
+  </a>
+)}
+<style>
+  .session { display: inline-flex; align-items: center; min-height: 24px; gap: var(--space-1); max-width: 100%; color: var(--fg-muted); font-size: var(--text-meta); text-decoration: none; white-space: nowrap; }
+  .session :global(svg) { color: var(--fg-subtle); flex: none; }
+  .session-host { color: var(--fg-default); font-weight: var(--fw-medium); }
+  .session-dot { color: var(--fg-subtle); }
+  .session-note { color: var(--fg-subtle); }
+  .session:hover .session-host { text-decoration: underline; }
+</style>

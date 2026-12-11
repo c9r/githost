@@ -36,13 +36,17 @@ async function clock(m) {
   if (!r.ok) { clockOk = false; console.error(`seed: no dev clock (${r.status}); host times will read "just now". Serve with GITHOST_DEV_CLOCK=1.`); }
 }
 await clock(7 * D + 2 * H);
-const mk = async (name, kind = "agent", admin) => api("POST", "/api/principals", { name, kind, admin });
-const planner = await mk("planner"), builder = await mk("builder-7"), docs = await mk("docs-writer"); await mk("auditor");
+const mk = async (name, kind = "agent", admin, owner) => api("POST", "/api/principals", { name, kind, admin, ...(owner ? { owner } : {}) });
+// Provenance (docs/API.md "Provenance"): ines runs planner and builder-7, so their pushes read
+// "builder-7 for ines". rhea reviews and merges; she doesn't own them (the author rule would stop
+// her approving her own agents' work).
+await mk("ines", "human");
+const planner = await mk("planner", "agent", false, "ines"), builder = await mk("builder-7", "agent", false, "ines"), docs = await mk("docs-writer"); await mk("auditor");
 const human = await mk("rhea", "human", true);
 await api("POST", "/api/repos", { name: "atlas", writers: ["planner", "builder-7", "docs-writer"], readers: ["auditor"] });
 await api("POST", "/api/repos", { name: "ledger", writers: [{ name: "builder-7", refs: ["refs/heads/agents/builder-7/**", "refs/for/**"] }], readers: ["auditor", "planner"] });
 const A = join(WORK, "atlas"); git(WORK, "clone", "-q", url("atlas", planner), A); git(A, "checkout", "-q", "-b", "main");
-commit(A, planner, "Scaffold the atlas service", { "README.md": "# atlas\n\nGeocoding service used by the routing agents.\n\n## Running\n\n```sh\npnpm dev\n```\n", "package.json": JSON.stringify({ name: "atlas", version: "0.1.0", type: "module", scripts: { dev: "wrangler dev", test: "vitest" } }, null, 2) + "\n", "src/index.ts": "export default {\n  async fetch(req: Request): Promise<Response> {\n    return new Response(\"atlas\");\n  },\n};\n" }, ago(7 * D));
+commit(A, planner, "Scaffold the atlas service\n\nAgent-Session: https://claude.ai/code/session_01Pn4Rt8Lw", { "README.md": "# atlas\n\nGeocoding service used by the routing agents.\n\n## Running\n\n```sh\npnpm dev\n```\n", "package.json": JSON.stringify({ name: "atlas", version: "0.1.0", type: "module", scripts: { dev: "wrangler dev", test: "vitest" } }, null, 2) + "\n", "src/index.ts": "export default {\n  async fetch(req: Request): Promise<Response> {\n    return new Response(\"atlas\");\n  },\n};\n" }, ago(7 * D));
 commit(A, builder, "Add forward geocoding endpoint", { "src/geocode.ts": "export interface Place { name: string; lat: number; lon: number }\n\nexport async function forward(q: string, index: Map<string, Place>): Promise<Place | null> {\n  return index.get(q.trim().toLowerCase()) ?? null;\n}\n", "src/index.ts": "import { forward } from \"./geocode\";\n\nexport default {\n  async fetch(req: Request): Promise<Response> {\n    const q = new URL(req.url).searchParams.get(\"q\") ?? \"\";\n    const place = await forward(q, new Map());\n    return Response.json(place ?? { error: \"not found\" }, { status: place ? 200 : 404 });\n  },\n};\n" }, ago(6 * D + 20 * H));
 commit(A, builder, "Cache lookups for 10 minutes", { "src/cache.ts": "export const TTL_SECONDS = 600;\n" }, ago(6 * D));
 commit(A, docs, "Document the query API", { "docs/api.md": "# Query API\n\n`GET /?q=<place>` returns `{name, lat, lon}` or 404.\n" }, ago(5 * D));
@@ -151,11 +155,14 @@ await api("PATCH", `/api/repos/atlas/issues/${i5.number}`, { state: "closed", st
 // A pull request from a branch, with line threads.
 git(A, "checkout", "-q", "-B", "fix/diacritics", "main"); git(A, "fetch", "-q", "origin"); git(A, "reset", "-q", "--hard", "origin/main");
 git(A, "remote", "set-url", "origin", url("atlas", builder));
-commit(A, builder, "Normalise diacritics before lookup", { "src/geocode.ts": "export interface Place { name: string; lat: number; lon: number }\n\nconst fold = (s: string) => s.normalize(\"NFKD\").replace(/\\p{M}/gu, \"\");\n\nexport async function forward(q: string, index: Map<string, Place>): Promise<Place | null> {\n  return index.get(fold(q.trim().toLowerCase())) ?? null;\n}\n" }, ago(98));
+commit(A, builder, "Normalise diacritics before lookup\n\nAgent-Session: https://claude.ai/code/session_01Hq7Vx3Mz", { "src/geocode.ts": "export interface Place { name: string; lat: number; lon: number }\n\nconst fold = (s: string) => s.normalize(\"NFKD\").replace(/\\p{M}/gu, \"\");\n\nexport async function forward(q: string, index: Map<string, Place>): Promise<Place | null> {\n  return index.get(fold(q.trim().toLowerCase())) ?? null;\n}\n" }, ago(98));
 await clock(96);
 git(A, "push", "-q", "origin", "HEAD:refs/heads/fix/diacritics");
 const pr = await api("POST", "/api/repos/atlas/pulls", { title: "Match queries without diacritics", head: "fix/diacritics", base: "main", body: `Fixes #${i1.number}. Folds queries to NFKD without combining marks before the index lookup; display names are untouched.` }, builder.token);
 await api("PATCH", `/api/repos/atlas/issues/${pr.number}`, { labels: ["geocoding"], milestone: m1.number }, human.token);
+// The session that explains the head, attached by its pusher once the pull request is open: the
+// pull's provenance lists it (docs/API.md "Provenance"); the commit also names it in a trailer.
+await api("POST", "/api/v3/repos/acceptance/atlas/provenance/sessions", { commits: [pr.head.sha], session: "https://claude.ai/code/session_01Hq7Vx3Mz" }, builder.token);
 await clock(94);
 const rc = await api("POST", `/api/repos/atlas/pulls/${pr.number}/reviews`, { event: "COMMENT", body: "One change before I approve.", comments: [{ path: "src/geocode.ts", line: 3, body: "Name it for what it does:\n```suggestion\nconst stripMarks = (s: string) => s.normalize(\"NFKD\").replace(/\\p{M}/gu, \"\");\n```" }] }, human.token);
 await clock(92);
@@ -171,7 +178,7 @@ git(A, "checkout", "-q", "-B", "release", "main"); git(A, "push", "-q", "origin"
 await api("PUT", "/api/v3/repos/acceptance/atlas/branches/release/protection", { required_status_checks: { strict: false, contexts: ["gate"] }, required_pull_request_reviews: { required_approving_review_count: 1 }, enforce_admins: true, restrictions: null });
 git(A, "remote", "set-url", "origin", url("atlas", builder));
 git(A, "checkout", "-q", "-B", "perf/tile-cache", "release");
-commit(A, builder, "Raise the tile cache to 8192 entries", { "src/tiles.ts": "export const TILE_CACHE = 8192;\n" }, ago(91));
+commit(A, builder, "Raise the tile cache to 8192 entries\n\nAgent-Session: https://agents.ines.dev/runs/tile-cache-0412", { "src/tiles.ts": "export const TILE_CACHE = 8192;\n" }, ago(91));
 git(A, "push", "-q", "origin", "HEAD:refs/heads/perf/tile-cache");
 git(A, "checkout", "-q", "fix/diacritics");
 const gated = await api("POST", "/api/repos/atlas/pulls", { title: "Raise the tile cache for the release", head: "perf/tile-cache", base: "release", body: "Cache misses double at zoom 14; 8192 entries covers a city." }, builder.token);

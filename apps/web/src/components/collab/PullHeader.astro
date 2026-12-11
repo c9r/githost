@@ -7,7 +7,8 @@
  * @example <PullHeader repo={name} pull={pull} tab="conversation" />
  */
 import type { Pull } from "../../lib/collab";
-import { checksFailing, kindOf, ms, names } from "../../lib/collab";
+import { checksFailing, kindOf, ms, names, ownersOf } from "../../lib/collab";
+import Session from "../Session.astro";
 import { commitPath, plural, pullCommitsPath, pullFilesPath, pullPath } from "../../lib/format";
 import Button from "../Button.astro";
 import Flash from "../Flash.astro";
@@ -41,6 +42,9 @@ const waitLine = !open || !w || w.kind === "nobody" ? null
   : w.kind === "author" ? (checksFailing(pull) ? "Required checks are failing" : `${pull.user.login} is on the review comments`)
   : w.kind === "reviewers" ? (w.logins.length ? `Ready for review: ${names(w.logins)}` : "Ready for review")
   : w.logins.length ? `Ready to merge: ${names(w.logins)}` : "Ready to merge";
+// Provenance: whom the author acts for, and the latest session that says why (from GET pull).
+const owners = ownersOf(pull.provenance, [pull.user]);
+const session = pull.provenance?.sessions.at(-1) ?? null;
 const count = commits && commits > 0 ? `${plural(commits, "commit")} ` : "";
 ---
 <header class="pull-header stack">
@@ -51,8 +55,9 @@ const count = commits && commits > 0 ? `${plural(commits, "commit")} ` : "";
       {pull.merged ? (
         <span><Who name={pull.merged_by?.login ?? pull.user.login} kind={kindOf(pull.merged_by ?? pull.user)} showKind /> merged {count}into <Ref name={pull.base.ref} /> from <Ref name={pull.head.ref} />{pull.merge_commit_sha && <> as <Oid oid={pull.merge_commit_sha} href={commitPath(repo, pull.merge_commit_sha)} /></>} <Time at={ms(pull.merged_at)} /></span>
       ) : (
-        <span><Who name={pull.user.login} kind={kindOf(pull.user)} showKind /> {pull.state === "open" ? "wants to merge" : "proposed merging"} {count}into <Ref name={pull.base.ref} /> from <Ref name={pull.head.ref} /></span>
+        <span><Who name={pull.user.login} kind={kindOf(pull.user)} showKind forWhom={owners.get(pull.user.login)} /> {pull.state === "open" ? "wants to merge" : "proposed merging"} {count}into <Ref name={pull.base.ref} /> from <Ref name={pull.head.ref} /></span>
       )}
+      {session && <Session url={session.url} />}
     </p>
     {waitLine && <p class:list={["waiting", `waiting-${w?.kind}`]}><Icon name={w?.kind === "author" ? "pencil" : w?.kind === "reviewers" ? "eye" : "git-merge"} size={16} /><span><span class="waiting-k">Next</span> {waitLine}</span></p>}
     {editHref && <div class="title-actions"><Button size="sm" href={editHref}>Edit</Button></div>}
