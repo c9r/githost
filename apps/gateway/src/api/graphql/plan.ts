@@ -130,7 +130,7 @@ export function planOf(schema: GraphQLSchema, doc: DocumentNode, op: OperationDe
       if (key === "Mutation.createPullRequest") {
         const i = (a.input ?? {}) as { headRepositoryId?: unknown; repositoryId?: unknown };
         if (i.headRepositoryId != null && i.headRepositoryId !== i.repositoryId)
-          plan.errors.push(err("RESOURCE_LIMITS_EXCEEDED", "Pull requests from another repository's branch are opened with POST /repos/{owner}/{repo}/pulls (head: \"owner:branch\").", f, fieldPath));
+          plan.errors.push(err("RESOURCE_LIMITS_EXCEEDED", "githost opens pull requests from a fork over REST only (through GraphQL it would cost more than the 10 subrequests a request may make): POST /api/v3/repos/{owner}/{repo}/pulls with head \"owner:branch\", e.g. gh api repos/{owner}/{repo}/pulls -f head=owner:branch -f base=main -f title=…", f, fieldPath));
       }
       const call = CALLS[key];
       const free = !!FREE_WITH[key] && have.has(FREE_WITH[key]);
