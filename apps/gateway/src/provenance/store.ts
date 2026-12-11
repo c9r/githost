@@ -79,15 +79,22 @@ const ownerOf = (a: Actor) => ({ owner: a.owner ?? null, owner_id: a.owner ? (a.
 /**
  * Attribute commits to the push or merge that brought them in: the first one keeps them
  * (pushed_by), and a session is write-once (set by the first push that carried one).
+ * A pack may carry commits githost already has (pushed earlier, then unreachable), so a push's
+ * session lands only on rows this push inserts, or on rows its own pusher (same account id)
+ * recorded: another writer can't attach "why" to someone else's commit (D7's identity rule).
  */
 export function recordCommits(sql: SqlStorage, oids: string[], a: Actor, seq: number | null, at: number, session: string | null = null, via: Via = "push"): void {
   const o = ownerOf(a);
   for (const oid of oids) {
-    sql.exec(
-      "INSERT OR IGNORE INTO commit_pushes (oid, agent, seq, at, agent_id, kind, owner, owner_id, session, session_via) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-      oid, a.name, seq, at, a.id ?? null, a.kind, o.owner, o.owner_id, session, session ? via : null,
-    );
-    if (session) sql.exec("UPDATE commit_pushes SET session = ?, session_via = ? WHERE oid = ? AND session IS NULL", session, via, oid);
+    const had = sql.exec<{ agent_id: number | null; session: string | null }>("SELECT agent_id, session FROM commit_pushes WHERE oid = ?", oid).toArray()[0];
+    if (!had) {
+      sql.exec(
+        "INSERT INTO commit_pushes (oid, agent, seq, at, agent_id, kind, owner, owner_id, session, session_via) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        oid, a.name, seq, at, a.id ?? null, a.kind, o.owner, o.owner_id, session, session ? via : null,
+      );
+    } else if (session && had.session === null && had.agent_id !== null && had.agent_id === (a.id ?? null)) {
+      sql.exec("UPDATE commit_pushes SET session = ?, session_via = ? WHERE oid = ? AND session IS NULL", session, via, oid);
+    }
   }
 }
 
@@ -174,11 +181,23 @@ export function pullProvenance(sql: SqlStorage, pull: { id: number; headRef: str
     .toArray()
     .map((r) => ({ url: r.url, via: r.via, pushed_by: { login: r.agent, id: r.agent_id } }));
   type A = { agent: string; agent_id: number | null; owner: string | null; owner_id: number | null };
+  // The agents that pushed its head branch from the push that made its first head on: that
+  // update's seq (indexed by `new`), or for a pull whose first head no update made (an older
+  // row), pushes from when it opened.
+  const from = pull.headRef
+    ? (sql
+        .exec<{ seq: number | null }>(
+          "SELECT min(seq) AS seq FROM ref_log WHERE ref = ? AND new = (SELECT head FROM revisions WHERE review = ? ORDER BY revision LIMIT 1)",
+          pull.headRef, pull.id,
+        )
+        .toArray()[0]?.seq ?? null)
+    : null;
   const rows = pull.headRef
     ? sql
         .exec<A>(
-          "SELECT agent, max(agent_id) AS agent_id, max(owner) AS owner, max(owner_id) AS owner_id FROM ref_log WHERE ref = ? AND at >= ? AND new != '0000000000000000000000000000000000000000' GROUP BY agent ORDER BY min(seq) LIMIT ?",
-          pull.headRef, pull.createdAt - 60 * 60_000, MAX_PULL_AGENTS,
+          `SELECT agent, max(agent_id) AS agent_id, max(owner) AS owner, max(owner_id) AS owner_id FROM ref_log
+           WHERE ref = ? AND ${from === null ? "at >= ?" : "seq >= ?"} AND new != '0000000000000000000000000000000000000000' GROUP BY agent ORDER BY min(seq) LIMIT ?`,
+          pull.headRef, from ?? pull.createdAt, MAX_PULL_AGENTS,
         )
         .toArray()
     : [];
