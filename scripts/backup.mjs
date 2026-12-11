@@ -12,6 +12,9 @@
 //   restore-all <dir>               a whole backup onto an instance: accounts, repositories, grants
 //   accounts <file>                 the instance's accounts only (an administrator's token)
 //   verify  <dir>                   check an export's files against its contents.json
+//   pitr <repo|account|registry> [name] --at <ISO time> | --bookmark <b>
+//                                   point-in-time recovery of one Durable Object (Cloudflare keeps
+//                                   30 days); prints the bookmark that undoes it
 //
 // Every step is one bounded request (the charter's rule: no request's work grows with the data),
 // so a large repository is many small requests, never one large one. Node built-ins only.
@@ -424,11 +427,20 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       for (const f of r.failed) log(`FAILED ${JSON.stringify(f)}`);
       if (r.failed.length) process.exit(1);
     } else if (cmd === "accounts" && a) log(`exported ${await exportAccounts(need(), resolve(a))} accounts`);
+    else if (cmd === "pitr" && ["repo", "account", "registry"].includes(a) && (b || a === "registry")) {
+      // pitr <repo|account|registry> [name] --at <ISO time> | --bookmark <bookmark>
+      const rest = process.argv.slice(a === "registry" ? 4 : 5);
+      const flag = (f) => (rest.indexOf(f) >= 0 ? rest[rest.indexOf(f) + 1] : undefined);
+      const r = await need().json("POST", "/api/admin/pitr", { body: { object: a, name: a === "registry" ? undefined : b, at: flag("--at"), bookmark: flag("--bookmark") } });
+      log(JSON.stringify(r, null, 2));
+      log(`recovered ${r.object} ${r.name}. To undo: pnpm backup pitr ${a}${a === "registry" ? "" : ` ${b}`} --bookmark ${r.undo}`);
+      if (r.missing_packs?.length) log(`WARNING: ${r.missing_packs.length} packs the recovered refs need are gone from R2; restore this repository from its export instead`);
+    }
     else if (cmd === "verify" && a) {
       const p = await verifyExport(resolve(a));
       log(p.length ? p.join("\n") : "whole");
       if (p.length) process.exit(1);
-    } else die("usage: backup export <owner/name> <dir> | restore <dir> <owner/name> | backup <dir> | restore-all <dir> | accounts <file> | verify <dir>");
+    } else die("usage: backup export <owner/name> <dir> | restore <dir> <owner/name> | backup <dir> | restore-all <dir> | accounts <file> | verify <dir> | pitr <repo|account|registry> [name] --at <time> | --bookmark <b>");
   } catch (e) {
     die(e.message);
   }
