@@ -521,9 +521,9 @@ captures as little as it can. `ui` runs in gate:quick only when the change touch
 `tests/ui` or the seeds, and otherwise passes as "skipped". A page up to 4000px is one capture, the
 viewport stretched to the page; taller pages (/-/ui) go in strips. `node tests/ui/run.mjs --dry-run`
 prints the plan and its count (95) with no browser, and a real run prints `ui: N captures` at the
-end. In gate:quick, `unit`'s and `web`'s in-browser checks also run only when `apps/web` changed
-(`UI_TEST_BROWSER=0` otherwise; then `UI_TEST_PROGRAM_BROWSER=1`, the platform browser, never a local
-Chrome launch). No screenshots anywhere else in tests: `apps/web/test/no-capture.test.mjs`.
+end. In gate:quick, `web`'s in-browser axe pass runs only when `apps/web` changed, and `unit`'s in-browser
+checks are off (`UI_TEST_BROWSER=0`). Run them yourself with `UI_TEST_PROGRAM_BROWSER=1 pnpm --filter web test`
+(the platform browser, never a local Chrome launch). No screenshots anywhere else in tests: `apps/web/test/no-capture.test.mjs`.
 
 **When your change moves pixels on purpose** (tokens, components, a page): run
 `pnpm ui:baselines` (it rewrites only the PNGs whose pixels changed and removes ones no page makes),

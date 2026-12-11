@@ -35,11 +35,14 @@ export async function normalize(page, { now, mask = [] }) {
     }
     // What the seed can't fix: the serve's port (clone URLs); ids of commits the host makes itself
     // (merges: their time is the host's, to the second); a running job's elapsed time, measured
-    // from the seed's past against the wall clock (format.ts span(): always ≥ 10 h here).
+    // from the seed's past against the wall clock (format.ts span(): always ≥ 10 h here); seconds in
+    // a run's minutes-long duration.
     const fix = (t) => t
       .replace(/\b(127\.0\.0\.1|localhost):\d+/g, "githost.test")
       .replace(/\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\b/g, (m) => "0".repeat(m.length))
-      .replace(/\b\d{2,} h \d\d m\b/g, "1 h 00 m");
+      .replace(/\b\d{2,} h \d\d m\b/g, "1 h 00 m")
+      // A run's duration can land a second either side (the seed's host clock runs in real time).
+      .replace(/\b(\d+) m \d\d s\b/g, "$1 m 00 s");
     const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
     for (let n = walk.nextNode(); n; n = walk.nextNode()) { const v = fix(n.nodeValue); if (v !== n.nodeValue) n.nodeValue = v; }
     // An id that happens to be all digits ("64242990") has no letter to tell it from a number:
