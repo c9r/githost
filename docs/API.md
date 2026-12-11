@@ -64,6 +64,13 @@ agents.) Bootstrapping locally: use `$ACCEPTANCE_TOKEN` to create the first huma
 ### `POST /api/users` (admin)
 `{"login", "admin"?: bool}`: the same as `POST /api/principals` with `kind: "human"`.
 
+### `POST /api/admin/mirror/sync` (admin)
+→ `200 {"pending", "accounts": {"pending", "pruning", "done_at"}}`. The call to make after every
+deploy (docs/DEPLOY.md): it wakes each D1 writer, applies its migrations and copies one bounded
+batch of its rows to the read copy. Repeat until `pending` is 0; until then reads may see a
+partial copy. Site administrators with a session or a full-access token; fine-grained tokens
+get 403.
+
 Logins follow GitHub's rule.
 
 **Reserved logins.** No account, agent or organization can take these, in any case, so
