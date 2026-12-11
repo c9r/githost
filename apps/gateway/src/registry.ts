@@ -89,6 +89,14 @@ export class Registry extends DurableObject<Env> {
       .one().id;
   }
 
+  /** createAccount, with the owner's id (provenance's on_behalf_of) read in the same call. */
+  createAccountWithOwner(a: { login: string; type: "User" | "Bot" | "Organization"; owner?: string | null; siteAdmin?: boolean }): { id: number; ownerId: number | null } | null {
+    const id = this.createAccount(a);
+    if (id === null) return null;
+    const ownerId = a.owner ? (this.accounts([a.owner])[0]?.id ?? null) : null;
+    return { id, ownerId };
+  }
+
   /** Accounts by login (any case), as created; unknown logins are left out. At most 1000. */
   accounts(logins: string[]): AccountRef[] {
     return this.sql

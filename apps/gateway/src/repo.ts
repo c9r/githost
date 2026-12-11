@@ -1,3 +1,5 @@
+import * as prov from "./provenance/store";
+import { resolveRef } from "./code/engine";
 import { DurableObject } from "cloudflare:workers";
 import type { Association } from "./auth/can";
 import { accountStub, type Env, repoStub } from "./env";
@@ -111,6 +113,10 @@ export interface Actor {
   id?: number;
   /** A Bot actor's owner login (delegation's author rule: auth/can.ts isAuthorish). */
   owner?: string | null;
+  /** That owner's account id (provenance's on_behalf_of), when known. */
+  ownerId?: number | null;
+  /** Provenance: the push's validated `-o session=` URL, recorded on its ref_log rows. */
+  session?: string | null;
 }
 
 export type Reason = "push" | "merge" | "review" | "release" | "fork" | "suggestion" | "bypass";
@@ -305,6 +311,7 @@ export class Repo extends DurableObject<Env> {
       }
     }
     this.sql.exec("CREATE INDEX IF NOT EXISTS ref_log_new ON ref_log(new)");
+    prov.migrateProvenance(this.sql);
     this.sql.exec(ACCESS_SCHEMA);
     migrateAccess(this.sql);
     this.sql.exec(PROTECTION_SCHEMA);
@@ -946,18 +953,14 @@ export class Repo extends DurableObject<Env> {
     agent: string,
     known?: string[],
     commits?: string[],
+    by?: Actor,
+    session: string | null = null,
   ): Promise<void> {
     this.ctx.storage.transactionSync(() => {
       this.insertPack(key, objects, bytes, duplicates, agent, known);
-      this.recordCommits(commits ?? [], agent, null, Date.now());
+      prov.recordCommits(this.sql, commits ?? [], by ?? { repo: "", name: agent, kind: "agent" }, null, Date.now(), session);
     });
     await this.scheduleRepack();
-  }
-
-  /** Attribute commits to the push or merge that brought them in; the first one keeps them. */
-  private recordCommits(oids: string[], agent: string, seq: number | null, at: number): void {
-    for (const oid of oids)
-      this.sql.exec("INSERT OR IGNORE INTO commit_pushes (oid, agent, seq, at) VALUES (?, ?, ?, ?)", oid, agent, seq, at);
   }
 
   private insertPack(key: string, objects: number, bytes: number, duplicates: number, agent: string, known?: string[]): void {
@@ -985,7 +988,7 @@ export class Repo extends DurableObject<Env> {
     if (u.new === ZERO_ID) this.sql.exec("DELETE FROM refs WHERE name = ?", u.ref);
     else this.sql.exec("INSERT OR REPLACE INTO refs VALUES (?, ?, ?)", u.ref, u.new, u.peeled ?? null);
     this.sql.exec(
-      "INSERT INTO ref_log (agent, ref, old, new, at, kind, reason) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO ref_log (agent, ref, old, new, at, kind, reason, agent_id, owner, owner_id, session) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       a.name,
       u.ref,
       u.old,
@@ -993,6 +996,7 @@ export class Repo extends DurableObject<Env> {
       now,
       a.kind,
       reason,
+      ...prov.refLogProvenance(a),
     );
     this.emitRefUpdate(a, u, reason, now);
     // Their mergeability was computed against the old tip.
@@ -1062,6 +1066,7 @@ export class Repo extends DurableObject<Env> {
     updates: Update[],
     atomic: boolean,
     pack?: NewPack,
+    pushed?: prov.PushProvenance,
   ): Promise<{ ref: string; error: string | null }[]> {
     const a: Actor = typeof actor === "string" ? { repo: this.meta("name") ?? "", name: actor, kind: "agent" } : actor;
     const out = this.ctx.storage.transactionSync(() => {
@@ -1086,8 +1091,10 @@ export class Repo extends DurableObject<Env> {
       });
       if (pack?.commits?.length && results.some((r) => !r.error)) {
         const seq = this.sql.exec<{ seq: number }>("SELECT max(seq) AS seq FROM ref_log").one().seq;
-        this.recordCommits(pack.commits, a.name, seq, now);
+        prov.recordCommits(this.sql, pack.commits, a, seq, now, a.session ?? null);
       }
+      // Pull requests following a pushed branch keep the push's sessions (their summary).
+      if (pushed) updates.forEach((u, i) => !results[i].error && prov.recordPullSessions(this.sql, u.ref, a, pushed, now));
       return results;
     });
     await this.flush();
@@ -1153,6 +1160,45 @@ export class Repo extends DurableObject<Env> {
       (changes) => (Object.keys(changes).length ? { type: "repository", action: "edited", payload: { changes } } : null),
     );
     return "ok";
+  }
+
+  /**
+   * Provenance per commit (provenance/store.ts): the stored pusher, owner and session, for at
+   * most MAX_JOIN oids. One call, inside the Repo DO call a route already makes for pushedBy.
+   */
+  provenance(oids: string[]): Record<string, prov.ProvRow> {
+    return prov.provenanceRows(this.sql, oids);
+  }
+
+  /**
+   * GET …/provenance/{ref}: resolve the ref (stateFor's narrow read) and read the commit's
+   * stored provenance in the same call, so the route makes one Repo DO call and one engine call.
+   */
+  provenanceAt(ref: string) {
+    const state = this.stateFor([ref]);
+    const r = resolveRef(state, ref);
+    return { state, resolved: r, row: r ? (prov.provenanceRows(this.sql, [r.oid])[r.oid] ?? null) : null };
+  }
+
+  /**
+   * Attach a session to commits by API (POST …/provenance/sessions): all or nothing, in one
+   * transaction; open pull requests whose head is one of them keep it in their summary. Emits a
+   * `provenance` event (githost's own type) so the attachment has its own audit trail.
+   */
+  async attachSessions(a: Actor, who: { id: number | null; admin: boolean }, oids: string[], session: string): Promise<prov.AttachResult> {
+    const out = this.ctx.storage.transactionSync(() => {
+      const r = prov.attachSessions(this.sql, who, oids, session);
+      if (!r.ok) return r;
+      const now = Date.now();
+      const heads = this.sql
+        .exec<{ id: number }>("SELECT r.id FROM reviews r JOIN issues i ON i.number = r.id WHERE r.head IN (SELECT value FROM json_each(?)) AND i.state = 'open' LIMIT 100", JSON.stringify(oids))
+        .toArray();
+      for (const { id } of heads) prov.addPullSessions(this.sql, id, [[session, "api"]], a, now);
+      this.emit(a, "provenance", { action: "session_attached", session, commits: oids, owner: a.owner ? { login: a.owner, id: a.ownerId ?? null } : null }, now);
+      return r;
+    });
+    await this.flush();
+    return out;
   }
 
   /** For each oid, the first log entry that made a ref point at it. */

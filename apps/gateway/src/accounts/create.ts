@@ -12,10 +12,10 @@ export async function createAccount(
   env: Env,
   a: { login: string; type: AccountType; name?: string; owner?: string | null; siteAdmin?: boolean; baseRole?: Role | null },
 ): Promise<number | null> {
-  const id = await registry(env).createAccount({ login: a.login, type: a.type, owner: a.owner ?? null, siteAdmin: a.siteAdmin });
-  if (id === null) return null;
-  await accountStub(env, a.login).create({ ...a, id });
-  return id;
+  const made = await registry(env).createAccountWithOwner({ login: a.login, type: a.type, owner: a.owner ?? null, siteAdmin: a.siteAdmin });
+  if (made === null) return null;
+  await accountStub(env, a.login).create({ ...a, id: made.id, ownerId: made.ownerId });
+  return made.id;
 }
 
 /** The built-in org's Account DO, made on first use (its Registry row exists from the start). */

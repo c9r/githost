@@ -1,0 +1,23 @@
+// The `provenance` object (docs/API.md "Provenance"): on commits, blame commits, pull
+// requests' commits, GET …/provenance/{sha}. Identity comes only from githost's own records of
+// the authenticated pusher (store.ts); a commit's trailers add only claimed sessions (`trailer`).
+import type { ProvRow, Via } from "./store";
+
+export type Provenance = {
+  pushed_by: { login: string; id: number | null; type: "Bot" | "User"; kind: string } | null;
+  on_behalf_of: { login: string; id: number | null } | null;
+  sessions: { url: string; via: Via }[];
+  origin?: string;
+};
+
+/** `row`: the stored record (or null: not pushed through githost's records); `trailers`: the engine's `sessions`. */
+export function provenanceJson(row: ProvRow | null | undefined, trailers: string[] | undefined): Provenance {
+  const sessions: { url: string; via: Via }[] = (trailers ?? []).map((url) => ({ url, via: "trailer" as const }));
+  if (row?.session && !sessions.some((s) => s.url === row.session)) sessions.push({ url: row.session, via: row.session_via ?? "push" });
+  return {
+    pushed_by: row ? { login: row.agent, id: row.agent_id, type: row.kind === "agent" ? "Bot" : "User", kind: row.kind } : null,
+    on_behalf_of: row?.owner ? { login: row.owner, id: row.owner_id } : null,
+    sessions,
+    ...(row?.origin ? { origin: row.origin } : {}),
+  };
+}
