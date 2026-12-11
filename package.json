@@ -18,7 +18,7 @@
     "test:serve": "node tests/serve/run.mjs",
     "demo:seed": "node scripts/seed-demo.mjs",
     "ui:shots": "node scripts/ui-shots.mjs --shoot",
-    "test:ui": "node tests/ui/run.mjs --serve",
+    "test:ui": "node tests/ui/run.mjs --serve --all-pages",
     "ui:rule": "node tests/ui/run.mjs --serve --rule baseline",
     "ui:baselines": "node tests/ui/run.mjs --serve --update"
   },
