@@ -103,15 +103,21 @@ export function pruneCacheRows(sql: SqlStorage, now: number): number | null {
 
 /** When a check run's output.text and steps move to R2: 90 days after completed_at (fixed). */
 export const ARCHIVE_AFTER_MS = 90 * DAY;
+/**
+ * Steps stay in the row up to this many bytes serialized (20 steps are about 3 KB): lists of jobs
+ * (`gh run view`) read them there. Larger ones move with output.text.
+ */
+export const INLINE_STEPS = 8_192;
 /** Check runs one archive pass moves at most: one R2 put each. */
 export const ARCHIVE_PAGE = 20;
 
-/** What moved: the check run's output.text and its steps (as stored), or null for none. */
+/** What moved: the check run's output.text, and its steps (as stored) when they were too big for the row. */
 export type CheckArchive = { text: string | null; steps: unknown[] | null };
 
 /**
- * One page of check runs past 90 days: each one's output.text and steps written to R2, then taken
- * out of its row in one transaction (title, summary, conclusion and times stay). A re-run's
+ * One page of check runs past 90 days: each one's output.text, and its steps if they're over
+ * INLINE_STEPS, written to R2, then taken out of its row in one transaction (title, summary,
+ * conclusion, times and ordinary steps stay). A re-run's
  * carried-over job has the same steps as the job it copies (`log_job`), so it writes nothing and
  * reads that job's object; it's archived after it (same completed_at, higher id).
  */
@@ -129,14 +135,17 @@ export async function archiveChecks(storage: DurableObjectStorage, packs: R2Buck
     for (const r of rows) {
       if (r.log_job !== null) continue;
       const text = r.output ? ((JSON.parse(r.output) as { text?: string | null }).text ?? null) : null;
-      const steps = r.steps ? (JSON.parse(r.steps) as unknown[]) : null;
+      const steps = r.steps && r.steps.length > INLINE_STEPS ? (JSON.parse(r.steps) as unknown[]) : null;
       if (text === null && steps === null) continue;
       // R2 first: a failed put leaves the row whole, and the pass runs again (retain).
       await packs.put(checkArchiveKey(key, r.id), JSON.stringify({ text, steps } satisfies CheckArchive), { httpMetadata: { contentType: "application/json" } });
     }
     storage.transactionSync(() => {
       for (const r of rows)
-        sql.exec("UPDATE ci_checks SET output = CASE WHEN output IS NULL THEN NULL ELSE json_remove(output, '$.text') END, steps = NULL, archived_at = ? WHERE id = ?", now, r.id);
+        sql.exec(
+          "UPDATE ci_checks SET output = CASE WHEN output IS NULL THEN NULL ELSE json_remove(output, '$.text') END, steps = CASE WHEN length(steps) > ? THEN NULL ELSE steps END, archived_at = ? WHERE id = ?",
+          INLINE_STEPS, now, r.id,
+        );
     });
   }
   if (rows.length === ARCHIVE_PAGE) return now;

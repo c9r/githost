@@ -300,27 +300,33 @@ describe("check runs past 90 days", () => {
       const k = "r0";
       const steps = JSON.stringify([{ name: "build", status: "completed", conclusion: "success", number: 1 }]);
       const output = JSON.stringify({ title: "Build", summary: "ok", text: "long details" });
-      const add = (completed: number, logJob: number | null = null) =>
+      const big = JSON.stringify(Array.from({ length: 100 }, (_, i) => ({ name: `step ${i} ${"x".repeat(60)}`, status: "completed", conclusion: "success", number: i + 1 })));
+      const add = (completed: number, logJob: number | null = null, s = steps) =>
         sql
           .exec<{ id: number }>(
             "INSERT INTO ci_checks (kind, suite_id, head_sha, name, status, conclusion, steps, output, completed_at, created_at, updated_at, creator, log_job) VALUES ('job', 1, ?, 'build', 'completed', 'success', ?, ?, ?, ?, ?, 'github-actions', ?) RETURNING id",
-            "b".repeat(40), steps, output, completed, completed, completed, logJob,
+            "b".repeat(40), s, output, completed, completed, completed, logJob,
           )
           .one().id;
       const old = add(now - ARCHIVE_AFTER_MS - DAY);
       const carried = add(now - ARCHIVE_AFTER_MS - DAY, old);
+      const huge = add(now - ARCHIVE_AFTER_MS - DAY, null, big);
       const young = add(now - DAY);
       expect(await archiveChecks(state.storage, env.PACKS, k, now)).toBe(now - DAY + ARCHIVE_AFTER_MS);
-      expect(await (await env.PACKS.get(checkArchiveKey(k, old)))!.json()).toEqual({ text: "long details", steps: JSON.parse(steps) });
+      // Ordinary steps stay in the row (lists read them); only output.text moves. Steps over 8 KB move too.
+      expect(await (await env.PACKS.get(checkArchiveKey(k, old)))!.json()).toEqual({ text: "long details", steps: null });
+      expect(await (await env.PACKS.get(checkArchiveKey(k, huge)))!.json()).toEqual({ text: "long details", steps: JSON.parse(big) });
+      expect(sql.exec<{ s: string | null }>("SELECT steps AS s FROM ci_checks WHERE id = ?", huge).one().s).toBeNull();
       expect(await env.PACKS.get(checkArchiveKey(k, carried))).toBeNull(); // reads the job it copies
       const row = sql.exec<{ steps: string | null; output: string; archived_at: number | null }>("SELECT steps, output, archived_at FROM ci_checks WHERE id = ?", old).one();
-      expect(row).toEqual({ steps: null, output: JSON.stringify({ title: "Build", summary: "ok" }), archived_at: now });
+      expect(row).toEqual({ steps, output: JSON.stringify({ title: "Build", summary: "ok" }), archived_at: now });
       expect(sql.exec<{ a: number | null }>("SELECT archived_at AS a FROM ci_checks WHERE id = ?", young).one().a).toBeNull();
       for (const id of [old, carried]) {
         const job = (await inst.ci("getJob", { repo: "ret/ciarchive", id })) as { steps: { name: string }[]; archived_at: string | null };
         expect(job.steps.map((s) => s.name)).toEqual(["build"]);
         expect(job.archived_at).not.toBeNull();
       }
+      expect(((await inst.ci("getJob", { repo: "ret/ciarchive", id: huge })) as { steps: unknown[] }).steps).toHaveLength(100);
       const run = (await inst.ci("getCheck", { repo: "ret/ciarchive", id: old })) as { conclusion: string; output: { title: string; summary: string; text: string } };
       expect(run).toMatchObject({ conclusion: "success", output: { title: "Build", summary: "ok", text: "long details" } });
     });
