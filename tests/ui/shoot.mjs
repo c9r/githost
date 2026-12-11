@@ -77,13 +77,13 @@ export const settle = (page) => page.evaluate(() => new Promise((r) => requestAn
  * window is resized once, and failing that capture() throws: never a screenshot (no fallback, so
  * nothing can take the lock unnoticed).
  */
-export const captures = { n: 0 };
+export const captures = { n: 0, frames: 0, retakes: 0 };
 /**
  * A PNG of the viewport (or of `clip`, in CSS pixels relative to the viewport, as boundingBox()
  * gives), at the page's devicePixelRatio. For a batch of your own: `import { capture, fullShot }
  * from "<githost>/tests/ui/shoot.mjs"`, then `writeFileSync(path, await capture(page))`.
  */
-export async function capture(page, { clip } = {}) {
+export async function capture(page, { clip, onFrame } = {}) {
   captures.n++;
   const vp = page.viewportSize();
   const dpr = await page.evaluate(() => window.devicePixelRatio || 1);
@@ -92,15 +92,14 @@ export async function capture(page, { clip } = {}) {
   const cdp = await page.context().newCDPSession(page);
   try {
     if (dpr > 1) {
-      const png = await zoomed(page, cdp, clip ?? { x: 0, y: 0, width: vp.width, height: vp.height }, vp, dpr);
+      const png = await zoomed(page, cdp, clip ?? { x: 0, y: 0, width: vp.width, height: vp.height }, vp, dpr, onFrame);
       if (png) return png;
       why = `no frame at ${dpr}x`;
       throw null;
     }
-    for (let attempt = 0, empty = 0; attempt < 2; attempt++) {
-      const img = await screencastFrame(page, cdp);
-      // On a loaded machine a screencast once sent no frame in 15s: restart it once more, then fail.
-      if (!img) { if (++empty > 1) break; attempt--; continue; }
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const img = await agreedFrame(page, cdp, onFrame);
+      if (!img) { why = "no two frames agreed, or none came"; break; }
       // A window can't be narrower than 500px: a 390px viewport comes in a wider frame, the page at
       // its left. Crop to the viewport (or the clip).
       if (img.width >= W && img.height === H) {
@@ -135,7 +134,7 @@ export async function capture(page, { clip } = {}) {
  * meanwhile (the region scaled up); the page's own metrics are put back after. A region larger
  * than one frame comes in tiles.
  */
-async function zoomed(page, cdp, clip, vp, scale) {
+async function zoomed(page, cdp, clip, vp, scale, onFrame) {
   const { sx, sy } = await page.evaluate(() => ({ sx: window.scrollX, sy: window.scrollY }));
   const r = { x: Math.max(0, clip.x), y: Math.max(0, clip.y) };
   r.width = Math.min(vp.width, clip.x + clip.width) - r.x;
@@ -149,7 +148,7 @@ async function zoomed(page, cdp, clip, vp, scale) {
       const w = tw || Math.min(r.width, 200), h = th || Math.min(r.height, 100);
       await cdp.send("Emulation.setDeviceMetricsOverride", { ...metrics, deviceScaleFactor: 1, viewport: { x: sx + r.x + tx, y: sy + r.y + ty, width: w, height: h, scale } });
       await settle(page);
-      const img = await screencastFrame(page, cdp);
+      const img = await agreedFrame(page, cdp, onFrame);
       if (!img) return null;
       if (!tw) { tw = Math.floor(img.width / scale); th = Math.floor(img.height / scale); tx -= tw; continue; } // retake at full size
       const cw = Math.min(img.width, out.width - Math.round(tx * scale)), ch = Math.min(img.height, out.height - Math.round(ty * scale));
@@ -171,6 +170,30 @@ function clipRect(clip, vp, dpr) {
   const x = Math.round(x0 * dpr), y = Math.round(y0 * dpr);
   return { x, y, width: Math.max(1, Math.round(x1 * dpr) - x), height: Math.max(1, Math.round(y1 * dpr) - y) };
 }
+
+/**
+ * A frame two screencasts agree on, or null. Under load a frame can come out before every tile is
+ * rasterized (a code block left blank at a strip's edge) or with its text drawn differently: so a
+ * frame is accepted only when the next one, taken after the page settles again, is pixel for pixel
+ * the same; a frame that differs from the one before it is retaken, up to AGREE_FRAMES in all, and
+ * then the capture fails (never a screenshot). A screencast that sends nothing is restarted once.
+ * `onFrame(i)` runs after each frame: the self-test plants a late raster with it.
+ */
+async function agreedFrame(page, cdp, onFrame) {
+  let prev = null, empty = 0;
+  for (let i = 0; i < AGREE_FRAMES; i++) {
+    const img = await screencastFrame(page, cdp);
+    captures.frames++;
+    if (!img) { if (++empty > 1) return null; i--; continue; }
+    if (prev && prev.width === img.width && prev.height === img.height && prev.data.equals(img.data)) return img;
+    if (prev) captures.retakes++;
+    prev = img;
+    await onFrame?.(i);
+    await settle(page);
+  }
+  return null;
+}
+export const AGREE_FRAMES = 5;
 
 /**
  * One current screencast frame, decoded, or null. A frame carries the scroll offset it was
