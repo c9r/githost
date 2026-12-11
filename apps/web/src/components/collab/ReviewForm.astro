@@ -21,15 +21,15 @@ const open = pull.state === "open" && !pull.merged;
       <div class="field">
         <label for={`${id}-body`}>Your review of <span class="mono">{short(pull.head.sha)}</span></label>
         <textarea id={`${id}-body`} name="body" rows="4" aria-describedby={`${id}-hint`}></textarea>
-        <span class="hint" id={`${id}-hint`}>Requesting changes needs a note saying what to change; the author reads it in their event feed.</span>
+        <span class="hint" id={`${id}-hint`}>Requesting changes takes a note saying what to change; it appears in the author.s event feed.</span>
       </div>
       <fieldset class="stack-sm">
-        <legend>Verdict</legend>
-        <label class="choice"><input type="radio" name="event" value="COMMENT" checked />Comment <span class="hint">feedback without a verdict</span></label>
+        <legend>Review</legend>
+        <label class="choice"><input type="radio" name="event" value="COMMENT" checked />Comment <span class="hint">feedback only</span></label>
         {can.can_review.ok && (
           <>
             <label class="choice"><input type="radio" name="event" value="APPROVE" />Approve <span class="hint">ready to merge at this head</span></label>
-            <label class="choice"><input type="radio" name="event" value="REQUEST_CHANGES" />Request changes <span class="hint">must be addressed before merging</span></label>
+            <label class="choice"><input type="radio" name="event" value="REQUEST_CHANGES" />Request changes <span class="hint">asks for a new revision</span></label>
           </>
         )}
       </fieldset>

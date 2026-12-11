@@ -83,7 +83,7 @@ export async function pullAction(api: Api, repo: string, n: string, form: FormDa
   switch (action) {
     case "review": {
       if (event !== "APPROVE" && event !== "REQUEST_CHANGES" && event !== "COMMENT") throw new ApiError(422, "Choose comment, approve or request changes.");
-      if (event === "REQUEST_CHANGES" && !body) throw new ApiError(422, "Say what to change when you request changes: the author reads your note and pushes again.");
+      if (event === "REQUEST_CHANGES" && !body) throw new ApiError(422, "Requesting changes takes a note saying what to change.");
       if (event === "COMMENT" && !body) throw new ApiError(422, "A review comment needs some text.");
       const head = String(form.get("head") ?? "");
       const r = await api.submitReview(repo, n, { event, ...(body ? { body } : {}), ...(/^[0-9a-f]{40}$/.test(head) ? { commit_id: head } : {}) });
@@ -133,8 +133,8 @@ export async function pullAction(api: Api, repo: string, n: string, form: FormDa
 /** A refused merge, in words: conflicts listed, the base moving, the head moving. */
 export function mergeFailure(e: unknown): string {
   if (e instanceof ApiError && Array.isArray(e.body.conflicts) && e.body.conflicts.length)
-    return `The merge conflicts in ${(e.body.conflicts as string[]).join(", ")}. Ask the author to rebase onto the base branch.`;
-  if (e instanceof ApiError && e.status === 409 && /head/i.test(e.message)) return "Someone pushed to the pull request while you were looking. Review the new head, then merge.";
+    return `The merge has conflicts in ${(e.body.conflicts as string[]).join(", ")}; the branch needs a rebase onto the base branch.`;
+  if (e instanceof ApiError && e.status === 409 && /head/i.test(e.message)) return "A new revision was pushed while you were looking. Review the new head, then merge.";
   if (e instanceof ApiError && e.status === 409) return "The base branch moved while merging. Try again.";
   return failure(e);
 }

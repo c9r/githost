@@ -50,7 +50,7 @@ function Item({ e, fresh }: { e: GitEvent; fresh: boolean }) {
       detail = e.body ? <>{e.path && <span className="mono">{e.path}{e.line ? `:${e.line}` : ""} </span>}{e.body.length > 240 ? `${e.body.slice(0, 240)}…` : e.body}</> : null;
       break;
     case "review.verdict":
-      what = <>{e.verdict === "approve" ? "approved" : "rejected"} {rv}{repo}</>;
+      what = <>{e.verdict === "approve" ? "approved" : "requested changes on"} {rv}{repo}</>;
       detail = e.body || null;
       break;
     case "review.merged":

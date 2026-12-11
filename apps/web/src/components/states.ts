@@ -24,7 +24,7 @@ export const BY_KIND: Record<StateKind, Record<string, Look>> = {
   review: {
     approved: { v: "success", icon: "check-circle" },
     changes_requested: { v: "danger", icon: "file-diff", word: "changes requested" },
-    rejected: { v: "danger", icon: "x-circle" },
+    rejected: { v: "danger", icon: "x-circle", word: "changes requested" },
     commented: { v: "default", icon: "comment" },
     dismissed: { v: "default", icon: "x", word: "dismissed" },
     pending: { v: "attention", icon: "dot-fill" },
@@ -39,7 +39,7 @@ export const BY_KIND: Record<StateKind, Record<string, Look>> = {
     failure: { v: "danger", icon: "x-circle" },
     error: { v: "danger", icon: "alert" },
     timed_out: { v: "danger", icon: "clock", word: "timed out" },
-    action_required: { v: "danger", icon: "alert", word: "action required" },
+    action_required: { v: "danger", icon: "alert", word: "not yet approved" },
     cancelled: { v: "default", icon: "stop" },
     skipped: { v: "default", icon: "skip" },
     neutral: { v: "default", icon: "dot-fill" },
@@ -50,7 +50,7 @@ export const BY_KIND: Record<StateKind, Record<string, Look>> = {
 export const COMMON: Record<string, Look> = {
   open: { v: "accent", icon: "git-pull-request" },
   approved: { v: "success", icon: "check-circle" },
-  rejected: { v: "danger", icon: "x-circle" },
+  rejected: { v: "danger", icon: "x-circle", word: "changes requested" },
   closed: { v: "danger", icon: "git-pull-request-closed" },
   merged: { v: "done", icon: "git-merge" },
   draft: { v: "default", icon: "git-pull-request-draft" },
