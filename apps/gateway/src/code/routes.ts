@@ -2,6 +2,8 @@
 // raw,blame,archive}` (docs/API.md, "Code"). api.ts has already authenticated the caller and
 // checked it can read the repository. Each request: Registry 1 (access) + Repo 1 (state) +
 // engine 1, plus Repo 1 for pushedBy where commits are listed, plus R2 1 for archives.
+import { provenanceJson } from "../provenance/shape";
+import { MAX_JOIN } from "../provenance/store";
 import { parseRepo, repoHtmlUrl } from "../accounts/names";
 import { type Env, json, publicOrigin, type repoStub } from "../env";
 import { commitPeople } from "../pulls/people";
@@ -31,6 +33,8 @@ export interface Commit {
   author: unknown;
   committer: unknown;
   message: string;
+  /** The engine's Agent-Session trailer URLs (provenance; absent when none). */
+  sessions?: string[];
 }
 
 /** The areas this module answers under `/api/repos/:repo/`. */
@@ -59,11 +63,35 @@ const intParam = (v: string | null, def: number, max: number): number => {
   return Number.isInteger(n) && n >= 0 ? Math.min(n, max) : fail(400, "bad integer parameter");
 };
 
-/** One Repo DO call: who pushed each commit (attribution beside authorship). */
+/**
+ * One Repo DO call: who pushed each commit (attribution beside authorship), and its provenance
+ * (provenance/shape.ts: pusher and owner by id, and its sessions with the commit's trailers).
+ */
 export async function withPushedBy(c: { stub: CodeCtx["stub"] }, commits: Commit[]) {
   if (!commits.length) return [];
-  const by = await c.stub.pushedBy(commits.map((x) => x.oid));
-  return commits.map(({ tree: _tree, ...x }) => ({ ...x, pushedBy: by[x.oid] ?? null }));
+  const rows = await c.stub.provenance(commits.map((x) => x.oid));
+  return commits.map(({ tree: _tree, sessions, ...x }) => {
+    const r = rows[x.oid];
+    return { ...x, pushedBy: r ? { agent: r.agent, at: r.at, seq: r.seq } : null, provenance: provenanceJson(r, sessions) };
+  });
+}
+
+/**
+ * Blame's commits gain `provenance` (one Repo DO call over the distinct commits shown, at most
+ * MAX_JOIN; past it `provenance_truncated`). `ranges` lets an agent ask for one line.
+ */
+export async function withBlameProvenance<T extends { commits: Record<string, object> }>(stub: CodeCtx["stub"], out: T): Promise<T & { provenance_truncated?: true }> {
+  const oids = Object.keys(out.commits);
+  if (!oids.length) return out;
+  // The commits object is edited in place: the caller returns `out` (or this) as the response.
+  const rows = await stub.provenance(oids.slice(0, MAX_JOIN));
+  for (const oid of oids.slice(0, MAX_JOIN)) {
+    const x = out.commits[oid] as Record<string, unknown> & { sessions?: string[] };
+    const { sessions } = x;
+    delete x.sessions;
+    x.provenance = provenanceJson(rows[oid], sessions);
+  }
+  return oids.length > MAX_JOIN ? { ...out, provenance_truncated: true as const } : out;
 }
 
 function resolve(s: RepoState, ref: string | null) {
@@ -251,13 +279,17 @@ async function route(req: Request, c: CodeCtx, url: URL, a: string, b: string | 
       ranges: parseRanges(q.get("ranges")),
     });
     // Each commit's author account where its email names one (noreply addresses): one Registry
-    // call, none when no email does. A claim, as on GitHub; pushedBy is the verified field.
-    const person = await commitPeople(env, publicOrigin(env, url), Object.values(out.commits).map((x) => x.author.email));
+    // call, none when no email does. A claim, as on GitHub; provenance is the verified field
+    // (one Repo DO call, beside it).
+    const [person, joined] = await Promise.all([
+      commitPeople(env, publicOrigin(env, url), Object.values(out.commits).map((x) => x.author.email)),
+      withBlameProvenance(c.stub, out),
+    ]);
     for (const x of Object.values(out.commits)) {
       const p = person(x.author.email);
       (x as Record<string, unknown>).account = p ? { login: p.login, type: p.type } : null;
     }
-    return json({ ref, ...out });
+    return json({ ref, ...joined });
   }
 
   if (a === "branches" && !b) {

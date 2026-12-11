@@ -1,3 +1,4 @@
+import { provenanceJson } from "./provenance/shape";
 import { engineFetch } from "./budget";
 import { type Association, association } from "./auth/can";
 import { CODE_AREAS, codeApi } from "./code/routes";
@@ -144,10 +145,12 @@ interface Commit {
 }
 
 async function withPushedBy(c: Ctx, commits: Commit[]) {
-  const by = await c.stub.pushedBy(commits.map((x) => x.oid));
+  const rows = await c.stub.provenance(commits.map((x) => x.oid));
   return commits.map(({ ...x }) => {
     delete (x as Partial<Commit> & { tree?: string }).tree;
-    return { ...x, pushedBy: by[x.oid] ?? null };
+    const { sessions, ...rest } = x as Commit & { sessions?: string[] };
+    const r = rows[x.oid];
+    return { ...rest, pushedBy: r ? { agent: r.agent, at: r.at, seq: r.seq } : null, provenance: provenanceJson(r, sessions) };
   });
 }
 
