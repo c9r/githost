@@ -123,11 +123,11 @@ const participants = [...new Map([issue.user, ...comments.items.map((c) => c.use
     <Sidebar place="top" repo={name} issue={issue} labels={labels.items} milestones={milestones.items} assignees={people.items} can={can.can_label} />
 
     <div class="cols">
-      <div class="stack-lg main-col">
+      <div class="stack-lg conv-col">
         <section aria-labelledby="conv-h" class="conv" id="comments">
           <h2 id="conv-h" class="sr-only">Conversation</h2>
           <Comment id="issue-body" user={issue.user} forWhom={owners.get(issue.user.login)} at={issue.created_at} verb="opened this" body={issue.body} reactions={issue.reactions} target={`issue:${issue.number}`} canReact={can.can_comment.ok} isAuthor />
-          <ol class="tl">
+          <ol class="conv-list">
             {timeline.map((it) => it.k === "c" ? (
               <li class="tl-c"><Comment id={`issuecomment-${it.c.id}`} user={it.c.user} forWhom={owners.get(it.c.user.login)} at={it.c.created_at} body={it.c.body} reactions={it.c.reactions} target={`comment:${it.c.id}`} canReact={can.can_comment.ok} isAuthor={isAuthor(it.c.user.login)} /></li>
             ) : <EventRow repo={name} e={it.e} milestones={msNames} />)}
@@ -162,20 +162,6 @@ const participants = [...new Map([issue.user, ...comments.items.map((c) => c.use
   </div>
 </Layout>
 <style>
-  /* The conversation: one rail down the gutter, from the description to the last word, as on a pull
-     request; it ends where the viewer's own mark begins what they're about to write. */
-  .main-col { position: relative; min-width: 0; }
-  .conv { position: relative; display: flex; flex-direction: column; gap: var(--space-4); }
-  .conv::before { content: ""; position: absolute; left: calc(1rem - 1px); top: var(--space-5); bottom: var(--space-5); width: 2px; background: var(--border-default); }
-  .conv > :global(*) { position: relative; }
-  .tl { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-4); }
-  .gutter-item { display: grid; grid-template-columns: 2rem minmax(0, 1fr); gap: var(--space-4); align-items: start; }
-  .gutter-mark { padding-top: var(--space-3); }
-  @media (max-width: 47.99rem) {
-    .conv::before { display: none; }
-    .gutter-item { grid-template-columns: minmax(0, 1fr); }
-    .gutter-mark { display: none; }
-  }
   .dev { display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: var(--space-2); align-items: start; }
   .dev > :global(svg) { margin-top: 3px; color: var(--fg-success); }
   .dev-main { display: flex; flex-direction: column; min-width: 0; }
