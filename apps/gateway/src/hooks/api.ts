@@ -57,11 +57,11 @@ function deliveryOut(c: V3Ctx, d: DeliveryRow, full: boolean) {
     try {
       payload = JSON.parse(d.request.payload);
     } catch {
-      // stored cut short: shown as text
+      // stored cut short (past 64 KB): shown as text, ending in a marker that says so
     }
     out.url = `${base(c)}/${d.hook_id}/deliveries/${d.id}`;
     out.request = { headers: d.request.headers, payload };
-    out.response = d.response;
+    out.response = { headers: d.response.headers, payload: d.response.payload };
   }
   return out;
 }
@@ -248,6 +248,8 @@ const table: Route[] = [
     handler: async (c) => {
       const d = (await c.repo.hookDelivery(hookId(c), Number(c.params.delivery_id) || 0)) as DeliveryRow | null;
       if (!d) ghFail(404, "Not Found");
+      if (d!.redeliverable === false)
+        ghFail(422, "This delivery's payload was longer than githost stores (64 KB), and its event is past the 7 days events are kept, so it can't be sent again.");
       await enqueue(c, { repo: c.full!.full, hook: d!.hook_id, seq: d!.event_seq, event: d!.event, action: d!.action, guid: d!.guid, redeliver: d!.id });
       return ghJson({}, 202);
     },

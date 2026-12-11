@@ -117,3 +117,80 @@ describe("CI events window", () => {
     });
   });
 });
+
+describe("webhook deliveries", () => {
+  it("cut stored bodies at 64 KB with a marker, and keep 30 days by delivered_at", async () => {
+    const { MAX_STORED_BODY, DELIVERY_KEEP_MS, pruneDeliveries, getDelivery, isCut } = await import("../src/hooks/store");
+    const stub = repoStub(env, "ret/hooks");
+    const now = Date.now();
+    const big = JSON.stringify({ x: "y".repeat(100_000) });
+    const base = { guid: "g", hook_id: 1, event: "push", action: null, event_seq: 999, redelivery: false, status_code: 200, status: "OK", duration: 0.1, attempt: 1 };
+    const ids: number[] = [];
+    for (const at of [now - DELIVERY_KEEP_MS - DAY, now - DELIVERY_KEEP_MS - DAY, now - DAY])
+      ids.push(await stub.recordDelivery({ ...base, delivered_at: at, request: { headers: {}, payload: big }, response: { headers: {}, payload: "ok" } }));
+    await runInDurableObject(stub, async (inst: Repo, state) => {
+      const sql = state.storage.sql;
+      const d = getDelivery(sql, 1, ids[2])!;
+      expect(d.request.cut).toBe(big.length);
+      expect(isCut(d)).toBe(true);
+      expect(d.request.payload.startsWith(big.slice(0, MAX_STORED_BODY))).toBe(true);
+      expect(d.request.payload.endsWith(`[githost: cut at 65,536 of ${big.length.toLocaleString("en-US")} characters]`)).toBe(true);
+      // Its event (seq 999) isn't in the outbox: a redelivery can't send the original.
+      expect(inst.hookDelivery(1, ids[2])!.redeliverable).toBe(false);
+      // recordDelivery set when the oldest is due; the pass deletes the two past 30 days.
+      expect(sql.exec<{ due: number }>("SELECT due FROM _retention WHERE pass = 'hook_deliveries'").one().due).toBeLessThanOrEqual(now - DAY);
+      expect(pruneDeliveries(sql, now)).toBe(now - DAY + DELIVERY_KEEP_MS);
+      expect(sql.exec<{ id: number }>("SELECT id FROM hook_deliveries ORDER BY id").toArray().map((r) => r.id)).toEqual([ids[2]]);
+    });
+  });
+});
+
+describe("notification threads", () => {
+  it("go 5 months after their last update, from the Inbox alarm", async () => {
+    const { inboxStub } = await import("../src/events/notify");
+    const { THREAD_KEEP_MS } = await import("../src/events/inbox");
+    const stub = inboxStub(env, "ret-reader");
+    const now = Date.now();
+    const thread = (n: number, at: number) => ({
+      login: "ret-reader", event: `e${n}`, at, reason: "mention" as const,
+      repo: { id: 1, full_name: "ret/inbox", visibility: "private" as const },
+      subject: { type: "Issue" as const, number: n, title: "t", url: "u" },
+    });
+    await stub.deliver(thread(1, now - THREAD_KEEP_MS - DAY));
+    await stub.deliver(thread(2, now - THREAD_KEEP_MS - DAY));
+    await stub.deliver(thread(3, now - DAY));
+    expect(await runDurableObjectAlarm(stub)).toBe(true);
+    await runInDurableObject(stub, async (_o, state) => {
+      expect(state.storage.sql.exec<{ k: string }>("SELECT key AS k FROM threads").toArray().map((r) => r.k)).toEqual(["ret/inbox|Issue|3"]);
+      expect(state.storage.sql.exec<{ due: number }>("SELECT due FROM _retention WHERE pass = 'threads'").one().due).toBe(now - DAY + THREAD_KEEP_MS);
+      expect(await state.storage.getAlarm()).not.toBeNull();
+    });
+  });
+});
+
+describe("personal access tokens", () => {
+  it("revoked or expired ones go 90 days after they ended; live ones and sessions stay", async () => {
+    const { ENDED_TOKEN_KEEP_MS } = await import("../src/accounts/account");
+    const stub = accountStub(env, "ret-tokens");
+    const now = Date.now();
+    const gone = now - ENDED_TOKEN_KEEP_MS - DAY;
+    await runInDurableObject(stub, async (_: Account, state) => {
+      const add = (id: string, kind: string, expires: number | null, revoked: number | null) =>
+        state.storage.sql.exec("INSERT INTO tokens (id, kind, hash, full, expires_at, revoked_at, created_at) VALUES (?, ?, ?, 1, ?, ?, 0)", id, kind, id, expires, revoked);
+      add("revoked-old", "p", null, gone);
+      add("expired-old", "p", gone, null);
+      add("revoked-before-expiry", "p", now + DAY, gone); // ended when revoked
+      add("revoked-recent", "p", null, now - DAY);
+      add("live", "p", null, null);
+      add("live-expiring", "p", now + DAY, null);
+      add("session", "s", gone, null); // sessions go as new ones are made, not here
+      await state.storage.setAlarm(now);
+    });
+    expect(await runDurableObjectAlarm(stub)).toBe(true);
+    await runInDurableObject(stub, async (_: Account, state) => {
+      const ids = state.storage.sql.exec<{ id: string }>("SELECT id FROM tokens ORDER BY id").toArray().map((r) => r.id);
+      expect(ids).toEqual(["live", "live-expiring", "revoked-recent", "session"]);
+      expect(state.storage.sql.exec<{ due: number }>("SELECT due FROM _retention WHERE pass = 'tokens'").one().due).toBe(now - DAY + ENDED_TOKEN_KEEP_MS);
+    });
+  });
+});

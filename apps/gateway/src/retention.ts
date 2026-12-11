@@ -80,3 +80,22 @@ export function prunePrefix(
   const rest = rows[n];
   return { through, next: rest && (o.keepAbove === undefined || rest.k < o.keepAbove) ? rest.t + o.keepMs : null };
 }
+
+/**
+ * One page of rows whose `time` (a column or an indexed expression) is past `cutoff`, oldest
+ * first: for tables where a row's time moves (a thread updated) or isn't in key order. Needs an
+ * index on `time` (with `where`, a partial index on the same condition), so a page reads at most
+ * `page` rows and the next due time is one index probe.
+ */
+export function pruneByTime(
+  sql: SqlStorage,
+  o: { table: string; time: string; where?: string; cutoff: number; keepMs: number; page: number; now: number },
+): number | null {
+  const and = o.where ? ` AND ${o.where}` : "";
+  const gone = sql
+    .exec(`DELETE FROM ${o.table} WHERE rowid IN (SELECT rowid FROM ${o.table} WHERE ${o.time} < ?${and} ORDER BY ${o.time} LIMIT ?) RETURNING 1`, o.cutoff, o.page)
+    .toArray().length;
+  if (gone === o.page) return o.now;
+  const oldest = sql.exec<{ t: number | null }>(`SELECT ${o.time} AS t FROM ${o.table} WHERE ${o.time} IS NOT NULL${and} ORDER BY ${o.time} LIMIT 1`).toArray()[0]?.t ?? null;
+  return oldest === null ? null : oldest + o.keepMs;
+}
