@@ -437,6 +437,11 @@ export class ApiError extends Error {
   }
 }
 
+/** The engine refused a walk over its caps (blame, log, compare): a 422 whose error is its "Timeout: …". */
+export function overCap(e: unknown): e is ApiError {
+  return e instanceof ApiError && e.status === 422 && e.message.startsWith("Timeout:");
+}
+
 type Query = Record<string, string | number | undefined | null>;
 
 function qs(q: Query = {}): string {
