@@ -7,7 +7,7 @@ import { deleteRepo } from "../accounts/create";
 import { ACCEPTANCE_ORG, repoHtmlUrl, validLogin } from "../accounts/names";
 import { rank, type Role } from "../auth/actions";
 import { roleOf, type Subject } from "../auth/can";
-import { accountStub } from "../env";
+import { accountStub, repoStub } from "../env";
 import type { OutEvent } from "../events/index-do";
 import { normalizePattern, validPattern } from "../patterns";
 import type { AccountRef } from "../registry";
@@ -94,6 +94,17 @@ async function patchRepo(c: V3Ctx): Promise<Response> {
   if (b.visibility !== undefined) vis = b.visibility === "public" || b.visibility === "private" ? b.visibility : ghFail(422, "visibility must be public or private");
   if (b.private !== undefined) vis = b.private === true ? "private" : b.private === false ? "public" : ghFail(422, "private must be a boolean");
   if (vis === "public" && c.full!.owner.toLowerCase() === ACCEPTANCE_ORG) ghFail(422, "acceptance repositories are always private");
+  // A fork of a private repository stays private, as on GitHub: making it public would publish
+  // the parent's history to everyone (hardening.md M1). Its parent is asked as it is now (1 call).
+  if (vis === "public" && vis !== c.policy!.visibility) {
+    const f = await c.repo.forkInfo();
+    if (f.parent) {
+      const parent = await repoStub(c.env, f.parent).policy(null);
+      const same = parent && (f.parentId === null || parent.id === f.parentId);
+      if (!same || parent!.visibility !== "public")
+        ghFail(422, "a fork of a private repository can't be made public", { errors: [{ resource: "Repository", field: "visibility", code: "invalid" }] });
+    }
+  }
   const description = descriptionOf(b.description);
   const branch = b.default_branch;
   if (branch !== undefined && (typeof branch !== "string" || !branch || branch.startsWith("refs/")))

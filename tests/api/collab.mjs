@@ -848,5 +848,50 @@ export async function collab(t) {
     await ok("PATCH", `${V}/pulls/${wide.number}`, { auth: bearer(alice), body: { state: "closed" } });
   });
 
+  await check("collab: a pull request whose head is a repository its author can no longer read stops receiving its commits", async () => {
+    // olga reads V, forks it, and opens a pull request in her fork from V's main. Once she can't
+    // read V, V's later pushes no longer reach her fork (program repo hardening.md M1).
+    const V = `${R}-victim`;
+    await ok("POST", "/api/repos", { body: { name: V, writers: [alice.name], readers: [olga.name] } });
+    const vw = join(tmp, "collab-victim");
+    await git(tmp, "init", "-q", "-b", "main", vw);
+    const commit = async (text) => {
+      writeFileSync(join(vw, "v.txt"), text);
+      await git(vw, "add", ".");
+      await git(vw, "commit", "-qm", text);
+      await git(vw, "push", "-q", remote(V, alice), "main");
+      return git(vw, "rev-parse", "HEAD");
+    };
+    await commit("zero\n");
+    const forkName = `${V}-of`;
+    const fork = `${olga.name}/${forkName}`;
+    eq((await call("POST", `/api/v3/repos/acceptance/${V}/forks`, { auth: bearer(olga), body: { name: forkName } })).status, 202, "olga forks V");
+    // A fork of a private repository stays private (as on GitHub): it holds the parent's history.
+    const pub = await call("PATCH", `/api/v3/repos/${fork}`, { auth: bearer(olga), body: { private: false } });
+    eq([pub.status, pub.json?.message], [422, "a fork of a private repository can't be made public"], `fork made public ${pub.text}`);
+    const x1 = await commit("one\n");
+    const P = `/api/v3/repos/${fork}/pulls`;
+    const r = await call("POST", P, { auth: bearer(olga), body: { title: "V's main", head: "acceptance:main", head_repo: `acceptance/${V}`, base: "main" } });
+    eq([r.status, r.json.head?.sha], [201, x1], `open from V ${r.text}`);
+    const n = r.json.number;
+    const headNow = async () => (await ok("GET", `${P}/${n}`, { auth: bearer(olga) })).head.sha;
+    const x2 = await commit("two\n");
+    let h;
+    for (let i = 0; i < 60 && (h = await headNow()) !== x2; i++) await new Promise((res) => setTimeout(res, 500));
+    eq(h, x2, "while olga reads V, its pushes reach the pull request");
+    eq((await call("DELETE", `/api/v3/repos/acceptance/${V}/collaborators/${olga.name}`, { auth: bearer(alice) })).status, 204, "olga loses access");
+    // The Index learns it from V's events (a queue hop): wait until olga's repository list drops V.
+    for (let i = 0; i < 40; i++) {
+      const mine = await ok("GET", "/api/v3/user/repos?per_page=100", { auth: bearer(olga) });
+      if (!mine.some((x) => x.full_name === `acceptance/${V}`)) break;
+      await new Promise((res) => setTimeout(res, 250));
+    }
+    const x3 = await commit("three\n");
+    await new Promise((res) => setTimeout(res, 4000));
+    eq(await headNow(), x2, "after, V's pushes don't");
+    const commits = await ok("GET", `${P}/${n}/commits`, { auth: bearer(olga) });
+    expect(!commits.some((c) => c.sha === x3), "nor its commits");
+  });
+
   return { R, alice, walt, rita, olga, work, api, n1 };
 }
