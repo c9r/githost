@@ -374,5 +374,91 @@ export async function run(t) {
     eq(r.status, 422, `no read: ${r.text}`);
     eq((await call("POST", `/api/v3/repos/${ana.name}/${own}/decisions/rules`, { auth: bearer(anaAuth), body: { delegate: lee.name, kinds: ["merge"] } })).status, 201, "a collaborator is fine");
   });
+  // ---- lead's decisions before landing step 2 ----
+  await check("delegation: a self-approval counts toward the review count, never toward require_merger_approval: the self-approving Bot can't merge (405)", async () => {
+    await ok("PUT", `${V}/branches/${encodeURIComponent("agents/*")}/protection`, {
+      body: { required_pull_request_reviews: { required_approving_review_count: 1, dismiss_stale_reviews: true, require_merger_approval: true }, enforce_admins: false, required_status_checks: null, restrictions: null },
+    });
+    try {
+      const pr = await branch(bot1, "agents/rel");
+      await request(bot1, pr, [lee.name]);
+      const d = await reviewDecision(pr, lee);
+      await act(lee, d.id, { action: "delegate", to: "@asker" });
+      const a = await act(bot1, d.id, { action: "approve" });
+      eq([a.status, a.json.self_approval], [200, true], `self-approve: ${a.text}`);
+      const p = await ok("GET", `${V}/pulls/${pr}`, as(bot1));
+      expect(!(p.merge_blockers ?? []).some((b) => b.reason === "approval required" && b.scope === "pull"), `the review count is met: ${JSON.stringify(p.merge_blockers)}`);
+      const m = await call("PUT", `${V}/pulls/${pr}/merge`, { ...as(bot1), body: { merge_method: "merge" } });
+      eq(m.status, 405, `bot1 merges its own: ${m.text}`);
+      expect(m.text.includes("require_merger_approval"), `why: ${m.text}`);
+    } finally {
+      await unprotect("agents/*");
+    }
+  });
+
+  await check("delegation: a Bot delegate's approval keeps its owner: anaBot's self-approval of ana's change stops counting on retarget to main", async () => {
+    await protect("main", 1);
+    await protect("agents/*", 1);
+    try {
+      const pr = await branch(anaAuth, "agents/rel");
+      await request(anaAuth, pr, [lee.name]);
+      const d = await reviewDecision(pr, lee);
+      await act(lee, d.id, { action: "delegate", to: anaBot.name });
+      const a = await act(anaBot, d.id, { action: "approve" });
+      eq([a.status, a.json.self_approval], [200, true], `the author's Bot, allowed on agents/*: ${a.text}`);
+      expect(!((await ok("GET", `${V}/pulls/${pr}`, as(lee))).merge_blockers ?? []).some((b) => b.reason === "approval required"), "counts on agents/rel");
+      await ok("PATCH", `${V}/pulls/${pr}`, { auth: bearer(anaAuth), body: { base: "main" } });
+      const after = await ok("GET", `${V}/pulls/${pr}`, as(lee));
+      expect((after.merge_blockers ?? []).some((b) => b.reason === "approval required"), `by_owner kept, so main refuses it: ${JSON.stringify(after.merge_blockers)}`);
+    } finally {
+      await unprotect("agents/*");
+      await unprotect("main");
+    }
+  });
+
+  await check("delegation: a push by someone without write access turns a decision's auto-merge off and opens the decision again", async () => {
+    const own = `dl-am-${R}`;
+    const full = `${ana.name}/${own}`;
+    const PV = `/api/v3/repos/${full}`;
+    await ok("POST", "/api/repos", { auth: bearer(anaAuth), body: { owner: ana.name, name: own, collaborators: [{ login: lee.name, role: "write" }, { login: kim.name, role: "read" }] } });
+    const w = join(tmp, "dl-am");
+    await git(tmp, "init", "-q", "-b", "main", w);
+    writeFileSync(join(w, "a.txt"), "a\n");
+    await git(w, "add", ".");
+    await git(w, "commit", "-qm", "first");
+    await git(w, "push", "-q", remote(full, anaAuth), "main");
+    await ok("PUT", `${PV}/branches/main/protection`, {
+      auth: bearer(anaAuth),
+      body: { required_pull_request_reviews: { required_approving_review_count: 1, dismiss_stale_reviews: true }, enforce_admins: false, required_status_checks: null, restrictions: null },
+    });
+    const forkName = `${own}-kf`;
+    const fork = `${kim.name}/${forkName}`;
+    eq((await call("POST", `${PV}/forks`, { ...as(kim), body: { name: forkName } })).status, 202, "kim's fork");
+    const fw = join(tmp, "dl-am-fork");
+    await git(tmp, "clone", "-q", remote(fork, kim), fw);
+    await git(fw, "checkout", "-q", "-b", "fx");
+    writeFileSync(join(fw, "f.txt"), "one\n");
+    await git(fw, "add", ".");
+    await git(fw, "commit", "-qm", "one");
+    await git(fw, "push", "-q", remote(fork, kim), "fx");
+    const pr = (await ok("POST", `${PV}/pulls`, { ...as(kim), body: { title: "from kim's fork", head: `${kim.name}:fx`, base: "main", head_repo: fork } })).number;
+    const d = (await call("POST", `${PV}/decisions`, { auth: bearer(anaAuth), body: { kind: "merge", subject: pr, asked_of: lee.name } })).json;
+    const a = await call("POST", `${PV}/decisions/${d.id}`, { ...as(lee), body: { action: "approve" } });
+    eq(a.status, 200, `approve: ${a.text}`);
+    expect((await ok("GET", `${PV}/pulls/${pr}`, as(lee))).auto_merge, "auto-merge on (held by the review rule)");
+    writeFileSync(join(fw, "f.txt"), "two\n");
+    await git(fw, "commit", "-qam", "two");
+    const f2 = await git(fw, "rev-parse", "HEAD");
+    await git(fw, "push", "-q", remote(fork, kim), "fx");
+    let p;
+    for (let i = 0; i < 60; i++) {
+      p = await ok("GET", `${PV}/pulls/${pr}`, as(lee));
+      if (p.head.sha === f2) break;
+      await new Promise((res) => setTimeout(res, 500));
+    }
+    eq(p.head.sha, f2, "the fork push re-syncs the pull request");
+    eq([p.auto_merge, p.merged], [null, false], "auto-merge off, not merged");
+    eq((await ok("GET", `${PV}/decisions/${d.id}`, as(lee))).state, "open", "the decision is open again");
+  });
   await hooks.close?.();
 }

@@ -1242,6 +1242,9 @@ Wherever githost puts a decision to someone (a merge, a review, a fork run's app
 - The one exception: a repository admin sets `allow_delegated_self_approval` (ref patterns, e.g. `agents/*`); on a matching base ref, a decision **delegated** back to the author's side may be approved. It is marked `self_approval: true` on the decision and its event.
 - **No role is raised:** a merge or run approval needs the decider's own write access; a review approval without write is recorded with `counts: false`.
 - A decision is delegated at most 3 times, never back to someone already in the chain; anyone who delegated it can **take it back** while it is open.
+- A self-approval counts toward the required number of approving reviews, **never** toward `require_merger_approval`: whoever self-approved can't be the approving merger.
+- An approved merge decision is for the head it approved, on the base it was approved for: a new commit, or a push by someone without write access, turns its auto-merge off and opens the decision again; auto-merge checks the approval again at the merge itself, so a retarget in between refuses it.
+- **Code owners' reviews can't be delegated yet:** under `require_code_owner_reviews`, an approval satisfies an owner set only when the approver is in it, so a code owner's review delegated to someone outside the set doesn't satisfy it. The delegate's approval still counts toward the review count.
 
 **The Decision:**
 ```json

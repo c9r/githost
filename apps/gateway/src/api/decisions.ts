@@ -22,7 +22,7 @@ export function deciderOf(c: V3Ctx): Decider {
   return { id: s.id, login: s.login, type: s.type, owner: s.owner, role: c.policy ? roleOf(s, c.policy) : null, siteAdmin: s.siteAdmin };
 }
 
-const actorOf = (c: V3Ctx) => ({ repo: c.full!.handle, name: c.actor.name, kind: c.actor.kind, id: c.actor.id });
+const actorOf = (c: V3Ctx) => ({ repo: c.full!.handle, name: c.actor.name, kind: c.actor.kind, id: c.actor.id, owner: c.actor.owner });
 const iso = (ms: number | null | undefined) => (ms == null ? null : new Date(ms).toISOString());
 type P = { id: number; login: string; type?: string };
 const who = (c: V3Ctx, p: P | null | undefined) => (p ? simpleUser(c.origin, { id: p.id || undefined, login: p.login, type: p.type === "Bot" ? "Bot" : "User" }) : null);
