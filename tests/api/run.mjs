@@ -785,6 +785,20 @@ async function main() {
       expect(r.code === 0, `forks-gc.mjs exited ${r.code}:\n${r.out.split("\n").filter((l) => /PASS|FAIL|Error/.test(l)).join("\n")}`);
     });
 
+  // The repack merge cap (#124): a streamed clone after a merge around a frozen pack. Serves its
+  // own host with a tiny cap (tests/api/repack-cap.mjs).
+  if (server)
+    await check("forks: a streamed clone is complete after a merge around a frozen pack (own host, 200 KB cap)", async () => {
+      const r = await new Promise((resolve) => {
+        const c = spawn(process.execPath, [join(root, "tests/api/repack-cap.mjs"), "--serve"], { cwd: root, env: { ...process.env, PORT: "", ACCEPTANCE_TOKEN: TOKEN }, stdio: ["ignore", "pipe", "pipe"] });
+        let out = "";
+        c.stdout.on("data", (d) => (out += d));
+        c.stderr.on("data", (d) => (out += d));
+        c.on("exit", (code) => resolve({ code, out }));
+      });
+      expect(r.code === 0, `repack-cap.mjs exited ${r.code}:\n${r.out.split("\n").filter((l) => /PASS|FAIL|Error/.test(l)).join("\n")}`);
+    });
+
   } // part "forks"
 
   // ---- part "limits": the production defaults here; the rest on a host of its own with tiny limits (tests/api/limits.mjs) ----
