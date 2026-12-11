@@ -21,6 +21,8 @@ import { json, repoStub } from "../env";
 import { fullName, repoDoName } from "./names";
 import type { CiError, CiStore } from "./store";
 
+// Frozen: version 1 of the Repo DO's "ci" migrations (repo/schema.ts).
+// Change these tables with a new migration there, never here (src/migrate.ts, docs/UPGRADING.md).
 export const CONCURRENCY_SCHEMA = `
   CREATE TABLE IF NOT EXISTS ci_concurrency (
     kind TEXT NOT NULL, id INTEGER NOT NULL, run_id INTEGER NOT NULL, grp TEXT NOT NULL, label TEXT NOT NULL,

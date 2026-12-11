@@ -163,6 +163,15 @@ const ready = new WeakSet<SqlStorage>();
 export function forgetSchema(sql: SqlStorage): void {
   ready.delete(sql);
 }
+/** The Repo DO made CI's tables through its migrations (repo/schema.ts): nothing to do here. */
+export function markSchemaReady(sql: SqlStorage): void {
+  ready.add(sql);
+}
+/**
+ * CI's tables as they stood when versions began: step 1 of the Repo DO's migrations
+ * (repo/schema.ts), and the lazy make for unit tests that use a bare storage. Frozen: a new CI
+ * table or column is a new step in repo/schema.ts.
+ */
 export function ensureSchema(sql: SqlStorage): void {
   if (ready.has(sql)) return;
   sql.exec(SCHEMA);

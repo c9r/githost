@@ -4,6 +4,8 @@
 import type { IssueDoc } from "../issues/search";
 import { run, type Search } from "./meta";
 
+// Frozen: version 1 of the Search DO's migrations (search/do.ts).
+// Change these tables with a new migration there, never here (src/migrate.ts, docs/UPGRADING.md).
 export const ISSUE_SCHEMA = `
   CREATE TABLE IF NOT EXISTS issues (
     repo TEXT NOT NULL, number INTEGER NOT NULL, pull INTEGER NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL,

@@ -1,0 +1,59 @@
+# Upgrading githost, and changing its storage
+
+An instance holds people's repositories, issues and history. An upgrade that loses or corrupts them is the worst thing githost can do, so every store changes the same way: through a versioned, append-only list of migrations that runs against whatever state the instance already has. This page is for whoever changes githost's storage. The operator's side (how to upgrade, back up and recover) is in `docs/SELFHOST.md`.
+
+## The stores
+
+| Store | What changes it | Where the version is recorded |
+|---|---|---|
+| Durable Object SQLite (Repo, Account, Registry, Index, Inbox, Search) | each class's migration list, applied by the object itself on start (`src/migrate.ts`) | `_migrations` in each object |
+| D1 databases | numbered `.sql` files per database under `apps/gateway/migrations/<database>/`, applied by the one Durable Object that writes that database | `_migrations` in that writer object |
+| Durable Object classes themselves | `exports` in `apps/gateway/wrangler.production.jsonc` (see below) | Cloudflare |
+
+## Durable Object SQLite
+
+Each class keeps its tables by *aspect*: the Repo DO holds `core` (refs, ref log, packs), `collab`, `ci`, `provenance`, `access`, `decisions`, `releases`, `forks`, `events`, `hooks`, `rate` and `protection`. Every aspect has its own numbered, append-only list of migrations. Each migration is an object `{aspect, version, name, sql}`, where `sql` is a `.sql` file imported as text, or `{aspect, version, name, run}` for a backfill that needs code. The class's list (`REPO_MIGRATIONS` in `src/repo/schema.ts`; `ACCOUNT_MIGRATIONS`, `REGISTRY_MIGRATIONS`, `INDEX_MIGRATIONS`, `INBOX_MIGRATIONS` and `SEARCH_MIGRATIONS` beside their classes) is every aspect's entries, in the order they apply.
+
+On every start, the object calls `applyAspectMigrations(ctx.storage, LIST)`. It reads `_migrations` (one SELECT), runs each entry it hasn't recorded, in order, and records it. Each entry runs in its own transaction together with its record, so it happens whole or not at all, and once per object. An object that sits idle through three releases applies all three releases' entries, in order, the next time it wakes.
+
+Version 1 of every aspect that existed before versions began (githost 1e8d7149) is the code that built its tables then: `CREATE TABLE IF NOT EXISTS` and try/catch `ALTER TABLE`. It's idempotent, so state written by any earlier githost upgrades through it. That code is frozen; each function it calls says so.
+
+### Adding a column (or a table, or an index)
+
+1. Write the next file for the aspect, for example `apps/gateway/migrations/collab/0002-issue-pinned.sql`:
+   ```sql
+   -- Pinned issues (GitHub's pinned_issue): null until pinned.
+   ALTER TABLE issues ADD COLUMN pinned_at INTEGER;
+   ```
+2. Import it and append an entry at the end of the class's list:
+   ```ts
+   import collab0002 from "../../migrations/collab/0002-issue-pinned.sql";
+   // …
+   { aspect: "collab", version: 2, name: "issue-pinned", sql: collab0002 },
+   ```
+3. That's all. `applyAspectMigrations` checks that each aspect's versions climb 1, 2, 3, with no gaps or repeats. `apps/gateway/test/migrate.test.ts` runs every class's list over existing state.
+
+A new aspect in an existing class starts at version 1 with a plain `CREATE TABLE`, not `IF NOT EXISTS`: no object has it yet.
+
+### The rules, and why
+
+- **Append only.** Never edit, renumber or remove an entry that has landed on main. Objects that applied it won't run it again, so an edit reaches only new objects, and the two drift apart without anyone noticing. A fix is a new entry.
+- **Expand, then contract.** A release's migrations must leave data the previous release can still serve. `wrangler rollback` brings back the old Worker code but not the old schema, and rolling back is an operator's first move on a bad day. So in one release: add tables, add nullable columns or columns with defaults, and backfill. Renames, drops and new NOT NULL constraints without a default wait for a later release, once no shipped code reads the old shape. The code is also built to tolerate a rollback: an object whose `_migrations` records entries the running code doesn't know (it was migrated by a newer release) leaves them alone and serves.
+- **Bounded.** An entry runs inside one object's start, so it may only do work bounded by that object's own rows: an ALTER, an index, or a backfill of its own tables. Anything that reaches other objects, D1 or R2 runs in the object's alarm or through a queue, in pages, like any other growing work (`PLAN.md`, *Bounded subrequests*).
+- **No more try/catch ALTERs or `pragma_table_info` checks in constructors.** An entry runs exactly when it's needed, so it doesn't need to guard itself.
+
+## D1
+
+Each D1 database has exactly one Durable Object that writes it, and that object owns its schema. Its migrations are numbered `.sql` files in `apps/gateway/migrations/<database>/`, recorded in that object's `_migrations` (aspect `d1:<database>`). The writer applies them on first use, the same way it applies its own. The rules above apply unchanged, and one more applies too:
+
+- **Readers stay one release behind.** Workers read D1 directly, but a migration runs only when its writer wakes. So after a deploy, `pnpm selfhost` calls each writer's admin migrate call before it reports success. Even so, don't make a read path depend on a column in the same release that adds it.
+
+## Durable Object classes
+
+`wrangler.production.jsonc` declares the classes with `exports` (Cloudflare's declarative form), not the older `migrations` array. The two can't be combined in one configuration, and once a Worker deploys with `exports` it can't go back. After a first real deploy, `exports` *is* the class history:
+
+- **Never just remove an entry.** To delete a class, mark it `"state": "deleted"` and remove the class from the code in the same deploy. Deleting removes the namespace and every object's data permanently, with no trash. Move the data somewhere first.
+- **To rename a class**, keep the old name with `"state": "renamed", "renamed_to": "New"` and add the new name. Its data moves.
+- The local `wrangler.jsonc` keeps its own `migrations` array for Miniflare. When a class is added, renamed or deleted, change both files.
+
+Source: Cloudflare, *Durable Objects migrations* (developers.cloudflare.com/durable-objects/reference/durable-objects-migrations/), read 2026-12-11.
