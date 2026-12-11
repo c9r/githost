@@ -71,7 +71,7 @@ const shown = REACTIONS.filter((r) => count(r.content) > 0);
     :global(:is(.comment, .thread-comment):not(:hover):not(:focus-within)) .reactions:not(:has(.reaction.has)) .react-more:not([open]) { opacity: 0; }
   }
   span.reaction { cursor: default; }
-  .n { font-weight: var(--fw-semibold); }
+  .n { font-weight: var(--fw-medium); }
   .react-more { position: relative; }
   .react-panel { display: flex; flex-wrap: wrap; gap: var(--space-1); padding: var(--space-1); margin-top: var(--space-1); border: 1px solid var(--border-default); border-radius: var(--radius-md); background: var(--bg-overlay); box-shadow: var(--shadow-overlay); max-width: 16rem; }
   button.reaction:hover { background: var(--bg-hover); }
