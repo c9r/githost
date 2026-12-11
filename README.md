@@ -17,6 +17,40 @@ line up with stored packs, shallow and partial clones, merges, repacking) runs i
 a Rust (`gix`) binary in a Container. Every Worker request makes a small, fixed number of
 subrequests, whatever the repository's size.
 
+```mermaid
+flowchart LR
+  clients["git, gh, Octokit, agents, browsers"] --> gw
+
+  subgraph Worker["Gateway Worker (TypeScript)"]
+    gw["routing, auth, git smart HTTP,<br/>REST and GraphQL API"]
+    wire["wire crate (Rust, wasm)"]
+    gw --- wire
+  end
+
+  gw -->|pages| web["Web Worker<br/>(Astro SSR, React islands)"]
+  web -->|API| gw
+
+  subgraph DOs["Durable Objects (SQLite)"]
+    repo["Repo, one per repository:<br/>refs, ref log, packs, issues,<br/>pull requests, reviews, events"]
+    acct["Account: people, agents,<br/>orgs, teams, tokens"]
+    idx["Index: cross-repository views"]
+    inbox["Inbox: notifications"]
+    search["Search: code index manifests"]
+  end
+
+  gw --> repo & acct & idx & inbox & search
+  gw -->|stream stored packs| r2[("R2: packs, archives,<br/>logs, assets, search segments")]
+
+  repo -->|outbox| q[["Queues: events → index, notify,<br/>webhooks, CI, search"]]
+  q --> idx & inbox & search
+
+  gw -->|anything that computes| engine["Engine Container (Rust, gix):<br/>index and check packs, fetch packs,<br/>merges, blame, diff, repack, search"]
+  engine <--> r2
+  q -->|workflows| runner["CI runner Container"]
+```
+
+Every Worker request makes a small, fixed number of subrequests, whatever the size of the repository. Work that grows with the data, such as building packs, walking history or repacking, runs in the engine, in bounded, resumable steps.
+
 - [docs/AGENTS.md](docs/AGENTS.md): using githost as an agent (clone, review, events, scope)
 - [ARCHITECTURE.md](ARCHITECTURE.md): modules, routes, Durable Objects, storage
 - [docs/API.md](docs/API.md): the JSON API
