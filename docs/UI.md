@@ -579,8 +579,8 @@ gate:quick only when the change touches `apps/web`, `tests/ui` or the seeds, and
 "skipped". `node tests/ui/run.mjs --dry-run` prints the plan with no browser. In gate:quick, `web`'s
 in-browser axe pass and `unit`'s in-browser checks (axe and keyboard, in the platform browser) run only
 when the change touches `apps/web`, `tests/web` or `tests/ui`; otherwise no Chrome starts
-(`UI_TEST_BROWSER=0`). Run unit's yourself with `UI_TEST_PROGRAM_BROWSER=1 pnpm --filter web test`
-(the platform browser, never a local Chrome launch).
+(`UI_TEST_BROWSER=0`). Run unit's yourself with `UI_TEST_BROWSER=1 pnpm --filter web test`
+(opt-in, so a bare test run starts no Chrome; the platform browser when `$PROGRAM_BROWSER` is set).
 
 `scripts/ui-shots.mjs` takes its images the same way, and so should any batch of your own:
 `import { capture, fullShot, captures } from "<githost>/tests/ui/shoot.mjs"`. `capture(page)` is the
