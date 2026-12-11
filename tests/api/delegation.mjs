@@ -332,6 +332,14 @@ export async function run(t) {
     eq((await ok("GET", `${V}/decisions/${d.id}`, as(bot2))).state, "taken_back", "withdrawn");
     const ev = await hooks.next((h) => h.event === "decision" && h.payload?.action === "taken_back" && h.payload?.decision?.id === d.id, "taken_back webhook");
     eq(ev.payload.reason, "closed", "why");
+    // Merging withdraws them too.
+    const pr2 = await branch(bot1, "main");
+    await request(bot1, pr2, [lee.name]);
+    const d2 = await reviewDecision(pr2, lee);
+    const m = await call("PUT", `${V}/pulls/${pr2}/merge`, { ...as(kim), body: { merge_method: "merge" } });
+    eq(m.status, 200, `merge: ${m.text}`);
+    eq((await ok("GET", `${V}/decisions/${d2.id}`, as(lee))).state, "taken_back", "withdrawn on merge");
+    expect(!(await ok("GET", `${V}/decisions?for=@me`, as(lee))).some((x) => x.id === d2.id), "gone from lee's list");
   });
 
   await check("delegation: a standing rule never hands a decision to the author's side (skipped: the delegator stays requested) nor to someone who can't read (422)", async () => {
