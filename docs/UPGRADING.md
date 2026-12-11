@@ -32,7 +32,7 @@ Version 1 of every aspect that existed before versions began (githost 1e8d7149) 
    // …
    { aspect: "collab", version: 2, name: "issue-pinned", sql: collab0002 },
    ```
-3. That's all. `applyAspectMigrations` checks that each aspect's versions climb 1, 2, 3, with no gaps or repeats. `apps/gateway/test/migrate.test.ts` runs every class's list over existing state, and the upgrade test (below) serves state from an older githost through your entry.
+3. That's all. `applyAspectMigrations` checks that each aspect's versions climb 1, 2, 3, with no gaps or repeats. `apps/gateway/test/migrate.test.ts` builds each class's state from before versions (the baselines alone, nothing recorded) and runs the whole list over it, so only the baselines need to be idempotent and your entry is applied once, and the upgrade test (below) serves state from an older githost through your entry.
 
 A new aspect in an existing class starts at version 1 with a plain `CREATE TABLE`, not `IF NOT EXISTS`: no object has it yet.
 
@@ -42,6 +42,8 @@ A new aspect in an existing class starts at version 1 with a plain `CREATE TABLE
 - **Expand, then contract.** A release's migrations must leave data the previous release can still serve. `wrangler rollback` brings back the old Worker code but not the old schema, and rolling back is an operator's first move on a bad day. So in one release: add tables, add nullable columns or columns with defaults, and backfill. Renames, drops and new NOT NULL constraints without a default wait for a later release, once no shipped code reads the old shape. The code is also built to tolerate a rollback: an object whose `_migrations` records entries the running code doesn't know (it was migrated by a newer release) leaves them alone and serves.
 - **Bounded.** An entry runs inside one object's start, so it may only do work bounded by that object's own rows: an ALTER, an index, or a backfill of its own tables. Anything that reaches other objects, D1 or R2 runs in the object's alarm or through a queue, in pages, like any other growing work (`PLAN.md`, *Bounded subrequests*).
 - **No more try/catch ALTERs or `pragma_table_info` checks in constructors.** An entry runs exactly when it's needed, so it doesn't need to guard itself.
+- **Read every `RETURNING` cursor in a `run` entry.** An unread cursor inside `transactionSync` fails the object with an opaque "internal error".
+- **Exports follow the schema.** A per-repository export (`docs/BACKUP.md`) takes every Repo DO table not listed in `NOT_EXPORTED` (`src/repo/export.ts`), and a restore brings old exports up through your entries. A new table that holds momentary or instance-bound state belongs in that list, with the reason.
 
 ## D1
 

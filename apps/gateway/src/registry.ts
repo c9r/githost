@@ -1,6 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { applyAspectMigrations, baseline, type Migration } from "./migrate";
 import type { Env } from "./env";
+import { migrateD1 } from "./d1migrate";
 
 export type Role = "reader" | "writer";
 
@@ -81,6 +82,16 @@ export class Registry extends DurableObject<Env> {
     super(ctx, env);
     this.sql = ctx.storage.sql;
     applyAspectMigrations(ctx.storage, REGISTRY_MIGRATIONS);
+    // DB_ACCOUNTS, the read copy this DO writes (src/d1migrate.ts): current before any call.
+    void ctx.blockConcurrencyWhile(() => migrateD1(this.sql, env.DB_ACCOUNTS, "accounts").catch((e) => console.error("DB_ACCOUNTS migration", e)));
+  }
+
+  /**
+   * Apply this DO's pending D1 migrations now and return the versions (admin, after a deploy:
+   * Workers read DB_ACCOUNTS before a quiet DO would wake and migrate it). Throws if D1 refuses.
+   */
+  async migrate(): Promise<Record<string, number>> {
+    return { "d1:accounts": await migrateD1(this.sql, this.env.DB_ACCOUNTS, "accounts") };
   }
 
   /** Repositories `p` reads, as SQL over `repo` (admins: all). */

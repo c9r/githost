@@ -13,8 +13,10 @@
 // 3. Every run: a copy of that state is served by this code. The snapshot must match (nothing seeded
 //    missing or changed; new fields are fine).
 // 4. The baseline then serves the state this code migrated, and its snapshot must match again.
-// 5. This code serves it once more: it must still take writes (exercise.mjs), and the objects it
-//    makes now must have the same schema as the ones it upgraded (schema.mjs).
+// 5. This code serves it once more: it must still take writes (exercise.mjs); a seeded repository's
+//    export must restore whole on this instance and on a second, empty one (export-check.mjs); and
+//    the objects it makes now, restored ones too, must have the same schema as the ones it upgraded
+//    (schema.mjs).
 //
 // Re-pinning when a release is tagged: put the tag's commit in baseline.json. The next run builds and
 // seeds it. seed.mjs may only use what the baseline serves.
@@ -30,6 +32,7 @@ import { seed } from "./seed.mjs";
 import { snapshot, compare } from "./snapshot.mjs";
 import { exercise } from "./exercise.mjs";
 import { schemaDrift } from "./schema.mjs";
+import { exportRestoreCheck } from "./export-check.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "../..");
@@ -213,6 +216,12 @@ async function main() {
   const again = await serve(root, state, "current-again");
   try {
     check("this code still takes writes on upgraded state", await exercise({ base: again.base, admin: TOKEN, manifest, work: join(work, "exercise") }));
+    const empty = join(work, "empty-state");
+    mkdirSync(empty, { recursive: true });
+    check(
+      "an export of an upgraded repository restores whole, here and on another instance",
+      await exportRestoreCheck({ base: again.base, admin: TOKEN, manifest, work: join(work, "export"), serveEmpty: () => serve(root, empty, "empty") }),
+    );
   } finally {
     await again.stop();
   }
