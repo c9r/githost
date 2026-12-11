@@ -510,31 +510,49 @@ the platform browser; add your page to its list. `--shoot --rows` crops dense te
 review timeline, a table) at 2x (`--scales 1,2` adds 1x), to check names, refs and labels sitting on
 the text's baseline up close.
 
-**Alignment in a line: two classes, both checked by the UI gate's baseline rule** (`tests/ui/rule.mjs`
-`baselineRule`, measured in the DOM from Range rects and the fonts' metrics on every gate run):
+**What the checks are for.** The page's look is the designer's call, made by looking at the whole
+page; the checks don't second-guess it. They do two things: hold the committed design still (any
+pixel that moves without its baseline moving with it is a regression), and catch defects a reader
+would call broken whatever the design is: a page you can't use with a keyboard or screen reader,
+text too faint to read, a phone page that scrolls sideways, a name or icon that has dropped off its
+line. How state is shown, which shapes, colors and weights a page uses: none of that is checked,
+and a check that encodes a preference about it doesn't belong in the gate (the audit that removed
+the old "state rule" is in the program repository, `projects/design/gate-audit/NOTES.md`).
 
-1. **Text sits on the line's baseline, within ±0.5px.** Names, refs, oids, links and label pills in a
-   sentence: any atomic inline (`display: inline-block | inline-flex | inline-grid | inline-table`) with
-   text of its own, e.g. `.who`, `.who > a`, `.ref`, `.oid`, `.label`, `.state`. Its text's baseline
-   is compared with the baseline of the nearest text of the line around it. An inline-flex box takes
-   its baseline from its first item, so align by `baseline` and center a swatch or icon on its own;
-   an `overflow: hidden` inline-block takes it from its bottom edge, so clip with `overflow: clip`.
-2. **Boxes and marks are centered on the adjacent text's cap-height middle, within ±1px.** Avatars
-   and agent marks beside a name (`.who > .mark`, against the name), count pills (`.counter`,
-   `.count`, against the text of their line, a heading's too), and icons in a line of text (any `svg`
-   up to 24px tall with text beside it; an icon-only button has none). A box isn't on the baseline: its
-   middle is half the text's cap height above the text's baseline.
+What is checked, and where:
 
-No exceptions or allowances: a page that breaks either fails the gate. To check any branch without
-the rest of the gate: `pnpm ui:rule` (the gate's pages), `pnpm ui:rule --only needs-you,pull`, or
-`pnpm ui:rule --paths /pulls,/acceptance/atlas/commits` (any paths, on the seeded host); `--debug`
-lists every measurement, passing or not. It serves and seeds, then reads the DOM: no captures.
-`node tests/ui/run.mjs --serve --rule all` adds the state rule. `pnpm test:web` runs axe on every listed page in jsdom, and, when `$PROGRAM_BROWSER` is set, again
-in the real Chrome (light at 390, dark at 1440): that run also fails any page wider than its
-viewport and catches what jsdom can't compute (contrast, link-in-text-block,
-scrollable-region-focusable). Run it with `$PROGRAM_BROWSER` set before landing UI changes.
+- **Visual regressions:** every key page, light and dark, 1440 and 390, against its committed
+  baseline (`pnpm test:ui`, below). Intended change means new baselines in the same commit.
+- **Accessibility:** axe (WCAG 2.2 A and AA) on every listed page in jsdom (`pnpm test:web`,
+  `apps/web/test/ui.test.mjs`) and, with `$PROGRAM_BROWSER` set, in real Chrome, where contrast,
+  target size, link-in-text-block and scrollable-region-focusable can be computed; the design
+  tokens' contrast pairs (text 4.5:1, controls and focus ring 3:1, `apps/web/test/contrast.test.mjs`);
+  a visible focus indicator on every stop of the first 30 Tabs and on the skip link; pressed
+  buttons keep 4.5:1 text. Run `pnpm test:web` with `$PROGRAM_BROWSER` set before landing UI changes.
+- **No sideways scrolling:** no page is wider than its viewport, on the gate's pages at both widths
+  and, with `--all-pages`, on every page in `scripts/ui-pages.mjs` (`tests/ui/rule.mjs`
+  `overflowRule`, which names the deepest elements past the edge). `pnpm test:web` checks it too.
+- **Things on their line** (`tests/ui/rule.mjs` `baselineRule`, measured from Range rects and the
+  fonts' metrics): text in a sentence shares the line's baseline, and a box beside text sits on
+  that text.
+  1. *Text on the baseline, within 0.5px.* Names, refs, oids, links and labels in a sentence: any
+     atomic inline (`inline-block | inline-flex | inline-grid | inline-table`) with text of its
+     own (`.who`, `.ref`, `.oid`, `.label`, `.state`) has its text's baseline compared with the
+     nearest text of the line around it. Two causes seen so far: an inline-flex box takes its
+     baseline from its first item, so align its items by `baseline`; an `overflow: hidden`
+     inline-block takes it from its bottom edge, so clip with `overflow: clip`.
+  2. *A box on its text, within 2px of the cap height's middle.* An avatar or mark beside a name
+     (`.who > .mark`), a count (`.counter`, `.count`) and an icon in a line of text (an `svg` up to
+     24px tall with text beside it). The 2px is a defect's tolerance, not a target: a box centered
+     on the cap height or on the x-height passes, an icon that has visibly dropped off its line
+     doesn't.
 
-### The UI gate: visual regressions and the state rule (`pnpm test:ui`)
+To run the DOM checks on any branch without the rest of the gate: `pnpm ui:rule` (the gate's
+pages), `pnpm ui:rule --only needs-you,pull`, or `pnpm ui:rule --paths /pulls,/acceptance/atlas/commits`
+(any paths, on the seeded host); `--rule baseline` or `--rule overflow` runs one; `--debug` lists
+every measurement, passing or not. It serves and seeds, then reads the DOM: no captures.
+
+### The UI gate: visual regressions and layout defects (`pnpm test:ui`)
 
 `pnpm gate:quick` runs it as the suite `ui` (`tests/ui/run.mjs`); `pnpm test:ui` runs it alone
 (`--only ui,code` for some pages). It serves githost, seeds it with `scripts/seed-demo.mjs` and
@@ -550,28 +568,20 @@ and files, the Code tab, a pull request list, Actions, notifications and setting
    same layout and glyphs, no anti-aliasing noise, PNGs five times smaller. A failure prints, per
    page, the number of pixels and the paths of `<page>.diff.png` (red: what changed), `.actual.png`
    and `.baseline.png` (in `ui-diff/` beside the gate's logs, or a temp dir run alone).
-2. **State rule.** One indicator per state: a current, selected or pressed item
-   (`aria-current`, `aria-selected="true"`, `aria-pressed="true"`), and any link, button or tab
-   while hovered, focused or pressed, shows a **fill or a bar, never both**; a **bar never sits on
-   an element with `border-radius`**; and a **bar has square ends** (no `border-radius` of its own). Checked from computed styles in Chrome
-   (`tests/ui/rule.mjs`), at rest and with every interactive item forced into `:hover`,
-   `:focus-visible` and `:active` through CDP, with every `<details>` open (menus, the phone
-   drawer). The rule runs on the key pages and, with `--all-pages` (as `pnpm test:ui` and the gate
-   run it), on every other page in `scripts/ui-pages.mjs`, the list `scripts/ui-shots.mjs` shoots:
-   add a new page there. A fill is a background that differs from the one behind the item (or a
-   pseudo-element covering it); a bar is a border side ≥ 2px thicker than its opposite, a one-sided
-   box-shadow (offset ≥ 2px, no blur or spread), or a `::before`/`::after` ≤ 4px thick and ≥ 8px
-   long (on the item, or on a parent it is the only child of). Borders and outlines all round a
-   rounded button, field or card are not indicators. A failure names page, theme, width, states,
-   the item's selector and the indicators found, e.g.
-   `code (/acceptance/atlas) light 1440 [rest, hover]: fill and bar: nav.sections > ul > li > a[aria-current="page"]…  background rgb(221, 221, 238) on rgb(…); ::after 2px horizontal bar`.
-3. **Self-test.** Every run first proves itself on fixtures (`tests/ui/selftest.mjs`): a planted
-   fill+bar, a bar on a rounded box, a bar with rounded ends and a hover that adds both must fail the rule, clean controls
-   (underline tab, filled pill, rounded bordered buttons, focus rings) must pass, a box moved
-   1px and a faint background change must fail the diff, a planted late raster (text drawn after
-   the first frame) must be retaken and come out complete, and a page that changes after every
-   frame must fail the capture. `pnpm test:ui --plant fill-bar|bar-radius|round-bar|shift` plants one of these in
-   every real page to see a failing run.
+2. **Layout defects.** On the same page views, the overflow check as the page loads, then, with
+   every `<details>` open (menus, the phone drawer), the line checks above. With `--all-pages` (as
+   `pnpm test:ui` and the gate run it), every other page in `scripts/ui-pages.mjs` must load with
+   its expected status and fit its width: add a new page there. A failure names page, theme, width
+   and the element, e.g. `pulls (/acceptance/atlas/pulls) light 390: 512px wide in a 390px viewport`
+   followed by the elements past the edge.
+3. **Self-test.** Every run first proves itself on fixtures (`tests/ui/selftest.mjs`): a name 3px
+   low, a ref whose ellipsis box drops its baseline, and a mark, count and icon 3px off their text
+   must fail the line checks while a clean line passes; a page wider than its viewport must fail
+   the overflow check, with the element named, while clean controls pass; a box moved 1px and a
+   faint background change must fail the diff; a planted late raster (text drawn after the first
+   frame) must be retaken and come out complete; and a page that changes after every frame must
+   fail the capture. `pnpm test:ui --plant shift|baseline|overflow` plants one of these in every
+   real page to see a failing run.
 
 **Captures and the owner's display.** `Page.captureScreenshot` makes Chromium take a macOS
 "Capturing" display-sleep assertion for its duration (`WebContentsImpl::IncrementCapturerCount` with
