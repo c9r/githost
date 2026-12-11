@@ -8,8 +8,11 @@ export async function tokenChecks({ call, ok, check, expect, eq, git, sh, tmp, R
   const bearer = (a) => `Bearer ${a.token}`;
   const V = "/api/v3";
   let tia, repo, work;
-  const url = (t) => `http://${tia.name}:${encodeURIComponent(t)}@127.0.0.1:${PORT}/${tia.name}/kept.git`;
-  const lsRemote = (t) => sh("git", ["ls-remote", url(t)], work);
+  const url = (t, user = tia.name) => `http://${encodeURIComponent(user)}:${encodeURIComponent(t)}@127.0.0.1:${PORT}/${tia.name}/kept.git`;
+  const lsRemote = (t, user) => sh("git", ["ls-remote", url(t, user)], work);
+  // gh's git credential helper sends `x-access-token:<token>`, as GitHub accepts (docs/API.md "gh").
+  const XAT = "x-access-token";
+  const basicAs = (user, t) => `Basic ${btoa(`${user}:${t}`)}`;
   const mint = (body) => ok("POST", `${V}/user/tokens`, { auth: bearer(tia), body: { name: "t", repositories: [repo.full_name], ...body } });
 
   await check("tokens: prefixes as documented: ghp_ personal (…login), gho_ session; a job's ghs_ is pinned in ci.mjs", async () => {
@@ -32,10 +35,13 @@ export async function tokenChecks({ call, ok, check, expect, eq, git, sh, tmp, R
     // Right after minting: well inside its life, even under a loaded gate.
     eq((await lsRemote(t.token)).code, 0, "git while live");
     eq((await call("GET", `${V}/repos/${repo.full_name}`, { auth: bearer(t) })).status, 200, "API while live");
+    eq((await lsRemote(t.token, XAT)).code, 0, "git as x-access-token while live");
     // Well past it: no timing margin to lose.
     await new Promise((r) => setTimeout(r, Math.max(0, Date.parse(t.expires_at) - Date.now()) + 1000));
     expect((await lsRemote(t.token)).code !== 0, "git refused once expired");
     eq((await call("GET", `${V}/repos/${repo.full_name}`, { auth: bearer(t) })).status, 401, "API refused once expired");
+    expect((await lsRemote(t.token, XAT)).code !== 0, "git as x-access-token refused once expired");
+    eq((await call("GET", `${V}/repos/${repo.full_name}`, { auth: basicAs(XAT, t.token) })).status, 401, "API as x-access-token refused once expired");
     eq((await call("POST", `${V}/user/tokens`, { auth: bearer(tia), body: { name: "x", expires_at: new Date(Date.now() - 1000).toISOString() } })).status, 422, "no minting in the past");
   });
 
@@ -45,6 +51,24 @@ export async function tokenChecks({ call, ok, check, expect, eq, git, sh, tmp, R
     eq((await call("DELETE", `${V}/user/tokens/${t.id}`, { auth: bearer(tia) })).status, 204, "revoke");
     expect((await lsRemote(t.token)).code !== 0, "git refused on the next request");
     eq((await call("GET", `${V}/repos/${repo.full_name}`, { auth: bearer(t) })).status, 401, "API refused on the next request");
+    expect((await lsRemote(t.token, XAT)).code !== 0, "git as x-access-token refused");
+    eq((await call("GET", `${V}/repos/${repo.full_name}`, { auth: basicAs(XAT, t.token) })).status, 401, "API as x-access-token refused");
+  });
+
+  await check("tokens: Basic x-access-token:<token> is the token's principal (gh's git helper); <other name>:<token> is still refused", async () => {
+    const who = async (auth) => (await call("GET", `${V}/user`, { auth })).json?.login;
+    eq(await who(basicAs(XAT, tia.token)), tia.name, "API as x-access-token with the account's own token");
+    const p = await mint({ permissions: { contents: "read", metadata: "read" } });
+    eq(await who(basicAs(XAT, p.token)), tia.name, "API as x-access-token with a fine-grained token");
+    eq((await lsRemote(tia.token, XAT)).code, 0, "git ls-remote as x-access-token");
+    eq((await lsRemote(p.token, XAT)).code, 0, "git ls-remote as x-access-token, fine-grained");
+    // The name in Basic must still be the token's own: another real login with tia's token is refused.
+    const tob = await ok("POST", "/api/users", { body: { login: `tob-${R}` } });
+    eq((await call("GET", `${V}/user`, { auth: basicAs(tob.name, tia.token) })).status, 401, "API: another login with tia's token");
+    expect((await lsRemote(tia.token, tob.name)).code !== 0, "git: another login with tia's token");
+    eq((await call("GET", `${V}/user`, { auth: basicAs(XAT, "not-a-token") })).status, 401, "API as x-access-token with a bad token");
+    const made = await call("POST", "/acceptance/agents", { body: { name: XAT } });
+    eq(made.status, 400, `no agent may be called ${XAT}: ${made.text}`);
   });
 
   await check("tokens: permissions hold on git fetch (no contents: no clone) as on the API; git use sets last_used_at", async () => {
