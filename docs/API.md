@@ -1253,6 +1253,7 @@ export GH_HOST=github.localhost GH_TOKEN=<token>   # gh counts github.localhost 
 export GH_ENTERPRISE_TOKEN=<token>                 # for the URLs githost builds (Link pages, jobs_url): http://127.0.0.1:$PORT
 export HTTP_PROXY=http://127.0.0.1:$PORT HTTPS_PROXY=http://127.0.0.1:$PORT NO_PROXY=
 export GH_TELEMETRY=false                          # see "Telemetry" below
+export GH_NO_UPDATE_NOTIFIER=1 GH_PROMPT_DISABLED=1 # no update check (it asks api.github.com); no prompts
 # gh's git credential helper serves only https hosts; give git the token for http://github.localhost:
 git config --global credential.http://github.localhost.helper store
 printf 'http://%s:%s@github.localhost\n' "$NAME" "$TOKEN" >> ~/.git-credentials
@@ -1280,7 +1281,8 @@ hosts, which includes `github.localhost`. It doesn't for enterprise hosts, nor w
 `GH_ENTERPRISE_TOKEN` is set. Turn it off when you point gh at githost: `GH_TELEMETRY=false`,
 `DO_NOT_TRACK=1`, or `gh config set telemetry disabled`. If it isn't off, it goes through
 `HTTPS_PROXY` as `CONNECT cafe.github.com:443`, which the local front refuses. `tests/gh` sets
-`GH_TELEMETRY=false` and `GH_ENTERPRISE_TOKEN`.
+`GH_TELEMETRY=false` and `GH_ENTERPRISE_TOKEN`, and fails if the front refuses any request during
+the run: gh, and git under it, may reach only the host.
 Production has no front, and nothing in the gateway depends on this mapping. URLs the gateway
 builds still use `PUBLIC_ORIGIN` (`http://127.0.0.1:$PORT` locally), which gh reaches directly.
 

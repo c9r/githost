@@ -20,6 +20,7 @@
 import { execFile, execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createWriteStream, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import http from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
@@ -53,7 +54,13 @@ const pendingReason = (key) => (RUN_PENDING ? null : PENDING.get(key) ?? null);
 const SERVE = process.argv.includes("--serve");
 
 // Fetch (or find) the pinned gh before starting anything: it's the only step that may need the network.
-const GH = ghPath();
+let GH;
+try {
+  GH = ghPath();
+} catch (e) {
+  console.error(`FAIL gh ${VERSION} not cached and couldn't be fetched: run node tests/gh/fetch-gh.mjs once with network (${String(e.message).split("\n")[0]})`);
+  process.exit(1);
+}
 
 const PORT = SERVE ? await servePort() : Number(process.env.PORT || 8790);
 const TOKEN = process.env.ACCEPTANCE_TOKEN || `gh-test-${process.pid}`;
@@ -66,6 +73,11 @@ process.on("exit", () => {
   rmSync(tmp, { recursive: true, force: true });
 });
 for (const [sig, code] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]]) process.once(sig, () => process.exit(code));
+
+// Every request the front refused (another host, CONNECT): gh or git trying to reach beyond the
+// host, through the proxy it was given (scripts/front.mjs, GITHOST_FRONT_REFUSED_LOG). Any is a failure.
+const REFUSED = join(tmp, "front-refused.log");
+const refusedSoFar = () => (existsSync(REFUSED) ? readFileSync(REFUSED, "utf8").split("\n").filter(Boolean) : []);
 
 // ---- the catalog ----
 const CATALOG = join(here, "catalog.json");
@@ -258,7 +270,7 @@ async function serve() {
   const log = createWriteStream(join(tmp, "serve.log"));
   const child = spawn("pnpm", ["acceptance:serve"], {
     cwd: root,
-    env: { ...process.env, PORT: String(PORT), ACCEPTANCE_TOKEN: TOKEN },
+    env: { ...process.env, PORT: String(PORT), ACCEPTANCE_TOKEN: TOKEN, GITHOST_FRONT_REFUSED_LOG: REFUSED },
     stdio: ["ignore", "pipe", "pipe"],
     detached: true,
   });
@@ -292,6 +304,19 @@ await check(`gh is the pinned release (${VERSION})`, async () => {
   const v = execFileSync(GH, ["--version"], { encoding: "utf8" });
   expect(v.startsWith(`gh version ${VERSION} `), v);
 });
+if (SERVE)
+  await check("the front logs what it refuses (so the egress checks below can see it)", async () => {
+    const status = await new Promise((resolve, reject) => {
+      const req = http.request({ host: "127.0.0.1", port: PORT, method: "CONNECT", path: "egress-probe.invalid:443", agent: false });
+      req.on("connect", (res, socket) => (socket.destroy(), resolve(res.statusCode)));
+      req.on("response", (res) => resolve(res.statusCode));
+      req.on("error", reject);
+      req.end();
+    });
+    eq(status, 403, "CONNECT");
+    eq(refusedSoFar(), ["CONNECT egress-probe.invalid:443"], "refused log");
+    rmSync(REFUSED);
+  });
 for (const g of GROUPS.filter((g) => only.includes(g))) {
   if (pendingReason(g)) {
     pendings++;
@@ -302,6 +327,11 @@ for (const g of GROUPS.filter((g) => only.includes(g))) {
   const mod = await import(join(here, `cmd-${g}.mjs`));
   // A group's setup (outside its checks) failing fails the group, not the run.
   await check(`group ${g}`, () => mod.default(ctx));
+  if (SERVE)
+    await check(`group ${g}: nothing tried to reach beyond the host (no request refused by the front)`, async () => {
+      const seenNow = refusedSoFar();
+      expect(!seenNow.length, `refused: ${seenNow.join("; ")}`);
+    });
   console.log(`INFO group ${g}: ${Date.now() - t} ms`);
 }
 await check("every operation gh sent is in the query catalog", async () => {
