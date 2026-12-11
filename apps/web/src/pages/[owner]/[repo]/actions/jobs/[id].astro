@@ -20,7 +20,9 @@ if (job instanceof Response) return job;
 const data = await load(Astro, () =>
   Promise.all([
     api.ci.run(name, job.run_id),
-    job.log.complete
+    job.log.expired_at
+      ? Promise.resolve({ text: "", complete: true, next: 0 })
+      : job.log.complete
       ? api.ci.log(name, id).then((l) => ({ text: l.text, complete: l.complete, next: job.log.parts }))
       : api.ci.live(name, id, 0).then((p) => ({ text: p.text, complete: p.complete, next: p.next })),
   ]),
@@ -33,7 +35,7 @@ const started = ms(job.started_at);
 // (its log stops where the runner did, and its open step ends with it).
 const done = job.status === "completed";
 const live = !done && !log.complete;
-const cut = done && !log.complete;
+const cut = done && !log.complete && !job.log.expired_at;
 const steps = settledSteps(job);
 const raw = `${ciApiPath(name)}/actions/jobs/${job.id}/logs`;
 ---
@@ -49,7 +51,7 @@ const raw = `${ciApiPath(name)}/actions/jobs/${job.id}/logs`;
         {started && <div><dt>Started</dt><dd><Time at={started} /></dd></div>}
         <div><dt>Commit</dt><dd class="row"><Oid oid={job.head_sha} href={commitPath(name, job.head_sha)} />{job.head_branch && <Ref name={job.head_branch} />}</dd></div>
         {job.needs.length > 0 && <div><dt>After</dt><dd>{job.needs.join(", ")}</dd></div>}
-        <div><dt>Log</dt><dd>{live ? <span class="muted">still being written</span> : <a href={raw}>View the raw log</a>}{cut && <span class="muted"> · ends early: the runner stopped reporting</span>}</dd></div>
+        <div><dt>Log</dt><dd>{job.log.expired_at ? <span class="muted">expired <Time at={ms(job.log.expired_at)!} /></span> : live ? <span class="muted">still being written</span> : <a href={raw}>View the raw log</a>}{cut && <span class="muted"> · ends early: the runner stopped reporting</span>}</dd></div>
       </dl>
     </div>
     <section aria-labelledby="log-h" class="stack">

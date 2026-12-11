@@ -217,6 +217,7 @@ async function main() {
   // CI: a fake runner at RUNNER_URL (serve passes it to the gateway); ci.mjs plays its side.
   const runner = await startFakeRunner();
   process.env.RUNNER_URL = runner.url;
+  process.env.INTERNAL_SECRET = runner.secret;
   const server = process.argv.includes("--serve") ? await serve() : null;
   const R = `api${Date.now().toString(36)}`;
   // Every principal the parts make is lifted past the rate limits (tests/api/unthrottle.mjs): the
