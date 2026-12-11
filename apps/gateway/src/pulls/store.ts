@@ -10,6 +10,7 @@ import { actorDecider, askReview, mergeDecisionHolds, reopenMerge, reviewCheck, 
 import { type Blocker, gate, type Methods, ruleFor, type Who } from "./gate";
 import { type HeadChecks, headChecks, requiredFailing } from "./checks";
 import { autoMergeDue, disableAutoMerge, pusherMayMerge } from "./automerge";
+import { dequeue, type Entry, entryWithPosition, queueChecksChanged, queueOf } from "./queue";
 import {
   type CommentData,
   type Db,
@@ -59,7 +60,18 @@ export type PullRow = ReviewRow & {
 };
 const PULL_COLS = `${REVIEW_COLS}, r.head_ref AS headRef, r.draft, r.merge_method AS mergeMethod, r.checks, r.head_repo AS headRepo, r.head_key AS headKey, r.head_gone AS headGone, r.auto_merge AS autoMerge, r.author_association AS authorAssociation`;
 
-export type PullData = { pull: PullRow; issue: IssueData; reviewComments: number; commits: number; checked: string | null; codeOwnersRequired?: boolean; provenance?: PullProvenance };
+export type PullData = {
+  pull: PullRow;
+  issue: IssueData;
+  reviewComments: number;
+  commits: number;
+  checked: string | null;
+  codeOwnersRequired?: boolean;
+  provenance?: PullProvenance;
+  /** Does its base merge through a queue, and its entry there (pulls/queue.ts). */
+  queueRequired?: boolean;
+  queue?: (Entry & { position: number }) | null;
+};
 
 /** Rows as SQL returns them: `waitingOn` is JSON text. */
 type Raw<T> = Omit<T, "waitingOn"> & { waitingOn: string | null };
@@ -177,6 +189,8 @@ function refreshOne(sql: SqlStorage, id: number): boolean {
  * row then catches up on the next change.
  */
 export function headChecksChanged(sql: SqlStorage, sha: string): number[] {
+  // A merge queue group whose head this is may pass or fail (pulls/queue.ts; never throws).
+  queueChecksChanged(sql, sha, Date.now());
   let ids: number[];
   try {
     ids = sql
@@ -247,12 +261,17 @@ export function swapReviewer(db: PullDb | Db, a: Actor, n: number, from: string,
 const mustPull = (sql: SqlStorage, n: number) => pullRow(sql, n) ?? refuse(404, "pull request not found");
 
 export function pullData(sql: SqlStorage, rows: PullRow[], issues: IssueData[]): PullData[] {
+  // The merge queue, per base (one rule lookup each) and per pull (one indexed read): lists carry it too.
+  const queued = new Map<string, boolean>();
+  const queueRequired = (base: string) => queued.get(base) ?? (queued.set(base, !!queueOf(sql, base)), queued.get(base)!);
   return rows.map((p) => ({
     pull: p,
     issue: issues.find((i) => i.number === p.id)!,
     reviewComments: sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM comments WHERE review = ? AND path IS NOT NULL", p.id).one().n,
     commits: 0,
     checked: sql.exec<{ checked: string | null }>("SELECT checked FROM reviews WHERE id = ?", p.id).one().checked,
+    queueRequired: queueRequired(p.target),
+    queue: queueRequired(p.target) ? entryWithPosition(sql, p.id) : null,
   }));
 }
 
@@ -264,7 +283,11 @@ export function getPull(sql: SqlStorage, n: number): PullData | null {
   // for owners only then, or when they aren't known yet for this head and tip).
   // Ours: the pull's sessions and pushing agents (provenance/store.ts); single-pull reads only,
   // not lists, so a page of 100 pulls does no provenance reads.
-  return { ...pullData(sql, [p], [i])[0], codeOwnersRequired: !!ruleFor(sql, p.target)?.rule.reviews?.codeOwners, provenance: pullProvenance(sql, p) };
+  return {
+    ...pullData(sql, [p], [i])[0],
+    codeOwnersRequired: !!ruleFor(sql, p.target)?.rule.reviews?.codeOwners,
+    provenance: pullProvenance(sql, p),
+  };
 }
 
 export interface PullQuery {
@@ -402,6 +425,8 @@ export function newRevision(db: PullDb, a: Actor, n: number, head: string, descr
   if (!keep) db.sql.exec("UPDATE verdicts SET state = 'DISMISSED' WHERE review = ? AND state = 'APPROVED'", n);
   const ref = reviewRef(n);
   db.apply(a, { ref, old: db.cur(ref), new: head }, "review", now);
+  // Queued at the old head: it leaves; auto-merge stays on, so the new head enters when ready.
+  dequeue(db, a, n, "UNKNOWN_REMOVAL_REASON", now, "a new commit was pushed", true);
   db.emit(a, "review.updated", { review: n, head, revision, target: r.target }, now);
   record(db, a, mustIssue(db.sql, n), "pull_request", "synchronize", { before: r.head, after: head, revision }, now);
   // Auto-merge: a push by someone who can't merge into the base turns it off (GitHub's rule);
@@ -496,10 +521,15 @@ export function updatePull(db: PullDb, a: Actor, n: number, patch: IssuePatch, b
     if (r.state === "merged" || r.state === "closed") refuse(422, "cannot change the base of a closed pull request");
     const tip = db.cur(base);
     if (tip === ZERO_ID) refuse(422, "base branch does not exist");
+    // Queued for the old base: it leaves that queue (which goes on without it).
+    dequeue(db, a, n, "MANUAL", now, "the base branch changed", true);
     db.sql.exec("UPDATE reviews SET target = ?, base = ?, updated_at = ?, dirty = dirty + 1 WHERE id = ?", base, tip, now, n);
     record(db, a, mustIssue(db.sql, n), "pull_request", "edited", { changes: { base: { ref: { from: r.target } } } }, now);
   }
-  if (patch.state === "closed") disableAutoMerge(db, a, n, "the pull request was closed", now);
+  if (patch.state === "closed") {
+    disableAutoMerge(db, a, n, "the pull request was closed", now);
+    dequeue(db, a, n, "MANUAL", now, "the pull request was closed");
+  }
   updateIssue(db, a, n, patch, now);
   if (base !== null) autoMergeDue(db.sql, n, now);
 }
@@ -779,6 +809,9 @@ export function mergePull(
         blockers: [{ rule: "required_pull_request_reviews", reason: "decision no longer holds", hint: "the merge decision's approval doesn't hold for this head and base: ask again", scope: "pull" }],
       };
   }
+  // Merged outside its queue (an admin's bypass): it leaves the queue. The queue's own landing
+  // removes the entry before it gets here.
+  dequeue(db, a, n, "ALREADY_MERGED", now, "merged outside the merge queue", true);
   if (m.merged !== m.old) db.apply(a, { ref: r.target, old: m.old, new: m.merged }, "merge", now);
   db.sql.exec(
     "UPDATE reviews SET state = 'merged', merged_oid = ?, merged_by = ?, merge_method = ?, updated_at = ?, auto_merge = NULL, auto_merge_due = NULL, dirty = dirty + 1 WHERE id = ?",

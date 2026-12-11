@@ -170,6 +170,10 @@ export class RepositoryNode {
     const j = await this.ctx.dispatch.ok(this.scope!, "GET", `/issues/${a.number}`).catch(notFound(`Could not resolve to an issue or pull request with the number of ${a.number}.`));
     return j.pull_request ? new PullRequestNode(this.ctx, this.scope!, a.number, { issue: j }) : new IssueNode(this.ctx, this.scope!, a.number, j);
   }
+  /** A branch's merge queue (the default branch's without `branch`): no call until a field needs its data. */
+  mergeQueue(a: Args) {
+    return new MergeQueueNode(this.ctx, this.scope!, typeof a.branch === "string" ? a.branch : null);
+  }
   async pullRequest(a: Args) {
     const pr = new PullRequestNode(this.ctx, this.scope!, a.number, {});
     await pr.loadPage().catch(notFound(`Could not resolve to a PullRequest with the number of ${a.number}.`));
@@ -648,11 +652,20 @@ export class PullRequestNode extends Conversation {
     if (p.merged) return "UNKNOWN";
     return MERGE_STATE[p.mergeable_state] ?? "UNKNOWN";
   }
-  isInMergeQueue() {
-    return false;
+  // The merge queue (pulls/queue.ts): REST's merge_queue_required and merge_queue_entry.
+  async isInMergeQueue() {
+    return !!(await this.pull()).merge_queue_entry;
   }
-  isMergeQueueEnabled() {
-    return false;
+  async isMergeQueueEnabled() {
+    return !!(await this.pull()).merge_queue_required;
+  }
+  async mergeQueue() {
+    const p = await this.pull();
+    return p.merge_queue_required ? new MergeQueueNode(this.ctx, this.scope, p.base.ref) : null;
+  }
+  async mergeQueueEntry() {
+    const e = (await this.pull()).merge_queue_entry;
+    return e ? new MergeQueueEntryNode(this.ctx, this.scope, e, this) : null;
   }
   async additions() {
     return (await this.loadPage()).pull.additions ?? 0;
@@ -789,6 +802,102 @@ class ReviewNode {
 }
 
 // ---- commits and checks (CI's routes) ----
+
+/** A branch's merge queue: GET …/merge-queue?branch= once a field needs it (sources.ts mergeQueue). */
+export class MergeQueueNode {
+  readonly __typename = "MergeQueue";
+  private data: Promise<any> | null = null;
+  constructor(
+    private ctx: GqlCtx,
+    private scope: RepoScope,
+    /** The branch (short name), or null for the default branch. */
+    private branch: string | null,
+  ) {}
+  private load() {
+    return (this.data ??= this.ctx.dispatch.ok(this.scope, "GET", `/merge-queue${this.branch ? `?branch=${encodeURIComponent(this.branch)}` : ""}`).catch(() => null));
+  }
+  id() {
+    return nodeId("MergeQueue", repoKey(this.scope), this.branch ?? "");
+  }
+  url() {
+    return `${repoHtmlUrl(this.ctx.origin, this.scope.auth.policy!)}/queue/${encodeURIComponent(this.branch ?? "")}`;
+  }
+  resourcePath() {
+    return new URL(this.url()).pathname;
+  }
+  repository() {
+    return new RepositoryNode(this.ctx, this.scope);
+  }
+  nextEntryEstimatedTimeToMerge() {
+    return null;
+  }
+  async configuration() {
+    const c = (await this.load())?.configuration;
+    if (!c) return null;
+    return {
+      checkResponseTimeout: c.check_response_timeout_minutes,
+      maximumEntriesToBuild: c.max_entries_to_build,
+      maximumEntriesToMerge: c.max_entries_to_merge,
+      mergeMethod: c.merge_method,
+      mergingStrategy: c.grouping_strategy,
+      minimumEntriesToMerge: c.min_entries_to_merge,
+      minimumEntriesToMergeWaitTime: c.min_entries_to_merge_wait_minutes,
+    };
+  }
+  async entries(a: Args) {
+    const q = await this.load();
+    const all = ((q?.entries ?? []) as any[]).map((e) => new MergeQueueEntryNode(this.ctx, this.scope, e, null));
+    return sliceConnection(all, a);
+  }
+}
+
+/** A merge queue entry, from REST's merge_queue_entry (pulls/shape.ts queueEntryJson). */
+export class MergeQueueEntryNode {
+  readonly __typename = "MergeQueueEntry";
+  constructor(
+    private ctx: GqlCtx,
+    private scope: RepoScope,
+    private e: any,
+    private pr: PullRequestNode | null,
+  ) {}
+  id() {
+    return nodeId("MergeQueueEntry", repoKey(this.scope), this.e.pull_number);
+  }
+  position() {
+    return this.e.position;
+  }
+  state() {
+    return this.e.state;
+  }
+  enqueuedAt() {
+    return this.e.enqueued_at;
+  }
+  enqueuer() {
+    return actor(this.ctx, this.e.enqueuer);
+  }
+  jump() {
+    return !!this.e.jump;
+  }
+  solo() {
+    return !!this.e.solo;
+  }
+  estimatedTimeToMerge() {
+    return null;
+  }
+  /** The group's commit, once built (what will land). */
+  headCommit() {
+    return this.e.merge_group?.head_sha ? new CommitNode(this.ctx, this.scope, this.e.merge_group.head_sha, null) : null;
+  }
+  baseCommit() {
+    return this.e.merge_group?.base_sha ? new CommitNode(this.ctx, this.scope, this.e.merge_group.base_sha, null) : null;
+  }
+  pullRequest() {
+    return this.pr ?? new PullRequestNode(this.ctx, this.scope, this.e.pull_number, {});
+  }
+  mergeQueue() {
+    return new MergeQueueNode(this.ctx, this.scope, this.e.base_ref ?? null);
+  }
+}
 
 export class CommitNode {
   readonly __typename = "Commit";
@@ -1084,6 +1193,18 @@ export const rootValue = {
       })
       .catch(mutationFail("enable auto-merge"));
     return { clientMutationId: i.clientMutationId ?? null, pullRequest: new PullRequestNode(ctx, s.scope, s.number, { base: j }) };
+  },
+  async enqueuePullRequest({ input: i }: Args, ctx: GqlCtx) {
+    const s = conversationOf(ctx, i.pullRequestId, ["PullRequest"]) as PullRequestNode;
+    const j = await ctx.dispatch
+      .ok(s.scope, "PUT", `/pulls/${s.number}/queue`, { ...(i.expectedHeadOid ? { expected_head_sha: i.expectedHeadOid } : {}), ...(i.jump ? { jump: true } : {}) })
+      .catch(mutationFail("add the pull request to the merge queue"));
+    return { clientMutationId: i.clientMutationId ?? null, mergeQueueEntry: new MergeQueueEntryNode(ctx, s.scope, j, s) };
+  },
+  async dequeuePullRequest({ input: i }: Args, ctx: GqlCtx) {
+    const s = conversationOf(ctx, i.id, ["PullRequest"]) as PullRequestNode;
+    const j = await ctx.dispatch.ok(s.scope, "DELETE", `/pulls/${s.number}/queue`).catch(mutationFail("remove the pull request from the merge queue"));
+    return { clientMutationId: i.clientMutationId ?? null, mergeQueueEntry: new MergeQueueEntryNode(ctx, s.scope, j, s) };
   },
   async disablePullRequestAutoMerge({ input: i }: Args, ctx: GqlCtx) {
     const s = conversationOf(ctx, i.pullRequestId, ["PullRequest"]);
