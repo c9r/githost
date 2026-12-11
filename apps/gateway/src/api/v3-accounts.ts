@@ -305,7 +305,7 @@ async function listUserOrgs(c: V3Ctx): Promise<Response> {
 export const routes: Route[] = [
   { method: "GET", pattern: "/user/repos", action: "user", handler: listUserRepos },
   { method: "GET", pattern: "/user/orgs", action: "user", handler: listUserOrgs },
-  { method: "GET", pattern: "/users/:username", action: "public", handler: getUserByLogin },
+  { method: "GET", pattern: "/users/:username", action: "any", handler: getUserByLogin },
   { method: "GET", pattern: "/users/:username/repos", action: "any", handler: listAccountRepos },
   { method: "GET", pattern: "/orgs/:org", action: "any", handler: getOrg },
   { method: "GET", pattern: "/orgs/:org/repos", action: "any", handler: listOrgRepos },

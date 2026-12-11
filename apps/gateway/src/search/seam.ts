@@ -26,6 +26,14 @@ export function withCtx<T>(ctx: ExecutionContext | undefined, fn: () => T): T {
   return ctx ? requestCtx.run(ctx, fn) : fn();
 }
 
+/** Keep `p` running after the response (the rate limit's late charge, api/v3.ts); awaited where there's no ctx. */
+export function afterResponse(p: Promise<unknown>): Promise<unknown> | null {
+  const ctx = requestCtx.getStore();
+  if (!ctx) return p;
+  ctx.waitUntil(p.catch((e) => console.error(`afterResponse: ${(e as Error).message}`)));
+  return null;
+}
+
 export interface SearchEnv extends Env {
   SEARCH: DurableObjectNamespace<Search>;
   SEARCH_INDEX?: Queue<SearchMessage>;

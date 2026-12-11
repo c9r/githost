@@ -270,6 +270,8 @@ const wrangler = spawn(
     "--var", `SUBREQUEST_BUDGET:${process.env.SUBREQUEST_BUDGET ?? "enforce"}`,
     // Webhook retry delays (seconds, comma-separated); tests shorten them.
     ...(process.env.HOOK_BACKOFF ? ["--var", `HOOK_BACKOFF:${process.env.HOOK_BACKOFF}`] : []),
+    // Rate limits, tests only (tests/api/limits.mjs): JSON overrides of the defaults (apps/gateway/src/accounts/ratelimit.ts). Never in production.
+    ...(process.env.GITHOST_RATE_LIMITS ? ["--var", `RATE_LIMITS:${process.env.GITHOST_RATE_LIMITS}`] : []),
   ],
   {
     cwd: join(root, "apps/gateway"),

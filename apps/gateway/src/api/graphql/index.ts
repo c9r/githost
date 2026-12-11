@@ -11,6 +11,8 @@
 import { execute, type GraphQLError, type OperationDefinitionNode, parse, validate, Kind, type DocumentNode, getOperationAST, specifiedRules, OverlappingFieldsCanBeMergedRule } from "graphql";
 import { type Env, publicOrigin } from "../../env";
 import { authenticate, authorizeAll } from "../../auth/authorize";
+import type { Meter } from "../../accounts/ratelimit";
+import { metered, RateLimited, rateHeaders } from "../../auth/meter";
 import { Dispatcher, type RepoScope } from "./dispatch";
 import { planOf } from "./plan";
 import { schema } from "./schema";
@@ -43,7 +45,30 @@ const RULES = specifiedRules.filter((r) => r !== OverlappingFieldsCanBeMergedRul
 /** Errors before execution: no call was made (the plan header says what it would have cost, or 0). */
 const errorsOnly = (errs: readonly GraphQLError[], planned = 0) => json({ errors: errs.map(ghErrorJson) }, 200, { "x-githost-graphql-plan": String(planned) });
 
+/**
+ * POST /api/graphql under the rate-limit meter: points (the plan's cost) charged to the
+ * "graphql" bucket when the credential is verified, X-RateLimit-* on the answer (docs/API.md
+ * "Rate limits"). Answers refused before authentication (parse, validation, plan) carry none.
+ */
 export async function graphqlHttp(req: Request, env: Env, url: URL): Promise<Response> {
+  const meter = { resource: "graphql" as const, cost: 1, write: false, conditional: false };
+  return metered(meter, async (m) => {
+    let res: Response;
+    try {
+      res = await graphqlRun(req, env, url, meter);
+    } catch (e) {
+      if (!(e instanceof RateLimited)) throw e;
+      res = json({ message: e.message, documentation_url: e.documentationUrl }, e.status);
+    }
+    const h = rateHeaders(m);
+    if (!Object.keys(h).length) return res;
+    const out = new Response(res.body, res);
+    for (const [k, v] of Object.entries(h)) out.headers.set(k, v);
+    return out;
+  });
+}
+
+async function graphqlRun(req: Request, env: Env, url: URL, meter: Meter): Promise<Response> {
   if (req.method !== "POST") return json({ message: "Not Found", documentation_url: DOCS }, 404);
   const text = await req.text();
   if (text.length > MAX_QUERY_BYTES) return json({ message: "Query is too large", documentation_url: DOCS }, 413);
@@ -73,7 +98,10 @@ export async function graphqlHttp(req: Request, env: Env, url: URL): Promise<Res
   const plan = planOf(schema, doc, op, variables);
   if (plan.errors.length) return errorsOnly(plan.errors, plan.subrequests);
 
-  // 4. Authorize once (GitHub's GraphQL always needs a credential).
+  // 4. Authorize once (GitHub's GraphQL always needs a credential), charging the plan's points;
+  // mutations count toward the secondary limit.
+  meter.cost = plan.cost;
+  meter.write = op.operation === "mutation";
   const scopes = new Map<string, RepoScope>();
   let auth;
   if (plan.repos.length) {

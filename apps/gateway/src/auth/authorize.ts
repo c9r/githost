@@ -11,6 +11,8 @@ import type { Action, Role } from "./actions";
 import { can, type CanOpts, type Decision, type RepoPolicy, roleOf, type Subject } from "./can";
 import { type Credential, credential } from "./credentials";
 import { JOB_ACTOR, type JobClaims, verifyJobToken } from "./jobtoken";
+import { anonymous, exempt, limitsOf } from "../accounts/ratelimit";
+import { enforce, type MeterCtx, takeMeter } from "./meter";
 
 export { ACCEPTANCE_ORG };
 
@@ -69,14 +71,44 @@ interface Pending {
   verified: Promise<Verified | null> | null;
   /** A job token's claims (checked here, no call), or null if it doesn't verify. */
   job: Promise<JobClaims | null> | null;
+  /** The request's rate-limit meter (api/v3, api/graphql), if this check is the one that charges. */
+  meter: MeterCtx | null;
+  /** Anonymous with a meter: the ANON_LIMITER binding's answer (one call). */
+  anon: Promise<boolean> | null;
 }
 
 function start(env: Env, req: Request): Pending {
   const cred = credential(req, env);
   const claimed = cred && cred !== "invalid" ? claim(cred) : null;
-  const verified = claimed ? sha256Hex(claimed.token).then((h) => accountStub(env, claimed.login).verify(h)) : null;
+  const meter = takeMeter();
+  const verified = claimed ? sha256Hex(claimed.token).then((h) => accountStub(env, claimed.login).verify(h, meter?.meter ?? null)) : null;
   const job = cred && cred !== "invalid" && cred.kind === "job" ? verifyJobToken(env, cred.token) : null;
-  return { cred, claimed, verified, job };
+  // Anonymous callers are limited per IP by the Workers rate-limiting binding (one call). Cloudflare
+  // sets CF-Connecting-IP on every request from outside; a request without it came from inside
+  // (the web UI's server side, through its service binding) and isn't an API client.
+  const ip = req.headers.get("cf-connecting-ip");
+  const anon = meter && cred === null && ip && env.ANON_LIMITER ? env.ANON_LIMITER.limit({ key: `ip:${ip}` }).then((r) => r.success, () => true) : null;
+  return { cred, claimed, verified, job, meter, anon };
+}
+
+/** Record what the charge said in the request's meter, and refuse (RateLimited) when it said so. */
+async function settle(env: Env, p: Pending, v: Verified | null): Promise<void> {
+  const m = p.meter;
+  if (!m) return;
+  const { cred } = p;
+  if (cred !== null && cred !== "invalid" && cred.kind === "admin") {
+    m.rate = exempt(limitsOf(env), m.meter.resource);
+    m.who = { kind: "admin" };
+  } else if (v?.rate) {
+    m.rate = v.rate;
+    m.who = { kind: "account", login: v.account.login, tokenId: v.tokenId };
+    m.userId = v.account.id;
+  } else {
+    // Anonymous, or credentials that didn't verify (answered 401): the IP's limit.
+    m.rate = anonymous(limitsOf(env), m.meter.resource, p.anon ? await p.anon : true);
+    m.who = { kind: "anonymous" };
+  }
+  enforce(m);
 }
 
 /** A live job token on its repository: github-actions, write capped by the token's permissions. */
@@ -129,7 +161,9 @@ function finish(p: Pending, v: Verified | null): Authenticated {
  */
 export async function authenticate(env: Env, req: Request): Promise<Authenticated> {
   const p = start(env, req);
-  return finish(p, p.verified ? await p.verified : null);
+  const v = p.verified ? await p.verified : null;
+  await settle(env, p, v);
+  return finish(p, v);
 }
 
 /** The most repositories one authorizeAll() may check: 1 + 5 + 5 Durable Object calls at most. */
@@ -160,6 +194,7 @@ export async function authorizeAll(env: Env, req: Request, repos: RepoName[]): P
     Promise.all(repos.map((r) => repoStub(env, r.full).policy(login))),
     Promise.all(owners.map((o) => (login ? accountStub(env, o).ownerView(login) : null))),
   ]);
+  await settle(env, p, v ?? null);
   const viewOf = new Map(owners.map((o, i) => [o, views[i]]));
   return repos.map((r, i) => {
     const auth = finish(p, v ?? null);
@@ -182,9 +217,17 @@ export async function authorizeAll(env: Env, req: Request, repos: RepoName[]): P
  */
 async function authorizeJob(env: Env, p: Pending, repos: RepoName[]): Promise<Authorized[]> {
   const c = await p.job;
+  // With a meter, each Repo DO charges the job only where it is running (its own repository).
+  const meter = p.meter?.meter ?? null;
   const parts = c
-    ? await Promise.all(repos.map((r) => repoStub(env, r.full).policy(JOB_ACTOR, { run: c.run, job: c.job, att: c.att })))
+    ? await Promise.all(repos.map((r) => repoStub(env, r.full).policy(JOB_ACTOR, { run: c.run, job: c.job, att: c.att }, meter)))
     : repos.map(() => null);
+  const charged = parts.find((x) => x?.rate);
+  if (p.meter && c && charged?.rate) {
+    p.meter.rate = charged.rate;
+    p.meter.who = { kind: "job", repo: `${charged.owner}/${charged.name}`, job: { run: c.run, job: c.job, att: c.att } };
+    enforce(p.meter);
+  }
   return repos.map((_, i) => {
     const part = parts[i];
     const own = !!c && !!part && `r${part.id}` === c.r;
