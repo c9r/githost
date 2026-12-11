@@ -58,7 +58,7 @@ const total = pull.changed_files ?? files.items.length;
         <nav class="ftree" aria-label="Changed files">
           <div class="ftree-head">
             <p class="ftree-title">{plural(total, "file")} changed{files.last > 1 ? ` · page ${pageNo} of ${files.last}` : ""}</p>
-            <p class="ftree-sum"><span class="adds">+{adds}<span class="sr-only"> lines added</span></span> <span class="dels">−{dels}<span class="sr-only"> lines removed</span></span>{ts.length > 0 && <> · {plural(ts.length, "thread")}</>}{notes && notes.total_count + notes.dropped > 0 && <> · {plural(notes.total_count + notes.dropped, "annotation")}</>}</p>
+            <p class="ftree-sum"><span class="adds">+{adds}<span class="sr-only"> lines added</span></span> <span class="dels">−{dels}<span class="sr-only"> lines removed</span></span>{ts.length > 0 && <> · {plural(ts.length, "thread")}</>}{notes && notes.total_count + notes.dropped > 0 && <> · {plural(notes.total_count + notes.dropped, "check annotation")}</>}</p>
             {notesMore > 0 && <p class="ftree-sum">{plural(notesMore, "more annotation")} not shown here: <a href={`${pullPath(name, n)}#checks`}>see the checks</a></p>}
           </div>
           <ol class="ftree-list">
