@@ -24,8 +24,10 @@ if (data instanceof Response) return data;
 const [blob, hist, rendered] = data;
 const preview = rendered?.markup === "markdown" ? rendered : null;
 const latest = hist?.commits[0] ?? null;
-// Highlighting is an extra: if it fails, the file still shows plain. A preview needs none.
-const hl = !preview && !blob.binary && blob.content !== null
+// Highlighting is an extra: if it fails, the file still shows plain. A Markdown file that asked
+// for its preview doesn't highlight either (if rendering failed, its code shows plain), so the
+// page's calls stay fixed: blob, history, then one of render or highlight.
+const hl = !(markdown && !plain) && !blob.binary && blob.content !== null
   ? await Astro.locals.api.highlight(name, { ref: ref || undefined, path }).catch(() => null)
   : null;
 const parts = path.split("/");
