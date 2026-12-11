@@ -31,6 +31,8 @@ export const KEEP_MS = 24 * 3600_000;
  */
 export const NOT_EXPORTED: Record<string, string> = {
   _migrations: "recorded in the manifest",
+  // When each retention pass is next due (src/retention.ts): losing it costs one early pass.
+  _retention: "retention scheduling: the next alarm pass records it again",
   rate: "rate-limit windows: momentary",
   rate_writes: "rate-limit windows: momentary",
   pack_garbage: "packs awaiting deletion",

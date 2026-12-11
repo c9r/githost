@@ -20,7 +20,9 @@ if (job instanceof Response) return job;
 const data = await load(Astro, () =>
   Promise.all([
     api.ci.run(name, job.run_id),
-    job.log.complete
+    job.log.expired_at
+      ? Promise.resolve({ text: "", complete: true, next: 0 })
+      : job.log.complete
       ? api.ci.log(name, id).then((l) => ({ text: l.text, complete: l.complete, next: job.log.parts }))
       : api.ci.live(name, id, 0).then((p) => ({ text: p.text, complete: p.complete, next: p.next })),
   ]),
@@ -43,7 +45,7 @@ const raw = `${ciApiPath(name)}/actions/jobs/${job.id}/logs`;
         <dt>{job.status === "completed" ? "Took" : "Running for"}</dt><dd>{span(job.started_at, job.completed_at) || "not started"}{started && <span class="muted"> · started <Time at={started} /></span>}</dd>
         <dt>Commit</dt><dd><span class="row"><Oid oid={job.head_sha} href={commitPath(name, job.head_sha)} />{job.head_branch && <Ref name={job.head_branch} />}</span></dd>
         {job.needs.length > 0 && <><dt>Needs</dt><dd>{job.needs.join(", ")}</dd></>}
-        <dt>Log</dt><dd>{live ? <span class="muted">still being written</span> : <a href={raw}>View the raw log</a>}</dd>
+        <dt>Log</dt><dd>{job.log.expired_at ? <span class="muted">expired <Time at={ms(job.log.expired_at)!} /></span> : live ? <span class="muted">still being written</span> : <a href={raw}>View the raw log</a>}</dd>
       </dl>
     </div>
     <section aria-labelledby="log-h" class="stack">

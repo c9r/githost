@@ -3,6 +3,7 @@
 // waits on; a conflict shows only on an open one that is known to conflict (never "unknown", and
 // never on a closed or merged one).
 import Blankslate from "../../../../components/Blankslate.astro";
+import Button from "../../../../components/Button.astro";
 import Flash from "../../../../components/Flash.astro";
 import Icon from "../../../../components/Icon.astro";
 import IdentityMark from "../../../../components/IdentityMark.astro";
@@ -17,14 +18,16 @@ import Who from "../../../../components/Who.astro";
 import IssueLabel from "../../../../components/collab/IssueLabel.astro";
 import ListRow from "../../../../components/collab/ListRow.astro";
 import ListSheet from "../../../../components/collab/ListSheet.astro";
+import RecentPushes from "../../../../components/collab/RecentPushes.astro";
 import Layout from "../../../../layouts/Layout.astro";
 import { kindOf, ms, names, ownersOf, type Pull } from "../../../../lib/collab";
-import { pullPath, repoIssuesPath, repoPullsPath, repoParam } from "../../../../lib/format";
+import { comparePath, pullPath, repoIssuesPath, repoPullsPath, repoParam } from "../../../../lib/format";
 import { viewerCan } from "../../../../lib/can";
+import { recentPushes } from "../../../../lib/propose";
 import { flash, load } from "../../../../lib/page";
 
 const name = repoParam(Astro.params);
-const { api } = Astro.locals;
+const { api, me } = Astro.locals;
 const sp = Astro.url.searchParams;
 const state = sp.get("state") === "closed" ? "closed" : sp.get("state") === "all" ? "all" : "open";
 const pageNo = Math.max(1, Number(sp.get("page")) || 1);
@@ -34,10 +37,16 @@ const data = await load(Astro, () =>
     api.pulls(name, { state, sort: "updated", page: pageNo, per_page: 25 }),
     api.pulls(name, { state: "open", per_page: 1 }),
     api.pulls(name, { state: "closed", per_page: 1 }),
+    // For "Compare & pull request": the viewer's recent pushes, and the branches already proposed.
+    api.refs(name),
+    api.log(name, { limit: 30 }),
+    api.pulls(name, { state: "open", sort: "updated", per_page: 100 }),
   ]),
 );
 if (data instanceof Response) return data;
-const [repo, list, openP, closedP] = data;
+const [repo, list, openP, closedP, refs, log, allOpen] = data;
+const canOpen = viewerCan(repo, "contents:write");
+const pushes = canOpen ? recentPushes(me?.name, log, refs, allOpen.items.map((p) => p.head.ref), repo.defaultBranch) : { shown: [], more: 0 };
 const nOpen = openP.items.length ? openP.last : 0;
 const nClosed = closedP.items.length ? closedP.last : 0;
 const note = flash(Astro.url);
@@ -65,8 +74,9 @@ const caption = `${state === "all" ? "All" : state === "open" ? "Open" : "Closed
 <Layout title={`Pull requests · ${name}`} repo={{ name, tab: "pulls", detail: repo, openPulls: nOpen }}>
   <div class="stack-lg">
     <PageHeader title="Pull requests">
-      <Fragment slot="description">Open one with <code>git push origin HEAD:refs/for/&lt;branch&gt;</code>, or from a branch through <code>POST /api/v3/repos/{Astro.params.owner}/{Astro.params.repo}/pulls</code>.</Fragment>
+      {canOpen && <Fragment slot="actions"><Button variant="primary" href={comparePath(name, repo.defaultBranch?.replace(/^refs\/heads\//, ""))} icon="git-pull-request">New pull request</Button></Fragment>}
     </PageHeader>
+    <RecentPushes repo={name} base={repo.defaultBranch} pushes={pushes} />
     {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
     <ListSheet caption={caption} empty={list.items.length === 0}>
       <SubNav slot="tabs" label="Pull request state" items={[
@@ -75,7 +85,7 @@ const caption = `${state === "all" ? "All" : state === "open" ? "Open" : "Closed
         { label: "All", href: at("all"), current: state === "all" },
       ]} />
       <Blankslate slot="empty" level={2} icon="git-pull-request" title={state === "open" ? "No open pull requests" : state === "closed" ? "No closed pull requests" : "No pull requests"}>
-        Agents open one with <code>git push origin HEAD:refs/for/main</code>.
+        Push a branch, then open one from it.
       </Blankslate>
       {list.items.map((p) => {
         const w = waits(p);
@@ -102,9 +112,11 @@ const caption = `${state === "all" ? "All" : state === "open" ? "Open" : "Closed
       })}
     </ListSheet>
     <Pagination label="Pull request pages" newest={pageNo > 2 ? at(state) : undefined} newer={list.prev ? at(state, list.prev) : undefined} older={list.next ? at(state, list.next) : undefined} />
+    <p class="small muted agents-way">Agents open pull requests with <code>git push origin HEAD:refs/for/&lt;branch&gt;</code> or <code>POST /pulls</code>.</p>
   </div>
 </Layout>
 <style>
+  .agents-way { margin-bottom: 0; overflow-wrap: anywhere; }
   .people { display: inline-flex; gap: 2px; }
   .comments { display: inline-flex; align-items: center; gap: var(--space-1); color: var(--fg-muted); min-height: 24px; font-size: var(--text-sm); text-decoration: none; }
   .comments:hover { color: var(--fg-default); }

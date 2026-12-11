@@ -32,6 +32,7 @@ import { type DispatchScope, type ScopeNames, scopeCovers, scopedCi } from "./di
 import { fullName, repoDoName } from "./names";
 import { branchOf, iso, nodeId } from "./shape";
 import type { CiError, CiStore } from "./store";
+import { retentionDays } from "./retention";
 
 /** Bytes per uploaded part (the last may be shorter). R2 wants ≥ 5 MiB for all but the last. */
 export const ARTIFACT_PART = 64 * 2 ** 20;
@@ -146,9 +147,11 @@ function create(s: CiStore, a: { jobId: number; name: string; size: number; dige
   if (!validArtifactName(a.name)) return err(400, `artifact name ${JSON.stringify(a.name)} is not valid: 1..255 characters, none of " : < > | * ? \\ / or line breaks`);
   if (!Number.isSafeInteger(a.size) || a.size <= 0 || a.size > MAX_ARTIFACT) return err(400, `an artifact is 1..${MAX_ARTIFACT} bytes`);
   const digest = typeof a.digest === "string" && /^sha256:[0-9a-f]{64}$/.test(a.digest) ? a.digest : null;
-  const rd = a.retentionDays === undefined || a.retentionDays === null || a.retentionDays === 0 ? DEFAULT_RETENTION_DAYS : Number(a.retentionDays);
+  // The repository's artifact and log retention is the default and the most (as on GitHub).
+  const most = retentionDays(s.sql);
+  const rd = a.retentionDays === undefined || a.retentionDays === null || a.retentionDays === 0 ? most : Number(a.retentionDays);
   if (!Number.isInteger(rd) || rd < 1) return err(400, `retention-days must be 1..${MAX_RETENTION_DAYS}`);
-  const days = Math.min(rd, MAX_RETENTION_DAYS);
+  const days = Math.min(rd, most);
   return s.storage.transactionSync(() => {
     const n = s.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM ci_artifacts WHERE run_id = ? AND status IN ('uploading', 'ready')", w.runId).one().n;
     if (n >= MAX_RUN_ARTIFACTS) return err(409, `a run holds at most ${MAX_RUN_ARTIFACTS} artifacts`);

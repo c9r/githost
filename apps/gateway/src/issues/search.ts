@@ -2,6 +2,8 @@
 // "issues and pull requests"): a bounded page of documents, read-only. The search consumer drives
 // it with a cursor, one page per call. Written by search-gateway; collab owns the tables.
 
+import { prunedThrough } from "../events/emit";
+
 /** Event types after which an issue's search document may have changed (the events router sends these to search: src/events/queue.ts). */
 export const SEARCH_EVENT_TYPES = ["issues", "pull_request", "issue_comment", "pull_request_review", "pull_request_review_comment", "label"];
 
@@ -46,6 +48,9 @@ export function searchDocs(
   afterNumber: number | null,
 ): { docs: IssueDoc[]; seq: number; next: number | null; restart: boolean; more: boolean } {
   const maxSeq = sql.exec<{ s: number | null }>("SELECT max(seq) AS s FROM repo_events").one().s ?? 0;
+  // A cursor behind the outbox's prune (7 days, events/emit.ts) missed events that are gone:
+  // only a full pass is sure to cover what they touched.
+  if (afterNumber === null && afterSeq < prunedThrough(sql)) return { docs: [], seq: maxSeq, next: 0, restart: true, more: true };
   if (afterNumber !== null) {
     const nums = sql
       .exec<{ number: number }>("SELECT number FROM issues WHERE number > ? ORDER BY number LIMIT ?", afterNumber, DOC_PAGE)

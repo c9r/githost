@@ -1,0 +1,72 @@
+// The Registry from a Worker (program reads.md): reads from DB_ACCOUNTS through the request's
+// session (src/d1.ts), one query each; writes through the Registry DO, whose answer carries the
+// bookmark the response passes on. Only a write's own checks ask the DO (accountsForWrite).
+
+import { query, type Query, wrote } from "./d1";
+import { registry } from "./env";
+import type { AccountRef, Principal, PrincipalItem, Role, Written } from "./registry";
+
+/** At most this many logins per lookup (callers page above it). */
+export const MAX_LOGINS = 1000;
+
+export function accountsQuery(logins: string[]): Query<AccountRef[]> {
+  return {
+    sql: "SELECT id, login, type, owner FROM accounts WHERE login_lc IN (SELECT lower(value) FROM json_each(?))",
+    params: [JSON.stringify(logins.slice(0, MAX_LOGINS))],
+  };
+}
+
+/** Accounts by login (any case), as created; unknown logins are left out. One D1 query (none for none). */
+export async function lookupAccounts(env: object, logins: string[]): Promise<AccountRef[]> {
+  if (!logins.length) return [];
+  return query(env, "accounts", accountsQuery(logins));
+}
+
+type PrincipalRow = { name: string; kind: string; created_at: number; admin: number; revoked: number; repos: string };
+
+/**
+ * Principals sharing a readable repository with `p` (all, for admins), with those repos, by name,
+ * one page at a time. Administrators act everywhere, so everyone sees them.
+ */
+export function principalsQuery(p: Principal, after = "", limit = 500, only: string | null = null): Query<PrincipalRow[]> {
+  const sc = p.admin ? { sql: "1", args: [] as string[] } : { sql: "g.repo IN (SELECT repo FROM grants WHERE agent = ?)", args: [p.name] };
+  const visible = p.admin
+    ? "1"
+    : "(a.admin = 1 OR a.name = ? OR EXISTS (SELECT 1 FROM grants g WHERE g.agent = a.name AND g.repo IN (SELECT repo FROM grants WHERE agent = ?)))";
+  return {
+    sql: `SELECT a.name, a.kind, a.created_at, a.admin, a.revoked,
+           (SELECT json_group_array(json_object('name', g.repo, 'role', g.role)) FROM (SELECT * FROM grants g WHERE g.agent = a.name AND ${sc.sql} ORDER BY g.repo) g) AS repos
+         FROM agents a WHERE a.name > ? ${only === null ? "" : "AND a.name = ?"} AND ${visible} ORDER BY a.name LIMIT ?`,
+    params: [...sc.args, after, ...(only === null ? [] : [only]), ...(p.admin ? [] : [p.name, p.name]), limit],
+  };
+}
+
+/** One page of principalsQuery. One D1 query. */
+export async function principals(env: object, p: Principal, after = "", limit = 500, only: string | null = null): Promise<PrincipalItem[]> {
+  const rows = await query(env, "accounts", principalsQuery(p, after, limit, only));
+  return rows.map((a) => ({
+    name: a.name,
+    kind: a.kind,
+    admin: !!a.admin,
+    revoked: !!a.revoked,
+    createdAt: a.created_at,
+    repos: JSON.parse(a.repos) as { name: string; role: Role }[],
+  }));
+}
+
+/**
+ * Accounts by login from the Registry DO itself, for a write that validates an account an earlier
+ * request may just have made (a replica can lag it; the client may send no bookmark). Writes are
+ * rare and already call a DO; reads never come here. One DO call.
+ */
+export async function accountsForWrite(env: Parameters<typeof registry>[0], logins: string[]): Promise<AccountRef[]> {
+  if (!logins.length) return [];
+  return registry(env).accountsForWrite(logins);
+}
+
+/** A Registry write's value; its bookmark goes on the response (src/d1.ts). One DO call. */
+export async function registryWrite<T>(env: Parameters<typeof registry>[0], f: (r: ReturnType<typeof registry>) => Promise<Written<T>>): Promise<T> {
+  const w = await f(registry(env));
+  wrote("accounts", w.bookmark);
+  return w.value;
+}
