@@ -55,6 +55,8 @@ const SUITES = [
     prebuilt: true,
     env: () => ({ BATTERY_SKIP_LARGE: "1", ACCEPTANCE_TOKEN: randomBytes(16).toString("hex") }),
   },
+  // The real GitHub CLI (pinned; tests/gh/fetch-gh.mjs fetches it once per machine) against its own serve.
+  { name: "gh", cmd: [node, "tests/gh/run.mjs", "--serve"], prebuilt: true },
   // Its serve builds (it must: it tests a cold engine), and a build of the web UI can't run beside
   // unit's (apps/web/test/ui.test.mjs runs `astro build` into the same apps/web/dist): after unit.
   { name: "serve", cmd: [node, "tests/serve/run.mjs"], when: () => existsSync(join(root, "tests/serve/run.mjs")), after: "unit" },
