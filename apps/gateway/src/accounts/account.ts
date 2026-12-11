@@ -289,12 +289,12 @@ export class Account extends DurableObject<Env> {
    * list of site admins, for notification recipients) comes from its own outbox; the envelope's
    * `organization` is the account itself, users and bots too.
    */
-  async create(a: { id: number; login: string; type: AccountType; name?: string; owner?: string | null; ownerId?: number | null; siteAdmin?: boolean; baseRole?: Role | null }): Promise<boolean> {
+  async create(a: { id: number; login: string; type: AccountType; name?: string; bio?: string; owner?: string | null; ownerId?: number | null; siteAdmin?: boolean; baseRole?: Role | null }): Promise<boolean> {
     if (this.info()) return false;
     this.ctx.storage.transactionSync(() => {
       this.sql.exec(
-        "INSERT INTO account (id, login, type, name, owner, owner_id, site_admin, base_role, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        a.id, a.login, a.type, a.name ?? "", a.owner ?? null, a.owner ? (a.ownerId ?? null) : null, a.siteAdmin ? 1 : 0, a.type === "Organization" ? (a.baseRole ?? "read") : null, Date.now(),
+        "INSERT INTO account (id, login, type, name, bio, owner, owner_id, site_admin, base_role, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        a.id, a.login, a.type, a.name ?? "", a.bio ?? "", a.owner ?? null, a.owner ? (a.ownerId ?? null) : null, a.siteAdmin ? 1 : 0, a.type === "Organization" ? (a.baseRole ?? "read") : null, Date.now(),
       );
       setOrgIdentity(this.sql, { id: a.id, login: a.login });
       emit(this.sql, { type: "account", action: "created", actor: SYSTEM, payload: { account: { id: a.id, login: a.login, type: a.type, ...(a.type === "Bot" ? { owner: a.owner ?? null } : {}) }, site_admin: !!a.siteAdmin } });
