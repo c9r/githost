@@ -563,7 +563,20 @@ async function events(env: Env, url: URL, reader: Reader, repo: string | null, a
     wait: intParam(q.get("wait"), 0, 30),
     last: q.get("last") ? intParam(q.get("last"), 0, 1000) || null : null,
   };
-  return json(await IndexReads.events(env, reader, fq));
+  try {
+    return json(await IndexReads.events(env, reader, fq));
+  } catch (e) {
+    if (!(e instanceof IndexReads.CursorGone)) throw e;
+    // The feed keeps 90 days (docs/RETENTION.md): what came after this cursor may be gone, so say so.
+    return json(
+      {
+        message: "This cursor is older than the feed's 90-day window: some events after it have expired. Resync from current state, then follow the feed from `cursor`.",
+        cursor: String(e.through),
+        documentation_url: "docs/RETENTION.md",
+      },
+      410,
+    );
+  }
 }
 
 /** A page of a list keyed by name: `?after=<name>&limit=`, and a `Link: rel="next"` when full. */

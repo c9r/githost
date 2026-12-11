@@ -1150,6 +1150,16 @@ arrives or `wait` seconds pass (the wait happens inside the index, as one call).
 newest N matching events, oldest first, with the cursor at the head, so a UI can open on recent
 activity and then poll `after=cursor` (ignores `wait`).
 
+The feed keeps 90 days (docs/RETENTION.md), and its rows are slim: who did what, where. Text is
+cut to 280 characters (ending `…`), a nested object keeps what identifies it (`id`, `number`,
+`login`, `name`, `full_name`, `tag_name`, `title`, `state`, `merged`, `status`, `conclusion`,
+`url`, `reason`, `type`, `sha`, `ref`, `head_branch`, `head_sha`, `at`, and its own objects' so reduced), lists
+keep 5 items (the first four and the last), and `notify` keeps 20 participants and its subject. The whole payload is
+the repository's: `GET /api/v3/repos/:owner/:repo/events` has its newest 300 events of the last
+90 days, as GitHub's event list. An `after` older than the window gets `410`
+`{message, cursor, documentation_url}`: some events after it have expired. Read the current
+state, then follow the feed from the returned `cursor`.
+
 Every `GET` works with only the `githost_session` cookie, so browsers can load the feed and
 `raw` links directly.
 
@@ -1167,7 +1177,7 @@ Every `GET` works with only the `githost_session` cookie, so browsers can load t
 | `review.merged` | `review`, `mergedOid`, `method`, `target` |
 | `review.suggestions_applied` | `review`, `comments`, `head` |
 | `issues`, `pull_request`, `issue_comment`, `pull_request_review`, `pull_request_review_comment`, `label`, `milestone`, `reaction` | `action`, `number`, `title`, `pull`, `notify`, and per action (see "Issues and pull requests") |
-| `release` | `action` (GitHub's: `created`, `published`, `released`, `prereleased`, `edited` with `changes: {name?, body?, tag_name?: {from}}`, `unpublished`, `deleted`), `release` (the full release object, as `GET …/releases/{id}` returns it). While a release is a draft it gets only `created`, `edited` and `deleted` (making one a draft again is `unpublished`); publishing (on create or by `PATCH draft: false`) adds `published` and then `released` or `prereleased`, and notifies the repository's watchers (subject `Release`). Assets have no events (as on GitHub): the release object lists them. |
+| `release` | `action` (GitHub's: `created`, `published`, `released`, `prereleased`, `edited` with `changes: {name?, body?, tag_name?: {from}}`, `unpublished`, `deleted`), `release` (the release's identity in the feed: `id`, `name`, `tag_name`, `url`; the full object in the repository's events). While a release is a draft it gets only `created`, `edited` and `deleted` (making one a draft again is `unpublished`); publishing (on create or by `PATCH draft: false`) adds `published` and then `released` or `prereleased`, and notifies the repository's watchers (subject `Release`). Assets have no events (as on GitHub): the release object lists them. |
 | `fork` (in the parent) | `forkee`: the new repository (`full_name`, `fork: true`, `default_branch`, `parent`, …) |
 
 `agent`/`kind` is who caused the event. A merge produces both `review.merged` and
@@ -1359,7 +1369,7 @@ The hook shape is GitHub's: `type`, `id`, `name`, `active`, `events`, `config` (
 
 `issue_comment` and `pull_request_review_comment` (created, edited, deleted) carry GitHub's payload: `action`, `changes` when edited, `comment` as the REST API shapes it (`GET …/issues/comments/:id`, `GET …/pulls/comments/:id`), and `issue` (an issue comment; on a pull request's conversation it has `pull_request` links) or `pull_request` (a review comment) as `GET …/issues/:n` and `GET …/pulls/:n` shape them. The comment's `body` is the event's own: what was written, or edited to; a deleted comment is sent as it was. The issue or pull request is as it stands when the delivery is prepared, which is usually within a second of the event.
 
-Events delivered: `push` (`ref`, `before`, `after`, `created`, `deleted`, `head_commit`, `pusher`, plus our `reason`), `create` and `delete` for branches and tags, `repository`, `member`, `ping`, and our `review.*` until pull requests replace them. A `5xx`, a timeout (10 s) or a failed connection is retried after 1 min, 5 min, 30 min, 2 h and 6 h, then given up. A `4xx` isn't retried. Every attempt is in the delivery log. Deliveries are kept 30 days after `delivered_at`, and at most the last 500 per hook (docs/RETENTION.md). A delivery's stored request and response bodies stop at 64 KB (65,536 characters), followed by `[githost: cut at 65,536 of N characters]`. Redelivering a cut request rebuilds the body from its event while the event is still kept (7 days). After that the redelivery answers `422`.
+Events delivered: `push` (`ref`, `before`, `after`, `created`, `deleted`, `head_commit`, `pusher`, plus our `reason`), `create` and `delete` for branches and tags, `repository`, `member`, `ping`, and our `review.*` until pull requests replace them. A `5xx`, a timeout (10 s) or a failed connection is retried after 1 min, 5 min, 30 min, 2 h and 6 h, then given up. A `4xx` isn't retried. Every attempt is in the delivery log. Deliveries are kept 30 days after `delivered_at`, and at most the last 500 per hook (docs/RETENTION.md). A delivery's stored request and response bodies stop at 64 KB (65,536 characters), followed by `[githost: cut at 65,536 of N characters]`. Redelivering a cut request rebuilds the body from its event while the repository still keeps the event: 7 days after it was sent, or up to 90 days while it is among the repository's newest 300. After that the redelivery answers `422`.
 
 **Targets.** A hook's URL must be a public address. Loopback, private, link-local and other non-public address literals (in any notation, IPv4-mapped IPv6 included), `localhost`, `.local`, `.internal` and single-label names are refused with `422` when the hook is saved, and again before each delivery (a refused delivery is logged as `refused: …` and not retried). Redirects aren't followed, the log keeps at most the first 4 KB of a response and reads no more, and a failed connection is logged only as `failed to connect`. An operator whose hooks must reach a private network sets the `WEBHOOK_PRIVATE_TARGETS` variable to `allow` (docs/DEPLOY.md).
 
@@ -1821,7 +1831,7 @@ The router checks each route's action with `can()` first: `metadata:read` for th
 | `PUT /api/v3/repos/:owner/:repo/collaborators/:username` `{permission?, ref_patterns?}` | `members:admin` | 201 with GitHub's invitation shape (`accepted: true`: added at once) when new; 204 when changed. `permission` defaults to `push`. Ours: `ref_patterns` (a list, or null for every ref) limits their writes to matching refs. 2 subrequests. |
 | `DELETE /api/v3/repos/:owner/:repo/collaborators/:username` | `members:admin` | 204. 1 subrequest. |
 | `GET /api/v3/repos/:owner/:repo/teams` | `metadata:read` | the teams granted it: `{id, slug, name, permission, role_name, permissions, ...}`. 4 subrequests. |
-| `GET /api/v3/repos/:owner/:repo/events` | `metadata:read` | GitHub's events, newest first, at most 300: `PushEvent`, `CreateEvent`, `DeleteEvent`, and `<Type>Event` for the rest (`PullRequestEvent`, `IssuesEvent`, `ReleaseEvent`, `WorkflowRunEvent`, ...). Ours: `githost`, the feed row as `/api/events` has it. 2 subrequests. |
+| `GET /api/v3/repos/:owner/:repo/events` | `metadata:read` | GitHub's events, newest first, at most 300 and none older than 90 days, read from the repository itself with payloads whole: `PushEvent`, `CreateEvent`, `DeleteEvent`, and `<Type>Event` for the rest (`PullRequestEvent`, `IssuesEvent`, `ReleaseEvent`, `WorkflowRunEvent`, ...). Ours: `githost`, the event in `/api/events`'s shape, unslimmed. 2 subrequests. |
 
 ## Code search (`/api/v3`, GitHub's shapes)
 

@@ -12,6 +12,7 @@ import { appliedMigrations, recordMigration } from "./migrate";
 import accounts0001 from "../migrations/d1-accounts/0001-registry.sql";
 import accounts0002 from "../migrations/d1-accounts/0002-repos-fts.sql";
 import index0001 from "../migrations/d1-index/0001-index.sql";
+import index0002 from "../migrations/d1-index/0002-window.sql";
 
 export interface D1Migration {
   version: number;
@@ -25,7 +26,10 @@ export const D1_MIGRATIONS = {
     { version: 1, name: "registry", sql: accounts0001 },
     { version: 2, name: "repos-fts", sql: accounts0002 },
   ],
-  index: [{ version: 1, name: "index", sql: index0001 }],
+  index: [
+    { version: 1, name: "index", sql: index0001 },
+    { version: 2, name: "window", sql: index0002 },
+  ],
 } as const satisfies Record<string, readonly D1Migration[]>;
 
 export type D1Name = keyof typeof D1_MIGRATIONS;
