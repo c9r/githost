@@ -1,38 +1,80 @@
 ---
 // Compare two refs: where they stand (ahead/behind/diverged), the commits head adds (oldest
-// first), and the changes from their merge base. Two API calls: refs for the pickers, compare.
+// first), and the changes from their merge base. Between two branches, and for a viewer with
+// write access, "Open a pull request" sits above them: title and description (prefilled from the
+// one commit, or from the branch's name), posted to GitHub's POST /pulls; the new pull request
+// opens. Calls: refs for the pickers, the repository, compare, and (branches only) the open pull
+// request for this head and base, if there is one.
+import Button from "../../../components/Button.astro";
 import CommitTable from "../../../components/CommitTable.astro";
 import Diff from "../../../components/Diff.astro";
 import Flash from "../../../components/Flash.astro";
+import Icon from "../../../components/Icon.astro";
 import Oid from "../../../components/Oid.astro";
+import Ref from "../../../components/Ref.astro";
 import Layout from "../../../layouts/Layout.astro";
 import type { Compare } from "../../../lib/api";
 import { ApiError, overCap } from "../../../lib/api";
-import { archivePath, commitPath, commitsPath, comparePath, plural, refName, repoParam } from "../../../lib/format";
+import { viewerCan } from "../../../lib/can";
+import type { Pull } from "../../../lib/collab";
+import { failure } from "../../../lib/collab-forms";
+import { archivePath, commitPath, commitsPath, comparePath, plural, pullPath, refName, repoParam } from "../../../lib/format";
 import { load } from "../../../lib/page";
+import { proposalDefaults } from "../../../lib/propose";
 
 const name = repoParam(Astro.params);
+const { api } = Astro.locals;
 const q = Astro.url.searchParams;
-const refs = await load(Astro, () => Astro.locals.api.refs(name));
-if (refs instanceof Response) return refs;
+
+// A post opens the pull request, then goes to it; refused, the form shows why and keeps what was typed.
+let posted: { title: string; body: string } | null = null;
+let refused: string | null = null;
+if (Astro.request.method === "POST") {
+  const form = await Astro.request.formData();
+  posted = { title: String(form.get("title") ?? "").trim(), body: String(form.get("body") ?? "") };
+  const base = String(form.get("base") ?? "");
+  const head = String(form.get("head") ?? "");
+  if (!posted.title) refused = "Give the pull request a title.";
+  else {
+    try {
+      const draft = form.get("draft") === "1";
+      const p = await api.createPull(name, { title: posted.title, body: posted.body, base, head, ...(draft ? { draft } : {}) });
+      return Astro.redirect(`${pullPath(name, p.number)}?${new URLSearchParams({ done: `Opened ${draft ? "draft " : ""}pull request #${p.number}.` })}`, 303);
+    } catch (e) {
+      refused = failure(e);
+    }
+  }
+}
+
+const both = await load(Astro, () => Promise.all([api.refs(name), api.repo(name)]));
+if (both instanceof Response) return both;
+const [refs, repo] = both;
 const branches = refs.filter((r) => r.name.startsWith("refs/heads/")).map((r) => refName(r.name));
 const tags = refs.filter((r) => r.name.startsWith("refs/tags/")).map((r) => refName(r.name));
-const repo = await load(Astro, () => Astro.locals.api.repo(name));
-if (repo instanceof Response) return repo;
 const base = q.get("base") || repo.defaultBranch || "";
 const head = q.get("head") || "";
+const isBranch = (r: string) => branches.includes(refName(r)) && !/^[0-9a-f]{40}$/.test(r);
+const between = !!base && !!head && isBranch(base) && isBranch(head);
 let cmp: Compare | null = null;
+let existing: Pull | null = null;
 let error: string | null = null;
 // Over the engine's walk caps (refs too far apart): its own words and each side's history.
 let tooFar = false;
 if (base && head) {
-  try {
-    cmp = await Astro.locals.api.compare(name, { base, head, hl: 1 });
-  } catch (e) {
+  const canOpen = between && viewerCan(repo, "contents:write");
+  const [c, open] = await Promise.allSettled([
+    api.compare(name, { base, head, hl: 1 }),
+    canOpen ? api.pulls(name, { state: "open", head: refName(head), base: refName(base), per_page: 1 }) : Promise.resolve(null),
+  ]);
+  if (c.status === "fulfilled") cmp = c.value;
+  else {
+    const e = c.reason;
     if (!(e instanceof ApiError) || e.status >= 500) throw e;
     if (overCap(e)) tooFar = true;
     else error = e.message;
   }
+  if (open.status === "fulfilled") existing = open.value?.items[0] ?? null;
+  else if (!(open.reason instanceof ApiError) || open.reason.status >= 500) throw open.reason;
 }
 const say = cmp && {
   identical: `${refName(head)} and ${refName(base)} are identical.`,
@@ -40,6 +82,17 @@ const say = cmp && {
   behind: `${refName(head)} is ${plural(cmp.behindBy, "commit")} behind ${refName(base)}: nothing to compare.`,
   diverged: `${refName(head)} is ${plural(cmp.aheadBy, "commit")} ahead of and ${plural(cmp.behindBy, "commit")} behind ${refName(base)}.`,
 }[cmp.status];
+// What the proposal section shows: the form, or one line saying why not.
+const proposes = !!cmp && cmp.status !== "identical" && cmp.status !== "behind";
+const propose: "form" | "existing" | "nothing" | "not-branches" | "no-access" | null =
+  !base || !head || error ? null
+  : !between ? "not-branches"
+  : cmp && !proposes ? "nothing"
+  : !viewerCan(repo, "contents:write") ? "no-access"
+  : existing ? "existing"
+  : "form";
+const defaults = posted ?? proposalDefaults(head, cmp?.commits ?? []);
+const counts = cmp ? [plural(cmp.totalCommits, "commit"), ...(cmp.totalFiles != null ? [plural(cmp.totalFiles, "file")] : [])].join(" · ") : null;
 // A picker per side, like the commits page's: branches and tags, plus whatever the URL named that
 // isn't one (a commit id), so the form shows what's being compared.
 const picker = (id: string, label: string, value: string) => ({
@@ -48,7 +101,7 @@ const picker = (id: string, label: string, value: string) => ({
 });
 ---
 <Layout title={`Compare · ${name}`} repo={{ name, tab: "code", code: "compare" }}>
-  <div class="pagehead"><h1>Compare</h1><span class="sub">what a branch, tag or commit adds to another</span></div>
+  <div class="pagehead"><h1>Compare</h1><span class="sub">what a branch, tag or commit adds to another, and a pull request to propose it</span></div>
   <div class="stack-lg">
     <form method="get" class="row comparepick" action={comparePath(name)}>
       {[picker("base", "Base", base), picker("head", "Compare", head)].map((p) => (
@@ -71,6 +124,36 @@ const picker = (id: string, label: string, value: string) => ({
       </Flash>
     )}
     {!cmp && !error && !tooFar && <p class="empty">Choose a base and a ref to compare: a branch, a tag, or a commit id.</p>}
+    {propose === "form" && (
+      <section class="box propose" aria-labelledby="propose-h">
+        <div class="box-header"><h2 id="propose-h" class="box-title">Open a pull request</h2><span class="propose-what small muted"><Icon name="git-pull-request" /> <Ref name={base} /> ← <Ref name={head} />{counts && <> · {counts}</>}</span></div>
+        <form method="post" class="box-body stack" action={comparePath(name, base, head)}>
+          {refused && <Flash variant="danger" title="Not opened." focus>{refused}</Flash>}
+          <div class="field">
+            <label for="pr-title">Title</label>
+            <input id="pr-title" name="title" type="text" required maxlength="1024" value={defaults.title} autocomplete="off" />
+          </div>
+          <div class="field">
+            <label for="pr-body">Description</label>
+            <textarea id="pr-body" name="body" rows="8" aria-describedby="pr-body-hint">{defaults.body}</textarea>
+            <span class="hint" id="pr-body-hint">Markdown. Say what changes and why; mention someone with @name to ask for their view; "Fixes #12" closes that issue on merge.</span>
+          </div>
+          <div class="btn-group propose-actions">
+            <input type="hidden" name="base" value={refName(base)} />
+            <input type="hidden" name="head" value={refName(head)} />
+            <Button type="submit" variant="primary">Create pull request</Button>
+            <Button type="submit" name="draft" value="1">Create draft pull request</Button>
+          </div>
+        </form>
+      </section>
+    )}
+    {refused && propose !== "form" && <Flash variant="danger" title="Not opened." focus>{refused}</Flash>}
+    {propose === "existing" && existing && (
+      <p class="propose-line panel panel-pad"><Icon name="git-pull-request" /><span class="grow"><a href={pullPath(name, existing.number)}>#{existing.number} {existing.title}</a> is already open for <Ref name={head} />.</span><Button size="sm" href={pullPath(name, existing.number)}>View pull request</Button></p>
+    )}
+    {propose === "nothing" && <p class="propose-line muted"><span>Nothing to propose: a pull request needs commits on <Ref name={head} /> that <Ref name={base} /> doesn't have.</span></p>}
+    {propose === "not-branches" && <p class="propose-line muted">Pull requests are between branches: choose a branch on each side to propose one.</p>}
+    {propose === "no-access" && <p class="propose-line muted">Opening a pull request takes write access to {name}.</p>}
     {cmp && (
       <>
         <section class="stack" aria-labelledby="sum-h">
@@ -81,7 +164,7 @@ const picker = (id: string, label: string, value: string) => ({
             <dt>Download</dt><dd class="row"><a href={archivePath(name, head, "tar.gz")}>{refName(head)}.tar.gz</a> <a href={archivePath(name, head, "zip")}>{refName(head)}.zip</a></dd>
           </dl>
         </section>
-        {cmp.status !== "identical" && cmp.status !== "behind" && (
+        {proposes && (
           <section class="stack" aria-labelledby="commits-h">
             <h2 id="commits-h">Commits <span class="muted small">{cmp.totalCommits > cmp.commits.length ? `the first ${cmp.commits.length} of ${cmp.totalCommits}` : ""}</span></h2>
             <CommitTable repo={name} commits={cmp.commits} caption={`Commits in ${refName(head)} not in ${refName(base)}, oldest first`} />
@@ -99,4 +182,10 @@ const picker = (id: string, label: string, value: string) => ({
 </Layout>
 <style>
   .comparepick select { width: auto; min-width: 12rem; max-width: 100%; }
+  .propose { box-shadow: var(--shadow-sm); }
+  .propose .field { max-width: 48rem; }
+  .propose-what { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); overflow-wrap: anywhere; }
+  .propose-actions { flex-wrap: wrap; gap: var(--space-2); }
+  .propose-line { margin-bottom: 0; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); overflow-wrap: anywhere; }
+  .propose-line .grow { flex: 1 1 16rem; }
 </style>
