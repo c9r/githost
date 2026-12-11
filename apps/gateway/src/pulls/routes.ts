@@ -61,16 +61,17 @@ async function openFromFork(c: CollabCtx, f: { repo: RepoName; ref: string }, p:
     have: s.refs.filter((r) => !r.name.startsWith("refs/reviews/")).map((r) => r.oid),
     agent: c.actor.name,
   });
-  const n = unwrap<number>(
+  // The base links the fork's branch to the new pull and returns it: one call, not three.
+  const { n, pull } = unwrap<{ n: number; pull: PullData }>(
     await c.stub.openForkPull(
       c.actor,
       { title: p.title, body: p.body, target: p.target, topic: "", headRef: f.ref, head: src.head!, draft: p.draft, headRepo: f.repo.handle, headKey: src.key ?? storageKey(fa.policy!.id), association: c.association() },
       src.network,
       a.pack,
+      { fork: f.repo.full, base: c.repo, baseKey: c.key },
     ),
   );
-  await fork.linkPull(f.ref, c.repo, c.key, n);
-  return reply(pullJson(c, (await c.stub.pull(n))!), 201, { location: `${c.apiBase}/pulls/${n}` });
+  return reply(pullJson(c, pull), 201, { location: `${c.apiBase}/pulls/${n}` });
 }
 const ZERO = "0".repeat(40);
 

@@ -72,7 +72,8 @@ export const CEILINGS = {
   // Auto-merge (collab-engine's #35): enable/disable, one Repo DO call each plus pullOr404 and auth.
   "PUT {repo}/pulls/{n}/auto-merge": 7, "DELETE {repo}/pulls/{n}/auto-merge": 5,
   "PUT {v3}/pulls/{n}/auto-merge": 7, "DELETE {v3}/pulls/{n}/auto-merge": 5,
-  // POST pulls: 6 from a branch here; 12 from a fork (the fork's auth, its pack adopted by the engine, the open).
+  // POST pulls: 6 from a branch here; 10 from a fork (auth 3, the fork's auth, its source, the base's state,
+  // the engine's adopt, the open; the base DO links the fork and returns the pull: was 12).
   "DELETE {repo}/branches/{branch}/protection": 2, "DELETE {repo}/issues/{n}/assignees": 5,
   "DELETE {repo}/issues/{n}/labels/{name}": 5, "DELETE {repo}/issues/{n}/reactions/{id}": 4,
   "DELETE {repo}/issues/comments/{n}": 5, "DELETE {repo}/pulls/{n}/threads/{n}/resolution": 6,
@@ -102,12 +103,12 @@ export const CEILINGS = {
   "POST {repo}/issues/{n}/assignees": 6, "POST {repo}/issues/{n}/comments": 5,
   "POST {repo}/issues/{n}/labels": 5, "POST {repo}/issues/{n}/reactions": 6,
   "POST {repo}/issues/comments/{n}/reactions": 6, "POST {repo}/labels": 4, "POST {repo}/milestones": 4,
-  "POST {repo}/pulls": 12, "POST {repo}/pulls/{n}/comments": 8, "POST {repo}/pulls/{n}/comments/{n}/replies": 5,
+  "POST {repo}/pulls": 10, "POST {repo}/pulls/{n}/comments": 8, "POST {repo}/pulls/{n}/comments/{n}/replies": 5,
   "POST {repo}/pulls/{n}/requested_reviewers": 7, "POST {repo}/pulls/{n}/reviews": 8,
   "POST {repo}/pulls/{n}/suggestions": 9, "POST {repo}/reviews/{n}/comments": 4,
   "POST {repo}/reviews/{n}/merge": 7, "POST {repo}/reviews/{n}/verdicts": 5, "POST {v3}/issues": 6,
   "POST {v3}/issues/{n}/comments": 5, "POST {v3}/issues/{n}/labels": 5, "POST {v3}/labels": 4,
-  "POST {v3}/milestones": 4, "POST {v3}/pulls": 12, "POST {v3}/pulls/{n}/comments/{n}/replies": 5,
+  "POST {v3}/milestones": 4, "POST {v3}/pulls": 10, "POST {v3}/pulls/{n}/comments/{n}/replies": 5,
   "POST {v3}/pulls/{n}/requested_reviewers": 7, "POST {v3}/pulls/{n}/reviews": 8,
   "PUT {repo}/branches/{branch}/protection": 3, "PUT {repo}/issues/{n}/lock": 4, "PUT {repo}/protected": 2,
   "PUT {repo}/pulls/{n}/merge": 10, "PUT {repo}/pulls/{n}/reviews/{n}/dismissals": 6,
