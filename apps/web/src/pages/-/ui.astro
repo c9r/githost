@@ -1,7 +1,9 @@
 ---
-// The component library, live: every component in every state, rendered by the real components
-// with sample data (no API calls beyond the shell's). Documented in docs/UI.md; shot with every
-// review (scripts/ui-shots.mjs id "ui").
+// The component library, live: every component on main in every variant and state, rendered by
+// the real components with sample data (./_samples.ts; no API calls beyond the shell's), each in
+// light and dark side by side (components/Specimen.astro). Documented in docs/UI.md; shot by the
+// UI gate (tests/ui id "ui") and ui-shots. It grows as components are factored out of pages
+// (program repo, projects/design/system/INVENTORY.md).
 import Blankslate from "../../components/Blankslate.astro";
 import Box from "../../components/Box.astro";
 import Breadcrumbs from "../../components/Breadcrumbs.astro";
@@ -12,7 +14,6 @@ import Confirm from "../../components/Confirm.astro";
 import Counter from "../../components/Counter.astro";
 import DataTable from "../../components/DataTable.astro";
 import Diff from "../../components/Diff.astro";
-import EventItem from "../../components/EventItem.astro";
 import Flash from "../../components/Flash.astro";
 import Icon from "../../components/Icon.astro";
 import { ICONS, type IconName } from "../../components/icons";
@@ -21,18 +22,27 @@ import Label from "../../components/Label.astro";
 import LogTable from "../../components/LogTable.astro";
 import Menu from "../../components/Menu.astro";
 import Oid from "../../components/Oid.astro";
-import PageHeader from "../../components/PageHeader.astro";
 import Pagination from "../../components/Pagination.astro";
+import PageHeader from "../../components/PageHeader.astro";
 import Ref from "../../components/Ref.astro";
 import RepoHeader from "../../components/RepoHeader.astro";
+import Specimen from "../../components/Specimen.astro";
 import StateLabel from "../../components/StateLabel.astro";
 import SubNav from "../../components/SubNav.astro";
 import Time from "../../components/Time.astro";
 import UnderlineNav from "../../components/UnderlineNav.astro";
 import Who from "../../components/Who.astro";
+import Comment from "../../components/collab/Comment.astro";
+import Composer from "../../components/collab/Composer.astro";
+import EventRow from "../../components/collab/EventRow.astro";
+import IssueLabel from "../../components/collab/IssueLabel.astro";
+import IssueState from "../../components/collab/IssueState.astro";
+import MergeBox from "../../components/collab/MergeBox.astro";
+import ReviewForm from "../../components/collab/ReviewForm.astro";
 import Layout from "../../layouts/Layout.astro";
-import type { Commit, DiffFile, GitEvent, LogEntry, RepoDetail } from "../../lib/api";
+import type { Commit, DiffFile, LogEntry, RepoDetail } from "../../lib/api";
 import { commitPath, repoPath } from "../../lib/format";
+import { builder, events, merges, pull, rhea, sam, reader, reactions, writer } from "./_samples";
 
 const now = Date.now();
 // A highlighted diff, as compare renders files[] with hl=1: tokens are data, rendered as text.
@@ -68,14 +78,6 @@ const commits: Commit[] = [
   { oid: oid("1a2b"), parents: [], author: { name: "Builder Bot", email: "builder@agents.example", at: now - 50 * H }, committer: { name: "Builder Bot", email: "builder@agents.example", at: now - 50 * H }, message: "Initial commit", pushedBy: { agent: "planner", at: now - 49 * H } },
   { oid: oid("0f0e"), parents: [], author: { name: "planner", email: "planner@agents.invalid", at: now - 51 * H }, committer: { name: "planner", email: "planner@agents.invalid", at: now - 51 * H }, message: "Scaffold", pushedBy: null },
 ];
-const base = { cursor: "", repo };
-const events: GitEvent[] = [
-  { ...base, id: 1, at: now - 5 * 60_000, agent: "migration-planner-for-legacy-billing-v2", kind: "agent", type: "ref.updated", ref: "refs/heads/agents/migration/billing-regions", old: oid("5e6f"), new: oid("6f70"), reason: "push" },
-  { ...base, id: 2, at: now - H, agent: "builder-7", kind: "agent", type: "review.opened", review: 4, title: "Implement reverse geocoding", target: "refs/heads/main", head: oid("7a8b") },
-  { ...base, id: 3, at: now - 2 * H, agent: "rhea", kind: "human", type: "review.verdict", review: 4, verdict: "approve", body: "Thanks: the fixture with ocean coordinates covers it." },
-  { ...base, id: 4, at: now - 2 * H, agent: "rhea", kind: "human", type: "review.merged", review: 4, mergedOid: oid("3c4d"), method: "merge", target: "refs/heads/main" },
-];
-const states = ["clean", "fast-forward", "conflict", "unknown"];
 const stateMatrix: ["pull" | "issue" | "review" | "run", string[]][] = [
   ["pull", ["open", "draft", "closed", "merged"]],
   ["issue", ["open", "reopened", "completed", "not_planned"]],
@@ -83,19 +85,22 @@ const stateMatrix: ["pull" | "issue" | "review" | "run", string[]][] = [
   ["run", ["queued", "in_progress", "success", "failure", "cancelled", "skipped"]],
 ];
 const swatches: { group: string; names: string[] }[] = [
-  { group: "Surfaces", names: ["bg-canvas", "bg-subtle", "bg-inset", "bg-overlay", "bg-header", "bg-hover", "bg-selected", "bg-neutral"] },
-  { group: "Text and borders", names: ["fg-default", "fg-muted", "border-default", "border-muted", "border-control", "border-current", "focus-color"] },
-  { group: "Roles", names: ["fg-accent", "fg-success", "fg-danger", "fg-done", "fg-attention", "bg-accent-emphasis", "bg-success-emphasis", "bg-danger-emphasis", "bg-done-emphasis"] },
+  { group: "Ground and planes", names: ["bg-page", "bg-canvas", "bg-subtle", "bg-inset", "bg-overlay", "bg-header", "bg-chrome"] },
+  { group: "States of a surface", names: ["bg-hover", "bg-active", "bg-selected", "bg-neutral"] },
+  { group: "Ink and edges", names: ["fg-default", "fg-muted", "fg-subtle", "border-default", "border-muted", "border-control", "border-current", "focus-color"] },
+  { group: "Roles", names: ["fg-accent", "fg-open", "fg-success", "fg-danger", "fg-done", "fg-attention", "bg-primary"] },
+  { group: "Role fills", names: ["bg-accent-emphasis", "bg-success-emphasis", "bg-danger-emphasis", "bg-done-emphasis", "bg-attention-emphasis"] },
   { group: "Tints", names: ["bg-accent-subtle", "bg-success-subtle", "bg-danger-subtle", "bg-done-subtle", "bg-attention-subtle", "diff-add-bg", "diff-del-bg", "diff-hunk-bg"] },
-  { group: "Identity", names: ["mark-agent", "mark-human", "mark-org"] },
 ];
-const typeScale = [["text-2xl", "32px", "Blankslate, sign-in"], ["text-xl", "24px", "h1"], ["text-lg", "20px", "h2, repository name"], ["text-md", "16px", "h3"], ["text-sm", "14px", "body, tables, controls"], ["text-xs", "12px", "meta, labels, counters"]];
+const typeScale = [["text-title", "30px", "a pull request's or issue's title"], ["text-2xl", "32px", "blankslate, sign-in"], ["text-xl", "24px", "h1"], ["text-lg", "20px", "h2, panel headlines"], ["text-md", "16px", "h3, section titles"], ["text-body", "15px", "what people and agents wrote"], ["text-sm", "14px", "UI, tables, controls"], ["text-meta", "13px", "meta lines, sidebar"], ["text-xs", "12px", "counters, labels"]];
 const spaces = [1, 2, 3, 4, 5, 6, 7, 8];
-const sections = ["Tokens", "Icons", "Identity", "Buttons", "Labels", "Counters", "Navigation", "Page header", "Flash", "Blankslate", "Box", "Data tables", "Feed", "Menus", "Confirm", "Inline values", "Clone URL", "Markdown", "Diff", "Repository header"];
+const tones = ["neutral", "accent", "success", "danger", "done", "attention"] as const;
+const toneVars = (t: (typeof tones)[number]) => (t === "neutral" ? "" : `--tone:var(--fg-${t});--tint:var(--bg-${t}-subtle)`);
+const sections = ["Foundations", "Identity", "Actions", "State", "Navigation", "Surfaces", "Feedback", "Data", "Code", "Conversation", "Shell"];
 // What the engine's readme action emits (pulldown-cmark + ammonia): plain CommonMark + GFM.
 const markdownSample = [
   '<h1 id="user-content-atlas">atlas</h1>',
-  '<p>A CSV toolkit with <strong>quote-aware</strong> parsing, <em>streaming</em> output, <code>inline code</code>, <del>a removed claim</del>, and a <a href="#markdown">link</a>.<sup class="footnote-reference"><a href="#user-content-fn-1">1</a></sup></p>',
+  '<p>A CSV toolkit with <strong>quote-aware</strong> parsing, <em>streaming</em> output, <code>inline code</code>, <del>a removed claim</del>, and a <a href="#code">link</a>.<sup class="footnote-reference"><a href="#user-content-fn-1">1</a></sup></p>',
   '<h2 id="user-content-install">Install</h2>',
   '<pre><code class="language-sh">git clone http://127.0.0.1:8787/r/atlas.git\ncd atlas &amp;&amp; cargo build --release --features streaming,quote-aware-parsing</code></pre>',
   '<h3 id="user-content-usage">Usage</h3>',
@@ -114,262 +119,268 @@ const slug = (s: string) => s.toLowerCase().replace(/[^a-z]+/g, "-");
 const iconNames = Object.keys(ICONS) as IconName[];
 ---
 <Layout title="Component library">
-  <PageHeader title="Component library" description="Every component in apps/web/src/components, live, in every state. Conventions and props: docs/UI.md. Toggle your system theme to see dark." />
+  <PageHeader title="Component library" description="Every component on main, in every variant and state, light and dark side by side. What each is for and its props: docs/UI.md." />
   <nav aria-label="Library sections" class="ui-toc">
     <ul>{sections.map((s) => <li><a href={`#${slug(s)}`}>{s}</a></li>)}</ul>
   </nav>
 
-  <div class="stack-lg ui">
-    <section id="tokens" aria-labelledby="tokens-h" class="stack">
-      <h2 id="tokens-h">Tokens</h2>
-      <p class="muted">styles/tokens.css. Colors are light-dark() pairs; use the role, never a hex value.</p>
+  <div class="ui">
+    <section id="foundations" aria-labelledby="foundations-h">
+      <h2 id="foundations-h">Foundations</h2>
+      <p class="ui-lede">styles/tokens.css. Colors are light-dark() pairs: use the role, never a value.</p>
       {swatches.map((g) => (
-        <div class="stack-sm">
-          <h3>{g.group}</h3>
-          <ul class="swatches">
-            {g.names.map((n) => <li><span class="swatch" style={`background:var(--${n})`}></span><code>--{n}</code></li>)}
-          </ul>
-        </div>
+        <Specimen title={g.group}>
+          <ul class="swatches">{g.names.map((n) => <li><span class="swatch" style={`background:var(--${n})`}></span><code>--{n}</code></li>)}</ul>
+        </Specimen>
       ))}
-      <h3>Type scale</h3>
-      <ul class="box box-rows">
-        {typeScale.map(([n, px, use]) => <li class="box-row"><span class="box-row-main" style={`font-size:var(--${n});line-height:var(--lh-tight)`}>Agents and people, side by side</span><span class="box-row-side"><code>--{n}</code> {px} · {use}</span></li>)}
-      </ul>
-      <h3>Space</h3>
-      <ul class="spaces">
-        {spaces.map((n) => <li><span class="space" style={`width:var(--space-${n})`}></span><code>--space-{n}</code></li>)}
-      </ul>
-      <h3>Radius and elevation</h3>
-      <div class="row">
-        {["sm", "md", "lg", "full"].map((r) => <span class="radius" style={`border-radius:var(--radius-${r})`}><code>--radius-{r}</code></span>)}
-        <span class="radius overlay"><code>--shadow-overlay</code></span>
-      </div>
-    </section>
-
-    <section id="icons" aria-labelledby="icons-h" class="stack">
-      <h2 id="icons-h">Icons</h2>
-      <p class="muted">Icon.astro: Octicons 19.43.0 (MIT), 16px, currentColor, decorative unless given a label.</p>
-      <ul class="icons">{iconNames.map((n) => <li><Icon name={n} /><code>{n}</code></li>)}</ul>
-    </section>
-
-    <section id="identity" aria-labelledby="identity-h" class="stack">
-      <h2 id="identity-h">Identity</h2>
-      <p class="muted">IdentityMark: square for agents, round for people, softer square for organizations. Who: the mark and the linked name.</p>
-      {(["agent", "human", "Organization"] as const).map((k) => (
-        <div class="row">{([16, 20, 24, 32, 48, 64] as const).map((s) => <IdentityMark name={k === "agent" ? "builder-7" : k === "human" ? "rhea" : "acceptance"} kind={k} size={s} />)}<span class="muted">{k === "human" ? "person" : k === "agent" ? "agent" : "organization"}</span></div>
-      ))}
-      <div class="row">
-        <Who name="builder-7" kind="agent" showKind />
-        <Who name="rhea" kind="human" showKind />{" "}<span class="muted">showKind: only agents get a label</span>
-        <Who name="acceptance" kind="Organization" link={false} />
-        <span class="narrow-who"><Who name="migration-planner-for-legacy-billing-v2" kind="agent" /></span>
-      </div>
-    </section>
-
-    <section id="buttons" aria-labelledby="buttons-h" class="stack">
-      <h2 id="buttons-h">Buttons</h2>
-      {(["default", "primary", "danger", "outline-danger", "invisible", "link"] as const).map((v) => (
+      <Specimen title="Type" note="Red Hat Text by role; weight by role: 600 heads, 500 names and controls, 400 everything read" wide>
+        <ul class="ui-scale">{typeScale.map(([n, px, use]) => <li><span style={`font-size:var(--${n});line-height:var(--lh-tight)`}>Agents and people, side by side</span><code class="muted">--{n} {px} · {use}</code></li>)}</ul>
+      </Specimen>
+      <Specimen title="Space, corners and depth" note="a 4px base; bordered things are square, pills and people round; sheets lift with --shadow-card, menus with --shadow-overlay">
+        <ul class="spaces">{spaces.map((n) => <li><span class="space" style={`width:var(--space-${n})`}></span><code>--space-{n}</code></li>)}</ul>
         <div class="row">
-          {(["sm", "md", "lg"] as const).map((s) => <Button variant={v} size={s}>{v === "default" ? "Comment" : v === "primary" ? "Merge" : v === "danger" ? "Yes, revoke access" : v === "outline-danger" ? "Reject" : v === "invisible" ? "Edit" : "Sign out"}</Button>)}
-          <Button variant={v} icon="git-merge">With icon</Button>
-          <Button variant={v} disabled>Disabled</Button>
-          <code class="muted">variant="{v}"</code>
+          {["sm", "md", "full"].map((r) => <span class="radius" style={`border-radius:var(--radius-${r})`}><code>--radius-{r}</code></span>)}
+          <span class="radius card"><code>--shadow-card</code></span>
+          <span class="radius overlay"><code>--shadow-overlay</code></span>
         </div>
-      ))}
-      <div class="row"><Button href="#buttons" icon="link-external">A link styled as a button</Button></div>
+      </Specimen>
+      <div class="ui-plain">
+        <h3>Icons</h3>
+        <p class="ui-lede">Icon.astro: Octicons (MIT), 16px, currentColor, decorative unless given a label.</p>
+        <ul class="icons">{iconNames.map((n) => <li><Icon name={n} /><code>{n}</code></li>)}</ul>
+      </div>
     </section>
 
-    <section id="labels" aria-labelledby="labels-h" class="stack">
-      <h2 id="labels-h">Labels</h2>
-      <p class="muted">Label: a fact (neutral unless it carries a status). StateLabel: a state, always icon + word.</p>
-      <div class="row">{(["default", "accent", "success", "danger", "done", "attention"] as const).map((v) => <Label variant={v}>{v}</Label>)}</div>
-      <div class="row">{(["default", "accent", "success", "danger", "done", "attention"] as const).map((v) => <Label variant={v} size="sm">{v} sm</Label>)}</div>
-      <h3>StateLabel by kind</h3>
-      <ul class="box box-rows state-matrix">
-        {stateMatrix.map(([k, ss]) => <li class="box-row"><code class="state-kind">kind="{k}"</code><span class="box-row-main row">{ss.map((s) => <StateLabel kind={k} state={s} />)}</span></li>)}
-      </ul>
-      <div class="row">{stateMatrix.flatMap(([k, ss]) => ss.map((s) => <StateLabel kind={k} state={s} size="sm" />))}</div>
-      <h3>Merge state</h3>
-      <div class="row">{states.map((s) => <StateLabel state={s} />)}</div>
+    <section id="identity" aria-labelledby="identity-h">
+      <h2 id="identity-h">Identity</h2>
+      <Specimen title="IdentityMark" note="square agent, round person, softer square organization; one of eight identity hues per name; size 16–64">
+        {(["agent", "human", "Organization"] as const).map((k) => (
+          <div class="row">{([16, 20, 24, 32, 48, 64] as const).map((s) => <IdentityMark name={k === "agent" ? "builder-7" : k === "human" ? "rhea" : "acceptance"} kind={k} size={s} />)}</div>
+        ))}
+      </Specimen>
+      <Specimen title="Who" note="the mark and the linked name; showKind labels agents only; a long name ends in an ellipsis">
+        <div class="row"><Who name="builder-7" kind="agent" showKind /><Who name="rhea" kind="human" showKind /><Who name="acceptance" kind="Organization" link={false} /></div>
+        <p>Pushed by <Who name="planner" kind="agent" forWhom="ines" /> an hour ago.</p>
+        <span class="narrow-who"><Who name="migration-planner-for-legacy-billing-v2" kind="agent" /></span>
+      </Specimen>
     </section>
 
-    <section id="counters" aria-labelledby="counters-h" class="stack">
-      <h2 id="counters-h">Counters</h2>
-      <div class="row"><span>Open<Counter n={3} srLabel="open" /></span><span>Many<Counter n={1250} /></span><span>Unread<Counter n={7} variant="primary" srLabel="unread" /></span></div>
+    <section id="actions" aria-labelledby="actions-h">
+      <h2 id="actions-h">Actions</h2>
+      <Specimen title="Button" note="variant default, primary (the view's one), merge (the one green), danger, outline-danger, invisible, link; size sm, md, lg; icon; disabled; href" wide>
+        {(["default", "primary", "danger", "outline-danger", "invisible", "link"] as const).map((v) => (
+          <div class="row">
+            {(["sm", "md", "lg"] as const).map((s) => <Button variant={v} size={s}>{v === "default" ? "Comment" : v === "primary" ? "Create" : v === "danger" ? "Yes, revoke access" : v === "outline-danger" ? "Revoke…" : v === "invisible" ? "Edit" : "Sign out"}</Button>)}
+            <Button variant={v} icon="git-merge">With icon</Button>
+            <Button variant={v} disabled>Disabled</Button>
+            <code class="muted">variant="{v}"</code>
+          </div>
+        ))}
+        <div class="row"><button type="button" class="btn btn-merge"><Icon name="git-merge" />Merge into main</button><code class="muted">.btn-merge</code><Button href="#actions" icon="link-external">A link that looks like a button</Button></div>
+      </Specimen>
     </section>
 
-    <section id="navigation" aria-labelledby="navigation-h" class="stack">
+    <section id="state" aria-labelledby="state-h">
+      <h2 id="state-h">State</h2>
+      <Specimen title="StateLabel by kind" note="a state: icon, word and color; md fills, sm tints (tables and lists)" wide>
+        <ul class="ui-matrix">
+          {stateMatrix.map(([k, ss]) => <li><code class="state-kind">kind="{k}"</code><span class="row">{ss.map((s) => <StateLabel kind={k} state={s} />)}</span><span class="row">{ss.map((s) => <StateLabel kind={k} state={s} size="sm" />)}</span></li>)}
+          <li><code class="state-kind">merge</code><span class="row">{["clean", "fast-forward", "conflict", "unknown"].map((s) => <StateLabel state={s} />)}</span></li>
+        </ul>
+      </Specimen>
+      <Specimen title="IssueState" note="a pull request's or issue's state, from its fields: open, draft, merged, closed, not planned">
+        <div class="row"><IssueState state="open" pull={{ merged: false }} /><IssueState state="open" pull={{ merged: false, draft: true }} /><IssueState state="closed" pull={{ merged: true }} /><IssueState state="closed" pull={{ merged: false }} /></div>
+        <div class="row"><IssueState state="open" /><IssueState state="closed" reason="completed" /><IssueState state="closed" reason="not_planned" /><IssueState state="open" size="sm" /></div>
+      </Specimen>
+      <Specimen title="Label" note="a fact, neutral unless it carries a role; size sm">
+        <div class="row">{(["default", "accent", "success", "danger", "done", "attention"] as const).map((v) => <Label variant={v}>{v}</Label>)}</div>
+        <div class="row">{(["default", "accent", "success", "danger", "done", "attention"] as const).map((v) => <Label variant={v} size="sm">{v}</Label>)}</div>
+        <div class="row"><IssueLabel label={{ name: "geocoding", color: "1f7a3d" }} /><IssueLabel label={{ name: "docs", color: "5b4a8a" }} href="#state" /><IssueLabel label={{ name: "no color" }} /></div>
+      </Specimen>
+      <Specimen title="Disc" note=".disc: a status icon on a toned circle (merge requirements, checks); set --tone and --tint">
+        <div class="row">{tones.map((t) => <span class="disc" style={toneVars(t)}><Icon name={t === "success" ? "check" : t === "danger" ? "x" : t === "attention" ? "clock" : t === "done" ? "git-merge" : t === "accent" ? "eye" : "dot-fill"} /></span>)}</div>
+      </Specimen>
+      <Specimen title="Counter" note="a count on a tab, heading or filter; primary for unread">
+        <div class="row"><span>Open<Counter n={3} srLabel="open" /></span><span>Many<Counter n={1250} /></span><span>Unread<Counter n={7} variant="primary" srLabel="unread" /></span></div>
+      </Specimen>
+    </section>
+
+    <section id="navigation" aria-labelledby="navigation-h">
       <h2 id="navigation-h">Navigation</h2>
-      <h3>UnderlineNav</h3>
-      <UnderlineNav label="Example tabs" items={[{ label: "Code", href: "#navigation", icon: "code", current: true }, { label: "Issues", href: "#navigation", icon: "issue-opened", count: 12, countLabel: "open" }, { label: "Pull requests", href: "#navigation", icon: "git-pull-request", count: 3, countLabel: "open" }, { label: "Actions", href: "#navigation", icon: "play" }, { label: "Settings", href: "#navigation", icon: "gear" }]} />
-      <h3>The current-item bar</h3>
-      <p class="muted">One rule for every selected tab: a flat 2px bar along the straight part of the bottom edge (components.css). The header's sections and its icon buttons use it too, on the selected tint.</p>
-      <div class="row ui-bar-demo">
-        <nav class="sections" aria-label="Example sections"><ul><li><a href="#navigation">Overview</a></li><li><a href="#navigation" aria-current="page">Repositories</a></li><li><a href="#navigation">Pull requests</a></li></ul></nav>
-        <a class="icon-btn" href="#navigation" aria-current="page" aria-label="Example: notifications, the current page"><Icon name="bell" /></a>
-      </div>
-      <h3>SubNav</h3>
-      <SubNav label="Example views" items={[{ label: "Overview", href: "#navigation", icon: "home", current: true }, { label: "Files", href: "#navigation", icon: "file-directory-fill" }, { label: "Commits", href: "#navigation", icon: "git-commit" }, { label: "Ref log", href: "#navigation", icon: "history" }]} />
-      <SubNav label="Example filter" items={[{ label: "Open", href: "#navigation", count: 4 }, { label: "Approved", href: "#navigation", count: 1, current: true }, { label: "Merged", href: "#navigation", count: 28 }, { label: "Rejected", href: "#navigation", count: 0 }, { label: "All", href: "#navigation" }]} />
-      <h3>Breadcrumbs</h3>
-      <Breadcrumbs items={[{ label: "Agents", href: "#navigation" }, { label: "builder-7", href: "#navigation" }, { label: "Tokens" }]} />
-      <h3>Pagination</h3>
-      <Pagination label="Example pages" newest="#navigation" newer="#navigation" older="#navigation" />
-    </section>
-
-    <section id="page-header" aria-labelledby="page-header-h" class="stack">
-      <h2 id="page-header-h">Page header</h2>
-      <p class="muted">The page's one h1 (shown here as a figure; the real one is at the top of this page): title + status, actions, one line of context.</p>
-      <div class="box box-body" role="figure" aria-label="Page header example">
-        <div class="page-header">
-          <div class="page-header-title"><p class="h1-like">Implement reverse geocoding</p><StateLabel state="open" /></div>
-          <div class="page-header-actions"><Button>Edit</Button><Button variant="primary">Merge</Button></div>
-          <p class="page-header-desc"><Who name="builder-7" kind="agent" /> wants to move <Ref name="refs/heads/main" /> to <Oid oid={oid("7a8b")} /></p>
+      <Specimen title="UnderlineNav" note="tabs between pages: repository, profile, organization" wide>
+        <UnderlineNav label="Example tabs" items={[{ label: "Code", href: "#navigation", icon: "code", current: true }, { label: "Issues", href: "#navigation", icon: "issue-opened", count: 12, countLabel: "open" }, { label: "Pull requests", href: "#navigation", icon: "git-pull-request", count: 3, countLabel: "open" }, { label: "Actions", href: "#navigation", icon: "play" }, { label: "Settings", href: "#navigation", icon: "gear" }]} />
+      </Specimen>
+      <Specimen title="The current-item bar" note="one rule for every selected tab: a flat 2px clay bar; the header's sections use it too">
+        <div class="row ui-bar-demo">
+          <nav class="sections" aria-label="Example sections"><ul><li><a href="#navigation">Overview</a></li><li><a href="#navigation" aria-current="page">Repositories</a></li><li><a href="#navigation">Agents</a></li><li><a href="#navigation">Activity</a></li></ul></nav>
         </div>
-      </div>
+      </Specimen>
+      <Specimen title="SubNav" note="segmented links between views of one thing, and state filters; the current one on the selected fill">
+        <SubNav label="Example views" items={[{ label: "Files", href: "#navigation", icon: "file-directory-fill", current: true }, { label: "Commits", href: "#navigation", icon: "git-commit" }, { label: "Ref log", href: "#navigation", icon: "history" }]} />
+        <SubNav label="Example filter" items={[{ label: "Open", href: "#navigation", count: 4 }, { label: "Closed", href: "#navigation", count: 28, current: true }, { label: "All", href: "#navigation" }]} />
+      </Specimen>
+      <Specimen title="Breadcrumbs and Pagination" note="where a page sits; cursor paging">
+        <Breadcrumbs items={[{ label: "Agents", href: "#navigation" }, { label: "builder-7", href: "#navigation" }, { label: "Tokens" }]} />
+        <Pagination label="Example pages" newest="#navigation" newer="#navigation" older="#navigation" />
+      </Specimen>
+      <Specimen title="Menu" note="native <details>: Enter or Space opens, Tab moves through, Escape closes; shown open">
+        <div class="menus-demo">
+          <Menu label="Sort" caret open>
+            <ul class="menu-list"><li><a href="#navigation" aria-current="page"><Icon name="check" />Recently updated</a></li><li><a href="#navigation"><Icon name="clock" />Least recently updated</a></li></ul>
+          </Menu>
+        </div>
+      </Specimen>
     </section>
 
-    <section id="flash" aria-labelledby="flash-h" class="stack">
-      <h2 id="flash-h">Flash</h2>
-      <Flash title="Heads up.">Reviews opened by agents show up in the Overview.</Flash>
-      <Flash variant="success" title="Done.">Merged into <Ref name="main" /> as <Oid oid={oid("3c4d")} />.</Flash>
-      <Flash variant="attention" title="Copy this token now.">It won't be shown again.<Button slot="actions" size="sm">Dismiss</Button></Flash>
-      <Flash variant="danger" title="Not done.">The target branch moved while merging. Try again.</Flash>
+    <section id="surfaces" aria-labelledby="surfaces-h">
+      <h2 id="surfaces-h">Surfaces</h2>
+      <Specimen title="Box" note="a bordered sheet with an optional head; flush for rows; danger for what can't be undone">
+        <Box title="About" level={3} id="ui-box">
+          <dl class="facts"><dt>Default</dt><dd><Ref name="refs/heads/main" /></dd><dt>Protected</dt><dd><Ref name="refs/heads/main" /></dd></dl>
+          <Button slot="actions" size="sm" variant="invisible">Edit</Button>
+        </Box>
+        <Box flush>
+          <ul class="box-rows">
+            <li class="box-row"><Icon name="file-directory-fill" /><div class="box-row-main"><a href="#surfaces">src</a></div><div class="box-row-side">Route requests by path · <Time at={now - 4 * 24 * H} /></div></li>
+            <li class="box-row"><Icon name="file" /><div class="box-row-main"><a href="#surfaces">README.md</a></div><div class="box-row-side">Tighten README · <Time at={now - 2 * 24 * H} /></div></li>
+          </ul>
+        </Box>
+        <Box flush danger>
+          <ul class="box-rows">
+            <li class="box-row"><div class="box-row-main"><strong>Delete this repository</strong><div class="box-row-meta">Once you delete a repository, there is no going back.</div></div><div class="box-row-side"><Button variant="outline-danger" size="sm" href="#surfaces">Delete…</Button></div></li>
+          </ul>
+        </Box>
+      </Specimen>
+      <Specimen title="Page header" note="the page's one h1 (shown as a figure here), its status, actions and one line of context">
+        <div class="page-header" role="figure" aria-label="Page header example">
+          <div class="page-header-title"><p class="h1-like">Ref log</p><Label>Private</Label></div>
+          <div class="page-header-actions"><Button variant="primary">New repository</Button></div>
+          <p class="page-header-desc">Every ref update in <Ref name="atlas" />, newest first.</p>
+        </div>
+      </Specimen>
     </section>
 
-    <section id="blankslate" aria-labelledby="blankslate-h" class="stack">
-      <h2 id="blankslate-h">Blankslate</h2>
-      <Blankslate icon="git-pull-request" title="No open reviews">Agents open one with <code>git push origin HEAD:refs/for/main</code>.<Button slot="action" variant="primary">Read how</Button></Blankslate>
-      <Blankslate title="Nothing new since you last looked" />
+    <section id="feedback" aria-labelledby="feedback-h">
+      <h2 id="feedback-h">Feedback</h2>
+      <Specimen title="Flash" note="the outcome of a post, a warning, information; actions slot; focused after a post">
+        <Flash title="Heads up.">Pull requests opened by agents show up in the Overview.</Flash>
+        <Flash variant="success" title="Done.">Merged into <Ref name="main" /> as <Oid oid={oid("3c4d")} />.</Flash>
+        <Flash variant="attention" title="Copy this token now.">It won't be shown again.<Button slot="actions" size="sm">Dismiss</Button></Flash>
+        <Flash variant="danger" title="Not done.">The target branch moved while merging. Try again.</Flash>
+      </Specimen>
+      <Specimen title="Blankslate" note="what would be here and how it gets here; bare without its frame">
+        <Blankslate icon="git-pull-request" title="No open pull requests">Agents open one with <code>git push origin HEAD:refs/for/main</code>.<Button slot="action">Read how</Button></Blankslate>
+        <Blankslate title="Nothing new since you last looked" />
+      </Specimen>
+      <Specimen title="Confirm" note="the dialog-less confirmation at ?confirm=: danger, neutral, with fields" scope="c">
+        <Confirm id="ui-confirm" title="Revoke builder-7's access?" action="#feedback" value="revoke" confirm="Yes, revoke access" cancel="#feedback" focus={false}>Its token stops working at once, for git and the API. Its history stays.</Confirm>
+        <Confirm id="ui-confirm-2" title="Rotate the token?" action="#feedback" value="rotate" confirm="Yes, rotate the token" cancel="#feedback" neutral focus={false}>The old token stops working; the new one is shown once.</Confirm>
+        <Confirm id="ui-confirm-3" title="Delete acme/atlas?" action="#feedback" value="delete" confirm="Delete this repository" cancel="#feedback" focus={false}>
+          Nothing is deleted unless the name matches.
+          <div class="field" slot="fields"><label for="ui-verify">To confirm, type <strong class="mono">acme/atlas</strong></label><input id="ui-verify" name="verify" type="text" class="mono" autocomplete="off" spellcheck="false" /></div>
+        </Confirm>
+      </Specimen>
     </section>
 
-    <section id="box" aria-labelledby="box-h" class="stack">
-      <h2 id="box-h">Box</h2>
-      <Box title="About" level={3} id="ui-box">
-        <dl class="facts"><dt>Default</dt><dd><Ref name="refs/heads/main" /></dd><dt>Protected</dt><dd><Ref name="refs/heads/main" /></dd></dl>
-        <Button slot="actions" size="sm" variant="invisible">Edit</Button>
-      </Box>
-      <Box flush>
-        <ul class="box-rows">
-          <li class="box-row"><Icon name="git-pull-request" /><div class="box-row-main"><a href="#box">Implement reverse geocoding</a><div class="box-row-meta">#4 by builder-7 into main</div></div><div class="box-row-side"><StateLabel state="approved" size="sm" /></div></li>
-          <li class="box-row"><Icon name="git-pull-request" /><div class="box-row-main"><a href="#box">Rewrite README intro</a><div class="box-row-meta">#3 by planner into main</div></div><div class="box-row-side"><StateLabel state="conflict" label="conflicts" size="sm" /></div></li>
-        </ul>
-      </Box>
-      <p class="muted"><code>danger</code>: GitHub's Danger zone, for what can't be undone. Its heading sits above the box.</p>
-      <Box flush danger>
-        <ul class="box-rows">
-          <li class="box-row"><div class="box-row-main"><strong>Delete this repository</strong><div class="box-row-meta">Once you delete a repository, there is no going back.</div></div><div class="box-row-side"><Button variant="outline-danger" size="sm" href="#box">Delete this repository…</Button></div></li>
-        </ul>
-      </Box>
+    <section id="data" aria-labelledby="data-h">
+      <h2 id="data-h">Data</h2>
+      <Specimen title="DataTable" note="tables of records; on phones every row becomes a card; LogTable and CommitTable are built on it" wide scope="t">
+        <DataTable caption="A plain DataTable">
+          <thead><tr><th scope="col">Name</th><th scope="col">Role</th><th scope="col" class="num">Pushes</th></tr></thead>
+          <tbody>
+            <tr><th scope="row"><Who name="builder-7" kind="agent" /></th><td><Label size="sm">writer</Label></td><td class="num">1,204</td></tr>
+            <tr><th scope="row"><Who name="rhea" kind="human" /></th><td><Label size="sm">admin</Label></td><td class="num">17</td></tr>
+          </tbody>
+        </DataTable>
+        <LogTable repo={repo} entries={log} caption="LogTable: created, updated and deleted refs; push, review and merge" />
+        <CommitTable repo={repo} commits={commits} caption="CommitTable: same pusher and author, a claimed author, and a commit within a push" />
+      </Specimen>
+      <Specimen title="Facts and inline values" note="dl.facts; Time (absolute in its title), Oid, Ref (middle-shortened), the kind, a diff stat">
+        <dl class="facts">
+          <dt>Time</dt><dd><Time at={now - 30_000} />, <Time at={now - 3 * H} />, <Time at={now - 50 * H} /></dd>
+          <dt>Oid</dt><dd><Oid oid={oid("3c4d")} href={commitPath(repo, oid("3c4d"))} />, <Oid oid={oid("9e9e")} />, <Oid oid={null} /></dd>
+          <dt>Ref</dt><dd><Ref name="refs/heads/main" />, <Ref name="refs/tags/v1.2.0" />, <Ref name="refs/heads/agents/migration/billing-regions-and-currency-rounding" /></dd>
+          <dt>Kind</dt><dd><span class="kind">agent</span> <span class="kind">human</span></dd>
+          <dt>Diff stat</dt><dd><span class="adds">+12</span> <span class="dels">−3</span></dd>
+        </dl>
+      </Specimen>
     </section>
 
-    <section id="data-tables" aria-labelledby="data-tables-h" class="stack">
-      <h2 id="data-tables-h">Data tables</h2>
-      <p class="muted">DataTable, and the tables built on it. On phones every row becomes a card.</p>
-      <DataTable caption="A plain DataTable">
-        <thead><tr><th scope="col">Name</th><th scope="col">Role</th><th scope="col" class="num">Pushes</th></tr></thead>
-        <tbody>
-          <tr><th scope="row"><Who name="builder-7" kind="agent" /></th><td><Label size="sm">writer</Label></td><td class="num">1,204</td></tr>
-          <tr><th scope="row"><Who name="rhea" kind="human" /></th><td><Label size="sm">admin</Label></td><td class="num">17</td></tr>
-        </tbody>
-      </DataTable>
-      <LogTable repo={repo} entries={log} caption="LogTable: created, updated and deleted refs; push, review and merge" />
-      <CommitTable repo={repo} commits={commits} caption="CommitTable: same pusher and author, a claimed author, and a commit within a push" />
+    <section id="code" aria-labelledby="code-h">
+      <h2 id="code-h">Code</h2>
+      <Specimen title="CloneUrl" note="a URL to copy: one line that scrolls, never wraps, and a copy button">
+        <div class="clone-demo"><CloneUrl id="ui-clone" url="http://127.0.0.1:8787/r/migration-planner-for-legacy-billing-v2.git" label="HTTPS" /></div>
+      </Specimen>
+      <Specimen title="Markdown" note=".markdown around engine-rendered HTML: every element the engine emits; code and tables scroll in their frame" wide>
+        <article class="markdown box box-body" aria-label="Sample README" set:html={markdownSample} />
+      </Specimen>
+      <Specimen title="Diff" note="with highlighting tokens on context, added and removed lines; line numbers and markers outside them" wide>
+        <Diff files={diffSample} idPrefix="ui-diff" />
+      </Specimen>
     </section>
 
-    <section id="feed" aria-labelledby="feed-h" class="stack">
-      <h2 id="feed-h">Feed</h2>
-      <ol class="list">{events.map((e) => <EventItem e={e} />)}</ol>
-      <p class="muted">On an identity's own page (<code>showWho={"{false}"}</code>):</p>
-      <ol class="list">{events.slice(2).map((e) => <EventItem e={e} showWho={false} />)}</ol>
+    <section id="conversation" aria-labelledby="conversation-h">
+      <h2 id="conversation-h">Conversation</h2>
+      <p class="ui-lede">components/collab: the pull request page's pieces, shared with issues.</p>
+      <Specimen title="Comment" note="a sheet in the conversation's gutter: default, approved, changes requested; reactions; the author's label" wide>
+        <Comment id="ui-comment" user={builder} forWhom="ines" at={new Date(now - 5 * H).toISOString()} verb="opened this" body={"Lookups fold diacritics before they match, so \"Zürich\" finds Zurich. The API doc says nothing about it."} reactions={reactions({ "+1": 2, eyes: 1 })} target="issue:15" isAuthor />
+        <Comment id="ui-approve" user={rhea} at={new Date(now - 2 * H).toISOString()} verb="approved these changes at 7a8b7a8" body="Thanks: the example with ocean coordinates covers it." variant="success" />
+        <Comment id="ui-changes" user={sam} at={new Date(now - H).toISOString()} verb="requested changes at 7a8b7a8" body="Say which normalization form, so a client can match it." variant="danger" />
+      </Specimen>
+      <Specimen title="EventRow" note="a quiet line of the same document, its icon on the rail" wide>
+        <ol class="ui-events">{events.map((e) => <EventRow repo={repo} e={e} pull />)}</ol>
+      </Specimen>
+      {merges.map((m, i) => (
+        <Specimen title={`MergeBox: ${m.title}`} note={m.note} scope={`m${i}`}>
+          <div class="ui-merge"><MergeBox repo={repo} pull={m.pull} reviews={m.reviews} can={m.can} protectedBase canComment /></div>
+        </Specimen>
+      ))}
+      <Specimen title="ReviewForm" note="Weigh in: three equal answers, the act names the one chosen; the author gets Ask only" wide scope="rf">
+        <ReviewForm pull={pull()} can={writer} me="rhea" />
+        <ReviewForm pull={pull()} can={reader} me="builder-7" id="review-author" />
+      </Specimen>
+      <Specimen title="Composer" note="the comment box at the end; quiet when another act leads the view" wide scope="cm">
+        <Composer noun="pull request" state="open" can={writer} quiet />
+      </Specimen>
     </section>
 
-    <section id="menus" aria-labelledby="menus-h" class="stack">
-      <h2 id="menus-h">Menus</h2>
-      <p class="muted">Native &lt;details&gt;: Enter or Space opens, Tab moves through, Escape closes. Shown open.</p>
-      <div class="row menus-demo">
-        <Menu label="Sort" caret open>
-          <ul class="menu-list"><li><a href="#menus" aria-current="page"><Icon name="check" />Recently updated</a></li><li><a href="#menus"><Icon name="clock" />Least recently updated</a></li></ul>
-        </Menu>
-        <Menu label="More actions" icon="kebab-horizontal" open>
-          <div class="menu-head"><IdentityMark name="rhea" kind="human" size={32} /><div><span class="menu-title">rhea</span><span class="menu-sub">person</span></div></div>
-          <ul class="menu-list"><li><a href="#menus"><Icon name="person" />Your profile</a></li></ul>
-          <div class="menu-foot"><button type="button" class="menu-item"><Icon name="sign-out" />Sign out</button></div>
-        </Menu>
-      </div>
-    </section>
-
-    <section id="confirm" aria-labelledby="confirm-h" class="stack">
-      <h2 id="confirm-h">Confirm</h2>
-      <p class="muted">The dialog-less confirmation: a link to <code>?confirm=revoke</code> renders this in place.</p>
-      <Confirm id="ui-confirm" title="Revoke builder-7's access?" action="#confirm" value="revoke" confirm="Yes, revoke access" cancel="#confirm" focus={false}>Its token stops working at once, for git and the API. Its history stays.</Confirm>
-      <Confirm id="ui-confirm-2" title="Rotate the token?" action="#confirm" value="rotate" confirm="Yes, rotate the token" cancel="#confirm" neutral focus={false}>The old token stops working; the new one is shown once.</Confirm>
-      <Confirm id="ui-confirm-3" title="Delete acme/atlas?" action="#confirm" value="delete" confirm="Delete this repository" cancel="#confirm" focus={false}>
-        Slot <code>fields</code>: type the name to confirm. The page checks it; nothing is deleted on a mismatch.
-        <div class="field" slot="fields"><label for="ui-verify">To confirm, type <strong class="mono">acme/atlas</strong></label><input id="ui-verify" name="verify" type="text" class="mono" autocomplete="off" spellcheck="false" /></div>
-      </Confirm>
-    </section>
-
-    <section id="inline-values" aria-labelledby="inline-values-h" class="stack">
-      <h2 id="inline-values-h">Inline values</h2>
-      <dl class="facts">
-        <dt>Time</dt><dd><Time at={now - 30_000} />, <Time at={now - 3 * H} />, <Time at={now - 50 * H} /></dd>
-        <dt>Oid</dt><dd><Oid oid={oid("3c4d")} href={commitPath(repo, oid("3c4d"))} />, <Oid oid={oid("9e9e")} />, <Oid oid={null} /></dd>
-        <dt>Ref</dt><dd><Ref name="refs/heads/main" />, <Ref name="refs/tags/v1.2.0" />, <Ref name="refs/reviews/4" />, <Ref name="refs/heads/agents/migration/billing-regions-and-currency-rounding" /></dd>
-        <dt>Kind</dt><dd><span class="kind">agent</span> <span class="kind">human</span></dd>
-        <dt>Diff stat</dt><dd><span class="adds">+12</span> <span class="dels">−3</span></dd>
-      </dl>
-    </section>
-
-    <section id="clone-url" aria-labelledby="clone-url-h" class="stack">
-      <h2 id="clone-url-h">Clone URL</h2>
-      <p class="muted">CloneUrl: a read-only input on one line (it scrolls, never wraps) with a copy button. In the Code ▾ menu and in About.</p>
-      <div class="clone-demo"><CloneUrl id="ui-clone" url="http://127.0.0.1:8787/r/migration-planner-for-legacy-billing-v2.git" label="HTTPS" /></div>
-    </section>
-
-    <section id="markdown" aria-labelledby="markdown-h" class="stack">
-      <h2 id="markdown-h">Markdown</h2>
-      <p class="muted"><code>.markdown</code> (content.css) around engine-rendered HTML: every element the engine emits. Tables scroll inside their frame.</p>
-      <article class="markdown box box-body" aria-label="Sample README" set:html={markdownSample} />
-    </section>
-
-    <section id="diff" aria-labelledby="diff-h" class="stack">
-      <h2 id="diff-h">Diff</h2>
-      <p class="muted">Diff, with highlighting tokens (<code>hl</code>, docs/API.md) on context, added and removed lines. Line numbers and markers stay outside the tokens.</p>
-      <Diff files={diffSample} idPrefix="ui-diff" />
-    </section>
-
-    <section id="repository-header" aria-labelledby="repository-header-h" class="stack">
-      <h2 id="repository-header-h">Repository header</h2>
-      <p class="muted">RepoHeader, as Layout renders it for <code>repo=&#123;&#123; name, tab &#125;&#125;</code>, with tabs from the registry in lib/nav.ts. Its link goes to <a href={repoPath(repo)}>/r/atlas</a>.</p>
-      <div class="box repo-demo"><RepoHeader name={repo} tab="pulls" detail={detail} openPulls={3} /></div>
+    <section id="shell" aria-labelledby="shell-h">
+      <h2 id="shell-h">Shell</h2>
+      <Specimen title="RepoHeader" note="the repository band, as Layout renders it for repo={{ name, tab }}, with tabs from lib/nav.ts" wide>
+        <div class="repo-demo"><RepoHeader name={repo} tab="pulls" detail={detail} openPulls={3} /></div>
+      </Specimen>
+      <p class="ui-lede">Its link goes to <a href={repoPath(repo)}>/r/atlas</a>.</p>
     </section>
   </div>
 </Layout>
 <style>
-  .ui-bar-demo { align-items: center; flex-wrap: wrap; }
-  .ui-bar-demo .sections { margin-left: 0; }
+  .ui { display: flex; flex-direction: column; gap: var(--space-8); }
+  .ui > section { display: flex; flex-direction: column; gap: var(--space-5); padding-top: var(--space-5); border-top: 1px solid var(--border-default); }
+  .ui-lede { margin: calc(-1 * var(--space-3)) 0 0; color: var(--fg-muted); }
+  .ui-plain { display: flex; flex-direction: column; gap: var(--space-2); }
+  .ui-plain h3 { font-size: var(--text-sm); }
   .ui-toc ul { list-style: none; margin: 0 0 var(--space-5); padding: 0; display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); }
   .ui-toc a { display: inline-flex; min-height: 24px; align-items: center; }
-  .ui > section { padding-top: var(--space-5); border-top: 1px solid var(--border-default); }
-  .ui h3 { font-size: var(--text-sm); color: var(--fg-muted); }
-  .swatches { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr)); gap: var(--space-2) var(--space-4); }
+  .swatches { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr)); gap: var(--space-2) var(--space-4); width: 100%; }
   .swatches li { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
-  .swatch { width: 2rem; height: 2rem; border-radius: var(--radius-md); border: 1px solid var(--border-default); flex-shrink: 0; }
-  .spaces { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-1); }
+  .swatch { width: 2rem; height: 2rem; border: 1px solid var(--border-default); flex-shrink: 0; }
+  .ui-scale, .spaces, .ui-matrix, .ui-events { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); }
+  .ui-scale li { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--space-1) var(--space-4); }
   .spaces li { display: flex; align-items: center; gap: var(--space-3); }
   .space { display: inline-block; height: 0.75rem; background: var(--fg-accent); border-radius: 2px; }
   .radius { display: inline-flex; align-items: center; justify-content: center; width: 9rem; height: 4rem; border: 1px solid var(--border-control); background: var(--bg-subtle); }
-  .radius.overlay { border-radius: var(--radius-lg); box-shadow: var(--shadow-overlay); background: var(--bg-overlay); border-color: var(--border-default); }
+  .radius.card { background: var(--bg-canvas); border-color: var(--border-default); box-shadow: var(--shadow-card); }
+  .radius.overlay { box-shadow: var(--shadow-overlay); background: var(--bg-overlay); border-color: var(--border-default); }
   .icons { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr)); gap: var(--space-2) var(--space-4); }
   .icons li { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
   .icons code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ui-matrix li { display: flex; flex-direction: column; gap: var(--space-2); }
+  .state-kind { color: var(--fg-muted); }
   .narrow-who { display: inline-flex; max-width: 12rem; min-width: 0; }
   .h1-like { font-size: var(--text-xl); font-weight: var(--fw-semibold); line-height: var(--lh-tight); }
-  .menus-demo { align-items: flex-start; min-height: 15rem; gap: var(--space-8) 12rem; }
+  .page-header { width: 100%; }
+  .menus-demo { min-height: 7.5rem; }
+  .ui-merge { width: 100%; }
+  .clone-demo { width: 100%; max-width: 24rem; }
   .repo-demo { overflow: hidden; }
-  .clone-demo { max-width: 24rem; }
-  @media (max-width: 33.99rem) { .menus-demo { flex-direction: column; gap: 7rem; min-height: 22rem; } }
-  .state-matrix .box-row { flex-wrap: wrap; }
-  .state-kind { flex: 0 0 9rem; color: var(--fg-muted); }
 </style>
