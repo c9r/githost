@@ -142,6 +142,10 @@ const COLUMNS = [
   "ALTER TABLE comments ADD COLUMN updated_at INTEGER",
   // GitHub's diff_hunk, computed by the engine when the comment is made (collab-engine).
   "ALTER TABLE comments ADD COLUMN diff_hunk TEXT",
+  // The comment's author by account id, and a Bot author's owner login, kept at write from the
+  // actor (0 calls): shapes show `agent_owner` on Bot users. NULL on older rows: shown without.
+  "ALTER TABLE comments ADD COLUMN author_id INTEGER",
+  "ALTER TABLE comments ADD COLUMN author_owner TEXT",
   // A review thread's state, on its root comment (pulls/threads.ts).
   "ALTER TABLE comments ADD COLUMN resolved_at INTEGER",
   "ALTER TABLE comments ADD COLUMN resolved_by TEXT",
