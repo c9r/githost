@@ -46,7 +46,7 @@ const norm = (t: string) => t.trim().replace(/\.$/, "").toLowerCase();
 const repeats = blockers.some((b) => norm(b.hint) === norm(can.why));
 const rowOf = (b: Blocker) =>
   b.rule === "required_status_checks"
-    ? { cls: b.reason === "checks failing" ? "bad" : "wait", icon: b.reason === "checks failing" ? "x-circle" : "clock", lead: b.reason === "checks failing" ? (blockerChecks(b).length === 1 ? "Required check failing" : "Required checks failing") : "Waiting for required checks", names: blockerChecks(b), tail: b.reason === "checks failing" ? `${pull.user.login} fixes and pushes.` : "" }
+    ? { cls: b.reason === "checks failing" ? "bad" : "wait", icon: b.reason === "checks failing" ? "x-circle" : "clock", lead: b.reason === "checks failing" ? (blockerChecks(b).length === 1 ? "Required check failing" : "Required checks failing") : "Required checks running", names: blockerChecks(b), tail: "" }
     : b.rule === "strict"
       ? { cls: "wait", icon: "alert", lead: "", names: [], tail: `Behind ${pull.base.ref}: ${b.hint}.` }
       : { cls: "wait", icon: "alert", lead: "", names: [], tail: `${b.reason[0].toUpperCase()}${b.reason.slice(1)}: ${b.hint}.` };
@@ -91,7 +91,7 @@ const title = `Merge pull request #${pull.number} from ${pull.head.ref}`;
           {changes.length > 0 && <>Changes requested by {changes.map((r, i) => <>{i > 0 && ", "}<Who name={r.user.login} kind={kindOf(r.user)} size={16} /></>)}. </>}
           {approved.length > 0 && <>Approved by {approved.map((r, i) => <>{i > 0 && ", "}<Who name={r.user.login} kind={kindOf(r.user)} size={16} /></>)} at the current head.</>}
           {approved.length === 0 && changes.length === 0 && !needMore && <>No approval at the current head{protectedBase ? <>; <span class="ref">{pull.base.ref}</span> is protected and needs one</> : ""}.</>}
-          {needMore && <>{approved.length === 0 && changes.length === 0 && "No approval at the current head; "}{needMore.hint}.</>}
+          {needMore && <>{needMore.hint}.</>}
         </span>
       </li>
       {others.map((b) => {
@@ -106,9 +106,9 @@ const title = `Merge pull request #${pull.number} from ${pull.head.ref}`;
           </li>
         );
       })}
-      {pull.draft && <li class="wait"><Icon name="git-pull-request" /><span>It's a draft: it can't be merged until it's marked ready.</span></li>}
+      {pull.draft && <li class="wait"><Icon name="git-pull-request" /><span>This is a draft pull request.</span></li>}
       {conflict ? (
-        <li class="bad"><Icon name="alert" /><span>Conflicts with <span class="ref">{pull.base.ref}</span>{pull.conflicts?.length ? <> in <span class="mono">{pull.conflicts.join(", ")}</span></> : ""}. The author needs to rebase onto {pull.base.ref} and push.</span></li>
+        <li class="bad"><Icon name="alert" /><span>Has conflicts with <span class="ref">{pull.base.ref}</span>{pull.conflicts?.length ? <> in <span class="mono">{pull.conflicts.join(", ")}</span></> : ""}.</span></li>
       ) : clean ? (
         <li class="ok"><Icon name="check" /><span>No conflicts with <span class="ref">{pull.base.ref}</span>.</span></li>
       ) : null}

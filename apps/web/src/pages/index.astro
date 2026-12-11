@@ -46,7 +46,7 @@ const myVerdict = (r: Row) => [...r.verdicts].reverse().find((v) => v.by === me?
 const size = (r: Row) => r.size && { files: r.size.files, adds: r.size.additions, dels: r.size.deletions };
 
 const blocked = rows.filter((r) => r.mergeable === "conflict");
-// A failing required check blocks the merge whatever the verdicts: the author owes a fix.
+// A failing required check blocks the merge whatever the verdicts.
 const failingRequired = (r: Row) => r.checks?.failing.filter((c) => c.required) ?? [];
 const ready = rows.filter((r) => r.mergeable !== "conflict" && failingRequired(r).length === 0 && r.state === "approved" && myVerdict(r) === "approve" && canDecide(r));
 // Whose move is it? The repository stores it with each review (`waitingOn`, docs/API.md):
@@ -57,7 +57,7 @@ const undecided = rows.filter((r) => r.mergeable !== "conflict" && !ready.includ
 const awaiting = undecided.filter((r) => !onAuthorsMove(r));
 const onAuthor = undecided.filter(onAuthorsMove);
 const truncated = page.cursor !== null;
-// An empty "Awaiting a verdict" doesn't hold the second place above groups that have rows: it
+// An empty "Ready for review" doesn't hold the second place above groups that have rows: it
 // becomes one muted line after them. With nothing open at all it stays, with how to open one.
 const awaitingInPlace = awaiting.length > 0 || (blocked.length === 0 && onAuthor.length === 0);
 
@@ -102,12 +102,12 @@ const back = "/";
 const rebaseNote = (r: Row) => `This conflicts with ${refName(r.target)}${r.conflicts?.length ? ` in ${r.conflicts.join(", ")}` : ""}. Please rebase onto ${refName(r.target)} and push a new revision.`;
 ---
 <Layout title="Needs you" section="home">
-  <div class="pagehead"><h1>Needs you</h1><span class="sub">{me?.name}, here's what's waiting on a person.</span></div>
+  <div class="pagehead"><h1>Needs you</h1><span class="sub">Pull requests across your repositories, and what your agents did lately.</span></div>
   {note && <div class:list={["notice", note.kind, "flash"]} role={note.kind === "bad" ? "alert" : "status"} tabindex="-1" data-focus-on-load><strong>{note.kind === "ok" ? "Done." : "Not done."}</strong> {note.text}</div>}
   <div class="stack-lg">
     <section aria-labelledby="ready-h" class="stack">
-      <div class="section-head"><h2 id="ready-h">Ready for you to merge <span class="count">{ready.length}</span></h2></div>
-      {ready.length === 0 ? <p class="muted small">Nothing you've approved is waiting to merge.</p> : (
+      <div class="section-head"><h2 id="ready-h">Ready to merge <span class="count">{ready.length}</span></h2></div>
+      {ready.length === 0 ? <p class="muted small">Nothing approved is ready to merge.</p> : (
         <div class="table-wrap cards">
           <table class="data">
             <thead><tr><th scope="col">Pull request</th><th scope="col">Agent</th><th scope="col">Change</th><th scope="col">Merge</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
@@ -134,14 +134,14 @@ const rebaseNote = (r: Row) => `This conflicts with ${refName(r.target)}${r.conf
 
     {awaitingInPlace && (
       <section aria-labelledby="await-h" class="stack">
-        <div class="section-head"><h2 id="await-h">Awaiting a verdict <span class="count">{awaiting.length}</span></h2><a class="small" href={pullsPath()}>All pull requests</a></div>
+        <div class="section-head"><h2 id="await-h">Ready for review <span class="count">{awaiting.length}</span></h2><a class="small" href={pullsPath()}>All pull requests</a></div>
         {awaiting.length === 0 ? (
-          <p class="empty">No pull requests are waiting. Agents open them with <code>git push origin HEAD:refs/for/&lt;branch&gt;</code>.</p>
+          <p class="empty">No open pull requests. Agents open them with <code>git push origin HEAD:refs/for/&lt;branch&gt;</code>.</p>
         ) : (
           <div class="table-wrap cards">
             <table class="data">
-              <caption class="sr-only">Open pull requests, longest waiting first</caption>
-              <thead><tr><th scope="col">Pull request</th><th scope="col">Agent</th><th scope="col">Waiting</th><th scope="col">Change</th><th scope="col">Signals</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
+              <caption class="sr-only">Open pull requests, least recently updated first</caption>
+              <thead><tr><th scope="col">Pull request</th><th scope="col">Agent</th><th scope="col">Updated</th><th scope="col">Change</th><th scope="col">Signals</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
               <tbody>
                 {awaiting.map((r) => { const s = size(r); return (
                   <tr>
@@ -163,9 +163,9 @@ const rebaseNote = (r: Row) => `This conflicts with ${refName(r.target)}${r.conf
                             <input type="hidden" name="action" value="verdict" /><input type="hidden" name="verdict" value="approve" /><input type="hidden" name="return" value={back} /><input type="hidden" name="title" value={r.title} />
                             <button class="btn btn-approve" type="submit"><Icon name="check" />Approve<span class="sr-only"> {r.title}</span></button>
                           </form>
-                          <a class="btn" href={`${reviewPath(r.repo, r.id)}#decide`}>Reject…<span class="sr-only"> {r.title}</span></a>
+                          <a class="btn" href={`${reviewPath(r.repo, r.id)}#decide`}>Send feedback…<span class="sr-only"> {r.title}</span></a>
                         </div>
-                      ) : <a class="btn" href={reviewPath(r.repo, r.id)}>Read<span class="sr-only"> {r.title}</span></a>}
+                      ) : <a class="btn" href={reviewPath(r.repo, r.id)}>View pull request<span class="sr-only"> {r.title}</span></a>}
                     </td>
                   </tr>
                 ); })}
@@ -173,13 +173,13 @@ const rebaseNote = (r: Row) => `This conflicts with ${refName(r.target)}${r.conf
             </table>
           </div>
         )}
-        {truncated && <p class="hint">Showing the {CAP} longest-waiting. <a href={pullsPath()}>See all pull requests</a>.</p>}
+        {truncated && <p class="hint">Showing the {CAP} least recently updated. <a href={pullsPath()}>See all pull requests</a>.</p>}
       </section>
     )}
 
     {blocked.length > 0 && (
       <section aria-labelledby="blocked-h" class="stack">
-        <div class="section-head"><h2 id="blocked-h">Blocked on conflicts <span class="count">{blocked.length}</span></h2></div>
+        <div class="section-head"><h2 id="blocked-h">Has conflicts <span class="count">{blocked.length}</span></h2></div>
         <div class="table-wrap cards">
           <table class="data">
             <thead><tr><th scope="col">Pull request</th><th scope="col">Agent</th><th scope="col">Conflicting files</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
@@ -206,11 +206,11 @@ const rebaseNote = (r: Row) => `This conflicts with ${refName(r.target)}${r.conf
 
     {onAuthor.length > 0 && (
       <section aria-labelledby="author-h" class="stack">
-        <div class="section-head"><h2 id="author-h">Waiting on the author <span class="count">{onAuthor.length}</span></h2></div>
+        <div class="section-head"><h2 id="author-h">With the author <span class="count">{onAuthor.length}</span></h2></div>
         <div class="table-wrap cards">
           <table class="data">
-            <caption class="sr-only">Open pull requests whose author must answer before anyone decides</caption>
-            <thead><tr><th scope="col">Pull request</th><th scope="col">Agent</th><th scope="col">Why</th><th scope="col">Since</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
+            <caption class="sr-only">Open pull requests with new review comments or a failing required check</caption>
+            <thead><tr><th scope="col">Pull request</th><th scope="col">Agent</th><th scope="col">State</th><th scope="col">Since</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
             <tbody>
               {onAuthor.map((r) => (
                 <tr>
@@ -218,9 +218,9 @@ const rebaseNote = (r: Row) => `This conflicts with ${refName(r.target)}${r.conf
                   <td><Who name={r.author} kind={r.authorKind} /></td>
                   <td class="small">{failingRequired(r).length > 0
                     ? <>required check failing: {failingRequired(r).slice(0, 2).map((c, i) => <>{i > 0 && ", "}<a href={c.url ?? `${reviewPath(r.repo, r.id)}#checks`}>{c.name}</a></>)}{failingRequired(r).length > 2 && ` and ${failingRequired(r).length - 2} more`}</>
-                    : r.state === "rejected" ? "changes requested" : "a reviewer asked since the last push"}</td>
+                    : r.state === "rejected" ? "changes requested" : "new review comments since the last push"}</td>
                   <td class="nowrap muted"><Time at={r.updatedAt} /></td>
-                  <td class="actions"><a class="btn" href={`${reviewPath(r.repo, r.id)}#comments`}>Read<span class="sr-only"> {r.title}</span></a></td>
+                  <td class="actions"><a class="btn" href={`${reviewPath(r.repo, r.id)}#comments`}>View comments<span class="sr-only"> {r.title}</span></a></td>
                 </tr>
               ))}
             </tbody>
@@ -229,7 +229,7 @@ const rebaseNote = (r: Row) => `This conflicts with ${refName(r.target)}${r.conf
       </section>
     )}
 
-    {!awaitingInPlace && <p class="muted small" id="await-none">Nothing is awaiting your verdict: the open pull requests above are blocked or waiting on their authors. <a href={pullsPath()}>All pull requests</a></p>}
+    {!awaitingInPlace && <p class="muted small" id="await-none">No pull requests are ready for review; the open ones above have conflicts or are with their authors. <a href={pullsPath()}>All pull requests</a></p>}
 
     <section aria-labelledby="since-h" class="stack">
       <div class="section-head">

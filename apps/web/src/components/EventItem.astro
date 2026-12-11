@@ -30,7 +30,7 @@ const { e, showRepo = true, showWho = true } = Astro.props;
     {e.type === "review.opened" && <>opened review <a href={reviewPath(e.repo, e.review)}>{e.title}</a>{showRepo && <> in <a href={repoPath(e.repo)}>{e.repo}</a></>}</>}
     {e.type === "review.updated" && <>pushed revision {e.revision} to <a href={reviewPath(e.repo, e.review)}>review {e.review}</a>{showRepo && <> in <a href={repoPath(e.repo)}>{e.repo}</a></>}</>}
     {e.type === "review.commented" && <>commented on <a href={reviewPath(e.repo, e.review)}>review {e.review}</a>{showRepo && <> in <a href={repoPath(e.repo)}>{e.repo}</a></>}</>}
-    {e.type === "review.verdict" && <>{e.verdict === "approve" ? "approved" : "rejected"} <a href={reviewPath(e.repo, e.review)}>review {e.review}</a>{showRepo && <> in <a href={repoPath(e.repo)}>{e.repo}</a></>}</>}
+    {e.type === "review.verdict" && <>{e.verdict === "approve" ? "approved" : "requested changes on"} <a href={reviewPath(e.repo, e.review)}>review {e.review}</a>{showRepo && <> in <a href={repoPath(e.repo)}>{e.repo}</a></>}</>}
     {e.type === "review.merged" && <>merged <a href={reviewPath(e.repo, e.review)}>review {e.review}</a> into <Ref name={e.target} />{showRepo && <> in <a href={repoPath(e.repo)}>{e.repo}</a></>}</>}
   </div>
   <div class="when"><Time at={e.at} /></div>

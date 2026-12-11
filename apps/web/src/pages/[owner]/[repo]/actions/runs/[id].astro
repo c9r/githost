@@ -103,9 +103,9 @@ const apiUrl = `${Astro.url.origin}${ciApiPath(name)}/actions/runs/${run.id}`;
         <Fragment slot="description"><a href={actionsPath(name, { workflow: run.workflow_id })}>{run.path}</a></Fragment>
       </PageHeader>
       {waiting && (
-        <Flash variant="attention" title="This run waits for approval.">
-          It comes from a pull request from a fork by <Who name={run.actor.login} kind={run.actor.type} />, who can't write to this repository, so its workflows don't run until someone who can approves them.
-          {writer ? " Read the pull request's changes first: approved, they run with no secrets and a read-only token, but they run." : " Someone who can write here approves it."}
+        <Flash variant="attention" title="This run is from a fork and hasn.t started.">
+          It comes from a pull request from a fork by <Who name={run.actor.login} kind={run.actor.type} />, who can't write to this repository, so its workflows start once someone who can approves them.
+          {writer ? " Read the pull request's changes first: approved, they run with no secrets and a read-only token, but they run." : " Someone with write access approves it."}
           {" "}Agents: <code>POST {ciApiPath(name)}/actions/runs/{run.id}/approve</code>.
         </Flash>
       )}
@@ -127,7 +127,7 @@ const apiUrl = `${Astro.url.origin}${ciApiPath(name)}/actions/runs/${run.id}`;
         {!live && <><dt>Logs</dt><dd><a href={`${ciApiPath(name)}/actions/runs/${run.id}/logs`} download>Download all logs (ZIP)</a></dd></>}
       </dl>
       {run.waiting_for_runner && (
-        <Flash variant="attention" title="Waiting for a runner.">
+        <Flash variant="attention" title="No runner has picked this up yet.">
           No runner has taken this run yet (tried {run.waiting_for_runner.tries} {run.waiting_for_runner.tries === 1 ? "time" : "times"}{run.waiting_for_runner.last_error ? `; last answer: ${run.waiting_for_runner.last_error}` : ""}). githost keeps trying{run.waiting_for_runner.next_try_at ? `, next in ${duration(Math.max(0, Date.parse(run.waiting_for_runner.next_try_at) - Date.now())) || "a moment"}` : ""}; it runs as soon as one is up.
         </Flash>
       )}
@@ -147,8 +147,8 @@ const apiUrl = `${Astro.url.origin}${ciApiPath(name)}/actions/runs/${run.id}`;
                     <li class="job-card">
                       <StateLabel kind="run" state={js} label={ciWord(js)} size="sm" />
                       <a class="job-name" href={jobPath(name, j.id)}>{j.name}</a>
-                      <span class="small muted">{j.status === "queued" ? "waiting" : j.conclusion === "skipped" ? "" : span(j.started_at, j.completed_at)}</span>
-                      {j.needs.length > 0 && <span class="small muted needs">needs {j.needs.join(", ")}</span>}
+                      <span class="small muted">{j.status === "queued" ? "queued" : j.conclusion === "skipped" ? "" : span(j.started_at, j.completed_at)}</span>
+                      {j.needs.length > 0 && <span class="small muted needs">after {j.needs.join(", ")}</span>}
                     </li>
                   );
                 })}

@@ -200,7 +200,7 @@ export default function JobLog({ api, job: initialJob, text, complete: initialCo
         </span>
       </div>
       {secs.length === 0 ? (
-        <p className="empty">{done ? "This job wrote no log." : "Waiting for the runner to start this job."}</p>
+        <p className="empty">{done ? "This job wrote no log." : "No runner has started this job yet."}</p>
       ) : (
         secs.map((s, i) => {
           const state = stepState(s, done, i === secs.length - 1);
