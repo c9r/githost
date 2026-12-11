@@ -46,7 +46,7 @@ const threadOf = (r: Raw): Thread => ({
 
 const COLS = "id, repo, subject, reason, unread, updated_at, last_read_at, actor";
 
-const PARTICIPATING = ["author", "comment", "mention", "review_requested", "assign", "state_change", "team_mention"];
+const PARTICIPATING = ["author", "comment", "mention", "review_requested", "assign", "state_change", "team_mention", "delegated"];
 
 export class Inbox extends DurableObject<Env> {
   private sql: SqlStorage;
