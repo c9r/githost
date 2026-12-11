@@ -215,6 +215,9 @@ export function quietRefs(updates: { ref: string }[], head: string | null): Set<
   return quiet;
 }
 
+/** Plans (M6): how long an upload in progress counts toward storage (the CI cache's own stale window). */
+const STALE_RESERVATION_MS = 6 * 3600_000;
+
 export class Repo extends DurableObject<Env> {
   // ---- point-in-time recovery (src/pitr.ts): an administrator's, through /api/admin/pitr ----
 
@@ -624,19 +627,25 @@ export class Repo extends DurableObject<Env> {
   }
 
   /**
-   * Everything kept for this repository, as plans count it (one figure per account, M6): live
-   * packs, release assets (reserved or uploaded), CI artifacts and cache entries (uploading or
-   * ready). CI logs aren't counted: retention bounds them. One read: four sums over this repository's
-   * own rows (only with plans, and only when the repository flushes or its alarm runs).
+   * Everything kept for this repository, as plans count it (one figure per account, M6; the
+   * retention windows are PRODUCT.md's "How long githost keeps things"): live packs, uploaded
+   * release assets, ready CI artifacts and cache entries, and uploads still in progress (at their
+   * declared size, so concurrent reservations count) for STALE_RESERVATION_MS. An upload abandoned
+   * longer than that no longer counts. Not counted: CI logs, generated download archives (a cache),
+   * records kept forever or archived to R2, packs awaiting collection, and unfinished imports
+   * (staged outside `packs`). One read: four sums over this repository's own rows, only with
+   * plans, when the repository flushes or its alarm runs.
    */
   private storedBytes(): number {
+    const fresh = Date.now() - STALE_RESERVATION_MS;
     return (
       this.sql
         .exec<{ b: number | null }>(
           "SELECT (SELECT COALESCE(SUM(bytes), 0) FROM packs)" +
-            " + (SELECT COALESCE(SUM(size), 0) FROM release_assets)" +
-            " + (SELECT COALESCE(SUM(size), 0) FROM ci_artifacts WHERE status IN ('uploading', 'ready'))" +
-            " + (SELECT COALESCE(SUM(size), 0) FROM ci_caches WHERE status IN ('uploading', 'ready')) AS b",
+            " + (SELECT COALESCE(SUM(size), 0) FROM release_assets WHERE state = 'uploaded' OR updated_at > ?)" +
+            " + (SELECT COALESCE(SUM(size), 0) FROM ci_artifacts WHERE status = 'ready' OR (status = 'uploading' AND created_at > ?))" +
+            " + (SELECT COALESCE(SUM(size), 0) FROM ci_caches WHERE status = 'ready' OR (status = 'uploading' AND created_at > ?)) AS b",
+          fresh, fresh, fresh,
         )
         .one().b ?? 0
     );
