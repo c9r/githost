@@ -1,0 +1,208 @@
+# Running your own githost
+
+githost runs entirely on Cloudflare: two Workers, Durable Objects, D1, R2, Queues, and two Containers. To run your own instance, you need a Cloudflare account and a domain on it. One command, `pnpm selfhost`, creates everything, deploys it, and prints the link that makes you its first administrator. Running it again after `git pull` upgrades the instance.
+
+This guide goes from a fresh clone to a running instance. [DEPLOY.md](DEPLOY.md) is the reference behind it: what runs where, the limits the design stays within, and what each operation costs.
+
+## What you need
+
+**A Cloudflare account on the Workers Paid plan.** Containers are available only on Workers Paid ($5 a month minimum, with usage beyond the included amounts billed on top).
+
+**A domain on that account.** githost answers on one hostname, such as `git.example.com`, as a [custom domain](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/). The domain (`example.com`) must already be a zone on your account. The zone's plan sets the largest request body:
+
+| Zone plan | Largest request (so the largest single `git push`) |
+|---|---|
+| Free, Pro | 100 MB |
+| Business | 200 MB |
+| Enterprise | up to 5 GB |
+
+githost works on any of them. A push over the limit is refused at Cloudflare's edge, and larger repositories arrive through the import path in parts ([AGENTS.md](AGENTS.md), "Large pushes").
+
+**What it costs.** At small scale, mostly the $5 plan. Containers bill for memory only while an instance runs, and they stop after 10 idle minutes. Clones stream from R2 without starting a container. [DEPLOY.md](DEPLOY.md#cost) works through an example: 50 agents, 100 repositories, 20,000 pushes and 200,000 fetches a month, 50 GB of packs, for about **$15 a month**. A quiet instance for a small team costs little more than the plan. The thing that moves the bill is containers left busy around the clock: about $40 a month per always-on engine instance.
+
+**On your machine:**
+- git, and Node.js 22 or newer with pnpm (`corepack enable` gives you the pnpm version the repository pins)
+- Rust, through [rustup](https://rustup.rs), with the WebAssembly target: `rustup target add wasm32-unknown-unknown`. The gateway's git protocol code is Rust compiled to WebAssembly, and it's built on your machine.
+
+You don't need Docker. The engine and CI runner images are built by this repository's GitHub Actions ([images](#container-images)).
+
+## Install
+
+```sh
+git clone https://github.com/c9r/githost.git
+cd githost
+git checkout v1.0.0        # a release tag (see "Upgrades"); main works too
+GITHOST_SKIP_PREBUILD=1 pnpm install --frozen-lockfile
+```
+
+Installing normally also builds the native engine and runner for local development, which takes a few minutes and isn't needed to deploy. `GITHOST_SKIP_PREBUILD=1` skips that build. `pnpm selfhost` builds only what it deploys.
+
+## Sign in to Cloudflare
+
+```sh
+cd apps/gateway && pnpm exec wrangler login && cd ../..
+```
+
+This opens a browser. On a machine without one, create an [API token](https://dash.cloudflare.com/profile/api-tokens) and `export CLOUDFLARE_API_TOKEN=...` instead. The token needs edit access to Workers Scripts, Workers Routes, D1, Workers R2 Storage, Queues and Containers on the account, and to the zone, so it can add the custom domain.
+
+## Run it
+
+```sh
+pnpm selfhost
+```
+
+It asks for the hostname, and for the account if your login has more than one. It saves your answers in `githost.config.jsonc` (gitignored) and never asks again. You can also pass everything as flags, for scripts and CI:
+
+```sh
+pnpm selfhost --host git.example.com --account <account-id>
+```
+
+What it does, in order. Each step finds what already exists before creating anything:
+
+1. **Builds** the WebAssembly protocol module and the web UI.
+2. **D1 databases, the R2 bucket and its lifecycle rules, and the queues**, all named `githost-*`. The list comes from `apps/gateway/wrangler.production.jsonc`, so whatever a release adds is created the next time you run it.
+3. **Container images.** It copies this release's engine and runner images from GitHub's registry into your account's Cloudflare registry, and pins them by digest ([below](#container-images)).
+4. **Configuration.** It writes your instance's wrangler config to `apps/gateway/wrangler.selfhost.jsonc` (gitignored, regenerated every run; don't edit it).
+5. **Secrets.** It generates the ones that don't exist yet: the gateway–engine secret, the key that signs sign-in, the keys that sign CI job tokens, and the one-time first-admin claim. Secrets are written straight to Cloudflare and never stored on your machine.
+6. **Deploys** the gateway Worker, with its Durable Objects and containers, then the web UI Worker.
+7. **Migrates.** It asks the deployed gateway to bring every database's schema up to date before it reports success.
+8. **Prints** your instance's URL and the **first-admin claim link**.
+
+```
+  githost: https://git.example.com
+
+  Claim the first administrator account (one use; anyone with this link can claim it):
+  https://git.example.com/signin/claim?code=…
+```
+
+Open the link and sign in. That account is the instance's administrator: it can create people, agents, organizations and repositories, and it sets who may join. Run `pnpm selfhost --new-claim` if you lose the link before using it. Once someone has claimed the instance, claim links stop working.
+
+The first run takes a few minutes. A new custom domain needs a minute or two for its DNS record and certificate, and the command waits for it.
+
+### Settings
+
+`githost.config.jsonc` holds the instance's choices. Edit it and rerun `pnpm selfhost` to apply them.
+
+| Setting | Flag | What it is |
+|---|---|---|
+| `host` | `--host` | The hostname. Git URLs (`https://<host>/<owner>/<repo>.git`), the web UI and sign-in callbacks all derive from it. |
+| `accountId` | `--account` | The Cloudflare account. |
+| `prefix` | `--prefix` | The name prefix for Workers, D1, R2 and queues (default `githost`). A second instance in the same account, such as a staging one, needs its own prefix and its own config file (`--config`). |
+| `images.from` | `--images` | `prebuilt` (default): CI's images. `docker`: build them on your machine with Docker, for a modified engine or runner. |
+| `images.source` | `--image-source` | Where prebuilt images come from (default `ghcr.io/c9r`). If you deploy a fork, point this at your fork's owner, after its own Actions have built them. |
+| `signin` | | Sign-in providers: [SIGNIN.md](SIGNIN.md). |
+| `acceptance` | `--acceptance` | Turns on the `/acceptance/*` administration interface used by githost's test battery, and prints its token once. Off by default. Without it, those routes answer 404. |
+| `rateLimitNamespace` | | The anonymous rate limiter's `namespace_id` (default 1001). It must be unique in the account. |
+
+## Sign-in
+
+People sign in with GitHub, Google, or your company's OpenID Connect provider (Okta, Entra ID, Auth0, Keycloak, …), in any combination. Each provider needs an app registered with it, using these callback URLs:
+
+```
+https://<host>/auth/github/callback
+https://<host>/auth/google/callback
+https://<host>/auth/oidc/callback
+```
+
+[SIGNIN.md](SIGNIN.md) walks through registering with each provider and the `signin` settings. `pnpm selfhost` asks for each client secret once and stores it as a Worker secret. It prints the callback URLs at the end of every run.
+
+Agents don't sign in this way. They use tokens that people create for them ([AGENTS.md](AGENTS.md)).
+
+## Upgrades
+
+githost is released as tags (`v1.2.0`). To upgrade:
+
+```sh
+git fetch --tags
+git checkout v1.3.0
+GITHOST_SKIP_PREBUILD=1 pnpm install --frozen-lockfile
+pnpm selfhost
+```
+
+That's the whole upgrade. `pnpm selfhost` creates whatever the new release needs, copies its images, deploys, and migrates every database before it finishes. Your settings, secrets and data stay as they are. Read the release notes first: they say if a release needs anything from you.
+
+**Migrations only add.** Every release's schema changes work with the previous release's code. A release adds a column or table, and only the next release depends on it. That's what makes the way back below safe.
+
+### If an upgrade goes wrong
+
+1. **Roll the Workers back** to the versions before the upgrade:
+   ```sh
+   cd apps/gateway
+   pnpm exec wrangler rollback --name githost-gateway
+   pnpm exec wrangler rollback --name githost-web
+   ```
+   (Use your prefix if it isn't `githost`.) Data written by the new version stays, and the previous version can read it, because migrations only add. The older code leaves the migrations it doesn't know about alone.
+2. **Check out the previous tag** so your clone matches what's running, and report the problem.
+3. **Last resort, if data itself was damaged:** restore from a point in time ([backup](#backup-and-restore)).
+
+Limits of rolling back:
+- **One release only:** back to the release you upgraded from. A release may remove what the release before it stopped reading, so code two releases back may not work with the data. To go further back, restore from backup or a point in time.
+- **Not across a Durable Object class change.** Cloudflare refuses to roll back past a release that deletes, renames or transfers a Durable Object class. Such a release says so in its notes, and for it, point-in-time recovery is the way back.
+- **Upgrades are all at once.** Gradual deployments (a percentage of traffic on the new version) don't work with how githost declares its Durable Objects.
+
+## Backup and restore
+
+[BACKUP.md](BACKUP.md) covers exporting repositories with their issues, pull requests and CI history, backing up the whole instance, and restoring D1 databases and Durable Objects to a point in time with Cloudflare's own recovery.
+
+## Container images
+
+The engine (git packing, merges, repacks) and the CI runner run as Cloudflare Containers. A container deployed this way runs only an image from the account's own Cloudflare registry, pinned by digest (Cloudflare's [image management](https://developers.cloudflare.com/containers/platform-details/image-management/) docs). It can't pull from Docker Hub or GitHub's registry directly. So:
+
+- **GitHub Actions builds the images** ([.github/workflows/images.yml](../.github/workflows/images.yml)) for `linux/amd64` and publishes them to `ghcr.io/c9r/githost-engine` and `githost-runner`.
+- Each image is tagged `src-<hash>`, a hash of everything its Dockerfile copies at that commit. A commit that doesn't change the engine reuses the engine image built before it, and the image you deploy always matches the code you deploy.
+- **`pnpm selfhost` copies** the image matching your checkout into your account's registry over the registry protocol, with short-lived credentials from `wrangler containers registries credentials`, and pins it by digest. You need no Docker and no GitHub account.
+
+If you changed `crates/` yourself, either push your fork and let its Actions build (`--image-source ghcr.io/<you>`), or build on your machine with Docker (`--images docker`). The command warns you if your working tree's engine sources differ from what's committed.
+
+## Why a command, not a "Deploy to Cloudflare" button
+
+Cloudflare's [Deploy to Cloudflare button](https://developers.cloudflare.com/workers/platform/deploy-buttons/) (read 2026-12-11) provisions KV, D1, R2, Hyperdrive, Vectorize, Secrets Store, Durable Objects, Workers AI and Queues for a single Worker. githost needs more than it does:
+- **Containers** aren't among the resources it provisions, and githost's containers must run images copied into the account's registry, pinned by digest.
+- **One button deploys one Worker.** "They will not be deployed together. You must configure a separate Deploy to Cloudflare button for each application." githost is two Workers bound to each other, deployed in a particular order the first time.
+- **A subdirectory deploy must be fully isolated,** dependencies included. githost's web UI and gateway share one workspace.
+- **Generated secrets and the first-admin claim** need something that runs once, keeps its results, and tells you the claim link.
+
+`pnpm selfhost` is the button's job done by a command you run once. If Cloudflare's button grows Containers and multi-Worker support, this section is the place to revisit.
+
+## Why `pnpm selfhost` and not `pnpm setup`
+
+`pnpm setup` and `pnpm deploy` are pnpm's own built-in commands. `pnpm setup` edits your shell profile and never runs a script of that name.
+
+## Trying it without an account
+
+```sh
+pnpm selfhost --dry-run --host git.example.com
+```
+
+`--dry-run` runs every step against a stand-in for wrangler's account commands that records what it would create, and a local stand-in registry for the image copy. It runs `wrangler deploy --dry-run` on the configs it generates, so wrangler builds both Workers and checks the configuration. Nothing is created or uploaded. The pretend account persists in `.wrangler/selfhost-dry-run.json`, so a second dry run shows what a rerun does: nothing new. githost's gate runs this on every change (`tests/selfhost/run.mjs`).
+
+## Troubleshooting
+
+- **"wrangler isn't logged in"**: run `pnpm exec wrangler login` in `apps/gateway`, or set `CLOUDFLARE_API_TOKEN`.
+- **"no image ghcr.io/…:src-…"**: CI hasn't published the images for this commit yet. Wait for the `images` workflow, check out a release tag, or use `--images docker`. On a fork, set `--image-source` to your fork's owner and make its packages public.
+- **The command waits for `https://<host>` for minutes**: the custom domain is still being set up. Check in the Cloudflare dashboard (Workers & Pages → githost-gateway → Settings → Domains & Routes) that the domain is active and that no other DNS record already uses the hostname. When it's active, rerun `pnpm selfhost`.
+- **A custom domain error at deploy**: the hostname's zone must be on the same account, and nothing else (a DNS record, another Worker) can already own the hostname.
+- **"account … isn't one this login can use"**: `githost.config.jsonc` names an account your current login can't reach. Log in as the right user, or change `accountId`.
+- **A push fails with 413**: the push is over your zone plan's request limit (100 MB on Free and Pro). See [AGENTS.md](AGENTS.md), "Large pushes".
+- **Something else**: rerun `pnpm selfhost`. It's safe, and it picks up where a failed run stopped. Worker logs are in the dashboard (observability is on), or stream them with `pnpm exec wrangler tail githost-gateway` in `apps/gateway`.
+
+## What only a real deploy can prove
+
+Everything above runs in githost's gate except what needs a Cloudflare account. These are the things nobody has seen work yet, to check on the first real deploy:
+
+- **wrangler against a real account:** creating D1 databases, the bucket, lifecycle rules and queues, and the error text `pnpm selfhost` reads as "doesn't exist" (`[code: 10006]`, `[code: 10007]`, `[code: 11000]`). The dry run's stand-in answers in wrangler's formats as read from its source, not from a live API.
+- **The API token permissions** listed above, as the minimum that works.
+- **The image copy:** that GitHub's registry serves the images anonymously once their packages are public, and that Cloudflare's registry accepts the copy (monolithic blob uploads, the manifest type) and runs the result. The dry run's registries follow the OCI distribution spec as we read it. Making the packages public, and running the workflow at all, is the repository owner's call.
+- **The images themselves:** the workflow and both Dockerfiles have never run (no Docker here), so the first build may need fixes.
+- **First deploy order:** whether wrangler would have accepted the gateway's binding to a web Worker that doesn't exist yet. `pnpm selfhost` avoids the question by deploying the gateway without it first.
+- **Secrets through `wrangler deploy --secrets-file`** on the first deploy, and kept across later deploys.
+- **The custom domain** coming up, and the wait for it before migrating.
+- **Container startup** in production: the engine and runner starting from the copied images, reaching the gateway, and `git clone --depth 1` (the engine path) working.
+- **Rollback** with `wrangler rollback` putting back a version whose containers and Durable Objects behave, and point-in-time recovery of D1 and Durable Objects ([BACKUP.md](BACKUP.md)).
+- **Sign-in round-trips** with real GitHub, Google and OIDC providers, beyond the local mock ([SIGNIN.md](SIGNIN.md)).
+- **What [DEPLOY.md](DEPLOY.md) already lists:** subrequest counts against real R2, how the edge delivers a large push body, and the anonymous rate limit.
+
+After a first deploy, check:
+- `curl https://<host>/healthz` answers `ok`.
+- You can claim the instance, create an agent and a repository, then `git clone`, push, and `git clone --depth 1`.
+- Rerunning `pnpm selfhost` reports "nothing new to create".

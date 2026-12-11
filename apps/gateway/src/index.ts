@@ -6,6 +6,7 @@ import { api } from "./api";
 import { infoRefs, receivePack, uploadPack, wantsV2 } from "./git";
 import { devClock, devR2 } from "./devclock";
 import { internal } from "./internal";
+import { setupRoute } from "./setup/migrate";
 import { v3 } from "./api/v3";
 import { graphqlHttp } from "./api/graphql";
 import { authorize } from "./auth/authorize";
@@ -61,6 +62,9 @@ export const isAcceptanceApi = (method: string, path: string): boolean =>
   (method === "POST" && (path === "/acceptance/agents" || path === "/acceptance/repos")) || (method === "GET" && ACCEPTANCE_LOG.test(path));
 
 async function acceptance(req: Request, env: Env, url: URL): Promise<Response> {
+  // An instance that didn't ask for the acceptance interface doesn't have it (`pnpm selfhost`
+  // sets ACCEPTANCE_TOKEN only with --acceptance): no door to knock on, not a locked one.
+  if (!env.ACCEPTANCE_TOKEN) return json({ error: "not found" }, 404);
   if (!isAdminRequest(req, env)) return json({ error: "unauthorized" }, 401);
   const path = url.pathname;
   if (req.method === "POST" && path === "/acceptance/agents") {
@@ -157,6 +161,9 @@ async function route(req: Request, env: Env): Promise<Response> {
     // GraphQL: the subset gh sends, bounded before it runs (api/graphql/).
     if (path === "/api/graphql") return graphqlHttp(req, env, url);
     if (path.startsWith("/api/")) return api(req, env, url);
+    // `pnpm selfhost`'s door (src/setup/migrate.ts): public in production too, because the command
+    // calls it over the instance's hostname, and it answers only to that run's SETUP_TOKEN.
+    if (path.startsWith("/internal/setup/")) return setupRoute(req, env, url);
     // The engine's and runner's door, on the public route only where they are native processes on
     // loopback (wrangler.jsonc, serve). With the ENGINE Container binding (wrangler.production.jsonc)
     // it doesn't exist here at all: containers reach it through EngineEgress and RunnerEgress.
