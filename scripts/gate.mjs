@@ -66,7 +66,7 @@ const SUITES = [
   // The real GitHub CLI (pinned; tests/gh/fetch-gh.mjs fetches it once per machine) against its own serve.
   { name: "gh", cmd: [node, "tests/gh/run.mjs", "--serve"], prebuilt: true },
   // The UI gate (tests/ui/run.mjs): /-/ui and the key pages against tests/ui/baselines, and the
-  // state rule in the DOM there and on every page scripts/ui-pages.mjs lists. Diff images go
+  // layout checks (overflow, things on their line) there, and every page scripts/ui-pages.mjs lists loads and fits. Diff images go
   // beside the logs (the suite's TMPDIR is removed). It runs only when the change touches what it
   // checks (UI_PATHS), else it passes as skipped.
   { name: "ui", cmd: [node, "tests/ui/run.mjs", "--serve", "--all-pages"], prebuilt: true, env: () => ({ UI_DIFF_DIR: join(run, "ui-diff") }),
