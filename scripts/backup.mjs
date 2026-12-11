@@ -96,7 +96,14 @@ export async function exportRepo(c, full, dir) {
       let cursor = "";
       do {
         const page = await c.json("GET", `${api}/export/${m.id}/objects?prefix=${i}&cursor=${encodeURIComponent(cursor)}`);
-        for (const o of page.objects) contents.objects.push(await download(c, api, m.id, o.path, dir));
+        // An object deleted after it was listed (a CI log past its window, an asset someone
+        // removed) is recorded as gone, not a failure: the rows of the moment still name it, and
+        // a restore's first retention pass removes what is past its window anyway.
+        for (const o of page.objects) {
+          const got = await download(c, api, m.id, o.path, dir, true);
+          if (got) contents.objects.push(got);
+          else (contents.gone ??= []).push(o.path);
+        }
         cursor = page.cursor ?? "";
       } while (cursor);
     }
@@ -109,10 +116,14 @@ export async function exportRepo(c, full, dir) {
   return contents;
 }
 
-async function download(c, api, id, path, dir) {
+async function download(c, api, id, path, dir, mayBeGone = false) {
   const file = join(dir, localPath(path));
   mkdirSync(dirname(file), { recursive: true });
-  const r = await c.req("GET", `${api}/export/${id}/object?path=${encodeURIComponent(path)}`);
+  const r = await c.req("GET", `${api}/export/${id}/object?path=${encodeURIComponent(path)}`, { ok: mayBeGone ? [200, 404] : [200] });
+  if (r.status === 404) {
+    await r.arrayBuffer();
+    return null;
+  }
   const h = createHash("sha256");
   let size = 0;
   await pipeline(
