@@ -160,6 +160,9 @@ async function zoomed(page, cdp, clip, vp, scale) {
   return PNG.sync.write(out);
 }
 
+/** Whether the page still carries normalize()'s changes (it hasn't reloaded or been replaced since). */
+export const normalized = (page) => page.evaluate(() => !!document.documentElement.dataset.uiNormalized);
+
 /** A clip (CSS px, viewport-relative) in device pixels, kept inside the viewport. */
 function clipRect(clip, vp, dpr) {
   const x0 = Math.max(0, clip.x), y0 = Math.max(0, clip.y);
