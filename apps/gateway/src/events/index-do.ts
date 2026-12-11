@@ -125,6 +125,9 @@ export function feedRow(ev: RepoEvent): { type: string; data: Record<string, unk
   return { type: ev.type, data: { ...(ev.action ? { action: ev.action } : {}), ...payload, ...(ev.notify ? { notify: ev.notify } : {}) } };
 }
 
+/** A feed row that proposes a change: a pull request opened, or a new head pushed to one. */
+const PROPOSED = `json_extract(data, '$.action') IN ('opened', 'synchronize')`;
+
 /** Collaborator roles (GitHub's, or the old ones) as the index and `/api/*` name them. */
 export function legacyRole(r: string | null): "reader" | "writer" | "admin" | null {
   if (!r) return null;
@@ -902,6 +905,10 @@ export class Index extends DurableObject<Env> {
     if (q.types?.length) {
       where.push("type IN (SELECT value FROM json_each(?))");
       args.push(JSON.stringify(q.types));
+    } else {
+      // `review.*` is the deprecated alias of the pull_request family (CHANGELOG 0.1.0, gone in
+      // 0.2.0): served only to a reader who names it in `types`, so one act is one event.
+      where.push("type NOT LIKE 'review.%'");
     }
     args.push(q.last ?? q.limit);
     const rows = this.sql
@@ -925,8 +932,9 @@ export class Index extends DurableObject<Env> {
 
   /**
    * Per agent (at most a page of them, ≤ 100): the live repositories it holds a direct grant on,
-   * and when it last updated a ref anywhere (ms, or null). Each is an indexed lookup; the caller
-   * makes this one call per page.
+   * and when it last pushed or proposed a change anywhere (ms, or null): a ref update, or a pull
+   * request it opened or pushed to (refs/for pushes move no branch). Each is an indexed lookup;
+   * the caller makes this one call per page.
    */
   async agentStats(agents: { login: string; id: number }[]): Promise<Record<string, { repos: number; pushedAt: number | null }>> {
     const out: Record<string, { repos: number; pushedAt: number | null }> = {};
@@ -940,8 +948,10 @@ export class Index extends DurableObject<Env> {
       const at = this.sql
         .exec<{ t: number | null }>(
           `SELECT MAX(t) AS t FROM (
-             SELECT MAX(at) AS t FROM feed WHERE agent_id = ? AND type = 'ref.updated'
-             UNION ALL SELECT MAX(at) FROM feed WHERE agent = ? AND type = 'ref.updated' AND agent_id IS NULL)`,
+             SELECT MAX(at) AS t FROM feed WHERE agent_id = ?1 AND type = 'ref.updated'
+             UNION ALL SELECT MAX(at) FROM feed WHERE agent = ?2 AND type = 'ref.updated' AND agent_id IS NULL
+             UNION ALL SELECT * FROM (SELECT at FROM feed WHERE agent_id = ?1 AND type = 'pull_request' AND ${PROPOSED} ORDER BY at DESC LIMIT 1)
+             UNION ALL SELECT * FROM (SELECT at FROM feed WHERE agent = ?2 AND type = 'pull_request' AND agent_id IS NULL AND ${PROPOSED} ORDER BY at DESC LIMIT 1))`,
           a.id,
           a.login,
         )

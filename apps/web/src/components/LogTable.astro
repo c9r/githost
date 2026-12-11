@@ -1,13 +1,13 @@
 ---
 /**
  * Ref updates, attributed to the identity that made them: who, which ref, what changed, how
- * (push, review, merge: a neutral label) and when. Refs shorten in the middle so the part that
+ * (push, pull request, merge: a neutral label) and when. Refs shorten in the middle so the part that
  * differs stays; a creation reads "created at <oid>", not a row of zeros.
  *
  * @example <LogTable repo={name} entries={log} caption="Newest updates first" />
  */
 import type { LogEntry } from "../lib/api";
-import { commitPath, describeUpdate } from "../lib/format";
+import { commitPath, describeUpdate, pullPath, reasonLabel } from "../lib/format";
 import DataTable from "./DataTable.astro";
 import Label from "./Label.astro";
 import Oid from "./Oid.astro";
@@ -30,13 +30,13 @@ const { repo, entries, caption } = Astro.props;
         <tr>
           <td class="num muted">{l.seq}</td>
           <td class="clip"><Who name={l.agent} kind={l.kind} /></td>
-          <td class="refcell"><Ref name={l.ref} /></td>
+          <td class="refcell"><Ref name={l.ref} href={l.pull_request ? pullPath(repo, l.pull_request) : undefined} /></td>
           <td class="nowrap">
             {what === "created" && <>created at <Oid oid={l.new} href={commitPath(repo, l.new)} /></>}
             {what === "deleted" && <>deleted, was <Oid oid={l.old} /></>}
             {what === "updated" && <><Oid oid={l.old} /> → <Oid oid={l.new} href={commitPath(repo, l.new)} /></>}
           </td>
-          <td><Label size="sm">{l.reason}</Label></td>
+          <td><Label size="sm">{reasonLabel(l.reason)}</Label></td>
           <td class="nowrap muted"><Time at={l.at} /></td>
         </tr>
       );

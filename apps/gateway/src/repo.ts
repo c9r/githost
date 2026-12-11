@@ -835,13 +835,15 @@ export class Repo extends DurableObject<Env> {
 
   /**
    * Refs after `after` in name order, at most `limit`, with every pull request's derived
-   * refs/pull/<n>/head merged in (as `state()` lists them). Keyset paging on the refs index.
+   * refs/pull/<n>/head merged in (as `state()` lists them), and without the internal
+   * refs/reviews/<n> (the same heads, under the name clients don't see). The filter sits inside
+   * the page's LIMIT, so keyset paging on the refs index stays exact.
    */
   private refsAfter(after: string, limit: number): RefRow[] {
     return this.sql
       .exec<RefRow>(
         `SELECT name, oid, peeled FROM (
-           SELECT * FROM (SELECT name, oid, peeled FROM refs WHERE name > ?1 ORDER BY name LIMIT ?2)
+           SELECT * FROM (SELECT name, oid, peeled FROM refs WHERE name > ?1 AND name NOT LIKE 'refs/reviews/%' ORDER BY name LIMIT ?2)
            UNION ALL
            SELECT * FROM (SELECT 'refs/pull/' || id || '/head' AS name, head AS oid, NULL AS peeled FROM reviews WHERE name > ?1 ORDER BY name LIMIT ?2)
          ) ORDER BY name LIMIT ?2`,
@@ -975,6 +977,9 @@ export class Repo extends DurableObject<Env> {
   }
 
   private emitRefUpdate(a: Actor, u: Update, reason: Reason, at: number): void {
+    // A pull request's internal head ref: its pull_request event says it (opened, synchronize),
+    // and clients never see the ref (refs/pull/<n>/head is theirs). The ref log keeps the move.
+    if (u.ref.startsWith("refs/reviews/")) return;
     const created = u.old === ZERO_ID;
     const deleted = u.new === ZERO_ID;
     this.emit(

@@ -207,7 +207,17 @@ export async function commitSubjects(env: Env, repo: RepoRef, packs: string[], o
   return out;
 }
 
-/** Open or update a review; shared by `POST …/reviews` and pushes to `refs/for/*`. */
+/**
+ * A ref log row as the API shows it: a pull request's head moves under its client name,
+ * refs/pull/<n>/head, with reason `pull_request` and the number (the internal refs/reviews/<n>
+ * and reason `review` stay in the Repo DO, and in the acceptance log, which is unchanged).
+ */
+export function shownLogRow<T extends { ref: string; reason: string }>(r: T): T & { pull_request?: number } {
+  const m = /^refs\/reviews\/(\d+)$/.exec(r.ref);
+  return m ? { ...r, ref: `refs/pull/${m[1]}/head`, reason: "pull_request", pull_request: Number(m[1]) } : r;
+}
+
+/** Open or update a pull request; shared by `POST …/reviews` and pushes to `refs/for/*`. */
 export async function propose(
   env: Env,
   repo: RepoRef,
@@ -215,7 +225,7 @@ export async function propose(
   r: { target: string; topic: string; head: string; title: string | null; description: string | null; reason: "push" | "api"; association: Association },
 ) {
   const c = { env, repo: repo.handle, key: repo.key, ref: repo, stub: repoStub(env, repo.full) } as Ctx;
-  const title = r.title ?? (await commitSubject(c, r.head)) ?? `Review for ${r.target.replace(/^refs\/heads\//, "")}`;
+  const title = r.title ?? (await commitSubject(c, r.head)) ?? `Pull request for ${r.target.replace(/^refs\/heads\//, "")}`;
   return c.stub.propose({ repo: repo.handle, ...who }, { target: r.target, topic: r.topic, head: r.head, title, description: r.description, reason: r.reason, association: r.association });
 }
 
@@ -356,16 +366,17 @@ async function repoRoutes(req: Request, env: Env, url: URL, name: string, rest: 
   }
   if (a === "refs" && !b && m === "GET") {
     const s = await state(c);
-    // refs/pull/<n>/head is advertised to git but derived from the pull requests: not listed here.
+    // refs/pull/<n>/head is advertised to git but derived from the pull requests: not listed here;
+    // refs/reviews/<n> is the same head under its internal name, which clients never see.
     return json(
       s.refs
-        .filter((r) => !r.name.startsWith("refs/pull/"))
+        .filter((r) => !r.name.startsWith("refs/pull/") && !r.name.startsWith("refs/reviews/"))
         .map((r) => ({ ...r, protected: matchesAny(r.name, c.auth.policy!.protected), viewerCanPush: c.auth.can("contents:write", r.name).ok })),
     );
   }
   if (a === "log" && !b && m === "GET") {
     const before = q.get("before");
-    return json(await c.stub.history(intParam(q.get("limit"), 50, 1000), before ? intParam(before, 0, Number.MAX_SAFE_INTEGER) : null));
+    return json((await c.stub.history(intParam(q.get("limit"), 50, 1000), before ? intParam(before, 0, Number.MAX_SAFE_INTEGER) : null)).map(shownLogRow));
   }
   if (CODE_AREAS.has(a)) {
     const d = c.auth.can("contents:read");
@@ -506,7 +517,7 @@ async function merge(req: Request, c: Ctx, id: number): Promise<Response> {
       text !== undefined && title === undefined
         ? text
         : asked === "merge"
-          ? `${title ?? `Merge review #${id}: ${rv.title}`}\n\n${text ?? `Into ${branch}, approved by ${c.p.name}.`}\n`
+          ? `${title ?? `Merge pull request #${id}: ${rv.title}`}\n\n${text ?? `Into ${branch}, approved by ${c.p.name}.`}\n`
           : `${title ?? `${rv.title} (#${id})`}\n\n${text ?? (rv.description || `Review #${id}, approved by ${c.p.name}.`)}\n`;
     const out = await engineJson<{ method: string; oid: string | null; conflicts: string[]; conflictCommit?: string | null; pack?: EnginePack | null }>(
       c.env,
@@ -717,21 +728,26 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
 
   if (parts[0] === "events" && parts.length === 1 && m === "GET") return events(env, url, p, null, null);
 
-  if (parts[0] === "reviews" && parts.length === 1 && m === "GET") {
+  // Pull requests across every repository the caller reads. `/api/pulls` is the name; `/api/reviews`
+  // is its deprecated alias (CHANGELOG 0.1.0), with the old `reviews` key and refs/reviews `source`.
+  if ((parts[0] === "pulls" || parts[0] === "reviews") && parts.length === 1 && m === "GET") {
     const q = url.searchParams;
     const st = q.get("state");
     const order = q.get("order") ?? "recent";
     if (order !== "recent" && order !== "waiting") fail(400, "order must be recent or waiting");
-    return json(
-      await indexStub(env).reviewPage({ name: p.name, admin: p.admin }, {
-        kind: q.get("kind"),
-        states: st && st !== "all" ? st.split(",") : null,
-        repo: q.get("repo"),
-        order: order as "recent" | "waiting",
-        after: q.get("after"),
-        limit: intParam(q.get("limit"), 50, 100) || 50,
-      }),
+    const page = await indexStub(env).reviewPage({ name: p.name, admin: p.admin }, {
+      kind: q.get("kind"),
+      states: st && st !== "all" ? st.split(",") : null,
+      repo: q.get("repo"),
+      order: order as "recent" | "waiting",
+      after: q.get("after"),
+      limit: intParam(q.get("limit"), 50, 100) || 50,
+    });
+    if (parts[0] === "reviews") return json(page);
+    const pulls = (page.reviews as Record<string, unknown>[]).map((r) =>
+      typeof r.source === "string" && r.source.startsWith("refs/reviews/") ? { ...r, source: `refs/pull/${r.id}/head` } : r,
     );
+    return json({ pulls, cursor: page.cursor });
   }
 
   if (parts[0] === "agents" && m === "GET") {
@@ -754,6 +770,11 @@ function me(p: Principal) {
 }
 
 export async function api(req: Request, env: Env, url: URL): Promise<Response> {
+  const res = await routeOrError(req, env, url);
+  return LEGACY_REVIEWS.test(url.pathname) ? deprecated(res) : res;
+}
+
+async function routeOrError(req: Request, env: Env, url: URL): Promise<Response> {
   try {
     return await route(req, env, url);
   } catch (e) {
@@ -761,4 +782,20 @@ export async function api(req: Request, env: Env, url: URL): Promise<Response> {
     console.error(e);
     return json({ error: "internal error" }, 500);
   }
+}
+
+/**
+ * The old names for pull requests: `/api/reviews` and `/api/repos/:repo/reviews…`. Deprecated in
+ * 0.1.0 and removed in 0.2.0 (CHANGELOG.md); `/api/v3/…/pulls` and refs/for pushes replace them.
+ */
+const LEGACY_REVIEWS = /^\/api\/(?:repos\/[^/]+\/)?reviews(?:\/|$)/;
+/** When the deprecation was announced: RFC 9745's `Deprecation` (a structured-field date). */
+const REVIEWS_DEPRECATED_AT = 1796947200; // 2026-12-11
+
+/** RFC 9745: `Deprecation`, and a `Link` to what replaces it. */
+function deprecated(res: Response): Response {
+  const out = new Response(res.body, res);
+  out.headers.set("Deprecation", `@${REVIEWS_DEPRECATED_AT}`);
+  out.headers.append("Link", '</docs/API.md#pull-requests>; rel="deprecation"; type="text/markdown"');
+  return out;
 }
