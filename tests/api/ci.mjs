@@ -1263,7 +1263,7 @@ export async function ciChecks(t) {
         "done",
         "grep -E '^GITHOST_[A-Z_]+=' \"$found\" | sort -u > vals || true",
         "echo \"probe:envnames:$(sed 's/=.*//' vals | tr '\\n' ',')\"",
-        "echo \"probe:fds:$(ls /dev/fd | wc -l | tr -d ' ')\"",
+        "echo \"probe:fds:$(ls /dev/fd | tr '\\n' ',')\"",
         `echo "probe:runner:$(curl -s -o /dev/null -w '%{http_code}' -X POST -d '{}' http://RUNNER_ADDR/dispatch)"`,
         "for v in \"$T\" $(sed 's/^[^=]*=//' vals); do",
         `  echo "probe:packs:$(curl -s -o /dev/null -w '%{http_code}' -H "x-githost-secret: $v" ${BASE}/internal/packs/x/y)"`,
@@ -1293,11 +1293,14 @@ export async function ciChecks(t) {
       expect(run?.status === "completed", `run did not complete: ${JSON.stringify(run)}`);
       const job = (await ok("GET", `${A}/actions/runs/${run.id}/jobs`, { auth: bearer(rita) })).jobs[0];
       const log = (await call("GET", `${A}/actions/jobs/${job.id}/logs`, { auth: bearer(rita) })).text;
-      const probes = (k) => [...log.matchAll(new RegExp(`probe:${k}:(\\S*)`, "g"))].map((m) => m[1]);
+      // Lines the job printed, not the script echoed in the log (where `probe:` follows a quote).
+      const probes = (k) => [...log.matchAll(new RegExp(`(?:^|\\s)probe:${k}:([^\\s"$]*)$`, "gm"))].map((m) => m[1]);
       expect(run.conclusion === "success" && probes("fds").length === 1, `the probe ran: ${run.conclusion}\n${log.slice(0, 3000)}`);
       expect(!log.includes(runner.secret), "INTERNAL_SECRET appears nowhere a job can reach");
       expect(!probes("envnames")[0].includes("GITHOST_INTERNAL_SECRET"), `the runner holds no INTERNAL_SECRET: ${probes("envnames")}`);
-      expect(Number(probes("fds")[0]) <= 4, `no file descriptors past stdio (and ls's own): ${probes("fds")}`);
+      // stdio, ls's own directory handle, and the shell's own script (bash holds it at 255).
+      const fds = probes("fds")[0].split(",").filter(Boolean);
+      expect(fds.every((f) => ["0", "1", "2", "3", "255"].includes(f)), `no file descriptors past stdio, ls's and the shell's own: ${fds}`);
       eq(probes("runner"), ["403"], "the runner's door refuses a job without its secret");
       const opened = [...probes("packs"), ...probes("imports"), ...probes("othergit")];
       expect(opened.length >= 3 && opened.every((c) => c === "403" || c === "404"), `nothing the job holds opens /internal: ${opened}`);
