@@ -457,16 +457,18 @@ h2 .counter {
 .subnav a:focus-visible {
   outline-offset: -2px;
 }
+/* The current segment: the quiet selected fill in ink, as in the settings nav. Clay stays rare
+   (links in prose, the current tab's underline), so a segment isn't a block of it. */
 .subnav a[aria-current="page"] {
-  background: var(--bg-accent-emphasis);
-  color: var(--fg-on-emphasis);
-  font-weight: var(--fw-semibold);
+  background: var(--bg-selected);
+  color: var(--fg-default);
+  font-weight: var(--fw-medium);
 }
 .subnav a[aria-current="page"] .octicon {
   color: inherit;
 }
 .subnav a[aria-current="page"] .counter {
-  background: color-mix(in oklab, var(--fg-on-emphasis) 25%, transparent);
+  background: color-mix(in oklab, var(--fg-default) 12%, transparent);
   color: inherit;
 }
 @media (max-width: 33.99rem) {
@@ -514,6 +516,11 @@ h2 .counter {
   border-radius: var(--radius-md);
   background: var(--bgc);
   color: var(--fg-default);
+}
+/* Focused after a post (data-focus-on-load), a flash rings in its own state's color, not clay. */
+.flash:focus-visible,
+.notice:focus-visible {
+  outline-color: var(--c);
 }
 .notice.stack,
 .flash.stack {

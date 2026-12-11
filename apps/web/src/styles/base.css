@@ -39,6 +39,17 @@ a {
 :where(nav, table, .list, .timeline, .who, .section-head, .menu-panel, h1, h2, h3, h4, .box, .repo-header, .app-header, .filelist, .event) a:not(:hover) {
   text-decoration: none;
 }
+/* Clay stays rare so it means something: a title or name that stands as a list's or table's item
+   (pull requests, issues, runs, files, repositories, a feed's counts) is ink, and turns clay with
+   its underline on hover. Links inside prose (what people wrote: .markdown, comment bodies) keep
+   clay, as do the few accents (the current tab, the brand). Zero specificity: a component that
+   colors its own links still wins. */
+:where(nav, table, aside, .list, .timeline, .who, .section-head, .menu-panel, h1, h2, h3, h4, .box, .panel, .repo-header, .filelist, .event) a:where(:not(:is(.markdown, .body-text) a)) {
+  color: var(--fg-default);
+}
+:where(nav, table, aside, .list, .timeline, .who, .section-head, .menu-panel, h1, h2, h3, h4, .box, .panel, .repo-header, .filelist, .event) a:where(:not(:is(.markdown, .body-text) a)):where(:hover, :focus-visible) {
+  color: var(--fg-accent);
+}
 /* Inside sentences (feeds, timelines), weight tells a link from its text, not color alone. */
 .list a,
 .timeline a {
