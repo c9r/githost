@@ -348,13 +348,13 @@ h2 .counter {
   bottom: 0;
   height: 0;
   border-bottom: 2px solid transparent;
-  border-radius: 2px;
+  /* Square ends: a selection bar is never rounded (tests/ui gate). */
+  border-radius: 0;
   pointer-events: none;
 }
-/* The header's: on the header's 1px bottom border, the item's full width, square ends. */
+/* The header's: on the header's 1px bottom border, the item's full width. */
 .sections a::after {
   bottom: -1px;
-  border-radius: 0;
 }
 .underline-nav a[aria-current="page"]::after,
 .sections a[aria-current="page"]::after {
