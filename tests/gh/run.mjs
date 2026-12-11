@@ -44,10 +44,11 @@ const RECORD = process.argv.includes("--record");
 // reason, so nothing passes silently. `--pending` runs them anyway (for whoever is making them
 // work). A group (`repo`) or a group's part (`api:graphql`). Remove an entry when it passes.
 const PENDING = new Map([
-  ["api:graphql", "needs /api/graphql (plat-graphql)"],
-  ["repo", "gh repo view/clone/create send GraphQL first: needs /api/graphql (plat-graphql)"],
-  ["issue", "every gh issue command is GraphQL: needs /api/graphql (plat-graphql)"],
-  ["pr", "needs /api/graphql (plat-graphql); REST gaps: pulls/N as application/vnd.github.v3.diff (collab), DELETE git/refs/heads/<b> (code)"],
+  ["api:graphql", "needs /api/graphql (plat-graphql, LANDING #88)"],
+  ["repo", "gh repo view/clone/create send GraphQL first: needs /api/graphql (plat-graphql, LANDING #88)"],
+  ["issue", "every gh issue command is GraphQL: needs /api/graphql (plat-graphql, LANDING #88)"],
+  ["pr", "needs /api/graphql (plat-graphql, LANDING #88)"],
+  ["pr:diff", "GET pulls/N as application/vnd.github.v3.diff (collab-model)"],
 ]);
 const RUN_PENDING = process.argv.includes("--pending");
 const pendingReason = (key) => (RUN_PENDING ? null : PENDING.get(key) ?? null);

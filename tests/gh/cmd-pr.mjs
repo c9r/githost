@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 const WORKFLOW = "name: CI\non: [push, pull_request]\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ok\n";
 
-export default async function pr({ R, tmp, admin, mkAgent, ghUser, check, expect, eq }) {
+export default async function pr({ R, tmp, admin, mkAgent, ghUser, check, checkUnlessPending, expect, eq }) {
   const gina = ghUser(await mkAgent("pgina")); // author
   const will = ghUser(await mkAgent("pwill")); // reviewer
   const olga = ghUser(await mkAgent("polga"));
@@ -67,7 +67,7 @@ export default async function pr({ R, tmp, admin, mkAgent, ghUser, check, expect
     const r = await gina.gh(["pr", "checks", String(n), "-R", full, "--watch", "--interval", "1"]);
     expect(/\btest\b/.test(r.stdout) && /\bpass\b/.test(r.stdout), `checks:\n${r.stdout}`);
   });
-  await check("gh pr diff: the PR's patch", async () => {
+  await checkUnlessPending("pr:diff", "gh pr diff: the PR's patch", async () => {
     const r = await gina.gh(["pr", "diff", String(n), "-R", full]);
     expect(r.stdout.includes("diff --git a/b.txt b/b.txt") && r.stdout.includes("+added by the feature"), `diff:\n${r.stdout}`);
   });
