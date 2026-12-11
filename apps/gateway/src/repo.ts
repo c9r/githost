@@ -669,10 +669,18 @@ export class Repo extends DurableObject<Env> {
   // ---- export and restore (repo/export.ts, docs/BACKUP.md) ----
 
   /** Snapshot the repository for an export (one transaction) and describe it. */
-  exportStart(): exp.ExportManifest {
+  async exportStart(): Promise<exp.ExportManifest> {
     exp.expireExportState(this.sql, Date.now());
     const s = this.state();
-    return exp.exportStart(this.ctx.storage, exp.exportedRepo(this.sql, s.key ?? this.meta("key") ?? "", s.head));
+    const m = exp.exportStart(this.ctx.storage, exp.exportedRepo(this.sql, s.key ?? this.meta("key") ?? "", s.head));
+    // The alarm drops the snapshot (and its pins) when its day is up, if nothing wakes it sooner.
+    await this.alarmBy(Date.now() + exp.KEEP_MS + 1);
+    return m;
+  }
+  /** Arm the DO's one alarm for `t`, unless it's already armed sooner. */
+  private async alarmBy(t: number): Promise<void> {
+    const at = await this.ctx.storage.getAlarm();
+    if (at === null || at > t) await this.ctx.storage.setAlarm(t);
   }
   exportManifest(id: string): exp.ExportManifest | null {
     return exp.exportManifest(this.sql, id);
@@ -681,9 +689,11 @@ export class Repo extends DurableObject<Env> {
   exportRows(id: string, table: string, after: number): ReturnType<typeof exp.exportRows> {
     return exp.exportRows(this.sql, id, table, after);
   }
-  exportDrop(id: string): boolean {
+  async exportDrop(id: string): Promise<boolean> {
     if (!exp.exportManifest(this.sql, id)) return false;
     exp.exportDrop(this.sql);
+    // Packs it pinned may be due now.
+    if (this.sql.exec("SELECT 1 FROM pack_garbage LIMIT 1").toArray().length) await this.collectPacks();
     return true;
   }
   private restoring<T>(fn: () => T): Result<T> {
@@ -694,9 +704,11 @@ export class Repo extends DurableObject<Env> {
       throw e;
     }
   }
-  restoreStart(m: exp.ExportManifest): Result<string> {
+  async restoreStart(m: exp.ExportManifest): Promise<Result<string>> {
     exp.expireExportState(this.sql, Date.now());
-    return this.restoring(() => exp.restoreStart(this.ctx.storage, m, REPO_MIGRATIONS));
+    const r = this.restoring(() => exp.restoreStart(this.ctx.storage, m, REPO_MIGRATIONS));
+    await this.alarmBy(Date.now() + exp.KEEP_MS + 1); // drops a restore abandoned half way
+    return r;
   }
   restoreManifest(id: string): Result<exp.ExportManifest> {
     return this.restoring(() => exp.restoreManifest(this.sql, id));
@@ -804,8 +816,10 @@ export class Repo extends DurableObject<Env> {
 
   /** Delete merged packs from R2 once no fetch can still be reading them: one batched call. */
   private async collectPacks(): Promise<void> {
+    // Packs a live export snapshot lists wait for it to finish (repo/export.ts pinnedUntil).
+    const pinned = exp.pinnedUntil(this.sql, Date.now());
     const due = this.sql
-      .exec<{ key: string }>("SELECT key FROM pack_garbage WHERE at <= ? ORDER BY at LIMIT 1000", Date.now() - PACK_GRACE_MS)
+      .exec<{ key: string }>(`SELECT key FROM pack_garbage WHERE at <= ? AND ${exp.unpinned(pinned)} ORDER BY at LIMIT 1000`, Date.now() - PACK_GRACE_MS)
       .toArray()
       .map((r) => r.key);
     if (due.length) {
@@ -815,10 +829,12 @@ export class Repo extends DurableObject<Env> {
       else await deletePacks(this.env, due);
       for (const k of due) this.sql.exec("DELETE FROM pack_garbage WHERE key = ?", k);
     }
-    const next = this.sql.exec<{ at: number }>("SELECT min(at) AS at FROM pack_garbage").toArray()[0]?.at;
-    if (next != null) {
+    const next = this.sql.exec<{ at: number | null }>(`SELECT min(at) AS at FROM pack_garbage WHERE ${exp.unpinned(pinned)}`).toArray()[0]?.at;
+    // Pinned packs only: come back when the snapshot's day is up (dropping it earlier sets its own).
+    const wake = next != null ? next + PACK_GRACE_MS : pinned !== null && this.sql.exec("SELECT 1 FROM pack_garbage LIMIT 1").toArray().length ? pinned + 1 : null;
+    if (wake !== null) {
       const at = await this.ctx.storage.getAlarm();
-      if (at === null || at > next + PACK_GRACE_MS) await this.ctx.storage.setAlarm(next + PACK_GRACE_MS);
+      if (at === null || at > wake) await this.ctx.storage.setAlarm(wake);
     }
   }
 
