@@ -30,10 +30,10 @@
 // The API (after authorization): one Repo DO call, plus one R2 batch delete for DELETE.
 
 import type { Env } from "../env";
-import { json, repoStub, timingSafeEqual } from "../env";
+import { json, timingSafeEqual } from "../env";
 import type { CiCtx, Route } from "./api";
 import type { ApiHelpers } from "./artifacts";
-import { type DispatchScope, scopeArgs, scopeCovers } from "./dispatchtoken";
+import { type DispatchScope, scopeCovers, scopedCi } from "./dispatchtoken";
 import { fullName, repoDoName } from "./names";
 import { iso } from "./shape";
 import type { CiError, CiStore, Dispatch } from "./store";
@@ -332,10 +332,10 @@ export async function cacheInternal(req: Request, env: Env, url: URL, scope: Dis
   const doName = repoDoName(owner, name);
   if (!doName || !scopeCovers(scope, doName)) return bad(404, "repository not found");
   const full = fullName(owner, name);
-  const stub = repoStub(env, doName);
   const jobId = Number(m[3]);
   // A runner's request: the job must be its dispatch's (scopeArgs).
-  const ci = (op: string, args: Record<string, unknown>) => stub.ci(op, { repo: full, ...args, ...scopeArgs(scope, { job: jobId }) });
+  const scoped = scopedCi(env, doName, scope);
+  const ci = (op: string, args: Record<string, unknown>) => scoped(op, { repo: full, ...args }, { job: jobId });
   const rest = m[4] ? m[4].split("/") : [];
   const method = req.method;
 

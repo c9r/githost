@@ -27,7 +27,7 @@ import { cacheInternal } from "./cache";
 import { concurrencyInternal, notifyCancels, parseGroup } from "./concurrency";
 import { liveKey, logKey, repoDoName, splitRepo, fullName } from "./names";
 import { type CiError, isErr, MAX_JOBS, MAX_STEPS, RUN_CONCLUSIONS } from "./store";
-import { type DispatchScope, scopeArgs, scopeCovers } from "./dispatchtoken";
+import { type DispatchScope, scopeCovers, scopedCi } from "./dispatchtoken";
 
 export const MAX_JSON = 1 << 20;
 export const MAX_LOG_PART = 1 << 20;
@@ -158,7 +158,7 @@ export async function ciInternal(req: Request, env: Env, url: URL, scope: Dispat
     if (v.title !== undefined && v.title !== null && typeof v.title !== "string") return bad(400, "title must be a string");
     const concurrency = parseGroup(v.concurrency);
     if (typeof concurrency === "string") return bad(400, concurrency);
-    const res = await repoStub(env, doName).ci("register", {
+    const res = await scopedCi(env, doName, scope)("register", {
       repo: fullName(r.owner, r.name),
       dispatchId: v.dispatchId,
       workflowPath: v.workflowPath,
@@ -173,8 +173,7 @@ export async function ciInternal(req: Request, env: Env, url: URL, scope: Dispat
       })),
       concurrency,
       title: typeof v.title === "string" ? v.title.slice(0, 256) : null,
-      ...scopeArgs(scope, { register: true }),
-    });
+    }, { register: true });
     if (isErr(res)) return out(res);
     await notifyCancels(env, res);
     const { cancelRuns: _, ...rest } = res as Record<string, unknown>;
@@ -189,22 +188,22 @@ export async function ciInternal(req: Request, env: Env, url: URL, scope: Dispat
     if (!doName || !scopeCovers(scope, doName)) return bad(404, "repository not found");
     const full = fullName(decodeURIComponent(owner), decodeURIComponent(name));
     const id = Number(idStr);
-    const $ = scopeArgs(scope, { job: id });
-    const stub = repoStub(env, doName);
+    const ci = scopedCi(env, doName, scope);
+    const $ = { job: id };
 
     if (kind === "jobs" && !seqStr && m === "POST") {
       const v = await jsonBody(req);
       if (v instanceof Response) return v;
       const why = validUpdate(v);
       if (why) return bad(400, why);
-      return out(await stub.ci("jobUpdate", { repo: full, id, update: v, ...$ }));
+      return out(await ci("jobUpdate", { repo: full, id, update: v }, $));
     }
 
     if (kind === "logs" && seqStr && m === "POST") {
       const seq = Number(seqStr);
       const body = await readCapped(req, MAX_LOG_PART);
       if (!body) return bad(413, `a log part is at most ${MAX_LOG_PART} bytes`);
-      const res = (await stub.ci("logStored", { repo: full, id, seq, ...$ })) as { cancel: boolean; store: boolean; key: string } | CiError;
+      const res = (await ci("logStored", { repo: full, id, seq }, $)) as { cancel: boolean; store: boolean; key: string } | CiError;
       if (isErr(res)) return out(res);
       if (res.store) await env.PACKS.put(liveKey(res.key, id, seq), body, { httpMetadata: { contentType: "text/plain; charset=utf-8" } });
       return json({ cancel: res.cancel });
@@ -214,14 +213,14 @@ export async function ciInternal(req: Request, env: Env, url: URL, scope: Dispat
       const len = Number(req.headers.get("content-length"));
       if (!req.body || !Number.isInteger(len) || len < 0) return bad(411, "a whole log needs a content-length");
       if (len > MAX_LOG) return bad(413, `a whole log is at most ${MAX_LOG} bytes; truncate it with a line saying so`);
-      const allowed = (await stub.ci("logAllowed", { repo: full, id, ...$ })) as { ok: boolean; cancel: boolean; key: string } | CiError;
+      const allowed = (await ci("logAllowed", { repo: full, id }, $)) as { ok: boolean; cancel: boolean; key: string } | CiError;
       if (isErr(allowed)) return out(allowed);
       if (!allowed.ok) {
         await req.body.cancel();
         return json({ cancel: true });
       }
       await env.PACKS.put(logKey(allowed.key, id), req.body, { httpMetadata: { contentType: "text/plain; charset=utf-8" } });
-      const done = (await stub.ci("logStored", { repo: full, id, seq: null, ...$ })) as { cancel: boolean; store: boolean; key: string } | CiError;
+      const done = (await ci("logStored", { repo: full, id, seq: null }, $)) as { cancel: boolean; store: boolean; key: string } | CiError;
       if (isErr(done)) return out(done);
       return json({ cancel: done.cancel, store: done.store }, 201);
     }
