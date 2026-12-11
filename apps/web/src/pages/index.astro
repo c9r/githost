@@ -300,12 +300,10 @@ const lede = [
   .ov-agent-who { display: flex; align-items: baseline; gap: var(--space-2); flex-wrap: wrap; font-size: var(--text-body); }
   .ov-agent-name { font-weight: var(--fw-semibold); color: var(--fg-default); overflow-wrap: anywhere; }
   .ov-for { font-size: var(--text-sm); color: var(--fg-muted); }
-  .ov-for a { color: var(--fg-default); font-weight: var(--fw-medium); }
   .ov-agent .what { font-size: var(--text-sm); color: var(--fg-default); }
-  .ov-agent .what a, .ov-latest a { color: inherit; }
   .ov-agent-latest { display: flex; align-items: center; flex-wrap: wrap; gap: 0 var(--space-4); font-size: var(--text-meta); color: var(--fg-muted); margin-top: var(--space-1) !important; }
   .ov-latest { min-width: 0; overflow-wrap: anywhere; }
-  .ov-latest a { color: var(--fg-default); margin-left: var(--space-1); }
+  .ov-latest a { margin-left: var(--space-1); }
   .ov-agent .when { font-size: var(--text-meta); color: var(--fg-subtle); white-space: nowrap; padding-top: 0.2rem; }
   /* In motion: grouped rows in one sheet, each with a state disc, its title in ink, and why. */
   .ov-group + .ov-group { border-top: 1px solid var(--border-default); }
@@ -321,12 +319,15 @@ const lede = [
   .ov-title { font-size: var(--text-body); font-weight: var(--fw-semibold); color: var(--fg-default); line-height: 1.4; overflow-wrap: anywhere; text-decoration: none; }
   .ov-title:hover { text-decoration: underline; }
   .ov-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--space-1); font-size: var(--text-meta); color: var(--fg-muted); }
-  .ov-meta a { color: inherit; }
   /* Names and repositories in a meta line are links: a 24px row keeps them comfortable targets. */
   .ov-meta { min-height: 24px; }
   .ov-meta a, .ov-meta :global(.who a) { display: inline-block; line-height: 24px; }
   .ov-why { font-size: var(--text-sm); color: var(--fg-default); }
-  .ov-why a { color: var(--fg-accent); }
+  /* Links in a line of words (who it's for, what an agent did, latest, meta, why): ink at regular
+     weight with a hairline underline (ink on muted is under 3:1, so color alone can't mark them),
+     clay on hover and focus. The list rule in base.css, here for lines that aren't .muted/.small. */
+  .ov-for a, .ov-agent .what a, .ov-latest a, .ov-meta a, .ov-why a { color: var(--fg-default); font-weight: var(--fw-normal); text-decoration: underline; text-decoration-thickness: 1px; text-decoration-color: var(--border-default); text-underline-offset: 0.15em; }
+  .ov-for a:is(:hover, :focus-visible), .ov-agent .what a:is(:hover, :focus-visible), .ov-latest a:is(:hover, :focus-visible), .ov-meta a:is(:hover, :focus-visible), .ov-why a:is(:hover, :focus-visible) { color: var(--fg-accent); text-decoration-color: currentColor; }
   .ov-act { margin: 0; align-self: center; }
   @media (max-width: 33.99rem) { .ov-row { grid-template-columns: 2rem minmax(0, 1fr); } .ov-act { grid-column: 2; justify-self: start; } }
   /* For you: each pull request a card of its own, its act at the foot. */
