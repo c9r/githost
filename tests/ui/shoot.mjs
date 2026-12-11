@@ -1,7 +1,6 @@
 // Deterministic shots and their comparison, for tests/ui/run.mjs and its self-test.
 import { PNG } from "pngjs";
 import pixelmatch from "pixelmatch";
-import { stateRule, FORCE_SELECTOR } from "./rule.mjs";
 
 // pixelmatch's per-pixel color threshold and how many differing pixels a page may have. Exact:
 // with text unsmoothed and the seed frozen, repeated runs differ by 0 pixels (program repo,
@@ -308,34 +307,8 @@ export function compare(actualBuf, baselineBuf) {
   return { ok: pixels <= MAX_DIFF_PIXELS, pixels, noise, why: `${pixels} pixels differ${noise ? ` (+${noise} isolated noise pixels ignored)` : ""}`, diff: pixels ? PNG.sync.write(diff) : null };
 }
 
-/**
- * The state rule on the page as it is, at rest and with every interactive item forced into
- * hover, focus(-visible) and active through CDP. Closed <details> are opened first, so menus and
- * the phone drawer are checked too. Returns the violations, each with its state.
- */
-export async function checkStates(page, cdp, { scope } = {}) {
+/** Opens every closed <details> (menus, the phone drawer), so the DOM checks read their contents too. */
+export async function openDetails(page) {
   await page.evaluate(() => { for (const d of document.querySelectorAll("details:not([open])")) d.open = true; });
   await settle(page);
-  const out = [...(await page.evaluate(stateRule, { state: "rest", scope }))];
-  await cdp.send("DOM.enable");
-  await cdp.send("CSS.enable");
-  const { root } = await cdp.send("DOM.getDocument", { depth: 0 });
-  const { nodeIds } = await cdp.send("DOM.querySelectorAll", { nodeId: root.nodeId, selector: scope ? `${scope} :is(${FORCE_SELECTOR})` : FORCE_SELECTOR });
-  const force = (classes) => Promise.all(nodeIds.map((nodeId) => cdp.send("CSS.forcePseudoState", { nodeId, forcedPseudoClasses: classes })));
-  for (const [state, classes] of [["hover", ["hover"]], ["focus", ["focus", "focus-visible"]], ["active", ["hover", "active"]]]) {
-    await force(classes);
-    await settle(page);
-    out.push(...(await page.evaluate(stateRule, { state, scope })));
-  }
-  await force([]);
-  await cdp.send("CSS.disable");
-  await cdp.send("DOM.disable");
-  // One line per item and problem: the same item usually fails in several states.
-  const merged = new Map();
-  for (const v of out) {
-    const k = `${v.selector}\u0000${v.problem}\u0000${v.indicators.join(",")}`;
-    if (merged.has(k)) merged.get(k).states.push(v.state);
-    else merged.set(k, { ...v, states: [v.state] });
-  }
-  return [...merged.values()];
 }
