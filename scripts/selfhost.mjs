@@ -202,7 +202,21 @@ try {
       }
       d1Ids[name] = have.find((x) => x.name === name)?.uuid;
       if (!d1Ids[name]) fail(`D1 ${name} was created but isn't listed`);
-      say(`  ${name} ${d1Ids[name]}`);
+      // Read replication spreads reads over regions (docs/DEPLOY.md). wrangler shows the setting but
+      // has no command to change it, so this is one API call with wrangler's credentials. Without
+      // it every read goes to the primary, which is correct, so a failure only warns.
+      const info = JSON.parse((await must(["d1", "info", name, "--json"])).stdout);
+      let repl = info.read_replication?.mode ?? "disabled";
+      if (repl !== "auto") {
+        try {
+          await wr.api("PUT", `/accounts/${cfg.accountId}/d1/database/${d1Ids[name]}`, { read_replication: { mode: "auto" } });
+          created.push(`D1 ${name} read replication`);
+          repl = "auto";
+        } catch (e) {
+          say(`  ⚠ ${name}: couldn't turn on read replication (${e.message}); reads all go to the primary. The database's Settings in the dashboard can turn it on.`);
+        }
+      }
+      say(`  ${name} ${d1Ids[name]} (read replication ${repl})`);
     }
   } else say("  none in this release");
 
@@ -374,10 +388,10 @@ try {
   // ---- 8. Migrate ----
 
   step("Migrations");
-  if (dryRun) say(`  would POST ${origin}/-/setup/migrate with the new SETUP_TOKEN until it reports no next page`);
+  if (dryRun) say(`  would POST ${origin}/-/setup/migrate with the new SETUP_TOKEN until it reports pending: 0 (every D1 copy migrated and in sync)`);
   else {
     const migrated = await migrate(origin, put.SETUP_TOKEN);
-    say(migrated.length ? `  ${migrated.map(([k, v]) => `${k} v${v}`).join(", ")}` : "  nothing to migrate in this release");
+    say(`  D1 read copies migrated and in sync: ${migrated.map(([k]) => k).join(", ") || "none"}`);
   }
 
   // ---- 9. Done ----
@@ -410,27 +424,26 @@ try {
   await finish();
 }
 
-/** POST /-/setup/migrate until it reports no next page; retries while a new domain comes up. */
+/**
+ * POST /-/setup/migrate (the D1 sync: each writer DO migrates its database and copies one bounded
+ * batch) until it reports `pending: 0`. Until then reads may see a partial copy, so the deploy isn't
+ * done. Retries while a new domain comes up. Returns each writer's last status.
+ */
 async function migrate(origin, token) {
-  const out = [];
-  let next = null;
   const deadline = Date.now() + 5 * 60_000;
+  let calls = 0;
   for (;;) {
     let r;
     try {
-      r = await fetch(`${origin}/-/setup/migrate`, {
-        method: "POST",
-        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-        body: JSON.stringify({ next }),
-      });
+      r = await fetch(`${origin}/-/setup/migrate`, { method: "POST", headers: { authorization: `Bearer ${token}` } });
     } catch (e) {
       r = { ok: false, status: 0, text: async () => String(e.cause?.code ?? e.message) };
     }
     if (r.ok) {
       const j = await r.json();
-      out.push(...Object.entries(j.migrated ?? {}));
-      if (!j.next) return out;
-      next = j.next;
+      calls++;
+      if (j.pending === 0) return Object.entries(j).filter(([k]) => k !== "pending");
+      if (calls % 10 === 0) say(`  ${j.pending} rows still to copy into D1…`);
       continue;
     }
     // Not reachable yet (a new custom domain's DNS and certificate take a few minutes), or the new
