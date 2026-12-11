@@ -1,44 +1,176 @@
 ---
-import PageHeader from "../../components/PageHeader.astro";
-import Badge from "../../components/Badge.astro";
+// Everyone who shares a repository with the viewer: agents first (the page's subject), then
+// people. A row says who it is and what it may touch, in words ("Writes atlas, ledger · Reads
+// …"), so a person sees at a glance which agents can change what.
+import IdentityMark from "../../components/IdentityMark.astro";
 import Label from "../../components/Label.astro";
-import Who from "../../components/Who.astro";
+import PageHeader from "../../components/PageHeader.astro";
+import Time from "../../components/Time.astro";
 import Layout from "../../layouts/Layout.astro";
-import { repoPath } from "../../lib/format";
+import type { Principal } from "../../lib/api";
+import { agentPath, plural, repoPath } from "../../lib/format";
 
 const people = await Astro.locals.api.agents();
-const agents = people.filter((p) => p.kind === "agent").sort((a, b) => a.name.localeCompare(b.name));
+const agents = people.filter((p) => p.kind === "agent").sort((a, b) => Number(!!a.revoked) - Number(!!b.revoked) || a.name.localeCompare(b.name));
 const humans = people.filter((p) => p.kind !== "agent").sort((a, b) => a.name.localeCompare(b.name));
 const groups = [
-  { id: "agents", title: "Agents", list: agents },
-  { id: "people", title: "People", list: humans },
+  { id: "agents", title: "Agents", list: agents, none: "No agent shares a repository with you." },
+  { id: "people", title: "People", list: humans, none: "No one else shares a repository with you." },
 ];
+/** "Writes atlas, ledger · Reads notes": access grouped by what it allows, strongest first. */
+const VERB: [string, string][] = [["admin", "Administers"], ["writer", "Writes"], ["reader", "Reads"]];
+const access = (p: Principal) => VERB.map(([role, verb]) => ({ verb, repos: p.repos.filter((r) => r.role === role) })).filter((g) => g.repos.length > 0);
+const active = agents.filter((a) => !a.revoked).length;
 ---
 <Layout title="Agents" section="agents">
-  <PageHeader title="Agents and people"><Fragment slot="description">Identities that share a repository with you</Fragment></PageHeader>
-  <div class="stack-lg">
+  <PageHeader title="Agents and people">
+    <Fragment slot="description">{`${plural(agents.length, "agent")}${agents.length > active ? ` (${agents.length - active} revoked)` : ""} and ${plural(humans.length, "person", "people")} share a repository with you.`}</Fragment>
+  </PageHeader>
+  <div class="ag">
     {groups.map((g) => (
-      <section aria-labelledby={`${g.id}-h`} class="stack">
-        <h2 id={`${g.id}-h`}>{g.title} <span class="count">{g.list.length}</span></h2>
-        {g.list.length === 0 ? <p class="empty">None.</p> : (
-          <div class="table-wrap cards">
-            <table class="data">
-              <thead><tr><th scope="col">Name</th><th scope="col">Repositories</th></tr></thead>
-              <tbody>
-                {g.list.map((p) => (
-                  <tr>
-                    <th scope="row"><Who name={p.name} kind={p.kind} />{p.revoked && <> <Label variant="danger" size="sm">revoked</Label></>}{p.admin && <> <span class="kind">admin</span></>}</th>
-                    <td><ul class="inline">{p.repos.map((r) => <li><a href={repoPath(r.name)}>{r.name}</a> <Badge value={r.role} plain /></li>)}</ul></td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+      <section aria-labelledby={`${g.id}-h`} class="ag-sec">
+        <h2 id={`${g.id}-h`} class="ag-h">{g.title} <span class="ag-n">{g.list.length}</span></h2>
+        {g.list.length === 0 ? <p class="ag-empty">{g.none}</p> : (
+          <ul class="ag-sheet">
+            {g.list.map((p) => (
+              <li class:list={["ag-row", { revoked: p.revoked }]}>
+                <IdentityMark name={p.name} kind={p.kind} size={32} />
+                <div class="ag-body">
+                  <p class="ag-who">
+                    <a class="ag-name" href={agentPath(p.name)}>{p.name}</a>{p.kind === "agent" && <span class="sr-only"> (agent)</span>}
+                    {p.admin && <Label size="sm">administrator</Label>}
+                    {p.revoked && <Label size="sm" variant="danger">revoked</Label>}
+                  </p>
+                  <p class="ag-access">
+                    {p.admin ? <span>Can read and change every repository</span>
+                      : p.revoked ? <span>No token works until it's restored</span>
+                      : access(p).length === 0 ? <span>No repository you can see</span>
+                      : access(p).map((a, i) => <span class:list={{ "ag-dot": i > 0 }}>{a.verb} {a.repos.map((r, j) => <>{j > 0 && ", "}<a href={repoPath(r.name)}>{r.name}</a></>)}</span>)}
+                  </p>
+                </div>
+                <span class="ag-since">since <Time at={p.createdAt} /></span>
+              </li>
+            ))}
+          </ul>
         )}
       </section>
     ))}
   </div>
 </Layout>
 <style>
-  .inline { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 0.3rem 1rem; }
+  .ag {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-6);
+  }
+  .ag-sec {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+  }
+  .ag-h {
+    margin: 0;
+    font-size: var(--text-lg);
+  }
+  .ag-n {
+    font-size: var(--text-sm);
+    font-weight: var(--fw-normal);
+    color: var(--fg-subtle);
+    margin-left: var(--space-1);
+  }
+  .ag-sheet {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    border: 1px solid var(--border-default);
+    background: var(--bg-canvas);
+    box-shadow: var(--shadow-card);
+  }
+  .ag-row {
+    display: grid;
+    grid-template-columns: 2rem minmax(0, 1fr) auto;
+    gap: var(--space-1) var(--space-4);
+    align-items: start;
+    padding: var(--space-4) var(--card-pad);
+  }
+  .ag-row + .ag-row {
+    border-top: 1px solid var(--border-muted);
+  }
+  .ag-row p {
+    margin: 0;
+  }
+  .ag-body {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .ag-who {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: var(--space-1) var(--space-2);
+    font-size: var(--text-body);
+  }
+  .ag-name {
+    font-weight: var(--fw-medium);
+    color: var(--fg-default);
+    text-decoration: none;
+    overflow-wrap: anywhere;
+  }
+  .ag-name:is(:hover, :focus-visible) {
+    color: var(--fg-accent);
+    text-decoration: underline;
+  }
+  .ag-access {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 var(--space-2);
+    font-size: var(--text-sm);
+    color: var(--fg-muted);
+  }
+  .ag-access a {
+    display: inline-block;
+    line-height: 24px;
+    color: var(--fg-default);
+    text-decoration: underline;
+    text-decoration-thickness: 1px;
+    text-decoration-color: var(--border-default);
+    text-underline-offset: 0.15em;
+  }
+  .ag-access a:is(:hover, :focus-visible) {
+    color: var(--fg-accent);
+    text-decoration-color: currentColor;
+  }
+  .ag-dot::before {
+    content: "·";
+    margin-right: var(--space-2);
+    color: var(--fg-subtle);
+  }
+  .ag-since {
+    font-size: var(--text-meta);
+    color: var(--fg-subtle);
+    white-space: nowrap;
+    padding-top: 0.2rem;
+  }
+  .revoked :global(.mark) {
+    opacity: 0.55;
+  }
+  .ag-empty {
+    margin: 0;
+    padding: var(--space-4) var(--card-pad);
+    border: 1px dashed var(--border-default);
+    color: var(--fg-muted);
+    font-size: var(--text-sm);
+  }
+  @media (max-width: 33.99rem) {
+    .ag-row {
+      grid-template-columns: 2rem minmax(0, 1fr);
+      padding: var(--space-3) var(--space-4);
+    }
+    .ag-since {
+      grid-column: 2;
+      padding-top: 0;
+    }
+  }
 </style>

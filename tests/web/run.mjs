@@ -217,7 +217,7 @@ try {
     ["/pulls", ["Describe the parser", "Pull requests"]],
     ["/pulls?state=closed", ["Pull requests"]],
     ["/agents", ["builder", "critic"]],
-    ["/agents/builder", ["opened review"]],
+    ["/agents/builder", ['opened <a class="fe-title"']],
     ["/activity", ["builder"]],
     ["/acceptance/atlas", ["main", "builder", "README.md", 'id="user-content-atlas"', "CSV toolkit", "Recent activity", "2 branches", "id=\"about-clone\"", "id=\"clone-url\"", "class=\"repo-owner\" href=\"/acceptance\">acceptance<"]],
     ["/acceptance", ["Repositories", "href=\"/acceptance/atlas\""]],
@@ -228,7 +228,7 @@ try {
     ["/acceptance/atlas/settings/access", ["builder", "critic"]],
     ["/acceptance/atlas/settings/branches", ["Branch protection", "refs/heads/main"]],
     ["/agents/builder?tab=repositories", ["atlas"]],
-    ["/agents/builder?tab=activity", ["opened review"]],
+    ["/agents/builder?tab=activity", ['opened <a class="fe-title"']],
     ["/-/ui", ["Component library", "Yes, revoke access", "migration-planner-for-legacy-billing-v2", "agents/…/billing-regions", "not planned", "changes requested", "kind=\"issue\"", "class=\"markdown", "footnote-definition", "id=\"ui-clone\"", "id=\"ui-diff0\""]],
     ["/acceptance/atlas/commits", ["Initial commit", "Builder Bot"]],
     [`/acceptance/atlas/commit/${commits[0].oid}`, ["Initial commit"]],
@@ -709,7 +709,7 @@ try {
     await api("PUT", "/api/orgs/guild/members/ada-bot", { body: { role: "member" } });
     const people = await b.get("/orgs/guild/people");
     expect(people.status === 200, `/orgs/guild/people: ${people.status}`);
-    expect(people.html.includes("ada-bot") && /ada<\/a>[\s\S]{0,400}owner/.test(people.html), "a member doesn't see the members, or the owner isn't marked");
+    expect(people.html.includes("ada-bot") && /ada<\/a>[\s\S]{0,400}[Oo]wner/.test(people.html), "a member doesn't see the members, or the owner isn't marked");
     const v = await audit("/orgs/guild/people", people.html);
     expect(v.length === 0, v.join("\n    "));
     const home = await b.get("/");

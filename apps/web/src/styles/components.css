@@ -969,7 +969,9 @@ legend {
   flex-shrink: 0;
   width: var(--size);
   height: var(--size);
-  border-radius: calc(var(--size) / 10);
+  /* A tile's corner is barely there at any size: 2px at 20, never past 4px (a big tile with a
+     round corner read as an app icon, not an identity). */
+  border-radius: min(calc(var(--size) / 10), 4px);
   font-size: calc(var(--size) * 0.5);
   font-weight: 600;
   line-height: 1;
@@ -990,8 +992,8 @@ legend {
   box-shadow: inset 0 0 0 1px light-dark(oklch(0.38 0.07 var(--hue) / 0.18), oklch(0.9 0.04 var(--hue) / 0.14));
 }
 .mark.org {
-  border-radius: calc(var(--size) / 4);
-  background: var(--mark-org);
+  /* Organizations: a tile in their own identity tone like an agent's, with a softer corner. */
+  border-radius: min(calc(var(--size) / 5), 10px);
 }
 
 /* ---- Ref, Oid */
