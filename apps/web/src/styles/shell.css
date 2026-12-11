@@ -379,24 +379,14 @@ summary::-webkit-details-marker {
   background: var(--bg-hover);
   text-decoration: none;
 }
+/* The current item: one indicator, the rounded selected fill (no bar on a rounded box). */
 .nav-list a[aria-current="page"] {
   background: var(--bg-selected);
+  color: var(--fg-default);
   font-weight: var(--fw-semibold);
 }
-/* The current-item bar, vertical: flush on the item's left edge, its full height, square ends; the
-   item's left corners are square so the bar isn't inside a rounded corner. */
-.nav-list a[aria-current="page"] {
-  border-top-left-radius: 0;
-  border-bottom-left-radius: 0;
-}
-.nav-list a[aria-current="page"]::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  top: 0;
-  bottom: 0;
-  border-left: 3px solid var(--border-current);
-  pointer-events: none;
+.nav-list a[aria-current="page"] .octicon {
+  color: var(--fg-default);
 }
 
 /* The current section, beside the brand, while the sections are in the drawer. */
@@ -607,4 +597,24 @@ main:focus {
   max-width: var(--page-max);
   margin: 0 auto;
   padding: var(--space-5) var(--page-pad);
+}
+
+/* Forced colours drop background fills, and with them a current item's only indicator. Keep that
+   one indicator as the system's selected fill (still a fill, still no bar or border). */
+@media (forced-colors: active) {
+  .nav-list a[aria-current="page"],
+  .settings-nav a[aria-current="page"],
+  .menu-list a[aria-current="page"],
+  .subnav a[aria-current="page"],
+  .icon-btn[aria-current="page"] {
+    forced-color-adjust: none;
+    background: SelectedItem;
+    color: SelectedItemText;
+  }
+  .nav-list a[aria-current="page"] .octicon,
+  .settings-nav a[aria-current="page"] .octicon,
+  .menu-list a[aria-current="page"] .octicon,
+  .subnav a[aria-current="page"] .octicon {
+    color: inherit;
+  }
 }
