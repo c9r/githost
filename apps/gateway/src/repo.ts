@@ -972,7 +972,7 @@ export class Repo extends DurableObject<Env> {
         pusher: { name: a.name, email: null },
         reason,
         // Ours: the repository's default branch after this update (search indexes only it).
-        default_branch: this.state().head?.replace(/^refs\/heads\//, "") ?? null,
+        default_branch: this.headRef()?.replace(/^refs\/heads\//, "") ?? null,
         // Ours: this fork branch's pull requests into the network, so the router hands the push
         // to collab's consumer (pulls/consumer.ts), which re-syncs them. At most
         // FORK_PULLS_FOLLOWED, which keeps that consumer's invocation bounded.
@@ -984,7 +984,7 @@ export class Repo extends DurableObject<Env> {
     if (!m || (!created && !deleted)) return;
     const ref_type = m[1] === "heads" ? "branch" : "tag";
     const payload: Record<string, unknown> = { ref: m[2], ref_type, pusher_type: "user" };
-    if (created) Object.assign(payload, { master_branch: (this.state().head ?? "refs/heads/main").replace(/^refs\/heads\//, ""), description: null });
+    if (created) Object.assign(payload, { master_branch: (this.headRef() ?? "refs/heads/main").replace(/^refs\/heads\//, ""), description: null });
     this.emit(a, created ? "create" : "delete", payload, at);
   }
 
