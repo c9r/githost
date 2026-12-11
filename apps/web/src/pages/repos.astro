@@ -1,12 +1,16 @@
 ---
+// Every repository the viewer can read, most recently pushed first, and what happened lately
+// beside them. A row says what a person wants from a list of repositories: its name and their
+// access, who pushed last and where, and what's open for review.
+import Icon from "../components/Icon.astro";
+import Label from "../components/Label.astro";
 import PageHeader from "../components/PageHeader.astro";
-import Badge from "../components/Badge.astro";
-import EventItem from "../components/EventItem.astro";
 import Time from "../components/Time.astro";
 import Who from "../components/Who.astro";
+import ActivityFeed from "../islands/ActivityFeed.tsx";
 import Layout from "../layouts/Layout.astro";
-import type { EventPage, RepoSummary } from "../lib/api";
-import { activityPath, refName, repoPath, repoPullsPath } from "../lib/format";
+import type { EventPage, Kind, RepoSummary } from "../lib/api";
+import { activityPath, plural, refName, repoPath, repoPullsPath } from "../lib/format";
 
 const { api } = Astro.locals;
 const [repos, recent] = await Promise.all([
@@ -14,40 +18,194 @@ const [repos, recent] = await Promise.all([
   api.events({ last: 8 }).catch((): EventPage => ({ events: [], cursor: "" })),
 ]);
 const sorted = [...repos].sort((a: RepoSummary, b: RepoSummary) => (b.updatedAt ?? b.createdAt) - (a.updatedAt ?? a.createdAt));
-const latest = recent.events.slice(-8).reverse();
+const latest = recent.events.slice(-8);
+// The last pusher's kind isn't on the summary; the recent events often know it (a person keeps a round mark).
+const kinds = new Map<string, Kind>(recent.events.map((e) => [e.agent, e.kind]));
+const ROLE: Record<string, string> = { reader: "read", writer: "write", admin: "admin" };
 ---
 <Layout title="Repositories" section="repos">
-  <PageHeader title="Repositories"><Fragment slot="description">{repos.length} visible to you, most recently pushed first</Fragment></PageHeader>
-  <div class="stack-lg">
-    <section aria-labelledby="repos-h">
+  <PageHeader title="Repositories"><Fragment slot="description">{plural(repos.length, "repository", "repositories")} you can see, most recently pushed first.</Fragment></PageHeader>
+  <div class="rp">
+    <section aria-labelledby="repos-h" class="rp-main">
       <h2 id="repos-h" class="sr-only">All repositories</h2>
       {sorted.length === 0 ? (
-        <p class="empty">No repositories yet. An administrator creates them through the API.</p>
+        <p class="rp-empty">No repositories yet. An administrator creates them through the API.</p>
       ) : (
-        <div class="table-wrap cards">
-          <table class="data">
-            <thead><tr><th scope="col">Name</th><th scope="col">Last push</th><th scope="col">Default branch</th><th scope="col" class="num">Open reviews</th><th scope="col">Your access</th></tr></thead>
-            <tbody>
-              {sorted.map((r) => (
-                <tr>
-                  <th scope="row"><a href={repoPath(r.name)}>{r.name}</a></th>
-                  <td data-label="last push">{r.lastPush ? <span class="row tight"><Who name={r.lastPush.agent} /> <span>to <span class="ref" title={r.lastPush.ref}>{refName(r.lastPush.ref)}</span></span> <span class="muted"><Time at={r.lastPush.at} /></span></span> : <span class="muted">never pushed</span>}</td>
-                  <td data-label="default">{r.defaultBranch ? <span class="ref">{refName(r.defaultBranch)}</span> : <span class="muted">none yet</span>}</td>
-                  <td class="num" data-label="open reviews">{r.openReviews > 0 ? <a href={repoPullsPath(r.name)}>{r.openReviews}</a> : <span class="muted">0</span>}</td>
-                  <td><Badge value={r.role} plain /></td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <ul class="rp-sheet">
+          {sorted.map((r) => (
+            <li class="rp-row">
+              <span class="rp-icon"><Icon name="repo" /></span>
+              <div class="rp-body">
+                <p class="rp-title"><a href={repoPath(r.name)}>{r.name}</a> <Label size="sm">you: {ROLE[r.role] ?? r.role}</Label></p>
+                <p class="rp-meta">
+                  {r.lastPush ? (
+                    <><Who name={r.lastPush.agent} kind={kinds.get(r.lastPush.agent) ?? "agent"} size={16} /> <span>pushed to <span class="ref" title={r.lastPush.ref}>{refName(r.lastPush.ref)}</span></span> <Time at={r.lastPush.at} /></>
+                  ) : <span>Nothing pushed yet</span>}
+                  {r.defaultBranch && r.lastPush && refName(r.defaultBranch) !== refName(r.lastPush.ref) && <span class="rp-dot">default <span class="ref" title={r.defaultBranch}>{refName(r.defaultBranch)}</span></span>}
+                  {r.refs > 1 && <span class="rp-dot">{plural(r.refs, "ref")}</span>}
+                </p>
+              </div>
+              <p class="rp-side">
+                {r.openReviews > 0
+                  ? <a class="rp-open" href={repoPullsPath(r.name)}><Icon name="git-pull-request" />{plural(r.openReviews, "open pull request")}</a>
+                  : <span class="rp-none">No open pull requests</span>}
+              </p>
+            </li>
+          ))}
+        </ul>
       )}
     </section>
-    <section aria-labelledby="recent-h" class="stack">
-      <div class="section-head"><h2 id="recent-h">Recent activity</h2><a href={activityPath()} class="small">Live feed</a></div>
-      {latest.length === 0 ? <p class="empty">Nothing has happened yet.</p> : <ol class="list">{latest.map((e) => <EventItem e={e} />)}</ol>}
+    <section aria-labelledby="recent-h" class="rp-recent">
+      <div class="rp-recent-head"><h2 id="recent-h">Lately</h2><a href={activityPath()} class="rp-more">All activity</a></div>
+      <ActivityFeed initial={latest} cursor={recent.cursor} label="Latest events, newest first" empty="Nothing has happened yet." />
     </section>
   </div>
 </Layout>
 <style>
-  .tight { gap: 0.25rem 0.5rem; }
+  .rp {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 24rem;
+    gap: var(--space-6);
+    align-items: start;
+  }
+  .rp-sheet {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    border: 1px solid var(--border-default);
+    background: var(--bg-canvas);
+    box-shadow: var(--shadow-card);
+  }
+  .rp-row {
+    display: grid;
+    grid-template-columns: 1.25rem minmax(0, 1fr) auto;
+    gap: var(--space-1) var(--space-3);
+    align-items: start;
+    padding: var(--space-4) var(--card-pad);
+  }
+  .rp-row + .rp-row {
+    border-top: 1px solid var(--border-muted);
+  }
+  .rp-row p {
+    margin: 0;
+  }
+  .rp-icon {
+    color: var(--fg-muted);
+    padding-top: 3px;
+  }
+  .rp-body {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+  }
+  .rp-title {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: var(--space-1) var(--space-2);
+    font-size: var(--text-body);
+  }
+  .rp-title a {
+    font-weight: var(--fw-medium);
+    color: var(--fg-default);
+    text-decoration: none;
+    overflow-wrap: anywhere;
+  }
+  .rp-title a:is(:hover, :focus-visible) {
+    color: var(--fg-accent);
+    text-decoration: underline;
+  }
+  .rp-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 var(--space-2);
+    min-height: 24px;
+    font-size: var(--text-meta);
+    color: var(--fg-muted);
+  }
+  .rp-meta :global(.who a) {
+    line-height: 24px;
+  }
+  .rp-meta .ref {
+    max-width: 18rem;
+  }
+  .rp-dot::before {
+    content: "·";
+    margin-right: var(--space-2);
+    color: var(--fg-subtle);
+  }
+  .rp-side {
+    font-size: var(--text-meta);
+    white-space: nowrap;
+    padding-top: 2px;
+  }
+  .rp-open {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+    min-height: 24px;
+    color: var(--fg-default);
+    text-decoration: none;
+  }
+  .rp-open :global(svg) {
+    color: var(--fg-open);
+  }
+  .rp-open:is(:hover, :focus-visible) {
+    color: var(--fg-accent);
+    text-decoration: underline;
+  }
+  .rp-none {
+    color: var(--fg-subtle);
+  }
+  .rp-empty {
+    margin: 0;
+    padding: var(--space-6) var(--card-pad);
+    border: 1px dashed var(--border-default);
+    color: var(--fg-muted);
+    text-align: center;
+  }
+  .rp-recent {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+  }
+  .rp-recent-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+  }
+  .rp-recent-head h2 {
+    margin: 0;
+    font-size: var(--text-md);
+  }
+  .rp-more {
+    font-size: var(--text-meta);
+    color: var(--fg-muted);
+  }
+  /* The side feed is narrow: the time goes under the sentence. */
+  .rp-recent :global(.fe) {
+    grid-template-columns: 1.5rem minmax(0, 1fr);
+    padding: var(--space-3) var(--space-4);
+  }
+  .rp-recent :global(.fe > .fe-when) {
+    grid-column: 2;
+    grid-row: 2;
+  }
+  @media (max-width: 63.24rem) {
+    .rp {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+  @media (max-width: 33.99rem) {
+    .rp-row {
+      grid-template-columns: 1.25rem minmax(0, 1fr);
+      padding: var(--space-3) var(--space-4);
+    }
+    .rp-side {
+      grid-column: 2;
+      padding-top: 0;
+    }
+  }
 </style>
