@@ -127,11 +127,11 @@ const commenters = [...new Map(reviews.items.filter((r) => r.state === "COMMENTE
     <Sidebar place="top" repo={name} issue={pull} labels={labels.items} milestones={milestones.items} assignees={people.items} can={can.can_label} pull />
 
     <div class="cols">
-      <div class="stack-lg main-col">
+      <div class="stack-lg conv-col">
         <section aria-labelledby="conv-h" class="conv" id="comments">
           <h2 id="conv-h" class="sr-only">Conversation</h2>
           <Comment id="issue-body" user={pull.user} forWhom={owners.get(pull.user.login)} at={pull.created_at} verb="opened this" body={pull.body} reactions={issue.reactions} target={`issue:${pull.number}`} canReact={can.can_comment.ok} isAuthor />
-          <ol class="tl">
+          <ol class="conv-list">
             {timeline.map((it) =>
               it.k === "c" ? (
                 <li><Comment id={`issuecomment-${it.c.id}`} user={it.c.user} forWhom={owners.get(it.c.user.login)} at={it.c.created_at} body={it.c.body} reactions={it.c.reactions} target={`comment:${it.c.id}`} canReact={can.can_comment.ok} isAuthor={it.c.user.login === pull.user.login} /></li>
@@ -211,22 +211,8 @@ const commenters = [...new Map(reviews.items.filter((r) => r.state === "COMMENTE
   </div>
 </Layout>
 <style>
-  /* The conversation: one rail down the gutter, from the description to the last word, carrying
-     each author's mark and each event's icon. */
-  .conv { position: relative; display: flex; flex-direction: column; gap: var(--space-4); }
-  .main-col { position: relative; }
-  .main-col::before { content: ""; position: absolute; left: calc(1rem - 1px); top: var(--space-5); bottom: var(--space-6); width: 2px; background: var(--border-default); }
-  /* The rail ends at the merge station: what the viewer writes next isn't on it yet. */
-  .gutter-item:last-child { position: relative; }
-  .gutter-item:last-child::before { content: ""; position: absolute; left: 0; top: calc(-1 * var(--space-6)); bottom: 0; width: 2rem; background: var(--bg-page); }
-  .gutter-item > * { position: relative; }
-  .tl { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-4); }
-  @media (max-width: 47.99rem) { .main-col::before, .gutter-item:last-child::before { display: none; } }
-  .main-col { min-width: 0; }
-  /* The rest of the page keeps the conversation's gutter: the merge station's state on the rail,
-     the viewer's own mark beside what they are about to write. */
-  .gutter-item { display: grid; grid-template-columns: 2rem minmax(0, 1fr); gap: var(--space-4); align-items: start; }
-  .gutter-mark { padding-top: var(--space-3); }
+  /* The merge station sits in the conversation's gutter (styles/components/conversation.css): its
+     state on the rail, the panel beside it. */
   .station-icon { display: inline-flex; align-items: center; justify-content: center; width: 2rem; height: 2rem; margin-top: var(--space-3); border-radius: var(--radius-sm); color: var(--fg-on-emphasis); background: var(--bg-neutral); }
   .station-icon.tone-success { background: var(--bg-success-emphasis); }
   .station-icon.tone-danger { background: var(--bg-danger-emphasis); }
@@ -240,14 +226,11 @@ const commenters = [...new Map(reviews.items.filter((r) => r.state === "COMMENTE
   .station-card:has(:global(.mb-ok)) { --station-tone: var(--fg-success); }
   .station-card:has(:global(.mb-bad)), .station-card:has(:global(.merge-box.closed)) { --station-tone: var(--fg-danger); }
   .station-card:has(:global(.merge-box.merged)) { --station-tone: var(--fg-done); }
-  .station-act { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-4); padding: var(--space-3) var(--card-pad); background: var(--bg-subtle); }
-  .act-text { margin: 0; color: var(--fg-muted); font-size: var(--text-sm); }
   /* Checks inside the station read as more of its requirements: an icon and a word, no pills. */
   .station-card :global(.checks .state-sm) { background: none; border: 0; padding: 0; min-height: 0; font-size: var(--text-meta); }
   .station-card :global(.checks-roll .state-sm) { display: none; }
   @media (max-width: 47.99rem) {
-    .gutter-item { grid-template-columns: minmax(0, 1fr); }
-    .gutter-item > .gutter-mark, .gutter-item > .station-icon { display: none; }
+    .gutter-item > .station-icon { display: none; }
   }
   .ds-row { display: flex; align-items: center; gap: var(--space-2); font-family: var(--font-mono); font-size: var(--text-sm); font-weight: var(--fw-medium); }
   .ds-add { color: var(--fg-success); }
