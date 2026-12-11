@@ -18,7 +18,7 @@ import Time from "../Time.astro";
 import UnderlineNav from "../UnderlineNav.astro";
 import Who from "../Who.astro";
 import IssueState from "./IssueState.astro";
-import Icon from "../Icon.astro";
+import NextBand from "./NextBand.astro";
 interface Props {
   repo: string;
   pull: Pull;
@@ -67,12 +67,11 @@ const count = commits && commits > 0 ? `${plural(commits, "commit")} ` : "";
       )}
       {session && <Session url={session.url} />}
     </p>
-    {waitLine && (
-      <div class:list={["next", `next-${mine ? "mine" : w?.kind}`]}>
-        <span class="next-icon" aria-hidden="true"><Icon name={w?.kind === "author" ? (checksFailing(pull) ? "x-circle" : "pencil") : w?.kind === "reviewers" ? "eye" : "git-merge"} size={16} /></span>
-        <p class="next-line"><span class="next-k">Next</span> {wanted ? <span>{waitLine}. <strong>Your view is wanted.</strong></span> : named ? <span><strong>It's yours.</strong> {waitLine}.</span> : <span>{waitLine}.</span>}</p>
-        {mine && <a class="btn btn-sm" href={w?.kind === "merger" ? "#merge" : "#review"}>{w?.kind === "merger" ? "Go to merge" : "Weigh in"}</a>}
-      </div>
+    {waitLine && w && w.kind !== "nobody" && (
+      <NextBand tone={w.kind} mine={mine} icon={w.kind === "author" ? (checksFailing(pull) ? "x-circle" : "pencil") : w.kind === "reviewers" ? "eye" : "git-merge"}>
+        {wanted ? <span>{waitLine}. <strong>Your view is wanted.</strong></span> : named ? <span><strong>It's yours.</strong> {waitLine}.</span> : <span>{waitLine}.</span>}
+        {mine && <a slot="action" class="btn btn-sm" href={w.kind === "merger" ? "#merge" : "#review"}>{w.kind === "merger" ? "Go to merge" : "Weigh in"}</a>}
+      </NextBand>
     )}
     {editHref && <div class="title-actions"><Button size="sm" href={editHref}>Edit</Button></div>}
   </div>
@@ -95,20 +94,6 @@ const count = commits && commits > 0 ? `${plural(commits, "commit")} ` : "";
   .pull-title { grid-area: title; margin: 0; font-size: var(--text-title); font-weight: var(--fw-semibold); line-height: 1.2; letter-spacing: -0.024em; overflow-wrap: anywhere; min-width: 0; text-wrap: balance; }
   .pull-title .num { color: var(--fg-subtle); font-weight: var(--fw-normal); letter-spacing: 0; }
   .pull-meta { grid-area: meta; display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-3); align-items: center; margin: 0; color: var(--fg-muted); font-size: var(--text-sm); }
-  /* Whose move it is: the page's most useful sentence, so it gets a band of its own under the
-     title at reading size, its icon toned by whose move it is, and the clay of "yours" (the app's own
-     voice) when the move is the viewer's. */
-  .next { grid-area: waiting; display: flex; align-items: center; gap: var(--space-3); padding: var(--space-3) var(--space-4); border: 1px solid var(--border-default); background: var(--bg-canvas); }
-  .next-icon { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 2rem; height: 2rem; border-radius: var(--radius-full); background: var(--bg-neutral); color: var(--fg-muted); }
-  .next-line { flex: 1 1 auto; margin: 0; font-size: var(--text-md); line-height: 1.45; color: var(--fg-default); min-width: 0; }
-  .next-line strong { font-weight: var(--fw-medium); }
-  .next-k { font-size: var(--text-meta); font-weight: var(--fw-medium); letter-spacing: 0.06em; text-transform: uppercase; color: var(--fg-muted); margin-right: var(--space-2); }
-  .next-author .next-icon { background: var(--bg-attention-subtle); color: var(--fg-attention); }
-  .next-reviewers .next-icon { background: var(--bg-accent-subtle); color: var(--fg-accent); }
-  .next-merger .next-icon { background: var(--bg-success-subtle); color: var(--fg-success); }
-  .next-mine { border-color: color-mix(in oklab, var(--fg-accent) 40%, var(--border-default)); background: color-mix(in oklab, var(--bg-accent-subtle) 55%, var(--bg-canvas)); }
-  .next-mine .next-icon { background: var(--bg-accent-subtle); color: var(--fg-accent); }
-  @media (max-width: 33.99rem) { .next { flex-wrap: wrap; } }
   .pull-header :global(.underline-nav) { border-bottom: 1px solid var(--border-default); }
   @media (max-width: 47.99rem) { .pull-title { font-size: var(--text-xl); } }
 </style>
