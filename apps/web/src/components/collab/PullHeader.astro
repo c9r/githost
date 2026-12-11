@@ -17,6 +17,7 @@ import Time from "../Time.astro";
 import UnderlineNav from "../UnderlineNav.astro";
 import Who from "../Who.astro";
 import IssueState from "./IssueState.astro";
+import Icon from "../Icon.astro";
 interface Props {
   repo: string;
   pull: Pull;
@@ -53,7 +54,7 @@ const count = commits && commits > 0 ? `${plural(commits, "commit")} ` : "";
         <span><Who name={pull.user.login} kind={kindOf(pull.user)} showKind /> {pull.state === "open" ? "wants to merge" : "proposed merging"} {count}into <Ref name={pull.base.ref} /> from <Ref name={pull.head.ref} /></span>
       )}
     </p>
-    {waitLine && <p class:list={["waiting", { "waiting-author": w?.kind === "author" }]}>{waitLine}.</p>}
+    {waitLine && <p class:list={["waiting", `waiting-${w?.kind}`]}><Icon name={w?.kind === "author" ? "pencil" : w?.kind === "reviewers" ? "eye" : "git-merge"} size={16} /><span><span class="waiting-k">Next</span> {waitLine}</span></p>}
     {editHref && <div class="title-actions"><Button size="sm" href={editHref}>Edit</Button></div>}
   </div>
   {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
@@ -66,14 +67,23 @@ const count = commits && commits > 0 ? `${plural(commits, "commit")} ` : "";
 <style>
   /* Title, state and author, whose move it is, then Edit: in that order on a phone; wider, Edit sits
      top right beside the title. */
-  .title-row { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-areas: "title" "meta" "waiting" "actions"; gap: var(--space-2); }
+  .title-row { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-areas: "title" "meta" "waiting" "actions"; gap: var(--space-3); }
   @media (min-width: 34rem) {
     .title-row { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "title actions" "meta meta" "waiting waiting"; }
   }
-  .title-actions { grid-area: actions; align-self: start; }
-  .waiting { grid-area: waiting; }
-  .pull-title { grid-area: title; margin: 0; font-size: var(--text-xl); font-weight: var(--fw-normal); overflow-wrap: anywhere; min-width: 0; }
-  .pull-meta { grid-area: meta; display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; margin: 0; color: var(--fg-muted); font-size: var(--text-sm); }
-  .waiting { margin: 0; font-size: var(--text-sm); font-weight: var(--fw-semibold); }
-  .waiting-author { color: var(--fg-attention); }
+  .title-actions { grid-area: actions; align-self: start; padding-top: var(--space-1); }
+  /* The page's one large line: the title, set in a tight, calm 30px. */
+  .pull-title { grid-area: title; margin: 0; font-size: var(--text-title); font-weight: var(--fw-semibold); line-height: 1.2; letter-spacing: -0.022em; overflow-wrap: anywhere; min-width: 0; text-wrap: balance; }
+  .pull-title .num { color: var(--fg-subtle); font-weight: var(--fw-normal); letter-spacing: 0; }
+  .pull-meta { grid-area: meta; display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-3); align-items: center; margin: 0; color: var(--fg-muted); font-size: var(--text-sm); }
+  /* Whose move it is: the line an agent or a person acts on, a tinted strip with its icon. */
+  .waiting { grid-area: waiting; justify-self: start; display: inline-flex; align-items: center; gap: var(--space-2); margin: 0; padding: var(--space-1) var(--space-3) var(--space-1) var(--space-2); border-radius: var(--radius-full); font-size: var(--text-sm); color: var(--fg-default); background: var(--bg-neutral); }
+  .waiting-k { font-weight: var(--fw-semibold); }
+  .waiting-k::after { content: " ·"; font-weight: var(--fw-normal); color: var(--fg-muted); }
+  .waiting-author { background: var(--bg-attention-subtle); }
+  .waiting-author > :global(svg) { color: var(--fg-attention); }
+  .waiting-reviewers > :global(svg) { color: var(--fg-accent); }
+  .waiting-merger > :global(svg) { color: var(--fg-success); }
+  .pull-header :global(.underline-nav) { border-bottom: 1px solid var(--border-default); }
+  @media (max-width: 47.99rem) { .pull-title { font-size: var(--text-xl); } }
 </style>

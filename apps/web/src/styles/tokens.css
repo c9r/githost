@@ -8,98 +8,120 @@
 :root {
   color-scheme: light dark;
 
-  /* ---- Surfaces: canvas < subtle < inset in light; in dark, surfaces step *up* in lightness. */
-  --bg-canvas: light-dark(#ffffff, #0f1318);
-  --bg-subtle: light-dark(#f6f7f9, #151a21);
-  --bg-inset: light-dark(#eef1f4, #0a0d11);
-  --bg-overlay: light-dark(#ffffff, #1a2029);
-  --bg-header: light-dark(#f6f7f9, #0a0d11);
-  --bg-hover: light-dark(#eef1f4, #1f2630);
-  --bg-selected: light-dark(#e6ebf1, #252d38);
+  /* ---- Surfaces. Warm paper, not white: the page is a soft paper tone, and what you read and
+     act on (cards, the conversation, forms) sits on a lighter sheet above it. In dark, a warm
+     charcoal page with sheets a step lighter. */
+  --bg-page: light-dark(#f5f1ea, #141210);
+  --bg-canvas: light-dark(#fffdf9, #1e1b18);
+  --bg-subtle: light-dark(#f8f4ee, #221e1b);
+  --bg-inset: light-dark(#f1ece4, #110f0d);
+  --bg-overlay: light-dark(#fffdf9, #26221e);
+  /* The app and repository header: a band a shade deeper than the page in light, darker in dark. */
+  --bg-header: light-dark(#efe9df, #100e0c);
+  --bg-hover: light-dark(#f1ebe2, #2a2521);
+  --bg-selected: light-dark(#ebe3d7, #332d28);
   /* Pressed (:active): one step past hover. */
-  --bg-active: light-dark(#dfe4ea, #2a3340);
-  --bg-neutral: light-dark(#e3e7ec, #2a323d);
+  --bg-active: light-dark(#e6ddcf, #3a332d);
+  --bg-neutral: light-dark(#ece5da, #36302a);
 
-  /* ---- Text */
-  --fg-default: light-dark(#1f2328, #e6e9ed);
-  --fg-muted: light-dark(#59636e, #9aa4b0);
+  /* ---- Text: warm ink, never pure black or white. */
+  --fg-default: light-dark(#29241f, #eee7dd);
+  --fg-muted: light-dark(#6a6056, #a99e91);
+  --fg-subtle: light-dark(#776d62, #998d80);
   --fg-on-emphasis: #ffffff;
 
   /* ---- Syntax highlighting (the engine's token classes; see the file view). Each ≥ 4.5:1 on
      --bg-canvas in its scheme. */
-  --syntax-comment: light-dark(#59636e, #9aa4b0);
-  --syntax-keyword: light-dark(#b3141f, #ff8a82);
-  --syntax-string: light-dark(#0a3069, #a5d6ff);
-  --syntax-constant: light-dark(#0550ae, #79c0ff);
-  --syntax-function: light-dark(#6639ba, #d2a8ff);
-  --syntax-type: light-dark(#8a3500, #ffa657);
-  --syntax-tag: light-dark(#116329, #7ee787);
-  --syntax-deleted: light-dark(#82071e, #ffa198);
+  --syntax-comment: light-dark(#6a6056, #a99e91);
+  --syntax-keyword: light-dark(#a8321e, #ff9a7a);
+  --syntax-string: light-dark(#2f5a24, #a9d59a);
+  --syntax-constant: light-dark(#1f5f8b, #8cc4ea);
+  --syntax-function: light-dark(#6b3fa0, #d3b0ff);
+  --syntax-type: light-dark(#8a4a00, #f0b46a);
+  --syntax-tag: light-dark(#2f6b2f, #8fd88f);
+  --syntax-deleted: light-dark(#8f1d1d, #ffa198);
 
-  /* ---- Borders */
-  --border-default: light-dark(#d1d9e0, #30363f);
-  --border-muted: light-dark(#e3e8ee, #242a32);
+  /* ---- Borders: warm hairlines. */
+  --border-default: light-dark(#e3dbcf, #3a332d);
+  --border-muted: light-dark(#ece5db, #2a2521);
   /* Inputs, controls and badges' boundaries: ≥ 3:1 against canvas (WCAG 1.4.11). */
-  --border-control: light-dark(#818b98, #6e7884);
+  --border-control: light-dark(#8c8276, #7d7266);
   /* The current tab's underline (≥ 3:1; the tab is also bold and aria-current). */
-  --border-current: light-dark(#cf4a2e, #f78166);
-  /* A selected control's border (the bell on its own page): stronger than --border-default. */
-  --border-emphasis: light-dark(#59636e, #9198a1);
+  --border-current: light-dark(#c2522d, #f08a62);
+  --border-emphasis: light-dark(#6a6056, #a99e91);
 
   /* ---- Roles. Each status color means one thing everywhere (docs/UI.md, "Status"):
-     accent = open / links / selection, success = approved / clean, danger = rejected / conflict,
-     done = merged, attention = pending / unchecked. fg-* is for text and icons; *-subtle for
-     tinted backgrounds; *-emphasis for solid fills with fg-on-emphasis on top. */
-  --fg-accent: light-dark(#0b5cc5, #6cb0ff);
-  --fg-success: light-dark(#17732f, #56c977);
-  --fg-danger: light-dark(#c8232c, #ff8178);
-  --fg-done: light-dark(#7a3fd1, #bf98ff);
-  --fg-attention: light-dark(#8a5300, #e0a94c);
-  --bg-accent-subtle: light-dark(#e9f2fe, #122238);
-  --bg-success-subtle: light-dark(#e7f6ea, #12301c);
-  --bg-danger-subtle: light-dark(#fdecea, #331a1d);
-  --bg-done-subtle: light-dark(#f3ecfd, #251c38);
-  --bg-attention-subtle: light-dark(#fdf4e0, #2e2412);
-  --bg-accent-emphasis: light-dark(#0b5cc5, #1f6feb);
-  --bg-success-emphasis: light-dark(#1a7f37, #238636);
-  --bg-success-emphasis-hover: light-dark(#176f30, #1c7431);
-  --bg-success-emphasis-active: light-dark(#135f29, #17632a);
-  --bg-danger-emphasis: light-dark(#c8232c, #da3633);
-  --bg-danger-emphasis-hover: light-dark(#ad1e26, #b62324);
-  --bg-danger-emphasis-active: light-dark(#931a21, #9a1e1f);
+     accent = links / selection (githost's clay), open = an open pull request or issue,
+     success = approved / clean, danger = rejected / conflict, done = merged,
+     attention = pending / unchecked. */
+  --fg-accent: light-dark(#a8431f, #f39a74);
+  --fg-open: light-dark(#1f7a3d, #6dd08a);
+  --fg-success: light-dark(#1f7a3d, #6dd08a);
+  --fg-danger: light-dark(#b8302a, #ff8a7e);
+  --fg-done: light-dark(#7343c4, #c4a2ff);
+  --fg-attention: light-dark(#8a5200, #e8b05a);
+  --bg-accent-subtle: light-dark(#fbeee6, #3a2419);
+  --bg-success-subtle: light-dark(#e8f3e6, #17291b);
+  --bg-danger-subtle: light-dark(#fbeae6, #35191a);
+  --bg-done-subtle: light-dark(#f2ebfb, #261d36);
+  --bg-attention-subtle: light-dark(#fbf1dc, #2f2412);
+  --bg-accent-emphasis: light-dark(#b4481f, #c75a30);
+  --bg-accent-emphasis-hover: light-dark(#9c3e1a, #b24f29);
+  --bg-open-emphasis: light-dark(#1f7a3d, #2a8a48);
+  --bg-success-emphasis: light-dark(#1f7a3d, #2a8a48);
+  --bg-success-emphasis-hover: light-dark(#1a6934, #24793f);
+  --bg-success-emphasis-active: light-dark(#155a2c, #1f6936);
+  --bg-danger-emphasis: light-dark(#b8302a, #c43b33);
+  --bg-danger-emphasis-hover: light-dark(#9f2924, #ab322c);
+  --bg-danger-emphasis-active: light-dark(#87221e, #922a25);
   /* The border of what can't be undone (GitHub's Danger zone). */
   --border-danger: var(--bg-danger-emphasis);
-  --bg-done-emphasis: light-dark(#7a3fd1, #8957e5);
+  --bg-done-emphasis: light-dark(#7343c4, #8457d6);
+  /* The primary action: warm ink in light, warm paper in dark. Calm, unmistakable, not a color
+     that also means a state. */
+  --bg-primary: light-dark(#2d2620, #efe6d9);
+  --bg-primary-hover: light-dark(#423830, #fff6ea);
+  --bg-primary-active: light-dark(#1d1814, #e0d5c6);
+  --fg-on-primary: light-dark(#fffaf3, #1c1712);
 
   /* ---- Diffs: add, delete and hover are three distinguishable backgrounds in both themes. */
-  --diff-add-bg: light-dark(#e7f6ea, #12301c);
-  --diff-del-bg: light-dark(#fdecea, #331a1d);
-  --diff-hunk-bg: light-dark(#eef4fd, #141e2c);
+  --diff-add-bg: light-dark(#e6f4e3, #18301d);
+  --diff-del-bg: light-dark(#fbe7e2, #3a1d1b);
+  --diff-hunk-bg: light-dark(#f3ede4, #221e1b);
 
   /* ---- Identity marks: square for agents, round for people (shared decision 1). */
-  --mark-agent: light-dark(#46505c, #5a6676);
-  --mark-human: light-dark(#0f6b63, #1d7a71);
+  --mark-agent: light-dark(#5a5048, #6a5f55);
+  --mark-human: light-dark(#a8431f, #c75a30);
   --mark-org: light-dark(#5b4a8a, #6c5aa3);
 
   /* ---- Focus */
-  --focus-color: light-dark(#0b5cc5, #8cc4ff);
+  --focus-color: light-dark(#a8431f, #f39a74);
   --focus-width: 2px;
   --focus-offset: 2px;
 
-  /* ---- Type. One scale of six steps; nothing in the UI is set outside it. */
-  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif;
-  --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
-  --text-xs: 0.75rem; /* 12px: meta, counters, labels */
-  --text-sm: 0.875rem; /* 14px: body, tables, controls */
-  --text-md: 1rem; /* 16px: h3, prominent rows */
+  /* ---- Type. Hanken Grotesk: a warm grotesque with humanist details, set by role. Body text
+     in a conversation is 15px on a generous leading; UI text 14px; meta 13px; weight 600 only for
+     names and headings, 500 for controls, 400 for everything read. */
+  --font-sans: "Hanken Grotesk Variable", "Hanken Grotesk", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-display: var(--font-sans);
+  --font-mono: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --text-xs: 0.75rem; /* 12px: counters, labels */
+  --text-meta: 0.8125rem; /* 13px: meta lines, hints, sidebar */
+  --text-sm: 0.875rem; /* 14px: UI, tables, controls */
+  --text-body: 0.9375rem; /* 15px: what people and agents wrote */
+  --text-md: 1rem; /* 16px: h3, section titles */
   --text-lg: 1.25rem; /* 20px: h2, repository name */
   --text-xl: 1.5rem; /* 24px: h1 */
+  --text-title: 1.875rem; /* 30px: a pull request's or issue's title */
   --text-2xl: 2rem; /* 32px: blankslate and sign-in titles */
   --lh-tight: 1.25;
   --lh-normal: 1.5;
+  --lh-body: 1.6;
   --fw-normal: 400;
   --fw-medium: 500;
   --fw-semibold: 600;
+  --tracking-tight: -0.018em;
+  --tracking-caps: 0.06em;
 
   /* ---- Space: a 4px base. */
   --space-1: 0.25rem; /* 4 */
@@ -113,12 +135,17 @@
 
   /* ---- Radius */
   --radius-sm: 4px;
-  --radius-md: 6px;
+  --radius-md: 8px;
   --radius-lg: 12px;
+  --radius-card: 10px;
+  /* A card's inner margin, the same for every sheet on a page. */
+  --card-pad: 1.25rem;
   --radius-full: 9999px;
 
   /* ---- Elevation. In dark, overlays rely on a lighter surface and a border, not on shadow. */
-  --shadow-sm: 0 1px 0 light-dark(rgb(31 35 40 / 0.04), rgb(0 0 0 / 0));
+  --shadow-sm: 0 1px 0 light-dark(rgb(60 40 20 / 0.04), rgb(0 0 0 / 0));
+  /* A sheet resting on the page: a hairline and a soft, warm lift. */
+  --shadow-card: 0 1px 2px light-dark(rgb(60 40 20 / 0.05), rgb(0 0 0 / 0.25)), 0 2px 8px light-dark(rgb(60 40 20 / 0.04), rgb(0 0 0 / 0.15));
   --shadow-overlay: 0 1px 3px light-dark(rgb(31 35 40 / 0.12), rgb(0 0 0 / 0.5)), 0 8px 24px light-dark(rgb(66 74 83 / 0.12), rgb(0 0 0 / 0.4));
 
   /* ---- Layers */

@@ -85,8 +85,11 @@ const safe = (u: string | null) => (u && (u.startsWith("/") || /^https?:\/\//.te
   </Box>
 )}
 <style>
-  .checks-roll { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin: 0; padding: var(--space-2) var(--space-4); border-bottom: 1px solid var(--border-muted); }
+  :global(.checks .box-header) { background: transparent; border-bottom: 0; padding: var(--space-4) var(--card-pad) 0; }
+  :global(.checks .box-title) { font-size: var(--text-sm); font-weight: var(--fw-semibold); }
+  .checks-roll { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin: 0; padding: var(--space-1) var(--card-pad) var(--space-3); color: var(--fg-muted); font-size: var(--text-meta); }
+  :global(.checks .box-row) { padding: var(--space-2) var(--card-pad); }
   .check-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-3); }
-  .check-name { flex: 1 1 12rem; min-width: 0; overflow-wrap: anywhere; }
+  .check-name { flex: 1 1 12rem; min-width: 0; overflow-wrap: anywhere; font-weight: var(--fw-medium); }
   .check-side { display: flex; align-items: center; gap: var(--space-2); }
 </style>

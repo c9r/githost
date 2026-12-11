@@ -51,7 +51,10 @@ const shown = REACTIONS.filter((r) => count(r.content) > 0);
     background: var(--bg-canvas); color: var(--fg-default); font: inherit; font-size: var(--text-xs); cursor: pointer;
   }
   .reaction.has { background: var(--bg-accent-subtle); }
-  .reaction.add { color: var(--fg-muted); list-style: none; }
+  /* Adding a reaction is offered, not shown off: a quiet icon until hovered. */
+  .reaction.add { color: var(--fg-subtle); list-style: none; border-color: transparent; background: transparent; }
+  .reactions:not(:has(.reaction.has)) .reaction.add { margin-left: calc(-1 * var(--space-2)); }
+  .reaction.add:hover { color: var(--fg-default); background: var(--bg-hover); }
   .reaction.add::-webkit-details-marker { display: none; }
   span.reaction { cursor: default; }
   .n { font-weight: var(--fw-semibold); }

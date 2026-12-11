@@ -14,33 +14,44 @@ const open = pull.state === "open" && !pull.merged;
 ---
 {open && can.can_comment.ok && (
   <section class="review-form" aria-labelledby={`${id}-h`} id={id}>
-    <h2 id={`${id}-h`} class="rf-title">Review changes</h2>
+    <h2 id={`${id}-h`} class="rf-title">Review changes <span class="rf-head">at <span class="mono">{short(pull.head.sha)}</span></span></h2>
     <form method="post" class="stack">
       <input type="hidden" name="action" value="review" />
       <input type="hidden" name="head" value={pull.head.sha} />
       <div class="field">
-        <label for={`${id}-body`}>Your review of <span class="mono">{short(pull.head.sha)}</span></label>
-        <textarea id={`${id}-body`} name="body" rows="4" aria-describedby={`${id}-hint`}></textarea>
+        <label for={`${id}-body`} class="sr-only">Your review of {short(pull.head.sha)}</label>
+        <textarea id={`${id}-body`} name="body" rows="4" placeholder="Summarize your review" aria-describedby={`${id}-hint`}></textarea>
         <span class="hint" id={`${id}-hint`}>Requesting changes takes a note saying what to change; it appears in the author's event feed.</span>
       </div>
-      <fieldset class="stack-sm">
-        <legend>Review</legend>
-        <label class="choice"><input type="radio" name="event" value="COMMENT" checked />Comment <span class="hint">feedback only</span></label>
+      <fieldset class="rf-choices">
+        <legend class="sr-only">Review</legend>
+        <label class="rf-choice"><input type="radio" name="event" value="COMMENT" checked /><span class="rf-c-t">Comment</span><span class="rf-c-h">Feedback only</span></label>
         {can.can_review.ok && (
           <>
-            <label class="choice"><input type="radio" name="event" value="APPROVE" />Approve <span class="hint">ready to merge at this head</span></label>
-            <label class="choice"><input type="radio" name="event" value="REQUEST_CHANGES" />Request changes <span class="hint">asks for a new revision</span></label>
+            <label class="rf-choice rf-approve"><input type="radio" name="event" value="APPROVE" /><span class="rf-c-t">Approve</span><span class="rf-c-h">Ready to merge at this head</span></label>
+            <label class="rf-choice rf-changes"><input type="radio" name="event" value="REQUEST_CHANGES" /><span class="rf-c-t">Request changes</span><span class="rf-c-h">Asks for a new revision</span></label>
           </>
         )}
       </fieldset>
       {!can.can_review.ok && <p class="hint">{can.can_review.why}</p>}
-      <div><button type="submit" class="btn btn-primary">Submit review</button></div>
+      <div class="rf-actions"><button type="submit" class="btn btn-primary">Submit review</button></div>
     </form>
   </section>
 )}
 <style>
-  .review-form { border: 1px solid var(--border-default); border-radius: var(--radius-md); padding: var(--space-3) var(--space-4); background: var(--bg-canvas); display: flex; flex-direction: column; gap: var(--space-3); }
-  .rf-title { font-size: var(--text-md); margin: 0; }
+  .review-form { border: 1px solid var(--border-default); border-radius: var(--radius-card); padding: var(--space-4) var(--card-pad) var(--card-pad); background: var(--bg-canvas); box-shadow: var(--shadow-card); display: flex; flex-direction: column; gap: var(--space-3); }
+  .rf-title { font-size: var(--text-md); font-weight: var(--fw-semibold); margin: 0; }
+  .rf-head { font-size: var(--text-meta); font-weight: var(--fw-normal); color: var(--fg-muted); margin-left: var(--space-1); }
   .review-form p { margin: 0; }
-  .review-form .choice { flex-wrap: wrap; }
+  /* The verdict: three choices side by side, each a small card; the chosen one takes its color. */
+  .rf-choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: var(--space-2); }
+  .rf-choice { --tone: var(--fg-accent); --tint: var(--bg-accent-subtle); display: grid; grid-template-columns: auto 1fr; column-gap: var(--space-2); align-items: center; padding: var(--space-2) var(--space-3); border: 1px solid var(--border-default); border-radius: var(--radius-md); cursor: pointer; font-weight: var(--fw-normal); }
+  .rf-choice:hover { background: var(--bg-hover); }
+  .rf-approve { --tone: var(--fg-success); --tint: var(--bg-success-subtle); }
+  .rf-changes { --tone: var(--fg-danger); --tint: var(--bg-danger-subtle); }
+  .rf-choice input { margin: 0; width: 1rem; height: 1rem; accent-color: var(--tone); }
+  .rf-c-t { font-weight: var(--fw-medium); font-size: var(--text-sm); }
+  .rf-c-h { grid-column: 2; color: var(--fg-muted); font-size: var(--text-meta); }
+  .rf-choice:has(input:checked) { border-color: var(--tone); background: var(--tint); box-shadow: inset 0 0 0 1px var(--tone); }
+  .rf-actions { display: flex; justify-content: flex-end; }
 </style>
