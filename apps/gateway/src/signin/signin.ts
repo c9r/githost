@@ -7,6 +7,8 @@ import type { ProviderId } from "./providers";
 /** An external identity: the provider and the provider's stable id for the person. */
 interface SignInIdentityRef {
   readonly provider: ProviderId | string;
+  /** The OIDC issuer, or GitHub's web origin: a subject is only unique per issuer. */
+  readonly issuer: string;
   readonly subject: string;
 }
 interface SignInIdentityDef extends SignInIdentityRef {
@@ -31,6 +33,12 @@ interface SignInInviteVal extends SignInInviteDef {
   readonly createdAt: number;
   readonly usedBy: string | null;
   readonly usedAt: number | null;
+}
+
+/** An enabled provider and who it trusts: an identity is usable only at the same issuer. */
+interface SignInIssuerRef {
+  readonly provider: string;
+  readonly issuer: string;
 }
 
 type JoinMode = "open" | "domains" | "invite";
@@ -76,6 +84,7 @@ export type {
   SignInInviteDef as InviteDef,
   SignInInviteVal as InviteVal,
   JoinMode,
+  SignInIssuerRef as IssuerRef,
   SignInClaim as Claim,
   SignInPolicy as Policy,
   SignInSettings as Settings,

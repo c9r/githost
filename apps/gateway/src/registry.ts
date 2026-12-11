@@ -330,12 +330,12 @@ export class Registry extends DurableObject<Env> {
     });
   }
 
-  signinLink(login: string, ext: SignIn.External): "ok" | "already" | "other" {
+  signinLink(login: string, ext: SignIn.External): "ok" | "already" | "other" | "full" {
     return this.ctx.storage.transactionSync(() => SignInOps.link(this.sql, login, ext, ext.email));
   }
 
-  signinUnlink(login: string, ref: SignIn.IdentityRef): "ok" | "last" | "missing" {
-    return this.ctx.storage.transactionSync(() => SignInOps.unlink(this.sql, login, ref));
+  signinUnlink(login: string, ref: SignInOps.UnlinkRef, enabled: SignIn.IssuerRef[]): "ok" | "last" | "missing" {
+    return this.ctx.storage.transactionSync(() => SignInOps.unlink(this.sql, login, ref, enabled));
   }
 
   signinIdentities(login: string): SignIn.IdentityVal[] {

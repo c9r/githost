@@ -34,7 +34,8 @@ function normalizeDomain(d: string): string | null {
 function normalizeEmail(e: string): string | null {
   const s = e.trim().toLowerCase();
   const at = s.lastIndexOf("@");
-  return at > 0 && s.length <= 254 && !/\s/.test(s) && normalizeDomain(s.slice(at + 1)) ? s : null;
+  // ASCII only: Unicode lookalikes (U+212A lowercases to "k") must not match a domain or an invite.
+  return at > 0 && s.length <= 254 && /^[\x21-\x7e]+$/.test(s) && normalizeDomain(s.slice(at + 1)) ? s : null;
 }
 
 /** The login an identity is linked to (recording the sign-in), or null. */
@@ -61,24 +62,35 @@ function admit(sql: SqlStorage, ext: SignIn.External, claim: boolean): SignIn.Ad
 }
 
 /** Link an identity to `login`, using up an invite for its email if there is one. */
-function link(sql: SqlStorage, login: string, ext: SignIn.External, email: string | null): "ok" | "already" | "other" {
+function link(sql: SqlStorage, login: string, ext: SignIn.External, email: string | null): "ok" | "already" | "other" | "full" {
   const had = SignInSql.selectIdentity(sql, ext);
   if (had) return had.login.toLowerCase() === login.toLowerCase() ? "already" : "other";
-  SignInSql.insertIdentity(sql, { provider: ext.provider, subject: ext.subject, login, email });
+  if (SignInSql.selectIdentitiesOf(sql, login).length >= SignInSql.MAX_IDENTITIES) return "full";
+  SignInSql.insertIdentity(sql, { provider: ext.provider, issuer: ext.issuer, subject: ext.subject, login, email });
   if (email) SignInSql.useInvite(sql, { email }, login);
   return "ok";
 }
 
 /**
- * Unlink one of `login`'s identities, never the last: a person whose only way in is an identity
- * would lock themselves out (a token stays a recovery path, but not one anyone should need by surprise).
+ * Unlink one of `login`'s identities (by provider and subject), never the last one that still
+ * works: a person whose only way in is an identity would lock themselves out (a token stays a
+ * recovery path, but not one anyone should need by surprise). `enabled`: the providers enabled now,
+ * with their issuers; an identity at any other is no way in.
  */
-function unlink(sql: SqlStorage, login: string, ref: SignIn.IdentityRef): "ok" | "last" | "missing" {
+function unlink(sql: SqlStorage, login: string, ref: UnlinkRef, enabled: readonly SignIn.IssuerRef[]): "ok" | "last" | "missing" {
+  const usable = (i: SignIn.IdentityVal) => enabled.some((e) => e.provider === i.provider && e.issuer === i.issuer);
   const mine = SignInSql.selectIdentitiesOf(sql, login);
-  if (!mine.some((i) => i.provider === ref.provider && i.subject === ref.subject)) return "missing";
-  if (mine.length <= 1) return "last";
-  SignInSql.deleteIdentity(sql, ref);
+  const it = mine.find((i) => i.provider === ref.provider && i.subject === ref.subject);
+  if (!it) return "missing";
+  if (usable(it) && mine.filter((i) => i !== it && usable(i)).length === 0) return "last";
+  SignInSql.deleteIdentity(sql, it);
   return "ok";
+}
+
+/** What a person names when unlinking: the provider and the subject the list shows. */
+interface UnlinkRef {
+  readonly provider: string;
+  readonly subject: string;
 }
 
 /** Mark the instance claimed by `login`; false if someone already has. */
@@ -93,4 +105,5 @@ function invite(sql: SqlStorage, def: SignIn.InviteDef): "ok" | "exists" | "full
   return SignInSql.insertInvite(sql, def) ? "ok" : "exists";
 }
 
+export type { UnlinkRef };
 export { DEFAULT_JOIN, MAX_DOMAINS, settings, setPolicy, normalizeDomain, normalizeEmail, lookup, admit, link, unlink, claim, invite };
