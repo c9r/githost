@@ -54,18 +54,19 @@
 
   /* ---- Roles. Each status color means one thing everywhere (docs/UI.md, "Status"):
      accent = links / selection (githost's clay), open = an open pull request or issue,
-     success = approved / clean, danger = rejected / conflict, done = merged,
+     success = approved / clean, danger = rejected / conflict, done = merged (a warm plum,
+     purple as merged is on GitHub but quiet beside the sand),
      attention = pending / unchecked. */
   --fg-accent: light-dark(#a3401d, #f39a74);
   --fg-open: light-dark(#1f7a3d, #6dd08a);
   --fg-success: light-dark(#1f7a3d, #6dd08a);
   --fg-danger: light-dark(#b8302a, #ff8a7e);
-  --fg-done: light-dark(#7343c4, #c4a2ff);
+  --fg-done: light-dark(#7c3b77, #d9a3d3);
   --fg-attention: light-dark(#8a5200, #e8b05a);
   --bg-accent-subtle: light-dark(#fbeee6, #3a2419);
   --bg-success-subtle: light-dark(#e8f3e6, #17291b);
   --bg-danger-subtle: light-dark(#fbeae6, #35191a);
-  --bg-done-subtle: light-dark(#f2ebfb, #261d36);
+  --bg-done-subtle: light-dark(#f6ebf2, #2e1f2c);
   --bg-attention-subtle: light-dark(#fbf1dc, #2f2412);
   --bg-accent-emphasis: light-dark(#b4481f, #b24f29);
   --bg-accent-emphasis-hover: light-dark(#9c3e1a, #b24f29);
@@ -76,9 +77,10 @@
   --bg-danger-emphasis: light-dark(#b8302a, #c43b33);
   --bg-danger-emphasis-hover: light-dark(#9f2924, #ab322c);
   --bg-danger-emphasis-active: light-dark(#87221e, #922a25);
-  /* The border of what can't be undone (GitHub's Danger zone). */
-  --border-danger: var(--bg-danger-emphasis);
-  --bg-done-emphasis: light-dark(#7343c4, #8457d6);
+  /* The border of what can't be undone (GitHub's Danger zone). In dark, the danger color at a
+     border's strength: the full red is for the button inside it. */
+  --border-danger: light-dark(var(--bg-danger-emphasis), color-mix(in oklab, var(--fg-danger) 50%, var(--border-default)));
+  --bg-done-emphasis: light-dark(#7c3b77, #864a81);
   /* The primary action: warm ink in light, warm paper in dark. Calm, unmistakable, not a color
      that also means a state. */
   --bg-primary: light-dark(#2d2620, #b8532b);
