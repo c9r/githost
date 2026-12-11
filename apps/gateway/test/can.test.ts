@@ -225,6 +225,9 @@ describe("canDecide", () => {
     expect(canDecide(onAgents, as(bot, { type: "Bot" }), "approve", { allowSelf })).toEqual({ ok: true, counts: true, selfApproval: true });
     expect(canDecide({ ...onAgents, chain: [], holder: bot }, as(bot, { type: "Bot" }), "approve", { allowSelf }).ok).toBe(false);
     expect(canDecide({ ...onAgents, ref: "refs/heads/main" }, as(bot, { type: "Bot" }), "approve", { allowSelf }).ok).toBe(false);
+    // Only a person's explicit last hop: never a standing rule's, never an agent's.
+    expect(canDecide({ ...onAgents, chain: [{ from: lee, to: bot, rule: true }] }, as(bot, { type: "Bot" }), "approve", { allowSelf }).ok).toBe(false);
+    expect(canDecide({ ...onAgents, chain: [{ from: { ...kim, type: "Bot" }, to: bot }] }, as(bot, { type: "Bot" }), "approve", { allowSelf }).ok).toBe(false);
   });
   it("no role is raised: a reader can't approve a merge; a reader's review approval doesn't count", () => {
     const d = dec({ holder: kim, chain: [{ from: lee, to: kim }] });

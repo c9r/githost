@@ -5,7 +5,7 @@ import type { Kind } from "../registry";
 import type { Association } from "../auth/can";
 import type { Actor, Reason, ReviewRow, Update } from "../repo";
 import { ZERO_ID } from "../wire";
-import { askReview, settleBy, decisionDbOf, withdrawReview } from "../repo/decisions";
+import { actorDecider, askReview, mergeDecisionHolds, reopenMerge, reviewCheck, settleBy, decisionDbOf, withdrawReview } from "../repo/decisions";
 import { type Blocker, gate, type Methods, ruleFor, type Who } from "./gate";
 import { type HeadChecks, headChecks, requiredFailing } from "./checks";
 import { autoMergeDue, disableAutoMerge, pusherMayMerge } from "./automerge";
@@ -220,7 +220,7 @@ export function requestReviewers(db: PullDb, a: Actor, n: number, who: { login: 
     });
     // Delegation (repo/decisions.ts): each request is a review decision; a standing rule may
     // hand it on at once, and then the delegate is the one requested.
-    if (remove) withdrawReview(db, n, w.login, now);
+    if (remove) withdrawReview(db, a, n, w.login, now);
     else {
       const hop = askReview(db, a, n, { title: issue.title, target: r.target, author: r.author, authorKind: r.authorKind }, w, now);
       if (hop) swapReviewer(db, a, n, w.login, { login: hop.to.login, kind: hop.to.type === "Bot" ? "agent" : "human" }, now);
@@ -237,12 +237,13 @@ export function requestReviewers(db: PullDb, a: Actor, n: number, who: { login: 
 export function swapReviewer(db: PullDb | Db, a: Actor, n: number, from: string, to: { login: string; kind: Kind }, now: number): void {
   const r = mustPull(db.sql, n);
   const issue = mustIssue(db.sql, n);
+  const fromKind = db.sql.exec<{ kind: Kind }>("SELECT kind FROM pull_reviewers WHERE pull = ? AND login = ?", n, from).toArray()[0]?.kind ?? null;
   if (db.sql.exec("DELETE FROM pull_reviewers WHERE pull = ? AND login = ?", n, from).rowsWritten)
-    record(db, a, issue, "pull_request", "review_request_removed", { requested_reviewer: from, delegated_to: to.login }, now);
+    record(db, a, issue, "pull_request", "review_request_removed", { requested_reviewer: from, requested_reviewer_kind: fromKind, delegated_to: to.login, delegated_to_kind: to.kind }, now);
   if (to.login.toLowerCase() === r.author.toLowerCase()) return;
   if (db.sql.exec("SELECT 1 FROM pull_reviewers WHERE pull = ? AND lower(login) = ?", n, to.login.toLowerCase()).toArray().length) return;
   db.sql.exec("INSERT INTO pull_reviewers (pull, login, kind) VALUES (?, ?, ?)", n, to.login, to.kind);
-  record(db, a, issue, "pull_request", "review_requested", { requested_reviewer: to.login, requested_reviewer_kind: to.kind, delegated_by: from }, now, { also: [[to.login, "review_requested"]] });
+  record(db, a, issue, "pull_request", "review_requested", { requested_reviewer: to.login, requested_reviewer_kind: to.kind, delegated_by: from, delegated_by_kind: fromKind }, now, { also: [[to.login, "review_requested"]] });
   db.sql.exec("UPDATE reviews SET updated_at = ?, dirty = dirty + 1 WHERE id = ?", now, n);
 }
 
@@ -363,6 +364,8 @@ export function openPull(db: PullDb, a: Actor, p: Open, now: number): number {
     assoc,
   );
   db.sql.exec("INSERT INTO revisions VALUES (?, 1, ?, ?, ?, ?)", n, p.head, baseOrNull, a.name, now);
+  // The author's id and Bot owner: the author rule (auth/can.ts isAuthorish) for every review path.
+  db.sql.exec("UPDATE reviews SET author_id = ?, author_owner = ? WHERE id = ?", a.id ?? null, a.owner ?? null, n);
   const ref = reviewRef(n);
   db.apply(a, { ref, old: db.cur(ref), new: p.head }, "review", now);
   db.emit(a, "review.opened", { review: n, title: p.title, target: p.target, head: p.head }, now);
@@ -405,7 +408,19 @@ export function newRevision(db: PullDb, a: Actor, n: number, head: string, descr
   // Auto-merge: a push by someone who can't merge into the base turns it off (GitHub's rule);
   // otherwise the new head may already be mergeable.
   if (!pusherMayMerge(db.sql, a.name)) disableAutoMerge(db, a, n, "a new commit was pushed by someone without write access", now);
-  else autoMergeDue(db.sql, n, now);
+  else {
+    // An auto-merge turned on by approving a merge decision is for the head that was approved.
+    const am = autoMergeOfRaw(db.sql, n);
+    if (am?.decision && am.approvedHead !== head) {
+      disableAutoMerge(db, a, n, "a new commit was pushed after the merge was approved: ask again", now);
+      reopenMerge(db, a, am.decision, now);
+    } else autoMergeDue(db.sql, n, now);
+  }
+}
+
+function autoMergeOfRaw(sql: SqlStorage, n: number): { decision?: number; approvedHead?: string } | null {
+  const raw = sql.exec<{ a: string | null }>("SELECT auto_merge AS a FROM reviews WHERE id = ?", n).toArray()[0]?.a;
+  return raw ? (JSON.parse(raw) as { decision?: number; approvedHead?: string }) : null;
 }
 
 /** Pull requests tracking `ref` (a branch push moved it): give each the new head. */
@@ -539,10 +554,17 @@ export function submitReview(
   db: PullDb,
   a: Actor,
   n: number,
-  p: { event: ReviewEvent; body: string; commitId: string | null; comments: LineComment[]; teams?: string[] },
+  p: { event: ReviewEvent; body: string; commitId: string | null; comments: LineComment[]; teams?: string[]; via?: { self: boolean; delegatedBy: string[] } },
   now: number,
 ): number {
   const r = mustPull(db.sql, n);
+  // The author rule, by the same check deciding through /decisions uses (repo/decisions.ts
+  // reviewCheck → canDecide): the author, the author's Bots and a Bot author's owner never
+  // approve or request changes, except a self-approval under a person's explicit delegation.
+  if (p.event !== "COMMENT") {
+    const chk = reviewCheck(db.sql, n, actorDecider(a), !!p.via?.self);
+    if (!chk.ok) refuse(422, `you can't approve or request changes on this pull request: ${chk.reason}`);
+  }
   if (r.state === "merged") refuse(409, "review is merged");
   if (r.state === "closed") refuse(422, "pull request is closed");
   if (p.commitId && p.commitId !== r.head) refuse(422, "commit_id is not the pull request's head; review the current head");
@@ -562,9 +584,13 @@ export function submitReview(
     p.teams?.length ? JSON.stringify(p.teams.slice(0, 100)) : null,
   );
   const id = db.sql.exec<{ id: number }>("SELECT last_insert_rowid() AS id").one().id;
+  db.sql.exec(
+    "UPDATE verdicts SET by_id = ?, by_owner = ?, delegated_by = ?, self_approval = ? WHERE id = ?",
+    a.id ?? null, a.owner ?? null, p.via?.delegatedBy.length ? JSON.stringify(p.via.delegatedBy) : null, p.via?.self ? 1 : 0, id,
+  );
   db.sql.exec("DELETE FROM pull_reviewers WHERE pull = ? AND login = ?", n, a.name);
   // A review submitted directly answers the reviewer's open review decision too.
-  if (verdict !== "comment") settleBy(decisionDbOf(db), a, "review", n, a.name, verdict === "approve" ? "approved" : "feedback", now);
+  if (verdict !== "comment" && !p.via) settleBy(decisionDbOf(db), a, "review", n, a.name, verdict === "approve" ? "approved" : "feedback", now);
   for (const c of p.comments) lineComment(db, a, r, { ...c, commitId: r.head }, id, now);
   if (verdict !== "comment") {
     db.sql.exec("UPDATE reviews SET state = ?, updated_at = ?, dirty = dirty + 1 WHERE id = ?", verdict === "approve" ? "approved" : "rejected", now, n);
@@ -757,6 +783,7 @@ export function mergePull(
     n,
   );
   db.emit(a, "review.merged", { review: n, mergedOid: m.merged, method: m.method, target: r.target }, now);
+  withdrawReview(db, a, n, null, now);
   // GitHub's timeline shows `merged` and then `closed`; the event stream gets the one pull_request.closed{merged:true}.
   timeline(db, a, n, "merged", { merge_commit_sha: m.merged, merge_method: m.method }, now);
   record(db, a, mustIssue(db.sql, n), "pull_request", "closed", { merged: true, merge_commit_sha: m.merged, merge_method: m.method }, now, {
