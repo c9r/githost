@@ -96,6 +96,11 @@ export function gate(sql: SqlStorage, n: number, who: Who, tip: string | null, m
   const selfApproved = new Set<string>();
   /** Delegation: an approval's chain of delegators, by approver (the gate's reasons cite it). */
   const delegated: Record<string, string[]> = {};
+  /** "kim (delegated by lee → bot2)": how the gate's reasons cite an approval's chain. */
+  // biome-ignore lint/suspicious/noExplicitAny: delegated_by holds logins (older rows) or users
+  const via = (by: string, chain: any[]) => `${by} (delegated by ${chain.map((x) => (typeof x === "string" ? x : x?.login)).join(" → ")})`;
+  /** Approvals given under delegation that don't count here (the author rule on this base). */
+  const refusedDelegated: string[] = [];
   let required = 0;
   if (!rule?.reviews) {
     // No review rule: still show approvals of the current revision given under delegation
@@ -141,7 +146,9 @@ export function gate(sql: SqlStorage, n: number, who: Who, tip: string | null, m
       )
       .map((v) => v.by)
       .sort();
-    for (const v of latest) if (v.via && approvals.includes(v.by)) delegated[v.by] = JSON.parse(v.via);
+    for (const v of latest)
+      if (v.via && approvals.includes(v.by)) delegated[v.by] = JSON.parse(v.via);
+      else if (v.via && v.state === "APPROVED" && (!rv.dismissStale || v.revision === r.revision)) refusedDelegated.push(via(v.by, JSON.parse(v.via)));
     // A self-approval counts toward the review count, never toward require_merger_approval.
     for (const v of latest) if (v.self === 1 && approvals.includes(v.by)) selfApproved.add(v.by);
     const changes = latest.filter((v) => v.state === "CHANGES_REQUESTED").map((v) => v.by);
@@ -157,7 +164,9 @@ export function gate(sql: SqlStorage, n: number, who: Who, tip: string | null, m
       add({
         rule: "required_pull_request_reviews",
         reason: "approval required",
-        hint: `${branch(r.target)} is protected: it needs ${more} more approving review${more === 1 ? "" : "s"} of head ${short(r.head)} from someone with write access${pusher ? ` other than ${pusher}, who pushed it` : ""}`,
+        hint: `${branch(r.target)} is protected: it needs ${more} more approving review${more === 1 ? "" : "s"} of head ${short(r.head)} from someone with write access${pusher ? ` other than ${pusher}, who pushed it` : ""}${
+          Object.keys(delegated).length ? `; counted: ${Object.entries(delegated).map(([b, c]) => via(b, c)).join(", ")}` : ""
+        }${refusedDelegated.length ? `; not counted on ${branch(r.target)}: ${refusedDelegated.join(", ")}, the author's side (delegation never approves a change for its author here)` : ""}`,
         scope: "pull",
       });
     }
@@ -213,7 +222,14 @@ export function gate(sql: SqlStorage, n: number, who: Who, tip: string | null, m
   if (rule?.reviews?.mergerApproval && who.name && (!approvals.includes(who.name) || selfApproved.has(who.name)))
     add(
       who.name === r.author || selfApproved.has(who.name)
-        ? { rule: "require_merger_approval", reason: "author", hint: "on a protected branch an approver merges, never the author", scope: "you" }
+        ? {
+            rule: "require_merger_approval",
+            reason: "author",
+            hint: selfApproved.has(who.name)
+              ? `your approval was a self-approval under delegation (${via(who.name, delegated[who.name] ?? [])}): it counts as a review, but another approver merges`
+              : "on a protected branch an approver merges, never the author",
+            scope: "you",
+          }
         : { rule: "require_merger_approval", reason: "approval required", hint: "approve the current head yourself, then merge", scope: "you" },
     );
 
