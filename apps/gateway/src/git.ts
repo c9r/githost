@@ -4,7 +4,7 @@ import { capped, isStrict, MAX_REQUEST_BODY, PUSH_TOO_LARGE } from "./limits";
 import { type Env, repoStub, json } from "./env";
 import { deletePacks, MAX_STREAM_PACKS, readPack } from "./packstore";
 import type { Update } from "./repo";
-import { advertise, advertiseV2, lsRefs, v2Request, PackConcat, pkt, reportStatus, sideband, uploadRequest, validRefName, ZERO_ID, type Commands } from "./wire";
+import { advertiseV2, v2Request, PackConcat, pkt, reportStatus, sideband, uploadRequest, validRefName, ZERO_ID, type Commands } from "./wire";
 import type { PackRow } from "./repo";
 import { commitSubjects } from "./api";
 import { pushCheck, reviewTarget } from "./policy";
@@ -45,13 +45,8 @@ export async function infoRefs(env: Env, repo: RepoRef, service: string, v2 = fa
     // v2 over HTTP: the capability advertisement, with no `# service` line (as git http-backend).
     return new Response(advertiseV2(AGENT), { headers: noCache(`application/x-${service}-advertisement`) });
   }
-  const state = await repoStub(env, repo.full).state();
-  const body = advertise({
-    service,
-    refs: state.refs,
-    head: state.head,
-    capabilities: service === "git-upload-pack" ? UPLOAD_CAPS : RECEIVE_CAPS,
-  });
+  // Streamed from the Repo DO a page at a time: one call, and memory flat in the number of refs.
+  const body = await repoStub(env, repo.full).advertisement({ service, capabilities: service === "git-upload-pack" ? UPLOAD_CAPS : RECEIVE_CAPS });
   return new Response(body, { headers: noCache(`application/x-${service}-advertisement`) });
 }
 
@@ -77,8 +72,7 @@ export async function uploadPack(env: Env, repo: RepoRef, req: Request): Promise
     if (v2) {
       const cmd = v2Request(body);
       if (cmd.command === "ls-refs") {
-        const state = await stub.state();
-        return result(lsRefs({ refs: state.refs, head: state.head, args: cmd.args }), "ls-refs");
+        return result(await stub.advertisement({ lsRefs: cmd.args }), "ls-refs");
       }
       if (cmd.command !== "fetch") return new Response(`unknown command ${cmd.command}\n`, { status: 400 });
     }
