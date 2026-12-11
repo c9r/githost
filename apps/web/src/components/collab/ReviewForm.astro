@@ -65,7 +65,8 @@ const who = v?.delegate.asker?.login ?? (!author ? pull.user.login : v?.delegate
               <input type="radio" name="event" value="DELEGATE" aria-keyshortcuts="D" checked={!full} />
               <span class="rf-icon" aria-hidden="true"><Icon name="people" /></span>
               <span class="rf-name">Ask {who || "someone"}<kbd class="rf-key" aria-hidden="true">D</kbd></span>
-              <span class="rf-what">{full ? "For their view, answered in your place: " : "For their view; they can approve, give feedback or ask someone else: "}{who ? <>{who}, or </> : <>an agent or a person, </>}<input class="rf-who" type="text" name="delegate" aria-label={who ? "Or someone else: an agent or a person" : "Who should decide: an agent or a person"} placeholder="planner" size="8" /></span>
+              <span class="rf-what">{full ? "For their view, answered in your place: " : "For their view; they can approve, give feedback or ask someone else: "}{who ? <>{who}, or someone else:</> : <>name an agent or a person:</>}</span>
+              <input class="rf-who" type="text" name="delegate" aria-label={who ? "Or someone else: an agent or a person" : "Who should decide: an agent or a person"} placeholder="an agent or a person" />
             </label>
           )}
         </fieldset>
@@ -121,7 +122,8 @@ const who = v?.delegate.asker?.login ?? (!author ? pull.user.login : v?.delegate
   /* Chosen: an ink edge on a selected fill. The answer's own color stays in its icon. */
   .rf-choice:has(input:checked) { border-color: var(--fg-default); background: var(--bg-selected); box-shadow: inset 0 0 0 1px var(--fg-default); }
   .rf-choice:has(input:checked) .rf-icon { color: var(--fg-on-emphasis); background: var(--tone); }
-  .rf-who { position: relative; z-index: 1; width: auto; min-height: 0; padding: 0 var(--space-1); font-family: var(--font-mono); font-size: var(--text-xs); color: var(--fg-default); background: var(--bg-canvas); }
+  /* The name field gets a row of its own across the tile, at a control's height, so a name has room. */
+  .rf-who { grid-column: 2; position: relative; z-index: 1; width: 100%; min-height: var(--control-sm, 2rem); margin-top: var(--space-2); padding: var(--space-1) var(--space-2); font-family: var(--font-mono); font-size: var(--text-xs); color: var(--fg-default); background: var(--bg-canvas); }
   .rf-note { display: flex; flex-direction: column; gap: var(--space-1); }
   .rf-note-l { font-size: var(--text-meta); }
   .rf-note-l .hint { margin-left: var(--space-1); }
