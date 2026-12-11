@@ -22,6 +22,22 @@ describe("/api/v3 router", () => {
     expect(k && "route" in k && k.params.secret_name).toBeUndefined();
   });
 
+  it("a `*name` before literal segments captures what lies between (branches and their protection)", () => {
+    const at = (method: string, path: string) => {
+      const m = matchRoute(ROUTES, method, path);
+      return m && "route" in m ? [m.route.pattern, m.params] : m;
+    };
+    expect(at("GET", "/repos/o/r/branches/feat/x/protection")).toEqual(["/repos/:owner/:repo/branches/*rest/protection", { owner: "o", repo: "r", rest: "feat/x" }]);
+    expect(at("PUT", "/repos/o/r/branches/main/protection")).toEqual(["/repos/:owner/:repo/branches/*rest/protection", { owner: "o", repo: "r", rest: "main" }]);
+    expect(at("GET", "/repos/o/r/branches/feat/x")).toEqual(["/repos/:owner/:repo/branches/*branch", { owner: "o", repo: "r", branch: "feat/x" }]);
+    expect(at("GET", "/repos/o/r/branches/feat%2Fx")).toEqual(["/repos/:owner/:repo/branches/*branch", { owner: "o", repo: "r", branch: "feat/x" }]);
+    expect(at("GET", "/repos/o/r/branches")).toEqual(["/repos/:owner/:repo/branches", { owner: "o", repo: "r" }]);
+    // The wildcard before a literal takes at least one segment: `branches/protection` is a branch.
+    expect(at("GET", "/repos/o/r/branches/protection")).toEqual(["/repos/:owner/:repo/branches/*branch", { owner: "o", repo: "r", branch: "protection" }]);
+    expect(at("DELETE", "/repos/o/r/git/refs/heads%2Ffeat%2Fx")).toEqual(["/repos/:owner/:repo/git/refs/*ref", { owner: "o", repo: "r", ref: "heads/feat/x" }]);
+    expect(at("DELETE", "/repos/o/r/git/refs/heads/feat/x")).toEqual(["/repos/:owner/:repo/git/refs/*ref", { owner: "o", repo: "r", ref: "heads/feat/x" }]);
+  });
+
   it("a last `*name` segment captures the rest of the path (code's tags and releases)", () => {
     const t = matchRoute(ROUTES, "GET", "/repos/o/r/git/ref/tags/v1/rc%2F2");
     expect(t && "route" in t && t.params).toEqual({ owner: "o", repo: "r", rest: "v1/rc/2" });

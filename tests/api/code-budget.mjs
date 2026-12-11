@@ -16,7 +16,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 export async function run(t) {
-  const { check, expect, eq, ok, call, git, tmp, mk, bearer, basic, remote, BASE, R } = t;
+  const { check, expect, eq, ok, call, git, sh, tmp, mk, bearer, basic, remote, BASE, R } = t;
   const alice = await mk("bud-alice"); // writer
   const rita = await mk("bud-rita"); // reader, forks
   const repo = `bud-${R}`;
@@ -33,7 +33,7 @@ export async function run(t) {
       .replace(/^\/api\/repos\/[^/]+/, "{api}")
       .replace(/^\/[^/]+\/[^/]+\/releases\/download\/.*/, "{web}/releases/download/{tag}/{name}")
       .replace(/\/(compare)\/.+/, "/$1/{basehead}")
-      .replace(/\/(tarball|zipball|commits|contents|blame|readme|git\/trees|git\/blobs|git\/matching-refs\/tags|git\/refs\/tags|git\/ref\/tags|releases\/tags)\/.+/, "/$1/{x}")
+      .replace(/\/(tarball|zipball|commits|contents|blame|readme|git\/trees|git\/blobs|git\/matching-refs\/tags|git\/refs\/tags|git\/refs\/heads|git\/ref\/tags|releases\/tags|branches)\/.+/, "/$1/{x}")
       .replace(/\/archive\/.+\.(tar\.gz|zip)$/, "/archive/{ref}.$1")
       .replace(/\/\d+(?=\/|$)/g, "/{n}")}${/[?&]service=/.test(path) ? `?${path.split("?")[1]}` : ""}`;
   const cost = (method, path, res) => {
@@ -345,6 +345,44 @@ export async function run(t) {
     await send("POST", `${V(f.full_name)}/merge-upstream`, forker, { branch: "main" }, 200); // up to date
   });
 
+  await check("budget: v3 branches (list at many refs, one, protected) and ref deletion (gh pr merge --delete-branch)", async () => {
+    // `repo` has the many refs of the git transport check; the list pages over them.
+    const page = (await get(`${V()}/branches?per_page=100`)).json();
+    expect(page.length > 0 && page.some((b) => b.name === "main"), `branches: ${JSON.stringify(page).slice(0, 200)}`);
+    expect(page.every((b) => /^[0-9a-f]{40}$/.test(b.commit.sha) && typeof b.protected === "boolean"), "branch shape");
+    const B = `${repo}-br`;
+    await ok("POST", "/api/repos", { body: { name: B, writers: [alice.name], readers: [rita.name] } });
+    const bw = join(tmp, "bud-branches");
+    await git(tmp, "init", "-q", "-b", "main", bw);
+    writeFileSync(join(bw, "f"), "f\n");
+    await git(bw, "add", ".");
+    await git(bw, "commit", "-qm", "f");
+    const tip = await git(bw, "rev-parse", "HEAD");
+    await tgit(bw, "push", "-q", url(B, alice), "HEAD:refs/heads/main", "HEAD:refs/heads/feat/x", "HEAD:refs/heads/keep");
+    await ok("PUT", `/api/repos/${B}/protected`, { body: { patterns: ["keep"] } }); // after the push: a direct push couldn't create it
+    const one = (await get(`${V(B)}/branches/feat/x`)).json();
+    eq([one.name, one.commit.sha, one.protected, one._links.self.endsWith("/branches/feat%2Fx")], ["feat/x", tip, false, true], "one branch");
+    eq((await get(`${V(B)}/branches/keep`)).json().protected, true, "protected branch");
+    const names = (await get(`${V(B)}/branches`)).json().map((b) => b.name);
+    eq(names, ["feat/x", "keep", "main"], "branches by name");
+    eq((await get(`${V(B)}/branches?protected=true`)).json().map((b) => b.name), ["keep"], "protected=true");
+    // Deletion: readers refused; a writer deletes (as gh sends it, the slash encoded); then it's gone.
+    const reader = await call("DELETE", `${V(B)}/git/refs/heads%2Ffeat%2Fx`, { auth: bearer(rita) });
+    expect(reader.status === 403 || reader.status === 404, `reader delete: ${reader.status}`);
+    await send("DELETE", `${V(B)}/git/refs/heads%2Ffeat%2Fx`, alice, undefined, 204);
+    await send("DELETE", `${V(B)}/git/refs/heads/feat/x`, alice, undefined, 422);
+    const gone = await call("GET", `${V(B)}/branches/feat%2Fx`, { auth: bearer(rita) });
+    eq(gone.status, 404, "deleted branch");
+    const log = await ok("GET", `/acceptance/repos/${B}/log`);
+    eq([log.at(-1).agent, log.at(-1).ref, log.at(-1).old, log.at(-1).new], [alice.name, "refs/heads/feat/x", tip, "0".repeat(40)], "acceptance log");
+    // Branch protection holds over REST as over git: no deleting a protected branch.
+    const kept = await send("DELETE", `${V(B)}/git/refs/heads/keep`, alice, undefined, 422);
+    eq(kept.json?.message, "Cannot delete this protected branch", `protected delete (as git push :keep is refused): ${kept.text}`);
+    const pushDelete = await sh("git", ["push", url(B, alice), ":refs/heads/keep"], bw);
+    expect(pushDelete.code !== 0, "git push :keep is refused too");
+    eq((await get(`${V(B)}/branches/keep`)).json().commit.sha, tip, "protected branch still there");
+  });
+
   await check("budget: every code-stream route within its audited ceiling", async () => {
     const table = [...costs].sort(([a], [b]) => a.localeCompare(b));
     console.log(`code subrequests (most seen per route):\n${table.map(([k, n]) => `  ${String(n).padStart(2)}  ${k}`).join("\n")}`);
@@ -389,6 +427,8 @@ const CEILINGS = {
   "PUT {v3}/releases/assets/{n}/parts/{n}": 5, "POST {v3}/releases/assets/{n}/complete": 7,
   "GET {v3}/releases/assets/{n}": 5, "PATCH {v3}/releases/assets/{n}": 5, "DELETE {v3}/releases/assets/{n}": 5,
   "GET {web}/releases/download/{tag}/{name}": 5,
+  // Branches and ref deletion (code/branches.ts): auth 3 + Repo state 1; a deletion + the Repo update 1.
+  "GET {v3}/branches": 4, "GET {v3}/branches/{x}": 4, "DELETE {v3}/git/refs/heads/{x}": 5,
   // Forks.
   "POST {v3}/forks": 8, "GET {v3}/forks": 4, "POST {v3}/merge-upstream": 11,
 };
