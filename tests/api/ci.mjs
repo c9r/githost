@@ -1080,10 +1080,11 @@ export async function ciChecks(t) {
       eq((await ok("GET", `/api/v3/repos/acceptance/${NW}/actions/runs`, { auth: bearer(rita) })).total_count, 0, "no runs");
       // The engine's read, as the runner's door serves it (in CEILINGS).
       const sha = await git(w, "rev-parse", "HEAD");
-      const r = await internal("GET", `/internal/ci/workflows/acceptance/${NW}/${sha}`, undefined, { status: 200 });
-      eq(r, { files: [], truncated: false }, "no files");
+      const res = await fetch(`${BASE}/internal/ci/workflows/acceptance/${NW}/${sha}`, { headers: { "x-githost-secret": runner.secret } });
+      eq([res.status, await res.json()], [200, { files: [], truncated: false }], "no files");
       const k = "GET /internal/ci/workflows/{repo}/{sha}";
-      expect(costs.get(k) <= CEILINGS[k], `${k}: ${costs.get(k)} subrequests, ceiling ${CEILINGS[k]}`);
+      const n = Number(res.headers.get("x-githost-subrequests"));
+      expect(n > 0 && n <= CEILINGS[k], `${k}: ${n} subrequests, ceiling ${CEILINGS[k]}`);
     });
     await check("ci: end to end with the real runner: dispatch, jobs, masked logs, checks", async () => {
       const w = join(tmp, "e2e");
