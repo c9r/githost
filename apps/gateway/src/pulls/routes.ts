@@ -232,6 +232,7 @@ async function live(c: CollabCtx, v: View): Promise<Settled> {
     rebaseable: methods ? methods.rebase.state !== "conflict" : null,
     mergeableState: g?.mergeableState ?? "unknown",
     blockers: g?.blockers ?? [],
+    delegated: g?.delegated ?? {},
     conflicts,
     mergeability: methods,
     commits: log.length,
