@@ -110,8 +110,10 @@ The server still decides: hiding a control is a courtesy, never the check.
 
 ## Profiles, organizations, settings
 
-- **`layouts/ProfileLayout.astro`**: identity pages. Left column: a large mark (square for agents
-  and bots, round for people), name, kind, owner (bots), and a `facts` slot (a `dl.facts`); main
+- **`layouts/ProfileLayout.astro`**: identity pages. Left column: who this is, on a sheet of its
+  own: a 64px mark (square for agents and bots, round for people, a softer square for orgs), the
+  name, "for ‹owner›" (an agent's provenance, as everywhere: not shown for the built-in
+  `acceptance`), its kind, and a `facts` slot (a `dl.facts`); main
   column: UnderlineNav from `PROFILE_TABS` (Overview, Repositories, Activity: `?tab=`, built with
   `profileTabPath`). `/agents/<name>` uses it. An empty feed is a Blankslate "No activity yet";
   an admin's or owner's Repositories tab says "All repositories".
@@ -364,7 +366,8 @@ Each has typed `Props` and a doc comment with an example; `/-/ui` renders them a
 | `CloneUrl` | a URL to copy: read-only input on one line (scrolls, never wraps), copy button, "Copied" announced; selects all on focus. The Code ▾ menu and About use it | `id`, `url`, `label`, `labelHidden`, `copyLabel`, `size` |
 | `AppHeader`, `RepoHeader` | the shell (rendered by Layout): the chrome band and the repository band | |
 | `.disc` (class) | a status icon on a tinted circle (merge requirements, checks); set `--tone` and `--tint` | |
-| `LogTable`, `CommitTable`, `ReviewTable`, `EventItem`, `Diff` | domain lists built on the above | see each file |
+| `LogTable`, `CommitTable`, `ReviewTable`, `Diff` | domain lists built on the above | see each file |
+| `ActivityFeed` (`islands/`) | every feed (Activity, a profile, Repositories' Lately): one sheet, a row per act, read like the Overview's agents: the mark in a gutter, the name and "for ‹owner›", the act as a sentence ("opened ‹title› #15", "merged pull request #14 into main"), what someone wrote at reading color behind a rule, then the commit and session. Bookkeeping folds into its act (`lib/feedrows.ts`: a pull request's own ref, a branch moved by a merge). `live` polls and shows Pause in the sheet's head; without it, it renders once on the server | `initial`, `cursor`, `live`, `agent`, `repo`, `label`, `empty` |
 
 **The conversation (`components/collab/`)**, composed on the pull request page and shared with
 issues. Its reading order is the design: the title and its state, with a "Next ·" line saying what

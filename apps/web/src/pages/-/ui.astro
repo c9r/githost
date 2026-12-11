@@ -12,8 +12,8 @@ import Confirm from "../../components/Confirm.astro";
 import Counter from "../../components/Counter.astro";
 import DataTable from "../../components/DataTable.astro";
 import Diff from "../../components/Diff.astro";
-import EventItem from "../../components/EventItem.astro";
 import Flash from "../../components/Flash.astro";
+import ActivityFeed from "../../islands/ActivityFeed.tsx";
 import Icon from "../../components/Icon.astro";
 import { ICONS, type IconName } from "../../components/icons";
 import IdentityMark from "../../components/IdentityMark.astro";
@@ -279,9 +279,10 @@ const iconNames = Object.keys(ICONS) as IconName[];
 
     <section id="feed" aria-labelledby="feed-h" class="stack">
       <h2 id="feed-h">Feed</h2>
-      <ol class="list">{events.map((e) => <EventItem e={e} />)}</ol>
-      <p class="muted">On an identity's own page (<code>showWho={"{false}"}</code>):</p>
-      <ol class="list">{events.slice(2).map((e) => <EventItem e={e} showWho={false} />)}</ol>
+      <p class="muted"><code>ActivityFeed</code> (an island with <code>live</code>; rendered once on the server without it):</p>
+      <ActivityFeed initial={[...events].reverse()} cursor="" />
+      <p class="muted">On an identity's own page (<code>agent="builder-7"</code>):</p>
+      <ActivityFeed initial={[...events].reverse().slice(0, -2)} cursor="" agent="builder-7" />
     </section>
 
     <section id="menus" aria-labelledby="menus-h" class="stack">

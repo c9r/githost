@@ -25,6 +25,9 @@ export function shots(s) {
     { id: "ui", title: "Component library (/-/ui)", path: "/-/ui" },
     { id: "settings-profile", title: "Your settings: Profile (editable)", path: "/settings/profile" },
     { id: "settings-agents", title: "Your settings: Agents (one active, one revoked)", path: "/settings/agents" },
+    { id: "org", title: "An organization's profile, as its owner", path: "/routing" },
+    { id: "org-people", title: "An organization's people", path: "/orgs/routing/people" },
+    { id: "orgs", title: "Your organizations", path: "/orgs" },
     { id: "org-agents", title: "An org's agents, as its owner (one active, one revoked)", path: "/orgs/routing/agents" },
     { id: "org-agents-new", title: "An org's agents: the new-agent form", path: "/orgs/routing/agents?new=1" },
     { id: "repo-settings", title: "Repository settings: General", path: "/acceptance/atlas/settings" },
@@ -118,6 +121,8 @@ export function shots(s) {
       { id: "job-cancelled", title: "Job log, cancelled, with a warning", path: `/acceptance/atlas/actions/jobs/${s.ci.jobs.cancelled}` },
       { id: "commit-checks", title: "A commit with checks (jobs, an agent's check run, a status)", path: `/acceptance/atlas/commit/${s.ci.main}` },
     ] : []),
+    { id: "new-repo", title: "New repository", path: "/new" },
+    { id: "not-found-page", title: "Not found, outside a repository", path: "/no-such-page/at-all", status: 404 },
     { id: "not-found", title: "Not found", path: "/acceptance/no-such-repo", status: 404 },
   ].filter((x) => {
     // A seed step that couldn't run (seed-ci warns) leaves its ids out: skip its shots, shoot the rest.

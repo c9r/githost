@@ -42,16 +42,18 @@ const kindWord = kind === "human" || kind === "User" ? "Person" : kind === "Orga
 <Layout title={title ?? login} section={section}>
   <div class="profile">
     <aside class="profile-card" aria-label={`About ${login}`}>
-      <IdentityMark name={login} kind={kind} size={96} class="profile-mark" />
-      <div class="profile-names">
-        <h1 class="profile-login">{name ?? login}</h1>
-        {name && name !== login && <p class="profile-sub mono">{login}</p>}
+      <div class="profile-id">
+        <IdentityMark name={login} kind={kind} size={64} class="profile-mark" />
+        <div class="profile-names">
+          <h1 class="profile-login">{name ?? login}</h1>
+          {name && name !== login && <p class="profile-sub mono">{login}</p>}
+          {owner && <p class="profile-owner">for <a href={orgPath(owner)}>{owner}</a></p>}
+        </div>
       </div>
       <p class="profile-labels">
         <Label>{kindWord}</Label>
         {labels.map((l) => <Label variant={l.variant ?? "default"}>{l.text}</Label>)}
       </p>
-      {owner && <p class="profile-owner">Owned by <a href={orgPath(owner)}>{owner}</a></p>}
       {Astro.slots.has("facts") && <dl class="facts profile-facts"><slot name="facts" /></dl>}
       <slot name="aside" />
     </aside>
@@ -64,44 +66,71 @@ const kindWord = kind === "human" || kind === "User" ? "Person" : kind === "Orga
 <style>
   .profile {
     display: grid;
-    grid-template-columns: minmax(0, 18rem) minmax(0, 1fr);
+    grid-template-columns: minmax(0, 18.5rem) minmax(0, 1fr);
     gap: var(--space-6);
     align-items: start;
   }
+  /* Who this is, on a sheet of its own: the mark and name lead, then its kind, whom an agent acts
+     for, and the facts. */
   .profile-card {
     display: flex;
     flex-direction: column;
+    gap: var(--space-4);
+    min-width: 0;
+    padding: var(--card-pad);
+    border: 1px solid var(--border-default);
+    background: var(--bg-canvas);
+    box-shadow: var(--shadow-card);
+  }
+  .profile-id {
+    display: flex;
+    flex-direction: column;
     gap: var(--space-3);
+  }
+  .profile-names {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
     min-width: 0;
   }
+  .profile-names p {
+    margin: 0;
+  }
   .profile-login {
+    margin: 0;
     font-size: var(--text-xl);
+    line-height: 1.25;
     overflow-wrap: anywhere;
   }
   .profile-sub {
     color: var(--fg-muted);
+    font-size: var(--text-sm);
+  }
+  .profile-owner {
+    font-size: var(--text-body);
+    color: var(--fg-muted);
+  }
+  .profile-owner a {
+    color: var(--fg-default);
+    font-weight: var(--fw-medium);
   }
   .profile-labels {
     display: flex;
     flex-wrap: wrap;
     gap: var(--space-1);
-  }
-  .profile-owner {
-    color: var(--fg-muted);
-  }
-  .profile-owner a {
-    font-weight: var(--fw-medium);
+    margin: 0;
   }
   .profile-facts {
-    padding-top: var(--space-3);
+    padding-top: var(--space-4);
     border-top: 1px solid var(--border-muted);
+    font-size: var(--text-sm);
   }
   .profile-main {
     min-width: 0;
   }
   .profile-main > :global(.profile-tabs) {
     border-bottom: 1px solid var(--border-default);
-    margin-bottom: var(--space-4);
+    margin-bottom: var(--space-5);
   }
   @media (max-width: 47.99rem) {
     .profile {
@@ -109,17 +138,15 @@ const kindWord = kind === "human" || kind === "User" ? "Person" : kind === "Orga
       gap: var(--space-4);
     }
     .profile-card {
-      display: grid;
-      grid-template-columns: auto minmax(0, 1fr);
-      column-gap: var(--space-3);
+      padding: var(--space-4);
+      gap: var(--space-3);
+    }
+    .profile-id {
+      flex-direction: row;
       align-items: center;
     }
-    .profile-card > :global(.profile-mark) {
-      --size: 64px !important;
-      grid-row: span 2;
-    }
-    .profile-card > :not(:global(.profile-mark), .profile-names, .profile-labels) {
-      grid-column: 1 / -1;
+    .profile-card :global(.profile-mark) {
+      --size: 48px !important;
     }
   }
 </style>
