@@ -51,9 +51,10 @@ export function hue(name: string): number {
 }
 
 /** Identity, not status: eight hues that never meet the state colors (no greens, no reds, no
- *  ambers): slate, steel, indigo, iris, plum, mauve, umber and stone. One per name, always the
+ *  ambers, no olive or tan beside them): teal-slate, slate, steel, indigo, iris, plum, mauve and
+ *  rose-mauve. One per name, always the
  *  same, wherever a mark is drawn (IdentityMark, the activity feed). */
-const IDENTITY_TONES = [215, 235, 255, 275, 300, 325, 55, 85];
+const IDENTITY_TONES = [200, 215, 235, 255, 275, 300, 325, 345];
 export const identityHue = (name: string): number => IDENTITY_TONES[hue(name) % IDENTITY_TONES.length];
 
 export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
