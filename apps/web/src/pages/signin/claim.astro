@@ -41,7 +41,7 @@ if (claimed) Astro.response.status = 410;
                 <form method="post" action={`/signin/${p.id}`}>
                   <input type="hidden" name="intent" value="claim" />
                   <input type="hidden" name="code" value={code} />
-                  <button class="btn primary provider" type="submit">Continue with {p.name}</button>
+                  <button class="btn provider" type="submit">Continue with {p.name}</button>
                 </form>
               </li>
             ))}
