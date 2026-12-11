@@ -1,4 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
+import { pitrPrepare, type PitrResult, type PitrTarget } from "../pitr";
 import { applyAspectMigrations, baseline, type Migration } from "../migrate";
 import type { Role } from "../auth/actions";
 import type { TokenLimits } from "../auth/can";
@@ -251,6 +252,17 @@ export function pruneEndedTokens(sql: SqlStorage, now: number): number | null {
  * their tokens and sessions (hashed); for orgs, members, teams and the base role.
  */
 export class Account extends DurableObject<Env> {
+  // ---- point-in-time recovery (src/pitr.ts): an administrator's, through /api/admin/pitr ----
+
+  /** Have the next session start at `to` (a time or a bookmark); the bookmark that undoes it. */
+  pitr(to: PitrTarget): Promise<PitrResult> {
+    return pitrPrepare(this.ctx.storage, to);
+  }
+  /** End this session, so the next request opens the recovered state. The caller sees an error. */
+  restart(): void {
+    this.ctx.abort("point-in-time recovery");
+  }
+
   private sql: SqlStorage;
   private outbox: Outbox;
 

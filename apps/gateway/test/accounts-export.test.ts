@@ -42,3 +42,15 @@ it("lists every account and reads one, with no token, session or secret", async 
   expect((await get("/api/admin/accounts", { authorization: `Bearer ${ada.body.token}` })).status).toBe(403);
   expect((await get("/api/admin/accounts/no-such-login")).status).toBe(404);
 });
+
+it("point-in-time recovery: administrators only, a moment or a bookmark, and workerd refuses it", async () => {
+  const pitr = (body: unknown, headers: Record<string, string> = ADMIN) => SELF.fetch("http://h/api/admin/pitr", { method: "POST", headers, body: JSON.stringify(body) });
+  const ada = await post("/api/users", { login: "ax-pitr" });
+  expect((await pitr({ object: "registry", at: new Date().toISOString() }, { authorization: `Bearer ${ada.body.token}`, "content-type": "application/json" })).status).toBe(403);
+  expect((await pitr({ object: "table", at: new Date().toISOString() })).status).toBe(400);
+  expect((await pitr({ object: "repo", name: "acceptance/x" })).status).toBe(400);
+  // Local development has no history to recover from: the call reaches the object and says so.
+  const r = await pitr({ object: "account", name: "ax-pitr", at: new Date(Date.now() - 60_000).toISOString() });
+  expect(r.status).toBe(422);
+  expect(((await r.json()) as { error: string }).error).toMatch(/point-in-time recovery refused/);
+});
