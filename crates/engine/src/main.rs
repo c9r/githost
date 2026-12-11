@@ -1232,6 +1232,13 @@ struct RepackReq {
     key: String,
 }
 
+/// The repack merge cap R_max in bytes: GITHOST_REPACK_MAX_BYTES, else 4 GiB, the gateway's
+/// default (apps/gateway/src/packstore.ts REPACK_MAX_BYTES). A merge's memory is about twice
+/// the bytes it merges for big blobs.
+fn repack_max() -> u64 {
+    std::env::var("GITHOST_REPACK_MAX_BYTES").ok().and_then(|v| v.parse().ok()).filter(|&v| v > 0).unwrap_or(4 << 30)
+}
+
 /// Geometric repack step: merge `merge` into one pack under `key`, holding each object once
 /// and none that a kept pack holds, so the live packs never overlap. Stored in R2 through the
 /// gateway (never in this response) and recorded in the cache. → `{key, objects, bytes}`
@@ -1245,6 +1252,13 @@ fn repack(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<serde_json::Value> {
     let t = std::time::Instant::now();
     ensure_packs(cfg, repo, &r.packs)?;
     let pack_dir = objects_dir(cfg, repo).join("pack");
+    // The merge cap (LANDING #124): the gateway's plan never merges more than it, so this
+    // refuses only a misconfiguration (the gateway's cap above the engine's), before any work.
+    let cap = repack_max();
+    let merged: u64 = r.merge.iter().map(|k| Ok(std::fs::metadata(pack_dir.join(format!("pack-{}.pack", std::fs::read_to_string(marker(cfg, repo, k))?.trim())))?.len())).sum::<Res<u64>>()?;
+    if merged > cap {
+        return Err(format!("repack of {merged} bytes is over the engine's merge cap of {cap} (GITHOST_REPACK_MAX_BYTES)").into());
+    }
     let idx = |k: &String| -> Res<gix_pack::index::File> {
         let name = std::fs::read_to_string(marker(cfg, repo, k))?;
         Ok(gix_pack::index::File::at(pack_dir.join(format!("pack-{}.idx", name.trim())), gix::hash::Kind::Sha1)?)

@@ -94,24 +94,54 @@ export async function deletePacks(env: Env, keys: string[]): Promise<void> {
 }
 
 /**
- * Geometric repack plan: the index of the first pack to merge (every pack from there on is
- * merged into one), or null if none is due. A repack is due when there are more than
- * MAX_STREAM_PACKS packs, or a pack overlaps earlier ones (duplicates > 0). The merged suffix
- * is the smallest that leaves at most MAX_STREAM_PACKS - 1 packs, takes in every overlapping
- * pack, and leaves each kept pack at least twice the size of everything after it, so big old
- * packs are rarely rewritten (as `git repack --geometric=2`).
+ * Default merge cap (R_max): the most pack bytes one repack merges. A repack's memory is about
+ * twice the bytes it merges when they are big blobs (scale-line notebook, "Container sizing"),
+ * so 4 GiB keeps a merge inside standard-4's 12 GiB with room for serving.
  */
-export function repackPlan(packs: { bytes: number; duplicates: number }[], max = MAX_STREAM_PACKS): number | null {
-  const n = packs.length;
-  const firstDup = packs.findIndex((p) => p.duplicates > 0);
-  if (n <= max && firstDup < 0) return null;
-  let from = Math.min(n - 1, max - 1, firstDup < 0 ? n : firstDup);
-  let tail = packs.slice(from).reduce((a, p) => a + p.bytes, 0);
-  while (from > 0 && packs[from - 1].bytes < 2 * tail) {
+export const REPACK_MAX_BYTES = 4 * 2 ** 30;
+
+/** The merge cap from the environment (`REPACK_MAX_BYTES`, bytes), else the default. */
+export function repackMax(env: { REPACK_MAX_BYTES?: string }): number {
+  const v = Number(env.REPACK_MAX_BYTES);
+  return Number.isFinite(v) && v > 0 ? v : REPACK_MAX_BYTES;
+}
+
+/**
+ * Geometric repack plan: the indexes of the packs to merge into one (oldest first), or null if
+ * no repack is due. `packs` is the live list, oldest first.
+ *
+ * A pack over half the merge cap `rMax` is frozen: it never merges again, so no repack reads
+ * more than `rMax` bytes and any two unfrozen packs fit in one merge. The plan looks only at
+ * the unfrozen packs, wherever they sit among frozen ones (a merge is any set of live packs;
+ * its output is appended). A repack is due when there are more unfrozen packs than their
+ * share of MAX_STREAM_PACKS (what frozen packs leave, but at least half, so frozen packs never
+ * make every push repack), or an unfrozen pack overlaps earlier ones (duplicates > 0). Over
+ * the unfrozen packs, the merged suffix is the smallest that brings them within their share
+ * and takes in every overlapping one; it is shrunk from its old end until it fits under `rMax`,
+ * then grown while each kept pack is under twice the size of everything after it and the merge
+ * still fits (as `git repack --geometric=2`). With no cap (rMax = Infinity) nothing is frozen,
+ * and this is the uncapped geometric plan.
+ *
+ * Frozen packs count toward MAX_STREAM_PACKS: past it, full clones go to the engine instead of
+ * streaming from R2 (git.ts). That happens from about MAX_STREAM_PACKS / 2 frozen packs, a
+ * repository of roughly (MAX_STREAM_PACKS / 2) × rMax / 2 bytes or more. A frozen pack's
+ * unreachable objects are never collected by repacks; see the notebook's "frozen-pack rewrite".
+ */
+export function repackPlan(packs: { bytes: number; duplicates: number }[], max = MAX_STREAM_PACKS, rMax = Infinity): number[] | null {
+  const idx = packs.flatMap((p, i) => (p.bytes > rMax / 2 ? [] : [i]));
+  const u = idx.map((i) => packs[i]);
+  const n = u.length;
+  const share = Math.max(max - (packs.length - n), Math.ceil(max / 2));
+  const firstDup = u.findIndex((p) => p.duplicates > 0);
+  if (n <= share && firstDup < 0) return null;
+  let from = Math.min(n - 1, share - 1, firstDup < 0 ? n : firstDup);
+  let tail = u.slice(from).reduce((a, p) => a + p.bytes, 0);
+  while (tail > rMax && from < n - 1) tail -= u[from++].bytes;
+  while (from > 0 && u[from - 1].bytes < 2 * tail && tail + u[from - 1].bytes <= rMax) {
     from--;
-    tail += packs[from].bytes;
+    tail += u[from].bytes;
   }
   // Merging one pack only helps if it overlaps earlier packs.
-  if (n - from < 2 && packs[from].duplicates === 0) return null;
-  return from;
+  if (n - from < 2 && u[from].duplicates === 0) return null;
+  return idx.slice(from);
 }
