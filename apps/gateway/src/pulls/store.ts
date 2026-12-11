@@ -257,8 +257,6 @@ export function pullData(sql: SqlStorage, rows: PullRow[], issues: IssueData[]):
     reviewComments: sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM comments WHERE review = ? AND path IS NOT NULL", p.id).one().n,
     commits: 0,
     checked: sql.exec<{ checked: string | null }>("SELECT checked FROM reviews WHERE id = ?", p.id).one().checked,
-    // Ours: the pull's sessions and pushing agents (provenance/store.ts; bounded per pull).
-    provenance: pullProvenance(sql, p),
   }));
 }
 
@@ -268,7 +266,9 @@ export function getPull(sql: SqlStorage, n: number): PullData | null {
   if (!p || !i) return null;
   // Whether the base's rule needs code owners' approval (pulls/routes.ts live() asks the engine
   // for owners only then, or when they aren't known yet for this head and tip).
-  return { ...pullData(sql, [p], [i])[0], codeOwnersRequired: !!ruleFor(sql, p.target)?.rule.reviews?.codeOwners };
+  // Ours: the pull's sessions and pushing agents (provenance/store.ts); single-pull reads only,
+  // not lists, so a page of 100 pulls does no provenance reads.
+  return { ...pullData(sql, [p], [i])[0], codeOwnersRequired: !!ruleFor(sql, p.target)?.rule.reviews?.codeOwners, provenance: pullProvenance(sql, p) };
 }
 
 export interface PullQuery {

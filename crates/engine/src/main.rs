@@ -604,8 +604,11 @@ struct Found {
     /// Every object referenced from inside the pack, sorted and deduplicated.
     refs: Vec<ObjectId>,
     commits: Vec<String>,
-    /// Valid `Agent-Session` trailer URLs of the commits (≤8 each), and the invalid ones' count.
+    /// Distinct valid `Agent-Session` trailer URLs of the commits (the first `MAX_DISTINCT` in
+    /// sort order, held as a bounded set while traversing), whether more were left out, and the
+    /// invalid ones' count.
     sessions: Vec<String>,
+    sessions_truncated: bool,
     sessions_ignored: usize,
 }
 
@@ -619,7 +622,9 @@ fn references(idx_path: &Path, data_path: &Path) -> Res<Found> {
     let refs = Arc::new(Mutex::new(Vec::<ObjectId>::new()));
     let commits = Arc::new(Mutex::new(Vec::<String>::new()));
     let failed = Arc::new(Mutex::new(None::<String>));
-    let sessions = Arc::new(Mutex::new((Vec::<String>::new(), 0usize)));
+    // At most MAX_DISTINCT + 1 URLs at any time (the largest is dropped past it), so memory is
+    // flat in the number of commits, and which ones are kept doesn't depend on thread order.
+    let sessions = Arc::new(Mutex::new((session::Distinct::default(), 0usize)));
     let processor = {
         let (refs, commits, failed, sessions) = (refs.clone(), commits.clone(), failed.clone(), sessions.clone());
         let mut local = Vec::<ObjectId>::new();
@@ -635,7 +640,9 @@ fn references(idx_path: &Path, data_path: &Path) -> Res<Found> {
                     let (found, ignored) = session::trailers(c.message);
                     if !found.is_empty() || ignored > 0 {
                         let mut s = sessions.lock().unwrap();
-                        s.0.extend(found);
+                        for u in found {
+                            s.0.add(u);
+                        }
                         s.1 += ignored;
                     }
                 }
@@ -675,7 +682,8 @@ fn references(idx_path: &Path, data_path: &Path) -> Res<Found> {
     refs.dedup();
     let commits = std::mem::take(&mut *commits.lock().unwrap());
     let (sessions, sessions_ignored) = std::mem::take(&mut *sessions.lock().unwrap());
-    Ok(Found { refs, commits, sessions, sessions_ignored })
+    let sessions_truncated = sessions.truncated;
+    Ok(Found { refs, commits, sessions: sessions.into_vec(), sessions_truncated, sessions_ignored })
 }
 
 /// The indexes of every live (accepted) pack of a repository.
@@ -747,7 +755,7 @@ fn receive(cfg: &Cfg, repo: &str, r: ReceiveReq, body: &mut dyn Read) -> Res<Rec
             let tc = std::time::Instant::now();
             let found = references(idx_path, data_path)?;
             commits = found.commits;
-            (sessions, sessions_truncated) = session::distinct(found.sessions);
+            (sessions, sessions_truncated) = (found.sessions, found.sessions_truncated);
             sessions_ignored = found.sessions_ignored;
             // Existence is answered by the pack indexes themselves (binary search), not through
             // an object database: a miss there rescans the pack directory, once per object.
