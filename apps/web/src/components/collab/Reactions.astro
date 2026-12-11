@@ -56,6 +56,14 @@ const shown = REACTIONS.filter((r) => count(r.content) > 0);
   .reactions:not(:has(.reaction.has)) .reaction.add { margin-left: calc(-1 * var(--space-2)); }
   .reaction.add:hover { color: var(--fg-default); background: var(--bg-hover); }
   .reaction.add::-webkit-details-marker { display: none; }
+  /* One smiley under every comment repeats down the page. Where a pointer can hover, the add
+     control appears with its comment's hover or focus (it stays in the tab order, so focusing it
+     shows it), and always where the comment already has reactions or the picker is open. Opacity,
+     not display, so it keeps its place and nothing shifts. Touch screens keep it shown. */
+  @media (hover: hover) {
+    .react-more { transition: opacity 120ms ease; }
+    :global(:is(.comment, .thread-comment):not(:hover):not(:focus-within)) .reactions:not(:has(.reaction.has)) .react-more:not([open]) { opacity: 0; }
+  }
   span.reaction { cursor: default; }
   .n { font-weight: var(--fw-semibold); }
   .react-more { position: relative; }
