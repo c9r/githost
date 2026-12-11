@@ -131,11 +131,12 @@ async function start(req: Request, env: Env, url: URL, origin: string, secret: s
     if (!a.viaCookie || !a.account || a.account.type !== "User") return redirect(`/signin?next=${encodeURIComponent("/settings/sign-in")}`);
     login = a.account.login;
   }
+  // Every instance may have strangers on it: starts are limited per address, like any anonymous
+  // caller (the ANON_LIMITER binding, accounts/ratelimit.ts), so nobody can churn flows or guess claims.
+  const ip = req.headers.get("cf-connecting-ip") ?? "local";
+  if (env.ANON_LIMITER && !(await env.ANON_LIMITER.limit({ key: `signin:${ip}` })).success) return redirect(errorPage(intent, "busy"));
   let claimHash: string | undefined;
   if (intent === "claim") {
-    // Guessing is refused per address, like any anonymous caller (accounts/ratelimit.ts).
-    const ip = req.headers.get("cf-connecting-ip") ?? "local";
-    if (env.ANON_LIMITER && !(await env.ANON_LIMITER.limit({ key: `claim:${ip}` })).success) return redirect(errorPage("claim", "busy"));
     claimHash = await sha256b64url(f.get("code") ?? "");
     if (!(await claimCurrent(env, claimHash))) return redirect(errorPage("claim", "code"));
   }
@@ -191,7 +192,7 @@ async function callback(req: Request, env: Env, url: URL, origin: string, secret
     return redirect(r.claimed ? "/settings/instance/sign-in?claimed=1" : flow.x, [done, sessionCookie(s.session, origin)]);
   }
   if (claim && !r.claimable) return redirect(errorPage("claim", "claimed"), [done]);
-  if (!r.admit.ok) return redirect(`/signin/refused?reason=${r.admit.reason}&provider=${id}`, [done]);
+  if (!r.admit.ok) return redirect(refusedUrl(r.admit.reason, ext), [done]);
   // A new person: choose a username, then join (POST /signin/join).
   // Only what joining needs, bounded so the cookie stays well under browsers' 4 KB.
   const pending: Pending = {
@@ -200,7 +201,7 @@ async function callback(req: Request, env: Env, url: URL, origin: string, secret
     x: flow.x,
   };
   const suggest = suggestLogin(ext.suggest);
-  return redirect(`/signin/username?provider=${id}${suggest ? `&login=${encodeURIComponent(suggest)}` : ""}${claim ? "&claim=1" : ""}`, [
+  return redirect(usernameUrl(ext, suggest, claim), [
     done,
     setCookie(JOIN_COOKIE, await seal(secret, "join", pending, JOIN_MS), origin, JOIN_MS / 1000),
   ]);
@@ -212,7 +213,7 @@ async function join(req: Request, env: Env, url: URL, origin: string, secret: st
   if (!sameOrigin(req, origin, url)) return redirect(errorPage("signin", "cross_site"));
   const f = await form(req);
   const login = (f.get("login") ?? "").trim();
-  const back = (error: string) => `/signin/username?provider=${pending.ext.provider}&login=${encodeURIComponent(login.slice(0, 39))}&error=${error}${pending.claim ? "&claim=1" : ""}`;
+  const back = (error: string) => usernameUrl(pending.ext, login, !!pending.claim, error);
   if (!validLogin(login)) return redirect(back("invalid"));
   if (pending.claim && !(await claimCurrent(env, pending.claim))) return redirect(errorPage("claim", "code"), [clearCookie(JOIN_COOKIE, origin)]);
   const r = await registry(env).signinJoin(login, pending.ext, { claim: !!pending.claim });
@@ -221,13 +222,35 @@ async function join(req: Request, env: Env, url: URL, origin: string, secret: st
     const done = clearCookie(JOIN_COOKIE, origin);
     if (r.error === "claimed") return redirect(errorPage("claim", "claimed"), [done]);
     if (r.error === "linked") return redirect(errorPage("signin", "linked"), [done]);
-    return redirect(`/signin/refused?reason=${r.error}&provider=${pending.ext.provider}`, [done]);
+    return redirect(refusedUrl(r.error, pending.ext), [done]);
   }
   await accountStub(env, login).create({ id: r.id, login, type: "User", name: pending.ext.name.slice(0, 200), siteAdmin: r.admin });
   const s = await accountStub(env, login).openSession();
   const done = clearCookie(JOIN_COOKIE, origin);
   if (!s) return redirect(errorPage("signin", "account"), [done]);
   return redirect(r.admin ? "/settings/instance/sign-in?claimed=1" : pending.x, [done, sessionCookie(s.session, origin)]);
+}
+
+/** Who the provider says this is, to show back to them: the verified email, else the provider's username. */
+const shownAs = (ext: External) => (ext.email ?? ext.emails[0] ?? ext.suggest).slice(0, 254);
+
+/** The refusal page, naming the address refused (someone with several accounts knows which to switch). */
+function refusedUrl(reason: string, ext: External): string {
+  const q = new URLSearchParams({ reason, provider: ext.provider });
+  const as = reason === "email_unverified" ? ext.suggest : shownAs(ext);
+  if (as) q.set("as", as);
+  return `/signin/refused?${q}`;
+}
+
+/** The username page: suggested login, who they signed in as, and an error if any. */
+function usernameUrl(ext: External, login: string, claim: boolean, error?: string): string {
+  const q = new URLSearchParams({ provider: ext.provider });
+  if (login) q.set("login", login.slice(0, 39));
+  const as = shownAs(ext);
+  if (as) q.set("as", as);
+  if (claim) q.set("claim", "1");
+  if (error) q.set("error", error);
+  return `/signin/username?${q}`;
 }
 
 const sessionCookie = (session: string, origin: string) => setCookie(SESSION_COOKIE, session, origin, SESSION_MS / 1000, "/");

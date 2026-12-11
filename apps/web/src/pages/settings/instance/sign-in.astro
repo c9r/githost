@@ -25,8 +25,12 @@ if (Astro.request.method === "POST") {
     if (action === "policy") {
       const join = String(form.get("join") ?? "") as JoinMode;
       const domains = String(form.get("domains") ?? "").split(/[\s,]+/).map((d) => d.trim()).filter(Boolean);
-      await api.setJoinPolicy(join, domains);
+      await api.setJoinPolicy(join, domains, form.get("verifiedEmail") === "on");
       return back("done", "Saved. It applies from the next sign-in.");
+    }
+    if (action === "name") {
+      await api.setInstanceName(String(form.get("name") ?? ""));
+      return back("done", "Saved. Pages show the new name from now on.");
     }
     if (action === "invite") {
       const email = String(form.get("email") ?? "").trim();
@@ -36,7 +40,7 @@ if (Astro.request.method === "POST") {
     if (action === "uninvite") {
       const email = String(form.get("email") ?? "");
       await api.uninvite(email);
-      return back("done", `Removed the invite for ${email}.`);
+      return back("done", `Revoked the invite for ${email}.`);
     }
   } catch (e) {
     if (!(e instanceof ApiError) || e.status >= 500) throw e;
@@ -46,6 +50,8 @@ if (Astro.request.method === "POST") {
 
 const s = await api.signInSettings();
 const note = flash(Astro.url);
+const pending = s.invites.filter((i) => !i.usedBy);
+const joined = s.invites.filter((i) => i.usedBy);
 const justClaimed = Astro.url.searchParams.get("claimed") === "1";
 const MODES: { value: JoinMode; label: string; hint: string }[] = [
   { value: "invite", label: "Invite only", hint: "Only people whose verified email address an administrator invited below." },
@@ -61,23 +67,45 @@ const MODES: { value: JoinMode; label: string; hint: string }[] = [
     {justClaimed && <Flash variant="success" title="This instance is yours." focus>You're its administrator. Choose who may join, then invite people.</Flash>}
     {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
 
+    <Box title="Name" level={2}>
+      <form method="post" action={here} class="stack">
+        <div class="field">
+          <label for="instance-name">Instance name</label>
+          <input id="instance-name" name="name" type="text" required maxlength="60" value={s.name} autocomplete="off" aria-describedby="instance-name-hint" />
+          <span class="hint" id="instance-name-hint">What this instance calls itself on its pages, such as your company's name.</span>
+        </div>
+        <div class="row"><Button type="submit" variant="primary" name="action" value="name">Save</Button></div>
+      </form>
+    </Box>
+
     <Box title="Who may join" level={2}>
       <form method="post" action={here} class="stack">
-        <fieldset>
+        <fieldset class="join-modes">
           <legend class="sr-only">Join policy</legend>
           {MODES.map((m) => (
-            <label class="choice">
-              <input type="radio" name="join" value={m.value} checked={s.join === m.value} aria-describedby={`join-${m.value}-hint`} />
-              {m.label}
-              <span class="hint" id={`join-${m.value}-hint`}>{m.hint}</span>
-            </label>
+            <div class:list={["join-mode", `join-mode-${m.value}`]}>
+              <label class="choice">
+                <input type="radio" name="join" value={m.value} checked={s.join === m.value} aria-describedby={`join-${m.value}-hint`} />
+                {m.label}
+                <span class="hint" id={`join-${m.value}-hint`}>{m.hint}</span>
+              </label>
+              {m.value === "domains" && (
+                <div class="field join-detail">
+                  <label for="domains">Allowed email domains</label>
+                  <textarea id="domains" name="domains" class="mono" rows="3" placeholder="example.com" aria-describedby="domains-hint">{s.domains.join("\n")}</textarea>
+                  <span class="hint" id="domains-hint">One per line. Only addresses the provider has verified count.</span>
+                </div>
+              )}
+              {m.value === "open" && (
+                <label class="choice join-detail">
+                  <input type="checkbox" name="verifiedEmail" checked={s.verifiedEmail} aria-describedby="verified-hint" />
+                  Only people with a verified email address
+                  <span class="hint" id="verified-hint">Refuse provider accounts that have no email address the provider has verified.</span>
+                </label>
+              )}
+            </div>
           ))}
         </fieldset>
-        <div class="field">
-          <label for="domains">Allowed email domains</label>
-          <textarea id="domains" name="domains" class="mono" rows="3" placeholder="example.com" aria-describedby="domains-hint">{s.domains.join("\n")}</textarea>
-          <span class="hint" id="domains-hint">One per line, used with “Email domains”. Only addresses the provider has verified count.</span>
-        </div>
         <div class="row"><Button type="submit" variant="primary" name="action" value="policy">Save</Button></div>
       </form>
     </Box>
@@ -91,25 +119,43 @@ const MODES: { value: JoinMode; label: string; hint: string }[] = [
           </div>
           <Button type="submit" name="action" value="invite">Invite</Button>
         </form>
-        {s.invites.length === 0 ? (
-          <p class="muted">No invites yet.</p>
-        ) : (
-          <ul class="box-rows invites">
-            {s.invites.map((i) => (
-              <li class="box-row">
-                <span class="box-row-main">
-                  <strong>{i.email}</strong> {i.usedBy ? <Label size="sm" variant="success">joined as {i.usedBy}</Label> : <Label size="sm">waiting</Label>}
-                  <span class="box-row-meta">Invited by {i.invitedBy} <Time at={i.createdAt} /></span>
-                </span>
-                <span class="box-row-side">
-                  <form method="post" action={here}>
-                    <input type="hidden" name="email" value={i.email} />
-                    <Button type="submit" size="sm" variant="outline-danger" name="action" value="uninvite" aria-label={`Remove the invite for ${i.email}`}>Remove</Button>
-                  </form>
-                </span>
-              </li>
-            ))}
-          </ul>
+        <section aria-labelledby="pending-h" class="stack-sm">
+          <h3 id="pending-h">Pending</h3>
+          {pending.length === 0 ? (
+            <p class="muted">No pending invites.</p>
+          ) : (
+            <ul class="box-rows invites">
+              {pending.map((i) => (
+                <li class="box-row">
+                  <span class="box-row-main">
+                    <strong>{i.email}</strong>
+                    <span class="box-row-meta">Invited by {i.invitedBy} <Time at={i.createdAt} /></span>
+                  </span>
+                  <span class="box-row-side">
+                    <form method="post" action={here}>
+                      <input type="hidden" name="email" value={i.email} />
+                      <Button type="submit" size="sm" variant="outline-danger" name="action" value="uninvite" aria-label={`Revoke the invite for ${i.email}`}>Revoke</Button>
+                    </form>
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+        {joined.length > 0 && (
+          <section aria-labelledby="joined-h" class="stack-sm">
+            <h3 id="joined-h">Joined</h3>
+            <ul class="box-rows invites">
+              {joined.map((i) => (
+                <li class="box-row">
+                  <span class="box-row-main">
+                    <strong>{i.email}</strong> <Label size="sm" variant="success">joined as {i.usedBy}</Label>
+                    <span class="box-row-meta">Invited by {i.invitedBy} <Time at={i.createdAt} />{i.usedAt ? <> · joined <Time at={i.usedAt} /></> : null}</span>
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </section>
         )}
       </div>
     </Box>
@@ -127,6 +173,11 @@ const MODES: { value: JoinMode; label: string; hint: string }[] = [
 <style>
   .choice { display: block; margin-bottom: var(--space-2); }
   .choice .hint { display: block; margin-left: 1.5rem; }
+  .join-detail { margin: 0 0 var(--space-3) 1.5rem; }
+  /* A mode's details show only while it's chosen (without :has(), they always show). */
+  @supports selector(:has(*)) {
+    .join-mode:not(:has(input[name="join"]:checked)) .join-detail { display: none; }
+  }
   .invite-form { align-items: end; }
   .invites { list-style: none; margin: 0; padding: 0; }
   .providers { margin: 0 0 var(--space-2); }
