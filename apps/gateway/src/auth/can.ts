@@ -206,8 +206,9 @@ export function can(s: Subject, r: RepoPolicy, action: Action, ref?: string, opt
     }
   }
   if (rank(role) < rank(rule.min)) {
+    // What was tried and the role it needs, in plain words (never the action's internal name).
     const ro = rank(role) < rank("write") && rank(rule.min) >= rank("write");
-    return deny(403, ro ? "forbidden: read-only access" : `${action} needs the ${rule.min} role (you have ${role})`, ro ? "open a review or ask an admin for write access" : undefined);
+    return deny(403, `${rule.does} needs the ${rule.min} role (you have ${role})`, ro ? "open a review or ask an admin for write access" : undefined);
   }
   if (!rule.ref) return { ok: true, role };
   // Without a ref this is the coarse check (may the subject do it to some ref?); callers
