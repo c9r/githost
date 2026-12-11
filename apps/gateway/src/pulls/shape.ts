@@ -22,6 +22,7 @@ type MethodState = { state: string; conflicts: string[]; conflictCommit?: string
 import type { Blocker } from "./gate";
 import type { HeadChecks } from "./checks";
 import { type AutoMerge, autoMergeJson } from "./automerge";
+import { type Entry, entryState } from "./queue";
 import type { ThreadData } from "./threads";
 import type { Owners } from "./owners";
 
@@ -133,6 +134,27 @@ export function pullJson(c: C, d: PullData, live: Live = stored(d), reviewers: {
     // Ours: provenance (docs/API.md "Provenance"): the pull's sessions and the agents that pushed it.
     ...(d.provenance ? { provenance: d.provenance } : {}),
     auto_merge: autoMergeJson(p.autoMerge ? (JSON.parse(p.autoMerge) as AutoMerge) : null, (login, kind) => user(c, login, kind)),
+    // githost (docs/API.md "Merge queue"; GitHub has these in GraphQL only): whether the base
+    // merges through a queue (isMergeQueueEnabled), and this pull request's entry, or null.
+    ...(d.queueRequired !== undefined ? { merge_queue_required: d.queueRequired } : {}),
+    ...(d.queue !== undefined ? { merge_queue_entry: d.queue && !merged ? queueEntryJson(c, d.queue) : null } : {}),
+  };
+}
+
+/** A merge queue entry (GitHub's MergeQueueEntry, in REST's spelling). */
+export function queueEntryJson(c: C, e: Entry & { position: number }) {
+  return {
+    pull_number: e.pull,
+    position: e.position,
+    state: entryState(e.state),
+    enqueued_at: iso(e.enqueued_at),
+    enqueuer: user(c, e.enqueuer, e.enqueuer_kind),
+    jump: e.jump === 1,
+    solo: false,
+    base_ref: short(e.base),
+    head_sha: e.head,
+    // The group: what will land, on its temporary branch, and what it was built on.
+    merge_group: e.group_head ? { head_sha: e.group_head, head_ref: e.group_ref, base_sha: e.group_base } : null,
   };
 }
 

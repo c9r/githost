@@ -21,6 +21,8 @@ const PREFIX = {
   WorkflowRun: "WFR",
   Workflow: "W",
   Ref: "REF",
+  MergeQueue: "MQ",
+  MergeQueueEntry: "MQE",
 } as const;
 
 export type NodeType = keyof typeof PREFIX;
