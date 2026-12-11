@@ -26,9 +26,9 @@
 // delete (DELETE). Expiry runs in the Repo DO's alarm: one R2 delete of at most EXPIRE_BATCH keys.
 
 import type { Env } from "../env";
-import { json, repoStub, timingSafeEqual } from "../env";
+import { json, timingSafeEqual } from "../env";
 import type { CiCtx, Route } from "./api";
-import { type DispatchScope, scopeArgs, scopeCovers } from "./dispatchtoken";
+import { type DispatchScope, type ScopeNames, scopeCovers, scopedCi } from "./dispatchtoken";
 import { fullName, repoDoName } from "./names";
 import { branchOf, iso, nodeId } from "./shape";
 import type { CiError, CiStore } from "./store";
@@ -320,9 +320,9 @@ export async function artifactInternal(req: Request, env: Env, url: URL, scope: 
   const doName = repoDoName(owner, name);
   if (!doName || !scopeCovers(scope, doName)) return bad(404, "repository not found");
   const full = fullName(owner, name);
-  const stub = repoStub(env, doName);
   // `names`: what a runner's request names, checked against its dispatch (scopeArgs).
-  const ci = (op: string, args: Record<string, unknown>, names: Parameters<typeof scopeArgs>[1]) => stub.ci(op, { repo: full, ...args, ...scopeArgs(scope, names) });
+  const scoped = scopedCi(env, doName, scope);
+  const ci = (op: string, args: Record<string, unknown>, names: ScopeNames) => scoped(op, { repo: full, ...args }, names);
   const rest = m[4].split("/");
   const method = req.method;
 

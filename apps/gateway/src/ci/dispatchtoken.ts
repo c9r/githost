@@ -17,7 +17,7 @@
 // runner's secret the same way. Rotating INTERNAL_SECRET rotates both.
 
 import { b64url, unb64url } from "../auth/jobtoken";
-import type { Env } from "../env";
+import { type Env, repoStub } from "../env";
 
 export const DISPATCH_TOKEN_PREFIX = "ghr_";
 /** At most this long, whatever the dispatch's jobs; the Repo DO also ends it with the dispatch. */
@@ -105,6 +105,19 @@ export function scopeArgs(scope: DispatchScope, names: { job?: number; run?: num
     ...(names.artifact !== undefined ? { $artifact: names.artifact } : {}),
     ...(names.register ? { $register: true } : {}),
   };
+}
+
+/** What a runner's request names, checked against its dispatch: required on every scoped call. */
+export type ScopeNames = Parameters<typeof scopeArgs>[1];
+
+/**
+ * The Repo DO's `ci` for a request on the runner's door: every call carries the dispatch's scope,
+ * so a handler can't run unscoped by forgetting it. A call that names nothing (`{}`) with a scope
+ * set is refused by the Repo DO (dispatchScope), so forgetting what to name fails closed too.
+ */
+export function scopedCi(env: Env, doName: string, scope: DispatchScope) {
+  const stub = repoStub(env, doName);
+  return (op: string, args: Record<string, unknown>, names: ScopeNames) => stub.ci(op, { ...args, ...scopeArgs(scope, names) });
 }
 
 /** Is `doName` (the path's repository) the one the scope names? Always, for the gateway's own callers. */
