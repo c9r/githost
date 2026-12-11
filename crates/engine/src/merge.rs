@@ -53,6 +53,9 @@ pub struct Opts {
     pub now: i64,
     /// When false, nothing is committed: trees only, enough to report conflicts.
     pub write: bool,
+    /// Squash only: sessions stored for the pull (push option, API), appended as
+    /// `Agent-Session` trailers with those of the squashed commits (provenance).
+    pub sessions: Vec<String>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -62,10 +65,12 @@ pub enum Outcome {
     /// The target moves to the head.
     FastForward(ObjectId),
     /// New commits; `oid` is the new tip (None on a dry run). `commits` is how many were made.
+    /// `rewritten`: rebase only, each replayed commit and its new oid (≤ REBASE_LIMIT).
     Created {
         method: Method,
         oid: Option<ObjectId>,
         commits: usize,
+        rewritten: Vec<(ObjectId, ObjectId)>,
     },
     /// Unresolved paths; for rebase, the head-side commit whose replay conflicted.
     Conflict {
@@ -107,6 +112,7 @@ pub fn run(g: &gix::Repository, ours: ObjectId, theirs: ObjectId, o: &Opts) -> R
                 method: Method::Merge,
                 oid,
                 commits: 1,
+                rewritten: Vec::new(),
             })
         }
         Method::Squash => {
@@ -119,15 +125,37 @@ pub fn run(g: &gix::Repository, ours: ObjectId, theirs: ObjectId, o: &Opts) -> R
                 }
             };
             let author = o.author.as_ref().unwrap_or(&o.merger);
-            let oid = commit(g, o, author, tree, vec![ours], o.message.clone().into())?;
+            let message = if o.write { squash_message(g, ours, theirs, o)? } else { o.message.clone() };
+            let oid = commit(g, o, author, tree, vec![ours], message.into())?;
             Ok(Outcome::Created {
                 method: Method::Squash,
                 oid,
                 commits: 1,
+                rewritten: Vec::new(),
             })
         }
         Method::Rebase => rebase(g, ours, theirs, o),
     }
+}
+
+/// The squash message with one `Agent-Session` trailer per distinct session of the squashed
+/// commits (ours..theirs, at most REBASE_LIMIT read) and of the pull (`o.sessions`), ≤20, so the
+/// session follows the change through plain git too (session.rs).
+fn squash_message(g: &gix::Repository, ours: ObjectId, theirs: ObjectId, o: &Opts) -> Res<String> {
+    let mut all = o.sessions.iter().filter_map(|s| crate::session::validate(s).ok()).collect::<Vec<_>>();
+    let mut read = 0;
+    let mut truncated = false;
+    for info in g.rev_walk([theirs]).with_hidden([ours]).all()? {
+        let info = info?;
+        read += 1;
+        if read > REBASE_LIMIT {
+            truncated = true;
+            break;
+        }
+        all.extend(crate::session::trailers(g.find_commit(info.id)?.decode()?.message).0);
+    }
+    let (sessions, over) = crate::session::distinct(all);
+    Ok(crate::session::append_trailers(&o.message, &sessions, over || truncated))
 }
 
 /// The tree of merging `theirs` into `ours` (written to the object store), or None on conflict.
@@ -273,6 +301,7 @@ fn rebase(g: &gix::Repository, ours: ObjectId, theirs: ObjectId, o: &Opts) -> Re
     let mut tip = ours;
     let mut tip_tree = g.find_commit(ours)?.tree_id()?.detach();
     let mut made = 0;
+    let mut rewritten = Vec::new();
     for id in to_replay(g, ours, theirs)? {
         let c = g.find_commit(id)?;
         let d = c.decode()?;
@@ -308,6 +337,7 @@ fn rebase(g: &gix::Repository, ours: ObjectId, theirs: ObjectId, o: &Opts) -> Re
             d.encoding.map(Into::into),
         )? {
             tip = n;
+            rewritten.push((id, n));
         }
         tip_tree = new_tree;
         made += 1;
@@ -316,6 +346,7 @@ fn rebase(g: &gix::Repository, ours: ObjectId, theirs: ObjectId, o: &Opts) -> Re
         method: Method::Rebase,
         oid: o.write.then_some(tip),
         commits: made,
+        rewritten,
     })
 }
 
@@ -401,6 +432,7 @@ pub(crate) mod tests {
             author: None,
             now: 1_700_000_000,
             write: true,
+            sessions: Vec::new(),
         }
     }
 
@@ -585,10 +617,46 @@ pub(crate) mod tests {
                 Outcome::Created {
                     method: m,
                     oid: None,
-                    commits: if m == Method::Rebase { 2 } else { 1 }
+                    commits: if m == Method::Rebase { 2 } else { 1 },
+                    rewritten: Vec::new(),
                 }
             );
         }
         assert_eq!(r.git(&["count-objects"]), before);
+    }
+
+    #[test]
+    fn squash_appends_the_sessions_of_the_squashed_commits_and_the_pull() {
+        let r = Repo::new("squash-sessions");
+        r.commit("a.txt", "1\n", "base");
+        r.git(&["checkout", "-q", "-b", "topic"]);
+        r.commit("b.txt", "b\n", "b\n\nAgent-Session: https://agents.example/s/1");
+        let topic = r.commit("c.txt", "c\n", "c\n\nAgent-Session: https://agents.example/s/2\nAgent-Session: ftp://bad");
+        r.git(&["checkout", "-q", "main"]);
+        let main = r.commit("a.txt", "2\n", "main");
+        let g = r.open();
+        let mut o = opts(Method::Squash);
+        o.sessions = vec!["https://agents.example/s/0".into(), "https://agents.example/s/1".into()];
+        let (oid, _) = created(run(&g, main, topic, &o).unwrap());
+        let msg = g.find_commit(oid).unwrap().message_raw().unwrap().to_string();
+        assert_eq!(
+            msg,
+            "Squashed\n\nAgent-Session: https://agents.example/s/0\nAgent-Session: https://agents.example/s/1\nAgent-Session: https://agents.example/s/2\n"
+        );
+    }
+
+    #[test]
+    fn rebase_reports_each_rewritten_commit() {
+        let (r, main, topic) = diverged("rebase-rewritten");
+        let g = r.open();
+        let five = g.find_commit(topic).unwrap().parent_ids().next().unwrap().detach();
+        match run(&g, main, topic, &opts(Method::Rebase)).unwrap() {
+            Outcome::Created { oid: Some(tip), rewritten, .. } => {
+                assert_eq!(rewritten.len(), 2);
+                assert_eq!((rewritten[0].0, rewritten[1].0), (five, topic));
+                assert_eq!(rewritten[1].1, tip);
+            }
+            o => panic!("{o:?}"),
+        }
     }
 }
