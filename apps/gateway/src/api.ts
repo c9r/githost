@@ -1,4 +1,5 @@
 import { provenanceJson } from "./provenance/shape";
+import { mirrorSync } from "./mirror-sync";
 import { engineFetch } from "./budget";
 import { type Association, association } from "./auth/can";
 import { CODE_AREAS, codeApi } from "./code/routes";
@@ -609,6 +610,14 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     return json(await accountStub(env, auth.account!.login).memberships());
   }
   if (parts[0] === "me" && parts.length === 1 && m === "GET") return json({ ...me(p), login: p.name, type: auth.account?.type ?? "User", id: auth.account?.id ?? 0 });
+
+  // The post-deploy call for the D1 read copies (src/mirror-sync.ts): site administrators, never a
+  // fine-grained token. Repeat until "pending" is 0 (docs/DEPLOY.md).
+  if (parts[0] === "admin" && parts[1] === "mirror" && parts[2] === "sync" && parts.length === 3 && m === "POST") {
+    if (!p.admin) fail(403, "administrators only");
+    if (auth.subject.token) fail(403, "fine-grained tokens can't sync the read copies; use a session or a full-access token");
+    return mirrorSync(env);
+  }
 
   if ((parts[0] === "principals" || parts[0] === "users") && parts.length === 1 && m === "POST") {
     if (!p.admin) fail(403, "administrators only");
