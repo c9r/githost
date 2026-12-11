@@ -633,7 +633,7 @@ h2 .counter {
    row's title link (inline: block padding grows the target, not the line) and the names in its
    meta line (grown downward only, away from the title line's links and labels; a negative margin
    keeps the line's height). */
-.pull-title a {
+.pull-title > a:not(.label) {
   padding-block: 0.25rem;
 }
 .box-row-meta .who > a {
