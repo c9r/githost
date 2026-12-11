@@ -2,12 +2,13 @@
 // Blame: who last changed each line of a file. Three API calls (the file, its blame, its
 // highlighting); the engine caches blame by (commit, path) and highlighting by blob, so revisiting
 // is cheap.
+import Flash from "../../../components/Flash.astro";
 import Oid from "../../../components/Oid.astro";
 import PageHeader from "../../../components/PageHeader.astro";
 import Time from "../../../components/Time.astro";
 import Who from "../../../components/Who.astro";
 import Layout from "../../../layouts/Layout.astro";
-import { blamePath, blobPath, commitPath, commitsPath, plural, refName, subject, treePath, repoParam } from "../../../lib/format";
+import { blamePath, blobPath, commitPath, commitsPath, plural, rawPath, refName, subject, treePath, repoParam } from "../../../lib/format";
 import { ApiError, type Blame } from "../../../lib/api";
 import { load } from "../../../lib/page";
 
@@ -24,7 +25,8 @@ const data = await load(Astro, () =>
 );
 if (data instanceof Response) return data;
 const [blob, blameOr] = data;
-const timedOut = blameOr instanceof ApiError ? blameOr.message : null;
+// Over the engine's caps (a long history): the page's own words and the ways on, not the API's.
+const timedOut = blameOr instanceof ApiError;
 const blame: Blame = blameOr instanceof ApiError ? { ref, commit: "", path, lines: 0, ranges: [], commits: {} } : blameOr;
 // Highlighting is an extra, as on the file page: if it fails or is for another blob, lines show plain.
 const hl = !blob.binary && blob.content !== null
@@ -48,7 +50,11 @@ const authors = new Set(Object.values(blame.commits).map((c) => c.author.name)).
       <a href={commitsPath(name, { ref: shownRef, path })}>History of this file</a>
     </p>
     <section class="file" aria-label={`Blame of ${path}`}>
-      {timedOut ? <p class="panel-pad" role="alert">{timedOut}</p> : !text ? <p class="panel-pad muted">{blob.binary ? "Binary file: no lines to blame." : "File too large to show here."}</p> : (
+      {timedOut ? (
+        <Flash variant="attention" live title="This file's history is too long to blame in one go.">
+          Follow its changes in <a href={commitsPath(name, { ref: shownRef, path })}>the history of this file</a>, or read <a href={rawPath(name, shownRef, path)}>the raw file</a>.
+        </Flash>
+      ) : !text ? <p class="panel-pad muted">{blob.binary ? "Binary file: no lines to blame." : "File too large to show here."}</p> : (
         <div class="body" tabindex="0" role="region" aria-label="Blame, scrollable">
           <table class="code blame hl">
             <thead class="sr-only"><tr><th scope="col">Last changed in</th><th scope="col">Line</th><th scope="col">Content</th></tr></thead>
