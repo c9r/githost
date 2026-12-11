@@ -10,7 +10,7 @@ import { ACCEPTANCE_ORG, type RepoName, repoName, type RepoRef, repoRef } from "
 
 export async function createAccount(
   env: Env,
-  a: { login: string; type: AccountType; name?: string; owner?: string | null; siteAdmin?: boolean; baseRole?: Role | null },
+  a: { login: string; type: AccountType; name?: string; bio?: string; owner?: string | null; siteAdmin?: boolean; baseRole?: Role | null },
 ): Promise<number | null> {
   const made = await registry(env).createAccountWithOwner({ login: a.login, type: a.type, owner: a.owner ?? null, siteAdmin: a.siteAdmin });
   if (made === null) return null;

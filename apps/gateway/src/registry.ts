@@ -179,6 +179,20 @@ export class Registry extends DurableObject<Env> {
     });
   }
 
+  /**
+   * Every account (people, agents, organizations), by login, a page at a time: an instance's
+   * accounts export (docs/BACKUP.md). Names and flags only; credentials live in Account DOs.
+   */
+  accountPage(after = "", limit = 500): AccountItem[] {
+    return this.sql
+      .exec<{ name: string; id: number; type: AccountRef["type"]; owner: string | null; site_admin: number; revoked: number; created_at: number }>(
+        "SELECT login AS name, id, type, owner, site_admin, revoked, created_at FROM accounts WHERE login_lc > lower(?) ORDER BY login_lc LIMIT ?",
+        after, limit,
+      )
+      .toArray()
+      .map((a) => ({ name: a.name, id: a.id, type: a.type, owner: a.owner, siteAdmin: !!a.site_admin, revoked: !!a.revoked, createdAt: a.created_at }));
+  }
+
   /** Mark an account's credentials revoked (or live again) for listings. */
   setRevoked(login: string, revoked: boolean): boolean {
     return this.sql.exec("UPDATE accounts SET revoked = ? WHERE login_lc = ?", revoked ? 1 : 0, login.toLowerCase()).rowsWritten > 0;
@@ -210,6 +224,16 @@ export class Registry extends DurableObject<Env> {
       repos: JSON.parse(a.repos) as { name: string; role: Role }[],
     }));
   }
+}
+
+export interface AccountItem {
+  name: string;
+  id: number;
+  type: AccountRef["type"];
+  owner: string | null;
+  siteAdmin: boolean;
+  revoked: boolean;
+  createdAt: number;
 }
 
 export interface PrincipalItem {
