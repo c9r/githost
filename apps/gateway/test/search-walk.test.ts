@@ -164,14 +164,23 @@ describe("search commit walk (#102)", () => {
     expect((await h.walk()).walkTip).toBeNull();
   });
 
-  it("an earlier walk's single-oid cursor restarts the walk from the tip", async () => {
+  it("an index the earlier walker stalled (top of history only, marked done) is reset and fully walked", async () => {
     const { g, extend } = history();
     const h = harness("walk-legacy", g);
-    const tip = extend(1200);
-    await h.raw("INSERT INTO commit_walk (repo, indexed_tip, walk_tip, cursor) VALUES (?, NULL, ?, ?)", "walk-legacy", tip, hex(700));
+    const tip = extend(12_000);
+    // What the old walker left at 421k of 1M: the newest commits indexed, indexed_tip = tip, no v.
     h.setTip(tip);
     while (h.queue.length) await h.step();
+    await h.raw("DELETE FROM commits WHERE repo = ? AND committer_date < ?", "walk-legacy", 6000 * 10 * 1000);
+    await h.raw("UPDATE commit_walk SET v = NULL WHERE repo = ?", "walk-legacy");
+    expect(await h.indexed()).toBeLessThan(g.size);
+    h.calls.length = 0;
+    h.setTip(tip);
+    let maxSub = 0;
+    while (h.queue.length) maxSub = Math.max(maxSub, await h.step());
     expect(await h.indexed()).toBe(g.size);
+    expect((await h.walk()).indexedTip).toBe(tip);
+    expect(maxSub).toBeLessThanOrEqual(3 + 2 * LOG_PAGES);
   });
 });
 
