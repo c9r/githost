@@ -65,6 +65,10 @@ pub struct Dispatch {
     /// the `gh-readonly-queue/...` ref).
     #[serde(default)]
     pub merge_group: Option<MergeGroup>,
+    /// This dispatch's token: the runner's only credential for the gateway's /internal/ci routes,
+    /// good for this dispatch of this repository alone (the gateway's ci/dispatchtoken.ts).
+    #[serde(default, skip_serializing)]
+    pub token: String,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, Default, PartialEq)]
@@ -323,7 +327,10 @@ pub trait Gateway: Send + Sync {
     fn workflows(&self, repo: &str, sha: &str) -> Res<Vec<(String, Vec<u8>)>>;
     /// Base URL of the read-only smart HTTP door for `repo`.
     fn git_base(&self, repo: &str) -> String;
+    /// The credential this client sends: the dispatch's token.
     fn secret(&self) -> &str;
+    /// The same gateway with dispatch `token` as the credential.
+    fn scoped(&self, token: &str) -> std::sync::Arc<dyn Gateway>;
     fn register(&self, req: &RegisterReq) -> Res<RegisterRes>;
     /// The gateway's reply: whether to cancel, and the job's token when it hands one out.
     fn job_status(&self, repo: &str, job_id: u64, s: &JobStatus) -> Res<JobReply>;
@@ -331,6 +338,7 @@ pub trait Gateway: Send + Sync {
     fn log_whole(&self, repo: &str, job_id: u64, bytes: &[u8]) -> Res<()>;
 }
 
+#[derive(Clone)]
 pub struct Http {
     pub base: String,
     pub secret: String,
@@ -368,6 +376,10 @@ impl Gateway for Http {
 
     fn secret(&self) -> &str {
         &self.secret
+    }
+
+    fn scoped(&self, token: &str) -> std::sync::Arc<dyn Gateway> {
+        std::sync::Arc::new(Http { secret: token.to_string(), ..self.clone() })
     }
 
     fn register(&self, req: &RegisterReq) -> Res<RegisterRes> {

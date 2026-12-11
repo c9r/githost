@@ -33,12 +33,16 @@ flowchart LR
   subgraph DOs["Durable Objects (SQLite)"]
     repo["Repo, one per repository:<br/>refs, ref log, packs, issues,<br/>pull requests, reviews, events"]
     acct["Account: people, agents,<br/>orgs, teams, tokens"]
+    reg["Registry: names and ids (writes)"]
     idx["Index: cross-repository views"]
     inbox["Inbox: notifications"]
     search["Search: code index manifests"]
   end
 
   gw --> repo & acct & idx & inbox & search
+  gw -->|writes| reg
+  reg -->|mirror| d1acc[("D1 DB_ACCOUNTS:<br/>accounts, repos, grants")]
+  gw -->|global reads, sessions| d1acc
   gw -->|stream stored packs| r2[("R2: packs, archives,<br/>logs, assets, search segments")]
 
   repo -->|outbox| q[["Queues: events → index, notify,<br/>webhooks, CI, search"]]
@@ -55,6 +59,7 @@ Every Worker request makes a small, fixed number of subrequests, whatever the si
 - [ARCHITECTURE.md](ARCHITECTURE.md): modules, routes, Durable Objects, storage
 - [docs/API.md](docs/API.md): the JSON API
 - [docs/DEPLOY.md](docs/DEPLOY.md): deploying to Cloudflare
+- [docs/RETENTION.md](docs/RETENTION.md): how long githost keeps things
 
 Locally: `pnpm install --frozen-lockfile`, then `PORT=8787 ACCEPTANCE_TOKEN=… pnpm acceptance:serve`.
 
