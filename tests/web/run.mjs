@@ -111,7 +111,7 @@ async function audit(path, html) {
 async function serve() {
   const log = createWriteStream(join(tmp, "serve.log"));
   // CI's runner is played by the tests (the Actions pages) through a stand-in at RUNNER_URL.
-  const child = spawn("pnpm", ["acceptance:serve"], { cwd: root, env: { ...process.env, PORT: String(PORT), ACCEPTANCE_TOKEN: TOKEN, RUNNER_URL: runner.url }, stdio: ["ignore", "pipe", "pipe"], detached: true });
+  const child = spawn("pnpm", ["acceptance:serve"], { cwd: root, env: { ...process.env, PORT: String(PORT), ACCEPTANCE_TOKEN: TOKEN, RUNNER_URL: runner.url, INTERNAL_SECRET: runner.secret }, stdio: ["ignore", "pipe", "pipe"], detached: true });
   child.stderr.pipe(log);
   await new Promise((resolve, reject) => {
     const t = setTimeout(() => reject(new Error("no ready line")), 600_000);
@@ -471,11 +471,18 @@ try {
       if ((await api("GET", "/api/v3/search/index/atlas")).indexed === head) break;
       expect(Date.now() - t < 60_000, "atlas never indexed");
     }
+    // The fork (an earlier check) holds the same README.md: wait for its index too, so the page
+    // always has two results with one path (each labelled by its repository; landmark-unique).
+    for (let t = Date.now(); ; await new Promise((r) => setTimeout(r, 250))) {
+      if ((await api("GET", "/api/v3/search/index/critic/atlas-fork")).indexed) break;
+      expect(Date.now() - t < 60_000, "critic/atlas-fork never indexed");
+    }
     for (const path of ["/search", "/search?q=toolkit&type=code", "/search?q=%2F%5B%2F&type=code"]) {
       const r = await b.get(path);
       expect(r.status === 200, `${path}: status ${r.status}`);
       expect(r.html.includes("Search"), `${path}: heading`);
       if (path.includes("toolkit")) expect(r.html.includes("README.md") && /<mark[^>]*>toolkit<\/mark>/i.test(r.html), `${path}: result with highlight`);
+      if (path.includes("toolkit")) expect(r.html.includes('aria-label="Matches in acceptance/atlas/README.md"') && r.html.includes('aria-label="Matches in critic/atlas-fork/README.md"'), `${path}: both README.md results, labelled by repository`);
       // The regex parser's message keeps its lines, so its caret points at the query.
       if (path.includes("%5B")) expect(/<pre class="query-error[^>]*>[^<]*\n[^<]*\^/.test(r.html), `${path}: query error in a <pre>`);
       const v = await audit(path, r.html);
@@ -910,6 +917,79 @@ try {
     expect(r.status === 301 && r.location?.endsWith("/acceptance/atlas/pulls?state=closed"), `got ${r.status} ${r.location}`);
     const res = await fetch(`${BASE}/acceptance/atlas/reviews/${r2.id}`, { method: "POST", body: new URLSearchParams({ action: "comment", body: "x" }), headers: { origin: BASE, "content-type": "application/x-www-form-urlencoded", cookie: b.cookie }, redirect: "manual" });
     expect(res.status === 308 && res.headers.get("location")?.endsWith(`/acceptance/atlas/pull/${r2.id}`), `POST got ${res.status}`);
+  });
+
+  await check("a person goes from a branch their agent pushed to an open pull request: the prompt, compare's form, the new PR; readers get no form", async () => {
+    // ada's own agent pushes a branch for her; the prompt offers it to ada (on_behalf_of), never to the reader.
+    const scout = await api("POST", "/api/principals", { body: { name: "ada-scout", kind: "agent", owner: "ada" } });
+    const { url: purl } = await api("POST", "/acceptance/repos", { body: { name: "propose", writers: ["ada-scout"], readers: ["critic"] } });
+    const premote = purl.replace("://", `://ada-scout:${encodeURIComponent(scout.token)}@`);
+    const pw = join(tmp, "propose");
+    await git(tmp, "init", "-q", "-b", "main", pw);
+    writeFileSync(join(pw, "README.md"), "# propose\n");
+    await git(pw, "add", ".");
+    await git(pw, "commit", "-qm", "Initial commit");
+    await git(pw, "push", "-q", premote, "main");
+    await git(pw, "checkout", "-qb", "ada-scout/quoted-newlines");
+    writeFileSync(join(pw, "README.md"), "# propose\n\nQuoted fields may hold newlines.\n");
+    await git(pw, "commit", "-qam", "Parse quoted fields with newlines\n\nRFC 4180 allows them; we split on every newline.");
+    await git(pw, "push", "-q", premote, "HEAD");
+    await git(pw, "push", "-q", premote, "HEAD:refs/tags/v0.1");
+    const head = "ada-scout/quoted-newlines";
+    const cmpPath = `/acceptance/propose/compare?base=main&head=${encodeURIComponent(head)}`;
+    for (const path of ["/acceptance/propose", "/acceptance/propose/pulls"]) {
+      const r = await b.get(path);
+      const prompt = r.html.split('id="recent-pushes-h"')[1]?.split("</section>")[0] ?? "";
+      expect(prompt.includes(head) && prompt.includes("Compare &amp; pull request") && prompt.includes(`href="${cmpPath.replaceAll("&", "&amp;")}"`) && prompt.includes("for you"), `${path}: no prompt for ${head}`);
+      const v = await audit(path, r.html);
+      expect(v.length === 0, `${path}: ${v.join("\n    ")}`);
+    }
+    const list = await b.get("/acceptance/propose/pulls");
+    expect(list.html.includes(">New pull request<") || /New pull request\s*</.test(list.html), "the pulls list has no New pull request");
+    // Compare: the form, its title and description from the one commit, and what it proposes.
+    let c = await b.get(cmpPath);
+    const form = c.html.split('id="propose-h"')[1]?.split("</section>")[0] ?? "";
+    expect(form.includes('value="Parse quoted fields with newlines"') && form.includes("RFC 4180 allows them") && form.includes("Create pull request") && form.includes("Create draft pull request") && form.includes("1 commit · 1 file"), `compare's form: ${form.slice(0, 400)}`);
+    let v = await audit(cmpPath, c.html);
+    expect(v.length === 0, v.join("\n    "));
+    // Empty title: refused in words, the description kept.
+    let r = await b.post(cmpPath, { base: "main", head, title: " ", body: "kept text" });
+    expect(r.status === 200 && r.html.includes("Give the pull request a title.") && r.html.includes("kept text"), `blank title: ${r.status}`);
+    // Opened as a draft through POST /pulls; the redirect lands on it.
+    r = await b.post(cmpPath, { base: "main", head, title: "Parse quoted fields with newlines", body: "Fixes quoted newlines.", draft: "1" });
+    expect(r.status === 303 && /\/acceptance\/propose\/pull\/\d+\?done=/.test(r.location ?? ""), `create: ${r.status} ${r.location}`);
+    const n = Number(/pull\/(\d+)/.exec(r.location)[1]);
+    const pr = await api("GET", `/api/v3/repos/acceptance/propose/pulls/${n}`);
+    expect(pr.draft === true && pr.head.ref === head && pr.base.ref === "main" && pr.user.login === "ada" && pr.body === "Fixes quoted newlines.", `the pull: ${JSON.stringify({ d: pr.draft, h: pr.head.ref, u: pr.user.login })}`);
+    const shown = await b.get(r.location);
+    expect(shown.status === 200 && shown.html.includes(`Opened draft pull request #${n}.`) && shown.html.includes("Parse quoted fields with newlines"), "the new pull request's page");
+    // Now proposed: no prompt, compare points to it, and a second post shows the API's reason.
+    expect(!(await b.get("/acceptance/propose")).html.includes('id="recent-pushes-h"'), "the prompt still offers a proposed branch");
+    c = await b.get(cmpPath);
+    expect(c.html.includes("is already open for") && c.html.includes(`href="/acceptance/propose/pull/${n}"`) && !c.html.includes('id="propose-h"'), "compare doesn't point to the open pull request");
+    r = await b.post(cmpPath, { base: "main", head, title: "Again" });
+    expect(r.status === 200 && r.html.includes("Not opened.") && /already|exists|open/i.test(r.html.split("Not opened.")[1]?.slice(0, 400) ?? ""), `a second pull for the head: ${r.status} ${r.html.split("Not opened.")[1]?.slice(0, 200)}`);
+    // Nothing to propose, and not between branches: one line, no form.
+    c = await b.get("/acceptance/propose/compare?base=main&head=main");
+    expect(c.html.includes("Nothing to propose") && !c.html.includes('id="propose-h"'), "identical branches offer a form");
+    c = await b.get(`/acceptance/propose/compare?base=main&head=${encodeURIComponent("refs/tags/v0.1")}`);
+    expect(c.html.includes("Pull requests are between branches") && !c.html.includes('id="propose-h"'), "a tag offers a form");
+    // A reader: no prompt, no New pull request, and compare says why.
+    const rb = browser();
+    expect((await rb.post("/signin", { name: "critic", token: critic.token })).status === 303, "critic can't sign in");
+    await git(pw, "checkout", "-qb", "ada-scout/second", "main");
+    writeFileSync(join(pw, "NOTES.md"), "notes\n");
+    await git(pw, "add", ".");
+    await git(pw, "commit", "-qm", "Add notes");
+    await git(pw, "push", "-q", premote, "HEAD");
+    const rp = await rb.get("/acceptance/propose/pulls");
+    expect(!rp.html.includes('id="recent-pushes-h"') && !rp.html.includes("New pull request<"), "a reader is offered a pull request");
+    const rc = await rb.get(`/acceptance/propose/compare?base=main&head=${encodeURIComponent("ada-scout/second")}`);
+    // The same URL as a writer (one more call: the open pull request): the budget's "grows with data" pass re-requests it as ada.
+    expect((await b.get(`/acceptance/propose/compare?base=main&head=${encodeURIComponent("ada-scout/second")}`)).html.includes('id="propose-h"'), "a writer gets no form for ada-scout/second");
+    expect(rc.html.includes("Opening a pull request takes write access") && !rc.html.includes('id="propose-h"'), "a reader gets the form");
+    v = await audit("/acceptance/propose/compare", rc.html);
+    expect(v.length === 0, v.join("\n    "));
   });
 
   let issueN;

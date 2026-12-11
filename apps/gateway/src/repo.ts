@@ -10,6 +10,8 @@ import type { IndexedReview, RepoSummaryRow } from "./events/index-do";
 import { advertisePage, lsRefsPage, ZERO_ID } from "./wire";
 import { deletePacks, repackMax, repackPlan } from "./packstore";
 import { engineFetch } from "./budget";
+import { pruneCiEvents } from "./ci/events";
+import { ARCHIVE_AFTER_MS, archiveChecks, expireCiLogs, pruneArtifactRows, pruneCacheRows, retentionDays } from "./ci/retention";
 import { CiStore, ciAlarm, ciOp, forgetSchema, jobLive, markSchemaReady } from "./ci/store";
 import { applyAspectMigrations } from "./migrate";
 import { REPO_MIGRATIONS } from "./repo/schema";
@@ -57,6 +59,7 @@ import type { PreparedDelivery } from "./hooks/deliver";
 /** Who changes access when no caller is named (the acceptance administrator, migrations). */
 const SYSTEM: Actor = { repo: "", name: "admin", kind: "admin" };
 import { searchDocs } from "./issues/search";
+import { retain, retainBy } from "./retention";
 import { normalizePattern } from "./patterns";
 
 /** Refs per page of a streamed advertisement (~80 bytes each on the wire). */
@@ -565,6 +568,13 @@ export class Repo extends DurableObject<Env> {
   async ci(op: string, args: Record<string, unknown>): Promise<unknown> {
     const out = await ciOp(this.ctx.storage, this.env, op, args);
     await this.flush();
+    // A job or check run that completes now has its log expire a window from now; a shorter
+    // window may make older ones due at once (ci/retention.ts).
+    if (op === "setLogRetention") await retainBy(this.ctx.storage, "ci_logs", Date.now());
+    else if (op === "jobUpdate" || op === "createCheck" || op === "updateCheck") {
+      await retainBy(this.ctx.storage, "ci_logs", Date.now() + retentionDays(this.sql) * 86_400_000);
+      await retainBy(this.ctx.storage, "ci_archive", Date.now() + ARCHIVE_AFTER_MS);
+    }
     return out;
   }
 
@@ -576,6 +586,18 @@ export class Repo extends DurableObject<Env> {
     await this.collectPacks();
     await this.sweep();
     exp.expireExportState(this.sql, Date.now());
+    await this.retention(Date.now());
+  }
+
+  /** What this repository keeps only for a while (src/retention.ts, docs/RETENTION.md): one bounded page of each, when due. */
+  private async retention(now: number): Promise<void> {
+    await this.outbox.prune(now);
+    await retain(this.ctx.storage, "ci_events", now, (t) => pruneCiEvents(this.sql, t));
+    await retain(this.ctx.storage, "hook_deliveries", now, (t) => hooks.pruneDeliveries(this.sql, t));
+    await retain(this.ctx.storage, "ci_logs", now, (t) => expireCiLogs(this.ctx.storage, this.env.PACKS, this.meta("key") ?? "", t));
+    await retain(this.ctx.storage, "ci_artifacts", now, (t) => pruneArtifactRows(this.sql, t));
+    await retain(this.ctx.storage, "ci_caches", now, (t) => pruneCacheRows(this.sql, t));
+    await retain(this.ctx.storage, "ci_archive", now, (t) => archiveChecks(this.ctx.storage, this.env.PACKS, this.meta("key") ?? "", t));
   }
 
   // ---- export and restore (repo/export.ts, docs/BACKUP.md) ----
@@ -625,6 +647,8 @@ export class Repo extends DurableObject<Env> {
       // No queue step survives a restore: every merge queue group is built again (docs/BACKUP.md).
       this.ctx.storage.transactionSync(() => queue.restored(this.db, Date.now()));
       await this.flush();
+      // The restored rows keep their own times: what's already past a window goes now.
+      await this.retention(Date.now());
       await this.armQueueAlarm();
     }
     return out;
@@ -2178,7 +2202,8 @@ export class Repo extends DurableObject<Env> {
   }
 
   hookDelivery(id: number, delivery: number): hooks.DeliveryRow | null {
-    return hooks.getDelivery(this.sql, id, delivery);
+    const d = hooks.getDelivery(this.sql, id, delivery);
+    return d && { ...d, redeliverable: !hooks.isCut(d) || (d.event_seq !== null && storedEvent(this.sql, d.event_seq) !== null) };
   }
 
   /** For the `hooks` consumer: the hooks each event goes to, by seq. */
@@ -2199,7 +2224,12 @@ export class Repo extends DurableObject<Env> {
     if (m.redeliver) {
       const d = hooks.getDelivery(this.sql, m.hook, m.redeliver);
       if (!d) return null;
-      body = d.request.payload;
+      if (hooks.isCut(d)) {
+        // Stored cut short: the original body is re-built from its event while the outbox has it.
+        const ev = d.event_seq === null ? null : storedEvent(this.sql, d.event_seq);
+        if (!ev) return null;
+        body = JSON.stringify(hooks.deliveryBody(ev, origin, this.sql));
+      } else body = d.request.payload;
     } else if (m.event === "ping") {
       const [owner, name] = repo.full_name.includes("/") ? repo.full_name.split("/", 2) : ["acceptance", repo.full_name];
       body = JSON.stringify({
@@ -2216,8 +2246,10 @@ export class Repo extends DurableObject<Env> {
     return { url: h.config.url, contentType: h.config.content_type, secret: h.config.secret, body, hookId: h.id, repoId: repo.id };
   }
 
-  recordDelivery(d: Omit<hooks.DeliveryRow, "id">): number {
-    return hooks.recordDelivery(this.sql, d);
+  async recordDelivery(d: Omit<hooks.DeliveryRow, "id">): Promise<number> {
+    const id = hooks.recordDelivery(this.sql, d);
+    await retainBy(this.ctx.storage, "hook_deliveries", d.delivered_at + hooks.DELIVERY_KEEP_MS);
+    return id;
   }
 }
 

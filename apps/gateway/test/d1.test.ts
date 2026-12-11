@@ -96,10 +96,8 @@ describe("D1 in the subrequest budget", () => {
 });
 
 describe("migrate() (admin, after a deploy)", () => {
-  it("returns each writer's D1 versions, and is idempotent", async () => {
-    const reg = e.REGISTRY.get(e.REGISTRY.idFromName("registry"));
-    expect(await reg.migrate()).toEqual({ "d1:accounts": D1_MIGRATIONS.accounts.length });
-    expect(await reg.migrate()).toEqual({ "d1:accounts": D1_MIGRATIONS.accounts.length });
+  it("returns the Index's D1 versions, and is idempotent (the Registry's is sync(): registry-mirror.test.ts)", async () => {
+    expect(await e.INDEX.get(e.INDEX.idFromName("index")).migrate()).toEqual({ "d1:index": D1_MIGRATIONS.index.length });
     expect(await e.INDEX.get(e.INDEX.idFromName("index")).migrate()).toEqual({ "d1:index": D1_MIGRATIONS.index.length });
   });
 });
