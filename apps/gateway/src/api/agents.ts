@@ -4,6 +4,7 @@
 //   POST   /api/v3/user/agents                           {login, name?} → 201 Agent
 //   DELETE /api/v3/user/agents/:login                    revoke (sticky) → 204
 //   POST   /api/v3/user/agents/:login/restore            undo a revocation → Agent
+//   PATCH  /api/v3/user/agents/:login                    {rate_limit: {core?, graphql?} | null} → {login, rate_limit}
 //   …and the same under /api/v3/orgs/:org/agents for the org's owners (members may list).
 // An agent's tokens are /api/v3/users/:agent/tokens (api/tokens.ts), which its owner manages.
 // Listing adds one Index call per page (repos_count, pushed_at).
@@ -16,6 +17,7 @@ import { ACCEPTANCE_ORG, invalidLogin, validLogin } from "../accounts/names";
 import { accountStub, type Env, indexStub, registry } from "../env";
 import { actorOf, type EventActor } from "../events/emit";
 import { csrf, HttpError } from "./http";
+import { limitsOf, validCaps } from "../accounts/ratelimit";
 import { fullUser, iso } from "./shapes";
 import { ghFail, ghJson, pageResponse, paging, type Route, type V3Ctx } from "./v3";
 
@@ -178,6 +180,40 @@ async function restoreAgent(c: V3Ctx): Promise<Response> {
   return ghJson(agentShape(c.origin, owner, { login: a.login, id: a.id, name: a.name, createdAt: a.createdAt, revoked: false }));
 }
 
+/**
+ * An owner caps an agent's rate limits (docs/API.md "Rate limits"), stored in the agent's own
+ * Account DO, which checks the owner: one call for a person's agent, two for an org's (its
+ * owners; a site administrator on any org). Up to the defaults: only the admin form sets more.
+ */
+async function setAgentLimit(c: V3Ctx): Promise<Response> {
+  fullCredential(c);
+  const v = await jsonBody(c);
+  if (!("rate_limit" in v)) ghFail(422, "rate_limit is required: {core, graphql} or null");
+  const caps = validCaps(v.rate_limit, limitsOf(c.env), false);
+  if (typeof caps === "string") ghFail(422, caps);
+  // A site administrator's person form has no owner to check (the admin token has no account).
+  const owner = c.params.org !== undefined ? (await ownerOf(c, true)).login : me(c).login;
+  const r = await accountStub(c.env, c.params.login).setRateLimit(owner, caps as Exclude<typeof caps, string>);
+  if (!r.ok) ghFail(404, "Not Found");
+  return ghJson({ login: (r as { login: string }).login, rate_limit: (r as { caps: unknown }).caps });
+}
+
+/**
+ * PATCH /api/v3/admin/users/:login/rate_limit {rate_limit: Caps | null}: a site administrator
+ * sets any person's or agent's caps, above the defaults and on the secondary limit too. One call.
+ */
+async function adminSetLimit(c: V3Ctx): Promise<Response> {
+  if (!c.subject.siteAdmin) ghFail(403, "site administrators only");
+  csrf(c.req, c.url, c.auth!);
+  const v = await jsonBody(c);
+  if (!("rate_limit" in v)) ghFail(422, "rate_limit is required: an object or null");
+  const caps = validCaps(v.rate_limit, limitsOf(c.env), true);
+  if (typeof caps === "string") ghFail(422, caps);
+  const r = await accountStub(c.env, c.params.login).setRateLimit(null, caps as Exclude<typeof caps, string>);
+  if (!r.ok) ghFail(404, "Not Found");
+  return ghJson({ login: (r as { login: string }).login, rate_limit: (r as { caps: unknown }).caps });
+}
+
 const wrap =
   (h: (c: V3Ctx) => Promise<Response>) =>
   async (c: V3Ctx): Promise<Response> => {
@@ -195,10 +231,13 @@ export const agentRoutes: Route[] = [
   { method: "POST", pattern: "/user/agents", action: "user", handler: wrap(createAgent) },
   { method: "DELETE", pattern: "/user/agents/:login", action: "user", handler: wrap(revokeAgent) },
   { method: "POST", pattern: "/user/agents/:login/restore", action: "user", handler: wrap(restoreAgent) },
+  { method: "PATCH", pattern: "/user/agents/:login", action: "user", handler: wrap(setAgentLimit) },
+  { method: "PATCH", pattern: "/admin/users/:login/rate_limit", action: "user", handler: wrap(adminSetLimit) },
   { method: "GET", pattern: "/orgs/:org/agents", action: "user", handler: wrap(listAgents) },
   { method: "POST", pattern: "/orgs/:org/agents", action: "user", handler: wrap(createAgent) },
   { method: "DELETE", pattern: "/orgs/:org/agents/:login", action: "user", handler: wrap(revokeAgent) },
   { method: "POST", pattern: "/orgs/:org/agents/:login/restore", action: "user", handler: wrap(restoreAgent) },
+  { method: "PATCH", pattern: "/orgs/:org/agents/:login", action: "user", handler: wrap(setAgentLimit) },
 ];
 
 export type { Env };

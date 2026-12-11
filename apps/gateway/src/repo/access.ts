@@ -32,6 +32,8 @@ export interface AccessInfo extends RepoMeta {
 export type RepoPolicyPart = Omit<RepoPolicy, "baseRole" | "botOwner"> & {
   /** Asked with a job (a job token): whether that job is still running here. */
   jobLive?: boolean;
+  /** A job token's rate-limit state, when policy() charged it (accounts/ratelimit.ts). */
+  rate?: import("../accounts/ratelimit").RateState;
 };
 
 export const ACCESS_SCHEMA = `

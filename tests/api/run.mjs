@@ -55,7 +55,7 @@ let failures = 0;
 // earlier part left: a shard with such a part must have what it needs too (they run in PARTS order).
 // The final checks (serve leaves no state; the subrequest audit of every request this run made) end
 // every shard. Without --shard every part runs, in this order, as one run.
-const PARTS = ["core", "accounts", "code", "ci", "v3", "acceptance", "budget", "agents", "tokens", "collab", "graphql", "releases", "forks", "search"];
+const PARTS = ["core", "accounts", "code", "ci", "v3", "acceptance", "budget", "agents", "tokens", "collab", "graphql", "releases", "forks", "limits", "search"];
 const NEEDS = {
   v3: ["core"], // its repository events check lists R's events, which core's review flow makes
   search: ["accounts"], // rita reads 60+ repositories (accounts' scale check) when search caps at 50
@@ -735,6 +735,20 @@ async function main() {
     });
 
   } // part "forks"
+
+  // ---- part "limits": rate limits, on a host of its own with tiny limits (tests/api/limits.mjs) ----
+  if (part("limits") && server)
+    await check("limits: rate limits end to end (own host, tiny limits): headers, 403/429, reset, free 304s, caps, admin, anonymous, git unthrottled, Octokit throttling", async () => {
+      const r = await new Promise((resolve) => {
+        const c = spawn(process.execPath, [join(root, "tests/api/limits.mjs"), "--serve"], { cwd: root, env: { ...process.env, PORT: "", ACCEPTANCE_TOKEN: TOKEN }, stdio: ["ignore", "pipe", "pipe"] });
+        let out = "";
+        c.stdout.on("data", (d) => (out += d));
+        c.stderr.on("data", (d) => (out += d));
+        c.on("exit", (code) => resolve({ code, out }));
+      });
+      for (const l of r.out.split("\n")) if (/^(PASS|FAIL) /.test(l)) console.log(`  limits: ${l}`);
+      expect(r.code === 0, `limits.mjs exited ${r.code}:\n${r.out.split("\n").filter((l) => /FAIL|Error/.test(l)).join("\n")}`);
+    });
 
   // ---- part "search" ----
   if (part("search")) {

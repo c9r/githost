@@ -183,6 +183,8 @@ export const BINDINGS: Record<string, BindingKind> = {
   HOOKS_QUEUE: "service",
   HOOK_DELIVERIES: "service",
   SEARCH_INDEX: "service",
+  // Rate limits: anonymous API callers (auth/authorize.ts), one call each.
+  ANON_LIMITER: "service",
 };
 
 /** The search stream's consumer (src/search/consumer.ts) takes the router's `push` envelopes as they are. */
