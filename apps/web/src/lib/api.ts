@@ -381,7 +381,7 @@ export interface CiJob {
   completed_at: string | null;
   workflow_name: string | null;
   steps: CiStep[];
-  log: { complete: boolean; parts: number; live_url: string };
+  log: { complete: boolean; parts: number; live_url: string; expired_at?: string | null };
 }
 /** One page of a running job's log (`…/jobs/{id}/logs/live?after=`). */
 export interface CiLivePage { job_id: number; status: CiStatus; complete: boolean; parts: number; next: number; text: string }

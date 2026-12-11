@@ -449,6 +449,13 @@ Once the job is done, `…/actions/jobs/<id>/logs` is the whole log, up to 64 Mi
 so if the runner cut it. `…/actions/runs/<id>/logs` is a ZIP of a run's job logs, for runs of up
 to 8 jobs.
 
+A job's log and its annotations are kept 90 days after the job completes, as on GitHub. A
+repository can shorten that with `PUT …/actions/permissions/artifact-and-log-retention`
+`{"days"}`, which also caps new artifacts' `retention-days`. After that the log answers `410`,
+the job says when it expired (`log.expired_at`), and the check run keeps its conclusion, title
+and summary, with how many annotations it had (docs/RETENTION.md). Rows for expired artifacts and
+evicted caches go 90 days after they ended.
+
 ### Secrets
 
 Write-only, per repository: GitHub's sealed-box protocol (`actions/secrets/public-key`, then
