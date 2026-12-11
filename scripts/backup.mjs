@@ -435,6 +435,17 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       log(JSON.stringify(r, null, 2));
       log(`recovered ${r.object} ${r.name}. To undo: pnpm backup pitr ${a}${a === "registry" ? "" : ` ${b}`} --bookmark ${r.undo}`);
       if (r.missing_packs?.length) log(`WARNING: ${r.missing_packs.length} packs the recovered refs need are gone from R2; restore this repository from its export instead`);
+      // The Registry's D1 read copy catches up from the object's alarm: wait until it says so.
+      if (a === "registry")
+        for (let t0 = Date.now(); ; ) {
+          const st = await need().json("POST", "/api/admin/mirror/sync");
+          if (!st.accounts.pruning && st.accounts.done_at) {
+            log(`the D1 read copy matches the recovered Registry (${new Date(st.accounts.done_at).toISOString()})`);
+            break;
+          }
+          if (Date.now() - t0 > 30 * 60_000) die("the D1 read copy is still catching up after 30 minutes; run POST /api/admin/mirror/sync to follow it");
+          await new Promise((d) => setTimeout(d, 5000));
+        }
     }
     else if (cmd === "verify" && a) {
       const p = await verifyExport(resolve(a));
