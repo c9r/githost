@@ -1,0 +1,44 @@
+// Provenance's blame join (src/code/routes.ts withBlameProvenance): one Repo DO call over at
+// most MAX_JOIN distinct commits; past it, `provenance_truncated`.
+import { describe, expect, it } from "vitest";
+import { withBlameProvenance } from "../src/code/routes";
+import { MAX_JOIN, type ProvRow } from "../src/provenance/store";
+
+const oid = (i: number) => i.toString(16).padStart(40, "0");
+const row = (i: number): ProvRow => ({ agent: `a${i}`, agent_id: i, kind: "agent", owner: "o", owner_id: 1, session: null, session_via: null, origin: null, at: 0, seq: i });
+
+function blame(n: number) {
+  const commits: Record<string, { sessions?: string[] }> = {};
+  for (let i = 0; i < n; i++) commits[oid(i)] = i === 0 ? { sessions: ["https://agents.example/s"] } : {};
+  return { commits, ranges: [] };
+}
+
+function stub() {
+  const calls: string[][] = [];
+  return {
+    calls,
+    stub: { provenance: async (oids: string[]) => (calls.push(oids), Object.fromEntries(oids.map((o) => [o, row(parseInt(o, 16))]))) },
+  };
+}
+
+describe("blame provenance join", () => {
+  it("joins every commit at the cap, in one call", async () => {
+    const s = stub();
+    const out = await withBlameProvenance(s.stub as never, blame(MAX_JOIN));
+    expect(MAX_JOIN).toBe(2000);
+    expect(s.calls.length).toBe(1);
+    expect(s.calls[0].length).toBe(2000);
+    expect("provenance_truncated" in out).toBe(false);
+    const first = out.commits[oid(0)] as Record<string, unknown>;
+    expect(first.sessions).toBeUndefined();
+    expect(first.provenance).toEqual({ pushed_by: { login: "a0", id: 0, type: "Bot", kind: "agent" }, on_behalf_of: { login: "o", id: 1 }, sessions: [{ url: "https://agents.example/s", via: "trailer" }] });
+  });
+  it("one past the cap: still one call of 2000, and provenance_truncated", async () => {
+    const s = stub();
+    const out = await withBlameProvenance(s.stub as never, blame(MAX_JOIN + 1));
+    expect(s.calls.length).toBe(1);
+    expect(s.calls[0].length).toBe(2000);
+    expect(out.provenance_truncated).toBe(true);
+    expect((out.commits[oid(MAX_JOIN)] as Record<string, unknown>).provenance).toBeUndefined();
+  });
+});

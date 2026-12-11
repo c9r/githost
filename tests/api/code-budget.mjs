@@ -436,11 +436,12 @@ const CEILINGS = {
   "POST {git}/git-receive-pack (21 refs/for refs)": 12,
   // /api code reads (docs/API.md, "Code").
   "GET {api}/tree": 5, "GET {api}/blob": 5, "GET {api}/raw": 5, "GET {api}/highlight": 5, "GET {api}/readme": 5,
-  "GET {api}/blame": 6, "GET {api}/branches": 7, "GET {api}/tags": 6, "GET {api}/commits": 6, "GET {api}/compare": 6,
+  // Blame: + 1 Repo DO call joining provenance over the distinct commits shown (≤2000).
+  "GET {api}/blame": 7, "GET {api}/branches": 7, "GET {api}/tags": 6, "GET {api}/commits": 6, "GET {api}/compare": 6,
   "GET {api}/archive/{ref}.tar.gz": 6, "GET {api}/archive/{ref}.zip": 6,
   // /api/v3 code reads.
   "GET {v3}/contents/": 5, "GET {v3}/contents/{x}": 5, "GET {v3}/git/trees/{x}": 5, "GET {v3}/git/blobs/{x}": 5,
-  "GET {v3}/commits": 7, "GET {v3}/commits/{x}": 7, "GET {v3}/compare/{basehead}": 7, "GET {v3}/blame/{x}": 5,
+  "GET {v3}/commits": 7, "GET {v3}/commits/{x}": 7, "GET {v3}/compare/{basehead}": 7, "GET {v3}/blame/{x}": 6,
   // 304s: auth 3 + Repo state 1, no engine; objects by sha need no state.
   "GET 304 {v3}/contents/{x}": 4, "GET 304 {v3}/git/trees/{x}": 4, "GET 304 {v3}/git/blobs/{x}": 3,
   "GET 304 {v3}/commits/{x}": 4, "GET 304 {v3}/compare/{basehead}": 4, "GET 304 {v3}/readme": 4,
