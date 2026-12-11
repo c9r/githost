@@ -20,6 +20,7 @@ import { NOTICE_RECIPIENTS, notifyAccount } from "../events/notify";
 import { plansOn } from "../plans/plans-config";
 import { ACCEPTANCE_ORG } from "./names";
 import * as PlansOps from "../plans/plans-ops";
+import type { StorageUse } from "../plans/plans-ops";
 import plans0001 from "../../migrations/plans/account/0001-plans.sql";
 
 export type AccountType = "User" | "Bot" | "Organization";
@@ -831,6 +832,15 @@ export class Account extends DurableObject<Env> {
     const p = this.payer();
     if (p) return p.pushTooLarge(bytes);
     return this.paged(PlansOps.storageRefusal(this.env, this.sql, a.login, bytes));
+  }
+
+  /** May an upload of `bytes` (release asset, CI artifact or cache entry) be stored? null when it may (or plans are off). */
+  async storageRoom(bytes: number, use: StorageUse): Promise<Refusal | null> {
+    const a = this.planned();
+    if (!a) return null;
+    const p = this.payer();
+    if (p) return p.storageRoom(bytes, use);
+    return this.paged(PlansOps.storageRoom(this.env, this.sql, a.login, bytes, use));
   }
 
   /** May a CI dispatch start? null when it may (or plans are off). */

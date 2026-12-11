@@ -1872,7 +1872,7 @@ Off unless the operator configures plans (`PLANS`; docs/DEPLOY.md, "Plans and li
 What a plan limits, metered only at the moments that cost money (never per API request, never on a read):
 
 - **CI minutes**, per calendar month in UTC: each job's own run time, from its start to its end, rounded up to a minute per job, as GitHub counts Actions minutes. Charged when the run completes. The runner's idle tail is the operator's, not the account's.
-- **Storage**: the bytes of the live packs in the account's repositories. Deleting a repository frees them.
+- **Storage**: one figure for everything kept for the account's repositories: live packs, release assets (reserved or uploaded), CI artifacts and CI cache entries (uploading or ready). CI logs aren't counted, because retention bounds them. Deleting a repository, a release, an asset, an artifact or a cache entry frees its bytes. Artifacts free them when they expire, and caches when they're evicted.
 - **Repositories and agents**: counted when one is created, if the plan limits them (exactly, with no grace).
 
 Pushes are never charged or refused for time. Clones and fetches are never charged.
@@ -1885,6 +1885,7 @@ Pushes are never charged or refused for time. Clones and fetches are never charg
 
 Refusing starts only past the plan's number times the operator's grace (default 1.1, so 110%: `refused_at` below). Then githost refuses what would cost more, and keeps everything else working: clones, fetches, the API and the UI. Nothing stored is ever deleted, and a CI job already running always finishes. Each refusal says what's over, the numbers, and the fixes: the largest repositories to delete, the plan page to upgrade on, or the UTC date the month resets. The words are the same in git, in the API and on a check run:
 
+- **Uploads** (storage). A release asset (`POST …/releases/{id}/assets`, or the multipart `…/assets/uploads`), a CI artifact or a CI cache entry is checked when it's reserved, at its declared size: past `refused_at_bytes`, it's refused before anything is stored. The asset gets a 403 with `plan_limit`. An artifact's upload step fails with the refusal's text. A cache save is refused with it, and actions/cache warns and the job goes on.
 - **Push** (storage only). Past `refused_at_bytes`, the push's discovery (`info/refs?service=git-receive-pack`) answers 403 `text/plain`, which git prints as `remote:` lines, before any pack is sent. A pack bigger than the room left is refused whole after it arrives: every ref gets `storage limit`, a `remote:` line says why, and nothing of it is kept.
 - **CI.** Past `refused_at` minutes, a dispatch is never sent to a runner. Its run ends `failure` with a job titled "Not started: CI minutes used up" whose summary is the refusal. A dispatch with no run yet gets a failed check run, `githost/ci-minutes`, on its commit instead. Never silent.
 - **Creating a repository or an agent** past the plan's count: 403.
