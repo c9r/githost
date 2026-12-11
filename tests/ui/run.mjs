@@ -58,6 +58,8 @@ const PAGES = (s) => [
   { id: "pull", path: `/acceptance/atlas/pull/${s.pulls.diacritics}` },
   { id: "pull-files", path: `/acceptance/atlas/pull/${s.pulls.diacritics}/files` },
   { id: "code", path: "/acceptance/atlas" },
+  // A list with a labeled row (target sizes: a label in a title line).
+  { id: "pulls", path: "/acceptance/atlas/pulls" },
   { id: "actions", path: "/acceptance/atlas/actions" },
   { id: "notifications", path: "/notifications" },
   { id: "settings", path: "/settings/profile" },

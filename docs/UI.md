@@ -538,8 +538,9 @@ scrollable-region-focusable). Run it with `$PROGRAM_BROWSER` set before landing 
 `pnpm gate:quick` runs it as the suite `ui` (`tests/ui/run.mjs`); `pnpm test:ui` runs it alone
 (`--only ui,code` for some pages). It serves githost, seeds it with `scripts/seed-demo.mjs` and
 `seed-ci.mjs` at a fixed `SEED_NOW` (2026-12-01 12:00 UTC: commit ids and every recorded time
-repeat run to run), signs in as the seeded admin and, for /-/ui, Needs you, a PR's conversation
-and files, the Code tab, Actions, notifications and settings, light and dark, 1440 and 390:
+repeat run to run), signs in as the seeded admin and, for /-/ui, the Overview, a PR's conversation
+and files, the Code tab, a pull request list, Actions, notifications and settings, light and dark,
+1440 and 390:
 
 1. **Visual diff.** A full-page shot at 1x, compared with `tests/ui/baselines/<page>.<theme>.<width>.png`
    (pixelmatch, exact colors (threshold 0), anti-aliased pixels ignored, 0 differing pixels allowed apart from isolated raster noise: clusters of ≤ 3 pixels each ≤ 16 off) on full pages stitched from viewport-height strips. Before the
