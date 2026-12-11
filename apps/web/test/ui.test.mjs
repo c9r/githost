@@ -43,7 +43,7 @@ const freePort = () =>
 
 const PAGES = [
   ["/signin", "Sign in"],
-  ["/", "Needs you"],
+  ["/", "Overview"],
   ["/repos", "Repositories"],
   ["/pulls", "Pull requests"],
   ["/agents", "Agents and people"],

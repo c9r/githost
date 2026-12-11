@@ -1,6 +1,6 @@
 ---
-// "Needs you": the steering front page. What's waiting on this person's decision, what's
-// blocked, and what each agent did since they last looked; decisions take one click here.
+// The Overview: the steering front page. Pull requests ready to merge, ready for review and in
+// motion, and what each agent did since the person last looked; decisions take one click here.
 import { viewerCan } from "../lib/can";
 import Icon from "../components/Icon.astro";
 import Badge from "../components/Badge.astro";
@@ -101,8 +101,8 @@ const summary = [...byAgent].map(([agent, g]) => {
 const back = "/";
 const rebaseNote = (r: Row) => `This conflicts with ${refName(r.target)}${r.conflicts?.length ? ` in ${r.conflicts.join(", ")}` : ""}. Please rebase onto ${refName(r.target)} and push a new revision.`;
 ---
-<Layout title="Needs you" section="home">
-  <div class="pagehead"><h1>Needs you</h1><span class="sub">Pull requests across your repositories, and what your agents did lately.</span></div>
+<Layout title="Overview" section="home">
+  <div class="pagehead"><h1>Overview</h1><span class="sub">Pull requests across your repositories, and what your agents did lately.</span></div>
   {note && <div class:list={["notice", note.kind, "flash"]} role={note.kind === "bad" ? "alert" : "status"} tabindex="-1" data-focus-on-load><strong>{note.kind === "ok" ? "Done." : "Not done."}</strong> {note.text}</div>}
   <div class="stack-lg">
     <section aria-labelledby="ready-h" class="stack">
@@ -177,9 +177,12 @@ const rebaseNote = (r: Row) => `This conflicts with ${refName(r.target)}${r.conf
       </section>
     )}
 
+    {blocked.length + onAuthor.length > 0 && (
+    <section aria-labelledby="motion-h" class="stack-lg">
+    <div class="section-head"><h2 id="motion-h">In motion <span class="count">{blocked.length + onAuthor.length}</span></h2></div>
     {blocked.length > 0 && (
       <section aria-labelledby="blocked-h" class="stack">
-        <div class="section-head"><h2 id="blocked-h">Has conflicts <span class="count">{blocked.length}</span></h2></div>
+        <div class="section-head"><h3 id="blocked-h">Has conflicts <span class="count">{blocked.length}</span></h3></div>
         <div class="table-wrap cards">
           <table class="data">
             <thead><tr><th scope="col">Pull request</th><th scope="col">Agent</th><th scope="col">Conflicting files</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
@@ -206,7 +209,7 @@ const rebaseNote = (r: Row) => `This conflicts with ${refName(r.target)}${r.conf
 
     {onAuthor.length > 0 && (
       <section aria-labelledby="author-h" class="stack">
-        <div class="section-head"><h2 id="author-h">With the author <span class="count">{onAuthor.length}</span></h2></div>
+        <div class="section-head"><h3 id="author-h">Being revised <span class="count">{onAuthor.length}</span></h3></div>
         <div class="table-wrap cards">
           <table class="data">
             <caption class="sr-only">Open pull requests with new review comments or a failing required check</caption>
@@ -228,8 +231,10 @@ const rebaseNote = (r: Row) => `This conflicts with ${refName(r.target)}${r.conf
         </div>
       </section>
     )}
+    </section>
+    )}
 
-    {!awaitingInPlace && <p class="muted small" id="await-none">No pull requests are ready for review; the open ones above have conflicts or are with their authors. <a href={pullsPath()}>All pull requests</a></p>}
+    {!awaitingInPlace && <p class="muted small" id="await-none">No pull requests are ready for review; the open ones are in motion. <a href={pullsPath()}>All pull requests</a></p>}
 
     <section aria-labelledby="since-h" class="stack">
       <div class="section-head">
