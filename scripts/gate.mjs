@@ -67,6 +67,9 @@ const SUITES = [
   // back. Its first run in a checkout builds and seeds the baseline (minutes; cached under <target>/upgrade,
   // or GITHOST_UPGRADE_CACHE); after that it takes about 20 s.
   { name: "upgrade", cmd: [node, "tests/upgrade/run.mjs"], prebuilt: true },
+  // Sign-in with GitHub, Google and OIDC against a local mock IdP (tests/signin/): the flows, the
+  // join policy, the claim and the refusals; real-browser flows only when the change touches pages.
+  { name: "signin", cmd: [node, "tests/signin/run.mjs", "--serve"], prebuilt: true, env: () => (touches(PAGE_PATHS) || touches(["tests/signin/"]) ? {} : { PROGRAM_BROWSER: "" }) },
   // The real GitHub CLI (pinned; tests/gh/fetch-gh.mjs fetches it once per machine) against its own serve.
   { name: "gh", cmd: [node, "tests/gh/run.mjs", "--serve"], prebuilt: true },
   // The UI gate (tests/ui/run.mjs): /-/ui and the key pages against tests/ui/baselines, and the

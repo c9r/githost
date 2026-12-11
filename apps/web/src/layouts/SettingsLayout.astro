@@ -22,7 +22,8 @@ interface Props {
   current: string;
 }
 const { title, repo, current } = Astro.props;
-const links: SettingsLink[] = repo ? repoSettingsNav(repo.name) : userSettingsNav();
+const me = Astro.locals.me;
+const links: SettingsLink[] = repo ? repoSettingsNav(repo.name) : userSettingsNav({ admin: me?.admin, human: me?.kind === "human" });
 const label = repo ? "Repository settings" : "Your settings";
 ---
 <Layout title={repo ? `${title} · Settings · ${repo.name}` : `${title} · Settings`} repo={repo ? { name: repo.name, tab: "settings", detail: repo.detail } : undefined} section={repo ? undefined : null}>

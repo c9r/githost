@@ -16,6 +16,7 @@ import type { EventQuery, Reader } from "./events/index-do";
 import { type Action, isRole, type Role, ROLES } from "./auth/actions";
 import { type Authenticated, type Authorized, authenticate, authorize, kindOf, legacyRole, readerOf } from "./auth/authorize";
 import { SESSION_COOKIE } from "./auth/credentials";
+import { signInInfo, signInRoutes } from "./signin/api";
 import type { AccountInfo } from "./accounts/account";
 import { createAccount, createRepo, deleteRepo, ensureAcceptanceOrg, type NewGrant } from "./accounts/create";
 import { setTeamGrant } from "./accounts/grants";
@@ -629,6 +630,8 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     }
   }
 
+  if (parts[0] === "signin" && parts.length === 1 && m === "GET") return signInInfo(env);
+
   // Per-repository routes authorize themselves (one round of at most 3 DO calls).
   if (parts[0] === "repos" && parts.length >= 2) return repoRoutes(req, env, url, parts[1], parts.slice(2));
 
@@ -645,6 +648,10 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     if (refused) fail(403, refused);
   }
 
+  if ((parts[0] === "me" && parts[1] === "identities") || (parts[0] === "admin" && parts[1] === "signin")) {
+    const r = await signInRoutes(req, env, parts, auth);
+    if (r) return r;
+  }
   if (parts[0] === "me" && parts[1] === "orgs" && parts.length === 2 && m === "GET") {
     if (!auth.account) fail(401, "authentication required");
     return json(await accountStub(env, auth.account!.login).memberships());
