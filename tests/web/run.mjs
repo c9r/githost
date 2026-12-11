@@ -919,6 +919,77 @@ try {
     expect(res.status === 308 && res.headers.get("location")?.endsWith(`/acceptance/atlas/pull/${r2.id}`), `POST got ${res.status}`);
   });
 
+  await check("a person goes from a branch their agent pushed to an open pull request: the prompt, compare's form, the new PR; readers get no form", async () => {
+    // ada's own agent pushes a branch for her; the prompt offers it to ada (on_behalf_of), never to the reader.
+    const scout = await api("POST", "/api/principals", { body: { name: "ada-scout", kind: "agent", owner: "ada" } });
+    const { url: purl } = await api("POST", "/acceptance/repos", { body: { name: "propose", writers: ["ada-scout"], readers: ["critic"] } });
+    const premote = purl.replace("://", `://ada-scout:${encodeURIComponent(scout.token)}@`);
+    const pw = join(tmp, "propose");
+    await git(tmp, "init", "-q", "-b", "main", pw);
+    writeFileSync(join(pw, "README.md"), "# propose\n");
+    await git(pw, "add", ".");
+    await git(pw, "commit", "-qm", "Initial commit");
+    await git(pw, "push", "-q", premote, "main");
+    await git(pw, "checkout", "-qb", "ada-scout/quoted-newlines");
+    writeFileSync(join(pw, "README.md"), "# propose\n\nQuoted fields may hold newlines.\n");
+    await git(pw, "commit", "-qam", "Parse quoted fields with newlines\n\nRFC 4180 allows them; we split on every newline.");
+    await git(pw, "push", "-q", premote, "HEAD");
+    await git(pw, "push", "-q", premote, "HEAD:refs/tags/v0.1");
+    const head = "ada-scout/quoted-newlines";
+    const cmpPath = `/acceptance/propose/compare?base=main&head=${encodeURIComponent(head)}`;
+    for (const path of ["/acceptance/propose", "/acceptance/propose/pulls"]) {
+      const r = await b.get(path);
+      const prompt = r.html.split('id="recent-pushes-h"')[1]?.split("</section>")[0] ?? "";
+      expect(prompt.includes(head) && prompt.includes("Compare &amp; pull request") && prompt.includes(`href="${cmpPath.replaceAll("&", "&amp;")}"`) && prompt.includes("for you"), `${path}: no prompt for ${head}`);
+      const v = await audit(path, r.html);
+      expect(v.length === 0, `${path}: ${v.join("\n    ")}`);
+    }
+    const list = await b.get("/acceptance/propose/pulls");
+    expect(list.html.includes(">New pull request<") || /New pull request\s*</.test(list.html), "the pulls list has no New pull request");
+    // Compare: the form, its title and description from the one commit, and what it proposes.
+    let c = await b.get(cmpPath);
+    const form = c.html.split('id="propose-h"')[1]?.split("</section>")[0] ?? "";
+    expect(form.includes('value="Parse quoted fields with newlines"') && form.includes("RFC 4180 allows them") && form.includes("Create pull request") && form.includes("Create draft pull request") && form.includes("1 commit · 1 file"), `compare's form: ${form.slice(0, 400)}`);
+    let v = await audit(cmpPath, c.html);
+    expect(v.length === 0, v.join("\n    "));
+    // Empty title: refused in words, the description kept.
+    let r = await b.post(cmpPath, { base: "main", head, title: " ", body: "kept text" });
+    expect(r.status === 200 && r.html.includes("Give the pull request a title.") && r.html.includes("kept text"), `blank title: ${r.status}`);
+    // Opened as a draft through POST /pulls; the redirect lands on it.
+    r = await b.post(cmpPath, { base: "main", head, title: "Parse quoted fields with newlines", body: "Fixes quoted newlines.", draft: "1" });
+    expect(r.status === 303 && /\/acceptance\/propose\/pull\/\d+\?done=/.test(r.location ?? ""), `create: ${r.status} ${r.location}`);
+    const n = Number(/pull\/(\d+)/.exec(r.location)[1]);
+    const pr = await api("GET", `/api/v3/repos/acceptance/propose/pulls/${n}`);
+    expect(pr.draft === true && pr.head.ref === head && pr.base.ref === "main" && pr.user.login === "ada" && pr.body === "Fixes quoted newlines.", `the pull: ${JSON.stringify({ d: pr.draft, h: pr.head.ref, u: pr.user.login })}`);
+    const shown = await b.get(r.location);
+    expect(shown.status === 200 && shown.html.includes(`Opened draft pull request #${n}.`) && shown.html.includes("Parse quoted fields with newlines"), "the new pull request's page");
+    // Now proposed: no prompt, compare points to it, and a second post shows the API's reason.
+    expect(!(await b.get("/acceptance/propose")).html.includes('id="recent-pushes-h"'), "the prompt still offers a proposed branch");
+    c = await b.get(cmpPath);
+    expect(c.html.includes("is already open for") && c.html.includes(`href="/acceptance/propose/pull/${n}"`) && !c.html.includes('id="propose-h"'), "compare doesn't point to the open pull request");
+    r = await b.post(cmpPath, { base: "main", head, title: "Again" });
+    expect(r.status === 200 && r.html.includes("Not opened.") && /already|exists|open/i.test(r.html.split("Not opened.")[1]?.slice(0, 400) ?? ""), `a second pull for the head: ${r.status} ${r.html.split("Not opened.")[1]?.slice(0, 200)}`);
+    // Nothing to propose, and not between branches: one line, no form.
+    c = await b.get("/acceptance/propose/compare?base=main&head=main");
+    expect(c.html.includes("nothing to propose") && !c.html.includes('id="propose-h"'), "identical branches offer a form");
+    c = await b.get(`/acceptance/propose/compare?base=main&head=${encodeURIComponent("refs/tags/v0.1")}`);
+    expect(c.html.includes("Pull requests are between branches") && !c.html.includes('id="propose-h"'), "a tag offers a form");
+    // A reader: no prompt, no New pull request, and compare says why.
+    const rb = browser();
+    expect((await rb.post("/signin", { name: "critic", token: critic.token })).status === 303, "critic can't sign in");
+    await git(pw, "checkout", "-qb", "ada-scout/second", "main");
+    writeFileSync(join(pw, "NOTES.md"), "notes\n");
+    await git(pw, "add", ".");
+    await git(pw, "commit", "-qm", "Add notes");
+    await git(pw, "push", "-q", premote, "HEAD");
+    const rp = await rb.get("/acceptance/propose/pulls");
+    expect(!rp.html.includes('id="recent-pushes-h"') && !rp.html.includes("New pull request<"), "a reader is offered a pull request");
+    const rc = await rb.get(`/acceptance/propose/compare?base=main&head=${encodeURIComponent("ada-scout/second")}`);
+    expect(rc.html.includes("Opening a pull request takes write access") && !rc.html.includes('id="propose-h"'), "a reader gets the form");
+    v = await audit("/acceptance/propose/compare", rc.html);
+    expect(v.length === 0, v.join("\n    "));
+  });
+
   let issueN;
   await check("open an issue through the UI, then comment, label, assign, react, close as not planned and reopen", async () => {
     let r = await b.post("/acceptance/atlas/issues/new", { title: "Quoted fields with newlines break the parser", body: "See #1 and ask @builder." });
