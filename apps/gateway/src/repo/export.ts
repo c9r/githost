@@ -152,6 +152,8 @@ export function exportStart(storage: DurableObjectStorage, repo: { full_name: st
     const tops: Record<string, number> = {};
     for (const t of userTables(sql)) {
       if (t in NOT_EXPORTED) continue;
+      // A table without rowids has nothing to bound the moment by (test/export.test.ts refuses one).
+      if (/without\s+rowid/i.test(sql.exec<{ sql: string }>("SELECT sql FROM sqlite_master WHERE name = ?", t).one().sql)) throw new Error(`export: table ${t} is WITHOUT ROWID`);
       // The moment: rows up to the highest rowid now. Later inserts get higher rowids (SQLite
       // gives max + 1, and AUTOINCREMENT never reuses), so paging up to it leaves them out.
       const top = sql.exec<{ top: number | null; n: number }>(`SELECT max(rowid) AS top, COUNT(*) AS n FROM ${q(t)}`).one();
