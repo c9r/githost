@@ -57,15 +57,73 @@ export async function normalize(page, { now, mask = [] }) {
 
 export const settle = (page) => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
 
+/** Every screenshot the gate takes goes through capture(), which counts them (run.mjs prints the count). */
+export const captures = { n: 0 };
+export async function capture(page, opts = {}) {
+  captures.n++;
+  return page.screenshot({ animations: "disabled", caret: "hide", ...opts });
+}
+
+// Above this a page is shot in strips: a viewport stretched to a very tall page has come out tiled
+// in this CDP Chrome (design-signal's studies; why ui-shots stitches). Below it, one capture.
+export const SAFE_HEIGHT = 4000;
+
 /**
- * A full-page PNG. Playwright's fullPage over CDP sometimes tiles the first window-height down the
- * page (scripts/ui-shots.mjs), so: a viewport at a time, stitched in a canvas, sticky things made
- * static first and fixed ones hidden after the first strip.
+ * Whether single tall captures can be trusted in this browser. Checked once per run, on the first
+ * page that needs a tall viewport (one extra capture), and on every page for free (see fullShot).
+ * Once false, every page is shot in strips for the rest of the run.
+ */
+export const tall = { ok: true, checked: false, why: "" };
+
+const rowsEqual = (png, y0, y1, n) => {
+  const w = png.width * 4;
+  return png.data.subarray(y0 * w, (y0 + n) * w).equals(png.data.subarray(y1 * w, (y1 + n) * w));
+};
+
+/**
+ * A full-page PNG. Up to SAFE_HEIGHT: one capture, the viewport made as tall as the page and put
+ * back after (anything sized in vh grows with it, the same way every run). Checked: the second
+ * window-height of the capture must not repeat the first exactly (the tiling seen before), and, once
+ * a run, its top must equal a plain viewport capture. Taller pages, or after a failed check: strips,
+ * a viewport at a time, stitched (sticky made static, fixed hidden after the first strip).
  */
 export async function fullShot(page) {
-  const opts = { animations: "disabled", caret: "hide" };
+  const before = page.viewportSize();
+  const vh = before.height;
+  const h = await page.evaluate(() => Math.ceil(document.documentElement.scrollHeight));
+  if (h <= vh) return capture(page);
+  if (h > SAFE_HEIGHT || !tall.ok) return stripShot(page);
+  let top = null;
+  if (!tall.checked) top = PNG.sync.read(await capture(page)); // the once-a-run reference
+  let png;
+  try {
+    await page.setViewportSize({ width: before.width, height: h });
+    await settle(page);
+    png = await capture(page);
+  } finally {
+    await page.setViewportSize(before);
+    await settle(page);
+  }
+  const img = PNG.sync.read(png);
+  const band = Math.min(vh, img.height - vh);
+  if (band > 50 && rowsEqual(img, 0, vh, band)) { tall.ok = false; tall.why = "the second window-height repeated the first (tiled)"; }
+  if (top && tall.ok) {
+    tall.checked = true;
+    // The top window-height, less its bottom 100px (content sized in vh may differ there).
+    const n = Math.max(0, vh - 100);
+    const same = top.width === img.width && top.data.subarray(0, n * top.width * 4).equals(img.data.subarray(0, n * img.width * 4));
+    if (!same) { tall.ok = false; tall.why = "the tall capture's top differed from a plain viewport capture"; }
+  }
+  if (!tall.ok) {
+    console.log(`WARN ui: single tall captures disabled for this run: ${tall.why}; shooting in strips`);
+    return stripShot(page);
+  }
+  return png;
+}
+
+/** The strip stitcher (one capture per window-height), for pages above SAFE_HEIGHT and as the fallback. */
+async function stripShot(page) {
   const { h, vh, w } = await page.evaluate(() => ({ h: Math.ceil(document.documentElement.scrollHeight), vh: window.innerHeight, w: window.innerWidth }));
-  if (h <= vh) return page.screenshot(opts);
   await page.evaluate(() => { for (const el of document.querySelectorAll("body *")) if (getComputedStyle(el).position === "sticky") el.style.position = "static"; });
   const strips = [];
   for (let y = 0; y < h; y += vh) {
@@ -73,7 +131,7 @@ export async function fullShot(page) {
     if (strips.length === 1)
       await page.evaluate(() => { for (const el of document.querySelectorAll("body *")) if (getComputedStyle(el).position === "fixed") el.style.visibility = "hidden"; });
     await settle(page);
-    strips.push({ at, data: (await page.screenshot(opts)).toString("base64") });
+    strips.push({ at, data: (await capture(page)).toString("base64") });
   }
   await page.evaluate(() => window.scrollTo(0, 0));
   const png = await page.evaluate(async ({ strips, w, h }) => {
