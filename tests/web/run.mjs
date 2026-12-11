@@ -111,7 +111,7 @@ async function audit(path, html) {
 async function serve() {
   const log = createWriteStream(join(tmp, "serve.log"));
   // CI's runner is played by the tests (the Actions pages) through a stand-in at RUNNER_URL.
-  const child = spawn("pnpm", ["acceptance:serve"], { cwd: root, env: { ...process.env, PORT: String(PORT), ACCEPTANCE_TOKEN: TOKEN, RUNNER_URL: runner.url }, stdio: ["ignore", "pipe", "pipe"], detached: true });
+  const child = spawn("pnpm", ["acceptance:serve"], { cwd: root, env: { ...process.env, PORT: String(PORT), ACCEPTANCE_TOKEN: TOKEN, RUNNER_URL: runner.url, INTERNAL_SECRET: runner.secret }, stdio: ["ignore", "pipe", "pipe"], detached: true });
   child.stderr.pipe(log);
   await new Promise((resolve, reject) => {
     const t = setTimeout(() => reject(new Error("no ready line")), 600_000);
