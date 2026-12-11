@@ -750,7 +750,7 @@ export async function collab(t) {
       }
       throw new Error(`${path}: never settled`);
     };
-    const routes = [`/pulls/${pr.number}`, "/pulls?state=all&per_page=100", `/pulls/${pr.number}/reviews`, `/pulls/${pr.number}/comments`, `/pulls/${pr.number}/threads`, "/issues?state=all&per_page=100", `/issues/${pr.number}`, `/issues/${pr.number}/comments`];
+    const routes = [`/pulls/${pr.number}`, "/pulls?state=all&per_page=100", `/pulls/${pr.number}/reviews`, `/pulls/${pr.number}/comments`, `/pulls/${pr.number}/threads`, "/issues?state=all&per_page=100", `/issues/${pr.number}`, `/issues/${pr.number}/comments`, `/pulls/${pr.number}/view`];
     const tags = {};
     for (const path of routes) {
       const first = await call("GET", V + path, { auth: bearer(walt) });
@@ -767,7 +767,7 @@ export async function collab(t) {
     // Another caller's ETag isn't this one's (the viewer block is theirs).
     eq((await call("GET", `${V}/pulls/${pr.number}`, { auth: bearer(alice), headers: { "if-none-match": tags[`/pulls/${pr.number}`] } })).status, 200, "another caller's tag");
     const changed = async (what) => {
-      for (const path of [`/pulls/${pr.number}`, `/issues/${pr.number}`, `/issues/${pr.number}/comments`]) {
+      for (const path of [`/pulls/${pr.number}`, `/issues/${pr.number}`, `/issues/${pr.number}/comments`, `/pulls/${pr.number}/view`]) {
         const r = await call("GET", V + path, { auth: bearer(walt), headers: { "if-none-match": tags[path] } });
         eq(r.status, 200, `${path} after ${what}`);
         expect(r.headers.get("etag") !== tags[path], `${path}: a new ETag after ${what}`);
