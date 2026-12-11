@@ -21,6 +21,7 @@ import { CONCURRENCY_SCHEMA, acquireForRun, concurrencyOp, jobCancelled, registe
 import type { NotifySpec } from "../events/emit";
 import { emit } from "./events";
 import { headChecksChanged } from "../pulls/store";
+import { approveRun, askRunApproval } from "../repo/decisions";
 import { b64, newKeyPair, sealOpen, unb64 } from "./sealed";
 import { type Base, type CheckRow, type RunRow, type StatusRow, type SuiteRow, type WorkflowRow, baseFor, checkRun, repository as repoObject, checkSuite, job, run, status as statusShape, workflow } from "./shape";
 
@@ -86,6 +87,9 @@ export interface Dispatch {
 export interface Who {
   login: string;
   type: string; // GitHub's: "Bot" for agents, "User" for people
+  /** The account id and a Bot's owner, when the caller is a Subject (delegation's author rule). */
+  id?: number;
+  owner?: string | null;
 }
 
 const SCHEMA = `
@@ -641,6 +645,8 @@ export class CiStore {
     );
     this.sql.exec("INSERT OR REPLACE INTO ci_registrations (dispatch_id, workflow_path, run_id, attempt) VALUES (?, ?, ?, ?)", dispatchId, workflowPath, r.id, r.attempt);
     emit(this.sql, { type: "workflow_run", action: "requested", actor: this.actorOf(r), payload: this.runPayload(r) }, now);
+    // Delegation (repo/decisions.ts): the approval is a run_approval decision, asked of an admin or writer.
+    askRunApproval(this.sql, { id: r.id, workflow: r.workflow_path }, { number: pr.number, author: pr.author ?? null }, now);
     this.settle(r.id, now);
     return { runId: r.id, runNumber: r.run_number, attempt: r.attempt, jobIds: {}, cancelled: true, approval: "required" as const };
   }
@@ -658,8 +664,11 @@ export class CiStore {
       const jobs = this.jobsOf(id, r.attempt);
       if (r.conclusion !== "action_required" || !jobs.length || !jobs.every((j) => j.job_key === APPROVAL_JOB))
         return err(403, "This workflow run is not waiting for approval");
-      this.who(actor);
       const prev = JSON.parse(this.sql.exec<{ d: string }>("SELECT dispatch AS d FROM ci_runs WHERE id = ?", id).one().d) as Dispatch;
+      // The author rule (canDecide's), then the run's approval decision is settled by the approver.
+      const refused = approveRun(this.sql, id, prev.pr?.number ?? null, actor, now);
+      if (refused) return err(403, refused);
+      this.who(actor);
       const d = this.newDispatch({ ...prev, workflow: r.workflow_path, rerun: { runId: id } }, id);
       this.sql.exec(
         "UPDATE ci_runs SET status = 'queued', conclusion = NULL, approved_by = ?, approved_at = ?, updated_at = ?, last_seen = ?, dispatch_id = ? WHERE id = ?",

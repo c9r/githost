@@ -1615,6 +1615,10 @@ export class Repo extends DurableObject<Env> {
     const calls = { n: 0 };
     const d = dec.getDecision(this.sql, input.id);
     if (!d) return { error: "decision not found", status: 404 };
+    // Approving a run sends it to the runner, which this route's 4 calls don't cover: the run's
+    // own endpoint does it (and settles this decision, under the same author rule).
+    if (d.kind === "run_approval" && input.action === "approve" && d.state === "open")
+      return { error: `approve the run itself: POST /repos/{owner}/{repo}/actions/runs/${d.subject}/approve (this decision is settled by it)`, status: 409 };
     let to: PrincipalRef | null = null;
     let author: { id: number | null; owner: string | null } | null = null;
     try {
