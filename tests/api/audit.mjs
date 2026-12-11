@@ -60,7 +60,7 @@ export function queueCosts(log) {
 export const CEILINGS = {
   // Early 304s (v3; api/v3.ts conditional with the Repo DO's version from the read the route
   // makes anyway): auth 3 + that read. GET pull's skips the engine and settle (8–10 → 4).
-  "GET {v3}/pulls (304)": 4, "GET {v3}/pulls/{n} (304)": 4, "GET {v3}/pulls/{n}/reviews (304)": 4,
+  "GET {v3}/pulls (304)": 4, "GET {v3}/pulls/{n} (304)": 4, "GET {v3}/pulls/{n}/view (304)": 4, "GET {v3}/pulls/{n}/reviews (304)": 4,
   "GET {v3}/pulls/{n}/comments (304)": 4, "GET {v3}/pulls/{n}/threads (304)": 4,
   // GET pull as .diff or .patch: auth 3, the pull, the state, the engine's text (streamed; 406 past 300 files or 3 MB).
   "GET {v3}/pulls/{n} (text)": 6, "GET {repo}/pulls/{n} (text)": 6,
