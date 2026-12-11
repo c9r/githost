@@ -26,9 +26,12 @@
 .event .who {
   display: inline;
 }
+/* Centered on the name's cap height (tests/ui: the baseline rule's mark check): the mark's own
+   baseline is its letter's, about 3.5px below its middle, so a small raise lifts its middle to
+   half the name's cap height. */
 .event .who > .mark {
   display: inline-grid;
-  vertical-align: -0.3em;
+  vertical-align: 0.15em;
   margin-right: var(--space-1);
 }
 .event .who > a {
