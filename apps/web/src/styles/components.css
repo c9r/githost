@@ -862,6 +862,9 @@ legend {
 }
 .who > .mark {
   align-self: center;
+  /* Its height doesn't count toward the line's, so it centers on the name's line box (the cap
+     height's middle, within a pixel), not on a taller line of its own making. */
+  margin-block: calc(var(--size) / -2);
 }
 /* Long names: a linked name ends in an ellipsis where it runs out of room, in flow, so what
    follows comes right after it; a bare one (a heading) wraps. */
