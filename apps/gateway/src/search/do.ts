@@ -15,7 +15,14 @@ export interface CommitWalk {
   indexedTip: string | null;
   walkTip: string | null;
   frontier: string[];
+  /** The earlier walker's row: reset before walking (Search.resetCommitWalk). */
+  legacy?: boolean;
 }
+
+/** The commit walk row's version (#102: frontier walks). */
+const WALK_V = 2;
+/** Commits one resetCommitWalk() step deletes. */
+const RESET_PAGE = 5000;
 
 /** A repository's code index: the default branch at commit `indexed`, as at most 8 segments. */
 export interface Manifest {
@@ -54,6 +61,9 @@ export class Search extends DurableObject {
       CREATE TABLE IF NOT EXISTS garbage (key TEXT PRIMARY KEY, at INTEGER NOT NULL);
     `);
     this.sql.exec(META_SCHEMA);
+    // #102: walks by this code mark their row v = 2; a row without it is the earlier walker's.
+    if (!this.sql.exec<{ name: string }>("PRAGMA table_info(commit_walk)").toArray().some((c) => c.name === "v"))
+      this.sql.exec("ALTER TABLE commit_walk ADD COLUMN v INTEGER");
     this.sql.exec(ISSUE_SCHEMA);
   }
 
@@ -133,17 +143,34 @@ export class Search extends DurableObject {
 
   /**
    * Where `repo`'s commit walk stands: the tip whose history is fully indexed, and the walk in
-   * progress, if any (`walkTip` and its frontier). A cursor that isn't a JSON array (the earlier
-   * walk's single oid) reads as no walk in progress, so that walk restarts from the tip.
+   * progress, if any (`walkTip` and its frontier). `legacy`: the row is the earlier walker's
+   * (no v = 2), whose index may hold the top of a history without the rest (it paged down from
+   * the tip and could stop early), so the next steps reset it (resetCommitWalk).
    */
   commitWalk(repo: string): CommitWalk {
-    const r = this.sql.exec<{ indexed_tip: string | null; walk_tip: string | null; cursor: string | null }>("SELECT * FROM commit_walk WHERE repo = ?", repo).toArray()[0];
+    const r = this.sql.exec<{ indexed_tip: string | null; walk_tip: string | null; cursor: string | null; v: number | null }>("SELECT * FROM commit_walk WHERE repo = ?", repo).toArray()[0];
+    if (r && r.v !== WALK_V) return { indexedTip: null, walkTip: null, frontier: [], legacy: true };
     let frontier: unknown = null;
     try {
       frontier = r?.cursor ? JSON.parse(r.cursor) : null;
     } catch {}
     const ok = r?.walk_tip && Array.isArray(frontier) && frontier.length > 0;
     return { indexedTip: r?.indexed_tip ?? null, walkTip: ok ? r.walk_tip : null, frontier: ok ? (frontier as string[]) : [] };
+  }
+
+  /**
+   * One step of resetting an earlier walker's index of `repo`: delete up to RESET_PAGE of its
+   * commits; once none are left, a fresh walk row (v = 2), so the next walk starts at the tip.
+   */
+  resetCommitWalk(repo: string): CommitWalk {
+    return this.ctx.storage.transactionSync(() => {
+      if (!this.commitWalk(repo).legacy) return this.commitWalk(repo);
+      const ids = JSON.stringify(this.sql.exec<{ id: number }>("SELECT rowid AS id FROM commits WHERE repo = ? LIMIT ?", repo, RESET_PAGE).toArray().map((r) => r.id));
+      this.sql.exec("DELETE FROM commits_fts WHERE rowid IN (SELECT value FROM json_each(?))", ids);
+      const n = this.sql.exec("DELETE FROM commits WHERE rowid IN (SELECT value FROM json_each(?))", ids).rowsWritten;
+      if (n < RESET_PAGE) this.sql.exec("UPDATE commit_walk SET indexed_tip = NULL, walk_tip = NULL, cursor = NULL, v = ? WHERE repo = ?", WALK_V, repo);
+      return this.commitWalk(repo);
+    });
   }
 
   /**
@@ -162,7 +189,7 @@ export class Search extends DurableObject {
     return this.ctx.storage.transactionSync(() => {
       const cur = this.commitWalk(repo);
       const same = cur.walkTip === walkTip && cur.frontier.length === frontier.length && cur.frontier.every((o, i) => o === frontier[i]);
-      const fresh = cur.walkTip === null && frontier.length === 1 && frontier[0] === walkTip;
+      const fresh = cur.walkTip === null && !cur.legacy && frontier.length === 1 && frontier[0] === walkTip;
       if (!same && !fresh) return { ok: false, added: 0, walk: cur };
       const added = addCommits(this.sql, repo, commits);
       const candidates = [...new Set([...frontier, ...added.flatMap((c) => c.parents)])];
@@ -175,9 +202,9 @@ export class Search extends DurableObject {
       const next = candidates.filter((o) => !indexed.has(o));
       const done = next.length === 0;
       this.sql.exec(
-        `INSERT INTO commit_walk (repo, indexed_tip, walk_tip, cursor) VALUES (?, ?, ?, ?)
-         ON CONFLICT (repo) DO UPDATE SET indexed_tip = COALESCE(excluded.indexed_tip, indexed_tip), walk_tip = excluded.walk_tip, cursor = excluded.cursor`,
-        repo, done ? walkTip : null, done ? null : walkTip, done ? null : JSON.stringify(next),
+        `INSERT INTO commit_walk (repo, indexed_tip, walk_tip, cursor, v) VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT (repo) DO UPDATE SET indexed_tip = COALESCE(excluded.indexed_tip, indexed_tip), walk_tip = excluded.walk_tip, cursor = excluded.cursor, v = excluded.v`,
+        repo, done ? walkTip : null, done ? null : walkTip, done ? null : JSON.stringify(next), WALK_V,
       );
       return { ok: true, added: added.length, walk: this.commitWalk(repo) };
     });
