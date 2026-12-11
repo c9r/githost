@@ -453,12 +453,12 @@ const repoSeg = (r: string) => r.split("/").map(seg).join("/");
  * Worker invocation, counted against `budget` (one per request; see middleware.ts).
  */
 export function api(session?: string | null, budget?: Budget) {
-  async function call<T>(method: string, path: string, query?: Query, body?: unknown, accept = "application/json"): Promise<T> {
-    return (await send<T>(method, path, query, body, accept)).data;
+  async function call<T>(method: string, path: string, query?: Query, body?: unknown, accept = "application/json", extra: Record<string, string> = {}): Promise<T> {
+    return (await send<T>(method, path, query, body, accept, extra)).data;
   }
-  async function send<T>(method: string, path: string, query?: Query, body?: unknown, accept = "application/json"): Promise<{ data: T; headers: Headers }> {
+  async function send<T>(method: string, path: string, query?: Query, body?: unknown, accept = "application/json", extra: Record<string, string> = {}): Promise<{ data: T; headers: Headers }> {
     budget?.spend(`API ${method} ${path}`);
-    const headers = new Headers({ accept });
+    const headers = new Headers({ accept, ...extra });
     if (session) headers.set("authorization", `Bearer ${session}`);
     if (body !== undefined) headers.set("content-type", "application/json");
     const req = new Request(`http://gateway/api${path}${qs(query)}`, {
@@ -569,7 +569,11 @@ export function api(session?: string | null, budget?: Budget) {
     ...collabApi({ call, list, repo, seg, error: (status, message, body) => new ApiError(status, message, body) }),
     signIn: (name: string, token: string) => call<Session>("POST", "/session", undefined, { name, token }),
     signOut: () => call<void>("DELETE", "/session"),
-    me: () => call<Me>("GET", "/me"),
+    /**
+     * Who's signed in. The middleware calls it first on every page, marked as the page view: the
+     * gateway charges the person's page-view limit with it (docs/API.md "Rate limits"; 429 past it).
+     */
+    me: () => call<Me>("GET", "/me", undefined, undefined, "application/json", { "x-githost-page-view": "1" }),
     /** The organizations the signed-in account belongs to (lib/orgs.ts reads it). */
     myOrgs: () => call<unknown[]>("GET", "/me/orgs"),
     /** A GitHub-shaped read from /api/v3 (lib/orgs.ts and other adapters own the shapes). */
