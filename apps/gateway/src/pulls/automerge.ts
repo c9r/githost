@@ -108,7 +108,15 @@ export function autoMergeDueWhere(sql: SqlStorage, where: "all" | { target: stri
 /** GitHub's `auto_merge` object on a pull request. */
 export function autoMergeJson(am: AutoMerge | null, user: (login: string, kind: Kind) => unknown) {
   if (!am) return null;
-  return { enabled_by: user(am.by, am.byKind), merge_method: am.method, commit_title: am.title, commit_message: am.message };
+  const d = am as AutoMerge & { delegatedBy?: string[]; decision?: number };
+  return {
+    enabled_by: user(am.by, am.byKind),
+    merge_method: am.method,
+    commit_title: am.title,
+    commit_message: am.message,
+    // githost (delegation): enabled by approving a merge decision, delegated by these.
+    ...(d.decision ? { decision: d.decision, delegated_by: (d.delegatedBy ?? []).map((l) => user(l, "human")) } : {}),
+  };
 }
 
 export type { MergeMethod };

@@ -32,6 +32,8 @@ export interface Live {
   conflicts: string[] | null;
   /** What stands between the pull request and its merge, for this caller (pulls/gate.ts). */
   blockers?: Blocker[];
+  /** Approvals given under delegation: approver → delegators (pulls/gate.ts; githost). */
+  delegated?: Record<string, string[]>;
   /** Code owners of the change, when computed now (pulls/owners.ts). */
   codeOwners?: Owners | null;
   /** Per merge method, from the engine's dry run: {merge, squash, rebase}. */
@@ -105,6 +107,8 @@ export function pullJson(c: C, d: PullData, live: Live = stored(d), reviewers: {
     rebaseable: merged ? null : live.rebaseable,
     mergeable_state: merged ? "unknown" : live.mergeableState,
     ...(live.blockers && !merged ? { merge_blockers: live.blockers } : {}),
+    // githost (delegation): approvals the gate counts that were given under delegation, with the chain.
+    ...(live.delegated && Object.keys(live.delegated).length ? { delegated_approvals: Object.entries(live.delegated).map(([by, via]) => ({ user: user(c, by, null), delegated_by: via.map((l) => user(c, l, null)) })) } : {}),
     ...(live.codeOwners ? { code_owners: { file: live.codeOwners.file, sets: live.codeOwners.sets, truncated: live.codeOwners.truncated } } : {}),
     merged_by: merged ? user(c, p.mergedBy, null) : null,
     comments: i.comments,
@@ -144,6 +148,9 @@ export function reviewJson(c: C, n: number, v: VerdictRow) {
     commit_id: v.commitId,
     // githost: the revision it judged (a later push dismisses approvals).
     revision: v.revision,
+    // githost (delegation): who delegated the decision this review answered, in order.
+    delegated_by: v.delegatedBy ? (JSON.parse(v.delegatedBy) as string[]).map((l) => user(c, l, null)) : [],
+    ...(v.selfApproval ? { self_approval: true } : {}),
   };
 }
 

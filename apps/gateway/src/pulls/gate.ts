@@ -29,6 +29,8 @@ export interface Gate {
   pattern: string | null;
   /** Logins whose approvals count toward the rule. */
   approvals: string[];
+  /** Approvals given under delegation: approver → the delegators, in order (githost). */
+  delegated: Record<string, string[]>;
   required: number;
   /** Does the rule require the head to contain the base tip? */
   strict: boolean;
@@ -88,7 +90,18 @@ export function gate(sql: SqlStorage, n: number, who: Who, tip: string | null, m
   // Approvals that count: each reviewer's latest approve/reject verdict, not dismissed; on the
   // current revision unless stale approvals are kept; never the author's.
   let approvals: string[] = [];
+  /** Delegation: an approval's chain of delegators, by approver (the gate's reasons cite it). */
+  const delegated: Record<string, string[]> = {};
   let required = 0;
+  if (!rule?.reviews) {
+    // No review rule: still show approvals of the current revision given under delegation.
+    for (const v of sql.exec<{ by: string; via: string }>(
+      "SELECT by, delegated_by AS via FROM verdicts WHERE review = ? AND revision = ? AND state = 'APPROVED' AND delegated_by IS NOT NULL ORDER BY id LIMIT 20",
+      n,
+      r.revision,
+    ))
+      delegated[v.by] = JSON.parse(v.via);
+  }
   if (rule?.reviews) {
     const rv = rule.reviews;
     required = rv.count;
@@ -96,8 +109,8 @@ export function gate(sql: SqlStorage, n: number, who: Who, tip: string | null, m
       ? (sql.exec<{ by: string }>("SELECT by FROM revisions WHERE review = ? AND revision = ?", n, r.revision).toArray()[0]?.by ?? r.author)
       : null;
     const latest = sql
-      .exec<{ by: string; state: string; revision: number }>(
-        `SELECT v.by, v.state, v.revision FROM verdicts v
+      .exec<{ by: string; state: string; revision: number; self: number | null; via: string | null }>(
+        `SELECT v.by, v.state, v.revision, v.self_approval AS self, v.delegated_by AS via FROM verdicts v
          WHERE v.review = ? AND v.verdict IN ('approve', 'reject')
            AND v.id = (SELECT MAX(id) FROM verdicts w WHERE w.review = v.review AND w.by = v.by AND w.verdict IN ('approve', 'reject'))
          LIMIT 100`,
@@ -105,9 +118,12 @@ export function gate(sql: SqlStorage, n: number, who: Who, tip: string | null, m
       )
       .toArray();
     approvals = latest
-      .filter((v) => v.state === "APPROVED" && v.by !== r.author && (!rv.dismissStale || v.revision === r.revision) && (!pusher || v.by !== pusher))
+      // An author's approval counts only as a self-approval under delegation (repo/decisions.ts,
+      // allowed by an admin's allow_delegated_self_approval for this ref; canDecide decided it).
+      .filter((v) => v.state === "APPROVED" && (v.by !== r.author || v.self === 1) && (!rv.dismissStale || v.revision === r.revision) && (!pusher || v.by !== pusher || v.self === 1))
       .map((v) => v.by)
       .sort();
+    for (const v of latest) if (v.via && approvals.includes(v.by)) delegated[v.by] = JSON.parse(v.via);
     const changes = latest.filter((v) => v.state === "CHANGES_REQUESTED").map((v) => v.by);
     if (changes.length)
       add({
@@ -209,6 +225,7 @@ export function gate(sql: SqlStorage, n: number, who: Who, tip: string | null, m
   return {
     pattern: s?.pattern ?? null,
     approvals,
+    delegated,
     required,
     strict: !!rule?.checks?.strict,
     checked,
