@@ -223,7 +223,9 @@ const rebaseNote = (r: Row) => `This conflicts with ${refName(r.target)}${r.conf
                     ? <>required check failing: {failingRequired(r).slice(0, 2).map((c, i) => <>{i > 0 && ", "}<a href={c.url ?? `${reviewPath(r.repo, r.id)}#checks`}>{c.name}</a></>)}{failingRequired(r).length > 2 && ` and ${failingRequired(r).length - 2} more`}</>
                     : r.state === "rejected" ? "changes requested" : "new review comments since the last push"}</td>
                   <td class="nowrap muted"><Time at={r.updatedAt} /></td>
-                  <td class="actions"><a class="btn" href={`${reviewPath(r.repo, r.id)}#comments`}>View comments<span class="sr-only"> {r.title}</span></a></td>
+                  <td class="actions">{failingRequired(r).length > 0
+                    ? <a class="btn" href={failingRequired(r).length === 1 ? (failingRequired(r)[0].url ?? `${reviewPath(r.repo, r.id)}#checks`) : `${reviewPath(r.repo, r.id)}#checks`}>{failingRequired(r).length === 1 ? "View check" : "View checks"}<span class="sr-only"> {r.title}</span></a>
+                    : <a class="btn" href={`${reviewPath(r.repo, r.id)}#comments`}>View comments<span class="sr-only"> {r.title}</span></a>}</td>
                 </tr>
               ))}
             </tbody>
