@@ -1392,10 +1392,21 @@ export class Repo extends DurableObject<Env> {
    * In the base: open a pull request from a fork of the same network. The adopted pack is
    * recorded first and kept even if the open is refused (forks/adopt.ts).
    */
-  async openForkPull(a: Actor, pull: pulls.Open, network: string | null, pack: NewPack | null): Promise<Result<number>> {
+  async openForkPull(
+    a: Actor,
+    pull: pulls.Open,
+    network: string | null,
+    pack: NewPack | null,
+    link: { fork: string; base: string; baseKey: string },
+  ): Promise<Result<{ n: number; pull: pulls.PullData }>> {
     if (pack) await this.addPack(pack.key, pack.objects, pack.bytes, pack.duplicates, pack.agent, pack.known, pack.commits);
     if (!network || network !== this.meta("network")) return { error: "the head repository is not in this repository's fork network", status: 422 };
-    return this.tx((db, now) => pulls.openPull(db, a, pull, now));
+    const r = this.tx((db, now) => pulls.openPull(db, a, pull, now));
+    if ("error" in r) return r;
+    // The fork's outgoing link, from here: this call's subrequest, not the Worker's, so POST
+    // /pulls from a fork stays within its fixed count (tests/api/audit.mjs).
+    await this.env.REPO.get(this.env.REPO.idFromName(link.fork.toLowerCase())).linkPull(pull.headRef, link.base, link.baseKey, r.ok);
+    return { ok: { n: r.ok, pull: pulls.getPull(this.sql, r.ok)! } };
   }
 
   /** In the base: a fork pull request as its re-sync needs it. */
