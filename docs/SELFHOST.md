@@ -113,16 +113,18 @@ Agents don't sign in this way. They use tokens that people create for them ([AGE
 
 ## Upgrades
 
-githost will be released as tags (`v1.2.0`). There are none yet: until the first one, upgrade by pulling `main` (`git pull`) instead of checking out a tag. With tags, an upgrade is:
+githost will be released as git tags, made only on commits that passed its acceptance battery. Versions are below 1.0 for now: a release that needs something from you bumps the minor version (`v0.3.0` → `v0.4.0`), and anything else bumps the patch version. [CHANGELOG.md](../CHANGELOG.md) says, release by release, what needs your action: migrations, secrets, settings. **Read it before upgrading.**
+
+There are no tags yet. Until the first one, deploy `main` and upgrade with `git pull` instead of checking out a tag. With tags, an upgrade is:
 
 ```sh
 git fetch --tags
-git checkout v1.3.0
+git checkout v0.4.0
 GITHOST_SKIP_PREBUILD=1 pnpm install --frozen-lockfile
 pnpm selfhost
 ```
 
-That's the whole upgrade. `pnpm selfhost` creates whatever the new release needs, copies its images, deploys, and migrates every database before it finishes. Your settings, secrets and data stay as they are. Read the release notes first: they say if a release needs anything from you.
+That's the whole upgrade. `pnpm selfhost` creates whatever the new release needs, copies its images, deploys, and migrates every database before it finishes. Your settings, secrets and data stay as they are. If CHANGELOG.md flags an **Action** for any release you're passing, do it as it says.
 
 **Schema changes expand, then contract.** A release only adds to what the previous release reads: a new column or table, which only the next release depends on. Removing something waits a release, until no release that might be running still reads it. So the previous release always works on the upgraded data, and that's what makes the way back below safe. (How githost's code keeps to this: [UPGRADING.md](UPGRADING.md).)
 
@@ -140,7 +142,7 @@ That's the whole upgrade. `pnpm selfhost` creates whatever the new release needs
 
 Limits of rolling back:
 - **One release only:** back to the release you upgraded from. A release may remove what the release before it stopped reading, so code two releases back may not work with the data. To go further back, restore from backup or a point in time.
-- **Not across a Durable Object class change.** Cloudflare refuses to roll back past a release that deletes, renames or transfers a Durable Object class. Such a release says so in its notes, and for it, point-in-time recovery is the way back.
+- **Not across a Durable Object class change.** Cloudflare refuses to roll back past a release that deletes, renames or transfers a Durable Object class. Such a release says so in CHANGELOG.md, and for it, point-in-time recovery is the way back.
 - **Upgrades are all at once.** Gradual deployments (a percentage of traffic on the new version) don't work with how githost declares its Durable Objects.
 
 ## Backup and restore
@@ -154,6 +156,8 @@ The engine (git packing, merges, repacks) and the CI runner run as Cloudflare Co
 - **GitHub Actions builds the images** ([.github/workflows/images.yml](../.github/workflows/images.yml)) for `linux/amd64` and publishes them to `ghcr.io/c9r/githost-engine` and `githost-runner`.
 - Each image is tagged `src-<hash>`, a hash of everything its Dockerfile copies at that commit. A commit that doesn't change the engine reuses the engine image built before it, and the image you deploy always matches the code you deploy.
 - **`pnpm selfhost` copies** the image matching your checkout into your account's registry over the registry protocol, with short-lived credentials from `wrangler containers registries credentials`, and pins it by digest. You need no Docker and no GitHub account.
+
+**Until the images are published** (none are yet), `pnpm selfhost` stops at this step with "no image". Use `--images docker`, which needs Docker, or wait for the first release.
 
 If you changed `crates/` yourself, either push your fork and let its Actions build (`--image-source ghcr.io/<you>`), or build on your machine with Docker (`--images docker`). The command warns you if your working tree's engine sources differ from what's committed.
 
@@ -195,7 +199,7 @@ Everything above runs in githost's gate except what needs a Cloudflare account. 
 
 - **wrangler against a real account:** creating D1 databases, the bucket, lifecycle rules and queues, and the error text `pnpm selfhost` reads as "doesn't exist" (`[code: 10006]`, `[code: 10007]`, `[code: 11000]`). The dry run's stand-in answers in wrangler's formats as read from its source, not from a live API.
 - **The API token permissions** listed above, as the minimum that works.
-- **The image copy:** that GitHub's registry serves the images anonymously once their packages are public, and that Cloudflare's registry accepts the copy (monolithic blob uploads, the manifest type) and runs the result. The dry run's registries follow the OCI distribution spec as we read it. Making the packages public, and running the workflow at all, is the repository owner's call.
+- **The image copy:** that GitHub's registry serves the images anonymously once their packages are public, and that Cloudflare's registry accepts the copy (monolithic blob uploads, the manifest type) and runs the result. The dry run's registries follow the OCI distribution spec as we read it. **The images aren't published yet:** running the workflow and making its packages public is the githost owner's call, still to be made.
 - **The images themselves:** the workflow and both Dockerfiles have never run (no Docker here), so the first build may need fixes.
 - **First deploy order:** whether wrangler would have accepted the gateway's binding to a web Worker that doesn't exist yet. `pnpm selfhost` avoids the question by deploying the gateway without it first.
 - **Secrets through `wrangler deploy --secrets-file`** on the first deploy, and kept across later deploys.
