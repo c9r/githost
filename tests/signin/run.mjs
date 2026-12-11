@@ -222,6 +222,11 @@ try {
     expect(bad.status === 422, `empty domain list: ${bad.status}`);
   });
 
+  await check("the front page's 'Create an account' (/signin?join=1) says so when joining is possible", async () => {
+    const html = await (await fetch(`${BASE}/signin?join=1`)).text();
+    expect(html.includes("Create your account") && html.includes("made the first time you sign in"), "join copy missing under domains");
+  });
+
   await check("domains: an address elsewhere is refused, and nothing is created", async () => {
     const f = await signIn("github", "eve");
     refused(f.to, "domain", "github", "eve@elsewhere.test");
