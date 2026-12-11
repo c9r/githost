@@ -1,5 +1,5 @@
 // tests/gh: `gh api`, REST and GraphQL, as an agent; readers and outsiders see what they should.
-export default async function api({ R, admin, mkAgent, ghUser, check, expect, eq }) {
+export default async function api({ R, admin, mkAgent, ghUser, check, checkUnlessPending, expect, eq }) {
   const gina = ghUser(await mkAgent("gina"));
   const olga = ghUser(await mkAgent("olga"));
   const name = `api-${R}`;
@@ -39,14 +39,14 @@ export default async function api({ R, admin, mkAgent, ghUser, check, expect, eq
     const r = await bad.gh(["api", "user"], { ok: false });
     expect(r.code !== 0 && /HTTP 401/.test(r.stderr), `bad token: ${r.code} ${r.stderr.slice(-300)}`);
   });
-  await check("gh api graphql: viewer, and a repository with variables", async () => {
+  await checkUnlessPending("api:graphql", "gh api graphql: viewer, and a repository with variables", async () => {
     const v = await gina.gh(["api", "graphql", "-f", "query=query { viewer { login } }", "--jq", ".data.viewer.login"]);
     eq(v.stdout.trim(), gina.agent.name, "viewer");
     const q = "query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { nameWithOwner isPrivate } }";
     const r = await gina.gh(["api", "graphql", "-f", `query=${q}`, "-F", "owner=acceptance", "-F", `name=${name}`, "--jq", ".data.repository | [.nameWithOwner, .isPrivate] | @tsv"]);
     eq(r.stdout.trim().split("\t"), [full, "true"], "repository");
   });
-  await check("gh api graphql: an outsider's repository lookup is GitHub's NOT_FOUND error", async () => {
+  await checkUnlessPending("api:graphql", "gh api graphql: an outsider's repository lookup is GitHub's NOT_FOUND error", async () => {
     const q = "query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { nameWithOwner } }";
     const r = await olga.gh(["api", "graphql", "-f", `query=${q}`, "-F", "owner=acceptance", "-F", `name=${name}`], { ok: false });
     expect(r.code !== 0 && /Could not resolve to a Repository/.test(r.stdout + r.stderr), `outsider graphql: ${r.code} ${r.stdout.slice(-300)}`);

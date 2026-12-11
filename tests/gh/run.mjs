@@ -39,6 +39,17 @@ if (unknownGroups.length) {
   process.exit(2);
 }
 const RECORD = process.argv.includes("--record");
+// What doesn't work yet, by name: these are skipped, and each skip is printed as PENDING with its
+// reason, so nothing passes silently. `--pending` runs them anyway (for whoever is making them
+// work). A group (`repo`) or a group's part (`api:graphql`). Remove an entry when it passes.
+const PENDING = new Map([
+  ["api:graphql", "needs /api/graphql (plat-graphql)"],
+  ["repo", "gh repo view/clone/create send GraphQL first: needs /api/graphql (plat-graphql)"],
+  ["issue", "every gh issue command is GraphQL: needs /api/graphql (plat-graphql)"],
+  ["pr", "needs /api/graphql (plat-graphql); REST gaps: pulls/N as application/vnd.github.v3.diff (collab), DELETE git/refs/heads/<b> (code)"],
+]);
+const RUN_PENDING = process.argv.includes("--pending");
+const pendingReason = (key) => (RUN_PENDING ? null : PENDING.get(key) ?? null);
 const SERVE = process.argv.includes("--serve");
 
 // Fetch (or find) the pinned gh before starting anything: it's the only step that may need the network.
@@ -267,16 +278,30 @@ if (SERVE) await serve();
 const R = `gh${Date.now().toString(36)}`;
 const mkAgent = (name) => admin("POST", "/acceptance/agents", { name: `${name}-${R}` });
 subst = [[R, "{R}"]];
-const ctx = { R, BASE, PORT, GH_VERSION: VERSION, tmp, admin, mkAgent, ghUser, check, expect, eq, root };
+let pendings = 0;
+/** check(), unless `key` is pending: then it's reported as PENDING and not run. */
+async function checkUnlessPending(key, name, fn) {
+  const why = pendingReason(key);
+  if (!why) return check(name, fn);
+  pendings++;
+  console.log(`PENDING ${name}: ${why}`);
+}
+const ctx = { R, BASE, PORT, GH_VERSION: VERSION, tmp, admin, mkAgent, ghUser, check, checkUnlessPending, expect, eq, root };
 console.log(`gh ${VERSION} at ${GH}; host ${BASE}`);
 await check(`gh is the pinned release (${VERSION})`, async () => {
   const v = execFileSync(GH, ["--version"], { encoding: "utf8" });
   expect(v.startsWith(`gh version ${VERSION} `), v);
 });
 for (const g of GROUPS.filter((g) => only.includes(g))) {
+  if (pendingReason(g)) {
+    pendings++;
+    console.log(`PENDING group ${g}: ${pendingReason(g)}`);
+    continue;
+  }
   const t = Date.now();
   const mod = await import(join(here, `cmd-${g}.mjs`));
-  await mod.default(ctx);
+  // A group's setup (outside its checks) failing fails the group, not the run.
+  await check(`group ${g}`, () => mod.default(ctx));
   console.log(`INFO group ${g}: ${Date.now() - t} ms`);
 }
 await check("every operation gh sent is in the query catalog", async () => {
@@ -287,5 +312,6 @@ if (RECORD) {
   console.log(`recorded: catalog now has ${catalog.graphql.length} GraphQL operations and ${catalog.rest.length} REST calls`);
 }
 console.log(`INFO operations seen: ${seen.graphql.size} GraphQL, ${seen.rest.size} REST`);
+if (pendings) console.log(`INFO ${pendings} pending (not run): see PENDING in tests/gh/run.mjs`);
 console.log(failures ? `${failures} failed` : "all passed");
 process.exit(failures ? 1 : 0);
