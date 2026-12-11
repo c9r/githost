@@ -123,13 +123,37 @@ fn tree_diff(g: &gix::Repository, old: Option<ObjectId>, new: ObjectId, cap: &mu
             let input = InternedInput::new(od.as_slice(), nd.as_slice());
             let d = diff_with_slider_heuristics(Algorithm::Histogram, &input);
             let hunks = UnifiedDiff::new(&d, &input, ConsumeBinaryHunk::new(String::new(), "\n"), ContextSize::symmetrical(3)).consume()?;
-            format!("{index}--- {a}\n+++ {b}\n{hunks}")
+            format!("{index}--- {a}\n+++ {b}\n{}", git_hunks(&hunks))
         };
         if cap.push(body.as_bytes()).is_err() {
             return Ok(Err(TooLarge));
         }
     }
     Ok(Ok(()))
+}
+
+/// gix writes a hunk range as `start,len` always, and an empty range at the line after; git writes
+/// `start` alone for one line and an empty range at the line before (`-0,0` for a new file).
+fn git_range(r: &str) -> String {
+    let (start, len) = r.split_once(',').map_or((r, "1"), |(s, l)| (s, l));
+    match (start.parse::<u64>(), len.parse::<u64>()) {
+        (Ok(s), Ok(0)) => format!("{},0", s.saturating_sub(1)),
+        (Ok(s), Ok(1)) => s.to_string(),
+        _ => r.to_owned(),
+    }
+}
+
+fn git_hunks(h: &str) -> String {
+    let mut out = String::with_capacity(h.len());
+    for line in h.split_inclusive('\n') {
+        let fixed = line.strip_prefix("@@ -").and_then(|rest| {
+            let (ranges, tail) = rest.split_once(" @@")?;
+            let (old, new) = ranges.split_once(" +")?;
+            Some(format!("@@ -{} +{} @@{tail}", git_range(old), git_range(new)))
+        });
+        out.push_str(fixed.as_deref().unwrap_or(line));
+    }
+    out
 }
 
 /// `seconds` and `offset` (seconds east of UTC) as RFC 2822, as `git format-patch` writes `Date:`.
@@ -243,7 +267,14 @@ pub(crate) fn rawdiff(g: &gix::Repository, o: &Value) -> Res<Out> {
 
 #[cfg(test)]
 mod tests {
-    use super::rfc2822;
+    use super::{git_hunks, rfc2822};
+
+    #[test]
+    fn hunk_headers_as_git_writes_them() {
+        assert_eq!(git_hunks("@@ -1,0 +1,2 @@\n+a\n+b\n"), "@@ -0,0 +1,2 @@\n+a\n+b\n");
+        assert_eq!(git_hunks("@@ -2,1 +2,1 @@ fn x\n-a\n+b\n"), "@@ -2 +2 @@ fn x\n-a\n+b\n");
+        assert_eq!(git_hunks("@@ -1,3 +1,4 @@\n"), "@@ -1,3 +1,4 @@\n");
+    }
 
     #[test]
     fn dates_as_format_patch_writes_them() {
