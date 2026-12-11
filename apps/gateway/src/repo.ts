@@ -11,7 +11,7 @@ import { advertisePage, lsRefsPage, ZERO_ID } from "./wire";
 import { deletePacks, repackMax, repackPlan } from "./packstore";
 import { engineFetch } from "./budget";
 import { pruneCiEvents } from "./ci/events";
-import { expireCiLogs, pruneArtifactRows, pruneCacheRows, retentionDays } from "./ci/retention";
+import { ARCHIVE_AFTER_MS, archiveChecks, expireCiLogs, pruneArtifactRows, pruneCacheRows, retentionDays } from "./ci/retention";
 import { CiStore, ciAlarm, ciOp, forgetSchema, jobLive, markSchemaReady } from "./ci/store";
 import { applyAspectMigrations } from "./migrate";
 import { REPO_MIGRATIONS } from "./repo/schema";
@@ -568,8 +568,10 @@ export class Repo extends DurableObject<Env> {
     // A job or check run that completes now has its log expire a window from now; a shorter
     // window may make older ones due at once (ci/retention.ts).
     if (op === "setLogRetention") await retainBy(this.ctx.storage, "ci_logs", Date.now());
-    else if (op === "jobUpdate" || op === "createCheck" || op === "updateCheck")
+    else if (op === "jobUpdate" || op === "createCheck" || op === "updateCheck") {
       await retainBy(this.ctx.storage, "ci_logs", Date.now() + retentionDays(this.sql) * 86_400_000);
+      await retainBy(this.ctx.storage, "ci_archive", Date.now() + ARCHIVE_AFTER_MS);
+    }
     return out;
   }
 
@@ -591,6 +593,7 @@ export class Repo extends DurableObject<Env> {
     await retain(this.ctx.storage, "ci_logs", now, (t) => expireCiLogs(this.ctx.storage, this.env.PACKS, this.meta("key") ?? "", t));
     await retain(this.ctx.storage, "ci_artifacts", now, (t) => pruneArtifactRows(this.sql, t));
     await retain(this.ctx.storage, "ci_caches", now, (t) => pruneCacheRows(this.sql, t));
+    await retain(this.ctx.storage, "ci_archive", now, (t) => archiveChecks(this.ctx.storage, this.env.PACKS, this.meta("key") ?? "", t));
   }
 
   // ---- export and restore (repo/export.ts, docs/BACKUP.md) ----
