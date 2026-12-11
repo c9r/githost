@@ -129,6 +129,9 @@ export function issueEventJson(c: C, e: IssueEventRow) {
     ...(d.pull_request !== undefined ? { pull_request: { number: d.pull_request, url: `${c.apiBase}/pulls/${d.pull_request}` } } : {}),
     ...(e.event === "cross-referenced" && d.source ? { source: crossSource(c, d.source as CrossSource) } : {}),
     ...(e.event.startsWith("review_thread_") ? { thread_id: d.thread_id, path: d.path } : {}),
+    // githost (delegation, repo/decisions.ts): decision_asked, _delegated, _decided, _taken_back.
+    ...(e.event.startsWith("decision_") ? { decision: d } : {}),
+    ...(e.event === "review_requested" && d.delegated_by ? { delegated_by: d.delegated_by } : {}),
     issue_number: e.issue,
   };
 }

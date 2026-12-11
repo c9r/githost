@@ -5,6 +5,7 @@ import type { Kind } from "../registry";
 import type { Association } from "../auth/can";
 import type { Actor, Reason, ReviewRow, Update } from "../repo";
 import { ZERO_ID } from "../wire";
+import { askReview, settleBy, decisionDbOf, withdrawReview } from "../repo/decisions";
 import { type Blocker, gate, type Methods, ruleFor, type Who } from "./gate";
 import { type HeadChecks, headChecks, requiredFailing } from "./checks";
 import { autoMergeDue, disableAutoMerge, pusherMayMerge } from "./automerge";
@@ -217,7 +218,31 @@ export function requestReviewers(db: PullDb, a: Actor, n: number, who: { login: 
     record(db, a, issue, "pull_request", remove ? "review_request_removed" : "review_requested", { requested_reviewer: w.login, requested_reviewer_kind: w.kind }, now, {
       also: remove ? [] : [[w.login, "review_requested"]],
     });
+    // Delegation (repo/decisions.ts): each request is a review decision; a standing rule may
+    // hand it on at once, and then the delegate is the one requested.
+    if (remove) withdrawReview(db, n, w.login, now);
+    else {
+      const hop = askReview(db, a, n, { title: issue.title, target: r.target, author: r.author, authorKind: r.authorKind }, w, now);
+      if (hop) swapReviewer(db, a, n, w.login, { login: hop.to.login, kind: hop.to.type === "Bot" ? "agent" : "human" }, now);
+    }
   }
+  db.sql.exec("UPDATE reviews SET updated_at = ?, dirty = dirty + 1 WHERE id = ?", now, n);
+}
+
+/**
+ * A review decision changed hands (delegated, taken back, or a standing rule): the requested
+ * reviewer moves from `from` to `to`, with GitHub's events, so `gh pr status` and
+ * review-requested searches show the new holder. The author is never requested.
+ */
+export function swapReviewer(db: PullDb | Db, a: Actor, n: number, from: string, to: { login: string; kind: Kind }, now: number): void {
+  const r = mustPull(db.sql, n);
+  const issue = mustIssue(db.sql, n);
+  if (db.sql.exec("DELETE FROM pull_reviewers WHERE pull = ? AND login = ?", n, from).rowsWritten)
+    record(db, a, issue, "pull_request", "review_request_removed", { requested_reviewer: from, delegated_to: to.login }, now);
+  if (to.login.toLowerCase() === r.author.toLowerCase()) return;
+  if (db.sql.exec("SELECT 1 FROM pull_reviewers WHERE pull = ? AND lower(login) = ?", n, to.login.toLowerCase()).toArray().length) return;
+  db.sql.exec("INSERT INTO pull_reviewers (pull, login, kind) VALUES (?, ?, ?)", n, to.login, to.kind);
+  record(db, a, issue, "pull_request", "review_requested", { requested_reviewer: to.login, requested_reviewer_kind: to.kind, delegated_by: from }, now, { also: [[to.login, "review_requested"]] });
   db.sql.exec("UPDATE reviews SET updated_at = ?, dirty = dirty + 1 WHERE id = ?", now, n);
 }
 
@@ -475,8 +500,11 @@ export type VerdictRow = {
   revision: number;
   commitId: string | null;
   at: number;
+  /** Delegation: who delegated the decision this review answered (JSON logins), and a self-approval under allow_delegated_self_approval. */
+  delegatedBy?: string | null;
+  selfApproval?: number;
 };
-export const VERDICT_COLS = "id, by, by_kind AS byKind, verdict, state, body, revision, commit_id AS commitId, at";
+export const VERDICT_COLS = "id, by, by_kind AS byKind, verdict, state, body, revision, commit_id AS commitId, at, delegated_by AS delegatedBy, self_approval AS selfApproval";
 
 export function verdicts(sql: SqlStorage, n: number, page: number, perPage: number): { items: VerdictRow[]; total: number } {
   return {
@@ -535,6 +563,8 @@ export function submitReview(
   );
   const id = db.sql.exec<{ id: number }>("SELECT last_insert_rowid() AS id").one().id;
   db.sql.exec("DELETE FROM pull_reviewers WHERE pull = ? AND login = ?", n, a.name);
+  // A review submitted directly answers the reviewer's open review decision too.
+  if (verdict !== "comment") settleBy(decisionDbOf(db), a, "review", n, a.name, verdict === "approve" ? "approved" : "feedback", now);
   for (const c of p.comments) lineComment(db, a, r, { ...c, commitId: r.head }, id, now);
   if (verdict !== "comment") {
     db.sql.exec("UPDATE reviews SET state = ?, updated_at = ?, dirty = dirty + 1 WHERE id = ?", verdict === "approve" ? "approved" : "rejected", now, n);

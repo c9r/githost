@@ -1540,7 +1540,11 @@ export class Repo extends DurableObject<Env> {
    */
   private async principal(login: string, d: dec.DecisionRecord | null, calls: { n: number }): Promise<PrincipalRef> {
     if (d && (login === "@asker" || login.toLowerCase() === d.asked_by.login.toLowerCase()) && d.asked_by.id) return d.asked_by;
-    if (login === "@asker") throw new StoreError(422, "this decision's asker isn't known by id; name them");
+    // An asker not yet known by id (a request made for the author, a grant from before ids): look them up.
+    if (login === "@asker") {
+      if (!d) throw new StoreError(422, "no asker here; name who decides");
+      login = d.asked_by.login;
+    }
     const c = collaboratorId(this.sql, login);
     if (c?.id) return { id: c.id, login: c.login, type: c.type === "Bot" ? "Bot" : "User" };
     if (calls.n >= 1) throw new StoreError(500, "decisions: one account lookup per act");
@@ -1627,7 +1631,7 @@ export class Repo extends DurableObject<Env> {
     }
     const out = await this.tx((db, now) => {
       const r = dec.actOn(this.ddb, a, who, { id: input.id, action: input.action, to, note: input.note ?? null, author }, now);
-      this.decisionEffect(db, a, who, r, now);
+      this.decisionEffect(db, a, who, { ...r, action: input.action }, now);
       return this.decisionJson(r.decision, who);
     });
     if ("error" in out) return out;
@@ -1635,12 +1639,28 @@ export class Repo extends DurableObject<Env> {
   }
 
   /** What deciding does to the thing decided, in the act's transaction. */
-  private decisionEffect(db: pulls.PullDb, a: Actor, who: Decider, r: dec.ActOutcome, now: number): void {
+  private decisionEffect(db: pulls.PullDb, a: Actor, who: Decider, r: dec.ActOutcome & { action: DecisionAct }, now: number): void {
+    const input = (x: { action: DecisionAct }) => x.action;
     const d = r.decision;
-    if (d.kind === "merge" && d.state === "approved" && r.result.counts)
+    const via = JSON.stringify(d.chain.map((h) => h.from.login));
+    if (d.kind === "merge" && d.state === "approved" && r.result.counts) {
       // Approving a merge: auto-merge as the decider. The gate still applies, and automerge
       // re-checks the decider's write access when it merges (pulls/consumer.ts).
       automerge.enableAutoMerge(db, a, d.subject, { method: "merge", title: null, message: null, admin: false, id: who.id }, now);
+      this.sql.exec("UPDATE reviews SET auto_merge = json_set(auto_merge, '$.delegatedBy', json(?), '$.decision', ?) WHERE id = ?", via, d.id, d.subject);
+    }
+    if (d.kind !== "review") return;
+    const kindOfP = (t?: string): Kind => (t === "Bot" ? "agent" : "human");
+    if ((input(r) === "delegate" || input(r) === "take_back") && r.from)
+      pulls.swapReviewer(db, a, d.subject, r.from.login, { login: d.holder.login, kind: kindOfP(d.holder.type) }, now);
+    if (d.state === "approved" || d.state === "feedback") {
+      // The review itself, attributed to the decider and marked with the chain. A "yes" that
+      // doesn't count (no write) is a comment; feedback without write is a comment too.
+      const write = (who.role === "write" || who.role === "maintain" || who.role === "admin" || !!who.siteAdmin);
+      const event = d.state === "approved" ? (r.result.counts ? "APPROVE" : "COMMENT") : write ? "REQUEST_CHANGES" : "COMMENT";
+      const id = pulls.submitReview(db, a, d.subject, { event, body: d.note ?? "", commitId: null, comments: [] }, now);
+      this.sql.exec("UPDATE verdicts SET delegated_by = ?, self_approval = ? WHERE id = ?", d.chain.length ? via : null, d.self_approval ? 1 : 0, id);
+    }
   }
 
   decisionRules(who: Decider, all: boolean) {
