@@ -22,7 +22,7 @@ export const GRAPHQL_CEILINGS = {
   CommentCreate: 7, // 5; two aliased addComment in one request: 3 + 2 + 2
   IssueClose: 7,
   PullRequestForBranch: 7, // + list 1 + GET repo 3
-  PullRequestCreate: 6, // + createPullRequest 3 (same repository; forks open over REST)
+  PullRequestCreate: 10, // from a fork: + POST …/pulls' fork path 7 (from a branch here: 6)
   PullRequestList: 4,
   PullRequestByNumber: 10, // pr view: + the pull's view 7 (comments, head checks in it)
   PullRequestProjectItems: 10,
@@ -265,6 +265,22 @@ export async function graphqlChecks(t) {
     eq([on.autoMergeRequest?.mergeMethod, on.autoMergeRequest?.enabledBy?.login, on.state], ["SQUASH", alice.name, "OPEN"], "auto-merge on");
     await ok("PATCH", v3(`/check-runs/${run.id}`), { auth: bearer(alice), body: { status: "completed", conclusion: "success" } });
     await t.until(() => ok("GET", v3(`/pulls/${n}`), { auth: bearer(alice) }), (p) => p.merged, "auto-merge");
+  });
+
+  await check("graphql: createPullRequest from a reader's fork (gh pr create -H owner:branch) opens it on the parent", async () => {
+    const forkName = `${G}-fork`;
+    const made = await call("POST", v3("/forks"), { auth: bearer(rita), body: { name: forkName } });
+    eq(made.status, 202, `fork ${made.text}`);
+    await git(w, "push", "-q", remote(`${rita.name}/${forkName}`, rita), "late:fromfork");
+    const parent = data(await gql(rita, Q.issueRepo, V), "parent").repository.id;
+    const fork = data(await gql(rita, Q.issueRepo, { owner: rita.name, name: forkName, repo: forkName }), "fork").repository.id;
+    const input = { repositoryId: parent, headRepositoryId: fork, title: "from a fork", body: "F", draft: false, baseRefName: "main", headRefName: `${rita.name}:fromfork`, maintainerCanModify: true };
+    const r = await gql(rita, Q.prCreate, { input });
+    const pr = data(r, "fork pr create").createPullRequest.pullRequest;
+    const j = await ok("GET", v3(`/pulls/${pr.url.split("/").pop()}`), { auth: bearer(alice) });
+    eq([j.head.label, j.head.repo?.full_name, j.head.sha, j.user.login, j.base.ref], [`${rita.name}:fromfork`, `${rita.name}/${forkName}`, heads.late, rita.name, "main"], "REST sees the fork's pull");
+    eq(r.headers.get("x-githost-graphql-plan"), "10", "fork create plans 10");
+    eq((await gql(oscar, Q.prCreate, { input: { ...input, headRefName: `${oscar.name}:fromfork` } })).json.errors?.[0]?.type, "NOT_FOUND", "an outsider can't open one");
   });
 
   await check("graphql: cost is refused before any call, in GitHub's error shape", async () => {

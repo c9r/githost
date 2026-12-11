@@ -1371,6 +1371,8 @@ A pull request asked for by number or id is read through `GET /api/v3/repos/{own
 - `check_runs` and `status`: the head commit's, as `GET …/commits/{sha}/check-runs?per_page=100` (latest) and `…/status?per_page=100` answer them; null without `checks:read`;
 - `required_checks`: the base branch's required status check contexts; null without `checks:read`.
 
+`createPullRequest` from a fork (`headRepositoryId` another repository's, or a `headRefName` of `"owner:branch"`) is `POST …/pulls`' fork path, which authorizes the fork itself: it plans 10 (authorize 3 for the parent, the fork path 7), as `gh pr create -H owner:branch` sends it.
+
 So `comments(first: N)` and `comments(last: N)` (N ≤ 100) and the head commit's `statusCheckRollup` and `isRequired` cost nothing past the view. A comments cursor (`after`, `before`), or another commit's checks, is one more call each.
 
 **Node ids** are `<GitHub's type prefix>_<base64url("<repository id>:<owner>/<name>[:<key>]")>`, e.g. `PR_…` for a pull request, keyed by number. They are stable and opaque, and need no lookup: the name routes to the repository, and the id makes the node id `NOT_FOUND` once the name belongs to another repository. A rename would also end old ids. Accounts' ids are the REST `node_id`. REST answers' `node_id` for issues and pull requests isn't a GraphQL id: take ids from GraphQL.
@@ -1382,7 +1384,6 @@ So `comments(first: N)` and `comments(last: N)` (N ≤ 100) and the head commit'
 - creating repositories for an organization (use `POST /orgs/{org}/repos`), template repositories;
 - `assigneeIds` and `projectIds` on `createIssue`, review comments by diff position (use `threads`);
 - `isRequired` for a pull request other than the one the commit was reached from;
-- `createPullRequest` from a fork (`headRepositoryId` another repository's): refused, since it would plan more than 10. `gh pr create` from a fork has no fallback of its own, so the user sees the error, which names the way: REST `POST …/pulls` with `head: "owner:branch"` (e.g. `gh api`);
 - check runs and statuses past a head commit's first 100 each;
 GitHub's REST API covers `gh run …`.
 

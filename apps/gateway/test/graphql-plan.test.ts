@@ -52,6 +52,14 @@ describe("refusals, before any call", () => {
     expect(errs(`{ repository(owner:"a", name:"b") { pullRequests(first: 5) { nodes { reviews(first: 5) { totalCount } } } } }`)).toContain("RESOURCE_LIMITS_EXCEEDED");
     expect(errs(`{ repository(owner:"a", name:"b") { issues(first: 5) { nodes { comments(first: 5) { totalCount } } } } }`)).toContain("RESOURCE_LIMITS_EXCEEDED");
   });
+  it("createPullRequest from a fork: POST …/pulls' fork path (7), the fork not authorized here", () => {
+    const base = nodeId("Repository", { id: 1, owner: "acceptance", name: "demo" }, null);
+    const fork = nodeId("Repository", { id: 2, owner: "fern", name: "demo" }, null);
+    const q = `mutation PullRequestCreate($input: CreatePullRequestInput!) { createPullRequest(input: $input) { pullRequest { id url } } }`;
+    const p = plan(q, { input: { repositoryId: base, headRepositoryId: fork, baseRefName: "main", headRefName: "x", title: "t" } });
+    expect([p.errors, p.subrequests, p.repos.map((r) => r.full)]).toEqual([[], 3 + 7, ["acceptance/demo"]]);
+    expect(plan(q, { input: { repositoryId: base, headRepositoryId: base, baseRefName: "main", headRefName: "x", title: "t" } }).subrequests).toBe(3 + 3);
+  });
   it("too many repositories", () => {
     const q = `{ ${Array.from({ length: MAX_REPOS + 1 }, (_, i) => `r${i}: repository(owner:"a", name:"b${i}") { name }`).join(" ")} }`;
     expect(errs(q)).toContain("RESOURCE_LIMITS_EXCEEDED");

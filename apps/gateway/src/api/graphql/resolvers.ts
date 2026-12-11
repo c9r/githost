@@ -9,6 +9,7 @@ import type { Authenticated } from "../../auth/authorize";
 import type { Env } from "../../env";
 import { type Dispatcher, GqlFail, type RepoScope } from "./dispatch";
 import { nodeId, parseNodeId, type NodeType } from "./ids";
+import { isForkPull } from "./plan";
 import type { Plan } from "./plan";
 
 export interface GqlCtx {
@@ -1030,11 +1031,20 @@ export const rootValue = {
   },
   async createPullRequest({ input: i }: Args, ctx: GqlCtx) {
     const { scope } = scopeOfNode(ctx, i.repositoryId, ["Repository"]);
-    // Same-repository heads only (plan.ts refuses another repository's; REST opens those).
-    if (i.headRepositoryId && i.headRepositoryId !== i.repositoryId) throw new GqlFail("UNPROCESSABLE", "githost opens pull requests from a fork over REST only (through GraphQL it would cost more than the 10 subrequests a request may make): POST /api/v3/repos/{owner}/{repo}/pulls with head \"owner:branch\", e.g. gh api repos/{owner}/{repo}/pulls -f head=owner:branch -f base=main -f title=…");
-    const head = String(i.headRefName).replace(/^[^:]*:/, "");
+    const branch = String(i.headRefName).replace(/^[^:]*:/, "");
+    // From a fork: POST …/pulls' fork path (head "owner:branch", head_repo naming the fork), which
+    // authorizes the fork itself. The id need only parse: the route answers for what it names.
+    let fork: { head: string; head_repo?: string } | null = null;
+    if (i.headRepositoryId != null && i.headRepositoryId !== i.repositoryId) {
+      const h = parseNodeId(String(i.headRepositoryId));
+      if (!h || h.type !== "Repository") throw new GqlFail("NOT_FOUND", `Could not resolve to a node with the global id of '${i.headRepositoryId}'`);
+      fork = { head: `${h.owner}:${branch}`, head_repo: `${h.owner}/${h.name}` };
+    } else if (String(i.headRefName).includes(":")) {
+      // "owner:branch" alone: the owner's repository of the base's name, as REST takes it.
+      fork = { head: String(i.headRefName) };
+    }
     const j = await ctx.dispatch
-      .ok(scope, "POST", "/pulls", { title: i.title, body: i.body ?? "", head, base: i.baseRefName, draft: !!i.draft })
+      .ok(scope, "POST", "/pulls", { title: i.title, body: i.body ?? "", head: branch, ...fork, base: i.baseRefName, draft: !!i.draft })
       .catch(mutationFail("create the pull request"));
     return { clientMutationId: i.clientMutationId ?? null, pullRequest: new PullRequestNode(ctx, scope, j.number, { base: j }) };
   },
