@@ -1,4 +1,5 @@
 import * as prov from "./provenance/store";
+import { pitrPrepare, type PitrResult, type PitrTarget } from "./pitr";
 import { resolveRef } from "./code/engine";
 import { DurableObject } from "cloudflare:workers";
 import type { Association } from "./auth/can";
@@ -11,7 +12,7 @@ import type { Decider, DecisionAct, DecisionKind, PrincipalRef } from "./auth/ca
 import type { Kind } from "./registry";
 import type { IndexedReview, RepoSummaryRow } from "./events/index-do";
 import { advertisePage, lsRefsPage, ZERO_ID } from "./wire";
-import { deletePacks, repackMax, repackPlan } from "./packstore";
+import { deletePacks, packKey, repackMax, repackPlan } from "./packstore";
 import { engineFetch } from "./budget";
 import { pruneCiEvents } from "./ci/events";
 import { ARCHIVE_AFTER_MS, archiveChecks, expireCiLogs, pruneArtifactRows, pruneCacheRows, retentionDays } from "./ci/retention";
@@ -208,6 +209,36 @@ export function quietRefs(updates: { ref: string }[], head: string | null): Set<
 }
 
 export class Repo extends DurableObject<Env> {
+  // ---- point-in-time recovery (src/pitr.ts): an administrator's, through /api/admin/pitr ----
+
+  /** Have the next session start at `to` (a time or a bookmark); the bookmark that undoes it. */
+  pitr(to: PitrTarget): Promise<PitrResult> {
+    return pitrPrepare(this.ctx.storage, to);
+  }
+  /** End this session, so the next request opens the recovered state. The caller sees an error. */
+  restart(): void {
+    this.ctx.abort("point-in-time recovery");
+  }
+  /**
+   * After a recovery: tell the index the repository's state afresh, and report the packs its refs
+   * need that R2 no longer has (a repack after the recovered moment, plus 15 minutes, deleted
+   * them). One R2 list per storage key the packs are under (the repository's own, and a fork's
+   * parents'), at most 4; `missing` is null if there were more, unchecked.
+   */
+  async recovered(): Promise<{ packs: number; missing: string[] | null }> {
+    const packs = this.sql.exec<{ key: string }>("SELECT key FROM packs").toArray().map((p) => p.key);
+    const prefixes = [...new Set(packs.map((k) => packKey(k).replace(/[^/]*$/, "")))];
+    let missing: string[] | null = null;
+    if (prefixes.length <= 4) {
+      const have = new Set<string>();
+      for (const prefix of prefixes) for (const o of (await this.env.PACKS.list({ prefix, limit: 1000 })).objects) have.add(o.key);
+      missing = packs.filter((k) => !have.has(packKey(k)));
+    }
+    touchState(this.sql);
+    await this.flush();
+    return { packs: packs.length, missing };
+  }
+
   private sql: SqlStorage;
   private rel: ReleaseStore;
   private outbox!: Outbox;

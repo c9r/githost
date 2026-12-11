@@ -72,6 +72,13 @@ One account's profile, for the accounts backup: `{"login", "id", "type", "name",
 "siteAdmin", "baseRole" (organizations), "rateLimit" (people and agents), "revoked",
 "createdAt"}`. Never a token, session or secret.
 
+### `POST /api/admin/pitr` (admin)
+`{"object": "repo"|"account"|"registry", "name"?, "at"?: ISO 8601 | "bookmark"?}` → `{"object",
+"name", "bookmark", "undo"}`, plus `"packs"` and `"missing_packs"` for a repository. Point-in-time
+recovery of one Durable Object to a moment in the last 30 days, or to a bookmark (an earlier
+answer's `undo` reverses it). `422` when Cloudflare refuses the moment; in local development
+always, since workerd keeps no history. docs/BACKUP.md, "On a bad day".
+
 ### `POST /api/users` (admin)
 `{"login", "admin"?: bool}`: the same as `POST /api/principals` with `kind: "human"`.
 
