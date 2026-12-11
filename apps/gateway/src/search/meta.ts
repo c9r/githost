@@ -16,6 +16,7 @@ export const META_SCHEMA = `
   );
   CREATE INDEX IF NOT EXISTS commits_by_date ON commits (repo, committer_date);
   CREATE VIRTUAL TABLE IF NOT EXISTS commits_fts USING fts5(message, content='', contentless_delete=1);
+  -- cursor: the walk's frontier, a JSON array of commit ids (search/do.ts, addCommitPage).
   CREATE TABLE IF NOT EXISTS commit_walk (
     repo TEXT PRIMARY KEY, indexed_tip TEXT, walk_tip TEXT, cursor TEXT
   );
@@ -89,8 +90,9 @@ export function upsertRepo(sql: SqlStorage, r: RepoRow): void {
 }
 
 /** Insert a page of commits (ignoring known ones); returns how many were new. */
-export function addCommits(sql: SqlStorage, repo: string, commits: EngineCommit[]): number {
-  let added = 0;
+/** Insert `commits` (those already there are skipped); returns the ones that were new. */
+export function addCommits(sql: SqlStorage, repo: string, commits: EngineCommit[]): EngineCommit[] {
+  const added: EngineCommit[] = [];
   for (const c of commits) {
     const w = sql.exec(
       `INSERT OR IGNORE INTO commits (repo, sha, message, author_name, author_email, author_date, committer_name, committer_email, committer_date, parents)
@@ -98,7 +100,7 @@ export function addCommits(sql: SqlStorage, repo: string, commits: EngineCommit[
       repo, c.oid, c.message, c.author.name, c.author.email, c.author.at, c.committer.name, c.committer.email, c.committer.at, JSON.stringify(c.parents),
     ).rowsWritten;
     if (!w) continue;
-    added++;
+    added.push(c);
     const rowid = sql.exec<{ id: number }>("SELECT last_insert_rowid() AS id").one().id;
     sql.exec("INSERT INTO commits_fts (rowid, message) VALUES (?, ?)", rowid, c.message);
   }
