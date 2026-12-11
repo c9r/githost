@@ -134,7 +134,7 @@ That's the whole upgrade. `pnpm selfhost` creates whatever the new release needs
    pnpm exec wrangler rollback --name githost-gateway
    pnpm exec wrangler rollback --name githost-web
    ```
-   (Use your prefix if it isn't `githost`.) Data written by the new version stays, and the previous version can read it, because a release only adds to what the one before it reads.
+   (Use your prefix if it isn't `githost`.) Data written by the new version stays, and the previous version can read it, because a release only adds to what the one before it reads. The older code leaves the migrations it doesn't know about alone, and serves.
 2. **Check out the previous tag** so your clone matches what's running, and report the problem.
 3. **Last resort, if data itself was damaged:** restore from a point in time ([backup](#backup-and-restore)).
 
