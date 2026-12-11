@@ -70,7 +70,7 @@ async function commitRefs(env: Env, e: RepoEvent, p: PushPayload): Promise<void>
   const rn = parseRepo(e.repo.full_name);
   if (!rn || !p.before || !p.after) return;
   const stub = repoStub(env, rn.full);
-  const s = await stub.state();
+  const s = await stub.stateFor([]); // key and packs only
   if (!s.key) return;
   const pr = await stub.mergedPullAt(p.after);
   const res = await engineFetch(env, `${env.ENGINE_URL}/repos/${s.key}/log`, {
@@ -95,7 +95,7 @@ async function codeOwners(env: Env, e: RepoEvent): Promise<void> {
   const base = p.pull_request?.base?.ref;
   if (!rn || !p.number || !head || !base) return;
   const stub = repoStub(env, rn.full);
-  const s = await stub.state();
+  const s = await stub.stateFor([`refs/heads/${base}`]);
   const tip = s.refs.find((r) => r.name === `refs/heads/${base}`)?.oid;
   if (!s.key || !tip) return;
   const res = await engineFetch(env, `${env.ENGINE_URL}/repos/${s.key}/mergeability`, {
