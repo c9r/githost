@@ -463,7 +463,7 @@ pub(crate) fn diff(cfg: &Cfg, g: &gix::Repository, o: &Value) -> Res<Out> {
 }
 
 /// `{key, ours, theirs, method?, fastForward?, dryRun, message, name, email, author?: {name, email}}`
-/// → `{method, oid, conflicts, conflictCommit?, commits?, pack?: {key, objects, bytes}}`; the pack is
+/// → `{method, oid, conflicts, conflictCommit?, commits?, pack?: {key, objects, bytes}, commit?}`; the pack is
 /// stored in R2 under `key`. `method` in: "merge" (default), "squash", "rebase" (see `merge.rs`).
 /// `method` out: "up-to-date" (theirs already in ours), "fast-forward", the method asked for, or
 /// "conflict" (with the paths, and for rebase the head-side commit that conflicted).
@@ -486,10 +486,15 @@ fn merge(cfg: &Cfg, repo: &str, g: gix::Repository, o: &Value) -> Res<Out> {
         sessions: o.get("sessions").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).take(20).map(str::to_owned).collect()).unwrap_or_default(),
     };
     let g = if dry { g.with_object_memory() } else { g };
+    // The new tip as a commit (`commit_json`), for callers that describe it (the merge queue's
+    // merge_group.head_commit); never on a dry run, whose objects are in memory only.
+    let described = |id: ObjectId| -> Res<Value> { if dry { Ok(Value::Null) } else { commit_json(&g.find_commit(id)?) } };
     let (method, commit, commits, rewritten) = match run(&g, ours, theirs, &opts)? {
-        Outcome::UpToDate => return Ok(Out::Json(200, json!({"method": "up-to-date", "oid": ours.to_string(), "conflicts": []}))),
+        Outcome::UpToDate => {
+            return Ok(Out::Json(200, json!({"method": "up-to-date", "oid": ours.to_string(), "conflicts": [], "commit": described(ours)?})));
+        }
         Outcome::FastForward(t) => {
-            return Ok(Out::Json(200, json!({"method": "fast-forward", "oid": t.to_string(), "conflicts": []})));
+            return Ok(Out::Json(200, json!({"method": "fast-forward", "oid": t.to_string(), "conflicts": [], "commit": described(t)?})));
         }
         Outcome::Conflict { paths, commit } => {
             return Ok(Out::Json(
@@ -507,6 +512,7 @@ fn merge(cfg: &Cfg, repo: &str, g: gix::Repository, o: &Value) -> Res<Out> {
         200,
         json!({
             "method": method.as_str(), "oid": commit.to_string(), "conflicts": [], "commits": commits, "pack": pack,
+            "commit": described(commit)?,
             // Provenance: rebase's [old, new] pairs, so the gateway copies each original's session.
             "rewritten": rewritten.iter().map(|(a, b)| [a.to_string(), b.to_string()]).collect::<Vec<_>>(),
         }),
