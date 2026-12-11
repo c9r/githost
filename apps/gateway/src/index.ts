@@ -174,6 +174,9 @@ export const BINDINGS: Record<string, BindingKind> = {
   ENGINE: "durable-object",
   RUNNER: "durable-object",
   SEARCH: "durable-object",
+  // Global read copies (src/mirror.ts): one per statement run or batch.
+  DB_ACCOUNTS: "d1",
+  DB_INDEX: "d1",
   PACKS: "r2",
   WEB: "service",
   EVENTS: "service",
