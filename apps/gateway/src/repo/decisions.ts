@@ -820,9 +820,17 @@ export function askRunApproval(sql: SqlStorage, run: { id: number; workflow: str
  */
 export function approveRun(sql: SqlStorage, runId: number, prNumber: number | null, approver: { id?: number; login: string; type: string; owner?: string | null }, now: number): string | null {
   const who: Decider = { id: approver.id || -1, login: approver.login, type: approver.type === "Bot" ? "Bot" : "User", owner: approver.owner ?? null, role: "write" };
+  // The author rule by canDecide itself (one entry point, as reviewCheck): the approver as a
+  // synthetic holder of a run_approval on the PR's base. No allowSelf: a run's author never lets
+  // its own code run, whatever an admin allowed for reviews.
   const au = prNumber ? pullAuthor(sql, prNumber) : null;
-  const author = au ? { login: au.login, id: au.id, owner: au.owner } : null;
-  if (author && isAuthorish(who, author)) return "the pull request's author (or its agent, or its owner) can't approve its own run";
+  if (au) {
+    const me: PrincipalRef = { id: who.id, login: who.login };
+    const f: DecisionFacts = { kind: "run_approval", ref: au.target, state: "open", asked_of: me, holder: me, chain: [], author: { login: au.login, id: au.id, owner: au.owner } };
+    const c = canDecide(f, who, "approve");
+    // With write given (the route checked it), the author rule is the only refusal left.
+    if (!c.ok) return "the pull request's author (or its agent, or its owner) can't approve its own run";
+  }
   let rows: Row[];
   try {
     rows = sql.exec<Row>("SELECT * FROM decisions WHERE kind = 'run_approval' AND subject = ? AND state = 'open' LIMIT 1", runId).toArray();
