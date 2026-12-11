@@ -46,6 +46,8 @@ const EVICT_BATCH = 1000;
 /** An upload not completed in this long no longer holds its space. */
 const STALE_UPLOAD_MS = 6 * 3600_000;
 
+// Frozen: version 1 of the Repo DO's "ci" migrations (repo/schema.ts).
+// Change these tables with a new migration there, never here (src/migrate.ts, docs/UPGRADING.md).
 export const CACHE_SCHEMA = `
   CREATE TABLE IF NOT EXISTS ci_caches (
     id INTEGER PRIMARY KEY AUTOINCREMENT, scope TEXT NOT NULL, key TEXT NOT NULL, version TEXT NOT NULL,

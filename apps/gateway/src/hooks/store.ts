@@ -48,6 +48,8 @@ export const KEEP_DELIVERIES = 500;
 /** Stored request bodies past this are cut (redelivery then sends the event re-built). */
 const MAX_STORED_BODY = 256_000;
 
+// Frozen: version 1 of the Repo DO's "hooks" migrations (repo/schema.ts).
+// Change these tables with a new migration there, never here (src/migrate.ts, docs/UPGRADING.md).
 export function ensureHookTables(sql: SqlStorage): void {
   sql.exec(`
     CREATE TABLE IF NOT EXISTS hooks (
