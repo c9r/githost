@@ -43,6 +43,15 @@ export const MAX_PLAN = 10;
 /** Repositories one request may touch (authorize: 1 + repos + owners Durable Object calls). */
 export const MAX_REPOS = 3;
 
+/**
+ * createPullRequest's input names another repository's branch (a fork's): by headRepositoryId,
+ * or by an "owner:branch" headRefName (planned as a fork whatever the owner: the dearer path).
+ */
+export const isForkPull = (input: unknown): boolean => {
+  const i = (input ?? {}) as { headRepositoryId?: unknown; repositoryId?: unknown; headRefName?: unknown };
+  return (i.headRepositoryId != null && i.headRepositoryId !== i.repositoryId) || (typeof i.headRefName === "string" && i.headRefName.includes(":"));
+};
+
 export interface Plan {
   nodes: number;
   depth: number;
@@ -107,7 +116,9 @@ export function planOf(schema: GraphQLSchema, doc: DocumentNode, op: OperationDe
       if (!owner || !(isObjectType(owner) || isInterfaceType(owner))) continue; // validation reports it
       const def = owner.getFields()[name];
       const a = args(f);
-      for (const v of Object.values(a)) scanIds(v);
+      // A fork's head (createPullRequest's headRepositoryId) is the REST route's to authorize, not ours.
+      const fork = owner.name === "Mutation" && name === "createPullRequest" && isForkPull(a.input);
+      for (const v of Object.values(fork ? { ...a, input: { ...(a.input as object), headRepositoryId: null } } : a)) scanIds(v);
       if (type.name === "Query" && name === "repository" && typeof a.owner === "string" && typeof a.name === "string") addRepo(parseRepo(`${a.owner}/${a.name}`));
       if (type.name === "Query" && name === "search" && typeof a.query === "string") for (const m of a.query.matchAll(/(?:^|\s)repo:(\S+)/g)) addRepo(parseRepo(m[1]));
 
@@ -125,16 +136,9 @@ export function planOf(schema: GraphQLSchema, doc: DocumentNode, op: OperationDe
         routeCost += src.cost;
         plan.sources.push(src.name);
       };
-      // Pull requests from a fork's branch are REST's (POST …/pulls: the fork's own authorization
-      // and pack adoption cost more than a GraphQL request may plan).
-      if (key === "Mutation.createPullRequest") {
-        const i = (a.input ?? {}) as { headRepositoryId?: unknown; repositoryId?: unknown };
-        if (i.headRepositoryId != null && i.headRepositoryId !== i.repositoryId)
-          plan.errors.push(err("RESOURCE_LIMITS_EXCEEDED", "githost opens pull requests from a fork over REST only (through GraphQL it would cost more than the 10 subrequests a request may make): POST /api/v3/repos/{owner}/{repo}/pulls with head \"owner:branch\", e.g. gh api repos/{owner}/{repo}/pulls -f head=owner:branch -f base=main -f title=…", f, fieldPath));
-      }
       const call = CALLS[key];
       const free = !!FREE_WITH[key] && have.has(FREE_WITH[key]);
-      if (call && !free) charge(SOURCE[call], `/${f.alias?.value ?? name}${JSON.stringify(a)}`);
+      if (call && !free) charge(SOURCE[fork ? "createForkPullRequest" : call], `/${f.alias?.value ?? name}${JSON.stringify(a)}`);
       if (CALLS_AFTER[key] && (!call || free) && (a.after || a.before)) charge(SOURCE[CALLS_AFTER[key]], `/${f.alias?.value ?? name}${JSON.stringify(a)}`);
       const need = NEEDS[key];
       if (need && !have.has(need)) {
