@@ -79,4 +79,4 @@ try {
   if (status === 0 && !args.includes("--keep")) rmSync(shots, { recursive: true, force: true });
   rmSync(harness, { recursive: true, force: true });
 }
-process.exit(status);
+process.exit(status ?? 1);
