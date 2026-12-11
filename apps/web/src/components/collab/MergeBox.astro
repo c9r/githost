@@ -27,7 +27,7 @@ interface Props {
   canComment?: boolean;
   /** The head's check runs and statuses, to link a required check to its run. */
   checks?: CheckRun[];
-  /** The viewer's answer counts toward the rule (said in the head's subline). */
+  /** The viewer's approval would count toward the rule (said in the head's subline). */
   counts?: boolean;
   statuses?: CommitStatus[];
 }
@@ -96,7 +96,7 @@ const title = `Merge pull request #${pull.number} from ${pull.head.ref}`;
     <div class="mb-head">
       <div class="mb-head-text">
         <h2 id="merge-h" class="mb-title">{headline}</h2>
-        <p class="mb-sub">{sub}{counts && !can.ok ? " Your answer counts." : ""}</p>
+        <p class="mb-sub">{sub}{counts && !can.ok ? " Your approval would count." : ""}</p>
       </div>
       {Astro.slots.has("act") && <div class="mb-act"><slot name="act" /></div>}
     </div>
