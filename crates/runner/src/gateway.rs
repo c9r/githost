@@ -61,6 +61,18 @@ pub struct Dispatch {
     /// The repository's configuration variables as of the dispatch: the `vars` context (not masked).
     #[serde(default)]
     pub vars: BTreeMap<String, String>,
+    /// A `merge_group` dispatch: the queue's base branch and commit (the head is `sha` at `ref`,
+    /// the `gh-readonly-queue/...` ref).
+    #[serde(default)]
+    pub merge_group: Option<MergeGroup>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct MergeGroup {
+    /// The full ref the group merges into: `refs/heads/main`.
+    pub base_ref: String,
+    pub base_sha: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -92,6 +104,9 @@ pub struct RegisterReq {
     /// The workflow's `concurrency:`, evaluated.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub concurrency: Option<ConcurrencyReq>,
+    /// The head commit's subject (its message's first line): a push run's display_title, as on GitHub.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub title: Option<String>,
 }
 
 /// A concurrency group to hold (a run at registration, a job before it starts).

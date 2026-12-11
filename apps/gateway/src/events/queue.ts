@@ -56,7 +56,7 @@ export function collabWants(b: QueueBody): boolean {
 /** Downstream queues and what each one gets (the envelope, unchanged). */
 export const ROUTES: Route[] = [
   { binding: "INDEX_QUEUE", wants: () => true },
-  { binding: "CI_QUEUE", wants: (b) => b.type === "push" || b.type === "pull_request" },
+  { binding: "CI_QUEUE", wants: (b) => b.type === "push" || b.type === "pull_request" || b.type === "merge_group" },
   // Collab (pulls/consumer.ts), from the envelope's data alone: pushes whose Repo DO named the
   // branch's outgoing fork pull requests; pushes that move the default branch (their commit
   // messages close and reference issues); a public repository's references to other ones.

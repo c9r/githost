@@ -1440,6 +1440,7 @@ async function codeReads({ alice, rita, olga }) {
     put("README.md", "# Title\n\nSee [a](a.txt), [the dir](d), [top](#title) and [x](javascript:alert(1)).\n\n![logo](img.png)\n\n<script>alert(1)</script><img src=x onerror=alert(1)>\n\n- [x] done\n");
     put("img.png", Buffer.from("89504e470d0a1a0a", "hex"));
     put("d/README.txt", "plain <b>text</b>\n");
+    put("d/guide.md", "# Guide\n\nBack [up](../a.txt).\n\n```mermaid\ngraph TD; A-->B\n```\n");
     await commit("docs: readme");
     await git(w, "push", "-q", remote(R, alice), "docs");
     await git(w, "checkout", "-q", "main");
@@ -1458,6 +1459,16 @@ async function codeReads({ alice, rita, olga }) {
     const t = await call("GET", `${A}/readme?ref=docs&path=d`, as);
     eq([t.json.name, t.json.markup, t.json.html], ["README.txt", "text", "<pre>plain &lt;b&gt;text&lt;/b&gt;\n</pre>"], "text README");
     eq((await call("GET", `${A}/readme?ref=main`, as)).status, 404, "no README on main");
+    // Any Markdown file renders, links from its own directory; other files are a 422.
+    const g = await call("GET", `${A}/readme?ref=docs&path=d%2Fguide.md`, as);
+    expect(sub(g) <= 5, `subrequests ${sub(g)}`);
+    eq([g.status, g.json.name, g.json.path, g.json.markup], [200, "guide.md", "d/guide.md", "markdown"], "readme of a Markdown file");
+    expect(/href="\/acceptance\/[^"]+\/blob\?ref=[^"]*&amp;path=a\.txt"/.test(g.json.html), `link from the file's directory: ${g.json.html}`);
+    expect(g.json.html.includes('<code class="language-mermaid">'), `mermaid block kept for the island: ${g.json.html}`);
+    const f = await call("GET", `${A}/readme?ref=docs&path=d%2FREADME.txt`, as);
+    eq(f.status, 422, "readme of a non-Markdown file");
+    const md = await call("GET", `${A}/readme?ref=main&path=README.md`, as);
+    eq(md.status, 404, "readme of a file that isn't there");
     const img = await call("GET", `${A}/raw?ref=docs&path=img.png`, as);
     eq([img.headers.get("content-type"), img.headers.get("x-content-type-options"), img.headers.get("cross-origin-resource-policy")], ["image/png", "nosniff", "same-origin"], "raw image headers");
     const v = await call("GET", `${V}/readme?ref=docs`, as);
