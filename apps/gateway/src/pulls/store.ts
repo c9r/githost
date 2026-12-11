@@ -1,6 +1,11 @@
 // The pull part of a pull request, in the Repo DO. A pull request is an issue (../issues/store.ts)
 // plus a `reviews` row with the same number: the review model refs/for pushes always used,
 // extended. Synchronous, inside the caller's transaction.
+//
+// Names: on the surface it is only ever a pull request. `reviews`, `refs/reviews/<n>` and the
+// `review.*` emits are internal; the emits are the deprecated feed alias (CHANGELOG 0.1.0) that
+// the feed serves only when asked by type, and they go in 0.2.0 (each act's event is the
+// pull_request family's, from record()).
 import { type PullProvenance, pullProvenance } from "../provenance/store";
 import type { Kind } from "../registry";
 import type { Association } from "../auth/can";
@@ -568,7 +573,7 @@ export function submitReview(
     const chk = reviewCheck(db.sql, n, actorDecider(a));
     if (!chk.ok) refuse(422, `you can't approve or request changes on this pull request: ${chk.reason}`);
   }
-  if (r.state === "merged") refuse(409, "review is merged");
+  if (r.state === "merged") refuse(409, "pull request is merged");
   if (r.state === "closed") refuse(422, "pull request is closed");
   if (p.commitId && p.commitId !== r.head) refuse(422, "commit_id is not the pull request's head; review the current head");
   const verdict = p.event === "APPROVE" ? "approve" : p.event === "REQUEST_CHANGES" ? "reject" : "comment";
