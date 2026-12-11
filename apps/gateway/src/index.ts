@@ -154,7 +154,10 @@ async function route(req: Request, env: Env): Promise<Response> {
     // GraphQL: the subset gh sends, bounded before it runs (api/graphql/).
     if (path === "/api/graphql") return graphqlHttp(req, env, url);
     if (path.startsWith("/api/")) return api(req, env, url);
-    if (path.startsWith("/internal/")) return internal(req, env, url);
+    // The engine's and runner's door, on the public route only where they are native processes on
+    // loopback (wrangler.jsonc, serve). With the ENGINE Container binding (wrangler.production.jsonc)
+    // it doesn't exist here at all: containers reach it through EngineEgress and RunnerEgress.
+    if (path.startsWith("/internal/") && !env.ENGINE) return internal(req, env, url);
     const m = GIT_PATH.exec(path);
     const repo = m && parseRepo(m[2] === undefined ? m[1] : `${m[1]}/${m[2]}`);
     if (m && repo) return git(req, env, url, repo, m[3]);
