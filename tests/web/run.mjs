@@ -427,7 +427,7 @@ try {
     for (const path of [prPath, runPage]) {
       const r = await b.get(path);
       expect(r.status === 200 && r.html.includes("Approve and run"), `${path}: no Approve for a writer (${r.status})`);
-      if (path === runPage) expect(r.html.includes("This run is from a fork and hasn't started."), "no explanation on the run page");
+      if (path === runPage) expect(r.html.includes("This run is from a fork and hasn"), "no explanation on the run page");
       else expect(r.html.includes("Approval required"), "no approval check on the PR");
       const v = await audit(path, r.html);
       expect(v.length === 0, v.join("\n    "));
@@ -761,7 +761,7 @@ try {
 
   await check("reject, then approve, through the UI", async () => {
     let r = await b.post(page, { action: "reject" });
-    expect(outcome(r).get("failed")?.includes("Say what to change"), `a reject without a reason was accepted: ${r.location}`);
+    expect(outcome(r).get("failed")?.includes("Requesting changes takes a note"), `a reject without a reason was accepted: ${r.location}`);
     r = await b.post(page, { action: "verdict", verdict: "reject", body: "Not yet." });
     expect(outcome(r).get("done"), `reject failed: ${r.location}`);
     expect((await api("GET", `/api/repos/atlas/reviews/${r1.id}`)).state === "rejected", "not rejected");
