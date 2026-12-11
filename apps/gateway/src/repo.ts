@@ -3,7 +3,7 @@ import type { Association } from "./auth/can";
 import { type Env, repoStub } from "./env";
 import type { Kind } from "./registry";
 import type { IndexedReview, RepoSummaryRow } from "./events/index-do";
-import { ZERO_ID } from "./wire";
+import { advertisePage, lsRefsPage, ZERO_ID } from "./wire";
 import { deletePacks, repackPlan } from "./packstore";
 import { engineFetch } from "./budget";
 import { CiStore, ciAlarm, ciOp, forgetSchema, jobLive } from "./ci/store";
@@ -51,6 +51,9 @@ import type { PreparedDelivery } from "./hooks/deliver";
 const SYSTEM: Actor = { repo: "", name: "admin", kind: "admin" };
 import { searchDocs } from "./issues/search";
 import { normalizePattern } from "./patterns";
+
+/** Refs per page of a streamed advertisement (~80 bytes each on the wire). */
+export const ADVERTISE_PAGE = 2000;
 
 export type RefRow = {
   name: string;
@@ -783,16 +786,78 @@ export class Repo extends DurableObject<Env> {
         `SELECT name, oid, peeled FROM refs UNION ALL SELECT 'refs/pull/' || id || '/head', head, NULL FROM reviews ORDER BY name`,
       )
       .toArray();
-    const names = new Set(refs.map((r) => r.name));
-    // The default branch set by PATCH /repos/:o/:r while it exists; otherwise main, master, the first.
-    const chosen = this.meta("default_branch");
-    const head =
-      (chosen && names.has(chosen) ? chosen : undefined) ??
-      ["refs/heads/main", "refs/heads/master"].find((n) => names.has(n)) ??
-      refs.find((r) => r.name.startsWith("refs/heads/"))?.name ??
-      null;
     const packs = this.sql.exec<{ key: string }>("SELECT key FROM packs ORDER BY seq").toArray().map((p) => p.key);
-    return { refs, head, packs, key: this.meta("key") };
+    return { refs, head: this.headRef(), packs, key: this.meta("key") };
+  }
+
+  /**
+   * HEAD's target: the default branch set by PATCH /repos/:o/:r while it exists; otherwise main,
+   * master, the first branch by name. A few indexed lookups, whatever the number of refs.
+   */
+  private headRef(): string | null {
+    const has = (n: string) => this.sql.exec("SELECT 1 FROM refs WHERE name = ?", n).toArray().length > 0;
+    const chosen = this.meta("default_branch");
+    if (chosen && has(chosen)) return chosen;
+    for (const n of ["refs/heads/main", "refs/heads/master"]) if (has(n)) return n;
+    // '0' follows '/': every name under refs/heads/, in order.
+    return this.sql.exec<{ name: string }>("SELECT name FROM refs WHERE name >= 'refs/heads/' AND name < 'refs/heads0' ORDER BY name LIMIT 1").toArray()[0]?.name ?? null;
+  }
+
+  /**
+   * Refs after `after` in name order, at most `limit`, with every pull request's derived
+   * refs/pull/<n>/head merged in (as `state()` lists them). Keyset paging on the refs index.
+   */
+  private refsAfter(after: string, limit: number): RefRow[] {
+    return this.sql
+      .exec<RefRow>(
+        `SELECT name, oid, peeled FROM (
+           SELECT * FROM (SELECT name, oid, peeled FROM refs WHERE name > ?1 ORDER BY name LIMIT ?2)
+           UNION ALL
+           SELECT * FROM (SELECT 'refs/pull/' || id || '/head' AS name, head AS oid, NULL AS peeled FROM reviews WHERE name > ?1 ORDER BY name LIMIT ?2)
+         ) ORDER BY name LIMIT ?2`,
+        after,
+        limit,
+      )
+      .toArray();
+  }
+
+  /**
+   * The ref advertisement (v0 info/refs, or a v2 ls-refs answer), streamed a page of
+   * ADVERTISE_PAGE refs at a time, so neither this DO nor the Worker holds the ref list: memory is
+   * flat in the number of refs, and the Worker makes one call. HEAD and the first page are read
+   * together; a repository with more refs than a page is read page by page, so a push landing
+   * mid-stream may show on later pages only (as with a fetch racing a push).
+   */
+  advertisement(o: { service: string; capabilities: string[] } | { lsRefs: string[] }): ReadableStream<Uint8Array> {
+    let after = "";
+    let first = true;
+    let head: RefRow | null = null;
+    return new ReadableStream<Uint8Array>(
+      {
+        pull: (ctl) => {
+          // A page with no ref under ls-refs' prefixes encodes to nothing; read on until a page
+          // has bytes (a pull that enqueues nothing is not pulled again) or the list ends.
+          for (;;) {
+            if (first) {
+              const name = this.headRef();
+              head = name ? { name, oid: this.cur(name), peeled: null } : null;
+            }
+            const refs = this.refsAfter(after, ADVERTISE_PAGE);
+            const last = refs.length < ADVERTISE_PAGE;
+            const page =
+              "lsRefs" in o
+                ? lsRefsPage({ args: o.lsRefs, head, refs, first, last })
+                : advertisePage({ service: o.service, capabilities: o.capabilities, head, refs, first, last });
+            first = false;
+            if (refs.length) after = refs[refs.length - 1].name;
+            if (page.length) ctl.enqueue(page);
+            if (last) return ctl.close();
+            if (page.length) return;
+          }
+        },
+      },
+      { highWaterMark: 0 },
+    );
   }
 
   /**

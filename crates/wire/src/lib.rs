@@ -191,41 +191,58 @@ pub struct Advertisement {
 
 /// The body of `GET info/refs?service=...` for the smart HTTP protocol (v0).
 pub fn advertise(a: &Advertisement) -> Vec<u8> {
+    let head = a.head.as_ref().and_then(|h| a.refs.iter().find(|r| &r.name == h));
+    advertise_page(&a.service, &a.capabilities, head, &a.refs, true, true)
+}
+
+/// One page of a v0 advertisement, so a long ref list is encoded and sent a page at a time.
+/// `first` writes the `# service` header, and the capabilities on the first line (with HEAD's
+/// symref for upload-pack); `head` is HEAD's target, an existing ref, used on the first page only.
+/// `last` writes the closing flush. Pages must come in ref order; an empty first-and-last page is
+/// the empty repository's `capabilities^{}` line.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct AdvertisePage {
+    pub service: String,
+    pub capabilities: Vec<String>,
+    #[serde(default)]
+    pub head: Option<AdvertisedRef>,
+    pub refs: Vec<AdvertisedRef>,
+    pub first: bool,
+    pub last: bool,
+}
+
+pub fn advertise_page(service: &str, capabilities: &[String], head: Option<&AdvertisedRef>, refs: &[AdvertisedRef], first: bool, last: bool) -> Vec<u8> {
+    let upload = service == "git-upload-pack";
     let mut out = Vec::new();
-    push_pkt(&mut out, format!("# service={}\n", a.service).as_bytes());
-    out.extend_from_slice(FLUSH);
-    let mut caps = a.capabilities.join(" ");
-    let head = a.head.as_ref().and_then(|h| a.refs.iter().find(|r| &r.name == h).map(|r| (h, r)));
-    if let Some((h, _)) = head {
-        if a.service == "git-upload-pack" {
-            caps = format!("{caps} symref=HEAD:{h}");
+    let mut caps = None;
+    if first {
+        push_pkt(&mut out, format!("# service={service}\n").as_bytes());
+        out.extend_from_slice(FLUSH);
+        let mut c = capabilities.join(" ");
+        if let (true, Some(h)) = (upload, head) {
+            c = format!("{c} symref=HEAD:{}", h.name);
+        }
+        caps = Some(c);
+    }
+    let mut line = |out: &mut Vec<u8>, oid: &str, name: &str| match caps.take() {
+        Some(c) => push_pkt(out, format!("{oid} {name}\0{c}\n").as_bytes()),
+        None => push_pkt(out, format!("{oid} {name}\n").as_bytes()),
+    };
+    if let (true, Some(h)) = (first && upload, head) {
+        line(&mut out, &h.oid, "HEAD");
+    }
+    for r in refs {
+        line(&mut out, &r.oid, &r.name);
+        if let (true, Some(p)) = (upload, &r.peeled) {
+            line(&mut out, p, &format!("{}^{{}}", r.name));
         }
     }
-    let mut lines: Vec<(String, String)> = Vec::new();
-    if a.service == "git-upload-pack" {
-        if let Some((_, r)) = head {
-            lines.push((r.oid.clone(), "HEAD".into()));
-        }
+    if let Some(c) = caps.take() {
+        push_pkt(&mut out, format!("{ZERO_ID} capabilities^{{}}\0{c}\n").as_bytes());
     }
-    for r in &a.refs {
-        lines.push((r.oid.clone(), r.name.clone()));
-        if a.service == "git-upload-pack" {
-            if let Some(p) = &r.peeled {
-                lines.push((p.clone(), format!("{}^{{}}", r.name)));
-            }
-        }
+    if last {
+        out.extend_from_slice(FLUSH);
     }
-    if lines.is_empty() {
-        push_pkt(&mut out, format!("{ZERO_ID} capabilities^{{}}\0{caps}\n").as_bytes());
-    }
-    for (i, (oid, name)) in lines.iter().enumerate() {
-        if i == 0 {
-            push_pkt(&mut out, format!("{oid} {name}\0{caps}\n").as_bytes());
-        } else {
-            push_pkt(&mut out, format!("{oid} {name}\n").as_bytes());
-        }
-    }
-    out.extend_from_slice(FLUSH);
     out
 }
 
@@ -421,24 +438,37 @@ pub struct LsRefs {
 
 /// The response to a v2 `ls-refs`.
 pub fn ls_refs(r: &LsRefs) -> Vec<u8> {
-    let peel = r.args.iter().any(|a| a == "peel");
-    let symrefs = r.args.iter().any(|a| a == "symrefs");
-    let prefixes: Vec<&str> = r.args.iter().filter_map(|a| a.strip_prefix("ref-prefix ")).collect();
+    let head = r.head.as_ref().and_then(|h| r.refs.iter().find(|x| &x.name == h));
+    ls_refs_page(&r.args, head, &r.refs, true, true)
+}
+
+/// One page of an `ls-refs` response (see [`AdvertisePage`]): HEAD on the first page, the flush
+/// on the last.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct LsRefsPage {
+    pub args: Vec<String>,
+    #[serde(default)]
+    pub head: Option<AdvertisedRef>,
+    pub refs: Vec<AdvertisedRef>,
+    pub first: bool,
+    pub last: bool,
+}
+
+pub fn ls_refs_page(args: &[String], head: Option<&AdvertisedRef>, refs: &[AdvertisedRef], first: bool, last: bool) -> Vec<u8> {
+    let peel = args.iter().any(|a| a == "peel");
+    let symrefs = args.iter().any(|a| a == "symrefs");
+    let prefixes: Vec<&str> = args.iter().filter_map(|a| a.strip_prefix("ref-prefix ")).collect();
     let wanted = |name: &str| prefixes.is_empty() || prefixes.iter().any(|p| name.starts_with(p));
     let mut out = Vec::new();
-    if wanted("HEAD") {
-        if let Some(h) = &r.head {
-            if let Some(target) = r.refs.iter().find(|x| &x.name == h) {
-                let mut line = format!("{} HEAD", target.oid);
-                if symrefs {
-                    line.push_str(&format!(" symref-target:{h}"));
-                }
-                line.push('\n');
-                push_pkt(&mut out, line.as_bytes());
-            }
+    if let (true, Some(target)) = (first && wanted("HEAD"), head) {
+        let mut line = format!("{} HEAD", target.oid);
+        if symrefs {
+            line.push_str(&format!(" symref-target:{}", target.name));
         }
+        line.push('\n');
+        push_pkt(&mut out, line.as_bytes());
     }
-    for x in r.refs.iter().filter(|x| wanted(&x.name)) {
+    for x in refs.iter().filter(|x| wanted(&x.name)) {
         let mut line = format!("{} {}", x.oid, x.name);
         if peel {
             if let Some(p) = &x.peeled {
@@ -448,7 +478,9 @@ pub fn ls_refs(r: &LsRefs) -> Vec<u8> {
         line.push('\n');
         push_pkt(&mut out, line.as_bytes());
     }
-    out.extend_from_slice(FLUSH);
+    if last {
+        out.extend_from_slice(FLUSH);
+    }
     out
 }
 
@@ -554,6 +586,22 @@ pub mod wasm {
         ret(serde_json::from_slice::<Advertisement>(buf).map(|a| advertise(&a)).unwrap_or_default())
     }
 
+    /// JSON `AdvertisePage` in; pkt-line bytes out (empty on bad input).
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn wire_advertise_page(ptr: *const u8, len: usize) -> u64 {
+        let buf = unsafe { input(ptr, len) };
+        ret(serde_json::from_slice::<AdvertisePage>(buf)
+            .map(|a| advertise_page(&a.service, &a.capabilities, a.head.as_ref(), &a.refs, a.first, a.last))
+            .unwrap_or_default())
+    }
+
+    /// JSON `LsRefsPage` in; pkt-line bytes out (empty on bad input).
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn wire_ls_refs_page(ptr: *const u8, len: usize) -> u64 {
+        let buf = unsafe { input(ptr, len) };
+        ret(serde_json::from_slice::<LsRefsPage>(buf).map(|r| ls_refs_page(&r.args, r.head.as_ref(), &r.refs, r.first, r.last)).unwrap_or_default())
+    }
+
     /// JSON `ReportStatus` in; pkt-line bytes out (empty on bad input).
     #[unsafe(no_mangle)]
     pub unsafe extern "C" fn wire_report_status(ptr: *const u8, len: usize) -> u64 {
@@ -635,6 +683,47 @@ pub mod wasm {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn refs(n: usize) -> Vec<AdvertisedRef> {
+        (0..n)
+            .map(|i| AdvertisedRef { name: format!("refs/heads/b{i:05}"), oid: format!("{:040x}", i + 1), peeled: (i % 7 == 0).then(|| "e".repeat(40)) })
+            .collect()
+    }
+
+    #[test]
+    fn advertisement_pages_concatenate_to_the_whole() {
+        let caps = vec!["ofs-delta".to_string(), "agent=x".to_string()];
+        for (service, n) in [("git-upload-pack", 0), ("git-upload-pack", 1), ("git-upload-pack", 10), ("git-receive-pack", 10), ("git-receive-pack", 0)] {
+            let rs = refs(n);
+            let head = if n > 0 { Some(rs[n / 2].name.clone()) } else { None };
+            let whole = advertise(&Advertisement { service: service.into(), refs: refs(n), head: head.clone(), capabilities: caps.clone() });
+            let h = head.as_ref().and_then(|h| rs.iter().find(|r| &r.name == h));
+            for size in [1, 3, 4, 100] {
+                let chunks: Vec<&[AdvertisedRef]> = if rs.is_empty() { vec![&rs[..]] } else { rs.chunks(size).collect() };
+                // A last page may also be empty (the list ended exactly on a page boundary).
+                let mut paged: Vec<u8> = Vec::new();
+                for (i, c) in chunks.iter().enumerate() {
+                    paged.extend(advertise_page(service, &caps, h, c, i == 0, false));
+                }
+                paged.extend(advertise_page(service, &caps, h, &[], chunks.is_empty(), true));
+                assert_eq!(String::from_utf8_lossy(&paged), String::from_utf8_lossy(&whole), "{service} n={n} size={size}");
+            }
+        }
+    }
+
+    #[test]
+    fn ls_refs_pages_concatenate_to_the_whole() {
+        let rs = refs(9);
+        for args in [vec![], vec!["peel".to_string(), "symrefs".to_string(), "ref-prefix HEAD".to_string(), "ref-prefix refs/heads/b0000".to_string()]] {
+            let whole = ls_refs(&LsRefs { refs: refs(9), head: Some(rs[3].name.clone()), args: args.clone() });
+            let mut paged = Vec::new();
+            for (i, c) in rs.chunks(4).enumerate() {
+                paged.extend(ls_refs_page(&args, Some(&rs[3]), c, i == 0, false));
+            }
+            paged.extend(ls_refs_page(&args, Some(&rs[3]), &[], false, true));
+            assert_eq!(paged, whole);
+        }
+    }
 
     #[test]
     fn commands_roundtrip() {
