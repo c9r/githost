@@ -88,6 +88,12 @@ export async function capture(page, { clip } = {}) {
   let why = "no frame";
   const cdp = await page.context().newCDPSession(page);
   try {
+    if (dpr > 1) {
+      const png = await zoomed(page, cdp, clip ?? { x: 0, y: 0, width: vp.width, height: vp.height }, vp, dpr);
+      if (png) return png;
+      why = `no frame at ${dpr}x`;
+      throw null;
+    }
     for (let attempt = 0; attempt < 2; attempt++) {
       const img = await screencastFrame(page, cdp);
       if (!img) break;
@@ -107,13 +113,50 @@ export async function capture(page, { clip } = {}) {
       await settle(page);
     }
   } catch (e) {
-    why = e.message.split("\n")[0];
+    if (e) why = e.message.split("\n")[0];
   } finally {
     await cdp.detach().catch(() => {});
+    // Detaching drops the device metrics this session set, Playwright's with them: have Playwright
+    // put its own back (the page's size and devicePixelRatio).
+    // (A same-size call is a no-op, hence the step through another size.)
+    if (dpr > 1) { await page.setViewportSize({ width: vp.width + 1, height: vp.height }); await page.setViewportSize(vp); }
   }
   captures.screenshots++;
   console.log(`WARN ui: screencast gave no usable frame (${why}); a screenshot instead`);
   return page.screenshot({ animations: "disabled", caret: "hide", ...(clip ? { clip } : {}) });
+}
+
+/**
+ * A screencast frame is the window's surface at 1x whatever the emulated devicePixelRatio, so a
+ * crop at 2x is rendered the way a clipped screenshot is: the device metrics' `viewport` override
+ * draws a region of the page, scaled, at the frame's top-left, unseen by the page. Layout runs at 1x
+ * meanwhile (the region scaled up); the page's own metrics are put back after. A region larger
+ * than one frame comes in tiles.
+ */
+async function zoomed(page, cdp, clip, vp, scale) {
+  const { sx, sy } = await page.evaluate(() => ({ sx: window.scrollX, sy: window.scrollY }));
+  const r = { x: Math.max(0, clip.x), y: Math.max(0, clip.y) };
+  r.width = Math.min(vp.width, clip.x + clip.width) - r.x;
+  r.height = Math.min(vp.height, clip.y + clip.height) - r.y;
+  const out = new PNG({ width: Math.round(r.width * scale), height: Math.round(r.height * scale) });
+  const metrics = { width: vp.width, height: vp.height, mobile: false };
+  try {
+    let tw = 0, th = 0;
+    for (let ty = 0; ty < r.height; ty += th) for (let tx = 0; tx < r.width; tx += tw) {
+      // The first tile learns the frame's size; later tiles fill it.
+      const w = tw || Math.min(r.width, 200), h = th || Math.min(r.height, 100);
+      await cdp.send("Emulation.setDeviceMetricsOverride", { ...metrics, deviceScaleFactor: 1, viewport: { x: sx + r.x + tx, y: sy + r.y + ty, width: w, height: h, scale } });
+      await settle(page);
+      const img = await screencastFrame(page, cdp);
+      if (!img) return null;
+      if (!tw) { tw = Math.floor(img.width / scale); th = Math.floor(img.height / scale); tx -= tw; continue; } // retake at full size
+      const cw = Math.min(img.width, out.width - Math.round(tx * scale)), ch = Math.min(img.height, out.height - Math.round(ty * scale));
+      PNG.bitblt(img, out, 0, 0, cw, ch, Math.round(tx * scale), Math.round(ty * scale));
+    }
+  } finally {
+    await cdp.send("Emulation.clearDeviceMetricsOverride").catch(() => {});
+  }
+  return PNG.sync.write(out);
 }
 
 /** A clip (CSS px, viewport-relative) in device pixels, kept inside the viewport. */
