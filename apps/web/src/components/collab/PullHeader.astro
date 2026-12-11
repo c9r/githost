@@ -72,7 +72,7 @@ const queued = open ? (pull.merge_queue_entry ?? null) : null;
       ) : (
         <span><Who name={pull.user.login} kind={kindOf(pull.user)} showKind forWhom={owners.get(pull.user.login)} /> {pull.state === "open" ? "wants to merge" : "proposed merging"} {count}into <Ref name={pull.base.ref} /> from <Ref name={pull.head.ref} /></span>
       )}
-      {session && <Session url={session.url} />}
+      {session && !Astro.slots.has("evidence") && <Session url={session.url} />}
     </p>
     {queued ? (
       <NextBand tone="merger" mine={false} icon="git-merge">
