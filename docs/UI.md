@@ -489,7 +489,7 @@ repeat run to run), signs in as the seeded admin and, for /-/ui, Needs you, a PR
 and files, the Code tab, Actions, notifications and settings, light and dark, 1440 and 390:
 
 1. **Visual diff.** A full-page shot at 1x, compared with `tests/ui/baselines/<page>.<theme>.<width>.png`
-   (pixelmatch, exact colours (threshold 0), anti-aliased pixels ignored, 0 differing pixels allowed). Before the
+   (pixelmatch, exact colors (threshold 0), anti-aliased pixels ignored, 0 differing pixels allowed). Before the
    shot, relative times are read at `SEED_NOW`, the serve's port, commit ids and a running job's
    elapsed time are fixed (`tests/ui/shoot.mjs` `normalize`), and text is drawn without smoothing:
    same layout and glyphs, no anti-aliasing noise, PNGs five times smaller. A failure prints, per

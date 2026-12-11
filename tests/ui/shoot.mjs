@@ -3,7 +3,7 @@ import { PNG } from "pngjs";
 import pixelmatch from "pixelmatch";
 import { stateRule, FORCE_SELECTOR } from "./rule.mjs";
 
-// pixelmatch's per-pixel colour threshold and how many differing pixels a page may have. Exact:
+// pixelmatch's per-pixel color threshold and how many differing pixels a page may have. Exact:
 // with text unsmoothed and the seed frozen, repeated runs differ by 0 pixels (program repo,
 // projects/design/notebooks/gate.md), and pixelmatch's default 0.1 let a light fill
 // (rgb(221,221,238) on rgb(246,247,249)) through. Anti-aliased pixels (icons) are still ignored.
@@ -12,7 +12,7 @@ export const MAX_DIFF_PIXELS = 0;
 
 /**
  * Freeze what the seed can't: every <time> reads as it would at the seed's "now" (Time.astro's
- * relative(), copied), not at the wall clock's; `mask` selectors are painted over in a flat colour.
+ * relative(), copied), not at the wall clock's; `mask` selectors are painted over in a flat color.
  * Also hides the caret and scrollbars, stops animations and transitions, and turns off font smoothing.
  */
 export async function normalize(page, { now, mask = [] }) {
