@@ -143,7 +143,8 @@ fn serve(st: &Arc<Mutex<State>>, repos: &Path, mut req: tiny_http::Request) {
                     files.push(json!({"path": format!(".github/workflows/{n}"), "content": String::from_utf8_lossy(&b.stdout)}));
                 }
             }
-            json_resp(req, json!({"files": files, "truncated": false}));
+            // A repository named "toobig" answers as the engine does past its caps.
+            json_resp(req, json!({"files": files, "truncated": *name == "toobig"}));
         }
         ["internal", "ci", "git", owner, name, "git-upload-pack"] => {
             let dir = repos.join(owner).join(name);
@@ -1235,5 +1236,14 @@ fn dispatch_reads_workflows_before_fetching() {
     dispatch::handle(&sh, push("acme/nowf", &sha3, Some(&sha2)));
     assert_eq!(fake.conclusion("a"), "success", "{}", fake.log("a"));
     assert_eq!(fake.state.lock().unwrap().fetches[1..], ["tree:0".to_string(), String::new()]);
+    // Past the engine's caps: no subset runs, nothing is fetched, and the failure shows as a run.
+    let n = fake.state.lock().unwrap().fetches.len();
+    let sha4 = commit(&repos, "acme/toobig", &[(".github/workflows/p.yml", &wf.replace("paths: ['src/**']", "branches: [main]"))]);
+    dispatch::handle(&sh, push("acme/toobig", &sha4, None));
+    let s = fake.state.lock().unwrap();
+    assert_eq!(s.fetches.len(), n, "fetched past the caps");
+    let run = s.runs.iter().rev().find(|r| r["repo"] == "acme/toobig").expect("no run for the failure");
+    assert_eq!(run["workflowPath"], ".github/workflows", "{run}");
+    drop(s);
     std::fs::remove_dir_all(&root).ok();
 }
