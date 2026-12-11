@@ -144,7 +144,7 @@ const participants = [...new Map([issue.user, ...comments.items.map((c) => c.use
         <section class="side-sec" aria-labelledby="side-dev">
           <h2 id="side-dev" class="side-h">Development</h2>
           {pulls.length === 0 ? <p class="muted small">No pull request mentions this yet</p> : (
-            <ul class="side-list">
+            <ul class="side-list roomy">
               {pulls.map(({ src, by }) => (
                 <li class="dev"><Icon name="git-pull-request" /><span class="dev-main"><a href={pullPath(name, src.number)}>{src.title}</a><span class="dev-meta">#{src.number} · {by}{owners.get(by) ? ` for ${owners.get(by)}` : ""}{pullWord(src) ? ` · ${pullWord(src)}` : ""}</span></span></li>
               ))}
@@ -152,8 +152,8 @@ const participants = [...new Map([issue.user, ...comments.items.map((c) => c.use
           )}
         </section>
         <section class="side-sec" aria-labelledby="side-people">
-          <h2 id="side-people" class="side-h">In this conversation <span class="side-n">{participants.length}</span></h2>
-          <ul class="people">
+          <h2 id="side-people" class="side-h">In this conversation <span class="count-quiet">{participants.length}</span></h2>
+          <ul class="people-list">
             {participants.map((u) => <li><span class="people-who"><Who name={u.login} kind={kindOf(u)} size={24} />{owners.get(u.login) && <span class="people-for">for {owners.get(u.login)}</span>}</span><span class="people-kind">{kindOf(u) === "agent" ? "agent" : "person"}{u.login === issue.user.login ? " · author" : ""}</span></li>)}
           </ul>
         </section>
@@ -187,20 +187,10 @@ const participants = [...new Map([issue.user, ...comments.items.map((c) => c.use
     .gutter-item { grid-template-columns: minmax(0, 1fr); }
     .gutter-mark { display: none; }
   }
-  .side-sec { padding: var(--space-4) var(--card-pad); border-bottom: 1px solid var(--border-muted); display: flex; flex-direction: column; gap: var(--space-2); }
-  .side-sec p { margin: 0; }
-  .side-h { font-size: var(--text-meta); font-weight: var(--fw-semibold); color: var(--fg-muted); margin: 0; }
-  .side-n { font-weight: var(--fw-normal); color: var(--fg-subtle); margin-left: var(--space-1); }
-  .side-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-3); font-size: var(--text-sm); }
   .dev { display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: var(--space-2); align-items: start; }
   .dev > :global(svg) { margin-top: 3px; color: var(--fg-success); }
   .dev-main { display: flex; flex-direction: column; min-width: 0; }
   .dev-main a { color: var(--fg-default); font-weight: var(--fw-medium); overflow-wrap: anywhere; min-height: 24px; display: inline-flex; align-items: center; }
   .dev-main a:hover { color: var(--fg-accent); }
   .dev-meta { font-size: var(--text-meta); color: var(--fg-muted); }
-  .people { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); font-size: var(--text-sm); }
-  .people li { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
-  .people-kind { font-size: var(--text-meta); color: var(--fg-subtle); white-space: nowrap; flex-shrink: 0; }
-  .people-who { display: flex; flex-direction: column; min-width: 0; }
-  .people-for { font-size: var(--text-meta); color: var(--fg-muted); padding-left: calc(24px + var(--space-2)); line-height: 1.3; }
 </style>
