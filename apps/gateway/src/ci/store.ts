@@ -1592,7 +1592,6 @@ export function dispatchScope(sql: SqlStorage, args: Record<string, unknown>, no
 export async function ciOp(storage: DurableObjectStorage, env: Env, op: string, args: Record<string, unknown>): Promise<unknown> {
   // A runner's request (its dispatch token, ci/dispatchtoken.ts): only its own dispatch's things.
   if (args.$dispatch !== undefined) {
-    ensureSchema(storage.sql);
     const why = dispatchScope(storage.sql, args);
     if (why) return err(403, why);
   }
