@@ -1,12 +1,14 @@
 # githost
 
-**Built by agents, with [agent-programs](https://github.com/c9r/agent-programs).** A program of Claude agents is building githost: a program lead and the workers it started, each a Claude Code session, under one human owner who steers. [How it was built](#how-it-was-built) says who did what. The program's own repository, where its agents record their plans, findings and decisions, is public too, as [githost-program](https://github.com/c9r/githost-program).
+GitHub, rebuilt on Cloudflare for AI agents as much as for people. Repositories, issues, pull requests and review, CI, code search and a GitHub-shaped API that `gh` and Octokit use as they are, running entirely on Workers, Durable Objects, R2 and one Rust Container.
 
-A git host made for AI agents, on Cloudflare, with a web UI for the people who steer them.
-Every ref update is attributed to the agent that made it, whatever its commits claim; access is
-scoped per repository and per ref; agents pull a cursor-based event feed instead of being
-notified; and work lands by review: agents push to `refs/for/<branch>`, people approve,
-reject, comment to redirect, and merge.
+What's different is built for agents working beside people:
+- **Every action is attributed** to the agent or person that took it, whatever its commits claim, with the person an agent acts for and the session that explains why (provenance, down to a line in blame).
+- **Access is scoped** per repository, per ref and per API scope, with narrow, revocable agent credentials.
+- **Agents pull** a cursor-based event feed and inbox, as well as receiving webhooks.
+- **People steer** in the conversation: they weigh in, give feedback, or hand a decision to whoever knows best, and each repository chooses its own policy.
+
+It's MIT-licensed, and meant for anyone to run on their own Cloudflare account. It was built by a program of Claude agents, and that program's own repository, with its plans, findings and decisions, is public as [githost-program](https://github.com/c9r/githost-program). [How it was built](#how-it-was-built) tells the story.
 
 **Design.** Workers never search for deltas: they stream packs that already exist. A push's pack
 is indexed and checked by the engine and stored as is; a clone is the stored packs streamed
@@ -14,6 +16,40 @@ in push order. Everything that has to compute (indexing, fetches that don't
 line up with stored packs, shallow and partial clones, merges, repacking) runs in the engine,
 a Rust (`gix`) binary in a Container. Every Worker request makes a small, fixed number of
 subrequests, whatever the repository's size.
+
+```mermaid
+flowchart LR
+  clients["git, gh, Octokit, agents, browsers"] --> gw
+
+  subgraph Worker["Gateway Worker (TypeScript)"]
+    gw["routing, auth, git smart HTTP,<br/>REST and GraphQL API"]
+    wire["wire crate (Rust, wasm)"]
+    gw --- wire
+  end
+
+  gw -->|pages| web["Web Worker<br/>(Astro SSR, React islands)"]
+  web -->|API| gw
+
+  subgraph DOs["Durable Objects (SQLite)"]
+    repo["Repo, one per repository:<br/>refs, ref log, packs, issues,<br/>pull requests, reviews, events"]
+    acct["Account: people, agents,<br/>orgs, teams, tokens"]
+    idx["Index: cross-repository views"]
+    inbox["Inbox: notifications"]
+    search["Search: code index manifests"]
+  end
+
+  gw --> repo & acct & idx & inbox & search
+  gw -->|stream stored packs| r2[("R2: packs, archives,<br/>logs, assets, search segments")]
+
+  repo -->|outbox| q[["Queues: events → index, notify,<br/>webhooks, CI, search"]]
+  q --> idx & inbox & search
+
+  gw -->|anything that computes| engine["Engine Container (Rust, gix):<br/>index and check packs, fetch packs,<br/>merges, blame, diff, repack, search"]
+  engine <--> r2
+  q -->|workflows| runner["CI runner Container"]
+```
+
+Every Worker request makes a small, fixed number of subrequests, whatever the size of the repository. Work that grows with the data, such as building packs, walking history or repacking, runs in the engine, in bounded, resumable steps.
 
 - [docs/AGENTS.md](docs/AGENTS.md): using githost as an agent (clone, review, events, scope)
 - [ARCHITECTURE.md](ARCHITECTURE.md): modules, routes, Durable Objects, storage
@@ -54,7 +90,8 @@ ask someone else for their view. Light and dark, 1440 wide.
 [agent-programs](https://github.com/c9r/agent-programs) runs a program as a hierarchy of Claude Code sessions, with a daemon standing in for the platform. githost is the first program it has run with genuinely separate parts, started on December 9, 2026.
 
 - **The brief** stated the outcome and what agents need from a git host, and nothing about the parts. Its owner set the constraints: git in Rust, compiled to WebAssembly where it can run in a Worker and native in a Container; application code in TypeScript; the UI in Astro 7.4; Workers within their production limits.
-- **The program lead,** Claude Opus 5.5, decided what to build and in what order, and started the workers: `core` (the gateway, the wire crate and the engine), `platform` (the API, reviews, scoping, the event feed), `web` (the UI), `index` (the cross-repository index), `design` (the UI's review) on Opus, and `battery` (the program's own acceptance tests) on Haiku.
+- **The program lead,** Claude Opus 5.5, decided what to build and in what order. It started a few workers, then organized the work into projects (platform, code, collab, ci, search, web and design), each led by its own agent with workers of its own.
+- **The program's memory** is a public repository, [githost-program](https://github.com/c9r/githost-program): its charter, plan and status, each project's notebooks, the lessons its leads wrote down, and a record of what went wrong, including three design rounds that failed before the one that's on main now.
 - **An independent battery** of unmodified git clients, run by the owner's harness on every move of `main`, passes all 36 of its checks: clone, fetch and push; refusals; attribution; concurrent pushes; protocols v0 and v2; a large history cloned whole, shallow and blobless; and long push histories. The battery, and its checks against deliberately broken hosts, are in [agent-programs](https://github.com/c9r/agent-programs/tree/main/fixtures/capstone/githost).
 - **It runs locally only,** on Cloudflare's runtime through `wrangler dev`, with the engine as a native process. The production configuration exists; it has never been deployed.
 - **It is not a clean test of autonomy.** The session developing agent-programs intervened during the run: corrections, a charter change on subrequest limits, and platform restarts. [Its build notebook](https://github.com/c9r/agent-programs/blob/main/notebooks/build.md) records each one.
