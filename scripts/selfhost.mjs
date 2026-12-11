@@ -1,0 +1,437 @@
+#!/usr/bin/env node
+// `pnpm selfhost`: provision and deploy a githost instance on your own Cloudflare account, or
+// upgrade it. docs/SELFHOST.md is the guide; this is the command it runs.
+//
+//   pnpm selfhost [--host git.example.com] [--account <id>] [--prefix githost]
+//                 [--images prebuilt|docker] [--image-source ghcr.io/<owner>]
+//                 [--acceptance] [--new-claim] [--dry-run]
+//
+// Every step finds what exists before creating anything, so rerunning is safe, and rerunning after
+// `git pull` is the upgrade. In order:
+//   1. the instance's settings (githost.config.jsonc: asked for once, then read)
+//   2. the Cloudflare account (wrangler whoami)
+//   3. build what deploys: wire.wasm and the web UI
+//   4. D1 databases, the R2 bucket and its lifecycle rules, queues (all read from
+//      apps/gateway/wrangler.production.jsonc, so a binding added there is created next run)
+//   5. container images: CI's prebuilt image for this checkout, copied into the account's registry
+//      and pinned by digest (or built with Docker, --images docker)
+//   6. render the instance's wrangler configs; generate the secrets that don't exist yet
+//   7. deploy the gateway and the web UI (Durable Objects and containers deploy with the gateway)
+//   8. migrate: ask the deployed gateway to bring every store's schema up to date
+//   9. print the URL, the first-admin claim link, and what to register with sign-in providers
+//
+// --dry-run runs all of it against a recording stand-in for wrangler's account commands and a local
+// stand-in registry, and runs `wrangler deploy --dry-run` on the generated configs: everything short
+// of uploading. Its pretend account persists in .wrangler/selfhost-dry-run.json, so a second dry run
+// shows what a rerun would do (nothing new).
+import { randomBytes } from "node:crypto";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, relative } from "node:path";
+import { parseArgs } from "node:util";
+import { DEFAULTS, ask, askHidden, interactive, loadConfig, saveConfig, validHost, validPrefix } from "./selfhost/config.mjs";
+import { startRegistry } from "./selfhost/dry-registry.mjs";
+import { copyImage, dirtyInputs, imageTag, registry, root } from "./selfhost/images.mjs";
+import { parseJsonc } from "./selfhost/jsonc.mjs";
+import { GENERATED_HEADER, renamer, renderGateway, renderWeb, resourcesOf } from "./selfhost/render.mjs";
+import { isNotFound, realWrangler, recordingWrangler } from "./selfhost/wrangler.mjs";
+
+const CF_REGISTRY = "registry.cloudflare.com";
+
+/** R2 lifecycle rules for the packs bucket (docs/DEPLOY.md, "Packs" and "CI logs"). */
+const LIFECYCLE = [
+  // Temporary fetch packs a failed response left behind.
+  { name: "expire-fetch-tmp", prefix: "tmp/", days: 1 },
+  // Live CI log parts, which nothing deletes by request (whole logs stay).
+  { name: "expire-ci-live", prefix: "ci/live/", days: 7 },
+];
+
+/** Secrets the command makes itself. Each is generated only when the Worker doesn't have it yet. */
+const GENERATED = {
+  INTERNAL_SECRET: () => randomBytes(32).toString("hex"),
+  AUTH_SECRET: () => randomBytes(32).toString("base64"),
+  JOB_TOKEN_KEYS: () => JSON.stringify([{ kid: "k1", key: randomBytes(32).toString("base64") }]),
+};
+
+/** Sign-in providers: the config block, its client secret's name, its callback path. */
+const PROVIDERS = [
+  { id: "github", configured: (s) => s?.github?.clientId, secret: "AUTH_GITHUB_CLIENT_SECRET" },
+  { id: "google", configured: (s) => s?.google?.clientId, secret: "AUTH_GOOGLE_CLIENT_SECRET" },
+  { id: "oidc", configured: (s) => s?.oidc?.issuer && s?.oidc?.clientId, secret: "AUTH_OIDC_CLIENT_SECRET" },
+];
+
+const { values: flags } = parseArgs({
+  options: {
+    "dry-run": { type: "boolean", default: false },
+    host: { type: "string" },
+    account: { type: "string" },
+    prefix: { type: "string" },
+    images: { type: "string" },
+    "image-source": { type: "string" },
+    acceptance: { type: "boolean" },
+    "new-claim": { type: "boolean", default: false },
+    config: { type: "string", default: join(root, "githost.config.jsonc") },
+    template: { type: "string", default: join(root, "apps/gateway/wrangler.production.jsonc") },
+    state: { type: "string", default: join(root, ".wrangler/selfhost-dry-run.json") },
+    "no-build": { type: "boolean", default: false },
+    help: { type: "boolean", short: "h", default: false },
+  },
+});
+
+const dryRun = flags["dry-run"];
+const say = (s = "") => process.stdout.write(`${s}\n`);
+const step = (s) => say(`\n▸ ${s}`);
+const fail = (msg) => {
+  process.stderr.write(`\n✗ ${msg}\n`);
+  process.exit(1);
+};
+
+if (flags.help) {
+  say(readFileSync(new URL(import.meta.url), "utf8").split("\n").slice(1, 30).map((l) => l.replace(/^\/\/ ?/, "")).join("\n"));
+  process.exit(0);
+}
+
+// ---- 1. Settings ----
+
+step(dryRun ? "Settings (dry run: nothing is created or uploaded)" : "Settings");
+const cfg = { ...DEFAULTS, ...loadConfig(flags.config) };
+cfg.images = { ...DEFAULTS.images, ...cfg.images };
+if (flags.host) cfg.host = flags.host.toLowerCase();
+if (flags.prefix) cfg.prefix = flags.prefix;
+if (flags.account) cfg.accountId = flags.account;
+if (flags.images) cfg.images.from = flags.images;
+if (flags["image-source"]) cfg.images.source = flags["image-source"].replace(/\/+$/, "");
+if (flags.acceptance !== undefined) cfg.acceptance = flags.acceptance;
+if (!cfg.host) {
+  if (!interactive()) fail("No hostname yet: pass --host git.example.com (the hostname people and agents will use; its domain must be on your Cloudflare account).");
+  say("The hostname this instance answers on, e.g. git.example.com. Its domain must already be a zone on your Cloudflare account.");
+  cfg.host = (await ask("Hostname:")).toLowerCase();
+}
+if (!validHost(cfg.host)) fail(`"${cfg.host}" isn't a hostname (e.g. git.example.com, no https:// or path).`);
+if (!validPrefix(cfg.prefix)) fail(`prefix "${cfg.prefix}" must be lowercase letters, digits and dashes (2-32), starting with a letter.`);
+if (!["prebuilt", "docker"].includes(cfg.images.from)) fail(`images.from must be "prebuilt" or "docker", not "${cfg.images.from}".`);
+const origin = `https://${cfg.host}`;
+const rn = renamer(cfg.prefix);
+say(`  ${origin}, resources named ${cfg.prefix}-*, images ${cfg.images.from === "prebuilt" ? `from ${cfg.images.source}` : "built with Docker"}`);
+
+// ---- 2. Account ----
+
+step("Cloudflare account");
+const wr = dryRun ? recordingWrangler({ stateFile: flags.state, accountId: cfg.accountId }) : realWrangler({ accountId: cfg.accountId });
+if (dryRun) mkdirSync(join(flags.state, ".."), { recursive: true });
+const who = await wr.run(["whoami", "--json"]);
+if (who.code !== 0) fail("wrangler isn't logged in. Run `pnpm exec wrangler login` in apps/gateway (or set CLOUDFLARE_API_TOKEN), then rerun.");
+const accounts = JSON.parse(who.stdout).accounts ?? [];
+if (cfg.accountId && !accounts.some((a) => a.id === cfg.accountId)) fail(`account ${cfg.accountId} (githost.config.jsonc) isn't one this login can use.`);
+if (!cfg.accountId) {
+  if (accounts.length === 1) cfg.accountId = accounts[0].id;
+  else if (accounts.length === 0) fail("this login has no Cloudflare accounts.");
+  else {
+    if (!interactive()) fail(`this login has ${accounts.length} accounts: pass --account <id> (${accounts.map((a) => `${a.id} ${a.name}`).join("; ")}).`);
+    accounts.forEach((a, i) => say(`  ${i + 1}. ${a.name} (${a.id})`));
+    const pick = Number(await ask("Which account?"));
+    if (!accounts[pick - 1]) fail("no such account.");
+    cfg.accountId = accounts[pick - 1].id;
+  }
+}
+wr.setAccount(cfg.accountId);
+say(`  ${accounts.find((a) => a.id === cfg.accountId)?.name ?? ""} (${cfg.accountId})`);
+if (saveConfig(flags.config, cfg)) say(`  saved ${relative(process.cwd(), flags.config) || flags.config}`);
+
+// Stops the dry run's registries and removes the secrets file whatever happens next.
+const cleanup = [];
+const finish = async () => {
+  for (const f of cleanup.reverse()) await f();
+};
+process.on("exit", () => {
+  for (const f of cleanup) if (f.sync) f();
+});
+
+try {
+  // ---- 3. Build ----
+
+  if (!flags["no-build"]) {
+    step("Building wire.wasm and the web UI");
+    const { buildWasm, buildWeb, lock, all } = await import("./build.mjs");
+    const unlock = await lock();
+    try {
+      await all([buildWasm(), buildWeb()]);
+    } finally {
+      unlock();
+    }
+  }
+  const template = parseJsonc(readFileSync(flags.template, "utf8"), relative(root, flags.template));
+  const res = resourcesOf(template);
+  const created = [];
+  const must = async (args, opts) => {
+    const r = await wr.run(args, opts);
+    if (r.code !== 0) fail(`wrangler ${args.join(" ")} failed:\n${r.stderr || r.stdout}`);
+    return r;
+  };
+  /** Exists? true / false; any other failure stops the command. */
+  const exists = async (args) => {
+    const r = await wr.run(args);
+    if (r.code === 0) return true;
+    if (isNotFound(r)) return false;
+    fail(`wrangler ${args.join(" ")} failed:\n${r.stderr || r.stdout}`);
+  };
+
+  // ---- 4. Resources ----
+
+  step("D1 databases");
+  const d1Ids = {};
+  if (res.d1.length) {
+    const list = async () => JSON.parse((await must(["d1", "list", "--json"])).stdout);
+    let have = await list();
+    for (const d of res.d1) {
+      const name = rn(d.name);
+      if (!have.some((x) => x.name === name)) {
+        await must(["d1", "create", name]);
+        created.push(`D1 ${name}`);
+        have = await list();
+      }
+      d1Ids[name] = have.find((x) => x.name === name)?.uuid;
+      if (!d1Ids[name]) fail(`D1 ${name} was created but isn't listed`);
+      say(`  ${name} ${d1Ids[name]}`);
+    }
+  } else say("  none in this release");
+
+  step("R2");
+  for (const b of res.r2) {
+    const name = rn(b);
+    if (!(await exists(["r2", "bucket", "info", name, "--json"]))) {
+      await must(["r2", "bucket", "create", name]);
+      created.push(`R2 bucket ${name}`);
+    }
+    say(`  bucket ${name}`);
+    const listed = (await must(["r2", "bucket", "lifecycle", "list", name])).stdout.replace(/\x1b\[[0-9;]*m/g, "");
+    const rules = [...listed.matchAll(/^name:\s+(.+?)\s*$/gm)].map((m) => m[1]);
+    for (const r of LIFECYCLE) {
+      if (!rules.includes(r.name)) {
+        await must(["r2", "bucket", "lifecycle", "add", name, r.name, r.prefix, "--expire-days", String(r.days), "--force"]);
+        created.push(`R2 lifecycle ${r.name}`);
+      }
+      say(`  lifecycle ${r.name}: ${r.prefix} after ${r.days} day${r.days > 1 ? "s" : ""}`);
+    }
+    // R2's default rule aborts incomplete multipart uploads after 7 days; artifacts and caches
+    // upload in parts and depend on it (docs/CI.md, "Caches"). Put one back if it's gone.
+    if (!/Abort incomplete multipart/i.test(listed)) {
+      await must(["r2", "bucket", "lifecycle", "add", name, "abort-multipart", "", "--abort-multipart-days", "7", "--force"]);
+      created.push("R2 lifecycle abort-multipart");
+    }
+    say("  lifecycle: incomplete multipart uploads aborted after 7 days");
+  }
+
+  step("Queues");
+  for (const q of res.queues) {
+    const name = rn(q);
+    if (!(await exists(["queues", "info", name]))) {
+      await must(["queues", "create", name]);
+      created.push(`queue ${name}`);
+    }
+  }
+  say(`  ${res.queues.map(rn).join(", ")}`);
+
+  // ---- 5. Images ----
+
+  step("Container images");
+  const images = {};
+  if (cfg.images.from === "prebuilt") {
+    const creds = JSON.parse((await must(["containers", "registries", "credentials", CF_REGISTRY, "--push", "--pull", "--json"])).stdout);
+    let src, dst, dstBase = `https://${CF_REGISTRY}`;
+    let sourceBase = `https://${cfg.images.source.split("/")[0]}`;
+    const sourcePath = cfg.images.source.split("/").slice(1).join("/");
+    if (dryRun) {
+      // Stand-ins for the source registry (GHCR) and the account's registry.
+      src = await startRegistry({ auth: "bearer" });
+      dst = await startRegistry({ auth: { basic: `${creds.username ?? "v1"}:${creds.password}` } });
+      cleanup.push(src.close, dst.close);
+      sourceBase = src.base;
+      dstBase = dst.base;
+    }
+    const from = registry(sourceBase);
+    const to = registry(dstBase, { auth: { basic: `${creds.username ?? "v1"}:${creds.password}` } });
+    for (const img of res.images) {
+      const dockerfile = relative(root, join(root, "apps/gateway", img.dockerfile));
+      const tag = imageTag(dockerfile);
+      const dirty = dirtyInputs(dockerfile);
+      if (dirty.length)
+        say(`  ⚠ ${img.key}: uncommitted changes to its inputs (${dirty.length}); the prebuilt image is built from what's committed. Use --images docker to deploy your changes.`);
+      const srcRepo = `${sourcePath}/githost-${img.key}`;
+      if (dryRun) src.seed(srcRepo, tag, `${img.key} ${tag}`);
+      const dstRepo = `${cfg.accountId}/${rn(`githost-${img.key}`)}`;
+      let digest;
+      try {
+        digest = await copyImage({
+          from: { client: from, repo: srcRepo, ref: tag, name: `${cfg.images.source}/githost-${img.key}` },
+          to: { client: to, repo: dstRepo, tag, name: `${CF_REGISTRY}/${dstRepo}` },
+          log: (s) => say(`    ${s}`),
+        });
+      } catch (e) {
+        if (/^no image /.test(e.message))
+          fail(`${e.message}. CI hasn't published the ${img.key} image for this checkout yet (.github/workflows/images.yml builds it on every push to main that changes it). Wait for it, check out a release tag, or build it yourself with --images docker (needs Docker).`);
+        throw e;
+      }
+      images[`${img.className}/${img.key}`] = `${CF_REGISTRY}/${dstRepo}@${digest}`;
+      say(`  ${img.key} ${tag} -> ${CF_REGISTRY}/${dstRepo}@${digest.slice(0, 19)}…`);
+    }
+  } else say("  built by wrangler from the Dockerfiles at deploy (needs Docker running)");
+
+  // ---- 6. Configs and secrets ----
+
+  step("Configuration");
+  const suffix = dryRun ? "selfhost-dry-run" : "selfhost";
+  const gatewayDir = join(root, "apps/gateway");
+  const webDir = join(root, "apps/web/dist/server");
+  const gatewayCfgName = `wrangler.${suffix}.jsonc`;
+  const writeCfg = (dir, name, from, obj) => {
+    writeFileSync(join(dir, name), GENERATED_HEADER(from) + JSON.stringify(obj, null, 2) + "\n");
+    return name;
+  };
+  const gw = renderGateway(template, { cfg, d1Ids, images });
+  writeCfg(gatewayDir, gatewayCfgName, relative(root, flags.template), gw);
+  const gwBoot = renderGateway(template, { cfg, d1Ids, images, withWeb: false });
+  writeCfg(gatewayDir, `wrangler.${suffix}-first.jsonc`, relative(root, flags.template), gwBoot);
+  const builtWeb = join(webDir, "wrangler.json");
+  if (!existsSync(builtWeb)) fail("apps/web/dist/server/wrangler.json is missing: the web UI hasn't been built (drop --no-build).");
+  const webCfgName = writeCfg(webDir, `wrangler.${suffix}.json`, "apps/web/dist/server/wrangler.json", renderWeb(JSON.parse(readFileSync(builtWeb, "utf8")), { cfg }));
+  say(`  apps/gateway/${gatewayCfgName}`);
+  say(`  apps/web/dist/server/${webCfgName}`);
+
+  step("Secrets");
+  const secretNames = async (dir, cfgName) => {
+    const r = await wr.run(["secret", "list", "--format", "json", "-c", cfgName], { cwd: dir });
+    if (r.code === 0) return { exists: true, names: new Set(JSON.parse(r.stdout).map((s) => s.name)) };
+    if (isNotFound(r)) return { exists: false, names: new Set() };
+    fail(`wrangler secret list failed:\n${r.stderr || r.stdout}`);
+  };
+  const gwSecrets = await secretNames(gatewayDir, gatewayCfgName);
+  const webSecrets = await secretNames(webDir, webCfgName);
+  const put = {};
+  for (const [k, gen] of Object.entries(GENERATED)) if (!gwSecrets.names.has(k)) put[k] = gen();
+  // A fresh one every run, so nothing long-lived can call the setup routes; they answer only to it.
+  put.SETUP_TOKEN = randomBytes(32).toString("hex");
+  let claim = null;
+  if (!gwSecrets.names.has("ADMIN_CLAIM") || flags["new-claim"]) claim = put.ADMIN_CLAIM = randomBytes(24).toString("base64url");
+  let acceptanceToken = null;
+  if (cfg.acceptance && !gwSecrets.names.has("ACCEPTANCE_TOKEN")) acceptanceToken = put.ACCEPTANCE_TOKEN = randomBytes(32).toString("hex");
+  for (const p of PROVIDERS) {
+    if (!p.configured(cfg.signin) || gwSecrets.names.has(p.secret)) continue;
+    const env = process.env[`GITHOST_${p.secret}`];
+    if (env) put[p.secret] = env;
+    else if (dryRun) put[p.secret] = "dry-run-client-secret";
+    else if (interactive()) put[p.secret] = await askHidden(`${p.secret} (the client secret from ${p.id}'s app registration):`);
+    else fail(`${p.id} sign-in is configured but ${p.secret} isn't set: pass it as the environment variable GITHOST_${p.secret}.`);
+  }
+  for (const k of res.secrets) if (!gwSecrets.names.has(k) && !(k in put)) say(`  ⚠ ${k} is required by the template and isn't set`);
+  if (!cfg.acceptance && gwSecrets.names.has("ACCEPTANCE_TOKEN"))
+    say(`  ⚠ ACCEPTANCE_TOKEN is set but acceptance is off: remove it with \`pnpm exec wrangler secret delete ACCEPTANCE_TOKEN -c ${gatewayCfgName}\` in apps/gateway.`);
+  const kept = [...gwSecrets.names].filter((k) => !(k in put));
+  say(`  setting ${Object.keys(put).join(", ")}${kept.length ? `; keeping ${kept.join(", ")}` : ""}`);
+  // Secrets reach wrangler in a file only this user can read, removed as soon as the deploy ends.
+  const secretsDir = mkdtempSync(join(tmpdir(), "githost-selfhost-"));
+  const rmSecrets = () => rmSync(secretsDir, { recursive: true, force: true });
+  rmSecrets.sync = true;
+  cleanup.push(rmSecrets);
+  const secretsFile = join(secretsDir, "secrets.json");
+  writeFileSync(secretsFile, JSON.stringify(put), { mode: 0o600 });
+  chmodSync(secretsFile, 0o600);
+
+  // ---- 7. Deploy ----
+
+  // The gateway binds the web Worker (WEB) and the web Worker binds the gateway's UiApi entrypoint.
+  // The first time, neither exists: deploy the gateway without WEB, then the web UI, then the
+  // gateway again. After that, the gateway first (the web UI may call what it adds), then the web UI.
+  const deploy = async (dir, cfgName, extra = []) => {
+    say(`  wrangler deploy -c ${cfgName}`);
+    await must(["deploy", "-c", cfgName, ...extra], { cwd: dir, show: !dryRun });
+  };
+  step(dryRun ? "Deploy (wrangler deploy --dry-run: built and checked, not uploaded)" : "Deploy");
+  const secretsArg = ["--secrets-file", secretsFile];
+  if (!webSecrets.exists) {
+    await deploy(gatewayDir, `wrangler.${suffix}-first.jsonc`, secretsArg);
+    await deploy(webDir, webCfgName);
+    await deploy(gatewayDir, gatewayCfgName);
+  } else {
+    await deploy(gatewayDir, gatewayCfgName, secretsArg);
+    await deploy(webDir, webCfgName);
+  }
+  rmSecrets();
+
+  // ---- 8. Migrate ----
+
+  step("Migrations");
+  if (dryRun) say(`  would POST ${origin}/internal/setup/migrate with the new SETUP_TOKEN until it reports no next page`);
+  else {
+    const migrated = await migrate(origin, put.SETUP_TOKEN);
+    say(migrated.length ? `  ${migrated.map(([k, v]) => `${k} v${v}`).join(", ")}` : "  nothing to migrate in this release");
+  }
+
+  // ---- 9. Done ----
+
+  step(dryRun ? "Dry run complete" : "Done");
+  if (created.length) say(`  created: ${created.join(", ")}`);
+  else say("  nothing new to create: every resource already existed");
+  say(`\n  githost: ${origin}`);
+  let claimed = null;
+  if (!dryRun) claimed = await signinStatus(origin);
+  if (claim) {
+    say(`\n  Claim the first administrator account (one use; anyone with this link can claim it):`);
+    say(`  ${origin}/signin/claim?code=${claim}`);
+  } else if (claimed?.claim === true) say("\n  The instance is unclaimed, and its claim link was printed by an earlier run. `pnpm selfhost --new-claim` issues a new one.");
+  else if (claimed?.claim === false) say("\n  The first administrator has claimed this instance.");
+  if (acceptanceToken) say(`\n  ACCEPTANCE_TOKEN (shown once; /acceptance/* answers to it): ${acceptanceToken}`);
+  const configured = PROVIDERS.filter((p) => p.configured(cfg.signin));
+  say(`\n  Sign-in providers register these callback URLs (docs/SIGNIN.md):`);
+  for (const p of PROVIDERS) say(`    ${p.id.padEnd(7)}${origin}/auth/${p.id}/callback${configured.includes(p) ? "" : "   (not configured)"}`);
+  say(`  Clone URLs look like ${origin}/<owner>/<repo>.git`);
+  if (dryRun) {
+    const reads = wr.log.filter((l) => l.effect === "read").length;
+    say(`\n  wrangler stand-in: ${reads} reads, ${wr.log.filter((l) => l.effect === "create").length} creates, ${wr.log.filter((l) => l.effect === "deploy").length} deploys (dry-run). Pretend account: ${relative(root, flags.state)}`);
+    if (process.env.GITHOST_SELFHOST_LOG) writeFileSync(process.env.GITHOST_SELFHOST_LOG, JSON.stringify({ log: wr.log, created, put: Object.keys(put) }, null, 2));
+  }
+} finally {
+  await finish();
+}
+
+/** POST /internal/setup/migrate until it reports no next page; retries while a new domain comes up. */
+async function migrate(origin, token) {
+  const out = [];
+  let next = null;
+  const deadline = Date.now() + 5 * 60_000;
+  for (;;) {
+    let r;
+    try {
+      r = await fetch(`${origin}/internal/setup/migrate`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body: JSON.stringify({ next }),
+      });
+    } catch (e) {
+      r = { ok: false, status: 0, text: async () => String(e.cause?.code ?? e.message) };
+    }
+    if (r.ok) {
+      const j = await r.json();
+      out.push(...Object.entries(j.migrated ?? {}));
+      if (!j.next) return out;
+      next = j.next;
+      continue;
+    }
+    // Not reachable yet (a new custom domain's DNS and certificate take a few minutes), or the new
+    // version isn't serving everywhere yet (404 from the old one, or 401 before the secret is live).
+    if (Date.now() > deadline)
+      fail(`${origin}/internal/setup/migrate answered ${r.status} ${await r.text()} for 5 minutes. Check the hostname resolves (docs/SELFHOST.md, "Troubleshooting"), then rerun \`pnpm selfhost\`.`);
+    say(`  waiting for ${origin} (${r.status || (await r.text())})…`);
+    await new Promise((res) => setTimeout(res, 10_000));
+  }
+}
+
+/** GET /api/signin's `claim`: true while unclaimed with a claim code set. Null if it can't tell. */
+async function signinStatus(origin) {
+  try {
+    const r = await fetch(`${origin}/api/signin`);
+    return r.ok ? await r.json() : null;
+  } catch {
+    return null;
+  }
+}

@@ -59,7 +59,8 @@ Every Worker request makes a small, fixed number of subrequests, whatever the si
 - [docs/AGENTS.md](docs/AGENTS.md): using githost as an agent (clone, review, events, scope)
 - [ARCHITECTURE.md](ARCHITECTURE.md): modules, routes, Durable Objects, storage
 - [docs/API.md](docs/API.md): the JSON API
-- [docs/DEPLOY.md](docs/DEPLOY.md): deploying to Cloudflare
+- [docs/SELFHOST.md](docs/SELFHOST.md): running your own githost on your Cloudflare account (`pnpm selfhost`)
+- [docs/DEPLOY.md](docs/DEPLOY.md): what a deployment consists of, its limits and costs
 - [docs/RETENTION.md](docs/RETENTION.md): how long githost keeps things
 
 Locally: `pnpm install --frozen-lockfile`, then `PORT=8787 ACCEPTANCE_TOKEN=… pnpm acceptance:serve`.
