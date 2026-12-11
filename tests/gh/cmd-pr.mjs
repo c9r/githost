@@ -57,6 +57,23 @@ export default async function pr({ R, tmp, admin, mkAgent, ghUser, check, checkU
     const j = JSON.parse((await gina.gh(["pr", "list", "-R", full, "--json", "number,title,headRefName,state"])).stdout);
     eq(j, [{ headRefName: "feature", number: n, state: "OPEN", title: "Feature from gh" }], "json");
   });
+  await check("gh pr checkout: a branch PR, and one opened by a refs/for push (its head is refs/pull/<n>/head)", async () => {
+    await gina.gh(["pr", "checkout", String(n)], { cwd: dir });
+    eq(git("rev-parse", "HEAD").trim(), (await rest(`repos/${full}/pulls/${n}`)).head.sha, "branch PR checked out");
+    git("checkout", "-q", "-B", "proposal", "origin/main");
+    writeFileSync(join(dir, "c.txt"), "proposed by refs/for\n");
+    git("add", ".");
+    git("commit", "-qm", "propose c.txt");
+    git("push", "-q", "-o", "title=Proposal from refs/for", "origin", "HEAD:refs/for/main");
+    const sha = git("rev-parse", "HEAD").trim();
+    const m = (await rest(`repos/${full}/pulls?state=open`)).find((p) => p.title === "Proposal from refs/for");
+    expect(m && m.head.ref === `pull/${m.number}/head`, `refs/for PR: ${JSON.stringify(m?.head)}`);
+    git("checkout", "-q", "main");
+    await gina.gh(["pr", "checkout", String(m.number)], { cwd: dir });
+    eq(git("rev-parse", "HEAD").trim(), sha, "refs/for PR checked out");
+    await gina.gh(["api", "-X", "PATCH", `repos/${full}/pulls/${m.number}`, "-f", "state=closed"]);
+    git("checkout", "-q", "main");
+  });
   await check("gh pr view: title, body, state", async () => {
     const r = await gina.gh(["pr", "view", String(n), "-R", full]);
     expect(r.stdout.includes("Feature from gh") && r.stdout.includes("PR body from gh") && /\bopen\b/i.test(r.stdout), `view:\n${r.stdout}`);
