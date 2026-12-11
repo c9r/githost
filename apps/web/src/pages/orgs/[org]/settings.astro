@@ -5,17 +5,16 @@
 // (create, delete through Confirm, and with `?team=<slug>` one team's members to add or remove,
 // and a repository to grant it). Every change goes through lib/orgs.ts; the API's refusals become
 // Flashes. Subrequests stay fixed: the org, its members, its teams, and one team's members.
-import Blankslate from "../../../components/Blankslate.astro";
-import Box from "../../../components/Box.astro";
 import Button from "../../../components/Button.astro";
 import Confirm from "../../../components/Confirm.astro";
 import Flash from "../../../components/Flash.astro";
+import Icon from "../../../components/Icon.astro";
+import IdentityMark from "../../../components/IdentityMark.astro";
 import Label from "../../../components/Label.astro";
-import Who from "../../../components/Who.astro";
 import ProfileLayout from "../../../layouts/ProfileLayout.astro";
 import { PERMISSIONS } from "../../../lib/access";
 import { ApiError } from "../../../lib/api";
-import { orgSettingsPath, plural } from "../../../lib/format";
+import { orgSettingsPath, plural, profilePath } from "../../../lib/format";
 import { orgTabs } from "../../../lib/nav";
 import { flash } from "../../../lib/page";
 import {
@@ -105,133 +104,179 @@ const BASE: { key: BaseRole; label: string }[] = [
 ---
 <ProfileLayout login={o.login} name={o.name} kind="Organization" title={`Settings · ${o.login}`} tabs={tabs}>
   <div class="stack-lg">
-    <h2 class="sr-only">Settings</h2>
     {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
 
-    <Box title="Base role" level={3}>
-      <form method="post" action={here} class="row org-form">
-        <div class="field">
-          <label for="base-role">What every member gets on every {o.login} repository</label>
-          <select id="base-role" name="role">{BASE.map((b) => <option value={b.key} selected={b.key === (o.baseRole ?? "none")}>{b.label}</option>)}</select>
+    <section class="set-sec" aria-labelledby="base-h">
+      <h2 id="base-h">Base role</h2>
+      <form method="post" action={here} class="set-sheet">
+        <div class="set-row">
+          <div class="set-row-main">
+            <label for="base-role" class="set-row-h">What every member gets on every {o.login} repository</label>
+            <p class="set-row-d">Teams and direct grants add to it; they never take it away.</p>
+          </div>
+          <div class="set-row-side">
+            <select id="base-role" name="role">{BASE.map((b) => <option value={b.key} selected={b.key === (o.baseRole ?? "none")}>{b.label}</option>)}</select>
+            <Button type="submit" name="action" value="base">Save</Button>
+          </div>
         </div>
-        <Button type="submit" name="action" value="base">Save</Button>
       </form>
-    </Box>
-
-    <section aria-labelledby="people-h" class="stack-sm">
-      <h3 id="people-h">People <span class="muted">({plural(members?.length ?? 0, "member")})</span></h3>
-      {removing && (
-        <Confirm id="remove-member" title={`Remove ${removing.login} from ${o.login}?`} action={here} value="remove-member" confirm="Yes, remove them" cancel={here}>
-          They lose what membership gave them at once (the base role, their teams). Direct grants on repositories stay.
-          <input slot="fields" type="hidden" name="login" value={removing.login} />
-        </Confirm>
-      )}
-      <form method="post" action={here} class="row org-form">
-        <div class="field">
-          <label for="member-login">Add a person or agent</label>
-          <input id="member-login" name="login" type="text" autocomplete="off" spellcheck="false" placeholder="login" />
-        </div>
-        <div class="field">
-          <label for="member-role">Role</label>
-          <select id="member-role" name="role"><option value="member">Member</option><option value="owner">Owner</option></select>
-        </div>
-        <Button type="submit" name="action" value="member">Add</Button>
-      </form>
-      {members?.length ? (
-        <Box flush>
-          <ul class="box-rows">
-            {members.map((m) => (
-              <li class="box-row">
-                <span class="box-row-main"><Who name={m.login} kind={m.type} size={24} showKind /> {m.role === "owner" && <Label size="sm">owner</Label>}</span>
-                <span class="box-row-side org-actions">
-                  <form method="post" action={here}>
-                    <input type="hidden" name="login" value={m.login} />
-                    <input type="hidden" name="role" value={m.role === "owner" ? "member" : "owner"} />
-                    <Button size="sm" type="submit" name="action" value="member" aria-label={m.role === "owner" ? `Make ${m.login} a member` : `Make ${m.login} an owner`}>{m.role === "owner" ? "Make member" : "Make owner"}</Button>
-                  </form>
-                  <Button size="sm" variant="outline-danger" href={`${orgSettingsPath(o.login, { confirm: "remove-member", login: m.login })}#remove-member`} aria-label={`Remove ${m.login}`}>Remove…</Button>
-                </span>
-              </li>
-            ))}
-          </ul>
-        </Box>
-      ) : <Blankslate icon="person" title="No members yet" level={4}>Add people and agents above.</Blankslate>}
     </section>
 
-    <section aria-labelledby="teams-h" class="stack-sm">
-      <h3 id="teams-h">Teams</h3>
-      <form method="post" action={here} class="row org-form">
-        <div class="field">
-          <label for="team-name">New team</label>
-          <input id="team-name" name="name" type="text" autocomplete="off" placeholder="reviewers" />
-        </div>
-        <Button type="submit" name="action" value="team">Create team</Button>
-      </form>
-      {teams?.length ? (
-        <Box flush>
-          <ul class="box-rows">
-            {teams.map((t) => (
-              <li class="box-row">
-                <span class="box-row-main"><a href={`${orgSettingsPath(o.login, { team: t.slug })}#team`} aria-current={t.slug === team ? "true" : undefined}><strong>{t.name}</strong></a> {t.members !== null && <span class="muted small">{plural(t.members, "member")}</span>}</span>
+    <section aria-labelledby="people-h" class="set-sec">
+      <div class="set-head">
+        <h2 id="people-h">People</h2>
+        <p class="set-count">{plural(members?.length ?? 0, "member")}</p>
+      </div>
+      <div class="set-sheet">
+        {members?.length ? (
+          <ul class="set-rows" aria-labelledby="people-h">
+            {members.map((m) => (
+              <li>
+                <div class="set-row">
+                  <div class="set-who">
+                    <IdentityMark name={m.login} kind={m.type} size={32} />
+                    <div class="set-row-main">
+                      <p class="set-row-h"><a href={profilePath(m.login)} class="set-name">{m.login}</a> <span class="set-kind">{m.type === "Bot" ? "agent" : "person"}</span> {m.role === "owner" && <Label size="sm">owner</Label>}</p>
+                      <p class="set-row-d">{m.role === "owner" ? "Owns the organization: its settings, people and teams" : "Member: the base role, and what their teams give"}</p>
+                    </div>
+                  </div>
+                  {removing !== m && (
+                    <div class="set-row-side">
+                      <form method="post" action={here}>
+                        <input type="hidden" name="login" value={m.login} />
+                        <input type="hidden" name="role" value={m.role === "owner" ? "member" : "owner"} />
+                        <Button size="sm" type="submit" name="action" value="member" aria-label={m.role === "owner" ? `Make ${m.login} a member` : `Make ${m.login} an owner`}>{m.role === "owner" ? "Make member" : "Make owner"}</Button>
+                      </form>
+                      <Button size="sm" variant="outline-danger" href={`${orgSettingsPath(o.login, { confirm: "remove-member", login: m.login })}#remove-member`} aria-label={`Remove ${m.login}`}>Remove…</Button>
+                    </div>
+                  )}
+                </div>
+                {removing === m && (
+                  <Confirm id="remove-member" title={`Remove ${m.login} from ${o.login}?`} action={here} value="remove-member" confirm="Yes, remove them" cancel={here}>
+                    They lose what membership gave them at once (the base role, their teams). Direct grants on repositories stay.
+                    <input slot="fields" type="hidden" name="login" value={m.login} />
+                  </Confirm>
+                )}
               </li>
             ))}
           </ul>
-        </Box>
-      ) : <Blankslate icon="people" title="No teams yet" level={4}>A team grants its members a role on chosen repositories at once.</Blankslate>}
+        ) : <p class="set-empty">No members yet.</p>}
+        <form method="post" action={here} class="set-add">
+          <div class="field">
+            <label for="member-login">Add a person or agent</label>
+            <input id="member-login" name="login" type="text" class="mono" autocomplete="off" spellcheck="false" placeholder="login" />
+          </div>
+          <div class="field">
+            <label for="member-role">Role</label>
+            <select id="member-role" name="role"><option value="member">Member</option><option value="owner">Owner</option></select>
+          </div>
+          <Button type="submit" name="action" value="member">Add</Button>
+        </form>
+      </div>
+    </section>
+
+    <section aria-labelledby="teams-h" class="set-sec">
+      <div class="set-head">
+        <h2 id="teams-h">Teams</h2>
+        <p class="set-count">{plural(teams?.length ?? 0, "team")}</p>
+      </div>
+      <div class="set-sheet">
+        {teams?.length ? (
+          <ul class="set-rows" aria-labelledby="teams-h">
+            {teams.map((t) => (
+              <li class:list={["os-team", { current: t.slug === team }]}>
+                <div class="set-row">
+                  <div class="set-who">
+                    <span class="set-icon" aria-hidden="true"><Icon name="people" /></span>
+                    <div class="set-row-main">
+                      <p class="set-row-h"><a href={`${orgSettingsPath(o.login, { team: t.slug })}#team`} class="set-name" aria-current={t.slug === team ? "true" : undefined}>{t.name}</a></p>
+                      {t.members !== null && <p class="set-row-d">{plural(t.members, "member")}</p>}
+                    </div>
+                  </div>
+                </div>
+              </li>
+            ))}
+          </ul>
+        ) : <p class="set-empty">No teams yet. A team grants its members a role on chosen repositories at once.</p>}
+        <form method="post" action={here} class="set-add">
+          <div class="field">
+            <label for="team-name">New team</label>
+            <input id="team-name" name="name" type="text" autocomplete="off" placeholder="reviewers" />
+          </div>
+          <Button type="submit" name="action" value="team">Create team</Button>
+        </form>
+      </div>
     </section>
 
     {current && (
-      <section id="team" aria-labelledby="team-h" class="stack-sm">
-        <h3 id="team-h">Team {current.name}</h3>
-        {deleting && (
-          <Confirm id="delete-team" title={`Delete the ${current.name} team?`} action={back({})} value="delete-team" confirm="Yes, delete the team" cancel={back({})}>
-            Its members lose what the team gave them, on every repository, at once. Their other access stays.
-          </Confirm>
-        )}
-        {removingFromTeam && (
-          <Confirm id="remove-team-member" title={`Remove ${removingFromTeam.login} from ${current.name}?`} action={back({})} value="remove-team-member" confirm="Yes, remove them" cancel={back({})}>
-            They lose what the team gave them at once.
-            <input slot="fields" type="hidden" name="login" value={removingFromTeam.login} />
-          </Confirm>
-        )}
-        <form method="post" action={back({})} class="row org-form">
-          <div class="field">
-            <label for="team-member">Add a member of {o.login}</label>
-            <input id="team-member" name="login" type="text" autocomplete="off" spellcheck="false" placeholder="login" />
-          </div>
-          <Button type="submit" name="action" value="team-member">Add to team</Button>
-        </form>
-        {teamMembers?.length ? (
-          <Box flush>
-            <ul class="box-rows">
+      <section id="team" aria-labelledby="team-h" class="set-sec">
+        <div class="set-head">
+          <h2 id="team-h">Team {current.name}</h2>
+          <p class="set-count">{plural(teamMembers?.length ?? 0, "member")}</p>
+        </div>
+        <div class="set-sheet">
+          {teamMembers?.length ? (
+            <ul class="set-rows" aria-label={`Members of ${current.name}`}>
               {teamMembers.map((m) => (
-                <li class="box-row">
-                  <span class="box-row-main"><Who name={m.login} kind={m.type} size={24} showKind /></span>
-                  <span class="box-row-side"><Button size="sm" variant="outline-danger" href={`${back({ confirm: "remove-team-member", login: m.login })}#remove-team-member`} aria-label={`Remove ${m.login} from ${current.name}`}>Remove…</Button></span>
+                <li>
+                  <div class="set-row">
+                    <div class="set-who">
+                      <IdentityMark name={m.login} kind={m.type} size={24} />
+                      <p class="set-row-h"><a href={profilePath(m.login)} class="set-name">{m.login}</a> <span class="set-kind">{m.type === "Bot" ? "agent" : "person"}</span></p>
+                    </div>
+                    {removingFromTeam !== m && <div class="set-row-side"><Button size="sm" variant="outline-danger" href={`${back({ confirm: "remove-team-member", login: m.login })}#remove-team-member`} aria-label={`Remove ${m.login} from ${current.name}`}>Remove…</Button></div>}
+                  </div>
+                  {removingFromTeam === m && (
+                    <Confirm id="remove-team-member" title={`Remove ${m.login} from ${current.name}?`} action={back({})} value="remove-team-member" confirm="Yes, remove them" cancel={back({})}>
+                      They lose what the team gave them at once.
+                      <input slot="fields" type="hidden" name="login" value={m.login} />
+                    </Confirm>
+                  )}
                 </li>
               ))}
             </ul>
-          </Box>
-        ) : <p class="muted">No members yet.</p>}
-        <form method="post" action={back({})} class="row org-form">
-          <div class="field">
-            <label for="team-repo">Grant a repository of {o.login}</label>
-            <input id="team-repo" name="repo" type="text" autocomplete="off" spellcheck="false" placeholder="name" />
+          ) : <p class="set-empty">No members yet.</p>}
+          <form method="post" action={back({})} class="set-add">
+            <div class="field">
+              <label for="team-member">Add a member of {o.login}</label>
+              <input id="team-member" name="login" type="text" class="mono" autocomplete="off" spellcheck="false" placeholder="login" />
+            </div>
+            <Button type="submit" name="action" value="team-member">Add to team</Button>
+          </form>
+          <form method="post" action={back({})} class="set-add">
+            <div class="field">
+              <label for="team-repo">Grant a repository of {o.login}</label>
+              <input id="team-repo" name="repo" type="text" class="mono" autocomplete="off" spellcheck="false" placeholder="name" aria-describedby="team-repo-hint" />
+              <span class="hint" id="team-repo-hint">A repository's Settings → Access lists its teams, and removes a grant.</span>
+            </div>
+            <div class="field">
+              <label for="team-permission">Role</label>
+              <select id="team-permission" name="permission">{PERMISSIONS.map((p) => <option value={p.key} selected={p.key === "push"}>{p.label}</option>)}</select>
+            </div>
+            <Button type="submit" name="action" value="team-repo">Grant</Button>
+          </form>
+        </div>
+        <div class="set-sheet danger">
+          <div class="set-row">
+            <div class="set-row-main">
+              <p class="set-row-h">Delete this team</p>
+              <p class="set-row-d">Its members lose what it gave them on every repository.</p>
+            </div>
+            {!deleting && <div class="set-row-side"><Button size="sm" variant="outline-danger" href={`${back({ confirm: "delete-team" })}#delete-team`}>Delete team…</Button></div>}
           </div>
-          <div class="field">
-            <label for="team-permission">Role</label>
-            <select id="team-permission" name="permission">{PERMISSIONS.map((p) => <option value={p.key} selected={p.key === "push"}>{p.label}</option>)}</select>
-          </div>
-          <Button type="submit" name="action" value="team-repo">Grant</Button>
-        </form>
-        <p class="muted small">A repository's Settings → Access lists its teams, and removes a grant.</p>
-        {!deleting && <div><Button variant="outline-danger" href={`${back({ confirm: "delete-team" })}#delete-team`}>Delete team…</Button></div>}
+          {deleting && (
+            <Confirm id="delete-team" title={`Delete the ${current.name} team?`} action={back({})} value="delete-team" confirm="Yes, delete the team" cancel={back({})}>
+              Its members lose what the team gave them, on every repository, at once. Their other access stays.
+            </Confirm>
+          )}
+        </div>
       </section>
     )}
   </div>
 </ProfileLayout>
 <style>
-  .org-form { align-items: flex-end; flex-wrap: wrap; }
-  .org-actions { display: flex; gap: var(--space-1); align-items: center; }
-  .org-actions form { margin: 0; }
+  .os-team.current {
+    background: var(--bg-selected);
+  }
+  .set-row-side form { margin: 0; }
 </style>

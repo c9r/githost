@@ -3,16 +3,13 @@
 // for writers, the refs their pushes are limited to (`ref_patterns`: the agent scoping), and the
 // teams granted it. Repository admins (viewerCan "members:admin") add, change and remove;
 // maintainers see it read-only. Removal goes through Confirm. lib/access.ts knows the API.
-import { repoParam, repoSettingsPath } from "../../../../lib/format";
-import Blankslate from "../../../../components/Blankslate.astro";
-import Box from "../../../../components/Box.astro";
+import { profilePath, repoParam, repoSettingsPath } from "../../../../lib/format";
 import Button from "../../../../components/Button.astro";
 import Confirm from "../../../../components/Confirm.astro";
-import DataTable from "../../../../components/DataTable.astro";
 import Flash from "../../../../components/Flash.astro";
-import Label from "../../../../components/Label.astro";
+import Icon from "../../../../components/Icon.astro";
+import IdentityMark from "../../../../components/IdentityMark.astro";
 import PageHeader from "../../../../components/PageHeader.astro";
-import Who from "../../../../components/Who.astro";
 import SettingsLayout from "../../../../layouts/SettingsLayout.astro";
 import { ApiError } from "../../../../lib/api";
 import { viewerCan } from "../../../../lib/can";
@@ -84,122 +81,180 @@ const note = flash(Astro.url);
 const writes = (p: Permission) => order[p] <= order.push;
 ---
 <SettingsLayout title="Access" repo={{ name, detail: repo }} current="access">
-  <PageHeader title="Access" description="Administrators can do everything. Writers push, limited to the refs shown when a grant names any; readers clone, fetch and comment.">
-    {manage && formFor === undefined && <Button slot="actions" variant="primary" href={withQ({ add: "1" })}>Add people or agents</Button>}
+  <PageHeader title="Access" description="Who can reach this repository, and what each may do. Writers can be kept to their own refs: that's how an agent stays on its branches.">
+    {manage && formFor === undefined && <Button slot="actions" variant="primary" href={`${withQ({ add: "1" })}#grant`}>Add people or agents</Button>}
   </PageHeader>
   <div class="stack-lg">
     {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
 
     {formFor !== undefined && (
-      <Box title={editing ? `Change ${editing.login}'s access` : "Add people or agents"} level={2} id="grant">
-        <form method="post" action={here} class="stack">
-          {formError && <Flash variant="danger" title="Not yet." focus>{formError}</Flash>}
-          {editing ? (
-            <input type="hidden" name="login" value={editing.login} />
-          ) : (
+      <section class="set-sec" aria-labelledby="grant-h" id="grant">
+        <h2 id="grant-h">{editing ? `Change ${editing.login}'s access` : "Add people or agents"}</h2>
+        <form method="post" action={here} class="set-sheet">
+          <div class="set-body">
+            {formError && <Flash variant="danger" title="Not yet." focus>{formError}</Flash>}
+            {editing ? (
+              <input type="hidden" name="login" value={editing.login} />
+            ) : (
+              <div class="field">
+                <label for="grant-login">Login</label>
+                <input id="grant-login" name="login" type="text" class="mono" required autocomplete="off" spellcheck="false" value={values.login} aria-describedby="grant-login-hint" />
+                <span class="hint" id="grant-login-hint">A person's or an agent's login.</span>
+              </div>
+            )}
+            <fieldset class="ac-roles">
+              <legend>Role</legend>
+              {PERMISSIONS.map((p) => (
+                <label class="ac-role">
+                  <input type="radio" name="permission" value={p.key} checked={p.key === values.permission} />
+                  <span><span class="ac-role-name">{p.label}</span> <span class="ac-role-hint">{p.hint}</span></span>
+                </label>
+              ))}
+            </fieldset>
             <div class="field">
-              <label for="grant-login">Login</label>
-              <input id="grant-login" name="login" type="text" required autocomplete="off" spellcheck="false" value={values.login} aria-describedby="grant-login-hint" />
-              <span class="hint" id="grant-login-hint">A person's or an agent's login.</span>
+              <label for="grant-patterns">Limit pushes to refs</label>
+              <textarea id="grant-patterns" name="patterns" class="mono" rows="2" placeholder="refs/heads/agent/*" aria-describedby="grant-patterns-hint">{values.patterns}</textarea>
+              <span class="hint" id="grant-patterns-hint">One pattern per line, for Write and above: how an agent is kept to its own branches. Empty: every ref.</span>
             </div>
-          )}
-          <div class="field">
-            <label for="grant-permission">Role</label>
-            <select id="grant-permission" name="permission">
-              {PERMISSIONS.map((p) => <option value={p.key} selected={p.key === values.permission}>{p.label}: {p.hint}</option>)}
-            </select>
           </div>
-          <div class="field">
-            <label for="grant-patterns">Limit pushes to refs</label>
-            <textarea id="grant-patterns" name="patterns" class="mono" rows="2" placeholder="refs/heads/agent/*" aria-describedby="grant-patterns-hint">{values.patterns}</textarea>
-            <span class="hint" id="grant-patterns-hint">One pattern per line, for Write and above: how an agent is kept to its own branches. Empty: every ref.</span>
-          </div>
-          <div class="row">
-            <Button type="submit" variant="primary" name="action" value={editing ? "change" : "add"}>{editing ? "Save" : "Add"}</Button>
+          <div class="set-foot">
             <Button href={here}>Cancel</Button>
+            <Button type="submit" variant="primary" name="action" value={editing ? "change" : "add"}>{editing ? "Save" : "Add"}</Button>
           </div>
         </form>
-      </Box>
+      </section>
     )}
 
-    {removing && (
-      <Confirm id="remove" title={`Remove ${removing.login}?`} action={here} value="remove" confirm="Yes, remove access" cancel={here}>
-        {removing.login} loses direct access at once: git and the API alike. Access through a team, the organization or a public repository stays.
-        <input slot="fields" type="hidden" name="login" value={removing.login} />
-      </Confirm>
-    )}
-    {removingTeam && (
-      <Confirm id="remove-team" title={`Remove the ${removingTeam.name} team?`} action={here} value="remove-team" confirm="Yes, remove the team" cancel={here}>
-        Its members lose what the team gave them here at once; their other access stays.
-        <input slot="fields" type="hidden" name="team" value={removingTeam.slug} />
-      </Confirm>
-    )}
-
-    <section aria-labelledby="direct-h" class="stack-sm">
-      <h2 id="direct-h">People and agents</h2>
-      {collaborators.length === 0 ? (
-        <Blankslate icon="people" title="Only administrators" level={3}>No agent or person has been given access to this repository directly.</Blankslate>
-      ) : (
-        <DataTable caption={`People and agents with direct access to ${repo.name}`} captionHidden>
-          <thead><tr><th scope="col">Who</th><th scope="col">Role</th><th scope="col">Limited to refs</th>{manage && <th scope="col"><span class="sr-only">Actions</span></th>}</tr></thead>
-          <tbody>
+    <section aria-labelledby="direct-h" class="set-sec">
+      <div class="set-head">
+        <h2 id="direct-h">People and agents</h2>
+        <p class="set-count">{collaborators.length === 1 ? "1 with direct access" : `${collaborators.length} with direct access`}</p>
+      </div>
+      <div class="set-sheet">
+        {collaborators.length === 0 ? (
+          <p class="set-empty">Only administrators. No agent or person has been given access to this repository directly.</p>
+        ) : (
+          <ul class="set-rows" aria-labelledby="direct-h">
             {collaborators.map((c) => (
-              <tr>
-                <th scope="row" class="clip"><Who name={c.login} kind={c.type} showKind /></th>
-                <td data-label="role"><Label size="sm">{permissionLabel(c.permission)}</Label></td>
-                <td data-label="refs">{c.refPatterns?.length ? <>limited to {c.refPatterns.map((p) => <span class="ref" title={p}>{p}</span>)}</> : <span class="muted">{writes(c.permission) ? "any ref" : "n/a"}</span>}</td>
-                {manage && (
-                  <td class="actions">
-                    <Button size="sm" href={`${withQ({ edit: c.login })}#grant`} aria-label={`Change ${c.login}'s access`}>Change…</Button>
-                    <Button size="sm" variant="outline-danger" href={`${withQ({ confirm: "remove", login: c.login })}#remove`} aria-label={`Remove ${c.login}`}>Remove…</Button>
-                  </td>
+              <li class="ac-row">
+                <div class="set-row">
+                  <div class="set-who">
+                    <IdentityMark name={c.login} kind={c.type} size={32} />
+                    <div class="set-row-main">
+                      <p class="set-row-h"><a href={profilePath(c.login)} class="set-name">{c.login}</a> <span class="set-kind">{c.type === "Bot" ? "agent" : "person"}</span></p>
+                      <p class="set-row-d">
+                        <span class="ac-perm">{permissionLabel(c.permission)}</span>
+                        {" · "}
+                        {c.refPatterns?.length ? (
+                          <>limited to {c.refPatterns.map((p, i) => <>{i > 0 && ", "}<code class="ac-ref" title={p}>{p}</code></>)}</>
+                        ) : writes(c.permission) ? "pushes to any ref" : PERMISSIONS.find((p) => p.key === c.permission)?.hint}
+                      </p>
+                    </div>
+                  </div>
+                  {manage && removing !== c && (
+                    <div class="set-row-side">
+                      <Button size="sm" href={`${withQ({ edit: c.login })}#grant`} aria-label={`Change ${c.login}'s access`}>Change…</Button>
+                      <Button size="sm" variant="outline-danger" href={`${withQ({ confirm: "remove", login: c.login })}#remove`} aria-label={`Remove ${c.login}`}>Remove…</Button>
+                    </div>
+                  )}
+                </div>
+                {removing === c && (
+                  <Confirm id="remove" title={`Remove ${c.login}?`} action={here} value="remove" confirm="Yes, remove access" cancel={here}>
+                    {c.login} loses direct access at once: git and the API alike. Access through a team, the organization or a public repository stays.
+                    <input slot="fields" type="hidden" name="login" value={c.login} />
+                  </Confirm>
                 )}
-              </tr>
+              </li>
             ))}
-          </tbody>
-        </DataTable>
-      )}
+          </ul>
+        )}
+      </div>
     </section>
 
     {(teams.length > 0 || ownsOrg) && (
-      <section aria-labelledby="teams-h" class="stack-sm">
+      <section aria-labelledby="teams-h" class="set-sec">
         <h2 id="teams-h">Teams</h2>
-        {teams.length === 0 ? (
-          <p class="muted">No team of {owner} has been granted this repository.</p>
-        ) : (
-          <DataTable caption={`Teams with access to ${repo.name}`} captionHidden>
-            <thead><tr><th scope="col">Team</th><th scope="col">Role</th>{ownsOrg && <th scope="col"><span class="sr-only">Actions</span></th>}</tr></thead>
-            <tbody>
+        <div class="set-sheet">
+          {teams.length === 0 ? (
+            <p class="set-empty">No team of {owner} has been granted this repository.</p>
+          ) : (
+            <ul class="set-rows" aria-labelledby="teams-h">
               {teams.map((t) => (
-                <tr>
-                  <th scope="row">{t.name}</th>
-                  <td data-label="role"><Label size="sm">{permissionLabel(t.permission)}</Label></td>
-                  {ownsOrg && <td class="actions"><Button size="sm" variant="outline-danger" href={`${withQ({ confirm: "remove-team", team: t.slug })}#remove-team`} aria-label={`Remove the ${t.name} team`}>Remove…</Button></td>}
-                </tr>
+                <li>
+                  <div class="set-row">
+                    <div class="set-who">
+                      <span class="set-icon" aria-hidden="true"><Icon name="people" /></span>
+                      <div class="set-row-main">
+                        <p class="set-row-h"><span class="set-name">{t.name}</span> <span class="set-kind">team</span></p>
+                        <p class="set-row-d"><span class="ac-perm">{permissionLabel(t.permission)}</span> · {PERMISSIONS.find((p) => p.key === t.permission)?.hint}</p>
+                      </div>
+                    </div>
+                    {ownsOrg && removingTeam !== t && <div class="set-row-side"><Button size="sm" variant="outline-danger" href={`${withQ({ confirm: "remove-team", team: t.slug })}#remove-team`} aria-label={`Remove the ${t.name} team`}>Remove…</Button></div>}
+                  </div>
+                  {removingTeam === t && (
+                    <Confirm id="remove-team" title={`Remove the ${t.name} team?`} action={here} value="remove-team" confirm="Yes, remove the team" cancel={here}>
+                      Its members lose what the team gave them here at once; their other access stays.
+                      <input slot="fields" type="hidden" name="team" value={t.slug} />
+                    </Confirm>
+                  )}
+                </li>
               ))}
-            </tbody>
-          </DataTable>
-        )}
-        {orgTeams.length > 0 && (
-          <form method="post" action={here} class="row team-add">
-            <div class="field">
-              <label for="team-slug">Team</label>
-              <select id="team-slug" name="team">{orgTeams.map((t) => <option value={t.slug}>{t.name}</option>)}</select>
-            </div>
-            <div class="field">
-              <label for="team-permission">Role</label>
-              <select id="team-permission" name="permission">{PERMISSIONS.map((p) => <option value={p.key} selected={p.key === "push"}>{p.label}</option>)}</select>
-            </div>
-            <Button type="submit" name="action" value="add-team">Add team</Button>
-          </form>
-        )}
+            </ul>
+          )}
+          {orgTeams.length > 0 && (
+            <form method="post" action={here} class="set-add">
+              <div class="field">
+                <label for="team-slug">Team</label>
+                <select id="team-slug" name="team">{orgTeams.map((t) => <option value={t.slug}>{t.name}</option>)}</select>
+              </div>
+              <div class="field">
+                <label for="team-permission">Role</label>
+                <select id="team-permission" name="permission">{PERMISSIONS.map((p) => <option value={p.key} selected={p.key === "push"}>{p.label}</option>)}</select>
+              </div>
+              <Button type="submit" name="action" value="add-team">Add team</Button>
+            </form>
+          )}
+        </div>
       </section>
     )}
   </div>
 </SettingsLayout>
 <style>
-  .ref { margin-left: var(--space-1); }
-  .actions { white-space: nowrap; text-align: right; }
-  .actions > :global(* + *) { margin-left: var(--space-1); }
-  .team-add { align-items: flex-end; flex-wrap: wrap; }
+  .ac-perm {
+    color: var(--fg-default);
+    font-weight: var(--fw-medium);
+  }
+  .ac-ref {
+    font-family: var(--font-mono);
+    font-size: var(--text-meta);
+    color: var(--fg-default);
+    overflow-wrap: anywhere;
+  }
+  .ac-roles {
+    border: 0;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+  }
+  .ac-roles legend {
+    padding: 0;
+    margin-bottom: var(--space-2);
+    font-size: var(--text-sm);
+    font-weight: var(--fw-medium);
+  }
+  .ac-role {
+    display: flex;
+    align-items: baseline;
+    gap: var(--space-2);
+    font-size: var(--text-sm);
+    cursor: pointer;
+  }
+  .ac-role-name {
+    font-weight: var(--fw-medium);
+  }
+  .ac-role-hint {
+    color: var(--fg-muted);
+  }
 </style>

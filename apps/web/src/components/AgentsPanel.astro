@@ -9,11 +9,10 @@
  */
 import type { OwnedAgent } from "../lib/agents";
 import { plural, profilePath } from "../lib/format";
-import Blankslate from "./Blankslate.astro";
-import Box from "./Box.astro";
 import Button from "./Button.astro";
 import Confirm from "./Confirm.astro";
 import Flash from "./Flash.astro";
+import Icon from "./Icon.astro";
 import IdentityMark from "./IdentityMark.astro";
 import Label from "./Label.astro";
 import Time from "./Time.astro";
@@ -41,81 +40,86 @@ const target = manage ? agents.find((a) => a.login === confirmLogin) : undefined
 const confirmHref = (kind: "revoke" | "restore", login: string) => `${here}?${new URLSearchParams({ confirm: kind, login })}`;
 ---
 {manage && showForm && (
-  <Box title="New agent" level={2} id="new">
-    <form method="post" action={here} class="stack">
-      {formError && <Flash variant="danger" title="Not yet." focus>{formError}</Flash>}
-      <div class="field">
-        <label for="agent-login">Login</label>
-        <input id="agent-login" name="login" type="text" required maxlength="39" autocomplete="off" spellcheck="false" autocapitalize="off" class="mono" placeholder="review-bot" aria-describedby="agent-login-hint" />
-        <span class="hint" id="agent-login-hint">Its name everywhere: in logs, commits, reviews. Letters, digits and hyphens; it can't be changed.</span>
+  <section class="set-sec" aria-labelledby="new-h" id="new">
+    <h2 id="new-h">New agent</h2>
+    <form method="post" action={here} class="set-sheet">
+      <div class="set-body">
+        {formError && <Flash variant="danger" title="Not yet." focus>{formError}</Flash>}
+        <div class="field">
+          <label for="agent-login">Login</label>
+          <input id="agent-login" name="login" type="text" required maxlength="39" autocomplete="off" spellcheck="false" autocapitalize="off" class="mono" placeholder="review-bot" aria-describedby="agent-login-hint" />
+          <span class="hint" id="agent-login-hint">Its name everywhere: in logs, commits, reviews. Letters, digits and hyphens; it can't be changed.</span>
+        </div>
+        <div class="field">
+          <label for="agent-name">Display name <span class="hint">(optional)</span></label>
+          <input id="agent-name" name="name" type="text" maxlength="255" autocomplete="off" placeholder="Review bot" />
+        </div>
       </div>
-      <div class="field">
-        <label for="agent-name">Display name <span class="hint">(optional)</span></label>
-        <input id="agent-name" name="name" type="text" maxlength="255" autocomplete="off" placeholder="Review bot" />
-      </div>
-      <div class="row">
-        <Button type="submit" variant="primary" name="action" value="create">Create agent</Button>
+      <div class="set-foot">
+        <p class="set-foot-note">Next: give it a token, then a repository or a team.</p>
         <Button href={here}>Cancel</Button>
+        <Button type="submit" variant="primary" name="action" value="create">Create agent</Button>
       </div>
     </form>
-  </Box>
+  </section>
 )}
 
-{target && confirm === "revoke" && !target.revoked && (
-  <Confirm level={2} id="revoke" title={`Revoke ${target.login}?`} action={here} value="revoke" confirm="Yes, revoke it" cancel={here}>
-    Every token and session of {target.login} ends now, and it can't get new ones until it's restored. Its account, grants and history stay.
-    <input slot="fields" type="hidden" name="login" value={target.login} />
-  </Confirm>
-)}
-{target && confirm === "restore" && target.revoked && (
-  <Confirm level={2} id="restore" title={`Restore ${target.login}?`} action={here} value="restore" confirm="Restore it" cancel={here} neutral>
-    Its grants work again once it has a token. Its old tokens and sessions stay ended: you'll give it a new token next.
-    <input slot="fields" type="hidden" name="login" value={target.login} />
-  </Confirm>
-)}
-
-<section aria-labelledby="agents-h" class="stack-sm">
-  <h2 id="agents-h">{heading}</h2>
-  {agents.length === 0 ? (
-    <Blankslate icon="cpu" title="No agents yet">{empty}</Blankslate>
-  ) : (
-    <Box flush>
-      <ul class="box-rows">
+<section aria-labelledby="agents-h" class="set-sec">
+  <div class="set-head">
+    <h2 id="agents-h">{heading}</h2>
+    {agents.length > 0 && <p class="set-count">{plural(agents.filter((a) => !a.revoked).length, "active agent")}{agents.some((a) => a.revoked) ? `, ${agents.filter((a) => a.revoked).length} revoked` : ""}</p>}
+  </div>
+  <div class="set-sheet">
+    {agents.length === 0 ? (
+      <p class="set-empty"><Icon name="cpu" /> No agents yet. {empty}</p>
+    ) : (
+      <ul class="set-rows" aria-labelledby="agents-h">
         {agents.map((a) => (
-          <li class:list={["box-row", "agent-row", { "read-only": !manage }]}>
-            <IdentityMark name={a.login} kind="Bot" size={32} />
-            <span class="box-row-main">
-              <a href={profilePath(a.login)} class="agent-login">{a.login}</a> {a.revoked && <Label size="sm" variant="danger">revoked</Label>}
-              <span class="box-row-meta agent-meta">
-                {a.name && <>{a.name} · </>}
-                {a.reposCount !== null && <><a href={`${profilePath(a.login)}?tab=repositories`}>{plural(a.reposCount, "repository", "repositories")}</a> · </>}
-                {a.pushedAt !== null ? <>last push <Time at={a.pushedAt} /></> : a.reposCount !== null ? "never pushed" : a.createdAt ? <>created <Time at={a.createdAt} /></> : null}
-              </span>
-              {a.revoked && <span class="box-row-meta agent-meta">No token works, and none can be made, until it's restored.</span>}
-            </span>
-            {manage && (
-              <span class="box-row-side row tight">
-                {!a.revoked && <Button size="sm" href={tokensFor(a.login)} icon="key">Tokens</Button>}
-                {a.revoked
-                  ? <Button size="sm" href={confirmHref("restore", a.login)}>Restore…</Button>
-                  : <Button size="sm" variant="outline-danger" href={confirmHref("revoke", a.login)}>Revoke…</Button>}
-              </span>
+          <li class:list={["ap-item", { revoked: a.revoked }]}>
+            <div class="set-row">
+              <div class="set-who">
+                <IdentityMark name={a.login} kind="Bot" size={32} />
+                <div class="set-row-main">
+                  <p class="set-row-h"><a href={profilePath(a.login)} class="set-name">{a.login}</a>{a.name && <span class="ap-name"> {a.name}</span>} {a.revoked && <Label size="sm" variant="danger">revoked</Label>}</p>
+                  <p class="set-row-d">
+                    {a.reposCount !== null && <><a href={`${profilePath(a.login)}?tab=repositories`}>{plural(a.reposCount, "repository", "repositories")}</a> · </>}
+                    {a.pushedAt !== null ? <>last push <Time at={a.pushedAt} /></> : a.reposCount !== null ? "never pushed" : a.createdAt ? <>created <Time at={a.createdAt} /></> : null}
+                  </p>
+                  {a.revoked && <p class="set-row-d">No token works, and none can be made, until it's restored.</p>}
+                </div>
+              </div>
+              {manage && target !== a && (
+                <div class="set-row-side">
+                  {!a.revoked && <Button size="sm" href={tokensFor(a.login)} icon="key" aria-label={`Tokens for ${a.login}`}>Tokens</Button>}
+                  {a.revoked
+                    ? <Button size="sm" href={confirmHref("restore", a.login)} aria-label={`Restore ${a.login}`}>Restore…</Button>
+                    : <Button size="sm" variant="outline-danger" href={confirmHref("revoke", a.login)} aria-label={`Revoke ${a.login}`}>Revoke…</Button>}
+                </div>
+              )}
+            </div>
+            {target === a && confirm === "revoke" && !a.revoked && (
+              <Confirm level={3} id="revoke" title={`Revoke ${a.login}?`} action={here} value="revoke" confirm="Yes, revoke it" cancel={here}>
+                Every token and session of {a.login} ends now, and it can't get new ones until it's restored. Its account, grants and history stay.
+                <input slot="fields" type="hidden" name="login" value={a.login} />
+              </Confirm>
+            )}
+            {target === a && confirm === "restore" && a.revoked && (
+              <Confirm level={3} id="restore" title={`Restore ${a.login}?`} action={here} value="restore" confirm="Restore it" cancel={here} neutral>
+                Its grants work again once it has a token. Its old tokens and sessions stay ended: you'll give it a new token next.
+                <input slot="fields" type="hidden" name="login" value={a.login} />
+              </Confirm>
             )}
           </li>
         ))}
       </ul>
-    </Box>
-  )}
+    )}
+  </div>
 </section>
 <style>
-  .agent-login { font-weight: var(--fw-medium); }
-  .agent-meta { display: block; }
-  /* A grid, so the mark keeps the first column on every row, whatever the text's length. */
-  .agent-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; }
-  .agent-row.read-only { grid-template-columns: auto minmax(0, 1fr); }
-  .agent-row .box-row-main { min-width: 0; }
-  @media (max-width: 30rem) {
-    .agent-row { grid-template-columns: auto minmax(0, 1fr); align-items: start; }
-    .agent-row .box-row-side { grid-column: 2; justify-content: flex-start; }
+  .ap-name {
+    font-weight: var(--fw-normal);
+    color: var(--fg-muted);
   }
+  .revoked .set-name { color: var(--fg-muted); }
+  .revoked :global(.mark) { opacity: 0.55; }
 </style>
