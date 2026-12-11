@@ -45,20 +45,22 @@ export function startFront({ port, upstream, ready = Promise.resolve(), spoolDir
     up ? Promise.resolve(true) : Promise.race([ready.then(() => true), new Promise((r) => setTimeout(() => r(false), READY_WAIT).unref())]);
   const agent = new http.Agent({ keepAlive: true, maxSockets: Infinity });
   const server = http.createServer({ requestTimeout: 0 }, (req, res) => {
-    const headers = {};
-    for (const [k, v] of Object.entries(req.headers)) if (!HOP.has(k)) headers[k] = v;
     const fail = (status, text) => {
       if (res.headersSent) return res.destroy();
       res.writeHead(status, { "content-type": "text/plain", connection: "close" });
       res.end(text);
     };
+    const path = ghLocalPath(req.url);
+    if (path === null) return fail(403, "this front proxies only github.localhost and api.github.localhost\n");
+    const headers = {};
+    for (const [k, v] of Object.entries(req.headers)) if (!HOP.has(k)) headers[k] = v;
     const hasBody = req.headers["transfer-encoding"] !== undefined || Number(req.headers["content-length"] ?? 0) > 0;
     if (Number(req.headers["content-length"] ?? 0) > maxBody) return fail(413, `request body exceeds ${maxBody} bytes\n`);
     receive(req, spoolDir, maxBody, async (err, body) => {
       if (err) return fail(err.status ?? 400, err.message + "\n");
       if (!(await whenReady())) return (body.done(), fail(503, "gateway not up yet\n"));
       if (hasBody) headers["content-length"] = String(body.size);
-      const up = http.request({ host: "127.0.0.1", port: upstream(), method: req.method, path: req.url, headers, agent }, (r) => {
+      const up = http.request({ host: "127.0.0.1", port: upstream(), method: req.method, path, headers, agent }, (r) => {
         const out = {};
         for (const [k, v] of Object.entries(r.headers)) if (!HOP.has(k) || k === "content-length") out[k] = v;
         res.writeHead(r.statusCode, r.statusMessage, out);
@@ -75,9 +77,11 @@ export function startFront({ port, upstream, ready = Promise.resolve(), spoolDir
   });
   // WebSocket and other upgrades: a plain tunnel.
   server.on("upgrade", async (req, socket, head) => {
+    const path = ghLocalPath(req.url);
+    if (path === null) return socket.end("HTTP/1.1 403 Forbidden\r\nconnection: close\r\ncontent-length: 0\r\n\r\n");
     if (!(await whenReady())) return socket.destroy();
     const s = net.connect(upstream(), "127.0.0.1", () => {
-      const lines = [`${req.method} ${req.url} HTTP/1.1`];
+      const lines = [`${req.method} ${path} HTTP/1.1`];
       for (let i = 0; i < req.rawHeaders.length; i += 2) lines.push(`${req.rawHeaders[i]}: ${req.rawHeaders[i + 1]}`);
       s.write(lines.join("\r\n") + "\r\n\r\n");
       if (head?.length) s.write(head);
@@ -86,6 +90,9 @@ export function startFront({ port, upstream, ready = Promise.resolve(), spoolDir
     s.on("error", () => socket.destroy());
     socket.on("error", () => s.destroy());
   });
+  // CONNECT (an https tunnel) is refused: gh reaches github.localhost over plain http, and the
+  // front is no proxy to anywhere else.
+  server.on("connect", (_req, socket) => socket.end("HTTP/1.1 403 Forbidden\r\nconnection: close\r\ncontent-length: 0\r\n\r\n"));
   server.on("clientError", (_e, socket) => socket.destroy());
   // Node's 5 s default closes idle client sockets sooner than workerd did before the front:
   // a client that blocks its event loop (a synchronous `git` call between fetches) can't see the
@@ -100,6 +107,38 @@ export function startFront({ port, upstream, ready = Promise.resolve(), spoolDir
       resolve(server);
     });
   });
+}
+
+// gh's local instance. GitHub's CLI treats the host name `github.localhost` as a development
+// GitHub: with GH_HOST=github.localhost it sends REST to http://api.github.localhost/ (at the
+// root) and GraphQL to http://api.github.localhost/graphql, and git to
+// http://github.localhost/<owner>/<repo>.git. With HTTP_PROXY pointing at this front (Go and git
+// proxy *.localhost names other than `localhost` itself), those arrive here in absolute form,
+// and become the paths production serves:
+//   http://api.github.localhost/graphql…  → /api/graphql…
+//   http://api.github.localhost/<path>    → /api/v3/<path>
+//   http://github.localhost/<path>        → /<path>
+// This is only a path rewrite to the same gateway. Production has no front: there, gh runs with
+// GH_HOST=<host> and reaches https://<host>/api/v3 and https://<host>/api/graphql, which the
+// Worker serves directly; nothing in the gateway knows about this mapping. Absolute-form
+// requests for any other host are refused (403) and never forwarded: the front is not an open
+// proxy. docs/API.md, "gh".
+const GH_LOCAL = "github.localhost";
+/** The origin-form path for `url`: itself unless absolute-form; null to refuse. */
+export function ghLocalPath(url) {
+  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(url)) return url;
+  let u;
+  try {
+    u = new URL(url);
+  } catch {
+    return null;
+  }
+  if (u.protocol !== "http:" || u.username || u.password || (u.port && u.port !== "80")) return null;
+  const rest = u.pathname + u.search;
+  if (u.hostname === GH_LOCAL) return rest;
+  if (u.hostname !== `api.${GH_LOCAL}`) return null;
+  if (u.pathname === "/graphql" || u.pathname.startsWith("/graphql/")) return `/api${rest}`;
+  return `/api/v3${rest === "/" ? "" : rest}`;
 }
 
 /** Read a request body in full: in memory up to SPOOL_AT, then into a file. */

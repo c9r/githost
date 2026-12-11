@@ -6,8 +6,11 @@
 //   2. A client that blocks its event loop between requests (as scripts/seed-demo.mjs does with
 //      synchronous git calls) can reuse its keep-alive socket: the front keeps idle sockets well
 //      past Node's 5 s default.
+//   3. gh's local transport (scripts/front.mjs, docs/API.md "gh"): an absolute-form request for
+//      api.github.localhost is the same as /api/v3; any other host, and CONNECT, get 403.
 // It starts its own serve on a free port (tests/port.mjs). Node built-ins only.
 import { execFileSync, spawn } from "node:child_process";
+import http from "node:http";
 import { createWriteStream, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -84,8 +87,9 @@ await new Promise((resolve, reject) => {
 });
 
 // Nothing between "ready" and the first engine-bound request: that's the moment under test.
+let cold = null;
 await check("cold engine: a push and a clone work as soon as ready is printed", async () => {
-  const a = await admin("POST", "/acceptance/agents", { name: "cold" });
+  const a = (cold = await admin("POST", "/acceptance/agents", { name: "cold" }));
   const { url } = await admin("POST", "/acceptance/repos", { name: "cold", writers: ["cold"], readers: [] });
   const remote = url.replace("://", `://${a.name}:${encodeURIComponent(a.token)}@`);
   const src = join(tmp, "src");
@@ -104,6 +108,39 @@ await check("a client blocked for 6 s between requests reuses its connection wit
   await admin("GET", "/acceptance/repos/cold/log");
   execFileSync(process.execPath, ["-e", "setTimeout(() => {}, 6000)"]);
   await admin("GET", "/acceptance/repos/cold/log");
+});
+
+// 3. As gh sends with HTTP_PROXY=<front> and GH_HOST=github.localhost: absolute-form targets.
+const raw = (method, path, headers = {}) =>
+  new Promise((resolve, reject) => {
+    const req = http.request({ host: "127.0.0.1", port: PORT, method, path, headers, agent: false }, (res) => {
+      let body = "";
+      res.setEncoding("utf8");
+      res.on("data", (d) => (body += d));
+      res.on("end", () => resolve({ status: res.statusCode, body }));
+    });
+    req.on("connect", (res, socket) => (socket.destroy(), resolve({ status: res.statusCode, body: "" })));
+    req.on("error", reject);
+    req.end();
+  });
+await check("front: absolute-form api.github.localhost is /api/v3; other hosts and CONNECT get 403", async () => {
+  expect(cold, "needs check 1's agent");
+  const auth = { authorization: `token ${cold.token}` };
+  const direct = await raw("GET", "/api/v3/repos/acceptance/cold", auth);
+  expect(direct.status === 200, `direct: ${direct.status} ${direct.body}`);
+  const proxied = await raw("GET", "http://api.github.localhost/repos/acceptance/cold", { ...auth, host: "api.github.localhost" });
+  expect(proxied.status === 200 && proxied.body === direct.body, `proxied: ${proxied.status} ${proxied.body.slice(0, 200)}`);
+  const refs = await raw("GET", "http://github.localhost/acceptance/cold.git/info/refs?service=git-upload-pack", {
+    authorization: `Basic ${btoa(`${cold.name}:${cold.token}`)}`,
+    host: "github.localhost",
+  });
+  expect(refs.status === 200 && refs.body.includes("git-upload-pack"), `git via github.localhost: ${refs.status}`);
+  for (const target of ["http://example.com/", "http://127.0.0.2/api/v3/user", "https://api.github.localhost/user", "http://api.github.localhost:8080/user"]) {
+    const r = await raw("GET", target, { ...auth, host: new URL(target).host });
+    expect(r.status === 403, `${target}: ${r.status}, want 403`);
+  }
+  const connect = await raw("CONNECT", "example.com:443", { host: "example.com:443" }).catch((e) => ({ status: e.code }));
+  expect(connect.status === 403, `CONNECT: ${connect.status}, want 403`);
 });
 
 stop();
