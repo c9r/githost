@@ -14,6 +14,11 @@ const GRANTS = { "bot-a": "write", "bot-b": "write", hal: "read", rot: "read" };
 /**
  * What legitimately differs in a restored copy, beside its name: its own repository id, its
  * webhooks (switched off by a restore; their secrets stay behind), and when it was last written.
+ * Not here on purpose: CI runs in flight. A restore starts no run (the export leaves out
+ * ci_dispatches), so one that was queued or in progress comes back completed and `cancelled`,
+ * saying so (CiStore.restored; apps/gateway/test/ci-restored.test.ts), and its waiting_for_runner
+ * goes from an object to null. The seed's run always completes before a seed is cached
+ * (run.mjs), so this compare never meets one; if it does, the difference should show.
  */
 const DIFFERS = [/\.id$/, /\.node_id$/, /^repos\.upa\.(hooks|hook)\b/, /\.(pushed_at|updated_at)$/];
 
