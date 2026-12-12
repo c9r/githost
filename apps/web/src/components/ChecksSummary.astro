@@ -12,7 +12,7 @@
  * @example <ChecksSummary repo={name} checks={checks.check_runs} statuses={status.statuses} canApprove={writer} />
  */
 import type { CheckRun, CommitStatus } from "../lib/api";
-import { ciState, ciWord, jobPath, runPath, span } from "../lib/format";
+import { ciState, ciWord, jobPath, runPath, took as tookOf } from "../lib/format";
 import Button from "./Button.astro";
 import Box from "./Box.astro";
 import Icon from "./Icon.astro";
@@ -33,7 +33,7 @@ interface Props {
 const { repo, checks, statuses, level = 2, canApprove = false, row = false } = Astro.props;
 // The latest check run of each name (a re-run or a second run of a workflow replaces the first).
 const latest = [...new Map([...checks].sort((a, b) => a.id - b.id).map((c) => [c.name, c])).values()];
-const took = (c: CheckRun) => (c.status === "queued" || c.conclusion === "skipped" ? "" : span(c.started_at, c.completed_at));
+const took = (c: CheckRun) => (c.status === "queued" || c.conclusion === "skipped" ? "" : tookOf(c.started_at, c.completed_at, c.status === "completed", c.conclusion));
 type Row = { state: string; name: string; href: string | null; by: { login: string; type: string }; detail: string; took: string; approve?: number };
 const rows: Row[] = [
   ...latest.map((c) => ({
