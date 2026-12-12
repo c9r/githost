@@ -12,7 +12,7 @@ Every page renders inside `layouts/Layout.astro`:
 ```
 app header      brand · sections · search · + · notifications · avatar   (components/AppHeader)
 <main>
-  repo header   owner / name · Private · your role · Code ▾ · tabs        (only with `repo`)
+  repo header   owner / name · Private · your role · tabs                 (only with `repo`)
   .page         breadcrumbs → page header → content
 footer
 ```
@@ -358,11 +358,13 @@ Each has typed `Props` and a doc comment with an example; `/-/ui` renders them a
 | `DataTable` | tables of records; cards on phones | `caption`, `captionHidden`, `cards`; cell classes `wide`, `clip`, `num`, `data-label` |
 | `Pagination` | cursor paging links | `label`, `newest`, `newer`, `older` |
 | `Menu` | dropdown on native `<details>` | `label`, `icon`, `caret`, `align`, `summaryClass`, `open`; slot `summary` |
+| `BranchPicker` | the current branch or tag on one button, opening a list of branches and tags as links (a Menu: works without JS, the whole list scrolls; with JS a filter field narrows it, Enter takes the first match). The Overview and commits use it; no Switch button. Styles: `styles/components/branch-picker.css` | `current`, `branches`, `tags`, `defaultBranch`, `href(ref)`, `all`, `label`, `align`, `open` |
+| `CloneMenu` | Clone ▾: the HTTPS URL with copy, the credentials hint, and the ref's tar.gz · zip. Only on the code page (Overview and tree view), at the right end of the file toolbar; not in the repository header, and About doesn't repeat the URL | `url`, `tarGz`, `zip`, `open` |
 | `Confirm` | the dialog-less confirmation at `?confirm=` | `title`, `action`, `name`, `value`, `confirm`, `cancel`, `neutral`, `focus`; slot `fields` (inside the form: "type owner/name to confirm") |
 | `Time` | relative time with absolute in title and `datetime` | `at`, `title` |
 | `Oid` | short object id, full in title | `oid`, `href` |
 | `Ref` | a ref, middle-shortened (`agents/…/billing-regions`), full in title | `name`, `href`, `max` |
-| `CloneUrl` | a URL to copy: read-only input on one line (scrolls, never wraps), copy button, "Copied" announced; selects all on focus. The Code ▾ menu and About use it | `id`, `url`, `label`, `labelHidden`, `copyLabel`, `size` |
+| `CloneUrl` | a URL to copy: read-only input on one line (scrolls, never wraps), copy button, "Copied" announced; selects all on focus. CloneMenu uses it | `id`, `url`, `label`, `labelHidden`, `copyLabel`, `size` |
 | `AppHeader`, `RepoHeader` | the shell (rendered by Layout): the chrome band and the repository band | |
 | `Specimen` | /-/ui's frame: a component's name and purpose, then it twice, light and dark side by side, by each pane's `color-scheme` (every color is a `light-dark()` token). The dark copy is `inert` and hidden from assistive tech; its ids end in `-dark` | `title`, `note`, `wide`, `scope` (for a component with fixed ids shown more than once) |
 | `.disc` (class) | a state icon on a toned circle (merge requirements, checks, a row's lead) | `tone-success/danger/attention/done/accent` (neutral without), `lg` (2rem, a 16px icon: a row's lead) |
@@ -503,6 +505,9 @@ keeps GitHub's `owner`. "builder-7 for ines" stays: it says on whose behalf, not
 Agent-facing text (API errors, merge hints) follows the same voice: it says what is missing, not
 who must act.
 
+A run, job or check canceled before it began reads "Canceled · didn't start" (`took()` in
+`lib/format.ts`), never "0 s", which would say it ran.
+
 ## Accessibility rules
 
 Every page is checked with axe (WCAG 2.2 A/AA + best practice) in `tests/web/run.mjs`; add yours
@@ -534,7 +539,20 @@ things (tables of code, long refs, segmented filters with five or more segments)
 their own frame or truncate.
 
 Tabs (UnderlineNav) that don't fit scroll sideways: the Layout script scrolls the current tab into
-view and sets `data-more="start|end|both"`, which fades the side that has more. The header's icon
+view and sets `data-more="start|end|both"`, which fades the side that has more. They snap to tab
+starts, so the leading edge never shows a word's tail. A SubNav is secondary: below 640px, up to four
+segments share one row and five or more wrap onto more rows as separate segments, so none hides off
+the edge. Diff code soft-wraps below 640px (the line numbers and +/- marker stay in their cells,
+a continuation line hangs 2ch in); desktop keeps one line per line and scrolls.
+
+**Dropdowns.** Every `<select>` draws our chevron (a token-colored triangle, its 16px box 12px in
+from the right edge, the text 8px clear of it), and every menu trigger (`.has-caret`: Clone, +,
+the branch picker, filters) has its caret 12px in and 8px from its label. Under forced colors a
+select is native again and draws its own arrow.
+
+**Separators in a meta line** (CommitWho): each "·" belongs to the item after it and is clipped
+when that item starts a line, so no wrapped line starts or ends with one. Use the same pattern for a
+new meta line that can wrap. The header's icon
 buttons mark the page you're on with `aria-current="page"` (the bell on /notifications).
 
 ## Budget: subrequests per page
