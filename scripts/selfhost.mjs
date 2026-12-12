@@ -210,7 +210,7 @@ try {
   }
   const instanceExists = !!deployed || (await exists(["secret", "list", "--name", gatewayName, "--format", "json"]));
   // Tests name their own stops (a dry run only), since this repository's tags are what they are.
-  const stops = dryRun && process.env.GITHOST_SELFHOST_STOPS ? process.env.GITHOST_SELFHOST_STOPS.split(",") : REQUIRED_STOPS;
+  const stops = dryRun && process.env.GITHOST_SELFHOST_STOPS ? process.env.GITHOST_SELFHOST_STOPS.split(",") /* "<stop>" or "<stop>:<contract>" */ : REQUIRED_STOPS;
   const verdict = checkStops({ deployed, target, exists: instanceExists, stops, git });
   for (const n of verdict.notes ?? []) say(`  ${n}`);
   if (!verdict.ok) fail(verdict.message);

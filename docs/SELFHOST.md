@@ -166,7 +166,7 @@ You don't need to keep track yourself. After each successful run, `pnpm selfhost
 
 Limits of rolling back:
 - **One release only:** back to the release you upgraded from. A release may remove what the release before it stopped reading, so code two releases back may not work with the data. To go further back, restore from backup or a point in time.
-- **Not across a Durable Object class change.** Cloudflare refuses to roll back past a release that deletes, renames or transfers a Durable Object class. Such a release says so in CHANGELOG.md, and for it, point-in-time recovery is the way back.
+- **Not across a Durable Object class change.** Cloudflare refuses to roll back past a release that deletes, renames or transfers a Durable Object class. Such a release says so in CHANGELOG.md, and for it, point-in-time recovery is the way back. `pnpm selfhost` enforces this too: from its version record, it refuses to deploy a checkout from before such a release (the first is v0.2.0) over an instance that runs it or later, and says to restore instead. Required stops are listed in `scripts/selfhost/stops.mjs`.
 - **Upgrades are all at once.** Gradual deployments (a percentage of traffic on the new version) don't work with how githost declares its Durable Objects.
 
 ## Backup and restore
