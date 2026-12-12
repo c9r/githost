@@ -5,7 +5,10 @@
 // link into a short-lived HttpOnly cookie and sends the browser here without it (src/signin/flow.ts),
 // so this page never has the code in its URL. (It keeps the default same-origin Referrer-Policy:
 // no-referrer would make browsers send `Origin: null` on its forms, which the start refuses.)
-import Layout from "../../layouts/Layout.astro";
+import AuthSheet from "../../components/AuthSheet.astro";
+import Button from "../../components/Button.astro";
+import Flash from "../../components/Flash.astro";
+import ProviderButton from "../../components/ProviderButton.astro";
 import type { SignInInfo } from "../../lib/api";
 import { errorText } from "../../lib/signin";
 
@@ -21,57 +24,23 @@ const claimed = err === "claimed" || !info.claim;
 const error = err === "code" ? "That claim link isn't valid. Use the exact link the setup command printed." : err && err !== "claimed" ? errorText(err) : null;
 if (claimed) Astro.response.status = 410;
 ---
-<Layout title="Claim this instance">
-  <div class="signin">
-    <h1>Claim this instance</h1>
-    {claimed ? (
-      <>
-        <p>This instance already has its administrator, so this link no longer does anything.</p>
-        <p><a class="btn" href="/signin">Sign in</a></p>
-      </>
-    ) : (
-      <>
-        <p>
-          You're setting up a new githost. Sign in, and your account becomes this instance's first
-          administrator. You can then choose who may join and invite others.
-        </p>
-        {error && <div class="notice bad" role="alert" tabindex="-1" data-focus-on-load><strong>Not claimed.</strong> {error}</div>}
-        {info.providers.length ? (
-          <ul class="providers panel panel-pad" aria-label="Claim by signing in with">
-            {info.providers.map((p) => (
-              <li>
-                <form method="post" action={`/signin/${p.id}`}>
-                  <input type="hidden" name="intent" value="claim" />
-                  <button class="btn provider" type="submit">Continue with {p.name}</button>
-                </form>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <div class="notice" role="status">No sign-in provider is configured yet. Configure GitHub, Google or your OIDC provider (see docs/SIGNIN.md), then come back to this link.</div>
-        )}
-        <p class="muted small">Only follow this link if you ran the setup. It works once.</p>
-      </>
-    )}
-  </div>
-</Layout>
-<style>
-  .signin {
-    max-width: 28rem;
-    margin: 3rem auto 0;
-    display: flex;
-    flex-direction: column;
-    gap: 1rem;
-  }
-  .providers {
-    list-style: none;
-    margin: 0;
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-2);
-  }
-  .provider {
-    width: 100%;
-    justify-content: center;
-  }
-</style>
+<AuthSheet title="Claim this instance" sub={claimed ? undefined : "Only follow this link if you ran the setup. It works once."}>
+  {claimed ? (
+    <>
+      <p>This instance already has its administrator, so this link no longer does anything.</p>
+      <Button href="/signin" size="lg" block>Sign in</Button>
+    </>
+  ) : (
+    <>
+      {error && <Flash variant="danger" title="Not claimed." focus>{error}</Flash>}
+      <p>You're setting up a new githost. Sign in, and your account becomes this instance's first administrator. You can then choose who may join and invite others.</p>
+      {info.providers.length ? (
+        <ul class="auth-providers" aria-label="Claim by signing in with">
+          {info.providers.map((p) => <li><ProviderButton id={p.id} name={p.name} intent="claim" /></li>)}
+        </ul>
+      ) : (
+        <Flash variant="attention" live>No sign-in provider is configured yet. Configure GitHub, Google or your OIDC provider (see docs/SIGNIN.md), then come back to this link.</Flash>
+      )}
+    </>
+  )}
+</AuthSheet>

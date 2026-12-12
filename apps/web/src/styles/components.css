@@ -1343,3 +1343,120 @@ a.set-name:hover {
     flex-wrap: wrap;
   }
 }
+
+/* ---- The sign-in flow (AuthSheet, ProviderButton): a narrow centred column, the heading and a
+   line, one sheet, a quiet foot. Providers are full-width buttons with their mark in ink; an "or"
+   rule separates them from the name-and-token form. */
+.auth {
+  margin: var(--space-7) auto 0;
+  max-width: 25rem;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+.auth-head {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  text-align: center;
+}
+.auth-head h1 {
+  margin: 0;
+  font-size: var(--text-xl);
+}
+.auth-sub {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--fg-muted);
+  overflow-wrap: anywhere;
+}
+.auth-sheet {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  padding: var(--space-6) var(--space-5);
+  border: 1px solid var(--border-default);
+  background: var(--bg-canvas);
+  box-shadow: var(--shadow-card);
+}
+.auth-sheet > p {
+  margin: 0;
+  font-size: var(--text-body);
+  line-height: var(--lh-body);
+}
+.auth-sheet > p.auth-note {
+  font-size: var(--text-sm);
+  color: var(--fg-muted);
+}
+.auth-sheet form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  margin: 0;
+}
+.auth-foot {
+  margin: 0;
+  font-size: var(--text-meta);
+  color: var(--fg-muted);
+  text-align: center;
+}
+.auth-foot p {
+  margin: 0;
+}
+.auth-providers {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.provider-form {
+  margin: 0;
+}
+.provider-btn {
+  width: 100%;
+  justify-content: center;
+  gap: var(--space-2);
+  font-weight: var(--fw-medium);
+}
+.provider-mark {
+  display: inline-flex;
+  width: var(--pm, 18px);
+  height: var(--pm, 18px);
+  align-items: center;
+  justify-content: center;
+  color: var(--fg-default);
+}
+.provider-letter {
+  font-size: calc(var(--pm, 18px) * 0.85);
+  font-weight: var(--fw-semibold);
+  line-height: 1;
+}
+.auth-or {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin: 0;
+  font-size: var(--text-meta);
+  color: var(--fg-muted);
+}
+.auth-or::before,
+.auth-or::after {
+  content: "";
+  flex: 1;
+  border-top: 1px solid var(--border-muted);
+}
+@media (max-width: 33.99rem) {
+  .auth {
+    margin-top: var(--space-4);
+  }
+  .auth-sheet {
+    padding: var(--space-5) var(--space-4);
+  }
+}
+.auth-as {
+  font-weight: var(--fw-medium);
+  color: var(--fg-default);
+}
