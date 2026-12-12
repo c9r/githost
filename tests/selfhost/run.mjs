@@ -165,6 +165,62 @@ check("private images: GITHOST_GHCR_TOKEN reaches the source registry's token en
     assert(!readFileSync(f, "utf8").includes(token), `the token was written to ${f}`);
 });
 
+// 4. Versions and required stops (scripts/selfhost/stops.mjs), against this checkout's own history:
+// the stop is HEAD~1, so HEAD is past it.
+const rev = (r) => execFileSync("git", ["-C", root, "rev-parse", r], { encoding: "utf8" }).trim();
+const head = rev("HEAD");
+const record = (stateFile, bucket) => {
+  const raw = JSON.parse(readFileSync(stateFile, "utf8")).r2[bucket]?.objects?.["selfhost/deployed.json"];
+  return raw ? JSON.parse(raw) : null;
+};
+const setRecord = (stateFile, bucket, value) => {
+  const st = JSON.parse(readFileSync(stateFile, "utf8"));
+  st.r2[bucket].objects ??= {};
+  if (value) st.r2[bucket].objects["selfhost/deployed.json"] = JSON.stringify(value);
+  else delete st.r2[bucket].objects["selfhost/deployed.json"];
+  writeFileSync(stateFile, JSON.stringify(st));
+};
+check("version: every run records what it deployed in the instance's bucket, after deploying", () => {
+  const m = record(join(dir, "main-state.json"), "githost-packs");
+  assert(m?.commit === head && (m.version === head || /^v\d/.test(m.version)), `main's record: ${JSON.stringify(m)}`);
+  const a = record(join(dir, "acme-state.json"), "acme-packs");
+  assert(a?.commit === head, `acme's record: ${JSON.stringify(a)}`);
+  const put = r1.log.findIndex((l) => l.effect === "write");
+  const lastDeploy = r1.log.findLastIndex((l) => l.effect === "deploy");
+  assert(put > lastDeploy, "the record was written before the deploy");
+});
+
+check("required stops: refuses to skip one, says how; passes a new instance, one at the stop, and --deployed", () => {
+  const stops = { GITHOST_SELFHOST_STOPS: rev("HEAD~1") };
+  const st = join(dir, "acme-state.json");
+  const refused = (name, args = acmeArgs) => {
+    try {
+      selfhost(name, args, stops);
+    } catch (e) {
+      return e.message;
+    }
+    return null;
+  };
+  // An instance that runs a version before the stop.
+  setRecord(st, "acme-packs", { version: rev("HEAD~2"), commit: rev("HEAD~2") });
+  const before = refused("stop-before");
+  assert(before && /required stop/.test(before) && /git checkout/.test(before), `skipping a stop wasn't refused: ${before}`);
+  assert(record(st, "acme-packs").commit === rev("HEAD~2"), "a refused run changed the record");
+  // An existing instance with no record (deployed before records): refused, unless told.
+  setRecord(st, "acme-packs", null);
+  const none = refused("stop-unrecorded");
+  assert(none && /no record/.test(none) && /--deployed/.test(none), `an unrecorded instance wasn't refused: ${none}`);
+  const told = selfhost("stop-told", [...acmeArgs, "--deployed", rev("HEAD~1")], stops);
+  assert(record(st, "acme-packs").commit === head, "--deployed: not recorded");
+  assert(/over /.test(told.stdout), "--deployed: no version line");
+  // At the stop: passes.
+  setRecord(st, "acme-packs", { version: rev("HEAD~1"), commit: rev("HEAD~1") });
+  selfhost("stop-at", acmeArgs, stops);
+  // A new instance passes whatever it deploys.
+  selfhost("stop-new", ["--host", "new.example.com", "--prefix", "fresh", "--config", join(dir, "fresh.jsonc"), "--state", join(dir, "fresh-state.json")], stops);
+  assert(record(join(dir, "fresh-state.json"), "fresh-packs")?.commit === head, "the new instance wasn't recorded");
+});
+
 check("the instance config keeps what it was given, and other projects' keys", () => {
   const cfg = parseJsonc(readFileSync(acmeCfg, "utf8"));
   assert(cfg.host === "code.acme.dev" && cfg.prefix === "acme" && cfg.acceptance === true, JSON.stringify(cfg));
