@@ -1022,6 +1022,18 @@ async function main() {
     eq((await msearch("repositories", `${M} pushed:<2000-01-01`, rita)).json.total_count, 0, "pushed before 2000");
     eq((await msearch("repositories", `${M} in:description`, rita)).json.total_count, 0, "not in descriptions");
   });
+  await check("search: involves:@me without repo:, from the caller's inbox, in 3 subrequests; someone else's login is 422", async () => {
+    const made = await call("POST", `/api/v3/repos/acceptance/${M}/issues`, { auth: bearer(alice), body: { title: `Ask ${word} about tabs`, body: `cc @${rita.name}` } });
+    expect(made.status === 201, `issue: ${made.status} ${made.text}`);
+    // The snapshot goes through the events, notify and notify-deliver queues to rita's Inbox DO.
+    await eventually(async () => (await msearch("issues", `${word} mentions:@me is:open`, rita)).json?.total_count === 1, "rita's involvement");
+    const r = await msearch("issues", `${word} involves:@me`, rita);
+    eq(Number(r.headers.get("x-githost-subrequests")), 3, "subrequests");
+    eq([r.json.items[0].title, r.json.items[0].repository.full_name, r.json.items[0].body], [`Ask ${word} about tabs`, `acceptance/${M}`, null], "item");
+    await eventually(async () => (await msearch("issues", `${word} author:@me`, alice)).json?.total_count === 1, "alice's own");
+    eq((await msearch("issues", `${word} author:${alice.name}`, rita)).status, 422, "someone else's login");
+    eq((await msearch("issues", `${word} involves:@me`, olga)).json.total_count, 0, "an outsider is involved in nothing");
+  });
   await check("search: a created repository is findable by name before its first push (its repository event)", async () => {
     const E = `empty-${R}`;
     await ok("POST", "/api/repos", { body: { name: E, writers: [alice.name], readers: [rita.name] } });
@@ -1193,12 +1205,14 @@ async function main() {
     // Measured at these worst cases. Code, commits and issues are per repository: the caller's
     // verify + one Repo DO call per repo: (which checks access itself) + for code and commits one
     // engine call, so repo:x5 is 7 at most, fixed by MAX_REPO_QUALIFIERS. Without repo: they're a
-    // 422 after no call. Repositories: authorizeAll (caller + 5 Repo DOs + owner) + Search DO.
+    // 422 after no call; issues about the caller or its agents come from its inbox instead.
+    // Repositories: authorizeAll (caller + 5 Repo DOs + owner) + DB_ACCOUNTS.
     const CEILINGS = {
       "GET /search/code": 0, "GET /search/code repo:x5": 7, "GET /search/code (text-match, page 2)": 3,
       "GET /search/repositories": 3, "GET /search/repositories repo:x5": 8,
       "GET /search/commits": 0, "GET /search/commits repo:x5": 7,
       "GET /search/issues": 0, "GET /search/issues repo:x5": 6, "GET /search/issues is:issue": 2,
+      "GET /search/issues involves:@me": 3, "GET /search/issues author:<own agent>": 4,
       "GET /search/index/:repo": 2, "GET /search/index/:owner/:name": 2,
       "POST /search/reindex": 2,
       "GET /search (web, code)": 1, "GET /search (web, issues)": 1,
@@ -1221,6 +1235,9 @@ async function main() {
       await get(`GET /search/${kind} repo:x5`, `/api/v3/search/${kind}?q=${q(`${R} ${five}`)}&per_page=100`, rita);
     }
     await get("GET /search/issues is:issue", `/api/v3/search/issues?q=${q(`${iw} is:issue repo:${I}`)}&per_page=100`, rita);
+    // Without repo:, the caller's own involvement: verify + readable repositories + Inbox (+ DB_ACCOUNTS for an agent's login).
+    await get("GET /search/issues involves:@me", `/api/v3/search/issues?q=${q(`${R} involves:@me is:open`)}&per_page=100`, rita);
+    await get("GET /search/issues author:<own agent>", `/api/v3/search/issues?q=${q(`${R} author:${rita.name}x`)}&per_page=100`, rita);
     await get("GET /search/index/:repo", `/api/v3/search/index/${S}`, rita);
     await get("GET /search/index/:owner/:name", `/api/v3/search/index/acceptance/${S}`, rita);
     // Reindex enqueues one page (REINDEX_PAGE repositories, one sendBatch); the admin reads them all.
