@@ -996,6 +996,11 @@ legend {
   border-radius: calc(var(--size) / 4);
   background: var(--mark-org);
 }
+/* Brand trial (stones): the stone is drawn, the letter sits inside it. */
+.mark.stone { position: relative; background: none; box-shadow: none; border-radius: 0; color: var(--stone-initial); }
+.mark.stone svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.mark.stone path { fill: var(--stone); }
+.mark.stone .stone-l { position: relative; }
 
 /* ---- Ref, Oid */
 .ref {
