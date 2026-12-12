@@ -7,6 +7,7 @@ import retention0001 from "../migrations/retention/0001-due.sql";
 import tenant0001 from "../migrations/tenant/0001-index.sql";
 import tenant0002 from "../migrations/tenant/0002-views.sql";
 import tenant0003 from "../migrations/tenant/0003-view-names.sql";
+import tenant0004 from "../migrations/tenant/0004-principals.sql";
 import { tenantStub } from "./env";
 import { handleOf, isOrgEvent, type OrgEvent, type QueueBody, type RepoEvent, type StateMessage } from "./events/emit";
 import {
@@ -48,6 +49,7 @@ export const TENANT_MIGRATIONS: readonly Migration[] = [
   { aspect: "tenant", version: 2, name: "views", sql: tenant0002 },
   // Fed repositories by name, for LIVE_NAME on view_repos.
   { aspect: "tenant", version: 3, name: "view-names", sql: tenant0003 },
+  { aspect: "tenant", version: 4, name: "principals", sql: tenant0004 },
 ];
 
 /**
@@ -114,7 +116,11 @@ const rankArgs = (lc: string) => [lc, lc, lc, lc, lc, lc];
 const LIVE_NAME = (r: string, table = "repos", id = "id") => `NOT EXISTS (SELECT 1 FROM ${table} n WHERE lower(n.repo) = lower(${r}.repo) AND n.${id} > ${r}.${id}${table === "repos" ? " AND n.deleted = 0" : ""})`;
 /** GET /api/agents: candidates looked at per call, and shared repositories listed per principal. */
 export const PRINCIPAL_SCAN = 200;
+/** Shared repositories per principal: in a list, and for one (`/api/agents/:name`). */
+export const PRINCIPAL_REPOS_LISTED = 10;
 export const PRINCIPAL_REPOS = 100;
+/** Rows looked at per call, about (each one two ranks): past it the page ends early. */
+export const PRINCIPAL_WORK = 5000;
 const ROLE_CASE = (rk: string) => `CASE WHEN ${rk} >= 3 THEN 'admin' WHEN ${rk} = 2 THEN 'writer' ELSE 'reader' END`;
 const REPO_COLS = "r.id AS rid, r.repo, r.visibility, r.created_at, r.head, r.refs, r.updated_at, r.last_push, r.open_reviews, r.state_v";
 type SummaryRow = { repo: string; id: number | null; created_at: number | null; head: string | null; refs: number; updated_at: number | null; last_push: string | null; open_reviews: number };
@@ -663,16 +669,6 @@ export class Tenant extends DurableObject<Env> {
         || this.sql.exec("SELECT 1 FROM accounts WHERE lower(login) = ? AND lower(bot_owner) = ?", lc, orgLc).toArray().length;
       if (!member) return null;
     }
-    const o = this.only(p, "r.repo");
-    const mine = JSON.stringify(
-      this.sql
-        .exec<{ id: number }>(
-          `SELECT r.id FROM repos r WHERE r.deleted = 0 AND r.created_at IS NOT NULL AND ${LIVE_NAME("r")} AND ${p.admin ? 1 : `${RANK_SQL()} > 0`}${o.sql}`,
-          ...(p.admin ? [] : rankArgs(lc)), ...o.args,
-        )
-        .toArray()
-        .map((r) => r.id),
-    );
     const ownerOfView = "lower(CASE WHEN instr(v.repo, '/') > 0 THEN substr(v.repo, 1, instr(v.repo, '/') - 1) ELSE 'acceptance' END)";
     const lim = Math.max(1, Math.min(limit, 100));
     // Every source's next page past the cursor, merged (a compound SELECT allows few terms here).
@@ -683,8 +679,9 @@ export class Tenant extends DurableObject<Env> {
       ["SELECT lower(login) AS l FROM org_members WHERE role IS NOT NULL", []],
       ["SELECT lower(login) AS l FROM team_members WHERE present = 1", []],
       ["SELECT lower(login) AS l FROM readers", []],
-      ["SELECT lower(login) AS l FROM accounts", []],
-      ["SELECT lower(owner) AS l FROM repos WHERE deleted = 0", []],
+      // Organizations aren't principals: an org's own account and the repositories it owns add none.
+      ["SELECT lower(login) AS l FROM accounts WHERE type IS NOT 'Organization'", []],
+      ["SELECT lower(owner) AS l FROM repos WHERE deleted = 0 AND owner NOT IN (SELECT login FROM accounts WHERE type = 'Organization')", []],
       [`SELECT ${ownerOfView} AS l FROM view_repos v JOIN views w ON w.rid = v.rid AND w.login = ?`, [lc]],
     ];
     const found = new Set<string>(lc > cur && (onlyLc === null || onlyLc === lc) ? [lc] : []);
@@ -697,22 +694,23 @@ export class Tenant extends DurableObject<Env> {
     const cands = [...found].sort().slice(0, PRINCIPAL_SCAN + 1);
     const scan = cands.slice(0, PRINCIPAL_SCAN);
     const items: { login: string; repos: { name: string; role: string }[] }[] = [];
+    const n = only === null ? PRINCIPAL_REPOS_LISTED : PRINCIPAL_REPOS;
+    const callerAll = p.admin || this.readsAll(lc);
+    const callerSet = callerAll ? null : this.grantRids(lc);
     let last: string | null = null;
+    let work = 0;
     for (const x of scan) {
       if (items.length === lim) break;
+      // Bounded by the page: past the work budget, the page ends here and the next one resumes.
+      if (work >= PRINCIPAL_WORK && last !== null) break;
       last = x;
-      const shared = this.sql
-        .exec<{ repo: string; rk: number }>(
-          `SELECT repo, rk FROM (SELECT r.repo, ${RANK_SQL()} AS rk FROM repos r WHERE r.id IN (SELECT value FROM json_each(?))) WHERE rk > 0 ORDER BY repo LIMIT ?`,
-          ...rankArgs(x), mine, PRINCIPAL_REPOS,
-        )
-        .toArray()
-        .map((r) => ({ name: r.repo, role: roleOf(r.rk)! }));
-      if (orgLc === null && shared.length < PRINCIPAL_REPOS) {
+      const { rows: shared, cost } = this.sharedRepos(p, lc, callerAll, callerSet, x, n);
+      work += cost;
+      if (orgLc === null && shared.length < n) {
         const o2 = this.only(p, "v.repo");
         for (const r of this.sql.exec<{ repo: string }>(
           `SELECT v.repo FROM view_repos v JOIN views w ON w.rid = v.rid AND w.login = ? WHERE v.created_at IS NOT NULL AND ${ownerOfView} = ? AND ${LIVE_NAME("v", "view_repos", "rid")}${o2.sql} ORDER BY v.repo LIMIT ?`,
-          lc, x, ...o2.args, PRINCIPAL_REPOS - shared.length,
+          lc, x, ...o2.args, n - shared.length,
         ))
           shared.push({ name: r.repo, role: "admin" });
       }
@@ -726,6 +724,60 @@ export class Tenant extends DurableObject<Env> {
     }
     // More when a candidate remains past the last one looked at (cands holds one past the scan).
     return { items, next: last !== null && cands.indexOf(last) < cands.length - 1 ? last : null };
+  }
+
+  /**
+   * Whether `y` (lowercased) reads every repository here, as membership, ownership or site
+   * administration gives: the tenant's own person, an org owner, a member when the base role
+   * reads, a site administrator. (A walk in name order then finds shared repositories at once.)
+   */
+  private readsAll(y: string): boolean {
+    if (this.sql.exec("SELECT 1 FROM site_admins WHERE login = ? AND admin = 1", y).toArray().length) return true;
+    if (this.sql.exec("SELECT 1 FROM accounts WHERE lower(login) = ? AND type = 'User' AND bot_owner IS NULL", y).toArray().length) return true;
+    const m = this.sql.exec<{ role: string | null }>("SELECT role FROM org_members WHERE login = ?", y).toArray()[0];
+    if (!m?.role) return false;
+    return m.role === "admin" || (this.sql.exec<{ b: number }>(`SELECT ${RANK("base")} AS b FROM org_base`).toArray()[0]?.b ?? 0) > 0;
+  }
+
+  /** The repositories `y` (lowercased) holds a role on by name: direct, through a team, owned, or its agents' (≤ PRINCIPAL_WORK). */
+  private grantRids(y: string): number[] {
+    const out = new Set<number>();
+    for (const [q, args] of [
+      ["SELECT rid AS id FROM access WHERE lower(login) = ? AND role IS NOT NULL LIMIT ?", [y]],
+      ["SELECT DISTINCT g.rid AS id FROM team_members tm JOIN team_grants g ON g.tid = tm.tid WHERE tm.login = ? AND tm.present = 1 AND g.role IS NOT NULL LIMIT ?", [y]],
+      // Owners are the tenant's own accounts (few): walk them, then their repositories by repos_owner.
+      ["SELECT r.id FROM accounts a CROSS JOIN repos r ON r.owner = a.login WHERE lower(a.login) = ? AND r.deleted = 0 LIMIT ?", [y]],
+      ["SELECT r.id FROM accounts bo CROSS JOIN repos r ON r.owner = bo.login WHERE lower(bo.bot_owner) = ? AND r.deleted = 0 LIMIT ?", [y]],
+    ] as [string, unknown[]][])
+      for (const r of this.sql.exec<{ id: number }>(q, ...args, PRINCIPAL_WORK)) out.add(r.id);
+    return [...out].slice(0, PRINCIPAL_WORK);
+  }
+
+  /**
+   * The repositories here both `lc` (the caller) and `x` read, by name, ≤ n, with `x`'s role, and
+   * the rows looked at. Two who read everything walk the repositories in name order and stop at
+   * n; otherwise the walk is over the explicit grants of whichever side has them (the smaller).
+   */
+  private sharedRepos(p: Reader, lc: string, callerAll: boolean, callerSet: number[] | null, x: string, n: number): { rows: { name: string; role: string }[]; cost: number } {
+    const o = this.only(p, "r.repo");
+    const both = `r.deleted = 0 AND r.created_at IS NOT NULL AND ${LIVE_NAME("r")} AND ${p.admin ? 1 : `${RANK_SQL()} > 0`} AND ${RANK_SQL()} > 0${o.sql}`;
+    const bothArgs = [...(p.admin ? [] : rankArgs(lc)), ...rankArgs(x), ...o.args];
+    const map = (rs: { repo: string; rk: number }[]) => rs.map((r) => ({ name: r.repo, role: roleOf(r.rk)! }));
+    const xAll = this.readsAll(x);
+    if (callerAll && xAll) {
+      const rs = this.sql.exec<{ repo: string; rk: number }>(`SELECT r.repo, ${RANK_SQL()} AS rk FROM repos r WHERE ${both} ORDER BY r.repo LIMIT ?`, ...rankArgs(x), ...bothArgs, n).toArray();
+      return { rows: map(rs), cost: Math.max(n, rs.length) };
+    }
+    const xSet = xAll ? null : this.grantRids(x);
+    const set = callerSet === null ? xSet! : xSet === null || callerSet.length <= xSet.length ? callerSet : xSet;
+    if (!set.length) return { rows: [], cost: 1 };
+    const rs = this.sql
+      .exec<{ repo: string; rk: number }>(
+        `SELECT r.repo, ${RANK_SQL()} AS rk FROM repos r WHERE r.id IN (SELECT value FROM json_each(?)) AND ${both} ORDER BY r.repo LIMIT ?`,
+        ...rankArgs(x), JSON.stringify(set), ...bothArgs, n,
+      )
+      .toArray();
+    return { rows: map(rs), cost: set.length };
   }
 
   /**
