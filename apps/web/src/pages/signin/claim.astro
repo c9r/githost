@@ -1,13 +1,14 @@
 ---
 // The first administrator: the setup command prints `/signin/claim?code=<ADMIN_CLAIM>`. Whoever
 // follows it and signs in with a provider becomes this instance's administrator, once; after
-// that the code does nothing. Never "first to sign up wins".
+// that the code does nothing. Never "first to sign up wins". The gateway moves the code from that
+// link into a short-lived HttpOnly cookie and sends the browser here without it (src/signin/flow.ts),
+// so this page never has the code in its URL; it sends no Referer either way.
 import Layout from "../../layouts/Layout.astro";
 import type { SignInInfo } from "../../lib/api";
 import { errorText } from "../../lib/signin";
 
 const q = Astro.url.searchParams;
-const code = q.get("code") ?? "";
 const err = q.get("error");
 let info: SignInInfo = { providers: [], claim: false };
 try {
@@ -18,6 +19,7 @@ try {
 const claimed = err === "claimed" || !info.claim;
 const error = err === "code" ? "That claim link isn't valid. Use the exact link the setup command printed." : err && err !== "claimed" ? errorText(err) : null;
 if (claimed) Astro.response.status = 410;
+Astro.response.headers.set("referrer-policy", "no-referrer");
 ---
 <Layout title="Claim this instance">
   <div class="signin">
@@ -40,7 +42,6 @@ if (claimed) Astro.response.status = 410;
               <li>
                 <form method="post" action={`/signin/${p.id}`}>
                   <input type="hidden" name="intent" value="claim" />
-                  <input type="hidden" name="code" value={code} />
                   <button class="btn provider" type="submit">Continue with {p.name}</button>
                 </form>
               </li>
