@@ -194,6 +194,7 @@ const hd = q ?? { tone, headline, sub };
       ) : qa.enqueue.ok ? (
         <form method="post" class="mb-form mb-queue">
           <input type="hidden" name="action" value="enqueue" />
+          <input type="hidden" name="head" value={pull.head.sha} />
           <button type="submit" class="btn btn-merge"><Icon name="clock" />Merge when ready</button>
           <p class="hint">{ready ? `It joins the ${base} merge queue now.` : `It joins the ${base} merge queue once it's ready.`} Its landing is attributed to you.</p>
         </form>

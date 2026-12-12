@@ -280,6 +280,7 @@ await api("POST", "/api/repos/atlas/pulls", { title: "Say in the API doc that lo
     git(Q, "push", "-q", "origin", `HEAD:refs/heads/${branch}`);
     const p = await api("POST", "/api/repos/relay/pulls", { title, head: branch, base: "main" }, who.token);
     await api("POST", `/api/v3/repos/acceptance/relay/statuses/${p.head.sha}`, { state: "success", context: "ci" }, who.token);
+    await api("GET", `/api/repos/relay/pulls/${p.number}`); // mergeability computed, as atlas's are
     await api("PUT", `/api/v3/repos/acceptance/relay/pulls/${p.number}/queue`, {}, who.token);
   }
   // Until the first group is built (the collab queue builds it), so the shots show it.
