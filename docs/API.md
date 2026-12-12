@@ -905,7 +905,9 @@ a slow one.
 identity. An author is `{"login", "name", "email", "kind", "owner"}`. `login` is the account the
 email claims: `<name>@agents.invalid`, this host's noreply addresses, or `<login>@githost`, else
 null. `kind` is `"agent"`, `"human"` or `"unknown"`, and `owner` is the person an agent acts for.
-As on GitHub, this is a claim for display, never for access (provenance is the verified record).
+The login is read from the commit's email, which anyone can write into a commit: like GitHub's
+author mapping, it is spoofable, for display only, and never used for access (provenance is the
+verified record of who pushed).
 Merge commits are left out of `last` and `authors` (the work is the merged commits'), but are
 activity, with `"merge": true`.
 
@@ -947,9 +949,12 @@ branch for its recent history, else the first branch whose walk reached the comm
 
 **For you.** Each compute scans the lines added to `*.md` files on every branch since the tips
 the last summary saw. A branch new to the summary is scanned from where it leaves the default
-branch. A line is kept when it names a login (`@login`), or says "waiting on the owner", "owner's
-call", "for the owner" or "reserved". The newest 200 are kept. A reader sees the lines naming
-them, and the repository's administrators also see the owner's phrases.
+branch. A line is kept when it names a login (`@login`), or says "owner's call", "needs the
+owner", "waiting on the owner", "for the owner to decide" or "reserved for the owner" (in any
+case). Lines in fenced code and quoted lines (`> `) are never asks. A line counts only while the
+branch's tip still has it: once a commit removes it, it leaves the list (removed on the default
+branch, from every branch's list), so a settled ask goes away. The newest 200 are kept. A reader
+sees the lines naming them, and the repository's administrators also see the owner's phrases.
 
 ## Overlaps: who else is changing these files (ours; GitHub has none)
 
