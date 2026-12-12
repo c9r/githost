@@ -870,8 +870,8 @@ async function main() {
   if (part("retire")) await (await import("./retire.mjs")).run(helpers);
   // The record summary: pushes to several branches, read back in one Repo DO call (tests/api/record.mjs).
   if (part("record")) await (await import("./record.mjs")).run(helpers);
-  // Server-side commits: POST /files and GitHub's contents writes (tests/api/files.mjs).
-  if (part("files")) await (await import("./files.mjs")).run(helpers);
+  // Server-side commits: POST /files and GitHub's contents writes (tests/api/files.ts).
+  if (part("files")) await (await import("./files.ts")).run(helpers);
   if (part("forks")) {
   await (await import("./forks.mjs")).run(helpers);
   // The code stream's subrequest audit: every code route held to a fixed ceiling at worst cases.
