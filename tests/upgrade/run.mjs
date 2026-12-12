@@ -160,9 +160,18 @@ async function seeded() {
   const h = createHash("sha256");
   for (const f of ["seed.mjs", "snapshot.mjs"]) h.update(readFileSync(join(here, f)));
   const dir = join(old, `seeded-${h.digest("hex").slice(0, 12)}`);
-  if (existsSync(join(dir, "snapshot.json"))) return dir;
+  // A seed taken while its workflow run was still moving would differ from every later snapshot
+  // (its waiting_for_runner tries, its check run's status): never trust one, seed again.
+  const unfinished = () => {
+    const m = JSON.parse(readFileSync(join(dir, "manifest.json"), "utf8"));
+    return m.incomplete || m.notes?.some((n) => /^workflow run not completed/.test(n));
+  };
+  const good = () => existsSync(join(dir, "snapshot.json")) && !unfinished();
+  if (good()) return dir;
   await locked(dir, async () => {
-    if (existsSync(join(dir, "snapshot.json"))) return;
+    if (good()) return;
+    if (existsSync(dir)) log(`the cached seed ${dir} recorded an unfinished workflow run: seeding again`);
+    rmSync(dir, { recursive: true, force: true });
     const t0 = performance.now();
     const tmp = join(work, "seeding");
     const state = join(tmp, "state");
@@ -171,6 +180,7 @@ async function seeded() {
     let manifest, snap;
     try {
       manifest = await seed({ base: host.base, admin: TOKEN, work: join(tmp, "git") });
+      if (manifest.incomplete) throw new Error(`the baseline's seed didn't finish its workflow run (${manifest.incomplete}); nothing cached, run again when the machine is less loaded`);
       snap = await snapshot({ base: host.base, admin: TOKEN, manifest, work: join(tmp, "snap") });
     } finally {
       await host.stop();
