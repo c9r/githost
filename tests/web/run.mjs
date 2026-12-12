@@ -206,6 +206,21 @@ try {
     expect(r.status === 303 && r.location === "/signin?next=%2Facceptance%2Fatlas", `got ${r.status} ${r.location}`);
   });
 
+  await check("signed out, / is the instance's public front page", async () => {
+    const r = await b.get("/");
+    expect(r.status === 200, `got ${r.status} ${r.location ?? ""}`);
+    expect(/Room to try\.<br>A record to trust\./.test(r.html), "no hero line");
+    expect(/href="\/signin"/.test(r.html), "no sign-in link");
+    // The test host enables no sign-in provider, so nobody can join: no "Get started".
+    expect(!/Get started/.test(r.html) && /by invitation/.test(r.html), "offered joining without a provider");
+    // No PLANS configured: no pricing.
+    expect(!/id="plans-title"/.test(r.html), "showed plans without PLANS");
+    const v = await audit("/", r.html);
+    expect(v.length === 0, v.join("\n    "));
+    const info = await (await fetch(`${BASE}/api/instance`)).json();
+    expect(info.plans === null, `instance: ${JSON.stringify(info)}`);
+  });
+
   await check("sign-in refuses a wrong token", async () => {
     const r = await b.post("/signin", { name: "ada", token: "wrong" });
     expect(r.status === 401 && !b.cookie, `got ${r.status}, cookie ${b.cookie}`);
@@ -1715,6 +1730,7 @@ try {
     await b.get("/acceptance/atlas/runs/1");
     await b.post("/seen", { cursor: "0" });
     await b.get("/settings/agents");
+    await b.get("/front");
     const b2 = browser();
     await b2.post("/signin", { name: "ada", token: ada.token });
     await b2.post("/signout", {});
@@ -1728,7 +1744,7 @@ try {
   await check("sign out ends the session", async () => {
     const r = await b.post("/signout", {});
     expect(r.status === 303 && r.location === "/signin", `got ${r.status} ${r.location}`);
-    const after = await b.get("/");
+    const after = await b.get("/repos");
     expect(after.status === 303, `still signed in: ${after.status}`);
   });
 } catch (e) {

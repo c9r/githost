@@ -72,6 +72,8 @@ const WIDTHS = [1440, 390];
 const PAGES = (s) => [
   { id: "ui", path: "/-/ui" },
   { id: "needs-you", path: "/" },
+  // The public front page: what a signed-out visitor sees at / (this instance has no PLANS).
+  { id: "front", path: "/", auth: false },
   { id: "pull", path: `/acceptance/atlas/pull/${s.pulls.diacritics}` },
   { id: "pull-files", path: `/acceptance/atlas/pull/${s.pulls.diacritics}/files` },
   { id: "code", path: "/acceptance/atlas" },
