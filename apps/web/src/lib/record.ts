@@ -115,6 +115,17 @@ const PROJECT_STATUS = 6; // projects whose STATUS.md is read
 const NOTES = 6;
 const PROJECTS = 12;
 
+/** One at a time: the stub's reads in a burst get refused locally (the route does one read). */
+async function serial<T, R>(xs: T[], f: (x: T) => Promise<R>): Promise<R[]> {
+  const out: R[] = [];
+  for (const x of xs) out.push(await f(x));
+  return out;
+}
+const miss = (what: string) => (e: unknown) => {
+  console.warn(`record stub: ${what}: ${e instanceof Error ? e.message : String(e)}`);
+  return null;
+};
+
 /**
  * The record of `repo` for `me` (a login, for For you). The real route replaces the body with
  * `return api.record(repo)`.
@@ -135,7 +146,7 @@ export async function loadRecord(api: Api, repo: string, me: string | null): Pro
   const short = (n: string) => n.replace(/^refs\/heads\//, "");
   const ref = short(summary.default ?? "main");
   const built_from = recent[0]?.oid ?? "";
-  const details: CommitDetail[] = await Promise.all(recent.slice(0, DETAILED).map((c) => api.commit(repo, c.oid).catch(() => null))).then((d) =>
+  const details: CommitDetail[] = await serial(recent.slice(0, DETAILED), (c) => api.commit(repo, c.oid).catch(miss(`commit ${c.oid}`))).then((d) =>
     d.filter((x): x is CommitDetail => !!x),
   );
 
@@ -168,8 +179,8 @@ export async function loadRecord(api: Api, repo: string, me: string | null): Pro
     return t > b ? t : b;
   };
   const ordered = folders.sort((a, b) => tipAt(b).localeCompare(tipAt(a))).slice(0, PROJECTS);
-  const statusDocs = await Promise.all(
-    ordered.slice(0, statusName ? PROJECT_STATUS : 0).map((p) => api.blob(repo, { path: `${root}/${p}/${statusName}` }).then((b) => b.content).catch(() => null)),
+  const statusDocs = await serial(ordered.slice(0, statusName ? PROJECT_STATUS : 0), (p) =>
+    api.blob(repo, { path: `${root}/${p}/${statusName}` }).then((b) => b.content).catch(miss(`blob ${p}`)),
   );
   const fallback = recent[0] ? commitOf(recent[0]) : null;
   const projects: RecordProject[] = ordered.flatMap((name, i) => {
@@ -186,9 +197,7 @@ export async function loadRecord(api: Api, repo: string, me: string | null): Pro
   // Recent notes: their headings need their text; read the newest few.
   const notePaths = [...changedMd.entries()].slice(0, NOTES);
   // The engine's rendering gives the heading even where a large file's raw text isn't returned.
-  const noteText = await Promise.all(
-    notePaths.map(([path]) => api.readme(repo, { path }).then((r) => (r ? htmlHeading(r.html) : "")).catch(() => "")),
-  );
+  const noteText = await serial(notePaths, ([path]) => api.readme(repo, { path }).then((r) => (r ? htmlHeading(r.html) : "")).catch((e) => miss(`readme ${path}`)(e) ?? ""));
   const notes: RecordNote[] = notePaths.map(([path, last], i) => ({ path, project: projectOf(path), heading: headingOf(noteText[i], path.split("/").pop() ?? path), last }));
 
   const statusLast = details.find((d) => d.files.some((f) => f.path === rootStatus?.path));

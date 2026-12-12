@@ -28,7 +28,7 @@ const record = found;
 const places = found.places;
 const ref = record.ref;
 // The status as the engine renders it (the web app renders no Markdown of its own).
-const statusHtml: Readme | null = record.status ? await api.readme(name, { ref, path: record.status.path }).catch(() => null) : null;
+const statusHtml: Readme | null = record.status ? await api.readme(name, { ref, path: record.status.path }).catch((e) => (console.warn("record status readme:", e instanceof Error ? e.message : e), null)) : null;
 const at = (c: { date: string }) => Date.parse(c.date);
 const whoName = (w: RecordWho) => w.login ?? w.name ?? w.email;
 const projectOfBranch = (b: string) => (b.startsWith("project/") ? b.slice("project/".length) : null);
