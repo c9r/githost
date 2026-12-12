@@ -142,9 +142,10 @@ export const repository = (b: Base) => ({
 export const iso = (ms: number | null | undefined): string | null =>
   ms === null || ms === undefined ? null : new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
 
-/** For kinds GraphQL doesn't have (artifacts): an opaque id. */
+/** An opaque id, for kinds GraphQL doesn't have (artifacts). */
 export const nodeId = (kind: string, id: number) => btoa(`${kind}:${id}`).replace(/=+$/, "");
 
+/** The repository as GraphQL's ids name it (api/graphql/ids.ts). */
 const nodeRepo = (b: Base) => ({ id: b.id, owner: b.full.split("/")[0], name: b.full.split("/")[1] });
 /** The node id GraphQL gives the object (api/graphql/ids.ts): REST's node_id is the same. */
 const ciNode = (b: Base, type: NodeType, id: number) => gqlNodeId(type, nodeRepo(b), id);

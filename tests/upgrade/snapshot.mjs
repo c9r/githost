@@ -275,6 +275,7 @@ export const RULES = [
   // collab/check-source: githost's runner answers as GitHub Actions' app id, 15368 (it was 0), so a
   // required check's app_id 15368 names the check runs a workflow job made. Reported ones keep 0.
   { re: /^repos\.[^.]+\.ci\.[0-9a-f]+\.(checkRuns\.check_runs|suites\.check_suites)\.\d+\.app\.id$/, kind: "becomes", to: (v) => (v === 0 ? 15368 : v), why: "the runner's app id is GitHub Actions' 15368 since collab/check-source (was 0)" },
+  { re: /\.(node_id|check_suite_node_id)$/, kind: "graphqlId", why: "REST node_id is GraphQL's id (api/graphql/ids.ts: <type>_<base64url of repo id:owner/name:key>) since collab/node-ids (was an opaque base64 GraphQL couldn't resolve)" },
   { re: /^repos\.[^.]+\.log\.\d+\.reason$/, kind: "becomes", to: (v) => (v === "review" ? "pull_request" : v), why: "the log's reason review is pull_request since 0.1.0" },
 ];
 
@@ -313,6 +314,7 @@ export function compare(before, after, rules = RULES) {
     }
     if (a === b) return;
     if (r?.kind === "becomes" && b === r.to(a)) return;
+    if (r?.kind === "graphqlId" && typeof a === "string" && !/^[A-Z]+_/.test(a) && typeof b === "string" && /^[A-Z]+_[A-Za-z0-9_-]+$/.test(b)) return;
     if (r?.kind === "login" && typeof a === "string" && b && typeof b === "object" && b.login === a) return;
     if (r?.kind === "gte" && b !== null && b !== undefined && (a === null || cmp(b, a) >= 0)) return;
     if (r?.kind === "filled" && a === null && b !== null && b !== undefined) return;
