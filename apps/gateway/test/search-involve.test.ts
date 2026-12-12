@@ -123,7 +123,7 @@ describe("the notify consumer", () => {
     const out: { login: string; reason?: string; involved?: Involved }[] = [];
     const fake = {
       ...e,
-      INDEX: { idFromName: () => "i", get: () => ({ readersOf: async (xs: { repo: string; logins: string[] }[]) => Object.fromEntries(xs.map((x) => [x.repo, x.logins])) }) },
+      TENANT: { idFromName: () => "t", get: () => ({ readersOf: async (xs: { repo: string; logins: string[] }[]) => Object.fromEntries(xs.map((x) => [x.repo, x.logins])) }) },
       NOTIFY_DELIVER: { sendBatch: async (xs: { body: (typeof out)[number] }[]) => void out.push(...xs.map((x) => x.body)) },
     } as unknown as Env;
     const it1 = item(1, "Tabs", { commenters: ["bob", "si-bot"] });
@@ -150,8 +150,8 @@ describe("the notify consumer, decision events", () => {
     const retried: unknown[] = [];
     const fake = {
       ...e,
-      // The Index's readersOf: readers per repository, adding up over a batch's events (the real one does, below).
-      INDEX: { idFromName: () => "i", get: () => ({ readersOf: async (xs: { repo: string; logins: string[] }[]) => {
+      // The Tenant's readersOf: readers per repository, adding up over a batch's events (the real one does, below).
+      TENANT: { idFromName: () => "t", get: () => ({ readersOf: async (xs: { repo: string; logins: string[] }[]) => {
         const r: Record<string, string[]> = {};
         for (const x of xs) r[x.repo] = [...new Set([...(r[x.repo] ?? []), ...x.logins])];
         return r;
