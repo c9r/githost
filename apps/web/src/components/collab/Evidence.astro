@@ -54,7 +54,7 @@ const checkIcon = checkTone === "bad" ? "x-circle" : checkTone === "wait" ? "dot
 // skipped checks neither pass nor fail: they're named after, not counted.
 const checkHead = !rows.length ? "No checks" : bad.length ? `${bad.length} of ${counted} failing` : waiting ? `${waiting} of ${counted} running` : counted ? `${ok}/${counted}` : `${neutral} neutral`;
 const ran = rows.filter((r) => r.ran).length, reported = rows.length - ran;
-const provenance = [ran && `githost ran ${ran}`, reported && `${reported} reported`, counted && neutral && `${neutral} neutral`].filter(Boolean).join(", ");
+const provenance = [ran && `${ran} run by githost`, reported && `${reported} reported`, counted && neutral && `${neutral} neutral`].filter(Boolean).join(", ");
 // The checks worth naming: failing first, then running, then the rest; each with what it said.
 const order = (s: string) => (BAD.has(s) ? 0 : WAIT.has(s) ? 1 : s === "success" ? 3 : 2);
 const named = [...rows].sort((a, b) => order(a.state) - order(b.state) || a.name.localeCompare(b.name)).slice(0, look === "band" ? 2 : 6);

@@ -11,12 +11,14 @@ import Icon from "./Icon.astro";
 import type { IconName } from "./icons";
 interface Props { status: number; title: string; icon: IconName | "stone" }
 const { status, title, icon } = Astro.props;
-// "stone": the brand's standing stone alone (mark-small's first, a quiet ink stone with nothing
-// leaning on it), for a page where nothing is wrong, only absent (the 404; lead's call).
-const STONE = "M32.88,18.68C40.32,19.2 43.65,31.69 42.13,53.38C40.79,72.56 34.65,82.05 24.07,81.31C11.57,80.44 6.82,71.35 8.24,51.01C9.52,32.71 20.85,17.84 32.88,18.68Z";
+// "stone": one found stone from the brand's field (ground() in program project/brand,
+// final/src/pattern.mjs, seed 42: an upright pebble), baked here, resting on a short ground hairline
+// in muted ink, no clay: for a page where nothing is wrong, only absent (the 404; lead and brand-lead).
+// Not cut from the mark: the mark only appears whole.
+const STONE = "M19.64,-39.98C29.36,-38.96 33.48,-31.63 32.05,-17.96C30.79,-6.04 23.77,0.93 14.06,-0.1C3.12,-1.25 -1.16,-7.83 0.26,-21.3C1.71,-35.12 8.02,-41.2 19.64,-39.98Z";
 ---
 <section class="err" aria-labelledby="err-h">
-  <span class="err-icon">{icon === "stone" ? <svg class="err-stone" viewBox="0 0 100 100" width="26" height="26" aria-hidden="true"><path d={STONE} fill="currentColor" /></svg> : <Icon name={icon} size={24} />}</span>
+  {icon === "stone" ? <svg class="err-stone" viewBox="-10 -42 52 43" width="39" height="32" aria-hidden="true"><path d={STONE} fill="currentColor" /><line x1="-10" x2="42" y1="0" y2="0" stroke="var(--border-default)" stroke-width="1" vector-effect="non-scaling-stroke" /></svg> : <span class="err-icon"><Icon name={icon} size={24} /></span>}
   <p class="err-status">{status}</p>
   <h1 id="err-h" class="err-h">{title}</h1>
   <div class="err-body"><slot /></div>
@@ -43,6 +45,11 @@ const STONE = "M32.88,18.68C40.32,19.2 43.65,31.69 42.13,53.38C40.79,72.56 34.65
     height: 2.75rem;
     border-radius: var(--radius-full);
     background: var(--bg-neutral);
+    color: var(--fg-muted);
+    margin-bottom: var(--space-2);
+  }
+  .err-stone {
+    display: block;
     color: var(--fg-muted);
     margin-bottom: var(--space-2);
   }
