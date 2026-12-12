@@ -1,4 +1,4 @@
-// CI's compute minutes, kept in the Repo DO until the owner's Account DO has them.
+// CI minutes, kept in the Repo DO until the owner's Account DO has them.
 //
 // When a run ends, its charges are written in the same transaction (record), and sent to the
 // owner's Account DO after the operation that ended it, or by the next alarm (flush): one call

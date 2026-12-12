@@ -845,7 +845,7 @@ export class CiStore {
   }
 
   /**
-   * The owner's plan refused dispatch `id` (compute minutes used up, src/plans): it is
+   * The owner's plan refused dispatch `id` (CI minutes used up, src/plans): it is
    * never sent. Its run, if it has one, ends failed with a job saying why; a push's dispatch with
    * no run yet gets a commit status saying so instead, so the refusal shows on the commit.
    */
@@ -1769,7 +1769,7 @@ async function ciOpRaw(storage: DurableObjectStorage, env: Env, op: string, args
     case "dispatchRefused":
       return s.dispatchRefused(
         String(args.id),
-        String(args.message ?? "compute minutes used up"),
+        String(args.message ?? "CI minutes used up"),
         Date.now(),
         typeof args.title === "string" ? args.title : undefined,
         typeof args.context === "string" ? args.context : undefined,
