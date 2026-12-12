@@ -117,12 +117,12 @@ export const events: IssueEvent[] = [
 ];
 
 /** A repository's people (PeopleSheet): every source, an agent limited to its refs, a role from two sources. */
-const person = (login: string, type: "User" | "Bot", owner: string | null, role: Person["role"], sources: Person["sources"], refs: string[] | null = null): Person => ({ login, type, owner, role, sources, refs });
+const member = (login: string, type: "User" | "Bot", owner: string | null, role: Person["role"], sources: Person["sources"], refs: string[] | null = null): Person => ({ login, type, owner, role, sources, refs });
 export const peopleGroups = groupPeople([
-  person("ines", "User", null, "admin", [{ kind: "org", role: "admin" }]),
-  person("rhea", "User", null, "maintain", [{ kind: "team", team: "core", role: "maintain" }, { kind: "org", role: "read" }]),
-  person("builder-7", "Bot", "ines", "write", [{ kind: "direct", role: "write" }], ["refs/heads/agents/builder-7/*"]),
-  person("planner", "Bot", "ines", "write", [{ kind: "team", team: "geo", role: "write" }, { kind: "direct", role: "triage" }, { kind: "org", role: "read" }]),
-  person("reviewer-sam", "User", null, "triage", [{ kind: "direct", role: "triage" }]),
-  person("auditor", "Bot", "rhea", "read", [{ kind: "org", role: "read" }]),
+  member("ines", "User", null, "admin", [{ kind: "org", role: "admin" }]),
+  member("rhea", "User", null, "maintain", [{ kind: "team", team: "core", role: "maintain" }, { kind: "org", role: "read" }]),
+  member("builder-7", "Bot", "ines", "write", [{ kind: "direct", role: "write" }], ["refs/heads/agents/builder-7/*"]),
+  member("planner", "Bot", "ines", "write", [{ kind: "team", team: "geo", role: "write" }, { kind: "direct", role: "triage" }, { kind: "org", role: "read" }]),
+  member("reviewer-sam", "User", null, "triage", [{ kind: "direct", role: "triage" }]),
+  member("auditor", "Bot", "rhea", "read", [{ kind: "org", role: "read" }]),
 ]);
