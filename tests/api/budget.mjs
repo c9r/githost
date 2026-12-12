@@ -150,6 +150,11 @@ export const CEILINGS = {
   "POST /api/v3/users/{u}/tokens": 4,
   "POST {git}/git-receive-pack": 6,
   "PUT /api/orgs/{org}/members/{u}": 9,
+  // A restore (scripts/backup.mjs), administrators only, measured at the org of 100 members and the
+  // repository of 100 collaborators: the Registry read, then the org's DO and the member's
+  // memberships copy; or the repository's authorization, the Registry read and the Repo DO's write.
+  "PUT /api/admin/orgs/{org}/members/{u}": 3,
+  "PUT /api/admin/repos/{r}/grants/{u}": 3,
   "PUT /api/orgs/{org}/teams/{t}/members/{u}": 3,
   "PUT /api/repos/{r}/protected": 2,
   "PUT /api/v3/notifications": 2,
@@ -207,6 +212,7 @@ export function routeOf(method, path) {
   const api = /^\/api(\/.*)$/.exec(p);
   if (api) {
     let s = api[1]
+      .replace(/^\/admin\/(orgs|repos)\/[^/]+/, (_, k) => `/admin/${k}/${k === "orgs" ? "{org}" : "{r}"}`)
       .replace(/^\/repos\/[^/]+/, (m) => (m === "/repos" ? m : "/repos/{r}"))
       .replace(/^\/(agents|principals)\/[^/]+/, "/$1/{n}")
       .replace(/^\/orgs\/[^/]+/, "/orgs/{org}")
@@ -215,6 +221,7 @@ export function routeOf(method, path) {
       .replace(/\/repos\/\{r\}\/teams\/\{t\}$/, "/repos/{r}/teams/{t}");
     const platform =
       /^\/(session|me|principals|users|agents|orgs|events)(\/|$)/.test(s) ||
+      /^\/admin\/(orgs\/\{org\}\/members|repos\/\{r\}\/grants)\/\{u\}$/.test(s) ||
       /^\/repos(\/\{r\}(\/(grants|teams|protected|log|events)(\/|$)|$))?$/.test(s);
     return platform ? `${method} /api${s}` : null;
   }
@@ -393,6 +400,11 @@ export async function budgetChecks({ BASE, TOKEN, call, ok, check, expect, eq, u
     // 3 calls each (threat review H6), capped; plat-accounts pins the cap in accounts-budget.test.ts.
     const o3 = await call("POST", "/api/orgs", { ...admin, body: { login: `bw-org3-${R}`, owners: people.slice(0, 2).map((p) => p.name), baseRole: "read" } });
     expect(o3.status === 201, `org with 2 owners: ${o3.status} ${o3.text}`);
+    // A restore puts a member and a collaborator back at once (the org of 100 members, big's 100 collaborators).
+    const rm = await call("PUT", `/api/admin/orgs/${org}/members/${people[99].name}`, { ...admin, body: { role: "member" } });
+    expect(rm.status === 200 && rm.json?.restore === true, `restore member: ${rm.status} ${rm.text}`);
+    const rg = await call("PUT", `/api/admin/repos/${encodeURIComponent(big)}/grants/${people[98].name}`, { ...admin, body: { role: "reader" } });
+    expect(rg.status === 200 && rg.json?.restore === true, `restore grant: ${rg.status} ${rg.text}`);
     const name = `bw-acc-${R}`;
     const writers = agents.slice(0, 50).map((a) => a.name);
     const readers = agents.slice(50).map((a) => a.name);
