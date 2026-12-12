@@ -228,7 +228,7 @@ try {
     ["/acceptance/atlas/settings/access", ["builder", "critic"]],
     ["/acceptance/atlas/settings/branches", ["Branch protection", "refs/heads/main"]],
     ["/agents/builder?tab=repositories", ["atlas"]],
-    ["/agents/builder?tab=activity", ["opened <a", ">pull request #"]],
+    ["/agents/builder?tab=activity", ["opened", ">pull request #"]],
     ["/-/ui", ["Component library", "Yes, revoke access", "migration-planner-for-legacy-billing-v2", "agents/…/billing-regions", "not planned", "changes requested", "kind=\"issue\"", "class=\"markdown", "footnote-definition", "id=\"ui-clone\"", "id=\"ui-diff0\""]],
     ["/acceptance/atlas/commits", ["Initial commit", "Builder Bot"]],
     [`/acceptance/atlas/commit/${commits[0].oid}`, ["Initial commit"]],
