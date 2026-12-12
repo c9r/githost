@@ -10,7 +10,7 @@ import * as PlansCi from "./plans/plans-ci";
 import * as dec from "./repo/decisions";
 import type { Decider, DecisionAct, DecisionKind, PrincipalRef } from "./auth/can";
 import type { Kind } from "./registry";
-import type { IndexedReview, RepoSummaryRow } from "./events/index-do";
+import type { IndexedReview, RepoSummaryRow } from "./events/feed";
 import { advertisePage, lsRefsPage, ZERO_ID } from "./wire";
 import { deletePacks, packKey, repackMax, repackPlan } from "./packstore";
 import { engineFetch } from "./budget";
@@ -63,6 +63,7 @@ import { type NewRelease, type Release, type ReleasePatch, type Which, ReleaseSt
 import { type Base as ShapeBase, releaseJson } from "./releases/shape";
 import { actorOf, emit, type NewEvent, type NotifySpec, Outbox, recentEvents, REPO_EVENTS_MAX, repoIdentity, setRepoIdentity, storedEvent, touchState } from "./events/emit";
 import { PUSHED_AT_STEP_MS, type RepoEvent, type RepoFacts, type StateMessage } from "./events/emit";
+import { type Involved, involveBackfill, involveChanged, involvedOf, involveMessages, involveSent } from "./search/involve";
 import * as hooks from "./hooks/store";
 import type { PreparedDelivery } from "./hooks/deliver";
 
@@ -274,6 +275,8 @@ export class Repo extends DurableObject<Env> {
       // GET /repos/:o/:r/events reads the newest of them, for up to 90 days (events/emit.ts).
       keepNewest: REPO_EVENTS_MAX,
       state: () => this.indexState(),
+      involved: (numbers: number[]) => involveChanged(this.sql, involvedOf(this.sql, numbers)),
+      involvedSent: (items: Involved[]) => involveSent(this.sql, items),
     });
   }
 
@@ -309,7 +312,7 @@ export class Repo extends DurableObject<Env> {
       this.setMeta("name", handle);
       this.setMeta("key", storageKey(m.id));
       const full_name = `${m.owner}/${m.name}`;
-      setRepoIdentity(this.sql, { full_name, id: m.id, visibility: m.visibility });
+      setRepoIdentity(this.sql, { full_name, id: m.id, visibility: m.visibility, tenant: m.tenant });
       // Owners who are accounts (not organizations) administer their repositories.
       const owner = m.ownerType === "Organization" ? [] : [{ login: m.owner, role: "admin", refs: null }];
       this.emit({ ...by, repo: handle }, "repository", {
@@ -858,6 +861,23 @@ export class Repo extends DurableObject<Env> {
     await retain(this.ctx.storage, "ci_archive", now, (t) => archiveChecks(this.ctx.storage, this.env.PACKS, this.meta("key") ?? "", t));
     // Not retention, but the same bounded pages: the search index's backfill after the upgrade.
     await retain(this.ctx.storage, "search_fts", now, (t) => (this.ctx.storage.transactionSync(() => rs.ftsBackfill(this.sql)) ? null : t));
+    // And involvement's: open items' snapshots to their people's Inbox DOs, a page per pass.
+    await retain(this.ctx.storage, "search_involve", now, (t) => this.involveBackfill(t));
+  }
+
+  /** One involvement backfill page (search/involve.ts): sent, then the cursor moves. Null when done. */
+  private async involveBackfill(now: number): Promise<number | null> {
+    const page = involveBackfill(this.sql);
+    const repo = repoIdentity(this.sql);
+    if (!page || !repo) return null;
+    if (page.items.length) {
+      if (!this.env.NOTIFY_QUEUE) return null;
+      const handle = this.meta("name") ?? handleOf(repo.full_name);
+      await this.env.NOTIFY_QUEUE.sendBatch(involveMessages(repo, handle, page.items, now).map((body) => ({ body: body as never, contentType: "json" as const })));
+      involveSent(this.sql, page.items);
+    }
+    this.setMeta("involve_backfill_through", String(page.through));
+    return page.through >= Number.MAX_SAFE_INTEGER ? null : now;
   }
 
   // ---- export and restore (repo/export.ts, docs/BACKUP.md) ----

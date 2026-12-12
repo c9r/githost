@@ -9,12 +9,13 @@ import { ACCEPTANCE_ORG, parseRepo, validLogin } from "../accounts/names";
 import { rank, type Role } from "../auth/actions";
 import { tokenHandles } from "../auth/can";
 import { accountStub, type Env } from "../env";
-import type { RepoListItem } from "../events/index-do";
+import type { RepoListItem } from "../events/feed";
 import type { AccountRef, Principal } from "../registry";
 import { fullUser, iso, nodeId, provisionalId, repoShape, simpleUser } from "./shapes";
 import { ghFail, ghJson, pageResponse, paging, type Route, type V3Ctx } from "./v3";
 import { lookupAccounts } from "../registry-client";
-import * as IndexReads from "../events/index-reads";
+import { tenantStub } from "../env";
+import { homeOf, homeTenant, tenantOfAccount } from "../events/tenant-reads";
 
 /** An account's profile, or 404. The built-in org is made on first use. 1 call (2 for it). */
 export async function profile(env: Env, login: string): Promise<AccountInfo> {
@@ -118,7 +119,7 @@ const ROLE: Record<string, Role> = { admin: "admin", writer: "write", reader: "r
 type Row = Omit<RepoListItem, "role"> & { visibility?: string; role: string | null };
 
 /**
- * One page of repositories the viewer reads, by name: the Index DO (1 call). With `owner`, that
+ * One page of repositories the viewer reads, by name: one Tenant DO (1 call; + 1 directory query for another owner's). With `owner`, that
  * account's (its public ones too); without, those the caller reads directly. Pages follow `after`
  * (the last name of the page before) in the Link's `next`, so a deep page costs what the first
  * does; `page` alone reaches the first 1000.
@@ -129,11 +130,12 @@ async function repoList(c: V3Ctx, p: Principal | null, owner?: AccountInfo, view
   const after = c.url.searchParams.get("after") ?? "";
   const skip = after ? 0 : (pg.page - 1) * pg.perPage;
   if (skip > 1000) ghFail(422, "follow the Link header's next to page further");
-  // A fine-grained token's repository list narrows it (index-reads.ts filters, in the same query).
-  const reader = { name: p?.name ?? "", admin: p?.admin ?? false, repos: tokenHandles(c.subject.token) };
-  const rows: Row[] = owner
-    ? await IndexReads.ownerRepoPage(c.env, reader, owner.login, view.all, after, skip + pg.perPage + 1)
-    : await IndexReads.repoPage(c.env, reader, after, skip + pg.perPage + 1);
+  // A fine-grained token's repository list narrows it (the Tenant DO filters, in the same query).
+  const reader = { name: p?.name ?? "", admin: p?.admin ?? false, repos: tokenHandles(c.subject.token), home: homeOf(c.subject) };
+  // The owner's tenant (its repositories), or the caller's home (theirs, and what's fed to it).
+  const t = owner ? await tenantOfAccount(c.env, owner) : await homeTenant(c.env, reader);
+  const rows: Row[] =
+    t === null ? [] : owner ? await tenantStub(c.env, t).ownerRepoPage(reader, owner.login, view.all, after, skip + pg.perPage + 1) : await tenantStub(c.env, t).repoPage(reader, after, skip + pg.perPage + 1);
   const page = rows.slice(skip, skip + pg.perPage);
   const more = rows.length > skip + pg.perPage;
   // Owners' ids: the account in hand, else one Registry call for the page's owners.
