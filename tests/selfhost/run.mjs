@@ -50,8 +50,9 @@ const eqSet = (a, b, what) => {
 function selfhost(name, args, env = {}) {
   const logFile = join(dir, `${name}.log.json`);
   const out = join(dir, `${name}.out`);
+  let stdout;
   try {
-    execFileSync(process.execPath, [join(root, "scripts/selfhost.mjs"), "--dry-run", ...(built ? ["--no-build"] : []), ...args], {
+    stdout = execFileSync(process.execPath, [join(root, "scripts/selfhost.mjs"), "--dry-run", ...(built ? ["--no-build"] : []), ...args], {
       cwd: root,
       env: { ...process.env, GITHOST_SELFHOST_LOG: logFile, ...env },
       stdio: ["ignore", "pipe", "pipe"],
@@ -62,7 +63,7 @@ function selfhost(name, args, env = {}) {
     throw new Error(`${name}: pnpm selfhost --dry-run exited ${e.status}; output in ${out}\n${String(e.stdout).split("\n").slice(-15).join("\n")}${e.stderr}`);
   }
   built = true;
-  return JSON.parse(readFileSync(logFile, "utf8"));
+  return { ...JSON.parse(readFileSync(logFile, "utf8")), stdout: String(stdout) };
 }
 const deploys = (r) => r.log.filter((l) => l.effect === "deploy").map((l) => l.args[l.args.indexOf("-c") + 1]);
 const generated = (rel) => parseJsonc(readFileSync(join(root, rel), "utf8"), rel);
@@ -112,6 +113,13 @@ check("D1, prefix, sign-in and acceptance: databases created and rendered, names
   assert(gw.vars.PUBLIC_ORIGIN === "https://code.acme.dev", `PUBLIC_ORIGIN ${gw.vars.PUBLIC_ORIGIN}`);
   assert(gw.vars.AUTH_GITHUB_CLIENT_ID === "Iv1.abc" && gw.vars.AUTH_OIDC_ISSUER === "https://idp.example.com" && gw.vars.AUTH_OIDC_NAME === "Okta", "sign-in vars");
   assert(!("AUTH_GOOGLE_CLIENT_ID" in gw.vars), "an unconfigured provider has vars");
+  // The callbacks it prints are the gateway's own (src/signin/providers.ts callbackUrl; tests/signin drives them).
+  const cb = readFileSync(join(root, "apps/gateway/src/signin/providers.ts"), "utf8").match(/callbackUrl[^`]*`\$\{origin\}(\/[^`]*)\$\{id\}(\/[^`]*)`/);
+  assert(cb, "can't find callbackUrl in src/signin/providers.ts");
+  for (const id of ["github", "google", "oidc"]) {
+    const url = `https://code.acme.dev${cb[1]}${id}${cb[2]}`;
+    assert(r2.stdout.includes(url), `the summary doesn't print ${url}`);
+  }
   assert(gw.ratelimits.every((x) => x.namespace_id === "4242"), "rate limit namespace");
   assert([...gw.queues.producers, ...gw.queues.consumers].every((q) => q.queue.startsWith("acme-") && (!q.dead_letter_queue || q.dead_letter_queue.startsWith("acme-"))), "queue names");
   assert(gw.r2_buckets.every((b) => b.bucket_name === "acme-packs"), "bucket name");
