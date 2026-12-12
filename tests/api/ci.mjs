@@ -1147,18 +1147,19 @@ export async function ciChecks(t) {
       real.once("exit", (c) => reject(new Error(`runner exited ${c}`)));
     });
     runner.forward = (v) => (typeof v.repo === "string" && [E, NT, NW, ESC].some((n) => v.repo === `acceptance/${n}`) ? `http://${addr}` : null);
-    await check("ci: end to end with the real runner: a push without workflow files is read through the engine, and the runner fetches nothing", async () => {
+    await check("ci: end to end with the real runner: a push without workflow files starts no runner (the engine saw none at receive)", async () => {
       const w = join(tmp, "e2e-nowf");
       await git(tmp, "init", "-q", "-b", "main", w);
       writeFileSync(join(w, "README.md"), "# no workflows\n");
       writeFileSync(join(w, "big.bin"), "x".repeat(1 << 20));
       await git(w, "add", ".");
       await git(w, "commit", "-qm", "no workflows");
+      const from = runner.dispatches.length;
       await git(w, "push", "-q", remote(NW, alice), "main");
-      const read = () => seenByRunner.get(`workflows acceptance/${NW}`) ?? 0;
-      for (const t0 = Date.now(); Date.now() - t0 < 60_000 && read() === 0; ) await new Promise((r) => setTimeout(r, 200));
-      await new Promise((r) => setTimeout(r, 1000));
-      eq([read(), seenByRunner.get(`git acceptance/${NW}`) ?? 0], [1, 0], "one workflow read, no fetch");
+      // The push is in the repository's events at once; CI's consumer has it within seconds.
+      await new Promise((r) => setTimeout(r, 5000));
+      const mine = runner.dispatches.slice(from).filter((d) => d.repo === `acceptance/${NW}`);
+      eq([mine.length, seenByRunner.get(`workflows acceptance/${NW}`) ?? 0, seenByRunner.get(`git acceptance/${NW}`) ?? 0], [0, 0, 0], "no dispatch, no workflow read, no fetch");
       eq((await ok("GET", `/api/v3/repos/acceptance/${NW}/actions/runs`, { auth: bearer(rita) })).total_count, 0, "no runs");
       // The engine's read, as the runner's door serves it (in CEILINGS).
       const sha = await git(w, "rev-parse", "HEAD");

@@ -31,6 +31,11 @@ describe("dispatch tokens", () => {
     expect(s).not.toContain(E.INTERNAL_SECRET);
     expect(await verifyDispatchToken(E, s)).toBeNull();
     expect(await runnerSecret({})).toBe("");
+    // A container's door: its dispatch's own secret, unlike the native runner's and any other dispatch's.
+    const d1 = await runnerSecret(E, "d1");
+    expect(d1.length).toBeGreaterThanOrEqual(32);
+    expect(d1).toBe(await runnerSecret(E, "d1"));
+    expect(new Set([s, d1, await runnerSecret(E, "d2")]).size).toBe(3);
   });
 });
 
