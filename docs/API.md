@@ -74,7 +74,16 @@ backup: a backup must not miss an account the copy lags behind. One call a page.
 ### `GET /api/admin/accounts/:login` (admin)
 One account's profile, for the accounts backup: `{"login", "id", "type", "name", "bio", "owner",
 "siteAdmin", "baseRole" (organizations), "rateLimit" (people and agents), "revoked",
-"createdAt"}`. Never a token, session or secret.
+"createdAt", "identities"}`. `identities`: a person's linked sign-in identities, `[{"provider",
+"issuer", "subject", "email", "createdAt", "lastUsedAt"}]` (empty for agents and organizations).
+Never a token, session or secret.
+
+### `POST /api/admin/accounts/:login/identities` (admin)
+`{"provider", "issuer", "subject", "email"?, "createdAt"?, "lastUsedAt"?}` → `201 {"status":
+"linked"}`, or `200 {"status": "already"}`. Links a sign-in identity to a person as a backup
+recorded it, with its times (milliseconds), so they sign in through their provider as before.
+`404` if no person has that login; `409` if the identity signs in as another account, or the person
+already has as many identities as allowed.
 
 ### `POST /api/admin/pitr` (admin)
 `{"object": "repo"|"account"|"registry", "name"?, "at"?: ISO 8601 | "bookmark"?}` → `{"object",
@@ -150,7 +159,8 @@ which end in the same `githost_session` cookie as `POST /api/session`. The API a
   out, it keeps its current value).
 - `PUT /api/admin/instance` (admin) `{"name"}`: 1 to 60 characters; default `githost`.
 - `POST /api/admin/signin/invites` (admin) `{"email"}` → `201`; `DELETE
-  /api/admin/signin/invites/:email` → `204`.
+  /api/admin/signin/invites/:email` → `204`. A restore also gives `"invitedBy"`, `"createdAt"`,
+  `"usedBy"` and `"usedAt"`, as `GET /api/admin/signin` listed them.
 
 ## Organizations and teams
 
