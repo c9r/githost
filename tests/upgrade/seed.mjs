@@ -81,6 +81,8 @@ export async function seed({ base, admin, work, log = (s) => process.stderr.writ
   await api("POST", "/api/orgs", { login: "uporg" }, hal.token); // hal becomes its owner
   await api("PUT", "/api/orgs/uporg/members/bot-b", { role: "member" }, hal.token);
   await api("PUT", "/api/orgs/uporg/members/ada", { role: "member" }, hal.token);
+  // Since H6 (in v0.1.0) adding a person invites them: ada accepts. bot-b, hal's agent, joined at once.
+  await api("PATCH", "/api/v3/user/memberships/orgs/uporg", { state: "active" }, ada.token);
   await api("POST", "/api/orgs/uporg/teams", { name: "core" }, hal.token);
   await api("PUT", "/api/orgs/uporg/teams/core/members/bot-b", {}, hal.token);
   await api("PUT", "/api/orgs/uporg/teams/core/members/ada", {}, hal.token);
