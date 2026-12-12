@@ -9,7 +9,11 @@ Versions are below 1.0. A release that needs something from operators bumps the 
 - **Secrets:** secrets added, removed or to rotate.
 - **Config:** new or changed settings in `githost.config.jsonc` or the generated wrangler config.
 
-## Unreleased (v0.2.0)
+## Unreleased
+
+Nothing yet.
+
+## v0.2.0 (2026-12-12, aaf7bbba)
 
 - **Action — required stop: run v0.1.0 first.** This release deletes the `Index` Durable Object class and its data. v0.1.0 moved everything the Index held into each org's and person's Tenant, and its post-deploy sync reported `pending` until that was done. `pnpm selfhost` refuses to deploy this release on an instance that hasn't run v0.1.0. If you deploy by hand, deploy v0.1.0, call `POST /api/admin/mirror/sync` until `pending` is 0, and only then deploy this.
 - **Action:** once this release is serving, the index's D1 database is unused but still holds data and costs storage. `pnpm selfhost` lists it as unused. Export it with `wrangler d1 export` if you want a copy; then `pnpm selfhost --prune` deletes it (or `wrangler d1 delete <prefix>-index` by hand, `githost-index` without a prefix).
@@ -88,7 +92,9 @@ They keep working, unchanged, through 0.1.x. Move off them now.
 - Self-hosters: nothing to migrate. No schema changes; old feed rows and ref log rows stay as
   they were and are shown with the new names.
 
-## v0.2.0 (planned)
+## v0.3.0 (planned)
+
+The old review names were kept through v0.2.0 and go in a later release.
 
 ### Removed
 
