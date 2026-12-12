@@ -76,9 +76,7 @@ const ev = (id: number, actor: User, event: string, more: Partial<IssueEvent> = 
 export const events: IssueEvent[] = [
   ev(1, rhea, "labeled", { label: { name: "geocoding", color: "1f7a3d" } }),
   ev(2, rhea, "assigned", { assignee: builder }),
-  // rhea, not reviewer-sam: two linked names that wrap onto stacked lines fail axe's target-size
-  // at 390px (EventRow's names are 21px tall on main; land-2 makes them 24px).
-  ev(3, builder, "review_requested", { requested_reviewer: rhea }),
+  ev(3, builder, "review_requested", { requested_reviewer: sam }),
   ev(4, builder, "head_ref_force_pushed", { commit_id: sha("9c0d") }),
   ev(5, planner, "renamed", { rename: { from: "Docs: diacritics", to: "Say in the API doc that lookups ignore diacritics" } }),
   ev(6, rhea, "milestoned", { milestone: { number: 1, title: "v1.1" } }),

@@ -381,7 +381,7 @@ const iconNames = Object.keys(ICONS) as IconName[];
       <Specimen title="Comment" note="a sheet in the conversation's gutter: default, approved, changes requested; reactions; the author's label" wide>
         <Comment id="ui-comment" user={builder} forWhom="ines" at={new Date(now - 5 * H).toISOString()} verb="opened this" body={"Lookups fold diacritics before they match, so \"Zürich\" finds Zurich. The API doc says nothing about it."} reactions={reactions({ "+1": 2, eyes: 1 })} target="issue:15" isAuthor />
         <Comment id="ui-approve" user={rhea} at={new Date(now - 2 * H).toISOString()} verb="approved these changes at 7a8b7a8" body="Thanks: the example with ocean coordinates covers it." variant="success" />
-        <Comment id="ui-changes" user={sam} at={new Date(now - H).toISOString()} verb="requested changes" body="Say which normalization form, so a client can match it." variant="danger" />
+        <Comment id="ui-changes" user={sam} at={new Date(now - H).toISOString()} verb="requested changes at 7a8b7a8" body="Say which normalization form, so a client can match it." variant="danger" />
       </Specimen>
       <Specimen title="EventRow" note="a quiet line of the same document, its icon on the rail" wide>
         <ol class="ui-events">{events.map((e) => <EventRow repo={repo} e={e} pull />)}</ol>
