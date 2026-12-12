@@ -11,6 +11,12 @@ import account0002 from "../../migrations/account/0002-tokens-ended.sql";
 import { pruneByTime, retain, retainBy } from "../retention";
 import { lookupAccounts } from "../registry-client";
 import { warnIfLarge } from "../storagewatch";
+import { type ComputeCharge, type Notice, type PlanChange, type PlanChangeResult, planPage, type PushAdmission, type Refusal, type UsageView, type Warning } from "../plans/plans";
+import { NOTICE_RECIPIENTS, notifyAccount } from "../events/notify";
+import { plansOn } from "../plans/plans-config";
+import { ACCEPTANCE_ORG } from "./names";
+import * as PlansOps from "../plans/plans-ops";
+import plans0001 from "../../migrations/plans/account/0001-plans.sql";
 
 export type AccountType = "User" | "Bot" | "Organization";
 
@@ -227,6 +233,7 @@ export const ACCOUNT_MIGRATIONS: readonly Migration[] = [
   baseline("account", (s) => accountBaseline(s.sql)),
   { aspect: "retention", version: 1, name: "due", sql: retention0001 },
   { aspect: "account", version: 2, name: "tokens-ended", sql: account0002 },
+  { aspect: "plans", version: 1, name: "plans", sql: plans0001 },
 ];
 
 /** How long a revoked or expired personal access token is kept after it ended (docs/RETENTION.md). */
@@ -500,16 +507,176 @@ export class Account extends DurableObject<Env> {
     emit(this.sql, { type: "account", action, actor: by, payload: { account: { id: a.id, login: a.login, type: a.type } } });
   }
 
+  // ---- plans (src/plans; nothing here runs unless PLANS is set) ----
+  //
+  // The account that pays is the one that owns repositories: a person or an org. An agent that
+  // owns repositories pays through its owner: its DO forwards to the owner's (one call).
+
+  /** The page that shows this (paying) account's plan. */
+  private planPage(): string | undefined {
+    const a = this.info();
+    return a ? planPage(a.login, a.type === "Organization") : undefined;
+  }
+
+  /** `r` with the page that shows this (paying) account's plan. */
+  private paged<T extends Refusal | null>(r: T): T {
+    const page = this.planPage();
+    return r && page ? ({ ...r, page } as T) : r;
+  }
+
+  /**
+   * This account, when plans apply to it: PLANS is set, the account exists, and it isn't the
+   * built-in acceptance org (the administrator's, which no plan limits).
+   */
+  private planned(): AccountInfo | null {
+    if (!plansOn(this.env)) return null;
+    const a = this.info();
+    return a && a.login.toLowerCase() !== ACCEPTANCE_ORG ? a : null;
+  }
+
+  /** The paying account's stub when this is an agent with an owner; null when this account pays. */
+  private payer(): DurableObjectStub<Account> | null {
+    const a = this.info();
+    return a?.type === "Bot" && a.owner ? this.env.ACCOUNT.get(this.env.ACCOUNT.idFromName(a.owner.toLowerCase())) : null;
+  }
+
+  /**
+   * An account notice in the inbox of this account (a person) or its owners (an org): a plan's
+   * warning, or billing's news. `event` is its stable id (a resend is one thread); `url` a path on
+   * the host, the plan page when absent. One queue send.
+   */
+  async accountNotice(title: string, event: string, url?: string): Promise<void> {
+    const a = this.info();
+    if (!a) return;
+    const to =
+      a.type === "Organization"
+        ? this.sql.exec<{ login: string }>("SELECT login FROM members WHERE role = 'owner' ORDER BY login_lc LIMIT ?", NOTICE_RECIPIENTS).toArray().map((r) => r.login)
+        : [a.login];
+    try {
+      await notifyAccount(this.env, to, { title, url: url ?? this.planPage() ?? "/" }, event);
+    } catch (e) {
+      // A notice is a courtesy: the warning also shows on every push and the plan page.
+      console.error(`plans: notice ${event}: ${(e as Error).message}`);
+    }
+  }
+
+  private async sendNotices(login: string, notices: readonly Notice[]): Promise<void> {
+    for (const n of notices) await this.accountNotice(n.title, `plans:${login.toLowerCase()}:${n.key}`);
+  }
+
+  /**
+   * The plan and this month's usage, for `viewer`: the account itself, an org's member, one of
+   * its agents, or a site administrator (`admin`, who also sees the operator's engine minutes).
+   * null when plans are off or the viewer may not see it.
+   */
+  async planUsage(viewer: string): Promise<UsageView | null> {
+    const a = this.planned();
+    if (!a) return null;
+    const v = viewer.toLowerCase();
+    const p = this.payer();
+    if (p) return v === a.login.toLowerCase() || v === "admin" ? p.planUsage(v === "admin" ? "admin" : a.owner!) : null;
+    const may =
+      v === "admin" ||
+      v === a.login.toLowerCase() ||
+      this.sql.exec("SELECT 1 FROM members WHERE login_lc = ?", v).toArray().length > 0 ||
+      this.sql.exec("SELECT 1 FROM agents WHERE login_lc = ?", v).toArray().length > 0;
+    return may ? PlansOps.usageView(this.env, this.sql, a.login, this.agentCount(), Date.now(), v === "admin") : null;
+  }
+
+  /** Set this account's plan (billing, administrators). */
+  setPlan(change: PlanChange): PlanChangeResult {
+    const a = this.planned();
+    if (!a) return { ok: false, error: "unknown plan" };
+    return PlansOps.applyPlan(this.env, this.sql, a.login, change);
+  }
+
+  /** A push to repository `repo` (storage key) is starting: admit it (storage), record its engine time. null: plans off. */
+  async admitPush(repo: string): Promise<PushAdmission | null> {
+    const a = this.planned();
+    if (!a) return null;
+    const p = this.payer();
+    if (p) return p.admitPush(repo);
+    const r = PlansOps.admitPush(this.env, this.sql, a.login, repo, Date.now());
+    return r.ok ? { ...r, page: this.planPage() } : { ok: false, refusal: this.paged(r.refusal) };
+  }
+
+  /** Would a push be refused now? Records nothing (a push's discovery, git.ts infoRefs). */
+  async pushCheck(): Promise<Refusal | null> {
+    const a = this.planned();
+    if (!a) return null;
+    const p = this.payer();
+    if (p) return p.pushCheck();
+    return this.paged(PlansOps.pushCheck(this.env, this.sql, a.login));
+  }
+
+  /** The refusal for a pushed pack of `bytes` that didn't fit what admitPush left. */
+  async pushTooLarge(bytes: number): Promise<Refusal | null> {
+    const a = this.planned();
+    if (!a) return null;
+    const p = this.payer();
+    if (p) return p.pushTooLarge(bytes);
+    return this.paged(PlansOps.storageRefusal(this.env, this.sql, a.login, bytes));
+  }
+
+  /** May a CI dispatch start? null when it may (or plans are off). */
+  async admitCompute(): Promise<Refusal | null> {
+    const a = this.planned();
+    if (!a) return null;
+    const p = this.payer();
+    if (p) return p.admitCompute();
+    return this.paged(PlansOps.admitCompute(this.env, this.sql, a.login, Date.now()));
+  }
+
+  /** CI minutes, each charge once by key; returns the account's warnings after them. */
+  async chargeCompute(charges: ComputeCharge[]): Promise<Warning[]> {
+    const a = this.planned();
+    if (!a) return [];
+    const p = this.payer();
+    if (p) return p.chargeCompute(charges);
+    const now = Date.now();
+    const { notices } = PlansOps.chargeCompute(this.env, this.sql, a.login, charges, now);
+    await this.sendNotices(a.login, notices);
+    return PlansOps.warningsOf(this.env, this.sql, a.login, now);
+  }
+
+  /**
+   * Repository `repo` (storage key; `name` its owner/name) holds `bytes` of live packs as of its
+   * report `seq`. Returns the account's warnings after it (the repository shows them to its admins).
+   */
+  async setRepoStorage(repo: string, name: string, bytes: number, seq: number): Promise<Warning[]> {
+    const a = this.planned();
+    if (!a) return [];
+    const p = this.payer();
+    if (p) return p.setRepoStorage(repo, name, bytes, seq);
+    const now = Date.now();
+    const { notices } = PlansOps.setRepoStorage(this.env, this.sql, a.login, repo, name, bytes, seq, now);
+    await this.sendNotices(a.login, notices);
+    return PlansOps.warningsOf(this.env, this.sql, a.login, now);
+  }
+
+  /** The most repositories this account's plan allows, with the refusal to give at it; null: no limit. */
+  async repoLimit(): Promise<{ max: number; refusal: Refusal } | null> {
+    const a = this.planned();
+    if (!a) return null;
+    const p = this.payer();
+    if (p) return p.repoLimit();
+    const max = PlansOps.limitOf(this.env, this.sql, a.login, "repositories");
+    return max === undefined ? null : { max, refusal: this.paged(PlansOps.countRefusal(this.env, this.sql, a.login, "repositories", max)) };
+  }
+
   // ---- an owner's agents ----
 
   /**
    * Reserve a place in this owner's list for a new agent, before the agent is made; false when
    * the list is full (MAX_AGENTS). The caller removes it again if making the agent fails.
    */
-  addAgent(login: string): "ok" | "full" | "exists" {
+  addAgent(login: string): "ok" | "full" | "exists" | Refusal {
     const lc = login.toLowerCase();
     if (this.sql.exec("SELECT 1 FROM agents WHERE login_lc = ?", lc).toArray().length) return "exists";
     if (this.agentCount() >= MAX_AGENTS) return "full";
+    // Plans (src/plans): the owner's plan may allow fewer.
+    const planMax = this.planned() ? PlansOps.limitOf(this.env, this.sql, this.info()!.login, "agents") : undefined;
+    if (planMax !== undefined && this.agentCount() >= planMax) return this.paged(PlansOps.countRefusal(this.env, this.sql, this.info()!.login, "agents", this.agentCount()));
     this.sql.exec("INSERT INTO agents (login_lc, login, created_at) VALUES (?, ?, ?)", lc, login, Date.now());
     this.sql.exec("UPDATE counters SET v = v + 1 WHERE k = 'agents'");
     return "ok";

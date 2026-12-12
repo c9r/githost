@@ -6,6 +6,8 @@ import { accountStub, type Env, repoStub } from "../env";
 import type { Actor } from "../repo";
 import type { Collaborator } from "../repo/access";
 import type { AccountType } from "./account";
+import { anyLimits } from "../plans/plans-config";
+import type { Refusal } from "../plans/plans";
 import { ACCEPTANCE_ORG, type RepoName, repoName, type RepoRef, repoRef } from "./names";
 import { registryWrite } from "../registry-client";
 
@@ -35,10 +37,12 @@ export async function createRepo(
   owner: string,
   name: string,
   o: { grants: NewGrant[]; visibility?: "private" | "public"; protected?: string[] },
-): Promise<RepoRef | "exists" | "no owner"> {
+): Promise<RepoRef | "exists" | "no owner" | { refused: Refusal }> {
   const handle = repoName(owner, name).handle;
-  const r = await registryWrite(env, (x) => x.createRepo(owner, name, handle, o.grants.map((g) => ({ login: g.login, role: legacyRole(g.role)! }))));
-  if ("error" in r) return r.error;
+  // Plans: the owner's repository limit, asked only when some plan has one (1 call).
+  const limit = anyLimits(env, "repositories") ? await accountStub(env, owner).repoLimit() : null;
+  const r = await registryWrite(env, (x) => x.createRepo(owner, name, handle, o.grants.map((g) => ({ login: g.login, role: legacyRole(g.role)! })), limit?.max));
+  if ("error" in r) return r.error === "limit" ? { refused: limit!.refusal } : r.error;
   const rn = repoRef(repoName(r.owner.login, name), r.id);
   const byLogin = new Map(r.grantees.map((a) => [a.login.toLowerCase(), a]));
   const collaborators: Collaborator[] = o.grants.map((g) => ({ ...g, type: byLogin.get(g.login.toLowerCase())?.type ?? "Bot", id: byLogin.get(g.login.toLowerCase())?.id ?? null }));
@@ -62,7 +66,8 @@ export async function createRepo(
 /**
  * Delete a repository: the Repo DO first (so it answers 404 from then on), then the name in the
  * Registry and, for an org's repository, the org's team lists. 3 calls, the last two in parallel.
- * "busy": the Repo DO couldn't send its events (the queue refused); nothing was deleted.
+ * "busy": the Repo DO couldn't send its events (the queue refused) or, with plans, couldn't
+ * tell the owner's account; nothing was deleted, and the caller answers 503 with Retry-After.
  */
 export async function deleteRepo(env: Env, repo: RepoName, ownerType: string, by?: Actor): Promise<"ok" | "missing" | "busy"> {
   const r = await repoStub(env, repo.full).deleteRepo(by);

@@ -12,6 +12,7 @@ import Confirm from "../../../components/Confirm.astro";
 import Flash from "../../../components/Flash.astro";
 import Label from "../../../components/Label.astro";
 import Who from "../../../components/Who.astro";
+import PlanUsage, { type PlanJson } from "../../../components/PlanUsage.astro";
 import ProfileLayout from "../../../layouts/ProfileLayout.astro";
 import { PERMISSIONS } from "../../../lib/access";
 import { ApiError } from "../../../lib/api";
@@ -85,10 +86,12 @@ if (Astro.request.method === "POST") {
   }
 }
 
-const [members, teams, teamMembers] = await Promise.all([
+// Plans: the org's plan, only on a host that has plans (Me.plans), so other hosts make no call.
+const [members, teams, teamMembers, plan] = await Promise.all([
   loadOrgMembers(api, o.login),
   loadOrgTeams(api, o.login),
   team ? loadTeamMembers(api, o.login, team) : Promise.resolve(null),
+  Astro.locals.me?.plans ? api.v3<PlanJson>(`/orgs/${encodeURIComponent(o.login)}/plan`).catch(() => null) : Promise.resolve(null),
 ]);
 const current = team ? teams?.find((t) => t.slug === team) : undefined;
 const removing = q.get("confirm") === "remove-member" ? members?.find((m) => m.login === q.get("login")) : undefined;
@@ -107,6 +110,8 @@ const BASE: { key: BaseRole; label: string }[] = [
   <div class="stack-lg">
     <h2 class="sr-only">Settings</h2>
     {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
+
+    {plan && <PlanUsage plan={plan} level={3} id="plan" />}
 
     <Box title="Base role" level={3}>
       <form method="post" action={here} class="row org-form">

@@ -1,0 +1,153 @@
+// Plans: named sets of limits an operator configures (docs/DEPLOY.md, "Plans and limits").
+//
+// Off unless the operator sets PLANS. With it unset, nothing here makes a call, stores a row or
+// refuses anything: githost behaves exactly as without this module. Nothing names a particular
+// host: githost.ai's plans are configuration, like anyone else's.
+//
+// PLANS is JSON:
+//   {"default": "free", "grace": 1.1,
+//    "plans": {"free": {"label": "Free", "limits": {"ciMinutes": 500, "storage": 1000000000}},
+//              "paid": {"label": "Paid", "price": "$10 a month", "stripePrice": "price_…",
+//                       "limits": {"ciMinutes": 3000, "storage": 25000000000}}}}
+// Limits: `ciMinutes` (CI job minutes a calendar month, UTC: each job's run time rounded up, as
+// GitHub counts them), `storage` (bytes of live packs), `repositories`, `agents`. A missing limit
+// is no limit. A plan's numbers are where warnings start (80% and 100%); what would cost more is
+// refused only past the number times `grace` (default 1.1), and a CI job already running always
+// finishes. Limits are in units people can predict; what a push costs the operator in engine
+// time is recorded for the operator but is never a limit (program repository,
+// projects/managed/notebooks/costs.md).
+
+export interface Limits {
+  /** CI minutes a month: the sum of each job's run time, rounded up to a minute per job. */
+  ciMinutes?: number;
+  /** Bytes of live packs across the account's repositories. */
+  storage?: number;
+  /** Repositories the account owns. */
+  repositories?: number;
+  /** Agents the account owns. */
+  agents?: number;
+}
+
+export interface Plan {
+  label: string;
+  description?: string;
+  /** What it costs, for people (free text, e.g. "$10 a month"); absent: no price is shown. */
+  price?: string;
+  /** The Stripe price that buys this plan (billing's Checkout). */
+  stripePrice?: string;
+  limits: Limits;
+}
+
+export interface Plans {
+  /** The plan an account has until it chooses another. */
+  default: string;
+  /** How far past a plan's number usage may go before it is refused (default 1.1: 10% grace). */
+  grace: number;
+  plans: Record<string, Plan>;
+}
+
+export const LIMIT_KEYS = ["ciMinutes", "storage", "repositories", "agents"] as const;
+
+/** Why a PLANS value is unusable, or null when it is fine. Pure; for setup and tests. */
+export function plansError(raw: string): string | null {
+  let v: unknown;
+  try {
+    v = JSON.parse(raw);
+  } catch {
+    return "PLANS is not JSON";
+  }
+  if (!v || typeof v !== "object" || Array.isArray(v)) return "PLANS must be an object";
+  const p = v as Record<string, unknown>;
+  if (!p.plans || typeof p.plans !== "object" || Array.isArray(p.plans)) return "PLANS.plans must be an object of plans by name";
+  const names = Object.keys(p.plans);
+  if (!names.length) return "PLANS.plans names no plan";
+  if (typeof p.default !== "string" || !names.includes(p.default)) return `PLANS.default must name one of the plans (${names.join(", ")})`;
+  if (p.grace !== undefined && (typeof p.grace !== "number" || !(p.grace >= 1 && p.grace <= 10))) return "PLANS.grace must be a number from 1 (no grace) to 10";
+  for (const [name, plan] of Object.entries(p.plans as Record<string, unknown>)) {
+    if (!/^[a-z0-9][a-z0-9_-]{0,39}$/.test(name)) return `plan name ${JSON.stringify(name)}: lowercase letters, digits, - and _`;
+    if (!plan || typeof plan !== "object") return `plan ${name} must be an object`;
+    const q = plan as Record<string, unknown>;
+    if (typeof q.label !== "string" || !q.label) return `plan ${name}: label is required`;
+    if (q.description !== undefined && typeof q.description !== "string") return `plan ${name}: description must be a string`;
+    if (q.price !== undefined && typeof q.price !== "string") return `plan ${name}: price must be a string`;
+    if (q.stripePrice !== undefined && typeof q.stripePrice !== "string") return `plan ${name}: stripePrice must be a string`;
+    const l = q.limits ?? {};
+    if (typeof l !== "object" || Array.isArray(l)) return `plan ${name}: limits must be an object`;
+    for (const [k, n] of Object.entries(l as Record<string, unknown>)) {
+      if (!(LIMIT_KEYS as readonly string[]).includes(k)) return `plan ${name}: unknown limit ${k} (limits: ${LIMIT_KEYS.join(", ")})`;
+      if (typeof n !== "number" || !Number.isSafeInteger(n) || n < 0) return `plan ${name}: limit ${k} must be a whole number ≥ 0`;
+    }
+  }
+  return null;
+}
+
+export const DEFAULT_GRACE = 1.1;
+
+/** Where usage of a plan's `limit` is refused: the limit times the grace factor, rounded down. */
+export const refusedAt = (limit: number, grace: number): number => Math.floor(limit * grace);
+
+let cached: { raw: string; plans: Plans | null } | null = null;
+
+/**
+ * The configured plans, or null when plans are off (PLANS unset or empty). A malformed
+ * PLANS throws on every request: an operator who meant to set limits must not get none silently.
+ */
+export function plansOf(env: object): Plans | null {
+  const raw = (env as { PLANS?: string }).PLANS?.trim() ?? "";
+  if (!raw) return null;
+  if (cached?.raw === raw) return cached.plans;
+  const e = plansError(raw);
+  if (e) throw new Error(`PLANS: ${e}`);
+  const p = JSON.parse(raw) as Plans;
+  const plans: Plans = {
+    default: p.default,
+    grace: p.grace ?? DEFAULT_GRACE,
+    plans: Object.fromEntries(Object.entries(p.plans).map(([k, v]) => [k, { ...v, limits: { ...(v.limits ?? {}) } }])),
+  };
+  cached = { raw, plans };
+  return plans;
+}
+
+/** Are plans on? */
+export const plansOn = (env: object): boolean => plansOf(env) !== null;
+
+/** The plan accounts have until they choose another; null when plans are off. */
+export function defaultPlan(env: object): string | null {
+  return plansOf(env)?.default ?? null;
+}
+
+/** The plan a Stripe price buys, or null. */
+export function planByPrice(env: object, priceId: string): string | null {
+  const p = plansOf(env);
+  if (!p) return null;
+  return Object.entries(p.plans).find(([, v]) => v.stripePrice === priceId)?.[0] ?? null;
+}
+
+/** Does any configured plan limit `k`? (When none does, nothing checks it: no call is made.) */
+export function anyLimits(env: object, k: keyof Limits): boolean {
+  const p = plansOf(env);
+  return !!p && Object.values(p.plans).some((v) => v.limits[k] !== undefined);
+}
+
+/** The git engine's idle time in ms before its container sleeps (ENGINE_IDLE_MS; default 30 minutes, which prewarming relies on). */
+export function engineIdleMs(env: object): number {
+  const v = Number((env as { ENGINE_IDLE_MS?: string }).ENGINE_IDLE_MS);
+  return Number.isFinite(v) && v >= 10_000 ? v : 30 * 60_000;
+}
+
+/** The CI runner's idle tail in ms after a dispatch's last job (RUNNER_IDLE_MS; default 5 minutes). Never charged. */
+export function runnerIdleMs(env: object): number {
+  const v = Number((env as { RUNNER_IDLE_MS?: string }).RUNNER_IDLE_MS);
+  return Number.isFinite(v) && v >= 10_000 ? v : 5 * 60_000;
+}
+
+/** The usage period of `t`: its calendar month in UTC, "YYYY-MM". */
+export function periodOf(t: number): string {
+  return new Date(t).toISOString().slice(0, 7);
+}
+
+/** The first instant of the month after `period`, in ms. */
+export function periodEnd(period: string): number {
+  const [y, m] = period.split("-").map(Number);
+  return Date.UTC(y, m, 1);
+}

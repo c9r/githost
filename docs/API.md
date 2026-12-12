@@ -1807,6 +1807,67 @@ GitHub's REST API covers `gh run …`.
 
 **Totals:** collab's list routes now also send `x-total-count` (githost's addition, the list's size), which GraphQL uses for `totalCount`.
 
+## Plan and usage (plans, a githost extension)
+
+Off unless the operator configures plans (`PLANS`; docs/DEPLOY.md, "Plans and limits"). Without them, every route here answers 404 and nothing below ever happens: no limits, no metering, no warnings. With them, the account that owns repositories (a person or an org) has a plan. An agent's repositories and runs count against its owner. The built-in `acceptance` org has no plan.
+
+What a plan limits, metered only at the moments that cost money (never per API request, never on a read):
+
+- **CI minutes**, per calendar month in UTC: each job's own run time, from its start to its end, rounded up to a minute per job, as GitHub counts Actions minutes. Charged when the run completes. The runner's idle tail is the operator's, not the account's.
+- **Storage**: the bytes of the live packs in the account's repositories. Deleting a repository frees them.
+- **Repositories and agents**: counted when one is created, if the plan limits them (exactly, with no grace).
+
+Pushes are never charged or refused for time. Clones and fetches are never charged.
+
+**A plan's numbers are where warnings start, not a wall.** Past 80% and again past 100% of CI minutes or storage, the account is told:
+- in its inbox, once each (CI minutes once a month; storage once per crossing): an `AccountNotice` thread, listed by `GET /api/v3/user/notices`;
+- in `warnings` on its plan (below) and on the Plan page;
+- in its repositories' headers, for their administrators (`plan_warnings` on `GET /api/repos/{repo}`);
+- in a `remote: githost: …` line on every push while it's over 80%, for example: `githost: storage 920 MB of 1 GB (92%) on the Free plan. Over 1.1 GB, pushes are refused. Free space or upgrade. https://…/settings/plan`.
+
+Refusing starts only past the plan's number times the operator's grace (default 1.1, so 110%: `refused_at` below). Then githost refuses what would cost more, and keeps everything else working: clones, fetches, the API and the UI. Nothing stored is ever deleted, and a CI job already running always finishes. Each refusal says what's over, the numbers, and the fixes: the largest repositories to delete, the plan page to upgrade on, or the UTC date the month resets. The words are the same in git, in the API and on a check run:
+
+- **Push** (storage only). Past `refused_at_bytes`, the push's discovery (`info/refs?service=git-receive-pack`) answers 403 `text/plain`, which git prints as `remote:` lines, before any pack is sent. A pack bigger than the room left is refused whole after it arrives: every ref gets `storage limit`, a `remote:` line says why, and nothing of it is kept.
+- **CI.** Past `refused_at` minutes, a dispatch is never sent to a runner. Its run ends `failure` with a job titled "Not started: CI minutes used up" whose summary is the refusal. A dispatch with no run yet gets a failed check run, `githost/ci-minutes`, on its commit instead. Never silent.
+- **Creating a repository or an agent** past the plan's count: 403.
+
+In the API, a refusal is GitHub-shaped, with our `hint` (the plan page) and `plan_limit`: `{"code", "account", "plan", "used", "included", "refused_at"}`. `code` is stable: `storage_limit`, `ci_minutes_limit`, `repositories_limit`, `agents_limit`.
+
+**The storage limit is soft under concurrent pushes, and by how much is bounded.** Each push is checked against the room left when it starts, and its pack is weighed into the account's total as it lands. Pushes in flight at the same moment, to any of the account's repositories, are all checked against the same room. Each one's pack fits that room, but together they can pass `refused_at_bytes` by up to one pack per extra concurrent push. Each pack is at most the room that was left, and at most the request body Cloudflare accepts (100 MB on Free and Pro zones). The next push sees the true total and is refused. CI minutes are exact: each charge is one serialized update in the owner's Account DO. Repository and agent counts are exact too.
+
+**Deleting a repository with plans on** first tells the owner's account to stop counting its storage. If that can't be done just then, the delete answers 503 with `Retry-After`, the same as when its events can't be sent yet. Nothing is removed, and retrying is safe.
+
+### `GET /api/v3/user/plan`, `GET /api/v3/orgs/{org}/plan`
+
+The caller's plan and this month's usage. For an agent, its owner's. An org's plan is visible to its members, its agents and site administrators; anyone else gets 404. One Account DO call.
+
+```json
+{
+  "account": "ana",
+  "plan": { "name": "free", "label": "Free", "description": null, "price": null },
+  "period": { "name": "2031-03", "start": "2031-03-01T00:00:00.000Z", "end": "2031-04-01T00:00:00.000Z" },
+  "ci_minutes": { "used": 412, "included": 500, "refused_at": 550 },
+  "storage": { "used_bytes": 204312, "included_bytes": 1000000000, "refused_at_bytes": 1100000000 },
+  "repositories": { "included": null },
+  "agents": { "count": 2, "included": null },
+  "warnings": [
+    { "code": "ci_minutes_warning", "level": 80, "message": "CI minutes 412 of 500 (82%) for March on the Free plan. Over 550, new CI runs are refused until April 1 (UTC). Upgrade to keep running." }
+  ]
+}
+```
+
+`included` and `refused_at` are null where the plan sets no limit.
+
+### `GET /api/v3/user/notices`
+
+The caller's account notices: a plan's warnings, and billing's news. These are threads with no repository (`repository: null`, `subject.type` `AccountNotice`, `subject.url` the page to act on), newest first, unread unless `all=true`. GitHub's notifications list (`GET /api/v3/notifications`) leaves them out, because GitHub clients expect every thread to have a repository. The thread routes (`PATCH`, `DELETE /notifications/threads/{id}`) and `GET /notifications/count` include them. One Inbox DO call.
+
+### `GET /api/v3/admin/accounts/{login}/plan`, `PUT` `{"plan", "reason"?}`
+
+Site administrators only (anyone else: 404).
+- `GET` is the account's plan and usage (as above) plus `engine_minutes`: the git engine time this month's pushes kept running, min(minutes since that repository's last push, `ENGINE_IDLE_MS`) per push, at least 1. That's the operator's figure, never a limit and never shown to the account.
+- `PUT` sets an account's plan to a configured one (422 otherwise). Setting the plan it already has changes nothing. Billing (Stripe) sets plans the same way, from inside the account's DO. Usage this month is kept across a change, so a raised limit applies at once.
+
 ## Development only: the demo seed's clock
 
 ### `PUT /api/dev/clock` `{"at": "<ISO time>" | null}`
@@ -1817,7 +1878,8 @@ leave it off, and then it is a 404). Administrator token. From then on the host'
 `at`, advancing in real time; `null` restores the real clock. `scripts/seed-demo.mjs` uses it so
 seeded events, ref updates, reviews and comments carry times spread over the past week in story
 order instead of all reading "just now". Process-wide and meant for a serial seed, never for
-concurrent use. See `apps/gateway/src/devclock.ts`.
+concurrent use. See `apps/gateway/src/devclock.ts`. Under the same switch, `GET /api/dev/r2?prefix=`
+lists up to 100 R2 keys under a prefix, with their `sizes` (tests/api/plans.mjs weighs a repository's packs with it).
 
 ## REST API v3 (GitHub's shapes)
 

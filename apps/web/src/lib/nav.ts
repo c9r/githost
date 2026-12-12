@@ -190,13 +190,14 @@ export interface SettingsLink {
   /** A heading the entry sits under, after the ungrouped ones ("Instance"). */
   group?: string;
 }
-/** The viewer's settings; `admin`: also the instance's (administrators only). */
-export function userSettingsNav(viewer: { admin?: boolean; human?: boolean } = {}): SettingsLink[] {
+/** The viewer's settings; `admin`: also the instance's (administrators only); `plans`: the host has plans (Me.plans), so "Plan" is listed. */
+export function userSettingsNav(viewer: { admin?: boolean; human?: boolean; plans?: boolean } = {}): SettingsLink[] {
   const all: SettingsLink[] = [
     { key: "profile", label: "Profile", icon: "person", href: settingsPath("profile"), enabled: true },
     { key: "sign-in", label: "Sign-in methods", icon: "shield-lock", href: settingsPath("sign-in"), enabled: viewer.human !== false },
     { key: "tokens", label: "Tokens", icon: "key", href: settingsPath("tokens"), enabled: true },
     { key: "agents", label: "Agents", icon: "cpu", href: settingsPath("agents"), enabled: FEATURES.userAgents },
+    { key: "plan", label: "Plan", icon: "pulse", href: settingsPath("plan"), enabled: !!viewer.plans },
     // The instance (administrators): who may join, invites, providers.
     { key: "instance-sign-in", label: "Instance sign-in", icon: "shield-check", href: "/settings/instance/sign-in", enabled: !!viewer.admin, group: "Instance" },
   ];

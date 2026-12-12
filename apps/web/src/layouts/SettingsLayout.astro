@@ -23,7 +23,7 @@ interface Props {
 }
 const { title, repo, current } = Astro.props;
 const me = Astro.locals.me;
-const links: SettingsLink[] = repo ? repoSettingsNav(repo.name) : userSettingsNav({ admin: me?.admin, human: me?.kind === "human" });
+const links: SettingsLink[] = repo ? repoSettingsNav(repo.name) : userSettingsNav({ admin: me?.admin, human: me?.kind === "human", plans: !!me?.plans });
 const label = repo ? "Repository settings" : "Your settings";
 // Ungrouped entries first, under the scope's title; then each group under its own heading.
 const groups: { title: string; links: SettingsLink[] }[] = [{ title: repo ? "Settings" : "Your settings", links: links.filter((l) => !l.group) }];
