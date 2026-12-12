@@ -67,7 +67,7 @@ export async function overlap(t) {
 
   await check("overlap: the first push prints none; the second prints who, which branch, which pull request, how long ago, and a link", async () => {
     expect(!/also changed/.test(first), `first push: ${first}`);
-    const line = new RegExp(`remote: src/geo\\.ts is also changed on ${pia.name}'s pia/fix \\(pull request #${pr.number}, pushed (just now|\\d+ min ago)\\)`);
+    const line = new RegExp(`remote: src/geo\\.ts is also changed on ${pia.name}'s pia/fix \\((for [^;]+; )?pull request #${pr.number}, pushed (just now|\\d+ min ago)\\)`);
     expect(line.test(second), `second push's output: ${second}`);
     expect(new RegExp(`remote: Overlaps of quin/fix with 1 other branch: http://[^ ]+${V}/overlaps\\?ref=refs%2Fheads%2Fquin%2Ffix`).test(second), `link line: ${second}`);
     expect(!/conflict/i.test(second), "informational: never 'conflict'");
