@@ -11,6 +11,10 @@ Versions are below 1.0. A release that needs something from operators bumps the 
 
 ## Unreleased
 
+Nothing yet.
+
+## v0.1.1 (2026-12-12, 678ec944)
+
 - **Local and self-run hosts:** the engine and CI runner binaries carry a hash of the sources they were built from, and `pnpm acceptance:serve` (and anything built on `scripts/serve.mjs`) refuses an engine or runner built from other sources, or with no hash, and tells you to rebuild. Cloudflare deployments are unaffected: `pnpm selfhost` already pins images by the same hash. No action needed.
 - **Upgrades:** `pnpm selfhost` refuses to deploy a release before v0.2.0 over an instance that runs v0.2.0 or later. Going back across a deleted Durable Object class means restoring from a point in time (docs/SELFHOST.md, "If an upgrade goes wrong").
 - **Upgrades:** after each run, `pnpm selfhost` lists the D1 databases and queues the instance used before and this release no longer does. `pnpm selfhost --prune` deletes exactly those, after a confirmation (or `--yes`). Nothing is deleted otherwise.
