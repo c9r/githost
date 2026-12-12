@@ -189,7 +189,7 @@ async function repositories(
 /**
  * GET /search/issues without repo:, for the caller's own involvement (search/involve.ts): every
  * person qualifier must be @me, the caller, or an agent the caller owns. Verify + the readable
- * repositories (one DB_INDEX query) + DB_ACCOUNTS 1 (only when a login other than the caller's
+ * repositories (one Tenant DO call) + DB_ACCOUNTS 1 (only when a login other than the caller's
  * is named) + the caller's Inbox DO: ≤4. Repositories past MAX_READABLE: incomplete_results.
  */
 async function involvement(
