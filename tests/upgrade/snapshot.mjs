@@ -266,6 +266,9 @@ export const RULES = [
   // Tenants step 4b: the admin's /api/agents list names principals without their repositories,
   // which agent.<name>.repos (GET /api/agents/:name) still checks one by one.
   { re: /^agents\.[^.]+\.repos$/, kind: "ignore", why: "the agents list carries no repos since tenants 4b; agent.<name> does" },
+  // collab queue polish (624af9d5): a merged pull request keeps its commit count in the list,
+  // where 0.1.0 answered null once it merged.
+  { re: /^repos\.[^.]+\.pulls\.\d+\.commits$/, kind: "gte", why: "a merged pull request keeps its commit count since queue polish (was null)" },
   { re: /^repos\.[^.]+\.log\.\d+\.reason$/, kind: "becomes", to: (v) => (v === "review" ? "pull_request" : v), why: "the log's reason review is pull_request since 0.1.0" },
 ];
 
