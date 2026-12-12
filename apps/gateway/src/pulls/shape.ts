@@ -112,7 +112,7 @@ export function pullJson(c: C, d: PullData, live: Live = stored(d), reviewers: {
     ...(live.blockers && !merged ? { merge_blockers: live.blockers } : {}),
     // githost (delegation): approvals the gate counts that were given under delegation, with the chain.
     ...(live.delegated && Object.keys(live.delegated).length ? { delegated_approvals: Object.entries(live.delegated).map(([by, via]) => ({ user: user(c, by, null), delegated_by: via.map((l) => user(c, l, null)) })) } : {}),
-    ...(live.codeOwners ? { code_owners: { file: live.codeOwners.file, sets: live.codeOwners.sets, truncated: live.codeOwners.truncated } } : {}),
+    ...(live.codeOwners ? { code_owners: codeOwnersJson(live.codeOwners) } : {}),
     merged_by: merged ? user(c, p.mergedBy, null) : null,
     comments: i.comments,
     review_comments: d.reviewComments,
@@ -238,5 +238,19 @@ export function threadJson(c: C, n: number, t: ThreadData, head: string) {
     resolved_at: r.resolvedAt ? iso(r.resolvedAt) : null,
     comments: t.comments.map((m) => reviewCommentJson(c, m)),
     total_comments: t.comments.length + t.more,
+  };
+}
+
+/**
+ * GET pull's `code_owners` (docs/API.md "Code owners"): the sets with the paths each decides,
+ * and the paths no one owns. Results stored before the engine counted paths lack the counts,
+ * and they stay absent here until the next pass (a new head or base tip) fills them.
+ */
+export function codeOwnersJson(o: Owners) {
+  return {
+    file: o.file,
+    sets: o.sets.map((s) => ({ pattern: s.pattern, owners: s.owners, ...(s.paths !== undefined ? { paths: s.paths, sample: s.sample ?? [] } : {}) })),
+    ...(o.unowned !== undefined ? { unowned: o.unowned, unowned_sample: o.unowned_sample ?? [] } : {}),
+    truncated: o.truncated,
   };
 }

@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { repoStub } from "../src/env";
 import type { Repo } from "../src/repo";
 import { codeOwnerReview, type Owners, ownersToRequest, teamsOf } from "../src/pulls/owners";
+import { codeOwnersJson } from "../src/pulls/shape";
 
 let k = 0;
 const HEAD = "a".repeat(40);
@@ -82,5 +83,25 @@ describe("teamsOf", () => {
     expect(teamsOf({ orgs: { Acme: { teams: ["7", "9"], slugs: ["Core", "web"] }, other: { teams: ["1"], slugs: ["x"] } } }, "acme")).toEqual(["acme/core", "acme/web"]);
     expect(teamsOf({ orgs: { acme: { teams: ["7"] } } }, "acme")).toEqual([]);
     expect(teamsOf({ orgs: {} }, "acme")).toEqual([]);
+  });
+});
+
+describe("codeOwnersJson", () => {
+  it("passes the counts and samples through", () => {
+    const o: Owners = {
+      file: "CODEOWNERS",
+      sets: [{ pattern: "/src/", owners: ["planner", "rhea"], paths: 4, sample: ["src/a.ts", "src/b.ts", "src/c.ts"] }],
+      unowned: 1,
+      unowned_sample: ["README.md"],
+      paths: 5,
+      truncated: false,
+    };
+    expect(codeOwnersJson(o)).toEqual({ file: "CODEOWNERS", sets: o.sets, unowned: 1, unowned_sample: ["README.md"], truncated: false });
+  });
+  it("reads a result stored before counts as having none (not zero)", () => {
+    const old: Owners = { file: "CODEOWNERS", sets: [{ pattern: "*", owners: ["walt"] }], paths: 3, truncated: false };
+    const j = codeOwnersJson(old);
+    expect(j).toEqual({ file: "CODEOWNERS", sets: [{ pattern: "*", owners: ["walt"] }], truncated: false });
+    expect("unowned" in j).toBe(false);
   });
 });
