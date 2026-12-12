@@ -390,7 +390,7 @@ await api("POST", "/api/repos/atlas/pulls", { title: "Say in the API doc that lo
   git(O, "remote", "set-url", "origin", url("orbit", builder)); git(O, "push", "-q", "origin", "HEAD");
   // The summary is computed after ref updates; wait for it (bounded) so the shots show the record.
   for (let i = 0; i < 40; i++) {
-    const r = await api("GET", "/api/repos/orbit/record").catch(() => null);
+    const r = (await api("GET", "/api/repos/orbit/record").catch(() => null)) as unknown as { pending: boolean; computed_at: number | null; branches: { name: string }[] } | null;
     if (r && !r.pending && r.computed_at && r.branches.some((b) => /project\/geocoding/.test(b.name))) break;
     await new Promise((ok) => setTimeout(ok, 250));
   }
