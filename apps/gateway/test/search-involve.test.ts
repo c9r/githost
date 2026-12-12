@@ -4,10 +4,10 @@
 import { env, runInDurableObject, SELF } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { type Env, repoStub } from "../src/env";
-import type { QueueBody } from "../src/events/emit";
+import { actorOf, emit, type QueueBody } from "../src/events/emit";
 import { inboxStub, notifyConsumer } from "../src/events/notify";
 import type { Repo } from "../src/repo";
-import { ALL, BACKFILL_PAGE, type Involved, involveBackfill, involvedOf, itemOf, peopleOf } from "../src/search/involve";
+import { ALL, BACKFILL_PAGE, INVOLVE_STEP_MS, type Involved, involveBackfill, involvedOf, itemOf, peopleOf } from "../src/search/involve";
 
 const e = env as unknown as Env;
 const ADMIN = { authorization: "Bearer test-admin", "content-type": "application/json" };
@@ -58,6 +58,61 @@ describe("the Repo DO's snapshots", () => {
     expect(made.status).toBe(201);
     await runInDurableObject(repoStub(e, "acceptance/si-ment"), (_: Repo, state) => {
       expect(involvedOf(state.storage.sql, [1])[0]).toMatchObject({ author: "si-w", mentions: ["si-zed"] });
+    });
+  });
+
+  it("go out only when the index would see a change: a comment alone sends none; updated_at alone, once an hour", async () => {
+    const a = (await (await SELF.fetch("http://h/acceptance/agents", { method: "POST", headers: ADMIN, body: JSON.stringify({ name: "si-qw" }) })).json()) as { token: string };
+    expect((await SELF.fetch("http://h/acceptance/repos", { method: "POST", headers: ADMIN, body: JSON.stringify({ name: "si-quiet", writers: ["si-qw"] }) })).status).toBe(201);
+    const as = { authorization: `Bearer ${a.token}`, "content-type": "application/json" };
+    expect((await SELF.fetch("http://h/api/v3/repos/acceptance/si-quiet/issues", { method: "POST", headers: as, body: JSON.stringify({ title: "Quiet" }) })).status).toBe(201);
+    await runInDurableObject(repoStub(e, "acceptance/si-quiet"), async (instance: Repo, state) => {
+      const sql = state.storage.sql;
+      // The DO's own outbox (repo.ts wiring), sending to a queue the test reads.
+      const sent: QueueBody[] = [];
+      const h = (instance as unknown as { outbox: { h: { queue: unknown } } }).outbox.h;
+      const real = h.queue;
+      h.queue = { sendBatch: async (xs: { body: QueueBody }[]) => void sent.push(...xs.map((x) => x.body)) };
+      const ev = (type: string) =>
+        emit(sql, { type, action: "created", actor: actorOf("si-qw", "agent"), payload: {}, notify: { subject: { type: "Issue", number: 1, title: "Quiet", url: "/x" }, participants: [] } } as never);
+      const round = async (...types: string[]) => {
+        sent.length = 0;
+        for (const t of types) ev(t);
+        await (instance as unknown as { outbox: { flush(): Promise<void> } }).outbox.flush();
+        return sent.filter((b) => b.type !== "githost.state").map((b) => ((b as { involved?: Involved }).involved ? (b as { involved: Involved }).involved.number : null));
+      };
+      const at = Number(sql.exec<{ u: number }>("SELECT updated_at AS u FROM issues WHERE number = 1").one().u);
+      const comment = (who: string, dt: number) => {
+        sql.exec("INSERT INTO comments (review, author, author_kind, body, revision, at) VALUES (1, ?, 'agent', 'x', 0, ?)", who, at + dt);
+        sql.exec("UPDATE issues SET updated_at = ? WHERE number = 1", at + dt);
+      };
+      try {
+        // The opening event sent it. The author's first comment makes a commenter (a change); the
+        // next changes only updated_at and the count, and sends nothing.
+        comment("si-qw", 500);
+        expect(await round("issue_comment")).toEqual([1]);
+        comment("si-qw", 1000);
+        expect(await round("issue_comment")).toEqual([null]);
+        // A new commenter is a change; so is a new title. Two events in a batch: the first carries it.
+        comment("si-other", 2000);
+        expect(await round("issue_comment", "issue_comment")).toEqual([1, null]);
+        sql.exec("UPDATE issues SET title = 'Loud' WHERE number = 1");
+        expect(await round("issues")).toEqual([1]);
+        // updated_at alone: under an hour since the last snapshot sends nothing, an hour sends it.
+        comment("si-qw", 2000 + INVOLVE_STEP_MS - 1);
+        expect(await round("issue_comment")).toEqual([null]);
+        comment("si-qw", 2000 + INVOLVE_STEP_MS);
+        expect(await round("issue_comment")).toEqual([1]);
+        // A send that fails records nothing: the next event carries it.
+        sql.exec("UPDATE issues SET title = 'Again' WHERE number = 1");
+        h.queue = { sendBatch: async () => { throw new Error("down"); } };
+        ev("issues");
+        await (instance as unknown as { outbox: { flush(): Promise<void> } }).outbox.flush();
+        h.queue = { sendBatch: async (xs: { body: QueueBody }[]) => void sent.push(...xs.map((x) => x.body)) };
+        expect(await round("issues")).toEqual([1, null]);
+      } finally {
+        h.queue = real;
+      }
     });
   });
 });

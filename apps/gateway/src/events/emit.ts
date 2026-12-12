@@ -338,8 +338,10 @@ export interface OutboxHost {
   keepNewest?: number;
   /** The repository's summary and changed reviews for the index, or null for none (Account DOs). */
   state(): { summary: unknown; reviews: StateMessage["reviews"]; registry?: RepoFacts; clear: (sent: number[]) => boolean } | null;
-  /** Snapshots of the issues and pull requests a batch's events are about (Repo DOs; search/involve.ts). */
+  /** Snapshots of the issues and pull requests a batch's events are about, those to send (Repo DOs; search/involve.ts). */
   involved?(numbers: number[]): Involved[];
+  /** The snapshots a batch carried, once it's sent. */
+  involvedSent?(items: Involved[]): void;
 }
 
 /**
@@ -395,8 +397,10 @@ export class Outbox {
     const bodies: QueueBody[] = [];
     let bytes = 0;
     let sentThrough = 0;
-    // Each issue or pull request's snapshot once per batch, as it is now (search/involve.ts).
+    // An issue or pull request's snapshot, as it is now, on the batch's first event about it, and
+    // only if the index would see a change (search/involve.ts involveChanged).
     const items = new Map<number, Involved>();
+    const attached: Involved[] = [];
     if (this.h.involved && "repo" in src) {
       const nums = [...new Set(rows.map((r) => (r.notify ? itemOf({ type: r.type, notify: JSON.parse(r.notify) }) : null)).filter((n): n is number => n !== null))];
       for (const it of this.h.involved(nums)) items.set(it.number, it);
@@ -404,12 +408,14 @@ export class Outbox {
     for (const r of rows) {
       const base = envelope(src, r);
       const num = "notify" in base ? itemOf(base) : null;
-      const ev = fit(num !== null && items.has(num) ? { ...(base as RepoEvent), involved: items.get(num) } : base);
+      const it = num !== null ? items.get(num) : undefined;
+      const ev = fit(it ? { ...(base as RepoEvent), involved: it } : base);
       const n = byteSize(ev);
       if (bytes + n > MAX_BATCH_BYTES) break;
       bodies.push(ev);
       bytes += n;
       sentThrough = r.seq;
+      if (it && "involved" in ev && ev.involved) (attached.push(it), items.delete(it.number));
     }
     const more = sentThrough !== (rows[rows.length - 1]?.seq ?? 0) || rows.length === MAX_BATCH_MESSAGES - 1;
     let st: ReturnType<OutboxHost["state"]> = null;
@@ -445,6 +451,7 @@ export class Outbox {
       await this.h.storage.setAlarm(Date.now() + 2000);
       return false;
     }
+    if (attached.length) this.h.involvedSent?.(attached);
     if (sentThrough) {
       sql.exec("UPDATE repo_events SET sent = 1 WHERE sent = 0 AND seq <= ?", sentThrough);
       // The alarm comes back when these are due to go, unless a prune pass is due sooner.
