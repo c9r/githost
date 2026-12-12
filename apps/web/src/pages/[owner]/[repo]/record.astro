@@ -30,6 +30,8 @@ const ref = shortRef(record.ref ?? repo.defaultBranch ?? "main");
 // The status as the engine renders it (the web app renders no Markdown of its own).
 const statusHtml: Readme | null = record.status ? await api.readme(name, { ref, path: record.status.path }).catch((e) => (console.warn("record status readme:", e instanceof Error ? e.message : e), null)) : null;
 const at = (c: { date: string }) => Date.parse(c.date);
+// A long status is shown to a reading height: projects and notes stay within reach, on a phone too.
+const long = (record.status?.markdown.length ?? 0) > 1400;
 const projectOfBranch = (b: string) => (shortRef(b).startsWith("project/") ? shortRef(b).slice("project/".length) : null);
 const ahead = (n: number, capped: boolean) => (capped ? "1000+" : String(n));
 // Who's doing what: each author's newest commit, and where it was.
@@ -66,7 +68,8 @@ const moreBranches = record.branches_total - record.branches.length;
           <Box title={record.status.path} id="status" flush>
             <Fragment slot="actions"><a class="small" href={blobPath(name, ref, record.status.path)}>View file</a></Fragment>
             {record.status.last && <p class="small muted pad">Written by <Who name={whoName(record.status.last.author)} kind={record.status.last.author.kind === "unknown" ? null : record.status.last.author.kind} forWhom={record.status.last.author.owner} link={false} size={16} /> · changed <Time at={at(record.status.last)} /></p>}
-                        {statusHtml ? <article class="markdown status-body" set:html={statusHtml.html} /> : <pre class="status-body">{record.status.markdown}</pre>}
+                        {statusHtml ? <article class:list={["markdown status-body", { long }]} set:html={statusHtml.html} /> : <pre class:list={["status-body", { long }]}>{record.status.markdown}</pre>}
+            {long && <p class="small status-more"><a href={blobPath(name, ref, record.status.path)}>Read the whole status</a></p>}
           </Box>
         )}
       </section>) : <Unset key="status" example="STATUS.md" what="Where it stands: the file that says where the work is" />}
@@ -177,6 +180,9 @@ const moreBranches = record.branches_total - record.branches.length;
   .pad { padding: var(--space-3) var(--space-5) 0; margin: 0; }
   .status-body { padding: var(--space-4) var(--space-5); overflow-wrap: anywhere; margin: 0; white-space: normal; }
   pre.status-body { white-space: pre-wrap; }
+  .status-body.long { max-height: 30rem; overflow: hidden; mask-image: linear-gradient(to bottom, #000 80%, transparent); }
+  .status-more { margin: 0; padding: 0 var(--space-5) var(--space-4); }
+  @media (max-width: 47.99rem) { .status-body.long { max-height: 24rem; } }
   .projects, .notes { list-style: none; margin: 0; padding: 0; }
   .project { display: block; }
   .p-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; }
