@@ -165,10 +165,14 @@ export function recordGen(sql: SqlStorage): number {
 export function bumpRecordGen(sql: SqlStorage): void {
   sql.exec("INSERT INTO meta (k, v) VALUES ('record_gen', '1') ON CONFLICT (k) DO UPDATE SET v = CAST(v AS INTEGER) + 1");
 }
-/** True when the stored summary is older than the refs (or there is none). */
+/**
+ * True when the stored summary is older than the refs. A repository whose refs never moved has
+ * nothing to summarize: not stale, so nothing is armed (its alarm stays its other passes').
+ */
 export function recordStale(sql: SqlStorage): boolean {
   const row = sql.exec<{ gen: number }>("SELECT gen FROM record_summary WHERE id = 1").toArray()[0];
-  return !row || row.gen !== recordGen(sql);
+  const gen = recordGen(sql);
+  return row ? row.gen !== gen : gen > 0;
 }
 
 /**
@@ -218,6 +222,8 @@ export function hasRecord(sql: SqlStorage): boolean {
 export function readRecord(sql: SqlStorage, viewer: { login: string | null; owner: boolean }): RecordSummary | null {
   const row = sql.exec<{ githost: number; body: string; computed_at: number }>("SELECT githost, body, computed_at FROM record_summary WHERE id = 1").toArray()[0];
   if (row && !row.githost) return null;
+  // No ref update ever: an empty repository, no .githost/ to read.
+  if (!row && recordGen(sql) === 0) return null;
   if (!row)
     return { places: { status: null, plan: null, projects: [] }, config_error: null, ref: null, built_from: null, computed_at: null, pending: true, status: null, plan: null, projects: null, notes: [], branches: [], branches_total: 0, branches_truncated: false, activity: [], for_you: [] };
   const body = JSON.parse(row.body) as Omit<RecordSummary, "computed_at" | "pending">;
