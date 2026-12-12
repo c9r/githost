@@ -63,15 +63,17 @@ export const ROUTES: Route[] = [
   // Webhooks get GitHub's types; our legacy `review.*` types (the feed's) stay internal.
   { binding: "HOOKS_QUEUE", wants: (b) => isRepoEvent(b) && !b.type.includes(".") },
   // Search indexes the default branch's code and commits: pushes that move it (merges included)
-  // and a created repository. Issue and pull request text needs no queue (the Repo DO's triggers
-  // index it as it's written), and a deleted repository's index goes with its Repo DO. Delayed
+  // and a created repository; a deleted one drops its repository-search row (the Search DO's
+  // until S2, projects/platform/notebooks/search.md). Issue and pull request text needs no queue
+  // (the Repo DO's triggers index it as it's written), and the rest of a deleted repository's
+  // index goes with its Repo DO. Delayed
   // INDEX_DELAY_S (search/seam.ts), so a burst coalesces into one run per repository.
   {
     binding: "SEARCH_INDEX",
     delaySeconds: INDEX_DELAY_S,
     wants: (b) => {
       if (!isRepoEvent(b)) return false;
-      if (b.type === "repository") return (b as RepoEvent).action === "created";
+      if (b.type === "repository") return (b as RepoEvent).action === "created" || (b as RepoEvent).action === "deleted";
       if (b.type !== "push") return false;
       const p = (b as RepoEvent).payload as { ref?: string; deleted?: boolean; default_branch?: string | null };
       return !p.deleted && !!p.default_branch && p.ref === `refs/heads/${p.default_branch}`;
