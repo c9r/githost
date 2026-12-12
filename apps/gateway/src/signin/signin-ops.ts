@@ -89,7 +89,7 @@ function admit(sql: SqlStorage, ext: SignIn.External, claim: boolean): SignIn.Ad
 
 /**
  * Link an identity to `login`, using up an invite for its email if there is one. `at`: the times
- * a restored identity had (scripts/backup.mjs), else now.
+ * a restored identity had (scripts/backup.ts), else now.
  */
 function link(
   sql: SqlStorage,

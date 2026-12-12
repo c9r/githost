@@ -164,7 +164,7 @@ export const CEILINGS = {
   "POST /api/v3/users/{u}/adopt": 6,
   "POST {git}/git-receive-pack": 5,
   "PUT /api/orgs/{org}/members/{u}": 9,
-  // A restore (scripts/backup.mjs), administrators only, measured at the org of 100 members and the
+  // A restore (scripts/backup.ts), administrators only, measured at the org of 100 members and the
   // repository of 100 collaborators: the Registry read, then the org's DO and the member's
   // memberships copy; or the repository's authorization, the Registry read and the Repo DO's write.
   "PUT /api/admin/orgs/{org}/members/{u}": 3,

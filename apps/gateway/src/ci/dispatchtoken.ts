@@ -13,7 +13,7 @@
 // The runner's own door (POST /dispatch, /cancel) takes a second, derived secret, so a stolen
 // copy of it can send a runner work but opens nothing in the gateway.
 //
-// Both keys derive from INTERNAL_SECRET by HMAC with a fixed label; scripts/serve.mjs derives the
+// Both keys derive from INTERNAL_SECRET by HMAC with a fixed label; scripts/serve.ts derives the
 // runner's secret the same way. Rotating INTERNAL_SECRET rotates both.
 
 import { b64url, unb64url } from "../auth/jobtoken";

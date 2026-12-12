@@ -52,7 +52,7 @@ async function verifyStripeSignature(
   return { ok: true, timestamp: t };
 }
 
-/** Sign a payload as Stripe does: tests and scripts/stripe-check.mjs's fixtures. */
+/** Sign a payload as Stripe does: tests and scripts/stripe-check.ts's fixtures. */
 async function signStripePayload(secret: string, payload: string, t: number): Promise<string> {
   const key = await crypto.subtle.importKey("raw", enc.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
   const sig = new Uint8Array(await crypto.subtle.sign("HMAC", key, enc.encode(`${t}.${payload}`)));

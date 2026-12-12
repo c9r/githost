@@ -6,7 +6,7 @@
 // binding), GraphQL's points, git and /acceptance unthrottled, and Octokit's throttling plugin
 // reacting to the headers.
 //
-// Tiny limits keep it fast, so it serves its own host with GITHOST_RATE_LIMITS (scripts/serve.mjs
+// Tiny limits keep it fast, so it serves its own host with GITHOST_RATE_LIMITS (scripts/serve.ts
 // passes it as RATE_LIMITS; tests only, never set in production): core 6, graphql 4, 3 writes a
 // minute, 20 page views, a 5-second window. run.mjs runs this as a child on a free port of its own.
 //   node tests/api/limits.mjs --serve        (or PORT=… against a host served with those limits)
@@ -18,7 +18,7 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { Octokit } from "@octokit/rest";
 import { throttling } from "@octokit/plugin-throttling";
-import { servePort } from "../port.mjs";
+import { servePort } from "../port.ts";
 import { auditCheck, installRecorder } from "./budget.mjs";
 
 export const LIMITS = { core: 6, graphql: 4, minute: 3, hour: 100, windowS: 5, web: 20 };

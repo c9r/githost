@@ -14,13 +14,52 @@ import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { root } from "./images.mjs";
-import { parseJsonc } from "./jsonc.mjs";
+import { root } from "./images.ts";
+import { parseJsonc } from "./jsonc.ts";
+
+/** What a wrangler command did. */
+export interface WranglerResult {
+  code: number | null;
+  stdout: string;
+  stderr: string;
+}
+
+export interface RunOptions {
+  cwd?: string;
+  input?: string;
+  show?: boolean;
+  env?: Record<string, string>;
+}
+
+/** What `pnpm selfhost` needs of wrangler: the real one and the dry run's stand-in both answer it. */
+export interface Wrangler {
+  dryRun: boolean;
+  /** Every command, in the stand-in only. */
+  log?: LogEntry[];
+  setAccount(id: string): void;
+  run(args: string[], opts?: RunOptions): Promise<WranglerResult>;
+  api(method: string, path: string, body?: unknown): Promise<unknown>;
+}
+
+/** One recorded command of the stand-in. */
+export interface LogEntry {
+  args: string[];
+  effect: "read" | "create" | "write" | "delete" | "deploy";
+}
+
+/** The pretend account's contents. */
+export interface DryState {
+  account: { id: string; name: string };
+  d1: { uuid: string; name: string; created: string; replication?: string }[];
+  r2: Record<string, { created: string; lifecycle: { id: string; prefix: string; action: string }[]; objects?: Record<string, string> }>;
+  queues: string[];
+  workers: Record<string, { secrets: string[]; deploys?: number }>;
+}
 
 export const WRANGLER = join(root, "apps/gateway/node_modules/wrangler/bin/wrangler.js");
 
-function spawnWrangler(args, { cwd = root, input, show = false, env = {} } = {}) {
-  return new Promise((resolve, reject) => {
+function spawnWrangler(args: string[], { cwd = root, input, show = false, env = {} }: RunOptions = {}): Promise<WranglerResult> {
+  return new Promise<WranglerResult>((resolve, reject) => {
     const c = spawn(process.execPath, [WRANGLER, ...args], {
       cwd,
       env: { ...process.env, WRANGLER_SEND_METRICS: "false", ...env },
@@ -37,11 +76,11 @@ function spawnWrangler(args, { cwd = root, input, show = false, env = {} } = {})
 }
 
 /** wrangler against the operator's account. `accountId` pins it so wrangler never asks. */
-export function realWrangler({ accountId } = {}) {
-  const run = (args, opts = {}) => spawnWrangler(args, { ...opts, env: accountId ? { CLOUDFLARE_ACCOUNT_ID: accountId } : {} });
+export function realWrangler({ accountId }: { accountId?: string } = {}): Wrangler {
+  const run = (args: string[], opts: RunOptions = {}) => spawnWrangler(args, { ...opts, env: accountId ? { CLOUDFLARE_ACCOUNT_ID: accountId } : {} });
   return {
     dryRun: false,
-    setAccount(id) {
+    setAccount(id: string) {
       accountId = id;
     },
     run,
@@ -49,15 +88,15 @@ export function realWrangler({ accountId } = {}) {
      * One call to Cloudflare's API with wrangler's own credentials (`wrangler auth token`), for the
      * one setting wrangler has no command for (D1 read replication). Path is under /client/v4.
      */
-    async api(method, path, body) {
+    async api(method: string, path: string, body?: unknown) {
       const t = await run(["auth", "token", "--json"]);
       if (t.code !== 0) throw new Error(`wrangler auth token: ${t.stderr || t.stdout}`);
-      const cred = JSON.parse(t.stdout);
-      const headers = { "content-type": "application/json" };
+      const cred = JSON.parse(t.stdout) as { type?: string; key?: string; email?: string; token?: string };
+      const headers: Record<string, string> = { "content-type": "application/json" };
       if (cred.type === "api_key") Object.assign(headers, { "x-auth-key": cred.key, "x-auth-email": cred.email });
       else headers.authorization = `Bearer ${cred.token}`;
       const r = await fetch(`https://api.cloudflare.com/client/v4${path}`, { method, headers, body: JSON.stringify(body) });
-      const j = await r.json().catch(() => ({}));
+      const j = (await r.json().catch(() => ({}))) as { success?: boolean; errors?: unknown; result?: unknown };
       if (!r.ok || j.success === false) throw new Error(`${method} ${path}: ${r.status} ${JSON.stringify(j.errors ?? j)}`);
       return j.result;
     },
@@ -66,40 +105,43 @@ export function realWrangler({ accountId } = {}) {
 
 // ---- The stand-in ----
 
-const notFound = (what, code) => ({
+const notFound = (what: string, code: number): WranglerResult => ({
   code: 1,
   stdout: "",
   stderr: `✘ [ERROR] A request to the Cloudflare API (${what}) failed.\n\n  ${code === 10007 ? "This Worker does not exist on your account." : code === 10006 ? "The specified bucket does not exist." : "Queue does not exist."} [code: ${code}]\n`,
 });
-const ok = (stdout = "") => ({ code: 0, stdout, stderr: "" });
+const ok = (stdout = ""): WranglerResult => ({ code: 0, stdout, stderr: "" });
 
 /** The pretend account: what exists, kept in `stateFile` so a second run sees the first's. */
-function loadState(stateFile) {
-  const fresh = { account: { id: "0123456789abcdef0123456789abcdef", name: "Dry run" }, d1: [], r2: {}, queues: [], workers: {} };
-  return stateFile && existsSync(stateFile) ? JSON.parse(readFileSync(stateFile, "utf8")) : fresh;
+function loadState(stateFile: string | undefined): DryState {
+  const fresh: DryState = { account: { id: "0123456789abcdef0123456789abcdef", name: "Dry run" }, d1: [], r2: {}, queues: [], workers: {} };
+  return stateFile && existsSync(stateFile) ? (JSON.parse(readFileSync(stateFile, "utf8")) as DryState) : fresh;
 }
 
 /**
  * A recording stand-in for wrangler's account commands. `log` collects
  * `{ args, effect }`, where effect is "read", "create", "write" (an object put), "delete" or "deploy".
  */
-export function recordingWrangler({ stateFile, registryHost, accountId } = {}) {
+export function recordingWrangler({ stateFile, registryHost, accountId }: { stateFile?: string; registryHost?: string; accountId?: string } = {}): Wrangler & {
+  log: LogEntry[];
+  state: DryState;
+} {
   const state = loadState(stateFile);
   if (accountId) state.account.id = accountId;
-  const log = [];
+  const log: LogEntry[] = [];
   const save = () => stateFile && writeFileSync(stateFile, JSON.stringify(state, null, 2));
-  const workerName = (args, cwd) => {
+  const workerName = (args: string[], cwd: string): string => {
     const i = args.findIndex((a) => a === "-c" || a === "--config");
     const n = args.indexOf("--name");
     if (n >= 0) return args[n + 1];
-    return parseJsonc(readFileSync(join(cwd, args[i + 1]), "utf8")).name;
+    return parseJsonc<{ name: string }>(readFileSync(join(cwd, args[i + 1]), "utf8")).name;
   };
 
-  async function run(args, opts = {}) {
+  async function run(args: string[], opts: RunOptions = {}): Promise<WranglerResult> {
     const cwd = opts.cwd ?? root;
     const a = args.filter((x) => x !== "--json" && x !== "-y" && x !== "--force");
     const json = args.includes("--json");
-    const rec = (effect) => log.push({ args, effect });
+    const rec = (effect: LogEntry["effect"]) => log.push({ args, effect });
     const [c0, c1, c2] = a;
     if (c0 === "whoami") {
       rec("read");
@@ -221,7 +263,7 @@ export function recordingWrangler({ stateFile, registryHost, accountId } = {}) {
     throw new Error(`the dry run's wrangler stand-in has no ${args.join(" ")}`);
   }
   /** The API calls the command makes beside wrangler: recorded, and applied to the pretend account. */
-  async function api(method, path, body) {
+  async function api(method: string, path: string, body?: { read_replication?: { mode: string } }): Promise<unknown> {
     log.push({ args: ["api", method, path, JSON.stringify(body)], effect: "create" });
     const m = /^\/accounts\/[^/]+\/d1\/database\/([^/]+)$/.exec(path);
     const d = m && state.d1.find((x) => x.uuid === m[1]);
@@ -234,6 +276,6 @@ export function recordingWrangler({ stateFile, registryHost, accountId } = {}) {
 }
 
 /** Did a wrangler command fail because the thing it asked about doesn't exist? */
-export function isNotFound(res) {
+export function isNotFound(res: WranglerResult): boolean {
   return res.code !== 0 && /\[code: (10006|10007|11000)\]|does not exist|not found/i.test(res.stderr + res.stdout);
 }

@@ -19,7 +19,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
-import { servePort } from "../port.mjs";
+import { servePort } from "../port.ts";
 import { auditCheck, installRecorder } from "./budget.mjs";
 import { startFakeRunner } from "./fake-runner.mjs";
 
@@ -187,7 +187,7 @@ async function main() {
     eq((await call("PUT", v3(`/admin/accounts/${a.name}/plan`), { body: { plan: "gold" } })).status, 422, "an unconfigured plan");
   });
 
-  await check("the operator's view says which plan was set (null: the default), and a restore sets it back as it was (scripts/backup.mjs)", async () => {
+  await check("the operator's view says which plan was set (null: the default), and a restore sets it back as it was (scripts/backup.ts)", async () => {
     const a = await person("pa");
     eq((await adminPlan(a.name)).assignment, null, "the default");
     await setPlan(a.name, "paid");

@@ -4,22 +4,26 @@
 //
 // Times: the story runs over the past week, in order, from a week ago to a few minutes ago. Commit dates say so directly;
 // what the host records (events, ref updates, reviews, comments) follows PUT /api/dev/clock, which exists only when the
-// host was served with GITHOST_DEV_CLOCK=1 (scripts/ui-shots.mjs does; apps/gateway/src/devclock.ts). Without it the
+// host was served with GITHOST_DEV_CLOCK=1 (scripts/ui-shots.ts does; apps/gateway/src/devclock.ts). Without it the
 // seed still works, and those times all read "just now".
 import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
-const BASE = process.env.BASE, ADMIN = process.env.ACCEPTANCE_TOKEN, WORK = process.argv[2];
+const BASE = process.env.BASE!, ADMIN = process.env.ACCEPTANCE_TOKEN, WORK = process.argv[2]!;
+/** A principal as the seed holds it: its name and its token. */
+interface Who { name: string; token: string }
+/** The fields of API answers that the seed reads (the host's JSON; cast once, in api()). */
+interface Resp { number: number; id: number; token: string; sha: string; merge_method: string; state: string; topic: string; head: { sha: string }; invitation: { id: number }; entries: { merge_group?: unknown }[]; pull_request_review_id: number }
 rmSync(WORK, { recursive: true, force: true }); mkdirSync(WORK, { recursive: true });
-async function api(method, path, body, token = ADMIN) {
+async function api<T = Resp>(method: string, path: string, body?: unknown, token: string | undefined = ADMIN): Promise<T> {
   const r = await fetch(BASE + path, { method, headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
-  const t = await r.text(); if (!r.ok) throw new Error(`${method} ${path} -> ${r.status} ${t}`); return t ? JSON.parse(t) : null;
+  const t = await r.text(); if (!r.ok) throw new Error(`${method} ${path} -> ${r.status} ${t}`); return (t ? JSON.parse(t) : null) as T;
 }
 const env = { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_CONFIG_NOSYSTEM: "1", HOME: WORK };
-const git = (cwd, ...a) => execFileSync("git", a, { cwd, env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
-const url = (repo, who) => BASE.replace("://", `://${who.name}:${who.token}@`) + `/${repo}.git`;
-function write(dir, files) { for (const [p, c] of Object.entries(files)) { mkdirSync(join(dir, p, ".."), { recursive: true }); writeFileSync(join(dir, p), c); } }
-function commit(dir, who, msg, files, date) {
+const git = (cwd: string, ...a: string[]) => execFileSync("git", a, { cwd, env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+const url = (repo: string, who: Who) => BASE.replace("://", `://${who.name}:${who.token}@`) + `/${repo}.git`;
+function write(dir: string, files: Record<string, string | Buffer>) { for (const [p, c] of Object.entries(files)) { mkdirSync(join(dir, p, ".."), { recursive: true }); writeFileSync(join(dir, p), c); } }
+function commit(dir: string, who: Who, msg: string, files: Record<string, string | Buffer>, date: string) {
   write(dir, files); git(dir, "add", "-A");
   execFileSync("git", ["commit", "-qm", msg], { cwd: dir, env: { ...env, GIT_AUTHOR_NAME: who.name, GIT_AUTHOR_EMAIL: `${who.name}@githost`, GIT_COMMITTER_NAME: who.name, GIT_COMMITTER_EMAIL: `${who.name}@githost`, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date } });
 }
@@ -27,16 +31,16 @@ function commit(dir, who, msg, files, date) {
 // (scripts/ui-gate.mjs sets it); unset, the story ends at the real now.
 const T0 = process.env.SEED_NOW ? Date.parse(process.env.SEED_NOW) : Date.now(), H = 60, D = 24 * H;
 /** `m` minutes before the seed started, as ISO. */
-const ago = (m) => new Date(T0 - m * 60_000).toISOString();
+const ago = (m: number) => new Date(T0 - m * 60_000).toISOString();
 let clockOk = true;
 /** Make the host's clock read `m` minutes ago (it advances in real time from there); null: the real clock. */
-async function clock(m) {
+async function clock(m: number | null) {
   if (!clockOk) return;
   const r = await fetch(BASE + "/api/dev/clock", { method: "PUT", headers: { authorization: `Bearer ${ADMIN}`, "content-type": "application/json" }, body: JSON.stringify({ at: m === null ? null : ago(m) }) });
   if (!r.ok) { clockOk = false; console.error(`seed: no dev clock (${r.status}); host times will read "just now". Serve with GITHOST_DEV_CLOCK=1.`); }
 }
 await clock(7 * D + 2 * H);
-const mk = async (name, kind = "agent", admin, owner) => api("POST", "/api/principals", { name, kind, admin, ...(owner ? { owner } : {}) });
+const mk = async (name: string, kind = "agent", admin?: boolean, owner?: string) => api<Who>("POST", "/api/principals", { name, kind, admin, ...(owner ? { owner } : {}) });
 // Provenance (docs/API.md "Provenance"): ines runs planner and builder-7, so their pushes read
 // "builder-7 for ines". rhea reviews and merges; she doesn't own them (the author rule would stop
 // her approving her own agents' work).
@@ -83,7 +87,7 @@ export async function route(req: Request): Promise<Response> {
   const R3 = R2.replace(`  const url = new URL(req.url);\n`, `  if (req.method !== "GET") return new Response("method not allowed", { status: 405, headers: { allow: "GET" } });\n  const url = new URL(req.url);\n`);
   const R4 = R3.replace(`  return handler(req, url);\n`, `  const started = Date.now();\n  const res = await handler(req, url);\n  res.headers.set("server-timing", \`total;dur=\${Date.now() - started}\`);\n  return res;\n`);
   const R5 = `// The route table: one handler per path. Unknown paths answer 404;\n// anything but GET answers 405 with an Allow header.\n` + R4;
-  const steps = [
+  const steps: [Who, string, string, number][] = [
     [builder, "Route requests by path\n\nAgent-Session: https://claude.ai/code/session_01Rt5Gm2Kd", R1, 4 * D + 2 * H],
     [planner, "Add a health route\n\nAgent-Session: https://claude.ai/code/session_01Hc4Np7Yb", R2, 4 * D],
     [human, "Answer 405 for anything but GET", R3, 3 * D + 20 * H],
@@ -99,7 +103,7 @@ export async function route(req: Request): Promise<Response> {
   git(A, "remote", "set-url", "origin", url("atlas", planner));
 }
 await api("PUT", "/api/repos/atlas/protected", { patterns: ["main"] });
-async function review(who, base, files, msg, title, description, topic, m) {
+async function review(who: Who, base: string, files: Record<string, string>, msg: string, title: string, description: string, topic: string, m: number) {
   git(A, "checkout", "-q", "-B", `w-${topic}`, base); commit(A, who, msg, files, ago(m + 25));
   await clock(m);
   git(A, "remote", "set-url", "origin", url("atlas", who));
@@ -109,7 +113,7 @@ await review(builder, "main", { "src/reverse.ts": "export function reverse(lat: 
 await review(docs, "main", { "README.md": "# atlas\n\nGeocoding for routing agents. See docs/api.md.\n\n```mermaid\nflowchart LR\n  agent([Routing agent]) -- \"GET /?q=place\" --> atlas[atlas]\n  atlas -- folds diacritics --> index[(Place index)]\n  index -- \"name, lat, lon\" --> atlas\n  atlas -- \"200 or 404\" --> agent\n```\n" }, "Tighten README", "Tighten README", "Shorter intro; links the API doc; a diagram of a lookup.", "readme", 2 * D + 3 * H);
 await review(planner, "main~3", { "README.md": "# atlas (planner's rewrite)\n\nCompletely different intro.\n" }, "Rewrite README intro", "Rewrite README intro", "Overlaps docs-writer's README change.", "intro", 2 * D + H);
 await review(builder, "main", { "src/cache.ts": "export const TTL_SECONDS = 3600;\n" }, "Cache for an hour", "Cache lookups for an hour", "Raises TTL from 10 min to 1 h.", "ttl", D + 22 * H);
-const t = Object.fromEntries((await api("GET", "/api/repos/atlas/pulls?state=open&per_page=100")).map(p => [p.topic, p]));
+const t = Object.fromEntries((await api<Resp[]>("GET", "/api/repos/atlas/pulls?state=open&per_page=100")).map(p => [p.topic, p]));
 await clock(D + 20 * H);
 await api("POST", `/api/repos/atlas/pulls/${t.reverse.number}/comments`, { body: "Please add tests for points far from any named place before I approve.", path: "src/reverse.ts", line: 2 }, human.token);
 await clock(D + 19 * H);
@@ -165,7 +169,7 @@ await review(migrator, "main", { "src/integrations/legacy-billing/region-lookup/
   "Route every legacy billing region lookup through the atlas forward geocoder instead of the billing service's private gazetteer copy",
   "One gazetteer instead of two.", "billing-regions", 6 * H);
 // Approved by rhea, not merged: shows in "Ready for you to merge".
-const t2 = Object.fromEntries((await api("GET", "/api/repos/atlas/pulls?state=open&per_page=100")).map(p => [p.topic, p]));
+const t2 = Object.fromEntries((await api<Resp[]>("GET", "/api/repos/atlas/pulls?state=open&per_page=100")).map(p => [p.topic, p]));
 await clock(5 * H + 50);
 await api("PATCH", `/api/repos/atlas/pulls/${t2["billing-regions"].number}`, { body: "Why: two gazetteers drifted; invoices for 31 addresses landed in the wrong region last month.\n\nWhat: billing calls atlas; the private copy is deleted in a follow-up.\n\nRisk: atlas latency now sits on the invoice path (p99 12 ms in staging)." });
 await clock(3 * H);
@@ -175,7 +179,7 @@ await api("POST", `/api/repos/atlas/issues/${t.reverse.number}/comments`, { body
 // ---- Issues and a branch pull request (collab): labels, milestones, assignees, reactions, a
 // closed issue each way, line threads with a suggestion and a reply. ----
 await clock(118);
-for (const [name, color, description] of [["bug", "d73a4a", "Something isn't working"], ["geocoding", "0e8a16", "Forward and reverse lookups"], ["needs-human", "fbca04", "An agent is blocked on a person"], ["docs", "0075ca", null]])
+for (const [name, color, description] of [["bug", "d73a4a", "Something isn't working"], ["geocoding", "0e8a16", "Forward and reverse lookups"], ["needs-human", "fbca04", "An agent is blocked on a person"], ["docs", "0075ca", null]] as [string, string, string | null][])
   await api("POST", "/api/repos/atlas/labels", { name, color, ...(description ? { description } : {}) }, human.token);
 const m1 = await api("POST", "/api/repos/atlas/milestones", { title: "v0.2 reverse geocoding", description: "Reverse lookups behind /reverse." }, human.token);
 await api("POST", "/api/repos/atlas/milestones", { title: "Billing migration" }, human.token);
@@ -212,7 +216,7 @@ await api("POST", "/api/v3/repos/acceptance/atlas/provenance/sessions", { commit
 await clock(94);
 const rc = await api("POST", `/api/repos/atlas/pulls/${pr.number}/reviews`, { event: "COMMENT", body: "One change before I approve.", comments: [{ path: "src/geocode.ts", line: 3, body: "Name it for what it does:\n```suggestion\nconst stripMarks = (s: string) => s.normalize(\"NFKD\").replace(/\\p{M}/gu, \"\");\n```" }] }, human.token);
 await clock(92);
-const threadRoot = (await api("GET", `/api/repos/atlas/pulls/${pr.number}/comments`)).find((c) => c.pull_request_review_id === rc.id);
+const threadRoot = (await api<Resp[]>("GET", `/api/repos/atlas/pulls/${pr.number}/comments`)).find((c) => c.pull_request_review_id === rc.id);
 if (threadRoot) await api("POST", `/api/repos/atlas/pulls/${pr.number}/comments/${threadRoot.id}/replies`, { body: "Agreed; I'll apply it." }, builder.token);
 await api("POST", `/api/repos/atlas/pulls/${pr.number}/comments`, { path: "src/geocode.ts", line: 6, body: "Should the index keys be folded the same way when it loads?" }, planner.token);
 // An agent's lint check run with an annotation on the diff (the Files tab shows it under its line).
@@ -243,7 +247,7 @@ git(A, "checkout", "-q", "fix/diacritics");
 const reported = await api("POST", "/api/repos/atlas/pulls", { title: "Prefetch tiles one zoom level ahead", head: "perf/prefetch", base: "stable", body: "Panning stalls at the edge of the cache; prefetching one level hides it." }, builder.token);
 await api("POST", "/api/v3/repos/acceptance/atlas/check-runs", { name: "gate", head_sha: reported.head.sha, status: "completed", conclusion: "success", output: { title: "All green", summary: "builder-7 ran the gate locally" } }, builder.token);
 await api("POST", "/api/v3/repos/acceptance/atlas/check-runs", { name: "license-scan", head_sha: reported.head.sha, status: "completed", conclusion: "success", output: { title: "Every package declares a license", summary: "" } }, builder.token);
-// And one into stable that is ready: its gate run by githost (scripts/seed-ci.mjs runs the job on
+// And one into stable that is ready: its gate run by githost (scripts/seed-ci.ts runs the job on
 // its head), its license scan reported (any source counts), approved.
 git(A, "checkout", "-q", "-B", "perf/labels", "stable");
 commit(A, builder, "Draw street labels above the tile layer", { "src/labels.ts": "export const LABEL_LAYER = 2;\n" }, ago(88));
@@ -284,7 +288,7 @@ for (let t = Date.now(); Date.now() - t < 15_000; await new Promise((r) => setTi
   const RV = "/api/v3/repos/acceptance/atlas/releases";
   await clock(4);
   const r1 = await api("POST", RV, { tag_name: "v1.0.0", name: "Atlas 1.0", body: "## Highlights\n\n- **Forward geocoding** for routing agents (`GET /?q=`).\n- Tile x floors negative longitudes (#" + fixPr.number + ").\n\n## Upgrading\n\nNo breaking changes. See [docs/api.md](docs/api.md).\n\n| Endpoint | p99 |\n|---|---|\n| `/?q=` | 12 ms |\n" }, builder.token);
-  for (const [n, size, type] of [["atlas-linux-x64.tar.gz", 3_481_600, "application/gzip"], ["checksums.txt", 164, "text/plain"]]) {
+  for (const [n, size, type] of [["atlas-linux-x64.tar.gz", 3_481_600, "application/gzip"], ["checksums.txt", 164, "text/plain"]] as [string, number, string][]) {
     const up = await fetch(`${BASE}${RV}/${r1.id}/assets?name=${n}`, { method: "POST", headers: { authorization: `Bearer ${builder.token}`, "content-type": type }, body: Buffer.alloc(size, 120) });
     if (!up.ok) throw new Error(`asset ${n}: ${up.status} ${await up.text()}`);
   }
@@ -318,8 +322,8 @@ await api("POST", "/api/v3/orgs/routing/agents", { login: "routing-triage", name
 await api("POST", "/api/v3/orgs/routing/agents", { login: "routing-deploy", name: "Deploys" }, human.token);
 await api("DELETE", "/api/v3/orgs/routing/agents/routing-deploy", undefined, human.token);
 // Compute mergeability for every open review so lists show it.
-for (const p of await api("GET", "/api/repos/atlas/pulls?state=open&per_page=100")) await api("GET", `/api/repos/atlas/pulls/${p.number}`);
-const byTopic = Object.fromEntries((await api("GET", "/api/repos/atlas/pulls?state=all&per_page=100")).map(p => [p.topic, p.number]));
+for (const p of await api<Resp[]>("GET", "/api/repos/atlas/pulls?state=open&per_page=100")) await api("GET", `/api/repos/atlas/pulls/${p.number}`);
+const byTopic = Object.fromEntries((await api<Resp[]>("GET", "/api/repos/atlas/pulls?state=all&per_page=100")).map(p => [p.topic, p.number]));
 await clock(null);
 // A pull request that waits on a reviewer's view (the Overview's "Your view is wanted"): docs-writer's
 // note on folded lookups, opened last.
@@ -338,7 +342,7 @@ await api("POST", "/api/repos/atlas/pulls", { title: "Say in the API doc that lo
   commit(Q, planner, "Start the relay", { "README.md": "# relay\n\nForwards routing requests between regions.\n" }, ago(60));
   git(Q, "push", "-q", "origin", "main");
   await api("PUT", "/api/v3/repos/acceptance/relay/branches/main/protection", { required_status_checks: { strict: true, contexts: ["ci"] }, required_pull_request_reviews: null, enforce_admins: true, restrictions: null, merge_queue: { check_response_timeout_minutes: 60, grouping_strategy: "ALLGREEN", max_entries_to_build: 5, max_entries_to_merge: 5, min_entries_to_merge: 1, min_entries_to_merge_wait_minutes: 0, merge_method: "MERGE" } });
-  const qs = [
+  const qs: [Who, string, string, Record<string, string>][] = [
     [builder, "retry-backoff", "Back off between relay retries", { "src/retry.ts": "export const BACKOFF_MS = [100, 400, 1600];\n" }],
     [planner, "region-map", "Map eu-west to the Dublin relay", { "src/regions.ts": "export const REGIONS = { \"eu-west\": \"dub\" };\n" }],
     [builder, "health-route", "Answer /healthz from the relay", { "src/health.ts": "export const health = () => new Response(\"ok\");\n" }],
@@ -364,7 +368,7 @@ await api("POST", "/api/repos/atlas/pulls", { title: "Say in the API doc that lo
 // views after seeding say "unchecked" for the rest. Look at it as the viewer until it has them all
 // (bounded), so every shot shows the settled page, not whichever view came first.
 {
-  const { session } = await fetch(`${BASE}/api/session`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: human.name, token: human.token }) }).then((r) => r.json());
+  const { session } = await fetch(`${BASE}/api/session`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: human.name, token: human.token }) }).then((r) => r.json() as Promise<{ session: string }>);
   for (let i = 0; i < 8; i++) {
     const html = await fetch(`${BASE}/`, { headers: { cookie: `githost_session=${session}` } }).then((r) => r.text());
     if (!html.includes("unchecked")) break;

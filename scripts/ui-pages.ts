@@ -1,14 +1,40 @@
-// The pages of the web UI that scripts/ui-shots.mjs shoots and tests/ui/run.mjs checks, from the
-// seed's ids (scripts/seed-demo.mjs, seed-ci.mjs). One list, so a page added here is shot for
+// The pages of the web UI that scripts/ui-shots.ts shoots and tests/ui/run.mjs checks, from the
+// seed's ids (scripts/seed-demo.ts, seed-ci.ts). One list, so a page added here is shot for
 // review and checked by the UI gate (it loads and fits its width).
+/** The ids a seed leaves for the shot list (scripts/seed-demo.ts, seed-ci.ts, findCommits below). */
+export interface Seed {
+  human: string;
+  reviews: Record<string, string | number>;
+  issues?: Record<string, string | number>;
+  pulls?: Record<string, string | number>;
+  commits: Record<string, string>;
+  merged: { oid: string; method: string };
+  ci?: {
+    main: string;
+    runs: Record<string, string | number | undefined>;
+    jobs: Record<string, string | number | undefined>;
+  };
+}
+
+/** One page and state of the shot list. */
+export interface Shot {
+  id: string;
+  title: string;
+  path: string;
+  auth?: boolean;
+  status?: number;
+  focus?: string;
+  hide?: string[];
+}
+
 /** The merge banner, worded as the review page words it after a merge. */
-export const banner = (s) => `Merged into main as ${s.merged.oid.slice(0, 8)}${s.merged.method === "fast-forward" ? ", a fast-forward" : ""}.`;
+export const banner = (s: Seed) => `Merged into main as ${s.merged.oid.slice(0, 8)}${s.merged.method === "fast-forward" ? ", a fast-forward" : ""}.`;
 
 /** Every page and state. `path` may use the seed's values via functions; `auth: false` shoots signed out. */
-export function shots(s) {
-  const R = (topic) => `/acceptance/atlas/pull/${s.reviews[topic]}`;
-  const I = (k) => `/acceptance/atlas/issues/${s.issues?.[k]}`;
-  const PR = (k) => `/acceptance/atlas/pull/${s.pulls?.[k]}`;
+export function shots(s: Seed): Shot[] {
+  const R = (topic: string) => `/acceptance/atlas/pull/${s.reviews[topic]}`;
+  const I = (k: string) => `/acceptance/atlas/issues/${s.issues?.[k]}`;
+  const PR = (k: string) => `/acceptance/atlas/pull/${s.pulls?.[k]}`;
   return [
     { id: "front", title: "Public front page (signed out)", path: "/", auth: false },
     { id: "signin", title: "Sign in", path: "/signin", auth: false },
@@ -164,9 +190,9 @@ export function shots(s) {
 }
 
 /** Commits the shot list needs, found through the API: the migration commit and the merge of the merged review. */
-export async function findCommits(BASE, seed, cookie) {
-  const get = async (p) => { const r = await fetch(BASE + p, { headers: { cookie } }); if (!r.ok) throw new Error(`GET ${p} -> ${r.status}`); return r.json(); };
-  const [migration] = await get(`/api/repos/atlas/commits?ref=${encodeURIComponent("agents/migration/billing-regions")}&limit=1`);
-  const merged = (await get(`/api/repos/atlas/pulls/${seed.reviews.readme}`)).merge_commit_sha;
+export async function findCommits(BASE: string, seed: Seed, cookie: string) {
+  const get = async <T>(p: string): Promise<T> => { const r = await fetch(BASE + p, { headers: { cookie } }); if (!r.ok) throw new Error(`GET ${p} -> ${r.status}`); return r.json() as Promise<T>; };
+  const [migration] = await get<{ oid: string }[]>(`/api/repos/atlas/commits?ref=${encodeURIComponent("agents/migration/billing-regions")}&limit=1`);
+  const merged = (await get<{ merge_commit_sha: string }>(`/api/repos/atlas/pulls/${seed.reviews.readme}`)).merge_commit_sha;
   return { migration: migration.oid, merged };
 }

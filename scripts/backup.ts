@@ -25,15 +25,63 @@ import { dirname, join, resolve } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 
-const log = (s) => process.stderr.write(`${s}\n`);
-const die = (s) => {
+/** What a request takes besides its method and path: a JSON body or a raw one, headers, the statuses that are fine. */
+export interface ReqOptions { body?: unknown; raw?: Buffer; headers?: Record<string, string>; ok?: number[] }
+export interface Client {
+  base: string;
+  req: (method: string, path: string, opts?: ReqOptions) => Promise<Response>;
+  json: <T = unknown>(method: string, path: string, opts?: ReqOptions) => Promise<T>;
+}
+/** One object of an export, as contents.json lists it. */
+export interface ObjectEntry { path: string; size: number; sha256: string }
+/** An export's contents.json. */
+export interface Contents {
+  tables: Record<string, { rows: number; sha256: string }>;
+  objects: ObjectEntry[];
+  gone?: string[];
+  complete?: boolean;
+  seconds?: number;
+}
+/** An export's manifest.json (the fields read here). */
+interface Manifest { id: string; packs: { key: string }[]; tables: { name: string; columns: string[]; rows: number }[]; prefixes: unknown[] }
+/** An account as the accounts file holds it (GET /api/admin/accounts/:name, plus what exportAccounts adds). */
+interface Member { login: string; role?: string }
+interface Team { slug: string; name: string; members: string[] }
+interface Account {
+  login: string;
+  type: string;
+  name?: string;
+  bio?: string;
+  baseRole?: string;
+  siteAdmin?: boolean;
+  owner?: string | null;
+  creator?: string | null;
+  grant?: unknown;
+  plan?: { plan: string } | null;
+  members?: Member[];
+  teams?: Team[];
+  rateLimit?: unknown;
+  identities?: { provider: string }[];
+  revoked?: boolean;
+}
+interface Signin { name: string; join: unknown; domains: unknown; verifiedEmail: unknown; invites?: { email: string }[] }
+/** A step of a restore that failed, by account. */
+export interface AccountFailure { login: string; step: string; error: string }
+/** A failure as backup.json and restoreAll report it. */
+export interface Failure { error: string; accounts?: boolean; repo?: string; account?: string; step?: string; grant?: string; team?: string }
+/** An agent's grant to give back once its repositories are restored. */
+export interface AgentGrant { login: string; grant: unknown }
+export interface AccountsRestored { made: string[]; existing: string[]; failed: AccountFailure[]; grants: AgentGrant[] }
+
+const log = (s: string) => process.stderr.write(`${s}\n`);
+const die: (s: string) => never = (s) => {
   log(`backup: ${s}`);
   process.exit(1);
 };
 
-export function client(base, token) {
+export function client(base: string, token: string): Client {
   base = base.replace(/\/+$/, "");
-  async function req(method, path, { body, raw, headers = {}, ok = [200, 201, 204] } = {}) {
+  async function req(method: string, path: string, { body, raw, headers = {}, ok = [200, 201, 204] }: ReqOptions = {}): Promise<Response> {
     for (let attempt = 0; ; attempt++) {
       const r = await fetch(base + path, {
         method,
@@ -54,55 +102,55 @@ export function client(base, token) {
       return r;
     }
   }
-  const json = async (method, path, opts) => {
+  const json = async <T = unknown>(method: string, path: string, opts?: ReqOptions): Promise<T> => {
     const r = await req(method, path, opts);
-    return r.status === 204 ? null : r.json();
+    return (r.status === 204 ? null : await r.json()) as T;
   };
   return { base, req, json };
 }
 
-const repoPath = (full) => `/api/repos/${encodeURIComponent(full)}`;
+const repoPath = (full: string) => `/api/repos/${encodeURIComponent(full)}`;
 /** Where an object of the export lies in the directory: its path without the storage key. */
-const localPath = (p) => join("objects", ...p.replace("{key}/", "").split("/"));
+const localPath = (p: string) => join("objects", ...p.replace("{key}/", "").split("/"));
 
-async function sha256File(file) {
+async function sha256File(file: string) {
   const h = createHash("sha256");
   await pipeline(createReadStream(file), h);
   return h.digest("hex");
 }
 
 /** Export one repository into `dir`. Returns its contents (also written to contents.json). */
-export async function exportRepo(c, full, dir) {
+export async function exportRepo(c: Client, full: string, dir: string): Promise<Contents> {
   const t0 = Date.now();
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(join(dir, "tables"), { recursive: true });
   const api = repoPath(full);
-  const m = await c.json("POST", `${api}/export`);
+  const m = await c.json<Manifest>("POST", `${api}/export`);
   writeFileSync(join(dir, "manifest.json"), JSON.stringify(m, null, 2) + "\n");
-  const contents = { tables: {}, objects: [] };
+  const contents: Contents = { tables: {}, objects: [] };
   try {
     // Packs first: a repack after the snapshot deletes the old packs 15 minutes later.
-    for (const p of m.packs) contents.objects.push(await download(c, api, m.id, `packs/${p.key}`, dir));
+    for (const p of m.packs) contents.objects.push((await download(c, api, m.id, `packs/${p.key}`, dir))!);
     for (const t of m.tables) {
       const file = join(dir, "tables", `${t.name}.jsonl`);
       const out = createWriteStream(file);
       out.write(JSON.stringify({ columns: t.columns }) + "\n");
       let after = 0, rows = 0;
       for (;;) {
-        const page = await c.json("GET", `${api}/export/${m.id}/tables/${encodeURIComponent(t.name)}?after=${after}`);
+        const page = await c.json<{ rows: unknown[]; next: number | null }>("GET", `${api}/export/${m.id}/tables/${encodeURIComponent(t.name)}?after=${after}`);
         for (const r of page.rows) out.write(JSON.stringify(r) + "\n");
         rows += page.rows.length;
         if (page.next === null) break;
         after = page.next;
       }
-      await new Promise((d, f) => out.end((e) => (e ? f(e) : d())));
+      await new Promise<void>((d, f) => out.end((e: Error | null | undefined) => (e ? f(e) : d())));
       if (rows !== t.rows) throw new Error(`table ${t.name}: ${rows} rows read, the snapshot has ${t.rows}`);
       contents.tables[t.name] = { rows, sha256: await sha256File(file) };
     }
     for (let i = 0; i < m.prefixes.length; i++) {
       let cursor = "";
       do {
-        const page = await c.json("GET", `${api}/export/${m.id}/objects?prefix=${i}&cursor=${encodeURIComponent(cursor)}`);
+        const page = await c.json<{ objects: { path: string }[]; cursor?: string | null }>("GET", `${api}/export/${m.id}/objects?prefix=${i}&cursor=${encodeURIComponent(cursor)}`);
         // An object deleted after it was listed (a CI log past its window, an asset someone
         // removed) is recorded as gone, not a failure: the rows of the moment still name it, and
         // a restore's first retention pass removes what is past its window anyway.
@@ -123,7 +171,7 @@ export async function exportRepo(c, full, dir) {
   return contents;
 }
 
-async function download(c, api, id, path, dir, mayBeGone = false) {
+async function download(c: Client, api: string, id: string, path: string, dir: string, mayBeGone = false): Promise<ObjectEntry | null> {
   const file = join(dir, localPath(path));
   mkdirSync(dirname(file), { recursive: true });
   const r = await c.req("GET", `${api}/export/${id}/object?path=${encodeURIComponent(path)}`, { ok: mayBeGone ? [200, 404] : [200] });
@@ -134,8 +182,8 @@ async function download(c, api, id, path, dir, mayBeGone = false) {
   const h = createHash("sha256");
   let size = 0;
   await pipeline(
-    Readable.fromWeb(r.body),
-    async function* (src) {
+    Readable.fromWeb(r.body!),
+    async function* (src: AsyncIterable<Buffer>) {
       for await (const chunk of src) {
         h.update(chunk);
         size += chunk.length;
@@ -148,9 +196,9 @@ async function download(c, api, id, path, dir, mayBeGone = false) {
 }
 
 /** Check an export's files against contents.json. Returns problems ([] when whole). */
-export async function verifyExport(dir) {
-  const problems = [];
-  const contents = JSON.parse(readFileSync(join(dir, "contents.json"), "utf8"));
+export async function verifyExport(dir: string): Promise<string[]> {
+  const problems: string[] = [];
+  const contents = JSON.parse(readFileSync(join(dir, "contents.json"), "utf8")) as Contents;
   if (!contents.complete) problems.push("the export did not finish");
   for (const [t, v] of Object.entries(contents.tables)) {
     const f = join(dir, "tables", `${t}.jsonl`);
@@ -166,25 +214,25 @@ export async function verifyExport(dir) {
 }
 
 /** Restore the export in `dir` into `full` (made if it doesn't exist; it must be empty). */
-export async function restoreRepo(c, dir, full) {
+export async function restoreRepo(c: Client, dir: string, full: string) {
   const problems = await verifyExport(dir);
   if (problems.length) throw new Error(`the export in ${dir} isn't whole:\n  ${problems.join("\n  ")}`);
-  const m = JSON.parse(readFileSync(join(dir, "manifest.json"), "utf8"));
-  const contents = JSON.parse(readFileSync(join(dir, "contents.json"), "utf8"));
+  const m = JSON.parse(readFileSync(join(dir, "manifest.json"), "utf8")) as Manifest;
+  const contents = JSON.parse(readFileSync(join(dir, "contents.json"), "utf8")) as Contents;
   const api = repoPath(full);
   const exists = await c.req("GET", api, { ok: [200, 404] });
   if (exists.status === 404) {
     const [owner, name] = full.includes("/") ? full.split("/") : [null, full];
     await c.json("POST", "/api/repos", { body: { name, ...(owner ? { owner } : {}) } });
   } else await exists.arrayBuffer();
-  const { id } = await c.json("POST", `${api}/restore`, { body: { manifest: m } });
+  const { id } = await c.json<{ id: string }>("POST", `${api}/restore`, { body: { manifest: m } });
   for (const o of contents.objects) await upload(c, api, id, o, join(dir, localPath(o.path)));
   const PAGE = 2 << 20;
   for (const t of m.tables) {
     const lines = readFileSync(join(dir, "tables", `${t.name}.jsonl`), "utf8").split("\n").filter(Boolean);
-    const { columns } = JSON.parse(lines.shift());
+    const { columns } = JSON.parse(lines.shift()!) as { columns: string[] };
     for (let i = 0; i < lines.length; ) {
-      const rows = [];
+      const rows: unknown[] = [];
       let bytes = 0;
       while (i < lines.length && (rows.length === 0 || bytes + lines[i].length < PAGE)) (bytes += lines[i].length), rows.push(JSON.parse(lines[i++]));
       await c.json("POST", `${api}/restore/${id}/tables/${encodeURIComponent(t.name)}`, { body: { columns, rows } });
@@ -193,7 +241,7 @@ export async function restoreRepo(c, dir, full) {
   return c.json("POST", `${api}/restore/${id}/commit`);
 }
 
-async function upload(c, api, id, o, file) {
+async function upload(c: Client, api: string, id: string, o: ObjectEntry, file: string) {
   const q = `path=${encodeURIComponent(o.path)}`;
   const size = statSync(file).size;
   const PART = 64 << 20;
@@ -201,9 +249,9 @@ async function upload(c, api, id, o, file) {
     await c.req("PUT", `${api}/restore/${id}/object?${q}`, { raw: readFileSync(file), headers: { "content-type": "application/octet-stream" } });
     return;
   }
-  const { upload: u, partSize } = await c.json("POST", `${api}/restore/${id}/uploads?${q}`);
+  const { upload: u, partSize } = await c.json<{ upload: string; partSize: number }>("POST", `${api}/restore/${id}/uploads?${q}`);
   const fh = await open(file);
-  const parts = [];
+  const parts: unknown[] = [];
   try {
     for (let n = 1, off = 0; off < size; n++, off += partSize) {
       const buf = Buffer.alloc(Math.min(partSize, size - off));
@@ -219,10 +267,10 @@ async function upload(c, api, id, o, file) {
 // ---- accounts ----
 
 /** Every page of a list that links the next one (Link: rel="next"). */
-async function* pages(c, path) {
+async function* pages<T>(c: Client, path: string | null): AsyncGenerator<T[]> {
   while (path) {
     const r = await c.req("GET", path);
-    yield await r.json();
+    yield (await r.json()) as T[];
     const next = /<([^>]+)>;\s*rel="next"/.exec(r.headers.get("link") ?? "")?.[1];
     path = next ? new URL(next, c.base).pathname + new URL(next, c.base).search : null;
   }
@@ -237,43 +285,43 @@ const ACCOUNTS_FORMAT = 2;
  * profile, an org's members and teams, sign-in identities, the plan set for it. Never a token, session or secret.
  * One bounded request per account (and per page of an org's members). Returns the count.
  */
-export async function exportAccounts(c, file) {
+export async function exportAccounts(c: Client, file: string): Promise<number> {
   const tmp = `${file}.partial`;
   mkdirSync(dirname(file), { recursive: true });
   const out = createWriteStream(tmp);
   // The instance's sign-in settings and invites (never the claim: the restoring instance has its own).
-  const { name, join: joinMode, domains, verifiedEmail, invites } = await c.json("GET", "/api/admin/signin");
+  const { name, join: joinMode, domains, verifiedEmail, invites } = await c.json<Signin>("GET", "/api/admin/signin");
   const signin = { name, join: joinMode, domains, verifiedEmail, invites };
   out.write(JSON.stringify({ format: ACCOUNTS_FORMAT, exported_at: new Date().toISOString(), base: c.base, signin }) + "\n");
   let n = 0;
   // From the Registry itself (GET /api/admin/export/accounts), not its D1 read copy.
-  for await (const page of pages(c, "/api/admin/export/accounts?limit=500")) {
+  for await (const page of pages<{ name: string }>(c, "/api/admin/export/accounts?limit=500")) {
     for (const item of page) {
-      const a = await c.json("GET", `/api/admin/accounts/${encodeURIComponent(item.name)}`);
+      const a = await c.json<Account>("GET", `/api/admin/accounts/${encodeURIComponent(item.name)}`);
       // The plan set for it, if plans are configured (404 when they aren't) and one was set (else the default).
       if (a.type !== "Bot") {
         const r = await c.req("GET", `/api/v3/admin/accounts/${encodeURIComponent(a.login)}/plan`, { ok: [200, 404] });
-        if (r.status === 200) a.plan = (await r.json()).assignment ?? null;
+        if (r.status === 200) a.plan = ((await r.json()) as { assignment?: { plan: string } | null }).assignment ?? null;
         else await r.arrayBuffer();
       }
       if (a.type === "Organization") {
         const org = `/api/orgs/${encodeURIComponent(a.login)}`;
         a.members = [];
         for (let after = ""; ; ) {
-          const ms = await c.json("GET", `${org}/members?limit=500&after=${encodeURIComponent(after)}`);
+          const ms = await c.json<Member[]>("GET", `${org}/members?limit=500&after=${encodeURIComponent(after)}`);
           a.members.push(...ms);
           if (ms.length < 500) break;
           after = ms[ms.length - 1].login;
         }
         a.teams = [];
-        for (const t of await c.json("GET", `${org}/teams`))
-          a.teams.push({ slug: t.slug, name: t.name, members: (await c.json("GET", `${org}/teams/${encodeURIComponent(t.slug)}/members`)).map((m) => m.login) });
+        for (const t of await c.json<{ slug: string; name: string }[]>("GET", `${org}/teams`))
+          a.teams.push({ slug: t.slug, name: t.name, members: (await c.json<{ login: string }[]>("GET", `${org}/teams/${encodeURIComponent(t.slug)}/members`)).map((m) => m.login) });
       }
       out.write(JSON.stringify(a) + "\n");
       n++;
     }
   }
-  await new Promise((d, f) => out.end((e) => (e ? f(e) : d())));
+  await new Promise<void>((d, f) => out.end((e: Error | null | undefined) => (e ? f(e) : d())));
   renameSync(tmp, file);
   return n;
 }
@@ -285,29 +333,29 @@ export async function exportAccounts(c, file) {
  * left as it is. Nobody gets a usable credential: people sign in again through their provider,
  * and an administrator gives agents new tokens. Returns {made, existing, failed}.
  */
-export async function restoreAccounts(c, file) {
+export async function restoreAccounts(c: Client, file: string): Promise<AccountsRestored> {
   const lines = readFileSync(file, "utf8").split("\n").filter(Boolean);
-  const head = JSON.parse(lines.shift());
+  const head = JSON.parse(lines.shift()!) as { format: number; signin?: Signin };
   if (head.format !== ACCOUNTS_FORMAT && head.format !== 1) throw new Error(`accounts format ${head.format}: this githost reads 1 and ${ACCOUNTS_FORMAT}`);
-  const all = lines.map((l) => JSON.parse(l));
-  const made = [], existing = [], failed = [], grants = [];
-  const step = async (a, what, f) => {
+  const all = lines.map((l) => JSON.parse(l) as Account);
+  const made: string[] = [], existing: string[] = [], failed: AccountFailure[] = [], grants: AgentGrant[] = [];
+  const step = async (a: { login: string }, what: string, f: () => Promise<unknown>) => {
     try {
       await f();
     } catch (e) {
-      failed.push({ login: a.login, step: what, error: e.message });
+      failed.push({ login: a.login, step: what, error: (e as Error).message });
     }
   };
-  const create = async (a, path, body) => {
+  const create = async (a: Account, path: string, body: unknown) => {
     const r = await c.req("POST", path, { body, ok: [201, 409] });
-    const out = r.status === 201 ? await r.json() : (await r.arrayBuffer(), null);
+    const out = r.status === 201 ? ((await r.json()) as { restore?: { creator?: string; grant?: string } }) : (await r.arrayBuffer(), null);
     (r.status === 201 ? made : existing).push(a.login);
     return out;
   };
   const fresh = new Set();
   // Agents after their creators (an agent's agents after it): the chain is built from the creator.
-  const byLogin = new Map(all.map((a) => [a.login.toLowerCase(), a]));
-  const depth = (a, seen = 0) => {
+  const byLogin = new Map<string, Account>(all.map((a): [string, Account] => [a.login.toLowerCase(), a]));
+  const depth = (a: Account, seen = 0): number => {
     const up = a.creator ? byLogin.get(a.creator.toLowerCase()) : null;
     return up?.type === "Bot" && seen < 8 ? 1 + depth(up, seen + 1) : 0;
   };
@@ -316,7 +364,7 @@ export async function restoreAccounts(c, file) {
   // What a restore tells the server about an agent (V2: it fails closed). Format 2 says who made it
   // and whether it had a grant (set once its repositories are back: restoreAll). Format 1 can't: a
   // person's agent is capped by its person anyway; an organization's comes back with no access.
-  const tree = (a) => {
+  const tree = (a: Account) => {
     if (head.format >= 2) return { creator: a.creator ?? null, grant: a.grant ? "pending" : null };
     const owner = a.owner ? byLogin.get(a.owner.toLowerCase()) : null;
     return owner?.type === "Organization" ? { creator: null, grant: "empty" } : undefined;
@@ -362,8 +410,8 @@ export async function restoreAccounts(c, file) {
  * resolve here). One that doesn't stays with no access and is listed. A repository just restored
  * reaches the read copy a moment later: a missing one is asked again for up to 30 s.
  */
-export async function regrantAgents(c, grants) {
-  const failed = [];
+export async function regrantAgents(c: Client, grants: AgentGrant[]): Promise<AccountFailure[]> {
+  const failed: AccountFailure[] = [];
   for (const g of grants) {
     for (const t0 = Date.now(); ; ) {
       const r = await c.req("PUT", `/api/admin/accounts/${encodeURIComponent(g.login)}/grant`, { body: { grant: g.grant }, ok: [200, 422, 404] });
@@ -380,32 +428,35 @@ export async function regrantAgents(c, grants) {
   return failed;
 }
 
+/** A row of the collaborators or team_grants table of an export. */
+interface GrantRow { login: string; slug: string; role: string; refs: string | null }
+
 /**
  * Grant a restored repository's export's collaborators and teams again, by login and slug, on
  * an instance whose accounts were restored first. Returns the grants that failed.
  */
-export async function regrant(c, dir, full) {
-  const failed = [];
-  const rows = (t) => {
+export async function regrant(c: Client, dir: string, full: string): Promise<Failure[]> {
+  const failed: Failure[] = [];
+  const rows = (t: string): GrantRow[] => {
     const f = join(dir, "tables", `${t}.jsonl`);
     if (!existsSync(f)) return [];
     const [h, ...ls] = readFileSync(f, "utf8").split("\n").filter(Boolean);
-    const { columns } = JSON.parse(h);
-    return ls.map((l) => Object.fromEntries(JSON.parse(l).map((v, i) => [columns[i], v])));
+    const { columns } = JSON.parse(h!) as { columns: string[] };
+    return ls.map((l) => Object.fromEntries((JSON.parse(l) as unknown[]).map((v, i): [string, unknown] => [columns[i]!, v])) as unknown as GrantRow);
   };
   const api = repoPath(full);
   for (const g of rows("collaborators"))
-    await c.json("PUT", `/api/admin/repos/${encodeURIComponent(full)}/grants/${encodeURIComponent(g.login)}`, { body: { role: g.role, refs: g.refs ? JSON.parse(g.refs) : null } }).catch((e) => failed.push({ grant: g.login, error: e.message }));
+    await c.json("PUT", `/api/admin/repos/${encodeURIComponent(full)}/grants/${encodeURIComponent(g.login)}`, { body: { role: g.role, refs: g.refs ? JSON.parse(g.refs) : null } }).catch((e: unknown) => failed.push({ grant: g.login, error: (e as Error).message }));
   for (const g of rows("team_grants"))
-    await c.json("PUT", `${api}/teams/${encodeURIComponent(g.slug)}`, { body: { role: g.role } }).catch((e) => failed.push({ team: g.slug, error: e.message }));
+    await c.json("PUT", `${api}/teams/${encodeURIComponent(g.slug)}`, { body: { role: g.role } }).catch((e: unknown) => failed.push({ team: g.slug, error: (e as Error).message }));
   return failed;
 }
 
 /** Back up every repository the token can see, one at a time. Returns {done, failed}. */
-export async function backupAll(c, dir) {
-  const done = [], failed = [];
+export async function backupAll(c: Client, dir: string): Promise<{ accounts: number | null; done: string[]; failed: Failure[] }> {
+  const done: string[] = [], failed: Failure[] = [];
   // The accounts first (an administrator's token; anyone else's backup is of repositories only).
-  let accounts = null;
+  let accounts: number | null = null;
   const admin = await c.req("GET", "/api/admin/export/accounts?limit=1", { ok: [200, 403] });
   await admin.arrayBuffer();
   if (admin.status === 200) {
@@ -413,15 +464,15 @@ export async function backupAll(c, dir) {
       accounts = await exportAccounts(c, join(dir, "accounts.jsonl"));
       log(`accounts: ${accounts}`);
     } catch (e) {
-      failed.push({ accounts: true, error: e.message });
-      log(`accounts: FAILED ${e.message}`);
+      failed.push({ accounts: true, error: (e as Error).message });
+      log(`accounts: FAILED ${(e as Error).message}`);
     }
   } else log("accounts: skipped (not an administrator's token)");
   // Every repository for an administrator (GET /api/admin/repos, the directory's), else the
   // caller's own (GET /api/repos); a full page links the next (Link: rel="next").
-  for (let path = admin.status === 200 ? "/api/admin/repos?limit=500" : "/api/repos?limit=500"; path; ) {
+  for (let path: string | null = admin.status === 200 ? "/api/admin/repos?limit=500" : "/api/repos?limit=500"; path; ) {
     const r = await c.req("GET", path);
-    const repos = await r.json();
+    const repos = (await r.json()) as { full_name?: string; name: string }[];
     for (const repo of repos) {
       const name = repo.full_name ?? repo.name;
       const target = join(dir, ...name.split("/"));
@@ -431,10 +482,10 @@ export async function backupAll(c, dir) {
         rmSync(target, { recursive: true, force: true });
         renameSync(tmp, target);
         done.push(name);
-        log(`${name}: ${Object.values(t.tables).reduce((a, x) => a + x.rows, 0)} rows, ${t.objects.length} objects, ${t.seconds.toFixed(1)}s`);
+        log(`${name}: ${Object.values(t.tables).reduce((a, x) => a + x.rows, 0)} rows, ${t.objects.length} objects, ${t.seconds!.toFixed(1)}s`);
       } catch (e) {
-        failed.push({ repo: name, error: e.message });
-        log(`${name}: FAILED ${e.message}`);
+        failed.push({ repo: name, error: (e as Error).message });
+        log(`${name}: FAILED ${(e as Error).message}`);
       }
     }
     const next = /<([^>]+)>;\s*rel="next"/.exec(r.headers.get("link") ?? "")?.[1];
@@ -449,9 +500,9 @@ export async function backupAll(c, dir) {
  * accounts, then each repository under its own name, then each repository's grants again.
  * Repositories that already exist and aren't empty are reported, not touched.
  */
-export async function restoreAll(c, dir) {
-  const b = JSON.parse(readFileSync(join(dir, "backup.json"), "utf8"));
-  const out = { accounts: null, done: [], failed: [] };
+export async function restoreAll(c: Client, dir: string): Promise<{ accounts: AccountsRestored | null; done: string[]; failed: Failure[] }> {
+  const b = JSON.parse(readFileSync(join(dir, "backup.json"), "utf8")) as { done: string[] };
+  const out: { accounts: AccountsRestored | null; done: string[]; failed: Failure[] } = { accounts: null, done: [], failed: [] };
   if (existsSync(join(dir, "accounts.jsonl"))) {
     out.accounts = await restoreAccounts(c, join(dir, "accounts.jsonl"));
     for (const f of out.accounts.failed) out.failed.push({ account: f.login, step: f.step, error: f.error });
@@ -463,8 +514,8 @@ export async function restoreAll(c, dir) {
       out.done.push(name);
       log(`${name}: restored`);
     } catch (e) {
-      out.failed.push({ repo: name, error: e.message });
-      log(`${name}: FAILED ${e.message}`);
+      out.failed.push({ repo: name, error: (e as Error).message });
+      log(`${name}: FAILED ${(e as Error).message}`);
     }
   }
   // Agents' grants last: they name repositories, which are back now.
@@ -496,15 +547,15 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     else if (cmd === "pitr" && ["repo", "account", "registry"].includes(a) && (b || a === "registry")) {
       // pitr <repo|account|registry> [name] --at <ISO time> | --bookmark <bookmark>
       const rest = process.argv.slice(a === "registry" ? 4 : 5);
-      const flag = (f) => (rest.indexOf(f) >= 0 ? rest[rest.indexOf(f) + 1] : undefined);
-      const r = await need().json("POST", "/api/admin/pitr", { body: { object: a, name: a === "registry" ? undefined : b, at: flag("--at"), bookmark: flag("--bookmark") } });
+      const flag = (f: string) => (rest.indexOf(f) >= 0 ? rest[rest.indexOf(f) + 1] : undefined);
+      const r = await need().json<{ object: string; name: string; undo: string; missing_packs?: unknown[] }>("POST", "/api/admin/pitr", { body: { object: a, name: a === "registry" ? undefined : b, at: flag("--at"), bookmark: flag("--bookmark") } });
       log(JSON.stringify(r, null, 2));
       log(`recovered ${r.object} ${r.name}. To undo: pnpm backup pitr ${a}${a === "registry" ? "" : ` ${b}`} --bookmark ${r.undo}`);
       if (r.missing_packs?.length) log(`WARNING: ${r.missing_packs.length} packs the recovered refs need are gone from R2; restore this repository from its export instead`);
       // The Registry's D1 read copy catches up from the object's alarm: wait until it says so.
       if (a === "registry")
         for (let t0 = Date.now(); ; ) {
-          const st = await need().json("POST", "/api/admin/mirror/sync");
+          const st = await need().json<{ accounts: { pruning: boolean; done_at?: number } }>("POST", "/api/admin/mirror/sync");
           if (!st.accounts.pruning && st.accounts.done_at) {
             log(`the D1 read copy matches the recovered Registry (${new Date(st.accounts.done_at).toISOString()})`);
             break;
@@ -519,6 +570,6 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       if (p.length) process.exit(1);
     } else die("usage: backup export <owner/name> <dir> | restore <dir> <owner/name> | backup <dir> | restore-all <dir> | accounts <file> | verify <dir> | pitr <repo|account|registry> [name] --at <time> | --bookmark <b>");
   } catch (e) {
-    die(e.message);
+    die((e as Error).message);
   }
 }

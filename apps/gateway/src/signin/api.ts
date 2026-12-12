@@ -82,7 +82,7 @@ export async function signInRoutes(req: Request, env: Env, parts: string[], auth
     if (parts[2] === "invites" && parts.length === 3 && m === "POST") {
       const v = await body(req);
       const email = normalizeEmail(str(v.email, "email", 254)) ?? fail(400, "not an email address");
-      // A restore (scripts/backup.mjs) also gives who invited, when, and who used it.
+      // A restore (scripts/backup.ts) also gives who invited, when, and who used it.
       const time = (x: unknown, what: string) => (x === undefined || x === null ? undefined : Number.isSafeInteger(x) && (x as number) >= 0 ? (x as number) : fail(400, `${what} must be milliseconds since 1970`));
       const invitedBy = v.invitedBy === undefined ? by : str(v.invitedBy, "invitedBy", 100);
       const usedBy = v.usedBy === undefined || v.usedBy === null ? null : str(v.usedBy, "usedBy", 100);

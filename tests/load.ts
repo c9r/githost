@@ -6,7 +6,7 @@
 // Node built-ins only.
 import { loadavg } from "node:os";
 
-export async function waitForLoad(say = (s) => console.error(s)) {
+export async function waitForLoad(say = (s: string): void => console.error(s)): Promise<void> {
   if (process.env.GATE_NO_WAIT === "1") return;
   const max = Number(process.env.GATE_MAX_LOAD ?? 30);
   const t0 = Date.now();
