@@ -1,6 +1,7 @@
 // The gate's proof that it catches what it is for, run before every check (tests/ui/run.mjs):
-// a name 3px low, a ref whose ellipsis box drops its baseline, and a mark, count and icon 3px off
-// their text's middle must fail the baseline rule while a clean line passes; a page wider than its
+// a name 3px low, a ref whose ellipsis box drops its baseline, a mark, count and icon 3px off
+// their text's middle, and a row's label centered on the chip beside it must fail the baseline
+// rule while a clean line passes; a page wider than its
 // viewport must fail the overflow check while clean controls (tabs, pills, buttons, a card) pass;
 // and a 1px shift must fail the visual diff while an unchanged reshoot passes. No host needed:
 // fixtures in a blank page. Returns a list of failures (empty = ok).
@@ -35,6 +36,12 @@ const CSS = `
   .ico { width: 16px; height: 16px; vertical-align: -3px; }
   /* planted: the icon 3px low */
   .iconlow .ico { position: relative; top: 3px; }
+  /* a row: a label beside a chip with an avatar, the texts on one baseline, the avatar centered */
+  .row-t { display: flex; align-items: baseline; gap: 6px; }
+  .chip { display: inline-flex; align-items: baseline; gap: 4px; padding: 2px 8px 2px 2px; border-radius: 999px; background: #eef; font-size: 12px; line-height: 18px; }
+  .chip > .av { align-self: center; width: 24px; height: 24px; border-radius: 50%; background: #446; }
+  /* planted: the row centered, as Blame's "Pushed by" strip was */
+  .rowcenter .row-t, .rowcenter .chip { align-items: center; }
   /* planted: a mark 3px below the name's middle */
   .sunk .who > .mark { position: relative; top: 3px; }
 `;
@@ -65,11 +72,11 @@ export async function selfTest(browser) {
     else if (!wide.culprits.some((c) => c.includes("pre.wide"))) fails.push(`planted a page wider than its viewport: the culprit isn't named (${JSON.stringify(wide)})`);
     // The baseline rule: names and refs on the line's baseline pass; 3px low, or an ellipsis box
     // that puts its baseline at its bottom edge, fails.
-    const line = (cls) => `<p class="${cls}">Merged by <span class="who"><span class="mark">A</span><a href="#n">ada-lovelace</a></span> into <code class="ref">main</code> today.</p><p class="${cls}">Open <span class="count">3</span></p><p class="${cls}"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><circle cx="8" cy="8" r="7"/></svg> 2 comments</p>`;
+    const line = (cls) => `<p class="${cls}">Merged by <span class="who"><span class="mark">A</span><a href="#n">ada-lovelace</a></span> into <code class="ref">main</code> today.</p><p class="${cls}">Open <span class="count">3</span></p><p class="${cls}"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><circle cx="8" cy="8" r="7"/></svg> 2 comments</p><div class="${cls}"><div class="row-t"><span>Pushed by</span><span class="chip"><span class="av"></span><span>builder-7</span></span></div></div>`;
     await p.setContent(page(line("")));
     const ok = await p.evaluate(baselineRule, {});
     if (ok.length) fails.push(`baseline rule on a clean line: ${JSON.stringify(ok)}`);
-    for (const [cls, name, want] of [["low", "a name 3px low", ".who"], ["hidden", "a ref with overflow: hidden", ".ref"], ["sunk", "a mark 3px below its name's middle", ".mark"], ["countlow", "a count 3px below its line's cap-height middle", ".count"], ["iconlow", "an icon 3px below its line's cap-height middle", "svg"]]) {
+    for (const [cls, name, want] of [["low", "a name 3px low", ".who"], ["hidden", "a ref with overflow: hidden", ".ref"], ["sunk", "a mark 3px below its name's middle", ".mark"], ["countlow", "a count 3px below its line's cap-height middle", ".count"], ["iconlow", "an icon 3px below its line's cap-height middle", "svg"], ["rowcenter", "a label centered on the chip beside it in a row", ".chip"]]) {
       await p.setContent(page(line(cls)));
       const found = await p.evaluate(baselineRule, {});
       if (!found.some((v) => v.selector.includes(want))) fails.push(`planted ${name}: not caught by the baseline rule (found: ${JSON.stringify(found)})`);
