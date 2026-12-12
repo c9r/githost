@@ -34,15 +34,16 @@ flowchart LR
     repo["Repo, one per repository:<br/>refs, ref log, packs, issues,<br/>pull requests, reviews, events"]
     acct["Account: people, agents,<br/>orgs, teams, tokens"]
     reg["Registry: names and ids (writes)"]
-    idx["Index: cross-repository views"]
+    idx["Index: cross-repository views (writes)"]
     inbox["Inbox: notifications"]
     search["Search: code index manifests"]
   end
 
-  gw --> repo & acct & idx & inbox & search
+  gw --> repo & acct & inbox & search
   gw -->|writes| reg
   reg -->|mirror| d1acc[("D1 DB_ACCOUNTS:<br/>accounts, repos, grants")]
-  gw -->|global reads, sessions| d1acc
+  idx -->|mirror| d1idx[("D1 DB_INDEX:<br/>feed, repos, access, reviews")]
+  gw -->|global reads, sessions| d1acc & d1idx
   gw -->|stream stored packs| r2[("R2: packs, archives,<br/>logs, assets, search segments")]
 
   repo -->|outbox| q[["Queues: events → index, notify,<br/>webhooks, CI, search"]]

@@ -8,7 +8,8 @@ import { parseToken } from "../accounts/tokens";
 import { accountStub, type Env, repoStub, sha256Hex } from "../env";
 import type { Kind, Principal } from "../registry";
 import type { Action, Role } from "./actions";
-import { can, type CanOpts, type Decision, type RepoPolicy, roleOf, type Subject } from "./can";
+import type { Reader } from "../events/index-do";
+import { can, type CanOpts, type Decision, type RepoPolicy, roleOf, type Subject, tokenHandles } from "./can";
 import { type Credential, credential } from "./credentials";
 import { JOB_ACTOR, type JobClaims, verifyJobToken } from "./jobtoken";
 import { anonymous, exempt, limitsOf } from "../accounts/ratelimit";
@@ -18,6 +19,9 @@ export { ACCEPTANCE_ORG };
 
 export const ANONYMOUS: Subject = { id: 0, login: "", type: "Anonymous", siteAdmin: false, owner: null, orgs: {}, token: null };
 export const SITE_ADMIN: Subject = { id: 0, login: "admin", type: "User", siteAdmin: true, owner: null, orgs: {}, token: null };
+
+/** The Index's reader for a caller: a fine-grained token's repository list narrows every list. */
+export const readerOf = (p: Principal, s: Subject): Reader => ({ name: p.name, admin: p.admin, repos: tokenHandles(s.token) });
 
 export interface Authenticated {
   /** Anonymous when no credential verified (see badCredentials). */

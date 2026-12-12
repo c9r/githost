@@ -1,13 +1,14 @@
 // readableRepos(): the repositories the caller of `req` may `action` on, a page at a time, for
-// cross-repository views (search). Bounded: the credential check and one Index DO call.
-// The Index DO's rows carry the caller's reach (direct grants, org membership and base role,
+// cross-repository views (search). Bounded: the credential check and one DB_INDEX query.
+// The index's rows (DB_INDEX, mirrored from the Index DO) carry the caller's reach (direct grants, org membership and base role,
 // teams, ownership; MODEL.md §5), fed by events; can() then decides each row from its role, so
 // the listing never grants more than authorize() would. Its rank orders and filters only.
 import { parseRepo } from "../accounts/names";
-import { type Env, indexStub } from "../env";
+import { type Env } from "../env";
 import type { Action, Role } from "./actions";
 import { ACCEPTANCE_ORG, authenticate } from "./authorize";
 import { can, type RepoPolicy, type Subject } from "./can";
+import * as IndexReads from "../events/index-reads";
 
 export const MAX_READABLE_PAGE = 500;
 
@@ -32,7 +33,7 @@ export async function readableRepos(env: Env, req: Request, opts: { action?: Act
   const p = auth.principal;
   const subject = auth.subject;
   if (!p || subject.type === "Anonymous") return { subject, repos: [], next: null };
-  const rows = await indexStub(env).repoPage({ name: p.name, admin: p.admin }, after, limit);
+  const rows = await IndexReads.repoPage(env, { name: p.name, admin: p.admin }, after, limit);
   const repos: ReadablePage["repos"] = [];
   for (const r of rows) {
     const role = toRole(r.role);

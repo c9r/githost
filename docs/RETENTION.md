@@ -35,3 +35,15 @@ Each Durable Object's storage, and each D1 database, holds at most 10 GB. Anythi
   - If a page fills, the alarm comes back at once. Otherwise it comes back when the oldest kept row falls due.
   - The next due time for each window is in the object's `_retention` table, made by its `retention` migration. That table is scheduling state and isn't exported: losing it costs one early pass.
 - **An export carries what's still inside its window,** wherever it's stored.
+
+## Seeing a store grow
+
+What's kept forever still grows. Each kept-forever store has a path for when it gets big: archiving older rows to R2, or splitting across objects. Each path triggers at 2 GB.
+
+So every SQLite-backed Durable Object that writes checks its size when its alarm runs: the Repo, Account and Inbox DOs, and the Registry and Index DOs. Past 2 GB it logs a warning, at most once a day, like this:
+
+`storage: Repo DO acme/web holds 2.10 GB of SQLite (warning at 2 GB; the cap is 10 GB; see docs/RETENTION.md). Largest tables by row count: ref_log ≈9,800,000, …`
+
+A store's approach shows in the logs long before it reaches the cap.
+- Durable Object SQLite has no `dbstat`, so tables are ranked by row count, read from `MAX(rowid)`.
+- When it last warned is kept in the object's key-value storage.
