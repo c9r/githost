@@ -132,6 +132,9 @@ export function issueEventJson(c: C, e: IssueEventRow, live?: Map<number, IssueD
     ...(e.event.startsWith("review_thread_") ? { thread_id: d.thread_id, path: d.path } : {}),
     // githost (delegation, repo/decisions.ts): decision_asked, _delegated, _decided, _taken_back, _reopened.
     ...(e.event.startsWith("decision_") ? { decision: decisionEventJson(c, d) } : {}),
+    // The merge queue (pulls/queue.ts): GraphQL's AddedToMergeQueueEvent and RemovedFromMergeQueueEvent fields.
+    ...(e.event === "added_to_merge_queue" && d.enqueuer ? { enqueuer: user(c, d.enqueuer as string, null) } : {}),
+    ...(e.event === "removed_from_merge_queue" ? { reason: d.reason ?? null, detail: d.detail ?? null, before_commit: d.before_commit ? { sha: d.before_commit } : null } : {}),
     ...(e.event === "review_requested" && d.delegated_by ? { delegated_by: user(c, d.delegated_by as string, (d.delegated_by_kind as Kind | undefined) ?? null) } : {}),
     issue_number: e.issue,
   };
