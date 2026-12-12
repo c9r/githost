@@ -14,6 +14,7 @@ const validSegmentKey = (key: string) => /^[^/]+\/[A-Za-z0-9-]+\.seg$/.test(key)
  *   GET    /internal/imports/<repo>/<id>                 an uploaded import (one get)
  *   GET    /internal/packs/<key>                         the whole pack, streamed (one get)
  *   PUT    /internal/packs/<key>                         a pack of at most PART bytes (one put)
+ *   DELETE /internal/packs/<key>                         a refused pack the engine stored (one delete)
  *   POST   /internal/packs/<key>/uploads                 → {uploadId}
  *   PUT    /internal/packs/<key>/uploads/<id>/<n>        part n (1-based, at most PART) → {partNumber, etag}
  *   POST   /internal/packs/<key>/uploads/<id>/complete   [{partNumber, etag}] → 201
@@ -61,6 +62,10 @@ export async function internal(req: Request, env: Env, url: URL): Promise<Respon
     if (len instanceof Response) return len;
     await env.PACKS.put(packKey(key), req.body);
     return new Response(null, { status: 201 });
+  }
+  if (!isUpload && req.method === "DELETE") {
+    await env.PACKS.delete(packKey(key));
+    return new Response(null, { status: 204 });
   }
   if (isUpload && !uploadId && req.method === "POST") {
     const up = await env.PACKS.createMultipartUpload(packKey(key));
