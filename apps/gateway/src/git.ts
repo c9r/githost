@@ -278,7 +278,7 @@ export async function receivePack(
   // Plans: a pack bigger than the storage the owner's plan has left is refused whole,
   // before any ref moves; nothing of it is kept.
   if (payer && admission?.ok && admission.storageLeft !== null && checked.stored && checked.bytes > admission.storageLeft) {
-    await engineFetch(env, `${env.ENGINE_URL}/repos/${repo.key}/discard`, { method: "POST", headers: { ...engineHeaders(env), "x-githost-key": key } }).catch(() => {});
+    // The engine sweeps its unadopted staged pack by age; only the R2 object needs deleting.
     await deletePacks(env, [key]).catch(() => {});
     const r = await payer.pushTooLarge(checked.bytes);
     const error = r ? gitLine(r, origin) : "githost: storage limit reached";
