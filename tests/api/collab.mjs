@@ -879,7 +879,8 @@ export async function collab(t) {
     let h;
     for (let i = 0; i < 60 && (h = await headNow()) !== x2; i++) await new Promise((res) => setTimeout(res, 500));
     eq(h, x2, "while olga reads V, its pushes reach the pull request");
-    eq((await call("DELETE", `/api/v3/repos/acceptance/${V}/collaborators/${olga.name}`, { auth: bearer(alice) })).status, 204, "olga loses access");
+    // The acceptance repository's admin (the administrator token) takes olga's access away.
+    eq((await call("DELETE", `/api/v3/repos/acceptance/${V}/collaborators/${olga.name}`)).status, 204, "olga loses access");
     // The Index learns it from V's events (a queue hop): wait until olga's repository list drops V.
     for (let i = 0; i < 40; i++) {
       const mine = await ok("GET", "/api/v3/user/repos?per_page=100", { auth: bearer(olga) });
