@@ -86,6 +86,9 @@ pub struct Sandbox {
     pub kind: Kind,
     /// Paths jobs may read even where reads are otherwise denied (toolchains under a home dir).
     pub allow_read: Vec<PathBuf>,
+    /// Paths jobs may write (and read) besides their own directory: caches the operator shares
+    /// between jobs, such as a cargo target directory (GITHOST_RUNNER_ALLOW_WRITE).
+    pub allow_write: Vec<PathBuf>,
     /// Paths jobs may not read (the runner's data directory; home directories on macOS).
     pub deny_read: Vec<PathBuf>,
     /// Whether jobs may reach the network beyond loopback.
@@ -97,11 +100,11 @@ pub struct Sandbox {
 
 impl Sandbox {
     pub fn none(reason: &str) -> Sandbox {
-        Sandbox { kind: Kind::None(reason.into()), allow_read: vec![], deny_read: vec![], network: true, job_users: false }
+        Sandbox { kind: Kind::None(reason.into()), allow_read: vec![], allow_write: vec![], deny_read: vec![], network: true, job_users: false }
     }
 
     pub fn refused(reason: &str) -> Sandbox {
-        Sandbox { kind: Kind::Refused(reason.into()), allow_read: vec![], deny_read: vec![], network: false, job_users: false }
+        Sandbox { kind: Kind::Refused(reason.into()), allow_read: vec![], allow_write: vec![], deny_read: vec![], network: false, job_users: false }
     }
 
     /// Why this runner runs no jobs, when it has no sandbox and wasn't told to run them unisolated.
@@ -114,6 +117,15 @@ impl Sandbox {
         }
     }
 
+    /// The shared writable paths, as describe() names them ("" without any).
+    fn shared(&self) -> String {
+        if self.allow_write.is_empty() {
+            return String::new();
+        }
+        let paths: Vec<String> = self.allow_write.iter().map(|p| p.display().to_string()).collect();
+        format!(" and the shared {} (GITHOST_RUNNER_ALLOW_WRITE: every job may change them)", paths.join(", "))
+    }
+
     pub fn describe(&self) -> String {
         match &self.kind {
             Kind::None(why) => format!(
@@ -124,11 +136,13 @@ impl Sandbox {
                 "the container ({why}; GITHOST_RUNNER_ISOLATION=container): one container per dispatch with no internet, each job as a user of its own, so it can't read the runner's memory, environment or files, or another job's; jobs of one dispatch share the container's network and /tmp"
             ),
             Kind::SandboxExec => format!(
-                "macOS sandbox-exec: writes only inside the job directory, no reads of home directories or runner data, network {}",
+                "macOS sandbox-exec: writes only inside the job directory{}, no reads of home directories or runner data, network {}",
+                self.shared(),
                 if self.network { "allowed" } else { "loopback only" }
             ),
             Kind::Bwrap(_) => format!(
-                "bubblewrap: read-only system, writable job directory, private /tmp and pid namespace, network {}",
+                "bubblewrap: read-only system, writable job directory{}, private /tmp and pid namespace, network {}",
+                self.shared(),
                 if self.network { "allowed" } else { "none" }
             ),
         }
@@ -159,7 +173,7 @@ impl Sandbox {
             give(scratch, probe_uid, probe_uid).map_err(|e| e.to_string())?;
         }
         for kind in candidates {
-            let sb = Sandbox { kind: kind.clone(), allow_read: allow_read.clone(), deny_read: deny_read.clone(), network, job_users: root };
+            let sb = Sandbox { kind: kind.clone(), allow_read: allow_read.clone(), allow_write: vec![], deny_read: deny_read.clone(), network, job_users: root };
             let argv = sb.wrap(vec!["/bin/sh".into(), "-c".into(), "echo ok > probe".into()], scratch);
             let mut cmd = Command::new(&argv[0]);
             cmd.args(&argv[1..]).current_dir(scratch).stdin(Stdio::null());
@@ -186,7 +200,7 @@ impl Sandbox {
         match fallback {
             Fallback::Refuse => Sandbox::refused(why),
             Fallback::Unisolated => Sandbox::none(why),
-            Fallback::Container if root => Sandbox { kind: Kind::Container(why.into()), allow_read: vec![], deny_read: vec![], network: true, job_users: true },
+            Fallback::Container if root => Sandbox { kind: Kind::Container(why.into()), allow_read: vec![], allow_write: vec![], deny_read: vec![], network: true, job_users: true },
             Fallback::Container => Sandbox::refused(&format!(
                 "{why}; GITHOST_RUNNER_ISOLATION=container needs the runner to start as root, to run each job as a user of its own"
             )),
@@ -207,14 +221,16 @@ impl Sandbox {
                     format!("\"{}\"", p.to_string_lossy().replace('\\', "\\\\").replace('"', "\\\""))
                 };
                 let mut prof = String::from("(version 1)\n(allow default)\n(deny file-write*)\n");
+                let writable: String = self.allow_write.iter().map(|p| format!(" (subpath {})", q(p))).collect();
                 prof.push_str(&format!(
-                    "(allow file-write* (subpath {}) (literal \"/dev/null\") (literal \"/dev/zero\") (literal \"/dev/tty\") (literal \"/dev/dtracehelper\") (regex #\"^/dev/fd/\") (regex #\"^/dev/ttys\"))\n",
+                    "(allow file-write* (subpath {}){writable} (literal \"/dev/null\") (literal \"/dev/zero\") (literal \"/dev/tty\") (literal \"/dev/dtracehelper\") (regex #\"^/dev/fd/\") (regex #\"^/dev/ttys\"))\n",
                     q(&root)
                 ));
                 let mut deny: Vec<String> = self.deny_read.iter().map(|p| format!("(subpath {})", q(p))).collect();
                 deny.push("(subpath \"/Users\")".into());
                 prof.push_str(&format!("(deny file-read* {})\n", deny.join(" ")));
                 let mut allow: Vec<String> = self.allow_read.iter().map(|p| format!("(subpath {})", q(p))).collect();
+                allow.extend(self.allow_write.iter().map(|p| format!("(subpath {})", q(p))));
                 allow.push(format!("(subpath {})", q(&root)));
                 prof.push_str(&format!("(allow file-read* {})\n(allow file-read-metadata)\n", allow.join(" ")));
                 if !self.network {
@@ -238,6 +254,10 @@ impl Sandbox {
                     }
                 }
                 v.extend(["--bind".to_string(), root_s.clone(), root_s.clone()]);
+                for p in self.allow_write.iter().filter(|p| p.exists()) {
+                    let p = p.to_string_lossy().to_string();
+                    v.extend(["--bind".to_string(), p.clone(), p]);
+                }
                 v.extend(["--unshare-pid", "--unshare-ipc", "--unshare-uts", "--die-with-parent"].map(String::from));
                 if !self.network {
                     v.push("--unshare-net".into());
@@ -456,5 +476,35 @@ mod tests {
             assert!(give(&dir, me + 1, group).is_err(), "only root can give files away");
         }
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn allow_write_in_profiles() {
+        let root = std::env::temp_dir().join(format!("runner-aw-{}", std::process::id()));
+        let shared = std::env::temp_dir().join(format!("runner-aw-shared-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&shared).unwrap();
+        let shared_c = std::fs::canonicalize(&shared).unwrap();
+        let sb = |kind| Sandbox { kind, allow_read: vec![], allow_write: vec![shared.clone()], deny_read: vec![root.clone()], network: false, job_users: false };
+        let argv = vec!["true".to_string()];
+
+        let mac = sb(Kind::SandboxExec).wrap(argv.clone(), &root);
+        let prof = &mac[2];
+        let quoted = format!("(subpath \"{}\")", shared_c.display());
+        let write = prof.lines().find(|l| l.starts_with("(allow file-write*")).unwrap();
+        let read = prof.lines().find(|l| l.starts_with("(allow file-read*")).unwrap();
+        assert!(write.contains(&quoted) && read.contains(&quoted), "{prof}");
+        // Later rules win in SBPL: the allows come after the denies.
+        assert!(prof.find("(deny file-read*").unwrap() < prof.find("(allow file-read*").unwrap());
+
+        let bw = sb(Kind::Bwrap("bwrap".into())).wrap(argv, &root);
+        let s = shared.to_string_lossy().to_string();
+        let at = bw.windows(3).position(|w| w[0] == "--bind" && w[1] == s && w[2] == s).expect("shared path bound");
+        // Bound after the tmpfs that hides the runner's data, so a shared path inside it stays.
+        let tmpfs = bw.iter().position(|a| a == "--tmpfs" ).unwrap();
+        assert!(at > tmpfs);
+        assert!(sb(Kind::SandboxExec).describe().contains("GITHOST_RUNNER_ALLOW_WRITE"));
+        std::fs::remove_dir_all(&root).ok();
+        std::fs::remove_dir_all(&shared).ok();
     }
 }
