@@ -16,7 +16,6 @@ import { type Credential, credential } from "./credentials";
 import { JOB_ACTOR, type JobClaims, verifyJobToken } from "./jobtoken";
 import { anonymous, exempt, limitsOf } from "../accounts/ratelimit";
 import { currentMeter, enforce, type MeterCtx, takeMeter } from "./meter";
-import type { RepoPolicyPart } from "../repo/access";
 
 export { ACCEPTANCE_ORG };
 
@@ -374,20 +373,26 @@ export async function askerOf(env: Env, req: Request): Promise<{ auth: Authentic
 /**
  * Inside a Repo DO: the subject and policy for `a`, from this repository's access table (`part`,
  * the Repo DO's own policy(), asked with the job if there is one) and, for an account, the owner's
- * view of it (one Account DO call, as authorizeAll makes). Then decide() as anywhere else.
+ * view of it (`facts`: the Repo DO's ownerFacts(), cached up to OWNER_FACTS_MS, as access() is).
+ * Then decide() as anywhere else. `cached`: the view came from the cache (a refusal may re-ask).
  */
-export async function subjectHere(env: Env, part: RepoPolicyPart | null, a: Asker): Promise<{ subject: Subject; policy: RepoPolicy | null }> {
+export async function subjectHere(
+  facts: (owner: string, login: string) => Promise<{ view: OwnerView | null; cached: boolean }>,
+  part: RepoPolicyPart | null,
+  a: Asker,
+): Promise<{ subject: Subject; policy: RepoPolicy | null; cached: boolean }> {
   if (a.job) {
     const own = !!part && `r${part.id}` === a.job.r;
     const subject = own && part!.jobLive ? jobAuth(a.job).subject : ANONYMOUS;
-    return { subject, policy: part ? { ...part, baseRole: null, botOwner: null } : null };
+    return { subject, policy: part ? { ...part, baseRole: null, botOwner: null } : null, cached: false };
   }
   const s = a.subject;
   const login = s.type === "Anonymous" || (s.siteAdmin && s.id === 0) ? null : s.login;
-  const owner = part && login ? await accountStub(env, part.owner).ownerView(login) : null;
+  const got = part && login ? await facts(part.owner, login) : { view: null, cached: false };
+  const owner = got.view;
   const policy: RepoPolicy | null = part
     ? { ...part, baseRole: part.ownerType === "Organization" ? (owner?.baseRole ?? null) : null, botOwner: owner?.botOwner ?? null }
     : null;
   const subject = owner?.membership ? { ...s, orgs: { ...s.orgs, [owner.login]: owner.membership } } : s;
-  return { subject, policy };
+  return { subject, policy, cached: got.cached };
 }
