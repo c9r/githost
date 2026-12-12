@@ -25,6 +25,13 @@ async function user(login: string) {
   return { login, auth: { authorization: `Bearer ${r.json.token}` } };
 }
 
+/** Invite `who` to `org` as a member and accept as them (threat review H6: people join by accepting). */
+async function join(org: string, who: { login: string; auth: Record<string, string> }, by: Record<string, string>) {
+  expect((await call("PUT", `/api/orgs/${org}/members/${who.login}`, { role: "member" }, by)).status).toBe(201);
+  const ok = await call("PATCH", `/api/v3/user/memberships/orgs/${org}`, { state: "active" }, who.auth);
+  expect(ok.status, JSON.stringify(ok.json)).toBe(200);
+}
+
 /** Make every cached owner view in the repository's DO older than the cache keeps them. */
 const age = (full: string) =>
   runInDurableObject(repoStub(env, full), (r: Repo) => {
@@ -45,8 +52,8 @@ describe("org facts, cached in the Repo DO", () => {
     const stub = repoStub(env, "of-org/svc");
     expect((await stub.access("of-mem")).cached).toBe(true);
 
-    // Added: the cached "not a member" refuses, so authorize() asks again, fresh, at once.
-    expect((await call("PUT", "/api/orgs/of-org/members/of-mem", { role: "member" }, owner.auth)).status).toBe(200);
+    // Added (invited, and accepted): the cached "not a member" refuses, so authorize() asks again, fresh, at once.
+    await join("of-org", mem, owner.auth);
     expect((await call("GET", repo, undefined, mem.auth)).status).toBe(200);
     // And from then on the cache answers.
     const a = await stub.access("of-mem");
@@ -67,7 +74,7 @@ describe("org facts, cached in the Repo DO", () => {
     await call("PATCH", "/api/orgs/of-gorg", { baseRole: "write" }, owner.auth);
     const info = () => SELF.fetch("http://h/of-gorg/app.git/info/refs?service=git-receive-pack", { headers: dev.auth });
     expect((await info()).status).toBe(404);
-    expect((await call("PUT", "/api/orgs/of-gorg/members/of-dev", { role: "member" }, owner.auth)).status).toBe(200);
+    await join("of-gorg", dev, owner.auth);
     expect((await info()).status).toBe(200);
   });
 
@@ -77,7 +84,7 @@ describe("org facts, cached in the Repo DO", () => {
     await call("POST", "/api/orgs", { login: "of-worg" }, owner.auth);
     await call("POST", "/api/repos", { owner: "of-worg", name: "cfg", visibility: "private" }, owner.auth);
     await call("PATCH", "/api/orgs/of-worg", { baseRole: "read" }, owner.auth);
-    await call("PUT", "/api/orgs/of-worg/members/of-ops", { role: "member" }, owner.auth);
+    await join("of-worg", ops, owner.auth);
     // Cached as a member (read): the repository answers from it.
     expect((await call("GET", "/api/repos/of-worg%2Fcfg", undefined, ops.auth)).status).toBe(200);
     expect((await call("PUT", "/api/repos/of-worg%2Fcfg/protected", { patterns: ["main"] }, ops.auth)).status).toBe(403);
@@ -96,7 +103,7 @@ describe("org facts, cached in the Repo DO", () => {
     expect((await call("POST", "/api/v3/repos/of-sorg/notes/issues", { title: "Wombat burrow" }, owner.auth)).status).toBe(201);
     const search = () => call("GET", "/api/v3/search/issues?q=wombat+repo:of-sorg/notes", undefined, reader.auth);
     expect((await search()).status).toBe(422);
-    expect((await call("PUT", "/api/orgs/of-sorg/members/of-sreader", { role: "member" }, owner.auth)).status).toBe(200);
+    await join("of-sorg", reader, owner.auth);
     const r = await search();
     expect([r.status, r.json?.total_count]).toEqual([200, 1]);
   });
