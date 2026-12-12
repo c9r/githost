@@ -9,7 +9,11 @@ Versions are below 1.0. A release that needs something from operators bumps the 
 - **Secrets:** secrets added, removed or to rotate.
 - **Config:** new or changed settings in `githost.config.jsonc` or the generated wrangler config.
 
-## Unreleased
+## Unreleased (v0.3.0)
+
+- **Action — required stop: run v0.2.0 first.** This release deletes data v0.2.0 stopped reading: the account registry's copy of direct grants, and private repositories' search facts in the accounts database (each org's and person's Tenant has them). `pnpm selfhost` refuses to deploy it on an instance that hasn't run v0.2.0, and it can't be rolled back to v0.2.0: restore from a point in time instead (docs/SELFHOST.md, "If an upgrade goes wrong"). **Never run `pnpm selfhost` from a v0.2.x checkout against an instance at v0.3.0 or later**: v0.2.0's setup doesn't know this contract.
+- **Migrations:** the Registry drops `grants` and `grant_seq` (registry migration 5) and the accounts database drops `grants` (accounts migration 4). Search facts in the accounts database are kept for public repositories only: a repository turned private loses them, one turned public gets them back. Each Tenant tells the Registry to forget its private repositories' facts from before, a page at a time, within minutes of the upgrade (Tenant migration 6). No database to delete, no action needed.
+- **API:** a site administrator's repository search (`/search/repositories`) covers every public repository and their own private ones; with `repo:`, any repository by name.
 
 ### Removed
 
