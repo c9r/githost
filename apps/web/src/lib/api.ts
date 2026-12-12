@@ -744,10 +744,11 @@ export function api(session?: string | null, budget?: Budget, bookmarks?: Bookma
     },
     /** Everyone who holds a role on a repository, from every source (GitHub's collaborators with
      *  affiliation=all, plus our `sources`): a page by login, and `after` for the next from its Link. One call. */
-    people: async (r: string, q: { after?: string; per_page?: number } = {}): Promise<{ items: unknown[]; next: string | null }> => {
+    people: async (r: string, q: { after?: string; per_page?: number } = {}): Promise<{ items: unknown[]; next: string | null; trimmed: boolean }> => {
       const { data, headers } = await send<unknown[]>("GET", `${v3(r)}/collaborators`, { affiliation: "all", per_page: q.per_page ?? 100, ...(q.after ? { after: q.after } : {}) });
       const link = /<([^>]+)>;\s*rel="next"/.exec(headers.get("link") ?? "")?.[1];
-      return { items: data ?? [], next: link ? new URL(link, "http://x").searchParams.get("after") : null };
+      // Trimmed: a reader outside the owning org sees direct grants, the owner and admins, not the org's members and teams.
+      return { items: data ?? [], next: link ? new URL(link, "http://x").searchParams.get("after") : null, trimmed: headers.get("x-githost-people") === "trimmed" };
     },
     blame: (r: string, q: { ref?: string; path: string; ranges?: string }) => call<Blame>("GET", `${repo(r)}/blame`, q),
     branches: (r: string, q: { page?: number; per_page?: number } = {}) => call<Branches>("GET", `${repo(r)}/branches`, q),

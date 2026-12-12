@@ -36,6 +36,8 @@ export interface PeoplePage {
   shown: number;
   /** `after` for the next page, from the response's Link; null on the last. */
   next: string | null;
+  /** The viewer isn't a member of the owning org (nor a writer): its members and teams aren't listed. */
+  trimmed: boolean;
 }
 
 const ROLES: readonly ExactRole[] = ["read", "triage", "write", "maintain", "admin"];
@@ -77,5 +79,5 @@ export function groupPeople(people: readonly Person[]): PeopleGroup[] {
 export async function loadPeople(api: Api, repo: string, after: string | null): Promise<PeoplePage> {
   const r = await api.people(repo, after ? { after } : {});
   const people = (r.items as Json[]).map(personOf).filter((p): p is Person => p !== null);
-  return { groups: groupPeople(people), shown: people.length, next: r.next };
+  return { groups: groupPeople(people), shown: people.length, next: r.next, trimmed: r.trimmed };
 }
