@@ -816,7 +816,7 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
 
   // Restore an org's member or a repository's collaborator from a backup (scripts/backup.mjs):
   // added as they were, not invited (threat review H6 invites everyone else), since a restore puts
-  // back what existed. Administrators only; each add's event carries restore: true. 3 calls at most.
+  // back what existed. Administrators only; each add's event carries restore: true. 3 calls (tests/api/budget.mjs).
   if (parts[0] === "admin" && parts[1] === "orgs" && parts[3] === "members" && parts.length === 5 && m === "PUT") {
     if (!p.admin) fail(403, "administrators only");
     const v = await body(req);
