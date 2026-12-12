@@ -25,6 +25,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build, stopBuilds, targetDir } from "./build.mjs";
 import { waitForLoad } from "../tests/load.mjs";
+import { checkPaths } from "./paths.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const node = process.execPath;
@@ -45,6 +46,8 @@ const apiSuites = process.argv.includes("--no-api-shards")
       prebuilt: true,
     }));
 const SUITES = [
+  // The machine-paths matcher's own test (the scan itself is the preflight below).
+  { name: "paths", cmd: [node, "--test", "--test-reporter=spec", "tests/paths/"], build: false },
   { name: "tsc", cmd: ["pnpm", "-r", "typecheck"] },
   // apps/web's in-browser checks (apps/web/test/ui.test.mjs: axe and keyboard) run, in the platform
   // browser, only when the change touches pages (PAGE_PATHS); a page-free change starts no Chrome.
@@ -154,7 +157,7 @@ chosen = chosen.filter((s) => {
   return !why;
 });
 
-// Preflight: nothing named node_modules is tracked (a symlink by that name once was: .gitignore's
+// Preflight, before anything else: nothing named node_modules is tracked (a symlink by that name once was: .gitignore's
 // "node_modules" matches it, "node_modules/" only a directory).
 // Cheap, so it runs before the run dir and the load wait.
 {
@@ -162,6 +165,13 @@ chosen = chosen.filter((s) => {
   const bad = tracked.filter((p) => p.split("/").includes("node_modules"));
   if (bad.length) {
     console.error(`error: tracked paths under node_modules (git rm --cached them):\n  ${bad.slice(0, 20).join("\n  ")}`);
+    process.exit(1);
+  }
+  // No machine paths (scripts/paths.mjs): the tracked tree, and the messages of the commits being
+  // landed. A line that must show a real shape carries `paths-ok`; prefer <checkout> or $ROOT.
+  const paths = checkPaths(root, process.env.GATE_BASE || "origin/main");
+  if (paths.length) {
+    console.error(`error: machine paths (use a placeholder such as <checkout> or $ROOT, or mark a line that must show one with paths-ok):\n  ${paths.slice(0, 50).join("\n  ")}`);
     process.exit(1);
   }
 }
