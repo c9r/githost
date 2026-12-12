@@ -15,7 +15,9 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 export const WORKFLOW = "name: CI\non: workflow_dispatch\njobs:\n  hello:\n    runs-on: ubuntu-latest\n    steps:\n      - name: Say ok\n        run: echo ok\n";
-const CI_WAIT_MS = 90_000;
+// Long enough for a loaded machine: the wait ends as soon as the run completes. A seed whose run
+// hasn't completed is marked `incomplete` and never cached (run.mjs): its run would still move.
+const CI_WAIT_MS = 600_000;
 
 export async function seed({ base, admin, work, log = (s) => process.stderr.write(`[seed] ${s}\n`) }) {
   const t0 = Date.now();
@@ -223,6 +225,7 @@ export async function seed({ base, admin, work, log = (s) => process.stderr.writ
       // Recorded anyway if it exists, so the snapshot still covers whatever state it reached... but a
       // run still moving would make two snapshots differ: leave it out and say so.
       m.notes.push(`workflow run not completed within ${CI_WAIT_MS / 1000} s (last: ${run ? `${run.id} ${run.status}` : "none"}); check runs and statuses only`);
+      m.incomplete = m.notes.at(-1);
       log(m.notes.at(-1));
     }
   }
