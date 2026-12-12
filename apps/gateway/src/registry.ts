@@ -378,6 +378,18 @@ export class Registry extends DurableObject<Env> {
     return this.ctx.storage.transactionSync(() => SignInOps.link(this.sql, login, ext, ext.email));
   }
 
+  /**
+   * A person's identity as a backup recorded it (scripts/backup.mjs restoreAccounts), with its
+   * times: "missing" when no person has that login here. Nothing is mirrored (identities aren't).
+   */
+  signinRestoreIdentity(login: string, id: SignIn.IdentityDef & Partial<SignIn.IdentityVal>): "ok" | "already" | "other" | "full" | "missing" {
+    return this.ctx.storage.transactionSync(() => {
+      const person = this.sql.exec("SELECT 1 FROM accounts WHERE login_lc = ? AND type = 'User'", login.toLowerCase()).toArray().length > 0;
+      if (!person) return "missing";
+      return SignInOps.link(this.sql, login, id, id.email, { createdAt: id.createdAt, lastUsedAt: id.lastUsedAt });
+    });
+  }
+
   signinUnlink(login: string, ref: SignInOps.UnlinkRef, enabled: SignIn.IssuerRef[]): "ok" | "last" | "missing" {
     return this.ctx.storage.transactionSync(() => SignInOps.unlink(this.sql, login, ref, enabled));
   }
@@ -403,7 +415,7 @@ export class Registry extends DurableObject<Env> {
     return this.ctx.storage.transactionSync(() => SignInOps.setPolicy(this.sql, p));
   }
 
-  signinInvite(def: SignIn.InviteDef): "ok" | "exists" | "full" {
+  signinInvite(def: SignIn.InviteDef & Partial<SignIn.InviteVal>): "ok" | "exists" | "full" {
     return SignInOps.invite(this.sql, def);
   }
 

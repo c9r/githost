@@ -39,6 +39,8 @@ it("accounts endpoints stay within their measured subrequest counts", async () =
   await call("accounts page", "GET", "/api/admin/accounts", ADMIN);
   await call("accounts export page", "GET", "/api/admin/export/accounts", ADMIN);
   await call("account profile", "GET", "/api/admin/accounts/bud0", ADMIN);
+  await call("identity restore", "POST", "/api/admin/accounts/bud0/identities", ADMIN, { provider: "github", issuer: "https://github.com", subject: "9" });
+  await call("invite restore", "POST", "/api/admin/signin/invites", ADMIN, { email: "bud@example.com", invitedBy: "bud0", usedBy: "bud1", usedAt: 1 });
   const max: Record<string, number> = {
     "user create": 3,
     "org create, 3 owners and a base role": 8,
@@ -58,7 +60,9 @@ it("accounts endpoints stay within their measured subrequest counts", async () =
     "admin agent create, owned, no token": 6,
     "accounts page": 1,
     "accounts export page": 1,
-    "account profile": 2,
+    "account profile": 3, // a person's identities: one more Registry read
+    "identity restore": 2,
+    "invite restore": 2,
   };
   for (const [k, n] of Object.entries(max)) expect(seen[k], k).toBeLessThanOrEqual(n);
 });

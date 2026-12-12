@@ -66,6 +66,17 @@ export async function exportRestoreCheck({ base, admin, manifest, work, serveEmp
   const same = await snapshot({ base, admin, manifest: aimed(manifest, "upa-copy"), work: join(work, "snap-copy") });
   for (const d of differences(want, asOriginal(same, "upa-copy"))) problems.push(`restored on the same instance: ${d}`);
 
+  // Sign-in as a backup carries it: a person with a linked identity (no secret), the instance's
+  // name and join policy, and invites, one used up by that person's identity.
+  await c.json("POST", "/api/users", { body: { login: "upid" } });
+  await c.json("PUT", "/api/admin/instance", { body: { name: "Upgrade test" } });
+  await c.json("PUT", "/api/admin/signin", { body: { join: "domains", domains: ["example.com"], verifiedEmail: true } });
+  await c.json("POST", "/api/admin/signin/invites", { body: { email: "upid@example.com" } });
+  await c.json("POST", "/api/admin/signin/invites", { body: { email: "later@example.com" } });
+  await c.json("POST", "/api/admin/accounts/upid/identities", {
+    body: { provider: "oidc", issuer: "https://id.example.com", subject: "u-1", email: "upid@example.com", createdAt: 1_700_000_000_000, lastUsedAt: 1_700_000_100_000 },
+  });
+
   // The instance backup: every repository, one bounded request at a time, each export whole.
   const all = join(work, "backup");
   const b = await backupAll(c, all);
@@ -94,6 +105,12 @@ export async function exportRestoreCheck({ base, admin, manifest, work, serveEmp
     for (const a of lines(join(all, "accounts.jsonl")))
       if (!theirs.has(a.login)) problems.push(`accounts: ${a.login} not restored`);
       else if (strip(a) !== strip(theirs.get(a.login))) problems.push(`accounts: ${a.login} differs:\n    was   ${strip(a)}\n    is    ${strip(theirs.get(a.login))}`);
+
+    const head = (f) => JSON.parse(readFileSync(f, "utf8").split("\n")[0]).signin;
+    const [was, is] = [head(join(all, "accounts.jsonl")), head(join(work, "accounts-other.jsonl"))];
+    if (!was?.invites?.some((i) => i.usedBy === "upid")) problems.push(`sign-in: the export's invites lack the used one (${JSON.stringify(was)})`);
+    if (JSON.stringify(was) !== JSON.stringify(is)) problems.push(`sign-in settings differ:\n    was   ${JSON.stringify(was)}\n    is    ${JSON.stringify(is)}`);
+    if (!lines(join(work, "accounts-other.jsonl")).find((a) => a.login === "upid")?.identities?.length) problems.push("sign-in: upid's identity not restored");
 
     const principals = {};
     for (const [name, p] of Object.entries(manifest.principals)) {

@@ -239,7 +239,10 @@ export async function exportAccounts(c, file) {
   const tmp = `${file}.partial`;
   mkdirSync(dirname(file), { recursive: true });
   const out = createWriteStream(tmp);
-  out.write(JSON.stringify({ format: ACCOUNTS_FORMAT, exported_at: new Date().toISOString(), base: c.base }) + "\n");
+  // The instance's sign-in settings and invites (never the claim: the restoring instance has its own).
+  const { name, join: joinMode, domains, verifiedEmail, invites } = await c.json("GET", "/api/admin/signin");
+  const signin = { name, join: joinMode, domains, verifiedEmail, invites };
+  out.write(JSON.stringify({ format: ACCOUNTS_FORMAT, exported_at: new Date().toISOString(), base: c.base, signin }) + "\n");
   let n = 0;
   // From the Registry itself (GET /api/admin/export/accounts), not its D1 read copy.
   for await (const page of pages(c, "/api/admin/export/accounts?limit=500")) {
@@ -314,6 +317,14 @@ export async function restoreAccounts(c, file) {
     if (a.rateLimit) await step(a, "rate limit", () => c.json("PATCH", `/api/v3/admin/users/${encodeURIComponent(a.login)}/rate_limit`, { body: { rate_limit: a.rateLimit } }));
     for (const id of a.identities ?? []) await step(a, `identity ${id.provider}`, () => c.json("POST", `/api/admin/accounts/${encodeURIComponent(a.login)}/identities`, { body: id }));
     if (a.revoked) await step(a, "revoke", () => c.req("DELETE", `/api/principals/${encodeURIComponent(a.login)}/token`, { ok: [204] }));
+  }
+  // The sign-in settings, then the invites (after the identities, which would use them up again).
+  const s = head.signin;
+  if (s) {
+    const it = { login: "(sign-in settings)" };
+    await step(it, "instance name", () => c.json("PUT", "/api/admin/instance", { body: { name: s.name } }));
+    await step(it, "join policy", () => c.json("PUT", "/api/admin/signin", { body: { join: s.join, domains: s.domains, verifiedEmail: s.verifiedEmail } }));
+    for (const i of s.invites ?? []) await step(it, `invite ${i.email}`, () => c.json("POST", "/api/admin/signin/invites", { body: i }));
   }
   return { made, existing, failed };
 }
