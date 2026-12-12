@@ -32,8 +32,11 @@ const MAX_TIPS: usize = 10_000;
 const MAX_COUNT: usize = 1_000;
 /// Commits the default branch's walk reads (status, projects, notes).
 const SCAN: usize = 3_000;
-/// Projects listed (most recently changed first).
-const PROJECTS: usize = 12;
+/// Projects detected and summarized, at most (by path); `projects_truncated` past it.
+const MAX_PROJECTS: usize = 500;
+/// Tree reads detection may make (directories visited), and the default branch's walk.
+const DETECT_TREES: usize = 20_000;
+const WALK_TREES: usize = 60_000;
 /// A project's authors come from its last this-many commits, and at most PROJECT_AUTHORS of them.
 const PROJECT_COMMITS: usize = 20;
 const PROJECT_AUTHORS: usize = 5;
@@ -97,7 +100,9 @@ pub fn record(g: &gix::Repository, o: &Value) -> Res<Value> {
 
     // The places, from .githost/config at the default branch's tip.
     let root = r.tree_of(head)?;
-    let Some((mode, githost_tree)) = r.entry(Some(root), ".githost")? else { return Ok(json!({"githost": false, "built_from": head.to_string()})) };
+    let Some((mode, githost_tree)) = r.entry(Some(root), ".githost")? else {
+        return Ok(json!({"githost": false, "built_from": head.to_string()}));
+    };
     if !mode.is_tree() {
         return Ok(json!({"githost": false, "built_from": head.to_string()}));
     }
@@ -105,40 +110,45 @@ pub fn record(g: &gix::Repository, o: &Value) -> Res<Value> {
         Some(b) => config::parse(&String::from_utf8_lossy(&b)),
         None => json!({"keys": {}, "builtins": {}, "warnings": []}),
     };
-    let paths = |key: &str| -> Option<Vec<String>> { config::list(&parsed, key).map(|l| l.into_iter().map(|p| p.trim_matches('/').to_string()).filter(|p| !p.is_empty()).collect()) };
-    // `status:` and `plan:` are file names (or lists, tried in order), at the root and in each project folder.
-    let status_names = paths("status");
-    let plan_names = paths("plan");
-    let dirs = paths("projects");
-    let status_path = r.first_file(head, "", status_names.as_deref().unwrap_or_default())?;
-    let places = Places { status: status_path, status_names: status_names.clone().unwrap_or_default(), dirs: dirs.clone().unwrap_or_default() };
-    let plan_names = plan_names.unwrap_or_default();
+    let names = |key: &str| -> Vec<String> { config::list(&parsed, key).unwrap_or_default().into_iter().map(|p| p.trim_matches('/').to_string()).filter(|p| !p.is_empty()).collect() };
+    // `status:` and `plan:` are file names (or lists, tried in order). Any directory holding one is
+    // a project, the root included; `projects: {include, exclude}` are globs from the root.
+    let status_names = names("status");
+    let plan_names = names("plan");
+    let globs = (names("projects.include"), names("projects.exclude"));
+    let branch_pattern = config::list(&parsed, "branch").and_then(|l| l.into_iter().next()).filter(|b| b.contains("{name}"));
+    let markers: Vec<String> = status_names.iter().chain(plan_names.iter()).cloned().collect();
+    r.budget = DETECT_TREES;
+    let (detected, projects_truncated) = r.detect(head, &markers, &globs)?;
+    let places = Places { status: r.first_file(head, "", &status_names)?, status_names: status_names.clone(), projects: detected.clone() };
+    r.budget = WALK_TREES;
     let walk = r.default_walk(head, &places)?;
+    r.budget = TREE_BUDGET;
     let status = match &places.status {
         Some(p) => r.status(head, p, walk.status_last)?,
         None => Value::Null,
     };
     let tip_of: HashMap<&str, ObjectId> = tips.iter().map(|t| (t.0.as_str(), t.1)).collect();
     let default_name = head_name.as_deref().unwrap_or("").trim_start_matches("refs/heads/").to_string();
-    // The owner's lines: the root's status and plan files at the tip.
     let mut for_you: Vec<Value> = Vec::new();
-    let status_last = status.get("last").cloned().unwrap_or(Value::Null);
-    for (path, last) in [(places.status.clone(), status_last), (r.first_file(head, "", &plan_names)?, Value::Null)] {
-        if let Some(path) = path {
-            r.for_owner(&mut for_you, head, &path, &default_name, None, &last)?;
-        }
-    }
-    // Projects: last and people from non-merge commits touching the folder, on the default branch
-    // and on project/<name>; the most recently active first.
-    let mut projects: Vec<(i64, Value)> = Vec::new();
+    // Every project: its files, last and people from non-merge commits attributed to it (the
+    // deepest project holding a changed path), on the default branch and on its branch.
+    let mut projects: Vec<Value> = Vec::new();
     for p in &walk.projects {
-        let branch_name = format!("refs/heads/project/{}", p.name);
-        let mut last = match p.last { Some(id) => r.commit(id)?, None => Value::Null };
+        let name = p.path.rsplit('/').next().unwrap_or("").to_string();
+        let mut last = match p.hits.first() {
+            Some(id) => r.commit(*id)?,
+            None => Value::Null,
+        };
+        if p.path.is_empty() && last.is_null() {
+            last = walk.status_last.map(|id| r.commit(id)).transpose()?.unwrap_or(Value::Null);
+        }
         let mut authors = p.authors.clone();
-        // The project's files are read where its status is fresh: its branch, when it has one.
+        // A project's files are read where its status is fresh: its branch, when it has one.
         let mut at = (head, default_name.clone(), last.clone());
-        let branch = match tip_of.get(branch_name.as_str()) {
-            Some(&tip) => {
+        let branch_name = branch_pattern.as_ref().filter(|_| !p.path.is_empty()).map(|b| b.replace("{name}", &name));
+        let branch = match branch_name.as_ref().and_then(|b| tip_of.get(format!("refs/heads/{b}").as_str()).map(|t| (b, *t))) {
+            Some((bname, tip)) => {
                 let (ahead, behind, capped) = r.ahead_behind(tip, head)?;
                 let own = r.branch_work(tip, head, &p.path)?;
                 // The branch's own work, unless the default branch has newer (ties: the branch's).
@@ -153,27 +163,36 @@ pub fn record(g: &gix::Repository, o: &Value) -> Res<Value> {
                 }
                 authors.truncate(PROJECT_AUTHORS);
                 let blast = r.commit(own.last.unwrap_or(tip))?;
-                let line = match r.first_file(tip, &p.path, &places.status_names)? { Some(f) => r.status_line(tip, &f)?, None => None };
-                at = (tip, format!("project/{}", p.name), blast.clone());
-                json!({"name": format!("project/{}", p.name), "sha": tip.to_string(), "ahead": ahead, "behind": behind, "capped": capped,
-                    "last": blast, "status_line": line})
+                let line = match r.first_file(tip, &p.path, &status_names)? {
+                    Some(f) => r.status_line(tip, &f)?,
+                    None => None,
+                };
+                at = (tip, bname.clone(), blast.clone());
+                json!({"name": bname, "sha": tip.to_string(), "ahead": ahead, "behind": behind, "capped": capped, "last": blast, "status_line": line})
             }
             None => Value::Null,
         };
         let (fc, fb, fl) = at;
-        for names in [&places.status_names, &plan_names] {
+        let mut lines = Vec::new();
+        for names in [&status_names, &plan_names] {
             if let Some(f) = r.first_file(fc, &p.path, names)? {
-                r.for_owner(&mut for_you, fc, &f, &fb, Some(&p.name), &fl)?;
+                r.for_owner(&mut lines, fc, &f, &fb, Some(p.path.as_str()).filter(|x| !x.is_empty()), &fl)?;
+            }
+        }
+        for l in &lines {
+            if for_you.len() < FOR_OWNER {
+                for_you.push(l.clone());
             }
         }
         let authors: Vec<Value> = authors.iter().map(|(n, e)| json!({"name": n, "email": e})).collect();
-        let line = match r.first_file(head, &p.path, &places.status_names)? { Some(f) => r.status_line(head, &f)?, None => None };
-        let when = last["at"].as_i64().unwrap_or(i64::MIN);
-        projects.push((when, json!({"name": p.name, "path": p.path, "status_line": line, "plan": r.plan(head, &p.path, &plan_names)?,
-            "last": last, "authors": authors, "branch": branch})));
+        let line = match r.first_file(head, &p.path, &status_names)? {
+            Some(f) => r.status_line(head, &f)?,
+            None => None,
+        };
+        let activity = p.hits.iter().map(|id| r.commit(*id)).collect::<Res<Vec<_>>>()?;
+        projects.push(json!({"path": p.path, "name": name, "parent": places.parent_of(&p.path), "status_line": line,
+            "plan": r.plan(head, &p.path, &plan_names)?, "last": last, "authors": authors, "branch": branch, "for_owner": lines, "activity": activity}));
     }
-    projects.sort_by(|a, b| b.0.cmp(&a.0).then(a.1["path"].as_str().cmp(&b.1["path"].as_str())));
-    let projects: Vec<Value> = projects.into_iter().take(PROJECTS).map(|p| p.1).collect();
     let mut branches = Vec::new();
     for (name, tip, _) in tips.iter().take(MAX_BRANCHES) {
         let (ahead, behind, capped) = r.ahead_behind(*tip, head)?;
@@ -186,30 +205,47 @@ pub fn record(g: &gix::Repository, o: &Value) -> Res<Value> {
         notes.push(json!({"path": path, "project": places.project_of(&path), "heading": r.heading(head, &path)?, "last": r.commit(id)?}));
     }
     let plan = r.plan(head, "", &plan_names)?;
-    let config = json!({"tree": githost_tree.to_string(), "parsed": parsed, "status": status_names, "projects": dirs});
+    let config = json!({"tree": githost_tree.to_string(), "parsed": parsed, "status": status_names, "plan": plan_names});
     Ok(json!({"githost": true, "config": config, "built_from": head.to_string(), "ref": head_name, "status": status, "plan": plan,
-        "projects": if dirs.is_some() { json!(projects) } else { Value::Null }, "notes": notes,
+        "projects": projects, "projects_truncated": projects_truncated, "notes": notes,
         "branches": branches, "branches_total": tips.len(), "activity": activity, "for_you": for_you}))
 }
 
-/// Where the record's files are (.githost/config), with folders' slashes trimmed.
+/// Where the record's files are (.githost/config), and the projects detected.
 struct Places {
-    /// The status document: the first `status:` path that is a file at the tip.
+    /// The status document: the first `status:` name that is a file at the root.
     status: Option<String>,
     /// `status:` names: each project's status file is the first of them it has.
     status_names: Vec<String>,
-    /// `projects:` folders.
-    dirs: Vec<String>,
+    /// Project directories ("" for the root), sorted.
+    projects: Vec<String>,
 }
 
 impl Places {
-    /// `<dir>/<name>/…` → name, for a `projects:` folder.
-    fn project_of<'p>(&self, path: &'p str) -> Option<&'p str> {
-        self.dirs.iter().find_map(|d| {
-            let rest = path.strip_prefix(d.as_str())?.strip_prefix('/')?;
-            let (name, rest) = rest.split_once('/')?;
-            (!rest.is_empty()).then_some(name)
-        })
+    /// The deepest project holding `path` (a file or directory), if any: its path.
+    fn project_of(&self, path: &str) -> Option<&str> {
+        let mut at = path;
+        loop {
+            at = match at.rfind('/') {
+                Some(i) => &at[..i],
+                None if at.is_empty() => return None,
+                None => "",
+            };
+            if let Ok(i) = self.projects.binary_search_by(|p| p.as_str().cmp(at)) {
+                return Some(&self.projects[i]);
+            }
+            if at.is_empty() {
+                return None;
+            }
+        }
+    }
+
+    /// The nearest project above a project (None for a top one).
+    fn parent_of(&self, project: &str) -> Option<&str> {
+        if project.is_empty() {
+            return None;
+        }
+        self.project_of(project)
     }
 
     /// A status file: the status document, or any file with a `status:` name (projects' and others').
@@ -217,6 +253,27 @@ impl Places {
         let base = path.rsplit('/').next().unwrap_or(path);
         self.status.as_deref() == Some(path) || self.status_names.iter().any(|n| n == path || n == base)
     }
+}
+
+/// A glob from the root against a directory path: `*` within one segment, `**` across any number.
+fn glob(pattern: &str, path: &str) -> bool {
+    fn seg(p: &str, s: &str) -> bool {
+        match p.split_once('*') {
+            None => p == s,
+            Some((pre, rest)) => s.starts_with(pre) && (0..=s.len() - pre.len()).any(|i| s.is_char_boundary(pre.len() + i) && seg(rest, &s[pre.len() + i..])),
+        }
+    }
+    fn go(p: &[&str], s: &[&str]) -> bool {
+        match (p.first(), s.first()) {
+            (None, None) => true,
+            (Some(&"**"), _) => go(&p[1..], s) || (!s.is_empty() && go(p, &s[1..])),
+            (Some(a), Some(b)) => seg(a, b) && go(&p[1..], &s[1..]),
+            _ => false,
+        }
+    }
+    let p: Vec<&str> = pattern.trim_matches('/').split('/').filter(|x| !x.is_empty()).collect();
+    let s: Vec<&str> = path.split('/').filter(|x| !x.is_empty()).collect();
+    go(&p, &s)
 }
 
 /// A path under a dot-directory (`.claude/skills/x.md`), or a dot-file: never shown on the record
@@ -245,13 +302,10 @@ type Entry = (BString, gix::objs::tree::EntryMode, ObjectId);
 type Changed = (String, Option<ObjectId>, Option<ObjectId>);
 
 struct Project {
-    name: String,
-    /// `<dir>/<name>`.
+    /// The directory ("" for the root).
     path: String,
-    last: Option<ObjectId>,
-    /// The walk's order of `last` (newest first, ties as the walk read them).
-    rank: usize,
-    hits: usize,
+    /// Non-merge commits attributed to it, newest first (≤ PROJECT_COMMITS): the first is its last.
+    hits: Vec<ObjectId>,
     authors: Vec<(String, String)>,
 }
 
@@ -323,7 +377,9 @@ impl Rec<'_> {
         let mut at = tree;
         let mut found = None;
         for part in path.split('/') {
-            let Some(e) = self.entry(at, part)? else { return Ok(None) };
+            let Some(e) = self.entry(at, part)? else {
+                return Ok(None);
+            };
             found = Some(e);
             at = e.0.is_tree().then_some(e.1);
         }
@@ -333,7 +389,9 @@ impl Rec<'_> {
     /// The blob at `path` in a commit's tree, if it is one and not too large.
     fn blob_at(&self, commit: ObjectId, path: &str) -> Res<Option<Vec<u8>>> {
         let c = self.g.find_commit(commit)?;
-        let Some(e) = c.tree()?.lookup_entry_by_path(path)? else { return Ok(None) };
+        let Some(e) = c.tree()?.lookup_entry_by_path(path)? else {
+            return Ok(None);
+        };
         if e.mode().is_tree() || e.mode().is_commit() {
             return Ok(None);
         }
@@ -370,7 +428,9 @@ impl Rec<'_> {
     /// The first line of a document that says something: not empty, a heading, a rule, or a byline
     /// (a line wholly in emphasis or parentheses, like `*design-director, 2026-12-11*`). ≤ STATUS_LINE.
     fn status_line(&self, commit: ObjectId, path: &str) -> Res<Option<String>> {
-        let Some(b) = self.blob_at(commit, path)? else { return Ok(None) };
+        let Some(b) = self.blob_at(commit, path)? else {
+            return Ok(None);
+        };
         let text = String::from_utf8_lossy(&b);
         Ok(text.lines().map(str::trim).find(|l| !l.is_empty() && !l.starts_with('#') && *l != "---" && !byline(l)).map(|l| truncate(l, STATUS_LINE)))
     }
@@ -378,7 +438,9 @@ impl Rec<'_> {
     /// A document's first heading, else its first line, else its file name.
     fn heading(&self, commit: ObjectId, path: &str) -> Res<String> {
         let name = || path.rsplit('/').next().unwrap_or(path).to_string();
-        let Some(b) = self.blob_at(commit, path)? else { return Ok(name()) };
+        let Some(b) = self.blob_at(commit, path)? else {
+            return Ok(name());
+        };
         let text = String::from_utf8_lossy(&b);
         let lines = || text.lines().map(str::trim).filter(|l| !l.is_empty());
         let h = lines().find(|l| l.starts_with('#')).map(|l| l.trim_start_matches('#').trim().to_string()).filter(|l| !l.is_empty());
@@ -388,7 +450,9 @@ impl Rec<'_> {
     /// The status document at the default branch's tip, with `last` the walk's last change to it.
     fn status(&mut self, head: ObjectId, path: &str, last: Option<ObjectId>) -> Res<Value> {
         {
-            let Some(b) = self.blob_at(head, path)? else { return Ok(Value::Null) };
+            let Some(b) = self.blob_at(head, path)? else {
+                return Ok(Value::Null);
+            };
             let truncated = b.len() > STATUS_BYTES;
             let mut end = b.len().min(STATUS_BYTES);
             // Cut at a character boundary.
@@ -433,14 +497,7 @@ impl Rec<'_> {
     /// (newest first, ≤ PROJECT_AUTHORS).
     fn branch_work(&mut self, tip: ObjectId, base: ObjectId, dir: &str) -> Res<BranchWork> {
         let mut out = BranchWork { last: None, last_here: None, authors: Vec::new() };
-        let ids: Vec<(ObjectId, usize)> = self
-            .g
-            .rev_walk([tip])
-            .with_hidden([base])
-            .all()?
-            .take(MAX_COUNT)
-            .map(|i| i.map(|i| (i.id, i.parent_ids.len())))
-            .collect::<Result<_, _>>()?;
+        let ids: Vec<(ObjectId, usize)> = self.g.rev_walk([tip]).with_hidden([base]).all()?.take(MAX_COUNT).map(|i| i.map(|i| (i.id, i.parent_ids.len()))).collect::<Result<_, _>>()?;
         for (id, parents) in ids {
             if parents > 1 {
                 continue;
@@ -472,7 +529,9 @@ impl Rec<'_> {
     /// The lines under a "For the owner" heading in `path` at `commit`, appended to `out` (each
     /// once by path and text, ≤ FOR_OWNER in all).
     fn for_owner(&mut self, out: &mut Vec<Value>, commit: ObjectId, path: &str, branch: &str, project: Option<&str>, last: &Value) -> Res<()> {
-        let Some(b) = self.blob_at(commit, path)? else { return Ok(()) };
+        let Some(b) = self.blob_at(commit, path)? else {
+            return Ok(());
+        };
         for (line, text) in for_owner_lines(&String::from_utf8_lossy(&b)) {
             if out.len() >= FOR_OWNER {
                 break;
@@ -489,24 +548,10 @@ impl Rec<'_> {
     /// SCAN commits. Merge commits are skipped for attribution: the work is the merged commits',
     /// whoever merged (on a mirror, the sync identity).
     fn default_walk(&mut self, head: ObjectId, places: &Places) -> Res<DefaultWalk> {
-        let head_tree = Some(self.tree_of(head)?);
-        // Projects: the folders in each `projects:` folder, keyed by path.
-        let mut projects: HashMap<String, Project> = HashMap::new();
-        for d in &places.dirs {
-            if let Some((m, id)) = self.entry_path(head_tree, d)?
-                && m.is_tree()
-            {
-                for e in self.entries(id)?.unwrap_or_default().into_iter().filter(|e| e.1.is_tree()) {
-                    let name = e.0.to_str_lossy().into_owned();
-                    let path = format!("{d}/{name}");
-                    projects.entry(path.clone()).or_insert(Project { name, path, last: None, rank: usize::MAX, hits: 0, authors: Vec::new() });
-                }
-            }
-        }
+        let mut projects: Vec<Project> = places.projects.iter().map(|p| Project { path: p.clone(), hits: Vec::new(), authors: Vec::new() }).collect();
         let mut out = DefaultWalk { status_last: None, projects: Vec::new(), notes: Vec::new(), on_default: HashSet::new() };
         let mut seen_notes: HashSet<String> = HashSet::new();
         let mut note_commits = 0;
-        let mut read = 0;
         let mut queue: BinaryHeap<(i64, Reverse<u64>, ObjectId)> = BinaryHeap::new();
         let mut seq = 0u64;
         queue.push((0, Reverse(0), head));
@@ -525,8 +570,8 @@ impl Rec<'_> {
             if parents.len() > 1 {
                 continue;
             }
-            let done = (out.status_last.is_some() || places.status.is_none()) && note_commits >= NOTE_COMMITS && projects.values().all(|p| p.hits >= PROJECT_COMMITS);
-            if done {
+            let done = (out.status_last.is_some() || places.status.is_none()) && note_commits >= NOTE_COMMITS && projects.iter().all(|p| p.hits.len() >= PROJECT_COMMITS);
+            if done || self.budget == 0 {
                 break;
             }
             let tree = Some(c.tree_id()?.detach());
@@ -537,65 +582,88 @@ impl Rec<'_> {
             if tree == parent_tree {
                 continue;
             }
-            read += 1;
-            let author = || -> Res<(String, String)> {
-                let d = c.decode()?;
-                let a = d.author()?;
-                Ok((a.name.to_str_lossy().into_owned(), a.email.to_str_lossy().into_owned()))
-            };
             if let Some(sp) = &places.status
                 && out.status_last.is_none()
                 && self.entry_path(tree, sp)? != self.entry_path(parent_tree, sp)?
             {
                 out.status_last = Some(id);
             }
-            for d in &places.dirs {
-                if !projects.values().any(|p| p.hits < PROJECT_COMMITS) {
-                    break;
+            let changed = self.diff(tree, parent_tree)?;
+            // Attribution: each project holding a changed path most deeply, once per commit.
+            let mut hit: HashSet<usize> = HashSet::new();
+            for (path, _, _) in &changed {
+                if hidden(path) {
+                    continue;
                 }
-                let new = self.entry_path(tree, d)?.filter(|e| e.0.is_tree()).map(|e| e.1);
-                let old = self.entry_path(parent_tree, d)?.filter(|e| e.0.is_tree()).map(|e| e.1);
-                if new != old {
-                    let ne = match new { Some(t) => self.entries(t)?.unwrap_or_default(), None => Vec::new() };
-                    let oe = match old { Some(t) => self.entries(t)?.unwrap_or_default(), None => Vec::new() };
-                    let who = author()?;
-                    let prefix = format!("{d}/");
-                    for (path, p) in projects.iter_mut() {
-                        let Some(name) = path.strip_prefix(&prefix) else { continue };
-                        if p.hits >= PROJECT_COMMITS {
-                            continue;
-                        }
-                        let find = |es: &[Entry]| es.iter().find(|e| e.0 == name).map(|e| (e.1, e.2));
-                        if find(&ne) == find(&oe) {
-                            continue;
-                        }
-                        p.hits += 1;
-                        if p.last.is_none() {
-                            p.last = Some(id);
-                            p.rank = read;
-                        }
-                        if p.authors.len() < PROJECT_AUTHORS && !p.authors.iter().any(|a| a.1.eq_ignore_ascii_case(&who.1)) {
-                            p.authors.push(who.clone());
-                        }
+                if let Some(p) = places.project_of(path)
+                    && let Ok(i) = places.projects.binary_search_by(|x| x.as_str().cmp(p))
+                {
+                    hit.insert(i);
+                }
+            }
+            if !hit.is_empty() {
+                let d = c.decode()?;
+                let a = d.author()?;
+                let who = (a.name.to_str_lossy().into_owned(), a.email.to_str_lossy().into_owned());
+                for i in hit {
+                    let p = &mut projects[i];
+                    if p.hits.len() >= PROJECT_COMMITS {
+                        continue;
+                    }
+                    p.hits.push(id);
+                    if p.authors.len() < PROJECT_AUTHORS && !p.authors.iter().any(|x| x.1.eq_ignore_ascii_case(&who.1)) {
+                        p.authors.push(who.clone());
                     }
                 }
             }
             if note_commits < NOTE_COMMITS {
                 note_commits += 1;
-                for (path, new, _) in self.diff(tree, parent_tree)? {
+                for (path, new, _) in &changed {
                     if out.notes.len() >= NOTES {
                         break;
                     }
-                    if new.is_some() && path.ends_with(".md") && !hidden(&path) && !places.is_status(&path) && seen_notes.insert(path.clone()) {
-                        out.notes.push((path, id));
+                    if new.is_some() && path.ends_with(".md") && !hidden(path) && !places.is_status(path) && seen_notes.insert(path.clone()) {
+                        out.notes.push((path.clone(), id));
                     }
                 }
             }
         }
-        let mut ps: Vec<Project> = projects.into_values().collect();
-        ps.sort_by(|a, b| a.rank.cmp(&b.rank).then(a.path.cmp(&b.path)));
-        out.projects = ps;
+        out.projects = projects;
         Ok(out)
+    }
+
+    /// The project directories at a commit: those holding a file named in `markers`, the root
+    /// included, dot-directories skipped, narrowed by `projects.include` / `projects.exclude`
+    /// globs. Breadth first within the tree budget; `true` when it ran out or past MAX_PROJECTS.
+    fn detect(&mut self, commit: ObjectId, markers: &[String], globs: &(Vec<String>, Vec<String>)) -> Res<(Vec<String>, bool)> {
+        let mut out = Vec::new();
+        if markers.is_empty() {
+            return Ok((out, false));
+        }
+        let mut queue = std::collections::VecDeque::from([(String::new(), self.tree_of(commit)?)]);
+        let mut truncated = false;
+        while let Some((dir, id)) = queue.pop_front() {
+            let Some(es) = self.entries(id)? else {
+                truncated = true;
+                break;
+            };
+            let holds = es.iter().any(|e| !e.1.is_tree() && markers.iter().any(|m| e.0 == m.as_str()));
+            let (include, exclude) = globs;
+            let wanted = (include.is_empty() || include.iter().any(|g| glob(g, &dir))) && !exclude.iter().any(|g| glob(g, &dir));
+            if holds && wanted {
+                if out.len() >= MAX_PROJECTS {
+                    truncated = true;
+                    break;
+                }
+                out.push(dir.clone());
+            }
+            for e in es.into_iter().filter(|e| e.1.is_tree() && !e.0.starts_with(b".")) {
+                let name = e.0.to_str_lossy();
+                queue.push_back((if dir.is_empty() { name.into_owned() } else { format!("{dir}/{name}") }, e.2));
+            }
+        }
+        out.sort();
+        Ok((out, truncated))
     }
 
     /// The files two trees differ in: (path, new blob, old blob), at most DIFF_FILES.
@@ -609,9 +677,17 @@ impl Rec<'_> {
         if new == old || out.len() >= DIFF_FILES {
             return Ok(());
         }
-        let n = match new { Some(t) => self.entries(t)?, None => Some(Vec::new()) };
-        let o = match old { Some(t) => self.entries(t)?, None => Some(Vec::new()) };
-        let (Some(n), Some(o)) = (n, o) else { return Ok(()) };
+        let n = match new {
+            Some(t) => self.entries(t)?,
+            None => Some(Vec::new()),
+        };
+        let o = match old {
+            Some(t) => self.entries(t)?,
+            None => Some(Vec::new()),
+        };
+        let (Some(n), Some(o)) = (n, o) else {
+            return Ok(());
+        };
         let mut names: Vec<&BString> = n.iter().chain(o.iter()).map(|e| &e.0).collect();
         names.sort();
         names.dedup();
@@ -656,7 +732,10 @@ impl Rec<'_> {
             return Ok(false);
         }
         let n = self.entries(tree)?.unwrap_or_default();
-        let o = match parent { Some(t) => self.entries(t)?.unwrap_or_default(), None => Vec::new() };
+        let o = match parent {
+            Some(t) => self.entries(t)?.unwrap_or_default(),
+            None => Vec::new(),
+        };
         let changed = |a: &[Entry], b: &[Entry]| a.iter().filter(|e| !b.contains(e)).map(|e| e.0.clone()).collect::<Vec<_>>();
         let names: Vec<BString> = changed(&n, &o).into_iter().chain(changed(&o, &n)).collect();
         Ok(!names.is_empty() && names.iter().all(|x| x.starts_with(b".")))
@@ -707,7 +786,6 @@ impl Rec<'_> {
         }
         Ok(out)
     }
-
 }
 
 /// The lines under a heading "For the owner" (any level, any case, an optional colon), up to the
@@ -788,7 +866,7 @@ mod tests {
     #[test]
     fn summarizes_status_projects_notes_branches_and_activity() {
         let r = Repo::new("record-summary");
-        r.write(".githost/config", "status: STATUS.md\nprojects: [projects/]\n");
+        r.write(".githost/config", "status: STATUS.md\nbranch: project/{name}\n");
         r.write("STATUS.md", "# Program\n\nAll green.\n\n## For the owner\n\n- Name the host.\n");
         r.write("projects/web/STATUS.md", "# Web\n\nShipping the page.\n");
         r.commit("projects/api/STATUS.md", "# API\n\nRoutes done.\n", "start");
@@ -802,41 +880,73 @@ mod tests {
         let v = run(&r, "refs/heads/main", &[]);
         assert_eq!(v["githost"], true);
         assert_eq!(v["config"]["status"], json!(["STATUS.md"]));
-        assert_eq!(v["config"]["projects"], json!(["projects"]));
         assert_eq!(v["status"]["path"], "STATUS.md");
         assert_eq!(v["status"]["markdown"], "# Program\n\nAll green.\n\n## For the owner\n\n- Name the host.\n");
         assert_eq!(v["status"]["last"]["subject"], "start");
-        let ps = v["projects"].as_array().unwrap();
-        assert_eq!(ps[0]["name"], "api");
-        assert_eq!(ps[0]["status_line"], "Routes done.");
-        assert_eq!(ps[0]["last"]["subject"], "api design");
-        assert_eq!(ps[1]["name"], "web");
-        assert_eq!(ps[1]["branch"]["name"], "project/web");
-        assert_eq!(ps[1]["branch"]["ahead"], 1);
-        assert_eq!(ps[1]["branch"]["behind"], 1);
-        assert_eq!(ps[1]["branch"]["status_line"], "Branch news.");
-        assert_eq!(ps[1]["last"]["subject"], "web news", "the branch's own work counts");
-        assert_eq!(ps[1]["authors"][0]["email"], "alice@example");
+        let mut paths: Vec<&str> = v["projects"].as_array().unwrap().iter().map(|p| p["path"].as_str().unwrap()).collect();
+        paths.sort();
+        assert_eq!(paths, vec!["", "projects/api", "projects/web"], "the root and every directory with a status file");
+        let (root, api, web) = (project(&v, ""), project(&v, "projects/api"), project(&v, "projects/web"));
+        assert_eq!((root["parent"].clone(), api["parent"].clone(), web["parent"].clone()), (Value::Null, json!(""), json!("")));
+        assert_eq!(root["branch"], Value::Null, "the root has no project branch");
+        assert_eq!((api["name"].clone(), api["status_line"].clone(), api["last"]["subject"].clone()), (json!("api"), json!("Routes done."), json!("api design")));
+        assert_eq!(api["activity"].as_array().unwrap().len(), 2, "start and api design: {api}");
+        assert_eq!(web["branch"]["name"], "project/web");
+        assert_eq!((web["branch"]["ahead"].clone(), web["branch"]["behind"].clone()), (json!(1), json!(1)));
+        assert_eq!(web["branch"]["status_line"], "Branch news.");
+        assert_eq!(web["status_line"], "Shipping the page.", "the default branch's line");
+        assert_eq!(web["last"]["subject"], "web news", "the branch's own work counts");
+        assert_eq!(web["authors"][0]["email"], "alice@example");
         let notes = v["notes"].as_array().unwrap();
         assert_eq!(notes.len(), 1, "status files are left out: {notes:?}");
         assert_eq!(notes[0]["path"], "projects/api/notes/design.md");
         assert_eq!(notes[0]["heading"], "The design");
-        assert_eq!(notes[0]["project"], "api");
+        assert_eq!(notes[0]["project"], "projects/api");
         assert_eq!(v["branches"][0]["name"], "main");
         assert_eq!(v["branches_total"], 2);
         let act = v["activity"].as_array().unwrap();
         assert_eq!(act.len(), 3);
         assert!(act.iter().any(|a| a["subject"] == "web news" && a["branch"] == "project/web"));
         assert!(act.iter().any(|a| a["subject"] == "start" && a["branch"] == "main"));
-        let fy: Vec<(String, String, String)> = v["for_you"].as_array().unwrap().iter().map(|f| (f["path"].as_str().unwrap().into(), f["branch"].as_str().unwrap().into(), f["text"].as_str().unwrap().into())).collect();
+        let fy: Vec<(String, String, String)> =
+            v["for_you"].as_array().unwrap().iter().map(|f| (f["path"].as_str().unwrap().into(), f["branch"].as_str().unwrap().into(), f["text"].as_str().unwrap().into())).collect();
         assert_eq!(fy, vec![("STATUS.md".into(), "main".into(), "Name the host.".into()), ("projects/web/STATUS.md".into(), "project/web".into(), "Review the page.".into())]);
         assert_eq!(v["for_you"][0]["last"]["subject"], "start");
+        assert_eq!((v["for_you"][0]["project"].clone(), v["for_you"][1]["project"].clone()), (Value::Null, json!("projects/web")));
+    }
+
+    fn project(v: &Value, path: &str) -> Value {
+        v["projects"].as_array().unwrap().iter().find(|p| p["path"] == path).unwrap_or_else(|| panic!("no project {path:?}: {}", v["projects"])).clone()
+    }
+
+    #[test]
+    fn nested_projects_and_globs() {
+        let r = Repo::new("record-nested");
+        r.write(".githost/config", "plan: PLAN.md\nprojects:\n  exclude: [\"**/vendor/**\"]\n");
+        r.write("design/PLAN.md", "# Design\n");
+        r.write("design/notes/x.md", "# x\n");
+        r.write("design/notes/system/PLAN.md", "# System\n");
+        r.write("lib/vendor/z/PLAN.md", "# vendored\n");
+        r.commit(".hidden/PLAN.md", "# hidden\n", "one");
+        let v = run(&r, "refs/heads/main", &[]);
+        let mut rows: Vec<(String, Value)> = v["projects"].as_array().unwrap().iter().map(|p| (p["path"].as_str().unwrap().to_string(), p["parent"].clone())).collect();
+        rows.sort_by(|a, b| a.0.cmp(&b.0));
+        assert_eq!(rows, vec![("design".into(), Value::Null), ("design/notes/system".into(), json!("design"))], "the nearest project above; no dot-directories; excluded");
+        assert_eq!(project(&v, "design/notes/system")["plan"]["heading"], "System");
+        assert_eq!(v["status"], Value::Null);
+        assert_eq!(v["notes"][0]["project"], "design", "a plain directory belongs to the project above it");
+        // include narrows to its globs.
+        r.commit(".githost/config", "plan: PLAN.md\nprojects:\n  include: [\"design/*/*\"]\n", "two");
+        let v = run(&r, "refs/heads/main", &[]);
+        let rows: Vec<&str> = v["projects"].as_array().unwrap().iter().map(|p| p["path"].as_str().unwrap()).collect();
+        assert_eq!(rows, vec!["design/notes/system"]);
+        assert!(glob("**", "a/b") && glob("a/*", "a/b") && !glob("a/*", "a/b/c") && glob("**/vendor/**", "lib/vendor/z") && glob("**/vendor/**", "vendor"));
     }
 
     #[test]
     fn merging_main_into_a_project_branch_is_not_its_work() {
         let r = Repo::new("record-merge-main");
-        r.write(".githost/config", "status: STATUS.md\nprojects: [projects/]\n");
+        r.write(".githost/config", "status: STATUS.md\nbranch: project/{name}\n");
         r.commit("projects/a/STATUS.md", "# A\n\none\n", "a one");
         r.git(&["checkout", "-q", "-b", "project/a"]);
         let a2 = r.commit("projects/a/STATUS.md", "# A\n\ntwo\n", "a two");
@@ -850,19 +960,18 @@ mod tests {
         r.git(&["checkout", "-q", "project/a"]);
         r.git(&["merge", "-q", "--no-ff", "-m", "merge main", "main"]);
         let v = run(&r, "refs/heads/main", &[]);
-        let a = v["projects"].as_array().unwrap().iter().find(|p| p["name"] == "a").unwrap().clone();
+        let a = project(&v, "projects/a");
         assert_eq!((a["branch"]["ahead"].clone(), a["branch"]["behind"].clone()), (json!(1), json!(0)), "the merge of main isn't ahead");
         assert_eq!(a["branch"]["last"]["sha"], a2.to_string(), "the branch's last is its own work");
         assert_eq!(a["last"]["subject"], "a two");
         assert!(a["authors"].as_array().unwrap().iter().all(|x| x["name"] != "bob"), "{a}");
-        // Active first: b's work is newer than a's.
-        assert_eq!(v["projects"][0]["name"], "b");
+        assert_eq!(project(&v, "projects/b")["last"]["subject"], "b work");
     }
 
     #[test]
     fn merges_are_activity_but_not_authorship() {
         let r = Repo::new("record-merge");
-        r.write(".githost/config", "status: STATUS.md\nprojects: [projects/]\n");
+        r.write(".githost/config", "status: STATUS.md\n");
         r.commit("projects/a/STATUS.md", "# A\n\none\n", "one");
         r.git(&["checkout", "-q", "-b", "project/a"]);
         // Commit times are seconds: the walk orders by them.
@@ -871,7 +980,7 @@ mod tests {
         r.git(&["checkout", "-q", "main"]);
         r.git(&["merge", "-q", "--no-ff", "-m", "Merge project/a", "project/a"]);
         let v = run(&r, "refs/heads/main", &[]);
-        assert_eq!(v["projects"][0]["last"]["subject"], "two");
+        assert_eq!(project(&v, "projects/a")["last"]["subject"], "two");
         assert_eq!(v["activity"][0]["subject"], "Merge project/a");
         assert_eq!(v["activity"][0]["merge"], true);
     }
@@ -887,26 +996,31 @@ mod tests {
         // No keys: no status, no projects, still notes and branches.
         r.commit(".githost/config", "# nothing yet\n", "config");
         let v = run(&r, "refs/heads/main", &[]);
-        assert_eq!((v["githost"].clone(), v["status"].clone(), v["projects"].clone()), (json!(true), Value::Null, Value::Null));
+        assert_eq!((v["githost"].clone(), v["status"].clone(), v["projects"].clone()), (json!(true), Value::Null, json!([])));
         assert_eq!(v["branches"].as_array().unwrap().len(), 1);
         // Another folder, and a status list whose first file is missing.
-        r.commit(".githost/config", "status: [NOW.md, STATUS.md]\nprojects:\n  - work/teams/\n", "config 2");
+        r.write("work/teams/a/NOW.md", "# A now\n\nnow a\n");
+        r.commit(".githost/config", "status: [NOW.md, STATUS.md]\nprojects:\n  include: [\"work/**\"]\n", "config 2");
         let v = run(&r, "refs/heads/main", &[]);
         assert_eq!(v["status"]["path"], "STATUS.md");
         let ps = v["projects"].as_array().unwrap();
-        assert_eq!(ps.len(), 1);
-        assert_eq!((ps[0]["name"].clone(), ps[0]["path"].clone(), ps[0]["status_line"].clone()), (json!("a"), json!("work/teams/a"), json!("team a")), "a project's status file is the first status name it has");
+        assert_eq!(ps.len(), 1, "{ps:?}");
+        assert_eq!(
+            (ps[0]["name"].clone(), ps[0]["path"].clone(), ps[0]["status_line"].clone()),
+            (json!("a"), json!("work/teams/a"), json!("now a")),
+            "a project's status file is the first status name it has"
+        );
         // A config that doesn't parse: the places are absent.
         r.commit(".githost/config", "status: *x\n", "config 3");
         let v = run(&r, "refs/heads/main", &[]);
-        assert_eq!((v["status"].clone(), v["projects"].clone()), (Value::Null, Value::Null));
+        assert_eq!((v["status"].clone(), v["projects"].clone()), (Value::Null, json!([])));
         assert_eq!(v["config"]["parsed"]["error"], "line 1: a value can't start with * (quote it)");
     }
 
     #[test]
     fn plans_and_status_lines() {
         let r = Repo::new("record-plans");
-        r.write(".githost/config", "status: STATUS.md\nplan: [PLAN.md, ROADMAP.md]\nprojects: [projects/]\n");
+        r.write(".githost/config", "status: STATUS.md\nplan: [PLAN.md, ROADMAP.md]\n");
         r.write("STATUS.md", "# S\n");
         r.write("PLAN.md", "# The plan\n");
         r.write("projects/a/ROADMAP.md", "# A's road\n");
@@ -914,7 +1028,7 @@ mod tests {
         r.commit("projects/a/STATUS.md", "# A\n\n**Now:** going.\n", "one");
         let v = run(&r, "refs/heads/main", &[]);
         assert_eq!(v["plan"], json!({"path": "PLAN.md", "heading": "The plan"}));
-        let p = |n: &str| v["projects"].as_array().unwrap().iter().find(|p| p["name"] == n).unwrap().clone();
+        let p = |n: &str| project(&v, &format!("projects/{n}"));
         assert_eq!(p("a")["plan"], json!({"path": "projects/a/ROADMAP.md", "heading": "A's road"}));
         assert_eq!(p("a")["status_line"], "**Now:** going.");
         assert_eq!(p("b")["plan"], Value::Null);
@@ -953,12 +1067,16 @@ mod real {
     #[test]
     #[ignore]
     fn record_of_a_real_repository() {
-        let Ok(dir) = std::env::var("RECORD_REPO") else { return };
+        let Ok(dir) = std::env::var("RECORD_REPO") else {
+            return;
+        };
         let g = gix::open(&dir).unwrap();
         let mut tips = Vec::new();
         for r in g.references().unwrap().remote_branches().unwrap().flatten() {
             let name = r.name().as_bstr().to_string();
-            let Some(b) = name.strip_prefix("refs/remotes/origin/") else { continue };
+            let Some(b) = name.strip_prefix("refs/remotes/origin/") else {
+                continue;
+            };
             if b == "HEAD" {
                 continue;
             }
