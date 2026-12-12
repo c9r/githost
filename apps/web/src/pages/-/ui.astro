@@ -41,7 +41,7 @@ import IssueState from "../../components/collab/IssueState.astro";
 import MergeBox from "../../components/collab/MergeBox.astro";
 import ReviewForm from "../../components/collab/ReviewForm.astro";
 import Layout from "../../layouts/Layout.astro";
-import type { Commit, DiffFile, LogEntry, RepoDetail } from "../../lib/api";
+import type { Commit, DiffFile, GitEvent, LogEntry, RepoDetail } from "../../lib/api";
 import { commitPath, repoPath } from "../../lib/format";
 import { builder, events, merges, pull, rhea, sam, reader, reactions, writer } from "../../lib/ui-samples";
 
@@ -67,6 +67,15 @@ const H = 3600_000;
 const oid = (c: string) => c.repeat(40).slice(0, 40);
 const ZERO = oid("0");
 const repo = "atlas";
+// The feed's own sample (GitEvents, not a pull request's timeline): a push, a pull request opened,
+// approved and merged.
+const feedBase = { cursor: "", repo };
+const feedEvents: GitEvent[] = [
+  { ...feedBase, id: 1, at: now - 5 * 60_000, agent: "migration-planner-for-legacy-billing-v2", kind: "agent", type: "ref.updated", ref: "refs/heads/agents/migration/billing-regions", old: oid("5e6f"), new: oid("6f70"), reason: "push" },
+  { ...feedBase, id: 2, at: now - 3_600_000, agent: "builder-7", kind: "agent", type: "pull_request", action: "opened", number: 4, title: "Implement reverse geocoding", pull: true },
+  { ...feedBase, id: 3, at: now - 7_200_000, agent: "rhea", kind: "human", type: "pull_request_review", action: "submitted", number: 4, title: "Implement reverse geocoding", pull: true, state: "APPROVED", body: "Thanks: the fixture with ocean coordinates covers it." },
+  { ...feedBase, id: 4, at: now - 7_200_000, agent: "rhea", kind: "human", type: "pull_request", action: "closed", number: 4, title: "Implement reverse geocoding", pull: true, merged: true, merge_commit_sha: oid("3c4d"), merge_method: "merge", pull_request: { base: { ref: "main" } } },
+];
 const detail: RepoDetail = { name: repo, url: "http://example.invalid/atlas.git", role: "admin", defaultBranch: "refs/heads/main", createdAt: now - 96 * H, protected: ["refs/heads/main"], grants: [] };
 const log: LogEntry[] = [
   { seq: 4, agent: "rhea", kind: "human", ref: "refs/heads/main", old: oid("1a2b"), new: oid("3c4d"), at: now - 2 * H, reason: "merge" },
@@ -319,9 +328,9 @@ const iconNames = Object.keys(ICONS) as IconName[];
     <section id="feed" aria-labelledby="feed-h" class="stack">
       <h2 id="feed-h">Feed</h2>
       <p class="muted"><code>ActivityFeed</code> (an island with <code>live</code>; rendered once on the server without it):</p>
-      <ActivityFeed initial={[...events].reverse()} cursor="" />
+      <ActivityFeed initial={[...feedEvents].reverse()} cursor="" />
       <p class="muted">On an identity's own page (<code>agent="builder-7"</code>):</p>
-      <ActivityFeed initial={[...events].reverse().slice(0, -2)} cursor="" agent="builder-7" />
+      <ActivityFeed initial={[...feedEvents].reverse().slice(0, -2)} cursor="" agent="builder-7" />
     </section>
 
     <section id="feedback" aria-labelledby="feedback-h">
