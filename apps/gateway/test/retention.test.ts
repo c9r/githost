@@ -332,3 +332,22 @@ describe("check runs past 90 days", () => {
     });
   });
 });
+
+describe("storage size warning", () => {
+  it("past the threshold warns at most once a day, naming the largest tables by rows", async () => {
+    const { warnIfLarge, SIZE_WARN_BYTES } = await import("../src/storagewatch");
+    expect(SIZE_WARN_BYTES).toBe(2 * 1024 ** 3);
+    await runInDurableObject(repoStub(env, "ret/size"), async (_: Repo, state) => {
+      const sql = state.storage.sql;
+      put(sql, 50, Date.now(), 1);
+      const now = Date.now();
+      // A small repository is under 2 GB: nothing.
+      expect(await warnIfLarge(state.storage, "Repo DO ret/size", now)).toBeNull();
+      // With the threshold at 1 byte: one warning, naming repo_events first.
+      const msg = await warnIfLarge(state.storage, "Repo DO ret/size", now, 1);
+      expect(msg).toMatch(/^storage: Repo DO ret\/size holds \d+\.\d\d GB of SQLite \(warning at 2 GB; the cap is 10 GB; see docs\/RETENTION.md\)\. Largest tables by row count: repo_events ≈50/);
+      expect(await warnIfLarge(state.storage, "Repo DO ret/size", now + DAY - 1, 1)).toBeNull();
+      expect(await warnIfLarge(state.storage, "Repo DO ret/size", now + DAY, 1)).not.toBeNull();
+    });
+  });
+});

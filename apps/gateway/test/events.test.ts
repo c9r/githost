@@ -1,8 +1,9 @@
 // Events, queues, webhooks and notifications (MODEL.md §5) in the Workers runtime.
-import { SELF, createExecutionContext, createMessageBatch, env, getQueueResult, runInDurableObject } from "cloudflare:test";
+import { SELF, createExecutionContext, createMessageBatch, env, getQueueResult, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import worker from "../src/index";
 import { indexStub, repoStub } from "../src/env";
+import * as IR from "../src/events/index-reads";
 import type { Env } from "../src/env";
 import type { QueueBody, RepoEvent } from "../src/events/emit";
 import { fitting, ROUTES, router } from "../src/events/queue";
@@ -270,7 +271,7 @@ describe("index: repository deleted", () => {
       actor: { id: 0, login: "o", type: "User" }, at: new Date().toISOString(), payload,
     }) as unknown as QueueBody;
   const state = (v: number, rid = 9) => ({ type: "githost.state", v, repo: { id: rid, full_name: "acme/gone", visibility: "private" }, summary: { head: "main", refs: 1, updatedAt: 1, lastPush: null, openReviews: 0 }, reviews: [] }) as unknown as QueueBody;
-  const names = async (login: string) => ((await indexStub(env as unknown as Env).repoPage({ name: login, admin: false }, "", 100)) as { name: string }[]).map((r) => r.name);
+  const names = async (login: string) => ((await IR.repoPage(env, { name: login, admin: false }, "", 100)) as { name: string }[]).map((r) => r.name);
 
   it("drops the handle's access and summary, ignores late grants, and a recreated repository starts afresh", async () => {
     const ix = indexStub(env as unknown as Env);
@@ -303,9 +304,9 @@ describe("index: rows keyed by repository id", () => {
   const ix = () => indexStub(env as unknown as Env);
   const who = (name: string) => ({ name, admin: false });
   const view = async (name: string) => ({
-    marks: (await ix().events(who(name), { after: 0, limit: 100, repo: "acme/reused" })).events.map((e) => (e as unknown as { mark: string }).mark),
-    reviews: (await ix().reviewPage(who(name), { states: null, repo: "acme/reused", order: "recent", after: null, limit: 10 })).reviews.map((r) => (r as { title: string }).title),
-    listed: ((await ix().repoPage(who(name), "", 100)) as { name: string; defaultBranch: string | null }[]).filter((r) => r.name === "acme/reused").map((r) => r.defaultBranch),
+    marks: (await IR.events(env, who(name), { after: 0, limit: 100, repo: "acme/reused" })).events.map((e) => (e as unknown as { mark: string }).mark),
+    reviews: (await IR.reviewPage(env, who(name), { states: null, repo: "acme/reused", order: "recent", after: null, limit: 10 })).reviews.map((r) => (r as { title: string }).title),
+    listed: ((await IR.repoPage(env, who(name), "", 100)) as { name: string; defaultBranch: string | null }[]).filter((r) => r.name === "acme/reused").map((r) => r.defaultBranch),
   });
 
   it("a repository recreated under a used name (a new id) shares nothing with the old one, even with no deletion seen", async () => {
@@ -338,9 +339,9 @@ describe("index: rows keyed by repository id", () => {
       { type: "githost.state", v: 1, repo: { id: 110, full_name: R, visibility: "private" }, summary: null, reviews: [{ kind: "pull", id: 7, state: "open", updated_at: 1, data: { title: "legacy pr" } }] } as unknown as QueueBody,
     ]);
     const seenBy = async () => ({
-      events: (await ix().events(who("lee"), { after: 0, limit: 500, repo: R })).events.length,
-      reviews: (await ix().reviewPage(who("lee"), { states: null, repo: R, order: "recent", after: null, limit: 10 })).reviews.length,
-      listed: ((await ix().repoPage(who("lee"), "", 100)) as { name: string }[]).some((r) => r.name === R),
+      events: (await IR.events(env, who("lee"), { after: 0, limit: 500, repo: R })).events.length,
+      reviews: (await IR.reviewPage(env, who("lee"), { states: null, repo: R, order: "recent", after: null, limit: 10 })).reviews.length,
+      listed: ((await IR.repoPage(env, who("lee"), "", 100)) as { name: string }[]).some((r) => r.name === R),
     });
     expect(await seenBy()).toEqual({ events: n, reviews: 1, listed: true });
     // As before the id columns: these rows have no rid, and the backfill starts over.
@@ -348,17 +349,14 @@ describe("index: rows keyed by repository id", () => {
       for (const t of ["access", "team_grants", "review_index", "feed"]) state.storage.sql.exec(`UPDATE ${t} SET rid = NULL WHERE repo = ?`, R);
       state.storage.sql.exec("DELETE FROM ix_meta");
     });
-    // A fresh instance reads them through their handle until the backfill is done.
+    // DB_INDEX hides rows without an id (it reads `rid` as it is) until the backfill gives them one.
+    await ix().remirror(R);
+    while (await runDurableObjectAlarm(ix()));
+    expect(await seenBy()).toEqual({ events: 0, reviews: 0, listed: false });
     const { Index, BACKFILL_ROWS } = await import("../src/events/index-do");
     expect(BACKFILL_ROWS).toBe(2000);
     await runInDurableObject(ix() as unknown as DurableObjectStub, async (_o, state) => {
       const fresh = new Index(state as unknown as DurableObjectState, env as unknown as Env);
-      const probe = async () => ({
-        events: (await fresh.events(who("lee"), { after: 0, limit: 500, repo: R })).events.length,
-        reviews: fresh.reviewPage(who("lee"), { states: null, repo: R, order: "recent", after: null, limit: 10 }).reviews.length,
-        listed: fresh.repoPage(who("lee"), "", 100).some((r) => r.name === R),
-      });
-      expect(await probe()).toEqual({ events: n, reviews: 1, listed: true });
       let steps = 0;
       while (fresh.backfill().left) if (++steps > 1000) throw new Error("backfill never ends");
       const nulls = ["access", "review_index", "feed"].map((t) => state.storage.sql.exec<{ c: number }>(`SELECT COUNT(*) AS c FROM ${t} WHERE repo = ? AND rid IS NULL`, R).one().c);
@@ -366,8 +364,11 @@ describe("index: rows keyed by repository id", () => {
       // Three 600 KB rows: no step takes more than 1 MiB of them, so it took at least two more.
       expect(steps).toBeGreaterThanOrEqual(2);
       expect(state.storage.sql.exec<{ c: number }>("SELECT COUNT(*) AS c FROM feed WHERE repo = ? AND rid = 110", R).one().c).toBe(n);
-      expect(await probe()).toEqual({ events: n, reviews: 1, listed: true });
     });
+    // The backfill's updates reach DB_INDEX through the mirror like any write.
+    await ix().remirror(R);
+    while (await runDurableObjectAlarm(ix()));
+    expect(await seenBy()).toEqual({ events: n, reviews: 1, listed: true });
   });
 });
 
@@ -387,9 +388,9 @@ describe("index: public repositories in cross-repository views", () => {
   const ann = { name: "ann", admin: false };
   const seen = async (p: typeof zed) => {
     const ix = indexStub(env as unknown as Env);
-    const events = (await ix.events(p, { after: 0, limit: 100, repo: "acme/vis" })).events.length;
-    const reviews = (await ix.reviewPage(p, { states: null, repo: "acme/vis", order: "recent", after: null, limit: 10 })).reviews.length;
-    const listed = ((await ix.repoPage(p, "", 100)) as { name: string }[]).some((r) => r.name === "acme/vis");
+    const events = (await IR.events(env, p, { after: 0, limit: 100, repo: "acme/vis" })).events.length;
+    const reviews = (await IR.reviewPage(env, p, { states: null, repo: "acme/vis", order: "recent", after: null, limit: 10 })).reviews.length;
+    const listed = ((await IR.repoPage(env, p, "", 100)) as { name: string }[]).some((r) => r.name === "acme/vis");
     return { events, reviews, listed };
   };
 
@@ -419,7 +420,7 @@ describe("index: org facts (who reads a repository, as can() says)", () => {
   const team = (id: number, slug: string) => ({ id, slug, name: slug });
   const ix = () => indexStub(env as unknown as Env);
   const readers = async (...logins: string[]) => ((await ix().readersOf([{ repo: "acme2/proj", logins }])) as Record<string, string[]>)["acme2/proj"].sort();
-  const role = async (login: string) => (((await ix().repoPage({ name: login, admin: false }, "", 100)) as { name: string; role: string }[]).find((r) => r.name === "acme2/proj")?.role ?? null);
+  const role = async (login: string) => (((await IR.repoPage(env, { name: login, admin: false }, "", 100)) as { name: string; role: string }[]).find((r) => r.name === "acme2/proj")?.role ?? null);
 
   it("owner, base role, teams by id with cascades, and site admins; late events resurrect nothing", async () => {
     await ix().ingest([
@@ -507,12 +508,12 @@ describe("index: org facts (who reads a repository, as can() says)", () => {
     ]);
     const who = async (repo: string, ...logins: string[]) => ((await ix().readersOf([{ repo, logins }])) as Record<string, string[]>)[repo].sort();
     const roleOn = async (login: string, repo: string) =>
-      (((await ix().repoPage({ name: login, admin: false }, "", 100)) as { name: string; role: string }[]).find((r) => r.name === repo)?.role ?? null);
+      (((await IR.repoPage(env, { name: login, admin: false }, "", 100)) as { name: string; role: string }[]).find((r) => r.name === repo)?.role ?? null);
     // Logins in any case (the Index keeps them lowercased): "Uma" and "UMA" are one User, and repos owned by "Uma-Bot" are its Bot's.
     // A User's Bot: the User reads and administers it, as can() says; outsiders get nothing.
     expect(await who("uma-bot/tools", "uma", "zed")).toEqual(["uma"]);
     expect(await roleOn("uma", "uma-bot/tools")).toBe("admin");
-    expect(((await ix().ownerRepoPage({ name: "Uma", admin: false }, "uma-bot", false, "", 10)) as { role: string | null }[]).map((r) => r.role)).toEqual(["admin"]);
+    expect(((await IR.ownerRepoPage(env, { name: "Uma", admin: false }, "uma-bot", false, "", 10)) as { role: string | null }[]).map((r) => r.role)).toEqual(["admin"]);
     // An organization's Bot (as the acceptance agents are): the org's owners get nothing from it.
     expect(await who("org-bot/tools", "olga", "botorg", "zed")).toEqual([]);
     expect(await roleOn("olga", "org-bot/tools")).toBe(null);

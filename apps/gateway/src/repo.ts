@@ -60,6 +60,7 @@ const SYSTEM: Actor = { repo: "", name: "admin", kind: "admin" };
 import { searchDocs } from "./issues/search";
 import { retain, retainBy } from "./retention";
 import { normalizePattern } from "./patterns";
+import { warnIfLarge } from "./storagewatch";
 
 /** Refs per page of a streamed advertisement (~80 bytes each on the wire). */
 export const ADVERTISE_PAGE = 2000;
@@ -587,6 +588,8 @@ export class Repo extends DurableObject<Env> {
 
   /** What this repository keeps only for a while (src/retention.ts, docs/RETENTION.md): one bounded page of each, when due. */
   private async retention(now: number): Promise<void> {
+    // Past 2 GB, a daily warning naming the largest tables (src/storagewatch.ts).
+    await warnIfLarge(this.ctx.storage, `Repo DO ${repoIdentity(this.sql)?.full_name ?? this.meta("key") ?? this.ctx.id.toString()}`, now);
     await this.outbox.prune(now);
     await retain(this.ctx.storage, "ci_events", now, (t) => pruneCiEvents(this.sql, t));
     await retain(this.ctx.storage, "hook_deliveries", now, (t) => hooks.pruneDeliveries(this.sql, t));

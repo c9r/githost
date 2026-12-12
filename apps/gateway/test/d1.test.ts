@@ -95,9 +95,10 @@ describe("D1 in the subrequest budget", () => {
   });
 });
 
-describe("migrate() (admin, after a deploy)", () => {
-  it("returns the Index's D1 versions, and is idempotent (the Registry's is sync(): registry-mirror.test.ts)", async () => {
-    expect(await e.INDEX.get(e.INDEX.idFromName("index")).migrate()).toEqual({ "d1:index": D1_MIGRATIONS.index.length });
-    expect(await e.INDEX.get(e.INDEX.idFromName("index")).migrate()).toEqual({ "d1:index": D1_MIGRATIONS.index.length });
+describe("sync() (after a deploy: src/mirror-sync.ts)", () => {
+  it("each writer applies its D1 migrations and reports nothing pending, idempotently", async () => {
+    for (const stub of [e.REGISTRY.get(e.REGISTRY.idFromName("registry")), e.INDEX.get(e.INDEX.idFromName("index"))])
+      for (let i = 0; i < 2; i++) expect(await stub.sync()).toMatchObject({ pending: 0, pruning: false });
+    expect(await e.DB_INDEX.prepare("SELECT count(*) AS n FROM sqlite_master WHERE name = 'feed'").first("n")).toBe(1);
   });
 });
