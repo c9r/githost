@@ -19,7 +19,7 @@
 // removed when the suite ends, its log is kept. Node built-ins only.
 import { execFileSync, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { copyFileSync, cpSync, createWriteStream, existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { copyFileSync, cpSync, createWriteStream, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -286,6 +286,18 @@ function finish() {
   const skipped = available.filter((s) => !chosen.includes(s)).map((s) => s.name);
   console.log(`\n${failed.length ? `FAILED: ${failed.map((r) => r.name).join(", ")}` : "all passed"} in ${wall}s` +
     (skipped.length ? ` (not run: ${skipped.join(", ")})` : ""));
+  // In a CI job (GITHUB_ACTIONS), the run dir goes with the job's directory: put each failed
+  // suite's last lines in the job's log, folded, so the failure can be read where it's reported.
+  if (process.env.GITHUB_ACTIONS === "true") {
+    for (const r of failed) {
+      if (!existsSync(r.log)) continue;
+      const lines = readFileSync(r.log, "utf8").split("\n");
+      console.log(`::group::${r.name}: last ${Math.min(lines.length, 200)} of ${lines.length} log lines`);
+      console.log(lines.slice(-200).join("\n"));
+      console.log("::endgroup::");
+      console.log(`::error title=gate: ${r.name} failed::${r.why ?? "failed"}; its log's last lines are in the group above`);
+    }
+  }
   rmSync(bin, { recursive: true, force: true });
   process.exit(failed.length ? 1 : 0);
 }

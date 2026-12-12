@@ -7,6 +7,13 @@
 #   merge_group:  the full gate (scripts/gate.mjs, every suite; ui when apps/web or tests/ui
 #                 changed), once per landing, against exactly what will land.
 #
+# One exception: a pull request whose head already contains its base's tip gets the full gate on
+# pull_request too. githost's queue fast-forwards a REBASE group onto an unchanged base, so that
+# group *is* the head commit, and the head's passing `gate` would satisfy the queue without the
+# full gate ever running (GitHub's rebase always makes new commits, so there it can't happen).
+# If the base moves before the pull request lands, its group is a new commit and gets the full
+# gate as a merge_group run anyway.
+#
 # The runner passes jobs a clean environment (PATH, USER, LOGNAME; HOME and TMPDIR in the job's
 # own directory), so where the machine keeps its toolchains and caches comes from the
 # repository's variables: CARGO_HOME, RUSTUP_HOME, CARGO_TARGET_DIR (kept between runs: a cold
@@ -19,9 +26,11 @@ on:
   pull_request:
   merge_group:
 
+# A newer push to a pull request cancels its older run. One gate on the machine at a time is the
+# runner's (one job slot), not a concurrency group's: a group would cancel a waiting run whenever
+# a newer one arrived, failing a queue entry or another pull request's check.
 concurrency:
-  # One gate on the machine at a time; the queue builds one group at a time already.
-  group: gate-${{ github.event_name }}-${{ github.event.pull_request.number || 'queue' }}
+  group: gate-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -52,6 +61,9 @@ jobs:
       - name: Gate
         run: |
           if [ "$GITHUB_EVENT_NAME" = merge_group ]; then
+            node scripts/gate.mjs
+          elif git merge-base --is-ancestor "$GATE_BASE" HEAD 2>/dev/null; then
+            echo "The head contains its base's tip: a REBASE group would be this very commit, so the full gate runs here."
             node scripts/gate.mjs
           else
             node scripts/gate.mjs --only tsc,unit
