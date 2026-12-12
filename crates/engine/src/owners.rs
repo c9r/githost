@@ -223,7 +223,7 @@ pub fn owner_sets<'a>(rules: &[Rule], paths: impl Iterator<Item = &'a str>, b: &
 /// for merging `head` into `base`: the
 /// CODEOWNERS at `base`, and every path changed between merge-base(base, head) and `head`.
 /// `file: null` (and no sets) when the base has no CODEOWNERS.
-pub fn for_merge(g: &gix::Repository, base: ObjectId, head: ObjectId) -> Res<Value> {
+pub fn for_merge(g: &gix::Repository, base: ObjectId, head: ObjectId, changed: Option<&[String]>) -> Res<Value> {
     let root = g.find_commit(base)?.tree()?;
     let mut found = None;
     for loc in LOCATIONS {
@@ -240,6 +240,24 @@ pub fn for_merge(g: &gix::Repository, base: ObjectId, head: ObjectId) -> Res<Val
         return Ok(json!({"file": file, "sets": [], "unowned": 0, "unowned_sample": [], "paths": 0, "truncated": false, "error": "CODEOWNERS is over 3 MB: ignored"}));
     }
     let rules = parse(&String::from_utf8_lossy(&data));
+    let owned;
+    let paths: &[String] = match changed {
+        Some(p) => p,
+        None => {
+            owned = changed_paths(g, base, head, MAX_PATHS)?;
+            &owned
+        }
+    };
+    let (d, truncated) = decide(&rules, paths.iter().map(String::as_str), MAX_PATHS, MAX_STEPS);
+    let sets: Vec<Value> = d.sets.into_iter().map(|s| json!({"pattern": s.pattern, "owners": s.owners, "paths": s.paths, "sample": s.sample})).collect();
+    Ok(json!({"file": file, "sets": sets, "unowned": d.unowned, "unowned_sample": d.unowned_sample, "paths": d.looked, "truncated": truncated}))
+}
+
+/// Every path changed between merge-base(base, head) and `head`, in path order: what a pull request
+/// of `head` into `base` changes (a rename counts both its paths). Stops one past `max`, so a
+/// caller sees `len() > max` when there are more. The pull request's own paths, for code owners and
+/// for overlap (the gateway's branch_paths once a pull request states its base).
+pub fn changed_paths(g: &gix::Repository, base: ObjectId, head: ObjectId, max: usize) -> Res<Vec<String>> {
     let from = g.merge_base(base, head).ok().flatten().map(|m| m.detach());
     let old = match from {
         Some(c) => Some(g.find_commit(c)?.tree()?),
@@ -249,7 +267,7 @@ pub fn for_merge(g: &gix::Repository, base: ObjectId, head: ObjectId) -> Res<Val
     let mut paths: Vec<String> = Vec::new();
     use gix::object::tree::diff::ChangeDetached as C;
     for c in g.diff_tree_to_tree(old.as_ref(), Some(&new), None)? {
-        if paths.len() > MAX_PATHS {
+        if paths.len() > max {
             break; // one over is enough to know it's truncated
         }
         if c.entry_mode().is_tree() {
@@ -266,9 +284,7 @@ pub fn for_merge(g: &gix::Repository, base: ObjectId, head: ObjectId) -> Res<Val
     // In path order, so each sample is the first paths of its area as a reader would list them
     // (the diff walks trees breadth-first).
     paths.sort_unstable();
-    let (d, truncated) = decide(&rules, paths.iter().map(String::as_str), MAX_PATHS, MAX_STEPS);
-    let sets: Vec<Value> = d.sets.into_iter().map(|s| json!({"pattern": s.pattern, "owners": s.owners, "paths": s.paths, "sample": s.sample})).collect();
-    Ok(json!({"file": file, "sets": sets, "unowned": d.unowned, "unowned_sample": d.unowned_sample, "paths": d.looked, "truncated": truncated}))
+    Ok(paths)
 }
 
 /// Owner sets for `paths`, within the caps: at most `max_paths` paths, `steps` glob steps and

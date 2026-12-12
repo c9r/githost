@@ -11,6 +11,7 @@ Versions are below 1.0. A release that needs something from operators bumps the 
 
 ## Unreleased
 
+- **Behavior — API:** overlap measures a branch with an open pull request against the pull request's base: the paths from the merge base of base and head to its head, replacing the paths recorded at push seconds after each push. A branch cut from `stable` with a pull request into `stable` no longer overlaps work on `stable`'s own divergence from the default branch. Branches stacked with no pull request between them are measured against the default branch, as before. No action needed.
 - **Backups:** the accounts backup now records the plan set for each person and organization, when plans are configured, and `pnpm backup restore-all` sets it back as it was. Stripe billing doesn't carry over to a new instance: connect a paying account's billing again there. Until then, an administrator reconciles those accounts' plans against Stripe's dashboard (docs/BACKUP.md).
 
 ## v0.3.1 (2026-12-12, 6e71ee80)

@@ -3,8 +3,9 @@
 // push prints the overlap (`remote:` lines naming who, which branch, which pull request, how long
 // ago); both agents get collab.overlap in their notifications (reason subscribed); GET …/overlaps
 // and the pull request page show it; merging the pull request removes its rows; a change to
-// AGENTS.md on the default branch reaches the agents with open work. The push's subrequests are
-// a push's without overlap (+0).
+// AGENTS.md on the default branch reaches the agents with open work; a pull request into a branch
+// other than main is measured against that base. The push's subrequests are a push's without
+// overlap (+0).
 import { createHash } from "node:crypto";
 import { writeFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -210,6 +211,34 @@ export async function overlap(t) {
     eq((await ok("GET", `${V}/overlaps?ref=st/base`, as(pia))).map((h) => h.branch), [], "st/base's overlaps leave out the pull request into it");
     const page = await ok("GET", `${V}/pulls/${into.number}/page`, as(quin));
     eq(page.overlaps.body.map((o) => o.branch), [], "the pull request page leaves out its base");
+  });
+
+  await check("overlap: a pull request is measured against its base: a branch cut from stable, into stable, doesn't carry stable's divergence from main", async () => {
+    // stable diverges from main in src/stable.ts; rel/feat, cut from stable, changes src/feat.ts and
+    // asks to merge into stable; rel/other, from main, changes only src/stable.ts.
+    await branch("stable", pia, ["src/stable.ts"]);
+    await git(work, "checkout", "-q", "-B", "rel/feat", "stable");
+    writeFileSync(join(work, "src/feat.ts"), `rel/feat ${Math.random()}\n`);
+    await git(work, "add", ".");
+    await git(work, "commit", "-qm", "rel/feat: a feature for stable");
+    eq((await sh("git", ["push", remote(R, quin), "rel/feat"], work)).code, 0, "push rel/feat");
+    // At push, before a pull request states its base, the branch is measured against main.
+    await poll(() => ok("GET", `${V}/overlaps?path=src/feat.ts`, as(quin)), (l) => l.some((h) => h.branch === "rel/feat"), "rel/feat indexed");
+    const rel = await ok("POST", `${V}/pulls`, { ...as(quin), body: { title: "A feature for stable", head: "rel/feat", base: "stable" } });
+    // The pull request's code owners pass measures merge-base(stable, head)..head: src/feat.ts only.
+    await poll(
+      () => ok("GET", `${V}/overlaps?path=src/stable.ts`, as(quin)),
+      (l) => !l.some((h) => h.branch === "rel/feat"),
+      "rel/feat measured against stable",
+    );
+    const out = await branch("rel/other", bot2, ["src/stable.ts"]);
+    expect(!/on rel\/feat/.test(out), `rel/other's push doesn't name rel/feat: ${out}`);
+    const rows = await ok("GET", `${V}/overlaps?ref=rel/other`, as(quin));
+    expect(!rows.some((h) => h.branch === "rel/feat"), `rel/other's overlaps: ${JSON.stringify(rows.map((h) => h.branch))}`);
+    expect(rows.some((h) => h.branch === "stable"), `stable's own change is still an overlap: ${JSON.stringify(rows.map((h) => h.branch))}`);
+    const page = await ok("GET", `${V}/pulls/${rel.number}/page`, as(quin));
+    expect(!page.overlaps.body.some((o) => o.branch === "rel/other"), `#${rel.number}'s page: ${JSON.stringify(page.overlaps.body.map((o) => o.branch))}`);
+    eq((await ok("GET", `${V}/overlaps?path=src/feat.ts`, as(quin))).filter((h) => h.branch === "rel/feat").length, 1, "rel/feat keeps its own path");
   });
 
   await check("overlap: merging the pull request removes its rows; deleting a branch removes its rows", async () => {
