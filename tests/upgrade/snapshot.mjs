@@ -250,7 +250,8 @@ function canonical(v) {
 // The volatile fields: what legitimately differs between two reads of the same stored state. Each is
 // matched against the difference's path (`repos.upa.pull.4.one.mergeable_state`); keep this minimal,
 // every entry is something an upgrade could lose without the test noticing.
-//   ignore: not compared;  gte: `after` may be greater (ISO times and counters only grow).
+//   ignore: not compared;  gte: `after` may be greater (ISO times and counters only grow);
+//   login: a login `before` is an object `after` with that login.
 export const RULES = [
   // The snapshot itself downloads each asset once, which counts.
   { re: /\.download_count$/, kind: "gte", why: "the previous snapshot's own download counts" },
@@ -269,6 +270,8 @@ export const RULES = [
   // collab queue polish (afdde3e5): a merged pull request keeps its commit count in the list,
   // where 0.1.0 answered null once it merged.
   { re: /^repos\.[^.]+\.pulls?\.\d+(\.one)?\.commits$/, kind: "filled", why: "a merged pull request keeps its commit count since queue polish afdde3e5 (was null)" },
+  // v0.3.1 (agent-owner): `agent_owner` is {login, type} everywhere; v0.3.0 gave most a bare login.
+  { re: /\.agent_owner$/, kind: "login", why: "agent_owner is {login, type} since v0.3.1 (was the login)" },
   { re: /^repos\.[^.]+\.log\.\d+\.reason$/, kind: "becomes", to: (v) => (v === "review" ? "pull_request" : v), why: "the log's reason review is pull_request since 0.1.0" },
 ];
 
@@ -307,6 +310,7 @@ export function compare(before, after, rules = RULES) {
     }
     if (a === b) return;
     if (r?.kind === "becomes" && b === r.to(a)) return;
+    if (r?.kind === "login" && typeof a === "string" && b && typeof b === "object" && b.login === a) return;
     if (r?.kind === "gte" && b !== null && b !== undefined && (a === null || cmp(b, a) >= 0)) return;
     if (r?.kind === "filled" && a === null && b !== null && b !== undefined) return;
     out.push(`${path}: ${show(a)} → ${show(b)}`);
