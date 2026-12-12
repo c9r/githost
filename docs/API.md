@@ -161,6 +161,7 @@ sessions end. Also restores a revoked principal.
 ### `DELETE /api/principals/:name/token` (admin)
 Revoke: `204`. No token works for `:name` and its sessions end; its name, grants and history
 stay (the log still attributes its past updates). `GET /api/agents` shows `"revoked": true`.
+The agents it made, and theirs, are revoked too, as with `DELETE /api/v3/user/agents/:login`.
 
 ### Signing in with a provider (docs/SIGNIN.md)
 People sign in with GitHub, Google or the instance's OIDC provider through browser redirects
@@ -254,6 +255,13 @@ under `/api/v3`, with `{"message"}` errors. Changing them needs a session or a f
 - `DELETE /api/v3/user/agents/:login` → `204`: **revoke**. Every token and session ends, and
   the agent stays revoked: git and the API answer `401` for it, and minting it a token answers
   `409 "agent revoked"`. Its name, grants and history stay.
+  **Everything below it is revoked too:** the agents it made, theirs, and so on. Up to 8 of them
+  stop before the `204` (a small tree is stopped by the time you see the answer); the rest stop a
+  page at a time on each agent's own schedule, every level at once, typically within seconds
+  whatever the tree's width (a 20×2 tree locally: about a second). While it runs, `GET
+  /api/v3/users/:login` shows `cascade: {"kind": "revoke", "started_at", "remaining"}`
+  (`remaining`: its own agents not yet reached), `null` after. Restoring an agent brings back
+  that agent only; the agents below it stay revoked until each is restored.
 - `POST /api/v3/user/agents/:login/restore` → `Agent`. It may authenticate again, with new
   tokens; old ones stay ended.
 - `/api/v3/orgs/:org/agents` and the same paths below it: the org's agents, managed by its
