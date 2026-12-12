@@ -4,6 +4,11 @@ import type { Env } from "../env";
 import type { NotifySpec, RepoRef } from "./emit";
 import { pruneByTime, retain, retainBy } from "../retention";
 import inbox0002 from "../../migrations/inbox/0002-threads-age.sql";
+import inbox0003 from "../../migrations/inbox/0003-involve.sql";
+import { handleOf } from "./emit";
+import { type Involved, keepInvolved, searchInvolved } from "../search/involve";
+import type { MetaQuery } from "../search/metaquery";
+import type { Page } from "../search/repo";
 import retention0001 from "../../migrations/retention/0001-due.sql";
 import { warnIfLarge } from "../storagewatch";
 
@@ -19,7 +24,10 @@ export interface Delivery {
   event: string;
   repo: RepoRef;
   subject: NotifySpec["subject"];
-  reason: NotifySpec["participants"][number]["reason"];
+  /** A notification's reason; absent when the delivery only carries `involved`. */
+  reason?: NotifySpec["participants"][number]["reason"];
+  /** The item's snapshot, for involvement search (search/involve.ts): the recipient is involved, or owns an agent that is. */
+  involved?: Involved;
   /** Who caused it: the page's Who mark. */
   actor?: { login: string; type: string };
   at: number;
@@ -86,6 +94,7 @@ export const INBOX_MIGRATIONS: readonly Migration[] = [
   baseline("inbox", (s) => inboxBaseline(s.sql)),
   { aspect: "inbox", version: 2, name: "threads-age", sql: inbox0002 },
   { aspect: "retention", version: 1, name: "due", sql: retention0001 },
+  { aspect: "inbox", version: 3, name: "involve", sql: inbox0003 },
 ];
 
 /** A thread goes 5 months (152 days) after its last update, read or not, as on GitHub (docs/RETENTION.md). */
@@ -108,6 +117,15 @@ export class Inbox extends DurableObject<Env> {
   /** Upsert the event's thread: unread again, newest reason and title. Idempotent per event. */
   async deliver(d: Delivery): Promise<boolean> {
     if (this.sql.exec("SELECT 1 FROM seen WHERE event = ?", d.event).toArray().length) return false;
+    if (d.involved) {
+      const item = d.involved;
+      this.ctx.storage.transactionSync(() => keepInvolved(this.sql, { ...d.repo, handle: handleOf(d.repo.full_name) }, item));
+    }
+    if (!d.reason) {
+      this.sql.exec("INSERT OR IGNORE INTO seen VALUES (?, ?)", d.event, Date.now());
+      return true;
+    }
+    const reason = d.reason;
     const key = `${d.repo.full_name}|${d.subject.type}|${d.subject.number ?? d.subject.url}`;
     this.ctx.storage.transactionSync(() => {
       this.sql.exec("INSERT INTO seen VALUES (?, ?)", d.event, Date.now());
@@ -119,7 +137,7 @@ export class Inbox extends DurableObject<Env> {
         d.repo.full_name,
         JSON.stringify(d.repo),
         JSON.stringify(d.subject),
-        d.reason,
+        reason,
         d.at,
         d.event,
         d.actor ? JSON.stringify(d.actor) : null,
@@ -130,6 +148,11 @@ export class Inbox extends DurableObject<Env> {
     });
     await retainBy(this.ctx.storage, "threads", d.at + THREAD_KEEP_MS);
     return true;
+  }
+
+  /** Involvement search for this principal (search/involve.ts searchInvolved), in the repositories `readable` names. */
+  searchInvolved(q: MetaQuery, readable: string[], kinds: { issues: boolean; pulls: boolean }, page: Page) {
+    return searchInvolved(this.sql, q, readable, kinds, page);
   }
 
   /** Threads past 5 months, a page at a time (src/retention.ts). */
