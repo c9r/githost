@@ -16,6 +16,7 @@ import core0002 from "../../migrations/core/0002-r2-layout.sql";
 import ci0002 from "../../migrations/ci/0002-run-title.sql";
 import retention0001 from "../../migrations/retention/0001-due.sql";
 import ci0003 from "../../migrations/ci/0003-retention.sql";
+import access0002 from "../../migrations/access/0002-invitations.sql";
 import ci0004 from "../../migrations/ci/0004-archive.sql";
 import search0001 from "../../migrations/search/0001-repo.sql";
 import ci0005 from "../../migrations/ci/0005-in-flight.sql";
@@ -173,4 +174,5 @@ export const REPO_MIGRATIONS: readonly Migration[] = [
   { aspect: "ci", version: 5, name: "in-flight", sql: ci0005 },
   { aspect: "queue", version: 1, name: "merge-queue", sql: queue0001 },
   { aspect: "plans", version: 1, name: "ci-charges", sql: plans0001 },
+  { aspect: "access", version: 2, name: "invitations", sql: access0002 },
 ];

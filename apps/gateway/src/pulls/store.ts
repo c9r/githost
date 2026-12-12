@@ -15,7 +15,7 @@ import { actorDecider, askReview, mergeDecisionHolds, reopenMerge, reviewCheck, 
 import { type Blocker, gate, type Methods, ruleFor, type Who } from "./gate";
 import { type HeadChecks, headChecks, requiredFailing } from "./checks";
 import { autoMergeDue, disableAutoMerge, pusherMayMerge } from "./automerge";
-import { dequeue, type Entry, entryWithPosition, queueChecksChanged, queueOf } from "./queue";
+import { dequeue, type Entry, entryWithPosition, groupChecks, type ListedEntry, queueChecksChanged, queueOf } from "./queue";
 import {
   type CommentData,
   type Db,
@@ -75,7 +75,7 @@ export type PullData = {
   provenance?: PullProvenance;
   /** Does its base merge through a queue, and its entry there (pulls/queue.ts). */
   queueRequired?: boolean;
-  queue?: (Entry & { position: number }) | null;
+  queue?: (Entry & { position: number; checks?: ListedEntry["checks"] }) | null;
 };
 
 /** Rows as SQL returns them: `waitingOn` is JSON text. */
@@ -267,8 +267,15 @@ const mustPull = (sql: SqlStorage, n: number) => pullRow(sql, n) ?? refuse(404, 
 
 export function pullData(sql: SqlStorage, rows: PullRow[], issues: IssueData[]): PullData[] {
   // The merge queue, per base (one rule lookup each) and per pull (one indexed read): lists carry it too.
-  const queued = new Map<string, boolean>();
-  const queueRequired = (base: string) => queued.get(base) ?? (queued.set(base, !!queueOf(sql, base)), queued.get(base)!);
+  const queues = new Map<string, ReturnType<typeof queueOf>>();
+  const queueAt = (base: string) => (queues.has(base) ? queues.get(base)! : (queues.set(base, queueOf(sql, base)), queues.get(base)!));
+  const queueRequired = (base: string) => !!queueAt(base);
+  // With its merge group's required checks (rows of this DO), so the pull request page shows them
+  // without asking CI again.
+  const entry = (p: PullRow) => {
+    const e = entryWithPosition(sql, p.id);
+    return e ? { ...e, checks: groupChecks(sql, e, queueAt(p.target)!.contexts) } : null;
+  };
   return rows.map((p) => ({
     pull: p,
     issue: issues.find((i) => i.number === p.id)!,
@@ -276,7 +283,7 @@ export function pullData(sql: SqlStorage, rows: PullRow[], issues: IssueData[]):
     commits: 0,
     checked: sql.exec<{ checked: string | null }>("SELECT checked FROM reviews WHERE id = ?", p.id).one().checked,
     queueRequired: queueRequired(p.target),
-    queue: queueRequired(p.target) ? entryWithPosition(sql, p.id) : null,
+    queue: queueRequired(p.target) ? entry(p) : null,
   }));
 }
 

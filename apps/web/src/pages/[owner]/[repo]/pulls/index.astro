@@ -21,7 +21,7 @@ import ListSheet from "../../../../components/collab/ListSheet.astro";
 import RecentPushes from "../../../../components/collab/RecentPushes.astro";
 import Layout from "../../../../layouts/Layout.astro";
 import { kindOf, ms, names, ownersOf, type Pull } from "../../../../lib/collab";
-import { comparePath, pullPath, repoIssuesPath, repoPullsPath, repoParam } from "../../../../lib/format";
+import { comparePath, pullPath, queuePath, repoIssuesPath, repoPullsPath, repoParam } from "../../../../lib/format";
 import { viewerCan } from "../../../../lib/can";
 import { recentPushes } from "../../../../lib/propose";
 import { flash, load } from "../../../../lib/page";
@@ -69,12 +69,15 @@ const waits = (p: Pull) => {
   if (w.kind === "reviewers") return { text: w.logins.length ? `Ready for review: ${names(w.logins)}` : "Ready for review", tone: "reviewers" as const, icon: "eye" as const, check: null };
   return { text: w.logins.length ? `Ready to merge: ${names(w.logins)}` : "Ready to merge", tone: "merger" as const, icon: "git-merge" as const, check: null };
 };
+// Branches whose merge queue has a pull request on this page in it (no extra call: the list carries
+// each one's entry), to link their queue pages from the head.
+const queued = [...new Set(list.items.filter((p) => p.merge_queue_entry).map((p) => p.base.ref))];
 const caption = `${state === "all" ? "All" : state === "open" ? "Open" : "Closed"} pull requests, most recently updated first`;
 ---
 <Layout title={`Pull requests · ${name}`} repo={{ name, tab: "pulls", detail: repo, openPulls: nOpen }}>
   <div class="stack-lg">
     <PageHeader title="Pull requests">
-      {canOpen && <Fragment slot="actions"><Button variant="primary" href={comparePath(name, repo.defaultBranch?.replace(/^refs\/heads\//, ""))} icon="git-pull-request">New pull request</Button></Fragment>}
+      {(canOpen || queued.length > 0) && <Fragment slot="actions">{queued.map((b) => <Button href={queuePath(name, b)} icon="git-merge">View the {b} queue</Button>)}{canOpen && <Button variant="primary" href={comparePath(name, repo.defaultBranch?.replace(/^refs\/heads\//, ""))} icon="git-pull-request">New pull request</Button>}</Fragment>}
     </PageHeader>
     <RecentPushes repo={name} base={repo.defaultBranch} pushes={pushes} />
     {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}

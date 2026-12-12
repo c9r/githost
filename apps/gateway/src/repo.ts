@@ -46,6 +46,11 @@ import {
   setTeamGrant,
   setVisibility,
   collaboratorId,
+  invite,
+  invitations,
+  dropInvitation,
+  type Invitation,
+  type InviteOutcome,
 } from "./repo/access";
 import type { Action, Role } from "./auth/actions";
 import { JOB_ACTOR } from "./auth/jobtoken";
@@ -360,17 +365,59 @@ export class Repo extends DurableObject<Env> {
     return out;
   }
 
-  setCollaborator(c: Collaborator, by: Actor = SYSTEM): Promise<Role | null> {
+  /** `restore`: an administrator's restore of a backup (PUT /api/admin/repos/:repo/grants/:login); its event says so. */
+  setCollaborator(c: Collaborator, by: Actor = SYSTEM, restore = false): Promise<Role | null> {
     return this.accessChange(by, () => setCollaborator(this.sql, c), (prev) => ({
       type: "member",
       action: prev ? "edited" : "added",
-      payload: { member: { login: c.login, type: c.type }, role: c.role, refs: c.refs, changes: { permission: { from: prev, to: c.role } } },
+      payload: { member: { login: c.login, type: c.type }, role: c.role, refs: c.refs, changes: { permission: { from: prev, to: c.role } }, ...(restore ? { restore: true } : {}) },
     }));
   }
 
   removeCollaborator(login: string, by: Actor = SYSTEM): Promise<Role | null> {
     return this.accessChange(by, () => removeCollaborator(this.sql, login), (prev) =>
       prev ? { type: "member", action: "removed", payload: { member: { login }, role: null, refs: null } } : null,
+    );
+  }
+
+  /**
+   * Invite a collaborator (threat review H6): someone who already holds the role or more is
+   * changed at once (its `member` event); anyone else gets a pending invitation, which grants
+   * nothing until they accept it. `invitationId` is the new invitation's id, when one is made.
+   */
+  inviteCollaborator(c: Collaborator & { id: number; owner?: string | null }, by: Actor, invitationId: number): Promise<InviteOutcome> {
+    const inviter = { login: by.name, id: by.id ?? null };
+    return this.accessChange(by, () => invite(this.sql, c, inviter, Date.now(), () => invitationId), (out) =>
+      "added" in out
+        ? { type: "member", action: out.added ? "edited" : "added", payload: { member: { login: c.login, type: c.type }, role: c.role, refs: c.refs, changes: { permission: { from: out.added, to: c.role } } } }
+        : null,
+    );
+  }
+
+  /** Pending invitations (GET /repos/:o/:r/invitations). */
+  invitations(): Invitation[] {
+    return invitations(this.sql, Date.now());
+  }
+
+  /** Cancel an invitation (an admin) or decline it (`accountId`: only the invitee's own). The dropped invitation, or null. */
+  removeInvitation(id: number, accountId?: number): Invitation | null {
+    return dropInvitation(this.sql, id, accountId);
+  }
+
+  /**
+   * The invitee accepts invitation `id`: it becomes their collaborator row and its `member added`
+   * event, by them. Null if it isn't theirs, or has expired.
+   */
+  acceptInvitation(id: number, accountId: number, by: Actor): Promise<Invitation | null> {
+    return this.accessChange(
+      by,
+      () => {
+        const inv = dropInvitation(this.sql, id, accountId);
+        if (!inv || inv.expiresAt <= Date.now()) return null;
+        setCollaborator(this.sql, { login: inv.login, type: inv.type, role: inv.role, refs: inv.refs, id: inv.accountId });
+        return inv;
+      },
+      (inv) => (inv ? { type: "member", action: "added", payload: { member: { login: inv.login, type: inv.type }, role: inv.role, refs: inv.refs, changes: { permission: { from: null, to: inv.role } }, inviter: { login: inv.inviter, id: inv.inviterId } } } : null),
     );
   }
 
@@ -1947,10 +1994,18 @@ export class Repo extends DurableObject<Env> {
   }
 
   /** A base's merge queue (GET /queue/{branch}): its configuration and entries, in order. */
-  mergeQueue(base: string | null): { base: string | null; config: ReturnType<typeof queue.queueOf>; entries: (queue.Entry & { position: number })[] } {
+  mergeQueue(base: string | null): { base: string | null; config: ReturnType<typeof queue.queueOf>; entries: queue.ListedEntry[] } {
     const b = base ?? this.headRef();
     if (!b) return { base: null, config: null, entries: [] };
-    return { base: b, config: queue.queueOf(this.sql, b), entries: queue.entriesOf(this.sql, b).map((e, i) => ({ ...e, position: i + 1 })) };
+    const config = queue.queueOf(this.sql, b);
+    // Each entry with its pull request's title and author, and its group's required checks: rows
+    // of this DO (at most MAX_ENTRIES), for the queue page.
+    const entries = queue.entriesOf(this.sql, b).map((e, i) => {
+      const p = pulls.pullRow(this.sql, e.pull);
+      const owner = p ? (this.sql.exec<{ o: string | null }>("SELECT author_owner AS o FROM reviews WHERE id = ?", e.pull).toArray()[0]?.o ?? null) : null;
+      return { ...e, position: i + 1, pr: p ? { title: p.title, author: p.author, authorKind: p.authorKind, owner } : null, checks: config ? queue.groupChecks(this.sql, e, config.contexts) : null };
+    });
+    return { base: b, config, entries };
   }
 
   /** A page of pull request `n`'s threads with its head (for `outdated`), or null when there's no such pull request. */

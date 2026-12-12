@@ -43,7 +43,8 @@ if (Astro.request.method === "POST" && manage) {
     if (action === "add" || action === "change") {
       if (!login) formError = "Name the person or agent.";
       else {
-        await setCollaborator(api, name, login, permission, parsePatterns(patterns));
+        const how = await setCollaborator(api, name, login, permission, parsePatterns(patterns));
+        if (how === "invited") return Astro.redirect(withQ({ done: `${login} is invited as ${permissionLabel(permission)}. They can reach the repository once they accept.` }), 303);
         return Astro.redirect(withQ({ done: action === "add" ? `${login} can now reach the repository as ${permissionLabel(permission)}.` : `${login} is now ${permissionLabel(permission)}.` }), 303);
       }
     } else if (action === "remove") {
