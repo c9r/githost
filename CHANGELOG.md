@@ -37,9 +37,9 @@ pull request twin (`…/pulls…` is `/api/repos/:repo/pulls…` or `/api/v3/rep
   docs/API.md no longer documents them.
 - The `review.*` feed events: none is recorded, and `types=review.*` matches nothing. Webhooks
   and `/api/v3` events never carried them.
-- Self-hosters: nothing to migrate. No schema changes; `refs/reviews/<n>` stays the server's
-  internal name for a pull request's head (never advertised), and the acceptance log's rows are
-  unchanged.
+- Self-hosters: nothing to migrate for this removal, and no schema change. `refs/reviews/<n>`
+  stays the server's internal name for a pull request's head (never advertised), and the
+  acceptance log's rows are unchanged.
 
 ## v0.2.0 (2026-12-12, aaf7bbba)
 
