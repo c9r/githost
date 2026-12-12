@@ -21,7 +21,9 @@ interface Props {
 const { html, facts, commit, history, truncated } = Astro.props;
 const { title, rest } = splitTitle(html);
 const heads = outline(html);
-const sections = heads.filter((h) => h.level === 2).length >= 3 ? heads : [];
+// Three or more sections get an outline; a long notebook lists its sections only, not their parts.
+const h2s = heads.filter((h) => h.level === 2);
+const sections = h2s.length >= 3 ? (heads.length > 16 ? h2s : heads) : [];
 const url = (v: string) => /^https?:\/\/\S+$/.test(v);
 ---
 <div class:list={["doc", sections.length && "has-outline"]}>
@@ -55,15 +57,17 @@ const url = (v: string) => /^https?:\/\/\S+$/.test(v);
 <style>
   /* The document: a sheet on the page, its text at a reading measure; beside it on wide screens,
      the outline. Spacing is the levels (tokens.css), nothing else. */
-  .doc { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--gap-section); align-items: start; }
+  /* The sheet holds the measure and no more; the outline sits beside it, and the page's own width
+     stays open to the right. */
+  .doc { display: grid; grid-template-columns: minmax(0, auto); justify-content: start; gap: var(--gap-section); align-items: start; }
   @media (min-width: 63.25rem) {
-    .doc.has-outline { grid-template-columns: minmax(0, 1fr) 15rem; }
+    .doc.has-outline { grid-template-columns: minmax(0, auto) 15rem; }
   }
   .doc-sheet { background: var(--bg-canvas); border: 1px solid var(--border-default); border-radius: var(--radius-card); box-shadow: var(--shadow-card); padding: var(--gap-section); min-width: 0; }
   .doc-prov { margin: 0 0 var(--gap-rows); }
   .doc-prov :global(.cw) { display: inline-flex; align-items: baseline; gap: var(--space-pair) var(--space-inline); flex-wrap: wrap; }
   .doc-prov :global(.cw .mark) { align-self: center; }
-  .doc-text { max-width: var(--measure); font-size: var(--text-md); line-height: var(--lh-body); }
+  .doc-text { inline-size: var(--measure); max-inline-size: 100%; font-size: var(--text-md); line-height: var(--lh-body); }
 
   /* The type scale for a document: the brand's sizes, h1 at a title's size. Headings carry no rules:
      space sets them apart. */
@@ -82,11 +86,12 @@ const url = (v: string) => /^https?:\/\/\S+$/.test(v);
   /* Real tables: a wide one scrolls inside the measure. */
   .doc-text :global(.doc-table) { overflow-x: auto; margin: 0 0 var(--gap-rows); }
   .doc-text :global(.doc-table > table) { margin: 0; font-size: var(--text-sm); }
+  .doc-text :global(.doc-table code) { white-space: nowrap; }
   .doc-text :global(.doc-table:focus-visible) { outline: var(--focus-width, 2px) solid var(--focus-color); outline-offset: 2px; }
   .doc-cut { margin: var(--gap-rows) 0 0; }
 
   /* The outline: the sections, sticky beside the text. */
-  .doc-outline { position: sticky; top: var(--gap-rows); font-size: var(--text-sm); }
+  .doc-outline { position: sticky; top: var(--gap-rows); max-block-size: calc(100vh - 2 * var(--gap-rows)); overflow-y: auto; font-size: var(--text-sm); }
   .doc-outline-h { font-size: var(--text-meta); font-weight: var(--fw-semibold); color: var(--fg-muted); margin: 0 0 var(--space-inline); }
   .doc-outline ol { list-style: none; margin: 0; padding: 0 0 0 var(--space-inline); border-left: 1px solid var(--border-muted); }
   .doc-outline li > a { display: block; padding: var(--space-pair) 0; color: var(--fg-muted); text-decoration: none; line-height: var(--lh-tight); }
