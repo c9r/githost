@@ -3,6 +3,8 @@
 // live island (islands/ActivityFeed.tsx). Pull requests are named "pull request #n" everywhere.
 import type { Api, EventPage, GitEvent } from "./api";
 import { issuePath, pullPath } from "./format";
+import { queueRef } from "./queueref";
+export { queueRef };
 
 type Conversation = Exclude<GitEvent, { type: "ref.updated" }>;
 
@@ -57,7 +59,7 @@ export function said(e: Conversation): Said | null {
 }
 
 /** Whether Activity shows the event at all. */
-export const shown = (e: GitEvent): boolean => e.type === "ref.updated" || said(e) !== null;
+export const shown = (e: GitEvent): boolean => (e.type === "ref.updated" ? !queueRef(e.ref) : said(e) !== null);
 
 /** What an event counts as in a summary ("2 pull requests opened, 1 merge"), or null if it isn't counted. */
 export function tally(e: GitEvent): [one: string, many: string] | null {
