@@ -24,7 +24,9 @@ export const ANONYMOUS: Subject = { id: 0, login: "", type: "Anonymous", siteAdm
 export const SITE_ADMIN: Subject = { id: 0, login: "admin", type: "User", siteAdmin: true, owner: null, orgs: {}, token: null };
 
 /** The Index's reader for a caller: a fine-grained token's repository list narrows every list. */
-export const readerOf = (p: Principal, s: Subject): Reader => ({ name: p.name, admin: p.admin, repos: tokenHandles(s.token), home: homeOf(s) });
+export const readerOf = (p: Principal, s: Subject): Reader => ({ name: p.name, admin: p.admin, repos: tokenHandles(s.token), grant: grantIds(s), home: homeOf(s) });
+/** An agent's grant's repository ids, for listings (V2: what it lists is what it may reach), or null. */
+export const grantIds = (s: Subject): number[] | null => (s.grant && s.grant.repositories !== "all" ? s.grant.repositories : null);
 
 export interface Authenticated {
   /** Anonymous when no credential verified (see badCredentials). */
@@ -191,7 +193,7 @@ function finish(p: Pending, v: Verified | null): Authenticated {
     subject: {
       id: a.id, login: a.login, type: a.type === "Bot" ? "Bot" : "User", siteAdmin: a.siteAdmin, owner: a.owner, ownerId: a.ownerId ?? null, ownerType: a.ownerType ?? null, orgs: {}, token: v.token,
       // V2: every credential of an agent carries its grant; its chain caps its roles (can.ts).
-      ...(a.type === "Bot" ? { grant: a.grant ?? null, chain: a.chain ?? [] } : {}),
+      ...(a.type === "Bot" ? { grant: a.grant ?? null, chain: a.chain ?? [], ...(a.stopped ? { stopped: a.stopped } : {}) } : {}),
     },
     account: a,
     badCredentials: false,

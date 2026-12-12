@@ -1,0 +1,161 @@
+// From the production templates to one instance's wrangler configurations.
+//
+// apps/gateway/wrangler.production.jsonc is the template: every binding githost needs, with
+// `githost-` names and placeholder ids. The rendered config (apps/gateway/wrangler.selfhost.jsonc,
+// gitignored) has the instance's names, hostname, resource ids and image digests. The web
+// Worker's config comes from the Astro build (apps/web/dist/server/wrangler.json) and is rendered
+// beside it as wrangler.selfhost.json.
+//
+// Nothing here knows which D1 databases, buckets or queues exist: they're read from the template,
+// so a binding added to it is provisioned on the next run.
+
+import type { Config, SigninConfig } from "./config.ts";
+
+/** An image entry of a container in the template: the Dockerfile to build, or an image reference. */
+export interface ContainerImage {
+  dockerfile?: string;
+  image?: string;
+  [other: string]: unknown;
+}
+
+/** apps/gateway/wrangler.production.jsonc, as far as this command reads or rewrites it. */
+export interface Template {
+  $schema?: string;
+  name: string;
+  routes?: { pattern: string; custom_domain: boolean }[];
+  workers_dev?: boolean;
+  preview_urls?: boolean;
+  vars?: Record<string, string>;
+  d1_databases?: { binding: string; database_name: string; database_id?: string }[];
+  r2_buckets?: { bucket_name: string }[];
+  queues?: {
+    producers?: { queue: string }[];
+    consumers?: { queue: string; dead_letter_queue?: string }[];
+  };
+  containers?: { class_name: string; images?: Record<string, ContainerImage> }[];
+  services?: { binding: string; service: string }[];
+  ratelimits?: { namespace_id?: string }[];
+  secrets?: { required?: string[] };
+  [other: string]: unknown;
+}
+
+/** The Astro build's wrangler.json for the web Worker. */
+export interface BuiltWeb {
+  name: string;
+  topLevelName?: string;
+  configPath?: string;
+  userConfigPath?: string;
+  workers_dev?: boolean;
+  preview_urls?: boolean;
+  services?: { service: string }[];
+  [other: string]: unknown;
+}
+
+/** What the template asks to exist, with each container image as the template names it. */
+export interface Resources {
+  d1: { binding: string; name: string }[];
+  r2: string[];
+  queues: string[];
+  images: ({ className: string; key: string } & ContainerImage)[];
+  secrets: string[];
+}
+
+/** `githost-events` -> `<prefix>-events`. Names not starting `githost-` are left alone. */
+export const renamer = (prefix: string) => (name: string): string => name.replace(/^githost(?=-)/, prefix);
+
+/** What the template asks to exist in the account. */
+export function resourcesOf(template: Template): Resources {
+  const queues = new Set<string>();
+  for (const p of template.queues?.producers ?? []) queues.add(p.queue);
+  for (const c of template.queues?.consumers ?? []) {
+    queues.add(c.queue);
+    if (c.dead_letter_queue) queues.add(c.dead_letter_queue);
+  }
+  const images: Resources["images"] = [];
+  for (const c of template.containers ?? [])
+    for (const [key, img] of Object.entries(c.images ?? {})) images.push({ className: c.class_name, key, ...img });
+  return {
+    d1: (template.d1_databases ?? []).map((d) => ({ binding: d.binding, name: d.database_name })),
+    r2: (template.r2_buckets ?? []).map((b) => b.bucket_name),
+    queues: [...queues],
+    images,
+    secrets: template.secrets?.required ?? [],
+  };
+}
+
+/** The sign-in settings as Worker vars (names agreed with sign-in: docs/SIGNIN.md). */
+function signinVars(signin: SigninConfig = {}): Record<string, string> {
+  const v: Record<string, string> = {};
+  if (signin.github?.clientId) v.AUTH_GITHUB_CLIENT_ID = signin.github.clientId;
+  // GitHub Enterprise Server's base URL; github.com when absent.
+  if (signin.github?.clientId && signin.github.url) v.AUTH_GITHUB_URL = signin.github.url;
+  if (signin.google?.clientId) v.AUTH_GOOGLE_CLIENT_ID = signin.google.clientId;
+  if (signin.oidc?.issuer && signin.oidc?.clientId) {
+    v.AUTH_OIDC_ISSUER = signin.oidc.issuer;
+    v.AUTH_OIDC_CLIENT_ID = signin.oidc.clientId;
+    if (signin.oidc.name) v.AUTH_OIDC_NAME = signin.oidc.name;
+  }
+  return v;
+}
+
+/**
+ * The gateway's config for this instance.
+ * - cfg: the instance config (host, prefix, signin, rateLimitNamespace)
+ * - d1Ids: database name (renamed) -> id
+ * - images: `${className}/${key}` -> image reference; absent keeps the template's Dockerfile build
+ * - withWeb: false for the first deploy, before the web Worker exists to bind to
+ */
+export function renderGateway(
+  template: Template,
+  { cfg, d1Ids = {}, images = {}, withWeb = true }: { cfg: Config; d1Ids?: Record<string, string>; images?: Record<string, string>; withWeb?: boolean },
+): Template {
+  const rn = renamer(cfg.prefix);
+  const t = structuredClone(template);
+  delete t.$schema;
+  t.name = rn(t.name);
+  t.routes = [{ pattern: cfg.host!, custom_domain: true }];
+  // Only the instance's own hostname: no *.workers.dev or preview URLs, whose origin wouldn't
+  // match PUBLIC_ORIGIN (and would serve the host on a second name).
+  t.workers_dev = false;
+  t.preview_urls = false;
+  t.vars = { ...t.vars, PUBLIC_ORIGIN: `https://${cfg.host}`, ...signinVars(cfg.signin) };
+  for (const d of t.d1_databases ?? []) {
+    d.database_name = rn(d.database_name);
+    const id = d1Ids[d.database_name];
+    if (!id) throw new Error(`no id for D1 database ${d.database_name}`);
+    d.database_id = id;
+  }
+  for (const b of t.r2_buckets ?? []) b.bucket_name = rn(b.bucket_name);
+  for (const p of t.queues?.producers ?? []) p.queue = rn(p.queue);
+  for (const c of t.queues?.consumers ?? []) {
+    c.queue = rn(c.queue);
+    if (c.dead_letter_queue) c.dead_letter_queue = rn(c.dead_letter_queue);
+  }
+  for (const c of t.containers ?? [])
+    for (const key of Object.keys(c.images ?? {})) {
+      const ref = images[`${c.class_name}/${key}`];
+      if (ref) c.images![key] = { image: ref };
+    }
+  if (withWeb) for (const s of t.services ?? []) s.service = rn(s.service);
+  else t.services = (t.services ?? []).filter((s) => s.binding !== "WEB");
+  if (cfg.rateLimitNamespace) for (const r of t.ratelimits ?? []) r.namespace_id = String(cfg.rateLimitNamespace);
+  return t;
+}
+
+/** The web Worker's config: the Astro build's, renamed, bound to this instance's gateway. */
+export function renderWeb(built: BuiltWeb, { cfg }: { cfg: Config }): BuiltWeb {
+  const rn = renamer(cfg.prefix);
+  const w = structuredClone(built);
+  delete w.configPath;
+  delete w.userConfigPath;
+  w.name = rn(w.name);
+  if (w.topLevelName) w.topLevelName = rn(w.topLevelName);
+  // Reached only through the gateway's WEB binding.
+  w.workers_dev = false;
+  w.preview_urls = false;
+  for (const s of w.services ?? []) s.service = rn(s.service);
+  return w;
+}
+
+export const GENERATED_HEADER = (from: string): string =>
+  `// Generated by \`pnpm selfhost\` from ${from} and githost.config.jsonc. Don't edit: rerun it.\n`;

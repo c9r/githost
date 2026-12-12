@@ -45,7 +45,11 @@ export function overflowRule() {
 // (about 1.3px apart at 14px), and still catches an icon or count that has visibly dropped off its
 // line (the self-test plants 3px).
 //
-// `baselineRule({ scope, tolerance, markTolerance })` returns [{ selector, text, offset, mark? }],
+// And the texts of a row share a baseline: in a flex row every child is a flex item, so a label
+// centered on a chip or avatar beside it (Blame's "Pushed by", the owner's second note) is no inline
+// in a line, and the first check never sees it; the row pass compares the items' texts directly.
+//
+// `baselineRule({ scope, tolerance, markTolerance })` returns [{ selector, text, offset, mark?, row? }],
 // offset in px (positive: lower than it should be). Self-contained: serialized into the page.
 export function baselineRule({ scope, tolerance = 0.5, markTolerance = 2, debug = false } = {}) {
   const root = scope ? document.querySelector(scope) : document.body;
@@ -117,6 +121,47 @@ export function baselineRule({ scope, tolerance = 0.5, markTolerance = 2, debug 
     if (debug || Math.abs(offset) > tolerance)
       out.push({ selector: describe(el), text: el.textContent.trim().replace(/\s+/g, " ").slice(0, 40), offset, ok: Math.abs(offset) <= tolerance });
   }
+  // Rows (the owner's second note): in a flex row every child is a flex item, so the check above,
+  // which compares an inline component with its line's own text, never sees "Pushed by" centered on
+  // a chip beside it. Here the texts of a row's items share a baseline: in each flex container laid
+  // out as a row, items on the same line (their boxes overlap vertically) whose own text is one line
+  // are compared with the line's first such item. Boxes (marks, discs, counts, icons) are centered by
+  // the check below, not here; controls (buttons, fields) center on their own box, as GitHub's do.
+  const CONTROL = "button, .btn, input, select, textarea, [role='button'], summary";
+  for (const row of root.querySelectorAll("*")) {
+    const s = getComputedStyle(row);
+    if (!/^(inline-)?flex$/.test(s.display) || !s.flexDirection.startsWith("row") || row.closest(SKIP) || !shown(row)) continue;
+    const items = [];
+    // Items: element children, and the row's own text runs (anonymous flex items).
+    for (const n of row.childNodes) {
+      if (n.nodeType === 3) {
+        if (!n.nodeValue.trim()) continue;
+        const f = fragments(n);
+        if (f.length === 1) items.push({ rect: f[0].rect, baseline: f[0].baseline, text: f[0].text, el: row });
+        continue;
+      }
+      // A superscript or subscript (a footnote's number) is off the baseline by design.
+      if (n.nodeType !== 1 || n.matches(SKIP) || n.matches(BOXES) || n.matches(CONTROL) || n.matches("sup, sub") || n.querySelector(CONTROL) || !shown(n)) continue;
+      const own = texts(n, () => true);
+      if (!own.length) continue;
+      const fs = own.flatMap(fragments);
+      const box = n.getBoundingClientRect();
+      const lh = parseFloat(getComputedStyle(n).lineHeight) || parseFloat(getComputedStyle(n).fontSize) * 1.5;
+      if (!fs.length || box.height > 1.8 * lh + 8 || fs.some((q) => Math.abs(q.baseline - fs[0].baseline) > 1)) continue; // more than one line
+      items.push({ rect: box, baseline: fs[0].baseline, text: fs[0].text, el: n });
+    }
+    if (items.length < 2) continue;
+    const lines = [];
+    for (const it of items) {
+      const line = lines.find((l) => l[0].rect.top < it.rect.bottom && it.rect.top < l[0].rect.bottom);
+      line ? line.push(it) : lines.push([it]);
+    }
+    for (const line of lines) for (const it of line.slice(1)) {
+      const offset = Math.round((it.baseline - line[0].baseline) * 100) / 100;
+      if (debug || Math.abs(offset) > tolerance)
+        out.push({ selector: describe(it.el === row ? row : it.el), text: `"${it.text.slice(0, 24)}" beside "${line[0].text.slice(0, 24)}" in a row`, offset, row: true, ok: Math.abs(offset) <= tolerance });
+    }
+  }
   // A mark beside a name is centered on the name's cap height: its middle within `markTolerance`
   // px of half the cap height above the name's baseline (cap height from canvas metrics, "H").
   const caps = new Map();
@@ -152,6 +197,39 @@ export function baselineRule({ scope, tolerance = 0.5, markTolerance = 2, debug 
     const offset = Math.round(((b.top + b.bottom) / 2 - (line.baseline - capHeight(line.el) / 2)) * 100) / 100;
     if (debug || Math.abs(offset) > markTolerance)
       out.push({ selector: describe(box), text: box.matches("svg") ? `icon beside "${line.text.slice(0, 20)}"` : `count "${box.textContent.trim().slice(0, 20)}"`, offset, mark: true, ok: Math.abs(offset) <= markTolerance });
+  }
+  return out;
+}
+
+// Doubled spacing (a probe, `--rule margins`, not a gate check): a child with its own outer margin
+// inside a flex or grid parent that spaces its children with a gap. Margins don't collapse with a
+// gap, so the two add (components own no outer margin: design-director, 2026-12-12). Returns
+// [{ selector, parent, margin, gap }] for margins along the parent's spacing axis between siblings.
+export function marginsRule() {
+  const describe = (el) => {
+    const parts = [];
+    for (let e = el; e && e !== document.body && parts.length < 4; e = e.parentElement) {
+      if (e.id) { parts.unshift(`${e.tagName.toLowerCase()}#${e.id}`); break; }
+      parts.unshift(e.tagName.toLowerCase() + [...e.classList].slice(0, 2).map((c) => `.${c}`).join(""));
+    }
+    return parts.join(" > ");
+  };
+  const out = [];
+  for (const parent of document.body.querySelectorAll("*")) {
+    const s = getComputedStyle(parent);
+    const flex = /flex$/.test(s.display), grid = /grid$/.test(s.display);
+    if (!flex && !grid) continue;
+    const column = grid || s.flexDirection.startsWith("column");
+    const gap = parseFloat(column ? s.rowGap : s.columnGap) || 0;
+    if (!gap) continue;
+    const kids = [...parent.children].filter((k) => { const c = getComputedStyle(k); return c.display !== "none" && c.position !== "absolute" && c.position !== "fixed"; });
+    kids.forEach((k, i) => {
+      const c = getComputedStyle(k);
+      const before = i > 0 ? parseFloat(column ? c.marginTop : c.marginLeft) || 0 : 0;
+      const after = i < kids.length - 1 ? parseFloat(column ? c.marginBottom : c.marginRight) || 0 : 0;
+      const m = Math.max(before, after);
+      if (m > 0) out.push({ selector: describe(k), parent: describe(parent), margin: m, gap });
+    });
   }
   return out;
 }

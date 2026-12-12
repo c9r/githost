@@ -25,7 +25,7 @@ import { agentsChecks } from "./agents.mjs";
 import { tokenChecks } from "./tokens.mjs";
 import { createServer } from "node:http";
 import { createHmac } from "node:crypto";
-import { servePort } from "../port.mjs";
+import { servePort } from "../port.ts";
 import { protection } from "./protection.mjs";
 import { mergeQueue } from "./queue.mjs";
 import { overlap } from "./overlap.mjs";
@@ -53,13 +53,13 @@ process.on("exit", () => {
 for (const [sig, code] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]]) process.once(sig, () => process.exit(code));
 let failures = 0;
 
-// --shard a,b: run only these parts of main() (scripts/gate.mjs runs test:api as parallel shards,
+// --shard a,b: run only these parts of main() (scripts/gate.ts runs test:api as parallel shards,
 // each on its own host). Each part makes its own principals and repositories, using the setup's
 // (alice, bob, rita, olga, hana and repository R) at most, except where NEEDS says it reads what an
 // earlier part left: a shard with such a part must have what it needs too (they run in PARTS order).
 // The final checks (serve leaves no state; the subrequest audit of every request this run made) end
 // every shard. Without --shard every part runs, in this order, as one run.
-const PARTS = ["core", "accounts", "code", "ci", "v3", "acceptance", "budget", "agents", "tokens", "collab", "graphql", "releases", "forks", "limits", "plans", "search", "delegation", "provenance", "conversation"];
+const PARTS = ["core", "accounts", "code", "ci", "v3", "acceptance", "budget", "agents", "tokens", "collab", "graphql", "releases", "forks", "limits", "plans", "search", "delegation", "provenance", "conversation", "retire", "record"];
 const NEEDS = {
   v3: ["core"], // its repository events check lists R's events, which core's review flow makes
   search: ["accounts"], // rita reads 60+ repositories (accounts' scale check) when search caps at 50
@@ -866,6 +866,10 @@ async function main() {
   if (part("provenance")) await (await import("./provenance.mjs")).run(helpers);
   // The conversation: @org/team mentions and GitHub-shaped comment webhooks (tests/api/conversation.mjs).
   if (part("conversation")) await (await import("./conversation.mjs")).run(helpers);
+  // Retiring an agent: the four-level tree hands a worker's open work to its project lead (tests/api/retire.mjs).
+  if (part("retire")) await (await import("./retire.mjs")).run(helpers);
+  // The record summary: pushes to several branches, read back in one Repo DO call (tests/api/record.mjs).
+  if (part("record")) await (await import("./record.mjs")).run(helpers);
   if (part("forks")) {
   await (await import("./forks.mjs")).run(helpers);
   // The code stream's subrequest audit: every code route held to a fixed ceiling at worst cases.

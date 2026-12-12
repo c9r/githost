@@ -1738,10 +1738,22 @@ const READ_OPS = new Set(["logRetention",
   "listAnnotations", "annotationsForSha",
 ]);
 
-/** CI's change counter (ci_meta "version"): bumped around every write op and every alarm. */
+/**
+ * CI's change counter (ci_meta "version"): bumped around every write op and every alarm turn that writes (ciAlarm).
+ * It never reuses a number: an idle alarm turn puts the counter back but records the number it showed meanwhile as
+ * "burned", and the next bump goes past it, so an ETag a client saw during that turn never names other content.
+ */
 export function bumpCiVersion(sql: SqlStorage): void {
   ensureSchema(sql);
-  sql.exec("INSERT INTO ci_meta (k, v) VALUES ('version', '1') ON CONFLICT(k) DO UPDATE SET v = CAST(v AS INTEGER) + 1");
+  sql.exec(
+    `INSERT INTO ci_meta (k, v) VALUES ('version', CAST(? AS TEXT)) ON CONFLICT(k) DO UPDATE SET v = CAST(MAX(CAST(v AS INTEGER), ?) + 1 AS TEXT)`,
+    burnedCiVersion(sql) + 1,
+    burnedCiVersion(sql),
+  );
+}
+
+function burnedCiVersion(sql: SqlStorage): number {
+  return Number(sql.exec<{ v: string }>("SELECT v FROM ci_meta WHERE k = 'burned'").toArray()[0]?.v ?? 0);
 }
 
 /**
@@ -1967,13 +1979,33 @@ async function ciOpRaw(storage: DurableObjectStorage, env: Env, op: string, args
 
 /** The Repo DO's alarm: the watchdog (and nothing at all for a repository without CI). */
 export async function ciAlarm(storage: DurableObjectStorage, env: Env): Promise<void> {
-  const has = storage.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM sqlite_master WHERE name = 'ci_runs'").one().n;
+  const sql = storage.sql;
+  const has = sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM sqlite_master WHERE name = 'ci_runs'").one().n;
   if (!has) return;
-  bumpCiVersion(storage.sql);
+  // Bumped before the work, so a read during it can't pair what it writes with the old version;
+  // and if the turn changed nothing (no row written, here or by a request served meanwhile), put
+  // back, so an alarm turn that only looked leaves every CI ETag as it was. Any alarm turn runs
+  // this (a record pass's, retention's), and a moved ETag costs every client a full response.
+  // The number shown during the turn is burned, never reused: a client that read then holds an
+  // ETag no later content will carry.
+  const before = ciCounter(sql);
+  bumpCiVersion(sql);
+  const changes = totalChanges(sql);
   const s = new CiStore(storage, env, "");
   // Dispatches no runner has taken yet, a few per alarm; then the watchdog (which re-arms).
   const { trySend } = await import("./runner");
   await s.retryDispatches((d) => trySend(env, d));
   await s.watchdog();
-  bumpCiVersion(storage.sql);
+  if (totalChanges(sql) === changes) {
+    sql.exec("INSERT OR REPLACE INTO ci_meta (k, v) VALUES ('burned', ?)", String(ciCounter(sql)));
+    sql.exec("UPDATE ci_meta SET v = ? WHERE k = 'version'", String(before));
+  } else bumpCiVersion(sql);
+}
+
+function ciCounter(sql: SqlStorage): number {
+  return Number(sql.exec<{ v: string }>("SELECT v FROM ci_meta WHERE k = 'version'").toArray()[0]?.v ?? 0);
+}
+/** Rows written on this database since it opened (SQLite's total_changes()). */
+function totalChanges(sql: SqlStorage): number {
+  return sql.exec<{ n: number }>("SELECT total_changes() AS n").one().n;
 }

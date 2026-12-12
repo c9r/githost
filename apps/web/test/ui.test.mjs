@@ -2,7 +2,7 @@
 // API (test/mock), drive it with a real Chrome, and require every page to be axe-clean
 // (WCAG 2.2 A/AA plus best practices) in both light and dark themes.
 //
-// The in-browser checks are opt-in: they run only with UI_TEST_BROWSER=1 (scripts/gate.mjs sets it
+// The in-browser checks are opt-in: they run only with UI_TEST_BROWSER=1 (scripts/gate.ts sets it
 // when the change touches pages), so a bare `node --test` starts no Chrome. Then the platform
 // browser ($PROGRAM_BROWSER) when set, else a local Chrome ($CHROME_PATH or the usual install
 // locations); without either they skip. UI_TEST_AXE_OFF=rule,rule turns named axe rules off.
@@ -124,7 +124,7 @@ before(async () => {
     await new Promise((r) => setTimeout(r, 250));
   }
   if (process.env.UI_TEST_BROWSER !== "1") {
-    // Off unless asked for (scripts/gate.mjs asks when the change touches pages): no browser at
+    // Off unless asked for (scripts/gate.ts asks when the change touches pages): no browser at
     // all, so nothing keeps the owner's display awake; the jsdom audit below still runs.
     browserError = "in-browser checks off (UI_TEST_BROWSER=1 runs them)";
   } else if (process.env.PROGRAM_BROWSER) {

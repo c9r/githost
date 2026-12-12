@@ -65,7 +65,12 @@ export async function notifyConsumer(batch: MessageBatch<QueueBody | InvolveMess
     first.filter((m) => !m.body.repo.tenant && ownerOf(m).toLowerCase() !== "acceptance").map(ownerOf),
     first.flatMap((m) => [actorOf(m) ?? "", ...participantsOf(m).map((p) => p.login), ...peopleOfMsg(m)]).filter(Boolean),
     first.flatMap(peopleOfMsg),
+    // V2-3: mentioned logins, so a retired agent's mention reaches its nearest active ancestor.
+    first.flatMap((m) => participantsOf(m).filter((p) => p.reason === "mention" && !isTeam(p)).map((p) => p.login)),
   );
+  /** A participant as delivered: a mention of a retired agent goes to its heir instead (V2-3). */
+  const heirOf = (p: Participant): string | null => (p.reason === "mention" ? (dir.heirs.get(p.login.toLowerCase()) ?? null) : null);
+  const recipientOf = (p: Participant): string => heirOf(p) ?? p.login;
   const tenantOf = new Map<Message<RepoEvent | InvolveMessage>, number>();
   const msgs: Message<RepoEvent | InvolveMessage>[] = [];
   const seenTenants = new Set<number>();
@@ -87,7 +92,7 @@ export async function notifyConsumer(batch: MessageBatch<QueueBody | InvolveMess
     const ev = m.body;
     const ps = participantsOf(m);
     const teams = [...new Set(ps.filter(isTeam).map((p) => p.login.toLowerCase()))];
-    const notified = ps.filter((p) => !isTeam(p) && (p.self || p.login !== (ev as RepoEvent).actor?.login)).map((p) => p.login);
+    const notified = ps.filter((p) => !isTeam(p) && (p.self || recipientOf(p) !== (ev as RepoEvent).actor?.login)).map(recipientOf);
     const involved = [...people[i], ...people[i].flatMap((l) => dir.agentOwners.get(l.toLowerCase()) ?? [])];
     return {
       repo: handleOf(ev.repo.full_name),
@@ -130,8 +135,11 @@ export async function notifyConsumer(batch: MessageBatch<QueueBody | InvolveMess
     };
     // Notifications: people first, with their own reasons; then each mentioned team's members who aren't yet.
     if ("notify" in ev && ev.notify) {
-      for (const p of ev.notify.participants)
-        if (!isTeam(p) && !(p.login === ev.actor.login && !p.self) && ok.has(p.login)) add(p.login, { reason: p.reason, ...(p.subject ? { subject: p.subject } : {}) });
+      for (const p of ev.notify.participants) {
+        const to = recipientOf(p);
+        const heir = heirOf(p);
+        if (!isTeam(p) && !(to === ev.actor.login && !p.self) && ok.has(to)) add(to, { reason: p.reason, ...(p.subject ? { subject: p.subject } : {}), ...(heir ? { retired_mention: p.login } : {}) });
+      }
       for (const p of ev.notify.participants)
         if (isTeam(p)) for (const login of teamsOf[repo]?.[p.login.toLowerCase()] ?? []) if (login !== ev.actor.login.toLowerCase()) add(login, { reason: "team_mention" });
     }

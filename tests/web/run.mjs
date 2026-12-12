@@ -12,7 +12,7 @@ import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { startFakeRunner } from "../api/fake-runner.mjs";
-import { servePort } from "../port.mjs";
+import { servePort } from "../port.ts";
 import { budgetRecorder } from "./budget.mjs";
 
 // --serve: PORT if given (and free), else a free port; without --serve, the host already at PORT.
@@ -209,12 +209,12 @@ try {
   await check("signed out, / is the instance's public front page", async () => {
     const r = await b.get("/");
     expect(r.status === 200, `got ${r.status} ${r.location ?? ""}`);
-    expect(/<h1 id="hero-title"[ >]/.test(r.html) && /Access per agent, not per person/.test(r.html), "no hero or access section");
+    expect(/<h1 id="hero-title"[ >]/.test(r.html) && /Git, for the history of the program itself\./.test(r.html) && /What happens, exactly/.test(r.html), "no hero or its sections");
     expect(/Room to try\.<br[^>]*>A record to trust\./.test(r.html), "no sign-off");
     expect(/href="\/signin"/.test(r.html), "no sign-in link");
     // The test host enables no sign-in provider, so nobody can join: no "Get started".
     expect(!/Get started/.test(r.html) && /by invitation/.test(r.html), "offered joining without a provider");
-    expect(/git push --mirror/.test(r.html), "no migration line");
+    expect(/Plain git, nothing locked in\./.test(r.html) && /A hosted version is coming\./.test(r.html), "no answers beneath");
     // No PLANS configured: no pricing.
     expect(!/id="plans-title"/.test(r.html), "showed plans without PLANS");
     const v = await audit("/", r.html);
@@ -272,7 +272,7 @@ try {
     ["/acceptance/atlas", ["main", "builder", "README.md", 'id="user-content-atlas"', "CSV toolkit", "Recent activity", "Switch branches or tags", "data-bpick", "id=\"clone-url\"", "Download this tree", "class=\"repo-owner\" href=\"/acceptance\">acceptance<"]],
     ["/acceptance", ["Repositories", "href=\"/acceptance/atlas\""]],
     ["/orgs", ["Your organizations"]],
-    ["/acceptance/atlas/branches", ["main", "merge by pull request only", "default", "Last commit", "Against main", "Pull request", "direct push"]],
+    ["/acceptance/atlas/branches", ["main", "protected", "default", "Last commit", "Against main", "Pull request", "direct push"]],
     ["/acceptance/atlas/log", ["builder"]],
     ["/acceptance/atlas/settings", ["General", "Default branch", "Repository settings"]],
     ["/acceptance/atlas/settings/access", ["builder", "critic"]],
@@ -1077,6 +1077,12 @@ try {
       const back = (h) => section(h.html, "await-h").includes("Turn lint on") && section(h.html, "await-h").includes("checks pass");
       home = await homeWhen(back);
       expect(back(home), "after the check passed, the review isn't awaiting a verdict with \"checks pass\" in Signals");
+      // The rule asks for a check and no reviews: with the check green, the merge box says it's ready,
+      // and never that main needs an approval (githost-product's hand pass on a2dc34a4).
+      const n = (await api("GET", `${A}/pulls?state=open&per_page=100`)).find((p) => p.title === "Turn lint on")?.number;
+      expect(n, "the lint pull request");
+      const pr = await b.get(`/acceptance/atlas/pull/${n}`);
+      expect(pr.html.includes("Ready to merge") && !/needs one|needs an approving review|Review required/.test(pr.html), `a rule without reviews: merge box ${pr.html.includes("Ready to merge") ? "ready" : "not ready"}, and no approval asked for (${/needs one|needs an approving review|Review required/.exec(pr.html)?.[0] ?? "none"})`);
     } finally {
       await api("DELETE", `${A}/branches/main/protection`).catch(() => {});
     }
@@ -1696,9 +1702,9 @@ try {
     expect(made.status === 303 && made.location.includes("for=ada-helper"), `create: ${made.status} ${made.location}`);
     const row = (html) => html.split("<li").find((l) => l.includes(">ada-helper<")) ?? "";
     expect(row((await b.get(page)).html).includes("Helper"), "ada-helper isn't listed");
-    // What it reaches and when it last pushed (GET /user/agents' repos_count and pushed_at).
-    expect(/0 repositories[\s\S]*never pushed/.test(row((await b.get(page)).html)), "ada-helper's row doesn't say 0 repositories, never pushed");
-    // Granted a repository and pushed to it: "1 repository · last push … ago", linked to its repositories.
+    // What it reaches and when it was last active (GET /user/agents' repos_count and last_active_at).
+    expect(/0 repositories[\s\S]*no activity yet/.test(row((await b.get(page)).html)), "ada-helper's row doesn't say 0 repositories, no activity yet");
+    // Granted a repository and pushed to it: "1 repository · active … ago" (the push is its latest activity), linked to its repositories.
     const { url: hurl } = await api("POST", "/acceptance/repos", { body: { name: "helper-reach", writers: ["ada-helper", "ada"], readers: [] } });
     const minted = await b.post("/settings/tokens?for=ada-helper", { action: "create", name: "e2e-push", expires: "30", repositories: "all", "perm-contents": "write", "perm-metadata": "read" });
     const secret = /id="new-token"[^>]*value="([^"]+)"/.exec(minted.html)?.[1];
@@ -1709,8 +1715,8 @@ try {
     await git(hw, "add", ".");
     await git(hw, "commit", "-qm", "Initial commit");
     await git(hw, "push", "-q", hurl.replace("://", `://ada-helper:${encodeURIComponent(secret)}@`), "main");
-    const reach = await until(() => b.get(page), (x) => /last push/.test(row(x.html)), "ada-helper's last push");
-    expect(/>1 repository<[\s\S]*last push/.test(row(reach.html)), `ada-helper's row doesn't say 1 repository, last push: ${row(reach.html).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").slice(0, 200)}`);
+    const reach = await until(() => b.get(page), (x) => /active <time/.test(row(x.html)), "ada-helper's activity");
+    expect(/>1 repository<[\s\S]*active <time/.test(row(reach.html)), `ada-helper's row doesn't say 1 repository, active: ${row(reach.html).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").slice(0, 200)}`);
     expect(row(reach.html).includes(`href="/agents/ada-helper?tab=repositories"`), "the reach isn't linked to ada-helper's repositories");
     expect((await b.get(`${page}?confirm=revoke&login=ada-helper`)).html.includes("ada-helper"), "no revoke confirmation");
     const rv = await b.post(page, { action: "revoke", login: "ada-helper" });

@@ -3,7 +3,7 @@ import { pitrPrepare, type PitrResult, type PitrTarget } from "./pitr";
 import type { OwnerView } from "./accounts/account";
 import { resolveRef } from "./code/engine";
 import { DurableObject } from "cloudflare:workers";
-import type { Association, RepoPolicy, Subject } from "./auth/can";
+import { type Association, type RepoPolicy, roleOf, type Subject } from "./auth/can";
 import { accountStub, type Env, repoStub } from "./env";
 import type { Warning } from "./plans/plans";
 import { plansOn } from "./plans/plans-config";
@@ -20,6 +20,7 @@ import { ARCHIVE_AFTER_MS, archiveChecks, expireCiLogs, pruneArtifactRows, prune
 import { CiStore, bumpCiVersion, ciAlarm, ciOp, forgetSchema, jobLive, markSchemaReady, requiredChecksState, type RequiredCheck } from "./ci/store";
 import { applyAspectMigrations } from "./migrate";
 import { REPO_MIGRATIONS } from "./repo/schema";
+import * as record from "./repo/record";
 import * as exp from "./repo/export";
 import { charge, chargeLate, limitsOf, type Meter, type Resource } from "./accounts/ratelimit";
 import * as issues from "./issues/store";
@@ -53,7 +54,7 @@ import {
   type Invitation,
   type InviteOutcome,
 } from "./repo/access";
-import type { Action, Role } from "./auth/actions";
+import { type Action, rank, type Role } from "./auth/actions";
 import { JOB_ACTOR } from "./auth/jobtoken";
 import { parseRepo, storageKey } from "./accounts/names";
 import { type Asker, decide, kindOf, subjectHere } from "./auth/authorize";
@@ -453,9 +454,12 @@ export class Repo extends DurableObject<Env> {
    * accessInfo, and with `warnings` the owner's plan warnings as last cached here
    * (setPlanWarnings): one call for the repository's GET.
    */
-  accessInfoWith(warnings: boolean): { info: AccessInfo | null; planWarnings: { code: string; level: number; plan: string; included: number; refused_at: number; message: string }[] } {
+  async accessInfoWith(warnings: boolean): Promise<{ info: AccessInfo | null; planWarnings: { code: string; level: number; plan: string; included: number; refused_at: number; message: string }[]; record: boolean }> {
     const v = warnings && plansOn(this.env) ? this.meta("plans_warnings") : null;
-    return { info: accessInfo(this.sql), planWarnings: v ? JSON.parse(v) : [] };
+    // A repository with branches from before records: its first read starts its first compute.
+    if (record.recordFirst(this.sql)) await retainBy(this.ctx.storage, "record", Date.now() + record.RECORD_DELAY_MS);
+    // `record`: the repository has a record summary (.githost/; repo/record.ts), for the Record tab.
+    return { info: accessInfo(this.sql), planWarnings: v ? JSON.parse(v) : [], record: record.hasRecord(this.sql) };
   }
 
   // Each access change appends its event (MODEL.md §5) in the same transaction, then flushes.
@@ -708,6 +712,8 @@ export class Repo extends DurableObject<Env> {
   private async flush(): Promise<void> {
     await this.outbox.flush();
     await this.reportStorage();
+    // Refs moved since the record summary was computed: compute it shortly (coalesced).
+    if (record.recordStale(this.sql)) await retainBy(this.ctx.storage, "record", Date.now() + record.RECORD_DELAY_MS);
   }
 
   /**
@@ -948,6 +954,15 @@ export class Repo extends DurableObject<Env> {
   }
 
   async alarm(): Promise<void> {
+    // The record summary's compute gets a turn of its own (repo/record.ts): this invocation is then
+    // engine 1 + D1 ≤ 1 and nothing else, and everything below runs on the next turn, at once. So
+    // the record adds nothing to the other turns' subrequests, whatever else is due.
+    const recordAt = this.sql.exec<{ due: number }>("SELECT due FROM _retention WHERE pass = 'record'").toArray()[0]?.due ?? null;
+    if (recordAt !== null && recordAt <= Date.now()) {
+      await retain(this.ctx.storage, "record", Date.now(), (t) => this.recordPass(t));
+      await this.ctx.storage.setAlarm(Date.now());
+      return;
+    }
     await ciAlarm(this.ctx.storage, this.env).catch((e) => console.error(`ci watchdog: ${(e as Error).message}`));
     await this.queueAlarm().catch((e) => console.error(`merge queue: ${(e as Error).message}`));
     // Overlap's index step (overlap/store.ts): local SQL, its events leave with this flush.
@@ -960,6 +975,28 @@ export class Repo extends DurableObject<Env> {
     await this.flushCiCharges();
     exp.expireExportState(this.sql, Date.now());
     await this.retention(Date.now());
+    // A record compute due later (or due now, armed meanwhile) keeps the alarm set for its turn.
+    const recordNext = this.sql.exec<{ due: number }>("SELECT due FROM _retention WHERE pass = 'record'").toArray()[0]?.due ?? null;
+    if (recordNext !== null) await this.alarmBy(recordNext);
+  }
+
+  /** One record compute; due again shortly if refs moved while it ran, else done (null). */
+  private async recordPass(now: number): Promise<number | null> {
+    if (!record.recordStale(this.sql)) return null;
+    const s = this.state();
+    if (!s.key) return null;
+    const moved = await record.computeRecord(this.env, this.sql, (fn) => this.ctx.storage.transactionSync(fn), { key: s.key, packs: s.packs, head: s.head, refs: s.refs });
+    return moved ? now + record.RECORD_DELAY_MS : null;
+  }
+
+  /**
+   * GET /api/repos/:repo/record (repo/record.ts): the stored summary, its for_you lines for this
+   * viewer. DO SQL only; a summary older than the refs is left as it is while its compute is due.
+   */
+  async recordSummary(viewer: { login: string | null; owner: boolean }): Promise<record.RecordSummary | null> {
+    record.recordFirst(this.sql);
+    if (record.recordStale(this.sql)) await retainBy(this.ctx.storage, "record", Date.now() + record.RECORD_DELAY_MS);
+    return record.readRecord(this.sql, viewer);
   }
 
   /** What this repository keeps only for a while (src/retention.ts, docs/RETENTION.md): one bounded page of each, when due. */
@@ -1485,6 +1522,8 @@ export class Repo extends DurableObject<Env> {
     this.sql.exec("UPDATE reviews SET dirty = dirty + 1 WHERE target = ? AND state != 'merged'", u.ref);
     // Pull requests opened from this branch follow it.
     pulls.trackBranch(this.db, a, u.ref, u.new, now);
+    // The record summary is computed again (repo/record.ts; armed by the next flush).
+    if (u.ref.startsWith("refs/heads/")) record.bumpRecordGen(this.sql);
     // A base that moved may clear an auto-merge's last blocker (strict: behind).
     automerge.autoMergeDueWhere(this.sql, { target: u.ref }, now);
     // A merge queue's base that moved outside the queue: its groups are built again (one
@@ -1703,6 +1742,7 @@ export class Repo extends DurableObject<Env> {
           if (from !== ref) {
             changes.default_branch = { from: from?.replace(/^refs\/heads\//, "") ?? null };
             this.setMeta("default_branch", ref);
+            record.bumpRecordGen(this.sql);
           }
         }
         return changes;
@@ -2199,6 +2239,23 @@ export class Repo extends DurableObject<Env> {
   }
   lineCommentsById(n: number, ids: number[]) {
     return pulls.lineCommentsById(this.sql, n, ids);
+  }
+
+  /**
+   * Retiring an agent (V2-3; accounts/retire.ts): its open work on item `n` goes to `to`, its
+   * creator, as far as `to` reaches here. `to`'s role is resolved as a request's would be (its own
+   * rows and its chain's, the owner's facts from this DO's cache, its grant): an assignment needs
+   * read, a review request write. Where it falls short, `from` is still removed and nobody added.
+   */
+  async handBack(a: Actor, n: number, from: { login: string; kind: Kind }, to: Subject): Promise<Result<pulls.HandedBack>> {
+    const chain = (to.chain ?? []).map((c) => c.login);
+    const part = this.policy(to.login, undefined, undefined, chain);
+    const { subject, policy } = await subjectHere((o, l) => this.ownerFacts(o, l, false, chain), part, { subject: to, job: null, meter: null });
+    const read = decide(subject, policy, "issues:read").ok || decide(subject, policy, "pulls:read").ok;
+    const role = policy ? roleOf(subject, policy) : null;
+    const write = read && decide(subject, policy, "pulls:write").ok && !!role && rank(role) >= rank("write");
+    const who = { login: to.login, kind: (to.type === "Bot" ? "agent" : "human") as Kind };
+    return this.tx((db, now) => pulls.handBack(db, a, n, from, who, now, { read, write }));
   }
 
   /** Every issue and pull request change: one transaction, its events in it. */

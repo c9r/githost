@@ -3,34 +3,36 @@
   "private": true,
   "type": "module",
   "engines": {
-    "node": ">=22"
+    "node": ">=26"
   },
   "scripts": {
-    "postinstall": "cargo fetch --locked && node scripts/build.mjs --prebuild",
-    "build": "node scripts/build.mjs",
-    "gate:quick": "node scripts/gate.mjs",
-    "acceptance:serve": "node scripts/serve.mjs",
-    "deploy:dry-run": "node scripts/deploy-dry-run.mjs",
-    "backup": "node scripts/backup.mjs",
-    "selfhost": "node scripts/selfhost.mjs",
+    "postinstall": "cargo fetch --locked && node scripts/build.ts --prebuild",
+    "build": "node scripts/build.ts",
+    "gate:quick": "node scripts/gate.ts",
+    "acceptance:serve": "node scripts/serve.ts",
+    "deploy:dry-run": "node scripts/deploy-dry-run.ts",
+    "backup": "node scripts/backup.ts",
+    "selfhost": "node scripts/selfhost.ts",
     "test:selfhost": "node tests/selfhost/run.mjs",
     "test:api": "node tests/api/run.mjs --serve",
-    "typecheck": "pnpm -r typecheck",
+    "typecheck": "tsc -p . && pnpm -r typecheck",
     "test": "cargo test --workspace && pnpm -r test",
     "test:web": "node tests/web/run.mjs --serve",
     "test:serve": "node tests/serve/run.mjs",
-    "demo:seed": "node scripts/seed-demo.mjs",
-    "ui:shots": "node scripts/ui-shots.mjs --shoot",
+    "demo:seed": "node scripts/seed-demo.ts",
+    "ui:shots": "node scripts/ui-shots.ts --shoot",
     "test:ui": "node tests/ui/run.mjs --serve --all-pages",
     "ui:rule": "node tests/ui/run.mjs --serve --rule all",
     "ui:baselines": "node tests/ui/run.mjs --serve --update",
-    "ui:same": "node scripts/ui-same.mjs"
+    "ui:same": "node scripts/ui-same.ts"
   },
   "devDependencies": {
     "@octokit/plugin-throttling": "^11.0.5",
     "@octokit/rest": "^22.0.1",
+    "@types/node": "26.6.12",
     "pixelmatch": "^7.2.0",
     "playwright-core": "^1.65.2",
-    "pngjs": "^7.0.0"
+    "pngjs": "^7.0.0",
+    "typescript": "7.0.2"
   }
 }

@@ -11,6 +11,7 @@ import tenant0004 from "../migrations/tenant/0004-principals.sql";
 import tenant0005 from "../migrations/tenant/0005-facts.sql";
 import tenant0006 from "../migrations/tenant/0006-exact-roles.sql";
 import tenant0007 from "../migrations/tenant/0007-forget-private.sql";
+import tenant0008 from "../migrations/tenant/0008-agent-last-active.sql";
 import { registry, tenantStub } from "./env";
 import type { RepoRow as SearchRepoRow, Search } from "./search/meta";
 import { handleOf, isOrgEvent, type OrgEvent, type QueueBody, type RepoEvent, type StateMessage } from "./events/emit";
@@ -59,6 +60,7 @@ export const TENANT_MIGRATIONS: readonly Migration[] = [
   { aspect: "tenant", version: 6, name: "exact-roles", sql: tenant0006 },
   // v0.3.0: the directory forgets private repositories\' search facts.
   { aspect: "tenant", version: 7, name: "forget-private", sql: tenant0007 },
+  { aspect: "tenant", version: 8, name: "agent-last-active", sql: tenant0008 },
 ];
 
 /**
@@ -545,17 +547,29 @@ export class Tenant extends DurableObject<Env> {
 
   /**
    * Local repositories `p` reads, as a condition on the repository row `r` (with its rank as
-   * `rk`): admins all; `withPublic` adds public ones. A fine-grained token's list narrows it.
+   * `rk`): admins all; `withPublic` adds public ones. A fine-grained token's list narrows it, and
+   * an agent's grant (by id, `idCol`).
    */
-  private only(p: Reader, col: string): { sql: string; args: unknown[] } {
-    return p.repos ? { sql: ` AND lower(${col}) IN (SELECT value FROM json_each(?))`, args: [JSON.stringify(p.repos)] } : { sql: "", args: [] };
+  private only(p: Reader, col: string, idCol: string): { sql: string; args: unknown[] } {
+    let sql = "";
+    const args: unknown[] = [];
+    if (p.repos) {
+      sql += ` AND lower(${col}) IN (SELECT value FROM json_each(?))`;
+      args.push(JSON.stringify(p.repos));
+    }
+    // An agent's grant (V2): its repositories by id; nothing outside them is listed (can() answers 404 there).
+    if (p.grant) {
+      sql += ` AND ${idCol} IN (SELECT value FROM json_each(?))`;
+      args.push(JSON.stringify(p.grant));
+    }
+    return { sql, args };
   }
 
   /** `GET /api/repos`, `/user/repos`, readableRepos(): `p`'s repositories here (its home), this tenant's and those fed, by name. */
   repoPage(p: Reader, after: string, limit: number): RepoListItem[] {
     const lc = p.name.toLowerCase();
-    const o1 = this.only(p, "r.repo");
-    const o2 = this.only(p, "v.repo");
+    const o1 = this.only(p, "r.repo", "r.id");
+    const o2 = this.only(p, "v.repo", "v.rid");
     const rows = this.sql
       .exec<SummaryRow & { role: string }>(
         `SELECT * FROM (
@@ -579,7 +593,7 @@ export class Tenant extends DurableObject<Env> {
    */
   ownerRepoPage(p: Reader, owner: string, all: boolean, after: string, limit: number): (Omit<RepoListItem, "role"> & { visibility: string; role: string | null })[] {
     const lc = p.name.toLowerCase();
-    const o = this.only(p, "r.repo");
+    const o = this.only(p, "r.repo", "r.id");
     const anon = !p.name;
     const rows = this.sql
       .exec<SummaryRow & { role: string | null; visibility: string }>(
@@ -620,7 +634,7 @@ export class Tenant extends DurableObject<Env> {
    */
   private visible(p: Reader, repo: string | null): { where: string; role: string; args: unknown[]; roleArgs: unknown[] } {
     const lc = p.name.toLowerCase();
-    const o = this.only(p, "x.repo");
+    const o = this.only(p, "x.repo", "x.rid");
     const local = `(SELECT ${RANK_SQL()} FROM repos r WHERE r.id = x.rid AND r.deleted = 0)`;
     const role = p.admin ? "'admin'" : `COALESCE((SELECT w.role FROM views w WHERE w.rid = x.rid AND w.login = ?), ${ROLE_CASE(local)})`;
     const roleArgs = p.admin ? [] : [lc, ...rankArgs(lc), ...rankArgs(lc)]; // ROLE_CASE names `local` twice
@@ -718,20 +732,26 @@ export class Tenant extends DurableObject<Env> {
     }
   }
 
-  /** Per agent of this tenant (≤ 100): the repositories it reaches, and when it last updated a ref (ms, or null). */
-  agentStats(agents: { login: string; id: number }[]): Record<string, { repos: number; pushedAt: number | null }> {
-    const out: Record<string, { repos: number; pushedAt: number | null }> = {};
+  /**
+   * Per agent of this tenant (≤ 100): the repositories it reaches, when it last updated a ref, and
+   * when it last did anything in the feed (V2-2 last_active; ms, or null past the 90-day window).
+   * Index seeks only: feed_agent_id_at, feed_agent_last (by id), feed_agent (rows from before ids).
+   */
+  agentStats(agents: { login: string; id: number }[]): Record<string, { repos: number; pushedAt: number | null; activeAt: number | null }> {
+    const out: Record<string, { repos: number; pushedAt: number | null; activeAt: number | null }> = {};
     for (const a of agents.slice(0, 100)) {
       const lc = a.login.toLowerCase();
       const r = this.sql
-        .exec<{ repos: number; t: number | null }>(
+        .exec<{ repos: number; t: number | null; active: number | null }>(
           `SELECT (SELECT COUNT(*) FROM repos r WHERE r.deleted = 0 AND r.created_at IS NOT NULL AND ${RANK_SQL()} > 0) + (SELECT COUNT(*) FROM views WHERE login = ?) AS repos,
                   (SELECT MAX(t) FROM (SELECT MAX(at) AS t FROM feed WHERE agent_id = ? AND type = 'ref.updated'
-                                       UNION ALL SELECT MAX(at) FROM feed WHERE agent = ? AND type = 'ref.updated' AND agent_id IS NULL)) AS t`,
-          ...rankArgs(lc), lc, a.id, a.login,
+                                       UNION ALL SELECT MAX(at) FROM feed WHERE agent = ? AND type = 'ref.updated' AND agent_id IS NULL)) AS t,
+                  (SELECT MAX(t) FROM (SELECT MAX(at) AS t FROM feed WHERE agent_id = ?
+                                       UNION ALL SELECT at FROM (SELECT at FROM feed WHERE agent = ? AND agent_id IS NULL ORDER BY seq DESC LIMIT 1))) AS active`,
+          ...rankArgs(lc), lc, a.id, a.login, a.id, a.login,
         )
         .one();
-      out[a.login] = { repos: r.repos, pushedAt: r.t ?? null };
+      out[a.login] = { repos: r.repos, pushedAt: r.t ?? null, activeAt: r.active ?? null };
     }
     return out;
   }
@@ -745,8 +765,8 @@ export class Tenant extends DurableObject<Env> {
   async searchRepos(p: Reader, s: Search, privateOnly = false): Promise<{ total: number; rows: (SearchRepoRow & { score: number })[] }> {
     if (this.sql.exec("SELECT 1 FROM tenant_meta WHERE k = 'facts_after'").toArray().length) await alarmBy(this.ctx.storage, Date.now());
     const lc = p.name.toLowerCase();
-    const o1 = this.only(p, "r.repo");
-    const o2 = this.only(p, "v.repo");
+    const o1 = this.only(p, "r.repo", "r.id");
+    const o2 = this.only(p, "v.repo", "v.rid");
     const ownerOfView = "CASE WHEN instr(v.repo, '/') > 0 THEN substr(v.repo, 1, instr(v.repo, '/') - 1) ELSE 'acceptance' END";
     const cand = `SELECT r.id AS rid, r.repo, r.owner, r.visibility, r.description, r.head, r.created_at, r.updated_at FROM repos r
         WHERE r.deleted = 0 AND r.created_at IS NOT NULL AND ${LIVE_NAME("r")} AND ${p.admin ? 1 : `${RANK_SQL()} > 0`}${o1.sql}
@@ -839,7 +859,7 @@ export class Tenant extends DurableObject<Env> {
       const { rows: shared, cost } = this.sharedRepos(p, lc, callerAll, callerSet, x, n);
       work += cost;
       if (orgLc === null && shared.length < n) {
-        const o2 = this.only(p, "v.repo");
+        const o2 = this.only(p, "v.repo", "v.rid");
         for (const r of this.sql.exec<{ repo: string }>(
           `SELECT v.repo FROM view_repos v JOIN views w ON w.rid = v.rid AND w.login = ? WHERE v.created_at IS NOT NULL AND ${ownerOfView} = ? AND ${LIVE_NAME("v", "view_repos", "rid")}${o2.sql} ORDER BY v.repo LIMIT ?`,
           lc, x, ...o2.args, n - shared.length,
@@ -891,7 +911,7 @@ export class Tenant extends DurableObject<Env> {
    * n; otherwise the walk is over the explicit grants of whichever side has them (the smaller).
    */
   private sharedRepos(p: Reader, lc: string, callerAll: boolean, callerSet: number[] | null, x: string, n: number): { rows: { name: string; role: string }[]; cost: number } {
-    const o = this.only(p, "r.repo");
+    const o = this.only(p, "r.repo", "r.id");
     const both = `r.deleted = 0 AND r.created_at IS NOT NULL AND ${LIVE_NAME("r")} AND ${p.admin ? 1 : `${RANK_SQL()} > 0`} AND ${RANK_SQL()} > 0${o.sql}`;
     const bothArgs = [...(p.admin ? [] : rankArgs(lc)), ...rankArgs(x), ...o.args];
     const map = (rs: { repo: string; rk: number }[]) => rs.map((r) => ({ name: r.repo, role: roleOf(r.rk)! }));

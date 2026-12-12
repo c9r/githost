@@ -13,8 +13,12 @@ import account0003 from "../../migrations/account/0003-repo-invitations.sql";
 import account0004 from "../../migrations/account/0004-org-invitations.sql";
 import account0005 from "../../migrations/account/0005-owner-type.sql";
 import account0006 from "../../migrations/account/0006-agent-tree.sql";
+import account0007 from "../../migrations/account/0007-retired.sql";
+import account0008 from "../../migrations/account/0008-children.sql";
+import { CASCADE_PAGE, type CascadeState, cascadeShape, childrenFromDirectory, CHILDREN_FILL_PAGE, listRevoked } from "./cascade";
+import { cascadeOf, handPage, moveChildren, rechainPage, RETIRE_PAGE, type RetireState, retireNotice, subjectOf } from "./retire";
 import { INVITATION_TTL_MS, INVITATIONS_PER_DAY } from "../repo/access";
-import { pruneByTime, retain, retainBy } from "../retention";
+import { alarmBy, pruneByTime, retain, retainBy } from "../retention";
 import { lookupAccounts } from "../registry-client";
 import { narrowNotice, narrowPage } from "./narrow";
 import { warnIfLarge } from "../storagewatch";
@@ -67,6 +71,10 @@ export interface AccountInfo {
    * Sticky: verify() refuses every credential and no token can be minted until restore().
    */
   revokedAt: number | null;
+  /** V2-3: when the agent was retired (it's revoked too, for good), or null. */
+  retiredAt: number | null;
+  /** V2-2: an org's agent whose creator left the org, until it's adopted or they come back. */
+  stopped?: { reason: "creator_left"; org: string } | null;
 }
 
 /**
@@ -336,6 +344,8 @@ export const ACCOUNT_MIGRATIONS: readonly Migration[] = [
   { aspect: "account", version: 4, name: "org-invitations", sql: account0004 },
   { aspect: "account", version: 5, name: "owner-type", sql: account0005 },
   { aspect: "account", version: 6, name: "agent-tree", sql: account0006 },
+  { aspect: "account", version: 7, name: "retired", sql: account0007 },
+  { aspect: "account", version: 8, name: "children", sql: account0008 },
   // Billing (src/billing) and the actor queue its webhook events go through (accounts/queue).
   ...QueueSql.migrations,
   ...BillingSql.migrations,
@@ -377,9 +387,8 @@ export class Account extends DurableObject<Env> {
     this.outbox = new Outbox({ sql: this.sql, queue: env.EVENTS, storage: ctx.storage, state: () => null });
     // Bots from before owner ids were kept: the alarm fills theirs, off every request path.
     // V2: a person's agent from before gets its creator and chain, then walks what that narrowed.
-    if (this.needsOwner() || this.treeWork()) ctx.blockConcurrencyWhile(async () => {
-      if ((await ctx.storage.getAlarm()) === null) await ctx.storage.setAlarm(Date.now() + 1000);
-    });
+    // Brought forward when a later alarm is already set (a retention pass's, say), or the fill waits for it.
+    if (this.needsOwner() || this.treeWork()) ctx.blockConcurrencyWhile(() => alarmBy(ctx.storage, Date.now() + 1000));
   }
 
   private info(): AccountInfo | null {
@@ -402,6 +411,8 @@ export class Account extends DurableObject<Env> {
       baseRole: (r.base_role as Role | null) ?? null,
       bio: (r.bio as string | undefined) ?? "",
       revokedAt: (r.revoked_at as number | null | undefined) ?? null,
+      retiredAt: (r.retired_at as number | null | undefined) ?? null,
+      ...(r.stopped ? { stopped: JSON.parse(r.stopped as string) } : {}),
     };
   }
 
@@ -422,6 +433,8 @@ export class Account extends DurableObject<Env> {
         a.type === "Bot" ? "done" : null,
         a.siteAdmin ? 1 : 0, a.type === "Organization" ? (a.baseRole ?? "read") : null, Date.now(),
       );
+      // V2-2: made with the children list, so it has none to fill from the directory.
+      this.sql.exec("UPDATE account SET children_filled = 'done'");
       setOrgIdentity(this.sql, { id: a.id, login: a.login, tenant: a.tenant ?? tenantOf({ id: a.id, type: a.type, ownerId: a.owner ? (a.ownerId ?? null) : null }) });
       emit(this.sql, { type: "account", action: "created", actor: SYSTEM, payload: { account: { id: a.id, login: a.login, type: a.type, ...(a.type === "Bot" ? { owner: a.owner ?? null } : {}) }, site_admin: !!a.siteAdmin } });
     });
@@ -429,15 +442,32 @@ export class Account extends DurableObject<Env> {
     return true;
   }
 
+  /**
+   * Set an agent's grant (a restore's, once its repositories are back: api.ts PUT
+   * /api/admin/accounts/:name/grant, which checked it). The next request's verify carries it.
+   * Only while the grant is still the restore's empty one (grants are otherwise immutable: narrow
+   * by recreating); checked and set here, with no await between, so two calls can't both set it.
+   */
+  setGrant(grant: AgentGrant): "set" | "not agent" | "set already" {
+    const a = this.info();
+    if (!a || a.type !== "Bot") return "not agent";
+    const g = a.grant;
+    const empty = !!g && Object.keys(g.permissions).length === 0 && Array.isArray(g.repositories) && g.repositories.length === 0 && g.expiresAt === null && !g.refs?.length;
+    if (!empty) return "set already";
+    this.sql.exec("UPDATE account SET grant_json = ?", JSON.stringify(grant));
+    return "set";
+  }
+
   /** The account, and for an agent where its chain narrowed what it held (V2; at most 100, newest first). */
-  profile(): (AccountInfo & { narrowed?: Narrowed[] }) | null {
+  profile(): (AccountInfo & { narrowed?: Narrowed[]; cascade?: ReturnType<typeof cascadeOf> | ReturnType<typeof cascadeShape> }) | null {
     const a = this.info();
     if (!a || a.type !== "Bot") return a;
     const narrowed = this.sql
       .exec<{ repo: string; was: Role; now: Role | null; by_login: string; at: number }>("SELECT repo, was, now, by_login, at FROM narrowed ORDER BY at DESC, repo LIMIT 100")
       .toArray()
       .map((r) => ({ repo: r.repo, was: r.was, now: r.now, by: r.by_login, at: r.at }));
-    return { ...a, narrowed };
+    const revoking = this.revokeCascade();
+    return { ...a, narrowed, ...(a.retiredAt !== null ? { cascade: cascadeOf(this.retireState()) } : revoking ? { cascade: revoking } : {}) };
   }
 
   // ---- repository invitations held (threat review H6; migrations/account/0003) ----
@@ -761,6 +791,8 @@ export class Account extends DurableObject<Env> {
   async restore(by: EventActor = SYSTEM): Promise<AccountInfo | null> {
     const a = this.info();
     if (!a) return null;
+    // A retired agent stays retired: its work and its agents have moved up.
+    if (a.retiredAt !== null) return null;
     if (a.revokedAt !== null) {
       this.ctx.storage.transactionSync(() => {
         this.sql.exec("UPDATE account SET revoked_at = NULL");
@@ -769,6 +801,300 @@ export class Account extends DurableObject<Env> {
       await this.outbox.flush();
     }
     return this.info();
+  }
+
+  // ---- revocation's cascade (V2-2; accounts/cascade.ts) ----
+
+  /**
+   * An agent this account created, or that moved up to it: a revoke reaches it from here. One
+   * that arrives after this account was revoked (made in the race with the revoke, its cascade
+   * already past it or done) is revoked by the cascade, started or moved back for it, within one
+   * alarm hop.
+   */
+  async addChild(id: number, login: string): Promise<void> {
+    this.sql.exec("INSERT OR REPLACE INTO children (id, login) VALUES (?, ?)", id, login);
+    if (this.info()?.revokedAt == null) return;
+    const s = this.cascadeState();
+    const next: CascadeState = s ? { ...s, after: Math.min(s.after, id - 1) } : { by: SYSTEM, started_at: Date.now(), after: id - 1 };
+    this.sql.exec("UPDATE account SET cascade = ?", JSON.stringify(next));
+    await alarmBy(this.ctx.storage, Date.now() + 50);
+  }
+
+  /** An agent that moved to another creator (V2-2 adoption, V2-3's move): no longer this one's. */
+  dropChild(id: number): void {
+    this.sql.exec("DELETE FROM children WHERE id = ?", id);
+  }
+
+  private cascadeState(): CascadeState | null {
+    const r = this.sql.exec<{ cascade: string | null }>("SELECT cascade FROM account LIMIT 1").toArray()[0];
+    return r?.cascade ? (JSON.parse(r.cascade) as CascadeState) : null;
+  }
+
+  /** A revoke's cascade through this account's children while it runs: `remaining`, children not yet reached here. */
+  revokeCascade(): ReturnType<typeof cascadeShape> | null {
+    const s = this.cascadeState();
+    if (!s) return null;
+    const n = this.sql.exec<{ n: number }>("SELECT count(*) AS n FROM children WHERE id > ?", s.after).one().n;
+    return cascadeShape(s, n);
+  }
+
+  /**
+   * Revoke this account and everything below it. In this call: itself, and up to `budget`
+   * accounts below, each child given an even share of what's left, so the whole call makes at
+   * most `budget` Account calls however the tree is shaped. The rest goes a page per alarm, here
+   * and on each child. `listed`: the caller has marked this account in the directory and its
+   * owner's list (the revoke route); a cascade's child marks its own. False: no such account.
+   */
+  async revokeTree(by: EventActor, budget: number, listed = false): Promise<{ owner: string | null; reached: number } | false> {
+    const r = await this.revokeAll(by);
+    if (!r) return false;
+    const a = this.info()!;
+    if (!this.cascadeState()) this.sql.exec("UPDATE account SET cascade = ?", JSON.stringify({ by, started_at: Date.now(), after: 0 } satisfies CascadeState));
+    const [reached] = await Promise.all([this.cascadePage(budget), listed ? null : listRevoked(this.env, { login: a.login, owner: a.owner ?? null })]);
+    if (this.cascadeState()) await alarmBy(this.ctx.storage, Date.now() + 50);
+    return { owner: r.owner, reached };
+  }
+
+  /**
+   * One page of the cascade: ≤ min(CASCADE_PAGE, budget) children, each revoked (with an even
+   * share of the budget left) in parallel; the cursor moves past those that answered. A list from
+   * before V2-2 is filled from the directory first, a page per call. Returns accounts reached.
+   */
+  private async cascadePage(budget: number): Promise<number> {
+    const take = Math.min(CASCADE_PAGE, budget);
+    if (take <= 0 || !this.cascadeState()) return 0;
+    if (!(await this.fillChildren())) return 0;
+    const s = this.cascadeState()!;
+    const rows = this.sql.exec<{ id: number; login: string }>("SELECT id, login FROM children WHERE id > ? ORDER BY id LIMIT ?", s.after, take).toArray();
+    if (!rows.length) {
+      this.sql.exec("UPDATE account SET cascade = NULL");
+      return 0;
+    }
+    const share = Math.floor((budget - rows.length) / rows.length);
+    const out = await Promise.allSettled(rows.map((c) => this.env.ACCOUNT.get(this.env.ACCOUNT.idFromName(c.login.toLowerCase())).revokeTree(s.by, share)));
+    // The cursor stops before the first that failed: the alarm tries it again (revoking twice is harmless).
+    let after = s.after;
+    let reached = 0;
+    for (let i = 0; i < rows.length; i++) {
+      const o = out[i];
+      if (o.status === "rejected") {
+        console.error(`revoke cascade ${this.info()?.login} → ${rows[i].login}: ${(o.reason as Error)?.message}`);
+        break;
+      }
+      after = rows[i].id;
+      reached += 1 + (o.value ? o.value.reached : 0);
+    }
+    const more = this.sql.exec("SELECT 1 FROM children WHERE id > ? LIMIT 1", after).toArray().length > 0;
+    this.sql.exec("UPDATE account SET cascade = ?", more ? JSON.stringify({ ...s, after }) : null);
+    return reached;
+  }
+
+  /** A list from before V2-2: one page from the directory per call. True once it's complete. */
+  private async fillChildren(): Promise<boolean> {
+    const r = this.sql.exec<{ id: number; children_filled: string | null }>("SELECT id, children_filled FROM account LIMIT 1").toArray()[0];
+    if (!r || r.children_filled === "done") return true;
+    const after = r.children_filled ? Number(r.children_filled) : 0;
+    const rows = await childrenFromDirectory(this.env, r.id, after);
+    for (const c of rows) this.sql.exec("INSERT OR IGNORE INTO children (id, login) VALUES (?, ?)", c.id, c.login);
+    const done = rows.length < CHILDREN_FILL_PAGE;
+    this.sql.exec("UPDATE account SET children_filled = ?", done ? "done" : String(rows[rows.length - 1].id));
+    return done;
+  }
+
+  /** A page of this account's own agents by login (V2-3's moves and re-chains); null while a list from before V2-2 is still filling. */
+  private async childPage(after: string): Promise<{ logins: string[]; next: string | null } | null> {
+    if (!(await this.fillChildren())) return null;
+    const rows = this.sql
+      .exec<{ login: string }>("SELECT login FROM children WHERE lower(login) > lower(?) ORDER BY lower(login) LIMIT ?", after, RETIRE_PAGE + 1)
+      .toArray();
+    const page = rows.slice(0, RETIRE_PAGE);
+    return { logins: page.map((r) => r.login), next: rows.length > RETIRE_PAGE ? page[page.length - 1].login.toLowerCase() : null };
+  }
+
+  /** A page of this account's own agents by login, for its org's orphan pages (V2-2); null while still filling. */
+  children(after: string): Promise<{ logins: string[]; next: string | null } | null> {
+    return this.childPage(after);
+  }
+
+  /** Its creator `member` left `org`, which owns it (V2-2): marked stopped, and true; else false (not this one's case). */
+  creatorLeft(org: string, member: string): boolean {
+    const a = this.info();
+    if (!a || a.type !== "Bot" || a.retiredAt !== null) return false;
+    if ((a.owner ?? "").toLowerCase() !== org.toLowerCase() || (a.creator?.login ?? "").toLowerCase() !== member.toLowerCase()) return false;
+    this.sql.exec("UPDATE account SET stopped = ?", JSON.stringify({ reason: "creator_left", org: a.owner }));
+    return true;
+  }
+
+  /** Its creator `member` came back to `org` (V2-2): no longer stopped, if it still answers to them. */
+  creatorBack(org: string, member: string): void {
+    const a = this.info();
+    if (!a?.stopped || a.stopped.org.toLowerCase() !== org.toLowerCase() || (a.creator?.login ?? "").toLowerCase() !== member.toLowerCase()) return;
+    this.sql.exec("UPDATE account SET stopped = NULL");
+  }
+
+  /** The alarm's cascade step: a page, then again soon while any is left. */
+  private async cascadeWork(): Promise<void> {
+    if (!this.cascadeState()) return;
+    try {
+      await this.cascadePage(CASCADE_PAGE);
+    } catch (e) {
+      console.error(`revoke cascade ${this.info()?.login}: ${(e as Error).message}`);
+    }
+    if (this.cascadeState()) await alarmBy(this.ctx.storage, Date.now() + 1000);
+  }
+
+  // ---- retiring (V2-3; accounts/retire.ts) ----
+
+  /** The retirement's progress, or null. */
+  private retireState(): RetireState | null {
+    const r = this.sql.exec<{ retire: string | null }>("SELECT retire FROM account LIMIT 1").toArray()[0];
+    return r?.retire ? (JSON.parse(r.retire) as RetireState) : null;
+  }
+
+  /** What GET /users/:agent shows of a retirement: when, and the cascade while it runs. */
+  retirement(): { retiredAt: number; cascade: ReturnType<typeof cascadeOf> } | null {
+    const a = this.info();
+    return a?.retiredAt ? { retiredAt: a.retiredAt, cascade: cascadeOf(this.retireState()) } : null;
+  }
+
+  /**
+   * Retire this agent (POST /api/v3/users/:agent/retire), if `who` may: its creator, anyone in
+   * its chain, its owner, a site administrator, or (`orgOwner`, which the caller checked) an
+   * owner of the org that owns it. A caller who might be that org's owner gets `{check: org}` and
+   * asks again. Revokes it at once (verify refuses every credential from here), marks it
+   * retired_at for good, and starts moving what it held on this DO's alarm. Again: no change.
+   */
+  async retire(
+    by: EventActor,
+    who: { id: number | null; siteAdmin: boolean; orgOwner: boolean },
+  ): Promise<{ missing: true } | { denied: true } | { check: string } | { account: AccountInfo; already: boolean; cascade: ReturnType<typeof cascadeOf> }> {
+    const a = this.info();
+    if (!a || a.type !== "Bot") return { missing: true };
+    const near = who.id !== null && (a.creator?.id === who.id || a.chain.some((l) => l.id === who.id) || a.ownerId === who.id);
+    if (!near && !who.siteAdmin && !who.orgOwner) {
+      if (a.ownerType === "Organization" && a.owner && who.id !== null) return { check: a.owner };
+      return { denied: true };
+    }
+    if (a.retiredAt !== null) return { account: a, already: true, cascade: cascadeOf(this.retireState()) };
+    const now = Date.now();
+    // What it held goes to its creator; a root's (an org's agent from before V2) to the person
+    // retiring it; with no person to take it (the administrator token), nothing moves.
+    const to: ChainLink | null = a.chain[0] ?? (who.id !== null && by.type === "User" ? { id: who.id, login: by.login, type: "User" } : null);
+    const state: RetireState = { by, to, started_at: now, phase: to ? "children" : "done", after: "", children: 0, handed: 0, seen: 0 };
+    this.ctx.storage.transactionSync(() => {
+      this.sql.exec("UPDATE tokens SET revoked_at = ? WHERE kind = 'p' AND revoked_at IS NULL", now);
+      this.sql.exec("DELETE FROM tokens WHERE kind = 's'");
+      if (a.revokedAt === null) this.sql.exec("UPDATE account SET revoked_at = ?", now);
+      this.sql.exec("UPDATE account SET retired_at = ?, retire = ?", now, JSON.stringify(state));
+      this.accountEvent(a, "retired", by);
+    });
+    await retainBy(this.ctx.storage, "tokens", now + ENDED_TOKEN_KEEP_MS);
+    if (state.phase !== "done") await this.ctx.storage.setAlarm(now + 100);
+    await this.outbox.flush();
+    return { account: this.info()!, already: false, cascade: cascadeOf(state) };
+  }
+
+  /**
+   * This agent moves up to a new creator `to` (V2-3: its creator retired), whose own chain is
+   * `toChain`: its creator and chain are re-stored, and its own agents' chains follow on its alarm.
+   * Its grant stays (it was within its old creator's, which was within `to`'s). False: no such agent.
+   */
+  async reparent(to: ChainLink, toChain: ChainLink[]): Promise<boolean> {
+    const a = this.info();
+    if (!a || a.type !== "Bot") return false;
+    const chain = [to, ...toChain].slice(0, MAX_CHAIN);
+    // A new creator: an orphaned agent (its creator left its org) isn't one any more.
+    this.sql.exec("UPDATE account SET creator_id = ?, creator_login = ?, chain = ?, rechain_after = '', stopped = NULL", to.id, to.login, JSON.stringify(chain));
+    // V2-2: its new creator's list has it, so a revoke there reaches it, and its old one's doesn't.
+    const was = a.creator && a.creator.id !== to.id ? a.creator.login : null;
+    await Promise.all([
+      this.env.ACCOUNT.get(this.env.ACCOUNT.idFromName(to.login.toLowerCase())).addChild(a.id, a.login),
+      was ? this.env.ACCOUNT.get(this.env.ACCOUNT.idFromName(was.toLowerCase())).dropChild(a.id) : null,
+    ]);
+    await this.ctx.storage.setAlarm(Date.now() + 100);
+    return true;
+  }
+
+  /** One above this agent moved (V2-3): its chain is now `chain` (its creator first); its own agents' follow. */
+  async restoreChain(chain: ChainLink[]): Promise<boolean> {
+    const a = this.info();
+    if (!a || a.type !== "Bot") return false;
+    if (JSON.stringify(a.chain) === JSON.stringify(chain.slice(0, MAX_CHAIN))) return true;
+    this.sql.exec("UPDATE account SET chain = ?, rechain_after = ''", JSON.stringify(chain.slice(0, MAX_CHAIN)));
+    await this.ctx.storage.setAlarm(Date.now() + 100);
+    return true;
+  }
+
+  /** One page of this agent's own agents' chains following its own (the alarm's): D1 1 + ≤ RETIRE_PAGE Account. */
+  private async rechainWork(): Promise<void> {
+    const r = this.sql.exec<{ rechain_after: string | null }>("SELECT rechain_after FROM account LIMIT 1").toArray()[0];
+    if (!r || r.rechain_after === null) return;
+    const a = this.info()!;
+    try {
+      const next = await rechainPage(this.env, a, r.rechain_after, (after) => this.childPage(after));
+      this.sql.exec("UPDATE account SET rechain_after = ?", next);
+      if (next !== null) await this.ctx.storage.setAlarm(Date.now() + 1000);
+    } catch (e) {
+      console.error(`rechain ${a.login}: ${(e as Error).message}`);
+      await this.ctx.storage.setAlarm(Date.now() + 60_000);
+    }
+  }
+
+  /**
+   * One page of a retirement (the alarm's): its children move up (V2-2's reparent), then its open
+   * work is handed back, then its creator gets one notice. Fixed calls per alarm (accounts/retire.ts).
+   */
+  private async retireWork(): Promise<void> {
+    const s = this.retireState();
+    if (!s || s.phase === "done") return;
+    const a = this.info()!;
+    const now = Date.now();
+    try {
+      if (s.phase === "children" && s.after === "" && a.owner && !s.listed) {
+        // Its owner's list shows it revoked (one call, once; the Registry already does).
+        await this.env.ACCOUNT.get(this.env.ACCOUNT.idFromName(a.owner.toLowerCase())).markAgent(a.login, true);
+        s.listed = true;
+      }
+      if (s.phase === "children") {
+        const page = await moveChildren(this.env, a, s, (after) => this.childPage(after));
+        // Moved up: they're `to`'s children now (each told it, in reparent), not this one's.
+        if (page.logins.length) this.sql.exec("DELETE FROM children WHERE lower(login) IN (SELECT lower(value) FROM json_each(?))", JSON.stringify(page.logins));
+        s.children += page.moved;
+        if (page.next === null) Object.assign(s, { phase: "work", after: 0 });
+        else s.after = page.next;
+      } else {
+        // `to`'s grant and chain, once: each Repo DO resolves its reach from them.
+        if (s.to && !s.toSubject) {
+          const info = await this.env.ACCOUNT.get(this.env.ACCOUNT.idFromName(s.to.login.toLowerCase())).profile();
+          if (info) s.toSubject = subjectOf(info);
+          else s.to = null; // its creator is gone: nobody to hand to
+          this.sql.exec("UPDATE account SET retire = ?", JSON.stringify(s));
+        }
+        const page = await handPage(this.env, a, s);
+        s.handed += page.handed;
+        s.unreached = (s.unreached ?? 0) + page.unreached;
+        s.seen += page.seen;
+        if (page.next === null) s.phase = "done";
+        else s.after = page.next;
+      }
+    } catch (e) {
+      // A DO or D1 that can't answer now: the next alarm tries the page again.
+      console.error(`retire ${a.login}: ${(e as Error).message}`);
+      await this.ctx.storage.setAlarm(now + 60_000);
+      return;
+    }
+    this.sql.exec("UPDATE account SET retire = ?", JSON.stringify(s));
+    if (s.phase !== "done") {
+      await this.ctx.storage.setAlarm(now + 1000);
+      return;
+    }
+    if (!s.to) return;
+    try {
+      await notifyAccount(this.env, [s.to.login], { title: retireNotice(a.login, s), url: `/${a.login}` }, `agents:${a.login.toLowerCase()}:retired`);
+    } catch (e) {
+      // A courtesy: the items' own events notified them already.
+      console.error(`retire ${a.login}: notice: ${(e as Error).message}`);
+    }
   }
 
   /** PATCH /user: the profile's name and bio. */
@@ -981,12 +1307,23 @@ export class Account extends DurableObject<Env> {
   }
 
   /** Fill in a reserved agent's id and name once it is made. */
-  agentMade(login: string, id: number, name: string, creator: string | null = null): void {
+  async agentMade(login: string, id: number, name: string, creator: string | null = null): Promise<void> {
     this.sql.exec("UPDATE agents SET id = ?, name = ?, creator_login = ? WHERE login_lc = ?", id, name, creator, login.toLowerCase());
+    if (!creator) return;
+    // V2-2: its creator's children list, for a revoke's cascade: this one's own when the owner
+    // made it, else the creator's (an agent, or an org's member), told from here so the request
+    // that made it makes no further call.
+    if (creator.toLowerCase() === this.info()?.login.toLowerCase()) await this.addChild(id, login);
+    else await this.env.ACCOUNT.get(this.env.ACCOUNT.idFromName(creator.toLowerCase())).addChild(id, login);
   }
 
   dropAgent(login: string): void {
     if (this.sql.exec("DELETE FROM agents WHERE login_lc = ?", login.toLowerCase()).rowsWritten > 0) this.sql.exec("UPDATE counters SET v = v - 1 WHERE k = 'agents'");
+  }
+
+  /** Agents of this owner's that moved up to a new creator (V2-3): their list rows name it. */
+  setAgentsCreator(logins: string[], creator: string): void {
+    this.sql.exec("UPDATE agents SET creator_login = ? WHERE login_lc IN (SELECT value FROM json_each(?))", creator, JSON.stringify(logins.map((l) => l.toLowerCase())));
   }
 
   /** Mark an agent in this owner's list revoked or not; false if it isn't this owner's. */
@@ -1060,6 +1397,8 @@ export class Account extends DurableObject<Env> {
       return r.out;
     });
     await this.outbox.flush();
+    // V2-2: a member who left or came back has agents to mark or clear, on the alarm.
+    if (this.sql.exec("SELECT 1 FROM orphan_jobs LIMIT 1").toArray().length) await alarmBy(this.ctx.storage, Date.now() + 50);
     return out;
   }
 
@@ -1071,6 +1410,15 @@ export class Account extends DurableObject<Env> {
   async alarm(): Promise<void> {
     await this.backfillOwner();
     await this.backfillTree();
+    await this.cascadeWork();
+    await this.orphanWork();
+    // One page of work per alarm: a retirement waits while the walk above still has pages.
+    // A chain re-stored waits for a retirement's page, so one alarm never runs both.
+    if (!this.needsOwner() && !this.treeWork()) {
+      const s = this.retireState();
+      if (s && s.phase !== "done") await this.retireWork();
+      else await this.rechainWork();
+    }
     await this.outbox.flush();
     const now = Date.now();
     await this.outbox.prune(now);
@@ -1180,6 +1528,7 @@ export class Account extends DurableObject<Env> {
       const lc = m.login.toLowerCase();
       const was = this.sql.exec<{ role: string }>("SELECT role FROM members WHERE login_lc = ?", lc).toArray()[0]?.role;
       this.sql.exec("INSERT OR REPLACE INTO members (login_lc, login, role) VALUES (?, ?, ?)", lc, m.login, m.role);
+      if (was === undefined) this.memberBack(m.login);
       if (was !== m.role)
         events.push({ type: "organization", action: "member_added", payload: { membership: { user: { login: m.login }, role: ghRole(m.role), state: "active" } } });
     }
@@ -1199,18 +1548,77 @@ export class Account extends DurableObject<Env> {
     return this.change(by, () => ({ out: undefined, events: this.upsertMembers(list.slice(0, 100)) }));
   }
 
-  /** Remove a member and their team memberships (the index drops those on member_removed). */
-  removeMember(login: string, by: EventActor = SYSTEM): Promise<boolean> {
-    return this.change(by, () => {
+  /**
+   * Remove a member and their team memberships (the index drops those on member_removed). The
+   * org's agents they made are marked stopped, and its owners hear once, on this DO's alarm (V2-2).
+   */
+  async removeMember(login: string, by: EventActor = SYSTEM): Promise<boolean> {
+    const removed = await this.change(by, () => {
       const lc = login.toLowerCase();
       const m = this.sql.exec<{ login: string; role: "member" | "owner" }>("SELECT login, role FROM members WHERE login_lc = ?", lc).toArray()[0];
       this.sql.exec("DELETE FROM team_members WHERE login_lc = ?", lc);
       this.sql.exec("DELETE FROM members WHERE login_lc = ?", lc);
+      if (m) this.sql.exec("INSERT OR REPLACE INTO orphan_jobs (member_lc, member, kind, after) VALUES (?, ?, 'left', '')", lc, m.login);
       return {
         out: !!m,
         events: m ? [{ type: "organization", action: "member_removed", payload: { membership: { user: { login: m.login }, role: ghRole(m.role), state: "active" } } }] : [],
       };
     });
+    return removed;
+  }
+
+  /** A member came back: their agents marked stopped here are cleared, on the alarm (V2-2). */
+  private memberBack(login: string): boolean {
+    const lc = login.toLowerCase();
+    this.sql.exec("DELETE FROM orphan_jobs WHERE member_lc = ? AND kind = 'left'", lc);
+    if (!this.sql.exec("SELECT 1 FROM orphaned WHERE member_lc = ? LIMIT 1", lc).toArray().length) return false;
+    this.sql.exec("INSERT OR REPLACE INTO orphan_jobs (member_lc, member, kind, after) VALUES (?, ?, 'back', '')", lc, login);
+    return true;
+  }
+
+  /**
+   * One page of an orphan job (V2-2): 'left' asks the member's DO for a page of its agents and
+   * marks those this org owns (≤ RETIRE_PAGE + 1 calls); at the end, one notice to the org's owners
+   * listing them. 'back' clears a page of those marked (≤ RETIRE_PAGE calls).
+   */
+  private async orphanWork(): Promise<void> {
+    const j = this.sql.exec<{ member_lc: string; member: string; kind: "left" | "back"; after: string }>("SELECT member_lc, member, kind, after FROM orphan_jobs LIMIT 1").toArray()[0];
+    if (!j) return;
+    const org = this.info()!.login;
+    const stub = (l: string) => this.env.ACCOUNT.get(this.env.ACCOUNT.idFromName(l.toLowerCase()));
+    try {
+      if (j.kind === "back") {
+        const rows = this.sql.exec<{ agent: string }>("SELECT agent FROM orphaned WHERE member_lc = ? ORDER BY agent LIMIT ?", j.member_lc, RETIRE_PAGE).toArray();
+        await Promise.all(rows.map((r) => stub(r.agent).creatorBack(org, j.member)));
+        for (const r of rows) this.sql.exec("DELETE FROM orphaned WHERE member_lc = ? AND agent = ?", j.member_lc, r.agent);
+        if (rows.length < RETIRE_PAGE) this.sql.exec("DELETE FROM orphan_jobs WHERE member_lc = ?", j.member_lc);
+      } else {
+        const page = await stub(j.member).children(j.after);
+        if (page) {
+          const marked = await Promise.all(page.logins.map((l) => stub(l).creatorLeft(org, j.member)));
+          page.logins.forEach((l, i) => marked[i] && this.sql.exec("INSERT OR IGNORE INTO orphaned (member_lc, agent) VALUES (?, ?)", j.member_lc, l));
+          if (page.next !== null) this.sql.exec("UPDATE orphan_jobs SET after = ? WHERE member_lc = ?", page.next, j.member_lc);
+          else {
+            this.sql.exec("DELETE FROM orphan_jobs WHERE member_lc = ?", j.member_lc);
+            await this.orphanNotice(j.member_lc, j.member);
+          }
+        }
+      }
+    } catch (e) {
+      console.error(`orphans ${org} ${j.member}: ${(e as Error).message}`);
+    }
+    if (this.sql.exec("SELECT 1 FROM orphan_jobs LIMIT 1").toArray().length) await alarmBy(this.ctx.storage, Date.now() + 1000);
+  }
+
+  /** One notice to the org's owners: the agents `member` made for it that stopped when they left. */
+  private async orphanNotice(memberLc: string, member: string): Promise<void> {
+    const n = this.sql.exec<{ n: number }>("SELECT count(*) AS n FROM orphaned WHERE member_lc = ?", memberLc).one().n;
+    if (!n) return;
+    const org = this.info()!.login;
+    const shown = this.sql.exec<{ agent: string }>("SELECT agent FROM orphaned WHERE member_lc = ? ORDER BY agent LIMIT 5", memberLc).toArray().map((r) => r.agent);
+    const more = n > shown.length ? ` and ${n - shown.length} more` : "";
+    const title = `${member} left ${org}: ${n === 1 ? "an agent" : `${n} agents`} they made for ${org} stopped (${shown.join(", ")}${more}). An org owner can adopt ${n === 1 ? "it" : "them"}.`;
+    await this.accountNotice(title, `orphans:${org.toLowerCase()}:${memberLc}`, `/${shown[0]}`);
   }
 
   private team(slug: string): { id: number; slug: string; name: string } | null {

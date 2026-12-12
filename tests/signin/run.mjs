@@ -16,7 +16,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
-import { servePort } from "../port.mjs";
+import { servePort } from "../port.ts";
 import { startMockIdp } from "./mock-idp.mjs";
 
 const PORT = process.argv.includes("--serve") ? await servePort() : Number(process.env.PORT || 8795);

@@ -33,6 +33,8 @@ mod markdown;
 mod rawdiff;
 mod session;
 mod overlap;
+mod record;
+mod config;
 
 use gix::ObjectId;
 use gix::objs::{Exists, Find, FindExt, Kind};
@@ -53,7 +55,7 @@ fn main() {
     let mut listen = "127.0.0.1:0".to_string();
     let mut data = PathBuf::from("./engine-data");
     let mut gateway = "http://127.0.0.1:8787".to_string();
-    // The sources this binary was built from (build.rs): scripts/serve.mjs checks it before starting us.
+    // The sources this binary was built from (build.rs): scripts/serve.ts checks it before starting us.
     if std::env::args().nth(1).as_deref() == Some("--source-hash") {
         println!("{}", env!("GITHOST_SOURCE_HASH"));
         return;

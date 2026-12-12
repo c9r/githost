@@ -3,14 +3,14 @@
 // the other suites don't reach. "ready" means it accepts requests, all of them:
 //   1. Cold: with the engine binary gone (cargo must build it again), git operations that need
 //      the engine work at the moment "ready" is printed: a push, then a clone.
-//   2. A client that blocks its event loop between requests (as scripts/seed-demo.mjs does with
+//   2. A client that blocks its event loop between requests (as scripts/seed-demo.ts does with
 //      synchronous git calls) can reuse its keep-alive socket: the front keeps idle sockets well
 //      past Node's 5 s default.
-//   3. gh's local transport (scripts/front.mjs, docs/API.md "gh"): an absolute-form request for
+//   3. gh's local transport (scripts/front.ts, docs/API.md "gh"): an absolute-form request for
 //      api.github.localhost is the same as /api/v3; any other host, and CONNECT, get 403.
-//   4. An engine built from other sources (scripts/build.mjs staleBinary) is refused: serve exits
+//   4. An engine built from other sources (scripts/build.ts staleBinary) is refused: serve exits
 //      and says to rebuild, rather than serving code that isn't this checkout's.
-// It starts its own serve on a free port (tests/port.mjs). Node built-ins only.
+// It starts its own serve on a free port (tests/port.ts). Node built-ins only.
 import { execFileSync, spawn } from "node:child_process";
 import http from "node:http";
 import { chmodSync, createWriteStream, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -18,8 +18,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
-import { targetDir } from "../../scripts/build.mjs";
-import { servePort } from "../port.mjs";
+import { targetDir } from "../../scripts/build.ts";
+import { servePort } from "../port.ts";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const PORT = await servePort();
@@ -71,7 +71,7 @@ const engineBin = join(targetDir, "release/githost-engine");
 if (existsSync(engineBin)) rmSync(engineBin);
 
 const log = createWriteStream(join(tmp, "serve.log"));
-const child = spawn(process.execPath, [join(root, "scripts/serve.mjs")], {
+const child = spawn(process.execPath, [join(root, "scripts/serve.ts")], {
   cwd: root,
   env: { ...process.env, PORT: String(PORT), ACCEPTANCE_TOKEN: TOKEN },
   stdio: ["ignore", "pipe", "pipe"],
@@ -156,7 +156,7 @@ await check("an engine built from other sources is refused: serve exits and says
   writeFileSync(fake, "#!/bin/sh\necho src-000000000000000000000000\n");
   chmodSync(fake, 0o755);
   symlinkSync(join(root, "apps/web/dist"), join(pre, "web"));
-  const c = spawn(process.execPath, [join(root, "scripts/serve.mjs")], {
+  const c = spawn(process.execPath, [join(root, "scripts/serve.ts")], {
     cwd: root,
     env: { ...process.env, PORT: String(PORT), ACCEPTANCE_TOKEN: TOKEN, GITHOST_PREBUILT: pre },
     stdio: ["ignore", "pipe", "pipe"],

@@ -1,4 +1,5 @@
 import { RateLimited } from "./auth/meter";
+import { CASCADE_BUDGET } from "./accounts/cascade";
 import { prewarm } from "./prewarm";
 import { mirrorSync } from "./mirror-sync";
 import { engineFetch } from "./budget";
@@ -25,6 +26,9 @@ import { plansOn } from "./plans/plans-config";
 import { planPage } from "./plans/plans";
 import { createAccount, createRepo, deleteRepo, ensureAcceptanceOrg, type NewGrant } from "./accounts/create";
 import { setTeamGrant } from "./accounts/grants";
+import { agentTreeExport, resolveGrant, restoreTree } from "./accounts/restore-tree";
+import { exceeds } from "./accounts/grant";
+import { grantJson } from "./accounts/grant";
 import {
   ACCEPTANCE_ORG,
   parseRepo,
@@ -252,6 +256,8 @@ async function repoRoutes(req: Request, env: Env, url: URL, name: string, rest: 
       // GitHub's shape, which the UI's viewerCan() reads.
       permissions: permissionsOf(c.auth.role()),
       defaultBranch: (c.state ?? (await c.stub.stateFor([]))).head,
+      // A record summary (.githost/ on the default branch; repo/record.ts): the Record tab.
+      record: r.record,
       createdAt: info.createdAt,
       protected: info.protected,
       grants: info.collaborators.map((g) => ({ name: g.login, kind: kindOf(g.type), role: legacyRole(g.role), permission: g.role, refs: g.refs })),
@@ -350,6 +356,15 @@ async function repoRoutes(req: Request, env: Env, url: URL, name: string, rest: 
     need(c, "contents:read");
     const before = q.get("before");
     return json((await c.stub.history(intParam(q.get("limit"), 50, 1000), before ? intParam(before, 0, Number.MAX_SAFE_INTEGER) : null)).map(shownLogRow));
+  }
+  if (a === "record" && !b && m === "GET") {
+    // The record summary (repo/record.ts, docs/API.md "Record"): one Repo DO read, computed after
+    // ref updates, never here. for_you: lines naming the viewer, and the owner phrases for admins.
+    need(c, "contents:read");
+    const anonymous = c.auth.subject.type === "Anonymous";
+    const r = await c.stub.recordSummary({ login: anonymous ? null : c.auth.subject.login || null, owner: c.auth.role() === "admin" });
+    if (!r) fail(404, "this repository has no record: add .githost/config to its default branch");
+    return json(r);
   }
   if (CODE_AREAS.has(a)) {
     const d = c.auth.can("contents:read");
@@ -506,6 +521,10 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     // V2: a person's agent does at most what its person can, however it was made (an
     // administrator's, a restore's): its person is its creator and chain. An org's stays a root.
     const person = kind === "agent" && ownerAccount?.type === "User" ? { id: ownerAccount.id, login: ownerAccount.login } : null;
+    // A restore's agent (scripts/backup.ts, `restore`): its creator and whether it had a grant. It
+    // fails closed: an unresolvable creator, a grant still to come (repositories are restored after
+    // accounts: PUT /api/admin/accounts/:name/grant), or "empty" leaves it no access until set.
+    const restore = kind === "agent" && v.restore !== undefined ? await restoreTree(env, v.restore, owner!, ownerAccount ?? null) : null;
     const fullName = optStr(v.fullName ?? v.display_name, "fullName", 200) ?? "";
     // An agent of a person or org goes in its owner's list too, as one its owner made would
     // (api/agents.ts createAgent): its place reserved first, so a full list leaves no stray agent.
@@ -522,16 +541,44 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
       siteAdmin: kind === "human" && v.admin === true,
       name: fullName,
       bio: optStr(v.bio, "bio", 160) ?? "",
-      ...(person ? { creator: person, chain: [{ ...person, type: "User" as const }] } : {}),
+      ...(restore ? { creator: restore.creator, chain: restore.chain, grant: restore.grant } : person ? { creator: person, chain: [{ ...person, type: "User" as const }] } : {}),
     });
     if (id === null) {
       await list?.dropAgent(name);
       fail(409, "name taken");
     }
-    await list?.agentMade(name, id!, fullName, person?.login ?? null);
+    const creator = restore ? (restore.creator?.login ?? null) : (person?.login ?? null);
+    await list?.agentMade(name, id!, fullName, creator);
     // `"token": false`: no credential at all (a restore; people sign in through their provider).
     const t = v.token === false ? null : await accountStub(env, name).createToken({ name: "initial", full: true });
-    return json({ name, kind, admin: kind === "human" && v.admin === true, id, type: kind === "human" ? "User" : "Bot", owner, token: t?.token ?? null }, 201);
+    return json({ name, kind, admin: kind === "human" && v.admin === true, id, type: kind === "human" ? "User" : "Bot", owner, token: t?.token ?? null, ...(restore ? { restore: restore.report } : {}) }, 201);
+  }
+
+  // A restored agent's grant, once its repositories are back (scripts/backup.ts): only while the
+  // agent still has the restore's empty grant (no access); any other grant is set for good (narrow
+  // by recreating). Every name must resolve and the grant must lie within its creator's, or nothing
+  // changes. Administrators only. Calls: the agent's Account, D1, its creator's Account, the set.
+  if (parts[0] === "admin" && parts[1] === "accounts" && parts[3] === "grant" && parts.length === 4 && m === "PUT") {
+    if (!p.admin) fail(403, "administrators only");
+    if (auth.subject.token) fail(403, "fine-grained tokens can't set grants; use a session or a full-access token");
+    const stub = accountStub(env, parts[2]);
+    const a = await stub.profile();
+    if (!a || a.type !== "Bot") fail(404, "no such agent");
+    const SET = "this agent's grant is set; its creator makes a new agent";
+    const was = a!.grant;
+    if (!was || was.repositories === "all" || was.repositories.length || Object.keys(was.permissions).length) fail(409, SET);
+    const v = (await body(req)).grant;
+    if (v === null || v === undefined) fail(422, "grant: required (an agent's grant can't be removed)");
+    const got = await resolveGrant(env, v);
+    const g = typeof got === "string" ? fail(422, got) : got!;
+    if (!g) fail(422, "grant: required (an agent's grant can't be removed)");
+    const parent = a!.creator && a!.chain?.[0]?.type === "Bot" ? ((await accountStub(env, a!.creator.login).profile())?.grant ?? null) : null;
+    const excess = exceeds(g!.grant, parent, (id) => g!.names.get(id) ?? `repository ${id}`);
+    if (excess) fail(422, `the grant exceeds its creator's: ${excess}`);
+    const r = await stub.setGrant(g!.grant);
+    if (r === "not agent") fail(404, "no such agent");
+    if (r === "set already") fail(409, SET);
+    return json({ login: a!.login, grant: grantJson(g!.grant, g!.names) });
   }
 
   if (parts[0] === "principals" && parts.length === 3 && parts[2] === "token") {
@@ -555,7 +602,8 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     if (m === "DELETE") {
       if (!p.admin) fail(403, "administrators only");
       const stub = accountStub(env, name);
-      const r = await stub.revokeAll(actorOf(auth.actor.name, auth.actor.kind, auth.subject.id));
+      // V2-2: and everything below it (accounts/cascade.ts); the first few before this answers.
+      const r = await stub.revokeTree(actorOf(auth.actor.name, auth.actor.kind, auth.subject.id), CASCADE_BUDGET, true);
       if (!r) fail(404, "not found");
       // The owner's list says so too, as when the owner revokes it (api/agents.ts revokeAgent).
       const owner = r ? r.owner : null;
@@ -603,6 +651,9 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
         rateLimit: a!.type === "Organization" ? null : await stub.rateLimit(),
         revoked: a!.revokedAt !== null,
         createdAt: a!.createdAt,
+        // V2 (accounts format 2): an agent's creator, and its grant with repositories by name, so a
+        // restore rebuilds the tree no wider than it was (scripts/backup.ts). One D1 query for names.
+        ...(a!.type === "Bot" ? await agentTreeExport(env, a!) : {}),
         // A person's sign-in identities (provider, issuer, subject, email, times): no secret is stored.
         identities:
           a!.type === "User"
@@ -611,7 +662,7 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
       });
     }
   }
-  // Restore a person's sign-in identity from a backup (scripts/backup.mjs): they sign in through
+  // Restore a person's sign-in identity from a backup (scripts/backup.ts): they sign in through
   // their provider as before, with no token or session carried over. 1 call.
   if (parts[0] === "admin" && parts[1] === "accounts" && parts[3] === "identities" && parts.length === 4 && m === "POST") {
     if (!p.admin) fail(403, "administrators only");
@@ -633,7 +684,7 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     return json({ provider: v.provider, subject: v.subject, status: r === "ok" ? "linked" : "already" }, r === "ok" ? 201 : 200);
   }
 
-  // Restore an org's member or a repository's collaborator from a backup (scripts/backup.mjs):
+  // Restore an org's member or a repository's collaborator from a backup (scripts/backup.ts):
   // added as they were, not invited (threat review H6 invites everyone else), since a restore puts
   // back what existed. Administrators only; each add's event carries restore: true. 3 calls (tests/api/budget.mjs).
   if (parts[0] === "admin" && parts[1] === "orgs" && parts[3] === "members" && parts.length === 5 && m === "PUT") {

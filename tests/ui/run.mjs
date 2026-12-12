@@ -2,32 +2,33 @@
 // The UI gate: visual regressions and measured layout defects, on /-/ui and the key pages.
 //
 //   node tests/ui/run.mjs --serve [--all-pages]  check against tests/ui/baselines; --all-pages also checks
-//                                             that every page scripts/ui-pages.mjs lists loads and fits its
-//                                             width (gate.mjs suite "ui")
+//                                             that every page scripts/ui-pages.ts lists loads and fits its
+//                                             width (gate.ts suite "ui")
 //   node tests/ui/run.mjs --serve --update    shoot new baselines (pnpm ui:baselines), then commit them
 //   node tests/ui/run.mjs --dry-run           the plan and its capture count, with no browser, serve or seed
-//   node tests/ui/run.mjs --serve --rule baseline|overflow|all [--paths /a,/b]
+//   node tests/ui/run.mjs --serve --rule baseline|overflow|all|margins [--paths /a,/b]
 //                                             the DOM checks alone (pnpm ui:rule): no captures, no self-test;
-//                                             --debug lists every component measured, passing or not
+//                                             --debug lists every component measured, passing or not;
+//                                             margins lists outer margins that add to a parent's gap
 //   [--only ui,needs-you] [--plant shift|baseline|overflow] [--base URL --seed FILE] [--keep]
-//   --every-page                              shoot every page scripts/ui-pages.mjs lists (not only the
+//   --every-page                              shoot every page scripts/ui-pages.ts lists (not only the
 //                                             gate's nine), with its expected status, signed out where it says
 //   --baselines DIR                           compare with (or, with --update, shoot into) DIR instead of
-//                                             tests/ui/baselines; scripts/ui-same.mjs uses both
+//                                             tests/ui/baselines; scripts/ui-same.ts uses both
 //   --visual-only                             pixels alone: skip the overflow and line checks
 //   --no-selftest                             skip step 1 (ui-same runs it once, not per tree)
 //   $UI_ROOT                                  serve and seed the githost at this path (default: this file's tree)
 //
 // 1. Self-test (tests/ui/selftest.mjs): a planted 1px shift, faint fill, misaligned name, ref,
 //    mark, count and icon, and a page wider than its viewport must each fail; clean controls pass.
-// 2. Serve githost (scripts/serve.mjs, GITHOST_PREBUILT honored) with the dev clock, seed it with
-//    scripts/seed-demo.mjs and seed-ci.mjs at a fixed SEED_NOW, so commit ids and recorded times repeat.
+// 2. Serve githost (scripts/serve.ts, GITHOST_PREBUILT honored) with the dev clock, seed it with
+//    scripts/seed-demo.ts and seed-ci.ts at a fixed SEED_NOW, so commit ids and recorded times repeat.
 // 3. For every page, light and dark, 1440 and 390: load it signed in as the seeded admin, freeze
 //    relative times at SEED_NOW (shoot.mjs normalize), shoot the full page at 1x and compare it with
 //    tests/ui/baselines/<page>.<theme>.<width>.png (pixelmatch); then measure, in the DOM, horizontal
 //    overflow and inline components off their line (rule.mjs), with every <details> open.
 // Fails (exit 1) on any differing page, with the diff, actual and baseline images written to
-// $UI_DIFF_DIR (gate.mjs sets it beside its logs; else a temp dir) and their paths printed, and on
+// $UI_DIFF_DIR (gate.ts sets it beside its logs; else a temp dir) and their paths printed, and on
 // any page wider than its viewport or component off its line, with page, theme, width and selector.
 // --plant injects a known violation into every page, to see a failing run (docs/UI.md).
 import { spawn, spawnSync } from "node:child_process";
@@ -37,12 +38,12 @@ import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { startFakeRunner } from "../api/fake-runner.mjs";
-import { seedCi } from "../../scripts/seed-ci.mjs";
-import { servePort } from "../port.mjs";
-import { baselineRule, overflowRule } from "./rule.mjs";
+import { seedCi } from "../../scripts/seed-ci.ts";
+import { servePort } from "../port.ts";
+import { baselineRule, marginsRule, overflowRule } from "./rule.mjs";
 import { captures, compare, fullShot, normalize, normalized, openDetails, pack } from "./shoot.mjs";
 import { SELFTEST_CAPTURES, selfTest } from "./selftest.mjs";
-import { findCommits, shots as allPages } from "../../scripts/ui-pages.mjs";
+import { findCommits, shots as allPages } from "../../scripts/ui-pages.ts";
 
 const args = process.argv.slice(2);
 const opt = (k) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : undefined; };
@@ -58,9 +59,9 @@ const PLANT = opt("--plant");
 // --rule: the DOM checks alone, on the gate's pages (--only) and/or any paths (--paths), taking no
 // captures, so any branch can check its CSS cheaply.
 const RULE = opt("--rule");
-if (RULE && !["baseline", "overflow", "all"].includes(RULE)) { console.error("--rule: one of baseline, overflow, all"); process.exit(2); }
+if (RULE && !["baseline", "overflow", "all", "margins"].includes(RULE)) { console.error("--rule: one of baseline, overflow, all, margins"); process.exit(2); }
 const PATHS = opt("--paths")?.split(",").filter(Boolean);
-// --all-pages: also every other page scripts/ui-pages.mjs lists (no shots): it loads with its
+// --all-pages: also every other page scripts/ui-pages.ts lists (no shots): it loads with its
 // expected status and fits its width.
 const ALL_PAGES = flag("--all-pages");
 // The story's "now": every seeded time is before it, and relative times are read at it.
@@ -76,6 +77,8 @@ const PAGES = (s) => [
   { id: "front", path: "/", auth: false },
   { id: "pull", path: `/acceptance/atlas/pull/${s.pulls.diacritics}` },
   { id: "pull-files", path: `/acceptance/atlas/pull/${s.pulls.diacritics}/files` },
+  // A required gate githost ran itself (app_id 15368) beside a reported check: ready to merge.
+  { id: "pull-satisfied", path: `/acceptance/atlas/pull/${s.pulls.satisfied}` },
   { id: "code", path: "/acceptance/atlas" },
   // Who works here, and for whom: every source, grouped (the code page's "Access" → Everyone with access).
   { id: "people", path: "/acceptance/atlas/people" },
@@ -151,14 +154,14 @@ try {
   const st = RULE || flag("--no-selftest") ? [] : await selfTest(browser);
   for (const f of st) console.log(`FAIL self-test: ${f}`);
   failures += st.length;
-  if (!RULE && !flag("--no-selftest")) say(st.length ? "self-test FAILED" : "self-test passed: a name 3px low, an ellipsis ref off its baseline, a mark 3px below its name's middle, a count 3px low, an icon 3px low, a page wider than its viewport, a 1px shift and a faint fill each fail; a planted late raster is retaken, a page that never settles fails capture; clean controls pass");
+  if (!RULE && !flag("--no-selftest")) say(st.length ? "self-test FAILED" : "self-test passed: a name 3px low, an ellipsis ref off its baseline, a mark 3px below its name's middle, a count 3px low, an icon 3px low, a label centered on a chip in a row, a page wider than its viewport, a 1px shift and a faint fill each fail; a planted late raster is retaken, a page that never settles fails capture; clean controls pass");
 
   // 2. A seeded host.
   if (!BASE) {
     const port = await servePort();
     BASE = `http://127.0.0.1:${port}`;
     runner = await startFakeRunner();
-    server = spawn(process.execPath, [join(root, "scripts/serve.mjs")], {
+    server = spawn(process.execPath, [join(root, "scripts/serve.ts")], {
       cwd: root,
       env: { ...process.env, PORT: String(port), ACCEPTANCE_TOKEN: TOKEN, GITHOST_DEV_CLOCK: "1", RUNNER_URL: runner.url, INTERNAL_SECRET: runner.secret },
       stdio: ["ignore", "pipe", "pipe"],
@@ -177,7 +180,7 @@ try {
   if (!seedFile) {
     work = mkdtempSync(join(resolve(tmpdir()), "githost-ui-"));
     const env = { ...process.env, BASE, ACCEPTANCE_TOKEN: TOKEN, SEED_NOW };
-    const r = spawnSync(process.execPath, [join(root, "scripts/seed-demo.mjs"), work], { env, encoding: "utf8" });
+    const r = spawnSync(process.execPath, [join(root, "scripts/seed-demo.ts"), work], { env, encoding: "utf8" });
     if (r.status !== 0) throw new Error(`seed failed:\n${r.stdout.split("\n").slice(-6).join("\n")}\n${r.stderr}`);
     seedFile = join(work, "seed.json");
     const demo = JSON.parse(readFileSync(seedFile, "utf8"));
@@ -194,7 +197,10 @@ try {
     // A list shows a pull request's mergeability as last computed, and GET pull computes it: which
     // page a run reaches first would decide what the Overview says ("unchecked" or "fast-forward").
     // Open every open pull request first, so every run shoots the same state.
-    const open = await (await fetch(`${BASE}/api/pulls?state=open&limit=100`, { headers: { cookie } })).json();
+    // Open in every sense the lists use (pulls.astro: open, approved, rejected): a pull request with
+    // changes requested left out here got its size from whichever context opened its page first,
+    // so /pulls showed "+1 −1" in some views and not others.
+    const open = await (await fetch(`${BASE}/api/pulls?state=open,approved,rejected&limit=100`, { headers: { cookie } })).json();
     for (const r of open.pulls ?? []) await fetch(`${BASE}/api/repos/${r.repo}/pulls/${r.number ?? r.id}`, { headers: { cookie } });
   }
   const pages = EVERY_PAGE
@@ -236,14 +242,19 @@ try {
         try {
           const res = await page.goto(BASE + p.path, { waitUntil: "load" });
           if (res?.status() !== (p.status ?? 200)) { visual.push(`${name}: ${p.path} answered ${res?.status()}, expected ${p.status ?? 200}`); continue; }
-          await normalize(page, { now: Date.parse(SEED_NOW), mask: p.mask });
+          await normalize(page, { now: Date.parse(SEED_NOW), mask: p.mask, hide: p.hide });
           if (PLANT) await page.addStyleTag({ content: PLANTS[PLANT] });
+          if (RULE === "margins") {
+            // A probe, not a check: listed, never failed.
+            for (const v of await page.evaluate(marginsRule)) console.log(`  margin ${p.id} ${theme} ${width}: ${v.margin}px beside a ${v.gap}px gap: ${v.selector} (in ${v.parent})`);
+            continue;
+          }
           if (RULE) {
             if (RULE !== "baseline") { const o = await page.evaluate(overflowRule); if (o) overflows.push(overflowed(p, theme, width, o)); }
             await openDetails(page);
             if (RULE !== "overflow") for (const v of await page.evaluate(baselineRule, { debug: flag("--debug") }))
               if (v.ok) console.log(`  ok ${p.id} ${theme} ${width}: ${v.offset}px ${v.selector} "${v.text}"`);
-              else baselines.push(`${p.id} (${p.path}) ${theme} ${width}: ${v.offset > 0 ? "+" : ""}${v.offset}px ${v.mark ? "off the name's middle" : "off the line's baseline"}: ${v.selector} "${v.text}"`);
+              else baselines.push(`${p.id} (${p.path}) ${theme} ${width}: ${v.offset > 0 ? "+" : ""}${v.offset}px ${v.mark ? "off the name's middle" : v.row ? "off the row's baseline" : "off the line's baseline"}: ${v.selector} "${v.text}"`);
             continue;
           }
           const shot = await fullShot(page);
@@ -269,7 +280,7 @@ try {
             if (!r.ok) {
               const first = r.why;
               await page.goto(BASE + p.path, { waitUntil: "load" });
-              await normalize(page, { now: Date.parse(SEED_NOW), mask: p.mask });
+              await normalize(page, { now: Date.parse(SEED_NOW), mask: p.mask, hide: p.hide });
               if (PLANT) await page.addStyleTag({ content: PLANTS[PLANT] });
               const again = pack(await fullShot(page));
               if (!(await normalized(page))) throw new Error(`${name}: the page lost its normalization before it was captured (it reloaded?)`);
@@ -293,7 +304,7 @@ try {
           if (o) overflows.push(overflowed(p, theme, width, o));
           await openDetails(page);
           for (const v of await page.evaluate(baselineRule, {}))
-            baselines.push(`${p.id} (${p.path}) ${theme} ${width}: ${v.offset > 0 ? "+" : ""}${v.offset}px ${v.mark ? "off the name's middle" : "off the line's baseline"}: ${v.selector} "${v.text}"`);
+            baselines.push(`${p.id} (${p.path}) ${theme} ${width}: ${v.offset > 0 ? "+" : ""}${v.offset}px ${v.mark ? "off the name's middle" : v.row ? "off the row's baseline" : "off the line's baseline"}: ${v.selector} "${v.text}"`);
         } finally {
           await page.close();
           if (p.auth === false) await ctx.addCookies([{ name: "githost_session", value: session.session, url: BASE }]);

@@ -181,7 +181,7 @@
   --c: var(--fg-muted);
   --b: var(--border-default);
   display: inline-flex;
-  align-items: center;
+  align-items: baseline;
   gap: var(--space-1);
   max-width: 100%;
   padding: 0 var(--space-2);
@@ -235,10 +235,16 @@
   --b: color-mix(in oklab, var(--fg-attention) 50%, transparent);
 }
 /* States fill in: the strongest thing in a row after its title. */
+/* A state's words carry its baseline, so the row beside it lines up with them; its icon centers. */
+.state > .octicon {
+  align-self: center;
+}
 .state {
   border-radius: var(--radius-full);
-  min-height: var(--control-md);
-  padding: 0 var(--space-3);
+  /* The control's height from equal padding, not min-height: the words sit on the pill's baseline
+     (above), and a min-height's free space would collect under them instead of around them. */
+  padding-block: calc((var(--control-md) - 1.125rem - 2px) / 2);
+  padding-inline: var(--space-3);
   font-size: var(--text-sm);
   font-weight: var(--fw-medium);
   border-color: transparent;
@@ -544,9 +550,12 @@ h2 .counter {
 .flash.stack {
   display: block;
 }
+/* The icon belongs to the first line (a flash can run to several): on its baseline, dropped by
+   half its height less half the cap height, so its middle is the text's cap-height middle. */
 .flash > .octicon {
   color: var(--c);
-  align-self: center;
+  position: relative;
+  top: calc((16px - 1cap) / 2);
   flex-shrink: 0;
 }
 .flash-body {
@@ -656,7 +665,7 @@ h2 .counter {
 }
 .box-row {
   display: flex;
-  align-items: flex-start;
+  align-items: baseline;
   gap: var(--space-3);
   padding: var(--space-3) var(--space-4);
   border-top: 1px solid var(--border-muted);
@@ -673,8 +682,10 @@ h2 .counter {
   position: relative;
   top: calc((16px - 1cap) / 2);
 }
-.box-row:has(> .octicon:first-child + .box-row-main > .box-row-meta) > .box-row-side {
-  align-self: flex-start;
+/* A one-line row's lead (an icon, a mark, a disc) centers on the row; its texts, main and side, share
+   the row's baseline (the owner's rule, tests/ui/rule.mjs). */
+.box-row:not(:has(> .box-row-main > .box-row-meta)) > :is(.octicon, .mark, .disc):first-child {
+  align-self: center;
 }
 .box-rows > .box-row:first-child {
   border-top: 0;
@@ -813,14 +824,13 @@ table.data .row > * {
   max-width: 100%;
 }
 
-/* ---- Pagination */
+/* ---- Pagination. No outer margin: the page's stack spaces it (a margin here doubled with a gap). */
 .pagination,
 .pager {
   display: flex;
   justify-content: center;
   flex-wrap: wrap;
   gap: var(--space-2);
-  margin-top: var(--space-4);
 }
 .pager {
   justify-content: flex-end;

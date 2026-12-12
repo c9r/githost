@@ -1,6 +1,6 @@
-# Upgrading githost, and changing its storage
+# Upgrading GitHost, and changing its storage
 
-An instance holds people's repositories, issues and history. An upgrade that loses or corrupts them is the worst thing githost can do, so every store changes the same way: through a versioned, append-only list of migrations that runs against whatever state the instance already has. This page is for whoever changes githost's storage. The operator's side (how to upgrade, back up and recover) is in `docs/SELFHOST.md`.
+An instance holds people's repositories, issues and history. An upgrade that loses or corrupts them is the worst thing GitHost can do, so every store changes the same way: through a versioned, append-only list of migrations that runs against whatever state the instance already has. This page is for whoever changes GitHost's storage. The operator's side (how to upgrade, back up and recover) is in `docs/SELFHOST.md`.
 
 ## The stores
 
@@ -17,7 +17,7 @@ Each class keeps its tables by *aspect*: the Repo DO holds `core` (refs, ref log
 
 On every start, the object calls `applyAspectMigrations(ctx.storage, LIST)`. It reads `_migrations` (one SELECT), runs each entry it hasn't recorded, in order, and records it. Each entry runs in its own transaction together with its record, so it happens whole or not at all, and once per object. An object that sits idle through three releases applies all three releases' entries, in order, the next time it wakes.
 
-Version 1 of every aspect that existed before versions began (githost d3498681) is the code that built its tables then: `CREATE TABLE IF NOT EXISTS` and try/catch `ALTER TABLE`. It's idempotent, so state written by any earlier githost upgrades through it. That code is frozen; each function it calls says so.
+Version 1 of every aspect that existed before versions began (GitHost d3498681) is the code that built its tables then: `CREATE TABLE IF NOT EXISTS` and try/catch `ALTER TABLE`. It's idempotent, so state written by any earlier GitHost upgrades through it. That code is frozen; each function it calls says so.
 
 ### Adding a column (or a table, or an index)
 
@@ -32,7 +32,7 @@ Version 1 of every aspect that existed before versions began (githost d3498681) 
    // …
    { aspect: "collab", version: 2, name: "issue-pinned", sql: collab0002 },
    ```
-3. That's all. `applyAspectMigrations` checks that each aspect's versions climb 1, 2, 3, with no gaps or repeats. `apps/gateway/test/migrate.test.ts` builds each class's state from before versions (the baselines alone, nothing recorded) and runs the whole list over it, so only the baselines need to be idempotent and your entry is applied once, and the upgrade test (below) serves state from an older githost through your entry.
+3. That's all. `applyAspectMigrations` checks that each aspect's versions climb 1, 2, 3, with no gaps or repeats. `apps/gateway/test/migrate.test.ts` builds each class's state from before versions (the baselines alone, nothing recorded) and runs the whole list over it, so only the baselines need to be idempotent and your entry is applied once, and the upgrade test (below) serves state from an older GitHost through your entry.
 
 A new aspect in an existing class starts at version 1 with a plain `CREATE TABLE`, not `IF NOT EXISTS`: no object has it yet.
 
@@ -49,7 +49,7 @@ A new aspect in an existing class starts at version 1 with a plain `CREATE TABLE
 
 Each D1 database has exactly one Durable Object that writes it, and that object owns its schema. Its migrations are numbered `.sql` files in `apps/gateway/migrations/d1-<database>/` (`src/d1migrate.ts`), recorded in that object's `_migrations` (aspect `d1:<database>`). The writer applies them on first use, the same way it applies its own. The rules above apply unchanged, and one more applies too:
 
-- **Readers stay one release behind.** Workers read D1 directly, but a migration runs only when its writer wakes, and reads never wake it. So after a deploy, `pnpm selfhost` calls the D1 sync (`POST /-/setup/migrate`, with its run's SETUP_TOKEN; an administrator can call the same at `POST /api/admin/mirror/sync`) until nothing is pending, before it reports success (`scripts/serve.mjs` does the same before "ready"). Even so, don't make a read path depend on a column in the same release that adds it.
+- **Readers stay one release behind.** Workers read D1 directly, but a migration runs only when its writer wakes, and reads never wake it. So after a deploy, `pnpm selfhost` calls the D1 sync (`POST /-/setup/migrate`, with its run's SETUP_TOKEN; an administrator can call the same at `POST /api/admin/mirror/sync`) until nothing is pending, before it reports success (`scripts/serve.ts` does the same before "ready"). Even so, don't make a read path depend on a column in the same release that adds it.
 - **A re-seed opens a window.** The first deploy of a mirror, or a migration that re-queues rows (the `mirror` aspect's seed), leaves D1 empty or partial until sync reports `pending: 0`. Reads in that window see the partial copy; none falls back to the DO.
 - **A mirrored table changes in three places, in one landing.** A column added to a table the writer mirrors to D1 (`src/mirror.ts`; `REGISTRY_MIRROR`) needs its DO migration entry, its `d1-<database>` file and its `MirrorTable` `cols`. The mirror's triggers come from the key columns in code and are recreated on every start.
 
@@ -73,7 +73,7 @@ Source: Cloudflare, *Durable Object class exports* (developers.cloudflare.com/du
 
 ## Required stops
 
-Expand, then contract. When data moves to a new home, one release (the expand) writes and reads only the new home, and moves what the old one held. A later release (the contract) deletes the old home. An instance must run the expand before it goes past it, or the contract would delete data nothing has moved yet. That expand is a **required stop**. `scripts/selfhost/stops.mjs` lists them, CHANGELOG.md marks them, and `pnpm selfhost` refuses to skip one (docs/SELFHOST.md, "Upgrades").
+Expand, then contract. When data moves to a new home, one release (the expand) writes and reads only the new home, and moves what the old one held. A later release (the contract) deletes the old home. An instance must run the expand before it goes past it, or the contract would delete data nothing has moved yet. That expand is a **required stop**. `scripts/selfhost/stops.ts` lists them, CHANGELOG.md marks them, and `pnpm selfhost` refuses to skip one (docs/SELFHOST.md, "Upgrades").
 
 | Stop | What it moves | The contract after it |
 |---|---|---|
@@ -86,7 +86,7 @@ To add a stop: the expand reads and writes nothing from the old home, its sync m
 
 The gate's `upgrade` suite (`tests/upgrade/run.mjs`) checks the whole path, not only the schema:
 
-1. An older githost, the commit pinned in `tests/upgrade/baseline.json`, is built and served with a fresh state. It's seeded through its own API and git: people, agents (one with a rotated token, one revoked), a fine-grained token, an org and team, repositories with branches and tags, issues with labels, a milestone, assignees, comments and reactions, a merged and an open pull request with reviews and line comments, branch protection, releases with an asset, statuses, a check run with an annotation, a real workflow run, and a webhook. Everything it serves is recorded (`snapshot.mjs`).
+1. An older GitHost, the commit pinned in `tests/upgrade/baseline.json`, is built and served with a fresh state. It's seeded through its own API and git: people, agents (one with a rotated token, one revoked), a fine-grained token, an org and team, repositories with branches and tags, issues with labels, a milestone, assignees, comments and reactions, a merged and an open pull request with reviews and line comments, branch protection, releases with an asset, statuses, a check run with an annotation, a real workflow run, and a webhook. Everything it serves is recorded (`snapshot.mjs`).
 2. This code serves a copy of that state. Everything recorded must still be there and unchanged (newer code may add fields).
 3. The baseline serves the state this code migrated, and everything must match again. This proves a rollback works. (Past a class deletion, it proves the data stays readable to the older code, but Cloudflare won't roll back across the deletion: see "Durable Object classes".) A contract release whose pin can't go back at all (it drops tables the baseline writes) may skip this step: `back.skip` in `tests/upgrade/baseline.json` gives the reason, and `back.for` names the pinned commit, so a later re-pin that forgets to remove it fails.
 4. This code serves the state once more and takes writes: a push, a comment, a new pull request numbered after the seeded ones, and a new agent and repository. Then `schema.mjs` compares, class by class, the SQLite of objects made fresh with the ones upgraded. A difference means a shipped migration was edited.

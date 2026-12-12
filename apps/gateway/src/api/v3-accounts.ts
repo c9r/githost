@@ -5,11 +5,12 @@
 // authenticate a caller); every list is one bounded DO call.
 import type { AccountInfo, Narrowed } from "../accounts/account";
 import { repoNames } from "../accounts/grant";
-import { grantJson } from "./agents";
+import { grantJson } from "../accounts/grant";
 import { ensureAcceptanceOrg } from "../accounts/create";
 import { ACCEPTANCE_ORG, parseRepo, validLogin } from "../accounts/names";
 import { rank, type Role } from "../auth/actions";
 import { tokenHandles } from "../auth/can";
+import { grantIds } from "../auth/authorize";
 import { accountStub, type Env } from "../env";
 import type { RepoListItem } from "../events/feed";
 import type { AccountRef, Principal } from "../registry";
@@ -133,7 +134,7 @@ async function repoList(c: V3Ctx, p: Principal | null, owner?: AccountInfo, view
   const skip = after ? 0 : (pg.page - 1) * pg.perPage;
   if (skip > 1000) ghFail(422, "follow the Link header's next to page further");
   // A fine-grained token's repository list narrows it (the Tenant DO filters, in the same query).
-  const reader = { name: p?.name ?? "", admin: p?.admin ?? false, repos: tokenHandles(c.subject.token), home: homeOf(c.subject) };
+  const reader = { name: p?.name ?? "", admin: p?.admin ?? false, repos: tokenHandles(c.subject.token), grant: grantIds(c.subject), home: homeOf(c.subject) };
   // The owner's tenant (its repositories), or the caller's home (theirs, and what's fed to it).
   const t = owner ? await tenantOfAccount(c.env, owner) : await homeTenant(c.env, reader);
   const rows: Row[] =
@@ -226,7 +227,7 @@ async function orgRepos(c: V3Ctx, org: AccountInfo, known?: Awaited<ReturnType<t
 async function getUserByLogin(c: V3Ctx): Promise<Response> {
   const a = await profile(c.env, c.params.username);
   if (a.type === "Organization") return ghJson(orgShape(c.origin, a, { member: false, role: null }));
-  return ghJson({ ...fullUser(c.origin, userOf(a)), ...(a.type === "Bot" ? await agentTree(c, a as AccountInfo & { narrowed?: Narrowed[] }) : {}) });
+  return ghJson({ ...fullUser(c.origin, userOf(a)), ...(a.type === "Bot" ? await agentTree(c, a as AccountInfo & { narrowed?: Narrowed[]; cascade?: unknown }) : {}) });
 }
 
 /**
@@ -234,10 +235,13 @@ async function getUserByLogin(c: V3Ctx): Promise<Response> {
  * grant and where its chain narrowed what it held only for itself, its chain, its owner and site
  * administrators (they name repositories). One D1 query when its grant lists repositories.
  */
-async function agentTree(c: V3Ctx, a: AccountInfo & { narrowed?: Narrowed[] }) {
+async function agentTree(c: V3Ctx, a: AccountInfo & { narrowed?: Narrowed[]; cascade?: unknown }) {
   const s = c.subject;
   const chain = (a.chain ?? []).map((l) => ({ login: l.login, id: l.id, type: l.type }));
-  const out = { creator: a.creator ? { login: a.creator.login, id: a.creator.id } : null, chain };
+  // V2-3: a retired agent says so. A cascade (V2-3's move up, or V2-2's revoke) shows how far it has got while it runs.
+  const retired = a.retiredAt ? { retired_at: iso(a.retiredAt) } : {};
+  // V2-2: an org's agent whose creator left the org says so, until it's adopted.
+  const out = { creator: a.creator ? { login: a.creator.login, id: a.creator.id } : null, chain, ...retired, cascade: a.cascade ?? null, stopped: a.stopped ?? null };
   const near = s.type !== "Anonymous" && (s.siteAdmin || s.id === a.id || s.id === a.ownerId || chain.some((l) => l.id === s.id));
   if (!near) return out;
   const names = a.grant && a.grant.repositories !== "all" ? await repoNames(c.env, a.grant.repositories) : new Map<number, string>();

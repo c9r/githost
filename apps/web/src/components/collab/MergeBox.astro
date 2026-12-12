@@ -24,7 +24,6 @@ interface Props {
   /** Each reviewer's latest review that counts (not dismissed). */
   reviews: PullReview[];
   can: Can;
-  protectedBase: boolean;
   /** Offer "Ask the author to rebase" on a conflict. */
   canComment?: boolean;
   /** The head's check runs and statuses, to link a required check to its run. */
@@ -37,8 +36,7 @@ interface Props {
   /** The base's required checks with their sources (…/pulls/:n/page): who reported one githost must run. */
   required?: RequiredCheck[];
 }
-const { repo, pull, reviews, can, protectedBase, canComment = false, checks = [], statuses = [], counts = false, overlaps = [], required = [] } = Astro.props;
-const queueBase = !!pull.merge_queue_required;
+const { repo, pull, reviews, can, canComment = false, checks = [], statuses = [], counts = false, overlaps = [], required = [] } = Astro.props;
 // On a merge queue base, "behind" doesn't apply: the queue builds each pull request on the base as it is.
 const blockers = (pull.merge_blockers ?? []).filter((b) => b.scope === "pull" && !(pull.merge_queue_required && b.rule === "strict"));
 const reviewBlock = blockers.filter((b) => b.rule === "required_pull_request_reviews");
@@ -102,13 +100,15 @@ const why = (m: M) => {
 };
 const rebaseNote = `This conflicts with ${pull.base.ref}${pull.conflicts?.length ? ` in ${pull.conflicts.join(", ")}` : ""}. Please rebase onto ${pull.base.ref} and push.`;
 // The headline's tone and how many things stand between this and the merge (rows not yet ok).
-const reviewsOk = approved.length > 0 && !changes.length && !needMore;
+// Reviews hold the merge only when the base's rule asks for them (a review blocker); a protected
+// branch whose rule has no reviews needs none.
+const reviewsOk = !changes.length && !reviewBlock.length;
 const reviewCls = reviewsOk ? "ok" : changes.length ? "bad" : "wait";
-const headline = can.ok ? "Ready to merge" : conflict ? `Conflicts with ${pull.base.ref}` : changes.length ? "Changes requested" : needMore || !reviewsOk ? "Review required" : "Merging is blocked";
+const headline = can.ok ? "Ready to merge" : conflict ? `Conflicts with ${pull.base.ref}` : changes.length ? "Changes requested" : needMore || reviewBlock.length ? "Review required" : "Merging is blocked";
 const open = reviewsOk ? 0 : 1;
 const left = open + others.length + (pull.draft ? 1 : 0) + (conflict ? 1 : 0);
 const tone = can.ok ? "ok" : conflict || changes.length ? "bad" : "wait";
-const sub = can.ok ? `Everything ${pull.base.ref} asks for is in place.` : conflict ? `Rebase onto ${pull.base.ref} to resolve them.` : changes.length ? `${pull.user.login} has changes to make first.` : needMore || !reviewsOk ? `${pull.base.ref} needs an approving review of this head.` : left > 0 ? `${left === 1 ? "One thing stands" : `${left} things stand`} between this and ${pull.base.ref}.` : `It can't be merged by you yet.`;
+const sub = can.ok ? `Everything ${pull.base.ref} asks for is in place.` : conflict ? `Rebase onto ${pull.base.ref} to resolve them.` : changes.length ? `${pull.user.login} has changes to make first.` : needMore || reviewBlock.length ? `${pull.base.ref} needs an approving review of this head.` : left > 0 ? `${left === 1 ? "One thing stands" : `${left} things stand`} between this and ${pull.base.ref}.` : `It can't be merged by you yet.`;
 const title = `Merge pull request #${pull.number} from ${pull.head.ref}`;
 // A merge queue base (docs/API.md "Merge queue"): merging is "Merge when ready", and once queued
 // the box says where it stands in line and how its merge group's checks are doing.
@@ -175,14 +175,14 @@ const hd = q ?? { tone, headline, sub };
         </>
       )}
       {entry && <li class="mb-subh"><span class="mb-subh-t">On this head</span><span class="ink-links"><Oid oid={pull.head.sha} href={commitPath(repo, pull.head.sha)} /></span></li>}
-      {(!queueBase || approved.length > 0 || changes.length > 0 || reviewBlock.length > 0) && <li class={reviewCls}>
-        <span class="disc" aria-hidden="true"><Icon name={changes.length ? "x" : reviewsOk ? "check" : "clock"} /></span>
+      {(approved.length > 0 || changes.length > 0 || reviewBlock.length > 0) && <li class={reviewCls}>
+        <span class="disc" aria-hidden="true"><Icon name={changes.length ? "x" : approved.length > 0 && reviewsOk ? "check" : "clock"} /></span>
         <div class="mb-row">
-          <span class="mb-row-t">{changes.length ? "Changes requested" : reviewsOk ? "Approved" : needMore ? "Approval needed" : "No approval yet"}</span>
+          <span class="mb-row-t">{changes.length ? "Changes requested" : approved.length > 0 && reviewsOk ? "Approved" : needMore ? "Approval needed" : "No approval yet"}</span>
           <span class="mb-row-d">
             {changes.length > 0 && <>Changes requested by {changes.map((r, i) => <>{i > 0 && ", "}<Who name={r.user.login} kind={kindOf(r.user)} size={16} /></>)}. </>}
             {approved.length > 0 && <>Approved by {approved.map((r, i) => <>{i > 0 && ", "}<Who name={r.user.login} kind={kindOf(r.user)} size={16} /></>)} at the current head.</>}
-            {approved.length === 0 && changes.length === 0 && !needMore && <>No approval at the current head{protectedBase ? <>; <span class="ref">{pull.base.ref}</span> is protected and needs one</> : ""}.</>}
+            {approved.length === 0 && changes.length === 0 && !needMore && <>No approval at the current head{reviewBlock.length ? <>; <span class="ref">{pull.base.ref}</span> needs one</> : ""}.</>}
             {needMore && <>{needMore.hint}.</>}
           </span>
         </div>
@@ -313,7 +313,7 @@ const hd = q ?? { tone, headline, sub };
   .mb-row-t { font-weight: var(--fw-medium); color: var(--fg-default); font-size: var(--text-sm); }
   .mb-row-d { color: var(--fg-muted); font-size: var(--text-meta); overflow-wrap: anywhere; }
   .also-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-1); }
-  .also-paths { display: flex; flex-wrap: wrap; gap: 0 var(--space-2); font-size: var(--text-meta); }
+  .also-paths { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-2); font-size: var(--text-meta); }
   .also-paths code { font-family: var(--font-mono); color: var(--fg-default); overflow-wrap: anywhere; background: none; padding: 0; }
   .also-more { color: var(--fg-subtle); }
   .mb-head { flex-direction: row; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--space-3) var(--space-4); }

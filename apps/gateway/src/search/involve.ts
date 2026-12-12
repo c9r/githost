@@ -220,3 +220,23 @@ export function searchInvolved(
     })),
   };
 }
+
+/** An open item a principal holds (author, assignee or requested reviewer): retiring it hands these back. */
+export type OpenWork = { id: number; repo: RepoRef; number: number; pull: boolean };
+
+/**
+ * A page of `login`'s open work from its own involvement index, after row `after`, by row id (an
+ * item's row keeps its id as it changes, so a page cursor stays put while handing back moves the
+ * items): items it authored, is assigned or is a requested reviewer of. One indexed scan.
+ */
+export function openWork(sql: SqlStorage, login: string, after: number, limit: number): OpenWork[] {
+  const args: unknown[] = [after];
+  const who = ["author", "assignee", "review_requested"].map((r) => personSql(r, login, args)).join(" OR ");
+  return sql
+    .exec<{ id: number; repo: string; number: number; pull: number }>(
+      `SELECT v.id, v.repo, v.number, v.pull FROM involved v WHERE v.id > ? AND v.state = 'open' AND (${who}) ORDER BY v.id LIMIT ?`,
+      ...args, limit,
+    )
+    .toArray()
+    .map((r) => ({ id: r.id, repo: JSON.parse(r.repo) as RepoRef, number: r.number, pull: !!r.pull }));
+}

@@ -560,16 +560,21 @@ summary::-webkit-details-marker {
   margin: 0 0 var(--space-3);
   color: var(--fg-attention);
 }
+/* Rows of text beside labels and counts sit on one baseline (the owner's rule, checked by
+   tests/ui/rule.mjs); controls center on the row. */
+.repo-title-row > .repo-actions {
+  align-self: center;
+}
 .repo-title-row {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
+  align-items: baseline;
   gap: var(--space-2) var(--space-3);
   margin-bottom: var(--space-3);
 }
 .repo-title {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   flex-wrap: wrap;
   gap: 0 var(--space-1);
   margin: 0;
@@ -580,6 +585,7 @@ summary::-webkit-details-marker {
   overflow-wrap: anywhere;
 }
 .repo-icon {
+  align-self: center;
   color: var(--fg-muted);
   margin-right: var(--space-1);
   flex-shrink: 0;
@@ -648,7 +654,9 @@ main:focus {
 /* The Code tab's views (Files, Branches, Tags…) sit under the repository tabs as a second, quieter
    level: plain links on the page, the current one a sand pill. A bordered button group there read
    as a toolbar of actions and outweighed the page's own title. */
-.code-nav {
+/* Components own no outer margin; what places them spaces them. The layout puts the Code views
+   in .page (not a stack), so it gives the space below them. */
+.page > .code-nav {
   margin-bottom: var(--space-5);
 }
 .subnav.code-nav ul {
@@ -706,7 +714,7 @@ main:focus {
 .page-header-title {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
+  align-items: baseline;
   gap: var(--space-2) var(--space-3);
   min-width: 0;
   flex: 1 1 auto;

@@ -27,7 +27,7 @@ import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { createHash, randomBytes } from "node:crypto";
-import { servePort } from "../port.mjs";
+import { servePort } from "../port.ts";
 import { seed } from "./seed.mjs";
 import { snapshot, compare } from "./snapshot.mjs";
 import { exercise } from "./exercise.mjs";
@@ -106,7 +106,7 @@ async function prepareBaseline() {
     const env = { ...process.env, CARGO_TARGET_DIR: join(cache, "target"), GITHOST_SKIP_PREBUILD: "1" };
     delete env.GITHOST_PREBUILT;
     sh("pnpm", ["install", "--frozen-lockfile", "--offline"], { cwd: old, env });
-    sh(process.execPath, ["scripts/build.mjs"], { cwd: old, env });
+    sh(process.execPath, ["scripts/build.ts"], { cwd: old, env });
     writeFileSync(join(old, ".built"), new Date().toISOString() + "\n");
     log(`baseline built in ${since(t0)}`);
   });
@@ -121,7 +121,7 @@ async function serve(checkout, state, label) {
     env.CARGO_TARGET_DIR = join(cache, "target");
   }
   const logPath = join(work, `serve-${label}.log`);
-  const child = spawn(process.execPath, ["scripts/serve.mjs"], { cwd: checkout, env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+  const child = spawn(process.execPath, ["scripts/serve.ts"], { cwd: checkout, env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
   serves.add(child);
   const t0 = performance.now();
   await new Promise((ok, fail) => {

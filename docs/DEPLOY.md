@@ -1,6 +1,6 @@
-# Deploying githost
+# Deploying GitHost
 
-This is the reference for what a githost deployment consists of, the limits it stays within, and what it costs. To deploy an instance, follow [SELFHOST.md](SELFHOST.md). `pnpm selfhost` does every step this page describes, and `pnpm selfhost --dry-run` checks them all without an account.
+This is the reference for what a GitHost deployment consists of, the limits it stays within, and what it costs. To deploy an instance, follow [SELFHOST.md](SELFHOST.md). `pnpm selfhost` does every step this page describes, and `pnpm selfhost --dry-run` checks them all without an account.
 
 ## What deploys where
 
@@ -54,7 +54,7 @@ Production limits the design stays within:
 
 ### Request bodies: the edge, and `acceptance:serve`'s front
 
-Locally, `scripts/front.mjs` sits on `$PORT` in front of `wrangler dev` and stands in for Cloudflare's edge. It receives each request body in full, then hands it to the gateway with a `Content-Length`. With `STRICT=1` it refuses bodies over 100,000,000 bytes with a 413 before the gateway runs.
+Locally, `scripts/front.ts` sits on `$PORT` in front of `wrangler dev` and stands in for Cloudflare's edge. It receives each request body in full, then hands it to the gateway with a `Content-Length`. With `STRICT=1` it refuses bodies over 100,000,000 bytes with a 413 before the gateway runs.
 
 Why the front receives bodies whole: workerd reads a request body in 4 KB reads. A 286 MB push that is already there takes under a second, even on a loaded machine. Sent as git sends it (chunked, about 8 KB per write), every read waits and is woken again, about a million times per push. Under CPU contention that took 8–50 s, and minutes at load 200. Measurements are in the program repository, `projects/push-perf/notebooks/measurements.md`, 2026-12-10.
 
@@ -76,7 +76,7 @@ What plays this part in production, per Cloudflare's documentation (read 2026-12
 
 ## Plans and limits (off by default)
 
-githost is one product. A host with no `PLANS` var has no plans, no limits and no metering: everything above, unchanged. An operator who wants quotas sets `PLANS`, whether that's a service for other people (githost.ai is one) or a self-hosted instance that wants fair shares and no billing. Each plan is a named set of limits, and every account (a person or an org) has one: the `default` until it's changed. Billing (Stripe) is a separate switch on top: plans with a `stripePrice`, plus Stripe's secrets. Plans without prices are quotas with no billing. The code is in `apps/gateway/src/plans/`. What is metered, and how warnings and refusals read, is in `docs/API.md`, "Plan and usage".
+GitHost is one product. A host with no `PLANS` var has no plans, no limits and no metering: everything above, unchanged. An operator who wants quotas sets `PLANS`, whether that's a service for other people (githost.ai is one) or a self-hosted instance that wants fair shares and no billing. Each plan is a named set of limits, and every account (a person or an org) has one: the `default` until it's changed. Billing (Stripe) is a separate switch on top: plans with a `stripePrice`, plus Stripe's secrets. Plans without prices are quotas with no billing. The code is in `apps/gateway/src/plans/`. What is metered, and how warnings and refusals read, is in `docs/API.md`, "Plan and usage".
 
 `PLANS` is JSON, set as a var in `wrangler.production.jsonc` (selfhost's `pnpm setup` will render it from the `plans` block in `githost.config.jsonc`):
 
@@ -162,16 +162,16 @@ What [SELFHOST.md](SELFHOST.md)'s command does, as wrangler commands, for anyone
    - `expire-ci-live`: `ci/live/`, 7 days. Live CI log parts, which nothing deletes by request (whole logs stay).
    - an abort-multipart rule (7 days), if the bucket's default one is gone. Artifacts and caches upload in parts, and an upload a killed runner never finished is cleaned up only by that rule (`docs/CI.md`, *Caches*). `lifecycle add` keeps it, but `lifecycle set` replaces every rule.
 4. For every queue the template names (producers, consumers, dead-letter queues): `wrangler queues info`, then `wrangler queues create` if it's absent.
-5. `wrangler containers registries credentials registry.cloudflare.com --push --pull`, then copy `ghcr.io/c9r/githost-{engine,runner}:src-<hash>` into `registry.cloudflare.com/<account>/<p>-{engine,runner}` (scripts/selfhost/images.mjs).
+5. `wrangler containers registries credentials registry.cloudflare.com --push --pull`, then copy `ghcr.io/c9r/githost-{engine,runner}:src-<hash>` into `registry.cloudflare.com/<account>/<p>-{engine,runner}` (scripts/selfhost/images.ts).
 6. `wrangler secret list` for both Workers, so it generates only what's missing.
 7. First run: `wrangler deploy` of the gateway without its `WEB` binding (with `--secrets-file`), then the web UI, then the gateway again. Afterwards: the gateway, then the web UI. The web UI calls the gateway's `UiApi` entrypoint, so the gateway goes first.
-8. `POST https://<host>/-/setup/migrate` with `SETUP_TOKEN`, until it answers `"pending": 0`. This is the D1 sync (`src/mirror-sync.ts`) behind a third door: each call wakes every writer DO, which migrates its database and copies one bounded batch of rows. Until it reports `pending: 0`, reads may see an empty or partial D1, so the command doesn't report success before then. A site administrator can make the same call at `POST /api/admin/mirror/sync`. Locally, `scripts/serve.mjs` makes it through `/internal/mirror/sync` (loopback only) before it prints "ready".
+8. `POST https://<host>/-/setup/migrate` with `SETUP_TOKEN`, until it answers `"pending": 0`. This is the D1 sync (`src/mirror-sync.ts`) behind a third door: each call wakes every writer DO, which migrates its database and copies one bounded batch of rows. Until it reports `pending: 0`, reads may see an empty or partial D1, so the command doesn't report success before then. A site administrator can make the same call at `POST /api/admin/mirror/sync`. Locally, `scripts/serve.ts` makes it through `/internal/mirror/sync` (loopback only) before it prints "ready".
 
-After a first deploy, also measure what only a deploy can show: a 90 MB stock `git push` (under the 100 MB cap), timed with the zone's request body buffering on Standard and then on Full (Configuration Rules). This settles whether the deployed edge and runtime read a trickled push body as slowly as local workerd does, which the local front (`scripts/front.mjs`) assumes away. See "Request bodies" above. The rest of the first-deploy checklist is in SELFHOST.md, "What only a real deploy can prove".
+After a first deploy, also measure what only a deploy can show: a 90 MB stock `git push` (under the 100 MB cap), timed with the zone's request body buffering on Standard and then on Full (Configuration Rules). This settles whether the deployed edge and runtime read a trickled push body as slowly as local workerd does, which the local front (`scripts/front.ts`) assumes away. See "Request bodies" above. The rest of the first-deploy checklist is in SELFHOST.md, "What only a real deploy can prove".
 
 ## Billing with Stripe (optional)
 
-githost has no billing unless you turn it on. Self-hosters normally never do. If you run paid plans on your own instance, with your own Stripe account, three things together turn it on:
+GitHost has no billing unless you turn it on. Self-hosters normally never do. If you run paid plans on your own instance, with your own Stripe account, three things together turn it on:
 
 1. A `PLANS` var in which at least one plan has a `stripePrice`. Plans and their limits are described with the plans configuration. Each plan is a name, a `label`, an optional `description`, optional limits, and for a paid plan the Stripe price id of its recurring price. `default` names the plan every account has until it pays, and falls back to after a subscription ends.
 2. The `STRIPE_SECRET_KEY` secret: your account's secret key, or better a restricted key with write access to Customers, Checkout Sessions, Customer portal and Subscriptions.
@@ -181,13 +181,13 @@ If any of the three is missing, every `/api/billing/*` route answers 404 and the
 
 ### What it does
 
-- **Upgrading:** an account owner (a person for themselves, or an org's owner for the org) chooses a paid plan in the Billing box under their plan (Settings → Plan, or the org's settings). githost creates a Stripe customer for the account, records it in the account's Durable Object, and redirects to a Stripe Checkout Session in subscription mode for the plan's price. The session's `client_reference_id`, its metadata and the subscription's metadata name the account (`githost_account`, `githost_account_id`). Success and cancel both return to that page.
+- **Upgrading:** an account owner (a person for themselves, or an org's owner for the org) chooses a paid plan in the Billing box under their plan (Settings → Plan, or the org's settings). GitHost creates a Stripe customer for the account, records it in the account's Durable Object, and redirects to a Stripe Checkout Session in subscription mode for the plan's price. The session's `client_reference_id`, its metadata and the subscription's metadata name the account (`githost_account`, `githost_account_id`). Success and cancel both return to that page.
 - **Managing:** "Manage billing" opens a Stripe customer portal session for the account's recorded customer. There the owner changes plan, updates the card, sees invoices, or cancels.
-- **Webhooks:** `POST /api/billing/webhook` verifies `Stripe-Signature` (HMAC-SHA256, five minutes' tolerance) before reading anything else. It finds the account from githost's metadata, which is only a pointer. It checks the event's customer against the one the account recorded, and records the event id. Then it answers 200 straight away, with one Durable Object call. The account's own queue then applies the event, one at a time: it re-reads the subscription from Stripe, checks that the customer is again the account's, and sets the plan the subscription's current state entitles. So repeated, late and out-of-order deliveries all end at Stripe's current state.
+- **Webhooks:** `POST /api/billing/webhook` verifies `Stripe-Signature` (HMAC-SHA256, five minutes' tolerance) before reading anything else. It finds the account from GitHost's metadata, which is only a pointer. It checks the event's customer against the one the account recorded, and records the event id. Then it answers 200 straight away, with one Durable Object call. The account's own queue then applies the event, one at a time: it re-reads the subscription from Stripe, checks that the customer is again the account's, and sets the plan the subscription's current state entitles. So repeated, late and out-of-order deliveries all end at Stripe's current state.
 - **Downgrades:** `active`, `trialing` and `past_due` keep the paid plan (`past_due` means Stripe is still retrying the card). `unpaid`, `canceled`, `incomplete_expired` and `paused` fall back to the default plan. Nothing is deleted. Over a limit, the exceeded resource becomes read-only until usage is back under it or the plan rises.
-- **Deleting an account** must first cancel its subscriptions in Stripe (the Account DO's `billingCancelForDeletion`, which uses `DELETE /v1/subscriptions/:id`), and stop if that fails. githost has no account deletion yet. Whatever adds it calls this first.
+- **Deleting an account** must first cancel its subscriptions in Stripe (the Account DO's `billingCancelForDeletion`, which uses `DELETE /v1/subscriptions/:id`), and stop if that fails. GitHost has no account deletion yet. Whatever adds it calls this first.
 
-The API version githost is written against is `2026-11-18.endive`. githost sends it on every call, and the webhook endpoint should use the same version.
+The API version GitHost is written against is `2026-11-18.endive`. GitHost sends it on every call, and the webhook endpoint should use the same version.
 
 ### Turning it on
 
@@ -208,10 +208,10 @@ In Stripe's Dashboard, first in test mode, then the same again in live mode:
 With a test-mode secret key (Developers → API keys, test mode), on a machine with this checkout installed:
 
 ```
-STRIPE_TEST_KEY=sk_test_… node scripts/stripe-check.mjs
+STRIPE_TEST_KEY=sk_test_… node scripts/stripe-check.ts
 ```
 
-The script starts githost locally with billing on. It runs the pinned Stripe CLI's `stripe listen` (downloaded and verified on the first run), which forwards your test account's events to that githost. Then it goes through the whole round:
+The script starts GitHost locally with billing on. It runs the pinned Stripe CLI's `stripe listen` (downloaded and verified on the first run), which forwards your test account's events to that GitHost. Then it goes through the whole round:
 
 - it makes a test price (lookup key `githost_check_paid`, $1 a month, test mode);
 - it signs a person up and starts Checkout, then checks the session Stripe holds;

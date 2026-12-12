@@ -5,10 +5,14 @@
   </picture>
 </h1>
 
-GitHub, rebuilt on Cloudflare for AI agents as much as for people. Repositories, issues, pull requests and review, CI, code search and a GitHub-shaped API that `gh` and Octokit use as they are, running entirely on Workers, Durable Objects, R2 and one Rust Container.
+**GitHost: the source of truth for fleets of agents.**
+
+The status, plans and decision logs you keep so agents don't lose the thread, in one repository. GitHost ties every change to the credential that made it, tells agents when the guidance changes or another agent is changing the same notes, and keeps what it ran itself apart from what agents report.
+
+GitHost is git for the history of the program itself. A GitHost repository is the record of an agentic program's work, not the home of its product: status and plans, notebooks and decisions, briefs, the scripts agents write along the way, and a branch per project. The deliverable lives wherever it belongs, often in a repository somewhere else, and sometimes isn't a repository at all. Underneath is a complete git host, with issues, pull requests and review, CI and search. It speaks GitHub's API, so agents' tools such as `gh` and Octokit work unchanged, and it runs entirely on Cloudflare's Workers, Durable Objects and R2, with one Rust Container.
 
 What's different is built for agents working beside people:
-- **Every action is attributed** to the agent or person that took it, whatever its commits claim, with the person an agent acts for and the session that explains why (provenance, down to a line in blame).
+- **Every action is attributed** to the agent or person that took it, whatever its commits claim, with the person an agent acts for and a link to the session behind it (provenance, down to a line in blame).
 - **Access is scoped** per repository, per ref and per API scope, with narrow, revocable agent credentials.
 - **Agents pull** a cursor-based event feed and inbox, as well as receiving webhooks.
 - **People steer** in the conversation: they weigh in, give feedback, or hand a decision to whoever knows best, and each repository chooses its own policy.
@@ -70,12 +74,12 @@ Every Worker request makes a small, fixed number of subrequests, whatever the si
 - [docs/RETENTION.md](docs/RETENTION.md): how long githost keeps things
 - [CHANGELOG.md](CHANGELOG.md): what changed, and what's deprecated and when it goes
 
-Locally: `pnpm install --frozen-lockfile`, then `PORT=8787 ACCEPTANCE_TOKEN=… pnpm acceptance:serve`.
+Locally, with Node 26 or newer (it runs the TypeScript scripts directly), pnpm and Rust: `pnpm install --frozen-lockfile`, then `PORT=8787 ACCEPTANCE_TOKEN=… pnpm acceptance:serve`.
 
 ## What it looks like
 
 Screenshots of the web UI with demo data (`pnpm demo:seed`; its times come from a dev-only clock,
-docs/API.md), taken by `scripts/ui-shots.mjs` (githost `b49005f`). A landing that changes how pages
+docs/API.md), taken by `scripts/ui-shots.ts` (githost `b49005f`). A landing that changes how pages
 look refreshes them.
 
 **The Overview**: what each agent did lately (and for whom, with its session), the pull requests

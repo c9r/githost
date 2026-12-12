@@ -4,12 +4,14 @@
 //   POST   /api/v3/user/agents                           {login, name?} → 201 Agent
 //   DELETE /api/v3/user/agents/:login                    revoke (sticky) → 204
 //   POST   /api/v3/user/agents/:login/restore            undo a revocation → Agent
+//   POST   /api/v3/users/:login/retire                   retire it for good, handing back → 202 Agent
 //   PATCH  /api/v3/user/agents/:login                    {rate_limit: {core?, graphql?} | null} → {login, rate_limit}
 //   …and the same under /api/v3/orgs/:org/agents for the org's owners (members may list).
 // An agent's tokens are /api/v3/users/:agent/tokens (api/tokens.ts), which its owner manages.
-// Listing adds one Index call per page (repos_count, pushed_at).
+// Listing adds one Index call per page (repos_count, pushed_at, last_active_at).
 // Subrequests per request, besides the router's authentication: at most 5 (creating an org's
 // agent: the org's owner view, its list, the Registry, the agent's Account DO, the list again).
+import { CASCADE_BUDGET } from "../accounts/cascade";
 import type { AccountInfo, OwnedAgent } from "../accounts/account";
 import { MAX_AGENTS, MAX_CHAIN } from "../accounts/account";
 import { exceeds, parseGrant, repoIds } from "../accounts/grant";
@@ -22,6 +24,7 @@ import { csrf, HttpError } from "./http";
 import { ghRefusal } from "../plans/plans-refusal";
 import { limitsOf, validCaps } from "../accounts/ratelimit";
 import { fullUser, iso } from "./shapes";
+import { grantJson } from "../accounts/grant";
 import { ghFail, ghJson, pageResponse, paging, type Route, type V3Ctx } from "./v3";
 import { registryWrite } from "../registry-client";
 import { query } from "../d1";
@@ -32,21 +35,12 @@ const MAX_BIO = 160;
 
 type Owner = { login: string; type: "User" | "Organization"; id?: number };
 
-type Stats = { repos: number; pushedAt: number | null };
+type Stats = { repos: number; pushedAt: number | null; activeAt?: number | null };
 
 /** What a created agent shows beyond the list's row (V2): its chain and grant, at creation. */
 type Tree = { chain: ChainLink[]; grant: AgentGrant | null; names: Map<number, string> };
 
-/** An agent's grant as the API shows it: repositories by owner/name (null: everything its roles allow). */
-export function grantJson(g: AgentGrant | null, names: Map<number, string>) {
-  if (!g) return null;
-  return {
-    permissions: g.permissions,
-    repositories: g.repositories === "all" ? "all" : g.repositories.map((id) => names.get(id) ?? `#${id}`),
-    refs: g.refs ?? null,
-    expires_at: iso(g.expiresAt),
-  };
-}
+export { grantJson } from "../accounts/grant";
 
 function agentShape(origin: string, owner: Owner, a: OwnedAgent, st?: Stats, tree?: Tree) {
   return {
@@ -62,7 +56,7 @@ function agentShape(origin: string, owner: Owner, a: OwnedAgent, st?: Stats, tre
     revoked: a.revoked,
     html_url: `${origin}/${encodeURIComponent(a.login)}`,
     // Lists only: what it reaches and when it last pushed, from the index.
-    ...(st ? { repos_count: st.repos, pushed_at: iso(st.pushedAt) } : {}),
+    ...(st ? { repos_count: st.repos, pushed_at: iso(st.pushedAt), last_active_at: iso(st.activeAt ?? null) } : {}),
   };
 }
 
@@ -163,7 +157,7 @@ async function listAgents(c: V3Ctx): Promise<Response> {
   // one owner lives there): an org's id, or the caller's for a person's.
   const t = page.length ? (owner.id ?? c.subject.id) : null;
   const stats: Record<string, Stats> = t ? await tenantStub(c.env, t).agentStats(page.map((a) => ({ login: a.login, id: a.id }))) : {};
-  const res = pageResponse(c, pg, page.map((a) => agentShape(c.origin, owner, a, stats[a.login] ?? { repos: 0, pushedAt: null })), more);
+  const res = pageResponse(c, pg, page.map((a) => agentShape(c.origin, owner, a, stats[a.login] ?? { repos: 0, pushedAt: null, activeAt: null })), more);
   // `next` continues after the page's last login, so every page costs one bounded call.
   const link = res.headers.get("link");
   if (more && link && page.length)
@@ -248,10 +242,80 @@ async function revokeAgent(c: V3Ctx): Promise<Response> {
   const login = c.params.login;
   const list = accountStub(c.env, owner.login);
   if (!(await list.ownsAgent(login))) ghFail(404, "Not Found");
-  // The security-critical step first: the agent's credentials end before any list says so.
-  await accountStub(c.env, login).revokeAll(by(c));
+  // The security-critical step first: the agent's credentials end before any list says so; with
+  // them, everything below it (V2-2, accounts/cascade.ts): a small subtree before this answers.
+  await accountStub(c.env, login).revokeTree(by(c), CASCADE_BUDGET, true);
   await Promise.all([list.markAgent(login, true), registryWrite(c.env, (r) => r.setRevoked(login, true))]);
   return new Response(null, { status: 204 });
+}
+
+/**
+ * POST /api/v3/users/:agent/retire (V2-3; accounts/retire.ts): by its creator, anyone in its
+ * chain, its owner, an owner of the org that owns it, or a site administrator. Revokes it at once
+ * and for good; its children and open work move up to its creator on its own alarm, a bounded
+ * page at a time, which `cascade` shows. 202 when it starts, 200 when it was already retired.
+ * Subrequests: the agent's Account 1 (+ the org's ownerView 1 and the Account again, for an org
+ * owner not in its chain) + Registry 1: at most 4.
+ */
+async function retireAgent(c: V3Ctx): Promise<Response> {
+  fullCredential(c);
+  const login = c.params.login;
+  if (!validLogin(login)) ghFail(404, "Not Found");
+  const stub = accountStub(c.env, login);
+  const who = { id: c.auth?.account?.id ?? null, siteAdmin: c.subject.siteAdmin, orgOwner: false };
+  let r = await stub.retire(by(c), who);
+  if ("check" in r) {
+    const view = await accountStub(c.env, r.check).ownerView(c.subject.login || null);
+    const owner = view?.type === "Organization" && view.membership?.role === "owner";
+    r = owner ? await stub.retire(by(c), { ...who, orgOwner: true }) : { denied: true };
+  }
+  if ("missing" in r) return ghFail(404, "Not Found");
+  if ("denied" in r) return ghFail(403, "only its creator, someone above it in its chain, its owner, or an owner of the org that owns it may retire an agent");
+  if ("check" in r) return ghFail(403, "Forbidden");
+  const a = r.account;
+  if (!r.already) await registryWrite(c.env, (x) => x.setRetired(a.login, a.retiredAt!));
+  const owner: Owner = { login: a.owner ?? "", type: a.ownerType === "Organization" ? "Organization" : "User" };
+  const body = {
+    ...agentShape(c.origin, owner, { login: a.login, id: a.id, name: a.name, createdAt: a.createdAt, revoked: true, creator: a.creator?.login ?? null }),
+    retired_at: iso(a.retiredAt),
+    cascade: r.cascade,
+  };
+  return ghJson(body, r.already ? 200 : 202);
+}
+
+/**
+ * POST /api/v3/users/:agent/adopt (V2-2, program agents-tree.md "Adoption"): its owner, or an
+ * owner of the org that owns it, becomes its creator; its chain is re-stored (its own agents'
+ * follow on its alarm) and it moves from its old creator's children to the adopter's. Its grant
+ * stays: an adopter is a person, so any grant lies within theirs. The way back for an org's agent
+ * whose creator left the org. Subrequests: authentication 1 + the agent's Account 1 (+ the org's
+ * ownerView 1) + reparent 1 + Registry 1 + the owner's list 1: at most 6.
+ */
+async function adoptAgent(c: V3Ctx): Promise<Response> {
+  fullCredential(c);
+  const me = c.auth?.account ?? null;
+  if (!me || me.type !== "User") ghFail(403, "a person adopts an agent: its owner, or an owner of the org that owns it");
+  const login = c.params.login;
+  if (!validLogin(login)) ghFail(404, "Not Found");
+  const stub = accountStub(c.env, login);
+  const a = await stub.profile();
+  if (!a || a.type !== "Bot") ghFail(404, "Not Found");
+  if (a!.retiredAt !== null) ghFail(409, "a retired agent can't be adopted; its agents moved up to its creator");
+  const ownerLc = (a!.owner ?? "").toLowerCase();
+  if (!ownerLc || ownerLc === ACCEPTANCE_ORG) ghFail(403, "this agent has no owner who could adopt it");
+  let may = a!.ownerType !== "Organization" && ownerLc === me!.login.toLowerCase();
+  if (!may && a!.ownerType === "Organization") {
+    const view = await accountStub(c.env, a!.owner!).ownerView(me!.login);
+    may = view?.type === "Organization" && view.membership?.role === "owner";
+  }
+  if (!may) ghFail(403, "only its owner, or an owner of the org that owns it, may adopt an agent");
+  const owner: Owner = { login: a!.owner!, type: a!.ownerType === "Organization" ? "Organization" : "User", ...(a!.ownerId ? { id: a!.ownerId } : {}) };
+  const shape = (creator: string) => agentShape(c.origin, owner, { login: a!.login, id: a!.id, name: a!.name, createdAt: a!.createdAt, revoked: a!.revokedAt !== null, creator });
+  if (a!.creator?.id === me!.id && a!.chain?.length === 1) return ghJson(shape(me!.login));
+  const to = { id: me!.id, login: me!.login, type: "User" as const };
+  if (!(await stub.reparent(to, []))) ghFail(404, "Not Found");
+  await Promise.all([registryWrite(c.env, (r) => r.setCreator([a!.login], me!.id)), accountStub(c.env, a!.owner!).setAgentsCreator([a!.login], me!.login)]);
+  return ghJson({ ...shape(me!.login), chain: [to] });
 }
 
 async function restoreAgent(c: V3Ctx): Promise<Response> {
@@ -318,6 +382,8 @@ export const agentRoutes: Route[] = [
   { method: "POST", pattern: "/user/agents/:login/restore", action: "user", handler: wrap(restoreAgent) },
   { method: "PATCH", pattern: "/user/agents/:login", action: "user", handler: wrap(setAgentLimit) },
   { method: "PATCH", pattern: "/admin/users/:login/rate_limit", action: "user", handler: wrap(adminSetLimit) },
+  { method: "POST", pattern: "/users/:login/retire", action: "user", handler: wrap(retireAgent) },
+  { method: "POST", pattern: "/users/:login/adopt", action: "user", handler: wrap(adoptAgent) },
   { method: "GET", pattern: "/orgs/:org/agents", action: "user", handler: wrap(listAgents) },
   { method: "POST", pattern: "/orgs/:org/agents", action: "user", handler: wrap(createAgent) },
   { method: "DELETE", pattern: "/orgs/:org/agents/:login", action: "user", handler: wrap(revokeAgent) },

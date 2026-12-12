@@ -5,10 +5,11 @@ import { describe, expect, it } from "vitest";
 import { repoStub } from "../src/env";
 import type { Repo } from "../src/repo";
 import { verifyJobToken } from "../src/auth/jobtoken";
-import { CiStore, DISPATCH_HORIZON_MS, requiredChecksState, STALL_MS } from "../src/ci/store";
+import { bumpCiVersion, ciAlarm, ciOp, CiStore, DISPATCH_HORIZON_MS, requiredChecksState, STALL_MS } from "../src/ci/store";
 import { artifactKey, openUpload, sealUpload, summaryKey } from "../src/ci/artifacts";
 import { liveKey, logKey } from "../src/ci/names";
 import { ACCESS_SCHEMA, setCollaborator } from "../src/repo/access";
+import { conditionalTag } from "../src/api/etag";
 
 const SHA = "a".repeat(40);
 let n = 0;
@@ -28,6 +29,67 @@ async function register(stub: ReturnType<typeof fresh>, jobs = [{ key: "build", 
     ...extra,
   })) as { runId: number; jobIds: Record<string, number> };
 }
+
+describe("alarm turns and CI's version (the ETags' change counter)", () => {
+  const version = (stub: ReturnType<typeof fresh>) => runInDurableObject(stub, (_: Repo, state) => state.storage.sql.exec<{ v: string }>("SELECT v FROM ci_meta WHERE k = 'version'").toArray()[0]?.v ?? "0");
+
+  it("a turn with nothing to do keeps it, so no ETag moves; a turn that changes a run moves it", async () => {
+    const stub = fresh();
+    const reg = await register(stub);
+    await stub.ci("jobUpdate", { repo: "acceptance/x", id: reg.jobIds.build, update: { status: "in_progress", steps: [] } });
+    // The first turn has work: it sweeps this registration, which has no dispatch (registered directly).
+    const v = await version(stub);
+    await runInDurableObject(stub, (_: Repo, state) => ciAlarm(state.storage, env));
+    const v0 = await version(stub);
+    expect(Number(v0)).toBeGreaterThan(Number(v));
+    // Any alarm turn runs ciAlarm (a record pass's, retention's): with nothing due, nothing moves.
+    await runInDurableObject(stub, (_: Repo, state) => ciAlarm(state.storage, env));
+    await runInDurableObject(stub, (_: Repo, state) => ciAlarm(state.storage, env));
+    expect(await version(stub)).toBe(v0);
+    // A run whose runner went quiet: the turn fails it, and the version moves.
+    await runInDurableObject(stub, (_: Repo, state) => state.storage.sql.exec("UPDATE ci_runs SET last_seen = ?", Date.now() - STALL_MS - 1000));
+    await runInDurableObject(stub, (_: Repo, state) => ciAlarm(state.storage, env));
+    expect(Number(await version(stub))).toBeGreaterThan(Number(v0));
+    const run = (await stub.ci("getRun", { repo: "acceptance/x", id: reg.runId })) as { conclusion: string };
+    expect(run.conclusion).toBe("failure");
+  });
+
+  it("never reuses a number: an ETag read during an idle turn doesn't match what a later change writes", async () => {
+    const stub = fresh();
+    const reg = await register(stub);
+    await stub.ci("jobUpdate", { repo: "acceptance/x", id: reg.jobIds.build, update: { status: "in_progress", steps: [] } });
+    await runInDurableObject(stub, (_: Repo, state) => ciAlarm(state.storage, env)); // settles the registration
+    const url = `/repos/acceptance/x/actions/runs/${reg.runId}`;
+    const read = (inm: string | null) =>
+      runInDurableObject(stub, (_: Repo, state) => ciOp(state.storage, env, "getRun", { repo: "acceptance/x", id: reg.runId, $cond: { who: "alice", url, inm } })) as Promise<{ $version: string; $notModified?: boolean }>;
+    const v0 = (await read(null)).$version;
+    // An idle turn; a read while it runs sees the number it bumped to, and caches that ETag.
+    const during = await runInDurableObject(stub, async (_: Repo, state) => {
+      const turn = ciAlarm(state.storage, env);
+      const seen = state.storage.sql.exec<{ v: string }>("SELECT v FROM ci_meta WHERE k = 'version'").one().v;
+      await turn;
+      return seen;
+    });
+    expect(during).not.toBe(v0);
+    expect((await read(null)).$version).toBe(v0); // the idle turn put it back
+    const stale = await conditionalTag("alice", url, during);
+    // The rule itself: the next bump, by any writer, goes past every number shown. (A write op bumps
+    // twice today, which would skip this one by luck; the counter doesn't rely on that.)
+    const once = await runInDurableObject(stub, (_: Repo, state) => {
+      bumpCiVersion(state.storage.sql);
+      return state.storage.sql.exec<{ v: string }>("SELECT v FROM ci_meta WHERE k = 'version'").one().v;
+    });
+    expect(Number(once)).toBeGreaterThan(Number(during));
+    // A real change: the run completes. The ETag cached during the idle turn must not match it.
+    await stub.ci("jobUpdate", { repo: "acceptance/x", id: reg.jobIds.build, update: { status: "completed", conclusion: "success", steps: [] } });
+    const after = await read(stale);
+    expect(after.$notModified).toBeUndefined();
+    expect(after.$version).not.toBe(during);
+    expect(after.$version).not.toBe(v0);
+    // And an unchanged run still answers 304 to its own current ETag.
+    expect((await read(await conditionalTag("alice", url, after.$version))).$notModified).toBe(true);
+  });
+});
 
 describe("watchdog", () => {
   it("arms an alarm when a run registers, and fails the run once the runner goes quiet", async () => {

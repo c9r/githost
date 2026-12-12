@@ -1,11 +1,11 @@
 // Export and restore (docs/BACKUP.md), on the upgrade test's seeded state (tests/upgrade/run.mjs):
-// export the seeded repository `upa` with scripts/backup.mjs, verify the files, restore them into a
+// export the seeded repository `upa` with scripts/backup.ts, verify the files, restore them into a
 // new repository on the same instance, back up the whole instance (accounts too), and restore the
 // backup onto a second, empty instance; then read each copy as the original was read (snapshot.mjs)
 // and compare, and compare the accounts. Returns problems as readable lines.
 import { join } from "node:path";
 import { readFileSync } from "node:fs";
-import { backupAll, client, exportAccounts, exportRepo, restoreAll, restoreRepo, verifyExport } from "../../scripts/backup.mjs";
+import { backupAll, client, exportAccounts, exportRepo, restoreAll, restoreRepo, verifyExport } from "../../scripts/backup.ts";
 import { compare, snapshot } from "./snapshot.mjs";
 
 /** The seed's grants on upa (seed.mjs): a restore keeps the target's access, so they're granted again. */
@@ -86,6 +86,23 @@ export async function exportRestoreCheck({ base, admin, manifest, work, serveEmp
     body: { provider: "oidc", issuer: "https://id.example.com", subject: "u-1", email: "upid@example.com", createdAt: 1_700_000_000_000, lastUsedAt: 1_700_000_100_000 },
   });
 
+  // V2's agent tree, which a restore must rebuild no wider (accounts format 2): hal's own agent
+  // tr-lead, its agent tr-kid with a grant on upa alone, and uporg's agent tr-org that hal made.
+  // bot-b (hal's, from the baseline) got hal as creator from its alarm; wait for that, so the
+  // backup says so.
+  const halC = client(base, manifest.principals.hal.token);
+  await halC.json("POST", "/api/v3/user/agents", { body: { login: "tr-lead" } });
+  const leadC = client(base, (await c.json("POST", "/api/principals/tr-lead/token")).token);
+  await leadC.json("POST", "/api/v3/user/agents", { body: { login: "tr-kid", grant: { permissions: { contents: "read", metadata: "read" }, repositories: ["acceptance/upa"] } } });
+  await halC.json("POST", "/api/v3/orgs/uporg/agents", { body: { login: "tr-org" } });
+  for (const t0 = Date.now(); (await c.json("GET", "/api/admin/accounts/bot-b")).creator !== "hal"; ) {
+    if (Date.now() - t0 > 15_000) {
+      problems.push("bot-b: its alarm didn't record hal as its creator within 15 s");
+      break;
+    }
+    await new Promise((d) => setTimeout(d, 200));
+  }
+
   // The instance backup: every repository, one bounded request at a time, each export whole.
   const all = join(work, "backup");
   const b = await backupAll(c, all);
@@ -114,6 +131,17 @@ export async function exportRestoreCheck({ base, admin, manifest, work, serveEmp
     for (const a of lines(join(all, "accounts.jsonl")))
       if (!theirs.has(a.login)) problems.push(`accounts: ${a.login} not restored`);
       else if (strip(a) !== strip(theirs.get(a.login))) problems.push(`accounts: ${a.login} differs:\n    was   ${strip(a)}\n    is    ${strip(theirs.get(a.login))}`);
+
+    // The tree came back no wider: each agent's creator, chain and grant as they were (the accounts
+    // compare above holds creator and grant by name), and tr-kid reaches upa alone.
+    const tree = (l) => o.json("GET", `/api/v3/users/${l}`);
+    const kid = await tree("tr-kid");
+    if (JSON.stringify(kid.chain?.map((x) => x.login)) !== JSON.stringify(["tr-lead", "hal"])) problems.push(`restored on another instance: tr-kid's chain is ${JSON.stringify(kid.chain)}`);
+    if (JSON.stringify(kid.grant?.repositories) !== JSON.stringify(["acceptance/upa"])) problems.push(`restored on another instance: tr-kid's grant is ${JSON.stringify(kid.grant)}`);
+    const org = await tree("tr-org");
+    if (JSON.stringify(org.chain?.map((x) => x.login)) !== JSON.stringify(["hal"])) problems.push(`restored on another instance: tr-org's chain is ${JSON.stringify(org.chain)} (a member-made org agent must stay capped by its member)`);
+    const botb = await tree("bot-b");
+    if (JSON.stringify(botb.chain?.map((x) => x.login)) !== JSON.stringify(["hal"])) problems.push(`restored on another instance: bot-b's chain is ${JSON.stringify(botb.chain)}`);
 
     const head = (f) => JSON.parse(readFileSync(f, "utf8").split("\n")[0]).signin;
     const [was, is] = [head(join(all, "accounts.jsonl")), head(join(work, "accounts-other.jsonl"))];
