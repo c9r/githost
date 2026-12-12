@@ -39,9 +39,9 @@ const ROLE: Record<string, string> = { reader: "read", writer: "write", admin: "
                 <p class="rp-title"><a href={repoPath(r.name)}>{r.name}</a> <Label size="sm">you: {ROLE[r.role] ?? r.role}</Label></p>
                 <p class="rp-meta">
                   {r.lastPush ? (
-                    <><Who name={r.lastPush.agent} kind={kinds.get(r.lastPush.agent) ?? "agent"} size={16} /> <span>pushed to <span class="ref" title={r.lastPush.ref}>{refName(r.lastPush.ref)}</span></span> <Time at={r.lastPush.at} /></>
+                    <><Who name={r.lastPush.agent} kind={kinds.get(r.lastPush.agent) ?? "agent"} size={16} /> <span>pushed to <span class="ref" title={r.lastPush.ref}><span class="ref-t">{refName(r.lastPush.ref)}</span></span></span> <Time at={r.lastPush.at} /></>
                   ) : <span>Nothing pushed yet</span>}
-                  {r.defaultBranch && r.lastPush && refName(r.defaultBranch) !== refName(r.lastPush.ref) && <span class="rp-dot">default <span class="ref" title={r.defaultBranch}>{refName(r.defaultBranch)}</span></span>}
+                  {r.defaultBranch && r.lastPush && refName(r.defaultBranch) !== refName(r.lastPush.ref) && <span class="rp-dot">default <span class="ref" title={r.defaultBranch}><span class="ref-t">{refName(r.defaultBranch)}</span></span></span>}
                   {r.refs > 1 && <span class="rp-dot">{plural(r.refs, "ref")}</span>}
                 </p>
               </div>
