@@ -57,6 +57,12 @@ export function checkStops({ deployed, target, exists, stops = REQUIRED_STOPS, g
       ok: false,
       message: `this instance runs ${deployed.version}, a commit this checkout doesn't have, so it can't tell whether going to ${target.version} crosses a required stop. Run \`git fetch --tags origin\` and rerun.`,
     };
+  // The floor the record carries: the latest contract the deployed release was past, as that
+  // release knew it. It refuses going below a contract this older checkout doesn't list.
+  const floor = deployed?.floor && rev(deployed.floor.commit);
+  if (deployed?.floor && !floor)
+    return { ok: false, message: `this instance's record names ${deployed.floor.version}, a contract this checkout doesn't have. Run \`git fetch --tags origin\` and rerun.` };
+  if (floor && !isAncestor(floor, target.commit)) return { ok: false, message: downMessage(deployed, target, deployed.floor.version) };
   for (const entry of stops) {
     const { stop, contract } = parseStop(entry);
     const s = rev(stop);
@@ -67,13 +73,7 @@ export function checkStops({ deployed, target, exists, stops = REQUIRED_STOPS, g
     // Down: from the contract (or, before it's tagged here, anything past the stop) to before it.
     const c = contract && rev(contract);
     const past = (x) => (c ? isAncestor(c, x) : isAncestor(s, x) && s !== x);
-    if (d && past(d) && !past(target.commit))
-      return {
-        ok: false,
-        message:
-          `this instance runs ${deployed.version}, and ${target.version} is before ${contract ?? `the release after ${stop}`}, which removed what older releases need (a Durable Object class). Deploying older code can't undo that, and Cloudflare can't roll back across it.\n` +
-          `  To go back, restore from a point in time before the upgrade (docs/SELFHOST.md, "If an upgrade goes wrong"; docs/BACKUP.md). To stay, check out ${deployed.version} or later.`,
-      };
+    if (d && past(d) && !past(target.commit)) return { ok: false, message: downMessage(deployed, target, contract ?? `the release after ${stop}`) };
     // Only a target past the stop can skip it.
     if (!(isAncestor(s, target.commit) && s !== target.commit)) continue;
     if (!deployed)
@@ -93,4 +93,32 @@ export function checkStops({ deployed, target, exists, stops = REQUIRED_STOPS, g
       };
   }
   return { ok: true, notes };
+}
+
+function downMessage(deployed, target, contract) {
+  return (
+    `this instance runs ${deployed.version}, and ${target.version} is before ${contract}, which removed what older releases need (a Durable Object class, a table). Deploying older code can't undo that, and Cloudflare can't roll back across it.\n` +
+    `  To go back, restore from a point in time before the upgrade (docs/SELFHOST.md, "If an upgrade goes wrong"; docs/BACKUP.md). To stay, check out ${deployed.version} or later.`
+  );
+}
+
+/**
+ * The floor to record for `target`: the latest contract in `stops` that it is at or past, or the
+ * deployed record's floor if that is later (a release that knows fewer contracts keeps the floor
+ * a newer one wrote). null before any contract. Older setups that read the record refuse a target
+ * below it, including contracts newer than they list.
+ */
+export function floorFor({ deployed, target, stops = REQUIRED_STOPS, git }) {
+  const isAncestor = (a, b) => git("merge-base", "--is-ancestor", a, b) !== null;
+  const rev = (r) => git("rev-parse", "--verify", "--quiet", `${r}^{commit}`);
+  let floor = null;
+  const consider = (version, commit) => {
+    if (commit && isAncestor(commit, target.commit) && (!floor || isAncestor(floor.commit, commit))) floor = { version, commit };
+  };
+  for (const entry of stops) {
+    const { contract } = parseStop(entry);
+    if (contract) consider(contract, rev(contract));
+  }
+  if (deployed?.floor) consider(deployed.floor.version, rev(deployed.floor.commit));
+  return floor;
 }
