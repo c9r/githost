@@ -180,7 +180,7 @@ export const CEILINGS: Record<string, number> = {
   // memberships copy; or the repository's authorization, the Registry read and the Repo DO's write.
   "PUT /api/admin/orgs/{org}/members/{u}": 3,
   "PUT /api/admin/repos/{r}/grants/{u}": 3,
-  "GET /api/admin/repos/{r}/tree-mirror": 4, // authorize ≤ 3 + the Repo DO's read (tests/api/files.mjs)
+  "GET /api/admin/repos/{r}/tree-mirror": 4, // authorize ≤ 3 + the Repo DO's read (tests/api/files.ts)
   "PUT /api/orgs/{org}/teams/{t}/members/{u}": 3,
   "PUT /api/repos/{r}/protected": 2,
   "PUT /api/v3/notifications": 2,
