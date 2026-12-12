@@ -111,6 +111,13 @@ describe("dispatchFor", () => {
     expect(dispatchFor({ ...pr("acceptance/x", "e1", "opened"), actor: { login: "github-actions" } })).toBeNull();
     expect(dispatchFor(push("acceptance/x", "e1", { ref: "refs/reviews/3" }))).toBeNull();
   });
+
+  it("a push whose tip the engine found without workflow files starts no runner; unknown still does", () => {
+    expect(dispatchFor(push("acceptance/x", "e1", { has_workflows: false }))).toBeNull();
+    expect(dispatchFor(push("acceptance/x", "e1", { has_workflows: true }))?.sha).toBe(B);
+    // Absent (a merge, a release's tag, past the engine's tips): dispatched as before.
+    expect(dispatchFor(push("acceptance/x", "e1"))?.sha).toBe(B);
+  });
   it("pull_request opened, synchronize, reopened run, with pr.action; others don't", () => {
     for (const action of ["opened", "synchronize", "reopened"])
       expect(dispatchFor(pr("acceptance/x", "e", action))).toEqual({
