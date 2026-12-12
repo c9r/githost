@@ -109,15 +109,15 @@
   /* ---- Identity marks: square for agents, round for people (shared decision 1). */
   --mark-agent: light-dark(#5a5048, #6a5f55);
   --mark-human: light-dark(#4a5180, #aeb3dc); /* Brand trial (stones): no clay outside the mark; unused since the stone avatars. */
-  /* Stone avatars: F3's six tones, light as F3. Dark keeps each hue and chroma at a lower lightness, so the
-     stones sit below the text and take the paper initial (design-director, brand trial): initial >= 4.5:1,
-     shape >= 3:1 on every dark ground. No green, red, amber or plum. */
-  --stone-1: light-dark(#4d5a66, #626f7c);
-  --stone-2: light-dark(#4a5180, #636b9c);
-  --stone-3: light-dark(#6e5443, #836857);
-  --stone-4: light-dark(#3b3835, #716d6a);
-  --stone-5: light-dark(#3f6582, #4c7290);
-  --stone-6: light-dark(#665c52, #766c62);
+  /* Stone avatars (program project/brand b9c4fdd, F7): moss, indigo, umber, graphite, steel, rose, light / dark. Dark
+     is F7's lifted a step (OKLCH L +0.01–0.02, design-director) so each stone holds 3:1 on every dark ground;
+     tone 2's dark is a stand-in until id-symbol's violet-blue. The initial is paper in both. No green, red, amber or plum. */
+  --stone-1: light-dark(#545f37, #606f44);
+  --stone-2: light-dark(#4a5180, #646695);
+  --stone-3: light-dark(#6e5443, #856248);
+  --stone-4: light-dark(#3b3835, #6d6964);
+  --stone-5: light-dark(#3f6582, #3f6f87);
+  --stone-6: light-dark(#794e61, #895d70);
   --stone-initial: #f6f3ec;
   --mark-org: light-dark(#5b4a8a, #6c5aa3);
 
