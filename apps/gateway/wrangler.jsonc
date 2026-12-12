@@ -11,7 +11,8 @@
       { "name": "SEARCH", "class_name": "Search" },
       { "name": "ACCOUNT", "class_name": "Account" },
       { "name": "INDEX", "class_name": "Index" },
-      { "name": "INBOX", "class_name": "Inbox" }
+      { "name": "INBOX", "class_name": "Inbox" },
+      { "name": "TENANT", "class_name": "Tenant" }
     ]
   },
   "migrations": [
@@ -25,7 +26,9 @@
     // The cross-repository index, fed by the `index` queue (src/events/index-do.ts).
     { "tag": "v6", "new_sqlite_classes": ["Index"] },
     // Notification inboxes, one per account, until the Account DO holds them.
-    { "tag": "v7", "new_sqlite_classes": ["Inbox"] }
+    { "tag": "v7", "new_sqlite_classes": ["Inbox"] },
+    // One per tenant, a root project (src/tenant.ts; program reads.md "Tenants").
+    { "tag": "v8", "new_sqlite_classes": ["Tenant"] }
   ],
   // Events (MODEL.md §5, src/events/queue.ts): Repo DOs send to githost-events; the router fans
   // out with one sendBatch per downstream queue. Batches are bounded so every consumer's
