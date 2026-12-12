@@ -197,7 +197,7 @@ async function until<T>(f: () => Promise<T>, ok: (v: T) => boolean, what: string
 }
 const get = async (path: string, headers: Record<string, string>) => {
   const r = await SELF.fetch(`http://h${path}`, { headers });
-  return { status: r.status, json: (await r.json()) as never as Record<string, unknown> & unknown[] };
+  return { status: r.status, headers: r.headers, json: (await r.json()) as never as Record<string, unknown> & unknown[] };
 };
 const names = (rs: unknown) => (rs as { name: string }[]).map((r) => r.name);
 const A = "a".repeat(40);
@@ -254,4 +254,15 @@ describe("reads from tenants", () => {
     const cyT = await idOf("vw-cy");
     await until(() => rows(cyT, "SELECT count(*) AS n FROM readers"), (r) => (r[0] as { n: number }).n === 0, "cy's tenant forgets dee");
   }, 30_000);
+
+  it("an administrator's list is every repository, from the directory, paged by name (the instance backup)", async () => {
+    const eve = await call<{ name: string; token: string }>("POST", "/api/users", { login: "vw-eve" });
+    await call("POST", "/api/repos", { owner: "vw-eve", name: "a" }, as(eve.token));
+    await call("POST", "/api/repos", { owner: "vw-eve", name: "b" }, as(eve.token));
+    const all = await get("/api/repos?after=vw-eve/&limit=1", ADMIN);
+    expect(names(all.json)).toEqual(["vw-eve/a"]);
+    expect(all.headers.get("link")).toMatch(/after=vw-eve%2Fa|after=vw-eve\/a/);
+    expect(Number(all.headers.get("x-githost-subrequests"))).toBeLessThanOrEqual(2);
+    expect(names((await get("/api/repos?after=vw-eve/a&limit=1", ADMIN)).json)).toEqual(["vw-eve/b"]);
+  });
 });

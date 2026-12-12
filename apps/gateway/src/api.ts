@@ -51,7 +51,7 @@ import { issueRoutes } from "./issues/routes";
 import { pullRoutes } from "./pulls/routes";
 import { permissionsOf } from "./api/permissions";
 import { protectionRoutes } from "./pulls/protection";
-import { accountPage, accountsForWrite, lookupAccounts, principals, registryWrite } from "./registry-client";
+import { accountPage, accountsForWrite, directoryRepoPage, lookupAccounts, principals, registryWrite } from "./registry-client";
 import * as TenantReads from "./events/tenant-reads";
 import { tenantStub } from "./env";
 const HEX40 = /^[0-9a-f]{40}$/;
@@ -902,8 +902,11 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
   if (parts[0] === "repos" && parts.length === 1) {
     if (m === "GET") {
       const limit = intParam(url.searchParams.get("limit"), PAGE, PAGE) || PAGE;
+      const after = url.searchParams.get("after") ?? "";
+      // An administrator's list is every repository: the directory's (the instance backup pages it).
+      if (reader.admin) return namePage(url, await directoryRepoPage(env, after, limit, reader.repos ?? null), limit);
       const t = await TenantReads.homeTenant(env, reader);
-      return namePage(url, t === null ? [] : await tenantStub(env, t).repoPage(reader, url.searchParams.get("after") ?? "", limit), limit);
+      return namePage(url, t === null ? [] : await tenantStub(env, t).repoPage(reader, after, limit), limit);
     }
     if (m === "POST") {
       const v = await body(req);
