@@ -1,17 +1,16 @@
-// GET /api/v3/search/code: GitHub's /search/code, over the engine's code index.
-// Subrequests, fixed: Registry 1 (who is calling) + Registry 1 (readable repositories, or up to
-// MAX_REPO_QUALIFIERS access checks for `repo:`) + Search DO 1 (manifests) + engine 1 (query).
+// GET /api/v3/search/code: GitHub's /search/code, over the engine's code index, for the
+// repositories `repo:` names (src/search/scoped.ts). Subrequests, fixed: Account DO 1 (verify) +
+// ≤5 Repo DO (access and manifest, one call each) + engine 1 (query) = 7.
 import { engineFetch } from "../budget";
 import { json, publicOrigin } from "../env";
-import type { Manifest } from "./do";
+import type { Manifest } from "./repo";
 import { metaApi } from "./metaapi";
-import { apiUrl, blobUrl, fullOf, handleOf, ownerOf, repoObject } from "./names";
+import { apiUrl, blobUrl, fullOf, handleOf, repoObject } from "./names";
 import { parseQuery } from "./query";
-import { type SearchEnv, canRepos, readableNames, searchStub } from "./seam";
+import { askRepos, MAX_REPO_QUALIFIERS, missingScope } from "./scoped";
+import type { SearchEnv } from "./seam";
 
-/** Repositories one request searches without `repo:`; past that, `incomplete_results`. */
-export const MAX_REPOS = 50;
-export const MAX_REPO_QUALIFIERS = 5;
+export { MAX_REPO_QUALIFIERS };
 /** As GitHub: only the first 1000 results of a search are available. */
 const MAX_RESULTS = 1000;
 const DOCS = "https://docs.github.com/rest/search/search#search-code";
@@ -60,36 +59,21 @@ export async function searchApi(req: Request, env: SearchEnv, url: URL): Promise
   const parsed = parseQuery(q);
   if (!parsed.text.trim()) return invalid("Validation Failed", [{ resource: "Search", field: "q", code: "missing", message: "a search term is required besides qualifiers" }]);
 
-  // Which repositories: those named by repo: (each must be readable, as GitHub), else a page of
-  // the readable ones; org:/user: narrow them to those owners.
-  let repos: string[];
-  let more = false;
-  if (parsed.repos) {
-    const names = [...new Set(parsed.repos)];
-    if (names.length > MAX_REPO_QUALIFIERS) return invalid(`at most ${MAX_REPO_QUALIFIERS} repo: qualifiers`);
-    const a = await canRepos(env, req, names, "contents:read");
-    if (a.anonymous) return json({ message: "Requires authentication", documentation_url: DOCS }, 401);
-    if (!a.ok)
-      return invalid("Validation Failed", [{ message: "The listed users and repositories cannot be searched either because the resources do not exist or you do not have permission to view them.", resource: "Search", field: "q", code: "invalid" }]);
-    repos = names;
-  } else {
-    const r = await readableNames(env, req, MAX_REPOS + 1, "contents:read");
-    if (r.anonymous) return json({ message: "Requires authentication", documentation_url: DOCS }, 401);
-    repos = r.names;
-    more = repos.length > MAX_REPOS;
-    if (parsed.owners) repos = repos.filter((h) => parsed.owners!.includes(ownerOf(h).toLowerCase()));
-    repos = repos.slice(0, MAX_REPOS);
-  }
-
-  const idx = repos.length ? ((await searchStub(env).codeIndex(repos)) as { manifests: Manifest[]; empty: string[] }) : { manifests: [], empty: [] };
-  const all = idx.manifests;
+  // Which repositories: those named by repo: (each must be readable, as GitHub); one Repo DO call
+  // each, which checks access and returns the code index's manifest. Forks named by repo: are
+  // searched; fork:only keeps only those (fork:true is accepted: a named fork is searched anyway).
+  if (!parsed.repos) return missingScope("code");
+  const asked = await askRepos(env, req, parsed.repos, () => ({ kind: "code" }));
+  if (asked instanceof Response) return asked;
+  const answers = asked.results.filter((r) => parsed.fork !== "only" || r.fork);
   // The engine knows a repository by its storage key (`r<id>`), the middle of its segment keys.
   const engineKey = (m: Manifest) => /^search\/([^/]+)\//.exec(m.segments[0]?.key ?? "")?.[1] ?? null;
-  const manifests = all.filter((m) => engineKey(m) !== null);
-  const handleOf = new Map(manifests.map((m) => [engineKey(m)!, m.repo]));
-  // Readable repositories with code but no index yet (named in the answer, our addition).
-  const known = new Set([...all.map((m) => m.repo), ...idx.empty]);
-  const unindexed = repos.filter((r) => !known.has(r));
+  const indexed = answers.filter((r) => r.manifest && engineKey(r.manifest) !== null);
+  const manifests = indexed.map((r) => ({ repo: handleOf(r.repo), ...r.manifest! }));
+  const handleByKey = new Map(manifests.map((m) => [engineKey(m)!, m.repo]));
+  // Repositories with code but no current index yet (named in the answer, our addition).
+  const unindexed = answers.filter((r) => !r.empty && !r.manifest).map((r) => handleOf(r.repo));
+  const behind = answers.some((r) => r.incomplete);
   let result: EngineQueryResult = { total_count: 0, incomplete_results: false, items: [] };
   {
     // Always asked, even with nothing indexed, so an unreadable query is a 422 either way.
@@ -110,16 +94,15 @@ export async function searchApi(req: Request, env: SearchEnv, url: URL): Promise
     }
     if (!res.ok) return json({ message: `search engine unavailable (${res.status})` }, 503);
     result = (await res.json()) as EngineQueryResult;
-    result.items = result.items.map((it) => ({ ...it, repo: handleOf.get(it.repo) ?? it.repo }));
+    result.items = result.items.map((it) => ({ ...it, repo: handleByKey.get(it.repo) ?? it.repo }));
   }
   const commits = new Map(manifests.map((m) => [m.repo, m.indexed]));
   const origin = publicOrigin(env, url);
   const textMatch = (req.headers.get("accept") ?? "").includes(TEXT_MATCH);
   const body = {
     total_count: result.total_count,
-    // Also incomplete when some readable repositories weren't searched (past MAX_REPOS), or
-    // when a named repository has no index yet.
-    incomplete_results: result.incomplete_results || more || unindexed.length > 0,
+    // Also incomplete while a named repository's index is missing or behind its default branch.
+    incomplete_results: result.incomplete_results || behind || unindexed.length > 0,
     ...(unindexed.length ? { unindexed: unindexed.map(fullOf) } : {}),
     items: result.items.map((it) => {
       const api = apiUrl(origin, it.repo);
@@ -176,14 +159,13 @@ export function links(url: URL, page: number, per: number, total: number): strin
 /**
  * `GET /api/v3/search/index/<repo>` (our addition): what the code index holds for a repository
  * the caller reads, so an agent can tell whether its push is searchable yet. Subrequests:
- * Registry 2 + Search DO 1.
+ * Account DO 1 + Repo DO 1.
  */
 async function indexStatus(req: Request, env: SearchEnv, repo: string): Promise<Response> {
   const name = handleOf(repo);
-  const a = await canRepos(env, req, [name], "contents:read");
-  if (a.anonymous) return json({ message: "Requires authentication" }, 401);
-  if (!a.ok) return json({ message: "Not Found" }, 404);
-  const m = (await searchStub(env).manifest(name)) as Manifest | null;
+  const asked = await askRepos(env, req, [name], () => ({ kind: "index" }));
+  if (asked instanceof Response) return asked.status === 422 ? json({ message: "Not Found" }, 404) : asked;
+  const m = asked.results[0].manifest ?? null;
   return json({
     repository: fullOf(name),
     indexed: m?.indexed ?? null,
