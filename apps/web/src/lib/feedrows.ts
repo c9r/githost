@@ -6,7 +6,7 @@ import type { GitEvent } from "./api";
 import { shown as feedShows } from "./feed";
 
 type RefUpdate = Extract<GitEvent, { type: "ref.updated" }>;
-/** Provenance the feed rows carry on pushes (apps/gateway/src/events/index-do.ts `feedRow`). */
+/** Provenance the feed rows carry on pushes (apps/gateway/src/events/feed.ts `feedRow`). */
 type Prov = { on_behalf_of?: { login: string } | string | null; session?: string | null; sessions?: (string | { url: string })[] | null };
 const prov = (e: GitEvent) => e as unknown as Prov;
 

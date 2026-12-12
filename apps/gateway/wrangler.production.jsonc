@@ -13,7 +13,6 @@
     "bindings": [
       { "name": "REGISTRY", "class_name": "Registry" },
       { "name": "REPO", "class_name": "Repo" },
-      { "name": "INDEX", "class_name": "Index" },
       { "name": "INBOX", "class_name": "Inbox" },
       { "name": "TENANT", "class_name": "Tenant" },
       { "name": "ENGINE", "class_name": "Engine" },
@@ -28,7 +27,8 @@
   "exports": {
     "Registry": { "type": "durable-object", "storage": "sqlite" },
     "Repo": { "type": "durable-object", "storage": "sqlite" },
-    "Index": { "type": "durable-object", "storage": "sqlite" },
+    // Deleted in v0.2.0, with its data: the tenants hold it since v0.1.0 (docs/UPGRADING.md, "Required stops").
+    "Index": { "type": "durable-object", "storage": "sqlite", "state": "deleted" },
     "Inbox": { "type": "durable-object", "storage": "sqlite" },
     "Tenant": { "type": "durable-object", "storage": "sqlite" },
     "Engine": { "type": "durable-object", "storage": "sqlite" },
@@ -89,11 +89,10 @@
   // "Rate limits"). The binding's period is 10 or 60 s: 60 a minute, not GitHub's 60 an hour.
   "ratelimits": [{ "name": "ANON_LIMITER", "namespace_id": "1001", "simple": { "limit": 60, "period": 60 } }],
   // Global read copies (program reads.md; src/mirror.ts). Ids are the owner's, at deploy
-  // (docs/DEPLOY.md "D1": create both, enable read replication). Their writer DOs apply the
+  // (docs/DEPLOY.md "D1": create it, enable read replication). Their writer DOs apply the
   // migrations (src/d1migrate.ts); there is no `wrangler d1 migrations apply` step.
   "d1_databases": [
-    { "binding": "DB_ACCOUNTS", "database_name": "githost-accounts", "database_id": "00000000-0000-0000-0000-000000000000" },
-    { "binding": "DB_INDEX", "database_name": "githost-index", "database_id": "00000000-0000-0000-0000-000000000000" }
+    { "binding": "DB_ACCOUNTS", "database_name": "githost-accounts", "database_id": "00000000-0000-0000-0000-000000000000" }
   ],
   "r2_buckets": [{ "binding": "PACKS", "bucket_name": "githost-packs" }],
   "rules": [
