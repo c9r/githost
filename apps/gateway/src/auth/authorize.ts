@@ -193,7 +193,7 @@ function finish(p: Pending, v: Verified | null): Authenticated {
     subject: {
       id: a.id, login: a.login, type: a.type === "Bot" ? "Bot" : "User", siteAdmin: a.siteAdmin, owner: a.owner, ownerId: a.ownerId ?? null, ownerType: a.ownerType ?? null, orgs: {}, token: v.token,
       // V2: every credential of an agent carries its grant; its chain caps its roles (can.ts).
-      ...(a.type === "Bot" ? { grant: a.grant ?? null, chain: a.chain ?? [] } : {}),
+      ...(a.type === "Bot" ? { grant: a.grant ?? null, chain: a.chain ?? [], ...(a.stopped ? { stopped: a.stopped } : {}) } : {}),
     },
     account: a,
     badCredentials: false,
