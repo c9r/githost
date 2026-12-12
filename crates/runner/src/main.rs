@@ -49,6 +49,11 @@ fn main() {
         }),
         None => std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2).clamp(1, 4),
     };
+    // The sources this binary was built from (build.rs): scripts/serve.mjs checks it before starting us.
+    if std::env::args().nth(1).as_deref() == Some("--source-hash") {
+        println!("{}", env!("GITHOST_SOURCE_HASH"));
+        return;
+    }
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         let v = args.next().unwrap_or_default();
