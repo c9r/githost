@@ -149,13 +149,8 @@ export async function importRoutes(req: Request, env: Env, who: Who, rest: strin
       results = await who.stub.update(actor, updates, true, pack);
     }
     const kept = !!pack && results.some((r) => !r.error);
-    if (pack) {
-      await engineFetch(env, `${env.ENGINE_URL}/repos/${who.repo}/${kept ? "commit" : "discard"}`, {
-        method: "POST",
-        headers: { "x-githost-secret": env.INTERNAL_SECRET ?? "", "x-githost-key": packKey },
-      }).catch(() => {});
-      if (!kept) await deletePacks(env, [packKey]).catch(() => {});
-    }
+    // The engine adopts its staged pack once a live pack list names it (or sweeps it by age).
+    if (pack && !kept) await deletePacks(env, [packKey]).catch(() => {});
     await dropUpload();
     const out = wanted.map((u, i) => ({ ref: u.ref, old: u.old, new: u.new, error: results[i]?.error ?? null }));
     return json({ results: out }, out.every((r) => !r.error) ? 200 : 409);

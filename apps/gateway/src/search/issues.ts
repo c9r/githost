@@ -1,7 +1,27 @@
 // Issue and pull request search inside the Search DO: the metadata pattern (src/search/meta.ts),
 // one row table and one FTS5 table, plus side tables for the people and labels qualifiers filter
 // on (projects/search/notebooks/metadata.md, "issues and pull requests").
-import type { IssueDoc } from "../issues/search";
+
+/** An issue's search document, as the Search DO stored them (the Repo DO's own tables replace it: src/search/repo.ts). */
+export interface IssueDoc {
+  number: number;
+  pull: boolean;
+  title: string;
+  body: string;
+  author: string;
+  state: "open" | "closed";
+  state_reason: string | null;
+  merged: boolean;
+  draft: boolean;
+  labels: { name: string; color: string }[];
+  assignees: string[];
+  commenters: string[];
+  comment_text: string;
+  comments: number;
+  created_at: number;
+  updated_at: number;
+  closed_at: number | null;
+}
 import { run, type Search } from "./meta";
 
 // Frozen: version 1 of the Search DO's migrations (search/do.ts).

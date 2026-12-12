@@ -133,9 +133,9 @@ export async function pullsEngine(t, c) {
     const got = await ok("GET", api(`/pulls/${p.number}`), { auth: bearer(rita) });
     eq([got.head.sha, got.revision], [r.json.sha, 2], "new revision");
     const ls = await git(work, "ls-remote", remote(R, rita));
-    expect(ls.includes(`${r.json.sha}\trefs/reviews/${p.number}`), "refs/reviews moved");
+    expect(ls.includes(`${r.json.sha}\trefs/pull/${p.number}/head`), "refs/pull/<n>/head moved");
     eq(await git(work, "log", "-1", "--format=%s|%cn", r.json.sha).catch(async () => {
-      await git(work, "fetch", "-q", remote(R, alice), `refs/reviews/${p.number}`);
+      await git(work, "fetch", "-q", remote(R, alice), `refs/pull/${p.number}/head`);
       return git(work, "log", "-1", "--format=%s|%cn", "FETCH_HEAD");
     }), `Uppercase beta|${alice.name}`, "commit");
   });

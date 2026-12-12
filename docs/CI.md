@@ -501,3 +501,15 @@ starts and no secrets or token go out.
 At most 256 jobs a run, 1000 steps a job, 100 secrets (48 KiB each) a repository, and 1000
 statuses and 1000 check runs a commit. Lists page at 100. Every request does a fixed amount of
 work, whatever the history.
+
+Job timeouts are capped at 360 minutes, as on GitHub: a larger `timeout-minutes` counts as 360.
+
+A push starts runs for its default branch and at most 20 other branches. If it pushes more than 3
+tags, it starts none for tags, as GitHub does. Every ref still updates.
+
+At most 20 dispatches of one repository are in flight at once: the runner took them, and either
+one of their runs hasn't completed yet or they were taken in the last 10 minutes with no run yet.
+Further runs wait as `queued`, and the run shows `waiting: this repository already has 20
+dispatches in progress`. They start as earlier ones finish. They still fail if they wait 6 hours,
+like a run no runner takes. The operator sets the number with `CI_MAX_INFLIGHT_DISPATCHES`
+(`docs/DEPLOY.md`); `0` means no limit.
