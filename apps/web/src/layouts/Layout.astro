@@ -120,8 +120,14 @@ const current: SectionKey | null = section === "reviews" || section === "pulls" 
           else nav.dataset.more = atStart ? "end" : atEnd ? "start" : "both";
         };
         const cur = nav.querySelector<HTMLElement>("[aria-current=page]");
+        // Bring the current tab into view with a tab's start at the left edge (never a word's tail):
+        // the first tab start from which the current tab still fits whole.
         const center = () => {
-          if (cur && nav.scrollWidth > nav.clientWidth) nav.scrollLeft = cur.offsetLeft + cur.offsetWidth / 2 - nav.clientWidth / 2;
+          if (cur && nav.scrollWidth > nav.clientWidth) {
+            const end = cur.offsetLeft + cur.offsetWidth;
+            const starts = [...nav.querySelectorAll<HTMLElement>("li")].map((li) => li.offsetLeft);
+            nav.scrollLeft = starts.find((x) => end - x <= nav.clientWidth) ?? cur.offsetLeft;
+          }
           return nav.scrollLeft;
         };
         // Center again once the face has loaded (tab widths change with it), unless the reader has scrolled.

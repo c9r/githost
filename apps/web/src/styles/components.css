@@ -343,12 +343,18 @@ h2 .counter {
   overflow-x: auto;
   position: relative; /* contains its absolutely placed sr-only text, so that can't widen the page */
   scrollbar-width: none;
+  /* Overflowing, it comes to rest at a tab's start, so the leading edge never shows a word's tail. */
+  scroll-snap-type: x proximity;
 }
-/* When the tabs overflow (narrow screens), the hidden side fades out so it reads as "more this way";
+.underline-nav li {
+  scroll-snap-align: start;
+}
+/* When the tabs overflow (narrow screens), the hidden side fades out so it reads as "more this way"
+   (clear for its last 1rem, so a word's tail there doesn't read as a word);
    the Layout script sets data-more and scrolls the current tab into view. */
-.underline-nav[data-more="end"] { mask-image: linear-gradient(to right, #000 calc(100% - 3rem), transparent); }
-.underline-nav[data-more="start"] { mask-image: linear-gradient(to left, #000 calc(100% - 3rem), transparent); }
-.underline-nav[data-more="both"] { mask-image: linear-gradient(to right, transparent, #000 3rem, #000 calc(100% - 3rem), transparent); }
+.underline-nav[data-more="end"] { mask-image: linear-gradient(to right, #000 calc(100% - 3.5rem), transparent calc(100% - 1rem)); }
+.underline-nav[data-more="start"] { mask-image: linear-gradient(to left, #000 calc(100% - 3.5rem), transparent calc(100% - 1rem)); }
+.underline-nav[data-more="both"] { mask-image: linear-gradient(to right, transparent 1rem, #000 3.5rem, #000 calc(100% - 3.5rem), transparent calc(100% - 1rem)); }
 .underline-nav ul {
   list-style: none;
   margin: 0;
@@ -479,22 +485,26 @@ h2 .counter {
   background: color-mix(in oklab, var(--fg-default) 12%, transparent);
   color: inherit;
 }
-@media (max-width: 33.99rem) {
-  /* Phones: up to four segments share the full width, one row, without icons; more scroll
-     sideways. */
+/* Phones (below 640px): a SubNav is secondary, so nothing of it hides off the edge. Up to four
+   segments share the full width in one row, without icons; five or more wrap onto more rows as
+   separate segments (the group's border can't wrap). */
+@media (max-width: 39.99rem) {
   .subnav {
     max-width: 100%;
-    overflow-x: auto;
-    position: relative; /* contains its absolutely placed sr-only text, so that can't widen the page */
-    scrollbar-width: none;
   }
-  .subnav ul {
-    flex-wrap: nowrap;
+  .subnav ul:has(> li:nth-child(5)) {
+    flex-wrap: wrap;
+    gap: var(--space-1);
+    border: 0;
+    border-radius: 0;
+    overflow: visible;
   }
-  /* Overflowing: the hidden side fades ("more this way"); SubNav's script sets data-more. */
-  .subnav[data-more="end"] { mask-image: linear-gradient(to right, #000 calc(100% - 3rem), transparent); }
-  .subnav[data-more="start"] { mask-image: linear-gradient(to left, #000 calc(100% - 3rem), transparent); }
-  .subnav[data-more="both"] { mask-image: linear-gradient(to right, transparent, #000 3rem, #000 calc(100% - 3rem), transparent); }
+  .subnav ul:has(> li:nth-child(5)) li + li {
+    border-left: 0;
+  }
+  .subnav ul:has(> li:nth-child(5)) a {
+    border-radius: var(--radius-md);
+  }
   .subnav ul:not(:has(> li:nth-child(5))) {
     display: grid;
     grid-auto-flow: column;
@@ -855,6 +865,32 @@ select {
   padding: var(--space-1) var(--space-3);
   min-height: var(--control-md);
   width: 100%;
+}
+/* Select: our own chevron, the octicon triangle-down's shape drawn in a token color, so it follows
+   the theme. Its 16px box sits 12px in from the right edge, and the text keeps 8px clear of it
+   (padding-right 36px). The same inset and gap as a menu trigger's caret (.has-caret). Under
+   forced colors the native control comes back and draws its own arrow in system colors. */
+select {
+  appearance: none;
+  padding-right: 36px;
+  background-image:
+    linear-gradient(45deg, transparent calc(50% - 0.5px), var(--fg-muted) calc(50% + 0.5px)),
+    linear-gradient(135deg, var(--fg-muted) calc(50% - 0.5px), transparent calc(50% + 0.5px));
+  background-size: 4px 4px;
+  background-position: right 20px center, right 16px center;
+  background-repeat: no-repeat;
+  text-overflow: ellipsis;
+}
+select[multiple] {
+  padding-right: var(--space-3);
+  background-image: none;
+}
+@media (forced-colors: active) {
+  select {
+    appearance: auto;
+    background-image: none;
+    padding-right: var(--space-3);
+  }
 }
 :is(input, textarea, select)::placeholder {
   color: var(--fg-subtle);

@@ -36,6 +36,8 @@ export const NOT_EXPORTED: Record<string, string> = {
   _migrations: "recorded in the manifest",
   // When each retention pass is next due (src/retention.ts): losing it costs one early pass.
   _retention: "retention scheduling: the next alarm pass records it again",
+  // What each item's last involvement snapshot carried (search/involve.ts): without it, a restore sends each item at its next event.
+  _involve_sent: "involvement snapshots sent: a restore sends each item again at its next event",
   rate: "rate-limit windows: momentary",
   rate_writes: "rate-limit windows: momentary",
   pack_garbage: "packs awaiting deletion",
