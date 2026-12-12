@@ -7,12 +7,15 @@ import { ApiError, type Api } from "./api";
 
 export type Who = { login: string | null; name: string; email: string; kind: "agent" | "human" | "unknown"; owner: string | null };
 export type Commit = { sha: string; subject: string; date: string; author: Who; merge?: true };
-export type Places = { status: string | null; projects: string[] };
+export type Places = { status: string | null; projects: string[]; plan?: string | null };
+/** A plan file's first heading (`plan:` in config, at the root and in each project folder). */
+export type RecordPlan = { path: string; heading: string };
 export type RecordStatus = { path: string; markdown: string; truncated: boolean; last: Commit | null };
 export type RecordProject = {
   name: string;
   path: string;
   status_line: string | null;
+  plan?: RecordPlan | null;
   last: Commit | null;
   authors: Who[];
   branch: { name: string; sha: string; ahead: number; behind: number; capped: boolean; last: Commit; status_line: string | null } | null;
@@ -31,6 +34,7 @@ export type Record = {
   ref: string | null;
   built_from: string | null;
   status: RecordStatus | null;
+  plan?: RecordPlan | null;
   /** Null without a `projects:` key. */
   projects: RecordProject[] | null;
   notes: RecordNote[];
