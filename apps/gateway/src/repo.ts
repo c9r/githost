@@ -3,6 +3,9 @@ import { resolveRef } from "./code/engine";
 import { DurableObject } from "cloudflare:workers";
 import type { Association } from "./auth/can";
 import { accountStub, type Env, repoStub } from "./env";
+import type { Warning } from "./plans/plans";
+import { plansOn } from "./plans/plans-config";
+import * as PlansCi from "./plans/plans-ci";
 import * as dec from "./repo/decisions";
 import type { Decider, DecisionAct, DecisionKind, PrincipalRef } from "./auth/can";
 import type { Kind } from "./registry";
@@ -301,6 +304,15 @@ export class Repo extends DurableObject<Env> {
     return accessInfo(this.sql);
   }
 
+  /**
+   * accessInfo, and with `warnings` the owner's plan warnings as last cached here
+   * (setPlanWarnings): one call for the repository's GET.
+   */
+  accessInfoWith(warnings: boolean): { info: AccessInfo | null; planWarnings: { code: string; level: number; plan: string; included: number; refused_at: number; message: string }[] } {
+    const v = warnings && plansOn(this.env) ? this.meta("plans_warnings") : null;
+    return { info: accessInfo(this.sql), planWarnings: v ? JSON.parse(v) : [] };
+  }
+
   // Each access change appends its event (MODEL.md §5) in the same transaction, then flushes.
 
   /** An access change and its event, in one transaction; then the outbox. */
@@ -420,6 +432,11 @@ export class Repo extends DurableObject<Env> {
    */
   async deleteRepo(by: Actor = SYSTEM): Promise<"ok" | "missing" | "busy"> {
     if (!readMeta(this.sql)) return "missing";
+    // Plans: the owner's storage stops counting this repository first, before anything
+    // is announced or wiped, so a failure here leaves the repository whole and the delete
+    // retryable ("busy"). While the delete runs, reportStorage holds off; if it stops short
+    // (events unsent), the hold lifts and the next flush counts the repository again.
+    if (!(await this.uncountStorage())) return "busy";
     // Its last event, sent before the wipe; while events remain unsent (the queue refused) the
     // wipe waits, so the index never misses one. Event seqs carry over the wipe: the index keys
     // events and access by (handle, seq), and a repository recreated under this name continues
@@ -427,7 +444,10 @@ export class Repo extends DurableObject<Env> {
     if (repoIdentity(this.sql)) {
       this.ctx.storage.transactionSync(() => this.emit(by, "repository", { action: "deleted", ...this.forkLinks() }));
       await this.flush();
-      if (this.env.EVENTS && this.sql.exec("SELECT 1 FROM repo_events WHERE sent = 0 LIMIT 1").toArray().length) return "busy";
+      if (this.env.EVENTS && this.sql.exec("SELECT 1 FROM repo_events WHERE sent = 0 LIMIT 1").toArray().length) {
+        this.setMeta("plans_deleting", "");
+        return "busy";
+      }
     }
     const lastSeq = this.sql.exec<{ s: number | null }>("SELECT MAX(seq) AS s FROM repo_events").one().s ?? 0;
     const key = this.meta("key");
@@ -494,8 +514,51 @@ export class Repo extends DurableObject<Env> {
 
 
   /** Queue unsent events and the index state: one sendBatch (src/events/emit.ts). */
-  private flush(): Promise<void> {
-    return this.outbox.flush();
+  private async flush(): Promise<void> {
+    await this.outbox.flush();
+    await this.reportStorage();
+  }
+
+  /**
+   * Plans (src/plans): tell the owner's Account DO this repository's live pack
+   * bytes when they changed since it was last told. Absolute and ordered by a seq of this DO's,
+   * so reports that cross in flight settle on the latest. One call, only when PLANS is set and
+   * the bytes changed; a failed report is tried again at the next flush or alarm.
+   */
+  /** Tell the owner this repository holds nothing (deleteRepo); false if the owner can't be told. */
+  private async uncountStorage(): Promise<boolean> {
+    const m = readMeta(this.sql);
+    const key = this.meta("key");
+    if (!plansOn(this.env) || !m || !key) return true;
+    const seq = Number(this.meta("plans_seq") ?? 0) + 1;
+    this.setMeta("plans_seq", String(seq));
+    try {
+      await accountStub(this.env, m.owner).setRepoStorage(key, `${m.owner}/${m.name}`, 0, seq);
+    } catch (e) {
+      console.error(`plans: storage release for ${key}: ${(e as Error).message}`);
+      return false;
+    }
+    this.setMeta("plans_bytes", "0");
+    this.setMeta("plans_deleting", "1");
+    return true;
+  }
+
+  private async reportStorage(): Promise<void> {
+    if (!plansOn(this.env)) return;
+    const m = readMeta(this.sql);
+    const key = this.meta("key");
+    if (!m || !key || this.meta("plans_deleting")) return;
+    const bytes = this.sql.exec<{ b: number | null }>("SELECT SUM(bytes) AS b FROM packs").one().b ?? 0;
+    if (this.meta("plans_bytes") === String(bytes)) return;
+    const seq = Number(this.meta("plans_seq") ?? 0) + 1;
+    this.setMeta("plans_seq", String(seq));
+    try {
+      const warnings = await accountStub(this.env, m.owner).setRepoStorage(key, `${m.owner}/${m.name}`, bytes, seq);
+      if (Number(this.meta("plans_seq")) === seq) this.setMeta("plans_bytes", String(bytes));
+      this.setPlanWarnings(warnings);
+    } catch (e) {
+      console.error(`plans: storage report for ${key}: ${(e as Error).message}`);
+    }
   }
 
   /** The summary and changed reviews the index needs, and how to clear what was sent. */
@@ -637,7 +700,28 @@ export class Repo extends DurableObject<Env> {
       await retainBy(this.ctx.storage, "ci_logs", Date.now() + retentionDays(this.sql) * 86_400_000);
       await retainBy(this.ctx.storage, "ci_archive", Date.now() + ARCHIVE_AFTER_MS);
     }
+    await this.flushCiCharges();
     return out;
+  }
+
+  /**
+   * Plans: the owner's warnings (past 80% of storage or CI minutes), as the owner's Account DO
+   * last answered this repository. Shown to its administrators in the repository's header, from
+   * what the page already reads: never a call to the owner's DO on a read.
+   */
+  private setPlanWarnings(w: readonly Warning[]): void {
+    const v = w.length ? JSON.stringify(w.map((x) => ({ code: x.code, level: x.level, plan: x.planLabel, included: x.included, refused_at: x.refusedAt, message: x.message }))) : "";
+    if ((this.meta("plans_warnings") ?? "") !== v) this.setMeta("plans_warnings", v);
+  }
+
+  /** Plans: CI minutes recorded here go to the owner's Account DO (plans-ci.ts); retried by the alarm. */
+  private async flushCiCharges(): Promise<void> {
+    if (!plansOn(this.env)) return;
+    const r = await PlansCi.flush(this.sql, this.env, readMeta(this.sql)?.owner ?? null);
+    if (r.warnings) this.setPlanWarnings(r.warnings);
+    if (!r.more) return;
+    const at = await this.ctx.storage.getAlarm();
+    if (at === null || at > Date.now() + 60_000) await this.ctx.storage.setAlarm(Date.now() + 60_000);
   }
 
   async alarm(): Promise<void> {
@@ -647,6 +731,8 @@ export class Repo extends DurableObject<Env> {
     await this.repack();
     await this.collectPacks();
     await this.sweep();
+    await this.reportStorage();
+    await this.flushCiCharges();
     exp.expireExportState(this.sql, Date.now());
     await this.retention(Date.now());
   }
@@ -1079,6 +1165,7 @@ export class Repo extends DurableObject<Env> {
       const now = Date.now();
       prov.recordCommits(this.sql, commits ?? [], a, null, now, session);
     });
+    await this.reportStorage();
     await this.scheduleRepack();
   }
 
