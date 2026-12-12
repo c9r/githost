@@ -1,0 +1,73 @@
+// Machine paths stay out of githost (the owner's rule): nothing about the filesystem of whoever
+// built it goes into git, in code, docs, tests, test output or commit messages. This module is the
+// one matcher; scripts/gate.mjs runs it first (`checkPaths`), and the built-in hook planned in the
+// program's hooks.md reuses `pathHits`.
+//
+// A hit is an absolute home path (a Unix home under /Users or /home, a Windows profile under
+// C:\Users) naming a real account, or one of this program's own machine markers. A placeholder
+// stands for a path and is never a hit: a segment written <name>, $USER, ${HOME} or {user}. A line
+// that must show a real shape carries the marker `paths-ok` and is skipped whole. Prefer
+// placeholders (<checkout>, $ROOT) or paths derived at run time.
+import { execFileSync } from "node:child_process";
+
+/** A path segment that is a placeholder, not an account name. */
+const PLACEHOLDER = String.raw`(?:<[^>\s]*>|\$\{?[A-Za-z_][A-Za-z0-9_]*\}?|\{[^}\s]*\})`;
+
+/** What a hit looks like: [what it is, pattern]. */
+export const RULES = [
+  // A segment that starts with <, $ or { is a placeholder: the name class can't begin with one.
+  ["home path", /\/(?:Users|home)\/[A-Za-z0-9._-]+\//],
+  ["Windows profile path", new RegExp(String.raw`[A-Za-z]:\\Users\\(?!${PLACEHOLDER})`, "i")],
+  ["program folder", /(?:~\/)?\.agent-programs\b/], // paths-ok
+  ["home checkout", /~\/Code\//], // paths-ok
+  ["dogfood folder", /\.githost-dogfood/], // paths-ok
+  ["run folder", /capstone-20\d\d/], // paths-ok
+];
+
+/** The marker that lets one line through. */
+export const MARKER = "paths-ok";
+
+/** The rules `line` breaks (empty: none, or it carries the marker). */
+export function pathHits(line) {
+  if (line.includes(MARKER)) return [];
+  return RULES.filter(([, re]) => re.test(line)).map(([what]) => what);
+}
+
+/** One extended regex for git grep that finds every candidate line (pathHits then decides). */
+const CANDIDATES = String.raw`/(Users|home)/|[A-Za-z]:\\Users\\|\.agent-programs|~/Code/|\.githost-dogfood|capstone-20`; // paths-ok
+
+/**
+ * Every hit in the tracked tree at `root` and in the messages of the commits being landed
+ * (`base`..HEAD): `file:line: …` or `commit <sha>: …`. Empty: clean.
+ */
+export function checkPaths(root, base = "origin/main") {
+  const git = (...a) => execFileSync("git", a, { cwd: root, encoding: "utf8", maxBuffer: 1 << 28, stdio: ["ignore", "pipe", "ignore"] });
+  const out = [];
+  let grep = "";
+  try {
+    grep = git("grep", "-n", "-I", "-E", "-e", CANDIDATES);
+  } catch (e) {
+    // git grep exits 1 when nothing matches.
+    if (e.status !== 1) throw e;
+  }
+  for (const l of grep.split("\n").filter(Boolean)) {
+    const m = /^([^:]+):(\d+):(.*)$/.exec(l);
+    if (!m) continue;
+    const hits = pathHits(m[3]);
+    if (hits.length) out.push(`${m[1]}:${m[2]}: ${hits.join(", ")}: ${m[3].trim().slice(0, 160)}`);
+  }
+  let log = "";
+  try {
+    log = git("log", "--format=%x00%H%n%B", `${base}..HEAD`);
+  } catch {
+    // No base here (a fresh clone without origin/main): the tree is still checked.
+  }
+  for (const c of log.split("\0").filter(Boolean)) {
+    const [sha, ...body] = c.split("\n");
+    for (const line of body) {
+      const hits = pathHits(line);
+      if (hits.length) out.push(`commit ${sha.slice(0, 8)}: ${hits.join(", ")}: ${line.trim().slice(0, 160)}`);
+    }
+  }
+  return out;
+}
