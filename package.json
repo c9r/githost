@@ -15,7 +15,7 @@
     "backup": "node scripts/backup.ts",
     "selfhost": "node scripts/selfhost.ts",
     "test:selfhost": "node tests/selfhost/run.mjs",
-    "test:api": "node tests/api/run.mjs --serve",
+    "test:api": "node tests/api/run.ts --serve",
     "typecheck": "tsc -p . && pnpm -r typecheck",
     "test": "cargo test --workspace && pnpm -r test",
     "test:web": "node tests/web/run.mjs --serve",

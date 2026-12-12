@@ -148,7 +148,7 @@ export async function part(res: Response) {
  * through the same routes, checks and shapes as its own GET, in this invocation, and answers
  * `{<key>: {status, body, link}}`, `link` being the part's Link header (lists). The parts are the
  * route's fixed list, all of them every time: a caller can't pick or repeat any, so the bundle's
- * subrequests are the sum of its parts' fixed counts (tests/api/audit.mjs holds each bundle to a
+ * subrequests are the sum of its parts' fixed counts (tests/api/audit.ts holds each bundle to a
  * ceiling of 10). The UI spends one subrequest where it spent one per part. The parts run
  * concurrently: with 3 parts, a few subrequests are in flight at once, within a Worker's 6
  * simultaneous connections; a bundle that grows past that would queue (keep bundles small).
