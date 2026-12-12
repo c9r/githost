@@ -38,6 +38,9 @@ concurrency:
 
 jobs:
   image:
+    # GitHub only: it needs Docker actions githost's runner doesn't have (a githost instance that
+    # hosts this repository, such as the program's own, skips it instead of failing each push).
+    if: github.server_url == 'https://github.com'
     runs-on: ubuntu-latest
     timeout-minutes: 90
     strategy:
