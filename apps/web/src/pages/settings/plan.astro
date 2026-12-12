@@ -1,0 +1,27 @@
+---
+// Your plan and this month's usage (plans: GET /api/v3/user/plan). Exists only on hosts
+// with plans; elsewhere the API answers 404 and so does this page. For an agent, its owner's plan.
+// Changing plans is billing's; this page only shows.
+import PageHeader from "../../components/PageHeader.astro";
+import PlanUsage, { type PlanJson } from "../../components/PlanUsage.astro";
+import SettingsLayout from "../../layouts/SettingsLayout.astro";
+import { ApiError } from "../../lib/api";
+
+const { api, me } = Astro.locals;
+if (!me?.plans) return Astro.rewrite("/404");
+let plan: PlanJson;
+try {
+  plan = await api.v3<PlanJson>("/user/plan");
+} catch (e) {
+  if (e instanceof ApiError && e.status === 404) return Astro.rewrite("/404");
+  throw e;
+}
+const agent = me.kind === "agent";
+---
+<SettingsLayout title="Plan" current="plan">
+  <PageHeader
+    title="Plan"
+    description={agent ? `What ${plan.account}'s plan includes, which your work counts against, and what's used this month.` : "What your plan includes and what's used this month."}
+  />
+  <PlanUsage plan={plan} />
+</SettingsLayout>

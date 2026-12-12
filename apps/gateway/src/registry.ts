@@ -34,6 +34,7 @@ export interface Written<T> {
 import type * as SignIn from "./signin/signin";
 import * as SignInOps from "./signin/signin-ops";
 import * as SignInSql from "./signin/signin-sql";
+import registry0003 from "../migrations/registry/0003-repos-owner.sql";
 
 export type Role = "reader" | "writer";
 
@@ -108,6 +109,7 @@ export const REGISTRY_MIGRATIONS: readonly Migration[] = [
   { aspect: "registry", version: 2, name: "repo-facts", sql: registry0002 },
   // Sign-in (src/signin/): identities, settings, invites.
   ...SignInSql.migrations,
+  { aspect: "registry", version: 3, name: "repos-owner", sql: registry0003 },
 ];
 
 /**
@@ -229,11 +231,17 @@ export class Registry extends DurableObject<Env> {
     name: string,
     handle: string,
     grants: { login: string; role: string }[],
-  ): Promise<Written<{ id: number; owner: AccountRef; grantees: AccountRef[] } | { error: "exists" | "no owner" }>> {
+    /** The most repositories the owner may have (its plan, src/plans); none when absent. */
+    max?: number,
+  ): Promise<Written<{ id: number; owner: AccountRef; grantees: AccountRef[] } | { error: "exists" | "no owner" | "limit" }>> {
     const [o] = this.accounts([owner]);
     if (!o) return { value: { error: "no owner" }, bookmark: null };
     const full = `${o.login}/${name}`.toLowerCase();
     if (this.sql.exec("SELECT 1 FROM repos WHERE full_name_lc = ? OR handle = ?", full, handle).toArray().length) return { value: { error: "exists" }, bookmark: null };
+    // Counted here, where repositories are created: exact, whatever happened before plans were on.
+    if (max !== undefined) {
+      if (this.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM repos WHERE owner = ?", o.login).one().n >= max) return { value: { error: "limit" }, bookmark: null };
+    }
     const id = this.ctx.storage.transactionSync(() => {
       const id = this.sql
         .exec<{ id: number }>(
