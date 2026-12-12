@@ -1374,6 +1374,42 @@ try {
     expect(r.html.includes("f0999.txt") && !r.html.includes("f1000.txt"), "the first 1,000 by name");
   });
 
+  await check("a record repository (.githost/config) has a Record home: where it stands, its projects, latest changes; a plain repository's /record is its code home", async () => {
+    const { url: rurl } = await api("POST", "/acceptance/repos", { body: { name: "rec", writers: ["builder"], readers: [] } });
+    const rremote = rurl.replace("://", `://builder:${encodeURIComponent(builder.token)}@`);
+    const rw = join(tmp, "rec");
+    await git(tmp, "init", "-q", "-b", "main", rw);
+    mkdirSync(join(rw, ".githost"), { recursive: true });
+    mkdirSync(join(rw, "projects", "maps"), { recursive: true });
+    writeFileSync(join(rw, ".githost", "config"), "status: STATUS.md\nprojects: [projects/]\nplan: PLAN.md\n");
+    writeFileSync(join(rw, "STATUS.md"), "# Status\n\nThe maps project is live.\n");
+    writeFileSync(join(rw, "projects", "maps", "STATUS.md"), "# Maps\n\nTiles render in under 40 ms.\n");
+    writeFileSync(join(rw, "projects", "maps", "notes.md"), "# Tile cache notes\n\nWarm the last 4,000 tiles.\n");
+    await git(rw, "add", ".");
+    await git(rw, "commit", "-qm", "Start the record");
+    await git(rw, "push", "-q", rremote, "main");
+    await git(rw, "checkout", "-qb", "project/maps");
+    writeFileSync(join(rw, "projects", "maps", "STATUS.md"), "# Maps\n\nPrefetch along routes is in review.\n");
+    await git(rw, "commit", "-qam", "maps: prefetch in review");
+    await git(rw, "push", "-q", rremote, "project/maps");
+    // The summary is computed after ref updates: wait (bounded) until it has the project branch.
+    for (let i = 0; i < 80; i++) {
+      const s = await api("GET", "/api/repos/rec/record").catch(() => null);
+      if (s && !s.pending && s.branches.some((x) => /project\/maps$/.test(x.name))) break;
+      await new Promise((ok) => setTimeout(ok, 250));
+    }
+    const r = await b.get("/acceptance/rec/record");
+    expect(r.status === 200, `got ${r.status}`);
+    expect(r.html.includes("Where it stands") && r.html.includes("The maps project is live."), "the status, rendered");
+    expect(r.html.includes(">maps<") && r.html.includes("Prefetch along routes is in review."), "the project, with its branch's status while it has work not yet on main");
+    expect(r.html.includes("1 not yet on main"), "what the branch has that main doesn't");
+    expect(r.html.includes("Latest changes") && r.html.includes("Tile cache notes"), "latest changes and recent notes");
+    const v = await audit("/acceptance/rec/record", r.html);
+    expect(v.length === 0, v.join("\n    "));
+    const plain = await b.get("/acceptance/wide/record");
+    expect(plain.status === 302 && plain.location === "/acceptance/wide", `a plain repository's /record: ${plain.status} ${plain.location}`);
+  });
+
   await check("the Files tab highlights code: diff lines, an outdated thread's hunk and a suggestion's removed line carry syntax classes, as text", async () => {
     const { url: hurl } = await api("POST", "/acceptance/repos", { body: { name: "hl", writers: ["builder"], readers: [] } });
     const H = "/api/v3/repos/acceptance/hl";
