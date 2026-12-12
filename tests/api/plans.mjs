@@ -99,7 +99,7 @@ async function serve(runner) {
   const child = spawn("pnpm", ["acceptance:serve"], {
     cwd: root,
     env: {
-      ...process.env, PORT: String(PORT), ACCEPTANCE_TOKEN: TOKEN, RUNNER_URL: runner.url,
+      ...process.env, PORT: String(PORT), ACCEPTANCE_TOKEN: TOKEN, RUNNER_URL: runner.url, INTERNAL_SECRET: runner.secret,
       GITHOST_PLANS: JSON.stringify(PLANS), GITHOST_ENGINE_IDLE_MS: String(IDLE_MIN * 60_000), GITHOST_DEV_CLOCK: "1",
     },
     stdio: ["ignore", "pipe", "pipe"],
@@ -332,10 +332,18 @@ async function main() {
       expect(res.status < 300, `${path} → ${res.status} ${text}`);
       return JSON.parse(text);
     };
-    const dispatch = async () => {
+    /**
+     * A workflow_dispatch, and the runner's copy of it once it arrives (it's sent after the 204,
+     * so it's waited for; a push's own dispatch never counts). `ms`: how long to wait for one that
+     * shouldn't come.
+     */
+    const dispatch = async (ms = 30_000) => {
       const before = runner.dispatches.length;
       eq((await call("POST", `${V}/actions/workflows/ci.yml/dispatches`, { auth: bearer(a), body: { ref: "main" } })).status, 204, "dispatch (GitHub answers 204)");
-      return runner.dispatches.slice(before).find((x) => x.repo === `${a.name}/w`) ?? null;
+      for (const t0 = Date.now(); ; await new Promise((r) => setTimeout(r, 100))) {
+        const d = runner.dispatches.slice(before).find((x) => x.repo === `${a.name}/w` && x.event === "workflow_dispatch");
+        if (d || Date.now() - t0 > ms) return d ?? null;
+      }
     };
     /** A run whose jobs take `secs` seconds each, run to completion through the runner's API. */
     const run = async (secs) => {
@@ -366,9 +374,14 @@ async function main() {
     // That run is left registered-not-run; one more minute (to 11) through a fresh run passes the grace.
     await run([60]);
     eq((await plan(a)).ci_minutes.used, 11, "11 of 10");
-    expect(!(await dispatch()), "past 110%: never sent to a runner");
-    const runs = (await ok("GET", `${V}/actions/runs`, { auth: bearer(a) })).workflow_runs;
-    const refused = runs.find((r) => r.status === "completed" && r.conclusion === "failure");
+    expect(!(await dispatch(3_000)), "past 110%: never sent to a runner");
+    // The refusal is recorded where the dispatch would have been sent: after the 204, so waited for.
+    let runs = [];
+    let refused;
+    for (const t0 = Date.now(); !refused && Date.now() - t0 < 30_000; await new Promise((r) => setTimeout(r, 250))) {
+      runs = (await ok("GET", `${V}/actions/runs`, { auth: bearer(a) })).workflow_runs;
+      refused = runs.find((r) => r.status === "completed" && r.conclusion === "failure");
+    }
     expect(refused, `a failed run: ${JSON.stringify(runs.map((r) => [r.status, r.conclusion]))}`);
     const jobs = (await ok("GET", `${V}/actions/runs/${refused.id}/jobs`, { auth: bearer(a) })).jobs;
     const why = (await ok("GET", `${V}/check-runs/${jobs[0].id}`, { auth: bearer(a) })).output;
@@ -380,7 +393,7 @@ async function main() {
     eq((await plan(a)).ci_minutes.used, 0, "April");
     expect(await dispatch(), "April: runs again");
     await clock("2031-03-31T23:00:00Z");
-    expect(!(await dispatch()), "back in March: refused");
+    expect(!(await dispatch(3_000)), "back in March: refused");
     await setPlan(a.name, "paid");
     expect(await dispatch(), "on Paid: runs again at once");
     await clock("2031-04-10T12:00:00Z");
