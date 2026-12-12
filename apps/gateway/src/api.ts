@@ -18,6 +18,9 @@ import { type Authenticated, type Authorized, authenticate, authorize, kindOf, l
 import { HOST_SESSION_COOKIE, SESSION_COOKIE, sessionCookieName } from "./auth/credentials";
 import { signInInfo, signInRoutes } from "./signin/api";
 import type { AccountInfo } from "./accounts/account";
+import { gitLine } from "./plans/plans-refusal";
+import { plansOn } from "./plans/plans-config";
+import { planPage } from "./plans/plans";
 import { createAccount, createRepo, deleteRepo, ensureAcceptanceOrg, type NewGrant } from "./accounts/create";
 import { setTeamGrant } from "./accounts/grants";
 import {
@@ -291,7 +294,11 @@ async function repoRoutes(req: Request, env: Env, url: URL, name: string, rest: 
   if (!a && m === "GET") {
     // Reading the repository (every repository page does): start its engine (prewarm.ts).
     prewarm(env, c.key, c.auth.subject);
-    const info = (await c.stub.accessInfo())!;
+    // Plans: the owner's warnings, for the repository's administrators (the header's banner),
+    // in the same Repo DO call: never a call to the owner's DO on a read.
+    const r = await c.stub.accessInfoWith(plansOn(env) && c.auth.role() === "admin");
+    const info = r.info!;
+    const warnings = r.planWarnings;
     return json({
       name: c.repo,
       full_name: c.ref.full,
@@ -308,6 +315,7 @@ async function repoRoutes(req: Request, env: Env, url: URL, name: string, rest: 
       protected: info.protected,
       grants: info.collaborators.map((g) => ({ name: g.login, kind: kindOf(g.type), role: legacyRole(g.role), permission: g.role, refs: g.refs })),
       teams: info.teams,
+      ...(warnings.length ? { plan_warnings: warnings, plan_page: planPage(c.ref.owner, c.auth.policy?.ownerType === "Organization") } : {}),
     });
   }
   if (!a && m === "DELETE") {
@@ -316,7 +324,7 @@ async function repoRoutes(req: Request, env: Env, url: URL, name: string, rest: 
     if (c.ref.owner.toLowerCase() === ACCEPTANCE_ORG) fail(422, "acceptance repositories can't be deleted");
     const r = await deleteRepo(env, c.ref, c.auth.policy!.ownerType, actor(c));
     if (r === "busy") {
-      const res = json({ message: "the repository's events are still being sent; retry" }, 503);
+      const res = json({ message: "The repository couldn't be deleted just now, and nothing was removed. Retry in a few seconds." }, 503);
       res.headers.set("retry-after", "5");
       return res;
     }
@@ -658,7 +666,8 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     if (!auth.account) fail(401, "authentication required");
     return json(await accountStub(env, auth.account!.login).memberships());
   }
-  if (parts[0] === "me" && parts.length === 1 && m === "GET") return json({ ...me(p), login: p.name, type: auth.account?.type ?? "User", id: auth.account?.id ?? 0 });
+  // `plans: true` only on a host with plans (the UI shows its Plan settings then); absent otherwise.
+  if (parts[0] === "me" && parts.length === 1 && m === "GET") return json({ ...me(p), login: p.name, type: auth.account?.type ?? "User", id: auth.account?.id ?? 0, ...(plansOn(env) ? { plans: true } : {}) });
 
   // The post-deploy call for the D1 read copies (src/mirror-sync.ts): site administrators, never a
   // fine-grained token. Repeat until "pending" is 0 (docs/DEPLOY.md).
@@ -759,6 +768,7 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
       const r = await createRepo(env, owner, name, { grants: [...grants.values()], visibility: visibility as "private" | "public", protected: prot });
       if (r === "exists") fail(409, "repo exists");
       if (r === "no owner") fail(422, `no account ${owner}`);
+      if (typeof r === "object" && "refused" in r) fail(403, gitLine(r.refused, publicOrigin(env, url)));
       const ref = r as RepoRef;
       return json({ name: ref.handle, full_name: ref.full, owner: ref.owner, id: ref.id, visibility, url: `${publicOrigin(env, url)}${gitPath(ref)}` }, 201);
     }
