@@ -56,10 +56,10 @@ export const CEILINGS = {
   "agents/index.astro": 3,
   "index.astro": 6,
   "new.astro": 4,
-  "notifications/index.astro": 4,
+  "notifications/index.astro": 5, // 4, +1 the account notices (GET /api/v3/user/notices) only on hosts with plans
   "orgs/[org]/agents.astro": 4, // the org (who you are in it) and its agents, plus the shell's fixed calls
   "orgs/[org]/people.astro": 5,
-  "orgs/[org]/settings.astro": 7,
+  "orgs/[org]/settings.astro": 8, // 7, +1 the org's plan (GET /api/v3/orgs/{org}/plan) only on hosts with plans
   "orgs/[org]/teams/index.astro": 4,
   "orgs/index.astro": 3,
   "pulls.astro": 3,
@@ -70,6 +70,7 @@ export const CEILINGS = {
   "seen.ts": 2,
   "settings/agents.astro": 3,
   "settings/index.astro": 2,
+  "settings/plan.astro": 3, // GET /api/v3/user/plan (plans), plus the shell's fixed calls; without plans a 404 at 2
   "settings/profile.astro": 3,
   "settings/tokens.astro": 4,
   "signin.astro": 1,

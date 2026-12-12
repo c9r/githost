@@ -9,6 +9,7 @@
 // commit for agents' check runs), ci_statuses, ci_secrets (write-only), ci_dispatches (what was
 // sent to the runner, kept for re-runs), ci_events, ci_actors (login → GitHub type).
 
+import * as PlansCi from "../plans/plans-ci";
 import { conditionalTag, ifNoneMatchHas } from "../api/etag";
 import { roleOf, type Subject } from "../auth/can";
 import { policyFor } from "../repo/access";
@@ -838,6 +839,46 @@ export class CiStore {
       if (status === "completed")
         emit(this.sql, { type: "check_suite", action: "completed", actor: this.actorOf(nr), payload: { check_suite: checkSuite(this.b, this.suiteRow(nr.suite_id)!) } }, now);
     }
+    // Plans: the run's CI minutes, sent to the owner after this operation (plans-ci.ts).
+    if (status === "completed" && status !== r.status) PlansCi.recordRun(this.sql, this.env, this.key, { runId, attempt: nr.attempt }, now);
+  }
+
+  /**
+   * The owner's plan refused dispatch `id` (compute minutes used up, src/plans): it is
+   * never sent. Its run, if it has one, ends failed with a job saying why; a push's dispatch with
+   * no run yet gets a commit status saying so instead, so the refusal shows on the commit.
+   */
+  dispatchRefused(id: string, message: string, now = Date.now()) {
+    const d = this.sql.exec<{ body: string; run_id: number | null }>("SELECT body, run_id FROM ci_dispatches WHERE id = ? AND state = 'pending'", id).toArray()[0];
+    if (!d) return { refused: false };
+    // Plans: the owner is past its CI minutes. Never silent: the run (or, with no run yet, the
+    // commit) gets a failed check run whose text says what's over and what to do.
+    const title = "Not started: CI minutes used up";
+    this.tx(() => {
+      this.sql.exec("UPDATE ci_dispatches SET state = 'failed', next_at = NULL, error = ? WHERE id = ?", message.slice(0, 500), id);
+      const r = d.run_id === null ? null : this.runRow(d.run_id);
+      if (r && r.status !== "completed" && r.dispatch_id === id) {
+        this.endUnstarted(r, "failure", { title, summary: message }, now);
+      }
+    });
+    if (d.run_id === null) {
+      const sha = (JSON.parse(d.body) as Dispatch).sha;
+      this.createCheck(
+        {
+          name: "githost/ci-minutes",
+          head_sha: sha,
+          status: "completed",
+          conclusion: "failure",
+          started_at: now,
+          completed_at: now,
+          details_url: null,
+          external_id: null,
+          output: JSON.stringify({ title, summary: message }),
+        },
+        { login: "github-actions", type: "Bot" },
+      );
+    }
+    return { refused: true };
   }
 
   /** `POST /internal/ci/jobs/<repo>/<id>`: a job's status and steps. → {cancel} */
@@ -1031,7 +1072,7 @@ export class CiStore {
    * call each. Taken → sent; refused → tried again later (backoff); past DISPATCH_HORIZON_MS
    * → failed, and its run with it.
    */
-  async retryDispatches(send: (d: Dispatch) => Promise<string | null>, now = Date.now()): Promise<number> {
+  async retryDispatches(send: (d: Dispatch) => Promise<string | null | { refused: string }>, now = Date.now()): Promise<number> {
     const due = this.sql
       .exec<{ id: string; body: string; at: number; tries: number; run_id: number | null; error: string | null }>(
         "SELECT id, body, at, tries, run_id, error FROM ci_dispatches WHERE state = 'pending' AND next_at <= ? ORDER BY next_at LIMIT ?",
@@ -1061,7 +1102,8 @@ export class CiStore {
         continue;
       }
       const error = await send(JSON.parse(d.body) as Dispatch);
-      if (error === null) {
+      if (error !== null && typeof error === "object") this.dispatchRefused(d.id, error.refused, Date.now());
+      else if (error === null) {
         this.dispatchSent(d.id, Date.now());
         room--;
       } else this.sql.exec("UPDATE ci_dispatches SET tries = tries + 1, next_at = ?, error = ? WHERE id = ? AND state = 'pending'", Date.now() + retryDelay(d.tries + 1), error.slice(0, 500), d.id);
@@ -1724,6 +1766,8 @@ async function ciOpRaw(storage: DurableObjectStorage, env: Env, op: string, args
     }
     case "dispatchSent":
       return s.dispatchSent(String(args.id));
+    case "dispatchRefused":
+      return s.dispatchRefused(String(args.id), String(args.message ?? "compute minutes used up"));
     case "dispatchFailed":
       return s.dispatchFailed(String(args.id), String(args.error ?? "the runner did not take it"));
     case "cancel":

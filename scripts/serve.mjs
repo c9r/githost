@@ -282,6 +282,9 @@ const wrangler = spawn(
     ...(process.env.GITHOST_REPACK_MAX_BYTES ? ["--var", `REPACK_MAX_BYTES:${process.env.GITHOST_REPACK_MAX_BYTES}`] : []),
     // Rate limits, tests only (tests/api/limits.mjs): JSON overrides of the defaults (apps/gateway/src/accounts/ratelimit.ts). Never in production.
     ...(process.env.GITHOST_RATE_LIMITS ? ["--var", `RATE_LIMITS:${process.env.GITHOST_RATE_LIMITS}`] : []),
+    // Plans (apps/gateway/src/plans; docs/DEPLOY.md "Plans and limits"): off unless set. tests/api/plans.mjs sets them.
+    ...(process.env.GITHOST_PLANS ? ["--var", `PLANS:${process.env.GITHOST_PLANS}`] : []),
+    ...(process.env.GITHOST_ENGINE_IDLE_MS ? ["--var", `ENGINE_IDLE_MS:${process.env.GITHOST_ENGINE_IDLE_MS}`] : []),
   ],
   {
     cwd: join(root, "apps/gateway"),
