@@ -4,7 +4,7 @@ import { ACCEPTANCE_ORG, invalidLogin, parseRepo, type RepoName, repoName, repoR
 import { createAccount, createRepo } from "./accounts/create";
 import { credential } from "./auth/credentials";
 import { api } from "./api";
-import { infoRefs, receivePack, uploadPack, wantsV2 } from "./git";
+import { advertiseAlso, infoRefs, receivePack, uploadPack, wantsV2 } from "./git";
 import { devClock, devR2 } from "./devclock";
 import { internal } from "./internal";
 import { setupRoute } from "./setup/migrate";
@@ -124,24 +124,31 @@ async function git(req: Request, env: Env, url: URL, repo: RepoName, rest: strin
     return new Response("not found\n", { status: 404 });
   }
   const write = service === "git-receive-pack";
-  const auth = await authorize(env, req, repo, { action: write ? "contents:write" : "contents:read" });
+  // The Repo DO call that authorizes also answers what comes next: info/refs' advertisement,
+  // receive-pack's pushStart() (one round trip, not two).
+  const also = rest === "info/refs" ? advertiseAlso(service, wantsV2(req)) : write ? { push: true } : undefined;
+  const auth = await authorize(env, req, repo, { action: write ? "contents:write" : "contents:read", also });
+  const refuse = (res: Response) => (void auth.also?.advertisement?.cancel().catch(() => {}), res);
   // Git sends credentials only when challenged: anonymous callers get a challenge for
   // anything but reading a public repository.
-  if (auth.badCredentials) return challenge();
+  if (auth.badCredentials) return refuse(challenge());
   const d = auth.can(write ? "contents:write" : "contents:read");
   if (!d.ok) {
-    if (d.status === 401) return challenge();
+    if (d.status === 401) return refuse(challenge());
     // A reader's push keeps "forbidden: read-only access" in front of the plain words: git clients
     // and scripts have matched that text since the first release.
     const msg = d.status === 404 ? "repository not found" : d.readOnly ? `forbidden: read-only access: ${d.reason}` : d.reason.startsWith("forbidden") ? d.reason : `forbidden: ${d.reason}`;
-    return new Response(`${msg}${d.hint ? ` (${d.hint})` : ""}\n`, { status: d.status });
+    return refuse(new Response(`${msg}${d.hint ? ` (${d.hint})` : ""}\n`, { status: d.status }));
   }
 
   // Served: a caller with no credential is charged to its IP now (index.ts limited(), H4 2).
-  await chargeDeferred(env);
+  await chargeDeferred(env).catch((e) => {
+    refuse(new Response());
+    throw e;
+  });
   const ref = repoRef(repoName(auth.policy!.owner, auth.policy!.name), auth.policy!.id);
   if (rest === "info/refs") {
-    const res = await infoRefs(env, ref, service, wantsV2(req), publicOrigin(env, url));
+    const res = await infoRefs(env, ref, service, wantsV2(req), publicOrigin(env, url), auth.also?.advertisement);
     // A push is coming: start the engine while git builds its pack (prewarm.ts). Not for a push
     // the owner's plan refused at discovery: that would start a container for nothing, again on
     // every retry. Its DO calls take milliseconds; git's pack takes far longer.

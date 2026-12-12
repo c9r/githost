@@ -7,7 +7,7 @@ import { deleteRepo } from "../accounts/create";
 import { ACCEPTANCE_ORG, repoHtmlUrl, validLogin } from "../accounts/names";
 import { rank, type Role } from "../auth/actions";
 import { roleOf, type Subject } from "../auth/can";
-import { accountStub, repoStub } from "../env";
+import { accountStub, repoStub, tenantStub } from "../env";
 import { feedRow, NOT_IN_FEED, type OutEvent } from "../events/feed";
 import { REPO_EVENTS_MAX, type recentEvents } from "../events/emit";
 import { normalizePattern, validPattern } from "../patterns";
@@ -20,7 +20,8 @@ import { teamId } from "./v3-accounts";
 import { invitationShape, inviteOrAdd } from "./v3-invitations";
 import { conditional, ghBody, ghFail, ghJson, noContent, pageResponse, paging, type Route, type V3Ctx } from "./v3";
 import { accountsForWrite, lookupAccounts } from "../registry-client";
-import { hideRemoved } from "../events/tenant-reads";
+import { hideRemoved, tenantOfRepo } from "../events/tenant-reads";
+import { ACCEPTANCE_TENANT, bySourceRole, type PeopleSource } from "../tenant";
 
 const R = "/repos/:owner/:repo";
 
@@ -132,26 +133,95 @@ async function removeRepo(c: V3Ctx): Promise<Response> {
 
 // ---- collaborators ----
 
-function collaboratorShape(c: V3Ctx, x: Collaborator, a: AccountRef | undefined) {
-  return {
-    ...(a ? userOf(c, a) : simpleUser(c.origin, { login: x.login, type: x.type === "Bot" ? "Bot" : "User" })),
-    permissions: permissionsOf(x.role),
-    role_name: x.role,
-    // Ours: the grant's ref patterns (writes only inside them); null for every ref.
-    ref_patterns: x.refs,
-  };
-}
-
-/** `GET /repos/:owner/:repo/collaborators`: direct collaborators, by login (≤ 500). 2 calls. */
+/**
+ * `GET /repos/:owner/:repo/collaborators?affiliation=all|direct|outside`, by login, each with
+ * `permissions`, `role_name`, a Bot's `agent_owner`, and ours: `sources` (where the role comes
+ * from: owner, org, team, direct, admin) and `ref_patterns` (a direct grant's).
+ * - `direct` (the settings page's): the Repo DO's grants, exactly as they stand, ≤ 500; role_name is the grant's.
+ * - `all` (the default): everyone who holds a role, from every source (site administrators aren't
+ *   listed for their instance-wide reach); role_name is the highest.
+ *   Direct grants from the Repo DO, the rest from the repository's tenant, which has a change
+ *   seconds after it's made.
+ * - `outside`: direct grants to people who aren't members of the owning org, from the tenant.
+ Signed-in readers may list them (GitHub asks for push: who works here, and for whom, is part of
+ * the record), trimmed to direct grants unless they're the org's members or writers (below). Pages follow `after` (the last login) in the Link's next; `page`
+ * alone reaches the first 400. Fixed calls: authorize, the Repo DO and the tenant in parallel (a
+ * Bot owner's tenant needs the directory first), and the directory for the page's accounts.
+ */
 async function listCollaborators(c: V3Ctx): Promise<Response> {
-  const aff = c.url.searchParams.get("affiliation") ?? "all";
-  if (!["all", "direct", "outside"].includes(aff)) ghFail(422, "affiliation must be outside, direct or all");
-  const info = (await c.repo.accessInfo()) ?? ghFail(404, "Not Found");
-  const all = [...info.collaborators].sort((x, y) => x.login.toLowerCase().localeCompare(y.login.toLowerCase())).slice(0, 500);
-  const p = paging(c.url);
-  const slice = all.slice((p.page - 1) * p.perPage, p.page * p.perPage);
-  const ids = new Map((slice.length ? await lookupAccounts(c.env, slice.map((x) => x.login)) : []).map((a) => [a.login.toLowerCase(), a]));
-  return pageResponse(c, p, slice.map((x) => collaboratorShape(c, x, ids.get(x.login.toLowerCase()))), false, all.length);
+  const raw = c.url.searchParams.get("affiliation") ?? "all";
+  const aff = raw === "all" || raw === "direct" || raw === "outside" ? raw : ghFail(422, "affiliation must be outside, direct or all");
+  // Org membership is the org's to show (GET /orgs/:org/members): who holds a role through the org
+  // or a team is listed to the org's members, the repository's writers and site administrators;
+  // anyone else who reads it sees direct grants and owners. No extra call: the
+  // caller's standing came with authorize().
+  if (c.subject.type === "Anonymous") ghFail(401, "Requires authentication");
+  const pol = c.policy!;
+  const inOrg = Object.keys(c.subject.orgs ?? {}).some((o) => o.toLowerCase() === pol.owner.toLowerCase());
+  const trimmed = pol.ownerType === "Organization" && !c.subject.siteAdmin && !inOrg && !c.can("contents:write").ok;
+  if (trimmed && aff === "outside") ghFail(403, "only the organization's members and the repository's writers can list its outside collaborators");
+  const pg = paging(c.url);
+  const after = (c.url.searchParams.get("after") ?? "").toLowerCase();
+  const skip = after ? 0 : (pg.page - 1) * pg.perPage;
+  if (skip + pg.perPage > 400) ghFail(422, "follow the Link header's next to page further");
+  const n = skip + pg.perPage;
+  // The owner's tenant: its id, as events() takes it; the built-in org's, and a Bot owner's (its person's) by name.
+  const tenant = async () =>
+    c.full!.owner.toLowerCase() === ACCEPTANCE_ORG ? ACCEPTANCE_TENANT : pol.ownerId && !pol.botOwner ? pol.ownerId : await tenantOfRepo(c.env, c.full!.handle);
+  const [info, got] = await Promise.all([
+    aff === "outside" ? null : c.repo.accessInfo(),
+    // Trimmed, only direct grants show (the owner is an org, never listed): the Repo DO has them all,
+    // so pages are full and there's one call fewer.
+    aff === "direct" || trimmed ? null : tenant().then((t) => (t ? tenantStub(c.env, t).people(pol.id, aff === "all" ? "others" : "outside", after, n) : null)),
+  ]);
+  const merged = new Map<string, { role: Role; sources: PeopleSource[]; refs: string[] | null }>();
+  for (const x of got?.rows ?? []) merged.set(x.login, { role: x.role, sources: x.sources, refs: x.refs });
+  // The tenant's answer is complete through `through`; direct grants past it wait for the next page.
+  const through = got ? got.through : null;
+  for (const d of info?.collaborators ?? []) {
+    const l = d.login.toLowerCase();
+    if (l <= after || (through !== null && l > through)) continue;
+    const m = merged.get(l);
+    if (m) {
+      m.sources = bySourceRole([{ kind: "direct", role_name: d.role }, ...m.sources]);
+      if (rank(d.role) > rank(m.role)) m.role = d.role;
+      m.refs = d.refs;
+    } else merged.set(l, { role: d.role, sources: [{ kind: "direct", role_name: d.role }], refs: d.refs });
+  }
+  if (trimmed)
+    for (const [l, x] of merged) {
+      const seen = x.sources.filter((src) => src.kind === "direct" || src.kind === "owner");
+      if (!seen.length) merged.delete(l);
+      // The role these sources give (they're highest first), so a hidden team's grant doesn't show through.
+      else Object.assign(x, { sources: seen, role: seen[0].role_name });
+    }
+  const logins = [...merged.keys()].sort();
+  if (aff === "direct" && logins.length > 500) logins.length = 500;
+  const page = logins.slice(skip, n);
+  const nextAfter = logins.length > n ? page[page.length - 1] : aff !== "direct" ? through : null;
+  const accounts = new Map((page.length ? await lookupAccounts(c.env, page) : []).map((a) => [a.login.toLowerCase(), a]));
+  // An account deleted since its grant can't act here: it isn't listed.
+  const items = page.flatMap((l) => {
+    const a = accounts.get(l);
+    const x = merged.get(l)!;
+    if (!a || a.type === "Organization") return [];
+    return [{ ...userOf(c, a), permissions: permissionsOf(x.role), role_name: x.role, ref_patterns: x.refs, sources: x.sources }];
+  });
+  const res = pageResponse(c, pg, items, nextAfter !== null);
+  // Ours: whether this list leaves out roles through the org and its teams (the page says so).
+  res.headers.set("x-githost-people", trimmed ? "trimmed" : "all");
+  const link = res.headers.get("link");
+  if (nextAfter !== null && link)
+    res.headers.set(
+      "link",
+      link.replace(/<([^>]*)>; rel="next"/, (_m, u: string) => {
+        const next = new URL(u);
+        next.searchParams.set("after", nextAfter);
+        next.searchParams.delete("page");
+        return `<${next.href}>; rel="next"`;
+      }),
+    );
+  return res;
 }
 
 /**
@@ -310,7 +380,7 @@ async function repoEvents(c: V3Ctx): Promise<Response> {
   const cond = await conditional(c, top ? String(top.seq) : "none", top ? top.at : null);
   if (cond.notModified) return cond.notModified;
   // As the feed shows them (feedRow: `push` is ref.updated; access changes aren't listed;
-  // recentEvents leaves the review.* alias out), whole.
+  // recentEvents leaves old review.* rows out), whole.
   const rows: OutEvent[] = [];
   for (const ev of events.slice(0, p.perPage)) {
     const row = feedRow(ev);

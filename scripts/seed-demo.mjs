@@ -108,19 +108,19 @@ await review(builder, "main", { "src/reverse.ts": "export function reverse(lat: 
 await review(docs, "main", { "README.md": "# atlas\n\nGeocoding for routing agents. See docs/api.md.\n\n```mermaid\nflowchart LR\n  agent([Routing agent]) -- \"GET /?q=place\" --> atlas[atlas]\n  atlas -- folds diacritics --> index[(Place index)]\n  index -- \"name, lat, lon\" --> atlas\n  atlas -- \"200 or 404\" --> agent\n```\n" }, "Tighten README", "Tighten README", "Shorter intro; links the API doc; a diagram of a lookup.", "readme", 2 * D + 3 * H);
 await review(planner, "main~3", { "README.md": "# atlas (planner's rewrite)\n\nCompletely different intro.\n" }, "Rewrite README intro", "Rewrite README intro", "Overlaps docs-writer's README change.", "intro", 2 * D + H);
 await review(builder, "main", { "src/cache.ts": "export const TTL_SECONDS = 3600;\n" }, "Cache for an hour", "Cache lookups for an hour", "Raises TTL from 10 min to 1 h.", "ttl", D + 22 * H);
-const list = await api("GET", "/api/repos/atlas/reviews?state=open"); const rs = list.reviews ?? list;
-const t = Object.fromEntries(rs.map(r => [r.topic, r]));
+const t = Object.fromEntries((await api("GET", "/api/repos/atlas/pulls?state=open&per_page=100")).map(p => [p.topic, p]));
 await clock(D + 20 * H);
-await api("POST", `/api/repos/atlas/reviews/${t.reverse.id}/comments`, { body: "Please add tests for points far from any named place before I approve.", path: "src/reverse.ts", line: 2 }, human.token);
+await api("POST", `/api/repos/atlas/pulls/${t.reverse.number}/comments`, { body: "Please add tests for points far from any named place before I approve.", path: "src/reverse.ts", line: 2 }, human.token);
 await clock(D + 19 * H);
 // The human is a site admin, so builder's reply lands in their notifications without a grant.
-await api("POST", `/api/repos/atlas/reviews/${t.reverse.id}/comments`, { body: `@${human.name} understood. Adding a fixture with ocean coordinates.` }, builder.token);
+await api("POST", `/api/repos/atlas/issues/${t.reverse.number}/comments`, { body: `@${human.name} understood. Adding a fixture with ocean coordinates.` }, builder.token);
 await clock(D + 6 * H);
-await api("POST", `/api/repos/atlas/reviews/${t.ttl.id}/verdicts`, { verdict: "reject", body: "An hour is too long: place data changes during incidents. Keep 10 min." }, human.token);
+await api("POST", `/api/repos/atlas/pulls/${t.ttl.number}/reviews`, { event: "REQUEST_CHANGES", body: "An hour is too long: place data changes during incidents. Keep 10 min." }, human.token);
 await clock(D + 5 * H);
-await api("POST", `/api/repos/atlas/reviews/${t.readme.id}/verdicts`, { verdict: "approve", body: "Clear." }, human.token);
+await api("POST", `/api/repos/atlas/pulls/${t.readme.number}/reviews`, { event: "APPROVE", body: "Clear." }, human.token);
 await clock(D + 4 * H + 50);
-const merged = await api("POST", `/api/repos/atlas/reviews/${t.readme.id}/merge`, {}, human.token);
+// Rebase: it fast-forwards when it can (the README change is on main's tip), as the old review merge did.
+const merged = await api("PUT", `/api/repos/atlas/pulls/${t.readme.number}/merge`, { merge_method: "rebase" }, human.token);
 const L = join(WORK, "ledger"); git(WORK, "clone", "-q", url("ledger", builder), L); git(L, "checkout", "-q", "-b", "agents/builder-7/init");
 commit(L, builder, "Start the ledger schema", { "schema.sql": "create table entries (id integer primary key, amount integer not null);\n" }, ago(D + 4 * H));
 await clock(D + 3 * H);
@@ -164,13 +164,13 @@ await review(migrator, "main", { "src/integrations/legacy-billing/region-lookup/
   "Route every legacy billing region lookup through the atlas forward geocoder instead of the billing service's private gazetteer copy",
   "One gazetteer instead of two.", "billing-regions", 6 * H);
 // Approved by rhea, not merged: shows in "Ready for you to merge".
-const open2 = await api("GET", "/api/repos/atlas/reviews?state=open"); const t2 = Object.fromEntries((open2.reviews ?? open2).map(r => [r.topic, r]));
+const t2 = Object.fromEntries((await api("GET", "/api/repos/atlas/pulls?state=open&per_page=100")).map(p => [p.topic, p]));
 await clock(5 * H + 50);
-await api("PATCH", `/api/repos/atlas/reviews/${t2["billing-regions"].id}`, { description: "Why: two gazetteers drifted; invoices for 31 addresses landed in the wrong region last month.\n\nWhat: billing calls atlas; the private copy is deleted in a follow-up.\n\nRisk: atlas latency now sits on the invoice path (p99 12 ms in staging)." });
+await api("PATCH", `/api/repos/atlas/pulls/${t2["billing-regions"].number}`, { body: "Why: two gazetteers drifted; invoices for 31 addresses landed in the wrong region last month.\n\nWhat: billing calls atlas; the private copy is deleted in a follow-up.\n\nRisk: atlas latency now sits on the invoice path (p99 12 ms in staging)." });
 await clock(3 * H);
-await api("POST", `/api/repos/atlas/reviews/${t2["billing-regions"].id}/verdicts`, { verdict: "approve", body: "Good: the drift explains the misrouted invoices." }, human.token);
+await api("POST", `/api/repos/atlas/pulls/${t2["billing-regions"].number}/reviews`, { event: "APPROVE", body: "Good: the drift explains the misrouted invoices." }, human.token);
 await clock(2 * H);
-await api("POST", `/api/repos/atlas/reviews/${t.reverse.id}/comments`, { body: "Also: return the distance to the matched place so callers can decide whether to trust it." }, sam.token);
+await api("POST", `/api/repos/atlas/issues/${t.reverse.number}/comments`, { body: "Also: return the distance to the matched place so callers can decide whether to trust it." }, sam.token);
 // ---- Issues and a branch pull request (collab): labels, milestones, assignees, reactions, a
 // closed issue each way, line threads with a suggestion and a reply. ----
 await clock(118);
@@ -294,8 +294,8 @@ await api("POST", "/api/v3/orgs/routing/agents", { login: "routing-triage", name
 await api("POST", "/api/v3/orgs/routing/agents", { login: "routing-deploy", name: "Deploys" }, human.token);
 await api("DELETE", "/api/v3/orgs/routing/agents/routing-deploy", undefined, human.token);
 // Compute mergeability for every open review so lists show it.
-for (const r of (await api("GET", "/api/repos/atlas/reviews?state=open,approved,rejected")).reviews ?? []) await api("GET", `/api/repos/atlas/reviews/${r.id}`);
-const all = await api("GET", "/api/repos/atlas/reviews"); const byTopic = Object.fromEntries((all.reviews ?? all).map(r => [r.topic, r.id]));
+for (const p of await api("GET", "/api/repos/atlas/pulls?state=open&per_page=100")) await api("GET", `/api/repos/atlas/pulls/${p.number}`);
+const byTopic = Object.fromEntries((await api("GET", "/api/repos/atlas/pulls?state=all&per_page=100")).map(p => [p.topic, p.number]));
 await clock(null);
 // A pull request that waits on a reviewer's view (the Overview's "Your view is wanted"): docs-writer's
 // note on folded lookups, opened last.
@@ -347,5 +347,5 @@ await api("POST", "/api/repos/atlas/pulls", { title: "Say in the API doc that lo
     await new Promise((ok) => setTimeout(ok, 250));
   }
 }
-writeFileSync(join(WORK, "seed.json"), JSON.stringify({ human: human.name, token: human.token, reviews: byTopic, issues: { diacritics: i1.number, ttl: i2.number, docs: i3.number, health: i4.number, w3w: i5.number, fixed: i6.number }, pulls: { diacritics: pr.number, gated: gated.number }, merged: { oid: merged.mergedOid, method: merged.method } }, null, 2));
+writeFileSync(join(WORK, "seed.json"), JSON.stringify({ human: human.name, token: human.token, reviews: byTopic, issues: { diacritics: i1.number, ttl: i2.number, docs: i3.number, health: i4.number, w3w: i5.number, fixed: i6.number }, pulls: { diacritics: pr.number, gated: gated.number }, merged: { oid: merged.sha, method: merged.merge_method } }, null, 2));
 console.log("SEEDED", human.name, human.token);

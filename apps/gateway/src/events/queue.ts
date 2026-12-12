@@ -65,7 +65,8 @@ export const ROUTES: Route[] = [
   { binding: "COLLAB_QUEUE", wants: collabWants },
   // Notifications, and involvement snapshots for the involved people's Inbox DOs (search/involve.ts).
   { binding: "NOTIFY_QUEUE", wants: (b) => isRepoEvent(b) && (!!b.notify?.participants.length || !!b.involved) },
-  // Webhooks get GitHub's types; our legacy `review.*` types (the feed's) stay internal.
+  // Webhooks get GitHub's types only: our dotted feed types (ref.updated, collab.*, githost.*, and
+  // any old `review.*` row still in a Repo DO) stay internal.
   { binding: "HOOKS_QUEUE", wants: (b) => isRepoEvent(b) && !b.type.includes(".") },
   // Search indexes the default branch's code and commits: pushes that move it (merges included)
   // and a created repository. Issue and pull request text needs no queue (the Repo DO's triggers
