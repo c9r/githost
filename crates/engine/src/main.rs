@@ -147,18 +147,23 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
             header(&req, name).unwrap_or("").split(',').filter(|k| !k.is_empty()).map(str::to_owned).collect()
         };
         let mut r = ReceiveReq {
+            body_len: req.body_length().map(|n| n as u64),
             key: header(&req, "x-githost-key").unwrap_or("").to_owned(),
             skip: header(&req, "x-githost-skip").and_then(|v| v.parse().ok()).unwrap_or(0),
             packs: list("x-githost-packs"),
             tips: list("x-githost-tips"),
             protect: Vec::new(),
+            skip_parsed: 0,
         };
 
         // x-githost-parse: the body opens with the command list; parse it here (its new values
         // are the tips) and return it, so the gateway passes the request body through untouched.
         let mut commands = None;
         if header(&req, "x-githost-parse") == Some("1") {
-            match read_commands(req.as_reader()) {
+            let mut counted = Counted { inner: req.as_reader(), n: 0 };
+            let parsed = read_commands(&mut counted);
+            r.skip_parsed = counted.n;
+            match parsed {
                 Ok(c) => {
                     r.tips = c.commands.iter().map(|c| c.new.clone()).filter(|n| n.bytes().any(|b| b != b'0')).collect();
                     r.tips.sort();
@@ -492,6 +497,10 @@ fn ensure_packs(cfg: &Cfg, repo: &str, keys: &[String]) -> Res<()> {
 }
 
 struct ReceiveReq {
+    /// The request body's declared length, if any (the pack's length follows from it).
+    body_len: Option<u64>,
+    /// Bytes of the body already read as the command list (`x-githost-parse`).
+    skip_parsed: u64,
     /// Key to store the pushed pack under in R2.
     key: String,
     /// Bytes of the body before the pack (the command list, parsed by the gateway).
@@ -747,7 +756,7 @@ fn receive(cfg: &Cfg, repo: &str, r: ReceiveReq, body: &mut dyn Read) -> Res<Rec
     let mut header = Vec::with_capacity(12);
     (&mut body).take(12).read_to_end(&mut header)?;
     let mut res = ReceiveRes::default();
-    let mut new_pack = None;
+    let mut new_pack: Option<(String, gix_pack::bundle::write::Outcome, Option<std::thread::JoinHandle<Res<()>>>)> = None;
     if header.len() == 12 && u32::from_be_bytes(header[8..12].try_into()?) == 0 {
         std::io::copy(&mut body, &mut std::io::sink())?;
     } else if !header.is_empty() {
@@ -756,16 +765,57 @@ fn receive(cfg: &Cfg, repo: &str, r: ReceiveReq, body: &mut dyn Read) -> Res<Rec
         }
         // Indexed straight from the request: indexing keeps up with the upload, so the pack is
         // written once and hashed once, while it arrives.
-        let mut reader = BufReader::with_capacity(1 << 20, std::io::Cursor::new(header).chain(&mut body));
         let stage = staging(cfg, repo, &r.key);
         std::fs::create_dir_all(stage.join("objects/pack"))?;
         let ti = std::time::Instant::now();
-        let o = index_in(&stage.join("objects/pack"), &mut reader)?;
+        // The pack's length, when the body declares one: then its bytes go to R2 as they arrive,
+        // while they are indexed (one put, so at most PART), and the upload is done by the time
+        // the pack is checked. Otherwise it is uploaded from the staged file, during the check.
+        let pack_len = r.body_len.and_then(|n| n.checked_sub(r.skip_parsed + r.skip)).filter(|&n| n >= 12 && n <= PART as u64);
+        let indexed = match pack_len {
+            Some(len) => {
+                let (tx, rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(16);
+                let url = format!("{}/internal/packs/{}", cfg.gateway, r.key);
+                let secret = cfg.secret.clone();
+                let put = std::thread::spawn(move || -> Res<()> {
+                    let mut body = ChannelReader { rx, buf: Vec::new(), at: 0 };
+                    ureq::put(&url)
+                        .header("x-githost-secret", &secret)
+                        .header("content-length", &len.to_string())
+                        .send(ureq::SendBody::from_reader(&mut body))?;
+                    Ok(())
+                });
+                let mut tee = Tee { inner: std::io::Cursor::new(header).chain(&mut body), tx: Some(tx) };
+                let o = index_in(&stage.join("objects/pack"), &mut BufReader::with_capacity(1 << 20, &mut tee));
+                drop(tee);
+                (o, Some(put))
+            }
+            None => (index_in(&stage.join("objects/pack"), &mut BufReader::with_capacity(1 << 20, std::io::Cursor::new(header).chain(&mut body))), None),
+        };
+        let (o, put) = match indexed {
+            (Ok(o), put) => (o, put),
+            (Err(e), put) => {
+                // A pack that failed to index may have reached R2 whole: once the put ends, no object stays.
+                if let Some(put) = put {
+                    put.join().ok();
+                    delete_object(cfg, &r.key);
+                }
+                std::fs::remove_dir_all(&stage).ok();
+                return Err(e);
+            }
+        };
         eprintln!("receive {repo}: received and indexed in {:?}", ti.elapsed());
         res.objects = o.index.num_objects;
-        new_pack = Some((r.key.clone(), o));
+        new_pack = Some((r.key.clone(), o, put));
     }
     let t1 = t0.elapsed();
+    // Not streamed (no declared length, or over one put): the staged file goes up during the check.
+    if let Some((key, o, put @ None)) = &mut new_pack {
+        if let Some(data) = o.data_path.clone() {
+            let (cfg2, key) = (cfg.clone(), key.clone());
+            *put = Some(std::thread::spawn(move || upload(&cfg2, &key, &data)));
+        }
+    }
     let mut duplicates = 0u32;
     let mut commits = Vec::new();
     let (mut sessions, mut sessions_truncated, mut sessions_ignored) = (Vec::new(), false, 0);
@@ -777,7 +827,7 @@ fn receive(cfg: &Cfg, repo: &str, r: ReceiveReq, body: &mut dyn Read) -> Res<Rec
             Some(_) => Some(gix::odb::at(staging(cfg, repo, &r.key).join("objects"), gix::hash::Kind::Sha1)?),
             None => None,
         };
-        if let Some((_, o)) = &new_pack {
+        if let Some((_, o, _)) = &new_pack {
             let idx_path = o.index_path.as_ref().ok_or("no index path")?;
             let data_path = o.data_path.as_ref().ok_or("no pack path")?;
             let tc = std::time::Instant::now();
@@ -846,18 +896,32 @@ fn receive(cfg: &Cfg, repo: &str, r: ReceiveReq, body: &mut dyn Read) -> Res<Rec
     })();
     eprintln!("receive {repo}: {} objects, index {:?}, check {:?}", res.objects, t1, t0.elapsed() - t1);
     let stage = staging(cfg, repo, &r.key);
+    // The upload, started while the pack arrived or during the check, finishes here. A streamed
+    // put that failed is retried once from the staged file.
+    let uploaded = |key: &str, o: &gix_pack::bundle::write::Outcome, put: Option<std::thread::JoinHandle<Res<()>>>| -> Res<()> {
+        let joined = put.map(|h| h.join().unwrap_or_else(|_| Err("upload thread panicked".into())));
+        match joined {
+            Some(Ok(())) => Ok(()),
+            Some(Err(e)) => {
+                eprintln!("upload {key}: streamed put failed ({e}); uploading the staged file");
+                upload(cfg, key, o.data_path.as_ref().ok_or("no pack path")?)
+            }
+            None => upload(cfg, key, o.data_path.as_ref().ok_or("no pack path")?),
+        }
+    };
     match (checked, new_pack) {
-        (Ok(tips), Some((key, o))) if duplicates < o.index.num_objects => {
-            // New objects: store in R2; the pack stays staged until the gateway keeps it
-            // (POST .../commit) or refuses every update (POST .../discard).
+        (Ok(tips), Some((key, o, put))) if duplicates < o.index.num_objects => {
+            // New objects: stored in R2; the pack stays staged until a later request's live pack
+            // list names it (ensure_packs adopts it), or it ages out (sweep_staging).
             let data = o.data_path.as_ref().ok_or("no pack path")?;
             res.bytes = std::fs::metadata(data)?.len();
             let t = std::time::Instant::now();
-            if let Err(e) = upload(cfg, &key, data) {
+            if let Err(e) = uploaded(&key, &o, put) {
                 std::fs::remove_dir_all(&stage).ok();
+                delete_object(cfg, &key);
                 return Err(e);
             }
-            eprintln!("receive {repo}: stored {} bytes in {:?} ({duplicates} duplicates)", res.bytes, t.elapsed());
+            eprintln!("receive {repo}: stored {} bytes, {:?} after the check ({duplicates} duplicates)", res.bytes, t.elapsed());
             res.stored = true;
             res.commits = std::mem::take(&mut commits);
             res.sessions = std::mem::take(&mut sessions);
@@ -868,18 +932,89 @@ fn receive(cfg: &Cfg, repo: &str, r: ReceiveReq, body: &mut dyn Read) -> Res<Rec
             res.protected = std::mem::take(&mut protected);
             Ok(res)
         }
-        (Ok(tips), _) => {
+        (Ok(tips), new_pack) => {
             // Nothing new (no pack, or every object already stored): keep nothing.
             std::fs::remove_dir_all(&stage).ok();
+            discard_upload(cfg, new_pack);
             res.tips = tips;
             res.duplicates = duplicates;
             res.protected = protected;
             Ok(res)
         }
-        (Err(e), _) => {
+        (Err(e), new_pack) => {
             std::fs::remove_dir_all(&stage).ok();
+            discard_upload(cfg, new_pack);
             Err(e)
         }
+    }
+}
+
+/// A refused pack's upload, started before the check: let it finish, then delete the object.
+fn discard_upload(cfg: &Cfg, new_pack: Option<(String, gix_pack::bundle::write::Outcome, Option<std::thread::JoinHandle<Res<()>>>)>) {
+    if let Some((key, _, Some(put))) = new_pack {
+        put.join().ok();
+        delete_object(cfg, &key);
+    }
+}
+
+/// Delete `packs/<key>` from R2 through the gateway (one R2 call); best effort, as is the
+/// gateway's own delete of a refused pack.
+fn delete_object(cfg: &Cfg, key: &str) {
+    if let Err(e) = ureq::delete(format!("{}/internal/packs/{}", cfg.gateway, key)).header("x-githost-secret", &cfg.secret).call() {
+        eprintln!("delete {key}: {e}");
+    }
+}
+
+/// Counts the bytes read through it (the command list before the pack).
+struct Counted<'a> {
+    inner: &'a mut dyn Read,
+    n: u64,
+}
+
+impl Read for Counted<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.inner.read(buf)?;
+        self.n += n as u64;
+        Ok(n)
+    }
+}
+
+/// Copies what is read through it to a channel (the streamed R2 put). A closed channel (the put
+/// failed) only stops the copy: indexing goes on, and the pack is uploaded from its file.
+struct Tee<R> {
+    inner: R,
+    tx: Option<std::sync::mpsc::SyncSender<Vec<u8>>>,
+}
+
+impl<R: Read> Read for Tee<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.inner.read(buf)?;
+        if n > 0 && self.tx.as_ref().is_some_and(|tx| tx.send(buf[..n].to_vec()).is_err()) {
+            self.tx = None;
+        }
+        Ok(n)
+    }
+}
+
+/// The receiving end of a `Tee`, as a reader: ends when the sender is dropped.
+struct ChannelReader {
+    rx: std::sync::mpsc::Receiver<Vec<u8>>,
+    buf: Vec<u8>,
+    at: usize,
+}
+
+impl Read for ChannelReader {
+    fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+        while self.at == self.buf.len() {
+            match self.rx.recv() {
+                Ok(b) => (self.buf, self.at) = (b, 0),
+                Err(_) => return Ok(0),
+            }
+        }
+        let n = out.len().min(self.buf.len() - self.at);
+        out[..n].copy_from_slice(&self.buf[self.at..self.at + n]);
+        self.at += n;
+        Ok(n)
     }
 }
 
@@ -1282,7 +1417,7 @@ fn import(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<serde_json::Value> {
             }
         }
     }
-    let res = receive(cfg, repo, ReceiveReq { key: r.key, skip: 0, packs: r.packs, tips, protect: Vec::new() }, &mut reader)?;
+    let res = receive(cfg, repo, ReceiveReq { body_len: None, skip_parsed: 0, key: r.key, skip: 0, packs: r.packs, tips, protect: Vec::new() }, &mut reader)?;
     let mut v = serde_json::to_value(&res)?;
     v["refs"] = serde_json::Value::Array(refs);
     Ok(v)
