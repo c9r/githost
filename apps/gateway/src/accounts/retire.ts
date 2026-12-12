@@ -12,7 +12,9 @@
 // work:     Inbox 1 + ≤ RETIRE_PAGE Repo, and on the last page one notice (1 sendBatch).
 import type { ChainLink, Subject } from "../auth/can";
 import type { AccountInfo } from "./account";
-import { type Env, repoStub } from "../env";
+import { accountStub, type Env, repoStub } from "../env";
+import { query } from "../d1";
+import { registryWrite } from "../registry-client";
 import type { EventActor } from "../events/emit";
 import { inboxStub } from "../events/notify";
 import type { HandedBack } from "../pulls/store";
@@ -101,12 +103,42 @@ export function retireNotice(login: string, s: RetireState): string {
   return `${login} was retired: ${work} handed to you${left}${kids}`;
 }
 
+/** A page of `parent`'s own agents (D1 by creator_id, after `after`, a login): ≤ RETIRE_PAGE, and whether there are more. */
+async function childPage(env: Env, parentId: number, after: string): Promise<{ logins: string[]; next: string | null }> {
+  const rows = await query<{ login: string; login_lc: string }[]>(env, "accounts", {
+    sql: "SELECT login, login_lc FROM accounts WHERE creator_id = ? AND type = 'Bot' AND login_lc > ? ORDER BY login_lc LIMIT ?",
+    params: [parentId, after.toLowerCase(), RETIRE_PAGE + 1],
+  });
+  const page = rows.slice(0, RETIRE_PAGE);
+  return { logins: page.map((r) => r.login), next: rows.length > RETIRE_PAGE ? page[page.length - 1].login_lc : null };
+}
+
 /**
- * One page of children moving up: the retired agent's direct children (D1 by creator_id, after
- * the cursor's login, ≤ RETIRE_PAGE) each re-parented to `to`, their chains re-stored down their
- * own subtrees by V2-2's reparent. SEAM: V2-2 (plat-d1) brings reparent; until it lands, no child
- * moves (the phase ends at once) and the work phase runs.
+ * One page of children moving up: the retired agent's own agents (≤ RETIRE_PAGE) each get `to` as
+ * creator and [to, …to's chain] as chain (Account.reparent; their own agents follow on their
+ * alarms), then the directory and the owner's list say so. D1 1 + ≤ RETIRE_PAGE Account +
+ * Registry 1 + the owner's Account 1. Revoked children move too, so the creator can restore them.
  */
-export async function moveChildren(_env: Env, _agent: { id: number; login: string }, _s: RetireState): Promise<{ moved: number; next: string | null }> {
-  return { moved: 0, next: null };
+export async function moveChildren(env: Env, agent: AccountInfo, s: RetireState): Promise<{ moved: number; next: string | null }> {
+  if (!s.to) return { moved: 0, next: null };
+  const { logins, next } = await childPage(env, agent.id, String(s.after ?? ""));
+  if (!logins.length) return { moved: 0, next: null };
+  // The retired agent's chain is [to, …to's chain]: its creator's chain is the rest.
+  const toChain = agent.chain[0]?.id === s.to.id ? agent.chain.slice(1) : [];
+  const moved = (await Promise.all(logins.map((l) => accountStub(env, l).reparent(s.to!, toChain)))).filter(Boolean).length;
+  await registryWrite(env, (r) => r.setCreator(logins, s.to!.id));
+  if (agent.owner) await accountStub(env, agent.owner).setAgentsCreator(logins, s.to.login);
+  return { moved, next };
+}
+
+/**
+ * One page of `parent`'s own agents taking its re-stored chain: each one's chain becomes
+ * [parent, …parent's chain], and its own agents follow on its alarm, down the tree a page at a
+ * time. D1 1 + ≤ RETIRE_PAGE Account. Returns the next cursor (null: done).
+ */
+export async function rechainPage(env: Env, parent: AccountInfo, after: string): Promise<string | null> {
+  const { logins, next } = await childPage(env, parent.id, after);
+  const chain: ChainLink[] = [{ id: parent.id, login: parent.login, type: "Bot" }, ...parent.chain];
+  await Promise.all(logins.map((l) => accountStub(env, l).restoreChain(chain)));
+  return next;
 }
