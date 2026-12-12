@@ -182,7 +182,8 @@ table.code tr.hunk td {
    numbers and the +/- marker stay in their cells; a continuation line hangs 2ch further in than
    the line's start. Desktop keeps one line per line and scrolls. */
 @media (max-width: 39.99rem) {
-  .file .body table.code tr:not(.note) > td:last-child {
+  /* Diff rows only (they have a +/- marker cell) and their hunk headers: file and blame views keep scrolling. */
+  .file .body table.code :is(tr:has(> td.mk), tr.hunk) > td:last-child {
     white-space: pre-wrap;
     overflow-wrap: anywhere;
     padding-left: calc(var(--space-2) + 2ch);
