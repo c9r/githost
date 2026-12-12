@@ -255,6 +255,12 @@ export const RULES = [
   { re: /^tokens\..*\.last_used_at$/, kind: "gte", why: "the previous snapshot's own use of the token" },
   // A webhook to a dead URL keeps retrying on its schedule (1 min, 5 min, …): its last answer moves.
   { re: /^repos\.[^.]+\.(hooks\.[^.]+|hook\.[^.]+\.one)\.last_response\./, kind: "ignore", why: "dead-URL delivery retries move it" },
+  // 0.1.0 (CHANGELOG, "One name for a proposed change"): refs/reviews/<n> is internal, no longer
+  // advertised to git or listed by the refs API (export still carries it); a pull request's head
+  // is shown as refs/pull/<n>/head, and the log row's reason as pull_request.
+  { re: /^repos\.[^.]+\.(git\.(lsRemote|refs|revParse)\.refs\/reviews\/\d+|refs\[name=refs\/reviews\/\d+\])$/, kind: "ignore", why: "refs/reviews/* is internal since 0.1.0" },
+  { re: /^repos\.[^.]+\.(log\.\d+\.ref|pull\.\d+\.one\.source|pulls\.\d+\.source)$/, kind: "becomes", to: (v) => String(v).replace(/^refs\/reviews\/(\d+)$/, "refs/pull/$1/head"), why: "pull request heads are named refs/pull/<n>/head since 0.1.0" },
+  { re: /^repos\.[^.]+\.log\.\d+\.reason$/, kind: "becomes", to: (v) => (v === "review" ? "pull_request" : v), why: "the log's reason review is pull_request since 0.1.0" },
 ];
 
 /** Every leaf of `before` must be in `after` with the same value (after may add keys and elements). */
@@ -272,7 +278,7 @@ export function compare(before, after, rules = RULES) {
         const byId = new Map(b.map((x) => [String(x[k]), x]));
         for (const x of a) {
           const y = byId.get(String(x[k]));
-          if (y === undefined) out.push(`${path}[${k}=${x[k]}]: missing (was ${show(x)})`);
+          if (y === undefined) { if (rule(`${path}[${k}=${x[k]}]`)?.kind !== "ignore") out.push(`${path}[${k}=${x[k]}]: missing (was ${show(x)})`); }
           else walk(x, y, `${path}.${x[k]}`);
         }
       } else {
@@ -291,6 +297,7 @@ export function compare(before, after, rules = RULES) {
       return;
     }
     if (a === b) return;
+    if (r?.kind === "becomes" && b === r.to(a)) return;
     if (r?.kind === "gte" && b !== null && b !== undefined && (a === null || cmp(b, a) >= 0)) return;
     out.push(`${path}: ${show(a)} → ${show(b)}`);
   }

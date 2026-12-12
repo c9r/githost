@@ -1,5 +1,5 @@
 // Parsing a code search query (`q`) for the gateway: the gateway resolves the qualifiers that
-// pick repositories (`repo:`, `org:`, `user:`); everything else passes through to the engine
+// pick repositories (`repo:`, `org:`, `user:`, `fork:`); everything else passes through to the engine
 // unchanged (`path:`, `language:`, `extension:`, `NOT`, `OR`, "phrases", /regex/, `case:yes`).
 
 /** Today every repository belongs to the built-in org `acceptance` (platform MODEL.md §1). */
@@ -14,6 +14,8 @@ export interface ParsedQuery {
   repos: string[] | null;
   /** Owners from `org:` and `user:`, lowercased, or null when there were none. */
   owners: string[] | null;
+  /** `fork:true` or `fork:only` (GitHub's), or null. Forks named by `repo:` are always searched. */
+  fork: "true" | "only" | null;
 }
 
 /** Split `q` into terms, keeping "quoted phrases" and /regex/ terms whole. */
@@ -43,7 +45,14 @@ export function parseQuery(q: string): ParsedQuery {
   const keep: string[] = [];
   let repos: string[] | null = null;
   let owners: string[] | null = null;
+  let fork: ParsedQuery["fork"] = null;
   for (const t of terms(q)) {
+    const f = /^fork:(true|only|false)$/i.exec(t);
+    if (f) {
+      const v = f[1].toLowerCase();
+      fork = v === "false" ? null : (v as "true" | "only");
+      continue;
+    }
     const m = /^(repo|org|user):(.+)$/i.exec(t);
     if (!m) {
       keep.push(t);
@@ -55,5 +64,5 @@ export function parseQuery(q: string): ParsedQuery {
       (repos ??= []).push(qualifierHandle(v) ?? `\0${v}`);
     } else (owners ??= []).push(v.toLowerCase());
   }
-  return { text: keep.join(" "), repos, owners };
+  return { text: keep.join(" "), repos, owners, fork };
 }

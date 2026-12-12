@@ -2,10 +2,11 @@
 // GET /api/events?after=<cursor>&wait=25 (same origin, session cookie) and prepends what's new.
 import { useEffect, useRef, useState } from "react";
 import type { EventPage, GitEvent } from "../lib/api";
-import { describeUpdate, identityHue, middleRef, refName, relative, reviewPath, repoPath, commitPath, short, absolute, agentPath } from "../lib/format";
+import { said, shown } from "../lib/feed";
+import { describeUpdate, identityHue, middleRef, reasonLabel, refName, relative, repoPath, commitPath, short, absolute, agentPath } from "../lib/format";
 
-/** The event types this feed renders (lib/api.ts SHOWN_TYPES); issue and PR events aren't shown yet. */
-const SHOWN_TYPES = "ref.updated,review.opened,review.updated,review.commented,review.verdict,review.merged";
+/** The event types this feed asks for (lib/api.ts SHOWN_TYPES, kept here so the island doesn't bundle lib/api). */
+const SHOWN_TYPES = "ref.updated,pull_request,pull_request_review,pull_request_review_comment,issue_comment";
 
 interface Props { initial: GitEvent[]; cursor: string; repo?: string; agent?: string }
 
@@ -29,36 +30,20 @@ function Who({ name, kind }: { name: string; kind?: string }) {
 
 function Item({ e, fresh }: { e: GitEvent; fresh: boolean }) {
   const repo = <> in <a href={repoPath(e.repo)}>{e.repo}</a></>;
-  const rv = "review" in e ? <a href={reviewPath(e.repo, e.review)}>review {String(e.review)}</a> : null;
   let what: React.ReactNode;
   let detail: React.ReactNode = null;
-  switch (e.type) {
-    case "ref.updated": {
-      const how = describeUpdate(e.old, e.new);
-      what = <>{how} <span className="ref" title={e.ref}>{middleRef(refName(e.ref))}</span>{repo}{e.reason !== "push" && <> <span className="label label-sm label-default">by {e.reason}</span></>}</>;
-      detail = <Change how={how} repo={e.repo} old={e.old} now={e.new} />;
-      break;
-    }
-    case "review.opened":
-      what = <>opened review <a href={reviewPath(e.repo, e.review)}>{e.title}</a>{repo}</>;
-      break;
-    case "review.updated":
-      what = <>pushed revision {e.revision} to {rv}{repo}</>;
-      break;
-    case "review.commented":
-      what = <>commented on {rv}{repo}</>;
-      detail = e.body ? <>{e.path && <span className="mono">{e.path}{e.line ? `:${e.line}` : ""} </span>}{e.body.length > 240 ? `${e.body.slice(0, 240)}…` : e.body}</> : null;
-      break;
-    case "review.verdict":
-      what = <>{e.verdict === "approve" ? "approved" : "requested changes on"} {rv}{repo}</>;
-      detail = e.body || null;
-      break;
-    case "review.merged":
-      what = <>merged {rv} into <span className="ref" title={e.target}>{middleRef(refName(e.target))}</span>{repo}</>;
-      detail = <>{e.method} → <a className="mono" href={commitPath(e.repo, e.mergedOid)}>{short(e.mergedOid)}</a></>;
-      break;
-    default:
-      what = <>did something{repo}</>;
+  if (e.type === "ref.updated") {
+    const how = describeUpdate(e.old, e.new);
+    what = <>{how} <span className="ref" title={e.ref}>{middleRef(refName(e.ref))}</span>{repo}{e.reason !== "push" && <> <span className="label label-sm label-default">by {reasonLabel(e.reason)}</span></>}</>;
+    detail = <Change how={how} repo={e.repo} old={e.old} now={e.new} />;
+  } else {
+    const s = said(e);
+    if (!s) return null;
+    const into = s.into ? <> into <span className="ref" title={s.into}>{middleRef(refName(s.into))}</span></> : null;
+    what = <>{s.verb} <a href={s.href}>{s.label}</a>{s.title && <>: {s.title}</>}{into}{repo}</>;
+    const d = s.detail;
+    if (d && "oid" in d) detail = <>{d.method} → <a className="mono" href={commitPath(e.repo, d.oid)}>{short(d.oid)}</a></>;
+    else if (d?.body) detail = <>{d.path && <span className="mono">{d.path}{d.line ? `:${d.line}` : ""} </span>}{d.body}</>;
   }
   return (
     <li className={fresh ? "event fresh" : "event"}>
@@ -97,7 +82,7 @@ function Run({ run, fresh }: { run: RefUpdate[]; fresh: boolean }) {
     <li className={fresh ? "event fresh" : "event"}>
       <div className="what">
         <Who name={newest.agent} kind={newest.kind} /> updated <span className="ref" title={newest.ref}>{middleRef(refName(newest.ref))}</span> {run.length} times in <a href={repoPath(newest.repo)}>{newest.repo}</a>
-        {newest.reason !== "push" && <> <span className="label label-sm label-default">by {newest.reason}</span></>}
+        {newest.reason !== "push" && <> <span className="label label-sm label-default">by {reasonLabel(newest.reason)}</span></>}
       </div>
       <div className="when">{when(newest.at)}</div>
       <div className="detail">
@@ -126,7 +111,7 @@ const MAX = 200;
 const key = (e: GitEvent) => `${e.repo}:${e.id}`;
 
 export default function ActivityFeed({ initial, cursor: start, repo, agent }: Props) {
-  const [events, setEvents] = useState<GitEvent[]>(() => [...initial].reverse());
+  const [events, setEvents] = useState<GitEvent[]>(() => [...initial].reverse().filter(shown));
   const [fresh, setFresh] = useState<Set<string>>(new Set());
   const [paused, setPaused] = useState(false);
   const [status, setStatus] = useState<"live" | "paused" | "retrying">("live");
@@ -164,11 +149,12 @@ export default function ActivityFeed({ initial, cursor: start, repo, agent }: Pr
           cursor.current = page.cursor || cursor.current;
           setStatus("live");
           delay = 1000;
-          if (page.events.length) {
-            const added = [...page.events].reverse();
+          // Labels, assignments and the like arrive too (same types): Activity leaves them out.
+          const added = [...page.events].reverse().filter(shown);
+          if (added.length) {
             setEvents((prev) => [...added, ...prev].slice(0, MAX));
             setFresh(new Set(added.map(key)));
-            setAnnounce(`${page.events.length} new ${page.events.length === 1 ? "event" : "events"}`);
+            setAnnounce(`${added.length} new ${added.length === 1 ? "event" : "events"}`);
           }
         } catch (err) {
           if (ctl.signal.aborted) return;

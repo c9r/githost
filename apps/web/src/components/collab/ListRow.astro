@@ -1,0 +1,89 @@
+---
+/**
+ * One row of a pull request or issue list: its state as an icon in a tinted disc (the word for
+ * screen readers), the title in ink at reading size with its labels, a meta line (number, who, when,
+ * where), an optional "why" sentence (whose move it is, or what stands in the way), and a side
+ * (people, comments). The pull request and issue lists share it, so both read alike.
+ *
+ * @example <ListRow kind="pull" state={p.state} merged={p.merged} href={…} title={p.title} class="pull-row"><Fragment slot="meta">…</Fragment></ListRow>
+ */
+import Icon from "../Icon.astro";
+import type { IconName } from "../icons";
+interface Props {
+  kind: "pull" | "issue";
+  state: "open" | "closed";
+  reason?: string | null;
+  merged?: boolean;
+  draft?: boolean;
+  href: string;
+  title: string;
+  class?: string;
+  /** The tone of the "why" line's icon: whose move or what blocks. */
+  whyTone?: "author" | "reviewers" | "merger" | "bad" | "ok" | null;
+  whyIcon?: IconName | null;
+  /** The move is the viewer's own: the sentence carries weight. */
+  whyMine?: boolean;
+}
+const { kind, state, reason, merged = false, draft = false, href, title, class: cls, whyTone = null, whyIcon = null, whyMine = false } = Astro.props;
+const s: { icon: IconName; tone: string; word: string } =
+  kind === "pull"
+    ? merged ? { icon: "git-merge", tone: "done", word: "Merged" }
+      : state === "closed" ? { icon: "git-pull-request-closed", tone: "closed", word: "Closed" }
+      : draft ? { icon: "git-pull-request-draft", tone: "muted", word: "Draft" }
+      : { icon: "git-pull-request", tone: "open", word: "Open" }
+    : state === "open" ? { icon: "issue-opened", tone: "open", word: "Open" }
+      : reason === "not_planned" ? { icon: "skip", tone: "muted", word: "Closed as not planned" }
+      : { icon: "issue-closed", tone: "done", word: "Closed" };
+---
+<li class:list={["lr", cls]}>
+  <span class:list={["lr-state", `lr-${s.tone}`]} title={s.word}><Icon name={s.icon} size={16} /><span class="sr-only">{s.word}:</span></span>
+  <div class="lr-main">
+    <p class="lr-title"><a href={href}>{title}</a><slot name="labels" /></p>
+    <p class="lr-meta"><slot name="meta" /></p>
+  </div>
+  <p class:list={["lr-why", whyTone && `lr-why-${whyTone}`, whyMine && "lr-why-mine"]}>{Astro.slots.has("why") && <>{whyIcon && <Icon name={whyIcon} size={16} />}<span><slot name="why" /></span></>}</p>
+  <div class="lr-side"><slot name="side" /></div>
+</li>
+<style>
+  /* Each row is a subgrid of the sheet's list (ListSheet), so the "why" and side columns line up
+     from row to row and scan as columns: state, what and who, whose move, people and talk. */
+  .lr { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; column-gap: var(--space-4); align-items: center; padding: var(--space-3) 0; border-top: 1px solid var(--border-muted); }
+  .lr:first-child { border-top: 0; }
+  .lr:hover { background: color-mix(in oklab, var(--bg-subtle) 70%, transparent); }
+  .lr-state { justify-self: end; align-self: start; margin-top: 2px; display: inline-flex; align-items: center; justify-content: center; width: 2rem; height: 2rem; border-radius: var(--radius-full); background: var(--bg-neutral); color: var(--fg-muted); }
+  .lr-open { background: var(--bg-success-subtle); color: var(--fg-success); }
+  .lr-done { background: var(--bg-done-subtle); color: var(--fg-done); }
+  .lr-closed { background: var(--bg-danger-subtle); color: var(--fg-danger); }
+  .lr-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .lr p { margin: 0; }
+  .lr-title { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); font-size: var(--text-body); line-height: 1.4; }
+  .lr-title > a { font-weight: var(--fw-medium); color: var(--fg-default); text-decoration: none; overflow-wrap: anywhere; min-height: 24px; display: inline-flex; align-items: center; }
+  .lr-title > a:hover { text-decoration: underline; }
+  .lr-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--space-1); font-size: var(--text-meta); color: var(--fg-muted); min-height: 24px; }
+  .lr-meta :global(a) { display: inline-block; line-height: 24px; }
+  /* A meta-line link (a milestone, a branch) as land-1 sets them in lists: ink at regular weight with a
+     hairline underline (the cue that isn't color), clay on hover and focus. Names keep Who's style. */
+  .lr-meta > :global(a) { display: inline-flex; align-items: center; gap: var(--space-1); color: var(--fg-default); font-weight: var(--fw-normal); text-decoration-line: underline; text-decoration-color: var(--border-default); }
+  .lr-meta > :global(a:is(:hover, :focus-visible)) { color: var(--fg-accent); text-decoration-color: currentColor; }
+  /* Why: whose move, or what stands in the way, as a short sentence with its toned icon (the pull
+     request page's Next band, in a row). */
+  .lr-why { display: flex; align-items: center; gap: var(--space-2); font-size: var(--text-sm); color: var(--fg-default); min-width: 0; }
+  .lr-why > :global(svg) { flex: none; color: var(--fg-muted); }
+  .lr-why-author > :global(svg) { color: var(--fg-attention); }
+  .lr-why-reviewers > :global(svg) { color: var(--fg-accent); }
+  .lr-why-merger > :global(svg), .lr-why-ok > :global(svg) { color: var(--fg-success); }
+  .lr-why-bad > :global(svg) { color: var(--fg-danger); }
+  .lr-why-mine { font-weight: var(--fw-medium); }
+  .lr-why :global(a) { color: var(--fg-accent); }
+  .lr-side { display: flex; align-items: center; justify-content: flex-end; gap: var(--space-3); padding-right: var(--card-pad); }
+  .lr-why { grid-column: 3; }
+  .lr-side { grid-column: 4; }
+  .lr-why:empty, .lr-side:empty { visibility: hidden; }
+  @media (max-width: 47.99rem) {
+    .lr { grid-template-columns: 2rem minmax(0, 1fr); row-gap: var(--space-1); padding: var(--space-3) var(--card-pad); }
+    .lr-state { justify-self: start; }
+    .lr-side { padding-right: 0; }
+    .lr-why, .lr-side { grid-column: 2; justify-content: flex-start; }
+    .lr-why:empty, .lr-side:empty { display: none; }
+  }
+</style>

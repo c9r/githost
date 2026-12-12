@@ -222,9 +222,13 @@ pub fn sanitize(s: &str) -> String {
     s.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect()
 }
 
+/// The longest a job (or step) runs, whatever `timeout-minutes` says: GitHub's limit for its
+/// hosted runners, and the bound on what one job can cost the operator (hardening.md H5).
+pub const MAX_TIMEOUT_MINUTES: f64 = 360.0;
+
 fn minutes(v: &Value) -> Option<Duration> {
     let m = expr::to_number(v);
-    (m.is_finite() && m > 0.0).then(|| Duration::from_secs_f64(m * 60.0))
+    (m.is_finite() && m > 0.0).then(|| Duration::from_secs_f64(m.min(MAX_TIMEOUT_MINUTES) * 60.0))
 }
 
 /// `NAME=value` lines and `NAME<<DELIM` heredocs, as GITHUB_ENV and GITHUB_OUTPUT hold them.
@@ -447,10 +451,10 @@ impl Runner<'_> {
         }
         let timeout = match &job.timeout_minutes {
             Some(v) => match expr::eval_deep(v, &scope1) {
-                Ok(v) => minutes(&v).unwrap_or(Duration::from_secs(360 * 60)),
+                Ok(v) => minutes(&v).unwrap_or(Duration::from_secs(MAX_TIMEOUT_MINUTES as u64 * 60)),
                 Err(e) => return fail(self, &format!("timeout-minutes: {e}")),
             },
-            None => Duration::from_secs(360 * 60),
+            None => Duration::from_secs(MAX_TIMEOUT_MINUTES as u64 * 60),
         };
         let deadline = Instant::now() + timeout;
         let mut timed_out = false;
@@ -1476,6 +1480,16 @@ pub fn runner_arch() -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn timeouts_are_clamped() {
+        assert_eq!(minutes(&json!(5)), Some(Duration::from_secs(300)));
+        assert_eq!(minutes(&json!(100000)), Some(Duration::from_secs(360 * 60)));
+        // Huge values used to panic in from_secs_f64; now they're the cap too.
+        assert_eq!(minutes(&json!(1e300)), Some(Duration::from_secs(360 * 60)));
+        assert_eq!(minutes(&json!(0)), None);
+        assert_eq!(minutes(&json!("nope")), None);
+    }
 
     #[test]
     fn kv_files() {
