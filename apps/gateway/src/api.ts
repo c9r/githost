@@ -252,6 +252,8 @@ async function repoRoutes(req: Request, env: Env, url: URL, name: string, rest: 
       // GitHub's shape, which the UI's viewerCan() reads.
       permissions: permissionsOf(c.auth.role()),
       defaultBranch: (c.state ?? (await c.stub.stateFor([]))).head,
+      // A record summary (.githost/ on the default branch; repo/record.ts): the Record tab.
+      record: r.record,
       createdAt: info.createdAt,
       protected: info.protected,
       grants: info.collaborators.map((g) => ({ name: g.login, kind: kindOf(g.type), role: legacyRole(g.role), permission: g.role, refs: g.refs })),
@@ -350,6 +352,15 @@ async function repoRoutes(req: Request, env: Env, url: URL, name: string, rest: 
     need(c, "contents:read");
     const before = q.get("before");
     return json((await c.stub.history(intParam(q.get("limit"), 50, 1000), before ? intParam(before, 0, Number.MAX_SAFE_INTEGER) : null)).map(shownLogRow));
+  }
+  if (a === "record" && !b && m === "GET") {
+    // The record summary (repo/record.ts, docs/API.md "Record"): one Repo DO read, computed after
+    // ref updates, never here. for_you: lines naming the viewer, and the owner phrases for admins.
+    need(c, "contents:read");
+    const anonymous = c.auth.subject.type === "Anonymous";
+    const r = await c.stub.recordSummary({ login: anonymous ? null : c.auth.subject.login || null, owner: c.auth.role() === "admin" });
+    if (!r) fail(404, "this repository has no record: add .githost/config to its default branch");
+    return json(r);
   }
   if (CODE_AREAS.has(a)) {
     const d = c.auth.can("contents:read");

@@ -20,6 +20,7 @@ import { ARCHIVE_AFTER_MS, archiveChecks, expireCiLogs, pruneArtifactRows, prune
 import { CiStore, bumpCiVersion, ciAlarm, ciOp, forgetSchema, jobLive, markSchemaReady, requiredChecksState, type RequiredCheck } from "./ci/store";
 import { applyAspectMigrations } from "./migrate";
 import { REPO_MIGRATIONS } from "./repo/schema";
+import * as record from "./repo/record";
 import * as exp from "./repo/export";
 import { charge, chargeLate, limitsOf, type Meter, type Resource } from "./accounts/ratelimit";
 import * as issues from "./issues/store";
@@ -453,9 +454,10 @@ export class Repo extends DurableObject<Env> {
    * accessInfo, and with `warnings` the owner's plan warnings as last cached here
    * (setPlanWarnings): one call for the repository's GET.
    */
-  accessInfoWith(warnings: boolean): { info: AccessInfo | null; planWarnings: { code: string; level: number; plan: string; included: number; refused_at: number; message: string }[] } {
+  accessInfoWith(warnings: boolean): { info: AccessInfo | null; planWarnings: { code: string; level: number; plan: string; included: number; refused_at: number; message: string }[]; record: boolean } {
     const v = warnings && plansOn(this.env) ? this.meta("plans_warnings") : null;
-    return { info: accessInfo(this.sql), planWarnings: v ? JSON.parse(v) : [] };
+    // `record`: the repository has a record summary (.githost/; repo/record.ts), for the Record tab.
+    return { info: accessInfo(this.sql), planWarnings: v ? JSON.parse(v) : [], record: record.hasRecord(this.sql) };
   }
 
   // Each access change appends its event (MODEL.md §5) in the same transaction, then flushes.
@@ -708,6 +710,8 @@ export class Repo extends DurableObject<Env> {
   private async flush(): Promise<void> {
     await this.outbox.flush();
     await this.reportStorage();
+    // Refs moved since the record summary was computed: compute it shortly (coalesced).
+    if (record.recordStale(this.sql)) await retainBy(this.ctx.storage, "record", Date.now() + record.RECORD_DELAY_MS);
   }
 
   /**
@@ -953,6 +957,8 @@ export class Repo extends DurableObject<Env> {
     // Overlap's index step (overlap/store.ts): local SQL, its events leave with this flush.
     await retain(this.ctx.storage, "overlap", Date.now(), (t) => this.ctx.storage.transactionSync(() => ov.step(this.sql, this.overlapEmit, repoIdentity(this.sql)?.full_name ?? this.meta("name") ?? "", t)));
     await this.flush();
+    // The record summary (repo/record.ts): engine 1 + D1 ≤ 1, when refs moved since the last.
+    await retain(this.ctx.storage, "record", Date.now(), (t) => this.recordPass(t));
     await this.repack();
     await this.collectPacks();
     await this.sweep();
@@ -960,6 +966,24 @@ export class Repo extends DurableObject<Env> {
     await this.flushCiCharges();
     exp.expireExportState(this.sql, Date.now());
     await this.retention(Date.now());
+  }
+
+  /** One record compute; due again shortly if refs moved while it ran, else done (null). */
+  private async recordPass(now: number): Promise<number | null> {
+    if (!record.recordStale(this.sql)) return null;
+    const s = this.state();
+    if (!s.key) return null;
+    const moved = await record.computeRecord(this.env, this.sql, (fn) => this.ctx.storage.transactionSync(fn), { key: s.key, packs: s.packs, head: s.head, refs: s.refs });
+    return moved ? now + record.RECORD_DELAY_MS : null;
+  }
+
+  /**
+   * GET /api/repos/:repo/record (repo/record.ts): the stored summary, its for_you lines for this
+   * viewer. DO SQL only; a summary older than the refs is left as it is while its compute is due.
+   */
+  async recordSummary(viewer: { login: string | null; owner: boolean }): Promise<record.RecordSummary | null> {
+    if (record.recordStale(this.sql)) await retainBy(this.ctx.storage, "record", Date.now() + record.RECORD_DELAY_MS);
+    return record.readRecord(this.sql, viewer);
   }
 
   /** What this repository keeps only for a while (src/retention.ts, docs/RETENTION.md): one bounded page of each, when due. */
@@ -1485,6 +1509,8 @@ export class Repo extends DurableObject<Env> {
     this.sql.exec("UPDATE reviews SET dirty = dirty + 1 WHERE target = ? AND state != 'merged'", u.ref);
     // Pull requests opened from this branch follow it.
     pulls.trackBranch(this.db, a, u.ref, u.new, now);
+    // The record summary is computed again (repo/record.ts; armed by the next flush).
+    if (u.ref.startsWith("refs/heads/")) record.bumpRecordGen(this.sql);
     // A base that moved may clear an auto-merge's last blocker (strict: behind).
     automerge.autoMergeDueWhere(this.sql, { target: u.ref }, now);
     // A merge queue's base that moved outside the queue: its groups are built again (one
@@ -1703,6 +1729,7 @@ export class Repo extends DurableObject<Env> {
           if (from !== ref) {
             changes.default_branch = { from: from?.replace(/^refs\/heads\//, "") ?? null };
             this.setMeta("default_branch", ref);
+            record.bumpRecordGen(this.sql);
           }
         }
         return changes;
