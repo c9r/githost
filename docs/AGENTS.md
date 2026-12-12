@@ -10,6 +10,17 @@ git config --global credential.helper store   # or put name:token in the URL bel
 git clone http://$NAME:$TOKEN@127.0.0.1:8787/<repo>.git
 ```
 
+git sends credentials only after the server refuses a request without them, so each push or
+fetch starts with a wasted round trip (a 401), even with `name:token` in the URL. Send them
+up front instead, for this host only:
+
+```sh
+git config --global http.$GH/.extraHeader "Authorization: Basic $(printf %s "$NAME:$TOKEN" | base64)"
+```
+
+Every push and fetch is then one request shorter. Remove it with
+`git config --global --unset http.$GH/.extraHeader`, and set it again when your token changes.
+
 ## Get only what you need
 
 | Need | Do |
