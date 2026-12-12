@@ -783,6 +783,22 @@ try {
     }
   });
 
+  await check("people: a reader sees everyone with a role on the repository, grouped Admin / Write / Read, each with its source; the code page links it; axe-clean", async () => {
+    const c = browser();
+    expect((await c.post("/signin", { name: "critic", token: critic.token })).status === 303, "critic signs in");
+    const r = await c.get("/acceptance/atlas/people");
+    expect(r.status === 200, `/acceptance/atlas/people as a reader: ${r.status}`);
+    const at = (needle) => r.html.indexOf(needle);
+    const row = (login) => new RegExp(`data-login="${login}"[\\s\\S]*?</li>`).exec(r.html)?.[0] ?? "";
+    expect(at('id="people-write"') > 0 && at('id="people-write"') < at('data-login="builder"') && at('data-login="builder"') < at('id="people-read"') && at('id="people-read"') < at('data-login="critic"'), "builder isn't under Write, or critic under Read");
+    expect(/write added directly/.test(row("builder")) && /pp-role">Write</.test(row("builder")), `builder's row: ${row("builder").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ")}`);
+    expect(/read added directly/.test(row("critic")), `critic's row: ${row("critic").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ")}`);
+    const v = await audit("/acceptance/atlas/people", r.html);
+    expect(v.length === 0, v.join("\n    "));
+    const code = await c.get("/acceptance/atlas");
+    expect(/<h2 id="access-h">Who has access<\/h2><a class="small" href="\/acceptance\/atlas\/people">See all<\/a>/.test(code.html), "the code page's Who has access has no See all");
+  });
+
   await check("accounts: an org lists its members to members only; Your organizations is in the avatar menu", async () => {
     // A site admin's named owner is invited, and accepts; ada's agent joins at once (threat review H6).
     await api("POST", "/api/orgs", { body: { login: "guild", owners: ["ada"] } });
