@@ -21,6 +21,7 @@ import IdentityMark from "../../components/IdentityMark.astro";
 import Label from "../../components/Label.astro";
 import LogTable from "../../components/LogTable.astro";
 import Menu from "../../components/Menu.astro";
+import BranchPicker from "../../components/BranchPicker.astro";
 import Oid from "../../components/Oid.astro";
 import Pagination from "../../components/Pagination.astro";
 import PageHeader from "../../components/PageHeader.astro";
@@ -231,6 +232,18 @@ const iconNames = Object.keys(ICONS) as IconName[];
           </Menu>
         </div>
       </Specimen>
+      <Specimen title="Select and MenuTrigger" note="one chevron for every dropdown: 16px, 12px in from the right edge, 8px from the label; native under forced colors">
+        <div class="row">
+          <label for="ui-select" class="sr-only">Sort</label>
+          <select id="ui-select" class="ui-select"><option>Recently updated</option><option>Least recently updated</option></select>
+          <Menu label="Clone" caret summaryClass="btn btn-sm"><ul class="menu-list"><li><a href="#navigation">An item</a></li></ul></Menu>
+        </div>
+      </Specimen>
+      <Specimen title="BranchPicker" note="the current branch or tag on one button; a list of links, filtered as you type (with JavaScript); shown open">
+        <div class="menus-demo bpick-demo">
+          <BranchPicker current="main" defaultBranch="main" branches={["main", "docs/folding", "builder/quote-aware"]} tags={["v1.0.0", "v1.1.0-rc.1"]} href={() => "#navigation"} all="#navigation" open />
+        </div>
+      </Specimen>
     </section>
 
     <section id="lists" aria-labelledby="lists-h">
@@ -437,6 +450,8 @@ const iconNames = Object.keys(ICONS) as IconName[];
   .h1-like { font-size: var(--text-xl); font-weight: var(--fw-semibold); line-height: var(--lh-tight); }
   .page-header { width: 100%; }
   .menus-demo { min-height: 7.5rem; }
+  .bpick-demo { min-height: 26rem; }
+  .ui-select { width: auto; }
   .ui-merge { width: 100%; }
   .clone-demo { width: 100%; max-width: 24rem; }
   .repo-demo { overflow: hidden; }

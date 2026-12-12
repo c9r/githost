@@ -1,0 +1,21 @@
+/* ---- BranchPicker (components/BranchPicker.astro): one button with the current branch or tag,
+   opening a filterable list of branches and tags on a Menu's panel. Each is a link, and the
+   current one carries a check. The list scrolls inside the panel, so a repository with many
+   branches never runs off the screen. */
+.bpick-btn { max-width: 16rem; }
+.bpick-cur { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono); font-size: var(--text-xs); }
+.bpick-panel { width: min(20rem, calc(100vw - 2 * var(--space-4))); padding: 0; overflow: hidden; }
+.bpick-title { margin: 0; padding: var(--space-3) var(--space-4) var(--space-2); font-weight: var(--fw-semibold); }
+.bpick-find { padding: 0 var(--space-3) var(--space-2); border-bottom: 1px solid var(--border-muted); }
+.bpick-find[hidden] { display: none; }
+.bpick-q { min-height: var(--control-sm, 1.75rem); font-size: var(--text-sm); }
+.bpick-lists { max-height: min(22rem, 60vh); overflow-y: auto; padding: var(--space-1) 0 var(--space-2); }
+.bpick-h { margin: 0; padding: var(--space-2) var(--space-4) var(--space-1); font-size: var(--text-meta); font-weight: var(--fw-semibold); color: var(--fg-muted); }
+.bpick-lists .menu-list a { min-height: 2rem; }
+.bpick-check { visibility: hidden; }
+.bpick-lists a[aria-current="page"] .bpick-check { visibility: visible; color: var(--fg-default); }
+.bpick-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono); font-size: var(--text-xs); }
+.bpick-default { margin-left: auto; flex: none; padding: 0 var(--space-2); border: 1px solid var(--border-default); border-radius: var(--radius-full); color: var(--fg-muted); font-size: var(--text-xs); line-height: 1.25rem; }
+.bpick-none { margin: 0; padding: var(--space-2) var(--space-4); color: var(--fg-muted); font-size: var(--text-sm); }
+.bpick-foot { margin: 0; padding: var(--space-2) var(--space-4); border-top: 1px solid var(--border-muted); font-size: var(--text-sm); }
+.bpick [hidden] { display: none; }
