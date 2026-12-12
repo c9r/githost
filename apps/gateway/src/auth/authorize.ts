@@ -223,6 +223,12 @@ export interface Want {
    * isn't refused by a later can(). One more call, on writes only.
    */
   write?: boolean;
+  /**
+   * The answer reports the caller's role (GET of the repository itself: `permission`,
+   * `permissions`): ask the owner fresh, so a grant, a team or a base role given or taken within the
+   * minute is reported as it is. Decisions elsewhere keep the cache (a refusal re-asks).
+   */
+  fresh?: boolean;
 }
 
 /** Who is asking about `repo`, and what they may do there. */
@@ -246,7 +252,7 @@ export async function authorizeAll(env: Env, req: Request, repos: RepoName[], wa
   const login = p.claimed?.login ?? null;
   // The claimed login loads the caller's rows in parallel with verifying it; if the credential
   // doesn't verify, they're discarded.
-  const [v, answers] = await Promise.all([p.verified, Promise.all(repos.map((r) => repoStub(env, r.full).access(login)))]);
+  const [v, answers] = await Promise.all([p.verified, Promise.all(repos.map((r) => repoStub(env, r.full).access(login, !!want?.fresh)))]);
   await settle(env, p, v ?? null);
   const build = (a: Access): Authorized => {
     const auth = finish(p, v ?? null);
