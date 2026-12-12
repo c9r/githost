@@ -134,17 +134,19 @@ pub fn record(g: &gix::Repository, o: &Value) -> Res<Value> {
     let default_name = head_name.as_deref().unwrap_or("").trim_start_matches("refs/heads/").to_string();
     r.limits(DETECT_TREES, DETECT_ENTRIES);
     let (detected, projects_truncated) = r.detect(head, &markers, &globs)?;
-    let places = Places { status: r.first_file(head, "", &status_names)?, status_names: status_names.clone(), projects: detected.clone(), issues: names("issues").first().cloned() };
+    // The index's places (record/issues.rs): `issues:` and `decisions:`, the first folder of each.
+    let index: Vec<(issues::Kind, String)> =
+        [(issues::Kind::Issue, "issues"), (issues::Kind::Decision, "decisions")].into_iter().filter_map(|(k, key)| names(key).first().map(|d| (k, d.clone()))).collect();
+    let places = Places { status: r.first_file(head, "", &status_names)?, status_names: status_names.clone(), projects: detected.clone(), index: index.clone() };
     // The issue index (record/issues.rs): asked for with every pass, so it costs no engine call of
     // its own. `summary: false` asks for the index alone (a rebuild's later pages).
-    let issues = match names("issues").first() {
-        Some(dir) => {
-            let ask = o.get("issues").cloned().unwrap_or(Value::Null);
-            let from = ask.get("from").and_then(Value::as_str).and_then(|h| ObjectId::from_hex(h.as_bytes()).ok());
-            r.limits(TREE_BUDGET, ENTRY_BUDGET);
-            r.issues(head, dir, &detected, from, ask.get("sig").and_then(Value::as_str), ask.get("cursor").and_then(Value::as_str))?
-        }
-        None => Value::Null,
+    let issues = if index.is_empty() {
+        Value::Null
+    } else {
+        let ask = o.get("issues").cloned().unwrap_or(Value::Null);
+        let from = ask.get("from").and_then(Value::as_str).and_then(|h| ObjectId::from_hex(h.as_bytes()).ok());
+        r.limits(TREE_BUDGET, ENTRY_BUDGET);
+        r.issues(head, &index, &detected, from, ask.get("sig").and_then(Value::as_str), ask.get("cursor").and_then(Value::as_str))?
     };
     if o.get("summary") == Some(&Value::Bool(false)) {
         return Ok(json!({"githost": true, "built_from": head.to_string(), "issues": issues}));
@@ -269,8 +271,8 @@ struct Places {
     status_names: Vec<String>,
     /// Project directories ("" for the root), sorted.
     projects: Vec<String>,
-    /// `issues:`: the folder in each project whose *.md files are issues (not notes).
-    issues: Option<String>,
+    /// `issues:` and `decisions:`: the folders in each project whose *.md files are indexed (not notes).
+    index: Vec<(issues::Kind, String)>,
 }
 
 impl Places {
@@ -310,7 +312,7 @@ impl Places {
 
     /// An issue file (record/issues.rs): issues have their own view, the board.
     fn is_issue(&self, path: &str) -> bool {
-        self.issues.as_deref().is_some_and(|i| issues::project_of(path, i, &self.projects).is_some())
+        issues::place_of(path, &self.index, &self.projects).is_some()
     }
 
     /// A status file: the status document, or any file with a `status:` name (projects' and others').
@@ -1031,6 +1033,72 @@ mod tests {
     }
 
     #[test]
+    fn decisions_are_indexed_with_the_commit_that_decided() {
+        let r = Repo::new("record-decisions");
+        r.write(".githost/config", "status: STATUS.md\nissues: issues/\ndecisions: decisions/\n");
+        r.write("STATUS.md", "# Root\n");
+        r.write("decisions/other.md", "---\noptions: [a, b]\n---\n# Other\n");
+        r.commit("decisions/ship.md", "---\noptions: [friday, monday]\nrecommend: friday\nfor: owner\n---\n# Ship on Friday?\n\n## friday\nSooner.\n", "ask");
+        let ask = |v: Value| {
+            let g = open(&r);
+            let tips: Vec<Value> = r
+                .git(&["for-each-ref", "--format=%(refname) %(objectname)", "refs/heads"])
+                .lines()
+                .map(|l| {
+                    let (n, o) = l.split_once(' ').unwrap();
+                    json!([n, o])
+                })
+                .collect();
+            record(&g, &json!({"head": "refs/heads/main", "tips": tips, "issues": v, "summary": false})).unwrap()["issues"].clone()
+        };
+        let file = |i: &Value, p: &str| i["files"].as_array().unwrap().iter().find(|f| f["path"] == p).cloned().unwrap_or(Value::Null);
+        let decide = |path: &str, content: &str, msg: &str| {
+            r.write(path, content);
+            r.git(&["add", "-A"]);
+            r.git(&["commit", "-q", "--author=Owner <owner@example>", "-m", msg]);
+            r.head()
+        };
+        // A rebuild: open decisions, their blob, body and keys; not notes.
+        let i = ask(Value::Null);
+        let ship = file(&i, "decisions/ship.md");
+        assert_eq!((ship["kind"].clone(), ship["title"].clone(), ship["front"]["for"].clone()), (json!("decision"), json!("Ship on Friday?"), json!("owner")));
+        assert_eq!((ship["decided_by"].clone(), ship["known"].clone()), (Value::Null, json!(true)), "open");
+        assert_eq!(ship["body"], "# Ship on Friday?\n\n## friday\nSooner.\n");
+        assert_eq!(ship["oid"].as_str().unwrap().len(), 40);
+        let notes = run(&r, "refs/heads/main", &[])["notes"].clone();
+        assert!(!notes.to_string().contains("decisions/"), "{notes}");
+        let base = i["built_from"].as_str().unwrap().to_string();
+        let sig = i["sig"].clone();
+        // A push of three commits: the one in the middle decided; the last only edits the body.
+        r.commit("STATUS.md", "# Root\n\nbusy\n", "busy");
+        let set = decide("decisions/ship.md", "---\noptions: [friday, monday]\nrecommend: friday\nfor: owner\ndecided: friday\n---\n# Ship on Friday?\n", "decide ship");
+        r.commit("decisions/ship.md", "---\noptions: [friday, monday]\nrecommend: friday\nfor: owner\ndecided: friday\n---\n# Ship on Friday?\n\n## Decision\nGo.\n", "words");
+        let i = ask(json!({"from": base, "sig": sig}));
+        assert_eq!(i["mode"], "diff");
+        let ship = file(&i, "decisions/ship.md");
+        assert_eq!((ship["decided_by"]["sha"].clone(), ship["decided_by"]["author"]["email"].clone(), ship["known"].clone()), (json!(set.to_string()), json!("owner@example"), json!(true)));
+        // A merge that only carries a decision in is not who decided: the branch's commit is.
+        let base = i["built_from"].as_str().unwrap().to_string();
+        r.git(&["checkout", "-q", "-b", "side"]);
+        let side = decide("decisions/other.md", "---\noptions: [a, b]\ndecided: b\n---\n# Other\n", "decide other");
+        r.git(&["checkout", "-q", "main"]);
+        r.git(&["merge", "-q", "--no-ff", "-m", "Merge side", "side"]);
+        let i = ask(json!({"from": base, "sig": sig}));
+        assert_eq!(file(&i, "decisions/other.md")["decided_by"]["sha"], json!(side.to_string()));
+        // Removing `decided` reopens it.
+        let base = i["built_from"].as_str().unwrap().to_string();
+        r.commit("decisions/other.md", "---\noptions: [a, b]\n---\n# Other\n", "reopen");
+        let i = ask(json!({"from": base, "sig": sig}));
+        let other = file(&i, "decisions/other.md");
+        assert_eq!((other["decided_by"].clone(), other["known"].clone(), other["changed_keys"].clone()), (Value::Null, json!(true), json!(["decided"])));
+        // A rebuild finds the setter in history.
+        let i = ask(Value::Null);
+        assert_eq!(i["mode"], "page");
+        assert_eq!(file(&i, "decisions/ship.md")["decided_by"]["sha"], json!(set.to_string()));
+        assert_eq!(file(&i, "decisions/ship.md")["decided_by"]["subject"], "decide ship");
+    }
+
+    #[test]
     fn the_issue_index_rebuilds_then_follows_diffs() {
         let r = Repo::new("record-issues");
         r.write(".githost/config", "status: STATUS.md\nissues: issues/\n");
@@ -1066,13 +1134,13 @@ mod tests {
         r.commit("issues/a.md", "---\nstate: todo\nrank: a1\n---\n# Fix the header\n", "reorder");
         let i = ask(json!({"from": from, "sig": sig}));
         assert_eq!(i["mode"], "diff");
-        assert_eq!(i["files"], json!([{"path": "issues/a.md", "project": "", "title": "Fix the header", "front": {"state": "todo", "rank": "a1"}, "changed_keys": ["rank"]}]));
+        assert_eq!(i["files"], json!([{"path": "issues/a.md", "project": "", "kind": "issue", "title": "Fix the header", "front": {"state": "todo", "rank": "a1"}, "changed_keys": ["rank"]}]));
         // A deletion.
         let from = i["built_from"].as_str().unwrap().to_string();
         r.git(&["rm", "-q", "projects/web/issues/b.md"]);
         r.git(&["commit", "-q", "-m", "close"]);
         let i = ask(json!({"from": from, "sig": sig}));
-        assert_eq!(i["files"], json!([{"path": "projects/web/issues/b.md", "project": "projects/web", "deleted": true, "changed_keys": ["assignees", "state", "title"]}]));
+        assert_eq!(i["files"], json!([{"path": "projects/web/issues/b.md", "project": "projects/web", "kind": "issue", "deleted": true, "changed_keys": ["assignees", "state", "title"]}]));
         // A new project changes the places: a rebuild.
         r.commit("projects/api/STATUS.md", "# API\n", "api");
         let i2 = ask(json!({"from": i["built_from"], "sig": sig}));
