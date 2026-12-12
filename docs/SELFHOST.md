@@ -59,12 +59,14 @@ This opens a browser. On a machine without one, or to give the command no more t
 | Account | Queues | Edit | creating the queues |
 | Account | Account Settings | Read | finding the account (`wrangler whoami`) |
 | Zone | Workers Routes | Edit | the custom domain on your hostname |
+| Zone | DNS | Edit | the custom domain's DNS record (may be needed; see below) |
+| Zone | Zone | Read | finding the zone the hostname is in (may be needed; see below) |
 | User | User Details | Read | `wrangler whoami`'s login line (optional) |
 | User | Memberships | Read | `wrangler whoami`'s role line (optional) |
 
 Then, under **Account Resources**, include only your account. Under **Zone Resources**, choose **Specific zone** and your domain (`example.com`). Leave **Client IP Address Filtering** empty, or set it to your machine's address. A **TTL** that ends after your deploy limits what a leaked token can do. The token is shown once. Keep it in a password manager, not in a file in the repository.
 
-These names come from Cloudflare's [permissions list](https://developers.cloudflare.com/fundamentals/api/reference/permissions/) and its [Workers roles](https://developers.cloudflare.com/workers/authorization/workers/) page (read 2026-12-11), which says a deploy that changes a custom domain needs Workers Routes write on that zone. Cloudflare doesn't document the minimum for containers or the registry, so the first real deploy confirms the list ([below](#what-only-a-real-deploy-can-prove)). If a step fails with "Authentication error [code: 10000]", it names the call, and the row it needs is in the table.
+These names come from Cloudflare's [permissions list](https://developers.cloudflare.com/fundamentals/api/reference/permissions/) and its [Workers roles](https://developers.cloudflare.com/workers/authorization/workers/) page (read 2026-12-11), which says a deploy that changes a custom domain needs Workers Routes write on that zone. A custom domain also gets a DNS record that Cloudflare creates, and neither page says whether the token needs DNS or Zone access for that, so the table includes both: they're limited to your one zone, and a missing one would stop the deploy halfway. Cloudflare doesn't document the minimum for containers or the registry either, so the first real deploy confirms the list ([below](#what-only-a-real-deploy-can-prove)). If a step fails with "Authentication error [code: 10000]", it names the call, and the row it needs is in the table.
 
 ## Run it
 
@@ -252,7 +254,7 @@ pnpm selfhost --dry-run --host git.example.com
 Everything above runs in githost's gate except what needs a Cloudflare account. These are the things nobody has seen work yet, to check on the first real deploy:
 
 - **wrangler against a real account:** creating D1 databases, the bucket, lifecycle rules and queues, and the error text `pnpm selfhost` reads as "doesn't exist" (`[code: 10006]`, `[code: 10007]`, `[code: 11000]`). The dry run's stand-in answers in wrangler's formats as read from its source, not from a live API.
-- **The API token permissions** [listed above](#the-api-token), as the minimum that works: Cloudflare doesn't document what containers and the registry credentials need.
+- **The API token permissions** [listed above](#the-api-token), as the minimum that works: Cloudflare doesn't document what containers and the registry credentials need, nor whether a custom domain needs DNS Edit and Zone Read beyond Workers Routes Edit. To find out, a later token can leave those two rows out, and the next run shows whether anything fails.
 - **The image copy:** that GitHub's registry hands a pull token for a private package to a classic `read:packages` token sent as Basic credentials to its token endpoint (and serves public packages anonymously), and that Cloudflare's registry accepts the copy (monolithic blob uploads, the manifest type) and runs the result. The dry run's registries follow the OCI distribution spec as we read it. **No images are published publicly:** making the packages public is the githost owner's call, still to be made. Private packages and a token work without it.
 - **The images themselves:** the workflow and both Dockerfiles have never run (no Docker here), so the first build may need fixes.
 - **First deploy order:** whether wrangler would have accepted the gateway's binding to a web Worker that doesn't exist yet. `pnpm selfhost` avoids the question by deploying the gateway without it first.
