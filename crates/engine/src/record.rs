@@ -181,7 +181,9 @@ pub fn record(g: &gix::Repository, o: &Value) -> Res<Value> {
             }
         }
         // A project's files are read where its status is fresh: its branch, when it has one.
-        let mut at = (head, default_name.clone(), last.clone());
+        // The root's lines date from its status document's last change, not its newest work.
+        let root_last = if p.path.is_empty() { walk.status_last.map(|id| r.commit(id)).transpose()? } else { None };
+        let mut at = (head, default_name.clone(), root_last.unwrap_or_else(|| last.clone()));
         let branch_name = branch_pattern.as_ref().filter(|_| !p.path.is_empty()).map(|b| b.replace("{name}", &name));
         let branch = match branch_name.as_ref().and_then(|b| tip_of.get(format!("refs/heads/{b}").as_str()).map(|t| (b, *t))) {
             Some((bname, tip)) => {
