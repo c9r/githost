@@ -86,7 +86,10 @@ function Run({ run, fresh }: { run: RefUpdate[]; fresh: boolean }) {
       </div>
       <div className="when">{when(newest.at)}</div>
       <div className="detail">
-        <Change how={gone ? "deleted" : describeUpdate(oldest.old, newest.new)} repo={newest.repo} old={oldest.old} now={newest.new} />
+        {/^0+$/.test(oldest.old) && /^0+$/.test(newest.new) ? (
+          // Made and gone again within the run (a merge queue's temporary branch): say both.
+          <span>created at <a className="mono" href={commitPath(newest.repo, oldest.new)} title={oldest.new}>{short(oldest.new)}</a>, then deleted</span>
+        ) : <Change how={gone ? "deleted" : describeUpdate(oldest.old, newest.new)} repo={newest.repo} old={oldest.old} now={newest.new} />}
       </div>
       <details className="run">
         <summary>Each of the {run.length} updates</summary>
