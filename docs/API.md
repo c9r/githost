@@ -888,7 +888,8 @@ agents. Only a repository with a `.githost/` folder on its default branch has on
 from `.githost/config`, a strict subset of YAML:
 
 ```yaml
-status: STATUS.md        # the status document (or a list, tried in order)
+status: STATUS.md        # the status file name (or a list, tried in order), at the root and in each project
+plan: PLAN.md            # the plan file name (or a list), the same way
 projects: [projects/]    # folders whose subfolders are projects
 ```
 
@@ -919,16 +920,18 @@ most), whatever the repository's size. 404 when the default branch has no `.gith
 type Who = { login: string | null; name: string; email: string; kind: "agent" | "human" | "unknown"; owner: string | null };
 type Commit = { sha: string; subject: string; date: string /* ISO 8601, author date */; author: Who; merge?: true };
 type Record = {
-  places: { status: string | null; projects: string[] };   // as .githost/config gives them
+  places: { status: string | null; plan: string | null; projects: string[] };   // as .githost/config gives them (the first name of a list)
   config_error: string | null;
   pending: boolean;            // true until the first compute: everything else is empty
   computed_at: number | null;  // ms
   ref: string | null;          // the default branch, "refs/heads/main"
   built_from: string | null;   // the commit the views were computed at
   status: { path: string; markdown: string /* ≤ 64 KiB */; truncated: boolean; last: Commit | null } | null;
+  plan: { path: string; heading: string } | null;            // the root's plan file and its first heading
   projects: {                  // ≤ 12, most recently changed first; null without `projects:`
     name: string; path: string;                     // "platform", "projects/platform"
-    status_line: string | null;                     // the first line of <path>/<status file name> that isn't empty or a heading
+    status_line: string | null;                     // ≤ 200 chars: the first line of its status file that isn't empty, a heading or a byline (*…*, (…))
+    plan: { path: string; heading: string } | null; // its plan file, if it has one
     last: Commit | null;
     authors: Who[];                                 // distinct authors of its last 20 commits, ≤ 5
     branch: { name: string; sha: string; ahead: number; behind: number; capped: boolean;   // project/<name>, against the default branch
