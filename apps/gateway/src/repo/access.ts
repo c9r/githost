@@ -1,7 +1,7 @@
 // The Repo DO's access table (MODEL.md §2): collaborators (role and ref patterns), team
 // grants, protected refs, visibility. Platform owns this section of the Repo DO; other
 // streams ask authorize()/can() rather than reading it.
-import type { Role } from "../auth/actions";
+import { rank, type Role } from "../auth/actions";
 import type { RepoPolicy } from "../auth/can";
 
 export interface RepoMeta {
@@ -185,4 +185,78 @@ export function setProtected(sql: SqlStorage, patterns: string[]): void {
 
 export function setVisibility(sql: SqlStorage, v: "private" | "public"): void {
   sql.exec("UPDATE access_meta SET visibility = ?", v);
+}
+
+// ---- invitations (threat review H6; migrations/access/0002-invitations.sql) ----
+
+/** How long an invitation waits to be accepted. */
+export const INVITATION_TTL_MS = 7 * 86_400_000;
+/** The most new invitations a repository makes in 24 hours. */
+export const INVITATIONS_PER_DAY = 50;
+
+export interface Invitation {
+  id: number;
+  login: string;
+  type: string;
+  accountId: number;
+  /** An agent invitee's owner (login), who holds a copy and may answer for it; null for people. */
+  owner: string | null;
+  role: Role;
+  refs: string[] | null;
+  inviter: string;
+  inviterId: number | null;
+  createdAt: number;
+  expiresAt: number;
+}
+
+const toInvitation = (r: Row): Invitation => ({
+  id: r.id as number,
+  login: r.login as string,
+  type: r.type as string,
+  accountId: r.account_id as number,
+  owner: (r.owner as string | null) ?? null,
+  role: r.role as Role,
+  refs: r.refs ? (JSON.parse(r.refs as string) as string[]) : null,
+  inviter: r.inviter as string,
+  inviterId: (r.inviter_id as number | null) ?? null,
+  createdAt: r.created_at as number,
+  expiresAt: r.expires_at as number,
+});
+
+/** What inviting did: added them (they already held the role or more), invited them, or refused (the day's cap). */
+export type InviteOutcome = { added: Role | null } | { invitation: Invitation; renewed: boolean } | { limited: true };
+
+/**
+ * Invite `c`, or change their pending invitation (it keeps its id and gets a new week). Someone who
+ * already holds `c.role` or more as a collaborator is changed at once: nothing they could refuse.
+ * A new invitation counts toward the day's cap; a changed one doesn't. Expired ones are dropped first.
+ */
+export function invite(sql: SqlStorage, c: Collaborator & { id: number; owner?: string | null }, by: { login: string; id: number | null }, now: number, newId: () => number): InviteOutcome {
+  sql.exec("DELETE FROM repo_invitations WHERE expires_at <= ?", now);
+  sql.exec("DELETE FROM repo_invitations_made WHERE at <= ?", now - 86_400_000);
+  const lc = c.login.toLowerCase();
+  const held = sql.exec<{ role: Role }>("SELECT role FROM collaborators WHERE login_lc = ?", lc).toArray()[0]?.role ?? null;
+  if (held && rank(held) >= rank(c.role)) return { added: setCollaborator(sql, c) };
+  const prev = sql.exec<Row>("SELECT * FROM repo_invitations WHERE login_lc = ?", lc).toArray()[0];
+  if (!prev && sql.exec<{ n: number }>("SELECT count(*) AS n FROM repo_invitations_made").one().n >= INVITATIONS_PER_DAY) return { limited: true };
+  const id = prev ? (prev.id as number) : newId();
+  sql.exec(
+    "INSERT OR REPLACE INTO repo_invitations (id, login_lc, login, type, account_id, owner, role, refs, inviter, inviter_id, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    id, lc, c.login, c.type, c.id, c.owner ?? null, c.role, c.refs ? JSON.stringify(c.refs) : null, by.login, by.id, now, now + INVITATION_TTL_MS,
+  );
+  if (!prev) sql.exec("INSERT INTO repo_invitations_made (at) VALUES (?)", now);
+  return { invitation: toInvitation(sql.exec<Row>("SELECT * FROM repo_invitations WHERE id = ?", id).one()), renewed: !!prev };
+}
+
+/** Pending invitations, oldest first (≤ 50 a day for 7 days: ≤ 350). */
+export function invitations(sql: SqlStorage, now: number): Invitation[] {
+  return sql.exec<Row>("SELECT * FROM repo_invitations WHERE expires_at > ? ORDER BY created_at, id LIMIT 500", now).toArray().map(toInvitation);
+}
+
+/** Drop invitation `id` (cancelled, declined or accepted); `accountId` limits it to that invitee's. Returns it, or null. */
+export function dropInvitation(sql: SqlStorage, id: number, accountId?: number): Invitation | null {
+  const r = sql.exec<Row>("SELECT * FROM repo_invitations WHERE id = ?", id).toArray()[0];
+  if (!r || (accountId !== undefined && r.account_id !== accountId)) return null;
+  sql.exec("DELETE FROM repo_invitations WHERE id = ?", id);
+  return toInvitation(r);
 }
