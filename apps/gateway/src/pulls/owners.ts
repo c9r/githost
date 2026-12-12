@@ -9,8 +9,14 @@
 export interface Owners {
   /** The CODEOWNERS file used, or null if the base has none. */
   file: string | null;
-  /** Distinct owner sets: `login` or `org/team`, lower case. */
-  sets: { pattern: string; owners: string[] }[];
+  /**
+   * Distinct owner sets: `login` or `org/team`, lower case, with how many of the changed paths
+   * each decides and the first 3 of them (absent in results stored before they were counted).
+   */
+  sets: { pattern: string; owners: string[]; paths?: number; sample?: string[] }[];
+  /** Changed paths no line gives an owner, and the first 3 (absent in older stored results). */
+  unowned?: number;
+  unowned_sample?: string[];
   /** Changed paths looked at. */
   paths: number;
   /** More than 50 sets: the rest aren't listed, and the requirement can't be met by reviews. */

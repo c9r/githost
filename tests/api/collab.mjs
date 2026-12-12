@@ -512,16 +512,18 @@ export async function collab(t) {
       writeFileSync(join(ow, file), text);
     };
     // Last match wins; a reader (rita) owns src/ with bob but can't be asked; alice owns docs/.
-    put(".github/CODEOWNERS", `# owners\n*       @${walt.name}\n/src/   @${bob.name} @${rita.name}\ndocs/   @${alice.name}\n*.md    @acceptance/docs\n`);
+    // vendor/ has a line with no owners: its paths are unowned, as are paths no line matches.
+    put(".github/CODEOWNERS", `# owners\n*       @${walt.name}\n/src/   @${bob.name} @${rita.name}\ndocs/   @${alice.name}\n*.md    @acceptance/docs\n/vendor/\n`);
     put("README.md", "r\n");
     await git(ow, "add", ".");
     await git(ow, "commit", "-qm", "first");
     await git(ow, "push", "-q", remote(O, alice), "main");
     await git(ow, "checkout", "-q", "-b", "change");
-    put("src/x.txt", "x\n");
+    for (const f of ["src/x.txt", "src/y.txt", "src/z/a.txt", "src/zz.txt"]) put(f, "x\n");
     put("docs/d.txt", "d\n");
     put("notes.md", "n\n");
     put("w.txt", "w\n");
+    for (const f of ["vendor/a.c", "vendor/b.c", "vendor/c.c", "vendor/d.c"]) put(f, "v\n");
     await git(ow, "add", ".");
     await git(ow, "commit", "-qm", "change");
     await git(ow, "push", "-q", remote(O, alice), "change");
@@ -544,6 +546,15 @@ export async function collab(t) {
     const sets = got.code_owners.sets.map((x) => [x.pattern, x.owners]).sort((x, y) => (x[0] < y[0] ? -1 : 1));
     eq(sets, [["*", [lc(walt.name)]], ["*.md", ["acceptance/docs"]], ["/src/", [lc(bob.name), lc(rita.name)].sort()], ["docs/", [lc(alice.name)]]], "owner sets: the last matching line decides");
     eq(got.code_owners.truncated, false, "not truncated");
+    // How much of the change each set decides (the first 3 paths, in path order), and what no one owns.
+    const counts = Object.fromEntries(got.code_owners.sets.map((x) => [x.pattern, [x.paths, x.sample]]));
+    eq(counts, {
+      "*": [1, ["w.txt"]],
+      "*.md": [1, ["notes.md"]],
+      "/src/": [4, ["src/x.txt", "src/y.txt", "src/z/a.txt"]],
+      "docs/": [1, ["docs/d.txt"]],
+    }, "paths and sample per set");
+    eq([got.code_owners.unowned, got.code_owners.unowned_sample], [4, ["vendor/a.c", "vendor/b.c", "vendor/c.c"]], "unowned paths");
     // Unprotected: no requirement, so it merges without the owners.
     expect(!(got.merge_blockers ?? []).some((b) => b.rule === "require_code_owner_reviews"), "no rule, no blocker");
     // Asked once per head: GETting it again asks nobody new.

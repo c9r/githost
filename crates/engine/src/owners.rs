@@ -155,34 +155,72 @@ fn glob(p: &str, s: &str, b: &mut Budget) -> bool {
     go(p.as_bytes(), s.as_bytes(), b)
 }
 
-/// The deciding rule for each path, reduced to the distinct non-empty owner sets, and how many
-/// paths were looked at. Stops when `b` runs out (`b.spent()`: the sets are partial).
-pub fn owner_sets<'a>(rules: &[Rule], paths: impl Iterator<Item = &'a str>, b: &mut Budget) -> (Vec<(String, Vec<String>)>, usize) {
-    let mut sets: Vec<(String, Vec<String>)> = Vec::new();
-    let mut n = 0;
+/// Paths named in a set's or the unowned `sample`, at most.
+pub const SAMPLE: usize = 3;
+
+/// One distinct owner set: the first line that decided a path for it, its owners, how many of
+/// the paths looked at it decides, and the first `SAMPLE` of them (in diff order).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Set {
+    pub pattern: String,
+    pub owners: Vec<String>,
+    pub paths: usize,
+    pub sample: Vec<String>,
+}
+
+/// What one pass decided: the sets, the paths no line gives an owner (no line matches, or the
+/// last one that matches names no owners) with their first `SAMPLE`, and how many paths were
+/// looked at.
+#[derive(Debug, Default, PartialEq)]
+pub struct Decided {
+    pub sets: Vec<Set>,
+    pub unowned: usize,
+    pub unowned_sample: Vec<String>,
+    pub looked: usize,
+}
+
+/// The deciding rule for each path, reduced to the distinct non-empty owner sets with the paths
+/// each decides, and the paths with no owner. Stops when `b` runs out (`b.spent()`: the result
+/// is partial, and the path being matched then is in no count).
+pub fn owner_sets<'a>(rules: &[Rule], paths: impl Iterator<Item = &'a str>, b: &mut Budget) -> Decided {
+    let mut d = Decided::default();
     for p in paths {
         if b.spent() {
             break;
         }
-        n += 1;
-        let Some(r) = rules.iter().rev().find(|r| r.matches(p, b)) else { continue };
+        d.looked += 1;
+        let r = rules.iter().rev().find(|r| r.matches(p, b));
         if b.spent() {
             break; // the match found may not be the last one
         }
-        if r.owners.is_empty() {
+        let Some(r) = r.filter(|r| !r.owners.is_empty()) else {
+            d.unowned += 1;
+            if d.unowned_sample.len() < SAMPLE {
+                d.unowned_sample.push(p.to_owned());
+            }
             continue;
-        }
+        };
         let mut owners = r.owners.clone();
         owners.sort();
         owners.dedup();
-        if !sets.iter().any(|(_, o)| *o == owners) {
-            sets.push((r.pattern.clone(), owners));
+        let i = match d.sets.iter().position(|s| s.owners == owners) {
+            Some(i) => i,
+            None => {
+                d.sets.push(Set { pattern: r.pattern.clone(), owners, paths: 0, sample: Vec::new() });
+                d.sets.len() - 1
+            }
+        };
+        let s = &mut d.sets[i];
+        s.paths += 1;
+        if s.sample.len() < SAMPLE {
+            s.sample.push(p.to_owned());
         }
     }
-    (sets, n)
+    d
 }
 
-/// `{file, sets: [{pattern, owners}], paths, truncated}` for merging `head` into `base`: the
+/// `{file, sets: [{pattern, owners, paths, sample}], unowned, unowned_sample, paths, truncated}`
+/// for merging `head` into `base`: the
 /// CODEOWNERS at `base`, and every path changed between merge-base(base, head) and `head`.
 /// `file: null` (and no sets) when the base has no CODEOWNERS.
 pub fn for_merge(g: &gix::Repository, base: ObjectId, head: ObjectId) -> Res<Value> {
@@ -196,10 +234,10 @@ pub fn for_merge(g: &gix::Repository, base: ObjectId, head: ObjectId) -> Res<Val
             }
         }
     }
-    let Some((file, id)) = found else { return Ok(json!({"file": null, "sets": [], "paths": 0, "truncated": false})) };
+    let Some((file, id)) = found else { return Ok(json!({"file": null, "sets": [], "unowned": 0, "unowned_sample": [], "paths": 0, "truncated": false})) };
     let data = g.find_blob(id)?.data.clone();
     if data.len() > MAX_FILE {
-        return Ok(json!({"file": file, "sets": [], "paths": 0, "truncated": false, "error": "CODEOWNERS is over 3 MB: ignored"}));
+        return Ok(json!({"file": file, "sets": [], "unowned": 0, "unowned_sample": [], "paths": 0, "truncated": false, "error": "CODEOWNERS is over 3 MB: ignored"}));
     }
     let rules = parse(&String::from_utf8_lossy(&data));
     let from = g.merge_base(base, head).ok().flatten().map(|m| m.detach());
@@ -225,21 +263,26 @@ pub fn for_merge(g: &gix::Repository, base: ObjectId, head: ObjectId) -> Res<Val
             C::Addition { location, .. } | C::Deletion { location, .. } | C::Modification { location, .. } => paths.push(location.to_string()),
         }
     }
-    let (sets, n, truncated) = decide(&rules, paths.iter().map(String::as_str), MAX_PATHS, MAX_STEPS);
-    let sets: Vec<Value> = sets.into_iter().map(|(p, o)| json!({"pattern": p, "owners": o})).collect();
-    Ok(json!({"file": file, "sets": sets, "paths": n, "truncated": truncated}))
+    // In path order, so each sample is the first paths of its area as a reader would list them
+    // (the diff walks trees breadth-first).
+    paths.sort_unstable();
+    let (d, truncated) = decide(&rules, paths.iter().map(String::as_str), MAX_PATHS, MAX_STEPS);
+    let sets: Vec<Value> = d.sets.into_iter().map(|s| json!({"pattern": s.pattern, "owners": s.owners, "paths": s.paths, "sample": s.sample})).collect();
+    Ok(json!({"file": file, "sets": sets, "unowned": d.unowned, "unowned_sample": d.unowned_sample, "paths": d.looked, "truncated": truncated}))
 }
 
 /// Owner sets for `paths`, within the caps: at most `max_paths` paths, `steps` glob steps and
 /// MAX_SETS sets. Hitting any is `truncated` (with the sets found so far), which the gate treats
-/// as unmet: a partial answer never satisfies require_code_owner_reviews.
-pub fn decide<'a>(rules: &[Rule], paths: impl Iterator<Item = &'a str>, max_paths: usize, steps: u64) -> (Vec<(String, Vec<String>)>, usize, bool) {
+/// as unmet: a partial answer never satisfies require_code_owner_reviews. The counts are of the
+/// paths decided before a cap was hit, so when truncated they're lower bounds, and the paths of
+/// the sets past MAX_SETS are in no count shown.
+pub fn decide<'a>(rules: &[Rule], paths: impl Iterator<Item = &'a str>, max_paths: usize, steps: u64) -> (Decided, bool) {
     let mut paths = paths.peekable();
     let mut b = Budget::new(steps);
-    let (mut sets, n) = owner_sets(rules, paths.by_ref().take(max_paths), &mut b);
-    let truncated = paths.peek().is_some() || b.spent() || sets.len() > MAX_SETS;
-    sets.truncate(MAX_SETS);
-    (sets, n, truncated)
+    let mut d = owner_sets(rules, paths.by_ref().take(max_paths), &mut b);
+    let truncated = paths.peek().is_some() || b.spent() || d.sets.len() > MAX_SETS;
+    d.sets.truncate(MAX_SETS);
+    (d, truncated)
 }
 
 #[cfg(test)]
@@ -290,9 +333,10 @@ mod tests {
     #[test]
     fn sets_are_distinct_and_unowned_paths_skipped() {
         let rules = parse("* @a\n*.md @b @c\n/vendor/\n");
-        let (sets, n) = owner_sets(&rules, ["x.rs", "y.rs", "a.md", "vendor/lib.c"].into_iter(), &mut Budget::new(MAX_STEPS));
-        assert_eq!(n, 4);
-        assert_eq!(sets.iter().map(|(_, o)| o.clone()).collect::<Vec<_>>(), vec![vec!["a".to_string()], vec!["b".to_string(), "c".to_string()]]);
+        let d = owner_sets(&rules, ["x.rs", "y.rs", "a.md", "vendor/lib.c"].into_iter(), &mut Budget::new(MAX_STEPS));
+        assert_eq!(d.looked, 4);
+        assert_eq!(d.sets.iter().map(|s| s.owners.clone()).collect::<Vec<_>>(), vec![vec!["a".to_string()], vec!["b".to_string(), "c".to_string()]]);
+        assert_eq!((d.unowned, d.unowned_sample.as_slice()), (1, ["vendor/lib.c".to_string()].as_slice()));
     }
 
     #[test]
@@ -301,29 +345,47 @@ mod tests {
         let rules = parse(&format!("{} @a\n", "*a".repeat(30) + "b"));
         let long = "a".repeat(200);
         let mut b = Budget::new(100_000);
-        let (sets, n) = owner_sets(&rules, std::iter::once(long.as_str()), &mut b);
+        let d = owner_sets(&rules, std::iter::once(long.as_str()), &mut b);
         assert!(b.spent());
-        assert!(sets.is_empty());
-        assert_eq!(n, 1);
+        assert!(d.sets.is_empty());
+        assert_eq!(d.looked, 1);
+        assert_eq!(d.unowned, 0); // undecided, so in no count
         // Plenty of budget: an ordinary match spends little and isn't partial.
         let mut b = Budget::new(MAX_STEPS);
-        let (sets, _) = owner_sets(&parse("*.rs @a\n"), ["src/x.rs"].into_iter(), &mut b);
+        let d = owner_sets(&parse("*.rs @a\n"), ["src/x.rs"].into_iter(), &mut b);
         assert!(!b.spent());
-        assert_eq!(sets.len(), 1);
+        assert_eq!(d.sets.len(), 1);
     }
 
     #[test]
     fn path_cap_truncates() {
         let rules = parse("* @a\n");
         let paths: Vec<String> = (0..10).map(|i| format!("f{i}")).collect();
-        let (sets, n, truncated) = decide(&rules, paths.iter().map(String::as_str), 9, MAX_STEPS);
-        assert_eq!((sets.len(), n, truncated), (1, 9, true));
-        let (_, n, truncated) = decide(&rules, paths.iter().map(String::as_str), 10, MAX_STEPS);
-        assert_eq!((n, truncated), (10, false));
+        let (d, truncated) = decide(&rules, paths.iter().map(String::as_str), 9, MAX_STEPS);
+        assert_eq!((d.sets.len(), d.looked, d.sets[0].paths, truncated), (1, 9, 9, true));
+        let (d, truncated) = decide(&rules, paths.iter().map(String::as_str), 10, MAX_STEPS);
+        assert_eq!((d.looked, d.sets[0].paths, truncated), (10, 10, false));
         // Too many sets is truncated too.
         let text: String = (0..=MAX_SETS).map(|i| format!("f{i} @o{i}\n")).collect();
         let paths: Vec<String> = (0..=MAX_SETS).map(|i| format!("f{i}")).collect();
-        let (sets, _, truncated) = decide(&parse(&text), paths.iter().map(String::as_str), MAX_PATHS, MAX_STEPS);
-        assert_eq!((sets.len(), truncated), (MAX_SETS, true));
+        let (d, truncated) = decide(&parse(&text), paths.iter().map(String::as_str), MAX_PATHS, MAX_STEPS);
+        assert_eq!((d.sets.len(), truncated), (MAX_SETS, true));
+    }
+
+    #[test]
+    fn counts_and_samples() {
+        // Two lines with the same owners are one set (the first line names it); a line with no
+        // owners and a path no line matches are both unowned.
+        let rules = parse("/src/ @planner @rhea\n*.css @rhea @planner\n/docs/ @docs\n/docs/vendor/\n");
+        let paths = ["src/a.ts", "src/b.ts", "web/x.css", "src/c.ts", "src/d.ts", "docs/x.md", "docs/vendor/y", "README.md", "LICENSE", "Makefile"];
+        let (d, truncated) = decide(&rules, paths.into_iter(), MAX_PATHS, MAX_STEPS);
+        assert!(!truncated);
+        let s = |p: &[&str]| p.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        assert_eq!(d.sets, vec![
+            Set { pattern: "/src/".into(), owners: s(&["planner", "rhea"]), paths: 5, sample: s(&["src/a.ts", "src/b.ts", "web/x.css"]) },
+            Set { pattern: "/docs/".into(), owners: s(&["docs"]), paths: 1, sample: s(&["docs/x.md"]) },
+        ]);
+        assert_eq!((d.unowned, d.unowned_sample), (4, s(&["docs/vendor/y", "README.md", "LICENSE"])));
+        assert_eq!(d.looked, 10);
     }
 }
