@@ -1031,6 +1031,36 @@ export class Tenant extends DurableObject<Env> {
     return { rows, through: logins.length > n ? page[page.length - 1] : bound };
   }
 
+  /**
+   * V2: each of `logins`' (lower case, ≤ 64: an agent's ancestors on a collaborators page) highest
+   * role on repository `rid` here, from every source, direct grants included; null for none. By key, ≤ 64 probes.
+   */
+  roles(rid: number, logins: string[]): Record<string, ExactRole | null> | null {
+    const repo = this.sql.exec<{ owner: string }>("SELECT owner FROM repos WHERE id = ? AND deleted = 0", rid).toArray()[0];
+    const out: Record<string, ExactRole | null> = {};
+    if (!repo) return null;
+    const own = this.sql.exec<{ type: string | null; bot_owner: string | null }>("SELECT type, bot_owner FROM accounts WHERE login = ?", repo.owner).toArray()[0];
+    const orgOwned = own?.type === "Organization";
+    const baseRole = orgOwned ? fromLegacy(this.sql.exec<{ base: string | null }>("SELECT base FROM org_base").toArray()[0]?.base ?? null) : null;
+    const owners = orgOwned ? [] : [repo.owner, ...(own?.type === "Bot" && own.bot_owner ? [own.bot_owner] : [])].map((l) => l.toLowerCase());
+    for (const login of logins.slice(0, 64).map((l) => l.toLowerCase())) {
+      let role: ExactRole | null = owners.includes(login) ? "admin" : null;
+      const d = this.sql.exec<{ role: string; exact: string | null }>("SELECT role, exact FROM access WHERE lower(login) = ? AND rid = ? AND role IS NOT NULL", login, rid).toArray()[0];
+      if (d) role = maxExact(role, exactRole(d.exact) ?? fromLegacy(d.role));
+      if (orgOwned) {
+        const m = this.sql.exec<{ role: string | null }>("SELECT role FROM org_members WHERE login = ?", login).toArray()[0]?.role;
+        role = maxExact(role, m === "admin" ? "admin" : m && baseRole ? baseRole : null);
+      }
+      for (const t of this.sql.exec<{ role: string; exact: string | null }>(
+        "SELECT g.role, g.exact FROM team_members tm JOIN team_grants g ON g.tid = tm.tid JOIN teams t ON t.tid = tm.tid WHERE g.rid = ? AND tm.login = ? AND g.role IS NOT NULL AND tm.present = 1 AND t.deleted = 0",
+        rid, login,
+      ))
+        role = maxExact(role, exactRole(t.exact) ?? fromLegacy(t.role));
+      out[login] = role;
+    }
+    return out;
+  }
+
   private rank(rid: number, lc: string): number {
     return this.sql.exec<{ rk: number }>(`SELECT ${RANK_SQL()} AS rk FROM repos r WHERE r.id = ?`, ...rankArgs(lc), rid).toArray()[0]?.rk ?? 0;
   }

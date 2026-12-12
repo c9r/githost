@@ -9,11 +9,12 @@ import registry0002 from "../migrations/registry/0002-repo-facts.sql";
 import registry0004 from "../migrations/registry/0004-tenants.sql";
 import registry0005 from "../migrations/registry/0005-contract.sql";
 import registry0006 from "../migrations/registry/0006-signin-mirror.sql";
+import registry0007 from "../migrations/registry/0007-creator.sql";
 import { PUSHED_AT_STEP_MS } from "./events/emit";
 
 /** What the Registry mirrors to DB_ACCOUNTS (migrations/accounts): every row of these tables. */
 export const REGISTRY_MIRROR: readonly MirrorTable[] = [
-  { name: "accounts", key: ["id"], cols: ["id", "login_lc", "login", "type", "owner", "site_admin", "revoked", "created_at"] },
+  { name: "accounts", key: ["id"], cols: ["id", "login_lc", "login", "type", "owner", "site_admin", "revoked", "created_at", "creator_id"] },
   { name: "repos", key: ["id"], cols: ["id", "full_name_lc", "owner", "name", "handle", "created_at"] },
   // Direct grants, retired in v0.3.0 (tenants 4b's contract: every reader asks a tenant). Kept as
   // a slot: the prune cursor names a table by its place in this list.
@@ -137,6 +138,8 @@ export const REGISTRY_MIGRATIONS: readonly Migration[] = [
   // v0.3.0 contracts: direct grants and private repositories' search facts leave the directory.
   { aspect: "registry", version: 5, name: "contract", sql: registry0005 },
   { aspect: "registry", version: 6, name: "signin-mirror", sql: registry0006 },
+  // V2: an agent's creator (the authority edge), mirrored.
+  { aspect: "registry", version: 7, name: "creator", sql: registry0007 },
 ];
 
 /**
@@ -235,13 +238,13 @@ export class Registry extends DurableObject<Env> {
    * organizations are tenants of their own; a Bot belongs to its owner's tenant (its own if the
    * owner is unknown).
    */
-  private createAccount(a: { login: string; type: "User" | "Bot" | "Organization"; owner?: string | null; siteAdmin?: boolean }): { id: number; tenant: number } | null {
+  private createAccount(a: { login: string; type: "User" | "Bot" | "Organization"; owner?: string | null; siteAdmin?: boolean; creatorId?: number | null }): { id: number; tenant: number } | null {
     if (this.sql.exec("SELECT 1 FROM accounts WHERE login_lc = ?", a.login.toLowerCase()).toArray().length) return null;
     return this.ctx.storage.transactionSync(() => {
       const id = this.sql
         .exec<{ id: number }>(
-          "INSERT INTO accounts (login_lc, login, type, owner, site_admin, created_at) VALUES (?, ?, ?, ?, ?, ?) RETURNING id",
-          a.login.toLowerCase(), a.login, a.type, a.owner ?? null, a.siteAdmin ? 1 : 0, Date.now(),
+          "INSERT INTO accounts (login_lc, login, type, owner, site_admin, created_at, creator_id) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id",
+          a.login.toLowerCase(), a.login, a.type, a.owner ?? null, a.siteAdmin ? 1 : 0, Date.now(), a.type === "Bot" ? (a.creatorId ?? null) : null,
         )
         .one().id;
       const tenant = (a.type === "Bot" && a.owner ? this.tenantOfLogin(a.owner) : null) ?? id;
@@ -266,6 +269,8 @@ export class Registry extends DurableObject<Env> {
     type: "User" | "Bot" | "Organization";
     owner?: string | null;
     siteAdmin?: boolean;
+    /** V2: an agent's creator (null: a root). */
+    creatorId?: number | null;
   }): Promise<Written<{ id: number; ownerId: number | null; ownerType: AccountRef["type"] | null; tenant: number } | null>> {
     const made = this.createAccount(a);
     if (made === null) return { value: null, bookmark: null };

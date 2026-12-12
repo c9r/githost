@@ -117,15 +117,18 @@ export function initAccess(sql: SqlStorage, m: RepoMeta, collaborators: Collabor
   return true;
 }
 
-/** The policy as `login` needs it: only their own collaborator row is loaded (bounded). */
-export function policyFor(sql: SqlStorage, login: string | null): RepoPolicyPart | null {
+/**
+ * The policy as `login` needs it: only their own collaborator row is loaded (bounded), and with
+ * `chain` (V2: an agent's ancestors, ≤ 8) theirs too, which cap its role.
+ */
+export function policyFor(sql: SqlStorage, login: string | null, chain: string[] = []): RepoPolicyPart | null {
   const m = readMeta(sql);
   if (!m) return null;
   const collaborators: RepoPolicy["collaborators"] = {};
-  if (login) {
-    const c = sql.exec<Row>("SELECT role, refs FROM collaborators WHERE login_lc = ?", login.toLowerCase()).toArray()[0];
-    if (c) collaborators[login.toLowerCase()] = { role: c.role as Role, refs: c.refs ? JSON.parse(c.refs as string) : null };
-  }
+  const logins = login ? [login, ...chain.slice(0, 8)].map((l) => l.toLowerCase()) : [];
+  if (logins.length)
+    for (const c of sql.exec<Row>("SELECT login_lc, role, refs FROM collaborators WHERE login_lc IN (SELECT value FROM json_each(?))", JSON.stringify(logins)))
+      collaborators[c.login_lc as string] = { role: c.role as Role, refs: c.refs ? JSON.parse(c.refs as string) : null };
   const teams: Record<string, Role> = {};
   for (const t of sql.exec<{ team_id: number; role: Role }>("SELECT team_id, role FROM team_grants WHERE team_id IS NOT NULL LIMIT 500")) teams[String(t.team_id)] = t.role;
   return {

@@ -34,7 +34,7 @@ describe("blame provenance join", () => {
     expect("provenance_truncated" in out).toBe(false);
     const first = out.commits[oid(0)] as Record<string, unknown>;
     expect(first.sessions).toBeUndefined();
-    expect(first.provenance).toEqual({ pushed_by: { login: "a0", id: 0, type: "Bot", kind: "agent" }, on_behalf_of: { login: "o", id: 1 }, sessions: [{ url: "https://agents.example/s", via: "trailer" }] });
+    expect(first.provenance).toEqual({ pushed_by: { login: "a0", id: 0, type: "Bot", kind: "agent" }, on_behalf_of: { login: "o", id: 1 }, chain: [], sessions: [{ url: "https://agents.example/s", via: "trailer" }] });
   });
   it("one past the cap: still one call of 2000, and provenance_truncated", async () => {
     const s = stub();
