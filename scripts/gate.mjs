@@ -93,12 +93,16 @@ const SUITES = [
 // What the ui suite checks: the web UI, the gate itself, and the seed its pages are shot from.
 const PAGE_PATHS = ["apps/web/", "tests/web/", "tests/ui/"];
 const UI_PATHS = ["apps/web/", "tests/ui/", "scripts/seed-demo.mjs", "scripts/seed-ci.mjs"];
-/** Whether this checkout's change (commits since origin/main, staged, unstaged, untracked) touches any of `paths`. Unknown: yes. */
+/**
+ * Whether this checkout's change (commits since $GATE_BASE, else origin/main; staged, unstaged,
+ * untracked) touches any of `paths`. Unknown: yes. A CI job has no origin/main: its workflow
+ * passes the merge group's or pull request's base commit as GATE_BASE (.github/workflows/gate.yml).
+ */
 function touches(paths) {
   const git = (...a) => execFileSync("git", a, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
   try {
     const files = [
-      git("diff", "--name-only", "origin/main...HEAD"),
+      git("diff", "--name-only", `${process.env.GATE_BASE || "origin/main"}...HEAD`),
       git("diff", "--name-only", "HEAD"),
       git("ls-files", "--others", "--exclude-standard"),
     ].join("\n").split("\n").filter(Boolean);
