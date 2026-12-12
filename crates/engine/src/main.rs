@@ -140,6 +140,11 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
             return;
         }
     };
+    // Prewarm (gateway prewarm.ts): reaching here started the container; nothing more to do.
+    if action == "warm" {
+        req.respond(tiny_http::Response::empty(204)).ok();
+        return;
+    }
     // Counted so index runs can report whether they overlapped git work.
     let _git_op = search::GitOp::start();
     if action == "receive-pack" {
