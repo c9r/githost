@@ -2,18 +2,19 @@
 // administrators' POST /api/v3/search/reindex. Commits and issues are per repository, for the
 // repositories `repo:` names (src/search/scoped.ts): Account DO 1 (verify) + ≤5 Repo DO (access
 // and the query, one call each) + for commits engine 1 (display data from git) = ≤7.
-// Repositories: Account DO 1 + Index 1 (readable repositories) + Search DO 1, until it moves to
-// DB_ACCOUNTS.
+// Repositories: Account DO 1 + Index 1 (readable repositories) + DB_ACCOUNTS 1 (repos_fts,
+// src/search/repos.ts) = 3; with repo: the readable check is authorizeAll's instead of the Index's.
 import { engineFetch } from "../budget";
 import { json, publicOrigin } from "../env";
 import { invalid, intParam, links } from "./api";
 import { user } from "../issues/http";
-import type { EngineCommit, Search as MetaSearch, RepoRow } from "./meta";
+import type { EngineCommit, Search as MetaSearch } from "./meta";
+import { searchRepos } from "./repos";
 import { COMMIT_FIELDS, ISSUE_FIELDS, type MetaQuery, parseMeta, REPO_FIELDS } from "./metaquery";
 import { apiUrl, handleOf, htmlUrl, repoObject } from "./names";
 import type { IssueRow, Page, RepoSearchReq } from "./repo";
 import { askRepos, CANNOT, MAX_REPO_QUALIFIERS, mergePage, missingScope, withMe } from "./scoped";
-import { type SearchEnv, canReposEach, caller, readableNames, searchStub } from "./seam";
+import { type SearchEnv, canReposEach, caller, readableNames } from "./seam";
 
 /** Readable repositories one request filters to; past that, `incomplete_results`. */
 export const MAX_READABLE = 500;
@@ -145,8 +146,8 @@ async function commitDetails(env: SearchEnv, rows: { oid: string; key: string; p
 }
 
 /**
- * GET /search/repositories: still over the Search DO's repository rows, filtered to the readable
- * set (moves to DB_ACCOUNTS repos_fts in the next step, projects/platform/notebooks/search.md).
+ * GET /search/repositories: DB_ACCOUNTS's repos_fts (the Registry's names and repo_facts,
+ * mirrored), filtered to the readable set.
  */
 async function repositories(
   req: Request, env: SearchEnv, url: URL, parsed: MetaQuery, o: { sort: string | null; order: "asc" | "desc"; offset: number; per: number; page: number },
@@ -168,7 +169,7 @@ async function repositories(
   }
   const s: MetaSearch = { readable, q: { ...parsed, repos: null }, sort: o.sort, order: o.order, offset: o.offset, limit: o.per };
   const origin = publicOrigin(env, url);
-  const r = (await searchStub(env).searchRepos(s)) as { total: number; rows: (RepoRow & { score: number })[] };
+  const r = await searchRepos(env, s);
   const items = r.rows.map((x) => ({
     ...repoObject(origin, x.repo),
     description: x.description,

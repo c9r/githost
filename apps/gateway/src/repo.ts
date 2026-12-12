@@ -52,7 +52,7 @@ import { FORK_LINKS_ON_DELETE, FORK_PULLS_FOLLOWED, type ForkLinks } from "./pul
 import { type NewRelease, type Release, type ReleasePatch, type Which, ReleaseStore } from "./releases/store";
 import { type Base as ShapeBase, releaseJson } from "./releases/shape";
 import { actorOf, emit, type NewEvent, type NotifySpec, Outbox, repoIdentity, setRepoIdentity, storedEvent, touchState } from "./events/emit";
-import type { RepoEvent, StateMessage } from "./events/emit";
+import { PUSHED_AT_STEP_MS, type RepoEvent, type RepoFacts, type StateMessage } from "./events/emit";
 import * as hooks from "./hooks/store";
 import type { PreparedDelivery } from "./hooks/deliver";
 
@@ -505,16 +505,41 @@ export class Repo extends DurableObject<Env> {
       const data = { ...r, description: r.description.length > 2000 ? r.description.slice(0, 2000) + "…" : r.description };
       reviews.push({ id: r.id, kind: "review", state: r.state, updated_at: r.updatedAt, data });
     }
+    const summary = this.summary();
+    const registry = this.registryFacts(summary);
     return {
-      summary: this.summary(),
+      summary,
       reviews,
+      registry: registry?.facts,
       clear: (sent: number[]) => {
+        if (registry) this.setMeta("registry_sent", registry.mark);
         const ids = new Set(sent);
         // Only clear what was sent, and only if it hasn't changed since.
         for (const d of dirty) if (ids.has(d.id)) this.sql.exec("UPDATE reviews SET dirty = 0 WHERE id = ? AND dirty = ?", d.id, d.dirty);
         return this.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM reviews WHERE dirty > 0").one().n > 0;
       },
     };
+  }
+
+  /**
+   * What the Registry's repository search should hear (registry.ts repo_facts), or null if nothing
+   * it shows changed since the last state message that carried it (meta `registry_sent`, set once
+   * that message is sent): the description or default branch changed, or the last push is an hour
+   * or more past the pushed_at sent. So at most one message an hour per repository carries it
+   * for pushes, and the Registry is asked only for those (events/queue.ts indexConsumer).
+   */
+  private registryFacts(s: RepoSummaryRow): { facts: RepoFacts; mark: string } | null {
+    const description = s.description ?? null;
+    const branch = s.head?.replace(/^refs\/heads\//, "") ?? null;
+    const pushed = s.lastPush?.at ?? null;
+    let prev: { d: string | null; b: string | null; p: number | null } | null = null;
+    try {
+      prev = JSON.parse(this.meta("registry_sent") ?? "null");
+    } catch {}
+    const moved = pushed !== null && (prev?.p == null || pushed >= prev.p + PUSHED_AT_STEP_MS);
+    if (prev && prev.d === description && prev.b === branch && !moved) return null;
+    const p = moved ? pushed : (prev?.p ?? null);
+    return { facts: { description, default_branch: branch, pushed_at: p }, mark: JSON.stringify({ d: description, b: branch, p }) };
   }
 
   /** One event, payload untruncated: consumers re-fetch payloads the queue message left out. */
