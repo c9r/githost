@@ -69,6 +69,7 @@ const moreBranches = record.branches_total - record.branches.length;
             <Fragment slot="actions"><a class="small" href={blobPath(name, ref, record.status.path)}>View file</a></Fragment>
             {record.status.last && <p class="small muted pad">Written by <Who name={whoName(record.status.last.author)} kind={record.status.last.author.kind === "unknown" ? null : record.status.last.author.kind} forWhom={record.status.last.author.owner} link={false} size={16} /> · changed <Time at={at(record.status.last)} /></p>}
                         {statusHtml ? <article class:list={["markdown status-body", { long }]} set:html={statusHtml.html} /> : <pre class:list={["status-body", { long }]}>{record.status.markdown}</pre>}
+            {record.plan && <p class="small status-more"><span class="muted">Plan:</span> <a href={blobPath(name, ref, record.plan.path)}>{plain(record.plan.heading)}</a></p>}
             {long && <p class="small status-more"><a href={blobPath(name, ref, record.status.path)}>Read the whole status</a></p>}
           </Box>
         )}
@@ -88,6 +89,7 @@ const moreBranches = record.branches_total - record.branches.length;
                   <span class="people">{p.authors.map((a) => <Who name={whoName(a)} kind={a.kind === "unknown" ? null : a.kind} forWhom={a.owner} link={false} />)}</span>
                 </div>
                 {line && <p class="p-status clamp">{plain(line)}</p>}
+                {p.plan && <p class="p-plan small"><span class="muted">Plan:</span> <a href={blobPath(name, ref, p.plan.path)}>{plain(p.plan.heading)}</a></p>}
                 <p class="small muted p-last">
                   {p.branch ? (
                     <>
@@ -190,6 +192,7 @@ const moreBranches = record.branches_total - record.branches.length;
   .p-name :global(.dir-icon) { color: var(--fg-muted); }
   .people { display: inline-flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); }
   .p-status { margin: var(--space-1) 0 0; }
+  .p-plan { margin: var(--space-1) 0 0; }
   .p-last { margin: var(--space-1) 0 0; overflow-wrap: anywhere; }
   .subject { color: inherit; }
   .note { display: flex; gap: var(--space-3); align-items: flex-start; }
