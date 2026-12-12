@@ -4,7 +4,8 @@
 //
 // Names: on the surface it is only ever a pull request. `reviews` and `refs/reviews/<n>` are
 // internal; each act's event is the pull_request family's, from record(). (The old `review.*`
-// emits are gone; repo_events rows from before keep them, and every reader leaves them out.)
+// events were removed in v0.3.0; repo_events rows from before keep them, and every reader leaves
+// them out.)
 import { forgetPull, watchMerge } from "../overlap/store";
 import { type PullProvenance, pullProvenance } from "../provenance/store";
 import type { Kind } from "../registry";
@@ -43,7 +44,7 @@ export const reviewRef = (id: number) => `refs/reviews/${id}`;
 export const pullRef = (id: number) => `refs/pull/${id}/head`;
 
 /** Title and description come from the issue part. */
-export const REVIEW_COLS = `r.id, i.title, i.body AS description, r.target, r.topic, r.author, r.author_kind AS authorKind, r.state, r.head, r.base, r.revision,
+export const REVIEW_COLS = `r.id, i.title, i.body AS description, r.target, r.topic, r.author, r.author_kind AS authorKind, r.author_id AS authorId, r.author_owner AS authorOwner, r.state, r.head, r.base, r.revision,
   r.merged_oid AS mergedOid, r.merged_by AS mergedBy, r.created_at AS createdAt, r.updated_at AS updatedAt, r.waiting_on AS waitingOn`;
 export const REVIEW_FROM = "reviews r JOIN issues i ON i.number = r.id";
 
@@ -849,19 +850,4 @@ export function mergePull(
   // "Fixes #n" in its description closes those issues when it lands on the default branch.
   if (m.intoDefault) closeFromPull(db, a, mustIssue(db.sql, n), m.merged, now);
   return { error: null, review: review(db.sql, n) };
-}
-
-/** Did `name` approve the current head (as their latest verdict on it, not dismissed)? */
-export function approvedBy(sql: SqlStorage, n: number, name: string): boolean {
-  const r = review(sql, n);
-  if (!r) return false;
-  const v = sql
-    .exec<{ state: string }>(
-      "SELECT state FROM verdicts WHERE review = ? AND by = ? AND revision = ? AND verdict IN ('approve', 'reject') ORDER BY id DESC LIMIT 1",
-      n,
-      name,
-      r.revision,
-    )
-    .toArray()[0];
-  return v?.state === "APPROVED";
 }

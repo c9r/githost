@@ -253,7 +253,8 @@ describe("queues", () => {
     const big = "y".repeat(130_000);
     const stub = repoStub(env, "acceptance/trunc");
     const { review } = await stub.propose({ repo: "trunc", name: "admin", kind: "admin" }, { target: "refs/heads/main", topic: "", head: A, title: "t", description: null, reason: "api" });
-    await stub.comment({ repo: "trunc", name: "admin", kind: "admin" }, review.id, { body: big, path: null, line: null, revision: null });
+    // The Repo DO write POST …/issues/:n/comments makes (that route caps a body at 65,536 characters).
+    expect("ok" in (await stub.collab({ repo: "trunc", name: "admin", kind: "admin" }, { op: "comment", n: review.id, body: big }))).toBe(true);
     const f = await until(
       () => call("GET", "/api/events?repo=trunc&types=issue_comment"),
       (r) => r.json.events.length === 1,
@@ -264,7 +265,7 @@ describe("queues", () => {
     expect(f.json.events[0].body).toBe(`${big.slice(0, 279)}…`);
     const v3 = await call("GET", "/api/v3/repos/acceptance/trunc/events?per_page=100");
     expect(v3.status).toBe(200);
-    // The review.* alias is left out (CHANGELOG 0.1.0); its issue_comment twin carries the body.
+    // No review.* events (removed in v0.3.0); the issue_comment carries the body.
     const list = v3.json as { type: string; payload: { body?: string; comment?: { body?: string } } }[];
     expect(list.filter((x) => x.type.startsWith("Review")).map((x) => x.type)).toEqual([]);
     const whole = list.find((x) => (x.payload.comment?.body ?? x.payload.body)?.startsWith("yyy"));
@@ -464,7 +465,7 @@ describe("notifications", () => {
     await call("POST", "/api/repos", { name: "notes", writers: ["n-alice"], readers: ["n-rita"] });
     const stub = repoStub(env, "acceptance/notes");
     const { review } = await stub.propose({ repo: "notes", name: "n-alice", kind: "agent" }, { target: "refs/heads/main", topic: "", head: A, title: "Please look", description: null, reason: "api" });
-    expect((await call("POST", `/api/repos/notes/reviews/${review.id}/comments`, { body: "looks off" }, ri.auth)).status).toBe(201);
+    expect((await call("POST", `/api/repos/notes/issues/${review.id}/comments`, { body: "looks off" }, ri.auth)).status).toBe(201);
     const list = await until(
       () => call("GET", "/api/v3/notifications", undefined, al.auth),
       (r) => r.json.length === 1,
@@ -483,7 +484,7 @@ describe("notifications", () => {
     expect((await call("GET", "/api/v3/notifications", undefined, al.auth)).json).toEqual([]);
     expect((await call("GET", "/api/v3/notifications?all=true", undefined, al.auth)).json[0].unread).toBe(false);
     // A second comment makes the same thread unread again; marking all read clears it.
-    await call("POST", `/api/repos/notes/reviews/${review.id}/comments`, { body: "still off" }, ri.auth);
+    await call("POST", `/api/repos/notes/issues/${review.id}/comments`, { body: "still off" }, ri.auth);
     await until(() => call("GET", "/api/v3/notifications/count", undefined, al.auth), (r) => r.json.unread === 1, "unread again");
     expect((await call("PUT", "/api/v3/notifications", {}, al.auth)).status).toBe(202);
     expect((await call("GET", "/api/v3/notifications/count", undefined, al.auth)).json).toEqual({ unread: 0 });
