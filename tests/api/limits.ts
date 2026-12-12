@@ -8,9 +8,10 @@
 //
 // Tiny limits keep it fast, so it serves its own host with GITHOST_RATE_LIMITS (scripts/serve.ts
 // passes it as RATE_LIMITS; tests only, never set in production): core 6, graphql 4, 3 writes a
-// minute, 20 page views, a 5-second window. run.mjs runs this as a child on a free port of its own.
-//   node tests/api/limits.mjs --serve        (or PORT=… against a host served with those limits)
+// minute, 20 page views, a 5-second window. run.ts runs this as a child on a free port of its own.
+//   node tests/api/limits.ts --serve        (or PORT=… against a host served with those limits)
 import { execFile, spawn } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import { createWriteStream, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -19,7 +20,40 @@ import { fileURLToPath } from "node:url";
 import { Octokit } from "@octokit/rest";
 import { throttling } from "@octokit/plugin-throttling";
 import { servePort } from "../port.ts";
-import { auditCheck, installRecorder } from "./budget.mjs";
+import { auditCheck, installRecorder } from "./budget.ts";
+import type { CallOpts, Helpers, ShResult } from "./types.ts";
+
+/** A principal made through POST /acceptance/agents or /api/users: its name and token. */
+interface Account {
+  name: string;
+  token: string;
+  id: number;
+}
+/** One bucket of GET /rate_limit. */
+interface RateInfo {
+  limit: number;
+  used: number;
+  remaining: number;
+  reset: number;
+}
+interface RateLimitBody {
+  rate: RateInfo;
+  resources: { core: RateInfo; graphql: RateInfo };
+}
+/** An error body (GitHub-shaped): the message and where the docs are. */
+interface ApiError {
+  message: string;
+  documentation_url: string;
+}
+/** An agent's or account's own rate-limit caps, as the owner's and the administrator's forms answer. */
+interface RateCaps {
+  rate_limit: unknown;
+}
+/** A throttling plugin callback's record. */
+interface Seen {
+  after: number;
+  url: string;
+}
 
 export const LIMITS = { core: 6, graphql: 4, minute: 3, hour: 100, windowS: 5, web: 20 };
 
@@ -32,57 +66,57 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const tmp = mkdtempSync(join(process.env.GITHOST_TEST_TMP || tmpdir(), "githost-limits-"));
 console.log(`scratch: ${tmp}`);
 let failures = 0;
-let server = null;
+let server: ChildProcess | null = null;
 process.on("exit", () => {
-  if (server) try { process.kill(-server.pid, "SIGTERM"); } catch {}
+  if (server) try { process.kill(-server.pid!, "SIGTERM"); } catch {}
   rmSync(tmp, { recursive: true, force: true });
 });
-for (const [sig, code] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]]) process.once(sig, () => process.exit(code));
+for (const [sig, code] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]] as [NodeJS.Signals, number][]) process.once(sig, () => process.exit(code));
 
-const expect = (c, msg) => {
+const expect: Helpers["expect"] = (c, msg) => {
   if (!c) throw new Error(msg);
 };
-const eq = (a, b, what) => expect(JSON.stringify(a) === JSON.stringify(b), `${what}: got ${JSON.stringify(a)}, want ${JSON.stringify(b)}`);
-async function check(name, fn) {
+const eq: Helpers["eq"] = (a, b, what) => expect(JSON.stringify(a) === JSON.stringify(b), `${what}: got ${JSON.stringify(a)}, want ${JSON.stringify(b)}`);
+async function check(name: string, fn: () => unknown) {
   const t = Date.now();
   try {
     await fn();
     console.log(`PASS ${name} (${Date.now() - t} ms)`);
   } catch (e) {
     failures++;
-    console.log(`FAIL ${name}: ${e.message}`);
+    console.log(`FAIL ${name}: ${(e as Error).message}`);
   }
 }
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const sh = (cmd, args, cwd) =>
-  new Promise((resolve) =>
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const sh = (cmd: string, args: string[], cwd?: string) =>
+  new Promise<ShResult>((resolve) =>
     execFile(cmd, args, { cwd, env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_AUTHOR_NAME: "T", GIT_AUTHOR_EMAIL: "t@x", GIT_COMMITTER_NAME: "T", GIT_COMMITTER_EMAIL: "t@x" } }, (err, stdout, stderr) =>
-      resolve({ code: err ? (err.code ?? 1) : 0, stdout, stderr }),
+      resolve({ code: err ? ((err.code as number | undefined) ?? 1) : 0, stdout, stderr }),
     ),
   );
-async function git(cwd, ...args) {
+async function git(cwd: string, ...args: string[]) {
   const r = await sh("git", args, cwd);
   if (r.code) throw new Error(`git ${args.join(" ")}: ${r.stderr}`);
   return r.stdout.trim();
 }
 
-async function call(method, path, { auth = `Bearer ${TOKEN}`, body, headers = {} } = {}) {
+async function call<T = unknown>(method: string, path: string, { auth = `Bearer ${TOKEN}`, body, headers = {} }: CallOpts = {}) {
   const res = await fetch(BASE + path, {
     method,
     headers: { ...(auth ? { authorization: auth } : {}), ...(body !== undefined ? { "content-type": "application/json" } : {}), ...headers },
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
   const text = await res.text();
-  let json = null;
+  let json: unknown = null;
   try {
     json = JSON.parse(text);
   } catch {}
-  const h = (k) => res.headers.get(k);
+  const h = (k: string) => res.headers.get(k);
   const rate = { limit: h("x-ratelimit-limit"), remaining: h("x-ratelimit-remaining"), used: h("x-ratelimit-used"), reset: h("x-ratelimit-reset"), resource: h("x-ratelimit-resource") };
-  return { status: res.status, json, text, headers: res.headers, rate, sub: Number(h("x-githost-subrequests")) };
+  return { status: res.status, json: json as T, text, headers: res.headers, rate, sub: Number(h("x-githost-subrequests")) };
 }
-async function ok(method, path, opts) {
-  const r = await call(method, path, opts);
+async function ok<T = unknown>(method: string, path: string, opts?: CallOpts): Promise<T> {
+  const r = await call<T>(method, path, opts);
   if (r.status >= 300) throw new Error(`${method} ${path} → ${r.status} ${r.text}`);
   return r.json;
 }
@@ -96,7 +130,7 @@ async function serve() {
     detached: true,
   });
   child.stderr.pipe(log);
-  await new Promise((resolve, reject) => {
+  await new Promise<void>((resolve, reject) => {
     const t = setTimeout(() => reject(new Error("no ready line")), 600_000);
     createInterface({ input: child.stdout }).on("line", (l) => {
       log.write(l + "\n");
@@ -108,7 +142,7 @@ async function serve() {
 }
 
 /** Wait for `who`'s window to end (its reset, in epoch seconds), plus a little. */
-async function afterReset(reset) {
+async function afterReset(reset: string | null) {
   const ms = Number(reset) * 1000 - Date.now() + 300;
   if (ms > 0) await sleep(ms);
 }
@@ -116,9 +150,9 @@ async function afterReset(reset) {
 async function main() {
   if (process.argv.includes("--serve")) server = await serve();
   const R = `rl${Date.now().toString(36)}`;
-  const agent = async (n) => ok("POST", "/acceptance/agents", { body: { name: `${n}-${R}` } });
-  const bearer = (a) => `Bearer ${a.token}`;
-  const v3 = (p) => `/api/v3${p}`;
+  const agent = async (n: string) => ok<Account>("POST", "/acceptance/agents", { body: { name: `${n}-${R}` } });
+  const bearer = (a: Account) => `Bearer ${a.token}`;
+  const v3 = (p: string) => `/api/v3${p}`;
 
   await check("headers on every /api/v3 answer (200, 404, 401) and GET /rate_limit, which is free", async () => {
     const a = await agent("hdr");
@@ -129,7 +163,7 @@ async function main() {
     eq([nf.status, nf.rate.used], [404, "2"], "a 404 counts and says so");
     const no = await call("GET", v3("/no/such/route"), { auth: bearer(a) });
     eq([no.status, no.rate.used], [404, "3"], "an unknown path counts too");
-    const rl = await call("GET", v3("/rate_limit"), { auth: bearer(a) });
+    const rl = await call<RateLimitBody>("GET", v3("/rate_limit"), { auth: bearer(a) });
     eq([rl.status, rl.rate.used], [200, "3"], "GET /rate_limit costs nothing");
     eq(Object.keys(rl.json.resources).sort(), ["core", "graphql"], "resources");
     eq([rl.json.rate.limit, rl.json.rate.used, rl.json.rate.remaining], [6, 3, 3], "rate");
@@ -141,19 +175,19 @@ async function main() {
 
   await check("primary limit: 403 with GitHub's message, X-RateLimit-Remaining 0 and Retry-After; reset starts a new window", async () => {
     const a = await agent("prim");
-    const me = await ok("GET", v3("/user"), { auth: bearer(a) });
+    const me = await ok<Account>("GET", v3("/user"), { auth: bearer(a) });
     for (let i = 2; i <= LIMITS.core; i++) eq((await call("GET", v3("/user"), { auth: bearer(a) })).rate.remaining, String(LIMITS.core - i), `request ${i}`);
-    const r = await call("GET", v3("/user"), { auth: bearer(a) });
+    const r = await call<ApiError>("GET", v3("/user"), { auth: bearer(a) });
     eq([r.status, r.rate.remaining, r.rate.used], [403, "0", String(LIMITS.core)], "refused, not counted");
     expect(r.json.message.startsWith(`API rate limit exceeded for user ID ${me.id}.`), `message: ${r.json.message}`);
     expect(r.json.documentation_url.includes("rate-limits"), "documentation_url");
     expect(Number(r.headers.get("retry-after")) >= 1, "retry-after");
-    const rl = await call("GET", v3("/rate_limit"), { auth: bearer(a) });
+    const rl = await call<RateLimitBody>("GET", v3("/rate_limit"), { auth: bearer(a) });
     eq([rl.status, rl.json?.rate?.remaining], [200, 0], "GET /rate_limit answers at 0");
     // Conditional requests are refused too once nothing remains.
     eq((await call("GET", v3("/user"), { auth: bearer(a), headers: { "if-none-match": 'W/"x"' } })).status, 403, "conditional at 0");
     // GraphQL is its own bucket.
-    const g = await call("POST", "/api/graphql", { auth: bearer(a), body: { query: "query { viewer { login } }" } });
+    const g = await call<{ data?: { viewer?: { login: string } } }>("POST", "/api/graphql", { auth: bearer(a), body: { query: "query { viewer { login } }" } });
     eq([g.status, g.json?.data?.viewer?.login, g.rate.resource, g.rate.used], [200, a.name, "graphql", "1"], "graphql still answers");
     await afterReset(r.rate.reset);
     const n = await call("GET", v3("/user"), { auth: bearer(a) });
@@ -176,14 +210,14 @@ async function main() {
     eq(changed.sub, first.sub + 1, "the late charge is one more subrequest");
     const ims = await call("GET", v3("/user"), { auth: bearer(a), headers: { "if-modified-since": new Date(0).toUTCString() } });
     eq([ims.status, ims.rate.used], [200, "3"], "If-Modified-Since: the same");
-    const rl = await ok("GET", v3("/rate_limit"), { auth: bearer(a) });
+    const rl = await ok<RateLimitBody>("GET", v3("/rate_limit"), { auth: bearer(a) });
     eq(rl.rate.used, 3, "the late charges are stored");
   });
 
   await check("secondary limit: content-creating writes past 3 a minute get 429 with Retry-After", async () => {
     const a = await agent("sec");
     for (let i = 0; i < LIMITS.minute; i++) eq((await call("PATCH", v3("/user"), { auth: bearer(a), body: { bio: `b${i}` } })).status, 200, `write ${i + 1}`);
-    const r = await call("PATCH", v3("/user"), { auth: bearer(a), body: { bio: "one too many" } });
+    const r = await call<ApiError>("PATCH", v3("/user"), { auth: bearer(a), body: { bio: "one too many" } });
     eq(r.status, 429, "refused");
     expect(/secondary rate limit/.test(r.json.message), `message: ${r.json.message}`);
     const after = Number(r.headers.get("retry-after"));
@@ -195,33 +229,33 @@ async function main() {
   });
 
   await check("owners cap their agents (PATCH /user/agents/:login, the org form); only an administrator sets more than the default", async () => {
-    const pia = await ok("POST", "/api/users", { body: { login: `pia-${R}` } });
-    // pia makes more than 6 requests and 3 writes a minute here: her caps go up, as tests/api/unthrottle.mjs does.
+    const pia = await ok<Account>("POST", "/api/users", { body: { login: `pia-${R}` } });
+    // pia makes more than 6 requests and 3 writes a minute here: her caps go up, as tests/api/unthrottle.ts does.
     await ok("PATCH", v3(`/admin/users/${pia.name}/rate_limit`), { body: { rate_limit: { core: 100, writes_per_minute: 100 } } });
     const bot = `pia-bot-${R}`;
     eq((await call("POST", v3("/user/agents"), { auth: bearer(pia), body: { login: bot } })).status, 201, "agent");
-    const tok = (await ok("POST", v3(`/users/${bot}/tokens`), { auth: bearer(pia), body: { name: "t", permissions: { metadata: "read" } } })).token;
+    const tok = (await ok<{ token: string }>("POST", v3(`/users/${bot}/tokens`), { auth: bearer(pia), body: { name: "t", permissions: { metadata: "read" } } })).token;
     const set = await call("PATCH", v3(`/user/agents/${bot}`), { auth: bearer(pia), body: { rate_limit: { core: 2 } } });
     eq([set.status, set.json], [200, { login: bot, rate_limit: { core: 2 } }], "set");
     eq((await call("PATCH", v3(`/user/agents/${bot}`), { auth: bearer(pia), body: { rate_limit: { core: LIMITS.core + 1 } } })).status, 422, "over the default");
-    const other = await ok("POST", "/api/users", { body: { login: `oli-${R}` } });
+    const other = await ok<Account>("POST", "/api/users", { body: { login: `oli-${R}` } });
     eq((await call("PATCH", v3(`/user/agents/${bot}`), { auth: bearer(other), body: { rate_limit: { core: 1 } } })).status, 404, "someone else's agent");
     const r1 = await call("GET", v3("/user"), { auth: `Bearer ${tok}` });
     eq([r1.status, r1.rate.limit, r1.rate.remaining], [200, "2", "1"], "capped");
     await call("GET", v3("/user"), { auth: `Bearer ${tok}` });
     eq((await call("GET", v3("/user"), { auth: `Bearer ${tok}` })).status, 403, "refused at its cap");
-    eq((await call("PATCH", v3(`/user/agents/${bot}`), { auth: bearer(pia), body: { rate_limit: null } })).json.rate_limit, null, "cleared");
+    eq((await call<RateCaps>("PATCH", v3(`/user/agents/${bot}`), { auth: bearer(pia), body: { rate_limit: null } })).json.rate_limit, null, "cleared");
     eq((await call("GET", v3("/user"), { auth: `Bearer ${tok}` })).rate.limit, String(LIMITS.core), "back to the default");
     // The org form: the administrator on the acceptance org, within the defaults.
     const acc = await agent("capped");
     await ok("GET", v3("/users/acceptance")); // the built-in org exists once anything asks for it (agents.ts ownerOf doesn't)
-    const org = await call("PATCH", v3(`/orgs/acceptance/agents/${acc.name}`), { body: { rate_limit: { graphql: 1 } } });
+    const org = await call<RateCaps>("PATCH", v3(`/orgs/acceptance/agents/${acc.name}`), { body: { rate_limit: { graphql: 1 } } });
     eq([org.status, org.json?.rate_limit], [200, { graphql: 1 }], "org form");
     eq((await call("PATCH", v3(`/orgs/acceptance/agents/${acc.name}`), { body: { rate_limit: { core: 100 } } })).status, 422, "org form: not above the default");
     // The site administrator's form (any account) sets more, and the secondary limit's too; nobody else may.
     eq((await call("PATCH", v3(`/admin/users/${acc.name}/rate_limit`), { auth: bearer(pia), body: { rate_limit: { core: 100 } } })).status, 403, "not an administrator");
     eq((await call("PATCH", v3(`/user/agents/${bot}`), { auth: bearer(pia), body: { rate_limit: { writes_per_minute: 1 } } })).status, 422, "owners don't set the secondary limit");
-    const adm = await call("PATCH", v3(`/admin/users/${acc.name}/rate_limit`), { body: { rate_limit: { core: 100, writes_per_minute: 1 } } });
+    const adm = await call<RateCaps>("PATCH", v3(`/admin/users/${acc.name}/rate_limit`), { body: { rate_limit: { core: 100, writes_per_minute: 1 } } });
     eq([adm.status, adm.json?.rate_limit], [200, { core: 100, writes_per_minute: 1 }], "admin form sets more");
     const r = await call("GET", v3("/user"), { auth: bearer(acc) });
     eq([r.rate.limit, r.rate.remaining], ["100", "99"], "the raised cap");
@@ -230,9 +264,9 @@ async function main() {
   });
 
   await check("browsing the UI doesn't count: its server side calls the API through the UiApi entrypoint", async () => {
-    const ivy = await ok("POST", "/api/users", { body: { login: `ivy-${R}` } });
-    const before = (await ok("GET", v3("/rate_limit"), { auth: bearer(ivy) })).rate.used;
-    const s = await ok("POST", "/api/session", { auth: null, body: { name: ivy.name, token: ivy.token } });
+    const ivy = await ok<Account>("POST", "/api/users", { body: { login: `ivy-${R}` } });
+    const before = (await ok<RateLimitBody>("GET", v3("/rate_limit"), { auth: bearer(ivy) })).rate.used;
+    const s = await ok<{ session: string }>("POST", "/api/session", { auth: null, body: { name: ivy.name, token: ivy.token } });
     const cookie = `githost_session=${s.session}`;
     // Each page reads /api/v3 (tokens: GET /user/tokens; agents: GET /user/agents); more pages than the limit.
     for (let i = 0; i < LIMITS.core + 2; i++)
@@ -241,13 +275,13 @@ async function main() {
         await r.text();
         eq(r.status, 200, `${page} #${i + 1}`);
       }
-    eq((await ok("GET", v3("/rate_limit"), { auth: bearer(ivy) })).rate.used, before, "X-RateLimit-Used unchanged");
+    eq((await ok<RateLimitBody>("GET", v3("/rate_limit"), { auth: bearer(ivy) })).rate.used, before, "X-RateLimit-Used unchanged");
     eq((await call("GET", v3("/user"), { auth: bearer(ivy) })).status, 200, "the API still answers");
   });
 
   await check("an agent scraping the UI's pages meets the page-view limit: a 429 githost page with Retry-After", async () => {
     const a = await agent("scrape");
-    const s = await ok("POST", "/api/session", { auth: null, body: { name: a.name, token: a.token } });
+    const s = await ok<{ session: string }>("POST", "/api/session", { auth: null, body: { name: a.name, token: a.token } });
     const cookie = `githost_session=${s.session}`;
     const page = async () => {
       const r = await fetch(BASE + "/settings/tokens", { headers: { cookie } });
@@ -296,7 +330,7 @@ async function main() {
 
   await check("the admin token is exempt", async () => {
     for (let i = 0; i < LIMITS.core + 3; i++) {
-      const r = await call("GET", v3("/rate_limit"));
+      const r = await call<RateLimitBody>("GET", v3("/rate_limit"));
       eq([r.status, r.rate.remaining], [200, String(LIMITS.core)], `admin #${i + 1}`);
     }
     for (let i = 0; i < LIMITS.minute + 1; i++) eq((await call("GET", v3("/users/acceptance"))).status, 200, "admin reads");
@@ -308,10 +342,10 @@ async function main() {
     // RateLimiterObject), so a window may roll over while this runs and start
     // the count again: one fixed count of requests flakes under load. Ask until refused (for up
     // to 3 minutes): never before the 61st request, and some window always fills.
-    let r, n = 0;
+    let r: Awaited<ReturnType<typeof call<ApiError>>>, n = 0;
     const until = Date.now() + 180_000;
     do {
-      r = await call("GET", v3("/users/acceptance"), { auth: null, headers: ip });
+      r = await call<ApiError>("GET", v3("/users/acceptance"), { auth: null, headers: ip });
       n++;
     } while (r.status === 200 && Date.now() < until);
     expect(r.status !== 200, `never refused in ${n} requests`);
@@ -333,24 +367,24 @@ async function main() {
     writeFileSync(join(w, "f.txt"), "0\n");
     await git(w, "add", ".");
     await git(w, "commit", "-qm", "c0");
-    const before = (await ok("GET", v3("/rate_limit"), { auth: bearer(a) })).rate;
+    const before = (await ok<RateLimitBody>("GET", v3("/rate_limit"), { auth: bearer(a) })).rate;
     await git(w, "push", "-q", url, "main");
-    const after = (await ok("GET", v3("/rate_limit"), { auth: bearer(a) })).rate;
+    const after = (await ok<RateLimitBody>("GET", v3("/rate_limit"), { auth: bearer(a) })).rate;
     // info/refs and receive-pack, 1 each (or the push outlasted the 5 s test window).
     expect(after.reset !== before.reset || after.used === before.used + 2, `a push counts 2 (before ${JSON.stringify(before)}, after ${JSON.stringify(after)})`);
-    let last;
+    let last: Awaited<ReturnType<typeof call>> | undefined;
     for (let i = 0; i <= LIMITS.core; i++) last = await call("GET", v3("/user"), { auth: bearer(a) });
-    eq(last.status, 403, "the API refuses it");
+    eq(last!.status, 403, "the API refuses it");
     const refused = await sh("git", ["ls-remote", url], tmp);
     expect(refused.code !== 0 && /rate limit exceeded/.test(refused.stderr), `git refused in GitHub's words: ${refused.code} ${refused.stderr}`);
-    eq((await ok("GET", `/acceptance/repos/${repo}/log`)).length, 1, "/acceptance answers");
+    eq((await ok<unknown[]>("GET", `/acceptance/repos/${repo}/log`)).length, 1, "/acceptance answers");
   });
 
   await check("GraphQL: points per query, refused past the limit with the graphql resource", async () => {
     const a = await agent("gql");
     const q = { query: "query { viewer { login } }" };
     for (let i = 1; i <= LIMITS.graphql; i++) eq((await call("POST", "/api/graphql", { auth: bearer(a), body: q })).rate.used, String(i), `query ${i}`);
-    const r = await call("POST", "/api/graphql", { auth: bearer(a), body: q });
+    const r = await call<ApiError>("POST", "/api/graphql", { auth: bearer(a), body: q });
     eq([r.status, r.rate.resource, r.rate.remaining], [403, "graphql", "0"], "refused");
     expect(/API rate limit exceeded for user ID/.test(r.json.message), r.json.message);
     eq((await call("GET", v3("/user"), { auth: bearer(a) })).status, 200, "core is its own bucket");
@@ -358,7 +392,7 @@ async function main() {
 
   await check("Octokit's throttling plugin reacts to the headers: onRateLimit (primary), onSecondaryRateLimit (secondary)", async () => {
     const a = await agent("octo");
-    const seen = { primary: [], secondary: [] };
+    const seen: { primary: Seen[]; secondary: Seen[] } = { primary: [], secondary: [] };
     const Throttled = Octokit.plugin(throttling);
     const octo = new Throttled({
       auth: a.token,

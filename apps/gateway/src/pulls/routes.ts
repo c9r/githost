@@ -565,7 +565,7 @@ export const pullRoutes: Route[] = [
     // (viewer, blockers, a fork that's gone), its first 100 reviews and first 100 review comments,
     // all from the same Repo DO call (pullView), as {pull, reviews, review_comments}: {status,
     // body, link} each, like a bundle (issues/http.ts). Fixed: GET pull's calls exactly;
-    // tests/api/audit.mjs holds it to its ceiling. The conversation is …/issues/:n/page, the
+    // tests/api/audit.ts holds it to its ceiling. The conversation is …/issues/:n/page, the
     // sidebar's menus …/issues/:n/lists.
     method: "GET",
     pattern: "/pulls/:number/page",
@@ -601,7 +601,7 @@ export const pullRoutes: Route[] = [
     // and combined status (CI's store on the same sql, as GET …/commits/:sha/check-runs and
     // …/status answer them; null without checks:read), and the base's required check contexts.
     // Fixed: GET pull's calls exactly, a 304 before the engine as GET pull does; the validator
-    // is the Repo DO's version, which CI's writes move too. tests/api/audit.mjs holds it.
+    // is the Repo DO's version, which CI's writes move too. tests/api/audit.ts holds it.
     method: "GET",
     pattern: "/pulls/:number/view",
     action: "pulls:read",

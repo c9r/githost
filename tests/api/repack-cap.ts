@@ -6,8 +6,8 @@
 // checks it end to end: such a clone, served by the Worker and not the engine, passes fsck --full.
 //
 // It serves its own host with a 200 KB cap (GITHOST_REPACK_MAX_BYTES), so packs over 100 KB are
-// frozen. run.mjs runs it as a child on a free port of its own.
-//   node tests/api/repack-cap.mjs --serve
+// frozen. run.ts runs it as a child on a free port of its own.
+//   node tests/api/repack-cap.ts --serve
 import { execFile, spawn } from "node:child_process";
 import { createWriteStream, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
@@ -15,6 +15,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
+import type { ChildProcess } from "node:child_process";
+import type { Principal, ShResult } from "./types.ts";
 import { servePort } from "../port.ts";
 
 const PORT = process.argv.includes("--serve") ? await servePort() : Number(process.env.PORT || 8792);
@@ -25,31 +27,31 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const tmp = mkdtempSync(join(process.env.GITHOST_TEST_TMP || tmpdir(), "githost-repack-cap-"));
 let failures = 0;
 
-const expect = (c, msg) => {
+const expect: (c: unknown, msg: string) => asserts c = (c, msg) => {
   if (!c) throw new Error(msg);
 };
-async function check(name, fn) {
+async function check(name: string, fn: () => Promise<void>) {
   const t = Date.now();
   try {
     await fn();
     console.log(`PASS ${name} (${Date.now() - t} ms)`);
   } catch (e) {
     failures++;
-    console.log(`FAIL ${name}: ${e.message}`);
+    console.log(`FAIL ${name}: ${(e as Error).message}`);
   }
 }
-const sh = (cmd, args, cwd, env = {}) =>
-  new Promise((resolve) =>
+const sh = (cmd: string, args: string[], cwd?: string, env: Record<string, string> = {}) =>
+  new Promise<ShResult>((resolve) =>
     execFile(cmd, args, { cwd, maxBuffer: 1 << 26, env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_AUTHOR_NAME: "T", GIT_AUTHOR_EMAIL: "t@x", GIT_COMMITTER_NAME: "T", GIT_COMMITTER_EMAIL: "t@x", ...env } }, (err, stdout, stderr) =>
-      resolve({ code: err ? (err.code ?? 1) : 0, stdout, stderr }),
+      resolve({ code: err ? ((err.code as number | undefined) ?? 1) : 0, stdout, stderr }),
     ),
   );
-async function git(cwd, ...args) {
+async function git(cwd: string, ...args: string[]) {
   const r = await sh("git", args, cwd);
   if (r.code) throw new Error(`git ${args.join(" ")}: ${r.stderr}`);
   return r.stdout.trim();
 }
-async function ok(method, path, body) {
+async function ok<T = unknown>(method: string, path: string, body?: unknown): Promise<T> {
   const res = await fetch(BASE + path, {
     method,
     headers: { authorization: `Bearer ${TOKEN}`, ...(body !== undefined ? { "content-type": "application/json" } : {}) },
@@ -57,20 +59,20 @@ async function ok(method, path, body) {
   });
   const text = await res.text();
   if (res.status >= 300) throw new Error(`${method} ${path} → ${res.status} ${text}`);
-  return text ? JSON.parse(text) : null;
+  return text ? JSON.parse(text) : (null as T);
 }
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-async function until(what, fn, ms = 60_000) {
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+async function until<T>(what: string, fn: () => Promise<T>, ms = 60_000): Promise<NonNullable<T>> {
   const end = Date.now() + ms;
   for (;;) {
     const v = await fn();
-    if (v) return v;
+    if (v) return v as NonNullable<T>;
     if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
     await sleep(200);
   }
 }
 
-async function serve() {
+async function serve(): Promise<ChildProcess> {
   const log = createWriteStream(join(tmp, "serve.log"));
   const child = spawn("pnpm", ["acceptance:serve"], {
     cwd: root,
@@ -79,7 +81,7 @@ async function serve() {
     detached: true,
   });
   child.stderr.pipe(log);
-  await new Promise((resolve, reject) => {
+  await new Promise<void>((resolve, reject) => {
     const t = setTimeout(() => reject(new Error("no ready line")), 600_000);
     createInterface({ input: child.stdout }).on("line", (l) => {
       log.write(l + "\n");
@@ -93,14 +95,14 @@ async function serve() {
 async function main() {
   const server = process.argv.includes("--serve") ? await serve() : null;
   const R = `rc${Date.now().toString(36)}`;
-  const alice = await ok("POST", "/api/principals", { name: `alice-${R}`, kind: "agent" });
+  const alice = await ok<Principal>("POST", "/api/principals", { name: `alice-${R}`, kind: "agent" });
   const repo = `rcap-${R}`;
   await ok("POST", "/api/repos", { name: repo, writers: [alice.name], readers: [] });
   const url = `http://${alice.name}:${encodeURIComponent(alice.token)}@127.0.0.1:${PORT}/${repo}.git`;
-  const packs = async () => (await ok("GET", `/api/v3/repos/acceptance/${repo}/forks/network`)).packs;
+  const packs = async () => (await ok<{ packs: string[] }>("GET", `/api/v3/repos/acceptance/${repo}/forks/network`)).packs;
   const work = join(tmp, "w");
   await git(tmp, "init", "-q", "-b", "main", work);
-  const commit = async (msg) => {
+  const commit = async (msg: string) => {
     await git(work, "add", ".");
     await git(work, "commit", "-qm", msg);
     await git(work, "push", "-q", url, "main");
@@ -124,12 +126,12 @@ async function main() {
         writeFileSync(join(work, `t${i}.bin`), randomBytes(1024)); // so c0's pack is under twice their sum
         await commit(`t${i}`);
       }
-      let last = [];
+      let last: string[] = [];
       const after = await until("the repack", async () => {
         last = await packs();
         return last.includes(p1) ? null : last;
       }).catch((e) => {
-        throw new Error(`${e.message}; packs ${JSON.stringify(last)} (c0's ${p1}, frozen ${p2})`);
+        throw new Error(`${(e as Error).message}; packs ${JSON.stringify(last)} (c0's ${p1}, frozen ${p2})`);
       });
       expect(after[0] === p2 && after.length >= 2 && after.length <= 8, `the frozen pack stays first, the merge after it, ≤ 8 packs: ${JSON.stringify(after)} (frozen ${p2})`);
       // Clone through the Worker's stream path, and check every object and delta resolved.
@@ -145,9 +147,9 @@ async function main() {
   } finally {
     if (server) {
       try {
-        process.kill(-server.pid, "SIGTERM");
+        process.kill(-server.pid!, "SIGTERM");
       } catch {}
-      await new Promise((r) => (server.exitCode !== null ? r() : server.once("exit", r)));
+      await new Promise<void>((r) => (server.exitCode !== null ? r() : server.once("exit", () => r())));
     }
     if (!failures) rmSync(tmp, { recursive: true, force: true });
   }

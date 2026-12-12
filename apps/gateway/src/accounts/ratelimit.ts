@@ -12,7 +12,7 @@
 //   or what a site administrator set).
 // - A request over a limit is refused and not counted.
 //
-// RATE_LIMITS (a JSON var) overrides the defaults for tests only (tests/api/limits.mjs starts its
+// RATE_LIMITS (a JSON var) overrides the defaults for tests only (tests/api/limits.ts starts its
 // own serve with GITHOST_RATE_LIMITS); production config never sets it (docs/DEPLOY.md).
 
 /** "web": page views of the web UI (index.ts UiApi), charged once a page, never shown in the API's headers. */

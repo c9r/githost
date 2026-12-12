@@ -1,6 +1,6 @@
 // CI for the demo seed (scripts/ui-shots.ts): workflow runs in atlas in every state, played
 // through the runner's side of the contract (/internal/ci/*, program repo projects/ci/PLAN.md)
-// with tests/api/fake-runner.mjs standing in at RUNNER_URL, using the gateway's INTERNAL_SECRET
+// with tests/api/fake-runner.ts standing in at RUNNER_URL, using the gateway's INTERNAL_SECRET
 // that the fake runner made and ui-shots passed to serve.
 //
 //   CI #1 on main: success; lint, build, then test (needs build), then package (needs lint, test)

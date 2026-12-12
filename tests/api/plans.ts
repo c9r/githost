@@ -6,13 +6,14 @@
 // refused past 110% (at discovery, or a pack too big, whole); repositories and agents at their
 // counts; inbox notices; a month rolls over; a plan change lifts a limit; deleting a repository
 // frees its storage; and the counters stay exact under concurrent pushes.
-// (That nothing changes without PLANS is run.mjs's "accounts" part: the plan routes are 404s,
+// (That nothing changes without PLANS is run.ts's "accounts" part: the plan routes are 404s,
 // and every other part runs without PLANS.)
 //
 // It serves its own host with tiny plans (GITHOST_PLANS), a 2-minute engine idle time
 // (GITHOST_ENGINE_IDLE_MS) and the dev clock (GITHOST_DEV_CLOCK, to move time), and a fake runner.
-//   node tests/api/plans.mjs --serve        (or PORT=… against a host served with those settings)
+//   node tests/api/plans.ts --serve        (or PORT=… against a host served with those settings)
 import { execFile, spawn } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { createWriteStream, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -20,8 +21,72 @@ import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { servePort } from "../port.ts";
-import { auditCheck, installRecorder } from "./budget.mjs";
-import { startFakeRunner } from "./fake-runner.mjs";
+import { auditCheck, installRecorder } from "./budget.ts";
+import type { CallOpts, Helpers, Resp, ShResult } from "./types.ts";
+
+/** A principal made through POST /api/users: its name and token. */
+interface Account {
+  name: string;
+  token: string;
+}
+/** A warning in GET /user/plan. */
+interface PlanWarning {
+  code: string;
+  level: number;
+}
+/** What an administrator set (or a restore put back) for an account's plan. */
+interface Assignment {
+  plan: string;
+  source: string;
+  reason: string;
+  changed_at: string;
+}
+/** GET /user/plan (and /orgs/:org/plan). */
+interface PlanView {
+  account: string;
+  plan: { name: string };
+  ci_minutes: { used: number };
+  storage: { used_bytes: number };
+  agents: { count: number; included: number };
+  warnings: PlanWarning[];
+  assignment?: Assignment | null;
+}
+/** GET /admin/accounts/:login/plan: the operator's view. */
+interface AdminPlanView {
+  assignment: Assignment | null;
+  engine_minutes: number;
+}
+/** An inbox notice (GET /user/notices). */
+interface Notice {
+  subject: { type: string; title: string };
+  repository: unknown;
+}
+/** An error body that may carry a plan_limit (403) and where to go (hint). */
+interface PlanLimitBody {
+  message: string;
+  hint?: string;
+  documentation_url?: string;
+  plan_limit?: { code: string; included: number };
+}
+/** A repository as GET /repos/:o/:r answers: its id, and the header's plan warning. */
+interface RepoView {
+  id: number;
+  plan_warnings?: PlanWarning[];
+  plan_page?: string;
+}
+/** A workflow run and a job (their ids and conclusions), a check run's output. */
+interface WorkflowRun {
+  id: number;
+  status: string;
+  conclusion: string | null;
+}
+/** What the runner's internal door answers when a run is registered. */
+interface Registered {
+  runId: number;
+  jobIds: Record<string, number>;
+}
+import type { FakeRunner } from "./fake-runner.ts";
+import { startFakeRunner } from "./fake-runner.ts";
 
 export const PLANS = {
   default: "free",
@@ -41,60 +106,60 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const tmp = mkdtempSync(join(process.env.GITHOST_TEST_TMP || tmpdir(), "githost-plans-"));
 console.log(`scratch: ${tmp}`);
 let failures = 0;
-let server = null;
+let server: ChildProcess | null = null;
 process.on("exit", () => {
-  if (server) try { process.kill(-server.pid, "SIGTERM"); } catch {}
+  if (server) try { process.kill(-server.pid!, "SIGTERM"); } catch {}
   rmSync(tmp, { recursive: true, force: true });
 });
-for (const [sig, code] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]]) process.once(sig, () => process.exit(code));
+for (const [sig, code] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]] as [NodeJS.Signals, number][]) process.once(sig, () => process.exit(code));
 
-const expect = (c, msg) => {
+const expect: Helpers["expect"] = (c, msg) => {
   if (!c) throw new Error(msg);
 };
-const eq = (a, b, what) => expect(JSON.stringify(a) === JSON.stringify(b), `${what}: got ${JSON.stringify(a)}, want ${JSON.stringify(b)}`);
-async function check(name, fn) {
+const eq: Helpers["eq"] = (a, b, what) => expect(JSON.stringify(a) === JSON.stringify(b), `${what}: got ${JSON.stringify(a)}, want ${JSON.stringify(b)}`);
+async function check(name: string, fn: () => unknown) {
   const t = Date.now();
   try {
     await fn();
     console.log(`PASS ${name} (${Date.now() - t} ms)`);
   } catch (e) {
     failures++;
-    console.log(`FAIL ${name}: ${e.message}`);
+    console.log(`FAIL ${name}: ${(e as Error).message}`);
   }
 }
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const sh = (cmd, args, cwd) =>
-  new Promise((resolve) =>
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const sh = (cmd: string, args: string[], cwd?: string) =>
+  new Promise<ShResult>((resolve) =>
     execFile(cmd, args, { cwd, maxBuffer: 1 << 26, env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_AUTHOR_NAME: "T", GIT_AUTHOR_EMAIL: "t@x", GIT_COMMITTER_NAME: "T", GIT_COMMITTER_EMAIL: "t@x" } }, (err, stdout, stderr) =>
-      resolve({ code: err ? (err.code ?? 1) : 0, stdout, stderr }),
+      resolve({ code: err ? ((err.code as number | undefined) ?? 1) : 0, stdout, stderr }),
     ),
   );
-async function git(cwd, ...args) {
+async function git(cwd: string, ...args: string[]) {
   const r = await sh("git", args, cwd);
   if (r.code) throw new Error(`git ${args.join(" ")}: ${r.stderr}`);
   return r.stdout.trim();
 }
 
-async function call(method, path, { auth = `Bearer ${TOKEN}`, body, headers = {} } = {}) {
+async function call<T = unknown>(method: string, path: string, { auth = `Bearer ${TOKEN}`, body, headers = {} }: CallOpts = {}) {
   const res = await fetch(BASE + path, {
     method,
     headers: { ...(auth ? { authorization: auth } : {}), ...(body !== undefined ? { "content-type": "application/json" } : {}), ...headers },
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
   const text = await res.text();
-  let json = null;
+  let json: unknown = null;
   try {
     json = JSON.parse(text);
   } catch {}
-  return { status: res.status, json, text, headers: res.headers, sub: Number(res.headers.get("x-githost-subrequests")) };
+  return { status: res.status, json: json as T, text, headers: res.headers, sub: Number(res.headers.get("x-githost-subrequests")) } satisfies Resp<T> & { sub: number };
 }
-async function ok(method, path, opts) {
-  const r = await call(method, path, opts);
+async function ok<T = unknown>(method: string, path: string, opts?: CallOpts): Promise<T> {
+  const r = await call<T>(method, path, opts);
   if (r.status >= 300) throw new Error(`${method} ${path} → ${r.status} ${r.text}`);
   return r.json;
 }
 
-async function serve(runner) {
+async function serve(runner: FakeRunner) {
   const log = createWriteStream(join(tmp, "serve.log"));
   const child = spawn("pnpm", ["acceptance:serve"], {
     cwd: root,
@@ -106,7 +171,7 @@ async function serve(runner) {
     detached: true,
   });
   child.stderr.pipe(log);
-  await new Promise((resolve, reject) => {
+  await new Promise<void>((resolve, reject) => {
     const t = setTimeout(() => reject(new Error("no ready line")), 600_000);
     createInterface({ input: child.stdout }).on("line", (l) => {
       log.write(l + "\n");
@@ -121,17 +186,17 @@ async function main() {
   const runner = await startFakeRunner();
   if (process.argv.includes("--serve")) server = await serve(runner);
   const R = `pl${Date.now().toString(36)}`;
-  const v3 = (p) => `/api/v3${p}`;
-  const bearer = (a) => `Bearer ${a.token}`;
-  const person = async (n) => ok("POST", "/api/users", { body: { login: `${n}-${R}` } });
-  const clock = (at) => ok("PUT", "/api/dev/clock", { body: { at } });
-  const plan = async (a) => ok("GET", v3("/user/plan"), { auth: bearer(a) });
-  const setPlan = (login, p) => ok("PUT", v3(`/admin/accounts/${login}/plan`), { body: { plan: p, reason: "test" } });
-  const newRepo = async (a, name) => call("POST", v3("/user/repos"), { auth: bearer(a), body: { name } });
-  const remote = (a, repo) => `http://${a.name}:${encodeURIComponent(a.token)}@127.0.0.1:${PORT}/${a.name}/${repo}.git`;
+  const v3 = (p: string) => `/api/v3${p}`;
+  const bearer = (a: Account) => `Bearer ${a.token}`;
+  const person = async (n: string) => ok<Account>("POST", "/api/users", { body: { login: `${n}-${R}` } });
+  const clock = (at: string | null) => ok("PUT", "/api/dev/clock", { body: { at } });
+  const plan = async (a: Account) => ok<PlanView>("GET", v3("/user/plan"), { auth: bearer(a) });
+  const setPlan = (login: string, p: string) => ok("PUT", v3(`/admin/accounts/${login}/plan`), { body: { plan: p, reason: "test" } });
+  const newRepo = async (a: Account, name: string) => call<PlanLimitBody>("POST", v3("/user/repos"), { auth: bearer(a), body: { name } });
+  const remote = (a: Account, repo: string) => `http://${a.name}:${encodeURIComponent(a.token)}@127.0.0.1:${PORT}/${a.name}/${repo}.git`;
   /** A work tree with one commit holding `bytes` of incompressible data. */
   let n = 0;
-  const work = async (bytes, branch = "main") => {
+  const work = async (bytes: number, branch = "main") => {
     const dir = join(tmp, `w${n++}`);
     await git(tmp, "init", "-q", "-b", branch, dir);
     writeFileSync(join(dir, "blob.bin"), randomBytes(bytes));
@@ -139,27 +204,27 @@ async function main() {
     await git(dir, "commit", "-qm", `c${n}`);
     return dir;
   };
-  const push = (dir, url, ref = "HEAD:refs/heads/main") => sh("git", ["push", "-q", url, ref], dir);
+  const push = (dir: string, url: string, ref = "HEAD:refs/heads/main") => sh("git", ["push", "-q", url, ref], dir);
   /** The bytes R2 holds under a repository's packs (the dev R2 listing). */
-  const packBytes = async (a, repo) => {
-    const id = (await ok("GET", v3(`/repos/${a.name}/${repo}`), { auth: bearer(a) })).id;
-    const l = await ok("GET", `/api/dev/r2?prefix=${encodeURIComponent(`packs/r${id}/`)}`);
+  const packBytes = async (a: Account, repo: string) => {
+    const id = (await ok<RepoView>("GET", v3(`/repos/${a.name}/${repo}`), { auth: bearer(a) })).id;
+    const l = await ok<{ sizes: number[] }>("GET", `/api/dev/r2?prefix=${encodeURIComponent(`packs/r${id}/`)}`);
     return l.sizes.reduce((x, y) => x + y, 0);
   };
 
-  const adminPlan = (login) => ok("GET", v3(`/admin/accounts/${login}/plan`));
+  const adminPlan = (login: string) => ok<AdminPlanView>("GET", v3(`/admin/accounts/${login}/plan`));
   /** The account's notices in its inbox (githost's GET /user/notices), waiting for the queue to deliver. */
-  const notices = async (a, want) => {
-    let got = [];
+  const notices = async (a: Account, want: number) => {
+    let got: Notice[] = [];
     for (let i = 0; i < 40; i++) {
-      got = await ok("GET", v3("/user/notices?all=true"), { auth: bearer(a) });
+      got = await ok<Notice[]>("GET", v3("/user/notices?all=true"), { auth: bearer(a) });
       if (got.length >= want) break;
       await sleep(250);
     }
     return got;
   };
   /** A commit on top of `w`'s HEAD (a few bytes). */
-  const commit = async (w, text) => {
+  const commit = async (w: string, text: string) => {
     writeFileSync(join(w, "more.txt"), text);
     await git(w, "add", ".");
     await git(w, "commit", "-qm", text);
@@ -191,7 +256,7 @@ async function main() {
     const a = await person("pa");
     eq((await adminPlan(a.name)).assignment, null, "the default");
     await setPlan(a.name, "paid");
-    const set = (await adminPlan(a.name)).assignment;
+    const set = (await adminPlan(a.name)).assignment!;
     eq([set.plan, set.source, set.reason, typeof set.changed_at], ["paid", "admin", "test", "string"], "set by an administrator");
     eq((await plan(a)).assignment, undefined, "the account's own view doesn't say");
     // What a backup recorded, put back with its source and time.
@@ -207,10 +272,10 @@ async function main() {
     const out = await person("out");
     const org = `org-${R}`;
     await ok("POST", "/api/orgs", { auth: bearer(uma), body: { login: org } });
-    const p = await ok("GET", v3(`/orgs/${org}/plan`), { auth: bearer(uma) });
+    const p = await ok<PlanView>("GET", v3(`/orgs/${org}/plan`), { auth: bearer(uma) });
     eq([p.account, p.plan.name, p.ci_minutes.used], [org, "free", 0], "owner sees it");
     eq((await call("GET", v3(`/orgs/${org}/plan`), { auth: bearer(out) })).status, 404, "outsider");
-    eq((await ok("GET", v3(`/orgs/${org}/plan`))).account, org, "administrator");
+    eq((await ok<PlanView>("GET", v3(`/orgs/${org}/plan`))).account, org, "administrator");
   });
 
   await check("repositories: the plan's 3 are allowed, the 4th is refused (403, GitHub-shaped, plan_limit with a stable code); deleting one frees a place", async () => {
@@ -228,7 +293,7 @@ async function main() {
   await check("agents: the plan's 2 are allowed, the 3rd is refused (403, plan_limit)", async () => {
     const a = await person("ag");
     for (const i of [1, 2]) eq((await call("POST", v3("/user/agents"), { auth: bearer(a), body: { login: `ag${i}-${R}` } })).status, 201, `agent ${i}`);
-    const r = await call("POST", v3("/user/agents"), { auth: bearer(a), body: { login: `ag3-${R}` } });
+    const r = await call<PlanLimitBody>("POST", v3("/user/agents"), { auth: bearer(a), body: { login: `ag3-${R}` } });
     eq([r.status, r.json?.plan_limit?.code, r.json?.plan_limit?.included], [403, "agents_limit", 2], `refused: ${r.text}`);
     eq((await plan(a)).agents, { count: 2, included: 2 }, "agents in the plan");
   });
@@ -291,9 +356,9 @@ async function main() {
     const n = await notices(a, 1);
     eq(n.map((x) => [x.subject.type, x.repository]), [["AccountNotice", null]], "one notice in the inbox");
     expect(/storage .* \(8\d%\) on the Free plan/.test(n[0].subject.title), `notice: ${n[0].subject.title}`);
-    const gh = await ok("GET", v3("/notifications?all=true"), { auth: bearer(a) });
+    const gh = await ok<{ repository: unknown }[]>("GET", v3("/notifications?all=true"), { auth: bearer(a) });
     expect(gh.every((t) => t.repository), "GitHub's list has no repo-less threads");
-    const detail = await ok("GET", `/api/repos/${encodeURIComponent(`${a.name}/s`)}`, { auth: bearer(a) });
+    const detail = await ok<RepoView>("GET", `/api/repos/${encodeURIComponent(`${a.name}/s`)}`, { auth: bearer(a) });
     eq([detail.plan_warnings?.[0]?.code, detail.plan_page], ["storage_warning", "/settings/plan"], "the header's warning, for the admin");
     await setPlan(a.name, "tiny");
     await commit(w2, "tiny");
@@ -341,11 +406,11 @@ async function main() {
     eq((await push(w, remote(a, "w"))).code, 0, "push");
     const sha = await git(w, "rev-parse", "HEAD");
     const V = v3(`/repos/${a.name}/w`);
-    const internal = async (method, path, body) => {
+    const internal = async <T = unknown>(method: string, path: string, body: unknown): Promise<T> => {
       const res = await fetch(BASE + path, { method, headers: { "x-githost-secret": runner.secret ?? "", "content-type": "application/json" }, body: JSON.stringify(body) });
       const text = await res.text();
       expect(res.status < 300, `${path} → ${res.status} ${text}`);
-      return JSON.parse(text);
+      return JSON.parse(text) as T;
     };
     /**
      * A workflow_dispatch, and the runner's copy of it once it arrives (it's sent after the 204,
@@ -361,11 +426,11 @@ async function main() {
       }
     };
     /** A run whose jobs take `secs` seconds each, run to completion through the runner's API. */
-    const run = async (secs) => {
+    const run = async (secs: number[]) => {
       const d = await dispatch();
       expect(d, "the runner got it");
       const jobs = secs.map((_, i) => ({ key: `j${i}`, name: `j${i}`, needs: [] }));
-      const reg = await internal("POST", "/internal/ci/runs", {
+      const reg = await internal<Registered>("POST", "/internal/ci/runs", {
         dispatchId: d.dispatchId, repo: d.repo, workflowPath: ".github/workflows/ci.yml", workflowName: "CI", sha, ref: d.ref, event: d.event, actor: d.actor, jobs,
       });
       const t0 = Date.parse("2031-03-10T12:00:00Z");
@@ -391,15 +456,15 @@ async function main() {
     eq((await plan(a)).ci_minutes.used, 11, "11 of 10");
     expect(!(await dispatch(3_000)), "past 110%: never sent to a runner");
     // The refusal is recorded where the dispatch would have been sent: after the 204, so waited for.
-    let runs = [];
-    let refused;
+    let runs: WorkflowRun[] = [];
+    let refused: WorkflowRun | undefined;
     for (const t0 = Date.now(); !refused && Date.now() - t0 < 30_000; await new Promise((r) => setTimeout(r, 250))) {
-      runs = (await ok("GET", `${V}/actions/runs`, { auth: bearer(a) })).workflow_runs;
+      runs = (await ok<{ workflow_runs: WorkflowRun[] }>("GET", `${V}/actions/runs`, { auth: bearer(a) })).workflow_runs;
       refused = runs.find((r) => r.status === "completed" && r.conclusion === "failure");
     }
     expect(refused, `a failed run: ${JSON.stringify(runs.map((r) => [r.status, r.conclusion]))}`);
-    const jobs = (await ok("GET", `${V}/actions/runs/${refused.id}/jobs`, { auth: bearer(a) })).jobs;
-    const why = (await ok("GET", `${V}/check-runs/${jobs[0].id}`, { auth: bearer(a) })).output;
+    const jobs = (await ok<{ jobs: { id: number }[] }>("GET", `${V}/actions/runs/${refused.id}/jobs`, { auth: bearer(a) })).jobs;
+    const why = (await ok<{ output: { title: string; summary: string } }>("GET", `${V}/check-runs/${jobs[0]!.id}`, { auth: bearer(a) })).output;
     expect(why.title === "Not started: CI minutes used up", `title: ${why.title}`);
     expect(/githost: .* has used 11 CI minutes in March, past 11 \(the Free plan includes 10\), so new CI runs are refused until April 1 \(UTC\)\. Upgrade to run sooner\..*\/settings\/plan/.test(why.summary), `why: ${why.summary}`);
     eq((await plan(a)).ci_minutes.used, 11, "a refused dispatch costs nothing");
@@ -426,15 +491,15 @@ async function main() {
     eq((await push(w, remote(a, "k"))).code, 0, "push");
     const packs = (await plan(a)).storage.used_bytes;
     const V = v3(`/repos/${a.name}/k`);
-    const rel = await ok("POST", `${V}/releases`, { auth: bearer(a), body: { tag_name: "v1", target_commitish: "main" } });
-    const asset = (name, bytes) =>
-      fetch(`${BASE}${V}/releases/${rel.id}/assets?name=${name}`, { method: "POST", headers: { authorization: bearer(a), "content-type": "application/octet-stream" }, body: randomBytes(bytes) }).then(async (r) => ({ status: r.status, json: await r.json() }));
+    const rel = await ok<{ id: number }>("POST", `${V}/releases`, { auth: bearer(a), body: { tag_name: "v1", target_commitish: "main" } });
+    const asset = (name: string, bytes: number) =>
+      fetch(`${BASE}${V}/releases/${rel.id}/assets?name=${name}`, { method: "POST", headers: { authorization: bearer(a), "content-type": "application/octet-stream" }, body: randomBytes(bytes) }).then(async (r) => ({ status: r.status, json: (await r.json()) as PlanLimitBody & { id: number } }));
     const big = await asset("big.bin", 200_000);
     eq(big.status, 201, `a 200 kB asset: ${JSON.stringify(big.json)}`);
     eq((await plan(a)).storage.used_bytes, packs + 200_000, "the asset counts");
     const over = await asset("more.bin", 150_000);
     eq([over.status, over.json.plan_limit?.code], [403, "storage_limit"], `refused past 330 kB: ${JSON.stringify(over.json)}`);
-    expect(/This release asset upload would add 150 kB .* past 330 kB/.test(over.json.message) && /\/settings\/plan/.test(over.json.hint), `words: ${over.json.message}`);
+    expect(/This release asset upload would add 150 kB .* past 330 kB/.test(over.json.message) && /\/settings\/plan/.test(over.json.hint!), `words: ${over.json.message}`);
     eq((await plan(a)).storage.used_bytes, packs + 200_000, "nothing reserved for the refused one");
     // CI: a running job's artifact and cache entry, through the runner's door.
     const sha = await git(w, "rev-parse", "HEAD");
@@ -442,14 +507,14 @@ async function main() {
     eq((await call("POST", `${V}/actions/workflows/ci.yml/dispatches`, { auth: bearer(a), body: { ref: "main" } })).status, 204, "dispatch");
     const d = runner.dispatches.slice(before).find((x) => x.repo === `${a.name}/k`);
     expect(d, "the runner got it");
-    const door = async (method, path, body) => {
+    const door = async <T = unknown>(method: string, path: string, body: unknown) => {
       const res = await fetch(BASE + path, { method, headers: { "x-githost-secret": runner.secret ?? "", "content-type": "application/json" }, body: JSON.stringify(body) });
       const text = await res.text();
-      let json = null;
+      let json: unknown = null;
       try { json = JSON.parse(text); } catch {}
-      return { status: res.status, json, text };
+      return { status: res.status, json: json as T, text };
     };
-    const reg = (await door("POST", "/internal/ci/runs", {
+    const reg = (await door<Registered>("POST", "/internal/ci/runs", {
       dispatchId: d.dispatchId, repo: d.repo, workflowPath: ".github/workflows/ci.yml", workflowName: "CI", sha, ref: d.ref, event: d.event, actor: d.actor, jobs: [{ key: "build", name: "build", needs: [] }],
     })).json;
     const job = reg.jobIds.build;
@@ -457,7 +522,7 @@ async function main() {
     const art = await door("POST", `/internal/ci/artifacts/${a.name}/k/${job}`, { name: "bin", size: 100_000 });
     eq(art.status, 201, `an artifact that fits: ${art.text}`);
     eq((await plan(a)).storage.used_bytes, packs + 300_000, "its reservation counts at once");
-    const cache = (size) => door("POST", `/internal/ci/caches/${a.name}/k/${job}`, { key: `k${size}`, version: "ab".repeat(32), size });
+    const cache = (size: number) => door("POST", `/internal/ci/caches/${a.name}/k/${job}`, { key: `k${size}`, version: "ab".repeat(32), size });
     const c1 = await cache(50_000);
     expect(c1.status === 403 && /githost: This cache entry upload would add 50 kB/.test(c1.text), `a cache entry past 330 kB: ${c1.status} ${c1.text}`);
     const a2 = await door("POST", `/internal/ci/artifacts/${a.name}/k/${job}`, { name: "bin2", size: 50_000 });
@@ -482,7 +547,7 @@ try {
   await main();
 } catch (e) {
   failures++;
-  console.log(`FAIL setup: ${e.stack}`);
+  console.log(`FAIL setup: ${(e as Error).stack}`);
 }
 console.log(failures ? `${failures} failed` : "all passed");
 process.exit(failures ? 1 : 0);

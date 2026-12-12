@@ -1,25 +1,106 @@
 // Branch protection rules (collab-engine): GitHub's /branches/{branch}/protection and
 // /rules/branches/{branch}, per ref pattern, with `PUT /protected` mapped onto them. Run by
-// tests/api/run.mjs last, on collab.mjs's repository (main protected; alice and walt write,
+// tests/api/run.ts last, on collab.ts's repository (main protected; alice and walt write,
 // rita reads); it leaves main protected as it found it.
 import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import type { CollabRepo, Helpers, Principal, Resp } from "./types.ts";
 
-export async function protection(t, c) {
-  const { check, ok, call, git, expect, eq, bearer, remote } = t;
+interface Reviews {
+  required_approving_review_count: number;
+  dismiss_stale_reviews: boolean;
+  require_merger_approval: boolean;
+  require_last_push_approval: boolean;
+  bypass_pull_request_allowances: { users: { login: string }[] };
+}
+interface Protection {
+  pattern: string;
+  migrated: boolean;
+  required_pull_request_reviews?: Reviews | null;
+  required_status_checks?: { strict: boolean; contexts: string[] } | null;
+  required_linear_history: { enabled: boolean };
+  enforce_admins: { enabled: boolean };
+  allow_force_pushes: { enabled: boolean };
+  allow_deletions: { enabled: boolean };
+  updated_by: unknown;
+  url: string;
+}
+interface Rule {
+  type: string;
+  parameters: { required_approving_review_count?: number };
+}
+interface Repo {
+  full_name: string;
+  protected: string[];
+}
+interface Blocker {
+  reason: string;
+  scope: string;
+  rule: string;
+  hint: string;
+}
+interface Checks {
+  state: string;
+  failing: { name: string; required: boolean; url?: string }[];
+}
+interface PullView {
+  number: number;
+  head: { sha: string };
+  mergeable_state: string;
+  merge_blockers: Blocker[];
+  waiting_on: { kind: string; logins?: string[] };
+  checks?: Checks;
+  merged: boolean;
+  merged_by?: { login: string } | null;
+  auto_merge: { enabled_by?: { login: string }; merge_method: string } | null;
+}
+interface Refused {
+  merge_blockers?: Blocker[];
+}
+interface IndexRow {
+  id: number;
+  waitingOn?: { kind: string };
+  checks: Checks;
+}
+interface LogEntry {
+  agent: string;
+  ref: string;
+  old: string;
+  new: string;
+  reason?: string;
+}
+interface TimelineEvent {
+  event: string;
+}
+interface Feed {
+  events: { action: string; number: number; agent?: string; agent_id?: number }[];
+}
+interface Thread {
+  id: number;
+  is_resolved: boolean;
+}
+interface PullFile {
+  filename: string;
+  patch: string;
+  hl?: ([unknown, string][] | null)[];
+}
+
+export async function protection(t: Helpers, c: CollabRepo) {
+  const { check, ok, call, git, eq, bearer, remote } = t;
+  const expect: Helpers["expect"] = t.expect;
   const { R, alice, walt, rita, work, api } = c;
-  const budget = (r, what) => {
+  const budget = (r: Resp, what: string) => {
     const n = Number(r.headers.get("x-githost-subrequests"));
     expect(n > 0 && n <= 16, `${what}: ${n} subrequests`);
   };
   const enc = encodeURIComponent;
   // /protected keeps patterns as given or normalized (`main` = `refs/heads/main`).
-  const full = (p) => (p.startsWith("refs/") ? p : `refs/heads/${p}`);
-  const fulls = (ps) => ps.map(full).sort();
+  const full = (p: string) => (p.startsWith("refs/") ? p : `refs/heads/${p}`);
+  const fulls = (ps: string[]) => ps.map(full).sort();
 
   await check("protection: a protected pattern has the migrated rule (today's behaviour)", async () => {
-    const r = await call("GET", api("/branches/main/protection"));
+    const r = await call<Protection>("GET", api("/branches/main/protection"));
     eq(r.status, 200, `GET protection ${r.text}`);
     budget(r, "GET protection");
     const p = r.json;
@@ -32,9 +113,9 @@ export async function protection(t, c) {
     eq((await call("GET", api("/branches/main/protection"), { auth: bearer(walt) })).status, 403, "writer reads protection settings");
     eq((await call("GET", api("/branches/topic/protection"))).status, 404, "unprotected branch");
     // Anyone who can read the repository can ask which rules apply before pushing.
-    const rules = await ok("GET", api("/rules/branches/main"), { auth: bearer(rita) });
+    const rules = await ok<Rule[]>("GET", api("/rules/branches/main"), { auth: bearer(rita) });
     eq(rules.map((x) => x.type).sort(), ["deletion", "non_fast_forward", "pull_request"], "rules for main");
-    eq(rules.find((x) => x.type === "pull_request").parameters.required_approving_review_count, 1, "pull_request rule");
+    eq(rules.find((x) => x.type === "pull_request")!.parameters.required_approving_review_count, 1, "pull_request rule");
     eq(await ok("GET", api("/rules/branches/topic"), { auth: bearer(rita) }), [], "no rules on topic");
   });
 
@@ -47,16 +128,16 @@ export async function protection(t, c) {
       required_linear_history: true,
     };
     eq((await call("PUT", api(`/branches/${enc("release/*")}/protection`), { auth: bearer(walt), body: rule })).status, 403, "writer sets protection");
-    const r = await call("PUT", api(`/branches/${enc("release/*")}/protection`), { body: rule });
+    const r = await call<Protection>("PUT", api(`/branches/${enc("release/*")}/protection`), { body: rule });
     eq(r.status, 200, `PUT protection ${r.text}`);
     budget(r, "PUT protection");
     const p = r.json;
     eq(
-      [p.pattern, p.migrated, p.required_status_checks.strict, p.required_status_checks.contexts, p.required_pull_request_reviews.required_approving_review_count, p.required_pull_request_reviews.require_merger_approval, p.required_pull_request_reviews.bypass_pull_request_allowances.users.map((u) => u.login), p.required_linear_history.enabled, p.enforce_admins.enabled],
+      [p.pattern, p.migrated, p.required_status_checks!.strict, p.required_status_checks!.contexts, p.required_pull_request_reviews!.required_approving_review_count, p.required_pull_request_reviews!.require_merger_approval, p.required_pull_request_reviews!.bypass_pull_request_allowances.users.map((u) => u.login), p.required_linear_history.enabled, p.enforce_admins.enabled],
       ["release/*", false, true, ["ci/test", "ci/lint"], 2, false, [walt.name], true, false],
       "stored rule",
     );
-    const repo = await ok("GET", api(""));
+    const repo = await ok<Repo>("GET", api(""));
     eq(fulls(repo.protected), ["refs/heads/main", "refs/heads/release/*"], "protected");
     // The pattern protects: no direct pushes (until the push-side rules land, every protected
     // pattern needs a pull request).
@@ -65,18 +146,18 @@ export async function protection(t, c) {
     writeFileSync(join(work, "rel.txt"), "release\n");
     await git(work, "add", ".");
     await git(work, "commit", "-qm", "release");
-    const push = await git(work, "push", remote(R, alice), "rel:release/1.0").then(() => "pushed", (e) => String(e.message));
+    const push = await git(work, "push", remote(R, alice), "rel:release/1.0").then(() => "pushed", (e: Error) => String(e.message));
     expect(push.includes("protected"), `push to release/1.0: ${push}`);
     // A branch under the pattern reports it, slashes and all, also at GitHub's paths.
     const [owner, name] = repo.full_name.split("/");
-    const v3 = await ok("GET", `/api/v3/repos/${owner}/${name}/branches/release/1.0/protection`);
-    eq([v3.pattern, v3.required_pull_request_reviews.required_approving_review_count], ["release/*", 2], "effective rule at /api/v3");
+    const v3 = await ok<Protection>("GET", `/api/v3/repos/${owner}/${name}/branches/release/1.0/protection`);
+    eq([v3.pattern, v3.required_pull_request_reviews!.required_approving_review_count], ["release/*", 2], "effective rule at /api/v3");
     expect(v3.url.endsWith(`/api/v3/repos/${owner}/${name}/branches/${enc("release/1.0")}/protection`), `url ${v3.url}`);
-    const rules = await ok("GET", `/api/v3/repos/${owner}/${name}/rules/branches/release/1.0`, { auth: bearer(rita) });
+    const rules = await ok<Rule[]>("GET", `/api/v3/repos/${owner}/${name}/rules/branches/release/1.0`, { auth: bearer(rita) });
     eq(rules.map((x) => x.type).sort(), ["deletion", "non_fast_forward", "pull_request", "required_linear_history", "required_status_checks"], "rules for release/1.0");
-    eq(rules.find((x) => x.type === "required_status_checks").parameters, { strict_required_status_checks_policy: true, required_status_checks: [{ context: "ci/test" }, { context: "ci/lint" }] }, "checks rule");
+    eq(rules.find((x) => x.type === "required_status_checks")!.parameters, { strict_required_status_checks_policy: true, required_status_checks: [{ context: "ci/test" }, { context: "ci/lint" }] }, "checks rule");
     // The most specific pattern wins: main is still its own rule.
-    eq(full((await ok("GET", api("/branches/main/protection"))).pattern), "refs/heads/main", "main's own rule");
+    eq(full((await ok<Protection>("GET", api("/branches/main/protection"))).pattern), "refs/heads/main", "main's own rule");
   });
 
   await check("protection: refused rules; edits; PUT /protected keeps rules of patterns it keeps and drops the rest", async () => {
@@ -84,49 +165,49 @@ export async function protection(t, c) {
       [{ restrictions: { users: [alice.name], teams: [] } }, "push restrictions"],
       [{ required_pull_request_reviews: { required_approving_review_count: 7 } }, "7 approvals"],
       [{ required_status_checks: { strict: "yes", contexts: [] } }, "strict not boolean"],
-    ])
+    ] as [Record<string, unknown>, string][])
       eq((await call("PUT", api("/branches/main/protection"), { body })).status, 422, what);
     // Editing main's rule turns it from migrated into configured; PUT /protected keeps it.
-    const edited = await ok("PUT", api("/branches/main/protection"), {
+    const edited = await ok<Protection>("PUT", api("/branches/main/protection"), {
       body: { required_pull_request_reviews: { required_approving_review_count: 1, dismiss_stale_reviews: true, require_merger_approval: true }, enforce_admins: true, required_status_checks: null, restrictions: null },
     });
     eq([edited.migrated, edited.updated_by !== null], [false, true], "edited");
     await ok("PUT", api("/protected"), { body: { patterns: ["main"] } });
     eq((await call("GET", api(`/branches/${enc("release/*")}/protection`))).status, 404, "release/* dropped with /protected");
-    const main = await ok("GET", api("/branches/main/protection"));
-    eq([main.migrated, main.required_pull_request_reviews.require_merger_approval], [false, true], "main's rule kept");
-    eq(fulls((await ok("GET", api(""))).protected), ["refs/heads/main"], "protected list");
-    // DELETE unprotects; deleting again is a 404. Put main back the way collab.mjs set it.
+    const main = await ok<Protection>("GET", api("/branches/main/protection"));
+    eq([main.migrated, main.required_pull_request_reviews!.require_merger_approval], [false, true], "main's rule kept");
+    eq(fulls((await ok<Repo>("GET", api(""))).protected), ["refs/heads/main"], "protected list");
+    // DELETE unprotects; deleting again is a 404. Put main back the way collab.ts set it.
     eq((await call("DELETE", api(`/branches/${enc("release/*")}/protection`))).status, 404, "delete unprotected");
     await ok("PUT", api(`/branches/${enc("feature/*")}/protection`), { body: { required_pull_request_reviews: null } });
     eq((await call("DELETE", api(`/branches/${enc("feature/*")}/protection`))).status, 204, "delete");
-    eq(fulls((await ok("GET", api(""))).protected), ["refs/heads/main"], "protected after delete");
+    eq(fulls((await ok<Repo>("GET", api(""))).protected), ["refs/heads/main"], "protected after delete");
   });
 
   // ---- increment 2: one evaluator for merge, GET pull, mergeable_state and merge_blockers ----
   const { mk } = t;
   const pat = await mk("cpat");
   await ok("PUT", api(`/grants/${pat.name}`), { body: { role: "writer" } });
-  const repo = await ok("GET", api(""));
+  const repo = await ok<Repo>("GET", api(""));
   const V3 = `/api/v3/repos/${repo.full_name}`;
-  const status = (who, sha, context, state) => ok("POST", `${V3}/statuses/${sha}`, { auth: bearer(who), body: { context, state } });
-  const pull = async (n, who) => {
-    const r = await call("GET", api(`/pulls/${n}`), { auth: bearer(who) });
+  const status = (who: Principal, sha: string, context: string, state: string) => ok("POST", `${V3}/statuses/${sha}`, { auth: bearer(who), body: { context, state } });
+  const pull = async (n: number, who: Principal) => {
+    const r = await call<PullView>("GET", api(`/pulls/${n}`), { auth: bearer(who) });
     eq(r.status, 200, `GET pull ${r.text}`);
     budget(r, "GET pull (gate)");
     return r.json;
   };
-  const reasons = (p) => (p.merge_blockers ?? []).map((b) => b.reason);
-  const branchPr = async (name, file, who = alice) => {
+  const reasons = (p: PullView) => (p.merge_blockers ?? []).map((b) => b.reason);
+  const branchPr = async (name: string, file: string, who = alice) => {
     await git(work, "fetch", "-q", remote(R, who), "main");
     await git(work, "checkout", "-q", "-B", name, "FETCH_HEAD");
     writeFileSync(join(work, file), `${name}\n`);
     await git(work, "add", ".");
     await git(work, "commit", "-qm", `add ${file}`);
     await git(work, "push", "-q", remote(R, who), name);
-    return ok("POST", api("/pulls"), { auth: bearer(who), body: { title: `Add ${file}`, head: name, base: "main" } });
+    return ok<PullView>("POST", api("/pulls"), { auth: bearer(who), body: { title: `Add ${file}`, head: name, base: "main" } });
   };
-  const rule = (o = {}) =>
+  const rule = (o: { reviews?: Record<string, unknown>; top?: Record<string, unknown> } = {}) =>
     ok("PUT", api("/branches/main/protection"), {
       body: {
         required_pull_request_reviews: { required_approving_review_count: 2, dismiss_stale_reviews: false, require_merger_approval: true, ...o.reviews },
@@ -137,7 +218,7 @@ export async function protection(t, c) {
       },
     });
 
-  let g2;
+  let g2: PullView;
   await check("protection: the evaluator lists blockers with hints; mergeable_state blocked until approvals and required checks pass", async () => {
     await rule();
     g2 = await branchPr("g2", "g2.txt");
@@ -145,7 +226,7 @@ export async function protection(t, c) {
     eq([p.mergeable_state, reasons(p)], ["blocked", ["approval required", "checks pending", "approval required"]], `blockers ${JSON.stringify(p.merge_blockers)}`);
     expect(p.merge_blockers[0].hint.includes("2 more approving reviews"), `hint ${p.merge_blockers[0].hint}`);
     eq(p.merge_blockers.map((b) => b.scope), ["pull", "pull", "you"], "scopes");
-    const m = await call("PUT", api(`/pulls/${g2.number}/merge`), { auth: bearer(walt), body: {} });
+    const m = await call<Refused>("PUT", api(`/pulls/${g2.number}/merge`), { auth: bearer(walt), body: {} });
     eq([m.status, m.json?.merge_blockers?.length], [405, 3], `merge refused ${m.text}`);
     await ok("POST", api(`/pulls/${g2.number}/reviews`), { auth: bearer(walt), body: { event: "APPROVE" } });
     await ok("POST", api(`/pulls/${g2.number}/reviews`), { auth: bearer(pat), body: { event: "APPROVE" } });
@@ -163,23 +244,23 @@ export async function protection(t, c) {
   await check("protection: a failing required check puts the pull on its author (waiting_on, the review index's checks); a passing re-run hands it back", async () => {
     const pr = await branchPr("wc1", "wc1.txt");
     const sha = pr.head.sha;
-    const waiting = async () => (await ok("GET", `${V3}/pulls/${pr.number}`, { auth: bearer(rita) })).waiting_on;
-    const row = (want) =>
+    const waiting = async () => (await ok<PullView>("GET", `${V3}/pulls/${pr.number}`, { auth: bearer(rita) })).waiting_on;
+    const row = (want: (x: IndexRow | undefined) => unknown) =>
       t.until(
-        () => ok("GET", `/api/pulls?state=open&repo=${R}`, { auth: bearer(rita) }),
+        () => ok<{ pulls: IndexRow[] }>("GET", `/api/pulls?state=open&repo=${R}`, { auth: bearer(rita) }),
         (page) => want(page.pulls.find((x) => x.id === pr.number)),
         "pull index checks",
-      ).then((page) => page.pulls.find((x) => x.id === pr.number));
+      ).then((page) => page.pulls.find((x) => x.id === pr.number)!);
     eq((await waiting()).kind, "reviewers", "before any check");
     await status(walt, sha, "gate/ci", "failure");
     await status(walt, sha, "other/lint", "pending");
     eq(await waiting(), { kind: "author", logins: [alice.name] }, "required check failing");
     // The v3 pulls list carries the same, from the same rows (no extra calls).
-    const listed = (await ok("GET", `${V3}/pulls?state=open&per_page=100`, { auth: bearer(rita) })).find((x) => x.number === pr.number);
+    const listed = (await ok<PullView[]>("GET", `${V3}/pulls?state=open&per_page=100`, { auth: bearer(rita) })).find((x) => x.number === pr.number);
     eq(
-      [listed.waiting_on, listed.checks?.state, listed.checks?.failing.map((f) => [f.name, f.required])],
+      [listed!.waiting_on, listed!.checks?.state, listed!.checks?.failing.map((f) => [f.name, f.required])],
       [{ kind: "author", logins: [alice.name] }, "failing", [["gate/ci", true]]],
-      `list item ${JSON.stringify({ w: listed.waiting_on, c: listed.checks })}`,
+      `list item ${JSON.stringify({ w: listed!.waiting_on, c: listed!.checks })}`,
     );
     let r = await row((x) => x?.checks?.state === "failing");
     eq([r.waitingOn?.kind, r.checks.failing.map((f) => [f.name, f.required])], ["author", [["gate/ci", true]]], `index row ${JSON.stringify(r.checks)}`);
@@ -221,7 +302,7 @@ export async function protection(t, c) {
     budget(r, "merge (gate)");
     const p = await pull(g2.number, walt);
     eq([p.mergeable_state, reasons(p)], ["behind", ["behind"]], `behind ${JSON.stringify(p.merge_blockers)}`);
-    const m = await call("PUT", api(`/pulls/${g2.number}/merge`), { auth: bearer(walt), body: {} });
+    const m = await call<Refused>("PUT", api(`/pulls/${g2.number}/merge`), { auth: bearer(walt), body: {} });
     eq([m.status, m.json?.merge_blockers?.[0]?.rule], [405, "strict"], `merge behind ${m.text}`);
   });
 
@@ -240,7 +321,7 @@ export async function protection(t, c) {
     await rule({ reviews: { require_last_push_approval: true, required_approving_review_count: 1 } });
     p = await pull(g2.number, walt);
     eq([p.mergeable_state, reasons(p)], ["clean", []], "one approval (walt's) suffices");
-    const m = await call("PUT", api(`/pulls/${g2.number}/merge`), { auth: bearer(walt), body: {} });
+    const m = await call<Refused>("PUT", api(`/pulls/${g2.number}/merge`), { auth: bearer(walt), body: {} });
     eq(m.status, 200, `merge g2 ${m.text}`);
   });
 
@@ -262,19 +343,19 @@ export async function protection(t, c) {
     });
     const pr = await branchPr("cr1", "cr1.txt");
     eq(reasons(await pull(pr.number, walt)), [], "no threads, nothing to resolve");
-    const c1 = await ok("POST", api(`/pulls/${pr.number}/comments`), { auth: bearer(walt), body: { body: "why?", path: "cr1.txt", line: 1, side: "RIGHT", commit_id: pr.head.sha } });
+    const c1 = await ok<{ id: number }>("POST", api(`/pulls/${pr.number}/comments`), { auth: bearer(walt), body: { body: "why?", path: "cr1.txt", line: 1, side: "RIGHT", commit_id: pr.head.sha } });
     await ok("POST", api(`/pulls/${pr.number}/comments`), { auth: bearer(pat), body: { body: "and this", path: "cr1.txt", line: 1, side: "RIGHT", commit_id: pr.head.sha } });
     await ok("POST", api(`/pulls/${pr.number}/comments/${c1.id}/replies`), { auth: bearer(alice), body: { body: "because" } });
     let p = await pull(pr.number, walt);
     eq([p.mergeable_state, reasons(p), p.merge_blockers[0]?.rule], ["blocked", ["conversations unresolved"], "required_conversation_resolution"], `blocked ${JSON.stringify(p.merge_blockers)}`);
     expect(p.merge_blockers[0].hint.startsWith("2 review conversations are unresolved"), `hint ${p.merge_blockers[0].hint}`);
-    const m = await call("PUT", api(`/pulls/${pr.number}/merge`), { auth: bearer(walt), body: {} });
+    const m = await call<Refused>("PUT", api(`/pulls/${pr.number}/merge`), { auth: bearer(walt), body: {} });
     eq([m.status, m.json?.merge_blockers?.[0]?.reason], [405, "conversations unresolved"], `merge refused ${m.text}`);
     // Resolving one leaves one.
     await ok("PUT", api(`/pulls/${pr.number}/threads/${c1.id}/resolution`), { auth: bearer(alice) });
     p = await pull(pr.number, walt);
     expect(p.merge_blockers[0]?.hint.startsWith("1 review conversation is unresolved"), `one left ${JSON.stringify(p.merge_blockers)}`);
-    const threads = await ok("GET", api(`/pulls/${pr.number}/threads`), { auth: bearer(walt) });
+    const threads = await ok<Thread[]>("GET", api(`/pulls/${pr.number}/threads`), { auth: bearer(walt) });
     for (const th of threads.filter((x) => !x.is_resolved)) await ok("PUT", api(`/pulls/${pr.number}/threads/${th.id}/resolution`), { auth: bearer(alice) });
     p = await pull(pr.number, walt);
     eq([p.mergeable_state, reasons(p)], ["clean", []], "all resolved");
@@ -284,20 +365,20 @@ export async function protection(t, c) {
     const k = Number(done.headers.get("x-githost-subrequests"));
     console.log(`INFO PUT merge (legacy path): ${k} subrequests`);
     expect(k > 0 && k <= 10, `PUT merge: ${k} subrequests`);
-    // Back to the migrated rule, as collab.mjs set main up.
+    // Back to the migrated rule, as collab.ts set main up.
     await ok("DELETE", api("/branches/main/protection"));
     await ok("PUT", api("/protected"), { body: { patterns: ["main"] } });
-    eq((await ok("GET", api("/branches/main/protection"))).migrated, true, "migrated again");
+    eq((await ok<Protection>("GET", api("/branches/main/protection"))).migrated, true, "migrated again");
   });
 
   await check("protection: require_code_owner_reviews blocks the merge until each touched owner set has an approving owner; the author never counts; too many sets fail closed", async () => {
     const bob = await mk("cobob");
     const O = `${R}-co`;
-    const oa = (p) => `/api/v3/repos/acceptance/${O}${p}`;
+    const oa = (p: string) => `/api/v3/repos/acceptance/${O}${p}`;
     await ok("POST", "/api/repos", { body: { name: O, writers: [alice.name, walt.name, bob.name], readers: [rita.name] } });
     const ow = join(t.tmp, "protection-co");
     await git(t.tmp, "init", "-q", "-b", "main", ow);
-    const put = (file, text) => {
+    const put = (file: string, text: string) => {
       mkdirSync(dirname(join(ow, file)), { recursive: true });
       writeFileSync(join(ow, file), text);
     };
@@ -310,27 +391,27 @@ export async function protection(t, c) {
     await ok("PUT", oa("/branches/main/protection"), {
       body: { required_pull_request_reviews: { required_approving_review_count: 1, require_code_owner_reviews: true, bypass_pull_request_allowances: { users: [walt.name] } }, required_status_checks: null, enforce_admins: true, restrictions: null },
     });
-    const change = async (branch, files) => {
+    const change = async (branch: string, files: string[]) => {
       await git(ow, "checkout", "-q", "-B", branch, "main");
       for (const f of files) put(f, `${branch}\n`);
       await git(ow, "add", ".");
       await git(ow, "commit", "-qm", branch);
       await git(ow, "push", "-q", remote(O, alice), branch);
-      return ok("POST", oa("/pulls"), { auth: bearer(alice), body: { title: branch, head: branch, base: "main" } });
+      return ok<PullView>("POST", oa("/pulls"), { auth: bearer(alice), body: { title: branch, head: branch, base: "main" } });
     };
-    const get = async (n, who) => {
-      const r = await call("GET", oa(`/pulls/${n}`), { auth: bearer(who) });
+    const get = async (n: number, who: Principal) => {
+      const r = await call<PullView>("GET", oa(`/pulls/${n}`), { auth: bearer(who) });
       eq(r.status, 200, `GET pull ${r.text}`);
       return r.json;
     };
-    const owner = (p) => (p.merge_blockers ?? []).find((b) => b.rule === "require_code_owner_reviews");
-    const lc = (x) => x.toLowerCase();
+    const owner = (p: PullView) => (p.merge_blockers ?? []).find((b) => b.rule === "require_code_owner_reviews");
+    const lc = (x: string) => x.toLowerCase();
 
     // src/ (bob), lib/ (the author, alice) and w.txt (walt, by `*`).
     const pr = await change("co1", ["src/x.txt", "lib/y.txt", "w.txt"]);
     let p = await get(pr.number, bob);
     eq([p.mergeable_state, owner(p)?.reason], ["blocked", "code owner review required"], `blocked ${JSON.stringify(p.merge_blockers)}`);
-    for (const who of [walt, bob, alice]) expect(owner(p).hint.includes(`@${lc(who.name)}`), `hint names ${who.name}: ${owner(p).hint}`);
+    for (const who of [walt, bob, alice]) expect(owner(p)!.hint.includes(`@${lc(who.name)}`), `hint names ${who.name}: ${owner(p)!.hint}`);
     await ok("POST", oa(`/pulls/${pr.number}/reviews`), { auth: bearer(walt), body: { event: "APPROVE" } });
     await ok("POST", oa(`/pulls/${pr.number}/reviews`), { auth: bearer(bob), body: { event: "APPROVE" } });
     // walt and bob approved; lib/ is owned only by the author, whose say never counts.
@@ -342,7 +423,7 @@ export async function protection(t, c) {
     // merge_blockers is the viewer's.
     p = await get(pr.number, walt);
     eq([p.merge_blockers, p.mergeable_state], [[], "blocked"], `walt bypasses ${JSON.stringify(p.merge_blockers)}`);
-    const m = await call("PUT", oa(`/pulls/${pr.number}/merge`), { auth: bearer(walt), body: {} });
+    const m = await call<Refused>("PUT", oa(`/pulls/${pr.number}/merge`), { auth: bearer(walt), body: {} });
     eq(m.status, 200, `walt merges ${m.text}`);
 
     // 51 owner sets: more than githost checks, so the requirement can't be met by reviews.
@@ -356,9 +437,9 @@ export async function protection(t, c) {
   });
 
   // ---- increment 3: the push side (can() reads each rule; git.ts's hook checks the pack) ----
-  const push = (who, ...refspecs) => git(work, "push", remote(R, who), ...refspecs).then(() => "ok", (e) => String(e.message));
-  const tipOf = async (ref) => (await git(work, "ls-remote", remote(R, alice), ref)).split(/\s/)[0] ?? "";
-  const commitOn = async (base, file, text) => {
+  const push = (who: Principal, ...refspecs: string[]) => git(work, "push", remote(R, who), ...refspecs).then(() => "ok", (e: Error) => String(e.message));
+  const tipOf = async (ref: string) => (await git(work, "ls-remote", remote(R, alice), ref)).split(/\s/)[0] ?? "";
+  const commitOn = async (base: string, file: string, text: string) => {
     await git(work, "checkout", "-q", "--detach", base);
     writeFileSync(join(work, file), text);
     await git(work, "add", ".");
@@ -375,11 +456,11 @@ export async function protection(t, c) {
     const ff = await commitOn(main0, "bypass.txt", "walt\n");
     const refused = await push(alice, `${ff}:refs/heads/main`);
     expect(refused.includes("protected: merge a pull request instead"), `alice: ${refused}`);
-    const before = await ok("GET", `/acceptance/repos/${R}/log`);
+    const before = await ok<LogEntry[]>("GET", `/acceptance/repos/${R}/log`);
     eq(await push(walt, `${ff}:refs/heads/main`), "ok", "walt bypasses");
-    const log = await ok("GET", `/acceptance/repos/${R}/log`);
+    const log = await ok<LogEntry[]>("GET", `/acceptance/repos/${R}/log`);
     eq(log.slice(before.length), [{ agent: walt.name, ref: "refs/heads/main", old: main0, new: ff }], "acceptance log shape unchanged");
-    const [last] = await ok("GET", api("/log?limit=1"));
+    const [last] = await ok<LogEntry[]>("GET", api("/log?limit=1"));
     eq([last.agent, last.ref, last.reason], [walt.name, "refs/heads/main", "bypass"], "logged as a bypass");
     // A rewrite: refused as a force push, even for the bypass actor.
     const rewrite = await commitOn(main0, "other.txt", "rewrite\n");
@@ -431,7 +512,7 @@ export async function protection(t, c) {
   });
 
   await check("protection: rules without a pull request: direct pushes; deletion and lock are their own settings", async () => {
-    const body = (o) => ({ required_pull_request_reviews: null, required_status_checks: null, enforce_admins: true, restrictions: null, ...o });
+    const body = (o: Record<string, unknown>) => ({ required_pull_request_reviews: null, required_status_checks: null, enforce_admins: true, restrictions: null, ...o });
     await ok("PUT", api(`/branches/${enc("tmp/*")}/protection`), { body: body({}) });
     await git(work, "fetch", "-q", remote(R, alice), "main");
     const base = await git(work, "rev-parse", "FETCH_HEAD");
@@ -445,7 +526,7 @@ export async function protection(t, c) {
     await ok("PUT", api(`/branches/${enc("tmp/*")}/protection`), { body: body({ lock_branch: true }) });
     const locked = await push(alice, `${base}:refs/heads/tmp/b`);
     expect(locked.includes("the branch is locked"), `locked: ${locked}`);
-    eq((await ok("GET", api("/rules/branches/tmp/b"), { auth: bearer(rita) })).some((x) => x.type === "update"), true, "lock listed as an update rule");
+    eq((await ok<Rule[]>("GET", api("/rules/branches/tmp/b"), { auth: bearer(rita) })).some((x) => x.type === "update"), true, "lock listed as an update rule");
     await ok("DELETE", api(`/branches/${enc("tmp/*")}/protection`));
   });
 
@@ -453,15 +534,15 @@ export async function protection(t, c) {
     await ok("PUT", api("/branches/main/protection"), {
       body: { required_pull_request_reviews: null, required_status_checks: { strict: false, contexts: ["gate/am"] }, enforce_admins: true, restrictions: null },
     });
-    const AM = (n) => `${V3}/pulls/${n}/auto-merge`;
-    const pullV3 = (n) => ok("GET", `${V3}/pulls/${n}`, { auth: bearer(rita) });
-    const merged = (n, what) => t.until(() => pullV3(n), (p) => p.merged === true, what);
-    const events = async (n) => (await ok("GET", api(`/issues/${n}/timeline?per_page=100`), { auth: bearer(rita) })).map((e) => e.event);
+    const AM = (n: number) => `${V3}/pulls/${n}/auto-merge`;
+    const pullV3 = (n: number) => ok<PullView>("GET", `${V3}/pulls/${n}`, { auth: bearer(rita) });
+    const merged = (n: number, what: string) => t.until(() => pullV3(n), (p) => p.merged === true, what);
+    const events = async (n: number) => (await ok<TimelineEvent[]>("GET", api(`/issues/${n}/timeline?per_page=100`), { auth: bearer(rita) })).map((e) => e.event);
 
     const pr = await branchPr("am1", "am1.txt");
     await status(walt, pr.head.sha, "gate/am", "failure");
     eq((await call("PUT", AM(pr.number), { auth: bearer(rita), body: {} })).status, 403, "a reader enables auto-merge");
-    const on = await ok("PUT", AM(pr.number), { auth: bearer(walt), body: { merge_method: "squash" } });
+    const on = await ok<PullView>("PUT", AM(pr.number), { auth: bearer(walt), body: { merge_method: "squash" } });
     eq([on.auto_merge?.enabled_by?.login, on.auto_merge?.merge_method, on.merged], [walt.name, "squash", false], `enabled ${JSON.stringify(on.auto_merge)}`);
     eq((await pullV3(pr.number)).merged, false, "waits while the required check fails");
     await status(walt, pr.head.sha, "gate/am", "success");
@@ -469,10 +550,10 @@ export async function protection(t, c) {
     eq([done.merged_by?.login, done.auto_merge], [walt.name, null], "merged by the enabler, auto_merge cleared");
     const ev = await events(pr.number);
     expect(ev.indexOf("auto_merge_enabled") >= 0 && ev.indexOf("auto_merge_enabled") < ev.indexOf("merged"), `timeline ${ev.join(",")}`);
-    const feed = await ok("GET", `/api/repos/${R}/events?types=pull_request&limit=1000`, { auth: bearer(rita) });
+    const feed = await ok<Feed>("GET", `/api/repos/${R}/events?types=pull_request&limit=1000`, { auth: bearer(rita) });
     expect(feed.events.some((e) => e.action === "auto_merge_enabled" && e.number === pr.number), "pull_request.auto_merge_enabled event");
     // The consumer merges as the enabler, by its stored account id (Actor.id), not only its login.
-    const waltId = (await ok("GET", "/api/v3/user", { auth: bearer(walt) })).id;
+    const waltId = (await ok<{ id: number }>("GET", "/api/v3/user", { auth: bearer(walt) })).id;
     const closedBy = feed.events.find((e) => e.action === "closed" && e.number === pr.number);
     eq([closedBy?.agent, closedBy?.agent_id], [walt.name, waltId], `auto-merge's closed event carries the enabler's id ${JSON.stringify(closedBy)}`);
 
@@ -513,7 +594,7 @@ export async function protection(t, c) {
     await status(walt, pr5.head.sha, "gate/am", "success");
     const off = await t.until(() => pullV3(pr5.number), (p) => p.auto_merge === null, "revoked enabler's auto-merge off");
     eq(off.merged, false, "a revoked enabler's auto-merge doesn't merge");
-    const tl = await ok("GET", api(`/issues/${pr5.number}/timeline?per_page=100`), { auth: bearer(rita) });
+    const tl = await ok<TimelineEvent[]>("GET", api(`/issues/${pr5.number}/timeline?per_page=100`), { auth: bearer(rita) });
     expect(tl.some((e) => e.event === "auto_merge_disabled"), `auto_merge_disabled ${JSON.stringify(tl.map((e) => e.event))}`);
     await ok("PATCH", api(`/pulls/${pr5.number}`), { auth: bearer(alice), body: { state: "closed" } });
 
@@ -523,18 +604,18 @@ export async function protection(t, c) {
 
   await check("pulls: GET …/files?hl=1 carries each file's highlighting tokens, aligned with its patch (/api only; /api/v3 stays GitHub's)", async () => {
     const pr = await branchPr("hl1", "hl1.js");
-    const r = await call("GET", api(`/pulls/${pr.number}/files?hl=1`), { auth: bearer(rita) });
+    const r = await call<PullFile[]>("GET", api(`/pulls/${pr.number}/files?hl=1`), { auth: bearer(rita) });
     eq(r.status, 200, `files?hl=1 ${r.text}`);
     budget(r, "GET pull files?hl=1");
-    const f = r.json.find((x) => x.filename === "hl1.js");
+    const f = r.json.find((x) => x.filename === "hl1.js")!;
     const lines = f.patch.split("\n");
     if (lines.at(-1) === "") lines.pop();
     eq(f.hl?.length, lines.length, `one hl entry per patch line ${JSON.stringify(f.hl)}`);
     const i = lines.indexOf("+hl1");
-    eq(f.hl[i].map((t) => t[1]).join(""), "hl1", "tokens spell the added line");
-    expect(f.hl[0] === null, "hunk header plain");
-    expect((await ok("GET", api(`/pulls/${pr.number}/files`), { auth: bearer(rita) })).every((x) => !("hl" in x)), "no hl without ?hl=1");
-    expect((await ok("GET", `${V3}/pulls/${pr.number}/files?hl=1`, { auth: bearer(rita) })).every((x) => !("hl" in x)), "v3: no hl");
+    eq(f.hl![i]!.map((t) => t[1]).join(""), "hl1", "tokens spell the added line");
+    expect(f.hl![0] === null, "hunk header plain");
+    expect((await ok<PullFile[]>("GET", api(`/pulls/${pr.number}/files`), { auth: bearer(rita) })).every((x) => !("hl" in x)), "no hl without ?hl=1");
+    expect((await ok<PullFile[]>("GET", `${V3}/pulls/${pr.number}/files?hl=1`, { auth: bearer(rita) })).every((x) => !("hl" in x)), "v3: no hl");
     await ok("PATCH", api(`/pulls/${pr.number}`), { auth: bearer(alice), body: { state: "closed" } });
   });
 
@@ -545,15 +626,15 @@ export async function protection(t, c) {
     await git(work, "add", ".");
     await git(work, "commit", "-qm", "120 files");
     await git(work, "push", "-q", remote(R, alice), "many");
-    const pr = await ok("POST", api("/pulls"), { auth: bearer(alice), body: { title: "Many files", head: "many", base: "main" } });
-    const r1 = await call("GET", api(`/pulls/${pr.number}/files?per_page=100`), { auth: bearer(rita) });
+    const pr = await ok<PullView>("POST", api("/pulls"), { auth: bearer(alice), body: { title: "Many files", head: "many", base: "main" } });
+    const r1 = await call<PullFile[]>("GET", api(`/pulls/${pr.number}/files?per_page=100`), { auth: bearer(rita) });
     eq([r1.status, r1.json.length, r1.json[0].filename, r1.json[99].filename], [200, 100, "many-000.txt", "many-099.txt"], "page 1");
     budget(r1, "GET pull files page 1");
     expect(/[?&]page=2[^>]*>; rel="next"/.test(r1.headers.get("link") ?? ""), `link ${r1.headers.get("link")}`);
-    const r2 = await ok("GET", api(`/pulls/${pr.number}/files?per_page=100&page=2`), { auth: bearer(rita) });
+    const r2 = await ok<PullFile[]>("GET", api(`/pulls/${pr.number}/files?per_page=100&page=2`), { auth: bearer(rita) });
     eq([r2.length, r2[19].filename], [20, "many-119.txt"], "page 2");
-    eq((await ok("GET", api(`/pulls/${pr.number}/files?per_page=100&page=3`), { auth: bearer(rita) })).length, 0, "past the end");
-    const p = await ok("GET", `${V3}/pulls/${pr.number}`, { auth: bearer(rita) });
+    eq((await ok<PullFile[]>("GET", api(`/pulls/${pr.number}/files?per_page=100&page=3`), { auth: bearer(rita) })).length, 0, "past the end");
+    const p = await ok<{ changed_files: number; additions: number; deletions: number }>("GET", `${V3}/pulls/${pr.number}`, { auth: bearer(rita) });
     eq([p.changed_files, p.additions, p.deletions], [120, 120, 0], "sizes from the engine's sums");
     await ok("PATCH", api(`/pulls/${pr.number}`), { auth: bearer(alice), body: { state: "closed" } });
     await git(work, "checkout", "-q", "--detach");

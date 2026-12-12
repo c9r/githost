@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
-import { startFakeRunner } from "../api/fake-runner.mjs";
+import { startFakeRunner } from "../api/fake-runner.ts";
 import { servePort } from "../port.ts";
 import { budgetRecorder } from "./budget.mjs";
 

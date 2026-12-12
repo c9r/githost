@@ -1,5 +1,5 @@
 // MODEL.md §3: a token stops working at the instant it expires, and at once when revoked.
-// The clock is injected here; tests/api/tokens.mjs checks the same end to end with margins.
+// The clock is injected here; tests/api/tokens.ts checks the same end to end with margins.
 import { describe, expect, it } from "vitest";
 import { tokenLive } from "../src/accounts/account";
 

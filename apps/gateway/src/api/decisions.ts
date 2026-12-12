@@ -3,7 +3,7 @@
 //
 // Subrequests: authorize() (≤3) + 1 Repo DO call = 4 on every route. Inside the Repo DO, an act
 // that names a new principal (a delegate, an ask's addressee) makes at most one Account DO call
-// of its own, reported in `x-githost-do-subrequests` (tests/api/budget.mjs holds both).
+// of its own, reported in `x-githost-do-subrequests` (tests/api/budget.ts holds both).
 
 import { ghBody, ghFail, ghJson, noContent, type Route, type V3Ctx } from "./v3";
 import { perPage } from "../events/paging";

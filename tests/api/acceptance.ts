@@ -1,25 +1,30 @@
 // The owner's acceptance interface (charter, "Acceptance"), pinned: paths, auth, bodies and
 // status codes of its three endpoints, and that the URL it returns clones and pushes. Anything
-// routed in front of it (index.ts) must leave every assertion here as it is. Run from run.mjs.
+// routed in front of it (index.ts) must leave every assertion here as it is. Run from run.ts.
 import { join } from "node:path";
+import type { Helpers } from "./types.ts";
 
 const ZERO = "0".repeat(40);
 
-export async function acceptanceChecks({ BASE, TOKEN, call, check, expect, eq, git, sh, tmp, R }) {
+interface Acct { name: string; token: string }
+
+export async function acceptanceChecks(h: Helpers) {
+  const { BASE, TOKEN, call, check, eq, git, sh, tmp, R } = h;
+  const expect: Helpers["expect"] = h.expect;
   const admin = `Bearer ${TOKEN}`;
-  const n = (s) => `acc-${s}-${R}`;
-  let writer, reader, outsider, repoUrl;
+  const n = (s: string) => `acc-${s}-${R}`;
+  let writer: Acct, reader: Acct, outsider: Acct, repoUrl: string;
   const repo = n("pin");
 
   await check("acceptance: POST /acceptance/agents: 201 {name, token}; 400, 409; 401 without the admin token", async () => {
-    const r = await call("POST", "/acceptance/agents", { auth: admin, body: { name: n("w") } });
+    const r = await call<Acct>("POST", "/acceptance/agents", { auth: admin, body: { name: n("w") } });
     eq(r.status, 201, "create");
     eq(Object.keys(r.json).sort(), ["name", "token"], "body keys");
     eq(r.json.name, n("w"), "name");
     expect(typeof r.json.token === "string" && r.json.token.length > 20, `token ${r.json.token}`);
     writer = r.json;
-    reader = (await call("POST", "/acceptance/agents", { auth: admin, body: { name: n("r") } })).json;
-    outsider = (await call("POST", "/acceptance/agents", { auth: admin, body: { name: n("o") } })).json;
+    reader = (await call<Acct>("POST", "/acceptance/agents", { auth: admin, body: { name: n("r") } })).json;
+    outsider = (await call<Acct>("POST", "/acceptance/agents", { auth: admin, body: { name: n("o") } })).json;
     const dup = await call("POST", "/acceptance/agents", { auth: admin, body: { name: n("w") } });
     eq([dup.status, dup.json], [409, { error: "agent exists" }], "duplicate");
     for (const body of [{}, { name: "" }, { name: 7 }, { name: "has space" }]) {
@@ -33,7 +38,7 @@ export async function acceptanceChecks({ BASE, TOKEN, call, check, expect, eq, g
   });
 
   await check("acceptance: POST /acceptance/repos: 201 {url} at /<name>.git; 400, 409; 401 without the admin token", async () => {
-    const r = await call("POST", "/acceptance/repos", { auth: admin, body: { name: repo, writers: [writer.name], readers: [reader.name] } });
+    const r = await call<{ url: string }>("POST", "/acceptance/repos", { auth: admin, body: { name: repo, writers: [writer.name], readers: [reader.name] } });
     eq(r.status, 201, "create");
     eq(r.json, { url: `${BASE}/${repo}.git` }, "body");
     repoUrl = r.json.url;
@@ -53,7 +58,7 @@ export async function acceptanceChecks({ BASE, TOKEN, call, check, expect, eq, g
 
   await check("acceptance: the returned URL clones and pushes; readers and outsiders are refused; the log attributes it", async () => {
     const u = new URL(repoUrl);
-    const as = (a) => `${u.protocol}//${a.name}:${encodeURIComponent(a.token)}@${u.host}${u.pathname}`;
+    const as = (a: Acct) => `${u.protocol}//${a.name}:${encodeURIComponent(a.token)}@${u.host}${u.pathname}`;
     const w = join(tmp, `acc-w-${R}`);
     await git(tmp, "clone", "-q", as(writer), w);
     await sh("sh", ["-c", "echo pinned > pin.txt && git add pin.txt && git commit -qm pin"], w);

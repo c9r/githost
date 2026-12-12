@@ -1,6 +1,6 @@
 // The Repo DO's one alarm is shared (repo.ts alarm()): CI's watchdog, pack collection and
 // sweeps each arm it only when sooner, so none holds another back. Delegation end to end is in
-// tests/api/delegation.mjs.
+// tests/api/delegation.ts.
 import { env, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { repoStub } from "../src/env";
@@ -85,7 +85,7 @@ describe("a decision's auto-merge, at the merge", () => {
 //    delegated or not (a Bot author's owner may: R1'); R2 a refusal settles nothing; R3 the holder's approval
 //    settles the decision with its chain; R4 any other approver settles it directly, with no
 //    chain. R5 (no role raised: a reader delegate is refused by the route's write check) and
-//    R6 (approving through /decisions → 409) are end to end in tests/api/ci.mjs.
+//    R6 (approving through /decisions → 409) are end to end in tests/api/ci.ts.
 describe("run approval: the author rule and settling", () => {
   async function seedRun(stub: ReturnType<typeof fresh>, author: { login: string; kind: string; id: number; owner: string | null }, holder: { id: number; login: string; type: string }) {
     await runInDurableObject(stub, (_: Repo, state) => {

@@ -1,5 +1,5 @@
 // Collab's subrequest audit (charter: every Worker invocation makes a small, fixed number of
-// subrequests). Every API response test:api sees goes through record() (run.mjs's call()); for a
+// subrequests). Every API response test:api sees goes through record() (run.ts's call()); for a
 // collab route (issues, pulls, reviews, threads, labels, milestones, assignees, protection, and
 // the cross-repository /api/pulls; the old /api/repos/:repo/reviews routes and /api/reviews were
 // removed in v0.3.0 and answer 404, so they aren't audited) it keeps the most subrequests seen,
@@ -12,15 +12,16 @@
 // Why each ceiling is fixed: the table in the program repo, projects/collab/notebooks/model.md.
 
 import { readFileSync } from "node:fs";
+import type { Helpers } from "./types.ts";
 
 const costs = new Map(); // route -> most seen
-const missing = []; // collab responses without the header
+const missing: string[] = []; // collab responses without the header
 
 /** `METHOD {repo}/…` for a collab API path, or null if it isn't one. */
-export function routeOf(method, path) {
+export function routeOf(method: string, path: string): string | null {
   let p = path.split("?")[0];
-  let base;
-  let m;
+  let base: string;
+  let m: RegExpExecArray | null;
   if ((m = /^\/api\/v3\/repos\/[^/]+\/[^/]+(\/.*)?$/.exec(p))) (base = "v3"), (p = m[1] ?? "");
   else if ((m = /^\/api\/repos\/[^/]+(\/.*)?$/.exec(p))) (base = "api"), (p = m[1] ?? "");
   else if (/^\/api\/pulls\/?$/.test(p)) return `${method} /api/pulls`;
@@ -37,7 +38,7 @@ export function routeOf(method, path) {
 }
 
 /** Called for every response test:api gets. */
-export function record(method, path, headers, status = 200, conditional = false) {
+export function record(method: string, path: string, headers: Headers, status = 200, conditional = false) {
   const route = routeOf(method, path);
   if (!route) return;
   // A 304 (an early conditional answer) is its own row: it should cost less than the 200.
@@ -52,15 +53,15 @@ export function record(method, path, headers, status = 200, conditional = false)
 }
 
 /** The collab queue's invocations, from serve's log: kind -> most subrequests. */
-export function queueCosts(log) {
-  const q = new Map();
+export function queueCosts(log: string) {
+  const q = new Map<string, number>();
   for (const m of log.matchAll(/audit queue githost-collab(?:-preview)? (\S+) (\d+)/g)) q.set(m[1], Math.max(q.get(m[1]) ?? 0, Number(m[2])));
   return q;
 }
 
 // Each route's ceiling: the most it can make at the worst cases collabAudit() drives (the table
 // in model.md says why each is fixed). v3 and legacy share handlers; both are listed.
-export const CEILINGS = {
+export const CEILINGS: Record<string, number> = {
   // Early 304s (v3; api/v3.ts conditional with the Repo DO's version from the read the route
   // makes anyway): auth 3 + that read. GET pull's skips the engine and settle (8–10 → 4).
   "GET {v3}/pulls (304)": 4, "GET {v3}/pulls/{n} (304)": 4, "GET {v3}/pulls/{n}/view (304)": 4, "GET {v3}/pulls/{n}/reviews (304)": 4,
@@ -88,7 +89,7 @@ export const CEILINGS = {
   "DELETE {repo}/issues/comments/{n}": 5, "DELETE {repo}/pulls/{n}/threads/{n}/resolution": 6,
   "DELETE {v3}/branches/{branch}/protection": 2, "DELETE {v3}/issues/{n}": 1, // a 405: the router authenticates it (rate limits)
   "DELETE {v3}/pulls/{n}/requested_reviewers": 6, "DELETE {v3}/pulls/{n}/threads/{n}/resolution": 6,
-  // The same handlers as their {repo} forms, audited there at the worst case (tests/api/conversation.mjs calls these).
+  // The same handlers as their {repo} forms, audited there at the worst case (tests/api/conversation.ts calls these).
   "DELETE {v3}/issues/comments/{n}": 5, "PATCH {v3}/issues/comments/{n}": 6, "POST {v3}/pulls/{n}/comments": 8,
   "GET {repo}/assignees": 4, "GET {repo}/assignees/{login}": 4, "GET {repo}/branches/{branch}/protection": 3,
   "GET {repo}/issues": 4, "GET {repo}/issues/{n}": 4, "GET {repo}/issues/{n}/comments": 4,
@@ -135,7 +136,7 @@ export const CEILINGS = {
   "POST {v3}/pulls/comments/{n}/reactions": 7, "PUT {v3}/issues/{n}/labels": 5,
   "PUT {v3}/pulls/{n}/reviews/{n}": 5,
 };
-export const QUEUE_CEILINGS = {
+export const QUEUE_CEILINGS: Record<string, number> = {
   // pull_request opened/reopened/synchronize: code owners (state, engine, Repo DO).
   "pull_request.opened": 3,
   "pull_request.reopened": 3,
@@ -195,20 +196,21 @@ export const ROUTES = [
   "GET /overlaps",
 ];
 
-export function collabAuditCheck(t, log) {
-  const { check, expect } = t;
+export function collabAuditCheck(t: Helpers, log: string) {
+  const check: Helpers["check"] = t.check;
+  const expect: Helpers["expect"] = t.expect;
   return check("collab: subrequests per route at the worst cases, each within its ceiling (an unaudited route fails)", async () => {
     expect(missing.length === 0, `collab responses without x-githost-subrequests: ${missing.slice(0, 5).join(", ")}`);
     const table = [...costs].sort(([a], [b]) => a.localeCompare(b));
     const queue = [...queueCosts(log)].sort(([a], [b]) => a.localeCompare(b));
     console.log(`collab subrequests (most seen per route):\n${table.map(([k, n]) => `  ${String(n).padStart(2)}  ${k}`).join("\n")}`);
     console.log(`collab queue (most seen per job kind):\n${queue.map(([k, n]) => `  ${String(n).padStart(2)}  ${k}`).join("\n")}`);
-    const ceiling = (k) => {
+    const ceiling = (k: string): number | undefined => {
       const c = CEILINGS[k.replace(/ \(conditional 200\)$/, "")];
       return c === undefined ? undefined : / \(conditional 200\)$/.test(k) ? c + 1 : c;
     };
-    const over = table.filter(([k, n]) => ceiling(k) === undefined || n > ceiling(k)).map(([k, n]) => `${k}: ${n}, ceiling ${ceiling(k) ?? "none: audit the route"}`);
-    const qover = queue.filter(([k, n]) => !(k in QUEUE_CEILINGS) || n > QUEUE_CEILINGS[k]).map(([k, n]) => `queue ${k}: ${n}, ceiling ${QUEUE_CEILINGS[k] ?? "none: audit the job"}`);
+    const over = table.filter(([k, n]) => ceiling(k) === undefined || n > ceiling(k)!).map(([k, n]) => `${k}: ${n}, ceiling ${ceiling(k) ?? "none: audit the route"}`);
+    const qover = queue.filter(([k, n]) => !(k in QUEUE_CEILINGS) || n > QUEUE_CEILINGS[k]!).map(([k, n]) => `queue ${k}: ${n}, ceiling ${QUEUE_CEILINGS[k] ?? "none: audit the job"}`);
     const seen = new Set(table.map(([k]) => k.replace(/ \{(repo|v3)\}/, " ")));
     const unmeasured = ROUTES.filter((r) => !seen.has(r));
     expect(unmeasured.length === 0, `collab routes never measured: ${unmeasured.join(", ")}`);

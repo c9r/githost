@@ -3,8 +3,8 @@
 //
 // A *source* is one /api/v3 route call (dispatch.ts). Its cost is that route's worst case in
 // Durable Object and engine calls past authorize(): the audits' measured ceiling minus the
-// router's authorize() (3), from tests/api/audit.mjs (collab), tests/api/ci.mjs (CI) and
-// tests/api/budget.mjs (platform). tests/api/graphql.mjs checks that every request's measured
+// router's authorize() (3), from tests/api/audit.ts (collab), tests/api/ci.ts (CI) and
+// tests/api/budget.ts (platform). tests/api/graphql.ts checks that every request's measured
 // subrequests stay within its plan, so a ceiling that grows shows up there.
 //
 // An object carries *levels* of data from the field that made it (PROVIDES). A field that needs a
@@ -24,9 +24,9 @@ export interface Source {
 const S = (name: string, cost: number, route: string): Source => ({ name, cost, route });
 
 export const SOURCE: Record<string, Source> = {
-  // Platform (tests/api/budget.mjs): GET repo 6 = authorize 3 + accessInfo, summary, and a one-time owner id backfill (2).
+  // Platform (tests/api/budget.ts): GET repo 6 = authorize 3 + accessInfo, summary, and a one-time owner id backfill (2).
   repo: S("repo", 3, "GET /repos/{o}/{r}"),
-  // Collab (tests/api/audit.mjs).
+  // Collab (tests/api/audit.ts).
   issue: S("issue", 1, "GET /repos/{o}/{r}/issues/{n}"),
   pull: S("pull", 7, "GET /repos/{o}/{r}/pulls/{n}/view"),
   issueList: S("issueList", 1, "GET /repos/{o}/{r}/issues"),
@@ -35,7 +35,7 @@ export const SOURCE: Record<string, Source> = {
   // One call per base branch, whichever check contexts ask (memoized): batched over the list.
   reviewsPage: S("reviewsPage", 1, "GET /repos/{o}/{r}/pulls/{n}/reviews"),
   rules: { ...S("rules", 1, "GET /repos/{o}/{r}/rules/branches/{b}"), batch: true },
-  // CI (tests/api/ci.mjs): check-runs 4 and statuses 4, each authorize 3 + one Repo.ci call.
+  // CI (tests/api/ci.ts): check-runs 4 and statuses 4, each authorize 3 + one Repo.ci call.
   checks: S("checks", 2, "GET /repos/{o}/{r}/commits/{sha}/check-runs + /statuses"),
   // Mutations.
   createRepository: S("createRepository", 3, "POST /user/repos"), // 4 = authenticate 1 + 3
@@ -47,7 +47,7 @@ export const SOURCE: Record<string, Source> = {
   // From a branch here: 6 = authorize 3 + state, the open, the re-read.
   createPullRequest: S("createPullRequest", 3, "POST /repos/{o}/{r}/pulls"),
   // From a fork's branch (headRepositoryId another repository's): POST …/pulls' fork path, 10 with
-  // authorize (tests/api/audit.mjs "POST {v3}/pulls"); the route authorizes the fork itself.
+  // authorize (tests/api/audit.ts "POST {v3}/pulls"); the route authorizes the fork itself.
   createForkPullRequest: S("createForkPullRequest", 7, "POST /repos/{o}/{r}/pulls (head owner:branch)"),
   addPullRequestReview: S("addPullRequestReview", 5, "POST /repos/{o}/{r}/pulls/{n}/reviews"),
   mergePullRequest: S("mergePullRequest", 5, "PUT /repos/{o}/{r}/pulls/{n}/merge"),

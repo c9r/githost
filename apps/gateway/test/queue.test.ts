@@ -1,6 +1,6 @@
 // The merge queue, the Repo DO's side (src/pulls/queue.ts): entries, groups, checks, landing,
 // failure and rebuilds, with the engine's results given by the test (the consumer's job). The
-// whole path, through the API, the engine and the collab consumer, is tests/api/queue.mjs.
+// whole path, through the API, the engine and the collab consumer, is tests/api/queue.ts.
 import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { repoStub } from "../src/env";

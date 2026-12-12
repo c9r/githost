@@ -1,30 +1,38 @@
-// Collab's routes at their worst cases, for the subrequest audit (tests/api/audit.mjs): full pages
+// Collab's routes at their worst cases, for the subrequest audit (tests/api/audit.ts): full pages
 // (per_page=100), the most labels, assignees and requested reviewers, bodies with the most
 // references, a pull request of 120 commits and 300 files under 51 code-owner sets with every
 // protection rule on, 100 review threads, and a merge that brings 120 "Fixes #n" commits to the
-// default branch (the collab queue's push job at MAX_PUSH_COMMITS). Run after collab.mjs; the
-// counts are recorded by run.mjs's call() and checked by collabAuditCheck(). /api/graphql's
-// operations over these routes are audited in tests/api/graphql.mjs (GRAPHQL_CEILINGS).
+// default branch (the collab queue's push job at MAX_PUSH_COMMITS). Run after collab.ts; the
+// counts are recorded by run.ts's call() and checked by collabAuditCheck(). /api/graphql's
+// operations over these routes are audited in tests/api/graphql.ts (GRAPHQL_CEILINGS).
 import { mkdirSync, writeFileSync } from "node:fs";
-import { unthrottle } from "./unthrottle.mjs";
+import { unthrottle } from "./unthrottle.ts";
 import { dirname, join } from "node:path";
+import type { Helpers, Principal } from "./types.ts";
 
-export async function collabAudit(t) {
-  const { check, ok, call, git, expect, eq, bearer, remote, mk, tmp, R } = t;
+// The API shapes this file reads (only the fields it reads).
+interface Account { name: string; token: string }
+interface Numbered { number: number }
+interface Ided { id: number }
+interface CodeOwners { sets: { pattern: string; paths: number; sample: string[] }[]; truncated: boolean; unowned: number; unowned_sample: string[] }
+
+export async function collabAudit(t: Helpers) {
+  const { check, ok, call, git, eq, bearer, remote, mk, tmp, R } = t;
+  const expect: Helpers["expect"] = t.expect;
   await check("collab: worst cases for the subrequest audit (full pages, most labels/assignees/refs, 300 files, 51 owner sets, 100 threads, a 120-commit merge)", async () => {
     const W = `${R}-audit`;
-    const v3 = (p) => `/api/v3/repos/acceptance/${W}${p}`;
-    const legacy = (p) => `/api/repos/${W}${p}`;
-    const people = [];
+    const v3 = (p: string) => `/api/v3/repos/acceptance/${W}${p}`;
+    const legacy = (p: string) => `/api/repos/${W}${p}`;
+    const people: Principal[] = [];
     for (let i = 0; i < 10; i++) people.push(await mk(`aud${i}`));
-    // 100 comments and 100 issues in a burst: past the secondary limit (tests/api/unthrottle.mjs).
+    // 100 comments and 100 issues in a burst: past the secondary limit (tests/api/unthrottle.ts).
     await unthrottle(call, ...people.map((p) => p.name));
     const [alice, walt] = people;
     const reader = await mk("audr");
     await ok("POST", "/api/repos", { body: { name: W, writers: people.map((p) => p.name), readers: [reader.name] } });
     const w = join(tmp, "audit");
     await git(tmp, "init", "-q", "-b", "main", w);
-    const put = (f, s) => {
+    const put = (f: string, s: string) => {
       mkdirSync(dirname(join(w, f)), { recursive: true });
       writeFileSync(join(w, f), s);
     };
@@ -38,10 +46,10 @@ export async function collabAudit(t) {
     // Labels, a milestone, and 100 issues, each body naming MAX_REFS (20) issues.
     for (let i = 0; i < 30; i++) await ok("POST", v3("/labels"), { auth: bearer(alice), body: { name: `l${i}`, color: "aaaaaa" } });
     await ok("POST", v3("/milestones"), { auth: bearer(alice), body: { title: "m1" } });
-    const refs = (from) => Array.from({ length: 20 }, (_, i) => `#${from + i}`).join(" ");
-    const issues = [];
+    const refs = (from: number) => Array.from({ length: 20 }, (_, i) => `#${from + i}`).join(" ");
+    const issues: number[] = [];
     for (let i = 0; i < 100; i++)
-      issues.push((await ok("POST", v3("/issues"), { auth: bearer(alice), body: { title: `i${i}`, body: `${refs(1)} @${walt.name}`, labels: ["l0", "l1", "l2"], assignees: people.map((p) => p.name), milestone: 1 } })).number);
+      issues.push((await ok<Numbered>("POST", v3("/issues"), { auth: bearer(alice), body: { title: `i${i}`, body: `${refs(1)} @${walt.name}`, labels: ["l0", "l1", "l2"], assignees: people.map((p) => p.name), milestone: 1 } })).number);
     const n1 = issues[0];
     await ok("POST", v3(`/issues/${n1}/labels`), { auth: bearer(alice), body: { labels: Array.from({ length: 30 }, (_, i) => `l${i}`) } });
     for (let i = 0; i < 100; i++) await ok("POST", v3(`/issues/${n1}/comments`), { auth: bearer(walt), body: { body: `${refs(1)} @${alice.name}` } });
@@ -84,30 +92,30 @@ export async function collabAudit(t) {
       await git(w, "commit", "-qm", `c${c}\n\nFixes #${issues[c % 100]}`);
     }
     await git(w, "push", "-q", remote(W, alice), "big");
-    const pr = await ok("POST", v3("/pulls"), { auth: bearer(alice), body: { title: "big", head: "big", base: "main", body: `${refs(1)} closes #${n1}` } });
+    const pr = await ok<Numbered>("POST", v3("/pulls"), { auth: bearer(alice), body: { title: "big", head: "big", base: "main", body: `${refs(1)} closes #${n1}` } });
     const n = pr.number;
     await ok("POST", v3(`/pulls/${n}/requested_reviewers`), { auth: bearer(alice), body: { reviewers: people.slice(1).map((p) => p.name) } });
     // 100 review threads in one review, then replies and resolutions.
     // 51 sets: githost lists 50 and says truncated; each listed set still counts its own paths
     // exactly (5 or 6 here, all 300 decided), and the paths of the one left out are in no count.
-    const co = (await ok("GET", v3(`/pulls/${n}`), { auth: bearer(reader) })).code_owners;
-    const per = {};
+    const co = (await ok<{ code_owners: CodeOwners }>("GET", v3(`/pulls/${n}`), { auth: bearer(reader) })).code_owners;
+    const per: Record<string, number> = {};
     for (let c = 0; c < 120; c++) for (let f = 0; f < (c < 119 ? 2 : 62); f++) per[`/d${(c * 2 + f) % 51}/`] = (per[`/d${(c * 2 + f) % 51}/`] ?? 0) + 1;
     eq([co?.sets?.length, co?.truncated, co?.unowned, co?.unowned_sample], [50, true, 0, []], "50 sets, truncated, none unowned");
     const off = co.sets.filter((x) => x.paths !== per[x.pattern] || x.sample.length !== 3 || !x.sample.every((p) => `/${p}`.startsWith(x.pattern)));
     eq(off, [], "each listed set's count and sample");
     const left = Object.keys(per).filter((k) => !co.sets.some((x) => x.pattern === k));
     eq([left.length, co.sets.reduce((a, x) => a + x.paths, 0) + per[left[0]]], [1, 300], "the left-out set holds the rest");
-    const files = await ok("GET", v3(`/pulls/${n}/files?per_page=100&page=3`), { auth: bearer(reader) });
+    const files = await ok<unknown[]>("GET", v3(`/pulls/${n}/files?per_page=100&page=3`), { auth: bearer(reader) });
     expect(files.length > 0, "page 3 of the files");
-    const head = (await ok("GET", v3(`/pulls/${n}`), { auth: bearer(reader) })).head.sha;
-    const all = [];
-    for (let pg = 1; pg <= 3; pg++) all.push(...(await ok("GET", v3(`/pulls/${n}/files?per_page=100&page=${pg}`), { auth: bearer(reader) })));
-    const rv = await ok("POST", v3(`/pulls/${n}/reviews`), {
+    const head = (await ok<{ head: { sha: string } }>("GET", v3(`/pulls/${n}`), { auth: bearer(reader) })).head.sha;
+    const all: { filename: string }[] = [];
+    for (let pg = 1; pg <= 3; pg++) all.push(...(await ok<{ filename: string }[]>("GET", v3(`/pulls/${n}/files?per_page=100&page=${pg}`), { auth: bearer(reader) })));
+    const rv = await ok<Ided>("POST", v3(`/pulls/${n}/reviews`), {
       auth: bearer(walt),
       body: { commit_id: head, event: "COMMENT", body: refs(1), comments: all.slice(0, 100).map((f) => ({ path: f.filename, line: 1, side: "RIGHT", body: `note ${refs(1)}` })) },
     });
-    const threads = await ok("GET", v3(`/pulls/${n}/threads?per_page=100`), { auth: bearer(reader) });
+    const threads = await ok<Ided[]>("GET", v3(`/pulls/${n}/threads?per_page=100`), { auth: bearer(reader) });
     eq(threads.length, 100, "100 threads");
     await ok("POST", v3(`/pulls/${n}/comments/${threads[0].id}/replies`), { auth: bearer(alice), body: { body: refs(1) } });
     await ok("PUT", v3(`/pulls/${n}/threads/${threads[0].id}/resolution`), { auth: bearer(alice) });
@@ -136,18 +144,18 @@ export async function collabAudit(t) {
     await ok("PUT", v3(`/issues/${n2}/lock`), { auth: bearer(alice), body: {} });
     await call("DELETE", v3(`/issues/${n2}/lock`), { auth: bearer(alice) });
     await ok("GET", v3(`/issues/${n2}/reactions`), { auth: bearer(reader) });
-    const ic = (await ok("GET", v3(`/issues/${n1}/comments?per_page=1`), { auth: bearer(reader) }))[0];
-    const icr = await ok("POST", v3(`/issues/comments/${ic.id}/reactions`), { auth: bearer(alice), body: { content: "heart" } });
+    const ic = (await ok<Ided[]>("GET", v3(`/issues/${n1}/comments?per_page=1`), { auth: bearer(reader) }))[0];
+    const icr = await ok<Ided>("POST", v3(`/issues/comments/${ic.id}/reactions`), { auth: bearer(alice), body: { content: "heart" } });
     await ok("GET", v3(`/issues/comments/${ic.id}/reactions`), { auth: bearer(reader) });
     await call("DELETE", v3(`/issues/comments/${ic.id}/reactions/${icr.id}`), { auth: bearer(alice) });
     await ok("POST", v3("/labels"), { auth: bearer(alice), body: { name: "gone", color: "000000" } });
     await call("DELETE", v3("/labels/gone"), { auth: bearer(alice) });
     await ok("PATCH", v3("/milestones/1"), { auth: bearer(alice), body: { description: refs(1) } });
-    const ms = await ok("POST", v3("/milestones"), { auth: bearer(alice), body: { title: "m2" } });
+    const ms = await ok<Numbered>("POST", v3("/milestones"), { auth: bearer(alice), body: { title: "m2" } });
     await call("DELETE", v3(`/milestones/${ms.number}`), { auth: bearer(alice) });
     await ok("GET", v3(`/pulls/${n}/reviews/${rv.id}`), { auth: bearer(reader) });
     await ok("PUT", v3(`/pulls/${n}/reviews/${rv.id}`), { auth: bearer(walt), body: { body: refs(1) } });
-    const pc = (await ok("GET", v3(`/pulls/${n}/comments?per_page=1`), { auth: bearer(reader) }))[0];
+    const pc = (await ok<Ided[]>("GET", v3(`/pulls/${n}/comments?per_page=1`), { auth: bearer(reader) }))[0];
     await ok("GET", v3(`/pulls/comments/${pc.id}`), { auth: bearer(reader) });
     await ok("PATCH", v3(`/pulls/comments/${pc.id}`), { auth: bearer(walt), body: { body: refs(1) } });
     await ok("POST", v3(`/pulls/comments/${pc.id}/reactions`), { auth: bearer(alice), body: { content: "+1" } });
@@ -169,24 +177,24 @@ export async function collabAudit(t) {
     // The push job runs on the collab queue; wait for it to close the issues its commits fix.
     let closed = 0;
     for (let i = 0; i < 80 && closed === 0; i++) {
-      closed = (await ok("GET", v3(`/issues?state=closed&per_page=100`), { auth: bearer(reader) })).length;
+      closed = (await ok<unknown[]>("GET", v3(`/issues?state=closed&per_page=100`), { auth: bearer(reader) })).length;
       if (!closed) await new Promise((r) => setTimeout(r, 250));
     }
     expect(closed > 0, "the merge's Fixes closed issues (queue)");
 
     // A public repository's issue naming issues in four other repositories: the queue's
     // cross_reference_out job records at most MAX_FOREIGN_REFS (3) of them.
-    const ana = await ok("POST", "/api/users", { body: { login: `aud-ana-${R}` } });
-    const repos = [];
+    const ana = await ok<Account>("POST", "/api/users", { body: { login: `aud-ana-${R}` } });
+    const repos: string[] = [];
     for (const name of ["pub", "t1", "t2", "t3", "t4"]) {
-      const made = await ok("POST", "/api/repos", { auth: bearer(ana), body: { owner: ana.name, name, visibility: "public" } });
+      const made = await ok<{ full_name: string }>("POST", "/api/repos", { auth: bearer(ana), body: { owner: ana.name, name, visibility: "public" } });
       repos.push(made.full_name);
     }
     for (const full of repos.slice(1)) await ok("POST", `/api/v3/repos/${full}/issues`, { auth: bearer(ana), body: { title: "target" } });
     await ok("POST", `/api/v3/repos/${repos[0]}/issues`, { auth: bearer(ana), body: { title: "names four", body: repos.slice(1).map((f) => `${f}#1`).join(" ") } });
     let xref = false;
     for (let i = 0; i < 80 && !xref; i++) {
-      xref = (await ok("GET", `/api/v3/repos/${repos[1]}/issues/1/timeline`, { auth: bearer(ana) })).some((e) => e.event === "cross-referenced");
+      xref = (await ok<{ event: string }[]>("GET", `/api/v3/repos/${repos[1]}/issues/1/timeline`, { auth: bearer(ana) })).some((e) => e.event === "cross-referenced");
       if (!xref) await new Promise((r) => setTimeout(r, 250));
     }
     expect(xref, "cross-referenced from another repository (queue)");

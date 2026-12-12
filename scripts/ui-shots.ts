@@ -32,20 +32,19 @@ import type { Browser, Page } from "playwright-core";
 import { seedCi } from "./seed-ci.ts";
 import { findCommits, shots } from "./ui-pages.ts";
 import type { Seed, Shot } from "./ui-pages.ts";
-import type { Runner } from "./seed-ci.ts";
+import type { Dispatch } from "./seed-ci.ts";
+import { startFakeRunner } from "../tests/api/fake-runner.ts";
+import type { FakeRunner } from "../tests/api/fake-runner.ts";
 
-// tests/api/fake-runner.mjs and tests/ui/shoot.mjs are still JavaScript (being converted:
-// scripts/sources.ts), so they are imported by names tsc does not resolve and given the shape of
-// what is used here. Plain static imports once they are .ts.
-interface FakeRunner extends Runner { url: string; secret: string; close(): void }
+// tests/ui/shoot.mjs is still JavaScript (being converted: scripts/sources.ts), so it is imported
+// by a name tsc does not resolve and given the shape of what is used here. A plain static import
+// once it is .ts.
 interface Shoot {
   capture(page: Page, opts?: { clip?: { x: number; y: number; width: number; height: number } }): Promise<Buffer>;
   captures: { n: number };
   fullShot(page: Page): Promise<Buffer>;
 }
-const fakeRunnerModule = "../tests/api/fake-runner.mjs";
 const shootModule = "../tests/ui/shoot.mjs";
-const { startFakeRunner }: { startFakeRunner(): Promise<FakeRunner> } = await import(fakeRunnerModule);
 const { capture, captures, fullShot: fullPng }: Shoot = await import(shootModule);
 
 // What page.evaluate() callbacks run against: the page's own globals (this tsconfig has no DOM lib).
@@ -147,7 +146,7 @@ let BASE = opt("--base");
 let seedFile = opt("--seed");
 let server: ChildProcessByStdio<null, Readable, Readable> | undefined;
 let browser: Browser | undefined;
-let runner: FakeRunner | undefined;
+let runner: FakeRunner<Dispatch> | undefined;
 // The seed's temp dir: its path is printed when made, and it is removed on every exit path
 // (success, failure, SIGINT, SIGTERM, SIGHUP), so a crashed run leaves nothing behind.
 let work: string | null = null;
@@ -174,7 +173,7 @@ try {
     const port = process.env.PORT ? Number(process.env.PORT) : await freePort();
     BASE = `http://127.0.0.1:${port}`;
     // CI's runner side is played by the seed (scripts/seed-ci.ts) through a stand-in runner.
-    runner = await startFakeRunner();
+    runner = await startFakeRunner<Dispatch>();
     server = spawn(process.execPath, [join(root, "scripts/serve.ts")], { cwd: root, env: { ...process.env, PORT: String(port), ACCEPTANCE_TOKEN: TOKEN, GITHOST_DEV_CLOCK: "1", RUNNER_URL: runner.url, INTERNAL_SECRET: runner.secret }, stdio: ["ignore", "pipe", "pipe"] });
     server.stderr.pipe(process.stderr);
     await new Promise<void>((ok, bad) => {

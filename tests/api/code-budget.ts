@@ -5,29 +5,44 @@
 // counter, x-githost-subrequests: a missing header fails. The most seen per route is held to a
 // fixed ceiling in CEILINGS, measured at the worst cases below, and a route with no ceiling
 // fails, so a new route has to be audited. Why each count is fixed: the table in the program
-// repository, projects/code/notebooks/budget-audit.md. Modelled on tests/api/ci.mjs' audit.
+// repository, projects/code/notebooks/budget-audit.md. Modelled on tests/api/ci.ts' audit.
 //
 // Git requests are made by real git; their headers come from GIT_TRACE_CURL. A streamed clone's
 // R2 reads happen while the body streams, after the header is set: those are bounded by
 // construction (MAX_STREAM_PACKS gets), not by this count.
-// Called from run.mjs with its helpers.
+// Called from run.ts with its helpers.
 import { execFile } from "node:child_process";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { Helpers, Principal } from "./types.ts";
 
-export async function run(t) {
-  const { check, expect, eq, ok, call, git, sh, tmp, mk, bearer, basic, remote, BASE, R } = t;
+interface TreePage { entries: unknown[]; truncated: boolean; total: number | null }
+interface Blob { size: number; content: string | null }
+interface V3Tree { sha: string; tree: { path: string; sha: string }[] }
+interface Release { id: number }
+interface Upload { id: number; parts: number; parts_url: string; complete_url: string }
+interface Asset { id: number }
+interface Fork { full_name: string }
+interface Branch { name: string; commit: { sha: string }; protected: boolean; _links: { self: string } }
+interface RefLog { agent: string; ref: string; old: string; new: string }
+interface Message { message?: string }
+/** What `traced` leaves of a git command: its exit code, output, and each request's [route, count]. */
+interface Traced { code: number | string; stdout: string; stderr: string; seen: [string, number][] }
+
+export async function run(t: Helpers) {
+  const { check, eq, ok, call, git, sh, tmp, mk, bearer, basic, remote, BASE, R } = t;
+  const expect: Helpers["expect"] = t.expect; // an assertion function must be called through an annotated name
   const alice = await mk("bud-alice"); // writer
   const rita = await mk("bud-rita"); // reader, forks
   const repo = `bud-${R}`;
   await ok("POST", "/api/repos", { body: { name: repo, writers: [alice.name], readers: [rita.name] } });
   const A = `/api/repos/${repo}`;
   const V = (r = repo) => `/api/v3/repos/${r.includes("/") ? r : `acceptance/${r}`}`;
-  const as = (a) => ({ auth: bearer(a) });
+  const as = (a: Principal) => ({ auth: bearer(a) });
 
   // ---- the counter, per route ----
-  const costs = new Map();
-  const routeOf = (method, path) =>
+  const costs = new Map<string, number>();
+  const routeOf = (method: string, path: string) =>
     `${method} ${decodeURIComponent(path.split("?")[0])
       .replace(/^\/api\/v3\/repos\/[^/]+\/[^/]+/, "{v3}")
       .replace(/^\/api\/repos\/[^/]+/, "{api}")
@@ -36,22 +51,22 @@ export async function run(t) {
       .replace(/\/(tarball|zipball|commits|contents|blame|readme|git\/trees|git\/blobs|git\/matching-refs\/tags|git\/refs\/tags|git\/refs\/heads|git\/ref\/tags|releases\/tags|branches)\/.+/, "/$1/{x}")
       .replace(/\/archive\/.+\.(tar\.gz|zip)$/, "/archive/{ref}.$1")
       .replace(/\/\d+(?=\/|$)/g, "/{n}")}${/[?&]service=/.test(path) ? `?${path.split("?")[1]}` : ""}`;
-  const cost = (method, path, res) => {
+  const cost = (method: string, path: string, res: { headers: Headers }) => {
     const h = res.headers.get("x-githost-subrequests");
     expect(h !== null && /^\d+$/.test(h), `${method} ${path}: no x-githost-subrequests header`);
     const k = routeOf(method, path);
     costs.set(k, Math.max(costs.get(k) ?? 0, Number(h)));
     return Number(h);
   };
-  const get = async (path, who = rita, headers = {}) => {
+  const get = async (path: string, who: Principal = rita, headers: Record<string, string> = {}) => {
     const res = await fetch(BASE + path, { headers: { authorization: bearer(who), ...headers } });
     const body = Buffer.from(await res.arrayBuffer());
     expect(res.status < 400, `GET ${path} → ${res.status} ${body.toString().slice(0, 200)}`);
     cost("GET", path, res);
-    return { res, body, json: () => JSON.parse(body.toString()) };
+    return { res, body, json: <T = unknown>(): T => JSON.parse(body.toString()) as T };
   };
-  const send = async (method, path, who, body, want) => {
-    const r = await call(method, path, { auth: bearer(who), ...(Buffer.isBuffer(body) ? { raw: body } : { body }) });
+  const send = async <T = unknown>(method: string, path: string, who: Principal, body?: unknown, want?: number) => {
+    const r = await call<T>(method, path, { auth: bearer(who), ...(Buffer.isBuffer(body) ? { raw: body as Buffer<ArrayBuffer> } : { body }) });
     if (want !== undefined) expect(r.status === want, `${method} ${path} → ${r.status} ${r.text.slice(0, 300)}, want ${want}`);
     cost(method, path, r);
     return r;
@@ -60,14 +75,14 @@ export async function run(t) {
   // Git through real git: every HTTP request it makes, with its counter (GIT_TRACE_CURL).
   const gitEnv = { GIT_TERMINAL_PROMPT: "0", GIT_AUTHOR_NAME: "T", GIT_AUTHOR_EMAIL: "t@x", GIT_COMMITTER_NAME: "T", GIT_COMMITTER_EMAIL: "t@x" };
   let traces = 0;
-  const servedBy = new Set(); // upload-pack's x-githost-path: "stream" (stored packs) or "engine"
-  const traced = (cwd, args, suffix = "") =>
-    new Promise((resolve) => {
+  const servedBy = new Set<string>(); // upload-pack's x-githost-path: "stream" (stored packs) or "engine"
+  const traced = (cwd: string, args: string[], suffix = "") =>
+    new Promise<Traced>((resolve) => {
       const trace = join(tmp, `bud-trace-${traces++}`);
       execFile("git", args, { cwd, maxBuffer: 64 << 20, env: { ...process.env, ...gitEnv, GIT_TRACE_CURL: trace, GIT_TRACE_CURL_NO_DATA: "1" } }, (err, stdout, stderr) => {
-        let req = null;
+        let req: string[] | null = null;
         let headed = true;
-        const seen = [];
+        const seen: [string, number][] = [];
         for (const l of readFileSync(trace, "utf8").split("\n")) {
           const s = /=> Send header: (GET|POST) (\S+) HTTP/.exec(l);
           if (s) {
@@ -90,26 +105,26 @@ export async function run(t) {
         resolve({ code: err ? (err.code ?? 1) : 0, stdout, stderr, seen });
       });
     });
-  const tgit = async (cwd, ...args) => {
+  const tgit = async (cwd: string | { suffix: string }, ...args: string[]) => {
     // A leading { suffix } names a case within a route (e.g. a push that opens a review).
     const suffix = typeof cwd === "object" ? cwd.suffix : "";
-    if (typeof cwd === "object") cwd = args.shift();
+    if (typeof cwd === "object") cwd = args.shift()!;
     const r = await traced(cwd, args, suffix);
     // BUD_DEBUG=1: each git command's requests and counts.
     if (process.env.BUD_DEBUG) console.log(`DEBUG git ${args.filter((a) => !a.startsWith("http")).join(" ").slice(0, 80)}: ${r.seen.map(([k, n]) => `${k.split(" ")[1]}=${n}`).join(" ")}`);
     expect(r.code === 0, `git ${args.join(" ")}: ${r.stderr}`);
     return r;
   };
-  const url = (r, a) => remote(r, a);
+  const url = (r: string, a: Principal) => remote(r, a);
 
   // ---- worst-case history (real git) ----
   const w = join(tmp, "bud");
   await git(tmp, "init", "-q", "-b", "main", w);
-  const put = (p, s) => {
+  const put = (p: string, s: string) => {
     mkdirSync(join(w, p, ".."), { recursive: true });
     writeFileSync(join(w, p), s);
   };
-  const commit = async (msg, email) => {
+  const commit = async (msg: string, email?: string) => {
     await git(w, "add", "-A");
     await git(w, "commit", "-qm", msg, ...(email ? [`--author=T <${email}>`] : []));
     return git(w, "rev-parse", "HEAD");
@@ -143,11 +158,11 @@ export async function run(t) {
   }
   await git(w, "checkout", "-q", "main");
   // 1000 branches and 1000 tags (many refs for info/refs, ls-refs and the tag lists).
-  const refLines = [];
+  const refLines: string[] = [];
   for (let i = 0; i < 1000; i++) refLines.push(`create refs/heads/many/b${i} ${base}`, `create refs/tags/t${i} ${base}`);
-  await new Promise((resolve, reject) => {
+  await new Promise<void>((resolve, reject) => {
     const p = execFile("git", ["update-ref", "--stdin"], { cwd: w }, (e) => (e ? reject(e) : resolve()));
-    p.stdin.end(refLines.join("\n") + "\n");
+    p.stdin!.end(refLines.join("\n") + "\n");
   });
 
   await check("budget: git transport at many refs, a large push, many packs, clones and fetches", async () => {
@@ -202,10 +217,10 @@ export async function run(t) {
   await check("budget: one push to 20 refs/for refs opens 20 reviews within the ceiling; 21 are refused whole; ref-only pushes stay flat", async () => {
     // The audit found 8 + 3 per refs/for ref (11, 14, 17; the 4th review refused past 16);
     // collab-engine's #40 caps a push at 20 and opens them in one call.
-    const open = async () => (await ok("GET", `${A}/pulls?state=open&per_page=100`)).filter((r) => /multi/.test(r.topic ?? "")).length;
+    const open = async () => (await ok<{ topic?: string }[]>("GET", `${A}/pulls?state=open&per_page=100`)).filter((r) => /multi/.test(r.topic ?? "")).length;
     put("multi.txt", "m\n");
     await commit("multi-review");
-    const refs = (p, n) => Array.from({ length: n }, (_, i) => `HEAD:refs/for/main%topic=${p}-${i}`);
+    const refs = (p: string, n: number) => Array.from({ length: n }, (_, i) => `HEAD:refs/for/main%topic=${p}-${i}`);
     const before = await open();
     await tgit({ suffix: " (20 refs/for refs)" }, w, "push", "-q", url(repo, alice), ...refs("multi", 20));
     eq((await open()) - before, 20, "20 reviews opened");
@@ -218,21 +233,21 @@ export async function run(t) {
     for (const n of [1, 50]) {
       const r = await tgit({ suffix: " (refs only)" }, w, "push", "-q", url(repo, alice), ...Array.from({ length: n }, (_, i) => `${base}:refs/heads/flat-${n}-${i}`));
       const posts = r.seen.filter(([k]) => k.startsWith("POST")).map(([, c]) => c);
-      expect(posts.length === 1 && posts[0] <= 6, `ref-only push of ${n}: got ${JSON.stringify(posts)}, want [≤6]`);
+      expect(posts.length === 1 && posts[0]! <= 6, `ref-only push of ${n}: got ${JSON.stringify(posts)}, want [≤6]`);
     }
   });
 
   await check("budget: /api code reads at the worst cases (wide tree, long history, 300-commit compare, big blobs, archives, README)", async () => {
     await get(`${A}/tree?ref=main&recursive=1`);
-    const wide = (await get(`${A}/tree?ref=main&path=wide`)).json();
+    const wide = (await get(`${A}/tree?ref=main&path=wide`)).json<TreePage>();
     eq([wide.entries.length, wide.truncated, wide.total], [1001, false, 1001], "/tree of a 1,001-entry directory");
     // #103: a limit (the web tree page asks for 1,000) truncates and counts; recursive truncates.
-    const ten = (await get(`${A}/tree?ref=main&path=wide&limit=10`)).json();
+    const ten = (await get(`${A}/tree?ref=main&path=wide&limit=10`)).json<TreePage>();
     eq([ten.entries.length, ten.truncated, ten.total], [10, true, 1001], "/tree?limit=10 of 1,001 entries");
-    const rec = (await get(`${A}/tree?ref=main&recursive=1&limit=50`)).json();
+    const rec = (await get(`${A}/tree?ref=main&recursive=1&limit=50`)).json<TreePage>();
     eq([rec.entries.length, rec.truncated, rec.total], [50, true, null], "/tree?recursive=1&limit=50");
     // #104: past INLINE, the engine sends only the head and the whole size (x-githost-size).
-    const bb = (await get(`${A}/blob?ref=main&path=big.txt`)).json();
+    const bb = (await get(`${A}/blob?ref=main&path=big.txt`)).json<Blob>();
     eq([bb.size, bb.content], [17 * 96 * 1024, null], "/blob of a 1.6 MB file: its size, no content");
     await get(`${A}/blob?ref=main&path=src%2Fnear-cap.ts`);
     eq((await get(`${A}/raw?ref=main&path=big.txt`)).body.length, 17 * 96 * 1024, "/raw streams the whole file");
@@ -263,11 +278,11 @@ export async function run(t) {
     await get(`${V()}/contents/`);
     // #103: GitHub lists at most 1,000 entries of a directory; the headers say so and where to go.
     const cw = await get(`${V()}/contents/wide`);
-    eq([cw.json().length, cw.res.headers.get("x-githost-truncated"), /\/git\/trees\/[0-9a-f]{40}>; rel="tree"/.test(cw.res.headers.get("link") ?? "")], [1000, "1000 of 1001 entries", true], "v3 contents of 1,001 entries");
+    eq([cw.json<unknown[]>().length, cw.res.headers.get("x-githost-truncated"), /\/git\/trees\/[0-9a-f]{40}>; rel="tree"/.test(cw.res.headers.get("link") ?? "")], [1000, "1000 of 1001 entries", true], "v3 contents of 1,001 entries");
     await get(`${V()}/contents/big.txt`);
     await get(`${V()}/contents/big.txt`, rita, { accept: "application/vnd.github.raw+json" });
-    const tree = (await get(`${V()}/git/trees/main?recursive=1`)).json();
-    await get(`${V()}/git/blobs/${tree.tree.find((e) => e.path === "big.txt").sha}`);
+    const tree = (await get(`${V()}/git/trees/main?recursive=1`)).json<V3Tree>();
+    await get(`${V()}/git/blobs/${tree.tree.find((e) => e.path === "big.txt")!.sha}`);
     await get(`${V()}/commits?sha=main&per_page=100`);
     await get(`${V()}/commits?path=h.txt&per_page=100&page=3`);
     await get(`${V()}/commits/${await git(w, "rev-parse", "wide-change~250")}`);
@@ -279,7 +294,7 @@ export async function run(t) {
     await get(`${V()}/readme`);
     // Revalidation: content-addressed reads answer 304 before the engine (auth + state; auth
     // alone for objects named by sha), never more than their 200.
-    const blob = tree.tree.find((e) => e.path === "big.txt").sha;
+    const blob = tree.tree.find((e) => e.path === "big.txt")!.sha;
     for (const [p, h] of [
       [`${V()}/contents/wide`, {}],
       [`${V()}/contents/big.txt`, { accept: "application/vnd.github.raw+json" }],
@@ -289,7 +304,7 @@ export async function run(t) {
       [`${V()}/commits/${await git(w, "rev-parse", "wide-change~250")}`, {}],
       [`${V()}/compare/main...wide-change?per_page=250`, {}],
       [`${V()}/readme`, {}],
-    ]) {
+    ] as [string, Record<string, string>][]) {
       const first = await get(p, rita, h);
       const etag = first.res.headers.get("etag");
       expect(etag, `${p}: no ETag`);
@@ -305,11 +320,11 @@ export async function run(t) {
     await get(`${V()}/tags?per_page=100&page=5`);
     await get(`${V()}/git/refs/tags`);
     await get(`${V()}/git/matching-refs/tags/t9`);
-    const rel = (await send("POST", `${V()}/releases`, alice, { tag_name: "v1.0", target_commitish: "main", name: "One", body: `# One\n\n${"- a [link](https://example.com) and **bold** text\n".repeat(2000)}` }, 201)).json;
+    const rel = (await send<Release>("POST", `${V()}/releases`, alice, { tag_name: "v1.0", target_commitish: "main", name: "One", body: `# One\n\n${"- a [link](https://example.com) and **bold** text\n".repeat(2000)}` }, 201)).json;
     const PART = 5 << 20;
-    const s = (await send("POST", `${V()}/releases/${rel.id}/assets/uploads?name=big.bin&size=${2 * PART + 1}&part_size=${PART}`, alice, undefined, 201)).json;
-    const parts = [];
-    for (let n = 1; n <= s.parts; n++) parts.push((await send("PUT", s.parts_url.replace("{part_number}", n).replace(BASE, ""), alice, Buffer.alloc(n < 3 ? PART : 1, n), 200)).json);
+    const s = (await send<Upload>("POST", `${V()}/releases/${rel.id}/assets/uploads?name=big.bin&size=${2 * PART + 1}&part_size=${PART}`, alice, undefined, 201)).json;
+    const parts: unknown[] = [];
+    for (let n = 1; n <= s.parts; n++) parts.push((await send("PUT", s.parts_url.replace("{part_number}", String(n)).replace(BASE, ""), alice, Buffer.alloc(n < 3 ? PART : 1, n), 200)).json);
     await send("POST", s.complete_url.replace(BASE, ""), alice, { parts }, 200);
     // Up to MAX_ASSETS (1000) with the multipart one, 20 at a time; the 1001st is refused.
     for (let i = 0; i < 999; i += 20)
@@ -317,7 +332,7 @@ export async function run(t) {
     const over = await call("POST", `${V()}/releases/${rel.id}/assets?name=over.txt`, { auth: bearer(alice), raw: Buffer.from("x") });
     expect(over.status >= 400, `asset 1001: ${over.status}`);
     cost("POST", `${V()}/releases/${rel.id}/assets`, over);
-    const assets = (await get(`${V()}/releases/${rel.id}/assets?per_page=100&page=10`)).json();
+    const assets = (await get(`${V()}/releases/${rel.id}/assets?per_page=100&page=10`)).json<Asset[]>();
     await get(`${V()}/releases?per_page=100`);
     await get(`${V()}/releases/latest`);
     await get(`${V()}/releases/tags/v1.0`);
@@ -346,12 +361,12 @@ export async function run(t) {
   await check("budget: forks (create, list at 20 forks, merge-upstream adopting 300 commits)", async () => {
     // The fork starts at main~300, so merge-upstream brings 300 commits through the engine (adopt).
     const old = await git(w, "rev-parse", "main~300");
-    const forkers = [];
+    const forkers: Principal[] = [];
     for (let i = 0; i < 20; i++) forkers.push(await mk(`bud-fk${i}`));
     await ok("POST", "/api/repos", { body: { name: `${repo}-p`, writers: [alice.name], readers: forkers.map((x) => x.name) } });
     await tgit(w, "push", "-q", url(`${repo}-p`, alice), `${old}:refs/heads/main`);
     const forker = forkers[0];
-    const f = (await send("POST", `${V(`${repo}-p`)}/forks`, forker, { name: `${repo}-f` }, 202)).json;
+    const f = (await send<Fork>("POST", `${V(`${repo}-p`)}/forks`, forker, { name: `${repo}-f` }, 202)).json;
     for (let i = 1; i < 20; i++) await send("POST", `${V(`${repo}-p`)}/forks`, forkers[i], { name: `${repo}-f${i}` }, 202);
     await get(`${V(`${repo}-p`)}/forks?per_page=100`, alice);
     await tgit(w, "push", "-q", url(`${repo}-p`, alice), "main:refs/heads/main");
@@ -361,13 +376,13 @@ export async function run(t) {
 
   await check("budget: v3 branches (list at many refs, one, protected) and ref deletion (gh pr merge --delete-branch)", async () => {
     // `repo` has the many refs of the git transport check; the list pages over them.
-    const page = (await get(`${V()}/branches?per_page=100`)).json();
+    const page = (await get(`${V()}/branches?per_page=100`)).json<Branch[]>();
     expect(page.length > 0 && page.some((b) => b.name === "main"), `branches: ${JSON.stringify(page).slice(0, 200)}`);
     expect(page.every((b) => /^[0-9a-f]{40}$/.test(b.commit.sha) && typeof b.protected === "boolean"), "branch shape");
     const B = `${repo}-br`;
     const scoped = await mk("bud-scoped"); // a writer limited to refs/heads/scoped/**
     await ok("POST", "/api/repos", { body: { name: B, writers: [alice.name, { name: scoped.name, refs: ["refs/heads/scoped/**"] }], readers: [rita.name] } });
-    const logLen = async () => (await ok("GET", `/acceptance/repos/${B}/log`)).length;
+    const logLen = async () => (await ok<RefLog[]>("GET", `/acceptance/repos/${B}/log`)).length;
     const bw = join(tmp, "bud-branches");
     await git(tmp, "init", "-q", "-b", "main", bw);
     writeFileSync(join(bw, "f"), "f\n");
@@ -376,12 +391,12 @@ export async function run(t) {
     const tip = await git(bw, "rev-parse", "HEAD");
     await tgit(bw, "push", "-q", url(B, alice), "HEAD:refs/heads/main", "HEAD:refs/heads/feat/x", "HEAD:refs/heads/keep");
     await ok("PUT", `/api/repos/${B}/protected`, { body: { patterns: ["keep"] } }); // after the push: a direct push couldn't create it
-    const one = (await get(`${V(B)}/branches/feat/x`)).json();
+    const one = (await get(`${V(B)}/branches/feat/x`)).json<Branch>();
     eq([one.name, one.commit.sha, one.protected, one._links.self.endsWith("/branches/feat%2Fx")], ["feat/x", tip, false, true], "one branch");
-    eq((await get(`${V(B)}/branches/keep`)).json().protected, true, "protected branch");
-    const names = (await get(`${V(B)}/branches`)).json().map((b) => b.name);
+    eq((await get(`${V(B)}/branches/keep`)).json<Branch>().protected, true, "protected branch");
+    const names = (await get(`${V(B)}/branches`)).json<Branch[]>().map((b) => b.name);
     eq(names, ["feat/x", "keep", "main"], "branches by name");
-    eq((await get(`${V(B)}/branches?protected=true`)).json().map((b) => b.name), ["keep"], "protected=true");
+    eq((await get(`${V(B)}/branches?protected=true`)).json<Branch[]>().map((b) => b.name), ["keep"], "protected=true");
     // Deletion: readers refused; a writer deletes (as gh sends it, the slash encoded); then it's gone.
     const before = await logLen();
     const reader = await call("DELETE", `${V(B)}/git/refs/heads%2Ffeat%2Fx`, { auth: bearer(rita) });
@@ -393,22 +408,22 @@ export async function run(t) {
     await send("DELETE", `${V(B)}/git/refs/heads/feat/x`, alice, undefined, 422);
     const gone = await call("GET", `${V(B)}/branches/feat%2Fx`, { auth: bearer(rita) });
     eq(gone.status, 404, "deleted branch");
-    const log = await ok("GET", `/acceptance/repos/${B}/log`);
-    eq([log.at(-1).agent, log.at(-1).ref, log.at(-1).old, log.at(-1).new], [alice.name, "refs/heads/feat/x", tip, "0".repeat(40)], "acceptance log");
+    const log = await ok<RefLog[]>("GET", `/acceptance/repos/${B}/log`);
+    eq([log.at(-1)!.agent, log.at(-1)!.ref, log.at(-1)!.old, log.at(-1)!.new], [alice.name, "refs/heads/feat/x", tip, "0".repeat(40)], "acceptance log");
     // Branch protection holds over REST as over git: no deleting a protected branch.
-    const kept = await send("DELETE", `${V(B)}/git/refs/heads/keep`, alice, undefined, 422);
+    const kept = await send<Message>("DELETE", `${V(B)}/git/refs/heads/keep`, alice, undefined, 422);
     eq(await logLen(), before + 1, "only the allowed deletion was logged");
     eq(kept.json?.message, "Cannot delete this protected branch", `protected delete (as git push :keep is refused): ${kept.text}`);
     const pushDelete = await sh("git", ["push", url(B, alice), ":refs/heads/keep"], bw);
     expect(pushDelete.code !== 0, "git push :keep is refused too");
-    eq((await get(`${V(B)}/branches/keep`)).json().commit.sha, tip, "protected branch still there");
+    eq((await get(`${V(B)}/branches/keep`)).json<Branch>().commit.sha, tip, "protected branch still there");
     // Deletion of a protected branch needs the rule's allow_deletions, for everyone (bypass actors
     // and admins included, docs/API.md "Branch protection"): with it, the REST delete goes through.
     await ok("PUT", `${V(B)}/branches/keep/protection`, {
       body: { required_status_checks: null, enforce_admins: false, required_pull_request_reviews: null, restrictions: null, allow_deletions: true },
     });
     await send("DELETE", `${V(B)}/git/refs/heads/keep`, alice, undefined, 204);
-    eq((await ok("GET", `/acceptance/repos/${B}/log`)).at(-1), { agent: alice.name, ref: "refs/heads/keep", old: tip, new: "0".repeat(40) }, "logged");
+    eq((await ok<RefLog[]>("GET", `/acceptance/repos/${B}/log`)).at(-1), { agent: alice.name, ref: "refs/heads/keep", old: tip, new: "0".repeat(40) }, "logged");
     eq((await call("GET", `${V(B)}/branches/keep`, { auth: bearer(rita) })).status, 404, "allowed deletion of a protected branch");
   });
 
@@ -423,7 +438,7 @@ export async function run(t) {
 // fixed: projects/code/notebooks/budget-audit.md (program repository). A route not listed fails.
 // The git transport: `{git}` is /<owner>/<repo>(.git). A streamed clone's R2 reads (≤ 8) come
 // after the header and aren't in these counts (see the table).
-const CEILINGS = {
+const CEILINGS: Record<string, number> = {
   "GET {git}/info/refs?service=git-upload-pack": 3,
   "GET {git}/info/refs?service=git-receive-pack": 4, // + the engine prewarm (src/prewarm.ts), at most once a minute per repository
   "POST {git}/git-upload-pack": 5,

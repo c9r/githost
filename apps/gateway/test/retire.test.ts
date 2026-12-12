@@ -3,7 +3,7 @@
 // creator as assignee, auto-merge it enabled goes off, a queued entry is left alone, the creator
 // hears even when it's the one retiring), and the directory's heirs (a retired agent's nearest
 // active ancestor, for mentions). The whole path, with git clients and the queues, is
-// tests/api/retire.mjs.
+// tests/api/retire.ts.
 import { env, runDurableObjectAlarm, runInDurableObject, SELF } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { accountStub, repoStub } from "../src/env";

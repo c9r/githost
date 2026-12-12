@@ -1,5 +1,5 @@
 // The record summary's scheduling in the Repo DO (src/repo/record.ts): when a compute is armed.
-// The summary itself, computed by the engine, is in tests/api/record.mjs.
+// The summary itself, computed by the engine, is in tests/api/record.ts.
 import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { repoStub } from "../src/env";

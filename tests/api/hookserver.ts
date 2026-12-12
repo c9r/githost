@@ -3,14 +3,24 @@
 // parsed: {event, delivery, signature, payload, body}.
 import { createHmac } from "node:crypto";
 import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 
-export async function receiver(secret) {
-  const got = [];
+/** One recorded delivery. */
+export interface Delivery {
+  event: string | string[] | undefined;
+  delivery: string | string[] | undefined;
+  signature: string | string[] | undefined;
+  payload: { action?: string } | null;
+  body: string;
+}
+
+export async function receiver(secret: string) {
+  const got: Delivery[] = [];
   const srv = createServer((req, res) => {
     let body = "";
-    req.on("data", (c) => (body += c));
+    req.on("data", (c: Buffer) => (body += c));
     req.on("end", () => {
-      let payload = null;
+      let payload: Delivery["payload"] = null;
       try {
         payload = JSON.parse(body);
       } catch {
@@ -21,20 +31,20 @@ export async function receiver(secret) {
       res.end("ok");
     });
   });
-  await new Promise((r) => srv.listen(0, "127.0.0.1", r));
+  await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
   return {
-    url: `http://127.0.0.1:${srv.address().port}/hook`,
+    url: `http://127.0.0.1:${(srv.address() as AddressInfo).port}/hook`,
     got,
-    sign: (body) => "sha256=" + createHmac("sha256", secret).update(body).digest("hex"),
-    async next(pred, what) {
+    sign: (body: string) => "sha256=" + createHmac("sha256", secret).update(body).digest("hex"),
+    async next(pred: (d: Delivery) => boolean, what: string) {
       const t = Date.now();
       for (;;) {
         const d = got.find(pred);
         if (d) return d;
         if (Date.now() - t > 15_000) throw new Error(`${what}: no delivery after 15 s (got ${got.map((g) => `${g.event}/${g.payload?.action ?? ""}`).join(", ")})`);
-        await new Promise((r) => setTimeout(r, 50));
+        await new Promise<void>((r) => setTimeout(r, 50));
       }
     },
-    close: () => new Promise((r) => srv.close(r)),
+    close: () => new Promise<void>((r) => srv.close(() => r())),
   };
 }

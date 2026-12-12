@@ -14,7 +14,7 @@
 //
 // GET /api/dev/r2?prefix=<p> (administrator, same switch) lists up to 100 object keys under a
 // non-empty prefix (and their sizes): one R2 list, so tests can see that a deletion's sweep has run,
-// and what a repository's packs weigh (tests/api/plans.mjs).
+// and what a repository's packs weigh (tests/api/plans.ts).
 
 import { type Env, json } from "./env";
 

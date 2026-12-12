@@ -9,11 +9,50 @@
 import { createHash } from "node:crypto";
 import { writeFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
+import type { Helpers } from "./types.ts";
 
-export async function overlap(t) {
-  const { check, ok, call, git, sh, expect, eq, bearer, remote, mk, tmp, R: base } = t;
+interface Account {
+  name: string;
+  token: string;
+}
+interface Invited {
+  invitation?: { id: number };
+}
+interface Pull {
+  number: number;
+}
+interface Hit {
+  path: string;
+  branch: string | null;
+  ref: string;
+  pull_request?: { number: number } | null;
+  agent: { login: string };
+  on_behalf_of?: { login: string } | null;
+  pushed_at: unknown;
+}
+interface Thread {
+  reason: string;
+  repository?: { full_name: string };
+  subject: { url?: string; title: string };
+}
+interface FeedEvent {
+  type: string;
+  ref?: string;
+  other_ref?: string;
+  notify: { participants: { login: string }[] };
+}
+interface Feed {
+  events: FeedEvent[];
+}
+interface Page {
+  overlaps: { status: number; body: { branch: string; agent: { login: string }; paths: string[] }[] };
+}
+
+export async function overlap(t: Helpers) {
+  const { check, ok, call, git, sh, eq, bearer, remote, mk, tmp, R: base } = t;
+  const expect: Helpers["expect"] = t.expect;
   const R = `ov-${base}`;
-  const poll = async (f, okf, what, ms = 30_000) => {
+  const poll = async <T>(f: () => Promise<T>, okf: (v: T) => unknown, what: string, ms = 30_000): Promise<T> => {
     const t0 = Date.now();
     for (;;) {
       const v = await f();
@@ -25,10 +64,10 @@ export async function overlap(t) {
   // Two agents (unowned), and a person with an agent of their own (the "(for …)" wording).
   const pia = await mk("ov-pia");
   const quin = await mk("ov-quin");
-  const ana = await ok("POST", "/api/users", { body: { login: `ov-ana-${base}` } });
+  const ana = await ok<Account>("POST", "/api/users", { body: { login: `ov-ana-${base}` } });
   const botLogin = `ov-bot-${base}`;
   await ok("POST", "/api/v3/user/agents", { auth: bearer(ana), body: { login: botLogin } });
-  const minted = await ok("POST", `/api/v3/users/${botLogin}/tokens`, {
+  const minted = await ok<{ token: string }>("POST", `/api/v3/users/${botLogin}/tokens`, {
     auth: bearer(ana),
     body: { name: "ov", permissions: { contents: "write", metadata: "read" }, repositories: [`acceptance/${R}`], expires_at: null },
   });
@@ -36,21 +75,21 @@ export async function overlap(t) {
   // A second agent of ana's (the same-owner rule: both agents hear, ana doesn't).
   const bot2Login = `ov-bot2-${base}`;
   await ok("POST", "/api/v3/user/agents", { auth: bearer(ana), body: { login: bot2Login } });
-  const minted2 = await ok("POST", `/api/v3/users/${bot2Login}/tokens`, {
+  const minted2 = await ok<{ token: string }>("POST", `/api/v3/users/${bot2Login}/tokens`, {
     auth: bearer(ana),
     body: { name: "ov2", permissions: { contents: "write", metadata: "read" }, repositories: [`acceptance/${R}`], expires_at: null },
   });
   const bot2 = { name: bot2Login, token: minted2.token };
   await ok("POST", "/api/repos", { body: { name: R, writers: [pia.name, quin.name, botLogin, bot2Login, ana.name], readers: [] } });
   const V = `/api/v3/repos/acceptance/${R}`;
-  const as = (a) => ({ auth: bearer(a) });
+  const as = (a: { token: string }) => ({ auth: bearer(a) });
   // A person who reads the repository, signed in to the web: the `remote:` link is a page they open.
-  const reader = await ok("POST", "/api/users", { body: { login: `ov-rd-${base}` } });
-  const inv = (await ok("PUT", `/api/repos/${R}/grants/${reader.name}`, { body: { role: "read" } })).invitation;
+  const reader = await ok<Account>("POST", "/api/users", { body: { login: `ov-rd-${base}` } });
+  const inv = (await ok<Invited>("PUT", `/api/repos/${R}/grants/${reader.name}`, { body: { role: "read" } })).invitation;
   if (inv) await ok("PATCH", `/api/v3/user/repository_invitations/${inv.id}`, { auth: `Bearer ${reader.token}` });
-  const { session } = await ok("POST", "/api/session", { auth: null, body: { name: reader.name, token: reader.token } });
+  const { session } = await ok<{ session: string }>("POST", "/api/session", { auth: null, body: { name: reader.name, token: reader.token } });
   /** The push output's link, opened verbatim as the reader: its page answers 200. */
-  const opens = async (out, what) => {
+  const opens = async (out: string, what: string) => {
     const url = /remote: .*?: (https?:\/\/\S+)/.exec(out)?.[1];
     expect(url, `${what}: a link in ${out}`);
     const r = await fetch(url, { headers: { cookie: `githost_session=${session}` }, redirect: "manual" });
@@ -68,7 +107,7 @@ export async function overlap(t) {
   await git(work, "push", "-q", remote(R, pia), "main");
   const main0 = await git(work, "rev-parse", "HEAD");
   /** A branch from main0 that changes `files`, pushed by `who`: git's output. */
-  const branch = async (name, who, files) => {
+  const branch = async (name: string, who: Account, files: string[]) => {
     await git(work, "checkout", "-q", "-B", name, main0);
     for (const f of files) writeFileSync(join(work, f), `${name} ${f} ${Math.random()}\n`);
     await git(work, "add", ".");
@@ -77,15 +116,15 @@ export async function overlap(t) {
     eq(r.code, 0, `push ${name}: ${r.stderr}`);
     return r.stderr;
   };
-  const inbox = (a) => ok("GET", "/api/v3/notifications?all=true", as(a));
+  const inbox = (a: { token: string }) => ok<Thread[]>("GET", "/api/v3/notifications?all=true", as(a));
   /** `who`'s collab.overlap thread about its own branch (each side has its own, with its own ref). */
-  const overlapThread = (own) => (l) => l.find((x) => x.repository?.full_name === `acceptance/${R}` && (x.subject.url ?? "").endsWith(`/overlaps?ref=${own}`));
+  const overlapThread = (own: string) => (l: Thread[]) => l.find((x) => x.repository?.full_name === `acceptance/${R}` && (x.subject.url ?? "").endsWith(`/overlaps?ref=${own}`));
 
   // pia changes src/geo.ts on pia/fix and opens a pull request; quin changes it on quin/fix.
   const first = await branch("pia/fix", pia, ["src/geo.ts", "src/a.ts"]);
-  const pr = await ok("POST", `${V}/pulls`, { ...as(pia), body: { title: "Fix geo", head: "pia/fix", base: "main" } });
+  const pr = await ok<Pull>("POST", `${V}/pulls`, { ...as(pia), body: { title: "Fix geo", head: "pia/fix", base: "main" } });
   // The index step runs from the Repo DO's alarm, after the push: wait until pia's paths are in.
-  await poll(() => ok("GET", `${V}/overlaps?path=src/geo.ts`, as(pia)), (l) => l.length === 1, "pia's paths indexed");
+  await poll(() => ok<Hit[]>("GET", `${V}/overlaps?path=src/geo.ts`, as(pia)), (l) => l.length === 1, "pia's paths indexed");
   const second = await branch("quin/fix", quin, ["src/geo.ts", "src/b.ts"]);
 
   await check("overlap: the first push prints none; the second prints who, which branch, which pull request, how long ago, and a link", async () => {
@@ -99,23 +138,23 @@ export async function overlap(t) {
 
   await check("overlap: both agents get collab.overlap (reason subscribed), once", async () => {
     // Each in its own words: its subject names the other branch and links its own ref's overlaps.
-    for (const [a, own, other] of [[pia, "pia/fix", "quin/fix"], [quin, "quin/fix", `pia/fix (pull request #${pr.number})`]]) {
+    for (const [a, own, other] of [[pia, "pia/fix", "quin/fix"], [quin, "quin/fix", `pia/fix (pull request #${pr.number})`]] as [Account, string, string][]) {
       const find = overlapThread(own);
       const th = find(await poll(() => inbox(a), find, `${a.name}'s collab.overlap`));
-      eq(th.reason, "subscribed", `${a.name}'s reason`);
-      expect(th.subject.title.startsWith("src/geo.ts also changed by ") && th.subject.title.endsWith(` on ${other}`), `${a.name}'s title: ${th.subject.title}`);
+      eq(th!.reason, "subscribed", `${a.name}'s reason`);
+      expect(th!.subject.title.startsWith("src/geo.ts also changed by ") && th!.subject.title.endsWith(` on ${other}`), `${a.name}'s title: ${th!.subject.title}`);
     }
     // In the feed too, where people see it.
-    const f = await poll(() => ok("GET", `/api/repos/${R}/events?types=collab.overlap&limit=100`, as(pia)), (r) => r.events.some((e) => e.type === "collab.overlap"), "collab.overlap in the feed");
+    const f = await poll(() => ok<Feed>("GET", `/api/repos/${R}/events?types=collab.overlap&limit=100`, as(pia)), (r) => r.events.some((e) => e.type === "collab.overlap"), "collab.overlap in the feed");
     const e = f.events.find((x) => x.type === "collab.overlap");
     expect(JSON.stringify(e).includes("src/geo.ts"), `feed row: ${JSON.stringify(e).slice(0, 300)}`);
   });
 
   await check("overlap: GET …/overlaps by ref and by path, ≤ 50 rows, 1 Repo DO call; 422 without either", async () => {
-    const byRef = await ok("GET", `${V}/overlaps?ref=quin/fix`, as(quin));
+    const byRef = await ok<Hit[]>("GET", `${V}/overlaps?ref=quin/fix`, as(quin));
     eq(byRef.map((h) => [h.path, h.branch, h.pull_request?.number ?? null, h.agent.login]), [["src/geo.ts", "pia/fix", pr.number, pia.name]], "quin/fix's overlaps");
     expect(typeof byRef[0].pushed_at === "string", "pushed_at");
-    const byPath = await ok("GET", `${V}/overlaps?path=src/geo.ts`, as(quin));
+    const byPath = await ok<Hit[]>("GET", `${V}/overlaps?path=src/geo.ts`, as(quin));
     eq(byPath.map((h) => h.branch).sort(), ["pia/fix", "quin/fix"], "src/geo.ts's branches");
     eq((await call("GET", `${V}/overlaps`, as(quin))).status, 422, "no ref, no path");
     const r = await call("GET", `${V}/overlaps?path=src/geo.ts`, as(quin));
@@ -124,14 +163,14 @@ export async function overlap(t) {
   });
 
   await check("overlap: the pull request page bundle has \"Also changing these files\" from its one Repo DO read", async () => {
-    const page = await ok("GET", `${V}/pulls/${pr.number}/page`, as(pia));
+    const page = await ok<Page>("GET", `${V}/pulls/${pr.number}/page`, as(pia));
     eq(page.overlaps.status, 200, "overlaps part");
     eq(page.overlaps.body.map((o) => [o.branch, o.agent.login, o.paths]), [["quin/fix", quin.name, ["src/geo.ts"]]], "other work on this pull's files");
   });
 
   await check("overlap: an agent working for a person is named with them; the push's subrequests are a push's without overlap (+0)", async () => {
     await branch("bot/fix", bot, ["src/geo.ts"]);
-    await poll(() => ok("GET", `${V}/overlaps?path=src/geo.ts`, as(pia)), (l) => l.length === 3, "bot's paths indexed");
+    await poll(() => ok<Hit[]>("GET", `${V}/overlaps?path=src/geo.ts`, as(pia)), (l) => l.length === 3, "bot's paths indexed");
     await git(work, "checkout", "-q", "quin/fix");
     writeFileSync(join(work, "src/geo.ts"), `quin again ${Math.random()}\n`);
     await git(work, "commit", "-qam", "again");
@@ -141,8 +180,8 @@ export async function overlap(t) {
     await opens(r.stderr.split("\n").filter((l) => /compare\?/.test(l)).join("\n"), "bot/fix compared with main");
     // The same push as receive-pack requests made here (so the counter is seen): a new branch at
     // quin's tip (paths against main: overlaps) and one at main's (no paths), each an empty pack.
-    const push = async (ref, oid) => {
-      const pkt = (l) => (l.length + 4).toString(16).padStart(4, "0") + l;
+    const push = async (ref: string, oid: string) => {
+      const pkt = (l: string) => (l.length + 4).toString(16).padStart(4, "0") + l;
       const cmds = pkt(`${"0".repeat(40)} ${oid} ${ref}\0report-status side-band-64k\n`) + "0000";
       const head = Buffer.from([0x50, 0x41, 0x43, 0x4b, 0, 0, 0, 2, 0, 0, 0, 0]);
       const pack = Buffer.concat([head, createHash("sha1").update(head).digest()]);
@@ -170,9 +209,9 @@ export async function overlap(t) {
     const n = Number(/Opened pull request #(\d+)/.exec(r.stderr)?.[1]);
     expect(n > 0, `opened: ${r.stderr}`);
     expect(/remote: src\/geo\.ts is also changed by /.test(r.stderr), `refs/for push's output: ${r.stderr}`);
-    const rows = await poll(() => ok("GET", `${V}/overlaps?ref=refs/pull/${n}/head`, as(quin)), (l) => l.length > 0, "refs/pull/<n>/head indexed");
+    const rows = await poll(() => ok<Hit[]>("GET", `${V}/overlaps?ref=refs/pull/${n}/head`, as(quin)), (l) => l.length > 0, "refs/pull/<n>/head indexed");
     expect(rows.every((h) => h.path === "src/geo.ts"), `rows: ${JSON.stringify(rows.map((h) => h.path))}`);
-    const byPath = await ok("GET", `${V}/overlaps?path=src/geo.ts`, as(quin));
+    const byPath = await ok<Hit[]>("GET", `${V}/overlaps?path=src/geo.ts`, as(quin));
     expect(byPath.some((h) => h.ref === `refs/pull/${n}/head` && h.pull_request?.number === n && h.branch === null), "listed by path with its pull request");
   });
 
@@ -180,36 +219,36 @@ export async function overlap(t) {
     const out = await branch("bot2/fix", bot2, ["src/geo.ts"]);
     // The line names the newest other push to the file; the API lists them all, bot/fix among them.
     expect(/remote: src\/geo\.ts is also changed by /.test(out), `bot2's push: ${out}`);
-    const rows = await ok("GET", `${V}/overlaps?ref=bot2/fix`, as(pia));
+    const rows = await ok<Hit[]>("GET", `${V}/overlaps?ref=bot2/fix`, as(pia));
     expect(rows.some((h) => h.branch === "bot/fix" && h.agent.login === botLogin && h.on_behalf_of?.login === ana.name), `bot2/fix's overlaps: ${JSON.stringify(rows.map((h) => h.branch))}`);
-    const pair = (e) => e.type === "collab.overlap" && [e.ref, e.other_ref].sort().join(" ") === "refs/heads/bot/fix refs/heads/bot2/fix";
-    const f = await poll(() => ok("GET", `/api/repos/${R}/events?types=collab.overlap&limit=100`, as(pia)), (r) => r.events.some(pair), "bot/fix and bot2/fix's collab.overlap");
+    const pair = (e: FeedEvent) => e.type === "collab.overlap" && [e.ref, e.other_ref].sort().join(" ") === "refs/heads/bot/fix refs/heads/bot2/fix";
+    const f = await poll(() => ok<Feed>("GET", `/api/repos/${R}/events?types=collab.overlap&limit=100`, as(pia)), (r) => r.events.some(pair), "bot/fix and bot2/fix's collab.overlap");
     // One event, one feed row: both agents are its participants, each with its own subject.
     const ev = f.events.filter(pair);
     eq(ev.length, 1, "one collab.overlap for the pair");
     eq(ev[0].notify.participants.map((p) => p.login).sort(), [botLogin, bot2Login].sort(), "both agents are told, and only they");
-    const mine = (await ok("GET", "/api/v3/notifications?all=true", as(ana))).filter((x) => x.repository?.full_name === `acceptance/${R}`);
+    const mine = (await ok<Thread[]>("GET", "/api/v3/notifications?all=true", as(ana))).filter((x) => x.repository?.full_name === `acceptance/${R}`);
     eq(mine.length, 0, `ana's inbox has nothing from ${R}: ${JSON.stringify(mine.map((x) => x.subject.title))}`);
   });
 
   await check("overlap: a branch and the base of its open pull request are one line of work, not an overlap (push, API both ways, the pull request page)", async () => {
     // pia's st/base changes src/st.ts; quin cuts st/feat from it (so st/feat carries st/base's change).
     await branch("st/base", pia, ["src/st.ts"]);
-    await poll(() => ok("GET", `${V}/overlaps?path=src/st.ts`, as(pia)), (l) => l.some((h) => h.branch === "st/base"), "st/base indexed");
+    await poll(() => ok<Hit[]>("GET", `${V}/overlaps?path=src/st.ts`, as(pia)), (l) => l.some((h) => h.branch === "st/base"), "st/base indexed");
     await git(work, "checkout", "-q", "-B", "st/feat", "st/base");
     writeFileSync(join(work, "src/st.ts"), `st/feat ${Math.random()}\n`);
     await git(work, "commit", "-qam", "st/feat: build on st/base");
     eq((await sh("git", ["push", remote(R, quin), "st/feat"], work)).code, 0, "push st/feat");
-    const into = await ok("POST", `${V}/pulls`, { ...as(quin), body: { title: "Build on st/base", head: "st/feat", base: "st/base" } });
-    await poll(() => ok("GET", `${V}/overlaps?path=src/st.ts`, as(quin)), (l) => l.some((h) => h.branch === "st/feat"), "st/feat indexed");
+    const into = await ok<Pull>("POST", `${V}/pulls`, { ...as(quin), body: { title: "Build on st/base", head: "st/feat", base: "st/base" } });
+    await poll(() => ok<Hit[]>("GET", `${V}/overlaps?path=src/st.ts`, as(quin)), (l) => l.some((h) => h.branch === "st/feat"), "st/feat indexed");
     writeFileSync(join(work, "src/st.ts"), `st/feat again ${Math.random()}\n`);
     await git(work, "commit", "-qam", "st/feat: again");
     const again = await sh("git", ["push", remote(R, quin), "st/feat"], work);
     eq(again.code, 0, `push st/feat again: ${again.stderr}`);
     expect(!/on st\/base/.test(again.stderr), `st/feat's push names its own base: ${again.stderr}`);
-    eq((await ok("GET", `${V}/overlaps?ref=st/feat`, as(quin))).map((h) => h.branch), [], "st/feat's overlaps leave out its base");
-    eq((await ok("GET", `${V}/overlaps?ref=st/base`, as(pia))).map((h) => h.branch), [], "st/base's overlaps leave out the pull request into it");
-    const page = await ok("GET", `${V}/pulls/${into.number}/page`, as(quin));
+    eq((await ok<Hit[]>("GET", `${V}/overlaps?ref=st/feat`, as(quin))).map((h) => h.branch), [], "st/feat's overlaps leave out its base");
+    eq((await ok<Hit[]>("GET", `${V}/overlaps?ref=st/base`, as(pia))).map((h) => h.branch), [], "st/base's overlaps leave out the pull request into it");
+    const page = await ok<Page>("GET", `${V}/pulls/${into.number}/page`, as(quin));
     eq(page.overlaps.body.map((o) => o.branch), [], "the pull request page leaves out its base");
   });
 
@@ -223,31 +262,31 @@ export async function overlap(t) {
     await git(work, "commit", "-qm", "rel/feat: a feature for stable");
     eq((await sh("git", ["push", remote(R, quin), "rel/feat"], work)).code, 0, "push rel/feat");
     // At push, before a pull request states its base, the branch is measured against main.
-    await poll(() => ok("GET", `${V}/overlaps?path=src/feat.ts`, as(quin)), (l) => l.some((h) => h.branch === "rel/feat"), "rel/feat indexed");
-    const rel = await ok("POST", `${V}/pulls`, { ...as(quin), body: { title: "A feature for stable", head: "rel/feat", base: "stable" } });
+    await poll(() => ok<Hit[]>("GET", `${V}/overlaps?path=src/feat.ts`, as(quin)), (l) => l.some((h) => h.branch === "rel/feat"), "rel/feat indexed");
+    const rel = await ok<Pull>("POST", `${V}/pulls`, { ...as(quin), body: { title: "A feature for stable", head: "rel/feat", base: "stable" } });
     // The pull request's code owners pass measures merge-base(stable, head)..head: src/feat.ts only.
     await poll(
-      () => ok("GET", `${V}/overlaps?path=src/stable.ts`, as(quin)),
+      () => ok<Hit[]>("GET", `${V}/overlaps?path=src/stable.ts`, as(quin)),
       (l) => !l.some((h) => h.branch === "rel/feat"),
       "rel/feat measured against stable",
     );
     const out = await branch("rel/other", bot2, ["src/stable.ts"]);
     expect(!/on rel\/feat/.test(out), `rel/other's push doesn't name rel/feat: ${out}`);
-    const rows = await ok("GET", `${V}/overlaps?ref=rel/other`, as(quin));
+    const rows = await ok<Hit[]>("GET", `${V}/overlaps?ref=rel/other`, as(quin));
     expect(!rows.some((h) => h.branch === "rel/feat"), `rel/other's overlaps: ${JSON.stringify(rows.map((h) => h.branch))}`);
     expect(rows.some((h) => h.branch === "stable"), `stable's own change is still an overlap: ${JSON.stringify(rows.map((h) => h.branch))}`);
-    const page = await ok("GET", `${V}/pulls/${rel.number}/page`, as(quin));
+    const page = await ok<Page>("GET", `${V}/pulls/${rel.number}/page`, as(quin));
     expect(!page.overlaps.body.some((o) => o.branch === "rel/other"), `#${rel.number}'s page: ${JSON.stringify(page.overlaps.body.map((o) => o.branch))}`);
-    eq((await ok("GET", `${V}/overlaps?path=src/feat.ts`, as(quin))).filter((h) => h.branch === "rel/feat").length, 1, "rel/feat keeps its own path");
+    eq((await ok<Hit[]>("GET", `${V}/overlaps?path=src/feat.ts`, as(quin))).filter((h) => h.branch === "rel/feat").length, 1, "rel/feat keeps its own path");
   });
 
   await check("overlap: merging the pull request removes its rows; deleting a branch removes its rows", async () => {
     await ok("PUT", `${V}/pulls/${pr.number}/merge`, { ...as(pia), body: { merge_method: "merge" } });
-    const after = await ok("GET", `${V}/overlaps?path=src/geo.ts`, as(quin));
+    const after = await ok<Hit[]>("GET", `${V}/overlaps?path=src/geo.ts`, as(quin));
     expect(!after.some((h) => h.branch === "pia/fix"), `pia/fix's rows gone: ${JSON.stringify(after.map((h) => h.branch))}`);
     const del = await sh("git", ["push", remote(R, bot), "--delete", "bot/fix"], work);
     eq(del.code, 0, `delete bot/fix: ${del.stderr}`);
-    const later = await ok("GET", `${V}/overlaps?path=src/geo.ts`, as(quin));
+    const later = await ok<Hit[]>("GET", `${V}/overlaps?path=src/geo.ts`, as(quin));
     expect(!later.some((h) => h.branch === "bot/fix"), `bot/fix's rows gone: ${JSON.stringify(later.map((h) => h.branch))}`);
   });
 
@@ -259,9 +298,9 @@ export async function overlap(t) {
     const oid = await git(work, "rev-parse", "HEAD");
     const r = await sh("git", ["push", remote(R, pia), "main"], work);
     eq(r.code, 0, `push main: ${r.stderr}`);
-    const watched = (l) => l.find((x) => x.repository?.full_name === `acceptance/${R}` && (x.subject.url ?? "").endsWith(`/commits/${oid}`));
+    const watched = (l: Thread[]) => l.find((x) => x.repository?.full_name === `acceptance/${R}` && (x.subject.url ?? "").endsWith(`/commits/${oid}`));
     const th = watched(await poll(() => inbox(quin), watched, "quin's watch notice"));
-    eq(th.reason, "subscribed", "reason");
-    expect(/AGENTS\.md changed on main/.test(th.subject.title), `title: ${th.subject.title}`);
+    eq(th!.reason, "subscribed", "reason");
+    expect(/AGENTS\.md changed on main/.test(th!.subject.title), `title: ${th!.subject.title}`);
   });
 }

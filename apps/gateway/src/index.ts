@@ -341,7 +341,7 @@ const handler = {
       console.error(`queue ${batch.queue}: ${(e as Error).message}${e instanceof SubrequestBudgetExceeded ? `: ${budget.log.join(", ")}` : ""}`);
       throw e;
     } finally {
-      // test:api's subrequest audit (tests/api/audit.mjs) reads these from serve's log; off unless asked.
+      // test:api's subrequest audit (tests/api/audit.ts) reads these from serve's log; off unless asked.
       if (rawEnv.AUDIT === "1") console.log(`audit queue ${batch.queue} ${auditKinds(batch.messages)} ${budget.used}`);
     }
   },

@@ -1,30 +1,37 @@
-// MODEL.md §3 credentials, end to end on git and the API (the parts run.mjs's "fine-grained
+// MODEL.md §3 credentials, end to end on git and the API (the parts run.ts's "fine-grained
 // tokens" check doesn't cover; projects/platform/notebooks/accounts.md has the checklist):
 // prefixes, expiry (the exact instant is a unit test: test/token-live.test.ts), revocation at once on git, permissions on fetch,
-// last_used_at from git use. Run from run.mjs.
+// last_used_at from git use. Run from run.ts.
 import { join } from "node:path";
+import type { Helpers } from "./types.ts";
 
-export async function tokenChecks({ call, ok, check, expect, eq, git, sh, tmp, R, PORT }) {
-  const bearer = (a) => `Bearer ${a.token}`;
+interface Account { name: string; token: string }
+interface Repo { full_name: string }
+interface Minted { id: number; token: string; expires_at: string; last_used_at?: string | null }
+
+export async function tokenChecks(h: Helpers) {
+  const { call, ok, check, eq, git, sh, tmp, R, PORT } = h;
+  const expect: Helpers["expect"] = h.expect;
+  const bearer = (a: { token: string }) => `Bearer ${a.token}`;
   const V = "/api/v3";
-  let tia, repo, work;
-  const url = (t, user = tia.name) => `http://${encodeURIComponent(user)}:${encodeURIComponent(t)}@127.0.0.1:${PORT}/${tia.name}/kept.git`;
-  const lsRemote = (t, user) => sh("git", ["ls-remote", url(t, user)], work);
+  let tia: Account, repo: Repo, work: string;
+  const url = (t: string, user: string = tia.name) => `http://${encodeURIComponent(user)}:${encodeURIComponent(t)}@127.0.0.1:${PORT}/${tia.name}/kept.git`;
+  const lsRemote = (t: string, user?: string) => sh("git", ["ls-remote", url(t, user)], work);
   // gh's git credential helper sends `x-access-token:<token>`, as GitHub accepts (docs/API.md "gh").
   const XAT = "x-access-token";
-  const basicAs = (user, t) => `Basic ${btoa(`${user}:${t}`)}`;
-  const mint = (body) => ok("POST", `${V}/user/tokens`, { auth: bearer(tia), body: { name: "t", repositories: [repo.full_name], ...body } });
+  const basicAs = (user: string, t: string) => `Basic ${btoa(`${user}:${t}`)}`;
+  const mint = (body: Record<string, unknown>) => ok<Minted>("POST", `${V}/user/tokens`, { auth: bearer(tia), body: { name: "t", repositories: [repo.full_name], ...body } });
 
-  await check("tokens: prefixes as documented: ghp_ personal (…login), gho_ session; a job's ghs_ is pinned in ci.mjs", async () => {
-    tia = await ok("POST", "/api/users", { body: { login: `tia-${R}` } });
-    repo = await ok("POST", "/api/repos", { auth: bearer(tia), body: { owner: tia.name, name: "kept" } });
+  await check("tokens: prefixes as documented: ghp_ personal (…login), gho_ session; a job's ghs_ is pinned in ci.ts", async () => {
+    tia = await ok<Account>("POST", "/api/users", { body: { login: `tia-${R}` } });
+    repo = await ok<Repo>("POST", "/api/repos", { auth: bearer(tia), body: { owner: tia.name, name: "kept" } });
     work = join(tmp, `tokens-${R}`);
     await git(tmp, "init", "-q", "-b", "main", work);
     await sh("sh", ["-c", "git config user.email t@t && git config user.name t && echo 1 > f && git add f && git commit -qm one"], work);
     await git(work, "push", "-q", url(tia.token), "HEAD:refs/heads/main");
     const p = await mint({ permissions: { contents: "read" } });
     expect(/^ghp_[A-Za-z0-9_-]{43}/.test(p.token) && p.token.endsWith(tia.name), `personal ${p.token}`);
-    const s = await ok("POST", "/api/session", { auth: null, body: { name: tia.name, token: tia.token } });
+    const s = await ok<{ session: string }>("POST", "/api/session", { auth: null, body: { name: tia.name, token: tia.token } });
     expect(/^gho_[A-Za-z0-9_-]{43}/.test(s.session) && s.session.endsWith(tia.name), `session ${s.session}`);
   });
 
@@ -56,14 +63,14 @@ export async function tokenChecks({ call, ok, check, expect, eq, git, sh, tmp, R
   });
 
   await check("tokens: Basic x-access-token:<token> is the token's principal (gh's git helper); <other name>:<token> is still refused", async () => {
-    const who = async (auth) => (await call("GET", `${V}/user`, { auth })).json?.login;
+    const who = async (auth: string) => (await call<{ login?: string } | null>("GET", `${V}/user`, { auth })).json?.login;
     eq(await who(basicAs(XAT, tia.token)), tia.name, "API as x-access-token with the account's own token");
     const p = await mint({ permissions: { contents: "read", metadata: "read" } });
     eq(await who(basicAs(XAT, p.token)), tia.name, "API as x-access-token with a fine-grained token");
     eq((await lsRemote(tia.token, XAT)).code, 0, "git ls-remote as x-access-token");
     eq((await lsRemote(p.token, XAT)).code, 0, "git ls-remote as x-access-token, fine-grained");
     // The name in Basic must still be the token's own: another real login with tia's token is refused.
-    const tob = await ok("POST", "/api/users", { body: { login: `tob-${R}` } });
+    const tob = await ok<Account>("POST", "/api/users", { body: { login: `tob-${R}` } });
     eq((await call("GET", `${V}/user`, { auth: basicAs(tob.name, tia.token) })).status, 401, "API: another login with tia's token");
     expect((await lsRemote(tia.token, tob.name)).code !== 0, "git: another login with tia's token");
     eq((await call("GET", `${V}/user`, { auth: basicAs(XAT, "not-a-token") })).status, 401, "API as x-access-token with a bad token");
@@ -78,7 +85,7 @@ export async function tokenChecks({ call, ok, check, expect, eq, git, sh, tmp, R
     eq((await call("GET", `${V}/repos/${repo.full_name}/contents/f`, { auth: bearer(meta) })).status, 403, "no contents over the API either");
     const g = await mint({ permissions: { contents: "read" } });
     await git(tmp, "clone", "-q", url(g.token), join(tmp, `tokens-git-${R}`));
-    const row = (await ok("GET", `${V}/user/tokens`, { auth: bearer(tia) })).find((x) => x.id === g.id);
+    const row = (await ok<Minted[]>("GET", `${V}/user/tokens`, { auth: bearer(tia) })).find((x) => x.id === g.id);
     expect(row && row.last_used_at, `last_used_at after git use: ${JSON.stringify(row)}`);
   });
 }

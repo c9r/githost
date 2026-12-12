@@ -1,7 +1,7 @@
 // Plans' logic in a real Account DO's SQLite (src/plans/plans-ops.ts): the config's checks,
 // storage and CI minutes refused only past their grace, warnings at 80% and 100%, notices once,
 // engine minutes recorded but never limited, idempotent CI charges, ordered storage reports,
-// months, plan changes. The end-to-end checks are tests/api/plans.mjs.
+// months, plan changes. The end-to-end checks are tests/api/plans.ts.
 import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { accountStub } from "../src/env";
