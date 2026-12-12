@@ -676,6 +676,13 @@
       "commands": [
         "gh api"
       ]
+    },
+    {
+      "method": "PATCH",
+      "path": "/repos/acceptance/pr-{R}/pulls/{n}",
+      "commands": [
+        "gh api"
+      ]
     }
   ]
 }
