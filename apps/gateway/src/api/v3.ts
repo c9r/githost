@@ -36,6 +36,7 @@ import { v3Routes as protectionRoutes } from "../pulls/protection";
 import { branchRoutes } from "../code/branches";
 import { routes as orgRoutes } from "./v3-orgs";
 import { routes as repoRoutes } from "./v3-repos";
+import { routes as overlapRoutes } from "./v3-overlaps";
 import { routes as rateRoutes } from "./ratelimit";
 import { type MeterCtx, metered, RateLimited, rateHeaders } from "../auth/meter";
 import { afterResponse } from "../search/seam";
@@ -192,6 +193,7 @@ export const ROUTES: Route[] = [
   ...planRoutes,
   ...orgRoutes,
   ...repoRoutes,
+  ...overlapRoutes,
   ...hookRoutes,
   ...invitationRoutes,
   ...decisionRoutes,

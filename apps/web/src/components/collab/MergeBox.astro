@@ -10,12 +10,13 @@
  * @example <MergeBox repo={name} pull={pull} reviews={latest} can={can.can_merge} />
  */
 import type { CheckRun, CommitStatus } from "../../lib/api";
-import type { Blocker, Can, Pull, PullReview } from "../../lib/collab";
-import { blockerChecks, kindOf, queueAbilities } from "../../lib/collab";
+import type { Blocker, Can, Pull, PullOverlap, PullReview } from "../../lib/collab";
+import { blockerChecks, kindOf, ms, queueAbilities } from "../../lib/collab";
 import { ordinal } from "../../lib/collab-forms";
-import { commitPath, jobPath, queuePath } from "../../lib/format";
+import { commitPath, jobPath, queuePath, treePath } from "../../lib/format";
 import Icon from "../Icon.astro";
 import Oid from "../Oid.astro";
+import Time from "../Time.astro";
 import Who from "../Who.astro";
 interface Props {
   repo: string;
@@ -31,8 +32,10 @@ interface Props {
   /** The viewer's approval would count toward the rule (said in the head's subline). */
   counts?: boolean;
   statuses?: CommitStatus[];
+  /** Other open work changing this pull request's files (V3 overlap): a row after the conflict row. */
+  overlaps?: PullOverlap[];
 }
-const { repo, pull, reviews, can, protectedBase, canComment = false, checks = [], statuses = [], counts = false } = Astro.props;
+const { repo, pull, reviews, can, protectedBase, canComment = false, checks = [], statuses = [], counts = false, overlaps = [] } = Astro.props;
 const queueBase = !!pull.merge_queue_required;
 // On a merge queue base, "behind" doesn't apply: the queue builds each pull request on the base as it is.
 const blockers = (pull.merge_blockers ?? []).filter((b) => b.scope === "pull" && !(pull.merge_queue_required && b.rule === "strict"));
@@ -58,6 +61,9 @@ const rowOf = (b: Blocker) =>
 const approved = reviews.filter((r) => r.state === "APPROVED");
 const changes = reviews.filter((r) => r.state === "CHANGES_REQUESTED");
 const conflict = pull.mergeable === false;
+// "Also changing these files" (V3 overlap): at most 3 groups, then "and N more"; 3 paths each, then "+N".
+const alsoShown = overlaps.slice(0, 3);
+const alsoRest = overlaps.length - alsoShown.length;
 const clean = pull.mergeable === true;
 // Per method, when the engine says (a rebase can conflict where a merge doesn't).
 type M = "merge" | "squash" | "rebase";
@@ -181,6 +187,33 @@ const hd = q ?? { tone, headline, sub };
       ) : clean ? (
         <li class="ok"><span class="disc" aria-hidden="true"><Icon name="check" /></span><div class="mb-row"><span class="mb-row-t">No conflicts</span><span class="mb-row-d">Merges cleanly into <span class="ref">{pull.base.ref}</span>.</span></div></li>
       ) : null}
+      {/* Informational, the same kind of fact as a conflict (what else touches this before it
+          lands): a neutral disc, never a state color. One MetaLine per group, its paths below. */}
+      {overlaps.length > 0 && (
+        <li class="also" data-overlaps={overlaps.length}>
+          <span class="disc" aria-hidden="true"><Icon name="people" /></span>
+          <div class="mb-row">
+            <span class="mb-row-t">Also changing these files</span>
+            <ul class="also-list">
+              {alsoShown.map((o) => (
+                <li>
+                  <p class="meta-line">
+                    <Who name={o.agent.login} kind={o.agent.type === "Bot" ? "agent" : "human"} size={16} forWhom={o.on_behalf_of?.login ?? null} />
+                    {o.branch && <><span aria-hidden="true">·</span><a class="mono" href={treePath(repo, o.branch)}>{o.branch}</a></>}
+                    {o.pull_request && <><span aria-hidden="true">·</span><a href={o.pull_request.html_url}>#{o.pull_request.number}</a></>}
+                    <span aria-hidden="true">·</span><span>pushed <Time at={ms(o.pushed_at)} /></span>
+                  </p>
+                  <p class="also-paths">
+                    {o.paths.slice(0, 3).map((x) => <code>{x}</code>)}
+                    {o.paths.length > 3 && <span class="also-more">+{o.paths.length - 3}</span>}
+                  </p>
+                </li>
+              ))}
+            </ul>
+            {alsoRest > 0 && <span class="mb-row-d">and {alsoRest} more</span>}
+          </div>
+        </li>
+      )}
       {Astro.slots.has("checks") && <li class="mb-checkrow"><slot name="checks" /></li>}
     </ul>
     {qa ? (
@@ -258,6 +291,10 @@ const hd = q ?? { tone, headline, sub };
   .mb-subh-t { font-weight: var(--fw-medium); color: var(--fg-default); }
   .mb-row-t { font-weight: var(--fw-medium); color: var(--fg-default); font-size: var(--text-sm); }
   .mb-row-d { color: var(--fg-muted); font-size: var(--text-meta); overflow-wrap: anywhere; }
+  .also-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-1); }
+  .also-paths { display: flex; flex-wrap: wrap; gap: 0 var(--space-2); font-size: var(--text-meta); }
+  .also-paths code { font-family: var(--font-mono); color: var(--fg-default); overflow-wrap: anywhere; background: none; padding: 0; }
+  .also-more { color: var(--fg-subtle); }
   .mb-head { flex-direction: row; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--space-3) var(--space-4); }
   .mb-head-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
   .mb-act { flex-shrink: 0; }

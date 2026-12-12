@@ -77,6 +77,7 @@ import type { SearchEnv } from "./search/seam";
 import { retain, retainBy } from "./retention";
 import { normalizePattern } from "./patterns";
 import { warnIfLarge } from "./storagewatch";
+import * as ov from "./overlap/store";
 
 /** Refs per page of a streamed advertisement (~80 bytes each on the wire). */
 export const ADVERTISE_PAGE = 2000;
@@ -97,6 +98,8 @@ export interface Update {
   reason?: "bypass";
   /** From the engine at receive: whether the new tip has workflow files. Absent: not known. */
   workflows?: boolean;
+  /** From the engine at receive: the paths this update changes (overlap/store.ts). Absent: not asked. */
+  paths?: ov.PushPaths;
 }
 
 /** A pushed pack waiting to be recorded with the ref updates that need it. */
@@ -311,6 +314,8 @@ export class Repo extends DurableObject<Env> {
       if (!(e instanceof StoreError)) throw e;
       return { error: e.message, status: e.status };
     }
+    // A merge's watch, or a refs/for push's paths, for the index step (overlap/store.ts).
+    if (ov.due(this.sql)) await retainBy(this.ctx.storage, "overlap", Date.now());
     await this.flush();
     return out;
   }
@@ -890,6 +895,8 @@ export class Repo extends DurableObject<Env> {
   async alarm(): Promise<void> {
     await ciAlarm(this.ctx.storage, this.env).catch((e) => console.error(`ci watchdog: ${(e as Error).message}`));
     await this.queueAlarm().catch((e) => console.error(`merge queue: ${(e as Error).message}`));
+    // Overlap's index step (overlap/store.ts): local SQL, its events leave with this flush.
+    await retain(this.ctx.storage, "overlap", Date.now(), (t) => this.ctx.storage.transactionSync(() => ov.step(this.sql, this.overlapEmit, repoIdentity(this.sql)?.full_name ?? this.meta("name") ?? "", t)));
     await this.flush();
     await this.repack();
     await this.collectPacks();
@@ -910,6 +917,8 @@ export class Repo extends DurableObject<Env> {
     await retain(this.ctx.storage, "ci_logs", now, (t) => expireCiLogs(this.ctx.storage, this.env.PACKS, this.meta("key") ?? "", t));
     await retain(this.ctx.storage, "ci_artifacts", now, (t) => pruneArtifactRows(this.sql, t));
     await retain(this.ctx.storage, "ci_caches", now, (t) => pruneCacheRows(this.sql, t));
+    // Branches with no push for 30 days are stale, not active work (overlap/store.ts).
+    await retain(this.ctx.storage, "overlap_stale", now, (t) => this.ctx.storage.transactionSync(() => ov.sweepStale(this.sql, t)));
     await retain(this.ctx.storage, "ci_archive", now, (t) => archiveChecks(this.ctx.storage, this.env.PACKS, this.meta("key") ?? "", t));
     // Not retention, but the same bounded pages: the search index's backfill after the upgrade.
     await retain(this.ctx.storage, "search_fts", now, (t) => (this.ctx.storage.transactionSync(() => rs.ftsBackfill(this.sql)) ? null : t));
@@ -1367,6 +1376,19 @@ export class Repo extends DurableObject<Env> {
     );
   }
 
+  /**
+   * What receive-pack needs before the engine call, in one read: the live packs, and the default
+   * branch with its tip (what a new branch's changed paths are compared against: overlap.rs).
+   */
+  pushStart(): { packs: PackRow[]; head: { ref: string; oid: string } | null } {
+    const ref = this.headRef();
+    return { packs: this.packList(), head: ref ? { ref, oid: this.cur(ref) } : null };
+  }
+
+  /** The index step's emit (overlap/store.ts): as the pusher, in this repository. */
+  private readonly overlapEmit: ov.Emit = (p, type, payload, at) =>
+    this.emit({ repo: this.meta("name") ?? "", name: p.name, kind: p.kind as Kind, id: p.id || undefined, owner: p.owner ?? null }, type, payload, at);
+
   packList(): PackRow[] {
     return this.sql.exec<PackRow>("SELECT key, objects, bytes, duplicates FROM packs ORDER BY seq").toArray();
   }
@@ -1377,7 +1399,11 @@ export class Repo extends DurableObject<Env> {
 
   /** Apply one checked update and record it in the log and the event log. Inside a transaction. */
   private apply(a: Actor, u: Update, reason: Reason, now: number, quiet = false): void {
-    if (u.new === ZERO_ID) this.sql.exec("DELETE FROM refs WHERE name = ?", u.ref);
+    if (u.new === ZERO_ID) {
+      this.sql.exec("DELETE FROM refs WHERE name = ?", u.ref);
+      // A deleted branch is no longer anyone's work (overlap/store.ts).
+      if (u.ref.startsWith("refs/heads/")) ov.forgetRef(this.sql, u.ref);
+    }
     else this.sql.exec("INSERT OR REPLACE INTO refs VALUES (?, ?, ?)", u.ref, u.new, u.peeled ?? null);
     this.sql.exec(
       "INSERT INTO ref_log (agent, ref, old, new, at, kind, reason, agent_id, owner, owner_id, session) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -1473,6 +1499,20 @@ export class Repo extends DurableObject<Env> {
     pack?: NewPack,
     pushed?: prov.PushProvenance,
   ): Promise<{ ref: string; error: string | null }[]> {
+    return (await this.push(actor, updates, atomic, pack, pushed)).results;
+  }
+
+  /**
+   * update(), and for receive-pack the overlaps of the pushed paths with other branches' work
+   * (overlap/store.ts lookup: DO SQL reads inside the same transaction, no subrequest).
+   */
+  async push(
+    actor: string | Actor,
+    updates: Update[],
+    atomic: boolean,
+    pack?: NewPack,
+    pushed?: prov.PushProvenance,
+  ): Promise<{ results: { ref: string; error: string | null }[]; overlaps: ov.PushOverlap[] }> {
     this.pushing = pushed ?? null;
     try {
       return await this.updateNow(actor, updates, atomic, pack, pushed);
@@ -1495,8 +1535,10 @@ export class Repo extends DurableObject<Env> {
     atomic: boolean,
     pack?: NewPack,
     pushed?: prov.PushProvenance,
-  ): Promise<{ ref: string; error: string | null }[]> {
+  ): Promise<{ results: { ref: string; error: string | null }[]; overlaps: ov.PushOverlap[] }> {
     const a: Actor = typeof actor === "string" ? { repo: this.meta("name") ?? "", name: actor, kind: "agent" } : actor;
+    const overlaps: ov.PushOverlap[] = [];
+    let recorded = false;
     const out = this.ctx.storage.transactionSync(() => {
       const results = updates.map((u) => {
         const cur = this.cur(u.ref);
@@ -1524,11 +1566,24 @@ export class Repo extends DurableObject<Env> {
       }
       // Pull requests following a pushed branch keep the push's sessions (their summary).
       if (pushed) updates.forEach((u, i) => !results[i].error && prov.recordPullSessions(this.sql, u.ref, a, pushed, now));
+      // Overlap: the pushed paths, looked up for the pusher's `remote:` lines and left for the
+      // alarm's index step (one row per ref; the engine answers ≤ 21 refs per push).
+      const head = this.headRef();
+      updates.forEach((u, i) => {
+        if (results[i].error || !u.paths) return;
+        const kind = ov.wantsPaths(u.ref, head, u.new);
+        if (!kind) return;
+        ov.record(this.sql, a, u.ref, u.old, u.new, u.paths, kind === "watch", now);
+        recorded = true;
+        const o = kind === "index" && u.paths.paths ? ov.lookup(this.sql, u.ref, u.paths.paths) : null;
+        if (o) overlaps.push(o);
+      });
       return results;
     });
+    if (recorded) await retainBy(this.ctx.storage, "overlap", Date.now());
     await this.flush();
     if (pack) await this.scheduleRepack();
-    return out;
+    return { results: out, overlaps };
   }
 
   /** The acceptance log: every ref update, in order. */
@@ -1678,13 +1733,27 @@ export class Repo extends DurableObject<Env> {
    */
   async proposeMany(
     a: Actor,
-    ps: { target: string; topic: string; head: string; title: string; description: string | null; reason: "push" | "api"; association?: Association }[],
-  ): Promise<{ id: number; created: boolean }[]> {
+    ps: { target: string; topic: string; head: string; title: string; description: string | null; reason: "push" | "api"; association?: Association; paths?: ov.PushPaths }[],
+  ): Promise<{ id: number; created: boolean; overlap?: ov.PushOverlap }[]> {
     const out = await this.tx((db, now) =>
-      ps.map((p) => pulls.propose(db, a, { title: p.title, body: p.description, target: p.target, topic: p.topic, head: p.head, reason: p.reason, association: p.association }, now)),
+      ps.map((p) => {
+        const r = pulls.propose(db, a, { title: p.title, body: p.description, target: p.target, topic: p.topic, head: p.head, reason: p.reason, association: p.association }, now);
+        // A refs/for pull request's paths (overlap/store.ts), indexed as refs/pull/<n>/head.
+        if (!p.paths) return r;
+        const ref = `refs/pull/${r.id}/head`;
+        // Against the target's tip (the engine's answer for refs/for/<default>), so no `before`.
+        ov.record(this.sql, a, ref, ZERO_ID, p.head, p.paths, false, now);
+        const o = p.paths.paths ? ov.lookup(this.sql, ref, p.paths.paths) : null;
+        return o ? { ...r, overlap: o } : r;
+      }),
     );
     if ("error" in out) throw new Error(out.error);
     return out.ok;
+  }
+
+  /** GET /repos/:o/:r/overlaps (overlap/store.ts): ≤ 50 rows, by ref or path. */
+  overlaps(q: { ref?: string; path?: string }, limit?: number): ov.Hit[] {
+    return ov.overlaps(this.sql, q, limit);
   }
 
   listReviews(states: string[] | null, limit: number, before: number | null): ReviewRow[] {
@@ -1925,6 +1994,8 @@ export class Repo extends DurableObject<Env> {
       checks?: { perPage: number; repo: string };
       /** The base branch's required status check contexts (gate.ts's rule lookup). */
       required?: boolean;
+      /** Other work changing this pull request's files (overlap/store.ts; the page's "Also changing these files"). */
+      overlaps?: boolean;
     } = {},
   ) {
     const d = pulls.getPull(this.sql, n);
@@ -1941,6 +2012,7 @@ export class Repo extends DurableObject<Env> {
       // The pull request page's review comments (GET …/pulls/:n/page), in the same call.
       ...(include.reviewComments ? { reviewComments: pulls.reviewComments(this.sql, n, null, include.reviewComments.page, include.reviewComments.perPage) } : {}),
       ...(include.comments ? this.commentEnds(n, include.comments.perPage) : {}),
+      ...(include.overlaps ? { overlaps: d.issue.state === "open" ? ov.pullOverlaps(this.sql, n) : [] } : {}),
       ...(ci && include.checks
         ? {
             checkRuns: ci.checksForRef(d.pull.head, { latest: true }, include.checks.perPage, 0),
