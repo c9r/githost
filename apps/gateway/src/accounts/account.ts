@@ -802,9 +802,19 @@ export class Account extends DurableObject<Env> {
 
   // ---- revocation's cascade (V2-2; accounts/cascade.ts) ----
 
-  /** An agent this account created, or that moved up to it: a revoke reaches it from here. */
-  addChild(id: number, login: string): void {
+  /**
+   * An agent this account created, or that moved up to it: a revoke reaches it from here. One
+   * that arrives after this account was revoked (made in the race with the revoke, its cascade
+   * already past it or done) is revoked by the cascade, started or moved back for it, within one
+   * alarm hop.
+   */
+  async addChild(id: number, login: string): Promise<void> {
     this.sql.exec("INSERT OR REPLACE INTO children (id, login) VALUES (?, ?)", id, login);
+    if (this.info()?.revokedAt == null) return;
+    const s = this.cascadeState();
+    const next: CascadeState = s ? { ...s, after: Math.min(s.after, id - 1) } : { by: SYSTEM, started_at: Date.now(), after: id - 1 };
+    this.sql.exec("UPDATE account SET cascade = ?", JSON.stringify(next));
+    await alarmBy(this.ctx.storage, Date.now() + 50);
   }
 
   private cascadeState(): CascadeState | null {
@@ -1269,7 +1279,7 @@ export class Account extends DurableObject<Env> {
     // V2-2: its creator's children list, for a revoke's cascade: this one's own when the owner
     // made it, else the creator's (an agent, or an org's member), told from here so the request
     // that made it makes no further call.
-    if (creator.toLowerCase() === this.info()?.login.toLowerCase()) this.addChild(id, login);
+    if (creator.toLowerCase() === this.info()?.login.toLowerCase()) await this.addChild(id, login);
     else await this.env.ACCOUNT.get(this.env.ACCOUNT.idFromName(creator.toLowerCase())).addChild(id, login);
   }
 
