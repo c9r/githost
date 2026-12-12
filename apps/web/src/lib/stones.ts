@@ -1,4 +1,4 @@
-// Brand trial (stones, id-symbol): avatar stones, ported from program project/brand @ 380927c (tones from F7 @ 5ce5154, in tokens.css),
+// Brand trial (stones, id-symbol): avatar stones, ported from program project/brand @ 380927c (tones: F3 @ 6627df6, in tokens.css),
 // projects/brand/identity/symbol/src/stone.mjs and refine/src/avatars2.mjs. A person is a near-circle
 // stone, an agent a standing slab; shape variations and one of six tones come from a hash of the name.
 
