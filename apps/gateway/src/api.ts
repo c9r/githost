@@ -1,4 +1,5 @@
 import { RateLimited } from "./auth/meter";
+import { CASCADE_BUDGET } from "./accounts/cascade";
 import { prewarm } from "./prewarm";
 import { mirrorSync } from "./mirror-sync";
 import { engineFetch } from "./budget";
@@ -535,7 +536,8 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
       await list?.dropAgent(name);
       fail(409, "name taken");
     }
-    await list?.agentMade(name, id!, fullName, restore ? (restore.creator?.login ?? null) : (person?.login ?? null));
+    const creator = restore ? (restore.creator?.login ?? null) : (person?.login ?? null);
+    await list?.agentMade(name, id!, fullName, creator);
     // `"token": false`: no credential at all (a restore; people sign in through their provider).
     const t = v.token === false ? null : await accountStub(env, name).createToken({ name: "initial", full: true });
     return json({ name, kind, admin: kind === "human" && v.admin === true, id, type: kind === "human" ? "User" : "Bot", owner, token: t?.token ?? null, ...(restore ? { restore: restore.report } : {}) }, 201);
@@ -589,7 +591,8 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     if (m === "DELETE") {
       if (!p.admin) fail(403, "administrators only");
       const stub = accountStub(env, name);
-      const r = await stub.revokeAll(actorOf(auth.actor.name, auth.actor.kind, auth.subject.id));
+      // V2-2: and everything below it (accounts/cascade.ts); the first few before this answers.
+      const r = await stub.revokeTree(actorOf(auth.actor.name, auth.actor.kind, auth.subject.id), CASCADE_BUDGET, true);
       if (!r) fail(404, "not found");
       // The owner's list says so too, as when the owner revokes it (api/agents.ts revokeAgent).
       const owner = r ? r.owner : null;
