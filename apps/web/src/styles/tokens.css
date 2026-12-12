@@ -5,7 +5,13 @@
    Contrast (WCAG 2.2): every fg-* token is ≥ 4.5:1 on bg-canvas, bg-subtle and bg-overlay in both
    themes; border-control and the focus ring are ≥ 3:1 against the surfaces they sit on. */
 
-:root {
+/* [data-scheme]: an element that sets its own color-scheme (Specimen's light and dark panes on
+   /-/ui) declares the tokens again. The build compiles light-dark() to a pair of
+   --lightningcss-light/-dark variables, and a custom property is resolved where it's declared:
+   declared on :root alone, every token would keep the page's scheme inside a dark pane. The
+   element's own color-scheme rule outranks this one's. */
+:root,
+[data-scheme] {
   color-scheme: light dark;
 
   /* ---- Surfaces. Warm paper, not white: the page is a soft paper tone, and what you read and
@@ -81,6 +87,8 @@
      border's strength: the full red is for the button inside it. */
   --border-danger: light-dark(var(--bg-danger-emphasis), color-mix(in oklab, var(--fg-danger) 50%, var(--border-default)));
   --bg-done-emphasis: light-dark(#7c3b77, #864a81);
+  /* Waiting, as a solid fill (a state's icon tile): amber dark enough to carry white at 4.5:1. */
+  --bg-attention-emphasis: light-dark(#8f5a0a, #94601a);
   /* The primary action: warm ink in light, warm paper in dark. Calm, unmistakable, not a color
      that also means a state. */
   --bg-primary: light-dark(#2d2620, #b8532b);
@@ -129,6 +137,8 @@
   --fw-semibold: 600;
   --tracking-tight: -0.018em;
   --tracking-caps: 0.06em;
+  /* A title at --text-title (a pull request's, an issue's, a commit's, the Overview's): tighter. */
+  --tracking-title: -0.024em;
 
   /* ---- Space: a 4px base. */
   --space-1: 0.25rem; /* 4 */

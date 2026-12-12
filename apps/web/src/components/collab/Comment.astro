@@ -7,9 +7,9 @@
  */
 import type { Reactions as R, User } from "../../lib/collab";
 import { kindOf, ms } from "../../lib/collab";
-import Icon from "../Icon.astro";
 import IdentityMark from "../IdentityMark.astro";
 import Label from "../Label.astro";
+import StateLabel from "../StateLabel.astro";
 import Time from "../Time.astro";
 import Who from "../Who.astro";
 import Body from "./Body.astro";
@@ -39,8 +39,8 @@ const { id, user, at, verb = "commented", body, reactions, target, canReact = fa
   <article class="comment" id={id} aria-labelledby={`${id}-h`}>
     <header class="comment-head">
       <p class="comment-who" id={`${id}-h`}><Who name={user.login} kind={kindOf(user)} showKind forWhom={forWhom} /> <span class="comment-verb">{verb} <a href={`#${id}`}><Time at={ms(at)} /></a></span></p>
-      {variant === "success" && <span class="verdict verdict-success"><Icon name="check-circle" size={16} />Approved</span>}
-      {variant === "danger" && <span class="verdict verdict-danger"><Icon name="x-circle" size={16} />Changes requested</span>}
+      {variant === "success" && <StateLabel kind="review" state="approved" size="sm" />}
+      {variant === "danger" && <StateLabel kind="review" state="rejected" label="changes requested" size="sm" />}
       {isAuthor && <Label size="sm">Author</Label>}
     </header>
     <div class="comment-body">
@@ -64,9 +64,9 @@ const { id, user, at, verb = "commented", body, reactions, target, canReact = fa
   .comment-verb { color: var(--fg-muted); }
   .comment-verb a { color: inherit; text-decoration: none; }
   .comment-verb a:hover { text-decoration: underline; color: var(--fg-default); }
-  .verdict { display: inline-flex; align-items: center; gap: var(--space-1); font-size: var(--text-meta); font-weight: var(--fw-medium); padding: 0.125rem var(--space-2); border-radius: var(--radius-full); }
-  .verdict-success { color: var(--fg-success); background: var(--bg-success-subtle); }
-  .verdict-danger { color: var(--fg-danger); background: var(--bg-danger-subtle); }
+  /* The head's links are 24px targets: a narrow head wraps the time under the name, and two 21px
+     lines stacked put the targets too close (WCAG 2.5.8). */
+  .comment-who :global(.who > a), .comment-verb a { display: inline-block; line-height: 24px; }
   .comment-body { padding: var(--space-2) var(--card-pad) var(--card-pad); display: flex; flex-direction: column; gap: var(--space-3); font-size: var(--text-body); line-height: var(--lh-body); }
   @media (max-width: 47.99rem) {
     .comment-item { grid-template-columns: minmax(0, 1fr); }
