@@ -7,13 +7,16 @@ import { Mirror, mirrorMigrations, type MirrorStatus, type MirrorTable } from ".
 import { warnIfLarge } from "./storagewatch";
 import registry0002 from "../migrations/registry/0002-repo-facts.sql";
 import registry0004 from "../migrations/registry/0004-tenants.sql";
+import registry0005 from "../migrations/registry/0005-contract.sql";
 import { PUSHED_AT_STEP_MS } from "./events/emit";
 
 /** What the Registry mirrors to DB_ACCOUNTS (migrations/accounts): every row of these tables. */
 export const REGISTRY_MIRROR: readonly MirrorTable[] = [
   { name: "accounts", key: ["id"], cols: ["id", "login_lc", "login", "type", "owner", "site_admin", "revoked", "created_at"] },
   { name: "repos", key: ["id"], cols: ["id", "full_name_lc", "owner", "name", "handle", "created_at"] },
-  { name: "grants", key: ["repo", "agent"], cols: ["repo", "agent", "role"] },
+  // Direct grants, retired in v0.3.0 (tenants 4b's contract: every reader asks a tenant). Kept as
+  // a slot: the prune cursor names a table by its place in this list.
+  { name: "grants", key: ["repo", "agent"], cols: ["repo", "agent", "role"], retired: true },
   // Repository search's facts (migrations/registry/0002-repo-facts.sql). Appended: the mirror's
   // prune cursor names a table by its place in this list.
   { name: "repo_facts", key: ["id"], cols: ["id", "name", "description", "default_branch", "pushed_at"] },
@@ -22,6 +25,13 @@ export const REGISTRY_MIRROR: readonly MirrorTable[] = [
   { name: "account_tenants", key: ["id"], cols: ["id", "tenant"] },
   { name: "repo_tenants", key: ["id"], cols: ["id", "tenant"] },
 ];
+
+/** A repository turned public or private (its `publicized`/`privatized` event, by its seq). */
+export interface VisibilityChange {
+  id: number;
+  seq: number;
+  public: boolean;
+}
 
 /** What a Repo DO's state message tells the Registry for repository search (RepoFacts in events/emit.ts), with its repository id and `v`. */
 export interface RepoFactsChange {
@@ -117,6 +127,8 @@ export const REGISTRY_MIGRATIONS: readonly Migration[] = [
   ...SignInSql.migrations,
   { aspect: "registry", version: 3, name: "repos-owner", sql: registry0003 },
   { aspect: "registry", version: 4, name: "tenants", sql: registry0004 },
+  // v0.3.0 contracts: direct grants and private repositories' search facts leave the directory.
+  { aspect: "registry", version: 5, name: "contract", sql: registry0005 },
 ];
 
 /**
@@ -167,8 +179,7 @@ export class Registry extends DurableObject<Env> {
     const lc = o.login.toLowerCase();
     return {
       queued:
-        (await this.mirror.remirror({ table: "accounts", where: "login_lc = ?", args: [lc] })) +
-        (await this.mirror.remirror({ table: "grants", where: "lower(agent) = ?", args: [lc] })),
+        await this.mirror.remirror({ table: "accounts", where: "login_lc = ?", args: [lc] }),
     };
   }
 
@@ -274,7 +285,7 @@ export class Registry extends DurableObject<Env> {
   }
 
   /**
-   * Claim `owner/name` for a new repository and record its direct grants in the index's copy.
+   * Claim `owner/name` for a new repository (its search facts row only when it's public).
    * Returns its id and the owner's account, or why not. The owner and grantees are read here, from
    * the source of truth: an account made a moment ago is there.
    */
@@ -286,6 +297,7 @@ export class Registry extends DurableObject<Env> {
     /** The most repositories the owner may have (its plan, src/plans); none when absent. */
     max?: number,
     ownedBy?: { logins: string[]; ownerless: boolean },
+    visibility: "private" | "public" = "private",
   ): Promise<Written<{ id: number; owner: AccountRef; tenant: number; grantees: AccountRef[] } | { error: "exists" | "no owner" | "limit" } | { error: "not owned"; logins: string[] }>> {
     const [o] = this.accounts([owner]);
     if (!o) return { value: { error: "no owner" }, bookmark: null };
@@ -318,10 +330,9 @@ export class Registry extends DurableObject<Env> {
           full, o.login, name, handle, Date.now(),
         )
         .one().id;
-      for (const g of grants) this.sql.exec("INSERT OR REPLACE INTO grants (repo, agent, role) VALUES (?, ?, ?)", handle, g.login, g.role);
-      // Owners see their own repositories in listings (org owners: through their org's tenant).
-      if (o.type !== "Organization") this.sql.exec("INSERT OR REPLACE INTO grants (repo, agent, role) VALUES (?, ?, 'admin')", handle, o.login);
-      this.sql.exec("INSERT OR REPLACE INTO repo_facts (id, name) VALUES (?, ?)", id, name);
+      // Search facts are public repositories' only (a private one's are its tenant's).
+      this.sql.exec("INSERT OR REPLACE INTO repo_vis (id, seq, public) VALUES (?, 0, ?)", id, visibility === "public" ? 1 : 0);
+      if (visibility === "public") this.sql.exec("INSERT OR REPLACE INTO repo_facts (id, name) VALUES (?, ?)", id, name);
       this.sql.exec("INSERT OR REPLACE INTO repo_tenants (id, tenant) VALUES (?, ?)", id, tenant);
       return id;
     });
@@ -329,14 +340,23 @@ export class Registry extends DurableObject<Env> {
   }
 
   /**
-   * The index consumer's grant changes (from `repository` and `member` events) and repository
-   * search's facts (from state messages), in one call per batch off the request path. `seq` is the
-   * Repo DO's event seq and `v` its state message's: a late change never undoes a newer one.
+   * Repository search's facts, from the index consumer, in one call per batch off the request path:
+   * visibility changes (`publicized`/`privatized` events, by event `seq`) and facts (state
+   * messages, by their `v`); a late change never undoes a newer one. Only public repositories have
+   * a facts row, so only theirs reach DB_ACCOUNTS: turning private deletes it (and the mirror
+   * deletes D1's), turning public makes it, which the Repo DO's next state message fills.
    */
-  async indexGrants(changes: { repo: string; login: string; role: string | null; seq: number }[], facts: RepoFactsChange[] = []): Promise<Written<void>> {
+  async indexFacts(facts: RepoFactsChange[], vis: VisibilityChange[] = []): Promise<Written<void>> {
     this.ctx.storage.transactionSync(() => {
-      // Repository search's facts, by repository id: a deleted repository's late message matches
-      // no row (a recreated one has a new id). Rows are written only when something changes.
+      for (const c of vis) {
+        const last = this.sql.exec<{ seq: number }>("SELECT seq FROM repo_vis WHERE id = ?", c.id).toArray()[0]?.seq ?? -1;
+        if (c.seq <= last || !this.sql.exec("SELECT 1 FROM repos WHERE id = ?", c.id).toArray().length) continue;
+        this.sql.exec("INSERT OR REPLACE INTO repo_vis (id, seq, public) VALUES (?, ?, ?)", c.id, c.seq, c.public ? 1 : 0);
+        if (c.public) this.sql.exec("INSERT OR IGNORE INTO repo_facts (id, name) SELECT id, name FROM repos WHERE id = ?", c.id);
+        else this.sql.exec("DELETE FROM repo_facts WHERE id = ?", c.id);
+      }
+      // By repository id: a deleted repository's late message matches no row (a recreated one has
+      // a new id), nor does a private one's. Rows are written only when something changes.
       for (const f of facts) {
         this.sql.exec(
           "UPDATE repo_facts SET description = ?, default_branch = ?, state_v = ? WHERE id = ? AND state_v < ? AND (description IS NOT ? OR default_branch IS NOT ?)",
@@ -345,21 +365,27 @@ export class Registry extends DurableObject<Env> {
         if (f.pushed_at !== null)
           this.sql.exec("UPDATE repo_facts SET pushed_at = ? WHERE id = ? AND (pushed_at IS NULL OR pushed_at <= ?)", f.pushed_at, f.id, f.pushed_at - PUSHED_AT_STEP_MS);
       }
-      for (const c of changes) {
-        const last = this.sql.exec<{ seq: number }>("SELECT seq FROM grant_seq WHERE repo = ? AND agent = ?", c.repo, c.login).toArray()[0]?.seq ?? -1;
-        if (c.seq <= last) continue;
-        this.sql.exec("INSERT OR REPLACE INTO grant_seq (repo, agent, seq) VALUES (?, ?, ?)", c.repo, c.login, c.seq);
-        if (c.role) this.sql.exec("INSERT OR REPLACE INTO grants (repo, agent, role) VALUES (?, ?, ?)", c.repo, c.login, c.role);
-        else this.sql.exec("DELETE FROM grants WHERE repo = ? AND agent = ?", c.repo, c.login);
-      }
     });
     return this.written(undefined);
   }
 
   /**
-   * Release `owner/name` (lowercased): its row and the index's copy of its grants (with their seqs: a
-   * recreated repository's Repo DO counts from 1 again). Returns the
-   * handle it went by, or null if there was none. Bounded: five indexed statements.
+   * The contract's backfill: a tenant's private repositories (≤ 200 ids a call, Tenant.forgetPrivate)
+   * lose the facts rows written before only public ones had them, unless a `publicized` event
+   * since says otherwise. Local SQL; the mirror deletes D1's rows.
+   */
+  async forgetFacts(ids: number[]): Promise<Written<number>> {
+    const n = this.sql.exec(
+      "DELETE FROM repo_facts WHERE id IN (SELECT value FROM json_each(?)) AND id NOT IN (SELECT id FROM repo_vis WHERE public = 1)",
+      JSON.stringify(ids.slice(0, 200)),
+    ).rowsWritten;
+    return this.written(n);
+  }
+
+  /**
+   * Release `owner/name` (lowercased): its row, its search facts and visibility (a recreated
+   * repository's Repo DO counts from 1 again), its tenant row. Returns the handle it went by, or
+   * null if there was none. Bounded: four indexed statements.
    */
   async deleteRepo(fullLc: string): Promise<Written<string | null>> {
     const handle = this.ctx.storage.transactionSync(() => {
@@ -367,8 +393,7 @@ export class Registry extends DurableObject<Env> {
       if (!r) return null;
       this.sql.exec("DELETE FROM repo_facts WHERE id = ?", r.id);
       this.sql.exec("DELETE FROM repo_tenants WHERE id = ?", r.id);
-      this.sql.exec("DELETE FROM grants WHERE repo = ?", r.handle);
-      this.sql.exec("DELETE FROM grant_seq WHERE repo = ?", r.handle);
+      this.sql.exec("DELETE FROM repo_vis WHERE id = ?", r.id);
       return r.handle;
     });
     return handle === null ? { value: null, bookmark: null } : this.written(handle);

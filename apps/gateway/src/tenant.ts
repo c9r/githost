@@ -10,7 +10,8 @@ import tenant0003 from "../migrations/tenant/0003-view-names.sql";
 import tenant0004 from "../migrations/tenant/0004-principals.sql";
 import tenant0005 from "../migrations/tenant/0005-facts.sql";
 import tenant0006 from "../migrations/tenant/0006-exact-roles.sql";
-import { tenantStub } from "./env";
+import tenant0007 from "../migrations/tenant/0007-forget-private.sql";
+import { registry, tenantStub } from "./env";
 import type { RepoRow as SearchRepoRow, Search } from "./search/meta";
 import { handleOf, isOrgEvent, type OrgEvent, type QueueBody, type RepoEvent, type StateMessage } from "./events/emit";
 import {
@@ -56,6 +57,8 @@ export const TENANT_MIGRATIONS: readonly Migration[] = [
   { aspect: "tenant", version: 5, name: "facts", sql: tenant0005 },
   // Each grant's exact role, for the collaborators list (people()).
   { aspect: "tenant", version: 6, name: "exact-roles", sql: tenant0006 },
+  // v0.3.0: the directory forgets private repositories\' search facts.
+  { aspect: "tenant", version: 7, name: "forget-private", sql: tenant0007 },
 ];
 
 /**
@@ -215,6 +218,7 @@ export class Tenant extends DurableObject<Env> {
     // Who reads what (bounded pages), then their homes' items (bounded rounds).
     for (let i = 0; i < RECHECK_PAGES && this.step(); i++);
     await this.fillFacts();
+    await this.forgetPrivate();
     const failed = !(await this.deliver());
     const now = Date.now();
     this.sql.exec("DELETE FROM hides WHERE at < ?", now - HIDE_MS);
@@ -224,6 +228,24 @@ export class Tenant extends DurableObject<Env> {
       pruneByTime(this.sql, { table: "review_index", time: "updated_at", where: "state IN ('closed', 'merged')", cutoff: n - FEED_KEEP_MS, keepMs: FEED_KEEP_MS, page: FEED_PRUNE_PAGE, now: n }),
     );
     await warnIfLarge(this.ctx.storage, "a Tenant DO");
+  }
+
+  /**
+   * Tenant v7's backfill (the facts contract): the directory forgets the search facts of this
+   * tenant's private repositories, FACTS_PAGE ids a run, one Registry call. Only after v5's fill,
+   * which reads them. Done when `private_after` is gone.
+   */
+  private async forgetPrivate(): Promise<void> {
+    if (this.sql.exec("SELECT 1 FROM tenant_meta WHERE k = 'facts_after'").toArray().length) return;
+    const after = this.sql.exec<{ v: string }>("SELECT v FROM tenant_meta WHERE k = 'private_after'").toArray()[0]?.v;
+    if (after === undefined) return;
+    const ids = this.sql
+      .exec<{ id: number }>("SELECT id FROM repos WHERE id > ? AND deleted = 0 AND visibility IS NOT 'public' ORDER BY id LIMIT ?", Number(after), FACTS_PAGE)
+      .toArray()
+      .map((r) => r.id);
+    if (ids.length) await registry(this.env).forgetFacts(ids);
+    if (ids.length < FACTS_PAGE) this.sql.exec("DELETE FROM tenant_meta WHERE k = 'private_after'");
+    else this.sql.exec("UPDATE tenant_meta SET v = ? WHERE k = 'private_after'", String(ids[ids.length - 1]));
   }
 
   /**
@@ -297,7 +319,7 @@ export class Tenant extends DurableObject<Env> {
     return (
       this.sql.exec("SELECT 1 FROM jobs LIMIT 1").toArray().length > 0 ||
       this.sql.exec("SELECT 1 FROM outbox LIMIT 1").toArray().length > 0 ||
-      this.sql.exec("SELECT 1 FROM tenant_meta WHERE k = 'facts_after'").toArray().length > 0
+      this.sql.exec("SELECT 1 FROM tenant_meta WHERE k IN ('facts_after', 'private_after')").toArray().length > 0
     );
   }
 
@@ -720,22 +742,24 @@ export class Tenant extends DurableObject<Env> {
    * `s.readable`, when given, narrows to those names). One corpus, so best match is exact. The
    * total and one page. Local SQL only (a pending facts fill wakes the alarm).
    */
-  async searchRepos(p: Reader, s: Search): Promise<{ total: number; rows: (SearchRepoRow & { score: number })[] }> {
+  async searchRepos(p: Reader, s: Search, privateOnly = false): Promise<{ total: number; rows: (SearchRepoRow & { score: number })[] }> {
     if (this.sql.exec("SELECT 1 FROM tenant_meta WHERE k = 'facts_after'").toArray().length) await alarmBy(this.ctx.storage, Date.now());
     const lc = p.name.toLowerCase();
     const o1 = this.only(p, "r.repo");
     const o2 = this.only(p, "v.repo");
     const ownerOfView = "CASE WHEN instr(v.repo, '/') > 0 THEN substr(v.repo, 1, instr(v.repo, '/') - 1) ELSE 'acceptance' END";
-    const cand = `SELECT r.id AS rid, r.repo, r.owner, r.description, r.head, r.created_at, r.updated_at FROM repos r
+    const cand = `SELECT r.id AS rid, r.repo, r.owner, r.visibility, r.description, r.head, r.created_at, r.updated_at FROM repos r
         WHERE r.deleted = 0 AND r.created_at IS NOT NULL AND ${LIVE_NAME("r")} AND ${p.admin ? 1 : `${RANK_SQL()} > 0`}${o1.sql}
       UNION ALL
-      SELECT v.rid, v.repo, ${ownerOfView}, v.description, v.head, v.created_at, v.updated_at FROM view_repos v JOIN views w ON w.rid = v.rid AND w.login = ?
+      SELECT v.rid, v.repo, ${ownerOfView}, v.visibility, v.description, v.head, v.created_at, v.updated_at FROM view_repos v JOIN views w ON w.rid = v.rid AND w.login = ?
         WHERE v.created_at IS NOT NULL AND ${LIVE_NAME("v", "view_repos", "rid")}${o2.sql}`;
     const candArgs = [...(p.admin ? [] : rankArgs(lc)), ...o1.args, lc, ...o2.args];
     const args: unknown[] = [];
     const join = s.q.match ? "JOIN search_fts x ON x.rowid = c.rid AND search_fts MATCH ?" : "";
     if (s.q.match) args.push(s.q.match);
     const w: string[] = [];
+    // A site administrator's own private repositories, beside the directory's public ones.
+    if (privateOnly) w.push("c.visibility IS NOT 'public'");
     if (s.readable) (w.push("lower(c.repo) IN (SELECT lower(value) FROM json_each(?))"), args.push(JSON.stringify(s.readable)));
     if (s.q.owners) (w.push("lower(c.owner) IN (SELECT lower(value) FROM json_each(?))"), args.push(JSON.stringify(s.q.owners)));
     const RANGE: Record<string, string> = { pushed_at: "c.updated_at", created_at: "c.created_at" };

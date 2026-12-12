@@ -41,7 +41,7 @@ export async function createRepo(
   const handle = repoName(owner, name).handle;
   // Plans: the owner's repository limit, asked only when some plan has one (1 call).
   const limit = anyLimits(env, "repositories") ? await accountStub(env, owner).repoLimit() : null;
-  const r = await registryWrite(env, (x) => x.createRepo(owner, name, handle, o.grants.map((g) => ({ login: g.login, role: legacyRole(g.role)! })), limit?.max, o.ownedBy));
+  const r = await registryWrite(env, (x) => x.createRepo(owner, name, handle, o.grants.map((g) => ({ login: g.login, role: legacyRole(g.role)! })), limit?.max, o.ownedBy, o.visibility ?? "private"));
   if ("error" in r) return r.error === "limit" ? { refused: limit!.refusal } : r.error === "not owned" ? { notOwned: r.logins } : r.error;
   const rn = repoRef(repoName(r.owner.login, name), r.id);
   const byLogin = new Map(r.grantees.map((a) => [a.login.toLowerCase(), a]));

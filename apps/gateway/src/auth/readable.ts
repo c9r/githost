@@ -12,6 +12,7 @@ import type { RepoRow as MetaRepoRow, Search as MetaSearchInput } from "../searc
 import { can, type RepoPolicy, type Subject } from "./can";
 import { tenantStub } from "../env";
 import { homeOf, homeTenant } from "../events/tenant-reads";
+import type { Reader } from "../events/feed";
 
 export const MAX_READABLE_PAGE = 500;
 
@@ -75,22 +76,44 @@ export async function readableEach(
 /**
  * Repository search over the caller's home Tenant (step 4, search facts): every repository the
  * caller holds a role on is there, its own and those fed to it, so one call answers with an exact
- * best match and total. `anonymous` without a credential; `admin` for a site administrator, who
- * searches the directory instead (every repository's facts, while the directory has them). `known`:
- * the caller already authenticated in this request (repo:'s authorizeAll), so it isn't asked twice.
+ * best match and total. `anonymous` without a credential. A site administrator (`admin`) reads
+ * every repository, but only public ones' facts are in the directory (v0.3.0): without repo:,
+ * this is their home's private repositories, the first `offset + limit` (the caller merges the
+ * directory's public ones, a disjoint set); with repo: (`s.readable`, ≤ 5), each named
+ * repository from its own tenant (one D1 query, then one call per tenant). `known`: the caller
+ * already authenticated in this request (repo:'s authorizeAll), so it isn't asked twice.
  */
 export async function searchHome(
   env: Env,
   req: Request,
   s: MetaSearchInput,
   known?: Authenticated,
-): Promise<{ anonymous: true } | { admin: true } | { total: number; rows: (MetaRepoRow & { score: number })[] }> {
+): Promise<{ anonymous: true } | { admin?: true; total: number; rows: (MetaRepoRow & { score: number })[] }> {
   const auth = known ?? (await authenticate(env, req));
   const p = auth.principal;
   if (!p || auth.subject.type === "Anonymous") return { anonymous: true };
-  if (p.admin) return { admin: true };
   const reader = readerOf(p, auth.subject);
+  if (p.admin && s.readable) return { admin: true, ...(await searchNamed(env, reader, s)) };
   const t = await homeTenant(env, reader);
+  if (p.admin) {
+    if (t === null) return { admin: true, total: 0, rows: [] };
+    return { admin: true, ...(await tenantStub(env, t).searchRepos(reader, { ...s, offset: 0, limit: s.offset + s.limit }, true)) };
+  }
   if (t === null) return { total: 0, rows: [] };
   return tenantStub(env, t).searchRepos(reader, s);
+}
+
+/** The named repositories (≤ 5 handles), each searched in its own tenant, as a site administrator reads them. */
+async function searchNamed(env: Env, reader: Reader, s: MetaSearchInput): Promise<{ total: number; rows: (MetaRepoRow & { score: number })[] }> {
+  const names = (s.readable ?? []).slice(0, 5);
+  const { results } = await env.DB_ACCOUNTS.prepare(
+    "SELECT r.handle, t.tenant FROM repos r JOIN repo_tenants t ON t.id = r.id WHERE lower(r.handle) IN (SELECT lower(value) FROM json_each(?))",
+  )
+    .bind(JSON.stringify(names))
+    .all<{ handle: string; tenant: number }>();
+  const by = new Map<number, string[]>();
+  for (const r of results ?? []) by.set(r.tenant, [...(by.get(r.tenant) ?? []), r.handle]);
+  const parts = await Promise.all([...by].map(([t, hs]) => tenantStub(env, t).searchRepos(reader, { ...s, readable: hs, offset: 0, limit: 5 })));
+  const rows = parts.flatMap((x) => x.rows);
+  return { total: rows.length, rows };
 }

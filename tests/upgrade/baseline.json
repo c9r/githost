@@ -1,4 +1,4 @@
 {
-  "commit": "1c396b3adb6a432da702de346a7b71be4b397930",
-  "note": "v0.1.0 (2026-12-12), the first required stop: the release before the Index's deletion (docs/UPGRADING.md, \"Required stops\"). Re-pin to each release tag's commit: tests/upgrade/run.mjs."
+  "commit": "aaf7bbba8debd038d95772059e1f82574c37850a",
+  "note": "v0.2.0 (2026-12-12), the second required stop: the release before the directory's grants and private search facts go (docs/UPGRADING.md, \"Required stops\"). Re-pin to each release tag's commit: tests/upgrade/run.mjs."
 }

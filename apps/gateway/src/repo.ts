@@ -595,6 +595,10 @@ export class Repo extends DurableObject<Env> {
       setVisibility(this.sql, v);
       const id = repoIdentity(this.sql);
       if (id) setRepoIdentity(this.sql, { ...id, visibility: v });
+      // The directory keeps search facts for public repositories only: one turned public needs
+      // them all again, so the next state message carries them whole (registryFacts).
+      this.setMeta("registry_sent", "null");
+      touchState(this.sql);
     }, () => ({ type: "repository", action: v === "public" ? "publicized" : "privatized", payload: { repository: { visibility: v, private: v === "private" } } }));
   }
 

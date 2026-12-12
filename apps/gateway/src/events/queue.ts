@@ -11,10 +11,9 @@
 import type { Env } from "../env";
 import { repoStub, tenantStub } from "../env";
 import { ACCEPTANCE_TENANT } from "../tenant";
-import { legacyRole } from "./feed";
 import { INDEX_DELAY_S } from "../search/seam";
-import { handleOf, isOrgEvent, isRepoEvent, byteSize, MAX_BATCH_BYTES, MAX_BATCH_MESSAGES, type OrgEvent, type QueueBody, type RepoEvent, type StateMessage } from "./emit";
-import type { RepoFactsChange } from "../registry";
+import { isOrgEvent, isRepoEvent, byteSize, MAX_BATCH_BYTES, MAX_BATCH_MESSAGES, type OrgEvent, type QueueBody, type RepoEvent, type StateMessage } from "./emit";
+import type { RepoFactsChange, VisibilityChange } from "../registry";
 import { registryWrite, tenantsOfLogins } from "../registry-client";
 
 /** Queue names (wrangler.jsonc). */
@@ -205,11 +204,11 @@ export async function indexConsumer(batch: MessageBatch<QueueBody>, env: Env): P
     return h;
   };
   await Promise.all([...byTenant].map(([t, bodies]) => tenantStub(env, t).ingest(t, bodies, homesOf(bodies))));
-  // The Registry's copy of direct grants (the agents directory reads it) and repository search's
-  // facts (state messages that carry them, the newest per repository): one call, if any.
-  const grants = ready.flatMap(grantChanges);
+  // Repository search's public facts in the directory: visibility changes and the facts state
+  // messages carry (the newest per repository): one call, if any.
+  const vis = visibilityChanges(ready);
   const facts = factChanges(ready);
-  if (grants.length || facts.length) await registryWrite(env, (r) => r.indexGrants(grants, facts));
+  if (vis.length || facts.length) await registryWrite(env, (r) => r.indexFacts(facts, vis));
 }
 
 /** Repository search's facts from a batch's state messages: the newest `v` per repository id (S2). */
@@ -225,14 +224,11 @@ export function factChanges(bodies: readonly QueueBody[]): RepoFactsChange[] {
   return [...by.values()];
 }
 
-/** Direct grants a `repository` created or `member` event sets, by repository handle and old role names. */
-function grantChanges(b: QueueBody): { repo: string; login: string; role: string | null; seq: number }[] {
-  if (!isRepoEvent(b)) return [];
-  const repo = handleOf(b.repo.full_name);
-  const p = b.payload as { collaborators?: { login: string; role: string }[]; member?: { login?: string }; role?: string | null };
-  if (b.type === "repository" && b.action === "created")
-    return (p.collaborators ?? []).map((c) => ({ repo, login: c.login, role: legacyRole(c.role), seq: b.seq }));
-  if (b.type === "member" && p.member?.login)
-    return [{ repo, login: p.member.login, role: b.action === "removed" ? null : legacyRole(p.role ?? null), seq: b.seq }];
-  return [];
+/** Repositories turned public or private in a batch (`publicized`/`privatized`), by event seq. */
+export function visibilityChanges(bodies: readonly QueueBody[]): VisibilityChange[] {
+  const out: VisibilityChange[] = [];
+  for (const b of bodies)
+    if (isRepoEvent(b) && b.type === "repository" && (b.action === "publicized" || b.action === "privatized") && b.repo.id)
+      out.push({ id: b.repo.id, seq: b.seq, public: b.action === "publicized" });
+  return out;
 }
