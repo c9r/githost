@@ -9,18 +9,69 @@
 // Nothing here knows which D1 databases, buckets or queues exist: they're read from the template,
 // so a binding added to it is provisioned on the next run.
 
+import type { Config, SigninConfig } from "./config.ts";
+
+/** An image entry of a container in the template: the Dockerfile to build, or an image reference. */
+export interface ContainerImage {
+  dockerfile?: string;
+  image?: string;
+  [other: string]: unknown;
+}
+
+/** apps/gateway/wrangler.production.jsonc, as far as this command reads or rewrites it. */
+export interface Template {
+  $schema?: string;
+  name: string;
+  routes?: { pattern: string; custom_domain: boolean }[];
+  workers_dev?: boolean;
+  preview_urls?: boolean;
+  vars?: Record<string, string>;
+  d1_databases?: { binding: string; database_name: string; database_id?: string }[];
+  r2_buckets?: { bucket_name: string }[];
+  queues?: {
+    producers?: { queue: string }[];
+    consumers?: { queue: string; dead_letter_queue?: string }[];
+  };
+  containers?: { class_name: string; images?: Record<string, ContainerImage> }[];
+  services?: { binding: string; service: string }[];
+  ratelimits?: { namespace_id?: string }[];
+  secrets?: { required?: string[] };
+  [other: string]: unknown;
+}
+
+/** The Astro build's wrangler.json for the web Worker. */
+export interface BuiltWeb {
+  name: string;
+  topLevelName?: string;
+  configPath?: string;
+  userConfigPath?: string;
+  workers_dev?: boolean;
+  preview_urls?: boolean;
+  services?: { service: string }[];
+  [other: string]: unknown;
+}
+
+/** What the template asks to exist, with each container image as the template names it. */
+export interface Resources {
+  d1: { binding: string; name: string }[];
+  r2: string[];
+  queues: string[];
+  images: ({ className: string; key: string } & ContainerImage)[];
+  secrets: string[];
+}
+
 /** `githost-events` -> `<prefix>-events`. Names not starting `githost-` are left alone. */
-export const renamer = (prefix) => (name) => name.replace(/^githost(?=-)/, prefix);
+export const renamer = (prefix: string) => (name: string): string => name.replace(/^githost(?=-)/, prefix);
 
 /** What the template asks to exist in the account. */
-export function resourcesOf(template) {
-  const queues = new Set();
+export function resourcesOf(template: Template): Resources {
+  const queues = new Set<string>();
   for (const p of template.queues?.producers ?? []) queues.add(p.queue);
   for (const c of template.queues?.consumers ?? []) {
     queues.add(c.queue);
     if (c.dead_letter_queue) queues.add(c.dead_letter_queue);
   }
-  const images = [];
+  const images: Resources["images"] = [];
   for (const c of template.containers ?? [])
     for (const [key, img] of Object.entries(c.images ?? {})) images.push({ className: c.class_name, key, ...img });
   return {
@@ -33,8 +84,8 @@ export function resourcesOf(template) {
 }
 
 /** The sign-in settings as Worker vars (names agreed with sign-in: docs/SIGNIN.md). */
-function signinVars(signin = {}) {
-  const v = {};
+function signinVars(signin: SigninConfig = {}): Record<string, string> {
+  const v: Record<string, string> = {};
   if (signin.github?.clientId) v.AUTH_GITHUB_CLIENT_ID = signin.github.clientId;
   // GitHub Enterprise Server's base URL; github.com when absent.
   if (signin.github?.clientId && signin.github.url) v.AUTH_GITHUB_URL = signin.github.url;
@@ -54,12 +105,15 @@ function signinVars(signin = {}) {
  * - images: `${className}/${key}` -> image reference; absent keeps the template's Dockerfile build
  * - withWeb: false for the first deploy, before the web Worker exists to bind to
  */
-export function renderGateway(template, { cfg, d1Ids = {}, images = {}, withWeb = true }) {
+export function renderGateway(
+  template: Template,
+  { cfg, d1Ids = {}, images = {}, withWeb = true }: { cfg: Config; d1Ids?: Record<string, string>; images?: Record<string, string>; withWeb?: boolean },
+): Template {
   const rn = renamer(cfg.prefix);
   const t = structuredClone(template);
   delete t.$schema;
   t.name = rn(t.name);
-  t.routes = [{ pattern: cfg.host, custom_domain: true }];
+  t.routes = [{ pattern: cfg.host!, custom_domain: true }];
   // Only the instance's own hostname: no *.workers.dev or preview URLs, whose origin wouldn't
   // match PUBLIC_ORIGIN (and would serve the host on a second name).
   t.workers_dev = false;
@@ -80,7 +134,7 @@ export function renderGateway(template, { cfg, d1Ids = {}, images = {}, withWeb 
   for (const c of t.containers ?? [])
     for (const key of Object.keys(c.images ?? {})) {
       const ref = images[`${c.class_name}/${key}`];
-      if (ref) c.images[key] = { image: ref };
+      if (ref) c.images![key] = { image: ref };
     }
   if (withWeb) for (const s of t.services ?? []) s.service = rn(s.service);
   else t.services = (t.services ?? []).filter((s) => s.binding !== "WEB");
@@ -89,7 +143,7 @@ export function renderGateway(template, { cfg, d1Ids = {}, images = {}, withWeb 
 }
 
 /** The web Worker's config: the Astro build's, renamed, bound to this instance's gateway. */
-export function renderWeb(built, { cfg }) {
+export function renderWeb(built: BuiltWeb, { cfg }: { cfg: Config }): BuiltWeb {
   const rn = renamer(cfg.prefix);
   const w = structuredClone(built);
   delete w.configPath;
@@ -103,5 +157,5 @@ export function renderWeb(built, { cfg }) {
   return w;
 }
 
-export const GENERATED_HEADER = (from) =>
+export const GENERATED_HEADER = (from: string): string =>
   `// Generated by \`pnpm selfhost\` from ${from} and githost.config.jsonc. Don't edit: rerun it.\n`;

@@ -19,10 +19,10 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { dockerfileInputs, imageTag, root } from "../../scripts/selfhost/images.mjs";
-import { parseJsonc } from "../../scripts/selfhost/jsonc.mjs";
-import { StillFilling, migrate } from "../../scripts/selfhost/migrate.mjs";
-import { resourcesOf } from "../../scripts/selfhost/render.mjs";
+import { dockerfileInputs, imageTag, root } from "../../scripts/selfhost/images.ts";
+import { parseJsonc } from "../../scripts/selfhost/jsonc.ts";
+import { StillFilling, migrate } from "../../scripts/selfhost/migrate.ts";
+import { resourcesOf } from "../../scripts/selfhost/render.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "githost-selfhost-test-"));
 let failures = 0;
@@ -53,7 +53,7 @@ function selfhost(name, args, env = {}) {
   const out = join(dir, `${name}.out`);
   let stdout;
   try {
-    stdout = execFileSync(process.execPath, [join(root, "scripts/selfhost.mjs"), "--dry-run", ...(built ? ["--no-build"] : []), ...args], {
+    stdout = execFileSync(process.execPath, [join(root, "scripts/selfhost.ts"), "--dry-run", ...(built ? ["--no-build"] : []), ...args], {
       cwd: root,
       env: { ...process.env, GITHOST_SELFHOST_LOG: logFile, ...env },
       stdio: ["ignore", "pipe", "pipe"],
@@ -166,7 +166,7 @@ await check("private images: GITHOST_GHCR_TOKEN reaches the source registry's to
     assert(!readFileSync(f, "utf8").includes(token), `the token was written to ${f}`);
 });
 
-// 4. Versions and required stops (scripts/selfhost/stops.mjs), against this checkout's own history:
+// 4. Versions and required stops (scripts/selfhost/stops.ts), against this checkout's own history:
 // the stop is HEAD~1, so HEAD is past it.
 const rev = (r) => execFileSync("git", ["-C", root, "rev-parse", r], { encoding: "utf8" }).trim();
 const head = rev("HEAD");
@@ -321,7 +321,7 @@ await check("unused resources: listed after a release drops them, carried until 
   assert(new RegExp(`No longer used by this release: shrink-${last.replace(/^githost-/, "")} \\(queue\\)`).test(r7.stdout), `old record: ${r7.stdout.split("\n").slice(-6).join("\n")}`);
 });
 
-// 5. The post-deploy sync outlasting its token (scripts/selfhost/migrate.mjs).
+// 5. The post-deploy sync outlasting its token (scripts/selfhost/migrate.ts).
 await check("sync: pages until pending 0; stops, saying rerun, when the token runs out or is refused; waits out a blip", async () => {
   // A route that needs `pages` calls; `script` overrides answers by call number (1-based).
   const route = (pages, script = {}) => {
@@ -437,13 +437,13 @@ await check("image tags: every Dockerfile input is hashed; a change to one chang
   assert(threw, "COPY . wasn't refused");
 });
 
-await check("the images workflow builds every image the template names, tagged by scripts/selfhost/images.mjs", () => {
+await check("the images workflow builds every image the template names, tagged by scripts/selfhost/images.ts", () => {
   const wf = readFileSync(join(root, ".github/workflows/images.yml"), "utf8");
   for (const img of resourcesOf(production).images) {
     const df = img.dockerfile.replace(/^\.\.\/\.\.\//, "");
     assert(wf.includes(`dockerfile: ${df}`) && wf.includes(`name: githost-${img.key}`), `images.yml doesn't build ${img.key} (${df})`);
   }
-  assert(wf.includes("node scripts/selfhost/images.mjs tag"), "images.yml doesn't tag with images.mjs");
+  assert(wf.includes("node scripts/selfhost/images.ts tag"), "images.yml doesn't tag with images.ts");
   assert(/platforms:\s*linux\/amd64/.test(wf), "images.yml doesn't build linux/amd64");
 });
 

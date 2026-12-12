@@ -15,7 +15,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
-import { servePort } from "../port.mjs";
+import { servePort } from "../port.ts";
 
 const PORT = process.argv.includes("--serve") ? await servePort() : Number(process.env.PORT || 8792);
 const TOKEN = process.env.ACCEPTANCE_TOKEN || "api-test-token";

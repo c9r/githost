@@ -56,7 +56,7 @@ Production limits the design stays within:
 
 ### Request bodies: the edge, and `acceptance:serve`'s front
 
-Locally, `scripts/front.mjs` sits on `$PORT` in front of `wrangler dev` and stands in for Cloudflare's edge. It receives each request body in full, then hands it to the gateway with a `Content-Length`. With `STRICT=1` it refuses bodies over 100,000,000 bytes with a 413 before the gateway runs.
+Locally, `scripts/front.ts` sits on `$PORT` in front of `wrangler dev` and stands in for Cloudflare's edge. It receives each request body in full, then hands it to the gateway with a `Content-Length`. With `STRICT=1` it refuses bodies over 100,000,000 bytes with a 413 before the gateway runs.
 
 Why the front receives bodies whole: workerd reads a request body in 4 KB reads. A 286 MB push that is already there takes under a second, even on a loaded machine. Sent as git sends it (chunked, about 8 KB per write), every read waits and is woken again, about a million times per push. Under CPU contention that took 8–50 s, and minutes at load 200. Measurements are in the program repository, `projects/push-perf/notebooks/measurements.md`, 2026-12-10.
 
@@ -164,12 +164,12 @@ What [SELFHOST.md](SELFHOST.md)'s command does, as wrangler commands, for anyone
    - `expire-ci-live`: `ci/live/`, 7 days. Live CI log parts, which nothing deletes by request (whole logs stay).
    - an abort-multipart rule (7 days), if the bucket's default one is gone. Artifacts and caches upload in parts, and an upload a killed runner never finished is cleaned up only by that rule (`docs/CI.md`, *Caches*). `lifecycle add` keeps it, but `lifecycle set` replaces every rule.
 4. For every queue the template names (producers, consumers, dead-letter queues): `wrangler queues info`, then `wrangler queues create` if it's absent.
-5. `wrangler containers registries credentials registry.cloudflare.com --push --pull`, then copy `ghcr.io/c9r/githost-{engine,runner}:src-<hash>` into `registry.cloudflare.com/<account>/<p>-{engine,runner}` (scripts/selfhost/images.mjs).
+5. `wrangler containers registries credentials registry.cloudflare.com --push --pull`, then copy `ghcr.io/c9r/githost-{engine,runner}:src-<hash>` into `registry.cloudflare.com/<account>/<p>-{engine,runner}` (scripts/selfhost/images.ts).
 6. `wrangler secret list` for both Workers, so it generates only what's missing.
 7. First run: `wrangler deploy` of the gateway without its `WEB` binding (with `--secrets-file`), then the web UI, then the gateway again. Afterwards: the gateway, then the web UI. The web UI calls the gateway's `UiApi` entrypoint, so the gateway goes first.
-8. `POST https://<host>/-/setup/migrate` with `SETUP_TOKEN`, until it answers `"pending": 0`. This is the D1 sync (`src/mirror-sync.ts`) behind a third door: each call wakes every writer DO, which migrates its database and copies one bounded batch of rows. Until it reports `pending: 0`, reads may see an empty or partial D1, so the command doesn't report success before then. A site administrator can make the same call at `POST /api/admin/mirror/sync`. Locally, `scripts/serve.mjs` makes it through `/internal/mirror/sync` (loopback only) before it prints "ready".
+8. `POST https://<host>/-/setup/migrate` with `SETUP_TOKEN`, until it answers `"pending": 0`. This is the D1 sync (`src/mirror-sync.ts`) behind a third door: each call wakes every writer DO, which migrates its database and copies one bounded batch of rows. Until it reports `pending: 0`, reads may see an empty or partial D1, so the command doesn't report success before then. A site administrator can make the same call at `POST /api/admin/mirror/sync`. Locally, `scripts/serve.ts` makes it through `/internal/mirror/sync` (loopback only) before it prints "ready".
 
-After a first deploy, also measure what only a deploy can show: a 90 MB stock `git push` (under the 100 MB cap), timed with the zone's request body buffering on Standard and then on Full (Configuration Rules). This settles whether the deployed edge and runtime read a trickled push body as slowly as local workerd does, which the local front (`scripts/front.mjs`) assumes away. See "Request bodies" above. The rest of the first-deploy checklist is in SELFHOST.md, "What only a real deploy can prove".
+After a first deploy, also measure what only a deploy can show: a 90 MB stock `git push` (under the 100 MB cap), timed with the zone's request body buffering on Standard and then on Full (Configuration Rules). This settles whether the deployed edge and runtime read a trickled push body as slowly as local workerd does, which the local front (`scripts/front.ts`) assumes away. See "Request bodies" above. The rest of the first-deploy checklist is in SELFHOST.md, "What only a real deploy can prove".
 
 ## Billing with Stripe (optional)
 
@@ -210,7 +210,7 @@ In Stripe's Dashboard, first in test mode, then the same again in live mode:
 With a test-mode secret key (Developers → API keys, test mode), on a machine with this checkout installed:
 
 ```
-STRIPE_TEST_KEY=sk_test_… node scripts/stripe-check.mjs
+STRIPE_TEST_KEY=sk_test_… node scripts/stripe-check.ts
 ```
 
 The script starts GitHost locally with billing on. It runs the pinned Stripe CLI's `stripe listen` (downloaded and verified on the first run), which forwards your test account's events to that GitHost. Then it goes through the whole round:

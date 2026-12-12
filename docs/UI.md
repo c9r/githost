@@ -81,7 +81,7 @@ Pass `repo` to Layout:
    A tab whose page doesn't exist must stay disabled: nothing in the shell may lead to a 404.
 3. For a count, add the field to `RepoTabContext` and pass it from the page (or teach RepoHeader to
    load it in a single bounded call).
-4. Add the page to `scripts/ui-shots.mjs` and to the page list in `tests/web/run.mjs` (axe).
+4. Add the page to `scripts/ui-shots.ts` and to the page list in `tests/web/run.mjs` (axe).
 
 ## Permissions: `lib/can.ts`
 
@@ -548,7 +548,7 @@ to its page list. Beyond what axe catches:
 
 Below 1012px the sections move into the ☰ drawer, and the header shows the current section's name
 beside the brand (`.section-title`), so where you are is still visible. Every page fits 390px:
-`scripts/ui-shots.mjs` fails a shot whose page is wider than its viewport (`scrollWidth`). Wide
+`scripts/ui-shots.ts` fails a shot whose page is wider than its viewport (`scrollWidth`). Wide
 things (tables of code, long refs, segmented filters with five or more segments) scroll inside
 their own frame or truncate.
 
@@ -663,7 +663,7 @@ and the files with highlighting); the rest is the shell's and the page's fixed c
 
 ## Checking your page
 
-`node scripts/ui-shots.mjs --shoot --only <ids>` shoots light and dark at 1440 and 390 through
+`node scripts/ui-shots.ts --shoot --only <ids>` shoots light and dark at 1440 and 390 through
 the platform browser; add your page to its list. `--shoot --rows` crops dense text rows (Lately, a
 review timeline, a table) at 2x (`--scales 1,2` adds 1x), to check names, refs and labels sitting on
 the text's baseline up close.
@@ -688,7 +688,7 @@ What is checked, and where:
   a visible focus indicator on every stop of the first 30 Tabs and on the skip link; pressed
   buttons keep 4.5:1 text. Run `pnpm test:web` with `$PROGRAM_BROWSER` set before landing UI changes.
 - **No sideways scrolling:** no page is wider than its viewport, on the gate's pages at both widths
-  and, with `--all-pages`, on every page in `scripts/ui-pages.mjs` (`tests/ui/rule.mjs`
+  and, with `--all-pages`, on every page in `scripts/ui-pages.ts` (`tests/ui/rule.mjs`
   `overflowRule`, which names the deepest elements past the edge). `pnpm test:web` checks it too.
 - **Things on their line** (`tests/ui/rule.mjs` `baselineRule`, measured from Range rects and the
   fonts' metrics): text in a sentence shares the line's baseline, and a box beside text sits on
@@ -713,8 +713,8 @@ every measurement, passing or not. It serves and seeds, then reads the DOM: no c
 ### The UI gate: visual regressions and layout defects (`pnpm test:ui`)
 
 `pnpm gate:quick` runs it as the suite `ui` (`tests/ui/run.mjs`); `pnpm test:ui` runs it alone
-(`--only ui,code` for some pages). It serves GitHost, seeds it with `scripts/seed-demo.mjs` and
-`seed-ci.mjs` at a fixed `SEED_NOW` (2026-12-01 12:00 UTC: commit ids and every recorded time
+(`--only ui,code` for some pages). It serves GitHost, seeds it with `scripts/seed-demo.ts` and
+`seed-ci.ts` at a fixed `SEED_NOW` (2026-12-01 12:00 UTC: commit ids and every recorded time
 repeat run to run), signs in as the seeded admin and, for /-/ui, the Overview, a PR's conversation
 and files, the Code tab, a pull request list, Actions, notifications and settings, light and dark,
 1440 and 390:
@@ -728,7 +728,7 @@ and files, the Code tab, a pull request list, Actions, notifications and setting
    and `.baseline.png` (in `ui-diff/` beside the gate's logs, or a temp dir run alone).
 2. **Layout defects.** On the same page views, the overflow check as the page loads, then, with
    every `<details>` open (menus, the phone drawer), the line checks above. With `--all-pages` (as
-   `pnpm test:ui` and the gate run it), every other page in `scripts/ui-pages.mjs` must load with
+   `pnpm test:ui` and the gate run it), every other page in `scripts/ui-pages.ts` must load with
    its expected status and fit its width: add a new page there. A failure names page, theme, width
    and the element, e.g. `pulls (/acceptance/atlas/pulls) light 390: 512px wide in a 390px viewport`
    followed by the elements past the edge.
@@ -770,7 +770,7 @@ when the change touches `apps/web`, `tests/web` or `tests/ui`; otherwise no Chro
 (`UI_TEST_BROWSER=0`). Run unit's yourself with `UI_TEST_BROWSER=1 pnpm --filter web test`
 (opt-in, so a bare test run starts no Chrome; the platform browser when `$PROGRAM_BROWSER` is set).
 
-`scripts/ui-shots.mjs` takes its images the same way, and so should any batch of your own:
+`scripts/ui-shots.ts` takes its images the same way, and so should any batch of your own:
 `import { capture, fullShot, captures } from "<githost>/tests/ui/shoot.mjs"`. `capture(page)` is the
 viewport, and `capture(page, { clip })` a crop (CSS px relative to the viewport, as `boundingBox()`
 gives), both at the page's devicePixelRatio. `fullShot(page)` is the whole page, in strips. Each returns
@@ -779,8 +779,8 @@ path. No `screenshot()` anywhere in tests/web, apps/web/test or scripts:
 `apps/web/test/no-capture.test.mjs`.
 
 **When your change should move no pixels** (a component factored out of page styles, a
-stylesheet split): `pnpm ui:same <base>` (scripts/ui-same.mjs) proves it on every page, not only
-the gate's nine. It shoots every page and state in `scripts/ui-pages.mjs` (focus shots aside),
+stylesheet split): `pnpm ui:same <base>` (scripts/ui-same.ts) proves it on every page, not only
+the gate's nine. It shoots every page and state in `scripts/ui-pages.ts` (focus shots aside),
 light and dark, 1440 and 390, at `<base>` and at your committed tree, with the gate's capture,
 normalization and comparison, and fails on any changed pixel, naming the page and writing its
 diff to `.ui-same/diff/`. Nothing is committed. It checks the base out in place (commit first; it

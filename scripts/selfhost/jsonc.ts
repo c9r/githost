@@ -2,7 +2,7 @@
 // Strips // and /* */ comments outside strings, then trailing commas, then JSON.parse.
 
 /** Parse JSONC text. Throws with the file name on a syntax error. */
-export function parseJsonc(text, name = "input") {
+export function parseJsonc<T = unknown>(text: string, name = "input"): T {
   let out = "";
   let i = 0;
   const n = text.length;
@@ -41,8 +41,8 @@ export function parseJsonc(text, name = "input") {
     } else clean += c;
   }
   try {
-    return JSON.parse(clean);
+    return JSON.parse(clean) as T;
   } catch (e) {
-    throw new Error(`${name}: ${e.message}`);
+    throw new Error(`${name}: ${(e as Error).message}`);
   }
 }

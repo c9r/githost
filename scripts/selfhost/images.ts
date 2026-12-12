@@ -13,7 +13,7 @@
 // the toolchain files below if present), as `git ls-tree` sees them at HEAD. CI computes the tag
 // with this same file, so a commit that doesn't touch an image reuses the image built before it.
 //
-//   node scripts/selfhost/images.mjs tag <dockerfile>   prints the tag (used by the workflow)
+//   node scripts/selfhost/images.ts tag <dockerfile>   prints the tag (used by the workflow)
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createWriteStream, existsSync, mkdtempSync, openAsBlob, readFileSync, rmSync } from "node:fs";
@@ -32,9 +32,9 @@ const ALWAYS = [".dockerignore", "rust-toolchain", "rust-toolchain.toml", ".carg
  * The build context paths a Dockerfile reads: its COPY/ADD sources (not `--from=` stage copies),
  * relative to the context (the repository root here), plus the Dockerfile itself.
  */
-export function dockerfileInputs(dockerfile, context = root) {
+export function dockerfileInputs(dockerfile: string, context = root): string[] {
   const text = readFileSync(join(context, dockerfile), "utf8").replace(/\\\n/g, " ");
-  const inputs = new Set([dockerfile]);
+  const inputs = new Set<string>([dockerfile]);
   for (const line of text.split("\n")) {
     const m = /^\s*(COPY|ADD)\s+(.*)$/i.exec(line);
     if (!m) continue;
@@ -54,10 +54,10 @@ export function dockerfileInputs(dockerfile, context = root) {
   return [...inputs].sort();
 }
 
-const git = (args, cwd = root) => execFileSync("git", args, { cwd, encoding: "utf8", maxBuffer: 64 << 20 });
+const git = (args: string[], cwd = root): string => execFileSync("git", args, { cwd, encoding: "utf8", maxBuffer: 64 << 20 });
 
 /** `src-<24 hex>` for a Dockerfile at HEAD. Throws if an input isn't tracked by git. */
-export function imageTag(dockerfile, cwd = root) {
+export function imageTag(dockerfile: string, cwd = root): string {
   const inputs = dockerfileInputs(dockerfile, cwd);
   const listing = git(["ls-tree", "-r", "HEAD", "--", ...inputs], cwd);
   for (const p of inputs) {
@@ -72,7 +72,7 @@ export function imageTag(dockerfile, cwd = root) {
 }
 
 /** Inputs with uncommitted changes: an image built from HEAD wouldn't match the working tree. */
-export function dirtyInputs(dockerfile, cwd = root) {
+export function dirtyInputs(dockerfile: string, cwd = root): string[] {
   const inputs = dockerfileInputs(dockerfile, cwd);
   return git(["status", "--porcelain", "--", ...inputs], cwd).split("\n").filter(Boolean);
 }
@@ -85,8 +85,37 @@ const MANIFEST_TYPES = [
   "application/vnd.oci.image.manifest.v1+json",
   "application/vnd.docker.distribution.manifest.v2+json",
 ];
-const isIndex = (t) => t === MANIFEST_TYPES[0] || t === MANIFEST_TYPES[1];
-const sha256 = (buf) => `sha256:${createHash("sha256").update(buf).digest("hex")}`;
+const isIndex = (t: string) => t === MANIFEST_TYPES[0] || t === MANIFEST_TYPES[1];
+const sha256 = (buf: Buffer) => `sha256:${createHash("sha256").update(buf).digest("hex")}`;
+
+/** A manifest as the registry holds it: its bytes, media type and digest. */
+export interface Manifest {
+  bytes: Buffer;
+  type: string;
+  digest: string;
+}
+
+/** How a registry client authenticates: see `registry`. */
+export interface RegistryAuth {
+  basic?: string;
+  token?: string;
+}
+
+/** The calls a copy makes of a registry. */
+export interface RegistryClient {
+  manifest(repo: string, ref: string): Promise<Manifest | null>;
+  hasBlob(repo: string, digest: string): Promise<boolean>;
+  blob(repo: string, digest: string): Promise<ReadableStream<Uint8Array> | null>;
+  putBlob(repo: string, digest: string, size: number, body: Blob): Promise<void>;
+  putManifest(repo: string, tag: string, manifest: { bytes: Buffer; type: string }): Promise<string>;
+}
+
+/** An OCI descriptor: what a manifest names by digest. */
+interface Descriptor {
+  digest: string;
+  size: number;
+  platform?: { os?: string; architecture?: string };
+}
 
 /**
  * A registry client. `base` is "https://ghcr.io"; `auth` is `{ basic: "user:pass" }` (sent on every
@@ -94,21 +123,21 @@ const sha256 = (buf) => `sha256:${createHash("sha256").update(buf).digest("hex")
  * endpoint a 401's `WWW-Authenticate: Bearer` challenge names, as GHCR takes a personal access token
  * for a private package), or omitted for anonymous pulls through the same challenge.
  */
-export function registry(base, { auth, fetch: f = fetch } = {}) {
-  let bearer = null;
-  const headers = (extra = {}) => ({
+export function registry(base: string, { auth, fetch: f = fetch }: { auth?: RegistryAuth; fetch?: typeof fetch } = {}): RegistryClient {
+  let bearer: string | null | undefined = null;
+  const headers = (extra: Record<string, string> = {}): Record<string, string> => ({
     ...extra,
     ...(auth?.basic ? { authorization: `Basic ${Buffer.from(auth.basic).toString("base64")}` } : {}),
     ...(bearer ? { authorization: `Bearer ${bearer}` } : {}),
   });
   // A refusal while pulling: say what fixes it (pushes to Cloudflare's registry use basic auth).
-  const denied = (status) =>
+  const denied = (status: number) =>
     (status !== 401 && status !== 403) || auth?.basic
       ? ""
       : auth?.token
         ? " (the registry refused GITHOST_GHCR_TOKEN: it needs read:packages, from a user who can see the package)"
         : " (a private package needs GITHOST_GHCR_TOKEN)";
-  async function call(method, path, init = {}) {
+  async function call(method: string, path: string, init: RequestInit & { headers?: Record<string, string> } = {}): Promise<Response> {
     const url = /^https?:/.test(path) ? path : `${base}${path}`;
     let res = await f(url, { method, ...init, headers: headers(init.headers) });
     if (res.status === 401 && !auth?.basic && !bearer) {
@@ -122,7 +151,7 @@ export function registry(base, { auth, fetch: f = fetch } = {}) {
       const tr = await f(t, auth?.token ? { headers: { authorization: `Basic ${Buffer.from(auth.token).toString("base64")}` } } : {});
       if (!tr.ok)
         throw new Error(`${base}: token ${tr.status}${denied(tr.status)}`);
-      const tj = await tr.json();
+      const tj = (await tr.json()) as { token?: string; access_token?: string };
       bearer = tj.token ?? tj.access_token;
       res = await f(url, { method, ...init, headers: headers(init.headers) });
     }
@@ -130,28 +159,28 @@ export function registry(base, { auth, fetch: f = fetch } = {}) {
   }
   return {
     /** The manifest's raw bytes and media type, or null if absent. */
-    async manifest(repo, ref) {
+    async manifest(repo: string, ref: string) {
       const res = await call("GET", `/v2/${repo}/manifests/${ref}`, { headers: { accept: MANIFEST_TYPES.join(", ") } });
       if (res.status === 404) return null;
       if (!res.ok) throw new Error(`${base}/v2/${repo}/manifests/${ref}: ${res.status}${denied(res.status)}`);
       const bytes = Buffer.from(await res.arrayBuffer());
-      const type = (res.headers.get("content-type") ?? JSON.parse(bytes).mediaType ?? "").split(";")[0];
+      const type = (res.headers.get("content-type") ?? JSON.parse(bytes.toString()).mediaType ?? "").split(";")[0];
       return { bytes, type, digest: sha256(bytes) };
     },
-    async hasBlob(repo, digest) {
+    async hasBlob(repo: string, digest: string) {
       const res = await call("HEAD", `/v2/${repo}/blobs/${digest}`);
       return res.ok;
     },
-    async blob(repo, digest) {
+    async blob(repo: string, digest: string) {
       const res = await call("GET", `/v2/${repo}/blobs/${digest}`, { redirect: "follow" });
       if (!res.ok) throw new Error(`${base}/v2/${repo}/blobs/${digest}: ${res.status}`);
       return res.body;
     },
     /** Monolithic upload: POST for a session, then PUT the bytes (a Blob) with the digest. */
-    async putBlob(repo, digest, size, body) {
+    async putBlob(repo: string, digest: string, size: number, body: Blob) {
       const start = await call("POST", `/v2/${repo}/blobs/uploads/`);
       if (start.status !== 202) throw new Error(`${base}: starting an upload to ${repo}: ${start.status} ${await start.text()}`);
-      const loc = new URL(start.headers.get("location"), base);
+      const loc = new URL(start.headers.get("location")!, base);
       loc.searchParams.set("digest", digest);
       const put = await call("PUT", loc.href, {
         body,
@@ -159,7 +188,7 @@ export function registry(base, { auth, fetch: f = fetch } = {}) {
       });
       if (put.status !== 201) throw new Error(`${base}: uploading ${digest} to ${repo}: ${put.status} ${await put.text()}`);
     },
-    async putManifest(repo, tag, { bytes, type }) {
+    async putManifest(repo: string, tag: string, { bytes, type }: { bytes: Buffer; type: string }) {
       const res = await call("PUT", `/v2/${repo}/manifests/${tag}`, { body: bytes, headers: { "content-type": type } });
       if (res.status !== 201) throw new Error(`${base}: putting ${repo}:${tag}: ${res.status} ${await res.text()}`);
       return res.headers.get("docker-content-digest") ?? sha256(bytes);
@@ -172,11 +201,21 @@ export function registry(base, { auth, fetch: f = fetch } = {}) {
  * Skips blobs the destination has, and everything if the tag already holds the same manifest.
  * Returns the destination manifest's digest.
  */
-export async function copyImage({ from, to, platform = { os: "linux", architecture: "amd64" }, log = () => {} }) {
+export async function copyImage({
+  from,
+  to,
+  platform = { os: "linux", architecture: "amd64" },
+  log = () => {},
+}: {
+  from: { client: RegistryClient; repo: string; ref: string; name: string };
+  to: { client: RegistryClient; repo: string; tag: string; name: string };
+  platform?: { os: string; architecture: string };
+  log?: (line: string) => void;
+}): Promise<string> {
   let m = await from.client.manifest(from.repo, from.ref);
   if (!m) throw new Error(`no image ${from.name}:${from.ref}`);
   if (isIndex(m.type)) {
-    const idx = JSON.parse(m.bytes);
+    const idx = JSON.parse(m.bytes.toString()) as { manifests: Descriptor[] };
     const pick = idx.manifests.find((d) => d.platform?.os === platform.os && d.platform?.architecture === platform.architecture);
     if (!pick) throw new Error(`${from.name}:${from.ref} has no ${platform.os}/${platform.architecture} image`);
     m = await from.client.manifest(from.repo, pick.digest);
@@ -187,7 +226,7 @@ export async function copyImage({ from, to, platform = { os: "linux", architectu
     log(`${to.name}:${to.tag} is already there`);
     return m.digest;
   }
-  const doc = JSON.parse(m.bytes);
+  const doc = JSON.parse(m.bytes.toString()) as { config: Descriptor; layers: Descriptor[] };
   // Each blob is staged in a file and checked against its digest before it's uploaded: layers can
   // be hundreds of MB, and a file-backed Blob can be sent again if a request has to be retried.
   const stage = mkdtempSync(join(tmpdir(), "githost-image-"));
@@ -197,7 +236,7 @@ export async function copyImage({ from, to, platform = { os: "linux", architectu
       log(`copying ${d.digest.slice(0, 19)} (${(d.size / 1048576).toFixed(1)} MiB)`);
       const file = join(stage, d.digest.replace(":", "-"));
       const h = createHash("sha256");
-      const body = Readable.fromWeb(await from.client.blob(from.repo, d.digest));
+      const body = Readable.fromWeb((await from.client.blob(from.repo, d.digest))!);
       body.on("data", (chunk) => h.update(chunk));
       await pipeline(body, createWriteStream(file));
       if (`sha256:${h.digest("hex")}` !== d.digest) throw new Error(`${from.name}: blob ${d.digest} arrived with the wrong digest`);
@@ -214,7 +253,7 @@ export async function copyImage({ from, to, platform = { os: "linux", architectu
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
   const [cmd, dockerfile] = process.argv.slice(2);
   if (cmd !== "tag" || !dockerfile) {
-    console.error("usage: node scripts/selfhost/images.mjs tag <dockerfile, relative to the repository root>");
+    console.error("usage: node scripts/selfhost/images.ts tag <dockerfile, relative to the repository root>");
     process.exit(2);
   }
   console.log(imageTag(relative(root, join(root, dockerfile))));

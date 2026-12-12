@@ -1,11 +1,11 @@
 // Stripe's tools for billing's tests and the owner's check, fetched from GitHub's release
 // downloads once, verified against the SHA-256 pinned here, kept in a cache outside the checkout.
 //
-//   node tests/billing/fetch-pinned.mjs stripe-mock|stripe    # prints the verified binary's path
+//   node tests/billing/fetch-pinned.ts stripe-mock|stripe    # prints the verified binary's path
 //
 // - stripe-mock (github.com/stripe/stripe-mock): Stripe's official API mock, for tests/billing.
 // - stripe (github.com/stripe/stripe-cli): the Stripe CLI, whose `listen` forwards a real
-//   test-mode account's webhooks to a local host (scripts/stripe-check.mjs).
+//   test-mode account's webhooks to a local host (scripts/stripe-check.ts).
 // Cache: $GITHOST_STRIPE_CACHE, else $XDG_CACHE_HOME/githost-stripe, else ~/.cache/githost-stripe.
 // To move a pin: its version and the four SHA-256s from the release's checksums file(s).
 import { execFileSync } from "node:child_process";
@@ -15,7 +15,15 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-export const TOOLS = {
+/** A pinned tool: its release, the sha256 of each platform's archive, and that archive's name. */
+interface Pinned {
+  version: string;
+  repo: string;
+  sha256: Record<string, string>;
+  asset: (v: string, os: string, arch: string) => string;
+}
+
+export const TOOLS: Record<string, Pinned> = {
   "stripe-mock": {
     version: "0.207.0",
     repo: "stripe/stripe-mock",
@@ -42,15 +50,15 @@ export const TOOLS = {
   },
 };
 
-const sha256 = (file) => createHash("sha256").update(readFileSync(file)).digest("hex");
+const sha256 = (file: string): string => createHash("sha256").update(readFileSync(file)).digest("hex");
 
-export function cacheDir() {
+export function cacheDir(): string {
   if (process.env.GITHOST_STRIPE_CACHE) return process.env.GITHOST_STRIPE_CACHE;
   return join(process.env.XDG_CACHE_HOME || join(homedir(), ".cache"), "githost-stripe");
 }
 
 /** The path of the verified pinned tool, downloading it first if the cache lacks it. */
-export function toolPath(name) {
+export function toolPath(name: string): string {
   const t = TOOLS[name];
   const plat = `${process.platform}_${process.arch}`;
   const want = t?.sha256[plat];
@@ -91,7 +99,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   try {
     console.log(toolPath(process.argv[2] ?? "stripe-mock"));
   } catch (e) {
-    console.error(e.message);
+    console.error((e as Error).message);
     process.exit(1);
   }
 }

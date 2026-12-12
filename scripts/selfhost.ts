@@ -12,7 +12,7 @@
 // `git pull` is the upgrade. In order:
 //   1. the instance's settings (githost.config.jsonc: asked for once, then read)
 //   2. the Cloudflare account (wrangler whoami), and the version the instance runs: refuses to go
-//      past a required stop it hasn't run (scripts/selfhost/stops.mjs)
+//      past a required stop it hasn't run (scripts/selfhost/stops.ts)
 //   3. build what deploys: wire.wasm and the web UI
 //   4. D1 databases, the R2 bucket and its lifecycle rules, queues (all read from
 //      apps/gateway/wrangler.production.jsonc, so a binding added there is created next run)
@@ -33,16 +33,18 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { parseArgs } from "node:util";
-import { DEFAULTS, ask, askHidden, interactive, loadConfig, saveConfig, validHost, validPrefix } from "./selfhost/config.mjs";
-import { startRegistry } from "./selfhost/dry-registry.mjs";
-import { copyImage, dirtyInputs, imageTag, registry, root } from "./selfhost/images.mjs";
-import { parseJsonc } from "./selfhost/jsonc.mjs";
-import { GENERATED_HEADER, renamer, renderGateway, renderWeb, resourcesOf } from "./selfhost/render.mjs";
-import { startSyncStandIn } from "./selfhost/dry-sync.mjs";
-import { StillFilling, migrate } from "./selfhost/migrate.mjs";
-import { unused, usedBefore, usedBy } from "./selfhost/prune.mjs";
-import { RECORD_KEY, REQUIRED_STOPS, checkStops, currentVersion, floorFor, gitIn } from "./selfhost/stops.mjs";
-import { isNotFound, realWrangler, recordingWrangler } from "./selfhost/wrangler.mjs";
+import { DEFAULTS, ask, askHidden, interactive, loadConfig, saveConfig, validHost, validPrefix, type Config, type SigninConfig } from "./selfhost/config.ts";
+import { startRegistry } from "./selfhost/dry-registry.ts";
+import { copyImage, dirtyInputs, imageTag, registry, root } from "./selfhost/images.ts";
+import { parseJsonc } from "./selfhost/jsonc.ts";
+import { GENERATED_HEADER, renamer, renderGateway, renderWeb, resourcesOf, type BuiltWeb, type Template } from "./selfhost/render.ts";
+import { startSyncStandIn } from "./selfhost/dry-sync.ts";
+import { StillFilling, migrate } from "./selfhost/migrate.ts";
+import { unused, usedBefore, usedBy, type DeployedRecord, type Names } from "./selfhost/prune.ts";
+import { RECORD_KEY, REQUIRED_STOPS, checkStops, currentVersion, floorFor, gitIn, type Stop } from "./selfhost/stops.ts";
+import { isNotFound, realWrangler, recordingWrangler, type RunOptions } from "./selfhost/wrangler.ts";
+
+type Registry = Awaited<ReturnType<typeof startRegistry>>;
 
 const CF_REGISTRY = "registry.cloudflare.com";
 
@@ -55,7 +57,7 @@ const LIFECYCLE = [
 ];
 
 /** Secrets the command makes itself. Each is generated only when the Worker doesn't have it yet. */
-const GENERATED = {
+const GENERATED: Record<string, () => string> = {
   INTERNAL_SECRET: () => randomBytes(32).toString("hex"),
   AUTH_SECRET: () => randomBytes(32).toString("base64"),
   JOB_TOKEN_KEYS: () => JSON.stringify([{ kid: "k1", key: randomBytes(32).toString("base64") }]),
@@ -65,7 +67,7 @@ const GENERATED = {
 const ROTATABLE = [...Object.keys(GENERATED), "ADMIN_CLAIM", "ACCEPTANCE_TOKEN"];
 
 /** Sign-in providers: the config block, its client secret's name, its callback path. */
-const PROVIDERS = [
+const PROVIDERS: { id: string; configured: (s: SigninConfig | undefined) => string | undefined; secret: string }[] = [
   { id: "github", configured: (s) => s?.github?.clientId, secret: "AUTH_GITHUB_CLIENT_SECRET" },
   { id: "google", configured: (s) => s?.google?.clientId, secret: "AUTH_GOOGLE_CLIENT_SECRET" },
   { id: "oidc", configured: (s) => s?.oidc?.issuer && s?.oidc?.clientId, secret: "AUTH_OIDC_CLIENT_SECRET" },
@@ -97,8 +99,8 @@ const { values: flags } = parseArgs({
 
 const dryRun = flags["dry-run"];
 const say = (s = "") => process.stdout.write(`${s}\n`);
-const step = (s) => say(`\n▸ ${s}`);
-const fail = (msg) => {
+const step = (s: string) => say(`\n▸ ${s}`);
+const fail: (msg: string) => never = (msg) => {
   process.stderr.write(`\n✗ ${msg}\n`);
   process.exit(1);
 };
@@ -112,7 +114,7 @@ if (flags.help) {
 // ---- 1. Settings ----
 
 step(dryRun ? "Settings (dry run: nothing is created or uploaded)" : "Settings");
-const cfg = { ...DEFAULTS, ...loadConfig(flags.config) };
+const cfg: Config = { ...DEFAULTS, ...loadConfig(flags.config) };
 cfg.images = { ...DEFAULTS.images, ...cfg.images };
 if (flags.host) cfg.host = flags.host.toLowerCase();
 if (flags.prefix) cfg.prefix = flags.prefix;
@@ -144,7 +146,7 @@ const wr = dryRun ? recordingWrangler({ stateFile: flags.state, accountId: cfg.a
 if (dryRun) mkdirSync(join(flags.state, ".."), { recursive: true });
 const who = await wr.run(["whoami", "--json"]);
 if (who.code !== 0) fail("wrangler isn't logged in. Run `pnpm exec wrangler login` in apps/gateway (or set CLOUDFLARE_API_TOKEN), then rerun.");
-const accounts = JSON.parse(who.stdout).accounts ?? [];
+const accounts: { id: string; name: string }[] = JSON.parse(who.stdout).accounts ?? [];
 if (cfg.accountId && !accounts.some((a) => a.id === cfg.accountId)) fail(`account ${cfg.accountId} (githost.config.jsonc) isn't one this login can use.`);
 if (!cfg.accountId) {
   if (accounts.length === 1) cfg.accountId = accounts[0].id;
@@ -157,13 +159,13 @@ if (!cfg.accountId) {
     cfg.accountId = accounts[pick - 1].id;
   }
 }
-wr.setAccount(cfg.accountId);
+wr.setAccount(cfg.accountId!);
 say(`  ${accounts.find((a) => a.id === cfg.accountId)?.name ?? ""} (${cfg.accountId})`);
 // A dry run's account is pretend: it never saves one, so the real run that follows asks the real login.
 if (saveConfig(flags.config, dryRun ? { ...cfg, accountId: givenAccount } : cfg)) say(`  saved ${relative(process.cwd(), flags.config) || flags.config}`);
 
 // Stops the dry run's registries and removes the secrets file whatever happens next.
-const cleanup = [];
+const cleanup: { (): unknown; sync?: boolean }[] = [];
 const finish = async () => {
   for (const f of cleanup.reverse()) await f();
 };
@@ -172,16 +174,16 @@ process.on("exit", () => {
 });
 
 try {
-  const template = parseJsonc(readFileSync(flags.template, "utf8"), relative(root, flags.template));
+  const template = parseJsonc<Template>(readFileSync(flags.template, "utf8"), relative(root, flags.template));
   const res = resourcesOf(template);
-  const created = [];
-  const must = async (args, opts) => {
+  const created: string[] = [];
+  const must = async (args: string[], opts?: RunOptions) => {
     const r = await wr.run(args, opts);
     if (r.code !== 0) fail(`wrangler ${args.join(" ")} failed:\n${r.stderr || r.stdout}`);
     return r;
   };
   /** Exists? true / false; any other failure stops the command. */
-  const exists = async (args) => {
+  const exists = async (args: string[]): Promise<boolean> => {
     const r = await wr.run(args);
     if (r.code === 0) return true;
     if (isNotFound(r)) return false;
@@ -197,7 +199,7 @@ try {
   const bucket = rn(res.r2[0]);
   const gatewayName = rn(template.name);
   const recordPath = `${bucket}/${RECORD_KEY}`;
-  let deployed = null;
+  let deployed: DeployedRecord | null = null;
   if (flags.deployed) {
     const c = git("rev-parse", "--verify", "--quiet", `${flags.deployed}^{commit}`);
     if (!c) fail(`--deployed ${flags.deployed}: not a tag or commit in this checkout (\`git fetch --tags\`).`);
@@ -214,11 +216,11 @@ try {
   }
   const instanceExists = !!deployed || (await exists(["secret", "list", "--name", gatewayName, "--format", "json"]));
   // Tests name their own stops (a dry run only), since this repository's tags are what they are.
-  const stops = dryRun && process.env.GITHOST_SELFHOST_STOPS ? process.env.GITHOST_SELFHOST_STOPS.split(",") /* "<stop>" or "<stop>:<contract>" */ : REQUIRED_STOPS;
+  const stops: (string | Stop)[] = dryRun && process.env.GITHOST_SELFHOST_STOPS ? process.env.GITHOST_SELFHOST_STOPS.split(",") /* "<stop>" or "<stop>:<contract>" */ : REQUIRED_STOPS;
   const verdict = checkStops({ deployed, target, exists: instanceExists, stops, git });
   for (const n of verdict.notes ?? []) say(`  ${n}`);
   if (!verdict.ok) fail(verdict.message);
-  const short = (v) => (/^[0-9a-f]{40}$/.test(v) ? v.slice(0, 12) : v);
+  const short = (v: string) => (/^[0-9a-f]{40}$/.test(v) ? v.slice(0, 12) : v);
   say(`  ${short(target.version)}${!instanceExists ? " (a new instance)" : deployed ? ` over ${short(deployed.version)}` : " over a version nothing recorded"}`);
   if (git("status", "--porcelain", "--untracked-files=no")) say("  ⚠ uncommitted changes: they deploy too, but the record names only the commit");
 
@@ -226,7 +228,7 @@ try {
 
   if (!flags["no-build"]) {
     step("Building wire.wasm and the web UI");
-    const { buildWasm, buildWeb, lock, all } = await import("./build.mjs");
+    const { buildWasm, buildWeb, lock, all } = await import("./build.ts");
     const unlock = await lock();
     try {
       await all([buildWasm(), buildWeb()]);
@@ -238,9 +240,9 @@ try {
   // ---- 4. Resources ----
 
   step("D1 databases");
-  const d1Ids = {};
+  const d1Ids: Record<string, string> = {};
   if (res.d1.length) {
-    const list = async () => JSON.parse((await must(["d1", "list", "--json"])).stdout);
+    const list = async (): Promise<{ name: string; uuid: string }[]> => JSON.parse((await must(["d1", "list", "--json"])).stdout);
     let have = await list();
     for (const d of res.d1) {
       const name = rn(d.name);
@@ -249,12 +251,12 @@ try {
         created.push(`D1 ${name}`);
         have = await list();
       }
-      d1Ids[name] = have.find((x) => x.name === name)?.uuid;
+      d1Ids[name] = have.find((x) => x.name === name)?.uuid!;
       if (!d1Ids[name]) fail(`D1 ${name} was created but isn't listed`);
       // Read replication spreads reads over regions (docs/DEPLOY.md). wrangler shows the setting but
       // has no command to change it, so this is one API call with wrangler's credentials. Without
       // it every read goes to the primary, which is correct, so a failure only warns.
-      const info = JSON.parse((await must(["d1", "info", name, "--json"])).stdout);
+      const info: { read_replication?: { mode?: string } } = JSON.parse((await must(["d1", "info", name, "--json"])).stdout);
       let repl = info.read_replication?.mode ?? "disabled";
       if (repl !== "auto") {
         try {
@@ -262,7 +264,7 @@ try {
           created.push(`D1 ${name} read replication`);
           repl = "auto";
         } catch (e) {
-          say(`  ⚠ ${name}: couldn't turn on read replication (${e.message}); reads all go to the primary. The database's Settings in the dashboard can turn it on.`);
+          say(`  ⚠ ${name}: couldn't turn on read replication (${(e as Error).message}); reads all go to the primary. The database's Settings in the dashboard can turn it on.`);
         }
       }
       say(`  ${name} ${d1Ids[name]} (read replication ${repl})`);
@@ -308,10 +310,10 @@ try {
   // ---- 5. Images ----
 
   step("Container images");
-  const images = {};
+  const images: Record<string, string> = {};
   if (cfg.images.from === "prebuilt") {
-    const creds = JSON.parse((await must(["containers", "registries", "credentials", CF_REGISTRY, "--push", "--pull", "--json"])).stdout);
-    let src, dst, dstBase = `https://${CF_REGISTRY}`;
+    const creds: { username?: string; password: string } = JSON.parse((await must(["containers", "registries", "credentials", CF_REGISTRY, "--push", "--pull", "--json"])).stdout);
+    let src: Registry | undefined, dst: Registry | undefined, dstBase = `https://${CF_REGISTRY}`;
     let sourceBase = `https://${cfg.images.source.split("/")[0]}`;
     const sourcePath = cfg.images.source.split("/").slice(1).join("/");
     // A private package (GHCR): a token with read:packages, for the registry's token endpoint only.
@@ -330,15 +332,15 @@ try {
     const from = registry(sourceBase, { auth: sourceAuth });
     const to = registry(dstBase, { auth: { basic: `${creds.username ?? "v1"}:${creds.password}` } });
     for (const img of res.images) {
-      const dockerfile = relative(root, join(root, "apps/gateway", img.dockerfile));
+      const dockerfile = relative(root, join(root, "apps/gateway", img.dockerfile!));
       const tag = imageTag(dockerfile);
       const dirty = dirtyInputs(dockerfile);
       if (dirty.length)
         say(`  ⚠ ${img.key}: uncommitted changes to its inputs (${dirty.length}); the prebuilt image is built from what's committed. Use --images docker to deploy your changes.`);
       const srcRepo = `${sourcePath}/githost-${img.key}`;
-      if (dryRun) src.seed(srcRepo, tag, `${img.key} ${tag}`);
+      if (dryRun) src!.seed(srcRepo, tag, `${img.key} ${tag}`);
       const dstRepo = `${cfg.accountId}/${rn(`githost-${img.key}`)}`;
-      let digest;
+      let digest: string;
       try {
         digest = await copyImage({
           from: { client: from, repo: srcRepo, ref: tag, name: `${cfg.images.source}/githost-${img.key}` },
@@ -346,8 +348,8 @@ try {
           log: (s) => say(`    ${s}`),
         });
       } catch (e) {
-        if (/^no image /.test(e.message))
-          fail(`${e.message}. CI hasn't published the ${img.key} image for this checkout yet (.github/workflows/images.yml builds it on every push to main that changes it), or the package is private and ${ghcrToken ? "GITHOST_GHCR_TOKEN's user can't see it" : "needs GITHOST_GHCR_TOKEN"} (GitHub can answer "not found" for both). Wait for the workflow, see docs/SELFHOST.md "Container images", or build it yourself with --images docker (needs Docker).`);
+        if (/^no image /.test((e as Error).message))
+          fail(`${(e as Error).message}. CI hasn't published the ${img.key} image for this checkout yet (.github/workflows/images.yml builds it on every push to main that changes it), or the package is private and ${ghcrToken ? "GITHOST_GHCR_TOKEN's user can't see it" : "needs GITHOST_GHCR_TOKEN"} (GitHub can answer "not found" for both). Wait for the workflow, see docs/SELFHOST.md "Container images", or build it yourself with --images docker (needs Docker).`);
         throw e;
       }
       images[`${img.className}/${img.key}`] = `${CF_REGISTRY}/${dstRepo}@${digest}`;
@@ -362,7 +364,7 @@ try {
   const gatewayDir = join(root, "apps/gateway");
   const webDir = join(root, "apps/web/dist/server");
   const gatewayCfgName = `wrangler.${suffix}.jsonc`;
-  const writeCfg = (dir, name, from, obj) => {
+  const writeCfg = (dir: string, name: string, from: string, obj: unknown): string => {
     writeFileSync(join(dir, name), GENERATED_HEADER(from) + JSON.stringify(obj, null, 2) + "\n");
     return name;
   };
@@ -372,28 +374,28 @@ try {
   writeCfg(gatewayDir, `wrangler.${suffix}-first.jsonc`, relative(root, flags.template), gwBoot);
   const builtWeb = join(webDir, "wrangler.json");
   if (!existsSync(builtWeb)) fail("apps/web/dist/server/wrangler.json is missing: the web UI hasn't been built (drop --no-build).");
-  const webCfgName = writeCfg(webDir, `wrangler.${suffix}.json`, "apps/web/dist/server/wrangler.json", renderWeb(JSON.parse(readFileSync(builtWeb, "utf8")), { cfg }));
+  const webCfgName = writeCfg(webDir, `wrangler.${suffix}.json`, "apps/web/dist/server/wrangler.json", renderWeb(JSON.parse(readFileSync(builtWeb, "utf8")) as BuiltWeb, { cfg }));
   say(`  apps/gateway/${gatewayCfgName}`);
   say(`  apps/web/dist/server/${webCfgName}`);
 
   step("Secrets");
-  const secretNames = async (dir, cfgName) => {
+  const secretNames = async (dir: string, cfgName: string): Promise<{ exists: boolean; names: Set<string> }> => {
     const r = await wr.run(["secret", "list", "--format", "json", "-c", cfgName], { cwd: dir });
-    if (r.code === 0) return { exists: true, names: new Set(JSON.parse(r.stdout).map((s) => s.name)) };
+    if (r.code === 0) return { exists: true, names: new Set((JSON.parse(r.stdout) as { name: string }[]).map((s) => s.name)) };
     if (isNotFound(r)) return { exists: false, names: new Set() };
     fail(`wrangler secret list failed:\n${r.stderr || r.stdout}`);
   };
   const gwSecrets = await secretNames(gatewayDir, gatewayCfgName);
   const webSecrets = await secretNames(webDir, webCfgName);
-  const put = {};
+  const put: Record<string, string> = {};
   for (const [k, gen] of Object.entries(GENERATED)) if (!gwSecrets.names.has(k) || rotate.has(k)) put[k] = gen();
   // A fresh one every run, so nothing long-lived can call the setup route; it answers only to it.
   // Good for 30 minutes (the route checks the prefix), enough for the deploy and the wait for a new
   // domain's certificate; a run that takes longer is rerun, which makes a new one.
   put.SETUP_TOKEN = `${Date.now() + 30 * 60_000}.${randomBytes(32).toString("hex")}`;
-  let claim = null;
+  let claim: string | null = null;
   if (!gwSecrets.names.has("ADMIN_CLAIM") || flags["new-claim"] || rotate.has("ADMIN_CLAIM")) claim = put.ADMIN_CLAIM = randomBytes(24).toString("base64url");
-  let acceptanceToken = null;
+  let acceptanceToken: string | null = null;
   if (cfg.acceptance && (!gwSecrets.names.has("ACCEPTANCE_TOKEN") || rotate.has("ACCEPTANCE_TOKEN"))) acceptanceToken = put.ACCEPTANCE_TOKEN = randomBytes(32).toString("hex");
   for (const p of PROVIDERS) {
     if (!p.configured(cfg.signin) || gwSecrets.names.has(p.secret)) continue;
@@ -423,7 +425,7 @@ try {
   // The gateway binds the web Worker (WEB) and the web Worker binds the gateway's UiApi entrypoint.
   // The first time, neither exists: deploy the gateway without WEB, then the web UI, then the
   // gateway again. After that, the gateway first (the web UI may call what it adds), then the web UI.
-  const deploy = async (dir, cfgName, extra = []) => {
+  const deploy = async (dir: string, cfgName: string, extra: string[] = []) => {
     say(`  wrangler deploy -c ${cfgName}`);
     await must(["deploy", "-c", cfgName, ...extra], { cwd: dir, show: !dryRun });
   };
@@ -439,12 +441,12 @@ try {
   }
   rmSecrets();
 
-  // What the release no longer uses: listed every run until pruned (scripts/selfhost/prune.mjs).
+  // What the release no longer uses: listed every run until pruned (scripts/selfhost/prune.ts).
   const usedNow = usedBy(template, rn);
   const before = usedBefore(deployed, { git, templatePath: "apps/gateway/wrangler.production.jsonc", rn });
-  const d1Names = new Set(JSON.parse((await must(["d1", "list", "--json"])).stdout).map((d) => d.name));
+  const d1Names = new Set((JSON.parse((await must(["d1", "list", "--json"])).stdout) as { name: string }[]).map((d) => d.name));
   const candidates = unused(before, usedNow, deployed?.unused);
-  let leftover = { d1: candidates.d1.filter((n) => d1Names.has(n)), queues: [] };
+  let leftover: Names = { d1: candidates.d1.filter((n) => d1Names.has(n)), queues: [] };
   for (const q of candidates.queues) if (await exists(["queues", "info", q])) leftover.queues.push(q);
   const named = [...leftover.d1.map((n) => `${n} (D1)`), ...leftover.queues.map((n) => `${n} (queue)`)];
   // What this instance runs, for the next run's checks: written as soon as the deploy succeeds
@@ -470,7 +472,7 @@ try {
   };
   step("Migrations");
   {
-    // The dry run drives the same loop against a stand-in for the route (scripts/selfhost/dry-sync.mjs).
+    // The dry run drives the same loop against a stand-in for the route (scripts/selfhost/dry-sync.ts).
     let base = origin;
     if (dryRun) {
       const sync = await startSyncStandIn(put.SETUP_TOKEN, process.env.GITHOST_SELFHOST_DRY_SYNC);
@@ -482,7 +484,7 @@ try {
       const migrated = await migrate(base, put.SETUP_TOKEN, { expiresAt: Number(put.SETUP_TOKEN.split(".")[0]), say, ...(dryRun ? { sleep: async () => {} } : {}) });
       say(`  every store migrated and filled: ${migrated.map(([k]) => k).join(", ") || "none"}`);
     } catch (e) {
-      if (!(e instanceof StillFilling)) fail(e.message);
+      if (!(e instanceof StillFilling)) fail((e as Error).message);
       // Not done, and not reported as done: exit 1 (the record says what's deployed). What this run made and only
       // it can show (the claim link, the acceptance token) is printed now, since the rerun can't.
       printOnce();
@@ -532,9 +534,9 @@ try {
     say("  then rerun with --prune to delete them.");
   } else if (flags.prune && !named.length) say("\n  --prune: nothing this release no longer uses.");
   if (dryRun) {
-    const reads = wr.log.filter((l) => l.effect === "read").length;
-    say(`\n  wrangler stand-in: ${reads} reads, ${wr.log.filter((l) => l.effect === "create").length} creates, ${wr.log.filter((l) => l.effect === "deploy").length} deploys (dry-run). Pretend account: ${relative(root, flags.state)}`);
-    if (process.env.GITHOST_SELFHOST_LOG) writeFileSync(process.env.GITHOST_SELFHOST_LOG, JSON.stringify({ log: wr.log, created, put: Object.keys(put) }, null, 2));
+    const reads = wr.log!.filter((l) => l.effect === "read").length;
+    say(`\n  wrangler stand-in: ${reads} reads, ${wr.log!.filter((l) => l.effect === "create").length} creates, ${wr.log!.filter((l) => l.effect === "deploy").length} deploys (dry-run). Pretend account: ${relative(root, flags.state)}`);
+    if (process.env.GITHOST_SELFHOST_LOG) writeFileSync(process.env.GITHOST_SELFHOST_LOG, JSON.stringify({ log: wr.log!, created, put: Object.keys(put) }, null, 2));
   }
 } finally {
   await finish();
@@ -546,10 +548,10 @@ try {
  * done. Retries while a new domain comes up. Returns each writer's last status.
  */
 /** GET /api/signin's `claim`: true while unclaimed with a claim code set. Null if it can't tell. */
-async function signinStatus(origin) {
+async function signinStatus(origin: string): Promise<{ claim?: boolean } | null> {
   try {
     const r = await fetch(`${origin}/api/signin`);
-    return r.ok ? await r.json() : null;
+    return r.ok ? ((await r.json()) as { claim?: boolean }) : null;
   } catch {
     return null;
   }

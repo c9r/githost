@@ -2,8 +2,8 @@
 // The UI gate: visual regressions and measured layout defects, on /-/ui and the key pages.
 //
 //   node tests/ui/run.mjs --serve [--all-pages]  check against tests/ui/baselines; --all-pages also checks
-//                                             that every page scripts/ui-pages.mjs lists loads and fits its
-//                                             width (gate.mjs suite "ui")
+//                                             that every page scripts/ui-pages.ts lists loads and fits its
+//                                             width (gate.ts suite "ui")
 //   node tests/ui/run.mjs --serve --update    shoot new baselines (pnpm ui:baselines), then commit them
 //   node tests/ui/run.mjs --dry-run           the plan and its capture count, with no browser, serve or seed
 //   node tests/ui/run.mjs --serve --rule baseline|overflow|all|margins [--paths /a,/b]
@@ -11,24 +11,24 @@
 //                                             --debug lists every component measured, passing or not;
 //                                             margins lists outer margins that add to a parent's gap
 //   [--only ui,needs-you] [--plant shift|baseline|overflow] [--base URL --seed FILE] [--keep]
-//   --every-page                              shoot every page scripts/ui-pages.mjs lists (not only the
+//   --every-page                              shoot every page scripts/ui-pages.ts lists (not only the
 //                                             gate's nine), with its expected status, signed out where it says
 //   --baselines DIR                           compare with (or, with --update, shoot into) DIR instead of
-//                                             tests/ui/baselines; scripts/ui-same.mjs uses both
+//                                             tests/ui/baselines; scripts/ui-same.ts uses both
 //   --visual-only                             pixels alone: skip the overflow and line checks
 //   --no-selftest                             skip step 1 (ui-same runs it once, not per tree)
 //   $UI_ROOT                                  serve and seed the githost at this path (default: this file's tree)
 //
 // 1. Self-test (tests/ui/selftest.mjs): a planted 1px shift, faint fill, misaligned name, ref,
 //    mark, count and icon, and a page wider than its viewport must each fail; clean controls pass.
-// 2. Serve githost (scripts/serve.mjs, GITHOST_PREBUILT honored) with the dev clock, seed it with
-//    scripts/seed-demo.mjs and seed-ci.mjs at a fixed SEED_NOW, so commit ids and recorded times repeat.
+// 2. Serve githost (scripts/serve.ts, GITHOST_PREBUILT honored) with the dev clock, seed it with
+//    scripts/seed-demo.ts and seed-ci.ts at a fixed SEED_NOW, so commit ids and recorded times repeat.
 // 3. For every page, light and dark, 1440 and 390: load it signed in as the seeded admin, freeze
 //    relative times at SEED_NOW (shoot.mjs normalize), shoot the full page at 1x and compare it with
 //    tests/ui/baselines/<page>.<theme>.<width>.png (pixelmatch); then measure, in the DOM, horizontal
 //    overflow and inline components off their line (rule.mjs), with every <details> open.
 // Fails (exit 1) on any differing page, with the diff, actual and baseline images written to
-// $UI_DIFF_DIR (gate.mjs sets it beside its logs; else a temp dir) and their paths printed, and on
+// $UI_DIFF_DIR (gate.ts sets it beside its logs; else a temp dir) and their paths printed, and on
 // any page wider than its viewport or component off its line, with page, theme, width and selector.
 // --plant injects a known violation into every page, to see a failing run (docs/UI.md).
 import { spawn, spawnSync } from "node:child_process";
@@ -38,12 +38,12 @@ import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { startFakeRunner } from "../api/fake-runner.mjs";
-import { seedCi } from "../../scripts/seed-ci.mjs";
-import { servePort } from "../port.mjs";
+import { seedCi } from "../../scripts/seed-ci.ts";
+import { servePort } from "../port.ts";
 import { baselineRule, marginsRule, overflowRule } from "./rule.mjs";
 import { captures, compare, fullShot, normalize, normalized, openDetails, pack } from "./shoot.mjs";
 import { SELFTEST_CAPTURES, selfTest } from "./selftest.mjs";
-import { findCommits, shots as allPages } from "../../scripts/ui-pages.mjs";
+import { findCommits, shots as allPages } from "../../scripts/ui-pages.ts";
 
 const args = process.argv.slice(2);
 const opt = (k) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : undefined; };
@@ -61,7 +61,7 @@ const PLANT = opt("--plant");
 const RULE = opt("--rule");
 if (RULE && !["baseline", "overflow", "all", "margins"].includes(RULE)) { console.error("--rule: one of baseline, overflow, all, margins"); process.exit(2); }
 const PATHS = opt("--paths")?.split(",").filter(Boolean);
-// --all-pages: also every other page scripts/ui-pages.mjs lists (no shots): it loads with its
+// --all-pages: also every other page scripts/ui-pages.ts lists (no shots): it loads with its
 // expected status and fits its width.
 const ALL_PAGES = flag("--all-pages");
 // The story's "now": every seeded time is before it, and relative times are read at it.
@@ -161,7 +161,7 @@ try {
     const port = await servePort();
     BASE = `http://127.0.0.1:${port}`;
     runner = await startFakeRunner();
-    server = spawn(process.execPath, [join(root, "scripts/serve.mjs")], {
+    server = spawn(process.execPath, [join(root, "scripts/serve.ts")], {
       cwd: root,
       env: { ...process.env, PORT: String(port), ACCEPTANCE_TOKEN: TOKEN, GITHOST_DEV_CLOCK: "1", RUNNER_URL: runner.url, INTERNAL_SECRET: runner.secret },
       stdio: ["ignore", "pipe", "pipe"],
@@ -180,7 +180,7 @@ try {
   if (!seedFile) {
     work = mkdtempSync(join(resolve(tmpdir()), "githost-ui-"));
     const env = { ...process.env, BASE, ACCEPTANCE_TOKEN: TOKEN, SEED_NOW };
-    const r = spawnSync(process.execPath, [join(root, "scripts/seed-demo.mjs"), work], { env, encoding: "utf8" });
+    const r = spawnSync(process.execPath, [join(root, "scripts/seed-demo.ts"), work], { env, encoding: "utf8" });
     if (r.status !== 0) throw new Error(`seed failed:\n${r.stdout.split("\n").slice(-6).join("\n")}\n${r.stderr}`);
     seedFile = join(work, "seed.json");
     const demo = JSON.parse(readFileSync(seedFile, "utf8"));

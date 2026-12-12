@@ -5,7 +5,7 @@
 //   node tests/billing/run.mjs --serve
 //
 // What runs:
-// - stripe-mock (tests/billing/fetch-pinned.mjs; pinned, verified), which answers every call
+// - stripe-mock (tests/billing/fetch-pinned.ts; pinned, verified), which answers every call
 //   from Stripe's OpenAPI spec and refuses a request the spec doesn't allow. So every request
 //   githost makes to Stripe is checked against the real API's shape.
 // - In front of it, "Stripe's memory": stripe-mock is stateless (every subscription it returns is
@@ -13,7 +13,7 @@
 //   GET /v1/subscriptions/:id from the state each test sets (the fixture's shape, the test's
 //   values), the way real Stripe holds a subscription's current state. Every other call goes to
 //   stripe-mock and comes back as it answered. It records every request for the checks.
-// - A serve with GITHOST_PLANS and GITHOST_STRIPE_* (scripts/serve.mjs), STRIPE_API_BASE at the proxy.
+// - A serve with GITHOST_PLANS and GITHOST_STRIPE_* (scripts/serve.ts), STRIPE_API_BASE at the proxy.
 //
 // The webhook fixtures are signed here with node:crypto, independently of the gateway's WebCrypto
 // verifier, exactly as Stripe documents: HMAC-SHA256 of `${t}.${body}` with the whsec secret.
@@ -26,8 +26,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
-import { servePort } from "../port.mjs";
-import { toolPath } from "./fetch-pinned.mjs";
+import { servePort } from "../port.ts";
+import { toolPath } from "./fetch-pinned.ts";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const SERVE = process.argv.includes("--serve");

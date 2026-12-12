@@ -4,7 +4,7 @@
 #   pull_request: a quick signal (tsc, unit). Branch protection reads the required check `gate` at
 #                 the pull request's head before it may enter the queue, so this job has the same
 #                 name as the full one.
-#   merge_group:  the full gate (scripts/gate.mjs, every suite; ui when apps/web or tests/ui
+#   merge_group:  the full gate (scripts/gate.ts, every suite; ui when apps/web or tests/ui
 #                 changed), once per landing, against exactly what will land.
 #
 # This relies on the queue's groups being commits of their own (as on GitHub; githost since
@@ -41,12 +41,12 @@ jobs:
       CARGO_TARGET_DIR: ${{ vars.CARGO_TARGET_DIR }}
       pnpm_config_store_dir: ${{ vars.PNPM_STORE }}
       XDG_CACHE_HOME: ${{ vars.XDG_CACHE_HOME }}
-      # The gate builds; the install needn't (scripts/build.mjs --prebuild).
+      # The gate builds; the install needn't (scripts/build.ts --prebuild).
       GITHOST_SKIP_PREBUILD: "1"
-      # What the change touches (gate.mjs decides ui and the browser passes from it).
+      # What the change touches (gate.ts decides ui and the browser passes from it).
       GATE_BASE: ${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha }}
       # The queue already runs one gate at a time; the machine's load is the job's to wait out
-      # only up to its timeout, so the gate's own load wait (tests/load.mjs) would just burn it.
+      # only up to its timeout, so the gate's own load wait (tests/load.ts) would just burn it.
       GATE_NO_WAIT: "1"
     steps:
       - uses: actions/checkout@v4
@@ -57,7 +57,7 @@ jobs:
       - name: Gate
         run: |
           if [ "$GITHUB_EVENT_NAME" = merge_group ]; then
-            node scripts/gate.mjs
+            node scripts/gate.ts
           else
-            node scripts/gate.mjs --only tsc,unit
+            node scripts/gate.ts --only tsc,unit
           fi

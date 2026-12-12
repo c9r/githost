@@ -1,4 +1,4 @@
-// The machine-paths matcher (scripts/paths.mjs), and the gate's scan with it over a scratch
+// The machine-paths matcher (scripts/paths.ts), and the gate's scan with it over a scratch
 // repository. Hits are built from parts, so this file itself stays clean without markers.
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -6,7 +6,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { checkPaths, MARKER, pathHits } from "../../scripts/paths.mjs";
+import { checkPaths, MARKER, pathHits } from "../../scripts/paths.ts";
 
 const U = "/" + "Users/";
 const H = "/" + "home/";
@@ -43,7 +43,7 @@ test("non-hits: placeholders, URL paths, the marker", () => {
 
 test("the scan: the tracked tree and the commits being landed, by file:line and by commit", () => {
   const dir = mkdtempSync(join(tmpdir(), "paths-"));
-  const git = (...a) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...a], { cwd: dir, encoding: "utf8" });
+  const git = (...a: string[]): string => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...a], { cwd: dir, encoding: "utf8" });
   try {
     git("init", "-q", "-b", "main");
     writeFileSync(join(dir, "clean.md"), "Build in <checkout>/target.\n");

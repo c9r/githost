@@ -6,11 +6,11 @@ import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { build } from "./build.mjs";
+import { build } from "./build.ts";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const out = join(tmpdir(), "githost-dry-run");
-const wrangler = (cwd, args) =>
+const wrangler = (cwd: string, args: string[]) =>
   execFileSync(process.execPath, [join(root, "apps/gateway/node_modules/wrangler/bin/wrangler.js"), ...args], {
     cwd,
     stdio: "inherit",

@@ -4,9 +4,28 @@
 // project's, such as managed hosting's plans) are kept as they are.
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline/promises";
-import { parseJsonc } from "./jsonc.mjs";
+import { parseJsonc } from "./jsonc.ts";
 
-export const DEFAULTS = {
+/** The sign-in providers' settings, as the config file carries them. */
+export interface SigninConfig {
+  github?: { clientId?: string; url?: string };
+  google?: { clientId?: string };
+  oidc?: { issuer?: string; clientId?: string; name?: string };
+}
+
+/** One instance's settings. Keys it doesn't know are kept as they are. */
+export interface Config {
+  prefix: string;
+  images: { from: string; source: string };
+  acceptance: boolean;
+  host?: string;
+  accountId?: string;
+  signin?: SigninConfig;
+  rateLimitNamespace?: string | number;
+  [other: string]: unknown;
+}
+
+export const DEFAULTS: Config = {
   prefix: "githost",
   images: { from: "prebuilt", source: "ghcr.io/c9r" },
   acceptance: false,
@@ -16,13 +35,13 @@ const HEADER = `// githost.config.jsonc: this instance's settings, written by \`
 // Edit and rerun \`pnpm selfhost\` to apply. Secrets never go here: they live in Cloudflare.
 `;
 
-export function loadConfig(path) {
+export function loadConfig(path: string): Partial<Config> {
   if (!existsSync(path)) return {};
-  return parseJsonc(readFileSync(path, "utf8"), path);
+  return parseJsonc<Partial<Config>>(readFileSync(path, "utf8"), path);
 }
 
 /** Write the config if it changed. Comments the operator added are not kept; settings are. */
-export function saveConfig(path, cfg) {
+export function saveConfig(path: string, cfg: Config): boolean {
   const text = `${HEADER}${JSON.stringify(cfg, null, 2)}\n`;
   if (existsSync(path) && readFileSync(path, "utf8") === text) return false;
   writeFileSync(path, text);
@@ -30,20 +49,20 @@ export function saveConfig(path, cfg) {
 }
 
 /** A hostname a custom domain can be: lowercase labels, at least one dot, no scheme or path. */
-export function validHost(h) {
+export function validHost(h: unknown): boolean {
   return typeof h === "string" && h.length <= 253 && /^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(h);
 }
 
 /** A name prefix for Workers, D1, R2 and queues: what wrangler and R2 both accept. */
-export function validPrefix(p) {
+export function validPrefix(p: unknown): boolean {
   return typeof p === "string" && /^[a-z][a-z0-9-]{0,30}[a-z0-9]$/.test(p);
 }
 
-export function interactive() {
+export function interactive(): boolean {
   return Boolean(process.stdin.isTTY && process.stdout.isTTY);
 }
 
-export async function ask(question, { fallback } = {}) {
+export async function ask(question: string, { fallback }: { fallback?: string } = {}): Promise<string> {
   const rl = createInterface({ input: process.stdin, output: process.stdout });
   try {
     const a = (await rl.question(fallback ? `${question} [${fallback}] ` : `${question} `)).trim();
@@ -54,22 +73,22 @@ export async function ask(question, { fallback } = {}) {
 }
 
 /** Read a line without echoing it (a secret). */
-export function askHidden(question) {
-  return new Promise((resolve, reject) => {
+export function askHidden(question: string): Promise<string> {
+  return new Promise<string>((resolve, reject) => {
     const { stdin, stdout } = process;
     stdout.write(question + " ");
     let s = "";
     stdin.setRawMode(true);
     stdin.resume();
     stdin.setEncoding("utf8");
-    const done = (fn) => {
+    const done = (fn: () => void) => {
       stdin.setRawMode(false);
       stdin.pause();
       stdin.off("data", on);
       stdout.write("\n");
       fn();
     };
-    const on = (ch) => {
+    const on = (ch: string) => {
       for (const c of ch) {
         if (c === "\r" || c === "\n") return done(() => resolve(s));
         if (c === "\u0003") return done(() => reject(new Error("interrupted")));

@@ -521,7 +521,7 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     // V2: a person's agent does at most what its person can, however it was made (an
     // administrator's, a restore's): its person is its creator and chain. An org's stays a root.
     const person = kind === "agent" && ownerAccount?.type === "User" ? { id: ownerAccount.id, login: ownerAccount.login } : null;
-    // A restore's agent (scripts/backup.mjs, `restore`): its creator and whether it had a grant. It
+    // A restore's agent (scripts/backup.ts, `restore`): its creator and whether it had a grant. It
     // fails closed: an unresolvable creator, a grant still to come (repositories are restored after
     // accounts: PUT /api/admin/accounts/:name/grant), or "empty" leaves it no access until set.
     const restore = kind === "agent" && v.restore !== undefined ? await restoreTree(env, v.restore, owner!, ownerAccount ?? null) : null;
@@ -554,7 +554,7 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     return json({ name, kind, admin: kind === "human" && v.admin === true, id, type: kind === "human" ? "User" : "Bot", owner, token: t?.token ?? null, ...(restore ? { restore: restore.report } : {}) }, 201);
   }
 
-  // A restored agent's grant, once its repositories are back (scripts/backup.mjs): only while the
+  // A restored agent's grant, once its repositories are back (scripts/backup.ts): only while the
   // agent still has the restore's empty grant (no access); any other grant is set for good (narrow
   // by recreating). Every name must resolve and the grant must lie within its creator's, or nothing
   // changes. Administrators only. Calls: the agent's Account, D1, its creator's Account, the set.
@@ -652,7 +652,7 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
         revoked: a!.revokedAt !== null,
         createdAt: a!.createdAt,
         // V2 (accounts format 2): an agent's creator, and its grant with repositories by name, so a
-        // restore rebuilds the tree no wider than it was (scripts/backup.mjs). One D1 query for names.
+        // restore rebuilds the tree no wider than it was (scripts/backup.ts). One D1 query for names.
         ...(a!.type === "Bot" ? await agentTreeExport(env, a!) : {}),
         // A person's sign-in identities (provider, issuer, subject, email, times): no secret is stored.
         identities:
@@ -662,7 +662,7 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
       });
     }
   }
-  // Restore a person's sign-in identity from a backup (scripts/backup.mjs): they sign in through
+  // Restore a person's sign-in identity from a backup (scripts/backup.ts): they sign in through
   // their provider as before, with no token or session carried over. 1 call.
   if (parts[0] === "admin" && parts[1] === "accounts" && parts[3] === "identities" && parts.length === 4 && m === "POST") {
     if (!p.admin) fail(403, "administrators only");
@@ -684,7 +684,7 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     return json({ provider: v.provider, subject: v.subject, status: r === "ok" ? "linked" : "already" }, r === "ok" ? 201 : 200);
   }
 
-  // Restore an org's member or a repository's collaborator from a backup (scripts/backup.mjs):
+  // Restore an org's member or a repository's collaborator from a backup (scripts/backup.ts):
   // added as they were, not invited (threat review H6 invites everyone else), since a restore puts
   // back what existed. Administrators only; each add's event carries restore: true. 3 calls (tests/api/budget.mjs).
   if (parts[0] === "admin" && parts[1] === "orgs" && parts[3] === "members" && parts.length === 5 && m === "PUT") {

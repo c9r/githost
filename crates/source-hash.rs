@@ -1,8 +1,8 @@
 // The source hash a binary is built from, for its build.rs (crates/engine and crates/runner
 // `include!` this): `src-<24 hex>`, a SHA-256 over every file of `inputs` (paths from the
 // repository root; directories walked, skipping `target` directories, `.DS_Store` and symlinks),
-// in path order, each as `<path>\0<length>\0<bytes>`. scripts/build.mjs `sourceHash` computes the
-// same from a checkout, and scripts/serve.mjs refuses a binary whose `--source-hash` differs: a
+// in path order, each as `<path>\0<length>\0<bytes>`. scripts/build.ts `sourceHash` computes the
+// same from a checkout, and scripts/serve.ts refuses a binary whose `--source-hash` differs: a
 // binary built from other sources (a stale target, another branch) would otherwise serve, and
 // tests would pass or fail for the wrong code. Works without git (Docker builds); a dirty tree
 // simply hashes differently. Change both sides together.
