@@ -68,6 +68,18 @@ export interface StateMessage {
   v: number;
   summary: unknown | null;
   reviews: { id: number; kind: string; state: string; updated_at: number; data: unknown }[];
+  /** For the Registry's repository search (registry.ts repo_facts): present only when it changed, or pushed_at moved an hour. */
+  registry?: RepoFacts;
+}
+
+/** pushed_at reaches the Registry only when it moves this far (S2: ≤1 write per repository per hour). */
+export const PUSHED_AT_STEP_MS = 3_600_000;
+
+/** What repository search shows of a repository, as its Repo DO last sent it to the Registry. */
+export interface RepoFacts {
+  description: string | null;
+  default_branch: string | null;
+  pushed_at: number | null;
 }
 
 /** An organization, as org events (from its Account DO) name it. */
@@ -259,7 +271,7 @@ export interface OutboxHost {
   queue: Queue | undefined;
   storage: DurableObjectStorage;
   /** The repository's summary and changed reviews for the index, or null for none (Account DOs). */
-  state(): { summary: unknown; reviews: StateMessage["reviews"]; clear: (sent: number[]) => boolean } | null;
+  state(): { summary: unknown; reviews: StateMessage["reviews"]; registry?: RepoFacts; clear: (sent: number[]) => boolean } | null;
 }
 
 /**
@@ -332,7 +344,7 @@ export class Outbox {
       st = this.h.state();
       if (st) {
         const v = Number(getMeta(sql, "state_v") ?? 0) + 1;
-        const msg: StateMessage = { type: "githost.state", id: `${eventId(src, sentThrough)}:state:${v}`, repo, v, summary: st.summary, reviews: [] };
+        const msg: StateMessage = { type: "githost.state", id: `${eventId(src, sentThrough)}:state:${v}`, repo, v, summary: st.summary, reviews: [], ...(st.registry ? { registry: st.registry } : {}) };
         // Reviews go in as long as the message stays under the cap; the rest stay dirty.
         let size = byteSize(msg);
         const room = Math.min(MAX_MESSAGE, MAX_BATCH_BYTES - bytes);

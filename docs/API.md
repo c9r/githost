@@ -2045,12 +2045,15 @@ Artifacts and summaries, each call at most 3 subrequests whatever the size:
 
 As [GitHub's `/search/repositories`](https://docs.github.com/rest/search/search#search-repositories):
 `{total_count, incomplete_results, items: [{name, full_name, private, visibility, owner, html_url, url, description, default_branch, created_at, updated_at, pushed_at, fork, score}]}`.
-Words match repository names (and descriptions, once repositories have them), as whole words or
-prefixes. Qualifiers: `in:name`, `in:description`, `org:acceptance`/`user:acceptance`,
+Words match repository names and descriptions, as whole words or prefixes. Qualifiers: `in:name`, `in:description`, `org:acceptance`/`user:acceptance`,
 `repo:<name>`, `pushed:` and `created:` with GitHub's date syntax (`>2026-01-01`, `>=`, `<`,
 `<=`, `2026-01-01..2026-02-01`, `2026-01-01`). Qualifiers alone are a valid query
 (`q=org:acceptance`). `sort=updated` orders by last push; otherwise best match. A repository is
-searchable a few seconds after it's created, even before anything is pushed.
+searchable by name as soon as it's created, before anything is pushed; a new description is
+found a few seconds after it's saved. `pushed_at` moves in steps of an hour: a repository pushed
+to every minute shows the first push of each hour (the cost of not writing the shared list on
+every push). Repositories from before this release show their description, default branch and
+`pushed_at` from their next event (a push, an edit, an issue).
 
 ### `GET /api/v3/search/commits?q=<query>&sort=author-date|committer-date&order=desc`
 
@@ -2069,7 +2072,8 @@ the commit walk is behind the default branch. 3 subrequests for one repository (
 check, the repository, the engine), 7 for five.
 
 Repository search answers in 3 subrequests: the caller's Account DO and the Index (which
-repositories they read; at most 500, past that `incomplete_results`) and the Search DO 1.
+repositories they read; at most 500, past that `incomplete_results`) and one query of the
+accounts database (the Registry's names and their search facts, mirrored).
 `repo:` (at most 5) must name readable repositories (422 otherwise); the access check then
 costs 1 + named repositories + owners instead of 2.
 
