@@ -1041,6 +1041,41 @@ export class CiStore {
   }
 
   /**
+   * After a restore (repo/export.ts): no run in flight survives one. The export leaves out
+   * `ci_dispatches`, so a restore never starts a run (a run can deploy or publish, and a backup
+   * restored days later, or beside the original, mustn't do that unbidden); and no runner reports
+   * to this copy. So every run and job that was queued or in progress ends `cancelled` now, saying
+   * why, as on GitHub: re-running it starts it afresh. Their concurrency places go with them.
+   * Without this, they'd sit queued until the watchdog ended them as failures. Returns how many runs.
+   */
+  restored(now: number): number {
+    const why = {
+      title: "Cancelled by a restore",
+      summary: "This run was queued or in progress when the repository was exported. A restore doesn't start runs: re-run it to run it again.",
+    };
+    const runs = this.sql.exec<{ id: number }>("SELECT id FROM ci_runs WHERE status != 'completed' ORDER BY id").toArray();
+    for (const { id } of runs) {
+      const r = this.runRow(id)!;
+      const jobs = this.jobsOf(id, r.attempt);
+      const live = jobs.filter((j) => j.status !== "completed");
+      for (const j of live) {
+        this.sql.exec(
+          "UPDATE ci_checks SET status = 'completed', conclusion = 'cancelled', completed_at = ?, updated_at = ?, steps = ?, output = ? WHERE id = ?",
+          now, now, closeSteps(j.steps, "cancelled", new Date(now).toISOString()), JSON.stringify({ ...why, text: null }), j.id,
+        );
+        const nj = this.checkRow(j.id)!;
+        emit(this.sql, { type: "workflow_job", action: "completed", actor: this.actorOf(r), payload: { workflow_job: job(this.b, nj) } }, now);
+        emit(this.sql, { type: "check_run", action: "completed", actor: this.actorOf(r), payload: { check_run: checkRun(this.b, nj) } }, now);
+      }
+      if (live.length) this.settle(id, now);
+      // No job yet (queued before any runner took it), or a re-run that never registered.
+      else this.endUnstarted(r, "cancelled", jobs.length ? null : why, now);
+    }
+    sweepConcurrency(this);
+    return runs.length;
+  }
+
+  /**
    * End a run whose dispatch no runner took. A re-run goes back to how its last attempt ended;
    * a new run ends `conclusion`, with a "(runner)" job saying why when there's a `why`.
    */
