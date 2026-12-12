@@ -33,7 +33,7 @@ const q = Astro.url.pathname === "/search" ? (Astro.url.searchParams.get("q") ??
         <summary class="icon-btn" aria-label="Open navigation"><Icon name="three-bars" /></summary>
         <div class="drawer-panel">
           <div class="drawer-head">
-            <a class="brand" href={dashboardPath()}><Icon name="git-branch" size={20} /><span>githost</span></a>
+            <a class="brand" href={dashboardPath()} aria-label="githost"><img class="brand-lockup on-light" src="/brand/lockup.svg" alt="" height="22" /><img class="brand-lockup on-dark" src="/brand/lockup-on-dark.svg" alt="" height="22" /></a>
             <button type="button" class="icon-btn" data-close-menu hidden aria-label="Close navigation"><Icon name="x" /></button>
           </div>
           <nav aria-label="Main menu">
@@ -46,7 +46,7 @@ const q = Astro.url.pathname === "/search" ? (Astro.url.searchParams.get("q") ??
         </div>
       </details>
     )}
-    <a class="brand" href={dashboardPath()} aria-label={me ? "githost, Overview" : "githost"}><Icon name="git-branch" size={20} /><span class="brand-name">githost</span></a>
+    <a class="brand" href={dashboardPath()} aria-label={me ? "githost, Overview" : "githost"}><img class="brand-lockup on-light" src="/brand/lockup.svg" alt="" height="22" /><img class="brand-lockup on-dark" src="/brand/lockup-on-dark.svg" alt="" height="22" /><img class="brand-mark on-light" src="/brand/mark-small.svg" alt="" height="22" /><img class="brand-mark on-dark" src="/brand/mark-on-dark.svg" alt="" height="22" /><span class="brand-name sr-only">githost</span></a>
     {me && current && <span class="section-title">{current.label}</span>}
     {me && (
       <nav class="sections" aria-label="Main">
