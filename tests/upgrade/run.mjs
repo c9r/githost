@@ -92,6 +92,9 @@ async function locked(dir, fn) {
   }
 }
 
+/** A script of the githost at `tree`: .ts since step 1 of the TypeScript change, .mjs before it (the baseline). */
+const script = (tree, name) => (existsSync(join(tree, `scripts/${name}.ts`)) ? `scripts/${name}.ts` : `scripts/${name}.mjs`);
+
 /** The baseline checked out, installed and built (once per machine per baseline). */
 async function prepareBaseline() {
   if (existsSync(join(old, ".built"))) return;
@@ -106,7 +109,7 @@ async function prepareBaseline() {
     const env = { ...process.env, CARGO_TARGET_DIR: join(cache, "target"), GITHOST_SKIP_PREBUILD: "1" };
     delete env.GITHOST_PREBUILT;
     sh("pnpm", ["install", "--frozen-lockfile", "--offline"], { cwd: old, env });
-    sh(process.execPath, ["scripts/build.ts"], { cwd: old, env });
+    sh(process.execPath, [script(old, "build")], { cwd: old, env });
     writeFileSync(join(old, ".built"), new Date().toISOString() + "\n");
     log(`baseline built in ${since(t0)}`);
   });
@@ -121,7 +124,7 @@ async function serve(checkout, state, label) {
     env.CARGO_TARGET_DIR = join(cache, "target");
   }
   const logPath = join(work, `serve-${label}.log`);
-  const child = spawn(process.execPath, ["scripts/serve.ts"], { cwd: checkout, env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+  const child = spawn(process.execPath, [script(checkout, "serve")], { cwd: checkout, env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
   serves.add(child);
   const t0 = performance.now();
   await new Promise((ok, fail) => {
