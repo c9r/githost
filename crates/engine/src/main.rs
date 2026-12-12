@@ -33,6 +33,8 @@ mod markdown;
 mod rawdiff;
 mod session;
 mod overlap;
+mod record;
+mod config;
 
 use gix::ObjectId;
 use gix::objs::{Exists, Find, FindExt, Kind};
