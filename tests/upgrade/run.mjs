@@ -36,7 +36,13 @@ import { exportRestoreCheck } from "./export-check.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "../..");
-const { commit } = JSON.parse(readFileSync(join(here, "baseline.json"), "utf8"));
+const { commit, back } = JSON.parse(readFileSync(join(here, "baseline.json"), "utf8"));
+// A contract release's pin may skip the rollback check (step 3), with its reason, for exactly that
+// baseline: a re-pin that forgets to remove it fails rather than skipping for ever.
+if (back !== undefined && back?.for !== commit) {
+  console.error("upgrade: back.skip belongs to another baseline: remove it from tests/upgrade/baseline.json");
+  process.exit(1);
+}
 const targetDir = resolve(root, process.env.CARGO_TARGET_DIR || "target");
 const cache = resolve(process.env.GITHOST_UPGRADE_CACHE || join(targetDir, "upgrade"));
 const old = join(cache, commit);
@@ -209,13 +215,17 @@ async function main() {
     await cur.stop();
   }
 
-  // Back: the baseline on the state this code migrated (a rollback).
-  const back = await serve(old, state, "baseline-after");
-  try {
-    const then = await snapshot({ base: back.base, admin: TOKEN, manifest, work: join(work, "snap-back") });
-    check("the baseline still serves the state this code migrated", compare(before, then));
-  } finally {
-    await back.stop();
+  // Back: the baseline on the state this code migrated (a rollback), unless this pin's contract
+  // makes that impossible (baseline.json `back.skip`): then it says so, and never claims "ok".
+  if (back?.skip) log(`skip the baseline serving the migrated state: ${back.skip}`);
+  else {
+    const rb = await serve(old, state, "baseline-after");
+    try {
+      const then = await snapshot({ base: rb.base, admin: TOKEN, manifest, work: join(work, "snap-back") });
+      check("the baseline still serves the state this code migrated", compare(before, then));
+    } finally {
+      await rb.stop();
+    }
   }
 
   // Forward again (after a rollback, the upgrade is retried): writes, and fresh objects' schema.
