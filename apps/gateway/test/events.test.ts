@@ -256,7 +256,7 @@ describe("queues", () => {
     const { review } = await stub.propose({ repo: "trunc", name: "admin", kind: "admin" }, { target: "refs/heads/main", topic: "", head: A, title: "t", description: null, reason: "api" });
     await stub.comment({ repo: "trunc", name: "admin", kind: "admin" }, review.id, { body: big, path: null, line: null, revision: null });
     const f = await until(
-      () => call("GET", "/api/events?repo=trunc&types=review.commented"),
+      () => call("GET", "/api/events?repo=trunc&types=issue_comment"),
       (r) => r.json.events.length === 1,
       "the index has the event",
     );
@@ -272,7 +272,7 @@ describe("queues", () => {
     expect((whole?.payload.comment?.body ?? whole?.payload.body)?.length).toBe(130_000);
     // Twelve truncated events in one batch: REFETCH (4) fetched back, the rest retried later.
     const ms = Array.from({ length: 12 }, (_, i) =>
-      fakeMessage<QueueBody>({ ...(f.json.events[0] as object), seq: 1000 + i, id: `x:${i}`, type: "review.commented", action: null, repo: { id: 0, full_name: "trunc", visibility: "private" }, actor: { id: 0, login: "admin", type: "User" }, at: new Date().toISOString(), payload: { truncated: true } } as RepoEvent),
+      fakeMessage<QueueBody>({ ...(f.json.events[0] as object), seq: 1000 + i, id: `x:${i}`, type: "issue_comment", action: "created", repo: { id: 0, full_name: "trunc", visibility: "private" }, actor: { id: 0, login: "admin", type: "User" }, at: new Date().toISOString(), payload: { truncated: true } } as RepoEvent),
     );
     const { indexConsumer, REFETCH } = await import("../src/events/queue");
     await indexConsumer(fakeBatch("githost-index", ms), env as unknown as Env);
