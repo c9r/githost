@@ -4,7 +4,9 @@ import { defineConfig } from "vitest/config";
 
 export default defineConfig({
   // The Workers pool resolves `../build/wire.wasm` from the wrong directory; pin it.
-  resolve: { alias: { "../build/wire.wasm": fileURLToPath(new URL("./build/wire.wasm", import.meta.url)) } },
+  // As a pattern: the plain string key stopped matching in some checkouts (the pool asks for
+  // ../build/wire.wasm from apps/, Module not found), the pattern always does.
+  resolve: { alias: [{ find: /^\.\.\/build\/wire\.wasm$/, replacement: fileURLToPath(new URL("./build/wire.wasm", import.meta.url)) }] },
   plugins: [
     cloudflareTest({
       wrangler: { configPath: "./wrangler.jsonc" },

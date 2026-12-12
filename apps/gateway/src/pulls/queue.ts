@@ -19,7 +19,7 @@
 // MAX_ENTRIES rows.
 import type { Actor } from "../repo";
 import type { Kind } from "../registry";
-import { requiredChecksState } from "../ci/store";
+import { ensureSchema as ensureCi, requiredChecksState } from "../ci/store";
 import { actorOf, emit as emitRaw } from "../events/emit";
 import { mustIssue, record, refuse, timeline } from "../issues/store";
 import { ZERO_ID } from "../wire";
@@ -270,6 +270,50 @@ export function schedule(sql: SqlStorage, base: string, now: number): void {
 }
 
 /** The required checks at an entry's group head: success, failure, or pending. */
+/** One required check on a group's head: its state, and where it ran (a check run, a status's target). */
+export type GroupCheck = { name: string; state: "success" | "failure" | "pending" | "missing"; check_run_id: number | null; workflow: boolean; url: string | null };
+
+/** An entry as the queue's list shows it (Repo.mergeQueue): its pull request and its group's checks. */
+export type ListedEntry = Entry & {
+  position: number;
+  pr: { title: string; author: string; authorKind: string; owner: string | null } | null;
+  checks: { state: "success" | "failure" | "pending"; contexts: GroupCheck[] } | null;
+};
+
+const PASS = ["success", "neutral", "skipped"];
+
+/**
+ * The group head's required checks, or null before the group is built: per context, the latest
+ * check run (this attempt's, for a workflow's) and the latest status, as requiredChecksState
+ * reads them. Two indexed reads per required context.
+ */
+export function groupChecks(sql: SqlStorage, e: Entry, contexts: string[]): ListedEntry["checks"] {
+  if (!e.group_head) return null;
+  ensureCi(sql);
+  const out: GroupCheck[] = contexts.map((name) => {
+    const c = sql
+      .exec<{ id: number; status: string; conclusion: string | null; run_id: number | null; details_url: string | null }>(
+        `SELECT c.id, c.status, c.conclusion, c.run_id, c.details_url FROM ci_checks c WHERE c.head_sha = ? AND c.name = ?
+         AND (c.kind = 'check' OR c.attempt = (SELECT attempt FROM ci_runs WHERE id = c.run_id)) ORDER BY c.id DESC LIMIT 1`,
+        e.group_head,
+        name,
+      )
+      .toArray()[0];
+    const st = sql.exec<{ state: string; target_url: string | null }>("SELECT state, target_url FROM ci_statuses WHERE sha = ? AND context = ? ORDER BY id DESC LIMIT 1", e.group_head, name).toArray()[0];
+    const state: GroupCheck["state"] =
+      (c && c.status === "completed" && PASS.includes(c.conclusion ?? "")) || st?.state === "success"
+        ? "success"
+        : !c && !st
+          ? "missing"
+          : (c && c.status !== "completed") || st?.state === "pending"
+            ? "pending"
+            : "failure";
+    return { name, state, check_run_id: c?.id ?? null, workflow: !!c?.run_id, url: c ? (c.run_id ? null : c.details_url) : (st?.target_url ?? null) };
+  });
+  const state = out.some((x) => x.state === "failure") ? "failure" : out.every((x) => x.state === "success") ? "success" : "pending";
+  return { state, contexts: out };
+}
+
 export function groupVerdict(sql: SqlStorage, e: Entry, contexts: string[]): "success" | "failure" | "pending" {
   if (!e.group_head) return "pending";
   if (!contexts.length) return "success";

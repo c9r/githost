@@ -80,7 +80,8 @@ export async function run(t) {
   });
 
   await check("forks: a fork of the fork shares packs across the network", async () => {
-    await ok("PUT", `/api/repos/${encodeURIComponent(fork)}/grants/${alice.name}`, { body: { role: "reader" } });
+    const inv = (await ok("PUT", `/api/repos/${encodeURIComponent(fork)}/grants/${alice.name}`, { body: { role: "reader" } })).invitation;
+    if (inv) await ok("PATCH", `/api/v3/user/repository_invitations/${inv.id}`, { auth: bearer(alice) });
     const r = await call("POST", `${V(fork)}/forks`, { auth: bearer(alice), body: { name: `${forkName}-2` } });
     eq(r.status, 202, `fork of fork: ${r.text}`);
     const d = join(tmp, "fk-clone3");

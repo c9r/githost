@@ -187,6 +187,8 @@ describe("merge queue rule and refs", () => {
     expect(parseQueue(MQ)).toEqual({ timeout: 60, grouping: "ALLGREEN", maxBuild: 5, maxMerge: 5, minMerge: 1, minWait: 0, method: "MERGE" });
     expect(() => parseQueue({ ...MQ, check_response_timeout_minutes: 0 })).toThrow(/1 to 360/);
     expect(() => parseQueue({ ...MQ, merge_method: "FAST" })).toThrow(/MERGE, SQUASH, REBASE/);
+    // Refused plainly, not run as ALLGREEN.
+    expect(() => parseQueue({ ...MQ, grouping_strategy: "HEADGREEN" })).toThrow(/HEADGREEN isn't supported/);
     expect(parseQueue(null)).toBeNull();
   });
 

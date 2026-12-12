@@ -56,6 +56,8 @@ export function shots(s) {
     { id: "reviews-empty", title: "Pull requests, empty filter", path: "/acceptance/ledger/pulls?state=closed" },
     { id: "repo-reviews", title: "A repository's pull requests (all states)", path: "/acceptance/atlas/pulls?state=all" },
     { id: "pulls", title: "Pull requests, open", path: "/acceptance/atlas/pulls" },
+    { id: "queue", title: "A branch's merge queue: three pull requests in line, merge groups built", path: "/acceptance/relay/queue/main" },
+    { id: "pull-queued", title: "A queued pull request: its place in line and its merge group's checks", path: "/acceptance/relay/pull/1" },
     { id: "issues", title: "Issues, open", path: "/acceptance/atlas/issues" },
     { id: "issues-closed", title: "Issues, closed (completed and not planned)", path: "/acceptance/atlas/issues?state=closed" },
     { id: "issues-filtered", title: "Issues filtered by label and milestone, menus", path: "/acceptance/atlas/issues?label=geocoding&milestone=1" },
