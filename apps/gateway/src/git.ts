@@ -6,7 +6,7 @@ import type { Refusal } from "./plans/plans";
 import { plansOn } from "./plans/plans-config";
 import { gitLine, warningLine } from "./plans/plans-refusal";
 import { deletePacks, MAX_STREAM_PACKS, readPack } from "./packstore";
-import type { Update } from "./repo";
+import type { AccessAlso, PushStart, Update } from "./repo";
 import { advertiseV2, v2Request, PackConcat, pkt, reportStatus, sideband, uploadRequest, validRefName, ZERO_ID, type Commands } from "./wire";
 import type { PackRow } from "./repo";
 import { commitSubjects } from "./api";
@@ -50,20 +50,32 @@ function pushRefused(r: Refusal, origin: string): Response {
   return new Response(`${gitLine(r, origin)}\n`, { status: 403, headers: { "content-type": "text/plain; charset=utf-8" } });
 }
 
-export async function infoRefs(env: Env, repo: RepoRef, service: string, v2 = false, origin = ""): Promise<Response> {
+/** What info/refs asks the authorizing Repo DO call for (authorize's `also`): the v0 advertisement, or nothing under v2. */
+export function advertiseAlso(service: string, v2: boolean): AccessAlso | undefined {
+  if (v2 && service === "git-upload-pack") return undefined;
+  return { advertisement: { service, capabilities: service === "git-upload-pack" ? UPLOAD_CAPS : RECEIVE_CAPS } };
+}
+
+/** `ad`: the advertisement the authorizing call already returned (advertiseAlso); else asked for here. */
+export async function infoRefs(env: Env, repo: RepoRef, service: string, v2 = false, origin = "", ad?: ReadableStream<Uint8Array>): Promise<Response> {
   if (v2 && service === "git-upload-pack") {
     // v2 over HTTP: the capability advertisement, with no `# service` line (as git http-backend).
+    void ad?.cancel().catch(() => {});
     return new Response(advertiseV2(AGENT), { headers: noCache(`application/x-${service}-advertisement`) });
   }
   // Streamed from the Repo DO a page at a time: one call, and memory flat in the number of refs.
   // Plans: a push's discovery is where git shows a refusal best (its text/plain body as
   // `remote:` lines), so an account past its storage is told here, before git sends a pack.
-  // One call to the owner's Account DO, in parallel; none when PLANS is unset.
+  // One call to the owner's Account DO, in parallel; none when PLANS is unset. The advertisement
+  // usually came with the authorizing Repo DO call already (index.ts, authorize's `also`).
   const [body, refused] = await Promise.all([
-    repoStub(env, repo.full).advertisement({ service, capabilities: service === "git-upload-pack" ? UPLOAD_CAPS : RECEIVE_CAPS }),
+    ad ?? repoStub(env, repo.full).advertisement(advertiseAlso(service, false)!.advertisement!),
     service === "git-receive-pack" && plansOn(env) ? accountStub(env, repo.owner).pushCheck() : null,
   ]);
-  if (refused) return pushRefused(refused, origin);
+  if (refused) {
+    await body.cancel().catch(() => {});
+    return pushRefused(refused, origin);
+  }
   return new Response(body, { headers: noCache(`application/x-${service}-advertisement`) });
 }
 
@@ -205,10 +217,14 @@ export async function receivePack(
 
   const stub = repoStub(env, repo.full);
   // The live packs and the default branch's tip (one indexed read): not every ref through
-  // state(). With plans, the owner's Account DO admits the push (storage) and records its
-  // engine time, in parallel (1 call).
+  // state(). Usually answered by the authorizing Repo DO call already (index.ts, authorize's
+  // `also`); job tokens ask here. With plans, the owner's Account DO admits the push (storage)
+  // and records its engine time, in parallel (1 call).
   const payer = plansOn(env) ? accountStub(env, repo.owner) : null;
-  const [start, admission] = await Promise.all([stub.pushStart(), payer ? payer.admitPush(repo.key) : null]);
+  const [start, admission] = await Promise.all([
+    (async (): Promise<PushStart> => auth.also?.push ?? (await stub.pushStart()))(),
+    payer ? payer.admitPush(repo.key) : null,
+  ]);
   const live = start.packs;
   if (admission && !admission.ok) {
     await whole.cancel().catch(() => {});
