@@ -9,5 +9,5 @@
 .item-head-acts { grid-area: actions; align-self: start; padding-top: var(--space-1); }
 .item-head-title { grid-area: title; margin: 0; font-size: var(--text-title); font-weight: var(--fw-semibold); line-height: 1.2; letter-spacing: var(--tracking-title); overflow-wrap: anywhere; min-width: 0; text-wrap: balance; }
 .item-head-title .num { color: var(--fg-subtle); font-weight: var(--fw-normal); letter-spacing: 0; }
-.item-head-meta { grid-area: meta; display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-3); align-items: center; margin: 0; color: var(--fg-muted); font-size: var(--text-sm); }
+.item-head-meta { grid-area: meta; display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-3); align-items: baseline; margin: 0; color: var(--fg-muted); font-size: var(--text-sm); }
 @media (max-width: 47.99rem) { .item-head-title { font-size: var(--text-xl); } }

@@ -3,7 +3,7 @@
    (shell.css's older .section-head folds into this when the pages using it land.) */
 .sec-head {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   justify-content: space-between;
   gap: var(--space-3);
   flex-wrap: wrap;
