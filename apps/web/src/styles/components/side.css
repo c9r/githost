@@ -4,10 +4,7 @@
    because pages put sections of their own in its slot (changes, sessions, reviewers, people). */
 .side { min-width: 0; }
 .side:not(.side-top) { position: sticky; top: var(--space-5); background: var(--bg-canvas); border: 1px solid var(--border-default); border-radius: var(--radius-card); box-shadow: var(--shadow-card); }
-/* Sidebar's own sections (.facts-sec) sit flush; a section a page puts in the slot keeps .stack's
-   margin above it, and so does the first of Sidebar's own after one, as when these rules were
-   scoped to Sidebar. */
-.side.stack > .facts-sec + .facts-sec { margin-top: 0; }
+.side.stack > * + * { margin-top: 0; }
 .side-sec { position: relative; padding: var(--space-4) var(--card-pad); border-bottom: 1px solid var(--border-muted); display: flex; flex-direction: column; gap: var(--space-2); }
 .side:not(.side-top) > .side-sec:last-of-type { border-bottom: 0; }
 .side-sec p, .side p { margin: 0; }
