@@ -13,6 +13,10 @@
 import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
 import type { Env } from "../env";
 import { internal } from "../internal";
+import { accountStub } from "../env";
+import { plansOn } from "../plans/plans-config";
+import { runnerIdleMs } from "../plans/plans-config";
+import { gitLine } from "../plans/plans-refusal";
 import type { Dispatch } from "./store";
 import { isDispatchToken, mintDispatchToken, runnerSecret } from "./dispatchtoken";
 import { repoDoName, splitRepo } from "./names";
@@ -22,8 +26,6 @@ const PORT = 8080;
 export const RUNNER_EGRESS_HOST = "gateway.internal";
 /** 1 vCPU, 6 GiB, 12 GB disk: a workspace, a toolchain cache, and the job's own processes. */
 const INSTANCE = "standard-2";
-/** A runner with nothing to do sleeps; a dispatch is one run, so this is its tail. */
-const IDLE_MS = 5 * 60_000;
 
 export class RunnerUnavailable extends Error {}
 
@@ -50,13 +52,40 @@ export async function dispatch(env: Env, d: Dispatch): Promise<boolean> {
   return res.ok;
 }
 
-/** Send a dispatch: null when the runner took it, else why not (unreachable, refused). */
-export async function trySend(env: Env, d: Dispatch): Promise<string | null> {
+/** A final refusal (never retried): what it says, the check run's title, and its context. */
+export interface Refusal {
+  refused: string;
+  title?: string;
+  context?: string;
+}
+
+/**
+ * Runner answers that mean "never": the dispatch itself is wrong for this runner (an event it
+ * doesn't handle, a body it can't read, one too big). Retrying those only hides them behind a
+ * queued run for hours; anything else (unreachable, 5xx, 429, a wrong secret) is retried.
+ */
+const FINAL_STATUSES = new Set([400, 404, 405, 413, 415, 422]);
+
+/**
+ * Send a dispatch: null when the runner took it, else why not (unreachable, a passing refusal),
+ * or a `Refusal` that is final, not retried: the owner's plan refuses it (compute minutes used
+ * up; src/plans), or the runner answered one of FINAL_STATUSES. The plan check is one call to
+ * the owner's Account DO, only with PLANS set.
+ */
+export async function trySend(env: Env, d: Dispatch, origin = ""): Promise<string | null | Refusal> {
+  if (plansOn(env)) {
+    const r = await accountStub(env, d.repo.split("/")[0]).admitCompute();
+    if (r) return { refused: gitLine(r, origin || (env.PUBLIC_ORIGIN?.replace(/\/+$/, "") ?? "")) };
+  }
   try {
     const res = await runnerFetch(env, d.dispatchId, "/dispatch", await withToken(env, d));
     const text = res.ok ? "" : (await res.text()).slice(0, 200);
     if (res.ok) await res.body?.cancel();
-    return res.ok ? null : `the runner answered ${res.status}${text ? `: ${text}` : ""}`;
+    if (res.ok) return null;
+    const why = `the runner answered ${res.status}${text ? `: ${text}` : ""}`;
+    return FINAL_STATUSES.has(res.status)
+      ? { refused: `The runner refused this ${d.event} run, so it will not start: ${why}. Nothing retries it; re-run it once the runner is fixed.`, title: "Not started: the runner refused it", context: "githost/ci" }
+      : why;
   } catch (e) {
     return (e as Error).message;
   }
@@ -101,7 +130,8 @@ export class Runner extends DurableObject<Env> {
         // Never INTERNAL_SECRET: the runner's door takes the derived secret, its calls carry tokens.
         env: { GITHOST_RUNNER_SECRET: await runnerSecret(this.env), GITHOST_GATEWAY: `http://${RUNNER_EGRESS_HOST}` },
       });
-      await c.setInactivityTimeout(IDLE_MS);
+      // A runner with nothing to do sleeps; a dispatch is one run, so this is its tail (RUNNER_IDLE_MS).
+      await c.setInactivityTimeout(runnerIdleMs(this.env));
     }
     for (let i = 0; i < 300; i++) {
       try {

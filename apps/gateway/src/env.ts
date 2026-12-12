@@ -66,6 +66,15 @@ export interface Env {
   WEB?: Fetcher;
   /** Rate limits: anonymous callers per IP (the Workers rate-limiting binding; accounts/ratelimit.ts). */
   ANON_LIMITER?: RateLimit;
+  /**
+   * Plans (src/plans, docs/DEPLOY.md "Plans and limits"): JSON plan definitions.
+   * Unset: no plans, no limits, no metering; githost as self-hosters know it.
+   */
+  PLANS?: string;
+  /** The engine container's idle time in ms before it sleeps (src/container.ts; default 600000). */
+  ENGINE_IDLE_MS?: string;
+  /** The CI runner's idle tail in ms (default 300000). */
+  RUNNER_IDLE_MS?: string;
   /** Tests only (tests/api/limits.mjs, through GITHOST_RATE_LIMITS): JSON overrides of the rate limits. Never set in production. */
   RATE_LIMITS?: string;
   /**

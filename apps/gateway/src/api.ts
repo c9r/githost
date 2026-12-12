@@ -1,4 +1,5 @@
 import { provenanceJson } from "./provenance/shape";
+import { RateLimited } from "./auth/meter";
 import { prewarm } from "./prewarm";
 import { mirrorSync } from "./mirror-sync";
 import { engineFetch } from "./budget";
@@ -9,7 +10,7 @@ import { teamsOf } from "./pulls/owners";
 import { importRoutes } from "./imports";
 // The JSON API for people and agents: docs/API.md.
 import { actorOf } from "./events/emit";
-import { accountStub, type Env, json, publicOrigin, repoStub, sha256Hex } from "./env";
+import { accountStub, type Env, json, publicOrigin, registry, repoStub, sha256Hex } from "./env";
 import { matchesAny, normalizePattern, validPattern } from "./patterns";
 import type { Kind, Principal } from "./registry";
 import type { EventQuery, Reader } from "./events/index-do";
@@ -17,7 +18,11 @@ import { type Action, isRole, type Role, ROLES } from "./auth/actions";
 import { type Authenticated, type Authorized, authenticate, authorize, kindOf, legacyRole, readerOf } from "./auth/authorize";
 import { HOST_SESSION_COOKIE, SESSION_COOKIE, sessionCookieName } from "./auth/credentials";
 import { signInInfo, signInRoutes } from "./signin/api";
+import { normalizeEmail } from "./signin/signin-ops";
 import type { AccountInfo } from "./accounts/account";
+import { gitLine } from "./plans/plans-refusal";
+import { plansOn } from "./plans/plans-config";
+import { planPage } from "./plans/plans";
 import { createAccount, createRepo, deleteRepo, ensureAcceptanceOrg, type NewGrant } from "./accounts/create";
 import { setTeamGrant } from "./accounts/grants";
 import {
@@ -44,7 +49,7 @@ import { issueRoutes } from "./issues/routes";
 import { pullRoutes } from "./pulls/routes";
 import { permissionsOf } from "./api/permissions";
 import { protectionRoutes } from "./pulls/protection";
-import { accountsForWrite, lookupAccounts, principals, registryWrite } from "./registry-client";
+import { accountPage, accountsForWrite, lookupAccounts, principals, registryWrite } from "./registry-client";
 import * as IndexReads from "./events/index-reads";
 const HEX40 = /^[0-9a-f]{40}$/;
 /** Page cap for name-keyed lists (`/api/repos`, `/api/agents`). */
@@ -291,7 +296,11 @@ async function repoRoutes(req: Request, env: Env, url: URL, name: string, rest: 
   if (!a && m === "GET") {
     // Reading the repository (every repository page does): start its engine (prewarm.ts).
     prewarm(env, c.key, c.auth.subject);
-    const info = (await c.stub.accessInfo())!;
+    // Plans: the owner's warnings, for the repository's administrators (the header's banner),
+    // in the same Repo DO call: never a call to the owner's DO on a read.
+    const r = await c.stub.accessInfoWith(plansOn(env) && c.auth.role() === "admin");
+    const info = r.info!;
+    const warnings = r.planWarnings;
     return json({
       name: c.repo,
       full_name: c.ref.full,
@@ -308,6 +317,7 @@ async function repoRoutes(req: Request, env: Env, url: URL, name: string, rest: 
       protected: info.protected,
       grants: info.collaborators.map((g) => ({ name: g.login, kind: kindOf(g.type), role: legacyRole(g.role), permission: g.role, refs: g.refs })),
       teams: info.teams,
+      ...(warnings.length ? { plan_warnings: warnings, plan_page: planPage(c.ref.owner, c.auth.policy?.ownerType === "Organization") } : {}),
     });
   }
   if (!a && m === "DELETE") {
@@ -316,7 +326,7 @@ async function repoRoutes(req: Request, env: Env, url: URL, name: string, rest: 
     if (c.ref.owner.toLowerCase() === ACCEPTANCE_ORG) fail(422, "acceptance repositories can't be deleted");
     const r = await deleteRepo(env, c.ref, c.auth.policy!.ownerType, actor(c));
     if (r === "busy") {
-      const res = json({ message: "the repository's events are still being sent; retry" }, 503);
+      const res = json({ message: "The repository couldn't be deleted just now, and nothing was removed. Retry in a few seconds." }, 503);
       res.headers.set("retry-after", "5");
       return res;
     }
@@ -658,7 +668,8 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     if (!auth.account) fail(401, "authentication required");
     return json(await accountStub(env, auth.account!.login).memberships());
   }
-  if (parts[0] === "me" && parts.length === 1 && m === "GET") return json({ ...me(p), login: p.name, type: auth.account?.type ?? "User", id: auth.account?.id ?? 0 });
+  // `plans: true` only on a host with plans (the UI shows its Plan settings then); absent otherwise.
+  if (parts[0] === "me" && parts.length === 1 && m === "GET") return json({ ...me(p), login: p.name, type: auth.account?.type ?? "User", id: auth.account?.id ?? 0, ...(plansOn(env) ? { plans: true } : {}) });
 
   // The post-deploy call for the D1 read copies (src/mirror-sync.ts): site administrators, never a
   // fine-grained token. Repeat until "pending" is 0 (docs/DEPLOY.md).
@@ -677,16 +688,31 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     const owner = kind === "agent" ? (optStr(v.owner, "owner", 100) ?? ACCEPTANCE_ORG) : null;
     if (owner && owner.toLowerCase() !== ACCEPTANCE_ORG && !(await accountsForWrite(env, [owner])).some((x) => x.type !== "Bot"))
       fail(422, "owner must be a user or organization");
+    const fullName = optStr(v.fullName ?? v.display_name, "fullName", 200) ?? "";
+    // An agent of a person or org goes in its owner's list too, as one its owner made would
+    // (api/agents.ts createAgent): its place reserved first, so a full list leaves no stray agent.
+    const list = owner && owner.toLowerCase() !== ACCEPTANCE_ORG ? accountStub(env, owner) : null;
+    if (list) {
+      const r = await list.addAgent(name);
+      if (r === "full") fail(422, "the owner has as many agents as it may");
+      if (r === "exists") fail(409, "name taken");
+    }
     const id = await createAccount(env, {
       login: name,
       type: kind === "human" ? "User" : "Bot",
       owner,
       siteAdmin: kind === "human" && v.admin === true,
-      name: optStr(v.fullName ?? v.display_name, "fullName", 200) ?? "",
+      name: fullName,
+      bio: optStr(v.bio, "bio", 160) ?? "",
     });
-    if (id === null) fail(409, "name taken");
-    const t = await accountStub(env, name).createToken({ name: "initial", full: true });
-    return json({ name, kind, admin: kind === "human" && v.admin === true, id, type: kind === "human" ? "User" : "Bot", owner, token: t!.token }, 201);
+    if (id === null) {
+      await list?.dropAgent(name);
+      fail(409, "name taken");
+    }
+    await list?.agentMade(name, id!, fullName);
+    // `"token": false`: no credential at all (a restore; people sign in through their provider).
+    const t = v.token === false ? null : await accountStub(env, name).createToken({ name: "initial", full: true });
+    return json({ name, kind, admin: kind === "human" && v.admin === true, id, type: kind === "human" ? "User" : "Bot", owner, token: t?.token ?? null }, 201);
   }
 
   if (parts[0] === "principals" && parts.length === 3 && parts[2] === "token") {
@@ -701,18 +727,129 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
       // administrator un-revokes a principal.
       const by = actorOf(auth.actor.name, auth.actor.kind, auth.subject.id);
       if (!(await stub.revokeAll(by))) fail(404, "not found");
-      await stub.restore(by);
+      const a = await stub.restore(by);
       const t = await stub.createToken({ name: "rotated", full: true });
       if (!t) fail(404, "not found");
-      await registryWrite(env, (r) => r.setRevoked(name, false));
+      await Promise.all([registryWrite(env, (r) => r.setRevoked(name, false)), a?.owner && a.owner.toLowerCase() !== ACCEPTANCE_ORG ? accountStub(env, a.owner).markAgent(name, false) : null]);
       return json({ name, token: t!.token }, 201);
     }
     if (m === "DELETE") {
       if (!p.admin) fail(403, "administrators only");
-      if (!(await accountStub(env, name).revokeAll(actorOf(auth.actor.name, auth.actor.kind, auth.subject.id)))) fail(404, "not found");
-      await registryWrite(env, (r) => r.setRevoked(name, true));
+      const stub = accountStub(env, name);
+      const r = await stub.revokeAll(actorOf(auth.actor.name, auth.actor.kind, auth.subject.id));
+      if (!r) fail(404, "not found");
+      // The owner's list says so too, as when the owner revokes it (api/agents.ts revokeAgent).
+      const owner = r ? r.owner : null;
+      await Promise.all([registryWrite(env, (r) => r.setRevoked(name, true)), owner && owner.toLowerCase() !== ACCEPTANCE_ORG ? accountStub(env, owner).markAgent(name, true) : null]);
       return new Response(null, { status: 204 });
     }
+  }
+
+  // An instance's accounts, for its backup (docs/BACKUP.md): every account by login, then one
+  // account's profile. Never a token, session or secret. Restore goes through the ordinary
+  // create, member and team calls, so their events and indexes follow.
+  // The accounts export's pages come from the Registry DO, the source of truth (a backup must
+  // not miss what the D1 copy lags or lost): one call a page.
+  if (parts[0] === "admin" && parts[1] === "export" && parts[2] === "accounts" && parts.length === 3 && m === "GET") {
+    if (!p.admin) fail(403, "administrators only");
+    const limit = intParam(url.searchParams.get("limit"), PAGE, PAGE) || PAGE;
+    return namePage(url, await registry(env).exportAccounts(url.searchParams.get("after") ?? "", limit), limit);
+  }
+  if (parts[0] === "admin" && parts[1] === "accounts" && m === "GET") {
+    if (!p.admin) fail(403, "administrators only");
+    if (parts.length === 2) {
+      const limit = intParam(url.searchParams.get("limit"), PAGE, PAGE) || PAGE;
+      return namePage(url, await accountPage(env, url.searchParams.get("after") ?? "", limit), limit);
+    }
+    if (parts.length === 3) {
+      if (parts[2].toLowerCase() === ACCEPTANCE_ORG) await ensureAcceptanceOrg(env);
+      const stub = accountStub(env, parts[2]);
+      const a = await stub.profile();
+      if (!a) fail(404, "not found");
+      return json({
+        login: a!.login,
+        id: a!.id,
+        type: a!.type,
+        name: a!.name,
+        bio: a!.bio,
+        owner: a!.owner,
+        siteAdmin: a!.siteAdmin,
+        baseRole: a!.type === "Organization" ? (a!.baseRole ?? "none") : null,
+        rateLimit: a!.type === "Organization" ? null : await stub.rateLimit(),
+        revoked: a!.revokedAt !== null,
+        createdAt: a!.createdAt,
+        // A person's sign-in identities (provider, issuer, subject, email, times): no secret is stored.
+        identities:
+          a!.type === "User"
+            ? (await registry(env).signinIdentities(a!.login)).map((i) => ({ provider: i.provider, issuer: i.issuer, subject: i.subject, email: i.email, createdAt: i.createdAt, lastUsedAt: i.lastUsedAt }))
+            : [],
+      });
+    }
+  }
+  // Restore a person's sign-in identity from a backup (scripts/backup.mjs): they sign in through
+  // their provider as before, with no token or session carried over. 1 call.
+  if (parts[0] === "admin" && parts[1] === "accounts" && parts[3] === "identities" && parts.length === 4 && m === "POST") {
+    if (!p.admin) fail(403, "administrators only");
+    const v = await body(req);
+    const time = (x: unknown, what: string) => (x === undefined || x === null ? undefined : Number.isSafeInteger(x) && (x as number) >= 0 ? (x as number) : fail(400, `${what} must be milliseconds since 1970`));
+    const email = v.email === undefined || v.email === null ? null : (normalizeEmail(str(v.email, "email", 254)) ?? fail(400, "not an email address"));
+    const r = await registry(env).signinRestoreIdentity(parts[2], {
+      provider: str(v.provider, "provider", 40),
+      issuer: str(v.issuer, "issuer", 500),
+      subject: str(v.subject, "subject", 255),
+      login: parts[2],
+      email,
+      createdAt: time(v.createdAt, "createdAt"),
+      lastUsedAt: time(v.lastUsedAt, "lastUsedAt"),
+    });
+    if (r === "missing") fail(404, "no person has that login here");
+    if (r === "other") fail(409, "that identity signs in as another account here");
+    if (r === "full") fail(409, "that person has as many linked identities as they may");
+    return json({ provider: v.provider, subject: v.subject, status: r === "ok" ? "linked" : "already" }, r === "ok" ? 201 : 200);
+  }
+
+  // Point-in-time recovery of one repository's or account's Durable Object, or the Registry's
+  // (src/pitr.ts, docs/BACKUP.md): 3 calls. The answer's `undo` recovers to just before.
+  if (parts[0] === "admin" && parts[1] === "pitr" && parts.length === 2 && m === "POST") {
+    if (!p.admin) fail(403, "administrators only");
+    const v = await body(req);
+    const object = v.object === "repo" || v.object === "account" || v.object === "registry" ? v.object : fail(400, "object must be repo, account or registry");
+    const to =
+      typeof v.bookmark === "string" && v.bookmark
+        ? { bookmark: v.bookmark }
+        : typeof v.at === "string" && !Number.isNaN(Date.parse(v.at))
+          ? { at: Date.parse(v.at) }
+          : fail(400, "give at (an ISO 8601 time in the last 30 days) or bookmark");
+    let name = "registry";
+    let stub: { pitr(t: typeof to): Promise<{ bookmark: string; undo: string }>; restart(): Promise<void> };
+    if (object === "repo") {
+      const r = parseRepo(str(v.name, "name", 200)) ?? fail(400, "name must be owner/name");
+      name = r!.full;
+      stub = repoStub(env, r!.full) as never;
+    } else if (object === "account") {
+      name = str(v.name, "name", 100);
+      stub = accountStub(env, name) as never;
+    } else stub = registry(env) as never;
+    let done: { bookmark: string; undo: string };
+    try {
+      done = await stub.pitr(to);
+    } catch (e) {
+      // workerd keeps no history; Cloudflare refuses times outside the last 30 days.
+      return json({ error: `point-in-time recovery refused: ${(e as Error).message}` }, 422);
+    }
+    await stub.restart().catch(() => {}); // the object ends its session: this call always fails
+    const after = object === "repo" ? await repoStub(env, name).recovered() : null;
+    // The Registry's D1 read copy is now ahead of it: re-send every row and delete what the
+    // recovered object no longer has, from its alarm. POST /api/admin/mirror/sync reports progress.
+    const mirror = object === "registry" ? await registry(env).remirror({ prune: true }) : null;
+    return json({
+      object,
+      name,
+      bookmark: done.bookmark,
+      undo: done.undo,
+      ...(after ? { packs: after.packs, missing_packs: after.missing } : {}),
+      ...(mirror ? { mirror_queued: mirror.queued } : {}),
+    });
   }
 
   if (parts[0] === "orgs") return orgRoutes(req, env, url, auth, parts.slice(1));
@@ -759,6 +896,7 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
       const r = await createRepo(env, owner, name, { grants: [...grants.values()], visibility: visibility as "private" | "public", protected: prot });
       if (r === "exists") fail(409, "repo exists");
       if (r === "no owner") fail(422, `no account ${owner}`);
+      if (typeof r === "object" && "refused" in r) fail(403, gitLine(r.refused, publicOrigin(env, url)));
       const ref = r as RepoRef;
       return json({ name: ref.handle, full_name: ref.full, owner: ref.owner, id: ref.id, visibility, url: `${publicOrigin(env, url)}${gitPath(ref)}` }, 201);
     }
@@ -817,6 +955,8 @@ async function routeOrError(req: Request, env: Env, url: URL): Promise<Response>
     return await route(req, env, url);
   } catch (e) {
     if (e instanceof HttpError) return json({ error: e.message, ...e.extra }, e.status);
+    // A rate-limit refusal is the meter's to answer (index.ts limited()).
+    if (e instanceof RateLimited) throw e;
     console.error(e);
     return json({ error: "internal error" }, 500);
   }

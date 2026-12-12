@@ -13,7 +13,8 @@
 // concurrent requests would all see the same shifted clock.
 //
 // GET /api/dev/r2?prefix=<p> (administrator, same switch) lists up to 100 object keys under a
-// non-empty prefix: one R2 list, so tests can see that a deletion's sweep has run.
+// non-empty prefix (and their sizes): one R2 list, so tests can see that a deletion's sweep has run,
+// and what a repository's packs weigh (tests/api/plans.mjs).
 
 import { type Env, json } from "./env";
 
@@ -54,5 +55,5 @@ export async function devR2(url: URL, env: Env, isAdmin: boolean): Promise<Respo
   const prefix = url.searchParams.get("prefix") ?? "";
   if (!prefix) return json({ error: "prefix is required" }, 400);
   const l = await env.PACKS.list({ prefix, limit: 100 });
-  return json({ keys: l.objects.map((o) => o.key), truncated: l.truncated });
+  return json({ keys: l.objects.map((o) => o.key), sizes: l.objects.map((o) => o.size), truncated: l.truncated });
 }
