@@ -256,7 +256,7 @@ async function main() {
     await git(w2, "commit", "-qm", "big");
     const r = await push(w2, url);
     expect(r.code !== 0, "refused");
-    expect(/storage limit/.test(r.stderr) && /githost: This push would add .* past 330 kB, where the Free plan \(300 kB\) refuses pushes/.test(r.stderr), `git's words: ${r.stderr}`);
+    expect(/storage limit/.test(r.stderr) && /githost: This push would add .* past 330 kB, where the Free plan \(300 kB\) refuses new storage/.test(r.stderr), `git's words: ${r.stderr}`);
     expect(/largest: .*\/s /.test(r.stderr) && /\/settings\/plan/.test(r.stderr), `what to do: ${r.stderr}`);
     eq((await plan(a)).storage.used_bytes, used1, "nothing kept");
     eq(await packBytes(a, "s"), used1, "nothing left in R2");
@@ -272,7 +272,7 @@ async function main() {
     await commit(w2, "warned");
     const p3 = await push(w2, url);
     eq(p3.code, 0, "pushes go on");
-    expect(/remote: githost: storage \d+ kB of 300 kB \(8\d%\) on the Free plan\. Over 330 kB, pushes are refused\. Free space or upgrade\. http.*\/settings\/plan/.test(p3.stderr), `a remote: warning: ${p3.stderr}`);
+    expect(/remote: githost: storage \d+ kB of 300 kB \(8\d%\) on the Free plan\. Over 330 kB, pushes and uploads are refused\. Free space or upgrade\. http.*\/settings\/plan/.test(p3.stderr), `a remote: warning: ${p3.stderr}`);
     const n = await notices(a, 1);
     eq(n.map((x) => [x.subject.type, x.repository]), [["AccountNotice", null]], "one notice in the inbox");
     expect(/storage .* \(8\d%\) on the Free plan/.test(n[0].subject.title), `notice: ${n[0].subject.title}`);
@@ -283,7 +283,7 @@ async function main() {
     await setPlan(a.name, "tiny");
     await commit(w2, "tiny");
     const t = await push(w2, url);
-    expect(t.code !== 0 && /remote: githost: .*'s storage is .* of the 1 kB the Tiny plan includes .*so pushes are refused\. To push again, free space by deleting repositories you no longer need \(largest: /.test(t.stderr), `discovery refuses: ${t.stderr}`);
+    expect(t.code !== 0 && /remote: githost: .*'s storage is .* of the 1 kB the Tiny plan includes .*so pushes and uploads are refused\. To push again, free space by deleting repositories, releases, artifacts or caches you no longer need \(largest: /.test(t.stderr), `discovery refuses: ${t.stderr}`);
     eq((await call("DELETE", v3(`/repos/${a.name}/s`), { auth: bearer(a) })).status, 204, "delete the repository");
     eq((await plan(a)).storage.used_bytes, 0, "its storage is freed");
   });
@@ -397,6 +397,59 @@ async function main() {
     await setPlan(a.name, "paid");
     expect(await dispatch(), "on Paid: runs again at once");
     await clock("2031-04-10T12:00:00Z");
+  });
+
+  await check("storage is one figure for everything kept (M6): release assets, CI artifacts and caches count with packs, and each upload is refused at reservation past 110%, in the same words", async () => {
+    const a = await person("m6");
+    eq((await newRepo(a, "k")).status, 201, "repo");
+    const w = join(tmp, "m6-w");
+    await git(tmp, "init", "-q", "-b", "main", w);
+    mkdirSync(join(w, ".github/workflows"), { recursive: true });
+    writeFileSync(join(w, ".github/workflows/ci.yml"), "name: CI\non: [workflow_dispatch]\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo hi\n");
+    await git(w, "add", ".");
+    await git(w, "commit", "-qm", "ci");
+    eq((await push(w, remote(a, "k"))).code, 0, "push");
+    const packs = (await plan(a)).storage.used_bytes;
+    const V = v3(`/repos/${a.name}/k`);
+    const rel = await ok("POST", `${V}/releases`, { auth: bearer(a), body: { tag_name: "v1", target_commitish: "main" } });
+    const asset = (name, bytes) =>
+      fetch(`${BASE}${V}/releases/${rel.id}/assets?name=${name}`, { method: "POST", headers: { authorization: bearer(a), "content-type": "application/octet-stream" }, body: randomBytes(bytes) }).then(async (r) => ({ status: r.status, json: await r.json() }));
+    const big = await asset("big.bin", 200_000);
+    eq(big.status, 201, `a 200 kB asset: ${JSON.stringify(big.json)}`);
+    eq((await plan(a)).storage.used_bytes, packs + 200_000, "the asset counts");
+    const over = await asset("more.bin", 150_000);
+    eq([over.status, over.json.plan_limit?.code], [403, "storage_limit"], `refused past 330 kB: ${JSON.stringify(over.json)}`);
+    expect(/This release asset upload would add 150 kB .* past 330 kB/.test(over.json.message) && /\/settings\/plan/.test(over.json.hint), `words: ${over.json.message}`);
+    eq((await plan(a)).storage.used_bytes, packs + 200_000, "nothing reserved for the refused one");
+    // CI: a running job's artifact and cache entry, through the runner's door.
+    const sha = await git(w, "rev-parse", "HEAD");
+    const before = runner.dispatches.length;
+    eq((await call("POST", `${V}/actions/workflows/ci.yml/dispatches`, { auth: bearer(a), body: { ref: "main" } })).status, 204, "dispatch");
+    const d = runner.dispatches.slice(before).find((x) => x.repo === `${a.name}/k`);
+    expect(d, "the runner got it");
+    const door = async (method, path, body) => {
+      const res = await fetch(BASE + path, { method, headers: { "x-githost-secret": runner.secret ?? "", "content-type": "application/json" }, body: JSON.stringify(body) });
+      const text = await res.text();
+      let json = null;
+      try { json = JSON.parse(text); } catch {}
+      return { status: res.status, json, text };
+    };
+    const reg = (await door("POST", "/internal/ci/runs", {
+      dispatchId: d.dispatchId, repo: d.repo, workflowPath: ".github/workflows/ci.yml", workflowName: "CI", sha, ref: d.ref, event: d.event, actor: d.actor, jobs: [{ key: "build", name: "build", needs: [] }],
+    })).json;
+    const job = reg.jobIds.build;
+    eq((await door("POST", `/internal/ci/jobs/${a.name}/k/${job}`, { status: "in_progress", startedAt: new Date().toISOString(), steps: [] })).status, 200, "job running");
+    const art = await door("POST", `/internal/ci/artifacts/${a.name}/k/${job}`, { name: "bin", size: 100_000 });
+    eq(art.status, 201, `an artifact that fits: ${art.text}`);
+    eq((await plan(a)).storage.used_bytes, packs + 300_000, "its reservation counts at once");
+    const cache = (size) => door("POST", `/internal/ci/caches/${a.name}/k/${job}`, { key: `k${size}`, version: "ab".repeat(32), size });
+    const c1 = await cache(50_000);
+    expect(c1.status === 403 && /githost: This cache entry upload would add 50 kB/.test(c1.text), `a cache entry past 330 kB: ${c1.status} ${c1.text}`);
+    const a2 = await door("POST", `/internal/ci/artifacts/${a.name}/k/${job}`, { name: "bin2", size: 50_000 });
+    expect(a2.status === 403 && /githost: This artifact upload would add 50 kB/.test(a2.text), `an artifact past 330 kB: ${a2.status} ${a2.text}`);
+    eq((await call("DELETE", `${V}/releases/assets/${big.json.id}`, { auth: bearer(a) })).status, 204, "delete the asset");
+    eq((await plan(a)).storage.used_bytes, packs + 100_000, "deleting frees it");
+    eq((await cache(50_000)).status, 201, "then the cache entry fits");
   });
 
   await check("subrequests: a push's discovery with plans on (held, with the rest of this run, by the audit below)", async () => {
