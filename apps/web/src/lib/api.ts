@@ -730,6 +730,8 @@ export function api(session?: string | null, budget?: Budget, bookmarks?: Bookma
         if (e instanceof ApiError && e.status === 404 && /README/.test(e.message)) return null;
         throw e;
       }),
+    /** The record summary (docs/API.md "The record summary"): one Repo DO read; 404 without `.githost/`. */
+    record: (r: string) => call<import("./record").Record>("GET", `${repo(r)}/record`),
     blob: (r: string, q: { ref?: string; path: string }) => call<Blob>("GET", `${repo(r)}/blob`, q),
     /** The file as highlighted HTML lines (text escaped by the engine); `lines: null` if not highlighted. */
     highlight: (r: string, q: { ref?: string; path: string }) => call<Highlight>("GET", `${repo(r)}/highlight`, q),
