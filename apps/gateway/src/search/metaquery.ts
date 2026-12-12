@@ -1,4 +1,4 @@
-// Parsing repository and commit search queries (`q`) into what the Search DO runs: free text
+// Parsing repository, commit and issue search queries (`q`) into what the Repo DO (src/search/repo.ts) and DB_ACCOUNTS (src/search/repos.ts) run: free text
 // (FTS5, each term quoted so user input can't inject FTS syntax) and typed filters.
 import { qualifierHandle } from "./names";
 import { terms } from "./query";

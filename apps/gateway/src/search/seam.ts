@@ -35,13 +35,11 @@ export function afterResponse(p: Promise<unknown>): Promise<unknown> | null {
 }
 
 export interface SearchEnv extends Env {
+  /** The Search DO of earlier releases: on no path since S4; its class goes in the next release (projects/platform/notebooks/search.md). */
   SEARCH: DurableObjectNamespace<Search>;
   SEARCH_INDEX?: Queue<SearchMessage>;
 }
 
-export function searchStub(env: SearchEnv) {
-  return env.SEARCH.get(env.SEARCH.idFromName("search"));
-}
 
 /** The caller, or null (one Account DO call). */
 export async function caller(req: Request, env: Env): Promise<Principal | null> {
