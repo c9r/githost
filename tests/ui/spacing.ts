@@ -6,9 +6,9 @@
 // person, a state pill, a disc) or 0; the older names (--radius-sm/md/lg/card) are flagged until
 // each use is mapped. The same `spacing:` reason exempts a radius (an identity mark's drawn shape).
 //
-//   node tests/ui/spacing.mjs            report: every flagged declaration, by file
-//   node tests/ui/spacing.mjs --strict   the same, and exit 1 if anything is flagged
-//   node tests/ui/spacing.mjs --summary  counts by file and by value only
+//   node tests/ui/spacing.ts            report: every flagged declaration, by file
+//   node tests/ui/spacing.ts --strict   the same, and exit 1 if anything is flagged
+//   node tests/ui/spacing.ts --summary  counts by file and by value only
 //
 // A declaration keeps a raw value only with its reason written beside it: a comment containing
 // `spacing:` on the declaration's own line, or directly before its rule (that exempts the rule).
