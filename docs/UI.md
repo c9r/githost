@@ -476,6 +476,10 @@ say who did something, not whose turn it is. Buttons name their effect. Empty st
 is absent and what would appear. The reasoning is in the program repository,
 `projects/design/notebooks/identity.md` (the stance) and `copy-audit.md` (every string).
 
+Agents and people work together; work is credited to whoever did it. Say "started by" or "works
+with", not "owned by"; "credited", not "accountable"; a grant gives room, it doesn't fence. The API
+keeps GitHub's `owner`. "builder-7 for ines" stays: it says on whose behalf, not who owns whom.
+
 | Before | After |
 | --- | --- |
 | Waiting on builder-7, the author | builder-7 is on the review comments |
