@@ -61,6 +61,37 @@ access to whatever its account can reach. (`POST /acceptance/agents` is the same
 agents.) Bootstrapping locally: use `$ACCEPTANCE_TOKEN` to create the first human with
 `admin: true`, then sign in as them.
 
+`"token": false` makes the account with no credential at all, and `token` is `null` in the answer. A restore does this (docs/BACKUP.md): people sign in through their provider, and agents get tokens later. An agent owned by a person or an organization is also listed under its owner, like one the owner made.
+
+### `GET /api/admin/accounts?after=<login>&limit=500` (admin)
+Every account (people, agents, organizations) by login: `[{"name", "id", "type", "owner",
+"siteAdmin", "revoked", "createdAt"}]`, with `Link: rel="next"` when the page is full.
+
+### `GET /api/admin/export/accounts?after=<login>&limit=500` (admin)
+The same list, from the Registry Durable Object rather than its D1 read copy, for the accounts
+backup: a backup must not miss an account the copy lags behind. One call a page.
+
+### `GET /api/admin/accounts/:login` (admin)
+One account's profile, for the accounts backup: `{"login", "id", "type", "name", "bio", "owner",
+"siteAdmin", "baseRole" (organizations), "rateLimit" (people and agents), "revoked",
+"createdAt", "identities"}`. `identities`: a person's linked sign-in identities, `[{"provider",
+"issuer", "subject", "email", "createdAt", "lastUsedAt"}]` (empty for agents and organizations).
+Never a token, session or secret.
+
+### `POST /api/admin/accounts/:login/identities` (admin)
+`{"provider", "issuer", "subject", "email"?, "createdAt"?, "lastUsedAt"?}` → `201 {"status":
+"linked"}`, or `200 {"status": "already"}`. Links a sign-in identity to a person as a backup
+recorded it, with its times (milliseconds), so they sign in through their provider as before.
+`404` if no person has that login; `409` if the identity signs in as another account, or the person
+already has as many identities as allowed.
+
+### `POST /api/admin/pitr` (admin)
+`{"object": "repo"|"account"|"registry", "name"?, "at"?: ISO 8601 | "bookmark"?}` → `{"object",
+"name", "bookmark", "undo"}`, plus `"packs"` and `"missing_packs"` for a repository. Point-in-time
+recovery of one Durable Object to a moment in the last 30 days, or to a bookmark (an earlier
+answer's `undo` reverses it). `422` when Cloudflare refuses the moment; in local development
+always, since workerd keeps no history. docs/BACKUP.md, "On a bad day".
+
 ### `POST /api/users` (admin)
 `{"login", "admin"?: bool}`: the same as `POST /api/principals` with `kind: "human"`.
 
@@ -128,7 +159,8 @@ which end in the same `githost_session` cookie as `POST /api/session`. The API a
   out, it keeps its current value).
 - `PUT /api/admin/instance` (admin) `{"name"}`: 1 to 60 characters; default `githost`.
 - `POST /api/admin/signin/invites` (admin) `{"email"}` → `201`; `DELETE
-  /api/admin/signin/invites/:email` → `204`.
+  /api/admin/signin/invites/:email` → `204`. A restore also gives `"invitedBy"`, `"createdAt"`,
+  `"usedBy"` and `"usedAt"`, as `GET /api/admin/signin` listed them.
 
 ## Organizations and teams
 
@@ -1570,22 +1602,22 @@ Errors: 403 (not yours to make, the author rule, a missing role), 409 (already d
 
 ## Rate limits
 
-`/api/v3` and `/api/graphql` are rate limited as GitHub's are, with GitHub's headers and refusals, so GitHub's clients (Octokit's `@octokit/plugin-throttling`, gh) back off on their own. Git (`info/refs`, `git-upload-pack`, `git-receive-pack`), the acceptance endpoints and the UI's `/api/*` routes are never limited. Neither is browsing, which has its own page-view limit (below). The browser's own calls (islands, with the session cookie) count as API calls.
+Every authenticated request is rate limited as GitHub's API is, with GitHub's headers and refusals, so GitHub's clients (Octokit's `@octokit/plugin-throttling`, gh) back off on their own: `/api/v3`, `/api/graphql`, the legacy `/api/*` routes, and git (`info/refs`, `git-upload-pack`, `git-receive-pack`), each request 1 against `core`. Anonymous requests count against their IP's limit. So do credentials that don't verify, and a token whose login no account could have is refused before anything looks it up. Git's refusals are plain text, which git prints. The acceptance endpoints are never limited. Browsing has its own page-view limit (below): the web UI's reads aren't charged as API calls, but its writes (every form post) are, toward the secondary limit too. The browser's own calls (islands, with the session cookie, such as a running job's log) count as API calls, never as page views.
 
 **Limits.**
 
 | Resource | Who | Limit |
 |---|---|---|
-| `core` (every `/api/v3` request) | a person or agent, all its tokens and sessions together | 5,000 an hour |
+| `core` (every `/api/v3`, legacy `/api/*` and git request) | a person or agent, all its tokens and sessions together | 5,000 an hour |
 | `graphql` (points) | the same | 5,000 points an hour |
 | `core` | a job's `GITHUB_TOKEN` (calls from workflow steps; docs/CI.md) | 1,000 an hour, per job |
 | `core` | anonymous, per IP | 60 a minute (see below) |
-| secondary | a person or agent: content-creating writes (`POST`, `PATCH`, `PUT`, `DELETE` under `/api/v3`; GraphQL mutations) | 80 a minute and 500 an hour |
+| secondary | a person or agent: content-creating writes (`POST`, `PATCH`, `PUT`, `DELETE` under `/api/v3` and `/api/*`, the UI's form posts, a push's `git-receive-pack`; GraphQL mutations) | 80 a minute and 500 an hour |
 | none | the administrator token (`$ACCEPTANCE_TOKEN`) | exempt |
 
 The hour is GitHub's fixed window. It starts at the first counted request and ends at `X-RateLimit-Reset`, in epoch seconds. A new window starts at the next request after that. The secondary limit is a sliding window. A refused request is not counted.
 
-**Headers** on every `/api/v3` answer, and on every `/api/graphql` answer past parsing and planning:
+**Headers** on every `/api/v3` answer, on legacy `/api/*` and git answers that checked a credential, and on every `/api/graphql` answer past parsing and planning:
 
 - `X-RateLimit-Limit`, `X-RateLimit-Remaining`, `X-RateLimit-Used`;
 - `X-RateLimit-Reset` (epoch seconds);
@@ -1807,6 +1839,67 @@ GitHub's REST API covers `gh run …`.
 
 **Totals:** collab's list routes now also send `x-total-count` (githost's addition, the list's size), which GraphQL uses for `totalCount`.
 
+## Plan and usage (plans, a githost extension)
+
+Off unless the operator configures plans (`PLANS`; docs/DEPLOY.md, "Plans and limits"). Without them, every route here answers 404 and nothing below ever happens: no limits, no metering, no warnings. With them, the account that owns repositories (a person or an org) has a plan. An agent's repositories and runs count against its owner. The built-in `acceptance` org has no plan.
+
+What a plan limits, metered only at the moments that cost money (never per API request, never on a read):
+
+- **CI minutes**, per calendar month in UTC: each job's own run time, from its start to its end, rounded up to a minute per job, as GitHub counts Actions minutes. Charged when the run completes. The runner's idle tail is the operator's, not the account's.
+- **Storage**: the bytes of the live packs in the account's repositories. Deleting a repository frees them.
+- **Repositories and agents**: counted when one is created, if the plan limits them (exactly, with no grace).
+
+Pushes are never charged or refused for time. Clones and fetches are never charged.
+
+**A plan's numbers are where warnings start, not a wall.** Past 80% and again past 100% of CI minutes or storage, the account is told:
+- in its inbox, once each (CI minutes once a month; storage once per crossing): an `AccountNotice` thread, listed by `GET /api/v3/user/notices`;
+- in `warnings` on its plan (below) and on the Plan page;
+- in its repositories' headers, for their administrators (`plan_warnings` on `GET /api/repos/{repo}`);
+- in a `remote: githost: …` line on every push while it's over 80%, for example: `githost: storage 920 MB of 1 GB (92%) on the Free plan. Over 1.1 GB, pushes are refused. Free space or upgrade. https://…/settings/plan`.
+
+Refusing starts only past the plan's number times the operator's grace (default 1.1, so 110%: `refused_at` below). Then githost refuses what would cost more, and keeps everything else working: clones, fetches, the API and the UI. Nothing stored is ever deleted, and a CI job already running always finishes. Each refusal says what's over, the numbers, and the fixes: the largest repositories to delete, the plan page to upgrade on, or the UTC date the month resets. The words are the same in git, in the API and on a check run:
+
+- **Push** (storage only). Past `refused_at_bytes`, the push's discovery (`info/refs?service=git-receive-pack`) answers 403 `text/plain`, which git prints as `remote:` lines, before any pack is sent. A pack bigger than the room left is refused whole after it arrives: every ref gets `storage limit`, a `remote:` line says why, and nothing of it is kept.
+- **CI.** Past `refused_at` minutes, a dispatch is never sent to a runner. Its run ends `failure` with a job titled "Not started: CI minutes used up" whose summary is the refusal. A dispatch with no run yet gets a failed check run, `githost/ci-minutes`, on its commit instead. Never silent.
+- **Creating a repository or an agent** past the plan's count: 403.
+
+In the API, a refusal is GitHub-shaped, with our `hint` (the plan page) and `plan_limit`: `{"code", "account", "plan", "used", "included", "refused_at"}`. `code` is stable: `storage_limit`, `ci_minutes_limit`, `repositories_limit`, `agents_limit`.
+
+**The storage limit is soft under concurrent pushes, and by how much is bounded.** Each push is checked against the room left when it starts, and its pack is weighed into the account's total as it lands. Pushes in flight at the same moment, to any of the account's repositories, are all checked against the same room. Each one's pack fits that room, but together they can pass `refused_at_bytes` by up to one pack per extra concurrent push. Each pack is at most the room that was left, and at most the request body Cloudflare accepts (100 MB on Free and Pro zones). The next push sees the true total and is refused. CI minutes are exact: each charge is one serialized update in the owner's Account DO. Repository and agent counts are exact too.
+
+**Deleting a repository with plans on** first tells the owner's account to stop counting its storage. If that can't be done just then, the delete answers 503 with `Retry-After`, the same as when its events can't be sent yet. Nothing is removed, and retrying is safe.
+
+### `GET /api/v3/user/plan`, `GET /api/v3/orgs/{org}/plan`
+
+The caller's plan and this month's usage. For an agent, its owner's. An org's plan is visible to its members, its agents and site administrators; anyone else gets 404. One Account DO call.
+
+```json
+{
+  "account": "ana",
+  "plan": { "name": "free", "label": "Free", "description": null, "price": null },
+  "period": { "name": "2031-03", "start": "2031-03-01T00:00:00.000Z", "end": "2031-04-01T00:00:00.000Z" },
+  "ci_minutes": { "used": 412, "included": 500, "refused_at": 550 },
+  "storage": { "used_bytes": 204312, "included_bytes": 1000000000, "refused_at_bytes": 1100000000 },
+  "repositories": { "included": null },
+  "agents": { "count": 2, "included": null },
+  "warnings": [
+    { "code": "ci_minutes_warning", "level": 80, "message": "CI minutes 412 of 500 (82%) for March on the Free plan. Over 550, new CI runs are refused until April 1 (UTC). Upgrade to keep running." }
+  ]
+}
+```
+
+`included` and `refused_at` are null where the plan sets no limit.
+
+### `GET /api/v3/user/notices`
+
+The caller's account notices: a plan's warnings, and billing's news. These are threads with no repository (`repository: null`, `subject.type` `AccountNotice`, `subject.url` the page to act on), newest first, unread unless `all=true`. GitHub's notifications list (`GET /api/v3/notifications`) leaves them out, because GitHub clients expect every thread to have a repository. The thread routes (`PATCH`, `DELETE /notifications/threads/{id}`) and `GET /notifications/count` include them. One Inbox DO call.
+
+### `GET /api/v3/admin/accounts/{login}/plan`, `PUT` `{"plan", "reason"?}`
+
+Site administrators only (anyone else: 404).
+- `GET` is the account's plan and usage (as above) plus `engine_minutes`: the git engine time this month's pushes kept running, min(minutes since that repository's last push, `ENGINE_IDLE_MS`) per push, at least 1. That's the operator's figure, never a limit and never shown to the account. It counts pushes only, so it isn't the whole engine bill. Engines also run for fetches the engine serves (shallow, filtered), merges, repacks, and prewarming when a signed-in person opens a repository, and none of that is in it.
+- `PUT` sets an account's plan to a configured one (422 otherwise). Setting the plan it already has changes nothing. Billing (Stripe) sets plans the same way, from inside the account's DO. Usage this month is kept across a change, so a raised limit applies at once.
+
 ## Development only: the demo seed's clock
 
 ### `PUT /api/dev/clock` `{"at": "<ISO time>" | null}`
@@ -1817,7 +1910,8 @@ leave it off, and then it is a 404). Administrator token. From then on the host'
 `at`, advancing in real time; `null` restores the real clock. `scripts/seed-demo.mjs` uses it so
 seeded events, ref updates, reviews and comments carry times spread over the past week in story
 order instead of all reading "just now". Process-wide and meant for a serial seed, never for
-concurrent use. See `apps/gateway/src/devclock.ts`.
+concurrent use. See `apps/gateway/src/devclock.ts`. Under the same switch, `GET /api/dev/r2?prefix=`
+lists up to 100 R2 keys under a prefix, with their `sizes` (tests/api/plans.mjs weighs a repository's packs with it).
 
 ## REST API v3 (GitHub's shapes)
 

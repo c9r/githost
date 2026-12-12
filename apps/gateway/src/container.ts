@@ -11,6 +11,7 @@
 import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
 import type { Env } from "./env";
 import { internal } from "./internal";
+import { engineIdleMs } from "./plans/plans-config";
 
 /** Where the engine listens inside the container (Dockerfile: --listen 0.0.0.0:8080). */
 const PORT = 8080;
@@ -18,8 +19,8 @@ const PORT = 8080;
 export const EGRESS_HOST = "gateway.internal";
 /** 1 vCPU, 6 GiB memory, 12 GB disk. */
 const INSTANCE = "standard-2";
-/** Idle time before the container sleeps; its disk cache refills from R2 on the next start. Prewarming (prewarm.ts) starts it before a person waits. */
-const IDLE_MS = 30 * 60_000;
+// Idle time before the container sleeps (ENGINE_IDLE_MS; default 30 minutes); its disk cache
+// refills from R2 on the next start. Prewarming (prewarm.ts) starts it before a person waits.
 
 export class Engine extends DurableObject<Env> {
   private starting: Promise<void> | null = null;
@@ -42,7 +43,7 @@ export class Engine extends DurableObject<Env> {
         enableInternet: false,
         env: { GITHOST_INTERNAL_SECRET: this.env.INTERNAL_SECRET ?? "" },
       });
-      await c.setInactivityTimeout(IDLE_MS);
+      await c.setInactivityTimeout(engineIdleMs(this.env));
     }
     // Ready when the engine answers /health.
     for (let i = 0; i < 300; i++) {
