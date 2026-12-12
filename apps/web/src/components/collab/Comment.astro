@@ -61,7 +61,7 @@ const bare = !body?.trim() && empty === "" && !Astro.slots.has("default") && !ta
      half the 32px mark. */
   .comment-avatar { padding-top: var(--space-3); /* spacing: centers the 32px mark on the head's 24px line below 16px of padding */ position: relative; z-index: 1; }
   .comment-avatar :global(.mark) { box-shadow: 0 0 0 4px var(--bg-page); }
-  .comment { display: flex; flex-direction: column; gap: var(--space-inline); padding: var(--pad-sheet); border: 1px solid var(--border-default); border-radius: var(--radius-container); background: var(--bg-canvas); box-shadow: var(--shadow-card); min-width: 0; }
+  .comment { display: flex; flex-direction: column; gap: var(--space-inline); padding: var(--pad-sheet); border: 1px solid var(--border-surface); border-radius: var(--radius-container); background: var(--bg-canvas); box-shadow: var(--shadow-card); min-width: 0; }
   .comment-success .comment { border-color: color-mix(in oklab, var(--fg-success) 35%, var(--border-default)); }
   .comment-danger .comment { border-color: color-mix(in oklab, var(--fg-danger) 35%, var(--border-default)); }
   .comment-head { display: flex; align-items: baseline; gap: var(--space-inline); flex-wrap: wrap; }

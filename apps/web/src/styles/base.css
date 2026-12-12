@@ -31,7 +31,11 @@ a {
   color: var(--fg-accent);
   text-decoration: underline;
   text-decoration-thickness: 1px;
-  text-underline-offset: 0.15em;
+  text-decoration-color: var(--link-underline);
+  text-underline-offset: 3px;
+}
+a:is(:hover, :focus-visible) {
+  text-decoration-color: currentColor;
 }
 /* Links that stand on their own (navigation, tables, lists, names, headings, controls) aren't
    underlined until hovered; links inside running text keep the underline, since there color
@@ -61,16 +65,16 @@ a {
   text-decoration: underline;
 }
 /* ...but in lists, feeds, tables and sidebars a full underline on every repository name and
-   "latest:" target stripes each row. There a meta-line link is ink at regular weight in muted
-   text, with a hairline underline in the border's color: ink against muted is only 2.1–2.4:1,
+   "latest:" target stripes each row. There a meta-line link is accent at regular weight in muted
+   text, with a soft accent underline: accent against muted is under 3:1,
    under the 3:1 that lets color alone mark a link (WCAG 1.4.1, axe link-in-text-block), so the
    faint underline is the cue that isn't color, and it darkens on hover and focus. Prose keeps
    its full underlines. */
 :where(table, aside, .list, .timeline, .box, .panel, .filelist, .event) :is(.muted, .small, .hint) a:not(:is(.markdown, .body-text) a) {
-  color: var(--fg-default);
+  color: var(--fg-accent);
   font-weight: var(--fw-normal);
   text-decoration-line: underline;
-  text-decoration-color: var(--border-default);
+  text-decoration-color: var(--link-underline);
 }
 :where(table, aside, .list, .timeline, .box, .panel, .filelist, .event) :is(.muted, .small, .hint) a:not(:is(.markdown, .body-text) a):is(:hover, :focus-visible) {
   color: var(--fg-accent);
@@ -78,9 +82,10 @@ a {
 }
 
 :focus-visible {
+  /* An accent ring with a soft halo; it follows the element's own corners. */
   outline: var(--focus-width) solid var(--focus-color);
   outline-offset: var(--focus-offset);
-  border-radius: 0;
+  box-shadow: var(--focus-halo);
 }
 
 b,

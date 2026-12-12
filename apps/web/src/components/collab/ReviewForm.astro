@@ -98,7 +98,7 @@ const who = v?.delegate.asker?.login ?? (!author ? pull.user.login : v?.delegate
   /* The decision is the page's signature: a sheet set apart by a warm ink edge, its question, then
      three equal answers side by side, each named by its effect, then the note and the act. */
   /* Yours: a firmer edge than the conversation's sheets, and a head on the selected tone. */
-  .review-form { position: relative; border: 1px solid color-mix(in oklab, var(--fg-default) 30%, var(--border-default)); border-radius: var(--radius-container); background: var(--bg-canvas); box-shadow: var(--shadow-card); overflow: hidden; }
+  .review-form { position: relative; border: 1px solid var(--border-surface); border-radius: var(--radius-container); background: var(--bg-canvas); box-shadow: var(--shadow-card); overflow: hidden; }
   .rf-head { padding: var(--space-4) var(--card-pad) var(--space-3); margin-bottom: var(--space-3); background: var(--bg-subtle); border-bottom: 1px solid var(--border-muted); display: flex; flex-direction: column; gap: var(--space-1); }
   .rf-title { margin: 0; font-size: var(--text-lg); font-weight: var(--fw-semibold); letter-spacing: -0.012em; }
   .rf-on { font-size: var(--text-sm); font-weight: var(--fw-normal); color: var(--fg-muted); margin-left: var(--space-1); letter-spacing: 0; }
