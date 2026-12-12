@@ -5,15 +5,16 @@ import { addOwners, setMembership } from "../accounts/orgs";
 import { ACCEPTANCE_ORG, invalidLogin, slugify, validLogin, validTeamSlug } from "../accounts/names";
 import { isRole, type Role } from "../auth/actions";
 import type { Authenticated } from "../auth/authorize";
-import { accountStub, type Env, json } from "../env";
+import { accountStub, type Env, json, publicOrigin } from "../env";
 import { actorOf } from "../events/emit";
 import { body, fail, intParam, optStr, str } from "./http";
 import { accountsForWrite, lookupAccounts } from "../registry-client";
 
-/** POST /api/orgs: registry lookup + create (2) + base role + members + one call per owner. */
-// Each owner is one call to their own Account DO (its memberships copy): 3 keeps org create at
-// 8 subrequests at worst (measured, test/accounts-budget.test.ts). More owners: PUT …/members/:login.
-const MAX_OWNERS = 3;
+/** POST /api/orgs: registry lookup + create (2) + base role + the owners. */
+// The creator owns it at once (one call to its memberships copy). Owners a site admin names are
+// invited (threat review H6), 3 calls each (the org's DO, theirs, their inbox): 2 keeps org
+// create at 10 subrequests at worst. More owners: PUT …/members/:login.
+const MAX_OWNERS = 2;
 
 const BASE_ROLES = ["none", "read", "write", "admin"] as const;
 
@@ -43,8 +44,15 @@ export async function orgRoutes(req: Request, env: Env, url: URL, auth: Authenti
     if (id === null) fail(409, "name taken");
     const org = accountStub(env, login);
     if (v.baseRole !== undefined) await org.setBaseRole(role, by);
-    if (found.length) await addOwners(env, login, found.map((o) => o.login), by);
-    return json({ login, id, type: "Organization", baseRole: role ?? "none", owners: found.map((o) => o.login) }, 201);
+    // Only the creator joins at once; anyone else a site admin names is invited to own it.
+    const self = found.filter((o) => o.login.toLowerCase() === me.login.toLowerCase());
+    if (self.length) await addOwners(env, login, self.map((o) => o.login), by);
+    const others = found.filter((o) => !self.includes(o));
+    const origin = publicOrigin(env, url);
+    // Loaded here, not at the top (an import cycle through the v3 router).
+    const { inviteMemberOrAdd } = await import("./v3-invitations");
+    for (const o of others) await inviteMemberOrAdd({ env, subject: me, origin }, { id: id!, login }, o, "owner", by);
+    return json({ login, id, type: "Organization", baseRole: role ?? "none", owners: self.map((o) => o.login), invited: others.map((o) => o.login) }, 201);
   }
   const name = parts[0];
   if (!name) fail(404, "not found");
@@ -86,9 +94,15 @@ export async function orgRoutes(req: Request, env: Env, url: URL, auth: Authenti
       manage();
       if (m === "DELETE") return (await setMembership(env, view!.login, b, null, by)) ? new Response(null, { status: 204 }) : fail(404, "not a member");
       const role = memberRole((await body(req)).role);
-      const [acct] = await accountsForWrite(env, [b]);
+      // The org's id comes with them, from the same Registry call.
+      const both = await accountsForWrite(env, [b, view!.login]);
+      const acct = both.find((x) => x.login.toLowerCase() === b.toLowerCase());
+      const orgId = both.find((x) => x.login.toLowerCase() === view!.login.toLowerCase())!.id;
       if (!acct || acct.type === "Organization") fail(404, "no such user or agent");
-      await setMembership(env, view!.login, acct!.login, role, by);
+      // Threat review H6, as on /api/v3: invited unless they may join at once.
+      const { inviteMemberOrAdd } = await import("./v3-invitations");
+      const out = await inviteMemberOrAdd({ env, subject: me, origin: publicOrigin(env, url) }, { id: orgId, login: view!.login }, acct!, role, by);
+      if ("invitation" in out) return json({ login: acct!.login, role, state: "pending", invitation: out.invitation.id }, 201);
       return json({ login: acct!.login, role });
     }
   }

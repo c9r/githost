@@ -309,7 +309,7 @@ export async function restoreAccounts(c, file) {
   for (const a of all) {
     if (!fresh.has(a.login)) continue;
     const org = `/api/orgs/${encodeURIComponent(a.login)}`;
-    for (const m of a.members ?? []) await step(a, `member ${m.login}`, () => c.json("PUT", `${org}/members/${encodeURIComponent(m.login)}`, { body: { role: m.role } }));
+    for (const m of a.members ?? []) await step(a, `member ${m.login}`, () => c.json("PUT", `/api/admin/orgs/${encodeURIComponent(a.login)}/members/${encodeURIComponent(m.login)}`, { body: { role: m.role } }));
     for (const t of a.teams ?? []) {
       await step(a, `team ${t.slug}`, () => c.json("POST", `${org}/teams`, { body: { name: t.name, slug: t.slug } }));
       for (const l of t.members) await step(a, `team ${t.slug} member ${l}`, () => c.json("PUT", `${org}/teams/${encodeURIComponent(t.slug)}/members/${encodeURIComponent(l)}`));
@@ -344,7 +344,7 @@ export async function regrant(c, dir, full) {
   };
   const api = repoPath(full);
   for (const g of rows("collaborators"))
-    await c.json("PUT", `${api}/grants/${encodeURIComponent(g.login)}`, { body: { role: g.role, refs: g.refs ? JSON.parse(g.refs) : null } }).catch((e) => failed.push({ grant: g.login, error: e.message }));
+    await c.json("PUT", `/api/admin/repos/${encodeURIComponent(full)}/grants/${encodeURIComponent(g.login)}`, { body: { role: g.role, refs: g.refs ? JSON.parse(g.refs) : null } }).catch((e) => failed.push({ grant: g.login, error: e.message }));
   for (const g of rows("team_grants"))
     await c.json("PUT", `${api}/teams/${encodeURIComponent(g.slug)}`, { body: { role: g.role } }).catch((e) => failed.push({ team: g.slug, error: e.message }));
   return failed;

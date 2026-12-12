@@ -49,7 +49,8 @@ if (Astro.request.method === "POST") {
       case "member": {
         const role = form.get("role") === "owner" ? "owner" : "member";
         if (!login) return Astro.redirect(back({ failed: "Name the person or agent to add." }), 303);
-        await setMembership(api, o.login, login, role);
+        const how = await setMembership(api, o.login, login, role);
+        if (how === "invited") return go(`${login} is invited to be ${role === "owner" ? "an owner" : "a member"} of ${o.login}. They join once they accept.`);
         return go(`${login} is ${role === "owner" ? "an owner" : "a member"} of ${o.login}.`);
       }
       case "remove-member":

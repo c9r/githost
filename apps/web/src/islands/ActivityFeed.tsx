@@ -78,7 +78,10 @@ function Row({ e, run, at, fresh, showWho, showRepo, owner }: RowProps) {
     case "ref.updated": {
       const oldest = run ? run.at(-1)! : e;
       what = <>{refAct(e, run?.length)}{inRepo}</>;
-      if (refWords(e.ref).kind !== "pull" || describeUpdate(e.old, e.new) !== "deleted") meta.push(<Change key="c" repo={e.repo} old={oldest.old} now={e.new} />);
+      if (run && /^0+$/.test(oldest.old) && /^0+$/.test(e.new)) {
+        // Made and gone again within the run (a merge queue's temporary branch): say both.
+        meta.push(<span key="c">created at <Oid repo={e.repo} oid={oldest.new} />, then deleted</span>);
+      } else if (refWords(e.ref).kind !== "pull" || describeUpdate(e.old, e.new) !== "deleted") meta.push(<Change key="c" repo={e.repo} old={oldest.old} now={e.new} />);
       break;
     }
     case "pull_request": {

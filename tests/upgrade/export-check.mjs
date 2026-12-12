@@ -56,13 +56,17 @@ export async function exportRestoreCheck({ base, admin, manifest, work, serveEmp
   const bad = await verifyExport(dir);
   if (bad.length) return [`the export isn't whole: ${bad.join("; ")}`];
 
-  const grant = async (cl, name) => {
-    for (const [who, role] of Object.entries(GRANTS)) await cl.json("PUT", `/api/repos/${name}/grants/${who}`, { body: { role } });
+  // A person (or an agent no one here owns) is invited, and accepts with their own token (threat review H6).
+  const grant = async (cl, name, at, principals) => {
+    for (const [who, role] of Object.entries(GRANTS)) {
+      const r = await cl.json("PUT", `/api/repos/${name}/grants/${who}`, { body: { role } });
+      if (r?.invitation) await client(at, principals[who].token).json("PATCH", `/api/v3/user/repository_invitations/${r.invitation.id}`);
+    }
   };
 
   // The same instance, a new name.
   await restoreRepo(c, dir, "upa-copy");
-  await grant(c, "upa-copy");
+  await grant(c, "upa-copy", base, manifest.principals);
   const same = await snapshot({ base, admin, manifest: aimed(manifest, "upa-copy"), work: join(work, "snap-copy") });
   for (const d of differences(want, asOriginal(same, "upa-copy"))) problems.push(`restored on the same instance: ${d}`);
 

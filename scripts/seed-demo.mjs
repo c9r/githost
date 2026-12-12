@@ -133,7 +133,9 @@ const migrator = await mk("migration-planner-for-legacy-billing-v2");
 await api("PUT", "/api/repos/atlas/grants/migration-planner-for-legacy-billing-v2", { role: "writer" });
 await clock(D + H + 30);
 const sam = await mk("reviewer-sam", "human");
-await api("PUT", "/api/repos/atlas/grants/reviewer-sam", { role: "reader" });
+// A person is invited, and accepts (threat review H6).
+const samInv = await api("PUT", "/api/repos/atlas/grants/reviewer-sam", { role: "reader" });
+await api("PATCH", `/api/v3/user/repository_invitations/${samInv.invitation.id}`, undefined, sam.token);
 // builder-7 does a lot: 60 commits on its own branch in ledger, pushed in 12 steps.
 const areas = ["schema", "importer", "reconcile", "currency", "audit", "export"];
 const verbs = ["Add", "Fix", "Refactor", "Test", "Speed up", "Document"];
@@ -287,6 +289,7 @@ await api("POST", "/api/v3/user/agents", { login: "rhea-nightly" }, human.token)
 await api("DELETE", "/api/v3/user/agents/rhea-nightly", undefined, human.token);
 // An org Rhea owns, with agents of its own for /orgs/routing/agents: one live, one revoked.
 await api("POST", "/api/orgs", { login: "routing", owners: [human.name] });
+await api("PATCH", "/api/v3/user/memberships/orgs/routing", { state: "active" }, human.token);
 await api("POST", "/api/v3/orgs/routing/agents", { login: "routing-triage", name: "Triage" }, human.token);
 await api("POST", "/api/v3/orgs/routing/agents", { login: "routing-deploy", name: "Deploys" }, human.token);
 await api("DELETE", "/api/v3/orgs/routing/agents/routing-deploy", undefined, human.token);
@@ -302,6 +305,37 @@ git(A, "fetch", "-q", "origin", "main"); git(A, "checkout", "-q", "-B", "docs/fo
 commit(A, docs, "Say that lookups ignore diacritics\n\nAgent-Session: https://claude.ai/code/session_01Dw2Fk8Qa", { "docs/api.md": "# Query API\n\n`GET /?q=<place>` returns `{name, lat, lon}` or 404. Queries match without diacritics: `Zurich` finds Zürich.\n" + API_TAIL }, ago(8));
 git(A, "push", "-q", "origin", "HEAD:refs/heads/docs/folding");
 await api("POST", "/api/repos/atlas/pulls", { title: "Say in the API doc that lookups ignore diacritics", head: "docs/folding", base: "main", body: "One sentence in docs/api.md, for #6." }, docs.token);
+// A merge queue on relay's main (docs/API.md "Merge queue"): three of builder-7's and planner's
+// pull requests in line, the first's merge group built and its check running, for the queue page
+// and a queued pull request's merge box. Nobody posts the groups' checks, so they stay in line.
+{
+  await api("POST", "/api/repos", { name: "relay", writers: ["planner", "builder-7"], readers: ["auditor"] });
+  const Q = join(WORK, "relay"); git(WORK, "clone", "-q", url("relay", planner), Q); git(Q, "checkout", "-q", "-b", "main");
+  commit(Q, planner, "Start the relay", { "README.md": "# relay\n\nForwards routing requests between regions.\n" }, ago(60));
+  git(Q, "push", "-q", "origin", "main");
+  await api("PUT", "/api/v3/repos/acceptance/relay/branches/main/protection", { required_status_checks: { strict: true, contexts: ["ci"] }, required_pull_request_reviews: null, enforce_admins: true, restrictions: null, merge_queue: { check_response_timeout_minutes: 60, grouping_strategy: "ALLGREEN", max_entries_to_build: 5, max_entries_to_merge: 5, min_entries_to_merge: 1, min_entries_to_merge_wait_minutes: 0, merge_method: "MERGE" } });
+  const qs = [
+    [builder, "retry-backoff", "Back off between relay retries", { "src/retry.ts": "export const BACKOFF_MS = [100, 400, 1600];\n" }],
+    [planner, "region-map", "Map eu-west to the Dublin relay", { "src/regions.ts": "export const REGIONS = { \"eu-west\": \"dub\" };\n" }],
+    [builder, "health-route", "Answer /healthz from the relay", { "src/health.ts": "export const health = () => new Response(\"ok\");\n" }],
+  ];
+  for (const [i, [who, branch, title, files]] of qs.entries()) {
+    git(Q, "remote", "set-url", "origin", url("relay", who));
+    git(Q, "checkout", "-q", "-B", branch, "main");
+    commit(Q, who, title, files, ago(40 - i * 5));
+    git(Q, "push", "-q", "origin", `HEAD:refs/heads/${branch}`);
+    const p = await api("POST", "/api/repos/relay/pulls", { title, head: branch, base: "main" }, who.token);
+    await api("POST", `/api/v3/repos/acceptance/relay/statuses/${p.head.sha}`, { state: "success", context: "ci" }, who.token);
+    await api("GET", `/api/repos/relay/pulls/${p.number}`); // mergeability computed, as atlas's are
+    await api("PUT", `/api/v3/repos/acceptance/relay/pulls/${p.number}/queue`, {}, who.token);
+  }
+  // Until the first group is built (the collab queue builds it), so the shots show it.
+  for (let i = 0; i < 40; i++) {
+    const q = await api("GET", "/api/v3/repos/acceptance/relay/merge-queue?branch=main");
+    if (q.entries.length && q.entries.every((e) => e.merge_group)) break;
+    await new Promise((ok) => setTimeout(ok, 250));
+  }
+}
 // The Overview checks a few unindexed reviews per view (a fixed number, for its budget), so the first
 // views after seeding say "unchecked" for the rest. Look at it as the viewer until it has them all
 // (bounded), so every shot shows the settled page, not whichever view came first.
