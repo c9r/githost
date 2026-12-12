@@ -72,6 +72,195 @@
   margin-bottom: var(--space-3);
 }
 
+/* ---- The activity feed (islands/ActivityFeed.tsx): one sheet, a row per act, read like the
+   Overview's "What the agents did": the mark in a gutter, the name and whom it acts for, the act
+   as a sentence at UI size, what someone wrote at reading color, then the commit and session. */
+.feed {
+  border: 1px solid var(--border-default);
+  background: var(--bg-canvas);
+  box-shadow: var(--shadow-card);
+  min-width: 0;
+}
+.feed-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3) var(--space-2) var(--card-pad);
+  background: var(--bg-subtle);
+  border-bottom: 1px solid var(--border-default);
+  font-size: var(--text-meta);
+  color: var(--fg-muted);
+}
+.feed-status {
+  display: inline-flex;
+  align-items: center;
+}
+.feed-head .btn-invisible {
+  color: var(--fg-muted);
+}
+.feed-head .btn-invisible:is(:hover, :focus-visible) {
+  color: var(--fg-default);
+}
+.feed-empty {
+  margin: 0;
+  padding: var(--space-6) var(--card-pad);
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+  text-align: center;
+}
+.feed-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.fe {
+  display: grid;
+  grid-template-columns: 1.5rem minmax(0, 1fr) auto;
+  gap: 0 var(--space-3);
+  align-items: start;
+  padding: var(--space-3) var(--card-pad);
+  border-top: 1px solid var(--border-muted);
+}
+.fe:first-child {
+  border-top: 0;
+}
+.fe[data-who="self"] {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.fe-mark {
+  display: flex;
+  padding-top: 0.0625rem;
+}
+.fe-main {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.fe-main p {
+  margin: 0;
+}
+.fe-line {
+  font-size: var(--text-sm);
+  line-height: 1.5rem;
+  color: var(--fg-default);
+  overflow-wrap: anywhere;
+}
+/* Links in the sentence: ink with a hairline underline (the cue that isn't color), clay on hover.
+   The name and the title stand out by weight instead, as names and row titles do everywhere. */
+.fe-line a,
+.fe-meta a {
+  color: var(--fg-default);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-decoration-color: var(--border-default);
+  text-underline-offset: 0.15em;
+}
+.fe-line a.fe-name,
+.fe-line a.fe-title {
+  font-weight: var(--fw-medium);
+  text-decoration: none;
+}
+.fe-line a:is(:hover, :focus-visible),
+.fe-meta a:is(:hover, :focus-visible) {
+  color: var(--fg-accent);
+  text-decoration-line: underline;
+  text-decoration-color: currentColor;
+}
+.fe-for {
+  color: var(--fg-muted);
+}
+.fe-num {
+  color: var(--fg-subtle);
+}
+.fe .ref {
+  max-width: 16rem;
+}
+/* What someone wrote: their words at reading color, set off by a rule, never muted. */
+.fe-quote {
+  margin-top: var(--space-1) !important;
+  padding-left: var(--space-3);
+  border-left: 2px solid var(--border-default);
+  font-size: var(--text-sm);
+  line-height: 1.45;
+  color: var(--fg-default);
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+}
+.fe-path {
+  color: var(--fg-muted);
+  font-size: var(--text-xs);
+  margin-right: var(--space-2);
+}
+.fe-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--space-4);
+  min-height: 24px;
+  font-size: var(--text-meta);
+  color: var(--fg-muted);
+}
+.fe-meta .mono,
+.fe-run .mono {
+  font-size: var(--text-xs);
+}
+.fe-oid {
+  display: inline-block;
+  line-height: 24px;
+}
+.fe-meta a.fe-session {
+  text-decoration: none;
+  color: var(--fg-muted);
+}
+.fe-host {
+  color: var(--fg-default);
+  font-weight: var(--fw-medium);
+}
+.fe-session:is(:hover, :focus-visible) .fe-host {
+  text-decoration: underline;
+}
+.fe-when {
+  font-size: var(--text-meta);
+  line-height: 1.5rem;
+  color: var(--fg-subtle);
+  white-space: nowrap;
+}
+.fe-run {
+  font-size: var(--text-meta);
+}
+.fe-run summary {
+  cursor: pointer;
+  color: var(--fg-muted);
+  width: fit-content;
+  min-height: 24px;
+  line-height: 24px;
+}
+.fe-run .run-list li {
+  align-items: baseline;
+}
+@media (max-width: 33.99rem) {
+  .fe {
+    grid-template-columns: 1.5rem minmax(0, 1fr);
+    padding: var(--space-3) var(--space-4);
+  }
+  .fe[data-who="self"] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .fe > .fe-when {
+    grid-column: -2;
+    grid-row: 2;
+  }
+  .fe .ref {
+    max-width: 12rem;
+  }
+}
+
 /* ---- Code, files, diffs */
 pre.message {
   white-space: pre-wrap;

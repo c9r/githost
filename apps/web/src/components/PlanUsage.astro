@@ -1,12 +1,11 @@
 ---
 /**
  * An account's plan and this month's usage (plans; GET /api/v3/user/plan or /orgs/:org/plan):
- * plain facts, the warnings when usage is past 80% of what the plan includes, and where refusing
+ * plain facts as settings rows (a thin neutral bar under each limit), the warnings when usage is past 80% of what the plan includes, and where refusing
  * starts. Shown only on hosts with plans (Me.plans).
  *
  * @example <PlanUsage plan={p} />
  */
-import Box from "./Box.astro";
 import Flash from "./Flash.astro";
 import Time from "./Time.astro";
 
@@ -40,41 +39,78 @@ const share = (used: number, included: number | null) => (included === null ? nu
 const minutesShare = share(p.ci_minutes.used, p.ci_minutes.included);
 const storageShare = share(p.storage.used_bytes, p.storage.included_bytes);
 const month = new Date(p.period.start).toLocaleString("en-US", { month: "long", timeZone: "UTC" });
+const H = `h${level}` as "h2" | "h3";
+const hid = `${id ?? "plan"}-h`;
 ---
-<Box title={`${p.plan.label} plan`} level={level} id={id}>
-  <div class="stack">
-    {p.warnings.map((w) => (
-      <Flash variant="attention" title={w.level === 100 ? "Over what the plan includes." : "Nearly at what the plan includes."} live={false}>{w.message}</Flash>
-    ))}
-    {(p.plan.price || p.plan.description) && <p>{[p.plan.price, p.plan.description].filter(Boolean).join(". ")}</p>}
-    <dl class="facts">
-      <dt>CI minutes in {month}</dt>
-      <dd>
-        {num(p.ci_minutes.used)}{p.ci_minutes.included === null ? <span class="muted"> no limit</span> : ` of ${num(p.ci_minutes.included)}`}
+<section class="set-sec plan" id={id} aria-labelledby={hid}>
+  <div class="set-head">
+    <H id={hid}>{p.plan.label} plan</H>
+    {p.plan.price && <p class="set-count">{p.plan.price}</p>}
+  </div>
+  {p.plan.description && <p class="set-sub">{p.plan.description}</p>}
+  {p.warnings.map((w) => (
+    <Flash variant="attention" title={w.level === 100 ? "Over what the plan includes." : "Nearly at what the plan includes."} live={false}>{w.message}</Flash>
+  ))}
+  <dl class="set-sheet plan-facts">
+    <div class="set-row">
+      <dt class="set-row-h">CI minutes in {month}</dt>
+      <dd class="plan-val">
+        <span>{num(p.ci_minutes.used)}{p.ci_minutes.included === null ? <span class="muted"> used, no limit</span> : <span class="muted"> of {num(p.ci_minutes.included)}</span>}</span>
         {minutesShare !== null && <span class="plan-bar" aria-hidden="true"><span style={`width: ${(minutesShare * 100).toFixed(1)}%`}></span></span>}
       </dd>
-      <dt>Storage</dt>
-      <dd>
-        {bytes(p.storage.used_bytes)}{p.storage.included_bytes === null ? <span class="muted"> no limit</span> : ` of ${bytes(p.storage.included_bytes)}`}
+    </div>
+    <div class="set-row">
+      <dt class="set-row-h">Storage</dt>
+      <dd class="plan-val">
+        <span>{bytes(p.storage.used_bytes)}{p.storage.included_bytes === null ? <span class="muted"> used, no limit</span> : <span class="muted"> of {bytes(p.storage.included_bytes)}</span>}</span>
         {storageShare !== null && <span class="plan-bar" aria-hidden="true"><span style={`width: ${(storageShare * 100).toFixed(1)}%`}></span></span>}
       </dd>
-      {p.repositories.included !== null && <><dt>Repositories</dt><dd>up to {num(p.repositories.included)}</dd></>}
-      {p.agents.included !== null && <><dt>Agents</dt><dd>{num(p.agents.count)} of {num(p.agents.included)}</dd></>}
-      <dt>CI minutes start again</dt>
-      <dd><Time at={Date.parse(p.period.end)} format="long" /> (UTC)</dd>
-    </dl>
-    <p class="muted">
-      A CI minute is a minute of one job running, rounded up per job.
-      Past 80% and 100% of what the plan includes, githost says so here, in your notifications and on every push.
-      {p.ci_minutes.refused_at !== null && <>New CI runs wait from {num(p.ci_minutes.refused_at)} minutes; jobs already running always finish. </>}
-      {p.storage.refused_at_bytes !== null && <>Pushes wait from {bytes(p.storage.refused_at_bytes)} stored. </>}
-      Pushes never count against minutes. Clones, fetches and the API keep working, and nothing is deleted.
-    </p>
-  </div>
-</Box>
+    </div>
+    {p.repositories.included !== null && (
+      <div class="set-row"><dt class="set-row-h">Repositories</dt><dd class="plan-val"><span><span class="muted">up to</span> {num(p.repositories.included)}</span></dd></div>
+    )}
+    {p.agents.included !== null && (
+      <div class="set-row">
+        <dt class="set-row-h">Agents</dt>
+        <dd class="plan-val">
+          <span>{num(p.agents.count)}<span class="muted"> of {num(p.agents.included)}</span></span>
+          <span class="plan-bar" aria-hidden="true"><span style={`width: ${((share(p.agents.count, p.agents.included) ?? 0) * 100).toFixed(1)}%`}></span></span>
+        </dd>
+      </div>
+    )}
+    <div class="set-row">
+      <dt class="set-row-h">CI minutes start again</dt>
+      <dd class="plan-val"><span><Time at={Date.parse(p.period.end)} format="long" /> <span class="muted">(UTC)</span></span></dd>
+    </div>
+  </dl>
+  <p class="plan-note">
+    A CI minute is a minute of one job running, rounded up per job.
+    Past 80% and 100% of what the plan includes, githost says so here, in your notifications and on every push.{" "}
+    {p.ci_minutes.refused_at !== null && <>New CI runs wait from {num(p.ci_minutes.refused_at)} minutes; jobs already running always finish. </>}
+    {p.storage.refused_at_bytes !== null && <>Pushes wait from {bytes(p.storage.refused_at_bytes)} stored. </>}
+    Pushes never count against minutes. Clones, fetches and the API keep working, and nothing is deleted.
+  </p>
+</section>
 <style>
-  /* A limit's share as a thin neutral bar (design-director, 2026-12-11): ink on the inset surface,
+  .plan-facts { margin: 0; }
+  .plan-facts dd { margin: 0; }
+  /* The value on the right, tabular, with its limit's bar under it at a fixed width so the rows line up. */
+  .plan-val {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: var(--space-1);
+    font-size: var(--text-sm);
+    font-variant-numeric: tabular-nums;
+    text-align: right;
+  }
+  /* A limit's share as a thin neutral bar (design-director, 2026-12-11): ink on a hairline-colored track (the inset surface vanishes on a dark sheet),
      square ends, no warning colors as it fills; the text carries the number. */
-  .plan-bar { display: block; height: 4px; margin-block: var(--space-1); background: var(--bg-inset); }
+  .plan-bar { display: block; width: 12rem; height: 4px; background: var(--border-default); }
   .plan-bar > span { display: block; height: 100%; background: var(--fg-default); }
+  .plan-note { margin: 0; max-width: 46rem; font-size: var(--text-meta); color: var(--fg-muted); }
+  @media (max-width: 33.99rem) {
+    .plan-val { align-items: flex-start; text-align: left; width: 100%; }
+    .plan-bar { width: 100%; }
+  }
 </style>

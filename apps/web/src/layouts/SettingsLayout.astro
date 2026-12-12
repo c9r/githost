@@ -6,6 +6,11 @@
  * lib/nav.ts (repoSettingsNav, userSettingsNav) and show only when their page exists. Below
  * 768px the navigation sits above the page as a SubNav-like row.
  *
+ * Entries with a `group` (SettingsLink.group, e.g. "Instance" for an administrator's settings)
+ * are listed under that group's heading after the ungrouped ones, in registry order.
+ * The page column is a reading width (48rem): settings are forms and rows, and a field the width
+ * of the window is hard to scan.
+ *
  * @example <SettingsLayout title="Access" repo={{ name, detail: repo }} current="access">…</SettingsLayout>
  */
 import Icon from "../components/Icon.astro";
@@ -25,21 +30,23 @@ const { title, repo, current } = Astro.props;
 const me = Astro.locals.me;
 const links: SettingsLink[] = repo ? repoSettingsNav(repo.name) : userSettingsNav({ admin: me?.admin, human: me?.kind === "human", plans: !!me?.plans });
 const label = repo ? "Repository settings" : "Your settings";
-// Ungrouped entries first, under the scope's title; then each group under its own heading.
-const groups: { title: string; links: SettingsLink[] }[] = [{ title: repo ? "Settings" : "Your settings", links: links.filter((l) => !l.group) }];
-for (const l of links.filter((x) => x.group)) {
-  const g = groups.find((x) => x.title === l.group);
-  if (g) g.links.push(l);
-  else groups.push({ title: l.group!, links: [l] });
+// Ungrouped entries first, then each group under its heading, in the order the registry gives.
+const groups: { title: string | null; links: SettingsLink[] }[] = [];
+for (const l of links) {
+  const t = l.group ?? null;
+  const g = groups.find((x) => x.title === t) ?? (groups.push({ title: t, links: [] }), groups.at(-1)!);
+  g.links.push(l);
 }
+groups.sort((a, b) => Number(a.title !== null) - Number(b.title !== null));
 ---
 <Layout title={repo ? `${title} · Settings · ${repo.name}` : `${title} · Settings`} repo={repo ? { name: repo.name, tab: "settings", detail: repo.detail } : undefined} section={repo ? undefined : null}>
   <div class="settings">
     <nav class="settings-nav" aria-label={label}>
-      {groups.map((g, i) => (
+      <p class="settings-nav-title" aria-hidden="true">{repo ? "Settings" : "Your settings"}</p>
+      {groups.map((g) => (
         <>
-          <p class="settings-nav-title" aria-hidden="true">{g.title}</p>
-          <ul aria-label={i > 0 ? g.title : undefined}>
+          {g.title && <p class="settings-nav-group" aria-hidden="true">{g.title}</p>}
+          <ul aria-label={g.title ?? undefined}>
             {g.links.map((l) => <li><a href={l.href} aria-current={l.key === current ? "page" : undefined}><Icon name={l.icon} />{l.label}</a></li>)}
           </ul>
         </>
@@ -53,23 +60,35 @@ for (const l of links.filter((x) => x.group)) {
 <style>
   .settings {
     display: grid;
-    grid-template-columns: minmax(0, 14rem) minmax(0, 1fr);
-    gap: var(--space-6);
+    grid-template-columns: minmax(0, 14rem) minmax(0, 48rem);
+    gap: var(--space-7);
     align-items: start;
   }
-  .settings-nav ul + .settings-nav-title {
-    margin-top: var(--space-4);
+  .settings-nav {
+    position: sticky;
+    top: var(--space-4);
+    padding-top: var(--space-1);
   }
-  .settings-nav-title {
-    font-size: var(--text-xs);
+  .settings-nav-title,
+  .settings-nav-group {
+    margin: 0;
+    font-size: var(--text-meta);
     font-weight: var(--fw-semibold);
     color: var(--fg-muted);
     padding: 0 var(--space-2) var(--space-2);
+  }
+  .settings-nav-group {
+    margin-top: var(--space-5);
+    padding-top: var(--space-4);
+    border-top: 1px solid var(--border-muted);
   }
   .settings-nav ul {
     list-style: none;
     margin: 0;
     padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
   }
   .settings-nav a {
     position: relative;
@@ -80,6 +99,8 @@ for (const l of links.filter((x) => x.group)) {
     padding: 0 var(--space-2);
     border-radius: var(--radius-md);
     color: var(--fg-default);
+    font-size: var(--text-sm);
+    text-decoration: none;
   }
   .settings-nav a :global(.octicon) {
     color: var(--fg-muted);
@@ -106,16 +127,23 @@ for (const l of links.filter((x) => x.group)) {
       grid-template-columns: minmax(0, 1fr);
       gap: var(--space-4);
     }
-    .settings-nav-title {
-      display: none;
-    }
     /* Secondary navigation, as a SubNav: on phones it wraps, so no item hides off the edge. */
-    .settings-nav ul {
+    .settings-nav {
+      position: static;
       display: flex;
       flex-wrap: wrap;
       gap: var(--space-1);
       border-bottom: 1px solid var(--border-default);
       padding-bottom: var(--space-2);
+    }
+    .settings-nav-title,
+    .settings-nav-group {
+      display: none;
+    }
+    .settings-nav ul {
+      flex-direction: row;
+      flex-wrap: wrap;
+      gap: var(--space-1);
     }
     .settings-nav a {
       white-space: nowrap;

@@ -1,0 +1,333 @@
+---
+/**
+ * A search page's body: the field first, then one sheet with the kinds as tabs and the count in
+ * its head, quiet lines (the API's scope hint, with links that rerun the query in a scope), and
+ * the results as rows. Global /search and a repository's search render through it, so the two
+ * read as one family. The page runs the query; this only shows it.
+ *
+ * @example <SearchView kinds={KINDS} type="code" q={q} action={here} result={{ code }} … />
+ */
+import Button from "./Button.astro";
+import Flash from "./Flash.astro";
+import Icon from "./Icon.astro";
+import Label from "./Label.astro";
+import Oid from "./Oid.astro";
+import Ref from "./Ref.astro";
+import SubNav from "./SubNav.astro";
+import Time from "./Time.astro";
+import ListRow from "./collab/ListRow.astro";
+import type { IconName } from "./icons";
+import type { CodeSearch, SearchCommit, SearchIssue, SearchPage, SearchRepo } from "../lib/api";
+import { blobPath, commitPath, issuePath, pullPath, repoPath } from "../lib/format";
+
+export interface SearchKind {
+  key: string;
+  label: string;
+  icon: IconName;
+  noun: [string, string];
+  hint: string;
+  placeholder: string;
+}
+interface Props {
+  kinds: SearchKind[];
+  type: string;
+  q: string;
+  /** The form's action, and the fields it carries besides q. */
+  action: string;
+  hidden?: Record<string, string>;
+  tabHref: (key: string) => string;
+  pageHref: (n: number) => string;
+  pageNo: number;
+  perPage: number;
+  code?: CodeSearch | null;
+  repos?: SearchPage<SearchRepo> | null;
+  commits?: SearchPage<SearchCommit> | null;
+  issues?: SearchPage<SearchIssue> | null;
+  error?: string | null;
+  /** The API's hint for a query without a scope, and the scopes as links that rerun it. */
+  scopeHint?: string | null;
+  scopeLinks?: { label: string; href: string }[];
+  /** A repository's own search: rows don't repeat it (unless the query names others). */
+  within?: string | null;
+  /** What the empty sheet says before a query. */
+  start: { title: string; text: string };
+  /** The field's visible label. */
+  label: string;
+}
+const { kinds, type, q, action, hidden = {}, tabHref, pageHref, pageNo, perPage, code = null, repos = null, commits = null, issues = null, error = null, scopeHint = null, scopeLinks = [], within = null, start, label } = Astro.props;
+const K = kinds.find((k) => k.key === type) ?? kinds[0]!;
+const result = (code ?? repos ?? commits ?? issues) as { total_count: number; incomplete_results: boolean; items: unknown[] } | null;
+const total = result?.total_count ?? 0;
+const waiting = (code?.unindexed ?? []).map((r) => r.replace(/^acceptance\//, ""));
+const lastPage = Math.max(1, Math.min(50, Math.ceil(Math.min(total, 1000) / perPage)));
+function pieces(fragment: string, matches: { indices: [number, number] }[]): [string, boolean][] {
+  const out: [string, boolean][] = [];
+  let at = 0;
+  for (const { indices: [s, e] } of [...matches].sort((a, b) => a.indices[0] - b.indices[0])) {
+    if (s < at) continue;
+    if (s > at) out.push([fragment.slice(at, s), false]);
+    out.push([fragment.slice(s, e), true]);
+    at = e;
+  }
+  if (at < fragment.length) out.push([fragment.slice(at), false]);
+  return out;
+}
+// A code result's commit, from its API url (`…/contents/<path>?ref=<sha>`).
+const refOf = (apiUrl: string) => new URL(apiUrl).searchParams.get("ref") ?? "";
+// The repository as lib/format.ts's helpers take it: a flat name for acceptance's, else owner/name.
+const repoOf = (r: { name: string; full_name: string; owner: { login: string } }) => (r.owner.login.toLowerCase() === "acceptance" ? r.name : r.full_name);
+const ms = (d: string | null) => (d ? Date.parse(d) : null);
+/** Whether a row names its repository: always on global search; in a repository's, only when the query reaches others. */
+const showRepo = (r: { name: string; full_name: string; owner: { login: string } }) => !within || repoOf(r) !== within;
+const many = !within || /(^|\s)repo:/.test(q);
+---
+<div class="sr">
+  <form class="sr-form" role="search" aria-label={label} action={action} method="get">
+    <label for="q" class="sr-label">{label}</label>
+    <div class="sr-row">
+      <span class="sr-field">
+        <Icon name="search" />
+        <input id="q" type="search" name="q" value={q} aria-describedby="q-hint" autofocus={!q} placeholder={K.placeholder} />
+      </span>
+      {Object.entries({ type, ...hidden }).map(([k, v]) => <input type="hidden" name={k} value={v} />)}
+      <Button variant="primary" type="submit" size="lg">Search</Button>
+    </div>
+    <p id="q-hint" class="sr-hint">{K.hint}</p>
+    <slot name="scope" />
+  </form>
+
+  <section class="sr-sheet" aria-labelledby="results-h">
+    <div class="sr-head">
+      <SubNav label="Search type" items={kinds.map((k) => ({ label: k.label, href: tabHref(k.key), icon: k.icon, current: k.key === K.key }))} />
+      {result && (
+        <div class="sr-count">
+          <h2 id="results-h" aria-live="polite">{total === 0 ? "No results" : `${total.toLocaleString("en")} ${total === 1 ? K.noun[0] : K.noun[1]}`}</h2>
+          {lastPage > 1 && <span class="sr-page">page {pageNo} of {lastPage}</span>}
+        </div>
+      )}
+      {!result && <h2 id="results-h" class="sr-only">Results</h2>}
+    </div>
+
+    {(error || waiting.length > 0 || (result?.incomplete_results && waiting.length === 0)) && (
+      <div class="sr-notes">
+        {error && <Flash variant="danger" title="Can't search that." live>{error.includes("\n") ? <pre class="query-error">{error}</pre> : error}</Flash>}
+        {waiting.length > 0 && (
+          <Flash variant="attention" title="Not indexed yet.">
+            {waiting.length === 1 ? `${waiting[0]} isn't` : `${waiting.slice(0, 3).join(", ")}${waiting.length > 3 ? ` and ${waiting.length - 3} more` : ""} aren't`} indexed yet, so {waiting.length === 1 ? "it isn't" : "they aren't"} in these results. Indexing starts a few seconds after a push to the default branch; reload in a moment.
+          </Flash>
+        )}
+        {result?.incomplete_results && waiting.length === 0 && (
+          <Flash variant="attention" title="Possibly incomplete.">A repository's index is still being built, or the search stopped at its time limit. Reload in a moment.</Flash>
+        )}
+      </div>
+    )}
+
+    {scopeHint && (
+      <p class="sr-line" role="status">
+        {scopeHint}
+        {scopeLinks.length > 0 && <> Search {scopeLinks.map((l, i) => <>{i > 0 && (i === scopeLinks.length - 1 ? " or " : ", ")}<a href={l.href}>{l.label}</a></>)}.</>}
+      </p>
+    )}
+    <slot name="lines" />
+
+    {!q && !error && !result && (
+      <div class="sr-start">
+        <Icon name="search" size={24} />
+        <p class="sr-start-h">{start.title}</p>
+        <p class="sr-start-t">{start.text}</p>
+      </div>
+    )}
+
+    {result && result.items.length === 0 && (
+      <div class="sr-start">
+        <Icon name="search" size={24} />
+        <p class="sr-start-h">No {K.noun[1]} matched</p>
+        <p class="sr-start-t">{q ? <>Nothing matched <span class="mono">{q}</span>.</> : "Nothing here yet."} Indexing runs a few seconds after each push to a default branch.</p>
+      </div>
+    )}
+
+    {result && result.items.length > 0 && code && (
+      <ol class="sr-files" aria-labelledby="results-h">
+        {code.items.map((it, n) => {
+          const where = many ? `${it.repository.full_name}/${it.path}` : it.path;
+          const dup = code!.items.slice(0, n).some((x) => x.repository.full_name === it.repository.full_name && x.path === it.path);
+          return (
+            <li class="sr-file">
+              <p class="sr-file-h">
+                <Icon name="file" />
+                {showRepo(it.repository) && <><a class="sr-repo" href={repoPath(repoOf(it.repository))}>{it.repository.name}</a><span class="sr-sep" aria-hidden="true">/</span></>}
+                <a class="sr-path" href={blobPath(repoOf(it.repository), refOf(it.url), it.path)}>{it.path}</a>
+                {it.language && <span class="sr-lang">{it.language}</span>}
+              </p>
+              {it.text_matches && it.text_matches.length > 0 && (
+                <div class="sr-code" tabindex="0" role="region" aria-label={`Matches in ${where}${dup ? ` (${n + 1})` : ""}`}>
+                  <table class="code">
+                    <tbody>
+                      {it.text_matches.map((m) => (
+                        <tr>
+                          <td class="ln">{m.line ?? ""}</td>
+                          <td>{pieces(m.fragment, m.matches).map(([t, hit]) => (hit ? <mark>{t}</mark> : t))}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </li>
+          );
+        })}
+      </ol>
+    )}
+
+    {result && result.items.length > 0 && repos && (
+      <ol class="sr-rows" aria-labelledby="results-h">
+        {repos.items.map((r) => (
+          <li class="sr-hit">
+            <span class="sr-icon"><Icon name="repo" /></span>
+            <div class="sr-body">
+              <h3 class="sr-title"><a href={repoPath(repoOf(r))}>{r.full_name}</a> <Label size="sm">Private</Label></h3>
+              {r.description && <p class="sr-desc">{r.description}</p>}
+              <p class="sr-meta">
+                {r.default_branch ? <span>default <Ref name={r.default_branch} /></span> : <span>Nothing pushed yet</span>}
+                {ms(r.pushed_at) !== null && <span class="sr-dot">pushed <Time at={ms(r.pushed_at)!} /></span>}
+              </p>
+            </div>
+          </li>
+        ))}
+      </ol>
+    )}
+
+    {result && result.items.length > 0 && commits && (
+      <ol class="sr-rows" aria-labelledby="results-h">
+        {commits.items.map((c) => {
+          const [subject, ...rest] = c.commit.message.trim().split("\n");
+          const body = rest.join("\n").trim();
+          return (
+            <li class="sr-hit">
+              <span class="sr-icon"><Icon name="git-commit" /></span>
+              <div class="sr-body">
+                <h3 class="sr-title"><a href={commitPath(repoOf(c.repository), c.sha)}>{subject}</a>{c.parents.length > 1 && <> <Label size="sm">merge</Label></>}</h3>
+                {body && <p class="sr-desc sr-clamp">{body}</p>}
+                <p class="sr-meta">
+                  {showRepo(c.repository) && <a href={repoPath(repoOf(c.repository))}>{c.repository.full_name}</a>}
+                  <span class:list={[{ "sr-dot": showRepo(c.repository) }]}>{c.commit.author.name} committed <Time at={Date.parse(c.commit.committer.date)} /></span>
+                </p>
+              </div>
+              <span class="sr-side"><Oid oid={c.sha} href={commitPath(repoOf(c.repository), c.sha)} /></span>
+            </li>
+          );
+        })}
+      </ol>
+    )}
+
+    {result && result.items.length > 0 && issues && (
+      <ul class="sr-list" aria-labelledby="results-h">
+        {issues.items.map((i) => {
+          const pr = !!i.pull_request;
+          const href = pr ? pullPath(repoOf(i.repository), i.number) : issuePath(repoOf(i.repository), i.number);
+          return (
+            <ListRow kind={pr ? "pull" : "issue"} state={i.state === "open" ? "open" : "closed"} reason={i.state_reason} merged={!!i.pull_request?.merged_at} draft={!!i.draft} href={href} title={i.title}>
+              <Fragment slot="labels">{i.labels.map((l) => <Label size="sm">{l.name}</Label>)}</Fragment>
+              <Fragment slot="meta">{showRepo(i.repository) && <><a href={repoPath(repoOf(i.repository))}>{i.repository.full_name}</a> </>}#{i.number} · {pr ? "pull request" : "issue"} by {i.user?.login ?? "someone"} · updated <Time at={Date.parse(i.updated_at)} /></Fragment>
+              {i.comments > 0 && <span slot="side" class="sr-comments"><Icon name="comment" size={16} />{i.comments}<span class="sr-only"> {i.comments === 1 ? "comment" : "comments"}</span></span>}
+            </ListRow>
+          );
+        })}
+      </ul>
+    )}
+  </section>
+
+  {result && lastPage > 1 && (
+    <nav class="pager" aria-label="Result pages">
+      <Button href={pageNo > 1 ? pageHref(pageNo - 1) : undefined} disabled={pageNo <= 1}>Previous</Button>
+      <Button href={pageNo < lastPage ? pageHref(pageNo + 1) : undefined} disabled={pageNo >= lastPage}>Next</Button>
+    </nav>
+  )}
+</div>
+<style>
+  :global(.sr-line) {
+    margin: 0;
+    padding: var(--space-4) var(--card-pad);
+    font-size: var(--text-sm);
+    color: var(--fg-muted);
+  }
+  :global(.sr-line + .sr-line) { padding-top: 0; }
+  :global(.sr-line a) { color: var(--fg-default); font-weight: var(--fw-medium); }
+  :global(.sr-line) + :is(.sr-files, .sr-rows, .sr-list, .sr-start) { border-top: 1px solid var(--border-muted); }
+  :global(.sr-scope) { margin: 0; font-size: var(--text-sm); color: var(--fg-muted); }
+  :global(.sr-scope strong) { color: var(--fg-default); font-weight: var(--fw-medium); }
+  :global(.sr-scope a) { margin-left: var(--space-2); }
+  .sr { display: flex; flex-direction: column; gap: var(--space-5); }
+  /* The question first: one wide field on a sheet, the qualifiers it understands under it. */
+  .sr-form { display: flex; flex-direction: column; gap: var(--space-2); }
+  .sr-label { font-size: var(--text-sm); font-weight: var(--fw-medium); }
+  .sr-row { display: flex; gap: var(--space-2); }
+  .sr-field { flex: 1; min-width: 0; position: relative; display: flex; align-items: center; }
+  .sr-field > :global(svg) { position: absolute; left: var(--space-3); color: var(--fg-muted); pointer-events: none; }
+  .sr-field input { flex: 1; min-width: 0; height: var(--control-lg); padding-left: 2.25rem; font-size: var(--text-body); box-shadow: var(--shadow-card); }
+  .sr-hint { margin: 0; font-size: var(--text-meta); color: var(--fg-muted); max-width: 70rem; }
+  .query-error { margin: var(--space-1) 0 0; white-space: pre-wrap; }
+  /* The results: one sheet, the kinds as tabs in its head (as a list's states are), the count at its right. */
+  .sr-sheet { border: 1px solid var(--border-default); background: var(--bg-canvas); box-shadow: var(--shadow-card); min-width: 0; }
+  .sr-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-4); padding: var(--space-2) var(--card-pad); border-bottom: 1px solid var(--border-default); background: var(--bg-subtle); }
+  .sr-head :global(.subnav ul) { gap: var(--space-1); border: 0; background: transparent; }
+  .sr-head :global(.subnav li + li) { border-left: 0; }
+  .sr-head :global(.subnav a) { border: 0; background: transparent; color: var(--fg-muted); font-weight: var(--fw-medium); padding: var(--space-2); min-height: 2rem; box-shadow: inset 0 -2px 0 transparent; }
+  .sr-head :global(.subnav a:hover) { color: var(--fg-default); background: transparent; }
+  .sr-head :global(.subnav a[aria-current="page"]) { background: transparent; color: var(--fg-default); box-shadow: inset 0 -2px 0 var(--fg-accent); }
+  .sr-head :global(.subnav a .octicon) { color: inherit; }
+  .sr-count { display: flex; align-items: baseline; gap: var(--space-2); }
+  .sr-count h2 { margin: 0; font-size: var(--text-sm); font-weight: var(--fw-medium); }
+  .sr-page { font-size: var(--text-sm); color: var(--fg-muted); }
+  .sr-notes { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-4) var(--card-pad); }
+  .sr-notes + :is(.sr-files, .sr-rows, .sr-list, .sr-start) { border-top: 1px solid var(--border-muted); }
+  .sr-start { display: flex; flex-direction: column; align-items: center; gap: var(--space-1); padding: var(--space-8) var(--card-pad); text-align: center; color: var(--fg-muted); }
+  .sr-start p { margin: 0; }
+  .sr-start-h { font-size: var(--text-md); font-weight: var(--fw-semibold); color: var(--fg-default); margin-top: var(--space-2) !important; }
+  .sr-start-t { font-size: var(--text-sm); max-width: 34rem; }
+  /* Code: each file a section of the sheet, its path as the head, the matching lines sunk below. */
+  .sr-files, .sr-rows, .sr-list { list-style: none; margin: 0; padding: 0; }
+  .sr-file { padding: var(--space-4) var(--card-pad); }
+  .sr-file + .sr-file { border-top: 1px solid var(--border-muted); }
+  .sr-file-h { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); margin: 0 0 var(--space-2); font-size: var(--text-sm); }
+  .sr-file-h > :global(svg) { color: var(--fg-muted); }
+  .sr-repo { color: var(--fg-muted); text-decoration: none; }
+  .sr-sep { color: var(--fg-subtle); }
+  .sr-path { font-family: var(--font-mono); font-size: var(--text-meta); font-weight: var(--fw-medium); color: var(--fg-default); text-decoration: none; overflow-wrap: anywhere; }
+  .sr-file-h a:is(:hover, :focus-visible) { color: var(--fg-accent); text-decoration: underline; }
+  .sr-lang { margin-left: auto; font-size: var(--text-xs); color: var(--fg-muted); }
+  .sr-code { overflow-x: auto; border: 1px solid var(--border-muted); background: var(--bg-inset); }
+  .sr-code table { border-collapse: collapse; width: 100%; font-family: var(--font-mono); font-size: var(--text-xs); }
+  .sr-code td { padding: 2px var(--space-3); white-space: pre; vertical-align: top; }
+  .sr-code td.ln { width: 1%; text-align: right; color: var(--fg-subtle); user-select: none; border-right: 1px solid var(--border-muted); }
+  /* Repositories and commits: rows like a list's, an icon in the gutter. */
+  .sr-hit { display: grid; grid-template-columns: 1.25rem minmax(0, 1fr) auto; gap: var(--space-1) var(--space-3); align-items: start; padding: var(--space-3) var(--card-pad); }
+  .sr-hit + .sr-hit { border-top: 1px solid var(--border-muted); }
+  .sr-icon { color: var(--fg-muted); padding-top: 3px; }
+  .sr-body { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+  .sr-body p { margin: 0; }
+  .sr-title { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); font-size: var(--text-body); font-weight: var(--fw-normal); line-height: 1.4; }
+  .sr-title a { font-weight: var(--fw-medium); color: var(--fg-default); text-decoration: none; overflow-wrap: anywhere; }
+  .sr-title a:is(:hover, :focus-visible) { color: var(--fg-accent); text-decoration: underline; }
+  .sr-desc { font-size: var(--text-sm); color: var(--fg-default); white-space: pre-wrap; overflow-wrap: anywhere; }
+  .sr-clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; }
+  .sr-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--space-2); min-height: 24px; font-size: var(--text-meta); color: var(--fg-muted); }
+  .sr-meta a { color: var(--fg-default); text-decoration: underline; text-decoration-color: var(--border-default); line-height: 24px; }
+  .sr-meta a:is(:hover, :focus-visible) { color: var(--fg-accent); text-decoration-color: currentColor; }
+  .sr-dot::before { content: "·"; margin-right: var(--space-2); color: var(--fg-subtle); }
+  .sr-side { padding-top: 3px; }
+  /* Issues and pull requests: the lists' own rows (ListRow), state disc, title, meta. */
+  .sr-list { display: grid; grid-template-columns: calc(2rem + var(--card-pad)) minmax(0, 1fr) minmax(0, max-content) max-content; padding-right: var(--card-pad); }
+  .sr-list :global(.lr-meta a) { color: var(--fg-default); text-decoration: underline; text-decoration-color: var(--border-default); }
+  .sr-comments { display: inline-flex; align-items: center; gap: var(--space-1); font-size: var(--text-meta); color: var(--fg-muted); }
+  @media (max-width: 47.99rem) { .sr-list { grid-template-columns: 1fr; padding: 0 var(--space-4); } }
+  @media (max-width: 33.99rem) {
+    .sr-row :global(.btn) { padding-inline: var(--space-3); }
+    .sr-file, .sr-hit { padding-inline: var(--space-4); }
+    .sr-hit { grid-template-columns: 1.25rem minmax(0, 1fr); }
+    .sr-side { grid-column: 2; padding-top: 0; }
+    .sr-head { padding-inline: var(--space-2); }
+  }
+  .pager { display: flex; justify-content: center; gap: var(--space-2); }
+  mark { background: var(--bg-attention-subtle); color: inherit; border-radius: var(--radius-sm); outline: 1px solid var(--fg-attention); }
+</style>

@@ -1,0 +1,29 @@
+---
+/**
+ * "Continue with GitHub": one sign-in provider as a full-width button with its mark in ink,
+ * never the provider's colors (they'd outshout the page, and three of them would be three
+ * primaries). Posts to the gateway's /signin/<id>, which starts the flow.
+ *
+ * @example <ProviderButton id="github" name="GitHub" next="/" />
+ */
+import ProviderMark from "./ProviderMark.astro";
+interface Props {
+  id: string;
+  name: string;
+  /** Where to land after signing in. */
+  next?: string;
+  /** Hidden `intent` (claim, link). */
+  intent?: string;
+  /** The button's words; default "Continue with <name>". */
+  label?: string;
+}
+const { id, name, next, intent, label } = Astro.props;
+---
+<form method="post" action={`/signin/${encodeURIComponent(id)}`} class="provider-form">
+  {next && <input type="hidden" name="next" value={next} />}
+  {intent && <input type="hidden" name="intent" value={intent} />}
+  <button class="btn btn-lg provider-btn" type="submit">
+    <ProviderMark id={id} />
+    <span>{label ?? `Continue with ${name}`}</span>
+  </button>
+</form>
