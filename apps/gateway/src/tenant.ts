@@ -33,36 +33,11 @@ import {
  * tenant can reach another's: a request names the object by the tenant's id, which the directory
  * (Registry, DB_ACCOUNTS) gives.
  *
- * Writers: the `index` consumer (ingest, one call per tenant per batch: src/events/queue.ts), and
- * the Index's bounded backfill (absorb). Every write is idempotent, as the Index's are: events by
- * (repository id, seq), state by the repository's state version, membership and grants by seq.
+ * Writer: the `index` consumer (ingest, one call per tenant per batch: src/events/queue.ts). Every
+ * write is idempotent: events by (repository id, seq), state by the repository's state version,
+ * membership and grants by seq. (v0.1.0 filled each tenant from the Index it replaced; v0.2.0
+ * deleted the Index: docs/UPGRADING.md, "Required stops".)
  */
-
-/** What a backfill page carries: rows as the Index holds them, by table (src/events/index-do.ts tenantBackfill). */
-export type AbsorbRows = {
-  accounts?: { login: string; id: number | null; type: string | null; bot_owner: string | null; seq: number }[];
-  org_members?: { login: string; role: string | null; seq: number }[];
-  org_base?: { base: string | null; seq: number }[];
-  teams?: { tid: number; slug: string | null; deleted: number; seq: number }[];
-  team_members?: { tid: number; login: string; present: number; seq: number }[];
-  repos?: {
-    id: number;
-    repo: string;
-    created_at: number | null;
-    visibility: string;
-    head: string | null;
-    refs: number;
-    updated_at: number | null;
-    last_push: string | null;
-    open_reviews: number;
-    state_v: number;
-    seen_seq: number;
-  }[];
-  access?: { rid: number; login: string; role: string | null; refs: string | null; seq: number }[];
-  team_grants?: { rid: number; tid: number; role: string | null; seq: number }[];
-  review_index?: { rid: number; repo: string; kind: string; number: number; state: string; updated_at: number; data: string; v: number }[];
-  feed?: { rid: number; repo: string; repo_seq: number; type: string; agent: string; agent_id: number | null; kind: string; at: number; data: string }[];
-};
 
 /** This class's schema migrations, in the order they apply. Append only (docs/UPGRADING.md). */
 export const TENANT_MIGRATIONS: readonly Migration[] = [
@@ -228,7 +203,7 @@ export class Tenant extends DurableObject<Env> {
   /**
    * Apply this tenant's messages from one batch (the consumer routed them here by their tenant).
    * Idempotent; order across repositories doesn't matter. Messages without a repository id (from
-   * Repo DOs older than ids) aren't the tenant's: the Index alone had them.
+   * Repo DOs older than ids) belong to no tenant.
    */
   async ingest(tenant: number, bodies: QueueBody[], homes: Record<string, number> = {}): Promise<{ added: number }> {
     let added = 0;
@@ -245,56 +220,6 @@ export class Tenant extends DurableObject<Env> {
     await this.schedule(added > 0);
     if (this.busy()) await alarmBy(this.ctx.storage, Date.now());
     return { added };
-  }
-
-  /**
-   * One page of the Index's rows for this tenant (the backfill: src/events/index-do.ts
-   * tenantBackfill), through the same guarded writes as ingest, so a row older than what the
-   * consumer already wrote changes nothing. Bounded by the page the Index sends.
-   */
-  async absorb(tenant: number, rows: AbsorbRows): Promise<void> {
-    let feed = false;
-    this.ctx.storage.transactionSync(() => {
-      const t = this.tenantId(tenant);
-      for (const a of rows.accounts ?? []) this.setAccount(a.login, a.id, a.type, a.bot_owner, a.seq);
-      for (const m of rows.org_members ?? []) this.setMember(m.login, m.role, m.seq);
-      for (const b of rows.org_base ?? []) this.setBase(b.base, b.seq);
-      for (const x of rows.teams ?? []) this.setTeam(x.tid, x.slug, x.deleted, x.seq);
-      for (const m of rows.team_members ?? []) this.setTeamMember(m.tid, m.login, m.present, m.seq);
-      for (const r of rows.repos ?? []) {
-        if (r.created_at === null) continue;
-        this.sql.exec(
-          `INSERT INTO repos (id, repo, owner, created_at, visibility, head, refs, updated_at, last_push, open_reviews, state_v, seen_seq)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-           ON CONFLICT (id) DO UPDATE SET created_at = COALESCE(repos.created_at, excluded.created_at), seen_seq = MAX(repos.seen_seq, excluded.seen_seq),
-             head = CASE WHEN excluded.state_v > repos.state_v THEN excluded.head ELSE repos.head END,
-             refs = CASE WHEN excluded.state_v > repos.state_v THEN excluded.refs ELSE repos.refs END,
-             updated_at = CASE WHEN excluded.state_v > repos.state_v THEN excluded.updated_at ELSE repos.updated_at END,
-             last_push = CASE WHEN excluded.state_v > repos.state_v THEN excluded.last_push ELSE repos.last_push END,
-             open_reviews = CASE WHEN excluded.state_v > repos.state_v THEN excluded.open_reviews ELSE repos.open_reviews END,
-             state_v = MAX(repos.state_v, excluded.state_v)
-           WHERE repos.deleted = 0`,
-          r.id, r.repo, ownerOf(r.repo), r.created_at, r.visibility, r.head, r.refs, r.updated_at, r.last_push, r.open_reviews, r.state_v, r.seen_seq,
-        );
-      }
-      for (const a of rows.access ?? []) this.setAccess(a.rid, a.login, a.role, a.refs, a.seq);
-      for (const g of rows.team_grants ?? []) this.setTeamGrant(g.rid, g.tid, g.role, g.seq);
-      for (const r of rows.review_index ?? []) this.setReview(t, r.rid, r.repo, r.kind, r.number, r.state, r.updated_at, r.data, r.v);
-      // What the backfill brought may change who reads what: recheck those it names.
-      for (const m of [...(rows.org_members ?? []), ...(rows.team_members ?? [])]) this.job("login", m.login);
-      for (const r of [...(rows.repos ?? []), ...(rows.access ?? []).map((a) => ({ id: a.rid })), ...(rows.team_grants ?? []).map((g) => ({ id: g.rid }))]) this.job("repo", r.id);
-      if (rows.org_base?.length) this.job("all", 0);
-      for (const f of rows.feed ?? []) {
-        if (isReviewAlias(f.type)) continue;
-        feed = true;
-        this.sql.exec(
-          "INSERT OR IGNORE INTO feed (tenant, rid, repo, repo_seq, type, agent, agent_id, kind, at, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-          t, f.rid, f.repo, f.repo_seq, f.type, f.agent, f.agent_id, f.kind, f.at, f.data,
-        );
-      }
-    });
-    await this.schedule(feed);
-    if (this.busy()) await alarmBy(this.ctx.storage, Date.now());
   }
 
 

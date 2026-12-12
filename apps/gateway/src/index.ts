@@ -24,7 +24,6 @@ import { asUi, coreMeter, currentMeter, metered, PAGE_VIEW, PAGE_VIEW_HEADER, Ra
 export { Registry } from "./registry";
 export { Repo } from "./repo";
 export { Account } from "./accounts/account";
-export { Index } from "./events/index-do";
 export { Inbox } from "./events/inbox";
 export { Tenant } from "./tenant";
 import { notifyConsumer, notifyDeliverConsumer } from "./events/notify";
@@ -234,7 +233,6 @@ export const BINDINGS: Record<string, BindingKind> = {
   REGISTRY: "durable-object",
   REPO: "durable-object",
   ACCOUNT: "durable-object",
-  INDEX: "durable-object",
   INBOX: "durable-object",
   TENANT: "durable-object",
   ENGINE: "durable-object",
@@ -242,7 +240,6 @@ export const BINDINGS: Record<string, BindingKind> = {
   SEARCH: "durable-object",
   // Global read copies (src/mirror.ts): one per statement run or batch.
   DB_ACCOUNTS: "d1",
-  DB_INDEX: "d1",
   PACKS: "r2",
   WEB: "service",
   EVENTS: "service",
