@@ -84,6 +84,8 @@
   async function start() {
     const codes = [...document.querySelectorAll<HTMLElement>(SELECTOR)];
     if (codes.length === 0) return;
+    // Busy until drawn (or left as code): assistive tech and the UI gate's shots wait for it.
+    for (const code of codes) code.parentElement?.setAttribute("aria-busy", "true");
     const { default: mermaid } = await import("mermaid");
     const items = codes.map((code) => {
       const pre = code.parentElement as HTMLElement;
@@ -113,6 +115,7 @@
       }
     };
     await draw();
+    for (const it of items) it.pre.removeAttribute("aria-busy");
     matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => void draw());
   }
   void start();
