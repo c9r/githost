@@ -19,7 +19,7 @@ import SubNav from "../../../../components/SubNav.astro";
 import Time from "../../../../components/Time.astro";
 import Who from "../../../../components/Who.astro";
 import Layout from "../../../../layouts/Layout.astro";
-import { actionsPath, ciState, ciWord, runTitle, commitPath, ms, runPath, span, repoParam } from "../../../../lib/format";
+import { actionsPath, ciState, ciWord, runTitle, commitPath, ms, runPath, took as tookOf, DIDNT_START, repoParam } from "../../../../lib/format";
 import { load } from "../../../../lib/page";
 
 const PER_PAGE = 25;
@@ -49,7 +49,7 @@ const statuses = [
   { v: "queued", label: "Queued" },
   { v: "success", label: "Success" },
   { v: "failure", label: "Failure" },
-  { v: "cancelled", label: "Cancelled" },
+  { v: "cancelled", label: "Canceled" },
 ];
 const narrowed = filter.branch || filter.actor;
 const lastPage = Math.ceil(total_count / PER_PAGE);
@@ -86,7 +86,7 @@ const title = wf ? wf.name : "All workflows";
         {runs.map((r) => {
           const st = ciState(r.status, r.conclusion);
           const started = ms(r.run_started_at);
-          const took = span(r.run_started_at, r.status === "completed" ? r.updated_at : null);
+          const took = tookOf(r.run_started_at, r.updated_at, r.status === "completed", r.conclusion);
           const why = r.waiting_for_runner ? { text: "Waiting for a runner", tone: "author" as const, icon: "clock" as const }
             : st === "action_required" ? { text: "Waits for a writer's approval", tone: "author" as const, icon: "shield-check" as const }
             : r.cancel_requested && r.status !== "completed" ? { text: "Canceling", tone: null, icon: "stop" as const }
@@ -94,16 +94,17 @@ const title = wf ? wf.name : "All workflows";
           return (
             <ListRow kind="run" class="run-row" look={{ ...lookOf(st, "run"), word: ciWord(st) }} state={st} href={runPath(name, r.id)} title={runTitle(r)} whyTone={why?.tone} whyIcon={why?.icon}>
               <Fragment slot="meta">
-                {runTitle(r) !== `${r.name} #${r.run_number}` && <><span>{r.name} #{r.run_number}</span><span aria-hidden="true">·</span></>}
-                <span>{r.event.replace(/_/g, " ")}</span><span aria-hidden="true">·</span>
-                <Ref name={r.head_branch} href={at({ branch: r.head_branch })} /><span aria-hidden="true">·</span>
-                <Oid oid={r.head_sha} href={commitPath(name, r.head_sha)} /><span aria-hidden="true">·</span>
+                {runTitle(r) !== `${r.name} #${r.run_number}` && <><span>{r.name} #{r.run_number}</span><span class="sep" aria-hidden="true">·</span></>}
+                <span>{r.event.replace(/_/g, " ")}</span><span class="sep" aria-hidden="true">·</span>
+                <Ref name={r.head_branch} href={at({ branch: r.head_branch })} /><span class="sep" aria-hidden="true">·</span>
+                <Oid oid={r.head_sha} href={commitPath(name, r.head_sha)} /><span class="sep" aria-hidden="true">·</span>
                 <Who name={r.actor.login} kind={r.actor.type} size={16} />
-                {started && <><span aria-hidden="true">·</span><Time at={started} /></>}
-                {r.run_attempt > 1 && <><span aria-hidden="true">·</span><span>attempt {r.run_attempt}</span></>}
+                {started && <><span class="sep" aria-hidden="true">·</span><Time at={started} /></>}
+                {r.run_attempt > 1 && <><span class="sep" aria-hidden="true">·</span><span>attempt {r.run_attempt}</span></>}
               </Fragment>
               {why && <Fragment slot="why">{why.text}</Fragment>}
-              {took && <Fragment slot="side"><span class="took" title="Took"><Icon name="clock" /><span class="sr-only">Took </span>{took}</span></Fragment>}
+              {took === DIDNT_START ? <Fragment slot="side"><span class="took">Canceled · {took}</span></Fragment>
+                : took && <Fragment slot="side"><span class="took" title="Took"><Icon name="clock" /><span class="sr-only">Took </span>{took}</span></Fragment>}
             </ListRow>
           );
         })}

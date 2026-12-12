@@ -123,6 +123,9 @@ const STATE = "(CASE WHEN i.state = 'open' AND coalesce(r.state, 'open') NOT IN 
 const MERGED = "(coalesce(r.state, '') = 'merged')";
 const UPDATED = "max(i.updated_at, coalesce(r.updated_at, 0))";
 const COMMENTS = "(SELECT count(*) FROM comments c WHERE c.review = i.number AND c.path IS NULL)";
+/** An issue row's columns (FROM issues i LEFT JOIN reviews r). */
+const ROW_COLS = `i.number, i.pull, i.title, i.body, i.author, ${STATE} AS state, i.state_reason, ${MERGED} AS merged, coalesce(r.draft, 0) AS draft,
+  ${COMMENTS} AS comments, i.created_at, ${UPDATED} AS updated_at, i.closed_at, (CASE WHEN ${MERGED} THEN i.closed_at END) AS merged_at`;
 const COLS: Record<string, string> = {
   created_at: "i.created_at",
   updated_at: UPDATED,
@@ -206,14 +209,29 @@ export function searchIssues(sql: SqlStorage, q: MetaQuery, kinds: { issues: boo
   const order = p.sort && SORT[p.sort] ? `${SORT[p.sort]} ${dir}` : join ? `coalesce(f.rank, 0) ${p.order === "asc" ? "DESC" : "ASC"}, ${UPDATED} DESC` : `${UPDATED} ${dir}`;
   const rows = sql
     .exec<Omit<IssueRow, "labels" | "assignees">>(
-      `SELECT i.number, i.pull, i.title, i.body, i.author, ${STATE} AS state, i.state_reason, ${MERGED} AS merged, coalesce(r.draft, 0) AS draft,
-              ${COMMENTS} AS comments, i.created_at, ${UPDATED} AS updated_at, i.closed_at, ${COLS.merged_at} AS merged_at,
-              ${join ? "coalesce(-f.rank, 0)" : "1.0"} AS score
+      `SELECT ${ROW_COLS}, ${join ? "coalesce(-f.rank, 0)" : "1.0"} AS score
        ${from} ORDER BY ${order}, i.number DESC LIMIT ? OFFSET ?`,
       ...joinArgs, ...args, p.limit, p.offset,
     )
     .toArray();
-  if (!rows.length) return { total, rows: [] };
+  return { total, rows: withPeople(sql, rows) };
+}
+
+/** Issues and pull requests by number, as search shows them (search/involve.ts snapshots). */
+export function issueRows(sql: SqlStorage, numbers: number[]): IssueRow[] {
+  if (!numbers.length) return [];
+  const rows = sql
+    .exec<Omit<IssueRow, "labels" | "assignees">>(
+      `SELECT ${ROW_COLS}, 1.0 AS score FROM issues i LEFT JOIN reviews r ON r.id = i.number AND i.pull = 1
+       WHERE i.number IN (SELECT value FROM json_each(?)) ORDER BY i.number`,
+      JSON.stringify(numbers),
+    )
+    .toArray();
+  return withPeople(sql, rows);
+}
+
+function withPeople(sql: SqlStorage, rows: Omit<IssueRow, "labels" | "assignees">[]): IssueRow[] {
+  if (!rows.length) return [];
   const list = JSON.stringify(rows.map((r) => r.number));
   const labels = new Map<number, { name: string; color: string }[]>();
   for (const l of sql.exec<{ issue: number; name: string; color: string }>("SELECT il.issue, l.name, l.color FROM issue_labels il JOIN labels l ON l.id = il.label WHERE il.issue IN (SELECT value FROM json_each(?)) ORDER BY l.name", list))
@@ -221,7 +239,7 @@ export function searchIssues(sql: SqlStorage, q: MetaQuery, kinds: { issues: boo
   const assignees = new Map<number, string[]>();
   for (const a of sql.exec<{ issue: number; login: string }>("SELECT issue, login FROM issue_assignees WHERE issue IN (SELECT value FROM json_each(?)) ORDER BY login", list))
     assignees.set(a.issue, [...(assignees.get(a.issue) ?? []), a.login]);
-  return { total, rows: rows.map((r) => ({ ...r, labels: labels.get(r.number) ?? [], assignees: assignees.get(r.number) ?? [] })) };
+  return rows.map((r) => ({ ...r, labels: labels.get(r.number) ?? [], assignees: assignees.get(r.number) ?? [] }));
 }
 
 // ---- commits ----
