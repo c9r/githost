@@ -29,16 +29,25 @@ const toRole = (r: string | null): Role | null =>
 
 export async function readableRepos(env: Env, req: Request, opts: { action?: Action; after?: string; limit?: number } = {}): Promise<ReadablePage> {
   const action = opts.action ?? "metadata:read";
+  const page = await readableEach(env, req, [action], opts);
+  return { subject: page.subject, repos: page.repos[action] ?? [], next: page.next };
+}
+
+/** readableRepos for several actions from the same credential check and query: each action's repositories. */
+export async function readableEach(
+  env: Env, req: Request, actions: Action[], opts: { after?: string; limit?: number } = {},
+): Promise<{ subject: Subject; repos: Partial<Record<Action, ReadablePage["repos"]>>; next: string | null }> {
   const limit = Math.max(1, Math.min(opts.limit ?? MAX_READABLE_PAGE, MAX_READABLE_PAGE));
   const after = (opts.after ?? "").replace(new RegExp(`^${ACCEPTANCE_ORG}/`, "i"), "");
   const auth = await authenticate(env, req);
   const p = auth.principal;
   const subject = auth.subject;
-  if (!p || subject.type === "Anonymous") return { subject, repos: [], next: null };
+  if (!p || subject.type === "Anonymous") return { subject, repos: {}, next: null };
   const reader = { name: p.name, admin: p.admin, home: homeOf(subject) };
   const t = await homeTenant(env, reader);
   const rows = t === null ? [] : await tenantStub(env, t).repoPage(reader, after, limit);
-  const repos: ReadablePage["repos"] = [];
+  const repos: Partial<Record<Action, ReadablePage["repos"]>> = {};
+  for (const a of actions) repos[a] = [];
   for (const r of rows) {
     const role = toRole(r.role);
     const repo = parseRepo(r.name);
@@ -54,8 +63,10 @@ export async function readableRepos(env: Env, req: Request, opts: { action?: Act
       teams: {},
       protected: [],
     };
-    const d = can(subject, policy, action);
-    if (d.ok) repos.push({ full_name: repo.full, role: d.role });
+    for (const a of actions) {
+      const d = can(subject, policy, a);
+      if (d.ok) repos[a]!.push({ full_name: repo.full, role: d.role });
+    }
   }
   return { subject, repos, next: rows.length === limit ? rows[rows.length - 1].name : null };
 }

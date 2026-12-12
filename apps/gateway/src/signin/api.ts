@@ -16,6 +16,7 @@ import { type Env, json, registry } from "../env";
 import { body, fail, str } from "../api/http";
 import { MAX_DOMAINS, normalizeDomain, normalizeEmail, normalizeName } from "./signin-ops";
 import { issuerOf, providers } from "./providers";
+import { publicPlans } from "../plans/plans-public";
 
 const publicProviders = (env: Env) => providers(env).map((p) => ({ id: p.id, name: p.name }));
 
@@ -32,7 +33,7 @@ export async function signInInfo(env: Env, req?: Request): Promise<Response> {
   const s = await registry(env).signinSettings();
   // The claim is open only while unclaimed and with a code long enough to count (flow.ts MIN_CLAIM).
   const claim = (env.ADMIN_CLAIM ?? "").length >= 32 && !s.claimed;
-  return json({ name: s.name, join: s.join, providers: publicProviders(env), claim });
+  return json({ name: s.name, join: s.join, providers: publicProviders(env), claim, plans: publicPlans(env) });
 }
 
 /** Routes needing a principal; null when the path isn't one of these. */

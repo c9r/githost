@@ -3,14 +3,14 @@
 //   a platform RepoEvent (projects/platform/MODEL.md §5) that the events router forwards
 //   (src/events/queue.ts): a push to the default branch, or a created repository.
 // Either asks to index the repository's current state. A message only says which repository and
-// which kind of work; a deleted repository's event drops its rows from the Search DO (repository
-// search, until S2). Issue and pull request events, and the kind "issues" that earlier releases
-// queued, are acknowledged and dropped: issue text is indexed by the Repo DO's triggers.
+// which kind of work. Issue and pull request events, and the kinds "issues" and "deleted" that
+// earlier releases queued, are acknowledged and dropped: issue text is indexed by the Repo DO's
+// triggers, and a deleted repository's index went with its Repo DO's wipe.
 import { handleOf } from "./names";
 
 export interface IndexMessage {
   repo: string;
-  /** Absent: index code, then walk commits. "commits": continue the walk. "deleted": drop the Search DO's rows. (Earlier releases' "issues" is dropped.) */
+  /** Absent: index code, then walk commits. "commits": continue the walk. (Earlier releases' "issues" and "deleted" are dropped.) */
   kind?: "commits" | "issues" | "deleted";
   /** When the push or creation happened (ms). */
   at?: number;
@@ -30,12 +30,12 @@ export type SearchMessage = IndexMessage | PushEnvelope;
 export function work(body: unknown): IndexMessage | null {
   if (!body || typeof body !== "object") return null;
   const b = body as Record<string, unknown>;
-  if (typeof b.repo === "string") return b.kind === "issues" ? null : (body as IndexMessage);
+  if (typeof b.repo === "string") return b.kind === "issues" || b.kind === "deleted" ? null : (body as IndexMessage);
   const ev = body as PushEnvelope;
   if (typeof ev.type !== "string" || typeof ev.repo?.full_name !== "string") return null;
   const repo = handleOf(ev.repo.full_name);
   const at = ev.at ? Date.parse(ev.at) || undefined : undefined;
-  if (ev.type === "repository") return ev.action === "created" ? { repo, at } : ev.action === "deleted" ? { repo, kind: "deleted" } : null;
+  if (ev.type === "repository") return ev.action === "created" ? { repo, at } : null;
   if (ev.type !== "push") return null;
   const ref = ev.payload?.ref;
   if (typeof ref !== "string" || !ref.startsWith("refs/heads/")) return null;

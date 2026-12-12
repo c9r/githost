@@ -8,10 +8,12 @@
 //      past Node's 5 s default.
 //   3. gh's local transport (scripts/front.mjs, docs/API.md "gh"): an absolute-form request for
 //      api.github.localhost is the same as /api/v3; any other host, and CONNECT, get 403.
+//   4. An engine built from other sources (scripts/build.mjs staleBinary) is refused: serve exits
+//      and says to rebuild, rather than serving code that isn't this checkout's.
 // It starts its own serve on a free port (tests/port.mjs). Node built-ins only.
 import { execFileSync, spawn } from "node:child_process";
 import http from "node:http";
-import { createWriteStream, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, createWriteStream, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
@@ -144,5 +146,36 @@ await check("front: absolute-form api.github.localhost is /api/v3; other hosts a
 });
 
 stop();
+
+// 4. A stale engine: GITHOST_PREBUILT with an engine that reports another source hash. serve must
+// exit before starting it (no "ready"), saying why.
+await check("an engine built from other sources is refused: serve exits and says to rebuild", async () => {
+  const pre = join(tmp, "prebuilt");
+  mkdirSync(pre);
+  const fake = join(pre, "githost-engine");
+  writeFileSync(fake, "#!/bin/sh\necho src-000000000000000000000000\n");
+  chmodSync(fake, 0o755);
+  symlinkSync(join(root, "apps/web/dist"), join(pre, "web"));
+  const c = spawn(process.execPath, [join(root, "scripts/serve.mjs")], {
+    cwd: root,
+    env: { ...process.env, PORT: String(PORT), ACCEPTANCE_TOKEN: TOKEN, GITHOST_PREBUILT: pre },
+    stdio: ["ignore", "pipe", "pipe"],
+    detached: true,
+  });
+  serverPid = c.pid;
+  let out = "";
+  c.stdout.on("data", (d) => (out += d));
+  c.stderr.on("data", (d) => (out += d));
+  const code = await new Promise((resolve) => {
+    const t = setTimeout(() => resolve("timeout"), 60_000);
+    c.on("exit", (code) => (clearTimeout(t), resolve(code)));
+  });
+  serverPid = null;
+  if (code === "timeout") try { process.kill(-c.pid, "SIGTERM"); } catch {}
+  expect(code !== 0 && code !== "timeout", `serve exit: ${code}\n${out.slice(-2000)}`);
+  expect(!/githost ready on/.test(out), `serve printed ready:\n${out.slice(-2000)}`);
+  expect(/githost-engine built from other sources \(.* is src-0{24}, this checkout is src-[0-9a-f]{24}\): rebuild \(pnpm build\)/.test(out), `no rebuild message:\n${out.slice(-2000)}`);
+});
+
 console.log(failed ? `${failed} failed` : "all passed");
 process.exit(failed ? 1 : 0);

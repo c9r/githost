@@ -11,10 +11,10 @@
 // `node scripts/build.mjs` builds everything; `--prebuild` is `pnpm install`'s postinstall step,
 // which builds ahead of the first serve and never fails the install (serve builds again and
 // reports any error). GITHOST_SKIP_PREBUILD=1 skips the prebuild.
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
-  copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync,
+  copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync,
 } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { createInterface } from "node:readline";
@@ -77,6 +77,55 @@ export async function buildNative({ onBinary } = {}) {
     },
   });
   log(`native engine + runner ${since(t0)}`);
+}
+
+/**
+ * The source hash a native binary must report (`<bin> --source-hash`): `src-<24 hex>` over the
+ * files it is built from, computed exactly as crates/source-hash.rs computes it in the binary's
+ * build.rs. Change both together.
+ */
+export function sourceHash(name) {
+  const crate = name.replace(/^githost-/, "");
+  const inputs = ["Cargo.toml", "Cargo.lock", ".cargo", "crates/source-hash.rs", `crates/${crate}`, "crates/wire"];
+  const files = [];
+  const walk = (rel) => {
+    let st;
+    try {
+      st = lstatSync(join(root, rel));
+    } catch {
+      return;
+    }
+    if (st.isSymbolicLink()) return;
+    if (st.isDirectory()) {
+      for (const e of readdirSync(join(root, rel))) if (e !== "target" && e !== ".DS_Store") walk(`${rel}/${e}`);
+    } else if (st.isFile()) files.push(rel);
+  };
+  for (const i of inputs) walk(i);
+  // Byte order, as Rust sorts Strings (paths here are ASCII; a plain sort would differ beyond it).
+  files.sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)));
+  const h = createHash("sha256");
+  for (const f of files) {
+    const bytes = readFileSync(join(root, f));
+    h.update(`${f}\0${bytes.length}\0`);
+    h.update(bytes);
+  }
+  return `src-${h.digest("hex").slice(0, 24)}`;
+}
+
+/**
+ * Why `bin` must not be started, or null: it was built from other sources than this checkout's (a
+ * stale target directory, another branch, an edit since), or reports no source hash at all
+ * ("unknown": built before the check existed, or not ours). Either way it would serve, and tests
+ * would pass or fail for code that isn't the code under test.
+ */
+export function staleBinary(name, bin) {
+  let got = "unknown";
+  try {
+    const out = execFileSync(bin, ["--source-hash"], { encoding: "utf8", timeout: 10_000, stdio: ["ignore", "pipe", "ignore"] }).trim();
+    if (/^src-[0-9a-f]{24}$/.test(out)) got = out;
+  } catch {}
+  const want = sourceHash(name);
+  return got === want ? null : `${name} built from other sources (${bin} is ${got}, this checkout is ${want}): rebuild (pnpm build)`;
 }
 
 /** apps/gateway/build/wire.wasm. */

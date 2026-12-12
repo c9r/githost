@@ -68,6 +68,8 @@
 }
 .feedbar {
   justify-content: space-between;
+  /* Its own room below: the feed's .list sets margin 0, which overrides .stack's. */
+  margin-bottom: var(--space-3);
 }
 
 /* ---- The activity feed (islands/ActivityFeed.tsx): one sheet, a row per act, read like the
@@ -364,6 +366,18 @@ table.code tr.hunk td {
   color: var(--fg-muted);
   padding-top: var(--space-1);
   padding-bottom: var(--space-1);
+}
+/* Diffs on phones (below 640px): code lines soft-wrap, so nothing hides off the edge. The line
+   numbers and the +/- marker stay in their cells; a continuation line hangs 2ch further in than
+   the line's start. Desktop keeps one line per line and scrolls. */
+@media (max-width: 39.99rem) {
+  /* Diff rows only (they have a +/- marker cell) and their hunk headers: file and blame views keep scrolling. */
+  .file .body table.code :is(tr:has(> td.mk), tr.hunk) > td:last-child {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    padding-left: calc(var(--space-2) + 2ch);
+    text-indent: -2ch;
+  }
 }
 /* Token classes from the engine's highlighter (crates/engine/src/highlight.rs), on file, blame
    and diff tables with class "hl". */

@@ -51,6 +51,9 @@ export async function snapshot({ base, admin, manifest: m, work }) {
   }
   const agents = await body("/api/agents?limit=500");
   s.agents = Array.isArray(agents) ? agents.filter((a) => a.name in P) : agents;
+  // Each one alone, with the repositories it shares (the list stops carrying them in tenants step 4b).
+  s.agent = {};
+  for (const name of Object.keys(P)) s.agent[name] = await body(`/api/agents/${encodeURIComponent(name)}`);
   // Refusals: the revoked principal's token, and the rotated one's old token (401 both, and stays so).
   s.refused.revoked = await status("/api/v3/user", P.gone.token);
   s.refused.rotatedOld = await status("/api/v3/user", P.rot.oldToken);
@@ -260,6 +263,9 @@ export const RULES = [
   // is shown as refs/pull/<n>/head, and the log row's reason as pull_request.
   { re: /^repos\.[^.]+\.(git\.(lsRemote|refs|revParse)\.refs\/reviews\/\d+|refs\[name=refs\/reviews\/\d+\])$/, kind: "ignore", why: "refs/reviews/* is internal since 0.1.0" },
   { re: /^repos\.[^.]+\.(log\.\d+\.ref|pull\.\d+\.one\.source|pulls\.\d+\.source)$/, kind: "becomes", to: (v) => String(v).replace(/^refs\/reviews\/(\d+)$/, "refs/pull/$1/head"), why: "pull request heads are named refs/pull/<n>/head since 0.1.0" },
+  // Tenants step 4b: the admin's /api/agents list names principals without their repositories,
+  // which agent.<name>.repos (GET /api/agents/:name) still checks one by one.
+  { re: /^agents\.[^.]+\.repos$/, kind: "ignore", why: "the agents list carries no repos since tenants 4b; agent.<name> does" },
   { re: /^repos\.[^.]+\.log\.\d+\.reason$/, kind: "becomes", to: (v) => (v === "review" ? "pull_request" : v), why: "the log's reason review is pull_request since 0.1.0" },
 ];
 

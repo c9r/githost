@@ -1,12 +1,12 @@
 ---
+import CloneMenu from "../../../components/CloneMenu.astro";
 import Flash from "../../../components/Flash.astro";
 import PageHeader from "../../../components/PageHeader.astro";
-import Icon from "../../../components/Icon.astro";
 import Oid from "../../../components/Oid.astro";
 import Layout from "../../../layouts/Layout.astro";
 import type { Tree } from "../../../lib/api";
 import { ApiError } from "../../../lib/api";
-import { archivePath, blobPath, bytes, commitPath, commitsPath, refName, treeApiPath, treePath, repoParam } from "../../../lib/format";
+import { archivePath, blobPath, bytes, cloneUrl, commitPath, commitsPath, refName, treeApiPath, treePath, repoParam } from "../../../lib/format";
 import { load } from "../../../lib/page";
 
 /** Most entries the page lists of a directory (as GitHub's contents API); the rest: API or clone. */
@@ -38,7 +38,7 @@ const n = (x: number) => x.toLocaleString("en");
     <div class="stack">
       <div class="row small treebar">
         <a href={commitsPath(name, { ref, path: path || null })}>History{path ? " of this directory" : ""}</a>
-        <span class="row" role="group" aria-label="Download this tree"><Icon name="download" /> Download <a href={archivePath(name, ref, "tar.gz")}>tar.gz</a> <a href={archivePath(name, ref, "zip")}>zip</a></span>
+        <CloneMenu url={cloneUrl(repo.url, Astro.url.origin)} tarGz={archivePath(name, ref, "tar.gz")} zip={archivePath(name, ref, "zip")} />
       </div>
       <nav aria-label="Path" class="pathnav mono">
         <a href={treePath(name, ref)}>{name}</a>

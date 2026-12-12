@@ -2,17 +2,21 @@
 //
 // `notify` consumer (batch ≤ 10 events): recipients = `notify.participants` (≤ 50 per event),
 // then the members of `@org/team` mentions (expanded by the repository's tenant in the same call),
-// minus the actor, minus anyone who can't read the repository (one directory batch for tenants
-// and site admins, then one Tenant DO call per tenant, ≤ NOTIFY_TENANTS; events of other tenants
-// come back), → one `notify-deliver` message each, in sendBatches of ≤ 100: at most 12 subrequests.
+// minus the actor, and, for involvement search (search/involve.ts), everyone the item's snapshot
+// involves and the owners of the agents among them, minus anyone who can't read the repository
+// (one directory batch for tenants, site admins and agents' owners, then one Tenant DO call per
+// tenant, ≤ NOTIFY_TENANTS; events of other tenants come back), → one `notify-deliver` message
+// each (notification, snapshot or both), in sendBatches of ≤ 100 and ≤ 240 KB, at most
+// DELIVER_BYTES an invocation: at most 1 + 6 + 7 = 14 subrequests.
 // `notify-deliver` consumer (batch ≤ 10): one Inbox DO call per message.
 // Watchers aren't a thing yet; when they are, the Repo DO pages them (500 per step) here.
 
 import type { Env } from "../env";
 import { tenantStub } from "../env";
 import { ownersAndAdmins } from "../registry-client";
+import { INVOLVE, type InvolveMessage, peopleOf } from "../search/involve";
 import { ACCEPTANCE_TENANT } from "../tenant";
-import { handleOf, type NotifySpec, type QueueBody, type RepoEvent } from "./emit";
+import { byteSize, handleOf, MAX_BATCH_BYTES, type NotifySpec, type QueueBody, type RepoEvent } from "./emit";
 import type { Readers } from "./feed";
 import type { Delivery } from "./inbox";
 
@@ -20,37 +24,50 @@ type Participant = NotifySpec["participants"][number];
 
 const PER_EVENT = 50;
 const SEND = 100;
-/** Events per invocation, whatever the batch size: 10 × 50 recipients = 5 sendBatches. */
+/** Events per invocation, whatever the batch size: 10 × 50 recipients, in sendBatches of ≤100 and ≤240 KB. */
 export const NOTIFY_EVENTS = 10;
 /** Tenants per invocation (one readersOf each). */
 export const NOTIFY_TENANTS = 6;
+/** Delivery bytes one invocation sends (involvement snapshots make deliveries larger): ≤ 7 sendBatches. */
+export const DELIVER_BYTES = 7 * MAX_BATCH_BYTES;
 
 /** Retries while the repository's Tenant catches up on a repository's earlier events (then it delivers anyway). */
 const CATCH_UP_TRIES = 8;
 
-export async function notifyConsumer(batch: MessageBatch<QueueBody>, env: Env): Promise<void> {
-  const all = batch.messages.filter((m) => m.body.type !== "githost.state" && !!(m.body as RepoEvent).notify) as Message<RepoEvent>[];
+export async function notifyConsumer(batch: MessageBatch<QueueBody | InvolveMessage>, env: Env): Promise<void> {
+  const all = batch.messages.filter((m) => {
+    const b = m.body;
+    if (b.type === INVOLVE) return true;
+    return b.type !== "githost.state" && (!!(b as RepoEvent).notify || !!(b as RepoEvent).involved);
+  }) as Message<RepoEvent | InvolveMessage>[];
   // Past the cap (a batch larger than configured): come back for the rest.
   for (const m of all.slice(NOTIFY_EVENTS)) m.retry();
   const first = all.slice(0, NOTIFY_EVENTS);
   if (!first.length || !env.NOTIFY_DELIVER) return;
+  // Involvement (search/involve.ts): everyone the item involves, and the owners of the agents
+  // among them (in the directory batch below), get the snapshot.
+  const peopleOfMsg = (m: Message<RepoEvent | InvolveMessage>) => (m.body.involved ? peopleOf(m.body.involved) : []);
   // The router sends each event to the index and here at once: who may read the repository is
   // only known once the Tenant has applied the events before this one (a new repository's grants).
   // `@org/team` participants (reason team_mention) are teams, not logins: the Tenant expands them to
   // their members in the same call, so a mention costs no subrequest of its own.
   const isTeam = (p: Participant) => p.reason === "team_mention" && p.login.includes("/");
-  // Each event's tenant (carried, or its owner's), and which participants are site admins: one batch.
-  const ownerOf = (m: Message<RepoEvent>) => {
+  // Each event's tenant (carried, or its owner's), which participants are site admins, and the
+  // owners of the agents its item involves: one batch.
+  const ownerOf = (m: Message<RepoEvent | InvolveMessage>) => {
     const f = m.body.repo.full_name;
     return f.includes("/") ? f.slice(0, f.indexOf("/")) : "acceptance";
   };
+  const participantsOf = (m: Message<RepoEvent | InvolveMessage>) => ("notify" in m.body && m.body.notify ? m.body.notify.participants : []);
+  const actorOf = (m: Message<RepoEvent | InvolveMessage>) => ("actor" in m.body && m.body.actor ? m.body.actor.login : null);
   const dir = await ownersAndAdmins(
     env.DB_ACCOUNTS,
     first.filter((m) => !m.body.repo.tenant && ownerOf(m).toLowerCase() !== "acceptance").map(ownerOf),
-    first.flatMap((m) => [m.body.actor.login, ...m.body.notify!.participants.map((p) => p.login)]),
+    first.flatMap((m) => [actorOf(m) ?? "", ...participantsOf(m).map((p) => p.login), ...peopleOfMsg(m)]).filter(Boolean),
+    first.flatMap(peopleOfMsg),
   );
-  const tenantOf = new Map<Message<RepoEvent>, number>();
-  const msgs: Message<RepoEvent>[] = [];
+  const tenantOf = new Map<Message<RepoEvent | InvolveMessage>, number>();
+  const msgs: Message<RepoEvent | InvolveMessage>[] = [];
   const seenTenants = new Set<number>();
   for (const m of first) {
     const owner = ownerOf(m).toLowerCase();
@@ -65,14 +82,18 @@ export async function notifyConsumer(batch: MessageBatch<QueueBody>, env: Env): 
     tenantOf.set(m, t);
     msgs.push(m);
   }
-  const wanted = msgs.map((m) => {
-    const ps = m.body.notify!.participants;
+  const people = msgs.map(peopleOfMsg);
+  const wanted = msgs.map((m, i) => {
+    const ev = m.body;
+    const ps = participantsOf(m);
     const teams = [...new Set(ps.filter(isTeam).map((p) => p.login.toLowerCase()))];
+    const notified = ps.filter((p) => !isTeam(p) && (p.self || p.login !== (ev as RepoEvent).actor?.login)).map((p) => p.login);
+    const involved = [...people[i], ...people[i].flatMap((l) => dir.agentOwners.get(l.toLowerCase()) ?? [])];
     return {
-      repo: handleOf(m.body.repo.full_name),
-      seq: m.attempts < CATCH_UP_TRIES ? m.body.seq : undefined,
-      logins: [...new Set(ps.filter((p) => !isTeam(p) && (p.self || p.login !== m.body.actor.login)).map((p) => p.login))].slice(0, PER_EVENT),
-      ...(teams.length ? { teams, actor: m.body.actor.login } : {}),
+      repo: handleOf(ev.repo.full_name),
+      seq: ev.type !== INVOLVE && m.attempts < CATCH_UP_TRIES ? (ev as RepoEvent).seq : undefined,
+      logins: [...new Set([...notified, ...involved])].slice(0, PER_EVENT),
+      ...(teams.length ? { teams, actor: (ev as RepoEvent).actor.login } : {}),
     };
   });
   const byTenant = new Map<number, typeof wanted>();
@@ -91,29 +112,49 @@ export async function notifyConsumer(batch: MessageBatch<QueueBody>, env: Env): 
   }
   const teamsOf = (readers as { teams?: Record<string, Record<string, string[]>> }).teams ?? {};
   const behind = new Set(readers.behind ?? []);
-  const evs: RepoEvent[] = [];
-  msgs.forEach((m, i) => {
-    if (wanted[i].seq !== undefined && behind.has(wanted[i].repo)) m.retry({ delaySeconds: 1 });
-    else evs.push(m.body);
-  });
   const out: Delivery[] = [];
-  for (const ev of evs) {
+  let bytes = 0;
+  msgs.forEach((m, i) => {
+    if (wanted[i].seq !== undefined && behind.has(wanted[i].repo)) return m.retry({ delaySeconds: 1 });
+    const ev = m.body;
     const repo = handleOf(ev.repo.full_name);
     const ok = new Set(readers[repo] ?? []);
-    const seen = new Set<string>();
-    const add = (login: string, reason: Participant["reason"]) => {
-      if (seen.has(login.toLowerCase()) || seen.size >= PER_EVENT) return;
-      seen.add(login.toLowerCase());
-      out.push({ login, event: ev.id, repo: ev.repo, subject: ev.notify!.subject, reason, actor: { login: ev.actor.login, type: ev.actor.type }, at: Date.parse(ev.at) });
+    const mine = new Map<string, Delivery>();
+    const subject = "notify" in ev && ev.notify ? ev.notify.subject : (ev as InvolveMessage).subject;
+    const base = { event: ev.id, repo: ev.repo, subject, at: Date.parse(ev.at), ...("actor" in ev && ev.actor ? { actor: { login: ev.actor.login, type: ev.actor.type } } : {}) };
+    const add = (login: string, part: Partial<Delivery>) => {
+      const k = login.toLowerCase();
+      const d = mine.get(k);
+      if (d) return void Object.assign(d, { ...part, ...(d.reason ? { reason: d.reason } : {}) });
+      if (mine.size < PER_EVENT) mine.set(k, { ...base, login, ...part });
     };
-    // People first, with their own reasons; then each mentioned team's members who aren't yet.
-    for (const p of ev.notify!.participants)
-      if (!isTeam(p) && !(p.login === ev.actor.login && !p.self) && ok.has(p.login)) add(p.login, p.reason);
-    for (const p of ev.notify!.participants)
-      if (isTeam(p)) for (const login of teamsOf[repo]?.[p.login.toLowerCase()] ?? []) if (login !== ev.actor.login.toLowerCase()) add(login, "team_mention");
+    // Notifications: people first, with their own reasons; then each mentioned team's members who aren't yet.
+    if ("notify" in ev && ev.notify) {
+      for (const p of ev.notify.participants)
+        if (!isTeam(p) && !(p.login === ev.actor.login && !p.self) && ok.has(p.login)) add(p.login, { reason: p.reason });
+      for (const p of ev.notify.participants)
+        if (isTeam(p)) for (const login of teamsOf[repo]?.[p.login.toLowerCase()] ?? []) if (login !== ev.actor.login.toLowerCase()) add(login, { reason: "team_mention" });
+    }
+    if (ev.involved) for (const login of wanted[i].logins) if (ok.has(login)) add(login, { involved: ev.involved });
+    const ds = [...mine.values()];
+    const n = ds.reduce((t, d) => t + byteSize(d), 0);
+    // Bounded sendBatches by construction: past the byte budget, the event comes back later.
+    if (out.length && bytes + n > DELIVER_BYTES) return m.retry({ delaySeconds: 1 });
+    out.push(...ds);
+    bytes += n;
+  });
+  let chunk: Delivery[] = [];
+  let size = 0;
+  for (const d of out) {
+    const n = byteSize(d);
+    if (chunk.length && (chunk.length >= SEND || size + n > MAX_BATCH_BYTES)) {
+      await env.NOTIFY_DELIVER.sendBatch(chunk.map((body) => ({ body, contentType: "json" as const })));
+      (chunk = []), (size = 0);
+    }
+    chunk.push(d);
+    size += n;
   }
-  for (let i = 0; i < out.length; i += SEND)
-    await env.NOTIFY_DELIVER.sendBatch(out.slice(i, i + SEND).map((body) => ({ body, contentType: "json" as const })));
+  if (chunk.length) await env.NOTIFY_DELIVER.sendBatch(chunk.map((body) => ({ body, contentType: "json" as const })));
 }
 
 export function inboxStub(env: Env, login: string) {

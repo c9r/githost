@@ -791,7 +791,9 @@ export class Index extends DurableObject<Env> {
         }
       }
       const pub = this.sql.exec<{ v: string }>("SELECT visibility AS v FROM repos WHERE repo = ?", it.repo).toArray()[0]?.v === "public";
-      out[it.repo] = this.readable(it.repo, pub, it.logins.slice(0, 500));
+      // Several events of one repository in a batch: their readers add up (reading is the
+      // repository's, not the event's), never the last event's alone.
+      out[it.repo] = [...new Set([...(out[it.repo] ?? []), ...this.readable(it.repo, pub, it.logins.slice(0, 500))])];
       const ts = (it.teams ?? []).slice(0, MAX_TEAMS);
       if (!ts.length || !it.actor) continue;
       const actor = it.actor.toLowerCase();

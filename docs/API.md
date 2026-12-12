@@ -163,9 +163,12 @@ People sign in with GitHub, Google or the instance's OIDC provider through brows
 which end in the same `githost_session` cookie as `POST /api/session`. The API around them:
 
 - `GET /api/instance` (also `GET /api/signin`; no credential) → `{"name", "join":
-  "open"|"domains"|"invite", "providers": [{"id", "name"}], "claim": bool}`: what the instance
-  calls itself, who may join (never the domain list), the enabled providers, and whether the
-  first-admin claim is still open. Limited per address like any anonymous call.
+  "open"|"domains"|"invite", "providers": [{"id", "name"}], "claim": bool, "plans"}`: what the
+  instance calls itself, who may join (never the domain list), the enabled providers, whether the
+  first-admin claim is still open, and its plans as the public front page shows them: `null` unless
+  the operator configured `PLANS`, else `[{"id", "label", "price", "description", "limits":
+  {"ciMinutes", "storage", "repositories", "agents"}}]` in the operator's order (a missing limit is
+  unlimited; Stripe ids never appear). Limited per address like any anonymous call.
 - `GET /api/me/identities` (people) → `[{"provider", "providerName", "issuer", "subject", "email",
   "createdAt", "lastUsedAt", "enabled"}]`: the signed-in person's linked identities.
 - `DELETE /api/me/identities/:provider/:subject` → `204`; `409` for the last one still usable.
@@ -2212,7 +2215,10 @@ Every named repository must exist and be readable by you, or the answer is 422 (
 a repository's existence or contents. Each `repo:` is one call to that repository, which checks
 your access and runs the query in the same call: a search costs your credential check, ≤5
 repository calls and, for code and commits, one engine call, **7 subrequests at most**.
-Repository search (`/search/repositories`) stays across everything you can read.
+Repository search (`/search/repositories`) stays across everything you can read. So does
+**your own involvement**: an issue search with no `repo:` whose person qualifiers all name you
+(`@me` or your login) or an agent you own is answered from your own inbox (see
+`/search/issues` below), e.g. `involves:@me is:open`.
 
 Code search reads the **default branch**, as indexed after its last push or merge there
 (usually within a few seconds; see `search/index` below).
@@ -2411,6 +2417,25 @@ the repository itself. 2 subrequests for one repository (credential check, the r
 for five. A change is searchable as soon as it's written: the repository indexes its own issues
 and comments in the same write. After an upgrade, a repository indexes what it already had in
 the background, a page at a time; until it's done, answers from it say `incomplete_results: true`.
+
+**Your involvement, across repositories.** Without `repo:`, `/search/issues` answers for the
+items that involve you or an agent you own: at least one of `author:`, `assignee:`, `mentions:`,
+`commenter:`, `review-requested:` or `involves:`, each with `@me`, your login, or the login of
+an agent you own (someone else's login is 422, as is no person at all). Also: `is:`, `type:`,
+`state:`, `draft:`, `label:`, `no:label|assignee`, `comments:`, the date qualifiers, and words,
+which match **titles** only (bodies and comments are searched with `repo:`). Items come from
+repositories you can still read, with `body: null` (open the item for it). They're kept in your
+own inbox, updated when an item changes in a way the search can see (its title, state, labels,
+assignees, draft or people): you're involved once you author it, are
+assigned, are asked to review, comment, or are mentioned, and so are the owners of agents who
+are. `mentions:` counts mentions in the description and in comments. When an item has more than 50 people, the first
+50 get its updates. After an upgrade, each repository sends its open items in the background, a
+page at a time, at its next activity; closed items enter at their next change. A new comment
+alone doesn't send the item again, so `sort=updated`, `updated:`, `comments:` and `sort=comments`
+are accurate to the hour: they move when something else changes, or once an hour of activity has
+passed. 3 subrequests
+(credential check, your readable repositories, your inbox), 4 when you name an agent;
+past 500 readable repositories, `incomplete_results: true`.
 
 ### `POST /api/v3/search/reindex?after=<name>` (administrators)
 

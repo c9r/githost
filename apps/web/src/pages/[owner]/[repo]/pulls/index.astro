@@ -97,10 +97,10 @@ const caption = `${state === "all" ? "All" : state === "open" ? "Open" : "Closed
           <ListRow kind="pull" class="pull-row" state={p.state} merged={p.merged} draft={p.draft} href={pullPath(name, p.number)} title={p.title} whyTone={w?.tone} whyIcon={w?.icon} whyMine={!!w && "mine" in w}>
             <Fragment slot="labels">{p.labels.map((l) => <IssueLabel label={l} href={repoIssuesPath(name, { label: l.name })} />)}{p.review_state === "approved" && p.state === "open" && <StateLabel state="approved" size="sm" />}{p.review_state === "rejected" && p.state === "open" && <StateLabel state="rejected" label="changes requested" size="sm" />}{p.mergeable === false && p.state === "open" && <StateLabel state="conflict" label="conflicts" size="sm" />}</Fragment>
             <Fragment slot="meta">
-              <span>#{p.number}</span><span aria-hidden="true">·</span><Who name={p.user.login} kind={kindOf(p.user)} size={16} forWhom={owner} /><span aria-hidden="true">·</span>
-              <span>{p.merged ? <>merged <Time at={ms(p.merged_at)} /></> : p.state === "closed" ? <>closed <Time at={ms(p.closed_at)} /></> : <>updated <Time at={ms(p.updated_at)} /></>}</span><span aria-hidden="true">·</span>
+              <span>#{p.number}</span><span class="sep" aria-hidden="true">·</span><Who name={p.user.login} kind={kindOf(p.user)} size={16} forWhom={owner} /><span class="sep" aria-hidden="true">·</span>
+              <span>{p.merged ? <>merged <Time at={ms(p.merged_at)} /></> : p.state === "closed" ? <>closed <Time at={ms(p.closed_at)} /></> : <>updated <Time at={ms(p.updated_at)} /></>}</span><span class="sep" aria-hidden="true">·</span>
               <span>into <Ref name={p.base.ref} /></span>
-              {p.revision > 1 && <><span aria-hidden="true">·</span><span>revision {p.revision}</span></>}
+              {p.revision > 1 && <><span class="sep" aria-hidden="true">·</span><span>revision {p.revision}</span></>}
             </Fragment>
             {w && <Fragment slot="why">{w.check ? <>Required check {w.check.url ? <a href={w.check.url} class="mono">{w.check.name}</a> : <span class="mono">{w.check.name}</span>} failing</> : w.text}</Fragment>}
             {(p.draft && p.state === "open") || p.requested_reviewers.length > 0 || p.comments + p.review_comments > 0 ? (

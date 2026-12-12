@@ -1,4 +1,5 @@
 ---
+import BranchPicker from "../../../components/BranchPicker.astro";
 import Pagination from "../../../components/Pagination.astro";
 import Flash from "../../../components/Flash.astro";
 import Oid from "../../../components/Oid.astro";
@@ -37,7 +38,6 @@ const commits = page.commits;
 const checks = await Astro.locals.api.ci.commitStates(name, commits.map((c) => c.oid)).catch(() => null);
 // The ref the history shows: the one asked for, else the default branch (so the picker marks it).
 const current = ref ?? (repo.defaultBranch ? `refs/heads/${refName(repo.defaultBranch)}` : undefined);
-const isCurrent = (full: string) => !!current && (full === current || refName(full) === current || full === `refs/heads/${current}`);
 const branches = refs.filter((r) => r.name.startsWith("refs/heads/") || r.name.startsWith("refs/tags/"));
 const shown = ref ? refName(ref) : repo.defaultBranch ? refName(repo.defaultBranch) : "the default branch";
 const next = path
@@ -50,14 +50,7 @@ const timedOut = "timedOut" in page;
   <PageHeader title={path ? `History of ${path}` : "Commits"}><Fragment slot="description">on {shown}{path && <> · <a href={commitsPath(name, { ref })}>all commits</a> · <a href={treePath(name, ref ?? "", path)}>browse</a></>}</Fragment></PageHeader>
   <div class="stack">
     {branches.length > 0 && (
-      <form method="get" class="row refpick">
-        {path && <input type="hidden" name="path" value={path} />}
-        <label for="ref">Branch or tag</label>
-        <select id="ref" name="ref">
-          {branches.map((b) => <option value={b.name} selected={isCurrent(b.name)}>{refName(b.name)}</option>)}
-        </select>
-        <button class="btn" type="submit">Show history</button>
-      </form>
+      <div class="row refpick"><BranchPicker current={current ?? shown} branches={branches.filter((b) => b.name.startsWith("refs/heads/")).map((b) => refName(b.name))} tags={branches.filter((b) => b.name.startsWith("refs/tags/")).map((b) => refName(b.name))} defaultBranch={repo.defaultBranch} href={(r) => commitsPath(name, { ref: r, path })} /></div>
     )}
     {timedOut ? (
       <Flash variant="attention" live title="This page of history is too far back to list.">
@@ -68,5 +61,4 @@ const timedOut = "timedOut" in page;
   </div>
 </Layout>
 <style>
-  .refpick select { width: auto; min-width: 12rem; }
 </style>
