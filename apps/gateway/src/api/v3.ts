@@ -30,6 +30,7 @@ import { routes as hookRoutes } from "../hooks/api";
 import { routes as decisionRoutes } from "./decisions";
 import { routes as notificationRoutes } from "../events/notifications";
 import { routes as accountRoutes } from "./v3-accounts";
+import { routes as planRoutes } from "./plan";
 import { v3Routes as protectionRoutes } from "../pulls/protection";
 import { branchRoutes } from "../code/branches";
 import { routes as orgRoutes } from "./v3-orgs";
@@ -185,6 +186,7 @@ export const ROUTES: Route[] = [
   ...rateRoutes,
   ...platformRoutes,
   ...accountRoutes,
+  ...planRoutes,
   ...orgRoutes,
   ...repoRoutes,
   ...hookRoutes,

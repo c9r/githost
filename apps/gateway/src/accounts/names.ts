@@ -30,6 +30,8 @@ export const ACCEPTANCE_ORG = "acceptance";
 /** The error for a login that failed validLogin/validAcceptanceLogin: names a reserved one. */
 export const invalidLogin = (base: string, s: unknown): string =>
   typeof s === "string" && RESERVED.has(s.toLowerCase()) ? `${base}: "${s}" is reserved` : base;
+/** Whether `s` could be any account's login (a token's claimed login is checked before any DO call). */
+export const loginShaped = (s: string): boolean => LOGIN.test(s) || ACCEPTANCE_LOGIN.test(s);
 export const validLogin = (s: string): boolean => LOGIN.test(s) && !RESERVED.has(s.toLowerCase());
 export const validAcceptanceLogin = (s: string): boolean => ACCEPTANCE_LOGIN.test(s) && !RESERVED.has(s.toLowerCase());
 

@@ -17,6 +17,7 @@ import { ACCEPTANCE_ORG, invalidLogin, validLogin } from "../accounts/names";
 import { accountStub, type Env } from "../env";
 import { actorOf, type EventActor } from "../events/emit";
 import { csrf, HttpError } from "./http";
+import { ghRefusal } from "../plans/plans-refusal";
 import { limitsOf, validCaps } from "../accounts/ratelimit";
 import { fullUser, iso } from "./shapes";
 import { ghFail, ghJson, pageResponse, paging, type Route, type V3Ctx } from "./v3";
@@ -150,6 +151,11 @@ async function createAgent(c: V3Ctx): Promise<Response> {
   const r = await list.addAgent(login);
   if (r === "full") ghFail(422, `an owner has at most ${MAX_AGENTS} agents`);
   if (r === "exists") ghFail(422, "login taken");
+  if (typeof r === "object") {
+    // The owner's plan allows no more agents (src/plans).
+    const g = ghRefusal(r, c.origin);
+    ghFail(403, g.message, g.extra);
+  }
   const id = await createAccount(c.env, { login, type: "Bot", owner: owner.login, name });
   if (id === null) {
     await list.dropAgent(login);

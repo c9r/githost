@@ -57,7 +57,7 @@ let failures = 0;
 // earlier part left: a shard with such a part must have what it needs too (they run in PARTS order).
 // The final checks (serve leaves no state; the subrequest audit of every request this run made) end
 // every shard. Without --shard every part runs, in this order, as one run.
-const PARTS = ["core", "accounts", "code", "ci", "v3", "acceptance", "budget", "agents", "tokens", "collab", "graphql", "releases", "forks", "limits", "search", "delegation", "provenance", "conversation"];
+const PARTS = ["core", "accounts", "code", "ci", "v3", "acceptance", "budget", "agents", "tokens", "collab", "graphql", "releases", "forks", "limits", "plans", "search", "delegation", "provenance", "conversation"];
 const NEEDS = {
   v3: ["core"], // its repository events check lists R's events, which core's review flow makes
   search: ["accounts"], // rita reads 60+ repositories (accounts' scale check) when search caps at 50
@@ -578,6 +578,19 @@ async function main() {
   // ---- part "accounts": orgs, teams, tokens, public repositories, the subrequest budget at scale ----
   let ui; // a signed-in admin's page fetch: set in part "accounts", used by search's audit too
   if (part("accounts")) {
+  // Plans are off unless PLANS is set (apps/gateway/src/plans): this host has none,
+  // so its plan routes don't exist, and nothing else in this run meets a limit or a meter.
+  await check("plans off without PLANS: the plan routes are 404s; creating repositories and agents and pushing carry on unlimited", async () => {
+    const pla = await ok("POST", "/api/users", { body: { login: `planless-${R}` } });
+    const org = `porg-${R}`;
+    await ok("POST", "/api/orgs", { auth: bearer(pla), body: { login: org } });
+    eq((await call("GET", "/api/v3/user/plan", { auth: bearer(pla) })).status, 404, "GET /user/plan");
+    eq((await call("GET", `/api/v3/orgs/${org}/plan`, { auth: bearer(pla) })).status, 404, "GET /orgs/:org/plan");
+    eq((await call("PUT", `/api/v3/admin/accounts/${pla.name}/plan`, { body: { plan: "free" } })).status, 404, "PUT /admin/accounts/:login/plan");
+    const made = await call("POST", "/api/v3/user/repos", { auth: bearer(pla), body: { name: "p" } });
+    eq(made.status, 201, "a repository");
+    expect(Number(made.headers.get("x-githost-subrequests")) <= 4, `no extra call for plans: ${made.headers.get("x-githost-subrequests")}`);
+  });
   // Charter: every Worker invocation makes a small, fixed number of subrequests. The gateway
   // reports its count in x-githost-subrequests (and fails past its budget in tests).
   await check("orgs, teams and base roles grant access to owner/name repos over git and the API", async () => {
@@ -871,7 +884,7 @@ async function main() {
         }
     });
   if (partName === "limits" && server)
-    await check("limits: rate limits end to end (own host, tiny limits): headers, 403/429, reset, free 304s, caps, admin, anonymous, git unthrottled, Octokit throttling", async () => {
+    await check("limits: rate limits end to end (own host, tiny limits): headers, 403/429, reset, free 304s, caps, admin, anonymous, git charged, Octokit throttling", async () => {
       const r = await new Promise((resolve) => {
         const c = spawn(process.execPath, [join(root, "tests/api/limits.mjs"), "--serve"], { cwd: root, env: { ...process.env, PORT: "", ACCEPTANCE_TOKEN: TOKEN }, stdio: ["ignore", "pipe", "pipe"] });
         let out = "";
@@ -881,6 +894,21 @@ async function main() {
       });
       for (const l of r.out.split("\n")) if (/^(PASS|FAIL) /.test(l)) console.log(`  limits: ${l}`);
       expect(r.code === 0, `limits.mjs exited ${r.code}:\n${r.out.split("\n").filter((l) => /FAIL|Error/.test(l)).join("\n")}`);
+    });
+
+  // ---- part "plans": plans on a host of its own with tiny plans (tests/api/plans.mjs).
+  // That they're off without PLANS is part "accounts"' check, on this host. ----
+  if (part("plans") && server)
+    await check("plans: end to end (own host, tiny plans): each limit at its boundary, git's and GitHub's refusals, months, plan changes, exact counters under concurrent pushes", async () => {
+      const r = await new Promise((resolve) => {
+        const c = spawn(process.execPath, [join(root, "tests/api/plans.mjs"), "--serve"], { cwd: root, env: { ...process.env, PORT: "", ACCEPTANCE_TOKEN: TOKEN }, stdio: ["ignore", "pipe", "pipe"] });
+        let out = "";
+        c.stdout.on("data", (d) => (out += d));
+        c.stderr.on("data", (d) => (out += d));
+        c.on("exit", (code) => resolve({ code, out }));
+      });
+      for (const l of r.out.split("\n")) if (/^(PASS|FAIL) /.test(l)) console.log(`  plans: ${l}`);
+      expect(r.code === 0, `plans.mjs exited ${r.code}:\n${r.out.split("\n").filter((l) => /FAIL|Error/.test(l)).join("\n")}`);
     });
 
   // ---- part "search" ----

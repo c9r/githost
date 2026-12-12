@@ -79,3 +79,26 @@ export async function notifyDeliverConsumer(batch: MessageBatch<Delivery>, env: 
   for (const m of batch.messages.slice(0, 10)) await inboxStub(env, m.body.login).deliver(m.body);
   for (const m of batch.messages.slice(10)) m.retry();
 }
+
+/** The most recipients one account notice reaches (one sendBatch). */
+export const NOTICE_RECIPIENTS = 100;
+
+/**
+ * An account notice (subject type "AccountNotice": a plan's warning, billing) to `recipients`, a
+ * person or an org's owners: one `notify-deliver` sendBatch (1 subrequest), whatever the org's
+ * size. An org with more owners than NOTICE_RECIPIENTS reaches the first of them by login.
+ * `event` is the notice's stable id: a resend (a retried caller, a redelivered message) is one
+ * thread, deduplicated in the Inbox's write.
+ */
+export async function notifyAccount(
+  env: Env,
+  recipients: readonly string[],
+  notice: { title: string; url: string },
+  event: string,
+  at = Date.now(),
+): Promise<void> {
+  if (!env.NOTIFY_DELIVER || !recipients.length) return;
+  const to = [...recipients].sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase())).slice(0, NOTICE_RECIPIENTS);
+  const body = (login: string): Delivery => ({ login, event, subject: { type: "AccountNotice", title: notice.title, url: notice.url }, reason: "account", at });
+  await env.NOTIFY_DELIVER.sendBatch(to.map((login) => ({ body: body(login), contentType: "json" as const })));
+}

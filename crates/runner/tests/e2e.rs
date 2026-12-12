@@ -1070,6 +1070,15 @@ fn binary_serves_the_contract() {
     assert_eq!(r.status(), 202);
     let bad = ureq::post(format!("{base}/dispatch")).header("x-githost-secret", RUNNER_SECRET).send_json(json!({"dispatchId": "x"}));
     assert!(matches!(bad, Err(ureq::Error::StatusCode(400))));
+    // The merge queue's dispatches come through the same door (its workflow here runs on push
+    // only, so it starts nothing); an event the runner doesn't know is still refused.
+    let mg = json!({"dispatchId": "bin-2", "repo": "acme/b", "event": "merge_group", "sha": sha, "ref": "refs/heads/gh-readonly-queue/main/pr-1-x",
+        "actor": "x", "token": SECRET, "mergeGroup": {"baseRef": "refs/heads/main", "baseSha": sha}});
+    let r = ureq::post(format!("{base}/dispatch")).header("x-githost-secret", RUNNER_SECRET).send_json(&mg).unwrap();
+    assert_eq!(r.status(), 202);
+    let other = json!({"dispatchId": "bin-3", "repo": "acme/b", "event": "release", "sha": sha, "ref": "refs/heads/main", "actor": "x"});
+    let refused = ureq::post(format!("{base}/dispatch")).header("x-githost-secret", RUNNER_SECRET).send_json(&other);
+    assert!(matches!(refused, Err(ureq::Error::StatusCode(400))));
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {
         let done = fake.state.lock().unwrap().statuses.iter().any(|(_, s)| s.status == "completed");
