@@ -14,6 +14,7 @@
 import type { CheckRun, CommitStatus } from "../../lib/api";
 import type { Pull, PullReview } from "../../lib/collab";
 import { ciState, jobPath, pullCommitsPath, pullFilesPath } from "../../lib/format";
+import { witnessed } from "../../lib/witnessed";
 import Icon from "../Icon.astro";
 import Session from "../Session.astro";
 
@@ -35,10 +36,10 @@ const n = pull.number;
 const latest = [...new Map([...checks].sort((a, b) => a.id - b.id).map((c) => [c.name, c])).values()];
 const BAD = new Set(["failure", "error", "timed_out", "action_required", "cancelled"]);
 const WAIT = new Set(["queued", "in_progress", "waiting", "pending"]);
-// A check githost ran itself has a workflow run; any other check run or commit status was reported
-// to it by someone else (collab-witness: "run by githost" and "reported" are the two provenances).
+// Witnessed (githost's runner ran it) or reported (someone posted it): collab-witness's definition,
+// through its one helper.
 const rows = [
-  ...latest.map((c) => ({ state: ciState(c.status, c.conclusion), name: c.name, href: c.workflow_run_id ? jobPath(repo, c.id) : c.details_url, said: c.output.title ?? "", ran: !!c.workflow_run_id })),
+  ...latest.map((c) => ({ state: ciState(c.status, c.conclusion), name: c.name, href: c.workflow_run_id ? jobPath(repo, c.id) : c.details_url, said: c.output.title ?? "", ran: witnessed(c) })),
   ...statuses.map((s) => ({ state: s.state === "error" ? "error" : s.state, name: s.context, href: s.target_url, said: s.description ?? "", ran: false })),
 ];
 const safe = (u: string | null) => (u && (u.startsWith("/") || /^https?:\/\//.test(u)) ? u : null);
@@ -53,7 +54,7 @@ const checkIcon = checkTone === "bad" ? "x-circle" : checkTone === "wait" ? "dot
 // skipped checks neither pass nor fail: they're named after, not counted.
 const checkHead = !rows.length ? "No checks" : bad.length ? `${bad.length} of ${counted} failing` : waiting ? `${waiting} of ${counted} running` : counted ? `${ok}/${counted}` : `${neutral} neutral`;
 const ran = rows.filter((r) => r.ran).length, reported = rows.length - ran;
-const provenance = [ran && `${ran} run by githost`, reported && `${reported} reported`, counted && neutral && `${neutral} neutral`].filter(Boolean).join(", ");
+const provenance = [ran && `githost ran ${ran}`, reported && `${reported} reported`, counted && neutral && `${neutral} neutral`].filter(Boolean).join(", ");
 // The checks worth naming: failing first, then running, then the rest; each with what it said.
 const order = (s: string) => (BAD.has(s) ? 0 : WAIT.has(s) ? 1 : s === "success" ? 3 : 2);
 const named = [...rows].sort((a, b) => order(a.state) - order(b.state) || a.name.localeCompare(b.name)).slice(0, look === "band" ? 2 : 6);
