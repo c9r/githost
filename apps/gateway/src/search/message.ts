@@ -1,20 +1,18 @@
 // What arrives on the search queue, in either of two shapes:
-//   {repo, kind?}: our own follow-ups (the commit walk, an issue walk's next page, reindex);
+//   {repo, kind?}: our own follow-ups (the commit walk, reindex, a Repo DO asking for its index);
 //   a platform RepoEvent (projects/platform/MODEL.md §5) that the events router forwards
-//   (src/events/queue.ts): a push to the default branch, a created repository, or an issue /
-//   pull request event (SEARCH_EVENT_TYPES).
-// A push or creation asks to index the repository's current state; an issue event asks to
-// walk its changed issues. A message only says which repository and which kind of work.
-import { SEARCH_EVENT_TYPES } from "../issues/search";
+//   (src/events/queue.ts): a push to the default branch, or a created repository.
+// Either asks to index the repository's current state. A message only says which repository and
+// which kind of work. Issue and pull request events, and the kinds "issues" and "deleted" that
+// earlier releases queued, are acknowledged and dropped: issue text is indexed by the Repo DO's
+// triggers, and a deleted repository's index goes with its Repo DO.
 import { handleOf } from "./names";
 
 export interface IndexMessage {
   repo: string;
-  /** Absent: index code and the repository row, then walk commits. "commits": continue the walk. "issues": index changed issues and pull requests. */
+  /** Absent: index code, then walk commits. "commits": continue the walk. (Earlier releases' "issues" and "deleted" are dropped.) */
   kind?: "commits" | "issues" | "deleted";
-  /** With kind "issues": rebuild every document (a reindex), not only what changed. */
-  full?: boolean;
-  /** When the push or creation happened (ms), for the repository's pushed_at/created_at. */
+  /** When the push or creation happened (ms). */
   at?: number;
 }
 
@@ -32,13 +30,12 @@ export type SearchMessage = IndexMessage | PushEnvelope;
 export function work(body: unknown): IndexMessage | null {
   if (!body || typeof body !== "object") return null;
   const b = body as Record<string, unknown>;
-  if (typeof b.repo === "string") return body as IndexMessage;
+  if (typeof b.repo === "string") return b.kind === "issues" || b.kind === "deleted" ? null : (body as IndexMessage);
   const ev = body as PushEnvelope;
   if (typeof ev.type !== "string" || typeof ev.repo?.full_name !== "string") return null;
   const repo = handleOf(ev.repo.full_name);
   const at = ev.at ? Date.parse(ev.at) || undefined : undefined;
-  if (SEARCH_EVENT_TYPES.includes(ev.type)) return { repo, kind: "issues" };
-  if (ev.type === "repository") return ev.action === "created" ? { repo, at } : ev.action === "deleted" ? { repo, kind: "deleted" } : null;
+  if (ev.type === "repository") return ev.action === "created" ? { repo, at } : null;
   if (ev.type !== "push") return null;
   const ref = ev.payload?.ref;
   if (typeof ref !== "string" || !ref.startsWith("refs/heads/")) return null;
