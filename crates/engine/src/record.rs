@@ -24,6 +24,8 @@ use serde_json::{Value, json};
 
 use super::{Res, config};
 
+mod issues;
+
 /// Branches listed, at most (the default first, then the most recently committed).
 const MAX_BRANCHES: usize = 100;
 /// Tips read at all; more are left out of everything.
@@ -143,6 +145,20 @@ pub fn record(g: &gix::Repository, o: &Value) -> Res<Value> {
     r.limits(DETECT_TREES, DETECT_ENTRIES);
     let (detected, projects_truncated) = r.detect(head, &markers, &globs)?;
     let places = Places { status: r.first_file(head, "", &status_names)?, status_names: status_names.clone(), projects: detected.clone() };
+    // The issue index (record/issues.rs): asked for with every pass, so it costs no engine call of
+    // its own. `summary: false` asks for the index alone (a rebuild's later pages).
+    let issues = match names("issues").first() {
+        Some(dir) => {
+            let ask = o.get("issues").cloned().unwrap_or(Value::Null);
+            let from = ask.get("from").and_then(Value::as_str).and_then(|h| ObjectId::from_hex(h.as_bytes()).ok());
+            r.limits(TREE_BUDGET, ENTRY_BUDGET);
+            r.issues(head, dir, &detected, from, ask.get("sig").and_then(Value::as_str), ask.get("cursor").and_then(Value::as_str))?
+        }
+        None => Value::Null,
+    };
+    if o.get("summary") == Some(&Value::Bool(false)) {
+        return Ok(json!({"githost": true, "built_from": head.to_string(), "issues": issues}));
+    }
     r.limits(WALK_TREES, WALK_ENTRIES);
     let walk = r.default_walk(head, &places)?;
     r.limits(BRANCH_TREES, BRANCH_ENTRIES);
@@ -250,7 +266,7 @@ pub fn record(g: &gix::Repository, o: &Value) -> Res<Value> {
     }
     let plan = r.plan(head, "", &plan_names)?;
     let config = json!({"tree": githost_tree.to_string(), "parsed": parsed, "status": status_names, "plan": plan_names});
-    Ok(json!({"githost": true, "config": config, "built_from": head.to_string(), "ref": head_name, "status": status, "plan": plan,
+    Ok(json!({"githost": true, "config": config, "built_from": head.to_string(), "ref": head_name, "status": status, "plan": plan, "issues": issues,
         "projects": projects, "projects_truncated": projects_truncated, "notes": notes,
         "branches": branches, "branches_total": tips.len(), "activity": activity, "for_you": for_you}))
 }
@@ -1068,6 +1084,72 @@ mod tests {
         rec.limits(1_000, 40);
         let (found, truncated) = rec.detect(head, &markers, &none).unwrap();
         assert!(truncated && found.len() < 31, "{} found", found.len());
+    }
+
+    #[test]
+    fn the_issue_index_rebuilds_then_follows_diffs() {
+        let r = Repo::new("record-issues");
+        r.write(".githost/config", "status: STATUS.md\nissues: issues/\n");
+        r.write("STATUS.md", "# Root\n");
+        r.write("issues/a.md", "---\nstate: todo\nrank: a0\n---\n# Fix the header\n");
+        r.write("projects/web/STATUS.md", "# Web\n");
+        r.write("projects/web/issues/b.md", "---\ntitle: Ship it\nstate: doing\nassignees: ana\n---\nbody\n");
+        r.commit("projects/web/notes.md", "# not an issue\n", "one");
+        let ask = |v: Value| {
+            let g = open(&r);
+            let tips: Vec<Value> = r
+                .git(&["for-each-ref", "--format=%(refname) %(objectname)", "refs/heads"])
+                .lines()
+                .map(|l| {
+                    let (n, o) = l.split_once(' ').unwrap();
+                    json!([n, o])
+                })
+                .collect();
+            record(&g, &json!({"head": "refs/heads/main", "tips": tips, "issues": v, "summary": false})).unwrap()["issues"].clone()
+        };
+        // No index yet: a rebuild, one page.
+        let i = ask(Value::Null);
+        assert_eq!(i["mode"], "page");
+        let files: Vec<(String, String, String)> =
+            i["files"].as_array().unwrap().iter().map(|f| (f["path"].as_str().unwrap().into(), f["project"].as_str().unwrap().into(), f["title"].as_str().unwrap().into())).collect();
+        assert_eq!(files, vec![("issues/a.md".into(), "".into(), "Fix the header".into()), ("projects/web/issues/b.md".into(), "projects/web".into(), "Ship it".into())]);
+        assert_eq!((i["next"].clone(), i["files"][1]["front"]["assignees"].clone()), (Value::Null, json!("ana")));
+        let (from, sig) = (i["built_from"].as_str().unwrap().to_string(), i["sig"].as_str().unwrap().to_string());
+        // A reorder: a diff, with only the order key changed.
+        r.commit("issues/a.md", "---\nstate: todo\nrank: a1\n---\n# Fix the header\n", "reorder");
+        let i = ask(json!({"from": from, "sig": sig}));
+        assert_eq!(i["mode"], "diff");
+        assert_eq!(i["files"], json!([{"path": "issues/a.md", "project": "", "title": "Fix the header", "front": {"state": "todo", "rank": "a1"}, "changed_keys": ["rank"]}]));
+        // A deletion.
+        let from = i["built_from"].as_str().unwrap().to_string();
+        r.git(&["rm", "-q", "projects/web/issues/b.md"]);
+        r.git(&["commit", "-q", "-m", "close"]);
+        let i = ask(json!({"from": from, "sig": sig}));
+        assert_eq!(i["files"], json!([{"path": "projects/web/issues/b.md", "project": "projects/web", "deleted": true, "changed_keys": ["assignees", "state", "title"]}]));
+        // A new project changes the places: a rebuild.
+        r.commit("projects/api/STATUS.md", "# API\n", "api");
+        let i2 = ask(json!({"from": i["built_from"], "sig": sig}));
+        assert_eq!(i2["mode"], "page");
+        // More than a page: paged in path order.
+        for n in 0..501 {
+            r.write(&format!("projects/api/issues/{n:04}.md"), "# x\n");
+        }
+        r.git(&["add", "."]);
+        r.git(&["commit", "-q", "-m", "many"]);
+        let p1 = ask(Value::Null);
+        assert_eq!((p1["files"].as_array().unwrap().len(), p1["next"].clone()), (500, json!("projects/api/issues/0498.md")), "the root's issues/a.md sorts first");
+        let p2 = ask(json!({"cursor": p1["next"]}));
+        let rest: Vec<&str> = p2["files"].as_array().unwrap().iter().map(|f| f["path"].as_str().unwrap()).collect();
+        assert_eq!((rest, p2["next"].clone()), (vec!["projects/api/issues/0499.md", "projects/api/issues/0500.md"], Value::Null));
+        // Over 500 changed files in one push: no diff, a rebuild.
+        let from = p2["built_from"].as_str().unwrap().to_string();
+        let sig = p2["sig"].as_str().unwrap().to_string();
+        for n in 0..501 {
+            r.write(&format!("projects/api/issues/{n:04}.md"), "# y\n");
+        }
+        r.git(&["add", "."]);
+        r.git(&["commit", "-q", "-m", "all"]);
+        assert_eq!(ask(json!({"from": from, "sig": sig}))["mode"], "page");
     }
 
     #[test]
