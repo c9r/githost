@@ -7,9 +7,10 @@
 // it acts for, what it did in a sentence, then what someone wrote (as words, at reading color) and
 // the commit and session behind it. Bookkeeping (a pull request's own ref, a branch moved by a
 // merge) folds into the act it belongs to (lib/feedrows.ts).
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
+import { critter } from "../lib/critters";
 import type { EventPage, GitEvent } from "../lib/api";
-import { absolute, agentPath, commitPath, describeUpdate, identityHue, issuePath, middleRef, orgPath, pullPath, relative, repoPath, short } from "../lib/format";
+import { absolute, agentPath, commitPath, describeUpdate, issuePath, middleRef, orgPath, pullPath, relative, repoPath, short } from "../lib/format";
 import { shown } from "../lib/feed";
 import { excerpt, feedRows, ownersIn, refWords, sessionOf } from "../lib/feedrows";
 
@@ -36,8 +37,13 @@ type RefUpdate = Extract<GitEvent, { type: "ref.updated" }>;
 const when = (at: number) => <time dateTime={new Date(at).toISOString()} title={absolute(at)}>{relative(at)}</time>;
 const Oid = ({ repo, oid }: { repo: string; oid: string }) => <a className="mono fe-oid" href={commitPath(repo, oid)} title={oid}>{short(oid)}</a>;
 
+/** The identity's critter (lib/critters), as IdentityMark draws it: the same bytes on the server and here. */
 function Mark({ name, kind }: { name: string; kind?: string }) {
-  return <span className={kind === "human" ? "mark round" : "mark"} style={{ ["--size" as string]: "24px", ["--hue" as string]: identityHue(name) }} aria-hidden="true">{name.slice(0, 1)}</span>;
+  const id = useId().replace(/[^a-zA-Z0-9]/g, "");
+  const person = kind === "human";
+  const c = critter(name, person, 24, `cr${id}`);
+  const letter = name.slice(0, 1).replace(/[&<>"]/g, "");
+  return <span className={`mark critter ${person ? "round" : "square"}`} style={{ ["--size" as string]: "24px" }} aria-hidden="true" dangerouslySetInnerHTML={{ __html: `${c.day}${c.night}<span class="critter-l">${letter}</span>` }} />;
 }
 
 /** A ref as a chip, middle-shortened, full in its title. */

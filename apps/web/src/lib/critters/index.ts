@@ -1,0 +1,22 @@
+// Critter avatars: each person's and agent's creature, from brand's colony kit (./colony.ts). Pure: a
+// name in, SVG out, the same bytes on the server and in an island, so a page of avatars costs no
+// subrequests and stays inline (about 2 KB a person or agent with both moods, and gzip folds repeats).
+//
+// Both moods are drawn and CSS shows the one for the page's scheme (components.css, ".mark.critter"):
+// the day creature by day, the night one by night, each drawn for its own light. The kit draws the
+// tile, a faint fill tinted by kind in the kind's shape (round for a person, a slab for an agent), so
+// the shape tells person from agent without color, in both moods.
+import { individual } from "./colony";
+
+/** A person's or an agent's creature at a size, day and night, as two SVG strings. Decorative (aria-hidden). */
+export function critter(name: string, person: boolean, size: number, id: string): { day: string; night: string } {
+  const draw = (mode: "day" | "night") =>
+    individual(name, person ? "person" : "agent", mode, size, { ground: "none", tint: true, shape: person ? "round" : "slab", id: `${id}${mode[0]}` })
+      .replace("<svg ", `<svg class="cr-${mode}" `);
+  return { day: draw("day"), night: draw("night") };
+}
+
+// One id per drawn avatar, so a creature never borrows its clip or blur from a copy of itself in a
+// closed menu or in the other mood's hidden SVG.
+let seq = 0;
+export const critterId = (): string => `cr${(seq = (seq + 1) % 0x7fffffff).toString(36)}`;
