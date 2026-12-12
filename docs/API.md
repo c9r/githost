@@ -327,8 +327,12 @@ administrator may retire it (a session or a full-access token; anyone else: `403
     author and gains the creator as assignee. Auto-merge it enabled is turned off (`auto_merge_disabled`,
     reason `enabler retired`); a pull request already in a merge queue stays there. Each event
     carries `handed_from`, and the creator is notified of each (reasons `assign`,
-    `review_requested`), even when it's the one retiring the agent. Closed items stay as they were;
-  - the creator gets one notice: "<agent> was retired: N open items were handed to you".
+    `review_requested`), even when it's the one retiring the agent. Closed items stay as they were.
+    Only where the creator reaches: an assignment needs read on the repository, a review request
+    write (its own role, capped by its chain, within its grant). Where it can't, the retired agent
+    is removed and nobody is added;
+  - the creator gets one notice: "<agent> was retired: N open items were handed to you", and "M
+    items in repositories you can't reach were left unassigned", naming none of them.
 - **Later @mentions** of a retired agent notify its nearest active ancestor (up its chain, past
   any retired or revoked ones) instead, with reason `mention` and `retired_mention: {"login"}` on
   the thread.

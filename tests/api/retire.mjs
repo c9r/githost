@@ -76,12 +76,24 @@ export async function run(t) {
   const closed = await ok("POST", `${V}/issues`, { ...as(person), body: { title: "Old", assignees: [workerLogin] } });
   await ok("PATCH", `${V}/issues/${closed.number}`, { ...as(person), body: { state: "closed" } });
 
-  // The worker's own involvement index has all three before it's retired (they reach it by queue).
+  // Another person's repository, where the whole chain was given a role and the worker an issue;
+  // then the project lead loses its role there: that issue can't be handed to it.
+  const sideName = `side-${R}`;
+  await ok("POST", "/api/repos", { ...as(stranger), body: { owner: stranger.name, name: sideName, visibility: "private" } });
+  const S = `/api/v3/repos/${stranger.name}/${sideName}`;
+  for (const login of [person.name, leadLogin, pleadLogin, workerLogin]) {
+    const inv = await ok("PUT", `${S}/collaborators/${login}`, { ...as(stranger), body: { permission: "push" } });
+    if (inv && typeof inv.id === "number") await ok("PATCH", `/api/v3/users/${login}/repository_invitations/${inv.id}`, as(person));
+  }
+  const far = await ok("POST", `${S}/issues`, { ...as(stranger), body: { title: "Over there", assignees: [workerLogin] } });
+
+  // The worker's own involvement index has all four before it's retired (they reach it by queue).
   await poll(
-    async () => (await ok("GET", `/api/v3/search/issues?q=${encodeURIComponent(`involves:${workerLogin} is:open`)}`, as(worker))).items.map((i) => i.number).sort(),
-    (ns) => [mine.number, theirs.number, issue.number].every((n) => ns.includes(n)),
+    async () => (await ok("GET", `/api/v3/search/issues?q=${encodeURIComponent(`involves:${workerLogin} is:open`)}`, as(worker))).items.map((i) => `${i.repository_url.split("/").pop()}#${i.number}`).sort(),
+    (ns) => [mine.number, theirs.number, issue.number].every((n) => ns.includes(`${repo}#${n}`)) && ns.includes(`${sideName}#${far.number}`),
     "the worker's involvement index",
   );
+  eq((await call("DELETE", `${S}/collaborators/${pleadLogin}`, as(stranger))).status, 204, "the project lead loses its role there");
 
   await check("retire: only those above an agent may retire it; a stranger, an agent below and a person are refused", async () => {
     const r = await call("POST", `/api/v3/users/${workerLogin}/retire`, as(stranger));
@@ -113,6 +125,8 @@ export async function run(t) {
     eq(is.assignees.map((a) => a.login), [pleadLogin], "the assignment moved");
     const old = await ok("GET", `${V}/issues/${closed.number}`, as(person));
     eq(old.assignees.map((a) => a.login), [workerLogin], "a closed issue is left as it was");
+    const there = await ok("GET", `/api/v3/repos/${stranger.name}/${sideName}/issues/${far.number}`, as(stranger));
+    eq(there.assignees.map((a) => a.login), [], "where the project lead can't reach: the worker leaves it, nobody is added");
     const tl = await ok("GET", `${V}/issues/${mine.number}/timeline?per_page=100`, as(person));
     expect(tl.some((e) => e.event === "auto_merge_disabled"), `auto_merge_disabled on the timeline: ${JSON.stringify(tl.map((e) => e.event))}`);
   });
@@ -127,7 +141,8 @@ export async function run(t) {
     eq([reason(mine.number), reason(theirs.number), reason(issue.number)], ["assign", "review_requested", "assign"], "reasons");
     const notices = await poll(() => ok("GET", "/api/v3/user/notices?all=true", as(plead)), (ns) => ns.some((n) => n.subject.title.includes(workerLogin)), "the notice");
     const n = notices.find((x) => x.subject.title.includes(workerLogin));
-    expect(/3 open items were handed to you/.test(n.subject.title), `notice: ${n.subject.title}`);
+    expect(/3 open items were handed to you; 1 item in a repository you can't reach was left unassigned$/.test(n.subject.title), `notice: ${n.subject.title}`);
+    expect(!n.subject.title.includes(sideName), "the notice names no repository it can't reach");
   });
 
   await check("retire: a later @mention of the worker reaches the project lead, and says so", async () => {
