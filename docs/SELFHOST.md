@@ -122,14 +122,12 @@ The first run takes a few minutes. A new custom domain needs a minute or two for
 People sign in with GitHub, Google, or your company's OpenID Connect provider (Okta, Entra ID, Auth0, Keycloak, …), in any combination. Each provider needs an app registered with it, using these callback URLs:
 
 ```
-https://<host>/auth/github/callback
-https://<host>/auth/google/callback
-https://<host>/auth/oidc/callback
+https://<host>/signin/github/callback
+https://<host>/signin/google/callback
+https://<host>/signin/oidc/callback
 ```
 
-A guide to registering with each provider, and to the `signin` settings, arrives with provider sign-in itself. `pnpm selfhost` asks for each client secret once and stores it as a Worker secret. It prints the callback URLs at the end of every run.
-
-**Until provider sign-in and the claim page are released,** the claim link has nothing to open. To administer the instance before then, run `pnpm selfhost --acceptance`: it prints an administrator token, which the API accepts as `Authorization: Bearer <token>` ([API.md](API.md)).
+[SIGNIN.md](SIGNIN.md) is the guide to registering with each provider, to the `signin` settings, and to who may join (an administrator's choice, at **Settings → Instance sign-in**: anyone, people with an address at your domains, or only people invited). `pnpm selfhost` asks for each client secret once and stores it as a Worker secret. It prints the callback URLs at the end of every run.
 
 Agents don't sign in this way. They use tokens that people create for them ([AGENTS.md](AGENTS.md)).
 
@@ -147,6 +145,10 @@ pnpm selfhost
 ```
 
 That's the whole upgrade. `pnpm selfhost` creates whatever the new release needs, copies its images, deploys, and migrates every database before it finishes. Your settings, secrets and data stay as they are. If CHANGELOG.md flags an **Action** for any release you're passing, do it as it says.
+
+**Required stops.** Some releases must run before you go past them, because a later release can no longer read what they migrate. The first is **v0.1.0**: v0.2.0 deletes a Durable Object class whose data v0.1.0 moves. To go from before a stop to past it, run `pnpm selfhost` at the stop first, then check out the release you want and run it again. CHANGELOG.md marks each stop, and `scripts/selfhost/stops.mjs` lists them.
+
+You don't need to keep track yourself. After each successful run, `pnpm selfhost` records the version it deployed in the instance's own R2 bucket (`selfhost/deployed.json`): the release tag if your checkout is exactly on one, or else the commit. Before it deploys anything, it reads that record and refuses to skip a stop, telling you which release to run first. A new instance has nothing to skip. An instance last deployed before versions were recorded has no record. If it already runs the stop or later, say so once with `--deployed v0.1.0`. Otherwise, run the stop first.
 
 **Schema changes expand, then contract.** A release only adds to what the previous release reads: a new column or table, which only the next release depends on. Removing something waits a release, until no release that might be running still reads it. So the previous release always works on the upgraded data, and that's what makes the way back below safe. (How githost's code keeps to this: [UPGRADING.md](UPGRADING.md).)
 
@@ -246,6 +248,7 @@ pnpm selfhost --dry-run --host git.example.com
 - **A custom domain error at deploy**: the hostname's zone must be on the same account, and nothing else (a DNS record, another Worker) can already own the hostname.
 - **"account … isn't one this login can use"**: `githost.config.jsonc` names an account your current login can't reach. Log in as the right user, or change `accountId`.
 - **CI runs fail with a job called "No sandbox on this runner"**: the runner found no working sandbox, and it refuses to run jobs without one, so that a job can't read other jobs' files. Every job log's first lines say which isolation it ran under. In githost's Container image, if bubblewrap can't start there, every job is refused until a coming release makes the container itself the boundary in that case (one container per dispatch, no internet, the gateway its only way out). A runner you run yourself on Linux needs bubblewrap (`bwrap`) and unprivileged user namespaces ([CI.md](CI.md), *Isolation*).
+- **"the instance is still filling its indexes; rerun `pnpm selfhost` to continue"**: the deploy worked, but the sync after it (D1 copies, index backfills after an upgrade) needs more calls than the run's 30-minute setup token allowed. Run the same command again. It deploys the same version with a fresh token and continues where it stopped, and the instance keeps filling on its own in between. The command never reports success before the sync is complete, and it records the deployed version only then. On a first run, it prints the claim link before stopping.
 - **A push fails with 413**: the push is over your zone plan's request limit (100 MB on Free and Pro). See [AGENTS.md](AGENTS.md), "Large pushes".
 - **Something else**: rerun `pnpm selfhost`. It's safe, and it picks up where a failed run stopped. Worker logs are in the dashboard (observability is on), or stream them with `pnpm exec wrangler tail githost-gateway` in `apps/gateway`.
 

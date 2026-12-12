@@ -109,6 +109,27 @@ sessions end. Also restores a revoked principal.
 Revoke: `204`. No token works for `:name` and its sessions end; its name, grants and history
 stay (the log still attributes its past updates). `GET /api/agents` shows `"revoked": true`.
 
+### Signing in with a provider (docs/SIGNIN.md)
+People sign in with GitHub, Google or the instance's OIDC provider through browser redirects
+(`POST /signin/<github|google|oidc>`, `GET /signin/<provider>/callback`, `POST /signin/join`),
+which end in the same `githost_session` cookie as `POST /api/session`. The API around them:
+
+- `GET /api/instance` (also `GET /api/signin`; no credential) → `{"name", "join":
+  "open"|"domains"|"invite", "providers": [{"id", "name"}], "claim": bool}`: what the instance
+  calls itself, who may join (never the domain list), the enabled providers, and whether the
+  first-admin claim is still open. Limited per address like any anonymous call.
+- `GET /api/me/identities` (people) → `[{"provider", "providerName", "issuer", "subject", "email",
+  "createdAt", "lastUsedAt", "enabled"}]`: the signed-in person's linked identities.
+- `DELETE /api/me/identities/:provider/:subject` → `204`; `409` for the last one still usable.
+- `GET /api/admin/signin` (admin) → `{"name", "join", "domains", "verifiedEmail", "claimed",
+  "invites": [{"email", "invitedBy", "createdAt", "usedBy", "usedAt"}], "providers"}`.
+- `PUT /api/admin/signin` (admin) `{"join", "domains"?: [...], "verifiedEmail"?: bool}`: the
+  join policy (`verifiedEmail`: under `open`, only accounts with a provider-verified email; left
+  out, it keeps its current value).
+- `PUT /api/admin/instance` (admin) `{"name"}`: 1 to 60 characters; default `githost`.
+- `POST /api/admin/signin/invites` (admin) `{"email"}` → `201`; `DELETE
+  /api/admin/signin/invites/:email` → `204`.
+
 ## Organizations and teams
 
 Organizations own repositories and have **members** (`member` or `owner`), **teams**, and a
