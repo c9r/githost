@@ -270,6 +270,29 @@ export async function graphqlChecks(t) {
     await t.until(() => ok("GET", v3(`/pulls/${n}`), { auth: bearer(alice) }), (p) => p.merged, "auto-merge");
   });
 
+  await check("graphql: REST node_id is GraphQL's id: a REST pull request's resolves through node() and enablePullRequestAutoMerge; the repository's matches", async () => {
+    await git(w, "checkout", "-q", "-B", "rest", "main");
+    writeFileSync(join(w, "rest.txt"), "rest\n");
+    await git(w, "add", ".");
+    await git(w, "commit", "-qm", "rest");
+    await git(w, "push", "-q", remote(G, alice), "rest");
+    const sha = await git(w, "rev-parse", "HEAD");
+    const pr = await ok("POST", v3("/pulls"), { auth: bearer(alice), body: { title: "rest ids", head: "rest", base: "main" } });
+    // gh's own query by id: the REST node_id names the same pull request.
+    const node = data(await gql(alice, Q.checks, { id: pr.node_id }), "node(id: REST node_id)").node;
+    expect(node && node.statusCheckRollup, `node(${pr.node_id}) resolved: ${JSON.stringify(node).slice(0, 200)}`);
+    eq((await ok("GET", v3(`/issues/${pr.number}`), { auth: bearer(alice) })).node_id, pr.node_id, "the issue view of a pull request has its node_id");
+    // Auto-merge by the REST id waits on the required check (build), then merges.
+    const run = await ok("POST", v3("/check-runs"), { auth: bearer(alice), body: { name: "build", head_sha: sha, status: "in_progress" } });
+    data(await gql(alice, Q.auto, { input: { pullRequestId: pr.node_id, mergeMethod: "SQUASH" } }), "auto-merge by REST node_id");
+    eq((await ok("GET", v3(`/pulls/${pr.number}`), { auth: bearer(alice) })).auto_merge?.merge_method, "squash", "auto-merge on");
+    await ok("PATCH", v3(`/check-runs/${run.id}`), { auth: bearer(alice), body: { status: "completed", conclusion: "success" } });
+    await t.until(() => ok("GET", v3(`/pulls/${pr.number}`), { auth: bearer(alice) }), (p) => p.merged, "auto-merge by REST node_id");
+    // The repository: GET /repos and GraphQL give one id.
+    const repoId = data(await gql(alice, Q.issueRepo, V), "repo").repository.id;
+    eq((await ok("GET", v3(""), { auth: bearer(alice) })).node_id, repoId, "repository node_id");
+  });
+
   await check("graphql: createPullRequest from a reader's fork (gh pr create -H owner:branch) opens it on the parent", async () => {
     const forkName = `${G}-fork`;
     const made = await call("POST", v3("/forks"), { auth: bearer(rita), body: { name: forkName } });
