@@ -159,6 +159,14 @@ The server still decides: hiding a control is a courtesy, never the check.
   "Add people or agents" (`?add=1`: login, role, ref patterns), Change… (`?edit=<login>`) and
   Remove… (Confirm, `?confirm=remove&login=`); maintainers see it read-only. Teams granted the
   repository are listed; an owner of the repository's org adds and removes them.
+- **People** (`/<owner>/<repo>/people`, `peoplePath(repo, after?)`; `lib/people.ts`): everyone who
+  holds a role on the repository, from every source (`/api/v3/repos/:o/:r/collaborators?affiliation=all`
+  with `sources`), people and agents mixed, on one sheet grouped Admin / Write / Read (maintain
+  counts as Write, triage as Read; the row names the exact role). Under each name, where its
+  highest role comes from ("write via team geo", "admin as the owner", "write added directly,
+  limited to …") and the next source if any. Anyone who reads the repository sees it. No tab: the
+  code page's "Who has access" has See all. A page of 100 by login, Next by the API's Link; group
+  counts only when everyone is on the one page.
 - **Organization settings** (`/orgs/<org>/settings`, `orgSettingsPath(org, q?)`; the org's
   Settings tab, shown by `orgTabs(org, viewerRole)` to owners only; anyone else gets a 404): the
   base role (PATCH `default_repository_permission`); people: add a person or agent as member or
@@ -213,6 +221,7 @@ sample (repo, pull, issue, commit, run, job, workflow).
 | `pullPath(repo, n)` (= `reviewPath`) | `/<owner>/<repo>/pull/<n>` | same |
 | `repoIssuesPath`, `issuePath` | `/<owner>/<repo>/issues[/<n>]` | same |
 | `repoActionsPath`, `runPath`, `jobPath` | `/<owner>/<repo>/actions`, `…/actions/runs/<id>`, `…/actions/jobs/<id>` | job: `…/actions/runs/<run>/job/<id>` (redirects here) |
+| `peoplePath(repo, after?)` | `/<owner>/<repo>/people[?after=]` | GitHub has none (its collaborators list is in settings, for admins) |
 | `repoSettingsPath(repo, section?)` | `/<owner>/<repo>/settings[/access\|/branches]` | same |
 | `profilePath(login)` (= `agentPath`) | `/agents/<login>` | `/<login>` (users, bots, orgs) |
 | `orgPath`, `teamPath`, `orgPeoplePath`, `yourOrgsPath` | `/<org>` (people and agents redirect to their profile), `/orgs/<org>/teams`, `/orgs/<org>/people`, `/orgs` | same (GitHub: `/settings/organizations` for the last) |
@@ -604,6 +613,7 @@ Each page's ceiling (the shell's 2 included), measured at the worst case:
 | `[owner]/[repo]/issues/index.astro` | 10 |
 | `[owner]/[repo]/issues/new.astro` | 7 |
 | `[owner]/[repo]/log.astro` | 5 |
+| `[owner]/[repo]/people.astro` | 5 |
 | `[owner]/[repo]/pull/[n]/commits.astro` | 6 |
 | `[owner]/[repo]/pull/[n]/files.astro` | 6 |
 | `[owner]/[repo]/pull/[n]/index.astro` | 10 |

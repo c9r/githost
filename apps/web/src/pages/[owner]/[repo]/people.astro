@@ -1,0 +1,42 @@
+---
+/**
+ * The repository's People (`/<owner>/<repo>/people`): everyone who holds a role on it, from every
+ * source (its owner, the organization, teams, direct grants), people and agents mixed, grouped
+ * Admin / Write / Read, each with where its role comes from. Anyone who reads the repository may
+ * see it: who works here, and for whom, is part of the record (docs/API.md, collaborators). No tab
+ * of its own: the code page's "Who has access" links here. A page of 100 by login, then the API's
+ * Link: one API call (GET /api/v3/repos/:o/:r/collaborators?affiliation=all).
+ */
+import Blankslate from "../../../components/Blankslate.astro";
+import Icon from "../../../components/Icon.astro";
+import PageHeader from "../../../components/PageHeader.astro";
+import PeopleSheet from "../../../components/collab/PeopleSheet.astro";
+import Layout from "../../../layouts/Layout.astro";
+import { peoplePath, plural, repoParam } from "../../../lib/format";
+import { load } from "../../../lib/page";
+import { loadPeople } from "../../../lib/people";
+
+const name = repoParam(Astro.params);
+const owner = name.includes("/") ? name.split("/")[0]! : "acceptance";
+const after = Astro.url.searchParams.get("after");
+const page = await load(Astro, () => loadPeople(Astro.locals.api, name, after));
+if (page instanceof Response) return page;
+// Totals only when everyone is on this page: a count past it would cost a read that grows with the org.
+const whole = !after && !page.next;
+---
+<Layout title={`People · ${name}`} repo={{ name, tab: "code" }}>
+  <PageHeader title="People">
+    <Fragment slot="description">{whole ? `${plural(page.shown, "person or agent", "people and agents")} with a role here` : "Everyone with a role here"}, and where it comes from.</Fragment>
+  </PageHeader>
+  {page.shown === 0 ? (
+    <Blankslate icon="people" title={after ? "No one further" : "No one yet"}>{after ? <a href={peoplePath(name)}>Back to the first page</a> : "Only administrators of the owner have access."}</Blankslate>
+  ) : (
+    <PeopleSheet owner={owner} groups={page.groups} counted={whole} />
+  )}
+  {(after || page.next) && (
+    <nav class="pagination pager" aria-label="People pages">
+      {after && <a class="btn" href={peoplePath(name)}>First page</a>}
+      {page.next && <a class="btn" href={peoplePath(name, page.next)} rel="next">Next<Icon name="chevron-right" /></a>}
+    </nav>
+  )}
+</Layout>

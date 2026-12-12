@@ -1,6 +1,7 @@
 // Sample data for /-/ui: the shapes the API returns, filled in so each component shows every
 // state it has. Nothing here is fetched.
 import type { Abilities, Can, IssueEvent, Pull, PullOverlap, PullReview, Reactions, User } from "./collab";
+import { groupPeople, type Person } from "./people";
 
 const H = 3600_000;
 const iso = (agoMs: number) => new Date(Date.now() - agoMs).toISOString();
@@ -114,3 +115,14 @@ export const events: IssueEvent[] = [
   ev(6, rhea, "milestoned", { milestone: { number: 1, title: "v1.1" } }),
   ev(7, rhea, "closed", { state_reason: "not_planned" }),
 ];
+
+/** A repository's people (PeopleSheet): every source, an agent limited to its refs, a role from two sources. */
+const person = (login: string, type: "User" | "Bot", owner: string | null, role: Person["role"], sources: Person["sources"], refs: string[] | null = null): Person => ({ login, type, owner, role, sources, refs });
+export const peopleGroups = groupPeople([
+  person("ines", "User", null, "admin", [{ kind: "org", role: "admin" }]),
+  person("rhea", "User", null, "maintain", [{ kind: "team", team: "core", role: "maintain" }, { kind: "org", role: "read" }]),
+  person("builder-7", "Bot", "ines", "write", [{ kind: "direct", role: "write" }], ["refs/heads/agents/builder-7/*"]),
+  person("planner", "Bot", "ines", "write", [{ kind: "team", team: "geo", role: "write" }, { kind: "direct", role: "triage" }, { kind: "org", role: "read" }]),
+  person("reviewer-sam", "User", null, "triage", [{ kind: "direct", role: "triage" }]),
+  person("auditor", "Bot", "rhea", "read", [{ kind: "org", role: "read" }]),
+]);

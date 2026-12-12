@@ -17,24 +17,7 @@ import Who from "../../../components/Who.astro";
 import RecentPushes from "../../../components/collab/RecentPushes.astro";
 import Layout from "../../../layouts/Layout.astro";
 import { ApiError, type Commit, type Readme, type Tree } from "../../../lib/api";
-import {
-  absolute,
-  archivePath,
-  blobPath,
-  branchesPath,
-  bytes,
-  cloneUrl,
-  commitPath,
-  commitsPath,
-  describeUpdate,
-
-  pullPath,
-  refName,
-  repoLogPath,
-  repoParam,
-  subject,
-  treePath,
-} from "../../../lib/format";
+import { absolute, archivePath, blobPath, branchesPath, bytes, cloneUrl, commitPath, commitsPath, describeUpdate, peoplePath, pullPath, refName, repoLogPath, repoParam, subject, treePath } from "../../../lib/format";
 import { viewerCan } from "../../../lib/can";
 import { kindOf, type ListPage, type Pull } from "../../../lib/collab";
 import { recentPushes } from "../../../lib/propose";
@@ -149,7 +132,7 @@ const authorDiffers = latest && (!latest.pushedBy || latest.pushedBy.agent !== l
         )}
       </section>
       <section class="panel panel-pad stack" aria-labelledby="access-h">
-        <h2 id="access-h">Who has access</h2>
+        <div class="section-head"><h2 id="access-h">Who has access</h2><a class="small" href={peoplePath(name)}>See all</a></div>
         {sortedGrants.length === 0 ? <p class="muted">Only administrators.</p> : (
           <ul class="grants access">
             {sortedGrants.map((g) => (
