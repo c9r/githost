@@ -311,6 +311,14 @@ const iconNames = Object.keys(ICONS) as IconName[];
           <li class="sheet padded tone-success"><a class="item-title" href="#lists">tone-success: ready to merge</a><p class="meta-line">into <span class="ref">main</span> in <a href="#lists">atlas</a></p></li>
         </ul>
       </Specimen>
+      <Specimen title="Baselines" note="text beside a mark, chip, label or count sits on one baseline; marks, discs and counts center on it. Each row here draws its baseline as a 1px guide (.bl), so drift shows; the UI gate checks it on every page (tests/ui/rule.mjs)" wide>
+        <div class="stack guides">
+          <p class="meta-line guided"><span class="bl" aria-hidden="true"></span><span>#12 opened by</span> <Who name="builder-7" kind="agent" size={16} showKind /> <span>into</span> <Ref name="main" /> <Label size="sm">bug</Label> <span>3 comments<Counter n={3} /></span></p>
+          <p class="guided"><span class="bl" aria-hidden="true"></span><Who name="builder-7" kind="agent" forWhom="ines" showKind /> wants to merge 3 commits into <Ref name="main" /> from <Ref name="agents/builder-7/reverse" /></p>
+          <ul class="side-list guided"><li class="side-pair"><span class="bl" aria-hidden="true"></span><Who name="rhea" kind="human" showKind /><StateLabel kind="review" state="approved" size="sm" /></li></ul>
+          <div class="sec-head guided" role="figure" aria-label="Section head on its baseline"><span class="bl" aria-hidden="true"></span><p class="h2-like">Your view is wanted <span class="count-quiet">3</span></p><a class="see-all" href="#lists">All pull requests</a></div>
+        </div>
+      </Specimen>
     </section>
 
     <section id="surfaces" aria-labelledby="surfaces-h">
@@ -463,6 +471,11 @@ const iconNames = Object.keys(ICONS) as IconName[];
   </div>
 </Layout>
 <style>
+  /* The baseline guide: a zero-size inline box sits on its line's (or row's) baseline, and its
+     ::after draws a 1px line there across the whole row. */
+  .guided { position: relative; }
+  .bl { display: inline-block; width: 0; height: 0; vertical-align: baseline; }
+  .bl::after { content: ""; position: absolute; left: 0; right: 0; height: 1px; background: color-mix(in oklab, var(--fg-danger) 55%, transparent); pointer-events: none; }
   .ui { display: flex; flex-direction: column; gap: var(--space-8); }
   .ui > section { display: flex; flex-direction: column; gap: var(--space-5); padding-top: var(--space-5); border-top: 1px solid var(--border-default); }
   .ui-lede { margin: calc(-1 * var(--space-3)) 0 0; color: var(--fg-muted); }
