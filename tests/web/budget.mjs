@@ -47,6 +47,7 @@ export const CEILINGS = {
   "[owner]/[repo]/reviews/[id].astro": 2,
   "[owner]/[repo]/reviews/index.astro": 2,
   "[owner]/[repo]/runs/[id].ts": 3,
+  "[owner]/[repo]/search.astro": 5, // the repository, the header's open pull request count, one search
   "[owner]/[repo]/settings/access.astro": 8,
   "[owner]/[repo]/settings/branches.astro": 4,
   "[owner]/[repo]/settings/index.astro": 6,
@@ -66,7 +67,8 @@ export const CEILINGS = {
   "r/[...path].ts": 2,
   "repos.astro": 4,
   "reviews.astro": 2,
-  "search/index.astro": 3,
+  // The search (one call), and, when a line links to your repositories, your repositories.
+  "search/index.astro": 4,
   "seen.ts": 2,
   "settings/agents.astro": 3,
   // Sign-in (src/signin/): the shell's 2, then the instance's settings (and a form's one write).
