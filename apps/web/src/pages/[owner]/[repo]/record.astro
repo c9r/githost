@@ -120,7 +120,7 @@ const moreBranches = record.branches_total - record.branches.length;
       <section class="panel panel-pad stack" aria-labelledby="foryou-h">
         <h2 id="foryou-h">For you</h2>
         {record.for_you.length === 0 ? <p class="muted small">Nothing is asking for you right now.</p> : (
-          <ul class="list">
+          <ul class="rec-list">
             {record.for_you.map((f) => (
               <li>
                 <a href={`${blobPath(name, f.branch, f.path)}#L${f.line}`}>{f.text}</a>
@@ -133,7 +133,7 @@ const moreBranches = record.branches_total - record.branches.length;
       <section class="panel panel-pad stack" aria-labelledby="doing-h">
         <h2 id="doing-h">Who's doing what</h2>
         {doing.length === 0 ? <p class="muted small">No pushes lately. When a person or agent pushes, they appear here with where they're working.</p> : (
-          <ul class="list">
+          <ul class="rec-list">
             {doing.map((a) => (
               <li>
                 <Who name={whoName(a.author)} kind={a.author.kind === "unknown" ? null : a.author.kind} forWhom={a.author.owner} link={false} />
@@ -170,7 +170,7 @@ const moreBranches = record.branches_total - record.branches.length;
   .note-main { min-width: 0; }
   .note-title { font-weight: 600; }
   .path { overflow-wrap: anywhere; }
-  .list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-3); }
-  .list li { overflow-wrap: anywhere; }
+  .rec-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-3); }
+  .rec-list li { overflow-wrap: anywhere; }
   aside .panel > h2 { margin-bottom: 0; }
 </style>
