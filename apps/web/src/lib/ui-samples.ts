@@ -1,6 +1,6 @@
 // Sample data for /-/ui: the shapes the API returns, filled in so each component shows every
 // state it has. Nothing here is fetched.
-import type { Abilities, Can, IssueEvent, Pull, PullReview, Reactions, User } from "./collab";
+import type { Abilities, Can, IssueEvent, Pull, PullOverlap, PullReview, Reactions, User } from "./collab";
 
 const H = 3600_000;
 const iso = (agoMs: number) => new Date(Date.now() - agoMs).toISOString();
@@ -40,7 +40,18 @@ export const pull = (over: Partial<Pull> = {}): Pull => ({
 export const review = (user: User, state: PullReview["state"]): PullReview => ({ id: user.login.length, user, body: null, state, commit_id: sha("7a8b"), submitted_at: iso(2 * H), revision: 1 });
 
 /** MergeBox in each of its verdicts, with what it says and why. */
-export const merges: { title: string; note: string; pull: Pull; reviews: PullReview[]; can: Can }[] = [
+/** Other work on a pull request's files (V3 overlap), as …/pulls/:n/page gives it. */
+const overlap = (agent: string, owner: string | null, branch: string | null, pr: number | null, agoMs: number, paths: string[]): PullOverlap => ({
+  ref: branch ? `refs/heads/${branch}` : `refs/pull/${pr}/head`,
+  branch,
+  pull_request: pr === null ? null : { number: pr, html_url: `/acceptance/atlas/pull/${pr}` },
+  agent: { login: agent, type: owner ? "Bot" : "User" },
+  on_behalf_of: owner ? { login: owner } : null,
+  pushed_at: iso(agoMs),
+  paths,
+});
+
+export const merges: { title: string; note: string; pull: Pull; reviews: PullReview[]; can: Can; overlaps?: PullOverlap[] }[] = [
   {
     title: "Review required", note: "attention: no approval at this head yet",
     pull: pull({ merge_blockers: [{ rule: "required_pull_request_reviews", reason: "approval required", hint: "main needs 1 approving review of this head", scope: "pull" }] }),
@@ -62,6 +73,22 @@ export const merges: { title: string; note: string; pull: Pull; reviews: PullRev
   {
     title: "Conflicts", note: "danger: it doesn't merge cleanly",
     pull: pull({ mergeable: false, mergeable_state: "dirty", conflicts: ["docs/api.md"] }), reviews: [review(rhea, "APPROVED")], can: no("Has conflicts with main."),
+  },
+  {
+    title: "Also changing these files", note: "neutral: another branch changes some of the same files (V3 overlap); informational, never a blocker",
+    pull: pull({ waiting_on: { kind: "merger", logins: ["rhea"] } }), reviews: [review(rhea, "APPROVED")], can: yes,
+    overlaps: [overlap("intern-bot", "ines", "agents/intern-bot/tiles", null, 47 * 60_000, ["src/geocode.ts"])],
+  },
+  {
+    title: "Also changing these files, many", note: "at most 3 groups, then “and N more”; at most 3 paths, then +N",
+    pull: pull({ waiting_on: { kind: "merger", logins: ["rhea"] } }), reviews: [review(rhea, "APPROVED")], can: yes,
+    overlaps: [
+      overlap("planner", "ines", "docs/geocoding", 14, 20 * 60_000, ["docs/api.md", "src/geocode.ts", "src/index.ts", "src/places.ts", "test/geocode.test.ts"]),
+      overlap("intern-bot", "ines", "agents/intern-bot/tiles", null, 47 * 60_000, ["src/geocode.ts"]),
+      overlap("rhea", null, null, 12, 3 * H, ["src/index.ts", "README.md"]),
+      overlap("builder-9", "sam", "fix/unicode-names", null, 26 * H, ["src/geocode.ts"]),
+      overlap("scout", "ines", "spike/fts", null, 30 * H, ["src/index.ts"]),
+    ],
   },
   {
     title: "Merged", note: "done", pull: pull({ state: "closed", merged: true, merged_at: iso(H), merged_by: rhea, merge_commit_sha: sha("5e6f"), review_state: "merged" }), reviews: [], can: no("Merged."),
