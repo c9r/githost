@@ -53,3 +53,16 @@ export async function loadRecord(api: Api, repo: string): Promise<Record | null>
 export const whoName = (w: Who): string => w.login ?? w.name ?? w.email;
 /** A branch's short name: "refs/heads/project/design" → "project/design". */
 export const shortRef = (ref: string): string => ref.replace(/^refs\/heads\//, "");
+
+/** A Markdown line as plain words for a row: list markers, emphasis and code ticks dropped. */
+export function plain(line: string): string {
+  return line
+    .replace(/^\s*(?:[-*+]|\d+\.|>)\s+/, "")
+    .replace(/(\*\*|__)(.+?)\1/g, "$2")
+    .replace(/(^|[^\w*])[*_]([^*_\n]+)[*_](?=$|[^\w*])/g, "$1$2")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+    .trim();
+}
+/** A byline ("*design-director, 2026-12-11*") says who wrote it, not where it stands. */
+export const isByline = (line: string | null): boolean => !!line && /^\s*[*_(][^*_]*[*_)]\s*$/.test(line);
