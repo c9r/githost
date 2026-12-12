@@ -6,9 +6,10 @@
 //                                             width (gate.mjs suite "ui")
 //   node tests/ui/run.mjs --serve --update    shoot new baselines (pnpm ui:baselines), then commit them
 //   node tests/ui/run.mjs --dry-run           the plan and its capture count, with no browser, serve or seed
-//   node tests/ui/run.mjs --serve --rule baseline|overflow|all [--paths /a,/b]
+//   node tests/ui/run.mjs --serve --rule baseline|overflow|all|margins [--paths /a,/b]
 //                                             the DOM checks alone (pnpm ui:rule): no captures, no self-test;
-//                                             --debug lists every component measured, passing or not
+//                                             --debug lists every component measured, passing or not;
+//                                             margins lists outer margins that add to a parent's gap
 //   [--only ui,needs-you] [--plant shift|baseline|overflow] [--base URL --seed FILE] [--keep]
 //   --every-page                              shoot every page scripts/ui-pages.mjs lists (not only the
 //                                             gate's nine), with its expected status, signed out where it says
@@ -39,7 +40,7 @@ import { fileURLToPath } from "node:url";
 import { startFakeRunner } from "../api/fake-runner.mjs";
 import { seedCi } from "../../scripts/seed-ci.mjs";
 import { servePort } from "../port.mjs";
-import { baselineRule, overflowRule } from "./rule.mjs";
+import { baselineRule, marginsRule, overflowRule } from "./rule.mjs";
 import { captures, compare, fullShot, normalize, normalized, openDetails, pack } from "./shoot.mjs";
 import { SELFTEST_CAPTURES, selfTest } from "./selftest.mjs";
 import { findCommits, shots as allPages } from "../../scripts/ui-pages.mjs";
@@ -58,7 +59,7 @@ const PLANT = opt("--plant");
 // --rule: the DOM checks alone, on the gate's pages (--only) and/or any paths (--paths), taking no
 // captures, so any branch can check its CSS cheaply.
 const RULE = opt("--rule");
-if (RULE && !["baseline", "overflow", "all"].includes(RULE)) { console.error("--rule: one of baseline, overflow, all"); process.exit(2); }
+if (RULE && !["baseline", "overflow", "all", "margins"].includes(RULE)) { console.error("--rule: one of baseline, overflow, all, margins"); process.exit(2); }
 const PATHS = opt("--paths")?.split(",").filter(Boolean);
 // --all-pages: also every other page scripts/ui-pages.mjs lists (no shots): it loads with its
 // expected status and fits its width.
@@ -243,6 +244,11 @@ try {
           if (res?.status() !== (p.status ?? 200)) { visual.push(`${name}: ${p.path} answered ${res?.status()}, expected ${p.status ?? 200}`); continue; }
           await normalize(page, { now: Date.parse(SEED_NOW), mask: p.mask, hide: p.hide });
           if (PLANT) await page.addStyleTag({ content: PLANTS[PLANT] });
+          if (RULE === "margins") {
+            // A probe, not a check: listed, never failed.
+            for (const v of await page.evaluate(marginsRule)) console.log(`  margin ${p.id} ${theme} ${width}: ${v.margin}px beside a ${v.gap}px gap: ${v.selector} (in ${v.parent})`);
+            continue;
+          }
           if (RULE) {
             if (RULE !== "baseline") { const o = await page.evaluate(overflowRule); if (o) overflows.push(overflowed(p, theme, width, o)); }
             await openDetails(page);
