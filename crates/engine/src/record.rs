@@ -184,12 +184,13 @@ pub fn record(g: &gix::Repository, o: &Value) -> Res<Value> {
             }
         }
         let authors: Vec<Value> = authors.iter().map(|(n, e)| json!({"name": n, "email": e})).collect();
-        let line = match r.first_file(head, &p.path, &status_names)? {
-            Some(f) => r.status_line(head, &f)?,
+        let status_path = r.first_file(head, &p.path, &status_names)?;
+        let line = match &status_path {
+            Some(f) => r.status_line(head, f)?,
             None => None,
         };
         let activity = p.hits.iter().map(|id| r.commit(*id)).collect::<Res<Vec<_>>>()?;
-        projects.push(json!({"path": p.path, "name": name, "parent": places.parent_of(&p.path), "status_line": line,
+        projects.push(json!({"path": p.path, "name": name, "parent": places.parent_of(&p.path), "status_path": status_path, "status_line": line,
             "plan": r.plan(head, &p.path, &plan_names)?, "last": last, "authors": authors, "branch": branch, "for_owner": lines, "activity": activity}));
     }
     let mut branches = Vec::new();
