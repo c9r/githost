@@ -92,14 +92,9 @@ export type RecordSummary = {
   pending: boolean;
   /** The project this page is about: the root's ("" — null when the root holds no status or plan file) or `?project=`'s. */
   project: Project | null;
-  /** The root's status document (the root page only). */
-  status: {
-    path: string;
-    markdown: string;
-    truncated: boolean;
-    last: Commit | null;
-  } | null;
-  /** The root's plan file (the root page only). */
+  /** The page's status document: the root's, or the project's (from its branch when it has one; ≤ 16 KiB, markdown null past the record's total). */
+  status: StatusDoc | null;
+  /** The page's plan file. */
   plan: Plan | null;
   /** The page's sub-projects (the nearest projects below it), active first, at most PAGE_PROJECTS. */
   projects: Project[];
@@ -124,9 +119,17 @@ export type RecordSummary = {
   }[];
   branches_total: number;
   branches_truncated: boolean;
-  /** The root: recent commits across branches. A project: its work and its sub-projects', on the default branch. */
+  /** The root: recent commits across branches. A project: its work and its sub-projects', on any branch. */
   activity: (Commit & { branch: string })[];
   for_you: ForYou[];
+};
+
+export type StatusDoc = {
+  path: string;
+  branch: string;
+  markdown: string | null;
+  truncated: boolean;
+  last: Commit | null;
 };
 
 /** Sub-projects on a page, and commits in a project's activity, at most. */
@@ -152,6 +155,7 @@ type Parsed = {
 type RawBranch = Omit<NonNullable<Project["branch"]>, "last"> & {
   last: RawCommit;
 };
+type RawDoc = Omit<StatusDoc, "last"> & { last: RawCommit | null };
 type RawProject = Omit<
   Project,
   "last" | "authors" | "branch" | "below" | "parent"
@@ -160,7 +164,8 @@ type RawProject = Omit<
   last: RawCommit | null;
   authors: RawAuthor[];
   branch: RawBranch | null;
-  activity: RawCommit[];
+  activity: (RawCommit & { branch: string })[];
+  status: RawDoc | null;
 };
 type Raw = {
   /** False: no .githost/ at the tip (nothing else is set). */
@@ -168,12 +173,7 @@ type Raw = {
   config?: { tree: string; parsed: Parsed };
   built_from: string | null;
   ref: string | null;
-  status: {
-    path: string;
-    markdown: string;
-    truncated: boolean;
-    last: RawCommit | null;
-  } | null;
+  status: RawDoc | null;
   plan?: Plan | null;
   projects: RawProject[];
   projects_truncated: boolean;
@@ -206,6 +206,7 @@ function emailsOf(raw: Raw): string[] {
     c(p.branch?.last);
     for (const a of p.authors) out.push(a.email);
     for (const a of p.activity) c(a);
+    c(p.status?.last);
   }
   for (const n of raw.notes) c(n.last);
   for (const b of raw.branches) c(b.last);
@@ -290,7 +291,10 @@ type Stored = Omit<
 >;
 type Shaped = {
   body: Stored;
-  projects: (Omit<Project, "below"> & { activity: Commit[] })[];
+  projects: (Omit<Project, "below"> & {
+    activity: (Commit & { branch: string })[];
+    doc: StatusDoc | null;
+  })[];
 };
 
 function shape(raw: Raw, who: (a: RawAuthor) => Who): Shaped {
@@ -346,7 +350,8 @@ function shape(raw: Raw, who: (a: RawAuthor) => Who): Shaped {
       last: maybe(p.last),
       authors: p.authors.map(who),
       branch: p.branch && { ...p.branch, last: commit(p.branch.last) },
-      activity: p.activity.map(commit),
+      activity: p.activity.map((a) => ({ ...commit(a), branch: a.branch })),
+      doc: p.status && { ...p.status, last: maybe(p.status.last) },
     })),
   };
 }
@@ -456,13 +461,14 @@ export async function computeRecord(
     );
     sql.exec("DELETE FROM record_projects");
     sql.exec("DELETE FROM record_activity");
-    for (const { activity, ...p } of projects) {
+    for (const { activity, doc, ...p } of projects) {
       sql.exec(
-        "INSERT INTO record_projects (path, parent, last_at, body) VALUES (?, ?, ?, ?)",
+        "INSERT INTO record_projects (path, parent, last_at, body, doc) VALUES (?, ?, ?, ?, ?)",
         p.path,
         p.parent,
         p.last ? Date.parse(p.last.date) : null,
         JSON.stringify(p),
+        doc ? JSON.stringify(doc) : null,
       );
       for (const c of activity)
         sql.exec(
@@ -549,8 +555,8 @@ export function readRecord(
       .one().n;
   };
   const self = sql
-    .exec<{ body: string }>(
-      "SELECT body FROM record_projects WHERE path = ?",
+    .exec<{ body: string; doc: string | null }>(
+      "SELECT body, doc FROM record_projects WHERE path = ?",
       page,
     )
     .toArray()[0];
@@ -593,7 +599,7 @@ export function readRecord(
     for_you: forYou,
   };
   if (page === "") return common;
-  // A project page: its own and its sub-projects' work on the default branch, newest first.
+  // A project page: its own and its sub-projects' work on any branch, newest first, each once.
   const b = below(page, "project");
   const activity = sql
     .exec<{ body: string }>(
@@ -603,14 +609,11 @@ export function readRecord(
       PAGE_ACTIVITY,
     )
     .toArray()
-    .map((r) => ({
-      ...(JSON.parse(r.body) as Commit),
-      branch: (body.ref ?? "").replace(/^refs\/heads\//, ""),
-    }));
+    .map((r) => JSON.parse(r.body) as Commit & { branch: string });
   return {
     ...common,
-    status: null,
-    plan: null,
+    status: self?.doc ? (JSON.parse(self.doc) as StatusDoc) : null,
+    plan: project?.plan ?? null,
     notes: body.notes.filter((n) => within(page, n.project)),
     branches: [],
     branches_total: 0,
