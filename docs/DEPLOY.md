@@ -25,7 +25,7 @@ Secrets (`pnpm selfhost` generates each one that the Worker doesn't have yet, an
 - `INTERNAL_SECRET`: gateway ↔ engine. A random 32 bytes. The CI runner never gets it: its containers get `GITHOST_RUNNER_SECRET`, derived from it, and each dispatch's own token (`docs/CI.md`, *Isolation*). Rotating it rotates both (`pnpm selfhost --rotate INTERNAL_SECRET`).
 - `ACCEPTANCE_TOKEN`: the administrator token for `/acceptance/*`. Set only with `pnpm selfhost --acceptance`. Without it, those three routes answer 404.
 - `SETUP_TOKEN`: new on every `pnpm selfhost` run, and good for 30 minutes from it (its value starts with its expiry time). It is good only for `/-/setup/*` (`src/setup/migrate.ts`), which the command calls after deploying to migrate every store. Without it, or with a wrong or expired token, that route answers 404.
-- `ADMIN_CLAIM` and `AUTH_SECRET`, plus each sign-in provider's client secret: sign-in, with provider sign-in.
+- `ADMIN_CLAIM` and `AUTH_SECRET`, plus each sign-in provider's client secret: sign-in ([SIGNIN.md](SIGNIN.md)).
 - `JOB_TOKEN_KEYS`: keys that sign CI jobs' `GITHUB_TOKEN`s, as JSON `[{"kid": "k1", "key": "<base64 of 32 random bytes>"}]`. The first key signs and every key verifies, so to rotate: put the new key first, deploy, wait a day (tokens live at most 24 h), then drop the old one. Without it, jobs get no token.
 
 `wrangler.production.jsonc` is a template. Its route (`git.example.com`), `PUBLIC_ORIGIN`, resource names and D1 ids are placeholders. `pnpm selfhost` renders the instance's own config from it as `wrangler.selfhost.jsonc`, with its hostname, `<prefix>-*` names, D1 ids and digest-pinned images.

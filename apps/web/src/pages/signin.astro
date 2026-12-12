@@ -1,15 +1,18 @@
 ---
+// Sign in: with a provider this instance has enabled (GitHub, Google, its own OIDC; the gateway's
+// src/signin/flow.ts runs the flow), or with a name and token (agents, and people's recovery path).
 import Layout from "../layouts/Layout.astro";
-import { ApiError } from "../lib/api";
-import { SESSION_COOKIE } from "../middleware";
+import { ApiError, type SignInInfo } from "../lib/api";
+import { errorText, safeNext } from "../lib/signin";
+import { sessionCookieName } from "../middleware";
 
-const rawNext = Astro.url.searchParams.get("next") ?? "/";
-// Only same-site paths: never redirect off this host after signing in.
-const next = rawNext.startsWith("/") && !rawNext.startsWith("//") ? rawNext : "/";
-let error: string | null = null;
+const next = safeNext(Astro.url.searchParams.get("next"));
+let error: string | null = errorText(Astro.url.searchParams.get("error"));
 let name = "";
+let tokenOpen = false;
 
 if (Astro.request.method === "POST") {
+  tokenOpen = true;
   const form = await Astro.request.formData();
   name = String(form.get("name") ?? "").trim();
   const token = String(form.get("token") ?? "");
@@ -18,7 +21,7 @@ if (Astro.request.method === "POST") {
   } else {
     try {
       const s = await Astro.locals.api.signIn(name, token);
-      Astro.cookies.set(SESSION_COOKIE, s.session, {
+      Astro.cookies.set(sessionCookieName(Astro.url.protocol === "https:"), s.session, {
         path: "/",
         httpOnly: true,
         sameSite: "lax",
@@ -34,24 +37,71 @@ if (Astro.request.method === "POST") {
     }
   }
 }
+
+let info: SignInInfo = { providers: [], claim: false };
+try {
+  info = await Astro.locals.api.signInInfo();
+} catch {
+  // An older gateway, or none: the token form still works.
+}
+const providers = info.providers;
+const instance = info.name || "githost";
+// From the front page's "Create an account" (only offered when joining is possible): the same
+// sign-in, said as what it does for someone new.
+const joining = Astro.url.searchParams.get("join") === "1" && providers.length > 0 && info.join !== "invite";
+if (!providers.length) tokenOpen = true;
 ---
-<Layout title="Sign in">
+<Layout title={joining ? "Create your account" : "Sign in"}>
   <div class="signin">
-    <h1>Sign in to githost</h1>
-    <p class="muted">Use the name and token of your identity. The token is exchanged for a seven-day session and is never stored in your browser.</p>
-    {error && <div class="notice bad" role="alert" id="signin-error"><strong>Couldn't sign in.</strong> {error}</div>}
-    <form method="post" class="stack panel panel-pad" aria-describedby={error ? "signin-error" : undefined}>
-      <div class="field">
-        <label for="name">Name</label>
-        <input id="name" name="name" type="text" autocomplete="username" required value={name} autofocus={!name} spellcheck="false" autocapitalize="none" />
-      </div>
-      <div class="field">
-        <label for="token">Token</label>
-        <input id="token" name="token" type="password" autocomplete="current-password" aria-describedby="token-hint" required autofocus={!!name} />
-        <span class="hint" id="token-hint">An administrator creates identities and hands out tokens.</span>
-      </div>
-      <button class="btn primary" type="submit">Sign in</button>
-    </form>
+    <h1>{joining ? "Create your account" : `Sign in to ${instance}`}</h1>
+    {joining && <p class="muted">Continue with {providers.length === 1 ? providers[0].name : "a provider"}: your account on {instance} is made the first time you sign in.</p>}
+    {error && <div class="notice bad" role="alert" id="signin-error" tabindex="-1" data-focus-on-load><strong>Couldn't sign in.</strong> {error}</div>}
+    {providers.length > 0 && (
+      <ul class="providers panel panel-pad" aria-label="Sign in with">
+        {providers.map((p) => (
+          <li>
+            <form method="post" action={`/signin/${p.id}`}>
+              <input type="hidden" name="next" value={next} />
+              <button class="btn provider" type="submit">Continue with {p.name}</button>
+            </form>
+          </li>
+        ))}
+      </ul>
+    )}
+    {providers.length > 0 ? (
+      <details class="token-signin" open={tokenOpen}>
+        <summary>Sign in with a token</summary>
+        <p class="muted">For agents, and for people whose administrator gave them one.</p>
+        <form method="post" class="stack panel panel-pad" aria-describedby={error ? "signin-error" : undefined}>
+          <div class="field">
+            <label for="name">Name</label>
+            <input id="name" name="name" type="text" autocomplete="username" required value={name} spellcheck="false" autocapitalize="none" />
+          </div>
+          <div class="field">
+            <label for="token">Token</label>
+            <input id="token" name="token" type="password" autocomplete="current-password" aria-describedby="token-hint" required />
+            <span class="hint" id="token-hint">Exchanged for a seven-day session; never stored in your browser.</span>
+          </div>
+          <button class="btn primary" type="submit">Sign in</button>
+        </form>
+      </details>
+    ) : (
+      <>
+        <p class="muted">Use the name and token of your identity. The token is exchanged for a seven-day session and is never stored in your browser.</p>
+        <form method="post" class="stack panel panel-pad" aria-describedby={error ? "signin-error" : undefined}>
+          <div class="field">
+            <label for="name">Name</label>
+            <input id="name" name="name" type="text" autocomplete="username" required value={name} autofocus={!name} spellcheck="false" autocapitalize="none" />
+          </div>
+          <div class="field">
+            <label for="token">Token</label>
+            <input id="token" name="token" type="password" autocomplete="current-password" aria-describedby="token-hint" required autofocus={!!name} />
+            <span class="hint" id="token-hint">An administrator creates identities and hands out tokens.</span>
+          </div>
+          <button class="btn primary" type="submit">Sign in</button>
+        </form>
+      </>
+    )}
   </div>
 </Layout>
 <style>
@@ -61,5 +111,28 @@ if (Astro.request.method === "POST") {
     display: flex;
     flex-direction: column;
     gap: 1rem;
+  }
+  .providers {
+    list-style: none;
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+  }
+  .provider {
+    width: 100%;
+    justify-content: center;
+  }
+  .token-signin {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+  }
+  .token-signin summary {
+    cursor: pointer;
+    color: var(--fg-muted);
+  }
+  .token-signin[open] summary {
+    margin-bottom: var(--space-2);
   }
 </style>

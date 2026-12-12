@@ -43,7 +43,7 @@ A new aspect in an existing class starts at version 1 with a plain `CREATE TABLE
 - **Bounded.** An entry runs inside one object's start, so it may only do work bounded by that object's own rows: an ALTER, an index, or a backfill of its own tables. Anything that reaches other objects, D1 or R2 runs in the object's alarm or through a queue, in pages, like any other growing work (`PLAN.md`, *Bounded subrequests*).
 - **No more try/catch ALTERs or `pragma_table_info` checks in constructors.** An entry runs exactly when it's needed, so it doesn't need to guard itself.
 - **Read every `RETURNING` cursor in a `run` entry.** An unread cursor inside `transactionSync` fails the object with an opaque "internal error".
-- **Exports follow the schema.** A per-repository export (`docs/BACKUP.md`) takes every Repo DO table not listed in `NOT_EXPORTED` (`src/repo/export.ts`), and a restore brings old exports up through your entries. A new table that holds momentary or instance-bound state belongs in that list, with the reason.
+- **Exports follow the schema.** A per-repository export (`docs/BACKUP.md`) takes every Repo DO table not listed in `NOT_EXPORTED` (`src/repo/export.ts`), and a restore brings old exports up through your entries. A new table that holds momentary or instance-bound state belongs in that list, with the reason. Retention follows the rows: a window on an exported object (a CI log, an artifact) counts from a time in a row, never from the R2 object's upload time or an R2 lifecycle rule. Restore re-uploads objects, which would restart such a window.
 
 ## D1
 
