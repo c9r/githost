@@ -2,14 +2,13 @@
 //! one answer the Repo DO stores and serves without calling the engine again. Computed after ref
 //! updates (the Repo DO's alarm, coalesced), never on a read.
 //!
-//! `{head: ref|null, tips: [[name, oid]], prev: [[name, oid]]}` → `{githost, config, built_from,
+//! `{head: ref|null, tips: [[name, oid]]}` → `{githost, config, built_from,
 //! ref, status, projects, notes, branches, branches_total, activity, for_you}`. Only a repository
 //! with a `.githost/` folder on its default branch has a record: without one the answer is
 //! `{githost: false}`. Its places come from `.githost/config` (config.rs): `status:` (a file, or
 //! files tried in order) and `projects:` (folders). A missing key, or a config that doesn't parse,
 //! leaves that section out (null): no defaults, no guessing. `tips` are the branches
-//! (`refs/heads/*`); `prev` the tips the last summary was built from, so `for_you` scans only
-//! what changed since. Commits are `{sha, subject, at, author: {name, email}, merge?}`; the
+//! (`refs/heads/*`). Commits are `{sha, subject, at, author: {name, email}, merge?}`; the
 //! gateway maps authors to accounts.
 //!
 //! Every walk is bounded by a constant below, whatever the repository's size: the summary is a
@@ -54,19 +53,15 @@ const STATUS_LINE: usize = 200;
 const TREE_BUDGET: usize = 20_000;
 /// Files a commit's diff lists, at most.
 const DIFF_FILES: usize = 300;
-/// for_you: commits scanned per branch and in all, files per commit, matches per file and in all.
-const SCAN_PER_BRANCH: usize = 20;
-const SCAN_COMMITS: usize = 100;
-const SCAN_FILES: usize = 20;
-const MATCHES_PER_FILE: usize = 5;
-const MATCHES: usize = 100;
+/// for_you: lines read under one file's "For the owner" heading, and in all.
+const FOR_OWNER_PER_FILE: usize = 20;
+const FOR_OWNER: usize = 50;
 /// Blobs larger than this aren't read for headings, status lines or matches.
 const BLOB_MAX: u64 = 1 << 20;
 /// Branches the record leaves out, as the Activity feed does (the merge queue's working refs).
 const QUEUE: &str = "refs/heads/gh-readonly-queue/";
-/// The phrases that ask the owner (design-director's list, exactly; lower case, typographic
-/// apostrophes folded). Not "reserved" or "the owner's decision": here those describe, not ask.
-const PHRASES: [&str; 5] = ["owner's call", "needs the owner", "waiting on the owner", "for the owner to decide", "reserved for the owner"];
+/// The heading whose lines are the owner's (lead's convention; any level, any case).
+const FOR_OWNER_HEADING: &str = "for the owner";
 
 pub fn record(g: &gix::Repository, o: &Value) -> Res<Value> {
     let pairs = |k: &str| -> Vec<(String, ObjectId)> {
@@ -123,31 +118,67 @@ pub fn record(g: &gix::Repository, o: &Value) -> Res<Value> {
         None => Value::Null,
     };
     let tip_of: HashMap<&str, ObjectId> = tips.iter().map(|t| (t.0.as_str(), t.1)).collect();
-    let mut projects = Vec::new();
-    for p in walk.projects.iter().take(PROJECTS) {
+    let default_name = head_name.as_deref().unwrap_or("").trim_start_matches("refs/heads/").to_string();
+    // The owner's lines: the root's status and plan files at the tip.
+    let mut for_you: Vec<Value> = Vec::new();
+    let status_last = status.get("last").cloned().unwrap_or(Value::Null);
+    for (path, last) in [(places.status.clone(), status_last), (r.first_file(head, "", &plan_names)?, Value::Null)] {
+        if let Some(path) = path {
+            r.for_owner(&mut for_you, head, &path, &default_name, None, &last)?;
+        }
+    }
+    // Projects: last and people from non-merge commits touching the folder, on the default branch
+    // and on project/<name>; the most recently active first.
+    let mut projects: Vec<(i64, Value)> = Vec::new();
+    for p in &walk.projects {
         let branch_name = format!("refs/heads/project/{}", p.name);
+        let mut last = match p.last { Some(id) => r.commit(id)?, None => Value::Null };
+        let mut authors = p.authors.clone();
+        // The project's files are read where its status is fresh: its branch, when it has one.
+        let mut at = (head, default_name.clone(), last.clone());
         let branch = match tip_of.get(branch_name.as_str()) {
             Some(&tip) => {
                 let (ahead, behind, capped) = r.ahead_behind(tip, head)?;
+                let own = r.branch_work(tip, head, &p.path)?;
+                // The branch's own work, unless the default branch has newer (ties: the branch's).
+                if let Some(id) = own.last_here
+                    && r.commit(id)?["at"].as_i64() >= last["at"].as_i64()
+                {
+                    last = r.commit(id)?;
+                }
+                for a in own.authors.into_iter().rev() {
+                    authors.retain(|x| !x.1.eq_ignore_ascii_case(&a.1));
+                    authors.insert(0, a);
+                }
+                authors.truncate(PROJECT_AUTHORS);
+                let blast = r.commit(own.last.unwrap_or(tip))?;
                 let line = match r.first_file(tip, &p.path, &places.status_names)? { Some(f) => r.status_line(tip, &f)?, None => None };
+                at = (tip, format!("project/{}", p.name), blast.clone());
                 json!({"name": format!("project/{}", p.name), "sha": tip.to_string(), "ahead": ahead, "behind": behind, "capped": capped,
-                    "last": r.commit(tip)?, "status_line": line})
+                    "last": blast, "status_line": line})
             }
             None => Value::Null,
         };
-        let authors: Vec<Value> = p.authors.iter().map(|(n, e)| json!({"name": n, "email": e})).collect();
+        let (fc, fb, fl) = at;
+        for names in [&places.status_names, &plan_names] {
+            if let Some(f) = r.first_file(fc, &p.path, names)? {
+                r.for_owner(&mut for_you, fc, &f, &fb, Some(&p.name), &fl)?;
+            }
+        }
+        let authors: Vec<Value> = authors.iter().map(|(n, e)| json!({"name": n, "email": e})).collect();
         let line = match r.first_file(head, &p.path, &places.status_names)? { Some(f) => r.status_line(head, &f)?, None => None };
-        projects.push(json!({"name": p.name, "path": p.path, "status_line": line, "plan": r.plan(head, &p.path, &plan_names)?,
-            "last": match p.last { Some(id) => r.commit(id)?, None => Value::Null }, "authors": authors, "branch": branch}));
+        let when = last["at"].as_i64().unwrap_or(i64::MIN);
+        projects.push((when, json!({"name": p.name, "path": p.path, "status_line": line, "plan": r.plan(head, &p.path, &plan_names)?,
+            "last": last, "authors": authors, "branch": branch})));
     }
+    projects.sort_by(|a, b| b.0.cmp(&a.0).then(a.1["path"].as_str().cmp(&b.1["path"].as_str())));
+    let projects: Vec<Value> = projects.into_iter().take(PROJECTS).map(|p| p.1).collect();
     let mut branches = Vec::new();
     for (name, tip, _) in tips.iter().take(MAX_BRANCHES) {
         let (ahead, behind, capped) = r.ahead_behind(*tip, head)?;
         branches.push(json!({"name": name.trim_start_matches("refs/heads/"), "sha": tip.to_string(), "ahead": ahead, "behind": behind,
             "capped": capped, "last": r.commit(*tip)?}));
     }
-    let prev: HashMap<String, ObjectId> = pairs("prev").into_iter().collect();
-    let (for_you, for_you_gone) = r.for_you(&tips, head, head_name.as_deref().unwrap_or(""), &prev, &places)?;
     let activity = r.activity(&tips, head_name.as_deref(), &walk.on_default)?;
     let mut notes = Vec::new();
     for (path, id) in walk.notes {
@@ -157,7 +188,7 @@ pub fn record(g: &gix::Repository, o: &Value) -> Res<Value> {
     let config = json!({"tree": githost_tree.to_string(), "parsed": parsed, "status": status_names, "projects": dirs});
     Ok(json!({"githost": true, "config": config, "built_from": head.to_string(), "ref": head_name, "status": status, "plan": plan,
         "projects": if dirs.is_some() { json!(projects) } else { Value::Null }, "notes": notes,
-        "branches": branches, "branches_total": tips.len(), "activity": activity, "for_you": for_you, "for_you_gone": for_you_gone}))
+        "branches": branches, "branches_total": tips.len(), "activity": activity, "for_you": for_you}))
 }
 
 /// Where the record's files are (.githost/config), with folders' slashes trimmed.
@@ -214,6 +245,14 @@ struct Project {
     /// The walk's order of `last` (newest first, ties as the walk read them).
     rank: usize,
     hits: usize,
+    authors: Vec<(String, String)>,
+}
+
+struct BranchWork {
+    /// The branch's newest non-merge commit of its own.
+    last: Option<ObjectId>,
+    /// Its newest commit touching the project's folder.
+    last_here: Option<ObjectId>,
     authors: Vec<(String, String)>,
 }
 
@@ -357,25 +396,86 @@ impl Rec<'_> {
         }
     }
 
-    /// Ahead and behind `base`, each counted to MAX_COUNT.
+    /// Ahead and behind `base` in non-merge commits (a merge of main into a branch is no work of
+    /// the branch's), each counted to MAX_COUNT commits walked.
     fn ahead_behind(&self, tip: ObjectId, base: ObjectId) -> Res<(usize, usize, bool)> {
         if tip == base {
             return Ok((0, 0, false));
         }
         let count = |from: ObjectId, hide: ObjectId| -> Res<(usize, bool)> {
-            let mut n = 0;
+            let (mut n, mut walked) = (0, 0);
             for info in self.g.rev_walk([from]).with_hidden([hide]).all()? {
-                info?;
-                if n >= MAX_COUNT {
+                let info = info?;
+                if walked >= MAX_COUNT {
                     return Ok((n, true));
                 }
-                n += 1;
+                walked += 1;
+                if info.parent_ids.len() <= 1 {
+                    n += 1;
+                }
             }
             Ok((n, false))
         };
         let (a, ac) = count(tip, base)?;
         let (b, bc) = count(base, tip)?;
         Ok((a, b, ac || bc))
+    }
+
+    /// A project branch's own work (`tip` not in `base`, non-merge commits, ≤ MAX_COUNT walked):
+    /// its newest commit, its newest commit touching `dir`, and the authors of those touching it
+    /// (newest first, ≤ PROJECT_AUTHORS).
+    fn branch_work(&mut self, tip: ObjectId, base: ObjectId, dir: &str) -> Res<BranchWork> {
+        let mut out = BranchWork { last: None, last_here: None, authors: Vec::new() };
+        let ids: Vec<(ObjectId, usize)> = self
+            .g
+            .rev_walk([tip])
+            .with_hidden([base])
+            .all()?
+            .take(MAX_COUNT)
+            .map(|i| i.map(|i| (i.id, i.parent_ids.len())))
+            .collect::<Result<_, _>>()?;
+        for (id, parents) in ids {
+            if parents > 1 {
+                continue;
+            }
+            out.last.get_or_insert(id);
+            if out.authors.len() >= PROJECT_AUTHORS && out.last_here.is_some() {
+                break;
+            }
+            let c = self.g.find_commit(id)?;
+            let tree = Some(c.tree_id()?.detach());
+            let parent_tree = match c.parent_ids().next() {
+                Some(p) => Some(self.tree_of(p.detach())?),
+                None => None,
+            };
+            if self.entry_path(tree, dir)? == self.entry_path(parent_tree, dir)? {
+                continue;
+            }
+            out.last_here.get_or_insert(id);
+            let d = c.decode()?;
+            let a = d.author()?;
+            let who = (a.name.to_str_lossy().into_owned(), a.email.to_str_lossy().into_owned());
+            if out.authors.len() < PROJECT_AUTHORS && !out.authors.iter().any(|x| x.1.eq_ignore_ascii_case(&who.1)) {
+                out.authors.push(who);
+            }
+        }
+        Ok(out)
+    }
+
+    /// The lines under a "For the owner" heading in `path` at `commit`, appended to `out` (each
+    /// once by path and text, ≤ FOR_OWNER in all).
+    fn for_owner(&mut self, out: &mut Vec<Value>, commit: ObjectId, path: &str, branch: &str, project: Option<&str>, last: &Value) -> Res<()> {
+        let Some(b) = self.blob_at(commit, path)? else { return Ok(()) };
+        for (line, text) in for_owner_lines(&String::from_utf8_lossy(&b)) {
+            if out.len() >= FOR_OWNER {
+                break;
+            }
+            if out.iter().any(|v| v["path"] == path && v["text"] == text.as_str()) {
+                continue;
+            }
+            out.push(json!({"path": path, "branch": branch, "project": project, "line": line, "text": text, "last": last}));
+        }
+        Ok(())
     }
 
     /// The default branch's recent history, newest first by commit time, all parents, at most
@@ -579,158 +679,52 @@ impl Rec<'_> {
         Ok(out)
     }
 
-    /// Lines added to *.md files since the last summary, on every branch, that name a login
-    /// (`@login`) or say one of PHRASES (`asks`), and those lines removed since: `(found, gone)`.
-    /// A branch's new commits are those since its previous tip, or for a branch new to the summary
-    /// those not on the default branch (the default branch itself, new to the summary: its last
-    /// SCAN_PER_BRANCH commits). Merges are skipped. Each is judged by the branch's tip: a line is
-    /// found if the tip still has it (at the tip's line number), and gone once a scanned commit
-    /// removed it and the tip hasn't it, so a settled ask leaves the list.
-    fn for_you(&mut self, tips: &[(String, ObjectId, i64)], head: ObjectId, head_name: &str, prev: &HashMap<String, ObjectId>, places: &Places) -> Res<(Vec<Value>, Vec<Value>)> {
-        let (mut out, mut gone) = (Vec::new(), Vec::new());
-        let mut scanned = 0;
-        let mut done: HashSet<ObjectId> = HashSet::new();
-        for (name, tip, _) in tips {
-            if scanned >= SCAN_COMMITS || out.len() >= MATCHES {
-                break;
-            }
-            let hide = match prev.get(name) {
-                Some(p) if p == tip => continue,
-                Some(p) if self.g.find_commit(*p).is_ok() => vec![*p],
-                _ if name == head_name => vec![],
-                _ => vec![head],
-            };
-            let branch = name.trim_start_matches("refs/heads/");
-            // The tip's lines of each path (trimmed), read once per branch.
-            let mut at_tip: HashMap<String, Vec<String>> = HashMap::new();
-            let mut seen: HashSet<(String, String)> = HashSet::new();
-            for (n, info) in self.g.rev_walk([*tip]).with_hidden(hide).all()?.enumerate() {
-                let id = info?.id;
-                if n >= SCAN_PER_BRANCH || scanned >= SCAN_COMMITS || out.len() >= MATCHES {
-                    break;
-                }
-                if !done.insert(id) {
-                    continue;
-                }
-                let c = self.g.find_commit(id)?;
-                let parents: Vec<ObjectId> = c.parent_ids().map(|p| p.detach()).collect();
-                if parents.len() > 1 {
-                    continue;
-                }
-                scanned += 1;
-                let tree = Some(c.tree_id()?.detach());
-                let parent_tree = match parents.first() {
-                    Some(p) => Some(self.tree_of(*p)?),
-                    None => None,
-                };
-                let files: Vec<_> = self.diff(tree, parent_tree)?.into_iter().filter(|f| f.0.ends_with(".md")).take(SCAN_FILES).collect();
-                for (path, new, old) in files {
-                    let read = |b: Option<ObjectId>| b.and_then(|b| self.blob(b).ok().flatten()).unwrap_or_default();
-                    let (new, old) = (read(new), read(old));
-                    let (new_text, old_text) = (String::from_utf8_lossy(&new), String::from_utf8_lossy(&old));
-                    let (new_asks, old_asks) = (asks(&new_text), asks(&old_text));
-                    if new_asks.is_empty() && old_asks.is_empty() {
-                        continue;
-                    }
-                    if !at_tip.contains_key(&path) {
-                        let t = self.blob_at(*tip, &path)?.unwrap_or_default();
-                        at_tip.insert(path.clone(), String::from_utf8_lossy(&t).lines().map(|l| l.trim().to_string()).collect());
-                    }
-                    let tip_lines = &at_tip[&path];
-                    let before: HashSet<&str> = old_text.lines().map(str::trim).collect();
-                    let after: HashSet<&str> = new_text.lines().map(str::trim).collect();
-                    let mut in_file = 0;
-                    for (_, l) in new_asks {
-                        if in_file >= MATCHES_PER_FILE || out.len() >= MATCHES {
-                            break;
-                        }
-                        let Some(i) = tip_lines.iter().position(|t| t == l) else { continue };
-                        if before.contains(l) || !seen.insert((path.clone(), l.to_string())) {
-                            continue;
-                        }
-                        in_file += 1;
-                        out.push(json!({"path": path, "branch": branch, "project": places.project_of(&path), "line": i + 1,
-                            "text": truncate(l, LINE_CHARS), "logins": mentions(l), "phrase": phrase(l), "last": self.commit(id)?}));
-                    }
-                    for (_, l) in old_asks {
-                        if gone.len() >= MATCHES {
-                            break;
-                        }
-                        if !after.contains(l) && !tip_lines.iter().any(|t| t == l) {
-                            gone.push(json!({"path": path, "branch": branch, "text": truncate(l, LINE_CHARS)}));
-                        }
-                    }
-                }
-            }
-        }
-        Ok((out, gone))
-    }
 }
 
-/// The lines of a document that ask someone (name a login or say an owner phrase): (index, trimmed
-/// line). Code blocks and quotes aren't asks (`@Override`; the owner's own words, quoted).
-fn asks(text: &str) -> Vec<(usize, &str)> {
+/// The lines under a heading "For the owner" (any level, any case, an optional colon), up to the
+/// next heading of the same or a higher level: (1-based line, text), list markers dropped, blank
+/// lines and fenced code skipped, ≤ FOR_OWNER_PER_FILE, each ≤ LINE_CHARS.
+fn for_owner_lines(text: &str) -> Vec<(usize, String)> {
+    let level = |l: &str| -> Option<usize> {
+        let n = l.bytes().take_while(|b| *b == b'#').count();
+        (1..=6).contains(&n).then_some(n).filter(|_| l[n..].starts_with(' ') || l.len() == n)
+    };
     let mut out = Vec::new();
+    let mut under: Option<usize> = None;
     let mut fenced = false;
-    for (i, line) in text.lines().enumerate() {
-        let l = line.trim();
+    for (i, raw) in text.lines().enumerate() {
+        let l = raw.trim();
         if l.starts_with("```") || l.starts_with("~~~") {
             fenced = !fenced;
             continue;
         }
-        if fenced || l.is_empty() || l.starts_with('>') {
+        if fenced {
             continue;
         }
-        if !mentions(l).is_empty() || phrase(l).is_some() {
-            out.push((i, l));
-        }
-    }
-    out
-}
-
-/// The logins a line names as `@login` (GitHub's rules: letters, digits and single hyphens, ≤ 39),
-/// lower case, each once. Not inside an email address or a path (`a@b.c`, `@scope/pkg`).
-pub(crate) fn mentions(line: &str) -> Vec<String> {
-    let b = line.as_bytes();
-    let mut out: Vec<String> = Vec::new();
-    let mut i = 0;
-    while i < b.len() {
-        if b[i] != b'@' || (i > 0 && (b[i - 1].is_ascii_alphanumeric() || b"._-/`@".contains(&b[i - 1]))) {
-            i += 1;
-            continue;
-        }
-        let start = i + 1;
-        let mut end = start;
-        while end < b.len() && (b[end].is_ascii_alphanumeric() || b[end] == b'-') && end - start < 39 {
-            end += 1;
-        }
-        let login = line[start..end].trim_end_matches('-');
-        let after = b.get(end).copied();
-        let path_or_mail = matches!(after, Some(b'/') | Some(b'@')) || (after == Some(b'.') && b.get(end + 1).is_some_and(|c| c.is_ascii_alphanumeric()));
-        if !login.is_empty() && b[start].is_ascii_alphanumeric() && !path_or_mail {
-            let l = login.to_ascii_lowercase();
-            if !out.contains(&l) {
-                out.push(l);
+        if let Some(n) = level(l) {
+            let title = l[n..].trim().trim_end_matches('#').trim().trim_end_matches(':').trim().to_lowercase();
+            if under.is_some_and(|u| n <= u) {
+                under = None;
             }
+            if title == FOR_OWNER_HEADING {
+                under = Some(n);
+            }
+            continue;
         }
-        i = end.max(i + 1);
+        if under.is_none() || l.is_empty() {
+            continue;
+        }
+        let item = l.strip_prefix("- ").or_else(|| l.strip_prefix("* ")).or_else(|| l.strip_prefix("+ ")).unwrap_or(l);
+        let item = match item.split_once(". ") {
+            Some((n, rest)) if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => rest,
+            _ => item,
+        };
+        out.push((i + 1, truncate(item.trim(), LINE_CHARS)));
+        if out.len() >= FOR_OWNER_PER_FILE {
+            break;
+        }
     }
     out
-}
-
-/// The owner phrase a line says, if any.
-pub(crate) fn phrase(line: &str) -> Option<&'static str> {
-    let l = line.to_lowercase().replace(['\u{2019}', '\u{2018}'], "'");
-    PHRASES.iter().copied().find(|p| match l.find(p) {
-        // As words: not "the co-owner's call" or "waiting on the owners".
-        Some(i) => {
-            let before = l[..i].chars().next_back();
-            let after = l[i + p.len()..].chars().next();
-            let word = |c: char| c.is_alphanumeric() || c == '-';
-            !before.is_some_and(word) && !after.is_some_and(word)
-        }
-        None => false,
-    })
 }
 
 #[cfg(test)]
@@ -741,7 +735,7 @@ mod tests {
     fn open(r: &Repo) -> gix::Repository {
         gix::open(&r.dir).unwrap()
     }
-    fn run(r: &Repo, head: &str, prev: &[(&str, &str)]) -> Value {
+    fn run(r: &Repo, head: &str, _prev: &[(&str, &str)]) -> Value {
         let g = open(r);
         let tips: Vec<Value> = r
             .git(&["for-each-ref", "--format=%(refname) %(objectname)", "refs/heads"])
@@ -751,40 +745,36 @@ mod tests {
                 json!([n, o])
             })
             .collect();
-        let prev: Vec<Value> = prev.iter().map(|(n, o)| json!([n, o])).collect();
-        record(&g, &json!({"head": head, "tips": tips, "prev": prev})).unwrap()
+        record(&g, &json!({"head": head, "tips": tips})).unwrap()
     }
 
     #[test]
-    fn mentions_and_phrases() {
-        assert_eq!(mentions("ask @Alice and @bob-2, not a@b.com or @types/node or @x.y"), vec!["alice", "bob-2"]);
-        assert_eq!(mentions("(@carol). @dave."), vec!["carol", "dave"]);
-        assert_eq!(phrase("That is the Owner\u{2019}s call."), Some("owner's call"));
-        assert_eq!(phrase("This is reserved for the owner."), Some("reserved for the owner"));
-        assert_eq!(phrase("Reserved calls"), None);
-        assert_eq!(phrase("(The owner's decision, 2026-12-12.)"), None);
-        assert_eq!(phrase("a view for the owner"), None);
-        assert_eq!(phrase("the co-owner's call"), None);
-        assert_eq!(asks("x\n```\n@Override\n```\n> It's the owner's call.\n@ann hi\n"), vec![(5, "@ann hi")]);
+    fn for_the_owner_lines() {
+        let t = "# S\n\nintro\n\n## For the owner\n\n- Pick a name. @x\n1. Approve spend.\n```\ncode\n```\n### Detail\nstill under\n## Next\nnot this\n# For The Owner:\nlast\n";
+        assert_eq!(for_owner_lines(t), vec![(7, "Pick a name. @x".to_string()), (8, "Approve spend.".to_string()), (13, "still under".to_string()), (17, "last".to_string())]);
+        assert_eq!(for_owner_lines("# For the owners\nno\n"), vec![]);
     }
 
     #[test]
     fn summarizes_status_projects_notes_branches_and_activity() {
         let r = Repo::new("record-summary");
         r.write(".githost/config", "status: STATUS.md\nprojects: [projects/]\n");
-        r.write("STATUS.md", "# Program\n\nAll green.\n");
+        r.write("STATUS.md", "# Program\n\nAll green.\n\n## For the owner\n\n- Name the host.\n");
         r.write("projects/web/STATUS.md", "# Web\n\nShipping the page.\n");
         r.commit("projects/api/STATUS.md", "# API\n\nRoutes done.\n", "start");
         r.git(&["checkout", "-q", "-b", "project/web"]);
-        r.commit("projects/web/STATUS.md", "# Web\n\nBranch news, @Owner please look.\n", "web news");
+        // Commit times are seconds: the projects' order is by them.
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        r.commit("projects/web/STATUS.md", "# Web\n\nBranch news.\n\n# For the owner\nReview the page.\n", "web news");
         r.git(&["checkout", "-q", "main"]);
-        r.commit("projects/api/notes/design.md", "# The design\n\nIt's the owner's call.\n\n```java\n@Override // reserved\n```\n", "api design");
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        r.commit("projects/api/notes/design.md", "# The design\n\nIt's the owner's call.\n", "api design");
         let v = run(&r, "refs/heads/main", &[]);
         assert_eq!(v["githost"], true);
         assert_eq!(v["config"]["status"], json!(["STATUS.md"]));
         assert_eq!(v["config"]["projects"], json!(["projects"]));
         assert_eq!(v["status"]["path"], "STATUS.md");
-        assert_eq!(v["status"]["markdown"], "# Program\n\nAll green.\n");
+        assert_eq!(v["status"]["markdown"], "# Program\n\nAll green.\n\n## For the owner\n\n- Name the host.\n");
         assert_eq!(v["status"]["last"]["subject"], "start");
         let ps = v["projects"].as_array().unwrap();
         assert_eq!(ps[0]["name"], "api");
@@ -794,7 +784,8 @@ mod tests {
         assert_eq!(ps[1]["branch"]["name"], "project/web");
         assert_eq!(ps[1]["branch"]["ahead"], 1);
         assert_eq!(ps[1]["branch"]["behind"], 1);
-        assert_eq!(ps[1]["branch"]["status_line"], "Branch news, @Owner please look.");
+        assert_eq!(ps[1]["branch"]["status_line"], "Branch news.");
+        assert_eq!(ps[1]["last"]["subject"], "web news", "the branch's own work counts");
         assert_eq!(ps[1]["authors"][0]["email"], "alice@example");
         let notes = v["notes"].as_array().unwrap();
         assert_eq!(notes.len(), 1, "status files are left out: {notes:?}");
@@ -807,26 +798,35 @@ mod tests {
         assert_eq!(act.len(), 3);
         assert!(act.iter().any(|a| a["subject"] == "web news" && a["branch"] == "project/web"));
         assert!(act.iter().any(|a| a["subject"] == "start" && a["branch"] == "main"));
-        let fy = v["for_you"].as_array().unwrap();
-        assert!(fy.iter().any(|f| f["branch"] == "project/web" && f["logins"] == json!(["owner"]) && f["line"] == 3), "{fy:?}");
-        assert!(fy.iter().any(|f| f["branch"] == "main" && f["phrase"] == "owner's call" && f["path"] == "projects/api/notes/design.md"), "{fy:?}");
-        assert_eq!(fy.len(), 2, "fenced code is skipped: {fy:?}");
+        let fy: Vec<(String, String, String)> = v["for_you"].as_array().unwrap().iter().map(|f| (f["path"].as_str().unwrap().into(), f["branch"].as_str().unwrap().into(), f["text"].as_str().unwrap().into())).collect();
+        assert_eq!(fy, vec![("STATUS.md".into(), "main".into(), "Name the host.".into()), ("projects/web/STATUS.md".into(), "project/web".into(), "Review the page.".into())]);
+        assert_eq!(v["for_you"][0]["last"]["subject"], "start");
+    }
 
-        // Nothing moved since: no lines scanned again.
-        let tips: Vec<(String, String)> = r
-            .git(&["for-each-ref", "--format=%(refname) %(objectname)", "refs/heads"])
-            .lines()
-            .map(|l| l.split_once(' ').map(|(a, b)| (a.to_string(), b.to_string())).unwrap())
-            .collect();
-        let prev: Vec<(&str, &str)> = tips.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
-        assert_eq!(run(&r, "refs/heads/main", &prev)["for_you"], json!([]));
-
-        // The ask is answered: its line goes, and the next summary says so.
-        r.git(&["checkout", "-q", "project/web"]);
-        r.commit("projects/web/STATUS.md", "# Web\n\nBranch news, reviewed.\n", "web reviewed");
-        let v = run(&r, "refs/heads/main", &prev);
-        assert_eq!(v["for_you"], json!([]));
-        assert_eq!(v["for_you_gone"], json!([{"path": "projects/web/STATUS.md", "branch": "project/web", "text": "Branch news, @Owner please look."}]));
+    #[test]
+    fn merging_main_into_a_project_branch_is_not_its_work() {
+        let r = Repo::new("record-merge-main");
+        r.write(".githost/config", "status: STATUS.md\nprojects: [projects/]\n");
+        r.commit("projects/a/STATUS.md", "# A\n\none\n", "a one");
+        r.git(&["checkout", "-q", "-b", "project/a"]);
+        let a2 = r.commit("projects/a/STATUS.md", "# A\n\ntwo\n", "a two");
+        r.git(&["checkout", "-q", "main"]);
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        // Others' work on main, merged into the branch: not the branch's.
+        r.git(&["-c", "user.name=bob", "-c", "user.email=bob@example", "commit", "-q", "--allow-empty", "-m", "empty"]);
+        r.write("projects/b/STATUS.md", "# B\n\nb\n");
+        r.git(&["add", "."]);
+        r.git(&["commit", "-q", "--author=bob <bob@example>", "-m", "b work"]);
+        r.git(&["checkout", "-q", "project/a"]);
+        r.git(&["merge", "-q", "--no-ff", "-m", "merge main", "main"]);
+        let v = run(&r, "refs/heads/main", &[]);
+        let a = v["projects"].as_array().unwrap().iter().find(|p| p["name"] == "a").unwrap().clone();
+        assert_eq!((a["branch"]["ahead"].clone(), a["branch"]["behind"].clone()), (json!(1), json!(0)), "the merge of main isn't ahead");
+        assert_eq!(a["branch"]["last"]["sha"], a2.to_string(), "the branch's last is its own work");
+        assert_eq!(a["last"]["subject"], "a two");
+        assert!(a["authors"].as_array().unwrap().iter().all(|x| x["name"] != "bob"), "{a}");
+        // Active first: b's work is newer than a's.
+        assert_eq!(v["projects"][0]["name"], "b");
     }
 
     #[test]
@@ -898,5 +898,28 @@ mod tests {
         let v = run(&r, "refs/heads/nope", &[]);
         assert_eq!(v["built_from"], Value::Null);
         assert_eq!(v["activity"].as_array().unwrap().len(), 1);
+    }
+}
+
+/// `RECORD_REPO=<a clone> cargo test -p githost-engine record_of_a_real_repository -- --ignored --nocapture`:
+/// the summary of a real repository's remote branches (origin/*), for looking at by eye.
+#[cfg(test)]
+mod real {
+    #[test]
+    #[ignore]
+    fn record_of_a_real_repository() {
+        let Ok(dir) = std::env::var("RECORD_REPO") else { return };
+        let g = gix::open(&dir).unwrap();
+        let mut tips = Vec::new();
+        for r in g.references().unwrap().remote_branches().unwrap().flatten() {
+            let name = r.name().as_bstr().to_string();
+            let Some(b) = name.strip_prefix("refs/remotes/origin/") else { continue };
+            if b == "HEAD" {
+                continue;
+            }
+            tips.push(serde_json::json!([format!("refs/heads/{b}"), r.id().to_string()]));
+        }
+        let v = super::record(&g, &serde_json::json!({"head": "refs/heads/main", "tips": tips, "prev": []})).unwrap();
+        println!("{}", serde_json::to_string_pretty(&v).unwrap());
     }
 }

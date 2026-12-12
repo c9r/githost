@@ -18,9 +18,6 @@ import { lookupAccounts } from "../registry-client";
 
 /** How long after a ref update the summary is computed (later updates in the window ride along). */
 export const RECORD_DELAY_MS = 1500;
-/** "For you" lines kept, newest first, and shown to one viewer. */
-const FOR_YOU_KEEP = 200;
-const FOR_YOU_SHOWN = 20;
 
 export type Who = { login: string | null; name: string; email: string; kind: "agent" | "human" | "unknown"; owner: string | null };
 export type Commit = { sha: string; subject: string; date: string; author: Who; merge?: true };
@@ -35,7 +32,8 @@ export type Project = {
   authors: Who[];
   branch: { name: string; sha: string; ahead: number; behind: number; capped: boolean; last: Commit; status_line: string | null } | null;
 };
-export type ForYou = { path: string; branch: string; project: string | null; line: number; text: string; logins: string[]; phrase: string | null; last: Commit };
+/** A line under a "For the owner" heading in a status or plan file (lead's convention). */
+export type ForYou = { path: string; branch: string; project: string | null; line: number; text: string; last: Commit | null };
 /** The places as `.githost/config` gives them (null: no key, or a config that doesn't parse). */
 export type Places = { status: string | null; plan: string | null; projects: string[] };
 export type RecordSummary = {
@@ -78,9 +76,7 @@ type Raw = {
   branches: { name: string; sha: string; ahead: number; behind: number; capped: boolean; last: RawCommit }[];
   branches_total: number;
   activity: (RawCommit & { branch: string })[];
-  for_you: (Omit<ForYou, "last"> & { last: RawCommit })[];
-  /** Asks a scanned commit removed, which the branch's tip no longer has: their rows go. */
-  for_you_gone?: { path: string; branch: string; text: string }[];
+  for_you: (Omit<ForYou, "last"> & { last: RawCommit | null })[];
 };
 
 /** Every author email in an answer. */
@@ -137,7 +133,7 @@ function listOf(p: Parsed, key: string): string[] | null {
   return v === undefined ? null : typeof v === "string" ? [v] : v;
 }
 
-function shape(raw: Raw, who: (a: RawAuthor) => Who): Omit<RecordSummary, "computed_at" | "pending" | "for_you"> & { for_you: ForYou[] } {
+function shape(raw: Raw, who: (a: RawAuthor) => Who): Omit<RecordSummary, "computed_at" | "pending"> {
   const parsed = raw.config?.parsed ?? {};
   const commit = (c: RawCommit): Commit => ({ sha: c.sha, subject: c.subject, date: new Date(c.at).toISOString(), author: who(c.author), ...(c.merge ? { merge: true as const } : {}) });
   const maybe = (c: RawCommit | null) => (c ? commit(c) : null);
@@ -154,7 +150,7 @@ function shape(raw: Raw, who: (a: RawAuthor) => Who): Omit<RecordSummary, "compu
     branches_total: raw.branches_total,
     branches_truncated: raw.branches_total > raw.branches.length,
     activity: raw.activity.map((a) => ({ ...commit(a), branch: a.branch })),
-    for_you: raw.for_you.map((f) => ({ ...f, last: commit(f.last) })),
+    for_you: raw.for_you.map((f) => ({ ...f, last: maybe(f.last) })),
   };
 }
 
@@ -187,16 +183,14 @@ export async function computeRecord(
 ): Promise<boolean> {
   const gen = recordGen(sql);
   const tips: Tips = st.refs.filter((r) => r.name.startsWith("refs/heads/")).map((r) => [r.name, r.oid]);
-  const prevRow = sql.exec<{ tips: string }>("SELECT tips FROM record_summary WHERE id = 1").toArray()[0];
-  const prev: Tips = prevRow ? (JSON.parse(prevRow.tips) as Tips) : [];
-  const raw = tips.length ? await codeJson<Raw>(env, st.key, "record", st.packs, { head: st.head, tips, prev }) : ({ githost: false } as Raw);
+  const raw = tips.length ? await codeJson<Raw>(env, st.key, "record", st.packs, { head: st.head, tips }) : ({ githost: false } as Raw);
   if (!raw.githost) {
     // No .githost/ (or no branches): no record. Kept as a row, so the next compute is after the next ref update.
     sql.exec("INSERT OR REPLACE INTO record_summary (id, githost, body, tips, gen, computed_at) VALUES (1, 0, '{}', '[]', ?, ?)", gen, Date.now());
     return recordGen(sql) !== gen;
   }
   const who = await people(env, emailsOf(raw));
-  const { for_you, ...body } = shape(raw, who);
+  const body = shape(raw, who);
   const now = Date.now();
   transaction(() => {
     sql.exec(
@@ -208,26 +202,6 @@ export async function computeRecord(
       gen,
       now,
     );
-    // Oldest first, so the newest line gets the highest seq.
-    for (const f of [...for_you].reverse())
-      sql.exec(
-        "INSERT OR IGNORE INTO record_for_you (sha, path, line, branch, text, logins, phrase, body) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-        f.last.sha,
-        f.path,
-        f.line,
-        f.branch,
-        f.text,
-        ` ${f.logins.join(" ")} `,
-        f.phrase,
-        JSON.stringify(f),
-      );
-    // Settled asks: the line was removed on its branch. Removed on the default branch, it goes
-    // wherever it was found (an ask written on project/x and merged is answered on main).
-    const head = st.head?.replace(/^refs\/heads\//, "") ?? null;
-    for (const g of raw.for_you_gone ?? [])
-      if (g.branch === head) sql.exec("DELETE FROM record_for_you WHERE path = ? AND text = ?", g.path, g.text);
-      else sql.exec("DELETE FROM record_for_you WHERE path = ? AND branch = ? AND text = ?", g.path, g.branch, g.text);
-    sql.exec("DELETE FROM record_for_you WHERE seq <= (SELECT seq FROM record_for_you ORDER BY seq DESC LIMIT 1 OFFSET ?)", FOR_YOU_KEEP);
   });
   return recordGen(sql) !== gen;
 }
@@ -238,25 +212,14 @@ export function hasRecord(sql: SqlStorage): boolean {
 }
 
 /**
- * The stored summary for a viewer (null: the repository has no .githost/, so no record): its for_you lines are those naming `login`, and the owner
- * phrases for the repository's administrators (`owner`), newest first, ≤ FOR_YOU_SHOWN.
+ * The stored summary for a viewer (null: the repository has no .githost/, so no record). Its
+ * for_you lines are the owner's: the repository's administrators (`owner`) see them, others none.
  */
 export function readRecord(sql: SqlStorage, viewer: { login: string | null; owner: boolean }): RecordSummary | null {
   const row = sql.exec<{ githost: number; body: string; computed_at: number }>("SELECT githost, body, computed_at FROM record_summary WHERE id = 1").toArray()[0];
   if (row && !row.githost) return null;
-  const who = viewer.login ? ` ${viewer.login.toLowerCase()} ` : null;
-  const lines =
-    who || viewer.owner
-      ? sql
-          .exec<{ body: string }>(
-            `SELECT body FROM record_for_you WHERE ${[who ? "instr(logins, ?) > 0" : null, viewer.owner ? "phrase IS NOT NULL" : null].filter(Boolean).join(" OR ")} ORDER BY seq DESC LIMIT ?`,
-            ...(who ? [who] : []),
-            FOR_YOU_SHOWN,
-          )
-          .toArray()
-          .map((r) => JSON.parse(r.body) as ForYou)
-      : [];
   if (!row)
-    return { places: { status: null, plan: null, projects: [] }, config_error: null, ref: null, built_from: null, computed_at: null, pending: true, status: null, plan: null, projects: null, notes: [], branches: [], branches_total: 0, branches_truncated: false, activity: [], for_you: lines };
-  return { ...(JSON.parse(row.body) as Omit<RecordSummary, "computed_at" | "pending" | "for_you">), computed_at: row.computed_at, pending: false, for_you: lines };
+    return { places: { status: null, plan: null, projects: [] }, config_error: null, ref: null, built_from: null, computed_at: null, pending: true, status: null, plan: null, projects: null, notes: [], branches: [], branches_total: 0, branches_truncated: false, activity: [], for_you: [] };
+  const body = JSON.parse(row.body) as Omit<RecordSummary, "computed_at" | "pending">;
+  return { ...body, computed_at: row.computed_at, pending: false, for_you: viewer.owner ? (body.for_you ?? []) : [] };
 }

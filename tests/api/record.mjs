@@ -56,7 +56,7 @@ export async function run(t) {
   });
   // The program repository's .githost/config (program main b97ad954).
   put(".githost/config", "status: STATUS.md\nprojects: [projects/]\n");
-  put("STATUS.md", "# The program\n\nEverything is green.\n");
+  put("STATUS.md", "# The program\n\nEverything is green.\n\n## For the owner\n\n- Name the host.\n");
   put("projects/alpha/STATUS.md", "# Alpha\n\nAlpha builds the page.\n");
   put("projects/beta/STATUS.md", "# Beta\n\nBeta measures.\n");
   const c1 = await commit("start the record", bot);
@@ -65,7 +65,7 @@ export async function run(t) {
   await git(work, "push", "-q", remote(R, sync), "main");
   // project/alpha: a commit the default branch hasn't got, naming kim and asking the owner.
   await git(work, "checkout", "-q", "-b", "project/alpha");
-  put("projects/alpha/STATUS.md", `# Alpha\n\nAlpha is waiting on review.\n\n@${kim.name} please look.\nThis is the owner's call.\n`);
+  put("projects/alpha/STATUS.md", "# Alpha\n\nAlpha is waiting on review.\n\n## For the owner\n\n- Approve alpha's spend.\n\n## Notes\n\nNot for the owner.\n");
   const a1 = await commit("alpha: status", bot);
   await git(work, "push", "-q", remote(R, sync), "project/alpha");
   await git(work, "checkout", "-q", "-b", "fix/typo", c2);
@@ -82,12 +82,14 @@ export async function run(t) {
     eq((await ok("GET", `/api/repos/${R}`)).record, true, "GET repo: record");
     expect(typeof r.computed_at === "number" && r.computed_at > 0, `computed_at ${r.computed_at}`);
     eq(r.status.path, "STATUS.md", "status path");
-    eq(r.status.markdown, "# The program\n\nEverything is green.\n", "status markdown");
+    eq(r.status.markdown, "# The program\n\nEverything is green.\n\n## For the owner\n\n- Name the host.\n", "status markdown");
     eq(r.status.last.sha, c1, "status last");
     // Attributed to the author, mapped to the agent and the person it works for; never the pusher.
     eq(r.status.last.author, { login: botLogin, name: "Bot", email: `${botLogin}@agents.invalid`, kind: "agent", owner: ana.login ?? ana.name }, "status author");
-    eq(r.projects.map((p) => p.name), ["beta", "alpha"], "projects, most recently changed first");
-    const [beta, alpha] = r.projects;
+    // Active first: alpha's own work on project/alpha is the newest.
+    eq(r.projects.map((p) => p.name), ["alpha", "beta"], "projects, most recently active first");
+    const [alpha, beta] = r.projects;
+    eq([alpha.last.sha, alpha.authors.map((a) => a.login)], [a1, [botLogin]], "alpha's last is its branch's work");
     eq(beta.status_line, "Beta measures.", "beta status line");
     eq(beta.last.sha, c2, "beta last");
     eq(beta.authors.map((a) => [a.login, a.kind, a.name]), [[null, "unknown", "Pat Doe"], [botLogin, "agent", "Bot"]], "beta authors");
@@ -102,14 +104,14 @@ export async function run(t) {
     for (const a of r.activity) expect(a.author.email !== `${sync.name}@agents.invalid` && typeof a.date === "string", `activity row ${JSON.stringify(a)}`);
   });
 
-  await check("record: for_you lines are filtered for the viewer", async () => {
-    const asKim = await rec(bearer(kim));
-    eq(asKim.for_you.map((f) => [f.path, f.branch, f.project, f.line, f.logins]), [["projects/alpha/STATUS.md", "project/alpha", "alpha", 5, [kim.name.toLowerCase()]]], "kim sees the line naming kim");
-    eq(asKim.for_you[0].last.sha, a1, "the line's commit");
-    eq((await rec(bearer(ana))).for_you, [], "a reader named nowhere sees none");
-    // The repository's administrators see the owner phrases.
+  await check("record: for_you is the lines under \"For the owner\", for the repository's administrators", async () => {
     const asAdmin = await rec();
-    eq(asAdmin.for_you.map((f) => [f.line, f.phrase]), [[6, "owner's call"]], "the owner's lines");
+    eq(asAdmin.for_you.map((f) => [f.path, f.branch, f.project, f.line, f.text]), [
+      ["STATUS.md", "main", null, 7, "Name the host."],
+      ["projects/alpha/STATUS.md", "project/alpha", "alpha", 7, "Approve alpha's spend."],
+    ], "the root's, then each project's from its branch");
+    eq([asAdmin.for_you[0].last.sha, asAdmin.for_you[1].last.sha], [c1, a1], "each line's last change");
+    eq((await rec(bearer(kim))).for_you, [], "a reader sees none");
   });
 
   await check("record: an outsider is refused, a reader allowed", async () => {
@@ -129,16 +131,15 @@ export async function run(t) {
     eq(r.status.markdown, "# The program\n\nAlpha landed.\n", "new status");
     eq(r.status.last.author.name, "Pat Doe", "its author");
     eq(r.branches.map((b) => b.name).sort(), ["main", "project/alpha"], "the deleted branch is gone");
-    eq(r.projects[1].branch.behind, 1, "alpha's branch is behind now");
+    eq(r.projects.find((p) => p.name === "alpha").branch.behind, 1, "alpha's branch is behind now");
   });
 
   await check("record: an answered ask leaves for_you", async () => {
     await git(work, "checkout", "-q", "project/alpha");
-    put("projects/alpha/STATUS.md", "# Alpha\n\nAlpha is reviewed.\n\nThis is the owner's call.\n");
+    put("projects/alpha/STATUS.md", "# Alpha\n\nAlpha is reviewed.\n\n## For the owner\n\nNothing.\n");
     const a2 = await commit("alpha: reviewed", bot);
     await git(work, "push", "-q", remote(R, sync), "project/alpha");
-    await poll(() => rec(), (v) => v.projects?.[1]?.branch?.sha === a2, "after the answer");
-    eq((await rec(bearer(kim))).for_you, [], "kim's ask is settled");
-    eq((await rec()).for_you.map((f) => f.text), ["This is the owner's call."], "the owner's stays: its line is still there");
+    await poll(() => rec(), (v) => v.projects?.find((p) => p.name === "alpha")?.branch?.sha === a2, "after the answer");
+    eq((await rec()).for_you.map((f) => f.text), ["Nothing."], "the answered ask is gone (and the root's, rewritten without the section)");
   });
 }

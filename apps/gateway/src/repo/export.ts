@@ -66,7 +66,6 @@ export const NOT_EXPORTED: Record<string, string> = {
   watch_pages: "watch notices in flight: a restore must not send them again",
   // The record summary (src/repo/record.ts): derived from git, computed again after the restore.
   record_summary: "derived: computed again from git after the restore",
-  record_for_you: "derived: lines found in pushes; a restore starts the list again",
 };
 /** Meta keys that belong to the repository a restore lands in, not to the export. */
 const IDENTITY_META = ["key", "name", "full_name", "repo_id", "tenant_id", "network", "parent", "parent_id", "fork", "org", "org_id", "org_login", "secrets_key_id", "secrets_pk", "secrets_sk", "state_v", "state_dirty"];
