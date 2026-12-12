@@ -52,9 +52,14 @@ function tokenKey(secret: string): Promise<CryptoKey> {
   return p;
 }
 
-/** The secret the runner's own door takes (its GITHOST_RUNNER_SECRET); "" without INTERNAL_SECRET. */
-export async function runnerSecret(env: Pick<Env, "INTERNAL_SECRET">): Promise<string> {
-  return env.INTERNAL_SECRET ? b64url(await hmac(env.INTERNAL_SECRET, RUNNER_LABEL)) : "";
+/**
+ * The secret the runner's own door takes (its GITHOST_RUNNER_SECRET); "" without INTERNAL_SECRET.
+ * With `dispatchId` (a Runner container, which serves that one dispatch): that dispatch's own, so
+ * what a job might read in its container opens no other runner's door.
+ */
+export async function runnerSecret(env: Pick<Env, "INTERNAL_SECRET">, dispatchId?: string): Promise<string> {
+  if (!env.INTERNAL_SECRET) return "";
+  return b64url(await hmac(env.INTERNAL_SECRET, dispatchId === undefined ? RUNNER_LABEL : `${RUNNER_LABEL}/${dispatchId}`));
 }
 
 export const isDispatchToken = (s: string | null | undefined): s is string => typeof s === "string" && s.startsWith(DISPATCH_TOKEN_PREFIX);
