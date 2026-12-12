@@ -10,7 +10,8 @@
 // (forkDeleted below). Every step is a fixed number of subrequests.
 import { adopt } from "../forks/adopt";
 import type { Env } from "../env";
-import { indexStub, repoStub } from "../env";
+import { repoStub, tenantStub } from "../env";
+import { tenantOfRepo } from "../events/tenant-reads";
 import type { Readers } from "../events/index-do";
 import type { Kind } from "../registry";
 import type { RepoEvent } from "../events/emit";
@@ -103,8 +104,9 @@ export async function syncForkPulls(env: Env, m: ForkPush): Promise<void> {
     due.push({ p, base, info });
   }
   if (!due.length) return;
-  const repo = m.fork; // the Index keys repositories by handle, as forkPushOf names the fork
-  const readers = (await indexStub(env).readersOf([{ repo, logins: due.map((d) => d.info.author) }])) as Readers;
+  const repo = m.fork; // tenants key repositories by handle too, as forkPushOf names the fork
+  const t = await tenantOfRepo(env, repo);
+  const readers = (t === null ? {} : await tenantStub(env, t).readersOf([{ repo, logins: due.map((d) => d.info.author) }])) as Readers;
   const reads = new Set((readers[repo] ?? []).map((l) => l.toLowerCase()));
   for (const { p, base, info } of due) {
     if (!reads.has(info.author.toLowerCase())) continue;

@@ -22,7 +22,8 @@ import { limitsOf, validCaps } from "../accounts/ratelimit";
 import { fullUser, iso } from "./shapes";
 import { ghFail, ghJson, pageResponse, paging, type Route, type V3Ctx } from "./v3";
 import { registryWrite } from "../registry-client";
-import * as IndexReads from "../events/index-reads";
+import { tenantStub } from "../env";
+import { tenantOfLogin } from "../events/tenant-reads";
 
 const MAX_NAME = 255;
 const MAX_BIO = 160;
@@ -121,8 +122,10 @@ async function listAgents(c: V3Ctx): Promise<Response> {
   const rows = await accountStub(c.env, owner.login).agents(after, pg.perPage + 1, skip);
   const page = rows.slice(0, pg.perPage);
   const more = rows.length > pg.perPage;
-  // What each can reach and when it last pushed: one Index call for the page.
-  const stats: Record<string, Stats> = page.length ? await IndexReads.agentStats(c.env, page.map((a) => ({ login: a.login, id: a.id }))) : {};
+  // What each can reach and when it last pushed: one call to the owner's tenant (every agent of
+  // one owner lives there), after its id from the directory for an org (a person's is the caller's).
+  const t = page.length ? (c.params.org === undefined ? c.subject.id : await tenantOfLogin(c.env, owner.login)) : null;
+  const stats: Record<string, Stats> = t ? await tenantStub(c.env, t).agentStats(page.map((a) => ({ login: a.login, id: a.id }))) : {};
   const res = pageResponse(c, pg, page.map((a) => agentShape(c.origin, owner, a, stats[a.login] ?? { repos: 0, pushedAt: null })), more);
   // `next` continues after the page's last login, so every page costs one bounded call.
   const link = res.headers.get("link");
