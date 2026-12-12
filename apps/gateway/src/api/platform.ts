@@ -64,6 +64,6 @@ export const routes: Route[] = [
   { method: "GET", pattern: "/users/:login/tokens", action: "user", handler: tokens },
   { method: "POST", pattern: "/users/:login/tokens", action: "user", handler: tokens },
   { method: "DELETE", pattern: "/users/:login/tokens/:id", action: "user", handler: tokens },
-  { method: "GET", pattern: R, action: "metadata:read", handler: getRepo },
+  { method: "GET", pattern: R, action: "metadata:read", fresh: true, handler: getRepo },
   ...agentRoutes,
 ];

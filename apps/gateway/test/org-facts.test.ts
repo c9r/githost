@@ -45,7 +45,8 @@ describe("org facts, cached in the Repo DO", () => {
     expect((await call("POST", "/api/orgs", { login: "of-org" }, owner.auth)).status).toBe(201);
     expect((await call("POST", "/api/repos", { owner: "of-org", name: "svc", visibility: "private" }, owner.auth)).status).toBe(201);
     expect((await call("PATCH", "/api/orgs/of-org", { baseRole: "read" }, owner.auth)).status).toBe(200);
-    const repo = "/api/repos/of-org%2Fsvc";
+    // A read that decides from the cache (the repository's own GET asks fresh: Want.fresh).
+    const repo = "/api/v3/repos/of-org/svc/issues";
 
     // Not a member: refused, and the refusal's answer is now cached.
     expect((await call("GET", repo, undefined, mem.auth)).status).toBe(404);
@@ -106,6 +107,24 @@ describe("org facts, cached in the Repo DO", () => {
     await join("of-sorg", reader, owner.auth);
     const r = await search();
     expect([r.status, r.json?.total_count]).toEqual([200, 1]);
+  });
+
+  it("the repository's own GET reports the caller's role as it is now (a raised base role, at once)", async () => {
+    const owner = await user("of-rowner");
+    const mem = await user("of-rmem");
+    await call("POST", "/api/orgs", { login: "of-rorg" }, owner.auth);
+    await call("POST", "/api/repos", { owner: "of-rorg", name: "lib", visibility: "private" }, owner.auth);
+    await call("PATCH", "/api/orgs/of-rorg", { baseRole: "read" }, owner.auth);
+    await join("of-rorg", mem, owner.auth);
+    const legacy = () => call("GET", "/api/repos/of-rorg%2Flib", undefined, mem.auth);
+    const v3 = () => call("GET", "/api/v3/repos/of-rorg/lib", undefined, mem.auth);
+    expect((await legacy()).json.permission).toBe("read");
+    expect((await v3()).json.permissions.push).toBe(false);
+    // Cached as read by now; the base role goes to write: both GETs say so at once.
+    expect((await repoStub(env, "of-rorg/lib").access("of-rmem")).cached).toBe(true);
+    expect((await call("PATCH", "/api/orgs/of-rorg", { baseRole: "write" }, owner.auth)).status).toBe(200);
+    expect((await legacy()).json.permission).toBe("write");
+    expect((await v3()).json.permissions.push).toBe(true);
   });
 
   it("concurrent misses share one call to the owner", async () => {
