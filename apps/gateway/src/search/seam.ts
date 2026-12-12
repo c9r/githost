@@ -4,8 +4,10 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { parseRepo } from "../accounts/names";
 import type { Action } from "../auth/actions";
-import { ACCEPTANCE_ORG, authenticate, authorizeAll } from "../auth/authorize";
-import { readableRepos } from "../auth/readable";
+import { ACCEPTANCE_ORG, type Authenticated, authenticate, authorizeAll } from "../auth/authorize";
+import { readableRepos, searchHome } from "../auth/readable";
+
+export { searchHome };
 import type { Env } from "../env";
 import type { Principal } from "../registry";
 import type { Search } from "./do";
@@ -64,9 +66,9 @@ export async function authorizeHandles(env: Env, req: Request, repos: string[]) 
   const names = repos.map((n) => (n.startsWith("\0") ? null : parseRepo(n)));
   const valid = names.filter((n) => n !== null);
   const auth = valid.length ? await authorizeAll(env, req, valid) : [];
-  const subject = auth[0]?.subject ?? (await authenticate(env, req)).subject;
+  const who: Authenticated = auth[0] ?? (await authenticate(env, req));
   let i = 0;
-  return { all: names.map((n) => (n ? auth[i++] : null)), anonymous: subject.type === "Anonymous" };
+  return { all: names.map((n) => (n ? auth[i++] : null)), anonymous: who.subject.type === "Anonymous", who };
 }
 
 /**
@@ -85,11 +87,11 @@ export async function canRepos(env: Env, req: Request, repos: string[], action: 
  */
 export async function canReposEach(
   env: Env, req: Request, repos: string[], actions: Action[],
-): Promise<{ anonymous: boolean; ok: boolean; allowed: Map<Action, string[]> }> {
-  const { all, anonymous } = await authorizeHandles(env, req, repos);
+): Promise<{ anonymous: boolean; ok: boolean; allowed: Map<Action, string[]>; who: Authenticated }> {
+  const { all, anonymous, who } = await authorizeHandles(env, req, repos);
   const allowed = new Map<Action, string[]>(actions.map((act) => [act, repos.filter((_, i) => all[i]?.can(act).ok)]));
   const ok = repos.every((_, i) => actions.some((act) => all[i]?.can(act).ok));
-  return { anonymous, ok, allowed };
+  return { anonymous, ok, allowed, who };
 }
 
 /**

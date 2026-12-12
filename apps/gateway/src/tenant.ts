@@ -8,7 +8,9 @@ import tenant0001 from "../migrations/tenant/0001-index.sql";
 import tenant0002 from "../migrations/tenant/0002-views.sql";
 import tenant0003 from "../migrations/tenant/0003-view-names.sql";
 import tenant0004 from "../migrations/tenant/0004-principals.sql";
+import tenant0005 from "../migrations/tenant/0005-facts.sql";
 import { tenantStub } from "./env";
+import type { RepoRow as SearchRepoRow, Search } from "./search/meta";
 import { handleOf, isOrgEvent, type OrgEvent, type QueueBody, type RepoEvent, type StateMessage } from "./events/emit";
 import {
   type EventQuery,
@@ -50,6 +52,7 @@ export const TENANT_MIGRATIONS: readonly Migration[] = [
   // Fed repositories by name, for LIVE_NAME on view_repos.
   { aspect: "tenant", version: 3, name: "view-names", sql: tenant0003 },
   { aspect: "tenant", version: 4, name: "principals", sql: tenant0004 },
+  { aspect: "tenant", version: 5, name: "facts", sql: tenant0005 },
 ];
 
 /**
@@ -84,7 +87,7 @@ export const DELIVER_BYTES = 200 * 1024;
 export const HIDE_MS = 10 * 60_000;
 
 /** A repository's summary as homes keep it (view_repos). */
-type RepoRow = { rid: number; repo: string; visibility: string; created_at: number | null; head: string | null; refs: number; updated_at: number | null; last_push: string | null; open_reviews: number; state_v: number };
+type RepoRow = { rid: number; repo: string; visibility: string; created_at: number | null; head: string | null; refs: number; updated_at: number | null; last_push: string | null; open_reviews: number; state_v: number; description?: string | null };
 /** What a source sends a home. */
 export type FanItem =
   | { k: "view"; login: string; rid: number; role: string; at: number; repo: RepoRow }
@@ -115,6 +118,8 @@ const rankArgs = (lc: string) => [lc, lc, lc, lc, lc, lc];
 /** A repository row (alias `r`) that holds its name: no live row with a larger id has the same name (a recreation whose older namesake's rename or deletion hasn't arrived yet). */
 const LIVE_NAME = (r: string, table = "repos", id = "id") => `NOT EXISTS (SELECT 1 FROM ${table} n WHERE lower(n.repo) = lower(${r}.repo) AND n.${id} > ${r}.${id}${table === "repos" ? " AND n.deleted = 0" : ""})`;
 /** GET /api/agents: candidates looked at per call, and shared repositories listed per principal. */
+/** Tenant v5's fill: repositories a run (one D1 query each). */
+export const FACTS_PAGE = 200;
 export const PRINCIPAL_SCAN = 200;
 /** Shared repositories per principal: in a list, and for one (`/api/agents/:name`). */
 export const PRINCIPAL_REPOS_LISTED = 10;
@@ -122,7 +127,7 @@ export const PRINCIPAL_REPOS = 100;
 /** Rows looked at per call, about (each one two ranks): past it the page ends early. */
 export const PRINCIPAL_WORK = 5000;
 const ROLE_CASE = (rk: string) => `CASE WHEN ${rk} >= 3 THEN 'admin' WHEN ${rk} = 2 THEN 'writer' ELSE 'reader' END`;
-const REPO_COLS = "r.id AS rid, r.repo, r.visibility, r.created_at, r.head, r.refs, r.updated_at, r.last_push, r.open_reviews, r.state_v";
+const REPO_COLS = "r.id AS rid, r.repo, r.visibility, r.created_at, r.head, r.refs, r.updated_at, r.last_push, r.open_reviews, r.state_v, r.description";
 type SummaryRow = { repo: string; id: number | null; created_at: number | null; head: string | null; refs: number; updated_at: number | null; last_push: string | null; open_reviews: number };
 const summary = (r: SummaryRow) => ({
   name: r.repo,
@@ -181,6 +186,7 @@ export class Tenant extends DurableObject<Env> {
   async alarm(): Promise<void> {
     // Who reads what (bounded pages), then their homes' items (bounded rounds).
     for (let i = 0; i < RECHECK_PAGES && this.step(); i++);
+    await this.fillFacts();
     const failed = !(await this.deliver());
     const now = Date.now();
     this.sql.exec("DELETE FROM hides WHERE at < ?", now - HIDE_MS);
@@ -190,6 +196,30 @@ export class Tenant extends DurableObject<Env> {
       pruneByTime(this.sql, { table: "review_index", time: "updated_at", where: "state IN ('closed', 'merged')", cutoff: n - FEED_KEEP_MS, keepMs: FEED_KEEP_MS, page: FEED_PRUNE_PAGE, now: n }),
     );
     await warnIfLarge(this.ctx.storage, "a Tenant DO");
+  }
+
+  /**
+   * Tenant v5's fill: existing repositories' descriptions from the directory (DB_ACCOUNTS
+   * repo_facts), FACTS_PAGE ids a run, one D1 query, each change fanned to the homes that read it.
+   * Done when `facts_after` is gone. New facts arrive with state messages (applyState).
+   */
+  private async fillFacts(): Promise<void> {
+    const after = this.sql.exec<{ v: string }>("SELECT v FROM tenant_meta WHERE k = 'facts_after'").toArray()[0]?.v;
+    if (after === undefined) return;
+    const ids = this.sql.exec<{ id: number }>("SELECT id FROM repos WHERE id > ? AND deleted = 0 ORDER BY id LIMIT ?", Number(after), FACTS_PAGE).toArray().map((r) => r.id);
+    const got = ids.length
+      ? ((await this.env.DB_ACCOUNTS.prepare("SELECT id, description FROM repo_facts WHERE id IN (SELECT value FROM json_each(?))").bind(JSON.stringify(ids)).all<{ id: number; description: string | null }>()).results ?? [])
+      : [];
+    this.ctx.storage.transactionSync(() => {
+      for (const g of got)
+        if (g.description !== null && this.sql.exec("UPDATE repos SET description = ? WHERE id = ? AND description IS NULL", g.description, g.id).rowsWritten) {
+          const row = this.repoRow(g.id);
+          if (row) this.fan(g.id, { k: "repo", repo: row });
+        }
+      if (ids.length < FACTS_PAGE) this.sql.exec("DELETE FROM tenant_meta WHERE k = 'facts_after'");
+      else this.sql.exec("UPDATE tenant_meta SET v = ? WHERE k = 'facts_after'", String(ids[ids.length - 1]));
+    });
+    if (ids.length === FACTS_PAGE) await alarmBy(this.ctx.storage, Date.now());
   }
 
   /** One page of the feed's rows past FEED_KEEP_MS, and the window's new start (a cursor below it answers 410). */
@@ -236,7 +266,11 @@ export class Tenant extends DurableObject<Env> {
 
   /** Rechecks or items waiting. */
   private busy(): boolean {
-    return this.sql.exec("SELECT 1 FROM jobs LIMIT 1").toArray().length > 0 || this.sql.exec("SELECT 1 FROM outbox LIMIT 1").toArray().length > 0;
+    return (
+      this.sql.exec("SELECT 1 FROM jobs LIMIT 1").toArray().length > 0 ||
+      this.sql.exec("SELECT 1 FROM outbox LIMIT 1").toArray().length > 0 ||
+      this.sql.exec("SELECT 1 FROM tenant_meta WHERE k = 'facts_after'").toArray().length > 0
+    );
   }
 
   /** Queue a recheck (a repeat starts the same one over: the state it rechecks changed again). */
@@ -444,15 +478,16 @@ export class Tenant extends DurableObject<Env> {
 
   private setViewRepo(from: number, r: RepoRow): void {
     this.sql.exec(
-      `INSERT INTO view_repos (rid, tenant, repo, visibility, created_at, head, refs, updated_at, last_push, open_reviews, state_v) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO view_repos (rid, tenant, repo, visibility, created_at, head, refs, updated_at, last_push, open_reviews, state_v, description) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (rid) DO UPDATE SET repo = excluded.repo, visibility = excluded.visibility, created_at = COALESCE(excluded.created_at, view_repos.created_at),
          head = CASE WHEN excluded.state_v >= view_repos.state_v THEN excluded.head ELSE view_repos.head END,
          refs = CASE WHEN excluded.state_v >= view_repos.state_v THEN excluded.refs ELSE view_repos.refs END,
          updated_at = CASE WHEN excluded.state_v >= view_repos.state_v THEN excluded.updated_at ELSE view_repos.updated_at END,
          last_push = CASE WHEN excluded.state_v >= view_repos.state_v THEN excluded.last_push ELSE view_repos.last_push END,
          open_reviews = CASE WHEN excluded.state_v >= view_repos.state_v THEN excluded.open_reviews ELSE view_repos.open_reviews END,
+         description = CASE WHEN excluded.state_v >= view_repos.state_v THEN excluded.description ELSE view_repos.description END,
          state_v = MAX(view_repos.state_v, excluded.state_v)`,
-      r.rid, from, r.repo, r.visibility, r.created_at, r.head, r.refs, r.updated_at, r.last_push, r.open_reviews, r.state_v,
+      r.rid, from, r.repo, r.visibility, r.created_at, r.head, r.refs, r.updated_at, r.last_push, r.open_reviews, r.state_v, r.description ?? null,
     );
   }
 
@@ -649,6 +684,51 @@ export class Tenant extends DurableObject<Env> {
       out[a.login] = { repos: r.repos, pushedAt: r.t ?? null };
     }
     return out;
+  }
+
+  /**
+   * `GET /search/repositories` (step 4, search facts): `p`'s repositories here, its own and those
+   * fed to it, matching `s` (search_fts over name and description; owners; pushed/created ranges;
+   * `s.readable`, when given, narrows to those names). One corpus, so best match is exact. The
+   * total and one page. Local SQL only (a pending facts fill wakes the alarm).
+   */
+  async searchRepos(p: Reader, s: Search): Promise<{ total: number; rows: (SearchRepoRow & { score: number })[] }> {
+    if (this.sql.exec("SELECT 1 FROM tenant_meta WHERE k = 'facts_after'").toArray().length) await alarmBy(this.ctx.storage, Date.now());
+    const lc = p.name.toLowerCase();
+    const o1 = this.only(p, "r.repo");
+    const o2 = this.only(p, "v.repo");
+    const ownerOfView = "CASE WHEN instr(v.repo, '/') > 0 THEN substr(v.repo, 1, instr(v.repo, '/') - 1) ELSE 'acceptance' END";
+    const cand = `SELECT r.id AS rid, r.repo, r.owner, r.description, r.head, r.created_at, r.updated_at FROM repos r
+        WHERE r.deleted = 0 AND r.created_at IS NOT NULL AND ${LIVE_NAME("r")} AND ${p.admin ? 1 : `${RANK_SQL()} > 0`}${o1.sql}
+      UNION ALL
+      SELECT v.rid, v.repo, ${ownerOfView}, v.description, v.head, v.created_at, v.updated_at FROM view_repos v JOIN views w ON w.rid = v.rid AND w.login = ?
+        WHERE v.created_at IS NOT NULL AND ${LIVE_NAME("v", "view_repos", "rid")}${o2.sql}`;
+    const candArgs = [...(p.admin ? [] : rankArgs(lc)), ...o1.args, lc, ...o2.args];
+    const args: unknown[] = [];
+    const join = s.q.match ? "JOIN search_fts x ON x.rowid = c.rid AND search_fts MATCH ?" : "";
+    if (s.q.match) args.push(s.q.match);
+    const w: string[] = [];
+    if (s.readable) (w.push("lower(c.repo) IN (SELECT lower(value) FROM json_each(?))"), args.push(JSON.stringify(s.readable)));
+    if (s.q.owners) (w.push("lower(c.owner) IN (SELECT lower(value) FROM json_each(?))"), args.push(JSON.stringify(s.q.owners)));
+    const RANGE: Record<string, string> = { pushed_at: "c.updated_at", created_at: "c.created_at" };
+    for (const [col, r] of Object.entries(s.q.ranges)) {
+      const c = RANGE[col];
+      if (!c) continue;
+      if (r.lo !== null) (w.push(`${c} >= ?`), args.push(r.lo));
+      if (r.hi !== null) (w.push(`${c} < ?`), args.push(r.hi));
+    }
+    const from = `FROM (${cand}) c ${join} ${w.length ? `WHERE ${w.join(" AND ")}` : ""}`;
+    const dir = s.order === "asc" ? "ASC" : "DESC";
+    const order = s.sort === "updated" ? `coalesce(c.updated_at, c.created_at) ${dir}` : s.q.match ? `x.rank ${s.order === "asc" ? "DESC" : "ASC"}` : `coalesce(c.updated_at, c.created_at) ${dir}`;
+    const total = this.sql.exec<{ n: number }>(`SELECT count(*) AS n ${from}`, ...candArgs, ...args).one().n;
+    const rows = this.sql
+      .exec(
+        `SELECT c.repo, c.owner, substr(c.repo, instr(c.repo, '/') + 1) AS name, c.description, c.head AS default_branch, c.created_at, c.updated_at AS pushed_at, ${s.q.match ? "-x.rank" : "1.0"} AS score
+         ${from} ORDER BY ${order}, c.rid LIMIT ? OFFSET ?`,
+        ...candArgs, ...args, s.limit, s.offset,
+      )
+      .toArray() as unknown as (SearchRepoRow & { score: number })[];
+    return { total, rows };
   }
 
   /**
@@ -1040,6 +1120,12 @@ export class Tenant extends DurableObject<Env> {
         s.head, s.refs, s.updatedAt, s.lastPush ? JSON.stringify(s.lastPush) : null, s.openReviews, m.v, rid, m.v,
       ).rowsWritten;
       const row = n ? this.repoRow(rid) : null;
+      if (row) this.fan(rid, { k: "repo", repo: row });
+    }
+    // Search's facts (present when they changed): the description; head and updated_at are kept above.
+    const f = m.registry;
+    if (f && this.sql.exec("UPDATE repos SET description = ? WHERE id = ? AND state_v <= ? AND description IS NOT ?", f.description, rid, m.v, f.description).rowsWritten) {
+      const row = this.repoRow(rid);
       if (row) this.fan(rid, { k: "repo", repo: row });
     }
     for (const r of m.reviews) {

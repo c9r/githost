@@ -314,3 +314,71 @@ describe("principals from tenants (GET /api/agents)", () => {
     expect(seen).toEqual(org.map((x) => x.name));
   }, 30_000);
 });
+
+// Private search facts (reads.md step 4, expand): /search/repositories reads the caller's home
+// Tenant, whose search_fts covers the name and description of every repository they hold a role
+// on, their own and those fed from other tenants. repo: merges the directory's public facts.
+describe("repository search from tenants (GET /search/repositories)", () => {
+  type S = { total_count: number; items: { full_name: string; description: string | null }[] };
+  const search = async (q: string, h: Record<string, string>) => {
+    const r = await get(`/api/v3/search/repositories?q=${encodeURIComponent(q)}`, h);
+    return { status: r.status, sub: Number(r.headers.get("x-githost-subrequests")), json: r.json as unknown as S };
+  };
+  const full = (s: S) => s.items.map((i) => i.full_name).sort();
+
+  it("own and fed repositories by name and description; another person's private ones never; repo: reaches public ones", async () => {
+    const fy = await call<{ name: string; token: string }>("POST", "/api/users", { login: "fs-fy" });
+    const gus = await call<{ name: string; token: string }>("POST", "/api/users", { login: "fs-gus" });
+    const hal = await call<{ name: string; token: string }>("POST", "/api/users", { login: "fs-hal" });
+    const F = as(fy.token), G = as(gus.token), H = as(hal.token);
+    await call("POST", "/api/repos", { owner: "fs-fy", name: "telescope" }, F);
+    await call("POST", "/api/repos", { owner: "fs-gus", name: "lenses" }, G);
+    await call("POST", "/api/repos", { owner: "fs-hal", name: "mirrors" }, H); // private, gus has no role
+    await call("POST", "/api/repos", { owner: "fs-hal", name: "optics", visibility: "public" }, H);
+    for (const [r, d] of [["fs-fy/telescope", "Star charts and optics"], ["fs-gus/lenses", "Ground glass optics"], ["fs-hal/mirrors", "Optics for mirrors"], ["fs-hal/optics", "Public optics notes"]] as const) {
+      const p = await SELF.fetch(`http://h/api/v3/repos/${r}`, { method: "PATCH", headers: as(r.startsWith("fs-fy") ? fy.token : r.startsWith("fs-gus") ? gus.token : hal.token), body: JSON.stringify({ description: d }) });
+      expect(p.status, r).toBe(200);
+    }
+    const put = await SELF.fetch("http://h/api/v3/repos/fs-fy/telescope/collaborators/fs-gus", { method: "PUT", headers: F, body: JSON.stringify({ permission: "pull" }) });
+    expect(put.status).toBe(201);
+    await call("PATCH", `/api/v3/user/repository_invitations/${((await put.json()) as { id: number }).id}`, undefined, G);
+    // gus: his own and fy's (fed into his home), by description; never hal's.
+    const s = await until(() => search("optics", G), (r) => r.json.total_count === 2, "gus finds his and fy's");
+    expect(full(s.json)).toEqual(["fs-fy/telescope", "fs-gus/lenses"]);
+    expect(s.json.items.find((i) => i.full_name === "fs-fy/telescope")?.description).toBe("Star charts and optics");
+    expect(s.sub).toBeLessThanOrEqual(3);
+    expect(full((await search("telescope in:name", G)).json)).toEqual(["fs-fy/telescope"]);
+    expect((await search("charts in:name", G)).json.total_count).toBe(0);
+    expect(full((await search("optics user:fs-gus", G)).json)).toEqual(["fs-gus/lenses"]);
+    // A description changes: the old words go, the new ones come.
+    await call("PATCH", "/api/v3/repos/fs-fy/telescope", { description: "Star charts" }, F);
+    await until(() => search("optics", G), (r) => r.json.total_count === 1, "fy's old description dropped");
+    // repo: names a public repository gus holds no role on: the directory's facts, merged.
+    const named = await until(() => search("optics repo:fs-hal/optics repo:fs-gus/lenses", G), (r) => r.json.total_count === 2, "repo: merge");
+    expect(full(named.json)).toEqual(["fs-gus/lenses", "fs-hal/optics"]);
+    expect((await search("optics repo:fs-hal/mirrors", G)).status).toBe(422);
+    // Removing the collaborator hides fy's repository from gus's search at once.
+    const rm = await SELF.fetch("http://h/api/v3/repos/fs-fy/telescope/collaborators/fs-gus", { method: "DELETE", headers: F });
+    expect(rm.status).toBe(204);
+    expect((await search("telescope in:name", G)).json.total_count).toBe(0);
+    expect((await search("optics", { authorization: "" })).status).toBe(401);
+  }, 30_000);
+
+  it("descriptions the tenant lacks are filled from the directory's facts, a page at a time", async () => {
+    const ivy = await call<{ name: string; token: string }>("POST", "/api/users", { login: "fs-ivy" });
+    const I = as(ivy.token);
+    await call("POST", "/api/repos", { owner: "fs-ivy", name: "atlas" }, I);
+    await call("PATCH", "/api/v3/repos/fs-ivy/atlas", { description: "Maps of the coast" }, I);
+    await until(() => search("coast", I), (r) => r.json.total_count === 1, "described");
+    // As if written before 0005: no description in the tenant, the fill pending.
+    const t = tenantStub(e, await idOf("fs-ivy"));
+    await runInDurableObject(t, (_i, s) => {
+      s.storage.sql.exec("UPDATE repos SET description = NULL");
+      s.storage.sql.exec("INSERT INTO tenant_meta (k, v) VALUES ('facts_after', '0') ON CONFLICT (k) DO UPDATE SET v = '0'");
+    });
+    expect((await search("coast", I)).json.total_count).toBe(0);
+    const s = await until(() => search("coast", I), (r) => r.json.total_count === 1, "filled by the alarm");
+    expect(s.json.items[0]?.description).toBe("Maps of the coast");
+    expect(await runInDurableObject(t, (_i, st) => st.storage.sql.exec("SELECT 1 FROM tenant_meta WHERE k = 'facts_after'").toArray().length)).toBe(0);
+  }, 30_000);
+});

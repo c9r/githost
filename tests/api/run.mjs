@@ -1014,12 +1014,12 @@ async function main() {
   await check("search: a pushed repository and its default-branch commits become searchable through the queue", async () => {
     await eventually(async () => (await msearch("commits", `${word} repo:${M}`, alice)).json?.total_count === 3, "3 commits indexed");
   });
-  await check("search: /search/repositories, GitHub-shaped, with in:, pushed: and sort, in 3 subrequests", async () => {
+  await check("search: /search/repositories, GitHub-shaped, with in:, pushed: and sort, in 2 subrequests (verify, home Tenant)", async () => {
     // The push's index run writes the row; a commit search may have walked commits before it.
     await eventually(async () => (await msearch("repositories", `${M} in:name`, rita)).json?.items?.some((i) => i.name === M), "repository row indexed");
     const r = await msearch("repositories", `${M} in:name`, rita);
     expect(r.status === 200, `status ${r.status} ${r.text}`);
-    eq(Number(r.headers.get("x-githost-subrequests")), 3, "subrequests");
+    eq(Number(r.headers.get("x-githost-subrequests")), 2, "subrequests");
     const it = r.json.items.find((i) => i.name === M);
     expect(it, `found ${M}: ${r.text}`);
     eq([it.full_name, it.default_branch, it.private], [`acceptance/${M}`, "main", true], "item");
@@ -1212,10 +1212,11 @@ async function main() {
     // verify + one Repo DO call per repo: (which checks access itself) + for code and commits one
     // engine call, so repo:x5 is 7 at most, fixed by MAX_REPO_QUALIFIERS. Without repo: they're a
     // 422 after no call; issues about the caller or its agents come from its inbox instead.
-    // Repositories: authorizeAll (caller + 5 Repo DOs + owner) + DB_ACCOUNTS.
+    // Repositories: the caller's verify + their home Tenant; with repo:, authorizeAll (caller +
+    // 5 Repo DOs + owner) + the home Tenant + DB_ACCOUNTS (public facts).
     const CEILINGS = {
       "GET /search/code": 0, "GET /search/code repo:x5": 7, "GET /search/code (text-match, page 2)": 3,
-      "GET /search/repositories": 3, "GET /search/repositories repo:x5": 8,
+      "GET /search/repositories": 2, "GET /search/repositories repo:x5": 9,
       "GET /search/commits": 0, "GET /search/commits repo:x5": 7,
       "GET /search/issues": 0, "GET /search/issues repo:x5": 6, "GET /search/issues is:issue": 2,
       "GET /search/issues involves:@me": 3, "GET /search/issues author:<own agent>": 4,

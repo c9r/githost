@@ -4,6 +4,7 @@
 // and the query, one call each) + for commits engine 1 (display data from git) = ≤7.
 // Repositories: Account DO 1 + the caller's Tenant 1 (readable repositories) + DB_ACCOUNTS 1 (repos_fts,
 // src/search/repos.ts) = 3; with repo: the readable check is authorizeAll's instead of the Tenant's.
+import type { Authenticated } from "../auth/authorize";
 import { engineFetch } from "../budget";
 import { json, publicOrigin } from "../env";
 import { invalid, intParam, links } from "./api";
@@ -14,7 +15,7 @@ import { COMMIT_FIELDS, ISSUE_FIELDS, type MetaQuery, parseMeta, REPO_FIELDS } f
 import { apiUrl, handleOf, htmlUrl, repoObject } from "./names";
 import type { IssueRow, Page, RepoSearchReq } from "./repo";
 import { askRepos, CANNOT, MAX_REPO_QUALIFIERS, mergePage, missingScope, withMe } from "./scoped";
-import { type SearchEnv, canReposEach, caller, readableNames } from "./seam";
+import { type SearchEnv, canReposEach, caller, readableNames, searchHome } from "./seam";
 import { readableEach } from "../auth/readable";
 import { lookupAccounts } from "../registry-client";
 import { inboxStub } from "../events/notify";
@@ -150,30 +151,40 @@ async function commitDetails(env: SearchEnv, rows: { oid: string; key: string; p
 }
 
 /**
- * GET /search/repositories: DB_ACCOUNTS's repos_fts (the Registry's names and repo_facts,
- * mirrored), filtered to the readable set.
+ * GET /search/repositories: the caller's home Tenant (search_fts over the name and description of
+ * every repository they hold a role on, own and fed): one call, an exact best match and total. A
+ * site administrator searches the directory (DB_ACCOUNTS repos_fts). With repo: (≤ 5, each
+ * authorized), the named repositories the home doesn't hold (public ones read without a role)
+ * come from the directory, merged by score, then name.
  */
 async function repositories(
   req: Request, env: SearchEnv, url: URL, parsed: MetaQuery, o: { sort: string | null; order: "asc" | "desc"; offset: number; per: number; page: number },
 ): Promise<Response> {
-  let readable: string[];
-  let more = false;
+  let names: string[] | null = null;
+  let who: Authenticated | undefined;
   if (parsed.repos) {
-    const names = [...new Set(parsed.repos)];
+    names = [...new Set(parsed.repos)];
     if (names.length > MAX_REPO_QUALIFIERS) return invalid(`at most ${MAX_REPO_QUALIFIERS} repo: qualifiers`);
     const a = await canReposEach(env, req, names, ["metadata:read"]);
     if (a.anonymous) return json({ message: "Requires authentication" }, 401);
     if (!a.ok) return invalid("Validation Failed", [{ message: CANNOT, resource: "Search", field: "q", code: "invalid" }]);
-    readable = names;
-  } else {
-    const r = await readableNames(env, req, MAX_READABLE, "metadata:read");
-    if (r.anonymous) return json({ message: "Requires authentication" }, 401);
-    readable = r.names;
-    more = r.names.length === MAX_READABLE;
+    who = a.who;
   }
-  const s: MetaSearch = { readable, q: { ...parsed, repos: null }, sort: o.sort, order: o.order, offset: o.offset, limit: o.per };
+  const base = { q: { ...parsed, repos: null }, sort: o.sort, order: o.order };
+  const home = await searchHome(env, req, { ...base, readable: names, ...(names ? { offset: 0, limit: MAX_REPO_QUALIFIERS } : { offset: o.offset, limit: o.per }) }, who);
+  if ("anonymous" in home) return json({ message: "Requires authentication" }, 401);
+  let r: { total: number; rows: Awaited<ReturnType<typeof searchRepos>>["rows"] };
+  if ("admin" in home) r = await searchRepos(env, { ...base, readable: names, offset: o.offset, limit: o.per });
+  else if (!names) r = home;
+  else {
+    const missing = names.filter((n) => !home.rows.some((x) => x.repo.toLowerCase() === n.toLowerCase()));
+    const dir = missing.length ? await searchRepos(env, { ...base, readable: missing, offset: 0, limit: MAX_REPO_QUALIFIERS }) : { total: 0, rows: [] };
+    const seen = new Set(home.rows.map((x) => x.repo.toLowerCase()));
+    const all = [...home.rows, ...dir.rows.filter((x) => !seen.has(x.repo.toLowerCase()))].sort((x, y) => y.score - x.score || (x.repo < y.repo ? -1 : 1));
+    r = { total: all.length, rows: all.slice(o.offset, o.offset + o.per) };
+  }
+  const more = false;
   const origin = publicOrigin(env, url);
-  const r = await searchRepos(env, s);
   const items = r.rows.map((x) => ({
     ...repoObject(origin, x.repo),
     description: x.description,
