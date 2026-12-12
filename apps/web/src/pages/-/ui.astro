@@ -382,7 +382,7 @@ const iconNames = Object.keys(ICONS) as IconName[];
         <div class="set-sheet">
           <ul class="set-rows">
             <InvitedRow login="builder-7" kind="Bot" role="Write" inviter="rhea" created={now - 2 * H} expires={now + 5 * 24 * H} cancelHref="#feedback" action="#feedback" id={7} />
-            <InvitedRow login="reviewer-sam" kind="User" role="Read" inviter="rhea" created={now - 26 * H} expires={now + 6 * 24 * H} cancelHref="#feedback" action="#feedback" id={8} confirming />
+            <InvitedRow login="reviewer-sam" kind="User" role="Read" inviter="rhea" created={now - 26 * H} expires={now + 6 * 24 * H} cancelHref="#feedback" action="#feedback" id={8} confirming focus={false} />
           </ul>
         </div>
       </Specimen>
