@@ -82,8 +82,8 @@ export const CEILINGS = {
   "settings/tokens.astro": 4,
   // The enabled providers, and a token sign-in's one call.
   // The public front page: one instance read. Signed out it's served at / (counted there); signed in,
-  // /front adds the shell's 2.
-  "front.astro": 3,
+  // /-/front adds the shell's 2.
+  "-/front.astro": 3,
   "signin.astro": 2,
   "signin/claim.astro": 1,
   "signin/refused.astro": 0,
