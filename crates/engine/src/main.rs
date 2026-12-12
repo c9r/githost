@@ -199,22 +199,6 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
             Err(e) => respond_json(req, 200, &serde_json::json!({"error": e.to_string(), "stored": false, "objects": 0, "bytes": 0, "tips": [], "refs": []})),
         };
     }
-    if action == "commit" || action == "discard" {
-        let key = header(&req, "x-githost-key").unwrap_or("").to_owned();
-        if !valid_key(&key, &repo) {
-            return respond_json(req, 400, &serde_json::json!({"error": "invalid pack key"}));
-        }
-        let res = if action == "commit" {
-            commit_staged(cfg, &repo, &key)
-        } else {
-            std::fs::remove_dir_all(staging(cfg, &repo, &key)).ok();
-            Ok(())
-        };
-        return match res {
-            Ok(()) => respond_json(req, 200, &serde_json::json!({"ok": true})),
-            Err(e) => respond_json(req, 500, &serde_json::json!({"error": e.to_string()})),
-        };
-    }
     let mut body = Vec::new();
     if let Err(e) = req.as_reader().read_to_end(&mut body) {
         respond_json(req, 400, &serde_json::json!({"error": e.to_string()}));
@@ -275,18 +259,25 @@ fn odb(cfg: &Cfg, repo: &str) -> Res<gix::odb::Handle> {
     Ok(h)
 }
 
-/// Where a pushed pack waits, invisible to fetches, until the gateway keeps or discards it.
+/// Where a pushed pack waits, invisible to fetches, until a later request's live pack list names
+/// its key (`ensure_packs` adopts it) or it ages out (`sweep_staging`). Nothing tells the engine
+/// that a push was kept or refused: the Repo DO's pack list is the only record.
 fn staging(cfg: &Cfg, repo: &str, key: &str) -> PathBuf {
     cfg.data.join(repo).join("staging").join(key.replace('/', "_"))
 }
 
 /// Make a staged pack visible: move it into the repository's pack directory and mark its key.
-fn commit_staged(cfg: &Cfg, repo: &str, key: &str) -> Res<()> {
+/// Returns whether there was a staged pack to adopt.
+fn adopt_staged(cfg: &Cfg, repo: &str, key: &str) -> Res<bool> {
     let stage = staging(cfg, repo, key);
     let dir = stage.join("objects/pack");
+    if !dir.exists() {
+        return Ok(false);
+    }
     let pack_dir = objects_dir(cfg, repo).join("pack");
     std::fs::create_dir_all(&pack_dir)?;
-    if dir.exists() && !marker(cfg, repo, key).exists() {
+    let mut adopted = marker(cfg, repo, key).exists();
+    if !adopted {
         let mut name = None;
         // .pack before .idx, so a reader never sees an index without its pack.
         let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)?.filter_map(|e| e.ok().map(|e| e.path())).collect();
@@ -301,10 +292,41 @@ fn commit_staged(cfg: &Cfg, repo: &str, key: &str) -> Res<()> {
             let m = marker(cfg, repo, key);
             std::fs::create_dir_all(m.parent().unwrap())?;
             std::fs::write(m, n)?;
+            adopted = true;
         }
     }
     std::fs::remove_dir_all(&stage).ok();
-    Ok(())
+    Ok(adopted)
+}
+
+/// Staged packs older than this are deleted: refused pushes, and accepted ones no request has
+/// named since (those are fetched from R2 like any other pack when next needed).
+const STAGING_MAX_AGE: std::time::Duration = std::time::Duration::from_secs(3600);
+
+/// Delete staged packs untouched for `STAGING_MAX_AGE`. Age is the newest modification time of
+/// the stage and its pack files, so a receive still writing its pack is never swept.
+fn sweep_staging(cfg: &Cfg, repo: &str) {
+    let Ok(dir) = std::fs::read_dir(cfg.data.join(repo).join("staging")) else { return };
+    let newest = |p: &Path| -> Option<std::time::SystemTime> {
+        let mut t = std::fs::metadata(p).and_then(|m| m.modified()).ok()?;
+        for sub in [p.join("objects"), p.join("objects/pack")] {
+            if let Ok(m) = std::fs::metadata(&sub).and_then(|m| m.modified()) {
+                t = t.max(m);
+            }
+            for e in std::fs::read_dir(&sub).into_iter().flatten().flatten() {
+                if let Ok(m) = e.metadata().and_then(|m| m.modified()) {
+                    t = t.max(m);
+                }
+            }
+        }
+        Some(t)
+    };
+    for e in dir.flatten() {
+        let p = e.path();
+        if newest(&p).and_then(|t| t.elapsed().ok()).is_some_and(|a| a > STAGING_MAX_AGE) {
+            std::fs::remove_dir_all(&p).ok();
+        }
+    }
 }
 
 /// Marker recording that the pack stored under `key` is in the cache.
@@ -449,14 +471,19 @@ fn record(cfg: &Cfg, repo: &str, key: &str, o: &gix_pack::bundle::write::Outcome
     Ok(())
 }
 
-/// Make sure every accepted pack is in the cache (after a restart or cache loss).
+/// Make sure every accepted pack is in the cache: a pack this engine received and staged is
+/// adopted (the live list naming it is how a push's acceptance reaches the engine); any other
+/// is linked from a fork's owner or fetched from R2 (after a restart or cache loss).
 fn ensure_packs(cfg: &Cfg, repo: &str, keys: &[String]) -> Res<()> {
     if keys.iter().all(|k| marker(cfg, repo, k).exists()) {
         return Ok(());
     }
     let _g = cfg.fill.lock().unwrap_or_else(|e| e.into_inner());
     for k in keys {
-        if !marker(cfg, repo, k).exists() && !forks::link_from_owner(cfg, repo, k)? {
+        if marker(cfg, repo, k).exists() || (valid_key(k, repo) && adopt_staged(cfg, repo, k)?) {
+            continue;
+        }
+        if !forks::link_from_owner(cfg, repo, k)? {
             let o = fetch_and_index(cfg, repo, k)?;
             record(cfg, repo, k, &o)?;
         }
@@ -713,6 +740,7 @@ struct TipInfo {
 fn receive(cfg: &Cfg, repo: &str, r: ReceiveReq, body: &mut dyn Read) -> Res<ReceiveRes> {
     let t0 = std::time::Instant::now();
     ensure_packs(cfg, repo, &r.packs)?;
+    sweep_staging(cfg, repo);
     eprintln!("receive {repo}: ensure {:?}", t0.elapsed());
     let mut body = BufReader::with_capacity(1 << 20, body);
     std::io::copy(&mut (&mut body).take(r.skip), &mut std::io::sink())?;
@@ -1353,7 +1381,7 @@ fn drop_merged(cfg: &Cfg, repo: &str, r: &RepackReq, new_name: Option<&str>) -> 
     // The merged keys, plus any other key no longer live: a fetch that raced an earlier swap
     // refilled it. A marker younger than a minute may be a push not yet in the pack list.
     // Invariant the sweep relies on: a key gets a marker only once its pack is stored in R2
-    // (commit_staged after the upload, record after fetch_and_index, repack and forks::adopt, link_from_owner from the
+    // (adopt_staged once a live pack list names it, record after fetch_and_index, repack and forks::adopt, link_from_owner from the
     // owner's), so a marker not in the live list is either garbage or refillable from R2.
     let live: HashSet<String> = r.packs.iter().chain([&r.key]).map(|k| k.replace('/', "_")).collect();
     let mut doomed: Vec<PathBuf> = r.merge.iter().map(|k| marker(cfg, repo, k)).collect();
@@ -1673,6 +1701,60 @@ mod drop_merged_tests {
             assert!(!marker(&cfg, r, &k(m)).exists(), "{m}'s marker goes");
         }
         assert!(marker(&cfg, r, &k("kept")).exists());
+        std::fs::remove_dir_all(data).ok();
+    }
+}
+
+#[cfg(test)]
+mod staging_tests {
+    use super::*;
+
+    fn stage(cfg: &Cfg, repo: &str, key: &str, name: &str) -> PathBuf {
+        let dir = staging(cfg, repo, key).join("objects/pack");
+        std::fs::create_dir_all(&dir).unwrap();
+        for ext in ["pack", "idx"] {
+            std::fs::write(dir.join(format!("pack-{name}.{ext}")), name).unwrap();
+        }
+        staging(cfg, repo, key)
+    }
+
+    #[test]
+    fn live_list_adopts_staged_pack_without_fetching() {
+        let data = std::env::temp_dir().join(format!("adopt-{}", std::process::id()));
+        // No gateway: a fetch from R2 would fail, so success means the staged pack was adopted.
+        let cfg = Cfg { data: data.clone(), gateway: "http://127.0.0.1:1".into(), secret: String::new(), fill: Arc::default() };
+        let (r, key) = ("r", "r/1-a.pack".to_string());
+        let st = stage(&cfg, r, &key, "abcd");
+        ensure_packs(&cfg, r, std::slice::from_ref(&key)).unwrap();
+        assert!(objects_dir(&cfg, r).join("pack/pack-abcd.pack").exists() && objects_dir(&cfg, r).join("pack/pack-abcd.idx").exists());
+        assert_eq!(std::fs::read_to_string(marker(&cfg, r, &key)).unwrap(), "abcd");
+        assert!(!st.exists(), "the stage is gone once adopted");
+        std::fs::remove_dir_all(data).ok();
+    }
+
+    #[test]
+    fn sweep_drops_only_old_stages() {
+        let data = std::env::temp_dir().join(format!("sweep-{}", std::process::id()));
+        let cfg = Cfg { data: data.clone(), gateway: String::new(), secret: String::new(), fill: Arc::default() };
+        let r = "r";
+        let old = stage(&cfg, r, "r/1-old.pack", "aaaa");
+        let new = stage(&cfg, r, "r/2-new.pack", "bbbb");
+        let long_ago = std::time::SystemTime::now() - STAGING_MAX_AGE - std::time::Duration::from_secs(60);
+        let touch = |p: &Path| std::fs::File::open(p).unwrap().set_modified(long_ago).unwrap();
+        for f in std::fs::read_dir(old.join("objects/pack")).unwrap().flatten() {
+            std::fs::File::options().write(true).open(f.path()).unwrap().set_modified(long_ago).unwrap();
+        }
+        for d in [old.join("objects/pack"), old.join("objects"), old.clone()] {
+            touch(&d);
+        }
+        // A receive still writing: an old stage directory with a fresh file inside stays.
+        let busy = stage(&cfg, r, "r/3-busy.pack", "cccc");
+        for d in [busy.join("objects"), busy.clone()] {
+            touch(&d);
+        }
+        sweep_staging(&cfg, r);
+        assert!(!old.exists(), "an untouched stage past the age goes");
+        assert!(new.exists() && busy.exists(), "fresh and in-progress stages stay");
         std::fs::remove_dir_all(data).ok();
     }
 }
