@@ -2,10 +2,9 @@
 // plus a `reviews` row with the same number: the review model refs/for pushes always used,
 // extended. Synchronous, inside the caller's transaction.
 //
-// Names: on the surface it is only ever a pull request. `reviews`, `refs/reviews/<n>` and the
-// `review.*` emits are internal; the emits are the deprecated feed alias (CHANGELOG 0.1.0) that
-// the feed serves only when asked by type, and they go in 0.2.0 (each act's event is the
-// pull_request family's, from record()).
+// Names: on the surface it is only ever a pull request. `reviews` and `refs/reviews/<n>` are
+// internal; each act's event is the pull_request family's, from record(). (The old `review.*`
+// emits are gone; repo_events rows from before keep them, and every reader leaves them out.)
 import { type PullProvenance, pullProvenance } from "../provenance/store";
 import type { Kind } from "../registry";
 import type { Association } from "../auth/can";
@@ -402,7 +401,6 @@ export function openPull(db: PullDb, a: Actor, p: Open, now: number): number {
   db.sql.exec("UPDATE reviews SET author_id = ?, author_owner = ? WHERE id = ?", a.id ?? null, a.owner ?? null, n);
   const ref = reviewRef(n);
   db.apply(a, { ref, old: db.cur(ref), new: p.head }, "review", now);
-  db.emit(a, "review.opened", { review: n, title: p.title, target: p.target, head: p.head }, now);
   record(db, a, mustIssue(db.sql, n), "pull_request", "opened", { head: p.head, base: p.target, head_ref: p.headRef, ...(p.headRepo ? { head_repo: p.headRepo } : {}) }, now, {
     text: p.body,
   });
@@ -439,7 +437,6 @@ export function newRevision(db: PullDb, a: Actor, n: number, head: string, descr
   db.apply(a, { ref, old: db.cur(ref), new: head }, "review", now);
   // Queued at the old head: it leaves; auto-merge stays on, so the new head enters when ready.
   dequeue(db, a, n, "UNKNOWN_REMOVAL_REASON", now, "a new commit was pushed", true);
-  db.emit(a, "review.updated", { review: n, head, revision, target: r.target }, now);
   record(db, a, mustIssue(db.sql, n), "pull_request", "synchronize", { before: r.head, after: head, revision }, now);
   // Auto-merge: a push by someone who can't merge into the base turns it off (GitHub's rule);
   // otherwise the new head may already be mergeable.
@@ -639,7 +636,6 @@ export function submitReview(
   for (const c of p.comments) lineComment(db, a, r, { ...c, commitId: r.head }, id, now);
   if (verdict !== "comment") {
     db.sql.exec("UPDATE reviews SET state = ?, updated_at = ?, dirty = dirty + 1 WHERE id = ?", verdict === "approve" ? "approved" : "rejected", now, n);
-    db.emit(a, "review.verdict", { review: n, verdict, body: p.body, revision: r.revision }, now);
   } else db.sql.exec("UPDATE reviews SET updated_at = ?, dirty = dirty + 1 WHERE id = ?", now, n);
   db.sql.exec("UPDATE issues SET updated_at = ? WHERE number = ?", now, n);
   record(db, a, mustIssue(db.sql, n), "pull_request_review", "submitted", { review_id: id, state, commit_id: r.head, body: p.body }, now, {
@@ -729,7 +725,6 @@ export function lineComment(db: PullDb, a: Actor, r: PullRow, c: LineComment, re
   const id = db.sql.exec<{ id: number }>("SELECT last_insert_rowid() AS id").one().id;
   db.sql.exec("UPDATE reviews SET updated_at = ?, dirty = dirty + 1 WHERE id = ?", now, r.id);
   db.sql.exec("UPDATE issues SET updated_at = ? WHERE number = ?", now, r.id);
-  db.emit(a, "review.commented", { review: r.id, comment: id, body: c.body, path, line }, now);
   record(db, a, mustIssue(db.sql, r.id), "pull_request_review_comment", "created", { comment: id, path, line, in_reply_to: c.inReplyTo, body: c.body }, now, {
     timeline: false,
     text: c.body,
@@ -765,7 +760,6 @@ export function applySuggestions(db: PullDb, a: Actor, n: number, s: { old: stri
   } else {
     newRevision(db, a, n, s.new, null, now);
   }
-  db.emit(a, "review.suggestions_applied", { review: n, comments: s.comments, head: s.new }, now);
   return mustPull(db.sql, n).revision;
 }
 
@@ -841,7 +835,6 @@ export function mergePull(
     now,
     n,
   );
-  db.emit(a, "review.merged", { review: n, mergedOid: m.merged, method: m.method, target: r.target }, now);
   withdrawReview(db, a, n, null, now);
   // GitHub's timeline shows `merged` and then `closed`; the event stream gets the one pull_request.closed{merged:true}.
   timeline(db, a, n, "merged", { merge_commit_sha: m.merged, merge_method: m.method }, now);

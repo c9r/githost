@@ -1,38 +1,70 @@
 // Notifications (MODEL.md §5, `notify`).
 //
 // `notify` consumer (batch ≤ 10 events): recipients = `notify.participants` (≤ 50 per event),
-// then the members of `@org/team` mentions (expanded by the Index in the same call), minus the actor, minus anyone who can't read the repository (one Index DO call for the whole
-// batch), → one `notify-deliver` message each, in sendBatches of ≤ 100: at most 6 subrequests.
+// then the members of `@org/team` mentions (expanded by the repository's tenant in the same call),
+// minus the actor, minus anyone who can't read the repository (one directory batch for tenants
+// and site admins, then one Tenant DO call per tenant, ≤ NOTIFY_TENANTS; events of other tenants
+// come back), → one `notify-deliver` message each, in sendBatches of ≤ 100: at most 12 subrequests.
 // `notify-deliver` consumer (batch ≤ 10): one Inbox DO call per message.
 // Watchers aren't a thing yet; when they are, the Repo DO pages them (500 per step) here.
 
 import type { Env } from "../env";
-import { indexStub } from "../env";
+import { tenantStub } from "../env";
+import { ownersAndAdmins } from "../registry-client";
+import { ACCEPTANCE_TENANT } from "../tenant";
 import { handleOf, type NotifySpec, type QueueBody, type RepoEvent } from "./emit";
-import type { Readers } from "./index-do";
+import type { Readers } from "./feed";
 import type { Delivery } from "./inbox";
 
 type Participant = NotifySpec["participants"][number];
 
 const PER_EVENT = 50;
 const SEND = 100;
-/** Events per invocation, whatever the batch size: 10 × 50 recipients = 5 sendBatches + 1 Index call. */
+/** Events per invocation, whatever the batch size: 10 × 50 recipients = 5 sendBatches. */
 export const NOTIFY_EVENTS = 10;
+/** Tenants per invocation (one readersOf each). */
+export const NOTIFY_TENANTS = 6;
 
-/** Retries while the Index catches up on a repository's earlier events (then it delivers anyway). */
+/** Retries while the repository's Tenant catches up on a repository's earlier events (then it delivers anyway). */
 const CATCH_UP_TRIES = 8;
 
 export async function notifyConsumer(batch: MessageBatch<QueueBody>, env: Env): Promise<void> {
   const all = batch.messages.filter((m) => m.body.type !== "githost.state" && !!(m.body as RepoEvent).notify) as Message<RepoEvent>[];
   // Past the cap (a batch larger than configured): come back for the rest.
   for (const m of all.slice(NOTIFY_EVENTS)) m.retry();
-  const msgs = all.slice(0, NOTIFY_EVENTS);
-  if (!msgs.length || !env.NOTIFY_DELIVER) return;
+  const first = all.slice(0, NOTIFY_EVENTS);
+  if (!first.length || !env.NOTIFY_DELIVER) return;
   // The router sends each event to the index and here at once: who may read the repository is
-  // only known once the Index has applied the events before this one (a new repository's grants).
-  // `@org/team` participants (reason team_mention) are teams, not logins: the Index expands them to
+  // only known once the Tenant has applied the events before this one (a new repository's grants).
+  // `@org/team` participants (reason team_mention) are teams, not logins: the Tenant expands them to
   // their members in the same call, so a mention costs no subrequest of its own.
   const isTeam = (p: Participant) => p.reason === "team_mention" && p.login.includes("/");
+  // Each event's tenant (carried, or its owner's), and which participants are site admins: one batch.
+  const ownerOf = (m: Message<RepoEvent>) => {
+    const f = m.body.repo.full_name;
+    return f.includes("/") ? f.slice(0, f.indexOf("/")) : "acceptance";
+  };
+  const dir = await ownersAndAdmins(
+    env.DB_ACCOUNTS,
+    first.filter((m) => !m.body.repo.tenant && ownerOf(m).toLowerCase() !== "acceptance").map(ownerOf),
+    first.flatMap((m) => [m.body.actor.login, ...m.body.notify!.participants.map((p) => p.login)]),
+  );
+  const tenantOf = new Map<Message<RepoEvent>, number>();
+  const msgs: Message<RepoEvent>[] = [];
+  const seenTenants = new Set<number>();
+  for (const m of first) {
+    const owner = ownerOf(m).toLowerCase();
+    const t = m.body.repo.tenant ?? (owner === "acceptance" ? ACCEPTANCE_TENANT : dir.tenants.get(owner));
+    // A repository whose owner the directory doesn't have: no one to tell.
+    if (t === undefined) continue;
+    if (!seenTenants.has(t) && seenTenants.size >= NOTIFY_TENANTS) {
+      m.retry();
+      continue;
+    }
+    seenTenants.add(t);
+    tenantOf.set(m, t);
+    msgs.push(m);
+  }
   const wanted = msgs.map((m) => {
     const ps = m.body.notify!.participants;
     const teams = [...new Set(ps.filter(isTeam).map((p) => p.login.toLowerCase()))];
@@ -43,7 +75,20 @@ export async function notifyConsumer(batch: MessageBatch<QueueBody>, env: Env): 
       ...(teams.length ? { teams, actor: m.body.actor.login } : {}),
     };
   });
-  const readers = (await indexStub(env).readersOf(wanted.filter((w) => w.logins.length || w.teams))) as Readers;
+  const byTenant = new Map<number, typeof wanted>();
+  msgs.forEach((m, i) => {
+    if (!wanted[i].logins.length && !wanted[i].teams) return;
+    const t = tenantOf.get(m)!;
+    byTenant.set(t, [...(byTenant.get(t) ?? []), wanted[i]]);
+  });
+  const admins = [...dir.admins];
+  const parts = await Promise.all([...byTenant].map(([t, items]) => tenantStub(env, t).readersOf(items, admins) as Promise<Readers>));
+  const readers: Readers = {} as Readers;
+  for (const r of parts) {
+    for (const [k, v] of Object.entries(r)) if (k !== "behind" && k !== "teams") readers[k] = v as string[];
+    if (r.behind) readers.behind = [...(readers.behind ?? []), ...r.behind];
+    if (r.teams) readers.teams = { ...(readers.teams ?? {}), ...r.teams };
+  }
   const teamsOf = (readers as { teams?: Record<string, Record<string, string[]>> }).teams ?? {};
   const behind = new Set(readers.behind ?? []);
   const evs: RepoEvent[] = [];

@@ -325,9 +325,9 @@ async function main() {
   });
   await check("reader comments; feed shows it to the author", async () => {
     await ok("POST", `/api/repos/${R}/reviews/${rid}/comments`, { auth: bearer(rita), body: { body: "please add b", path: "a.txt", line: 2 } });
-    const f = await until(() => ok("GET", `/api/events?types=review.commented`, { auth: bearer(alice) }), (f) => f.events.some((x) => x.repo === R));
+    const f = await until(() => ok("GET", `/api/events?types=pull_request_review_comment`, { auth: bearer(alice) }), (f) => f.events.some((x) => x.repo === R));
     const e = f.events.find((x) => x.repo === R);
-    expect(e && e.body === "please add b" && e.agent === rita.name && e.review === rid, `event ${JSON.stringify(f)}`);
+    expect(e && e.body === "please add b" && e.agent === rita.name && e.number === rid, `event ${JSON.stringify(f)}`);
   });
   let sess;
   await check("human signs in with a session cookie", async () => {
@@ -433,13 +433,13 @@ async function main() {
     const all = await until(() => ok("GET", `/api/repos/${R}/events?limit=1000`, { auth: bearer(rita) }), (a) => want.every((t) => a.events.some((e) => e.type === t)));
     const types = new Set(all.events.map((e) => e.type));
     for (const t of want) expect(types.has(t), `missing ${t}`);
-    // One act, one event: the deprecated review.* alias only when named, and no ref.updated for a
-    // pull request's internal head ref.
+    // One act, one event: the deprecated review.* aliases are gone, even when named, and no
+    // ref.updated for a pull request's internal head ref.
     expect(![...types].some((t) => t.startsWith("review.")), `review.* unasked: ${[...types]}`);
     expect(!all.events.some((e) => e.type === "ref.updated" && /^refs\/reviews\//.test(e.ref)), "ref.updated on refs/reviews");
     const alias = ["review.opened", "review.updated", "review.commented", "review.verdict", "review.merged"];
     const named = await ok("GET", `/api/repos/${R}/events?limit=1000&types=${alias.join(",")}`, { auth: bearer(rita) });
-    for (const t of alias) expect(named.events.some((e) => e.type === t), `alias ${t} missing`);
+    eq(named.events.length, 0, "review.* named");
     const page = await ok("GET", `/api/repos/${R}/events?limit=2`, { auth: bearer(rita) });
     const next = await ok("GET", `/api/repos/${R}/events?limit=2&after=${page.cursor}`, { auth: bearer(rita) });
     eq(next.events[0].id, all.events[2].id, "page 2");
@@ -538,8 +538,8 @@ async function main() {
     await git(other, "fetch", "-q", remote(R, alice), "main");
     eq(await git(other, "log", "-1", "--format=%P|%an|%cn|%s", "FETCH_HEAD"), `${old}|${alice.name}|admin|Resolve a.txt`, "squashed commit");
     eq(await git(other, "show", "FETCH_HEAD:a.txt"), "ONE\ntwo\nTHREE\nfour", "squashed content");
-    const ev = (await ok("GET", `/api/repos/${R}/events?types=review.merged&limit=1000`, { auth: bearer(rita) })).events.find((e) => e.review === id);
-    eq(ev?.method, "squash", "event method");
+    const ev = (await ok("GET", `/api/repos/${R}/events?types=pull_request&limit=1000`, { auth: bearer(rita) })).events.find((e) => e.action === "closed" && e.merged && e.number === id);
+    eq(ev?.merge_method, "squash", "event method");
     const log = await ok("GET", `/acceptance/repos/${R}/log`);
     eq([log.at(-1).agent, log.at(-1).old, log.at(-1).new], ["admin", old, m.mergedOid], "attributed ref update");
   });
