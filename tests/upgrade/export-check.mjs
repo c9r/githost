@@ -1,11 +1,11 @@
 // Export and restore (docs/BACKUP.md), on the upgrade test's seeded state (tests/upgrade/run.mjs):
-// export the seeded repository `upa` with scripts/backup.mjs, verify the files, restore them into a
+// export the seeded repository `upa` with scripts/backup.ts, verify the files, restore them into a
 // new repository on the same instance, back up the whole instance (accounts too), and restore the
 // backup onto a second, empty instance; then read each copy as the original was read (snapshot.mjs)
 // and compare, and compare the accounts. Returns problems as readable lines.
 import { join } from "node:path";
 import { readFileSync } from "node:fs";
-import { backupAll, client, exportAccounts, exportRepo, restoreAll, restoreRepo, verifyExport } from "../../scripts/backup.mjs";
+import { backupAll, client, exportAccounts, exportRepo, restoreAll, restoreRepo, verifyExport } from "../../scripts/backup.ts";
 import { compare, snapshot } from "./snapshot.mjs";
 
 /** The seed's grants on upa (seed.mjs): a restore keeps the target's access, so they're granted again. */

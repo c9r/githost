@@ -7,13 +7,32 @@
 
 /** The sync didn't finish in this run's token lifetime. Not a failure: rerunning continues it. */
 export class StillFilling extends Error {
-  constructor(pending, why) {
+  pending: number | null;
+  constructor(pending: number | null, why: string) {
     super(
       `the instance is still filling its indexes${pending ? ` (${pending} left)` : ""}; rerun \`pnpm selfhost\` to continue (${why}).\n` +
         "  It's deployed and serving. Until a run reports them complete, lists and searches can show partial results.",
     );
     this.pending = pending;
   }
+}
+
+/** What POST /-/setup/migrate answers: the pages still to do, and each store's entry. */
+interface SetupAnswer {
+  pending: number;
+  [store: string]: unknown;
+}
+
+/** The part of a fetch response `migrate` reads (the stand-in for a failed request has no body to parse). */
+type Reply = Pick<Response, "ok" | "status" | "text"> & Partial<Pick<Response, "json">>;
+
+export interface MigrateOptions {
+  expiresAt?: number;
+  waitMs?: number;
+  fetch?: (url: string, init: { method: string; headers: Record<string, string> }) => Promise<Reply>;
+  now?: () => number;
+  sleep?: (ms: number) => Promise<void>;
+  say?: (line: string) => void;
 }
 
 /** A refusal before the first page is the new version not being live yet; after it, the token's end. */
@@ -23,21 +42,26 @@ const MARGIN_MS = 60_000;
  * Returns the last answer's per-store entries once pending is 0. Throws StillFilling when the token
  * has (nearly) expired, and Error when the host doesn't answer for `waitMs` in a row.
  */
-export async function migrate(origin, token, { expiresAt, waitMs = 5 * 60_000, fetch: f = fetch, now = Date.now, sleep, say = () => {} } = {}) {
+export async function migrate(
+  origin: string,
+  token: string,
+  { expiresAt, waitMs = 5 * 60_000, fetch: f = fetch, now = Date.now, sleep, say = () => {} }: MigrateOptions = {},
+): Promise<[string, unknown][]> {
   sleep ??= (ms) => new Promise((r) => setTimeout(r, ms));
   let pages = 0;
-  let pending = null;
-  let failingSince = null;
+  let pending: number | null = null;
+  let failingSince: number | null = null;
   for (;;) {
     if (expiresAt && now() > expiresAt - MARGIN_MS) throw new StillFilling(pending, "this run's setup token expires");
-    let r;
+    let r: Reply;
     try {
       r = await f(`${origin}/-/setup/migrate`, { method: "POST", headers: { authorization: `Bearer ${token}` } });
     } catch (e) {
-      r = { ok: false, status: 0, text: async () => String(e.cause?.code ?? e.message) };
+      const err = e as Error & { cause?: { code?: unknown } };
+      r = { ok: false, status: 0, text: async () => String(err.cause?.code ?? err.message) };
     }
     if (r.ok) {
-      const j = await r.json();
+      const j = (await r.json!()) as SetupAnswer;
       pages++;
       failingSince = null;
       pending = j.pending;

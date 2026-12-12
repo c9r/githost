@@ -11,8 +11,32 @@
 // run: { version, commit, at }. `version` is the release tag when HEAD was exactly on one, else the
 // commit. Node built-ins only.
 import { execFileSync } from "node:child_process";
+import type { DeployedRecord } from "./prune.ts";
 
-export const REQUIRED_STOPS = [
+/** git in a checkout: its trimmed output, or null when it fails. */
+export type Git = (...args: string[]) => string | null;
+
+/** A required stop and the release that contracts it (absent until it is tagged). */
+export interface Stop {
+  stop: string;
+  contract: string | undefined;
+}
+
+/** A release's tag (or commit) and its commit. */
+export interface Version {
+  version: string;
+  commit: string;
+}
+
+/** The latest contract an instance's record says it was past. */
+export interface Floor {
+  version: string;
+  commit: string;
+}
+
+export type StopsVerdict = { ok: true; notes: string[] } | { ok: false; message: string; notes?: undefined };
+
+export const REQUIRED_STOPS: Stop[] = [
   // v0.2.0 deletes the Index Durable Object class: an instance must have run v0.1.0, which moves
   // what the Index held, before it goes past it (platform's tenant step 4, expand then contract).
   { stop: "v0.1.0", contract: "v0.2.0" },
@@ -23,12 +47,12 @@ export const REQUIRED_STOPS = [
 ];
 
 /** "v0.1.0" or "v0.1.0:v0.2.0" (tests) to { stop, contract }. */
-export const parseStop = (x) => (typeof x === "string" ? { stop: x.split(":")[0], contract: x.split(":")[1] } : x);
+export const parseStop = (x: string | Stop): Stop => (typeof x === "string" ? { stop: x.split(":")[0], contract: x.split(":")[1] } : x);
 
 export const RECORD_KEY = "selfhost/deployed.json";
 
 /** git in `cwd`; null when it fails (an unknown revision, say). */
-export function gitIn(cwd) {
+export function gitIn(cwd: string): Git {
   return (...args) => {
     try {
       return execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
@@ -39,8 +63,9 @@ export function gitIn(cwd) {
 }
 
 /** What this checkout would deploy: its release tag if HEAD is exactly on one, and its commit. */
-export function currentVersion(git) {
-  const commit = git("rev-parse", "HEAD");
+export function currentVersion(git: Git): Version {
+  // Null outside a git checkout: the caller checks `commit` before it goes further.
+  const commit = git("rev-parse", "HEAD")!;
   const tag = git("describe", "--tags", "--exact-match", "--match", "v[0-9]*", "HEAD");
   return { version: tag || commit, commit };
 }
@@ -50,11 +75,23 @@ export function currentVersion(git) {
  * been deployed before (its gateway Worker exists). Returns { ok: true, notes } or
  * { ok: false, message }. A stop that isn't a revision in this checkout is skipped, with a note.
  */
-export function checkStops({ deployed, target, exists, stops = REQUIRED_STOPS, git }) {
-  const notes = [];
+export function checkStops({
+  deployed,
+  target,
+  exists,
+  stops = REQUIRED_STOPS,
+  git,
+}: {
+  deployed: DeployedRecord | null;
+  target: Version;
+  exists: boolean;
+  stops?: (string | Stop)[];
+  git: Git;
+}): StopsVerdict {
+  const notes: string[] = [];
   if (!exists) return { ok: true, notes };
-  const isAncestor = (a, b) => git("merge-base", "--is-ancestor", a, b) !== null;
-  const rev = (r) => git("rev-parse", "--verify", "--quiet", `${r}^{commit}`);
+  const isAncestor = (a: string, b: string) => git("merge-base", "--is-ancestor", a, b) !== null;
+  const rev = (r: string) => git("rev-parse", "--verify", "--quiet", `${r}^{commit}`);
   const d = deployed && rev(deployed.commit);
   if (deployed && !d)
     return {
@@ -66,7 +103,7 @@ export function checkStops({ deployed, target, exists, stops = REQUIRED_STOPS, g
   const floor = deployed?.floor && rev(deployed.floor.commit);
   if (deployed?.floor && !floor)
     return { ok: false, message: `this instance's record names ${deployed.floor.version}, a contract this checkout doesn't have. Run \`git fetch --tags origin\` and rerun.` };
-  if (floor && !isAncestor(floor, target.commit)) return { ok: false, message: downMessage(deployed, target, deployed.floor.version) };
+  if (floor && !isAncestor(floor, target.commit)) return { ok: false, message: downMessage(deployed!, target, deployed!.floor!.version) };
   for (const entry of stops) {
     const { stop, contract } = parseStop(entry);
     const s = rev(stop);
@@ -76,8 +113,8 @@ export function checkStops({ deployed, target, exists, stops = REQUIRED_STOPS, g
     }
     // Down: from the contract (or, before it's tagged here, anything past the stop) to before it.
     const c = contract && rev(contract);
-    const past = (x) => (c ? isAncestor(c, x) : isAncestor(s, x) && s !== x);
-    if (d && past(d) && !past(target.commit)) return { ok: false, message: downMessage(deployed, target, contract ?? `the release after ${stop}`) };
+    const past = (x: string) => (c ? isAncestor(c, x) : isAncestor(s, x) && s !== x);
+    if (d && past(d) && !past(target.commit)) return { ok: false, message: downMessage(deployed!, target, contract ?? `the release after ${stop}`) };
     // Only a target past the stop can skip it.
     if (!(isAncestor(s, target.commit) && s !== target.commit)) continue;
     if (!deployed)
@@ -88,7 +125,7 @@ export function checkStops({ deployed, target, exists, stops = REQUIRED_STOPS, g
           `  Check out ${stop}, run \`pnpm selfhost\` with the same settings, then come back to ${target.version} and run it again.\n` +
           `  If the instance already runs ${stop} or later, say so once: \`pnpm selfhost --deployed ${stop}\`.`,
       };
-    if (!isAncestor(s, d))
+    if (!isAncestor(s, d!))
       return {
         ok: false,
         message:
@@ -99,7 +136,7 @@ export function checkStops({ deployed, target, exists, stops = REQUIRED_STOPS, g
   return { ok: true, notes };
 }
 
-function downMessage(deployed, target, contract) {
+function downMessage(deployed: DeployedRecord, target: Version, contract: string): string {
   return (
     `this instance runs ${deployed.version}, and ${target.version} is before ${contract}, which removed what older releases need (a Durable Object class, a table). Deploying older code can't undo that, and Cloudflare can't roll back across it.\n` +
     `  To go back, restore from a point in time before the upgrade (docs/SELFHOST.md, "If an upgrade goes wrong"; docs/BACKUP.md). To stay, check out ${deployed.version} or later.`
@@ -112,11 +149,21 @@ function downMessage(deployed, target, contract) {
  * a newer one wrote). null before any contract. Older setups that read the record refuse a target
  * below it, including contracts newer than they list.
  */
-export function floorFor({ deployed, target, stops = REQUIRED_STOPS, git }) {
-  const isAncestor = (a, b) => git("merge-base", "--is-ancestor", a, b) !== null;
-  const rev = (r) => git("rev-parse", "--verify", "--quiet", `${r}^{commit}`);
-  let floor = null;
-  const consider = (version, commit) => {
+export function floorFor({
+  deployed,
+  target,
+  stops = REQUIRED_STOPS,
+  git,
+}: {
+  deployed: DeployedRecord | null;
+  target: Version;
+  stops?: (string | Stop)[];
+  git: Git;
+}): Floor | null {
+  const isAncestor = (a: string, b: string) => git("merge-base", "--is-ancestor", a, b) !== null;
+  const rev = (r: string) => git("rev-parse", "--verify", "--quiet", `${r}^{commit}`);
+  let floor: Floor | null = null;
+  const consider = (version: string, commit: string | null) => {
     if (commit && isAncestor(commit, target.commit) && (!floor || isAncestor(floor.commit, commit))) floor = { version, commit };
   };
   for (const entry of stops) {

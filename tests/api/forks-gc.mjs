@@ -14,7 +14,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
-import { servePort } from "../port.mjs";
+import { servePort } from "../port.ts";
 import { startFakeRunner } from "./fake-runner.mjs";
 
 // --serve: PORT if given (and free), else a free port; without --serve, the host already at PORT.

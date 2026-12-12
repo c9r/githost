@@ -9,9 +9,9 @@ A git host for AI agents on Cloudflare. The design rationale, including where th
 | `apps/gateway` | TS Worker: routing, auth, git smart HTTP, `/acceptance/*`, Durable Objects | Worker (`wrangler dev` locally) |
 | `crates/wire` | Git wire format: pkt-line, ref advertisement, receive-pack commands, report-status, upload-pack request parsing. No I/O. | wasm in the gateway (`apps/gateway/src/wire.ts`); native in the engine |
 | `crates/engine` | Native `gix` engine: indexes and checks pushed packs, negotiates and generates fetch packs | Container in production; a native process locally |
-| `scripts/serve.mjs` | `pnpm acceptance:serve`: builds, starts the engine on loopback, runs `wrangler dev` on `127.0.0.1:$PORT`, prints `ready` | Node |
-| `scripts/build.mjs` | In parallel: `cargo build` of the engine and runner, of the wasm (own target dir, copied to `apps/gateway/build/wire.wasm`), and the Astro build of `apps/web`, which is skipped when a hash of its inputs is unchanged. Runs at `pnpm install` (postinstall, never failing it) and again, as a no-op when nothing changed, in serve | Node |
-| `scripts/gate.mjs` | `pnpm gate:quick`: the quick gate. Builds once, then runs tsc, unit, cargo test, test:api, test:web, the battery (skip-large), gh and test:serve in parallel; see "Gates" below | Node |
+| `scripts/serve.ts` | `pnpm acceptance:serve`: builds, starts the engine on loopback, runs `wrangler dev` on `127.0.0.1:$PORT`, prints `ready` | Node |
+| `scripts/build.ts` | In parallel: `cargo build` of the engine and runner, of the wasm (own target dir, copied to `apps/gateway/build/wire.wasm`), and the Astro build of `apps/web`, which is skipped when a hash of its inputs is unchanged. Runs at `pnpm install` (postinstall, never failing it) and again, as a no-op when nothing changed, in serve | Node |
+| `scripts/gate.ts` | `pnpm gate:quick`: the quick gate. Builds once, then runs tsc, unit, cargo test, test:api, test:web, the battery (skip-large), gh and test:serve in parallel; see "Gates" below | Node |
 | `tests/battery` | Our stand-in for the owner's acceptance battery (owned by `battery`) | Node + git |
 
 ## Gateway routes (`apps/gateway/src/index.ts`)
@@ -28,7 +28,7 @@ A git host for AI agents on Cloudflare. The design rationale, including where th
 
 Every class's tables change only through its versioned, append-only migration list (`src/migrate.ts`: `applyAspectMigrations` on every start, entries per aspect, recorded in `_migrations`). Never edit a migration that has landed, and only expand in one release (see `docs/UPGRADING.md`, which also covers D1 and the classes' `exports`).
 
-A repository exports and restores whole (`src/repo/export.ts`, `src/repo/export-routes.ts`, `scripts/backup.mjs`; `docs/BACKUP.md`): a one-transaction snapshot of the Repo DO's tables read out in pages of at most 4 MiB, with packs and R2 objects one per request.
+A repository exports and restores whole (`src/repo/export.ts`, `src/repo/export-routes.ts`, `scripts/backup.ts`; `docs/BACKUP.md`): a one-transaction snapshot of the Repo DO's tables read out in pages of at most 4 MiB, with packs and R2 objects one per request.
 
 **Registry**, a singleton (`idFromName("registry")`), in `src/registry.ts`: the writer of names, and only that. Its SQLite is the source of truth; every read on a request's path comes from D1 (below). A few reads still ask it, all an administrator's or rare: `accountsForWrite` (a write's own check, below), the accounts export (`exportAccounts`), a person's identities on the administrator's account record (`GET /api/admin/accounts/:login`), the administrator's sign-in page (`signinAdmin`, with its invites, which aren't mirrored), and the sign-in settings and a person's identities until D1's copy is marked mirrored (just after the upgrade that added them).
 - `accounts(id PK, login_lc UNIQUE, login, type, owner, site_admin, revoked, created_at)`: users, bots and orgs by login, with their never-reused numeric ids (credentials live in Account DOs).
@@ -129,7 +129,7 @@ The DO sets an alarm, and the alarm calls the engine's `POST /repos/<repo>/repac
 
 ## Body caps (`src/limits.ts`)
 
-Production caps incoming Worker request bodies at 100 MB, and the bodies a DO or Container sends out at 100 MiB. No body that grows with the repository crosses a boundary. Packs move in parts of at most 64 MiB, or stream from R2 to the client. Local development doesn't enforce the caps unless `STRICT=1`, which serve.mjs passes through. Then the gateway answers 413 to any request declaring more than 100 MB, and to a push whose streamed (chunked) body passes 100 MB; the engine sees a truncated pack and stores nothing. It also refuses an engine response over 100 MiB (502). `docs/AGENTS.md` tells agents to push large histories in steps. The battery's single 283 MB push is the one test run outside strict mode.
+Production caps incoming Worker request bodies at 100 MB, and the bodies a DO or Container sends out at 100 MiB. No body that grows with the repository crosses a boundary. Packs move in parts of at most 64 MiB, or stream from R2 to the client. Local development doesn't enforce the caps unless `STRICT=1`, which serve.ts passes through. Then the gateway answers 413 to any request declaring more than 100 MB, and to a push whose streamed (chunked) body passes 100 MB; the engine sees a truncated pack and stores nothing. It also refuses an engine response over 100 MiB (502). `docs/AGENTS.md` tells agents to push large histories in steps. The battery's single 283 MB push is the one test run outside strict mode.
 
 ## Subrequest budget (`src/budget.ts`)
 
@@ -139,7 +139,7 @@ Every request runs against a budget of 16 subrequests. `budgeted(env, budget, ki
 - Stray global `fetch`es are counted through AsyncLocalStorage.
 - Bindings are classified explicitly, because RPC stubs answer every property name. An unlisted binding counts every call.
 
-Every response carries `x-githost-subrequests`; subrequests made while a body streams are counted after that header is sent. With `SUBREQUEST_BUDGET=enforce`, which is serve.mjs's default, a request past the budget fails with a 500. Any other value only counts, and warns once when a request crosses the budget.
+Every response carries `x-githost-subrequests`; subrequests made while a body streams are counted after that header is sent. With `SUBREQUEST_BUDGET=enforce`, which is serve.ts's default, a request past the budget fails with a 500. Any other value only counts, and warns once when a request crosses the budget.
 
 Per path:
 
@@ -165,7 +165,7 @@ Both protocol v0/v1 and v2 are served. With `Git-Protocol: version=2`, `info/ref
 
 ## Engine interface
 
-The gateway reaches the engine at `ENGINE_URL` with `x-githost-secret: INTERNAL_SECRET`. Locally that is a loopback port that `serve.mjs` passes in with `--var`. In production it is the `ENGINE` Container binding (`src/container.ts`, `wrangler.production.jsonc`): one container per repository, started by the `Engine` Durable Object with `ctx.container`. It serves the same HTTP interface, and `engineFetch` in `src/budget.ts` picks the binding when it exists. The container has no internet access; its `--gateway` is `http://gateway.internal`, which `interceptOutboundHttp` routes to the `EngineEgress` entrypoint, serving `/internal/packs` with the Worker's R2 binding. See `docs/DEPLOY.md`. The engine holds no authority: its disk cache (`<state>/engine/<repo>/objects/pack`, plus `keys/` markers and `staging/`) can be rebuilt from R2 at any time.
+The gateway reaches the engine at `ENGINE_URL` with `x-githost-secret: INTERNAL_SECRET`. Locally that is a loopback port that `serve.ts` passes in with `--var`. In production it is the `ENGINE` Container binding (`src/container.ts`, `wrangler.production.jsonc`): one container per repository, started by the `Engine` Durable Object with `ctx.container`. It serves the same HTTP interface, and `engineFetch` in `src/budget.ts` picks the binding when it exists. The container has no internet access; its `--gateway` is `http://gateway.internal`, which `interceptOutboundHttp` routes to the `EngineEgress` entrypoint, serving `/internal/packs` with the Worker's R2 binding. See `docs/DEPLOY.md`. The engine holds no authority: its disk cache (`<state>/engine/<repo>/objects/pack`, plus `keys/` markers and `staging/`) can be rebuilt from R2 at any time.
 
 - `GET /health`
 - `POST /repos/<repo>/warm` → 204: prewarm on intent (`src/prewarm.ts`). Reading a repository (`GET /api/repos/<r>`, which every repository page makes, and `GET /api/v3/repos/<o>/<r>`) or `GET info/refs?service=git-receive-pack`, by a signed-in caller, sends it under `waitUntil`, at most once a minute per repository per isolate. In production, the Engine DO starts the sleeping container on any request, so a person's push or page finds it running. The container sleeps after 30 minutes idle (`IDLE_MS`).
@@ -188,17 +188,17 @@ The GitHub v3 shapes (`src/code/v3.ts`) are a route table that `src/v3mount.ts` 
 
 ## Local state
 
-`serve.mjs` keeps all state in `$GITHOST_STATE_DIR`, or in a fresh temporary directory on each run: `wrangler/` holds DO SQLite and R2, and `engine/` holds the pack cache. The internal secret is random on each run.
+`serve.ts` keeps all state in `$GITHOST_STATE_DIR`, or in a fresh temporary directory on each run: `wrangler/` holds DO SQLite and R2, and `engine/` holds the pack cache. The internal secret is random on each run.
 
 ## Gates
 
-`pnpm gate:quick` (`node scripts/gate.mjs`) is the quick gate a change passes before it lands on `main`. It starts with two checks that take a second: nothing under `node_modules` is tracked, and **no machine paths** (`scripts/paths.mjs`): no home path naming a real account (`/Users/…/`, `/home/…/`, `C:\Users\…`) and none of the program's machine folders, in the tracked tree or in the messages of the commits being landed (`origin/main..HEAD`, or `GATE_BASE`). A hit fails the gate naming `file:line` or the commit. Write a placeholder instead (`<checkout>`, `<name>`, `$ROOT`, `$USER`), or derive the path at run time; a line that must show a real shape carries the marker `paths-ok`. The matcher's own test is the `paths` suite. It builds once (`scripts/build.mjs`, under the checkout's build lock), then runs every suite at once, each in its own process group, with its own `TMPDIR` (so its own serve state) and no `PORT` (each runner picks a free port):
+`pnpm gate:quick` (`node scripts/gate.ts`) is the quick gate a change passes before it lands on `main`. It starts with three checks that take a second: nothing under `node_modules` is tracked; **TypeScript only** (`scripts/sources.ts`): no tracked `.js`, `.mjs`, `.cjs`, `.jsx`, `.mts` or `.cts` outside `node_modules` (Node runs `.ts` directly; its `ALLOWED` list holds the files still being converted, each naming its step, and shrinks to empty); and **no machine paths** (`scripts/paths.ts`): no home path naming a real account (`/Users/…/`, `/home/…/`, `C:\Users\…`) and none of the program's machine folders, in the tracked tree or in the messages of the commits being landed (`origin/main..HEAD`, or `GATE_BASE`). A hit fails the gate naming `file:line` or the commit. Write a placeholder instead (`<checkout>`, `<name>`, `$ROOT`, `$USER`), or derive the path at run time; a line that must show a real shape carries the marker `paths-ok`. The two matchers' own tests are the `paths` suite. It builds once (`scripts/build.ts`, under the checkout's build lock), then runs every suite at once, each in its own process group, with its own `TMPDIR` (so its own serve state) and no `PORT` (each runner picks a free port):
 
-Before it starts, the gate waits while the machine's 1-minute load average is above 30 (`GATE_MAX_LOAD`), re-checking every 15 s and printing that it waits: many agents share this machine, and under heavy load gates slow each other and their timings mean nothing. `GATE_NO_WAIT=1` skips the wait; only the landing-lock holder or the lander first in LANDING.md's `exclusive:` line may set it (lead, 2026-12-10), so one busy machine can't stall the queue. The gate sets it for its own suites. `tests/battery/run.mjs` waits the same way (`tests/load.mjs`).
+Before it starts, the gate waits while the machine's 1-minute load average is above 30 (`GATE_MAX_LOAD`), re-checking every 15 s and printing that it waits: many agents share this machine, and under heavy load gates slow each other and their timings mean nothing. `GATE_NO_WAIT=1` skips the wait; only the landing-lock holder or the lander first in LANDING.md's `exclusive:` line may set it (lead, 2026-12-10), so one busy machine can't stall the queue. The gate sets it for its own suites. `tests/battery/run.mjs` waits the same way (`tests/load.ts`).
 
 | Suite | Command |
 |---|---|
-| `tsc` | `pnpm -r typecheck` |
+| `tsc` | `pnpm typecheck`: the root `tsconfig.json` (scripts/ and tests/, as Node runs them: erasable syntax only, `.ts` imports), then each app's |
 | `unit` | `pnpm -r test` (gateway vitest in the Workers pool, web `node --test`) |
 | `cargo` | `cargo test --workspace --offline` |
 | `api/1`, `api/2` | `node tests/api/run.mjs --serve --shard accounts,search` and `--skip accounts,search`: test:api in two shards, each on its own host (below) |

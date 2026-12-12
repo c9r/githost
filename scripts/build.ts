@@ -8,10 +8,10 @@
 // stamp written beside its last output. Nothing here uses the network: cargo runs --offline
 // (`pnpm install` ran `cargo fetch --locked`).
 //
-// `node scripts/build.mjs` builds everything; `--prebuild` is `pnpm install`'s postinstall step,
+// `node scripts/build.ts` builds everything; `--prebuild` is `pnpm install`'s postinstall step,
 // which builds ahead of the first serve and never fails the install (serve builds again and
 // reports any error). GITHOST_SKIP_PREBUILD=1 skips the prebuild.
-import { execFileSync, spawn } from "node:child_process";
+import { type ChildProcess, execFileSync, spawn, type SpawnOptions } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync,
@@ -23,22 +23,27 @@ import { fileURLToPath } from "node:url";
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 /** Cargo's target directory: CARGO_TARGET_DIR (relative to the checkout) if set, else <root>/target. */
 export const targetDir = resolve(root, process.env.CARGO_TARGET_DIR || "target");
-const log = (s) => process.stderr.write(`[build] ${s}\n`);
-const since = (t0) => `${((performance.now() - t0) / 1000).toFixed(1)}s`;
+const log = (s: string) => process.stderr.write(`[build] ${s}\n`);
+const since = (t0: number): string => `${((performance.now() - t0) / 1000).toFixed(1)}s`;
 
 /** Build processes still running, so a caller that stops early can stop them too. */
-export const running = new Set();
+export const running = new Set<ChildProcess>();
 
 // Output never says "ready": serve prints that, once, when the host answers.
-const say = (prefix, l) => process.stderr.write(`${prefix} ${l.replace(/ready/gi, "up")}\n`);
+const say = (prefix: string, l: string) => process.stderr.write(`${prefix} ${l.replace(/ready/gi, "up")}\n`);
 
 /** Run a command, forwarding its output; `onStdout` takes stdout's lines instead, if given. */
-function run(prefix, cmd, args, { onStdout, ...opts } = {}) {
+/** run's options: spawn's, and where stdout's lines go instead of the log. */
+interface RunOptions extends SpawnOptions {
+  onStdout?: (line: string) => void;
+}
+
+function run(prefix: string, cmd: string, args: string[], { onStdout, ...opts }: RunOptions = {}): Promise<void> {
   return new Promise((resolve, reject) => {
     const c = spawn(cmd, args, { cwd: root, stdio: ["ignore", "pipe", "pipe"], ...opts });
     running.add(c);
-    createInterface({ input: c.stdout }).on("line", onStdout ?? ((l) => say(prefix, l)));
-    createInterface({ input: c.stderr }).on("line", (l) => say(prefix, l));
+    createInterface({ input: c.stdout! }).on("line", onStdout ?? ((l) => say(prefix, l)));
+    createInterface({ input: c.stderr! }).on("line", (l) => say(prefix, l));
     c.on("error", (e) => (running.delete(c), reject(e)));
     c.on("close", (code, sig) => {
       running.delete(c);
@@ -47,7 +52,7 @@ function run(prefix, cmd, args, { onStdout, ...opts } = {}) {
   });
 }
 
-const cargo = (prefix, args, opts) => run(prefix, "cargo", ["build", "--release", "--locked", "--offline", ...args], opts);
+const cargo = (prefix: string, args: string[], opts?: RunOptions): Promise<void> => run(prefix, "cargo", ["build", "--release", "--locked", "--offline", ...args], opts);
 
 /**
  * <targetDir>/release/githost-engine and <targetDir>/release/githost-runner. `onBinary(name, path)` is
@@ -58,19 +63,27 @@ const cargo = (prefix, args, opts) => run(prefix, "cargo", ["build", "--release"
  * dependencies (serde_json's preserve_order, for one), so building them one at a time rebuilds
  * githost-wire and relinks the other binary (about a minute each) every time the set changes.
  */
-export async function buildNative({ onBinary } = {}) {
+/** One line of cargo's --message-format=json: only what buildNative reads. */
+interface CargoMessage {
+  reason?: string;
+  executable?: string | null;
+  fresh?: boolean;
+  target?: { name?: string };
+}
+
+export async function buildNative({ onBinary }: { onBinary?: (name: string, path: string) => void } = {}): Promise<void> {
   const t0 = performance.now();
-  const seen = new Set();
+  const seen = new Set<string>();
   await cargo("[cargo]", ["--message-format=json-render-diagnostics", "-p", "githost-engine", "-p", "githost-runner"], {
     onStdout: (l) => {
-      let m;
+      let m: CargoMessage;
       try {
-        m = JSON.parse(l);
+        m = JSON.parse(l) as CargoMessage;
       } catch {
         return say("[cargo]", l);
       }
       const name = m.target?.name;
-      if (m.reason !== "compiler-artifact" || !m.executable || !/^githost-(engine|runner)$/.test(name) || seen.has(name)) return;
+      if (m.reason !== "compiler-artifact" || !m.executable || !name || !/^githost-(engine|runner)$/.test(name) || seen.has(name)) return;
       seen.add(name);
       log(`${name} ${m.fresh ? "up to date" : "built"} (${since(t0)})`);
       onBinary?.(name, m.executable);
@@ -84,11 +97,11 @@ export async function buildNative({ onBinary } = {}) {
  * files it is built from, computed exactly as crates/source-hash.rs computes it in the binary's
  * build.rs. Change both together.
  */
-export function sourceHash(name) {
+export function sourceHash(name: string): string {
   const crate = name.replace(/^githost-/, "");
   const inputs = ["Cargo.toml", "Cargo.lock", ".cargo", "crates/source-hash.rs", `crates/${crate}`, "crates/wire"];
-  const files = [];
-  const walk = (rel) => {
+  const files: string[] = [];
+  const walk = (rel: string): void => {
     let st;
     try {
       st = lstatSync(join(root, rel));
@@ -118,7 +131,7 @@ export function sourceHash(name) {
  * ("unknown": built before the check existed, or not ours). Either way it would serve, and tests
  * would pass or fail for code that isn't the code under test.
  */
-export function staleBinary(name, bin) {
+export function staleBinary(name: string, bin: string): string | null {
   let got = "unknown";
   try {
     const out = execFileSync(bin, ["--source-hash"], { encoding: "utf8", timeout: 10_000, stdio: ["ignore", "pipe", "ignore"] }).trim();
@@ -129,7 +142,7 @@ export function staleBinary(name, bin) {
 }
 
 /** apps/gateway/build/wire.wasm. */
-export async function buildWasm() {
+export async function buildWasm(): Promise<void> {
   const t0 = performance.now();
   await cargo("[wasm]", ["--target", "wasm32-unknown-unknown", "--target-dir", join(targetDir, "wasm"), "-p", "githost-wire"]);
   const built = join(targetDir, "wasm/wasm32-unknown-unknown/release/githost_wire.wasm");
@@ -146,13 +159,13 @@ const webInputs = ["apps/web", "apps/gateway/src", "pnpm-lock.yaml", "package.js
 const webSkip = new Set(["node_modules", "dist", ".astro", ".wrangler", "test"]);
 const webStamp = join(root, "apps/web/dist/.githost-build");
 
-function webHash() {
+function webHash(): string {
   const h = createHash("sha256");
   h.update(`v1 node ${process.version}\n`);
   // Astro bakes PUBLIC_* and its own settings from the environment into the build.
   for (const k of Object.keys(process.env).filter((k) => /^(PUBLIC_|ASTRO_)/.test(k) && k !== "ASTRO_TELEMETRY_DISABLED").sort())
     h.update(`env ${k}=${process.env[k]}\n`);
-  const walk = (p) => {
+  const walk = (p: string): void => {
     if (!existsSync(p)) return;
     if (statSync(p).isDirectory()) {
       for (const e of readdirSync(p).sort()) if (!webSkip.has(e)) walk(join(p, e));
@@ -166,7 +179,7 @@ function webHash() {
 }
 
 /** apps/web/dist (the web UI Worker, dist/server/wrangler.json, and its assets). */
-export async function buildWeb() {
+export async function buildWeb(): Promise<void> {
   const t0 = performance.now();
   const hash = webHash();
   const outputs = existsSync(join(root, "apps/web/dist/server/wrangler.json")) && existsSync(join(root, "apps/web/dist/client"));
@@ -187,14 +200,14 @@ export async function buildWeb() {
 // the same dist. The lock is a directory holding the owner's pid; a dead owner's lock is taken over.
 const lockDir = join(root, "node_modules/.githost-build.lock");
 /** Take the checkout's build lock; resolves to the function that releases it. */
-export async function lock() {
+export async function lock(): Promise<() => void> {
   for (let waited = false; ; ) {
     try {
       mkdirSync(lockDir);
       writeFileSync(join(lockDir, "pid"), String(process.pid));
       return () => rmSync(lockDir, { recursive: true, force: true });
     } catch (e) {
-      if (e.code !== "EEXIST") throw e;
+      if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
       let pid = 0;
       try {
         pid = Number(readFileSync(join(lockDir, "pid"), "utf8"));
@@ -203,7 +216,7 @@ export async function lock() {
       try {
         if (pid) process.kill(pid, 0), (alive = true);
       } catch (k) {
-        alive = k.code === "EPERM";
+        alive = (k as NodeJS.ErrnoException).code === "EPERM";
       }
       // No pid yet: the owner is between mkdir and write; wait rather than steal.
       if (pid && !alive) rmSync(lockDir, { recursive: true, force: true });
@@ -216,13 +229,13 @@ export async function lock() {
 }
 
 /** Wait for every promise; then throw the first failure, if any. */
-export async function all(promises) {
+export async function all(promises: Promise<unknown>[]): Promise<void> {
   const failed = (await Promise.allSettled(promises)).find((r) => r.status === "rejected");
   if (failed) throw failed.reason;
 }
 
 /** Build everything, in parallel, under the checkout's build lock. */
-export async function build() {
+export async function build(): Promise<void> {
   const t0 = performance.now();
   const unlock = await lock();
   try {
@@ -233,7 +246,7 @@ export async function build() {
   log(`all built in ${since(t0)}`);
 }
 
-export function stopBuilds() {
+export function stopBuilds(): void {
   for (const c of running) c.kill("SIGTERM");
 }
 
@@ -248,7 +261,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   try {
     await build();
   } catch (e) {
-    log(e.message);
+    log((e as Error).message);
     if (prebuild) log("prebuild failed; `pnpm acceptance:serve` will build again and report it");
     process.exitCode = prebuild ? 0 : 1;
   }

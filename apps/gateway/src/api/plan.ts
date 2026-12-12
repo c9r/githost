@@ -63,7 +63,7 @@ async function setPlan(c: V3Ctx): Promise<Response> {
   const b = await ghBody(c.req);
   if (typeof b.plan !== "string") ghFail(422, "plan must be the name of a configured plan");
   const reason = typeof b.reason === "string" ? b.reason.slice(0, 500) : undefined;
-  // A restore (scripts/backup.mjs) gives the assignment as it was: who set it, and when.
+  // A restore (scripts/backup.ts) gives the assignment as it was: who set it, and when.
   const source = b.source === undefined ? "admin" : b.source === "admin" || b.source === "stripe" ? b.source : ghFail(422, "source must be admin or stripe");
   const at = b.changed_at === undefined || b.changed_at === null ? Date.now() : typeof b.changed_at === "string" && !Number.isNaN(Date.parse(b.changed_at)) ? Date.parse(b.changed_at) : ghFail(422, "changed_at must be an ISO 8601 time");
   const r = await accountStub(c.env, c.params.login).setPlan({ plan: b.plan as string, source, reason, at });

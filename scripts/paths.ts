@@ -1,6 +1,6 @@
 // Machine paths stay out of githost (the owner's rule): nothing about the filesystem of whoever
 // built it goes into git, in code, docs, tests, test output or commit messages. This module is the
-// one matcher; scripts/gate.mjs runs it first (`checkPaths`), and the built-in hook planned in the
+// one matcher; scripts/gate.ts runs it first (`checkPaths`), and the built-in hook planned in the
 // program's hooks.md reuses `pathHits`.
 //
 // A hit is an absolute home path (a Unix home under /Users or /home, a Windows profile under
@@ -14,7 +14,7 @@ import { execFileSync } from "node:child_process";
 const PLACEHOLDER = String.raw`(?:<[^>\s]*>|\$\{?[A-Za-z_][A-Za-z0-9_]*\}?|\{[^}\s]*\})`;
 
 /** What a hit looks like: [what it is, pattern]. */
-export const RULES = [
+export const RULES: [what: string, re: RegExp][] = [
   // A segment that starts with <, $ or { is a placeholder: the name class can't begin with one.
   ["home path", /\/(?:Users|home)\/[A-Za-z0-9._-]+\//],
   ["Windows profile path", new RegExp(String.raw`[A-Za-z]:\\Users\\(?!${PLACEHOLDER})`, "i")],
@@ -28,7 +28,7 @@ export const RULES = [
 export const MARKER = "paths-ok";
 
 /** The rules `line` breaks (empty: none, or it carries the marker). */
-export function pathHits(line) {
+export function pathHits(line: string): string[] {
   if (line.includes(MARKER)) return [];
   return RULES.filter(([, re]) => re.test(line)).map(([what]) => what);
 }
@@ -40,15 +40,15 @@ const CANDIDATES = String.raw`/(Users|home)/|[A-Za-z]:\\Users\\|\.agent-programs
  * Every hit in the tracked tree at `root` and in the messages of the commits being landed
  * (`base`..HEAD): `file:line: …` or `commit <sha>: …`. Empty: clean.
  */
-export function checkPaths(root, base = "origin/main") {
-  const git = (...a) => execFileSync("git", a, { cwd: root, encoding: "utf8", maxBuffer: 1 << 28, stdio: ["ignore", "pipe", "ignore"] });
-  const out = [];
+export function checkPaths(root: string, base = "origin/main"): string[] {
+  const git = (...a: string[]): string => execFileSync("git", a, { cwd: root, encoding: "utf8", maxBuffer: 1 << 28, stdio: ["ignore", "pipe", "ignore"] });
+  const out: string[] = [];
   let grep = "";
   try {
     grep = git("grep", "-n", "-I", "-E", "-e", CANDIDATES);
   } catch (e) {
     // git grep exits 1 when nothing matches.
-    if (e.status !== 1) throw e;
+    if ((e as { status?: number }).status !== 1) throw e;
   }
   for (const l of grep.split("\n").filter(Boolean)) {
     const m = /^([^:]+):(\d+):(.*)$/.exec(l);

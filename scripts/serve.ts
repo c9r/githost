@@ -1,21 +1,22 @@
 // `pnpm acceptance:serve`: build, start the engine and the CI runner on loopback, start the gateway with
-// `wrangler dev` on an internal port behind the front on 127.0.0.1:$PORT (scripts/front.mjs, standing
+// `wrangler dev` on an internal port behind the front on 127.0.0.1:$PORT (scripts/front.ts, standing
 // in for Cloudflare's edge), and print a line containing "ready" once it accepts requests.
 //
 // Environment: PORT (default 8787), ACCEPTANCE_TOKEN (admin bearer token),
 // GITHOST_STATE_DIR (default: a fresh temporary directory per run), GITHOST_DEV_CLOCK=1 (demo
 // seeding only: enables PUT /api/dev/clock, apps/gateway/src/devclock.ts; off otherwise),
 // GITHOST_PREBUILT=<dir> (build nothing; see below).
-import { spawn } from "node:child_process";
+import { type ChildProcess, spawn } from "node:child_process";
 import { createHmac, randomBytes } from "node:crypto";
-import { createServer } from "node:net";
+import { type AddressInfo, createServer, type Server } from "node:net";
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
+import type { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
-import { all, buildNative, buildWasm, buildWeb, lock, staleBinary, stopBuilds } from "./build.mjs";
-import { startFront } from "./front.mjs";
+import { all, buildNative, buildWasm, buildWeb, lock, staleBinary, stopBuilds } from "./build.ts";
+import { startFront } from "./front.ts";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const port = Number(process.env.PORT || 8787);
@@ -30,37 +31,38 @@ const removeState = () => {
   try {
     rmSync(state, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   } catch (e) {
-    log(`could not remove ${state}: ${e.message}`);
+    log(`could not remove ${state}: ${(e as Error).message}`);
   }
 };
 mkdirSync(state, { recursive: true });
 // The gateway's INTERNAL_SECRET: fresh each start, or the caller's (tests that play the runner's
 // side call /internal/ci with it).
-const secret = process.env.INTERNAL_SECRET?.length >= 32 ? process.env.INTERNAL_SECRET : randomBytes(32).toString("hex");
+const givenSecret = process.env.INTERNAL_SECRET;
+const secret = givenSecret && givenSecret.length >= 32 ? givenSecret : randomBytes(32).toString("hex");
 // The runner's own door: derived as the gateway derives it (apps/gateway/src/ci/dispatchtoken.ts).
 // The runner never gets INTERNAL_SECRET; its calls carry each dispatch's token.
 const runnerSecret = createHmac("sha256", secret).update("githost/ci/runner-inbound/v1").digest("base64url");
 // Signs CI jobs' GITHUB_TOKENs (apps/gateway/src/auth/jobtoken.ts): fresh each start, like the secret.
 const jobTokenKeys = JSON.stringify([{ kid: randomBytes(4).toString("hex"), key: randomBytes(32).toString("base64") }]);
-const log = (s) => process.stderr.write(`[serve] ${s}\n`);
-const children = [];
+const log = (s: string) => process.stderr.write(`[serve] ${s}\n`);
+const children: ChildProcess[] = [];
 
 // Each child runs in its own process group (spawned detached), so stopping it stops what it
 // started too (wrangler's workerd); otherwise those outlive serve and keep holding the port.
-const killGroup = (c, sig) => {
+const killGroup = (c: ChildProcess, sig: NodeJS.Signals): void => {
   try {
-    process.kill(-c.pid, sig);
+    process.kill(-c.pid!, sig);
   } catch {
     // already gone
   }
 };
 /** Is any process of the child's group still alive (the engine; wrangler and its workerd)? */
-const groupAlive = (c) => {
+const groupAlive = (c: ChildProcess): boolean => {
   try {
-    process.kill(-c.pid, 0);
+    process.kill(-c.pid!, 0);
     return true;
   } catch (e) {
-    return e.code === "EPERM";
+    return (e as NodeJS.ErrnoException).code === "EPERM";
   }
 };
 const anyAlive = () => children.some(groupAlive);
@@ -69,19 +71,19 @@ const anyAlive = () => children.some(groupAlive);
  * only after this: removing it while the engine or workerd still writes leaves the files they
  * write next behind (engine/r<id>/objects/pack/…, wrangler/…).
  */
-async function groupsGone(ms) {
+async function groupsGone(ms: number): Promise<void> {
   const deadline = Date.now() + ms;
   while (anyAlive() && Date.now() < deadline) await new Promise((r) => setTimeout(r, 50));
 }
 /** The same, blocking: for the exit handler, which can't wait on timers. */
-function groupsGoneSync(ms) {
+function groupsGoneSync(ms: number): void {
   const deadline = Date.now() + ms;
   const nap = new Int32Array(new SharedArrayBuffer(4));
   while (anyAlive() && Date.now() < deadline) Atomics.wait(nap, 0, 0, 20);
 }
 let stopping = false;
-let front; // scripts/front.mjs's server on $PORT, once started
-async function shutdown(code) {
+let front: Awaited<ReturnType<typeof startFront>> | undefined; // scripts/front.ts's server on $PORT, once started
+async function shutdown(code: number): Promise<void> {
   if (stopping) return;
   stopping = true;
   // $PORT first: a caller may start the next serve on it as soon as it has stopped this one.
@@ -115,20 +117,20 @@ process.on("exit", () => {
 for (const s of [process.stdout, process.stderr]) s.on("error", () => {});
 
 /** Forward a child's output to stderr, never letting it say "ready" before we do. */
-function forward(stream, prefix) {
+function forward(stream: Readable, prefix: string): void {
   createInterface({ input: stream }).on("line", (l) => process.stderr.write(`${prefix} ${l.replace(/ready/gi, "up")}\n`));
 }
 
 // The front takes $PORT first, and serve refuses to start if it can't: otherwise whatever holds
 // the port would answer our readiness probe and we would print "ready" for a host that isn't
-// ours. Until the gateway is up, the front holds requests (front.mjs) rather than refusing them.
+// ours. Until the gateway is up, the front holds requests (front.ts) rather than refusing them.
 let gatewayPort = 0;
-let gatewayUp;
-const gatewayReady = new Promise((r) => (gatewayUp = r));
+let gatewayUp!: () => void;
+const gatewayReady = new Promise<void>((r) => (gatewayUp = r));
 // STRICT=1: production's request-body cap, at the front as at Cloudflare's edge.
 const maxBody = process.env.STRICT === "1" ? 100_000_000 : undefined;
 front = await startFront({ port, upstream: () => gatewayPort, ready: gatewayReady, spoolDir: state, log, maxBody }).catch((e) => {
-  console.error(`error: 127.0.0.1:${port} is not available (${e.code ?? e.message})`);
+  console.error(`error: 127.0.0.1:${port} is not available (${(e as NodeJS.ErrnoException).code ?? (e as Error).message})`);
   process.exit(1);
 });
 const runId = randomBytes(16).toString("hex");
@@ -137,15 +139,15 @@ const runId = randomBytes(16).toString("hex");
 // start (it needs their URLs) while they are still building. A port is free when we pick it; if
 // something takes it before the engine binds, the engine exits and so does serve.
 // They are held open until all are picked, so they differ. The gateway's (wrangler's) port too.
-const freePorts = async (n) => {
+const freePorts = async (n: number): Promise<number[]> => {
   const servers = await Promise.all(
-    Array.from({ length: n }, () => new Promise((resolve, reject) => {
+    Array.from({ length: n }, () => new Promise<Server>((resolve, reject) => {
       const s = createServer();
       s.once("error", reject);
       s.listen(0, "127.0.0.1", () => resolve(s));
     })),
   );
-  const ports = servers.map((s) => s.address().port);
+  const ports = servers.map((s) => (s.address() as AddressInfo).port);
   await Promise.all(servers.map((s) => new Promise((r) => s.close(r))));
   return ports;
 };
@@ -163,13 +165,13 @@ const runnerUrl = ownRunner ? `http://${runnerAddr}` : process.env.RUNNER_URL;
 /**
  * Start a native service on `addr`; resolves once it says it is listening. A critical one
  * exiting stops serve; any other is only logged. A binary built from other sources than this
- * checkout's (scripts/build.mjs staleBinary) is never started: that rejects, so the engine stops
+ * checkout's (scripts/build.ts staleBinary) is never started: that rejects, so the engine stops
  * serve and the runner runs no jobs, and the log says why. Checked here, where serve first talks to
  * each binary, so GITHOST_PREBUILT copies and a target directory shared with another checkout are
  * checked too. (In production the gateway starts each Container from an image built from the
  * deployed commit: there is no other target directory for it to be stale against.)
  */
-function startNative(name, bin, addr, data, { critical, env }) {
+function startNative(name: string, bin: string, addr: string, data: string, { critical, env }: { critical: boolean; env: Record<string, string> }): Promise<void> {
   const stale = staleBinary(`githost-${name}`, bin);
   if (stale) return Promise.reject(new Error(stale));
   const c = spawn(
@@ -179,7 +181,7 @@ function startNative(name, bin, addr, data, { critical, env }) {
     { env: { ...process.env, INTERNAL_SECRET: undefined, GITHOST_INTERNAL_SECRET: undefined, ...env }, stdio: ["ignore", "pipe", "pipe"], detached: true },
   );
   children.push(c);
-  forward(c.stderr, `[${name}]`);
+  forward(c.stderr!, `[${name}]`);
   let listening = false;
   return new Promise((resolve, reject) => {
     c.on("exit", (code, sig) => {
@@ -189,10 +191,10 @@ function startNative(name, bin, addr, data, { critical, env }) {
       log(`${why}; serving on without it`);
       reject(new Error(why));
     });
-    createInterface({ input: c.stdout }).once("line", (l) => {
+    createInterface({ input: c.stdout! }).once("line", (l) => {
       listening = /listening on (\S+)/.test(l);
       listening ? resolve() : reject(new Error(`${name}: ${l}`));
-      forward(c.stdout, `[${name}]`);
+      forward(c.stdout!, `[${name}]`);
     });
   });
 }
@@ -202,18 +204,18 @@ const since = () => `${((performance.now() - t0) / 1000).toFixed(1)}s`;
 // GITHOST_PREBUILT=<dir>: build nothing, and read nothing that a build in this checkout rewrites
 // but wire.wasm. The engine and runner are <dir>/githost-engine and <dir>/githost-runner, the web
 // UI is <dir>/web (a copy of apps/web/dist), and the gateway uses apps/gateway/build/wire.wasm as
-// last built. scripts/gate.mjs builds once and starts every suite's serves this way, so parallel
+// last built. scripts/gate.ts builds once and starts every suite's serves this way, so parallel
 // serves in one checkout neither queue on the build lock nor see another suite rebuild the web UI
 // (apps/web's ui.test.mjs runs `astro build` into apps/web/dist).
 const prebuilt = process.env.GITHOST_PREBUILT;
 const webDist = prebuilt ? join(prebuilt, "web") : join(root, "apps/web/dist");
-let binary, native, workers;
+let binary: Record<string, Promise<string>>, native: Promise<void>, workers: Promise<void>;
 if (prebuilt) {
   log(`prebuilt: binaries from ${prebuilt}, Workers as built (state in ${state})`);
   const need = [join(prebuilt, "githost-engine"), join(root, "apps/gateway/build/wire.wasm"), join(webDist, "server/wrangler.json")];
   const missing = need.filter((p) => !existsSync(p));
   if (missing.length) {
-    log(`GITHOST_PREBUILT is set but ${missing.join(", ")} is missing: build first (node scripts/build.mjs)`);
+    log(`GITHOST_PREBUILT is set but ${missing.join(", ")} is missing: build first (node scripts/build.ts)`);
     await shutdown(1);
   }
   binary = Object.fromEntries(["githost-engine", "githost-runner"].map((n) => [n, Promise.resolve(join(prebuilt, n))]));
@@ -224,8 +226,8 @@ if (prebuilt) {
   // Build the native services and the Workers in parallel; start each piece as soon as its build is
   // done. "ready" waits for the engine and the gateway, never for the runner.
   const unlock = await lock();
-  const built = {};
-  binary = Object.fromEntries(["githost-engine", "githost-runner"].map((n) => [n, new Promise((r) => (built[n] = r))]));
+  const built: Record<string, (path: string) => void> = {};
+  binary = Object.fromEntries(["githost-engine", "githost-runner"].map((n) => [n, new Promise<string>((r) => (built[n] = r))]));
   native = buildNative({ onBinary: (name, path) => built[name](path) });
   workers = all([buildWasm(), buildWeb()]);
   // The lock is held until every build ends, which for the runner can be after "ready".
@@ -233,7 +235,7 @@ if (prebuilt) {
 }
 // A binary, or the native build's failure if that comes first. Once the engine is built, a
 // failure is the runner's alone.
-const nativeBinary = (name) =>
+const nativeBinary = (name: string): Promise<string> =>
   Promise.race([binary[name], native.then(() => Promise.reject(new Error(`cargo built no ${name}`)))]);
 try {
   await all([
@@ -247,11 +249,11 @@ try {
     }),
   ]);
 } catch (e) {
-  log(`failed: ${e.message}`);
+  log(`failed: ${(e as Error).message}`);
   await shutdown(1);
 }
 
-function startWrangler() {
+function startWrangler(): ChildProcess {
 const wrangler = spawn(
   process.execPath,
   [
@@ -275,7 +277,7 @@ const wrangler = spawn(
     "--var", `RUN_ID:${runId}`,
     "--var", `PUBLIC_ORIGIN:${process.env.PUBLIC_ORIGIN ?? `http://127.0.0.1:${port}`}`,
     "--var", `STRICT:${process.env.STRICT ?? "0"}`,
-    // Demo seeding only (scripts/ui-shots.mjs): lets PUT /api/dev/clock set the time (apps/gateway/src/devclock.ts).
+    // Demo seeding only (scripts/ui-shots.ts): lets PUT /api/dev/clock set the time (apps/gateway/src/devclock.ts).
     "--var", `DEV_CLOCK:${process.env.GITHOST_DEV_CLOCK === "1" ? "1" : "0"}`,
     // test:api's subrequest audit: queue invocations log their subrequests (apps/gateway/src/index.ts).
     "--var", `AUDIT:${process.env.GITHOST_AUDIT === "1" ? "1" : "0"}`,
@@ -296,7 +298,7 @@ const wrangler = spawn(
       .filter(([k, v]) => v && (/^AUTH_(GITHUB|GOOGLE|OIDC)_[A-Z_]+$/.test(k) || k === "ADMIN_CLAIM"))
       .flatMap(([k, v]) => ["--var", `${k}:${v}`]),
     // Plans and billing (apps/gateway/src/plans, src/billing; docs/DEPLOY.md "Plans and limits", "Billing with Stripe"), off unless set: GITHOST_PLANS,
-    // GITHOST_STRIPE_SECRET_KEY, … become PLANS, STRIPE_SECRET_KEY, … (tests/billing, scripts/stripe-check.mjs).
+    // GITHOST_STRIPE_SECRET_KEY, … become PLANS, STRIPE_SECRET_KEY, … (tests/billing, scripts/stripe-check.ts).
     // Prefixed, so a STRIPE_SECRET_KEY in someone's shell never turns billing on by accident.
     ...["PLANS", "STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET", "STRIPE_PORTAL_CONFIGURATION", "STRIPE_API_BASE"].flatMap((k) =>
       process.env[`GITHOST_${k}`] ? ["--var", `${k}:${process.env[`GITHOST_${k}`]}`] : [],
@@ -321,15 +323,15 @@ const wrangler = spawn(
 );
 children.push(wrangler);
 wrangler.on("exit", (c) => (log(`wrangler exited (${c})`), shutdown(1)));
-forward(wrangler.stdout, "[gateway]");
-forward(wrangler.stderr, "[gateway]");
+forward(wrangler.stdout!, "[gateway]");
+forward(wrangler.stderr!, "[gateway]");
 return wrangler;
 }
 
 // Ready when our own gateway answers (only it knows this run's id), and a page request has
 // gone through it to the web UI's service binding and back: that binding connects after the
 // gateway itself starts answering.
-const until = async (probe) => {
+const until = async (probe: () => Promise<boolean>): Promise<void> => {
   for (;;) {
     try {
       if (await probe()) return;
@@ -356,11 +358,11 @@ await until(async () => {
   for (;;) {
     try {
       const res = await fetch(`http://127.0.0.1:${gatewayPort}/internal/mirror/sync`, { method: "POST", headers: { "x-githost-secret": secret } });
-      const body = res.ok ? await res.json() : null;
+      const body = res.ok ? ((await res.json()) as { pending?: number }) : null;
       if (body?.pending === 0) break;
       last = body ? `${body.pending} rows pending` : `HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`;
     } catch (e) {
-      last = e.message;
+      last = (e as Error).message;
     }
     if (Date.now() > deadline) {
       console.error(`error: the D1 read copies didn't sync in 60 s (POST /internal/mirror/sync: ${last})`);
@@ -382,5 +384,5 @@ if (ownRunner)
     .then((bin) => startNative("runner", bin, runnerAddr, "runner", { critical: false, env: { GITHOST_RUNNER_SECRET: runnerSecret } }))
     .then(
       () => log(`runner up on ${runnerUrl} (${since()})`),
-      (e) => log(`runner not started: ${e.message}; serving on without it`),
+      (e: Error) => log(`runner not started: ${e.message}; serving on without it`),
     );

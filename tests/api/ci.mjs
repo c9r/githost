@@ -8,7 +8,7 @@ import { createInterface } from "node:readline";
 import { dirname, join, resolve } from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { staleBinary } from "../../scripts/build.mjs";
+import { staleBinary } from "../../scripts/build.ts";
 
 // crypto_box_seal, as `gh secret set` does it, from the gateway's own dependencies.
 const gw = join(dirname(fileURLToPath(import.meta.url)), "../../apps/gateway");
@@ -1100,7 +1100,7 @@ export async function ciChecks(t) {
 
   // End to end with the real runner (crates/runner), when it is built: the fake runner forwards
   // dispatches for e2e repositories to a runner this test starts with the gateway's secret.
-  // Where the build put it: CARGO_TARGET_DIR when set (scripts/build.mjs), else target/.
+  // Where the build put it: CARGO_TARGET_DIR when set (scripts/build.ts), else target/.
   const bin = join(resolve(gw, "../..", process.env.CARGO_TARGET_DIR || "target"), "release/githost-runner");
   if (!existsSync(bin) || !runner.secret) {
     console.log(`SKIP ci: end to end (no ${bin})`);

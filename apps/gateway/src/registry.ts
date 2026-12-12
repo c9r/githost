@@ -466,7 +466,7 @@ export class Registry extends DurableObject<Env> {
   }
 
   /**
-   * A person's identity as a backup recorded it (scripts/backup.mjs restoreAccounts), with its
+   * A person's identity as a backup recorded it (scripts/backup.ts restoreAccounts), with its
    * times: "missing" when no person has that login here. Its bookmark (identities are mirrored).
    */
   async signinRestoreIdentity(

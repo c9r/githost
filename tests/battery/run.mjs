@@ -22,8 +22,8 @@ import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { performance } from 'node:perf_hooks';
 import { randomBytes } from 'node:crypto';
-import { servePort } from '../port.mjs';
-import { waitForLoad } from '../load.mjs';
+import { servePort } from '../port.ts';
+import { waitForLoad } from '../load.ts';
 
 const SERVE = process.argv.includes('--serve');
 // --serve: PORT if given (and free; taken stops the run), else a free port, and a fresh token
@@ -33,7 +33,7 @@ if (!SERVE && (!(process.env.PORT || URL_) || !process.env.ACCEPTANCE_TOKEN)) {
   console.error('usage: PORT=<port> ACCEPTANCE_TOKEN=<token> node tests/battery/run.mjs\n       BATTERY_URL=<https://host> ACCEPTANCE_TOKEN=<token> node tests/battery/run.mjs\n       [PORT=<port>] [ACCEPTANCE_TOKEN=<token>] node tests/battery/run.mjs --serve');
   process.exit(2);
 }
-// A quieter machine first: timings under heavy load mean nothing (tests/load.mjs).
+// A quieter machine first: timings under heavy load mean nothing (tests/load.ts).
 await waitForLoad();
 const PORT = SERVE ? await servePort() : Number(process.env.PORT);
 const TOKEN = process.env.ACCEPTANCE_TOKEN || randomBytes(16).toString('hex');
