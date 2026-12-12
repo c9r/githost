@@ -1,6 +1,7 @@
 import { defineMiddleware } from "astro:middleware";
 import { BUDGET, Budget } from "../../gateway/src/budget";
 import { ApiError, api } from "./lib/api";
+import { BOOKMARK_COOKIE, Bookmarks } from "./lib/bookmark";
 
 export const SESSION_COOKIE = "githost_session";
 const PUBLIC = new Set(["/signin"]);
@@ -12,7 +13,10 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
   // here, and past the budget the page fails (in every mode: no UI page needs more).
   const budget = new Budget(BUDGET, true);
   budget.label = `UI ${ctx.url.pathname}`;
-  ctx.locals.api = api(session, budget);
+  // Read-your-writes across a redirect: the browser's bookmark goes on every API call, and a
+  // render that wrote hands the new one back (lib/bookmark.ts).
+  const bookmarks = new Bookmarks(ctx.cookies.get(BOOKMARK_COOKIE)?.value ?? null);
+  ctx.locals.api = api(session, budget, bookmarks);
   ctx.locals.me = null;
   const path = ctx.url.pathname;
   const isPublic = PUBLIC.has(path) || path.startsWith("/_astro/") || path === "/favicon.svg";
@@ -45,6 +49,8 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
     return res;
   }
   const res = await next();
+  const set = bookmarks.cookie(ctx.url.protocol === "https:");
+  if (set) res.headers.append("set-cookie", set);
   res.headers.set("x-githost-web-subrequests", String(budget.used));
   res.headers.set("x-content-type-options", "nosniff");
   res.headers.set("referrer-policy", "same-origin");
