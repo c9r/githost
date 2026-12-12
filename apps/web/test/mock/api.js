@@ -105,7 +105,7 @@ const handler = {
     if (p === "/me") return json(me);
     if (p === "/repos") return json(repos);
     if (p === "/agents") return json(principals);
-    if (p === "/pulls" || p === "/reviews") {
+    if (p === "/pulls") {
       const states = q.get("state") && q.get("state") !== "all" ? q.get("state").split(",") : null;
       const list = reviews
         .filter((r) => !states || states.includes(r.state))
@@ -115,7 +115,7 @@ const handler = {
           return { ...r, repo: "atlas", role: "admin", verdicts: d.verdicts.filter((v) => v.revision === r.revision), commentCount: d.comments.length, size };
         })
         .sort((a, b) => (q.get("order") === "waiting" ? a.updatedAt - b.updatedAt : b.updatedAt - a.updatedAt));
-      return json(p === "/pulls" ? { pulls: list, cursor: null } : { reviews: list, cursor: null });
+      return json({ pulls: list, cursor: null });
     }
     let t;
     if ((t = /^\/principals\/([^/]+)\/token$/.exec(p))) {
@@ -175,18 +175,7 @@ const handler = {
     }
     const c = collab({ now, oid, reviews, files, json, req, rest, q, empty });
     if (c) return c;
-    if (rest === "/reviews") {
-      const states = q.get("state")?.split(",");
-      return json(empty ? [] : reviews.filter((r) => !states || states.includes(r.state)));
-    }
-    if ((m = /^\/reviews\/(\d+)(\/\w+)?$/.exec(rest))) {
-      const r = reviews.find((x) => String(x.id) === m[1]);
-      if (!r) return json({ error: "not found" }, 404);
-      if (!m[2]) return json(detail(r));
-      if (m[2] === "/comments") return json({ id: 99, author: "ada", authorKind: "human", ...(await req.json()), revision: r.revision, at: now }, 201);
-      if (m[2] === "/verdicts") return json({ verdict: { by: "ada" }, review: r }, 201);
-      if (m[2] === "/merge") return r.mergeable === "conflict" ? json({ error: "conflict", conflicts: r.conflicts }, 409) : json({ mergedOid: oid(0xcc), method: "fast-forward", review: r });
-    }
+    // The old review routes (/api/reviews, /api/repos/:repo/reviews…) are gone (v0.3.0): 404, as the gateway answers.
     return json({ error: "not found" }, 404);
   },
 };
