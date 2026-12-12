@@ -184,6 +184,14 @@ export default function ActivityFeed({ initial, cursor: start, repo, agent, live
             window.location.href = `/signin?next=${encodeURIComponent(location.pathname)}`;
             return;
           }
+          if (res.status === 410) {
+            // The cursor is from another feed, or past the 90-day window: resume from the head it names.
+            const gone = (await res.json().catch(() => null)) as { cursor?: string } | null;
+            if (gone?.cursor) {
+              cursor.current = gone.cursor;
+              continue;
+            }
+          }
           if (!res.ok) throw new Error(`HTTP ${res.status}`);
           const page = (await res.json()) as EventPage;
           cursor.current = page.cursor || cursor.current;

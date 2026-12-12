@@ -780,7 +780,8 @@ first; `url` is the status's `target_url`, or the check run's page as an origin-
 only on push or review.
 
 ### `GET /api/pulls?state=open,approved&order=recent|waiting&limit=50&after=<cursor>&repo=<name>`
-Pull requests across every repository the caller can read →
+Pull requests the caller holds a role on, across their orgs; with `repo=`, that repository's
+(any public repository's are readable by anyone) →
 `{"pulls": [row], "cursor": string|null}`. A row is `{"id" (the number), "title",
 "description", "source": "refs/pull/<n>/head", "target": "refs/heads/<branch>", "topic",
 "author", "authorKind", "state": "open"|"approved"|"rejected"|"merged"|"closed", "head",
@@ -882,7 +883,7 @@ and `message` (or a default) the body. Defaults: `Merge pull request #<id>: <tit
 `409 {"error": "conflict", "conflicts": [path], "conflictCommit": oid|null}` (review stays
 approved; `conflictCommit` is the head commit whose replay conflicted, for rebase);
 `409 {"error": "stale"}` if the target moved during the merge (retry).
-`review.merged` carries the same `method`. `mergeable` on a review is for `method: "merge"`; a
+The `pull_request` `closed` event carries it as `merge_method`. `mergeable` on a review is for `method: "merge"`; a
 rebase can conflict where a merge doesn't.
 
 ## Issues and pull requests (GitHub's v3 shapes)
@@ -1360,7 +1361,10 @@ for what happened after its cursor when it is ready.
 → `{"events": [event], "cursor"}`. Oldest first. Omit `after` to start from the beginning;
 pass the returned `cursor` next time (it is opaque, and returned even when `events` is
 empty). With `wait` (max 30), if there is nothing new the request is held until an event
-arrives or `wait` seconds pass (the wait happens inside the index, as one call). `repo` and `types` filter. `limit` is at most 1000. `last=N` (max 1000) instead returns the
+arrives or `wait` seconds pass (at most 3 probes of the feed). `repo` and `types` filter.
+Without `repo=`, `/api/events` and `/api/pulls` (and `/api/reviews`) cover what the caller holds
+a role on, across their orgs; with `repo=`, any public repository's are readable by anyone. There
+is no instance-wide feed. `limit` is at most 1000. `last=N` (max 1000) instead returns the
 newest N matching events, oldest first, with the cursor at the head, so a UI can open on recent
 activity and then poll `after=cursor` (ignores `wait`).
 
@@ -1372,7 +1376,11 @@ keep 5 items (the first four and the last), and `notify` keeps 20 participants a
 the repository's: `GET /api/v3/repos/:owner/:repo/events` has its newest 300 events of the last
 90 days, as GitHub's event list. An `after` older than the window gets `410`
 `{message, cursor, documentation_url}`: some events after it have expired. Read the current
-state, then follow the feed from the returned `cursor`.
+state, then follow the feed from the returned `cursor`. A cursor is a position in one feed:
+the caller's own (without `repo=`) or the repository owner's (with it). A cursor from another
+feed gets the same `410`, as does one stored before the feeds moved from one index to one per
+org or person (ARCHITECTURE.md, "Tenant"). Site administrators and the administrator
+token read the built-in `acceptance` org's feed.
 
 Every `GET` works with only the `githost_session` cookie, so browsers can load the feed and
 `raw` links directly.
@@ -1393,20 +1401,20 @@ Every `GET` works with only the `githost_session` cookie, so browsers can load t
 base branch. A refs/for push produces `pull_request` (`opened`, or `synchronize` with
 `revision`) and no `ref.updated`: the head lives at `refs/pull/<n>/head`.
 
-**Deprecated: `review.*`** (until 0.2.0; CHANGELOG.md). The old names for the same acts are
-still recorded, but the feed leaves them out unless `types` names them, and webhooks and
-`/api/v3` events never carry them. Each has a replacement in the pull request family:
+**Removed: `review.*`.** The old names for these acts (`review.opened`, `review.updated`,
+`review.commented`, `review.verdict`, `review.merged`, `review.suggestions_applied`) are gone
+from the feed, even when `types` names them; webhooks and `/api/v3` events never carried them.
+Use their pull request twins:
 
-| deprecated | fields | use |
-|---|---|---|
-| `review.opened` | `review`, `title`, `target`, `head` | `pull_request` `opened` |
-| `review.updated` | `review`, `head`, `revision` | `pull_request` `synchronize` |
-| `review.commented` | `review`, `comment`, `body`, `path`, `line` | `pull_request_review_comment` (on a line) or `issue_comment` |
-| `review.verdict` | `review`, `verdict`, `body` | `pull_request_review` `submitted` |
-| `review.merged` | `review`, `mergedOid`, `method`, `target` | `pull_request` `closed` with `merged: true` |
-| `review.suggestions_applied` | `review`, `comments`, `head` | `pull_request` `synchronize` |
+| removed | use |
+|---|---|
+| `review.opened` | `pull_request` `opened` |
+| `review.updated`, `review.suggestions_applied` | `pull_request` `synchronize` |
+| `review.commented` | `pull_request_review_comment` (on a line) or `issue_comment` |
+| `review.verdict` | `pull_request_review` `submitted` |
+| `review.merged` | `pull_request` `closed` with `merged: true`, `merge_method` |
 
-`review` is the pull request's number. A release that creates its tag produces `ref.updated` (reason
+`number` is the pull request's number. A release that creates its tag produces `ref.updated` (reason
 `release`) too. Webhooks (`…/hooks`, `events: ["release"]` or `["fork"]`) get the same payloads plus
 `repository` and `sender`.
 
@@ -1516,8 +1524,10 @@ at `/<owner>/<name>.git`.
   11 subrequests: authorize() on the fork and on the parent, both states, one engine call.
 
 **Consistency.** Cross-repository views (`/api/events`, `/api/repos/:repo/events`, activity,
-`/api/repos`, `/api/pulls`) read the index, which Cloudflare Queues feed after a write
-returns (Repo DO outbox → `events` → router → `index`). They are eventually consistent: a
+`/api/repos`, `/api/pulls`) read one Tenant (the org's or person's index), which Cloudflare
+Queues feed after a write returns (Repo DO outbox → `events` → router → `index`); a repository
+of another org that you hold a role on reaches your own Tenant one step later. Losing a role
+hides that repository from you in the same request. They are eventually consistent: a
 write shows up there typically within tens of milliseconds locally (median 26 ms, max 50 ms
 in `tests/api`), never before the write itself returned. A client that must see its own
 write polls, or long-polls the feed with `wait`. Per-repository reads (`refs`, `log`,
