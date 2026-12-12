@@ -98,7 +98,10 @@ pub fn changed(db: impl Find + Copy, wants: Vec<Want>) -> Vec<TipPaths> {
             let ok = (|| -> Option<()> {
                 let new = walk.root(w.new)?;
                 let against = w.against.iter().map(|c| walk.root(*c)).collect::<Option<Vec<_>>>()?;
-                walk.diff(&mut BString::default(), Some(new), against.into_iter().map(Some).collect(), false)
+                // Nothing to compare with (the first push to an empty repository): against the
+                // empty tree, so every path is new. The walk always has at least one side.
+                let others: Vec<Option<ObjectId>> = if against.is_empty() { vec![None] } else { against.into_iter().map(Some).collect() };
+                walk.diff(&mut BString::default(), Some(new), others, false)
             })();
             match ok {
                 Some(()) => TipPaths { name: w.name, paths: Some(walk.out), truncated: walk.truncated, reverted: walk.back },
@@ -248,6 +251,8 @@ mod tests {
         assert_eq!(list(&got[1]), ["src/deep/b.ts", "src/deep/c.ts"], "not main's AGENTS.md, merged in");
         assert_eq!(list(&got[2]), ["AGENTS.md"], "the default branch: what the push changed");
         assert_eq!(list(&got[3]), ["src/a.ts", "src/deep/b.ts", "src/deep/c.ts"], "a new branch: against the default tip");
+        let first = paths(&r, vec![want("refs/heads/first", base, &[])]);
+        assert_eq!(list(&first[0]), ["AGENTS.md", "src/a.ts", "src/deep/b.ts"], "nothing to compare with: every path");
         assert!(got.iter().all(|t| !t.truncated));
         // Merging main in sets AGENTS.md to main's version: listed as set back, which drops a row
         // the branch never had (no harm); a merge can't be told from a revert by trees alone.

@@ -959,7 +959,11 @@ fn receive(cfg: &Cfg, repo: &str, r: ReceiveReq, body: &mut dyn Read) -> Res<Rec
         let tp = std::time::Instant::now();
         let wanted: Vec<_> = r.paths.into_iter().filter(|w| tips.iter().any(|t| t.kind == "commit" && t.oid == w.new.to_string())).collect();
         if !wanted.is_empty() {
-            paths = overlap::changed(db, wanted);
+            // Informational: a fault here costs the overlap answer, never the push.
+            paths = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| overlap::changed(db, wanted))).unwrap_or_else(|_| {
+                eprintln!("receive {repo}: overlap paths panicked; none returned");
+                Vec::new()
+            });
             eprintln!("receive {repo}: paths of {} tips in {:?}", paths.len(), tp.elapsed());
         }
         Ok(tips)
