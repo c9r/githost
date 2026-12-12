@@ -1338,7 +1338,7 @@ The principals (agents and people) who work in the caller's space, by login:
 - **An agent calling:** its owner's space, narrowed to the repositories the agent itself reads (a fine-grained token: to its repositories).
 - **Site administrators** are always listed, since they act everywhere.
 - `repos`: the repositories shared with the caller (at most 10 each in the list, 100 for one principal), with that principal's role.
-- Who else works on *another* space's repository is that space's to say. Ask the repository: `GET /api/v3/repos/:owner/:repo/collaborators` (every source, with `sources` saying which, by default; `affiliation=direct` for direct grants), and the repository's People page, `/:owner/:repo/people` (coming).
+- Who else works on *another* space's repository is that space's to say. Ask the repository: `GET /api/v3/repos/:owner/:repo/collaborators` (every source, with `sources` saying which, by default; `affiliation=direct` for direct grants), and the repository's People page, `/:owner/:repo/people` (linked from the code page's "Who has access").
 
 A site administrator gets every principal by name, without `repos` (at most 500 a page); `GET /api/agents/:name` has one principal's repositories. Paged by login, with `Link: rel="next"` while there's more. A page may hold fewer than `limit` and still link a next one, because at most 200 candidates are looked at a call. 3 subrequests (4 with `org`, or for an agent whose owner isn't on its credential).
 
@@ -2378,8 +2378,9 @@ public ones you hold no role on included; that adds 1 + named repositories + own
 access check and one query of the accounts database for the public ones. Best match is
 approximate when `repo:` names repositories you hold no role on (their scores come from another
 index); `sort=updated` is exact. A site administrator
-searches every repository's facts in the accounts database (3 subrequests); to reach a private
-repository you hold no role on, name it with `repo:`.
+searches every public repository (the accounts database keeps public repositories' facts) and
+their own private ones, 3 subrequests; to reach a private repository they hold no role on, they
+name it with `repo:`, which asks that repository's tenant.
 
 ### `GET /api/v3/search/issues?q=<query>&sort=created|updated|comments&order=desc`
 

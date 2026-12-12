@@ -8,7 +8,6 @@
     "bindings": [
       { "name": "REGISTRY", "class_name": "Registry" },
       { "name": "REPO", "class_name": "Repo" },
-      { "name": "SEARCH", "class_name": "Search" },
       { "name": "ACCOUNT", "class_name": "Account" },
       { "name": "INBOX", "class_name": "Inbox" },
       { "name": "TENANT", "class_name": "Tenant" }
@@ -30,7 +29,9 @@
     { "tag": "v8", "new_sqlite_classes": ["Tenant"] },
     // The Index's tables live in the tenants since v0.1.0, which filled them (docs/UPGRADING.md,
     // "Required stops"); v0.2.0 deletes the class and its data.
-    { "tag": "v9", "deleted_classes": ["Index"] }
+    { "tag": "v9", "deleted_classes": ["Index"] },
+    // v0.3.0: the Search DO, off every path since S4 (v0.2.0), and its data.
+    { "tag": "v10", "deleted_classes": ["Search"] }
   ],
   // Events (MODEL.md §5, src/events/queue.ts): Repo DOs send to githost-events; the router fans
   // out with one sendBatch per downstream queue. Batches are bounded so every consumer's
