@@ -11,6 +11,8 @@ Versions are below 1.0. A release that needs something from operators bumps the 
 
 ## Unreleased
 
+- **API:** boards: `GET /api/repos/:repo/record/board[?project=<path>]` reads each project's issue files (Markdown with front matter) into a board, in columns by state and ordered by rank, rolled up from the projects below (50 cards a column, with each column's total). The issue folder, column and order come from `.githost/config` (`issues:` and `board:`); without them there is no board (404). The engine keeps the index current on each push. **Migrations:** Repo migration record/3. No action needed.
+
 ## v0.6.2 (2026-12-13, 81564cd2)
 
 - **UI:** each project in a record has its own page at `/<owner>/<repo>/record/<path>`: its status, its sub-projects and its changes. The name's "i" takes Host Grotesk 600's own dot, the last of the stones. No action needed.
