@@ -53,7 +53,7 @@ pull request twin (`…/pulls…` is `/api/repos/:repo/pulls…` or `/api/v3/rep
 
 ### Upgrades
 
-- **Upgrades:** `pnpm selfhost` records the latest contract an instance is past (its *floor*) alongside the version, and refuses to deploy a checkout below it, even one that doesn't list that contract. Releases from this one on protect a rollback across a contract they've never heard of. Setups from before it don't read the floor: never run `pnpm selfhost` from a checkout older than the instance's latest contract; restore from a point in time instead (docs/SELFHOST.md, "If an upgrade goes wrong").
+- **Upgrades:** `pnpm selfhost` records the latest contract an instance is past (its *floor*) alongside the version, and refuses to deploy a checkout below it, even one that doesn't list that contract. v0.3.0 and later protect a rollback across a contract they've never heard of. Setups from before it don't read the floor: never run `pnpm selfhost` from a checkout older than the instance's latest contract; restore from a point in time instead (docs/SELFHOST.md, "If an upgrade goes wrong").
 
 ## v0.2.0 (2026-12-12, aaf7bbba)
 
