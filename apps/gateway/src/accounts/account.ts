@@ -14,7 +14,7 @@ import account0004 from "../../migrations/account/0004-org-invitations.sql";
 import account0005 from "../../migrations/account/0005-owner-type.sql";
 import account0006 from "../../migrations/account/0006-agent-tree.sql";
 import account0007 from "../../migrations/account/0007-retired.sql";
-import { cascadeOf, handPage, moveChildren, type RetireState, retireNotice } from "./retire";
+import { cascadeOf, handPage, moveChildren, type RetireState, retireNotice, subjectOf } from "./retire";
 import { INVITATION_TTL_MS, INVITATIONS_PER_DAY } from "../repo/access";
 import { alarmBy, pruneByTime, retain, retainBy } from "../retention";
 import { lookupAccounts } from "../registry-client";
@@ -866,8 +866,16 @@ export class Account extends DurableObject<Env> {
         if (page.next === null) Object.assign(s, { phase: "work", after: 0 });
         else s.after = page.next;
       } else {
+        // `to`'s grant and chain, once: each Repo DO resolves its reach from them.
+        if (s.to && !s.toSubject) {
+          const info = await this.env.ACCOUNT.get(this.env.ACCOUNT.idFromName(s.to.login.toLowerCase())).profile();
+          if (info) s.toSubject = subjectOf(info);
+          else s.to = null; // its creator is gone: nobody to hand to
+          this.sql.exec("UPDATE account SET retire = ?", JSON.stringify(s));
+        }
         const page = await handPage(this.env, a, s);
         s.handed += page.handed;
+        s.unreached = (s.unreached ?? 0) + page.unreached;
         s.seen += page.seen;
         if (page.next === null) s.phase = "done";
         else s.after = page.next;

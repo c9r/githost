@@ -3,7 +3,7 @@ import { pitrPrepare, type PitrResult, type PitrTarget } from "./pitr";
 import type { OwnerView } from "./accounts/account";
 import { resolveRef } from "./code/engine";
 import { DurableObject } from "cloudflare:workers";
-import type { Association, RepoPolicy, Subject } from "./auth/can";
+import { type Association, type RepoPolicy, roleOf, type Subject } from "./auth/can";
 import { accountStub, type Env, repoStub } from "./env";
 import type { Warning } from "./plans/plans";
 import { plansOn } from "./plans/plans-config";
@@ -53,7 +53,7 @@ import {
   type Invitation,
   type InviteOutcome,
 } from "./repo/access";
-import type { Action, Role } from "./auth/actions";
+import { type Action, rank, type Role } from "./auth/actions";
 import { JOB_ACTOR } from "./auth/jobtoken";
 import { parseRepo, storageKey } from "./accounts/names";
 import { type Asker, decide, kindOf, subjectHere } from "./auth/authorize";
@@ -2201,6 +2201,23 @@ export class Repo extends DurableObject<Env> {
     return pulls.lineCommentsById(this.sql, n, ids);
   }
 
+  /**
+   * Retiring an agent (V2-3; accounts/retire.ts): its open work on item `n` goes to `to`, its
+   * creator, as far as `to` reaches here. `to`'s role is resolved as a request's would be (its own
+   * rows and its chain's, the owner's facts from this DO's cache, its grant): an assignment needs
+   * read, a review request write. Where it falls short, `from` is still removed and nobody added.
+   */
+  async handBack(a: Actor, n: number, from: { login: string; kind: Kind }, to: Subject): Promise<Result<pulls.HandedBack>> {
+    const chain = (to.chain ?? []).map((c) => c.login);
+    const part = this.policy(to.login, undefined, undefined, chain);
+    const { subject, policy } = await subjectHere((o, l) => this.ownerFacts(o, l, false, chain), part, { subject: to, job: null, meter: null });
+    const read = decide(subject, policy, "issues:read").ok || decide(subject, policy, "pulls:read").ok;
+    const role = policy ? roleOf(subject, policy) : null;
+    const write = read && decide(subject, policy, "pulls:write").ok && !!role && rank(role) >= rank("write");
+    const who = { login: to.login, kind: (to.type === "Bot" ? "agent" : "human") as Kind };
+    return this.tx((db, now) => pulls.handBack(db, a, n, from, who, now, { read, write }));
+  }
+
   /** Every issue and pull request change: one transaction, its events in it. */
   async collab(a: Actor, op: CollabOp): Promise<Result<unknown>> {
     return this.tx((db, now) => collabOp(db, a, op, now));
@@ -2808,8 +2825,6 @@ export type CollabOp =
   | { op: "disableAutoMerge"; n: number; reason: string }
   | { op: "applySuggestions"; n: number; old: string; new: string; comments: number[] }
   | { op: "reviewers"; n: number; who: { login: string; kind: Kind }[]; remove: boolean }
-  // Retiring an agent (api/retire.ts): its open work on item n goes to its creator.
-  | { op: "handBack"; n: number; from: { login: string; kind: Kind }; to: { login: string; kind: Kind } }
   // From collab's queue consumer (pulls/consumer.ts):
   | { op: "commitRefs"; commits: { oid: string; message: string }[]; via?: { pull: number; commit: string } }
   | { op: "crossReferencedFrom"; n: number; source: { type: string; number: number; title: string; pull: boolean; repo: string } }
@@ -2873,8 +2888,6 @@ function collabOp(db: pulls.PullDb, a: Actor, o: CollabOp, now: number): unknown
       return pulls.applySuggestions(db, a, o.n, o, now);
     case "reviewers":
       return pulls.requestReviewers(db, a, o.n, o.who, o.remove, now);
-    case "handBack":
-      return pulls.handBack(db, a, o.n, o.from, o.to, now);
   }
 
 }

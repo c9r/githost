@@ -859,7 +859,7 @@ export function mergePull(
 }
 
 /** What handBack did to one item (the retiring agent's Account DO counts it for its notice). */
-export type HandedBack = { assigned: boolean; reviewer: boolean; authored: boolean; autoMerge: boolean };
+export type HandedBack = { assigned: boolean; reviewer: boolean; authored: boolean; autoMerge: boolean; unreached: boolean };
 
 /**
  * Retiring an agent hands its open work to its creator (program agents-tree.md "Retiring hands
@@ -872,9 +872,11 @@ export type HandedBack = { assigned: boolean; reviewer: boolean; authored: boole
  *   is left alone.
  * The events carry `handed_from`; `to` hears of each even when it's the one retiring `from`.
  * Closed items and roles `to` already holds are skipped, so a retried page changes nothing twice.
+ * `reach` is what `to` may do here (Repo.handBack): an assignment needs read, a review request
+ * write. Short of it, `from` still goes, nobody is added, and `unreached` says so.
  */
-export function handBack(db: PullDb, a: Actor, n: number, from: { login: string; kind: Kind }, to: { login: string; kind: Kind }, now: number): HandedBack {
-  const out: HandedBack = { assigned: false, reviewer: false, authored: false, autoMerge: false };
+export function handBack(db: PullDb, a: Actor, n: number, from: { login: string; kind: Kind }, to: { login: string; kind: Kind }, now: number, reach: { read: boolean; write: boolean }): HandedBack {
+  const out: HandedBack = { assigned: false, reviewer: false, authored: false, autoMerge: false, unreached: false };
   const issue = mustIssue(db.sql, n);
   if (issue.state !== "open") return out;
   const lc = (x: string) => x.toLowerCase();
@@ -889,7 +891,10 @@ export function handBack(db: PullDb, a: Actor, n: number, from: { login: string;
   const r = issue.pull ? pullRow(db.sql, n) : null;
   const authored = !!r && lc(issue.author) === lc(from.login);
   // GitHub's cap of 10 assignees: a full list keeps its people (the notice still names the item).
-  if ((was || authored) && !holds(to.login) && assignees.length - (was ? 1 : 0) < 10) assignIssue(db, a, n, [to], "add", now, ctx);
+  if ((was || authored) && !holds(to.login) && assignees.length - (was ? 1 : 0) < 10) {
+    if (reach.read) assignIssue(db, a, n, [to], "add", now, ctx);
+    else out.unreached = true;
+  }
   out.authored = authored;
   if (!r || r.state === "merged" || r.state === "closed") return out;
   const req = db.sql.exec<{ login: string; kind: Kind }>("SELECT login, kind FROM pull_reviewers WHERE pull = ? AND lower(login) = ? AND kind != 'team'", n, lc(from.login)).toArray()[0];
@@ -897,7 +902,10 @@ export function handBack(db: PullDb, a: Actor, n: number, from: { login: string;
     requestReviewers(db, a, n, [req], true, now, ctx);
     // The author is never requested; nor is someone already requested.
     const already = db.sql.exec("SELECT 1 FROM pull_reviewers WHERE pull = ? AND lower(login) = ?", n, lc(to.login)).toArray().length > 0;
-    if (lc(r.author) !== lc(to.login) && !already) requestReviewers(db, a, n, [to], false, now, ctx);
+    if (lc(r.author) !== lc(to.login) && !already) {
+      if (reach.write) requestReviewers(db, a, n, [to], false, now, ctx);
+      else out.unreached = true;
+    }
     out.reviewer = true;
   }
   const am = db.sql.exec<{ a: string | null }>("SELECT auto_merge AS a FROM reviews WHERE id = ?", n).toArray()[0]?.a;
