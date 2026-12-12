@@ -74,29 +74,32 @@ const rows: Row[] = [
   })),
 ];
 for (const r of rows) if (!r.run && runnerOnly.has(r.name)) r.void = true;
-const BAD = new Set(["failure", "error", "timed_out", "action_required", "cancelled"]);
+const BAD = new Set(["failure", "error", "timed_out", "action_required"]);
+// Canceled isn't failing: it's counted (and the head says so) on its own.
+const CANCELED = "cancelled";
 const WAIT = new Set(["queued", "in_progress", "waiting", "pending"]);
 const counted = rows.filter((r) => !r.void);
 const voided = rows.length - counted.length;
 const bad = counted.filter((r) => BAD.has(r.state)).length;
+const canceled = counted.filter((r) => r.state === CANCELED).length;
 const waiting = counted.filter((r) => WAIT.has(r.state)).length;
 const ok = counted.filter((r) => r.state === "success").length;
-const other = counted.length - bad - waiting - ok;
+const other = counted.length - bad - canceled - waiting - ok;
 // A report that doesn't count leaves its check waiting for githost's run: never "passing".
-const overall = bad ? "failure" : waiting || voided ? "in_progress" : ok ? "success" : "neutral";
-const parts = [bad && `${bad} failing`, waiting && `${waiting} in progress`, voided && `${voided} not counted`, ok && `${ok} successful`, other && `${other} skipped or neutral`].filter(Boolean);
+const overall = bad ? "failure" : canceled ? CANCELED : waiting || voided ? "in_progress" : ok ? "success" : "neutral";
+const parts = [bad && `${bad} failing`, canceled && `${canceled} canceled`, waiting && `${waiting} in progress`, voided && `${voided} not counted`, ok && `${ok} successful`, other && `${other} skipped or neutral`].filter(Boolean);
 const ran = rows.filter((r) => r.run).length;
 const reported = rows.length - ran;
 // Where they came from, after the states: "· 2 run by githost, 1 reported".
 const sources = [ran && `${ran} run by githost`, reported && `${reported} reported`].filter(Boolean).join(", ");
 const roll = `${parts.join(", ")}${sources ? ` · ${sources}` : ""}`;
-const order = (s: string) => (BAD.has(s) ? 0 : WAIT.has(s) ? 1 : s === "success" ? 3 : 2);
+const order = (s: string) => (BAD.has(s) || s === CANCELED ? 0 : WAIT.has(s) ? 1 : s === "success" ? 3 : 2);
 rows.sort((a, b) => order(a.state) - order(b.state) || a.name.localeCompare(b.name));
 const safe = (u: string | null) => (u && (u.startsWith("/") || /^https?:\/\//.test(u)) ? u : null);
 ---
 {rows.length > 0 && row && (
   <div class:list={["checks-req", `checks-${overall}`]} id="checks">
-    <span class="disc" aria-hidden="true"><Icon name={overall === "failure" ? "x" : overall === "in_progress" ? "dot-fill" : overall === "success" ? "check" : "dot-fill"} /></span>
+    <span class="disc" aria-hidden="true"><Icon name={overall === "failure" ? "x" : overall === "cancelled" ? "stop" : overall === "in_progress" ? "dot-fill" : overall === "success" ? "check" : "dot-fill"} /></span>
     <div class="checks-req-main">
       <h3 class="checks-req-t">Checks</h3>
       <p class="checks-req-d">{roll}</p>
@@ -121,7 +124,7 @@ const safe = (u: string | null) => (u && (u.startsWith("/") || /^https?:\/\//.te
 {rows.length > 0 && !row && (
 
   <Box title="Checks" level={level} flush class="checks" id="checks">
-    <p class="checks-roll"><StateLabel kind="run" state={overall} label={overall === "failure" ? "failing" : overall === "in_progress" ? (waiting ? "running" : "waiting") : overall === "success" ? "passing" : "neutral"} size="sm" /> <span>{roll}</span></p>
+    <p class="checks-roll"><StateLabel kind="run" state={overall} label={overall === "failure" ? "failing" : overall === CANCELED ? "canceled" : overall === "in_progress" ? (waiting ? "running" : "waiting") : overall === "success" ? "passing" : "neutral"} size="sm" /> <span>{roll}</span></p>
     <ul class="box-rows">
       {rows.map((r) => {
         const href = safe(r.href);
@@ -154,6 +157,8 @@ const safe = (u: string | null) => (u && (u.startsWith("/") || /^https?:\/\//.te
   .checks-roll { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin: 0; padding: var(--space-1) var(--card-pad) var(--space-3); color: var(--fg-muted); font-size: var(--text-meta); }
   :global(.checks .box-row) { padding: var(--space-2) var(--card-pad); }
   .check-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-3); }
+  /* One column of names: every state cell at least as wide as the widest word, "in progress". */
+  .check-row > :global(.state:first-child) { min-width: 6.75rem; }
   .check-name { flex: 1 1 12rem; min-width: 0; overflow-wrap: anywhere; font-weight: var(--fw-medium); }
   .check-side { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); }
   .check-void { color: var(--fg-attention); font-weight: var(--fw-normal); }
