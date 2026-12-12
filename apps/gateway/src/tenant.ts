@@ -22,7 +22,7 @@ import {
   type RepoSummaryRow,
   slimData,
   TEAM_MEMBERS,
-} from "./events/index-do";
+} from "./events/feed";
 
 /**
  * A tenant's own store (program reads.md, "Tenants: complete isolation"): one Durable Object per
@@ -886,10 +886,18 @@ export class Tenant extends DurableObject<Env> {
 
   /**
    * The repository's row, made if new. A repository deleted is `stale`: late events for it change
-   * nothing (ids are never reused, so a recreated one is another row).
+   * nothing (ids are never reused, so a recreated one is another row). A name has one live
+   * repository, the newest (the larger id): an older one still holding the name is gone even if its
+   * deletion hasn't arrived yet, and an older one's late events are stale.
    */
   private current(rid: number, repo: string): { stale: boolean } {
     this.sql.exec("INSERT OR IGNORE INTO repos (id, repo, owner) VALUES (?, ?, ?)", rid, repo, ownerOf(repo));
+    const newer = this.sql.exec("SELECT 1 FROM repos WHERE lower(repo) = lower(?) AND id > ? LIMIT 1", repo, rid).toArray().length > 0;
+    if (newer) return { stale: true };
+    for (const o of this.sql.exec<{ id: number }>("SELECT id FROM repos WHERE lower(repo) = lower(?) AND id < ? AND deleted = 0", repo, rid).toArray()) {
+      this.applyDeleted(o.id);
+      this.job("repo", o.id);
+    }
     return { stale: this.sql.exec<{ deleted: number }>("SELECT deleted FROM repos WHERE id = ?", rid).one().deleted === 1 };
   }
 
