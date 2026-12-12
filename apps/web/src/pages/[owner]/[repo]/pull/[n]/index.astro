@@ -83,7 +83,6 @@ for (const r of [...reviews.items].sort((a, b) => ms(a.submitted_at) - ms(b.subm
   if (r.state === "APPROVED" || r.state === "CHANGES_REQUESTED") latest.set(r.user.login, r);
   else if (r.state === "DISMISSED" && latest.get(r.user.login)?.id === r.id) latest.delete(r.user.login);
 const counting = [...latest.values()].filter((r) => r.state === "CHANGES_REQUESTED" || r.commit_id === head);
-const protectedBase = (repo.protected ?? []).some((p) => p === pull.base.ref || p === `refs/heads/${pull.base.ref}`);
 
 type Item =
   | { k: "c"; at: number; c: (typeof comments.items)[number] }
@@ -162,7 +161,7 @@ const commenters = [...new Map(reviews.items.filter((r) => r.state === "COMMENTE
         <div class="gutter-item station">
           <span class:list={["station-icon", `tone-${tone}`]} aria-hidden="true"><Icon name={pull.merged ? "git-merge" : pull.state === "closed" ? "git-pull-request-closed" : tone === "success" ? "check" : tone === "danger" ? "x" : "git-pull-request"} /></span>
           <div class="station-card">
-            <MergeBox repo={name} pull={pull} reviews={counting} can={can.can_merge} protectedBase={protectedBase} canComment={can.can_comment.ok} checks={checks?.check_runs ?? []} statuses={status?.statuses ?? []} counts={reviewAct} overlaps={overlaps} required={requiredChecks}>
+            <MergeBox repo={name} pull={pull} reviews={counting} can={can.can_merge} canComment={can.can_comment.ok} checks={checks?.check_runs ?? []} statuses={status?.statuses ?? []} counts={reviewAct} overlaps={overlaps} required={requiredChecks}>
               {pull.state === "open" && !pull.merged && ((checks?.check_runs.length ?? 0) + (status?.statuses.length ?? 0)) > 0 && <ChecksSummary slot="checks" row repo={name} checks={checks?.check_runs ?? []} statuses={status?.statuses ?? []} required={requiredChecks} owners={owners} canApprove={!!me && viewerCan(repo, "actions:write")} />}
             </MergeBox>
             {(pull.state !== "open" || pull.merged) && <ChecksSummary repo={name} checks={checks?.check_runs ?? []} statuses={status?.statuses ?? []} owners={owners} canApprove={!!me && viewerCan(repo, "actions:write")} />}
