@@ -1,14 +1,18 @@
 import * as prov from "./provenance/store";
+import { pitrPrepare, type PitrResult, type PitrTarget } from "./pitr";
 import { resolveRef } from "./code/engine";
 import { DurableObject } from "cloudflare:workers";
 import type { Association } from "./auth/can";
 import { accountStub, type Env, repoStub } from "./env";
+import type { Warning } from "./plans/plans";
+import { plansOn } from "./plans/plans-config";
+import * as PlansCi from "./plans/plans-ci";
 import * as dec from "./repo/decisions";
 import type { Decider, DecisionAct, DecisionKind, PrincipalRef } from "./auth/can";
 import type { Kind } from "./registry";
 import type { IndexedReview, RepoSummaryRow } from "./events/index-do";
 import { advertisePage, lsRefsPage, ZERO_ID } from "./wire";
-import { deletePacks, repackMax, repackPlan } from "./packstore";
+import { deletePacks, packKey, repackMax, repackPlan } from "./packstore";
 import { engineFetch } from "./budget";
 import { pruneCiEvents } from "./ci/events";
 import { ARCHIVE_AFTER_MS, archiveChecks, expireCiLogs, pruneArtifactRows, pruneCacheRows, retentionDays } from "./ci/retention";
@@ -205,6 +209,36 @@ export function quietRefs(updates: { ref: string }[], head: string | null): Set<
 }
 
 export class Repo extends DurableObject<Env> {
+  // ---- point-in-time recovery (src/pitr.ts): an administrator's, through /api/admin/pitr ----
+
+  /** Have the next session start at `to` (a time or a bookmark); the bookmark that undoes it. */
+  pitr(to: PitrTarget): Promise<PitrResult> {
+    return pitrPrepare(this.ctx.storage, to);
+  }
+  /** End this session, so the next request opens the recovered state. The caller sees an error. */
+  restart(): void {
+    this.ctx.abort("point-in-time recovery");
+  }
+  /**
+   * After a recovery: tell the index the repository's state afresh, and report the packs its refs
+   * need that R2 no longer has (a repack after the recovered moment, plus 15 minutes, deleted
+   * them). One R2 list per storage key the packs are under (the repository's own, and a fork's
+   * parents'), at most 4; `missing` is null if there were more, unchecked.
+   */
+  async recovered(): Promise<{ packs: number; missing: string[] | null }> {
+    const packs = this.sql.exec<{ key: string }>("SELECT key FROM packs").toArray().map((p) => p.key);
+    const prefixes = [...new Set(packs.map((k) => packKey(k).replace(/[^/]*$/, "")))];
+    let missing: string[] | null = null;
+    if (prefixes.length <= 4) {
+      const have = new Set<string>();
+      for (const prefix of prefixes) for (const o of (await this.env.PACKS.list({ prefix, limit: 1000 })).objects) have.add(o.key);
+      missing = packs.filter((k) => !have.has(packKey(k)));
+    }
+    touchState(this.sql);
+    await this.flush();
+    return { packs: packs.length, missing };
+  }
+
   private sql: SqlStorage;
   private rel: ReleaseStore;
   private outbox!: Outbox;
@@ -299,6 +333,15 @@ export class Repo extends DurableObject<Env> {
 
   accessInfo(): AccessInfo | null {
     return accessInfo(this.sql);
+  }
+
+  /**
+   * accessInfo, and with `warnings` the owner's plan warnings as last cached here
+   * (setPlanWarnings): one call for the repository's GET.
+   */
+  accessInfoWith(warnings: boolean): { info: AccessInfo | null; planWarnings: { code: string; level: number; plan: string; included: number; refused_at: number; message: string }[] } {
+    const v = warnings && plansOn(this.env) ? this.meta("plans_warnings") : null;
+    return { info: accessInfo(this.sql), planWarnings: v ? JSON.parse(v) : [] };
   }
 
   // Each access change appends its event (MODEL.md §5) in the same transaction, then flushes.
@@ -420,6 +463,11 @@ export class Repo extends DurableObject<Env> {
    */
   async deleteRepo(by: Actor = SYSTEM): Promise<"ok" | "missing" | "busy"> {
     if (!readMeta(this.sql)) return "missing";
+    // Plans: the owner's storage stops counting this repository first, before anything
+    // is announced or wiped, so a failure here leaves the repository whole and the delete
+    // retryable ("busy"). While the delete runs, reportStorage holds off; if it stops short
+    // (events unsent), the hold lifts and the next flush counts the repository again.
+    if (!(await this.uncountStorage())) return "busy";
     // Its last event, sent before the wipe; while events remain unsent (the queue refused) the
     // wipe waits, so the index never misses one. Event seqs carry over the wipe: the index keys
     // events and access by (handle, seq), and a repository recreated under this name continues
@@ -427,7 +475,10 @@ export class Repo extends DurableObject<Env> {
     if (repoIdentity(this.sql)) {
       this.ctx.storage.transactionSync(() => this.emit(by, "repository", { action: "deleted", ...this.forkLinks() }));
       await this.flush();
-      if (this.env.EVENTS && this.sql.exec("SELECT 1 FROM repo_events WHERE sent = 0 LIMIT 1").toArray().length) return "busy";
+      if (this.env.EVENTS && this.sql.exec("SELECT 1 FROM repo_events WHERE sent = 0 LIMIT 1").toArray().length) {
+        this.setMeta("plans_deleting", "");
+        return "busy";
+      }
     }
     const lastSeq = this.sql.exec<{ s: number | null }>("SELECT MAX(seq) AS s FROM repo_events").one().s ?? 0;
     const key = this.meta("key");
@@ -494,8 +545,51 @@ export class Repo extends DurableObject<Env> {
 
 
   /** Queue unsent events and the index state: one sendBatch (src/events/emit.ts). */
-  private flush(): Promise<void> {
-    return this.outbox.flush();
+  private async flush(): Promise<void> {
+    await this.outbox.flush();
+    await this.reportStorage();
+  }
+
+  /**
+   * Plans (src/plans): tell the owner's Account DO this repository's live pack
+   * bytes when they changed since it was last told. Absolute and ordered by a seq of this DO's,
+   * so reports that cross in flight settle on the latest. One call, only when PLANS is set and
+   * the bytes changed; a failed report is tried again at the next flush or alarm.
+   */
+  /** Tell the owner this repository holds nothing (deleteRepo); false if the owner can't be told. */
+  private async uncountStorage(): Promise<boolean> {
+    const m = readMeta(this.sql);
+    const key = this.meta("key");
+    if (!plansOn(this.env) || !m || !key) return true;
+    const seq = Number(this.meta("plans_seq") ?? 0) + 1;
+    this.setMeta("plans_seq", String(seq));
+    try {
+      await accountStub(this.env, m.owner).setRepoStorage(key, `${m.owner}/${m.name}`, 0, seq);
+    } catch (e) {
+      console.error(`plans: storage release for ${key}: ${(e as Error).message}`);
+      return false;
+    }
+    this.setMeta("plans_bytes", "0");
+    this.setMeta("plans_deleting", "1");
+    return true;
+  }
+
+  private async reportStorage(): Promise<void> {
+    if (!plansOn(this.env)) return;
+    const m = readMeta(this.sql);
+    const key = this.meta("key");
+    if (!m || !key || this.meta("plans_deleting")) return;
+    const bytes = this.sql.exec<{ b: number | null }>("SELECT SUM(bytes) AS b FROM packs").one().b ?? 0;
+    if (this.meta("plans_bytes") === String(bytes)) return;
+    const seq = Number(this.meta("plans_seq") ?? 0) + 1;
+    this.setMeta("plans_seq", String(seq));
+    try {
+      const warnings = await accountStub(this.env, m.owner).setRepoStorage(key, `${m.owner}/${m.name}`, bytes, seq);
+      if (Number(this.meta("plans_seq")) === seq) this.setMeta("plans_bytes", String(bytes));
+      this.setPlanWarnings(warnings);
+    } catch (e) {
+      console.error(`plans: storage report for ${key}: ${(e as Error).message}`);
+    }
   }
 
   /** The summary and changed reviews the index needs, and how to clear what was sent. */
@@ -637,7 +731,28 @@ export class Repo extends DurableObject<Env> {
       await retainBy(this.ctx.storage, "ci_logs", Date.now() + retentionDays(this.sql) * 86_400_000);
       await retainBy(this.ctx.storage, "ci_archive", Date.now() + ARCHIVE_AFTER_MS);
     }
+    await this.flushCiCharges();
     return out;
+  }
+
+  /**
+   * Plans: the owner's warnings (past 80% of storage or CI minutes), as the owner's Account DO
+   * last answered this repository. Shown to its administrators in the repository's header, from
+   * what the page already reads: never a call to the owner's DO on a read.
+   */
+  private setPlanWarnings(w: readonly Warning[]): void {
+    const v = w.length ? JSON.stringify(w.map((x) => ({ code: x.code, level: x.level, plan: x.planLabel, included: x.included, refused_at: x.refusedAt, message: x.message }))) : "";
+    if ((this.meta("plans_warnings") ?? "") !== v) this.setMeta("plans_warnings", v);
+  }
+
+  /** Plans: CI minutes recorded here go to the owner's Account DO (plans-ci.ts); retried by the alarm. */
+  private async flushCiCharges(): Promise<void> {
+    if (!plansOn(this.env)) return;
+    const r = await PlansCi.flush(this.sql, this.env, readMeta(this.sql)?.owner ?? null);
+    if (r.warnings) this.setPlanWarnings(r.warnings);
+    if (!r.more) return;
+    const at = await this.ctx.storage.getAlarm();
+    if (at === null || at > Date.now() + 60_000) await this.ctx.storage.setAlarm(Date.now() + 60_000);
   }
 
   async alarm(): Promise<void> {
@@ -647,6 +762,8 @@ export class Repo extends DurableObject<Env> {
     await this.repack();
     await this.collectPacks();
     await this.sweep();
+    await this.reportStorage();
+    await this.flushCiCharges();
     exp.expireExportState(this.sql, Date.now());
     await this.retention(Date.now());
   }
@@ -669,21 +786,36 @@ export class Repo extends DurableObject<Env> {
   // ---- export and restore (repo/export.ts, docs/BACKUP.md) ----
 
   /** Snapshot the repository for an export (one transaction) and describe it. */
-  exportStart(): exp.ExportManifest {
+  async exportStart(): Promise<exp.ExportManifest> {
     exp.expireExportState(this.sql, Date.now());
     const s = this.state();
-    return exp.exportStart(this.ctx.storage, exp.exportedRepo(this.sql, s.key ?? this.meta("key") ?? "", s.head));
+    const m = exp.exportStart(this.ctx.storage, exp.exportedRepo(this.sql, s.key ?? this.meta("key") ?? "", s.head));
+    // The alarm drops the snapshot (and its pins) when its day is up, if nothing wakes it sooner.
+    await this.alarmBy(Date.now() + exp.KEEP_MS + 1);
+    return m;
+  }
+  /** Arm the DO's one alarm for `t`, unless it's already armed sooner. */
+  private async alarmBy(t: number): Promise<void> {
+    const at = await this.ctx.storage.getAlarm();
+    if (at === null || at > t) await this.ctx.storage.setAlarm(t);
   }
   exportManifest(id: string): exp.ExportManifest | null {
     return exp.exportManifest(this.sql, id);
   }
   /** One page of a snapshot table; null when the export or table is unknown. */
-  exportRows(id: string, table: string, after: number): ReturnType<typeof exp.exportRows> {
-    return exp.exportRows(this.sql, id, table, after);
+  exportRows(id: string, table: string, after: number): ReturnType<typeof exp.exportRows> | { gone: string } {
+    try {
+      return exp.exportRows(this.sql, id, table, after);
+    } catch (e) {
+      if (e instanceof exp.ExportGone) return { gone: e.message };
+      throw e;
+    }
   }
-  exportDrop(id: string): boolean {
+  async exportDrop(id: string): Promise<boolean> {
     if (!exp.exportManifest(this.sql, id)) return false;
     exp.exportDrop(this.sql);
+    // Packs it pinned may be due now.
+    if (this.sql.exec("SELECT 1 FROM pack_garbage LIMIT 1").toArray().length) await this.collectPacks();
     return true;
   }
   private restoring<T>(fn: () => T): Result<T> {
@@ -694,9 +826,11 @@ export class Repo extends DurableObject<Env> {
       throw e;
     }
   }
-  restoreStart(m: exp.ExportManifest): Result<string> {
+  async restoreStart(m: exp.ExportManifest): Promise<Result<string>> {
     exp.expireExportState(this.sql, Date.now());
-    return this.restoring(() => exp.restoreStart(this.ctx.storage, m, REPO_MIGRATIONS));
+    const r = this.restoring(() => exp.restoreStart(this.ctx.storage, m, REPO_MIGRATIONS));
+    await this.alarmBy(Date.now() + exp.KEEP_MS + 1); // drops a restore abandoned half way
+    return r;
   }
   restoreManifest(id: string): Result<exp.ExportManifest> {
     return this.restoring(() => exp.restoreManifest(this.sql, id));
@@ -804,8 +938,10 @@ export class Repo extends DurableObject<Env> {
 
   /** Delete merged packs from R2 once no fetch can still be reading them: one batched call. */
   private async collectPacks(): Promise<void> {
+    // Packs a live export snapshot lists wait for it to finish (repo/export.ts pinnedUntil).
+    const pinned = exp.pinnedUntil(this.sql, Date.now());
     const due = this.sql
-      .exec<{ key: string }>("SELECT key FROM pack_garbage WHERE at <= ? ORDER BY at LIMIT 1000", Date.now() - PACK_GRACE_MS)
+      .exec<{ key: string }>(`SELECT key FROM pack_garbage WHERE at <= ? AND ${exp.unpinned(pinned)} ORDER BY at LIMIT 1000`, Date.now() - PACK_GRACE_MS)
       .toArray()
       .map((r) => r.key);
     if (due.length) {
@@ -815,10 +951,12 @@ export class Repo extends DurableObject<Env> {
       else await deletePacks(this.env, due);
       for (const k of due) this.sql.exec("DELETE FROM pack_garbage WHERE key = ?", k);
     }
-    const next = this.sql.exec<{ at: number }>("SELECT min(at) AS at FROM pack_garbage").toArray()[0]?.at;
-    if (next != null) {
+    const next = this.sql.exec<{ at: number | null }>(`SELECT min(at) AS at FROM pack_garbage WHERE ${exp.unpinned(pinned)}`).toArray()[0]?.at;
+    // Pinned packs only: come back when the snapshot's day is up (dropping it earlier sets its own).
+    const wake = next != null ? next + PACK_GRACE_MS : pinned !== null && this.sql.exec("SELECT 1 FROM pack_garbage LIMIT 1").toArray().length ? pinned + 1 : null;
+    if (wake !== null) {
       const at = await this.ctx.storage.getAlarm();
-      if (at === null || at > next + PACK_GRACE_MS) await this.ctx.storage.setAlarm(next + PACK_GRACE_MS);
+      if (at === null || at > wake) await this.ctx.storage.setAlarm(wake);
     }
   }
 
@@ -1058,6 +1196,7 @@ export class Repo extends DurableObject<Env> {
       const now = Date.now();
       prov.recordCommits(this.sql, commits ?? [], a, null, now, session);
     });
+    await this.reportStorage();
     await this.scheduleRepack();
   }
 

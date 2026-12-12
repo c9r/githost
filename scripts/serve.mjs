@@ -288,6 +288,9 @@ const wrangler = spawn(
     ...Object.entries(process.env)
       .filter(([k, v]) => v && (/^AUTH_(GITHUB|GOOGLE|OIDC)_[A-Z_]+$/.test(k) || k === "ADMIN_CLAIM"))
       .flatMap(([k, v]) => ["--var", `${k}:${v}`]),
+    // Plans (apps/gateway/src/plans; docs/DEPLOY.md "Plans and limits"): off unless set. tests/api/plans.mjs sets them.
+    ...(process.env.GITHOST_PLANS ? ["--var", `PLANS:${process.env.GITHOST_PLANS}`] : []),
+    ...(process.env.GITHOST_ENGINE_IDLE_MS ? ["--var", `ENGINE_IDLE_MS:${process.env.GITHOST_ENGINE_IDLE_MS}`] : []),
   ],
   {
     cwd: join(root, "apps/gateway"),

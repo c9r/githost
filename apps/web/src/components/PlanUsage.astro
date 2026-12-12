@@ -1,0 +1,80 @@
+---
+/**
+ * An account's plan and this month's usage (plans; GET /api/v3/user/plan or /orgs/:org/plan):
+ * plain facts, the warnings when usage is past 80% of what the plan includes, and where refusing
+ * starts. Shown only on hosts with plans (Me.plans).
+ *
+ * @example <PlanUsage plan={p} />
+ */
+import Box from "./Box.astro";
+import Flash from "./Flash.astro";
+import Time from "./Time.astro";
+
+export interface PlanWarning {
+  code: "storage_warning" | "ci_minutes_warning";
+  level: 80 | 100;
+  message: string;
+}
+export interface PlanJson {
+  account: string;
+  plan: { name: string; label: string; description: string | null; price: string | null };
+  period: { name: string; start: string; end: string };
+  ci_minutes: { used: number; included: number | null; refused_at: number | null };
+  storage: { used_bytes: number; included_bytes: number | null; refused_at_bytes: number | null };
+  repositories: { included: number | null };
+  agents: { count: number; included: number | null };
+  warnings: PlanWarning[];
+}
+interface Props {
+  plan: PlanJson;
+  /** Heading level of the box title. Default 2. */
+  level?: 2 | 3;
+  id?: string;
+}
+const { plan: p, level = 2, id } = Astro.props;
+const num = (n: number) => n.toLocaleString("en-US");
+const bytes = (n: number) =>
+  n < 1e6 ? `${Math.ceil(n / 1e3)} kB` : n < 1e9 ? `${(n / 1e6).toFixed(n < 1e7 ? 1 : 0)} MB` : `${(n / 1e9).toFixed(n < 1e10 ? 2 : 1).replace(/\.?0+$/, "")} GB`;
+/** The share of what's included used, 0..1, for the bar; null where there is no limit. */
+const share = (used: number, included: number | null) => (included === null ? null : included === 0 ? 1 : Math.min(1, used / included));
+const minutesShare = share(p.ci_minutes.used, p.ci_minutes.included);
+const storageShare = share(p.storage.used_bytes, p.storage.included_bytes);
+const month = new Date(p.period.start).toLocaleString("en-US", { month: "long", timeZone: "UTC" });
+---
+<Box title={`${p.plan.label} plan`} level={level} id={id}>
+  <div class="stack">
+    {p.warnings.map((w) => (
+      <Flash variant="attention" title={w.level === 100 ? "Over what the plan includes." : "Nearly at what the plan includes."} live={false}>{w.message}</Flash>
+    ))}
+    {(p.plan.price || p.plan.description) && <p>{[p.plan.price, p.plan.description].filter(Boolean).join(". ")}</p>}
+    <dl class="facts">
+      <dt>CI minutes in {month}</dt>
+      <dd>
+        {num(p.ci_minutes.used)}{p.ci_minutes.included === null ? <span class="muted"> no limit</span> : ` of ${num(p.ci_minutes.included)}`}
+        {minutesShare !== null && <span class="plan-bar" aria-hidden="true"><span style={`width: ${(minutesShare * 100).toFixed(1)}%`}></span></span>}
+      </dd>
+      <dt>Storage</dt>
+      <dd>
+        {bytes(p.storage.used_bytes)}{p.storage.included_bytes === null ? <span class="muted"> no limit</span> : ` of ${bytes(p.storage.included_bytes)}`}
+        {storageShare !== null && <span class="plan-bar" aria-hidden="true"><span style={`width: ${(storageShare * 100).toFixed(1)}%`}></span></span>}
+      </dd>
+      {p.repositories.included !== null && <><dt>Repositories</dt><dd>up to {num(p.repositories.included)}</dd></>}
+      {p.agents.included !== null && <><dt>Agents</dt><dd>{num(p.agents.count)} of {num(p.agents.included)}</dd></>}
+      <dt>CI minutes start again</dt>
+      <dd><Time at={Date.parse(p.period.end)} format="long" /> (UTC)</dd>
+    </dl>
+    <p class="muted">
+      A CI minute is a minute of one job running, rounded up per job.
+      Past 80% and 100% of what the plan includes, githost says so here, in your notifications and on every push.
+      {p.ci_minutes.refused_at !== null && <>New CI runs wait from {num(p.ci_minutes.refused_at)} minutes; jobs already running always finish. </>}
+      {p.storage.refused_at_bytes !== null && <>Pushes wait from {bytes(p.storage.refused_at_bytes)} stored. </>}
+      Pushes never count against minutes. Clones, fetches and the API keep working, and nothing is deleted.
+    </p>
+  </div>
+</Box>
+<style>
+  /* A limit's share as a thin neutral bar (design-director, 2026-12-11): ink on the inset surface,
+     square ends, no warning colors as it fills; the text carries the number. */
+  .plan-bar { display: block; height: 4px; margin-block: var(--space-1); background: var(--bg-inset); }
+  .plan-bar > span { display: block; height: 100%; background: var(--fg-default); }
+</style>

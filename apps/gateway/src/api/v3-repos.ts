@@ -125,7 +125,7 @@ async function patchRepo(c: V3Ctx): Promise<Response> {
 async function removeRepo(c: V3Ctx): Promise<Response> {
   if (c.full!.owner.toLowerCase() === ACCEPTANCE_ORG) ghFail(403, "acceptance repositories can't be deleted");
   const r = await deleteRepo(c.env, c.full!, c.policy!.ownerType, actor(c));
-  if (r === "busy") return ghJson({ message: "the repository's events are still being sent; retry", documentation_url: "https://docs.github.com/rest", status: "503" }, 503, { "retry-after": "5" });
+  if (r === "busy") return ghJson({ message: "The repository couldn't be deleted just now, and nothing was removed. Retry in a few seconds.", documentation_url: "https://docs.github.com/rest", status: "503" }, 503, { "retry-after": "5" });
   return r === "ok" ? noContent() : ghFail(404, "Not Found");
 }
 

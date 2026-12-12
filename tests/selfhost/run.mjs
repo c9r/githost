@@ -21,6 +21,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { dockerfileInputs, imageTag, root } from "../../scripts/selfhost/images.mjs";
 import { parseJsonc } from "../../scripts/selfhost/jsonc.mjs";
+import { StillFilling, migrate } from "../../scripts/selfhost/migrate.mjs";
 import { resourcesOf } from "../../scripts/selfhost/render.mjs";
 
 const dir = mkdtempSync(join(tmpdir(), "githost-selfhost-test-"));
@@ -28,9 +29,9 @@ let failures = 0;
 let built = process.argv.includes("--no-build");
 const t0 = Date.now();
 
-function check(name, fn) {
+async function check(name, fn) {
   try {
-    fn();
+    await fn();
     console.log(`ok   ${name}`);
   } catch (e) {
     failures++;
@@ -72,7 +73,7 @@ const production = parseJsonc(readFileSync(join(root, "apps/gateway/wrangler.pro
 
 // 1. main's template, fresh.
 let r1;
-check("main's template on a fresh account: creates everything, deploys gateway (no WEB), web, gateway", () => {
+await check("main's template on a fresh account: creates everything, deploys gateway (no WEB), web, gateway", () => {
   r1 = selfhost("main", ["--host", "git.example.com", "--config", join(dir, "main.jsonc"), "--state", join(dir, "main-state.json")]);
   const res = resourcesOf(production);
   for (const q of res.queues) assert(r1.created.includes(`queue ${q}`), `queue ${q} not created`);
@@ -96,7 +97,7 @@ const acmeCfg = join(dir, "acme.jsonc");
 writeFileSync(acmeCfg, JSON.stringify({ signin: { github: { clientId: "Iv1.abc" }, oidc: { issuer: "https://idp.example.com", clientId: "githost", name: "Okta" } }, rateLimitNamespace: "4242" }));
 const acmeArgs = ["--host", "code.acme.dev", "--prefix", "acme", "--acceptance", "--config", acmeCfg, "--template", fixturePath, "--state", join(dir, "acme-state.json")];
 let r2;
-check("D1, prefix, sign-in and acceptance: databases created and rendered, names prefixed, secrets generated", () => {
+await check("D1, prefix, sign-in and acceptance: databases created and rendered, names prefixed, secrets generated", () => {
   r2 = selfhost("acme", acmeArgs);
   assert(r2.created.includes("D1 acme-accounts") && r2.created.includes("D1 acme-index"), `D1 not created: ${r2.created}`);
   assert(r2.created.includes("D1 acme-accounts read replication") && r2.created.includes("D1 acme-index read replication"), `read replication not turned on: ${r2.created}`);
@@ -132,7 +133,7 @@ check("D1, prefix, sign-in and acceptance: databases created and rendered, names
 });
 
 // 3. The upgrade: the same command again.
-check("rerun (the upgrade): creates nothing, keeps every secret but SETUP_TOKEN, deploys gateway then web", () => {
+await check("rerun (the upgrade): creates nothing, keeps every secret but SETUP_TOKEN, deploys gateway then web", () => {
   const r3 = selfhost("acme-again", acmeArgs);
   eqSet(r3.created, [], "created");
   eqSet(r3.put, ["SETUP_TOKEN"], "secrets set");
@@ -140,12 +141,12 @@ check("rerun (the upgrade): creates nothing, keeps every secret but SETUP_TOKEN,
   assert(deploys(r3).join(" ") === "wrangler.selfhost-dry-run.jsonc wrangler.selfhost-dry-run.json", `deploy order: ${deploys(r3)}`);
 });
 
-check("--new-claim: a new claim, nothing else new", () => {
+await check("--new-claim: a new claim, nothing else new", () => {
   const r4 = selfhost("acme-claim", [...acmeArgs, "--new-claim"]);
   eqSet(r4.put, ["SETUP_TOKEN", "ADMIN_CLAIM"], "secrets set");
 });
 
-check("--rotate: replaces exactly the secrets named; refuses ones it can't make", () => {
+await check("--rotate: replaces exactly the secrets named; refuses ones it can't make", () => {
   const r = selfhost("acme-rotate", [...acmeArgs, "--rotate", "INTERNAL_SECRET", "--rotate", "JOB_TOKEN_KEYS"]);
   eqSet(r.put, ["SETUP_TOKEN", "INTERNAL_SECRET", "JOB_TOKEN_KEYS"], "secrets set");
   let refused = false;
@@ -157,7 +158,7 @@ check("--rotate: replaces exactly the secrets named; refuses ones it can't make"
   assert(refused, "--rotate of a provider's secret wasn't refused");
 });
 
-check("private images: GITHOST_GHCR_TOKEN reaches the source registry's token endpoint, and nothing keeps it", () => {
+await check("private images: GITHOST_GHCR_TOKEN reaches the source registry's token endpoint, and nothing keeps it", () => {
   const token = "ghp_dryrunonly0123456789";
   const r = selfhost("acme-private", acmeArgs, { GITHOST_GHCR_TOKEN: token, GITHOST_GHCR_USER: "acme-bot" });
   eqSet(r.put, ["SETUP_TOKEN"], "secrets set");
@@ -165,7 +166,131 @@ check("private images: GITHOST_GHCR_TOKEN reaches the source registry's token en
     assert(!readFileSync(f, "utf8").includes(token), `the token was written to ${f}`);
 });
 
-check("the instance config keeps what it was given, and other projects' keys", () => {
+// 4. Versions and required stops (scripts/selfhost/stops.mjs), against this checkout's own history:
+// the stop is HEAD~1, so HEAD is past it.
+const rev = (r) => execFileSync("git", ["-C", root, "rev-parse", r], { encoding: "utf8" }).trim();
+const head = rev("HEAD");
+const record = (stateFile, bucket) => {
+  const raw = JSON.parse(readFileSync(stateFile, "utf8")).r2[bucket]?.objects?.["selfhost/deployed.json"];
+  return raw ? JSON.parse(raw) : null;
+};
+const setRecord = (stateFile, bucket, value) => {
+  const st = JSON.parse(readFileSync(stateFile, "utf8"));
+  st.r2[bucket].objects ??= {};
+  if (value) st.r2[bucket].objects["selfhost/deployed.json"] = JSON.stringify(value);
+  else delete st.r2[bucket].objects["selfhost/deployed.json"];
+  writeFileSync(stateFile, JSON.stringify(st));
+};
+await check("version: every run records what it deployed in the instance's bucket, after deploying", () => {
+  const m = record(join(dir, "main-state.json"), "githost-packs");
+  assert(m?.commit === head && (m.version === head || /^v\d/.test(m.version)), `main's record: ${JSON.stringify(m)}`);
+  const a = record(join(dir, "acme-state.json"), "acme-packs");
+  assert(a?.commit === head, `acme's record: ${JSON.stringify(a)}`);
+  const put = r1.log.findIndex((l) => l.effect === "write");
+  const lastDeploy = r1.log.findLastIndex((l) => l.effect === "deploy");
+  assert(put > lastDeploy, "the record was written before the deploy");
+});
+
+await check("required stops: refuses to skip one, says how; passes a new instance, one at the stop, and --deployed", () => {
+  const stops = { GITHOST_SELFHOST_STOPS: rev("HEAD~1") };
+  const st = join(dir, "acme-state.json");
+  const refused = (name, args = acmeArgs) => {
+    try {
+      selfhost(name, args, stops);
+    } catch (e) {
+      return e.message;
+    }
+    return null;
+  };
+  // An instance that runs a version before the stop.
+  setRecord(st, "acme-packs", { version: rev("HEAD~2"), commit: rev("HEAD~2") });
+  const before = refused("stop-before");
+  assert(before && /required stop/.test(before) && /git checkout/.test(before), `skipping a stop wasn't refused: ${before}`);
+  assert(record(st, "acme-packs").commit === rev("HEAD~2"), "a refused run changed the record");
+  // An existing instance with no record (deployed before records): refused, unless told.
+  setRecord(st, "acme-packs", null);
+  const none = refused("stop-unrecorded");
+  assert(none && /no record/.test(none) && /--deployed/.test(none), `an unrecorded instance wasn't refused: ${none}`);
+  const told = selfhost("stop-told", [...acmeArgs, "--deployed", rev("HEAD~1")], stops);
+  assert(record(st, "acme-packs").commit === head, "--deployed: not recorded");
+  assert(/over /.test(told.stdout), "--deployed: no version line");
+  // At the stop: passes.
+  setRecord(st, "acme-packs", { version: rev("HEAD~1"), commit: rev("HEAD~1") });
+  selfhost("stop-at", acmeArgs, stops);
+  // A new instance passes whatever it deploys.
+  selfhost("stop-new", ["--host", "new.example.com", "--prefix", "fresh", "--config", join(dir, "fresh.jsonc"), "--state", join(dir, "fresh-state.json")], stops);
+  assert(record(join(dir, "fresh-state.json"), "fresh-packs")?.commit === head, "the new instance wasn't recorded");
+});
+
+// 5. The post-deploy sync outlasting its token (scripts/selfhost/migrate.mjs).
+await check("sync: pages until pending 0; stops, saying rerun, when the token runs out or is refused; waits out a blip", async () => {
+  // A route that needs `pages` calls; `script` overrides answers by call number (1-based).
+  const route = (pages, script = {}) => {
+    let calls = 0;
+    const f = async () => {
+      calls++;
+      const s = script[calls];
+      if (s === "down") throw Object.assign(new Error("fetch failed"), { cause: { code: "ECONNREFUSED" } });
+      if (s) return { ok: false, status: s, text: async () => "not found" };
+      const left = Math.max(0, pages - calls);
+      return { ok: true, status: 200, json: async () => ({ accounts: { pending: 0 }, index: { pending: left }, pending: left }) };
+    };
+    f.calls = () => calls;
+    return f;
+  };
+  let clock = 0;
+  const now = () => clock;
+  const sleep = async (ms) => void (clock += ms);
+  const tick = (f, ms) => async (...a) => ((clock += ms), f(...a));
+  // Done in many pages.
+  let f = route(400);
+  const done = await migrate("https://h", "t", { expiresAt: 30 * 60_000, fetch: f, now, sleep });
+  assert(f.calls() === 400 && done.some(([k]) => k === "index"), `pages: ${f.calls()}`);
+  // A backfill longer than the token: 10 s a page, 30 minutes of token, 10,000 pages.
+  clock = 0;
+  f = route(10_000);
+  let e = await migrate("https://h", "t", { expiresAt: 30 * 60_000, fetch: tick(f, 10_000), now, sleep }).catch((x) => x);
+  assert(e instanceof StillFilling && /still filling its indexes/.test(e.message) && /rerun `pnpm selfhost` to continue/.test(e.message), `token expiry: ${e?.message}`);
+  assert(f.calls() < 180 && e.pending > 0, `it kept calling past the token (${f.calls()} calls, pending ${e.pending})`);
+  // The route refuses the token after progress (expired early, or a newer run replaced it).
+  clock = 0;
+  f = route(50, { 7: 404 });
+  e = await migrate("https://h", "t", { expiresAt: 30 * 60_000, fetch: f, now, sleep }).catch((x) => x);
+  assert(e instanceof StillFilling && e.pending === 44, `404 after progress: ${e?.message}`);
+  // Before the first page, 404 and unreachable are the deploy settling: wait, then carry on.
+  clock = 0;
+  f = route(3, { 1: "down", 2: 404, 3: 404 });
+  await migrate("https://h", "t", { expiresAt: 30 * 60_000, fetch: f, now, sleep });
+  // A blip late in a long sync doesn't fail it: the wait counts from the last good page.
+  clock = 0;
+  f = route(200, { 150: "down", 151: 502 });
+  await migrate("https://h", "t", { expiresAt: 60 * 60_000, fetch: tick(f, 5_000), now, sleep });
+  // A host that never answers fails plainly, not as "still filling".
+  clock = 0;
+  e = await migrate("https://h", "t", { expiresAt: 30 * 60_000, fetch: route(3, Object.fromEntries([...Array(100)].map((_, i) => [i + 1, "down"]))), now, sleep }).catch((x) => x);
+  assert(e && !(e instanceof StillFilling) && /for 5 minutes/.test(e.message), `never answering: ${e?.message}`);
+});
+
+await check("sync, end to end: a first run whose token runs out prints the claim, exits 1 without a record; the rerun finishes", () => {
+  const args = ["--host", "big.example.com", "--prefix", "big", "--acceptance", "--config", join(dir, "big.jsonc"), "--state", join(dir, "big-state.json")];
+  let out = null;
+  try {
+    selfhost("big-first", args, { GITHOST_SELFHOST_DRY_SYNC: "50,5" });
+  } catch (x) {
+    out = x.message;
+  }
+  assert(out && /exited 1/.test(out), "a run that didn't finish the sync didn't exit 1");
+  assert(/still filling its indexes/.test(out) && /rerun `pnpm selfhost`/.test(out), `no rerun message: ${out}`);
+  assert(/signin\/claim\?code=/.test(out) && /ACCEPTANCE_TOKEN/.test(out), "the claim link and acceptance token weren't printed");
+  assert(!/Dry run complete/.test(out), "reported complete");
+  assert(record(join(dir, "big-state.json"), "big-packs") === null, "a run that didn't finish recorded a version");
+  const r = selfhost("big-rerun", args, { GITHOST_SELFHOST_DRY_SYNC: "3" });
+  eqSet(r.put, ["SETUP_TOKEN"], "the rerun's secrets");
+  assert(/every store migrated and filled/.test(r.stdout), "the rerun didn't finish the sync");
+  assert(record(join(dir, "big-state.json"), "big-packs")?.commit === head, "the rerun didn't record");
+});
+
+await check("the instance config keeps what it was given, and other projects' keys", () => {
   const cfg = parseJsonc(readFileSync(acmeCfg, "utf8"));
   assert(cfg.host === "code.acme.dev" && cfg.prefix === "acme" && cfg.acceptance === true, JSON.stringify(cfg));
   // The dry run's account is pretend: saved, it would stop the real run that follows.
@@ -174,7 +299,7 @@ check("the instance config keeps what it was given, and other projects' keys", (
 });
 
 // 5. Images.
-check("image tags: every Dockerfile input is hashed; a change to one changes the tag", () => {
+await check("image tags: every Dockerfile input is hashed; a change to one changes the tag", () => {
   for (const img of resourcesOf(production).images) {
     const df = join("apps/gateway", img.dockerfile).replace(/^apps\/gateway\/\.\.\/\.\.\//, "");
     const inputs = dockerfileInputs(df);
@@ -211,7 +336,7 @@ check("image tags: every Dockerfile input is hashed; a change to one changes the
   assert(threw, "COPY . wasn't refused");
 });
 
-check("the images workflow builds every image the template names, tagged by scripts/selfhost/images.mjs", () => {
+await check("the images workflow builds every image the template names, tagged by scripts/selfhost/images.mjs", () => {
   const wf = readFileSync(join(root, ".github/workflows/images.yml"), "utf8");
   for (const img of resourcesOf(production).images) {
     const df = img.dockerfile.replace(/^\.\.\/\.\.\//, "");

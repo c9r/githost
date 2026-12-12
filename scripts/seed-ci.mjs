@@ -70,6 +70,9 @@ export async function seedCi({ base, admin, human, runner }) {
     await req("POST", `${V3}/actions/workflows/${workflow}/dispatches`, { headers: bearer(human.token), body: { ref } });
     // Pushes dispatch too (through the events queue, at any moment): pick this one by kind.
     const d = await dispatched(from, (x) => x.event === "workflow_dispatch" && x.workflow === `.github/workflows/${workflow}` && !x.rerun, workflow);
+    // The wait above is wall-clock time (the host's clock runs on from `m`): back to `m`, so the
+    // run starts (run_started_at) at a fixed offset from SEED_NOW and its "Took" repeats every seed.
+    await clock(m);
     return internal("POST", "/internal/ci/runs", {
       dispatchId: d.dispatchId, repo: d.repo, workflowPath: `.github/workflows/${workflow}`, workflowName: name, sha: d.sha, ref: d.ref, event, actor: d.actor, jobs,
     });
@@ -175,6 +178,7 @@ export async function seedCi({ base, admin, human, runner }) {
     const from = runner.dispatches.length;
     await req("POST", `${V3}/actions/runs/${bad.runId}/rerun-failed-jobs`, { headers: bearer(human.token) });
     const rd = await dispatched(from, (x) => x.rerun?.runId === bad.runId, "the re-run");
+    await clock(2 * 60); // as run(): the re-run starts at a fixed offset, not after the wait
     const r = await internal("POST", "/internal/ci/runs", {
       dispatchId: rd.dispatchId, repo: rd.repo, workflowPath: ".github/workflows/ci.yml", workflowName: "CI", sha: rd.sha, ref: rd.ref, event: rd.event, actor: rd.actor, runId: bad.runId, jobs: CI_JOBS,
     });
@@ -187,8 +191,11 @@ export async function seedCi({ base, admin, human, runner }) {
   const docs = await step("Docs #1 (cancelled)", async () => {
     const r = await run("docs.yml", "Docs", "main", [{ key: "site", name: "Build the docs site", needs: [] }], 70);
     await internal("POST", J(r.jobIds.site), { status: "in_progress", startedAt: iso(at(70)), steps: [{ number: 1, name: "Build", status: "in_progress", startedAt: iso(at(70)) }] });
-    await req("POST", `${V3}/actions/runs/${r.runId}/cancel`, { headers: bearer(human.token) });
     const site = story("Build the docs site", [{ name: "Build", run: "pnpm docs:build", lines: ["Rendering 14 pages…", "##[warning]docs/api.md: heading levels skip from h1 to h3"], secs: 20, conclusion: "cancelled" }], 70);
+    // Cancelled at the build's end, by the seed's clock rather than however long the calls above
+    // took: the run's updated_at, and so its "Took", is the same every seed.
+    await clock((T0 - site.end) / 60_000);
+    await req("POST", `${V3}/actions/runs/${r.runId}/cancel`, { headers: bearer(human.token) });
     await internal("PUT", L(r.jobIds.site), undefined, `${site.text}${iso(site.end)} ##[error]The run was cancelled.\n`);
     await internal("POST", J(r.jobIds.site), { status: "completed", conclusion: "cancelled", completedAt: iso(site.end), steps: site.steps });
     return r;
