@@ -50,7 +50,7 @@ const note = flash(Astro.url);
             <p class="pr-name">{name ?? login} <Label size="sm">{kind}</Label></p>
             <p class="pr-meta">
               <span class="mono">{login}</span>
-              {owner && <> · for <a href={orgPath(owner)}>{owner}</a></>}
+              {owner && <> · works with <a href={orgPath(owner)}>{owner}</a></>}
               {since && <> · joined <Time at={since} format="long" /></>}
             </p>
           </div>

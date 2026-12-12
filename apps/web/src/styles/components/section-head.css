@@ -1,0 +1,50 @@
+/* ---- SectionHead: a section's head above its sheet. The h2, a quiet count after it, and at its
+   right one see-all link or the section's actions. A line of description may follow it (.sec-sub).
+   (shell.css's older .section-head folds into this when the pages using it land.) */
+.sec-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+.sec-head h2 {
+  margin: 0;
+  font-size: var(--text-lg);
+  font-weight: var(--fw-semibold);
+  letter-spacing: -0.012em;
+}
+.sec-acts {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+.sec-acts form {
+  margin: 0;
+}
+.sec-sub {
+  margin: calc(-1 * var(--space-2)) 0 0;
+  font-size: var(--text-sm);
+  color: var(--fg-muted);
+}
+/* The quiet count after a head: a number, not a pill (Counter is for tabs and filters). */
+.count-quiet {
+  font-size: var(--text-sm);
+  font-weight: var(--fw-normal);
+  color: var(--fg-subtle);
+  margin-left: var(--space-1);
+  letter-spacing: 0;
+}
+/* A section's see-all link: muted at UI size, no underline; clay and underlined on hover. */
+.see-all {
+  font-size: var(--text-sm);
+  color: var(--fg-muted);
+  text-decoration: none;
+  min-height: 24px;
+  display: inline-flex;
+  align-items: center;
+}
+.see-all:is(:hover, :focus-visible) {
+  color: var(--fg-accent);
+  text-decoration: underline;
+}

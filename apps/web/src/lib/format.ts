@@ -228,6 +228,19 @@ export function ciState(status: string, conclusion: string | null | undefined): 
   if (status !== "completed") return status === "in_progress" ? "in_progress" : status === "waiting" ? "waiting" : "queued";
   return conclusion ?? "neutral";
 }
+/**
+ * A finished job's steps as they ended. If the runner went quiet, githost ends the job (failure, or
+ * cancelled) but its open step stays "in progress": that step ends with the job, at the job's end.
+ */
+export function settledSteps<S extends { status: string; conclusion: string | null; completed_at: string | null }>(
+  job: { status: string; conclusion: string | null; completed_at: string | null; steps: S[] },
+): S[] {
+  if (job.status !== "completed") return job.steps;
+  return job.steps.map((s) => (s.status === "completed" ? s : { ...s, status: "completed", conclusion: s.status === "queued" ? "skipped" : job.conclusion === "cancelled" ? "cancelled" : "failure", completed_at: s.status === "queued" ? null : job.completed_at }) as S);
+}
+/** What a run's title says: what ran (display_title) when it says more than the workflow's name. */
+export const runTitle = (r: { name: string; run_number: number; display_title?: string }) =>
+  r.display_title && r.display_title !== r.name ? r.display_title : `${r.name} #${r.run_number}`;
 /** The word a person reads for a ciState. */
 export const ciWord = (state: string) =>
   (({ in_progress: "in progress", timed_out: "timed out", action_required: "needs action", cancelled: "canceled", success: "success", failure: "failure" }) as Record<string, string>)[state] ??

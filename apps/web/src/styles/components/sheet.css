@@ -1,0 +1,47 @@
+/* ---- Sheet: the surface everything sits on. A hairline, the canvas and the card's lift, square.
+   A sheet holds rows (.sheet-rows of ItemRows), groups of rows under a small head
+   (.sheet-group), or a body. docs/UI.md "Sheet". */
+.sheet {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--border-default);
+  background: var(--bg-canvas);
+  box-shadow: var(--shadow-card);
+}
+/* Padded: a sheet that holds one item of its own (a card), not rows. */
+.sheet.padded {
+  padding: var(--space-4) var(--card-pad);
+}
+/* Tone: the edge mixed toward a role, for a sheet whose state is the point (ready to merge). */
+.sheet.tone-success {
+  border-color: color-mix(in oklab, var(--fg-success) 35%, var(--border-default));
+}
+.sheet-rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+/* Groups of rows in one sheet: a hairline between groups, each under a small muted head. */
+.sheet-group + .sheet-group {
+  border-top: 1px solid var(--border-default);
+}
+.sheet-group-h {
+  margin: 0;
+  padding: var(--space-3) var(--card-pad) 0;
+  font-size: var(--text-meta);
+  font-weight: var(--fw-semibold);
+  color: var(--fg-muted);
+}
+.sheet-group > .sheet-rows {
+  padding-bottom: var(--space-1);
+}
+/* A stack of separate sheets (cards), each its own surface. */
+.sheet-stack {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}

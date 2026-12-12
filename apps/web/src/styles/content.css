@@ -305,6 +305,17 @@ pre.cmd {
   font-weight: var(--fw-semibold);
   overflow-wrap: anywhere;
 }
+/* A changed file's head (Diff and collab's FileDiff): the path in mono, its directory muted and its
+   name in ink; the status; +/− and GitHub's five blocks at the right. */
+.file > header .fd-path { margin: 0; font-family: var(--font-mono); font-size: var(--text-xs); font-weight: var(--fw-normal); overflow-wrap: anywhere; }
+.fd-dir { color: var(--fg-muted); }
+.fd-name { color: var(--fg-default); font-weight: var(--fw-semibold); }
+.fd-stat { display: inline-flex; align-items: center; gap: var(--space-1); margin-left: auto; font-family: var(--font-mono); font-size: var(--text-xs); }
+.fd-stat .adds, .fd-stat .dels { font-weight: var(--fw-medium); }
+.fd-bar { display: inline-flex; gap: 2px; margin-left: var(--space-1); }
+.fd-b { width: 8px; height: 8px; border-radius: 2px; background: var(--bg-neutral); }
+.fd-a { background: var(--bg-success-emphasis); }
+.fd-d { background: var(--bg-danger-emphasis); }
 .file .body {
   overflow-x: auto;
   position: relative; /* contains its absolutely placed sr-only text, so that can't widen the page */
@@ -548,7 +559,7 @@ table.code tr.note td {
   position: relative; /* contains its absolutely placed sr-only text, so that can't widen the page */
   font-size: 85%;
   line-height: 1.45;
-  background: var(--bg-subtle);
+  background: var(--bg-inset);
   border: 1px solid var(--border-muted);
   border-radius: var(--radius-md);
 }
@@ -573,7 +584,7 @@ table.code tr.note td {
   padding: var(--space-1) var(--space-3);
   border: 1px solid var(--border-default);
 }
-.markdown th { font-weight: var(--fw-semibold); background: var(--bg-subtle); }
+.markdown th { font-weight: var(--fw-semibold); background: var(--bg-subtle); text-align: start; } /* as GitHub: left unless the column asks (:---: writes an inline text-align) */
 .markdown tr:nth-child(2n) td { background: var(--bg-subtle); }
 .markdown img { max-width: 100%; height: auto; box-sizing: content-box; }
 .markdown hr {

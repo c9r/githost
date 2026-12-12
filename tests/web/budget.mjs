@@ -31,7 +31,7 @@ export const CEILINGS = {
   "[owner]/[repo]/releases/tag/[...tag].astro": 6, // the release by tag (html+json), the tag's commit (one commits call), plus the shell's and page's fixed calls
   "[owner]/[repo]/tags.astro": 5, // GET /api/repos/:repo/tags (tags, dates and releases in one call), plus the shell's and page's fixed calls
   "[owner]/[repo]/blame.astro": 7,
-  "[owner]/[repo]/blob.astro": 6,
+  "[owner]/[repo]/blob.astro": 7, // the blob, its highlighting, and the latest commit that touched it (one history call, limit 1), plus the shell's fixed calls
   "[owner]/[repo]/commit/[oid].astro": 7,
   "[owner]/[repo]/commits.astro": 8,
   "[owner]/[repo]/compare.astro": 9, // refs, repo, compare, the open pull request for this head and base (branches, writers), plus the shell's and page's fixed calls; a refused "Create pull request" post adds POST /pulls

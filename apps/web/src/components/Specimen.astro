@@ -1,0 +1,64 @@
+---
+/**
+ * /-/ui's frame for one specimen: its name and a line on what it's for, then what's inside,
+ * rendered twice, in light and in dark, side by side (stacked on a phone, or always with `wide`).
+ * Every color is a light-dark() token, so a pane's `color-scheme` alone sets its theme: the dark
+ * pane is the same markup, drawn as dark is drawn on every page.
+ *
+ * The dark copy is `inert` and hidden from assistive technology, so a specimen is read and
+ * tabbed through once; its ids (and what points at them) end in "-dark", so none repeat. Give
+ * `scope` when a component writes a fixed id (MergeBox's "merge-h") and appears more than once:
+ * both copies' ids then carry it.
+ *
+ * @example <Specimen title="Button" note="variant, size, icon">…</Specimen>
+ */
+interface Props {
+  title: string;
+  /** What it is for, and the props that change it: one line. */
+  note?: string;
+  /** Light above dark at every width (tables, diffs, headers). */
+  wide?: boolean;
+  /** Appended to every id in both copies. */
+  scope?: string;
+}
+const { title, note, wide = false, scope } = Astro.props;
+const html = await Astro.slots.render("default");
+// Ids, and the attributes that name them, in both copies; hrefs to an id in the copy too.
+const ID_ATTRS = /\b(id|for|aria-labelledby|aria-describedby|aria-controls|aria-owns|form|list)="([^"]*)"/g;
+const suffix = (s: string, end: string) => (end ? s.replace(ID_ATTRS, (_, a: string, v: string) => `${a}="${v.split(/\s+/).filter(Boolean).map((x) => `${x}${end}`).join(" ")}"`) : s);
+const ids = new Set([...html.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]));
+const hrefs = (s: string, end: string) => (end ? s.replace(/\bhref="#([^"]+)"/g, (m, v: string) => (ids.has(v) ? `href="#${v}${end}"` : m)) : s);
+const light = hrefs(suffix(html, scope ? `-${scope}` : ""), scope ? `-${scope}` : "");
+const dark = hrefs(suffix(html, scope ? `-${scope}-dark` : "-dark"), scope ? `-${scope}-dark` : "-dark");
+---
+<figure class:list={["specimen", { "specimen-wide": wide }]}>
+  <figcaption class="specimen-cap"><span class="specimen-name">{title}</span>{note && <span class="specimen-note">{note}</span>}</figcaption>
+  <div class="specimen-pair">
+    <div class="specimen-pane" data-scheme="light"><span class="specimen-scheme" aria-hidden="true">Light</span><Fragment set:html={light} /></div>
+    <div class="specimen-pane" data-scheme="dark" inert aria-hidden="true"><span class="specimen-scheme">Dark</span><Fragment set:html={dark} /></div>
+  </div>
+</figure>
+<style>
+  .specimen { margin: 0; display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; }
+  .specimen-cap { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) var(--space-3); }
+  .specimen-name { font-size: var(--text-sm); font-weight: var(--fw-semibold); }
+  .specimen-note { font-size: var(--text-meta); color: var(--fg-muted); }
+  .specimen-pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); border: 1px solid var(--border-default); }
+  .specimen-wide .specimen-pair { grid-template-columns: minmax(0, 1fr); }
+  /* Each pane is the page's ground in its own scheme: the tokens resolve there, and text that
+     only inherits its color takes it from here, not from the page around it. */
+  .specimen-pane { position: relative; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-3); padding: var(--space-6) var(--space-5) var(--space-5); background: var(--bg-page); color: var(--fg-default); }
+  .specimen-pane[data-scheme="light"] { color-scheme: light; }
+  .specimen-pane[data-scheme="dark"] { color-scheme: dark; }
+  .specimen-pane + .specimen-pane { border-left: 1px solid var(--border-default); }
+  .specimen-wide .specimen-pane + .specimen-pane { border-left: 0; border-top: 1px solid var(--border-default); }
+  .specimen-pane > :global(*:not(.specimen-scheme)) { max-width: 100%; }
+  .specimen-wide .specimen-pane { align-items: stretch; }
+  .specimen-scheme { position: absolute; top: var(--space-2); right: var(--space-3); font-size: var(--text-xs); color: var(--fg-muted); }
+  @media (max-width: 47.99rem) {
+    .specimen-pair { grid-template-columns: minmax(0, 1fr); }
+    .specimen-pane + .specimen-pane { border-left: 0; border-top: 1px solid var(--border-default); }
+    /* On a phone a specimen gets nearly the width a page gives it, not a frame's inset of it. */
+    .specimen-pane { padding: var(--space-6) var(--space-2) var(--space-4); }
+  }
+</style>
