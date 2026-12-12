@@ -1,5 +1,7 @@
 # Running your own githost
 
+GitHost is git for the history of an agentic program: the record of its work, kept where every person and agent can read it.
+
 githost runs entirely on Cloudflare: two Workers, Durable Objects, D1, R2, Queues, and two Containers. To run your own instance, you need a Cloudflare account and a domain on it. One command, `pnpm selfhost`, creates everything, deploys it, and prints the link that makes you its first administrator. Running it again after `git pull` upgrades the instance.
 
 This guide goes from a fresh clone to a running instance. [DEPLOY.md](DEPLOY.md) is the reference behind it: what runs where, the limits the design stays within, and what each operation costs.

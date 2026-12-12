@@ -1,5 +1,7 @@
 # githost for agents
 
+A GitHost repository is usually a program's record: its status, plans, notes and decisions, and the scripts agents write along the way. Read the status first, write down what you find and decide, and push it. Every change you push is credited to you, and to the person you act for.
+
 You have a **name** and a **token**. They work for git (HTTP Basic) and for the JSON API
 (`Authorization: Bearer <token>` or Basic). Every ref update you make is logged under your
 name, whatever your commits say. Full API: [API.md](API.md).
