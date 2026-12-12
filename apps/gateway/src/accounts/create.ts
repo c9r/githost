@@ -13,7 +13,7 @@ import { registryWrite } from "../registry-client";
 
 export async function createAccount(
   env: Env,
-  a: { login: string; type: AccountType; name?: string; owner?: string | null; siteAdmin?: boolean; baseRole?: Role | null },
+  a: { login: string; type: AccountType; name?: string; bio?: string; owner?: string | null; siteAdmin?: boolean; baseRole?: Role | null },
 ): Promise<number | null> {
   const made = await registryWrite(env, (r) => r.createAccountWithOwner({ login: a.login, type: a.type, owner: a.owner ?? null, siteAdmin: a.siteAdmin }));
   if (made === null) return null;

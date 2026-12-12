@@ -884,7 +884,7 @@ async function main() {
         }
     });
   if (partName === "limits" && server)
-    await check("limits: rate limits end to end (own host, tiny limits): headers, 403/429, reset, free 304s, caps, admin, anonymous, git unthrottled, Octokit throttling", async () => {
+    await check("limits: rate limits end to end (own host, tiny limits): headers, 403/429, reset, free 304s, caps, admin, anonymous, git charged, Octokit throttling", async () => {
       const r = await new Promise((resolve) => {
         const c = spawn(process.execPath, [join(root, "tests/api/limits.mjs"), "--serve"], { cwd: root, env: { ...process.env, PORT: "", ACCEPTANCE_TOKEN: TOKEN }, stdio: ["ignore", "pipe", "pipe"] });
         let out = "";
