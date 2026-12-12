@@ -82,12 +82,21 @@ function admit(sql: SqlStorage, ext: SignIn.External, claim: boolean): SignIn.Ad
   return inv ? { ok: true, email: inv.email } : { ok: false, reason: "invite" };
 }
 
-/** Link an identity to `login`, using up an invite for its email if there is one. */
-function link(sql: SqlStorage, login: string, ext: SignIn.External, email: string | null): "ok" | "already" | "other" | "full" {
+/**
+ * Link an identity to `login`, using up an invite for its email if there is one. `at`: the times
+ * a restored identity had (scripts/backup.mjs), else now.
+ */
+function link(
+  sql: SqlStorage,
+  login: string,
+  ext: SignIn.IdentityRef,
+  email: string | null,
+  at?: { createdAt?: number; lastUsedAt?: number | null },
+): "ok" | "already" | "other" | "full" {
   const had = SignInSql.selectIdentity(sql, ext);
   if (had) return had.login.toLowerCase() === login.toLowerCase() ? "already" : "other";
   if (SignInSql.selectIdentitiesOf(sql, login).length >= SignInSql.MAX_IDENTITIES) return "full";
-  SignInSql.insertIdentity(sql, { provider: ext.provider, issuer: ext.issuer, subject: ext.subject, login, email });
+  SignInSql.insertIdentity(sql, { provider: ext.provider, issuer: ext.issuer, subject: ext.subject, login, email, ...at });
   if (email) SignInSql.useInvite(sql, { email }, login);
   return "ok";
 }
@@ -121,7 +130,7 @@ function claim(sql: SqlStorage, login: string): boolean {
   return true;
 }
 
-function invite(sql: SqlStorage, def: SignIn.InviteDef): "ok" | "exists" | "full" {
+function invite(sql: SqlStorage, def: SignIn.InviteDef & Partial<SignIn.InviteVal>): "ok" | "exists" | "full" {
   if (SignInSql.countInvites(sql) >= SignInSql.MAX_INVITES) return "full";
   return SignInSql.insertInvite(sql, def) ? "ok" : "exists";
 }

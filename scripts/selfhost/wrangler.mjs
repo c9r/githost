@@ -81,7 +81,7 @@ function loadState(stateFile) {
 
 /**
  * A recording stand-in for wrangler's account commands. `log` collects
- * `{ args, effect }`, where effect is "read", "create" or "deploy".
+ * `{ args, effect }`, where effect is "read", "create", "write" (an object put) or "deploy".
  */
 export function recordingWrangler({ stateFile, registryHost, accountId } = {}) {
   const state = loadState(stateFile);
@@ -151,6 +151,22 @@ export function recordingWrangler({ stateFile, registryHost, accountId } = {}) {
       state.r2[bucket].lifecycle.push({ id, prefix, action: `Expire objects after ${days} days` });
       save();
       return ok(`✨ Added lifecycle rule '${id}' to bucket '${bucket}'.\n`);
+    }
+    if (c0 === "r2" && c1 === "object" && (c2 === "get" || c2 === "put")) {
+      const [bucket, ...rest] = a[3].split("/");
+      const key = rest.join("/");
+      const b = state.r2[bucket];
+      if (!b) return notFound(`/accounts/${state.account.id}/r2/buckets/${bucket}/objects/${key}`, 10006);
+      b.objects ??= {};
+      if (c2 === "get") {
+        rec("read");
+        if (!(key in b.objects)) return notFound(`/accounts/${state.account.id}/r2/buckets/${bucket}/objects/${key}: The specified key does not exist.`, 10007);
+        return ok(b.objects[key]);
+      }
+      rec("write");
+      b.objects[key] = readFileSync(a[a.indexOf("--file") + 1], "utf8");
+      save();
+      return ok(`Creating object "${key}" in bucket "${bucket}".\nUpload complete.\n`);
     }
     if (c0 === "queues" && c1 === "info") {
       rec("read");

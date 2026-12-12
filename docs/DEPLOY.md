@@ -75,6 +75,33 @@ What plays this part in production, per Cloudflare's documentation (read 2026-12
 - **Check after deploying:** 61 anonymous `curl https://<route>/api/v3/users/acceptance` within a minute from one IP gives a 403 on the 61st, with `X-RateLimit-Remaining: 0`.
 - **The web UI's pages** call the gateway through its `UiApi` entrypoint (apps/web/wrangler.jsonc's service binding names it), which isn't metered at all. So browsing, signed in or not, counts against no API limit. Deploy the gateway first, so the entrypoint exists when the web Worker binds to it (`pnpm selfhost` does, as below).
 
+## Plans and limits (off by default)
+
+githost is one product. A host with no `PLANS` var has no plans, no limits and no metering: everything above, unchanged. An operator who wants quotas sets `PLANS`, whether that's a service for other people (githost.ai is one) or a self-hosted instance that wants fair shares and no billing. Each plan is a named set of limits, and every account (a person or an org) has one: the `default` until it's changed. Billing (Stripe) is a separate switch on top: plans with a `stripePrice`, plus Stripe's secrets. Plans without prices are quotas with no billing. The code is in `apps/gateway/src/plans/`. What is metered, and how warnings and refusals read, is in `docs/API.md`, "Plan and usage".
+
+`PLANS` is JSON, set as a var in `wrangler.production.jsonc` (selfhost's `pnpm setup` will render it from the `plans` block in `githost.config.jsonc`):
+
+```json
+{
+  "default": "free",
+  "grace": 1.1,
+  "plans": {
+    "free": { "label": "Free", "limits": { "ciMinutes": 500, "storage": 1000000000 } },
+    "paid": { "label": "Paid", "price": "$10 a month", "stripePrice": "price_…", "limits": { "ciMinutes": 3000, "storage": 25000000000 } }
+  }
+}
+```
+
+- **Limits are in units people can predict.** `ciMinutes` counts CI minutes a calendar month (UTC): each job's own run time, rounded up to a minute per job, as GitHub counts Actions minutes. `storage` is bytes of live packs. `repositories` and `agents` are counts (exact, no grace). A missing limit is no limit. A malformed `PLANS` fails every request rather than silently running without limits.
+- **A plan's numbers are where warnings start, not a wall.** At 80% and 100% the account is told: in its inbox once each (once a month for CI minutes; for storage once per crossing, so storage that falls well below and rises again is told again), on its Plan page, in its repositories' headers (for their administrators), and in a `remote:` line on every push while it's over 80%. Refusing starts only past the number times `grace` (default 1.1, so 110%). A CI job that's already running always finishes.
+- **Pushes are never charged or refused for time,** only for storage. What a push costs the operator in engine time (the engine runs until it has been idle `ENGINE_IDLE_MS`) is recorded per account as **engine minutes**, an operator's figure (pushes only, not the whole engine bill: fetches, merges, repacks and prewarming aren't in it): `GET /api/v3/admin/accounts/<login>/plan` shows it to site administrators, and nobody else sees it. It's how an operator spots the rare repository that keeps an engine up around the clock. The fair-use answer is to talk to that account, not to throttle it. Engine minutes are recorded only with plans on: recording them on every instance would add an Account DO call to every push.
+- **`price`** is free text for people (the Plan page, a pricing page). **`stripePrice`** names the Stripe price that buys the plan (billing's Checkout).
+- **What needs a limit** is only what costs the operator money: CI container time and storage. Repositories and agents cost nothing by themselves. The cost study behind this, with Cloudflare's prices as of 2026-12, is in the program repository: `projects/managed/notebooks/costs.md`.
+- **githost.ai's plans** are the example above: Free, $0, 500 CI minutes and 1 GB; Paid, $10 a month, 3,000 CI minutes and 25 GB.
+- **Adding a plan** is a change to `PLANS`, no code. For example, for agent programs that run CI all day: `"program": {"label": "Program", "price": "$500 a month", "stripePrice": "price_…", "limits": {"ciMinutes": 300000, "storage": 100000000000}}`.
+- **Idle times, general operator tools.** `ENGINE_IDLE_MS` (default 1800000, 30 minutes) is how long the engine container runs after its last request. Prewarming (`src/prewarm.ts`) starts it when someone opens a repository or begins a push, so a shorter idle time costs fewer cold starts than it would otherwise. On a busy service, set it to 120000 (2 minutes). That cuts the engine's idle cost by about 15× against the default, at the price of more starts (seconds, mostly hidden by prewarming) and cache refills from R2 (Class B reads, nearly free). `RUNNER_IDLE_MS` (default 300000, 5 minutes) is the CI runner's tail after a dispatch's last job; it is never charged to the account. A dispatch is one run, so a long tail mostly serves re-runs. On a service, set it to 60000 (1 minute): a tail costs $0.00095 a minute idle, so a 5-minute tail adds about 44% to a 5-minute run's cost and 3.2× to a 1-minute run's, and 1 minute cuts those to about 9% and 1.4×. githost.ai's recommendation is `ENGINE_IDLE_MS=120000` and `RUNNER_IDLE_MS=60000`, to revisit with real figures. Both work with or without plans.
+- **Setting a plan by hand:** `PUT /api/v3/admin/accounts/<login>/plan {"plan": "paid"}` with the administrator token.
+
 ## Cost
 
 Prices from Cloudflare's pricing pages (Workers Paid, December 2026):
