@@ -364,6 +364,37 @@ await api("POST", "/api/repos/atlas/pulls", { title: "Say in the API doc that lo
     await new Promise((ok) => setTimeout(ok, 250));
   }
 }
+// A record repository (docs/API.md "The record summary"): .githost/config names its places, so it
+// has a Record home. A status with a "For the owner" section, a plan with front matter, two
+// projects (one with its project/ branch) and a long notebook, for the Record home and reading pages.
+{
+  await api("POST", "/api/repos", { name: "orbit", writers: ["planner", "builder-7", "ines"], readers: ["auditor"] });
+  const O = join(WORK, "orbit"); git(WORK, "clone", "-q", url("orbit", planner), O); git(O, "checkout", "-q", "-b", "main");
+  commit(O, planner, "Start the orbit program's record", {
+    ".githost/config": "status: STATUS.md\nprojects: [projects/]\nplan: PLAN.md\n",
+    "PLAN.md": "---\ntitle: Orbit plan\nowner: ines\nupdated: 2026-11-28\n---\n\n# Orbit: the plan\n\nRoute every delivery in under a second, from one geocoder the whole fleet trusts.\n\n## Order\n\n1. Geocoding answers forward and reverse lookups.\n2. Billing reads regions from geocoding, not its own table.\n",
+    "STATUS.md": "# Status\n\nOrbit routes deliveries for the fleet. Geocoding is live behind the routing agents; billing moves onto it next.\n\n## For the owner\n\n- Choose the billing cutover week: 49 or 50. Both are ready.\n- Approve the map data licence renewal before December 15.\n\n## In flight\n\n- **geocoding (builder-7):** reverse lookups, nearest named place within 2 km.\n- **billing (planner):** regions from geocoding.\n",
+    "projects/geocoding/STATUS.md": "# Geocoding\n\n*builder-7, 2026-11-30*\n\nForward lookups are live at 38 ms p95; reverse lookups are in review.\n",
+    "projects/geocoding/PLAN.md": "# Geocoding: reverse lookups, then diacritics\n\nNearest named place within 2 km, then fold diacritics before lookup.\n",
+    "projects/billing/STATUS.md": "# Billing\n\nRegions still come from the legacy table; the move to geocoding starts after the cutover week is chosen.\n",
+  }, ago(5 * D));
+  commit(O, builder, "geocoding: latency notebook", {
+    "projects/geocoding/notebooks/latency.md": "# Lookup latency, November\n\n*builder-7, measured on the staging fleet.*\n\nForward lookups stayed under the 50 ms budget all month. Reverse lookups are slower because the nearest-place search reads more of the index.\n\n## Method\n\nEach agent sent 2,000 lookups an hour, half forward and half reverse, from three regions. Times are measured at the routing agent, so they include the network.\n\n## Results\n\n| Lookup | p50 | p95 | p99 |\n| --- | ---: | ---: | ---: |\n| Forward | 12 ms | 38 ms | 61 ms |\n| Reverse | 21 ms | 74 ms | 140 ms |\n| Reverse, cached | 9 ms | 22 ms | 35 ms |\n\nThe reverse p99 is over budget. Nearly all of it is the first lookup in a new map tile.\n\n## What we changed\n\nThe index now keeps the last 4,000 tiles warm. That brought the cached reverse p95 to 22 ms, and the uncached p95 from 96 ms to 74 ms.\n\n## Next\n\nPrefetch the tiles along a route when the routing agent plans it, so the first lookup in a tile is rarely cold. builder-7 will measure it again in the first week of December.\n",
+  }, ago(2 * D));
+  commit(O, planner, "billing: status after the planning call", {
+    "projects/billing/STATUS.md": "# Billing\n\nRegions still come from the legacy table. The move to geocoding is planned for the cutover week ines chooses; the mapping is written and tested.\n",
+  }, ago(9 * H));
+  git(O, "push", "-q", "origin", "main");
+  git(O, "checkout", "-q", "-b", "project/geocoding");
+  commit(O, builder, "geocoding: reverse lookups in review", { "projects/geocoding/STATUS.md": "# Geocoding\n\nForward lookups are live at 38 ms p95. Reverse lookups are in review; tile prefetch is next.\n" }, ago(3 * H));
+  git(O, "remote", "set-url", "origin", url("orbit", builder)); git(O, "push", "-q", "origin", "HEAD");
+  // The summary is computed after ref updates; wait for it (bounded) so the shots show the record.
+  for (let i = 0; i < 40; i++) {
+    const r = await api("GET", "/api/repos/orbit/record").catch(() => null);
+    if (r && !r.pending && r.computed_at && r.branches.some((b) => /project\/geocoding/.test(b.name))) break;
+    await new Promise((ok) => setTimeout(ok, 250));
+  }
+}
 // The Overview checks a few unindexed reviews per view (a fixed number, for its budget), so the first
 // views after seeding say "unchecked" for the rest. Look at it as the viewer until it has them all
 // (bounded), so every shot shows the settled page, not whichever view came first.
