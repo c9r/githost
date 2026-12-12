@@ -20,6 +20,9 @@ const { caption, id = "list-h", empty = false } = Astro.props;
 <style>
   .lsheet { border: 1px solid var(--border-default); background: var(--bg-canvas); box-shadow: var(--shadow-card); }
   .lsheet-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-4); padding: var(--space-2) var(--card-pad); border-bottom: 1px solid var(--border-default); background: var(--bg-subtle); }
+  /* The tabs may shrink below their content, so a long set (Actions' statuses) scrolls inside the
+     sheet on a phone instead of widening the page. */
+  .lsheet-tabs { min-width: 0; max-width: 100%; }
   .lsheet-filters { display: flex; flex-wrap: wrap; gap: var(--space-2); }
   .lsheet-rows { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: calc(2rem + var(--card-pad)) minmax(0, 1fr) minmax(0, max-content) max-content; }
   @media (max-width: 47.99rem) { .lsheet-rows { grid-template-columns: 1fr; } }
