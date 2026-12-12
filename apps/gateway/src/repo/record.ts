@@ -77,7 +77,37 @@ export type RecordSummary = {
   /** The root: recent commits across branches. A project: its work and its sub-projects', on any branch. */
   activity: (Commit & { branch: string })[];
   for_you: ForYou[];
+  /** Decision files (`decisions:` in .githost/config; docs/API.md "Decisions"), in the page's project and below; null without `decisions:`. */
+  decisions: Decisions | null;
 };
+
+/** Who decided: the commit that set `decided:` and, where githost witnessed it, who pushed that commit. */
+export type DecidedBy = { sha: string; at: string; author: Who; pusher: { login: string; kind: string; at: string } | null };
+export type Decision = {
+  path: string;
+  project: string;
+  title: string;
+  options: string[];
+  recommend: string | null;
+  for: string[];
+  decided: string | null;
+  reported: boolean;
+  updated: string;
+  /** Null while open, or when the engine's walks didn't reach the commit that decided (`known` false). */
+  decided_by: DecidedBy | null;
+  known: boolean;
+};
+export type Decisions = {
+  /** Open decisions, newest first, at most DECISIONS_OPEN. */
+  open: Decision[];
+  open_total: number;
+  /** Open decisions this viewer is asked for: `for` names them, or names nobody and they administer the repository. */
+  for_you: Decision[];
+  /** Decided, most recently first, at most DECISIONS_DECIDED. */
+  decided: Decision[];
+};
+/** GET /api/repos/:repo/decisions/<path>: one decision, its file's blob and body, and whether this viewer may decide it. */
+export type DecisionPage = Decision & { oid: string; body: string; body_truncated: boolean; built_from: string | null; viewer: { can_decide: boolean } };
 
 export type StatusDoc = { path: string; branch: string; markdown: string | null; truncated: boolean; last: Commit | null };
 
@@ -118,7 +148,20 @@ type Raw = {
   /** The issue index's part (record/issues.rs); null without an `issues:` key. */
   issues?: RawIssues | null;
 };
-type RawIssueFile = { path: string; project: string; title?: string; front?: Record<string, string | string[]>; deleted?: true; changed_keys?: string[] };
+type RawIssueFile = {
+  path: string;
+  project: string;
+  kind?: "issue" | "decision";
+  title?: string;
+  front?: Record<string, string | string[]>;
+  deleted?: true;
+  changed_keys?: string[];
+  oid?: string;
+  body?: string;
+  body_truncated?: boolean;
+  decided_by?: RawCommit | null;
+  known?: boolean;
+};
 type RawIssues = { mode: "diff" | "page"; sig: string; built_from: string; at: number; files: RawIssueFile[]; next?: string | null; truncated?: boolean };
 
 /** Every author email in an answer. */
@@ -137,6 +180,7 @@ function emailsOf(raw: Raw): string[] {
   for (const b of raw.branches) c(b.last);
   for (const a of raw.activity) c(a);
   for (const f of raw.for_you) c(f.last);
+  for (const f of raw.issues?.files ?? []) c(f.decided_by);
   return out;
 }
 
@@ -181,7 +225,7 @@ function listOf(p: Parsed, key: string): string[] {
 }
 
 /** The summary as stored: the root page's parts. Projects and their activity are rows of their own. */
-type Stored = Omit<RecordSummary, "computed_at" | "pending" | "project" | "projects" | "projects_total">;
+type Stored = Omit<RecordSummary, "computed_at" | "pending" | "project" | "projects" | "projects_total" | "decisions">;
 type Shaped = { body: Stored; projects: (Omit<Project, "below"> & { activity: (Commit & { branch: string })[]; doc: StatusDoc | null })[] };
 
 function shape(raw: Raw, who: (a: RawAuthor) => Who): Shaped {
@@ -301,7 +345,7 @@ export async function computeRecord(
       sql.exec("INSERT INTO record_projects (path, parent, last_at, body, doc) VALUES (?, ?, ?, ?, ?)", p.path, p.parent, p.last ? Date.parse(p.last.date) : null, JSON.stringify(p), doc ? JSON.stringify(doc) : null);
       for (const c of activity) sql.exec("INSERT OR IGNORE INTO record_activity (project, sha, at, body) VALUES (?, ?, ?, ?)", p.path, c.sha, Date.parse(c.date), JSON.stringify(c));
     }
-    applyIssues(sql, ask, raw.issues ?? null);
+    applyIssues(sql, ask, raw.issues ?? null, who);
   });
   return recordGen(sql) !== gen;
 }
@@ -345,14 +389,15 @@ function issuesAsk(sql: SqlStorage, tips: Tips, head: string | null): IssuesAsk 
 }
 
 /** Folds the engine's answer into the index (inside the compute's transaction). */
-function applyIssues(sql: SqlStorage, ask: IssuesAsk, i: RawIssues | null): void {
+function applyIssues(sql: SqlStorage, ask: IssuesAsk, i: RawIssues | null, who: (a: RawAuthor) => Who): void {
   if (!i) {
     clearIssues(sql);
     return;
   }
   const put = (table: string, f: RawIssueFile) =>
     sql.exec(
-      `INSERT OR REPLACE INTO ${table} (path, project, title, front, at, sha, changed_keys) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT OR REPLACE INTO ${table} (path, project, title, front, at, sha, changed_keys, kind, blob_oid, body, decided_sha, decided_at, decided_author, known)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       f.path,
       f.project,
       f.title ?? f.path,
@@ -360,6 +405,13 @@ function applyIssues(sql: SqlStorage, ask: IssuesAsk, i: RawIssues | null): void
       i.at,
       i.built_from,
       f.changed_keys ? JSON.stringify(f.changed_keys) : null,
+      f.kind ?? "issue",
+      f.oid ?? null,
+      f.kind === "decision" ? (f.body ?? "") + (f.body_truncated ? "\u0000" : "") : null,
+      f.decided_by?.sha ?? null,
+      f.decided_by?.at ?? null,
+      f.decided_by ? JSON.stringify(who(f.decided_by.author)) : null,
+      f.known === false ? 0 : 1,
     );
   if (i.mode === "diff") {
     for (const f of i.files) {
@@ -401,7 +453,10 @@ export async function issuesPage(env: Env, sql: SqlStorage, transaction: <T>(fn:
   const ask = issuesAsk(sql, tips, st.head);
   if (!ask.cursor) return false;
   const raw = await codeJson<{ githost?: boolean; issues?: RawIssues | null }>(env, st.key, "record", st.packs, { head: st.head, tips, issues: ask, summary: false });
-  transaction(() => applyIssues(sql, ask, raw.githost ? (raw.issues ?? null) : null));
+  // Deciders' logins: one D1 query, only when the page has a decided file.
+  const emails = (raw.issues?.files ?? []).flatMap((f) => (f.decided_by ? [f.decided_by.author.email] : []));
+  const who = await people(env, emails);
+  transaction(() => applyIssues(sql, ask, raw.githost ? (raw.issues ?? null) : null, who));
   return issuesBuilding(sql);
 }
 
@@ -425,7 +480,7 @@ function within(page: string, path: string | null): boolean {
  * the owner's: the repository's administrators (`owner`) see them, others none. DO SQL only.
  */
 export function readRecord(sql: SqlStorage, viewer: { login: string | null; owner: boolean }, page = ""): RecordSummary | null | "no-project" {
-  const row = sql.exec<{ githost: number; body: string; computed_at: number }>("SELECT githost, body, computed_at FROM record_summary WHERE id = 1").toArray()[0];
+  const row = sql.exec<{ githost: number; body: string; computed_at: number; config: string | null }>("SELECT githost, body, computed_at, config FROM record_summary WHERE id = 1").toArray()[0];
   if (row && !row.githost) return null;
   // No ref update ever: an empty repository, no .githost/ to read.
   if (!row && recordGen(sql) === 0) return null;
@@ -451,6 +506,7 @@ export function readRecord(sql: SqlStorage, viewer: { login: string | null; owne
       branches_truncated: false,
       activity: [],
       for_you: [],
+      decisions: null,
     };
   }
   const body = JSON.parse(row.body) as Stored;
@@ -473,7 +529,8 @@ export function readRecord(sql: SqlStorage, viewer: { login: string | null; owne
     .map((r) => ({ ...(JSON.parse(r.body) as Omit<Project, "below">), below: r.below }));
   const total = sql.exec<{ n: number }>("SELECT count(*) AS n FROM record_projects WHERE parent = ?", page).one().n;
   const forYou = viewer.owner ? (body.for_you ?? []).filter((f) => page === "" || within(page, f.project)) : [];
-  const common = { ...body, computed_at: row.computed_at, pending: false, project, projects: children, projects_total: total, for_you: forYou };
+  const decided = listOf(JSON.parse(row.config ?? "{}") as Parsed, "decisions").length ? readDecisions(sql, viewer, page) : null;
+  const common = { ...body, computed_at: row.computed_at, pending: false, project, projects: children, projects_total: total, for_you: forYou, decisions: decided };
   if (page === "") return common;
   // A project page: its own and its sub-projects' work on any branch, newest first, each once.
   const b = below(page, "project");
@@ -551,7 +608,7 @@ export function readBoard(sql: SqlStorage, page = ""): Board | null | "no-projec
          SELECT path, project, title, front, at,
            COALESCE(json_extract(front, ? || '[0]'), json_extract(front, ?)) AS col,
            COALESCE(json_extract(front, ? || '[0]'), json_extract(front, ?)) AS rnk
-         FROM record_issues WHERE project = ? OR (${range.where})
+         FROM record_issues WHERE kind = 'issue' AND (project = ? OR (${range.where}))
        ), n AS (
          SELECT *, ROW_NUMBER() OVER (PARTITION BY col ORDER BY rnk IS NULL, rnk, at DESC, path) AS rn, COUNT(*) OVER (PARTITION BY col) AS total FROM b
        )
@@ -586,4 +643,107 @@ export function readBoard(sql: SqlStorage, page = ""): Board | null | "no-projec
   const others = [...byValue.keys()].filter((v): v is string => v !== null && !listed.includes(v)).sort();
   for (const v of others) columns.push(byValue.get(v)!);
   return { project: page, column, order, pending: issuesBuilding(sql), built_from: metaGet(sql, "issues_from"), columns };
+}
+
+// ---- decisions (docs/API.md "Decisions"; migrations/record/0004-decisions.sql) ----
+
+/** Open decisions a page lists, and decided ones. */
+export const DECISIONS_OPEN = 20;
+export const DECISIONS_DECIDED = 10;
+
+type DecisionRow = {
+  path: string;
+  project: string;
+  title: string;
+  front: string;
+  at: number;
+  blob_oid: string | null;
+  body: string | null;
+  decided_sha: string | null;
+  decided_at: number | null;
+  decided_author: string | null;
+  known: number;
+  p_agent: string | null;
+  p_kind: string | null;
+  p_at: number | null;
+};
+
+/** The columns a decision is read with: its row, and who pushed the commit that decided (commit_pushes). */
+const DECISION_COLUMNS = `d.path, d.project, d.title, d.front, d.at, d.blob_oid, d.body, d.decided_sha, d.decided_at, d.decided_author, d.known,
+  cp.agent AS p_agent, cp.kind AS p_kind, cp.at AS p_at
+  FROM record_issues d LEFT JOIN commit_pushes cp ON cp.oid = d.decided_sha`;
+
+function asDecision(r: DecisionRow): Decision {
+  const front = JSON.parse(r.front) as Record<string, unknown>;
+  const first = (v: unknown) => (typeof v === "string" ? v : Array.isArray(v) && typeof v[0] === "string" ? v[0] : null);
+  const decided = first(front.decided)?.trim() || null;
+  const author = r.decided_author ? (JSON.parse(r.decided_author) as Who) : null;
+  return {
+    path: r.path,
+    project: r.project,
+    title: r.title,
+    options: strings(front.options),
+    recommend: first(front.recommend),
+    for: strings(front.for),
+    decided,
+    reported: first(front.reported) === "true",
+    updated: new Date(r.at).toISOString(),
+    decided_by:
+      decided && r.decided_sha && author && r.decided_at !== null
+        ? {
+            sha: r.decided_sha,
+            at: new Date(r.decided_at).toISOString(),
+            author,
+            pusher: r.p_agent ? { login: r.p_agent, kind: r.p_kind ?? "unknown", at: new Date(r.p_at ?? 0).toISOString() } : null,
+          }
+        : null,
+    known: !decided || r.known === 1,
+  };
+}
+
+/** Whether `viewer` is asked for a decision: its `for` names them, or names nobody and they administer the repository. */
+function askedOf(d: Decision, viewer: { login: string | null; owner: boolean }): boolean {
+  if (!d.for.length) return viewer.owner;
+  const me = viewer.login?.toLowerCase();
+  return !!me && d.for.some((f) => f.replace(/^@/, "").toLowerCase() === me);
+}
+
+/** A page's decisions: its project's and those below it. Open ones are the files without `decided:`. */
+function readDecisions(sql: SqlStorage, viewer: { login: string | null; owner: boolean }, page: string): Decisions {
+  const range = below(page, "d.project");
+  const where = `d.kind = 'decision' AND (d.project = ? OR (${range.where}))`;
+  const open = `(json_extract(d.front, '$.decided') IS NULL OR json_extract(d.front, '$.decided') = '')`;
+  const rows = (cond: string, order: string, limit: number) =>
+    sql
+      .exec<DecisionRow>(`SELECT ${DECISION_COLUMNS} WHERE ${where} AND ${cond} ORDER BY ${order} LIMIT ?`, page, ...range.args, limit)
+      .toArray()
+      .map(asDecision);
+  const openRows = rows(open, "d.at DESC, d.path", DECISIONS_OPEN);
+  const total = sql.exec<{ n: number }>(`SELECT count(*) AS n FROM record_issues d WHERE ${where} AND ${open}`, page, ...range.args).one().n;
+  return {
+    open: openRows,
+    open_total: total,
+    for_you: openRows.filter((d) => askedOf(d, viewer)),
+    decided: rows(`NOT ${open}`, "d.decided_at IS NULL, d.decided_at DESC, d.path", DECISIONS_DECIDED),
+  };
+}
+
+/**
+ * One decision by path (GET /api/repos/:repo/decisions/<path>), from the index: null when there is
+ * no record or no such decision. `can_decide`: the viewer may write, and is asked for it.
+ */
+export function readDecision(sql: SqlStorage, viewer: { login: string | null; owner: boolean; write: boolean }, path: string): DecisionPage | null {
+  const r = sql.exec<DecisionRow>(`SELECT ${DECISION_COLUMNS} WHERE d.kind = 'decision' AND d.path = ?`, path).toArray()[0];
+  if (!r) return null;
+  const d = asDecision(r);
+  const body = r.body ?? "";
+  const truncated = body.endsWith("\u0000");
+  return {
+    ...d,
+    oid: r.blob_oid ?? "",
+    body: truncated ? body.slice(0, -1) : body,
+    body_truncated: truncated,
+    built_from: metaGet(sql, "issues_from"),
+    viewer: { can_decide: viewer.write && askedOf(d, viewer) },
+  };
 }

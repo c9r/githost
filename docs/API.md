@@ -1066,6 +1066,7 @@ type Record = {
   activity: (Commit & { branch: string })[];   // ≤ 30, newest first. The root: across branches (gh-readonly-queue/* left out). A project: its commits and its sub-projects', on any branch
   for_you: { path: string; branch: string; project: string | null; line: number; text: string;
              last: Commit | null }[];   // ≤ 50, the repository's administrators only (others: [])
+  decisions: Decisions | null;   // the page's project and below; null without `decisions:` (see "Decisions")
 };
 ```
 
@@ -1127,6 +1128,61 @@ Repo DO, with no engine call of its own: each push's diff updates it (at most 50
 each with the front-matter keys it changed, so a watch can tell a reorder from a move), and a
 larger push, a new `issues:` folder or a change in the projects rebuilds it in pages of 500 files,
 one alarm turn each (`pending` meanwhile). Issue files aren't notes.
+
+### Decisions: `GET /api/repos/:repo/decisions/<path>`
+Readers of the repository. The repository's `authorize` plus one Repo DO read (4 subrequests at
+most). A decision is a Markdown file in a folder `.githost/config` names, per project like
+`issues:`:
+
+```yaml
+decisions: decisions/    # any *.md under <project>/decisions/ is a decision
+```
+
+```markdown
+---
+options: [friday, monday]   # at most 20 kept
+recommend: friday           # optional: the asker's recommendation
+for: [ana]                  # optional: whom it asks (logins); nobody named: the repository's administrators
+decided: friday             # the answer, written by whoever decides (a /files commit from its page)
+reported: true              # optional: the answer was given in words and recorded by someone else
+---
+# Ship on Friday?
+
+## friday
+What choosing it means.
+```
+
+A file without `decided` is open. Who decided and when are never front-matter keys: they are the
+commit that set `decided` (the commit whose file says it while none of its parents' does, so a
+merge that only carries the answer in isn't it), and who pushed that commit as githost witnessed
+it: the push, or a `/files` commit's caller (`pusher`, null where githost has no record of it, as
+for history from before). Removing `decided` reopens a decision. The engine finds that commit in
+each push's range, else in history from the tip, walking at most 500 and 2000 commits; when
+neither reaches it, `decided_by` is null and `known` false. Decision files go into the issue
+index (above) with its caps, aren't notes and aren't cards.
+
+```ts
+type DecidedBy = { sha: string; at: string; author: Who; pusher: { login: string; kind: string; at: string } | null };
+type Decision = {
+  path: string; project: string; title: string;          // title: `title:`, else the first heading
+  options: string[]; recommend: string | null; for: string[];
+  decided: string | null; reported: boolean; updated: string;
+  decided_by: DecidedBy | null;   // null while open, or when the walks didn't reach the commit
+  known: boolean;
+};
+type Decisions = {   // on the record summary's pages
+  open: Decision[]; open_total: number;   // ≤ 20, newest first
+  for_you: Decision[];                     // of those, the ones asking this viewer
+  decided: Decision[];                     // ≤ 10, most recently decided first
+};
+// GET /api/repos/:repo/decisions/<path>: 404 when the index has no decision at <path>.
+type DecisionPage = Decision & {
+  oid: string;                    // the file's blob: `base` for the /files commit that decides
+  body: string; body_truncated: boolean;   // after the front matter, ≤ 16 KiB
+  built_from: string | null;      // the default branch's commit the index was read at
+  viewer: { can_decide: boolean };   // may write, and is asked (named in `for`, or an administrator when it names nobody)
+};
+```
 
 ## Overlaps: who else is changing these files (ours; GitHub has none)
 
