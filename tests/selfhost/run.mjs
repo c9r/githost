@@ -251,6 +251,46 @@ await check("required stops, down: refuses to go back across a contract, says re
   setRecord(st, "acme-packs", { version: head, commit: head });
 });
 
+await check("unused resources: listed after a release drops them, carried until pruned; --prune needs --yes, deletes exactly those", () => {
+  const withLegacy = structuredClone(production);
+  withLegacy.d1_databases = [...(withLegacy.d1_databases ?? []), { binding: "DB_LEGACY", database_name: "githost-legacy", database_id: "00000000-0000-0000-0000-000000000000" }];
+  withLegacy.queues.producers = [...withLegacy.queues.producers, { binding: "LEGACY_Q", queue: "githost-legacy-q" }];
+  const a = join(dir, "with-legacy.jsonc");
+  writeFileSync(a, JSON.stringify(withLegacy));
+  const st = join(dir, "shrink-state.json");
+  const base = ["--host", "shrink.example.com", "--prefix", "shrink", "--config", join(dir, "shrink.jsonc"), "--state", st];
+  const stateNow = () => JSON.parse(readFileSync(st, "utf8"));
+  selfhost("shrink-1", [...base, "--template", a]);
+  assert(stateNow().d1.some((d) => d.name === "shrink-legacy") && stateNow().queues.includes("shrink-legacy-q"), "the legacy resources weren't created");
+  const listed = (r) => /No longer used by this release: shrink-legacy \(D1\), shrink-legacy-q \(queue\)\./.test(r.stdout) && /--prune/.test(r.stdout);
+  const r2 = selfhost("shrink-2", base);
+  assert(listed(r2), `not listed after the release dropped them:\n${r2.stdout.split("\n").slice(-8).join("\n")}`);
+  assert(r2.log.every((l) => l.effect !== "delete"), "deleted without --prune");
+  assert(listed(selfhost("shrink-3", base)), "not listed again on the next run");
+  let refused = null;
+  try {
+    selfhost("shrink-noyes", [...base, "--prune"]);
+  } catch (e) {
+    refused = e.message;
+  }
+  assert(refused && /--yes/.test(refused) && stateNow().d1.some((d) => d.name === "shrink-legacy"), `--prune without --yes: ${refused}`);
+  const r5 = selfhost("shrink-prune", [...base, "--prune", "--yes"]);
+  const deleted = r5.log.filter((l) => l.effect === "delete").map((l) => l.args.slice(0, 3).join(" "));
+  eqSet(deleted, ["d1 delete shrink-legacy", "queues delete shrink-legacy-q"], "deleted");
+  assert(!stateNow().d1.some((d) => d.name === "shrink-legacy") && stateNow().queues.includes("shrink-events"), "pruned the wrong things");
+  assert(!/No longer used/.test(selfhost("shrink-after", base).stdout), "still listed after pruning");
+  // A record from before records listed resources: the template at its commit stands in.
+  const last = production.queues.producers.at(-1).queue;
+  const less = structuredClone(production);
+  less.queues.producers = less.queues.producers.filter((q) => q.queue !== last);
+  less.queues.consumers = (less.queues.consumers ?? []).filter((q) => q.queue !== last && q.dead_letter_queue !== last);
+  const lessPath = join(dir, "less.jsonc");
+  writeFileSync(lessPath, JSON.stringify(less));
+  setRecord(st, "shrink-packs", { version: head, commit: head });
+  const r7 = selfhost("shrink-old-record", [...base, "--template", lessPath]);
+  assert(new RegExp(`No longer used by this release: shrink-${last.replace(/^githost-/, "")} \\(queue\\)`).test(r7.stdout), `old record: ${r7.stdout.split("\n").slice(-6).join("\n")}`);
+});
+
 // 5. The post-deploy sync outlasting its token (scripts/selfhost/migrate.mjs).
 await check("sync: pages until pending 0; stops, saying rerun, when the token runs out or is refused; waits out a blip", async () => {
   // A route that needs `pages` calls; `script` overrides answers by call number (1-based).
@@ -300,7 +340,7 @@ await check("sync: pages until pending 0; stops, saying rerun, when the token ru
   assert(e && !(e instanceof StillFilling) && /for 5 minutes/.test(e.message), `never answering: ${e?.message}`);
 });
 
-await check("sync, end to end: a first run whose token runs out prints the claim, exits 1 without a record; the rerun finishes", () => {
+await check("sync, end to end: a first run whose token runs out prints the claim, exits 1, records the deploy; the rerun finishes", () => {
   const args = ["--host", "big.example.com", "--prefix", "big", "--acceptance", "--config", join(dir, "big.jsonc"), "--state", join(dir, "big-state.json")];
   let out = null;
   try {
@@ -312,7 +352,9 @@ await check("sync, end to end: a first run whose token runs out prints the claim
   assert(/still filling its indexes/.test(out) && /rerun `pnpm selfhost`/.test(out), `no rerun message: ${out}`);
   assert(/signin\/claim\?code=/.test(out) && /ACCEPTANCE_TOKEN/.test(out), "the claim link and acceptance token weren't printed");
   assert(!/Dry run complete/.test(out), "reported complete");
-  assert(record(join(dir, "big-state.json"), "big-packs") === null, "a run that didn't finish recorded a version");
+  // What's deployed is recorded even so: the rerun's checks need it (without it, a version past a
+  // required stop would refuse its own rerun as an unrecorded instance).
+  assert(record(join(dir, "big-state.json"), "big-packs")?.commit === head, "the deploy wasn't recorded");
   const r = selfhost("big-rerun", args, { GITHOST_SELFHOST_DRY_SYNC: "3" });
   eqSet(r.put, ["SETUP_TOKEN"], "the rerun's secrets");
   assert(/every store migrated and filled/.test(r.stdout), "the rerun didn't finish the sync");

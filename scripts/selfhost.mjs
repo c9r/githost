@@ -6,6 +6,7 @@
 //                 [--images prebuilt|docker] [--image-source ghcr.io/<owner>]
 //                 [--acceptance | --no-acceptance] [--new-claim] [--rotate NAME]... [--dry-run]
 //                 [--deployed <tag>]   (what an instance runs, when it predates the version record)
+//                 [--prune [--yes]]    (delete the D1 databases and queues this release no longer uses)
 //
 // Every step finds what exists before creating anything, so rerunning is safe, and rerunning after
 // `git pull` is the upgrade. In order:
@@ -39,6 +40,7 @@ import { parseJsonc } from "./selfhost/jsonc.mjs";
 import { GENERATED_HEADER, renamer, renderGateway, renderWeb, resourcesOf } from "./selfhost/render.mjs";
 import { startSyncStandIn } from "./selfhost/dry-sync.mjs";
 import { StillFilling, migrate } from "./selfhost/migrate.mjs";
+import { unused, usedBefore, usedBy } from "./selfhost/prune.mjs";
 import { RECORD_KEY, REQUIRED_STOPS, checkStops, currentVersion, gitIn } from "./selfhost/stops.mjs";
 import { isNotFound, realWrangler, recordingWrangler } from "./selfhost/wrangler.mjs";
 
@@ -85,6 +87,8 @@ const { values: flags } = parseArgs({
     state: { type: "string", default: join(root, ".wrangler/selfhost-dry-run.json") },
     "no-build": { type: "boolean", default: false },
     deployed: { type: "string" },
+    prune: { type: "boolean", default: false },
+    yes: { type: "boolean", short: "y", default: false },
     help: { type: "boolean", short: "h", default: false },
   },
   // --no-acceptance turns the acceptance interface back off.
@@ -435,6 +439,28 @@ try {
   }
   rmSecrets();
 
+  // What the release no longer uses: listed every run until pruned (scripts/selfhost/prune.mjs).
+  const usedNow = usedBy(template, rn);
+  const before = usedBefore(deployed, { git, templatePath: "apps/gateway/wrangler.production.jsonc", rn });
+  const d1Names = new Set(JSON.parse((await must(["d1", "list", "--json"])).stdout).map((d) => d.name));
+  const candidates = unused(before, usedNow, deployed?.unused);
+  let leftover = { d1: candidates.d1.filter((n) => d1Names.has(n)), queues: [] };
+  for (const q of candidates.queues) if (await exists(["queues", "info", q])) leftover.queues.push(q);
+  const named = [...leftover.d1.map((n) => `${n} (D1)`), ...leftover.queues.map((n) => `${n} (queue)`)];
+  // What this instance runs, for the next run's checks: written as soon as the deploy succeeds
+  // (that's what runs now, even if the sync below stops early), and again after a prune.
+  const writeRecord = async () => {
+    const recordDir = mkdtempSync(join(tmpdir(), "githost-selfhost-version-"));
+    try {
+      const f = join(recordDir, "deployed.json");
+      writeFileSync(f, JSON.stringify({ ...target, at: new Date().toISOString(), resources: usedNow, unused: leftover }) + "\n");
+      await must(["r2", "object", "put", recordPath, "--remote", "--file", f, "--content-type", "application/json"]);
+    } finally {
+      rmSync(recordDir, { recursive: true, force: true });
+    }
+  };
+  await writeRecord();
+
   // ---- 8. Migrate ----
 
   /** What only this run can show, for a run that stops before its summary. */
@@ -457,7 +483,7 @@ try {
       say(`  every store migrated and filled: ${migrated.map(([k]) => k).join(", ") || "none"}`);
     } catch (e) {
       if (!(e instanceof StillFilling)) fail(e.message);
-      // Not done, and not reported as done: no version record, exit 1. What this run made and only
+      // Not done, and not reported as done: exit 1 (the record says what's deployed). What this run made and only
       // it can show (the claim link, the acceptance token) is printed now, since the rerun can't.
       printOnce();
       fail(e.message);
@@ -466,16 +492,20 @@ try {
 
   // ---- 9. Done ----
 
-  // What this instance now runs, for the next run's check. Written only after a deploy and its
-  // migrations succeed, so a failed run leaves the old record (and the next run retries).
-  const recordDir = mkdtempSync(join(tmpdir(), "githost-selfhost-version-"));
-  try {
-    const f = join(recordDir, "deployed.json");
-    writeFileSync(f, JSON.stringify({ ...target, at: new Date().toISOString() }) + "\n");
-    await must(["r2", "object", "put", recordPath, "--remote", "--file", f, "--content-type", "application/json"]);
-  } finally {
-    rmSync(recordDir, { recursive: true, force: true });
+  if (named.length && flags.prune) {
+    step("Prune");
+    say(`  deleting: ${named.join(", ")}`);
+    if (!flags.yes) {
+      if (!interactive()) fail("--prune deletes data: confirm with --yes.");
+      if ((await ask("Delete them? Type yes:")).trim() !== "yes") fail("nothing deleted.");
+    }
+    for (const n of leftover.d1) await must(["d1", "delete", n, "-y"]);
+    for (const n of leftover.queues) await must(["queues", "delete", n]);
+    say(`  deleted ${named.length}`);
+    leftover = { d1: [], queues: [] };
+    await writeRecord();
   }
+
 
   step(dryRun ? "Dry run complete" : "Done");
   if (created.length) say(`  created: ${created.join(", ")}`);
@@ -496,6 +526,11 @@ try {
   say(`\n  Sign-in providers register these callback URLs:`);
   for (const p of PROVIDERS) say(`    ${p.id.padEnd(7)}${origin}/signin/${p.id}/callback${configured.includes(p) ? "" : "   (not configured)"}`);
   say(`  Clone URLs look like ${origin}/<owner>/<repo>.git`);
+  if (named.length && !flags.prune) {
+    say(`\n  No longer used by this release: ${named.join(", ")}.`);
+    if (leftover.d1.length) say(`  Back up what you want first (\`pnpm exec wrangler d1 export ${leftover.d1[0]} --remote --output ${leftover.d1[0]}.sql\` in apps/gateway),`);
+    say("  then rerun with --prune to delete them.");
+  } else if (flags.prune && !named.length) say("\n  --prune: nothing this release no longer uses.");
   if (dryRun) {
     const reads = wr.log.filter((l) => l.effect === "read").length;
     say(`\n  wrangler stand-in: ${reads} reads, ${wr.log.filter((l) => l.effect === "create").length} creates, ${wr.log.filter((l) => l.effect === "deploy").length} deploys (dry-run). Pretend account: ${relative(root, flags.state)}`);
