@@ -79,7 +79,8 @@ export const TENANT_MIGRATIONS: readonly Migration[] = [
  */
 export const FEED_SLOT = 2 ** 40;
 export const feedBase = (t: number) => (1 + (t % 4095)) * FEED_SLOT;
-const sameSlot = (t: number, cursor: number) => Math.floor(cursor / FEED_SLOT) === 1 + (t % 4095);
+// feedBase(t) - 1 is the head of an empty feed, so a cursor from before the first event.
+const sameSlot = (t: number, cursor: number) => cursor === feedBase(t) - 1 || Math.floor(cursor / FEED_SLOT) === 1 + (t % 4095);
 
 /** A cursor this tenant's feed can't answer: another tenant's, or older than the 90-day window. `through`: where to resume. */
 export class CursorGone extends Error {
@@ -594,7 +595,7 @@ export class Tenant extends DurableObject<Env> {
     const o = this.only(p, "x.repo");
     const local = `(SELECT ${RANK_SQL()} FROM repos r WHERE r.id = x.rid AND r.deleted = 0)`;
     const role = p.admin ? "'admin'" : `COALESCE((SELECT w.role FROM views w WHERE w.rid = x.rid AND w.login = ?), ${ROLE_CASE(local)})`;
-    const roleArgs = p.admin ? [] : [lc, ...rankArgs(lc)];
+    const roleArgs = p.admin ? [] : [lc, ...rankArgs(lc), ...rankArgs(lc)]; // ROLE_CASE names `local` twice
     if (repo !== null) {
       const cur = "x.rid = (SELECT id FROM repos WHERE repo = ? AND deleted = 0 ORDER BY id DESC LIMIT 1)";
       if (p.admin) return { where: `${cur}${o.sql}`, role, args: [repo, ...o.args], roleArgs };

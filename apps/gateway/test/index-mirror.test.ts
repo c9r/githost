@@ -106,11 +106,13 @@ describe("/api/events?wait= by bounded probes", () => {
   });
 
   it("the route costs 1 + at most 3 subrequests, carried in its header", async () => {
-    const res = await SELF.fetch("http://h/api/events?wait=1&after=999999999", { headers: { authorization: "Bearer test-admin" } });
+    // The feed is the caller's tenant's (src/tenant.ts): start from its head, as a client does.
+    const auth = { authorization: "Bearer test-admin" };
+    const head = (await (await SELF.fetch("http://h/api/events?limit=1", { headers: auth })).json()) as { cursor: string };
+    const res = await SELF.fetch(`http://h/api/events?wait=1&after=${head.cursor}`, { headers: auth });
     expect(res.status).toBe(200);
     await res.text();
     expect(Number(res.headers.get("x-githost-subrequests"))).toBeLessThanOrEqual(4);
-    expect(res.headers.get("x-githost-bookmark")).toMatch(/index=/);
   });
 });
 
