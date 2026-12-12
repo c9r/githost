@@ -8,7 +8,8 @@
  * The dark copy is `inert` and hidden from assistive technology, so a specimen is read and
  * tabbed through once; its ids (and what points at them) end in "-dark", so none repeat. Give
  * `scope` when a component writes a fixed id (MergeBox's "merge-h") and appears more than once:
- * both copies' ids then carry it.
+ * both copies' ids then carry it, and every landmark it names also takes the specimen's title, so
+ * two specimens of one state (two "Ready to merge" boxes) stay distinct landmarks.
  *
  * @example <Specimen title="Button" note="variant, size, icon">…</Specimen>
  */
@@ -28,11 +29,13 @@ const ID_ATTRS = /\b(id|for|aria-labelledby|aria-describedby|aria-controls|aria-
 const suffix = (s: string, end: string) => (end ? s.replace(ID_ATTRS, (_, a: string, v: string) => `${a}="${v.split(/\s+/).filter(Boolean).map((x) => `${x}${end}`).join(" ")}"`) : s);
 const ids = new Set([...html.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]));
 const hrefs = (s: string, end: string) => (end ? s.replace(/\bhref="#([^"]+)"/g, (m, v: string) => (ids.has(v) ? `href="#${v}${end}"` : m)) : s);
-const light = hrefs(suffix(html, scope ? `-${scope}` : ""), scope ? `-${scope}` : "");
+const cap = scope ? `specimen-${scope}` : undefined;
+const named = (s: string) => (cap ? s.replace(/\baria-labelledby="([^"]*)"/g, (_, v: string) => `aria-labelledby="${v} ${cap}"`) : s);
+const light = named(hrefs(suffix(html, scope ? `-${scope}` : ""), scope ? `-${scope}` : ""));
 const dark = hrefs(suffix(html, scope ? `-${scope}-dark` : "-dark"), scope ? `-${scope}-dark` : "-dark");
 ---
 <figure class:list={["specimen", { "specimen-wide": wide }]}>
-  <figcaption class="specimen-cap"><span class="specimen-name">{title}</span>{note && <span class="specimen-note">{note}</span>}</figcaption>
+  <figcaption class="specimen-cap"><span class="specimen-name" id={cap}>{title}</span>{note && <span class="specimen-note">{note}</span>}</figcaption>
   <div class="specimen-pair">
     <div class="specimen-pane" data-scheme="light"><span class="specimen-scheme" aria-hidden="true">Light</span><Fragment set:html={light} /></div>
     <div class="specimen-pane" data-scheme="dark" inert aria-hidden="true"><span class="specimen-scheme">Dark</span><Fragment set:html={dark} /></div>
