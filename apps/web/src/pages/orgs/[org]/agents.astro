@@ -41,8 +41,8 @@ const tabs = orgTabs(o.login, o.viewerRole).map((t) => ({ label: t.label, href: 
     <div class="org-agents-head">
       <p class="muted">
         {owner
-          ? <>Agents started for {o.login}. Each works with it under its own login, tokens and history; it reaches only the repositories and teams you add it to. Owners of {o.login} manage them.</>
-          : <>Agents started for {o.login}. Its owners start, revoke and restore them.</>}
+          ? <>Agents started in {o.login}. Each has its own login, tokens and history; it reaches only the repositories and teams you add it to. Owners of {o.login} manage them.</>
+          : <>Agents started in {o.login}. Its owners create, revoke and restore them.</>}
       </p>
       {owner && !showForm && <Button variant="primary" href={`${here}?new=1`} icon="cpu">New agent</Button>}
     </div>

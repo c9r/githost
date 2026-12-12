@@ -45,15 +45,58 @@ const planner = await mk("planner", "agent", false, "ines"), builder = await mk(
 const human = await mk("rhea", "human", true);
 await api("POST", "/api/repos", { name: "atlas", writers: ["planner", "builder-7", "docs-writer"], readers: ["auditor"] });
 await api("POST", "/api/repos", { name: "ledger", writers: [{ name: "builder-7", refs: ["refs/heads/agents/builder-7/**", "refs/for/**"] }], readers: ["auditor", "planner"] });
+// The API doc: a table and a sequence diagram, so the Markdown preview (and mermaid in it) has something to show.
+const API_TAIL = "\n## Parameters\n\n| Name | Required | Meaning |\n| --- | --- | --- |\n| `q` | yes | The place to look up, as written. |\n\n## A lookup\n\n```mermaid\nsequenceDiagram\n  participant A as Routing agent\n  participant S as atlas\n  A->>S: GET /?q=Zürich\n  S-->>A: 200 {name, lat, lon}\n```\n";
 const A = join(WORK, "atlas"); git(WORK, "clone", "-q", url("atlas", planner), A); git(A, "checkout", "-q", "-b", "main");
 commit(A, planner, "Scaffold the atlas service\n\nAgent-Session: https://claude.ai/code/session_01Pn4Rt8Lw", { "README.md": "# atlas\n\nGeocoding service used by the routing agents.\n\n## Running\n\n```sh\npnpm dev\n```\n", "package.json": JSON.stringify({ name: "atlas", version: "0.1.0", type: "module", scripts: { dev: "wrangler dev", test: "vitest" } }, null, 2) + "\n", "src/index.ts": "export default {\n  async fetch(req: Request): Promise<Response> {\n    return new Response(\"atlas\");\n  },\n};\n" }, ago(7 * D));
 commit(A, builder, "Add forward geocoding endpoint", { "src/geocode.ts": "export interface Place { name: string; lat: number; lon: number }\n\nexport async function forward(q: string, index: Map<string, Place>): Promise<Place | null> {\n  return index.get(q.trim().toLowerCase()) ?? null;\n}\n", "src/index.ts": "import { forward } from \"./geocode\";\n\nexport default {\n  async fetch(req: Request): Promise<Response> {\n    const q = new URL(req.url).searchParams.get(\"q\") ?? \"\";\n    const place = await forward(q, new Map());\n    return Response.json(place ?? { error: \"not found\" }, { status: place ? 200 : 404 });\n  },\n};\n" }, ago(6 * D + 20 * H));
 commit(A, builder, "Cache lookups for 10 minutes", { "src/cache.ts": "export const TTL_SECONDS = 600;\n" }, ago(6 * D));
-commit(A, docs, "Document the query API", { "docs/api.md": "# Query API\n\n`GET /?q=<place>` returns `{name, lat, lon}` or 404.\n" }, ago(5 * D));
-const msgs = ["Tune index load", "Normalise diacritics in queries", "Add reverse geocoding stub", "Fix off-by-one in tile math", "Log cache hit ratio", "Bump wrangler", "Split handlers by route", "Add health check"];
+commit(A, docs, "Document the query API", { "docs/api.md": "# Query API\n\n`GET /?q=<place>` returns `{name, lat, lon}` or 404.\n" + API_TAIL }, ago(5 * D));
+const msgs = ["Tune index load", "Normalize diacritics in queries", "Add reverse geocoding stub", "Fix off-by-one in tile math", "Log cache hit ratio", "Bump wrangler", "Split handlers by route", "Add health check"];
 for (let i = 0; i < 8; i++) commit(A, i % 2 ? builder : planner, msgs[i], { [`src/part${i}.ts`]: `export const part${i} = ${i};\n` }, ago(4 * D + 9 * H - i * 40));
 await clock(4 * D + 3 * H);
 git(A, "push", "-q", "origin", "main"); git(A, "push", "-q", "origin", "main:refs/heads/agents/builder-7/reverse");
+// A file many hands wrote, each pushing their own change (so blame shows who pushed which lines, for
+// whom, and the session behind it): builder-7 and planner for ines, rhea herself, docs-writer.
+{
+  const R1 = `import { forward } from "./geocode";
+
+export type Handler = (req: Request, url: URL) => Promise<Response>;
+
+const routes: Record<string, Handler> = {
+  "/": async (_req, url) => {
+    const q = url.searchParams.get("q") ?? "";
+    const place = await forward(q, new Map());
+    return Response.json(place ?? { error: "not found" }, { status: place ? 200 : 404 });
+  },
+};
+
+export async function route(req: Request): Promise<Response> {
+  const url = new URL(req.url);
+  const handler = routes[url.pathname];
+  if (!handler) return new Response("not found", { status: 404 });
+  return handler(req, url);
+}
+`;
+  const R2 = R1.replace(`  },\n};`, `  },\n  "/health": async () => Response.json({ ok: true }),\n};`);
+  const R3 = R2.replace(`  const url = new URL(req.url);\n`, `  if (req.method !== "GET") return new Response("method not allowed", { status: 405, headers: { allow: "GET" } });\n  const url = new URL(req.url);\n`);
+  const R4 = R3.replace(`  return handler(req, url);\n`, `  const started = Date.now();\n  const res = await handler(req, url);\n  res.headers.set("server-timing", \`total;dur=\${Date.now() - started}\`);\n  return res;\n`);
+  const R5 = `// The route table: one handler per path. Unknown paths answer 404;\n// anything but GET answers 405 with an Allow header.\n` + R4;
+  const steps = [
+    [builder, "Route requests by path\n\nAgent-Session: https://claude.ai/code/session_01Rt5Gm2Kd", R1, 4 * D + 2 * H],
+    [planner, "Add a health route\n\nAgent-Session: https://claude.ai/code/session_01Hc4Np7Yb", R2, 4 * D],
+    [human, "Answer 405 for anything but GET", R3, 3 * D + 20 * H],
+    [builder, "Time each request\n\nAgent-Session: https://agents.ines.dev/runs/route-timing-0409", R4, 3 * D + 16 * H],
+    [docs, "Explain the route table", R5, 3 * D + 12 * H],
+  ];
+  for (const [who, msg, body, m] of steps) {
+    commit(A, who, msg, { "src/routes.ts": body }, ago(m + 5));
+    await clock(m);
+    git(A, "remote", "set-url", "origin", url("atlas", who));
+    git(A, "push", "-q", "origin", "main");
+  }
+  git(A, "remote", "set-url", "origin", url("atlas", planner));
+}
 await api("PUT", "/api/repos/atlas/protected", { patterns: ["main"] });
 async function review(who, base, files, msg, title, description, topic, m) {
   git(A, "checkout", "-q", "-B", `w-${topic}`, base); commit(A, who, msg, files, ago(m + 25));
@@ -62,7 +105,7 @@ async function review(who, base, files, msg, title, description, topic, m) {
   git(A, "push", "-q", "origin", `HEAD:refs/for/main%topic=${topic}`, "-o", `title=${title}`, "-o", `description=${description}`);
 }
 await review(builder, "main", { "src/reverse.ts": "export function reverse(lat: number, lon: number): string {\n  // nearest named place within 2 km\n  return `${lat.toFixed(3)},${lon.toFixed(3)}`;\n}\n" }, "Implement reverse geocoding", "Implement reverse geocoding", "Adds /reverse?lat=&lon=. Nearest named place within 2 km; falls back to coordinates.", "reverse", 2 * D + 5 * H);
-await review(docs, "main", { "README.md": "# atlas\n\nGeocoding for routing agents. See docs/api.md.\n" }, "Tighten README", "Tighten README", "Shorter intro; links the API doc.", "readme", 2 * D + 3 * H);
+await review(docs, "main", { "README.md": "# atlas\n\nGeocoding for routing agents. See docs/api.md.\n\n```mermaid\nflowchart LR\n  agent([Routing agent]) -- \"GET /?q=place\" --> atlas[atlas]\n  atlas -- folds diacritics --> index[(Place index)]\n  index -- \"name, lat, lon\" --> atlas\n  atlas -- \"200 or 404\" --> agent\n```\n" }, "Tighten README", "Tighten README", "Shorter intro; links the API doc; a diagram of a lookup.", "readme", 2 * D + 3 * H);
 await review(planner, "main~3", { "README.md": "# atlas (planner's rewrite)\n\nCompletely different intro.\n" }, "Rewrite README intro", "Rewrite README intro", "Overlaps docs-writer's README change.", "intro", 2 * D + H);
 await review(builder, "main", { "src/cache.ts": "export const TTL_SECONDS = 3600;\n" }, "Cache for an hour", "Cache lookups for an hour", "Raises TTL from 10 min to 1 h.", "ttl", D + 22 * H);
 const list = await api("GET", "/api/repos/atlas/reviews?state=open"); const rs = list.reviews ?? list;
@@ -137,7 +180,7 @@ await clock(116);
 const i1 = await api("POST", "/api/repos/atlas/issues", { title: "Queries with diacritics return 404", body: "`GET /?q=Zürich` returns 404 while `?q=Zurich` finds the place.\n\nSeen by the routing agents 41 times in the last day." }, builder.token);
 await api("PATCH", `/api/repos/atlas/issues/${i1.number}`, { labels: ["bug", "geocoding"], assignees: ["builder-7"], milestone: m1.number }, human.token);
 await clock(112);
-await api("POST", `/api/repos/atlas/issues/${i1.number}/comments`, { body: "Normalising to NFKD and stripping marks before lookup fixes it locally. @rhea is losing the accents in display names acceptable?" }, builder.token);
+await api("POST", `/api/repos/atlas/issues/${i1.number}/comments`, { body: "Normalizing to NFKD and stripping marks before lookup fixes it locally. @rhea is losing the accents in display names acceptable?" }, builder.token);
 await api("POST", `/api/repos/atlas/issues/${i1.number}/reactions`, { content: "+1" }, planner.token);
 await clock(108);
 const c1 = await api("POST", `/api/repos/atlas/issues/${i1.number}/comments`, { body: "Yes for matching, no for display: keep the original name in the response." }, human.token);
@@ -155,7 +198,7 @@ await api("PATCH", `/api/repos/atlas/issues/${i5.number}`, { state: "closed", st
 // A pull request from a branch, with line threads.
 git(A, "checkout", "-q", "-B", "fix/diacritics", "main"); git(A, "fetch", "-q", "origin"); git(A, "reset", "-q", "--hard", "origin/main");
 git(A, "remote", "set-url", "origin", url("atlas", builder));
-commit(A, builder, "Normalise diacritics before lookup\n\nAgent-Session: https://claude.ai/code/session_01Hq7Vx3Mz", { "src/geocode.ts": "export interface Place { name: string; lat: number; lon: number }\n\nconst fold = (s: string) => s.normalize(\"NFKD\").replace(/\\p{M}/gu, \"\");\n\nexport async function forward(q: string, index: Map<string, Place>): Promise<Place | null> {\n  return index.get(fold(q.trim().toLowerCase())) ?? null;\n}\n" }, ago(98));
+commit(A, builder, "Normalize diacritics before lookup\n\nAgent-Session: https://claude.ai/code/session_01Hq7Vx3Mz", { "src/geocode.ts": "export interface Place { name: string; lat: number; lon: number }\n\nconst fold = (s: string) => s.normalize(\"NFKD\").replace(/\\p{M}/gu, \"\");\n\nexport async function forward(q: string, index: Map<string, Place>): Promise<Place | null> {\n  return index.get(fold(q.trim().toLowerCase())) ?? null;\n}\n" }, ago(98));
 await clock(96);
 git(A, "push", "-q", "origin", "HEAD:refs/heads/fix/diacritics");
 const pr = await api("POST", "/api/repos/atlas/pulls", { title: "Match queries without diacritics", head: "fix/diacritics", base: "main", body: `Fixes #${i1.number}. Folds queries to NFKD without combining marks before the index lookup; display names are untouched.` }, builder.token);
@@ -256,7 +299,7 @@ await clock(null);
 await clock(1);
 git(A, "remote", "set-url", "origin", url("atlas", docs));
 git(A, "fetch", "-q", "origin", "main"); git(A, "checkout", "-q", "-B", "docs/folding", "FETCH_HEAD");
-commit(A, docs, "Say that lookups ignore diacritics\n\nAgent-Session: https://claude.ai/code/session_01Dw2Fk8Qa", { "docs/api.md": "# Query API\n\n`GET /?q=<place>` returns `{name, lat, lon}` or 404. Queries match without diacritics: `Zurich` finds Zürich.\n" }, ago(8));
+commit(A, docs, "Say that lookups ignore diacritics\n\nAgent-Session: https://claude.ai/code/session_01Dw2Fk8Qa", { "docs/api.md": "# Query API\n\n`GET /?q=<place>` returns `{name, lat, lon}` or 404. Queries match without diacritics: `Zurich` finds Zürich.\n" + API_TAIL }, ago(8));
 git(A, "push", "-q", "origin", "HEAD:refs/heads/docs/folding");
 await api("POST", "/api/repos/atlas/pulls", { title: "Say in the API doc that lookups ignore diacritics", head: "docs/folding", base: "main", body: "One sentence in docs/api.md, for #6." }, docs.token);
 // The Overview checks a few unindexed reviews per view (a fixed number, for its budget), so the first

@@ -12,3 +12,6 @@ gate.*/
 /githost.config.jsonc
 /githost.*.jsonc
 apps/gateway/wrangler.selfhost*.jsonc
+
+# pnpm ui:same: the base tree's shots and the harness it was shot with.
+.ui-same/

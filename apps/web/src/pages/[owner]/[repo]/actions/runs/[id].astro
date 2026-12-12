@@ -11,11 +11,12 @@ import Oid from "../../../../../components/Oid.astro";
 import PageHeader from "../../../../../components/PageHeader.astro";
 import Ref from "../../../../../components/Ref.astro";
 import StateLabel from "../../../../../components/StateLabel.astro";
+import { lookOf } from "../../../../../components/states";
 import Time from "../../../../../components/Time.astro";
 import Who from "../../../../../components/Who.astro";
 import Layout from "../../../../../layouts/Layout.astro";
 import { ApiError, type CiJob } from "../../../../../lib/api";
-import { actionsPath, ciApiPath, ciState, ciWord, commitPath, duration, jobPath, ms, runPath, span, repoParam } from "../../../../../lib/format";
+import { actionsPath, ciApiPath, ciState, ciWord, settledSteps, commitPath, duration, jobPath, ms, runPath, span, repoParam } from "../../../../../lib/format";
 import { viewerCan } from "../../../../../lib/can";
 import { flash, load } from "../../../../../lib/page";
 
@@ -100,7 +101,7 @@ const apiUrl = `${Astro.url.origin}${ciApiPath(name)}/actions/runs/${run.id}`;
             </div>
           )}
         </Fragment>
-        <Fragment slot="description"><a href={actionsPath(name, { workflow: run.workflow_id })}>{run.path}</a></Fragment>
+        <Fragment slot="description"><a class="run-path mono" href={actionsPath(name, { workflow: run.workflow_id })}>{run.path}</a></Fragment>
       </PageHeader>
       {waiting && (
         <Flash variant="attention" title="This run is from a fork and hasn't started.">
@@ -110,21 +111,14 @@ const apiUrl = `${Astro.url.origin}${ciApiPath(name)}/actions/runs/${run.id}`;
         </Flash>
       )}
       {attempt && <Flash variant="attention" title="An earlier attempt.">You are looking at attempt {attempt} of {run.run_attempt}. <a href={here}>See the latest attempt</a>.</Flash>}
-      <dl class="facts panel panel-pad">
-        <dt>Triggered by</dt><dd><span class="row"><Who name={run.triggering_actor.login} kind={run.triggering_actor.type} /> <span class="muted">on {run.event}</span>{started && <span class="muted"><Time at={started} /></span>}</span></dd>
-        <dt>Branch</dt><dd><Ref name={run.head_branch} href={actionsPath(name, { branch: run.head_branch })} max={0} /></dd>
-        <dt>Commit</dt><dd><Oid oid={run.head_sha} href={commitPath(name, run.head_sha)} /></dd>
-        <dt>{live ? "Running for" : "Took"}</dt><dd>{span(run.run_started_at, live ? null : run.updated_at) || "not started"}</dd>
-        {run.approved_by && <><dt>Approved by</dt><dd><span class="row"><Who name={run.approved_by.login} kind="User" />{ms(run.approved_at) && <span class="muted"><Time at={ms(run.approved_at)!} /></span>}</span></dd></>}
-        <dt>Attempt</dt><dd>{attempt ?? run.run_attempt}{run.run_attempt > 1 && <span class="muted"> of {run.run_attempt}: {Array.from({ length: run.run_attempt }, (_, i) => i + 1).map((n, i) => <>{i > 0 && ", "}{n === (attempt ?? run.run_attempt) ? <span aria-current="page">#{n}</span> : <a href={n === run.run_attempt ? here : runPath(name, id, n)}>#{n}</a>}</>)}</span>}</dd>
-        <dt>For agents</dt>
-        <dd class="stack-sm agent-ids" data-copy-scope>
-          <span class="input-group"><label for="run-id" class="small muted id-label">Run ID</label><input id="run-id" class="input mono" type="text" readonly value={String(run.id)} size={String(run.id).length + 2} /><button type="button" class="btn btn-sm" data-copy="run-id" hidden><Icon name="copy" /><span class="sr-only">Copy the run ID</span></button></span>
-          <span class="input-group"><label for="run-api" class="small muted id-label">API</label><input id="run-api" class="input mono run-api" type="text" readonly value={apiUrl} /><button type="button" class="btn btn-sm" data-copy="run-api" hidden><Icon name="copy" /><span class="sr-only">Copy the run's API URL</span></button></span>
-          <span class="small muted">As <code>gh run view {run.id} -R {fullName}</code> takes it, or GET the URL with a token.</span>
-          <span class="sr-only" role="status"><span class="copy-status"></span></span>
-        </dd>
-        {!live && <><dt>Logs</dt><dd><a href={`${ciApiPath(name)}/actions/runs/${run.id}/logs`} download>Download all logs (ZIP)</a></dd></>}
+      <dl class="sum panel">
+        <div><dt>Triggered by</dt><dd><Who name={run.triggering_actor.login} kind={run.triggering_actor.type} /><span class="muted">on {run.event.replace(/_/g, " ")}</span></dd></div>
+        {started && <div><dt>Started</dt><dd><Time at={started} /></dd></div>}
+        <div><dt>{live ? "Running for" : "Took"}</dt><dd class="num">{span(run.run_started_at, live ? null : run.updated_at) || "not started"}</dd></div>
+        <div><dt>Branch</dt><dd><Ref name={run.head_branch} href={actionsPath(name, { branch: run.head_branch })} max={0} /></dd></div>
+        <div><dt>Commit</dt><dd><Oid oid={run.head_sha} href={commitPath(name, run.head_sha)} /></dd></div>
+        {run.approved_by && <div><dt>Approved by</dt><dd><Who name={run.approved_by.login} kind="User" />{ms(run.approved_at) && <span class="muted"><Time at={ms(run.approved_at)!} /></span>}</dd></div>}
+        <div><dt>Attempt</dt><dd>{attempt ?? run.run_attempt}{run.run_attempt > 1 && <span class="muted"> of {run.run_attempt}: {Array.from({ length: run.run_attempt }, (_, i) => i + 1).map((n, i) => <>{i > 0 && ", "}{n === (attempt ?? run.run_attempt) ? <span aria-current="page">#{n}</span> : <a href={n === run.run_attempt ? here : runPath(name, id, n)}>#{n}</a>}</>)}</span>}</dd></div>
       </dl>
       {run.waiting_for_runner && (
         <Flash variant="attention" title="No runner has picked this up yet.">
@@ -144,10 +138,15 @@ const apiUrl = `${Astro.url.origin}${ciApiPath(name)}/actions/runs/${run.id}`;
                 {group.map((j) => {
                   const js = ciState(j.status, j.conclusion);
                   return (
-                    <li class="job-card">
-                      <StateLabel kind="run" state={js} label={ciWord(js)} size="sm" />
+                    <li class:list={["job-card", `jc-${lookOf(js, "run").v}`]}>
+                      <span class="jc-state" title={ciWord(js)}><Icon name={lookOf(js, "run").icon} /><span class="sr-only">{ciWord(js)}:</span></span>
                       <a class="job-name" href={jobPath(name, j.id)}>{j.name}</a>
                       <span class="small muted">{j.status === "queued" ? "queued" : j.conclusion === "skipped" ? "" : span(j.started_at, j.completed_at)}</span>
+                      {(() => {
+                        // Where it failed: the first step that didn't succeed (the job's steps are on the response).
+                        const at = js === "failure" || js === "timed_out" || js === "cancelled" ? settledSteps(j).find((x) => x.conclusion === "failure" || x.conclusion === "timed_out" || x.conclusion === "cancelled") : null;
+                        return at ? <span class="small failed-at">{js === "cancelled" ? "stopped" : "failed"} at {at.name}</span> : null;
+                      })()}
                       {j.needs.length > 0 && <span class="small muted needs">after {j.needs.join(", ")}</span>}
                     </li>
                   );
@@ -158,10 +157,35 @@ const apiUrl = `${Astro.url.origin}${ciApiPath(name)}/actions/runs/${run.id}`;
         </ol>
       )}
     </section>
+    <section aria-labelledby="agents-h" class="for-agents panel">
+      <h2 id="agents-h">For agents</h2>
+      <div class="stack-sm agent-ids" data-copy-scope>
+        <span class="input-group"><label for="run-id" class="small muted id-label">Run ID</label><input id="run-id" class="input mono" type="text" readonly value={String(run.id)} size={String(run.id).length + 2} /><button type="button" class="btn btn-sm" data-copy="run-id" hidden><Icon name="copy" /><span class="sr-only">Copy the run ID</span></button></span>
+        <span class="input-group"><label for="run-api" class="small muted id-label">API</label><input id="run-api" class="input mono run-api" type="text" readonly value={apiUrl} /><button type="button" class="btn btn-sm" data-copy="run-api" hidden><Icon name="copy" /><span class="sr-only">Copy the run's API URL</span></button></span>
+        <span class="small muted">As <code>gh run view {run.id} -R {fullName}</code> takes it, or GET the URL with a token.{!live && <> <a href={`${ciApiPath(name)}/actions/runs/${run.id}/logs`} download>Download all logs (ZIP)</a>.</>}</span>
+        <span class="sr-only" role="status"><span class="copy-status"></span></span>
+      </div>
+    </section>
   </div>
 </Layout>
 <style>
   .run-actions form { display: inline; }
+  /* The run at a glance: one row of facts, small labels over values, as GitHub's run summary. */
+  .sum { display: flex; flex-wrap: wrap; gap: var(--space-3) var(--space-7, 3rem); margin: 0; padding: var(--space-4) var(--card-pad); }
+  .sum > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .sum dt { font-size: var(--text-meta); color: var(--fg-muted); }
+  .sum dd { margin: 0; display: flex; align-items: center; gap: var(--space-2); min-height: 24px; }
+  .sum .num { font-variant-numeric: tabular-nums; }
+  .run-path { color: var(--fg-muted); font-size: var(--text-meta); text-decoration-line: underline; text-decoration-color: var(--border-default); }
+  .run-path:is(:hover, :focus-visible) { color: var(--fg-accent); text-decoration-color: currentColor; }
+  /* For agents: the run's ids, quieter, after the jobs. */
+  .for-agents { padding: var(--space-4) var(--card-pad); }
+  .for-agents h2 { margin: 0 0 var(--space-3); font-size: var(--text-sm); font-weight: var(--fw-medium); color: var(--fg-muted); }
+  .jc-state { display: inline-flex; flex: none; color: var(--fg-muted); }
+  .jc-success .jc-state { color: var(--fg-success); }
+  .jc-danger .jc-state { color: var(--fg-danger); }
+  .jc-attention .jc-state { color: var(--fg-attention); }
+  .jc-done .jc-state { color: var(--fg-done); }
   .stages {
     list-style: none;
     margin-bottom: 0;
@@ -211,7 +235,10 @@ const apiUrl = `${Astro.url.origin}${ciApiPath(name)}/actions/runs/${run.id}`;
     background: var(--bg-canvas);
     border: 1px solid var(--border-default);
     border-radius: var(--radius-md);
+    box-shadow: var(--shadow-card);
   }
-  .job-name { font-weight: var(--fw-medium); overflow-wrap: anywhere; flex: 1 1 8rem; }
-  .needs { flex-basis: 100%; }
+  .job-name { font-weight: var(--fw-medium); overflow-wrap: anywhere; flex: 1 1 8rem; color: var(--fg-default); text-decoration: none; }
+  .job-name:is(:hover, :focus-visible) { color: var(--fg-accent); text-decoration: underline; }
+  .needs, .failed-at { flex-basis: 100%; }
+  .failed-at { color: var(--fg-danger); }
 </style>
