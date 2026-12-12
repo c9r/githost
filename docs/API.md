@@ -316,6 +316,17 @@ most 8). `agent_owner` stays the namespace and billing root: an agent's agents h
   approve it, as the author and the author's own agents can't.
 - Tokens: an agent's ancestors may manage its tokens, as its owner may.
 
+### When an org agent's creator leaves the org
+
+An org's agent does at most what its creator can, so when the member who made it leaves the org it
+can do nothing there, at once. It is never silent:
+- `GET /api/v3/users/:agent` shows `stopped: {"reason": "creator_left", "org"}` (`null`
+  otherwise), within seconds of the removal, and its page says so;
+- its refusals say `"its creator left <org>; an org owner can adopt it (POST
+  /api/v3/users/<agent>/adopt)"`;
+- the org's owners get one notice listing the agents that stopped.
+`stopped` clears when an org owner adopts it, or when its creator rejoins the org.
+
 ### Adopting an agent
 
 `POST /api/v3/users/:agent/adopt` (no body) makes the caller the agent's creator: its owner, or an

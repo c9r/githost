@@ -68,6 +68,16 @@ const creds = `${profileTabPath(name)}#credentials`;
     {account?.creator && <><dt>Made by</dt><dd><a href={agentPath(account.creator)}>{account.creator}</a></dd></>}
     {account && account.chain.length > 0 && <><dt>Limited to</dt><dd>what {account.chain.map((l, i) => <>{i > 0 && ", "}<a href={agentPath(l)}>{l}</a></>)} can do</dd></>}
   </Fragment>
+  {account?.stopped && (
+    <Flash variant="attention" title="Stopped." class="profile-flash">
+      Its creator left {account.stopped.org}, so {name} can do nothing there. An owner of {account.stopped.org} can adopt it to bring it back.
+    </Flash>
+  )}
+  {account?.cascade && (
+    <Flash title={account.cascade.kind === "revoke" ? "Revoking." : "Retiring."} class="profile-flash">
+      {account.cascade.kind === "revoke" ? `The agents below ${name} are being revoked, a few at a time.` : `What ${name} held is moving up to its creator, a few at a time.`} This page shows it until it's done.
+    </Flash>
+  )}
   {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus class="profile-flash">{note.text}</Flash>}
   {newToken && (
     <div class="flash flash-attention stack-sm profile-flash" role="status" tabindex="-1" data-focus-on-load>

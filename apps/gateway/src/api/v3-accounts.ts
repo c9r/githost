@@ -240,7 +240,8 @@ async function agentTree(c: V3Ctx, a: AccountInfo & { narrowed?: Narrowed[]; cas
   const chain = (a.chain ?? []).map((l) => ({ login: l.login, id: l.id, type: l.type }));
   // V2-3: a retired agent says so. A cascade (V2-3's move up, or V2-2's revoke) shows how far it has got while it runs.
   const retired = a.retiredAt ? { retired_at: iso(a.retiredAt) } : {};
-  const out = { creator: a.creator ? { login: a.creator.login, id: a.creator.id } : null, chain, ...retired, cascade: a.cascade ?? null };
+  // V2-2: an org's agent whose creator left the org says so, until it's adopted.
+  const out = { creator: a.creator ? { login: a.creator.login, id: a.creator.id } : null, chain, ...retired, cascade: a.cascade ?? null, stopped: a.stopped ?? null };
   const near = s.type !== "Anonymous" && (s.siteAdmin || s.id === a.id || s.id === a.ownerId || chain.some((l) => l.id === s.id));
   if (!near) return out;
   const names = a.grant && a.grant.repositories !== "all" ? await repoNames(c.env, a.grant.repositories) : new Map<number, string>();
