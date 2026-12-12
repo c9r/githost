@@ -34,6 +34,11 @@ export interface MirrorTable {
   key: readonly string[];
   /** Every mirrored column (key included). */
   cols: readonly string[];
+  /**
+   * No longer mirrored: the DO's table is gone, and D1's with it (a contract's migrations drop
+   * both). Its entry stays, because the prune cursor names a table by its place in the list.
+   */
+  retired?: true;
 }
 
 export const MIRROR_KEYS = 500;
@@ -73,7 +78,7 @@ export function mirrorMigrations(tables: readonly MirrorTable[]): Migration[] {
 function seed(sql: SqlStorage, tables: readonly MirrorTable[], only?: RemirrorFilter): number {
   let n = 0;
   for (const t of tables) {
-    if (only && only.table !== t.name) continue;
+    if (t.retired || (only && only.table !== t.name)) continue;
     // A table a later migration makes (mirror/2 runs before it on a fresh DO): that migration
     // queues its own rows (e.g. migrations/registry/0002-repo-facts.sql).
     if (!sql.exec("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", t.name).toArray().length) continue;
@@ -108,7 +113,7 @@ export class Mirror {
     // the new rowid is what keeps a drain in flight from clearing a change it didn't send.
     const put = (t: MirrorTable, k: string) =>
       `DELETE FROM mirror_outbox WHERE tbl = '${t.name}' AND k = ${k}; INSERT INTO mirror_outbox (tbl, k) VALUES ('${t.name}', ${k});`;
-    for (const t of tables)
+    for (const t of tables.filter((x) => !x.retired))
       sql.exec(
         (["INSERT", "UPDATE", "DELETE"] as const)
           .map((op) => {
@@ -234,6 +239,10 @@ export class Mirror {
       sql.exec("UPDATE mirror_prune SET pruning = 0, done_at = ? WHERE id = 1", Date.now());
       return false;
     }
+    if (t.retired) {
+      sql.exec("UPDATE mirror_prune SET tbl = tbl + 1, after = NULL WHERE id = 1");
+      return true;
+    }
     await this.ready();
     const after: unknown[] | null = cur.after === null ? null : JSON.parse(cur.after);
     const { results } = await this.db()
@@ -265,7 +274,11 @@ export class Mirror {
     const stmts: D1PreparedStatement[] = [];
     const sent: number[] = [];
     let bytes = 0;
+    // Keys of a table no longer mirrored (left from before its contract) have nowhere to go.
+    const mirrored = new Set(this.tables.filter((t) => !t.retired).map((t) => t.name));
+    for (const r of page) if (!mirrored.has(r.tbl)) sent.push(r.n);
     for (const t of this.tables) {
+      if (t.retired) continue;
       const mine = page.filter((r) => r.tbl === t.name);
       if (!mine.length) continue;
       // The keys' current rows, as JSON arrays in column order, with their size.
