@@ -2,7 +2,7 @@
 import { authorUser, type CollabCtx, iso, user } from "../issues/http";
 import { labelJson, milestoneJson, reactionsJson } from "../issues/shape";
 import type { CommentData } from "../issues/store";
-import { type PullData, type VerdictRow, reviewRef } from "./store";
+import type { PullData, VerdictRow } from "./store";
 
 type C = Pick<CollabCtx, "origin" | "apiBase" | "htmlBase" | "repo">;
 
@@ -122,7 +122,8 @@ export function pullJson(c: C, d: PullData, live: Live = stored(d), reviewers: {
     // githost additions: the review model behind the PR, and who it waits on.
     review_state: p.state,
     revision: p.revision,
-    source: reviewRef(p.id),
+    // Ours: the ref git fetches the head from (refs/reviews/<n> is internal, never advertised).
+    source: `refs/pull/${p.id}/head`,
     topic: p.topic,
     merge_method: p.mergeMethod,
     conflicts: live.conflicts,

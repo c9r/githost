@@ -623,6 +623,10 @@ export class PullRequestNode extends Conversation {
   async headRepository() {
     const p = await this.pull();
     if (!p.head.repo) return null;
+    // A pull request opened by a refs/for push has no head branch, only refs/pull/<n>/head: null,
+    // as GitHub answers for a head with no branch to fetch, so `gh pr checkout` fetches
+    // refs/pull/<n>/head instead of looking for a branch named pull/<n>/head.
+    if (p.head.ref === `pull/${p.number}/head`) return null;
     const own = p.head.repo.full_name?.toLowerCase() === p.base.repo?.full_name?.toLowerCase();
     return new RepositoryNode(this.ctx, own ? this.scope : null, p.head.repo);
   }

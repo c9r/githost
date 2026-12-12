@@ -1,19 +1,20 @@
 import { provenanceJson } from "./provenance/shape";
+import { prewarm } from "./prewarm";
 import { mirrorSync } from "./mirror-sync";
 import { engineFetch } from "./budget";
-import { type Association, association } from "./auth/can";
+import { type Association, association, fineGrainedWrite } from "./auth/can";
 import { CODE_AREAS, codeApi } from "./code/routes";
 import { codeEngine } from "./code/engine";
 import { teamsOf } from "./pulls/owners";
 import { importRoutes } from "./imports";
 // The JSON API for people and agents: docs/API.md.
 import { actorOf } from "./events/emit";
-import { accountStub, type Env, indexStub, json, publicOrigin, repoStub, sha256Hex } from "./env";
+import { accountStub, type Env, json, publicOrigin, repoStub, sha256Hex } from "./env";
 import { matchesAny, normalizePattern, validPattern } from "./patterns";
 import type { Kind, Principal } from "./registry";
-import type { EventQuery } from "./events/index-do";
+import type { EventQuery, Reader } from "./events/index-do";
 import { type Action, isRole, type Role, ROLES } from "./auth/actions";
-import { type Authenticated, type Authorized, authenticate, authorize, kindOf, legacyRole } from "./auth/authorize";
+import { type Authenticated, type Authorized, authenticate, authorize, kindOf, legacyRole, readerOf } from "./auth/authorize";
 import { SESSION_COOKIE } from "./auth/credentials";
 import type { AccountInfo } from "./accounts/account";
 import { createAccount, createRepo, deleteRepo, ensureAcceptanceOrg, type NewGrant } from "./accounts/create";
@@ -43,6 +44,7 @@ import { pullRoutes } from "./pulls/routes";
 import { permissionsOf } from "./api/permissions";
 import { protectionRoutes } from "./pulls/protection";
 import { accountsForWrite, lookupAccounts, principals, registryWrite } from "./registry-client";
+import * as IndexReads from "./events/index-reads";
 const HEX40 = /^[0-9a-f]{40}$/;
 /** Page cap for name-keyed lists (`/api/repos`, `/api/agents`). */
 const PAGE = 500;
@@ -207,7 +209,17 @@ export async function commitSubjects(env: Env, repo: RepoRef, packs: string[], o
   return out;
 }
 
-/** Open or update a review; shared by `POST …/reviews` and pushes to `refs/for/*`. */
+/**
+ * A ref log row as the API shows it: a pull request's head moves under its client name,
+ * refs/pull/<n>/head, with reason `pull_request` and the number (the internal refs/reviews/<n>
+ * and reason `review` stay in the Repo DO, and in the acceptance log, which is unchanged).
+ */
+export function shownLogRow<T extends { ref: string; reason: string }>(r: T): T & { pull_request?: number } {
+  const m = /^refs\/reviews\/(\d+)$/.exec(r.ref);
+  return m ? { ...r, ref: `refs/pull/${m[1]}/head`, reason: "pull_request", pull_request: Number(m[1]) } : r;
+}
+
+/** Open or update a pull request; shared by `POST …/reviews` and pushes to `refs/for/*`. */
 export async function propose(
   env: Env,
   repo: RepoRef,
@@ -215,7 +227,7 @@ export async function propose(
   r: { target: string; topic: string; head: string; title: string | null; description: string | null; reason: "push" | "api"; association: Association },
 ) {
   const c = { env, repo: repo.handle, key: repo.key, ref: repo, stub: repoStub(env, repo.full) } as Ctx;
-  const title = r.title ?? (await commitSubject(c, r.head)) ?? `Review for ${r.target.replace(/^refs\/heads\//, "")}`;
+  const title = r.title ?? (await commitSubject(c, r.head)) ?? `Pull request for ${r.target.replace(/^refs\/heads\//, "")}`;
   return c.stub.propose({ repo: repo.handle, ...who }, { target: r.target, topic: r.topic, head: r.head, title, description: r.description, reason: r.reason, association: r.association });
 }
 
@@ -276,6 +288,8 @@ async function repoRoutes(req: Request, env: Env, url: URL, name: string, rest: 
   const [a, b, d] = rest;
 
   if (!a && m === "GET") {
+    // Reading the repository (every repository page does): start its engine (prewarm.ts).
+    prewarm(env, c.key, c.auth.subject);
     const info = (await c.stub.accessInfo())!;
     return json({
       name: c.repo,
@@ -355,17 +369,20 @@ async function repoRoutes(req: Request, env: Env, url: URL, name: string, rest: 
     return importRoutes(req, env, { repo: c.key, handle: c.repo, auth: c.auth, stub: c.stub }, rest.slice(1));
   }
   if (a === "refs" && !b && m === "GET") {
+    need(c, "contents:read");
     const s = await state(c);
-    // refs/pull/<n>/head is advertised to git but derived from the pull requests: not listed here.
+    // refs/pull/<n>/head is advertised to git but derived from the pull requests: not listed here;
+    // refs/reviews/<n> is the same head under its internal name, which clients never see.
     return json(
       s.refs
-        .filter((r) => !r.name.startsWith("refs/pull/"))
+        .filter((r) => !r.name.startsWith("refs/pull/") && !r.name.startsWith("refs/reviews/"))
         .map((r) => ({ ...r, protected: matchesAny(r.name, c.auth.policy!.protected), viewerCanPush: c.auth.can("contents:write", r.name).ok })),
     );
   }
   if (a === "log" && !b && m === "GET") {
+    need(c, "contents:read");
     const before = q.get("before");
-    return json(await c.stub.history(intParam(q.get("limit"), 50, 1000), before ? intParam(before, 0, Number.MAX_SAFE_INTEGER) : null));
+    return json((await c.stub.history(intParam(q.get("limit"), 50, 1000), before ? intParam(before, 0, Number.MAX_SAFE_INTEGER) : null)).map(shownLogRow));
   }
   if (CODE_AREAS.has(a)) {
     const d = c.auth.can("contents:read");
@@ -378,7 +395,7 @@ async function repoRoutes(req: Request, env: Env, url: URL, name: string, rest: 
     rest,
   );
   if (code) return code;
-  if (a === "events" && !b && m === "GET") return events(env, url, p, c.repo, null);
+  if (a === "events" && !b && m === "GET") return events(env, url, readerOf(p, c.auth.subject), c.repo, null);
   if (a === "branches" || a === "rules") {
     const res = await protectionRoutes(m, `/${rest.join("/")}`, collabCtx(req, c, url));
     if (res) return res;
@@ -418,6 +435,8 @@ async function repoRoutes(req: Request, env: Env, url: URL, name: string, rest: 
     const id = Number(b);
     if (!Number.isInteger(id) || id <= 0) fail(404, "review not found");
     if (!d && m === "GET") {
+      // Its commits and diff are code.
+      need(c, "contents:read");
       const r = await c.stub.getReview(id, true);
       if (!r) fail(404, "review not found");
       c.state ??= r!.state;
@@ -506,7 +525,7 @@ async function merge(req: Request, c: Ctx, id: number): Promise<Response> {
       text !== undefined && title === undefined
         ? text
         : asked === "merge"
-          ? `${title ?? `Merge review #${id}: ${rv.title}`}\n\n${text ?? `Into ${branch}, approved by ${c.p.name}.`}\n`
+          ? `${title ?? `Merge pull request #${id}: ${rv.title}`}\n\n${text ?? `Into ${branch}, approved by ${c.p.name}.`}\n`
           : `${title ?? `${rv.title} (#${id})`}\n\n${text ?? (rv.description || `Review #${id}, approved by ${c.p.name}.`)}\n`;
     const out = await engineJson<{ method: string; oid: string | null; conflicts: string[]; conflictCommit?: string | null; pack?: EnginePack | null }>(
       c.env,
@@ -540,8 +559,8 @@ async function merge(req: Request, c: Ctx, id: number): Promise<Response> {
   return json({ mergedOid: merged, method: method === "up-to-date" ? "fast-forward" : method, review: reviewOut(res.review!) });
 }
 
-/** One Registry call, filtered there to what `p` reads; `wait` long-polls inside the DO. */
-async function events(env: Env, url: URL, p: Principal, repo: string | null, agent: string | null): Promise<Response> {
+/** One DB_INDEX batch, filtered to what `reader` reads (a fine-grained token's list narrows it); `wait` long-polls by at most 3 such probes (events/index-reads.ts). */
+async function events(env: Env, url: URL, reader: Reader, repo: string | null, agent: string | null): Promise<Response> {
   const q = url.searchParams;
   const after = q.get("after");
   const filterRepo = q.get("repo");
@@ -555,7 +574,20 @@ async function events(env: Env, url: URL, p: Principal, repo: string | null, age
     wait: intParam(q.get("wait"), 0, 30),
     last: q.get("last") ? intParam(q.get("last"), 0, 1000) || null : null,
   };
-  return json(await indexStub(env).events({ name: p.name, admin: p.admin }, fq));
+  try {
+    return json(await IndexReads.events(env, reader, fq));
+  } catch (e) {
+    if (!(e instanceof IndexReads.CursorGone)) throw e;
+    // The feed keeps 90 days (docs/RETENTION.md): what came after this cursor may be gone, so say so.
+    return json(
+      {
+        message: "This cursor is older than the feed's 90-day window: some events after it have expired. Resync from current state, then follow the feed from `cursor`.",
+        cursor: String(e.through),
+        documentation_url: "docs/RETENTION.md",
+      },
+      410,
+    );
+  }
 }
 
 /** A page of a list keyed by name: `?after=<name>&limit=`, and a `Link: rel="next"` when full. */
@@ -604,6 +636,14 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
   if (!auth.principal) return json({ error: "authentication required" }, 401);
   csrf(req, url, auth);
   const p = auth.principal;
+  // Lists and feeds: a fine-grained token's repository list narrows them (in the Index's query).
+  const reader = readerOf(p, auth.subject);
+  // Account- and org-level writes (repository ones went through can() above): a fine-grained
+  // token is refused, but for the one opt-in, creating a repository (POST /api/repos).
+  if (auth.subject.token && m !== "GET" && m !== "HEAD") {
+    const refused = fineGrainedWrite(auth.subject.token, parts[0] === "repos" && parts.length === 1 && m === "POST" ? "create-repository" : undefined);
+    if (refused) fail(403, refused);
+  }
 
   if (parts[0] === "me" && parts[1] === "orgs" && parts.length === 2 && m === "GET") {
     if (!auth.account) fail(401, "authentication required");
@@ -671,7 +711,7 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
   if (parts[0] === "repos" && parts.length === 1) {
     if (m === "GET") {
       const limit = intParam(url.searchParams.get("limit"), PAGE, PAGE) || PAGE;
-      return namePage(url, await indexStub(env).repoPage({ name: p.name, admin: p.admin }, url.searchParams.get("after") ?? "", limit), limit);
+      return namePage(url, await IndexReads.repoPage(env, reader, url.searchParams.get("after") ?? "", limit), limit);
     }
     if (m === "POST") {
       const v = await body(req);
@@ -715,23 +755,28 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     }
   }
 
-  if (parts[0] === "events" && parts.length === 1 && m === "GET") return events(env, url, p, null, null);
+  if (parts[0] === "events" && parts.length === 1 && m === "GET") return events(env, url, reader, null, null);
 
-  if (parts[0] === "reviews" && parts.length === 1 && m === "GET") {
+  // Pull requests across every repository the caller reads. `/api/pulls` is the name; `/api/reviews`
+  // is its deprecated alias (CHANGELOG 0.1.0), with the old `reviews` key and refs/reviews `source`.
+  if ((parts[0] === "pulls" || parts[0] === "reviews") && parts.length === 1 && m === "GET") {
     const q = url.searchParams;
     const st = q.get("state");
     const order = q.get("order") ?? "recent";
     if (order !== "recent" && order !== "waiting") fail(400, "order must be recent or waiting");
-    return json(
-      await indexStub(env).reviewPage({ name: p.name, admin: p.admin }, {
-        kind: q.get("kind"),
-        states: st && st !== "all" ? st.split(",") : null,
-        repo: q.get("repo"),
-        order: order as "recent" | "waiting",
-        after: q.get("after"),
-        limit: intParam(q.get("limit"), 50, 100) || 50,
-      }),
+    const page = (await IndexReads.reviewPage(env, reader, {
+      kind: q.get("kind"),
+      states: st && st !== "all" ? st.split(",") : null,
+      repo: q.get("repo"),
+      order: order as "recent" | "waiting",
+      after: q.get("after"),
+      limit: intParam(q.get("limit"), 50, 100) || 50,
+    })) as { reviews: Record<string, unknown>[]; cursor: string | null };
+    if (parts[0] === "reviews") return json(page);
+    const pulls = page.reviews.map((r) =>
+      typeof r.source === "string" && r.source.startsWith("refs/reviews/") ? { ...r, source: `refs/pull/${r.id}/head` } : r,
     );
+    return json({ pulls, cursor: page.cursor });
   }
 
   if (parts[0] === "agents" && m === "GET") {
@@ -741,7 +786,7 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     }
     // Activity is the feed filtered by agent: visibility comes from the repositories, so an
     // unknown or invisible name just has no events.
-    if (parts[2] === "activity" && parts.length === 3) return events(env, url, p, null, parts[1]);
+    if (parts[2] === "activity" && parts.length === 3) return events(env, url, reader, null, parts[1]);
     const [one] = await principals(env, p, "", 1, parts[1]);
     if (!one) fail(404, "not found");
     if (parts.length === 2) return json(one);
@@ -754,6 +799,11 @@ function me(p: Principal) {
 }
 
 export async function api(req: Request, env: Env, url: URL): Promise<Response> {
+  const res = await routeOrError(req, env, url);
+  return LEGACY_REVIEWS.test(url.pathname) ? deprecated(res) : res;
+}
+
+async function routeOrError(req: Request, env: Env, url: URL): Promise<Response> {
   try {
     return await route(req, env, url);
   } catch (e) {
@@ -761,4 +811,20 @@ export async function api(req: Request, env: Env, url: URL): Promise<Response> {
     console.error(e);
     return json({ error: "internal error" }, 500);
   }
+}
+
+/**
+ * The old names for pull requests: `/api/reviews` and `/api/repos/:repo/reviews…`. Deprecated in
+ * 0.1.0 and removed in 0.2.0 (CHANGELOG.md); `/api/v3/…/pulls` and refs/for pushes replace them.
+ */
+const LEGACY_REVIEWS = /^\/api\/(?:repos\/[^/]+\/)?reviews(?:\/|$)/;
+/** When the deprecation was announced: RFC 9745's `Deprecation` (a structured-field date). */
+const REVIEWS_DEPRECATED_AT = 1796947200; // 2026-12-11
+
+/** RFC 9745: `Deprecation`, and a `Link` to what replaces it. */
+function deprecated(res: Response): Response {
+  const out = new Response(res.body, res);
+  out.headers.set("Deprecation", `@${REVIEWS_DEPRECATED_AT}`);
+  out.headers.append("Link", '</docs/API.md#pull-requests>; rel="deprecation"; type="text/markdown"');
+  return out;
 }

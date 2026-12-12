@@ -1,8 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { applyAspectMigrations, baseline, type Migration } from "../migrate";
-import type { IssueDoc } from "../issues/search";
-import { ISSUE_SCHEMA, searchIssues, upsertIssues } from "./issues";
-import { addCommits, type EngineCommit, META_SCHEMA, type RepoRow, type Search as MetaSearch, searchCommits, searchRepos, upsertRepo } from "./meta";
+import { type IssueDoc, ISSUE_SCHEMA, searchIssues, upsertIssues } from "./issues";
+import { addCommits, type EngineCommit, META_SCHEMA, type Search as MetaSearch, searchCommits } from "./meta";
 
 /** One index segment, as the engine reports it. `key` is the full R2 key, `search/<repo>/<name>.seg`. */
 export interface Segment {
@@ -149,10 +148,6 @@ export class Search extends DurableObject {
 
   // ---- repositories and commits (src/search/meta.ts) ----
 
-  upsertRepo(row: RepoRow): void {
-    upsertRepo(this.sql, row);
-  }
-
   /**
    * Where `repo`'s commit walk stands: the tip whose history is fully indexed, and the walk in
    * progress, if any (`walkTip` and its frontier). `legacy`: the row is the earlier walker's
@@ -251,6 +246,9 @@ export class Search extends DurableObject {
    * the consumer asks again. Its R2 segments go with the repository's own sweep (r<id>/).
    */
   dropRepo(repo: string): boolean {
+    // The manifest first, on every page: a repository made again under this name must not adopt it
+    // (search/consumer.ts adoptedManifest) while the rest is still being dropped.
+    this.sql.exec("DELETE FROM code_index WHERE repo = ?", repo);
     let more = false;
     for (const [table, fts] of [["commits", "commits_fts"], ["issues", "issues_fts"], ["repos", "repos_fts"]] as const) {
       const ids = this.sql.exec<{ id: number }>(`SELECT rowid AS id FROM ${table} WHERE repo = ? LIMIT ?`, repo, DROP_PAGE).toArray().map((r) => r.id);
@@ -260,7 +258,7 @@ export class Search extends DurableObject {
       this.sql.exec(`DELETE FROM ${table} WHERE rowid IN (SELECT value FROM json_each(?))`, list);
       if (ids.length === DROP_PAGE) more = true;
     }
-    if (!more) for (const t of ["issue_people", "issue_labels", "issue_walk", "commit_walk", "code_index"]) this.sql.exec(`DELETE FROM ${t} WHERE repo = ?`, repo);
+    if (!more) for (const t of ["issue_people", "issue_labels", "issue_walk", "commit_walk"]) this.sql.exec(`DELETE FROM ${t} WHERE repo = ?`, repo);
     return more;
   }
 
@@ -270,10 +268,6 @@ export class Search extends DurableObject {
 
   searchIssues(s: MetaSearch) {
     return searchIssues(this.sql, s);
-  }
-
-  searchRepos(s: MetaSearch) {
-    return searchRepos(this.sql, s);
   }
 
   searchCommits(s: MetaSearch) {

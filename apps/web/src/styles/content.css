@@ -98,7 +98,7 @@ pre.cmd {
   background: var(--bg-canvas);
   border: 1px solid var(--border-default);
   border-radius: var(--radius-md);
-  overflow: hidden;
+  overflow: clip; /* clip, not hidden: hidden would make it a scroller and keep its header from sticking */
 }
 .file > header {
   display: flex;
