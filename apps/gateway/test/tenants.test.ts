@@ -183,3 +183,75 @@ describe("each tenant's index", () => {
     expect(await rows(T, "SELECT id FROM repos WHERE id = 7502")).toEqual([]);
   });
 });
+
+// Step 3: every cross-repository read is one Tenant DO; a person's view across tenants is fed
+// into their own; removing a member or collaborator hides at once.
+async function until<T>(f: () => Promise<T>, ok: (v: T) => boolean, what: string): Promise<T> {
+  const t0 = Date.now();
+  for (;;) {
+    const v = await f();
+    if (ok(v)) return v;
+    if (Date.now() - t0 > 15_000) throw new Error(`timed out: ${what}`);
+    await new Promise((r) => setTimeout(r, 50));
+  }
+}
+const get = async (path: string, headers: Record<string, string>) => {
+  const r = await SELF.fetch(`http://h${path}`, { headers });
+  return { status: r.status, json: (await r.json()) as never as Record<string, unknown> & unknown[] };
+};
+const names = (rs: unknown) => (rs as { name: string }[]).map((r) => r.name);
+const A = "a".repeat(40);
+
+describe("reads from tenants", () => {
+  it("an org's repositories reach a member's own tenant, and leave it in the request that removes them", async () => {
+    const ann = await call<{ name: string; token: string }>("POST", "/api/users", { login: "vw-ann" });
+    const bob = await call<{ name: string; token: string }>("POST", "/api/users", { login: "vw-bob" });
+    await call("POST", "/api/orgs", { login: "vw-org", owners: ["vw-ann"], baseRole: "read" });
+    await call("POST", "/api/repos", { owner: "vw-org", name: "r1" }, as(ann.token));
+    await call("PUT", "/api/v3/orgs/vw-org/memberships/vw-bob", { role: "member" }, as(ann.token));
+    await repoStub(e, "vw-org/r1").update({ repo: "vw-org/r1", name: "vw-ann", kind: "human" }, [{ ref: "refs/heads/main", old: "0".repeat(40), new: A }], false);
+    // bob's dashboard is his own tenant: the org's repository and its push, fed there.
+    const B = as(bob.token);
+    await until(() => get("/api/repos", B), (r) => names(r.json).includes("vw-org/r1"), "bob's repositories list the org's");
+    const feed = await until(() => get("/api/events?last=50", B), (r) => (r.json.events as { repo: string; type: string }[]).some((x) => x.repo === "vw-org/r1" && x.type === "ref.updated"), "bob's feed has the push");
+    const bobT = await idOf("vw-bob");
+    expect(await rows(bobT, "SELECT login, role, tenant = (SELECT 1) AS x FROM views")).toEqual([{ login: "vw-bob", role: "reader", x: 0 }]);
+    // The org's page is the org's tenant: bob reads r1 there as a member.
+    const orgRepos = (await get("/api/v3/orgs/vw-org/repos", B)).json as unknown as { full_name: string }[];
+    expect(orgRepos.map((r) => r.full_name)).toEqual(["vw-org/r1"]);
+
+    // A cursor from bob's feed means nothing to the org's: 410, as an Index-era cursor does.
+    const cursor = feed.json.cursor as string;
+    const foreign = await get(`/api/events?repo=vw-org/r1&after=${cursor}`, B);
+    expect(foreign.status).toBe(410);
+    expect((await get("/api/events?after=5", B)).status).toBe(410);
+    expect((await get(`/api/events?after=${cursor}`, B)).status).toBe(200);
+
+    // Removed from the org: gone from bob's lists in that same request, before any queue runs.
+    const del = await SELF.fetch("http://h/api/v3/orgs/vw-org/memberships/vw-bob", { method: "DELETE", headers: as(ann.token) });
+    expect(del.status).toBe(204);
+    expect(names((await get("/api/repos", B)).json)).not.toContain("vw-org/r1");
+    expect((await get("/api/events?last=50", B)).json.events as { repo: string }[]).not.toContainEqual(expect.objectContaining({ repo: "vw-org/r1" }));
+    // And it stays gone once the org's tenant has applied the removal.
+    await new Promise((r) => setTimeout(r, 500));
+    expect(names((await get("/api/repos", B)).json)).not.toContain("vw-org/r1");
+  }, 30_000);
+
+  it("a collaborator on another person's repository reads it from home; removing them hides it at once", async () => {
+    const cy = await call<{ name: string; token: string }>("POST", "/api/users", { login: "vw-cy" });
+    const dee = await call<{ name: string; token: string }>("POST", "/api/users", { login: "vw-dee" });
+    await call("POST", "/api/repos", { owner: "vw-cy", name: "notes" }, as(cy.token));
+    const put = await SELF.fetch("http://h/api/v3/repos/vw-cy/notes/collaborators/vw-dee", { method: "PUT", headers: as(cy.token), body: JSON.stringify({ permission: "push" }) });
+    expect(put.status).toBeLessThan(300);
+    const D = as(dee.token);
+    const listed = await until(() => get("/api/repos", D), (r) => names(r.json).includes("vw-cy/notes"), "dee's repositories list cy's");
+    expect((listed.json as unknown as { name: string; role: string }[]).find((r) => r.name === "vw-cy/notes")?.role).toBe("writer");
+    // readableRepos() (search's) is dee's home too.
+    const del = await SELF.fetch("http://h/api/v3/repos/vw-cy/notes/collaborators/vw-dee", { method: "DELETE", headers: as(cy.token) });
+    expect(del.status).toBe(204);
+    expect(names((await get("/api/repos", D)).json)).not.toContain("vw-cy/notes");
+    // Fan-out: one home (dee's) read cy's repository; now none.
+    const cyT = await idOf("vw-cy");
+    await until(() => rows(cyT, "SELECT count(*) AS n FROM readers"), (r) => (r[0] as { n: number }).n === 0, "cy's tenant forgets dee");
+  }, 30_000);
+});

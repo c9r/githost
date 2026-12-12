@@ -1,0 +1,91 @@
+// Reads of a tenant's index (program reads.md "Tenants: complete isolation"): every cross-repository
+// view is one Tenant DO call, the caller's home (their own tenant, with what other tenants feed it)
+// or the tenant a repository or owner belongs to. Which tenant is the directory's business: a
+// caller's home comes with its credential (a person's account id, a Bot's owner's), an owner's from
+// DB_ACCOUNTS (one query through the request's session) unless the caller already has its id.
+
+import { type Env, tenantStub } from "../env";
+import { query } from "../d1";
+import { tenantsOfLogins } from "../registry-client";
+import type { Subject } from "../auth/can";
+import { ACCEPTANCE_TENANT, CursorGone } from "../tenant";
+import type { EventQuery, OutEvent, Reader } from "./index-do";
+
+export { CursorGone };
+
+/**
+ * The tenant a credential's subject lives in: a person's own, a Bot's owner's (null if not yet
+ * known: the caller asks the directory), and for the built-in administrator (no account) the
+ * acceptance org's, which it administers. Anonymous callers have none.
+ */
+export function homeOf(s: Subject): number | null {
+  if (s.type === "Anonymous") return null;
+  if (s.id === 0) return ACCEPTANCE_TENANT;
+  if (s.type === "Bot") return s.ownerId ?? null;
+  return s.id;
+}
+
+/** The tenant of the account `login` (any case), from DB_ACCOUNTS, or null. One query (none for the built-in org). */
+export async function tenantOfLogin(env: object, login: string): Promise<number | null> {
+  const lc = login.toLowerCase();
+  if (lc === "acceptance") return ACCEPTANCE_TENANT;
+  const rows = await query<{ tenant: number }[]>(env, "accounts", {
+    sql: "SELECT t.tenant FROM accounts a JOIN account_tenants t ON t.id = a.id WHERE a.login_lc = ?",
+    params: [lc],
+  });
+  return rows[0]?.tenant ?? null;
+}
+
+/** A repository handle's tenant: its owner's (`acceptance` for a bare name). */
+export const tenantOfRepo = (env: object, handle: string) => tenantOfLogin(env, handle.includes("/") ? handle.slice(0, handle.indexOf("/")) : "acceptance");
+
+/** An owner's tenant when the caller has its account: a user's or org's own id; a Bot's needs the directory. */
+export const tenantOfAccount = (env: object, a: { id?: number | null; login: string; type: string }) =>
+  a.type !== "Bot" && a.id ? Promise.resolve(a.id) : tenantOfLogin(env, a.login);
+
+/** The reader's home: from the credential, or the directory for a Bot whose owner's id isn't on it. */
+export async function homeTenant(env: object, p: Reader): Promise<number | null> {
+  if (p.home !== undefined && p.home !== null) return p.home;
+  return p.name ? tenantOfLogin(env, p.name) : null;
+}
+
+/** `wait=` asks the tenant at most this many times, whatever the wait (reads.md decision 3). */
+export const WAIT_PROBES = 3;
+
+/**
+ * The feed of tenant `t` that `p` reads. `wait` (seconds, ≤ 30) long-polls by asking at most
+ * WAIT_PROBES times (now, then every min(8, wait/3) s), answering as soon as something matches: a
+ * fixed number of subrequests however long the wait. A cursor that isn't this feed's, or is
+ * older than its window, throws CursorGone.
+ */
+export async function events(env: Env, t: number | null, p: Reader, q: EventQuery): Promise<{ events: OutEvent[]; cursor: string }> {
+  if (t === null) return { events: [], cursor: String(q.after) };
+  const stub = tenantStub(env, t);
+  const ask = async (qq: EventQuery) => {
+    const r = (await stub.eventsOrGone(t, p, qq)) as { events: OutEvent[]; cursor: string } | { gone: number };
+    if ("gone" in r) throw new CursorGone(r.gone);
+    return r;
+  };
+  const wait = Math.min(q.wait ?? 0, 30);
+  const step = Math.min(8, wait / WAIT_PROBES) * 1000;
+  let res = await ask(q);
+  for (let i = 1; i < WAIT_PROBES && !q.last && !res.events.length && step > 0; i++) {
+    await new Promise((r) => setTimeout(r, step));
+    res = await ask({ ...q, after: Number(res.cursor) });
+  }
+  return res;
+}
+
+/**
+ * A member (`rid` 0) or collaborator (`rid`, the repository's id) of `owner`'s tenant was just
+ * removed: their home tenant drops its copies now, in this request (program reads.md, "Leaving
+ * hides at once"). One directory query (on the primary: the request just wrote) and one Tenant DO
+ * call; none when they live in that tenant (its reads re-check every time).
+ */
+export async function hideRemoved(env: Env, login: string, owner: string, rid: number): Promise<void> {
+  const m = await tenantsOfLogins(env.DB_ACCOUNTS, [login, owner]);
+  const home = m?.get(login.toLowerCase());
+  const t = owner.toLowerCase() === "acceptance" ? ACCEPTANCE_TENANT : m?.get(owner.toLowerCase());
+  if (home === undefined || t === undefined || home === t) return;
+  await tenantStub(env, home).hide(home, login, t, rid, Date.now());
+}
