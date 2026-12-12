@@ -37,6 +37,13 @@ export async function run(t) {
   const made = await ok("POST", "/api/v3/user/agents", { ...as(plead), body: { login: workerLogin, grant: ALL } });
   const worker = await agentOf(workerLogin);
   const stranger = await ok("POST", "/api/users", { body: { login: `rt-stranger-${R}` } });
+  // The worker made agents too: a sub-agent, and that one's own.
+  const NARROW = { permissions: { contents: "read", metadata: "read" }, repositories: "all" };
+  const subLogin = `rt-sub-${R}`;
+  await ok("POST", "/api/v3/user/agents", { ...as(worker), body: { login: subLogin, grant: NARROW } });
+  const sub = await agentOf(subLogin);
+  const subsubLogin = `rt-subsub-${R}`;
+  await ok("POST", "/api/v3/user/agents", { ...as(sub), body: { login: subsubLogin, grant: NARROW } });
 
   const repo = `rt-${R}`;
   await ok("POST", "/api/repos", { body: { name: repo, writers: [person.name, leadLogin, pleadLogin, workerLogin] } });
@@ -131,6 +138,19 @@ export async function run(t) {
     expect(tl.some((e) => e.event === "auto_merge_disabled"), `auto_merge_disabled on the timeline: ${JSON.stringify(tl.map((e) => e.event))}`);
   });
 
+  await check("retire: the agents it made move up to the project lead and keep working; their chains follow, down the tree", async () => {
+    const links = (u) => (u.chain ?? []).map((l) => l.login);
+    const up = [pleadLogin, leadLogin, person.name];
+    const s1 = await poll(() => ok("GET", `/api/v3/users/${subLogin}`, as(person)), (u) => u.creator?.login === pleadLogin, "the sub-agent moves up");
+    eq(links(s1), up, "its chain");
+    const s2 = await poll(() => ok("GET", `/api/v3/users/${subsubLogin}`, as(person)), (u) => links(u)[1] === pleadLogin, "its own agent's chain follows");
+    eq([s2.creator?.login, links(s2)], [subLogin, [subLogin, ...up]], "the next level down");
+    eq((await call("GET", "/api/v3/user", as(sub))).status, 200, "the sub-agent still works");
+    eq((await call("GET", "/api/v3/user", as(await agentOf(subsubLogin)))).status, 200, "and its own");
+    const mine = await poll(() => ok("GET", "/api/v3/user/agents", as(plead)), (as_) => as_.some((a) => a.login === subLogin), "the project lead lists it");
+    eq(mine.map((a) => a.login).sort(), [subLogin, workerLogin].sort(), "the project lead's agents: the retired worker and the one that moved up");
+  });
+
   await check("retire: the project lead hears of each item, though it retired the worker itself, and gets one notice", async () => {
     const threads = await poll(
       () => ok("GET", "/api/v3/notifications?all=true", as(plead)),
@@ -141,7 +161,7 @@ export async function run(t) {
     eq([reason(mine.number), reason(theirs.number), reason(issue.number)], ["assign", "review_requested", "assign"], "reasons");
     const notices = await poll(() => ok("GET", "/api/v3/user/notices?all=true", as(plead)), (ns) => ns.some((n) => n.subject.title.includes(workerLogin)), "the notice");
     const n = notices.find((x) => x.subject.title.includes(workerLogin));
-    expect(/3 open items were handed to you; 1 item in a repository you can't reach was left unassigned$/.test(n.subject.title), `notice: ${n.subject.title}`);
+    expect(/3 open items were handed to you; 1 item in a repository you can't reach was left unassigned; 1 agent it made reports to you now$/.test(n.subject.title), `notice: ${n.subject.title}`);
     expect(!n.subject.title.includes(sideName), "the notice names no repository it can't reach");
   });
 
