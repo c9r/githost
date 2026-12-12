@@ -189,18 +189,38 @@ export async function mergeQueue(t) {
   });
 
   await check("merge queue: dequeue, and the routes' subrequests", async () => {
+    // MERGE again: the group is a new commit whose required check nobody posts until after the
+    // DELETE, so the entry can't land first (under REBASE its group is the already-green head).
+    await ok("PUT", api("/branches/main/protection"), {
+      body: {
+        required_status_checks: { strict: true, contexts: ["ci"] },
+        required_pull_request_reviews: null,
+        enforce_admins: true,
+        restrictions: null,
+        merge_queue: { check_response_timeout_minutes: 30, grouping_strategy: "ALLGREEN", max_entries_to_build: 5, max_entries_to_merge: 5, min_entries_to_merge: 1, min_entries_to_merge_wait_minutes: 0, merge_method: "MERGE" },
+      },
+    });
     const d = await branchPr("six", bob);
     await ci(d.head.sha, "success");
+    const base = await tip();
     const put = await call("PUT", v3(`/pulls/${d.number}/queue`), { auth: bearer(bob), body: {} });
     eq(put.status, 200, `enqueue ${put.text}`);
     budget(put, "PUT queue");
     eq([put.json.position, put.json.state], [1, "QUEUED"], "entry");
     const g = await call("GET", v3("/merge-queue?branch=main"), { auth: bearer(bob) });
     budget(g, "GET merge-queue");
+    const group = await groupOf(d.number);
     const del = await call("DELETE", v3(`/pulls/${d.number}/queue`), { auth: bearer(bob) });
     eq(del.status, 200, `dequeue ${del.text}`);
     budget(del, "DELETE queue");
-    eq((await pull(d.number)).merge_queue_entry, null, "out");
+    // CI answers late, on a group that's gone: nothing lands.
+    await ci(group.head_sha, "success");
+    const pd = await pull(d.number);
+    eq([pd.merge_queue_entry, pd.merged, pd.state], [null, false, "open"], "out, unmerged, open");
+    const tl = await ok("GET", api(`/issues/${d.number}/timeline`), { auth: bearer(bob) });
+    eq(tl.find((e) => e.event === "removed_from_merge_queue")?.reason, "MANUAL", "removed by hand");
+    eq(await tip(), base, "main untouched");
+    eq((await git(work, "ls-remote", remote(R, bob), "refs/heads/gh-readonly-queue/*")).trim(), "", "the group's ref is gone");
     // Reads with the queue are as cheap as before.
     const r = await call("GET", api(`/pulls/${d.number}`), { auth: bearer(bob) });
     budget(r, "GET pull", 16);

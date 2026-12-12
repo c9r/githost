@@ -22,7 +22,7 @@ type MethodState = { state: string; conflicts: string[]; conflictCommit?: string
 import type { Blocker } from "./gate";
 import type { HeadChecks } from "./checks";
 import { type AutoMerge, autoMergeJson } from "./automerge";
-import { type Entry, entryState } from "./queue";
+import { type Entry, entryState, type ListedEntry } from "./queue";
 import type { ThreadData } from "./threads";
 import type { Owners } from "./owners";
 
@@ -143,8 +143,12 @@ export function pullJson(c: C, d: PullData, live: Live = stored(d), reviewers: {
 }
 
 /** A merge queue entry (GitHub's MergeQueueEntry, in REST's spelling). */
-export function queueEntryJson(c: C, e: Entry & { position: number }) {
+export function queueEntryJson(c: C, e: Entry & { position: number; pr?: ListedEntry["pr"]; checks?: ListedEntry["checks"] }) {
   return {
+    // In the branch's list (GET /merge-queue): the pull request's title and author, and the
+    // group head's required checks (state, and which fail or haven't reported).
+    ...(e.pr !== undefined ? { title: e.pr?.title ?? null, user: e.pr ? user(c, e.pr.author, e.pr.authorKind) : null } : {}),
+    ...(e.checks !== undefined ? { checks: e.checks } : {}),
     pull_number: e.pull,
     position: e.position,
     state: entryState(e.state),

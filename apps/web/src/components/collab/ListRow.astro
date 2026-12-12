@@ -23,8 +23,10 @@ interface Props {
   whyIcon?: IconName | null;
   /** The move is the viewer's own: the sentence carries weight. */
   whyMine?: boolean;
+  /** A place in line (the merge queue page): the disc carries the number instead of the state. */
+  position?: number;
 }
-const { kind, state, reason, merged = false, draft = false, href, title, class: cls, whyTone = null, whyIcon = null, whyMine = false } = Astro.props;
+const { kind, state, reason, merged = false, draft = false, href, title, class: cls, whyTone = null, whyIcon = null, whyMine = false, position } = Astro.props;
 const s: { icon: IconName; tone: string; word: string } =
   kind === "pull"
     ? merged ? { icon: "git-merge", tone: "done", word: "Merged" }
@@ -36,7 +38,9 @@ const s: { icon: IconName; tone: string; word: string } =
       : { icon: "issue-closed", tone: "done", word: "Closed" };
 ---
 <li class:list={["lr", cls]}>
-  <span class:list={["lr-state", `lr-${s.tone}`]} title={s.word}><Icon name={s.icon} size={16} /><span class="sr-only">{s.word}:</span></span>
+  {position !== undefined ? (
+    <span class="lr-state lr-pos"><span class="sr-only">Number </span>{position}<span class="sr-only"> in line:</span></span>
+  ) : <span class:list={["lr-state", `lr-${s.tone}`]} title={s.word}><Icon name={s.icon} size={16} /><span class="sr-only">{s.word}:</span></span>}
   <div class="lr-main">
     <p class="lr-title"><a href={href}>{title}</a><slot name="labels" /></p>
     <p class="lr-meta"><slot name="meta" /></p>
@@ -51,6 +55,7 @@ const s: { icon: IconName; tone: string; word: string } =
   .lr:first-child { border-top: 0; }
   .lr:hover { background: color-mix(in oklab, var(--bg-subtle) 70%, transparent); }
   .lr-state { justify-self: end; align-self: start; margin-top: 2px; display: inline-flex; align-items: center; justify-content: center; width: 2rem; height: 2rem; border-radius: var(--radius-full); background: var(--bg-neutral); color: var(--fg-muted); }
+  .lr-pos { background: var(--bg-subtle); color: var(--fg-default); border: 1px solid var(--border-default); font-weight: var(--fw-semibold); font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
   .lr-open { background: var(--bg-success-subtle); color: var(--fg-success); }
   .lr-done { background: var(--bg-done-subtle); color: var(--fg-done); }
   .lr-closed { background: var(--bg-danger-subtle); color: var(--fg-danger); }
