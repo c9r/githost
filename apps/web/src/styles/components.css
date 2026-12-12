@@ -1107,9 +1107,10 @@ dl.facts dd {
 
 /* ---- Confirm (a dialog-less confirmation: the page itself asks, at a URL) */
 /* A sheet that asks one thing: its question in a head tinted by what's at stake (danger, or
-   neutral for what's undoable), what happens in reading-size words, then the act and Cancel. */
+   neutral for what's undoable), what happens in reading-size words, then the act and Cancel.
+   The sheet's own edge is the plain border in both themes; the head alone says danger. */
 .confirm {
-  border: 1px solid var(--border-danger);
+  border: 1px solid var(--border-default);
   background: var(--bg-canvas);
   box-shadow: var(--shadow-card);
 }
@@ -1151,9 +1152,6 @@ dl.facts dd {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2);
-}
-.confirm.confirm-neutral {
-  border-color: var(--border-default);
 }
 .confirm.confirm-neutral .confirm-head {
   background: var(--bg-subtle);
