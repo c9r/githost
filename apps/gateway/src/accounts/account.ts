@@ -10,6 +10,7 @@ import retention0001 from "../../migrations/retention/0001-due.sql";
 import account0002 from "../../migrations/account/0002-tokens-ended.sql";
 import { pruneByTime, retain, retainBy } from "../retention";
 import { lookupAccounts } from "../registry-client";
+import { warnIfLarge } from "../storagewatch";
 
 export type AccountType = "User" | "Bot" | "Organization";
 
@@ -587,6 +588,7 @@ export class Account extends DurableObject<Env> {
     const now = Date.now();
     await this.outbox.prune(now);
     await retain(this.ctx.storage, "tokens", now, (t) => pruneEndedTokens(this.sql, t));
+    await warnIfLarge(this.ctx.storage, `Account DO ${this.info()?.login ?? this.ctx.id.toString()}`, now);
   }
 
   /** A Bot with an owner login and no owner id (made before provenance). */

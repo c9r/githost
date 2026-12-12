@@ -11,6 +11,8 @@ export const maxRole = (a: Role | null, b: Role | null): Role | null => (rank(b)
 export const isRole = (v: unknown): v is Role => typeof v === "string" && (ROLES as readonly string[]).includes(v);
 
 export interface ActionRule {
+  /** What it is, in plain words, for refusals: "<does> needs the <min> role (you have <role>)". */
+  does: string;
   /** The least role that may do it. */
   min: Role;
   /** Fine-grained token permissions it needs ([name, level]); empty: any token on the repo. */
@@ -20,26 +22,26 @@ export interface ActionRule {
 }
 
 export const ACTIONS = {
-  "metadata:read": { min: "read", token: [] },
-  "contents:read": { min: "read", token: [["contents", "read"]] },
-  "contents:write": { min: "write", token: [["contents", "write"]], ref: "write" },
-  "issues:read": { min: "read", token: [["issues", "read"]] },
-  "issues:write": { min: "read", token: [["issues", "write"]] },
-  "issues:triage": { min: "triage", token: [["issues", "write"]] },
-  "pulls:read": { min: "read", token: [["pull_requests", "read"]] },
-  "pulls:write": { min: "read", token: [["pull_requests", "write"]] },
-  "pulls:triage": { min: "triage", token: [["pull_requests", "write"]] },
+  "metadata:read": { does: "seeing this repository", min: "read", token: [] },
+  "contents:read": { does: "reading this repository's code", min: "read", token: [["contents", "read"]] },
+  "contents:write": { does: "pushing to this repository", min: "write", token: [["contents", "write"]], ref: "write" },
+  "issues:read": { does: "reading issues", min: "read", token: [["issues", "read"]] },
+  "issues:write": { does: "opening or commenting on issues", min: "read", token: [["issues", "write"]] },
+  "issues:triage": { does: "triaging issues (labels, assignees, closing others')", min: "triage", token: [["issues", "write"]] },
+  "pulls:read": { does: "reading pull requests", min: "read", token: [["pull_requests", "read"]] },
+  "pulls:write": { does: "opening or commenting on pull requests", min: "read", token: [["pull_requests", "write"]] },
+  "pulls:triage": { does: "triaging pull requests", min: "triage", token: [["pull_requests", "write"]] },
   // A ref, when given (the target branch), must be inside the subject's ref patterns.
-  "pulls:review": { min: "write", token: [["pull_requests", "write"]], ref: "scope" },
-  "pulls:merge": { min: "write", token: [["contents", "write"], ["pull_requests", "write"]], ref: "merge" },
-  "checks:read": { min: "read", token: [["checks", "read"]] },
-  "checks:write": { min: "write", token: [["checks", "write"]] },
-  "actions:read": { min: "read", token: [["actions", "read"]] },
-  "actions:write": { min: "write", token: [["actions", "write"]] },
-  "secrets:write": { min: "write", token: [["secrets", "write"]] },
-  "hooks:admin": { min: "admin", token: [["repository_hooks", "write"]] },
-  "settings:write": { min: "maintain", token: [["administration", "write"]] },
-  "members:admin": { min: "admin", token: [["administration", "write"]] },
+  "pulls:review": { does: "reviewing pull requests", min: "write", token: [["pull_requests", "write"]], ref: "scope" },
+  "pulls:merge": { does: "merging pull requests", min: "write", token: [["contents", "write"], ["pull_requests", "write"]], ref: "merge" },
+  "checks:read": { does: "reading checks", min: "read", token: [["checks", "read"]] },
+  "checks:write": { does: "reporting checks", min: "write", token: [["checks", "write"]] },
+  "actions:read": { does: "reading workflow runs", min: "read", token: [["actions", "read"]] },
+  "actions:write": { does: "running or canceling workflows", min: "write", token: [["actions", "write"]] },
+  "secrets:write": { does: "managing secrets", min: "write", token: [["secrets", "write"]] },
+  "hooks:admin": { does: "managing webhooks", min: "admin", token: [["repository_hooks", "write"]] },
+  "settings:write": { does: "changing this repository's settings or branch protection", min: "maintain", token: [["administration", "write"]] },
+  "members:admin": { does: "administering this repository (its settings, access or deletion)", min: "admin", token: [["administration", "write"]] },
 } as const satisfies Record<string, ActionRule>;
 
 export type Action = keyof typeof ACTIONS;
