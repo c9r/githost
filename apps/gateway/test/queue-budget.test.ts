@@ -9,7 +9,7 @@ import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { Budget, BUDGET, budgeted, runWith } from "../src/budget";
 import { BINDINGS, CONSUMERS } from "../src/index";
-import { indexStub, repoStub } from "../src/env";
+import { repoStub, tenantStub } from "../src/env";
 import type { Env } from "../src/env";
 import type { QueueBody, RepoEvent } from "../src/events/emit";
 import { Q, ROUTES } from "../src/events/queue";
@@ -21,7 +21,7 @@ import type { Delivery } from "../src/events/inbox";
 const CEILINGS: Record<string, { max: number; why: string }> = {
   [Q.events]: { max: ROUTES.length, why: "one sendBatch per downstream queue" },
   [Q.index]: { max: 13, why: "4 truncated payloads fetched back + 1 directory query (tenants not carried) + 1 Index ingest + 6 Tenant ingests (the rest retried) + 1 Registry grants" },
-  [Q.notify]: { max: 6, why: "1 Index readersOf + ⌈10 events × 50 recipients / 100⌉ sendBatches" },
+  [Q.notify]: { max: 12, why: "1 directory batch (tenants, site admins) + ≤ 6 Tenant readersOf (other tenants' events retried) + ⌈10 events × 50 recipients / 100⌉ sendBatches" },
   [Q.notifyDeliver]: { max: 10, why: "1 Inbox call each, 10 per invocation" },
   [Q.hooks]: { max: 6, why: "1 Repo DO hookTargets per repository, 5 events per invocation + 1 sendBatch" },
   [Q.hookDeliveries]: { max: 12, why: "4 per invocation × (prepare + POST + record)" },
@@ -52,12 +52,24 @@ function hold(queue: string, used: number) {
   expect(used, `${queue}: ${used} subrequests, ceiling ${CEILINGS[queue].max} (${CEILINGS[queue].why})`).toBeLessThanOrEqual(CEILINGS[queue].max);
 }
 
+/** The qa repositories' tenant (stamped on their envelopes, as Repo DOs do). */
+const QA = 880_000;
+/** The qa repositories made in their tenants (public, seq 1 applied), so no event waits and every participant reads. */
+async function made(tenantOf: (i: number) => number, n = N) {
+  const by = new Map<number, QueueBody[]>();
+  for (let i = 0; i < n; i++) {
+    const t = tenantOf(i);
+    by.set(t, [...(by.get(t) ?? []), ev(i, { seq: 1, type: "repository", action: "created", payload: { collaborators: [] }, repo: { id: 900_000 + i, full_name: `qa-org/r${i}`, visibility: "public", tenant: t } }) as unknown as QueueBody]);
+  }
+  for (const [t, bodies] of by) await tenantStub(env as unknown as Env, t).ingest(t, bodies);
+}
+
 const participants = (n: number) => Array.from({ length: n }, (_, i) => ({ login: `qa-p${i}`, reason: "mention" }));
 function ev(i: number, over: Partial<RepoEvent> = {}): RepoEvent {
   return {
     seq: 2,
     id: `qa${i}:2`,
-    repo: { id: 900_000 + i, full_name: `qa-org/r${i}`, visibility: "public" },
+    repo: { id: 900_000 + i, full_name: `qa-org/r${i}`, visibility: "public", tenant: QA },
     type: "push",
     action: null,
     actor: { id: 1, login: "qa-actor", type: "Bot", kind: "agent" },
@@ -85,10 +97,9 @@ describe("queue consumers: worst-case subrequests per invocation, held to fixed 
     hold(Q.index, await count(Q.index, bodies));
   });
 
-  it("notify: 100 events with 60 participants each, every one a reader (public repositories)", async () => {
-    // The Index knows the repositories (public, seq 1 applied), so no event waits and every participant reads.
-    await indexStub(env as unknown as Env).ingest(Array.from({ length: N }, (_, i) => ev(i, { seq: 1, type: "repository", action: "created", payload: { collaborators: [] } })) as unknown as QueueBody[]);
-    hold(Q.notify, await count(Q.notify, Array.from({ length: N }, (_, i) => ev(i))));
+  it("notify: 100 events in 100 tenants with 60 participants each, every one a reader (public repositories)", async () => {
+    await made((i) => QA + 1 + i, 10);
+    hold(Q.notify, await count(Q.notify, Array.from({ length: N }, (_, i) => ev(i, { repo: { id: 900_000 + i, full_name: `qa-org/r${i}`, visibility: "public", tenant: QA + 1 + i } }))));
   });
 
   it("notify-deliver: 100 deliveries to 100 inboxes", async () => {
@@ -151,9 +162,9 @@ describe("queue consumers: worst-case subrequests per invocation, held to fixed 
       }
       return { sent, runs };
     }
-    // Its own setup (storage may be per test): public repositories in the Index, MAX_HOOKS hooks
+    // Its own setup (storage may be per test): public repositories in their tenant, MAX_HOOKS hooks
     // in each of the 5 the hook events go to (a full repository refuses more: harmless).
-    await indexStub(env as unknown as Env).ingest(Array.from({ length: N }, (_, i) => ev(i, { seq: 1, type: "repository", action: "created", payload: { collaborators: [] } })) as unknown as QueueBody[]);
+    await made(() => QA);
     for (let i = 0; i < 5; i++)
       for (let k = 0; k < MAX_HOOKS; k++)
         await repoStub(env as unknown as Env, `qa-org/r${i}`).createHook(`qa-org/r${i}`, { name: "web", active: true, events: ["*"], config: { url: `http://hooks.test/${i}/${k}`, content_type: "json", insecure_ssl: "0" } });

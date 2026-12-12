@@ -110,3 +110,27 @@ export async function tenantsOfLogins(db: D1Database, logins: string[]): Promise
     throw e;
   }
 }
+
+/**
+ * Tenants of `owners` and which of `people` are site administrators, in one D1 batch on the
+ * primary (the notify consumer: who may read, decided off the request path). Logins lowercased.
+ */
+export async function ownersAndAdmins(db: D1Database, owners: string[], people: string[]): Promise<{ tenants: Map<string, number>; admins: Set<string> }> {
+  const o = [...new Set(owners.map((l) => l.toLowerCase()))].slice(0, MAX_TENANT_LOGINS);
+  const p = [...new Set(people.map((l) => l.toLowerCase()))].slice(0, MAX_LOGINS);
+  if (!o.length && !p.length) return { tenants: new Map(), admins: new Set() };
+  const s = db.withSession("first-primary");
+  try {
+    const [t, a] = await s.batch([
+      s.prepare("SELECT a.login_lc AS login, t.tenant FROM accounts a JOIN account_tenants t ON t.id = a.id WHERE a.login_lc IN (SELECT value FROM json_each(?))").bind(JSON.stringify(o)),
+      s.prepare("SELECT login_lc AS login FROM accounts WHERE site_admin = 1 AND login_lc IN (SELECT value FROM json_each(?))").bind(JSON.stringify(p)),
+    ]);
+    return {
+      tenants: new Map((t.results as { login: string; tenant: number }[]).map((r) => [r.login, r.tenant])),
+      admins: new Set((a.results as { login: string }[]).map((r) => r.login)),
+    };
+  } catch (e) {
+    if (/no such table/i.test(String((e as Error)?.message ?? e))) return { tenants: new Map(), admins: new Set() };
+    throw e;
+  }
+}

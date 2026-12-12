@@ -42,6 +42,8 @@ export interface Reader {
   admin: boolean;
   /** A fine-grained token's repository list (lowercased handles): nothing outside it, whatever the reach. */
   repos?: string[] | null;
+  /** The reader's home tenant (src/events/tenant-reads.ts homeOf): null when the credential doesn't say. */
+  home?: number | null;
 }
 
 export interface RepoSummaryRow {

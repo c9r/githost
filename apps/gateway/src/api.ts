@@ -52,7 +52,8 @@ import { pullRoutes } from "./pulls/routes";
 import { permissionsOf } from "./api/permissions";
 import { protectionRoutes } from "./pulls/protection";
 import { accountPage, accountsForWrite, lookupAccounts, principals, registryWrite } from "./registry-client";
-import * as IndexReads from "./events/index-reads";
+import * as TenantReads from "./events/tenant-reads";
+import { tenantStub } from "./env";
 const HEX40 = /^[0-9a-f]{40}$/;
 /** Page cap for name-keyed lists (`/api/repos`, `/api/agents`). */
 const PAGE = 500;
@@ -346,7 +347,7 @@ async function repoRoutes(req: Request, env: Env, url: URL, name: string, rest: 
   if (a === "grants" && b && (m === "PUT" || m === "DELETE")) {
     need(c, "members:admin");
     if (m === "DELETE") {
-      await c.stub.removeCollaborator(b, actor(c));
+      if ((await c.stub.removeCollaborator(b, actor(c))) !== null) await TenantReads.hideRemoved(env, b, c.ref.owner, c.ref.id);
       return new Response(null, { status: 204 });
     }
     const v = await body(req);
@@ -577,7 +578,12 @@ async function merge(req: Request, c: Ctx, id: number): Promise<Response> {
   return json({ mergedOid: merged, method: method === "up-to-date" ? "fast-forward" : method, review: reviewOut(res.review!) });
 }
 
-/** One DB_INDEX batch, filtered to what `reader` reads (a fine-grained token's list narrows it); `wait` long-polls by at most 3 such probes (events/index-reads.ts). */
+/**
+ * One Tenant DO call, filtered to what `reader` reads (a fine-grained token's list narrows it):
+ * a repository's (`repo`), its tenant's; otherwise the reader's home, their own tenant and what
+ * other tenants feed it (an agent's activity: its events there, in repositories the reader reads). `wait` long-polls by at most 3 such
+ * calls (events/tenant-reads.ts).
+ */
 async function events(env: Env, url: URL, reader: Reader, repo: string | null, agent: string | null): Promise<Response> {
   const q = url.searchParams;
   const after = q.get("after");
@@ -593,13 +599,15 @@ async function events(env: Env, url: URL, reader: Reader, repo: string | null, a
     last: q.get("last") ? intParam(q.get("last"), 0, 1000) || null : null,
   };
   try {
-    return json(await IndexReads.events(env, reader, fq));
+    const t = fq.repo ? await TenantReads.tenantOfRepo(env, fq.repo) : await TenantReads.homeTenant(env, reader);
+    return json(await TenantReads.events(env, t, reader, fq));
   } catch (e) {
-    if (!(e instanceof IndexReads.CursorGone)) throw e;
-    // The feed keeps 90 days (docs/RETENTION.md): what came after this cursor may be gone, so say so.
+    if (!(e instanceof TenantReads.CursorGone)) throw e;
+    // The feed keeps 90 days (docs/RETENTION.md), and each tenant's cursors are its own: what came
+    // after this cursor may be gone, or it's another feed's, so say so.
     return json(
       {
-        message: "This cursor is older than the feed's 90-day window: some events after it have expired. Resync from current state, then follow the feed from `cursor`.",
+        message: "This cursor is older than the feed's 90-day window, or belongs to another feed: some events after it may be missing. Resync from current state, then follow the feed from `cursor`.",
         cursor: String(e.through),
         documentation_url: "docs/RETENTION.md",
       },
@@ -893,7 +901,8 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
   if (parts[0] === "repos" && parts.length === 1) {
     if (m === "GET") {
       const limit = intParam(url.searchParams.get("limit"), PAGE, PAGE) || PAGE;
-      return namePage(url, await IndexReads.repoPage(env, reader, url.searchParams.get("after") ?? "", limit), limit);
+      const t = await TenantReads.homeTenant(env, reader);
+      return namePage(url, t === null ? [] : await tenantStub(env, t).repoPage(reader, url.searchParams.get("after") ?? "", limit), limit);
     }
     if (m === "POST") {
       const v = await body(req);
@@ -954,14 +963,21 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     const st = q.get("state");
     const order = q.get("order") ?? "recent";
     if (order !== "recent" && order !== "waiting") fail(400, "order must be recent or waiting");
-    const page = (await IndexReads.reviewPage(env, reader, {
-      kind: q.get("kind"),
-      states: st && st !== "all" ? st.split(",") : null,
-      repo: q.get("repo"),
-      order: order as "recent" | "waiting",
-      after: q.get("after"),
-      limit: intParam(q.get("limit"), 50, 100) || 50,
-    })) as { reviews: Record<string, unknown>[]; cursor: string | null };
+    const repo = q.get("repo");
+    // One repository's: its tenant's (public ones for anyone); otherwise the reader's home.
+    const t = repo ? await TenantReads.tenantOfRepo(env, repo) : await TenantReads.homeTenant(env, reader);
+    const page = (
+      t === null
+        ? { reviews: [], cursor: null }
+        : await tenantStub(env, t).reviewPage(reader, {
+            kind: q.get("kind"),
+            states: st && st !== "all" ? st.split(",") : null,
+            repo,
+            order: order as "recent" | "waiting",
+            after: q.get("after"),
+            limit: intParam(q.get("limit"), 50, 100) || 50,
+          })
+    ) as { reviews: Record<string, unknown>[]; cursor: string | null };
     if (parts[0] === "reviews") return json(page);
     const pulls = page.reviews.map((r) =>
       typeof r.source === "string" && r.source.startsWith("refs/reviews/") ? { ...r, source: `refs/pull/${r.id}/head` } : r,
