@@ -29,8 +29,8 @@ const CSS = `
   .low .who { position: relative; top: 3px; }
   /* planted: the old ellipsis box (overflow: hidden puts an inline-block's baseline at its bottom edge) */
   .hidden .ref { overflow: hidden; }
-  .count { display: inline-block; padding: 0 6px; border-radius: 9px; font-size: 12px; line-height: 18px; background: #eee; vertical-align: 0.1em; }
-  /* planted: a count 3px below the cap-height middle of its line */
+  .count { display: inline-block; padding: 0 6px; border-radius: 9px; font-size: 12px; line-height: 18px; background: #eee; vertical-align: baseline; }
+  /* planted: a count 3px below its line's baseline */
   .countlow .count { position: relative; top: 3px; }
   /* an icon in text, centered on the cap height of 14px text (its middle 8px above its bottom) */
   .ico { width: 16px; height: 16px; vertical-align: -3px; }
@@ -76,7 +76,7 @@ export async function selfTest(browser) {
     await p.setContent(page(line("")));
     const ok = await p.evaluate(baselineRule, {});
     if (ok.length) fails.push(`baseline rule on a clean line: ${JSON.stringify(ok)}`);
-    for (const [cls, name, want] of [["low", "a name 3px low", ".who"], ["hidden", "a ref with overflow: hidden", ".ref"], ["sunk", "a mark 3px below its name's middle", ".mark"], ["countlow", "a count 3px below its line's cap-height middle", ".count"], ["iconlow", "an icon 3px below its line's cap-height middle", "svg"], ["rowcenter", "a label centered on the chip beside it in a row", ".chip"]]) {
+    for (const [cls, name, want] of [["low", "a name 3px low", ".who"], ["hidden", "a ref with overflow: hidden", ".ref"], ["sunk", "a mark 3px below its name's middle", ".mark"], ["countlow", "a count 3px below its line's baseline", ".count"], ["iconlow", "an icon 3px below its line's cap-height middle", "svg"], ["rowcenter", "a label centered on the chip beside it in a row", ".chip"]]) {
       await p.setContent(page(line(cls)));
       const found = await p.evaluate(baselineRule, {});
       if (!found.some((v) => v.selector.includes(want))) fails.push(`planted ${name}: not caught by the baseline rule (found: ${JSON.stringify(found)})`);
