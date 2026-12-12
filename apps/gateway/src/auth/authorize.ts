@@ -3,7 +3,7 @@
 // Account DO (verify the credential), the Repo DO (its access table), and the owner's Account
 // DO (org membership and base role, or a Bot's owner). The Registry is never involved.
 import type { AccountInfo, Verified } from "../accounts/account";
-import { ACCEPTANCE_ORG, type RepoName } from "../accounts/names";
+import { ACCEPTANCE_ORG, loginShaped, type RepoName } from "../accounts/names";
 import { parseToken } from "../accounts/tokens";
 import { accountStub, type Env, repoStub, sha256Hex } from "../env";
 import type { Kind, Principal } from "../registry";
@@ -13,7 +13,7 @@ import { can, type CanOpts, type Decision, type RepoPolicy, roleOf, type Subject
 import { type Credential, credential } from "./credentials";
 import { JOB_ACTOR, type JobClaims, verifyJobToken } from "./jobtoken";
 import { anonymous, exempt, limitsOf } from "../accounts/ratelimit";
-import { enforce, type MeterCtx, takeMeter } from "./meter";
+import { currentMeter, enforce, type MeterCtx, takeMeter } from "./meter";
 import type { RepoPolicyPart } from "../repo/access";
 
 export { ACCEPTANCE_ORG };
@@ -64,7 +64,8 @@ export function decide(subject: Subject, policy: RepoPolicy | null, action: Acti
 function claim(c: Credential): { login: string; token: string } | null {
   if (c.kind === "admin") return null;
   const t = parseToken(c.token);
-  if (!t) return null;
+  // A login no account could have names no Account DO: refused here, with no call (H4 4b).
+  if (!t || !loginShaped(t.login)) return null;
   if (c.kind === "basic" && c.login.toLowerCase() !== t.login.toLowerCase()) return null;
   if (c.kind === "cookie" && t.kind !== "s") return null;
   return { login: t.login, token: c.token };
@@ -80,6 +81,8 @@ interface Pending {
   meter: MeterCtx | null;
   /** Anonymous with a meter: the ANON_LIMITER binding's answer (one call). */
   anon: Promise<boolean> | null;
+  /** The caller's IP (CF-Connecting-IP), for charging credentials that don't verify. */
+  ip: string | null;
 }
 
 function start(env: Env, req: Request): Pending {
@@ -92,8 +95,16 @@ function start(env: Env, req: Request): Pending {
   // sets CF-Connecting-IP on every request from outside; a request without it came from inside
   // (the web UI's server side, through its service binding) and isn't an API client.
   const ip = req.headers.get("cf-connecting-ip");
-  const anon = meter && cred === null && ip && env.ANON_LIMITER ? env.ANON_LIMITER.limit({ key: `ip:${ip}` }).then((r) => r.success, () => true) : null;
-  return { cred, claimed, verified, job, meter, anon };
+  // A credential that can't name an account (malformed, or a login no account could have) counts
+  // against the IP at once, as no credential does (H4 4a).
+  const unnamed = cred === null || cred === "invalid" || (cred.kind !== "admin" && cred.kind !== "job" && !claimed);
+  const anon = meter && unnamed && ip && !(meter.deferAnon && cred === null) ? limitIp(env, ip) : null;
+  return { cred, claimed, verified, job, meter, anon, ip };
+}
+
+/** The IP's anonymous limit (the ANON_LIMITER binding, one call): true if within it, or without the binding. */
+function limitIp(env: Env, ip: string): Promise<boolean> {
+  return env.ANON_LIMITER ? env.ANON_LIMITER.limit({ key: `ip:${ip}` }).then((r) => r.success, () => true) : Promise.resolve(true);
 }
 
 /** Record what the charge said in the request's meter, and refuse (RateLimited) when it said so. */
@@ -109,10 +120,33 @@ async function settle(env: Env, p: Pending, v: Verified | null): Promise<void> {
     m.who = { kind: "account", login: v.account.login, tokenId: v.tokenId };
     m.userId = v.account.id;
   } else {
-    // Anonymous, or credentials that didn't verify (answered 401): the IP's limit.
-    m.rate = anonymous(limitsOf(env), m.meter.resource, p.anon ? await p.anon : true);
+    // Anonymous, or credentials that didn't verify (answered 401): the IP's limit. A well-formed
+    // token that didn't verify is charged to the IP now (one call, on this path only; H4 4a).
+    if (p.cred === null && m.deferAnon) {
+      // Git with no credential: charged once served (chargeDeferred), not for the challenge.
+      m.rate = anonymous(limitsOf(env), m.meter.resource, true);
+      m.who = { kind: "anonymous" };
+      m.anonIp = p.ip;
+      return;
+    }
+    const job = p.cred !== null && p.cred !== "invalid" && p.cred.kind === "job";
+    const ok = p.anon ? await p.anon : !job && p.ip ? await limitIp(env, p.ip) : true;
+    m.rate = anonymous(limitsOf(env), m.meter.resource, ok);
     m.who = { kind: "anonymous" };
   }
+  enforce(m);
+}
+
+/**
+ * A git request with no credential that is about to be served: charge its IP now (one call) and
+ * refuse (RateLimited) past the limit. Nothing to do for any other request.
+ */
+export async function chargeDeferred(env: Env): Promise<void> {
+  const m = currentMeter();
+  if (!m?.anonIp) return;
+  const ip = m.anonIp;
+  m.anonIp = null;
+  m.rate = anonymous(limitsOf(env), m.meter.resource, await limitIp(env, ip));
   enforce(m);
 }
 
