@@ -514,7 +514,7 @@ async function browserFlows() {
       await page.getByText("Saved.").waitFor();
       // Sign-in methods with one identity (its unlink withheld, with the reason), then two.
       await page.goto(`${BASE}/settings/sign-in`);
-      await page.getByText("only linked method").waitFor();
+      await page.getByText("Your only sign-in method").waitFor();
       await axe(page, "sign-in methods, one");
       await page.getByRole("button", { name: "Link Google" }).click();
       await page.getByRole("button", { name: "Continue as ada" }).click();
