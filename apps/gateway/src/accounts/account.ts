@@ -817,6 +817,11 @@ export class Account extends DurableObject<Env> {
     await alarmBy(this.ctx.storage, Date.now() + 50);
   }
 
+  /** An agent that moved to another creator (V2-2 adoption, V2-3's move): no longer this one's. */
+  dropChild(id: number): void {
+    this.sql.exec("DELETE FROM children WHERE id = ?", id);
+  }
+
   private cascadeState(): CascadeState | null {
     const r = this.sql.exec<{ cascade: string | null }>("SELECT cascade FROM account LIMIT 1").toArray()[0];
     return r?.cascade ? (JSON.parse(r.cascade) as CascadeState) : null;
@@ -975,8 +980,12 @@ export class Account extends DurableObject<Env> {
     if (!a || a.type !== "Bot") return false;
     const chain = [to, ...toChain].slice(0, MAX_CHAIN);
     this.sql.exec("UPDATE account SET creator_id = ?, creator_login = ?, chain = ?, rechain_after = ''", to.id, to.login, JSON.stringify(chain));
-    // V2-2: its new creator's list has it, so a revoke there reaches it.
-    await this.env.ACCOUNT.get(this.env.ACCOUNT.idFromName(to.login.toLowerCase())).addChild(a.id, a.login);
+    // V2-2: its new creator's list has it, so a revoke there reaches it, and its old one's doesn't.
+    const was = a.creator && a.creator.id !== to.id ? a.creator.login : null;
+    await Promise.all([
+      this.env.ACCOUNT.get(this.env.ACCOUNT.idFromName(to.login.toLowerCase())).addChild(a.id, a.login),
+      was ? this.env.ACCOUNT.get(this.env.ACCOUNT.idFromName(was.toLowerCase())).dropChild(a.id) : null,
+    ]);
     await this.ctx.storage.setAlarm(Date.now() + 100);
     return true;
   }
