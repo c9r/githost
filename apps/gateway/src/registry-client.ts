@@ -83,3 +83,30 @@ export async function accountPage(env: object, after = "", limit = 500): Promise
   } as Query<{ name: string; id: number; type: AccountRef["type"]; owner: string | null; site_admin: number; revoked: number; created_at: number }[]>);
   return rows.map((a) => ({ name: a.name, id: a.id, type: a.type, owner: a.owner, siteAdmin: !!a.site_admin, revoked: !!a.revoked, createdAt: a.created_at }));
 }
+
+/** At most this many logins per tenant lookup. */
+export const MAX_TENANT_LOGINS = 500;
+
+/**
+ * The tenants of accounts by login (lowercased → tenant id), for the consumers that route by
+ * tenant (src/events/queue.ts) and the Index's backfill. Read from D1's primary: an account made a
+ * moment ago (its first events are in the batch) is there, and these callers are off the request
+ * path. Unknown logins are left out. One D1 query (none for none). Null when DB_ACCOUNTS doesn't
+ * have the directory's tenants yet (the Registry hasn't migrated it since a deploy).
+ */
+export async function tenantsOfLogins(db: D1Database, logins: string[]): Promise<Map<string, number> | null> {
+  const want = [...new Set(logins.map((l) => l.toLowerCase()))].slice(0, MAX_TENANT_LOGINS);
+  if (!want.length) return new Map();
+  try {
+    const rows = await db
+      .withSession("first-primary")
+      .prepare("SELECT a.login_lc AS login, t.tenant FROM accounts a JOIN account_tenants t ON t.id = a.id WHERE a.login_lc IN (SELECT value FROM json_each(?))")
+      .bind(JSON.stringify(want))
+      .all<{ login: string; tenant: number }>();
+    return new Map(rows.results.map((r) => [r.login, r.tenant]));
+  } catch (e) {
+    // The Registry hasn't made DB_ACCOUNTS's tables yet: nothing is known.
+    if (/no such table/i.test(String((e as Error)?.message ?? e))) return null;
+    throw e;
+  }
+}
