@@ -1,14 +1,15 @@
 ---
 /**
- * The mark for an identity: a **square** for agents (and orgs, with a softer corner), a
- * **round** one for people (shared decision 1), with the first letter on a hue derived from the
- * name, so the same identity looks the same everywhere. Decorative: the name always sits beside
- * it (see Who), so it is hidden from assistive tech.
+ * The mark for an identity. A person or an agent is its creature (lib/critters, brand's colony kit),
+ * generated from its name, so the same identity looks the same everywhere, on a tile tinted by kind:
+ * **round** for a person, a **slab** for an agent (shared decision 1), so the shape tells them apart
+ * without color. An organization is its first letter on a soft square in a hue from its name.
+ * Decorative: the name always sits beside it (see Who), so it is hidden from assistive tech.
  *
  * @example <IdentityMark name="builder-7" kind="agent" size={20} />
  */
+import { critter, critterId } from "../lib/critters";
 import { identityHue } from "../lib/format";
-import { avatarStone } from "../lib/stones";
 export type MarkKind = "agent" | "human" | "admin" | "User" | "Bot" | "Organization" | null | undefined;
 interface Props {
   name: string;
@@ -18,14 +19,14 @@ interface Props {
   class?: string;
 }
 const { name, kind, size = 20, class: cls } = Astro.props;
-// Identity, not status: one of eight hues apart from the state colors (lib/format.ts identityHue).
-const tone = identityHue(name);
-const st = avatarStone(name, !(kind === "human" || kind === "User"));
-const shape = kind === "human" || kind === "User" ? "round" : kind === "Organization" ? "org" : "square";
+const person = kind === "human" || kind === "User";
+const shape = person ? "round" : kind === "Organization" ? "org" : "square";
+// Both moods are drawn; CSS shows the page's. The letter stays, unseen, as the mark's baseline, so a
+// mark in a line sits as a lettered mark does: its middle on the name's capitals (docs/UI.md, Baselines).
+const c = shape === "org" ? null : critter(name, person, size, critterId());
 ---
-{shape === "org" ? (
-  <span class:list={["mark", shape, cls]} style={`--size:${size}px;--hue:${tone}`} aria-hidden="true">{name.slice(0, 1)}</span>
+{c ? (
+  <span class:list={["mark", "critter", shape, cls]} style={`--size:${size}px`} aria-hidden="true"><Fragment set:html={c.day} /><Fragment set:html={c.night} /><span class="critter-l">{name.slice(0, 1)}</span></span>
 ) : (
-  /* Brand trial (stones): a round stone for a person, a standing slab for an agent, one of six tones. */
-  <span class:list={["mark", "stone", shape, cls]} style={`--size:${size}px;--stone:var(--stone-${st.tone})`} aria-hidden="true"><svg viewBox="0 0 100 100" focusable="false"><path d={st.d} /></svg><span class="stone-l">{name.slice(0, 1)}</span></span>
+  <span class:list={["mark", shape, cls]} style={`--size:${size}px;--hue:${identityHue(name)}`} aria-hidden="true">{name.slice(0, 1)}</span>
 )}
