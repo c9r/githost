@@ -1286,8 +1286,12 @@ export function api(
         throw e;
       }),
     /** The record summary (docs/API.md "The record summary"): one Repo DO read; 404 without `.githost/`. */
-    record: (r: string) =>
-      call<import("./record").Record>("GET", `${repo(r)}/record`),
+    record: (r: string, project = "") =>
+      call<import("./record").Record>(
+        "GET",
+        `${repo(r)}/record`,
+        project ? { project } : undefined,
+      ),
     blob: (r: string, q: { ref?: string; path: string }) =>
       call<Blob>("GET", `${repo(r)}/blob`, q),
     /** The file as highlighted HTML lines (text escaped by the engine); `lines: null` if not highlighted. */

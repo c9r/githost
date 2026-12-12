@@ -12,8 +12,10 @@ import { whoName, type RecordActivity } from "../../lib/record";
 interface Props {
   repo: string;
   rows: RecordActivity[];
+  /** The branch a change is shown on, when it isn't the page's own (null: say nothing). */
+  where?: (branch: string) => string | null;
 }
-const { repo, rows } = Astro.props;
+const { repo, rows, where = () => null } = Astro.props;
 const people = new Map<string, RecordActivity[]>();
 for (const r of rows) people.set(whoName(r.author), [...(people.get(whoName(r.author)) ?? []), r]);
 const merged = (rows: RecordActivity[]) =>
@@ -29,7 +31,7 @@ const merged = (rows: RecordActivity[]) =>
         {mine.filter((r) => !r.merge).map((r) => (
           <li>
             <a href={commitPath(repo, r.sha)}>{r.subject || r.sha.slice(0, 7)}</a>
-            <span class="small muted"> · <Time at={Date.parse(r.date)} />{r.merge && " · merge"}</span>
+            <span class="small muted"> · <Time at={Date.parse(r.date)} />{where(r.branch) && <> · on {where(r.branch)}</>}</span>
           </li>
         ))}
         {merged(mine).length > 0 && (

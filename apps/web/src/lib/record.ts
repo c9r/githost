@@ -4,6 +4,7 @@
  * by the engine after ref updates, read in one bounded request.
  */
 import { ApiError, type Api } from "./api";
+import { repoPath } from "./format";
 
 export type Who = {
   login: string | null;
@@ -19,24 +20,24 @@ export type Commit = {
   author: Who;
   merge?: true;
 };
+/** `.githost/config`'s places, as it gives them. */
 export type Places = {
-  status: string | null;
-  projects: string[];
-  plan?: string | null;
+  status: string[];
+  plan: string[];
+  include: string[];
+  exclude: string[];
+  branch: string | null;
 };
-/** A plan file's first heading (`plan:` in config, at the root and in each project folder). */
 export type RecordPlan = { path: string; heading: string };
-export type RecordStatus = {
-  path: string;
-  markdown: string;
-  truncated: boolean;
-  last: Commit | null;
-};
+/** A project: any directory holding a `status:` or `plan:` file. The root's path and name are "". */
 export type RecordProject = {
-  name: string;
   path: string;
+  name: string;
+  /** The nearest project above ("" at the top); null for the root. */
+  parent: string | null;
+  status_path: string | null;
   status_line: string | null;
-  plan?: RecordPlan | null;
+  plan: RecordPlan | null;
   last: Commit | null;
   authors: Who[];
   branch: {
@@ -48,6 +49,15 @@ export type RecordProject = {
     last: Commit;
     status_line: string | null;
   } | null;
+  /** Projects below it, at any depth. */
+  below: number;
+};
+export type RecordStatus = {
+  path: string;
+  branch: string;
+  markdown: string | null;
+  truncated: boolean;
+  last: Commit | null;
 };
 export type RecordNote = {
   path: string;
@@ -61,9 +71,7 @@ export type RecordForYou = {
   project: string | null;
   line: number;
   text: string;
-  logins: string[];
-  phrase: string | null;
-  last: Commit;
+  last: Commit | null;
 };
 export type RecordBranch = {
   name: string;
@@ -74,33 +82,42 @@ export type RecordBranch = {
   last: Commit;
 };
 export type RecordActivity = Commit & { branch: string };
+/** The record summary of the root (`GET …/record`) or of a project (`?project=<path>`): docs/API.md "The record summary". */
 export type Record = {
   places: Places;
   config_error: string | null;
+  config_warnings: string[];
   /** True until the first compute: everything else is empty, not "nothing yet". */
   pending: boolean;
   computed_at: number | null;
   /** The default branch, "refs/heads/main". */
   ref: string | null;
   built_from: string | null;
+  /** The page's project: the root's (null when the root holds no status or plan file), or the asked one's. */
+  project: RecordProject | null;
+  /** Its nearest sub-projects, most recently active first. */
+  projects: RecordProject[];
+  projects_total: number;
+  projects_truncated: boolean;
   status: RecordStatus | null;
-  plan?: RecordPlan | null;
-  /** Null without a `projects:` key. */
-  projects: RecordProject[] | null;
-  notes: RecordNote[];
+  plan: RecordPlan | null;
+  /** The root's page only (empty on a project's). */
   branches: RecordBranch[];
   branches_total: number;
   branches_truncated: boolean;
+  notes: RecordNote[];
   activity: RecordActivity[];
   for_you: RecordForYou[];
 };
 
-/** The repository's record, or null when it has none (no `.githost/` on its default branch). */
+/** The record of the repository's root, or of the project at `project`; null when there's none
+ * (no `.githost/` on the default branch, or no project at that path). */
 export async function loadRecord(
   api: Api,
   repo: string,
+  project = "",
 ): Promise<Record | null> {
-  return api.record(repo).catch((e) => {
+  return api.record(repo, project).catch((e) => {
     if (e instanceof ApiError && e.status === 404) return null;
     throw e;
   });
@@ -125,3 +142,7 @@ export function plain(line: string): string {
 /** A byline ("*design-director, 2026-12-11*") says who wrote it, not where it stands. */
 export const isByline = (line: string | null): boolean =>
   !!line && /^\s*[*_(][^*_]*[*_)]\s*$/.test(line);
+
+/** A project's Record page: the root at /record, a project at /record/<its path>. */
+export const recordPath = (repo: string, project = ""): string =>
+  `${repoPath(repo)}/record${project ? "/" + project.split("/").map(encodeURIComponent).join("/") : ""}`;
