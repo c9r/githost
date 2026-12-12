@@ -272,7 +272,7 @@ try {
     ["/acceptance/atlas", ["main", "builder", "README.md", 'id="user-content-atlas"', "CSV toolkit", "Recent activity", "Switch branches or tags", "data-bpick", "id=\"clone-url\"", "Download this tree", "class=\"repo-owner\" href=\"/acceptance\">acceptance<"]],
     ["/acceptance", ["Repositories", "href=\"/acceptance/atlas\""]],
     ["/orgs", ["Your organizations"]],
-    ["/acceptance/atlas/branches", ["main", "merge by pull request only", "default", "Last commit", "Against main", "Pull request", "direct push"]],
+    ["/acceptance/atlas/branches", ["main", "protected", "default", "Last commit", "Against main", "Pull request", "direct push"]],
     ["/acceptance/atlas/log", ["builder"]],
     ["/acceptance/atlas/settings", ["General", "Default branch", "Repository settings"]],
     ["/acceptance/atlas/settings/access", ["builder", "critic"]],
@@ -1077,6 +1077,12 @@ try {
       const back = (h) => section(h.html, "await-h").includes("Turn lint on") && section(h.html, "await-h").includes("checks pass");
       home = await homeWhen(back);
       expect(back(home), "after the check passed, the review isn't awaiting a verdict with \"checks pass\" in Signals");
+      // The rule asks for a check and no reviews: with the check green, the merge box says it's ready,
+      // and never that main needs an approval (githost-product's hand pass on a2dc34a4).
+      const n = (await api("GET", `${A}/pulls?state=open&per_page=100`)).find((p) => p.title === "Turn lint on")?.number;
+      expect(n, "the lint pull request");
+      const pr = await b.get(`/acceptance/atlas/pull/${n}`);
+      expect(pr.html.includes("Ready to merge") && !/needs one|needs an approving review|Review required/.test(pr.html), `a rule without reviews: merge box ${pr.html.includes("Ready to merge") ? "ready" : "not ready"}, and no approval asked for (${/needs one|needs an approving review|Review required/.exec(pr.html)?.[0] ?? "none"})`);
     } finally {
       await api("DELETE", `${A}/branches/main/protection`).catch(() => {});
     }

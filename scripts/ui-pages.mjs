@@ -91,6 +91,7 @@ export function shots(s) {
     { id: "issue-done", title: "Issue, after a comment was posted", path: `${I("ttl")}?done=Comment%20posted.` },
     { id: "pull-branch", title: "Pull request from a branch: review thread with a suggestion, a loose line comment", path: PR("diacritics") },
     { id: "pull-blocked", title: "Pull request into a protected branch: a required check failing and an approval missing", path: PR("gated") },
+    { id: "pull-satisfied", title: "Pull request whose required gate githost ran: ready to merge", path: PR("satisfied") },
     { id: "pull-reported", title: "Pull request whose required gate githost must run, reported by its author's agent", path: PR("reported") },
     { id: "pull-commits", title: "Pull request commits", path: `${PR("diacritics")}/commits` },
     { id: "pull-files", title: "Pull request files changed, threads under lines", path: `${PR("diacritics")}/files` },
