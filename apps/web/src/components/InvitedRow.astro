@@ -34,8 +34,10 @@ interface Props {
   id: number;
   /** An org invitation: the Confirm says they never join, rather than never get access. */
   join?: boolean;
+  /** Move focus to the Confirm on load (default). /-/ui turns it off, so a specimen doesn't take the page's focus. */
+  focus?: boolean;
 }
-const { login, kind, role, owner = false, inviter, created, expires, cancelHref, confirming = false, action, id, join = false } = Astro.props;
+const { login, kind, role, owner = false, inviter, created, expires, cancelHref, confirming = false, action, id, join = false, focus = true } = Astro.props;
 const who = login ?? "someone";
 ---
 <li>
@@ -61,7 +63,7 @@ const who = login ?? "someone";
     )}
   </div>
   {confirming && (
-    <Confirm id="cancel-invite" title={`Cancel ${login ? `${login}'s` : "this"} invitation?`} action={action} value="cancel-invite" confirm="Yes, cancel it" cancel={action}>
+    <Confirm id="cancel-invite" title={`Cancel ${login ? `${login}'s` : "this"} invitation?`} action={action} value="cancel-invite" confirm="Yes, cancel it" cancel={action} focus={focus}>
       It stops working at once; {login ? `${login} never ${join ? "joins" : "gets access"}` : `they never ${join ? "join" : "get access"}`} through it. You can invite them again.
       <input slot="fields" type="hidden" name="id" value={id} />
       <input slot="fields" type="hidden" name="login" value={login ?? ""} />
