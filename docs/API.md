@@ -255,10 +255,46 @@ under `/api/v3`, with `{"message"}` errors. Changing them needs a session or a f
   owners. Members may list them; anyone else gets `404`. The built-in `acceptance` org has
   no list (its agents come from `POST /acceptance/agents`).
 
-Agent: `{"login", "id", "type": "Bot", "name", "agent_owner": {"login", "type"},
+Agent: `{"login", "id", "type": "Bot", "name", "agent_owner": {"login", "type"}, "creator",
 "created_at", "revoked", "html_url"}`; in lists, also `"repos_count"` and `"pushed_at"`. Mint an agent's tokens with
 `POST /api/v3/users/:agent/tokens` (above). Revoking and restoring emit `account` events
 (`revoked`, `restored`).
+
+### Agents that make agents
+
+An agent's **creator** is whoever made it: a person, an org's owner (for an org's agent), or
+another agent. Its **chain** is its creator, its creator's creator, and so on up to a person (at
+most 8). `agent_owner` stays the namespace and billing root: an agent's agents have its owner.
+
+- **An agent makes one** with `POST /api/v3/user/agents` `{"login", "name"?, "grant"}`, with its
+  own full-access token. The `grant` is required, and is what the new agent may do at most:
+  `{"permissions": {<permission>: "read"|"write"}, "repositories": "all" | ["owner/name", …≤100],
+  "refs"?: [pattern, …≤20], "expires_at"?: ISO 8601}`, the fine-grained token's shape. It must lie
+  within the creator's own grant: a wider permission, another repository, a ref outside the
+  creator's patterns or a later expiry is `422 "the grant exceeds this agent's own: …"`, naming
+  the excess. A person (or org owner) may give a grant too; without one, the agent does what its
+  roles allow. The `201 Agent` also has `chain` `[{"login", "id", "type"}]` and `grant`.
+  An agent's `GET /api/v3/user/agents` lists the agents it made.
+- **Roles narrow, never widen.** On every request an agent acts with the lowest of its own role and
+  each of its chain's roles on that repository (a site administrator's reach doesn't count for
+  its agents), then within its grant (outside the grant's repositories: `404`; a permission
+  outside it: `403 "outside this agent's grant: …"`). Nothing is silent: a refusal the chain
+  causes says `"limited to what <login> can do (<role> here)"`, and in the collaborators list a
+  Bot has `limited_by`: `{"login", "role_name"}` (the lowest link, `role_name` null for no
+  access), or `null` when its chain takes nothing away. Each link's role is read live, so a
+  change to an ancestor's role applies at the agent's next request (org membership within 60 s,
+  as everywhere).
+- **`GET /api/v3/users/:agent`** also has `creator` (`{"login", "id"}` or null) and `chain`; to
+  the agent itself, its chain, its owner and site administrators, `grant` too, and `narrowed`:
+  `[{"repository", "was", "now", "limited_by", "at"}]`, where its chain took away a role it held
+  (at most 100, newest first).
+- **Agents from before:** a person's agent gets the person as creator and chain. Its alarm then
+  walks the repositories it reaches (8 per alarm) and records in `narrowed` where its person's
+  role is lower; the person gets one notice listing what narrowed. An org's agent from before
+  stays a root (no creator), as do the acceptance interface's agents.
+- **The author rule goes by chain:** an agent whose chain includes a pull request's author can't
+  approve it, as the author and the author's own agents can't.
+- Tokens: an agent's ancestors may manage its tokens, as its owner may.
 
 ## Billing (only where the operator turned it on)
 
@@ -678,6 +714,7 @@ For any commit, or any line through blame, githost says **who pushed it**, **for
 "provenance": {
   "pushed_by": {"login", "id", "type": "Bot"|"User", "kind": "agent"|"human"|"admin"} | null,
   "on_behalf_of": {"login", "id"} | null,
+  "chain": [{"login", "id", "type": "User"|"Bot"}],
   "sessions": [{"url", "via": "trailer"|"push"|"api"|"rebase"|"squash"}],
   "origin": "<oid>"
 }
@@ -685,8 +722,10 @@ For any commit, or any line through blame, githost says **who pushed it**, **for
 
 - `pushed_by` is the authenticated principal whose push (or merge) first brought the commit in,
   by account id. `on_behalf_of` is that agent's owner (the person or organization it acts for),
-  by id; null for a person acting for themselves. Nothing in a commit (author, committer,
-  trailers) can set either.
+  by id; null for a person acting for themselves. `chain` is the agent's creators at the time,
+  nearest first, ending at a person (`[]` for a person, a root agent, or a commit recorded before
+  chains were kept); the ref log (`GET /api/repos/:repo/log`) has it on each update too. Nothing in a commit (author, committer,
+  trailers) can set any of them.
 - `sessions` say why: links to the agent sessions that produced the commit. `origin` (a server
   rebase only) is the commit this one was rewritten from.
 - `null` pushed_by: the commit came in before githost kept records, or by a path that records
@@ -2172,7 +2211,7 @@ The router checks each route's action with `can()` first: `metadata:read` for th
 |---|---|---|
 | `PATCH /api/v3/repos/:owner/:repo` `{private?, visibility?, description?, default_branch?}` | `members:admin` | the repository. `description` is at most 350 characters; `""` or `null` clears it. `default_branch` must name an existing branch (422 otherwise); git's `HEAD` follows it, so new clones check it out. While the branch exists it stays the default; if it is deleted, the default falls back to `main`, `master`, then the first branch. One `repository` event, action `edited`, with GitHub's `changes`. A `name` other than the current one: 422 "rename not supported yet" (renames are being designed). Other fields: 422. `acceptance` repositories stay private. 4–6 subrequests. |
 | `DELETE /api/v3/repos/:owner/:repo` | `members:admin` | 204: the repository, its packs and its index entries go. 403 for `acceptance` repositories. 503 with `Retry-After` while its events are still being sent. |
-| `GET /api/v3/repos/:owner/:repo/collaborators?affiliation=all\|direct\|outside` | `metadata:read` | everyone who holds a role here, by login, `per_page` ≤ 100, `Link` paging (`next` carries `after`, the last login; `page` alone reaches the first 400). Each is a simple user (a Bot with `agent_owner`, `{"login", "type"}`) with `permissions`, `role_name`, and ours: `sources`, `[{kind: "owner"\|"org"\|"team"\|"direct", team?, role_name}]`, where the role comes from and what each gives, highest first (so `sources[0]` is where `role_name` comes from), and `ref_patterns` (a direct grant's, null for every ref). `all` (the default): every source, once per person, with the highest role; direct grants are as they stand, the owner, org and teams as the repository's tenant has them, seconds after a change. `direct`: direct grants alone, at most 500, `role_name` the grant's (the settings page's list). `outside`: direct grants to people who aren't members of the owning org (a person's repository: all of them but the owner). **Who sees what:** an organization's members, the repository's writers and site administrators see everything. Anyone else signed in who reads it (an organization's public repository) sees direct grants only: roles through the organization and its teams are the organization's to show, as `GET /orgs/:org/members` keeps them. Their entries keep only those `sources`, with the role those give; `affiliation=outside` is 403 for them; and every page says `X-Githost-People: trimmed` (otherwise `all`). A trimmed list is the repository's direct grants, paged like `direct`, without asking the tenant (one subrequest fewer). Site administrators aren't listed for their instance-wide reach, only for a role they hold here (as GitHub doesn't list enterprise owners); their access is unchanged. Anonymous callers get 401. **Deliberate difference from GitHub:** GitHub asks for push to list collaborators at all; here who works on a repository, and for whom, is part of its record. 5 subrequests (6 for an agent's repository: its tenant from the directory). |
+| `GET /api/v3/repos/:owner/:repo/collaborators?affiliation=all\|direct\|outside` | `metadata:read` | everyone who holds a role here, by login, `per_page` ≤ 100, `Link` paging (`next` carries `after`, the last login; `page` alone reaches the first 400). Each is a simple user (a Bot with `agent_owner`, `{"login", "type"}`, and `limited_by`: see "Agents that make agents") with `permissions`, `role_name`, and ours: `sources`, `[{kind: "owner"\|"org"\|"team"\|"direct", team?, role_name}]`, where the role comes from and what each gives, highest first (so `sources[0]` is where `role_name` comes from), and `ref_patterns` (a direct grant's, null for every ref). `all` (the default): every source, once per person, with the highest role; direct grants are as they stand, the owner, org and teams as the repository's tenant has them, seconds after a change. `direct`: direct grants alone, at most 500, `role_name` the grant's (the settings page's list). `outside`: direct grants to people who aren't members of the owning org (a person's repository: all of them but the owner). **Who sees what:** an organization's members, the repository's writers and site administrators see everything. Anyone else signed in who reads it (an organization's public repository) sees direct grants only: roles through the organization and its teams are the organization's to show, as `GET /orgs/:org/members` keeps them. Their entries keep only those `sources`, with the role those give; `affiliation=outside` is 403 for them; and every page says `X-Githost-People: trimmed` (otherwise `all`). A trimmed list is the repository's direct grants, paged like `direct`, without asking the tenant (one subrequest fewer). Site administrators aren't listed for their instance-wide reach, only for a role they hold here (as GitHub doesn't list enterprise owners); their access is unchanged. Anonymous callers get 401. **Deliberate difference from GitHub:** GitHub asks for push to list collaborators at all; here who works on a repository, and for whom, is part of its record. 5 subrequests (6 for an agent's repository: its tenant from the directory), and one more when an agent on the page has an ancestor whose role this answer doesn't hold (the tenant, for at most 64 of them). |
 | `GET /api/v3/repos/:owner/:repo/collaborators/:username` | `metadata:read` | 204 if they can read the repository from any source, else 404. 3 subrequests. |
 | `GET /api/v3/repos/:owner/:repo/collaborators/:username/permission` | `metadata:read` | `{permission: "admin"\|"write"\|"read"\|"none", role_name, user}`: their role from every source (`roleOf()`): direct, owner, org owner, base role, teams, public. 3 subrequests. |
 | `PUT /api/v3/repos/:owner/:repo/collaborators/:username` `{permission?, ref_patterns?}` | `members:admin` | 201 with GitHub's invitation when they must accept (again while it is pending: the same invitation, with the new permission and a new week); 204 when added or changed at once (see "Repository invitations"). `permission` defaults to `push`. Ours: `ref_patterns` (a list, or null for every ref) limits their writes to matching refs. At most 5 subrequests. |

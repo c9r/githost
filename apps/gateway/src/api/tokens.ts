@@ -71,6 +71,8 @@ export async function tokenRoutes(req: Request, env: Env, auth: Authenticated, p
     // A Bot's owner manages it; for an org-owned Bot, the org's owners do.
     const owner = target!.type === "Bot" ? target!.owner : null;
     let ok = !!owner && owner.toLowerCase() === auth.subject.login.toLowerCase();
+    // V2: so do its ancestors (an agent that made it, and up), by id: a lead mints its worker's token.
+    if (!ok && target!.type === "Bot") ok = target!.chain.some((l) => l.id === auth.subject.id);
     if (!ok && owner) ok = (await accountStub(env, owner).ownerView(auth.subject.login))?.membership?.role === "owner";
     if (!ok) fail(404, "not found");
   }

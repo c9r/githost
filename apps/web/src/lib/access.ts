@@ -20,6 +20,8 @@ export interface Collaborator {
   permission: Permission;
   /** Writes limited to refs matching these; null: every ref. */
   refPatterns: string[] | null;
+  /** An agent's chain caps what it does here (V2): who, and their role (null: no access). */
+  limitedBy: { login: string; permission: Permission | null } | null;
 }
 export interface RepoTeam {
   slug: string;
@@ -46,14 +48,25 @@ function highest(o: unknown, fallback: string | null): Permission {
   return toPermission(fallback);
 }
 
+/**
+ * Direct collaborators: from `affiliation=all` (which says where an agent's chain limits it, V2),
+ * the rows with a direct grant, each with that grant's role.
+ */
 export async function listCollaborators(api: Api, repo: string): Promise<Collaborator[]> {
-  const list = (await api.v3<Json[]>(`${base(repo)}/collaborators?affiliation=direct&per_page=100`)) ?? [];
-  return list.map((c) => ({
-    login: str(c.login) ?? "?",
-    type: c.type === "Bot" ? "Bot" : "User",
-    permission: c.role_name ? toPermission(str(c.role_name)) : highest(c.permissions, null),
-    refPatterns: Array.isArray(c.ref_patterns) ? c.ref_patterns.filter((x): x is string => typeof x === "string") : null,
-  }));
+  const list = (await api.v3<Json[]>(`${base(repo)}/collaborators?affiliation=all&per_page=100`)) ?? [];
+  return list.flatMap((c) => {
+    const sources = Array.isArray(c.sources) ? (c.sources as Json[]) : null;
+    const direct = sources ? sources.find((s) => s.kind === "direct") : null;
+    if (sources && !direct) return [];
+    const lim = c.limited_by as Json | null | undefined;
+    return [{
+      login: str(c.login) ?? "?",
+      type: c.type === "Bot" ? "Bot" : "User",
+      permission: direct?.role_name ? toPermission(str(direct.role_name)) : c.role_name ? toPermission(str(c.role_name)) : highest(c.permissions, null),
+      refPatterns: Array.isArray(c.ref_patterns) ? c.ref_patterns.filter((x): x is string => typeof x === "string") : null,
+      limitedBy: lim && str(lim.login) ? { login: str(lim.login)!, permission: lim.role_name ? toPermission(str(lim.role_name)) : null } : null,
+    }];
+  });
 }
 
 /**

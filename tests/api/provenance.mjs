@@ -65,6 +65,8 @@ export async function run(t) {
     const p = await ok("GET", `${V}/provenance/${cTrailer}`, as(kai));
     eq(p.pushed_by, { login: botLogin, id: made.id, type: "Bot", kind: "agent" }, "pushed_by");
     eq(p.on_behalf_of, { login: ana.name, id: ana.id }, "on_behalf_of");
+    // V2: the agent's chain, its creator up to a person (here its person).
+    eq(p.chain, [{ login: ana.name, id: ana.id, type: "User" }], "chain");
     eq(p.sessions, [{ url: S("trailer"), via: "trailer" }], "sessions");
     const c = await ok("GET", `${V}/commits/${cTrailer}`, as(kai));
     eq(c.commit.author.name, "rhea", "the author stays a claim");
@@ -266,6 +268,7 @@ export async function run(t) {
     eq(d.payload.provenance, {
       pushed_by: { login: botLogin, id: made.id, type: "Bot", kind: "agent" },
       on_behalf_of: { login: ana.name, id: ana.id },
+      chain: [{ login: ana.name, id: ana.id, type: "User" }],
       session: S("hook-push"),
       sessions: [S("hook-trailer")],
       sessions_truncated: false,
@@ -273,7 +276,7 @@ export async function run(t) {
     eq(d.payload.pusher.name, botLogin, "GitHub's pusher unchanged");
     const log = await ok("GET", `${A}/log?limit=5`, as(rdr));
     const row = log.find((r) => r.new === after);
-    eq([row.agent_id, row.on_behalf_of, row.session], [made.id, { login: ana.name, id: ana.id }, S("hook-push")], "/api log row");
+    eq([row.agent_id, row.on_behalf_of, row.session, row.chain], [made.id, { login: ana.name, id: ana.id }, S("hook-push"), [{ login: ana.name, id: ana.id, type: "User" }]], "/api log row");
     const feed = await poll(() => ok("GET", `${A}/events?limit=50`, as(rdr)), (f) => f.events.some((e) => e.type === "ref.updated" && e.new === after), "feed");
     const e = feed.events.find((e) => e.type === "ref.updated" && e.new === after);
     eq([e.agent_id, e.on_behalf_of, e.session, e.sessions], [made.id, { login: ana.name, id: ana.id }, S("hook-push"), [S("hook-trailer")]], "feed row");

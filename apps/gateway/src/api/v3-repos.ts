@@ -19,7 +19,7 @@ import { iso, repoShape, simpleUser } from "./shapes";
 import { teamId } from "./v3-accounts";
 import { invitationShape, inviteOrAdd } from "./v3-invitations";
 import { conditional, ghBody, ghFail, ghJson, noContent, pageResponse, paging, type Route, type V3Ctx } from "./v3";
-import { accountsForWrite, lookupAccounts } from "../registry-client";
+import { accountsForWrite, lookupAccounts, lookupAccountsWithChain } from "../registry-client";
 import { hideRemoved, tenantOfRepo } from "../events/tenant-reads";
 import { ACCEPTANCE_TENANT, bySourceRole, type PeopleSource } from "../tenant";
 
@@ -148,6 +148,45 @@ async function removeRepo(c: V3Ctx): Promise<Response> {
  * alone reaches the first 400. Fixed calls: authorize, the Repo DO and the tenant in parallel (a
  * Bot owner's tenant needs the directory first), and the directory for the page's accounts.
  */
+/**
+ * The roles here of the page's agents' ancestors (V2): from this answer where it's complete for
+ * them (`all`: after < login ≤ through), else one more tenant call for the rest (≤ 64, by key).
+ * The owner of a person's repository administers it. Not known (the tenant hasn't the repository
+ * yet): left out, and no limit is claimed from it.
+ */
+async function chainLimits(
+  c: V3Ctx, tenant: () => Promise<number | null>, accounts: { type: string; chain: string[] }[], merged: Map<string, { role: Role }>, all: { after: string; through: string | null } | null,
+): Promise<Map<string, Role | null>> {
+  const out = new Map<string, Role | null>();
+  const ask: string[] = [];
+  for (const a of accounts)
+    for (const l of a.type === "Bot" ? a.chain.map((x) => x.toLowerCase()) : []) {
+      if (out.has(l) || ask.includes(l)) continue;
+      const m = merged.get(l);
+      if (m) out.set(l, m.role);
+      else if (c.policy!.ownerType !== "Organization" && l === c.policy!.owner.toLowerCase()) out.set(l, "admin");
+      else if (all && l > all.after && (all.through === null || l <= all.through)) out.set(l, null);
+      else ask.push(l);
+    }
+  if (ask.length) {
+    const t = await tenant();
+    const got: Record<string, string | null> | null = t ? await tenantStub(c.env, t).roles(c.policy!.id, ask) : null;
+    if (got) for (const l of ask) out.set(l, (got[l] as Role | null | undefined) ?? null);
+  }
+  return out;
+}
+
+/** The lowest role along `chain` when it's below `own`: {login, role_name} (role_name null: no access here). */
+function limitOf(chain: string[], own: Role, roles: Map<string, Role | null>): { login: string; role_name: Role | null } | null {
+  let cap: { login: string; role_name: Role | null } | null = null;
+  for (const l of chain) {
+    if (!roles.has(l.toLowerCase())) continue;
+    const r = roles.get(l.toLowerCase()) ?? null;
+    if (rank(r) < rank(cap ? cap.role_name : own)) cap = { login: l, role_name: r };
+  }
+  return cap;
+}
+
 async function listCollaborators(c: V3Ctx): Promise<Response> {
   const raw = c.url.searchParams.get("affiliation") ?? "all";
   const aff = raw === "all" || raw === "direct" || raw === "outside" ? raw : ghFail(422, "affiliation must be outside, direct or all");
@@ -166,8 +205,9 @@ async function listCollaborators(c: V3Ctx): Promise<Response> {
   if (skip + pg.perPage > 400) ghFail(422, "follow the Link header's next to page further");
   const n = skip + pg.perPage;
   // The owner's tenant: its id, as events() takes it; the built-in org's, and a Bot owner's (its person's) by name.
-  const tenant = async () =>
-    c.full!.owner.toLowerCase() === ACCEPTANCE_ORG ? ACCEPTANCE_TENANT : pol.ownerId && !pol.botOwner ? pol.ownerId : await tenantOfRepo(c.env, c.full!.handle);
+  let tid: Promise<number | null> | null = null;
+  const tenant = () =>
+    (tid ??= c.full!.owner.toLowerCase() === ACCEPTANCE_ORG ? Promise.resolve(ACCEPTANCE_TENANT) : pol.ownerId && !pol.botOwner ? Promise.resolve(pol.ownerId) : tenantOfRepo(c.env, c.full!.handle));
   const [info, got] = await Promise.all([
     aff === "outside" ? null : c.repo.accessInfo(),
     // Trimmed, only direct grants show (the owner is an org, never listed): the Repo DO has them all,
@@ -199,13 +239,17 @@ async function listCollaborators(c: V3Ctx): Promise<Response> {
   if (aff === "direct" && logins.length > 500) logins.length = 500;
   const page = logins.slice(skip, n);
   const nextAfter = logins.length > n ? page[page.length - 1] : aff !== "direct" ? through : null;
-  const accounts = new Map((page.length ? await lookupAccounts(c.env, page) : []).map((a) => [a.login.toLowerCase(), a]));
+  const accounts = new Map((page.length ? await lookupAccountsWithChain(c.env, page) : []).map((a) => [a.login.toLowerCase(), a]));
+  // Trimmed, roles through the org and its teams are hidden: an ancestor's too, so no limits show.
+  const limits = trimmed ? null : await chainLimits(c, tenant, [...accounts.values()], merged, aff === "all" && got ? { after, through } : null);
   // An account deleted since its grant can't act here: it isn't listed.
   const items = page.flatMap((l) => {
     const a = accounts.get(l);
     const x = merged.get(l)!;
     if (!a || a.type === "Organization") return [];
-    return [{ ...userOf(c, a), permissions: permissionsOf(x.role), role_name: x.role, ref_patterns: x.refs, sources: x.sources }];
+    // V2: an agent acts here with at most its chain's lowest role (auth/can.ts chainCap): which, when it's lower.
+    const lim = a.type === "Bot" && limits ? limitOf(a.chain, x.role, limits) : null;
+    return [{ ...userOf(c, a), permissions: permissionsOf(x.role), role_name: x.role, ref_patterns: x.refs, sources: x.sources, ...(a.type === "Bot" ? { limited_by: lim } : {}) }];
   });
   const res = pageResponse(c, pg, items, nextAfter !== null);
   // Ours: whether this list leaves out roles through the org and its teams (the page says so).

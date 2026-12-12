@@ -164,6 +164,11 @@ const writes = (p: Permission) => order[p] <= order.push;
                           <>limited to {c.refPatterns.map((p, i) => <>{i > 0 && ", "}<code class="ac-ref" title={p}>{p}</code></>)}</>
                         ) : writes(c.permission) ? "pushes to any ref" : PERMISSIONS.find((p) => p.key === c.permission)?.hint}
                       </p>
+                      {c.limitedBy && (
+                        <p class="set-row-d ac-limited">
+                          Limited to what <a href={profilePath(c.limitedBy.login)}>{c.limitedBy.login}</a> can do: {c.limitedBy.permission ? permissionLabel(c.limitedBy.permission) : "no access"} here.
+                        </p>
+                      )}
                     </div>
                   </div>
                   {manage && removing !== c && (

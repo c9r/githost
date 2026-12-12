@@ -17,6 +17,29 @@ export interface TokenLimits {
   refs?: string[] | null;
 }
 
+/**
+ * An agent's grant (V2, program agents-tree.md): what it may do at most, the fine-grained token's
+ * shape with repositories by id (renames never change what it covers). Every credential of the
+ * agent carries it; a token narrows it further. Immutable: narrowing it means a new agent.
+ */
+export interface AgentGrant {
+  permissions: Record<string, "read" | "write">;
+  /** Repository ids, or every repository its roles reach. */
+  repositories: number[] | "all";
+  expiresAt: number | null;
+  refs?: string[] | null;
+}
+
+/** One link of an agent's chain: its creator, the creator's creator, ... ending at a person. */
+export interface ChainLink {
+  id: number;
+  login: string;
+  type: "User" | "Bot";
+}
+
+/** An org membership as the owner's Account DO reports it (OwnerView.membership). */
+export type Membership = { role: "member" | "owner"; teams: string[]; slugs?: string[] };
+
 /** Who is asking, from the credential (Account DO). */
 export interface Subject {
   id: number;
@@ -30,7 +53,11 @@ export interface Subject {
   /** That owner's type, when known (`agent_owner.type`). */
   ownerType?: "User" | "Bot" | "Organization" | null;
   /** Memberships; only the repository owner's org needs to be loaded. Keyed by org login (any case). */
-  orgs: Record<string, { role: "member" | "owner"; teams: string[]; slugs?: string[] }>;
+  orgs: Record<string, Membership>;
+  /** An agent's grant (V2), or none: a person, or an agent made before V2 or by an administrator. */
+  grant?: AgentGrant | null;
+  /** An agent's chain (V2): its creator first, ending at a person; [] for a root. */
+  chain?: ChainLink[];
   /** null: a session or full-access credential. */
   token: TokenLimits | null;
   /**
@@ -66,6 +93,12 @@ export interface RepoPolicy {
   protection?: ProtectionSummary[];
   /** When the owner is a Bot: the Bot's owner login, who administers it (our addition). */
   botOwner?: string | null;
+  /**
+   * The subject's chain's memberships in the owner org, by login lowercased (V2): present when the
+   * policy was asked with the chain (authorize()), and then each ancestor's role caps the subject's.
+   * Their direct grants are in `collaborators`. Absent (a listing's policy): no cap is computed.
+   */
+  chainOrgs?: Record<string, Membership | null>;
 }
 
 /** A branch protection rule as can() sees it (data only: it crosses the RPC boundary). */
@@ -124,11 +157,38 @@ function inheritedRole(s: Subject, r: RepoPolicy): Role | null {
   return role;
 }
 
-/** The subject's role on the repository: the highest of every source (MODEL.md §2), or null. */
-export function roleOf(s: Subject, r: RepoPolicy): Role | null {
+/** The subject's role on the repository from its own sources: the highest of each (MODEL.md §2), or null. */
+function ownRole(s: Subject, r: RepoPolicy): Role | null {
   if (s.job) return s.job.repoKey === `r${r.id}` ? "write" : null;
   const direct = s.type === "Anonymous" ? null : (r.collaborators[lc(s.login)]?.role ?? null);
   return maxRole(inheritedRole(s, r), direct);
+}
+
+/** An ancestor as a subject of its own (V2): its login, its membership here; never a site administrator's reach. */
+function ancestorSubject(a: ChainLink, r: RepoPolicy): Subject {
+  const m = r.chainOrgs?.[lc(a.login)] ?? null;
+  return { id: a.id, login: a.login, type: a.type, siteAdmin: false, owner: null, orgs: m ? { [r.owner]: m } : {}, token: null };
+}
+
+/**
+ * The lowest ancestor's role, when it is below `own` (V2: grants only narrow): `{login, role}`, or
+ * null when nothing caps. Asked only with the chain's facts (r.chainOrgs).
+ */
+export function chainCap(s: Subject, r: RepoPolicy, own: Role | null): { login: string; role: Role | null } | null {
+  if (!s.chain?.length || !r.chainOrgs || own === null) return null;
+  let cap: { login: string; role: Role | null } | null = null;
+  for (const a of s.chain) {
+    const role = ownRole(ancestorSubject(a, r), r);
+    if (rank(role) < rank(cap ? cap.role : own)) cap = { login: a.login, role };
+  }
+  return cap;
+}
+
+/** The subject's role on the repository: its own, capped by its chain's (V2), or null. */
+export function roleOf(s: Subject, r: RepoPolicy): Role | null {
+  const own = ownRole(s, r);
+  const cap = chainCap(s, r, own);
+  return cap ? cap.role : own;
 }
 
 /**
@@ -157,6 +217,14 @@ export function refScopes(s: Subject, r: RepoPolicy): string[][] {
   const g = s.type === "Anonymous" || s.job ? undefined : r.collaborators[lc(s.login)];
   if (g?.refs && rank(inheritedRole(s, r)) < rank("write")) out.push(g.refs);
   if (s.token?.refs) out.push(s.token.refs);
+  if (s.grant?.refs) out.push(s.grant.refs);
+  // V2: an ancestor's own ref-scoped grant scopes its agents too.
+  if (r.chainOrgs)
+    for (const a of s.chain ?? []) {
+      const ag = ancestorSubject(a, r);
+      const ga = r.collaborators[lc(a.login)];
+      if (ga?.refs && rank(inheritedRole(ag, r)) < rank("write")) out.push(ga.refs);
+    }
   return out;
 }
 
@@ -196,8 +264,18 @@ const deny = (status: 401 | 403 | 404, reason: string, hint?: string): Decision 
 export function can(s: Subject, r: RepoPolicy, action: Action, ref?: string, opts: CanOpts = {}): Decision {
   const rule: ActionRule = ACTIONS[action];
   if (!rule) return deny(403, `unknown action ${action}`);
-  const role = roleOf(s, r);
-  if (!role) return s.type === "Anonymous" ? deny(401, "authentication required") : deny(404, "repository not found");
+  const own = ownRole(s, r);
+  const cap = chainCap(s, r, own);
+  const role = cap ? cap.role : own;
+  // Narrowing is never silent (V2): an agent capped by its chain hears by whom.
+  const limited = cap ? `limited to what ${cap.login} can do (${cap.role ?? "no access"} here)` : null;
+  if (!own) return s.type === "Anonymous" ? deny(401, "authentication required") : deny(404, "repository not found");
+  // An agent's grant bounds what it reaches before its chain does: outside it, the repository isn't there.
+  if (s.grant) {
+    if (s.grant.expiresAt !== null && s.grant.expiresAt <= Date.now()) return deny(401, "this agent's grant has expired", "its creator makes a new agent");
+    if (s.grant.repositories !== "all" && !s.grant.repositories.includes(r.id)) return deny(404, "repository not found", "this agent's grant doesn't include this repository");
+  }
+  if (!role) return deny(403, limited!, `${cap!.login} needs a role on ${r.owner}/${r.name} first`);
   // Anonymous callers (public repositories) only read.
   if (s.type === "Anonymous" && !action.endsWith(":read")) return deny(401, "authentication required");
   if (s.token) {
@@ -209,10 +287,18 @@ export function can(s: Subject, r: RepoPolicy, action: Action, ref?: string, opt
         return deny(403, `token lacks ${perm}:${level}`, `create a token with ${perm}: ${level} for ${r.owner}/${r.name}`);
     }
   }
+  if (s.grant) {
+    const g = s.grant;
+    for (const [perm, level] of rule.token) {
+      const have = g.permissions[perm];
+      if (!have || (level === "write" && have !== "write"))
+        return deny(403, `outside this agent's grant: ${perm}:${level}`, "its creator makes a new agent with a grant that includes it");
+    }
+  }
   if (rank(role) < rank(rule.min)) {
     // What was tried and the role it needs, in plain words (never the action's internal name).
     const ro = rank(role) < rank("write") && rank(rule.min) >= rank("write");
-    const reason = `${rule.does} needs the ${rule.min} role (you have ${role})`;
+    const reason = `${rule.does} needs the ${rule.min} role (you have ${role}${limited && rank(own) >= rank(rule.min) ? `, ${limited}` : ""})`;
     // `readOnly`: git's refusal keeps its old words in front (index.ts), for clients that match them.
     return ro ? { ok: false, status: 403, reason, hint: "open a pull request or ask an admin for write access", readOnly: true } : deny(403, reason);
   }
@@ -308,6 +394,8 @@ export interface Decider {
   owner: string | null;
   /** That owner's account id, when known; the author rule matches by it before the login. */
   ownerId?: number | null;
+  /** V2: an agent's chain ids (its creators up to a person); an agent whose chain holds the author is the author's side. */
+  chainIds?: number[];
   role: Role | null;
   siteAdmin?: boolean;
 }
@@ -329,10 +417,12 @@ export const DECISION_ROLE: Record<DecisionKind, Role | null> = { review: "write
  * known (a re-registered login is someone else); by login, case-insensitively, only for rows
  * from before ids were kept.
  */
-export function isAuthorish(who: Pick<Decider, "id" | "login" | "type" | "owner" | "ownerId">, author: DecisionFacts["author"]): boolean {
+export function isAuthorish(who: Pick<Decider, "id" | "login" | "type" | "owner" | "ownerId" | "chainIds">, author: DecisionFacts["author"]): boolean {
   if (!author) return false;
   if (lc(who.login) === lc(author.login) && (author.id == null || author.id === who.id)) return true;
   if (who.type !== "Bot") return false;
+  // V2: any agent whose chain includes the author (its creator, or theirs), by id.
+  if (author.id != null && who.chainIds?.includes(author.id)) return true;
   if (author.id != null && who.ownerId != null) return who.ownerId === author.id;
   return !!who.owner && lc(who.owner) === lc(author.login);
 }
