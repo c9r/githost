@@ -103,6 +103,8 @@ const ICON: Record<NotificationThread["subject"]["type"], IconName> = {
   Release: "tag",
   CheckSuite: "play",
   Discussion: "comment",
+  RepositoryInvitation: "person",
+  OrganizationInvitation: "organization",
 };
 const KIND: Record<NotificationThread["subject"]["type"], string> = {
   PullRequest: "Pull request",
@@ -111,6 +113,8 @@ const KIND: Record<NotificationThread["subject"]["type"], string> = {
   Release: "Release",
   CheckSuite: "Workflow run",
   Discussion: "Discussion",
+  RepositoryInvitation: "Invitation",
+  OrganizationInvitation: "Invitation",
 };
 /** The subject's number, from its API URL (…/pulls/7, …/issues/7). */
 const numberOf = (t: NotificationThread) => /\/(?:pulls|issues)\/(\d+)$/.exec(t.subject.url ?? "")?.[1] ?? null;
@@ -119,6 +123,10 @@ function link(t: NotificationThread): string {
   const n = numberOf(t);
   if (n && t.subject.type === "PullRequest") return pullPath(r, n);
   if (n && t.subject.type === "Issue") return issuePath(r, n);
+  // GitHub's URL for accepting or declining (design-pages builds the page).
+  if (t.subject.type === "RepositoryInvitation") return `${repoPath(r)}/invitations`;
+  // An org's: its thread's "repository" is the org (GitHub's page is /orgs/:org/invitation).
+  if (t.subject.type === "OrganizationInvitation") return `/orgs/${encodeURIComponent(t.repository.full_name)}/invitation`;
   return repoPath(r);
 }
 const REASON: Record<string, string> = {
@@ -131,6 +139,7 @@ const REASON: Record<string, string> = {
   state_change: "state changed",
   ci_activity: "CI activity",
   manual: "subscribed",
+  invitation: "invited",
   subscribed: "watching",
 };
 const PARTICIPATING = new Set(["author", "comment", "mention", "review_requested", "assign", "state_change", "team_mention"]);
@@ -207,7 +216,10 @@ const empty = {
     <div class="groups">
       {[...groups].map(([full, list]) => (
         <Box title={handle(full)} flush level={2}>
-          <a slot="actions" class="repo-link" href={repoPath(handle(full))}>Open repository</a>
+          {/* An org's invitation is the org's own thread (its "repository" is the org). */}
+          {list.every((t) => t.subject.type === "OrganizationInvitation")
+            ? <a slot="actions" class="repo-link" href={`/${encodeURIComponent(full)}`}>Open organization</a>
+            : <a slot="actions" class="repo-link" href={repoPath(handle(full))}>Open repository</a>}
           <ul class="box-rows">
             {list.map((t) => (
               <li class:list={["box-row", "thread", { unread: t.unread }]}>

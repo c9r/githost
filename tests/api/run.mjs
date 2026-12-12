@@ -599,6 +599,7 @@ async function main() {
     const org = `org-${R}`;
     await ok("POST", "/api/orgs", { auth: bearer(uma), body: { login: org, baseRole: "none" } });
     await ok("PUT", `/api/orgs/${org}/members/${mo.name}`, { auth: bearer(uma), body: { role: "member" } });
+    await ok("PATCH", `/api/v3/user/memberships/orgs/${org}`, { auth: bearer(mo), body: { state: "active" } });
     eq((await call("PUT", `/api/orgs/${org}/members/${olga.name}`, { auth: bearer(mo), body: {} })).status, 403, "member can't add members");
     const made = await ok("POST", "/api/repos", { auth: bearer(uma), body: { owner: org, name: "svc" } });
     eq([made.full_name, new URL(made.url).pathname], [`${org}/svc`, `/${org}/svc.git`], "owner/name");
@@ -627,6 +628,7 @@ async function main() {
     const org = `qorg-${R}`;
     await ok("POST", "/api/orgs", { auth: bearer(quinn), body: { login: org } });
     await ok("PUT", `/api/orgs/${org}/members/${ray.name}`, { auth: bearer(quinn), body: { role: "member" } });
+    await ok("PATCH", `/api/v3/user/memberships/orgs/${org}`, { auth: bearer(ray), body: { state: "active" } });
     eq(await ok("GET", "/api/me/orgs", { auth: bearer(ray) }), [{ org, role: "member" }], "member's orgs");
     const made = await ok("POST", "/api/repos", { auth: bearer(quinn), body: { owner: org, name: "tmp" } });
     const enc = encodeURIComponent(made.full_name);
@@ -1165,7 +1167,10 @@ async function main() {
     await ok("POST", "/api/orgs", { ...as(owner), body: { login: org, baseRole: "read" } });
     // Base role none: org membership alone reaches nothing, so only the team grant can.
     await ok("PATCH", `/api/v3/orgs/${org}`, { ...as(owner), body: { default_repository_permission: "none" } });
-    for (const u of [tm, nm]) await ok("PUT", `/api/orgs/${org}/members/${u.name}`, { ...as(owner), body: { role: "member" } });
+    for (const u of [tm, nm]) {
+      await ok("PUT", `/api/orgs/${org}/members/${u.name}`, { ...as(owner), body: { role: "member" } });
+      await ok("PATCH", `/api/v3/user/memberships/orgs/${org}`, { ...as(u), body: { state: "active" } });
+    }
     await ok("POST", `/api/v3/orgs/${org}/teams`, { ...as(owner), body: { name: "Searchers" } });
     await ok("PUT", `/api/v3/orgs/${org}/teams/searchers/memberships/${tm.name}`, as(owner));
     await ok("POST", "/api/repos", { ...as(owner), body: { owner: org, name: "teamonly" } });

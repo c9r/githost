@@ -756,8 +756,10 @@ try {
   });
 
   await check("accounts: an org lists its members to members only; Your organizations is in the avatar menu", async () => {
+    // A site admin's named owner is invited, and accepts; ada's agent joins at once (threat review H6).
     await api("POST", "/api/orgs", { body: { login: "guild", owners: ["ada"] } });
-    await api("PUT", "/api/orgs/guild/members/ada-bot", { body: { role: "member" } });
+    await api("PATCH", "/api/v3/user/memberships/orgs/guild", { auth: `Bearer ${ada.token}`, body: { state: "active" } });
+    await api("PUT", "/api/orgs/guild/members/ada-bot", { auth: `Bearer ${ada.token}`, body: { role: "member" } });
     const people = await b.get("/orgs/guild/people");
     expect(people.status === 200, `/orgs/guild/people: ${people.status}`);
     expect(people.html.includes("ada-bot") && /ada<\/a>[\s\S]{0,400}owner/.test(people.html), "a member doesn't see the members, or the owner isn't marked");
@@ -1545,11 +1547,16 @@ try {
     const ok = (x, what) => expect(x.status === 303 && x.location.includes("done="), `${what}: ${x.status} ${x.location}`);
     ok(await b.post(page, { action: "base", role: "read" }), "base role");
     expect(/<option value="read" selected/.test((await b.get(page)).html), "the base role isn't read");
-    ok(await b.post(page, { action: "member", login: "critic", role: "member" }), "add critic");
+    const inv = await b.post(page, { action: "member", login: "critic", role: "member" });
+    ok(inv, "invite critic");
+    expect(decodeURIComponent(inv.location).includes("invited"), `critic isn't invited: ${inv.location}`);
+    // critic's token was rotated by an earlier check: a fresh one, as the administrator.
+    const fresh = await api("POST", "/api/principals/critic/token");
+    await api("PATCH", "/api/v3/user/memberships/orgs/guild", { auth: `Bearer ${fresh.token}`, body: { state: "active" } });
     ok(await b.post(page, { action: "member", login: "critic", role: "owner" }), "make critic an owner");
     const people = (await b.get(page)).html.split('id="people-h"')[1]?.split('id="teams-h"')[0] ?? "";
-    const critic = people.split("<li").find((l) => l.includes(">critic<")) ?? "";
-    expect(critic.includes(">owner<") && critic.includes("Make member"), "critic isn't listed as an owner");
+    const row = people.split("<li").find((l) => l.includes(">critic<")) ?? "";
+    expect(row.includes(">owner<") && row.includes("Make member"), "critic isn't listed as an owner");
     expect((await b.get(`${page}?confirm=remove-member&login=critic`)).html.includes("Yes, remove them"), "no confirmation");
     ok(await b.post(page, { action: "remove-member", login: "critic" }), "remove critic");
     expect(!((await b.get(page)).html.split('id="people-h"')[1]?.split('id="teams-h"')[0] ?? "").includes(">critic<"), "critic is still a member");
@@ -1654,6 +1661,7 @@ try {
     // A member sees the list, read-only, and can't change it.
     const member = await api("POST", "/acceptance/agents", { body: { name: "guild-reader" } });
     await api("PUT", "/api/orgs/guild/members/guild-reader", { body: { role: "member" } });
+    await api("PATCH", "/api/v3/user/memberships/orgs/guild", { auth: `Bearer ${member.token}`, body: { state: "active" } });
     const mb = browser();
     expect((await mb.post("/signin", { name: "guild-reader", token: member.token })).status === 303, "guild-reader can't sign in");
     const seen = await mb.get(page);

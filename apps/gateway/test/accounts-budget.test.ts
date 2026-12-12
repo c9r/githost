@@ -1,7 +1,7 @@
 // Subrequests per request for the accounts endpoints (charter: a small, fixed number), as the
 // gateway counts them (x-githost-subrequests, authentication included). Each is pinned at its
 // measured worst case (2026-12-10), so a change that adds per-item calls fails here, not in
-// production. Org create is the only one with a list: owners, capped at 3 (api/orgs.ts).
+// production. Org create is the only one with a list: owners, capped at 2, each invited (api/orgs.ts; threat review H6).
 import { SELF } from "cloudflare:test";
 import { expect, it } from "vitest";
 
@@ -18,9 +18,9 @@ it("accounts endpoints stay within their measured subrequest counts", async () =
   };
   const users: { name: string; token: string }[] = [];
   for (let i = 0; i < 4; i++) users.push((await call("user create", "POST", "/api/users", ADMIN, { login: `bud${i}` })) as never);
-  await call("org create, 3 owners and a base role", "POST", "/api/orgs", ADMIN, { login: "bud-org3", baseRole: "write", owners: users.slice(0, 3).map((u) => u.name) });
-  const four = await SELF.fetch("http://h/api/orgs", { method: "POST", headers: ADMIN, body: JSON.stringify({ login: "bud-org4", owners: users.map((u) => u.name) }) });
-  expect(four.status, "a 4th owner is refused").toBe(400);
+  await call("org create, 2 invited owners and a base role", "POST", "/api/orgs", ADMIN, { login: "bud-org3", baseRole: "write", owners: users.slice(0, 2).map((u) => u.name) });
+  const three = await SELF.fetch("http://h/api/orgs", { method: "POST", headers: ADMIN, body: JSON.stringify({ login: "bud-org4", owners: users.slice(0, 3).map((u) => u.name) }) });
+  expect(three.status, "a 3rd owner is refused").toBe(400);
   const me = as(users[0].token);
   await call("org create by a person", "POST", "/api/orgs", me, { login: "bud-orgp" });
   await call("PATCH /user", "PATCH", "/api/v3/user", me, { bio: "b" });
@@ -43,7 +43,7 @@ it("accounts endpoints stay within their measured subrequest counts", async () =
   await call("invite restore", "POST", "/api/admin/signin/invites", ADMIN, { email: "bud@example.com", invitedBy: "bud0", usedBy: "bud1", usedAt: 1 });
   const max: Record<string, number> = {
     "user create": 3,
-    "org create, 3 owners and a base role": 8,
+    "org create, 2 invited owners and a base role": 11,
     "org create by a person": 6,
     "PATCH /user": 2,
     "agent create": 5,
