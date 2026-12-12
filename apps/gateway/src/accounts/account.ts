@@ -20,7 +20,15 @@ import { NOTICE_RECIPIENTS, notifyAccount } from "../events/notify";
 import { plansOn } from "../plans/plans-config";
 import { ACCEPTANCE_ORG } from "./names";
 import * as PlansOps from "../plans/plans-ops";
+import type { StorageUse } from "../plans/plans-ops";
 import plans0001 from "../../migrations/plans/account/0001-plans.sql";
+import * as Billing from "../billing/billing";
+import * as BillingOps from "../billing/billing-ops";
+import * as BillingSql from "../billing/billing-sql";
+import * as BillingStripe from "../billing/billing-stripe";
+import * as AccountActor from "./account-actor";
+import * as QueueOps from "./queue/queue-ops";
+import * as QueueSql from "./queue/queue-sql";
 
 export type AccountType = "User" | "Bot" | "Organization";
 
@@ -293,6 +301,9 @@ export const ACCOUNT_MIGRATIONS: readonly Migration[] = [
   { aspect: "plans", version: 1, name: "plans", sql: plans0001 },
   { aspect: "account", version: 3, name: "repo-invitations", sql: account0003 },
   { aspect: "account", version: 4, name: "org-invitations", sql: account0004 },
+  // Billing (src/billing) and the actor queue its webhook events go through (accounts/queue).
+  ...QueueSql.migrations,
+  ...BillingSql.migrations,
 ];
 
 /** How long a revoked or expired personal access token is kept after it ended (docs/RETENTION.md). */
@@ -833,6 +844,15 @@ export class Account extends DurableObject<Env> {
     return this.paged(PlansOps.storageRefusal(this.env, this.sql, a.login, bytes));
   }
 
+  /** May an upload of `bytes` (release asset, CI artifact or cache entry) be stored? null when it may (or plans are off). */
+  async storageRoom(bytes: number, use: StorageUse): Promise<Refusal | null> {
+    const a = this.planned();
+    if (!a) return null;
+    const p = this.payer();
+    if (p) return p.storageRoom(bytes, use);
+    return this.paged(PlansOps.storageRoom(this.env, this.sql, a.login, bytes, use));
+  }
+
   /** May a CI dispatch start? null when it may (or plans are off). */
   async admitCompute(): Promise<Refusal | null> {
     const a = this.planned();
@@ -991,6 +1011,11 @@ export class Account extends DurableObject<Env> {
     await this.outbox.prune(now);
     await retain(this.ctx.storage, "tokens", now, (t) => pruneEndedTokens(this.sql, t));
     await warnIfLarge(this.ctx.storage, `Account DO ${this.info()?.login ?? this.ctx.id.toString()}`, now);
+    // The actor queue (accounts/queue): aspects' serialized work, a bounded batch per alarm. It
+    // exists only with billing on; queued work waits while billing is switched off.
+    if (BillingStripe.stripeConfig(this.env)) await QueueOps.drain({ sql: this.sql, storage: this.ctx.storage }, (message, row) =>
+      AccountActor.receive({ billing: () => this.billingAccess() }, message, row),
+    );
   }
 
   /** A Bot with an owner login and no owner id (made before provenance). */
@@ -1180,6 +1205,68 @@ export class Account extends DurableObject<Env> {
   /** A deleted repository leaves every team's list (one statement, indexed). */
   forgetRepo(repo: string): void {
     this.sql.exec("DELETE FROM team_repos WHERE repo_lc = ?", repo.toLowerCase());
+  }
+
+  // ---- billing (src/billing: an aspect of this DO; off unless Stripe is configured) ----
+
+  /** Billing's access, or null when billing is off, or for a missing account or an agent. */
+  private billingAccess(): Billing.Access | null {
+    const stripe = BillingStripe.stripeConfig(this.env);
+    const account = this.info();
+    if (!stripe || !account || account.type === "Bot") return null;
+    return { env: this.env, sql: this.sql, storage: this.ctx.storage, account, stripe, notice: (title, event) => this.accountNotice(title, event) };
+  }
+
+  /** The billing page's state; null when billing is off or the account doesn't exist. */
+  billingView(): Billing.View | null {
+    const access = this.billingAccess();
+    return access ? BillingOps.view(access) : null;
+  }
+
+  /** Start Checkout for a plan (people and orgs; the gateway checked who may). */
+  billingCheckout(o: Billing.CheckoutStart): Promise<Billing.Result<{ url: string }>> {
+    return this.billing((access) => BillingOps.startCheckout(access, o));
+  }
+
+  /** A customer portal session for the account's recorded customer. */
+  billingPortal(returnUrl: string): Promise<Billing.Result<{ url: string }>> {
+    return this.billing((access) => BillingOps.startPortal(access, returnUrl));
+  }
+
+  /**
+   * Accept one verified Stripe event (the webhook, billing/billing-service.ts): checked, recorded
+   * and queued synchronously; the alarm applies it (billing-ops.ts applyEvent).
+   */
+  async acceptStripeEvent(ev: Billing.EventPointer): Promise<Billing.Result<Billing.Acceptance>> {
+    const r = await this.billing(async (access) => BillingOps.acceptEvent(access, ev));
+    if (r.ok && r.value.outcome === "queued") await QueueOps.scheduleNextAlarm({ sql: this.sql, storage: this.ctx.storage });
+    return r;
+  }
+
+  /**
+   * Cancel the account's Stripe subscriptions. Whatever deletes an account calls this first and
+   * stops if it fails (external resources before state; githost has no account deletion yet).
+   * With billing off there is nothing to cancel.
+   */
+  billingCancelForDeletion(): Promise<Billing.Result<{ canceled: string[] }>> {
+    if (!BillingStripe.stripeConfig(this.env)) return Promise.resolve({ ok: true, value: { canceled: [] } });
+    return this.billing((access) => BillingOps.cancelForDeletion(access));
+  }
+
+  private async billing<T>(fn: (access: Billing.Access) => Promise<T>): Promise<Billing.Result<T>> {
+    if (!BillingStripe.stripeConfig(this.env)) return { ok: false, status: 404, error: "billing is not configured" };
+    const access = this.billingAccess();
+    if (!access) return { ok: false, status: 404, error: "no such account" };
+    try {
+      return { ok: true, value: await fn(access) };
+    } catch (e) {
+      if (e instanceof Billing.Refusal) return { ok: false, status: e.status, error: e.message };
+      if (e instanceof BillingStripe.StripeError) {
+        console.error("stripe (" + access.account.login + "): " + e.status + " " + e.message);
+        return { ok: false, status: 502, error: "Stripe: " + e.message };
+      }
+      throw e;
+    }
   }
 }
 
