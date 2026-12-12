@@ -144,7 +144,6 @@ export function pullJson(c: C, d: PullData, live: Live = stored(d), reviewers: {
   };
 }
 
-/** The pull request's author on a queue row: an agent with its owner (`agent_owner`), so the row can say whom it acts for. */
 /** A merge queue entry (GitHub's MergeQueueEntry, in REST's spelling). */
 export function queueEntryJson(c: C, e: Entry & { position: number; pr?: ListedEntry["pr"]; checks?: ListedEntry["checks"] }) {
   return {
