@@ -26,7 +26,9 @@ const [people, recent] = await Promise.all([
 ]);
 const owners = ownersIn(recent.events);
 const lastBy = new Map<string, GitEvent>();
-for (const e of recent.events.filter(shown)) { const was = lastBy.get(e.agent); if (!was || e.at > was.at) lastBy.set(e.agent, e); }
+// The merge queue's working refs (gh-readonly-queue/*) aren't an agent's work: its act before them shows.
+const queueRef = (e: GitEvent) => e.type === "ref.updated" && /^(refs\/heads\/)?gh-readonly-queue\//.test(e.ref ?? "");
+for (const e of recent.events.filter((x) => shown(x) && !queueRef(x))) { const was = lastBy.get(e.agent); if (!was || e.at > was.at) lastBy.set(e.agent, e); }
 /** What an identity did last, in a few words ("pushed to main", "opened #15"), and where. */
 function lastAct(e: GitEvent): string {
   switch (e.type) {
@@ -60,7 +62,7 @@ const access = (p: Principal) => VERB.map(([role, verb]) => ({ verb, repos: (p.r
   </PageHeader>
   <div class="ag">
     {orgs.length > 0 && (
-      <SubNav label="Whose repositories" items={[
+      <SubNav label="Whose repositories" class="code-nav" items={[
         { label: "Yours", href: "/agents", current: org === null },
         ...orgs.map((o) => ({ label: o, href: `/agents?org=${encodeURIComponent(o)}`, current: org === o })),
       ]} />
