@@ -11,7 +11,7 @@ const as = (token: string) => ({ authorization: `Bearer ${token}`, "content-type
 async function call(method: string, path: string, body?: unknown, headers: Record<string, string> = ADMIN) {
   const r = await SELF.fetch(`http://h${path}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
   const text = await r.text();
-  return { status: r.status, link: r.headers.get("link"), json: (text ? JSON.parse(text) : null) as never as Record<string, unknown> & Person[] };
+  return { status: r.status, link: r.headers.get("link"), people: r.headers.get("x-githost-people"), json: (text ? JSON.parse(text) : null) as never as Record<string, unknown> & Person[] };
 }
 const ok = async (method: string, path: string, body?: unknown, headers?: Record<string, string>) => {
   const r = await call(method, path, body, headers);
@@ -102,6 +102,35 @@ describe("GET /repos/:o/:r/collaborators", () => {
 
     // Someone who can't read the repository gets 404, as for the repository itself.
     expect((await list("", dee.h)).status).toBe(404);
+  });
+
+  it("a public org repository: org and team roles only to members and writers; others see direct grants, trimmed; anonymous, 401", async () => {
+    const ivy = await user("pp-ivy");
+    const jon = await user("pp-jon");
+    const kit = await user("pp-kit");
+    const out = await user("pp-out");
+    await ok("POST", "/api/orgs", { login: "pp-porg" }, ivy.h);
+    await ok("PATCH", "/api/orgs/pp-porg", { baseRole: "none" }, ivy.h);
+    await ok("POST", "/api/repos", { owner: "pp-porg", name: "lib", visibility: "public" }, ivy.h);
+    // jon: a member whose only role here is a team's.
+    await ok("PUT", "/api/orgs/pp-porg/members/pp-jon", { role: "member" }, ivy.h);
+    await ok("PATCH", "/api/v3/user/memberships/orgs/pp-porg", { state: "active" }, jon.h);
+    await ok("POST", "/api/orgs/pp-porg/teams", { name: "Docs" }, ivy.h);
+    await ok("PUT", "/api/orgs/pp-porg/teams/docs/members/pp-jon", undefined, ivy.h);
+    await ok("PUT", "/api/repos/pp-porg%2Flib/teams/docs", { role: "write" }, ivy.h);
+    // kit: an outside collaborator who triages.
+    await collaborator("pp-porg/lib", ivy.h, "pp-kit", "triage", kit.h);
+    const list = (h: Record<string, string>, q = "") => call("GET", `/api/v3/repos/pp-porg/lib/collaborators${q}`, undefined, h);
+    const full = await until(() => list(jon.h), (x) => x.status === 200 && x.json.some((p) => p.login === "pp-jon"), "jon through the team");
+    expect([full.people, brief(full.json)]).toEqual(["all", [["pp-ivy", "admin", "org=admin"], ["pp-jon", "write", "team:docs=write"], ["pp-kit", "triage", "direct=triage"]]]);
+    // Someone outside the org who only reads it: direct grants alone, and told so.
+    const seen = await list(out.h);
+    expect([seen.status, seen.people, brief(seen.json)]).toEqual([200, "trimmed", [["pp-kit", "triage", "direct=triage"]]]);
+    expect((await list(out.h, "?affiliation=outside")).status).toBe(403);
+    // A writer (kit isn't one) sees everything; so does a site administrator.
+    expect((await list(ADMIN)).people).toBe("all");
+    // Anonymous: 401, though the repository is public.
+    expect((await list({})).status).toBe(401);
   });
 
   it("a person's public repository: its owner and direct collaborators, listed to anyone who reads it", async () => {

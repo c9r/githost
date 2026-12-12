@@ -150,12 +150,20 @@ async function removeRepo(c: V3Ctx): Promise<Response> {
 async function listCollaborators(c: V3Ctx): Promise<Response> {
   const raw = c.url.searchParams.get("affiliation") ?? "all";
   const aff = raw === "all" || raw === "direct" || raw === "outside" ? raw : ghFail(422, "affiliation must be outside, direct or all");
+  // Org membership is the org's to show (GET /orgs/:org/members): who holds a role through the org
+  // or a team is listed to the org's members, the repository's writers and site administrators;
+  // anyone else who reads it sees direct grants, owners and site administrators. No extra call: the
+  // caller's standing came with authorize().
+  if (c.subject.type === "Anonymous") ghFail(401, "Requires authentication");
+  const pol = c.policy!;
+  const inOrg = Object.keys(c.subject.orgs ?? {}).some((o) => o.toLowerCase() === pol.owner.toLowerCase());
+  const trimmed = pol.ownerType === "Organization" && !c.subject.siteAdmin && !inOrg && !c.can("contents:write").ok;
+  if (trimmed && aff === "outside") ghFail(403, "only the organization's members and the repository's writers can list its outside collaborators");
   const pg = paging(c.url);
   const after = (c.url.searchParams.get("after") ?? "").toLowerCase();
   const skip = after ? 0 : (pg.page - 1) * pg.perPage;
   if (skip + pg.perPage > 400) ghFail(422, "follow the Link header's next to page further");
   const n = skip + pg.perPage;
-  const pol = c.policy!;
   // The owner's tenant: its id, as events() takes it; the built-in org's, and a Bot owner's (its person's) by name.
   const tenant = async () =>
     c.full!.owner.toLowerCase() === ACCEPTANCE_ORG ? ACCEPTANCE_TENANT : pol.ownerId && !pol.botOwner ? pol.ownerId : await tenantOfRepo(c.env, c.full!.handle);
@@ -177,6 +185,13 @@ async function listCollaborators(c: V3Ctx): Promise<Response> {
       m.refs = d.refs;
     } else merged.set(l, { role: d.role, sources: [{ kind: "direct", role_name: d.role }], refs: d.refs });
   }
+  if (trimmed)
+    for (const [l, x] of merged) {
+      const seen = x.sources.filter((src) => src.kind === "direct" || src.kind === "owner" || src.kind === "admin");
+      if (!seen.length) merged.delete(l);
+      // The role these sources give (they're highest first), so a hidden team's grant doesn't show through.
+      else Object.assign(x, { sources: seen, role: seen[0].role_name });
+    }
   const logins = [...merged.keys()].sort();
   if (aff === "direct" && logins.length > 500) logins.length = 500;
   const page = logins.slice(skip, n);
@@ -190,6 +205,8 @@ async function listCollaborators(c: V3Ctx): Promise<Response> {
     return [{ ...userOf(c, a), permissions: permissionsOf(x.role), role_name: x.role, ref_patterns: x.refs, sources: x.sources }];
   });
   const res = pageResponse(c, pg, items, nextAfter !== null);
+  // Ours: whether this list leaves out roles through the org and its teams (the page says so).
+  res.headers.set("x-githost-people", trimmed ? "trimmed" : "all");
   const link = res.headers.get("link");
   if (nextAfter !== null && link)
     res.headers.set(
