@@ -187,6 +187,21 @@ async function main() {
     eq((await call("PUT", v3(`/admin/accounts/${a.name}/plan`), { body: { plan: "gold" } })).status, 422, "an unconfigured plan");
   });
 
+  await check("the operator's view says which plan was set (null: the default), and a restore sets it back as it was (scripts/backup.mjs)", async () => {
+    const a = await person("pa");
+    eq((await adminPlan(a.name)).assignment, null, "the default");
+    await setPlan(a.name, "paid");
+    const set = (await adminPlan(a.name)).assignment;
+    eq([set.plan, set.source, set.reason, typeof set.changed_at], ["paid", "admin", "test", "string"], "set by an administrator");
+    eq((await plan(a)).assignment, undefined, "the account's own view doesn't say");
+    // What a backup recorded, put back with its source and time.
+    const was = { plan: "tiny", source: "stripe", reason: "customer.subscription.updated evt_1: subscription sub_1 active", changed_at: "2031-02-01T00:00:00.000Z" };
+    await ok("PUT", v3(`/admin/accounts/${a.name}/plan`), { body: was });
+    eq((await adminPlan(a.name)).assignment, was, "restored as it was");
+    eq((await call("PUT", v3(`/admin/accounts/${a.name}/plan`), { body: { plan: "free", source: "billing" } })).status, 422, "a source that isn't one");
+    eq((await call("PUT", v3(`/admin/accounts/${a.name}/plan`), { body: { plan: "free", changed_at: "yesterday" } })).status, 422, "a time that isn't one");
+  });
+
   await check("org plan: members and the org's agents see it; outsiders get 404", async () => {
     const uma = await person("uma");
     const out = await person("out");
