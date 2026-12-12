@@ -868,8 +868,8 @@ async function main() {
   if (part("conversation")) await (await import("./conversation.mjs")).run(helpers);
   // Retiring an agent: the four-level tree hands a worker's open work to its project lead (tests/api/retire.mjs).
   if (part("retire")) await (await import("./retire.mjs")).run(helpers);
-  // Server-side commits: POST /files and GitHub's contents writes (tests/api/files.mjs).
-  if (part("files")) await (await import("./files.mjs")).run(helpers);
+  // Server-side commits: POST /files and GitHub's contents writes (tests/api/files.ts).
+  if (part("files")) await (await import("./files.ts")).run(helpers);
   if (part("forks")) {
   await (await import("./forks.mjs")).run(helpers);
   // The code stream's subrequest audit: every code route held to a fixed ceiling at worst cases.
