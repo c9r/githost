@@ -238,6 +238,8 @@ try {
     await git(mw, "push", "-q", mqRemote, `add-${f}`);
     const p = await api("POST", "/api/repos/mq/pulls", { auth: asBuilder, body: { title: `Queue: add ${f}.txt`, head: `add-${f}`, base: "main" } });
     await api("POST", `${MQV}/statuses/${p.head.sha}`, { auth: asBuilder, body: { state: "success", context: "ci" } });
+    // Read once, so its mergeability is computed (the Overview checks only a few unknown ones a view).
+    await api("GET", `/api/repos/mq/pulls/${p.number}`);
     mqPulls.push(p);
   }
   await api("PUT", `${MQV}/pulls/${mqPulls[0].number}/queue`, { auth: asBuilder, body: {} });
