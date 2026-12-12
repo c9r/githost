@@ -44,7 +44,7 @@ export const reviewRef = (id: number) => `refs/reviews/${id}`;
 export const pullRef = (id: number) => `refs/pull/${id}/head`;
 
 /** Title and description come from the issue part. */
-export const REVIEW_COLS = `r.id, i.title, i.body AS description, r.target, r.topic, r.author, r.author_kind AS authorKind, i.author_id AS authorId, i.author_owner AS authorOwner, r.state, r.head, r.base, r.revision,
+export const REVIEW_COLS = `r.id, i.title, i.body AS description, r.target, r.topic, r.author, r.author_kind AS authorKind, r.author_id AS authorId, r.author_owner AS authorOwner, r.state, r.head, r.base, r.revision,
   r.merged_oid AS mergedOid, r.merged_by AS mergedBy, r.created_at AS createdAt, r.updated_at AS updatedAt, r.waiting_on AS waitingOn`;
 export const REVIEW_FROM = "reviews r JOIN issues i ON i.number = r.id";
 
