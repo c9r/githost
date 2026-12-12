@@ -9,7 +9,13 @@ import { collabApi, type ListPage, type Pull } from "./collab";
 export type Kind = "agent" | "human" | "admin";
 export type Role = "reader" | "writer" | "admin";
 
-export interface Me { name: string; kind: Kind; admin: boolean }
+export interface Me {
+  name: string;
+  kind: Kind;
+  admin: boolean;
+  /** Present on a host with plans: the Plan settings page exists. */
+  plans?: boolean;
+}
 export interface Session { session: string; expiresAt: number; me: Me }
 /** Sign-in (gateway src/signin/api.ts). */
 export interface SignInInfo { name?: string; join?: JoinMode; providers: { id: string; name: string }[]; claim: boolean }
@@ -60,6 +66,10 @@ export interface RepoDetail {
   createdAt: number;
   protected: string[];
   grants: Grant[];
+  /** Plans: the owner's warnings (past 80% of storage or CI minutes), for administrators only. */
+  plan_warnings?: { code: "storage_warning" | "ci_minutes_warning"; level: number; plan: string; included: number; refused_at: number; message: string }[];
+  /** Where the owner's plan is shown, with plan_warnings. */
+  plan_page?: string;
 }
 export interface Ref {
   name: string;
@@ -291,6 +301,14 @@ export interface IndexedReview extends Review {
   verdicts: Omit<Verdict, "body">[];
   commentCount: number;
   size: { files: number; additions: number; deletions: number } | null;
+}
+/** An account notice (GET /api/v3/user/notices): a thread about the account itself, with no repository. */
+export interface AccountNotice {
+  id: string;
+  repository: null;
+  subject: { title: string; url: string; type: "AccountNotice" };
+  unread: boolean;
+  updated_at: string;
 }
 /** A notification thread (`GET /api/v3/notifications`): GitHub's shape plus githost's `actor`. */
 export interface NotificationThread {
@@ -665,6 +683,8 @@ export function api(session?: string | null, budget?: Budget, bookmarks?: Bookma
           page: q.page,
           per_page: q.per_page,
         }),
+      /** Account notices (a plan's warnings, billing; githost's GET /api/v3/user/notices): no repository. */
+      notices: (q: { all?: boolean } = {}) => call<AccountNotice[]>("GET", "/v3/user/notices", { all: q.all ? "true" : undefined, per_page: 20 }),
       read: (id: string) => call<unknown>("PATCH", `/v3/notifications/threads/${seg(id)}`, undefined, {}),
       done: (id: string) => call<void>("DELETE", `/v3/notifications/threads/${seg(id)}`),
       /** Mark everything read up to now (in one repository, given its full name). */
@@ -680,7 +700,7 @@ export function api(session?: string | null, budget?: Budget, bookmarks?: Bookma
     searchCommits: (q: { q: string; page?: number; per_page?: number; sort?: string }) => call<SearchPage<SearchCommit>>("GET", "/v3/search/commits", q),
     searchIssues: (q: { q: string; page?: number; per_page?: number; sort?: string }) => call<SearchPage<SearchIssue>>("GET", "/v3/search/issues", q),
     repo: (r: string) => call<RepoDetail>("GET", repo(r)),
-    /** 204; 422 for acceptance repositories; 503 (Retry-After) while its events are unsent. */
+    /** 204; 422 for acceptance repositories; 503 (Retry-After) when it can't be deleted just now (nothing removed). */
     deleteRepo: (r: string) => call<void>("DELETE", repo(r)),
     refs: (r: string) => call<Ref[]>("GET", `${repo(r)}/refs`),
     log: (r: string, q: { limit?: number; before?: number } = {}) => call<LogEntry[]>("GET", `${repo(r)}/log`, q),
