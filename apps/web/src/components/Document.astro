@@ -83,8 +83,10 @@ const url = (v: string) => /^https?:\/\/\S+$/.test(v);
 
   /* Facts: the writer's front matter, quiet, under the title. */
   .doc-facts { font-size: var(--text-meta); line-height: var(--lh-normal); gap: var(--space-pair) var(--gap-rows); margin: 0 0 var(--gap-section); padding: var(--gap-rows) 0 0; border-top: 1px solid var(--border-muted); }
-  .doc-fact-list { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 0 var(--space-inline); }
-  .doc-fact-list li + li { margin: 0; }
+  /* Under .doc-text, so it outranks .markdown's list margins (Astro scopes with :where()). */
+  .doc-text .doc-fact-list { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 0 var(--space-pair); }
+  .doc-text .doc-fact-list li + li { margin: 0; }
+  .doc-text .doc-fact-list li:not(:last-child)::after { content: ","; }
 
   /* Real tables: a wide one scrolls inside the measure. */
   .doc-text :global(.doc-table) { overflow-x: auto; margin: 0 0 var(--gap-rows); }
