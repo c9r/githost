@@ -111,6 +111,10 @@ describe("memberships, team repositories, deletion", () => {
     expect((await call("GET", "/api/repos/acc-rorg%2Fvault", undefined, m2.auth)).status).toBe(404);
     // Delete the team; the Repo DO keeps its grant row for the slug.
     expect((await call("DELETE", "/api/orgs/acc-rorg/teams/devs", undefined, owner.auth)).status).toBe(204);
+    // Membership changes reach a repository within its owner-facts minute (repo.ts access()).
+    await runInDurableObject(repoStub(env, "acc-rorg/vault"), (r: Repo) => {
+      for (const f of (r as unknown as { facts: Map<string, { at: number }> }).facts.values()) f.at = 0;
+    });
     expect((await call("GET", "/api/repos/acc-rorg%2Fvault", undefined, m1.auth)).status).toBe(404);
     // A new team under the same slug, with a new member: no access from the old grant.
     expect((await call("POST", "/api/orgs/acc-rorg/teams", { name: "devs" }, owner.auth)).status).toBe(201);

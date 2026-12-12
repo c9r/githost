@@ -449,10 +449,10 @@ async function dispatch(req: Request, env: Env, url: URL): Promise<Response> {
       return await route.handler({ ...publicCtx(base), subject: a.subject, principal: a.principal, auth: a, actor: a.actor });
     }
 
-    // A repository route: authorize() (at most 3 DO calls, in parallel), then can(action).
+    // A repository route: authorize() (2 DO calls, a 3rd only to re-ask a refusal), then can(action).
     const rn = params.owner !== undefined && params.repo !== undefined ? parseRepo(`${params.owner}/${params.repo}`) : null;
     if (!rn) return credential(req, env) === null ? ghError(401, "Requires authentication") : ghError(404, "Not Found");
-    const auth = await authorize(env, req, rn);
+    const auth = await authorize(env, req, rn, { action: route.action });
     if (auth.badCredentials) return ghError(401, "Bad credentials");
     if (auth.viaCookie && write && crossSite(req, url)) return ghError(403, "cross-site request refused");
     const d = auth.can(route.action);

@@ -1,5 +1,6 @@
 import * as prov from "./provenance/store";
 import { pitrPrepare, type PitrResult, type PitrTarget } from "./pitr";
+import type { OwnerView } from "./accounts/account";
 import { resolveRef } from "./code/engine";
 import { DurableObject } from "cloudflare:workers";
 import type { Association } from "./auth/can";
@@ -215,6 +216,10 @@ export function quietRefs(updates: { ref: string }[], head: string | null): Set<
   }
   return quiet;
 }
+/** How long a Repo DO trusts the owner's view of a subject (API.md: membership changes take effect within it). */
+export const OWNER_FACTS_MS = 60_000;
+/** Subjects whose owner view one Repo DO keeps (memory only; the oldest goes first). */
+export const OWNER_FACTS_MAX = 1000;
 
 /** Plans (M6): how long an upload in progress counts toward storage (the CI cache's own stale window). */
 const STALE_RESERVATION_MS = 6 * 3600_000;
@@ -251,6 +256,8 @@ export class Repo extends DurableObject<Env> {
   }
 
   private sql: SqlStorage;
+  /** The owner's view per subject, `owner\nlogin` → when asked (ownerFacts). */
+  private facts = new Map<string, { view: OwnerView | null; at: number }>();
   private rel: ReleaseStore;
   private outbox!: Outbox;
 
@@ -342,6 +349,35 @@ export class Repo extends DurableObject<Env> {
     if (p && job && meter && p.jobLive) p.rate = this.rated(() => charge(this.sql, { limits: limitsOf(this.env), caps: null, tokenId: null, meter, prefix: jobRateKey(job), secondary: false, jobLimit: limitsOf(this.env).job }));
     // Each protected pattern's rule, as far as can() and the push hook need it (pulls/protection.ts).
     return p && { ...p, protection: protectionSummary(listRules(this.sql, p.protected)) };
+  }
+
+  /**
+   * The access table's answer for `login` and the owner's view of them (org membership, teams,
+   * base role, bot owner), in one call: what authorize() needs for an account. The view comes
+   * from this DO's cache when it's at most OWNER_FACTS_MS old, else from one call to the owner's
+   * Account DO, made here rather than by the request (program reads.md, "org facts"). A busy
+   * owner is then asked at most once a minute per repository and subject, not once a request.
+   * `fresh` skips the cache: authorize() re-asks so once on a refusal, so a member added seconds
+   * ago isn't refused. Revocation is the caller's own Account DO's (verify), never cached here.
+   */
+  async access(login: string | null, fresh = false): Promise<{ part: RepoPolicyPart | null; owner: OwnerView | null; cached: boolean }> {
+    const part = this.policy(login);
+    if (!part || !login) return { part, owner: null, cached: false };
+    const { view, cached } = await this.ownerFacts(part.owner, login, fresh);
+    return { part, owner: view, cached };
+  }
+
+  /** The owner's view of `login`, cached per subject for OWNER_FACTS_MS (access(), and search's subjectHere). */
+  async ownerFacts(owner: string, login: string, fresh = false): Promise<{ view: OwnerView | null; cached: boolean }> {
+    const key = `${owner.toLowerCase()}\n${login.toLowerCase()}`;
+    const hit = this.facts.get(key);
+    const now = Date.now();
+    if (!fresh && hit && now - hit.at < OWNER_FACTS_MS) return { view: hit.view, cached: true };
+    const view = await accountStub(this.env, owner).ownerView(login);
+    this.facts.delete(key);
+    if (this.facts.size >= OWNER_FACTS_MAX) this.facts.delete(this.facts.keys().next().value!);
+    this.facts.set(key, { view, at: now });
+    return { view, cached: false };
   }
 
   accessInfo(): AccessInfo | null {

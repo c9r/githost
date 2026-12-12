@@ -124,11 +124,11 @@ async function git(req: Request, env: Env, url: URL, repo: RepoName, rest: strin
   } else {
     return new Response("not found\n", { status: 404 });
   }
-  const auth = await authorize(env, req, repo);
+  const write = service === "git-receive-pack";
+  const auth = await authorize(env, req, repo, { action: write ? "contents:write" : "contents:read" });
   // Git sends credentials only when challenged: anonymous callers get a challenge for
   // anything but reading a public repository.
   if (auth.badCredentials) return challenge();
-  const write = service === "git-receive-pack";
   const d = auth.can(write ? "contents:write" : "contents:read");
   if (!d.ok) {
     if (d.status === 401) return challenge();
