@@ -115,7 +115,11 @@ export async function run(t) {
     eq([beta.project.path, beta.project.status_line, beta.project.below], ["projects/beta", "Beta measures.", 1], "beta");
     eq(beta.projects.map((p) => [p.path, p.parent, p.name, p.status_line]), [["projects/beta/parts/gauge", "projects/beta", "gauge", "The gauge reads."]], "the nearest project below, past a plain directory");
     eq(beta.activity.map((a) => [a.sha, a.branch]), [[c2, "main"], [c1, "main"]], "beta's work and the gauge's, newest first, once each");
-    eq([beta.notes.map((n) => n.path), beta.branches, beta.status], [["projects/beta/notebooks/plan.md"], [], null], "its notes; branches and the status document are the root's");
+    eq([beta.notes.map((n) => n.path), beta.branches], [["projects/beta/notebooks/plan.md"], []], "its notes; branches are the root's");
+    eq([beta.status.path, beta.status.branch, beta.status.markdown, beta.plan], ["projects/beta/STATUS.md", "main", "# Beta\n\nBeta measures.\n", null], "its own status document");
+    const alpha = (await page("projects/alpha")).json;
+    eq([alpha.status.branch, alpha.status.markdown.split("\n")[2]], ["project/alpha", "Alpha is waiting on review."], "a project's status from its branch");
+    eq(alpha.activity.map((a) => [a.sha, a.branch]), [[a1, "project/alpha"], [c1, "main"]], "its work on any branch");
     const gauge = (await page("projects/beta/parts/gauge/")).json;
     eq([gauge.project.parent, gauge.projects, gauge.activity.map((a) => a.sha)], ["projects/beta", [], [c1]], "a leaf (a trailing slash is the same project)");
     eq((await page("projects/beta/parts")).status, 404, "a plain directory is no project");
