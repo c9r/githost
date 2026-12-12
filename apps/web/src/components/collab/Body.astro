@@ -29,7 +29,7 @@ const repo = Astro.params.repo;
   <div class="body-text">
     {parts.map((p) =>
       p.k === "text" ? <p>{inline(p.text).map((t) => t.k === "code" ? <code>{t.text}</code> : t.k === "ref" && repo ? <a href={issuePath(repo, t.n)}>{t.text}</a> : t.k === "mention" ? <a href={profilePath(t.login)}>{t.text}</a> : t.text)}</p>
-      : p.k === "code" ? <pre class="code-block" tabindex="0"><code>{p.text}</code></pre>
+      : p.k === "code" ? <pre class="code-block" tabindex="0"><code class={/^[\w-]{1,40}$/.test(p.lang) ? `language-${p.lang}` : undefined}>{p.text}</code></pre>
       : (
         <figure class="suggestion">
           <figcaption class="small">Suggested change{path && <> to <span class="mono">{path}</span></>}</figcaption>
@@ -50,7 +50,7 @@ const repo = Astro.params.repo;
   .body-text { display: flex; flex-direction: column; gap: var(--space-2); }
   .body-text p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
   .body-empty { margin: 0; }
-  .code-block { margin: 0; padding: var(--space-2) var(--space-3); background: var(--bg-subtle); border-radius: var(--radius-md); overflow-x: auto; font-family: var(--font-mono); font-size: var(--text-xs); }
+  .code-block { margin: 0; padding: var(--space-2) var(--space-3); background: var(--bg-inset); border-radius: var(--radius-md); overflow-x: auto; font-family: var(--font-mono); font-size: var(--text-xs); }
   .suggestion { margin: 0; border: 1px solid var(--border-default); border-radius: var(--radius-md); overflow: hidden; }
   .suggestion figcaption { padding: var(--space-1) var(--space-3); background: var(--bg-subtle); border-bottom: 1px solid var(--border-default); }
   .suggestion table.code { width: 100%; font-family: var(--font-mono); font-size: var(--text-xs); }

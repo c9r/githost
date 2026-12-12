@@ -1,17 +1,33 @@
 ---
-import PageHeader from "../../../components/PageHeader.astro";
+import FileHead from "../../../components/FileHead.astro";
+import LatestCommit from "../../../components/LatestCommit.astro";
 import Layout from "../../../layouts/Layout.astro";
-import { blamePath, bytes, commitsPath, rawPath, refName, treePath, repoParam } from "../../../lib/format";
+import { blobPath, blamePath, bytes, commitsPath, rawPath, refName, treePath, repoParam } from "../../../lib/format";
 import { load } from "../../../lib/page";
 
 const name = repoParam(Astro.params);
 const ref = Astro.url.searchParams.get("ref") ?? "";
 const path = Astro.url.searchParams.get("path") ?? "";
 if (!path) return Astro.redirect(treePath(name, ref), 303);
-const blob = await load(Astro, () => Astro.locals.api.blob(name, { ref: ref || undefined, path }));
-if (blob instanceof Response) return blob;
-// Highlighting is an extra: if it fails, the file still shows plain.
-const hl = !blob.binary && blob.content !== null
+// The file, and the latest commit that changed it (one history call: who pushed it, for whom, why).
+// A Markdown file opens on its preview (GitHub's default; `&plain=1` is its code): the engine
+// renders it as it renders a README (one more call, on Markdown files only). If that fails, the
+// code shows.
+const markdown = /\.(md|markdown|mdown|mkdn|mkd)$/i.test(path);
+const plain = Astro.url.searchParams.get("plain") === "1";
+const data = await load(Astro, () => Promise.all([
+  Astro.locals.api.blob(name, { ref: ref || undefined, path }),
+  Astro.locals.api.history(name, { ref: ref || undefined, path, limit: 1 }).catch(() => null),
+  markdown && !plain ? Astro.locals.api.readme(name, { ref: ref || undefined, path }).catch(() => null) : Promise.resolve(null),
+]));
+if (data instanceof Response) return data;
+const [blob, hist, rendered] = data;
+const preview = rendered?.markup === "markdown" ? rendered : null;
+const latest = hist?.commits[0] ?? null;
+// Highlighting is an extra: if it fails, the file still shows plain. A Markdown file that asked
+// for its preview doesn't highlight either (if rendering failed, its code shows plain), so the
+// page's calls stay fixed: blob, history, then one of render or highlight.
+const hl = !(markdown && !plain) && !blob.binary && blob.content !== null
   ? await Astro.locals.api.highlight(name, { ref: ref || undefined, path }).catch(() => null)
   : null;
 const parts = path.split("/");
@@ -20,14 +36,17 @@ const html = hl?.lines && lines && hl.oid === blob.oid && hl.lines.length === li
 const raw = rawPath(name, ref, path);
 ---
 <Layout title={`${parts.at(-1)} · ${name}`} repo={{ name, tab: "code", code: "files" }}>
-  <PageHeader title={parts.at(-1)!} mono><Fragment slot="description">at <span class="ref">{refName(ref)}</span> · {bytes(blob.size)}</Fragment></PageHeader>
+  <FileHead repo={name} ref={ref} path={path} view={preview ? "preview" : "code"} markdown={markdown} meta={[lines ? `${lines.length} lines` : null, hl?.language, bytes(blob.size)].filter(Boolean).join(" · ")} />
   <div class="stack">
-    <nav aria-label="Path" class="pathnav mono">
-      <a href={treePath(name, ref)}>{name}</a>
-      {parts.map((p, i) => <> / {i === parts.length - 1 ? <span aria-current="page">{p}</span> : <a href={treePath(name, ref, parts.slice(0, i + 1).join("/"))}>{p}</a>}</>)}
-    </nav>
     <section class="file" aria-label={`Contents of ${path}`}>
-      <header><h2 class="sr-only">Contents</h2><span class="small muted">{lines ? `${lines.length} lines` : ""}{hl?.language ? ` · ${hl.language}` : ""}</span><span class="row small"><a href={blamePath(name, ref, path)}>Blame</a><a href={commitsPath(name, { ref: ref || null, path })}>History</a><a href={raw}>Raw bytes</a></span></header>
+      {latest && <LatestCommit repo={name} commit={latest} />}
+      <h2 class="sr-only">Contents</h2>
+      {preview ? (
+        <>
+          <article class="markdown file-preview" set:html={preview.html} />
+          {preview.truncated && <p class="small muted panel-pad">This file is longer than the part shown. <a href={`${blobPath(name, ref, path)}&plain=1`}>Read its code</a>.</p>}
+        </>
+      ) : (
       <div class="body" tabindex="0" role="region" aria-label="File contents, scrollable">
         {lines ? (
           <table class="code hl"><tbody>{html
@@ -35,7 +54,10 @@ const raw = rawPath(name, ref, path);
             : lines.map((l, i) => <tr id={`L${i + 1}`}><td class="ln">{i + 1}</td><td>{l}</td></tr>)}</tbody></table>
         ) : <p class="panel-pad muted">{blob.binary ? "Binary file, not shown." : "File too large to show here."} Use the raw link to download it.</p>}
       </div>
+      )}
     </section>
   </div>
 </Layout>
-
+<style>
+  .file-preview { padding: var(--space-5) var(--space-6); }
+</style>
