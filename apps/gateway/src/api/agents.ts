@@ -11,6 +11,7 @@
 // Listing adds one Index call per page (repos_count, pushed_at).
 // Subrequests per request, besides the router's authentication: at most 5 (creating an org's
 // agent: the org's owner view, its list, the Registry, the agent's Account DO, the list again).
+import { CASCADE_BUDGET } from "../accounts/cascade";
 import type { AccountInfo, OwnedAgent } from "../accounts/account";
 import { MAX_AGENTS, MAX_CHAIN } from "../accounts/account";
 import { exceeds, parseGrant, repoIds } from "../accounts/grant";
@@ -241,8 +242,9 @@ async function revokeAgent(c: V3Ctx): Promise<Response> {
   const login = c.params.login;
   const list = accountStub(c.env, owner.login);
   if (!(await list.ownsAgent(login))) ghFail(404, "Not Found");
-  // The security-critical step first: the agent's credentials end before any list says so.
-  await accountStub(c.env, login).revokeAll(by(c));
+  // The security-critical step first: the agent's credentials end before any list says so; with
+  // them, everything below it (V2-2, accounts/cascade.ts): a small subtree before this answers.
+  await accountStub(c.env, login).revokeTree(by(c), CASCADE_BUDGET, true);
   await Promise.all([list.markAgent(login, true), registryWrite(c.env, (r) => r.setRevoked(login, true))]);
   return new Response(null, { status: 204 });
 }

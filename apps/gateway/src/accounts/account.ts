@@ -14,7 +14,9 @@ import account0004 from "../../migrations/account/0004-org-invitations.sql";
 import account0005 from "../../migrations/account/0005-owner-type.sql";
 import account0006 from "../../migrations/account/0006-agent-tree.sql";
 import account0007 from "../../migrations/account/0007-retired.sql";
-import { cascadeOf, handPage, moveChildren, rechainPage, type RetireState, retireNotice, subjectOf } from "./retire";
+import account0008 from "../../migrations/account/0008-children.sql";
+import { CASCADE_PAGE, type CascadeState, cascadeShape, childrenFromDirectory, CHILDREN_FILL_PAGE, listRevoked } from "./cascade";
+import { cascadeOf, handPage, moveChildren, rechainPage, RETIRE_PAGE, type RetireState, retireNotice, subjectOf } from "./retire";
 import { INVITATION_TTL_MS, INVITATIONS_PER_DAY } from "../repo/access";
 import { alarmBy, pruneByTime, retain, retainBy } from "../retention";
 import { lookupAccounts } from "../registry-client";
@@ -341,6 +343,7 @@ export const ACCOUNT_MIGRATIONS: readonly Migration[] = [
   { aspect: "account", version: 5, name: "owner-type", sql: account0005 },
   { aspect: "account", version: 6, name: "agent-tree", sql: account0006 },
   { aspect: "account", version: 7, name: "retired", sql: account0007 },
+  { aspect: "account", version: 8, name: "children", sql: account0008 },
   // Billing (src/billing) and the actor queue its webhook events go through (accounts/queue).
   ...QueueSql.migrations,
   ...BillingSql.migrations,
@@ -427,6 +430,8 @@ export class Account extends DurableObject<Env> {
         a.type === "Bot" ? "done" : null,
         a.siteAdmin ? 1 : 0, a.type === "Organization" ? (a.baseRole ?? "read") : null, Date.now(),
       );
+      // V2-2: made with the children list, so it has none to fill from the directory.
+      this.sql.exec("UPDATE account SET children_filled = 'done'");
       setOrgIdentity(this.sql, { id: a.id, login: a.login, tenant: a.tenant ?? tenantOf({ id: a.id, type: a.type, ownerId: a.owner ? (a.ownerId ?? null) : null }) });
       emit(this.sql, { type: "account", action: "created", actor: SYSTEM, payload: { account: { id: a.id, login: a.login, type: a.type, ...(a.type === "Bot" ? { owner: a.owner ?? null } : {}) }, site_admin: !!a.siteAdmin } });
     });
@@ -451,14 +456,15 @@ export class Account extends DurableObject<Env> {
   }
 
   /** The account, and for an agent where its chain narrowed what it held (V2; at most 100, newest first). */
-  profile(): (AccountInfo & { narrowed?: Narrowed[]; cascade?: ReturnType<typeof cascadeOf> }) | null {
+  profile(): (AccountInfo & { narrowed?: Narrowed[]; cascade?: ReturnType<typeof cascadeOf> | ReturnType<typeof cascadeShape> }) | null {
     const a = this.info();
     if (!a || a.type !== "Bot") return a;
     const narrowed = this.sql
       .exec<{ repo: string; was: Role; now: Role | null; by_login: string; at: number }>("SELECT repo, was, now, by_login, at FROM narrowed ORDER BY at DESC, repo LIMIT 100")
       .toArray()
       .map((r) => ({ repo: r.repo, was: r.was, now: r.now, by: r.by_login, at: r.at }));
-    return { ...a, narrowed, ...(a.retiredAt !== null ? { cascade: cascadeOf(this.retireState()) } : {}) };
+    const revoking = this.revokeCascade();
+    return { ...a, narrowed, ...(a.retiredAt !== null ? { cascade: cascadeOf(this.retireState()) } : revoking ? { cascade: revoking } : {}) };
   }
 
   // ---- repository invitations held (threat review H6; migrations/account/0003) ----
@@ -794,6 +800,110 @@ export class Account extends DurableObject<Env> {
     return this.info();
   }
 
+  // ---- revocation's cascade (V2-2; accounts/cascade.ts) ----
+
+  /** An agent this account created, or that moved up to it: a revoke reaches it from here. */
+  addChild(id: number, login: string): void {
+    this.sql.exec("INSERT OR REPLACE INTO children (id, login) VALUES (?, ?)", id, login);
+  }
+
+  private cascadeState(): CascadeState | null {
+    const r = this.sql.exec<{ cascade: string | null }>("SELECT cascade FROM account LIMIT 1").toArray()[0];
+    return r?.cascade ? (JSON.parse(r.cascade) as CascadeState) : null;
+  }
+
+  /** A revoke's cascade through this account's children while it runs: `remaining`, children not yet reached here. */
+  revokeCascade(): ReturnType<typeof cascadeShape> | null {
+    const s = this.cascadeState();
+    if (!s) return null;
+    const n = this.sql.exec<{ n: number }>("SELECT count(*) AS n FROM children WHERE id > ?", s.after).one().n;
+    return cascadeShape(s, n);
+  }
+
+  /**
+   * Revoke this account and everything below it. In this call: itself, and up to `budget`
+   * accounts below, each child given an even share of what's left, so the whole call makes at
+   * most `budget` Account calls however the tree is shaped. The rest goes a page per alarm, here
+   * and on each child. `listed`: the caller has marked this account in the directory and its
+   * owner's list (the revoke route); a cascade's child marks its own. False: no such account.
+   */
+  async revokeTree(by: EventActor, budget: number, listed = false): Promise<{ owner: string | null; reached: number } | false> {
+    const r = await this.revokeAll(by);
+    if (!r) return false;
+    const a = this.info()!;
+    if (!this.cascadeState()) this.sql.exec("UPDATE account SET cascade = ?", JSON.stringify({ by, started_at: Date.now(), after: 0 } satisfies CascadeState));
+    const [reached] = await Promise.all([this.cascadePage(budget), listed ? null : listRevoked(this.env, { login: a.login, owner: a.owner ?? null })]);
+    if (this.cascadeState()) await alarmBy(this.ctx.storage, Date.now() + 50);
+    return { owner: r.owner, reached };
+  }
+
+  /**
+   * One page of the cascade: ≤ min(CASCADE_PAGE, budget) children, each revoked (with an even
+   * share of the budget left) in parallel; the cursor moves past those that answered. A list from
+   * before V2-2 is filled from the directory first, a page per call. Returns accounts reached.
+   */
+  private async cascadePage(budget: number): Promise<number> {
+    const take = Math.min(CASCADE_PAGE, budget);
+    if (take <= 0 || !this.cascadeState()) return 0;
+    if (!(await this.fillChildren())) return 0;
+    const s = this.cascadeState()!;
+    const rows = this.sql.exec<{ id: number; login: string }>("SELECT id, login FROM children WHERE id > ? ORDER BY id LIMIT ?", s.after, take).toArray();
+    if (!rows.length) {
+      this.sql.exec("UPDATE account SET cascade = NULL");
+      return 0;
+    }
+    const share = Math.floor((budget - rows.length) / rows.length);
+    const out = await Promise.allSettled(rows.map((c) => this.env.ACCOUNT.get(this.env.ACCOUNT.idFromName(c.login.toLowerCase())).revokeTree(s.by, share)));
+    // The cursor stops before the first that failed: the alarm tries it again (revoking twice is harmless).
+    let after = s.after;
+    let reached = 0;
+    for (let i = 0; i < rows.length; i++) {
+      const o = out[i];
+      if (o.status === "rejected") {
+        console.error(`revoke cascade ${this.info()?.login} → ${rows[i].login}: ${(o.reason as Error)?.message}`);
+        break;
+      }
+      after = rows[i].id;
+      reached += 1 + (o.value ? o.value.reached : 0);
+    }
+    const more = this.sql.exec("SELECT 1 FROM children WHERE id > ? LIMIT 1", after).toArray().length > 0;
+    this.sql.exec("UPDATE account SET cascade = ?", more ? JSON.stringify({ ...s, after }) : null);
+    return reached;
+  }
+
+  /** A list from before V2-2: one page from the directory per call. True once it's complete. */
+  private async fillChildren(): Promise<boolean> {
+    const r = this.sql.exec<{ id: number; children_filled: string | null }>("SELECT id, children_filled FROM account LIMIT 1").toArray()[0];
+    if (!r || r.children_filled === "done") return true;
+    const after = r.children_filled ? Number(r.children_filled) : 0;
+    const rows = await childrenFromDirectory(this.env, r.id, after);
+    for (const c of rows) this.sql.exec("INSERT OR IGNORE INTO children (id, login) VALUES (?, ?)", c.id, c.login);
+    const done = rows.length < CHILDREN_FILL_PAGE;
+    this.sql.exec("UPDATE account SET children_filled = ?", done ? "done" : String(rows[rows.length - 1].id));
+    return done;
+  }
+
+  /** A page of this account's own agents by login (V2-3's moves and re-chains); null while a list from before V2-2 is still filling. */
+  private async childPage(after: string): Promise<{ logins: string[]; next: string | null } | null> {
+    if (!(await this.fillChildren())) return null;
+    const rows = this.sql
+      .exec<{ login: string }>("SELECT login FROM children WHERE lower(login) > lower(?) ORDER BY lower(login) LIMIT ?", after, RETIRE_PAGE + 1)
+      .toArray();
+    const page = rows.slice(0, RETIRE_PAGE);
+    return { logins: page.map((r) => r.login), next: rows.length > RETIRE_PAGE ? page[page.length - 1].login.toLowerCase() : null };
+  }
+
+  /** The alarm's cascade step: a page, then again soon while any is left. */
+  private async cascadeWork(): Promise<void> {
+    if (!this.cascadeState()) return;
+    try {
+      await this.cascadePage(CASCADE_PAGE);
+    } catch (e) {
+      console.error(`revoke cascade ${this.info()?.login}: ${(e as Error).message}`);
+    }
+    if (this.cascadeState()) await alarmBy(this.ctx.storage, Date.now() + 1000);
+  }
+
   // ---- retiring (V2-3; accounts/retire.ts) ----
 
   /** The retirement's progress, or null. */
@@ -855,6 +965,8 @@ export class Account extends DurableObject<Env> {
     if (!a || a.type !== "Bot") return false;
     const chain = [to, ...toChain].slice(0, MAX_CHAIN);
     this.sql.exec("UPDATE account SET creator_id = ?, creator_login = ?, chain = ?, rechain_after = ''", to.id, to.login, JSON.stringify(chain));
+    // V2-2: its new creator's list has it, so a revoke there reaches it.
+    await this.env.ACCOUNT.get(this.env.ACCOUNT.idFromName(to.login.toLowerCase())).addChild(a.id, a.login);
     await this.ctx.storage.setAlarm(Date.now() + 100);
     return true;
   }
@@ -875,7 +987,7 @@ export class Account extends DurableObject<Env> {
     if (!r || r.rechain_after === null) return;
     const a = this.info()!;
     try {
-      const next = await rechainPage(this.env, a, r.rechain_after);
+      const next = await rechainPage(this.env, a, r.rechain_after, (after) => this.childPage(after));
       this.sql.exec("UPDATE account SET rechain_after = ?", next);
       if (next !== null) await this.ctx.storage.setAlarm(Date.now() + 1000);
     } catch (e) {
@@ -900,7 +1012,9 @@ export class Account extends DurableObject<Env> {
         s.listed = true;
       }
       if (s.phase === "children") {
-        const page = await moveChildren(this.env, a, s);
+        const page = await moveChildren(this.env, a, s, (after) => this.childPage(after));
+        // Moved up: they're `to`'s children now (each told it, in reparent), not this one's.
+        if (page.logins.length) this.sql.exec("DELETE FROM children WHERE lower(login) IN (SELECT lower(value) FROM json_each(?))", JSON.stringify(page.logins));
         s.children += page.moved;
         if (page.next === null) Object.assign(s, { phase: "work", after: 0 });
         else s.after = page.next;
@@ -1149,8 +1263,14 @@ export class Account extends DurableObject<Env> {
   }
 
   /** Fill in a reserved agent's id and name once it is made. */
-  agentMade(login: string, id: number, name: string, creator: string | null = null): void {
+  async agentMade(login: string, id: number, name: string, creator: string | null = null): Promise<void> {
     this.sql.exec("UPDATE agents SET id = ?, name = ?, creator_login = ? WHERE login_lc = ?", id, name, creator, login.toLowerCase());
+    if (!creator) return;
+    // V2-2: its creator's children list, for a revoke's cascade: this one's own when the owner
+    // made it, else the creator's (an agent, or an org's member), told from here so the request
+    // that made it makes no further call.
+    if (creator.toLowerCase() === this.info()?.login.toLowerCase()) this.addChild(id, login);
+    else await this.env.ACCOUNT.get(this.env.ACCOUNT.idFromName(creator.toLowerCase())).addChild(id, login);
   }
 
   dropAgent(login: string): void {
@@ -1244,6 +1364,7 @@ export class Account extends DurableObject<Env> {
   async alarm(): Promise<void> {
     await this.backfillOwner();
     await this.backfillTree();
+    await this.cascadeWork();
     // One page of work per alarm: a retirement waits while the walk above still has pages.
     // A chain re-stored waits for a retirement's page, so one alarm never runs both.
     if (!this.needsOwner() && !this.treeWork()) {
