@@ -83,7 +83,7 @@ export const CEILINGS = {
   "GET /api/v3/orgs/{org}/teams/{t}/memberships/{u}": 5,
   "GET /api/v3/orgs/{org}/teams/{t}/repos": 5,
   "GET /api/v3/repos/{o}/{r}": 6,
-  "GET /api/v3/repos/{o}/{r}/collaborators": 5,
+  "GET /api/v3/repos/{o}/{r}/collaborators": 6, // + V2: the tenant once more for the page's agents' ancestors not on the page (their limited_by)
   "GET /api/v3/repos/{o}/{r}/collaborators/{u}": 6,
   "GET /api/v3/repos/{o}/{r}/collaborators/{u}/permission": 6,
   "GET /api/v3/repos/{o}/{r}/events": 5,
@@ -362,6 +362,8 @@ export async function budgetChecks({ BASE, TOKEN, call, ok, check, expect, eq, u
     // The member on 50 teams, reading the repository 50 teams and 100 collaborators reach.
     await get(`${V}/repos/${big}`, people[0]);
     await get(`${V}/repos/${big}/collaborators?per_page=100`, people[0]);
+    // Every page: the owner's 55 agents' chain (the owner) is on at most one of them, so the others ask the tenant for it.
+    for (const page of [2, 3]) await get(`${V}/repos/${big}/collaborators?per_page=100&page=${page}`, people[0]);
     await get(`${V}/repos/${big}/collaborators/${people[44].name}/permission`, people[0]);
     expect((await call("GET", `${V}/repos/${big}/collaborators/${people[44].name}`, bearer(people[0]))).status === 204, "is a collaborator");
     await get(`${V}/repos/${big}/teams?per_page=100`, people[0]);

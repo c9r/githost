@@ -14,6 +14,12 @@ export interface Account {
   owner: string | null;
   bio: string | null;
   createdAt: number | null;
+  /** An agent's creator (V2): a person, or another agent; null for a root. */
+  creator: string | null;
+  /** An agent's chain, nearest first, ending at a person: it does at most what each of them can. */
+  chain: string[];
+  /** Where its chain took away a role it held (shown to the agent, its chain, its owner, administrators). */
+  narrowed: { repo: string; was: string; now: string | null; by: string }[];
 }
 export interface AccountRepo {
   /** `owner/name`. */
@@ -52,6 +58,11 @@ export async function loadAccount(api: Api, login: string): Promise<Account | nu
     owner: str(owner?.login),
     bio: str(u.bio),
     createdAt: time(u.created_at),
+    creator: str((u.creator as Json | null | undefined)?.login),
+    chain: Array.isArray(u.chain) ? (u.chain as Json[]).map((l) => str(l.login)).filter((l): l is string => !!l) : [],
+    narrowed: Array.isArray(u.narrowed)
+      ? (u.narrowed as Json[]).map((n) => ({ repo: str(n.repository) ?? "?", was: str(n.was) ?? "?", now: str(n.now), by: str(n.limited_by) ?? "?" }))
+      : [],
   };
 }
 

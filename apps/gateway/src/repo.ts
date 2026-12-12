@@ -144,6 +144,8 @@ export interface Actor {
   ownerType?: "User" | "Bot" | "Organization" | null;
   /** Provenance: the push's validated `-o session=` URL, recorded on its ref_log rows. */
   session?: string | null;
+  /** V2: an agent's chain (creator first, ending at a person), recorded beside its owner. */
+  chain?: import("./auth/can").ChainLink[];
 }
 
 export type Reason = "push" | "merge" | "review" | "release" | "fork" | "suggestion" | "bypass" | "queue";
@@ -382,8 +384,8 @@ export class Repo extends DurableObject<Env> {
    * and with a meter (api/v3, api/graphql), the job's rate limit charged in this same call
    * (accounts/ratelimit.ts: per job, `limits.job` a window; no secondary limit).
    */
-  policy(login: string | null, job?: { run: number; job: number; att: number }, meter?: Meter | null): RepoPolicyPart | null {
-    const p = policyFor(this.sql, login);
+  policy(login: string | null, job?: { run: number; job: number; att: number }, meter?: Meter | null, chain: string[] = []): RepoPolicyPart | null {
+    const p = policyFor(this.sql, login, chain);
     if (p && job) p.jobLive = jobLive(this.sql, job.run, job.job, job.att);
     if (p && job && meter && p.jobLive) p.rate = this.rated(() => charge(this.sql, { limits: limitsOf(this.env), caps: null, tokenId: null, meter, prefix: jobRateKey(job), secondary: false, jobLimit: limitsOf(this.env).job }));
     // Each protected pattern's rule, as far as can() and the push hook need it (pulls/protection.ts).
@@ -399,8 +401,12 @@ export class Repo extends DurableObject<Env> {
    * `fresh` skips the cache: authorize() re-asks so once on a refusal, so a member added seconds
    * ago isn't refused. Revocation is the caller's own Account DO's (verify), never cached here.
    */
-  async access(login: string | null, fresh = false, also: AccessAlso = {}): Promise<AccessAnswer> {
-    const part = this.policy(login);
+  async access(login: string | null, fresh = false, also: AccessAlso = {}, chain: string[] = []): Promise<AccessAnswer> {
+    // V2: an agent's ancestors (≤ 8): their direct grants here, and their memberships in the
+    // owner's view (the same one call, cached with the subject's), which cap its role.
+    if (!login) chain = [];
+    chain = chain.slice(0, 8);
+    const part = this.policy(login, undefined, undefined, chain);
     // What the request does next, in the same call (git's info/refs and receive-pack): the
     // caller drops it if it refuses. Never built for an anonymous caller of a private repository,
     // whom nothing here could serve.
@@ -410,20 +416,21 @@ export class Repo extends DurableObject<Env> {
       if (also.advertisement) extra.advertisement = this.advertisement(also.advertisement);
     }
     if (!part || !login) return { part, owner: null, cached: false, ...extra };
-    const { view, cached } = await this.ownerFacts(part.owner, login, fresh);
+    const { view, cached } = await this.ownerFacts(part.owner, login, fresh, chain);
     return { part, owner: view, cached, ...extra };
   }
 
   /** The owner's view of `login`, cached per subject for OWNER_FACTS_MS (access(), and search's subjectHere). */
-  async ownerFacts(owner: string, login: string, fresh = false): Promise<{ view: OwnerView | null; cached: boolean }> {
-    const key = `${owner.toLowerCase()}\n${login.toLowerCase()}`;
+  async ownerFacts(owner: string, login: string, fresh = false, chain: string[] = []): Promise<{ view: OwnerView | null; cached: boolean }> {
+    // The chain is part of the key: an agent's is fixed, but adoption (V2-2) re-stores it.
+    const key = `${owner.toLowerCase()}\n${login.toLowerCase()}${chain.length ? `\n${chain.join(",").toLowerCase()}` : ""}`;
     const hit = this.facts.get(key);
     const now = Date.now();
     // A call in flight is as fresh as it gets: join it, whether or not `fresh` was asked. A hot
     // repository's burst after expiry then sends the owner one call, not one per request.
     if (hit && !hit.settled) return { view: await hit.view, cached: false };
     if (!fresh && hit && now - hit.at < OWNER_FACTS_MS) return { view: await hit.view, cached: true };
-    const entry = { view: accountStub(this.env, owner).ownerView(login), at: now, settled: false };
+    const entry = { view: accountStub(this.env, owner).ownerView(login, chain), at: now, settled: false };
     this.facts.delete(key);
     if (this.facts.size >= OWNER_FACTS_MAX) this.facts.delete(this.facts.keys().next().value!);
     this.facts.set(key, entry);
@@ -1183,9 +1190,11 @@ export class Repo extends DurableObject<Env> {
    * (at most once per SEARCH_ASK_MS).
    */
   async search(a: Asker, req: rs.RepoSearchReq): Promise<rs.RepoSearchRes> {
-    const part = this.policy(a.job ? JOB_ACTOR : a.subject.type === "Anonymous" ? null : a.subject.login, a.job ? { run: a.job.run, job: a.job.job, att: a.job.att } : undefined, a.meter);
+    // V2: an agent's chain caps its role here too (its ancestors' rows, and their memberships with its own).
+    const chain = a.job ? [] : (a.subject.chain ?? []).map((c) => c.login);
+    const part = this.policy(a.job ? JOB_ACTOR : a.subject.type === "Anonymous" ? null : a.subject.login, a.job ? { run: a.job.run, job: a.job.job, att: a.job.att } : undefined, a.meter, chain);
     // The owner's view from this DO's cache; a refusal on it asks once more, fresh (access()).
-    const here = (fresh: boolean) => subjectHere((o, l) => this.ownerFacts(o, l, fresh), part, a);
+    const here = (fresh: boolean) => subjectHere((o, l) => this.ownerFacts(o, l, fresh, chain), part, a);
     const allowed = (h: { subject: Subject; policy: RepoPolicy | null }) =>
       req.kind === "issues" ? decide(h.subject, h.policy, "issues:read").ok || decide(h.subject, h.policy, "pulls:read").ok : decide(h.subject, h.policy, "contents:read").ok;
     let h = await here(false);
@@ -1460,7 +1469,7 @@ export class Repo extends DurableObject<Env> {
     }
     else this.sql.exec("INSERT OR REPLACE INTO refs VALUES (?, ?, ?)", u.ref, u.new, u.peeled ?? null);
     this.sql.exec(
-      "INSERT INTO ref_log (agent, ref, old, new, at, kind, reason, agent_id, owner, owner_id, session) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO ref_log (agent, ref, old, new, at, kind, reason, agent_id, owner, owner_id, session, chain) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       a.name,
       u.ref,
       u.old,
@@ -1647,16 +1656,16 @@ export class Repo extends DurableObject<Env> {
 
   /** The log for the API, newest first. */
   history(limit: number, before: number | null) {
-    type Row = { seq: number; agent: string; kind: Kind; ref: string; old: string; new: string; at: number; reason: Reason; agent_id: number | null; owner: string | null; owner_id: number | null; session: string | null };
+    type Row = { seq: number; agent: string; kind: Kind; ref: string; old: string; new: string; at: number; reason: Reason; agent_id: number | null; owner: string | null; owner_id: number | null; session: string | null; chain: string | null };
     return this.sql
       .exec<Row>(
-        "SELECT seq, agent, kind, ref, old, new, at, reason, agent_id, owner, owner_id, session FROM ref_log WHERE seq < ? ORDER BY seq DESC LIMIT ?",
+        "SELECT seq, agent, kind, ref, old, new, at, reason, agent_id, owner, owner_id, session, chain FROM ref_log WHERE seq < ? ORDER BY seq DESC LIMIT ?",
         before ?? Number.MAX_SAFE_INTEGER,
         limit,
       )
       .toArray()
       // Ours (provenance): who by id, for whom, and the push's session option.
-      .map(({ owner, owner_id, ...r }) => ({ ...r, on_behalf_of: owner ? { login: owner, id: owner_id } : null }));
+      .map(({ owner, owner_id, chain, ...r }) => ({ ...r, on_behalf_of: owner ? { login: owner, id: owner_id } : null, chain: prov.chainJson(prov.parseChain(chain)) }));
   }
 
   summary(): RepoSummaryRow {

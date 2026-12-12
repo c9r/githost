@@ -17,10 +17,10 @@ const DO_HEADER = "x-githost-do-subrequests";
 
 export function deciderOf(c: V3Ctx): Decider {
   const s = c.subject;
-  return { id: s.id, login: s.login, type: s.type, owner: s.owner, role: c.policy ? roleOf(s, c.policy) : null, siteAdmin: s.siteAdmin };
+  return { id: s.id, login: s.login, type: s.type, owner: s.owner, ...(s.chain?.length ? { chainIds: s.chain.map((l) => l.id) } : {}), role: c.policy ? roleOf(s, c.policy) : null, siteAdmin: s.siteAdmin };
 }
 
-const actorOf = (c: V3Ctx) => ({ repo: c.full!.handle, name: c.actor.name, kind: c.actor.kind, id: c.actor.id, owner: c.actor.owner, ownerId: c.actor.ownerId ?? null, ownerType: c.actor.ownerType ?? null });
+const actorOf = (c: V3Ctx) => ({ repo: c.full!.handle, name: c.actor.name, kind: c.actor.kind, id: c.actor.id, owner: c.actor.owner, ownerId: c.actor.ownerId ?? null, ownerType: c.actor.ownerType ?? null, ...(c.actor.chain?.length ? { chain: c.actor.chain } : {}) });
 const iso = (ms: number | null | undefined) => (ms == null ? null : new Date(ms).toISOString());
 type P = { id: number; login: string; type?: string };
 const who = (c: V3Ctx, p: P | null | undefined) => (p ? simpleUser(c.origin, { id: p.id || undefined, login: p.login, type: p.type === "Bot" ? "Bot" : "User" }) : null);

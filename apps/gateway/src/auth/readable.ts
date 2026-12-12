@@ -54,8 +54,10 @@ export async function readableEach(
     const role = toRole(r.role);
     const repo = parseRepo(r.name);
     if (!repo) continue;
+    // The id matters for an agent's grant (V2: repositories by id). No chain facts here: a listing
+    // only narrows by role and grant; authorize() caps by the chain on every use.
     const policy: RepoPolicy = {
-      id: 0,
+      id: r.id ?? 0,
       owner: repo.owner,
       ownerType: repo.owner.toLowerCase() === ACCEPTANCE_ORG ? "Organization" : "User",
       name: repo.name,
