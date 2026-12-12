@@ -133,14 +133,17 @@
 .btn.danger-outline:hover .octicon {
   color: inherit;
 }
+/* Invisible: a quiet act beside the thing it acts on (Mark as read, Clear, Edit). Muted at rest so
+   a row of them doesn't stripe the page in clay; clay on hover and focus, like a link. */
 .btn-invisible {
   background: transparent;
   border-color: transparent;
   box-shadow: none;
-  color: var(--fg-accent);
+  color: var(--fg-muted);
 }
-.btn-invisible:hover {
+.btn-invisible:is(:hover, :focus-visible) {
   background: var(--bg-hover);
+  color: var(--fg-accent);
 }
 .btn-link,
 .btn.link {
@@ -685,7 +688,7 @@ h2 .counter {
 }
 /* Label links in a title line: 20px pills with 2px above and below, so wrapped onto a second line
    they keep 24px between them. */
-:is(.pull-title, .issue-title) .label {
+:is(.item-head-title, .pull-title) .label {
   margin-block: 2px;
 }
 .box-row-meta {
@@ -1096,20 +1099,4 @@ dl.facts dd {
 .disc .octicon {
   width: 14px;
   height: 14px;
-}
-
-/* Ink links for a sentence at any size (design's land-3 brings the same rule in
-   styles/components/meta-line.css; keep that one when it lands): ink at regular weight with a
-   hairline underline in the border's color, clay with its underline on hover and focus. */
-.ink-links a:not(:is(.markdown, .body-text, .who) a) {
-  color: var(--fg-default);
-  font-weight: var(--fw-normal);
-  text-decoration: underline;
-  text-decoration-thickness: 1px;
-  text-decoration-color: var(--border-default);
-  text-underline-offset: 0.15em;
-}
-.ink-links a:not(:is(.markdown, .body-text, .who) a):is(:hover, :focus-visible) {
-  color: var(--fg-accent);
-  text-decoration-color: currentColor;
 }

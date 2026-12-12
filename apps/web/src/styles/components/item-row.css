@@ -1,0 +1,52 @@
+/* ---- ItemRow: one item in a sheet. A lead (a 2rem mark or disc), the main column (the title,
+   then MetaLines and a why), and a side (a time or one act), with a hairline between rows.
+   Comes after content.css so it wins over .event's grid when a feed row is also an item row. */
+.item-row {
+  display: grid;
+  grid-template-columns: 2rem minmax(0, 1fr) auto;
+  gap: var(--space-1) var(--space-4);
+  align-items: start;
+  padding: var(--space-3) var(--card-pad);
+}
+/* Roomy: rows whose subject is the item itself (agents, repositories, settings). */
+.item-row.roomy {
+  padding-block: var(--space-4);
+}
+.item-row + .item-row {
+  border-top: 1px solid var(--border-muted);
+}
+.item-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.item-main p {
+  margin: 0;
+}
+/* The row's title: body size, medium, ink, underlined on hover (it stays ink: the row is the target). */
+.item-title {
+  font-size: var(--text-body);
+  font-weight: var(--fw-medium);
+  color: var(--fg-default);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  text-decoration: none;
+}
+.item-title:hover {
+  text-decoration: underline;
+}
+/* The row's one act, centered on the row. On a phone it drops under the main column. */
+.item-act {
+  margin: 0;
+  align-self: center;
+}
+@media (max-width: 33.99rem) {
+  .item-row:has(> .item-act) {
+    grid-template-columns: 2rem minmax(0, 1fr);
+  }
+  .item-act {
+    grid-column: 2;
+    justify-self: start;
+  }
+}
