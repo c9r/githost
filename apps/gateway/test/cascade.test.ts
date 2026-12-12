@@ -29,6 +29,15 @@ const user = async (login: string) => as(String((await ok("POST", "/api/users", 
 const tokenFor = async (agent: string) => as(String((await ok("POST", `/api/principals/${agent}/token`)).token));
 /** An agent's own request: 200 while it stands, 401 once revoked. */
 const me = async (who: H) => (await call("GET", "/api/v3/user", undefined, who)).status;
+async function until<T>(f: () => Promise<T>, done: (v: T) => boolean, what: string): Promise<T> {
+  const t0 = Date.now();
+  for (;;) {
+    const v = await f();
+    if (done(v)) return v;
+    if (Date.now() - t0 > 15_000) throw new Error(`timed out: ${what}`);
+    await new Promise((r) => setTimeout(r, 50));
+  }
+}
 const GRANT = (repo: string) => ({ permissions: { contents: "read", metadata: "read" }, repositories: [repo] });
 
 describe("a revoke reaches everything below", () => {
@@ -75,9 +84,11 @@ describe("a revoke reaches everything below", () => {
     expect((await call("DELETE", "/api/v3/user/agents/rw-root", undefined, ines)).status).toBe(204);
     const answered = Date.now() - t0;
     expect(await me(root)).toBe(401);
-    // More than the request's budget is below it: the rest goes on the alarms, visibly.
-    const shown = (await ok("GET", "/api/v3/users/rw-root", undefined, ines)).cascade as J | null;
-    if (shown) expect(shown).toMatchObject({ kind: "revoke", started_at: expect.any(String), remaining: expect.any(Number) });
+    // More than the request's budget is below it (20 children, 8 reached before the answer): the
+    // rest goes on the alarms, visibly, unless they've already finished.
+    const shown = (await ok("GET", "/api/v3/users/rw-root", undefined, ines)) as J;
+    expect("cascade" in shown).toBe(true);
+    if (shown.cascade !== null) expect(shown.cascade).toMatchObject({ kind: "revoke", started_at: expect.any(String), remaining: expect.any(Number) });
 
     let live = tokens.length;
     for (;;) {
@@ -89,7 +100,8 @@ describe("a revoke reaches everything below", () => {
     console.log(`cascade 20×2: revoke answered in ${answered} ms; all 40 below refused after ${stopped} ms`);
     expect(live).toBe(0);
     expect(stopped).toBeLessThan(15_000);
-  });
+    await until(async () => (await ok("GET", "/api/v3/users/rw-root", undefined, ines)).cascade, (x) => x === null, "the cascade clears");
+  }, 60_000);
 
   it("a child that reaches its creator's list after the revoke (made in the race) is revoked within an alarm hop", async () => {
     const ines = await user("rr-ines");
