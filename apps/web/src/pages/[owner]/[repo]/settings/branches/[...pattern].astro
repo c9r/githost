@@ -91,7 +91,8 @@ const unused = jobs.filter((j) => !rows.some((r) => r.context === j));
         <h2 id="req-h">Required checks</h2>
         <p class="set-count">{rows.length === 0 ? "None" : rows.length === 1 ? "1 check" : `${rows.length} checks`}</p>
       </div>
-      <form method="post" action={here} class="set-sheet">
+      <div class="set-sheet">
+      <form method="post" action={here}>
         {rows.length === 0 ? (
           <p class="set-empty"><Icon name="shield-lock" /> No required checks. A pull request can land whatever its checks say.</p>
         ) : (
@@ -117,10 +118,9 @@ const unused = jobs.filter((j) => !rows.some((r) => r.context === j));
         </div>
       </form>
       <!-- Its own form, so Enter in the field adds (and never presses a row's Remove); it carries the rule's checks as saved. -->
-      <form method="post" action={here} class="set-sheet rq-addform">
+      <form method="post" action={here} class="set-add">
         {rows.map((r) => <><input type="hidden" name="check" value={r.context} /><input type="hidden" name={`source:${r.context}`} value={r.source} /></>)}
         {strict && <input type="hidden" name="strict" value="on" />}
-        <div class="set-body rq-addrow">
           <div class="field rq-add">
             <label for="rq-context">Add a required check</label>
             <input id="rq-context" name="context" type="text" class="mono" autocomplete="off" spellcheck="false" list="rq-jobs" aria-describedby="rq-context-hint" />
@@ -128,8 +128,8 @@ const unused = jobs.filter((j) => !rows.some((r) => r.context === j));
             <datalist id="rq-jobs">{unused.map((j) => <option value={j} />)}</datalist>
           </div>
           <Button type="submit" name="action" value="add">Add</Button>
-        </div>
       </form>
+      </div>
     </section>
   </div>
 </SettingsLayout>
@@ -155,12 +155,6 @@ const unused = jobs.filter((j) => !rows.some((r) => r.context === j));
     gap: var(--space-2);
     align-items: baseline;
     font-size: var(--text-sm);
-  }
-  .rq-addrow {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: end;
-    gap: var(--space-3);
   }
   .rq-add { flex: 1 1 14rem; }
   @media (max-width: 40rem) {
