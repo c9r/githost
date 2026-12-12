@@ -1,0 +1,53 @@
+---
+/**
+ * One project's changes in Latest changes, by author: the author's mark in a gutter, the name, then
+ * their changes hanging under it. A run of merges reads as one row ("merged a, b, c").
+ */
+import IdentityMark from "../IdentityMark.astro";
+import Time from "../Time.astro";
+import Who from "../Who.astro";
+import { commitPath } from "../../lib/format";
+import { whoName, type RecordActivity } from "../../lib/record";
+
+interface Props {
+  repo: string;
+  rows: RecordActivity[];
+}
+const { repo, rows } = Astro.props;
+const people = new Map<string, RecordActivity[]>();
+for (const r of rows) people.set(whoName(r.author), [...(people.get(whoName(r.author)) ?? []), r]);
+const merged = (rows: RecordActivity[]) =>
+  rows.filter((r) => r.merge).map((r) => /Merge (?:remote-tracking )?branch '(?:origin\/)?(?:project\/)?([^']+)'/.exec(r.subject)?.[1] ?? r.sha.slice(0, 7));
+---
+<ul class="change-people">
+  {[...people].map(([, mine]) => (
+    <li class="change-person">
+      <IdentityMark name={whoName(mine[0].author)} kind={mine[0].author.kind === "unknown" ? undefined : mine[0].author.kind} size={20} />
+      <div class="change-body">
+      <Who name={whoName(mine[0].author)} kind={mine[0].author.kind === "unknown" ? null : mine[0].author.kind} forWhom={mine[0].author.owner} link={false} mark={false} />
+      <ul class="change-rows">
+        {mine.filter((r) => !r.merge).map((r) => (
+          <li>
+            <a href={commitPath(repo, r.sha)}>{r.subject || r.sha.slice(0, 7)}</a>
+            <span class="small muted"> · <Time at={Date.parse(r.date)} />{r.merge && " · merge"}</span>
+          </li>
+        ))}
+        {merged(mine).length > 0 && (
+          <li>
+            <span>merged {merged(mine).join(", ")}</span>
+            <span class="small muted"> · <Time at={Date.parse(mine.find((r) => r.merge)!.date)} /></span>
+          </li>
+        )}
+      </ul>
+      </div>
+    </li>
+  ))}
+</ul>
+<style>
+  .change-people, .change-rows { list-style: none; margin: 0; padding: 0; }
+  .change-people { display: grid; gap: var(--space-3); }
+  /* The mark is a gutter: the name, then its changes hanging under it. */
+  .change-person { display: grid; grid-template-columns: 20px minmax(0, 1fr); column-gap: var(--space-2); align-items: baseline; }
+  .change-body { min-width: 0; }
+  .change-rows { margin: var(--space-1) 0 0; display: grid; gap: var(--space-1); overflow-wrap: anywhere; }
+</style>
