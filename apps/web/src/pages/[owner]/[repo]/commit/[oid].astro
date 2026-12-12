@@ -3,7 +3,8 @@ import ChecksSummary from "../../../../components/ChecksSummary.astro";
 import Diff from "../../../../components/Diff.astro";
 import Oid from "../../../../components/Oid.astro";
 import Time from "../../../../components/Time.astro";
-import Who from "../../../../components/Who.astro";
+import CommitWho from "../../../../components/CommitWho.astro";
+import Icon from "../../../../components/Icon.astro";
 import Layout from "../../../../layouts/Layout.astro";
 import { bodyOf, commitPath, repoPath, short, subject, treePath, repoParam } from "../../../../lib/format";
 import { load } from "../../../../lib/page";
@@ -21,18 +22,22 @@ const body = bodyOf(c.message);
 ---
 <Layout title={`${subject(c.message)} · ${short(c.oid)}`} repo={{ name, tab: "code", code: "commits" }}>
   <div class="stack-lg">
-    <div class="stack">
-      <h1>{subject(c.message) || "(no message)"}</h1>
-      {body && <pre class="message panel panel-pad" tabindex="0" aria-label="Commit message body">{body}</pre>}
-      <dl class="facts panel panel-pad">
-        <dt>Pushed by</dt><dd>{c.pushedBy ? <span class="row"><Who name={c.pushedBy.agent} /> <span class="muted"><Time at={c.pushedBy.at} /></span> <span class="small muted">verified by the host</span></span> : <span class="muted">not recorded (arrived with another push or a merge)</span>}</dd>
-        <dt>Author</dt><dd>{c.author.name} <span class="muted">&lt;{c.author.email}&gt;</span>, <Time at={c.author.at} /> <span class="small muted">as the commit claims</span></dd>
-        {(c.committer.name !== c.author.name || c.committer.email !== c.author.email) && <><dt>Committer</dt><dd>{c.committer.name} <span class="muted">&lt;{c.committer.email}&gt;</span></dd></>}
-        <dt>Commit</dt><dd class="mono">{c.oid}</dd>
-        <dt>{c.parents.length > 1 ? "Parents" : "Parent"}</dt><dd>{c.parents.length === 0 ? "none (root commit)" : c.parents.map((p, i) => <>{i > 0 && ", "}<Oid oid={p} href={commitPath(name, p)} /></>)}</dd>
-        <dt>Files</dt><dd><a href={treePath(name, c.oid)}>Browse the tree at this commit</a></dd>
-      </dl>
-    </div>
+    <header class="ch">
+      <h1 class="ch-title">{subject(c.message) || "(no message)"}</h1>
+      <div class="ch-card">
+        <div class="ch-who">
+          <p class="ch-k">Pushed by <span class="ch-verified" title="Recorded by the host as the push happened"><Icon name="shield-check" size={12} />verified</span></p>
+          <CommitWho commit={c} />
+          <p class="ch-claim">Authored by {c.author.name} <span class="muted">&lt;{c.author.email}&gt;</span>, <Time at={c.author.at} />{(c.committer.name !== c.author.name || c.committer.email !== c.author.email) && <>; committed by {c.committer.name}</>} <span class="ch-note">as the commit claims</span></p>
+        </div>
+        <dl class="ch-ids">
+          <div><dt>Commit</dt><dd class="mono">{c.oid}</dd></div>
+          <div><dt>{c.parents.length > 1 ? "Parents" : "Parent"}</dt><dd>{c.parents.length === 0 ? "none (root commit)" : c.parents.map((p, i) => <>{i > 0 && ", "}<Oid oid={p} href={commitPath(name, p)} /></>)}</dd></div>
+          <div><dt>Files</dt><dd><a href={treePath(name, c.oid)}>Browse the tree</a></dd></div>
+        </dl>
+      </div>
+      {body && <pre class="message" tabindex="0" aria-label="Commit message body">{body}</pre>}
+    </header>
     <ChecksSummary repo={name} checks={checks?.check_runs ?? []} statuses={status?.statuses ?? []} />
     <section aria-labelledby="changes-h" class="stack">
       <h2 id="changes-h">Changes{c.parents.length > 1 ? " against the first parent" : ""}</h2>
@@ -41,6 +46,27 @@ const body = bodyOf(c.message);
   </div>
 </Layout>
 <style>
+  /* The commit: its subject as the title, then one card: who pushed it (what githost saw, with whom
+     they act for and the session behind it) on the left, and its ids on the right; the claims
+     (author, committer) under the pusher, quieter. The body reads as the author wrote it. */
+  .ch { display: flex; flex-direction: column; gap: var(--space-4); }
+  .ch-title { margin: 0; font-size: var(--text-title); font-weight: var(--fw-semibold); letter-spacing: -0.02em; line-height: 1.2; text-wrap: balance; }
+  .ch-card { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-4) var(--space-6); padding: var(--space-4) var(--card-pad); border: 1px solid var(--border-default); border-radius: var(--radius-card); background: var(--bg-canvas); box-shadow: var(--shadow-card); }
+  .ch-who { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; }
+  .ch-who :global(.cw) { font-size: var(--text-sm); }
+  .ch-k { margin: 0; font-size: var(--text-meta); font-weight: var(--fw-medium); color: var(--fg-muted); display: flex; align-items: center; gap: var(--space-2); }
+  .ch-verified { display: inline-flex; align-items: center; gap: 2px; color: var(--fg-success); font-weight: var(--fw-normal); }
+  .ch-claim { margin: var(--space-1) 0 0; font-size: var(--text-meta); color: var(--fg-muted); }
+  .ch-note { color: var(--fg-subtle); }
+  .ch-card dd :global(a) { color: var(--fg-default); text-decoration: none; }
+  .ch-card dd :global(a:hover) { color: var(--fg-accent); text-decoration: underline; }
+  .ch-ids { margin: 0; display: grid; grid-template-columns: auto auto; gap: var(--space-1) var(--space-3); font-size: var(--text-meta); align-content: start; }
+  .ch-ids > div { display: contents; }
+  .ch-ids dt { color: var(--fg-muted); }
+  .ch-ids dd { margin: 0; }
+  .ch-ids dd.mono { font-size: var(--text-xs); }
+  pre.message { margin: 0; padding: var(--space-3) var(--card-pad); font-family: var(--font-mono); font-size: var(--text-xs); line-height: 1.6; color: var(--fg-default); background: var(--bg-subtle); border: 1px solid var(--border-muted); border-radius: var(--radius-md); white-space: pre-wrap; }
+  @media (max-width: 47.99rem) { .ch-card { grid-template-columns: minmax(0, 1fr); } .ch-title { font-size: var(--text-xl); } }
   /* Commit bodies are hard-wrapped by their authors; on phones keep their lines and scroll,
      rather than re-wrapping them into ragged fragments. */
   @media (max-width: 40rem) {
