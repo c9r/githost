@@ -262,9 +262,18 @@ describe("a restore fails closed (accounts format 2, scripts/backup.mjs)", () =>
     // …and lie within its creator's (rs-mbot has none: everything its roles allow), then it holds.
     const set = (await ok("PUT", "/api/admin/accounts/rs-mkid/grant", { grant: { permissions: { contents: "read", metadata: "read" }, repositories: ["rs-morg/a"] } })) as J;
     expect((set.grant as J).repositories).toEqual(["rs-morg/a"]);
+    // Once set, a grant is set for good: no widening, no removing (narrow by recreating).
+    const again = await call("PUT", "/api/admin/accounts/rs-mkid/grant", { grant: { permissions: { contents: "write", metadata: "read" }, repositories: ["rs-morg/a"] } });
+    expect(again.status).toBe(409);
+    expect(JSON.stringify(again.json)).toContain("its creator makes a new agent");
+    expect((await call("PUT", "/api/admin/accounts/rs-mbot/grant", { grant: { permissions: { metadata: "read" }, repositories: ["rs-morg/a"] } })).status).toBe(409);
+    expect(((await ok("GET", "/api/v3/users/rs-mkid", undefined, ADMIN)) as J).grant).toMatchObject({ permissions: { contents: "read", metadata: "read" } });
+    // A grant can't be set to none either.
+    const sib = (await restored("rs-msib", "rs-morg", { creator: "rs-mkid", grant: "pending" })) as J;
+    expect(sib.restore).toEqual({ creator: "ok", grant: "pending" });
+    expect((await call("PUT", "/api/admin/accounts/rs-msib/grant", { grant: null })).status).toBe(422);
     // A narrower creator refuses a wider child grant.
-    await ok("PUT", "/api/admin/accounts/rs-mbot/grant", { grant: { permissions: { metadata: "read" }, repositories: ["rs-morg/a"] } });
-    const wider = await call("PUT", "/api/admin/accounts/rs-mkid/grant", { grant: { permissions: { contents: "write", metadata: "read" }, repositories: ["rs-morg/a"] } });
+    const wider = await call("PUT", "/api/admin/accounts/rs-msib/grant", { grant: { permissions: { contents: "write", metadata: "read" }, repositories: ["rs-morg/a"] } });
     expect(wider.status).toBe(422);
     expect(JSON.stringify(wider.json)).toContain("contents");
   });

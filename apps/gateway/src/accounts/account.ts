@@ -14,7 +14,7 @@ import account0004 from "../../migrations/account/0004-org-invitations.sql";
 import account0005 from "../../migrations/account/0005-owner-type.sql";
 import account0006 from "../../migrations/account/0006-agent-tree.sql";
 import { INVITATION_TTL_MS, INVITATIONS_PER_DAY } from "../repo/access";
-import { pruneByTime, retain, retainBy } from "../retention";
+import { alarmBy, pruneByTime, retain, retainBy } from "../retention";
 import { lookupAccounts } from "../registry-client";
 import { narrowNotice, narrowPage } from "./narrow";
 import { warnIfLarge } from "../storagewatch";
@@ -377,9 +377,8 @@ export class Account extends DurableObject<Env> {
     this.outbox = new Outbox({ sql: this.sql, queue: env.EVENTS, storage: ctx.storage, state: () => null });
     // Bots from before owner ids were kept: the alarm fills theirs, off every request path.
     // V2: a person's agent from before gets its creator and chain, then walks what that narrowed.
-    if (this.needsOwner() || this.treeWork()) ctx.blockConcurrencyWhile(async () => {
-      if ((await ctx.storage.getAlarm()) === null) await ctx.storage.setAlarm(Date.now() + 1000);
-    });
+    // Brought forward when a later alarm is already set (a retention pass's, say), or the fill waits for it.
+    if (this.needsOwner() || this.treeWork()) ctx.blockConcurrencyWhile(() => alarmBy(ctx.storage, Date.now() + 1000));
   }
 
   private info(): AccountInfo | null {
@@ -432,12 +431,17 @@ export class Account extends DurableObject<Env> {
   /**
    * Set an agent's grant (a restore's, once its repositories are back: api.ts PUT
    * /api/admin/accounts/:name/grant, which checked it). The next request's verify carries it.
+   * Only while the grant is still the restore's empty one (grants are otherwise immutable: narrow
+   * by recreating); checked and set here, with no await between, so two calls can't both set it.
    */
-  setGrant(grant: AgentGrant | null): boolean {
+  setGrant(grant: AgentGrant): "set" | "not agent" | "set already" {
     const a = this.info();
-    if (!a || a.type !== "Bot") return false;
-    this.sql.exec("UPDATE account SET grant_json = ?", grant ? JSON.stringify(grant) : null);
-    return true;
+    if (!a || a.type !== "Bot") return "not agent";
+    const g = a.grant;
+    const empty = !!g && Object.keys(g.permissions).length === 0 && Array.isArray(g.repositories) && g.repositories.length === 0 && g.expiresAt === null && !g.refs?.length;
+    if (!empty) return "set already";
+    this.sql.exec("UPDATE account SET grant_json = ?", JSON.stringify(grant));
+    return "set";
   }
 
   /** The account, and for an agent where its chain narrowed what it held (V2; at most 100, newest first). */
