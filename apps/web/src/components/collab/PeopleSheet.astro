@@ -9,8 +9,7 @@
  * @example <PeopleSheet org="acme" groups={page.groups} counted={!page.next} />
  */
 import IdentityMark from "../IdentityMark.astro";
-import Who from "../Who.astro";
-import { teamPath } from "../../lib/format";
+import { profilePath, teamPath } from "../../lib/format";
 import type { ExactRole, PeopleGroup, Person, PersonSource } from "../../lib/people";
 interface Props {
   /** The repository's owner: an organization's teams and membership are named by it. */
@@ -25,7 +24,7 @@ const { owner, groups, counted, id = "people" } = Astro.props;
 const ROLE: Record<ExactRole, string> = { admin: "Admin", maintain: "Maintain", write: "Write", triage: "Triage", read: "Read" };
 /** How a source gives its role, after the role's word: "via team geo", "as a member of acme". */
 const how = (s: PersonSource, role: ExactRole) =>
-  s.kind === "team" ? "via team" : s.kind === "org" ? (role === "admin" ? `as an owner of ${owner}` : `as a member of ${owner}`) : s.kind === "owner" ? "as the owner" : s.kind === "admin" ? "as a site administrator" : "added directly";
+  s.kind === "team" ? "via team" : s.kind === "org" ? (role === "admin" ? `as an owner of ${owner}` : `as a member of ${owner}`) : s.kind === "owner" ? "as the owner" : s.kind === "admin" ? "as a site administrator" : "by direct grant";
 const roleOfSource = (p: Person, s: PersonSource) => s.role ?? p.role;
 ---
 <div class="sheet people">
@@ -40,7 +39,8 @@ const roleOfSource = (p: Person, s: PersonSource) => s.role ?? p.role;
             <li class="item-row" data-login={p.login}>
               <IdentityMark name={p.login} kind={p.type} size={32} />
               <div class="item-main">
-                <p class="pp-who"><Who name={p.login} kind={p.type} size={20} forWhom={p.owner} /></p>
+                {/* The stone leads the row, so the name goes without Who's own small mark. */}
+                <p class="pp-who"><a href={profilePath(p.login)}>{p.login}</a>{p.type === "Bot" && <span class="sr-only"> (agent)</span>}{p.type === "Bot" && p.owner && <span class="pp-for"> for <a href={profilePath(p.owner)}>{p.owner}</a></span>}</p>
                 {top && (
                   <p class="meta-line">
                     <span>{r} {how(top, r)}{top.kind === "team" && top.team && <> <a href={teamPath(owner, top.team)}>{top.team}</a></>}{top.kind === "direct" && p.refs?.length ? <>, limited to {p.refs.map((x, i) => <>{i > 0 && " "}<span class="ref">{x}</span></>)}</> : null}</span>
@@ -59,6 +59,9 @@ const roleOfSource = (p: Person, s: PersonSource) => s.role ?? p.role;
 <style>
   .people .sheet-group-h .count-quiet { font-size: var(--text-meta); }
   .pp-who { font-size: var(--text-body); font-weight: var(--fw-medium); }
-  .pp-who :global(.who > a) { color: var(--fg-default); }
+  .pp-who { overflow-wrap: anywhere; }
+  .pp-who a { color: var(--fg-default); text-decoration: none; }
+  .pp-who a:is(:hover, :focus-visible) { color: var(--fg-accent); text-decoration: underline; }
+  .pp-for { color: var(--fg-muted); font-weight: var(--fw-normal); }
   .pp-role { align-self: center; font-size: var(--text-meta); color: var(--fg-muted); white-space: nowrap; }
 </style>

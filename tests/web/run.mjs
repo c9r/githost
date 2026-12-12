@@ -791,8 +791,8 @@ try {
     const at = (needle) => r.html.indexOf(needle);
     const row = (login) => new RegExp(`data-login="${login}"[\\s\\S]*?</li>`).exec(r.html)?.[0] ?? "";
     expect(at('id="people-write"') > 0 && at('id="people-write"') < at('data-login="builder"') && at('data-login="builder"') < at('id="people-read"') && at('id="people-read"') < at('data-login="critic"'), "builder isn't under Write, or critic under Read");
-    expect(/write added directly/.test(row("builder")) && /pp-role">Write</.test(row("builder")), `builder's row: ${row("builder").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ")}`);
-    expect(/read added directly/.test(row("critic")), `critic's row: ${row("critic").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ")}`);
+    expect(/write by direct grant/.test(row("builder")) && /pp-role">Write</.test(row("builder")), `builder's row: ${row("builder").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ")}`);
+    expect(/read by direct grant/.test(row("critic")), `critic's row: ${row("critic").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ")}`);
     const v = await audit("/acceptance/atlas/people", r.html);
     expect(v.length === 0, v.join("\n    "));
     // A reader outside the owning org sees a trimmed list (the API says so): the page says who isn't listed, and counts nothing.
