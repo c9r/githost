@@ -37,6 +37,8 @@ import { startRegistry } from "./selfhost/dry-registry.mjs";
 import { copyImage, dirtyInputs, imageTag, registry, root } from "./selfhost/images.mjs";
 import { parseJsonc } from "./selfhost/jsonc.mjs";
 import { GENERATED_HEADER, renamer, renderGateway, renderWeb, resourcesOf } from "./selfhost/render.mjs";
+import { startSyncStandIn } from "./selfhost/dry-sync.mjs";
+import { StillFilling, migrate } from "./selfhost/migrate.mjs";
 import { RECORD_KEY, REQUIRED_STOPS, checkStops, currentVersion, gitIn } from "./selfhost/stops.mjs";
 import { isNotFound, realWrangler, recordingWrangler } from "./selfhost/wrangler.mjs";
 
@@ -435,11 +437,31 @@ try {
 
   // ---- 8. Migrate ----
 
+  /** What only this run can show, for a run that stops before its summary. */
+  const printOnce = () => {
+    if (claim) say(`\n  Claim the first administrator account (one use; anyone with this link can claim it):\n  ${origin}/signin/claim?code=${claim}`);
+    if (acceptanceToken) say(`\n  ACCEPTANCE_TOKEN (shown once; /acceptance/* answers to it): ${acceptanceToken}`);
+  };
   step("Migrations");
-  if (dryRun) say(`  would POST ${origin}/-/setup/migrate with the new SETUP_TOKEN until it reports pending: 0 (every D1 copy migrated and in sync)`);
-  else {
-    const migrated = await migrate(origin, put.SETUP_TOKEN);
-    say(`  D1 read copies migrated and in sync: ${migrated.map(([k]) => k).join(", ") || "none"}`);
+  {
+    // The dry run drives the same loop against a stand-in for the route (scripts/selfhost/dry-sync.mjs).
+    let base = origin;
+    if (dryRun) {
+      const sync = await startSyncStandIn(put.SETUP_TOKEN, process.env.GITHOST_SELFHOST_DRY_SYNC);
+      cleanup.push(sync.close);
+      base = sync.base;
+      say(`  POST ${origin}/-/setup/migrate (a stand-in: ${sync.describe})`);
+    }
+    try {
+      const migrated = await migrate(base, put.SETUP_TOKEN, { expiresAt: Number(put.SETUP_TOKEN.split(".")[0]), say, ...(dryRun ? { sleep: async () => {} } : {}) });
+      say(`  every store migrated and filled: ${migrated.map(([k]) => k).join(", ") || "none"}`);
+    } catch (e) {
+      if (!(e instanceof StillFilling)) fail(e.message);
+      // Not done, and not reported as done: no version record, exit 1. What this run made and only
+      // it can show (the claim link, the acceptance token) is printed now, since the rerun can't.
+      printOnce();
+      fail(e.message);
+    }
   }
 
   // ---- 9. Done ----
@@ -488,32 +510,6 @@ try {
  * batch) until it reports `pending: 0`. Until then reads may see a partial copy, so the deploy isn't
  * done. Retries while a new domain comes up. Returns each writer's last status.
  */
-async function migrate(origin, token) {
-  const deadline = Date.now() + 5 * 60_000;
-  let calls = 0;
-  for (;;) {
-    let r;
-    try {
-      r = await fetch(`${origin}/-/setup/migrate`, { method: "POST", headers: { authorization: `Bearer ${token}` } });
-    } catch (e) {
-      r = { ok: false, status: 0, text: async () => String(e.cause?.code ?? e.message) };
-    }
-    if (r.ok) {
-      const j = await r.json();
-      calls++;
-      if (j.pending === 0) return Object.entries(j).filter(([k]) => k !== "pending");
-      if (calls % 10 === 0) say(`  ${j.pending} rows still to copy into D1…`);
-      continue;
-    }
-    // Not reachable yet (a new custom domain's DNS and certificate take a few minutes), or the new
-    // version isn't serving everywhere yet (404 until the new SETUP_TOKEN is live).
-    if (Date.now() > deadline)
-      fail(`${origin}/-/setup/migrate answered ${r.status} ${await r.text()} for 5 minutes. Check the hostname resolves (docs/SELFHOST.md, "Troubleshooting"), then rerun \`pnpm selfhost\`.`);
-    say(`  waiting for ${origin} (${r.status || (await r.text())})…`);
-    await new Promise((res) => setTimeout(res, 10_000));
-  }
-}
-
 /** GET /api/signin's `claim`: true while unclaimed with a claim code set. Null if it can't tell. */
 async function signinStatus(origin) {
   try {
