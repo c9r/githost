@@ -250,6 +250,27 @@ describe("pending dispatches (no runner yet)", () => {
     expect(why.output.summary).toMatch(/1 try\) and none took it; the last answer: down/);
   });
 
+  it("a dispatch the runner refuses for good is not retried: it fails visibly, as a check on the commit", async () => {
+    const stub = fresh();
+    await register(stub);
+    const group = "c".repeat(40);
+    await runInDurableObject(stub, async (_: Repo, state) => {
+      const s = new CiStore(state.storage, env, R) as unknown as CiStore & { newDispatch: (d: object) => { dispatchId: string } };
+      s.newDispatch({ repo: R, event: "merge_group", sha: group, ref: "refs/heads/gh-readonly-queue/main/pr-1-x", actor: "alice", mergeGroup: { baseRef: "refs/heads/main", baseSha: SHA } });
+      const tries: string[] = [];
+      // A 400 from the runner (what an event it doesn't handle got): final, so one try only.
+      const refuse = async () => (tries.push("x"), { refused: "The runner refused this merge_group run: the runner answered 400", title: "Not started: the runner refused it", context: "githost/ci" });
+      expect(await s.retryDispatches(refuse, Date.now() + 60_000)).toBe(1);
+      expect(await s.retryDispatches(refuse, Date.now() + 600_000)).toBe(0);
+      expect(tries).toHaveLength(1);
+      const d = state.storage.sql.exec<{ state: string }>("SELECT state FROM ci_dispatches WHERE json_extract(body, '$.sha') = ?", group).one();
+      expect(d.state).toBe("failed");
+      const c = state.storage.sql.exec<{ name: string; conclusion: string; output: string }>("SELECT name, conclusion, output FROM ci_checks WHERE head_sha = ?", group).one();
+      expect([c.name, c.conclusion]).toEqual(["githost/ci", "failure"]);
+      expect(JSON.parse(c.output)).toMatchObject({ title: "Not started: the runner refused it", summary: expect.stringMatching(/answered 400/) });
+    });
+  });
+
   it("cancelling a run no runner took ends it at once", async () => {
     const stub = fresh();
     await register(stub);

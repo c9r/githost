@@ -1,4 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
+import { pitrPrepare, type PitrResult, type PitrTarget } from "../pitr";
 import { applyAspectMigrations, baseline, type Migration } from "../migrate";
 import type { Role } from "../auth/actions";
 import type { TokenLimits } from "../auth/can";
@@ -251,6 +252,17 @@ export function pruneEndedTokens(sql: SqlStorage, now: number): number | null {
  * their tokens and sessions (hashed); for orgs, members, teams and the base role.
  */
 export class Account extends DurableObject<Env> {
+  // ---- point-in-time recovery (src/pitr.ts): an administrator's, through /api/admin/pitr ----
+
+  /** Have the next session start at `to` (a time or a bookmark); the bookmark that undoes it. */
+  pitr(to: PitrTarget): Promise<PitrResult> {
+    return pitrPrepare(this.ctx.storage, to);
+  }
+  /** End this session, so the next request opens the recovered state. The caller sees an error. */
+  restart(): void {
+    this.ctx.abort("point-in-time recovery");
+  }
+
   private sql: SqlStorage;
   private outbox: Outbox;
 
@@ -289,12 +301,12 @@ export class Account extends DurableObject<Env> {
    * list of site admins, for notification recipients) comes from its own outbox; the envelope's
    * `organization` is the account itself, users and bots too.
    */
-  async create(a: { id: number; login: string; type: AccountType; name?: string; owner?: string | null; ownerId?: number | null; siteAdmin?: boolean; baseRole?: Role | null }): Promise<boolean> {
+  async create(a: { id: number; login: string; type: AccountType; name?: string; bio?: string; owner?: string | null; ownerId?: number | null; siteAdmin?: boolean; baseRole?: Role | null }): Promise<boolean> {
     if (this.info()) return false;
     this.ctx.storage.transactionSync(() => {
       this.sql.exec(
-        "INSERT INTO account (id, login, type, name, owner, owner_id, site_admin, base_role, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        a.id, a.login, a.type, a.name ?? "", a.owner ?? null, a.owner ? (a.ownerId ?? null) : null, a.siteAdmin ? 1 : 0, a.type === "Organization" ? (a.baseRole ?? "read") : null, Date.now(),
+        "INSERT INTO account (id, login, type, name, bio, owner, owner_id, site_admin, base_role, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        a.id, a.login, a.type, a.name ?? "", a.bio ?? "", a.owner ?? null, a.owner ? (a.ownerId ?? null) : null, a.siteAdmin ? 1 : 0, a.type === "Organization" ? (a.baseRole ?? "read") : null, Date.now(),
       );
       setOrgIdentity(this.sql, { id: a.id, login: a.login });
       emit(this.sql, { type: "account", action: "created", actor: SYSTEM, payload: { account: { id: a.id, login: a.login, type: a.type, ...(a.type === "Bot" ? { owner: a.owner ?? null } : {}) }, site_admin: !!a.siteAdmin } });
@@ -460,9 +472,9 @@ export class Account extends DurableObject<Env> {
   /**
    * Revoke the account: every token and session ends, and it stays revoked (verify() refuses it,
    * no token can be minted) until restore(). The account and its history stay. Emits `account
-   * revoked`.
+   * revoked`. Returns the account's owner (null for none), or false if there's no such account.
    */
-  async revokeAll(by: EventActor = SYSTEM): Promise<boolean> {
+  async revokeAll(by: EventActor = SYSTEM): Promise<{ owner: string | null } | false> {
     const a = this.info();
     if (!a) return false;
     const now = Date.now();
@@ -476,7 +488,7 @@ export class Account extends DurableObject<Env> {
     });
     await retainBy(this.ctx.storage, "tokens", now + ENDED_TOKEN_KEEP_MS);
     await this.outbox.flush();
-    return true;
+    return { owner: a.owner ?? null };
   }
 
   /** Undo revokeAll(): the account may hold credentials again (its old ones stay ended). */
