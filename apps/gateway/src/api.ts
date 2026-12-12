@@ -10,6 +10,7 @@ import { teamsOf } from "./pulls/owners";
 import { importRoutes } from "./imports";
 // The JSON API for people and agents: docs/API.md.
 import { actorOf } from "./events/emit";
+import { setMembership } from "./accounts/orgs";
 import { accountStub, type Env, json, publicOrigin, registry, repoStub, sha256Hex } from "./env";
 import { matchesAny, normalizePattern, validPattern } from "./patterns";
 import type { Kind, Principal } from "./registry";
@@ -811,6 +812,33 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     if (r === "other") fail(409, "that identity signs in as another account here");
     if (r === "full") fail(409, "that person has as many linked identities as they may");
     return json({ provider: v.provider, subject: v.subject, status: r === "ok" ? "linked" : "already" }, r === "ok" ? 201 : 200);
+  }
+
+  // Restore an org's member or a repository's collaborator from a backup (scripts/backup.mjs):
+  // added as they were, not invited (threat review H6 invites everyone else), since a restore puts
+  // back what existed. Administrators only; each add's event carries restore: true. 3 calls at most.
+  if (parts[0] === "admin" && parts[1] === "orgs" && parts[3] === "members" && parts.length === 5 && m === "PUT") {
+    if (!p.admin) fail(403, "administrators only");
+    const v = await body(req);
+    const role = v.role === "member" || v.role === "owner" ? v.role : fail(400, "role must be member or owner");
+    const both = await accountsForWrite(env, [parts[2], parts[4]]);
+    const org = both.find((a) => a.login.toLowerCase() === parts[2].toLowerCase() && a.type === "Organization");
+    const acct = both.find((a) => a.login.toLowerCase() === parts[4].toLowerCase() && a.type !== "Organization");
+    if (!org) fail(404, "no such organization");
+    if (!acct) fail(404, "no such user or agent");
+    await setMembership(env, org!.login, acct!.login, role, actorOf(auth.actor.name, auth.actor.kind, auth.subject.id), true);
+    return json({ login: acct!.login, role, restore: true });
+  }
+  if (parts[0] === "admin" && parts[1] === "repos" && parts[3] === "grants" && parts.length === 5 && m === "PUT") {
+    if (!p.admin) fail(403, "administrators only");
+    const c = await repoCtx(env, req, url, parts[2]);
+    const v = await body(req);
+    const role = parseRole(v.role);
+    const refs = v.refs === undefined || v.refs === null ? null : patterns(v.refs, "refs");
+    const [acct] = await accountsForWrite(env, [parts[4]]);
+    if (!acct || acct.type === "Organization") fail(404, "no such user or agent");
+    await c.stub.setCollaborator({ login: acct!.login, type: acct!.type, role, refs, id: acct!.id }, actor(c), true);
+    return json({ name: acct!.login, role: legacyRole(role), permission: role, refs, restore: true });
   }
 
   // Point-in-time recovery of one repository's or account's Durable Object, or the Registry's
