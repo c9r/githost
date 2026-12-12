@@ -12,6 +12,7 @@ Versions are below 1.0. A release that needs something from operators bumps the 
 ## Unreleased
 
 - **API:** boards: `GET /api/repos/:repo/record/board[?project=<path>]` reads each project's issue files (Markdown with front matter) into a board, in columns by state and ordered by rank, rolled up from the projects below (50 cards a column, with each column's total). The issue folder, column and order come from `.githost/config` (`issues:` and `board:`); without them there is no board (404). The engine keeps the index current on each push. **Migrations:** Repo migration record/3. No action needed.
+- **API:** decisions: a Markdown file in a folder `.githost/config` names (`decisions:`) asks a question with `options`, and is answered by a commit that sets `decided`. The record summary lists open and decided ones on each page, with the open ones asking the viewer, and `GET /api/repos/:repo/decisions/<path>` reads one: its options, its body, the commit that decided and who pushed it as githost witnessed it, and whether the viewer may decide it. **Migrations:** Repo migration record/4. No action needed.
 
 ## v0.6.2 (2026-12-13, 81564cd2)
 
