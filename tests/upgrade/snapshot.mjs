@@ -272,6 +272,9 @@ export const RULES = [
   { re: /^repos\.[^.]+\.pulls?\.\d+(\.one)?\.commits$/, kind: "filled", why: "a merged pull request keeps its commit count since queue polish afdde3e5 (was null)" },
   // v0.3.1 (agent-owner): `agent_owner` is {login, type} everywhere; v0.3.0 gave most a bare login.
   { re: /\.agent_owner$/, kind: "login", why: "agent_owner is {login, type} since v0.3.1 (was the login)" },
+  // collab/check-source: githost's runner answers as GitHub Actions' app id, 15368 (it was 0), so a
+  // required check's app_id 15368 names the check runs a workflow job made. Reported ones keep 0.
+  { re: /^repos\.[^.]+\.ci\.[0-9a-f]+\.(checkRuns\.check_runs|suites\.check_suites)\.\d+\.app\.id$/, kind: "becomes", to: (v) => (v === 0 ? 15368 : v), why: "the runner's app id is GitHub Actions' 15368 since collab/check-source (was 0)" },
   { re: /^repos\.[^.]+\.log\.\d+\.reason$/, kind: "becomes", to: (v) => (v === "review" ? "pull_request" : v), why: "the log's reason review is pull_request since 0.1.0" },
 ];
 
