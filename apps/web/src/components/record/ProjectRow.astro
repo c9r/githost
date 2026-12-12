@@ -7,8 +7,8 @@
 import Icon from "../Icon.astro";
 import Time from "../Time.astro";
 import Who from "../Who.astro";
-import { blobPath, commitPath, comparePath, treePath } from "../../lib/format";
-import { isByline, plain, shortRef, whoName, type RecordProject } from "../../lib/record";
+import { blobPath, commitPath, comparePath } from "../../lib/format";
+import { isByline, plain, recordPath, shortRef, whoName, type RecordProject } from "../../lib/record";
 
 interface Props {
   repo: string;
@@ -26,7 +26,7 @@ const extra = Math.max(0, p.authors.length - 2);
 ---
 <li class="box-row project">
   <div class="p-head">
-    <a class="p-name" href={treePath(repo, base, p.path)}><Icon name="file-directory-fill" class="dir-icon" />{p.name}</a>
+    <a class="p-name" href={recordPath(repo, p.path)}><Icon name="file-directory-fill" class="dir-icon" />{p.name}</a>
     <span class="people" title={p.authors.map(whoName).join(", ")}>
       {p.authors.map((a, i) => <span class:list={["person", { later: i >= 2 }]}><Who name={whoName(a)} kind={a.kind === "unknown" ? null : a.kind} forWhom={a.owner} link={false} /></span>)}
       {extra > 0 && <span class="small muted extra" aria-hidden="true">+{extra}</span>}
@@ -41,6 +41,7 @@ const extra = Math.max(0, p.authors.length - 2);
         {" · "}
       </>
     ) : null}
+    {p.below > 0 && <>{p.below} {p.below === 1 ? "project" : "projects"} below · </>}
     {last?.subject && <a class="subject" href={commitPath(repo, last.sha)}>{last.subject}</a>}
     {last && <>{last.subject && " · "}<Time at={Date.parse(last.date)} /></>}
   </p>
