@@ -52,6 +52,11 @@ fn main() {
     let mut listen = "127.0.0.1:0".to_string();
     let mut data = PathBuf::from("./engine-data");
     let mut gateway = "http://127.0.0.1:8787".to_string();
+    // The sources this binary was built from (build.rs): scripts/serve.mjs checks it before starting us.
+    if std::env::args().nth(1).as_deref() == Some("--source-hash") {
+        println!("{}", env!("GITHOST_SOURCE_HASH"));
+        return;
+    }
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         let v = args.next().unwrap_or_default();
