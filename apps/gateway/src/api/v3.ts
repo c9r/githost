@@ -93,6 +93,8 @@ export interface Route {
    * in here. The one opt-in is "create-repository" (GitHub's rule); a new route is refused by default.
    */
   fineGrained?: FineGrainedOptIn;
+  /** The answer reports the caller's role, so authorize() asks the owner fresh (Want.fresh). */
+  fresh?: boolean;
   handler(ctx: V3Ctx): Promise<Response>;
 }
 
@@ -452,7 +454,7 @@ async function dispatch(req: Request, env: Env, url: URL): Promise<Response> {
     // A repository route: authorize() (2 DO calls, a 3rd only to re-ask a refusal), then can(action).
     const rn = params.owner !== undefined && params.repo !== undefined ? parseRepo(`${params.owner}/${params.repo}`) : null;
     if (!rn) return credential(req, env) === null ? ghError(401, "Requires authentication") : ghError(404, "Not Found");
-    const auth = await authorize(env, req, rn, { action: route.action });
+    const auth = await authorize(env, req, rn, { action: route.action, fresh: route.fresh });
     if (auth.badCredentials) return ghError(401, "Bad credentials");
     if (auth.viaCookie && write && crossSite(req, url)) return ghError(403, "cross-site request refused");
     const d = auth.can(route.action);

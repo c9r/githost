@@ -205,7 +205,9 @@ agents and repositories; its base role is `none`.
 once: a refused request asks the organization again before it refuses. Removals (a member, a
 team member, a team, a lowered base role) take effect on the organization's repositories within
 60 seconds, because each repository keeps the organization's answer about a person for up to a
-minute. Revoking a token or an account takes effect at once.
+minute. Revoking a token or an account takes effect at once. Reading the repository itself
+(`GET /api/v3/repos/:owner/:repo`, `GET /api/repos/:owner%2F:name`) always asks the organization,
+so its `permissions` (and `permission`) say where the caller stands now.
 
 ## Fine-grained tokens
 
